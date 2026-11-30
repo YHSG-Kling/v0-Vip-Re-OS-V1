@@ -911,7 +911,10 @@ canary({
         neg(`${k}: a SIMULATED origin (or 'in-memory canary' evidence) is never MET`, !lib.releaseStateVerdict(k, row(k, { origin: "simulated" }), { openBlockers: [], otherStatesMet: true }).met && !lib.releaseStateVerdict(k, row(k, { evidence: `${row(k).evidence}; proven by the in-memory canary` }), { openBlockers: [], otherStatesMet: true }).met)
         ctrl(`${k}: its live specimen IS met (the rule is not a blanket refusal)`, lib.releaseStateVerdict(k, row(k), { openBlockers: [], otherStatesMet: true }).met === true)
       }
-      pos("CODE GREEN may come from the local chain (test results), and only CODE GREEN", lib.releaseStateVerdict("CODE GREEN", row("CODE GREEN", { origin: "local_chain" }), { openBlockers: [] }).met === true && !lib.releaseStateVerdict("PREVIEW LIVE VERIFIED", row("PREVIEW LIVE VERIFIED", { origin: "local_chain" }), { openBlockers: [], otherStatesMet: true }).met)
+      // Wave 157 (lane 157L, W157-30): CODE GREEN certifies one exact commit — the verdict needs a reader that finds the
+      // row's commit to be the tree; here, the specimen's own commit.
+      const specSha = lib.codeGreenSha?.(row("CODE GREEN").evidence) ?? ""
+      pos("CODE GREEN may come from the local chain (test results) on the exact commit, and only CODE GREEN", lib.releaseStateVerdict("CODE GREEN", row("CODE GREEN", { origin: "local_chain" }), { openBlockers: [], codeShaFresh: (s: string) => (s === specSha ? "fresh" : "stale") }).met === true &&!lib.releaseStateVerdict("PREVIEW LIVE VERIFIED", row("PREVIEW LIVE VERIFIED", { origin: "local_chain" }), { openBlockers: [], otherStatesMet: true }).met)
       const note2 = lib.configurationNote(9, 9)
       neg("even with every configuration domain answering, the board makes no release claim (no GO; names the five states)", !/\bGO\b/.test(note2) && lib.releaseClaimAllowed(note2, false) && FIVE.every((k) => note2.includes(k)), note2)
       neg("'ready to sell' / launch wording is refused while public release is not authorized", lib.releaseClaimAllowed("The OS is ready to sell", false) === false)
