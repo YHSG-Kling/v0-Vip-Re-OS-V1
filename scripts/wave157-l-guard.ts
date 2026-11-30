@@ -35,7 +35,7 @@
  * RED AT BASE: W157L_ROOT=<pre-wave tree> runs the same checks against the starting commit.
  * Honesty: §D and §E are SIMULATED (in-memory). Nothing here reads GitHub, the live database or a provider.
  */
-import { existsSync, readFileSync, statSync, mkdtempSync, writeFileSync, mkdirSync, rmSync } from "node:fs"
+import { existsSync, readFileSync, readdirSync, statSync, mkdtempSync, writeFileSync, mkdirSync, rmSync } from "node:fs"
 import { join, dirname } from "node:path"
 import { tmpdir } from "node:os"
 import { spawnSync } from "node:child_process"
@@ -283,7 +283,7 @@ const B_TEAM = id("b", 2), U_TL = id("a", 3), U_TM = id("a", 4), AG_TL = id("e",
 const B_BRK = id("b", 3), U_BA = id("a", 5), U_CO = id("a", 6), U_BAGENT = id("a", 7), AG_BAGENT = id("e", 7), C_BRK = id("c", 3)
 // multi-location: two offices, two teams
 const B_ML = id("b", 4), LOC1 = id("1", 1), LOC2 = id("1", 2), T_A = id("f", 2), T_B = id("f", 3)
-const U_LA = id("a", 8), U_LB = id("a", 9), U_AA = id("a", 10), U_AB = id("a", 11), U_TC1 = id("a", 12), U_PORTAL = id("a", 13)
+const U_LA = id("a", 8), U_LB = id("a", 9), U_AA = id("a", 10), U_AB = id("a", 11), U_TC1 = id("a", 12), U_PORTAL = id("a", 13), U_TC_WIDE = id("a", 14), U_CO_ML = id("a", 15)
 const AG_A = id("e", 10), AG_B = id("e", 11), C_A = id("c", 4), C_B = id("c", 5), C_PORTAL = id("c", 6), D_A = id("d", 1), D_B = id("d", 2)
 const user = (uid: string, brokerage_id: string, user_type: string, extra: Row = {}) => ({ id: uid, brokerage_id, user_type, platform_role: null, status: "active", deleted_at: null, ...extra })
 function accessWorld(opts: { refuse?: Record<string, string> } = {}): MemClient {
@@ -295,6 +295,7 @@ function accessWorld(opts: { refuse?: Record<string, string> } = {}): MemClient 
       user(U_BA, B_BRK, "broker_admin"), user(U_CO, B_BRK, "compliance_officer"), user(U_BAGENT, B_BRK, "agent"),
       user(U_LA, B_ML, "team_lead", { location_id: LOC1 }), user(U_LB, B_ML, "team_lead", { location_id: LOC2 }), user(U_AA, B_ML, "agent", { location_id: LOC1 }),
       user(U_AB, B_ML, "agent", { location_id: LOC2 }), user(U_TC1, B_ML, "tc", { location_id: LOC1 }), user(U_PORTAL, B_ML, "contact"),
+      user(U_TC_WIDE, B_ML, "tc"), user(U_CO_ML, B_ML, "compliance_officer", { location_id: LOC1 }),
     ],
     agents: [
       { id: AG_SOLO, user_id: U_SOLO, brokerage_id: B_SOLO, team_id: null, is_active: true },
@@ -304,9 +305,16 @@ function accessWorld(opts: { refuse?: Record<string, string> } = {}): MemClient 
     ],
     teams: [
       { id: T_SPONSOR, brokerage_id: B_TEAM, team_lead_id: U_TL, deleted_at: null },
-      { id: T_A, brokerage_id: B_ML, team_lead_id: U_LA, deleted_at: null }, { id: T_B, brokerage_id: B_ML, team_lead_id: U_LB, deleted_at: null },
+      { id: T_A, brokerage_id: B_ML, team_lead_id: U_LA, location_id: LOC1, deleted_at: null }, { id: T_B, brokerage_id: B_ML, team_lead_id: U_LB, location_id: LOC2, deleted_at: null },
     ],
     team_members: [], user_role_assignments: [], transaction_coordinators: [], transaction_assignments: [],
+    // staff memberships (organization_members, scope_kind tenant / location / team): the office-1 coordinator and the office-1
+    // compliance officer are pinned to LOC1; U_TC_WIDE holds none (brokerage-wide by design); one revoked row is ignored.
+    organization_members: [
+      { id: id("9", 1), brokerage_id: B_ML, user_id: U_TC1, scope_kind: "location", location_id: LOC1, team_id: null, access_level: "member", revoked_at: null },
+      { id: id("9", 2), brokerage_id: B_ML, user_id: U_TC1, scope_kind: "tenant", location_id: null, team_id: null, access_level: "member", revoked_at: "2026-11-01T00:00:00Z" },
+      { id: id("9", 3), brokerage_id: B_ML, user_id: U_CO_ML, scope_kind: "location", location_id: LOC1, team_id: null, access_level: "member", revoked_at: null },
+    ],
     contacts: [
       { id: C_SOLO, brokerage_id: B_SOLO, agent_id: AG_SOLO, team_id: null, email: null, mailing_address: null, mailing_city: null, mailing_state: null, mailing_zip: null },
       { id: C_TM, brokerage_id: B_TEAM, agent_id: AG_TM, team_id: T_SPONSOR, email: null, mailing_address: null, mailing_city: null, mailing_state: null, mailing_zip: null },
@@ -375,8 +383,20 @@ async function sectionD() {
   const heldR = await quiet(() => ca.assertCanActOnContact(C_A, { intent: "read" }))
   check("W157-28 FAIL CLOSED — when the team roster cannot be read, the team lead is refused even their own team's Contact (positive twin above)", heldR.ok === false, heldR)
   G.__L.mem = db
-  const tc1 = await contact(U_TC1, C_B)
-  console.log(`  · observation (cross-lane, W157-02): a tc seat at office 1 acts on office 2's Contact through assertCanActOnContact today (${tc1.ok ? "admitted" : "refused"}) — the tc / compliance roster is brokerage-wide in this gate; scoping office staff is the staff-delegation lane's ruling, not changed here`)
+  // DELEGATED OFFICES — the coordinator's scope follows their ACTIVE staff membership (lib/auth/contact-access.ts
+  // coordinatorOfficeScope; the rule is resolveHierarchyScope's: a seat's type never widens a multi-location row).
+  const tcOwn = await contact(U_TC1, C_A), tcOther = await contact(U_TC1, C_B)
+  check("W157-28 DELEGATED OFFICE POSITIVE — a coordinator pinned to office 1 acts on office 1's Contact", tcOwn.ok === true, tcOwn)
+  check("W157-28 DELEGATED OFFICE NEGATIVE — the same office-1 coordinator is REFUSED office 2's Contact (a revoked tenant-wide membership does not widen it)", tcOther.ok === false, tcOther)
+  check("W157-28 DELEGATED OFFICE CONTROL — a coordinator with NO office membership stays brokerage-wide (stageTransitionTier: 'a coordinator works the brokerage's deals')",
+    (await contact(U_TC_WIDE, C_A)).ok === true && (await contact(U_TC_WIDE, C_B)).ok === true)
+  check("W157-28 DOCUMENTED EXCEPTION — a compliance officer placed in office 1 still reviews office 2's Contact (deal-work-ownership adds compliance_reviewer tenant-wide)",
+    (await contact(U_CO_ML, C_A)).ok === true && (await contact(U_CO_ML, C_B)).ok === true)
+  const heldM = memSupabase(accessWorld().tables, { refuse: { organization_members: "permission denied for table organization_members" } })
+  G.__L.seat = U_TC1; G.__L.mem = heldM
+  const heldMR = await quiet(() => ca.assertCanActOnContact(C_A, { intent: "read" }))
+  check("W157-28 FAIL CLOSED — when the coordinator's memberships cannot be read, even their own office's Contact is held", heldMR.ok === false, heldMR)
+  G.__L.mem = db
 }
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -422,6 +442,124 @@ async function sectionE() {
 }
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+/** The seven credential resolvers (+ the external-activity mirror) whose positive answer is "a credential exists". */
+const RESOLVER_FILES = ["lib/integrations/connection-manager.ts", "lib/connections/resolve-scoped.ts", "lib/property/rentcast-eligibility.ts",
+  "lib/providers/groundtruth-ads.ts", "lib/providers/stackadapt-ads.ts", "lib/providers/openai-ads.ts", "lib/providers/vibe.ts", "lib/intent/external-activity.ts"]
+/** FINDER — a resolver result type or value that spells its positive answer "connected" (stripped source). */
+const connectedSpellings = (src: string): string[] => [...src.matchAll(/\{\s*status:\s*"connected"\s*[;,]|status\s*[!=]==\s*"connected"/g)].map((m) => m[0])
+
+async function sectionE2() {
+  section("§E2 Provider truth, closed — one vocabulary, three-way truth on the tenant surface, entitlement apart from health (SIMULATED)")
+  const strip = (await import(pathToFileURL(join(process.cwd(), "scripts/strip-comments.ts")).href)).stripComments as (s: string) => string
+  const spelled = RESOLVER_FILES.flatMap((f) => connectedSpellings(strip(raw(f))).map((s) => `${f}: ${s}`))
+  const shared = RESOLVER_FILES.filter((f) => /import\s*\{[^}]*\bCREDENTIAL_FOUND\b[^}]*\}\s*from\s*"@\/lib\/connections\/connection-truth"/.test(strip(raw(f))))
+  check(`PROVIDER TRUTH — the ${RESOLVER_FILES.length} credential resolvers answer CREDENTIAL_FOUND from ONE shared type (lib/connections/connection-truth.ts), never "connected" (${spelled.length} spellings; ${shared.length}/${RESOLVER_FILES.length} import the shared type)`, spelled.length === 0 && shared.length === RESOLVER_FILES.length, spelled.slice(0, 6))
+  check("PROVIDER TRUTH POSITIVE CONTROL — the spelling finder sees a planted `{ status: \"connected\"; conn }` and a `status === \"connected\"`", connectedSpellings('type X = { status: "connected"; conn: C } | Y; if (r.status === "connected") go()').length === 2)
+
+  const truthMod = await quiet(() => load("lib/connections/connection-truth.ts")).catch(() => ({} as any))
+  if (typeof truthMod.connectionTruthOfCredential !== "function") { check("PROVIDER TRUTH — the one three-way rule exists (lib/connections/connection-truth.ts)", false, "absent"); return }
+  const T = truthMod.connectionTruthOfCredential
+  check("PROVIDER TRUTH — the ONE rule: pass / verified / OAuth-connected = confirmed; saved or pending = saved_unconfirmed; none, inactive or refused = not_configured",
+    T({ is_active: true, test_status: "pass" }) === "confirmed" && T({ is_active: true, is_verified: true }) === "confirmed" && T({ is_active: true, status: "connected" }) === "confirmed"
+    && T({ is_active: true }) === "saved_unconfirmed" && T({ is_active: true, test_status: "pending" }) === "saved_unconfirmed"
+    && T(null) === "not_configured" && T({ is_active: false, test_status: "pass" }) === "not_configured" && T({ is_active: true, test_status: "fail" }) === "not_configured" && T({ is_active: true, status: "error" }) === "not_configured")
+  check("PROVIDER TRUTH — only a confirmed connection is labelled \"Connected\"", truthMod.CONNECTION_TRUTH_LABEL?.confirmed === "Connected" && truthMod.CONNECTION_TRUTH_LABEL?.saved_unconfirmed !== "Connected" && truthMod.CONNECTION_TRUTH_LABEL?.not_configured !== "Connected")
+
+  // The tenant ads page's Ad Accounts card + the launch gate (lib/ads/connection-status.ts), DRIVEN.
+  const cs = await quiet(() => load("lib/ads/connection-status.ts"))
+  const BID = id("b", 8)
+  const adDb = (rows: Row[]) => memSupabase({ platform_credentials: rows.map((r) => ({ brokerage_id: BID, account_id: "act_1", is_active: true, ...r })) })
+  const pending = await quiet(() => cs.getAdConnections(BID, adDb([{ platform: "facebook", test_status: "pending" }, { platform: "google_ads", test_status: null }])))
+  check("TENANT ADS CARD NEGATIVE — a Meta / Google ad account SAVED but not confirmed reads 'saved_unconfirmed', never connected", pending.every((c: any) => c.connected === false && c.truth === "saved_unconfirmed"), pending)
+  const gate = await quiet(() => cs.isAdPlatformConnected(BID, "facebook", adDb([{ platform: "facebook", test_status: "pending" }])))
+  check("TENANT ADS LAUNCH GATE NEGATIVE — a campaign does not launch on an unconfirmed account; the refusal says it is waiting for confirmation", gate.connected === false && /not yet confirmed/.test(gate.reason ?? ""), gate)
+  const ok = await quiet(() => cs.getAdConnections(BID, adDb([{ platform: "facebook", test_status: "pass" }])))
+  check("TENANT ADS CARD POSITIVE CONTROL — the OAuth-confirmed account (test_status 'pass') reads connected / confirmed; an absent one reads not_configured",
+    ok.find((c: any) => c.platform === "facebook")?.truth === "confirmed" && ok.find((c: any) => c.platform === "facebook")?.connected === true && ok.find((c: any) => c.platform === "google")?.truth === "not_configured", ok)
+  const card = strip(raw("app/dashboard/campaigns/ads/ads-dashboard-client.tsx"))
+  check("TENANT ADS CARD — the badge text is the shared label (CONNECTION_TRUTH_LABEL), not a hand-written Connected", /CONNECTION_TRUTH_LABEL\[c\.truth\]/.test(card) && !/\?\s*"Connected"\s*:\s*"Not connected"/.test(card))
+
+  // Included (an entitlement) is not healthy (a health fact).
+  const pp = await quiet(() => load("lib/platform/provider-posture.ts"))
+  const probe = await quiet(() => pp.getBrokerageProviderReadiness(memSupabase({}), BID))
+  const included = probe.rows.find((r: any) => r.state === "live_platform")
+  if (!included) { console.log("  · §E2 no platform key is set in this environment, so no 'Included' row to judge — the health split is exercised with a planted key below") }
+  const envKey = (await quiet(() => load("lib/agentic-os/connector-probe.ts"))).PLATFORM_PROVIDER_KEYS as Record<string, string>
+  const planted = Object.entries(envKey).find(([p]) => probe.rows.some((r: any) => r.provider === p && (r.scope === "platform" || r.scope === "both")))
+  if (!planted) { check("§E2 a platform-provided provider with an env home exists to judge", false); return }
+  const [prov, envVar] = planted
+  const prior = process.env[envVar]; process.env[envVar] = "w157l-planted-platform-key"
+  try {
+    const healthy = (await quiet(() => pp.getBrokerageProviderReadiness(memSupabase({ self_heal_events: [] }), BID))).rows.find((r: any) => r.provider === prov)
+    const failing = (await quiet(() => pp.getBrokerageProviderReadiness(memSupabase({ self_heal_events: [{ id: "she-1", action: "provider_probe", subject: `platform_provider:${prov}`, brokerage_id: null, created_at: new Date().toISOString() }] }), BID))).rows.find((r: any) => r.provider === prov)
+    const unknown = (await quiet(() => pp.getBrokerageProviderReadiness(memSupabase({}, { refuse: { self_heal_events: "permission denied" } }), BID))).rows.find((r: any) => r.provider === prov)
+    check(`INCLUDED ≠ HEALTHY POSITIVE CONTROL — ${prov} with the platform key and no failed check reads Included, ready, 'no_failure_reported' (never 'working')`, healthy?.state === "live_platform" && healthy?.ready === true && healthy?.platformHealth === "no_failure_reported", healthy)
+    check(`INCLUDED ≠ HEALTHY NEGATIVE — the same lane after the platform's live probe FAILED stays Included (the entitlement) but is NOT ready and says it isn't working`, failing?.state === "live_platform" && failing?.ready === false && failing?.platformHealth === "failing" && /isn't working right now/.test(failing?.note ?? ""), failing)
+    check("INCLUDED ≠ HEALTHY — an unreadable health ledger reads 'unknown', never 'no failure reported'", unknown?.platformHealth === "unknown" && /couldn't be checked/.test(unknown?.note ?? ""), unknown)
+    const failingOther = (await quiet(() => pp.getBrokerageProviderReadiness(memSupabase({ self_heal_events: [{ id: "she-2", action: "provider_probe", subject: `platform_provider:${prov}`, brokerage_id: BID, created_at: new Date().toISOString() }] }), BID))).rows.find((r: any) => r.provider === prov)
+    check("INCLUDED ≠ HEALTHY — a TENANT-scoped probe row is not the platform's key failing (only brokerage_id null rows count)", failingOther?.platformHealth === "no_failure_reported", failingOther)
+  } finally { if (prior === undefined) delete process.env[envVar]; else process.env[envVar] = prior }
+}
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+/**
+ * THE PROVIDER-ERROR LEAK FINDER (published). Denominator: every tenant route and server action — `app/actions/**` and
+ * `app/api/**\/route.ts`, minus paths under superadmin / platform / cron / webhooks / internal and minus files gated by
+ * requireSuperadminAuth / requirePlatformStaff (platform staff may read provider detail). In each file that calls a provider
+ * (callConnector, callBatchDataMcp, fetch to an https host, or a function imported from @/lib/providers/* or
+ * @/lib/external/*), it tracks the identifiers bound to `await <provider fn>(…)` and flags a returned
+ * `error | message | detail | reason | description` property that relays `<id>.error | .message | .body | .data |
+ * .statusText | .detail | .raw` — directly or inside a template — unless it passes through the existing tenant presenter
+ * (handleError / presentTenantError / tenantCopyVerdict) or a provider-failure classifier (classifyTenantProviderFailure,
+ * redact*). BLIND SPOTS: an error relayed through a helper's return value, a catch block's `e.message`, a page that renders
+ * a provider object, and a provider call reached through a non-provider module are not seen.
+ */
+function providerErrorRelays(files: Array<{ path: string; src: string }>): { scanned: number; providerFiles: number; hits: string[] } {
+  const PROVIDER = /\b(callConnector|callBatchDataMcp|runPaidEgress)\s*\(|from\s+"@\/lib\/(providers|external)\/|fetch\(\s*[`"']https:\/\//
+  const SANITIZED = /\b(handleError|presentTenantError|tenantCopyVerdict|classifyTenantProviderFailure|redact\w*)\s*\(/
+  let providerFiles = 0
+  const hits: string[] = []
+  for (const { path, src: s } of files) {
+    if (/requireSuperadminAuth|requirePlatformStaff/.test(s) || !PROVIDER.test(s)) continue
+    providerFiles++
+    const fns = new Set(["callConnector", "callBatchDataMcp", "fetch"])
+    for (const m of s.matchAll(/import\s*\{([^}]*)\}\s*from\s*"@\/lib\/(?:providers|external)\/[^"]+"/g)) for (const n of m[1].split(",")) { const nm = n.trim().replace(/^type\s+/, "").split(/\s+as\s+/).pop(); if (nm) fns.add(nm) }
+    for (const m of s.matchAll(/const\s*\{([^}]*)\}\s*=\s*await\s+import\(\s*"@\/lib\/(?:providers|external)\/[^"]+"\s*\)/g)) for (const n of m[1].split(",")) { const nm = n.trim().split(/\s*:\s*/).pop(); if (nm) fns.add(nm) }
+    const ids = new Set<string>()
+    for (const m of s.matchAll(/(?:const|let)\s+(\w+)\s*(?::[^=]+)?=\s*await\s+(\w+)\s*(?:<[^>]*>)?\(/g)) if (fns.has(m[2])) ids.add(m[1])
+    if (!ids.size) continue
+    const alt = [...ids].join("|"), member = "(?:error|message|body|data|statusText|detail|raw)"
+    const RELAY = new RegExp(`\\b(?:error|message|detail|reason|description)\\s*:\\s*(?:\`[^\`]*\\$\\{[^}]*\\b(?:${alt})\\??\\.${member}\\b[^}]*\\}[^\`]*\`|(?:${alt})\\??\\.${member}\\b(?![\\w(]))`, "g")
+    for (const m of s.matchAll(RELAY)) {
+      const before = s.slice(Math.max(0, m.index! - 200), m.index!)
+      const lineStart = s.lastIndexOf("\n", m.index!) + 1
+      if (SANITIZED.test(s.slice(lineStart, m.index! + m[0].length + 40)) || /classifyTenantProviderFailure\(\s*\{[^}]*$/.test(before)) continue
+      hits.push(`${path}:${s.slice(0, m.index).split("\n").length}: ${m[0].slice(0, 80)}`)
+    }
+  }
+  return { scanned: files.length, providerFiles, hits }
+}
+
+async function sectionG() {
+  section("§G Provider errors and secret details never reach a tenant — the leak finder, its denominator, its control")
+  const { stripComments } = await import(pathToFileURL(join(process.cwd(), "scripts/strip-comments.ts")).href)
+  const { walkTs } = await import(pathToFileURL(join(process.cwd(), "scripts/runtime-roots.ts")).href)
+  const files = (walkTs(join(ROOT, "app")) as string[])
+    .map((f) => f.slice(ROOT.length + 1))
+    .filter((r) => (r.startsWith("app/actions/") || /^app\/api\/.*route\.ts$/.test(r)) && !/\/(superadmin|platform|cron|webhooks|internal)\//.test(r))
+    .map((r) => ({ path: r, src: stripComments(readFileSync(join(ROOT, r), "utf8")) as string }))
+  const res = providerErrorRelays(files)
+  check(`PROVIDER ERRORS — no tenant route / server action relays a provider's raw error (${res.scanned} tenant files scanned, ${res.providerFiles} call a provider; ${res.hits.length} raw relays)`, res.scanned > 300 && res.providerFiles > 10 && res.hits.length === 0, res.hits)
+  const planted = providerErrorRelays([{ path: "planted.ts", src: 'import { createCheckoutSession } from "@/lib/providers/payment"\nexport async function a() {\n  const checkout = await createCheckoutSession({})\n  return { success: false, error: checkout.error ?? "x" }\n}\nexport async function b() {\n  const checkout = await createCheckoutSession({})\n  return { success: false, error: handleError(checkout.error ?? "x", "c").error }\n}' }])
+  check("PROVIDER ERRORS POSITIVE CONTROL — the finder flags a planted raw `checkout.error` relay and passes the same relay through handleError", planted.hits.length === 1 && /planted\.ts:4/.test(planted.hits[0]), planted)
+  const errs = await quiet(() => load("lib/errors/index.ts"))
+  const stripeRaw = "Invalid API Key provided: sk_live_****************abcd"
+  const relayed = await quiet(async () => errs.handleError(stripeRaw, "w157l").error as string)
+  check("PROVIDER ERRORS DRIVEN — the presenter the fixed sites now use turns Stripe's key-bearing refusal into a plain sentence with a reference (no key fragment), and passes a plain refusal unchanged",
+    !/sk_live|\*\*\*\*/.test(relayed) && /reference|Ref/i.test(relayed) && (await quiet(async () => errs.handleError("Address is required", "w157l").error)) === "Address is required", relayed)
+}
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 async function sectionF() {
   section("§F the owner sheet — one dated list in release-critical order, owner SQL cited not pasted")
   const sheet = raw("docs/operations/WAVE157-OWNER-ACTION-SHEET.md")
@@ -450,6 +588,18 @@ async function sectionF() {
   check("F5 NEGATIVE — the sheet's SECURITY READBACK GREEN rewritten MET from a migration file reads NOT MET even with no blocker open", fv && fv.met === false, fv)
   check("F6 the sheet carries the R6 status line and it does not read APPLIED LIVE unless the rule accepts it", /^- R6 status:/m.test(sheet) && (rules.r6AppliedLive?.(sheet) === true || !/^- R6 status:\s*APPLIED LIVE/m.test(sheet)))
   check("F6 the sheet makes no release claim (one rule: releaseClaimAllowed)", lib.releaseClaimAllowed(sheet, false))
+  const migs = ["m1115", "m1120", "m1125", "m1185"]
+  const step5 = steps(sheet).find((s) => /^Step 5 /.test(s)) ?? ""
+  check(`F8 this wave's migrations are named in step 5 with their tables, and each is a file that exists (${migs.join(", ")})`,
+    migs.every((m) => step5.includes(m)) && ["sponsor_conversion_offers", "commission_settlement_payments", "agent_voice_consents", "privacy_acceptances", "privacy_notice"].every((t) => step5.includes(t))
+    && migs.every((m) => { try { return (readdirSync(join(ROOT, "supabase/migrations")) as string[]).some((f) => f.startsWith(`${m}-`)) } catch { return false } }))
+  const OWNER_ITEMS = ["D-ID", "ElevenLabs", "voice-consent-2026-11-30.pending", "gift provider contract", "plan-tier vendor ceiling", "PROVIDER_ACTIVATION", "survivorDoors", "RentCast", "Datafiniti", "Versium", "privacy notice text", "privacy_acceptances", "conversion consent wording and tier prices", "who pays commissions", "1099", "Global Privacy Control", "visitor-identification supplier", "font", "seven full days", "RESPA"]
+  const missingItems = OWNER_ITEMS.filter((w) => !sheet.includes(w))
+  check(`F9 every owner / counsel / commercial item the lanes named is on the sheet (${OWNER_ITEMS.length} items)`, missingItems.length === 0, missingItems)
+  const leadLines = sheet.split("\n").filter((l) => /Leadpipe/i.test(l))
+  check(`F10 Leadpipe appears only as REFERENCE ONLY — NEVER INTEGRATED, and never beside a claim of connection (${leadLines.length} lines)`,
+    leadLines.length >= 1 && leadLines.every((l) => /REFERENCE ONLY — NEVER INTEGRATED/.test(l) && !/\b(connected|integrated with|licensed|activated|enabled)\b/i.test(l.replace(/NEVER INTEGRATED/g, ""))), leadLines)
+  check("F10 POSITIVE CONTROL — a line that names Leadpipe as a connected supplier is caught", !["| Leadpipe | connected visitor feed |"].every((l) => /REFERENCE ONLY — NEVER INTEGRATED/.test(l)))
   check("F7 the live-today facts are dated from the 2026-11-30 read-back (five open buckets, listing-media 0 RESTRICTIVE, §R.6 not applied, 4 seed seats)",
     /2026-11-30 22:00:17 UTC/.test(sheet) && /agent-documents `open`/.test(sheet) && /0 RESTRICTIVE/.test(sheet) && /4 `users` typed `contact`/.test(sheet))
 }
@@ -459,7 +609,7 @@ async function main() {
   lib = await quiet(() => load("lib/platform/go-live-readiness.ts")).catch(() => ({}))
   rules = await quiet(() => load("scripts/release-rules.ts")).catch(() => ({}))
   if (typeof lib.releaseStateVerdict !== "function") { check("the release-state rule loads", false); }
-  else for (const [name, fn] of [["§A", sectionA], ["§B", sectionB], ["§C", sectionC], ["§D", sectionD], ["§E", sectionE], ["§F", sectionF]] as Array<[string, () => Promise<void>]>) {
+  else for (const [name, fn] of [["§A", sectionA], ["§B", sectionB], ["§C", sectionC], ["§D", sectionD], ["§E", sectionE], ["§E2", sectionE2], ["§G", sectionG], ["§F", sectionF]] as Array<[string, () => Promise<void>]>) {
     try { await fn() } catch (e) { check(`${name} ran to completion`, false, (e as Error)?.stack?.split("\n").slice(0, 4).join(" | ")) }
   }
   console.log(`\n${passed} passed, ${failed} failed`)
