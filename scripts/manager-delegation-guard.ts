@@ -125,7 +125,14 @@ function seams(over: Partial<{ authority: Partial<Record<string, number>>; affor
 const T1 = "11111111-1111-4111-8111-111111111111"
 const T2 = "22222222-2222-4222-8222-222222222222"
 const CAP = PREPARE_SELLER_APPOINTMENT_CAPABILITY
-const ask = (over: Record<string, unknown> = {}) => ({ brokerageId: T1, requestingManager: "ai_isa" as const, assignedManager: "listing_concierge" as const, capability: CAP, objective: "Prepare the listing appointment for contact c-1", inputEntities: { calendar_event_id: "ce-1", contact_id: "c-1" }, deadline: "2026-12-31T00:00:00Z", ...over })
+// THE DEFAULT DEADLINE IS RELATIVE TO THE RUN, NEVER A CALENDAR DATE. It was "2026-12-31T00:00:00Z". Every section that
+// does not hand the service a clock runs on the real one, and the service refuses a request whose deadline has already
+// passed (reviewDelegation, deadline_passed) — so from 2026-12-31 every such request in this proof would have been
+// refused and the proof red, with nothing changed. Thirty days ahead of the run, computed ONCE (the same value for every
+// request of the run). The refusal itself is asserted as a rule, with a clock on each side of one deadline, in B8b–B8c.
+const DAY_MS = 86_400_000
+const DEADLINE_AHEAD = new Date(Date.now() + 30 * DAY_MS).toISOString()
+const ask = (over: Record<string, unknown> = {}) => ({ brokerageId: T1, requestingManager: "ai_isa" as const, assignedManager: "listing_concierge" as const, capability: CAP, objective: "Prepare the listing appointment for contact c-1", inputEntities: { calendar_event_id: "ce-1", contact_id: "c-1" }, deadline: DEADLINE_AHEAD, ...over })
 
 async function missionFor(c: ReturnType<typeof memClient>, s: ReturnType<typeof seams>, over: Record<string, unknown> = {}) {
   const m = await createMission({ brokerageId: T1, objective: "List 12 homes this quarter", ownerManager: "listing_concierge", participatingManagers: ["ai_isa"], initialState: "ACTIVE", ...over }, c as any, s.mission)
@@ -194,6 +201,20 @@ async function main() {
     c.tables.missions[0].state = "COMPLETED"
     const terminal = await requestDelegation(ask({ missionId: m.id, authority: 1 }), c as any, s.deps)
     check("B11 a mission that does not exist in the tenant → mission_not_found; a terminal mission → mission_terminal", !gone.ok && gone.reason === "mission_not_found" && !terminal.ok && terminal.reason.startsWith("mission_terminal:COMPLETED"))
+  }
+  {
+    // B8 uses a deadline in 2020, which is past on any clock. THE RULE is about the request's clock and one deadline, so
+    // it is driven here through the service's own `now` (DelegationDeps.now — the reaper and the request share it), with
+    // the clock placed one second on each side of the SAME deadline. Section G's "fresh" request was dated 2026-12-01
+    // and asked on the real clock: it was refused from that day on, which is how this proof would first have gone red.
+    const c = memClient(); const s = seams()
+    const m = await missionFor(c, s)
+    const D = "2026-12-01T00:00:00Z"
+    const askedAt = (iso: string, k: number) => requestDelegation(ask({ missionId: m.id, authority: 1, deadline: D, inputEntities: { k } }), c as any, { ...s.deps, now: () => new Date(iso) })
+    const after = await askedAt("2026-12-01T00:00:01Z", 1)
+    check("B8b THE RULE, driven with the service's clock: a request made one second AFTER its deadline is refused (deadline_passed) and writes nothing", !after.ok && after.reason.startsWith("deadline_passed") && c.tables.manager_delegations.length === 0, JSON.stringify(after.ok ? { ok: true } : { reason: after.reason }))
+    const before = await askedAt("2026-11-30T23:59:59Z", 2)
+    check("B8c POSITIVE CONTROL: the same deadline one second BEFORE it is admitted — the refusal is the clock, not the date's spelling", before.ok && c.tables.manager_delegations.length === 1 && before.delegation.status === "REQUESTED")
   }
   {
     const c = memClient(); const s = seams({ afford: (cap) => cap !== "ai.generate" })
@@ -313,9 +334,14 @@ async function main() {
     const c = memClient(); const s = seams()
     const m = await missionFor(c, s)
     const now = new Date("2026-10-06T12:00:00Z")
-    const due = await requestDelegation(ask({ missionId: m.id, authority: 1, deadline: "2026-10-05T00:00:00Z" }), c as any, { ...s.deps, now: () => new Date("2026-10-01T00:00:00Z") })
-    const fresh = await requestDelegation(ask({ missionId: m.id, authority: 1, deadline: "2026-12-01T00:00:00Z", inputEntities: { k: 2 } }), c as any, s.deps)
-    const none = await requestDelegation(ask({ missionId: m.id, authority: 1, deadline: null, inputEntities: { k: 3 } }), c as any, s.deps)
+    // ONE timeline, all of it fixed: the three requests are ASKED on Oct 1 and the reaper SWEEPS on Oct 6. `fresh` used to
+    // be asked on the real clock while its deadline stayed 2026-12-01 — a waypoint: admitted until that day, refused
+    // (deadline_passed) from it, and the section died at "setup G". Its deadline is fresh against the SWEEP's clock, which
+    // is the thing G1 asserts; the asking clock is the service's own `now` seam, as `due` already used.
+    const asked = { ...s.deps, now: () => new Date("2026-10-01T00:00:00Z") }
+    const due = await requestDelegation(ask({ missionId: m.id, authority: 1, deadline: "2026-10-05T00:00:00Z" }), c as any, asked)
+    const fresh = await requestDelegation(ask({ missionId: m.id, authority: 1, deadline: "2026-12-01T00:00:00Z", inputEntities: { k: 2 } }), c as any, asked)
+    const none = await requestDelegation(ask({ missionId: m.id, authority: 1, deadline: null, inputEntities: { k: 3 } }), c as any, asked)
     if (!due.ok || !fresh.ok || !none.ok) throw new Error("setup G")
     await acceptDelegation({ brokerageId: T1, delegationId: due.delegation.id }, c as any, s.deps)
     await startDelegationWork({ brokerageId: T1, delegationId: due.delegation.id }, c as any, s.deps)
