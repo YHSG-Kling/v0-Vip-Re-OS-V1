@@ -378,7 +378,7 @@ export async function settleUnknownActions(
     const svc = client ?? createServiceClient()
     const now = opts.now ?? new Date()
     const { data: rows, error } = await svc.from("agent_action_ledger")
-      .select("id, channel, subject_type, subject_id, provider_ref, created_at, detail")
+      .select("id, channel, subject_type, subject_id, provider_ref, created_at, detail, action")
       .eq("brokerage_id", brokerageId).eq("status", "unknown")
       .order("created_at", { ascending: true }).limit(opts.limit ?? 100)
     if (error) {

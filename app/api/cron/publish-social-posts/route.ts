@@ -326,13 +326,15 @@ export async function GET(request: Request) {
           if (!post.user_id) throw new Error("platform=all names no author — whose accounts would it post to? Not posted")
           const { data: accounts, error: allAcctErr } = await supabase
             .from("social_media_accounts")
-            .select("platform, access_token, account_id")
+            .select("platform, access_token, account_id, user_id")
             .eq("brokerage_id", post.brokerage_id)
             .eq("user_id", post.user_id)
             .eq("is_active", true)
           if (allAcctErr) throw new Error(`the author's connected accounts could not be read (${allAcctErr.message}) — not posted`)
           // Stored tokens are enc:v1 envelopes (legacy plaintext passes through) — decrypt before use.
-          const targets = ((accounts ?? []) as Array<{ platform: string; access_token: string; account_id: string }>).map((a) => decryptSecretFields(a, ["access_token"]))
+          // 157C round 2: only connections that name a REAL provider identity (never the placeholder / a Page not yet chosen).
+          const { connectionIdentityVerdict: identityOf } = await import("@/lib/social/coordinated-posting")
+          const targets = ((accounts ?? []) as Array<{ platform: string; access_token: string; account_id: string; user_id: string | null }>).filter((a) => identityOf(a).ok).map((a) => decryptSecretFields(a, ["access_token"]))
           if (targets.length === 0) {
             await sentinelWrite(supabase, supabase.from("social_posts").update({
               status: "failed", error_message: "platform=all but no connected social accounts", updated_at: new Date().toISOString(),
@@ -404,13 +406,21 @@ export async function GET(request: Request) {
         // Step 3: SELECT social_media_accounts WHERE id = post.social_account_id
         const { data: account, error: accountError } = await supabase
           .from("social_media_accounts")
-          .select("platform, access_token, refresh_token, account_id")
+          .select("platform, access_token, refresh_token, account_id, user_id")
           .eq("id", post.social_account_id).eq("brokerage_id", post.brokerage_id) // wave 156 (156N): only the POST's tenant's token — social_account_id arrives from request bodies
           .eq("is_active", true)
           .maybeSingle()
 
         if (accountError || !account) {
           throw new Error(`No active account found for social_account_id: ${post.social_account_id}`)
+        }
+        // 157C round 2 — A TENANT CONNECTION MUST NAME A REAL PROVIDER IDENTITY. A row still carrying the connect placeholder (the
+        // user's own id), a Facebook login whose Page was never chosen, a personal profile or an unconfirmed identity reaches NO
+        // provider: the post fails here with the plain reason and the fix (lib/social/coordinated-posting.ts connectionIdentityVerdict).
+        {
+          const { connectionIdentityVerdict } = await import("@/lib/social/coordinated-posting")
+          const idv = connectionIdentityVerdict(account as { platform: string; account_id: string | null; user_id: string | null })
+          if (!idv.ok) throw new Error(`Not posted — ${idv.why}`)
         }
 
         // Step 4: Append required real-estate disclosures (brokerage name +
@@ -571,13 +581,21 @@ export async function GET(request: Request) {
         // 157C: a coordinated destination whose outcome is UNKNOWN (timed out after dispatch, or the ledger refused to replay an
         // unknown) is NOT "failed" — it may be live. It stays 'publishing' (the cron never re-picks it) until the reconciler above
         // has asked the provider; the ledger row is the truth it reads.
-        if (coordinated) {
+        // Round 2: the same for EVERY post whose ledger row says the outcome is unknown — a person's retry is then reconciled first
+        // (app/actions/social-media-automation.ts retryFailedPost → reconcileBeforeResend), never sent blind.
+        {
           const { isOutcomeUnknownError } = await import("@/lib/social/coordinated-posting")
-          if (isOutcomeUnknownError(postError?.message)) {
+          let unknownOnLedger = coordinated
+          if (!unknownOnLedger && isOutcomeUnknownError(postError?.message)) {
+            const { data: unk, error: unkErr } = await supabase.from("agent_action_ledger").select("id")
+              .eq("brokerage_id", post.brokerage_id).eq("action", "marketing.social.publish").eq("subject_id", post.id).eq("status", "unknown").limit(1)
+            unknownOnLedger = !unkErr && Array.isArray(unk) && unk.length > 0
+          }
+          if (unknownOnLedger && isOutcomeUnknownError(postError?.message)) {
             const { error: unknownErr } = await supabase.from("social_posts")
               .update({ status: "publishing", error_message: "Outcome unknown — the provider did not confirm. Checking with the provider before any retry; it will not be posted twice.", error_count: retryCount, updated_at: new Date().toISOString() })
               .eq("id", post.id).eq("brokerage_id", post.brokerage_id)
-            if (unknownErr) console.error(`[publish-social-posts] coordinated post ${post.id} unknown outcome NOT recorded: ${unknownErr.message}`)
+            if (unknownErr) console.error(`[publish-social-posts] post ${post.id} unknown outcome NOT recorded: ${unknownErr.message}`)
             results.push({ postId: post.id, status: "failed", platform: post.platform, error: "outcome unknown — reconciling" })
             continue
           }

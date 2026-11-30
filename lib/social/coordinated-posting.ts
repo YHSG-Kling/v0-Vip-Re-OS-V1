@@ -11,28 +11,28 @@
  *
  * TWO INDEPENDENT THINGS ARE MODELLED, and the first never grants the second:
  *   · CAMPAIGN REACH (`CoordinatedReach`) — one agent / chosen agents / a team / an office / eligible tenant-wide. Chosen by a
- *     permitted campaign creator, allowed only where the tenant setting enables that level.
+ *     permitted campaign creator, allowed only where the tenant / office / team setting enables it.
  *   · PUBLISHING AUTHORITY (`DestinationGrant`) — which connected destinations their OWNERS authorized. Only the person whose
- *     connection it is (social_media_accounts.user_id) can grant it; a tenant admin cannot grant it for someone else's account,
- *     and the grant is void if the account is re-pointed at another Page / profile (`account_ref`).
+ *     connection it is (social_media_accounts.user_id) can grant it, and the grant is void if the account is re-pointed.
  *
- * WHERE IT LIVES (no migration): one versioned tenant policy key, `brokerage_settings.settings.coordinated_posting`
- * (registered in lib/kernel/tenant-policy.ts TENANT_POLICY_SETTINGS_KEYS), written ONLY through mergeBrokerageSettings with the
- * session actor — so every switch and every opt-in leaves an immutable version row (who / when / previous value, LAW 5).
+ * THE SETTING AT THREE LEVELS (round 2): the workspace master switch (`enabled`, administrators) bounds everything; under it,
+ * `tenant_wide` (administrators) or individual offices / teams are turned on, and an office or team can be turned OFF inside a
+ * workspace-wide ON. A team's lead (teams.team_lead_id — a team is a mini brokerage) may turn THEIR OWN team on or off — never
+ * another team's, and a team switch never widens what the workspace turned off.
  *
- * THE PUBLISHER IS NOT DUPLICATED: a launch stages one ordinary `social_posts` row per publishable destination (the
- * destination owner's seat, account, platform; the source's campaign id; lineage flat on `post_brief`), and the EXISTING
- * cron (/api/cron/publish-social-posts) publishes it through the existing door (lib/social/publisher.ts
- * publishToSocialPlatform → withActionLedger). Before the provider is called, the cron asks `coordinatedEgressVerdict` (below)
- * again — the setting, the grant, the permission, the token, the seat, the tenant's standing and the approved content version
- * are re-read at SEND time, so OFF is enforced at the server-side send, not only at launch.
+ * WHERE IT LIVES (no migration): `brokerage_settings.settings.coordinated_posting`, a versioned tenant policy key
+ * (lib/kernel/tenant-policy.ts), written ONLY through mergeBrokerageSettings with the session actor.
  *
- * ONE RECEIPT PER DESTINATION AND CONTENT VERSION: the publish is ledgered under `coordinatedReceiptKey(tenant, account,
- * digest)` — not the child row's id — so a second child row for the same destination and version (a double launch, a replay)
- * REPLAYS the first provider id instead of posting twice. A timeout after dispatch settles the ledger row `unknown`; nothing
- * re-posts it until `reconcileCoordinatedUnknownPublishes` has asked the provider (Facebook Page feed) — found → the receipt is
- * recorded with the provider's id; proven absent → the ledger row is released for exactly one retry under the SAME key;
- * anything else → it stays unknown and visible ("held for a person"). An export / manual share is never a post.
+ * NOT AN IDENTICAL MASS BLAST (round 2): each opted-in sender's copy is a VARIANT for that sender and channel, drafted through
+ * the EXISTING refurbish rail (lib/repurpose/refurbish-run.ts draftCoordinatedSenderVariant: the sender's own voice brief, the
+ * one composer, the entitlement / spend gate, outbound compliance) and then the existing fair-housing gate, staged as THAT
+ * sender's draft to approve — never auto-approved on their behalf. A sender with no voice of their own on file gets the same
+ * approved text (the preview says "same text on every account"). Schedules are staggered through the ONE omnipresence planner.
+ *
+ * THE PUBLISHER IS NOT DUPLICATED: staged rows are ordinary social_posts rows the EXISTING cron publishes through the EXISTING door
+ * (lib/social/publisher.ts → withActionLedger). Before the provider is called the cron asks `coordinatedEgressVerdict` again.
+ * One receipt per destination and content version (`coordinatedReceiptKey`); a timeout is outcome-unknown and nothing re-sends
+ * it — not the cron, not a person's retry — until `reconcileSocialPublishLedger` has asked the provider.
  */
 import { createHash } from "node:crypto"
 import { mergeBrokerageSettings } from "@/lib/settings/brokerage-settings-merge"
@@ -45,6 +45,7 @@ export const COORDINATED_POSTING_POLICY_KEY = "coordinated_posting" as const
 /** post_brief.source on every staged destination row — the one marker the cron and the reconciler read. */
 export const COORDINATED_POST_SOURCE = "coordinated_posting" as const
 const RECEIPT_KEY_PREFIX = "social.fanout"
+const SOCIAL_PUBLISH_ACTION = "marketing.social.publish"
 
 // ─── the vocabulary ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -55,7 +56,6 @@ export interface CoordinatedReach {
   kind: ReachKind
   /** kind 'agents': the chosen users.id list (one agent = a list of one). */
   agentUserIds?: string[]
-  /** kind 'team'. */
   teamId?: string
   /** kind 'office' (users.location_id). */
   officeId?: string
@@ -64,33 +64,33 @@ export interface CoordinatedReach {
 export interface DestinationGrant {
   /** `${platform}:${account_id}` the owner authorized — a re-pointed connection voids the grant. */
   account_ref: string
-  /** social_media_accounts.user_id at grant time; the grant is honoured only while it is still the account's owner. */
   owner_user_id: string
   granted_by: string
   granted_at: string
   /** owner_opt_in — an agent-managed account; brokerage_controlled — a Page the tenant controls, granted by its connecting admin. */
   authority: "owner_opt_in" | "brokerage_controlled"
-  /** Which campaign reach kinds this destination accepts. */
   accept_reach: ReachKind[]
-  /** true = an approved campaign item may publish here without the owner approving each one; false = each lands pending. */
+  /** true = the SAME approved text may publish here without the owner approving each one. A drafted variant always waits. */
   auto_approve: boolean
 }
 
 export interface CoordinatedPostingSetting {
-  /** Tenant-wide: coordinated posting allowed at every reach level. */
+  /** The workspace master switch — OFF means nothing anywhere, whatever a team or office says. */
   enabled: boolean
-  /** Offices (location ids) where coordinated posting is allowed even while tenant-wide is off. */
+  /** On for every office and team (except those turned off below). */
+  tenant_wide: boolean
   office_ids: string[]
-  /** Teams where coordinated posting is allowed even while tenant-wide is off. */
   team_ids: string[]
-  /** Per-destination authorizations, keyed by social_media_accounts.id. */
+  /** Turned OFF inside a workspace-wide ON. */
+  off_office_ids: string[]
+  off_team_ids: string[]
   destinations: Record<string, DestinationGrant>
 }
 
-export const COORDINATED_POSTING_DEFAULT: CoordinatedPostingSetting = Object.freeze({ enabled: false, office_ids: [], team_ids: [], destinations: {} }) as CoordinatedPostingSetting
+export const COORDINATED_POSTING_DEFAULT: CoordinatedPostingSetting = Object.freeze({ enabled: false, tenant_wide: false, office_ids: [], team_ids: [], off_office_ids: [], off_team_ids: [], destinations: {} }) as CoordinatedPostingSetting
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v)
-const strList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x.length > 0) : [])
+const strList = (v: unknown): string[] => (Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === "string" && x.length > 0))] : [])
 
 /** PURE. Whatever is stored → the setting; anything malformed reads as OFF (never as on). */
 export function parseCoordinatedPostingSetting(raw: unknown): CoordinatedPostingSetting {
@@ -109,10 +109,13 @@ export function parseCoordinatedPostingSetting(raw: unknown): CoordinatedPosting
       }
     }
   }
-  return { enabled: raw.enabled === true, office_ids: strList(raw.office_ids), team_ids: strList(raw.team_ids), destinations }
+  const enabled = raw.enabled === true
+  // Round-1 rows stored only { enabled } meaning "on for the whole workspace" — read the same way.
+  const tenantWide = raw.tenant_wide === undefined ? enabled : raw.tenant_wide === true
+  return { enabled, tenant_wide: tenantWide, office_ids: strList(raw.office_ids), team_ids: strList(raw.team_ids), off_office_ids: strList(raw.off_office_ids), off_team_ids: strList(raw.off_team_ids), destinations }
 }
 
-/** Read the tenant's setting. A refused read is NOT "off by default" said quietly — it is a refusal the caller must honour. */
+/** Read the tenant's setting. A refused read is a refusal the caller must honour — never "off" said quietly. */
 export async function readCoordinatedPostingSetting(svc: Svc, brokerageId: string): Promise<{ ok: true; setting: CoordinatedPostingSetting } | { ok: false; error: string }> {
   const { data, error } = await svc.from("brokerage_settings").select("settings").eq("brokerage_id", brokerageId).maybeSingle()
   if (error) return { ok: false, error: `the workspace's coordinated-posting setting could not be read (${error.message})` }
@@ -120,24 +123,26 @@ export async function readCoordinatedPostingSetting(svc: Svc, brokerageId: strin
   return { ok: true, setting: parseCoordinatedPostingSetting(isObj(settings) ? settings[COORDINATED_POSTING_POLICY_KEY] : undefined) }
 }
 
-/** PURE. Does the tenant setting allow THIS reach? (OFF by default: nothing set → nothing allowed.) */
-export function reachAllowedBySetting(s: CoordinatedPostingSetting, reach: CoordinatedReach, facts: { recipientTeamIds?: Array<string | null>; recipientOfficeIds?: Array<string | null> } = {}): { allowed: boolean; why: string } {
-  if (s.enabled) return { allowed: true, why: "coordinated posting is on for the whole workspace" }
-  if (reach.kind === "tenant") return { allowed: false, why: "Coordinated posting across the whole workspace is turned off." }
-  if (reach.kind === "team") return reach.teamId && s.team_ids.includes(reach.teamId) ? { allowed: true, why: "on for this team" } : { allowed: false, why: "Coordinated posting is turned off for this team." }
-  if (reach.kind === "office") return reach.officeId && s.office_ids.includes(reach.officeId) ? { allowed: true, why: "on for this office" } : { allowed: false, why: "Coordinated posting is turned off for this office." }
-  // chosen agents: every chosen agent must sit in a team or office where it is on.
-  const teams = facts.recipientTeamIds ?? [], offices = facts.recipientOfficeIds ?? []
-  const n = Math.max(teams.length, offices.length)
-  if (n === 0) return { allowed: false, why: "Coordinated posting is turned off for this workspace." }
-  for (let i = 0; i < n; i++) {
-    const t = teams[i] ?? null, o = offices[i] ?? null
-    if (!((t && s.team_ids.includes(t)) || (o && s.office_ids.includes(o)))) return { allowed: false, why: "Coordinated posting is turned off for at least one chosen agent's team or office." }
-  }
-  return { allowed: true, why: "on for every chosen agent's team or office" }
+const OFF_WORKSPACE = "Coordinated posting is turned off for this workspace."
+
+/** PURE. Is coordinated posting on for ONE seat (its team / office) — bounded by the workspace master switch? */
+export function recipientAllowed(s: CoordinatedPostingSetting, seat: { teamId?: string | null; officeId?: string | null }): boolean {
+  if (!s.enabled) return false
+  if (seat.teamId && s.off_team_ids.includes(seat.teamId)) return false
+  if (seat.officeId && s.off_office_ids.includes(seat.officeId)) return false
+  return s.tenant_wide || (!!seat.teamId && s.team_ids.includes(seat.teamId)) || (!!seat.officeId && s.office_ids.includes(seat.officeId))
 }
 
-// ─── the destination: what it is and whether the provider lets us publish there ─────────────────────────────────────────
+/** PURE. Does the setting allow THIS reach level at all? (Each recipient is then checked by recipientAllowed.) OFF by default. */
+export function reachAllowedBySetting(s: CoordinatedPostingSetting, reach: CoordinatedReach): { allowed: boolean; why: string } {
+  if (!s.enabled) return { allowed: false, why: OFF_WORKSPACE }
+  if (reach.kind === "tenant") return s.tenant_wide ? { allowed: true, why: "on for the whole workspace" } : { allowed: false, why: "Coordinated posting is not on for the whole workspace — choose a team or office where it is on." }
+  if (reach.kind === "team") return reach.teamId && recipientAllowed(s, { teamId: reach.teamId }) ? { allowed: true, why: "on for this team" } : { allowed: false, why: "Coordinated posting is turned off for this team." }
+  if (reach.kind === "office") return reach.officeId && recipientAllowed(s, { officeId: reach.officeId }) ? { allowed: true, why: "on for this office" } : { allowed: false, why: "Coordinated posting is turned off for this office." }
+  return { allowed: true, why: "checked per chosen agent" }
+}
+
+// ─── the destination: identity, capability, permission ──────────────────────────────────────────────────────────────────
 
 /** The publishing permission each provider must have GRANTED (one of lib/social/oauth-config.ts SOCIAL_OAUTH_CONFIGS scopes). */
 export const PUBLISH_SCOPE_BY_PLATFORM: Readonly<Record<string, string>> = Object.freeze({
@@ -164,35 +169,44 @@ export interface DestinationAccount {
   is_active: boolean | null
 }
 
+type IdentityCode = "page_not_chosen" | "personal_profile" | "identity_unresolved"
+
+/**
+ * PURE. Does this connection name a REAL provider identity to post to? Reads only account_id (lib/social/tenant-connection.ts says
+ * what each form means). Used for EVERY tenant post by the publish cron, not only coordinated ones: a placeholder never reaches a
+ * provider.
+ */
+export function connectionIdentityVerdict(a: Pick<DestinationAccount, "platform" | "account_id" | "user_id">): { ok: true } | { ok: false; code: IdentityCode; why: string } {
+  const platform = String(a.platform ?? "").toLowerCase()
+  const id = String(a.account_id ?? "")
+  const meta = platform === "facebook" || platform === "instagram"
+  if (id.startsWith("personal:")) return { ok: false, code: "personal_profile", why: "This Facebook connection is a personal profile, not a Page. Facebook does not allow apps to post to personal timelines — share it yourself from the export." }
+  if (!id || (a.user_id && id === a.user_id) || id.startsWith("pending:")) {
+    return { ok: false, code: "page_not_chosen", why: meta ? `This ${platform === "instagram" ? "Instagram" : "Facebook"} connection has no Page chosen yet — choose the Page it posts to (Social → My accounts → Choose a Page).` : `This ${platform} connection never had the account to post to confirmed — connect ${platform} again.` }
+  }
+  if (id.startsWith("unresolved:")) {
+    return { ok: false, code: "identity_unresolved", why: platform === "pinterest" || platform === "google_business" ? `Posting to ${platform === "pinterest" ? "a Pinterest board" : "a Google Business location"} needs a board or location to be chosen, which is not supported yet.` : `We could not confirm which ${platform} account this is — it cannot post until it is connected again.` }
+  }
+  return { ok: true }
+}
+
 export type DestinationVerdict =
   | { route: "publish"; kind: "page" | "profile_api" | "channel"; why: string }
   | { route: "manual_share"; kind: "personal_profile"; why: string }
-  | { route: "refused"; code: "not_connected" | "page_not_chosen" | "permission_missing" | "permission_unverified" | "token_expired" | "unsupported_platform"; why: string }
+  | { route: "refused"; code: "not_connected" | "page_not_chosen" | "identity_unresolved" | "permission_missing" | "permission_unverified" | "token_expired" | "unsupported_platform"; why: string }
 
-/**
- * PURE. What this destination is and whether an API publish is possible. Human-readable `why` — no token, no provider error.
- * Facebook: a personal timeline is NOT publishable through the Meta API (Graph has no personal-timeline publish permission);
- * only a Page granted `pages_manage_posts` is. A personal profile is offered as a truthful manual share / export instead.
- */
+/** PURE. What this destination is and whether an API publish is possible. Human-readable `why` — no token, no provider error. */
 export function classifyDestination(a: DestinationAccount, now: Date): DestinationVerdict {
   const platform = String(a.platform ?? "").toLowerCase()
   if (!a.is_active) return { route: "refused", code: "not_connected", why: `This ${platform || "social"} account is not connected.` }
   const required = PUBLISH_SCOPE_BY_PLATFORM[platform]
   if (!required) return { route: "refused", code: "unsupported_platform", why: `Posting to ${platform || "this channel"} is not supported.` }
-  // The tenant connect stores the connecting user's id as a placeholder account id (app/api/social/oauth/[platform]/route.ts);
-  // until the real Page / profile id is chosen there is nothing to post TO.
-  if (!a.account_id || (a.user_id && a.account_id === a.user_id)) {
-    return platform === "facebook"
-      ? { route: "manual_share", kind: "personal_profile", why: "This Facebook connection is a personal profile, not a Page. Facebook does not allow apps to post to personal timelines — share it yourself from the export." }
-      : { route: "refused", code: "page_not_chosen", why: `This ${platform} connection never had the page or profile to post to chosen — reconnect it and pick one.` }
-  }
+  const idv = connectionIdentityVerdict(a)
+  if (!idv.ok) return idv.code === "personal_profile" ? { route: "manual_share", kind: "personal_profile", why: idv.why } : { route: "refused", code: idv.code, why: idv.why }
   const scopes = a.scope == null || !String(a.scope).trim() ? null : String(a.scope).split(/[\s,]+/).filter(Boolean)
-  if (platform === "facebook" && (!scopes || !scopes.includes(required))) {
-    return { route: "manual_share", kind: "personal_profile", why: "This Facebook connection cannot post to a Page (no Page publishing permission). Facebook does not allow apps to post to personal timelines — share it yourself from the export." }
-  }
-  if (scopes == null) return { route: "refused", code: "permission_unverified", why: `We cannot confirm this ${platform} account allows posting — reconnect it to grant posting permission.` }
-  if (!scopes.includes(required)) return { route: "refused", code: "permission_missing", why: `This ${platform} account was connected without posting permission — reconnect it and allow posting.` }
-  if (a.token_expires_at && Date.parse(a.token_expires_at) <= now.getTime()) return { route: "refused", code: "token_expired", why: `This ${platform} connection has expired — its owner needs to reconnect it.` }
+  if (scopes == null) return { route: "refused", code: "permission_unverified", why: `We cannot confirm this ${platform} account allows posting — connect it again to grant posting permission.` }
+  if (!scopes.includes(required)) return { route: "refused", code: "permission_missing", why: `This ${platform} account was connected without posting permission — connect it again and allow posting.` }
+  if (a.token_expires_at && Date.parse(a.token_expires_at) <= now.getTime()) return { route: "refused", code: "token_expired", why: `This ${platform} connection has expired — its owner needs to connect it again.` }
   return { route: "publish", kind: platform === "facebook" ? "page" : platform === "youtube" ? "channel" : "profile_api", why: platform === "facebook" ? "a Facebook Page with posting permission" : `${platform} with posting permission` }
 }
 
@@ -200,7 +214,7 @@ export function classifyDestination(a: DestinationAccount, now: Date): Destinati
 export function grantCovers(g: DestinationGrant | undefined, a: DestinationAccount, reach: ReachKind): { ok: boolean; why: string } {
   if (!g) return { ok: false, why: "Its owner has not opted this account in to coordinated posts." }
   if (!a.user_id || g.owner_user_id !== a.user_id || g.granted_by !== a.user_id) return { ok: false, why: "This account's opt-in was not given by the account's owner." }
-  if (g.account_ref !== `${String(a.platform).toLowerCase()}:${a.account_id ?? ""}`) return { ok: false, why: "This account was reconnected to a different page or profile since its owner opted in — the owner must opt in again." }
+  if (g.account_ref !== `${String(a.platform).toLowerCase()}:${a.account_id ?? ""}`) return { ok: false, why: "This account was connected to a different page or profile since its owner opted in — the owner must opt in again." }
   if (!g.accept_reach.includes(reach)) return { ok: false, why: `Its owner accepts coordinated posts only from ${g.accept_reach.length ? g.accept_reach.join(" / ") : "no"} campaigns.` }
   return { ok: true, why: g.authority === "brokerage_controlled" ? "a brokerage-controlled page authorized by its connecting admin" : "opted in by its owner" }
 }
@@ -226,23 +240,40 @@ export function isOutcomeUnknownError(error: string | null | undefined): boolean
 
 export interface CoordinatedActor { userId: string; brokerageId: string; userType: string | null }
 
+/** Who the viewer is FOR THIS FEATURE — the one answer the panel and the server doors share (round 2, item 3). */
+export async function coordinatedViewer(svc: Svc, actor: CoordinatedActor): Promise<{ ok: true; isAdmin: boolean; ledTeamIds: string[] } | { ok: false; error: string }> {
+  const t = String(actor.userType ?? "").toLowerCase()
+  const admin = await resolveTenantAdmin(svc as never, actor.userId, { user_type: actor.userType, brokerage_id: actor.brokerageId })
+  if (!admin.ok) return { ok: false, error: "Your permissions could not be checked right now." }
+  const { data, error } = await svc.from("teams").select("id, team_lead_id, brokerage_id, deleted_at").eq("brokerage_id", actor.brokerageId).eq("team_lead_id", actor.userId)
+  if (error) return { ok: false, error: "Your team could not be checked right now." }
+  const ledTeamIds = ((data ?? []) as Array<{ id: string; deleted_at?: string | null }>).filter((r) => !r.deleted_at).map((r) => r.id)
+  // A compliance officer reviews; a team_lead seat leads a team, not the workspace (TENANT_ADMIN_USER_TYPES admits both).
+  return { ok: true, isAdmin: admin.isTenantAdmin && t !== "team_lead" && t !== "compliance_officer", ledTeamIds }
+}
+
 /**
- * Who may coordinate a post across OTHER agents' channels. SEAM FOR LANE 157B: this reads the EXISTING tenant-admin rule
- * (resolveTenantAdmin — user_type or a pinned role grant) and the team lead anchor (teams.team_lead_id); a delegated
- * marketing-staff grant ("prepares for one agent") is 157B's and is NOT read here — preparing for one agent never becomes
- * reach over the others. A compliance officer reviews; they do not publish.
+ * Who may coordinate a post across OTHER agents' channels. SEAM FOR LANE 157B: reads the EXISTING tenant-admin rule and the team
+ * lead anchor (teams.team_lead_id); a delegated marketing-staff grant ("prepares for one agent") is 157B's and is NOT read here —
+ * preparing for one agent never becomes reach over the others. A compliance officer reviews; they do not publish.
  */
 async function creatorAuthority(svc: Svc, actor: CoordinatedActor, reach: CoordinatedReach): Promise<{ ok: true; basis: string } | { ok: false; why: string }> {
   if (String(actor.userType ?? "").toLowerCase() === "compliance_officer") return { ok: false, why: "A compliance officer reviews marketing; they cannot launch a coordinated post." }
-  const admin = await resolveTenantAdmin(svc as never, actor.userId, { user_type: actor.userType, brokerage_id: actor.brokerageId })
-  if (!admin.ok) return { ok: false, why: "Your permissions could not be checked right now — nothing was sent." }
-  if (admin.isTenantAdmin && String(actor.userType ?? "").toLowerCase() !== "team_lead") return { ok: true, basis: `tenant admin (${admin.via})` }
-  // A team lead coordinates within the team they lead — anchored on teams.team_lead_id, never the seat name.
-  if (reach.kind !== "team" || !reach.teamId) return { ok: false, why: "Only a workspace administrator can coordinate a post beyond a single team." }
-  const { data: team, error } = await svc.from("teams").select("id, team_lead_id, brokerage_id").eq("id", reach.teamId).eq("brokerage_id", actor.brokerageId).maybeSingle()
-  if (error) return { ok: false, why: "Your team could not be checked right now — nothing was sent." }
-  if (!team || (team as { team_lead_id?: string | null }).team_lead_id !== actor.userId) return { ok: false, why: "Only this team's lead or a workspace administrator can coordinate a post to this team." }
-  return { ok: true, basis: "the team's lead" }
+  const v = await coordinatedViewer(svc, actor)
+  if (!v.ok) return { ok: false, why: `${v.error} Nothing was sent.` }
+  if (v.isAdmin) return { ok: true, basis: "workspace administrator" }
+  if (reach.kind === "team" && reach.teamId && v.ledTeamIds.includes(reach.teamId)) return { ok: true, basis: "the team's lead" }
+  return { ok: false, why: reach.kind === "team" ? "Only this team's lead or a workspace administrator can coordinate a post to this team." : "Only a workspace administrator can coordinate a post beyond a single team." }
+}
+
+// ─── the per-sender variant (the existing generation rails) ─────────────────────────────────────────────────────────────
+
+export type SenderVariant = { ok: true; text: string; voiceVersion: string } | { ok: false; reason: string; sameText: boolean }
+export interface VariantDeps {
+  /** Does this sender have a voice of their OWN on file? Production: lib/repurpose/refurbish-run.ts senderHasOwnVoice. No model call. */
+  hasOwnVoice?: (svc: Svc, brokerageId: string, userId: string) => Promise<boolean>
+  /** Draft the variant. Production: lib/repurpose/refurbish-run.ts draftCoordinatedSenderVariant (voice + composer + spend + compliance). */
+  draft?: (svc: Svc, a: { brokerageId: string; senderUserId: string; platform: string; approvedText: string }) => Promise<SenderVariant>
 }
 
 // ─── the planner (preview + launch) ─────────────────────────────────────────────────────────────────────────────────────
@@ -255,10 +286,10 @@ export interface PlannedDestination {
   ownerName: string | null
   route: "publish" | "manual_share" | "refused" | "duplicate"
   why: string
-  /** route publish: when it is scheduled and whether it waits for its owner's approval. */
   scheduledFor?: string | null
   awaitsOwnerApproval?: boolean
-  /** route manual_share: what the person shares themselves (an export is NOT a post). */
+  /** What this sender's copy will be: their own variant, or the same approved text. */
+  copy?: "sender_variant" | "same_text"
   export?: { text: string; mediaUrls: string[] }
   stagedPostId?: string | null
 }
@@ -267,7 +298,7 @@ export type PlanResult =
   | { ok: true; launched: boolean; sourcePostId: string; digest: string; reach: CoordinatedReach; destinations: PlannedDestination[]; staged: number; notes: string[] }
   | { ok: false; error: string }
 
-export interface PlanDeps {
+export interface PlanDeps extends VariantDeps {
   now?: Date
   /** The fair-housing / brand gate (production: lib/kernel/marketing/real-estate-compliance-gate.ts runComplianceGate). */
   complianceGate?: (i: { content: string; brokerageId: string; authorUserId: string }) => Promise<{ passed: boolean; requiresHumanReview: boolean; violations: Array<{ detail: string }> }>
@@ -277,12 +308,19 @@ async function defaultComplianceGate(i: { content: string; brokerageId: string; 
   const { runComplianceGate } = await import("@/lib/kernel/marketing/real-estate-compliance-gate")
   return runComplianceGate({ content: i.content, brokerageId: i.brokerageId, authorUserId: i.authorUserId, contentType: "social_post" })
 }
+async function defaultHasOwnVoice(svc: Svc, brokerageId: string, userId: string): Promise<boolean> {
+  const { senderHasOwnVoice } = await import("@/lib/repurpose/refurbish-run")
+  return senderHasOwnVoice(svc, brokerageId, userId)
+}
+async function defaultDraft(svc: Svc, a: { brokerageId: string; senderUserId: string; platform: string; approvedText: string }): Promise<SenderVariant> {
+  const { draftCoordinatedSenderVariant } = await import("@/lib/repurpose/refurbish-run")
+  return draftCoordinatedSenderVariant(svc, a)
+}
 
 /**
- * PREVIEW (launch=false) or LAUNCH (launch=true) a coordinated post. The tenant and the creator come from the caller's SESSION
- * (`actor`); `sourcePostId` and `reach` are the only request facts, and both are re-read / re-checked inside this tenant.
- * Preview writes nothing and lists the REAL destinations with their verdicts. Launch stages one scheduled social_posts row per
- * publishable destination (idempotent: a destination already carrying this source is `duplicate`, never staged twice).
+ * PREVIEW (launch=false) or LAUNCH (launch=true) a coordinated post. The tenant and creator come from the caller's SESSION
+ * (`actor`); `sourcePostId` and `reach` are the only request facts, re-read / re-checked inside this tenant. Preview writes
+ * nothing and calls no model. Launch stages one scheduled social_posts row per publishable destination (idempotent).
  */
 export async function planCoordinatedPost(svc: Svc, actor: CoordinatedActor, input: { sourcePostId: string; reach: CoordinatedReach; launch: boolean }, deps: PlanDeps = {}): Promise<PlanResult> {
   const now = deps.now ?? new Date()
@@ -302,30 +340,30 @@ export async function planCoordinatedPost(svc: Svc, actor: CoordinatedActor, inp
   if (source.approval_status !== "approved" || !source.approved_by) return { ok: false, error: "This post has not been approved yet — approve it before coordinating it." }
   if (["cancelled", "failed"].includes(String(source.status))) return { ok: false, error: `This post is ${source.status} — it cannot be coordinated.` }
 
-  // FAIR HOUSING / BRAND: the existing gate, on the exact text that would go out. A blocker holds the whole campaign.
-  const gate = await (deps.complianceGate ?? defaultComplianceGate)({ content: String(source.content ?? ""), brokerageId: actor.brokerageId, authorUserId: String(source.user_id ?? actor.userId) })
+  const complianceGate = deps.complianceGate ?? defaultComplianceGate
+  const gate = await complianceGate({ content: String(source.content ?? ""), brokerageId: actor.brokerageId, authorUserId: String(source.user_id ?? actor.userId) })
   if (!gate.passed) return { ok: false, error: `Held for compliance review before anything is sent: ${gate.violations.map((v) => v.detail).slice(0, 2).join(" ")}` }
 
-  // THE SETTING (OFF by default) — read before the recipients, so OFF writes nothing and lists nothing.
   const set = await readCoordinatedPostingSetting(svc, actor.brokerageId)
   if (!set.ok) return { ok: false, error: "Coordinated posting could not be checked right now — nothing was sent." }
+  const lvl = reachAllowedBySetting(set.setting, reach)
+  if (!lvl.allowed) return { ok: false, error: `${lvl.why} An administrator can turn on "Allow coordinated posting across authorized agent channels" in Social settings.` }
 
-  // RECIPIENTS — active seats of THIS tenant only.
   let uq = svc.from("users").select("id, first_name, last_name, status, deleted_at, brokerage_id, team_id, location_id").eq("brokerage_id", actor.brokerageId)
   if (reach.kind === "team") uq = uq.eq("team_id", reach.teamId ?? "")
   else if (reach.kind === "office") uq = uq.eq("location_id", reach.officeId ?? "")
   else if (reach.kind === "agents") uq = uq.in("id", (reach.agentUserIds ?? []).filter(Boolean).slice(0, 500))
   const { data: users, error: usersErr } = await uq
   if (usersErr) return { ok: false, error: "The agents in this group could not be read — nothing was sent." }
-  const seats = ((users ?? []) as Array<Record<string, any>>).filter((u) => u.brokerage_id === actor.brokerageId && !u.deleted_at && (u.status == null || u.status === "active"))
+  const active = ((users ?? []) as Array<Record<string, any>>).filter((u) => u.brokerage_id === actor.brokerageId && !u.deleted_at && (u.status == null || u.status === "active"))
   const notes: string[] = []
   if (reach.kind === "agents") {
-    const missing = (reach.agentUserIds ?? []).filter((id) => !seats.some((s) => s.id === id))
+    const missing = (reach.agentUserIds ?? []).filter((id) => !active.some((s) => s.id === id))
     if (missing.length) notes.push(`${missing.length} chosen ${missing.length === 1 ? "person is" : "people are"} not an active agent in this workspace and ${missing.length === 1 ? "was" : "were"} left out.`)
   }
-  const allowed = reachAllowedBySetting(set.setting, reach, { recipientTeamIds: seats.map((s) => s.team_id ?? null), recipientOfficeIds: seats.map((s) => s.location_id ?? null) })
-  if (!allowed.allowed) return { ok: false, error: `${allowed.why} An administrator can turn on "Allow coordinated posting across authorized agent channels" in Social settings.` }
-  if (seats.length === 0) return { ok: true, launched: false, sourcePostId: source.id, digest: coordinatedContentDigest(source), reach, destinations: [], staged: 0, notes: [...notes, "No active agents are in this group."] }
+  const seats = active.filter((u) => recipientAllowed(set.setting, { teamId: u.team_id ?? null, officeId: u.location_id ?? null }))
+  if (seats.length < active.length) notes.push(`${active.length - seats.length} agent(s) are in a team or office where coordinated posting is off and were left out.`)
+  if (seats.length === 0) return { ok: true, launched: false, sourcePostId: source.id, digest: coordinatedContentDigest(source), reach, destinations: [], staged: 0, notes: [...notes, "No agent in this group can receive coordinated posts."] }
 
   const seatIds = seats.map((s) => s.id as string)
   const nameOf = new Map(seats.map((s) => [s.id as string, `${s.first_name ?? ""} ${s.last_name ?? ""}`.trim() || null]))
@@ -333,9 +371,8 @@ export async function planCoordinatedPost(svc: Svc, actor: CoordinatedActor, inp
     .select("id, brokerage_id, user_id, agent_id, platform, account_id, account_name, scope, token_expires_at, is_active")
     .eq("brokerage_id", actor.brokerageId).in("user_id", seatIds)
   if (acctErr) return { ok: false, error: "The connected accounts could not be read — nothing was sent." }
-  const accounts = ((accts ?? []) as DestinationAccount[]).filter((a) => a.brokerage_id === actor.brokerageId)
+  const accounts = ((accts ?? []) as DestinationAccount[]).filter((a) => a.brokerage_id === actor.brokerageId && a.is_active !== false)
 
-  // DEDUP — what already carried this source (any destination), and what each destination got from this campaign lately.
   const digest = coordinatedContentDigest(source)
   const { data: prior, error: priorErr } = await svc.from("social_posts")
     .select("id, social_account_id, status, approval_status, created_at, marketing_campaign_id, post_brief")
@@ -344,7 +381,7 @@ export async function planCoordinatedPost(svc: Svc, actor: CoordinatedActor, inp
   const { loadFollowupPolicy } = await import("@/lib/ai-isa/followup-policy")
   const gapHours = (await loadFollowupPolicy(svc as never, actor.brokerageId)).policy.guardrails.minHoursBetweenTouches
   const windowStart = now.getTime() - gapHours * 3_600_000
-  const live = ((prior ?? []) as Array<Record<string, any>>).filter((p) => !["cancelled"].includes(String(p.status)) && p.approval_status !== "rejected")
+  const live = ((prior ?? []) as Array<Record<string, any>>).filter((p) => p.status !== "cancelled" && p.approval_status !== "rejected")
   const duplicateWhy = (accountId: string): string | null => {
     for (const p of live) {
       if (p.social_account_id !== accountId) continue
@@ -355,8 +392,6 @@ export async function planCoordinatedPost(svc: Svc, actor: CoordinatedActor, inp
     return null
   }
 
-  // SCHEDULE — per OWNER, through the ONE omnipresence planner (the tenant's own fatigue floor between one owner's channels).
-  const { planOmnipresenceSchedule } = await import("@/lib/repurpose/omnipresence-plan")
   const destinations: PlannedDestination[] = []
   const publishable: Array<{ a: DestinationAccount; grant: DestinationGrant }> = []
   for (const a of accounts) {
@@ -371,25 +406,62 @@ export async function planCoordinatedPost(svc: Svc, actor: CoordinatedActor, inp
     if (dup) { destinations.push({ ...base, route: "duplicate", why: dup }); continue }
     publishable.push({ a, grant: grant as DestinationGrant })
   }
+
+  // SCHEDULE — the ONE omnipresence planner per owner (the tenant's fatigue floor between one owner's channels), each owner's
+  // first slot offset by an even share of that same floor, so N senders spread across one fatigue window, never one minute.
+  const { planOmnipresenceSchedule } = await import("@/lib/repurpose/omnipresence-plan")
   const byOwner = new Map<string, Array<{ a: DestinationAccount; grant: DestinationGrant }>>()
   for (const p of publishable) byOwner.set(p.a.user_id as string, [...(byOwner.get(p.a.user_id as string) ?? []), p])
   const slotOf = new Map<string, string>()
-  for (const group of byOwner.values()) {
-    for (const s of planOmnipresenceSchedule({ platforms: group.map((g) => g.a.id), sourceKey: `social_post:${source.id}`, carried: [], now, gapHours })) if (s.at) slotOf.set(s.platform, s.at)
-  }
+  const owners = [...byOwner.keys()].sort()
+  owners.forEach((owner, i) => {
+    const offsetMs = owners.length > 1 ? Math.round((i * gapHours * 3_600_000) / owners.length) : 0
+    for (const s of planOmnipresenceSchedule({ platforms: byOwner.get(owner)!.map((g) => g.a.id), sourceKey: `social_post:${source.id}`, carried: [], now: new Date(now.getTime() + offsetMs), gapHours })) if (s.at) slotOf.set(s.platform, s.at)
+  })
 
+  // WHOSE VOICE — read (no model call) for every sender; the preview says plainly what each account will carry.
+  const hasOwnVoice = deps.hasOwnVoice ?? defaultHasOwnVoice
+  const ownVoice = new Map<string, boolean>()
+  for (const owner of owners) {
+    let own = false
+    try { own = await hasOwnVoice(svc, actor.brokerageId, owner) } catch { own = false }
+    ownVoice.set(owner, own)
+  }
+  if (publishable.length > 0 && owners.every((o) => !ownVoice.get(o))) notes.push("Same text on every account — none of these agents has a voice of their own on file, so the approved text is used as is.")
+
+  const draft = deps.draft ?? defaultDraft
   let staged = 0
   for (const { a, grant } of publishable) {
-    const awaitsOwnerApproval = !grant.auto_approve || gate.requiresHumanReview
-    const entry: PlannedDestination = { accountId: a.id, platform: a.platform, accountName: a.account_name ?? null, ownerUserId: a.user_id, ownerName: a.user_id ? nameOf.get(a.user_id) ?? null : null, route: "publish", why: grant.authority === "brokerage_controlled" ? "Brokerage page — authorized by its connecting administrator." : awaitsOwnerApproval ? "Opted in — waits for its owner to approve this post." : "Opted in — its owner pre-approved coordinated posts.", scheduledFor: slotOf.get(a.id) ?? now.toISOString(), awaitsOwnerApproval }
+    const owner = a.user_id as string
+    let content = String(source.content ?? "")
+    let copy: "sender_variant" | "same_text" = ownVoice.get(owner) ? "sender_variant" : "same_text"
+    let variantVersion: string | null = null
+    let why = ""
+    if (copy === "sender_variant" && input.launch) {
+      const v = await draft(svc, { brokerageId: actor.brokerageId, senderUserId: owner, platform: String(a.platform).toLowerCase(), approvedText: content })
+      if (v.ok) {
+        // THE EXISTING FAIR-HOUSING GATE on the exact words this sender will publish.
+        const vg = await complianceGate({ content: v.text, brokerageId: actor.brokerageId, authorUserId: owner })
+        if (vg.passed) { content = v.text; variantVersion = v.voiceVersion }
+        else { copy = "same_text"; why = " Their drafted variant was held by the fair-housing gate, so the approved text is used." }
+      } else { copy = "same_text"; why = ` ${v.reason} — the approved text is used.` }
+    }
+    // A drafted variant ALWAYS waits for its sender; the same approved text may go without asking only where the owner said so.
+    const awaitsOwnerApproval = copy === "sender_variant" || !grant.auto_approve || gate.requiresHumanReview
+    const entry: PlannedDestination = {
+      accountId: a.id, platform: a.platform, accountName: a.account_name ?? null, ownerUserId: owner, ownerName: nameOf.get(owner) ?? null, route: "publish", copy,
+      why: `${copy === "sender_variant" ? "A version in this agent's own voice, for them to approve." : grant.authority === "brokerage_controlled" ? "Brokerage page — the approved text." : awaitsOwnerApproval ? "The approved text — waits for its owner to approve." : "The approved text — its owner pre-approved coordinated posts."}${why}`,
+      scheduledFor: slotOf.get(a.id) ?? now.toISOString(), awaitsOwnerApproval,
+    }
     if (input.launch) {
+      const childDigest = coordinatedContentDigest({ content, media_urls: source.media_urls ?? [], hashtags: source.hashtags ?? [] })
       const { data: row, error: insErr } = await svc.from("social_posts").insert({
         brokerage_id: actor.brokerageId,
-        user_id: a.user_id,
+        user_id: owner,
         agent_id: a.agent_id ?? null,
         social_account_id: a.id,
         platform: String(a.platform).toLowerCase(),
-        content: source.content,
+        content,
         media_urls: source.media_urls ?? [],
         hashtags: source.hashtags ?? [],
         post_type: source.post_type ?? "custom",
@@ -401,12 +473,16 @@ export async function planCoordinatedPost(svc: Svc, actor: CoordinatedActor, inp
         approved_by: awaitsOwnerApproval ? null : source.approved_by,
         approved_at: awaitsOwnerApproval ? null : source.approved_at,
         brand_compliance_passed: true,
-        ai_generated: false,
-        // Lineage FLAT on post_brief (PostgREST `post_brief->>key` reads one level): the cron's egress check reads these.
+        ai_generated: copy === "sender_variant",
+        // Lineage FLAT on post_brief (PostgREST `post_brief->>key` reads one level). Set by THIS code only — a model's output is
+        // the `content` string and nothing else: it can never set the tenant, the account, the owner or the approval.
         post_brief: {
           source: COORDINATED_POST_SOURCE,
           coordinated_source_post_id: source.id,
           coordinated_digest: digest,
+          coordinated_copy: copy,
+          coordinated_copy_digest: childDigest,
+          coordinated_voice_version: variantVersion,
           coordinated_reach: reach.kind,
           coordinated_reach_ref: reach.teamId ?? reach.officeId ?? null,
           coordinated_by: actor.userId,
@@ -429,7 +505,7 @@ export async function planCoordinatedPost(svc: Svc, actor: CoordinatedActor, inp
       actor: { type: "user", userId: actor.userId }, subject: { type: "social_post", id: source.id, ref: `coordinated:${reach.kind}:${reach.teamId ?? reach.officeId ?? ""}` },
       reasonCode: "SCHEDULED_CONTENT_PUBLISH", reasonDetail: `coordinated post staged to ${staged} authorized destination(s) (${who.basis})`.slice(0, 500),
       cycle: `coordinated:${source.id}:${digest.slice(0, 16)}:${reach.kind}:${reach.teamId ?? reach.officeId ?? ""}`, systemSource: "coordinated_posting", policyKey: COORDINATED_POSTING_POLICY_KEY,
-      detail: { coordinated: { source_post_id: source.id, digest, reach, staged, destinations: destinations.map((d) => ({ account: d.accountId, route: d.route })) } },
+      detail: { coordinated: { source_post_id: source.id, digest, reach, staged, destinations: destinations.map((d) => ({ account: d.accountId, route: d.route, copy: d.copy ?? null })) } },
     }).catch((e: unknown) => ({ recorded: false, error: e instanceof Error ? e.message : String(e) }))
     if (!r.recorded) notes.push("The launch decision could not be recorded in the activity ledger (the posts are still staged).")
   }
@@ -442,6 +518,27 @@ export type EgressVerdict =
   | { ok: true; idempotencyKey: string; detail: Record<string, unknown> }
   | { ok: false; why: string; final: boolean }
 
+/** THE SPONSOR / SEAT SEAM (named for lane 157E): may this destination owner's seat send right now? */
+export type SeatStandingCheck = (svc: Svc, a: { brokerageId: string; ownerUserId: string }) => Promise<{ ok: true; seat: { team_id: string | null; location_id: string | null } } | { ok: false; why: string; final: boolean }>
+
+/** The default standing: the owner's seat is active in THIS workspace and the workspace's own status is active. */
+export const seatAndWorkspaceStanding: SeatStandingCheck = async (svc, a) => {
+  const { data: owner, error: ownerErr } = await svc.from("users").select("id, status, deleted_at, brokerage_id, team_id, location_id").eq("id", a.ownerUserId).maybeSingle()
+  if (ownerErr) return { ok: false, final: false, why: "The account owner's seat could not be re-checked — held, not sent." }
+  const o = owner as Record<string, any> | null
+  if (!o || o.brokerage_id !== a.brokerageId || o.deleted_at || (o.status != null && o.status !== "active")) return { ok: false, final: true, why: "The account owner's seat is no longer active in this workspace." }
+  const { data: brk, error: brkErr } = await svc.from("brokerages").select("id, status").eq("id", a.brokerageId).maybeSingle()
+  if (brkErr) return { ok: false, final: false, why: "The workspace's plan could not be re-checked — held, not sent." }
+  const bs = (brk as { status?: string | null } | null)?.status
+  if (!brk || (bs != null && bs !== "active")) return { ok: false, final: false, why: "The workspace's plan is not active — coordinated posts are paused until it is." }
+  return { ok: true, seat: { team_id: o.team_id ?? null, location_id: o.location_id ?? null } }
+}
+
+export interface CoordinatedEgressOptions {
+  /** Lane 157E wires the sponsorship check here (wrapping seatAndWorkspaceStanding). Default: seatAndWorkspaceStanding. */
+  seatStanding?: SeatStandingCheck
+}
+
 /** Is this social_posts row a coordinated destination row? */
 export function isCoordinatedPost(post: { post_brief?: unknown }): boolean {
   return isObj(post.post_brief) && post.post_brief.source === COORDINATED_POST_SOURCE
@@ -449,28 +546,22 @@ export function isCoordinatedPost(post: { post_brief?: unknown }): boolean {
 
 /**
  * Re-check everything a coordinated destination row was staged under, immediately before the provider is called. Fails CLOSED:
- * any read that cannot run refuses (final=false → the row stays for a later tick; final=true → the authorization is gone).
+ * any read that cannot run refuses (final=false → held for a later tick; final=true → the authorization is gone).
  */
-export async function coordinatedEgressVerdict(svc: Svc, post: Record<string, any>, now: Date = new Date()): Promise<EgressVerdict> {
+export async function coordinatedEgressVerdict(svc: Svc, post: Record<string, any>, now: Date = new Date(), opts: CoordinatedEgressOptions = {}): Promise<EgressVerdict> {
   const b = (post.post_brief ?? {}) as Record<string, any>
   const brokerageId = String(post.brokerage_id ?? "")
-  if (!brokerageId || !post.social_account_id) return { ok: false, final: true, why: "This coordinated post names no workspace or account." }
+  if (!brokerageId || !post.social_account_id || !post.user_id) return { ok: false, final: true, why: "This coordinated post names no workspace, account or owner." }
   const set = await readCoordinatedPostingSetting(svc, brokerageId)
   if (!set.ok) return { ok: false, final: false, why: "Coordinated posting could not be re-checked — held, not sent." }
   const reachKind = String(b.coordinated_reach ?? "") as ReachKind
   const reach: CoordinatedReach = { kind: reachKind, teamId: reachKind === "team" ? b.coordinated_reach_ref ?? undefined : undefined, officeId: reachKind === "office" ? b.coordinated_reach_ref ?? undefined : undefined }
+  const lvl = reachAllowedBySetting(set.setting, reach)
+  if (!lvl.allowed) return { ok: false, final: true, why: `${lvl.why} Nothing was posted.` }
 
-  const { data: owner, error: ownerErr } = await svc.from("users").select("id, status, deleted_at, brokerage_id, team_id, location_id").eq("id", post.user_id ?? "").maybeSingle()
-  if (ownerErr) return { ok: false, final: false, why: "The account owner's seat could not be re-checked — held, not sent." }
-  const o = owner as Record<string, any> | null
-  if (!o || o.brokerage_id !== brokerageId || o.deleted_at || (o.status != null && o.status !== "active")) return { ok: false, final: true, why: "The account owner's seat is no longer active in this workspace." }
-  const allowed = reachAllowedBySetting(set.setting, reach, { recipientTeamIds: [o.team_id ?? null], recipientOfficeIds: [o.location_id ?? null] })
-  if (!allowed.allowed) return { ok: false, final: true, why: `${allowed.why} Nothing was posted.` }
-
-  const { data: brk, error: brkErr } = await svc.from("brokerages").select("id, status").eq("id", brokerageId).maybeSingle()
-  if (brkErr) return { ok: false, final: false, why: "The workspace's plan could not be re-checked — held, not sent." }
-  const bs = (brk as { status?: string | null } | null)?.status
-  if (!brk || (bs != null && bs !== "active")) return { ok: false, final: false, why: "The workspace's plan is not active — coordinated posts are paused until it is." }
+  const standing = await (opts.seatStanding ?? seatAndWorkspaceStanding)(svc, { brokerageId, ownerUserId: String(post.user_id) })
+  if (!standing.ok) return standing
+  if (!recipientAllowed(set.setting, { teamId: standing.seat.team_id, officeId: standing.seat.location_id })) return { ok: false, final: true, why: "Coordinated posting is turned off for this agent's team or office. Nothing was posted." }
 
   const { data: acct, error: acctErr } = await svc.from("social_media_accounts").select("id, brokerage_id, user_id, agent_id, platform, account_id, account_name, scope, token_expires_at, is_active").eq("id", post.social_account_id).eq("brokerage_id", brokerageId).maybeSingle()
   if (acctErr) return { ok: false, final: false, why: "The destination account could not be re-checked — held, not sent." }
@@ -482,22 +573,24 @@ export async function coordinatedEgressVerdict(svc: Svc, post: Record<string, an
   const covers = grantCovers(set.setting.destinations[a.id], a, reachKind)
   if (!covers.ok) return { ok: false, final: true, why: `${covers.why} Nothing was posted.` }
 
-  // THE APPROVED VERSION: the source must still be approved AND unchanged, and this row must still carry that version.
+  // THE APPROVED VERSION: the source still approved AND unchanged; this copy still the version staged; a variant approved by its sender.
   const digest = String(b.coordinated_digest ?? "")
   const { data: src, error: srcErr } = await svc.from("social_posts").select("id, brokerage_id, content, media_urls, hashtags, approval_status").eq("id", b.coordinated_source_post_id ?? "").eq("brokerage_id", brokerageId).maybeSingle()
   if (srcErr) return { ok: false, final: false, why: "The original post could not be re-checked — held, not sent." }
   const s = src as Record<string, any> | null
   if (!s || s.approval_status !== "approved" || coordinatedContentDigest(s) !== digest) return { ok: false, final: true, why: "The original post was changed or its approval withdrawn after this was scheduled — the earlier approval no longer covers it. Nothing was posted." }
-  if (coordinatedContentDigest(post) !== digest) return { ok: false, final: true, why: "This copy was edited after approval — it needs a new approval before it can post." }
+  const copyDigest = String(b.coordinated_copy_digest ?? digest)
+  if (coordinatedContentDigest(post) !== copyDigest) return { ok: false, final: true, why: "This copy was edited after it was prepared — it needs a new approval before it can post." }
+  if (b.coordinated_copy === "sender_variant" && post.approved_by !== post.user_id) return { ok: false, final: true, why: "A version written in an agent's voice posts only after that agent approves it." }
 
   return {
     ok: true,
-    idempotencyKey: coordinatedReceiptKey(brokerageId, a.id, digest),
-    detail: { coordinated: { source_post_id: s.id, destination_account_id: a.id, account_owner_user_id: a.user_id, platform: a.platform, campaign_id: post.marketing_campaign_id ?? null, content_digest: digest, reach: reachKind, authority: covers.why } },
+    idempotencyKey: coordinatedReceiptKey(brokerageId, a.id, copyDigest),
+    detail: { coordinated: { source_post_id: s.id, destination_account_id: a.id, account_owner_user_id: a.user_id, platform: a.platform, campaign_id: post.marketing_campaign_id ?? null, content_digest: copyDigest, source_digest: digest, copy: b.coordinated_copy ?? "same_text", reach: reachKind, authority: covers.why } },
   }
 }
 
-// ─── reconcile-before-retry ─────────────────────────────────────────────────────────────────────────────────────────────
+// ─── reconcile-before-retry (every social publish, coordinated or not) ──────────────────────────────────────────────────
 
 export type ProviderProbe =
   | { kind: "found"; providerRef: string }
@@ -530,61 +623,77 @@ export function matchProviderPosts(posts: Array<{ id: string; message?: string |
   return more ? { kind: "indeterminate", why: "the provider's list continues past what was read" } : { kind: "absent" }
 }
 
+/** A ledger row whose publish outcome is NOT known: still 'unknown', or relabelled 'failed / reconcile_no_evidence' by the
+ *  reaper before round 2 (lib/outcomes/reconciliation.ts settleUnknownAction no longer does that to a social publish). */
+function outcomeNotKnown(row: { status?: string | null; outcome?: string | null }): boolean {
+  return row.status === "unknown" || (row.status === "failed" && row.outcome === "reconcile_no_evidence")
+}
+
+type ReconcileOutcome = "found" | "released" | "held" | "skipped"
+
+/** Reconcile ONE ledger row against the provider; guarded on the status it read and COUNTED. Never throws. */
+async function reconcileLedgerRow(svc: Svc, row: Record<string, any>, post: Record<string, any>, probe: NonNullable<ReconcileDeps["probe"]>, now: Date, errors: string[]): Promise<{ outcome: ReconcileOutcome; providerRef?: string; why?: string }> {
+  const { data: acct, error: acctErr } = await svc.from("social_media_accounts").select("id, platform, account_id, access_token").eq("id", post.social_account_id ?? "").eq("brokerage_id", row.brokerage_id).maybeSingle()
+  let verdict: ProviderProbe
+  if (acctErr || !acct) verdict = { kind: "indeterminate", why: "the destination account could not be read" }
+  else {
+    const { decryptSecret } = await import("@/lib/security/secret-crypto")
+    const a = acct as Record<string, any>
+    try { verdict = await probe({ platform: String(a.platform).toLowerCase(), accountId: String(a.account_id ?? ""), accessToken: String(decryptSecret(a.access_token) ?? ""), content: String(post.content ?? ""), since: String(row.created_at) }) }
+    catch (e) { verdict = { kind: "indeterminate", why: e instanceof Error ? e.message : String(e) } }
+  }
+  const stamp = now.toISOString()
+  if (verdict.kind === "found") {
+    const { data: upd, error: upErr } = await svc.from("agent_action_ledger").update({ status: "executed", outcome: "reconciled_provider_found", provider_ref: verdict.providerRef, error: null, settled_at: stamp, updated_at: stamp })
+      .eq("id", row.id).eq("brokerage_id", row.brokerage_id).eq("status", row.status).select("id")
+    if (upErr) { errors.push(`${row.id}: settle refused (${upErr.message})`); return { outcome: "skipped" } }
+    if (!Array.isArray(upd) || upd.length !== 1) return { outcome: "skipped" }
+    const { error: pErr } = await svc.from("social_posts").update({ status: "published", published_at: stamp, external_post_id: verdict.providerRef, error_message: null, updated_at: stamp }).eq("id", post.id).eq("brokerage_id", row.brokerage_id)
+    if (pErr) errors.push(`${post.id}: published state not saved (${pErr.message})`)
+    const { error: lErr } = await svc.from("social_publish_log").insert({ social_post_id: post.id, brokerage_id: row.brokerage_id, platform: post.platform, account_id: post.social_account_id, campaign_id: post.marketing_campaign_id ?? null, publish_status: "published", external_post_id: verdict.providerRef, published_at: stamp, provider_response: { reconciled: true, ledger_id: row.id }, created_at: stamp })
+    if (lErr) errors.push(`${post.id}: receipt not recorded (${lErr.message})`)
+    return { outcome: "found", providerRef: verdict.providerRef }
+  }
+  if (verdict.kind === "absent") {
+    const { data: upd, error: upErr } = await svc.from("agent_action_ledger").update({ status: "failed", outcome: "reconciled_absent", error: "the provider shows no such post — released for one retry under the same key", settled_at: stamp, updated_at: stamp })
+      .eq("id", row.id).eq("brokerage_id", row.brokerage_id).eq("status", row.status).select("id")
+    if (upErr) { errors.push(`${row.id}: release refused (${upErr.message})`); return { outcome: "skipped" } }
+    if (!Array.isArray(upd) || upd.length !== 1) return { outcome: "skipped" }
+    return { outcome: "released" }
+  }
+  const why = `Outcome unknown — check the destination: the provider could not confirm whether this posted (${verdict.why}). Held for a person; it will not be re-sent automatically.`
+  const { error: pErr } = await svc.from("social_posts").update({ ...(post.status === "scheduled" ? { status: "publishing" } : {}), error_message: why, updated_at: stamp }).eq("id", post.id).eq("brokerage_id", row.brokerage_id)
+  if (pErr) errors.push(`${post.id}: hold note not saved (${pErr.message})`)
+  return { outcome: "held", why }
+}
+
 /**
- * Reconcile coordinated publishes whose outcome is UNKNOWN (a timeout after dispatch) — BEFORE anything re-posts them. Reads the
- * ledger (status 'unknown', our receipt-key prefix), asks the provider, and:
- *   found         → ledger 'executed' with the provider id + the destination row 'published' + one publish receipt (no new post);
- *   absent        → ledger 'failed' (outcome reconciled_absent) + the row back to 'scheduled' → the next tick re-claims the SAME key
- *                   once (the ledger's guarded re-claim admits one worker) and posts once;
- *   indeterminate → stays unknown; the row says "held for a person" (never re-posted on a guess).
- * Every write is tenant-pinned, guarded on the status it read and COUNTED. Never throws.
+ * THE CRON PASS. Every social publish whose outcome is not known (a timeout after dispatch, or a pre-round-2 reaper relabel) is
+ * asked of the provider BEFORE anything re-posts it: found → executed + one receipt (no new post); proven absent → released, and
+ * the row goes back to 'scheduled' for exactly one retry under the same key; anything else → held for a person.
  */
 export async function reconcileCoordinatedUnknownPublishes(svc: Svc, deps: ReconcileDeps = {}, opts: { limit?: number } = {}): Promise<{ scanned: number; found: number; released: number; held: number; errors: string[] }> {
   const out = { scanned: 0, found: 0, released: 0, held: 0, errors: [] as string[] }
   const now = deps.now ?? new Date()
   const probe = deps.probe ?? liveProbe
   try {
-    const { data: rows, error } = await svc.from("agent_action_ledger").select("id, brokerage_id, status, subject_id, idempotency_key, created_at, updated_at")
-      .eq("action", "marketing.social.publish").eq("status", "unknown").order("created_at", { ascending: true }).limit(opts.limit ?? 50)
+    const { data: rows, error } = await svc.from("agent_action_ledger").select("id, brokerage_id, status, outcome, subject_id, idempotency_key, created_at, updated_at")
+      .eq("action", SOCIAL_PUBLISH_ACTION).or("status.eq.unknown,outcome.eq.reconcile_no_evidence").order("created_at", { ascending: true }).limit(opts.limit ?? 50)
     if (error) { if (!["42P01", "PGRST205"].includes(error.code ?? "")) out.errors.push(`unknown publishes read refused: ${error.message}`); return out }
-    for (const row of (rows ?? []) as Array<Record<string, any>>) {
-      if (!String(row.idempotency_key ?? "").startsWith(`${RECEIPT_KEY_PREFIX}:${row.brokerage_id}:`)) continue
-      out.scanned++
+    for (const row of ((rows ?? []) as Array<Record<string, any>>).filter(outcomeNotKnown)) {
       const { data: post, error: postErr } = await svc.from("social_posts").select("*").eq("id", row.subject_id ?? "").eq("brokerage_id", row.brokerage_id).maybeSingle()
-      if (postErr || !post) { out.errors.push(`${row.id}: destination row ${postErr ? `unreadable (${postErr.message})` : "missing"}`); continue }
+      if (postErr || !post) { out.errors.push(`${row.id}: post ${postErr ? `unreadable (${postErr.message})` : "missing"}`); continue }
       const p = post as Record<string, any>
-      const { data: acct, error: acctErr } = await svc.from("social_media_accounts").select("id, platform, account_id, access_token").eq("id", p.social_account_id ?? "").eq("brokerage_id", row.brokerage_id).maybeSingle()
-      let verdict: ProviderProbe
-      if (acctErr || !acct) verdict = { kind: "indeterminate", why: "the destination account could not be read" }
-      else {
-        const { decryptSecret } = await import("@/lib/security/secret-crypto")
-        const a = acct as Record<string, any>
-        try { verdict = await probe({ platform: String(a.platform).toLowerCase(), accountId: String(a.account_id ?? ""), accessToken: String(decryptSecret(a.access_token) ?? ""), content: String(p.content ?? ""), since: String(row.created_at) }) }
-        catch (e) { verdict = { kind: "indeterminate", why: e instanceof Error ? e.message : String(e) } }
-      }
-      const stamp = now.toISOString()
-      if (verdict.kind === "found") {
-        const { data: upd, error: upErr } = await svc.from("agent_action_ledger").update({ status: "executed", outcome: "reconciled_provider_found", provider_ref: verdict.providerRef, error: null, settled_at: stamp, updated_at: stamp })
-          .eq("id", row.id).eq("brokerage_id", row.brokerage_id).eq("status", "unknown").select("id")
-        if (upErr) { out.errors.push(`${row.id}: settle refused (${upErr.message})`); continue }
-        if (!Array.isArray(upd) || upd.length !== 1) continue // settled concurrently — not ours
-        out.found++
-        const { error: pErr } = await svc.from("social_posts").update({ status: "published", published_at: stamp, external_post_id: verdict.providerRef, error_message: null, updated_at: stamp }).eq("id", p.id).eq("brokerage_id", row.brokerage_id)
-        if (pErr) out.errors.push(`${p.id}: published state not saved (${pErr.message})`)
-        const { error: lErr } = await svc.from("social_publish_log").insert({ social_post_id: p.id, brokerage_id: row.brokerage_id, platform: p.platform, account_id: p.social_account_id, campaign_id: p.marketing_campaign_id ?? null, publish_status: "published", external_post_id: verdict.providerRef, published_at: stamp, provider_response: { reconciled: true, ledger_id: row.id }, created_at: stamp })
-        if (lErr) out.errors.push(`${p.id}: receipt not recorded (${lErr.message})`)
-      } else if (verdict.kind === "absent") {
-        const { data: upd, error: upErr } = await svc.from("agent_action_ledger").update({ status: "failed", outcome: "reconciled_absent", error: "the provider shows no such post — released for one retry under the same key", settled_at: stamp, updated_at: stamp })
-          .eq("id", row.id).eq("brokerage_id", row.brokerage_id).eq("status", "unknown").select("id")
-        if (upErr) { out.errors.push(`${row.id}: release refused (${upErr.message})`); continue }
-        if (!Array.isArray(upd) || upd.length !== 1) continue
+      // A relabelled row whose post nobody is trying to send again is left alone (the retry door below reconciles it on demand).
+      if (row.status !== "unknown" && p.status !== "scheduled") continue
+      out.scanned++
+      const r = await reconcileLedgerRow(svc, row, p, probe, now, out.errors)
+      if (r.outcome === "found") out.found++
+      else if (r.outcome === "held") out.held++
+      else if (r.outcome === "released") {
         out.released++
-        const { error: pErr } = await svc.from("social_posts").update({ status: "scheduled", error_message: "The provider confirmed the earlier attempt did not post — retrying once.", updated_at: stamp }).eq("id", p.id).eq("brokerage_id", row.brokerage_id)
+        const { error: pErr } = await svc.from("social_posts").update({ status: "scheduled", error_message: "The provider confirmed the earlier attempt did not post — retrying once.", updated_at: now.toISOString() }).eq("id", p.id).eq("brokerage_id", row.brokerage_id)
         if (pErr) out.errors.push(`${p.id}: retry not scheduled (${pErr.message})`)
-      } else {
-        out.held++
-        const { error: pErr } = await svc.from("social_posts").update({ error_message: `Outcome unknown — the provider could not confirm whether this posted (${verdict.why}). Held for a person; it will not be re-posted automatically.`, updated_at: stamp }).eq("id", p.id).eq("brokerage_id", row.brokerage_id)
-        if (pErr) out.errors.push(`${p.id}: hold note not saved (${pErr.message})`)
       }
     }
     return out
@@ -594,29 +703,84 @@ export async function reconcileCoordinatedUnknownPublishes(svc: Svc, deps: Recon
   }
 }
 
+/**
+ * THE RETRY DOOR'S CHECK (round 2, item 2): a person asks to send a post again. If its last publish outcome is not known, the
+ * provider is asked FIRST. `resend: false` → the post is NOT re-sent (already live — its id recorded — or held for a person).
+ */
+export async function reconcileBeforeResend(svc: Svc, brokerageId: string, postId: string, deps: ReconcileDeps = {}): Promise<{ resend: true } | { resend: false; why: string; providerRef?: string }> {
+  const now = deps.now ?? new Date()
+  const { data: rows, error } = await svc.from("agent_action_ledger").select("id, brokerage_id, status, outcome, subject_id, idempotency_key, provider_ref, created_at, updated_at")
+    .eq("brokerage_id", brokerageId).eq("action", SOCIAL_PUBLISH_ACTION).eq("subject_id", postId).order("created_at", { ascending: false }).limit(5)
+  if (error) {
+    if (["42P01", "PGRST205"].includes(error.code ?? "")) return { resend: true }
+    return { resend: false, why: "The post's earlier attempts could not be checked — it was not re-sent. Try again shortly." }
+  }
+  const list = (rows ?? []) as Array<Record<string, any>>
+  const done = list.find((r) => r.status === "executed")
+  if (done) return { resend: false, why: `This post already went out${done.provider_ref ? ` (provider id ${done.provider_ref})` : ""} — it was not sent again.`, providerRef: done.provider_ref ?? undefined }
+  const open = list.find(outcomeNotKnown)
+  if (!open) return { resend: true }
+  const { data: post, error: postErr } = await svc.from("social_posts").select("*").eq("id", postId).eq("brokerage_id", brokerageId).maybeSingle()
+  if (postErr || !post) return { resend: false, why: "The post could not be read — it was not re-sent." }
+  const errors: string[] = []
+  const r = await reconcileLedgerRow(svc, open, post as Record<string, any>, deps.probe ?? liveProbe, now, errors)
+  if (r.outcome === "found") return { resend: false, why: `This post is already live on the destination (provider id ${r.providerRef}) — it was recorded as published and not sent again.`, providerRef: r.providerRef }
+  if (r.outcome === "released") return { resend: true }
+  return { resend: false, why: r.why ?? "Outcome unknown — check the destination. It was not re-sent." }
+}
+
 // ─── the writers (session-gated by app/actions/coordinated-posting.ts) ──────────────────────────────────────────────────
 
-/** Turn the tenant / office / team switch. Tenant admins only (not a compliance officer — reviewing is not publishing). */
-export async function writeCoordinatedPostingSwitch(svc: Svc, actor: CoordinatedActor, input: { enabled?: boolean; officeIds?: string[]; teamIds?: string[] }): Promise<{ ok: true; setting: CoordinatedPostingSetting } | { ok: false; error: string }> {
-  if (String(actor.userType ?? "").toLowerCase() === "compliance_officer" || String(actor.userType ?? "").toLowerCase() === "team_lead") return { ok: false, error: "Only a workspace administrator can change coordinated posting." }
-  const admin = await resolveTenantAdmin(svc as never, actor.userId, { user_type: actor.userType, brokerage_id: actor.brokerageId })
-  if (!admin.ok) return { ok: false, error: "Your permissions could not be checked right now — nothing was changed." }
-  if (!admin.isTenantAdmin) return { ok: false, error: "Only a workspace administrator can change coordinated posting." }
-  // Offices / teams named must be THIS tenant's.
-  const check = async (table: string, ids: string[] | undefined): Promise<string | null> => {
-    if (!ids?.length) return null
-    const { data, error } = await svc.from(table).select("id").eq("brokerage_id", actor.brokerageId).in("id", ids)
-    if (error) return `could not be checked (${error.message})`
-    const found = new Set(((data ?? []) as Array<{ id: string }>).map((r) => r.id))
-    return ids.every((id) => found.has(id)) ? null : "is not in this workspace"
-  }
-  const badOffice = await check("locations", input.officeIds), badTeam = await check("teams", input.teamIds)
+async function sameTenantIds(svc: Svc, table: string, brokerageId: string, ids: string[] | undefined): Promise<string | null> {
+  if (!ids?.length) return null
+  const { data, error } = await svc.from(table).select("id").eq("brokerage_id", brokerageId).in("id", ids)
+  if (error) return `could not be checked (${error.message})`
+  const found = new Set(((data ?? []) as Array<{ id: string }>).map((r) => r.id))
+  return ids.every((id) => found.has(id)) ? null : "is not in this workspace"
+}
+
+/** The workspace / office levels (and any team) — workspace administrators only. */
+export async function writeCoordinatedPostingSwitch(svc: Svc, actor: CoordinatedActor, input: { enabled?: boolean; tenantWide?: boolean; officeIds?: string[]; teamIds?: string[]; offOfficeIds?: string[]; offTeamIds?: string[] }): Promise<{ ok: true; setting: CoordinatedPostingSetting } | { ok: false; error: string }> {
+  const v = await coordinatedViewer(svc, actor)
+  if (!v.ok) return { ok: false, error: `${v.error} Nothing was changed.` }
+  if (!v.isAdmin) return { ok: false, error: "Only a workspace administrator can change coordinated posting for the workspace or an office." }
+  const badOffice = (await sameTenantIds(svc, "locations", actor.brokerageId, input.officeIds)) ?? (await sameTenantIds(svc, "locations", actor.brokerageId, input.offOfficeIds))
+  const badTeam = (await sameTenantIds(svc, "teams", actor.brokerageId, input.teamIds)) ?? (await sameTenantIds(svc, "teams", actor.brokerageId, input.offTeamIds))
   if (badOffice) return { ok: false, error: `An office you chose ${badOffice} — nothing was changed.` }
   if (badTeam) return { ok: false, error: `A team you chose ${badTeam} — nothing was changed.` }
   const r = await mergeBrokerageSettings(svc, actor.brokerageId, (cur) => {
     const s = parseCoordinatedPostingSetting(cur[COORDINATED_POSTING_POLICY_KEY])
-    return { [COORDINATED_POSTING_POLICY_KEY]: { ...s, ...(input.enabled !== undefined ? { enabled: input.enabled === true } : {}), ...(input.officeIds ? { office_ids: [...new Set(input.officeIds)] } : {}), ...(input.teamIds ? { team_ids: [...new Set(input.teamIds)] } : {}) } }
+    return { [COORDINATED_POSTING_POLICY_KEY]: {
+      ...s,
+      ...(input.enabled !== undefined ? { enabled: input.enabled === true } : {}),
+      ...(input.tenantWide !== undefined ? { tenant_wide: input.tenantWide === true } : {}),
+      ...(input.officeIds ? { office_ids: [...new Set(input.officeIds)] } : {}),
+      ...(input.teamIds ? { team_ids: [...new Set(input.teamIds)] } : {}),
+      ...(input.offOfficeIds ? { off_office_ids: [...new Set(input.offOfficeIds)] } : {}),
+      ...(input.offTeamIds ? { off_team_ids: [...new Set(input.offTeamIds)] } : {}),
+    } }
   }, { policy: { type: "user", userId: actor.userId, reason: "coordinated posting switch changed" } })
+  if (!r.ok) return { ok: false, error: r.error }
+  return { ok: true, setting: parseCoordinatedPostingSetting(r.settings[COORDINATED_POSTING_POLICY_KEY]) }
+}
+
+/** ONE team's level — its lead (teams.team_lead_id) or a workspace administrator. Never widens what the workspace turned off. */
+export async function writeTeamCoordinatedPosting(svc: Svc, actor: CoordinatedActor, input: { teamId: string; on: boolean }): Promise<{ ok: true; setting: CoordinatedPostingSetting } | { ok: false; error: string }> {
+  const v = await coordinatedViewer(svc, actor)
+  if (!v.ok) return { ok: false, error: `${v.error} Nothing was changed.` }
+  const { data: team, error } = await svc.from("teams").select("id, brokerage_id, team_lead_id, deleted_at").eq("id", input.teamId).eq("brokerage_id", actor.brokerageId).maybeSingle()
+  if (error) return { ok: false, error: "That team could not be checked right now — nothing was changed." }
+  if (!team || (team as { deleted_at?: string | null }).deleted_at) return { ok: false, error: "That team is not in your workspace." }
+  if (!v.isAdmin && (team as { team_lead_id?: string | null }).team_lead_id !== actor.userId) return { ok: false, error: "Only this team's lead or a workspace administrator can change coordinated posting for this team." }
+  const set = await readCoordinatedPostingSetting(svc, actor.brokerageId)
+  if (!set.ok) return { ok: false, error: "Coordinated posting could not be read right now — nothing was changed." }
+  if (input.on && !set.setting.enabled) return { ok: false, error: "The workspace has coordinated posting turned off — a team cannot turn on what the workspace turned off. Ask an administrator." }
+  const r = await mergeBrokerageSettings(svc, actor.brokerageId, (cur) => {
+    const s = parseCoordinatedPostingSetting(cur[COORDINATED_POSTING_POLICY_KEY])
+    const on = new Set(s.team_ids), off = new Set(s.off_team_ids)
+    if (input.on) { on.add(input.teamId); off.delete(input.teamId) } else { on.delete(input.teamId); off.add(input.teamId) }
+    return { [COORDINATED_POSTING_POLICY_KEY]: { ...s, team_ids: [...on], off_team_ids: [...off] } }
+  }, { policy: { type: "user", userId: actor.userId, reason: `coordinated posting ${input.on ? "on" : "off"} for team ${input.teamId}` } })
   if (!r.ok) return { ok: false, error: r.error }
   return { ok: true, setting: parseCoordinatedPostingSetting(r.settings[COORDINATED_POSTING_POLICY_KEY]) }
 }
@@ -634,8 +798,8 @@ export async function writeDestinationOptIn(svc: Svc, actor: CoordinatedActor, i
     if (v.route !== "publish") return { ok: false, error: v.why }
     if (input.brokerageControlled) {
       if (v.kind !== "page") return { ok: false, error: "Only a Page can be marked as brokerage-controlled — a personal profile stays its owner's." }
-      const admin = await resolveTenantAdmin(svc as never, actor.userId, { user_type: actor.userType, brokerage_id: actor.brokerageId })
-      if (!admin.ok || !admin.isTenantAdmin) return { ok: false, error: "Only a workspace administrator can mark a Page they connected as brokerage-controlled." }
+      const viewer = await coordinatedViewer(svc, actor)
+      if (!viewer.ok || !viewer.isAdmin) return { ok: false, error: "Only a workspace administrator can mark a Page they connected as brokerage-controlled." }
     }
     const accept = (input.acceptReach?.length ? input.acceptReach : [...REACH_KINDS]).filter((k): k is ReachKind => (REACH_KINDS as readonly string[]).includes(k))
     grant = { account_ref: `${String(a.platform).toLowerCase()}:${a.account_id}`, owner_user_id: actor.userId, granted_by: actor.userId, granted_at: now.toISOString(), authority: input.brokerageControlled ? "brokerage_controlled" : "owner_opt_in", accept_reach: accept, auto_approve: input.autoApprove === true }

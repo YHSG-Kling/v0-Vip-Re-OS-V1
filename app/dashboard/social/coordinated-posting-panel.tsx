@@ -1,25 +1,28 @@
 "use client"
 
 /**
- * Optional "Post to All" (wave 157, lane 157C; owner D17) — the Social page's panel. Three things, each its own door:
- *   1. the workspace switch "Allow coordinated posting across authorized agent channels" (OFF by default; administrators);
- *   2. MY accounts — each of my own connections can be opted in (or out) by me, and says plainly what it can and cannot do
- *      (a personal Facebook profile is a manual share, never an automatic post);
- *   3. preview → launch for an approved post: the REAL destinations and why each will or will not receive it, before anything is
- *      sent. Launch only stages; the publish cron re-checks each destination at send time.
+ * Optional "Post to All" (wave 157, lane 157C; owner D17) — the Social page's panel. Who sees which control is decided by the
+ * SERVER (getCoordinatedPostingState → viewer), the same answer the doors enforce:
+ *   1. the workspace switch "Allow coordinated posting across authorized agent channels" (OFF by default; administrators), the
+ *      whole-workspace level and the office / team levels; a team lead sees only their own team's switch;
+ *   2. MY accounts — each of my own connections says plainly what it can do; a Facebook connection with no Page chosen offers the
+ *      one-step fix (choose one of MY Pages); each can be opted in (or out) by me;
+ *   3. preview → launch for an approved post: the REAL destinations, whose copy each carries (their own voice, or the same text),
+ *      before anything is sent. Launch only stages; the publish cron re-checks each destination at send time.
  */
 import { useCallback, useEffect, useState } from "react"
 import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import {
-  getCoordinatedPostingState, setCoordinatedPostingSwitch, setMyDestinationOptIn, previewCoordinatedPost, launchCoordinatedPost,
+  getCoordinatedPostingState, setCoordinatedPostingSwitch, setTeamCoordinatedPosting, setMyDestinationOptIn,
+  listMyFacebookPages, chooseMyFacebookPage, previewCoordinatedPost, launchCoordinatedPost,
 } from "@/app/actions/coordinated-posting"
 
 type State = Extract<Awaited<ReturnType<typeof getCoordinatedPostingState>>, { ok: true }>
 type Plan = Awaited<ReturnType<typeof previewCoordinatedPost>>
 
-export function CoordinatedPostingPanel({ isAdmin }: { isAdmin: boolean }) {
+export function CoordinatedPostingPanel() {
   const [state, setState] = useState<State | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -27,6 +30,7 @@ export function CoordinatedPostingPanel({ isAdmin }: { isAdmin: boolean }) {
   const [reachKind, setReachKind] = useState<"tenant" | "team" | "office">("tenant")
   const [reachRef, setReachRef] = useState("")
   const [plan, setPlan] = useState<Plan | null>(null)
+  const [pages, setPages] = useState<Record<string, Array<{ id: string; name: string; hasInstagram: boolean }>>>({})
 
   const load = useCallback(async () => {
     const r = await getCoordinatedPostingState()
@@ -41,7 +45,10 @@ export function CoordinatedPostingPanel({ isAdmin }: { isAdmin: boolean }) {
   const reach = () => (reachKind === "tenant" ? { kind: "tenant" as const } : reachKind === "team" ? { kind: "team" as const, teamId: reachRef } : { kind: "office" as const, officeId: reachRef })
 
   if (!state) return error ? <p className="text-sm text-muted-foreground">{error}</p> : null
-  const on = state.setting.enabled || state.setting.team_ids.length > 0 || state.setting.office_ids.length > 0
+  const s = state.setting
+  const { isAdmin, ledTeamIds } = state.viewer
+  const teamOn = (id: string) => s.enabled && !s.off_team_ids.includes(id) && (s.tenant_wide || s.team_ids.includes(id))
+  const canLaunch = s.enabled && (isAdmin || ledTeamIds.some(teamOn))
 
   return (
     <Card>
@@ -51,28 +58,39 @@ export function CoordinatedPostingPanel({ isAdmin }: { isAdmin: boolean }) {
             <h3 className="font-semibold">Coordinated posting (Post to All)</h3>
             <p className="text-xs text-muted-foreground">Share an approved post on other agents&apos; channels — only where each owner opted in. Off unless turned on.</p>
           </div>
-          <Badge variant={on ? "default" : "secondary"}>{state.setting.enabled ? "On for the workspace" : on ? "On for some teams/offices" : "Off"}</Badge>
+          <Badge variant={s.enabled ? "default" : "secondary"}>{!s.enabled ? "Off" : s.tenant_wide ? "On for the workspace" : "On for some teams/offices"}</Badge>
         </div>
         {error && <p className="text-sm text-red-600">{error}</p>}
 
         {isAdmin && (
           <div className="space-y-2 rounded border p-3">
             <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" checked={state.setting.enabled} disabled={busy} onChange={(e) => run(() => setCoordinatedPostingSwitch({ enabled: e.target.checked }))} />
-              Allow coordinated posting across authorized agent channels (whole workspace)
+              <input type="checkbox" checked={s.enabled} disabled={busy} onChange={(e) => run(() => setCoordinatedPostingSwitch({ enabled: e.target.checked }))} />
+              Allow coordinated posting across authorized agent channels
             </label>
-            {state.teams.map((t) => (
-              <label key={t.id} className="ml-4 flex items-center gap-2 text-xs">
-                <input type="checkbox" checked={state.setting.team_ids.includes(t.id)} disabled={busy}
-                  onChange={(e) => run(() => setCoordinatedPostingSwitch({ teamIds: e.target.checked ? [...state.setting.team_ids, t.id] : state.setting.team_ids.filter((x) => x !== t.id) }))} />
-                Team: {t.name}
+            {s.enabled && (
+              <label className="ml-4 flex items-center gap-2 text-xs">
+                <input type="checkbox" checked={s.tenant_wide} disabled={busy} onChange={(e) => run(() => setCoordinatedPostingSwitch({ tenantWide: e.target.checked }))} />
+                For the whole workspace (otherwise only the offices and teams turned on below)
+              </label>
+            )}
+            {s.enabled && state.offices.map((o) => (
+              <label key={o.id} className="ml-4 flex items-center gap-2 text-xs">
+                <input type="checkbox" checked={!s.off_office_ids.includes(o.id) && (s.tenant_wide || s.office_ids.includes(o.id))} disabled={busy}
+                  onChange={(e) => run(() => setCoordinatedPostingSwitch(e.target.checked
+                    ? { officeIds: [...s.office_ids, o.id], offOfficeIds: s.off_office_ids.filter((x) => x !== o.id) }
+                    : { officeIds: s.office_ids.filter((x) => x !== o.id), offOfficeIds: [...s.off_office_ids, o.id] }))} />
+                Office: {o.name}
               </label>
             ))}
-            {state.offices.map((o) => (
-              <label key={o.id} className="ml-4 flex items-center gap-2 text-xs">
-                <input type="checkbox" checked={state.setting.office_ids.includes(o.id)} disabled={busy}
-                  onChange={(e) => run(() => setCoordinatedPostingSwitch({ officeIds: e.target.checked ? [...state.setting.office_ids, o.id] : state.setting.office_ids.filter((x) => x !== o.id) }))} />
-                Office: {o.name}
+          </div>
+        )}
+        {s.enabled && state.teams.length > 0 && (
+          <div className="space-y-1 rounded border p-3">
+            {state.teams.map((t) => (
+              <label key={t.id} className="flex items-center gap-2 text-xs">
+                <input type="checkbox" checked={teamOn(t.id)} disabled={busy} onChange={(e) => run(() => setTeamCoordinatedPosting({ teamId: t.id, on: e.target.checked }))} />
+                Team: {t.name}
               </label>
             ))}
           </div>
@@ -82,28 +100,43 @@ export function CoordinatedPostingPanel({ isAdmin }: { isAdmin: boolean }) {
           <p className="text-sm font-medium">My accounts</p>
           {state.myAccounts.length === 0 && <p className="text-xs text-muted-foreground">You have no connected accounts.</p>}
           {state.myAccounts.map((a) => (
-            <div key={a.id} className="flex items-center justify-between gap-2 rounded border p-2 text-sm">
-              <div>
-                <span className="font-medium capitalize">{a.platform}</span> {a.accountName ? `· ${a.accountName}` : ""}
-                <p className="text-xs text-muted-foreground">{a.verdict.why}</p>
-              </div>
-              {a.verdict.route === "publish" ? (
-                <div className="flex items-center gap-2">
-                  <label className="flex items-center gap-1 text-xs">
-                    <input type="checkbox" checked={a.autoApprove} disabled={busy || !a.optedIn}
-                      onChange={(e) => run(() => setMyDestinationOptIn({ accountId: a.id, optIn: true, acceptReach: a.acceptReach, autoApprove: e.target.checked }))} />
-                    Post approved items without asking me
-                  </label>
-                  <Button size="sm" variant={a.optedIn ? "outline" : "default"} disabled={busy} onClick={() => run(() => setMyDestinationOptIn({ accountId: a.id, optIn: !a.optedIn }))}>
-                    {a.optedIn ? "Opt out" : "Opt in"}
-                  </Button>
+            <div key={a.id} className="space-y-1 rounded border p-2 text-sm">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <span className="font-medium capitalize">{a.platform}</span> {a.accountName ? `· ${a.accountName}` : ""}
+                  <p className="text-xs text-muted-foreground">{a.verdict.why}</p>
                 </div>
-              ) : <Badge variant="secondary">{a.verdict.route === "manual_share" ? "Manual share only" : "Not available"}</Badge>}
+                {a.verdict.route === "publish" ? (
+                  <div className="flex items-center gap-2">
+                    <label className="flex items-center gap-1 text-xs">
+                      <input type="checkbox" checked={a.autoApprove} disabled={busy || !a.optedIn}
+                        onChange={(e) => run(() => setMyDestinationOptIn({ accountId: a.id, optIn: true, acceptReach: a.acceptReach, autoApprove: e.target.checked }))} />
+                      Post the approved text without asking me
+                    </label>
+                    <Button size="sm" variant={a.optedIn ? "outline" : "default"} disabled={busy} onClick={() => run(() => setMyDestinationOptIn({ accountId: a.id, optIn: !a.optedIn }))}>
+                      {a.optedIn ? "Opt out" : "Opt in"}
+                    </Button>
+                  </div>
+                ) : a.canChoosePage ? (
+                  <Button size="sm" disabled={busy} onClick={async () => { setBusy(true); try { const r = await listMyFacebookPages({ accountId: a.id }); if (r.ok) setPages((p) => ({ ...p, [a.id]: r.pages })); else setError(r.error) } finally { setBusy(false) } }}>Choose a Page</Button>
+                ) : <Badge variant="secondary">{a.verdict.route === "manual_share" ? "Manual share only" : "Not available"}</Badge>}
+              </div>
+              {pages[a.id] && (
+                <div className="flex flex-wrap gap-2">
+                  {pages[a.id].length === 0 && <span className="text-xs text-muted-foreground">This login manages no Pages.</span>}
+                  {pages[a.id].map((p) => (
+                    <Button key={p.id} size="sm" variant="outline" disabled={busy || (a.platform === "instagram" && !p.hasInstagram)}
+                      onClick={() => run(async () => { const r = await chooseMyFacebookPage({ accountId: a.id, pageId: p.id }); if (r.ok) setPages((x) => { const n = { ...x }; delete n[a.id]; return n }); return r })}>
+                      {p.name}{a.platform === "instagram" && !p.hasInstagram ? " (no Instagram linked)" : ""}
+                    </Button>
+                  ))}
+                </div>
+              )}
             </div>
           ))}
         </div>
 
-        {isAdmin && on && (
+        {canLaunch && (
           <div className="space-y-2 rounded border p-3">
             <p className="text-sm font-medium">Coordinate an approved post</p>
             <select className="w-full rounded border p-1 text-sm" value={postId} onChange={(e) => { setPostId(e.target.value); setPlan(null) }}>
@@ -112,9 +145,9 @@ export function CoordinatedPostingPanel({ isAdmin }: { isAdmin: boolean }) {
             </select>
             <div className="flex gap-2">
               <select className="rounded border p-1 text-sm" value={reachKind} onChange={(e) => { setReachKind(e.target.value as "tenant" | "team" | "office"); setReachRef(""); setPlan(null) }}>
-                <option value="tenant">Whole workspace</option>
+                {isAdmin && <option value="tenant">Whole workspace</option>}
                 <option value="team">A team</option>
-                <option value="office">An office</option>
+                {isAdmin && <option value="office">An office</option>}
               </select>
               {reachKind !== "tenant" && (
                 <select className="flex-1 rounded border p-1 text-sm" value={reachRef} onChange={(e) => { setReachRef(e.target.value); setPlan(null) }}>
@@ -125,17 +158,18 @@ export function CoordinatedPostingPanel({ isAdmin }: { isAdmin: boolean }) {
             </div>
             <div className="flex gap-2">
               <Button size="sm" variant="outline" disabled={busy || !postId} onClick={async () => { setBusy(true); try { setPlan(await previewCoordinatedPost({ sourcePostId: postId, reach: reach() })) } finally { setBusy(false) } }}>Preview destinations</Button>
-              <Button size="sm" disabled={busy || !plan || !plan.ok || !plan.destinations.some((d) => d.route === "publish")} onClick={async () => { setBusy(true); try { setPlan(await launchCoordinatedPost({ sourcePostId: postId, reach: reach() })) } finally { setBusy(false) } }}>Schedule to opted-in accounts</Button>
+              <Button size="sm" disabled={busy || !plan || !plan.ok || !plan.destinations.some((d) => d.route === "publish")} onClick={async () => { setBusy(true); try { setPlan(await launchCoordinatedPost({ sourcePostId: postId, reach: reach() })) } finally { setBusy(false) } }}>Prepare for opted-in accounts</Button>
             </div>
             {plan && !plan.ok && <p className="text-sm text-red-600">{plan.error}</p>}
             {plan && plan.ok && (
               <ul className="space-y-1 text-xs">
-                {plan.launched && <li className="font-medium">{plan.staged} post(s) scheduled. Each is checked again just before it is sent.</li>}
+                {plan.launched && <li className="font-medium">{plan.staged} post(s) prepared. Each agent approves their own version; each is checked again just before it is sent.</li>}
                 {plan.notes.map((n, i) => <li key={`n${i}`} className="text-muted-foreground">{n}</li>)}
                 {plan.destinations.map((d) => (
                   <li key={d.accountId}>
-                    <Badge variant={d.route === "publish" ? "default" : "secondary"}>{d.route === "publish" ? "Will post" : d.route === "manual_share" ? "Manual share" : d.route === "duplicate" ? "Already sent" : "Won't post"}</Badge>{" "}
+                    <Badge variant={d.route === "publish" ? "default" : "secondary"}>{d.route === "publish" ? (d.copy === "sender_variant" ? "Their own version" : "Same text") : d.route === "manual_share" ? "Manual share" : d.route === "duplicate" ? "Already sent" : "Won't post"}</Badge>{" "}
                     {d.ownerName ?? "Agent"} · <span className="capitalize">{d.platform}</span>{d.accountName ? ` (${d.accountName})` : ""} — {d.why}
+                    {d.scheduledFor && d.route === "publish" && <span className="text-muted-foreground"> · {new Date(d.scheduledFor).toLocaleString()}</span>}
                     {d.export && <span className="block text-muted-foreground">Share text: {d.export.text.slice(0, 140)}</span>}
                   </li>
                 ))}
