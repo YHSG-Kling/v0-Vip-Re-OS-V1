@@ -29,7 +29,8 @@
  *
  * Authorization tree for tenant identities (unchanged):
  *   - assigned agent              → contacts.agent_id resolves to the effective agents.id
- *   - same-brokerage staff        → broker / team_lead / TC / compliance officer in the contact's brokerage
+ *   - team lead                   → the Contacts of the teams they lead (resolveTeamLeadContactScope; wave 157)
+ *   - same-brokerage staff        → broker / TC / compliance officer in the contact's brokerage
  *   - anyone else                 → denied
  */
 import "server-only"
@@ -37,11 +38,14 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { isPlatformStaffRole } from "@/lib/platform/platform-staff-roster"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
 import { READ_ONLY_ACTING_ERROR } from "@/lib/platform/acting-context"
+import { resolveTeamLeadContactScope } from "@/lib/auth/lead-visibility"
 
 export interface ContactAccessRow {
   id:               string
   brokerage_id:     string | null
   agent_id:         string | null
+  /** wave 157 (lane 157L): the team the contact is worked by — the team-lead branch reads it (owner ruling L4). */
+  team_id?:         string | null
   email:            string | null
   mailing_address:  string | null
   mailing_city:     string | null
@@ -60,8 +64,13 @@ export type ContactAccessResult =
     }
   | { ok: false; error: string }
 
+// WAVE 157 (lane 157L, W157-28): `team_lead` / `team_leader` LEFT this roster. A team lead is not brokerage staff for
+// contacts — owner ruling L4: a team lead sees the Contacts of the TEAMS THEY LEAD (teams.team_lead_id), and the whole
+// tenant's only when the team IS the tenant (resolveTeamLeadContactScope's principal rule). Here they read every Contact in
+// the brokerage, another team's included. They are now judged by that one scope, below, before this roster.
+const TEAM_LEAD_USER_TYPES = new Set(["team_lead", "team_leader"])
 const BROKERAGE_ROLES = new Set([
-  "broker", "broker_owner", "team_lead", "team_leader",
+  "broker", "broker_owner",
   "tc", "transaction_coordinator", "compliance_officer", "compliance_manager",
 ])
 
@@ -94,7 +103,7 @@ export async function assertCanActOnContact(
   const svc = createServiceClient()
   const { data: contact, error: contactError } = await svc
     .from("contacts")
-    .select("id, brokerage_id, agent_id, email, mailing_address, mailing_city, mailing_state, mailing_zip")
+    .select("id, brokerage_id, agent_id, team_id, email, mailing_address, mailing_city, mailing_state, mailing_zip")
     .eq("id", contactId)
     .maybeSingle()
 
@@ -142,7 +151,23 @@ export async function assertCanActOnContact(
     return { ok: false, error: "Forbidden — not your contact" }
   }
 
-  // Broker / team-lead / TC / compliance in the contact's brokerage
+  // Team lead — the Contacts of the teams they lead, in their own tenant (owner ruling L4; wave 157, lane 157L). The ONE
+  // scope lib/auth/lead-visibility.ts resolveTeamLeadContactScope derives (teams.team_lead_id from the SESSION identity,
+  // both membership sources, the lead's own agents row; brokerage-wide only when their team IS the tenant). A roster that
+  // cannot be read refuses (fail closed, CLAUDE.md §4).
+  if (ctx.userType && TEAM_LEAD_USER_TYPES.has(ctx.userType)) {
+    if (!ctx.brokerageId || ctx.brokerageId !== c.brokerage_id) return { ok: false, error: "Forbidden" }
+    const res = await resolveTeamLeadContactScope(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId })
+    if (!res.ok) return { ok: false, error: "Your team could not be read — access to this contact is held until it can." }
+    const scope = res.scope
+    if (scope.kind === "brokerage") return { ok: true, userId: ctx.userId, actorUserId, contact: c }
+    if (scope.kind === "team" && ((!!c.team_id && scope.teamIds.includes(c.team_id)) || (!!c.agent_id && scope.agentIds.includes(c.agent_id)))) {
+      return { ok: true, userId: ctx.userId, actorUserId, contact: c }
+    }
+    return { ok: false, error: "Forbidden — this contact is worked by another team" }
+  }
+
+  // Broker / TC / compliance in the contact's brokerage
   if (ctx.userType && BROKERAGE_ROLES.has(ctx.userType) && ctx.brokerageId && ctx.brokerageId === c.brokerage_id) {
     return { ok: true, userId: ctx.userId, actorUserId, contact: c }
   }
