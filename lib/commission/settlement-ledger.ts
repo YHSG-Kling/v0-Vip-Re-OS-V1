@@ -207,7 +207,11 @@ export async function loadSettlementGraph(
   // Before m1120 adds team_line_role the read is refused by name (42703 / PGRST204): read the same lines without it — the graph
   // then falls back for team_member lines and says so (buildSettlementGraph's finding). Any other refusal fails closed.
   if (dErr && /team_line_role/.test(dErr.message ?? "")) {
-    ;({ data: distRows, error: dErr } = await svc.from("commission_distributions").select(LINE_COLS).eq("transaction_id", transactionId).eq("brokerage_id", brokerageId))
+    // The fallback read selects fewer columns, so its row type is narrower than the first read's; the lines are mapped field by
+    // field below, where an absent team_line_role reads as null.
+    const fallback = await svc.from("commission_distributions").select(LINE_COLS).eq("transaction_id", transactionId).eq("brokerage_id", brokerageId)
+    distRows = fallback.data as unknown as typeof distRows
+    dErr = fallback.error
   }
   if (dErr) return { ok: false, error: `waterfall_read_refused: ${dErr.message}` }
   const lines: WaterfallLine[] = ((distRows ?? []) as Array<Record<string, unknown>>).map((r) => ({

@@ -221,7 +221,7 @@ function drawQr(k: Kit, page: PDFPage, payload: string, x: number, y: number, si
   const ops = [beginMarkedContent("VipQr"), pushGraphicsState(), setFillingColor(rgb(0, 0, 0))]
   for (let r = 0; r < n; r++) {
     for (let c = 0; c < n; c++) {
-      if (qr.modules.get(r, c)) ops.push(rectangle(x + (quiet + c) * m, y + side - (quiet + r + 1) * m, m, m))
+      if ((qr.modules as unknown as { get(row: number, col: number): number | boolean }).get(r, c)) ops.push(rectangle(x + (quiet + c) * m, y + side - (quiet + r + 1) * m, m, m))
     }
   }
   ops.push(fill(), popGraphicsState(), endMarkedContent())
