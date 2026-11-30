@@ -16,7 +16,7 @@ import { assessOriginality, buildRefurbishIdeaBrief, composeRefurbishPrompt, fen
  * client the caller holds (the session's cookie client, or the service client of a cron whose tenant came from the row).
  * Dynamic imports keep both off the static graph of the server-action module that imports this file.
  */
-export async function loadRefurbishVoiceFor(client: unknown, brokerageId: string, userId: string, audiencePersona: string | null = null): Promise<{ voiceBriefText: string; voiceVersion: string; themFirstText: string }> {
+export async function loadRefurbishVoiceFor(client: unknown, brokerageId: string, userId: string, audiencePersona: string | null = null): Promise<{ voiceBriefText: string; voiceVersion: string; themFirstText: string; ownVoice: boolean }> {
   const [{ loadSenderVoiceBrief, renderSenderVoiceBrief }, { themFirstDraftBrief, renderThemFirstDraftBrief }] = await Promise.all([
     import("@/lib/kernel/brand-voice"),
     import("@/lib/marketing/them-first-draft-brief"),
@@ -26,6 +26,9 @@ export async function loadRefurbishVoiceFor(client: unknown, brokerageId: string
     voiceBriefText: renderSenderVoiceBrief(brief),
     voiceVersion: brief.version,
     themFirstText: renderThemFirstDraftBrief(themFirstDraftBrief({ personas: audiencePersona, source: "refurbish broadcast audience" })),
+    // Wave 157 (157C): a voice of the sender's OWN — agent-scope sources only (brand_voice_profile@agent overlay, farm_territories@agent,
+    // the sender's own approved finals, ai_identity_profiles@agent). A licence number or the brokerage's base voice is not one.
+    ownVoice: brief.sources.some((s) => /@agent/.test(s)),
   }
 }
 
@@ -598,4 +601,37 @@ export async function runFirstPartyTopicSweep(svc: Svc, opts: { now?: Date; maxT
     out.errors.push(`first-party topic sweep threw: ${e instanceof Error ? e.message : String(e)}`)
   }
   return out
+}
+
+// ─── COORDINATED POSTING VARIANTS (wave 157, lane 157C round 2 — owner D17 ruling 3: "format variants … in each sender's voice") ──
+// The coordinated fan-out (lib/social/coordinated-posting.ts) drafts each opted-in sender's copy through THIS file's rails — the
+// sender's own voice brief (loadRefurbishVoiceFor), the ONE composer in tenant_owned mode on the approved text (draftRefurbishOutput,
+// exactly as produceApprovedMasterVariants does), the entitlement / spend gate (prodEntitle), the metered model call (prodGenerate),
+// outbound compliance (prodCompliance) and the usage meter (prodCountUse). No second generator. The caller then runs the existing
+// fair-housing gate on the result and stages it as THAT sender's draft (never auto-approved on their behalf).
+
+/** Does this sender have a voice of their OWN on file (an agent-scope voice source)? No model call. */
+export async function senderHasOwnVoice(svc: unknown, brokerageId: string, userId: string): Promise<boolean> {
+  return (await loadRefurbishVoiceFor(svc, brokerageId, userId, null)).ownVoice
+}
+
+/** Draft ONE sender's variant of an approved text for one channel. A media-only channel keeps the approved caption. */
+export async function draftCoordinatedSenderVariant(
+  svc: Svc,
+  a: { brokerageId: string; senderUserId: string; platform: string; approvedText: string },
+  d: Pick<TopicCreativeDeps, "generate" | "entitle" | "voice" | "compliance" | "countUse"> = {},
+): Promise<{ ok: true; text: string; voiceVersion: string } | { ok: false; reason: string; sameText: boolean }> {
+  const fmt = TEXT_FORMAT_BY_PLATFORM[a.platform]
+  if (!fmt) return { ok: false, reason: `${a.platform} carries the approved media and caption as is`, sameText: true }
+  const ent = await (d.entitle ?? prodEntitle)(svc, { userId: a.senderUserId, brokerageId: a.brokerageId, estTokens: EST_TOKENS_PER_DRAFT })
+  if (!ent.allowed) return { ok: false, reason: `No variant was drafted (${ent.reason})`, sameText: true }
+  const voice = await (d.voice ?? ((s, b, u) => loadRefurbishVoiceFor(s, b, u, null)))(svc, a.brokerageId, a.senderUserId)
+  const generate = d.generate ?? prodGenerate
+  const v = await draftRefurbishOutput({ generate: (p) => generate(p, { userId: a.senderUserId, brokerageId: a.brokerageId }) }, { mode: "tenant_owned", format: fmt.displayName, maxLength: fmt.maxLength, voiceBriefText: voice.voiceBriefText, themFirstText: voice.themFirstText, brief: null, reusableSourceText: a.approvedText, sourceLabel: "the approved campaign post", untrustedSourceText: null })
+  if (!v.ok) return { ok: false, reason: `No variant was drafted (${v.message})`, sameText: true }
+  if (fmt.maxLength && v.draft.length > fmt.maxLength) return { ok: false, reason: "The drafted variant was too long for the channel", sameText: true }
+  const comp = await (d.compliance ?? prodCompliance)(svc, { userId: a.senderUserId, brokerageId: a.brokerageId, content: v.draft })
+  if (!comp.allowed) return { ok: false, reason: `The drafted variant was refused by compliance (${comp.reason ?? "refused"})`, sameText: true }
+  await (d.countUse ?? prodCountUse)(svc, a.senderUserId).catch(() => {})
+  return { ok: true, text: v.draft, voiceVersion: voice.voiceVersion }
 }

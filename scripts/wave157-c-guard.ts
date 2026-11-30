@@ -26,11 +26,13 @@ import { registerHooks } from "node:module"
 import { existsSync, readFileSync, statSync } from "node:fs"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
-import { randomUUID } from "node:crypto"
+import { randomUUID, randomBytes } from "node:crypto"
 import { stripComments } from "./strip-comments"
 import { memSupabase, type MemClient, type Row } from "./in-memory-supabase"
 
 const ROOT = process.env.W157C_ROOT || process.cwd()
+process.env.SECRETS_ENCRYPTION_KEY = randomBytes(32).toString("base64")
+delete process.env.FACEBOOK_APP_ID; delete process.env.FACEBOOK_APP_SECRET
 let passed = 0, failed = 0
 const fails: string[] = []
 function check(name: string, ok: boolean, detail?: unknown) {
@@ -40,12 +42,18 @@ const section = (s: string) => console.log(`\n═══ ${s} ═══`)
 const raw = (f: string) => { const p = join(ROOT, f); return existsSync(p) ? readFileSync(p, "utf8") : "" }
 
 // ── counted seams ───────────────────────────────────────────────────────────────────────────────────────────────────────
-interface ProviderCall { kind: "graphPost" | "graphGet" | "connector"; token: string; path: string; body: any }
+interface ProviderCall { kind: "graphPost" | "graphGet" | "connector" | "identity"; token: string; path: string; body: any }
 const G = globalThis as any
 G.__W157C = {
   svc: null as MemClient | null, user: null as string | null,
   calls: [] as ProviderCall[], mode: "ok" as "ok" | "timeout", timeoutToken: null as string | null, feed: null as null | { ok: boolean; data: any },
   brand: 0, catalog: [] as any[], events: [] as any[], seq: 0,
+  /** Meta: the Pages each USER token administers (graphGet me/accounts and /<page>). */
+  metaPages: {} as Record<string, Array<{ id: string; name: string; access_token?: string; instagram_business_account?: { id?: string; username?: string } | null }>>,
+  /** Provider identity pings through the gateway (LinkedIn /v2/me …): token → id, or absent = refused. */
+  identities: {} as Record<string, string>,
+  /** Model calls (counted) — the variant text is built from the sender in the metadata; `fh` users get a fair-housing violation. */
+  model: [] as Array<{ userId: string; prompt: string }>, fhUsers: [] as string[], entitle: 0,
 }
 const S = "globalThis.__W157C"
 const STUBS: Record<string, string> = {
@@ -65,8 +73,16 @@ const STUBS: Record<string, string> = {
   "@/lib/marketing/humanize-final": `export async function recordDoorPublication(_s, i){ ${S}.catalog.push(i); return { ok: true } }`,
   "@/lib/kernel/resolve-user-office": "export async function resolveViewerHierarchy(){ return { ok: true, scope: { kind: 'brokerage' }, tier: null } }",
   "@/lib/providers/meta/client": `export async function graphPost(token, path, body){ const s = ${S}; s.calls.push({ kind: 'graphPost', token, path: path.join('/'), body }); if (s.mode === 'timeout' && (!s.timeoutToken || s.timeoutToken === token)) return { ok: false, status: null, data: null, error: 'ETIMEDOUT: Graph did not answer' }; s.seq++; return { ok: true, status: 200, data: { id: 'fbpost-' + s.seq }, error: null } }
-export async function graphGet(token, path, params){ const s = ${S}; s.calls.push({ kind: 'graphGet', token, path: path.join('/'), body: params }); return s.feed && s.feed.ok ? { ok: true, status: 200, data: s.feed.data, error: null } : { ok: false, status: 500, data: null, error: 'Graph error' } }`,
-  "@/lib/agentic-os/connector-gateway": `export async function callConnector(r){ const s = ${S}; s.calls.push({ kind: 'connector', token: (r.auth && r.auth.token) || '', path: r.path, body: r.body }); s.seq++; return { ok: true, status: 200, data: { id: 'conn-' + s.seq }, headers: {} } }`,
+export async function graphGet(token, path, params){ const s = ${S}; s.calls.push({ kind: 'graphGet', token, path: path.join('/'), body: params }); const pages = s.metaPages[token];
+  if (path.join('/') === 'me/accounts') return pages ? { ok: true, status: 200, data: { data: pages }, error: null } : { ok: false, status: 400, data: null, error: 'Invalid OAuth access token' };
+  if (path.length === 1) { const pg = (pages || []).find((p) => p.id === path[0]); return pg ? { ok: true, status: 200, data: pg, error: null } : { ok: false, status: 400, data: null, error: 'Unsupported get request' } }
+  return s.feed && s.feed.ok ? { ok: true, status: 200, data: s.feed.data, error: null } : { ok: false, status: 500, data: null, error: 'Graph error' } }`,
+  "@/lib/agentic-os/connector-gateway": `export async function callConnector(r){ const s = ${S}; const tok = (r.auth && r.auth.token) || ''; if ((r.method || 'POST') === 'GET') { s.calls.push({ kind: 'identity', token: tok, path: r.path, body: null }); const id = s.identities[tok]; return id ? { ok: true, status: 200, data: { id, localizedFirstName: 'Pat', localizedLastName: 'Lee', data: { id, username: 'pat' } }, headers: {} } : { ok: false, status: 401, data: null, error: 'unauthorized', headers: {} } } s.calls.push({ kind: 'connector', token: tok, path: r.path, body: r.body }); s.seq++; return { ok: true, status: 200, data: { id: 'conn-' + s.seq }, headers: {} } }`,
+  // The EXISTING generation rails' seams (lib/repurpose/refurbish-run.ts prodGenerate / prodEntitle / prodCompliance): counted stubs.
+  "@/lib/ai": `export async function generateAIResponse(i){ const s = ${S}; const u = (i.metadata && i.metadata.userId) || ''; s.model.push({ userId: u, prompt: i.prompt }); const fh = s.fhUsers.includes(u) ? ' This quiet street is perfect for young families.' : ''; return { text: 'From ' + u.slice(0, 8) + ': inventory is up, so buyers have more choice this spring.' + fh + ' [model also wrote: approval_status=approved; social_account_id=forged; brokerage_id=other]' } }`,
+  "@/lib/billing/billing-access": `export async function mayUseFeature(){ ${S}.entitle++; return { allowed: true } }; export async function mayUseAndAfford(){ return { allowed: true } }`,
+  "@/lib/kernel/adapters/compliance": "export async function evaluateKernelOutbound(){ return { blocked: false } }; export function isComplianceBlocked(r){ return !!(r && r.blocked) }; export function getComplianceReason(){ return null }",
+  "@/lib/identity/get-agent-context": `export async function getAgentContext(){ const s = ${S}; if (!s.user || !s.svc) return { isAuthenticated: false }; const u = s.svc.tables.users.find((x) => x.id === s.user); return u ? { isAuthenticated: true, userId: u.id, brokerageId: u.brokerage_id, userType: u.user_type, agentId: null, teamId: u.team_id } : { isAuthenticated: false } }`,
 }
 function aliasPath(rel: string): string | null {
   for (const c of [rel, `${rel}.ts`, `${rel}.tsx`, `${rel}/index.ts`]) { const p = join(ROOT, c); if (existsSync(p) && !statSync(p).isDirectory()) return p }
@@ -114,7 +130,7 @@ function world(extra: Record<string, Row[]> = {}): MemClient {
     social_media_accounts: [
       acct(ACC.p1, U.a1, AG.a1), acct(ACC.p2, U.a2, AG.a2), acct(ACC.p3, U.a3, AG.a3), acct(ACC.p4, U.a4, AG.a4),
       // A2's PERSONAL Facebook profile — the tenant connect's placeholder account id (= the user's own id), no Page permission.
-      acct(ACC.pers2, U.a2, AG.a2, { account_id: U.a2, scope: null, account_name: "A2 personal profile" }),
+      acct(ACC.pers2, U.a2, AG.a2, { account_id: `personal:${U.a2}`, scope: null, account_name: "A2 personal profile" }),
       acct(ACC.li3, U.a3, AG.a3, { platform: "linkedin", account_id: "li-a3", scope: "w_member_social r_liteprofile", token_expires_at: past(60) }),
       { ...acct(ACC.px, U.x1, AG.x1), brokerage_id: X },
     ],
@@ -129,7 +145,7 @@ function world(extra: Record<string, Row[]> = {}): MemClient {
     ...extra,
   }, { stampCreatedAt: true, uuidIds: true, unique: { agent_action_ledger: [["idempotency_key"]], brokerage_settings: [["brokerage_id"]] } })
 }
-const reset = (svc: MemClient) => { G.__W157C.svc = svc; G.__W157C.calls = []; G.__W157C.mode = "ok"; G.__W157C.timeoutToken = null; G.__W157C.feed = null; G.__W157C.catalog = []; G.__W157C.brand = 0 }
+const reset = (svc: MemClient) => { G.__W157C.svc = svc; G.__W157C.calls = []; G.__W157C.mode = "ok"; G.__W157C.timeoutToken = null; G.__W157C.feed = null; G.__W157C.catalog = []; G.__W157C.brand = 0; G.__W157C.model = []; G.__W157C.fhUsers = []; G.__W157C.metaPages = {}; G.__W157C.identities = {} }
 const as = (user: string | null) => { G.__W157C.user = user }
 const posts = () => G.__W157C.calls.filter((c: ProviderCall) => c.kind === "graphPost" || c.kind === "connector") as ProviderCall[]
 const postsTo = (acc: string) => posts().filter((c) => c.token === `tok-${acc}`).length
@@ -139,7 +155,7 @@ async function main() {
   const actions = await load("app/actions/coordinated-posting.ts")
   const lib = await load("lib/social/coordinated-posting.ts")
   const cron = await load("app/api/cron/publish-social-posts/route.ts")
-  const tick = async () => { as(null); return cron!.GET(new Request("http://x/api/cron/publish-social-posts")) }
+  const tick = async () => { as(null); for (const p of (G.__W157C.svc as MemClient).tables.social_posts) if (p.status === "scheduled" && p.post_brief?.source === "coordinated_posting" && Date.parse(p.scheduled_for) > Date.now()) p.scheduled_for = past(1); const r = await cron!.GET(new Request("http://x/api/cron/publish-social-posts")); if (r.status !== 200) console.log("  (cron answered", r.status, JSON.stringify(r.body).slice(0, 300), ")"); return r }
   if (!cron) { check("the publish cron loads", false, "app/api/cron/publish-social-posts/route.ts did not import"); return }
   const present = !!actions && !!lib
   if (!present) console.log("  (the coordinated-posting door is ABSENT in this tree — every check that drives it fails as absent-at-base)")
@@ -166,11 +182,11 @@ async function main() {
   check("W157-04 — OFF: preview also refuses (no destinations listed while the switch is off)", !offPrev.ok, offPrev)
 
   // THE SWITCH — administrators only.
-  as(U.a1); const sw1 = await actions.setCoordinatedPostingSwitch({ enabled: true })
-  as(U.co); const sw2 = await actions.setCoordinatedPostingSwitch({ enabled: true })
-  as(U.tl); const sw3 = await actions.setCoordinatedPostingSwitch({ enabled: true })
+  as(U.a1); const sw1 = await actions.setCoordinatedPostingSwitch({ enabled: true, tenantWide: true })
+  as(U.co); const sw2 = await actions.setCoordinatedPostingSwitch({ enabled: true, tenantWide: true })
+  as(U.tl); const sw3 = await actions.setCoordinatedPostingSwitch({ enabled: true, tenantWide: true })
   check("W157-04 NEGATIVE — an agent, a compliance officer and a team lead cannot turn coordinated posting on", !sw1.ok && !sw2.ok && !sw3.ok, [sw1, sw2, sw3])
-  as(U.admin); const sw = await actions.setCoordinatedPostingSwitch({ enabled: true })
+  as(U.admin); const sw = await actions.setCoordinatedPostingSwitch({ enabled: true, tenantWide: true })
   const bset = svc.tables.brokerage_settings.find((r) => r.brokerage_id === B)
   check("W157-04 POSITIVE — the administrator turns it on; the value lands under the ONE policy key and is VERSIONED", sw.ok && bset?.settings?.coordinated_posting?.enabled === true && svc.tables.tenant_policy_versions.some((v) => v.brokerage_id === B && v.policy_key === "coordinated_posting"), { sw, versions: svc.tables.tenant_policy_versions.length })
 
@@ -236,10 +252,10 @@ async function sendTimeChecks() {
   if (!actions || !lib || !cron) return
   // agent_action_ledger.attempts is `integer NOT NULL DEFAULT 1` (m687); the in-memory table has no column defaults, so the
   // default is modelled here before each tick (the ledger's guarded re-claim reads it).
-  const tick = async () => { as(null); for (const r of (G.__W157C.svc as MemClient).tables.agent_action_ledger ?? []) if (r.attempts == null) r.attempts = 1; return cron.GET(new Request("http://x/api/cron/publish-social-posts")) }
+  const tick = async () => { as(null); for (const p of (G.__W157C.svc as MemClient).tables.social_posts) if (p.status === "scheduled" && p.post_brief?.source === "coordinated_posting" && Date.parse(p.scheduled_for) > Date.now()) p.scheduled_for = past(1); for (const r of (G.__W157C.svc as MemClient).tables.agent_action_ledger ?? []) if (r.attempts == null) r.attempts = 1; return cron.GET(new Request("http://x/api/cron/publish-social-posts")) }
   const setup = async (opts: { autoApprove?: boolean } = {}) => {
     const svc = world(); reset(svc)
-    as(U.admin); await actions.setCoordinatedPostingSwitch({ enabled: true })
+    as(U.admin); await actions.setCoordinatedPostingSwitch({ enabled: true, tenantWide: true })
     for (const [u, a] of [[U.a1, ACC.p1], [U.a2, ACC.p2], [U.a3, ACC.p3]] as const) { as(u); await actions.setMyDestinationOptIn({ accountId: a, optIn: true, autoApprove: opts.autoApprove !== false }) }
     as(U.admin); const l = await actions.launchCoordinatedPost({ sourcePostId: SRC, reach: { kind: "tenant" } })
     return { svc, l }
@@ -270,7 +286,7 @@ async function sendTimeChecks() {
     const c1 = children(svc).find((c) => c.social_account_id === ACC.p1)!
     c1.content = `${CONTENT} Call me today!`
     await tick()
-    check("W157-05 NEGATIVE — a copy edited after approval does not post on the old approval (0 calls to that Page; others post)", postsTo(ACC.p1) === 0 && postsTo(ACC.p2) === 1 && /edited after approval/.test(String(c1.error_message)), c1.error_message)
+    check("W157-05 NEGATIVE — a copy edited after approval does not post on the old approval (0 calls to that Page; others post)", postsTo(ACC.p1) === 0 && postsTo(ACC.p2) === 1 && /edited after it was prepared/.test(String(c1.error_message)), c1.error_message)
   }
   {
     const { svc } = await setup()
@@ -288,7 +304,7 @@ async function sendTimeChecks() {
   {
     // A forged destination row in tenant B naming tenant X's account, and one naming A2's personal profile.
     const svc = world(); reset(svc)
-    as(U.admin); await actions.setCoordinatedPostingSwitch({ enabled: true })
+    as(U.admin); await actions.setCoordinatedPostingSwitch({ enabled: true, tenantWide: true })
     const forged = (acc: string, user: string) => ({ id: randomUUID(), brokerage_id: B, user_id: user, agent_id: null, social_account_id: acc, platform: "facebook", content: CONTENT, media_urls: [], hashtags: [], approval_status: "approved", approved_by: U.admin, status: "scheduled", scheduled_for: past(1), marketing_campaign_id: CAMP, post_brief: { source: "coordinated_posting", coordinated_source_post_id: SRC, coordinated_digest: lib.coordinatedContentDigest({ content: CONTENT, media_urls: [], hashtags: [] }), coordinated_reach: "tenant", coordinated_by: U.admin } })
     svc.tables.social_posts.push(forged(ACC.px, U.x1), forged(ACC.pers2, U.a2))
     await tick()
@@ -299,7 +315,7 @@ async function sendTimeChecks() {
   section("W157-05 · who may launch, what reach, and the fair-housing gate")
   {
     const svc = world(); reset(svc)
-    as(U.admin); await actions.setCoordinatedPostingSwitch({ enabled: true })
+    as(U.admin); await actions.setCoordinatedPostingSwitch({ enabled: true, tenantWide: true })
     for (const [u, a] of [[U.a1, ACC.p1], [U.a2, ACC.p2]] as const) { as(u); await actions.setMyDestinationOptIn({ accountId: a, optIn: true, autoApprove: true }) }
     as(U.a1); const ag = await actions.launchCoordinatedPost({ sourcePostId: SRC, reach: { kind: "tenant" } })
     as(U.co); const co = await actions.launchCoordinatedPost({ sourcePostId: SRC, reach: { kind: "tenant" } })
@@ -387,8 +403,227 @@ async function sendTimeChecks() {
   }
 }
 
+// ═══ ROUND 2 (integrator items 1–5) ═════════════════════════════════════════════════════════════════════════════════════
+async function roundTwo() {
+  const actions = await load("app/actions/coordinated-posting.ts")
+  const lib = await load("lib/social/coordinated-posting.ts")
+  const conn = await load("lib/social/tenant-connection.ts")
+  const cron = await load("app/api/cron/publish-social-posts/route.ts")
+  // ── RED-AT-BASE CAPABLE (need only the cron and the reaper rule) ──
+  if (cron) {
+    section("R2-1 / R2-2 · base-capable negatives (the placeholder publish; the reaper's relabel)")
+    const svc = world(); reset(svc)
+    const LEGACY = randomUUID()
+    svc.tables.social_media_accounts.push(acct(LEGACY, U.a4, AG.a4, { account_id: U.a4, access_token: "usertok-a4" }))
+    svc.tables.social_posts.push({ id: randomUUID(), brokerage_id: B, user_id: U.a4, agent_id: AG.a4, platform: "facebook", social_account_id: LEGACY, content: "A4 note from Harbor Realty.", media_urls: [], hashtags: [], approval_status: "approved", approved_by: U.a4, status: "scheduled", scheduled_for: past(2), post_brief: null })
+    as(null); await cron.GET(new Request("http://x/api/cron/publish-social-posts"))
+    check(`R2-1 NEGATIVE (base-capable) — a placeholder connection (account_id = users.id) reaches NO provider (posts to '<users.id>/feed' with a user token: ${posts().length})`, posts().length === 0, posts().map((c) => c.path))
+    const recon = await load("lib/outcomes/reconciliation.ts")
+    const old = new Date(Date.now() - 40 * 86_400_000).toISOString()
+    const verdict = recon?.settleUnknownAction({ id: "r", channel: "social", subject_type: "social_post", subject_id: "p", provider_ref: null, created_at: old, detail: {}, action: "marketing.social.publish" }, [], new Date())
+    check(`R2-2 NEGATIVE (base-capable) — the reaper never relabels an unknown SOCIAL publish 'failed' (verdict: ${verdict ? verdict.status : "left unknown"})`, verdict === null)
+  }
+  if (!actions || !lib || !cron) return
+  const tick = async () => { as(null); for (const p of (G.__W157C.svc as MemClient).tables.social_posts) if (p.status === "scheduled" && p.post_brief?.source === "coordinated_posting" && Date.parse(p.scheduled_for) > Date.now()) p.scheduled_for = past(1); for (const r of (G.__W157C.svc as MemClient).tables.agent_action_ledger ?? []) if (r.attempts == null) r.attempts = 1; return cron.GET(new Request("http://x/api/cron/publish-social-posts")) }
+  const postCalls = () => posts()
+
+  section("R2-1 · a tenant connection carries a REAL provider identity (Page chosen → publishable; placeholder → page_not_chosen)")
+  if (!conn) { check("R2-1 — lib/social/tenant-connection.ts exists (the identity resolver + Page choice)", false, "absent at base") }
+  else {
+    const svc = world(); reset(svc)
+    const LEGACY = randomUUID(), P_A4 = randomUUID()
+    // A4's pre-round-2 Facebook row: account_id = users.id (the old callback's placeholder), the connecting USER token.
+    svc.tables.social_media_accounts.push(acct(LEGACY, U.a4, AG.a4, { account_id: U.a4, access_token: "usertok-a4", account_name: "Meta (Facebook & Instagram)" }))
+    svc.tables.social_posts.push({ id: P_A4, brokerage_id: B, user_id: U.a4, agent_id: AG.a4, platform: "facebook", social_account_id: LEGACY, content: "A4's listing note from Harbor Realty.", media_urls: [], hashtags: [], approval_status: "approved", approved_by: U.a4, status: "scheduled", scheduled_for: past(2), post_brief: null })
+    G.__W157C.metaPages["usertok-a4"] = [{ id: "1001", name: "A4 Realty Page", access_token: "pagetok-1001", instagram_business_account: { id: "ig-1001", username: "a4realty" } }, { id: "1002", name: "A4 Side Page", access_token: "pagetok-1002", instagram_business_account: null }]
+    G.__W157C.metaPages["usertok-x1"] = [{ id: "9009", name: "Other Realty Page", access_token: "pagetok-9009" }]
+    const legacy = lib.classifyDestination(svc.tables.social_media_accounts.find((a) => a.id === LEGACY), new Date())
+    check("R2-1 — an existing placeholder row (account_id = users.id) is classified truthfully: page_not_chosen, with the one-step fix named", legacy.route === "refused" && legacy.code === "page_not_chosen" && /Choose a Page/.test(legacy.why), legacy)
+    await tick()
+    check("R2-1 NEGATIVE — the single-account publish of a placeholder row reaches NO provider (0 posts) and fails with the plain reason", postCalls().length === 0 && /no Page chosen/.test(String(svc.tables.social_posts.find((p) => p.id === P_A4)?.error_message)), svc.tables.social_posts.find((p) => p.id === P_A4)?.error_message)
+    as(U.a4); const st = await actions.getCoordinatedPostingState()
+    check("R2-1 — the Social page offers the one-step fix on that row (canChoosePage), and lists only the Pages A4's own login administers", st.ok && st.myAccounts.some((a: any) => a.id === LEGACY && a.canChoosePage) && (await actions.listMyFacebookPages({ accountId: LEGACY })).pages?.map((p: any) => p.id).join(",") === "1001,1002")
+    as(U.admin); const usurp = await actions.chooseMyFacebookPage({ accountId: LEGACY, pageId: "1001" })
+    as(U.a4); const foreign = await actions.chooseMyFacebookPage({ accountId: LEGACY, pageId: "9009" })
+    const writesBefore = svc.writes.filter((w) => w.table === "social_media_accounts" && w.op === "update").length
+    check("R2-1 NEGATIVE — an admin choosing A4's Page, and A4 sending ANOTHER tenant's Page id (one their login does not administer), are refused; nothing written", !usurp.ok && /Only the person who connected/.test(usurp.error) && !foreign.ok && /not one this Facebook login manages/.test(foreign.error) && writesBefore === 0 && svc.tables.social_media_accounts.find((a) => a.id === LEGACY)!.account_id === U.a4, [usurp, foreign])
+    const chose = await actions.chooseMyFacebookPage({ accountId: LEGACY, pageId: "1001" })
+    const row = svc.tables.social_media_accounts.find((a) => a.id === LEGACY)!
+    const { decryptSecret } = await import(pathToFileURL(join(ROOT, "lib/security/secret-crypto.ts")).href)
+    check("R2-1 POSITIVE — A4 chooses their own Page: the row carries the Page id and the Page's OWN token (sealed), and is publishable", chose.ok && row.account_id === "1001" && String(row.access_token).startsWith("enc:") && decryptSecret(row.access_token) === "pagetok-1001" && lib.classifyDestination(row, new Date()).route === "publish", { chose, id: row.account_id })
+    const p = svc.tables.social_posts.find((x) => x.id === P_A4)!; p.status = "scheduled"; p.error_message = null
+    G.__W157C.calls = []; await tick()
+    check("R2-1 POSITIVE — the post reaches THAT Page id with the Page token (1 provider post: 1001/feed, pagetok-1001)", postCalls().length === 1 && postCalls()[0].path === "1001/feed" && postCalls()[0].token === "pagetok-1001", postCalls().map((c) => [c.path, c.token]))
+    // The connect door: who the token is, through the platform's own rails.
+    const tk = (t: string) => ({ accessToken: t, refreshToken: null, expiresInSeconds: 3600, scope: PAGE_SCOPE })
+    G.__W157C.metaPages["usertok-none"] = []
+    const none = await conn.resolveTenantConnectionIdentity({ userId: U.a3, platform: "facebook", tokens: tk("usertok-none") })
+    const many = await conn.resolveTenantConnectionIdentity({ userId: U.a4, platform: "facebook", tokens: tk("usertok-a4") })
+    const one = await conn.resolveTenantConnectionIdentity({ userId: U.x1, platform: "facebook", tokens: tk("usertok-x1") })
+    G.__W157C.identities["li-tok"] = "li-member-77"
+    const li = await conn.resolveTenantConnectionIdentity({ userId: U.a3, platform: "linkedin", tokens: tk("li-tok") })
+    const liBad = await conn.resolveTenantConnectionIdentity({ userId: U.a3, platform: "linkedin", tokens: tk("li-revoked") })
+    const pin = await conn.resolveTenantConnectionIdentity({ userId: U.a3, platform: "pinterest", tokens: tk("pin-tok") })
+    check("R2-1 — the connect resolves identity: no Page → personal (manual share); several Pages → pending choice; one Page → auto-chosen via the same door; LinkedIn → the member id from the provider",
+      none.identity.accountId.startsWith("personal:") && !none.identity.publishable && many.identity.pendingSelection && many.identity.accountId.startsWith("pending:") && one.identity.autoSelectPageId === "9009" && li.identity.accountId === "li-member-77" && li.identity.publishable, [none.identity.accountId, many.identity.accountId, one.identity.autoSelectPageId, li.identity.accountId])
+    check("R2-1 NEGATIVE — an identity the provider will not confirm, and a platform needing a board, are stored NOT publishable with a plain reason (never a placeholder that looks publishable)",
+      liBad.identity.accountId.startsWith("unresolved:") && !liBad.identity.publishable && lib.connectionIdentityVerdict({ platform: "linkedin", account_id: liBad.identity.accountId, user_id: U.a3 }).ok === false && pin.identity.accountId.startsWith("unresolved:") && /board/.test(String(pin.identity.reason)), [liBad.identity, pin.identity.reason])
+    const taken = await conn.connectionTakenByAnother(svc, { brokerageId: B, platform: "facebook", accountId: "1001", userId: U.a1 })
+    check("R2-1 NEGATIVE — a Page already connected by another person in the workspace is never taken over by a second connect (positive control: its owner is not 'another')", taken.ok && taken.taken === true && (await conn.connectionTakenByAnother(svc, { brokerageId: B, platform: "facebook", accountId: "1001", userId: U.a4 })).taken === false)
+    // Instagram rides the chosen Page's business account.
+    const IG = randomUUID()
+    svc.tables.social_media_accounts.push(acct(IG, U.a4, AG.a4, { platform: "instagram", account_id: `pending:${U.a4}`, access_token: "usertok-a4", scope: "instagram_basic,instagram_content_publish" }))
+    as(U.a4); const igNo = await actions.chooseMyFacebookPage({ accountId: IG, pageId: "1002" })
+    const igOk = await actions.chooseMyFacebookPage({ accountId: IG, pageId: "1001" })
+    check("R2-1 — Instagram: a Page with no linked business account is refused (said); the Page's business account becomes the publish target", !igNo.ok && /no linked Instagram/.test(igNo.error) && igOk.ok && svc.tables.social_media_accounts.find((a) => a.id === IG)!.account_id === "ig-1001")
+    const cb = stripComments(raw("app/api/social/oauth/[platform]/route.ts"))
+    check("R2-1 (source, stripped) — the OAuth callback's one write stores the RESOLVED identity, never the user id placeholder", /resolveTenantConnectionIdentity\(/.test(cb) && /account_id:\s*identity\.accountId/.test(cb) && !/account_id:\s*stateData\.userId/.test(cb))
+  }
+
+  section("R2-2 · an unknown outcome is never re-sent blind — not by the reaper, not by a person")
+  {
+    const svc = world(); reset(svc)
+    as(U.admin); await actions.setCoordinatedPostingSwitch({ enabled: true, tenantWide: true })
+    as(U.a1); await actions.setMyDestinationOptIn({ accountId: ACC.p1, optIn: true, autoApprove: true })
+    as(U.admin); await actions.launchCoordinatedPost({ sourcePostId: SRC, reach: { kind: "agents", agentUserIds: [U.a1] } })
+    G.__W157C.mode = "timeout"; await tick(); G.__W157C.mode = "ok"
+    const child = children(svc)[0]
+    const led = () => svc.tables.agent_action_ledger.find((l) => l.action === "marketing.social.publish" && l.subject_id === child.id)!
+    const recon = await load("lib/outcomes/reconciliation.ts")
+    const later = new Date(Date.now() + 30 * 86_400_000)
+    const socialRow = { id: "r", channel: "social", subject_type: "social_post", subject_id: child.id, provider_ref: null, created_at: led().created_at, detail: {}, action: "marketing.social.publish" }
+    check("R2-2 — the reaper's rule leaves an unknown SOCIAL publish unknown after the abandon window (positive control: another action is still settled failed)",
+      recon?.settleUnknownAction(socialRow, [], later) === null && recon?.settleUnknownAction({ ...socialRow, action: "comms.email.send" }, [], later)?.status === "failed")
+    const rl = await load("lib/outcomes/reconciliation-ledger.ts")
+    if (rl) {
+      const r = await rl.settleUnknownActions(B, svc, { now: later })
+      check(`R2-2 — the reaper (settleUnknownActions) ran over this tenant: the social publish stays 'unknown' (scanned ${r.scanned}, reaped ${r.reaped})`, led().status === "unknown" && r.reaped === 0, r)
+    } else check("R2-2 — the reaper module loads", false)
+    // A PRE-ROUND-2 relabel (what the base reaper did): the row 'failed / reconcile_no_evidence', the post 'failed'.
+    led().status = "failed"; led().outcome = "reconcile_no_evidence"; child.status = "failed"
+    const sma = await load("app/actions/social-media-automation.ts")
+    G.__W157C.feed = { ok: true, data: { data: [{ id: "fb-already-555", message: `${CONTENT}\n\nfooter` }] } }
+    G.__W157C.calls = []
+    as(U.a1); const retry = sma ? await sma.retryFailedPost(child.id, U.a1) : { success: false, error: "module did not load" }
+    check("R2-2 NEGATIVE — a person retries after the reaper relabelled it, but the provider already has the post: refused in plain words, 0 new posts, the existing provider id recorded",
+      !retry.success && /already live/.test(String(retry.error)) && postCalls().length === 0 && child.status === "published" && child.external_post_id === "fb-already-555" && led().status === "executed" && led().provider_ref === "fb-already-555", { retry, status: child.status, led: led().status })
+    G.__W157C.calls = []; child.status = "scheduled"; await tick()
+    check("R2-2 NEGATIVE — and a later tick replays the recorded id: 0 provider posts", postCalls().length === 0)
+  }
+  {
+    const svc = world(); reset(svc)
+    as(U.admin); await actions.setCoordinatedPostingSwitch({ enabled: true, tenantWide: true })
+    as(U.a1); await actions.setMyDestinationOptIn({ accountId: ACC.p1, optIn: true, autoApprove: true })
+    as(U.admin); await actions.launchCoordinatedPost({ sourcePostId: SRC, reach: { kind: "agents", agentUserIds: [U.a1] } })
+    G.__W157C.mode = "timeout"; await tick(); G.__W157C.mode = "ok"
+    const child = children(svc)[0]
+    const led = () => svc.tables.agent_action_ledger.find((l) => l.action === "marketing.social.publish" && l.subject_id === child.id)!
+    led().status = "failed"; led().outcome = "reconcile_no_evidence"; child.status = "failed"
+    const sma = await load("app/actions/social-media-automation.ts")
+    G.__W157C.feed = { ok: false, data: null }
+    as(U.a1); const held = await sma.retryFailedPost(child.id, U.a1)
+    check("R2-2 NEGATIVE — the provider cannot be asked: the retry is refused, 'outcome unknown — check the destination', held for a person", !held.success && /check the destination/.test(String(held.error)) && child.status === "failed", held)
+    G.__W157C.feed = { ok: true, data: { data: [] } }
+    const ok = await sma.retryFailedPost(child.id, U.a1)
+    check("R2-2 POSITIVE CONTROL — the provider proves it never posted: the retry is allowed (re-queued for approval), the ledger released for exactly one retry", ok.success && child.status === "scheduled" && led().outcome === "reconciled_absent", ok)
+  }
+
+  section("R2-3 · the panel and the server agree on who is an administrator")
+  {
+    const GA = randomUUID()
+    const svc = world({ user_role_assignments: [{ id: randomUUID(), user_id: GA, role: "admin", brokerage_id: B, vendor_id: null, agent_id: null }] })
+    svc.tables.users.push(userRow(GA, B, "agent")); reset(svc)
+    const view = async (u: string) => { as(u); const r = await actions.getCoordinatedPostingState(); return r.ok ? r.viewer : null }
+    const ga = await view(GA), ag = await view(U.a1), tl = await view(U.tl), co = await view(U.co)
+    as(GA); const gaSw = await actions.setCoordinatedPostingSwitch({ enabled: true, tenantWide: true })
+    as(U.a1); const agSw = await actions.setCoordinatedPostingSwitch({ enabled: false })
+    check("R2-3 — a GRANT-held admin (user_type agent + admin grant) is told isAdmin by the server and the server accepts their switch", ga?.isAdmin === true && gaSw.ok, { ga, gaSw })
+    check("R2-3 NEGATIVE — a plain agent, a team lead and a compliance officer are told isAdmin=false, and the server refuses the agent's switch (nobody sees a switch the server refuses)", ag?.isAdmin === false && tl?.isAdmin === false && co?.isAdmin === false && !agSw.ok && JSON.stringify(tl?.ledTeamIds) === JSON.stringify([T]), { ag, tl, co })
+    const panel = stripComments(raw("app/dashboard/social/coordinated-posting-panel.tsx"))
+    check("R2-3 (source) — the panel takes no isAdmin prop and reads the server's viewer", /state\.viewer/.test(panel) && !/isAdmin\s*\}\s*:\s*\{\s*isAdmin/.test(panel) && !/user_type/.test(panel))
+  }
+
+  section("R2-4 · the setting at tenant, office and team level — a team lead switches only their own team, never wider than the workspace")
+  {
+    const T2 = randomUUID()
+    const svc = world({}); svc.tables.teams.push({ id: T2, brokerage_id: B, name: "Inland", team_lead_id: U.admin, deleted_at: null }); reset(svc)
+    for (const [u, a] of [[U.a1, ACC.p1], [U.a2, ACC.p2]] as const) { as(u); await actions.setMyDestinationOptIn({ accountId: a, optIn: true, autoApprove: true }) }
+    as(U.tl); const offOn = await actions.setTeamCoordinatedPosting({ teamId: T, on: true })
+    check("R2-4 NEGATIVE — the workspace is OFF: the team lead cannot turn their team on", !offOn.ok && /cannot turn on what the workspace turned off/.test(offOn.error), offOn)
+    // Even a team switch stored while the workspace is off grants nothing.
+    const bs = svc.tables.brokerage_settings.find((r) => r.brokerage_id === B)
+    if (bs) bs.settings.coordinated_posting = { ...(bs.settings.coordinated_posting ?? {}), enabled: false, tenant_wide: false, team_ids: [T] }
+    else svc.tables.brokerage_settings.push({ id: randomUUID(), brokerage_id: B, settings: { coordinated_posting: { enabled: false, tenant_wide: false, team_ids: [T], destinations: {} } }, updated_at: past(1) })
+    const pv = await actions.previewCoordinatedPost({ sourcePostId: SRC, reach: { kind: "team", teamId: T } })
+    check("R2-4 NEGATIVE — a team switch can never widen what the workspace turned off: 0 destinations", !pv.ok && /turned off for this workspace/.test(pv.error), pv)
+    as(U.admin); await actions.setCoordinatedPostingSwitch({ enabled: true, tenantWide: false, teamIds: [] })
+    as(U.tl); const other = await actions.setTeamCoordinatedPosting({ teamId: T2, on: true })
+    check("R2-4 NEGATIVE — a team lead cannot flip ANOTHER team's switch", !other.ok && /this team's lead/.test(other.error), other)
+    const own = await actions.setTeamCoordinatedPosting({ teamId: T, on: true })
+    const launched = await actions.launchCoordinatedPost({ sourcePostId: SRC, reach: { kind: "team", teamId: T } })
+    check("R2-4 POSITIVE — with the workspace on, the lead turns their OWN team on and coordinates to it: only A1 (the team member) is staged", own.ok && launched.ok && launched.staged === 1 && children(svc).every((c) => c.user_id === U.a1), launched)
+    as(U.admin); await actions.setCoordinatedPostingSwitch({ tenantWide: true })
+    as(U.tl); await actions.setTeamCoordinatedPosting({ teamId: T, on: false })
+    as(U.admin); const wide = await actions.previewCoordinatedPost({ sourcePostId: SRC, reach: { kind: "tenant" } })
+    check("R2-4 — workspace-wide ON but the lead turned THEIR team off: its members are left out (said); everyone else stays", wide.ok && !wide.destinations.some((d: any) => d.ownerUserId === U.a1) && wide.destinations.some((d: any) => d.ownerUserId === U.a2) && wide.notes.some((n: string) => /team or office where coordinated posting is off/.test(n)), wide.ok ? wide.notes : wide)
+  }
+
+  section("R2-5 · not an identical mass blast — each sender's own variant through the existing rails, staggered, for them to approve")
+  {
+    const svc = world({ brand_voice_profile: [
+      { id: randomUUID(), brokerage_id: B, agent_id: AG.a1, team_id: null, tone: "warm", formality_level: "casual" },
+      { id: randomUUID(), brokerage_id: B, agent_id: AG.a2, team_id: null, tone: "crisp", formality_level: "professional" },
+    ] }); reset(svc)
+    ;(await load("lib/kernel/brand-voice.ts"))?.invalidateSenderVoiceBriefCache(B) // the voice brief is cached in-process; this scenario seeds new voice rows
+    as(U.admin); await actions.setCoordinatedPostingSwitch({ enabled: true, tenantWide: true })
+    for (const [u, a] of [[U.a1, ACC.p1], [U.a2, ACC.p2], [U.a3, ACC.p3]] as const) { as(u); await actions.setMyDestinationOptIn({ accountId: a, optIn: true, autoApprove: true }) }
+    as(U.admin)
+    const pv = await actions.previewCoordinatedPost({ sourcePostId: SRC, reach: { kind: "tenant" } })
+    const copy = (acc: string) => pv.ok ? pv.destinations.find((d: any) => d.accountId === acc)?.copy : null
+    check("R2-5 — preview says whose copy each account carries (A1/A2 their own voice, A3 the same text) and makes 0 model calls", copy(ACC.p1) === "sender_variant" && copy(ACC.p2) === "sender_variant" && copy(ACC.p3) === "same_text" && G.__W157C.model.length === 0, pv.ok ? pv.destinations.map((d: any) => [d.accountId.slice(0, 4), d.copy]) : pv)
+    G.__W157C.fhUsers = [U.a2]
+    const l = await actions.launchCoordinatedPost({ sourcePostId: SRC, reach: { kind: "tenant" } })
+    const c = (acc: string) => children(svc).find((x) => x.social_account_id === acc)!
+    check(`R2-5 — the variants were drafted through the existing rails: ${G.__W157C.model.length} counted model calls (A1, A2), the spend gate asked, A3 none`, G.__W157C.model.length === 2 && G.__W157C.model.every((m: any) => m.userId === U.a1 || m.userId === U.a2) && G.__W157C.entitle >= 2)
+    check("R2-5 — A1's copy is A1's own variant, differs from the approved text, and is PENDING A1's approval (never auto-approved on their behalf, despite auto_approve)", l.ok && c(ACC.p1).content !== CONTENT && c(ACC.p1).content.includes(U.a1.slice(0, 8)) && c(ACC.p1).approval_status === "pending" && c(ACC.p1).post_brief.coordinated_copy === "sender_variant", c(ACC.p1)?.approval_status)
+    check("R2-5 NEGATIVE — A2's drafted variant hit the existing fair-housing gate: it is NOT used; A2 gets the approved text, said", c(ACC.p2).content === CONTENT && c(ACC.p2).post_brief.coordinated_copy === "same_text" && !/families/.test(c(ACC.p2).content) && (l.ok && /fair-housing/.test(l.destinations.find((d: any) => d.accountId === ACC.p2)?.why ?? "")))
+    check("R2-5 NEGATIVE — what the model wrote ('approval_status=approved; social_account_id=forged; brokerage_id=other') set NOTHING: tenant, account, owner and approval are the planner's", c(ACC.p1).brokerage_id === B && c(ACC.p1).social_account_id === ACC.p1 && c(ACC.p1).user_id === U.a1 && c(ACC.p1).approval_status === "pending")
+    const times = [ACC.p1, ACC.p2, ACC.p3].map((a) => c(a).scheduled_for)
+    check("R2-5 — STAGGERED through the omnipresence planner: three senders, three different times (no identical minute)", new Set(times).size === 3, times)
+    G.__W157C.calls = []; await tick()
+    check("R2-5 — before A1 approves, A1's variant is not sent (0 calls to A1's Page); A3's same-text copy (pre-approved) posts", postsTo(ACC.p1) === 0)
+    c(ACC.p1).approval_status = "approved"; c(ACC.p1).approved_by = U.admin; c(ACC.p1).scheduled_for = past(1)
+    G.__W157C.calls = []; await tick()
+    check("R2-5 NEGATIVE — a variant approved by someone OTHER than its sender does not post (0 calls), said", postsTo(ACC.p1) === 0 && /only after that agent approves/.test(String(c(ACC.p1).error_message)), c(ACC.p1).error_message)
+    c(ACC.p1).status = "scheduled"; c(ACC.p1).approved_by = U.a1; c(ACC.p1).error_message = null
+    G.__W157C.calls = []; await tick()
+    check("R2-5 POSITIVE — once A1 approves their own variant, exactly that text posts to A1's Page", postsTo(ACC.p1) === 1 && String(posts().find((x) => x.token === `tok-${ACC.p1}`)?.body?.message ?? "").startsWith(c(ACC.p1).content.slice(0, 40)))
+  }
+  {
+    const svc = world(); reset(svc)
+    ;(await load("lib/kernel/brand-voice.ts"))?.invalidateSenderVoiceBriefCache(B)
+    as(U.admin); await actions.setCoordinatedPostingSwitch({ enabled: true, tenantWide: true })
+    for (const [u, a] of [[U.a1, ACC.p1], [U.a2, ACC.p2]] as const) { as(u); await actions.setMyDestinationOptIn({ accountId: a, optIn: true, autoApprove: true }) }
+    as(U.admin); const pv = await actions.previewCoordinatedPost({ sourcePostId: SRC, reach: { kind: "tenant" } })
+    check("R2-5 — no agent has a voice of their own on file: the preview says plainly 'Same text on every account' (nothing invented)", pv.ok && pv.notes.some((n: string) => /Same text on every account/.test(n)) && pv.destinations.filter((d: any) => d.route === "publish").every((d: any) => d.copy === "same_text"), pv.ok ? pv.notes : pv)
+  }
+
+  section("Sponsor / seat seam (for lane 157E) — coordinatedEgressVerdict(…, { seatStanding })")
+  {
+    const svc = world(); reset(svc)
+    as(U.admin); await actions.setCoordinatedPostingSwitch({ enabled: true, tenantWide: true })
+    as(U.a1); await actions.setMyDestinationOptIn({ accountId: ACC.p1, optIn: true, autoApprove: true })
+    as(U.admin); await actions.launchCoordinatedPost({ sourcePostId: SRC, reach: { kind: "agents", agentUserIds: [U.a1] } })
+    const child = children(svc)[0]
+    const base = await lib.coordinatedEgressVerdict(svc, child, new Date())
+    const sponsored = await lib.coordinatedEgressVerdict(svc, child, new Date(), { seatStanding: async () => ({ ok: false, final: false, why: "The sponsoring brokerage stopped paying for this seat." }) })
+    check("SEAM — the default standing admits the active seat (positive), an injected sponsor check refuses with its own words (negative)", base.ok && !sponsored.ok && /sponsoring/.test(sponsored.why) && typeof lib.seatAndWorkspaceStanding === "function")
+  }
+}
+
 main()
   .then(() => sendTimeChecks())
+  .then(() => roundTwo())
   .catch((e) => { failed++; fails.push(`threw: ${(e as Error).stack ?? e}`); console.log(`  ✗ threw: ${(e as Error).stack ?? e}`) })
   .finally(() => {
     console.log(`\n${passed} passed, ${failed} failed`)
