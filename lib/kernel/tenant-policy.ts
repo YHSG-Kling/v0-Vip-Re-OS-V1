@@ -173,6 +173,11 @@ export const TENANT_POLICY_SETTINGS_KEYS: Record<string, TenantPolicyDefinition>
   // unattested / unreadable = UNKNOWN = coming soon stays closed). Written ONLY by the `policy` proposal promotion path
   // (lib/compliance/vocabulary-healing.ts reportComingSoonPolicy → approveVocabularyProposal, compliance approver) and the attestation.
   coming_soon_policy:      { label: "MLS coming-soon rules (permitted, max days, showings, MLS submission window — cited, compliance-attested)", store: "brokerage_settings.settings", defaultNote: "unknown — coming soon stays closed until a compliance approver records the MLS's published rule" },
+  // Wave 157 (157N, owner D30): THE CLOSING-GIFT POLICY — { mode: budgeted_provider | manual, provider_vendor_id, payment_source,
+  // per_gift_usd, period, period_cap_usd, approval_mode, approver_user_id, eligible_occasions, payor, lead_time_days,
+  // delegate_to_offices, offices{} }. Read ONLY through lib/gifting/closing-gift-policy.ts loadClosingGiftPolicy; written ONLY by
+  // app/actions/closing-gift-policy.ts saveClosingGiftPolicyAction (the principal; an office manager for its own delegated office).
+  closing_gift_policy:     { label: "Closing-gift policy (budgeted provider or manual reminder at the final walkthrough)", store: "brokerage_settings.settings", defaultNote: "not configured — no gift is bought and no reminder is created until the principal chooses" },
 }
 
 /** Real columns that are tenant operating policy. */
