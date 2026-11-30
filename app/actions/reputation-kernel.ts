@@ -273,6 +273,7 @@ export async function sendThankYouNoteAction(input: {
       message:     input.noteText,
       contactId:   input.contactId,
       systemSource: "thank_you_note",
+      channelPurpose: "conversation", // D11 (157R.1): the agent's own one-to-one note (PENDING COUNSEL)
       metadata:    { note_id: noteRow?.id, occasion },
     })
     const { error: smsNoteStampErr } = await service.from("thank_you_notes").update({

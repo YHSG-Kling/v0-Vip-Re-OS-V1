@@ -64,6 +64,7 @@ export async function sendSMS(params: {
     brokerageId: contact.brokerage_id,
     agentId: contact.agent_id ?? undefined,
     systemSource: "communications",
+    channelPurpose: "conversation", // D11 (157R.1): a person-composed one-to-one text
     // contactId, NOT leadId. This read the recipient out of `contacts` above and
     // then handed that contacts.id to the leadId slot. dispatchSms picks its
     // lookup table with `params.contactId ? "contacts" : "leads"`, so it went

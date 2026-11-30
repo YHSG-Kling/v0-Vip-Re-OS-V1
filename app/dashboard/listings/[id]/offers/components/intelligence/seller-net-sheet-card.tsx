@@ -46,7 +46,7 @@ export function SellerNetSheetCard({
   listing,
   agentId,
   mortgagePayoff: initialMortgage = 0,
-  commissionRate: initialCommission = 6,
+  commissionRate: initialCommission, // WAVE 157 (D02): no default — blank = the brokerage's term on file, else a labelled scenario
   county: initialCounty = "",
 }: SellerNetSheetCardProps) {
   const [isPending, startTransition] = useTransition()
@@ -55,7 +55,7 @@ export function SellerNetSheetCard({
 
   // Form state for required params
   const [mortgagePayoff, setMortgagePayoff] = useState(initialMortgage.toString())
-  const [commissionRate, setCommissionRate] = useState(initialCommission.toString())
+  const [commissionRate, setCommissionRate] = useState(initialCommission != null ? String(initialCommission) : "")
   const [county, setCounty] = useState(initialCounty)
 
   const state = listing.state ?? "FL"
@@ -67,7 +67,7 @@ export function SellerNetSheetCard({
         agentId,
         salePrice: offer.offer_price,
         mortgagePayoff: parseFloat(mortgagePayoff) || 0,
-        commissionRate: parseFloat(commissionRate) || 6,
+        commissionRate: commissionRate.trim() === "" || !Number.isFinite(parseFloat(commissionRate)) ? undefined : parseFloat(commissionRate),
         state,
         county: county || undefined,
         additionalCosts: [],

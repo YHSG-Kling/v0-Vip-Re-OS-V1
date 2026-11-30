@@ -245,7 +245,7 @@ export async function approveClientMessage(
         if (!contact.phone) return await fail(supabase, messageId, "contact has no phone")
         if (channel === "sms") {
           const { dispatchSms } = await import("@/lib/providers/dispatch")
-          const r = await dispatchSms({ brokerageId: m.brokerage_id, contactId: m.recipient_contact_id ?? undefined, to: contact.phone, message: m.body, systemSource: "agent_client_message", ledger })
+          const r = await dispatchSms({ brokerageId: m.brokerage_id, contactId: m.recipient_contact_id ?? undefined, to: contact.phone, message: m.body, systemSource: "agent_client_message", channelPurpose: "update", ledger }) // D11 (157R.1): the client's own matter, as its email twin states
           if (!r.success) return await fail(supabase, messageId, r.error ?? "sms send failed")
         } else {
           // voice_drop: deliver a ringless voicemail when the manager supplied a preset.

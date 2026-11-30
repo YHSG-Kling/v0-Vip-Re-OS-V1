@@ -79,8 +79,11 @@ export function NetSheetView({
   closingCostContribution,
   earnestMoney,
   sellerNetEstimate,
-  commissionRate = 6,
+  commissionRate,
 }: NetSheetViewProps) {
+  // WAVE 157 (157R.1, D02): no default rate. Without a commission term (the page passes the brokerage's term on file), the
+  // commission line reads "not on file" and the net EXCLUDES it — never an assumed 6%.
+  const rate = typeof commissionRate === "number" && Number.isFinite(commissionRate) ? commissionRate : null
 
   const {
     commissionAmount,
@@ -90,7 +93,7 @@ export function NetSheetView({
     priceVsListPct,
   } = useMemo(() => {
     // Standard commission split
-    const commissionAmount = offerPrice * (commissionRate / 100)
+    const commissionAmount = rate === null ? 0 : offerPrice * (rate / 100)
 
     // Typical seller closing costs: ~1% title/escrow/transfer — an explicit,
     // ITEMIZED estimate this view adds on top of the canonical core.
@@ -105,7 +108,7 @@ export function NetSheetView({
     const computedNet =
       calcNetToSeller({
         offer_price: offerPrice,
-        commission_rate: commissionRate / 100,
+        commission_rate: rate === null ? 0 : rate / 100,
         closing_cost_contribution: closingCostContribution,
       })
       - sellerClosingCosts
@@ -115,7 +118,7 @@ export function NetSheetView({
       : null
 
     return { commissionAmount, sellerClosingCosts, closingCreditDeduction, computedNet, priceVsListPct }
-  }, [offerPrice, listPrice, closingCostContribution, commissionRate])
+  }, [offerPrice, listPrice, closingCostContribution, rate])
 
   // Prefer server-computed seller_net_estimate if available; show computed as secondary
   const displayNet = sellerNetEstimate ?? computedNet
@@ -161,7 +164,7 @@ export function NetSheetView({
         <div className="px-4 pb-4 space-y-0">
           <LineItem label="Offer Price" amount={offerPrice} />
           <LineItem
-            label={`Commission (${pct(commissionRate)})`}
+            label={rate === null ? "Commission — not on file (the net below excludes it)" : `Commission (${pct(rate)})`}
             amount={commissionAmount}
             isSubtract
           />

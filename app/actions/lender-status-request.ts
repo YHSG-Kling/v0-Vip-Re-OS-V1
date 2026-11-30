@@ -127,6 +127,7 @@ export async function requestLenderStatusUpdateAction(input: {
         brokerageId: txn.brokerage_id,
         userId: auth.userId,
         systemSource: "lender_status_request",
+        channelPurpose: "transactional", // D11 (157R.1)
         // The loan officer is a working party on a deal they are assigned to —
         // a request for their own file's status, not marketing.
         transactional: true,

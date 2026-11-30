@@ -209,6 +209,7 @@ export async function sendMessage(params: {
         to:          contact.phone,
         message:     params.body,
         systemSource: "inbox",
+        channelPurpose: "conversation", // D11 (157R.1): a person-composed inbox message
         contactId:   params.contactId,
       })
     }

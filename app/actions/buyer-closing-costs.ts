@@ -183,7 +183,8 @@ export async function getBuyerClosingCosts(input: {
     }
   }
 
-  return { success: true, estimate, purchasePrice }
+  // D03: say which state the region came from — the property's, or (labelled) the brokerage's with any disagreement.
+  return { success: true, estimate, purchasePrice, regionBasis: jurisdiction.source === "brokerage_account" ? jurisdiction.flag : null }
   })
 }
 

@@ -8,6 +8,7 @@ import {
 } from '@/app/actions/settings/brokerage-identity';
 import { US_STATES } from '@/lib/constants/us-states';
 import { SettingsCard } from './SettingsCard';
+import { BrokerageStateAgreementNotice } from './BrokerageStateAgreementNotice';
 import { useFormChange } from '@/hooks/use-form-change';
 
 interface GeneralSettingsFormProps {
@@ -137,6 +138,8 @@ export function GeneralSettingsForm({
             {identityError}
           </div>
         )}
+
+        <BrokerageStateAgreementNotice canEdit={canEdit} />
 
         {initialIdentity && !canEdit && (
           <div className="bg-gray-50 border border-gray-200 text-gray-700 px-4 py-3 rounded-lg text-sm">

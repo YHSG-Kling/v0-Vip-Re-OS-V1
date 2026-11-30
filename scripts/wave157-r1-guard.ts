@@ -29,7 +29,7 @@
  * (no database in a lane): Wave 156's "three of four" is quoted, not re-measured. Readers of the office ADDRESS state (marketing
  * copy, mailers, markets — ~30 selects of `city, state`) are not routed: they describe where the office is, not a jurisdiction.
  */
-import { existsSync, readFileSync, statSync } from "node:fs"
+import { existsSync, readFileSync, statSync, readdirSync } from "node:fs"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { registerHooks } from "node:module"
@@ -107,7 +107,12 @@ const BY_SPEC: Record<string, string> = {
   "@/lib/transactions/role-guard": "export async function requireDealDesk(){ return { ok: true } }; export function agentsOnDeal(t){ return [t.agent_id, t.buyer_agent_id, t.seller_agent_id].filter(Boolean) }",
   "@/lib/ai/generate": "export function bookedGenerateObject(){ return async (a) => { globalThis.__R.model.push(String(a?.prompt ?? '')); return { object: { requiredDocuments: [], optionalDocuments: [], upcomingDeadlines: [] } } } }",
   "@/lib/ai/resolve-model": "export function resolveModel(m){ return m }",
-  "@/lib/ai/models": "export async function generateTextRouted(){ globalThis.__R.model.push('text'); return { text: '' } }",
+  "@/lib/ai/models": [
+    "export async function generateTextRouted(){ globalThis.__R.model.push('text'); return { text: '' } }",
+    "export async function generateObjectRouted(){ globalThis.__R.model.push('object'); return { object: {} } }",
+    "export async function streamTextRouted(){ throw new Error('model seam') }; export async function generateSimpleText(){ return '' }; export async function generatePublicContent(){ return '' }; export async function generateOutboundMessage(){ return '' }; export async function generateAIResponse(){ return { content: '' } }",
+    "export function selectModelForTask(){ return { model: 'seam', provider: 'seam' } }; export function modelIdentityFor(){ return null }; export const AI_TASK_ROUTING = {}; export class AIFairUseError extends Error {}",
+  ].join("\n"),
   "@/lib/ai": "export async function generateAIJSON(){ globalThis.__R.model.push('json'); return {} }",
   "@/lib/kernel/write-sentinel": "export async function sentinelWrite(_a, run){ return typeof run === 'function' ? run() : { error: null } }",
   "@/lib/integrations/resolve-esign-provider": "export async function resolveESignProviderForActor(){ return null }",
@@ -151,7 +156,10 @@ const USERS: Row[] = [
   { id: U_X, brokerage_id: B2, user_type: "broker" },
   { id: U_TC, brokerage_id: B1, user_type: "tc" },
   { id: U_TC2, brokerage_id: B1, user_type: "tc" },
+  { id: u("a", 10), brokerage_id: B1, user_type: "contact" }, // the buyer on BBA_A (contact C1)
+  { id: u("a", 11), brokerage_id: B1, user_type: "contact" }, // another portal contact (C3)
 ]
+const U_BUYER = u("a", 10), U_BUYER2 = u("a", 11), C3 = u("1", 3)
 const AGENTS: Row[] = [
   { id: AG_A, user_id: U_AG_A, brokerage_id: B1, team_id: TEAM_A },
   { id: AG_B, user_id: U_AG_B, brokerage_id: B1, team_id: TEAM_C },
@@ -243,6 +251,56 @@ async function sectionA() {
     let rethrew = false; try { await A.agreedCommissionOnFile(B1, async () => { throw new Error("connection reset") }) } catch { rethrew = true }
     check("D02 agreedCommissionOnFile: the resolver's 'nothing configured' refusal → null (none on file); a term → 3%; any other failure is re-thrown (POSITIVE CONTROL for the fail-closed arm)", n === null && y?.listingRatePct === 3 && rethrew, { n, y, rethrew })
   } else check("D02 agreedCommissionOnFile exists (absent at base)", false)
+
+  // ROUND 2 (item 5): A REFUSED READ IS NOT "NONE CONFIGURED" — the REAL resolver (loaded by path; only its client is a seam).
+  const RES = await tryLoad("lib/brokerage/get-default-commission-structure.ts")
+  if (typeof RES.getDefaultCommissionStructure === "function" && typeof A.agreedCommissionOnFile === "function") {
+    G.__R.mem = memSupabase({ commission_structures: [], agent_commission_profiles: [] }, { missingTables: ["commission_structures"] })
+    let refusedThrew = "", refusedNull = false
+    try { refusedNull = (await quiet(() => A.agreedCommissionOnFile(B1, RES.getDefaultCommissionStructure))) === null } catch (e) { refusedThrew = (e as Error).message }
+    const refusedSheet = await A.computeInternalSellerNet({ inputs: { ...NET, listingCommissionPct: 5 } }, S("agent"), { loadAgreedCommission: (b: string) => A.agreedCommissionOnFile(b, RES.getDefaultCommissionStructure) })
+    check("W157-D02 R5 NEG (red at base): a REFUSED commission-structure read (stubbed 42P01) is NOT 'none configured' — the sheet refuses with a plain message and the 5% scenario is NOT used",
+      !refusedNull && /could not be read/.test(refusedThrew) && refusedSheet.success === false && /could not be read/.test(refusedSheet.error ?? ""), { refusedNull, refusedThrew, refusedSheet })
+    G.__R.mem = memSupabase({ commission_structures: [], agent_commission_profiles: [] })
+    const empty = await quiet(() => A.agreedCommissionOnFile(B1, RES.getDefaultCommissionStructure))
+    check("W157-D02 R5 POS (control): a SUCCESSFUL, EMPTY read is 'none on file' → null → the labelled scenario path", empty === null, empty)
+  } else check("D02 R5 the real resolver is loadable", false)
+
+  // ROUND 2 (item 3): the assigned TC reaches the sheet FROM THE DEAL PAGE (stripped source; the gate stays in the action).
+  const dealClient = stripComments(raw("app/dashboard/transactions/[id]/transaction-detail-client.tsx"))
+  const card = stripComments(raw("app/dashboard/transactions/[id]/deal-net-sheet-card.tsx"))
+  check("W157-D02 R3 (absent at base): the deal page renders the net sheet card with the deal's id, and the card calls calculateSellerNet with transactionId (the action re-checks the assignment)",
+    /<DealNetSheetCard[^>]*transactionId=\{transaction\.id\}/.test(dealClient) && /calculateSellerNet\(\{[\s\S]{0,400}transactionId: props\.transactionId/.test(card))
+  const art = raw("lib/calculators/artifact.ts"), eng = raw("lib/calculators/engine.ts")
+  check("D02 LABEL STABLE (cross-lane 157M.2 prints it): the exact scenario wording is unchanged",
+    art.includes("No commission term is on file for this brokerage: the listing commission is the scenario input you entered, not a contractual term.") && eng.includes("— scenario input, not a contractual term"))
+
+  // ROUND 3 (integrator, from lane 157M.2): THE LISTING PRESENTATION'S NET SHEET — no product-supplied 6%.
+  const LPB = await tryLoad("lib/workflow/intelligence/listing-presentation-builder.ts")
+  if (typeof LPB.resolveNetSheetCommission === "function" && typeof LPB.computeNetSheet === "function") {
+    const onFileT = await LPB.resolveNetSheetCommission(B1, 6, async () => ({ listingRatePct: 2.75, flatAmount: null, label: "2.75% — the brokerage's default commission structure" }))
+    const scen = await LPB.resolveNetSheetCommission(B1, 5, async () => null)
+    const none = await LPB.resolveNetSheetCommission(B1, null, async () => null)
+    const bad = await quiet(() => LPB.resolveNetSheetCommission(B1, 5, async () => { throw new Error("connection reset") }))
+    const rows = (t: any) => LPB.computeNetSheet(500000, "TX", t)
+    const tgt = (t: any) => rows(t).find((r: any) => r.pricePoint === "target")
+    check("W157-D02 LPB POS: a term ON FILE wins over an entered figure (2.75% of $500,000 = $13,750, basis brokerage_agreement)", onFileT.basis === "brokerage_agreement" && tgt(onFileT).estimatedCommission === 13750 && tgt(onFileT).commissionBasis === "brokerage_agreement", tgt(onFileT))
+    check("W157-D02 LPB POS: none on file + a PERSON-entered 5% → priced and LABELLED scenario_input with the published wording", scen.basis === "scenario_input" && tgt(scen).estimatedCommission === 25000 && tgt(scen).commissionLabel === "5% — scenario input entered by the agent, not a contractual term", tgt(scen))
+    const n = tgt(none)
+    check("W157-D02 LPB NEG (red at base): none on file and nothing entered → NO commission priced (0, not $30,000 at 6%), basis not_on_file, the totals SAY they exclude it",
+      none.basis === "not_on_file" && n.estimatedCommission === 0 && n.totalsExcludeCommission === true && n.commissionLabel === "Commission not on file — the totals below exclude commission" && n.estimatedSellerProceeds === 500000 - n.estimatedClosingCosts, n)
+    check("W157-D02 LPB NEG: an UNREADABLE term refuses to price (basis unreadable, never treated as none, the entered 5% not used)", bad.basis === "unreadable" && tgt(bad).estimatedCommission === 0 && tgt(bad).totalsExcludeCommission === true, tgt(bad))
+  } else check("W157-D02 LPB the presentation's commission rule exists (absent at base — the builder priced a hard-coded 6%)", false)
+  const lpbSrc = stripComments(raw("lib/workflow/intelligence/listing-presentation-builder.ts"))
+  check("W157-D02 LPB (red at base): the builder no longer carries `const commission = 0.06` and prices through resolveNetSheetCommission", !/const commission = 0\.06/.test(lpbSrc) && /computeNetSheet\(cma\.estimatedValueMid, input\.state, await resolveNetSheetCommission\(/.test(lpbSrc))
+
+  // ROUND 3: THE LITERAL-COMMISSION-DEFAULT FINDER (comment-stripped source of app/ + lib/).
+  const lit = commissionLiteralSites()
+  const unjustified = lit.hits.filter((h) => !COMMISSION_LITERAL_JUSTIFIED.some((j) => h.file === j.file && j.frag.test(h.text)))
+  console.log(`  · commission-literal finder: pattern ${COMMISSION_LITERAL_PATTERN} on a line within 3 lines of /${COMMISSION_ID.source}/i; denominator ${lit.denominator} lines in ${lit.files} files; ${lit.hits.length} hits, ${lit.hits.length - unjustified.length} justified`)
+  check(`W157-D02 FINDER NEG (red at base): no UNJUSTIFIED literal commission default remains in product source (${unjustified.length} unjustified)`, unjustified.length === 0, unjustified.map((h) => `${h.file}:${h.line} ${h.text.slice(0, 90)}`))
+  const planted = commissionLiteralLines("x.ts", "const listingFee = 1\nconst commission = 0.06\nconst x = commissionRate ?? 3\nlabel: `Commission (6%)`")
+  check("…POSITIVE CONTROL: the finder sees a planted `commission = 0.06`, a `?? 3` default and a `6%` label (3 of 3)", planted.length === 3, planted)
 
   // the door, end to end
   const calc = await tryLoad("app/actions/calculators.ts")
@@ -347,6 +405,35 @@ async function sectionB() {
   const idx = raw("lib/brokerage/index.ts")
   check("W157-D03: the duplicate reader file is gone and its tombstone names the survivor at lib/brokerage/get-brokerage-settings.ts (CLAUDE.md §1)",
     !existsSync(join(ROOT, "lib/brokerage/get-required-state.ts")) && /TOMBSTONE[\s\S]{0,600}readCanonicalBrokerageState at\s*\/\/?\s*lib\/brokerage\/get-brokerage-settings\.ts|TOMBSTONE[\s\S]{0,600}readCanonicalBrokerageState at[\s\S]{0,40}lib\/brokerage\/get-brokerage-settings\.ts/.test(idx) && !/from "\.\/get-required-state"/.test(stripComments(idx)))
+
+  // ROUND 2 (item 2): THE DISAGREEMENT IS SHOWN TO THE PERSON WHO CAN FIX IT, AND ONE ACTION MAKES THEM AGREE.
+  const GS = await tryLoad("app/actions/settings/global-settings-actions.ts")
+  if (typeof GS.alignBrokerageStateSettingsAction === "function" && typeof GS.getBrokerageStateAgreementAction === "function") {
+    const disagree = { global_settings: [{ id: u("6", 1), brokerage_id: B1, additional_settings: { primary_state: "GA", compliance_levels: { state: true, state_code: "GA" }, widget_scope: { owner_type: "brokerage" } } }, { id: u("6", 2), brokerage_id: B2, additional_settings: { primary_state: "NM" } }] }
+    fresh(U_AG_A, disagree)
+    const seen = await drive(() => GS.getBrokerageStateAgreementAction())
+    check("W157-D03 R2 POS (absent at base): the settings card reads the canonical value (FL, account record), each disagreeing candidate WITH its source, and offers the one action",
+      seen.r?.ok && seen.r.agreement.state === "FL" && seen.r.agreement.inconsistent && seen.r.agreement.canAlign && seen.r.agreement.candidates.some((c: any) => c.value === "GA" && /Workspace settings/.test(c.label)) && seen.r.agreement.candidates.some((c: any) => c.value === "FL" && /account record/.test(c.label)), seen.r ?? seen.threw)
+    const before = JSON.stringify(T("global_settings"))
+    const agentTry = await drive(() => GS.alignBrokerageStateSettingsAction())
+    check("W157-D03 R2 NEG: an AGENT seat cannot change the brokerage's settings — refused, settings untouched", agentTry.r?.ok === false && JSON.stringify(T("global_settings")) === before, agentTry.r ?? agentTry.threw)
+    G.__R.seat = U_BROKER
+    const aligned = await drive(() => GS.alignBrokerageStateSettingsAction())
+    const s1 = T("global_settings").find((r) => r.brokerage_id === B1)?.additional_settings
+    const s2 = T("global_settings").find((r) => r.brokerage_id === B2)?.additional_settings
+    check("W157-D03 R2 POS: the broker's one action makes the settings agree with the ACCOUNT RECORD (FL) — other keys kept, the account record unchanged, the other tenant's settings untouched",
+      aligned.r?.ok === true && aligned.r.state === "FL" && s1?.primary_state === "FL" && s1?.compliance_levels?.state_code === "FL" && s1?.compliance_levels?.state === true && s1?.widget_scope?.owner_type === "brokerage"
+      && T("brokerages").find((b) => b.id === B1)?.state === "FL" && s2?.primary_state === "NM", { aligned: aligned.r ?? aligned.threw, s1, s2 })
+    const after = await drive(() => GS.getBrokerageStateAgreementAction())
+    check("W157-D03 R2: after the action the card has nothing to flag (consistent, no action offered)", after.r?.ok && !after.r.agreement.inconsistent && !after.r.agreement.canAlign, after.r)
+    fresh(U_BROKER, { brokerages: [{ id: B1, state: null }, { id: B2, state: "TX" }], global_settings: [{ id: u("6", 3), brokerage_id: B1, additional_settings: { primary_state: "GA" } }] })
+    const noRecord = await drive(() => GS.alignBrokerageStateSettingsAction())
+    check("D03 R2 NEG: with NO account state the action refuses (it never promotes a settings value to canonical) and writes nothing", noRecord.r?.ok === false && T("global_settings")[0].additional_settings.primary_state === "GA", noRecord.r)
+  } else check("W157-D03 R2 the settings actions exist (absent at base)", false)
+  const form = stripComments(raw("app/components/settings/GeneralSettingsForm.tsx"))
+  check("W157-D03 R2 (absent at base): the Brokerage Info card (where the state is edited) renders the disagreement notice", /<BrokerageStateAgreementNotice\b/.test(form))
+  const crv = stripComments(raw("app/actions/ai-contract-review.ts"))
+  check("D03 R2: the contract-review results say which state was used and where it came from (jurisdiction label returned)", /jurisdiction: forms\.label/.test(crv) && (crv.match(/jurisdiction: forms\.label/g) ?? []).length >= 2)
 }
 
 // ═══ §C — D10 ═══════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -377,6 +464,44 @@ async function sectionC() {
     const f = (o: any) => G2.buyerAgreementCancelDecision({ sameTenantRowFound: true, isAgreementAgent: false, userType: "agent", leadsAgreementAgentsTeam: false, ...o }, ov)
     check("D10 PURE rule: own agent / oversight / own team lead → allowed; anyone else and a missing row → refused", f({ isAgreementAgent: true }).ok && f({ userType: "broker" }).ok && f({ leadsAgreementAgentsTeam: true }).ok && !f({}).ok && !f({ userType: "team_lead" }).ok && !f({ sameTenantRowFound: false, isAgreementAgent: true }).ok)
   } else check("W157-D10 the cancel decision exists (absent at base)", false)
+
+  // ROUND 2 (item 4): THE PARTIES — the buyer asks to cancel from the portal; a REQUEST, routed, visible, never a one-click void.
+  if (typeof M.requestBuyerAgreementCancellationAction === "function") {
+    const people = {
+      contacts: [
+        { id: C1, contact_id: u("4", 1), brokerage_id: B1, contact_user_id: U_BUYER, email: "buyer@example.test", agent_id: AG_A },
+        { id: C3, contact_id: u("4", 3), brokerage_id: B1, contact_user_id: U_BUYER2, email: "other@example.test", agent_id: AG_B },
+        { id: C2, contact_id: u("4", 2), brokerage_id: B2, contact_user_id: null, email: "x@example.test", agent_id: AG_X },
+      ],
+      activities: [], notifications: [], portal_contact_invites: [],
+    }
+    const ask = (seat: string, contactId: string, agreementId = BBA_A) => drive(() => M.requestBuyerAgreementCancellationAction({ contactId, agreementId, reason: "We are moving out of state." }))
+    fresh(U_BUYER, people)
+    const r1 = await ask(U_BUYER, C1)
+    const acts = T("activities"), notes = T("notifications")
+    const agr = T("buyer_broker_agreements").find((x) => x.id === BBA_A)
+    check("W157-D10 R4 POS (absent at base): the BUYER asks to cancel their own agreement — one pending request records who (portal user + contacts.id), when and the reason; the agreement STAYS active",
+      r1.r?.ok === true && acts.length === 1 && acts[0].status === "pending" && acts[0].entity_id === BBA_A && acts[0].contact_id === C1 && acts[0].metadata?.requested_by_user_id === U_BUYER && /moving out of state/.test(acts[0].description) && !!acts[0].metadata?.requested_at && agr?.status === "active", { r: r1.r ?? r1.threw, acts })
+    check("W157-D10 R4 POS: the agreement's AGENT and the brokerage's oversight are notified (agents.user_id crossed, not agents.id)",
+      notes.some((n) => n.user_id === U_AG_A) && notes.some((n) => n.user_id === U_BROKER) && notes.every((n) => n.brokerage_id === B1 && n.type === "buyer_agreement_cancellation_requested") && !notes.some((n) => n.user_id === U_AG_B), notes.map((n) => n.user_id))
+    const seen = await drive(() => M.getMyBuyerAgreementCancellationRequestAction({ contactId: C1, agreementId: BBA_A }))
+    const again = await ask(U_BUYER, C1)
+    check("W157-D10 R4: the buyer SEES the pending request; asking again records nothing new (one request, one set of notices)", seen.r?.ok && !!seen.r.request && again.r?.ok === true && again.r.existing === true && T("activities").length === 1 && T("notifications").length === notes.length, { seen: seen.r, again: again.r })
+    G.__R.seat = U_AG_A
+    const done = await drive(() => M.cancelBBAAction({ agreementId: BBA_A, reason: "Buyer's written release received" }))
+    check("W157-D10 R4: the agreement ends only through the existing termination flow (the agent's cancel), which CLOSES the buyer's request", done.r?.ok === true && T("activities")[0].status === "completed" && T("buyer_broker_agreements").find((x) => x.id === BBA_A)?.status === "cancelled", { done: done.r, act: T("activities")[0]?.status })
+    fresh(U_BUYER2, people)
+    const other1 = await ask(U_BUYER2, C1)
+    const other2 = await ask(U_BUYER2, C3)
+    check("W157-D10 R4 NEG: a DIFFERENT portal contact is refused on another buyer's portal, and on their own portal cannot reach another buyer's agreement — nothing recorded, no notice",
+      other1.r?.ok === false && other2.r?.ok === false && T("activities").length === 0 && T("notifications").length === 0, { other1: other1.r, other2: other2.r })
+    fresh(U_AG_A, people)
+    const imp = await ask(U_AG_A, C1)
+    check("W157-D10 R4 NEG: an AGENT acting as the buyer (staff of the tenant on the buyer's portal) is refused — only the buyer themselves may ask", imp.r?.ok === false && T("activities").length === 0, imp.r)
+    fresh(U_BUYER, people)
+    const xt = await ask(U_BUYER, C1, BBA_X)
+    check("W157-D10 R4 NEG: another TENANT's agreement named from the buyer's own portal — not found, nothing recorded", xt.r?.ok === false && T("activities").length === 0, xt.r)
+  } else check("W157-D10 R4 the buyer's cancellation request door exists (absent at base)", false)
 
   // the PostgREST door — m1180 (text; not applied)
   const mig = stripComments(raw("supabase/migrations/m1180-one-agent-cannot-write-another-agents-buyer-agreement.sql").replace(/--[^\n]*/g, ""))
@@ -431,13 +556,117 @@ async function sectionD() {
   // dispatchSms passes the purpose INTO the gate (ALREADY TRUE at base) — stripped source, with a control
   const disp = stripComments(raw("lib/providers/dispatch.ts"))
   const smsBody = (() => { const i = disp.indexOf("export async function dispatchSms("); const j = disp.indexOf("\nexport ", i + 10); return i < 0 ? "" : disp.slice(i, j) })()
-  const passes = (s: string) => /evaluateOutboundCompliance\(\{[\s\S]{0,400}channel:\s*"sms"[\s\S]{0,300}channelPurpose:\s*channelPurposeFor\(params\)/.test(s)
-  check("W157-D11 (ALREADY TRUE at base): dispatchSms hands evaluateOutboundCompliance the send's purpose (channelPurpose: channelPurposeFor(params))", passes(smsBody))
+  // Round 2: the purpose handed over is smsChannelPurpose(params) (stated, else campaign); at base it was channelPurposeFor(params).
+  const passes = (s: string) => /evaluateOutboundCompliance\(\{[\s\S]{0,400}channel:\s*"sms"[\s\S]{0,300}channelPurpose:\s*(?:channelPurposeFor|smsChannelPurpose)\(params\)/.test(s)
+  check("W157-D11 (ALREADY TRUE at base): dispatchSms hands evaluateOutboundCompliance the send's purpose", passes(smsBody))
   check("…POSITIVE CONTROL: a call without the purpose fails the rule", !passes(`evaluateOutboundCompliance({ contact: recipient, channel: "sms", content: params.message, actorContext: {} })`))
   const vd = stripComments(raw("lib/voicedrop/orchestrate-voicedrop-send.ts"))
   check("W157-D11 NEG (red at base): the bundle's ringless voicemail (a call) states channelPurpose 'campaign' to the kernel gate", /evaluateOutbound\(\{[\s\S]{0,500}channelPurpose:\s*"campaign"/.test(vd))
+  // ROUND 2 (item 1): EVERY PRODUCTION SMS CALLER STATES ITS PURPOSE; AN UNSTATED PURPOSE IS NEVER THE PERMISSIVE ONE.
+  const found = smsCallSites()
+  const unstated = found.sites.filter((s) => !s.states)
+  console.log(`  · SMS door call sites (app/ + lib/, comment-stripped, object-literal argument): ${found.sites.length}; pass-through seams (argument not a literal): ${found.passThrough.length} (${found.passThrough.join(", ")})`)
+  check(`W157-D11 R1 NEG (red at base): every production call of the SMS door states channelPurpose — ${found.sites.length - unstated.length}/${found.sites.length}`, found.sites.length >= 20 && unstated.length === 0, unstated.map((s) => s.at))
+  const ctl = sitesIn("x.ts", `await dispatchSms({ to: p, message: m, systemSource: "x" })\nawait deps.dispatchSms({ ...common, message: b, channelPurpose: "campaign" })`)
+  check("…POSITIVE CONTROL: the finder flags a call with no purpose and passes one that states it", ctl.length === 2 && ctl[0].states === false && ctl[1].states === true, ctl)
+  const DSP = await tryLoad("lib/providers/dispatch.ts")
+  const AR = await tryLoad("lib/kernel/compliance/active-representation.ts")
+  check("W157-D11 R1 NEG (absent at base): a NEW caller that passes no purpose is judged as PROMOTIONAL (smsChannelPurpose → campaign), whatever its system source",
+    typeof DSP.smsChannelPurpose === "function" && DSP.smsChannelPurpose({ systemSource: "inbox_reply" }) === "campaign" && DSP.smsChannelPurpose({ channelPurpose: "update" }) === "update")
+  check("W157-D11 R1 NEG (red at base): at the gate an UNSTATED purpose is not covered by a representation", typeof AR.representationConsentCovers === "function" && AR.representationConsentCovers(undefined) === false && AR.representationConsentCovers("update") === true)
+  if (typeof CC.evaluateOutboundCompliance === "function") {
+    const un = await gate(undefined), sv = await gate("update")
+    check("W157-D11 R1 DRIVEN: a represented contact with no consent — an UNSTATED text is blocked (red at base) while a stated SERVICING text still goes (control)", un?.allowed === false && sv?.allowed === true, { un: un?.allowed, sv: sv?.allowed })
+  }
+  const callGates = stripComments(raw("lib/voice/outbound-call-gates.ts"))
+  check("D11 CALL DOOR: the one outbound call gate stack has NO representation shortcut (consent is the TCPA gate's, unstated or not)", /enforceTCPACompliance\(/.test(callGates) && !/hasActiveRepresentation|representationConsentCovers/.test(callGates))
+  check("…POSITIVE CONTROL", /hasActiveRepresentation/.test("consent = c.tcpa || await hasActiveRepresentation(svc, id, b)"))
+
   const ar = stripComments(raw("lib/kernel/compliance/active-representation.ts"))
   check("D11: the servicing purposes the representation may cover are exactly conversation, update, transactional — never campaign", /REPRESENTATION_SERVICING_PURPOSES[^=]*=\s*new Set<ChannelPurpose>\(\["conversation", "update", "transactional"\]\)/.test(ar))
+}
+
+// ── the literal-commission-default finder (comment-stripped; CLAUDE.md §2) ────────────────────────────────────────────────
+// A HIT is a line, within 3 lines of a commission / split-rate identifier, that puts 0.06 / 0.03 / 0.025 / 6 / 3 / 2.5 in a
+// default or assignment position (after =, :, ??, ||) or prints "6%" / "3%" / "2.5%". The denominator is every line inside such a
+// window. BLIND SPOTS: a rate built by arithmetic (`6 / 100`), held in a differently named constant far from the word, or
+// fetched from a JSON fixture is not seen; `.split(` (the string method) is excluded from the identifier.
+const COMMISSION_ID = /commission|\bsplit(?:_?(?:percent|pct|rate|decimal))\w*|agent_?split/i
+const COMMISSION_LITERAL_PATTERN = /(?:=|:|\?\?|\|\|)\s*\(?\s*(?:0\.06|0\.03|0\.025|6|3|2\.5)(?![\w.%])|(?<![\w.])(?:6|3|2\.5)\s*%/
+/** Each remaining hit, JUSTIFIED (file + the fragment it matches). Everything else fails the check. */
+const COMMISSION_LITERAL_JUSTIFIED: Array<{ file: string; frag: RegExp; why: string }> = [
+  { file: "lib/platform/demo-tenant.ts", frag: /commission_percentage: 3/, why: "the labelled DEMO tenant's fixture deals (is_demo), never a real tenant's figure" },
+  { file: "lib/training/objection-scenarios.ts", frag: /Why should I pay you 6%/, why: "a role-play line a seller SAYS in objection training — dialogue, not a price" },
+  { file: "lib/workflow/intake/voice-to-bba.ts", frag: /commissionPercentage: 2\.5 not "2\.5%"/, why: "a number-FORMAT instruction to the intake parser (write 2.5, not \"2.5%\"); sets no value" },
+  { file: "app/actions/listing-video.ts", frag: /variants: 3/, why: "window noise: a variant count, not a rate" },
+  { file: "app/api/cron/publish-social-posts/route.ts", frag: /max: 3/, why: "window noise: a batch size" },
+  { file: "lib/kernel/manager-registry.ts", frag: /proof: "test:/, why: "registry prose describing proofs (a string), not a computed rate" },
+  { file: "lib/kernel/platform-skill-examples.ts", frag: /authority_requirement: 3/, why: "window noise: an authority level" },
+  { file: "lib/kernel/strategy-library.ts", frag: /recommended: 3|cadenceDays: 3/, why: "window noise: an authority level / a cadence" },
+]
+function commissionLiteralLines(file: string, src: string): Array<{ file: string; line: number; text: string }> {
+  const L = stripComments(src).split("\n"), out: Array<{ file: string; line: number; text: string }> = []
+  for (let i = 0; i < L.length; i++) if (COMMISSION_ID.test(L.slice(Math.max(0, i - 3), i + 1).join(" ")) && COMMISSION_LITERAL_PATTERN.test(L[i])) out.push({ file, line: i + 1, text: L[i].trim() })
+  return out
+}
+function commissionLiteralSites(): { hits: Array<{ file: string; line: number; text: string }>; denominator: number; files: number } {
+  const hits: Array<{ file: string; line: number; text: string }> = []
+  let denominator = 0, files = 0
+  const walk = (dir: string) => {
+    for (const e of readdirSync(join(ROOT, dir), { withFileTypes: true })) {
+      const rel = `${dir}/${e.name}`
+      if (e.isDirectory()) { if (e.name !== "node_modules") walk(rel); continue }
+      if (!/\.(ts|tsx)$/.test(e.name)) continue
+      const src = readFileSync(join(ROOT, rel), "utf8")
+      if (!COMMISSION_ID.test(src)) continue
+      files++
+      const L = stripComments(src).split("\n")
+      for (let i = 0; i < L.length; i++) if (COMMISSION_ID.test(L.slice(Math.max(0, i - 3), i + 1).join(" "))) denominator++
+      hits.push(...commissionLiteralLines(rel, src))
+    }
+  }
+  walk("app"); walk("lib")
+  return { hits, denominator, files }
+}
+
+// ── the SMS-door call-site finder (comment-stripped; CLAUDE.md §2) ────────────────────────────────────────────────────────
+// A call site is `dispatchSms(` / `deps.dispatchSms(` / `dispatch.dispatchSms(` / the sphere's `sendSms(` alias with an OBJECT
+// LITERAL argument; it "states" its purpose when that literal (balanced braces) names `channelPurpose:`. A call whose argument is
+// not a literal (`dispatchSms(p as never)` — a seam forwarding its caller's object) is listed as a pass-through, not judged.
+// BLIND SPOT: a purpose carried inside a spread variable (`{ ...common }`) is not seen — every such site here names it inline.
+function sitesIn(file: string, src: string): Array<{ at: string; states: boolean }> {
+  const s = stripComments(src)
+  const out: Array<{ at: string; states: boolean }> = []
+  const re = /\b(?:dispatchSms|sendSms)\(\s*\{/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(s))) {
+    const open = s.indexOf("{", m.index)
+    let depth = 0, i = open
+    for (; i < s.length; i++) { const ch = s[i]; if (ch === "{") depth++; else if (ch === "}") { depth--; if (depth === 0) break } }
+    const body = s.slice(open, i + 1)
+    out.push({ at: `${file}:${s.slice(0, m.index).split("\n").length}`, states: /\bchannelPurpose\s*:/.test(body) })
+  }
+  return out
+}
+function smsCallSites(): { sites: Array<{ at: string; states: boolean }>; passThrough: string[] } {
+  const sites: Array<{ at: string; states: boolean }> = [], passThrough: string[] = []
+  const walk = (dir: string) => {
+    for (const e of readdirSync(join(ROOT, dir), { withFileTypes: true })) {
+      const rel = `${dir}/${e.name}`
+      if (e.isDirectory()) { if (e.name !== "node_modules") walk(rel); continue }
+      if (!/\.(ts|tsx)$/.test(e.name) || rel === "lib/providers/dispatch.ts") continue
+      const src = readFileSync(join(ROOT, rel), "utf8")
+      if (!/dispatchSms|sendSms\(/.test(src)) continue
+      sites.push(...sitesIn(rel, src))
+      const s = stripComments(src)
+      for (const p of s.matchAll(/\b(?:dispatchSms|sendSms)\((?!\s*\{)(?!\s*\))(?!params)([^)\n]{0,40})/g)) {
+        if (/export|function|async \(|=>/.test(s.slice(Math.max(0, (p.index ?? 0) - 40), p.index))) continue
+        passThrough.push(`${rel}:${s.slice(0, p.index).split("\n").length}`)
+      }
+    }
+  }
+  walk("app"); walk("lib")
+  return { sites, passThrough }
 }
 
 async function main() {
@@ -449,7 +678,7 @@ async function main() {
   console.log(`\n${passed} passed, ${failed} failed`)
   if (failed) { console.log("FAILED:"); for (const f of fails) console.log(`  - ${f}`) }
   console.log(failed === 0 ? "WAVE157_R1_PASS" : "WAVE157_R1_FAIL")
-  console.log("BLIND SPOTS: in-memory data only (SIMULATED); m1180 checked as text, not applied; dispatchSms not driven end to end (pass-through is a source rule) and the wire TCPA gate is not exercised; live state disagreement not re-measured; office-address state readers not routed; no deal-scoped page yet passes transactionId to the net sheet (the TC path is the door's).")
+  console.log("BLIND SPOTS: in-memory data only (SIMULATED); m1180 checked as text, not applied; dispatchSms not driven end to end (pass-through is a source rule) and the wire TCPA gate is not exercised; live state disagreement not re-measured; office-address state readers not routed; the SMS finder cannot see a purpose carried only in a spread variable; the buyer cancellation request is recorded on activities (no dedicated table) and its notices are in-app only.")
   process.exit(failed === 0 ? 0 : 1)
 }
 main().catch((e) => { console.error(e); process.exit(1) })

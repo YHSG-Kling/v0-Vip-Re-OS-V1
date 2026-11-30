@@ -140,6 +140,7 @@ export async function deliverAlertResults(
         message: body,
         contactId: alert.contact_id,
         systemSource: "property_alerts",
+        channelPurpose: "update", // D11 (157R.1): matches on the saved search THIS person set up — servicing (PENDING COUNSEL)
       })
       if (res.success) {
         channelsUsed.push("sms")

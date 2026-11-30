@@ -152,6 +152,7 @@ export async function runShowingLifecycle(svc: any, now: Date = new Date()): Pro
             // booked — the gate waives only the EWC rule; DNC/quiet-hours/
             // opt-out/suppression/de-conflict all still apply.
             transactional: true,
+            channelPurpose: "transactional", // D11 (157R.1)
             metadata: { kind: "showing_reminder", showing_id: s.id, transactional: true },
           })
           if (sent.success) r.smsSent += 1

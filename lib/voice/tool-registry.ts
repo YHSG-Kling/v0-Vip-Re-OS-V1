@@ -194,7 +194,7 @@ export const voiceTools: Record<string, VoiceTool> = {
     is_outbound: false,
     is_telco_initiating: false,
     is_nar_regulated: true,
-    description: "Fill a single field on a staged offer or listing packet. Pass value='default' to apply the field's suggested_default (e.g. closingDate='+45d', commissionPercentage=2.5). Only the contact's assigned agent (or broker/admin) can edit; refuses once the packet is pending_signature or beyond.",
+    description: "Fill a single field on a staged offer or listing packet. Pass value='default' to apply the field's suggested_default (e.g. closingDate='+45d'; commission fields have no default — the agent states them). Only the contact's assigned agent (or broker/admin) can edit; refuses once the packet is pending_signature or beyond.",
   },
   dispatch_transaction_packet: {
     name: "dispatch_transaction_packet",

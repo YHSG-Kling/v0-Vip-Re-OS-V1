@@ -432,7 +432,8 @@ async function sectionE() {
     serviceOnly.basis === "purpose_not_covered" && !serviceOnly.allowed && marketingBox.allowed && marketingBox.basis === "consent_record", JSON.stringify({ serviceOnly: serviceOnly.basis, marketingBox: marketingBox.basis }))
   const refusing = /CAMPAIGN_SMS_REFUSING_BASES[^=]*=\s*new Set\(\[([^\]]*)\]\)/.exec(disp)?.[1] ?? ""
   check("dispatchSms asks the ONE consent-scope reader for a CAMPAIGN text (channelPurposeFor → consentScopeFor → answerConsentQuestion) and refuses purpose_not_covered + unreadable (fail closed)",
-    /channelPurposeFor\(params\)\s*===\s*"campaign"/.test(smsFn) && /consentScopeFor\(/.test(smsFn) && /answerConsentQuestion\(/.test(smsFn) && /CAMPAIGN_SMS_REFUSING_BASES\.has\(/.test(smsFn)
+    // wave 157 (157R.1, D11): a text's purpose is smsChannelPurpose(params) — stated, else campaign (never the permissive one)
+    /(?:channelPurposeFor|smsChannelPurpose)\(params\)\s*===\s*"campaign"/.test(smsFn) && /consentScopeFor\(/.test(smsFn) && /answerConsentQuestion\(/.test(smsFn) && /CAMPAIGN_SMS_REFUSING_BASES\.has\(/.test(smsFn)
     && /"purpose_not_covered"/.test(refusing) && /"unreadable"/.test(refusing), refusing)
   check("ONE channel-purpose inference for email AND sms (no second spelling inside dispatchEmail)",
     /channelPurposeFor\(params\)/.test(emailFn) && !/systemSource\?\.includes\("campaign"\)/.test(emailFn))

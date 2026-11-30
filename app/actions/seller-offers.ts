@@ -1118,17 +1118,32 @@ REASONING: [2-3 sentences]`,
 export async function calculateNetSheet(params: {
   purchase_price:      number
   earnest_money:       number
-  agent_commission:    number
+  /** WAVE 157 (D02): a decimal the PERSON entered as a scenario. Omitted → the brokerage's term on file (the SESSION's tenant),
+   *  else the commission is NOT priced (commission_basis "not_on_file", net excludes it). Never a default rate. */
+  agent_commission?:   number
   closing_costs:       number
   seller_concessions?: number
   loan_payoff?:        number
   property_taxes?:     number
   hoa_dues?:           number
 }) {
+  // WAVE 157 (lane 157R.1, ruling D02): the offer card passed a hard-coded 0.06. The term on file wins; an entered figure is a
+  // labelled scenario; nothing → not priced; an unreadable term refuses (CLAUDE.md §3).
+  let commission_basis: "brokerage_agreement" | "scenario_input" | "not_on_file" = "not_on_file"
+  let agent_commission = 0
+  {
+    const { getAgentContext } = await import("@/lib/identity/get-agent-context")
+    const ctx = await getAgentContext()
+    if (!ctx.isAuthenticated || !ctx.brokerageId) return { success: false as const, error: "Sign in to prepare a net sheet." }
+    const { agreedCommissionOnFile } = await import("@/lib/calculators/agreed-commission")
+    let onFile: Awaited<ReturnType<typeof agreedCommissionOnFile>> = null
+    try { onFile = await agreedCommissionOnFile(ctx.brokerageId) } catch { return { success: false as const, error: "The brokerage's commission terms could not be read, so no net sheet was prepared." } }
+    if (onFile && typeof onFile.listingRatePct === "number") { agent_commission = onFile.listingRatePct / 100; commission_basis = "brokerage_agreement" }
+    else if (typeof params.agent_commission === "number" && Number.isFinite(params.agent_commission)) { agent_commission = params.agent_commission; commission_basis = "scenario_input" }
+  }
   const {
     purchase_price,
     earnest_money,
-    agent_commission,
     closing_costs,
     seller_concessions = 0,
     loan_payoff        = 0,
@@ -1154,5 +1169,7 @@ export async function calculateNetSheet(params: {
     },
     net_to_seller,
     earnest_money,
+    commission_basis,
+    commission_label: commission_basis === "not_on_file" ? "Commission not on file — the net excludes commission" : commission_basis === "scenario_input" ? "Scenario input entered by the agent, not a contractual term" : "The brokerage's commission term on file",
   }
 }

@@ -79,7 +79,7 @@ export async function getBrokerKPIs(brokerageId: string, timeRange = "7d"): Prom
   // Calculate GCI from closings
   const gci =
     closings?.reduce((sum: number, listing: any) => {
-      return sum + listing.list_price * (listing.commission_rate || 0.03)
+      return sum + (listing.commission_rate == null ? 0 : listing.list_price * Number(listing.commission_rate)) // wave 157 (D02): no assumed 3%
     }, 0) || 0
 
   // Estimate net margin (GCI - broker split - expenses, typically 30-40% net)
@@ -164,7 +164,7 @@ export async function getAgentPerformance(brokerageId: string, timeRange = "30d"
     // Calculate GCI
     const gci =
       closedDeals?.reduce((sum: number, listing: any) => {
-        return sum + listing.list_price * (listing.commission_rate || 0.03)
+        return sum + (listing.commission_rate == null ? 0 : listing.list_price * Number(listing.commission_rate)) // wave 157 (D02): no assumed 3%
       }, 0) || 0
 
     const agentUser = Array.isArray((agent as any).users) ? (agent as any).users[0] : (agent as any).users

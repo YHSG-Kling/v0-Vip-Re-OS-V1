@@ -983,7 +983,7 @@ export async function sendReviewRequestService(requestId: string, platform: stri
   const dispatch = await import("@/lib/providers/dispatch")
   const sent = channel === "email"
     ? await dispatch.dispatchEmail({ brokerageId, to: request.contact.email, subject: ask.subject, html: ask.body, text: ask.body, contactId: request.contact_id, agentId: request.agent_id ?? undefined, channelPurpose: "update", systemSource: "review_request", humanApproved: true, ledger })
-    : await dispatch.dispatchSms({ brokerageId, to: request.contact.phone, message: ask.body, contactId: request.contact_id, agentId: request.agent_id ?? undefined, systemSource: "review_request", humanApproved: true, ledger })
+    : await dispatch.dispatchSms({ brokerageId, to: request.contact.phone, message: ask.body, contactId: request.contact_id, agentId: request.agent_id ?? undefined, systemSource: "review_request", channelPurpose: "campaign", humanApproved: true, ledger }) // D11 (157R.1): a review ask — promotional (PENDING COUNSEL)
   if (!sent.success) {
     console.error("[listing-lifecycle] review request send refused:", sent.error)
     return { success: false, error: sent.error ?? "The send gate refused this review request." }

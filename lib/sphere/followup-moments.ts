@@ -301,7 +301,7 @@ async function deliver(
   const sendSms = deps.dispatchSms ?? (async (p) => (await import("@/lib/providers/dispatch")).dispatchSms(p as never))
   const r = channel === "email"
     ? await sendEmail({ ...common, to: a.contact.email, subject: drafted.subject, html: drafted.body.replace(/\n/g, "<br>"), text: drafted.body, channelPurpose: "update", metadata: { touchpoint: a.moment.key, touchpointId: a.row.id } })
-    : await sendSms({ ...common, to: a.contact.phone, message: drafted.body })
+    : await sendSms({ ...common, to: a.contact.phone, message: drafted.body, channelPurpose: "campaign" }) // D11 (157R.1): a scheduled lifetime touch — not a conversation (PENDING COUNSEL)
   if (r.success) return { state: "sent", channel, messageId: r.messageId }
   // The autonomy gate HOLDS an unattended send for approval (it is in the approval queue — not a refusal);
   // a de-confliction deferral is "not today"; anything else (consent, DNC, suppression, billing) is a human's call.

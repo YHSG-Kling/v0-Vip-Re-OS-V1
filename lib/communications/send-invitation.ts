@@ -430,6 +430,7 @@ export async function sendFeedbackRequest(params: SendFeedbackRequestParams): Pr
         to: contact.phone,
         message: `Hi ${contact.first_name}! Thanks for visiting ${property.address}. We'd love your feedback: ${params.feedbackUrl}`,
         systemSource: "open_house_feedback_request",
+        channelPurpose: "campaign", // D11 (157R.1): an automated ask sent to an event's visitor list — promotional (PENDING COUNSEL)
       })
       sms = { delivered: res.success, error: res.success ? undefined : (res.error ?? "Text was not delivered") }
       await logChannelAttempt(supabase, {

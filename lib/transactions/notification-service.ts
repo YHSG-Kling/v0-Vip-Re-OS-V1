@@ -218,6 +218,7 @@ export class NotificationService {
       to: params.phone,
       message: smsMessage.slice(0, 1600), // SMS segment limit
       systemSource: "transaction_notification",
+      channelPurpose: "transactional", // D11 (157R.1): a notice about the recipient's own deal
       metadata: {
         transaction_id: params.transactionId,
         event_type: params.eventType,

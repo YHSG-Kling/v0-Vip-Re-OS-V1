@@ -10,8 +10,11 @@
 
 import { computeNetProceeds } from "@/lib/offers/net-sheet-calc"
 
-/** Standard seller-cost assumptions as a fraction of value (editable starting points, not invented data). */
-export const DEFAULT_COMMISSION_RATE = 0.06
+/** Standard seller-cost assumptions as a fraction of value (editable starting points, not invented data).
+ *  TOMBSTONE (wave 157, lane 157R.1, owner ruling D02 — "never fabricate rates"): `DEFAULT_COMMISSION_RATE = 0.06` stood here and
+ *  priced every seller's portal estimate at 6% nobody entered. SURVIVOR rule: a commission is priced only from a rate the caller
+ *  supplies (the agreement's / a person-entered scenario); otherwise the estimate EXCLUDES commission and says so
+ *  (`commissionIncluded: false`). The other two starting points are unchanged here (published as a remaining D02 item). */
 export const DEFAULT_TAX_RATE = 0.005       // county/city transfer + prorations
 export const DEFAULT_OTHER_COST_RATE = 0.01 // title, escrow, attorney, misc prorations
 
@@ -20,7 +23,7 @@ export interface SellerEquityInput {
   estimatedValue: number
   /** The seller's remaining mortgage balance — null when not on file (we then show gross only). */
   mortgageBalance: number | null
-  /** Commission as a decimal (default 6%). */
+  /** Commission as a decimal — the agreement's, or a person-entered scenario. Omitted → NOT priced (wave 157, D02). */
   commissionRate?: number
   /** Monthly HOA dues, if any (prorated). */
   hoaDuesMonthly?: number | null
@@ -38,12 +41,15 @@ export interface SellerEquityEstimate {
   breakdown: { commission: number; taxes: number; hoa: number; other: number; mortgagePayoff: number | null }
   /** false when mortgageBalance is null — the UI invites the seller to add it for a true net. */
   mortgageKnown: boolean
+  /** false when no commission rate was supplied — sellingCosts / netProceeds then EXCLUDE commission (wave 157, D02). */
+  commissionIncluded: boolean
 }
 
 /** PURE. Estimate a seller's equity + net proceeds. Reuses the canonical net-proceeds math. */
 export function estimateSellerNetProceeds(input: SellerEquityInput): SellerEquityEstimate {
   const value = Math.max(0, input.estimatedValue || 0)
-  const commissionRate = input.commissionRate ?? DEFAULT_COMMISSION_RATE
+  const commissionIncluded = typeof input.commissionRate === "number" && Number.isFinite(input.commissionRate) && input.commissionRate >= 0
+  const commissionRate = commissionIncluded ? (input.commissionRate as number) : 0
   const commission = Math.round(value * commissionRate)
   const taxes = Math.round(value * DEFAULT_TAX_RATE)
   const hoa = input.hoaDuesMonthly ? Math.round(input.hoaDuesMonthly) : 0
@@ -71,6 +77,7 @@ export function estimateSellerNetProceeds(input: SellerEquityInput): SellerEquit
     netProceeds,
     breakdown: { commission, taxes, hoa, other, mortgagePayoff: payoff },
     mortgageKnown,
+    commissionIncluded,
   }
 }
 

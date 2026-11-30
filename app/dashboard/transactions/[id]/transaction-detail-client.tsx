@@ -8,6 +8,7 @@ import { ClosingCostActualInput } from "./closing-cost-actual-input"
 import { ClosingCostEstimateForm } from "./closing-cost-estimate-form"
 import { DealDetailsEditor } from "./deal-details-editor"
 import { TaxProrationCard } from "./tax-proration-card"
+import { DealNetSheetCard } from "./deal-net-sheet-card"
 import { RepairCoPilotPanel } from "@/app/components/features/transactions/repair-copilot-panel"
 import { resolveInterventionAction, rescanDealHealthAction } from "@/app/actions/deal-health-actions"
 import { analyzeTransactionHealth } from "@/app/actions/ai-transaction-coordinator"
@@ -3458,6 +3459,8 @@ export function TransactionDetailClient({
               </Card>
               {/* WAVE 145 (lane 145Z — m873): the settlement agent's proration instruction and the line it produces. */}
               <TaxProrationCard transactionId={transaction.id} />
+              {/* WAVE 157 (157R.1, D02): the deal's seller net sheet — the assigned TC reaches it here; the action re-checks who may. */}
+              <DealNetSheetCard transactionId={transaction.id} brokerageId={brokerageId} purchasePrice={transaction.purchase_price ?? null} propertyState={transaction.property_state} />
             </TabsContent>
 
             {/* Deposits Tab */}
@@ -4921,7 +4924,8 @@ export function TransactionDetailClient({
                       <div className="grid grid-cols-2 gap-2 text-xs text-green-700">
                         <span>Gross Commission</span>
                         <span className="font-semibold text-right">
-                          ${(transaction.purchase_price * (transaction.commission_percentage ?? 3) / 100).toLocaleString(undefined, { maximumFractionDigits: 0 })}
+                          {/* WAVE 157 (D02): no assumed 3% — a deal with no commission % on file says so. */}
+                          {transaction.commission_percentage == null ? "not on file" : `$${(transaction.purchase_price * transaction.commission_percentage / 100).toLocaleString(undefined, { maximumFractionDigits: 0 })}`}
                         </span>
                         <span>Total Distributed</span>
                         <span className="font-semibold text-right">

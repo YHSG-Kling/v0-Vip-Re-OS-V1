@@ -332,7 +332,7 @@ export async function askForReviewAtClose(
       const common = { brokerageId: args.brokerageId, contactId, agentId, managerKey: "sphere_of_influence", systemSource: "review_automation", metadata: { transactionId: args.transactionId, platform: target.platform, reviewRequestId } }
       const sent = channel === "email"
         ? await deps.dispatchEmail({ ...common, ledger, to: contact.email, subject, html: body.replace(/\n/g, "<br>"), text: body, channelPurpose: "update" })
-        : await deps.dispatchSms({ ...common, ledger, to: contact.phone, message: body })
+        : await deps.dispatchSms({ ...common, ledger, to: contact.phone, message: body, channelPurpose: "campaign" }) // D11 (157R.1): an automated post-closing ask — promotional (PENDING COUNSEL)
       if (!sent.success) {
         push({ status: "staged", contactId, reviewRequestId, why: "send_refused", detail: sent.error ?? "the send gate refused" })
         continue

@@ -92,24 +92,29 @@ export async function generateSellerNetSheet(params: {
   }
 
   try {
-    // Resolve commission rate: caller-supplied → brokerage default → 3%
-    let commissionRate = params.commissionRate
-    if (commissionRate == null) {
-      try {
-        const service = createServiceClient()
-        const { data: agentRow } = await service
-          .from("agents")
-          .select("brokerage_id")
-          .eq("id", params.agentId)
-          .maybeSingle()
-        if (agentRow?.brokerage_id) {
-          const structure = await getDefaultCommissionStructure(agentRow.brokerage_id, params.agentId)
-          commissionRate = structure.grossRateDecimal * 100
+    // WAVE 157 (lane 157R.1, owner ruling D02): the commission is the brokerage's term ON FILE (it wins); with none on file, the
+    // figure a person entered (a LABELLED scenario); otherwise refused — never the "industry default 3%" that stood here, and a
+    // term that could not be READ refuses rather than falling through (CLAUDE.md §3).
+    let commissionRate: number | null = null
+    let commissionBasis: "brokerage_agreement" | "scenario_input" = "brokerage_agreement"
+    {
+      const service = createServiceClient()
+      const { data: agentRow, error: agentErr } = await service.from("agents").select("brokerage_id").eq("id", params.agentId).maybeSingle()
+      if (agentErr) return { success: false, error: "The agent's brokerage could not be read, so no net sheet was prepared." }
+      if (agentRow?.brokerage_id) {
+        const { agreedCommissionOnFile } = await import("@/lib/calculators/agreed-commission")
+        try {
+          const onFile = await agreedCommissionOnFile(agentRow.brokerage_id, (b: string) => getDefaultCommissionStructure(b, params.agentId))
+          if (onFile && typeof onFile.listingRatePct === "number") commissionRate = onFile.listingRatePct
+        } catch {
+          return { success: false, error: "The brokerage's commission terms could not be read, so no net sheet was prepared. Try again in a moment." }
         }
-      } catch {
-        // No default structure configured — fall back to industry default
       }
-      commissionRate = commissionRate ?? 3
+      if (commissionRate === null && typeof params.commissionRate === "number" && Number.isFinite(params.commissionRate)) {
+        commissionRate = params.commissionRate
+        commissionBasis = "scenario_input"
+      }
+      if (commissionRate === null) return { success: false, error: "No commission term is on file for this brokerage — enter the listing commission as a scenario input (it will be labelled a scenario, not a contractual term)." }
     }
     
     const { object: netSheet } = await generateObject({
@@ -152,7 +157,7 @@ export async function generateSellerNetSheet(params: {
 
 Sale Price: $${params.salePrice}
 Mortgage Payoff: $${params.mortgagePayoff || 0}
-Commission Rate: ${commissionRate}%
+Commission Rate: ${commissionRate}% (${commissionBasis === "scenario_input" ? "scenario input entered by the agent, not a contractual term" : "the brokerage's commission term on file"})
 State: ${params.state}
 County: ${params.county || "N/A"}
 

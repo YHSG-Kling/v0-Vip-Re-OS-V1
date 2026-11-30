@@ -91,10 +91,10 @@ export async function hasActiveRepresentation(
 // transactional messages). A `campaign` send is marketing and needs its own channel-specific consent evidence. Opt-outs,
 // DNC and the suppression list are untouched: they block servicing too, exactly as before.
 //
-// An UNSTATED purpose keeps the previous behavior (servicing), because the gates cannot tell an urgent closing text from a
-// drip when the caller does not say, and refusing every unstated send would cut off the servicing contact the owner asked
-// to preserve. Which callers must state `campaign` is an integrator / counsel item, listed in
-// docs/legal/TCPA-REPRESENTATION-CONSENT-COUNSEL-MEMO-DRAFT.md.
+// WAVE 157 (157R.1): an UNSTATED purpose now gets the PROMOTIONAL treatment (it kept the servicing one through wave 156). The
+// servicing contact the owner asked to preserve still goes because every production SMS caller now STATES its purpose; the
+// classification of each sender is listed for counsel (PENDING COUNSEL) in the wave-157 lane 157R.1 report and
+// docs/legal/TCPA-REPRESENTATION-CONSENT-COUNSEL-MEMO-DRAFT.md stays the questions counsel answers.
 
 import type { ChannelPurpose } from "@/lib/providers/dispatch"
 
@@ -106,6 +106,10 @@ export const REPRESENTATION_SERVICING_PURPOSES: ReadonlySet<ChannelPurpose> = ne
 
 /** PURE. May an active representation stand in for missing TCPA consent for a send of this purpose? */
 export function representationConsentCovers(purpose: ChannelPurpose | null | undefined): boolean {
-  if (purpose === null || purpose === undefined) return true
+  // WAVE 157 (lane 157R.1, owner ruling D11, integrator round 2): an UNSTATED purpose is never the permissive one. It used to
+  // keep the servicing treatment (so a sender that forgot to say cleared a signed agreement as consent); it now gets the
+  // promotional treatment — the representation does not stand in. Every production SMS caller states its purpose
+  // (lib/providers/dispatch.ts smsChannelPurpose; enumerated by scripts/wave157-r1-guard.ts §D), so servicing still goes.
+  if (purpose === null || purpose === undefined) return false
   return REPRESENTATION_SERVICING_PURPOSES.has(purpose)
 }
