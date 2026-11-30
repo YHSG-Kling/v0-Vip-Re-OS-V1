@@ -277,7 +277,7 @@ async function main() {
   check("W157-10 NEGATIVE: the cancellation created NO subscription and opened NO checkout (no auto-created subscription, no charge)", subsCount() === subsBefore && C.checkouts === 0, { subs: subsCount(), checkouts: C.checkouts })
   check("W157-10 NEGATIVE: the unrelated paying tenant's subscription is untouched (no write, byte-identical)", JSON.stringify(T("subscriptions").find((s) => s.id === S2)) === b2Before && writesTo("subscriptions") === 0 && !offersOf(B2).length)
   const emailsAfterFirst = C.emails
-  const issue2 = absent ? { r: null } : await drive(() => sc.issueSponsorConversionOffers(mem, { payerBrokerageId: B1, trigger: "cancel_requested", actorUserId: BO }, deps(BEFORE_P)))
+  const issue2 = absent ? { r: null, threw: null as string | null } : await drive(() => sc.issueSponsorConversionOffers(mem, { payerBrokerageId: B1, trigger: "cancel_requested", actorUserId: BO }, deps(BEFORE_P)))
   check("W157-10: a second issue for the same cycle issues nothing and sends nothing (idempotent)", issue2.r?.ok === true && (issue2.r.issued ?? 0) === 0 && offersOf(B1).length === 10 && C.emails === emailsAfterFirst, issue2.r)
 
   // Four elect, one declines, five do nothing.
@@ -285,15 +285,15 @@ async function main() {
     const o = offerFor(B1, userId)
     return drive(() => sc.respondToSponsorConversionOffer(mem, { offerId: o?.id, actor: { userId, brokerageId: B1 }, decision: "accept", termsDigest: o?.terms_digest, billingCycle: "monthly", ...over }, deps(now)))
   }
-  const wrongDigest = absent ? { r: null } : await accept(A(1), { termsDigest: "0".repeat(64) })
+  const wrongDigest = absent ? { r: null, threw: null as string | null } : await accept(A(1), { termsDigest: "0".repeat(64) })
   check("W157-10 NEGATIVE: agreeing to terms other than the stored offer's (stale digest) is refused — no affirmative agreement, no consent", wrongDigest.r?.ok === false && wrongDigest.r.code === "terms_changed" && offerFor(B1, A(1))?.status === "offered", wrongDigest.r)
-  const otherPerson = absent ? { r: null } : await drive(() => sc.respondToSponsorConversionOffer(mem, { offerId: offerFor(B1, A(1))?.id, actor: { userId: A(2), brokerageId: B1 }, decision: "accept", termsDigest: offerFor(B1, A(1))?.terms_digest }, deps(BEFORE_P)))
-  const adminForThem = absent ? { r: null } : await drive(() => sc.respondToSponsorConversionOffer(mem, { offerId: offerFor(B1, A(1))?.id, actor: { userId: BO, brokerageId: B1 }, decision: "accept", termsDigest: offerFor(B1, A(1))?.terms_digest }, deps(BEFORE_P)))
-  const crossTenant = absent ? { r: null } : await drive(() => sc.respondToSponsorConversionOffer(mem, { offerId: offerFor(B1, A(1))?.id, actor: { userId: A(1), brokerageId: B2 }, decision: "accept", termsDigest: offerFor(B1, A(1))?.terms_digest }, deps(BEFORE_P)))
+  const otherPerson = absent ? { r: null, threw: null as string | null } : await drive(() => sc.respondToSponsorConversionOffer(mem, { offerId: offerFor(B1, A(1))?.id, actor: { userId: A(2), brokerageId: B1 }, decision: "accept", termsDigest: offerFor(B1, A(1))?.terms_digest }, deps(BEFORE_P)))
+  const adminForThem = absent ? { r: null, threw: null as string | null } : await drive(() => sc.respondToSponsorConversionOffer(mem, { offerId: offerFor(B1, A(1))?.id, actor: { userId: BO, brokerageId: B1 }, decision: "accept", termsDigest: offerFor(B1, A(1))?.terms_digest }, deps(BEFORE_P)))
+  const crossTenant = absent ? { r: null, threw: null as string | null } : await drive(() => sc.respondToSponsorConversionOffer(mem, { offerId: offerFor(B1, A(1))?.id, actor: { userId: A(1), brokerageId: B2 }, decision: "accept", termsDigest: offerFor(B1, A(1))?.terms_digest }, deps(BEFORE_P)))
   check("W157-10 NEGATIVE: another agent, the payer's admin, or the right person from another tenant cannot agree on someone's behalf",
     otherPerson.r?.code === "not_your_offer" && adminForThem.r?.code === "not_your_offer" && crossTenant.r?.code === "not_your_offer" && offerFor(B1, A(1))?.status === "offered")
   const elect: Array<{ r: any; threw: string | null }> = absent ? [] : [await accept(A(1)), await accept(A(2)), await accept(A(3)), await accept(A(4))]
-  const declined = absent ? { r: null } : await drive(() => sc.respondToSponsorConversionOffer(mem, { offerId: offerFor(B1, A(5))?.id, actor: { userId: A(5), brokerageId: B1 }, decision: "decline" }, deps(BEFORE_P)))
+  const declined = absent ? { r: null, threw: null as string | null } : await drive(() => sc.respondToSponsorConversionOffer(mem, { offerId: offerFor(B1, A(5))?.id, actor: { userId: A(5), brokerageId: B1 }, decision: "decline" }, deps(BEFORE_P)))
   check("W157-10 POSITIVE: four agents independently agree to their existing plan; one declines; five do nothing",
     elect.length === 4 && elect.every((e) => e.r?.ok === true && e.r.status === "accepted" && e.r.charges === 0) && declined.r?.status === "declined" &&
     offersOf(B1).filter((o) => o.status === "accepted").length === 4 && offersOf(B1).filter((o) => o.status === "offered").length === 5, elect.map((e) => e.r?.code ?? e.threw))
@@ -302,7 +302,7 @@ async function main() {
   check("W157-10 NEGATIVE: agreeing charged nothing and created no subscription (consent is not a charge)", subsCount() === subsBefore && C.checkouts === 0)
 
   // Activation before the paid-through date = the sponsor still pays: wait.
-  const early = absent ? { r: null } : await drive(() => sc.activateSponsorConversion(mem, { offerId: offerFor(B1, A(1))?.id, actor: { userId: A(1), brokerageId: B1 } }, deps(BEFORE_P)))
+  const early = absent ? { r: null, threw: null as string | null } : await drive(() => sc.activateSponsorConversion(mem, { offerId: offerFor(B1, A(1))?.id, actor: { userId: A(1), brokerageId: B1 } }, deps(BEFORE_P)))
   check("W157-10 / D13 NEGATIVE: before the paid-through date the seat is still the sponsor's — no second payment relationship", early.r?.ok === false && early.r.code === "wait" && subsCount() === subsBefore && C.checkouts === 0, early.r)
   const a1 = absent ? { r: null, threw: "absent" } : await drive(() => sc.activateSponsorConversion(mem, { offerId: offerFor(B1, A(1))?.id, actor: { userId: A(1), brokerageId: B1 } }, deps(AFTER_P)))
   const a1Tenant = a1.r?.brokerageId
@@ -311,13 +311,13 @@ async function main() {
     a1.r?.ok === true && !!a1Tenant && a1Tenant !== B1 && a1Sub.length === 1 && a1.r.billingRelationships === 1 && subsCount() === subsBefore + 1 && C.checkouts === 1, a1.r ?? a1.threw)
   check("W157-10: that relationship is PAYWALLED until Stripe verifies payment (trialing, trial_end ≤ now — the person pays on Stripe's page; SIMULATED)",
     a1Sub.length === 1 && a1Sub[0].status === "trialing" && Date.parse(a1Sub[0].trial_end) <= Date.now() + 1000 && /checkout\.stripe\.test/.test(a1.r?.checkoutUrl ?? ""), a1Sub[0])
-  const a1Again = absent ? { r: null } : await drive(() => sc.activateSponsorConversion(mem, { offerId: offerFor(B1, A(1))?.id, actor: { userId: A(1), brokerageId: a1Tenant } }, deps(AFTER_P)))
+  const a1Again = absent ? { r: null, threw: null as string | null } : await drive(() => sc.activateSponsorConversion(mem, { offerId: offerFor(B1, A(1))?.id, actor: { userId: A(1), brokerageId: a1Tenant } }, deps(AFTER_P)))
   check("W157-10 NEGATIVE: activating again opens no second relationship and no second checkout (one payment relationship per seat)", a1Again.r?.ok === true && a1Again.r.billingRelationships === 0 && subsCount() === subsBefore + 1 && C.checkouts === 1, a1Again.r)
-  const nonElectorTry = absent ? { r: null } : await drive(() => sc.activateSponsorConversion(mem, { offerId: offerFor(B1, A(6))?.id, actor: { userId: A(6), brokerageId: B1 } }, deps(AFTER_P)))
+  const nonElectorTry = absent ? { r: null, threw: null as string | null } : await drive(() => sc.activateSponsorConversion(mem, { offerId: offerFor(B1, A(6))?.id, actor: { userId: A(6), brokerageId: B1 } }, deps(AFTER_P)))
   check("W157-10 NEGATIVE: a person who never agreed cannot be activated — no subscription for any non-elector", nonElectorTry.r?.ok === false && nonElectorTry.r.code === "not_accepted" && [5, 6, 7, 8, 9, 10].every((n) => T("users").find((x) => x.id === A(n))?.brokerage_id === B1))
-  const late = absent ? { r: null } : await drive(() => sc.activateSponsorConversion(mem, { offerId: offerFor(B1, A(2))?.id, actor: { userId: A(2), brokerageId: B1 } }, deps(PAST_WINDOW)))
+  const late = absent ? { r: null, threw: null as string | null } : await drive(() => sc.activateSponsorConversion(mem, { offerId: offerFor(B1, A(2))?.id, actor: { userId: A(2), brokerageId: B1 } }, deps(PAST_WINDOW)))
   check("D13 NEGATIVE: after the 30-day window an accepted-but-unstarted offer is closed — nothing is created", late.r?.ok === false && late.r.code === "expired" && subsCount() === subsBefore + 1, late.r)
-  const a2 = absent ? { r: null } : await drive(() => sc.activateSponsorConversion(mem, { offerId: offerFor(B1, A(2))?.id, actor: { userId: A(2), brokerageId: B1 } }, deps(AFTER_P)))
+  const a2 = absent ? { r: null, threw: null as string | null } : await drive(() => sc.activateSponsorConversion(mem, { offerId: offerFor(B1, A(2))?.id, actor: { userId: A(2), brokerageId: B1 } }, deps(AFTER_P)))
   check("D13 POSITIVE CONTROL: the same offer started INSIDE the window converts (the window, not the offer, refused above)", a2.r?.ok === true && a2.r.billingRelationships === 1, a2.r)
 
   // Old authority ends at once; queued sends rechecked.
@@ -357,88 +357,88 @@ async function main() {
     !T("tasks").some((t) => t.brokerage_id === a4Tenant), { dealTask, bookTask, work: a4.r?.controllerWork })
   // The controller's decision door — never assumed by the departing agent, only the controller's admins / compliance.
   const decide = (userId: string, b: string | null, decision: string, over: Row = {}) => drive(() => sc.decideDepartedDealCustody(mem, { taskId: dealTask?.id, actor: { userId, brokerageId: b }, decision, ...over }, deps(AFTER_P)))
-  const selfGrant = absent ? { r: null } : await decide(A(4), a4Tenant ?? null, "retain_agent_of_record")
-  const agentGrant = absent ? { r: null } : await decide(A(10), B1, "successor", { successorAgentId: AG(10) })
-  const otherTenant = absent ? { r: null } : await decide(BO3, B3, "retain_agent_of_record")
+  const selfGrant = absent ? { r: null, threw: null as string | null } : await decide(A(4), a4Tenant ?? null, "retain_agent_of_record")
+  const agentGrant = absent ? { r: null, threw: null as string | null } : await decide(A(10), B1, "successor", { successorAgentId: AG(10) })
+  const otherTenant = absent ? { r: null, threw: null as string | null } : await decide(BO3, B3, "retain_agent_of_record")
   check("W157-12 NEGATIVE: the departing agent cannot record themselves on the deal; another agent cannot decide it; another tenant's admin cannot reach it — nothing changes",
     selfGrant.r?.code === "forbidden" && agentGrant.r?.code === "forbidden" && otherTenant.r?.code === "forbidden" && JSON.stringify(T("transactions")) === txBefore, { selfGrant: selfGrant.r, agentGrant: agentGrant.r, otherTenant: otherTenant.r })
-  const keep = absent ? { r: null } : await decide(CO1, B1, "retain_agent_of_record")
+  const keep = absent ? { r: null, threw: null as string | null } : await decide(CO1, B1, "retain_agent_of_record")
   const keptTask = T("tasks").find((t) => t.id === dealTask?.id)
   check("W157-12: the compliance officer RECORDS that the departing agent stays agent of record on this one deal — on the controller task, with the plain statement that no sign-in access is granted; NOTHING is written to deal_team_members (the client portals render it as the deal team)",
     keep.r?.ok === true && keep.r.retained === true && (keptTask?.tags ?? []).includes("decision:agent_of_record_retained") && /no sign-in access/.test(String(keptTask?.description ?? "")) &&
     T("deal_team_members").length === 0 && !mem.writes.some((w) => w.table === "deal_team_members") && T("transactions").find((t) => t.id === TX1)?.brokerage_id === B1, { keep: keep.r, keptTask })
   // The deal gates: the departed agent's session reads / writes NOTHING of the deal; a same-tenant seat still can.
   const rg = absent ? null : await quiet(() => load("lib/transactions/role-guard.ts"))
-  const desk = (userId: string, role: string, brokerageId: string | null) => rg ? drive(() => rg.decideDealDesk({ userId, role, brokerageId, transactionId: TX1 })) : Promise.resolve({ r: null })
+  const desk = (userId: string, role: string, brokerageId: string | null) => rg ? drive(() => rg.decideDealDesk({ userId, role, brokerageId, transactionId: TX1 })) : Promise.resolve({ r: null, threw: null as string | null })
   const fromNew = await desk(A(4), "agent", a4Tenant ?? null)
   const forged = await desk(A(4), "agent", B1)
   const broker = await desk(BO, "broker_owner", B1)
   check("W157-12 NEGATIVE: the departed agent's session is refused by the REAL deal gate (lib/transactions/role-guard.ts decideDealDesk, behind every deal read/write door) — from their new tenant, and even claiming the old tenant (their agent row there is no longer theirs)",
     fromNew.r?.allowed === false && forged.r?.allowed === false, { fromNew: fromNew.r ?? fromNew.threw, forged: forged.r ?? forged.threw })
   check("W157-12 POSITIVE CONTROL: a same-tenant seat of the former brokerage still works the deal through the same gate", broker.r?.allowed === true, broker.r ?? broker.threw)
-  const aor = absent ? { r: null } : await drive(() => sc.agentOfRecordIdentity(mem, B1, AG(4)))
+  const aor = absent ? { r: null, threw: null as string | null } : await drive(() => sc.agentOfRecordIdentity(mem, B1, AG(4)))
   check("W157-34 (e): the deal in the former brokerage still names its agent of record — the departure snapshot (name, date), not 'unassigned'",
     aor.r?.departed === true && aor.r.name === "agent4 Test" && !!aor.r.departedAt, aor.r)
   const oldRow = T("agents").find((a) => a.id === AG(4)), newRows = T("agents").filter((a) => a.user_id === A(4))
   check("W157-34: the former brokerage's agent row STAYS under its deals (same id, same brokerage, unlinked, inactive); the person has ONE new agent row in their own tenant carrying their own licence",
     oldRow?.brokerage_id === B1 && oldRow.user_id === null && oldRow.is_active === false && newRows.length === 1 && newRows[0].brokerage_id === a4Tenant && newRows[0].id !== AG(4) && newRows[0].license_number === "LIC-4", { oldRow, newRows })
-  const revoke = absent ? { r: null } : await decide(BO, B1, "revoke_agent_of_record")
+  const revoke = absent ? { r: null, threw: null as string | null } : await decide(BO, B1, "revoke_agent_of_record")
   const reopened = T("tasks").filter((t) => t.brokerage_id === B1 && t.source === "sponsor_conversion_deal_custody" && t.transaction_id === TX1 && t.status === "pending")
   check("W157-12: the record is withdrawable — withdrawn by the broker, and a fresh successor task reopens so the deal is never orphaned",
     revoke.r?.ok === true && revoke.r.revoked === true && reopened.length === 1, { revoke: revoke.r })
-  const succ = absent ? { r: null } : await drive(() => sc.decideDepartedDealCustody(mem, { taskId: reopened[0]?.id, actor: { userId: BO, brokerageId: B1 }, decision: "successor", successorAgentId: AG(10) }, deps(AFTER_P)))
+  const succ = absent ? { r: null, threw: null as string | null } : await drive(() => sc.decideDepartedDealCustody(mem, { taskId: reopened[0]?.id, actor: { userId: BO, brokerageId: B1 }, decision: "successor", successorAgentId: AG(10) }, deps(AFTER_P)))
   check("W157-12: the broker names a successor — the deal role moves to the successor INSIDE the former brokerage; commission still byte-identical",
     succ.r?.ok === true && succ.r.moved === 1 && T("transactions").find((t) => t.id === TX1)?.agent_id === AG(10) && T("transactions").find((t) => t.id === TX1)?.brokerage_id === B1 && JSON.stringify(T("commission_distributions")) === cdBefore, succ.r)
   const succDesk = await desk(A(10), "agent", B1)
   check("W157-12 POSITIVE CONTROL: the named successor (a same-tenant agent) now works the deal through the real gate", succDesk.r?.allowed === true, succDesk.r)
   // Escalation if nobody decides: the book task is still pending past its due date.
   const escBells = C.adminBells
-  const escNot = absent ? { r: null } : await drive(() => sc.escalateUndecidedControllerWork(mem, deps(AFTER_P)))
-  const esc1 = absent ? { r: null } : await drive(() => sc.escalateUndecidedControllerWork(mem, deps(at(Date.parse(P) + 6 * DAY))))
-  const esc2 = absent ? { r: null } : await drive(() => sc.escalateUndecidedControllerWork(mem, deps(at(Date.parse(P) + 7 * DAY))))
+  const escNot = absent ? { r: null, threw: null as string | null } : await drive(() => sc.escalateUndecidedControllerWork(mem, deps(AFTER_P)))
+  const esc1 = absent ? { r: null, threw: null as string | null } : await drive(() => sc.escalateUndecidedControllerWork(mem, deps(at(Date.parse(P) + 6 * DAY))))
+  const esc2 = absent ? { r: null, threw: null as string | null } : await drive(() => sc.escalateUndecidedControllerWork(mem, deps(at(Date.parse(P) + 7 * DAY))))
   check("W157-12: undecided controller work is ESCALATED once after its due date (urgent + the payer told again); before the due date nothing escalates (CONTROL); a second sweep does not re-escalate",
     escNot.r?.escalated === 0 && esc1.r?.escalated === 1 && esc2.r?.escalated === 0 && T("tasks").find((t) => t.id === bookTask?.id)?.priority === "urgent" && C.adminBells - escBells >= 1, { escNot: escNot.r, esc1: esc1.r, esc2: esc2.r })
 
   // ═══ §E — W157-33 (reinstatement) ═══════════════════════════════════════════════════════════════════════════════════════
   section("§E · W157-33 — the payer reinstates: memberships reconcile once; no duplicate seat, subscription, notice or charge")
-  const preRec = absent ? { r: null } : await drive(() => sc.reconcileSponsorReinstatement(mem, { payerBrokerageId: B1 }, deps(AFTER_P)))
+  const preRec = absent ? { r: null, threw: null as string | null } : await drive(() => sc.reconcileSponsorReinstatement(mem, { payerBrokerageId: B1 }, deps(AFTER_P)))
   check("W157-33 POSITIVE CONTROL: while the payer is still cancelling, reconcile withdraws nothing", preRec.r?.ok === true && preRec.r.reinstated === false && preRec.r.withdrawn === 0, preRec.r)
   const s1 = T("subscriptions").find((s) => s.id === S1)!; s1.cancel_at = null; s1.status = "active"
   const omBefore = T("organization_members").length, usersBefore = JSON.stringify(T("users").filter((x) => x.brokerage_id === B1).map((x) => x.id).sort())
   const subsBeforeRec = subsCount(), bellsBeforeRec = T("notifications").length, checkoutsBefore = C.checkouts
-  const rec1 = absent ? { r: null } : await drive(() => sc.reconcileSponsorReinstatement(mem, { payerBrokerageId: B1 }, deps(AFTER_P)))
+  const rec1 = absent ? { r: null, threw: null as string | null } : await drive(() => sc.reconcileSponsorReinstatement(mem, { payerBrokerageId: B1 }, deps(AFTER_P)))
   const openLeft = offersOf(B1).filter((o) => o.status === "offered" || o.status === "accepted").length
   check("W157-33 POSITIVE: every OPEN offer is withdrawn once (A3 accepted-unstarted + 5 untouched); converted seats keep their own plan",
     rec1.r?.ok === true && rec1.r.reinstated === true && rec1.r.withdrawn === 6 && openLeft === 0 && offersOf(B1).filter((o) => o.status === "converted").length === 3 && rec1.r.converted === 3, rec1.r)
   check("W157-33: each withdrawn person is told once; the payer once", T("notifications").length - bellsBeforeRec === 6 && rec1.r?.notified === 6)
-  const rec2 = absent ? { r: null } : await drive(() => sc.reconcileSponsorReinstatement(mem, { payerBrokerageId: B1 }, deps(AFTER_P)))
+  const rec2 = absent ? { r: null, threw: null as string | null } : await drive(() => sc.reconcileSponsorReinstatement(mem, { payerBrokerageId: B1 }, deps(AFTER_P)))
   check("W157-33 NEGATIVE: a second reconcile withdraws nothing and notifies no one (idempotent)", rec2.r?.ok === true && rec2.r.withdrawn === 0 && T("notifications").length - bellsBeforeRec === 6, rec2.r)
   check("W157-33 NEGATIVE: no duplicate seat / membership / subscription / charge — memberships and B1's roster unchanged, no checkout",
     T("organization_members").length === omBefore && JSON.stringify(T("users").filter((x) => x.brokerage_id === B1).map((x) => x.id).sort()) === usersBefore && subsCount() === subsBeforeRec && C.checkouts === checkoutsBefore)
-  const reissue = absent ? { r: null } : await drive(() => sc.issueSponsorConversionOffers(mem, { payerBrokerageId: B1, trigger: "cancel_requested", actorUserId: BO }, deps(AFTER_P)))
+  const reissue = absent ? { r: null, threw: null as string | null } : await drive(() => sc.issueSponsorConversionOffers(mem, { payerBrokerageId: B1, trigger: "cancel_requested", actorUserId: BO }, deps(AFTER_P)))
   check("W157-33 NEGATIVE: a reinstated payer's (late) cancel event issues no new offers", reissue.r?.ok === false && reissue.r.code === "payer_reinstated", reissue.r)
-  const withdrawnStart = absent ? { r: null } : await drive(() => sc.activateSponsorConversion(mem, { offerId: offerFor(B1, A(3))?.id, actor: { userId: A(3), brokerageId: B1 } }, deps(AFTER_P)))
+  const withdrawnStart = absent ? { r: null, threw: null as string | null } : await drive(() => sc.activateSponsorConversion(mem, { offerId: offerFor(B1, A(3))?.id, actor: { userId: A(3), brokerageId: B1 } }, deps(AFTER_P)))
   check("W157-33 NEGATIVE: a withdrawn acceptance can no longer open a billing relationship", withdrawnStart.r?.ok === false && subsCount() === subsBeforeRec, withdrawnStart.r)
 
   // ═══ §B — W157-11 (team) ═════════════════════════════════════════════════════════════════════════════════════════════
   section("§B · W157-11 — a sponsored team converts under the existing Team tier; it inherits no brokerage client list or credential")
-  const issueT = absent ? { r: null } : await drive(() => sc.issueSponsorConversionOffers(mem, { payerBrokerageId: B3, trigger: "sponsorship_removed", scope: { kind: "team", teamId: T1 }, actorUserId: BO3 }, deps(BEFORE_P)))
+  const issueT = absent ? { r: null, threw: null as string | null } : await drive(() => sc.issueSponsorConversionOffers(mem, { payerBrokerageId: B3, trigger: "sponsorship_removed", scope: { kind: "team", teamId: T1 }, actorUserId: BO3 }, deps(BEFORE_P)))
   const teamOffer = offerFor(B3, L1, "team")
   check("W157-11 POSITIVE: removing ONE team's sponsorship offers the team (to its lead, Team tier, 4 seats ≤ cap 10) and each of its 4 people",
     issueT.r?.ok === true && issueT.r.issued === 5 && teamOffer?.offered_tier === "team" && teamOffer.terms.seats === 4 && teamOffer.terms.seat_cap === 10, issueT.r)
   check("W157-13 NEGATIVE (in-brokerage): the other team's people get no offer", !offerFor(B3, L2) && !offerFor(B3, N1) && !offerFor(B3, L2, "team"))
   const resp = (b: string, userId: string, kind = "agent", over: Row = {}) => { const o = offerFor(b, userId, kind); return drive(() => sc.respondToSponsorConversionOffer(mem, { offerId: o?.id, actor: { userId, brokerageId: b }, decision: "accept", termsDigest: o?.terms_digest, billingCycle: "monthly", ...over }, deps(BEFORE_P))) }
-  const m3own = absent ? { r: null } : await resp(B3, M3)
-  const leadTeam = absent ? { r: null } : await resp(B3, L1, "team")
+  const m3own = absent ? { r: null, threw: null as string | null } : await resp(B3, M3)
+  const leadTeam = absent ? { r: null, threw: null as string | null } : await resp(B3, L1, "team")
   check("W157-11: the team accepts; a member who already took their own plan is not seated (or billed) twice on the team",
     m3own.r?.status === "accepted" && leadTeam.r?.status === "accepted" && JSON.stringify(offerFor(B3, L1, "team")?.terms.seat_user_ids) === JSON.stringify([L1, M1, M2].sort()), offerFor(B3, L1, "team")?.terms)
-  const m1join = absent ? { r: null } : await resp(B3, M1)
+  const m1join = absent ? { r: null, threw: null as string | null } : await resp(B3, M1)
   check("W157-11: a member on the team's accepted plan agrees to JOIN it — no price, no billing cycle, nothing charged to them",
     m1join.r?.status === "accepted" && offerFor(B3, M1)?.consent?.join_team === true && offerFor(B3, M1)?.consent?.billing_cycle === null, offerFor(B3, M1)?.consent)
-  const m1early = absent ? { r: null } : await drive(() => sc.activateSponsorConversion(mem, { offerId: offerFor(B3, M1)?.id, actor: { userId: M1, brokerageId: B3 } }, deps(AFTER_P)))
+  const m1early = absent ? { r: null, threw: null as string | null } : await drive(() => sc.activateSponsorConversion(mem, { offerId: offerFor(B3, M1)?.id, actor: { userId: M1, brokerageId: B3 } }, deps(AFTER_P)))
   check("W157-11 NEGATIVE: the member cannot join before the lead starts the team plan — and the seat stays where it was", m1early.r?.code === "team_not_converted" && T("users").find((x) => x.id === M1)?.brokerage_id === B3, m1early.r)
   const subsBeforeTeam = subsCount()
-  const lt = absent ? { r: null } : await drive(() => sc.activateSponsorConversion(mem, { offerId: offerFor(B3, L1, "team")?.id, actor: { userId: L1, brokerageId: B3 } }, deps(AFTER_P)))
+  const lt = absent ? { r: null, threw: null as string | null } : await drive(() => sc.activateSponsorConversion(mem, { offerId: offerFor(B3, L1, "team")?.id, actor: { userId: L1, brokerageId: B3 } }, deps(AFTER_P)))
   const teamTenant = lt.r?.brokerageId
   check("W157-11 POSITIVE: the lead starts the team's own tenant on the EXISTING Team tier with ONE billing relationship",
     lt.r?.ok === true && lt.r.billingRelationships === 1 && T("brokerages").find((b) => b.id === teamTenant)?.plan_tier === "team" && subsCount() === subsBeforeTeam + 1, lt.r)
@@ -446,10 +446,10 @@ async function main() {
     T("contacts").filter((c) => c.brokerage_id === teamTenant).length === 0 && T("platform_credentials").filter((c) => c.brokerage_id === teamTenant).length === 0)
   check("W157-11 POSITIVE CONTROL: the former brokerage still holds its client and the lead's old credential row (nothing was copied OR moved)",
     T("contacts").some((c) => c.id === C3 && c.brokerage_id === B3) && T("platform_credentials").some((c) => c.brokerage_id === B3))
-  const m1 = absent ? { r: null } : await drive(() => sc.activateSponsorConversion(mem, { offerId: offerFor(B3, M1)?.id, actor: { userId: M1, brokerageId: B3 } }, deps(AFTER_P)))
+  const m1 = absent ? { r: null, threw: null as string | null } : await drive(() => sc.activateSponsorConversion(mem, { offerId: offerFor(B3, M1)?.id, actor: { userId: M1, brokerageId: B3 } }, deps(AFTER_P)))
   check("W157-11: the member joins the team's tenant through the seat gate (REAL seatGate) — 0 billing relationships for the member",
     m1.r?.ok === true && m1.r.brokerageId === teamTenant && m1.r.billingRelationships === 0 && subsCount() === subsBeforeTeam + 1 && T("users").find((x) => x.id === M1)?.brokerage_id === teamTenant, m1.r)
-  const m3 = absent ? { r: null } : await drive(() => sc.activateSponsorConversion(mem, { offerId: offerFor(B3, M3)?.id, actor: { userId: M3, brokerageId: B3 } }, deps(AFTER_P)))
+  const m3 = absent ? { r: null, threw: null as string | null } : await drive(() => sc.activateSponsorConversion(mem, { offerId: offerFor(B3, M3)?.id, actor: { userId: M3, brokerageId: B3 } }, deps(AFTER_P)))
   check("W157-11: the member who chose their own plan gets their own tenant (one relationship), not a seat on the team", m3.r?.ok === true && m3.r.billingRelationships === 1 && m3.r.brokerageId !== teamTenant, m3.r)
   // Seat cap: a team plan whose catalogue cap is already full refuses a joining member (fresh world, cap 1).
   {
@@ -462,7 +462,7 @@ async function main() {
       await sc?.activateSponsorConversion(mem, { offerId: offerFor(B3, L1, "team")?.id, actor: { userId: L1, brokerageId: B3 } }, deps(AFTER_P))
     })
     mem.tables.subscription_tiers.find((r) => r.tier_name === "team")!.max_agents = 1
-    const full = absent ? { r: null } : await drive(() => sc.activateSponsorConversion(mem, { offerId: offerFor(B3, M1)?.id, actor: { userId: M1, brokerageId: B3 } }, deps(AFTER_P)))
+    const full = absent ? { r: null, threw: null as string | null } : await drive(() => sc.activateSponsorConversion(mem, { offerId: offerFor(B3, M1)?.id, actor: { userId: M1, brokerageId: B3 } }, deps(AFTER_P)))
     check("W157-11 NEGATIVE: the team's real seat cap is enforced — a member is refused a seat over the cap and stays where they were",
       full.r?.ok === false && full.r.code === "seat_gate" && T("users").find((x) => x.id === M1)?.brokerage_id === B3, full.r)
     mem = saveMem; G.__E.mem = mem
@@ -472,17 +472,17 @@ async function main() {
   section("§D · W157-13 — a TEAM payer cancelling affects only its own sponsored members")
   const tt2Before = JSON.stringify({ u: T("users").filter((x) => x.brokerage_id === TT2), s: T("subscriptions").filter((s) => s.brokerage_id === TT2) })
   const writesBefore = mem.writes.length
-  const issueTT = absent ? { r: null } : await drive(() => sc.issueSponsorConversionOffers(mem, { payerBrokerageId: TT, trigger: "cancel_requested", actorUserId: OWN }, deps(BEFORE_P)))
+  const issueTT = absent ? { r: null, threw: null as string | null } : await drive(() => sc.issueSponsorConversionOffers(mem, { payerBrokerageId: TT, trigger: "cancel_requested", actorUserId: OWN }, deps(BEFORE_P)))
   check("W157-13 POSITIVE: the team payer's two members are offered; the paying owner is not; no team offer (the payer IS the team)",
     issueTT.r?.ok === true && issueTT.r.issued === 2 && !!offerFor(TT, P1) && !!offerFor(TT, P2) && !offerFor(TT, OWN) && !offersOf(TT).some((o) => o.subject_kind === "team"), issueTT.r)
   check("W157-13 NEGATIVE: another team tenant's seats and subscription are untouched (no write touches it)",
     JSON.stringify({ u: T("users").filter((x) => x.brokerage_id === TT2), s: T("subscriptions").filter((s) => s.brokerage_id === TT2) }) === tt2Before &&
     !mem.writes.slice(writesBefore).some((w) => w.payload?.brokerage_id === TT2) && !offersOf(TT2).length)
-  const p1a = absent ? { r: null } : await resp(TT, P1)
-  const p1b = absent ? { r: null } : await resp(TT, P1)
+  const p1a = absent ? { r: null, threw: null as string | null } : await resp(TT, P1)
+  const p1b = absent ? { r: null, threw: null as string | null } : await resp(TT, P1)
   const subsTT = subsCount(), coTT = C.checkouts
-  const p1x = absent ? { r: null } : await drive(() => sc.activateSponsorConversion(mem, { offerId: offerFor(TT, P1)?.id, actor: { userId: P1, brokerageId: TT } }, deps(AFTER_P)))
-  const p1y = absent ? { r: null } : await drive(() => sc.activateSponsorConversion(mem, { offerId: offerFor(TT, P1)?.id, actor: { userId: P1, brokerageId: p1x.r?.brokerageId } }, deps(AFTER_P)))
+  const p1x = absent ? { r: null, threw: null as string | null } : await drive(() => sc.activateSponsorConversion(mem, { offerId: offerFor(TT, P1)?.id, actor: { userId: P1, brokerageId: TT } }, deps(AFTER_P)))
+  const p1y = absent ? { r: null, threw: null as string | null } : await drive(() => sc.activateSponsorConversion(mem, { offerId: offerFor(TT, P1)?.id, actor: { userId: P1, brokerageId: p1x.r?.brokerageId } }, deps(AFTER_P)))
   check("W157-13 NEGATIVE: no duplicate fee — accepting twice is one consent, activating twice is one subscription and one checkout",
     p1a.r?.status === "accepted" && p1b.r?.ok === true && p1x.r?.billingRelationships === 1 && p1y.r?.billingRelationships === 0 && subsCount() === subsTT + 1 && C.checkouts === coTT + 1, { p1x: p1x.r, p1y: p1y.r })
 
@@ -572,23 +572,23 @@ async function main() {
     mem = world(); G.__E.mem = mem
     if (!absent) await quiet(() => sc.issueSponsorConversionOffers(mem, { payerBrokerageId: B1, trigger: "cancel_requested", actorUserId: BO }, deps(BEFORE_P)))
     const pick = (userId: string, invitationId: string) => { const o = offerFor(B1, userId); return drive(() => sc.respondToSponsorConversionOffer(mem, { offerId: o?.id, actor: { userId, brokerageId: B1 }, decision: "accept", termsDigest: o?.terms_digest, choice: "join_other", invitationId }, deps(BEFORE_P))) }
-    const self = absent ? { r: null } : await pick(A(8), INV_SELF)
-    const byAgent = absent ? { r: null } : await pick(A(8), INV_BYAGENT)
-    const notMine = absent ? { r: null } : await pick(A(8), INV1)
+    const self = absent ? { r: null, threw: null as string | null } : await pick(A(8), INV_SELF)
+    const byAgent = absent ? { r: null, threw: null as string | null } : await pick(A(8), INV_BYAGENT)
+    const notMine = absent ? { r: null, threw: null as string | null } : await pick(A(8), INV1)
     check("ruling 2 NEGATIVE: an invitation from the former brokerage, one issued by a non-admin, or one addressed to someone else is refused — no consent recorded",
       self.r?.code === "invitation_invalid" && byAgent.r?.code === "invitation_invalid" && notMine.r?.code === "invitation_invalid" && offerFor(B1, A(8))?.status === "offered", { self: self.r, byAgent: byAgent.r, notMine: notMine.r })
-    const j = absent ? { r: null } : await pick(A(7), INV1)
+    const j = absent ? { r: null, threw: null as string | null } : await pick(A(7), INV1)
     check("ruling 2 POSITIVE: the person accepts another brokerage's invitation (consent records the choice and the inviting tenant; no billing cycle)",
       j.r?.status === "accepted" && offerFor(B1, A(7))?.consent?.choice === "join_other" && offerFor(B1, A(7))?.consent?.join_other?.target_brokerage_id === B3 && offerFor(B1, A(7))?.consent?.billing_cycle === null, j.r)
     const subs0 = subsCount(), contactsB1 = JSON.stringify(T("contacts").filter((c) => c.brokerage_id === B1)), w0 = mem.writes.length
-    const ja = absent ? { r: null } : await drive(() => sc.activateSponsorConversion(mem, { offerId: offerFor(B1, A(7))?.id, actor: { userId: A(7), brokerageId: B1 } }, deps(AFTER_P)))
+    const ja = absent ? { r: null, threw: null as string | null } : await drive(() => sc.activateSponsorConversion(mem, { offerId: offerFor(B1, A(7))?.id, actor: { userId: A(7), brokerageId: B1 } }, deps(AFTER_P)))
     check("ruling 2 POSITIVE: on the effective date the person joins the inviting brokerage through its REAL seat gate — 0 billing relationships for them (that tenant's plan pays), the invitation is marked accepted",
       ja.r?.ok === true && ja.r.brokerageId === B3 && ja.r.billingRelationships === 0 && subsCount() === subs0 && T("users").find((x) => x.id === A(7))?.brokerage_id === B3 && T("user_invitations").find((i) => i.id === INV1)?.status === "accepted", ja.r)
     check("ruling 2 NEGATIVE: custody matrix unchanged — nothing of the former brokerage moved to the inviting one (B1's contacts byte-identical; no write sets a row to B3 except the person's own seat)",
       JSON.stringify(T("contacts").filter((c) => c.brokerage_id === B1)) === contactsB1 && !mem.writes.slice(w0).some((w) => w.payload?.brokerage_id === B3 && !["users", "agents", "user_role_assignments"].includes(w.table)))
-    const j9 = absent ? { r: null } : await pick(A(9), INV9)
+    const j9 = absent ? { r: null, threw: null as string | null } : await pick(A(9), INV9)
     mem.tables.subscription_tiers.find((r) => r.tier_name === "brokerage")!.max_agents = 1
-    const j9a = absent ? { r: null } : await drive(() => sc.activateSponsorConversion(mem, { offerId: offerFor(B1, A(9))?.id, actor: { userId: A(9), brokerageId: B1 } }, deps(AFTER_P)))
+    const j9a = absent ? { r: null, threw: null as string | null } : await drive(() => sc.activateSponsorConversion(mem, { offerId: offerFor(B1, A(9))?.id, actor: { userId: A(9), brokerageId: B1 } }, deps(AFTER_P)))
     check("ruling 2 NEGATIVE: the inviting tenant's real seat cap is enforced — over its cap the person is refused and stays where they were",
       j9.r?.status === "accepted" && j9a.r?.ok === false && j9a.r.code === "seat_gate" && T("users").find((x) => x.id === A(9))?.brokerage_id === B1, j9a.r)
     mem.tables.subscription_tiers.find((r) => r.tier_name === "brokerage")!.max_agents = 30
@@ -604,7 +604,7 @@ async function main() {
 
     // §J — the person's own items: download + recorded release request
     section("§J · ruling 4 / D14 — the person downloads only what is theirs; the rest is a recorded request to the brokerage")
-    const ex = absent ? { r: null } : await drive(() => sc.exportSponsorOwnItems(mem, { offerId: offerFor(B1, A(6))?.id, actor: { userId: A(6), brokerageId: B1 } }, deps(AFTER_P)))
+    const ex = absent ? { r: null, threw: null as string | null } : await drive(() => sc.exportSponsorOwnItems(mem, { offerId: offerFor(B1, A(6))?.id, actor: { userId: A(6), brokerageId: B1 } }, deps(AFTER_P)))
     const blob = JSON.stringify(ex.r?.bundle ?? {})
     check("export POSITIVE: the person's own profile, their personal calendar entry and their connected-account list — with an audit receipt on the action ledger",
       ex.r?.ok === true && ex.r.bundle.items.own_profile.user?.email === "agent6@b1.test" && ex.r.bundle.items.personal_calendar.length === 2 && ex.r.bundle.items.personal_calendar.some((e: Row) => e.title === "A6 dentist") && ex.r.bundle.items.personal_calendar.some((e: Row) => e.title === "Busy" && !!e.start_at) &&
@@ -612,14 +612,14 @@ async function main() {
     check("export NEGATIVE: no brokerage-controlled client record, no other agent's entry, no client appointment, no token (positive control: those values exist in the fixture)",
       !!ex.r?.ok && !blob.includes(C1) && !blob.includes("Client") && !blob.includes("A6 showing with client") && !blob.includes("A7 gym") && !blob.includes("sealed-secret") && !blob.includes("rt-secret") && !blob.includes("Pat Clientname") && !blob.includes("pat@example.test") &&
       T("calendar_events").some((e) => e.title === "A6 showing with client") && T("platform_credentials").some((c) => c.access_token === "sealed-secret-A6"))
-    const exOther = absent ? { r: null } : await drive(() => sc.exportSponsorOwnItems(mem, { offerId: offerFor(B1, A(6))?.id, actor: { userId: A(6), brokerageId: B2 } }, deps(AFTER_P)))
-    const exSomeoneElse = absent ? { r: null } : await drive(() => sc.exportSponsorOwnItems(mem, { offerId: offerFor(B1, A(6))?.id, actor: { userId: A(5), brokerageId: B1 } }, deps(AFTER_P)))
-    const exLate = absent ? { r: null } : await drive(() => sc.exportSponsorOwnItems(mem, { offerId: offerFor(B1, A(6))?.id, actor: { userId: A(6), brokerageId: B1 } }, deps(PAST_WINDOW)))
+    const exOther = absent ? { r: null, threw: null as string | null } : await drive(() => sc.exportSponsorOwnItems(mem, { offerId: offerFor(B1, A(6))?.id, actor: { userId: A(6), brokerageId: B2 } }, deps(AFTER_P)))
+    const exSomeoneElse = absent ? { r: null, threw: null as string | null } : await drive(() => sc.exportSponsorOwnItems(mem, { offerId: offerFor(B1, A(6))?.id, actor: { userId: A(5), brokerageId: B1 } }, deps(AFTER_P)))
+    const exLate = absent ? { r: null, threw: null as string | null } : await drive(() => sc.exportSponsorOwnItems(mem, { offerId: offerFor(B1, A(6))?.id, actor: { userId: A(6), brokerageId: B1 } }, deps(PAST_WINDOW)))
     check("export NEGATIVE: a request from a different tenant's session, from another agent, or after the window is refused", exOther.r?.ok === false && exSomeoneElse.r?.ok === false && exLate.r?.ok === false, { exOther: exOther.r, exSomeoneElse: exSomeoneElse.r, exLate: exLate.r })
     const contactsBefore = JSON.stringify(T("contacts"))
-    const rel = absent ? { r: null } : await drive(() => sc.requestSponsorItemsRelease(mem, { offerId: offerFor(B1, A(6))?.id, actor: { userId: A(6), brokerageId: B1 }, items: ["sphere_contacts", "authored_assets", "books"] }, deps(AFTER_P)))
-    const relAgain = absent ? { r: null } : await drive(() => sc.requestSponsorItemsRelease(mem, { offerId: offerFor(B1, A(6))?.id, actor: { userId: A(6), brokerageId: B1 }, items: ["sphere_contacts", "authored_assets", "books"] }, deps(AFTER_P)))
-    const relBad = absent ? { r: null } : await drive(() => sc.requestSponsorItemsRelease(mem, { offerId: offerFor(B1, A(6))?.id, actor: { userId: A(6), brokerageId: B1 }, items: ["brokerage_contacts"] }, deps(AFTER_P)))
+    const rel = absent ? { r: null, threw: null as string | null } : await drive(() => sc.requestSponsorItemsRelease(mem, { offerId: offerFor(B1, A(6))?.id, actor: { userId: A(6), brokerageId: B1 }, items: ["sphere_contacts", "authored_assets", "books"] }, deps(AFTER_P)))
+    const relAgain = absent ? { r: null, threw: null as string | null } : await drive(() => sc.requestSponsorItemsRelease(mem, { offerId: offerFor(B1, A(6))?.id, actor: { userId: A(6), brokerageId: B1 }, items: ["sphere_contacts", "authored_assets", "books"] }, deps(AFTER_P)))
+    const relBad = absent ? { r: null, threw: null as string | null } : await drive(() => sc.requestSponsorItemsRelease(mem, { offerId: offerFor(B1, A(6))?.id, actor: { userId: A(6), brokerageId: B1 }, items: ["brokerage_contacts"] }, deps(AFTER_P)))
     check("release: the both-parties items become THREE recorded requests to the brokerage (tasks), repeated asks add none, and nothing is copied",
       rel.r?.requested === 3 && relAgain.r?.requested === 0 && relAgain.r?.already === 3 && T("tasks").filter((t) => t.brokerage_id === B1 && t.source === "sponsor_conversion_release_request").length === 3 && JSON.stringify(T("contacts")) === contactsBefore, { rel: rel.r, relAgain: relAgain.r })
     check("release NEGATIVE: a brokerage-controlled item (brokerage contacts) cannot be requested as portable", relBad.r?.ok === false && relBad.r.code === "not_releasable", relBad.r)
@@ -704,11 +704,11 @@ async function main() {
   {
     const saveMem = mem
     mem = world(); G.__E.mem = mem
-    const iss = () => (absent ? Promise.resolve({ r: null }) : drive(() => sc.issueSponsorConversionOffers(mem, { payerBrokerageId: B1, trigger: "cancel_requested", actorUserId: BO }, deps(BEFORE_P))))
+    const iss = () => (absent ? Promise.resolve({ r: null, threw: null as string | null }) : drive(() => sc.issueSponsorConversionOffers(mem, { payerBrokerageId: B1, trigger: "cancel_requested", actorUserId: BO }, deps(BEFORE_P))))
     const g1 = await iss(), g1r = await iss()
     const s1 = mem.tables.subscriptions.find((s) => s.id === S1)!
     s1.cancel_at = null
-    const rec = absent ? { r: null } : await drive(() => sc.reconcileSponsorReinstatement(mem, { payerBrokerageId: B1 }, deps(BEFORE_P)))
+    const rec = absent ? { r: null, threw: null as string | null } : await drive(() => sc.reconcileSponsorReinstatement(mem, { payerBrokerageId: B1 }, deps(BEFORE_P)))
     s1.cancel_at = new Date(RUN + DAY).toISOString()
     const g2 = await iss(), g2r = await iss()
     const keys = [...new Set(offersOf(B1).map((o) => o.cycle_key))]

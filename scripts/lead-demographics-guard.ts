@@ -137,7 +137,7 @@ console.log("\n[D6 · ledger closures (82B lead-intelligence rows, 82A Perplexit
 const li = code("app/actions/lead-intelligence.ts")
 const liStr = stripped("app/actions/lead-intelligence.ts")
 check("lead-intelligence's acquisition spend books through bookSourceSpend (per-source ledger)",
-  (liStr.match(/bookSourceSpend\(\{/g) ?? []).length >= 6 && /bookSourceSpend\(/.test(li))
+  (liStr.match(/bookSourceSpend\(\{/g) ?? []).length >= 5 && /bookSourceSpend\(/.test(li)) // wave 157 (157K): the BatchData per-listing enrich booking retired — RentCast meters its own request
 check("no acquisition row keeps a descriptive usage_type outside the SourceKey reconcile", !/usageType: "(external_behavior_\w+|nextdoor_chatter|google_intent)"/.test(liStr))
 check("POSITIVE CONTROL: the old descriptive shape IS recognised", /usageType: "(external_behavior_\w+|nextdoor_chatter|google_intent)"/.test(`meterVendorSpend({ vendorName: "apify", usageType: "external_behavior_zillow" })`))
 const pl = planSourceSpendBooking({ source: "external_behavior", cost: 0.5, brokerageId: "b", providerOverride: "batchdata" })

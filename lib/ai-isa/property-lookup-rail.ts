@@ -373,7 +373,12 @@ export const CONTACT_PROVIDER_ROUTES: Readonly<Record<ProviderCapability, readon
   // the RentCast → BatchData record (BatchData excluded from that walk: its one door already ran).
   // Versium's documented property facts are year built / dwelling type / purchase date only
   // (versium-client.ts appendVersiumPropertyFacts); its value RANGES never feed property_valuation.
+  // Wave 157 (lane 157K round 3, D04 "consolidate … through the canonical licensed, cost-governed source chooser"): RentCast's
+  // property RECORD is the owner-ordered primary for property facts (OWNER_ORDERED_CAPABILITIES below) — the same record
+  // getPropertyRecordWithFallback / requestPropertyFacts (lib/avm/provider-chain.ts) read. BatchData (dormant) and Versium stay as
+  // the route's supplements; the gap fill walks Versium only (RentCast's record already ran, BatchData's one door is the backup).
   property_facts: [
+    { provider: "rentcast", unitCostUsd: RENTCAST_REQUEST_USD, keyedBy: "property_address" },
     { provider: "batchdata", unitCostUsd: MCP_TOOL_CALL_COST_USD, keyedBy: "property_address" },
     { provider: "versium", unitCostUsd: VERSIUM_MATCH_CREDIT_USD, keyedBy: "property_address" },
   ],
@@ -493,6 +498,7 @@ export const FREE_CAPABILITIES: ReadonlyMap<ProviderCapability, string> = new Ma
  */
 export const OWNER_ORDERED_CAPABILITIES: ReadonlyMap<ProviderCapability, string> = new Map<ProviderCapability, string>([
   ["property_valuation", "owner 2026-10-01: \"use rentcast as much as possible regarding … home values\" + \"use batchdata as a backup\""],
+  ["property_facts", "owner wave 92 (lane 92B): RentCast \"also can use it for a simple property lookup … this is supposed to run for the full platform\"; owner 2026-10-01 \"use rentcast as much as possible\" — RentCast's property record first (wave 157, 157K)"],
 ])
 
 /** The health a capability route reads per provider (connector-gateway.ts::loadProviderHealth shape). */
@@ -710,6 +716,8 @@ export async function runVersiumContactLeg(
     // (preflight) and the leg keeps booking its own spend (book: "caller") — nothing is asked or booked twice. The in-process join
     // (chargedSingleFlight) stays the fast path inside one instance.
     const egressKey = paidLookupKey({ brokerageId: req.brokerageId, provider: "versium", purpose: `contact_append:${outputs.join("+")}`, subject: req.identity as unknown as Record<string, unknown>, windowDays: 180 })
+    // The window edge (round 3): a receipt from the previous window that is still inside the 180-day currentness counts as bought.
+    if (!deps.egress && await priorWindowReceiptCurrent(egressKey, 180)) return { answered: false, emails: [], phones: [], cost: 0, skipped: "already_bought: this person's append was bought inside its currentness window (previous key window) — nothing charged twice", ...none }
     const egress = deps.egress ?? (await import("@/lib/vendor-governance/paid-egress")).runPaidEgress
     const flight = await chargedSingleFlight(egressKey, async () => {
       const e = await egress({ brokerageId: req.brokerageId, vendor: "versium", usageType: "contact_append", action: "enrichment.versium.contact_append", estimatedCostUsd: Math.round(VERSIUM_MATCH_CREDIT_USD * outputs.length * 100) / 100, idempotencyKey: egressKey, book: "caller", preflight: budgetVerdict as never, subject: { type: "person_lookup", ref: egressKey.split(":").slice(-2, -1)[0] ?? null }, systemSource: req.systemSource },
@@ -2105,6 +2113,26 @@ export function paidLookupKey(a: { brokerageId: string; provider: string; purpos
   for (let i = 0; i < norm.length; i++) { h ^= norm.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0 }
   const windowIx = Math.floor((a.now ?? new Date()).getTime() / (a.windowDays * 86_400_000))
   return `paid_lookup:${a.brokerageId}:${a.provider}:${a.purpose}:${h.toString(16).padStart(8, "0")}:w${windowIx}`
+}
+
+/**
+ * WAVE 157 (157K round 3) — THE WINDOW EDGE. The key's window is a calendar bucket; the CACHE's currentness is what should decide. A
+ * subject bought late in the previous window is still current early in this one, so before a new claim the PREVIOUS window's receipt
+ * is read (agent_action_ledger, by its idempotency key): executed and younger than `currentDays` → already bought, nothing is charged.
+ * A refused read answers false (the claim below still guards the current window).
+ */
+export async function priorWindowReceiptCurrent(key: string, currentDays: number, opts: { now?: Date; client?: { from: (t: string) => any } } = {}): Promise<boolean> {
+  const m = /:w(\d+)$/.exec(key)
+  if (!m) return false
+  const prev = key.replace(/:w\d+$/, `:w${Number(m[1]) - 1}`)
+  try {
+    const db = opts.client ?? (await import("@/lib/supabase/service")).createServiceClient()
+    const { data, error } = await db.from("agent_action_ledger").select("status, settled_at, created_at").eq("idempotency_key", prev).maybeSingle()
+    if (error || !data) return false
+    const row = data as { status: string | null; settled_at: string | null; created_at: string | null }
+    const at = Date.parse(String(row.settled_at ?? row.created_at ?? ""))
+    return row.status === "executed" && Number.isFinite(at) && (opts.now ?? new Date()).getTime() - at < currentDays * 86_400_000
+  } catch { return false }
 }
 
 async function chargedSingleFlight<T>(key: string, charged: () => Promise<T>): Promise<{ value: T; joined: boolean }> {

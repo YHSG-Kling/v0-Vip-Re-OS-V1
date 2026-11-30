@@ -64,6 +64,7 @@ const daysAgo = (d: number) => new Date(NOW.getTime() - d * 86_400_000).toISOStr
 // ═══ seams ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
 const G = globalThis as any
 G.__K = {
+  B1, 
   mem: memSupabase({}) as MemClient, gateway: [] as any[], pdl: [] as any[], usage: [] as any[], flip: null as null | Record<string, { state: string }>,
 }
 process.env.RENTCAST_API_KEY = "fixture-not-a-key"
@@ -74,9 +75,11 @@ const OVERRIDE: Record<string, string> = {
   "lib/supabase/server.ts": "export async function createClient(){ return globalThis.__K.mem }",
   // The PeopleData SDK adapter and the connector gateway — COUNTED; no provider is reached.
   "lib/providers/peopledata/client.ts": "export async function enrichPerson(key, p){ globalThis.__K.pdl.push(p); return { ok: true, data: { status: 200, likelihood: 9, data: { id: 'pdl-1', full_name: 'ana owner', first_name: 'ana', last_name: 'owner', emails: [{ address: 'ana@example.com' }], phone_numbers: [], job_company_name: 'Acme Fixtures', job_title: 'engineer' } } } }",
-  "lib/agentic-os/connector-gateway.ts": "export async function callConnector(req){ globalThis.__K.gateway.push(req); await new Promise((r) => setTimeout(r, 5)); if (req.connector === 'peopledata') return { ok: true, status: 200, data: { status: 'valid' }, error: null }; return { ok: true, status: 200, data: { price: 400000, priceRangeLow: 380000, priceRangeHigh: 420000, comparables: [{ formattedAddress: '1 Comp St', price: 395000, squareFootage: 1800, bedrooms: 3, bathrooms: 2, removedDate: '2026-10-01', distance: 0.3, correlation: 0.95 }] }, error: null } }; export async function loadProviderHealth(){ return { state: 'healthy', routeAround: false, reason: 'fixture' } }",
+  "lib/agentic-os/connector-gateway.ts": "export async function callConnector(req){ globalThis.__K.gateway.push(req); await new Promise((r) => setTimeout(r, 5)); if (req.connector === 'peopledata') return { ok: true, status: 200, data: { status: 'valid' }, error: null }; if (req.connector === 'rentcast' && String(req.path) === '/properties') return { ok: true, status: 200, data: [{ formattedAddress: String(req.query?.address ?? ''), city: 'Austin', state: 'TX', zipCode: '78701', bedrooms: 3, bathrooms: 2, squareFootage: 1800, yearBuilt: 1990, propertyType: 'Single Family', lastSaleDate: '2015-06-01T00:00:00.000Z', lastSalePrice: 310000, ownerOccupied: true, owner: { names: ['Fixture Owner'], mailingAddress: { formattedAddress: '1 Mail St, Austin, TX 78701' } } }], error: null }; return { ok: true, status: 200, data: { price: 400000, priceRangeLow: 380000, priceRangeHigh: 420000, comparables: [{ formattedAddress: '1 Comp St', price: 395000, squareFootage: 1800, bedrooms: 3, bathrooms: 2, removedDate: '2026-10-01', distance: 0.3, correlation: 0.95 }] }, error: null } }; export async function loadProviderHealth(){ return { state: 'healthy', routeAround: false, reason: 'fixture' } }",
   "lib/vendor-governance/usage-logger.ts": "export async function logVendorUsage(e){ globalThis.__K.usage.push(e); return { success: true } }",
   "lib/vendor-governance/meter-vendor.ts": "export async function meterVendorSpend(m){ globalThis.__K.usage.push(m); return true }",
+  // §H: the lead-intelligence door's territory read (one active Austin territory for B1) — the door's own gates run unchanged.
+  "lib/lead-pipeline/scrape-territories.ts": "export async function resolveActiveScrapeTerritories(){ return { noOp: false, reason: 'fixture', activeBrokerageIds: [globalThis.__K.B1], territories: [{ id: 't-austin', brokerage_id: globalThis.__K.B1, city: 'Austin', state: 'TX', zip_codes: ['78701'], is_active: true }] } }",
 }
 // The chooser itself is REAL; the test may flip a provider's activation (and only in the test) to prove the parity of a held door.
 // The flip changes ONE provider's declaration (activation, or survivorDoors "closed") for both the chooser and the one rule the key
@@ -293,7 +296,11 @@ async function sectionC() {
   const walk = (dir: string) => { const p = join(ROOT, dir); if (!existsSync(p)) return; for (const e of readdirSync(p, { withFileTypes: true })) { if (e.name === "node_modules" || e.name.startsWith(".")) continue; const rel = `${dir}/${e.name}`; if (e.isDirectory()) walk(rel); else if (/\.(ts|tsx)$/.test(e.name)) files.push(rel) } }
   walk("app"); walk("lib")
   const TOKEN = /\bresolveBatchDataToken\(/
-  const tokenUsers = files.filter((f) => TOKEN.test(blankStrings(stripComments(raw(f)))))
+  // round 3: a raw env read used AS a key (token / key / apiKey = process.env.BATCHDATA_…) counts too — the seller-signal probe and the
+  // admin credential test held one until wave 157 round 3.
+  const RAW_KEY = /\b(?:token|key|apiKey)\s*[:=]\s*process\.env\.BATCHDATA_(?:API_KEY|MCP_AUTH|SKIP_TRACE_TOKEN|LISTING_TOKEN|BATCHRANK_TOKEN)\b/
+  const tokenUsers = files.filter((f) => TOKEN.test(blankStrings(stripComments(raw(f)))) || RAW_KEY.test(stripComments(raw(f))))
+  check("POSITIVE CONTROL: the census recognises a raw env key used as a bearer token", RAW_KEY.test(`auth: { style: "bearer", token: process.env.BATCHDATA_API_KEY ?? "" }`))
   check("W157-27 exactly ONE file resolves a platform BatchData key (lib/external/batchdata-tokens.ts — platformBatchDataKey asks the one rule)", JSON.stringify(tokenUsers) === JSON.stringify(["lib/external/batchdata-tokens.ts"]), tokenUsers)
   check("POSITIVE CONTROL: the census recognises a direct token read in a fixture", TOKEN.test(`const t = resolveBatchDataToken("search")`))
   const PDLKEY = /enrichPerson\(\s*PEOPLEDATA_API_KEY|value:\s*PEOPLEDATA_API_KEY/
@@ -488,6 +495,75 @@ async function sectionF() {
   check("attribution per source counts CHARGED calls only (a $0 booking and another tenant's spend are not charged calls of this tenant)", JSON.stringify(after.cost?.bySource) === JSON.stringify([{ vendor: "exa", chargedCalls: 2, spendUsd: 2 }]), after.cost?.bySource)
 }
 
+// ═══ §H ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+async function sectionH() {
+  section("§H W157-27 / D04 round 3 — a REDUNDANT purpose goes to the provider that serves it (RentCast's record); one charge across instances")
+  const pc = await load("lib/avm/provider-chain.ts")
+  check("the property-facts capability exists (requestPropertyFacts)", typeof pc.requestPropertyFacts === "function")
+  if (typeof pc.requestPropertyFacts !== "function") return
+  const el = await load("lib/property/rentcast-eligibility.ts")
+  const fresh = () => {
+    G.__K.mem = memSupabase({ platform_settings: [{ id: true, provider_request_caps: null }], vendor_usage_tracking: [], agent_action_ledger: [], cma_comp_supplement_cache: [], property_intelligence: [] }, { unique: { agent_action_ledger: [["idempotency_key"]] } })
+    G.__K.gateway = []; G.__K.usage = []
+    try { el.resetRentcastPlatformCapState?.() } catch { /* base */ }
+  }
+  const rc = () => (G.__K.gateway as any[]).filter((r) => r.connector === "rentcast" && /propert/.test(String(r.path))).length
+  const bdc = () => (G.__K.gateway as any[]).filter((r) => String(r.connector).startsWith("batchdata")).length
+  fresh()
+  const wanted = ["propertyType", "bedrooms", "bathrooms", "squareFeet", "yearBuilt", "lastSaleDate", "ownerOccupied", "estimatedValue", "mortgageBalance", "equityPercent"]
+  const a1 = await pc.requestPropertyFacts({ brokerageId: B1, address: "700 Record St, Austin, TX 78701", wanted, systemSource: "w157k" })
+  check("W157-27 POSITIVE the redundant property-facts purpose GOES TO RentCast's record: ONE request on a cache miss, the facts come back, ZERO to the dormant BatchData", rc() === 1 && bdc() === 0 && a1.provider === "rentcast" && a1.facts?.bedrooms === 3 && a1.facts?.ownerOccupied === true && a1.notAvailable === null, { rc: rc(), bd: bdc(), a1 })
+  check("…the fields only the dormant dataset had (mortgage, equity) and the separate valuation are listed as NOT AVAILABLE with a reason — never blank-as-zero, never a guess", ["estimatedValue", "mortgageBalance", "equityPercent"].every((f) => a1.unavailable.some((u: any) => u.field === f && /not available|separate valuation/.test(u.reason))) && !("mortgageBalance" in (a1.facts ?? {})), a1.unavailable)
+  check("…and the chooser's receipt shows the nine checks were asked (tenant, quota and budget passed; RentCast bought)", a1.decision?.stage === "buy" && a1.decision.buy[0]?.provider === "rentcast" && a1.decision.checks.find((c: any) => c.check === "same_tenant_subject")?.verdict === "pass")
+  const a2 = await pc.requestPropertyFacts({ brokerageId: B2, address: "700 Record St, Austin, TX 78701", wanted, systemSource: "w157k" })
+  check("W157-27 a second ask for the same address (another tenant — a public property fact) costs ZERO additional requests (the shared cache first)", rc() === 1 && a2.facts?.bedrooms === 3, rc())
+  const held = await pc.requestPropertyFacts({ brokerageId: B1, address: "701 Record St, Austin, TX 78701", wanted }, { eligibility: async () => ({ eligible: false, overBudget: true, reason: "budget_exhausted" }) })
+  const noTenant = await pc.requestPropertyFacts({ brokerageId: null, address: "702 Record St, Austin, TX 78701", wanted })
+  check("the plain sentence is kept ONLY for a chooser refusal (over budget, no tenant): zero requests, no provider name", rc() === 1 && held.notAvailable && noTenant.notAvailable && PLAIN(held.notAvailable) && held.decision?.failedCheck === "quota", { held: held.notAvailable, failed: held.decision?.failedCheck })
+
+  // The door, driven end to end: lead intelligence's property-intelligence action (the cron actor; the territory read stubbed by data).
+  process.env.CRON_SECRET = "w157k-fixture-secret"
+  const li = await safe(() => load("app/actions/lead-intelligence.ts"))
+  if ("threw" in (li as any)) { check("lead intelligence loads", false, li); return }
+  const door = await safe(() => (li as any).enrichPropertyIntelligence({ address: "703 Record St", city: "Austin", state: "TX", zip: "78701" }, { internalSecret: "w157k-fixture-secret", brokerageId: B1 }))
+  const row = ((G.__K.mem.tables.property_intelligence ?? []) as any[]).find((r) => r.property_address === "703 Record St")
+  check("W157-27 POSITIVE the property-intelligence DOOR (driven): the person sees RentCast's facts, the row says where they came from, the estimated value is unknown (listed), BatchData is never asked", (door as any).success === true && row?.bedrooms === 3 && JSON.stringify(row?.data_sources) === JSON.stringify(["rentcast"]) && row?.estimated_value === null && (door as any).unavailable?.some((u: any) => u.field === "estimatedValue") && bdc() === 0 && rc() === 2, { door, row, rc: rc(), bd: bdc() })
+  const liSrc = stripComments(raw("app/actions/lead-intelligence.ts"))
+  const body = (name: string) => { const i = liSrc.indexOf(`function ${name}(`); return i < 0 ? "" : liSrc.slice(i, liSrc.indexOf("\nasync function ", i + 10) > -1 ? liSrc.indexOf("\nasync function ", i + 10) : i + 6000) }
+  check("the ownership and behaviour doors ask requestPropertyFacts and no BatchData address lookup remains in the file (stripped source)", /requestPropertyFacts\(/.test(body("enrichWithPropertyOwnership")) && /mortgage_data: \{ available: false/.test(body("enrichWithPropertyOwnership")) && (liSrc.match(/requestPropertyFacts\(/g) ?? []).length >= 3 && !/searchByAddress\(|searchByName\(|new BatchDataClient\(/.test(liSrc), { calls: (liSrc.match(/requestPropertyFacts\(/g) ?? []).length })
+
+  // ONE CHARGE ACROSS INSTANCES FOR RENTCAST: two SEPARATE module instances of lib/property/rentcast.ts (own in-memory cache and own
+  // in-process join), one shared in-memory database (the action ledger + the shared provider-payload cache).
+  fresh()
+  const r1 = await import(`${pathToFileURL(join(ROOT, "lib/property/rentcast.ts")).href}?inst=1`)
+  const r2 = await import(`${pathToFileURL(join(ROOT, "lib/property/rentcast.ts")).href}?inst=2`)
+  const [x1, x2] = await Promise.all([r1.getRentcastPropertyDetailWithOutcome({ brokerageId: B1, address: "800 Twin St, Austin, TX 78701" }), r2.getRentcastPropertyDetailWithOutcome({ brokerageId: B2, address: "800 Twin St, Austin, TX 78701" })])
+  check("W157-27 NEGATIVE two INSTANCES reading the same address at the same instant → ONE RentCast request; the other finds the claim and reads the shared cache", r1 !== r2 && rc() === 1 && x1.detail?.bedrooms === 3 && x2.detail?.bedrooms === 3, { rc: rc(), x1: x1.outcome, x2: x2.outcome })
+  const claims = ((G.__K.mem.tables.agent_action_ledger ?? []) as any[]).filter((r) => r.action === "property.rentcast.read")
+  check("…the claim sits on agent_action_ledger (one row, platform-scoped key, settled executed at the request price)", claims.length === 1 && /^paid_lookup:platform:rentcast:property_record:/.test(claims[0].idempotency_key) && claims[0].status === "executed", claims.map((c) => [c.idempotency_key, c.status]))
+  await r2.getRentcastPropertyDetailWithOutcome({ brokerageId: B2, address: "801 Other St, Austin, TX 78701" })
+  check("POSITIVE CONTROL: another address is one more request", rc() === 2, rc())
+
+  // THE WINDOW EDGE (both providers): a receipt from the PREVIOUS key window that is still inside the currentness counts as bought.
+  const rail = await load("lib/ai-isa/property-lookup-rail.ts")
+  const subj = { firstName: "Eve", lastName: "Owner", address: "1 Main St", city: "Austin", state: "TX", zip: "78701" }
+  const cur = rail.paidLookupKey({ brokerageId: B1, provider: "versium", purpose: "contact_append:email", subject: subj, windowDays: 180 })
+  const prev = String(cur).replace(/:w(\d+)$/, (_m: string, n: string) => `:w${Number(n) - 1}`)
+  const seedPrev = (ageDays: number) => { fresh(); (G.__K.mem.tables.agent_action_ledger as any[]).push({ id: u("9", 1), brokerage_id: B1, action: "enrichment.versium.contact_append", idempotency_key: prev, status: "executed", settled_at: daysAgo(ageDays), created_at: daysAgo(ageDays) }) }
+  let vcalls = 0
+  const vcall = async (output: string) => { vcalls++; return { ok: true, status: 200, data: { versium: { match_counts: { [output]: 1 }, results: [{ "Email Address": "eve@example.com" }] } } } }
+  const vdeps = { call: vcall as any, meter: async () => undefined, checkBudget: async () => ({ allowed: true }), allocationPolicy: async () => ({ enrichment_max_usd_per_decision: 10 }), providerHealth: async () => ({ state: "healthy", routeAround: false, reason: "fixture" }), highValueEnvelope: async () => ({ allowed: false, reason: "fixture" }) }
+  seedPrev(3)
+  const edge = await rail.runVersiumContactLeg({ brokerageId: B1, stage: "lead", identity: subj, hasEmail: false, hasPhone: false, systemSource: "w157k" }, vdeps)
+  check("W157-27 the window edge: a person bought 3 days ago under the PREVIOUS window's key is not bought again in this window (the currentness decides, not the calendar bucket)", vcalls === 0 && /already_bought/.test(edge.skipped ?? ""), edge.skipped)
+  seedPrev(400)
+  await rail.runVersiumContactLeg({ brokerageId: B1, stage: "lead", identity: subj, hasEmail: false, hasPhone: false, systemSource: "w157k" }, vdeps)
+  check("POSITIVE CONTROL: a previous-window receipt OLDER than the currentness does not block a fresh purchase", vcalls === 1, vcalls)
+  fresh()
+  ;(G.__K.mem.tables.agent_action_ledger as any[]).push({ id: u("9", 2), brokerage_id: B1, action: "property.rentcast.read", idempotency_key: "paid_lookup:platform:rentcast:property_record:abcd:w41", status: "executed", settled_at: daysAgo(2), created_at: daysAgo(2) })
+  check("…the same rule for RentCast's claim key (priorWindowReceiptCurrent, the cache's 30-day currentness)", (await rail.priorWindowReceiptCurrent("paid_lookup:platform:rentcast:property_record:abcd:w42", 30)) === true && (await rail.priorWindowReceiptCurrent("paid_lookup:platform:rentcast:property_record:abcd:w42", 1)) === false)
+}
+
 // ═══ §G ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 async function sectionG() {
   section("§G the decision table — at most five opportunities, each with source, right, cost and destination implemented")
@@ -503,7 +579,7 @@ async function sectionG() {
 }
 
 async function main() {
-  for (const [name, f] of [["A", sectionA], ["B", sectionB], ["C", sectionC], ["D", sectionD], ["E", sectionE], ["F", sectionF], ["G", sectionG]] as const) {
+  for (const [name, f] of [["A", sectionA], ["B", sectionB], ["C", sectionC], ["D", sectionD], ["E", sectionE], ["F", sectionF], ["H", sectionH], ["G", sectionG]] as const) {
     try { await f() } catch (e) { check(`§${name} ran without throwing`, false, e instanceof Error ? `${e.message}\n${e.stack?.split("\n").slice(1, 4).join(" | ")}` : String(e)) }
   }
   console.log(`\n${passed} passed, ${failed} failed`)

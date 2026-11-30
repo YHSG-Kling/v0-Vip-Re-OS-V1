@@ -18,12 +18,12 @@
  * credentials, so without the cache the identity-class guard goes blind — that is the only reason
  * it is committed.
  *
- * MEASURED AT GENERATION: 241 agents(id) columns across 230 tables, 38 agent-ish users(id) columns across 36 tables, 178 contact_id tables.
+ * MEASURED AT GENERATION: 242 agents(id) columns across 231 tables, 38 agent-ish users(id) columns across 36 tables, 178 contact_id tables.
  *
  * ── PROVENANCE — this file is MACHINE-WRITTEN. Do not hand-edit it. ──────────
- * generated: 2026-11-01
+ * generated: 2026-11-30
  * source: public.live_foreign_keys_json()
- * body-sha256: 0f7ddb1f16f6e1b9d77ab3d06f07c6428e4786949549b1a6db8bdd6097cd850a
+ * body-sha256: 4a0ab8878eb0b13c91c3a06e643a027be1f850d403e5c68c43223679da896c21
  *
  * scripts/schema-cache-drift-guard.ts recomputes body-sha256 from the bytes below and compares
  * this file against the LIVE database. A hand-edit fails the first check even with no credentials;
@@ -76,6 +76,7 @@ export const AGENT_FK_COLUMNS: Record<string, string[]> = {
   agent_reviews: ["agent_id"],
   agent_step_completions: ["agent_id"],
   agent_tax_profile: ["agent_id"],
+  agent_voice_consents: ["agent_id"],
   agent_voice_profiles: ["agent_id"],
   agents: ["covering_agent_id"],
   ai_autopilot_actions: ["agent_id"],

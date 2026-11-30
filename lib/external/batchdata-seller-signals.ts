@@ -2062,12 +2062,18 @@ export async function realBatchDataPropertyLookup(lead: ProbeableEntity): Promis
     const query = [lead.address, lead.city, lead.state, lead.zip_code].filter(Boolean).join(", ")
     // LANE: data_sourcing. Nothing is removed; protected criteria are labelled.
     const { criteria, labelled } = screenProtectedClassCriteria({ query }, "data_sourcing")
+    // Wave 157 (157K round 3, D04): the platform key is released by the ONE rule (lib/external/batchdata-tokens.ts platformBatchDataKey).
+    // A seller-signal probe (pre-foreclosure / absentee / vacancy flags on the lead's own address) is motivated-seller intelligence —
+    // UNIQUE to BatchData, so it works as before while the owner's licence confirmation is pending.
+    const { platformBatchDataKey } = await import("@/lib/external/batchdata-tokens")
+    const released = await platformBatchDataKey("search", "motivated_seller_list")
+    if (released.refusal) return { ok: false, status: null, data: null, error: released.refusal }
     const res = await callConnector<any>({
       connector: "batchdata",
       baseUrl: "https://api.batchdata.com/api/v1",
       path: "property/search",
       method: "POST",
-      auth: { style: "bearer", token: process.env.BATCHDATA_API_KEY ?? "" },
+      auth: { style: "bearer", token: released.token ?? "" },
       body: { searchCriteria: criteria, options: { take: 1, skip: 0 }, datasets: BATCHDATA_SIGNAL_DATASETS },
     })
     if (!res.ok) {

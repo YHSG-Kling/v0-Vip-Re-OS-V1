@@ -49,9 +49,9 @@ const src = (f: string) => { const p = join(ROOT, f); return existsSync(p) ? str
 // ── ids ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 const u = (p: string, n: number) => `${p}${String(n).padStart(7, "0")}-0000-4000-8000-000000000353`
 const B1 = u("b", 1), B2 = u("b", 2), B3 = u("b", 3), B4 = u("b", 4)
-const U_AGENT = u("a", 1), U_OTHER = u("a", 2), U_ADMIN = u("a", 3), A1 = u("e", 1), A_OTHER = u("e", 2)
+const U_AGENT = u("a", 1), U_OTHER = u("a", 2), U_ADMIN = u("a", 3), U_B2ADMIN = u("a", 4), A1 = u("e", 1), A_OTHER = u("e", 2)
 const C1 = u("c", 1), C2 = u("c", 2), C3 = u("c", 3), C4 = u("c", 4), C5 = u("c", 5)
-const P1 = u("f", 1), P2 = u("f", 2), P3 = u("f", 3), P4 = u("f", 4), P5 = u("f", 5), P6 = u("f", 6), P7 = u("f", 7), P8 = u("f", 8)
+const P1 = u("f", 1), P2 = u("f", 2), P3 = u("f", 3), P4 = u("f", 4), P5 = u("f", 5), P6 = u("f", 6), P7 = u("f", 7), P8 = u("f", 8), P9 = u("f", 9)
 const CMA_A = u("4", 1), CMA_B = u("4", 2)
 const E1 = u("d", 1), E5 = u("d", 5), E6 = u("d", 6), E_X = u("d", 9)
 const V_OK = u("9", 1), V_WRONG = u("9", 2), V_LIKE = u("9", 3), V_SCRIPT = u("9", 4), V_LIKE2 = u("9", 5)
@@ -122,6 +122,14 @@ const BY_SPEC: Record<string, string> = {
     : "export async function recordArtifactDeliveriesInSentBody(_s, i){ globalThis.__M3.deliveryRecords.push(i); return { recorded: 0, skipped: [] } }",
   // The agent's brand voice (the one seller-facing source reads it).
   "@/lib/kernel/brand-voice": "export async function loadSenderVoiceBrief(){ return { version: 'v1', tagline: 'Calm plans, clear numbers.' } }",
+  // THE SETTINGS DOORS (app/actions/command-center.ts) — the session is the guard's chosen user; the approve executors it also
+  // imports are not under test here.
+  "@/lib/supabase/server": "export async function createClient(){ const M = globalThis.__M3; return { auth: { getUser: async () => ({ data: { user: M.sessionUser ? { id: M.sessionUser } : null }, error: null }) }, from: (t) => M.service().from(t) } }",
+  "next/cache": "export function revalidatePath(){}; export function revalidateTag(){}",
+  "@/lib/agents/marketing-agent-actions": "export async function executeAction(){ return { status: 'skipped' } }",
+  "@/lib/agents/asset-manager-actions": "export async function executeAssetManagerAction(){ return { status: 'skipped' } }",
+  "@/lib/ads/ad-manager": "export async function executeAdManagerAction(){ return { status: 'skipped' } }",
+  "@/lib/kernel/approval-sources": "export async function approveContentSource(){ return { ok: false } }; export async function rejectContentSource(){ return { ok: false } }",
   // The CMA reel's enqueue, CAPTURED: which comparables would be burned into the seller's reel.
   "@/lib/video/cma-reel-orchestrator": "export async function enqueueCmaReelRender(i){ globalThis.__M3.reelComps.push(...(i.comparables || [])); return { ok: false, error: 'stub' } }",
 }
@@ -144,12 +152,13 @@ registerHooks({
 })
 const load = async (p: string): Promise<any> => { if (!existsSync(join(ROOT, p))) throw new Error(`${p} does not exist in ${ROOT}`); return import(pathToFileURL(join(ROOT, p)).href) }
 const tryLoad = async (p: string): Promise<any> => { try { return await load(p) } catch (e) { console.log(`  · ${p} not loadable here (${(e as Error).message.slice(0, 120)})`); return null } }
-const quiet = async <X,>(fn: () => Promise<X>): Promise<X> => {
+// Typed `any` on purpose: a door loaded as `any` would infer X as `unknown` (the integrator's type-check hygiene ruling).
+const quiet = async (fn: () => Promise<any>): Promise<any> => {
   const w = console.warn, e = console.error, l = console.log
   console.warn = () => {}; console.error = () => {}; console.log = () => {}
   try { return await fn() } finally { console.warn = w; console.error = e; console.log = l }
 }
-async function drive<X>(fn: () => Promise<X>): Promise<{ r: any; threw: string | null }> {
+async function drive(fn: () => Promise<any>): Promise<{ r: any; threw: string | null }> {
   try { return { r: await quiet(fn), threw: null } } catch (e) { return { r: undefined, threw: (e as Error)?.message ?? String(e) } }
 }
 
@@ -172,6 +181,7 @@ function world(): MemClient {
       { id: U_AGENT, brokerage_id: B1, user_type: "agent", first_name: "Dana", last_name: "Reyes", email: "dana@harbour.test" },
       { id: U_OTHER, brokerage_id: B1, user_type: "agent", first_name: "Other", last_name: "Agent", email: "other@harbour.test" },
       { id: U_ADMIN, brokerage_id: B1, user_type: "broker_owner", first_name: "Bea", last_name: "Broker", email: "bea@harbour.test" },
+      { id: U_B2ADMIN, brokerage_id: B2, user_type: "admin", first_name: "Ola", last_name: "Other", email: "ola@second.test" },
     ],
     agents: [{ id: A1, user_id: U_AGENT, brokerage_id: B1 }, { id: A_OTHER, user_id: U_OTHER, brokerage_id: B1 }],
     contacts: [C1, C2, C3, C4, C5].map((id, i) => ({ id, brokerage_id: i === 2 ? B2 : i === 3 ? B3 : i === 4 ? B4 : B1, email: `seller${i + 1}@home.test`, email_opt_out: false, email_unsubscribed: false, opted_out_at: null, deleted_at: null, dnc_status: false, first_name: "Sam", last_name: "Seller" })),
@@ -530,6 +540,44 @@ async function main() {
   console.log(`    sweep denominator: ${reads.length} reads in ${files.length} files — ${reads.filter((r) => r.cls === "tenant").length} tenant-pinned, ${reads.filter((r) => r.cls === "keyed").length} keyed by an already-pinned parent id, ${reads.filter((r) => r.cls === "open").length - open.length} named sweeps, ${open.length} unexplained`)
   check("TENANT — no read in the presell modules is unpinned, unkeyed and unnamed (finder + denominator above)", reads.length > 40 && open.length === 0, open)
   check("[control] the finder flags the exact shape 157M.2 found (a CMA read by contact alone)", classify(`.from("cma_reports").select("id").eq("contact_id", x).order("created_at")`) === "open" && classify(`.from("cma_reports").select("id").eq("contact_id", x).eq("brokerage_id", b)`) === "tenant")
+
+  // ═══ §J — THE SETTINGS CONTROL (rules 5 + 7) ═════════════════════════════════════════════════════════════════════════
+  section("§J · THE SETTINGS CONTROL — the recorded approval mode and the postal kit, through the server actions the panel calls")
+  const cc = await tryLoad("app/actions/command-center.ts")
+  if (cc && typeof cc.setPrelistingPresellPolicyAction === "function" && typeof cc.getPrelistingPresellPolicyAction === "function") {
+    const mode = { baseProgramme: "autonomous", likeness: "human_release", unapprovedArtifact: "send_alternate" }
+    const settingsOf = (b: string) => T("brokerage_settings").find((s) => s.brokerage_id === b)?.settings?.prelisting_presell ?? null
+    const B1before = JSON.stringify(settingsOf(B1))
+    G.__M3.sessionUser = U_AGENT
+    const agentTry = (await drive(() => cc.setPrelistingPresellPolicyAction({ ...mode, postalKit: { enabled: true, maxUsdPerKit: 5 } }))).r
+    const agentRead = (await drive(() => cc.getPrelistingPresellPolicyAction())).r
+    check("rules 5/7 (negative) — a seat WITHOUT authority (an agent) can neither read nor change the presell policy; nothing is saved", agentTry?.ok === false && agentRead?.ok === false && JSON.stringify(settingsOf(B1)) === B1before, { agentTry, agentRead })
+    G.__M3.sessionUser = U_B2ADMIN
+    const other = (await drive(() => cc.setPrelistingPresellPolicyAction({ ...mode, postalKit: { enabled: true, maxUsdPerKit: 9 } }))).r
+    check("rules 5/7 (negative) — another tenant's admin saves only THEIR tenant (the tenant is the session's; this tenant's policy is untouched)", other?.ok === true && JSON.stringify(settingsOf(B1)) === B1before && settingsOf(B2)?.postal_kit?.max_usd_per_kit === 9, { other, b1: settingsOf(B1) })
+    G.__M3.sessionUser = U_ADMIN
+    const zero = (await drive(() => cc.setPrelistingPresellPolicyAction({ ...mode, postalKit: { enabled: true, maxUsdPerKit: 0 } }))).r
+    const nan = (await drive(() => cc.setPrelistingPresellPolicyAction({ ...mode, postalKit: { enabled: true, maxUsdPerKit: "lots" as unknown as number } }))).r
+    const badMode = (await drive(() => cc.setPrelistingPresellPolicyAction({ ...mode, likeness: "anything" as never }))).r
+    check("rule 7 (negative) — a cap of zero, a non-number cap or an unlisted mode is refused in words, and nothing is saved", zero?.ok === false && nan?.ok === false && badMode?.ok === false && JSON.stringify(settingsOf(B1)) === B1before, { zero, nan, badMode })
+    const read0 = (await drive(() => cc.getPrelistingPresellPolicyAction())).r
+    check("rules 5/7 — the panel's read: the defaults (a person releases), what this seat may change (answered by the server), the kit cost and what is still needed",
+      read0?.ok === true && read0.defaults.baseProgramme === "human_release" && read0.defaults.likeness === "human_release" && read0.canEditPostalKit === true && read0.kitCostUsd > 0 && read0.kitStillNeeded.length >= 1 && (read0.version === null || typeof read0.version === "number"), read0)
+    const saved = (await drive(() => cc.setPrelistingPresellPolicyAction({ ...mode, postalKit: { enabled: true, maxUsdPerKit: 5 } }))).r
+    const read1 = (await drive(() => cc.getPrelistingPresellPolicyAction())).r
+    check("rules 5/7 (positive) — the principal's save is recorded (mode + kit + cap) and the read-back shows it", saved?.ok === true && settingsOf(B1)?.base_programme === "autonomous" && settingsOf(B1)?.postal_kit?.enabled === true && read1?.policy?.postalKit?.maxUsdPerKit === 5, { saved, s: settingsOf(B1) })
+    // CONTROL: the next run reads it — a fresh B1 presentation is now released by the recorded autonomous mode, and the kit is ordered.
+    T("listing_presentations").push({ id: P9, brokerage_id: B1, contact_id: C1, agent_id: A1, agent_user_id: U_AGENT, property_address: "9 Ninth St, Austin TX", presentation_type: "listing", appointment_at: iso(240), appointment_id: null, delivery_approved_at: null, cma_mid_value: 1, slide_deck: { slides: [] }, state: "TX", status: "ready" })
+    await drive(() => drip.materializePresentationSections(P9, svc()))
+    const rel9 = (await drive(() => rel.proposePrelistingDeliveryWhenReady(P9, svc(), { now: NOW }))).r
+    const kitBefore = G.__M3.kitSends
+    const k9 = kit ? (await drive(() => kit.handler({ runId: "r9", chainKey: "listing-appt-prep", brokerageId: B1, contactId: C1, agentUserId: U_AGENT, metadata: { appointment_id: E1, appointment_date: iso(240), property_data: { address: "9 Ninth St", city: "Austin" } }, previousStepOutputs: {} }))).r : null
+    check("[control] the save changes the next run: the programme is released by the recorded mode and the postal kit is ordered under the new cap",
+      rel9?.released === true && G.__M3.kitSends === kitBefore + 2 && k9?.output?.kit_dispatched === true, { rel9, k9: k9?.output })
+    const panel = src("app/dashboard/settings/components/prelisting-presell-panel.tsx"), host = src("app/dashboard/settings/settings-control-os-client.tsx")
+    check("rules 5/7 — the control is ON the existing settings surface beside the held-message window, and calls exactly these two actions", /PrelistingPresellPanel/.test(host) && /getPrelistingPresellPolicyAction/.test(panel) && /setPrelistingPresellPolicyAction/.test(panel) && /canEditPostalKit/.test(panel))
+    G.__M3.sessionUser = null
+  } else check("the presell settings actions exist (absent at base)", false)
 
   // ── Source shape (stripped) ──
   section("§H · SHAPE — the one sender, the one resolver, the session-gated outcome door")
