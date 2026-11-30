@@ -303,8 +303,10 @@ export interface AgentReviewRecord {
   requested_at: string
   approved_by?: string
   approved_at?: string
-  /** Why the approver may approve: the deal's assigned agent, or a seat the existing send policy already admits. */
-  approver_basis?: "assigned_agent" | "tenant_admin"
+  /** Why the approver may approve: ONLY an agent assigned to the deal (D01 — round 2 narrowed it from "or a tenant admin"). */
+  approver_basis?: "assigned_agent"
+  /** agents.id of the approving assigned agent — the send re-checks it is still on the deal. */
+  approver_agent_id?: string
   denied_by?: string
   denied_at?: string
   denied_reason?: string
@@ -385,6 +387,6 @@ export function describeAgentApprovalRefusal(code: AgentApprovalRefusal, reason?
     case "approval_denied": return `Nothing was sent. The deal's agent did not approve this revision${reason ? ` (${reason})` : ""}. Revise it, then submit it to the agent again.`
     case "approval_stale": return "Nothing was sent. The addendum, its signers or its terms changed after the agent approved it, so that approval no longer covers it. Submit the current revision to the agent for approval."
     case "approval_wrong_deal": return "Nothing was sent. The approval on file was given for a different deal or proposal. Submit this revision to the deal's agent for approval."
-    case "approver_not_authorized": return "Nothing was sent. The person who approved this revision is no longer the deal's agent. Submit it to the deal's current agent for approval."
+    case "approver_not_authorized": return "Nothing was sent. The person who approved this revision is no longer an agent assigned to this deal. Submit it to the deal's current agent for approval."
   }
 }
