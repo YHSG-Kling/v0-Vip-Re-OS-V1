@@ -1108,6 +1108,10 @@ export default function CRMPage() {
       const result = await addContactNote(noteContactId, note)
       if (result.success) {
         toast.success("Note saved")
+        // The note's external-CRM mirror (W157-39, lib/crm/sync.ts syncContactNoteToCRM): a failed push is SAID, never hidden —
+        // the note itself is saved either way, and the reason names what the person can fix (their CRM connection).
+        const crmSync = (result as { crmSync?: { status?: string; reason?: string } | null }).crmSync
+        if (crmSync?.status === "failed") toast.warning(crmSync.reason ?? "The note was saved, but it did not reach your CRM.")
         // Only update activity feed if the same contact is still selected
         if (selectedContactId !== noteContactId) return
         setContactActivities(prev => [{

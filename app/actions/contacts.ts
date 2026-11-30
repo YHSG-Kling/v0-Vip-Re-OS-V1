@@ -575,6 +575,18 @@ export async function addContactNote(contactId: string, noteText: string, isPriv
       return { success: false, error: "Note cannot be empty" }
     }
 
+    // MERGED FROM app/actions/communications.ts addContactNote (wave 157, lane 157O.3 — retired there): the contact must be the
+    // SESSION tenant's before a note is pinned to it (that path proved it with getContactById(contactId, brokerageId); this writer
+    // only stamped the session's brokerage on the row), and the same read yields the identity the CRM mirror below needs.
+    const { data: noteContact, error: noteContactError } = await supabase
+      .from("contacts")
+      .select("id, first_name, last_name, email, phone, agent_id")
+      .eq("id", contactId)
+      .eq("brokerage_id", brokerageId)
+      .maybeSingle()
+    if (noteContactError) return { success: false, error: `Could not verify the contact: ${noteContactError.message}` }
+    if (!noteContact) return { success: false, error: "Contact not found" }
+
     const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
     return await ledgerSessionAction({ brokerageId, action: "contact.note.add", actor: { type: "user", userId: ctx.actorUserId }, subject: { type: "contact", id: contactId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { is_private: isPrivate } }, async () => {
     const { data, error } = await supabase
@@ -596,7 +608,24 @@ export async function addContactNote(contactId: string, noteText: string, isPriv
     revalidatePath("/crm")
     revalidatePath("/dashboard")
 
-    return { success: true, noteId: data?.id ?? null }
+    // THE EXTERNAL-CRM MIRROR (W157-39 — the retired communications.ts path's unique capability, merged onto this writer):
+    // a non-private note goes to the tenant's OWN connected CRM through lib/crm/sync.ts, with its own receipt. The note is the
+    // record of fact and is already saved — a mirror that cannot run is reported beside it (crmSync), never as a failed note.
+    let crmSync: import("@/lib/crm/sync").CRMNoteSyncResult | null = null
+    if (data?.id) {
+      try {
+        const { syncContactNoteToCRM } = await import("@/lib/crm/sync")
+        crmSync = await syncContactNoteToCRM({
+          brokerageId, actorUserId: ctx.actorUserId, agentId: (noteContact.agent_id as string | null) ?? null,
+          noteId: data.id as string, note: noteText, isPrivate,
+          contact: { firstName: noteContact.first_name as string | null, lastName: noteContact.last_name as string | null, email: noteContact.email as string | null, phone: noteContact.phone as string | null },
+        })
+      } catch (e) {
+        crmSync = { status: "failed", providerKey: "ghl", reason: `The CRM sync could not run (${(e as Error)?.message ?? "unknown"}); the note is saved here.` }
+      }
+    }
+
+    return { success: true, noteId: data?.id ?? null, crmSync }
     })
   } catch (error: any) {
     return { success: false, error: error.message }
