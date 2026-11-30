@@ -48,6 +48,11 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
 import { join } from "node:path"
 import { stripComments, blankStrings } from "./strip-comments"
 
+// Wave 157 (157K round 2): the Versium leg now claims its charge on the action ledger through runPaidEgress (cross-process, one charge per
+// subject and window — proven in scripts/wave157-k-guard.ts §B). This guard proves the leg's OWN rules, so the egress is a pass-through.
+const passEgress = async (_door: unknown, call: () => Promise<any>, judge: (r: any) => { ok: boolean; costUsd?: number }) => { const result = await call(); const j = judge(result); return { ran: true as const, result, ok: j.ok, costUsd: j.costUsd ?? 0, booked: false } }
+
+
 let passed = 0, failed = 0
 const failures: string[] = []
 function check(name: string, cond: boolean, detail?: string) {
@@ -102,8 +107,9 @@ const caps = Object.keys(CONTACT_PROVIDER_ROUTES) as Capability[]
 // Wave 148 (lane 148H — C22, owner ruling 20): + virtual_event_hosting (Zoom) + live_broadcast (YouTube) — the EVENT hosts, one
 // provider each, documented-free rows (the tenant's own connected account; FREE_CAPABILITIES carries each vendor statement).
 // (Integrator: both lanes extended this assertion; the list below is their union.)
-check(`${caps.length} capabilities are routed (owner_contact, reverse_contact, person_profile, dnc_tcpa, email_validation, property_facts, motivated_seller_list, property_valuation, map_render, travel_time, business_identity, online_presence, audience_estimate, online_audience_match, virtual_event_hosting, live_broadcast)`,
-  caps.sort().join(",") === "audience_estimate,business_identity,dnc_tcpa,email_validation,live_broadcast,map_render,motivated_seller_list,online_audience_match,online_presence,owner_contact,person_profile,property_facts,property_valuation,reverse_contact,travel_time,virtual_event_hosting")
+// Wave 157 (lane 157K, D04): + property_lien_status (BatchData only — the drain's property-dataset step, named so the chooser can say it is UNIQUE). ANNOUNCED here.
+check(`${caps.length} capabilities are routed (owner_contact, reverse_contact, person_profile, dnc_tcpa, email_validation, property_facts, motivated_seller_list, property_lien_status, property_valuation, map_render, travel_time, business_identity, online_presence, audience_estimate, online_audience_match, virtual_event_hosting, live_broadcast)`,
+  caps.sort().join(",") === "audience_estimate,business_identity,dnc_tcpa,email_validation,live_broadcast,map_render,motivated_seller_list,online_audience_match,online_presence,owner_contact,person_profile,property_facts,property_lien_status,property_valuation,reverse_contact,travel_time,virtual_event_hosting")
 check("virtual_event_hosting is Zoom-only and live_broadcast YouTube-only — each a documented-free row (the tenant's own account), never a platform-paid vendor",
   CONTACT_PROVIDER_ROUTES.virtual_event_hosting.length === 1 && CONTACT_PROVIDER_ROUTES.virtual_event_hosting[0].provider === "zoom"
   && CONTACT_PROVIDER_ROUTES.live_broadcast.length === 1 && CONTACT_PROVIDER_ROUTES.live_broadcast[0].provider === "youtube"
@@ -200,22 +206,22 @@ console.log("\n[Layer 2b · VERSIUM FIRST — executed; PeopleData only after a 
   // executions never reach the live ledger (the gate's own refusals are proved below).
   const allowBudget = async () => ({ allowed: true })
   const id = { firstName: "Ana", lastName: "Owner", address: "1 Main St", city: "Austin", state: "TX", zip: "78701" }
-  const leadHit = await runVersiumContactLeg({ brokerageId: "b-1", stage: "lead", identity: id, hasEmail: false, hasPhone: false, systemSource: "proof" }, { call: hit as any, meter, checkBudget: allowBudget })
+  const leadHit = await runVersiumContactLeg({ brokerageId: "b-1", stage: "lead", identity: id, hasEmail: false, hasPhone: false, systemSource: "proof" }, { egress: passEgress as any, call: hit as any, meter, checkBudget: allowBudget })
   check("EXECUTED: a LEAD asks Versium for the EMAIL only (leads get email + direct mail — a phone is never bought for a lead)",
     leadHit.answered && asked.join(",") === "email" && leadHit.emails[0] === "owner@example.com" && leadHit.phones.length === 0)
   check("EXECUTED: the hit is booked as vendor versium, usage contact_append, answered_by versium, at the transport's credit price",
     booked.length === 1 && booked[0].vendorName === "versium" && booked[0].usageType === "contact_append" && booked[0].metadata.answered_by === "versium" && booked[0].cost === vs.VERSIUM_MATCH_CREDIT_USD)
   asked.length = 0; booked.length = 0
-  const contactHit = await runVersiumContactLeg({ brokerageId: "b-1", stage: "contact", identity: id, hasEmail: false, hasPhone: false, systemSource: "proof" }, { call: hit as any, meter, checkBudget: allowBudget })
+  const contactHit = await runVersiumContactLeg({ brokerageId: "b-1", stage: "contact", identity: id, hasEmail: false, hasPhone: false, systemSource: "proof" }, { egress: passEgress as any, call: hit as any, meter, checkBudget: allowBudget })
   check("EXECUTED: a CONTACT asks email, then phone (two matched outputs, two credits)", contactHit.answered && asked.join(",") === "email,phone" && contactHit.cost === 2 * vs.VERSIUM_MATCH_CREDIT_USD)
   asked.length = 0; booked.length = 0
-  const missed = await runVersiumContactLeg({ brokerageId: "b-1", stage: "lead", identity: id, hasEmail: false, hasPhone: false, systemSource: "proof" }, { call: miss as any, meter, checkBudget: allowBudget })
+  const missed = await runVersiumContactLeg({ brokerageId: "b-1", stage: "lead", identity: id, hasEmail: false, hasPhone: false, systemSource: "proof" }, { egress: passEgress as any, call: miss as any, meter, checkBudget: allowBudget })
   check("EXECUTED: a Versium MISS is free — not answered, $0, nothing booked (the chain continues)", !missed.answered && missed.cost === 0 && booked.length === 0)
-  const nothing = await runVersiumContactLeg({ brokerageId: "b-1", stage: "lead", identity: id, hasEmail: true, hasPhone: false, systemSource: "proof" }, { call: hit as any, meter, checkBudget: allowBudget })
+  const nothing = await runVersiumContactLeg({ brokerageId: "b-1", stage: "lead", identity: id, hasEmail: true, hasPhone: false, systemSource: "proof" }, { egress: passEgress as any, call: hit as any, meter, checkBudget: allowBudget })
   check("EXECUTED: a lead that already HAS an email asks Versium nothing ($0)", nothing.skipped === "nothing_to_append" && nothing.cost === 0)
   const prevKey = process.env.VERSIUM_API_KEY
   delete process.env.VERSIUM_API_KEY
-  const unconfigured = await runVersiumContactLeg({ brokerageId: "b-1", stage: "lead", identity: id, hasEmail: false, hasPhone: false, systemSource: "proof" }, { meter, checkBudget: allowBudget })
+  const unconfigured = await runVersiumContactLeg({ brokerageId: "b-1", stage: "lead", identity: id, hasEmail: false, hasPhone: false, systemSource: "proof" }, { egress: passEgress as any, meter, checkBudget: allowBudget })
   if (prevKey !== undefined) process.env.VERSIUM_API_KEY = prevKey
   check("EXECUTED: Versium UNCONFIGURED → skipped 'unconfigured', no request, and the chain runs as today", unconfigured.skipped === "unconfigured" && !unconfigured.answered)
 
@@ -225,15 +231,15 @@ console.log("\n[Layer 2b · VERSIUM FIRST — executed; PeopleData only after a 
   const budgetAsks: any[] = []
   const deny = async (p: any) => { budgetAsks.push(p); return { allowed: false } }
   const allowB = async (p: any) => { budgetAsks.push(p); return { allowed: true } }
-  const overBudget = await runVersiumContactLeg({ brokerageId: "b-1", stage: "contact", identity: id, hasEmail: false, hasPhone: false, systemSource: "proof" }, { call: hit as any, meter, checkBudget: deny })
+  const overBudget = await runVersiumContactLeg({ brokerageId: "b-1", stage: "contact", identity: id, hasEmail: false, hasPhone: false, systemSource: "proof" }, { egress: passEgress as any, call: hit as any, meter, checkBudget: deny })
   check("EXECUTED: an over-budget tenant → skipped 'budget', Versium NOT asked, nothing booked, and the gate was asked for the worst case (2 outputs × one credit)",
     overBudget.skipped === "budget" && asked.length === 0 && booked.length === 0 && budgetAsks[0]?.brokerageId === "b-1" && budgetAsks[0]?.addCost === 2 * vs.VERSIUM_MATCH_CREDIT_USD)
-  const noTenant = await runVersiumContactLeg({ brokerageId: null, stage: "lead", identity: id, hasEmail: false, hasPhone: false, systemSource: "proof" }, { call: hit as any, meter, checkBudget: allowB })
+  const noTenant = await runVersiumContactLeg({ brokerageId: null, stage: "lead", identity: id, hasEmail: false, hasPhone: false, systemSource: "proof" }, { egress: passEgress as any, call: hit as any, meter, checkBudget: allowB })
   check("EXECUTED: a null tenant → skipped 'no_brokerage' (no budget to check, no ledger row to book — fail closed), Versium NOT asked",
     noTenant.skipped === "no_brokerage" && asked.length === 0)
-  const throwing = await runVersiumContactLeg({ brokerageId: "b-1", stage: "lead", identity: id, hasEmail: false, hasPhone: false, systemSource: "proof" }, { call: hit as any, meter, checkBudget: async () => { throw new Error("gate down") } })
+  const throwing = await runVersiumContactLeg({ brokerageId: "b-1", stage: "lead", identity: id, hasEmail: false, hasPhone: false, systemSource: "proof" }, { egress: passEgress as any, call: hit as any, meter, checkBudget: async () => { throw new Error("gate down") } })
   check("EXECUTED: a budget gate that cannot run REFUSES (budget_unavailable), Versium NOT asked", /^budget_unavailable/.test(throwing.skipped ?? "") && asked.length === 0)
-  const allowedLeg = await runVersiumContactLeg({ brokerageId: "b-1", stage: "lead", identity: id, hasEmail: false, hasPhone: false, systemSource: "proof" }, { call: hit as any, meter, checkBudget: allowB })
+  const allowedLeg = await runVersiumContactLeg({ brokerageId: "b-1", stage: "lead", identity: id, hasEmail: false, hasPhone: false, systemSource: "proof" }, { egress: passEgress as any, call: hit as any, meter, checkBudget: allowB })
   check("POSITIVE CONTROL: the same call with the gate ALLOWING asks Versium and answers (the gate discriminates, it does not strip)",
     allowedLeg.answered && asked.join(",") === "email")
   const railSrc = stripped("lib/ai-isa/property-lookup-rail.ts"), hfSrc = stripped("lib/enrichment/household-financials.ts")
@@ -304,7 +310,7 @@ console.log("\n[Layer 2c · VERSIUM CONTRACT — normalized results, provenance,
   console.warn = (...a: unknown[]) => { warned.push(a.map(String).join(" ")) }
   const leg = await rail.runVersiumContactLeg(
     { brokerageId: "b-1", stage: "lead", identity: { firstName: "Ana", lastName: "Owner", zip: "78701" }, hasEmail: false, hasPhone: false, systemSource: "proof" },
-    { call: contactCall as any, demographicCall: demoCall as any, meter: async (m: any) => { booked2.push(m); return false }, checkBudget: async () => ({ allowed: true }) },
+    { egress: passEgress as any, call: contactCall as any, demographicCall: demoCall as any, meter: async (m: any) => { booked2.push(m); return false }, checkBudget: async () => ({ allowed: true }) },
   )
   console.warn = origWarn
   check("EXECUTED: the leg returns fieldProvenance (email + demographics) and writes it INTO the profile as field_provenance; no raw key leaks",

@@ -51,6 +51,7 @@ const READ_EXECUTORS: Record<string, (args: any, ctx: { brokerageId: string }) =
   lead_skip_trace: async (args) => {
     const { skipTraceWithPeopleData } = await import("@/lib/external/peopledata-client")
     return skipTraceWithPeopleData({
+      capability: "owner_contact", // wave 157 (157K, D04): a skip trace — redundant (Versium)
       name: args.name != null ? String(args.name) : undefined,
       phone: args.phone != null ? String(args.phone) : undefined,
       email: args.email != null ? String(args.email) : undefined,

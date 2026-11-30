@@ -916,8 +916,10 @@ export async function enrichPropertyIntelligence(
     // ACQUISITION — lib/ai-isa/property-lookup-rail.ts::resolveBatchDataAccess (tier ≠
     // off AND the platform-staff opt-in). Refused → reported, never an ungated reach.
     const { resolveBatchDataAccess } = await import("@/lib/ai-isa/property-lookup-rail")
-    const access = await resolveBatchDataAccess({ brokerageId: auth.brokerageId, purpose: "acquisition" })
-    if (!access.allowed) return { success: false, error: `BatchData not reached — ${access.reason}` }
+    // Wave 157 (157K, D04): an ADDRESS lookup is property facts — REDUNDANT (an active provider serves it), so a dormant platform account
+    // is never asked; the person is told plainly (the gate's reason is the tenant-safe sentence; the licence detail stays in `detail`).
+    const access = await resolveBatchDataAccess({ brokerageId: auth.brokerageId, purpose: "acquisition", capability: "property_facts" })
+    if (!access.allowed) return { success: false, error: `Property intelligence was not looked up — ${access.reason}` }
 
     const batchData = new BatchDataClient()
     const matches = await batchData.searchByAddress(
@@ -1230,9 +1232,9 @@ async function enrichWithPropertyOwnership(
     // THE ONE BATCHDATA GATE (wave 81 lane B): property ownership for a lead is
     // ACQUISITION — refused (no tenant / tier off / no opt-in) → nothing pulled, said why.
     const { resolveBatchDataAccess } = await import("@/lib/ai-isa/property-lookup-rail")
-    const access = await resolveBatchDataAccess({ brokerageId, purpose: "acquisition" })
+    const access = await resolveBatchDataAccess({ brokerageId, purpose: "acquisition", capability: "property_facts" }) // wave 157 (157K, D04): an address / ownership lookup — REDUNDANT
     if (!access.allowed) {
-      console.info("[lead-intelligence] property-ownership enrichment not reached:", access.reason)
+      console.info("[lead-intelligence] property-ownership enrichment not reached:", access.detail ?? access.reason)
       return
     }
     const batchData = new BatchDataClient()
@@ -2662,7 +2664,7 @@ export async function scrapeExternalBehavior(
     // is ACQUISITION — asked ONCE for the batch; refused → the scraped rows are kept
     // un-enriched (the raw record still lands), never an ungated per-row reach.
     const { resolveBatchDataAccess } = await import("@/lib/ai-isa/property-lookup-rail")
-    const behaviorAccess = await resolveBatchDataAccess({ brokerageId: auth.brokerageId, purpose: "acquisition" })
+    const behaviorAccess = await resolveBatchDataAccess({ brokerageId: auth.brokerageId, purpose: "acquisition", capability: "property_facts" }) // wave 157 (157K, D04): per-address lookups — REDUNDANT
     if (!behaviorAccess.allowed) console.info("[lead-intelligence] external-behavior BatchData enrich not reached:", behaviorAccess.reason)
 
     for (const property of allProperties.slice(0, 20)) {
