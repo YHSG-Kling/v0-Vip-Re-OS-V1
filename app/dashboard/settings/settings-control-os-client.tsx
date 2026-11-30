@@ -15,6 +15,7 @@ import { IsaAutoRespondSettings } from "@/app/components/isa/IsaAutoRespondSetti
 import { VoiceAccessSettings } from "@/app/components/settings/VoiceAccessSettings"
 import { LeadRoutingPanel } from "./components/lead-routing-panel"
 import { ShowingFinancialGatePanel } from "./components/showing-financial-gate-panel"
+import { ClosingGiftPolicyPanel } from "./components/closing-gift-policy-panel"
 import { ProhibitedPhrasesPanel } from "./components/prohibited-phrases-panel"
 import type { CapAnniversaryBasis } from "@/lib/commission/cap-resolver"
 
@@ -232,6 +233,9 @@ export function SettingsControlOSClient({
             and, until m377, ran on no path at all. Broker + admin only, which is
             already this page's gate. */}
         <ShowingFinancialGatePanel />
+
+        {/* Closing gift policy (wave 157, lane 157N; D30) — budgeted provider or manual reminder at the walkthrough. */}
+        <ClosingGiftPolicyPanel />
 
         {/* Prohibited Words — the brokerage's OWN additions to the federal Fair
             Housing catalogue (m454 added prohibited_phrases.brokerage_id; NULL is
