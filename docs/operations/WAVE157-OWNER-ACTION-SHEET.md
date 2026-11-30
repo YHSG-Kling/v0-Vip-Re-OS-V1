@@ -109,16 +109,27 @@ Nothing in the product or these documents may announce the OS as releasable whil
 ## Step 5 — this wave's migrations (applied by the integrator; owner-privileged statements by the owner)
 
 - **Category:** this wave's migrations
-- **Live today (2026-11-30):** highest migration file m1066; last recorded live migration 20261125182138; 808 public tables.
-  No Wave 157 migration is applied.
-- **Who:** the integrator applies ordinary additive migrations with a before / after read; any statement on `storage.*` or a
-  table the integrator's role does not own is the owner's.
-- **Before:** [INTEGRATOR: per migration — the lane's named before read (column / table / policy absent).]
-- **Do:** [INTEGRATOR: list each Wave 157 migration file (lane ranges m1101–m1189), its new tables / columns, and whether any
-  statement needs the owner's privileged role. Lane 157L wrote none.]
-- **After:** [INTEGRATOR: the after read per migration; regenerate the schema caches and the CHECK vocabulary cache.]
-- **Rollback:** [INTEGRATOR: each migration's own rollback block.]
-- **Unblocks:** the lanes' doors that read the new columns (each lane report names them).
+- **Live today (2026-11-30):** highest migration file before the wave m1066; last recorded live migration 20261125182138;
+  808 public tables. **None of the four Wave 157 migrations below is applied — NOT MET.** [INTEGRATOR: the per-migration
+  before / after read and the applied timestamp, once applied.]
+- **Who:** the integrator. The lanes report all four as ADDITIVE and none as needing the owner's privileged role (no
+  statement on `storage.*`, no table the integrator's role does not own).
+- **Before:** for each file, its header's "before" read (the table or column it adds is absent). [INTEGRATOR: record the
+  read and its date per file.]
+- **Do:** apply, in this order, each file verbatim from `supabase/migrations/`:
+  - `m1115-sponsor-conversion-offers.sql` — the table `sponsor_conversion_offers` (D13 sponsored-seat conversion offers);
+  - `m1120-commission-settlement-payments-attested-payer-to-payee-ledger.sql` — the table `commission_settlement_payments`
+    (D15 attested payer-to-payee commission ledger);
+  - `m1125-a-cloned-voice-is-used-only-under-a-recorded-revocable-consent.sql` — the table `agent_voice_consents` (a cloned
+    voice is used only under a recorded, revocable consent);
+  - `m1185-privacy-notice-evidence-shown-acknowledged-consented-revoked.sql` — the evidence columns on `privacy_acceptances`
+    (shown / acknowledged / consented / revoked) and the `platform_contract_templates` vocabulary admitting `privacy_notice`.
+- **After:** each file's own "after" read [INTEGRATOR: the read-back per file]; regenerate the schema caches
+  (`schema-snapshot.ts`, `schema-fk-map.ts`, `live-tables.ts`) and the CHECK vocabulary cache (m1185 changes a CHECK).
+- **Rollback:** each file's own rollback block (all four are additive: the rollback drops what the file added, and only while
+  the new table / column holds no row a person depends on).
+- **Unblocks:** the doors that write and read the new tables: sponsored-seat conversion (m1115), commission settlement
+  records (m1120), voice-clone use (m1125), the privacy-notice acceptance writer (m1185).
 
 ## Step 6 — `SECRETS_ENCRYPTION_KEY`
 
@@ -141,16 +152,31 @@ Nothing in the product or these documents may announce the OS as releasable whil
   sign-off is not verifiable from a lane — owner step. Everything below stays **NOT MET** until counsel approves it in writing.
 - **Who:** the owner with counsel. No lane edits or publishes legal text.
 - **Before:** the wave-155 packet's `- LEGAL status:` line reads HELD / OPEN.
-- **Do:** counsel reviews and signs off, each item with its own reference:
-  - the Platform Subscription and Services Agreement and its five schedules (carried from wave 156 step 6);
-  - **privacy notice text** and acknowledgment versions — [INTEGRATOR: lane R2's D07 writer and its version table];
-  - **consent texts** — servicing vs promotional authority (D11) — [INTEGRATOR: lane R1's texts];
-  - **visitor identification pilot** (D19, `WAVE156-VISITOR-IDENTITY-DECISION.md`; Leadpipe is REFERENCE ONLY — NEVER
-    INTEGRATED) — [INTEGRATOR: the lane's first-party design];
-  - **sponsored-seat self-pay conversion terms** (D13: 30 days, affirmative agreement before any charge) — [INTEGRATOR: the lane's offer text];
-  - **commission disbursement topology** (D15: direct vs brokerage → team → agent, per executed agreements) — [INTEGRATOR: the lane's setting and acknowledgment text];
+- **Do:** counsel reviews and signs off, each item with its own reference. Each line is **NOT MET** and names who acts:
+  - the Platform Subscription and Services Agreement and its five schedules (carried from wave 156 step 6) — owner + counsel;
+  - **the privacy notice text and the consent statements** (D07; the m1185 evidence columns record which version was
+    shown / acknowledged / consented / revoked) — counsel writes, the owner publishes; and the owner's DECISION whether the
+    outbound gates should read `privacy_acceptances` before a send — owner;
+  - **consent texts** — servicing vs promotional authority (D11) — counsel;
+  - **the voice-consent wording**, version `voice-consent-2026-11-30.pending` (m1125: a cloned voice is used only under a
+    recorded, revocable consent) — counsel approves the words; the owner replaces the `.pending` version — NOT MET;
+  - **the Global Privacy Control policy** (honoring the browser's opt-out signal) — counsel + owner;
+  - **any visitor-identification supplier agreement** (D19, `WAVE156-VISITOR-IDENTITY-DECISION.md`) — none exists; only
+    first-party, observed identity is used. Leadpipe is **REFERENCE ONLY — NEVER INTEGRATED** — counsel + owner, before any
+    supplier is even evaluated;
+  - **the sponsored-seat conversion consent wording and tier prices** (D13: 30 days, affirmative agreement before any
+    charge; m1115) — counsel (wording) + owner (prices) — NOT MET;
+  - **the team-agreement field that records who pays commissions** (D15: direct vs brokerage → team → agent, per executed
+    agreements; m1120) — counsel (what the field must capture) + owner;
+  - **tax / 1099 responsibility** for each commission topology (who issues the 1099 when a team pays its own agents) —
+    counsel / the owner's accountant;
+  - **RESPA and gift legal limits** for the closing-gift policy (D30) — counsel;
+  - **the "seven full days" reading** for the pre-listing presell window: the code reads it as *the appointment's local day
+    is at least eight days after the confirmation's local day* — counsel confirms or corrects that reading;
+  - **the embedded PDF font's licence and its production packaging** (the book / presentation PDF producer) — owner
+    (licence) + counsel if the licence restricts embedding;
   - book / presell material, the Fraud Network posting rules (`docs/legal/PACKET-7-FRAUD-COMMUNITY-POSTING-RULES.md`) and
-    the TCPA representation-consent memo (`docs/legal/TCPA-REPRESENTATION-CONSENT-COUNSEL-MEMO-DRAFT.md`).
+    the TCPA representation-consent memo (`docs/legal/TCPA-REPRESENTATION-CONSENT-COUNSEL-MEMO-DRAFT.md`) — counsel.
 - **After:** the wave-155 packet's `- LEGAL status: RESOLVED <date> — counsel sign-off <reference>, versions published`; the
   published version is what `platform_settings.tos_version` reads.
 - **Rollback:** restore the previous text and version; never activate live billing on an unreviewed text.
@@ -164,15 +190,10 @@ Nothing in the product or these documents may announce the OS as releasable whil
   OWNER / COMMERCIAL APPROVAL**; no lane incurs a billable call.
 - **Who:** the owner. A paid smoke call happens only with your explicit approval, one lawful query per provider.
 - **Before:** the wave-155 packet's `- LICENSES status:` line reads HELD / OPEN.
-- **Do:** record, per provider, the contract or plan and the ceiling:
-  - **D-ID and ElevenLabs plan terms** — whether your D-ID plan includes integrated ElevenLabs voices, and whether an external
-    ElevenLabs key is used; one speech generation is metered once — [INTEGRATOR: the voice-billing lane's findings];
-  - **closing-gift vendor** (D30 `budgeted_provider`: vendor, per-gift budget, overall cap) — [INTEGRATOR: lane N];
-  - **Versium** reseller rights, **Datafiniti** quote, **RentCast** ceiling (D27: "up to 100 successful calls" is a planning
-    ceiling, not permission to spend) — set on the platform console (`/dashboard/superadmin/connector-healing`, receipted
-    `platform.provider_caps.set`) — [INTEGRATOR: lane D's provider table];
-  - IDX photo rights, real Remotion render hosting, USPS / direct mail, Meta Pages authorizations, settlement vendors —
-    `WAVE156-PROVIDER-DECISION-PACKET.md`.
+- **Do:** record, per provider, the contract or plan and the ceiling — see the provider and contract table below. Each row
+  is **NOT MET** until the owner records the contract; no lane has incurred or may incur a billable call for it.
+  IDX photo rights, real Remotion render hosting, USPS / direct mail, Meta Pages authorizations and settlement vendors are
+  carried from `WAVE156-PROVIDER-DECISION-PACKET.md`.
 - **After:** the console shows your ceilings; the wave-155 packet's `- LICENSES status: RESOLVED <date> — license <providers> recorded, ceilings set`.
 - **Rollback:** clear the ceiling on the console (back to the code default); unset a key and its door refuses with its reason.
 - **Unblocks:** LICENSES; the other half of LEGAL/LICENSING READY.
@@ -253,6 +274,25 @@ Nothing in the product or these documents may announce the OS as releasable whil
 - **Unblocks:** the claim that the OS is released — nothing before this step may make it.
 
 ---
+
+## Provider and contract table (wave 157 — step 8's rows; every row NOT MET until the owner records it)
+
+"Configured" (a key is set) is never "connected" and never "licensed": the tenant panels say Connected only for a connection
+the provider confirmed, and an Included lane whose platform check failed says it isn't working (lane 157L). Nothing below
+authorizes a charge.
+
+| Provider / item | What must be recorded | Who acts | Status |
+|---|---|---|---|
+| D-ID | the plan terms — whether the plan includes integrated ElevenLabs voices — and the D-ID invoices that show ElevenLabs-through-D-ID speech | owner (commercial) | NOT MET |
+| ElevenLabs (direct) | whether an external ElevenLabs key is used at all; one speech generation is metered once, never under both D-ID and ElevenLabs | owner | NOT MET |
+| Closing-gift provider (D30 `budgeted_provider`) | a gift provider contract; per-gift budget and overall cap; and the owner's answer whether the platform plan-tier vendor ceiling must be asked before a TENANT-PAID gift | owner (commercial) + counsel (RESPA / gift limits, step 7) | NOT MET |
+| BatchData and PeopleData | record a contract in `PROVIDER_ACTIVATION`, or close their `survivorDoors` (D04: no dormant failover) | owner | NOT MET |
+| RentCast | the spend allowed past the plan-included requests (D27: "up to 100 successful calls" is a planning ceiling, not permission to spend); set on `/dashboard/superadmin/connector-healing` (receipted `platform.provider_caps.set`) | owner | NOT MET |
+| Datafiniti | the quote and billing terms (no assumed billing) | owner | NOT MET |
+| Versium | reseller rights and billing terms (no assumed billing) | owner | NOT MET |
+| Visitor-identification supplier | none contracted; first-party observed identity only (D19) | owner + counsel (step 7) | NOT MET |
+| Leadpipe | **REFERENCE ONLY — NEVER INTEGRATED.** Supplied only as evidence that the technology category exists; no code, key, pixel, call or contract | — | not a provider |
+| Embedded PDF font | the licence and its production packaging for the book / presentation PDF producer | owner | NOT MET |
 
 ## Also — owner SQL that does not block release (carried from wave 156; not re-read this wave unless dated)
 

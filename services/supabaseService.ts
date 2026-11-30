@@ -1747,50 +1747,10 @@ export const supabaseService = {
     }
   },
 
-  /**
-   * Write a contact note.
-   *
-   * The live table is contact_notes(contact_id, brokerage_id, author_user_id, body,
-   * is_private). The old call passed `note`, `category` and `ghl_note_id` — none of which
-   * are columns here, so this would have failed on shape even if the method had existed.
-   * The note text goes to `body`; there is nowhere on this table to persist the external
-   * note id, and the caller already returns it to its own caller.
-   */
-  async addContactNote(params: {
-    contact_id: string
-    note: string
-    author_user_id?: string
-    brokerage_id?: string
-    is_private?: boolean
-  }) {
-    try {
-      const supabase = getSupabaseAdmin()
-
-      let brokerageId = params.brokerage_id ?? null
-      if (!brokerageId) {
-        const { data } = await supabase.from("contacts").select("brokerage_id").eq("id", params.contact_id).maybeSingle()
-        brokerageId = (data as { brokerage_id?: string | null } | null)?.brokerage_id ?? null
-      }
-
-      const { data, error } = await supabase
-        .from("contact_notes")
-        .insert({
-          contact_id: params.contact_id,
-          brokerage_id: brokerageId,
-          author_user_id: params.author_user_id ?? null,
-          body: params.note,
-          is_private: params.is_private ?? false,
-        })
-        .select("id")
-        .single()
-
-      if (error) throw error
-      return data
-    } catch (error) {
-      console.error("[Supabase Service] Error adding contact note:", error)
-      return null
-    }
-  },
+  // TOMBSTONE (wave 157, lane 157O.3 — CLAUDE.md §1 case 3): addContactNote(params) lived here — a SECOND, service-role
+  // contact_notes writer that stamped no author_user_id and took its tenant from the contact row. Its one caller was the retired
+  // app/actions/communications.ts addContactNote. SURVIVOR: app/actions/contacts.ts:559 addContactNote (the act-as write seam,
+  // the session tenant, the real actor as author, one receipt).
 
   /**
    * Write an in-app notification.

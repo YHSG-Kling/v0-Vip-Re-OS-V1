@@ -29,6 +29,18 @@
  *   §G WIRING — the gate sits inside the egress before the claim (stripped source, positive control), the UI reaches the doors, the
  *      deal page mounts the panel, the executed-addendum doors still admit no TC.
  *
+ *   ROUND 2 (integrator, 2026-11-30):
+ *   §C+ THE APPROVER IS THE DEAL'S ASSIGNED AGENT — a tenant admin, a team lead of another team and a compliance officer are refused;
+ *       an approver reassigned off the deal makes the approval stale; the current assigned agent's approval is the repair.
+ *   §H PREPARE ON ANY ASSIGNED DEAL — the deal-scoped upload route (no offer on file), driven: assigned TC admitted; unassigned TC,
+ *       another tenant and no session refused; a path / bucket in the form is never used; ONE writer for both upload doors.
+ *   §I EVERY NAMED STATE REACHES BOTH PEOPLE — sent, bounced, viewed, signed (each signer + fully executed), countered (declined —
+ *       the provider reports no counter event), held (completion hold + outcome unknown), through the webhook loop's own entries
+ *       (counted stub deliveries); a coordinator taken off the deal, an unassigned TC and another tenant hear nothing.
+ *   §J RECONCILE ASKS THE PROVIDER FIRST — found (linked, no resend), absent (fails, decided by the provider), unanswerable (no
+ *       envelope reference / unreachable / recipients but no signature) → the person decides, and the record says who decided.
+ *   §K COMPARE-AND-SET — an unrelated evidence write that read before an approval cannot drop it.
+ *
  * RED AT BASE: W157O1_ROOT=<pre-wave tree> loads that tree's modules.
  */
 import { registerHooks } from "node:module"
@@ -52,7 +64,7 @@ const quiet = async <T,>(f: () => Promise<T>): Promise<T> => { const e = console
 
 // ── THE WORLD (counted seams; data: modules read state from globalThis.__W157O1) ────────────────────────────────────────────
 const G = globalThis as any
-G.__W157O1 = { db: null as any, caller: null as any, choice: null as any, readiness: new Map<string, boolean>(), events: [] as any[], signals: [] as any[], bytes: new Map<string, Uint8Array>(), fetches: 0, sandbox: null as any }
+G.__W157O1 = { authUser: null as any, uploads: [] as any[], db: null as any, caller: null as any, choice: null as any, readiness: new Map<string, boolean>(), events: [] as any[], signals: [] as any[], bytes: new Map<string, Uint8Array>(), fetches: 0, sandbox: null as any }
 const S = "globalThis.__W157O1"
 const STUBS: Record<string, string> = {
   "server-only": "export{}",
@@ -65,6 +77,7 @@ const STUBS: Record<string, string> = {
   "@/lib/documents/upload-document": `export const uploadDocument = async (p) => { const id = globalThis.crypto.randomUUID(); ${S}.db.tables.documents.push({ id, brokerage_id: p.brokerageId, transaction_id: p.transactionId ?? null, storage_url: p.storageUrl, document_type: p.documentType, metadata: { file_name: p.fileName, ...(p.metadata ?? {}) }, signature_completeness: null }); return { success: true, documentId: id } }`,
   "@/lib/compliance/agent-readiness-gate": `export const checkAgentTransactable = async (svc, uid) => (${S}.readiness.get(uid) === false ? { transactable: false, blockers: ['License expired'], message: 'You cannot send documents for signature right now — License expired.' } : { transactable: true, blockers: [], message: null })`,
   "@/lib/events/lifecycle-event-core": `export const recordLifecycleEvent = async (svc, brokerageId, input) => { ${S}.events.push({ brokerageId, ...input }); return { ok: true, eventId: 'e' + ${S}.events.length, deduped: false } }`,
+  "@/lib/supabase/server": `export const createClient = async () => ({ auth: { getUser: async () => ({ data: { user: ${S}.authUser } }) } })`,
   "@/lib/kernel/manager-signals": `export const SIGNAL_HANDLERS = {}; export const consumeManagerSignals = async () => []; export const publishManagerSignal = async (input) => { ${S}.signals.push(input); return { ok: true, signalId: 's' + ${S}.signals.length } }`,
 }
 function aliasPath(rel: string): string | null {
@@ -87,7 +100,9 @@ const U_TC = "a0000000-0000-4000-8000-0000000000c1", U_TC2 = "a0000000-0000-4000
 const AG = "b0000000-0000-4000-8000-000000000001", AG_OTHER = "b0000000-0000-4000-8000-000000000002", AG_X = "b0000000-0000-4000-8000-0000000000f1"
 const TC1 = "90000000-0000-4000-8000-000000000001", TC2 = "90000000-0000-4000-8000-000000000002"
 const BUYER = "c0000000-0000-4000-8000-0000000000b1", SELLER = "c0000000-0000-4000-8000-0000000000c1"
-const OFFER = "d0000000-0000-4000-8000-000000000001", TXN = "e0000000-0000-4000-8000-000000000001"
+const OFFER = "d0000000-0000-4000-8000-000000000001", TXN = "e0000000-0000-4000-8000-000000000001", TXN2 = "e0000000-0000-4000-8000-000000000002"
+const U_TL = "a0000000-0000-4000-8000-0000000000d1", U_CO = "a0000000-0000-4000-8000-0000000000d2"
+const TEAM1 = "70000000-0000-4000-8000-000000000001", TEAM2 = "70000000-0000-4000-8000-000000000002"
 const DOC = "f0000000-0000-4000-8000-000000000001", DOC2 = "f0000000-0000-4000-8000-000000000002", DOC3 = "f0000000-0000-4000-8000-000000000003"
 const PATH = (d: string) => `https://x.supabase.co/storage/v1/object/sign/documents/b/c/${d}.pdf`
 const enc = (s: string) => new TextEncoder().encode(s)
@@ -97,11 +112,11 @@ function makeSandbox() {
   const signed = new Map<string, Set<string>>()
   let seq = 0
   const sb = {
-    calls: [] as Array<[string, any]>, throwSend: false, recipients, signed,
+    calls: [] as Array<[string, any]>, throwSend: false, throwAfterSend: false, throwCreate: false, recipients, signed,
     sign(env: string, email: string) { const s = signed.get(env) ?? new Set<string>(); s.add(email); signed.set(env, s) },
-    async createTransaction(req: any) { sb.calls.push(["create", req]); return { success: true, externalTransactionId: `ENV-${++seq}` } },
+    async createTransaction(req: any) { sb.calls.push(["create", req]); if (sb.throwCreate) throw new Error("ETIMEDOUT"); return { success: true, externalTransactionId: `ENV-${++seq}` } },
     async attachForms(req: any) { sb.calls.push(["attach", req]); return { success: true, attachedCount: req.forms.length } },
-    async sendForSignature(req: any) { sb.calls.push(["send", req]); if (sb.throwSend) throw new Error("socket hang up"); recipients.set(req.externalTransactionId, req.signers); return { success: true } },
+    async sendForSignature(req: any) { sb.calls.push(["send", req]); if (sb.throwSend) throw new Error("socket hang up"); recipients.set(req.externalTransactionId, req.signers); if (sb.throwAfterSend) throw new Error("socket hang up"); return { success: true } },
     async getSignatureStatus(env: string) { const r = recipients.get(env) ?? []; const s = signed.get(env) ?? new Set(); const n = r.filter((x) => s.has(x.email)).length; return { success: true, total: r.length, signed: n, pending: r.length - n, percentComplete: r.length ? Math.round((n / r.length) * 100) : 0 } },
     async syncDocuments(req: any) {
       const env = req.externalTransactionId; const r = recipients.get(env) ?? []; const s = signed.get(env) ?? new Set()
@@ -126,8 +141,11 @@ function seed(): MemClient {
       { id: U_TC, brokerage_id: B, user_type: "tc", email: "tc@testrealty.example" },
       { id: U_TC2, brokerage_id: B, user_type: "tc", email: "tc2@testrealty.example" },
       { id: U_X, brokerage_id: B2, user_type: "agent", email: "x@otherrealty.example" },
+      { id: U_TL, brokerage_id: B, user_type: "team_lead", email: "tl@testrealty.example" },
+      { id: U_CO, brokerage_id: B, user_type: "compliance_officer", email: "co@testrealty.example" },
     ],
-    agents: [{ id: AG, user_id: U_AGENT, brokerage_id: B, status: "active" }, { id: AG_OTHER, user_id: U_OTHER, brokerage_id: B, status: "active" }, { id: AG_X, user_id: U_X, brokerage_id: B2, status: "active" }],
+    teams: [{ id: TEAM1, brokerage_id: B, team_lead_id: null, deleted_at: null }, { id: TEAM2, brokerage_id: B, team_lead_id: U_TL, deleted_at: null }],
+    agents: [{ id: AG, user_id: U_AGENT, brokerage_id: B, status: "active", team_id: TEAM1 }, { id: AG_OTHER, user_id: U_OTHER, brokerage_id: B, status: "active" }, { id: AG_X, user_id: U_X, brokerage_id: B2, status: "active" }],
     transaction_coordinators: [{ id: TC1, brokerage_id: B, user_id: U_TC, is_active: true, display_name: "Tia Coordinator" }, { id: TC2, brokerage_id: B, user_id: U_TC2, is_active: true, display_name: "Unassigned TC" }],
     transaction_assignments: [],
     contacts: [
@@ -135,15 +153,20 @@ function seed(): MemClient {
       { id: SELLER, brokerage_id: B, first_name: "Sam", last_name: "Seller", email: "sam.seller@mail.example" },
     ],
     offers: [{ id: OFFER, brokerage_id: B, agent_id: AG, contact_id: BUYER, listing_id: null, parent_offer_id: null, offer_type: "standard", current_round: 1, status: "accepted", property_address: "12 Oak St", transaction_id: TXN, metadata: {}, created_at: "2026-10-01T00:00:00Z" }],
-    transactions: [{ id: TXN, brokerage_id: B, agent_id: AG, offer_id: OFFER, coordinator_id: TC1, buyer_contact_id: BUYER, seller_contact_id: SELLER, property_address: "12 Oak St", property_state: "NY", contract_date: day(-30), contract_closing_date: day(30), stage: "under_contract", status: "active" }],
+    transactions: [
+      { id: TXN, brokerage_id: B, agent_id: AG, offer_id: OFFER, coordinator_id: TC1, buyer_contact_id: BUYER, seller_contact_id: SELLER, property_address: "12 Oak St", property_state: "NY", contract_date: day(-30), contract_closing_date: day(30), stage: "under_contract", status: "active" },
+      // a deal with NO offer on file (a listing-side deal / a deal entered directly) — round 2 §H
+      { id: TXN2, brokerage_id: B, agent_id: AG, offer_id: null, coordinator_id: TC1, buyer_contact_id: BUYER, seller_contact_id: SELLER, property_address: "40 Pine Ave", property_state: "NY", contract_date: day(-20), contract_closing_date: day(40), stage: "under_contract", status: "active" },
+    ],
     transaction_participants: [{ id: "tp-1", brokerage_id: B, transaction_id: TXN, role: "buyer_attorney", name: "Ada Attorney", email: "ada@lawfirm.example" }],
     contract_term_versions: [
+      { id: "ctv-tx2-1", brokerage_id: B, root_offer_id: null, transaction_id: TXN2, offer_id: null, document_id: null, version_no: 1, source: "transaction", status: "executed", terms: { purchase_price: 610000, closing_date: day(40) }, executed_at: "2026-10-05T12:00:00Z", recorded_by: U_AGENT, evidence: {}, created_at: "2026-10-05T12:00:00Z" },
       { id: "ctv-offer-1", brokerage_id: B, root_offer_id: OFFER, transaction_id: TXN, offer_id: OFFER, document_id: null, version_no: 1, source: "offer", status: "executed", terms: { purchase_price: 500000, closing_date: day(30) }, executed_at: "2026-10-01T12:00:00Z", recorded_by: U_AGENT, evidence: {}, created_at: "2026-10-01T12:00:00Z" },
     ],
     documents: [DOC, DOC2, DOC3].map((d, i) => ({ id: d, brokerage_id: B, transaction_id: TXN, storage_url: `${PATH(d)}?token=old`, metadata: { file_name: `Addendum ${i + 1}.pdf` }, signature_completeness: null })),
     signature_requests: [], notifications: [], tasks: [], agent_action_ledger: [], document_field_extractions: [],
   }, { uuidIds: true, stampCreatedAt: true })
-  ;(mem as any).storage = { from: (bucket: string) => ({ upload: async (path: string) => ({ data: { path, bucket }, error: null }) }) }
+  ;(mem as any).storage = { from: (bucket: string) => ({ upload: async (path: string) => { G.__W157O1.uploads.push({ bucket, path }); return { data: { path, bucket }, error: null } } }) }
   return mem
 }
 
@@ -276,6 +299,14 @@ async function main() {
   check("W157-37 NEGATIVE — the COORDINATOR cannot approve their own revision (nobody approves for the agent)", !nTc.success, nTc)
   check("W157-37 NEGATIVE — an agent of ANOTHER TENANT cannot approve (the proposal is not even visible from their session)", !nX.success && /not on file for your account/.test(nX.error ?? ""), nX)
   check("W157-37 NEGATIVE — a FORGED digest (not the one the agent was shown) is refused, and after all four the request on file is unchanged", !nForged.success && stillReq, nForged)
+  const nAdmin = await decide(U_BROKER, "broker", { decision: "approve", digest: shown })
+  const nTL = await decide(U_TL, "team_lead", { decision: "approve", digest: shown })
+  const nCO = await decide(U_CO, "compliance_officer", { decision: "approve", digest: shown })
+  const onlyAssigned = (r: any) => !r.success && /Only an agent assigned to this deal approves/.test(r.error ?? "") && /send the addendum themselves/.test(r.error ?? "")
+  const stillReq2 = proposalRow(V1)?.evidence?.agent_review?.state === "requested"
+  check("ROUND 2 NEGATIVE — a TENANT ADMIN who is not the deal's agent cannot approve the coordinator's revision (they may send it themselves); refused in plain words, nothing recorded, 0 envelopes", onlyAssigned(nAdmin) && stillReq2 && unchanged(snap), nAdmin)
+  check("ROUND 2 NEGATIVE — a TEAM LEAD OF ANOTHER TEAM cannot approve (teams see only their own board); 0 envelopes", onlyAssigned(nTL) && stillReq2 && unchanged(snap), nTL)
+  check("ROUND 2 NEGATIVE — a COMPLIANCE OFFICER cannot approve the revision a TC then sends; 0 envelopes", onlyAssigned(nCO) && stillReq2 && unchanged(snap), nCO)
 
   const denyNoReason = await decide(U_AGENT, "agent", { decision: "deny", reason: "  " })
   const deny = await decide(U_AGENT, "agent", { decision: "deny", reason: "Closing date must be Jan 9" })
@@ -333,8 +364,23 @@ async function main() {
 
   tx.agent_id = AG_OTHER
   const reassigned = await send()
+  check("ROUND 2 NEGATIVE (the approving agent was reassigned OFF the deal before the TC sends) — the approval no longer comes from an assigned agent: stale, refused, 0 envelopes, repair = the current agent approves",
+    !reassigned.success && /no longer an agent assigned to this deal/.test(reassigned.error ?? "") && /current agent/.test(reassigned.error ?? "") && unchanged(snap), reassigned)
+  // THE REPAIR: the TC resubmits, the deal's CURRENT agent approves — and that approval names them
+  const subR = await call(D, "submitAddendumForAgentApproval", { versionId: V1, choices: { includeAttorneys: true } })
+  as(U_OTHER, "agent"); const revR = await call(D, "reviewAddendumSignatureRequest", { versionId: V1 })
+  const apR = await call(D, "decideAddendumAgentApproval", { versionId: V1, decision: "approve", digest: revR.review?.agentReview?.currentDigest })
+  const recR = proposalRow(V1)?.evidence?.agent_review
+  check("…REPAIR: the deal's current assigned agent approves the resubmitted revision; the record names that agent (agents.id) as the approver",
+    subR.success && apR.success && recR?.approved_by === U_OTHER && recR?.approver_agent_id === AG_OTHER && recR?.approver_basis === "assigned_agent", { subR, apR, recR })
   tx.agent_id = AG
-  check("157O.4 NEGATIVE (the approver is no longer the deal's agent) — the deal was reassigned after approval: refused with the repair (submit to the current agent)", !reassigned.success && /no longer the deal's agent/.test(reassigned.error ?? "") && unchanged(snap), reassigned)
+  as(U_TC, "tc"); const handedBack = await send()
+  check("…and when the deal is handed back, that approval is stale in turn — refused, 0 envelopes", !handedBack.success && /no longer an agent assigned/.test(handedBack.error ?? "") && unchanged(snap), handedBack)
+  const subF = await call(D, "submitAddendumForAgentApproval", { versionId: V1, choices: { includeAttorneys: true } })
+  as(U_AGENT, "agent"); const revF = await call(D, "reviewAddendumSignatureRequest", { versionId: V1 })
+  const apF = await call(D, "decideAddendumAgentApproval", { versionId: V1, decision: "approve", digest: revF.review?.agentReview?.currentDigest })
+  as(U_TC, "tc")
+  check("CONTROL — the assigned agent's approval is recorded again (it is what unlocks the send below)", subF.success && apF.success && proposalRow(V1)?.evidence?.agent_review?.approved_by === U_AGENT, { subF, apF })
 
   G.__W157O1.readiness.set(U_AGENT, false)
   const agentBlocked = await send()
@@ -365,7 +411,8 @@ async function main() {
     sent.success && sent.status === "sent" && sb().count("create") === snap.creates + 1 && sendCall?.signers?.map((s: any) => s.email).join(",") === "bea.buyer@mail.example,sam.seller@mail.example,ada@lawfirm.example", { sent, signers: sendCall?.signers })
   check("W157-37 POSITIVE — the provider receipt is LINKED to the deal: the request names the transaction, the proposal and the envelope, and carries the approval it went out under (digest, approver, when, which deal)",
     req?.transaction_id === TXN && req?.contract_term_version_id === V1 && req?.provider_envelope_id === "ENV-1" && req?.evidence?.sent_by_role === "assigned_tc" && req?.evidence?.requested_by === U_TC
-    && req?.evidence?.agent_approval?.digest === rec2?.digest && req?.evidence?.agent_approval?.approved_by === U_AGENT && req?.evidence?.agent_approval?.transaction_id === TXN, req?.evidence)
+    && req?.evidence?.agent_approval?.digest === proposalRow(V1)?.evidence?.agent_review?.digest && req?.evidence?.agent_approval?.approved_by === U_AGENT && req?.evidence?.agent_approval?.transaction_id === TXN
+    && req?.evidence?.agent_approval?.approver_agent_id === AG && req?.evidence?.agent_approval?.approver_was_assigned_agent_at_send === true, req?.evidence)
   const ledger = db().tables.agent_action_ledger.find((r) => r.action === "contract.addendum_signatures.request")
   check("LAW 5 — the send is on the action ledger with the TC as the actor (who sent), LEGAL risk, the provider and envelope", !!ledger && ledger.actor_user_id === U_TC && ledger.provider_ref === "ENV-1" && ledger.status === "executed", ledger)
   check("THE TC NEVER SIGNS — the coordinator's own address is in no signer slot; attorneys REVIEW and are not a required party signature (closing-attorney review preserved)",
@@ -401,28 +448,38 @@ async function main() {
   if (v1Req) v1Req.expires_at = v1Expiry
   const controlExpired = db().tables.signature_requests.find((r) => r.id === control.id)?.request_status === "expired"
   db().tables.signature_requests.splice(db().tables.signature_requests.findIndex((r) => r.id === control.id), 1)
-  check("…the sweep does NOT expire it past its expiry (expiry would free a resend without reconciliation); POSITIVE CONTROL: an ordinary pending request with the same expiry IS expired by the same sweep",
-    requestsFor(V3)[0]?.request_status === "pending" && controlExpired && sweep.expired === 1, { status: requestsFor(V3)[0]?.request_status, controlExpired, sweep })
+  const v3r = requestsFor(V3)[0]
+  check("…the sweep does NOT expire it (expiry would free a resend without reconciliation) — it ASKS THE PROVIDER: the envelope the create returned has NO recipient, so nobody received it → failed, decided by the provider, its answer recorded; POSITIVE CONTROL: an ordinary pending request with the same expiry IS expired by the same sweep",
+    v3r?.request_status === "failed" && v3r?.evidence?.reconciled_by_source === "provider" && v3r?.evidence?.provider_lookup?.decided === "absent" && v3r?.evidence?.provider_lookup?.total === 0 && !v3r?.evidence?.expired_at && controlExpired && sweep.expired === 1, { v3r: v3r?.evidence, controlExpired, sweep })
   check("…the deal coordinator was signalled (addendum_signature_outcome_unknown)", G.__W157O1.signals.some((s: any) => s.signalType === "addendum_signature_outcome_unknown"))
   as(U_OTHER, "agent"); const recOther = await call(D, "reconcileAddendumSignatureRequest", { requestId: unkRow?.id, finding: "not_sent" })
-  as(U_AGENT, "agent"); const recon = await call(D, "reconcileAddendumSignatureRequest", { requestId: unkRow?.id, finding: "not_sent" })
+  as(U_AGENT, "agent")
   const resent = await call(D, "requestAddendumSignatures", { versionId: V3, choices: { includeAttorneys: false } })
-  check("RECONCILE — another agent cannot reconcile; the deal's agent records 'not sent' (the request fails with that finding) and ONLY THEN a new send goes out (POSITIVE CONTROL: the agent sends without a coordinator's approval, as before)",
-    !recOther.success && recon.success && requestsFor(V3).some((r) => r.request_status === "failed" && r.evidence?.reconciled_finding === "not_sent") && resent.success && resent.status === "sent", { recOther, recon, resent })
+  check("RECONCILE — another agent cannot reconcile; once the provider settled it 'not sent', ONE normal send goes out (POSITIVE CONTROL: the agent sends without a coordinator's approval, as before)",
+    !recOther.success && requestsFor(V3).some((r) => r.request_status === "failed" && r.evidence?.reconciled_finding === "not_sent") && resent.success && resent.status === "sent" && requestsFor(V3).filter((r) => r.request_status === "sent").length === 1, { recOther, resent })
 
   // ═══ §E / §F the people are told; executed terms ═══════════════════════════════════════════════════════════════════════════
   section("§E / §F signer states reach the agent AND the TC; executed terms; an unapproved packet is held")
   check("§E SENT → the agent is told it is out for signature (the TC who sent it is not belled about their own act)", db().tables.notifications.some((n) => n.type === "esign.addendum.attention" && n.user_id === U_AGENT && /sent for signatures/i.test(n.title)))
-  const ev = (event: string) => quiet(() => C.applyAddendumProviderEvent(db(), { brokerageId: B, envelopeId: "ENV-1", provider: "docusign", event, status: null }))
-  await ev("envelope-viewed"); await ev("envelope-viewed")
+  const L = await load("lib/forms/esign-execution-loop.ts")
+  let deliveries = 0
+  const hook = { progress: (env: string, event: string) => { deliveries++; return quiet(() => L.recordEnvelopeProgress(db(), { provider: "docusign", envelopeId: env, event, status: null })) },
+    terminal: (env: string, state: string) => { deliveries++; return quiet(() => L.recordEnvelopeTerminalState(db(), { provider: "docusign", envelopeId: env, state, reason: "Signer asked for changes" })) },
+    complete: (env: string) => { deliveries++; return quiet(() => L.evaluateEnvelopeExecution(db(), { brokerageId: B, providerSource: "docusign", externalEnvelopeId: env })) } }
+  check("§E the SENDER's other party: when the AGENT sends, the TC is told it is out for signature", db().tables.notifications.some((n) => n.type === "esign.addendum.attention" && n.user_id === U_TC && /sent for signatures/i.test(n.title) && n.body?.includes(V3)))
+  await hook.progress("ENV-1", "envelope-viewed"); await hook.progress("ENV-1", "envelope-viewed")
   check("§E VIEWED → the agent AND the TC are told, ONCE (the first stamp wins; a redelivery rings nothing)", bells("esign.addendum.viewed", U_AGENT) === 1 && bells("esign.addendum.viewed", U_TC) === 1)
   sb().sign("ENV-1", "bea.buyer@mail.example")
-  await quiet(() => C.syncAddendumSignatureRequest(db(), { brokerageId: B, requestId: sent.requestId, source: "cron" }))
+  await hook.complete("ENV-1")
   check("§E PARTLY SIGNED → both told; partly signed is NOT executed (the governing closing date is unchanged)", bells("esign.addendum.partially_signed", U_AGENT) === 1 && bells("esign.addendum.partially_signed", U_TC) === 1)
+  check("§I SIGNED (EACH SIGNER) → both told which party signed, once (a re-delivery of the same signer rings nothing)", bells("esign.addendum.signer_signed", U_AGENT) === 1 && bells("esign.addendum.signer_signed", U_TC) === 1 && db().tables.notifications.some((n) => n.type === "esign.addendum.signer_signed" && /by the buyer/.test(n.title)))
+  await hook.complete("ENV-1")
+  check("…re-delivery: still one signer bell each", bells("esign.addendum.signer_signed", U_AGENT) === 1 && bells("esign.addendum.signer_signed", U_TC) === 1)
   const gov0 = await T.governingContractTerms(db(), B, { transactionId: TXN })
   sb().sign("ENV-1", "sam.seller@mail.example"); sb().sign("ENV-1", "ada@lawfirm.example")
   G.__W157O1.bytes.set("https://provider.example/ENV-1/signed.pdf", enc("signed ENV-1"))
-  const done = await quiet(() => C.syncAddendumSignatureRequest(db(), { brokerageId: B, requestId: sent.requestId, source: "cron" }))
+  await hook.complete("ENV-1")
+  const done = { ok: db().tables.signature_requests.find((r) => r.id === sent.requestId)?.request_status === "completed", executed: !!db().tables.signature_requests.find((r) => r.id === sent.requestId)?.evidence?.executed_version_id }
   const gov1 = await T.governingContractTerms(db(), B, { transactionId: TXN })
   check("§F EXECUTED only on the required signatures: completion records the executed version through the ONE recorder and the governing closing date moves to the approved term",
     done.ok && done.executed === true && gov0.ok && gov0.governing.values.closing_date !== "2027-01-05" && gov1.ok && gov1.governing.values.closing_date === "2027-01-05", { done, before: gov0.governing?.values?.closing_date, after: gov1.governing?.values?.closing_date })
@@ -435,10 +492,14 @@ async function main() {
   db().tables.signature_requests.push({ id: "aaaaaaaa-0000-4000-8000-000000000004", brokerage_id: B, transaction_id: TXN, contact_id: BUYER, contract_term_version_id: V4, request_status: "sent", provider_envelope_id: "ENV-FORGED", all_parties: { recipients: [{ email: "bea.buyer@mail.example", role: "buyer" }], required: [{ side: "buyer", role: "buyer", route: "envelope", email: "bea.buyer@mail.example" }], routed: [] }, evidence: { provider: "docusign", sent_by_role: "assigned_tc", requested_by: U_TC, agent_user_id: U_AGENT, packet_fingerprint: rowFp, kind: "addendum" }, created_at: new Date().toISOString() })
   sb().recipients.set("ENV-FORGED", [{ name: "Bea", email: "bea.buyer@mail.example", role: "buyer" }]); sb().sign("ENV-FORGED", "bea.buyer@mail.example")
   G.__W157O1.bytes.set("https://provider.example/ENV-FORGED/signed.pdf", enc("signed forged"))
-  const forged = await quiet(() => C.syncAddendumSignatureRequest(db(), { brokerageId: B, requestId: "aaaaaaaa-0000-4000-8000-000000000004", source: "cron" }))
+  await hook.complete("ENV-FORGED")
+  const fRow = db().tables.signature_requests.find((r) => r.id === "aaaaaaaa-0000-4000-8000-000000000004")
+  const forged = { ok: fRow?.request_status === "completed", executed: !!fRow?.evidence?.executed_version_id, held: fRow?.evidence?.record_refused as string | undefined }
   const gov2 = await T.governingContractTerms(db(), B, { transactionId: TXN })
   check("§F NEGATIVE — a coordinator-sent packet with NO recorded agent approval is HELD at completion (compliance is signalled) and changes NO controlling term",
     forged.ok && forged.executed === false && /without a recorded approval/.test(forged.held ?? "") && gov2.ok && gov2.governing.values.closing_date === "2027-01-05" && G.__W157O1.signals.some((s: any) => s.signalType === "addendum_execution_held"), { forged, closing: gov2.governing?.values?.closing_date })
+
+  check("§I HELD (completion hold) → both the agent and the TC are told it is held, not 'fully signed'", bells("esign.addendum.held", U_AGENT) === 1 && bells("esign.addendum.held", U_TC) === 1 && db().tables.notifications.filter((n) => n.type === "esign.addendum.completed" && n.entity_id === TXN).length === 2)
 
   // the agent's own doors stay the agent's
   as(U_TC, "tc")
@@ -448,6 +509,123 @@ async function main() {
   const p5 = await call(D, "proposeContractAddendum", { transactionId: TXN, kind: "addendum", documentId: DOC3, terms: { closing_date: "2027-03-01" } })
   const wd = await call(D, "withdrawProposedAddendum", { versionId: p5.versionId, reason: "revising" })
   check("§B WITHDRAW — the assigned TC withdraws a proposal that is not out for signature (revision = withdraw + propose again)", p5.success && wd.success && proposalRow(p5.versionId)?.status === "void", { p5, wd })
+
+  // ═══ §I the remaining named states: bounced, countered (declined), held (outcome unknown); who must NOT hear ═════════════════
+  section("§I bounced / countered / outcome-unknown reach BOTH people; a coordinator off the deal and another tenant hear nothing")
+  as(U_AGENT, "agent")
+  const sendFresh = async (doc: string, closing: string) => { const pr = await call(D, "proposeContractAddendum", { transactionId: TXN, kind: "addendum", documentId: doc, terms: { closing_date: closing } }); const r = await call(D, "requestAddendumSignatures", { versionId: pr.versionId, choices: { includeAttorneys: false } }); return { versionId: pr.versionId as string, ...r, env: db().tables.signature_requests.find((x) => x.id === r.requestId)?.provider_envelope_id as string } }
+  const b8 = await sendFresh(DOC2, "2027-04-01")
+  const txI = db().tables.transactions.find((t) => t.id === TXN)!
+  txI.coordinator_id = null // the TC is taken OFF the deal before the bounce arrives
+  await hook.progress(b8.env, "recipient-autoresponded")
+  txI.coordinator_id = TC1
+  check("§I BOUNCED (undeliverable) → the deal's agent is told; NEGATIVE: the coordinator who was taken off the deal before it arrived is NOT", bells("esign.addendum.failed", U_AGENT) === 1 && bells("esign.addendum.failed", U_TC) === 0 && requestsFor(b8.versionId)[0]?.request_status === "failed")
+  const b9 = await sendFresh(DOC3, "2027-04-02")
+  await hook.terminal(b9.env, "declined")
+  check("§I COUNTERED / DECLINED → both told (the provider reports 'declined' — a signer who wants changes declines; it reports no 'counter' event, so none is invented)", bells("esign.addendum.declined", U_AGENT) === 1 && bells("esign.addendum.declined", U_TC) === 1)
+  check("§I HELD (outcome unknown) → both the agent and the TC are told the send is held until reconciled", bells("esign.addendum.outcome_unknown", U_AGENT) >= 1 && bells("esign.addendum.outcome_unknown", U_TC) >= 1)
+  const leaked = db().tables.notifications.filter((n) => [U_TC2, U_X, U_TL, U_CO].includes(n.user_id) && String(n.type).startsWith("esign.addendum"))
+  check("§I NEGATIVE — no addendum state reached an UNASSIGNED coordinator, another tenant's seat, another team's lead or a compliance officer not on the deal; POSITIVE CONTROL: the assigned TC heard every state above",
+    leaked.length === 0 && ["esign.addendum.viewed", "esign.addendum.signer_signed", "esign.addendum.partially_signed", "esign.addendum.completed", "esign.addendum.held", "esign.addendum.declined", "esign.addendum.outcome_unknown"].every((t) => bells(t, U_TC) >= 1), leaked.map((n) => `${n.user_id}:${n.type}`))
+  check("§I the states arrived as webhook deliveries (counted stub: the loop's own entries, recordEnvelopeProgress / recordEnvelopeTerminalState / evaluateEnvelopeExecution)", deliveries >= 7, deliveries)
+
+  // ═══ §J RECONCILE ASKS THE PROVIDER FIRST ═════════════════════════════════════════════════════════════════════════════════════
+  section("§J reconcile asks the provider first; the person decides only when it cannot answer — and the record says which")
+  const unknownSend = async (doc: string, closing: string, flags: { throwSend?: boolean; throwAfterSend?: boolean; throwCreate?: boolean }) => {
+    const pr = await call(D, "proposeContractAddendum", { transactionId: TXN, kind: "addendum", documentId: doc, terms: { closing_date: closing } })
+    Object.assign(sb(), { throwSend: !!flags.throwSend, throwAfterSend: !!flags.throwAfterSend, throwCreate: !!flags.throwCreate })
+    await call(D, "requestAddendumSignatures", { versionId: pr.versionId, choices: { includeAttorneys: false } })
+    Object.assign(sb(), { throwSend: false, throwAfterSend: false, throwCreate: false })
+    return { versionId: pr.versionId as string, row: () => requestsFor(pr.versionId)[0] }
+  }
+  // FOUND — the send went out (a signer has signed) though the provider hung up: the person says "not sent", the provider decides
+  const jf = await unknownSend(DOC2, "2027-05-01", { throwAfterSend: true })
+  const envF = jf.row()?.evidence?.outcome_unknown?.envelope_id as string
+  sb().sign(envF, "bea.buyer@mail.example")
+  const createsF = sb().count("create")
+  const recF = await call(D, "reconcileAddendumSignatureRequest", { requestId: jf.row()?.id, finding: "not_sent" })
+  const againF = await call(D, "requestAddendumSignatures", { versionId: jf.versionId, choices: { includeAttorneys: false } })
+  check("§J FOUND — the dispatch's envelope reference is kept (the dispatch core tags a throw with it); the provider shows a signer signed → linked, sent, DECIDED BY THE PROVIDER (over the person's 'not sent'); a send replays it — NO second envelope",
+    !!envF && recF.success && recF.decidedBy === "provider" && recF.status === "sent" && jf.row()?.provider_envelope_id === envF && jf.row()?.evidence?.reconciled_by_source === "provider" && jf.row()?.evidence?.provider_lookup?.decided === "found" && againF.replayed === true && sb().count("create") === createsF, { envF, recF, againF })
+  // UNANSWERABLE — recipients exist, nobody signed: the recipient list cannot say whether the final send happened
+  const ja = await unknownSend(DOC3, "2027-05-02", { throwAfterSend: true })
+  await quiet(() => C.sweepAddendumSignatureRequests(db(), { signal: async () => ({ ok: true }) }))
+  const aMid = JSON.parse(JSON.stringify(ja.row() ?? null))
+  const recA = await call(D, "reconcileAddendumSignatureRequest", { requestId: ja.row()?.id, finding: "not_sent" })
+  check("§J UNANSWERABLE (recipients, no signature) — the sweep asks, records the answer and leaves it HELD; the person's 'not sent' then decides, and the record says the PERSON decided",
+    aMid?.request_status === "pending" && aMid?.evidence?.provider_lookup?.decided === "unanswerable" && recA.success && recA.decidedBy === "person" && ja.row()?.request_status === "failed" && ja.row()?.evidence?.reconciled_by_source === "person", { aMid: aMid?.evidence, recA })
+  // UNREACHABLE — the provider cannot be reached
+  const ju = await unknownSend(DOC2, "2027-05-03", { throwSend: true })
+  const keep = G.__W157O1.sandbox; G.__W157O1.sandbox = null
+  const recU = await call(D, "reconcileAddendumSignatureRequest", { requestId: ju.row()?.id, finding: "not_sent" })
+  G.__W157O1.sandbox = keep
+  check("§J UNREACHABLE — the provider could not be reached: held for the person, whose finding decides (labelled person)", recU.success && recU.decidedBy === "person" && ju.row()?.evidence?.provider_lookup?.decided === "unanswerable", { recU, lookup: ju.row()?.evidence?.provider_lookup })
+  // NO ENVELOPE — the create itself did not answer: nothing to ask the provider about (the interface has no lookup by our reference)
+  const jn = await unknownSend(DOC3, "2027-05-04", { throwCreate: true })
+  const recN = await call(D, "reconcileAddendumSignatureRequest", { requestId: jn.row()?.id, finding: "sent", envelopeId: "ENV-PERSON" })
+  check("§J NO ENVELOPE REFERENCE — the create did not answer: the provider cannot be asked (no lookup by our reference in the provider interface); the person's 'sent' with the reference they found decides (labelled person)",
+    jn.row()?.evidence?.outcome_unknown && !jn.row()?.evidence?.outcome_unknown?.envelope_id && recN.success && recN.decidedBy === "person" && jn.row()?.provider_envelope_id === "ENV-PERSON" && jn.row()?.evidence?.reconciled_by_source === "person", { recN, row: jn.row()?.evidence })
+
+  // ═══ §H PREPARE ON ANY ASSIGNED DEAL ═══════════════════════════════════════════════════════════════════════════════════════════
+  section("§H prepare on a deal with NO offer: the deal's upload door, one writer, session tenant")
+  const Rt = await load("app/api/transactions/[transactionId]/upload-document/route.ts")
+  const post = async (uid: string | null, txId: string, extra: Record<string, string> = {}) => {
+    G.__W157O1.authUser = uid ? { id: uid } : null
+    const fd = new FormData()
+    fd.append("file", new File([enc("%PDF unsigned addendum for 40 Pine Ave")], "pine-addendum.pdf", { type: "application/pdf" }))
+    fd.append("docType", "addendum")
+    for (const [k, v] of Object.entries(extra)) fd.append(k, v)
+    if (typeof Rt.POST !== "function") return { status: 0, json: { error: "ABSENT AT THIS TREE" } }
+    const res = await quiet(() => Rt.POST({ formData: async () => fd } as any, { params: Promise.resolve({ transactionId: txId }) }))
+    return { status: res.status, json: await res.json() }
+  }
+  const upBefore = G.__W157O1.uploads.length
+  const upTc = await post(U_TC, TXN2, { path: "../other-tenant/evil.pdf", bucket: "public-media" })
+  const upRow = db().tables.documents.find((d) => d.id === upTc.json?.document_id)
+  const upObj = G.__W157O1.uploads[G.__W157O1.uploads.length - 1]
+  check("§H POSITIVE — the TC ASSIGNED to a deal with NO offer on file uploads the unsigned addendum through the deal's door; the document is filed on the deal",
+    upTc.status === 200 && !!upRow && upRow.transaction_id === TXN2 && G.__W157O1.uploads.length === upBefore + 1, upTc)
+  check("§H NEGATIVE (path / bucket from the request) — the form's `path` and `bucket` are ignored: the object went to the `documents` bucket under the session tenant's server-built path",
+    upTc.status === 200 && G.__W157O1.uploads.length === upBefore + 1 && String(upObj?.path ?? "").endsWith("_pine-addendum.pdf") && upObj?.bucket === "documents" && String(upObj?.path ?? "").startsWith(`${B}/${BUYER}/`) && !/evil|other-tenant|\.\./.test(String(upObj?.path ?? "")), upObj)
+  const pTx2 = await (async () => { as(U_TC, "tc"); return call(D, "proposeContractAddendum", { transactionId: TXN2, kind: "addendum", documentId: upTc.json?.document_id, terms: { closing_date: "2027-06-01" } }) })()
+  check("§H …and the TC PREPARES the proposal on that offer-less deal from the uploaded document", pTx2.success && proposalRow(pTx2.versionId)?.transaction_id === TXN2, pTx2)
+  const nUp = G.__W157O1.uploads.length
+  const upTc2 = await post(U_TC2, TXN2)
+  const upX = await post(U_X, TXN2)
+  const upAnon = await post(null, TXN2)
+  check("§H NEGATIVE — an UNASSIGNED TC is refused (403), ANOTHER TENANT's seat does not even find the deal (404), no session is 401 — and none of the three stored a byte",
+    upTc2.status === 403 && upX.status === 404 && upAnon.status === 401 && G.__W157O1.uploads.length === nUp, { upTc2, upX, upAnon })
+  const offerRoute = code("app/api/offers/[offerId]/upload-document/route.ts")
+  const txRoute = code("app/api/transactions/[transactionId]/upload-document/route.ts")
+  const store = code("lib/documents/deal-document-store.ts")
+  check("§H ONE WRITER — both upload doors store through storeDealDocument; neither route touches Storage, issues a link or picks a path itself; the size gate stays at each door",
+    /storeDealDocument\(/.test(offerRoute) && /uploadAddendumDocumentForDeal\(/.test(txRoute) && /storeDealDocument\(/.test(code("lib/esign/addendum-signature-request.ts"))
+    && ![offerRoute, txRoute].some((r) => /\.storage\b|issueBucketObjectUrl\(|uploadDocument\(/.test(r)) && /checkUpload\(/.test(offerRoute) && /checkUpload\(/.test(txRoute))
+  check("§H POSITIVE CONTROL — the same scan sees the Storage write and the link issuer in the one writer", /\.storage\b/.test(store) && /issueBucketObjectUrl\(/.test(store) && /uploadDocument\(/.test(store))
+
+  // ═══ §K COMPARE-AND-SET ═══════════════════════════════════════════════════════════════════════════════════════════════════════
+  section("§K an unrelated evidence write that read before an approval cannot drop it")
+  as(U_TC, "tc")
+  const k1 = await call(D, "proposeContractAddendum", { transactionId: TXN, kind: "addendum", documentId: DOC2, terms: { closing_date: "2027-07-01" } })
+  const k2 = await call(D, "proposeContractAddendum", { transactionId: TXN, kind: "addendum", documentId: DOC3, terms: { closing_date: "2027-07-02" } })
+  // The sweep's escalation reads every unattended proposal, then claims each. Between its read and its claim, an approval lands on k1
+  // (written straight onto the row, as a concurrent request would commit it). Its claim was taken from the stale read.
+  let landed = false
+  const racy = new Proxy(db() as any, { get(t, k) {
+    if (k !== "from") return t[k]
+    return (table: string) => {
+      if (table === "tasks" && !landed) {
+        landed = true
+        const row = proposalRow(k1.versionId)
+        if (row) row.evidence = { ...row.evidence, agent_review: { state: "approved", digest: "f".repeat(64), approved_by: U_AGENT, approver_agent_id: AG, approver_basis: "assigned_agent" }, agent_review_rev: String(Number(row.evidence?.agent_review_rev ?? 0) + 1) }
+      }
+      return t.from(table)
+    }
+  } })
+  await quiet(() => C.sweepAddendumSignatureRequests(racy, { now: () => new Date(Date.now() + 2 * 86_400_000), signal: async () => ({ ok: true }) }))
+  check("§K the approval that landed between the escalation's read and its write SURVIVES (the stale write matched no row: it is pinned to the approval revision it read)",
+    landed && proposalRow(k1.versionId)?.evidence?.agent_review?.state === "approved" && proposalRow(k1.versionId)?.evidence?.agent_review_rev !== undefined, proposalRow(k1.versionId)?.evidence)
+  check("§K POSITIVE CONTROL — the same sweep DID escalate the proposal nothing raced (k2)", !!proposalRow(k2.versionId)?.evidence?.attention_escalated_at)
 
   // ═══ §G WIRING ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
   section("§G wiring — the gate is inside the egress, before the claim; the UI reaches the doors")
@@ -466,6 +644,7 @@ async function main() {
   const page = code("app/dashboard/transactions/[id]/page.tsx")
   const section_ = code("app/dashboard/transactions/[id]/addendum-section.tsx")
   check("G2 THE DEAL PAGE mounts the same panel (the TC had no surface: the offers card lists an agent's own offers only)", /<AddendumSection\b/.test(page) && /<AddendumSignaturePanel\b/.test(section_))
+  check("G2 …and on a deal the panel uploads through the DEAL's door (any assigned deal, offer or not)", /\/api\/transactions\/\$\{t\.transactionId\}\/upload-document/.test(raw("app/dashboard/offers/outside-offer-threads.tsx")) && /uploadDoorFor\(/.test(ui))
   const recorded = code("app/actions/buyer-offer/record-contract-addendum.ts") + code("app/actions/seller-listing/listing-agreement-amendment.ts")
   check("G3 the EXECUTED-addendum recorders still admit no coordinator (an unapproved packet cannot modify controlling terms through them): they gate on the tenant-admin roster and never consult a TC assignment",
     /TENANT_ADMIN_USER_TYPES/.test(recorded) && !/assignedCoordinatorOn|transaction_coordinators/.test(recorded))

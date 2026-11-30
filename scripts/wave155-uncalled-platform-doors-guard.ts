@@ -55,10 +55,12 @@ const RETIRED: Retired[] = [
   { file: "app/actions/open-house-automation.ts", name: "scheduleOpenHouse", survivor: "app/actions/open-house.ts:93", survivorName: "createOpenHouse", caller: "app/dashboard/open-houses/open-houses-client.tsx" },
   { file: "app/actions/crm.ts", name: "deleteContact", survivor: "app/actions/contacts.ts:507", survivorName: "archiveContact", caller: "app/crm/page.tsx" },
   { file: "app/actions/listings.ts", name: "createListing", survivor: "app/actions/listings-kernel.ts:139", survivorName: "createListingWithSellerContact", caller: "app/components/form-wizard/FormWizard.tsx" },
-  { file: "app/actions/orchestrator.ts", name: "emitEvent", survivor: "lib/orchestrator/internal.ts:359", survivorName: "emitEventFromCron", caller: "app/actions/listing-media.ts" },
+  { file: "app/actions/orchestrator.ts", name: "emitEvent", survivor: "lib/orchestrator/internal.ts:365", survivorName: "emitEventFromCron", caller: "app/actions/listing-media.ts" },
   { file: "app/actions/ai-generate.ts", name: "generateAIText", survivor: "lib/ai/generate.ts:64", survivorName: "generateAIText", caller: "app/actions/neighborhood-reports.ts" },
   { file: "app/actions/ai-generate.ts", name: "generateChatResponse", survivor: "app/api/internal/ai-chat/route.ts:366", survivorName: "POST", caller: "app/components/shared/internal-ai-assistant.tsx", callerNeedle: "/api/internal/ai-chat" },
   { file: "app/actions/workflows.ts", name: "sendMessage", survivor: "app/actions/ai-communication-hub.ts:54", survivorName: "sendMessage", caller: "app/dashboard/communications/communications-os-client.tsx" },
+  // Wave 157 (lane 157O.3, owner D25 / W157-40): retired onto the appointment survivor after the parity probe read AT PARITY.
+  { file: "app/actions/listing-lifecycle.ts", name: "scheduleListingAppointment", survivor: "app/actions/ai-calendar-management.ts:97", survivorName: "createAppointment", caller: "app/crm/components/listing-consultation-scheduler.tsx" },
 ]
 const exportsFn = (code: string, name: string) => new RegExp(`export\\s+(?:async\\s+)?function\\s+${name}\\b|export\\s+const\\s+${name}\\b`).test(code)
 const modOf = (f: string) => f.replace(/\.(tsx?|jsx?)$/, "").replace(/\/index$/, "")
@@ -328,14 +330,18 @@ async function sectionB() {
     check("POS the tenant's own contact: one score row under the SESSION tenant, and ONE receipt", !x.threw && sc.length === 1 && sc[0].brokerage_id === B1 && receipts(m, "lifetime.engagement_score.calculate").length === 1, { x, sc, r: receipts(m, "lifetime.engagement_score.calculate").length })
   })
 
-  await guarded("scheduleListingAppointment", async () => {
-    section("§B5 · app/actions/listing-lifecycle.ts scheduleListingAppointment — kept, made safe")
-    const ll = await load("app/actions/listing-lifecycle.ts")
-    let m = as(U_AGENT); let x = await drive(() => ll.scheduleListingAppointment({ listing_id: L_X, contact_id: C_A, appointment_date: "2027-03-01", appointment_time: "10:00" }))
+  await guarded("createAppointment (listing)", async () => {
+    // Wave 157 (lane 157O.3): scheduleListingAppointment is RETIRED onto createAppointment — the same three checks, on the survivor.
+    // The date is derived from the run (10 days out — past 157M.1's seven-day lead time), never a calendar literal.
+    section("§B5 · app/actions/ai-calendar-management.ts createAppointment (listing appointment) — the retired listing scheduler's survivor")
+    const cal = await load("app/actions/ai-calendar-management.ts")
+    const start = new Date(Date.now() + 10 * 86_400_000).toISOString(), end = new Date(Date.now() + 10 * 86_400_000 + 3_600_000).toISOString()
+    const book = (listingId: string, contactId: string) => cal.createAppointment({ agentId: AG_A, contactId, listingId, title: "Listing appointment", startTime: start, endTime: end, type: "listing_appointment", brokerageId: B1 })
+    let m = as(U_AGENT); let x = await drive(() => book(L_X, C_A))
     check("NEG another tenant's listing: refused BEFORE any write — no calendar row lands under this tenant", refused(x) && T(m, "calendar_events").length === 0, { x, cal: T(m, "calendar_events").length })
-    m = as(U_AGENT); x = await drive(() => ll.scheduleListingAppointment({ listing_id: L_A, contact_id: C_X, appointment_date: "2027-03-01", appointment_time: "10:00" }))
+    m = as(U_AGENT); x = await drive(() => book(L_A, C_X))
     check("NEG another tenant's contact: refused, no calendar row", refused(x) && T(m, "calendar_events").length === 0, { x, cal: T(m, "calendar_events").length })
-    m = as(U_AGENT); x = await drive(() => ll.scheduleListingAppointment({ listing_id: L_A, contact_id: C_A, appointment_date: "2027-03-01", appointment_time: "10:00" }))
+    m = as(U_AGENT); x = await drive(() => book(L_A, C_A))
     check("POS the tenant's own listing + contact: booked (one calendar row) with ONE receipt", !x.threw && T(m, "calendar_events").length === 1 && receipts(m, "listing.appointment.schedule").length === 1, { x, cal: T(m, "calendar_events").length, r: receipts(m, "listing.appointment.schedule").length })
   })
 

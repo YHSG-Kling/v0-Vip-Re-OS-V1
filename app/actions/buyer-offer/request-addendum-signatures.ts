@@ -133,7 +133,7 @@ export async function decideAddendumAgentApproval(params: { versionId: string; d
 }
 
 /** WAVE 157 (157O.1) — RECONCILE a send the e-sign provider never confirmed, before anything is sent again. */
-export async function reconcileAddendumSignatureRequest(params: { requestId: string; finding: "sent" | "not_sent"; envelopeId?: string | null }): Promise<{ success: boolean; error?: string; status?: string }> {
+export async function reconcileAddendumSignatureRequest(params: { requestId: string; finding: "sent" | "not_sent"; envelopeId?: string | null }): Promise<{ success: boolean; error?: string; status?: string; decidedBy?: "provider" | "person" }> {
   const g = await gate()
   if (!g.ok) return { success: false, error: g.error }
   if (!isValidUUID(params.requestId)) return { success: false, error: "Invalid request ID" }
@@ -142,7 +142,7 @@ export async function reconcileAddendumSignatureRequest(params: { requestId: str
   return await ledgerSessionAction({ brokerageId: g.actor.brokerageId, action: "transaction.addendum_signature.reconcile", actor: { type: "user", userId: g.actor.userId }, subject: { type: "signature_request", id: params.requestId }, riskClass: "LEGAL", reasonCode: "HUMAN_REQUESTED", detail: { finding: params.finding } }, async () => {
     const svc = createServiceClient()
     const r = await door.reconcileAddendumSignatureRequest(svc as never, g.actor, { requestId: params.requestId, finding: params.finding, envelopeId: params.envelopeId ?? null })
-    return r.ok ? { success: true, status: r.status } : { success: false, error: r.message }
+    return r.ok ? { success: true, status: r.status, decidedBy: r.decidedBy } : { success: false, error: r.message }
   })
 }
 

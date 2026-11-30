@@ -126,9 +126,36 @@ export async function createLeadMagnetAction(input: {
   /** Wave 142 (the Forms Manager merge): who fills a CUSTOM form — buyer / seller / both — so the kernel
    *  stamps the contact type and the welcome / manager handoff fire (FORM_DECLARABLE_CONTACT_TYPES). */
   default_contact_type?: string | null
+  /** WAVE 157 (157B, ruling 2): office staff prepare this lead magnet (and its landing page) FOR one agent (users.id). The
+   *  agent's live grant is checked here; the magnet is the AGENT's (agent_id + created_by_user_id), always a DRAFT — publishing
+   *  stays the agent's (publishLeadMagnetAction) — and it is filed in the studio's delegated queue for approval and history. */
+  for_agent_user_id?: string | null
 }) {
   try {
     const ctx = await getAgentContext()
+    if (input.for_agent_user_id) {
+      if (!ctx.isAuthenticated || !ctx.brokerageId || !ctx.userId) return { success: false as const, error: "Not authenticated" }
+      const svc = createServiceClient()
+      const { resolveAgentMarketingGrant } = await import("@/lib/kernel/approval-authority")
+      const g = await resolveAgentMarketingGrant(svc as never, { brokerageId: ctx.brokerageId, staffUserId: ctx.userId, principalUserId: input.for_agent_user_id, op: "prepare", kind: "lead_magnet" })
+      if (!g.ok) return { success: false as const, error: `You can't prepare a lead magnet for this agent: ${g.reason}.` }
+      const result = await createLeadMagnet({
+        title: input.name, magnetType: input.magnet_type as Parameters<typeof createLeadMagnet>[0]["magnetType"], brokerageId: ctx.brokerageId,
+        agentId: g.principal.agentId, createdBy: g.principal.userId, description: input.description ?? "", thankYouMessage: input.thank_you_message,
+        tcpaDisclosureText: input.tcpa_text, publishState: "draft", landingContent: input.landing ?? null,
+        settings: {
+          authoring: { by: "human", requested_by: ctx.userId, generated_at: new Date().toISOString(), from_ai_copy: !!input.landing },
+          delegation: { grant_id: g.grant.grantId, preparer_user_id: ctx.userId, principal_user_id: g.principal.userId },
+        },
+      }, { client: svc as never })
+      if (!result.success || !result.magnetId) return result
+      const { prepareDelegatedAsset } = await import("@/lib/marketing/agent-delegated-work")
+      const queued = await prepareDelegatedAsset(svc as never, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType ?? null }, {
+        principalUserId: g.principal.userId, assetType: "template", grantKind: "lead_magnet", assetName: input.name, previewText: input.description ?? null,
+        sourceTable: "lead_capture_forms", sourceId: result.magnetId, tags: ["lead_magnet"],
+      })
+      return { ...result, delegatedAssetId: queued.success ? queued.assetId : null, queueError: queued.success ? null : queued.error }
+    }
     if (!ctx.brokerageId || !ctx.agentId) return { success: false as const, error: "Not authenticated" }
     const magnetType = input.magnet_type as Parameters<typeof createLeadMagnet>[0]["magnetType"]
     const declaredContactType = (FORM_DECLARABLE_CONTACT_TYPES as readonly string[]).includes(String(input.default_contact_type ?? "")) ? String(input.default_contact_type) : null

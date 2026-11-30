@@ -211,7 +211,7 @@ function eligible(): any {
 function tenantHasIdx(): any {
   return {
     eligible: false, reason: "tenant_has_idx", idxOwnerType: "brokerage",
-    idx: { status: "connected", ownerType: "brokerage" }, platformKeyPresent: true,
+    idx: { status: "credential_found", ownerType: "brokerage" }, platformKeyPresent: true,
     budget: { checked: false, degraded: false },
     detail: "RentCast was not called: this tenant has connected their own IDX Broker credentials at brokerage scope.",
   }

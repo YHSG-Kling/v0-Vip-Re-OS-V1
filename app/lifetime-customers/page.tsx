@@ -25,6 +25,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { cn } from "@/lib/utils"
 import { createClient } from "@/lib/supabase/client"
 import { toast } from "sonner"
+import { RecalculateEngagementButton } from "./recalculate-engagement-button"
 import {
   Heart,
   Sparkles,
@@ -1058,6 +1059,15 @@ export default function LifetimeCustomersPage() {
                                 <Badge variant="outline" className={badge.className}>
                                   {badge.label}
                                 </Badge>
+                                <RecalculateEngagementButton
+                                  contactId={client.id}
+                                  onScored={(s) => {
+                                    setClients((prev) => prev.map((c) => c.id === client.id
+                                      ? { ...c, client_engagement_scores: [{ ...(c.client_engagement_scores?.[0] ?? {}), engagement_score: s.engagementScore, referral_potential_score: s.referralPotentialScore } as NonNullable<PastClient["client_engagement_scores"]>[number]] }
+                                      : c))
+                                    toast.success(`Engagement score recalculated: ${s.engagementScore}`)
+                                  }}
+                                />
                               </div>
                               {transaction && (
                                 <p className="text-xs text-muted-foreground truncate">

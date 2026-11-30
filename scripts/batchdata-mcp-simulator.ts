@@ -240,17 +240,18 @@ const read = (rel: string) => stripComments(readFileSync(join(root, rel), "utf8"
     }
   }
 
-  // Token-strategy wiring — batchdata-client.ts request builders read through the
+  // Token-strategy wiring — batchdata-client.ts request builders read through the (wave 157, 157K: platformBatchDataKey, which reads
+  // resolveBatchDataToken and releases the key only by the one D04 rule)
   // resolver rather than the raw env var, for every purpose this wave touched.
   const clientSrc = read("lib/external/batchdata-client.ts")
-  const searchCallSites = (clientSrc.match(/resolveBatchDataToken\("search"\)/g) ?? []).length
-  const skipTraceCallSites = (clientSrc.match(/resolveBatchDataToken\("skip_trace"\)/g) ?? []).length
-  const listingCallSites = (clientSrc.match(/resolveBatchDataToken\("listing"\)/g) ?? []).length
+  const searchCallSites = (clientSrc.match(/platformBatchDataKey\("search"/g) ?? []).length
+  const skipTraceCallSites = (clientSrc.match(/platformBatchDataKey\("skip_trace"/g) ?? []).length
+  const listingCallSites = (clientSrc.match(/platformBatchDataKey\("listing"/g) ?? []).length
   ok(searchCallSites >= 4,     `token wiring: batchdata-client.ts reads "search" purpose at ${searchCallSites} call sites (want >= 4)`)
   ok(skipTraceCallSites >= 1,  `token wiring: batchdata-client.ts reads "skip_trace" purpose at ${skipTraceCallSites} call site(s)`)
   ok(listingCallSites >= 1,    `token wiring: batchdata-client.ts reads "listing" purpose at ${listingCallSites} call site(s)`)
   const mcpSrc = read("lib/external/batchdata-mcp.ts")
-  ok(/resolveBatchDataToken\("mcp"\)/.test(mcpSrc), "token wiring: batchdata-mcp.ts reads the \"mcp\" purpose")
+  ok(/platformBatchDataKey\("mcp"/.test(mcpSrc), "token wiring: batchdata-mcp.ts reads the \"mcp\" purpose")
 }
 
 // ─── 7. WAVE 69 — the six scraping-frozen orphan exports, wired to real readers ────────

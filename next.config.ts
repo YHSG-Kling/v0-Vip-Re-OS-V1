@@ -245,6 +245,12 @@ const nextConfig: NextConfig = {
       "./node_modules/mediabunny/dist/modules/**/*.js",
       "./node_modules/@remotion/compositor-linux-x64-gnu/**/*",
     ],
+    // WAVE 157 (lane 157D) — THE PRINT FONT RIDES WITH EVERY FUNCTION THAT RENDERS A BOOK / PRESENTATION PDF. The producers
+    // (lib/documents/artifact-pdf.ts loadPrintFont, PRINT_FONT_PATH) read the repository's own Inter (SIL OFL 1.1, OFL.txt
+    // beside it) from the function root by a runtime path the tracer cannot see; without this entry a deployed render says
+    // "screen edition (fonts not embedded)". The doors are server actions (app/actions/artifact-pdf-actions.ts) executed by
+    // the Marketing Studio page. scripts/wave157-d-guard.ts holds this entry and PRINT_FONT_PATH together.
+    "/dashboard/marketing/studio": ["./public/fonts/inter/inter-latin-wght-normal.woff2", "./public/fonts/inter/OFL.txt"],
   },
   outputFileTracingExcludes: {
     "/api/internal/remotion/**": [

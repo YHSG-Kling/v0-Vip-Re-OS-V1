@@ -110,6 +110,7 @@ import {
 import Link from "next/link"
 import { format, formatDistanceToNow } from "date-fns"
 import { toast } from "sonner"
+import { announceCrmSync, type CrmSyncOutcome } from "./crm-sync-notice"
 import { cn } from "@/lib/utils"
 import { FormWizard } from "@/app/components/form-wizard/FormWizard"
 
@@ -1108,6 +1109,9 @@ export default function CRMPage() {
       const result = await addContactNote(noteContactId, note)
       if (result.success) {
         toast.success("Note saved")
+        // The note's external-CRM mirror (W157-39, lib/crm/sync.ts syncContactNoteToCRM): a failed push is SAID, never hidden —
+        // the note itself is saved either way, and the reason names what the person can fix (their CRM connection).
+        announceCrmSync((result as { crmSync?: CrmSyncOutcome }).crmSync, toast, "note")
         // Only update activity feed if the same contact is still selected
         if (selectedContactId !== noteContactId) return
         setContactActivities(prev => [{
@@ -1763,7 +1767,7 @@ export default function CRMPage() {
                             notes: callNotes.trim() || undefined,
                           })
                           setCallSaving(false)
-                          if ((result as any).success) { toast.success("Call logged"); setCallDialogOpen(false) }
+                          if ((result as any).success) { toast.success("Call logged"); announceCrmSync((result as { crmSync?: CrmSyncOutcome }).crmSync, toast, "call"); setCallDialogOpen(false) }
                           else toast.error((result as any)?.error ?? "Could not log the call")
                         }}
                       >

@@ -24,7 +24,7 @@ import {
 import { Calendar, Loader2, ClipboardCheck, Sparkles, Check } from "lucide-react"
 import { toast } from "sonner"
 import { createAppointment, suggestAppointmentSlots } from "@/app/actions/ai-calendar-management"
-import { earliestListingAppointmentAt, LISTING_APPOINTMENT_MIN_FULL_DAYS } from "@/lib/home-value/listing-appointment"
+import { earliestListingAppointmentAt, formatFirstEligibleListingDay, LISTING_APPOINTMENT_RULE_PLAIN } from "@/lib/home-value/listing-appointment"
 
 interface Props {
   contactId: string
@@ -301,7 +301,7 @@ export function ListingConsultationScheduler({ contactId, contactName, agentId, 
               <div className="rounded-md border border-amber-300 bg-amber-50 p-3 space-y-2 text-sm dark:bg-amber-950/30">
                 <p className="text-amber-900 dark:text-amber-200">{needsException}</p>
                 <p className="text-xs text-muted-foreground">
-                  Normal listing appointments are at least {LISTING_APPOINTMENT_MIN_FULL_DAYS} full days out. Book this one only if the seller really wants the earlier meeting.
+                  Normal listing appointments are {LISTING_APPOINTMENT_RULE_PLAIN} — the first normal day is {formatFirstEligibleListingDay(new Date(), Intl.DateTimeFormat().resolvedOptions().timeZone)}. Book this one only if the seller really wants the earlier meeting.
                 </p>
                 <label className="flex items-center gap-2 text-xs">
                   <input type="checkbox" checked={snAck} onChange={(e) => setSnAck(e.target.checked)} />

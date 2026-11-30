@@ -1,6 +1,4 @@
--- WRITTEN, NOT APPLIED (wave 157, lane 157G). Additive: one new table, its indexes, row security with one tenant SELECT
--- policy. No existing table, column, constraint or policy is changed. Needs no owner-privileged role beyond the
--- integrator's usual migration role (CREATE TABLE / CREATE POLICY on public).
+-- APPLIED LIVE 2026-11-30 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) (wave 157, lane 157G) — applied by the integrator (additive: one new table, its indexes and row security with one tenant SELECT policy; read back: 12 columns, row security on).
 --
 -- m1125 — A CLONED VOICE IS USED ONLY UNDER A RECORDED, REVOCABLE CONSENT (owner ruling 157G-4: "agent consent for cloned
 -- voice and likeness … revocation"). Before this, the only "licence" for an ElevenLabs Instant Voice Clone was inferred:

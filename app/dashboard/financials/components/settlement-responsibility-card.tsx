@@ -30,13 +30,14 @@ export function SettlementResponsibilityCard({ title = "Commission settlement â€
   const [message, setMessage] = useState<string | null>(null)
   const [form, setForm] = useState<{ tx: string; edge: string; amount: string; method: string; paidOn: string; reference: string; proof: string } | null>(null)
   const [pending, startTransition] = useTransition()
+  const [page, setPage] = useState(0)
 
-  const load = () => startTransition(async () => {
-    const r = await getCommissionSettlementViewAction()
+  const load = (p: number = page) => startTransition(async () => {
+    const r = await getCommissionSettlementViewAction({ page: p })
     if (!r.success) { setMessage(r.error); return }
     setView(r)
   })
-  useEffect(load, [])
+  useEffect(() => load(0), [])
 
   const submit = () => form && startTransition(async () => {
     const r = await recordCommissionSettlementPaymentAction({
@@ -58,7 +59,10 @@ export function SettlementResponsibilityCard({ title = "Commission settlement â€
     if (r.success) load()
   })
 
-  if (view && view.rows.length === 0) return null
+  if (view && view.total === 0) return null
+  const first = view ? view.page * view.pageSize + 1 : 0
+  const last = view ? Math.min(view.total, (view.page + 1) * view.pageSize) : 0
+  const go = (p: number) => { setPage(p); load(p) }
   return (
     <Card>
       <CardHeader>
@@ -69,15 +73,22 @@ export function SettlementResponsibilityCard({ title = "Commission settlement â€
       </CardHeader>
       <CardContent className="space-y-4 text-sm">
         {!view ? <p className="text-muted-foreground">Loadingâ€¦</p> : null}
+        {view ? (
+          <div className="flex items-center gap-2 text-muted-foreground">
+            <span>Showing closings {first}â€“{last} of {view.total}</span>
+            <Button size="sm" variant="ghost" disabled={pending || view.page === 0} onClick={() => go(view.page - 1)}>Previous</Button>
+            <Button size="sm" variant="ghost" disabled={pending || last >= view.total} onClick={() => go(view.page + 1)}>Next</Button>
+          </div>
+        ) : null}
         {(view?.rows ?? []).map((row) => (
           <div key={row.transactionId} className="rounded-md border p-3 space-y-2">
             <p className="font-medium">{row.propertyAddress ?? "Closing"}</p>
             {row.findings.map((f) => <p key={f} className="text-amber-700">{f}</p>)}
             <table className="w-full">
-              <thead><tr className="text-left text-muted-foreground"><th>Owed to</th><th className="text-right">Amount</th><th>Paid by</th><th>Status</th></tr></thead>
+              <thead><tr className="text-left text-muted-foreground"><th>Owed to</th><th className="text-right">Amount</th><th>Paid by</th><th>Who issues the 1099 (brokerage record)</th><th>Status</th></tr></thead>
               <tbody>
                 {row.obligations.map((o) => (
-                  <tr key={o.key}><td>{o.payee}</td><td className="text-right">{usd(o.amountCents)}</td><td>{o.payer}</td><td><Badge variant={o.status === "paid" ? "default" : "secondary"}>{STATUS_WORDS[o.status] ?? o.status}</Badge></td></tr>
+                  <tr key={o.key}><td>{o.payee}</td><td className="text-right">{usd(o.amountCents)}</td><td>{o.payer}</td><td>{o.taxRecord}</td><td><Badge variant={o.status === "paid" ? "default" : "secondary"}>{STATUS_WORDS[o.status] ?? o.status}</Badge></td></tr>
                 ))}
               </tbody>
             </table>

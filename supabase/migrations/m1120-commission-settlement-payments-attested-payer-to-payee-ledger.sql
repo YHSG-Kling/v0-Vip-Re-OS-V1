@@ -1,5 +1,4 @@
--- WRITTEN, NOT APPLIED (wave 157, lane 157F) — the integrator applies it. Additive: one new table, its indexes, an append-only trigger
--- and row security. No existing table, column or policy changes.
+-- APPLIED LIVE 2026-11-30 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) (wave 157, lane 157F) — applied by the integrator (additive: one new table, its indexes, an append-only trigger and row security, plus one nullable column and its CHECK on commission_distributions; read back: 25 columns, row security on, the trigger present, team_line_role present).
 --
 -- m1120 — THE COMMISSION SETTLEMENT PAYMENTS LEDGER: WHO ACTUALLY PAID WHOM (owner ruling D15, 2026-11-30: "add setting if the
 -- brokerage pays the team and agents or brokerage pays the individual agents and teams and the team pays their agents").
@@ -14,16 +13,18 @@
 -- app/actions/commission-policy/payout-topology.ts (session tenant; finance admin for brokerage legs, the paying team's lead for
 -- team legs). READERS: the same module's loadSettlementGraph (the finance screens, the payout sweep exclusion in
 -- lib/commission/payment-tracker.ts, the team-paid gate in lib/kernel/financial.ts markCommissionPaid / initiateCommissionPayout).
--- Before this is applied every reader treats the table as empty and every writer refuses by name ("m1120 is not applied").
+-- On a database this migration has not reached, every reader treats the table as empty and every writer refuses by name.
 --
 -- Row security: a tenant's finance admins read every row; a team lead reads the rows of the team they lead; an agent reads the rows
 -- paid to them. No authenticated write policy: writes go through the gated service client. Owner-privileged: no (ordinary DDL).
 -- Rollback (owner SQL, destructive): DROP TABLE public.commission_settlement_payments; DROP FUNCTION public.commission_settlement_payments_append_only();
+-- ALTER TABLE public.commission_distributions DROP CONSTRAINT commission_distributions_team_line_role_check, DROP COLUMN team_line_role;
 
 CREATE TABLE IF NOT EXISTS public.commission_settlement_payments (
   id                  uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  brokerage_id        uuid NOT NULL REFERENCES public.brokerages(id) ON DELETE CASCADE,
-  transaction_id      uuid NOT NULL REFERENCES public.transactions(id) ON DELETE CASCADE,
+  -- RESTRICT, not CASCADE: an append-only money ledger states that a closing record is never irreversibly deleted under it.
+  brokerage_id        uuid NOT NULL REFERENCES public.brokerages(id) ON DELETE RESTRICT,
+  transaction_id      uuid NOT NULL REFERENCES public.transactions(id) ON DELETE RESTRICT,
   edge_key            text NOT NULL,
   leg                 text NOT NULL CHECK (leg IN ('brokerage_to_payee', 'brokerage_to_team', 'team_to_member')),
   payer_type          text NOT NULL CHECK (payer_type IN ('brokerage', 'team')),
@@ -61,7 +62,7 @@ CREATE INDEX IF NOT EXISTS commission_settlement_payments_payee_idx ON public.co
 
 -- APPEND-ONLY: money that moved is never edited away. The one permitted change is the payee confirming receipt.
 CREATE OR REPLACE FUNCTION public.commission_settlement_payments_append_only() RETURNS trigger
-LANGUAGE plpgsql AS $$
+LANGUAGE plpgsql SET search_path = public AS $$
 BEGIN
   IF TG_OP = 'DELETE' THEN
     RAISE EXCEPTION 'commission_settlement_payments is append-only: record a reversal instead of deleting a payment';
@@ -96,3 +97,15 @@ CREATE POLICY service_role_commission_settlement_payments ON public.commission_s
 
 COMMENT ON TABLE public.commission_settlement_payments IS
   'Wave 157F (D15): attested EXTERNAL commission payments along the settlement-responsibility graph (brokerage -> team / agent / referral partner, team -> member). Never a platform transfer. Append-only; reversals are new rows. Writer: lib/commission/settlement-ledger.ts.';
+
+-- THE TEAM'S SHARE vs A MEMBER'S OWN SPLIT (wave 157F, item 3). Both are distribution_type 'team_member' and, for a team lead who
+-- also sells, both name the lead's agents.id — the persisted row could not tell them apart. The calculator knows
+-- (lib/commission/waterfall/08-team-split.ts: the team-lead override vs a team_members split) and now writes which one it is.
+-- NULL = a row written before this column (readers fall back, said). Writer: lib/commission/waterfall/11-validate-persist.ts
+-- (named only on rows that carry it; before this is applied the insert is retried without it — never a refused calculation).
+ALTER TABLE public.commission_distributions ADD COLUMN IF NOT EXISTS team_line_role text;
+ALTER TABLE public.commission_distributions DROP CONSTRAINT IF EXISTS commission_distributions_team_line_role_check;
+ALTER TABLE public.commission_distributions ADD CONSTRAINT commission_distributions_team_line_role_check
+  CHECK (team_line_role IS NULL OR (distribution_type = 'team_member' AND team_line_role IN ('team_share', 'member_split')));
+COMMENT ON COLUMN public.commission_distributions.team_line_role IS
+  'Wave 157F: team_share = the team-lead override (the TEAM''s share); member_split = a team_members split paid to that agent personally. NULL = written before m1120.';

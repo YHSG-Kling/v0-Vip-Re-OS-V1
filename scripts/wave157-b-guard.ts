@@ -81,8 +81,6 @@ const BY_SPEC: Record<string, string> = {
   "@/lib/kernel/events": "export const KernelEvent = new Proxy({}, { get(_, k) { return String(k) } })",
   "@/lib/marketing/qr-asset-linker": "export async function linkQrToAsset(){}; export async function unlinkQrFromAsset(){}; export async function getAssetQrLinks(){}; export async function getQrCodePerformance(){}; export async function listAvailableQrCodes(){ return [] }",
   "@/lib/platform/acting-context": "export async function resolveWriteContext(){ throw new Error('not on this path') }; export function decideClaimedTenant(){ return null }; export async function resolveActingContext(){ throw new Error('not on this path') }",
-  "@/lib/marketing/tracked-qr": "export async function renderQrPng(){ throw new Error('not on this path') }; export const isQrDestinationType = () => false; export const isQrPurpose = () => false",
-  "@/lib/marketing/qr-governance": "export async function mintGovernedQr(){ throw new Error('not on this path') }",
 }
 const dataUrl = (code: string) => `data:text/javascript,${encodeURIComponent(code)}`
 function aliasPath(rel: string): string | null {
@@ -161,6 +159,8 @@ function world(): MemClient {
       { id: u("6", 3), brokerage_id: B1, agent_user_id: U_B1A2, created_by: U_B1A2, asset_type: "graphic", asset_name: "Bo flyer", preview_text: "Bo's flyer", approval_status: "pending", visibility_scope: "agent",
         metadata: { delegation: { grant_id: u("9", 9), membership_id: u("4", 99), principal_user_id: U_B1A2, principal_agent_id: AG_B1A2, preparer_user_id: U_SOLO, preparer_name: "Sam Test", tenant_id: B1, scope_kind: "tenant", office_id: null, team_id: null, state: "draft", version: null, approvals: [], history: [] } } },
     ],
+    newsletter_campaigns: [], newsletter_scheduled_sends: [], newsletter_sends: [], ai_video_projects: [], agent_voice_profiles: [], agent_voice_consents: [], agent_avatar_assets: [],
+    ai_identity_profiles: [], ai_isa_settings: [], qr_codes: [], lead_capture_forms: [], lifecycle_events: [], marketing_campaign_touchpoints: [], marketing_attribution_credits: [],
     marketing_campaigns: [], listings: [], social_posts: [], social_media_accounts: [], notifications: [], agent_action_ledger: [], brokerage_settings: [],
     user_role_assignments: [], transaction_coordinators: [], transactions: [], transaction_assignments: [], marketing_asset_qr_links: [], tenant_policy_versions: [],
   }, { uuidIds: true, stampCreatedAt: true, unique: { agent_action_ledger: [["idempotency_key"]] } })
@@ -256,7 +256,7 @@ async function main() {
   const forA2 = await call(studio, "createAsset", { forAgentUserId: U_A2, assetType: "graphic", assetName: "x", previewText: "x" })
   check("W157-02 NEG · the staff cannot prepare for another office's agent (no grant) — refused", forA2?.success === false && T("marketing_assets").length === n0, forA2)
   const list = await call(studio, "getDelegatedMarketingWork")
-  const seen = [...(list?.asPreparer ?? []), ...(list?.asPrincipal ?? []), ...(list?.asTeamLead ?? [])]
+  const seen = [...(list?.asPreparer ?? []), ...(list?.asPrincipal ?? []), ...(list?.asTeamLead ?? []), ...(list?.asOversight ?? [])]
   check("W157-02 POS · the staff's work list shows the piece they may work on (Ann's)", list?.success === true && seen.some((r: any) => r.id === camp?.asset?.id) && (list?.canPrepareFor ?? []).map((p: any) => p.userId).join() === U_A1, list)
   check("W157-02 NEG · the staff's list shows NOTHING of office South (Abe's piece), and no cost / commission / secret field", !seen.some((r: any) => r.id === u("6", 2)) && seen.every((r: any) => !("cost_usd" in r) && !Object.keys(r).some((k) => /commission|gci|payout|token|secret/i.test(k))), seen.map((r: any) => ({ id: r.id, keys: Object.keys(r) })))
   as(U_MKT2)
@@ -407,6 +407,199 @@ async function main() {
   check("NEG · after the agent leaves the tenant the helper's grant is dead (no agent to prepare for, nothing listed)", f4?.success === true && (helperList?.canPrepareFor ?? []).length === 0 && (helperList?.asPreparer ?? []).length === 0, helperList)
   check("NEG · tenant cancellation does not leak drafts to another owner: the new tenant's seats see none of the old tenant's drafts", [...(movedList?.asPrincipal ?? []), ...(xl?.asPrincipal ?? []), ...(xl?.asPreparer ?? [])].length === 0 && asset(f4?.asset?.id)?.brokerage_id === B1, { movedList, xl })
 
+  // ═══ ROUND 2 · SEND — the agent's separate `send` authorization on the EXISTING newsletter rail ═══════════════════════════
+  section("Send · a delegated newsletter goes out only on the agent's send grant + approved version; stale → returned, 0 sends")
+  const lm = await quiet(() => load("app/actions/lead-magnets-actions.ts"))
+  const sr = await quiet(() => load("lib/did/speech-route.ts"))
+  const attr = await quiet(() => load("lib/marketing/attribution.ts"))
+  const nlFlow = async (ops: string[]) => {
+    fresh(U_SOLO)
+    const g = await call(registry, "grantMarketingDelegation", { memberUserId: U_HELP, actsFor: "agent", principalUserId: U_SOLO, ops, kinds: ["newsletter"] })
+    as(U_HELP)
+    const p = await call(studio, "createAsset", { forAgentUserId: U_SOLO, assetType: "newsletter", assetName: "Spring market letter", previewText: "Inventory is up 8% this spring. Here is what that means for you." })
+    await call(studio, "submitDelegatedMarketingAsset", p?.asset?.id)
+    as(U_SOLO); const a = await call(studio, "approveAsset", p?.asset?.id)
+    as(U_HELP)
+    const q = await call(studio, "queueDelegatedNewsletterSendAction", p?.asset?.id, { sendAt: iso(3600e3) })
+    return { g, p, a, q, nl: () => T("newsletter_campaigns").find((n) => n.id === q?.newsletterId) }
+  }
+  const noSend = await nlFlow(["prepare", "edit", "submit"])
+  check("NEG · without the agent's `send` grant the helper cannot queue the newsletter — refused, 0 newsletter rows", noSend.a?.success === true && noSend.q?.success === false && T("newsletter_campaigns").length === 0, noSend.q)
+  const ok = await nlFlow(["prepare", "edit", "submit", "send"])
+  const nl = ok.nl()
+  check("POS · with `send` the helper queues the agent-approved newsletter on the existing rail UNDER THE AGENT (agent_id, created_by) — ledger row too", ok.q?.success === true && nl?.agent_id === AG_SOLO && nl?.created_by === U_SOLO && nl?.status === "scheduled" && nl?.approval_status === "approved" && T("newsletter_scheduled_sends").some((x) => x.newsletter_id === nl?.id), { q: ok.q, nl })
+  const vOk = work.delegatedQueueVerdict ? await quiet(() => work.delegatedQueueVerdict(G.__B.service(), nl, new Date(), "newsletter_campaigns")) : null
+  check("CONTROL · at send time, grant live + version approved → the newsletter cron's check admits it", vOk?.verdict === "admitted", vOk)
+  // a REAL sent receipt is visible to the preparer and to the agent
+  if (nl) { nl.status = "sent"; G.__B.mem.tables.newsletter_sends.push({ id: u("7", 1), brokerage_id: B1, campaign_id: nl.id, contact_id: u("c", 31), status: "delivered", sent_at: iso(0) }) }
+  const recH = (await call(studio, "getDelegatedMarketingWork"))?.asPreparer?.find((r: any) => r.id === ok.p?.asset?.id)?.receipts ?? []
+  as(U_SOLO); const recA = (await call(studio, "getDelegatedMarketingWork"))?.asPrincipal?.find((r: any) => r.id === ok.p?.asset?.id)?.receipts ?? []
+  check("POS · the real send receipt (status sent, 1 delivered) is on the work list for the preparer AND the agent", recH.some((x: any) => x.channel === "email:newsletter" && x.status === "sent" && x.delivered === 1) && recA.some((x: any) => x.status === "sent" && x.delivered === 1), { recH, recA })
+  if (nl) nl.status = "scheduled"
+  for (const [label, mutate] of [
+    ["the helper's seat is SUSPENDED", () => { G.__B.mem.tables.users.find((r: Row) => r.id === U_HELP).status = "suspended" }],
+    ["the grant EXPIRED", () => { const gl = T("organization_members").find((m) => m.user_id === U_HELP)?.permissions?.marketing_agent_grants; if (Array.isArray(gl) && gl.length) gl[gl.length - 1].expires_at = iso(-60e3) }],
+    ["the newsletter was EDITED after approval", async (f: any) => { as(U_HELP); await call(studio, "editDelegatedMarketingAsset", f.p?.asset?.id, { previewText: "Inventory is up 9%." }) }],
+  ] as Array<[string, (f: any) => unknown]>) {
+    const f = await nlFlow(["prepare", "edit", "submit", "send"])
+    await mutate(f)
+    const n = f.nl()
+    const v = n && n.status === "scheduled" && work.delegatedQueueVerdict ? await quiet(() => work.delegatedQueueVerdict(G.__B.service(), n, new Date(), "newsletter_campaigns")) : { verdict: n?.status === "draft" ? "returned" : "none" }
+    check(`NEG · ${label} → the newsletter is RETURNED to the agent (draft + notice), 0 sends`, v?.verdict === "returned" && f.nl()?.status === "draft" && T("newsletter_sends").length === 0 && T("notifications").some((x) => x.user_id === U_SOLO && x.type === "marketing.delegated.returned"), { v, status: f.nl()?.status })
+  }
+  const fr = await nlFlow(["prepare", "edit", "submit", "send"])
+  as(U_SOLO)
+  const rvN = await call(registry, "revokeMarketingDelegation", { memberUserId: U_HELP, actsFor: "agent", grantId: fr.g?.grantId, reason: "left" })
+  check("NEG · REVOKING the grant returns its queued newsletter to the agent at once (0 sends)", rvN?.success === true && rvN?.returnedPosts === 1 && fr.nl()?.status === "draft", { rvN, st: fr.nl()?.status })
+  const nlCron = stripComments(raw("app/api/cron/publish-newsletters/route.ts"))
+  const iV = nlCron.indexOf('delegatedQueueVerdict(svc as never, c, new Date(), "newsletter_campaigns")'), iP = nlCron.indexOf("await publishCampaign(svc, c)")
+  check("the newsletter send cron runs the SAME execution check before publishCampaign (stripped source)", iV > 0 && iP > iV, { iV, iP })
+  check("POSITIVE CONTROL · the order rule sees a check placed after the send as wrong", (() => { const x = "await publishCampaign(svc, c)\ndelegatedQueueVerdict(svc as never, c, new Date(), \"newsletter_campaigns\")"; return !(x.indexOf("delegatedQueueVerdict(") > 0 && x.indexOf("await publishCampaign") > x.indexOf("delegatedQueueVerdict(")) })())
+
+  // ═══ ROUND 2 · SPEND — a paid render for the agent; ad money stays with the spend rule ═══════════════════════════════════
+  section("Spend · a staff-prepared video renders as THE AGENT only with the agent's spend grant + approved script; licence still decides")
+  const VP = u("8", 1), VP_X = u("8", 2)
+  const videoFlow = async (ops: string[]) => {
+    fresh(U_SOLO)
+    G.__B.mem.tables.ai_video_projects.push({ id: VP, brokerage_id: B1, agent_id: AG_SOLO }, { id: VP_X, brokerage_id: B1, agent_id: AG_B1A2 })
+    G.__B.mem.tables.agent_voice_profiles.push({ id: u("8", 11), agent_id: AG_SOLO, brokerage_id: B1, elevenlabs_voice_id: "vSAMclone00000000001", training_status: "ready", is_default: true }, { id: u("8", 12), agent_id: AG_B1A2, brokerage_id: B1, elevenlabs_voice_id: "vBOclone000000000002", training_status: "ready", is_default: true })
+    const g = await call(registry, "grantMarketingDelegation", { memberUserId: U_HELP, actsFor: "agent", principalUserId: U_SOLO, ops, kinds: ["script", "video"] })
+    as(U_HELP)
+    const p = await call(studio, "createAsset", { forAgentUserId: U_SOLO, assetType: "script", assetName: "Market minute", previewText: "Hi, I'm Sam. Here's this week's shore market in sixty seconds." })
+    await call(studio, "submitDelegatedMarketingAsset", p?.asset?.id)
+    as(U_SOLO); await call(studio, "approveAsset", p?.asset?.id)
+    return { g, p }
+  }
+  const auth = (assetId: string, script: string, project = VP) => work.authorizeDelegatedRender ? quiet(() => work.authorizeDelegatedRender(G.__B.service(), { brokerageId: B1, staffUserId: U_HELP, principalUserId: U_SOLO, assetId, videoProjectId: project, script })) : Promise.resolve(null)
+  const v0f = await videoFlow(["prepare", "edit", "submit"])
+  const noSpend = await auth(v0f.p?.asset?.id, "Hi, I'm Sam. Here's this week's shore market in sixty seconds.")
+  check("NEG · a render is a paid act: with only the prepare grant the helper's render request is refused (nothing rendered or charged)", noSpend?.ok === false && noSpend?.status === 403, noSpend)
+  const v1f = await videoFlow(["prepare", "edit", "submit", "spend"])
+  const okR = await auth(v1f.p?.asset?.id, "Hi, I'm Sam. Here's this week's shore market in sixty seconds.")
+  check("POS · with the agent's `spend` grant + the agent-approved script, the render is authorized and THE AGENT is the speaker", okR?.ok === true && okR?.speakerUserId === U_SOLO && okR?.principalAgentId === AG_SOLO, okR)
+  const altered = await auth(v1f.p?.asset?.id, "Hi, I'm Sam. Guaranteed sale in 30 days!")
+  const otherProj = await auth(v1f.p?.asset?.id, "Hi, I'm Sam. Here's this week's shore market in sixty seconds.", VP_X)
+  check("NEG · a script other than the approved one, or another agent's video project, is refused", altered?.ok === false && altered?.status === 409 && otherProj?.ok === false && otherProj?.status === 403, { altered, otherProj })
+  if (sr.resolveVoiceOwnership && sr.chooseSpeechRoute) {
+    const svcR = G.__B.service()
+    const route = async (voiceId: string, speaker: string) => sr.chooseSpeechRoute({ voice: await sr.resolveVoiceOwnership(svcR, { voiceId, speakerUserId: speaker, tenantId: B1 }), tenantId: B1, speakerUserId: speaker, elevenLabsKeyConfigured: true, didConfigured: true, needsAudioFile: true })
+    // INTEGRATION (lanes 157B + 157G, second round): a cloned voice now needs the agent's own RECORDED consent (m1125,
+    // lib/did/voice-consent.ts). A grant to prepare, or even to spend, is not that consent — so before the agent has
+    // recorded it, the staff-prepared render is refused by lane G's check, with the agent as the speaker.
+    const beforeConsent = await route("vSAMclone00000000001", U_SOLO)
+    check("NEG · the agent's clone with NO recorded voice consent is refused even with the agent as speaker — a marketing grant is not a voice consent", beforeConsent?.ok === false, beforeConsent)
+    G.__B.mem.tables.agent_voice_consents.push({ id: u("8", 21), brokerage_id: B1, agent_id: AG_SOLO, elevenlabs_voice_id: "vSAMclone00000000001", consent_version: "fixture", wording_status: "pending_owner_counsel_approval", consented_by_user_id: U_SOLO, consented_at: new Date().toISOString(), source: "confirmation", revoked_at: null, revoked_by_user_id: null })
+    const asAgent = await route("vSAMclone00000000001", U_SOLO)
+    const asStaff = await route("vSAMclone00000000001", U_HELP)
+    const otherVoice = await route("vBOclone000000000002", U_SOLO)
+    check("POS · lane G's speech route admits the agent's OWN licensed clone when the agent is the speaker", asAgent?.ok === true, asAgent)
+    check("CONTROL · the same voice with the STAFF member as speaker is refused by lane G (why the agent must be the speaker)", asStaff?.ok === false, asStaff)
+    check("NEG · staff can never render another agent's voice for this agent — lane G refuses it", otherVoice?.ok === false, otherVoice)
+    G.__B.mem.tables.agent_voice_profiles.find((r: Row) => r.agent_id === AG_SOLO).training_status = "failed"
+    const unlicensed = await route("vSAMclone00000000001", U_SOLO)
+    check("NEG · a voice the agent has not licensed (clone not ready) is refused even for the agent's own render", unlicensed?.ok === false, unlicensed)
+  } else check("lane G speech route loadable", false, "lib/did/speech-route.ts absent")
+  const didSrc = stripComments(raw("app/api/did/generate-video/route.ts"))
+  const iAuth = didSrc.indexOf("authorizeDelegatedRender("), iVoice = didSrc.indexOf("resolveVoiceOwnership(ownershipReader, { voiceId: String(elevenlabs_voice_id), speakerUserId,")
+  check("the D-ID route authorizes a delegated render and then resolves voice / likeness for THAT speaker (stripped source)", iAuth > 0 && iVoice > iAuth && /speakerUserId = delegated\.speakerUserId/.test(didSrc) && !/speakerUserId: auth\.userId/.test(didSrc), { iAuth, iVoice })
+  check("POSITIVE CONTROL · the rule sees a route that still speaks as the session seat", /speakerUserId: auth\.userId/.test("resolveVoiceOwnership(r, { voiceId, speakerUserId: auth.userId ?? null })"))
+  if (aa.loadMarketingApproverFacts && aa.decideMarketingApproval) {
+    fresh(U_BROKER)
+    G.__B.mem.tables.contacts.find((c: Row) => c.id === C_A1).tc_user_id = U_TC
+    G.__B.mem.tables.contacts.find((c: Row) => c.id === C_A1).compliance_officer_id = U_CO
+    const scope = { brokerageId: B2, ownerUserId: U_A1, teamId: null, ownerLocationId: L1, ownerTeamIds: [T1], actsFor: null, contactId: C_A1, transactionId: null }
+    const f = async (id: string, t: string) => quiet(() => aa.loadMarketingApproverFacts(G.__B.service(), { userId: id, brokerageId: B2, userType: t }))
+    check("NEG · AD MONEY is not the grant's `spend`: an assigned TC and an assigned compliance officer are refused spend_publication", aa.decideMarketingApproval(await f(U_TC, "tc"), scope, "spend_publication").ok === false && aa.decideMarketingApproval(await f(U_CO, "compliance_officer"), scope, "spend_publication").ok === false)
+  }
+
+  // ═══ ROUND 2 · KINDS — QR art owned by the agent; a lead magnet (with its landing page) for the agent ══════════════════
+  section("Kinds · QR art files to THE AGENT in the QR registry; a lead magnet + landing page is the agent's draft")
+  fresh(U_SOLO)
+  process.env.NEXT_PUBLIC_APP_URL = process.env.NEXT_PUBLIC_APP_URL || "https://app.example.test"
+  await call(registry, "grantMarketingDelegation", { memberUserId: U_HELP, actsFor: "agent", principalUserId: U_SOLO, kinds: ["qr", "lead_magnet", "graphic"] })
+  as(U_HELP)
+  const qr = await call(studio, "createAsset", { forAgentUserId: U_SOLO, assetType: "qr", assetName: "Sam open house sign", qrTargetUrl: `${process.env.NEXT_PUBLIC_APP_URL}/open-house/shore-cottage` })
+  const code = T("qr_codes").find((c) => c.id === qr?.qrCodeId)
+  check("POS · QR art for the agent is minted in the ONE QR registry with OWNER = the agent (scans attribute to the agent), preparer recorded", qr?.success === true && code?.agent_id === AG_SOLO && code?.created_by_user_id === U_HELP && asset(qr?.asset?.id)?.metadata?.delegation?.grant_kind === "qr", { qr, code })
+  const qrBefore = T("qr_codes").length
+  const qrBo = await call(studio, "createAsset", { forAgentUserId: U_B1A2, assetType: "qr", assetName: "Bo sign", qrTargetUrl: `${process.env.NEXT_PUBLIC_APP_URL}/x` })
+  check("NEG · no grant for another agent → no QR is minted for them (0 codes)", qrBo?.success === false && T("qr_codes").length === qrBefore, qrBo)
+  const mag = await call(lm, "createLeadMagnetAction", { name: "Shore buyers' alert", magnet_type: "listing_alert", description: "Get new shore listings first.", for_agent_user_id: U_SOLO })
+  const form = T("lead_capture_forms").find((f) => f.id === mag?.magnetId)
+  check("POS · the helper prepares a lead magnet + landing page through ITS existing door: the agent's (agent_id, owner), a DRAFT, queued in the studio", mag?.success === true && form?.agent_id === AG_SOLO && form?.created_by_user_id === U_SOLO && form?.is_active === false && form?.settings?.delegation?.preparer_user_id === U_HELP && !!mag?.delegatedAssetId && asset(mag?.delegatedAssetId)?.source_id === mag?.magnetId, { mag, form })
+  const magN = T("lead_capture_forms").length
+  const magBo = await call(lm, "createLeadMagnetAction", { name: "x", magnet_type: "listing_alert", for_agent_user_id: U_B1A2 })
+  check("NEG · a lead magnet for an agent the helper holds no grant for is refused (0 forms)", magBo?.success === false && T("lead_capture_forms").length === magN, magBo)
+
+  // ═══ ROUND 2 · ONE QUEUE — search, history, ROI on the agent, admin scope ═════════════════════════════════════════════
+  section("Queue · search / filter, visible history, ROI lands on the agent, an admin sees only what their scope reaches")
+  const wl = await call(studio, "getDelegatedMarketingWork", { kind: "qr" })
+  const wlAll = await call(studio, "getDelegatedMarketingWork")
+  check("POS · filter by kind narrows the queue (qr → only the QR piece) while the unfiltered list has more", (wl?.asPreparer ?? []).length === 1 && wl.asPreparer[0].kind === "qr" && (wlAll?.asPreparer ?? []).length >= 2, { f: (wl?.asPreparer ?? []).map((r: any) => r.kind), all: (wlAll?.asPreparer ?? []).map((r: any) => r.kind) })
+  const wlQ = await call(studio, "getDelegatedMarketingWork", { q: "buyers' alert" })
+  check("POS · text search finds the lead magnet by its name", (wlQ?.asPreparer ?? []).length === 1 && wlQ.asPreparer[0].kind === "lead_magnet", (wlQ?.asPreparer ?? []).map((r: any) => r.name))
+  const hp = await call(studio, "createAsset", { forAgentUserId: U_SOLO, assetType: "graphic", assetName: "History flyer", previewText: "v1" })
+  await call(studio, "editDelegatedMarketingAsset", hp?.asset?.id, { previewText: "v2" }); await call(studio, "submitDelegatedMarketingAsset", hp?.asset?.id)
+  const hist = (await call(studio, "getDelegatedMarketingWork", { q: "History flyer" }))?.asPreparer?.[0]?.history ?? []
+  check("POS · the revision history is visible on the item (prepared → edited → submitted, with versions)", hist.map((h: any) => h.event).join(">") === "prepared>edited>submitted" && hist.every((h: any) => "version" in h), hist)
+  // ROI: a delegated piece rides the AGENT's campaign; a closed deal's credit lands on that campaign → the agent, never the preparer
+  const CAMP = u("9", 31), CAMP_STAFF = u("9", 32), TXR = u("d", 31), CX = u("c", 31)
+  G.__B.mem.tables.marketing_campaigns.push({ id: CAMP, brokerage_id: B1, agent_user_id: U_SOLO, campaign_name: "Sam spring", status: "live" }, { id: CAMP_STAFF, brokerage_id: B1, agent_user_id: U_HELP, campaign_name: "Hana own", status: "live" })
+  const onStaffCamp = await call(studio, "createAsset", { forAgentUserId: U_SOLO, assetType: "graphic", assetName: "x", previewText: "x", campaignId: CAMP_STAFF })
+  check("NEG · a delegated piece cannot ride the PREPARER's campaign (its results would credit the staff member) — refused", onStaffCamp?.success === false, onStaffCamp)
+  const roiP = await call(studio, "createAsset", { forAgentUserId: U_SOLO, assetType: "graphic", assetName: "ROI flyer", previewText: "Shore cottage, open Sunday.", campaignId: CAMP })
+  G.__B.mem.tables.transactions.push({ id: TXR, brokerage_id: B1, status: "closed", deleted_at: null, contact_id: CX, buyer_contact_id: null, seller_contact_id: null, contract_date: iso(-20 * 864e5), close_date: iso(-864e5), commission_amount: 9000, estimated_commission: 9000, agent_id: AG_SOLO })
+  G.__B.mem.tables.marketing_campaign_touchpoints.push({ id: u("9", 41), brokerage_id: B1, campaign_id: asset(roiP?.asset?.id)?.campaign_id ?? null, contact_id: CX, sent_at: iso(-30 * 864e5) })
+  const ar = attr.attributeTransactionSafe ? await drive(() => attr.attributeTransactionSafe(G.__B.service(), TXR)) : null
+  const credits = T("marketing_attribution_credits").filter((c) => c.transaction_id === TXR)
+  const owners = [...new Set(credits.map((c) => T("marketing_campaigns").find((m) => m.id === c.campaign_id)?.agent_user_id))]
+  check("POS · ROI: the existing attribution engine credits the delegated piece's result to the AGENT's campaign (owner = the agent)", roiP?.success === true && credits.length > 0 && owners.length === 1 && owners[0] === U_SOLO && (asset(roiP?.asset?.id)?.metadata?.delegation?.preparer_user_id === U_HELP), { ar, credits: credits.length, owners })
+  check("NEG · ROI: nothing is credited to any campaign the preparer owns", !credits.some((c) => c.campaign_id === CAMP_STAFF))
+  // admin scope (B2: the broker-owner has the all-office view; office South's admin sees only office South)
+  fresh(U_BROKER)
+  await call(registry, "grantMarketingDelegation", { memberUserId: U_MKT, actsFor: "agent", principalUserId: U_A1 })
+  as(U_MKT); const annPiece = await call(studio, "createAsset", { forAgentUserId: U_A1, assetType: "graphic", assetName: "Ann piece", previewText: "x" })
+  as(U_BROKER); const brokerL = await call(studio, "getDelegatedMarketingWork")
+  as(U_MKT2); const southL = await call(studio, "getDelegatedMarketingWork")
+  check("POS · a tenant admin with the all-office view sees delegated pieces in every office (oversight)", (brokerL?.asOversight ?? []).some((r: any) => r.id === annPiece?.asset?.id) && (brokerL?.asOversight ?? []).some((r: any) => r.id === u("6", 2)), brokerL?.asOversight?.map((r: any) => r.name))
+  check("NEG · an office admin's oversight stops at their office: office South's admin sees Abe's piece, never Ann's (office North)", (southL?.asOversight ?? []).some((r: any) => r.id === u("6", 2)) && !(southL?.asOversight ?? []).some((r: any) => r.id === annPiece?.asset?.id), southL?.asOversight?.map((r: any) => r.name))
+
+  // ═══ ROUND 2 · WHEN THE GRANTOR LOSES AUTHORITY ═════════════════════════════════════════════════════════════════════════
+  section("Grantor · a grant issued by a team lead does not outlive the lead's authority over the agent (unless the agent confirmed it)")
+  const grantorFlow = async () => {
+    fresh(U_LEAD)
+    G.__B.mem.tables.organization_members.push({ id: u("4", 21), brokerage_id: B2, user_id: U_TC, scope_kind: "team", location_id: null, team_id: T1, access_level: "member", revoked_at: null, permissions: {} })
+    const g = await call(registry, "grantMarketingDelegation", { memberUserId: U_TC, actsFor: "agent", principalUserId: U_A1, kinds: ["graphic"] })
+    as(U_TC); const p = await call(studio, "createAsset", { forAgentUserId: U_A1, assetType: "graphic", assetName: "Lead-granted piece", previewText: "x" })
+    return { g, p }
+  }
+  const gf = await grantorFlow()
+  check("POS · the team lead grants the TC for their team member Ann; the TC prepares", gf.g?.success === true && gf.p?.success === true, gf)
+  // the lead is REMOVED FROM THE TEAM: no longer its lead, the team placement revoked (Settings → Offices), membership ended
+  const removeLead = () => {
+    G.__B.mem.tables.teams.find((t: Row) => t.id === T1).team_lead_id = U_BROKER
+    G.__B.mem.tables.organization_members.find((m: Row) => m.user_id === U_LEAD && m.scope_kind === "team").revoked_at = iso(0)
+    G.__B.mem.tables.team_members.find((m: Row) => m.agent_id === AG_LEAD).is_active = false
+    // …and no longer a lead at all (a team_lead seat pinned to the agent's office would still reach the agent through the
+    // existing C34 office rule — that is the hierarchy's answer, not this grant's)
+    G.__B.mem.tables.users.find((r: Row) => r.id === U_LEAD).user_type = "agent"
+  }
+  removeLead()
+  as(U_TC)
+  const afterLoss = await call(studio, "createAsset", { forAgentUserId: U_A1, assetType: "graphic", assetName: "After the lead left", previewText: "x" })
+  const editLoss = await call(studio, "editDelegatedMarketingAsset", gf.p?.asset?.id, { previewText: "y" })
+  check("NEG · the lead is removed from the team → the TC's next write is REFUSED (the grant rested on the lead's authority)", afterLoss?.success === false && /authority|issued/.test(String(afterLoss?.error)) && editLoss?.success === false, { afterLoss, editLoss })
+  const gf2 = await grantorFlow()
+  as(U_A1)
+  const conf = await call(registry, "confirmAgentMarketingDelegation", { staffUserId: U_TC, grantId: gf2.g?.grantId })
+  removeLead()
+  as(U_TC)
+  const afterConf = await call(studio, "createAsset", { forAgentUserId: U_A1, assetType: "graphic", assetName: "Confirmed", previewText: "x" })
+  check("CONTROL · once the AGENT confirmed the grant, it no longer rests on the lead — the TC can still prepare", conf?.success === true && afterConf?.success === true, { conf, afterConf })
+  as(U_TC)
+  const selfConf = await call(registry, "confirmAgentMarketingDelegation", { staffUserId: U_TC, grantId: gf2.g?.grantId })
+  check("NEG · only the agent can confirm a grant (the staff member cannot confirm their own)", selfConf?.success === false, selfConf)
+
   // ═══ SOURCE RULES (stripped source, positive controls) ═════════════════════════════════════════════════════════════════
   section("Source · the publisher cron asks the execution-time check BEFORE it publishes; one resolver, not a twin")
   const cron = stripComments(raw("app/api/cron/publish-social-posts/route.ts"))
@@ -423,10 +616,11 @@ async function main() {
   console.log(failed ? "WAVE157_B_FAIL" : "WAVE157_B_PASS")
   if (failed) console.log(`FAILED:\n  - ${fails.join("\n  - ")}`)
   console.log(`BLIND SPOTS: in-memory database (SIMULATED) — row security, the live CHECKs and PostgREST JSON-path filters are modeled, not exercised;
-  the publisher cron is source-checked + its delegatedQueueVerdict driven, not the whole route; checkBrandCompliance is a counted pass stub;
-  the seat gate runs on the in-memory catalogue (its producer verdict is compared to a direct seatGate call, not to live numbers);
-  covered artifact kinds = marketing_assets.asset_type minus qr; the queue covered is social_posts only (send / spend ops are recorded on the
-  grant but no send or spend door consumes them in this lane); a grantor who later loses authority does not by itself end a grant.`)
+  the publisher and newsletter crons are source-checked + their delegatedQueueVerdict driven, not the whole routes (no email is dispatched);
+  the D-ID route is source-checked + authorizeDelegatedRender and lane G's ownership functions driven (no render, no provider call);
+  the ROI touchpoint is SEEDED (the attribution engine that reads it is real); checkBrandCompliance is a counted pass stub;
+  the seat gate runs on the in-memory catalogue; mailer (direct mail) has no delegated send door — its send is the existing spend door;
+  a grant issued by a team_lead-typed seat still pinned to the agent's office keeps reaching the agent through the existing C34 office rule.`)
   process.exit(failed ? 1 : 0)
 }
 main().catch((e) => { console.error(e); process.exit(1) })

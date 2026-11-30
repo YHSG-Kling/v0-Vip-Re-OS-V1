@@ -9,6 +9,7 @@
 // budget-aware). Kept here (server) and out of the pure registry so the registry stays
 // I/O-free and unit-testable.
 
+import { CREDENTIAL_FOUND } from "@/lib/connections/connection-truth"
 import { resolveConnection } from "@/lib/integrations/connection-manager"
 import {
   CONNECTED_CAPABILITY_REGISTRY,
@@ -75,7 +76,7 @@ export async function resolveConnectedCapabilityForOrigin(
   const { resolveScopedConnectionForOrigin } = await import("@/lib/connections/resolve-scoped")
   for (const provider of def.connections) {
     const r = await resolveScopedConnectionForOrigin(provider, { brokerageId: ctx.brokerageId }, origin)
-    if (r.status === "connected") return { capability, def, connected: true, provider: r.connection.provider, source: r.connection.source, missing: [] }
+    if (r.status === CREDENTIAL_FOUND) return { capability, def, connected: true, provider: r.connection.provider, source: r.connection.source, missing: [] }
     if (r.status === "unreadable" && /^held at the credentials sink|no tenant/.test(r.detail)) break
   }
   return { capability, def, connected: false, provider: null, source: null, missing: def.connections }

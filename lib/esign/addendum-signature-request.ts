@@ -151,6 +151,9 @@ interface SigningContext {
   /** agents.id of the contract's agent (the deal's agent, else the offer chain's) — and that agent's users.id. */
   agentId: string | null
   agentUserId: string | null
+  /** WAVE 157 (157O.1 round 2): EVERY agent assigned to the deal — agent_id, buyer_agent_id, seller_agent_id (the deal desk's
+   *  agentsOnDeal) — as agents.id → users.id, tenant-pinned. Only these approve a coordinator's revision. */
+  dealAgents: Array<{ agentId: string; userId: string | null }>
   /** The principal contact the request row hangs off (our client) — signature_requests.contact_id. */
   contactId: string | null
   document: { id: string; storageUrl: string | null; name: string } | null
@@ -204,6 +207,7 @@ async function loadSigningContext(svc: Svc, brokerageId: string, versionId: stri
   let contactId: string | null = null
   let propertyAddress: string | null = null
   let rootMeta: Record<string, any> = {}
+  let dealAgentIds: string[] = []
 
   if (rootOfferId) {
     const { data: root, error } = await svc.from("offers").select("id, agent_id, contact_id, listing_id, property_address, metadata").eq("id", rootOfferId).eq("brokerage_id", brokerageId).maybeSingle()
@@ -234,11 +238,13 @@ async function loadSigningContext(svc: Svc, brokerageId: string, versionId: stri
   }
 
   if (transactionId) {
-    const { data: tx, error } = await svc.from("transactions").select("id, agent_id, buyer_contact_id, seller_contact_id, property_address").eq("id", transactionId).eq("brokerage_id", brokerageId).maybeSingle()
+    const { data: tx, error } = await svc.from("transactions").select("id, agent_id, buyer_agent_id, seller_agent_id, buyer_contact_id, seller_contact_id, property_address").eq("id", transactionId).eq("brokerage_id", brokerageId).maybeSingle()
     if (error) return unreadable("The transaction", error.message)
     if (!tx) return fail("not_found", "The transaction this addendum changes is not on file for your account.")
     const t = tx as Record<string, any>
     agentId = (t.agent_id as string | null) ?? agentId
+    const { agentsOnDeal } = await import("@/lib/transactions/role-guard")
+    dealAgentIds = agentsOnDeal(t)
     propertyAddress = (t.property_address as string | null) ?? propertyAddress
     // A represented principal has a contact FK on the deal; an outside principal has none (notifyTransactionParties' rule).
     if (t.buyer_contact_id) representedSides.push("buyer")
@@ -268,6 +274,14 @@ async function loadSigningContext(svc: Svc, brokerageId: string, versionId: stri
     if (recorded) counterpartyAgents.push({ side: "seller", name: (rootMeta[OUTSIDE_LISTING_AGENT_NAME_KEY] as string | undefined) ?? null, email: recorded, verified })
   }
 
+  if (!transactionId && agentId) dealAgentIds = [agentId]
+  let dealAgents: SigningContext["dealAgents"] = []
+  if (dealAgentIds.length) {
+    const { data: agentRows, error: asErr } = await svc.from("agents").select("id, user_id").eq("brokerage_id", brokerageId).in("id", dealAgentIds)
+    if (asErr) return unreadable("The deal's agents", asErr.message)
+    const byId = new Map(((agentRows ?? []) as Array<{ id: string; user_id: string | null }>).map((a) => [a.id, a.user_id]))
+    dealAgents = dealAgentIds.map((id) => ({ agentId: id, userId: byId.get(id) ?? null }))
+  }
   let agentUserId: string | null = null
   if (agentId) {
     const { data: a, error: aErr } = await svc.from("agents").select("user_id").eq("id", agentId).maybeSingle()
@@ -286,7 +300,7 @@ async function loadSigningContext(svc: Svc, brokerageId: string, versionId: stri
   return {
     ok: true,
     ctx: {
-      proposal, transactionId, rootOfferId, propertyAddress, agentId, agentUserId, contactId, document,
+      proposal, transactionId, rootOfferId, propertyAddress, agentId, agentUserId, dealAgents, contactId, document,
       routingBase: {
         representedSides, principals, counterpartyAgents, attorneys, changedTermKeys: Object.keys(proposal.terms),
         brokerApproval: approval?.approved_by && approval.approved_at ? { approvedBy: approval.approved_by, approvedAt: approval.approved_at } : null,
@@ -423,6 +437,7 @@ async function approvalDigestFor(svc: Svc, brokerageId: string, ctx: SigningCont
 /** What the signature request carries of the approval it was sent under (D01: who approved, the digest, when, which deal). */
 const approvalReceipt = (a: { review: AgentReviewRecord; digest: string }) => ({
   digest: a.digest, approved_by: a.review.approved_by ?? null, approved_at: a.review.approved_at ?? null, approver_basis: a.review.approver_basis ?? null,
+  approver_agent_id: a.review.approver_agent_id ?? null, approver_was_assigned_agent_at_send: true,
   requested_by: a.review.requested_by, transaction_id: a.review.transaction_id, version_id: a.review.version_id,
 })
 
@@ -434,8 +449,9 @@ const submissionBlockers = (plan: AddendumRoutingPlan) => plan.blockers.filter((
  * THE SEND GATE (D01) — called INSIDE the server-side send egress (requestAddendumSignatures / startAddendumHandoff) whenever the
  * sender is an assigned TC, after the plan is built and BEFORE the request is claimed or any provider is reached. Refuses unless:
  * the proposal carries an APPROVED review; that review was given in THIS tenant, for THIS proposal and THIS deal; its approver is
- * STILL the deal's assigned agent (or a seat the existing send policy admits — TENANT_ADMIN_USER_TYPES); and the fingerprint of
- * what would go out NOW equals the approved one. Each refusal is an actionable sentence (describeAgentApprovalRefusal).
+ * STILL an agent ASSIGNED to the deal (agent_id / buyer_agent_id / seller_agent_id — D01's "assigned agent"; a tenant admin, a team
+ * lead or a compliance officer who is not on the deal never unlocks a coordinator's send — they may send it THEMSELVES under the
+ * existing rule); and the fingerprint of what would go out NOW equals the approved one. Each refusal is an actionable sentence (describeAgentApprovalRefusal).
  */
 async function agentApprovalGate(svc: Svc, actor: AddendumActor, ctx: SigningContext, plan: AddendumRoutingPlan, deps: AddendumSignatureDeps): Promise<{ ok: true; review: AgentReviewRecord; digest: string; packetSha256: string } | { ok: false; code: AgentApprovalRefusal | string; message: string }> {
   const review = (ctx.proposal.evidence?.agent_review ?? null) as AgentReviewRecord | null
@@ -445,16 +461,48 @@ async function agentApprovalGate(svc: Svc, actor: AddendumActor, ctx: SigningCon
   if (review.state === "denied") return refuse("approval_denied", review.denied_reason ?? null)
   if (review.state !== "approved" || !review.digest || !review.approved_by) return refuse("approval_required")
   if (review.brokerage_id !== actor.brokerageId || review.version_id !== ctx.proposal.id || (review.transaction_id ?? null) !== (ctx.transactionId ?? null)) return refuse("approval_wrong_deal")
-  if (review.approved_by !== ctx.agentUserId) {
-    // Not the deal's CURRENT agent: admitted only if the approver still holds a seat the existing send policy admits, in this tenant.
-    const { data: u, error } = await svc.from("users").select("user_type").eq("id", review.approved_by).eq("brokerage_id", actor.brokerageId).maybeSingle()
-    if (error) return { ok: false, code: "unreadable", message: unreadable("The approver's seat", error.message).message }
-    if (!u || !TENANT_ADMIN_USER_TYPES.has(lower((u as any).user_type))) return refuse("approver_not_authorized")
-  }
+  // The approver must STILL be an agent assigned to this deal (re-read now — a reassignment after approval makes it stale).
+  if (review.approver_basis !== "assigned_agent" || !review.approver_agent_id || !ctx.dealAgents.some((a) => a.agentId === review.approver_agent_id && a.userId === review.approved_by)) return refuse("approver_not_authorized")
   const d = await approvalDigestFor(svc, actor.brokerageId, ctx, plan, deps)
   if (!d.ok) return { ok: false, code: d.code, message: d.message }
   if (d.digest !== review.digest) return refuse("approval_stale")
   return { ok: true, review, digest: d.digest, packetSha256: d.packetSha256 }
+}
+
+/**
+ * WAVE 157 (157O.1 round 2, D01: "Notify agent and TC of sent, bounced, viewed, signed, countered and held states") — WHO IS ON THE
+ * DEAL NOW: every assigned agent (agents.user_id of agentsOnDeal) and every ACTIVE assigned coordinator (transactions.coordinator_id
+ * and transaction_assignments → transaction_coordinators.user_id). Read at the moment of the state, tenant-pinned: a coordinator taken
+ * off the deal, or anyone in another tenant, is not told. A refused read returns ok:false (the caller falls back to the deal's agent).
+ */
+async function dealPeopleNow(svc: Svc, brokerageId: string, transactionId: string): Promise<{ ok: true; agentUserIds: string[]; tcUserIds: string[] } | { ok: false; reason: string }> {
+  const [tx, asg] = await Promise.all([
+    svc.from("transactions").select("agent_id, buyer_agent_id, seller_agent_id, coordinator_id").eq("id", transactionId).eq("brokerage_id", brokerageId).maybeSingle(),
+    svc.from("transaction_assignments").select("coordinator_id").eq("transaction_id", transactionId).eq("brokerage_id", brokerageId),
+  ])
+  if (tx.error || asg.error) return { ok: false, reason: (tx.error ?? asg.error)!.message }
+  if (!tx.data) return { ok: false, reason: "the deal is not in this tenant" }
+  const { agentsOnDeal } = await import("@/lib/transactions/role-guard")
+  const agentIds = agentsOnDeal(tx.data as any)
+  const coordIds = [...new Set([((tx.data as any).coordinator_id as string | null) ?? null, ...((asg.data ?? []) as Array<{ coordinator_id: string | null }>).map((r) => r.coordinator_id)].filter((x): x is string => !!x))]
+  const [ag, tc] = await Promise.all([
+    agentIds.length ? svc.from("agents").select("user_id").eq("brokerage_id", brokerageId).in("id", agentIds) : Promise.resolve({ data: [], error: null }),
+    coordIds.length ? svc.from("transaction_coordinators").select("user_id, is_active").eq("brokerage_id", brokerageId).in("id", coordIds) : Promise.resolve({ data: [], error: null }),
+  ])
+  if ((ag as any).error || (tc as any).error) return { ok: false, reason: ((ag as any).error ?? (tc as any).error).message }
+  return {
+    ok: true,
+    agentUserIds: [...new Set((((ag as any).data ?? []) as Array<{ user_id: string | null }>).map((a) => a.user_id).filter((x): x is string => !!x))],
+    tcUserIds: [...new Set((((tc as any).data ?? []) as Array<{ user_id: string | null; is_active?: boolean | null }>).filter((r) => r.is_active !== false).map((r) => r.user_id).filter((x): x is string => !!x))],
+  }
+}
+
+/** The coordinators assigned to the proposal's deal NOW (the approval decision's audience). None for an offer-only contract. */
+async function assignedCoordinatorUsers(svc: Svc, brokerageId: string, ctx: SigningContext): Promise<string[]> {
+  if (!ctx.transactionId) return []
+  const people = await dealPeopleNow(svc, brokerageId, ctx.transactionId)
+  if (!people.ok) { console.error(`[addendum-signatures] proposal ${ctx.proposal.id}: the deal's coordinators could not be read (${people.reason})`); return [] }
+  return people.tcUserIds
 }
 
 /** One bell per person (never the actor), plus — for the agent's review — one task; the existing rails (notifications / tasks). */
@@ -510,12 +558,12 @@ export async function submitAddendumForAgentApproval(svc: Svc, actor: AddendumAc
   if (!d.ok) return d
   const at = iso(nowOf(deps))
   const record: AgentReviewRecord = { state: "requested", digest: d.digest, brokerage_id: actor.brokerageId, transaction_id: ctx.transactionId, version_id: ctx.proposal.id, choices: choicesRecord(choices), requested_by: actor.userId, requested_at: at }
-  if (!(await stampProposal(svc, actor.brokerageId, ctx.proposal, { agent_review: record, agent_review_history: [...((ctx.proposal.evidence?.agent_review_history as unknown[]) ?? []), ...(ctx.proposal.evidence?.agent_review ? [ctx.proposal.evidence.agent_review] : [])].slice(-10) }))) {
+  if (!(await stampProposal(svc, actor.brokerageId, ctx.proposal, { agent_review: record, agent_review_history: [...((ctx.proposal.evidence?.agent_review_history as unknown[]) ?? []), ...(ctx.proposal.evidence?.agent_review ? [ctx.proposal.evidence.agent_review] : [])].slice(-10) }, { expectRev: revOf(ctx.proposal), bumpRev: true }))) {
     return fail("refused", "The approval request could not be saved — the proposal may have changed. Reload and try again. Nothing was sent.")
   }
   const where = ctx.propertyAddress ?? "the contract"
   const n = await notifyAddendumReview(svc, actor.brokerageId, ctx, {
-    recipients: [ctx.agentUserId], actorUserId: actor.userId, type: "esign.addendum.approval_requested", priority: "high",
+    recipients: ctx.dealAgents.map((a) => a.userId), actorUserId: actor.userId, type: "esign.addendum.approval_requested", priority: "high",
     title: `Approve the addendum your coordinator prepared — ${where}`,
     body: `Changes: ${termWords(Object.keys(ctx.proposal.terms))}. Signers: ${planWords(plan) || "none"}. Approve this exact revision to let your transaction coordinator send it for signatures, or deny it with a reason. Nothing has been sent; nobody signs for a party.`,
     taskFor: { agentId: ctx.agentId, tag: "addendum_state:approval_requested" },
@@ -535,8 +583,11 @@ export async function decideAddendumAgentApproval(svc: Svc, actor: AddendumActor
   if (!loaded.ok) return loaded
   const ctx = loaded.ctx
   if (ctx.proposal.status !== "proposed") return fail("not_proposed", "This addendum is no longer a proposal.")
-  const auth = await authorize(svc, actor, ctx)
-  if (!auth.ok) return fail("forbidden", "Only the deal's agent (or a brokerage admin) approves an addendum the transaction coordinator prepared.")
+  // WAVE 157 (157O.1 round 2, D01: "the ASSIGNED agent expressly approves"): only an agent ASSIGNED to this deal decides. A tenant
+  // admin, a team lead or a compliance officer who is not on the deal is refused here — they can send it themselves, or reassign.
+  const myAgentId = await resolveAgentIdInBrokerage(svc, actor.userId, actor.brokerageId)
+  const asAssigned = !!myAgentId && ctx.dealAgents.some((a) => a.agentId === myAgentId && a.userId === actor.userId)
+  if (!asAssigned) return fail("not_assigned_agent", "Only an agent assigned to this deal approves a revision the transaction coordinator will send. A broker or admin can send the addendum themselves, or reassign the deal's agent.")
   const review = (ctx.proposal.evidence?.agent_review ?? null) as AgentReviewRecord | null
   if (!review || review.state !== "requested") return fail("not_requested", "There is no revision waiting for approval on this addendum.")
   if (review.brokerage_id !== actor.brokerageId || review.version_id !== ctx.proposal.id || (review.transaction_id ?? null) !== (ctx.transactionId ?? null)) return fail("approval_wrong_deal", "This approval request was made for a different deal or proposal, so it cannot be approved here.")
@@ -550,8 +601,8 @@ export async function decideAddendumAgentApproval(svc: Svc, actor: AddendumActor
     const reason = String(input.reason ?? "").trim().slice(0, 300)
     if (!reason) return fail("reason_required", "Say why — your coordinator revises the addendum from your reason.")
     const record: AgentReviewRecord = { ...review, state: "denied", denied_by: actor.userId, denied_at: at, denied_reason: reason }
-    if (!(await stampProposal(svc, actor.brokerageId, ctx.proposal, { agent_review: record }))) return fail("refused", "Your decision could not be saved. Reload and try again.")
-    await notifyAddendumReview(svc, actor.brokerageId, ctx, { recipients: [review.requested_by], actorUserId: actor.userId, type: "esign.addendum.approval_denied", priority: "high", title: `Addendum returned for revision — ${where}`, body: `The agent did not approve it: ${reason}. Nothing was sent. Revise it and submit it again.` })
+    if (!(await stampProposal(svc, actor.brokerageId, ctx.proposal, { agent_review: record }, { expectRev: revOf(ctx.proposal), bumpRev: true }))) return fail("refused", "The revision changed while you were deciding (your coordinator may have resubmitted). Review it again.")
+    await notifyAddendumReview(svc, actor.brokerageId, ctx, { recipients: await assignedCoordinatorUsers(svc, actor.brokerageId, ctx), actorUserId: actor.userId, type: "esign.addendum.approval_denied", priority: "high", title: `Addendum returned for revision — ${where}`, body: `The agent did not approve it: ${reason}. Nothing was sent. Revise it and submit it again.` })
     return { ok: true, state: "denied", digest: review.digest }
   }
   const shown = String(input.digest ?? "")
@@ -564,9 +615,9 @@ export async function decideAddendumAgentApproval(svc: Svc, actor: AddendumActor
   const d = await approvalDigestFor(svc, actor.brokerageId, ctx, plan, deps)
   if (!d.ok) return d
   if (d.digest !== review.digest) return fail("approval_stale", "The addendum, its signers or its terms changed after your coordinator submitted it, so it was not approved. Ask your coordinator to submit the current revision.")
-  const record: AgentReviewRecord = { ...review, state: "approved", approved_by: actor.userId, approved_at: at, approver_basis: auth.role === "contract_agent" ? "assigned_agent" : "tenant_admin" }
-  if (!(await stampProposal(svc, actor.brokerageId, ctx.proposal, { agent_review: record }))) return fail("refused", "Your approval could not be saved. Reload and try again.")
-  await notifyAddendumReview(svc, actor.brokerageId, ctx, { recipients: [review.requested_by], actorUserId: actor.userId, type: "esign.addendum.approval_granted", priority: "medium", title: `Addendum approved — ${where}`, body: "The agent approved this exact revision. You can send it for signatures now; any change to the document, signers or terms needs a new approval." })
+  const record: AgentReviewRecord = { ...review, state: "approved", approved_by: actor.userId, approved_at: at, approver_basis: "assigned_agent", approver_agent_id: myAgentId as string }
+  if (!(await stampProposal(svc, actor.brokerageId, ctx.proposal, { agent_review: record }, { expectRev: revOf(ctx.proposal), bumpRev: true }))) return fail("refused", "The revision changed while you were approving it (your coordinator may have resubmitted). Review it again.")
+  await notifyAddendumReview(svc, actor.brokerageId, ctx, { recipients: await assignedCoordinatorUsers(svc, actor.brokerageId, ctx), actorUserId: actor.userId, type: "esign.addendum.approval_granted", priority: "medium", title: `Addendum approved — ${where}`, body: "The agent approved this exact revision. You can send it for signatures now; any change to the document, signers or terms needs a new approval." })
   return { ok: true, state: "approved", digest: d.digest }
 }
 
@@ -576,24 +627,94 @@ export async function decideAddendumAgentApproval(svc: Svc, actor: AddendumActor
  * provider's reference — the poll then follows it) or `not_sent` (the request fails, and a new send may follow — still through
  * every gate, including the agent's approval for a coordinator).
  */
-export async function reconcileAddendumSignatureRequest(svc: Svc, actor: AddendumActor, input: { requestId: string; finding: "sent" | "not_sent"; envelopeId?: string | null }, deps: AddendumSignatureDeps = {}): Promise<{ ok: true; status: SignatureRequestStatus } | Fail> {
+export async function reconcileAddendumSignatureRequest(svc: Svc, actor: AddendumActor, input: { requestId: string; finding: "sent" | "not_sent"; envelopeId?: string | null }, deps: AddendumSignatureDeps = {}): Promise<{ ok: true; status: SignatureRequestStatus; decidedBy: "provider" | "person" } | Fail> {
   const loaded = await loadRequestForActor(svc, actor, input.requestId, { tc: true })
   if (!loaded.ok) return loaded
   const { row } = loaded
   const ev = (row.evidence ?? {}) as Record<string, any>
   if (row.request_status !== "pending" || !ev.outcome_unknown || ev.reconciled_at) return fail("nothing_to_reconcile", "This request's outcome is already known, so there is nothing to reconcile.")
+  // THE PROVIDER FIRST (WAVE 157, 157O.1 round 2): when it can answer, its answer decides — not the person's statement.
+  const auto = await reconcileAddendumOutcomeWithProvider(svc, row.brokerage_id as string, row, deps)
+  if (auto.decided !== "unanswerable") return auto.ok ? { ok: true, status: auto.status as SignatureRequestStatus, decidedBy: "provider" } : fail("refused", auto.reason)
+  const fresh = await requestEvidence(svc, actor.brokerageId, row.id)
+  if (fresh) row.evidence = fresh
   const at = iso(nowOf(deps))
   if (input.finding === "sent") {
     const env = String(input.envelopeId ?? "").trim()
     if (env.length < 3 || env.length > 200) return fail("reference_required", "Give the e-sign provider's reference for the envelope that went out.")
-    const { data, error } = await svc.from("signature_requests").update({ request_status: "sent", provider_envelope_id: env, sent_at: at, evidence: { ...ev, reconciled_at: at, reconciled_by: actor.userId, reconciled_finding: "sent" } }).eq("id", row.id).eq("brokerage_id", actor.brokerageId).eq("request_status", "pending").select("id")
+    const { data, error } = await svc.from("signature_requests").update({ request_status: "sent", provider_envelope_id: env, sent_at: at, evidence: { ...(row.evidence ?? ev), reconciled_at: at, reconciled_by: actor.userId, reconciled_by_source: "person", reconciled_finding: "sent" } }).eq("id", row.id).eq("brokerage_id", actor.brokerageId).eq("request_status", "pending").select("id")
     if (error) return fail("refused", unsaved("The reconciliation could not be saved", error.message, "Nothing was sent again. Try again in a moment."))
     if (!data || data.length === 0) return fail("refused", "The request changed while you reconciled it. Reload and try again.")
-    return { ok: true, status: "sent" }
+    return { ok: true, status: "sent", decidedBy: "person" }
   }
-  const r = await advanceRequest(svc, actor.brokerageId, row as any, "failed", { reconciled_at: at, reconciled_by: actor.userId, reconciled_finding: "not_sent", failure: "it was not sent (confirmed in the e-sign account)" })
+  const r = await advanceRequest(svc, actor.brokerageId, row as any, "failed", { reconciled_at: at, reconciled_by: actor.userId, reconciled_by_source: "person", reconciled_finding: "not_sent", failure: "it was not sent (confirmed in the e-sign account)" })
   if (!r.ok) return fail("refused", unsaved("The reconciliation could not be saved", r.reason, "Nothing was sent again. Try again in a moment."))
-  return { ok: true, status: "failed" }
+  return { ok: true, status: "failed", decidedBy: "person" }
+}
+
+/**
+ * PREPARE ON ANY ASSIGNED DEAL (WAVE 157, 157O.1 round 2 — D01: "the assigned TC may draft, revise, prepare"). A deal with no offer
+ * on file (a listing-side deal, a deal entered directly) had no door to upload the unsigned addendum through. This is that door's
+ * decision: the deal is read in the SESSION's tenant, the seat is the same addendum gate (the contract's agent, a tenant admin, or the
+ * coordinator ASSIGNED to this deal), and the file is stored by THE ONE WRITER the offer route uses
+ * (lib/documents/deal-document-store.ts storeDealDocument — the `documents` bucket and a server-built path; nothing in the request
+ * names either). Only an addendum or an amendment is filed here. The route (app/api/transactions/[transactionId]/upload-document)
+ * resolves the session and runs the size gate first.
+ */
+export async function uploadAddendumDocumentForDeal(svc: Svc, actor: AddendumActor, input: { transactionId: string; docType: "addendum" | "amendment"; file: { name: string; type: string; bytes: Uint8Array } }): Promise<{ ok: true; documentId: string } | { ok: false; status: number; error: string }> {
+  const { data: tx, error } = await svc.from("transactions").select("id, agent_id, buyer_contact_id, seller_contact_id").eq("id", input.transactionId).eq("brokerage_id", actor.brokerageId).maybeSingle()
+  if (error) return { ok: false, status: 500, error: unreadable("The transaction", error.message).message }
+  if (!tx) return { ok: false, status: 404, error: "That deal is not on file for your account." }
+  const auth = await authorize(svc, actor, { agentId: ((tx as any).agent_id as string | null) ?? null, transactionId: input.transactionId }, { tc: true })
+  if (!auth.ok) return { ok: false, status: 403, error: auth.message }
+  const { storeDealDocument } = await import("@/lib/documents/deal-document-store")
+  return storeDealDocument(svc, {
+    brokerageId: actor.brokerageId, contactId: ((tx as any).buyer_contact_id as string | null) ?? ((tx as any).seller_contact_id as string | null) ?? null, transactionId: input.transactionId,
+    file: input.file, documentType: input.docType === "amendment" ? "amendment" : "addendum", uploadedBy: actor.userId, orphanReason: "transaction_addendum_document_sign_failed",
+  })
+}
+
+/**
+ * ASK THE PROVIDER (WAVE 157, 157O.1 round 2 — directive line 61: "Provider unknown outcome -> reconcile before resend"). The provider
+ * contract (lib/integrations/providers/transaction-provider.interface.ts) reads an envelope only BY ITS ID (getSignatureStatus /
+ * syncDocuments); it has no lookup by our record id, idempotency key or document + recipient. So:
+ *   · no envelope reference came back (the create itself did not answer) → UNANSWERABLE: held for a person;
+ *   · the provider cannot be reached / refuses the read → UNANSWERABLE: held for a person;
+ *   · the envelope has NO recipients → nobody can have received it → ABSENT: the request fails (decided by the provider) and the next
+ *     send is a normal send through every gate (a new request; the recipient-less draft reaches no one);
+ *   · at least one recipient has SIGNED → it certainly went out → FOUND: the envelope is linked, the request is `sent`, the poll
+ *     follows it — nothing is resent;
+ *   · recipients exist but nobody signed → the recipient list cannot say whether the final send happened → UNANSWERABLE.
+ * What the provider returned is recorded on the request (`provider_lookup`), and `reconciled_by_source` names who decided.
+ */
+export async function reconcileAddendumOutcomeWithProvider(svc: Svc, brokerageId: string, row: Record<string, any>, deps: AddendumSignatureDeps = {}): Promise<{ decided: "found" | "absent" | "unanswerable"; ok: boolean; status?: SignatureRequestStatus; reason: string }> {
+  const ev = (row.evidence ?? {}) as Record<string, any>
+  const env = (ev.outcome_unknown?.envelope_id as string | null | undefined) ?? null
+  const at = iso(nowOf(deps))
+  const record = async (lookup: Record<string, unknown>) => {
+    const prior = await requestEvidence(svc, brokerageId, row.id)
+    if (prior) await svc.from("signature_requests").update({ evidence: { ...prior, provider_lookup: { at, ...lookup } } }).eq("id", row.id).eq("brokerage_id", brokerageId).eq("request_status", "pending")
+  }
+  if (!env) { await record({ decided: "unanswerable", why: "no envelope reference came back; the provider has no lookup by our reference" }); return { decided: "unanswerable", ok: false, reason: "no envelope reference to ask the provider about" } }
+  let status: { success: boolean; total: number; signed: number; error?: string }
+  try {
+    const client = await dep(deps, "provider")({ brokerageId, userId: (ev.requested_by as string | null) ?? null, provider: String(ev.provider ?? "docusign") })
+    status = await client.getSignatureStatus(env)
+  } catch (err) {
+    await record({ decided: "unanswerable", envelope_id: env, why: "the provider could not be reached" })
+    return { decided: "unanswerable", ok: false, reason: `the provider could not be reached: ${(err as Error)?.message ?? err}` }
+  }
+  if (!status.success) { await record({ decided: "unanswerable", envelope_id: env, why: "the provider refused the read" }); return { decided: "unanswerable", ok: false, reason: status.error ?? "the provider refused the read" } }
+  if (status.total > 0 && status.signed === 0) { await record({ decided: "unanswerable", envelope_id: env, total: status.total, signed: 0, why: "recipients exist but nobody signed — the recipient list cannot say whether it was sent" }); return { decided: "unanswerable", ok: false, reason: "the provider's recipient list cannot say whether it was sent" } }
+  const prior = (await requestEvidence(svc, brokerageId, row.id)) ?? ev
+  const lookup = { at, envelope_id: env, total: status.total, signed: status.signed }
+  if (status.total === 0) {
+    const r = await advanceRequest(svc, brokerageId, { id: row.id, request_status: "pending", evidence: prior }, "failed", { provider_lookup: { ...lookup, decided: "absent" }, reconciled_at: at, reconciled_by_source: "provider", reconciled_finding: "not_sent", failure: "the e-sign provider shows no recipient on it, so nobody received it" }, { quiet: true })
+    return r.ok ? { decided: "absent", ok: true, status: "failed", reason: "the provider shows no recipient — it was not sent" } : { decided: "absent", ok: false, reason: r.reason }
+  }
+  const { data, error } = await svc.from("signature_requests").update({ request_status: "sent", provider_envelope_id: env, sent_at: at, evidence: { ...prior, provider_lookup: { ...lookup, decided: "found" }, reconciled_at: at, reconciled_by_source: "provider", reconciled_finding: "sent" } }).eq("id", row.id).eq("brokerage_id", brokerageId).eq("request_status", "pending").select("id")
+  if (error || !data || data.length === 0) return { decided: "found", ok: false, reason: error?.message ?? "the request changed while it was reconciled" }
+  return { decided: "found", ok: true, status: "sent", reason: "the provider shows a signer signed — it went out; linked, not resent" }
 }
 
 // ─── reading ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -807,7 +928,7 @@ export async function approveAddendumForSignature(svc: Svc, actor: AddendumActor
   if (!p.ok) return p
   if (p.row.status !== "proposed") return fail("not_proposed", "This addendum is no longer a proposal.")
   const at = iso(nowOf(deps))
-  const { data, error } = await svc.from("contract_term_versions").update({ evidence: { ...p.row.evidence, broker_approval: { approved_by: actor.userId, approved_at: at } } }).eq("id", p.row.id).eq("brokerage_id", actor.brokerageId).eq("status", "proposed").select("id")
+  const { data, error } = await atRev(svc.from("contract_term_versions").update({ evidence: { ...p.row.evidence, broker_approval: { approved_by: actor.userId, approved_at: at } } }).eq("id", p.row.id).eq("brokerage_id", actor.brokerageId).eq("status", "proposed") as any, revOf(p.row)).select("id")
   if (error) return fail("refused", unsaved("The approval could not be saved", error.message, "The addendum is still waiting for approval. Try again in a moment."))
   if (!data || data.length === 0) return fail("refused", "The approval could not be saved: the proposal changed while you approved it. Reload and try again.")
   return { ok: true }
@@ -913,6 +1034,7 @@ export async function requestAddendumSignatures(svc: Svc, actor: AddendumActor, 
   }
   let dispatch: DispatchPacketResult
   let thrown: string | null = null
+  let thrownEnvelope: string | null = null
   try {
     dispatch = await withActionLedger<DispatchPacketResult>({
       brokerageId: actor.brokerageId, action: "contract.addendum_signatures.request", actor: { type: "user", userId: actor.userId },
@@ -925,6 +1047,8 @@ export async function requestAddendumSignatures(svc: Svc, actor: AddendumActor, 
     }, { client: svc })
   } catch (err) {
     thrown = (err as Error)?.message ?? String(err)
+    // lib/esign/dispatch-packet.ts tags a throw after the envelope was created with its id — the reference the provider can be asked about.
+    thrownEnvelope = typeof (err as any)?.envelopeId === "string" ? (err as any).envelopeId : null
     dispatch = { ok: false, error: thrown }
   }
 
@@ -934,10 +1058,17 @@ export async function requestAddendumSignatures(svc: Svc, actor: AddendumActor, 
   if (!dispatch.ok && (thrown !== null || (await import("@/lib/kernel/action-ledger")).isTimeoutLike(dispatch.error ?? null))) {
     const prior = await requestEvidence(svc, actor.brokerageId, requestId)
     if (prior !== null) {
-      const { error: uErr } = await svc.from("signature_requests").update({ evidence: { ...prior, outcome_unknown: { at: iso(nowOf(deps)), detail: String(dispatch.error ?? "").slice(0, 300) } } }).eq("id", requestId).eq("brokerage_id", actor.brokerageId).eq("request_status", "pending")
+      const { error: uErr } = await svc.from("signature_requests").update({ evidence: { ...prior, outcome_unknown: { at: iso(nowOf(deps)), detail: String(dispatch.error ?? "").slice(0, 300), envelope_id: dispatch.envelopeId ?? thrownEnvelope ?? null } } }).eq("id", requestId).eq("brokerage_id", actor.brokerageId).eq("request_status", "pending")
       if (uErr) console.error(`[addendum-signatures] request ${requestId}: outcome-unknown not stamped (${uErr.message}) — it stays pending, which still blocks a resend`)
     }
     await dep(deps, "signal")({ brokerageId: actor.brokerageId, fromManager: "compliance_officer", toManager: "deal_coordinator", signalType: "addendum_signature_outcome_unknown", message: "An addendum was handed to the e-sign provider, which did not answer. It is not resent automatically; the agent or coordinator confirms in the e-sign account whether it went out.", entityType: "signature_request", entityId: requestId, payload: { provider: route.providerName } }, svc).catch(() => ({ ok: false }))
+    // HELD (outcome unknown) is a state both people on the deal hear about (D01) — the sender sees it on screen as well.
+    const people = ctx.transactionId ? await dealPeopleNow(svc, actor.brokerageId, ctx.transactionId) : null
+    await notifyAddendumReview(svc, actor.brokerageId, ctx, {
+      recipients: people && people.ok ? [...people.agentUserIds, ...people.tcUserIds] : [ctx.agentUserId, actor.userId], actorUserId: "", type: "esign.addendum.outcome_unknown", priority: "high",
+      title: `Addendum send not confirmed — ${ctx.propertyAddress ?? "the contract"}`,
+      body: "The e-sign provider did not answer when this addendum was sent, so it is held: it is not sent again until the provider's answer, or a person checking the e-sign account, settles whether it went out.",
+    })
     return { ok: false, state: "failed", requestId, retryable: false, message: OUTCOME_UNKNOWN_MESSAGE }
   }
 
@@ -987,11 +1118,32 @@ async function requestEvidence(svc: Svc, brokerageId: string, requestId: string)
 }
 
 /** Add to a PROPOSED version's evidence (m986 freezes executed rows only; a proposal's evidence is its working record). */
-async function stampProposal(svc: Svc, brokerageId: string, p: ProposalRow, patch: Record<string, unknown>): Promise<boolean> {
-  const { data: cur } = await svc.from("contract_term_versions").select("evidence").eq("id", p.id).eq("brokerage_id", brokerageId).maybeSingle()
-  const { data, error } = await svc.from("contract_term_versions").update({ evidence: { ...(((cur as any)?.evidence ?? {}) as Record<string, unknown>), ...patch } }).eq("id", p.id).eq("brokerage_id", brokerageId).eq("status", "proposed").select("id")
-  if (error || !data || data.length === 0) { console.error(`[addendum-signatures] proposal ${p.id}: evidence not stamped (${error?.message ?? "no proposed row matched"})`); return false }
-  return true
+/** The proposal's approval revision (evidence.agent_review_rev — bumped by every approval-record write). */
+const revOf = (p: { evidence?: Record<string, any> | null }): string | null => ((p.evidence ?? {}).agent_review_rev as string | undefined) ?? null
+/** Pin a write to the approval revision it read (PostgREST JSON text path). */
+const atRev = <Q extends { eq: (c: string, v: unknown) => Q; is: (c: string, v: null) => Q }>(q: Q, rev: string | null): Q => (rev === null ? q.is("evidence->>agent_review_rev", null) : q.eq("evidence->>agent_review_rev", rev))
+
+/**
+ * Add to a PROPOSED version's evidence — COMPARE-AND-SET on the approval revision (WAVE 157, 157O.1 round 2). Every write here is
+ * conditional on the `agent_review_rev` it read, so an unrelated read-merge-write can no longer silently drop an approval written in
+ * between: it matches no row, re-reads and merges again (up to 3 times). An approval-record write passes `expectRev` (the revision it
+ * decided on — a mismatch is a refusal: the record changed under the decider) and `bumpRev`.
+ */
+async function stampProposal(svc: Svc, brokerageId: string, p: ProposalRow, patch: Record<string, unknown>, opts: { expectRev?: string | null; bumpRev?: boolean } = {}): Promise<boolean> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const { data: cur, error: readErr } = await svc.from("contract_term_versions").select("evidence, status").eq("id", p.id).eq("brokerage_id", brokerageId).maybeSingle()
+    if (readErr || !cur || (cur as any).status !== "proposed") { console.error(`[addendum-signatures] proposal ${p.id}: evidence not stamped (${readErr?.message ?? "no proposed row"})`); return false }
+    const ev = (((cur as any).evidence ?? {}) as Record<string, unknown>)
+    const rev = revOf({ evidence: ev as Record<string, any> })
+    if (opts.expectRev !== undefined && rev !== opts.expectRev) return false
+    const next = { ...ev, ...patch, ...(opts.bumpRev ? { agent_review_rev: String(Number(rev ?? 0) + 1) } : {}) }
+    const { data, error } = await atRev(svc.from("contract_term_versions").update({ evidence: next }).eq("id", p.id).eq("brokerage_id", brokerageId).eq("status", "proposed") as any, rev).select("id")
+    if (error) { console.error(`[addendum-signatures] proposal ${p.id}: evidence not stamped (${error.message})`); return false }
+    if (data && data.length > 0) return true
+    if (opts.expectRev !== undefined) return false // the approval record moved under the decider
+  }
+  console.error(`[addendum-signatures] proposal ${p.id}: evidence not stamped (the approval revision kept moving)`)
+  return false
 }
 
 // ─── WAVE 153 (lane 153F) — PROPOSED-ADDENDUM ATTENTION ───────────────────────────────────────────────────────────────────────
@@ -1029,26 +1181,25 @@ async function raiseAddendumAttention(svc: Svc, brokerageId: string, versionId: 
     const ev = (((cur as any).evidence ?? {}) as Record<string, any>)
     if (ev[key]) return { raised: false, reason: `already raised for '${state}'` }
     const at = iso(nowOf(deps))
-    const { data: claimed, error: claimErr } = await svc.from("contract_term_versions").update({ evidence: { ...ev, [key]: at } })
-      .eq("id", versionId).eq("brokerage_id", brokerageId).eq("status", "proposed").is(`evidence->>${key}`, null).select("id")
+    const { data: claimed, error: claimErr } = await atRev(svc.from("contract_term_versions").update({ evidence: { ...ev, [key]: at } })
+      .eq("id", versionId).eq("brokerage_id", brokerageId).eq("status", "proposed").is(`evidence->>${key}`, null) as any, revOf({ evidence: ev })).select("id")
     if (claimErr) return { raised: false, reason: `the attention claim was refused (${claimErr.message})` }
     if (!claimed || claimed.length === 0) return { raised: false, reason: `another delivery raised '${state}' first` }
 
     // The deal's stage, due date and transaction coordinator (users.id through transaction_coordinators — the closing-verification pattern).
     const notes: string[] = []
     let stage: string | null = null, closingDate: string | null = null, tcUserId: string | null = null
+    let people: { agentUserIds: string[]; tcUserIds: string[] } | null = null
     if (ctx.transactionId) {
       const { data: tx, error } = await svc.from("transactions").select("stage, status, contract_closing_date, coordinator_id").eq("id", ctx.transactionId).eq("brokerage_id", brokerageId).maybeSingle()
       if (error) notes.push("the deal's stage could not be read")
       else {
         stage = ((tx as any)?.stage as string | null) ?? ((tx as any)?.status as string | null) ?? null
         closingDate = ((tx as any)?.contract_closing_date as string | null) ?? null
-        const coord = (tx as any)?.coordinator_id as string | null
-        if (coord) {
-          const { data: tc, error: tcErr } = await svc.from("transaction_coordinators").select("user_id").eq("id", coord).eq("brokerage_id", brokerageId).maybeSingle()
-          if (tcErr) notes.push("the transaction coordinator could not be read")
-          else tcUserId = ((tc as any)?.user_id as string | null) ?? null
-        }
+        // WAVE 157 (157O.1 round 2): the people assigned NOW — every assigned agent and every ACTIVE assigned coordinator.
+        const now_ = await dealPeopleNow(svc, brokerageId, ctx.transactionId)
+        if (!now_.ok) notes.push("the deal's coordinator could not be read")
+        else { people = now_; tcUserId = now_.tcUserIds[0] ?? null }
       }
     } else if (ctx.rootOfferId) {
       const { data: of, error } = await svc.from("offers").select("status, closing_date").eq("id", ctx.rootOfferId).eq("brokerage_id", brokerageId).maybeSingle()
@@ -1092,7 +1243,7 @@ async function raiseAddendumAttention(svc: Svc, brokerageId: string, versionId: 
       if (tErr) console.error(`[addendum-signatures] proposal ${versionId} (${state}): the agent's task was not written (${tErr.message})`)
       else taskId = ((t as any)?.id as string | null) ?? null
     }
-    const recipients = [...new Set([ctx.agentUserId, tcUserId, ((cur as any).recorded_by as string | null) ?? null].filter((u): u is string => !!u && u !== opts.actorUserId))]
+    const recipients = [...new Set((people ? [...people.agentUserIds, ...people.tcUserIds] : [ctx.agentUserId, tcUserId, ((cur as any).recorded_by as string | null) ?? null]).filter((u): u is string => !!u && u !== opts.actorUserId))]
     const entity = ctx.transactionId ? { entity_type: "transaction", entity_id: ctx.transactionId } : ctx.rootOfferId ? { entity_type: "offer", entity_id: ctx.rootOfferId } : { entity_type: "contract_term_version", entity_id: versionId }
     // The bell is the short form (the task holds the whole brief); its reference always survives the length cap.
     const bellBody = `${`Changes: ${termWords(ctx.routingBase.changedTermKeys)}. Next: ${requested}`.slice(0, 300)}${due ? ` Due ${String(due).slice(0, 10)}.` : ""} The contract changes only when the fully signed copy is recorded. Reference: ${versionId}`
@@ -1132,8 +1283,8 @@ async function escalateUnattendedAddendumProposals(svc: Svc, deps: AddendumSigna
       if (t && ["completed", "done", "cancelled", "dismissed"].includes(String((t as any).status ?? "").toLowerCase())) continue
     }
     const at = iso(now)
-    const { data: claimed, error: cErr } = await svc.from("contract_term_versions").update({ evidence: { ...ev, attention_escalated_at: at } })
-      .eq("id", p.id).eq("brokerage_id", b).eq("status", "proposed").is("evidence->>attention_escalated_at", null).select("id")
+    const { data: claimed, error: cErr } = await atRev(svc.from("contract_term_versions").update({ evidence: { ...ev, attention_escalated_at: at } })
+      .eq("id", p.id).eq("brokerage_id", b).eq("status", "proposed").is("evidence->>attention_escalated_at", null) as any, revOf({ evidence: ev })).select("id")
     if (cErr) { out.errors.push(`proposal ${p.id}: escalation claim refused (${cErr.message})`); continue }
     if (!claimed || claimed.length === 0) continue
     const hours = Math.floor((now.getTime() - raisedAt) / 3_600_000)
@@ -1187,7 +1338,14 @@ async function advanceRequest(svc: Svc, brokerageId: string, row: { id: string; 
 
 async function bell(svc: Svc, brokerageId: string, row: { id: string; transaction_id: string | null; evidence: Record<string, any> | null }, to: SignatureRequestStatus, title: string, priority: "medium" | "high", type?: string): Promise<void> {
   const ev = (row.evidence ?? {}) as Record<string, any>
-  const recipients = [...new Set([ev.requested_by, ev.agent_user_id].filter(Boolean) as string[])]
+  // WAVE 157 (157O.1 round 2): on a deal, the agents and the coordinators assigned NOW — a coordinator taken off the deal after
+  // sending is not told; an offer-only contract (no deal yet) keeps the sender and the agent the request recorded.
+  let recipients = [...new Set([ev.requested_by, ev.agent_user_id].filter(Boolean) as string[])]
+  if (row.transaction_id) {
+    const people = await dealPeopleNow(svc, brokerageId, row.transaction_id)
+    if (people.ok) recipients = [...new Set([...people.agentUserIds, ...people.tcUserIds])]
+    else { console.error(`[addendum-signatures] request ${row.id} → ${to}: the deal's people could not be read (${people.reason}) — the recorded agent is told`); recipients = ev.agent_user_id ? [ev.agent_user_id] : [] }
+  }
   if (recipients.length === 0) return
   const d = describeAddendumRequest(to, ev)
   const entity = row.transaction_id ? { entity_type: "transaction", entity_id: row.transaction_id } : ev.root_offer_id ? { entity_type: "offer", entity_id: ev.root_offer_id as string } : { entity_type: "signature_request", entity_id: row.id }
@@ -1290,10 +1448,18 @@ export async function syncAddendumSignatureRequest(svc: Svc, input: { brokerageI
   const allRecipientsSigned = status.success && status.total > 0 && status.signed >= status.total && status.total >= (parties.recipients?.length ?? 1)
   const verdict = requiredSignaturesFrom(required, signers, allRecipientsSigned)
   const partyState = { signed: verdict.signed.map((r) => ({ side: r.side, role: r.role, email: r.email })), missing: verdict.missing.map((r) => ({ side: r.side, role: r.role, route: r.route })), read_at: iso(nowOf(deps)) }
+  // WAVE 157 (157O.1 round 2, D01 "signed"): each signer is a state the people on the deal hear about — once (against the party
+  // state the last read recorded; a re-read with the same signers rings nothing).
+  const priorSigned = new Set(((ev.party_state?.signed ?? []) as Array<{ email: string | null }>).map((x) => lower(x.email)))
+  const newlySigned = verdict.signed.filter((r) => !priorSigned.has(lower(r.email)))
+  const bellSigners = async () => {
+    for (const r of newlySigned) await bell(svc, input.brokerageId, { id: row!.id, transaction_id: row!.transaction_id ?? null, evidence: ev }, "partially_signed", `Addendum signed by the ${r.role.replace(/_/g, " ")}`, "medium", "esign.addendum.signer_signed")
+  }
 
   if (!verdict.envelopeComplete) {
     if (verdict.signed.length === 0) return { ok: true, noop: true, state: row.request_status, executed: false }
     const r = await advanceRequest(svc, input.brokerageId, row as any, "partially_signed", { party_state: partyState })
+    if (r.ok) await bellSigners()
     return r.ok ? { ok: true, noop: !r.changed, state: "partially_signed", executed: false } : { ok: false, reason: r.reason }
   }
 
@@ -1326,12 +1492,14 @@ export async function syncAddendumSignatureRequest(svc: Svc, input: { brokerageI
   if (verdict.missing.some((r) => r.route === "counterparty_agent")) {
     const r = await advanceRequest(svc, input.brokerageId, row as any, "partially_signed", { ...pinned, awaiting: "counterparty_agent" })
     if (!r.ok) return { ok: false, reason: r.reason }
+    await bellSigners()
     return { ok: true, noop: !r.changed, state: "partially_signed", executed: false, awaiting: "counterparty_agent" }
   }
   // pin first (a crash after this point leaves the hash recorded for the replay to compare against)
   const { error: pinErr } = await svc.from("signature_requests").update({ evidence: { ...ev, ...pinned } }).eq("id", row.id).eq("brokerage_id", input.brokerageId).eq("request_status", row.request_status)
   // Never execute on an UNPINNED copy: the pinned hash is what a later copy is compared against. The next sync retries.
   if (pinErr) return { ok: false, reason: `the signed copy's fingerprint could not be recorded (${pinErr.message}) — it was not executed; the next sync retries` }
+  await bellSigners()
   return executeSignedAddendum(svc, input.brokerageId, { ...row, evidence: { ...ev, ...pinned } }, signedDocumentId, completedAt, deps, { mode: "provider", recordedBy: (ev.requested_by as string | null) ?? null })
 }
 
@@ -1360,7 +1528,9 @@ async function executeSignedAddendum(svc: Svc, brokerageId: string, row: Record<
   const proposal = p.row
   const hold = async (why: string, detail: string | null): Promise<AddendumSyncResult> => {
     if (opts.mode === "filed") return { ok: false, reason: `Not recorded: ${why}${detail && detail !== why ? ` (${detail})` : ""}.` }
-    const r = await advanceRequest(svc, brokerageId, row as any, "completed", { record_refused: why, record_refused_detail: detail, held_at: iso(nowOf(deps)) }, { extra: { completed_at: iso(nowOf(deps)) } })
+    const r = await advanceRequest(svc, brokerageId, row as any, "completed", { record_refused: why, record_refused_detail: detail, held_at: iso(nowOf(deps)) }, { extra: { completed_at: iso(nowOf(deps)) }, quiet: true })
+    // WAVE 157 (157O.1 round 2): HELD is its own state for the people on the deal — not "fully signed".
+    if (r.ok && r.changed) await bell(svc, brokerageId, { id: row.id, transaction_id: row.transaction_id ?? null, evidence: { ...ev, record_refused: why } }, "completed", "Addendum signed — held for review", "high", "esign.addendum.held")
     await dep(deps, "signal")({ brokerageId, fromManager: "deal_coordinator", toManager: "compliance_officer", signalType: "addendum_execution_held", message: `A fully signed addendum was not recorded as executed: ${why}. The contract is unchanged until a person resolves it.`, entityType: "signature_request", entityId: row.id, payload: { detail } }, svc).catch(() => ({ ok: false }))
     return r.ok ? { ok: true, noop: !r.changed, state: "completed", executed: false, held: why } : { ok: false, reason: r.reason }
   }
@@ -1524,7 +1694,12 @@ export async function sweepAddendumSignatureRequests(svc: Svc, deps: AddendumSig
     try {
       // WAVE 157 (157O.1): a send whose outcome is unknown is reconciled by a person, never expired (expiry would free a resend).
       const unknownOutcome = !!row.evidence?.outcome_unknown && !row.evidence?.reconciled_at
-      if (!unknownOutcome && row.expires_at && new Date(row.expires_at).getTime() < now.getTime()) {
+      if (unknownOutcome) {
+        const auto = await reconcileAddendumOutcomeWithProvider(svc, b, row, deps)
+        if (auto.decided !== "unanswerable" && !auto.ok) out.errors.push(`request ${row.id}: provider reconcile ${auto.decided} not recorded (${auto.reason})`)
+        continue
+      }
+      if (row.expires_at && new Date(row.expires_at).getTime() < now.getTime()) {
         const r = await advanceRequest(svc, b, row as any, "expired", { expired_at: iso(now) })
         if (r.ok && r.changed) {
           out.expired++

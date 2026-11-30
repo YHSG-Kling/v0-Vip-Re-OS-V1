@@ -285,7 +285,7 @@ function activeListingSourceOrderWave69() {
   const resolverSrc = stripped("lib/buyer-search/listing-source-order.ts")
   check("resolveActiveListingSources imports resolveRentcastEligibility — the SAME cascade IDXBrokerClient.forBrokerage/test:idx-tenant-credential use",
     /import \{ resolveRentcastEligibility \} from "@\/lib\/property\/rentcast-eligibility"/.test(resolverSrc))
-  check("picks \"idx\" when the credential cascade reports connected", /eligibility\.idx\.status === "connected"[\s\S]{0,40}sources = \["idx"\]/.test(resolverSrc))
+  check("picks \"idx\" when the credential cascade reports connected", /eligibility\.idx\.status === CREDENTIAL_FOUND[\s\S]{0,40}sources = \["idx"\]/.test(resolverSrc))
   check("fails CLOSED to the DEFAULT (never guesses idx) when the credential check is unreadable",
     /eligibility\.idx\.status === "unreadable"[\s\S]{0,260}sources = \[\.\.\.DEFAULT_ACTIVE_LISTING_SOURCES\]/.test(resolverSrc))
   check("falls to \"rentcast\" only when RentCast itself is eligible (platform key + budget)",

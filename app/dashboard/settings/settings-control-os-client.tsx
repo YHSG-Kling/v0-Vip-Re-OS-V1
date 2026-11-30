@@ -12,6 +12,7 @@ import { SettingsBatchMaintenancePanel } from "@/app/dashboard/settings/componen
 
 
 import { IsaAutoRespondSettings } from "@/app/components/isa/IsaAutoRespondSettings"
+import { HeldMessageWindowPanel } from "./components/held-message-window-panel"
 import { VoiceAccessSettings } from "@/app/components/settings/VoiceAccessSettings"
 import { LeadRoutingPanel } from "./components/lead-routing-panel"
 import { ShowingFinancialGatePanel } from "./components/showing-financial-gate-panel"
@@ -217,6 +218,9 @@ export function SettingsControlOSClient({
           currentSettings={isaSettings.current as any}
           existingAdditionalSettings={isaSettings.existing}
         />
+
+        {/* Wave 157 (157R.2, D08): how long a held outbound message waits for an approver before it expires (never sent). */}
+        <HeldMessageWindowPanel />
 
         {/* Voice Assistant Access — management-controlled staff expansion */}
         <VoiceAccessSettings />

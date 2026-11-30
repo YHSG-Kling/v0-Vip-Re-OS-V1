@@ -48,4 +48,8 @@ export type { BrokerageComplianceIdentity } from "./compliance-identity"
 export { resolveBrokerageComplianceIdentity } from "./compliance-identity"
 
 // ─── REQUIRED STATE ───────────────────────────────────────────────────────────
-export { getRequiredPrimaryState as getRequiredState, getPrimaryState as getState } from "./get-required-state"
+// TOMBSTONE (wave 157, lane 157R.1 — owner ruling D03): lib/brokerage/get-required-state.ts (getRequiredPrimaryState /
+// getPrimaryState over brokerages.state, re-exported here as getRequiredState / getState, with no caller) is deleted. Its job —
+// the account record's state, with a throwing variant — is merged onto the ONE canonical reader, readCanonicalBrokerageState at
+// lib/brokerage/get-brokerage-settings.ts (getPrimaryState / getRequiredPrimaryState there now answer through it, and the
+// throwing variant also refuses an INCONSISTENT state). Both survivors are exported above.

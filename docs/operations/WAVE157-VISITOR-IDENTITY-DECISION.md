@@ -55,36 +55,50 @@ The kinds are never interchangeable. The code vocabulary is `lib/lead-intelligen
 
 | Credential | Door that uses it |
 |---|---|
-| `form_entry`: email or phone typed into a form the tenant **marked** `data-vip-identify` | `app/api/track/identify/route.ts:148` |
+| `form_entry`: email or phone typed into a form the tenant **marked** `data-vip-identify` | `app/api/track/identify/route.ts:163` |
 | `consented_email`: an email stored with its consent artifact (m706). No artifact id means no link: an unconfirmed email is not a credential. | `lib/lead-intelligence/visitor-email-capture.ts:100` |
 | `personal_grant`: the tenant's sealed, expiring per-recipient code (`openQrPersonalGrant`), bound to one code and one tenant | `app/api/qr/scan/route.ts:147` |
-| `portal_session`: the signed-in portal seat (`contacts.contact_user_id`) in this tenant | The resolver. No website-session caller: the portal and the tenant's site are different origins, and no cross-site trick is used to join them. |
+| `personal_grant` under the **site-link** scope: the same sealed grant on a link the product puts in a Contact's own email / SMS (`withPersonalSiteGrant`, `lib/lead-intelligence/personal-site-link.ts:47`) or on the portal's "Visit our website" hand-off (`app/actions/portal-site-handoff.ts`, the client themselves only) | `app/api/track/identify/route.ts:162` — one token format (`mintQrPersonalGrant`, scope `SITE_LINK_GRANT_SCOPE`, `lib/marketing/tracked-qr.ts:603`), one verifier (`openQrPersonalGrant`), one resolver |
+| `portal_session`: the signed-in portal seat (`contacts.contact_user_id`) in this tenant | The resolver. The portal and the tenant's site are different origins; the portal crosses to the site through the personal-link hand-off above, never a cross-site trick. |
 
 Every credential keeps Wave 156's rules: `decideVisitorLink` (one row, the same row for every identifier, a refused read links nobody), tenant from the proven row and never the body, and no IP, device, fingerprint or geolocation input. The resolver adds one rule: **a person who opted out of website recognition is never linked**.
 
-**Return visits.** The snippet keeps its session id in the site's own storage. A linked browser's next visit refreshes the same `website_visitors` row (page and last-seen). The existing first-party intent watcher (`lib/enrichment/first-party-intent-watcher.ts`, key `contact_id` / `lead_id`, timestamp `last_seen_at`) reads it as that Contact's activity and hands a resumption to the arbiter. That is how a business legitimately knows "which of my contacts is back, and what they are looking at". No second activity writer was built.
+**Personal links are forwarding-safe.** A link proves the mailbox, not the person. The snippet removes the token from the address bar first and hands it over only after the pixel answered, never under GPC. The identify route then:
+
+- never overwrites a browser already linked to someone (a forwarded link opened on another person's device links nobody);
+- binds a grant to ONE browser only (`claimPersonalGrantBinding`, its own once-only ledger claim on a digest of the token). The same link opened in a second browser is ambiguous and links nobody;
+- refuses an expired, tampered, other-tenant or wrong-scope token, a GPC browser and an opted-out person;
+- answers with a constant, so a link reveals nothing about anyone.
+
+The helper puts a token only on a site this tenant registered, never on someone else's. The tenant's privacy notice must disclose personal links; that wording is **PENDING COUNSEL** and none is written here.
+
+**Return visits.** The snippet keeps its session id in the site's own storage. A linked browser's next visit refreshes the same `website_visitors` row (page and last-seen). The existing first-party intent watcher (`lib/enrichment/first-party-intent-watcher.ts`, key `contact_id` / `lead_id`, timestamp `last_seen_at`) reads it as that Contact's activity and hands a resumption to the ONE life-change responder → the AI ISA's governed engagement (NBA hard stops → arbiter → consent-gated dispatch). The hand-off now says WHAT they looked at: a home-value / selling page is answered as `home_sale_interest` (the arbiter's market update), a listing page as `search_portal_activity` on their own active saved search (`property_alerts`; matching homes), with the page kind and saved search in the signal's evidence (`lib/enrichment/first-party-intent-watcher.ts:219`, `:245`). One page classifier serves both this and the anonymous topic feed (`classifySitePage`, `lib/lead-intelligence/visitor-identity-kinds.ts:74`). One claim per person, signal and day: the same visit never starts a second touch. That is how a business legitimately knows "which of my contacts is back, and what they are looking at". No second activity writer was built.
 
 **Known Contact vs new opted-in prospect.** This is already true in the survivor, so nothing new was built. The one consented creator (`lib/contact-pipeline/contact-capture.ts` `captureConsentedContact`) reports `action: 'merged'` for a Contact the tenant already held and `action: 'created'` for a new opted-in prospect. It creates only with a written consent record, and it stores the capture source. The resolver itself never creates anyone.
 
 **Opt-out and Global Privacy Control.** The policy is `VISITOR_PRIVACY_POLICY` (resolver `:49`). Its status is **IMPLEMENTED ENGINEERING DEFAULT — FINAL POLICY PENDING COUNSEL**. Under GPC (`Sec-GPC: 1`):
 
-- The identify route links nobody (`:102`).
-- The pixel records no person-attributed visit on a linked session (`app/api/track/pixel/route.ts:73`).
+- The identify route links nobody (`:106`).
+- The pixel records no person-attributed visit on a linked session (`app/api/track/pixel/route.ts:74`).
 - The snippet sends nothing (`navigator.globalPrivacyControl`).
 
 The snippet no longer reads every form on the tenant's site, only forms the tenant marked. This ends the covert-listener shape that *Riganian v. LiveRamp* let proceed. `website_visitors` held 0 live rows (Wave 156), so no installed site lost a link.
 
-**Revocation.** `revokeVisitorIdentity` (resolver `:238`) runs in this order:
+**Revocation.** `revokeVisitorIdentity` (resolver `:252`) runs in this order:
 
 1. It records the `website_tracking` opt-out first, so no new link is made even if a later step is refused.
 2. It clears every identifier-graph edge: session `contact_id` / `lead_id` / `identified_at`, the visitor signal link, and the `visitor_identify` evidence.
-3. It cancels the newsletter auto-enrollment an identification produced. Subscriptions the person made themselves are kept.
+3. It cancels what the identification produced, and only that:
+   - an AUTOMATIC newsletter enrollment (`auto_contact` / `auto_lead_capture` / `auto_lifetime`, per the live CHECK) made at or after the first identification. Explicit subscriptions (form / manual / portal / open_house / qr_scan / import) are kept: withdrawing recognition is not an unsubscribe.
+   - an enrollment in a sequence whose `trigger_event` is `website_visitor_identified`, through the existing door (`unenrollContact`). Every other sequence stays.
 
-Every statement is counted, and the revocation fails closed. Customer door: `fulfillOptOutRequestAction` (`app/actions/privacy/data-subject-requests.ts:787`), with an "Apply opt-out" button in the DSAR queue. Before this lane, opt-out requests had no fulfillment action at all.
+The suppression list is never reduced. An opt-out adds what it asks for (the `website_tracking` marker).
+
+Every statement is counted, and the revocation fails closed. Customer door: `fulfillOptOutRequestAction` (`app/actions/privacy/data-subject-requests.ts:803`), with an "Apply opt-out" button in the DSAR queue. Before this lane, opt-out requests had no fulfillment action at all.
 
 **Deletion.** The right-to-delete erasure (`lib/privacy/visitor-data-erasure.ts:83`) now also deletes the subject's `newsletter_subscribers` rows. Before, an "erased" person's email stayed subscribed, and the newsletter sender kept mailing them.
 
-**Anonymous browsing is still useful.** `siteInterestTopicIdeas` (`lib/lead-pipeline/site-visitor-sourcer.ts:180`) groups anonymous sessions by page kind: listings, home value, affordability, the market, a neighborhood page. Each group becomes an identity-free topic idea, held below the first-party privacy floor (3 sessions). The lead-scraping cron hands these ideas to the one topic intake (`app/api/cron/lead-scraping/route.ts:409`). It never produces a Raw Lead.
+**Anonymous browsing is still useful.** `siteInterestTopicIdeas` (`lib/lead-pipeline/site-visitor-sourcer.ts:177`) groups anonymous sessions by page kind: listings, home value, affordability, the market, a neighborhood page. Each group becomes an identity-free topic idea, held below the first-party privacy floor (3 sessions). The lead-scraping cron hands these ideas to the one topic intake (`app/api/cron/lead-scraping/route.ts:409`). It never produces a Raw Lead.
 
 ## Capture moments that make identification work without deanonymization
 
@@ -146,4 +160,4 @@ The product also uses no device fingerprinting, no covert form listeners and no 
   - the tenant privacy-notice wording for marked forms and for return-visit recognition;
   - whether a DSAR opt-out of sale or sharing should also stop first-party recognition. The code does stop it, as the conservative default.
 - **Owner:** any supplier agreement and pilot, per the section above. Nothing is purchased.
-- **Not built:** a signed per-recipient link for email or SMS that carries a grant onto the tenant's own website. Tenant email clicks are already first-party engagement of a known recipient (the provider events → `email_tracking`), but they do not link a site session. `mintQrPersonalGrant` is reached only through `resolveArtifactQrSlot`'s personal print option.
+- **Wiring owed by the email / SMS builders:** they put personal links in messages by calling `withPersonalSiteGrant` (one helper). No template was edited in this lane.

@@ -71,7 +71,8 @@ export async function reviewContract(params: {
   transactionId: string
   agentId?: string  // ignored — derived from session
   documentType: "purchase_agreement" | "listing_agreement" | "disclosure" | "addendum" | "amendment" | "other"
-  state: string
+  /** A CLAIM only (wave 157, D03): the deal's property state — else the brokerage's canonical state — is read server-side. */
+  state?: string | null
 }) {
   if (!isValidUUID(params.documentId) || !isValidUUID(params.transactionId)) {
     return { success: false, error: "Invalid document or transaction ID" }
@@ -96,10 +97,13 @@ export async function reviewContract(params: {
   try {
     // Verify the transaction belongs to caller's brokerage before any AI burn
     const { data: txOwnership } = await supabase
-      .from("transactions").select("brokerage_id").eq("id", params.transactionId).maybeSingle()
+      .from("transactions").select("brokerage_id, property_state").eq("id", params.transactionId).maybeSingle()
     if (!txOwnership || txOwnership.brokerage_id !== brokerageId) {
       return { success: false, error: "Forbidden" }
     }
+    const forms = await dealFormsJurisdiction(supabase, (txOwnership as { property_state?: unknown }).property_state, brokerageId, params.state)
+    if (!forms.ok) return { success: false, error: forms.error }
+    const formsState = forms.state
 
     // Get document content — scoped to brokerage
     const { data: document } = await supabase
@@ -125,17 +129,17 @@ export async function reviewContract(params: {
     const { data: stateRequirements } = await supabase
       .from("state_compliance_requirements")
       .select("*")
-      .eq("state", params.state)
+      .eq("state", formsState)
       .eq("document_type", params.documentType)
 
     // Perform AI contract review
     const { object: review } = await generateObject({
       model: resolveModel("openai/gpt-4o"),
       schema: ContractReviewSchema,
-      prompt: `You are an expert real estate contract reviewer with deep knowledge of ${params.state} real estate law and regulations.
+      prompt: `You are an expert real estate contract reviewer with deep knowledge of ${formsState} real estate law and regulations.
 
 DOCUMENT TYPE: ${params.documentType}
-STATE: ${params.state}
+STATE: ${formsState}
 TRANSACTION VALUE: $${transaction?.price?.toLocaleString() || "Unknown"}
 
 DOCUMENT CONTENT/METADATA:
@@ -151,7 +155,7 @@ TRANSACTION CONTEXT:
 - Contingencies: ${transaction?.contingencies?.join(", ") || "None specified"}
 
 Analyze the document for:
-1. Compliance with ${params.state} real estate regulations
+1. Compliance with ${formsState} real estate regulations
 2. Missing required clauses or disclosures
 3. Signature completeness
 4. Key dates and deadlines
@@ -180,7 +184,7 @@ Be thorough but practical. Focus on actionable issues.`,
         key_dates: review.keyDates,
         risk_factors: review.riskFactors,
         recommendations: review.recommendations,
-        state: params.state,
+        state: formsState,
         document_type: params.documentType,
         reviewed_at: new Date().toISOString(),
       })
@@ -270,7 +274,8 @@ Be thorough but practical. Focus on actionable issues.`,
 export async function reviewTransactionDocuments(params: {
   transactionId: string
   agentId?: string  // ignored — derived from session
-  state: string
+  /** A CLAIM only (wave 157, D03): the deal's property state — else the brokerage's canonical state — is read server-side. */
+  state?: string | null
 }) {
   if (!isValidUUID(params.transactionId)) {
     return { success: false, error: "Invalid transaction ID" }
@@ -289,10 +294,13 @@ export async function reviewTransactionDocuments(params: {
   try {
     // Verify the transaction belongs to caller's brokerage
     const { data: txOwnership } = await supabase
-      .from("transactions").select("brokerage_id").eq("id", params.transactionId).maybeSingle()
+      .from("transactions").select("brokerage_id, property_state").eq("id", params.transactionId).maybeSingle()
     if (!txOwnership || txOwnership.brokerage_id !== ctx.brokerageId) {
       return { success: false, error: "Forbidden" }
     }
+    const forms = await dealFormsJurisdiction(supabase, (txOwnership as { property_state?: unknown }).property_state, ctx.brokerageId, params.state)
+    if (!forms.ok) return { success: false, error: forms.error }
+    const formsState = forms.state
 
     const { data: documents } = await supabase
       .from("transaction_documents")
@@ -312,7 +320,7 @@ export async function reviewTransactionDocuments(params: {
         documentId: doc.id,
         transactionId: params.transactionId,
         documentType: docType,
-        state: params.state,
+        state: formsState,
       })
       if (result.success) {
         reviews.push(result)
@@ -405,7 +413,8 @@ Provide:
 export async function generateDocumentChecklist(params: {
   transactionId: string
   transactionType: "purchase" | "sale" | "lease"
-  state: string
+  /** A CLAIM only (wave 157, D03): the deal's property state — else the brokerage's canonical state — is read server-side. */
+  state?: string | null
   agentId?: string  // ignored — derived from session
 }) {
   if (!isValidUUID(params.transactionId)) {
@@ -425,10 +434,13 @@ export async function generateDocumentChecklist(params: {
   try {
     // Verify the transaction belongs to caller's brokerage
     const { data: txOwnership } = await supabase
-      .from("transactions").select("brokerage_id").eq("id", params.transactionId).maybeSingle()
+      .from("transactions").select("brokerage_id, property_state").eq("id", params.transactionId).maybeSingle()
     if (!txOwnership || txOwnership.brokerage_id !== ctx.brokerageId) {
       return { success: false, error: "Forbidden" }
     }
+    const forms = await dealFormsJurisdiction(supabase, (txOwnership as { property_state?: unknown }).property_state, ctx.brokerageId, params.state)
+    if (!forms.ok) return { success: false, error: forms.error }
+    const formsState = forms.state
 
     // Get existing documents — scoped by brokerage
     const { data: existingDocs } = await supabase
@@ -441,7 +453,7 @@ export async function generateDocumentChecklist(params: {
     const { data: stateReqs } = await supabase
       .from("state_compliance_requirements")
       .select("*")
-      .eq("state", params.state)
+      .eq("state", formsState)
       .eq("transaction_type", params.transactionType)
 
     const { object: checklist } = await generateObject({
@@ -465,7 +477,7 @@ export async function generateDocumentChecklist(params: {
           daysRemaining: z.number(),
         })),
       }),
-      prompt: `Generate a comprehensive document checklist for a ${params.transactionType} transaction in ${params.state}.
+      prompt: `Generate a comprehensive document checklist for a ${params.transactionType} transaction in ${formsState}.
 
 EXISTING DOCUMENTS:
 ${existingDocs?.map(d => `- ${d.doc_label || d.doc_type}`).join("\n") || "None uploaded yet"}
@@ -631,6 +643,28 @@ export async function applyContractExtraction(params: {
     revalidatePath(`/transactions/${params.transactionId}`)
     return { success: true, proposalId: r.proposalId, proposedFields: r.fields }
   })
+}
+
+/**
+ * WAVE 157 (lane 157R.1, owner ruling D03): "the property's state and actual transaction jurisdiction determine forms". The state
+ * these reviews and checklists are written for used to come from the BROWSER (`state` in the body) — and the deal page filled a
+ * missing one with a hard-coded "FL". It is now the deal's PROPERTY state read here, server-side, else the brokerage's ONE
+ * canonical state (lib/brokerage/get-brokerage-settings.ts), else a plain refusal; never a guessed state. The body's `state`
+ * is only a claim: when it names a different state, the deal's own wins and the claim is logged.
+ * Not exported ("use server": every export is an endpoint).
+ */
+async function dealFormsJurisdiction(
+  svc: ReturnType<typeof createServiceClient>, propertyState: unknown, brokerageId: string, claimed: unknown,
+): Promise<{ ok: true; state: string } | { ok: false; error: string }> {
+  const { readCanonicalBrokerageState, resolveTransactionJurisdiction } = await import("@/lib/brokerage/get-brokerage-settings")
+  const { normalizeStateCode } = await import("@/lib/offers/regional-closing-costs")
+  const brokerage = normalizeStateCode(typeof propertyState === "string" ? propertyState : null) ? null : await readCanonicalBrokerageState(brokerageId, { client: svc })
+  const j = resolveTransactionJurisdiction({ propertyState, brokerage })
+  if (!j.state) return { ok: false, error: "This deal has no property state on file and the brokerage's state is not set — add the property's state to the deal first." }
+  const claim = typeof claimed === "string" ? normalizeStateCode(claimed) : null
+  if (claim && claim !== j.state) console.warn(`[ai-contract-review] the requested state ${claim} differs from the deal's ${j.state} (${j.source}) — the deal's is used`)
+  if (j.flag) console.warn(`[ai-contract-review] ${j.flag}`)
+  return { ok: true, state: j.state }
 }
 
 // Helper to infer document type from name

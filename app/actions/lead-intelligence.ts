@@ -916,8 +916,10 @@ export async function enrichPropertyIntelligence(
     // ACQUISITION — lib/ai-isa/property-lookup-rail.ts::resolveBatchDataAccess (tier ≠
     // off AND the platform-staff opt-in). Refused → reported, never an ungated reach.
     const { resolveBatchDataAccess } = await import("@/lib/ai-isa/property-lookup-rail")
-    const access = await resolveBatchDataAccess({ brokerageId: auth.brokerageId, purpose: "acquisition" })
-    if (!access.allowed) return { success: false, error: `BatchData not reached — ${access.reason}` }
+    // Wave 157 (157K, D04): an ADDRESS lookup is property facts — REDUNDANT (an active provider serves it), so a dormant platform account
+    // is never asked; the person is told plainly (the gate's reason is the tenant-safe sentence; the licence detail stays in `detail`).
+    const access = await resolveBatchDataAccess({ brokerageId: auth.brokerageId, purpose: "acquisition", capability: "property_facts" })
+    if (!access.allowed) return { success: false, error: `Property intelligence was not looked up — ${access.reason}` }
 
     const batchData = new BatchDataClient()
     const matches = await batchData.searchByAddress(
@@ -1230,9 +1232,9 @@ async function enrichWithPropertyOwnership(
     // THE ONE BATCHDATA GATE (wave 81 lane B): property ownership for a lead is
     // ACQUISITION — refused (no tenant / tier off / no opt-in) → nothing pulled, said why.
     const { resolveBatchDataAccess } = await import("@/lib/ai-isa/property-lookup-rail")
-    const access = await resolveBatchDataAccess({ brokerageId, purpose: "acquisition" })
+    const access = await resolveBatchDataAccess({ brokerageId, purpose: "acquisition", capability: "property_facts" }) // wave 157 (157K, D04): an address / ownership lookup — REDUNDANT
     if (!access.allowed) {
-      console.info("[lead-intelligence] property-ownership enrichment not reached:", access.reason)
+      console.info("[lead-intelligence] property-ownership enrichment not reached:", access.detail ?? access.reason)
       return
     }
     const batchData = new BatchDataClient()
@@ -2444,7 +2446,7 @@ async function getAllSignalsForProfile(profileId: string, brokerageId: string, c
     behavioral: behavioral || [],
     property: property || [],
     behaviorSummary,
-    total_count: (behavioral?.length || 0) + (property?.length || 0) + behaviorSummary.externalBehaviorCount
+    total_count: (behavioral?.length || 0) + (property?.length || 0) + behaviorSummary.idxInteractionsCount
       + behaviorSummary.nextdoorActivityCount + behaviorSummary.osintSignalCount,
   }
 }
@@ -2591,9 +2593,10 @@ Timeline: ${profile.estimated_timeline}
  *
  * SEPARATE, STILL-LIVE RIVAL LANE: app/api/cron/lead-scraping/route.ts +
  * lib/lead-pipeline/scraper-parsers.ts remain the more complete, governed
- * real-estate-site collector. This function is kept per the orphan doctrine
- * (§1) because it writes `external_behavior`, a shape the rival lane does not
- * produce.
+ * real-estate-site collector. This function is kept because it is the territory
+ * phase's listing-discovery lane: property_intelligence rows + the RawData
+ * observations below. WAVE 157 (lane 157H): it no longer writes
+ * `external_behavior` — see the tombstone in the loop.
  *
  * Callable two ways (requireCallerOrCron): a session user, or the autonomous
  * cron actor from app/api/cron/intent-campaign/route.ts's territory-
@@ -2661,7 +2664,7 @@ export async function scrapeExternalBehavior(
     // is ACQUISITION — asked ONCE for the batch; refused → the scraped rows are kept
     // un-enriched (the raw record still lands), never an ungated per-row reach.
     const { resolveBatchDataAccess } = await import("@/lib/ai-isa/property-lookup-rail")
-    const behaviorAccess = await resolveBatchDataAccess({ brokerageId: auth.brokerageId, purpose: "acquisition" })
+    const behaviorAccess = await resolveBatchDataAccess({ brokerageId: auth.brokerageId, purpose: "acquisition", capability: "property_facts" }) // wave 157 (157K, D04): per-address lookups — REDUNDANT
     if (!behaviorAccess.allowed) console.info("[lead-intelligence] external-behavior BatchData enrich not reached:", behaviorAccess.reason)
 
     for (const property of allProperties.slice(0, 20)) {
@@ -2675,20 +2678,17 @@ export async function scrapeExternalBehavior(
 
       const propertyDetails = enrichedData[0] || {}
 
-      const { error: behaviorErr } = await supabase.from("external_behavior").insert({
-        brokerage_id: auth.brokerageId,
-        source: property.source || "zillow",
-        activity_type: "property_view",
-        property_addresses_viewed: property.address ? [property.address] : [],
-        location: targetLocation.city,
-        detected_interest_level: "researching",
-        // PROVENANCE, NOT DECORATION. This lane calls Apify (scrapeZillow /
-        // scrapeRealtorDotCom / scrapeRedfin), never ZenRows. The column was
-        // hard-coded true, which mislabelled every row's collection vendor —
-        // exactly the field a vendor audit or a subject-access request reads.
-        detected_via_zenrows: false,
-        scraped_at: new Date().toISOString(),
-      })
+      // TOMBSTONE (wave 157, lane 157H — CLAUDE.md §1 case 3, the functionality lives elsewhere): an `external_behavior` row
+      // stood here per discovered listing — brokerage, source site, address, city, "property_view", "researching", scraped_at,
+      // keyed on NO person. What it carried, and where each part already lives:
+      //   address / city / state / the listing's attributes → the property_intelligence insert just below (same loop);
+      //   the source site + address + the whole listing payload → the RawData observation pushed below
+      //     (sourceRecordId `${source}:${address}`, rawPayload, ingested by ingestRawSourceBatch → raw_scraped_leads);
+      //   scraped_at → raw_scraped_leads.created_at; "property_view" / "researching" were labels, not observations (nobody viewed).
+      // Readers: none for a row with no contact_id and no behavioral_signal_id — the behavioural reader keys on the Contact
+      // (lib/lead-intelligence/behavioral-summary.ts), the privacy selector on the visitor / contact (lib/privacy/visitor-data-erasure.ts);
+      // brokerage-transfer copies whatever rows exist. Cost: none of its own (the Apify / BatchData spend is booked above).
+      // Parity is proven by scripts/wave157-h-guard.ts §S2 (no external_behavior writer remains; the two survivors stay).
 
       // Store enriched property intelligence
       const { error: intelErr } = await supabase.from("property_intelligence").insert({
@@ -2702,7 +2702,6 @@ export async function scrapeExternalBehavior(
         bathrooms: property.bathrooms || propertyDetails.bathrooms,
         square_feet: property.sqft || propertyDetails.squareFeet,
       })
-      if (behaviorErr) writeRefusals.push(`external_behavior (${property.address ?? "no address"}): ${behaviorErr.message}`)
       if (intelErr) writeRefusals.push(`property_intelligence (${property.address ?? "no address"}): ${intelErr.message}`)
 
       if (property.address) {

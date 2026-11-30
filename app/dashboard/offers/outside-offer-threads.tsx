@@ -459,6 +459,9 @@ function AddendumForm({ thread, onChanged, onError, onNotice }: {
 
 type ProposalView = Awaited<ReturnType<typeof listAddendumSignatures>>["proposals"][number]
 type ReviewView = NonNullable<Awaited<ReturnType<typeof reviewAddendumSignatureRequest>>["review"]>
+/** The upload door for this contract: the DEAL's when the panel is on a deal (any assigned deal, offer or not), else the offer's. */
+const uploadDoorFor = (t: { offerId: string | null; transactionId?: string | null }): string =>
+  t.transactionId ? `/api/transactions/${t.transactionId}/upload-document` : `/api/offers/${t.offerId}/upload-document`
 type ViewerRole = NonNullable<Awaited<ReturnType<typeof listAddendumSignatures>>["viewerRole"]>
 
 /** WAVE 157 (157O.1, D01): the logical lifecycle the server READS from the proposal and its request, in plain words. */
@@ -518,8 +521,8 @@ export function AddendumSignaturePanel({ thread, onChanged, onError, onNotice }:
       const body = new FormData()
       body.append("file", file)
       body.append("docType", kind)
-      if (!thread.offerId) { onError("This deal has no offer on file to upload the addendum to."); return }
-      const res = await fetch(`/api/offers/${thread.offerId}/upload-document`, { method: "POST", body })
+      // On the deal page the DEAL's upload door (works with or without an offer on file — wave 157, 157O.1 round 2).
+      const res = await fetch(uploadDoorFor(thread), { method: "POST", body })
       const json = (await res.json().catch(() => ({}))) as { document_id?: string; error?: string }
       if (!res.ok || !json.document_id) { onError(json.error ?? "The upload failed."); return }
       setDocumentId(json.document_id)
@@ -599,7 +602,7 @@ export function AddendumSignaturePanel({ thread, onChanged, onError, onNotice }:
           {proposals === null && <p className="text-[11px] text-muted-foreground flex items-center gap-1"><Loader2 className="h-3 w-3 animate-spin" /> Loading…</p>}
           {proposals?.length === 0 && <p className="text-[11px] text-muted-foreground">No addendum has been proposed on this contract yet.</p>}
           {proposals?.map((p) => (
-            <ProposalCard key={p.id} offerId={thread.offerId} proposal={p} viewerRole={viewerRole} onChanged={async () => { await load(); await onChanged() }} onError={onError} onNotice={onNotice} />
+            <ProposalCard key={p.id} offerId={thread.offerId} transactionId={thread.transactionId ?? null} proposal={p} viewerRole={viewerRole} onChanged={async () => { await load(); await onChanged() }} onError={onError} onNotice={onNotice} />
           ))}
         </div>
       )}
@@ -607,9 +610,11 @@ export function AddendumSignaturePanel({ thread, onChanged, onError, onNotice }:
   )
 }
 
-function ProposalCard({ offerId, proposal: p, viewerRole, onChanged, onError, onNotice }: {
+function ProposalCard({ offerId, transactionId, proposal: p, viewerRole, onChanged, onError, onNotice }: {
   /** The offer the signed copy is filed against (the same upload door as every other document on this card). */
   offerId: string | null
+  /** On the deal page: the deal, whose own upload door is used instead (wave 157, 157O.1 round 2). */
+  transactionId?: string | null
   proposal: ProposalView
   /** WAVE 157 (157O.1): who is looking — decided on the server from the session. */
   viewerRole: ViewerRole | null
@@ -690,7 +695,7 @@ function ProposalCard({ offerId, proposal: p, viewerRole, onChanged, onError, on
     const r = await reconcileAddendumSignatureRequest({ requestId: latest.id, finding, envelopeId: finding === "sent" ? envelopeRef : null })
     if (!r.success) { onError(r.error ?? "The reconciliation was not saved."); return }
     setEnvelopeRef("")
-    onNotice(finding === "sent" ? "Recorded as sent. Its status now follows the e-sign provider." : "Recorded as not sent. It can be sent again.")
+    onNotice(`${r.status === "sent" ? "Recorded as sent — its status now follows the e-sign provider." : "Recorded as not sent — it can be sent again."} ${r.decidedBy === "provider" ? "The e-sign provider answered, so its answer was used." : "Recorded from what you checked in the e-sign account."}`)
     await onChanged()
   })
   const doVoid = () => act(async () => {
@@ -723,8 +728,7 @@ function ProposalCard({ offerId, proposal: p, viewerRole, onChanged, onError, on
       const body = new FormData()
       body.append("file", file)
       body.append("docType", p.source)
-      if (!offerId) { onError("This deal has no offer on file to upload the signed copy to."); return }
-      const res = await fetch(`/api/offers/${offerId}/upload-document`, { method: "POST", body })
+      const res = await fetch(uploadDoorFor({ offerId, transactionId }), { method: "POST", body })
       const json = (await res.json().catch(() => ({}))) as { document_id?: string; error?: string }
       if (!res.ok || !json.document_id) { onError(json.error ?? "The upload failed."); return }
       setSignedDocId(json.document_id)

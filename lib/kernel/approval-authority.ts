@@ -717,11 +717,23 @@ export const AGENT_GRANT_AUTHORING_OPS = ["prepare", "edit", "submit"] as const
 export const AGENT_GRANT_SEPARATE_OPS = ["send", "publish", "spend"] as const
 export const AGENT_GRANT_OPS = [...AGENT_GRANT_AUTHORING_OPS, ...AGENT_GRANT_SEPARATE_OPS] as const
 export type AgentGrantOp = (typeof AGENT_GRANT_OPS)[number]
-/** The artifact kinds a grant can name — the studio's own marketing_assets.asset_type vocabulary (the live CHECK), minus
- *  `qr`: a QR code is minted to the SESSION seat by the governed mint (lib/marketing/qr-governance.ts) and is not prepared
- *  on another person's behalf in this wave. */
-export const AGENT_GRANT_ARTIFACT_KINDS = ["graphic", "mailer", "social_post", "newsletter", "blog", "script", "snippet", "video", "template", "ad_creative", "podcast", "image"] as const
+/** The artifact kinds a grant can name: the studio's own marketing_assets.asset_type vocabulary (the live CHECK) — `qr` is
+ *  minted through the governed QR registry with the AGENT as its owner — plus the producer that has its own creation door
+ *  and files a queue row in the studio: `lead_magnet` (lead_capture_forms + its landing page, app/actions/lead-magnets-actions.ts).
+ *  ONE SPELLING PER KIND (CLAUDE.md §6): lanes 157B and 157D each added the printed artifacts in the same wave — 157B as
+ *  `book` / `pdf_deck` here, 157D as `book` / `presentation` in AGENT_GRANT_DOCUMENT_KINDS below — so the merged list named the
+ *  book twice and the deck under two spellings. The printed kinds live ONLY in AGENT_GRANT_DOCUMENT_KINDS: they are
+ *  generated_documents artifacts whose producer (lib/documents/artifact-producer.ts authorizeArtifactActor) asks
+ *  resolveAgentMarketingGrant directly; no marketing_assets row is written for them. */
+export const AGENT_GRANT_ARTIFACT_KINDS = ["graphic", "mailer", "social_post", "newsletter", "blog", "script", "snippet", "video", "template", "ad_creative", "podcast", "image", "qr", "lead_magnet"] as const
 export type AgentGrantArtifactKind = (typeof AGENT_GRANT_ARTIFACT_KINDS)[number]
+/** WAVE 157 (lane 157D): the two PRINTED artifacts a grant can also name — a book edition and a presentation deck. They are not
+ *  marketing_assets rows (the asset_type CHECK has no value for them, so prepareDelegatedAsset never inserts one): they are
+ *  generated_documents artifacts (lib/documents/artifact-producer.ts), whose preparation for an agent asks THIS resolver. */
+export const AGENT_GRANT_DOCUMENT_KINDS = ["book", "presentation"] as const
+/** Every kind a grant can name: the marketing_assets kinds + the printed artifacts. */
+export const AGENT_GRANT_KINDS = [...AGENT_GRANT_ARTIFACT_KINDS, ...AGENT_GRANT_DOCUMENT_KINDS] as const
+export type AgentGrantKind = (typeof AGENT_GRANT_KINDS)[number]
 
 export interface AgentMarketingGrant {
   grantId: string
@@ -737,13 +749,16 @@ export interface AgentMarketingGrant {
   grantedAt: string | null
   effectiveFrom: string | null
   expiresAt: string | null
-  kinds: AgentGrantArtifactKind[]
+  kinds: AgentGrantKind[]
   ops: AgentGrantOp[]
   /** social_media_accounts ids of the PRINCIPAL the staff may queue a publish to (only with the `publish` op). */
   connectedAccountIds: string[]
   revokedAt: string | null
   revokedBy: string | null
   revokeReason: string | null
+  /** When the AGENT confirmed a grant someone else (their team lead / a broker) issued — after that it no longer rests on
+   *  the grantor's authority. */
+  confirmedByPrincipalAt: string | null
 }
 
 const asStrings = (x: unknown): string[] => (Array.isArray(x) ? x.filter((v): v is string => typeof v === "string" && v.length > 0) : [])
@@ -766,16 +781,17 @@ export function parseAgentMarketingGrants(membership: { id: string; user_id: str
       principalUserId: g.principal_user_id, principalAgentId: typeof g.principal_agent_id === "string" ? g.principal_agent_id : null,
       grantedBy: typeof g.granted_by === "string" ? g.granted_by : null, grantedAt: asIso(g.granted_at),
       effectiveFrom: asIso(g.effective_from), expiresAt: asIso(g.expires_at),
-      kinds: asStrings(g.kinds).filter((k): k is AgentGrantArtifactKind => (AGENT_GRANT_ARTIFACT_KINDS as readonly string[]).includes(k)),
+      kinds: asStrings(g.kinds).filter((k): k is AgentGrantKind => (AGENT_GRANT_KINDS as readonly string[]).includes(k)),
       ops: asStrings(g.ops).filter((o): o is AgentGrantOp => (AGENT_GRANT_OPS as readonly string[]).includes(o)),
       connectedAccountIds: asStrings(g.connected_account_ids),
       revokedAt: asIso(g.revoked_at), revokedBy: typeof g.revoked_by === "string" ? g.revoked_by : null, revokeReason: typeof g.revoke_reason === "string" ? g.revoke_reason : null,
+      confirmedByPrincipalAt: asIso(g.confirmed_by_principal_at),
     })
   }
   return out
 }
 
-export type AgentGrantFailCode = "unreadable" | "seat" | "principal" | "no_grant" | "scope" | "revoked" | "not_yet" | "expired" | "op" | "kind"
+export type AgentGrantFailCode = "unreadable" | "seat" | "principal" | "no_grant" | "scope" | "grantor" | "revoked" | "not_yet" | "expired" | "op" | "kind"
 
 /** PURE: is this grant in force at `now` for `op` (and `kind`, when named)? The reason names the first thing that fails. */
 function agentGrantInForce(g: AgentMarketingGrant, now: Date, op: AgentGrantOp, kind?: string | null): { ok: true } | { ok: false; code: AgentGrantFailCode; reason: string } {
@@ -784,8 +800,22 @@ function agentGrantInForce(g: AgentMarketingGrant, now: Date, op: AgentGrantOp, 
   if (g.effectiveFrom && Date.parse(g.effectiveFrom) > t) return { ok: false, code: "not_yet", reason: `the grant takes effect ${g.effectiveFrom}` }
   if (g.expiresAt && Date.parse(g.expiresAt) <= t) return { ok: false, code: "expired", reason: `the grant expired ${g.expiresAt}` }
   if (!g.ops.includes(op)) return { ok: false, code: "op", reason: (AGENT_GRANT_SEPARATE_OPS as readonly string[]).includes(op) ? `the grant does not include '${op}' — ${op} is a separate authorization only the agent can give` : `the grant does not include '${op}'` }
-  if (kind && !g.kinds.includes(kind as AgentGrantArtifactKind)) return { ok: false, code: "kind", reason: `the grant does not cover '${kind}' pieces` }
+  if (kind && !g.kinds.includes(kind as AgentGrantKind)) return { ok: false, code: "kind", reason: `the grant does not cover '${kind}' pieces` }
   return { ok: true }
+}
+
+/** Does the grantor still hold authority over the agent? An active seat of this tenant whose C34 hierarchy reaches the agent
+ *  (tenant leadership, the agent's office, a team the grantor leads / oversees). A refused read is `unreadable`. */
+async function grantorStillCovers(svc: Db, brokerageId: string, grantorUserId: string, principal: { locationId: string | null; teamIds: string[] }): Promise<{ ok: true } | { ok: false; unreadable: boolean; reason: string }> {
+  const { data: u, error } = await svc.from("users").select("id, brokerage_id, status, deleted_at").eq("id", grantorUserId).maybeSingle()
+  if (error) return { ok: false, unreadable: true, reason: `the grant could not be checked (grantor: ${error.message ?? "refused"}) — nothing runs until it can` }
+  const g = u as { brokerage_id: string | null; status: string | null; deleted_at: string | null } | null
+  if (!g || g.brokerage_id !== brokerageId || g.deleted_at || (g.status != null && g.status !== "active")) return { ok: false, unreadable: false, reason: "the person who issued this grant no longer holds a seat here — the agent must confirm or re-issue it" }
+  const { resolveViewerHierarchy } = await import("@/lib/kernel/resolve-user-office")
+  const h = await resolveViewerHierarchy(svc as never, { userId: grantorUserId, brokerageId })
+  if (!h.ok) return /refused/.test(h.error) ? { ok: false, unreadable: true, reason: `the grant could not be checked (grantor scope: ${h.error})` } : { ok: false, unreadable: false, reason: `the grantor's authority over this agent ended (${h.error})` }
+  const reach = h.scope.aggregate || (!!principal.locationId && h.scope.locationIds.includes(principal.locationId)) || principal.teamIds.some((t) => h.scope.teamIds.includes(t))
+  return reach ? { ok: true } : { ok: false, unreadable: false, reason: "the person who issued this grant no longer has authority over this agent (moved off their team or office) — the agent must confirm or re-issue it" }
 }
 
 type AgentGrantResolution =
@@ -833,8 +863,11 @@ export async function resolveAgentMarketingGrant(client: Db | undefined, input: 
   const memberships = (memQ.data ?? []) as Array<{ id: string; user_id: string; scope_kind: string; location_id: string | null; team_id: string | null; permissions: unknown }>
   const grants = memberships.flatMap(parseAgentMarketingGrants).filter((g) => g.principalUserId === input.principalUserId && (!input.grantId || g.grantId === input.grantId))
   if (!grants.length) return { ok: false, code: "no_grant", reason: input.grantId ? "the grant this work relied on is no longer carried by an active membership (the staff member was moved or removed, or the grant was withdrawn)" : "you have no delegated marketing grant for this agent — the agent (or their team lead / brokerage admin) grants one in Marketing Studio → Content command → Delegated marketing" }
+  // A grant issued by someone OTHER than the agent (a team lead / broker over them) rests on that grantor's authority — it is
+  // re-evaluated here, every time, unless the agent has since confirmed the grant themself.
+  const borrowed = (g: AgentMarketingGrant) => !!g.grantedBy && g.grantedBy !== input.principalUserId && !g.confirmedByPrincipalAt
   let teamIds: string[] = []
-  if (grants.some((g) => g.scopeKind === "team")) {
+  if (grants.some((g) => g.scopeKind === "team" || borrowed(g))) {
     const { data: tm, error: tmErr } = await svc.from("team_members").select("team_id").eq("agent_id", agent.id).eq("brokerage_id", input.brokerageId).eq("is_active", true)
     if (tmErr) return { ok: false, code: "unreadable", reason: `the grant could not be checked (the agent's team: ${tmErr.message ?? "refused"}) — nothing runs until it can` }
     teamIds = ((tm ?? []) as Array<{ team_id: string | null }>).map((t) => t.team_id).filter((x): x is string => !!x)
@@ -845,6 +878,10 @@ export async function resolveAgentMarketingGrant(client: Db | undefined, input: 
     if (!f.ok) { firstFail ??= { code: f.code, reason: f.reason }; continue }
     const inScope = g.scopeKind === "tenant" || (g.scopeKind === "location" && !!g.locationId && principal.location_id === g.locationId) || (g.scopeKind === "team" && !!g.teamId && teamIds.includes(g.teamId))
     if (!inScope) { firstFail ??= { code: "scope", reason: `the agent is no longer inside the ${g.scopeKind === "team" ? "team" : "office"} this grant was made for` }; continue }
+    if (borrowed(g)) {
+      const cover = await grantorStillCovers(svc, input.brokerageId, g.grantedBy!, { locationId: principal.location_id, teamIds })
+      if (!cover.ok) { firstFail ??= { code: cover.unreadable ? "unreadable" : "grantor", reason: cover.reason }; continue }
+    }
     return {
       ok: true, grant: g,
       principal: { userId: input.principalUserId, agentId: agent.id, name: [principal.first_name, principal.last_name].filter(Boolean).join(" ") || null, locationId: principal.location_id, teamIds },

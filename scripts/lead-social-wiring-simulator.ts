@@ -678,28 +678,26 @@ function darkCapabilityLayer() {
 
   const ext = fnBody(LEAD, "scrapeExternalBehavior")
   const extInserts = writePayloads(ext, "external_behavior", "insert")
-  // This lane calls Apify (scrapeZillow / scrapeRealtorDotCom / scrapeRedfin)
-  // and hard-coded detected_via_zenrows: true on every row.
-  check("D5", "the Apify lane no longer labels its rows as ZenRows-collected",
-    extInserts.length === 1 && /detected_via_zenrows:\s*false/.test(extInserts[0]))
+  // Wave 157 (157H, CLAUDE.md §1 case 3): the listing lane's subjectless external_behavior row was retired — its address / city /
+  // attributes live in the property_intelligence insert beside it and its source + payload in the RawData observation; it had no
+  // reader. (Earlier rule: it must not label Apify rows as ZenRows-collected — the row no longer exists to mislabel.)
+  check("D5", "the listing lane writes NO external_behavior row; its survivors (property_intelligence + RawData) stay",
+    extInserts.length === 0 && writePayloads(ext, "property_intelligence", "insert").length === 1 && /ingestRawSourceBatch\(/.test(ext))
   check("D6", "...and it really is the Apify lane",
     /apify\.scrapeZillow\(/.test(ext) && !/zenrows\./.test(ext))
 
-  // Wave 157 (157H): the external-activity write lives in the survivor entry (lib/intent/external-activity.ts); its contact-keyed
-  // row is written by writeContactActivityRow. The visitor attach + the +10 intent bump it used to do are retired (D19).
+  // Wave 157 (157H): the external-activity write lives in the survivor entry (lib/intent/external-activity.ts) — the connected
+  // IDX saved listing, on its own contact-keyed table. The visitor attach + the +10 intent bump are retired (D19).
   const extWrite = fnBody(EXTERNAL_ACTIVITY, "writeContactActivityRow")
-  const trackInserts = writePayloads(extWrite, "external_behavior", "insert")
-  check("D7", "trackExternalActivity's row states the provider that OBSERVED it instead of asserting a vendor",
-    trackInserts.length === 1 && /source:\s*ev\.provider/.test(trackInserts[0]) &&
-    /detected_via_zenrows:\s*ev\.provider\s*===\s*"zenrows"/.test(trackInserts[0]))
-  // The parameter existed and was dropped on the floor; the column had no writer.
-  check("D8", "...and the search criteria reach the column that had no writer",
-    trackInserts.length === 1 && /search_criteria_json:\s*e\.activity\.searchCriteria/.test(trackInserts[0]))
+  const trackInserts = writePayloads(extWrite, "lead_idx_property_interactions", "insert")
+  check("D7", "trackExternalActivity's row states the provider that OBSERVED it, with its evidence digest",
+    trackInserts.length === 1 && /provider:\s*ev\.provider/.test(trackInserts[0]) && /evidence_digest:\s*ev\.evidence_digest/.test(trackInserts[0]))
+  check("D8", "...and it is stamped at the EVENT's own time, never the fetch time",
+    trackInserts.length === 1 && /occurred_at:\s*ev\.observed_at/.test(trackInserts[0]))
   check("D9", "...its contact lookup is tenant-scoped on a service client (the verified tenant, never a body value)",
     /from\(\s*["']contacts["']\s*\)[\s\S]{0,200}?\.eq\(\s*["']id["']\s*,\s*verification\.contactId\s*\)[\s\S]{0,120}?\.eq\(\s*["']brokerage_id["']\s*,\s*verification\.brokerageId\s*\)/.test(fnBody(EXTERNAL_ACTIVITY, "trackExternalActivity")))
-  check("D10", "...and both of its writes report their errors",
-    /if\s*\(error\)\s*return\s*\{\s*ok:\s*false,\s*error:\s*`lead_idx_property_interactions insert refused/.test(extWrite) &&
-    /if\s*\(error\)\s*return\s*\{\s*ok:\s*false,\s*error:\s*`external_behavior insert refused/.test(extWrite))
+  check("D10", "...and its write reports its error",
+    /if\s*\(error\)\s*return\s*\{\s*ok:\s*false,\s*error:\s*`lead_idx_property_interactions insert refused/.test(extWrite))
 
 
   section("[layer 6c · the visitor pixel cannot write an untenanted row]")
@@ -1007,9 +1005,9 @@ const MUTATIONS: Mutation[] = [
     replace: `  const territory = { id: "x", city: location.city, state: location.state, zip_codes: null as string[] | null, monthly_budget_usd: null, spend_this_month: null }` },
 
   // WAVE 157 (157H): the write lives in lib/intent/external-activity.ts — same mutation, where the code is.
-  { id: "D8", file: EXTERNAL_ACTIVITY, note: "drop the observed search criteria on the floor again",
-    find: `    search_criteria_json: e.activity.searchCriteria ?? null,`,
-    replace: `` },
+  { id: "D8", file: EXTERNAL_ACTIVITY, note: "stamp the activity with the fetch time again",
+    find: `    occurred_at: ev.observed_at,`,
+    replace: `    occurred_at: ev.fetched_at,` },
 
   // WAVE 156 (156F round 2): trackBehavior lives in lib/lead-intelligence/track-behavior.ts — same mutation, where the code is.
   { id: "D14", file: TRACK_BEHAVIOR, note: "let a visitor id collide across tenants",
@@ -1050,9 +1048,9 @@ const MUTATIONS: Mutation[] = [
     find: `  const brokerageId = auth.brokerageId\n\n  // TERRITORY-CENTRIC GATE (wave 65 ruling) — refuse BEFORE spending when the\n  // location is outside every active territory this brokerage owns.\n  const territoryResult = await resolveTargetTerritory(brokerageId, location)`,
     replace: `  const brokerageId = auth.brokerageId\n  const _proveOrder = "callConnector"\n\n  // TERRITORY-CENTRIC GATE (wave 65 ruling) — refuse BEFORE spending when the\n  // location is outside every active territory this brokerage owns.\n  const territoryResult = await resolveTargetTerritory(brokerageId, location)` },
 
-  { id: "D5", file: LEAD, note: "re-label the Apify lane's rows as ZenRows-collected",
-    find: `        detected_via_zenrows: false,\n        scraped_at: new Date().toISOString(),\n      })\n\n      // Store enriched property intelligence`,
-    replace: `        detected_via_zenrows: true,\n        scraped_at: new Date().toISOString(),\n      })\n\n      // Store enriched property intelligence` },
+  { id: "D5", file: LEAD, note: "bring back the listing lane's subjectless external_behavior row",
+    find: `      // Store enriched property intelligence`,
+    replace: `      await supabase.from("external_behavior").insert({ brokerage_id: auth.brokerageId, source: "zillow" })\n      // Store enriched property intelligence` },
 
   { id: "D11", file: TRACK_BEHAVIOR, note: "let the visitor pixel write an untenanted PII row again",
     find: `  if (!isValidUUID(sessionData.brokerage_id)) {`,

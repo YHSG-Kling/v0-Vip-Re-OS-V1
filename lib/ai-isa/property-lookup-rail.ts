@@ -307,6 +307,7 @@ export type ProviderCapability =
   | "email_validation"       // is this address deliverable / role / disposable
   | "property_facts"         // beds/baths/sqft/year/lot for an address (the rail's rung 5)
   | "motivated_seller_list"  // quicklist pulls (pre-foreclosure, absentee, vacant, …)
+  | "property_lien_status"   // mortgage balance / equity / foreclosure status / last deed for one address (wave 157, lane 157K)
   | "property_valuation"     // "what is this home worth?" — AVM point + range (wave 99, lane 99C)
   | "map_render"             // a map of coordinates — static image or browser tiles (wave 140, lane 140I)
   | "travel_time"            // drive / walk / cycle minutes + distance between a home and a place the buyer named (wave 148, lane 148E)
@@ -378,6 +379,14 @@ export const CONTACT_PROVIDER_ROUTES: Readonly<Record<ProviderCapability, readon
   ],
   motivated_seller_list: [
     { provider: "batchdata", unitCostUsd: BATCHDATA_PROPERTY_SEARCH_RECORD_COST_USD, keyedBy: "geography" },
+  ],
+  // Wave 157 (lane 157K, D04 classification): the drain's PROPERTY-DATASET step (lib/external/batchdata-client.ts
+  // enrichPropertyDatasetsBatchData) buys mortgage balance / equity / foreclosure status / last deed type for an address — one
+  // Property Search record at the same constant. No active provider in the stack sells mortgage or foreclosure facts (RentCast's
+  // record has tax, owner and sale history; Versium's property append is year built / dwelling type / purchase date), so this is a
+  // UNIQUE capability, named here so the chooser can say so instead of hiding it under "acquisition".
+  property_lien_status: [
+    { provider: "batchdata", unitCostUsd: BATCHDATA_PROPERTY_SEARCH_RECORD_COST_USD, keyedBy: "property_address" },
   ],
   // Wave 99 (lane 99C): THE AVM CHAIN AS A CAPABILITY. Ordered by OWNER RULING, not by price (see
   // OWNER_ORDERED_CAPABILITIES): RentCast primary (wave 92, "use rentcast as much as possible
@@ -630,6 +639,8 @@ export async function runVersiumContactLeg(
     checkBudget?: (p: { brokerageId: string; addCost: number }) => Promise<{ allowed: boolean }>
     /** Wave 98 (98C) test seam — defaults to connector-gateway.ts::loadProviderHealth. */
     providerHealth?: ProviderHealthFn
+    /** Wave 157 (157K) test seam — defaults to runPaidEgress (lib/vendor-governance/paid-egress.ts), the cross-process charged-once rail. */
+    egress?: typeof import("@/lib/vendor-governance/paid-egress").runPaidEgress
     /** Wave 108F test seam — defaults to highValueEnrichmentEnvelope (lib/kernel/autonomy-budgets.ts). */
     highValueEnvelope?: (a: { brokerageId: string; leadId: string | null; contactId: string | null; costUsd: number; decision: string }) => Promise<{ allowed: boolean; reason: string }>
   } = {},
@@ -676,11 +687,13 @@ export async function runVersiumContactLeg(
   if (versiumHealth?.routeAround) {
     return { answered: false, emails: [], phones: [], cost: 0, skipped: `provider_failing: ${versiumHealth.reason}`, ...none }
   }
+  let budgetVerdict: { allowed: boolean } | null = null
   try {
     const checkBudget = deps.checkBudget
       ?? (async (p: { brokerageId: string; addCost: number }) => (await import("@/lib/vendor-governance/budget-gate")).checkVendorBudget(p))
     const budget = await checkBudget({ brokerageId: req.brokerageId, addCost: Math.round(VERSIUM_MATCH_CREDIT_USD * outputs.length * 100) / 100 })
     if (!budget.allowed) return { answered: false, emails: [], phones: [], cost: 0, skipped: "budget", ...none }
+    budgetVerdict = budget
   } catch (e) {
     // A gate that cannot run refuses (CLAUDE.md §4) — never "nobody checked" read as "checked and fine".
     return { answered: false, emails: [], phones: [], cost: 0, skipped: `budget_unavailable: ${e instanceof Error ? e.message : String(e)}`, ...none }
@@ -689,8 +702,28 @@ export async function runVersiumContactLeg(
     const { appendVersiumContact, appendVersiumDemographics } = await import("@/lib/external/versium-client")
     // WAVE 157 (157K): concurrent appends for the SAME person in the SAME tenant collapse into ONE charged request — a joiner gets the
     // answer and books nothing (the first caller's meter below books the one charge).
-    const flight = await chargedSingleFlight(`versium_contact|${req.brokerageId}|${JSON.stringify(req.identity)}|${outputs.join(",")}`, async () => await appendVersiumContact(req.identity, outputs, { call: deps.call }))
-    const r = flight.value
+    // ACROSS PROCESSES (wave 157, 157K round 2 — ruling 1 "race concurrent lookups through a single charged request"): the charged call
+    // rides the EXISTING paid-egress composition (lib/vendor-governance/paid-egress.ts runPaidEgress) under a DETERMINISTIC key —
+    // tenant + provider + purpose + the normalised subject + the currentness window. The key's claim on the action ledger
+    // (agent_action_ledger, unique on the idempotency key) is visible to every serverless instance: a second instance finds the first
+    // one's receipt ("replay") or its in-flight claim ("in_flight") and buys nothing. The budget verdict asked above is handed over
+    // (preflight) and the leg keeps booking its own spend (book: "caller") — nothing is asked or booked twice. The in-process join
+    // (chargedSingleFlight) stays the fast path inside one instance.
+    const egressKey = paidLookupKey({ brokerageId: req.brokerageId, provider: "versium", purpose: `contact_append:${outputs.join("+")}`, subject: req.identity as unknown as Record<string, unknown>, windowDays: 180 })
+    const egress = deps.egress ?? (await import("@/lib/vendor-governance/paid-egress")).runPaidEgress
+    const flight = await chargedSingleFlight(egressKey, async () => {
+      const e = await egress({ brokerageId: req.brokerageId, vendor: "versium", usageType: "contact_append", action: "enrichment.versium.contact_append", estimatedCostUsd: Math.round(VERSIUM_MATCH_CREDIT_USD * outputs.length * 100) / 100, idempotencyKey: egressKey, book: "caller", preflight: budgetVerdict as never, subject: { type: "person_lookup", ref: egressKey.split(":").slice(-2, -1)[0] ?? null }, systemSource: req.systemSource },
+        async () => await appendVersiumContact(req.identity, outputs, { call: deps.call }),
+        (x) => ({ ok: !x.skipped && !x.error, costUsd: x.cost }))
+      return e
+    })
+    if (!flight.value.ran) {
+      const why = flight.value.reason === "replay" ? "already_bought: another instance bought this person's append inside its window — nothing charged twice (read the record it wrote)"
+        : flight.value.reason === "in_flight" ? "in_flight_elsewhere: another instance is buying this person's append right now — nothing charged twice"
+        : flight.value.reason === "budget_refused" ? "budget" : `ledger_refused: ${flight.value.detail} — a paid call that cannot leave its receipt is not made`
+      return { answered: false, emails: [], phones: [], cost: 0, skipped: why, ...none }
+    }
+    const r = flight.value.result
     if (r.skipped) return { answered: false, emails: [], phones: [], cost: 0, skipped: r.skipped, ...none }
     if (flight.joined) return { answered: r.matched, emails: r.emails, phones: r.phones, cost: 0, skipped: "joined_in_flight: the same append was already being bought for this person — answered from it, nothing charged twice", ...none }
     const meterFn = deps.meter
@@ -1507,6 +1540,8 @@ export interface BatchDataAccess {
   allowed: boolean
   purpose: PropertyLookupPurpose
   reason: string
+  /** wave 157 (157K): the internal licence detail behind a D04 refusal (logs / staff) — `reason` is then the tenant-safe sentence. */
+  detail?: string
 }
 
 /** PURE — the per-purpose carve-out over the two policy facts (header: ONE GATE). */
@@ -1550,28 +1585,65 @@ export function decideBatchDataAccess(
  * decideBatchDataAccess. `deps.policy` lets a proof inject the policy.
  */
 export async function resolveBatchDataAccess(
-  req: { brokerageId?: string | null; purpose: PropertyLookupPurpose; afterRentcastMiss?: RentcastMissReason | null },
+  req: { brokerageId?: string | null; purpose: PropertyLookupPurpose; afterRentcastMiss?: RentcastMissReason | null; /** wave 157 (157K): the capability this call buys when the purpose alone does not say (the drain's property-dataset step: property_lien_status). */ capability?: ProviderCapability },
   deps: { policy?: PropertyLookupPolicy; /** wave 157 (157K) @proofSeam — defaults to PROVIDER_ACTIVATION (a reviewed declaration). */ activation?: Partial<Record<string, { state: string }>> } = {},
 ): Promise<BatchDataAccess> {
   // Wave 93 (lane 93B): a valuation FALLBACK with an accepted miss reads the tier like any billed reach.
   const fallbackRead = req.purpose === "valuation" && !!req.afterRentcastMiss
     && BATCHDATA_FALLBACK_MISS_REASONS.has(req.afterRentcastMiss) && !!req.brokerageId
-  if (!fallbackRead && (req.purpose === "dnc" || !BATCHDATA_ELIGIBLE_PURPOSES.has(req.purpose))) {
+  const decided = !fallbackRead && (req.purpose === "dnc" || !BATCHDATA_ELIGIBLE_PURPOSES.has(req.purpose))
     // No policy read needed: DNC is never spend-gated and an ineligible purpose is refused outright.
-    return decideBatchDataAccess(req, deps.policy ?? { batchDataTier: "off", batchDataOptedIn: false })
-  }
-  const policy = deps.policy ?? (await readProductionPolicy(req.brokerageId ?? ""))
-  const decided = decideBatchDataAccess(req, policy)
-  // WAVE 157 (157K, ratified D04 "no dormant provider left in a fallback"): THE ONE BatchData gate also asks the chooser's account
-  // step. Every billed PLATFORM purpose it admits (acquisition pulls incl. the enrichment drain's property-dataset step, the skip trace,
-  // the valuation backup) is refused while the platform BatchData account is not licensed for activation (PROVIDER_ACTIVATION.batchdata).
-  // DNC is not reached here (it returned above): it is a COMPLIANCE scrub BatchData alone sells, kept as the provider's unique capability.
-  // A tenant's OWN BatchData account is a separate door (lib/providers/tenant-provider-connections.ts) and is untouched.
-  if (decided.allowed && !isPlatformProviderLicensed("batchdata", deps.activation)) {
-    const state = (deps.activation ?? (PROVIDER_ACTIVATION as unknown as Record<string, { state: string }>)).batchdata?.state ?? "unknown"
-    return { allowed: false, purpose: req.purpose, reason: `the platform BatchData account is ${state} — not licensed for paid activation, never a fallback (D04); nothing is bought` }
-  }
-  return decided
+    ? decideBatchDataAccess(req, deps.policy ?? { batchDataTier: "off", batchDataOptedIn: false })
+    : decideBatchDataAccess(req, deps.policy ?? (await readProductionPolicy(req.brokerageId ?? "")))
+  if (!decided.allowed) return decided
+  // WAVE 157 (157K, ratified D04 "keep proven unique capabilities, no dormant failover"): the gate asks the chooser's account rule
+  // (decidePlatformProviderUse, the SAME rule the BatchData key resolver and the PeopleData transport ask). A REDUNDANT purpose — one an
+  // active licensed provider serves (skip trace → Versium, valuation → RentCast) — never reaches the dormant account. A UNIQUE purpose
+  // (list pulls, the property-dataset step, DNC) works as before while the owner's licence confirmation is pending, and is refused once
+  // the owner sets survivorDoors "closed". A tenant's OWN BatchData account is a separate door and is untouched.
+  const use = decidePlatformProviderUse("batchdata", req.capability ?? BATCHDATA_PURPOSE_CAPABILITY[req.purpose] ?? "property_facts", deps.activation)
+  if (!use.allowed) return { allowed: false, purpose: req.purpose, reason: use.customerMessage, detail: use.reason }
+  return use.classification === "unique_pending_owner" ? { ...decided, reason: `${decided.reason}; ${use.reason}` } : decided
+}
+
+/** Wave 157 (157K): the capability each gate purpose buys (the D04 classification reads the route table by capability). */
+const BATCHDATA_PURPOSE_CAPABILITY: Partial<Record<PropertyLookupPurpose, ProviderCapability>> = {
+  acquisition: "motivated_seller_list", skip_trace: "owner_contact", valuation: "property_valuation", dnc: "dnc_tcpa", public_facts: "property_facts",
+}
+
+export interface PlatformProviderUse {
+  allowed: boolean
+  /** active = licensed; unique_pending_owner = a dormant survivor that alone serves the capability, the owner's licence confirmation
+   *  pending (works as before); redundant = an active provider serves it (never the dormant one); closed = the owner closed the
+   *  survivor's doors; pending_rights = dormant pending rights (never live). */
+  classification: "active" | "unique_pending_owner" | "redundant" | "closed" | "pending_rights"
+  /** The internal reason (logs, decision lines, staff) — may name the provider and its licence state. */
+  reason: string
+  /** The sentence a tenant may see — never a provider name or a licensing detail. */
+  customerMessage: string
+  /** Active providers that serve this capability (the survivor for a redundant purpose). */
+  servedBy: ContactDataProvider[]
+}
+
+/**
+ * PURE — WAVE 157 (lane 157K, ratified D04 + D25): may the PLATFORM account of `provider` be used for `capability`? The ONE rule, read
+ * by the BatchData gate above, the BatchData key resolver (lib/external/batchdata-tokens.ts platformBatchDataToken) and the PeopleData
+ * transport (through decidePrePull). REDUNDANT = another provider on CONTACT_PROVIDER_ROUTES[capability] is active → the dormant one is
+ * never asked (no dormant failover). UNIQUE = no active provider serves the capability → a dormant SURVIVOR keeps working exactly as
+ * before while its survivorDoors are "owner_confirmation_pending" (reported as such), and is refused once the owner sets "closed".
+ * A provider dormant PENDING RIGHTS is never live. A tenant's own connected account is not judged here (its terms, its bill).
+ */
+export function decidePlatformProviderUse(provider: string, capability: ProviderCapability, activation?: Partial<Record<string, { state: string; survivorDoors?: string }>>): PlatformProviderUse {
+  const act = (activation ?? (PROVIDER_ACTIVATION as unknown as Record<string, { state: string; survivorDoors?: string }>)) as Partial<Record<string, { state: string; survivorDoors?: string }>>
+  const a = act[provider]
+  const servedBy = (CONTACT_PROVIDER_ROUTES[capability] ?? []).map((e) => e.provider).filter((p) => p !== provider && isPlatformProviderLicensed(p, act as Record<string, { state: string }>))
+  if (!a || a.state === "active") return { allowed: true, classification: "active", reason: `${provider} is licensed for ${capability}`, customerMessage: "", servedBy }
+  if (servedBy.length > 0) return { allowed: false, classification: "redundant", reason: `${capability} is served by the active ${servedBy.join(", ")}; the platform ${provider} account (${a.state}) is never asked for it — no dormant failover (D04)`, customerMessage: "This information comes from our current data provider; this separate lookup is not used.", servedBy }
+  if (a.state !== "dormant_survivor") return { allowed: false, classification: "pending_rights", reason: `${provider} is ${a.state} — never live until the owner records the licensing decision`, customerMessage: "This lookup isn't available right now.", servedBy }
+  // The survivor's own switch (PROVIDER_ACTIVATION.<provider>.survivorDoors) — the static declaration, unless a proof passes one.
+  const doors = a.survivorDoors ?? (PROVIDER_ACTIVATION as unknown as Record<string, { survivorDoors?: string }>)[provider]?.survivorDoors ?? "owner_confirmation_pending"
+  if (doors === "closed") return { allowed: false, classification: "closed", reason: `the owner closed the platform ${provider} account's doors (survivorDoors "closed") — ${capability} is refused; licence not on record`, customerMessage: "This lookup isn't available right now.", servedBy }
+  return { allowed: true, classification: "unique_pending_owner", reason: `unique capability (${capability} — no active provider serves it); licence confirmation pending with the owner`, customerMessage: "", servedBy }
 }
 
 /**
@@ -1957,12 +2029,24 @@ export function decidePrePull(n: PrePullNeed): PrePullDecision {
   // 6. provider account owner (the platform's activation, or the tenant's own connected account)
   const tenantOwned = n.accountOwner === "tenant"
   if (tenantOwned && !n.tenantConnection?.active) return out("held", ["the tenant's own provider account is not connected and active — the platform account is never charged in its place"], [], missing, "account_owner")
-  const activation = tenantOwned ? {} : (n.activation ?? (PROVIDER_ACTIVATION as unknown as Record<string, { state: string }>))
+  const declared = tenantOwned ? {} : (n.activation ?? (PROVIDER_ACTIVATION as unknown as Record<string, { state: string }>))
+  // WAVE 157 (157K, D04 + D25): a dormant SURVIVOR that ALONE serves this capability keeps working while the owner's licence
+  // confirmation is pending (decidePlatformProviderUse); it is routed like an active provider and reported at the contracted-right
+  // step. A REDUNDANT dormant provider stays out of the route (no dormant failover); a CLOSED one is refused at the contracted right.
+  const uses = new Map<string, PlatformProviderUse>()
+  const activation: Record<string, { state: string }> = { ...(declared as Record<string, { state: string }>) }
+  if (!tenantOwned) for (const e of CONTACT_PROVIDER_ROUTES[n.capability] ?? []) {
+    const u = decidePlatformProviderUse(e.provider, n.capability, declared as Record<string, { state: string }>)
+    uses.set(e.provider, u)
+    if (u.classification === "unique_pending_owner") activation[e.provider] = { state: "active" }
+  }
   const only = n.providers ? new Set<string>(n.providers) : null
   const exclude = new Set<string>((CONTACT_PROVIDER_ROUTES[n.capability] ?? []).map((e) => e.provider).filter((p) => only !== null && !only.has(p)))
   const route = routeCapability(n.capability, n.health ?? {}, exclude, activation)
   const notExcluded = route.skipped.filter((s) => !exclude.has(s.provider))
-  if (route.providers.length === 0) return out("held", [`no licensed, healthy provider for ${n.capability} — dormant / held, nothing is bought`, ...notExcluded.map((s) => `${s.provider}: ${s.reason}`)], [], missing, "account_owner")
+  const closed = [...uses.entries()].filter(([p, u]) => u.classification === "closed" && !exclude.has(p))
+  if (route.providers.length === 0 && closed.length > 0) return out("held", closed.map(([, u]) => u.reason), [], missing, "contracted_right")
+  if (route.providers.length === 0) return out("held", [`no licensed, healthy provider for ${n.capability} — dormant / held, nothing is bought`, ...notExcluded.map((s) => `${s.provider}: ${uses.get(s.provider)?.classification === "redundant" ? uses.get(s.provider)!.reason : s.reason}`)], [], missing, "account_owner")
   mark("account_owner", "pass")
   // 7. quota (+ the caller's budget verdict)
   if (n.quota) {
@@ -1987,6 +2071,8 @@ export function decidePrePull(n: PrePullNeed): PrePullDecision {
   buy.push({ provider: first, fields: suppliedBy(first, gap), unitCostUsd: cost(first) })
   gap = gap.filter((f) => !buy[0].fields.includes(f))
   const reasons = [`cheapest licensed provider for the missing material fields: ${first} (${buy[0].fields.join(", ")})`, ...notExcluded.map((s) => `${s.provider} skipped — ${s.reason}`)]
+  // The decision line says when the purchase rides a unique capability whose licence the owner has not yet confirmed (D04).
+  for (const b of [first]) { const u = uses.get(b); if (u?.classification === "unique_pending_owner") { reasons.push(`${b}: ${u.reason}`); if (checks[PRE_PULL_CHECK_ORDER.indexOf("contracted_right")].verdict === "not_asked") mark("contracted_right", "pass") } }
   if (gap.length > 0) {
     const supp = route.providers.find((p) => p !== first && suppliedBy(p, gap).length > 0)
     if (supp) { const f = suppliedBy(supp, gap); buy.push({ provider: supp, fields: f, unitCostUsd: cost(supp) }); gap = gap.filter((x) => !f.includes(x)); reasons.push(`narrow supplement from ${supp} for the verified gap only (${f.join(", ")})`) }
@@ -2008,6 +2094,19 @@ export function decidePrePull(n: PrePullNeed): PrePullDecision {
 // same answer with `joined: true` and books nothing. Process-local (a separate serverless instance is a published blind spot); the
 // key carries the tenant, so two tenants never share an answer.
 const chargedInFlight = new Map<string, Promise<unknown>>()
+/**
+ * WAVE 157 (157K round 2) — THE DETERMINISTIC KEY of one paid lookup: tenant + provider + purpose + the NORMALISED subject (keys sorted,
+ * values trimmed and lower-cased, empties dropped) + the currentness window (the window index since the epoch, so the same subject is
+ * bought at most once per window and may be re-bought once it is stale). Exported for the proof that two instances derive the same key.
+ */
+export function paidLookupKey(a: { brokerageId: string; provider: string; purpose: string; subject: Record<string, unknown>; windowDays: number; now?: Date }): string {
+  const norm = Object.keys(a.subject).sort().map((k) => [k, String(a.subject[k] ?? "").trim().toLowerCase()] as const).filter(([, v]) => v.length > 0).map(([k, v]) => `${k}=${v}`).join("&")
+  let h = 2166136261
+  for (let i = 0; i < norm.length; i++) { h ^= norm.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0 }
+  const windowIx = Math.floor((a.now ?? new Date()).getTime() / (a.windowDays * 86_400_000))
+  return `paid_lookup:${a.brokerageId}:${a.provider}:${a.purpose}:${h.toString(16).padStart(8, "0")}:w${windowIx}`
+}
+
 async function chargedSingleFlight<T>(key: string, charged: () => Promise<T>): Promise<{ value: T; joined: boolean }> {
   const existing = chargedInFlight.get(key) as Promise<T> | undefined
   if (existing) return { value: await existing, joined: true }

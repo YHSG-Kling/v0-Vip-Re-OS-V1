@@ -452,7 +452,19 @@ Return ONLY valid JSON with NO markdown:
 
 // ─── SEND ─────────────────────────────────────────────────────────────────────
 
-/** @ownerRuled documented-hold — manual counterpart to the live send-email-campaigns cron lane, waiting on an email-campaign management surface not yet built (see the note above scheduleEmailCampaign below); do not repoint at newsletters to satisfy the orphan count */
+/**
+ * THE MANUAL EMAIL-CAMPAIGN SEND (wave 157, lane 157O.3 — owner D26: WIRED). Called by the Studio's email-campaign list
+ * (app/dashboard/marketing/studio/email-campaign-send-button.tsx) — the manual counterpart of the send-email-campaigns cron,
+ * through the SAME sender (lib/marketing/email-campaign-sender.ts sendCampaignNow: the final copy check, the 'sending' claim, the
+ * consent-gated dispatchEmail per recipient, the per-recipient rows, the version record, EMAIL_CAMPAIGN_SENT).
+ *   · WHO (D16 — send is its own authorization): the campaign's own composer (created_by) or agent (agent_id), or a tenant admin
+ *     (TENANT_ADMIN_USER_TYPES). Another agent in the same brokerage is refused. Tenant from the SESSION; the campaign must be its.
+ *   · RECEIPT: ONE agent_action_ledger row per campaign (`email.campaign.send`, idempotency key per campaign id) — a double click
+ *     or a retried request replays instead of sending twice; a provider timeout settles `unknown` and is reconciled, never resent.
+ *   · RECOVERY: a refusal BEFORE the claim (no sender configured, an empty audience, the copy check) leaves the campaign in its
+ *     prior status and the receipt `failed`, so the person fixes the cause and presses Send again; a campaign left 'sending' is
+ *     reported as in flight and is never re-sent from here.
+ */
 export async function sendEmailCampaign(campaignId: string, _actorUserId?: string, _brokerageId?: string) {
   try {
     if (!isValidUUID(campaignId)) {
@@ -474,7 +486,7 @@ export async function sendEmailCampaign(campaignId: string, _actorUserId?: strin
 
     const { data: campaign, error: campaignError } = await supabase
       .from("email_campaigns")
-      .select("id, status, brokerage_id")
+      .select("id, status, brokerage_id, created_by, agent_id")
       .eq("id", campaignId)
       .maybeSingle()
 
@@ -482,6 +494,19 @@ export async function sendEmailCampaign(campaignId: string, _actorUserId?: strin
     if (!campaign) return { success: false, error: "Campaign not found" }
     if (campaign.brokerage_id !== brokerageId) {
       return { success: false, error: "Forbidden" }
+    }
+    if (campaign.status === "sent") return { success: false, error: "This campaign has already been sent." }
+    if (campaign.status === "sending") return { success: false, error: "This campaign is already sending — its outcome is being recorded; it will not be sent again." }
+
+    // SEND AUTHORITY (D16): the campaign's own people, or the tenant's admin roster. Fail closed on an unreadable seat.
+    const ownCampaign = campaign.created_by === actorUserId || campaign.agent_id === actorUserId
+    if (!ownCampaign) {
+      const { data: seat, error: seatError } = await supabase.from("users").select("user_type").eq("id", actorUserId).maybeSingle()
+      if (seatError) return { success: false, error: `Could not verify your role: ${seatError.message}` }
+      const { TENANT_ADMIN_USER_TYPES } = await import("@/lib/auth/resolve-user-role")
+      if (!TENANT_ADMIN_USER_TYPES.has(String(seat?.user_type ?? ""))) {
+        return { success: false, error: "Only the campaign's author, its agent, or a brokerage admin can send it." }
+      }
     }
 
     // ONE sender (lib/marketing/email-campaign-sender) serves this manual
@@ -492,14 +517,21 @@ export async function sendEmailCampaign(campaignId: string, _actorUserId?: strin
     // email_sends rows when they exist.
     const { createServiceClient } = await import("@/lib/supabase/service")
     const { sendCampaignNow } = await import("@/lib/marketing/email-campaign-sender")
-    const result = await sendCampaignNow(createServiceClient(), campaignId)
-    if (!result.ok) return { success: false, error: result.error ?? "Send failed" }
-
-    void actorUserId // auth-derived; the sender attributes from the campaign's agent
+    const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+    type SendOutcome = { success: boolean; error?: string; recipientCount?: number; sent?: number; failed?: number }
+    const out = (await ledgerSessionAction({
+      brokerageId, action: "email.campaign.send", actor: { type: "user", userId: actorUserId },
+      subject: { type: "email_campaign", id: campaignId }, idempotencyKey: `email.campaign.send:${campaignId}`,
+      riskClass: "COMMUNICATION", reasonCode: "HUMAN_REQUESTED", channel: "email", detail: { own_campaign: ownCampaign },
+    }, async (): Promise<SendOutcome> => {
+      const result = await sendCampaignNow(createServiceClient(), campaignId)
+      if (!result.ok) return { success: false, error: result.error ?? "Send failed" }
+      return { success: true, recipientCount: result.recipients, sent: result.sent, failed: result.failed }
+    })) as SendOutcome
 
     revalidatePath("/dashboard/marketing/studio")
     revalidatePath("/newsletters")
-    return { success: true, recipientCount: result.recipients, sent: result.sent, failed: result.failed }
+    return out
   } catch (error) {
     return handleError(error, "sendEmailCampaign")
   }

@@ -716,7 +716,7 @@ export async function fulfillDeleteRequestAction(requestId: string): Promise<
     ? `No contact record matched ${email} in this brokerage — nothing to anonymize. Transaction records retained per state real-estate retention rules.`
     : `${anonymizedRows.length} contact record(s) anonymized and verified (${piiFields.length} PII fields cleared per record). Transaction records retained per state real-estate retention rules.`)
     + ` Website visitor data: ${visitorRows} row(s) deleted.`
-    + ` Connected-integration activity: ${externalRows} row(s) deleted.`
+    + ` Source-derived activity (IDX activity, derived signals, movement records, scored profile): ${externalRows} row(s) deleted.`
 
   const { error: closeErr } = await svc
     .from("data_subject_requests")
@@ -795,7 +795,8 @@ export async function denyDSARRequestAction(params: {
 // then on no credential links them to a website session again), clears every
 // identifier-graph edge (sessions, visitor signals, the visitor-identify
 // evidence) and cancels the newsletter auto-enrollment an identification
-// produced. It deletes nothing (that is a delete request) and closes the request
+// produced (automatic sources only) and any sequence an identification started.
+// It deletes nothing (that is a delete request), never removes a suppression, and closes the request
 // only after every statement was counted. The product sells and shares no
 // visitor data with any third party; this is the conservative reading of the
 // opt-out — the final legal policy is counsel's.
@@ -834,9 +835,17 @@ export async function fulfillOptOutRequestAction(requestId: string): Promise<
     const revoked = await revokeVisitorIdentity(svc, { brokerageId: auth.brokerageId, contactIds, leadIds })
     if (!revoked.ok) return { ok: false, error: `The opt-out was not fully applied (${revoked.error}). ${revoked.optOutRecorded} record(s) were marked so no new link is made. The request was NOT closed.` }
 
+    // WAVE 157 (157R.2 round 2, D07): THE SAME REQUEST WITHDRAWS THE CONTACT'S PRIVACY CONSENT for tracking / sharing (cookie_policy)
+    // in the privacy evidence (lib/privacy/privacy-notice-evidence.ts revokeContactPrivacyConsents) — one `revoked` row per standing
+    // consent, recorded by this staff member, naming this request — so the opt-out above and the consent record agree. A text /
+    // call consent (tcpa_consent) is NOT a sale / sharing opt-out and is left to its own STOP channel. A refusal keeps the request open.
+    const { revokeContactPrivacyConsents } = await import("@/lib/privacy/privacy-notice-evidence")
+    const withdrawn = await revokeContactPrivacyConsents(svc, { brokerageId: auth.brokerageId, contactIds, purposes: ["cookie_policy"], byUserId: auth.userId, requestId })
+    if (!withdrawn.ok) return { ok: false, error: `Website recognition was stopped, but the privacy consent record could not be updated (${withdrawn.error}). The request was NOT closed — apply it again.` }
+
     const summary = contactIds.length + leadIds.length === 0
       ? `No contact or lead matched ${email} in this brokerage — nothing to opt out. No visitor data is sold or shared.`
-      : `Opt-out applied to ${revoked.optOutRecorded} record(s): website recognition stopped; ${revoked.sessionsUnlinked} session(s) and ${revoked.signalsUnlinked} visitor signal(s) unlinked; ${revoked.evidenceDeleted} identification evidence row(s) removed; ${revoked.outreachCancelled} newsletter enrollment(s) that came from an identification cancelled (${revoked.outreachKept} the person subscribed to themselves kept). No visitor data is sold or shared.`
+      : `Opt-out applied to ${revoked.optOutRecorded} record(s): website recognition stopped; ${revoked.sessionsUnlinked} session(s) and ${revoked.signalsUnlinked} visitor signal(s) unlinked; ${revoked.evidenceDeleted} identification evidence row(s) removed; ${revoked.outreachCancelled} automatic newsletter enrollment(s) that came from an identification cancelled (${revoked.outreachKept} other subscription(s), including any the person made themselves, kept); ${revoked.sequencesCancelled} sequence enrollment(s) started by an identification cancelled. ${withdrawn.revoked} tracking / sharing privacy consent(s) withdrawn on the record. The suppression list was not reduced. No visitor data is sold or shared.`
     const { error: closeErr, count } = await svc
       .from("data_subject_requests")
       .update({ status: "fulfilled", fulfilled_at: new Date().toISOString(), fulfilled_by: auth.userId, response_summary: summary }, { count: "exact" })

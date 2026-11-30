@@ -547,7 +547,7 @@ export async function getMarketingDelegations(): Promise<{
 export async function getAgentMarketingDelegations(): Promise<{
   success: boolean; error?: string
   principals: Array<{ userId: string; name: string }>; staff: Array<{ userId: string; name: string; userType: string }>
-  grants: Array<{ grantId: string; staffUserId: string; staffName: string; principalUserId: string; principalName: string; ops: string[]; kinds: string[]; effectiveFrom: string | null; expiresAt: string | null; revokedAt: string | null; revokeReason: string | null; scope: string }>
+  grants: Array<{ grantId: string; staffUserId: string; staffName: string; principalUserId: string; principalName: string; ops: string[]; kinds: string[]; effectiveFrom: string | null; expiresAt: string | null; revokedAt: string | null; revokeReason: string | null; scope: string; grantedBy: string | null; confirmedByAgent: boolean }>
   seatConstraint: { staffSeat: { allowed: boolean; message: string }; producerSeat: { allowed: boolean; message: string } } | null
   delegatedReview: string[]; canSetReview: boolean
 }> {
@@ -582,12 +582,20 @@ export async function getAgentMarketingDelegations(): Promise<{
   const { parseAgentMarketingGrants } = await import("@/lib/kernel/approval-authority")
   const grants = ((mem.data ?? []) as any[]).flatMap(parseAgentMarketingGrants).filter((g) => pset.has(g.principalUserId)).map((g) => ({
     grantId: g.grantId, staffUserId: g.staffUserId, staffName: nm(g.staffUserId), principalUserId: g.principalUserId, principalName: nm(g.principalUserId),
-    ops: g.ops, kinds: g.kinds, effectiveFrom: g.effectiveFrom, expiresAt: g.expiresAt, revokedAt: g.revokedAt, revokeReason: g.revokeReason, scope: g.scopeKind,
+    ops: g.ops, kinds: g.kinds, effectiveFrom: g.effectiveFrom, expiresAt: g.expiresAt, revokedAt: g.revokedAt, revokeReason: g.revokeReason, scope: g.scopeKind, grantedBy: g.grantedBy, confirmedByAgent: !!g.confirmedByPrincipalAt || g.grantedBy === g.principalUserId,
   }))
   const { readDelegatedReviewPolicy, delegationSeatConstraint } = await import("@/lib/marketing/agent-delegated-work")
   const policy = await readDelegatedReviewPolicy(svc, B)
   const otherStaff = staff.filter((x) => x.userId !== me)
   return { success: true, principals, staff: otherStaff, grants, seatConstraint: otherStaff.length ? null : await delegationSeatConstraint(svc, B), delegatedReview: policy.require, canSetReview: h.scope.aggregate }
+}
+
+/** WAVE 157 (157B): the AGENT confirms a grant their team lead / broker issued, so it no longer rests on that grantor. */
+export async function confirmAgentMarketingDelegation(input: { staffUserId: string; grantId: string }) {
+  const s = await agentGrantActor()
+  if (!s) return { success: false, error: "Sign in to confirm a grant." }
+  const { confirmAgentDelegation } = await import("@/lib/marketing/agent-delegated-work")
+  return confirmAgentDelegation(s.svc, s.actor, input)
 }
 
 /** WAVE 157 (157B, D20): the review a delegated, personally attributed piece needs on top of the agent's own approval. */

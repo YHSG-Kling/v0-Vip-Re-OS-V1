@@ -17,7 +17,7 @@
  *      hmtx through its Unicode cmap), and the encoder's font dictionary is then REPLACED by that face carried in the file
  *      (FontFile2) with /Widths equal to those same advances — so what was measured is what prints, the text stays searchable
  *      (WinAnsi → Unicode), and the file carries its own type. Bold is the same face drawn fill+outline. The
- *      font bytes are a seam (`opts.font`); `loadPrintFont` reads the open-licence Geist Regular that ships inside the `next`
+ *      font bytes are a seam (`opts.font`); `loadPrintFont` reads the repository's own Inter (OFL, public/fonts/inter), decoded from WOFF2 —
  *      dependency. No font → the PDF still renders and says `fontsEmbedded: false` (the producer then refuses to call it print
  *      ready) — never a silent claim.
  *
@@ -338,12 +338,12 @@ async function embedPrintFont(k: Kit): Promise<boolean> {
   const fontFile = ctx.flateStream(fontBytes, { Length1: fontBytes.length })
   const fontFileRef = ctx.register(fontFile)
   const descriptor = ctx.obj({
-    Type: "FontDescriptor", FontName: "Geist-Regular", Flags: 32, FontBBox: facts.bbox, ItalicAngle: facts.italicAngle,
+    Type: "FontDescriptor", FontName: "Inter-Regular", Flags: 32, FontBBox: facts.bbox, ItalicAngle: facts.italicAngle,
     Ascent: facts.ascent, Descent: facts.descent, CapHeight: facts.capHeight, StemV: 80, FontFile2: fontFileRef,
   })
   const descriptorRef = ctx.register(descriptor)
   const dict = ctx.obj({
-    Type: "Font", Subtype: "TrueType", BaseFont: "Geist-Regular", FirstChar: 32, LastChar: 255, Widths: widths,
+    Type: "Font", Subtype: "TrueType", BaseFont: "Inter-Regular", FirstChar: 32, LastChar: 255, Widths: widths,
     Encoding: "WinAnsiEncoding", FontDescriptor: descriptorRef,
   })
   ctx.assign(k.font.ref, dict)
@@ -351,22 +351,28 @@ async function embedPrintFont(k: Kit): Promise<boolean> {
 }
 
 /**
- * The default print font: Geist Regular (SIL Open Font Licence 1.1, Vercel), shipped inside the `next` dependency. Read lazily;
- * null when it cannot be read (the render then reports fontsEmbedded:false instead of pretending). The owner may swap it for the
- * brand's own licensed face through the same seam.
+ * THE PRINT FONT FILE — the repository's own first-party font with a known licence: Inter (SIL Open Font Licence 1.1, the
+ * licence text beside it at public/fonts/inter/OFL.txt). Read from the repository root (process.cwd() — the function root in
+ * a deployment) by THIS path, which next.config.ts outputFileTracingIncludes ships to every function that renders an artifact
+ * (scripts/wave157-d-guard.ts holds the path and the tracing entry together). @proofSeam
  */
-export async function loadPrintFont(): Promise<Uint8Array | null> {
+export const PRINT_FONT_PATH = "public/fonts/inter/inter-latin-wght-normal.woff2"
+export const PRINT_FONT_LICENSE_PATH = "public/fonts/inter/OFL.txt"
+
+/**
+ * The default print font as embeddable TrueType (the WOFF2 file decoded in process — lib/documents/woff2-to-ttf.ts). null when
+ * the file is missing or does not decode: the render then reports fontsEmbedded:false ("screen edition") instead of pretending.
+ * The owner may swap in the brand's own licensed face through the `font` seam.
+ */
+export async function loadPrintFont(root: string = process.cwd()): Promise<Uint8Array | null> {
   try {
     const { readFileSync, existsSync } = await import("node:fs")
     const { join } = await import("node:path")
-    const candidates = [join(process.cwd(), "node_modules/next/dist/compiled/@vercel/og/Geist-Regular.ttf")]
-    try {
-      const { createRequire } = await import("node:module")
-      const req = createRequire(join(process.cwd(), "package.json"))
-      candidates.unshift(join(req.resolve("next/package.json"), "..", "dist/compiled/@vercel/og/Geist-Regular.ttf"))
-    } catch { /* resolution is best-effort; the cwd path stays */ }
-    for (const p of candidates) if (existsSync(p)) return new Uint8Array(readFileSync(p))
-    return null
+    const p = join(root, PRINT_FONT_PATH)
+    if (!existsSync(p)) return null
+    const { woff2ToTtf } = await import("./woff2-to-ttf")
+    const ttf = woff2ToTtf(new Uint8Array(readFileSync(p)))
+    return ttf && readTrueTypeFace(ttf) ? ttf : null
   } catch {
     return null
   }

@@ -502,6 +502,10 @@ export interface IntelligenceBrief {
     deliveryBasis: string
     /** Attribution per source: the CHARGED calls (booked rows with a cost above zero) and their spend, per vendor. */
     bySource: Array<{ vendor: string; chargedCalls: number; spendUsd: number }>
+    /** Per channel: topic-linked assets and how many carry provider-acknowledged delivery. */
+    deliveredByChannel?: Record<string, { linked: number; delivered: number }>
+    /** Channels whose delivery the tree does not record — not counted, and said. */
+    unmeasuredChannels?: Array<{ channel: string; linked: number }>
   }
   blindSpots: string[]
   error: string | null
@@ -602,28 +606,80 @@ export async function buildTerritoryIntelligenceBrief(db: Db, brokerageId: strin
     if (uErr) out.blindSpots.push(`topic-linked assets not read (${uErr.message ?? "unknown"}) — cost per asset unknown`)
     else cost.topicLinkedAssets = new Set(((uses ?? []) as Array<{ asset_id: string | null; asset_type: string | null }>).filter((u) => u.asset_id).map((u) => `${u.asset_type}:${u.asset_id}`)).size
     cost.costPerTopicLinkedAsset = cost.spendUsd !== null && !uErr && cost.topicLinkedAssets > 0 ? Math.round((cost.spendUsd / cost.topicLinkedAssets) * 100) / 100 : null
-    // WAVE 157 (157K — "ROI denominator uses actual charged provider calls and confirmed delivered actions"): a topic-linked SOCIAL POST
-    // counts as delivered only when the publish cron recorded it published WITH the provider's external id. Drafts, approval-pending and
-    // unacknowledged posts never count. Before the first delivery the cost per delivered asset is UNKNOWN (null), never a guess.
+    // WAVE 157 (157K — "ROI denominator uses actual charged provider calls and confirmed delivered actions"): a topic-linked asset counts as
+    // DELIVERED only where the tree records the provider's acknowledgement for its channel (deliveredTopicAssets). A channel with no such
+    // evidence is listed in unmeasuredChannels — never a silent zero. Before the first delivery the cost per delivered asset is UNKNOWN.
     if (uErr) cost.deliveryBasis = "delivery unknown — the topic-linked assets could not be read"
     else {
-      const socialIds = [...new Set(((uses ?? []) as Array<{ asset_id: string | null; asset_type: string | null }>).filter((u) => u.asset_type === "social_post" && u.asset_id).map((u) => u.asset_id as string))]
-      if (!socialIds.length) { cost.deliveredAssets = 0; cost.deliveryBasis = "no topic-linked social post yet — delivery unknown, cost per delivered asset unknown" }
+      const d = await deliveredTopicAssets(db, brokerageId, (uses ?? []) as Array<{ asset_id: string | null; asset_type: string | null }>)
+        .catch((e: unknown) => ({ delivered: 0, byChannel: {}, unmeasured: [], refused: [`delivery read failed (${e instanceof Error ? e.message : String(e)})`] }))
+      cost.deliveredByChannel = d.byChannel
+      cost.unmeasuredChannels = d.unmeasured
+      if (d.refused.length) cost.deliveryBasis = `delivery unknown — ${d.refused.join("; ")}`
       else {
-        const { data: posts, error: dErr } = await db.from("social_posts").select("id, status, external_post_id").eq("brokerage_id", brokerageId).in("id", socialIds)
-        if (dErr) cost.deliveryBasis = `delivery unknown — social_posts read refused (${dErr.message ?? "unknown"})`
-        else {
-          cost.deliveredAssets = ((posts ?? []) as Array<{ status: string | null; external_post_id: string | null }>).filter((p) => p.status === "published" && !!p.external_post_id).length
-          cost.deliveryBasis = `${cost.deliveredAssets} of ${socialIds.length} topic-linked social post(s) published with a provider acknowledgement`
-        }
+        cost.deliveredAssets = d.delivered
+        const parts = Object.entries(d.byChannel).map(([c, v]) => `${c} ${v.delivered}/${v.linked}`)
+        cost.deliveryBasis = parts.length ? `delivered with provider evidence: ${parts.join(", ")}${d.unmeasured.length ? `; not measured: ${d.unmeasured.map((u) => `${u.channel} (${u.linked})`).join(", ")}` : ""}` : "no topic-linked asset yet — delivery unknown, cost per delivered asset unknown"
       }
     }
     cost.costPerDeliveredAsset = cost.spendUsd !== null && (cost.deliveredAssets ?? 0) > 0 ? Math.round((cost.spendUsd / (cost.deliveredAssets as number)) * 100) / 100 : null
     out.cost = cost
     out.blindSpots.push("topic-linked assets are content_topic_uses rows — a topic used in an asset; publication is not verified here")
-    out.blindSpots.push("delivered assets count social posts with a provider acknowledgement only — newsletter, video and blog deliveries are not counted yet (they read as not delivered, never as delivered)")
+    out.blindSpots.push("delivered = provider evidence per channel (social: external id; newsletter / its video: a send the email provider accepted with a message id; blog: published with its public URL; podcast: published with its audio URL); channels without such evidence are listed as not measured")
     out.blindSpots.push("community / Apify / Exa / RSS / Reddit topic transports report cost on the action ledger only — not yet booked under a system source this brief reads")
   }
   out.ok = true
   return out
+}
+
+/**
+ * WAVE 157 (lane 157K): WHICH TOPIC-LINKED ASSETS WERE DELIVERED, by the evidence each channel actually records (read, never assumed):
+ *   social_post          — social_posts published WITH external_post_id (the publish cron's provider acknowledgement);
+ *   newsletter_campaign  — at least one newsletter_sends row the email provider ACCEPTED: provider_message_id set, status sent / opened /
+ *                          clicked (lib/outcomes/provider-event-fanout.ts reads opens and clicks by that id);
+ *   newsletter_video     — its newsletter_video_renders row's campaign, delivered as above (the video rides that email);
+ *   blog_post            — blog_posts publish_status 'published' with published_at and a public address (slug or wordpress_post_id);
+ *   podcast_episode      — podcast_episodes status 'published' with published_at and audio_url.
+ * Any other asset type (marketing_plan_item, situational_reel, direct_mail_postcard, …) has no delivery evidence here: UNMEASURED.
+ * Every read is tenant-pinned; a refused read makes delivery unknown (returned in `refused`), never zero.
+ */
+async function deliveredTopicAssets(db: Db, brokerageId: string, uses: Array<{ asset_id: string | null; asset_type: string | null }>): Promise<{ delivered: number; byChannel: Record<string, { linked: number; delivered: number }>; unmeasured: Array<{ channel: string; linked: number }>; refused: string[] }> {
+  const ids = new Map<string, Set<string>>()
+  for (const u of uses) if (u.asset_id && u.asset_type) { const set = ids.get(u.asset_type) ?? new Set<string>(); set.add(u.asset_id); ids.set(u.asset_type, set) }
+  const byChannel: Record<string, { linked: number; delivered: number }> = {}
+  const unmeasured: Array<{ channel: string; linked: number }> = []
+  const refused: string[] = []
+  const list = (t: string) => [...(ids.get(t) ?? [])]
+  const sentCampaigns = async (campaignIds: string[]): Promise<Set<string> | null> => {
+    if (!campaignIds.length) return new Set()
+    const { data, error } = await db.from("newsletter_sends").select("campaign_id, provider_message_id, status").eq("brokerage_id", brokerageId).in("campaign_id", campaignIds)
+    if (error) { refused.push(`newsletter_sends read refused (${error.message ?? "unknown"})`); return null }
+    return new Set(((data ?? []) as Array<{ campaign_id: string | null; provider_message_id: string | null; status: string | null }>).filter((r) => r.campaign_id && !!r.provider_message_id && ["sent", "opened", "clicked"].includes(String(r.status))).map((r) => r.campaign_id as string))
+  }
+  for (const [type] of ids) {
+    const linked = list(type)
+    if (type === "social_post") {
+      const { data, error } = await db.from("social_posts").select("id, status, external_post_id").eq("brokerage_id", brokerageId).in("id", linked)
+      if (error) { refused.push(`social_posts read refused (${error.message ?? "unknown"})`); continue }
+      byChannel[type] = { linked: linked.length, delivered: ((data ?? []) as Array<{ status: string | null; external_post_id: string | null }>).filter((p) => p.status === "published" && !!p.external_post_id).length }
+    } else if (type === "newsletter_campaign") {
+      const sent = await sentCampaigns(linked)
+      if (sent) byChannel[type] = { linked: linked.length, delivered: linked.filter((id) => sent.has(id)).length }
+    } else if (type === "newsletter_video") {
+      const { data, error } = await db.from("newsletter_video_renders").select("id, newsletter_campaign_id").eq("brokerage_id", brokerageId).in("id", linked)
+      if (error) { refused.push(`newsletter_video_renders read refused (${error.message ?? "unknown"})`); continue }
+      const toCampaign = new Map(((data ?? []) as Array<{ id: string; newsletter_campaign_id: string | null }>).map((r) => [r.id, r.newsletter_campaign_id]))
+      const sent = await sentCampaigns([...new Set([...toCampaign.values()].filter((c): c is string => !!c))])
+      if (sent) byChannel[type] = { linked: linked.length, delivered: linked.filter((id) => { const c = toCampaign.get(id); return !!c && sent.has(c) }).length }
+    } else if (type === "blog_post") {
+      const { data, error } = await db.from("blog_posts").select("id, publish_status, published_at, slug, wordpress_post_id").eq("brokerage_id", brokerageId).in("id", linked)
+      if (error) { refused.push(`blog_posts read refused (${error.message ?? "unknown"})`); continue }
+      byChannel[type] = { linked: linked.length, delivered: ((data ?? []) as Array<{ publish_status: string | null; published_at: string | null; slug: string | null; wordpress_post_id: string | number | null }>).filter((b) => b.publish_status === "published" && !!b.published_at && (!!b.slug || b.wordpress_post_id != null)).length }
+    } else if (type === "podcast_episode") {
+      const { data, error } = await db.from("podcast_episodes").select("id, status, published_at, audio_url").eq("brokerage_id", brokerageId).in("id", linked)
+      if (error) { refused.push(`podcast_episodes read refused (${error.message ?? "unknown"})`); continue }
+      byChannel[type] = { linked: linked.length, delivered: ((data ?? []) as Array<{ status: string | null; published_at: string | null; audio_url: string | null }>).filter((e) => e.status === "published" && !!e.published_at && !!e.audio_url).length }
+    } else unmeasured.push({ channel: type, linked: linked.length })
+  }
+  return { delivered: Object.values(byChannel).reduce((n, c) => n + c.delivered, 0), byChannel, unmeasured, refused }
 }

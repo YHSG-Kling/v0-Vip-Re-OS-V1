@@ -139,12 +139,9 @@ export function priceReductionTasks(svc: any, brokerageId: string, payload: Reco
 // high-priority notice on arrival, with the price and terms) and app/actions/offers/present-to-seller.ts:265
 // KernelEvent.OFFER_RECEIVED (the release to the seller, with the staff bell).
 
-/** transaction.contingency_cleared — routed, but OWNER-HELD and DORMANT: nothing produces the moment (lane 155R24). */
-export function contingencyClearedTasks(svc: any, brokerageId: string, payload: Record<string, any>) {
-  return seedListingTasks(svc, brokerageId, payload, [
-    { title: `${payload?.contingency_type ?? "A"} contingency cleared - update transaction status`, dueDays: 0, priority: "high" },
-  ])
-}
+// TOMBSTONE (wave 157, lane 157O.3 — CLAUDE.md §1 case 2): contingencyClearedTasks (the dormant "transaction.contingency_cleared"
+// task) lived here; nothing ever emitted its event. SURVIVOR for the contingency deadlines: lib/transactions/deadline-monitor.ts:126
+// raiseMilestoneOverdue (and the warning thresholds at :16) — see the tombstone in lib/orchestrator/internal.ts EVENT_HANDLERS.
 
 // TOMBSTONE (wave 155, lane 155R24 — CLAUDE.md §1): closingApproachingTasks (walkthrough / closing disclosure / wire-instruction
 // tasks on "transaction.close_approaching") lived here — nothing emits the event. SURVIVORS: lib/transactions/closing-orchestration.ts

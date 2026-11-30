@@ -23,12 +23,14 @@
  * web) — refused at the door. Nothing here can write to a PUBLIC_MEDIA_BUCKETS bucket: the bucket is a constant, asserted
  * document-class before every upload.
  *
- * WHO. Tenant from the caller (the session upstream — never a body). Preparing for an agent and approving for an agent both go
+ * WHO. Tenant from the caller (the session upstream — never a body). Preparing, approving and sending for an agent all go
  * through authorizeArtifactActor: the principal agent themselves, or a seat the EXISTING marketing approval rule admits over that
  * agent's work (lib/kernel/approval-authority.ts decideMarketingApproval — team lead, in-scope brokerage admin roster, assigned
- * compliance), or (prepare only) an AGENT-SPECIFIC delegation on the actor's own active membership
- * (organization_members.permissions.marketing_delegation.for_agent_user_ids). A brokerage- or team-wide delegation does not let
- * someone put words in one agent's mouth. A delegate's draft is HELD at approval and delivery once the delegation is revoked.
+ * compliance), or (prepare / send only) lane 157B's agent grant, decided by THE scope resolver resolveAgentMarketingGrant
+ * (kinds "book" / "presentation"). The record keeps principal, preparer, grant reference and version (record.delegation); the
+ * preparer never approves their own piece; a draft prepared under a grant is re-checked against THAT grant at approval and at
+ * delivery and is HELD once the grant is revoked, expired or out of scope. A brokerage- or team-wide delegation never lets
+ * someone put words in one agent's mouth.
  *
  * Not "server-only": every collaborator is a seam (client, host, authorize, now) so scripts/wave157-d-guard.ts drives it in memory
  * with real PDF bytes. Never throws.
@@ -39,7 +41,9 @@ import { toDocumentRef } from "@/lib/storage/signed-doc-url"
 
 type Db = { from: (t: string) => any; storage?: any }
 
-export const ARTIFACT_KINDS = ["book_edition", "presentation_deck"] as const
+// The pre-listing meeting kit's pieces (wave 157, lane 157M.2 — lib/listing-presentation/meeting-kit.ts MEETING_KIT_KIND) are
+// stored in this same registry under their own document types; each is private_client.
+export const ARTIFACT_KINDS = ["book_edition", "presentation_deck", "seller_cma_report", "seller_net_sheet", "listing_marketing_plan", "listing_intake_packet", "leave_behind_booklet", "meeting_print_pack"] as const
 export type ArtifactKind = (typeof ARTIFACT_KINDS)[number]
 export const ARTIFACT_PRIVACY_CLASSES = ["public_marketing", "private_client"] as const
 export type ArtifactPrivacyClass = (typeof ARTIFACT_PRIVACY_CLASSES)[number]
@@ -53,7 +57,9 @@ export const PUBLIC_DELIVERY_CHANNELS: ReadonlySet<string> = new Set(["lead_magn
 /** The one bucket artifacts are stored in (document-class; asserted before every upload). */
 export const ARTIFACT_STORAGE_BUCKET = GENERATED_DOCUMENT_BUCKET
 
-export interface ArtifactDelivery { channel: string; at: string; receipt: string; by: string | null; sha256: string; source: "recorded" | "lead_magnet_promise" }
+/** One delivery: the channel, the REAL receipt (provider message id / the signed-door read / the mail order id), the recipient
+ *  (contact / lead / address key), and the bytes delivered. Idempotent per sha256 + recipient + channel. */
+export interface ArtifactDelivery { channel: string; at: string; receipt: string; recipient: string; by: string | null; door: string; sha256: string; source: "recorded" | "lead_magnet_promise" }
 
 export interface ArtifactRecord {
   kind: ArtifactKind
@@ -83,6 +89,8 @@ export interface ArtifactRecord {
   qr: { qr_code_id: string; slug: string; scan_url: string; target_url: string } | null
   toc: Array<{ title: string; page: number }>
   superseded_by: string | null
+  /** Prepared on the principal's behalf under a 157B grant: principal, preparer, grant reference and the version prepared. */
+  delegation: { grant_id: string; membership_id: string; principal_user_id: string; preparer_user_id: string; version: number } | null
   detail: Record<string, unknown>
 }
 
@@ -109,51 +117,62 @@ export interface ArtifactAuthorityQuery {
   /** users.id of the agent the piece speaks for. */
   principalUserId: string
   contactId?: string | null
-  purpose: "prepare" | "approve"
+  /** prepare / approve / send (a delivery by a person) — send is a SEPARATE authorization, never implied by prepare (D16). */
+  purpose: "prepare" | "approve" | "send"
+  /** The grant vocabulary's kind (lib/kernel/approval-authority.ts AGENT_GRANT_DOCUMENT_KINDS). */
+  kind: "book" | "presentation"
+  /** Pin ONE grant (a draft re-checks the grant it was prepared under — a new grant never silently adopts old work). */
+  grantId?: string | null
+  now?: Date
 }
-export type ArtifactAuthorizer = (svc: Db, q: ArtifactAuthorityQuery) => Promise<{ ok: true; basis: string } | { ok: false; reason: string }>
+export type ArtifactAuthority = { ok: true; basis: string; grant: { grantId: string; membershipId: string } | null } | { ok: false; reason: string }
+export type ArtifactAuthorizer = (svc: Db, q: ArtifactAuthorityQuery) => Promise<ArtifactAuthority>
 
-/** The agent-specific delegation key on organization_members.permissions.marketing_delegation (lane 157B owns the grant door). */
-export const AGENT_DELEGATION_FIELD = "for_agent_user_ids"
+/** The grant vocabulary's kind for an artifact kind. */
+export const ARTIFACT_GRANT_KIND: Record<ArtifactKind, "book" | "presentation"> = { book_edition: "book", presentation_deck: "presentation" }
 
-/** DEFAULT: the principal; else the EXISTING marketing approval rule over the principal's work; else (prepare) an agent-specific delegation. */
+/**
+ * DEFAULT — ONE SCOPE RESOLVER (owner law: one canonical path). The principal acts for themself. Otherwise:
+ *   · the EXISTING marketing approval rule over the principal's work (decideMarketingApproval, content_brand: their team lead,
+ *     an in-scope brokerage admin roster seat, the assigned compliance officer) — for prepare, approve and send;
+ *   · for prepare / send ONLY, lane 157B's agent grant (resolveAgentMarketingGrant — it re-reads the staff seat, the agent, the
+ *     membership, revocation, dates, op, kind and scope every time and fails closed). A grant NEVER confers approval.
+ * Fail closed: an unreadable fact refuses.
+ */
 export const authorizeArtifactActor: ArtifactAuthorizer = async (svc, q) => {
   if (!q.actorUserId || !q.brokerageId || !q.principalUserId) return { ok: false, reason: "No signed-in person, workspace or agent — nothing can be prepared or approved." }
-  if (q.actorUserId === q.principalUserId) return { ok: true, basis: "the principal agent" }
+  if (q.actorUserId === q.principalUserId) return { ok: true, basis: "the principal agent", grant: null }
   try {
-    const { loadMarketingApproverFacts, decideMarketingApproval } = await import("@/lib/kernel/approval-authority")
-    const facts = await loadMarketingApproverFacts(svc as never, { userId: q.actorUserId, brokerageId: q.brokerageId, userType: q.actorUserType })
-    if (facts.refusal) return { ok: false, reason: facts.refusal }
-    // The principal's scope — read here (generated_documents is not one of approval-authority's artifact tables).
-    const [ag, us] = await Promise.all([
-      svc.from("agents").select("id").eq("user_id", q.principalUserId).eq("brokerage_id", q.brokerageId).maybeSingle(),
-      svc.from("users").select("location_id").eq("id", q.principalUserId).eq("brokerage_id", q.brokerageId).maybeSingle(),
-    ])
-    if (ag.error || us.error) return { ok: false, reason: "The agent's office and team could not be read — nothing is authorized until they can." }
-    if (!us.data) return { ok: false, reason: "That agent is not in your workspace." }
-    let ownerTeamIds: string[] = []
-    const agentId = (ag.data as { id?: string } | null)?.id ?? null
-    if (agentId) {
-      const tm = await svc.from("team_members").select("team_id").eq("agent_id", agentId).eq("brokerage_id", q.brokerageId).eq("is_active", true)
-      if (tm.error) return { ok: false, reason: "The agent's team could not be read — nothing is authorized until it can." }
-      ownerTeamIds = ((tm.data ?? []) as Array<{ team_id: string | null }>).map((t) => t.team_id).filter((x): x is string => !!x)
-    }
-    const d = decideMarketingApproval(facts, {
-      brokerageId: q.brokerageId, ownerUserId: q.principalUserId, teamId: null, ownerLocationId: (us.data as { location_id?: string | null }).location_id ?? null,
-      ownerTeamIds, actsFor: null, contactId: q.contactId ?? null, transactionId: null,
-    }, "content_brand")
-    if (d.ok) return { ok: true, basis: d.basis.join(", ") }
-    if (q.purpose === "prepare") {
-      const mem = await svc.from("organization_members").select("id, permissions").eq("brokerage_id", q.brokerageId).eq("user_id", q.actorUserId).is("revoked_at", null)
-      if (mem.error) return { ok: false, reason: "Your delegations could not be read — nothing is authorized until they can." }
-      for (const m of (mem.data ?? []) as Array<{ permissions: Record<string, any> | null }>) {
-        const del = m.permissions?.marketing_delegation
-        const forAgents: unknown = del?.[AGENT_DELEGATION_FIELD]
-        const may: unknown = del?.may
-        if (Array.isArray(forAgents) && forAgents.includes(q.principalUserId) && Array.isArray(may) && may.includes("prepare")) return { ok: true, basis: "delegated to prepare for this agent" }
+    const { loadMarketingApproverFacts, decideMarketingApproval, resolveAgentMarketingGrant } = await import("@/lib/kernel/approval-authority")
+    // A draft prepared under a grant is re-checked against THAT grant only (no role fallback can launder a revoked grant).
+    if (!q.grantId) {
+      const facts = await loadMarketingApproverFacts(svc as never, { userId: q.actorUserId, brokerageId: q.brokerageId, userType: q.actorUserType })
+      if (facts.refusal) return { ok: false, reason: facts.refusal }
+      // The principal's scope — read here (generated_documents is not one of approval-authority's artifact tables).
+      const [ag, us] = await Promise.all([
+        svc.from("agents").select("id").eq("user_id", q.principalUserId).eq("brokerage_id", q.brokerageId).maybeSingle(),
+        svc.from("users").select("location_id").eq("id", q.principalUserId).eq("brokerage_id", q.brokerageId).maybeSingle(),
+      ])
+      if (ag.error || us.error) return { ok: false, reason: "The agent's office and team could not be read — nothing is authorized until they can." }
+      if (!us.data) return { ok: false, reason: "That agent is not in your workspace." }
+      let ownerTeamIds: string[] = []
+      const agentId = (ag.data as { id?: string } | null)?.id ?? null
+      if (agentId) {
+        const tm = await svc.from("team_members").select("team_id").eq("agent_id", agentId).eq("brokerage_id", q.brokerageId).eq("is_active", true)
+        if (tm.error) return { ok: false, reason: "The agent's team could not be read — nothing is authorized until it can." }
+        ownerTeamIds = ((tm.data ?? []) as Array<{ team_id: string | null }>).map((t) => t.team_id).filter((x): x is string => !!x)
       }
+      const d = decideMarketingApproval(facts, {
+        brokerageId: q.brokerageId, ownerUserId: q.principalUserId, teamId: null, ownerLocationId: (us.data as { location_id?: string | null }).location_id ?? null,
+        ownerTeamIds, actsFor: null, contactId: q.contactId ?? null, transactionId: null,
+      }, "content_brand")
+      if (d.ok) return { ok: true, basis: d.basis.join(", "), grant: null }
+      if (q.purpose === "approve") return { ok: false, reason: d.reason }
     }
-    return { ok: false, reason: q.purpose === "prepare" ? "You can prepare material for yourself, or for an agent you lead, oversee or hold a delegation for — not for this agent." : d.reason }
+    if (q.purpose === "approve") return { ok: false, reason: "A delegated grant lets staff prepare an agent's piece, never approve it — the agent (or their reviewers) approve." }
+    const g = await resolveAgentMarketingGrant(svc as never, { brokerageId: q.brokerageId, staffUserId: q.actorUserId, principalUserId: q.principalUserId, op: q.purpose, kind: q.kind, grantId: q.grantId ?? null, now: q.now })
+    if (g.ok) return { ok: true, basis: `delegated grant ${g.grant.grantId} (${q.purpose})`, grant: { grantId: g.grant.grantId, membershipId: g.grant.membershipId } }
+    return { ok: false, reason: q.purpose === "prepare" ? `You can't prepare this agent's ${q.kind}: ${g.reason}.` : `You can't send this agent's ${q.kind}: ${g.reason}.` }
   } catch (e) {
     return { ok: false, reason: `Authority could not be checked (${(e as Error)?.message ?? String(e)}) — nothing is authorized.` }
   }
@@ -178,6 +197,8 @@ export interface ProduceArtifactArgs {
   rights: { sources: string[]; refused?: string[] }
   qr?: ArtifactRecord["qr"]
   detail?: Record<string, unknown>
+  /** Prepared under a 157B grant (authorizeArtifactActor's `grant`): recorded with principal, preparer and the version. */
+  delegation?: { grantId: string; membershipId: string } | null
   render: () => Promise<RenderedArtifactPdf>
 }
 
@@ -258,12 +279,13 @@ export async function produceArtifact(args: ProduceArtifactArgs, deps: ProduceAr
       rights: { sources: args.rights.sources ?? [], images: rendered.imageCredits ?? [], refused: args.rights.refused ?? [] },
       verification: { ok: true, page_count: evidence.pageCount, sha256: evidence.sha256, byte_size: evidence.byteSize, at: now.toISOString(), problems: [] },
       approval: null, deliveries: [], qr: args.qr ?? null, toc: rendered.toc ?? [], superseded_by: null, detail: args.detail ?? {},
+      delegation: args.delegation ? { grant_id: args.delegation.grantId, membership_id: args.delegation.membershipId, principal_user_id: args.principalUserId, preparer_user_id: args.preparedBy, version } : null,
     }
     const fileName = `${args.kind}-v${version}.pdf`
     const { data: ins, error: insErr } = await svc.from("generated_documents").insert({
       brokerage_id: args.brokerageId, agent_id: args.principalAgentId, contact_id: args.contactId ?? null, listing_id: args.listingId ?? null,
       document_type: args.kind, blob_url: ref, file_name: fileName, file_size: evidence.byteSize,
-      metadata: { title: args.title, source_id: args.source.id, source_table: args.source.table, artifact: record },
+      metadata: { title: args.title, source_id: args.source.id, source_table: args.source.table, prepared_by: args.preparedBy, artifact: record },
     }).select("id").single()
     if (insErr || !ins) {
       // The bytes are stored but nothing records them: undo the object rather than leave an orphan nobody can find.
@@ -324,7 +346,8 @@ async function preparerStillAuthorized(svc: Db, brokerageId: string, rec: Artifa
   const { data, error } = await svc.from("users").select("user_type").eq("id", rec.prepared_by).eq("brokerage_id", brokerageId).maybeSingle()
   if (error) return { ok: false, reason: "the preparer's seat could not be read" }
   if (!data) return { ok: false, reason: "the person who prepared it is no longer in this workspace" }
-  const a = await authorize(svc, { brokerageId, actorUserId: rec.prepared_by, actorUserType: (data as { user_type?: string | null }).user_type ?? null, principalUserId: rec.principal_user_id, contactId: row.contact_id ?? null, purpose: "prepare" })
+  // A draft prepared under a grant is re-checked against THAT grant (157B's resolver, pinned) — never adopted by another one.
+  const a = await authorize(svc, { brokerageId, actorUserId: rec.prepared_by, actorUserType: (data as { user_type?: string | null }).user_type ?? null, principalUserId: rec.principal_user_id, contactId: row.contact_id ?? null, purpose: "prepare", kind: ARTIFACT_GRANT_KIND[rec.kind], grantId: rec.delegation?.grant_id ?? null })
   return a.ok ? { ok: true } : { ok: false, reason: `the person who prepared it no longer holds the right to prepare for this agent (${a.reason})` }
 }
 
@@ -352,7 +375,9 @@ export async function approveArtifact(input: ApproveArtifactInput, deps: Approve
     if (st.state === "approved" || st.state === "delivered") return { ok: true, record, reused: true, promoted: null }
     if (st.state !== "rendered_verified") return { ok: false, error: `Only a rendered, verified file can be approved (this one is ${st.state}: ${st.reason}).` }
     if (!input.expectSha256 || input.expectSha256 !== record.sha256) return { ok: false, error: "The file you previewed is not the file on record — reopen the preview and approve what you see." }
-    const who = await authorize(svc, { brokerageId: input.brokerageId, actorUserId: input.approverUserId, actorUserType: input.approverUserType, principalUserId: record.principal_user_id, contactId: row.contact_id ?? null, purpose: "approve" })
+    // THE PREPARER NEVER APPROVES their own piece prepared for someone else (D20) — whatever seat they hold.
+    if (record.prepared_by !== record.principal_user_id && input.approverUserId === record.prepared_by) return { ok: false, error: "You prepared this for the agent — the agent (or their reviewers) approve it, never the preparer." }
+    const who = await authorize(svc, { brokerageId: input.brokerageId, actorUserId: input.approverUserId, actorUserType: input.approverUserType, principalUserId: record.principal_user_id, contactId: row.contact_id ?? null, purpose: "approve", kind: ARTIFACT_GRANT_KIND[record.kind] })
     if (!who.ok) return { ok: false, error: who.reason }
     const prep = await preparerStillAuthorized(svc, input.brokerageId, record, row, authorize)
     if (!prep.ok) return { ok: false, held: true, error: `Held: ${prep.reason}. The agent can prepare it again themselves, or restore the delegation.` }
@@ -400,17 +425,33 @@ export async function promoteBookEdition(svc: Db, brokerageId: string, rec: Arti
 
 // ─── Deliver ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-export interface RecordDeliveryInput { brokerageId: string; documentId: string; channel: string; receipt: string; actorUserId: string | null }
+export interface RecordDeliveryInput {
+  brokerageId: string
+  documentId: string
+  channel: string
+  /** The channel's REAL receipt — a provider message id, the signed-door read, the mail order id. */
+  receipt: string
+  /** Who received it — `contact:<id>`, `lead:<id>`, `address:<id>`, a share key. Part of the idempotency key. */
+  recipient: string
+  /** A person who sent it (checked: send is a SEPARATE authorization from prepare), or null for a system door. */
+  actorUserId: string | null
+  actorUserType?: string | null
+  /** The door that delivered (for the record): e.g. "document_door", "lead_magnet_promise", "email:<flow>", "lob_letter". */
+  door: string
+}
 
 /**
- * Record ONE outbound delivery of an approved artifact (the channel's own door sends; this records its receipt). Refused: not
- * approved / approval stale / superseded; a private client file on a public channel; a held delegate draft; no receipt.
+ * Record ONE outbound delivery of an approved artifact — called BY THE DOOR THAT DELIVERED, with its real receipt. Idempotent per
+ * artifact version (sha256) + recipient + channel (a second call returns reused:true, writes nothing). Refused: not approved /
+ * approval stale / superseded (a render or an approval is never a delivery); a private client file on a public channel; a held
+ * delegate draft; no receipt; a person without the SEPARATE send authority (157B op "send", or the principal / their reviewers).
  */
-export async function recordArtifactDelivery(input: RecordDeliveryInput, deps: { client?: Db; now?: Date; authorize?: ArtifactAuthorizer } = {}): Promise<{ ok: true; record: ArtifactRecord } | { ok: false; held?: boolean; error: string }> {
+export async function recordArtifactDelivery(input: RecordDeliveryInput, deps: { client?: Db; now?: Date; authorize?: ArtifactAuthorizer } = {}): Promise<{ ok: true; record: ArtifactRecord; reused: boolean } | { ok: false; held?: boolean; error: string }> {
   try {
     const svc = await db(deps.client)
     if (!(ARTIFACT_DELIVERY_CHANNELS as readonly string[]).includes(input.channel)) return { ok: false, error: `Unknown delivery channel '${input.channel}'.` }
     if (!String(input.receipt ?? "").trim()) return { ok: false, error: "A delivery is recorded only with the channel's receipt." }
+    if (!String(input.recipient ?? "").trim()) return { ok: false, error: "A delivery names who received it." }
     const one = await readOne(svc, input.brokerageId, input.documentId)
     if (!one.ok) return one
     const { row, record } = one
@@ -418,37 +459,85 @@ export async function recordArtifactDelivery(input: RecordDeliveryInput, deps: {
     if (st.superseded) return { ok: false, error: "A newer version of this file exists — the old one is not delivered again." }
     if (st.state !== "approved" && st.state !== "delivered") return { ok: false, error: `Not delivered: the file is ${st.state} (${st.reason}).` }
     if (record.privacy_class === "private_client" && PUBLIC_DELIVERY_CHANNELS.has(input.channel)) return { ok: false, error: "Private client material never goes to a public lead magnet or web page." }
-    const prep = await preparerStillAuthorized(svc, input.brokerageId, record, row, deps.authorize ?? authorizeArtifactActor)
+    const authorize = deps.authorize ?? authorizeArtifactActor
+    if (input.actorUserId) {
+      const who = await authorize(svc, { brokerageId: input.brokerageId, actorUserId: input.actorUserId, actorUserType: input.actorUserType ?? null, principalUserId: record.principal_user_id, contactId: row.contact_id ?? null, purpose: "send", kind: ARTIFACT_GRANT_KIND[record.kind] })
+      if (!who.ok) return { ok: false, error: who.reason }
+    }
+    const prep = await preparerStillAuthorized(svc, input.brokerageId, record, row, authorize)
     if (!prep.ok) return { ok: false, held: true, error: `Held: ${prep.reason}.` }
+    const recipient = String(input.recipient).slice(0, 200)
+    const prior = (record.deliveries ?? []).find((d) => d.sha256 === record.sha256 && d.recipient === recipient && d.channel === input.channel)
+    if (prior) return { ok: true, record, reused: true }
     const now = (deps.now ?? new Date()).toISOString()
-    const receipt = String(input.receipt).slice(0, 300)
-    const next: ArtifactRecord = { ...record, deliveries: [...(record.deliveries ?? []), { channel: input.channel, at: now, receipt, by: input.actorUserId, sha256: record.sha256, source: "recorded" }] }
-    // WAVE 157 (157J — W157-35, LAW 5): the delivery receipt is an EXECUTED ledger row about the person it reached (the document's
-    // contact, when it names one), so the ONE outcome attribution (lib/intelligence/roi-ledger.ts attributeOutcomesToLedger — executed
-    // rows only) can credit a delivered artifact and never a draft. Keyed per document version + channel + receipt: a replayed receipt
-    // records nothing twice.
-    const recipient = typeof row.contact_id === "string" && row.contact_id ? row.contact_id : null
+    const next: ArtifactRecord = { ...record, deliveries: [...(record.deliveries ?? []), { channel: input.channel, at: now, receipt: String(input.receipt).slice(0, 300), recipient, by: input.actorUserId, door: String(input.door ?? "unknown").slice(0, 80), sha256: record.sha256, source: "recorded" }] }
+    // WAVE 157 (157J — W157-35, LAW 5): THE ONE WRITE POINT every delivering door reaches (the signed document door, the sent-body
+    // recorder, the Lob step) — so the receipt is ALSO an executed ledger row about the person it reached (`contact:<id>` recipient,
+    // else the document's contact), which the ONE outcome attribution (lib/intelligence/roi-ledger.ts attributeOutcomesToLedger —
+    // executed rows only) can credit. Never a draft: the state check above already refused anything not approved. Keyed per version +
+    // recipient + channel, the same identity as the record's own dedupe: a replayed receipt writes nothing twice.
+    const contactRecipient = /^contact:([0-9a-f-]{36})$/i.exec(recipient)?.[1] ?? null
+    const subjectContact = contactRecipient ?? (typeof row.contact_id === "string" && row.contact_id ? row.contact_id : null)
     const { withActionLedger } = await import("@/lib/kernel/action-ledger")
     const err = await withActionLedger<string | null>(
       {
         brokerageId: input.brokerageId, action: "marketing.artifact.deliver",
         actor: input.actorUserId ? { type: "user", userId: input.actorUserId } : { type: "system", managerKey: "campaign_orchestrator" },
-        subject: recipient ? { type: "contact", id: recipient } : { type: "generated_document", id: input.documentId },
+        subject: subjectContact ? { type: "contact", id: subjectContact } : { type: "generated_document", id: input.documentId },
         reasonCode: "HUMAN_REQUESTED", riskClass: "COMMUNICATION", systemSource: "artifact_pdf", channel: input.channel,
-        reasonDetail: `${record.kind} v${record.version} delivered by ${input.channel}`.slice(0, 500),
-        idempotencyKey: `artifact.deliver:${input.documentId}:${record.sha256.slice(0, 16)}:${input.channel}:${receipt.slice(0, 160)}`,
-        detail: { document_id: input.documentId, kind: record.kind, version: record.version, sha256: record.sha256, channel: input.channel, receipt, privacy_class: record.privacy_class },
+        reasonDetail: `${record.kind} v${record.version} delivered by ${input.channel} (${String(input.door ?? "unknown").slice(0, 80)})`.slice(0, 500),
+        idempotencyKey: `artifact.deliver:${input.documentId}:${record.sha256.slice(0, 16)}:${input.channel}:${recipient}`,
+        detail: { document_id: input.documentId, kind: record.kind, version: record.version, sha256: record.sha256, channel: input.channel, recipient, door: input.door ?? null, receipt: String(input.receipt).slice(0, 300), privacy_class: record.privacy_class },
       },
       () => writeRecord(svc, input.brokerageId, row, next),
-      { settle: (e) => e ? { status: "failed", outcome: "delivery_not_recorded", error: e } : { status: "executed", outcome: "artifact_delivered", providerRef: receipt }, replay: (c) => c.kind === "replay" ? null : `the ledger did not admit this delivery receipt (${c.kind})` },
+      { settle: (e) => e ? { status: "failed", outcome: "delivery_not_recorded", error: e } : { status: "executed", outcome: "artifact_delivered", providerRef: String(input.receipt).slice(0, 300) }, replay: (c) => c.kind === "replay" ? null : `the ledger did not admit this delivery receipt (${c.kind})` },
       { client: svc as never, now: deps.now },
     )
     if (err) return { ok: false, error: err }
-    const fresh = await readOne(svc, input.brokerageId, input.documentId)
-    return { ok: true, record: fresh.ok ? fresh.record : next }
+    return { ok: true, record: next, reused: false }
   } catch (e) {
     return { ok: false, error: (e as Error)?.message ?? String(e) }
   }
+}
+
+/**
+ * THE SIGNED DOCUMENT DOOR's call (app/api/documents/open/route.ts): an outside recipient — a contact in the portal, or the
+ * holder of an emailed share link — just OPENED this artifact. That read is the receipt. A row that is not an artifact, or not
+ * yet approved, is ignored (the door already refused an unreleased artifact to outsiders); never throws.
+ */
+export async function recordArtifactDoorOpen(svc: Db, input: { brokerageId: string; documentId: string; via: "portal_session" | "share_grant"; recipient: string; now?: Date }): Promise<{ ok: true; reused: boolean } | { ok: false; ignored?: boolean; error: string }> {
+  const at = (input.now ?? new Date()).toISOString()
+  const r = await recordArtifactDelivery({
+    brokerageId: input.brokerageId, documentId: input.documentId, channel: input.via === "portal_session" ? "portal" : "email",
+    receipt: `document_door:${input.via}:${input.documentId}:${at}`, recipient: input.recipient, actorUserId: null, door: "document_door",
+  }, { client: svc, now: input.now })
+  if (r.ok) return { ok: true, reused: r.reused }
+  return { ok: false, ignored: /not a book or presentation|Not delivered/.test(r.error), error: r.error }
+}
+
+/**
+ * THE EMAIL / MESSAGE DOORS' call: after the provider ACCEPTED a message, record every approved artifact the sent body links
+ * (a docref, or the document door URL) as delivered to that recipient with the provider's message id. Rows that are not artifacts
+ * are skipped. Returns what was recorded; never throws.
+ */
+export async function recordArtifactDeliveriesInSentBody(svc: Db, input: { brokerageId: string; body: string; channel: "email" | "portal" | "direct_mail"; recipient: string; providerMessageId: string; actorUserId: string | null; actorUserType?: string | null; door: string }): Promise<{ recorded: number; skipped: string[] }> {
+  const out = { recorded: 0, skipped: [] as string[] }
+  try {
+    const { parseDocumentRef } = await import("@/lib/storage/signed-doc-url")
+    const TOKEN = /(?:https?:\/\/[^/?#\s"'<>]+)?\/api\/documents\/open\?ref=[^&#\s"'<>]+|docref:\/\/[^\s"'<>]+/g
+    const refs = [...new Set((String(input.body ?? "").match(TOKEN) ?? []).map((t) => parseDocumentRef(t)).filter((r): r is NonNullable<typeof r> => !!r).map((r) => toDocumentRef(r.bucket, r.path)))]
+    for (const ref of refs) {
+      const { data, error } = await svc.from("generated_documents").select("id, document_type").eq("brokerage_id", input.brokerageId).eq("blob_url", ref).in("document_type", [...ARTIFACT_KINDS]).limit(1)
+      if (error) { out.skipped.push(`${ref}: ${error.message}`); continue }
+      const row = ((data ?? []) as Array<{ id: string }>)[0]
+      if (!row) continue
+      const r = await recordArtifactDelivery({ brokerageId: input.brokerageId, documentId: row.id, channel: input.channel, receipt: input.providerMessageId, recipient: input.recipient, actorUserId: input.actorUserId, actorUserType: input.actorUserType ?? null, door: input.door }, { client: svc })
+      if (r.ok) { if (!r.reused) out.recorded++ } else out.skipped.push(`${row.id}: ${r.error}`)
+    }
+  } catch (e) {
+    out.skipped.push((e as Error)?.message ?? String(e))
+  }
+  return out
 }
 
 /** Delivery receipts the EXISTING lead-magnet spine wrote for these documents (a promise delivered with the document). */
@@ -456,14 +545,15 @@ export async function readPromiseDeliveries(svc: Db, brokerageId: string, record
   const out = new Map<string, ArtifactDelivery[]>()
   if (!records.length) return out
   const ids = records.map((r) => r.documentId)
-  const { data, error } = await svc.from("lead_magnet_promises").select("id, status, delivered_at, delivered_via, asset_ref").eq("brokerage_id", brokerageId).eq("status", "delivered").in("asset_ref->>document_id", ids).limit(2000)
+  const { data, error } = await svc.from("lead_magnet_promises").select("id, status, delivered_at, delivered_via, asset_ref, contact_id, evidence").eq("brokerage_id", brokerageId).eq("status", "delivered").in("asset_ref->>document_id", ids).limit(2000)
   if (error) return out
   const shaOf = new Map(records.map((r) => [r.documentId, r.sha256]))
-  for (const p of (data ?? []) as Array<{ id: string; delivered_at: string | null; delivered_via: string | null; asset_ref: Record<string, any> | null }>) {
+  for (const p of (data ?? []) as Array<{ id: string; delivered_at: string | null; delivered_via: string | null; asset_ref: Record<string, any> | null; contact_id: string | null; evidence: Record<string, any> | null }>) {
     const docId = String(p.asset_ref?.document_id ?? "")
     if (!shaOf.has(docId)) continue
     const list = out.get(docId) ?? []
-    list.push({ channel: "lead_magnet", at: p.delivered_at ?? "", receipt: `lead_magnet_promises:${p.id}:${p.delivered_via ?? "delivered"}`, by: null, sha256: shaOf.get(docId)!, source: "lead_magnet_promise" })
+    const providerId = p.evidence?.provider_message_id ?? p.evidence?.message_id ?? null
+    list.push({ channel: "lead_magnet", at: p.delivered_at ?? "", receipt: `lead_magnet_promises:${p.id}:${p.delivered_via ?? "delivered"}${providerId ? `:${providerId}` : ""}`, recipient: p.contact_id ? `contact:${p.contact_id}` : `promise:${p.id}`, by: null, door: "lead_magnet_promise", sha256: shaOf.get(docId)!, source: "lead_magnet_promise" })
     out.set(docId, list)
   }
   return out
@@ -476,18 +566,22 @@ export interface ArtifactListing {
   pageCount: number; byteSize: number; sha256: string; pageSize: string; printReady: boolean; privacyClass: ArtifactPrivacyClass; purpose: string; audience: string
   principalUserId: string; preparedBy: string; preparedAt: string; approval: ArtifactRecord["approval"]; deliveries: number; qr: ArtifactRecord["qr"]
   toc: ArtifactRecord["toc"]; source: ArtifactRecord["source"]; openRef: string; rightsRefused: string[]
+  /** The structure this version prints (reorder / remove → a new version): every item that can print, and the printed order. */
+  items: Array<{ key: number; label: string }>; order: number[]; preparedFor: { grantId: string; preparerUserId: string } | null
 }
 
 /** Tenant-pinned; a seat outside the admin roster sees only artifacts that speak for them (agent_id = their agents.id). */
-export async function listArtifacts(svc: Db, scope: { brokerageId: string; agentId: string | null; seeAll: boolean }): Promise<{ ok: true; items: ArtifactListing[] } | { ok: false; error: string }> {
-  let q = svc.from("generated_documents").select(ROW_COLUMNS).eq("brokerage_id", scope.brokerageId).in("document_type", [...ARTIFACT_KINDS])
-  if (!scope.seeAll) {
-    if (!scope.agentId) return { ok: true, items: [] }
-    q = q.eq("agent_id", scope.agentId)
+export async function listArtifacts(svc: Db, scope: { brokerageId: string; agentId: string | null; seeAll: boolean; userId?: string | null }): Promise<{ ok: true; items: ArtifactListing[] } | { ok: false; error: string }> {
+  const base = () => svc.from("generated_documents").select(ROW_COLUMNS).eq("brokerage_id", scope.brokerageId).in("document_type", [...ARTIFACT_KINDS])
+  // A seat outside the roster sees what speaks for THEM, and what THEY prepared for an agent (a delegated preparer's own work).
+  const queries = scope.seeAll ? [base()] : [...(scope.agentId ? [base().eq("agent_id", scope.agentId)] : []), ...(scope.userId ? [base().eq("metadata->>prepared_by", scope.userId)] : [])]
+  const byId = new Map<string, Record<string, any>>()
+  for (const q of queries) {
+    const { data, error } = await q.order("created_at", { ascending: false }).limit(100)
+    if (error) return { ok: false, error: `Your books and presentations could not be read (${error.message}).` }
+    for (const r of (data ?? []) as Array<Record<string, any>>) byId.set(String(r.id), r)
   }
-  const { data, error } = await q.order("created_at", { ascending: false }).limit(100)
-  if (error) return { ok: false, error: `Your books and presentations could not be read (${error.message}).` }
-  const rows = ((data ?? []) as Array<Record<string, any>>).filter((r) => r.metadata?.artifact)
+  const rows = [...byId.values()].filter((r) => r.metadata?.artifact).sort((a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")))
   const external = await readPromiseDeliveries(svc, scope.brokerageId, rows.map((r) => ({ documentId: String(r.id), sha256: String(r.metadata.artifact.sha256) })))
   return {
     ok: true,
@@ -500,6 +594,8 @@ export async function listArtifacts(svc: Db, scope: { brokerageId: string; agent
         pageCount: rec.page_count, byteSize: rec.byte_size, sha256: rec.sha256, pageSize: rec.page_size?.name ?? "", printReady: rec.print_ready, privacyClass: rec.privacy_class,
         purpose: rec.purpose, audience: rec.audience, principalUserId: rec.principal_user_id, preparedBy: rec.prepared_by, preparedAt: rec.prepared_at, approval: rec.approval,
         deliveries: (rec.deliveries ?? []).length + ext.length, qr: rec.qr, toc: rec.toc ?? [], source: rec.source, openRef: String(r.blob_url ?? ""), rightsRefused: rec.rights?.refused ?? [],
+        items: Array.isArray(rec.detail?.items) ? (rec.detail.items as Array<{ key: number; label: string }>) : [], order: Array.isArray(rec.detail?.slide_order) ? (rec.detail.slide_order as number[]) : Array.isArray(rec.detail?.layout) ? (rec.detail.layout as number[]) : [],
+        preparedFor: rec.delegation ? { grantId: rec.delegation.grant_id, preparerUserId: rec.delegation.preparer_user_id } : null,
       }
     }),
   }
