@@ -41,7 +41,9 @@ import { toDocumentRef } from "@/lib/storage/signed-doc-url"
 
 type Db = { from: (t: string) => any; storage?: any }
 
-export const ARTIFACT_KINDS = ["book_edition", "presentation_deck"] as const
+// The pre-listing meeting kit's pieces (wave 157, lane 157M.2 — lib/listing-presentation/meeting-kit.ts MEETING_KIT_KIND) are
+// stored in this same registry under their own document types; each is private_client.
+export const ARTIFACT_KINDS = ["book_edition", "presentation_deck", "seller_cma_report", "seller_net_sheet", "listing_marketing_plan", "listing_intake_packet", "leave_behind_booklet", "meeting_print_pack"] as const
 export type ArtifactKind = (typeof ARTIFACT_KINDS)[number]
 export const ARTIFACT_PRIVACY_CLASSES = ["public_marketing", "private_client"] as const
 export type ArtifactPrivacyClass = (typeof ARTIFACT_PRIVACY_CLASSES)[number]
