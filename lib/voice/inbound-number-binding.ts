@@ -55,6 +55,58 @@ export function composeBusinessHoursRule(mode: string | null | undefined, hours:
   ].join("\n")
 }
 
+/**
+ * Bind a tenant's number to the Twilio-native lane: set the number's VoiceUrl
+ * to our inbound webhook via the TENANT's own creds (subaccount/BYO). No Vapi
+ * import, no assistant object — the reception brain builds the prompt live per
+ * call from the AI identity profile, so editing the profile IS re-provisioning.
+ *
+ * MOVED VERBATIM (wave 157, lane 157P) from lib/voice/twilio-voice.ts (tombstone there): the binding writes one number's
+ * webhooks and needs none of the call lane — living in the lane made every page that provisions a number (the CRM page
+ * among them) compile the whole reception brain, tool round and call actions (28 modules) to reach these 40 lines.
+ */
+export async function bindNumberToTwilioLane(
+  svc: any,
+  numberRowId: string,
+): Promise<{ ok: true } | { ok: false; error: string; notConfigured?: boolean }> {
+  const { data: row } = await svc.from("tenant_phone_numbers")
+    .select("id, brokerage_id, phone_number, twilio_number_sid, is_active")
+    .eq("id", numberRowId).maybeSingle()
+  if (!row) return { ok: false, error: "Number row not found" }
+  const n = row as any
+  if (!n.is_active) return { ok: false, error: "Number is inactive" }
+  if (!n.twilio_number_sid) return { ok: false, error: "Number has no Twilio SID on file — re-provision it first" }
+
+  const { resolveTenantTwilioCreds } = await import("@/lib/voice/twilio-tenancy")
+  const creds = await resolveTenantTwilioCreds(svc, n.brokerage_id)
+  if (!creds) return { ok: false, error: "Twilio not configured — nothing was changed.", notConfigured: true }
+
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL
+  if (!appUrl) return { ok: false, error: "NEXT_PUBLIC_APP_URL not set — can't register the webhook URL" }
+  const base = appUrl.replace(/\/$/, "")
+
+  // Official Twilio SDK adapter (lib/providers/twilio/client.ts) — same
+  // POST /IncomingPhoneNumbers/{sid}.json endpoint, same price.
+  const { updateIncomingPhoneNumber } = await import("@/lib/providers/twilio/client")
+  const res = await updateIncomingPhoneNumber(creds, n.twilio_number_sid, {
+    voiceUrl: `${base}/api/voice/twilio/inbound`, voiceMethod: "POST",
+    // Texts to the tenant's line ride the EXISTING provider-inbound ingress
+    // (opt-out detection + unified inbox); the status callback closes any
+    // ledger row a mid-call hangup left open.
+    smsUrl: `${base}/api/providers/inbound`, smsMethod: "POST",
+    statusCallback: `${base}/api/voice/twilio/status`, statusCallbackMethod: "POST",
+  })
+  if (!res.ok) return { ok: false, error: `Twilio VoiceUrl update failed (${res.status ?? "—"}): ${res.error ?? "unknown"}` }
+
+  const { sentinelWrite } = await import("@/lib/kernel/write-sentinel")
+  await sentinelWrite(svc, svc.from("phone_number_events").insert({
+    brokerage_id: n.brokerage_id, phone_number: n.phone_number,
+    event_type: "webhooks_bound", source: "inbound_binding",
+    notes: "Number bound to the Twilio-native AI lane (VoiceUrl → /api/voice/twilio/inbound; SmsUrl → /api/providers/inbound; StatusCallback → /api/voice/twilio/status)",
+  }), { table: "phone_number_events", flow: "phone_number_events_write", reason: "analytics/cache/annotation row: its loss does not change what the caller reports — logged, never silent" })
+  return { ok: true }
+}
+
 export interface ApplyBindingResult {
   ok: boolean
   applied: boolean
@@ -87,7 +139,6 @@ export async function applyInboundCallBinding(svc: any, profileId: string): Prom
     nq = nq.eq("scope_type", "brokerage")
   }
   const { data: nums } = await nq.limit(10)
-  const { bindNumberToTwilioLane } = await import("@/lib/voice/twilio-voice")
   let bound = 0
   let lastErr: string | undefined
   for (const num of (nums ?? []) as any[]) {
