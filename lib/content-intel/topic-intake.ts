@@ -356,8 +356,9 @@ const INSTRUCTION_RE = /\b(?:ignore (?:all |any |your |the )?(?:previous |prior 
 /** A POPULARITY claim (not a market fact: "premiums are rising" is a fact to verify, "everyone is asking" is popularity). */
 const POPULARITY_CLAIM_RE = /\b(?:trending|going viral|viral|everyone(?:'s| is) (?:asking|talking)|hot(?:test)? topic|rising trend|(?:interest|searches|search interest|search demand|questions|buzz|chatter|popularity|attention)\s+(?:is |are |has |have )?(?:been )?(?:rising|surging|spiking|soaring|exploding|growing fast|up \d+%?))/i
 const BREAKING_RE = /\b(?:breaking(?: news)?|just in|just announced|happening now|developing story)\b/i
-/** How old a source may be and still be called breaking (a policy line: two days). */
-const BREAKING_MAX_AGE_MS = 2 * DAY_MS
+/** How old a source may be and still be called breaking (a policy line: two days). Exported (wave 157, 157H) so the external-activity
+ *  freshness label (lib/intent/external-activity.ts) reads the SAME line — one policy, never a second number. */
+export const BREAKING_MAX_AGE_MS = 2 * DAY_MS
 
 /** PURE — the H2 screen beyond the R9 gate: null = passes, else the refusal. */
 function trendIntegrityProblem(idea: TopicIdea, title: string, nowMs: number): TopicIntakeRefusal | null {
