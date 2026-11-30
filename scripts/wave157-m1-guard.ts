@@ -230,7 +230,6 @@ function doorKind(src: string): string | null {
 const ASKS_POLICY = /decideListingAppointmentBooking\(/
 // Doors that reach the policy through ONE named callee (the callee is itself checked to ask it).
 const DELEGATES: Record<string, string> = {
-  "app/actions/listing-lifecycle.ts": "lib/application/listing-lifecycle.ts",
   "app/actions/voice-assistant/helpers/command-executors.ts": "app/actions/seller-listing/execution-engine.ts",
   "lib/ai-isa/convert-seller-lead-on-intent.ts": "lib/ai-isa/book-seller-appointment.ts",
   "app/actions/portal-stream.ts": "lib/ai-isa/listing-appointment.ts",
@@ -239,6 +238,10 @@ const DELEGATES: Record<string, string> = {
 const NOT_A_DOOR: Record<string, string> = {
   "app/api/cron/listing-presentation-prep/route.ts": "the safety net preps rows a booking door already wrote; the planner condenses an unstamped short one",
   "lib/workflow-orchestrator/chains/listing-appt-prep.ts": "the chain itself — it reads the door's stamp and evaluates the policy for an unstamped row",
+  // Wave 157 (lane 157O.3, W157-40): the listing scheduler that lived in this file is RETIRED onto createAppointment (the agent
+  // calendar door, which asks the policy). What remains here is advanceListingStage's prep start from the listing's EXISTING
+  // booking (listings.appointment_event_id) — a row the booking door already judged; it books and moves nothing.
+  "app/actions/listing-lifecycle.ts": "the stage pipeline starts prep from the listing's existing booking (appointment_event_id) — the booking door already judged it",
 }
 function sectionB() {
   section("§B · EVERY BOOKING / SCHEDULING / RESCHEDULING DOOR ASKS THE ONE POLICY (derived from stripped source)")
@@ -256,7 +259,9 @@ function sectionB() {
   }
   console.log(`  doors derived: ${doors.length} (exclusions stated: ${Object.keys(NOT_A_DOOR).join(", ")})`)
   for (const d of doors) console.log(`    ${d.asks ? "asks " : "MISSES"}  ${d.f} — ${d.kind}${d.via ? ` (via ${d.via})` : ""}`)
-  const named = ["app/actions/ai-calendar-management.ts", "app/actions/home-value.ts", "lib/application/listing-lifecycle.ts", "lib/ai-isa/book-seller-appointment.ts", "lib/ai-isa/listing-appointment.ts", "app/actions/seller-listing/execution-engine.ts"]
+  // Wave 157 (lane 157O.3): the listing consult books through the agent calendar door (ai-calendar-management.ts) — the
+  // lib/application/listing-lifecycle.ts scheduler is retired onto it (W157-40), so it is no longer a door of its own.
+  const named = ["app/actions/ai-calendar-management.ts", "app/actions/home-value.ts", "lib/ai-isa/book-seller-appointment.ts", "lib/ai-isa/listing-appointment.ts", "app/actions/seller-listing/execution-engine.ts"]
   check("the derivation sees every door the brief names (agent calendar + reschedule, seller self-booking/report/portal, listing consult, AI-ISA milestone, AI-ISA/voice booking + confirm, the stage door)",
     named.every((n) => doors.some((d) => d.f === n)), doors.map((d) => d.f))
   const missing = doors.filter((d) => !d.asks)

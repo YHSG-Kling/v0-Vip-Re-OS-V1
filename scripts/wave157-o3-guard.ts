@@ -505,7 +505,7 @@ async function main() {
   console.log(failed === 0 ? "WAVE157_O3_PASS" : "WAVE157_O3_FAIL")
   console.log("BLIND SPOTS")
   console.log("  · SIMULATED: every driven door runs over the in-memory client (scripts/in-memory-supabase.ts) — RLS, triggers and live CHECKs are not modelled; GHL, the email sender and dispatchEmail are COUNTED STUBS; no provider was reached.")
-  console.log("  · W157-40 is measured, not migrated: lane 157M.1 owns the booking files during this wave; the caller switch and the deletion are the lane's resume work (report CROSS-LANE).")
+  console.log("  · W157-40: a listing appointment CANCEL clears the listing's time and link but does NOT move lifecycle_stage back — the stage table has no governed edge out of APPOINTMENT_SET (owner question in the report).")
   console.log("  · The CRM mirror is GoHighLevel only — the retired path mirrored to GHL alone; FUB / Lofty / HubSpot note sync is not built.")
   console.log("  · The score scheduler's candidates are clients with a SENT lifetime touchpoint (≤ 5000 rows read per run, ≤ 200 scored); a client with referrals but no sent touchpoint is scored only by the Recalculate control.")
   console.log("  · The deal page / Studio / vendor panels are read on stripped source, not rendered.")

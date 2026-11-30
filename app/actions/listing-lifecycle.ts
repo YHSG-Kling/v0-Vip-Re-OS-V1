@@ -3,7 +3,6 @@
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createClient } from "@/lib/supabase/server"
 import {
-  scheduleListingAppointmentService,
   advanceListingStageService,
   getListingTasksService,
   completeListingTaskService,
@@ -37,75 +36,17 @@ import {
 // Thin wrappers: validate → authenticate → delegate
 // =====================================================
 
-export async function scheduleListingAppointment(params: {
-  listing_id: string
-  contact_id: string
-  appointment_date: string
-  appointment_time: string
-  notes?: string
-  /** "zoom" attempts a REAL Zoom meeting on the booker's connected scope
-   *  (agent → team → brokerage); honest in-person default when not connected. */
-  meeting_mode?: "zoom" | "in_person"
-}) {
-  if (!params.listing_id || !params.contact_id) throw new Error("listing_id and contact_id are required")
-
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) throw new Error("Not authenticated")
-
-  const { data: profile } = await supabase.from("users").select("brokerage_id").eq("id", user.id).single()
-  if (!profile?.brokerage_id) throw new Error("No brokerage found")
-
-  // WAVE 155 (lane 155R29, orphan doctrine §1 case 3): KEPT AND MADE SAFE. Nothing calls this door today — the listing-consultation
-  // scheduler books through app/actions/ai-calendar-management.ts createAppointment — but no survivor moves the listing to
-  // APPOINTMENT_SET or stamps listings.appointment_at / appointment_event_id (lib/application/listing-lifecycle.ts
-  // scheduleListingAppointmentService does both), so it stays, with an owner question in the lane notes. What it lacked: the
-  // listing and the contact were never proven to be the SESSION tenant's — the calendar row was inserted under this tenant
-  // pointing at whatever ids the body named, and only the later listing UPDATE was pinned — and the booking left no receipt.
-  const { data: listingRow, error: listingError } = await supabase
-    .from("listings").select("id").eq("id", params.listing_id).eq("brokerage_id", profile.brokerage_id).maybeSingle()
-  if (listingError) throw new Error(`Could not verify the listing: ${listingError.message}`)
-  if (!listingRow) throw new Error("Listing not found in your brokerage")
-  const { data: contactRow, error: contactError } = await supabase
-    .from("contacts").select("id").eq("id", params.contact_id).eq("brokerage_id", profile.brokerage_id).maybeSingle()
-  if (contactError) throw new Error(`Could not verify the contact: ${contactError.message}`)
-  if (!contactRow) throw new Error("Contact not found in your brokerage")
-  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
-  return ledgerSessionAction({ brokerageId: profile.brokerage_id, action: "listing.appointment.schedule", actor: { type: "user", userId: user.id }, subject: { type: "listing", id: params.listing_id }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { meeting_mode: params.meeting_mode ?? "in_person" } }, async () => {
-
-  const result = await scheduleListingAppointmentService(params, user.id, profile.brokerage_id)
-
-  // THE BOOKING STARTS THE SELLER'S LISTING-PRESENTATION PREP (lane 87B, owner wave 87:
-  // "listing presentation prep which inlcudes the cma needs to be for a seller as this is
-  // started from the listing appointmtent booking"). The service just wrote the consult's
-  // calendar_events row (appointmentEventId); the listing-appt-prep chain's own trigger
-  // (fireListingAppointmentSetForBooking — the original chain is the survivor, lane 88D)
-  // reads THAT row, proves the contact is the seller (the listing's seller, or a
-  // seller-typed contact), takes the property from the listing row and the agent's
-  // users.id from the row, all inside the row's tenant — which must be this SESSION's —
-  // and records ONE listing.appointment_set event per booking, so the stage pipeline and
-  // the cron safety net collapse onto the same event and the same run. Best-effort — the
-  // appointment is already booked even if the prep cannot start.
-  try {
-    const appointmentEventId = (result as { appointmentEventId?: string } | null)?.appointmentEventId ?? null
-    if (appointmentEventId) {
-      const { createServiceClient } = await import("@/lib/supabase/service")
-      const { fireListingAppointmentSetForBooking } = await import("@/lib/workflow-orchestrator/chains/listing-appt-prep")
-      const prep = await fireListingAppointmentSetForBooking(createServiceClient(), {
-        calendarEventId: appointmentEventId,
-        expectedBrokerageId: profile.brokerage_id,
-        listingId: params.listing_id,
-        origin: "listing_consult",
-      })
-      if (prep.status === "error") console.error("[scheduleListingAppointment] listing prep did not start:", prep.reason)
-    }
-  } catch (err) {
-    console.error("[scheduleListingAppointment] listing prep start threw:", err)
-  }
-
-  return result
-  })
-}
+// TOMBSTONE (wave 157, lane 157O.3 — CLAUDE.md §1 case 1, owner D25 merge-before-retire, W157-40): scheduleListingAppointment
+// ({ listing_id, contact_id, appointment_date, appointment_time, notes, meeting_mode }) lived here — the uncalled listing-
+// consultation scheduler. SURVIVOR: app/actions/ai-calendar-management.ts:97 createAppointment (the agent calendar and the
+// listing-consultation scheduler call it). MERGED ONTO THE SURVIVOR FIRST, each driven at parity by scripts/wave157-o3-guard.ts §40:
+// the listing and contact proven in the session tenant before any write; the calendar row naming the agent (agent_user_id) and
+// the listing; the Zoom meeting (meeting_mode, lib/application/listing-lifecycle.ts ensureListingAppointmentZoom); the listing's
+// gated stage → APPOINTMENT_SET, appointment_at / appointment_notes / appointment_event_id (recordListingAppointmentOnListing);
+// the listing.appointment.schedule receipt; the prep start. ADDED, the old door never had it: a reschedule or cancel through the
+// survivor keeps those listing fields in step (syncListingAppointmentChange). The lead-time decision is the survivor's ONE call
+// to 157M.1's decideListingAppointmentBooking, in the listing's market zone. This door had no cancel behaviour of its own.
+// NOT merged: the prep origin label "listing_consult" (the survivor starts prep as "agent_calendar" — the same chain, one run).
 
 // markListingSigned + markListingLive RETIRED — the UI drives go-live / agreement-signed through
 // advanceListingStage (triggerStageActions owns those stage cases + the MLS packet queue). These
@@ -258,7 +199,7 @@ async function fireStageAutomations(listingId: string, toStage: string, actorUse
       // Flagship pre-listing prep, STARTED FROM THE BOOKING (lane 87B, owner wave 87).
       // A stage flip to APPOINTMENT_SET is not itself a booking: the prep starts
       // from the listing's calendar_events row (listings.appointment_event_id, written
-      // by scheduleListingAppointmentService) through the chain's own trigger
+      // by recordListingAppointmentOnListing from createAppointment — wave 157) through the chain's own trigger
       // (fireListingAppointmentSetForBooking), which proves the seller, resolves the
       // seller's property and the agent's users.id inside the row's tenant, and records
       // ONE listing.appointment_set event per booking — so this path, the consult

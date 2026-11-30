@@ -905,8 +905,8 @@ export const listingApptPrepChain: WorkflowChain = {
  * Two sources, because the three booking paths do not all carry it the same way:
  *   1. metadata.appointment_id — set by lib/ai-isa/book-seller-appointment.ts.
  *   2. listings.appointment_event_id — written by
- *      lib/application/listing-lifecycle.ts::scheduleListingAppointmentService
- *      when an agent books a consult on a listing.
+ *      lib/application/listing-lifecycle.ts::recordListingAppointmentOnListing (wave 157: called by
+ *      app/actions/ai-calendar-management.ts createAppointment) when an agent books a consult on a listing.
  * Returns null when neither yields one; the presentation is still built, it just
  * cannot be keyed to an appointment.
  */
