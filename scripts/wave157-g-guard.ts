@@ -20,6 +20,16 @@
  *    no D-ID spend; the retry REUSES the bought narration (0 new ElevenLabs calls, 0 new charge, the tenant meter not
  *    counted twice).
  * §E likeness never crosses tenants (generateVideo + the route); a public presenter is allowed (control).
+ * §G ROUND 2 — VOICE-CLONE CONSENT IS A RECORDED FACT (m1125, lib/did/voice-consent.ts): a clone with no consent row, or a
+ *    withdrawn one, is refused before any provider call (generateVideo, and the route even with narration already bought);
+ *    the enrollment door (app/api/elevenlabs/voice-clone) records the consent shown (version, wording status, who) and
+ *    refuses a stale version before any spend; the one-step confirm / withdraw actions (app/actions/twin-studio.ts) refuse
+ *    a support session acting as the owner; a withdrawal is honoured by the next render.
+ * §H ROUND 2 — THE LIVE D-ID AGENT'S SPOKEN REPLY (app/api/did/custom-llm POST, driven with a counted model stream): a clone
+ *    voice (our key) books exactly ONE elevenlabs/voice_tts_via_did row per turn, derived from the text returned,
+ *    invoice_verified:false; a replayed turn books no second row; a premade voice books zero; a withdrawn consent refuses
+ *    the turn before the model is asked; an over-budget tenant is refused before the model is asked. lib/did/agents.ts hands
+ *    our key to D-ID under the same predicate.
  *
  * RED AT BASE: W157G_ROOT=<pre-wave tree> loads that tree's modules — §B/§C/§D/§E negatives are red there; §A is absent at
  * base (the chooser did not exist).
@@ -49,7 +59,7 @@ const code = (f: string): string => { const p = join(ROOT, f); return existsSync
 
 // ═══ seams (installed BEFORE any product module loads) ════════════════════════════════════════════════════════════════
 const G = globalThis as any
-G.__G = { mem: null as MemClient | null, auth: null as any, failDid: false, didPosts: [] as any[], el: 0, mediaLogs: [] as any[], blobs: {} as Record<string, Buffer> }
+G.__G = { mem: null as MemClient | null, auth: null as any, write: null as any, failDid: false, didPosts: [] as any[], el: 0, mediaLogs: [] as any[], blobs: {} as Record<string, Buffer>, llm: 0, reply: [] as string[] }
 const OVERRIDE: Record<string, string> = {
   "lib/supabase/service.ts": "export function createServiceClient(){ return globalThis.__G.mem }",
   "lib/supabase/server.ts": "export async function createClient(){ return globalThis.__G.mem }; export async function createServerClient(){ return globalThis.__G.mem }",
@@ -59,8 +69,19 @@ const OVERRIDE: Record<string, string> = {
       S.didPosts.push({ path: req.path, headers: { ...(req.headers ?? {}) }, body: req.body })
       if (S.failDid) return { ok: false, status: 500, data: { kind: 'ProviderError', description: 'fixture: D-ID down' }, headers: {}, drift: null, error: 'fixture: D-ID down' }
       return { ok: true, status: 201, data: { id: 'tlk_' + S.didPosts.length }, headers: {}, drift: null, error: null } }
-    if (req.connector === 'elevenlabs') { S.el++; return { ok: true, status: 200, data: { voice_id: 'x' }, headers: {}, drift: null, error: null } }
+    if (req.connector === 'elevenlabs') { S.el++; return { ok: true, status: 200, data: { voice_id: 'voice-new-' + S.el }, headers: {}, drift: null, error: null } }
     return { ok: false, status: 599, data: null, headers: {}, drift: null, error: 'fixture: unmodelled connector ' + req.connector } }`,
+  // ROUND 2 seams: the session write context (twin-studio consent actions) and the live agent brain's non-paid helpers.
+  "lib/platform/acting-context.ts": "export async function resolveWriteContextForTenant(){ const w = globalThis.__G.write; return w ? { ok: true, ...w } : { ok: false } }",
+  "lib/ai/models.ts": `export function selectModelForTask(){ return { model: 'fixture-model' } }
+    export async function streamTextRouted(){ const S = globalThis.__G; S.llm++; const parts = S.reply; return { textStream: (async function*(){ for (const p of parts) yield p })() } }`,
+  "lib/ai-isa/brand-voice-prompt.ts": "export async function loadBrandVoicePrompt(){ return { systemBlock: '' } }",
+  "lib/ai-isa/brand-playbook-context.ts": "export async function loadBrandPlaybookContext(){ return null }",
+  "lib/kernel/conversation-memory.ts": "export async function loadContactMemoryForPrompt(){ return null }",
+  "lib/ai-isa/batchdata-isa-tools.ts": "export async function batchDataIsaTools(){ return {} }",
+  "lib/external/rentcast-ai-tools.ts": "export async function rentCastMcpTools(){ return {} }",
+  "lib/ai-isa/customer-context-tools.ts": "export async function buildCustomerFreeTools(){ return {} }",
+  "lib/managers/autonomy-gate.ts": "export async function resolveAgentAuthorityLevel(){ return 'L1' }",
   "lib/remotion/media-host.ts": "export async function hostRenderedMedia(_svc, path, bytes, _ct, bucket = 'video-assets'){ globalThis.__G.blobs[bucket + '/' + path] = Buffer.from(bytes); return bucket === 'documents' ? 'docref://documents/' + path : bucket === 'personal-videos' ? 'docref://personal-videos/' + path : 'https://public.example.test/' + bucket + '/' + path }",
 }
 const REPLACE: Record<string, string> = {
@@ -119,6 +140,7 @@ const T1 = "t-brokerage-one", T2 = "t-brokerage-two"
 const U1 = "u-ada", U2 = "u-ben", UB = "u-cal", URV = "u-dee"
 const A1 = "a-ada", A2 = "a-ben", AB = "a-cal", ARV = "a-dee"
 const RACHEL = "21m00Tcm4TlvDq8ikWAM" // an ElevenLabs PREMADE voice (lib/video/assistant-options.ts)
+const C_ADA = "11111111-1111-4111-8111-111111111111", C_BEN = "22222222-2222-4222-8222-222222222222"
 const EL_KEY = "fixture-el-key-157g"
 function world(): MemClient {
   const w = memSupabase({
@@ -140,12 +162,22 @@ function world(): MemClient {
       { id: "twin-cal", agent_id: AB, brokerage_id: T2, did_avatar_id: "avt-cal", status: "ready", is_default: true },
     ],
     ai_video_projects: [{ id: "vp-1", brokerage_id: T1, agent_id: A1, status: "draft" }],
+    // ROUND 2: the RECORDED consents (m1125). clone-revoked has none (its licence is gone anyway).
+    agent_voice_consents: [
+      { id: "vc-ada", brokerage_id: T1, agent_id: A1, elevenlabs_voice_id: "clone-ada", consent_version: "voice-consent-2026-11-30.pending", wording_status: "pending_owner_counsel_approval", consented_by_user_id: U1, source: "enrollment", revoked_at: null, revoked_by_user_id: null },
+      { id: "vc-ben", brokerage_id: T1, agent_id: A2, elevenlabs_voice_id: "clone-ben", consent_version: "voice-consent-2026-11-30.pending", wording_status: "pending_owner_counsel_approval", consented_by_user_id: U2, source: "enrollment", revoked_at: null, revoked_by_user_id: null },
+      { id: "vc-cal", brokerage_id: T2, agent_id: AB, elevenlabs_voice_id: "clone-cal", consent_version: "voice-consent-2026-11-30.pending", wording_status: "pending_owner_counsel_approval", consented_by_user_id: UB, source: "enrollment", revoked_at: null, revoked_by_user_id: null },
+    ],
+    contacts: [
+      { id: C_ADA, contact_id: C_ADA, brokerage_id: T1, agent_id: A1, first_name: "Pat" },
+      { id: C_BEN, contact_id: C_BEN, brokerage_id: T1, agent_id: A2, first_name: "Sam" },
+    ],
     vendor_usage_tracking: [], agent_action_ledger: [], video_render_log: [], ai_identity_profiles: [], ai_isa_settings: [],
   }, { unique: { agent_action_ledger: [["idempotency_key"]] }, uuidIds: true, stampCreatedAt: true })
   ;(w as any).storage = { from: (bucket: string) => ({ download: async (path: string) => { const b = G.__G.blobs[`${bucket}/${path}`]; return b ? { data: new Blob([b]), error: null } : { data: null, error: { message: "object not found" } } } }) }
   return w
 }
-function reset(): MemClient { const db = world(); G.__G.mem = db; G.__G.didPosts = []; G.__G.el = 0; G.__G.failDid = false; G.__G.mediaLogs = []; G.__G.blobs = {}; return db }
+function reset(): MemClient { const db = world(); G.__G.mem = db; G.__G.didPosts = []; G.__G.el = 0; G.__G.failDid = false; G.__G.mediaLogs = []; G.__G.blobs = {}; G.__G.llm = 0; return db }
 const rows = (db: MemClient, vendor: string, tenant = T1) => db.tables.vendor_usage_tracking.filter((r) => r.vendor_name === vendor && r.brokerage_id === tenant)
 const extKey = (p: any) => p?.headers?.["x-api-key-external"] ?? null
 const asUser = (userId: string, brokerageId: string, agentId: string) => { G.__G.auth = { userId, brokerageId, agentId, userType: "agent", user: { id: userId } } }
@@ -153,6 +185,8 @@ const post = (body: Record<string, unknown>) => new Request("https://app.example
 const settleAttempts = (db: MemClient) => { for (const r of db.tables.agent_action_ledger ?? []) r.attempts ??= 1 }
 
 process.env.DID_API_KEY = "fixture-did"
+process.env.DID_CUSTOM_LLM_KEY = "fixture-llm-key"
+process.env.AI_GATEWAY_API_KEY = "fixture-gw"
 process.env.NEXT_PUBLIC_APP_URL = "https://app.example.test"
 
 async function main() {
@@ -166,6 +200,7 @@ async function main() {
   let ttsFetches = 0
   globalThis.fetch = (async (url: any, init?: any) => {
     if (/\/api\/elevenlabs\/tts/.test(String(url))) { ttsFetches++; return ttsRoute.POST(new Request(String(url), init)) }
+    if (/sample\.example\.test/.test(String(url))) return new Response(new Uint8Array([1, 2, 3, 4]), { status: 200, headers: { "content-type": "audio/mpeg" } })
     return new Response("fixture: no network", { status: 599 })
   }) as typeof fetch
   const gen = (o: Record<string, unknown>) => drive(() => did.generateVideo({ script: "Hi, this is a short market update for you.", submitOnly: true, ...o }))
@@ -176,7 +211,7 @@ async function main() {
     check("lib/did/speech-route.ts chooseSpeechRoute exists (ABSENT AT BASE)", false)
   } else {
     const C = chooser.chooseSpeechRoute
-    const clone = (o: Record<string, unknown> = {}) => ({ kind: "clone", voiceId: "clone-ada", ownerTenantIds: [T1], ownerUserIds: [U1], licensed: true, licenceEvidence: "ready", resolvedFrom: "named", ...o })
+    const clone = (o: Record<string, unknown> = {}) => ({ kind: "clone", voiceId: "clone-ada", ownerTenantIds: [T1], ownerUserIds: [U1], licensed: true, licenceEvidence: "ready", resolvedFrom: "named", consent: "live", ...o })
     const base = { tenantId: T1, speakerUserId: U1, elevenLabsKeyConfigured: true, didConfigured: true }
     const stock = C({ ...base, voice: { kind: "stock", voiceId: RACHEL, catalog: "elevenlabs_premade" }, elevenLabsKeyConfigured: false })
     check("a premade voice → did_integrated, ONE billed op (D-ID), no key sent — even with NO ElevenLabs key configured", stock.ok && stock.route === "did_integrated" && stock.billedOperations.length === 1 && stock.billedOperations[0].vendor === "did" && stock.sendExternalKey === false && stock.callsElevenLabsDirectly === false, stock)
@@ -196,6 +231,10 @@ async function main() {
     const unread = C({ ...base, voice: { kind: "unreadable", detail: "x" } })
     const noDid = C({ ...base, didConfigured: false, voice: { kind: "none" } })
     check("NEG · an unreadable ownership read and an unconfigured D-ID both refuse (fail closed)", !unread.ok && unread.code === "voice_ownership_unreadable" && !noDid.ok && noDid.code === "video_provider_not_configured")
+    const noConsent = C({ ...base, voice: clone({ consent: "missing" }) })
+    const withdrawn = C({ ...base, voice: clone({ consent: "revoked" }), cachedAudio: true })
+    const unverifiable = C({ ...base, voice: clone({ consent: "unreadable" }) })
+    check("ROUND 2 NEG · a clone with NO recorded consent, a WITHDRAWN one (even with narration already bought), and an unreadable one are refused with plain reasons", !noConsent.ok && noConsent.code === "voice_consent_missing" && /Confirm voice consent/.test(noConsent.tenantMessage) && !withdrawn.ok && withdrawn.code === "voice_consent_revoked" && !unverifiable.ok && unverifiable.code === "voice_consent_unverifiable", { noConsent, withdrawn, unverifiable })
     const tenantVoice = C({ ...base, voice: clone({ ownerUserIds: [] }) })
     check("POSITIVE CONTROL · the TENANT's own clone (an ISA voice, no agent owner) is allowed for a speaker of that tenant", tenantVoice.ok && tenantVoice.route === "did_external_key", tenantVoice)
   }
@@ -313,6 +352,136 @@ async function main() {
   }
 
   // ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+  section("§G ROUND 2 — voice-clone consent is a recorded, revocable fact")
+  const cloneRoute = await load("app/api/elevenlabs/voice-clone/route.ts")
+  const twinActions = await load("app/actions/twin-studio.ts")
+  const contract = await load("lib/did/contract.ts")
+  const VERSION: string | undefined = contract.VOICE_CONSENT_WORDING?.version
+  process.env.ELEVENLABS_API_KEY = EL_KEY
+  {
+    const db = reset()
+    db.tables.agent_voice_consents = db.tables.agent_voice_consents.filter((r) => r.elevenlabs_voice_id !== "clone-ada")
+    const r = await gen({ voiceId: "clone-ada", actorId: "avt-ada", agentUserId: U1, brokerageId: T1 })
+    check("CONSENT NEG · a clone enrolled with NO recorded consent (not grandfathered) is refused with the one-step fix — 0 D-ID calls, 0 rows", r.r?.status === "error" && /Confirm voice consent/.test(String(r.r?.note ?? "")) && G.__G.didPosts.length === 0 && db.tables.vendor_usage_tracking.length === 0, { r: r.r, threw: r.threw, posts: G.__G.didPosts.length })
+  }
+  {
+    const db = reset()
+    for (const c of db.tables.agent_voice_consents) if (c.elevenlabs_voice_id === "clone-ada") { c.revoked_at = new Date().toISOString(); c.revoked_by_user_id = U1 }
+    const r = await gen({ voiceId: "clone-ada", actorId: "avt-ada", agentUserId: U1, brokerageId: T1 })
+    check("CONSENT NEG · a WITHDRAWN consent is refused (\"withdrawn\") — 0 D-ID calls, 0 rows", r.r?.status === "error" && /withdrawn/.test(String(r.r?.note ?? "")) && G.__G.didPosts.length === 0 && db.tables.vendor_usage_tracking.length === 0, { r: r.r, threw: r.threw })
+  }
+  {
+    const db = reset()
+    ;(db as any).__refuseConsents = true
+    const origFrom = (db as any).from.bind(db)
+    ;(db as any).from = (t: string) => t === "agent_voice_consents" ? { select: () => ({ eq: async () => ({ data: null, error: { message: "fixture: consent table unreadable" } }) }) } : origFrom(t)
+    const r = await gen({ voiceId: "clone-ada", actorId: "avt-ada", agentUserId: U1, brokerageId: T1 })
+    check("CONSENT NEG · an UNREADABLE consent table refuses (fail closed) — 0 D-ID calls", r.r?.status === "error" && /couldn't confirm the voice owner's consent/i.test(String(r.r?.note ?? "")) && G.__G.didPosts.length === 0, { r: r.r, threw: r.threw })
+  }
+  {
+    // Revocation honoured by the NEXT render, even when the narration was already bought (the cached-audio route).
+    const db = reset(); asUser(U1, T1, A1); ttsFetches = 0
+    const body = { video_project_id: "vp-1", script: "Hi, it's Ada with a market note.", elevenlabs_voice_id: "clone-ada", agent_photo_url: "https://bucket.example.test/ada.jpg" }
+    G.__G.failDid = true
+    await drive(() => route.POST(post(body)))
+    settleAttempts(db)
+    G.__G.failDid = false
+    for (const c of db.tables.agent_voice_consents) if (c.elevenlabs_voice_id === "clone-ada") { c.revoked_at = new Date().toISOString(); c.revoked_by_user_id = U1 }
+    const postsBefore = G.__G.didPosts.length, fetchesBefore = ttsFetches
+    const second = await drive(() => route.POST(post(body)))
+    check("CONSENT NEG (route) · after a withdrawal the next render is refused even though the narration was already bought — no narration reuse, no D-ID call", second.r?.status >= 400 && G.__G.didPosts.length === postsBefore && ttsFetches === fetchesBefore, { status: second.r?.status, posts: G.__G.didPosts.length - postsBefore, ttsFetches: ttsFetches - fetchesBefore })
+  }
+  {
+    const db = reset(); asUser(U1, T1, A1)
+    const stale = await drive(() => cloneRoute.POST(post({ name: "Twin: Ada", sample_audio_urls: ["https://sample.example.test/a.mp3"], twin_id: "twin-ada", voice_consent: { version: "voice-consent-OLD", confirmed: true } })))
+    check("ENROLLMENT NEG · a stale consent version is refused BEFORE any spend — 400, 0 ElevenLabs calls, no consent row", stale.r?.status === 400 && G.__G.el === 0 && db.tables.agent_voice_consents.length === 3, { status: stale.r?.status, el: G.__G.el })
+    const ok = await drive(() => cloneRoute.POST(post({ name: "Twin: Ada", sample_audio_urls: ["https://sample.example.test/a.mp3"], twin_id: "twin-ada", voice_consent: { version: VERSION, confirmed: true } })))
+    const okBody = ok.r instanceof Response ? await ok.r.clone().json().catch(() => null) : null
+    const row = db.tables.agent_voice_consents.find((r) => r.elevenlabs_voice_id === okBody?.elevenlabs_voice_id)
+    check("ENROLLMENT POSITIVE · the clone door records the consent shown: the voice, the wording VERSION, wording_status pending owner/counsel, WHO (the session user), source enrollment", okBody?.voice_consent === "recorded" && !!row && row.consent_version === VERSION && row.wording_status === "pending_owner_counsel_approval" && row.consented_by_user_id === U1 && row.agent_id === A1 && row.source === "enrollment" && !row.revoked_at, { body: okBody, row })
+    const without = await drive(() => cloneRoute.POST(post({ name: "Twin: Ada", sample_audio_urls: ["https://sample.example.test/a.mp3"], twin_id: "twin-ada" })))
+    const wBody = without.r instanceof Response ? await without.r.clone().json().catch(() => null) : null
+    check("ENROLLMENT CONTROL · an existing page that sends no consent still clones (nothing breaks) but records NO consent", wBody?.success === true && wBody?.voice_consent === "not_given" && !db.tables.agent_voice_consents.some((r) => r.elevenlabs_voice_id === wBody?.elevenlabs_voice_id), wBody)
+    db.tables.agent_avatar_assets.push({ id: "twin-ada-2", agent_id: A1, brokerage_id: T1, did_avatar_id: null, status: "ready", voice_id: wBody?.elevenlabs_voice_id, is_default: false })
+    const r = await gen({ voiceId: wBody?.elevenlabs_voice_id, actorId: "avt-ada", agentUserId: U1, brokerageId: T1 })
+    check("ENROLLMENT CONTROL · …and that unconsented clone is refused at render with the one-step fix", r.r?.status === "error" && /Confirm voice consent/.test(String(r.r?.note ?? "")), r.r)
+  }
+  {
+    const db = reset()
+    db.tables.agent_voice_consents = db.tables.agent_voice_consents.filter((r) => r.elevenlabs_voice_id !== "clone-ada")
+    G.__G.write = { userId: U1, actorUserId: "u-support-staff", brokerageId: T1, agentId: A1 }
+    const imp = await drive(() => twinActions.confirmMyVoiceConsent({ voiceId: "clone-ada", version: VERSION }))
+    check("CONFIRM NEG · a support session ACTING AS the agent cannot give their voice consent — refused, no row", imp.r?.ok === false && !db.tables.agent_voice_consents.some((r) => r.elevenlabs_voice_id === "clone-ada"), imp)
+    G.__G.write = { userId: U1, actorUserId: U1, brokerageId: T1, agentId: A1 }
+    const other = await drive(() => twinActions.confirmMyVoiceConsent({ voiceId: "clone-ben", version: VERSION }))
+    check("CONFIRM NEG · an agent cannot consent for ANOTHER agent's clone", other.r?.ok === false && /isn't yours/.test(String(other.r?.error ?? "")), other)
+    const mine = await drive(() => twinActions.confirmMyVoiceConsent({ voiceId: "clone-ada", version: VERSION }))
+    const row = db.tables.agent_voice_consents.find((r) => r.elevenlabs_voice_id === "clone-ada" && !r.revoked_at)
+    check("CONFIRM POSITIVE · the owner's one click records it (source confirmation, current version), and a receipt is written", mine.r?.ok === true && row?.source === "confirmation" && row?.consent_version === VERSION && db.tables.agent_action_ledger.some((x) => x.action === "avatar.voice_consent.confirm"), { mine, row })
+    reset_keep: {
+      const g1 = await gen({ voiceId: "clone-ada", actorId: "avt-ada", agentUserId: U1, brokerageId: T1 })
+      check("CONFIRM POSITIVE · …and the same clone now renders (1 D-ID call)", g1.r?.videoId === "tlk_1" && G.__G.didPosts.length === 1, g1)
+      const w = await drive(() => twinActions.withdrawMyVoiceConsent({ voiceId: "clone-ada" }))
+      const before = G.__G.didPosts.length
+      const g2 = await gen({ voiceId: "clone-ada", actorId: "avt-ada", agentUserId: U1, brokerageId: T1 })
+      check("WITHDRAW · the owner withdraws; the NEXT render is refused (0 new D-ID calls) and the row keeps who/when", w.r?.ok === true && g2.r?.status === "error" && G.__G.didPosts.length === before && db.tables.agent_voice_consents.some((r) => r.elevenlabs_voice_id === "clone-ada" && r.revoked_at && r.revoked_by_user_id === U1), { w, g2: g2.r })
+      break reset_keep
+    }
+    G.__G.write = null
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+  section("§H ROUND 2 — the live D-ID Agent's spoken reply: one ElevenLabs row per turn through our key")
+  const llm = await load("app/api/did/custom-llm/route.ts")
+  const turn = (contactId: string, text: string) => new Request("https://app.example.test/api/did/custom-llm", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer fixture-llm-key" }, body: JSON.stringify({ model: "x", messages: [{ role: "user", content: `[[CTX:contactId=${contactId}]] ${text}` }] }) })
+  const drain = async (res: any) => { if (res instanceof Response && res.body) { await res.text().catch(() => "") } return res }
+  const liveRows = (db: MemClient) => db.tables.vendor_usage_tracking.filter((r) => r.vendor_name === "elevenlabs" && r.usage_type === "voice_tts_via_did" && r.request_metadata?.surface === "tenant")
+  G.__G.reply = ["Happy to help. ", "The home on Elm is still available."]
+  const replyText = G.__G.reply.join("")
+  {
+    const db = reset()
+    db.tables.agent_avatar_assets.find((x) => x.id === "twin-ada")!.voice_id = "clone-ada"
+    const a = await drive(async () => drain(await llm.POST(turn(C_ADA, "Is the Elm house available?"))))
+    const rows = liveRows(db)
+    check("LIVE POSITIVE · a clone (our key) turn → the model answered once and EXACTLY ONE elevenlabs/voice_tts_via_did row, units = the characters returned, derived_from the reply text, invoice_verified:false", a.r?.status === 200 && G.__G.llm === 1 && rows.length === 1 && Number(rows[0].units_used) === replyText.length && rows[0].request_metadata?.derived_from === "reply_text_returned_to_did" && rows[0].request_metadata?.invoice_verified === false, { status: a.r?.status, threw: a.threw, llm: G.__G.llm, rows: rows.map((r) => [r.units_used, r.request_metadata?.derived_from]) })
+    settleAttempts(db)
+    const b = await drive(async () => drain(await llm.POST(turn(C_ADA, "Is the Elm house available?"))))
+    check("LIVE REPLAY · the same turn retried → no second row (one receipt per turn key)", b.r?.status === 200 && liveRows(db).length === 1, { status: b.r?.status, rows: liveRows(db).length })
+    const c = await drive(async () => drain(await llm.POST(turn(C_ADA, "And what about the one on Oak?"))))
+    check("LIVE CONTROL · a NEW turn books its own row (2 rows after two distinct turns)", c.r?.status === 200 && liveRows(db).length === 2, { rows: liveRows(db).length })
+  }
+  {
+    const db = reset()
+    db.tables.agent_avatar_assets.push({ id: "twin-ben", agent_id: A2, brokerage_id: T1, did_avatar_id: "avt-ben", status: "ready", voice_id: RACHEL, is_default: true })
+    const r = await drive(async () => drain(await llm.POST(turn(C_BEN, "Hello?"))))
+    check("LIVE NEG · a premade (D-ID catalogue) voice turn books ZERO ElevenLabs rows — the model still answers", r.r?.status === 200 && G.__G.llm === 1 && db.tables.vendor_usage_tracking.filter((x) => x.vendor_name === "elevenlabs").length === 0, { status: r.r?.status, threw: r.threw, llm: G.__G.llm })
+  }
+  {
+    const db = reset()
+    db.tables.agent_avatar_assets.find((x) => x.id === "twin-ada")!.voice_id = "clone-ada"
+    for (const c of db.tables.agent_voice_consents) if (c.elevenlabs_voice_id === "clone-ada") { c.revoked_at = new Date().toISOString(); c.revoked_by_user_id = U1 }
+    const r = await drive(async () => drain(await llm.POST(turn(C_ADA, "Hello?"))))
+    check("LIVE NEG · a WITHDRAWN voice consent silences the live agent on the next turn — refused before the model is asked, 0 rows", r.r?.status === 403 && G.__G.llm === 0 && liveRows(db).length === 0, { status: r.r?.status, llm: G.__G.llm })
+  }
+  {
+    const db = reset()
+    db.tables.agent_avatar_assets.find((x) => x.id === "twin-ada")!.voice_id = "clone-ada"
+    db.tables.brokerages.find((b) => b.id === T1)!.plan_tier = "solo_agent"
+    db.tables.vendor_usage_tracking.push({ id: "spent-1", brokerage_id: T1, vendor_name: "did", total_cost: 100000, request_metadata: {}, created_at: new Date().toISOString() })
+    const r = await drive(async () => drain(await llm.POST(turn(C_ADA, "Hello?"))))
+    check("LIVE NEG · over the vendor budget → refused BEFORE the model is asked (402), no row", r.r?.status === 402 && G.__G.llm === 0 && liveRows(db).length === 0, { status: r.r?.status, llm: G.__G.llm })
+  }
+  {
+    const chooser2 = await load("lib/did/speech-route.ts")
+    const P = chooser2.liveAgentSpeaksThroughOurKey
+    check("LIVE PREDICATE · our key is handed to a live D-ID Agent for a clone and never for a premade voice or none", typeof P === "function" && P("clone-ada") === true && P(RACHEL) === false && P(null) === false)
+    const agentsSrc = code("lib/did/agents.ts")
+    const handsKeyByPredicate = (src: string) => (src.match(/withExternalKey:\s*liveAgentSpeaksThroughOurKey\(params\.elevenLabsVoiceId\)/g) ?? []).length === 2
+    check("LIVE SOURCE · lib/did/agents.ts create AND update hand our key over under that predicate", handsKeyByPredicate(agentsSrc))
+    check("POSITIVE CONTROL · the finder sees both calls in a planted body", handsKeyByPredicate(`a({ withExternalKey: liveAgentSpeaksThroughOurKey(params.elevenLabsVoiceId) }); b({ withExternalKey: liveAgentSpeaksThroughOurKey(params.elevenLabsVoiceId) })`) && !handsKeyByPredicate(`a({ method: "POST", body })`))
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
   section("§F source rules (comment-stripped)")
   {
     const r = code("app/api/did/generate-video/route.ts")
@@ -327,7 +496,7 @@ async function main() {
 
   console.log(`\n${passed} passed, ${failed} failed`)
   console.log(failed ? "WAVE157_G_FAIL" : "WAVE157_G_PASS")
-  console.log("BLIND SPOTS: external-key ElevenLabs characters are booked at submit acceptance from the script we sent (D-ID's actual consumption and the invoices are not read — invoice_verified:false); D-ID plan inclusion of premium ElevenLabs voices is unverified (plan_terms:unverified); prices are PLATFORM_VENDOR_RATES estimates; live D-ID Agents (per-turn speech with our key) are metered in minutes only and not driven here; one process, no concurrency.")
+  console.log("BLIND SPOTS: external-key ElevenLabs characters (renders AND live-agent replies) are DERIVED from the text we sent / returned — D-ID's actual consumption and the invoices are not read (invoice_verified:false); D-ID plan inclusion of premium ElevenLabs voices is unverified (plan_terms:unverified); prices are PLATFORM_VENDOR_RATES estimates; the consent table (m1125) is WRITTEN, NOT APPLIED — the in-memory client stands in for it; the platform live agent's booking and the embed session door are read, not driven; one process, no concurrency.")
   if (failed) { console.log(`FAILED:\n  - ${fails.join("\n  - ")}`); process.exit(1) }
 }
 main().catch((e) => { console.error(e); process.exit(1) })
