@@ -40,6 +40,17 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ tra
   const gate = checkUpload({ bucket: "documents", transport: "route_handler", bytes: file.size, contentType: file.type || "application/octet-stream" })
   if (!gate.ok) return NextResponse.json({ error: gate.reason }, { status: 413 })
 
+  // WAVE 157 (lane 157N round 3): the closing-gift RECEIPT rides this same door and the same one writer (storeDealDocument);
+  // the seat must work this deal (decideDealDesk, inside uploadClosingGiftReceipt). No second uploader.
+  if (formData.get("docType") === "closing_gift_receipt") {
+    const { uploadClosingGiftReceipt } = await import("@/lib/gifting/closing-gift-handoff")
+    const g = await uploadClosingGiftReceipt(svc as never, { userId: user.id, brokerageId: me.brokerage_id as string, userType: (me.user_type as string | null) ?? null }, {
+      transactionId, file: { name: file.name, type: file.type, bytes: new Uint8Array(await file.arrayBuffer()) },
+    })
+    if (!g.ok) return NextResponse.json({ error: g.error }, { status: g.status })
+    return NextResponse.json({ document_id: g.documentId })
+  }
+
   const { uploadAddendumDocumentForDeal } = await import("@/lib/esign/addendum-signature-request")
   const r = await uploadAddendumDocumentForDeal(svc as never, { userId: user.id, brokerageId: me.brokerage_id as string, userType: (me.user_type as string | null) ?? null, teamId: (me.team_id as string | null) ?? null }, {
     transactionId, docType, file: { name: file.name, type: file.type, bytes: new Uint8Array(await file.arrayBuffer()) },
