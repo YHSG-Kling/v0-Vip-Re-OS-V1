@@ -66,9 +66,11 @@ const SOCIAL = "app/actions/social-media-automation.ts"
 const SOCIAL_UI = "app/dashboard/social/social-dashboard-client.tsx"
 const LEAD = "app/actions/lead-intelligence.ts"
 const TRACK_BEHAVIOR = "lib/lead-intelligence/track-behavior.ts"
+// Wave 157 (157H): trackExternalActivity left the "use server" file for the governed library entry.
+const EXTERNAL_ACTIVITY = "lib/intent/external-activity.ts"
 const CRM_UI = "app/crm/page.tsx"
 
-const ALL_FILES = [SOCIAL, SOCIAL_UI, LEAD, CRM_UI, TRACK_BEHAVIOR]
+const ALL_FILES = [SOCIAL, SOCIAL_UI, LEAD, CRM_UI, TRACK_BEHAVIOR, EXTERNAL_ACTIVITY]
 
 // ─── SOURCE ACCESS (cached, clearable for the negative-test re-runs) ─────────
 
@@ -683,19 +685,21 @@ function darkCapabilityLayer() {
   check("D6", "...and it really is the Apify lane",
     /apify\.scrapeZillow\(/.test(ext) && !/zenrows\./.test(ext))
 
-  const trackExt = fnBody(LEAD, "trackExternalActivity")
-  const trackInserts = writePayloads(trackExt, "external_behavior", "insert")
-  check("D7", "trackExternalActivity states its collection vendor instead of asserting one",
-    trackInserts.length === 1 &&
-    /detected_via_zenrows:\s*data\.detectedViaZenrows\s*===\s*true/.test(trackInserts[0]))
+  // Wave 157 (157H): the external-activity write lives in the survivor entry (lib/intent/external-activity.ts); its contact-keyed
+  // row is written by writeContactActivityRow. The visitor attach + the +10 intent bump it used to do are retired (D19).
+  const extWrite = fnBody(EXTERNAL_ACTIVITY, "writeContactActivityRow")
+  const trackInserts = writePayloads(extWrite, "external_behavior", "insert")
+  check("D7", "trackExternalActivity's row states the provider that OBSERVED it instead of asserting a vendor",
+    trackInserts.length === 1 && /source:\s*ev\.provider/.test(trackInserts[0]) &&
+    /detected_via_zenrows:\s*ev\.provider\s*===\s*"zenrows"/.test(trackInserts[0]))
   // The parameter existed and was dropped on the floor; the column had no writer.
-  check("D8", "...and the searchCriteria argument reaches the column that had no writer",
-    trackInserts.length === 1 && /search_criteria_json:\s*data\.searchCriteria/.test(trackInserts[0]))
-  check("D9", "...its visitor lookup is tenant-scoped on a service client",
-    /from\(\s*["']behavioral_signals["']\s*\)[\s\S]{0,300}?\.eq\(\s*["']visitor_id["']\s*,\s*data\.visitorId\s*\)[\s\S]{0,200}?\.eq\(\s*["']brokerage_id["']\s*,\s*auth\.brokerageId\s*\)/.test(trackExt))
+  check("D8", "...and the search criteria reach the column that had no writer",
+    trackInserts.length === 1 && /search_criteria_json:\s*e\.activity\.searchCriteria/.test(trackInserts[0]))
+  check("D9", "...its contact lookup is tenant-scoped on a service client (the verified tenant, never a body value)",
+    /from\(\s*["']contacts["']\s*\)[\s\S]{0,200}?\.eq\(\s*["']id["']\s*,\s*verification\.contactId\s*\)[\s\S]{0,120}?\.eq\(\s*["']brokerage_id["']\s*,\s*verification\.brokerageId\s*\)/.test(fnBody(EXTERNAL_ACTIVITY, "trackExternalActivity")))
   check("D10", "...and both of its writes report their errors",
-    /if\s*\(behaviorError\)\s*\{[^}]{0,240}?return\s*\{\s*success:\s*false/.test(trackExt) &&
-    /if\s*\(bumpError\)\s*\{[^}]{0,240}?return\s*\{\s*success:\s*false/.test(trackExt))
+    /if\s*\(error\)\s*return\s*\{\s*ok:\s*false,\s*error:\s*`lead_idx_property_interactions insert refused/.test(extWrite) &&
+    /if\s*\(error\)\s*return\s*\{\s*ok:\s*false,\s*error:\s*`external_behavior insert refused/.test(extWrite))
 
 
   section("[layer 6c · the visitor pixel cannot write an untenanted row]")
@@ -816,7 +820,7 @@ function stayDarkLayer() {
     ["N3", "trackBehavior", "no consent artifact recorded at collection — unrelated to the wave-65 ruling, unchanged"],
     ["N4", "analyzeGoogleSearchIntent", "wired into the autonomous cron phase; google_search_intelligence still has no dashboard reader"],
     ["N5", "enrichPropertyIntelligence", "wired into the autonomous territory-intelligence cron phase, never a dashboard control"],
-    ["N6", "trackExternalActivity", "uncalled since wave 156 (156F removed the territory phase's city-match caller — a view nobody observed); gated, never a dashboard control"],
+    ["N6", "trackExternalActivity", "a library entry since wave 157 (157H) — reached by the connected-IDX sync, never a dashboard control"],
   ] as const) {
     check(id, `${fn} is still unreachable from a DASHBOARD control (${why})`,
       !new RegExp(`\\b${fn}\\b`).test(leadImports) && !callsFn(surfaces, fn))
@@ -830,7 +834,9 @@ function stayDarkLayer() {
     ["trackBehavior", code(TRACK_BEHAVIOR)] as const,
     ...["scrapeSocialSignalsWithZenRows", "enrichPropertyIntelligence",
         "analyzeGoogleSearchIntent", "createUnifiedLeadProfile", "scrapeExternalBehavior",
-        "trackExternalActivity"].map((n) => [n, leadSrc] as const),
+        ].map((n) => [n, leadSrc] as const),
+    // trackExternalActivity still exists — in lib/intent/external-activity.ts since wave 157 (no longer a server action).
+    ["trackExternalActivity", code(EXTERNAL_ACTIVITY)] as const,
     ...["getSocialQueue", "getSocialEngagement", "getPublishLog", "trackPostPerformance"]
         .map((n) => [n, socialSrc] as const),
   ]
@@ -1000,8 +1006,9 @@ const MUTATIONS: Mutation[] = [
     find: `  const territoryResult = await resolveTargetTerritory(brokerageId, location)\n  if (!territoryResult.ok) {\n    return { success: false, error: territoryResult.error, signals: [], count: 0, territoryRefused: true as const }\n  }\n  const territory = territoryResult.territory`,
     replace: `  const territory = { id: "x", city: location.city, state: location.state, zip_codes: null as string[] | null, monthly_budget_usd: null, spend_this_month: null }` },
 
-  { id: "D8", file: LEAD, note: "drop the caller's search criteria on the floor again",
-    find: `      search_criteria_json: data.searchCriteria ?? null,`,
+  // WAVE 157 (157H): the write lives in lib/intent/external-activity.ts — same mutation, where the code is.
+  { id: "D8", file: EXTERNAL_ACTIVITY, note: "drop the observed search criteria on the floor again",
+    find: `    search_criteria_json: e.activity.searchCriteria ?? null,`,
     replace: `` },
 
   // WAVE 156 (156F round 2): trackBehavior lives in lib/lead-intelligence/track-behavior.ts — same mutation, where the code is.
@@ -1135,12 +1142,14 @@ const OWNERSHIP: Record<string, string[]> = {
   [LEAD]: [
     "L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8", "L9", "L10", "L11",
     "L12", "L13", "L14", "L15", "L16", "L17", "L18", "L19", "L20",
-    "D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D10",
+    "D1", "D2", "D3", "D4", "D5", "D6",
     "D16", "D17", "D18", "D19", "D20", "D21",
     "D22", "D24", "N7", "T4", "T5", "T6",
   ],
   // Wave 156 (156F round 2): trackBehavior's rules read the module the code moved to.
   [TRACK_BEHAVIOR]: ["D11", "D13", "D14", "D15", "N7"],
+  // Wave 157 (157H): trackExternalActivity's rules read the module the code moved to.
+  [EXTERNAL_ACTIVITY]: ["D7", "D8", "D9", "D10", "N7"],
   [CRM_UI]: ["L21", "L22", "L23", "L24", "L26", "L28", "L29", "L30"],
 }
 

@@ -95,6 +95,8 @@ const F = {
   // it; the ruling follows the function that SPENDS, not the old filename.
   cma: "lib/cma/ai-cma-report.ts",
   leadIntel: "app/actions/lead-intelligence.ts",
+  // wave 157 (157H): the IDX activity write moved behind the external-activity entry; the ruling follows the write.
+  extActivity: "lib/intent/external-activity.ts",
   leadsPage: "app/leads/page.tsx",
 }
 const ACTION_FILES = [F.predictions, F.cma, F.leadIntel]
@@ -986,30 +988,33 @@ A.push({
   what:
     `lead-intelligence.ts proves its subject is a contact at its entry point. Since m630 (applied live 2026-09-15) ${LEADS_FK_TABLE} is DUAL-keyed — contact_id REFERENCES contacts(id) beside lead_id REFERENCES leads(id), with an exactly-one CHECK — so a write from this file is lawful ONLY when it files the id under contact_id. A write that names lead_id here files a contacts-proven id in the other class's foreign key (23503 at best, a phantom lead row at worst).`,
   run: () => {
-    const src = code(F.leadIntel)
     const needle = `.from("${LEADS_FK_TABLE}")`
     const wrong: string[] = []
     let writes = 0
-    let at = src.indexOf(needle)
-    while (at !== -1) {
-      const window = src.slice(at, at + 900)
-      if (/\.(insert|upsert|update)\s*\(/.test(window)) {
-        writes++
-        const payload = window.slice(window.search(/\.(insert|upsert|update)\s*\(/))
-        if (/\blead_id\s*:/.test(payload)) wrong.push(`position ${at} (writes lead_id)`)
-        if (!/\bcontact_id\s*:\s*contactId\b/.test(payload)) wrong.push(`position ${at} (not keyed on contact_id: contactId)`)
+    // Wave 157 (157H): the write moved from F.leadIntel into F.extActivity (the external-activity entry); both are read.
+    for (const file of [F.leadIntel, F.extActivity]) {
+      const src = code(file)
+      let at = src.indexOf(needle)
+      while (at !== -1) {
+        const window = src.slice(at, at + 900)
+        if (/\.(insert|upsert|update)\s*\(/.test(window)) {
+          writes++
+          const payload = window.slice(window.search(/\.(insert|upsert|update)\s*\(/))
+          if (/\blead_id\s*:/.test(payload)) wrong.push(`${file} position ${at} (writes lead_id)`)
+          if (!/\bcontact_id\s*:\s*contactId\b/.test(payload)) wrong.push(`${file} position ${at} (not keyed on contact_id: contactId)`)
+        }
+        at = src.indexOf(needle, at + 1)
       }
-      at = src.indexOf(needle, at + 1)
     }
-    return wrong.length === 0
-      ? { ok: true, detail: `${writes} write(s) into ${LEADS_FK_TABLE} in ${F.leadIntel}, every one keyed on contact_id and none naming lead_id` }
-      : { ok: false, detail: `a wrong-class write is back: ${wrong.join(", ")}` }
+    return wrong.length === 0 && writes > 0
+      ? { ok: true, detail: `${writes} write(s) into ${LEADS_FK_TABLE} in ${F.leadIntel} + ${F.extActivity}, every one keyed on contact_id and none naming lead_id` }
+      : { ok: false, detail: writes === 0 ? `no write into ${LEADS_FK_TABLE} found — the finder is blind or the write moved again` : `a wrong-class write is back: ${wrong.join(", ")}` }
   },
   breaks: [
     {
-      file: F.leadIntel,
-      find: `      contact_id: contactId,\n      brokerage_id: ownerBrokerageId,`,
-      replace: `      lead_id: contactId,\n      brokerage_id: ownerBrokerageId,`,
+      file: F.extActivity,
+      find: `      contact_id: contactId, brokerage_id: v.brokerageId, mls_number:`,
+      replace: `      lead_id: contactId, brokerage_id: v.brokerageId, mls_number:`,
     },
   ],
 })
