@@ -64,11 +64,11 @@ export async function GET(request: NextRequest) {
     // its 30-day window expires (nothing charged, nothing moved); a payer whose plan is ending with no offers yet for the cycle (a
     // portal cancellation, a non-renewal, a payment failed past grace) has them issued. lib/kernel/sponsor-conversion.ts.
     const sponsorConversion = await (async () => (await import("@/lib/kernel/sponsor-conversion")).runSponsorConversionSweep(svc))().catch((e: unknown) => ({
-      reconciled: 0, expired: 0, issued: 0, errors: [(e as Error)?.message ?? "sponsor conversion sweep threw"],
+      reconciled: 0, expired: 0, issued: 0, escalated: 0, errors: [(e as Error)?.message ?? "sponsor conversion sweep threw"],
     }))
     await recordCronSuccessAction({
       context_id: contextId,
-      records_processed: summary.stepsSent + lifecycle.expired + lifecycle.converted + lifecycle.remindersSent + sponsorConversion.issued + sponsorConversion.expired + sponsorConversion.reconciled,
+      records_processed: summary.stepsSent + lifecycle.expired + lifecycle.converted + lifecycle.remindersSent + sponsorConversion.issued + sponsorConversion.expired + sponsorConversion.reconciled + sponsorConversion.escalated,
       metadata: { ...(summary as any), seatSync, lifecycle, sponsorConversion },
     })
     return NextResponse.json({ message: "Dunning sweep complete", summary, seatSync, lifecycle, sponsorConversion })

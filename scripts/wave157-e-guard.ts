@@ -45,17 +45,33 @@ function check(name: string, ok: boolean, detail?: unknown) {
 }
 const section = (s: string) => console.log(`\n═══ ${s} ═══`)
 const raw = (f: string) => { const p = join(ROOT, f); return existsSync(p) ? readFileSync(p, "utf8") : "" }
+/** SQL line comments removed (a header that QUOTES the old clause must not count as the policy). */
+const stripSqlComments = (sql: string) => sql.split("\n").map((l) => l.replace(/--.*$/, "")).join("\n")
 const src = (f: string) => stripComments(raw(f))
 
 // ── seams (installed BEFORE any product module loads) ───────────────────────────────────────────────────────────────────
 const G = globalThis as any
-G.__E = { mem: null as MemClient | null, emits: 0 }
+G.__E = { mem: null as MemClient | null, emits: 0, seat: null as string | null, verifyMode: "platform", stripeSubs: {} as Record<string, unknown>, stripeRetrieves: 0 }
+G.__E.cookie = () => { const m = G.__E.mem as MemClient; return Object.assign(Object.create(m), { from: (t: string) => m.from(t), auth: { getUser: async () => ({ data: { user: G.__E.seat ? { id: G.__E.seat, email: "seat@example.test", user_metadata: {} } : null }, error: null }) } }) }
+G.__E.ctx = () => {
+  const m = G.__E.mem as MemClient
+  const user = G.__E.seat ? (m.tables.users ?? []).find((r: Row) => r.id === G.__E.seat) : null
+  return user ? { isAuthenticated: true, userId: user.id, brokerageId: user.brokerage_id, role: user.user_type, userType: user.user_type, agentId: null } : { isAuthenticated: false, userId: "", brokerageId: null, role: "agent", userType: "agent", agentId: null }
+}
 const BY_SPEC: Record<string, string> = {
   "server-only": "export {}",
   "next/cache": "export function revalidatePath(){}; export function revalidateTag(){}",
   "@/lib/supabase/service": "export function createServiceClient(){ return globalThis.__E.mem }",
   "@/lib/kernel/emit": "export const emitKernelEvent = async () => { globalThis.__E.emits++; return { inserted: true } }; export const asWriteResult = () => ({ error: null })",
-  "@/lib/stripe": "export const stripe = new Proxy({}, { get() { throw new Error('stripe is a seam in this proof — never called') } }); export const getPlatformStripe = async () => { throw new Error('stripe is a seam in this proof — never called') }",
+  "@/lib/stripe": "export const stripe = new Proxy({}, { get() { throw new Error('stripe is a seam in this proof — never called') } }); export const getPlatformStripe = async () => ({ subscriptions: { retrieve: async (id) => { globalThis.__E.stripeRetrieves++; const s = globalThis.__E.stripeSubs[id]; if (!s) throw new Error('no such subscription (stub)'); return s } } })",
+  "@/lib/supabase/server": "export async function createClient(){ return globalThis.__E.cookie() }",
+  "@/lib/identity/get-agent-context": "export const getAgentContext = async () => globalThis.__E.ctx()",
+  "@/lib/identity": "export const getAgentContext = async () => globalThis.__E.ctx()",
+  "next/server": "export const NextResponse = { json: (body, init) => ({ status: (init && init.status) || 200, body }) }; export class NextRequest {}",
+  "@/lib/billing/stripe-webhook-secrets": "export async function verifyStripeWebhook(p){ const m = globalThis.__E.verifyMode; if (m === 'unverified') return { status: 'unverified', message: 'signature mismatch (stub)' }; return { status: 'verified', event: JSON.parse(p.body), ownerType: m === 'tenant' ? 'brokerage' : 'platform', ownerId: m === 'tenant' ? 'b-tenant' : null } }",
+  "@/lib/connections/vendor-stripe": "export async function setStripeOnboardingByAccount(){ return { ok: true } }",
+  "@/lib/kernel/immediate-operations": "export async function reportOperationOutcome(){ return { ok: true } }; export async function verifyUserRow(){ return { ok: true } }",
+  "@/lib/kernel/users": "export async function repairIncompleteAccountSetup(){ return { success: true, repaired: [] } }; export async function provisionTenantOwner(){ throw new Error('users seam') }; export async function createOrRepairUserDomainRecords(){ throw new Error('users seam') }; export async function inviteTenantMember(){ throw new Error('users seam') }; export async function assignUserToBrokerage(){ throw new Error('users seam') }; export async function assignUserToTeam(){ throw new Error('users seam') }",
 }
 const dataUrl = (code: string) => `data:text/javascript,${encodeURIComponent(code)}`
 function aliasPath(rel: string): string | null {
@@ -103,7 +119,8 @@ const AG = (n: number) => u("d", n)           // their agents.id
 const L1 = u("e", 1), M1 = u("e", 2), M2 = u("e", 3), M3 = u("e", 4), L2 = u("e", 5), N1 = u("e", 6), BO3 = u("e", 7)
 const T1 = u("f", 1), T2 = u("f", 2)
 const OWN = u("9", 1), P1 = u("9", 2), P2 = u("9", 3), Q1 = u("9", 4), Q0 = u("9", 5)
-const TX1 = u("7", 1), C1 = u("6", 1), C3 = u("6", 3), CD1 = u("8", 1)
+const TX1 = u("7", 1), C1 = u("6", 1), C3 = u("6", 3), CD1 = u("8", 1), CO1 = u("a", 4), TD1 = u("8", 2), CDA1 = u("8", 3)
+const INV1 = u("0", 1), INV_SELF = u("0", 2), INV_BYAGENT = u("0", 3), INV9 = u("0", 4)
 
 const TIERS: Row[] = [
   { id: u("4", 1), tier_name: "solo_agent", display_name: "Solo Agent", max_agents: 2, monthly_price_cents: 4900, annual_price_cents: 49000, setup_fee_cents: 0, is_active: true },
@@ -130,7 +147,7 @@ function world(): MemClient {
     ],
     subscription_tiers: TIERS.map((r) => ({ ...r })),
     users: [
-      usr(BO, B1, "broker_owner", "owner@b1.test"), usr(TC1, B1, "tc", "tc@b1.test"), ...agentsB1,
+      usr(BO, B1, "broker_owner", "owner@b1.test"), usr(TC1, B1, "tc", "tc@b1.test"), usr(CO1, B1, "compliance_officer", "co@b1.test"), ...agentsB1,
       usr(X1, B2, "agent", "solo@b2.test"),
       usr(BO3, B3, "broker_owner", "owner@b3.test"),
       usr(L1, B3, "team_lead", "lead1@b3.test", { team_id: T1 }), usr(M1, B3, "agent", "m1@b3.test", { team_id: T1 }), usr(M2, B3, "agent", "m2@b3.test", { team_id: T1 }), usr(M3, B3, "agent", "m3@b3.test", { team_id: T1 }),
@@ -139,7 +156,7 @@ function world(): MemClient {
       usr(Q0, TT2, "team_lead", "q0@tt2.test"), usr(Q1, TT2, "agent", "q1@tt2.test"),
     ],
     agents: [
-      ...Array.from({ length: 10 }, (_, i) => ({ id: AG(i + 1), user_id: A(i + 1), brokerage_id: B1, team_id: null, license_number: `LIC-${i + 1}`, is_active: true })),
+      ...Array.from({ length: 10 }, (_, i) => ({ id: AG(i + 1), user_id: A(i + 1), brokerage_id: B1, team_id: null, license_number: i + 1 === 9 ? null : `LIC-${i + 1}`, license_state: i + 1 === 9 ? null : "TX", license_expiry: i + 1 === 8 ? new Date(RUN - 10 * DAY).toISOString().slice(0, 10) : null, is_active: true })),
       ...[L1, M1, M2, M3].map((id, i) => ({ id: u("3", i + 1), user_id: id, brokerage_id: B3, team_id: T1, license_number: `T1-${i}`, is_active: true })),
       ...[L2, N1].map((id, i) => ({ id: u("3", i + 11), user_id: id, brokerage_id: B3, team_id: T2, license_number: `T2-${i}`, is_active: true })),
       ...[P1, P2].map((id, i) => ({ id: u("3", i + 21), user_id: id, brokerage_id: TT, team_id: null, license_number: `TT-${i}`, is_active: true })),
@@ -162,12 +179,29 @@ function world(): MemClient {
     leads: [],
     transactions: [{ id: TX1, brokerage_id: B1, agent_id: AG(4), buyer_agent_id: null, seller_agent_id: null, contact_id: C1, status: "under_contract", stage: "CLOSING_PREP", deleted_at: null }],
     commission_distributions: [{ id: CD1, brokerage_id: B1, transaction_id: TX1, agent_id: AG(4), amount: 9000, status: "pending", distribution_type: "agent" }],
+    transaction_documents: [{ id: TD1, brokerage_id: B1, transaction_id: TX1, name: "Purchase contract (executed)" }],
+    closing_disclosure_agreement: [{ id: CDA1, brokerage_id: B1, transaction_id: TX1, agent_id: AG(4), status: "submitted" }],
+    deal_team_members: [], tasks: [], billing_invoices: [], platform_prospects: [],
+    user_invitations: [
+      { id: INV1, brokerage_id: B3, email: "agent7@b1.test", status: "pending", invited_by: BO3, user_type: "agent", expires_at: new Date(RUN + 60 * DAY).toISOString() },
+      { id: INV_SELF, brokerage_id: B1, email: "agent8@b1.test", status: "pending", invited_by: BO, user_type: "agent", expires_at: new Date(RUN + 60 * DAY).toISOString() },
+      { id: INV_BYAGENT, brokerage_id: B3, email: "agent8@b1.test", status: "pending", invited_by: N1, user_type: "agent", expires_at: new Date(RUN + 60 * DAY).toISOString() },
+      { id: INV9, brokerage_id: B3, email: "agent9@b1.test", status: "pending", invited_by: BO3, user_type: "agent", expires_at: new Date(RUN + 60 * DAY).toISOString() },
+    ],
     agent_commissions: [],
-    platform_credentials: [{ id: u("2", 9), brokerage_id: B3, agent_user_id: L1, platform: "google", access_token: "sealed", is_active: true }],
+    platform_credentials: [
+      { id: u("2", 9), brokerage_id: B3, agent_user_id: L1, platform: "google", access_token: "sealed", is_active: true },
+      { id: u("2", 8), brokerage_id: B1, agent_user_id: A(6), platform: "google", account_name: "a6@gmail.test", access_token: "sealed-secret-A6", refresh_token: "rt-secret", is_active: true },
+    ],
     sequence_enrollments: [{ id: u("2", 5), brokerage_id: B1, enrolled_by: A(1), status: "active", trigger_metadata: {} }],
     social_posts: [], orchestrator_tasks: [],
     sponsor_conversion_offers: [], notifications: [], agent_action_ledger: [], lifecycle_events: [],
-    marketing_assets: [], calendar_events: [], qr_codes: [], book_projects: [], user_role_assignments: [], activities: [], tasks: [], transaction_tasks: [], listings: [], property_alerts: [],
+    marketing_assets: [], qr_codes: [],
+    calendar_events: [
+      { id: u("2", 21), brokerage_id: B1, agent_user_id: A(6), entity_id: null, entity_type: null, title: "A6 dentist", start_at: new Date(RUN).toISOString(), attendees: [] },
+      { id: u("2", 22), brokerage_id: B1, agent_user_id: A(6), entity_id: C1, entity_type: "contact", title: "A6 showing with client", start_at: new Date(RUN).toISOString(), attendees: [{ email: "client@example.test" }] },
+      { id: u("2", 23), brokerage_id: B1, agent_user_id: A(7), entity_id: null, entity_type: null, title: "A7 gym", start_at: new Date(RUN).toISOString(), attendees: [] },
+    ], book_projects: [], user_role_assignments: [], activities: [], tasks: [], transaction_tasks: [], listings: [], property_alerts: [],
   }, { uuidIds: true, stampCreatedAt: true, unique: { agent_action_ledger: [["idempotency_key"]], sponsor_conversion_offers: [["brokerage_id", "subject_user_id", "subject_kind", "cycle_key"]] } })
 }
 
@@ -285,29 +319,56 @@ async function main() {
     T("agent_action_ledger").some((l) => l.action === "membership.queue.recheck" && l.brokerage_id === B1), T("sequence_enrollments"))
   check("§4 POSITIVE CONTROL: a seat that did not convert keeps its standing (no enrollment of a stayer was touched, A6 still in B1)", T("users").find((x) => x.id === A(6))?.brokerage_id === B1)
 
-  // ═══ §C — W157-12 (deal custody) ═══════════════════════════════════════════════════════════════════════════════════════
-  section("§C · W157-12 — an agent converts while a closing is pending: the deal stays under the correct controller")
+  // ═══ §C — W157-12 (deal custody) — the owner's row, verbatim ════════════════════════════════════════════════════════════
+  section("§C · W157-12 — \"Agent converts while closing and commission remain under correct controller\"")
   const txBefore = JSON.stringify(T("transactions"))
   const cdBefore = JSON.stringify(T("commission_distributions"))
-  const held = absent ? { r: null } : await drive(() => sc.activateSponsorConversion(mem, { offerId: offerFor(B1, A(4))?.id, actor: { userId: A(4), brokerageId: B1 } }, deps(AFTER_P)))
-  check("W157-12 NEGATIVE→HOLD: an open deal role in the former brokerage HOLDS activation (arbiter winner deal_coordinator, compliance_officer handed the contract) — no tenant, no charge",
-    held.r?.ok === false && held.r.code === "custody_hold" && held.r.arbitration?.winner === "deal_coordinator" && held.r.arbitration.handoffs.some((h: Row) => h.manager === "compliance_officer") &&
-    T("users").find((x) => x.id === A(4))?.brokerage_id === B1 && subsCount() === subsBefore + 2, held.r)
-  check("W157-12: the hold is recorded on the offer and the payer is told what to do (deal_coordinator + data_steward touchpoints)",
-    !!offerFor(B1, A(4))?.holds?.reasons?.length && C.adminBells >= 3)
-  check("W157-12: while held, the deal row is byte-identical (no controller change, no deletion)", JSON.stringify(T("transactions")) === txBefore)
-  const ad = absent ? null : await quiet(() => load("lib/agents/agent-deactivation.ts"))
-  const deact = ad ? await drive(() => ad.executeAgentDeactivation(mem, { brokerageId: B1, agentId: AG(4), userId: A(4), successorAgentId: AG(10), agentBookDisposition: "reassign", actorUserId: BO })) : { r: null }
-  const a4 = absent ? { r: null } : await drive(() => sc.activateSponsorConversion(mem, { offerId: offerFor(B1, A(4))?.id, actor: { userId: A(4), brokerageId: B1 } }, deps(AFTER_P)))
+  const tdBefore = JSON.stringify(T("transaction_documents")), cdaBefore = JSON.stringify(T("closing_disclosure_agreement"))
+  const bellsBeforeA4 = C.adminBells
+  const a4 = absent ? { r: null, threw: "absent at base" } : await drive(() => sc.activateSponsorConversion(mem, { offerId: offerFor(B1, A(4))?.id, actor: { userId: A(4), brokerageId: B1 } }, deps(AFTER_P)))
+  const a4Tenant = a4.r?.brokerageId
   const tx = T("transactions").find((t) => t.id === TX1)
-  check("W157-12 POSITIVE: once the brokerage names a successor (executeAgentDeactivation, driven), the agent converts",
-    deact.r?.ok !== false && a4.r?.ok === true && a4.r.billingRelationships === 1, { deact: deact.r ?? deact.threw, a4: a4.r })
-  check("W157-12: the pending closing stays with the FORMER brokerage under the successor — never in the new tenant, never deleted",
-    !!tx && tx.brokerage_id === B1 && tx.agent_id === AG(10) && T("transactions").length === 1 && !T("transactions").some((t) => t.brokerage_id === a4.r?.brokerageId), tx)
-  check("W157-12 NEGATIVE: no dual access — the converted seat holds no live membership in the old tenant and its users row points only at the new one",
-    T("users").find((x) => x.id === A(4))?.brokerage_id === a4.r?.brokerageId && T("organization_members").filter((m) => m.user_id === A(4) && m.brokerage_id === B1 && !m.revoked_at).length === 0)
-  check("W157-34 (billing side; seam with 157F): the earned commission row is byte-identical after the conversion (payment custody not rewritten by a plan change)",
+  check("W157-12 POSITIVE: Agent converts WHILE closing and commission remain under correct controller — the agent with an open deal starts their own tenant at once (no hold on the person; 1 billing relationship), and the deal, its documents, its CDA and its commission stay with the former brokerage",
+    a4.r?.ok === true && a4.r.billingRelationships === 1 && !!a4Tenant && a4Tenant !== B1 && !!tx && tx.brokerage_id === B1 &&
+    T("transaction_documents").every((d) => d.brokerage_id === B1) && T("closing_disclosure_agreement").every((d) => d.brokerage_id === B1) && T("commission_distributions").every((d) => d.brokerage_id === B1), a4.r ?? a4.threw)
+  check("W157-12 NEGATIVE — \"Deal disappears\": the deal row, its documents and its CDA are byte-identical and none was deleted",
+    !!tx && JSON.stringify(T("transactions")) === txBefore && JSON.stringify(T("transaction_documents")) === tdBefore && JSON.stringify(T("closing_disclosure_agreement")) === cdaBefore && T("transactions").length === 1)
+  check("W157-12 NEGATIVE — \"both tenants edit same contract\": the new tenant holds NO copy of the deal, document, CDA or commission, and the converted seat has no live membership in the controller (so exactly one tenant's members can edit the contract)",
+    !!a4Tenant && ["transactions", "transaction_documents", "closing_disclosure_agreement", "commission_distributions", "contacts"].every((t) => !T(t).some((r) => r.brokerage_id === a4Tenant)) &&
+    T("users").find((x) => x.id === A(4))?.brokerage_id === a4Tenant && T("organization_members").filter((m) => m.user_id === A(4) && m.brokerage_id === B1 && !m.revoked_at).length === 0)
+  check("W157-12 NEGATIVE — \"payments erase\" (W157-34 billing side, seam with 157F): the earned commission row is byte-identical — payment custody is not rewritten by a plan change",
     JSON.stringify(T("commission_distributions")) === cdBefore && writesTo("commission_distributions") === 0)
+  const dealTask = T("tasks").find((t) => t.brokerage_id === B1 && t.source === "sponsor_conversion_deal_custody" && t.transaction_id === TX1)
+  const bookTask = T("tasks").find((t) => t.brokerage_id === B1 && t.source === "sponsor_conversion_book_custody")
+  check("W157-12: the open deal becomes WORK FOR THE CONTROLLER — one named task on the deal for the former brokerage (deal_coordinator + compliance_officer told), one for the still-assigned client; nothing for the new tenant",
+    !!dealTask && dealTask.status === "pending" && !!dealTask.due_date && !!bookTask && a4.r?.controllerWork?.dealTasks === 1 && a4.r.controllerWork.bookTasks === 1 &&
+    a4.r.arbitration?.handoffs.some((h: Row) => h.manager === "deal_coordinator") && a4.r.arbitration.handoffs.some((h: Row) => h.manager === "compliance_officer") && C.adminBells - bellsBeforeA4 >= 3 &&
+    !T("tasks").some((t) => t.brokerage_id === a4Tenant), { dealTask, bookTask, work: a4.r?.controllerWork })
+  // The controller's decision door — never assumed by the departing agent, only the controller's admins / compliance.
+  const decide = (userId: string, b: string | null, decision: string, over: Row = {}) => drive(() => sc.decideDepartedDealCustody(mem, { taskId: dealTask?.id, actor: { userId, brokerageId: b }, decision, ...over }, deps(AFTER_P)))
+  const selfGrant = absent ? { r: null } : await decide(A(4), a4Tenant ?? null, "continue_supervised")
+  const agentGrant = absent ? { r: null } : await decide(A(10), B1, "successor", { successorAgentId: AG(10) })
+  const otherTenant = absent ? { r: null } : await decide(BO3, B3, "continue_supervised")
+  check("W157-12 NEGATIVE: the departing agent cannot grant themselves the deal; another agent cannot decide it; another tenant's admin cannot reach it — nothing changes",
+    selfGrant.r?.code === "forbidden" && agentGrant.r?.code === "forbidden" && otherTenant.r?.code === "forbidden" && JSON.stringify(T("transactions")) === txBefore && !T("deal_team_members").length, { selfGrant: selfGrant.r, agentGrant: agentGrant.r, otherTenant: otherTenant.r })
+  const keep = absent ? { r: null } : await decide(CO1, B1, "continue_supervised")
+  const grant = T("deal_team_members").find((m) => m.transaction_id === TX1 && m.member_id === A(4))
+  check("W157-12: the brokerage's compliance officer records that the departing agent CONTINUES on this one deal under its supervision — a deal-scoped grant BY the brokerage (documents yes, financials and compliance no); the deal stays B1's",
+    keep.r?.ok === true && !!grant && grant.brokerage_id === B1 && grant.portal_access === true && grant.can_view_financials === false && grant.can_view_compliance === false && T("transactions").find((t) => t.id === TX1)?.brokerage_id === B1, { keep: keep.r, grant })
+  const revoke = absent ? { r: null } : await decide(BO, B1, "revoke_continuation")
+  const reopened = T("tasks").filter((t) => t.brokerage_id === B1 && t.source === "sponsor_conversion_deal_custody" && t.transaction_id === TX1 && t.status === "pending")
+  check("W157-12: the grant is revocable — revoked by the broker, and a fresh successor task reopens so the deal is never orphaned",
+    revoke.r?.ok === true && revoke.r.revoked === true && grant?.portal_access === false && reopened.length === 1, { revoke: revoke.r })
+  const succ = absent ? { r: null } : await drive(() => sc.decideDepartedDealCustody(mem, { taskId: reopened[0]?.id, actor: { userId: BO, brokerageId: B1 }, decision: "successor", successorAgentId: AG(10) }, deps(AFTER_P)))
+  check("W157-12: the broker names a successor — the deal role moves to the successor INSIDE the former brokerage; commission still byte-identical",
+    succ.r?.ok === true && succ.r.moved === 1 && T("transactions").find((t) => t.id === TX1)?.agent_id === AG(10) && T("transactions").find((t) => t.id === TX1)?.brokerage_id === B1 && JSON.stringify(T("commission_distributions")) === cdBefore, succ.r)
+  // Escalation if nobody decides: the book task is still pending past its due date.
+  const escBells = C.adminBells
+  const escNot = absent ? { r: null } : await drive(() => sc.escalateUndecidedControllerWork(mem, deps(AFTER_P)))
+  const esc1 = absent ? { r: null } : await drive(() => sc.escalateUndecidedControllerWork(mem, deps(at(Date.parse(P) + 6 * DAY))))
+  const esc2 = absent ? { r: null } : await drive(() => sc.escalateUndecidedControllerWork(mem, deps(at(Date.parse(P) + 7 * DAY))))
+  check("W157-12: undecided controller work is ESCALATED once after its due date (urgent + the payer told again); before the due date nothing escalates (CONTROL); a second sweep does not re-escalate",
+    escNot.r?.escalated === 0 && esc1.r?.escalated === 1 && esc2.r?.escalated === 0 && T("tasks").find((t) => t.id === bookTask?.id)?.priority === "urgent" && C.adminBells - escBells >= 1, { escNot: escNot.r, esc1: esc1.r, esc2: esc2.r })
 
   // ═══ §E — W157-33 (reinstatement) ═══════════════════════════════════════════════════════════════════════════════════════
   section("§E · W157-33 — the payer reinstates: memberships reconcile once; no duplicate seat, subscription, notice or charge")
@@ -413,7 +474,10 @@ async function main() {
     check("arbiter: a live sponsor withdraws first (finance_manager), even over a closed window and an open deal", arb({ sponsorLive: true, openDealRoles: 2, now: new Date(Date.parse(P) + 40 * DAY).toISOString() }).verdict === "withdraw")
     check("arbiter: a closed window expires (cron_manager) before any hold", arb({ openDealRoles: 2, now: new Date(Date.parse(P) + 40 * DAY).toISOString() }).winner === "cron_manager")
     check("arbiter: before paid-through → wait (finance_manager)", arb({ now: new Date(Date.parse(P) - DAY).toISOString() }).verdict === "wait")
-    check("arbiter: an open deal holds with deal_coordinator, a held book with data_steward", arb({ openDealRoles: 1 }).winner === "deal_coordinator" && arb({ heldContacts: 1 }).winner === "data_steward")
+    check("arbiter (W157-12): an open deal does NOT hold the person — it activates with deal_coordinator + compliance_officer handed the deal; a held book hands data_steward the reassignment",
+      arb({ openDealRoles: 1 }).verdict === "activate" && arb({ openDealRoles: 1 }).handoffs.some((h: Row) => h.manager === "deal_coordinator") && arb({ openDealRoles: 1 }).handoffs.some((h: Row) => h.manager === "compliance_officer") &&
+      arb({ heldContacts: 1 }).verdict === "activate" && arb({ heldContacts: 1 }).handoffs.some((h: Row) => h.manager === "data_steward"))
+    check("arbiter: no verdict holds the person (stripped source has no 'hold' verdict and no custody_hold code)", !/verdict:\s*"hold"|"custody_hold"/.test(src("lib/kernel/sponsor-conversion.ts")) && src("lib/kernel/sponsor-conversion.ts").length > 0)
     check("arbiter: queued sends always hand off to campaign_orchestrator; a clean seat activates (POSITIVE CONTROL)", arb({ queuedSends: 3 }).handoffs.some((h: Row) => h.manager === "campaign_orchestrator") && arb({}).verdict === "activate")
     const reg = raw("lib/kernel/manager-registry.ts")
     const keys = Object.values(sc.SPONSOR_CONVERSION_ROUTES) as string[]
@@ -470,6 +534,172 @@ async function main() {
     /mayUseAndAfford\(/.test(src("lib/providers/dispatch.ts")) && /["']comms\.send["']/.test(src("lib/providers/dispatch.ts")))
   check("migration m1115 declares the table with row security and the one-offer-per-cycle key (NOT applied by this lane)",
     /CREATE TABLE IF NOT EXISTS public\.sponsor_conversion_offers/.test(raw("supabase/migrations/m1115-sponsor-conversion-offers.sql")) && /ENABLE ROW LEVEL SECURITY/.test(raw("supabase/migrations/m1115-sponsor-conversion-offers.sql")) && /sponsor_conversion_offers_one_per_cycle/.test(raw("supabase/migrations/m1115-sponsor-conversion-offers.sql")))
+
+
+  // ═══ §H — ruling 2: "join another permitted payer" through the EXISTING invite rail ═════════════════════════════════════
+  section("§H · ruling 2 — the offer's choices include joining a brokerage that invited the person (existing invitations, ITS seat cap)")
+  {
+    const saveMem = mem
+    mem = world(); G.__E.mem = mem
+    if (!absent) await quiet(() => sc.issueSponsorConversionOffers(mem, { payerBrokerageId: B1, trigger: "cancel_requested", actorUserId: BO }, deps(BEFORE_P)))
+    const pick = (userId: string, invitationId: string) => { const o = offerFor(B1, userId); return drive(() => sc.respondToSponsorConversionOffer(mem, { offerId: o?.id, actor: { userId, brokerageId: B1 }, decision: "accept", termsDigest: o?.terms_digest, choice: "join_other", invitationId }, deps(BEFORE_P))) }
+    const self = absent ? { r: null } : await pick(A(8), INV_SELF)
+    const byAgent = absent ? { r: null } : await pick(A(8), INV_BYAGENT)
+    const notMine = absent ? { r: null } : await pick(A(8), INV1)
+    check("ruling 2 NEGATIVE: an invitation from the former brokerage, one issued by a non-admin, or one addressed to someone else is refused — no consent recorded",
+      self.r?.code === "invitation_invalid" && byAgent.r?.code === "invitation_invalid" && notMine.r?.code === "invitation_invalid" && offerFor(B1, A(8))?.status === "offered", { self: self.r, byAgent: byAgent.r, notMine: notMine.r })
+    const j = absent ? { r: null } : await pick(A(7), INV1)
+    check("ruling 2 POSITIVE: the person accepts another brokerage's invitation (consent records the choice and the inviting tenant; no billing cycle)",
+      j.r?.status === "accepted" && offerFor(B1, A(7))?.consent?.choice === "join_other" && offerFor(B1, A(7))?.consent?.join_other?.target_brokerage_id === B3 && offerFor(B1, A(7))?.consent?.billing_cycle === null, j.r)
+    const subs0 = subsCount(), contactsB1 = JSON.stringify(T("contacts").filter((c) => c.brokerage_id === B1)), w0 = mem.writes.length
+    const ja = absent ? { r: null } : await drive(() => sc.activateSponsorConversion(mem, { offerId: offerFor(B1, A(7))?.id, actor: { userId: A(7), brokerageId: B1 } }, deps(AFTER_P)))
+    check("ruling 2 POSITIVE: on the effective date the person joins the inviting brokerage through its REAL seat gate — 0 billing relationships for them (that tenant's plan pays), the invitation is marked accepted",
+      ja.r?.ok === true && ja.r.brokerageId === B3 && ja.r.billingRelationships === 0 && subsCount() === subs0 && T("users").find((x) => x.id === A(7))?.brokerage_id === B3 && T("user_invitations").find((i) => i.id === INV1)?.status === "accepted", ja.r)
+    check("ruling 2 NEGATIVE: custody matrix unchanged — nothing of the former brokerage moved to the inviting one (B1's contacts byte-identical; no write sets a row to B3 except the person's own seat)",
+      JSON.stringify(T("contacts").filter((c) => c.brokerage_id === B1)) === contactsB1 && !mem.writes.slice(w0).some((w) => w.payload?.brokerage_id === B3 && !["users", "agents", "user_role_assignments"].includes(w.table)))
+    const j9 = absent ? { r: null } : await pick(A(9), INV9)
+    mem.tables.subscription_tiers.find((r) => r.tier_name === "brokerage")!.max_agents = 1
+    const j9a = absent ? { r: null } : await drive(() => sc.activateSponsorConversion(mem, { offerId: offerFor(B1, A(9))?.id, actor: { userId: A(9), brokerageId: B1 } }, deps(AFTER_P)))
+    check("ruling 2 NEGATIVE: the inviting tenant's real seat cap is enforced — over its cap the person is refused and stays where they were",
+      j9.r?.status === "accepted" && j9a.r?.ok === false && j9a.r.code === "seat_gate" && T("users").find((x) => x.id === A(9))?.brokerage_id === B1, j9a.r)
+    mem.tables.subscription_tiers.find((r) => r.tier_name === "brokerage")!.max_agents = 30
+
+    // §I — the licence sentence comes from the RECORD, or says plainly that nothing is recorded
+    section("§I · ruling 2 — the licence / supervising-broker note comes from the record, or says it is not recorded here")
+    const note = (n: number) => String(offerFor(B1, A(n))?.terms?.licence_note ?? "")
+    check("licence: a recorded licence is quoted from agents.license_* (LIC-1); the supervising broker is said to be NOT checked here", /LIC-1/.test(note(1)) && /does not record or check/.test(note(1)), note(1))
+    check("licence: a recorded EXPIRED licence is said to be expired (from license_expiry)", /EXPIRED/.test(note(8)), note(8))
+    check("licence: where nothing is recorded the offer says so plainly instead of implying a check", /not recorded here — confirm it with your broker/.test(note(9)), note(9))
+
+    // §J — the person's own items: download + recorded release request
+    section("§J · ruling 4 / D14 — the person downloads only what is theirs; the rest is a recorded request to the brokerage")
+    const ex = absent ? { r: null } : await drive(() => sc.exportSponsorOwnItems(mem, { offerId: offerFor(B1, A(6))?.id, actor: { userId: A(6), brokerageId: B1 } }, deps(AFTER_P)))
+    const blob = JSON.stringify(ex.r?.bundle ?? {})
+    check("export POSITIVE: the person's own profile, their personal calendar entry and their connected-account list — with an audit receipt on the action ledger",
+      ex.r?.ok === true && ex.r.bundle.items.own_profile.user?.email === "agent6@b1.test" && ex.r.bundle.items.personal_calendar.length === 1 && ex.r.bundle.items.personal_calendar[0].title === "A6 dentist" &&
+      ex.r.bundle.items.connected_accounts.length === 1 && T("agent_action_ledger").some((l) => l.action === "sponsor_conversion.export.download" && l.status === "executed"), ex.r)
+    check("export NEGATIVE: no brokerage-controlled client record, no other agent's entry, no client appointment, no token (positive control: those values exist in the fixture)",
+      !!ex.r?.ok && !blob.includes(C1) && !blob.includes("Client") && !blob.includes("A6 showing with client") && !blob.includes("A7 gym") && !blob.includes("sealed-secret") && !blob.includes("rt-secret") &&
+      T("calendar_events").some((e) => e.title === "A6 showing with client") && T("platform_credentials").some((c) => c.access_token === "sealed-secret-A6"))
+    const exOther = absent ? { r: null } : await drive(() => sc.exportSponsorOwnItems(mem, { offerId: offerFor(B1, A(6))?.id, actor: { userId: A(6), brokerageId: B2 } }, deps(AFTER_P)))
+    const exSomeoneElse = absent ? { r: null } : await drive(() => sc.exportSponsorOwnItems(mem, { offerId: offerFor(B1, A(6))?.id, actor: { userId: A(5), brokerageId: B1 } }, deps(AFTER_P)))
+    const exLate = absent ? { r: null } : await drive(() => sc.exportSponsorOwnItems(mem, { offerId: offerFor(B1, A(6))?.id, actor: { userId: A(6), brokerageId: B1 } }, deps(PAST_WINDOW)))
+    check("export NEGATIVE: a request from a different tenant's session, from another agent, or after the window is refused", exOther.r?.ok === false && exSomeoneElse.r?.ok === false && exLate.r?.ok === false, { exOther: exOther.r, exSomeoneElse: exSomeoneElse.r, exLate: exLate.r })
+    const contactsBefore = JSON.stringify(T("contacts"))
+    const rel = absent ? { r: null } : await drive(() => sc.requestSponsorItemsRelease(mem, { offerId: offerFor(B1, A(6))?.id, actor: { userId: A(6), brokerageId: B1 }, items: ["sphere_contacts", "authored_assets", "books"] }, deps(AFTER_P)))
+    const relAgain = absent ? { r: null } : await drive(() => sc.requestSponsorItemsRelease(mem, { offerId: offerFor(B1, A(6))?.id, actor: { userId: A(6), brokerageId: B1 }, items: ["sphere_contacts", "authored_assets", "books"] }, deps(AFTER_P)))
+    const relBad = absent ? { r: null } : await drive(() => sc.requestSponsorItemsRelease(mem, { offerId: offerFor(B1, A(6))?.id, actor: { userId: A(6), brokerageId: B1 }, items: ["brokerage_contacts"] }, deps(AFTER_P)))
+    check("release: the both-parties items become THREE recorded requests to the brokerage (tasks), repeated asks add none, and nothing is copied",
+      rel.r?.requested === 3 && relAgain.r?.requested === 0 && relAgain.r?.already === 3 && T("tasks").filter((t) => t.brokerage_id === B1 && t.source === "sponsor_conversion_release_request").length === 3 && JSON.stringify(T("contacts")) === contactsBefore, { rel: rel.r, relAgain: relAgain.r })
+    check("release NEGATIVE: a brokerage-controlled item (brokerage contacts) cannot be requested as portable", relBad.r?.ok === false && relBad.r.code === "not_releasable", relBad.r)
+    mem = saveMem; G.__E.mem = mem
+  }
+
+  // ═══ §K — ruling 2: deliberate removal has a real door ═════════════════════════════════════════════════════════════════════
+  section("§K · ruling 2 — a deliberate removal (the existing deactivate door) can never skip the offer; the team control is gated")
+  {
+    const saveMem = mem
+    const live = () => { const m = world(); const s1 = m.tables.subscriptions.find((s) => s.id === S1)!; s1.cancel_at = null; return m }
+    mem = live(); G.__E.mem = mem; G.__E.seat = BO
+    const dact = absent ? null : await quiet(() => load("app/actions/agent-deactivation.ts"))
+    const d1 = dact ? await drive(() => dact.deactivateAgent({ agentId: AG(9), successorAgentId: AG(10), agentBookDisposition: "reassign" })) : { r: null }
+    const offerIdx = mem.writes.findIndex((w) => w.table === "sponsor_conversion_offers" && w.op === "insert")
+    const deactIdx = mem.writes.findIndex((w) => w.table === "agents" && w.op === "update" && w.payload?.is_active === false)
+    check("removal POSITIVE: deactivating a sponsored agent through the EXISTING door offers them their own plan FIRST (sponsorship_removed), then removes the seat",
+      d1.r?.ok === true && offerFor(B1, A(9))?.trigger === "sponsorship_removed" && offerIdx >= 0 && deactIdx > offerIdx && T("notifications").some((n) => n.user_id === A(9) && n.type === "sponsor_conversion_offer"), { d1: d1.r ?? d1.threw, offerIdx, deactIdx })
+    mem = memSupabase({ ...Object.fromEntries(Object.entries(live().tables)) }, { uuidIds: true, stampCreatedAt: true, refuse: { sponsor_conversion_offers: "permission denied for table sponsor_conversion_offers" }, unique: { agent_action_ledger: [["idempotency_key"]] } }); G.__E.mem = mem
+    const d2 = dact ? await drive(() => dact.deactivateAgent({ agentId: AG(9), successorAgentId: AG(10), agentBookDisposition: "reassign" })) : { r: null }
+    check("removal NEGATIVE (fail closed): when the offer cannot be issued, NOTHING is removed — the agent stays active with their book",
+      d2.r?.ok === false && T("agents").find((a) => a.id === AG(9))?.is_active === true && !mem.writes.some((w) => w.table === "agents" && w.payload?.is_active === false), d2.r)
+    mem = live(); G.__E.mem = mem
+    const acts = absent ? null : await quiet(() => load("app/actions/sponsor-conversion.ts"))
+    const as = async (seat: string, input: Row) => { G.__E.seat = seat; return acts ? drive(() => acts.offerSponsorConversionForSeatAction(input)) : { r: null } }
+    const coTry = await as(CO1, { userId: A(5) }), agTry = await as(A(6), { userId: A(5) }), crossTry = await as(BO, { teamId: T1 })
+    const boTry = await as(BO, { userId: A(5) })
+    check("seat control: a compliance officer or an agent cannot stop a sponsorship; a payer cannot name another tenant's team; the billing owner can (offer issued)",
+      coTry.r?.ok === false && agTry.r?.ok === false && crossTry.r?.ok === false && boTry.r?.ok === true && boTry.r.issued === 1 && offerFor(B1, A(5))?.trigger === "sponsorship_removed", { coTry: coTry.r, agTry: agTry.r, crossTry: crossTry.r, boTry: boTry.r })
+    check("seat control has a caller: the payer card's \"Stop sponsoring this team\" (with a confirm stating what will be offered) calls offerSponsorConversionForSeatAction",
+      /offerSponsorConversionForSeatAction\(\{\s*teamId/.test(src("app/dashboard/admin/billing/sponsor-conversion-card.tsx")) && /window\.confirm\(/.test(src("app/dashboard/admin/billing/sponsor-conversion-card.tsx")))
+    G.__E.seat = null
+    mem = saveMem; G.__E.mem = mem
+  }
+
+  // ═══ §L — the payment confirmation, driven through the EXISTING Stripe webhook handler ══════════════════════════════════
+  section("§L · the Stripe webhook (app/api/billing/webhook/route.ts, DRIVEN with counted stub events): locked → active exactly once")
+  {
+    const wh = absent ? null : await quiet(() => load("app/api/billing/webhook/route.ts")).catch(() => null)
+    const unix = (iso: string) => Math.floor(Date.parse(iso) / 1000)
+    const tA1 = a1Tenant as string | undefined, tA2 = a2.r?.brokerageId as string | undefined
+    G.__E.stripeSubs = {
+      sub_A1: { id: "sub_A1", customer: "cus_A1", status: "active", metadata: { brokerage_id: tA1, tier_id: TIERS[0].id }, items: { data: [] }, current_period_start: unix(P), current_period_end: unix(new Date(Date.parse(P) + 30 * DAY).toISOString()), trial_end: null, cancel_at: null },
+      sub_A2: { id: "sub_A2", customer: "cus_A2", status: "past_due", metadata: { brokerage_id: tA2, tier_id: TIERS[0].id }, items: { data: [] }, current_period_start: unix(P), current_period_end: unix(new Date(Date.parse(P) + 30 * DAY).toISOString()), trial_end: null, cancel_at: null },
+      sub_B2: { id: "sub_B2", customer: "cus_A1", status: "active", metadata: { brokerage_id: B2, tier_id: TIERS[0].id }, items: { data: [] }, current_period_start: unix(P), current_period_end: unix(P), trial_end: null, cancel_at: null },
+    }
+    const post = async (event: Row, mode: "platform" | "tenant" | "unverified" = "platform") => {
+      G.__E.verifyMode = mode
+      const body = JSON.stringify(event)
+      return wh ? drive(() => wh.POST({ text: async () => body, headers: { get: (k: string) => (k === "stripe-signature" ? "t=1,v1=stub" : null) } })) : { r: null }
+    }
+    const rowOf = (b?: string) => T("subscriptions").find((s) => s.brokerage_id === b)
+    const stateOf = async (userId: string) => { const o = T("sponsor_conversion_offers").find((x) => x.subject_user_id === userId && x.status === "converted"); return absent || !o ? null : sc.sponsorConversionBillingState(mem, o) }
+    const before = await stateOf(A(1))
+    const a2Before = JSON.stringify(rowOf(tA2))
+    const forged = await post({ id: "evt_forged", type: "checkout.session.completed", data: { object: { id: "cs_x", metadata: { brokerage_id: tA2 }, subscription: "sub_A1", customer: "cus_A1" } } }, "unverified")
+    const tenantSigned = await post({ id: "evt_tenant", type: "checkout.session.completed", data: { object: { id: "cs_y", metadata: { brokerage_id: tA2 }, subscription: "sub_A1", customer: "cus_A1" } } }, "tenant")
+    const otherTenant = await post({ id: "evt_b2", type: "checkout.session.completed", data: { object: { id: "cs_b2", metadata: { brokerage_id: B2 }, subscription: "sub_B2", customer: "cus_A1" } } })
+    check("webhook NEGATIVE: a forged (unverified) delivery, a tenant-signed one, and a platform event for a DIFFERENT tenant carrying this person's customer id unlock nothing on the converted tenant",
+      forged.r?.status === 400 && tenantSigned.r?.body?.applied === false && otherTenant.r?.status === 200 && JSON.stringify(rowOf(tA2)) === a2Before && rowOf(tA1)?.status === "trialing" && before === "awaiting_payment",
+      { forged: forged.r, tenantSigned: tenantSigned.r?.body, other: otherTenant.r ?? otherTenant.threw, before })
+    const subWrites0 = writesTo("subscriptions", (p) => p.status === "active")
+    const e1 = await post({ id: "evt_conv_1", type: "checkout.session.completed", data: { object: { id: "cs_1", metadata: { brokerage_id: tA1 }, subscription: "sub_A1", customer: "cus_A1" } } })
+    const after1 = await stateOf(A(1)), writes1 = writesTo("subscriptions", (p) => p.status === "active")
+    check("webhook POSITIVE: Stripe's verified checkout.session.completed for the converted tenant flips its ONE row locked → active, linked to the Stripe subscription; the offer's billing state reads active",
+      e1.r?.status === 200 && rowOf(tA1)?.status === "active" && rowOf(tA1)?.stripe_subscription_id === "sub_A1" && T("subscriptions").filter((s) => s.brokerage_id === tA1).length === 1 && after1 === "active" && writes1 - subWrites0 === 1,
+      { e1: e1.r ?? e1.threw, row: rowOf(tA1), after1 })
+    const e1r = await post({ id: "evt_conv_1", type: "checkout.session.completed", data: { object: { id: "cs_1", metadata: { brokerage_id: tA1 }, subscription: "sub_A1", customer: "cus_A1" } } })
+    check("webhook NEGATIVE: the SAME event replayed changes nothing (ledger replay; no second write)", e1r.r?.body?.replay === true && writesTo("subscriptions", (p) => p.status === "active") === writes1, e1r.r?.body)
+    const fail = await post({ id: "evt_fail_1", type: "invoice.payment_failed", data: { object: { id: "in_A2", subscription: "sub_A2", amount_due: 4900, created: unix(P), invoice_pdf: null } } })
+    const afterFail = await stateOf(A(2))
+    check("webhook: a FAILED payment leaves the converted tenant locked (still trialing, access refused) and the offer honest — 'awaiting_payment', never 'active'",
+      fail.r?.status === 200 && rowOf(tA2)?.status === "trialing" && afterFail === "awaiting_payment" && T("billing_invoices").some((i) => i.stripe_invoice_id === "in_A2" && i.status === "open"), { fail: fail.r ?? fail.threw, afterFail })
+    const pd = await post({ id: "evt_pd_1", type: "customer.subscription.updated", data: { object: G.__E.stripeSubs.sub_A2 } })
+    const afterPd = await stateOf(A(2))
+    check("webhook: Stripe marking the subscription past due reads 'payment_failed' on the offer and the account stays locked (access refused)",
+      pd.r?.status === 200 && rowOf(tA2)?.status === "past_due" && afterPd === "payment_failed", { pd: pd.r ?? pd.threw, afterPd, row: rowOf(tA2) })
+  }
+
+  // ═══ §M — a payer that cancels AGAIN is a new cycle; a replay is not ═════════════════════════════════════════════════════
+  section("§M · a second cancellation after a reinstatement issues fresh offers; a replay of the same cancellation issues nothing")
+  {
+    const saveMem = mem
+    mem = world(); G.__E.mem = mem
+    const iss = () => (absent ? Promise.resolve({ r: null }) : drive(() => sc.issueSponsorConversionOffers(mem, { payerBrokerageId: B1, trigger: "cancel_requested", actorUserId: BO }, deps(BEFORE_P))))
+    const g1 = await iss(), g1r = await iss()
+    const s1 = mem.tables.subscriptions.find((s) => s.id === S1)!
+    s1.cancel_at = null
+    const rec = absent ? { r: null } : await drive(() => sc.reconcileSponsorReinstatement(mem, { payerBrokerageId: B1 }, deps(BEFORE_P)))
+    s1.cancel_at = new Date(RUN + DAY).toISOString()
+    const g2 = await iss(), g2r = await iss()
+    const keys = [...new Set(offersOf(B1).map((o) => o.cycle_key))]
+    check("cycle: first cancellation 10 offers, its replay 0; after a reinstatement withdrew them, a SECOND cancellation in the same paid period issues 10 fresh offers in a new cycle, and ITS replay issues 0",
+      g1.r?.issued === 10 && g1r.r?.issued === 0 && rec.r?.withdrawn === 10 && g2.r?.issued === 10 && g2r.r?.issued === 0 && keys.length === 2 && keys.some((k) => k.endsWith("#1")) && keys.some((k) => k.endsWith("#2")) && offersOf(B1).filter((o) => o.status === "offered").length === 10,
+      { g1: g1.r?.issued, g1r: g1r.r?.issued, rec: rec.r, g2: g2.r?.issued, g2r: g2r.r?.issued, keys })
+    mem = saveMem; G.__E.mem = mem
+  }
+
+  // ═══ §N — m1115: the payer cannot read a dependent's terms or consent ══════════════════════════════════════════════════
+  section("§N · m1115 — the SELECT policy admits platform staff and the subject only; no payer predicate")
+  {
+    const sql = stripSqlComments(raw("supabase/migrations/m1115-sponsor-conversion-offers.sql"))
+    const policyUsing = (text: string) => (text.match(/CREATE POLICY\s+sponsor_conversion_offers_select[\s\S]*?USING\s*\(([\s\S]*?)\);/i) ?? [])[1] ?? ""
+    const namesPayer = (using: string) => /has_brokerage_access|is_brokerage_finance_admin|is_brokerage_admin|brokerage_id/i.test(using)
+    const specimen = `CREATE POLICY sponsor_conversion_offers_select ON x FOR SELECT TO authenticated USING ( is_platform_admin() OR (has_brokerage_access(brokerage_id) AND is_brokerage_finance_admin()) );`
+    check("m1115 POSITIVE CONTROL: the finder recognises a payer predicate in a specimen policy", namesPayer(policyUsing(specimen)))
+    const using = policyUsing(sql)
+    check("m1115: the SELECT policy names NO payer predicate — platform admin + the subject only (a payer admin's own client cannot read terms / consent)",
+      using.length > 0 && !namesPayer(using) && /is_platform_admin\(\)/.test(using) && /subject_user_id\s*=\s*auth\.uid\(\)/.test(using), using)
+    check("m1115: no other policy on the table (no write policy, no second SELECT)", (sql.match(/CREATE POLICY/gi) ?? []).length === 1)
+  }
 
   console.log(`\n${passed} passed, ${failed} failed`)
   console.log(failed === 0 ? "WAVE157_E_PASS" : "WAVE157_E_FAIL")
