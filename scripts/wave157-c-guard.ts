@@ -621,9 +621,70 @@ async function roundTwo() {
   }
 }
 
+// ═══ ROUND 3 — a person settles a held post; the credential door ═════════════════════════════════════════════════════════
+async function roundThree() {
+  const actions = await load("app/actions/coordinated-posting.ts")
+  const cron = await load("app/api/cron/publish-social-posts/route.ts")
+  if (!actions || !cron || typeof actions.settleHeldSocialPost !== "function") { check("R3 — the held-post settle door exists (settleHeldSocialPost)", false, "absent at base"); return }
+  const tick = async () => { as(null); for (const r of (G.__W157C.svc as MemClient).tables.agent_action_ledger ?? []) if (r.attempts == null) r.attempts = 1; return cron.GET(new Request("http://x/api/cron/publish-social-posts")) }
+  const heldWorld = async () => {
+    const svc = world(); reset(svc)
+    as(U.admin); await actions.setCoordinatedPostingSwitch({ enabled: true, tenantWide: true })
+    as(U.a1); await actions.setMyDestinationOptIn({ accountId: ACC.p1, optIn: true, autoApprove: true })
+    as(U.admin); await actions.launchCoordinatedPost({ sourcePostId: SRC, reach: { kind: "agents", agentUserIds: [U.a1] } })
+    G.__W157C.mode = "timeout"; await tick(); G.__W157C.mode = "ok"
+    G.__W157C.feed = { ok: false, data: null } // the provider cannot be asked
+    await tick()
+    const child = children(svc)[0]
+    const led = () => svc.tables.agent_action_ledger.find((l) => l.action === "marketing.social.publish" && l.subject_id === child.id)!
+    G.__W157C.calls = []
+    return { svc, child, led }
+  }
+
+  section("R3 · a held post (outcome unknown, provider cannot be asked) is settled by a PERSON — attested, one receipt, never re-sent blind")
+  {
+    const { svc, child, led } = await heldWorld()
+    check("R3 — setup: the post is held 'outcome unknown — check the destination' and the ledger row is unknown", led().status === "unknown" && /check the destination/.test(String(child.error_message)), [led().status, child.error_message])
+    as(U.a1); const mine = await actions.getMyHeldSocialPosts()
+    as(U.a2); const theirs = await actions.getMyHeldSocialPosts()
+    as(U.admin); const adm = await actions.getMyHeldSocialPosts()
+    check("R3 — the held post is shown to its owner and to an administrator, not to another agent", mine.ok && mine.posts.some((p: any) => p.id === child.id) && theirs.ok && theirs.posts.length === 0 && adm.ok && adm.posts.some((p: any) => p.id === child.id))
+    as(U.a2); const other = await actions.settleHeldSocialPost({ postId: child.id, finding: "live", reference: "https://facebook.com/x/1" })
+    as(U.xadmin); const cross = await actions.settleHeldSocialPost({ postId: child.id, finding: "absent" })
+    as(U.a1); const bad = await actions.settleHeldSocialPost({ postId: child.id, finding: "live", reference: "it's there somewhere" })
+    check("R3 NEGATIVE — another agent, another tenant's admin, and a reference that is not a link or id are refused; nothing changed", !other.ok && /Only the post's owner/.test(other.error) && !cross.ok && /not in your workspace/.test(cross.error) && !bad.ok && led().status === "unknown" && child.status === "publishing", [other, cross, bad])
+    const ok = await actions.settleHeldSocialPost({ postId: child.id, finding: "live", reference: "https://www.facebook.com/HarborPage/posts/987654" })
+    const receipts = () => svc.tables.social_publish_log.filter((l) => l.social_post_id === child.id && l.publish_status === "published")
+    check("R3 POSITIVE — 'it is live': recorded as published with that reference, ATTESTED BY A PERSON (labelled, not provider-confirmed), one receipt, 0 provider posts",
+      ok.ok && ok.outcome === "recorded_live" && child.status === "published" && child.external_post_id === "https://www.facebook.com/HarborPage/posts/987654" && led().status === "executed" && led().outcome === "attested_live_by_person" && led().detail?.attestation?.by_user_id === U.a1 && led().detail?.attestation?.provider_confirmed === false && receipts().length === 1 && receipts()[0].provider_response?.attested_by_person === true && /attested, not confirmed/.test(String(child.error_message)) && posts().length === 0, { ok, led: led().outcome })
+    const again = await actions.settleHeldSocialPost({ postId: child.id, finding: "absent" })
+    child.status = "scheduled"; await tick()
+    check("R3 NEGATIVE — a replay changes nothing: a second answer is refused, still one receipt, and a later tick replays the attested id (0 provider posts)", !again.ok && receipts().length === 1 && posts().length === 0 && led().provider_ref === "https://www.facebook.com/HarborPage/posts/987654", again)
+  }
+  {
+    const { svc, child, led } = await heldWorld()
+    as(U.admin); const ok = await actions.settleHeldSocialPost({ postId: child.id, finding: "absent" })
+    await tick()
+    const after1 = posts().length
+    const again = await actions.settleHeldSocialPost({ postId: child.id, finding: "absent" })
+    await tick()
+    check(`R3 POSITIVE — 'it is not there' (an administrator): exactly ONE normal retry under the same key (provider posts: ${after1}, then ${posts().length}); a second answer is refused`,
+      ok.ok && ok.outcome === "retry_once" && after1 === 1 && posts().length === 1 && led().status === "executed" && led().attempts === 2 && !again.ok && child.status === "published", { ok, after1, total: posts().length, led: [led().status, led().attempts] })
+  }
+
+  section("R3 · the credential door — no token is opened in the new files")
+  {
+    const lib = stripComments(raw("lib/social/coordinated-posting.ts")), tc = stripComments(raw("lib/social/tenant-connection.ts")), rs = stripComments(raw("lib/connections/resolve-scoped.ts"))
+    check("R3 — lib/social/coordinated-posting.ts and lib/social/tenant-connection.ts call no decryptSecret; both read the token through readSocialAccountCredential", !/\bdecryptSecret\s*\(/.test(lib) && !/\bdecryptSecret\s*\(/.test(tc) && /readSocialAccountCredential\s*\(/.test(lib) && /readSocialAccountCredential\s*\(/.test(tc))
+    check("POSITIVE CONTROL — the finder sees a decrypt in a fixture", /\bdecryptSecret\s*\(/.test(stripComments("const t = decryptSecret(row.access_token)")))
+    check("R3 — the door pins tenant + row (+ owner when acting for a person) before it opens the token", /export async function readSocialAccountCredential[\s\S]*?\.eq\("id", pin\.accountRowId\)\.eq\("brokerage_id", pin\.brokerageId\)[\s\S]*?\.eq\("user_id", pin\.ownerUserId\)[\s\S]*?decryptSecret\(/.test(rs))
+  }
+}
+
 main()
   .then(() => sendTimeChecks())
   .then(() => roundTwo())
+  .then(() => roundThree())
   .catch((e) => { failed++; fails.push(`threw: ${(e as Error).stack ?? e}`); console.log(`  ✗ threw: ${(e as Error).stack ?? e}`) })
   .finally(() => {
     console.log(`\n${passed} passed, ${failed} failed`)
