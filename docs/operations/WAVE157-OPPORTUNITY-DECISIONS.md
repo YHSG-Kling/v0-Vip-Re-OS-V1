@@ -35,7 +35,7 @@ licence reason). Neither switch was flipped by this lane.
 | DNC / TCPA / line-type scrub (phone-scrub runner, TCPA gate, MCP check tools) | `dnc_tcpa` | UNIQUE | BatchData — works as before, licence pending. Closing it makes scrubs defer (nothing unscrubbed is dialed) |
 | Skip trace / reverse skip trace (drain failover, reverse-trace wrapper, MCP skip tools) | `owner_contact` / `reverse_contact` | REDUNDANT | Versium (active). BatchData never asked |
 | Valuation backup (`requestPropertyValuation`, AVM / record fallback, MCP comparables) | `property_valuation` | REDUNDANT | RentCast (active). BatchData never the fallback |
-| Address / ownership lookups (lead-intelligence property intelligence ×3, `BatchDataClient.searchByAddress`, MCP property lookups) | `property_facts` | REDUNDANT | Versium property append / RentCast record exist, but these three lead-intelligence doors are **not re-routed** to them: they now say "Property intelligence was not looked up — this information comes from our current data provider…" (gap named in §6 of the lane report) |
+| Address / ownership lookups (lead-intelligence property intelligence, property ownership, behaviour enrichment; MCP property lookups) | `property_facts` | REDUNDANT | **RentCast's property record** (owner-ordered head of `property_facts`) through `lib/avm/provider-chain.ts requestPropertyFacts` — the chooser, the shared cache first, one charge across instances. Fields only the dormant dataset carried (mortgage balance, equity, foreclosure status, deed type) and the value estimate (a separate valuation) are shown as "not available from the current source" with the reason. The plain sentence remains only when the chooser refuses (budget, ceiling, no tenant). The seller-signal probe stays UNIQUE (`motivated_seller_list`) |
 | Person / employment profile (deal investigator, contact enrichment, lead-intelligence profile, contact-validation identity match) | `person_profile` | UNIQUE | PeopleData platform account — works as before, licence pending |
 | Email validation, deep tier (email verifier, quick-action verify) | `email_validation` | UNIQUE on the routed stack (Versium sells one, but no transport is built — `NOT_ROUTED_SURVIVOR` in `lib/external/versium-client.ts`) | PeopleData — works as before, licence pending |
 | Contact points (quick-action re-enrich, signal re-scrape, MCP `lead_skip_trace`, drain / promotion failover, reverse-trace fallback) | `owner_contact` / `reverse_contact` | REDUNDANT | Versium. PeopleData never asked; the quick action and MCP tool return a plain sentence |
@@ -83,6 +83,6 @@ Every route in the topic brief now links to the page where the tenant acts on it
 
 1. Per provider, the two choices in the D04 table above: record the contract in `PROVIDER_ACTIVATION`, or set `survivorDoors: "closed"`.
    Until then UNIQUE purposes keep working (licence pending, said on each decision) and REDUNDANT ones never reach the dormant account.
-2. Whether the three lead-intelligence address lookups should be re-routed to RentCast's property record (today they are unavailable
-   with a plain sentence rather than routed to a dormant account).
+2. Whether mortgage / equity detail is worth a licensed source: RentCast's record does not carry it, so those fields read "not available
+   from the current source" (the drain's `property_lien_status` step on BatchData — UNIQUE, licence pending — is the only source today).
 3. The RentCast plan and monthly ceiling (m1019) — until set, the platform stops at the 1,000 plan-included requests.
