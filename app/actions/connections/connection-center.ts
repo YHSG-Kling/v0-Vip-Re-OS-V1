@@ -14,6 +14,7 @@
 // email/calendar OAuth, social_media_accounts for social, platform_credentials for the rest), and
 // each provider carries an `available` flag so the UI never shows a connect path that no-ops.
 
+import { handleError } from "@/lib/errors"
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { encryptSecret } from "@/lib/security/secret-crypto"
@@ -367,7 +368,7 @@ export async function startStripeConnect(owner?: OwnerHint): Promise<{ ok: true;
   // Existing Connect account → just mint a fresh onboarding/resume link.
   if (existing?.account_id) {
     const link = await createAccountLink(existing.account_id as string)
-    if (!link.success || !link.onboardingUrl) return { ok: false, error: link.error || "Stripe onboarding failed" }
+    if (!link.success || !link.onboardingUrl) return { ok: false, error: handleError(link.error || "Stripe onboarding failed", "connection-center.stripe-onboarding").error }
     return { ok: true, url: link.onboardingUrl }
   }
 
@@ -375,7 +376,7 @@ export async function startStripeConnect(owner?: OwnerHint): Promise<{ ok: true;
   const { data: { user } } = await supabase.auth.getUser()
   const created = await createConnectedAccount(user?.email ?? "")
   if (!created.success || !created.accountId || !created.onboardingUrl) {
-    return { ok: false, error: created.error || "Stripe onboarding failed" }
+    return { ok: false, error: handleError(created.error || "Stripe onboarding failed", "connection-center.stripe-onboarding").error }
   }
 
   const row = {

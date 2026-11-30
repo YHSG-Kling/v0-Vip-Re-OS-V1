@@ -1,5 +1,6 @@
 "use server"
 
+import { handleError } from "@/lib/errors"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { emitKernelEvent } from "@/lib/kernel/emit"
 import { isValidUUID } from "@/lib/validations"
@@ -746,7 +747,7 @@ export async function sendCampaignTestTouch(params: {
       systemSource: "ai_isa",
       leadId:      params.campaignId,
     })
-    return { success: result.success, error: result.error }
+    return { success: result.success, error: result.error ? handleError(result.error, "ai-isa.dispatch").error : result.error }
   }
 
   if (params.channel === "video") {
@@ -760,7 +761,7 @@ export async function sendCampaignTestTouch(params: {
       systemSource:   "ai_isa",
       leadId:         params.campaignId,
     })
-    return { success: result.success, error: result.error }
+    return { success: result.success, error: result.error ? handleError(result.error, "ai-isa.dispatch").error : result.error }
   }
 
   if (params.channel === "direct_mail") {
@@ -783,7 +784,7 @@ export async function sendCampaignTestTouch(params: {
       systemSource:   "ai_isa",
       leadId:         params.campaignId,
     })
-    return { success: result.success, error: result.error }
+    return { success: result.success, error: result.error ? handleError(result.error, "ai-isa.dispatch").error : result.error }
   }
 
   return { success: false, error: "Unsupported channel for test touch" }
@@ -1152,7 +1153,7 @@ export async function triggerGhostRecovery(params: {
     contactId:      params.contactId,
   })
 
-  if (!dispatchResult.success) return { success: false, error: dispatchResult.error }
+  if (!dispatchResult.success) return { success: false, error: handleError(dispatchResult.error ?? "The message was not sent", "ai-isa.dispatch").error }
 
   // Step 4: Insert engagement tracking row
   await sentinelWrite(service, service.from("ai_isa_engagement_tracking").insert({
@@ -1259,7 +1260,7 @@ export async function retryGhostContact(params: {
       // contactId, NOT leadId — see the note on the first ghost-recovery send.
       contactId:      params.contactId,
     })
-    if (!result.success) return { success: false, error: result.error }
+    if (!result.success) return { success: false, error: handleError(result.error ?? "The message was not sent", "ai-isa.dispatch").error }
   }
 
   // Log engagement event

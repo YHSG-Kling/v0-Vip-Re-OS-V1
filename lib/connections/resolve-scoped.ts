@@ -36,6 +36,7 @@
 // four reads, so a refused legacy read arrives here as `unreadable` on the
 // resolved path rather than as an honest-looking null.
 
+import { CREDENTIAL_FOUND, type CredentialFound } from "@/lib/connections/connection-truth"
 import "server-only"
 import { createServiceClient } from "@/lib/supabase/service"
 import {
@@ -63,7 +64,7 @@ export interface ScopedConnection extends ResolvedConnection {
  * say WHERE rather than just "something went wrong".
  */
 export type ScopedConnectionResult =
-  | { status: "connected"; connection: ScopedConnection }
+  | { status: CredentialFound; connection: ScopedConnection }
   | { status: "not_connected" }
   | {
       status: "unreadable"
@@ -197,7 +198,7 @@ export async function resolveScopedConnectionResult(
   // 1. New owner-scope cascade (agent → team → brokerage → platform, or vendor/contact → platform).
   for (const owner of scopeCascade(ctx)) {
     const read = await readOwnerCredential(owner.ownerType, owner.ownerId, provider)
-    if (read.status === "found") return { status: "connected", connection: read.connection }
+    if (read.status === "found") return { status: CREDENTIAL_FOUND, connection: read.connection }
     if (read.status === "unreadable") {
       // STOP. Do NOT descend. A tier we could not read may well hold this actor's
       // own credential, and continuing would hand back a LESS specific owner's —
@@ -253,11 +254,11 @@ export async function resolveScopedConnectionResult(
         detail: `legacy credential store unreadable for ${provider} — ${legacy.detail}`,
       }
     }
-    if (legacy.status === "connected") {
+    if (legacy.status === CREDENTIAL_FOUND) {
       const conn = legacy.connection
       const ownerType: ConnectionScope = conn.scope === "agent" ? "agent" : "brokerage"
       const ownerId = ownerType === "agent" ? (ctx.agentUserId ?? "") : ctx.brokerageId
-      return { status: "connected", connection: { ...conn, ownerType, ownerId } }
+      return { status: CREDENTIAL_FOUND, connection: { ...conn, ownerType, ownerId } }
     }
   }
 
@@ -348,7 +349,7 @@ export async function resolveScopedConnection(
   ctx: ScopeContext & { agentId?: string | null },
 ): Promise<ScopedConnection | null> {
   const result = await resolveScopedConnectionResult(provider, ctx)
-  return result.status === "connected" ? result.connection : null
+  return result.status === CREDENTIAL_FOUND ? result.connection : null
 }
 
 /**

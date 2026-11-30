@@ -136,7 +136,7 @@ const market = { id: M1, brokerage_id: B1, name: "Pace", city: "Pace", state: "F
 /** Counted seams for one scenario. */
 function seams(over: { integration?: any; respond?: any } = {}) {
   const c = { respond: [] as any[], ingest: [] as any[], topic: [] as any[], integrationReads: 0 }
-  const integration = over.integration ?? { status: "connected", ownerType: "brokerage" }
+  const integration = over.integration ?? { status: "credential_found", ownerType: "brokerage" }
   // A STATEFUL producer stand-in: the C35 key (the record's external event id, else source + record id) replays, like the real one.
   const held = new Set<string>()
   const ingest = async (p: any) => {
@@ -404,7 +404,7 @@ async function sectionC() {
     let live = true
     const engaged: any[] = []
     const realRespond = (svc: any, input: any) => A.respondToLifeChangeSignal(svc, input, { engage: async (p: any) => { engaged.push(p); return { success: false, reason: "seam: held for the next window" } } })
-    const { deps } = seams({ integration: () => (live ? { status: "connected", ownerType: "brokerage" } : { status: "not_connected" }), respond: realRespond })
+    const { deps } = seams({ integration: () => (live ? { status: "credential_found", ownerType: "brokerage" } : { status: "not_connected" }), respond: realRespond })
     // A signal another source derived (must survive) and one this source derived that was ALREADY acted on (history, stays).
     mem.tables.signal_reactivations.push({ id: "sr-other", brokerage_id: B1, contact_id: C_REVOKE, signal_type: "equity_milestone", signal_data: { source: "equity_trigger" }, isa_reactivated: false })
     mem.tables.signal_reactivations.push({ id: "sr-acted", brokerage_id: B1, contact_id: C_REVOKE, signal_type: "buying_intent", signal_data: { source: "external_activity:connected_idx_event:idx_broker" }, isa_reactivated: true })
@@ -421,7 +421,7 @@ async function sectionC() {
   }
   {
     const mem = world()
-    const { c, deps } = seams({ integration: { status: "connected", ownerType: "platform" } })
+    const { c, deps } = seams({ integration: { status: "credential_found", ownerType: "platform" } })
     const { s, idx } = idxStub(["ok"], [{ id: "p-1", type: "saved", timestamp: ago(H) }])
     const r = await quiet(() => X.syncConnectedIdxActivity(mem, { brokerageId: B1, contactId: C1, email: "pat.client@example.test", idx }, deps))
     check("NEG the PLATFORM's IDX key is not the tenant's connected source — nothing fetched, nothing recorded", r.poll === "platform_feed_not_tenant" && s.calls === 0 && rows(mem, "lead_idx_property_interactions").length === 0 && c.respond.length === 0)

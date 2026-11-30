@@ -20,6 +20,7 @@
  * server action in this file's sibling actions.
  */
 
+import { handleError } from "@/lib/errors"
 import { createClient } from "@/lib/supabase/server"
 import { getAgentContext } from "@/lib/identity"
 import { isValidUUID } from "@/lib/validations"
@@ -83,7 +84,7 @@ export async function getInvestorBuyboxPreviewForListing(params: {
     }).catch(() => null)
 
     if (preview.unconfigured) return { success: false, unconfigured: true, error: "BatchData MCP is not configured" }
-    if (!preview.ok) return { success: false, error: preview.error ?? "Buy Box preview failed" }
+    if (!preview.ok) return { success: false, error: handleError(preview.error ?? "Buy Box preview failed", "investor-buybox-preview").error }
     return { success: true, matchedCount: preview.rows.length }
     })
   } catch (err) {

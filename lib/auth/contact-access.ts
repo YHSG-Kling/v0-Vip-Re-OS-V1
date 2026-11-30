@@ -46,6 +46,8 @@ export interface ContactAccessRow {
   agent_id:         string | null
   /** wave 157 (lane 157L): the team the contact is worked by — the team-lead branch reads it (owner ruling L4). */
   team_id?:         string | null
+  /** wave 157 (lane 157L): the office the contact belongs to — the office-pinned coordinator branch reads it. */
+  location_id?:     string | null
   email:            string | null
   mailing_address:  string | null
   mailing_city:     string | null
@@ -73,6 +75,32 @@ const BROKERAGE_ROLES = new Set([
   "broker", "broker_owner",
   "tc", "transaction_coordinator", "compliance_officer", "compliance_manager",
 ])
+
+// WAVE 157 (lane 157L, W157-28 — "multi-location brokerage with delegated offices"). A coordinator is brokerage-wide BY
+// DESIGN when nothing pins them: lib/auth/resolve-user-role.ts stageTransitionTier ("Plus `tc` … a coordinator works the
+// brokerage's deals"). But a STAFF MEMBERSHIP has a scope (organization_members.scope_kind tenant / location / team, the
+// rule lib/kernel/resolve-user-office.ts resolveHierarchyScope applies: in a multi-location tenant a seat's type never
+// widens it). So a coordinator whose ACTIVE memberships in this tenant are ALL office- or team-scoped acts only on the
+// Contacts of those offices / teams (a team counts with its office). No membership, or any tenant-scoped one, keeps the
+// brokerage-wide rule. compliance_officer / compliance_manager are the documented exception: a compliance reviewer
+// reviews the whole tenant (lib/auth/deal-work-ownership.ts deriveDealWorkAccess adds `compliance_reviewer` on any deal of
+// the tenant; stageTransitionTier puts compliance_officer in the brokerage tier). A membership read that fails REFUSES.
+const COORDINATOR_USER_TYPES = new Set(["tc", "transaction_coordinator"])
+type Svc = ReturnType<typeof createServiceClient>
+async function coordinatorOfficeScope(svc: Svc, userId: string, brokerageId: string): Promise<{ ok: true; pinned: false } | { ok: true; pinned: true; locationIds: string[]; teamIds: string[] } | { ok: false }> {
+  const { data, error } = await svc.from("organization_members").select("scope_kind, location_id, team_id, revoked_at").eq("brokerage_id", brokerageId).eq("user_id", userId)
+  if (error) return { ok: false }
+  const active = ((data ?? []) as Array<{ scope_kind: string | null; location_id: string | null; team_id: string | null; revoked_at: string | null }>).filter((m) => !m.revoked_at)
+  if (active.length === 0 || active.some((m) => m.scope_kind === "tenant")) return { ok: true, pinned: false }
+  const locationIds = active.filter((m) => m.scope_kind === "location" && m.location_id).map((m) => m.location_id!)
+  const teamIds = active.filter((m) => m.scope_kind === "team" && m.team_id).map((m) => m.team_id!)
+  if (locationIds.length) {
+    const { data: teams, error: tErr } = await svc.from("teams").select("id, location_id").eq("brokerage_id", brokerageId).in("location_id", locationIds)
+    if (tErr) return { ok: false }
+    for (const t of (teams ?? []) as Array<{ id: string }>) teamIds.push(t.id)
+  }
+  return { ok: true, pinned: true, locationIds, teamIds }
+}
 
 /**
  * Server-side gate: confirm the current caller is allowed to act on the given contact.
@@ -103,7 +131,7 @@ export async function assertCanActOnContact(
   const svc = createServiceClient()
   const { data: contact, error: contactError } = await svc
     .from("contacts")
-    .select("id, brokerage_id, agent_id, team_id, email, mailing_address, mailing_city, mailing_state, mailing_zip")
+    .select("id, brokerage_id, agent_id, team_id, location_id, email, mailing_address, mailing_city, mailing_state, mailing_zip")
     .eq("id", contactId)
     .maybeSingle()
 
@@ -165,6 +193,15 @@ export async function assertCanActOnContact(
       return { ok: true, userId: ctx.userId, actorUserId, contact: c }
     }
     return { ok: false, error: "Forbidden — this contact is worked by another team" }
+  }
+
+  // An office- or team-pinned coordinator (see COORDINATOR_USER_TYPES above) — only that office's / team's Contacts.
+  if (ctx.userType && COORDINATOR_USER_TYPES.has(ctx.userType) && ctx.brokerageId && ctx.brokerageId === c.brokerage_id) {
+    const pin = await coordinatorOfficeScope(svc, ctx.userId, ctx.brokerageId)
+    if (!pin.ok) return { ok: false, error: "Your office assignment could not be read — access to this contact is held until it can." }
+    if (pin.pinned && !((!!c.location_id && pin.locationIds.includes(c.location_id)) || (!!c.team_id && pin.teamIds.includes(c.team_id)))) {
+      return { ok: false, error: "Forbidden — this contact belongs to an office or team you are not assigned to" }
+    }
   }
 
   // Broker / TC / compliance in the contact's brokerage
