@@ -444,6 +444,13 @@ async function roundTwo(rail: any) {
     seed({ rentcast: { monthly_requests: 4 } })
     const calendar = await el.reserveRentcastPlatformRequest({ now: NOW })
     check("positive control: the same ledger by calendar month counts 5 → refused at 4", calendar.allowed === false && calendar.verdict.used === 5, calendar.verdict)
+    // The rule this guard's own editor section ran into on 2026-11-30 (below), stated with a fixed clock: with anchor 31
+    // a new period starts on the LAST day of a 30-day month, so that day's count starts from zero.
+    const lastDay = (now: string) => { G.__G.mem = memSupabase({ platform_settings: [{ id: true, provider_request_caps: { rentcast: { monthly_requests: 7, billing_anchor_day: 31 } } }], vendor_usage_tracking: ledgerAt("2026-11-02T00:00:00.000Z", 7) }); el.resetRentcastPlatformCapState?.(); return el.reserveRentcastPlatformRequest({ now: new Date(now) }) }
+    const restarted = await lastDay("2026-11-30T12:00:00Z")
+    check("driven: anchor 31 on Nov 30 — a new period started that day, so the 7 requests of Nov 2 are NOT counted (0 used, allowed)", restarted.allowed === true && restarted.verdict.used === 0, restarted.verdict)
+    const dayBefore = await lastDay("2026-11-29T12:00:00Z")
+    check("positive control: the same ledger one day earlier (Nov 29) is still in the period that began Oct 31 → 7 of 7, refused", dayBefore.allowed === false && dayBefore.verdict.used === 7, dayBefore.verdict)
   } else check("rentcastBillingWindow exists", false)
 
   section("§L the platform-staff editor for provider_request_caps")
@@ -453,7 +460,12 @@ async function roundTwo(rail: any) {
     G.__G.mem = memSupabase({
       users: [{ id: STAFF, brokerage_id: B1, user_type: "broker", platform_role: "superadmin", email: "staff@example.test" }, { id: TADMIN, brokerage_id: B1, user_type: "broker_admin", platform_role: null, email: "admin@example.test" }],
       platform_settings: [{ id: true, ...(opts.missing ? {} : { provider_request_caps: { batchdata: { monthly_requests: 9 } } }) }],
-      vendor_usage_tracking: ledgerRows(opts.used ?? 0), agent_action_ledger: [], superadmin_audit_log: [], platform_capability_overrides: [],
+      // Dated AT THE RUN, not on the 2nd of the month. This section runs on the real clock through the page's own action
+      // and sets anchor 31; on the last day of a month a new period has started, so rows dated the 2nd belong to the
+      // previous one and the count is — correctly — zero. The guard went red on 2026-11-30 for exactly that (0 of 7
+      // where it expected 7 of 7), and would have on every month's last day. A request made now is in the period that
+      // contains now, whatever the calendar says; §K above asserts the period rule itself with a fixed clock.
+      vendor_usage_tracking: ledgerAt(new Date().toISOString(), opts.used ?? 0), agent_action_ledger: [], superadmin_audit_log: [], platform_capability_overrides: [],
     }, opts.missing ? { missingColumns: { platform_settings: ["provider_request_caps"] } } : {})
     el.resetRentcastPlatformCapState?.()
   }
