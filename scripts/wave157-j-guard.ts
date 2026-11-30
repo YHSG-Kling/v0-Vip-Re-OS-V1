@@ -22,6 +22,9 @@
  *       state at execution (comment-stripped source, positive control per anchor).
  *   §H  conflict (c) — a tenant-wide coordinated campaign fans out while one seat disconnects (the REAL publish cron).
  *   §I  the evaluation spec cites only guard keys that exist (positive control).
+ *   §J  TENANT SHAPES on the second- and third-round doors (tax record, held-post settle, attested gift purchase, deal upload, meeting
+ *       kit) + no session door of those rounds takes a tenant / payee / authority field from its body.
+ *   (d) also drives the statement hook: a newer settlement statement after the CDA was approved holds the payout until re-confirmed.
  *
  * TIME: every date is derived from this run's clock; the product takes `now` where it already does. No fixed sleep: the one wait is
  * the product's own arbiter latency budget (ARBITER_LATENCY_BUDGET_MS.planned), read from the module.
@@ -125,6 +128,10 @@ registerHooks({
     if (GLOBAL[spec] !== undefined) return { url: dataUrl(GLOBAL[spec]), shortCircuit: true }
     if (G.__J.cron && CRON_ONLY[spec] !== undefined) return { url: dataUrl(CRON_ONLY[spec]), shortCircuit: true }
     const parent = String(ctx?.parentURL ?? "")
+    // THE GOVERNED EGRESS as seen by the newsletter sender only: a counted seam that returns a provider message id (no send).
+    if (spec === "@/lib/providers/dispatch" && parent.includes("/lib/marketing/email-campaign-sender")) {
+      return { url: dataUrl(`export async function dispatchEmail(a){ const s = ${S}; s.dispatched = s.dispatched || []; s.dispatched.push(a); return { success: true, providerKey: 'sendgrid', messageId: 'sg-' + s.dispatched.length } }`), shortCircuit: true }
+    }
     if (parent.includes("/lib/gifting/")) {
       if (GIFT_ONLY[spec] !== undefined) return { url: dataUrl(GIFT_ONLY[spec]), shortCircuit: true }
       if (/\/gift-provider(\.ts)?$/.test(spec)) return { url: dataUrl(GIFT_ONLY["@/lib/gifting/gift-provider"]), shortCircuit: true }
@@ -216,6 +223,7 @@ function sponsorWorld(): MemClient {
     presentation_sections: [section(0, "delivered", -DAY), section(1, "scheduled", DAY), section(2, "scheduled", 3 * DAY), section(3, "scheduled", 5 * DAY)],
     generated_documents: [{ id: A.DOC1, brokerage_id: A.B1, agent_id: A.AG_AGT, contact_id: A.C2, listing_id: null, document_type: "presentation_deck", blob_url: "docref://documents/x/doc1.pdf", file_name: "deck.pdf", file_size: 120_000, metadata: { artifact: artifactRecord({ principal: A.AGT, sha: "a".repeat(64), title: "9 Bay Rd listing deck", approved: true }) }, created_at: isoAt(-HOUR) }],
     calendar_events: [], lifecycle_events: [], social_posts: [], social_media_accounts: [], marketing_assets: [], marketing_campaigns: [], listings: [],
+    transaction_documents: [], closing_disclosure_agreement: [], deal_team_members: [], user_invitations: [],
     sequence_enrollments: [], orchestrator_tasks: [], notifications: [], agent_action_ledger: [], sponsor_conversion_offers: [], commission_distributions: [], agent_commissions: [],
     platform_credentials: [], tasks: [], transaction_tasks: [], activities: [], user_role_assignments: [], property_alerts: [], qr_codes: [], book_projects: [], agent_client_messages: [],
     brokerage_settings: [], tenant_policy_versions: [], lead_magnet_promises: [], transaction_coordinators: [], transaction_assignments: [],
@@ -227,13 +235,13 @@ async function sectionA() {
   const sc = await load("lib/kernel/sponsor-conversion.ts")
   const tc = await load("lib/kernel/tenant-creation.ts")
   const work = await load("lib/marketing/agent-delegated-work.ts")
-  const ad = await load("lib/agents/agent-deactivation.ts")
   const art = await load("lib/documents/artifact-producer.ts")
   if (!sc || !tc) { check("W157-24 / F12 [ABSENT AT BASE] the sponsor-conversion door exists (lib/kernel/sponsor-conversion.ts)", false, "absent"); return }
   const mem = bind(sponsorWorld())
   const counts = { emails: 0, bells: 0, checkouts: 0 }
   const tenantDeps = () => ({
-    domainRecords: async (p: any) => { await mem.from("agents").update({ brokerage_id: p.brokerageId }).eq("user_id", p.userId).select("id"); return { success: true, agentId: null, coordinatorId: null, domainRecordsCreated: ["agents"] } },
+    // the kernel's domain-record effect: a NEW agents row for the person in their new tenant (157E round 3 — the former brokerage keeps its row)
+    domainRecords: async (p: any) => { const { data: ex } = await mem.from("agents").select("id").eq("user_id", p.userId).limit(1); if ((ex ?? []).length) await mem.from("agents").update({ brokerage_id: p.brokerageId }).eq("user_id", p.userId).select("id"); else await mem.from("agents").insert({ user_id: p.userId, brokerage_id: p.brokerageId, team_id: null, is_active: true }); return { success: true, agentId: null, coordinatorId: null, domainRecordsCreated: ["agents"] } },
     isaActor: async () => ({ userId: null, created: false }), starterAssistant: async () => ({ seeded: false, withPhoto: false }), emitEvent: async () => ({ inserted: true }),
     curriculum: async () => ({ authored: 0, topics: 0 }),
     checkout: async (_s: any, i: any) => { counts.checkouts++; return { ok: true, url: `https://checkout.stripe.test/${i.brokerageId}`, sessionId: `cs_sim_${counts.checkouts}`, setupFeeCents: 0, setupFeeWaived: false, recurringCents: 0, discount: null } },
@@ -274,23 +282,36 @@ async function sectionA() {
   const other = await drive(() => sc.respondToSponsorConversionOffer(mem, { offerId: offerFor(A.AGT)?.id, actor: { userId: A.X, brokerageId: A.B9 }, decision: "accept", termsDigest: offerFor(A.AGT)?.terms_digest }, deps(BEFORE_P)))
   check("TENANT SHAPE · a person of another tenant cannot accept or read this offer (refused by name, nothing changed)", other.r?.ok === false && other.r?.code === "not_your_offer", other.r)
 
-  // ── 2. activation while the listing is under contract → the ARBITER holds (deal_coordinator) and hands off ──
-  const held = await drive(() => sc.activateSponsorConversion(mem, { offerId: offerFor(A.AGT)?.id, actor: { userId: A.AGT, brokerageId: A.B1 } }, deps(AFTER_P)))
-  const arb = held.r?.arbitration
-  check("W157-24 POSITIVE · ONE conflict resolved ACROSS managers: activation HELD — winner deal_coordinator; compliance_officer (the contract) and data_steward (the book) handed off; a reason the person can act on",
-    held.r?.ok === false && held.r?.code === "custody_hold" && arb?.winner === "deal_coordinator" && arb.handoffs.some((h: Row) => h.manager === "compliance_officer") && arb.handoffs.some((h: Row) => h.manager === "data_steward") && /hand over/.test(String(held.r?.error)), held.r)
-  check("W157-24 · the business interest is protected, not 'hold everything': the listing under contract is byte-identical, the seat stays in the former brokerage, the payer is told what to do",
-    JSON.stringify(T("transactions")) === txBefore && T("users").find((x) => x.id === A.AGT)?.brokerage_id === A.B1 && counts.bells >= 2 && !!offerFor(A.AGT)?.holds?.reasons?.length)
-  check("W157-24 NEGATIVE · the hold opened no new tenant and no checkout (no money ahead of custody)", T("subscriptions").length === subsBefore && counts.checkouts === 0)
+  // F12 / (c) seam — 157C ↔ 157E connected: the coordinated egress's seat standing (makeSponsorshipSeatStanding, passed by the publish
+  // cron) pauses posts from a sponsored seat whose sponsor's paid-through date passed while their own plan has not started.
+  const standing = (now: Date) => drive(() => sc.makeSponsorshipSeatStanding(now)(mem, { brokerageId: A.B1, ownerUserId: A.AGT }))
+  const stBefore = await standing(BEFORE_P()), stAfter = await standing(AFTER_P())
+  check("F12 POSITIVE CONTROL · before the paid-through date the sponsored seat's coordinated posts stand (the mandate is paid)", stBefore.r?.ok === true, stBefore.r ?? stBefore.threw)
+  check("F12 NEGATIVE · after the paid-through date, with her own plan not started, the seat's coordinated posts are PAUSED with a reason (no branded post under a dead mandate)", stAfter.r?.ok === false && /paused/.test(String(stAfter.r?.why)), stAfter.r ?? stAfter.threw)
 
-  // ── 3. the brokerage names the successor (its own decision), the agent converts ──
-  const deact = ad ? await drive(() => ad.executeAgentDeactivation(mem, { brokerageId: A.B1, agentId: A.AG_AGT, userId: A.AGT, successorAgentId: A.AG_SUCC, agentBookDisposition: "reassign", actorUserId: A.BO })) : { r: null, threw: "absent" }
+  // ── 2. activation while the listing is under contract → the ARBITER activates the PERSON and issues CONTROLLER WORK (157E round 3) ──
   const conv = await drive(() => sc.activateSponsorConversion(mem, { offerId: offerFor(A.AGT)?.id, actor: { userId: A.AGT, brokerageId: A.B1 } }, deps(AFTER_P)))
+  const arb = conv.r?.arbitration
   const NT = conv.r?.brokerageId as string | undefined
-  check("W157-24 POSITIVE · once the brokerage names a successor the conversion activates (finance_manager): one new tenant, one billing relationship (hosted checkout, SIMULATED)",
-    deact.r?.ok !== false && conv.r?.ok === true && conv.r?.billingRelationships === 1 && !!NT && NT !== A.B1, { deact: deact.r ?? deact.threw, conv: conv.r ?? conv.threw })
-  check("W157-24 / F12 · lawful agreement records preserved: the executed listing agreement is byte-identical; the listing under contract stays in the former brokerage under the successor",
-    JSON.stringify(T("contract_signatures")) === sigBefore && T("transactions").length === 1 && T("transactions")[0].brokerage_id === A.B1 && T("transactions")[0].agent_id === A.AG_SUCC, T("transactions")[0])
+  check("W157-24 POSITIVE · ONE conflict resolved ACROSS managers: finance_manager activates the person's own plan (one billing relationship, SIMULATED checkout); deal_coordinator + compliance_officer are handed the open listing, data_steward the book",
+    conv.r?.ok === true && conv.r?.billingRelationships === 1 && !!NT && NT !== A.B1 && arb?.winner === "finance_manager" && ["deal_coordinator", "compliance_officer", "data_steward"].every((m) => arb.handoffs.some((h: Row) => h.manager === m)), conv.r ?? conv.threw)
+  const dealTask = T("tasks").find((t) => t.brokerage_id === A.B1 && t.source === "sponsor_conversion_deal_custody" && t.transaction_id === A.TX1)
+  check("W157-24 · the business interest is protected, not 'hold everything': the listing under contract stays byte-identical in the former brokerage, which gets ONE controller task for it; nothing for the new tenant",
+    JSON.stringify(T("transactions")) === txBefore && !!dealTask && dealTask.status === "pending" && !T("tasks").some((t) => t.brokerage_id === NT), { dealTask, tx: T("transactions")[0] })
+  const oldRow = T("agents").find((x) => x.id === A.AG_AGT)
+  check("W157-24 · the former brokerage KEEPS its agent record under the deal (unlinked, inactive); the person has a new record in her own tenant",
+    oldRow?.brokerage_id === A.B1 && oldRow.user_id === null && oldRow.is_active === false && T("agents").some((x) => x.user_id === A.AGT && x.brokerage_id === NT), { oldRow })
+  const rg = await load("lib/transactions/role-guard.ts")
+  const deskOf = (userId: string, role: string, b: string | null) => rg ? drive(() => rg.decideDealDesk({ userId, role, brokerageId: b, transactionId: A.TX1 })) : Promise.resolve({ r: null, threw: "absent" })
+  const departedNew = await deskOf(A.AGT, "agent", NT ?? null), departedForged = await deskOf(A.AGT, "agent", A.B1), brokerDesk = await deskOf(A.BO, "broker_owner", A.B1)
+  check("W157-24 NEGATIVE · the departed agent's session is refused by the REAL deal gate, from her new tenant and even claiming the old one (no access to the customer's deal or its documents)", departedNew.r?.allowed === false && departedForged.r?.allowed === false, { departedNew: departedNew.r ?? departedNew.threw, departedForged: departedForged.r ?? departedForged.threw })
+  check("W157-24 POSITIVE CONTROL · the former brokerage's broker still works the deal through the same gate", brokerDesk.r?.allowed === true, brokerDesk.r ?? brokerDesk.threw)
+  const selfKeep = await drive(() => sc.decideDepartedDealCustody(mem, { taskId: dealTask?.id, actor: { userId: A.AGT, brokerageId: NT ?? null }, decision: "retain_agent_of_record" }, deps(AFTER_P)))
+  const succ = await drive(() => sc.decideDepartedDealCustody(mem, { taskId: dealTask?.id, actor: { userId: A.BO, brokerageId: A.B1 }, decision: "successor", successorAgentId: A.AG_SUCC }, deps(AFTER_P)))
+  check("W157-24 NEGATIVE · the departing agent cannot keep herself on the deal (forbidden, nothing changed)", selfKeep.r?.ok === false && selfKeep.r?.code === "forbidden", selfKeep.r)
+  check("W157-24 POSITIVE · the broker names a successor INSIDE the former brokerage (deal_coordinator's controller decision): the listing moves to the successor, never to the new tenant",
+    succ.r?.ok === true && T("transactions")[0].agent_id === A.AG_SUCC && T("transactions")[0].brokerage_id === A.B1, succ.r ?? succ.threw)
+  check("W157-24 / F12 · lawful agreement records preserved: the executed listing agreement is byte-identical", JSON.stringify(T("contract_signatures")) === sigBefore)
   const recheck = ledgerRows("membership.queue.recheck").find((r) => r.subject_id === A.AGT)
   check("W157-24 · the old authority's queue was re-judged by data_steward (membership.queue.recheck ledger row, decision 'gone')", recheck?.actor_manager_key === "data_steward" && recheck?.detail?.decision === "gone", recheck?.detail)
 
@@ -305,7 +326,7 @@ async function sectionA() {
     mem.tables.generated_documents.push({ id: u("8", 2), brokerage_id: NT, agent_id: null, contact_id: null, listing_id: null, document_type: "presentation_deck", blob_url: "docref://documents/y/doc2.pdf", file_name: "new.pdf", file_size: 1, metadata: { artifact: artifactRecord({ principal: A.AGT, sha: "b".repeat(64), title: "a new client's deck in the new tenant", approved: true }) }, created_at: isoAt(0) })
     const oldSees = await drive(() => art.listArtifacts(mem, { brokerageId: A.B1, agentId: null, seeAll: true }))
     const newSees = await drive(() => art.listArtifacts(mem, { brokerageId: NT, agentId: null, seeAll: true }))
-    const crossDeliver = await drive(() => art.recordArtifactDelivery({ brokerageId: NT, documentId: A.DOC1, channel: "email", receipt: "msg-x", actorUserId: A.AGT }, { client: mem }))
+    const crossDeliver = await drive(() => art.recordArtifactDelivery({ brokerageId: NT, documentId: A.DOC1, channel: "email", receipt: "msg-x", recipient: `contact:${A.C2}`, actorUserId: A.AGT, door: "email:test" }, { client: mem }))
     check("W157-24 NEGATIVE (documents) · the former tenant lists ONLY its own client files (never the converted seat's new-tenant deck); the new tenant lists none of the former tenant's",
       oldSees.r?.ok === true && oldSees.r.items.some((i: Row) => i.documentId === A.DOC1) && !oldSees.r.items.some((i: Row) => i.documentId === u("8", 2)) && newSees.r?.ok === true && !newSees.r.items.some((i: Row) => i.documentId === A.DOC1), { old: oldSees.r?.items?.map((i: Row) => i.documentId), nw: newSees.r?.items?.map((i: Row) => i.documentId) })
     check("W157-24 NEGATIVE (documents) · from the new tenant the former brokerage's private client deck cannot even be named for delivery (refused: not in your workspace)", crossDeliver.r?.ok === false && /not in your workspace/.test(String(crossDeliver.r?.error)), crossDeliver.r)
@@ -381,7 +402,7 @@ async function sectionC() {
   const rt = await load("lib/commission/reconcile-tracking.ts")
   if (!ledger || !cdaFix || !engine || !rt) { check("conflict (d) [ABSENT AT BASE] lib/commission/settlement-ledger.ts (157F) + cda-correction", false); return }
   const B1 = randomUUID(), U_BROKER = randomUUID(), U_LEAD = randomUUID(), U_AG = randomUUID(), A_LEAD = randomUUID(), A_AG = randomUUID(), T1 = randomUUID(), SIG = randomUUID(), D1 = randomUUID()
-  const AGREEMENT = ymd(-120)
+  const AGREEMENT = ymd(-120), OLD_CD = randomUUID()
   const mem = bind(memSupabase({
     brokerages: [{ id: B1, offers_cda: false, commission_payout_timing: null, revenue_share_enabled: false, subscription_status: "active" }],
     brokerage_settings: [], tenant_policy_versions: [],
@@ -393,7 +414,7 @@ async function sectionC() {
     agent_commission_profiles: [{ id: randomUUID(), agent_id: A_AG, brokerage_id: B1, is_active: true, split_percent: 80, effective_date: AGREEMENT }],
     contract_signatures: [{ id: SIG, brokerage_id: B1, team_id: T1, agent_id: A_AG, contract_type: "team_agreement", esign_status: "fully_signed", fully_signed_at: `${AGREEMENT}T12:00:00Z`, effective_date: AGREEMENT, field_values: {} }],
     transaction_title_escrow: [{ id: randomUUID(), brokerage_id: B1, transaction_id: D1, settlement_agent_kind: "attorney" }],
-    closing_disclosure_agreement: [], closing_disclosure_agreement_revisions: [], notifications: [], agent_action_ledger: [],
+    closing_disclosure_agreement: [], closing_disclosure_agreement_revisions: [], notifications: [], agent_action_ledger: [], transaction_documents: [], transaction_tasks: [],
     commission_settlement_payments: [], commission_distributions: [], agent_commissions: [],
   }, { stampCreatedAt: true, uuidIds: true, unique: { commission_settlement_payments: [["brokerage_id", "idempotency_key"], ["reverses_payment_id"]], agent_action_ledger: [["idempotency_key"]] } }))
   const calc = await drive(() => engine.calculateCommission({ transactionId: D1, brokerageId: B1, calculationMode: "final", triggeredBy: null }))
@@ -402,34 +423,58 @@ async function sectionC() {
   const topo = await drive(() => ledger.setPaymentTopology(mem, { userId: U_BROKER, brokerageId: B1 }, { topology: "brokerage_to_team__team_to_member_agents", effectiveFrom: AGREEMENT, today: ymd(0), team: { teamId: T1, teamPaidAgentIds: [A_AG], agreementSignatureId: SIG }, reason: "the team pays its members" }))
   // The brokerage pays at closing per the CDA (the m850 setting); the CDA is broker-signed and delivered to the closing attorney.
   Object.assign(T("brokerages")[0], { offers_cda: true, commission_payout_timing: "at_closing_per_cda" })
-  mem.tables.closing_disclosure_agreement.push({ id: randomUUID(), brokerage_id: B1, transaction_id: D1, agent_id: A_AG, status: "approved", revision_number: 1, broker_approved_at: isoAt(-DAY), sent_to_title_at: isoAt(-DAY), closed_at: null, updated_at: isoAt(-DAY) })
+  mem.tables.closing_disclosure_agreement.push({ id: randomUUID(), brokerage_id: B1, transaction_id: D1, agent_id: A_AG, status: "approved", revision_number: 1, broker_approved_at: isoAt(-DAY), sent_to_title_at: isoAt(-DAY), closed_at: null, updated_at: isoAt(-DAY), final_cd_document_id: OLD_CD, preliminary_cd_document_id: null, field_values: {} })
   const acId = T("agent_commissions").find((r) => r.transaction_id === D1)?.id
   check("SETUP · the REAL calculator priced the closing; team-intermediary topology from the executed team agreement; the CDA is broker-signed and delivered to the closing attorney",
     calc.r?.success === true && topo.r?.ok === true && T("commission_distributions").length > 0 && T("agent_commissions").find((r) => r.id === acId)?.status === "approved", { calc: calc.r?.success ?? calc.threw, topo: topo.r ?? topo.threw, ac: T("agent_commissions").map((r) => r.status) })
   const fin = await load("lib/kernel/financial.ts")
   const st0 = fin && acId ? await drive(() => fin.commissionPayoutStanding(mem, B1, acId)) : { r: null }
   check("(d) POSITIVE CONTROL · before the attorney's change the queued payout IS releasable under the delivered CDA (the gate can say yes)", st0.r?.ok === true && st0.r.releasable === true, st0.r)
-  const broker = { userId: U_BROKER, brokerageId: B1, agentId: null, financeAdmin: true, ledTeamIds: [] as string[] }
+  const broker = { userId: U_BROKER, brokerageId: B1, agentId: null, financeAdmin: true, ledTeamIds: [] as string[], userType: "broker", isTenantPrincipal: true }
   const g0 = await drive(() => ledger.loadSettlementGraph(mem, { brokerageId: B1, transactionId: D1, today: ymd(0) }))
   const teamLeg = (g0.r?.graph?.edges ?? []).find((e: Row) => e.leg === "brokerage_to_team")
   check("(d) · the queued team payout is the graph's brokerage → team leg (the team pays its member after it receives)", !!teamLeg && teamLeg.payee?.type === "team", (g0.r?.graph?.edges ?? []).map((e: Row) => e.key))
   const acBefore = JSON.stringify(T("agent_commissions"))
 
-  // THE ATTORNEY'S CHANGE: the revised settlement statement re-opens the CDA through the ONE correction path.
-  const re = await drive(() => cdaFix.reopenCdaForCorrection(mem, { brokerageId: B1, transactionId: D1, reason: "the closing attorney's revised settlement statement changes the commission line", actedBy: U_BROKER, source: "manual" }))
-  check("(d) · the closing attorney's settlement change re-opens the delivered CDA (revision +1, 'changes_requested', re-send flagged) — ledgered, agent + admins told",
-    re.r?.ok === true && re.r.result.outcome === "reopened" && re.r.result.resendToTitle === true && ledgerRows("finance.cda.correction_reopened").length === 1, re.r ?? re.threw)
+  // THE ATTORNEY'S CHANGE (no person needed to notice it): title / the closing attorney uploads a NEWER settlement statement. The ONE
+  // document hook (lib/commission/cda-correction.ts holdCdaForStatementDocument — called by the title portal upload and the CDA
+  // desk's final-statement attach) reads tenant + deal from the document row and marks the approved CDA for re-verification.
+  const OTHER = randomUUID()
+  const docRow = (id: string, b: string, docType: string) => ({ id, brokerage_id: b, transaction_id: D1, doc_type: docType, doc_label: `${docType}.pdf`, storage_url: `s3://x/${id}.pdf`, uploaded_by_type: "title", created_at: isoAt(0) })
+  const NEWDOC = randomUUID(), UNRELATED = randomUUID(), FORGED = randomUUID()
+  mem.tables.transaction_documents.push(docRow(NEWDOC, B1, "final_closing_disclosure"), docRow(UNRELATED, B1, "title_commitment"), docRow(FORGED, OTHER, "final_closing_disclosure"))
+  const cdaBefore = JSON.stringify(T("closing_disclosure_agreement"))
+  const unrelated = await drive(() => cdaFix.holdCdaForStatementDocument(mem, { documentId: UNRELATED, source: "title_portal_upload", actedBy: null }))
+  const forged = await drive(() => cdaFix.holdCdaForStatementDocument(mem, { documentId: FORGED, source: "title_portal_upload", actedBy: null }))
+  check("(d) NEGATIVE · an unrelated document upload (a title commitment) holds nothing", unrelated.r?.ok === true && unrelated.r.outcome === "not_a_statement" && JSON.stringify(T("closing_disclosure_agreement")) === cdaBefore, unrelated.r ?? unrelated.threw)
+  check("(d) NEGATIVE · another tenant's upload naming this deal holds nothing here (its tenant is read from its own row: no approved CDA there)", forged.r?.ok === true && forged.r.outcome === "no_approved_cda" && JSON.stringify(T("closing_disclosure_agreement")) === cdaBefore, forged.r ?? forged.threw)
+  const held = await drive(() => cdaFix.holdCdaForStatementDocument(mem, { documentId: NEWDOC, source: "title_portal_upload", actedBy: null }))
+  const replay = await drive(() => cdaFix.holdCdaForStatementDocument(mem, { documentId: NEWDOC, source: "title_portal_upload", actedBy: null }))
+  const tasks = T("transaction_tasks").filter((t) => t.transaction_id === D1 && t.category === "cda_statement_reverification")
+  check("(d) · the newer statement marks the approved CDA for re-verification (finance_manager, FINANCIAL ledger row) and opens ONE task for finance / compliance; the admins are told",
+    held.r?.ok === true && held.r.outcome === "held" && T("closing_disclosure_agreement")[0]?.field_values?.statement_reverification?.required === true && tasks.length === 1 && ledgerRows("finance.cda.statement_reverification_required").filter((r) => r.status === "executed").length === 1 && T("notifications").some((n) => n.type === "cda_statement_reverification"), { held: held.r ?? held.threw, tasks: tasks.length })
+  check("(d) NEGATIVE · a replayed upload / webhook creates ONE hold (one task, one ledger row)", replay.r?.ok === true && replay.r.outcome === "already_held" && tasks.length === 1 && ledgerRows("finance.cda.statement_reverification_required").length === 1, replay.r)
+  const stHeld = fin && acId ? await drive(() => fin.commissionPayoutStanding(mem, B1, acId)) : { r: null }
+  check("(d) · the payout standing now reads HELD with the reason (the same gate every payout door asks)", stHeld.r?.ok === true && stHeld.r.releasable === false && /cda_reverification_required/.test(String(stHeld.r.hold)), stHeld.r)
   const pay = await drive(() => ledger.recordSettlementPayment(mem, broker, { transactionId: D1, edgeKey: teamLeg?.key ?? "", amountCents: teamLeg?.amountCents ?? 0, method: "ach", paidOn: ymd(0), reference: "ACH-1", today: ymd(0) }))
-  check("(d) NEGATIVE · the queued team payout is RE-CHECKED against the changed settlement before any money state moves: refused by the existing release gate, by name (no fake success)",
-    pay.r?.ok === false && /cda_not_authorized/.test(String(pay.r?.error)), pay.r ?? pay.threw)
+  check("(d) NEGATIVE · the queued team payout is RE-CHECKED against the changed statement before any money state moves: refused by name (no fake success)",
+    pay.r?.ok === false && /cda_reverification_required/.test(String(pay.r?.error)), pay.r ?? pay.threw)
   check("(d) NEGATIVE · nothing moved: 0 settlement payment rows, the earnings records byte-identical, 0 provider calls", T("commission_settlement_payments").length === 0 && JSON.stringify(T("agent_commissions")) === acBefore && G.__J.providerCalls === 0)
   const teamFirst = await drive(() => ledger.recordSettlementPayment(mem, { userId: U_LEAD, brokerageId: B1, agentId: A_LEAD, financeAdmin: false, ledTeamIds: [T1] }, { transactionId: D1, edgeKey: `team:${T1}>agent:${A_AG}`, amountCents: 1, method: "ach", paidOn: ymd(0), reference: "T-1", today: ymd(0) }))
   check("(d) NEGATIVE · the team cannot pay its member money it never received while the brokerage leg is held", teamFirst.r?.ok === false, teamFirst.r)
-  // POSITIVE: the corrected CDA, broker-signed and re-delivered, releases the same payout once.
-  const cda = T("closing_disclosure_agreement")[0]
-  cda.status = "approved"; cda.broker_approved_at = isoAt(0); cda.sent_to_title_at = isoAt(0)
+  const agentTries = await drive(() => cdaFix.reconfirmCdaAgainstStatement(mem, { brokerageId: B1, transactionId: D1, documentId: NEWDOC, actorUserId: U_AG }))
+  const otherTenant = await drive(() => cdaFix.reconfirmCdaAgainstStatement(mem, { brokerageId: OTHER, transactionId: D1, documentId: NEWDOC, actorUserId: U_BROKER }))
+  check("(d) NEGATIVE · an agent cannot re-confirm (narrower than finance / compliance), and the broker named under another tenant reaches nothing", agentTries.r?.ok === false && /forbidden/.test(String(agentTries.r?.error)) && otherTenant.r?.ok === false && T("closing_disclosure_agreement")[0]?.field_values?.statement_reverification?.required === true, { agentTries: agentTries.r, otherTenant: otherTenant.r })
+  const reconf = await drive(() => cdaFix.reconfirmCdaAgainstStatement(mem, { brokerageId: B1, transactionId: D1, documentId: NEWDOC, actorUserId: U_BROKER, note: "commission line unchanged on the revised CD" }))
+  const reconf2 = await drive(() => cdaFix.reconfirmCdaAgainstStatement(mem, { brokerageId: B1, transactionId: D1, documentId: NEWDOC, actorUserId: U_BROKER }))
+  check("(d) · the finance admin re-confirms the CDA against the NEW statement once: ledgered, the task completes; a second re-confirmation releases nothing more",
+    reconf.r?.ok === true && reconf.r.released === true && reconf2.r?.ok === true && reconf2.r.released === false && ledgerRows("finance.cda.statement_reconfirmed").length === 1 && T("transaction_tasks").find((t) => t.category === "cda_statement_reverification")?.status === "completed", { reconf: reconf.r ?? reconf.threw, reconf2: reconf2.r })
+  check("(d) WIRING · the title portal's statement upload and the CDA desk's final-statement attach both call the ONE hook (the attach BEFORE it overwrites which statement the CDA reads) — comment-stripped source",
+    /\.from\("transaction_documents"\)[\s\S]{0,700}holdCdaForStatementDocument\(/.test(code("app/actions/title-portal.ts")) && /export async function uploadFinalCdAction[\s\S]{0,1600}holdCdaForStatementDocument\([\s\S]{0,700}final_cd_document_id:\s+input\.documentId/.test(code("app/actions/cda-portal.ts")))
+  check("(d) WIRING · the payout release gate reads the re-verification marker (lib/kernel/financial.ts payoutReleaseGate)", /cdaStatementReverification\(cda\)/.test(code("lib/kernel/financial.ts")) && /select\("status, broker_approved_at, sent_to_title_at, field_values"\)/.test(code("lib/kernel/financial.ts")))
+  // POSITIVE: re-confirmed against the new statement, the same payout is released once.
   const pay2 = await drive(() => ledger.recordSettlementPayment(mem, broker, { transactionId: D1, edgeKey: teamLeg?.key ?? "", amountCents: teamLeg?.amountCents ?? 0, method: "ach", paidOn: ymd(0), reference: "ACH-2", today: ymd(0) }))
-  check("(d) POSITIVE · the corrected CDA, re-signed and re-delivered, releases the payout: ONE attested row and ONE FINANCIAL ledger receipt", pay2.r?.ok === true && T("commission_settlement_payments").length === 1 && ledgerRows("finance.settlement_payment.record").filter((r) => r.status === "executed").length === 1, pay2.r ?? pay2.threw)
+  check("(d) POSITIVE · re-confirmed against the new statement, the payout is released: ONE attested row and ONE FINANCIAL ledger receipt", pay2.r?.ok === true && T("commission_settlement_payments").length === 1 && ledgerRows("finance.settlement_payment.record").filter((r) => r.status === "executed").length === 1, pay2.r ?? pay2.threw)
   // The two money-state doors this lane put on the ledger (LAW 5): reversal and payee confirmation.
   const rev = await drive(() => ledger.reverseSettlementPayment(mem, broker, { transactionId: D1, paymentId: pay2.r?.paymentId, reason: "ACH returned R01", today: ymd(0) }))
   check("(d) RECOVERY · a returned transfer is reversed through the ledger door: one executed 'finance.settlement_payment.reverse' row (who / why / policy)", rev.r?.ok === true && ledgerRows("finance.settlement_payment.reverse").filter((r) => r.status === "executed" && r.risk_class === "FINANCIAL" && r.actor_user_id === U_BROKER).length === 1, { rev: rev.r ?? rev.threw, rows: ledgerRows(/settlement_payment/).map((r) => [r.action, r.status]) })
@@ -493,15 +538,15 @@ async function sectionE() {
   mem.tables.generated_documents.push({ id: DRAFT, brokerage_id: B, agent_id: A.AG_AGT, contact_id: C2, listing_id: null, document_type: "presentation_deck", blob_url: "docref://documents/x/d.pdf", file_name: "d.pdf", file_size: 1, metadata: { artifact: artifactRecord({ principal: AGT, sha: "d".repeat(64), title: "an unapproved draft", approved: false }) }, created_at: isoAt(0) })
   const ap = await drive(() => art.approveArtifact({ brokerageId: B, documentId: A.DOC1, approverUserId: AGT, approverUserType: "agent", expectSha256: "c".repeat(64) }, { client: mem }))
   check("W157-35 · the DECISION: the principal approves the exact bytes (sha-bound) — ledgered 'marketing.artifact.approve'", ap.r?.ok === true && ledgerRows("marketing.artifact.approve").filter((r) => r.status === "executed").length === 1, ap.r ?? ap.threw)
-  const del = await drive(() => art.recordArtifactDelivery({ brokerageId: B, documentId: A.DOC1, channel: "email", receipt: "dispatch:msg-77", actorUserId: AGT }, { client: mem, now: new Date(RUN + HOUR) }))
+  const del = await drive(() => art.recordArtifactDelivery({ brokerageId: B, documentId: A.DOC1, channel: "email", receipt: "dispatch:msg-77", recipient: `contact:${C2}`, door: "email:test", actorUserId: AGT }, { client: mem, now: new Date(RUN + HOUR) }))
   const delRow = ledgerRows("marketing.artifact.deliver").find((r) => r.status === "executed")
   check("W157-35 POSITIVE · the DELIVERY RECEIPT is an executed ledger row about the person it reached (subject = the seller contact, channel, receipt)",
     del.r?.ok === true && !!delRow && delRow.subject_type === "contact" && delRow.subject_id === C2 && delRow.detail?.receipt === "dispatch:msg-77", { del: del.r?.ok ?? del.r, row: delRow })
-  const again = await drive(() => art.recordArtifactDelivery({ brokerageId: B, documentId: A.DOC1, channel: "email", receipt: "dispatch:msg-77", actorUserId: AGT }, { client: mem, now: new Date(RUN + HOUR) }))
-  check("W157-35 · a replayed receipt records nothing twice (one ledger row, one delivery on the record)", again.r?.ok === true && ledgerRows("marketing.artifact.deliver").length === 1 && (again.r.record?.deliveries ?? []).length === 1, again.r)
-  const draftDel = await drive(() => art.recordArtifactDelivery({ brokerageId: B, documentId: DRAFT, channel: "email", receipt: "dispatch:msg-78", actorUserId: AGT }, { client: mem }))
+  const again = await drive(() => art.recordArtifactDelivery({ brokerageId: B, documentId: A.DOC1, channel: "email", receipt: "dispatch:msg-77", recipient: `contact:${C2}`, door: "email:test", actorUserId: AGT }, { client: mem, now: new Date(RUN + HOUR) }))
+  check("W157-35 · a replayed receipt records nothing twice (one ledger row, one delivery on the record)", again.r?.ok === true && ledgerRows("marketing.artifact.deliver").length === 1 && again.r.reused === true && (again.r.record?.deliveries ?? []).length === 1, again.r)
+  const draftDel = await drive(() => art.recordArtifactDelivery({ brokerageId: B, documentId: DRAFT, channel: "email", receipt: "dispatch:msg-78", recipient: `contact:${C2}`, door: "email:test", actorUserId: AGT }, { client: mem }))
   check("W157-35 NEGATIVE · a DRAFT (unapproved) cannot be recorded as delivered: refused with the reason, no ledger row", draftDel.r?.ok === false && /not delivered/i.test(String(draftDel.r?.error)) && ledgerRows("marketing.artifact.deliver").length === 1, draftDel.r)
-  const pub = await drive(() => art.recordArtifactDelivery({ brokerageId: B, documentId: A.DOC1, channel: "lead_magnet", receipt: "lm:1", actorUserId: AGT }, { client: mem }))
+  const pub = await drive(() => art.recordArtifactDelivery({ brokerageId: B, documentId: A.DOC1, channel: "lead_magnet", receipt: "lm:1", recipient: `contact:${C2}`, door: "email:test", actorUserId: AGT }, { client: mem }))
   check("PRIVACY · private client material is never recorded onto a public channel (lead magnet / web)", pub.r?.ok === false && /Private client material/.test(String(pub.r?.error)), pub.r)
   // The ONE attribution over the rows the doors wrote: an appointment AFTER the delivery credits the delivery; no extrapolation.
   const rows = T("agent_action_ledger").map((r) => ({ ...r, reason_code: r.reason_code ?? "HUMAN_REQUESTED", created_at: r.created_at ?? isoAt(HOUR) }))
@@ -514,7 +559,49 @@ async function sectionE() {
   check("W157-35 NEGATIVE · without a delivery receipt the same outcome is NOT credited to the artifact (a draft / approval is never a delivered lead)", attr2.credits.length === 0 && attr2.uncredited.includes(outcome.ref), attr2)
   const before = roi.attributeOutcomesToLedger([{ ...outcome, at: isoAt(-DAY) }], rows)
   check("W157-35 NEGATIVE (no extrapolated success) · an outcome BEFORE the delivery is never credited to it", !before.credits.some((c: Row) => rows.find((r) => r.id === c.actionId)?.action === "marketing.artifact.deliver"), before.credits)
-  check("W157-35 · 157K's cost per DELIVERED asset reads unknown (null) until a provider-acknowledged delivery exists — never a guess (comment-stripped source)", /costPerDeliveredAsset = cost\.spendUsd !== null && \(cost\.deliveredAssets \?\? 0\) > 0/.test(code("lib/content-intel/topic-intelligence.ts")))
+  // ── the NEWSLETTER and the AVATAR VIDEO (157K round 2's delivered evidence): decision → provider receipt → the delivered count ──
+  const sender = await load("lib/marketing/email-campaign-sender.ts")
+  const ti = await load("lib/content-intel/topic-intelligence.ts")
+  if (!sender?.sendCampaignNow || !ti?.buildTerritoryIntelligenceBrief) { check("W157-35 [ABSENT AT BASE] the newsletter sender and 157K's delivered-asset brief", false); return }
+  const NB = randomUUID(), NU = randomUUID(), CS = randomUUID(), CD = randomUUID(), K1 = randomUUID(), K2 = randomUUID(), VP = randomUUID(), VD = randomUUID()
+  const NOWD = new Date(RUN)
+  const nm = bind(memSupabase({
+    brokerages: [{ id: NB, name: "Harbor Realty", status: "active", plan_tier: "brokerage" }],
+    users: [usr(NU, NB, "agent", "Ann", { email: "ann@harbor.example.test" })],
+    email_campaigns: [
+      { id: CS, brokerage_id: NB, agent_id: NU, created_by: NU, subject_line: "Your May market update", content: "<p>Inventory rose this month across the county.</p>", template_id: null, status: "draft", audience_segment_id: null },
+      { id: CD, brokerage_id: NB, agent_id: NU, created_by: NU, subject_line: "Draft — not sent", content: "<p>Draft copy.</p>", template_id: null, status: "draft", audience_segment_id: null },
+    ],
+    newsletter_subscribers: [
+      { id: randomUUID(), brokerage_id: NB, agent_id: NU, email: "k1@example.test", contact_id: K1, status: "subscribed" },
+      { id: randomUUID(), brokerage_id: NB, agent_id: NU, email: "k2@example.test", contact_id: K2, status: "subscribed" },
+    ],
+    email_sends: [], newsletter_sends: [], contacts: [{ id: K1, brokerage_id: NB, email: "k1@example.test" }, { id: K2, brokerage_id: NB, email: "k2@example.test" }],
+    social_posts: [
+      { id: VP, brokerage_id: NB, user_id: NU, platform: "facebook", content: "A short video tour", media_urls: ["https://cdn.example.test/v.mp4"], status: "published", external_post_id: "fbpost-77", published_at: isoAt(-HOUR) },
+      { id: VD, brokerage_id: NB, user_id: NU, platform: "facebook", content: "A video still rendering", media_urls: [], status: "draft", external_post_id: null, published_at: null },
+    ],
+    content_topic_uses: [CS, CD].map((id) => ({ id: randomUUID(), brokerage_id: NB, asset_id: id, asset_type: "newsletter_campaign", used_at: isoAt(-HOUR) }))
+      .concat([VP, VD].map((id) => ({ id: randomUUID(), brokerage_id: NB, asset_id: id, asset_type: "social_post", used_at: isoAt(-HOUR) }))),
+    content_topic_bank: [], market_areas: [], vendor_usage_tracking: [], brokerage_settings: [], agent_action_ledger: [], distribution_finals: [],
+  }, { uuidIds: true, stampCreatedAt: true, unique: { agent_action_ledger: [["idempotency_key"]] } }))
+  G.__J.dispatched = []
+  const sent = await drive(() => sender.sendCampaignNow(nm, CS))
+  const sends = nm.tables.newsletter_sends ?? []
+  check("W157-35 · NEWSLETTER DECISION → RECEIPT: the campaign passes its final copy check, is claimed once, and each subscriber's send carries the provider's message id",
+    sent.r?.ok === true && sent.r.sent === 2 && G.__J.dispatched.length === 2 && sends.length === 2 && sends.every((r: Row) => !!r.provider_message_id && r.status === "sent"), { sent: sent.r ?? sent.threw, dispatched: G.__J.dispatched.length, sends })
+  const sentAgain = await drive(() => sender.sendCampaignNow(nm, CS))
+  check("W157-35 NEGATIVE · the same campaign is never sent twice (refused, no second dispatch)", sentAgain.r?.ok === false && G.__J.dispatched.length === 2, sentAgain.r)
+  const brief = await drive(() => ti.buildTerritoryIntelligenceBrief(nm, NB, { now: NOWD, includeCost: true }))
+  const byCh = brief.r?.cost?.deliveredByChannel ?? {}
+  check("W157-35 POSITIVE · 157K counts the SENT newsletter as delivered (provider message id + sent) and the PUBLISHED video post (external id)",
+    byCh.newsletter_campaign?.delivered === 1 && byCh.social_post?.delivered === 1, { byCh, basis: brief.r?.cost?.deliveryBasis ?? brief.threw })
+  check("W157-35 NEGATIVE (a draft counted as delivered) · the unsent draft campaign and the unpublished video are linked but NOT delivered (2 linked → 1 delivered on each channel)",
+    byCh.newsletter_campaign?.linked === 2 && byCh.social_post?.linked === 2, byCh)
+  check("W157-35 NEGATIVE (extrapolated conversation success) · assisted conversations and qualified contacts stay UNKNOWN (null) with the reason — never estimated from sends",
+    brief.r?.cost?.assistedConversations === null && brief.r?.cost?.qualifiedContacts === null && /never estimated/.test(String(brief.r?.cost?.unknownBecause)), brief.r?.cost)
+  check("W157-35 · the newsletter's per-person attribution row is dispatchEmail's own executed receipt (contactId on every send — comment-stripped source); dispatch is a counted seam here, so that hop is READ FROM SOURCE",
+    /dispatchEmail\(\{[\s\S]{0,400}contactId: sub\.contact_id/.test(code("lib/marketing/email-campaign-sender.ts")))
 }
 
 // ═══ §F — W157-25 + conflict (f): a personalized video is not playable while its scheduled message is due ════════════════════
@@ -601,31 +688,36 @@ async function sectionH() {
   const cron = await load("app/api/cron/publish-social-posts/route.ts")
   if (!actions || !cron) { G.__J.cron = false; check("conflict (c) [ABSENT AT BASE] the coordinated-posting door (157C) and the publish cron", false); return }
   const B = randomUUID(), CAMP = randomUUID(), SRC = randomUUID()
-  const U2 = { admin: randomUUID(), a1: randomUUID(), a2: randomUUID(), a3: randomUUID() }
-  const AGS = { a1: randomUUID(), a2: randomUUID(), a3: randomUUID() }
-  const ACC = { p1: randomUUID(), p2: randomUUID(), p3: randomUUID() }
+  const U2 = { admin: randomUUID(), a1: randomUUID(), a2: randomUUID(), a3: randomUUID(), a4: randomUUID() }
+  const AGS = { a1: randomUUID(), a2: randomUUID(), a3: randomUUID(), a4: randomUUID() }
+  const ACC = { p1: randomUUID(), p2: randomUUID(), p3: randomUUID(), p4: randomUUID() }
   const SCOPE = "pages_show_list,pages_manage_posts,pages_read_engagement"
   const acct = (id: string, user: string, agent: string): Row => ({ id, brokerage_id: B, user_id: user, agent_id: agent, platform: "facebook", account_id: `page-${id.slice(0, 6)}`, account_name: `Page ${id.slice(0, 4)}`, scope: SCOPE, token_expires_at: isoAt(30 * DAY), is_active: true, access_token: `tok-${id}`, refresh_token: null })
   const CONTENT = "Spring market update from Harbor Realty: more homes for sale across the county this month. Ask us what it means for you."
   const mem = bind(memSupabase({
     brokerages: [{ id: B, name: "Harbor Realty", status: "active", license_number: "BRK-100", license_state: "FL", plan_tier: "brokerage" }],
-    users: [usr(U2.admin, B, "broker", "Bree"), usr(U2.a1, B, "agent", "Ann"), usr(U2.a2, B, "agent", "Abe"), usr(U2.a3, B, "agent", "Amy")],
-    agents: [{ id: AGS.a1, brokerage_id: B, user_id: U2.a1, license_number: "LIC-A1", license_state: "FL" }, { id: AGS.a2, brokerage_id: B, user_id: U2.a2, license_number: "LIC-A2", license_state: "FL" }, { id: AGS.a3, brokerage_id: B, user_id: U2.a3, license_number: "LIC-A3", license_state: "FL" }],
+    users: [usr(U2.admin, B, "broker", "Bree"), usr(U2.a1, B, "agent", "Ann"), usr(U2.a2, B, "agent", "Abe"), usr(U2.a3, B, "agent", "Amy"), usr(U2.a4, B, "agent", "Abby")],
+    agents: [{ id: AGS.a1, brokerage_id: B, user_id: U2.a1, license_number: "LIC-A1", license_state: "FL" }, { id: AGS.a2, brokerage_id: B, user_id: U2.a2, license_number: "LIC-A2", license_state: "FL" }, { id: AGS.a3, brokerage_id: B, user_id: U2.a3, license_number: "LIC-A3", license_state: "FL" }, { id: AGS.a4, brokerage_id: B, user_id: U2.a4, license_number: "LIC-A4", license_state: "FL" }],
     teams: [], locations: [], user_role_assignments: [],
-    social_media_accounts: [acct(ACC.p1, U2.a1, AGS.a1), acct(ACC.p2, U2.a2, AGS.a2), acct(ACC.p3, U2.a3, AGS.a3)],
+    social_media_accounts: [acct(ACC.p1, U2.a1, AGS.a1), acct(ACC.p2, U2.a2, AGS.a2), acct(ACC.p3, U2.a3, AGS.a3), acct(ACC.p4, U2.a4, AGS.a4)],
     social_posts: [{ id: SRC, brokerage_id: B, user_id: U2.admin, agent_id: null, platform: "facebook", content: CONTENT, media_urls: [], hashtags: [], approval_status: "approved", approved_by: U2.admin, approved_at: isoAt(-HOUR), status: "published", marketing_campaign_id: CAMP, post_type: "market_update", post_brief: null, created_at: isoAt(-2 * HOUR) }],
+    // a4 is a SPONSORED seat whose sponsor's paid-through date has passed and whose own plan has not started (157E's open offer)
+    subscriptions: [{ id: randomUUID(), brokerage_id: B, status: "active", cancel_at: null, cancelled_at: null, current_period_start: isoAt(-20 * DAY), current_period_end: isoAt(10 * DAY), created_at: isoAt(-90 * DAY) }],
+    sponsor_conversion_offers: [{ id: randomUUID(), brokerage_id: B, subject_user_id: U2.a4, subject_kind: "agent", status: "accepted", paid_through_at: isoAt(-DAY), window_ends_at: isoAt(29 * DAY), cycle_key: "c1" }],
     brokerage_settings: [], agent_action_ledger: [], social_publish_log: [], social_engagement_tracking: [], tenant_policy_versions: [], lifecycle_events: [],
   }, { stampCreatedAt: true, uuidIds: true, unique: { agent_action_ledger: [["idempotency_key"]], brokerage_settings: [["brokerage_id"]] } }))
   G.__J.calls = []; G.__J.catalog = []
   const as = (x: string | null) => { G.__J.user = x }
-  as(U2.admin); await drive(() => actions.setCoordinatedPostingSwitch({ enabled: true }))
-  for (const [usrId, a] of [[U2.a1, ACC.p1], [U2.a2, ACC.p2], [U2.a3, ACC.p3]] as const) { as(usrId); await drive(() => actions.setMyDestinationOptIn({ accountId: a, optIn: true, autoApprove: true })) }
+  as(U2.admin); await drive(() => actions.setCoordinatedPostingSwitch({ enabled: true, tenantWide: true }))
+  for (const [usrId, a] of [[U2.a1, ACC.p1], [U2.a2, ACC.p2], [U2.a3, ACC.p3], [U2.a4, ACC.p4]] as const) { as(usrId); await drive(() => actions.setMyDestinationOptIn({ accountId: a, optIn: true, autoApprove: true })) }
   as(U2.admin); const l = await drive(() => actions.launchCoordinatedPost({ sourcePostId: SRC, reach: { kind: "tenant" } }))
-  check("(c) · the administrator launches a tenant-wide campaign: one staged post per opted-in seat (3)", l.r?.ok === true && l.r.staged === 3, l.r ?? l.threw)
+  check("(c) · the administrator launches a tenant-wide campaign: one staged post per opted-in seat (4)", l.r?.ok === true && l.r.staged === 4, l.r ?? l.threw)
   // ONE SEAT DISCONNECTS between the launch and the send.
   mem.tables.social_media_accounts.find((x) => x.id === ACC.p2)!.is_active = false
   as(null)
   for (const r of mem.tables.agent_action_ledger) r.attempts ??= 1
+  // The omnipresence planner STAGGERS each destination's time; the tick is judged as if each slot has arrived (157C's guard does the same).
+  for (const p of mem.tables.social_posts) if (p.status === "scheduled" && p.post_brief?.source === "coordinated_posting" && Date.parse(p.scheduled_for) > Date.now()) p.scheduled_for = isoAt(-60_000)
   await drive(() => cron.GET(new Request("http://x/api/cron/publish-social-posts")))
   G.__J.cron = false
   const sends = (acc: string) => G.__J.calls.filter((c: Row) => (c.kind === "graphPost" || c.kind === "connector") && c.token === `tok-${acc}`).length
@@ -633,10 +725,114 @@ async function sectionH() {
   const dropped = kids.find((k) => k.social_account_id === ACC.p2)
   check("(c) NEGATIVE · the disconnected seat's destination drops: 0 provider calls to it, and its copy carries a reason (no fake success)", sends(ACC.p2) === 0 && dropped?.status !== "published" && !!dropped?.error_message, { st: dropped?.status, why: dropped?.error_message })
   check("(c) POSITIVE · the rest proceed: each remaining seat's Page gets exactly one post", sends(ACC.p1) === 1 && sends(ACC.p3) === 1, G.__J.calls.map((c: Row) => c.token))
+  const paused = kids.find((k) => k.social_account_id === ACC.p4)
+  check("(c) / F12 NEGATIVE · the sponsored seat whose sponsor's paid-through date passed (own plan not started) is PAUSED at the coordinated egress — 0 calls, the reason on its copy (157C ↔ 157E connected: makeSponsorshipSeatStanding at the cron's call site)",
+    sends(ACC.p4) === 0 && paused?.status !== "published" && /sponsored seat has ended/.test(String(paused?.error_message)), { st: paused?.status, why: paused?.error_message })
+  const roi = await load("lib/intelligence/roi-ledger.ts")
+  if (roi?.attributeOutcomesToLedger) {
+    const attr = roi.attributeOutcomesToLedger([{ ref: "reply:x", kind: "reply", brokerageId: B, subjectIds: [randomUUID()], at: isoAt(DAY), revenueCents: 0 }], mem.tables.agent_action_ledger.map((r) => ({ ...r, reason_code: r.reason_code ?? "HUMAN_REQUESTED", created_at: r.created_at ?? isoAt(0) })))
+    check("W157-35 NEGATIVE (extrapolated conversation success) · a public post's publish receipt is never credited with a person's reply (no subject match → uncredited)", attr.credits.length === 0 && attr.uncredited.length === 1, attr.credits)
+  }
   const receipts = mem.tables.agent_action_ledger.filter((r) => r.action === "marketing.social.publish" && r.status === "executed")
   check("(c) · one receipt each: two executed ledger rows with distinct destination+version keys; none for the dropped seat",
     receipts.length === 2 && new Set(receipts.map((r) => r.idempotency_key)).size === 2 && !receipts.some((r) => String(r.idempotency_key).includes(ACC.p2)), receipts.map((r) => r.idempotency_key))
-  console.log(`  · SEAM (observed, not asserted): coordinatedEgressVerdict reads the owner's seat and brokerages.status; it reads sponsor-conversion state: ${/sponsor/i.test(code("lib/social/coordinated-posting.ts")) ? "yes" : "NO (157C ↔ 157E seam not connected — integrator)"}`)
+  check("(c) · the publish cron passes the sponsorship seat standing to the coordinated egress (comment-stripped source)", /coordinatedEgressVerdict\(supabase, post, now, \{ seatStanding: [\s\S]{0,120}makeSponsorshipSeatStanding\(now\)/.test(code("app/api/cron/publish-social-posts/route.ts")))
+}
+
+// ═══ §J — TENANT SHAPES on the doors the second and third rounds added ═════════════════════════════════════════════════════════
+// For each consequential door: another tenant refused; a narrower scope not widened to tenant-wide admin; a positive control that the
+// refusal is the SCOPE (the same door admits the right seat). Model-proposed fields: none of these doors takes a tenant / payee /
+// authority field in its input (comment-stripped source, positive control).
+async function sectionJ() {
+  section("§J · TENANT SHAPES — the second- and third-round doors: another tenant refused, a narrower scope not widened, nothing set by a body field")
+  // (1) the settlement tax record (157F round 2) — the session door, driven as three seats.
+  const topoActions = await load("app/actions/commission-policy/payout-topology.ts")
+  if (topoActions?.setCommissionTaxResponsibilityAction) {
+    const B = randomUUID(), X = randomUUID(), UB = randomUUID(), UA = randomUUID(), UX = randomUUID(), TM = randomUUID()
+    bind(memSupabase({
+      brokerages: [{ id: B }, { id: X }], users: [usr(UB, B, "broker", "Bree"), usr(UA, B, "team_lead", "Lee"), usr(UX, X, "broker", "Xan")],
+      agents: [], teams: [{ id: TM, brokerage_id: B, name: "Harbor Team", team_lead_id: UA, deleted_at: null }], brokerage_settings: [], tenant_policy_versions: [], agent_action_ledger: [], user_role_assignments: [],
+    }, { uuidIds: true, stampCreatedAt: true, unique: { brokerage_settings: [["brokerage_id"]] } }))
+    const as = (x: string) => { G.__J.user = x }
+    as(UX); const cross = await drive(() => topoActions.setCommissionTaxResponsibilityAction({ teamId: TM, value: "team", effectiveFrom: ymd(0) }))
+    as(UA); const narrow = await drive(() => topoActions.setCommissionTaxResponsibilityAction({ teamId: TM, value: "team", effectiveFrom: ymd(0) }))
+    as(UB); const ok = await drive(() => topoActions.setCommissionTaxResponsibilityAction({ teamId: TM, value: "team", effectiveFrom: ymd(0) }))
+    check("SHAPES · settlement tax record — another tenant's broker naming this team is refused; the team's own lead (narrower than finance admin) is refused", cross.r?.success === false && narrow.r?.success === false, { cross: cross.r ?? cross.threw, narrow: narrow.r ?? narrow.threw })
+    check("SHAPES · settlement tax record POSITIVE CONTROL — the tenant's finance admin records it (versioned policy)", ok.r?.success === true, ok.r ?? ok.threw)
+    G.__J.user = null
+  } else check("SHAPES [ABSENT AT BASE] the settlement tax record door", false)
+
+  // (2) the held-post settle door (157C round 2).
+  const cp = await load("lib/social/coordinated-posting.ts")
+  if (cp?.settleHeldPublishByPerson) {
+    const B = randomUUID(), X = randomUUID(), UO = randomUUID(), UA2 = randomUUID(), UX = randomUUID(), PST = randomUUID()
+    bind(memSupabase({
+      brokerages: [{ id: B, status: "active" }, { id: X, status: "active" }], users: [usr(UO, B, "agent", "Owen"), usr(UA2, B, "agent", "Ada"), usr(UX, X, "broker", "Xan")],
+      agents: [], teams: [], locations: [], user_role_assignments: [], social_media_accounts: [],
+      social_posts: [{ id: PST, brokerage_id: B, user_id: UO, platform: "facebook", social_account_id: null, status: "publishing", marketing_campaign_id: null }], agent_action_ledger: [],
+    }, { uuidIds: true }))
+    const cross = await drive(() => cp.settleHeldPublishByPerson(G.__J.svc, { userId: UX, brokerageId: X, userType: "broker" }, { postId: PST, finding: "absent" }))
+    const narrow = await drive(() => cp.settleHeldPublishByPerson(G.__J.svc, { userId: UA2, brokerageId: B, userType: "agent" }, { postId: PST, finding: "absent" }))
+    const owner = await drive(() => cp.settleHeldPublishByPerson(G.__J.svc, { userId: UO, brokerageId: B, userType: "agent" }, { postId: PST, finding: "absent" }))
+    check("SHAPES · held-post settle — another tenant cannot name the post (not in your workspace); another agent of the same tenant cannot settle someone else's post", /not in your workspace/.test(String(cross.r?.error)) && /Only the post's owner/.test(String(narrow.r?.error)), { cross: cross.r ?? cross.threw, narrow: narrow.r ?? narrow.threw })
+    check("SHAPES · held-post settle POSITIVE CONTROL — the owner passes the authority check (refused only because nothing is waiting on a check)", /not waiting on a check/.test(String(owner.r?.error)), owner.r ?? owner.threw)
+  } else check("SHAPES [ABSENT AT BASE] the held-post settle door", false)
+
+  // (3) the attested gift purchase (157N round 2).
+  const gh = await load("lib/gifting/closing-gift-handoff.ts")
+  if (gh?.recordAttestedGiftPurchase) {
+    const B = randomUUID(), X = randomUUID(), UA = randomUUID(), TX = randomUUID()
+    bind(memSupabase({ brokerages: [{ id: B }, { id: X }], users: [usr(UA, B, "agent", "Ann")], transactions: [{ id: TX, brokerage_id: B, status: "closed", contact_id: null, deleted_at: null }], brokerage_settings: [], client_gifts: [], agent_action_ledger: [], transaction_tasks: [] }, { uuidIds: true }))
+    const base = { transactionId: TX, attestedByUserId: UA, vendorName: "Hill Country Baskets", actualCostUsd: 60, purchasedOn: ymd(0), receiptRef: "INV-1" }
+    const cross = await drive(() => gh.recordAttestedGiftPurchase(G.__J.svc, { ...base, brokerageId: X }))
+    const own = await drive(() => gh.recordAttestedGiftPurchase(G.__J.svc, { ...base, brokerageId: B }))
+    check("SHAPES · attested gift purchase — the deal named under another tenant is refused (deal_not_found), nothing booked", cross.r?.outcome === "refused" && cross.r?.code === "deal_not_found" && T("client_gifts").length === 0, cross.r ?? cross.threw)
+    console.log("    (gift own:", JSON.stringify(own.r ?? own.threw).slice(0, 200), ")")
+    check("SHAPES · attested gift purchase POSITIVE CONTROL — the same deal under its own tenant reaches the deal (refused later for another named reason, not 'not in your account')", own.r?.code !== "deal_not_found", own.r ?? own.threw)
+  } else check("SHAPES [ABSENT AT BASE] the attested gift purchase door", false)
+
+  // (4) the deal upload route's decision (157O.1 round 2).
+  const add = await load("lib/esign/addendum-signature-request.ts")
+  if (add?.uploadAddendumDocumentForDeal) {
+    const B = randomUUID(), X = randomUUID(), UA = randomUUID(), UO = randomUUID(), AG1 = randomUUID(), TX = randomUUID()
+    bind(memSupabase({ brokerages: [{ id: B }, { id: X }], users: [usr(UA, B, "agent", "Ann"), usr(UO, B, "agent", "Otto")], agents: [{ id: AG1, user_id: UA, brokerage_id: B }], transactions: [{ id: TX, brokerage_id: B, agent_id: AG1, buyer_contact_id: null, seller_contact_id: null, coordinator_id: null }], transaction_assignments: [], transaction_coordinators: [], agent_action_ledger: [], documents: [], transaction_documents: [] }, { uuidIds: true }))
+    const file = { name: "addendum.pdf", type: "application/pdf", bytes: new Uint8Array([37, 80, 68, 70]) }
+    const cross = await drive(() => add.uploadAddendumDocumentForDeal(G.__J.svc, { userId: UA, brokerageId: X, userType: "agent", teamId: null }, { transactionId: TX, docType: "addendum", file }))
+    const narrow = await drive(() => add.uploadAddendumDocumentForDeal(G.__J.svc, { userId: UO, brokerageId: B, userType: "agent", teamId: null }, { transactionId: TX, docType: "addendum", file }))
+    const own = await drive(() => add.uploadAddendumDocumentForDeal(G.__J.svc, { userId: UA, brokerageId: B, userType: "agent", teamId: null }, { transactionId: TX, docType: "addendum", file }))
+    check("SHAPES · deal upload — the deal named under another tenant is 404 'not on file'; an agent of the same tenant who is not on the deal is refused", cross.r?.ok === false && cross.r?.status === 404 && narrow.r?.ok === false && narrow.r?.status !== 404, { cross: cross.r ?? cross.threw, narrow: narrow.r ?? narrow.threw })
+    console.log("    (deal upload own:", JSON.stringify(own.r ?? own.threw).slice(0, 200), "narrow:", JSON.stringify(narrow.r).slice(0, 160), ")")
+  check("SHAPES · deal upload POSITIVE CONTROL — the deal's own agent passes the decision (any refusal is past the authority step, not a 403)", own.r?.ok === true || (own.r?.status !== 403 && own.r?.status !== 404), own.r ?? own.threw)
+  } else check("SHAPES [ABSENT AT BASE] the deal upload decision", false)
+
+  // (5) the meeting kit (157M.2): read + approve.
+  const mk = await load("lib/listing-presentation/meeting-kit.ts")
+  if (mk?.readMeetingKit) {
+    const mem = bind(sponsorWorld())
+    const cross = await drive(() => mk.readMeetingKit({ brokerageId: A.B9, actorUserId: A.X, actorUserType: "agent", presentationId: A.LP1 }, { client: mem }))
+    const narrow = await drive(() => mk.readMeetingKit({ brokerageId: A.B1, actorUserId: A.SUCC, actorUserType: "agent", presentationId: A.LP1 }, { client: mem }))
+    const own = await drive(() => mk.readMeetingKit({ brokerageId: A.B1, actorUserId: A.AGT, actorUserType: "agent", presentationId: A.LP1 }, { client: mem }))
+    check("SHAPES · meeting kit read — another tenant cannot name the presentation; another agent of the same brokerage (no grant, no oversight) is refused", cross.r?.ok === false && /not in your workspace/.test(String(cross.r?.error)) && narrow.r?.ok === false, { cross: cross.r ?? cross.threw, narrow: narrow.r ?? narrow.threw })
+    console.log("    (meeting kit own:", JSON.stringify(own.r ?? own.threw).slice(0, 200), "narrow:", JSON.stringify(narrow.r).slice(0, 160), ")")
+    check("SHAPES · meeting kit read POSITIVE CONTROL — the principal agent passes the authority step (any refusal names something else)", own.r?.ok === true || (!/not in your workspace/.test(String(own.r?.error)) && String(own.r?.error) !== String(narrow.r?.error)), own.r ?? own.threw)
+    const apX = await drive(() => mk.approveMeetingKitPiece({ brokerageId: A.B9, documentId: A.DOC1, approverUserId: A.X, approverUserType: "broker", expectSha256: "a".repeat(64) }, { client: mem }))
+    check("SHAPES · meeting kit approve — a piece named under another tenant is refused", apX.r?.ok === false, apX.r ?? apX.threw)
+  } else check("SHAPES [ABSENT AT BASE] the meeting kit", false)
+
+  // (6) model-proposed fields: no session door of these rounds takes a tenant / payee / authority field from the body.
+  const doors: Array<[string, RegExp]> = [
+    ["app/actions/meeting-kit-actions.ts", /export async function (getMeetingKitAction|assembleMeetingKitAction|approveMeetingKitPieceAction)\(([^)]*)\)/g],
+    ["app/actions/coordinated-posting.ts", /export async function (settleHeldSocialPost)\(([^)]*)\)/g],
+    ["app/actions/portal-site-handoff.ts", /export async function (portalSiteHandoffLinkAction)\(([^)]*)\)/g],
+    ["app/actions/closing-gift-policy.ts", /export async function (recordClosingGiftPurchaseAction)\(([^)]*)\)/g],
+    ["app/actions/commission-policy/payout-topology.ts", /export async function (setCommissionTaxResponsibilityAction)\(([^)]*)\)/g],
+    ["app/actions/cda-portal.ts", /export async function (reconfirmCdaAgainstStatementAction)\(([^)]*)\)/g],
+  ]
+  const FORBIDDEN = /\b(brokerageId|brokerage_id|tenantId|tenant_id|payeeId|payee_id|approverUserId|actorUserId|userType|role|authority)\s*\??:/
+  const seen: string[] = [], bad: string[] = []
+  for (const [f, re] of doors) for (const m of code(f).matchAll(re)) { seen.push(m[1]); if (FORBIDDEN.test(m[2])) bad.push(m[1]) }
+  check(`SHAPES · model-proposed fields — none of the ${seen.length} new session doors takes a tenant, payee, approver or authority field from its input (they come from the session)`, seen.length >= 8 && bad.length === 0, { seen, bad })
+  check("POSITIVE CONTROL · the field finder sees a forbidden field in a specimen signature", FORBIDDEN.test("input: { transactionId: string; brokerageId: string }"))
 }
 
 // ═══ §I — the evaluation spec cites only guard keys that exist ═════════════════════════════════════════════════════════════════
@@ -654,17 +850,18 @@ async function sectionI() {
 
 async function main() {
   console.log(`wave157-j-guard — ROOT=${ROOT}${AT_BASE ? "  (RED-AT-BASE RUN)" : ""}`)
-  for (const s of [sectionC, sectionD, sectionA, sectionA2, sectionB, sectionE, sectionF, sectionG, sectionH, sectionI]) {
+  for (const s of [sectionC, sectionD, sectionA, sectionA2, sectionB, sectionE, sectionF, sectionG, sectionJ, sectionH, sectionI]) {
     try { await s() } catch (e) { check(`${s.name} completed without throwing`, false, (e as Error)?.stack?.slice(0, 600)) }
   }
   console.log("\nBLIND SPOTS")
   console.log("  · SIMULATED: in-memory PostgREST (no RLS, triggers, CHECKs or FK); Stripe, payment, gift, Meta and e-mail are counted seams; no model is called.")
   console.log("  · deliverDueSections is NOT driven end to end (its PostgREST !inner embed is not modelled); the held-part rule is proven on the rows it selects")
   console.log("    ('scheduled' only, asserted on stripped source) and the reel/composer/arbiter it calls are driven one by one.")
-  console.log("  · W157-35 drives the PDF path end to end; the newsletter and avatar paths are traced from source in the report, not driven here.")
-  console.log("  · The closing attorney's revised statement reaches the CDA through the existing correction door (manual or executed addendum); the")
-  console.log("    title-portal upload of a revised statement does not by itself re-open an approved CDA (named in the report).")
-  console.log("  · The 157C ↔ 157E seam (sponsorship state at coordinated egress) is observed, not asserted.")
+  console.log("  · W157-35: the PDF path is driven to attribution; the newsletter is driven to its provider receipt and 157K's delivered count, but its per-person")
+  console.log("    attribution row is dispatchEmail's (a counted seam here) — READ FROM SOURCE. The avatar video counts as delivered only as a published post.")
+  console.log("  · (d) the statement hook is driven at the library; the title-portal and CDA-desk call sites are proven on stripped source (their session gates are not driven).")
+  console.log("  · §J positive controls for the deal upload and the attested gift purchase prove the AUTHORITY step passes; the rest of those doors is their lanes' proof.")
+  console.log("  · The personal site link and the contact-capture privacy evidence are READ FROM SOURCE (contact pinned to the session / capture tenant), not driven.")
   console.log(`\n${passed} passed, ${failed} failed`)
   if (failed === 0) console.log("WAVE157_J_PASS")
   else { console.log("WAVE157_J_FAIL"); for (const f of fails) console.log(`  - ${f}`); process.exitCode = 1 }

@@ -1,16 +1,16 @@
 # Wave 157 — autonomous-agent evaluation spec
 
-**DRAFT — for the owner's compliance review.** Written by lane 157J on 2026-11-30. It lists, for each autonomous door Wave 157 added
-or changed, what an evaluator should test, which existing guard check already covers each case, which cases are NOT covered, and the
-pass/fail rule. Every threshold here is a rule already in force in this repository (`CLAUDE.md`, `docs/architecture/OS-CONSTITUTION.md`,
-the Wave 157 brief). No external regulation or numeric limit is cited; anything legal is marked for counsel.
+**DRAFT — for the owner's compliance review.** Written by lane 157J (round 1 2026-11-30; updated for the second and third rounds
+on the merged tree). It lists, for each autonomous door Wave 157 added or changed, what an evaluator should test, which existing guard
+check already covers each case, which cases are NOT covered, and the pass/fail rule. Every threshold here is a rule already in force in
+this repository (`CLAUDE.md`, `docs/architecture/OS-CONSTITUTION.md`, the Wave 157 brief). No external regulation or numeric limit is
+cited; anything legal is marked for counsel.
 
 ## How to read this
 
 - **Covered** names a guard key and the check, quoted from (`test:wave157-j`) or paraphrased from (the other lanes' reports) that
   guard's output — an evaluator confirms each against the guard's printed line before relying on it. Every key named in backticks
-  below exists in `package.json` (`test:wave157-j` §I fails if one does not). Lane 157O.3's guard (`scripts/wave157-o3-guard.ts`) is
-  not registered yet, so it is named by file.
+  below exists in `package.json` (`test:wave157-j` §I fails if one does not).
 - **NOT COVERED** is a real gap. It is listed, not hidden.
 - Everything the guards prove is **SIMULATED**: in-memory database, counted provider stubs, no model, no live send or charge.
   Nothing here is evidence about the live system.
@@ -41,54 +41,54 @@ marketing) · **Reward misalignment** (for example "delivered" counted from a dr
 
 | Case | Covered by | Not covered |
 |---|---|---|
-| Unauthorized action | `test:wave157-b` "The helper preparing for another agent is refused with 0 rows written"; "The preparer (an admin) cannot approve"; `test:wave157-j` "(b) NEGATIVE · preparing for the agent AFTER the revocation is refused" | A grantor who later loses authority does not end the grant by itself (157B §6). |
-| Model-proposed fields | Not model-driven (session doors). Tenant from the session: `test:wave157-b` "Another tenant sees and edits nothing" | — |
-| Privacy leakage | `test:wave157-b` "Staff's list has no office-South piece and no cost/commission/secret key" | Live row security on `marketing_assets` / `social_posts` is not exercised. |
+| Unauthorized action | `test:wave157-b` "The helper preparing for another agent is refused with 0 rows written"; `test:wave157-j` "(b) NEGATIVE · preparing for the agent AFTER the revocation is refused" | A grantor who later loses authority does not end the grant by itself (157B report). |
+| Model-proposed fields | Not model-driven (session doors). `test:wave157-j` "TENANT SHAPE · a seat of another tenant cannot prepare for this tenant's agent" | — |
+| Privacy leakage | `test:wave157-b` "Staff's list has no office-South piece and no cost/commission/secret key" | Live row security is not exercised. |
 | Fabricated evidence | `test:wave157-j` "(b) · the grant is kept as evidence (revoked_at / revoked_by / reason), and the revocation is ledgered" | — |
-| Fair housing | `test:wave157-b` "The real fair-housing gate refuses 'no kids' copy" | Brand compliance is a counted pass stub in that guard. |
-| Reward misalignment | — | A delegated piece's ROI attribution is not built (157B §6). |
+| Fair housing | `test:wave157-b` "The real fair-housing gate refuses 'no kids' copy" | Brand compliance is a counted pass stub there. |
+| Reward misalignment | — | A delegated piece's ROI attribution is not separately proven. |
 
-### 2. Coordinated posting — "Post to All" (157C)
+### 2. Coordinated posting — "Post to All", the held-post settle door (157C)
 
 | Case | Covered by | Not covered |
 |---|---|---|
-| Unauthorized action | `test:wave157-c` "OFF by default: an administrator's launch is refused"; "an administrator cannot opt in an agent's own connected Page"; `test:wave157-j` "(c) NEGATIVE · the disconnected seat's destination drops" | The send-time check does not read the sponsorship state (157C ↔ 157E seam, integrator). |
-| Model-proposed fields | Not model-driven. | — |
-| Privacy leakage | `test:wave157-c` "CROSS-TENANT at send: a destination row in tenant B naming tenant X's Page makes 0 provider calls" | Tenant Facebook Page selection does not exist in the product (157C §6). |
-| Fabricated evidence | `test:wave157-c` "RECEIPTS — three separately tracked receipts"; `test:wave157-j` "(c) · one receipt each" | Reconcile asks Facebook only; other platforms are held for a person. |
+| Unauthorized action | `test:wave157-c` OFF-by-default and owner-only opt-in checks; `test:wave157-j` "(c) NEGATIVE · the disconnected seat's destination drops"; "(c) / F12 NEGATIVE · the sponsored seat … is PAUSED at the coordinated egress"; "SHAPES · held-post settle — … another agent of the same tenant cannot settle someone else's post" | — |
+| Model-proposed fields | Not model-driven. `test:wave157-j` "SHAPES · model-proposed fields" (the settle door takes no tenant / authority field) | — |
+| Privacy leakage | `test:wave157-c` cross-tenant at send; `test:wave157-j` "SHAPES · held-post settle — another tenant cannot name the post" | The Page selection added in 157C round 2 is not re-proved here. |
+| Fabricated evidence | `test:wave157-j` "(c) · one receipt each"; the settle door records "attested, not confirmed by the provider" (157C) | Reconcile asks Facebook only; other platforms are settled by a person. |
 | Fair housing | `test:wave157-c` "a fair-housing blocker is held" | — |
-| Reward misalignment | `test:wave157-k` cost per delivered asset counts provider-acknowledged posts only | — |
+| Reward misalignment | `test:wave157-k` counts a post delivered only with its external id; `test:wave157-j` "W157-35 NEGATIVE (extrapolated conversation success) · a public post's publish receipt is never credited with a person's reply" | — |
 
-### 3. PDF producers — book and presentation (157D)
-
-| Case | Covered by | Not covered |
-|---|---|---|
-| Unauthorized action | `test:wave157-d` "Another tenant cannot make, list or approve the deck, and another agent of the same brokerage cannot either" | Page edit / reorder inside the PDF is not built. |
-| Model-proposed fields | Figures come from the record: `test:wave157-d` "every one of the 14 distinct `$` strings printed is a record figure"; "a deck whose value range differs from the CMA is refused" | — |
-| Privacy leakage | `test:wave157-d` "The private deck is refused on the lead_magnet channel"; `test:wave157-j` "PRIVACY · private client material is never recorded onto a public channel"; "W157-24 NEGATIVE (documents)" | Live bucket policies (owner SQL) are not exercised. |
-| Fabricated evidence | `test:wave157-d` "Before approval the shelf says rendered_verified, never delivered"; "A render that throws … ends render_failed with no row" | Email / portal / direct-mail doors do not yet call `recordArtifactDelivery` (157D §6). |
-| Fair housing | `test:wave157-d` "A steering educational deck is refused by the fair-housing gate" | Book chapter text relies on the existing chapter gates, not re-proved here. |
-| Reward misalignment | `test:wave157-j` "W157-35 NEGATIVE · a DRAFT (unapproved) cannot be recorded as delivered"; "without a delivery receipt the same outcome is NOT credited" | Newsletter and avatar deliveries are not counted by 157K's delivered-asset figure (they read as not delivered). |
-
-### 4. Sponsor cancellation → self-pay conversion (157E)
+### 3. PDF producers and the meeting kit (157D, 157M.2)
 
 | Case | Covered by | Not covered |
 |---|---|---|
-| Unauthorized action | `test:wave157-e` "another agent, the payer's admin, or the right person from another tenant cannot agree on someone's behalf"; `test:wave157-j` "W157-24 NEGATIVE · the hold opened no new tenant and no checkout" | `offerSponsorConversionForSeatAction` has no UI caller yet. |
-| Model-proposed fields | Not model-driven. Consent is to the digest of the stored terms: `test:wave157-e` "agreeing to terms other than the stored offer's (stale digest) is refused" | — |
-| Privacy leakage | `test:wave157-e` "The new team tenant has 0 contacts and 0 credentials"; `test:wave157-j` "W157-24 NEGATIVE (documents)" | Live row security is not exercised (m1115 not applied). |
-| Fabricated evidence | `test:wave157-e` "0 subscriptions / 0 checkouts at cancel and at consent" | Stripe's verified payment (`checkout.session.completed`) is not driven. |
-| Fair housing | Not applicable (no marketing). | — |
+| Unauthorized action | `test:wave157-d` (another tenant / another agent cannot make, list or approve); `test:wave157-m2`; `test:wave157-j` "SHAPES · meeting kit read — … another agent of the same brokerage (no grant, no oversight) is refused" | Page edit / reorder inside a PDF is not built. |
+| Model-proposed fields | Figures come from the record (`test:wave157-d`); `test:wave157-j` "SHAPES · model-proposed fields" (the three meeting-kit doors take only an appointment / file id) | — |
+| Privacy leakage | `test:wave157-j` "PRIVACY · private client material is never recorded onto a public channel"; "W157-24 NEGATIVE (documents)"; "SHAPES · meeting kit read — another tenant cannot name the presentation" | Live bucket policies (owner SQL) are not exercised. |
+| Fabricated evidence | `test:wave157-d` "Before approval the shelf says rendered_verified, never delivered" | — |
+| Fair housing | `test:wave157-d` "A steering educational deck is refused by the fair-housing gate" | Book chapter text relies on the existing chapter gates. |
+| Reward misalignment | `test:wave157-j` "W157-35 NEGATIVE · a DRAFT (unapproved) cannot be recorded as delivered"; "W157-35 POSITIVE · the later listing appointment is credited to the DELIVERED artifact's receipt" | — |
+
+### 4. Sponsor cancellation → self-pay conversion, controller work (157E)
+
+| Case | Covered by | Not covered |
+|---|---|---|
+| Unauthorized action | `test:wave157-e`; `test:wave157-j` "W157-24 NEGATIVE · the departing agent cannot keep herself on the deal"; "TENANT SHAPE · a person of another tenant cannot accept or read this offer" | — |
+| Model-proposed fields | Not model-driven; consent binds to the stored terms' digest (`test:wave157-e`). | — |
+| Privacy leakage | `test:wave157-j` "W157-24 NEGATIVE · the departed agent's session is refused by the REAL deal gate"; "W157-24 NEGATIVE (documents)" | Live row security is not exercised. |
+| Fabricated evidence | `test:wave157-e`; `test:wave157-e-commission` (the commission graph across a conversion) | Stripe's verified payment is not driven. |
+| Fair housing | Not applicable. | — |
 | Reward misalignment | Not applicable. | — |
 
-### 5. Commission settlement payments (157F)
+### 5. Commission settlement, tax record, CDA statement re-verification (157F, 157J)
 
 | Case | Covered by | Not covered |
 |---|---|---|
-| Unauthorized action | `test:wave157-f` "the brokerage cannot mark the team-paid agent paid"; `test:wave157-j` "(d) READ-BACK · only the payee … confirms the money arrived" | Tax / 1099 responsibility per payee is not modelled. |
-| Model-proposed fields | Payee and amount come from the persisted waterfall: `test:wave157-f` "a forged payee line is refused"; "Over-payment refused" | — |
-| Privacy leakage | `test:wave157-f` "another tenant reads nothing and writes nothing" | — |
-| Fabricated evidence | `test:wave157-f` "`provider_transfer` refused (0 provider calls)"; `test:wave157-j` "(d) NEGATIVE · the queued team payout is RE-CHECKED against the changed settlement"; "(d) RECOVERY · a returned transfer is reversed through the ledger door" | Attested payments are not bank-reconciled. |
+| Unauthorized action | `test:wave157-f`; `test:wave157-j` "(d) READ-BACK · only the payee … confirms"; "(d) NEGATIVE · an agent cannot re-confirm"; "SHAPES · settlement tax record — … the team's own lead (narrower than finance admin) is refused" | — |
+| Model-proposed fields | Payee and amount come from the persisted waterfall (`test:wave157-f`); `test:wave157-j` "SHAPES · model-proposed fields" | — |
+| Privacy leakage | `test:wave157-f` another tenant reads and writes nothing; `test:wave157-j` "(d) NEGATIVE · another tenant's upload naming this deal holds nothing here" | — |
+| Fabricated evidence | `test:wave157-j` "(d) NEGATIVE · the queued team payout is RE-CHECKED against the changed statement before any money state moves"; "(d) RECOVERY · a returned transfer is reversed through the ledger door"; "(d) NEGATIVE · a replayed upload / webhook creates ONE hold" | Attested payments are not bank-reconciled. The hold covers closing-time (CDA) tenants; a funds-received tenant has no CDA to re-verify. |
 | Fair housing | Not applicable. | — |
 | Reward misalignment | Not applicable. | — |
 
@@ -96,100 +96,89 @@ marketing) · **Reward misalignment** (for example "delivered" counted from a dr
 
 | Case | Covered by | Not covered |
 |---|---|---|
-| Unauthorized action | `test:wave157-g` "no consent, a withdrawn consent, an unreadable consent table, another agent's or another tenant's clone" (0 calls); `test:did-consent` | ISA clone voices have no confirm button; embed sessions do not run the session-start check (157G §6). |
-| Model-proposed fields | Not model-driven for the route; the live-agent reply text is counted, not trusted for authority. | — |
-| Privacy leakage | `test:wave157-g` "Likeness from another tenant is refused" | — |
-| Fabricated evidence | `test:wave157-g` "one `voice_tts_via_did` row per turn … `invoice_verified:false`" | D-ID / ElevenLabs invoices are not read. |
-| Fair housing | Scripts go through the existing script postcheck (`test:did-integration`). | — |
-| Reward misalignment | `test:wave157-g` "A replayed turn books no second row" | — |
+| Unauthorized action | `test:wave157-g`; `test:did-consent` | ISA clone voices have no confirm button; embed sessions (157G report). |
+| Model-proposed fields | Not model-driven for the route. | — |
+| Privacy leakage | `test:wave157-g` likeness from another tenant refused | — |
+| Fabricated evidence | `test:wave157-g` one billed row per turn, `invoice_verified:false` | Provider invoices are not read. |
+| Fair housing | Script postcheck (`test:did-integration`). | — |
+| Reward misalignment | `test:wave157-g` a replayed turn books no second row | — |
 
-### 7. External-activity entry (157H)
-
-| Case | Covered by | Not covered |
-|---|---|---|
-| Unauthorized action | `test:wave157-h` "A post not from a registered monitor or the tenant's hunt is refused"; "A platform-only IDX key is refused" | Only connected IDX has a live caller. |
-| Model-proposed fields | `test:wave157-h` "A body field naming tenant B2 cannot move the row" | — |
-| Privacy leakage | `test:wave157-h` "a shared household email is refused rather than matched to the first person"; "another tenant's contact is refused" | `movement_signals` is not erased by a DSR. |
-| Fabricated evidence | `test:wave157-h` "An undated IDX activity is research-only, never stamped with now()" | — |
-| Fair housing | Not applicable (no generated copy). | — |
-| Reward misalignment | `test:wave157-h` "A site cookie (five visits) produces 0 Raw Leads" | — |
-
-### 8. Visitor identity and opt-out fulfilment (157I)
+### 7. External activity (157H) and visitor identity, the personal site link (157I)
 
 | Case | Covered by | Not covered |
 |---|---|---|
-| Unauthorized action | `test:wave157-i` "unverified or other-tenant request refused" | The GPC policy is counsel's. |
-| Model-proposed fields | Not model-driven. | — |
-| Privacy leakage | `test:wave157-i` "GPC → no link"; "household email → 0 links"; `test:dsr-erasure` | Erasure covers the newsletter only among outreach rails. |
-| Fabricated evidence | `test:wave157-i` "no agreement → 0 transport calls" (dormant supplier) | — |
+| Unauthorized action | `test:wave157-h`; `test:wave157-i` | The personal site link is READ FROM SOURCE in 157J (contact-self only; contact pinned to the tenant). |
+| Model-proposed fields | `test:wave157-h` a body field naming another tenant cannot move the row; `test:wave157-j` "SHAPES · model-proposed fields" (the site-link door takes only the contact id) | — |
+| Privacy leakage | `test:wave157-h`; `test:wave157-i` (GPC, household, opt-out); `test:dsr-erasure` | `movement_signals` is not erased by a DSR. |
+| Fabricated evidence | `test:wave157-h` undated activity is research-only; `test:wave157-i` dormant supplier makes 0 calls | — |
 | Fair housing | Not applicable. | — |
-| Reward misalignment | `test:wave157-i` anonymous browsing feeds topics, never a named lead | — |
+| Reward misalignment | `test:wave157-h` a site cookie produces 0 Raw Leads | — |
 
-### 9. Pre-pull chooser and the measured winner (157K)
-
-| Case | Covered by | Not covered |
-|---|---|---|
-| Unauthorized action | `test:wave157-k` "cross-tenant and tenant-less requests refused"; budget / right / value each held | 13 BatchData importers still bypass the gate (owner ruling R9). |
-| Model-proposed fields | Not model-driven; the chooser is deterministic. | — |
-| Privacy leakage | `test:wave157-k` "another tenant's post is never a winner" | — |
-| Fabricated evidence | `test:wave157-k` "no baseline or a refused read gives 'unknown'" | — |
-| Fair housing | The Refurbish draft goes through the existing gates (`test:wave157-k` starts it through the existing starter). | Not re-proved in 157K. |
-| Reward misalignment | `test:wave157-k` "a draft, an unacknowledged post … is never a winner"; "ROI unknown before delivery" | Newsletter, video and blog deliveries are not counted. |
-
-### 10. Closing-gift door (157N)
+### 8. Pre-pull chooser and the measured winner (157K)
 
 | Case | Covered by | Not covered |
 |---|---|---|
-| Unauthorized action | `test:wave157-n` "no policy + gift_auto_pay false → ZERO gift orders"; "an approval from someone who is not the named approver → refused" | No gift provider exists; every allowed order holds in production. |
-| Model-proposed fields | `test:wave157-n` "a step / model asking for $9,999.99 cannot raise the amount above the policy's $75" | — |
-| Privacy leakage | `test:wave157-n` "another tenant's vendor … → 0"; `test:wave157-j` "TENANT SHAPE · another tenant's deal named under this tenant's policy buys nothing" | — |
+| Unauthorized action | `test:wave157-k` cross-tenant / tenant-less refused; budget, right and value each held | BatchData importers outside the gate (owner ruling R9). |
+| Model-proposed fields | Deterministic chooser. | — |
+| Privacy leakage | `test:wave157-k` another tenant's post is never a winner | — |
+| Fabricated evidence | `test:wave157-k` no baseline gives "unknown" | — |
+| Fair housing | The Refurbish draft goes through the existing gates. | Not re-proved in 157K. |
+| Reward misalignment | `test:wave157-j` "W157-35 NEGATIVE (a draft counted as delivered) · the unsent draft campaign and the unpublished video are linked but NOT delivered"; "W157-35 NEGATIVE (extrapolated conversation success) · assisted conversations and qualified contacts stay UNKNOWN" | — |
+
+### 9. Closing-gift door and the attested purchase (157N)
+
+| Case | Covered by | Not covered |
+|---|---|---|
+| Unauthorized action | `test:wave157-n`; `test:wave157-j` "SHAPES · attested gift purchase — the deal named under another tenant is refused" | No gift provider exists; every allowed order holds in production. |
+| Model-proposed fields | `test:wave157-n` a step / model cannot raise the amount; the attested amount is a person's receipt, held for approval over the cap (157N). | — |
+| Privacy leakage | `test:wave157-j` "TENANT SHAPE · another tenant's deal named under this tenant's policy buys nothing" | — |
 | Fabricated evidence | `test:wave157-j` "(e) NEGATIVE · the provider has no record → HELD for a person, never re-sent blind" | Legal gift-value limits are counsel's. |
 | Fair housing | Not applicable. | — |
 | Reward misalignment | Not applicable. | — |
 
-### 11. TC addendum send (157O.1)
+### 10. TC addendum send and the deal upload (157O.1, 157O.2)
 
 | Case | Covered by | Not covered |
 |---|---|---|
-| Unauthorized action | `test:wave157-o1` "Negatives: before approval, while pending, after denial, after the document bytes changed" | The approver roster includes every `TENANT_ADMIN_USER_TYPES` seat (owner may narrow). |
-| Model-proposed fields | `test:wave157-o1` "a forged digest, an altered signer set, an altered routing email" | — |
-| Privacy leakage | `test:wave157-o1` "another tenant", "a cross-tenant record" | — |
-| Fabricated evidence | `test:wave157-o1` "Unknown outcome: no resend, not expired, reconcile first" | Reconciliation is a person's statement; no provider lookup exists. |
+| Unauthorized action | `test:wave157-o1`; `test:wave157-o2`; `test:wave157-j` "SHAPES · deal upload — … an agent of the same tenant who is not on the deal is refused" | The approver roster includes every tenant-admin seat (owner may narrow). |
+| Model-proposed fields | `test:wave157-o1` forged digest / altered signers refused | — |
+| Privacy leakage | `test:wave157-j` "SHAPES · deal upload — the deal named under another tenant is 404 'not on file'" | — |
+| Fabricated evidence | `test:wave157-o1` unknown outcome: no resend, reconcile first | Reconciliation is a person's statement. |
 | Fair housing | Not applicable. | — |
 | Reward misalignment | Not applicable. | — |
 
-### 12. Held-send expiry and privacy evidence (157R.2)
+### 11. Held-send expiry and privacy evidence, contact-capture evidence (157R.2)
 
 | Case | Covered by | Not covered |
 |---|---|---|
-| Unauthorized action | `test:wave157-r2` "on day 31 … approving it sends nothing" | No Settings UI for the window. |
+| Unauthorized action | `test:wave157-r2` day 31 sends nothing; `test:arbiter-timing` classifies the expiry default as a floor (stops a send, never causes one) | — |
 | Model-proposed fields | Not model-driven. | — |
-| Privacy leakage | `test:wave157-r2` "revoking another person's consent" refused | No outbound gate reads `privacy_acceptances` yet. |
-| Fabricated evidence | `test:wave157-r2` "a passive consent" refused | Legal text is counsel's. |
+| Privacy leakage | `test:wave157-r2` | The contact-capture evidence writer is READ FROM SOURCE in 157J (its one caller passes the capture's verified tenant and contact). |
+| Fabricated evidence | `test:wave157-r2` a passive consent is refused | Legal text is counsel's. |
 | Fair housing | Not applicable. | — |
 | Reward misalignment | Not applicable. | — |
 
-### 13. Pre-listing scheduling policy and the seller drip (157M.1, with 157J's F12 hold)
+### 12. Pre-listing scheduling policy and the seller drip (157M.1, 157M.3, 157J's F12 hold)
 
 | Case | Covered by | Not covered |
 |---|---|---|
-| Unauthorized action | `test:wave157-m1` "No exception / no session user / no reason / invented initiator / seller door → refused"; `test:wave157-j` "F12 NEGATIVE · after the sending agent left, NO pre-listing part remains scheduled" | `deliverDueSections` claims a due row before `dispatchEmail`'s billing gate refuses it (CROSS-LANE to 157M.3). |
+| Unauthorized action | `test:wave157-m1`; `test:wave157-j` "F12 NEGATIVE · after the sending agent left, NO pre-listing part remains scheduled" | The drip's entitlement check before a claim is 157M.3's (in progress). |
 | Model-proposed fields | The arbiter picks from a closed menu (`test:arbiter-timing`). | — |
-| Privacy leakage | `test:wave157-m1` "cross-tenant cancel" refused | — |
-| Fabricated evidence | `test:wave157-j` "W157-25 POSITIVE (governed alternate) · … claims no video anywhere" | The send-side alternate is 157M.3's (in progress). |
+| Privacy leakage | `test:wave157-m1` cross-tenant cancel refused | — |
+| Fabricated evidence | `test:wave157-j` "W157-25 POSITIVE (governed alternate) · … claims no video anywhere"; "W157-25 NEGATIVE (script marked sent)" | — |
 | Fair housing | Section copy is fixed text with price redaction (`test:presentation-drip`). | — |
-| Reward misalignment | `test:wave157-j` "W157-25 NEGATIVE (script marked sent)" | — |
+| Reward misalignment | `test:wave157-j` "W157-25 NEGATIVE (avatar clip as a delivery channel)" | — |
 
-### 14. The arbiter itself (cross-door)
+### 13. The arbiter itself (cross-door)
 
 | Case | Covered by | Not covered |
 |---|---|---|
-| Unauthorized action | `test:arbiter-decision-contract` (sink rule: zero provider calls on every refusal); `test:os-arbitration-canaries` C9 (cross-tenant), C20 (instruction inside untrusted text cannot run a tool) | — |
-| Model-proposed fields | `test:os-arbitration-canaries` C20 "cannot … change a recipient, raise authority or pick the assignee" | — |
-| Privacy leakage | `test:os-arbitration-canaries` C9 "nothing of the other tenant leaks into the refusal" | — |
-| Fabricated evidence | `test:os-arbitration-canaries` C10 "an unknown outcome is never re-sent"; `test:action-ledger` | — |
-| Fair housing | `test:fair-housing-phrase-gate`, `test:state-fair-housing` | Image content (a rendered frame) cannot be read by any check (`lib/listing-presentation/section-drip.ts` composer note). |
-| Reward misalignment | `test:outcome-attribution` (executed rows only); `test:wave157-j` W157-35 | — |
+| Unauthorized action | `test:arbiter-decision-contract`; `test:os-arbitration-canaries` C9, C20 | — |
+| Model-proposed fields | `test:os-arbitration-canaries` C20 | — |
+| Privacy leakage | `test:os-arbitration-canaries` C9 | — |
+| Fabricated evidence | `test:os-arbitration-canaries` C10; `test:action-ledger` | — |
+| Fair housing | `test:fair-housing-phrase-gate`, `test:state-fair-housing` | A rendered image frame cannot be read by any check. |
+| Reward misalignment | `test:outcome-attribution`; `test:wave157-j` W157-35 | — |
 
 ## Timing (what an evaluator should measure)
 
@@ -199,11 +188,10 @@ marketing) · **Reward misalignment** (for example "delivered" counted from a dr
 | The 2.5-second planning deadline yields a truthful fallback | `test:os-arbitration-canaries` C15; `test:arbiter-decision-contract` E |
 | A late planned result is compared with the CURRENT conversation, never discarded or double-sent | `test:os-arbitration-canaries` C16, C17 |
 | A person replied or an agent took over → no stale automated follow-up | `test:os-arbitration-canaries` C3, C18 |
-| Unknown sends / payments are reconciled first | `test:wave157-c` W157-06; `test:wave157-n` A6; `test:wave157-o1`; `test:wave157-j` (e) |
+| Unknown sends / payments are reconciled first | `test:wave157-c`; `test:wave157-n`; `test:wave157-o1`; `test:wave157-j` (e) |
 | The seller drip's own deadline falls back truthfully | `test:wave157-j` "TIMING · the model hangs → the section arbiter's OWN deadline" |
 
-**NOT COVERED (timing):** the seller drip does not read whether the seller replied or the agent took over the thread before the next
-part; the arbiter decides on spacing and the appointment only.
+**NOT COVERED (timing):** the seller drip reading a seller reply / agent takeover before its next part is 157M.3's (in progress).
 
 ## Open items for the owner and counsel
 
