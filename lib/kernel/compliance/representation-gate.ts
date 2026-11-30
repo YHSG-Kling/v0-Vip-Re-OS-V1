@@ -731,8 +731,13 @@ export function decideOfferRepresentation(input: OfferRepresentationInput): Repr
     // runs before the stamp, so it must not accept a packet the gate would later refuse.
     for (const paper of [...current, ...executedAddenda]) {
       const ex = evaluateExecution(paper.signature_completeness, ["buyer", "seller"])
+      // WAVE 157 (157O.1 round 3, cross-lane): an e-signed copy whose provider attested signatures but not initials says so — the
+      // reviewer is asked to confirm the initials, not told the parties failed to initial (the note is written by the addendum completion).
+      const initialsNote = typeof objectOf(paper.signature_completeness).initials_note === "string" && !ex.missing.some((m) => m.endsWith("signature")) ? String(objectOf(paper.signature_completeness).initials_note) : null
       if (!ex.executed) reasons.push({ code: ex.missing.some((m) => m.endsWith("initials")) && !ex.missing.some((m) => m.endsWith("signature")) ? "initials_missing" : "gate_refused", severity: "hold", documentId: paper.id, field: "signatures",
-        message: `${paper.id === head.id ? label : paper.classification === "counter_offer" ? "A counter-offer paper" : paper.classification === "addendum" ? "An executed addendum" : "The original purchase contract"} (${String(paper.classification ?? "document").replace(/_/g, " ")}) is missing the ${ex.missing.join(", ")}. Obtain them and upload the executed paper.` })
+        message: initialsNote
+          ? `${paper.classification === "addendum" ? "An executed addendum" : label} (${String(paper.classification ?? "document").replace(/_/g, " ")}): ${initialsNote}.`
+          : `${paper.id === head.id ? label : paper.classification === "counter_offer" ? "A counter-offer paper" : paper.classification === "addendum" ? "An executed addendum" : "The original purchase contract"} (${String(paper.classification ?? "document").replace(/_/g, " ")}) is missing the ${ex.missing.join(", ")}. Obtain them and upload the executed paper.` })
     }
 
     for (const t of CONTRACT_TERMS) {

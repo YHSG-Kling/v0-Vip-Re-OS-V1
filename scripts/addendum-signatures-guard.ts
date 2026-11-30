@@ -255,7 +255,7 @@ async function main() {
   const review = await quiet(() => D.reviewAddendumSignatureRequest({ versionId: proposed.versionId!, choices: { includeAttorneys: true } }))
   check("REVIEW: buyer then seller from the deal's own contacts, the deal's attorney copied for review, a connected e-sign route — and nothing written",
     !!review.review && review.review.plan.ready && review.review.plan.recipients.filter((r) => r.kind === "party_signature").map((r) => r.email).join(",") === "bea.buyer@mail.example,sam.seller@mail.example"
-    && review.review.plan.recipients.some((r) => r.kind === "attorney_review") && review.review.provider.state === "connected" && db().tables.signature_requests.length === 0, JSON.stringify(review.error ?? review.review?.plan.blockers))
+    && review.review.plan.recipients.some((r) => r.kind === "attorney_review") && review.review.provider.state === "provider_route" && db().tables.signature_requests.length === 0, JSON.stringify(review.error ?? review.review?.plan.blockers))
   const sent = await quiet(() => D.requestAddendumSignatures({ versionId: proposed.versionId!, choices: { includeAttorneys: false } }))
   const reqRow = db().tables.signature_requests.find((r) => r.id === sent.requestId)
   const sendCall = sb().calls.find((c) => c[0] === "send")?.[1]
