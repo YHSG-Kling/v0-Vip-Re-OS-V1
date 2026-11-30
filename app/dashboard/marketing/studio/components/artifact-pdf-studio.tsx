@@ -1,0 +1,210 @@
+"use client"
+
+// CREATE → BOOK / PRESENTATION (wave 157, lane 157D). Mounted on the Command tab of the existing Marketing Studio, beside the
+// Content and Channel Command Center and the calculator studio. One path for both products:
+//   · BOOK — a book written by the book pipeline (book_projects); approve each chapter's text, then create the printed edition
+//     (page size, purpose, audience, tracked QR) from the APPROVED chapter versions;
+//   · PRESENTATION — a stored listing / CMA presentation as a slide PDF (private to the seller and the agent), or an educational /
+//     buyer-consultation deck from the agent's own outline.
+// Every file lands on the shelf with the state its evidence supports (rendered & verified → approved → delivered), its page count,
+// size and checksum; preview opens every page through the signed document door; approval binds to the checksum you previewed.
+// It acts only through app/actions/artifact-pdf-actions.ts (session-gated doors); nothing here decides who may do what.
+
+import { useCallback, useEffect, useState } from "react"
+import {
+  getArtifactStudioAction, approveBookChapterAction, createBookEditionAction, createListingPresentationPdfAction, createEducationalDeckAction, approveArtifactAction,
+} from "@/app/actions/artifact-pdf-actions"
+
+type Studio = Awaited<ReturnType<typeof getArtifactStudioAction>>
+type Kind = "book" | "listing_deck" | "education_deck"
+
+const BOOK_SIZES = [["letter", "US Letter 8.5×11"], ["a4", "A4"], ["trade_6x9", "Trade paperback 6×9"], ["half_letter", "Half-letter booklet"]] as const
+const DECK_SIZES = [["slide_16x9", "Widescreen 16:9"], ["letter_landscape", "Letter landscape"], ["a4_landscape", "A4 landscape"]] as const
+const BOOK_PURPOSES = [["guide", "Guide"], ["local_market_booklet", "Local-market booklet"], ["full_book", "Full book"], ["buyer_education", "Buyer education"], ["seller_education", "Seller education"], ["recruiting_kit", "Recruiting kit"], ["consultation_handout", "Consultation handout"]] as const
+const DECK_PURPOSES = [["buyer_consultation", "Buyer consultation"], ["buyer_education", "Buyer education"], ["seller_education", "Seller education"], ["local_market", "Local market"], ["recruiting", "Recruiting"]] as const
+const STATE_LABEL: Record<string, string> = { draft: "Draft", render_failed: "Render failed", rendered_verified: "Rendered & verified", approved: "Approved", delivered: "Delivered" }
+
+export default function ArtifactPdfStudio() {
+  const [data, setData] = useState<Studio | null>(null)
+  const [kind, setKind] = useState<Kind>("book")
+  const [bookId, setBookId] = useState("")
+  const [presentationId, setPresentationId] = useState("")
+  const [bookSize, setBookSize] = useState("trade_6x9")
+  const [deckSize, setDeckSize] = useState("slide_16x9")
+  const [purpose, setPurpose] = useState("guide")
+  const [deckPurpose, setDeckPurpose] = useState("buyer_consultation")
+  const [audience, setAudience] = useState("")
+  const [principal, setPrincipal] = useState("")
+  const [includeQr, setIncludeQr] = useState(true)
+  const [deckTitle, setDeckTitle] = useState("")
+  const [outline, setOutline] = useState("")
+  const [preview, setPreview] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState<string | null>(null)
+
+  const refresh = useCallback(async () => {
+    const r = await getArtifactStudioAction()
+    setData(r)
+    if (!r.success) setMessage(r.error ?? "Could not load your books and presentations")
+  }, [])
+  useEffect(() => { void refresh() }, [refresh])
+
+  const run = async (fn: () => Promise<{ success: boolean; error?: string }>, ok: string) => {
+    setBusy(true); setMessage(null)
+    try {
+      const r = await fn()
+      setMessage(r.success ? ok : r.error ?? "That didn't go through.")
+    } finally { setBusy(false); void refresh() }
+  }
+
+  const book = data?.books.find((b) => b.id === bookId) ?? null
+  const input = "w-full rounded-md border bg-background px-3 py-2 text-sm"
+  // Outline: one slide per block; first line is the slide heading, the following lines its points.
+  const parsedSlides = outline.split(/\n\s*\n/).map((b) => b.split("\n").map((l) => l.replace(/^[-•*]\s*/, "").trim()).filter(Boolean)).filter((l) => l.length).map((l) => ({ title: l[0], points: l.slice(1) }))
+
+  return (
+    <section className="mt-8 space-y-4 rounded-lg border p-4" aria-label="Create a book or presentation">
+      <div>
+        <h2 className="text-lg font-semibold">Create → Book / Presentation</h2>
+        <p className="text-sm text-muted-foreground">Print-ready PDFs in your brand: a book from your approved chapters, or a slide deck from your stored presentation or your own outline. Figures, dates and names come only from your records — nothing is invented, and a photo without a recorded right to use it is left out.</p>
+      </div>
+
+      <div className="flex flex-wrap gap-2 text-sm" role="tablist">
+        {([["book", "Book"], ["listing_deck", "Listing / CMA presentation"], ["education_deck", "Educational or consultation deck"]] as const).map(([k, label]) => (
+          <button key={k} role="tab" aria-selected={kind === k} className={`rounded-md border px-3 py-1.5 ${kind === k ? "bg-primary text-primary-foreground" : ""}`} onClick={() => setKind(k)}>{label}</button>
+        ))}
+      </div>
+
+      {kind === "book" && (
+        <div className="space-y-3">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <label className="space-y-1 text-sm">Book
+              <select className={input} value={bookId} onChange={(e) => setBookId(e.target.value)}>
+                <option value="">Choose a book…</option>
+                {(data?.books ?? []).map((b) => <option key={b.id} value={b.id}>{b.title} ({b.stage.replace(/_/g, " ")})</option>)}
+              </select>
+            </label>
+            <label className="space-y-1 text-sm">Purpose
+              <select className={input} value={purpose} onChange={(e) => setPurpose(e.target.value)}>{BOOK_PURPOSES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+            </label>
+            <label className="space-y-1 text-sm">Page size
+              <select className={input} value={bookSize} onChange={(e) => setBookSize(e.target.value)}>{BOOK_SIZES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+            </label>
+            <label className="space-y-1 text-sm">Audience<input className={input} value={audience} placeholder="e.g. first-time buyers relocating to the area" onChange={(e) => setAudience(e.target.value)} /></label>
+          </div>
+          {book && (
+            <div className="space-y-2">
+              <p className="text-xs text-muted-foreground">The book is written by the book pipeline under its author's name. Approve each chapter's current text; the edition prints the approved versions only. Revising one chapter never un-approves the others.</p>
+              <ul className="divide-y rounded-md border text-sm">
+                {book.chapters.map((c) => (
+                  <li key={c.chapter} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                    <span>Ch. {c.chapter} · {c.heading}</span>
+                    <span className="flex items-center gap-2 text-xs">
+                      {c.approved ? <span className="rounded bg-green-100 px-2 py-0.5 text-green-900">Approved v{c.approvedVersion}{c.currentMatchesApproved ? "" : " · newer draft not approved"}</span> : <span className="rounded bg-amber-100 px-2 py-0.5 text-amber-900">Not approved</span>}
+                      {c.escalated ? <span className="text-red-700">Needs a human rewrite</span> : (!c.approved || !c.currentMatchesApproved) && (
+                        <button className="rounded border px-2 py-0.5" disabled={busy} onClick={() => run(() => approveBookChapterAction(book.id, c.chapter), `Chapter ${c.chapter} approved.`)}>Approve this text</button>
+                      )}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              <label className="inline-flex items-center gap-1 text-sm"><input type="checkbox" checked={includeQr} onChange={(e) => setIncludeQr(e.target.checked)} />Print a tracked QR to the book's published landing page{book.distributed ? "" : " (this book has no lead magnet yet)"}</label>
+              <div>
+                <button className="rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground disabled:opacity-50" disabled={busy || !book.ready}
+                  onClick={() => run(() => createBookEditionAction({ bookId: book.id, pageSize: bookSize, purpose, audience, includeQr }), "Edition rendered and verified — preview it below, then approve.")}>
+                  {busy ? "Working…" : "Create printed edition"}
+                </button>
+                {!book.ready && <span className="ml-2 text-xs text-muted-foreground">Approve every chapter first.</span>}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {kind === "listing_deck" && (
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <label className="space-y-1 text-sm">Stored presentation
+            <select className={input} value={presentationId} onChange={(e) => setPresentationId(e.target.value)}>
+              <option value="">Choose a presentation…</option>
+              {(data?.presentations ?? []).map((p) => <option key={p.id} value={p.id} disabled={p.slides === 0}>{p.address}{p.builtAt ? ` · built ${p.builtAt.slice(0, 10)}` : ""}{p.slides ? ` · ${p.slides} slides` : " · no deck"}</option>)}
+            </select>
+          </label>
+          <label className="space-y-1 text-sm">Slide size
+            <select className={input} value={deckSize} onChange={(e) => setDeckSize(e.target.value)}>{DECK_SIZES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+          </label>
+          <p className="text-xs text-muted-foreground md:col-span-2">The deck prints the presentation's recorded CMA and net sheet exactly; if the stored slides and the record disagree, nothing is printed. It is private to the seller and the agent — it can never become a public lead magnet.</p>
+          <div>
+            <button className="rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground disabled:opacity-50" disabled={busy || !presentationId}
+              onClick={() => run(() => createListingPresentationPdfAction({ presentationId, pageSize: deckSize }), "Presentation rendered and verified — preview it below, then approve.")}>
+              {busy ? "Working…" : "Create presentation PDF"}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {kind === "education_deck" && (
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <label className="space-y-1 text-sm">Title<input className={input} value={deckTitle} onChange={(e) => setDeckTitle(e.target.value)} /></label>
+          <label className="space-y-1 text-sm">Purpose
+            <select className={input} value={deckPurpose} onChange={(e) => setDeckPurpose(e.target.value)}>{DECK_PURPOSES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+          </label>
+          <label className="space-y-1 text-sm">Principal agent (whose name and brand it carries)
+            <select className={input} value={principal || (data?.agents[0]?.userId ?? "")} onChange={(e) => setPrincipal(e.target.value)}>
+              {(data?.agents ?? []).map((a) => <option key={a.userId} value={a.userId}>{a.name}</option>)}
+            </select>
+          </label>
+          <label className="space-y-1 text-sm">Audience<input className={input} value={audience} placeholder="e.g. buyers at a consultation" onChange={(e) => setAudience(e.target.value)} /></label>
+          <label className="space-y-1 text-sm">Slide size
+            <select className={input} value={deckSize} onChange={(e) => setDeckSize(e.target.value)}>{DECK_SIZES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+          </label>
+          <label className="space-y-1 text-sm md:col-span-2">Outline — one slide per paragraph: the first line is the heading, each following line a point
+            <textarea className={`${input} min-h-[160px] font-mono`} value={outline} onChange={(e) => setOutline(e.target.value)} placeholder={"How a buyer consultation works\nWhat you want in a home\nHow we search together\n\nThe steps to an offer\nPre-approval with a lender you choose\nTouring and comparing"} />
+          </label>
+          <div>
+            <button className="rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground disabled:opacity-50" disabled={busy || !deckTitle.trim() || parsedSlides.length === 0}
+              onClick={() => run(() => createEducationalDeckAction({ title: deckTitle, purpose: deckPurpose, audience, pageSize: deckSize, principalUserId: principal || null, slides: parsedSlides }), "Deck rendered and verified — preview it below, then approve.")}>
+              {busy ? "Working…" : `Create deck (${parsedSlides.length} slide${parsedSlides.length === 1 ? "" : "s"})`}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {message && <p className="text-sm" role="status">{message}</p>}
+
+      <div className="space-y-2">
+        <h3 className="font-medium">Your books and presentations</h3>
+        {(data?.artifacts ?? []).length === 0 && <p className="text-sm text-muted-foreground">Nothing created yet.</p>}
+        <ul className="space-y-2">
+          {(data?.artifacts ?? []).map((a) => (
+            <li key={a.documentId} className="rounded-md border p-3 text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-medium">{a.title} · v{a.version}</span>
+                <span className={`rounded px-2 py-0.5 text-xs ${a.state === "approved" || a.state === "delivered" ? "bg-green-100 text-green-900" : "bg-slate-100"}`}>
+                  {STATE_LABEL[a.state] ?? a.state}{a.staleApproval ? " · earlier approval no longer applies" : ""}{a.superseded ? " · superseded" : ""}
+                </span>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                {a.kind === "book_edition" ? "Book" : "Presentation"} · {a.pageCount} pages · {(a.byteSize / 1024).toFixed(0)} KB · {a.pageSize.replace(/_/g, " ")} · {a.printReady ? "print-ready (fonts embedded)" : "screen edition (fonts not embedded)"} · {a.privacyClass === "private_client" ? "private to the client" : "public marketing"} · checksum {a.sha256.slice(0, 12)}
+                {a.deliveries ? ` · ${a.deliveries} delivery receipt(s)` : ""}{a.qr ? ` · tracked QR /${a.qr.slug}` : ""}
+              </p>
+              {a.rightsRefused.length > 0 && <p className="text-xs text-amber-800">Left out: {a.rightsRefused.join("; ")}</p>}
+              <div className="mt-2 flex flex-wrap gap-2">
+                {a.openHref && <button className="rounded border px-2 py-1" onClick={() => setPreview(preview === a.documentId ? null : a.documentId)}>{preview === a.documentId ? "Close preview" : "Preview every page"}</button>}
+                {a.downloadHref && <a className="rounded border px-2 py-1" href={a.downloadHref} target="_blank" rel="noreferrer" download>Download print-ready PDF</a>}
+                {a.state === "rendered_verified" && !a.superseded && (
+                  <button className="rounded border px-2 py-1" disabled={busy} onClick={() => run(() => approveArtifactAction({ documentId: a.documentId, sha256: a.sha256 }), "Approved.")}>Approve this file</button>
+                )}
+              </div>
+              {a.toc.length > 0 && (
+                <details className="mt-2 text-xs"><summary>Contents</summary>
+                  <ol className="mt-1 space-y-0.5">{a.toc.map((t) => <li key={`${t.page}-${t.title}`}>{t.title} — page {t.page}</li>)}</ol>
+                </details>
+              )}
+              {preview === a.documentId && a.openHref && <iframe title={`Preview of ${a.title}`} src={a.openHref} className="mt-2 h-[640px] w-full rounded border" />}
+            </li>
+          ))}
+        </ul>
+      </div>
+    </section>
+  )
+}
