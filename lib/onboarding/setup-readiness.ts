@@ -103,6 +103,7 @@ export interface SetupSnapshot {
   // team
   hasTeamConfig: boolean
   hasTeamBrand: boolean         // team logo/colors (teams.logo_url / primary_color)
+  hasClosingGiftPolicy: boolean // wave 157 (157N, D30): a closing-gift policy is CHOSEN and complete — lib/gifting/closing-gift-policy.ts closingGiftPolicyReady
 }
 
 const EMPTY_SNAPSHOT: SetupSnapshot = {
@@ -115,7 +116,7 @@ const EMPTY_SNAPSHOT: SetupSnapshot = {
   hasBrokerageLicense: false, hasBrokerageContact: false, hasBranding: false, hasCommissionStructure: false,
   hasEmailProvider: false, hasSmsProvider: false, hasTeamMembers: false, hasIsaPhone: false,
   hasAccountingSync: false, hasRecruitingPitch: false, hasOfficeLocations: false, hasManagingBroker: false,
-  hasTeamConfig: false, hasTeamBrand: false,
+  hasTeamConfig: false, hasTeamBrand: false, hasClosingGiftPolicy: false,
 }
 
 export interface SetupItem {
@@ -134,6 +135,8 @@ export interface SetupItem {
 }
 
 const AGENTISH: SetupRole[] = ["agent", "team_lead"]
+/** Wave 157 (157N, D30) — the one sentence the closing-gift setup prompt carries, for every principal shape. */
+const CLOSING_GIFT_WHY = "Decide how closing gifts happen: a budgeted provider (your approved vendor, $ per gift, a spending cap and who approves) or a manual reminder to your agent / TC when the final walkthrough is scheduled. Until you choose, no gift is bought and no reminder is created."
 const TEAMISH: SetupTier[] = ["team", "brokerage", "multi_location"]
 /**
  * "A tenancy with more than one seat to fill." TEAM IS ONE (owner ruling).
@@ -299,6 +302,14 @@ export const SETUP_ITEMS: SetupItem[] = [
   { key: "staff_email", label: "Connect your email & calendar", roles: ["isa", "tc", "compliance_officer"], required: false, category: "integrations",
     why: "Connect your inbox and calendar so your handoffs, tasks, and closings stay in sync.",
     href: "/settings/connections", detect: (s) => s.hasEmailOrCalendar },
+
+  // ── Wave 157 (157N, owner D30): the closing-gift policy, chosen by the account principal (one item per principal shape). ──
+  { key: "closing_gift_policy", label: "Choose your closing-gift policy", roles: ["broker", "admin"], required: false, category: "brokerage",
+    why: CLOSING_GIFT_WHY, href: "/dashboard/settings#closing-gift-policy", detect: (s) => s.hasClosingGiftPolicy },
+  { key: "closing_gift_policy_solo", label: "Choose your closing-gift policy", roles: ["agent"], required: false, category: "brokerage", tiers: ["solo_agent"],
+    why: CLOSING_GIFT_WHY, href: "/dashboard/settings#closing-gift-policy", detect: (s) => s.hasClosingGiftPolicy },
+  { key: "closing_gift_policy_team", label: "Choose your closing-gift policy", roles: ["team_lead"], required: false, category: "team", tiers: ["team"],
+    why: CLOSING_GIFT_WHY, href: "/dashboard/settings#closing-gift-policy", detect: (s) => s.hasClosingGiftPolicy },
 ]
 
 export interface ResolvedSetupItem extends Omit<SetupItem, "detect"> { done: boolean }
@@ -593,6 +604,12 @@ export async function loadSetupReadiness(params: {
         ? t.team_split_value !== null && t.team_split_value !== undefined
         : t.team_split_percent !== null && t.team_split_percent !== undefined
       snap.hasTeamBrand = !!(t.logo_url || t.primary_color)
+    }
+    // Wave 157 (157N): the closing-gift policy — a refused read stays NOT ready (§4).
+    if (brokerageId && (isBrokerAdmin || isAgentish)) {
+      const { loadClosingGiftPolicy, closingGiftPolicyReady } = await import("@/lib/gifting/closing-gift-policy")
+      const gp = await loadClosingGiftPolicy(svc, brokerageId)
+      snap.hasClosingGiftPolicy = gp.ok && closingGiftPolicyReady(gp.policy).ready
     }
   } catch (err) {
     console.error("[setup-readiness] snapshot read failed:", err)

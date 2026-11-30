@@ -543,6 +543,17 @@ export async function scheduleFinalWalkthroughAction(
     return { success: false, error: err instanceof Error ? err.message : "Schedule failed" }
   }
 
+  // THE CLOSING-GIFT HANDOFF (wave 157, lane 157N; D30) — AFTER the walkthrough date landed, never instead of it: a manual
+  // policy opens (or, on a reschedule, updates) the deal's ONE closing-gift task; a budgeted policy proposes through the
+  // paid door; an unset policy does nothing. The scheduling result above is the record — a gift failure never undoes it.
+  try {
+    const { onFinalWalkthroughScheduled } = await import("@/lib/gifting/closing-gift-handoff")
+    const gift = await onFinalWalkthroughScheduled(supabase, { brokerageId: tenantId, transactionId: params.transactionId, walkthroughDate: params.walkthroughDate, actorUserId: user.id })
+    if (gift.outcome === "unreadable") console.error(`[scheduleFinalWalkthroughAction] closing-gift handoff could not run: ${gift.error}`)
+  } catch (err) {
+    console.error("[scheduleFinalWalkthroughAction] closing-gift handoff failed (the walkthrough is scheduled):", err)
+  }
+
   revalidatePath(`/dashboard/transactions/${params.transactionId}`)
   return { success: true }
 }
