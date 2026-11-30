@@ -655,21 +655,39 @@ export async function produceOwnContentWinnerTopics(svc: Svc, brokerageId: strin
     out.deliveredPosts = delivered.length
     if (!delivered.length) return unknown(`no provider-acknowledged published post in the last ${OWN_WINNER_WINDOW_DAYS} days — a winner cannot be measured yet`)
     const ids = delivered.map((p) => p.id)
-    const [{ data: eng, error: eErr }, { data: base, error: bErr }] = await Promise.all([
+    // LIKE WITH LIKE (wave 157, 157K round 2). The baseline is the m167 view social_post_baselines_28d
+    // (supabase/migrations/m167-social-organic-baselines.sql:19-42): numerator SUM(social_media_analytics.engagements), denominator
+    // SUM(social_media_analytics.impressions), rows measured in the last 28 days, per (tenant, platform, post_type). The piece's rate is
+    // therefore read from THE SAME TABLE with THE SAME definition and window: its own social_media_analytics row(s) measured in the last
+    // 28 days (lib/social/analytics-sync.ts writes one row per post and platform, refreshed in place), engagements ÷ impressions — and
+    // only when the platform actually EXPOSED both figures (metadata.exposed; a zero-filled metric is unknown, never a zero).
+    // social_engagement_tracking (likes + comments + shares ÷ impressions_count, a different numerator) is NOT compared against that
+    // baseline: a post measured only there is UNKNOWN, and where both exist and disagree the verdict says so and uses the baseline's own
+    // definition.
+    const since28 = new Date(now.getTime() - OWN_WINNER_WINDOW_DAYS * 86_400_000).toISOString()
+    const [{ data: sma, error: aErr }, { data: eng, error: eErr }, { data: base, error: bErr }] = await Promise.all([
+      svc.from("social_media_analytics").select("post_id, impressions, engagements, measured_at, metadata").eq("brokerage_id", brokerageId).in("post_id", ids).gte("measured_at", since28),
       svc.from("social_engagement_tracking").select("social_post_id, likes_count, comments_count, shares_count, impressions_count, captured_at").eq("brokerage_id", brokerageId).in("social_post_id", ids),
       svc.from("social_post_baselines_28d").select("platform, post_type, posts_measured, engagement_rate").eq("brokerage_id", brokerageId),
     ])
-    if (eErr) { out.errors.push(`engagement unreadable: ${eErr.message}`); return unknown(`engagement could not be read (${eErr.message}) — unknown`) }
+    if (aErr) { out.errors.push(`analytics unreadable: ${aErr.message}`); return unknown(`the posts' measurements could not be read (${aErr.message}) — unknown`) }
     if (bErr) { out.errors.push(`baseline unreadable: ${bErr.message}`); return unknown(`the tenant's own baseline could not be read (${bErr.message}) — unknown`) }
-    const latest = new Map<string, { inter: number; imp: number | null; at: string }>()
-    for (const e of (eng ?? []) as Array<{ social_post_id: string; likes_count: number | null; comments_count: number | null; shares_count: number | null; impressions_count: number | null; captured_at: string | null }>) {
+    const measured = new Map<string, { eng: number; imp: number; exposed: boolean }>()
+    for (const r of (sma ?? []) as Array<{ post_id: string; impressions: number | null; engagements: number | null; metadata: Record<string, any> | null }>) {
+      const ex = r.metadata?.exposed
+      const exposed = !ex || (ex.impressions !== false && ex.engagements !== false)
+      const m = measured.get(r.post_id) ?? { eng: 0, imp: 0, exposed: true }
+      measured.set(r.post_id, { eng: m.eng + (r.engagements ?? 0), imp: m.imp + (r.impressions ?? 0), exposed: m.exposed && exposed })
+    }
+    const tracking = new Map<string, { inter: number; imp: number | null; at: string }>()
+    if (!eErr) for (const e of (eng ?? []) as Array<{ social_post_id: string; likes_count: number | null; comments_count: number | null; shares_count: number | null; impressions_count: number | null; captured_at: string | null }>) {
       const at = String(e.captured_at ?? "")
-      const prev = latest.get(e.social_post_id)
+      const prev = tracking.get(e.social_post_id)
       if (prev && prev.at >= at) continue
-      latest.set(e.social_post_id, { inter: (e.likes_count ?? 0) + (e.comments_count ?? 0) + (e.shares_count ?? 0), imp: typeof e.impressions_count === "number" ? e.impressions_count : null, at })
+      tracking.set(e.social_post_id, { inter: (e.likes_count ?? 0) + (e.comments_count ?? 0) + (e.shares_count ?? 0), imp: typeof e.impressions_count === "number" ? e.impressions_count : null, at })
     }
     const baselineOf = (platform: string | null, postType: string | null) => {
-      const b = ((base ?? []) as Array<{ platform: string; post_type: string; posts_measured: number | null; engagement_rate: string | number | null }>).find((r) => r.platform === platform && r.post_type === postType)
+      const b = ((base ?? []) as Array<{ platform: string; post_type: string; posts_measured: number | null; engagement_rate: string | number | null }>).find((r) => r.platform === platform && r.post_type === (postType ?? "unknown"))
       if (!b) return null
       const rate = b.engagement_rate === null ? null : Number(b.engagement_rate)
       return { rate: rate !== null && Number.isFinite(rate) ? rate : null, sample: typeof b.posts_measured === "number" ? b.posts_measured : null }
@@ -677,13 +695,21 @@ export async function produceOwnContentWinnerTopics(svc: Svc, brokerageId: strin
     const ideas: TopicIdea[] = []
     for (const p of delivered) {
       if (p.post_brief?.trigger === "own_winner") { out.verdicts.push({ postId: p.id, start: false, reason: "a refresh of a refresh is never re-filed" }); continue }
-      const m = latest.get(p.id)
+      const m = measured.get(p.id)
       const b = baselineOf(p.platform, p.post_type)
-      const measuredRate = m && m.imp && m.imp > 0 ? m.inter / m.imp : null
-      if (measuredRate !== null && b?.rate != null) out.measuredPosts++
-      const own = { measuredRate, baselineRate: b?.rate ?? null, baselineSample: b?.sample ?? null, impressions: m?.imp ?? null }
+      const t = tracking.get(p.id)
+      if (!m || !m.exposed || !(m.imp > 0)) {
+        out.verdicts.push({ postId: p.id, start: false, reason: m && !m.exposed ? "the platform did not expose engagements and impressions for this post — unknown (a zero-filled metric is never compared)" : t ? "measured only in social_engagement_tracking (likes + comments + shares), which is not the baseline's definition (platform engagements from social_media_analytics) — unknown, never compared across definitions" : "no measurement in the last 28 days — unknown" })
+        continue
+      }
+      const measuredRate = m.eng / m.imp
+      if (b?.rate != null) out.measuredPosts++
+      const other = t && t.imp && t.imp > 0 ? t.inter / t.imp : null
+      const disagreement = other !== null && Math.abs(other - measuredRate) > Math.max(0.005, measuredRate * 0.25)
+        ? ` (social_engagement_tracking reads ${other.toFixed(4)} under a different definition — not used; the baseline's own definition decides)` : ""
+      const own = { measuredRate, baselineRate: b?.rate ?? null, baselineSample: b?.sample ?? null, impressions: m.imp }
       const v = refurbishTriggerVerdict({ kind: "own_winner", own })
-      out.verdicts.push({ postId: p.id, start: v.start, reason: v.reason })
+      out.verdicts.push({ postId: p.id, start: v.start, reason: `${v.reason}${disagreement}` })
       if (!v.start) continue
       out.winners++
       const title = String(p.content ?? "").replace(/(^|\s)#[\p{L}0-9_]+/gu, " ").replace(/https?:\/\/\S+/g, " ").replace(/\s+/g, " ").trim().split(/(?<=[.!?])\s/)[0]?.slice(0, 160) ?? ""
@@ -693,7 +719,7 @@ export async function produceOwnContentWinnerTopics(svc: Svc, brokerageId: strin
         rights: "own_content", dedupKey: `own_winner:${p.id}`,
         brief: {
           observation_key: `own_winner:${p.id}`, transport: "own_outcome",
-          own_performance: { ...own, metric: "engagement_rate", source_post_id: p.id, platform: p.platform, post_type: p.post_type, evidence: "social_engagement_tracking (latest capture) ÷ social_post_baselines_28d" },
+          own_performance: { ...own, metric: "engagement_rate", definition: "SUM(engagements) ÷ SUM(impressions), social_media_analytics, last 28 days — the baseline view's own definition", source_post_id: p.id, platform: p.platform, post_type: p.post_type, evidence: "social_media_analytics (this post) ÷ social_post_baselines_28d (the tenant's own)" },
           brand_owner_user_id: p.user_id, brand_owner_brokerage_id: brokerageId,
         },
       })
