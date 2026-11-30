@@ -6,8 +6,7 @@
 //   withdrawVoiceConsent  ← withdrawMyVoiceConsent (revocation — honoured by the very next render / turn, which reads again)
 //
 // FAIL CLOSED: a refused read is `unreadable`, and the speech route refuses on it — "nobody could check" never renders as
-// "consented" (CLAUDE.md §4). Columns per supabase/migrations/m1125 (not yet in scripts/schema-snapshot.ts — the
-// integrator regenerates it once the migration is applied).
+// "consented" (CLAUDE.md §4). Columns per supabase/migrations/m1125 (applied live 2026-11-30).
 
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { VOICE_CONSENT_WORDING, voiceConsentWordingStatus } from "./contract"

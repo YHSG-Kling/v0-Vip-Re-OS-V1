@@ -496,7 +496,7 @@ async function main() {
 
   console.log(`\n${passed} passed, ${failed} failed`)
   console.log(failed ? "WAVE157_G_FAIL" : "WAVE157_G_PASS")
-  console.log("BLIND SPOTS: external-key ElevenLabs characters (renders AND live-agent replies) are DERIVED from the text we sent / returned — D-ID's actual consumption and the invoices are not read (invoice_verified:false); D-ID plan inclusion of premium ElevenLabs voices is unverified (plan_terms:unverified); prices are PLATFORM_VENDOR_RATES estimates; the consent table (m1125) is WRITTEN, NOT APPLIED — the in-memory client stands in for it; the platform live agent's booking and the embed session door are read, not driven; one process, no concurrency.")
+  console.log("BLIND SPOTS: external-key ElevenLabs characters (renders AND live-agent replies) are DERIVED from the text we sent / returned — D-ID's actual consumption and the invoices are not read (invoice_verified:false); D-ID plan inclusion of premium ElevenLabs voices is unverified (plan_terms:unverified); prices are PLATFORM_VENDOR_RATES estimates; the consent table (m1125) was applied to the live project on 2026-11-30 and read back by the integrator, but nothing here executes against it — the in-memory client stands in for it; the platform live agent's booking and the embed session door are read, not driven; one process, no concurrency.")
   if (failed) { console.log(`FAILED:\n  - ${fails.join("\n  - ")}`); process.exit(1) }
 }
 main().catch((e) => { console.error(e); process.exit(1) })

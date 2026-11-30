@@ -599,7 +599,7 @@ async function main() {
   console.log(failed === 0 ? "WAVE157_F_PASS" : "WAVE157_F_FAIL")
   console.log(`BLIND SPOTS:
   · in-memory client — row security (m1120's policies), the append-only trigger and the CHECKs are NOT executed; the tenant predicates
-    and the gates in TypeScript are what is driven. m1120 is written, not applied: live, every writer refuses by name until it is.
+    and the gates in TypeScript are what is driven. m1120 was applied to the live project on 2026-11-30 and read back by the integrator; nothing here executes against it.
   · Executed agreements are read from contract_signatures 'team_agreement' rows; "who pays" is read from field_values.commission_paid_by —
     an executed paper that states it elsewhere is read as SILENT (the setting then decides within the agreement's authority).
   · Rows written before m1120 carry no team_line_role: those fall back to "paid to the team's lead ⇒ the team's share", named as a finding.
