@@ -84,6 +84,24 @@ export async function markCommissionPaid(
   const paidAt = params.paidAt || new Date().toISOString()
 
   try {
+    // 0. WHICH LINES THIS DISBURSEMENT PAYS (wave 157, lane 157F; D15): a
+    // team-paid member's line is paid by the TEAM (lib/commission/settlement-ledger.ts), and a line the settlement ledger is
+    // tracking is posted by that ledger when its final leg is paid. A route that cannot be read holds the sweep (fail closed).
+    const { data: owner, error: ownerErr } = await supabase
+      .from('agent_commissions').select('transaction_id, agent_id').eq('id', params.commissionId).eq('brokerage_id', params.brokerageId).maybeSingle()
+    if (ownerErr) return { success: false, error: ownerErr.message }
+    let notThisDisbursement: string[] = []
+    const ownerTxn = (owner as { transaction_id?: string | null } | null)?.transaction_id ?? null
+    if (ownerTxn) {
+      const { teamRoutedEntryIds } = await import('./settlement-ledger')
+      const routed = await teamRoutedEntryIds(supabase as never, { brokerageId: params.brokerageId, transactionId: ownerTxn, today: paidAt.slice(0, 10) })
+      if (!routed.ok) return { success: false, error: `payee routing could not be read — no line was posted (${routed.error})` }
+      notThisDisbursement = routed.ids
+      const ownerAgent = (owner as { agent_id?: string | null } | null)?.agent_id ?? null
+      if (ownerAgent && routed.teamPaidUnsettledAgentIds.includes(ownerAgent)) {
+        return { success: false, error: "team_paid_agent: the agent's team pays this commission — it reads paid when the team records paying the agent, not at the brokerage's disbursement" }
+      }
+    }
     // 1. Update commission record
     // Real state columns only. Payment metadata (paid_by/method/reference/notes)
     // is captured in the kernel audit trail (lifecycle_events.metadata) below —
@@ -109,8 +127,8 @@ export async function markCommissionPaid(
       return { success: false, error: commissionError.message }
     }
 
-    // 2. Update all related distributions
-    const { error: distributionsError } = await supabase
+    // 2. Update all related distributions (except the lines held back above).
+    let sweep = supabase
       .from('commission_distributions')
       .update({
         status: 'paid',
@@ -124,6 +142,8 @@ export async function markCommissionPaid(
       // Wave 107 (107A): a RESIDUAL is paid only once the Finance Manager APPROVED it (approveResidualEntry);
       // a pending residual stays held through the deal's disbursement (the owner's review step).
       .or(RESIDUAL_PAYABLE_FILTER)
+    if (notThisDisbursement.length > 0) sweep = sweep.not('id', 'in', `(${notThisDisbursement.join(',')})`)
+    const { error: distributionsError } = await sweep
 
     if (distributionsError) {
       return { success: false, error: distributionsError.message }

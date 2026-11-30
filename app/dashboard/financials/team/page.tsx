@@ -11,6 +11,7 @@ import { DollarSign, Users, TrendingUp, Award, Target, AlertTriangle } from "luc
 import { TeamRevenueChart } from "./team-revenue-chart"
 import { FinancialCommandStrip, type FinancialPriority } from "@/app/dashboard/financials/components/os/financial-command-strip"
 import { FinancialActionStack, type FinancialAction } from "@/app/dashboard/financials/components/os/financial-action-stack"
+import { SettlementResponsibilityCard } from "@/app/dashboard/financials/components/settlement-responsibility-card"
 
 
 
@@ -818,6 +819,8 @@ export default async function TeamFinancialsPage() {
       )}
 
       {/* Section 8: Financial Action Stack */}
+      {/* WAVE 157 (lane 157F, D15): what is owed, who must pay, the status — scoped to this viewer by the server action. */}
+      <SettlementResponsibilityCard title="Your team's commission payments" />
       <FinancialActionStack actions={teamFinancialActions} />
     </div>
   )
