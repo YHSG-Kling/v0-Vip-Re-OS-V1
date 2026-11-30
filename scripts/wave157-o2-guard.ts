@@ -73,7 +73,7 @@ function check(name: string, ok: boolean, detail?: unknown): void {
 const section = (t: string) => console.log(`\n── ${t}`)
 const raw = (p: string) => { try { return readFileSync(join(ROOT, p), "utf8") } catch { return "" } }
 const mod = async (p: string) => (existsSync(join(ROOT, p)) ? import(join(ROOT, p)) : null)
-const quiet = async <T>(fn: () => Promise<T>): Promise<T> => { const o = { e: console.error, w: console.warn, l: console.log }; console.error = console.warn = console.log = () => {}; try { return await fn() } finally { console.error = o.e; console.warn = o.w; console.log = o.l } }
+const quiet = async (fn: () => Promise<any>): Promise<any> => { const o = { e: console.error, w: console.warn, l: console.log }; console.error = console.warn = console.log = () => {}; try { return await fn() } finally { console.error = o.e; console.warn = o.w; console.log = o.l } }
 
 const B = "b1570000-0000-4000-8000-000000000002", B2 = "b1570000-0000-4000-8000-000000000003"
 const SA = "5a000000-0000-4000-8000-000000000001", AD = "ad000000-0000-4000-8000-000000000001", AI = "a1000000-0000-4000-8000-000000000001"

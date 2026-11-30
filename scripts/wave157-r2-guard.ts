@@ -53,7 +53,7 @@ function check(name: string, ok: boolean, detail?: unknown): void {
 const section = (t: string) => console.log(`\n── ${t}`)
 const raw = (p: string) => { try { return readFileSync(join(ROOT, p), "utf8") } catch { return "" } }
 const src = (p: string) => stripComments(raw(p))
-const quiet = async <T>(fn: () => Promise<T>): Promise<T> => { const o = { e: console.error, w: console.warn, l: console.log }; console.error = console.warn = console.log = () => {}; try { return await fn() } finally { console.error = o.e; console.warn = o.w; console.log = o.l } }
+const quiet = async (fn: () => Promise<any>): Promise<any> => { const o = { e: console.error, w: console.warn, l: console.log }; console.error = console.warn = console.log = () => {}; try { return await fn() } finally { console.error = o.e; console.warn = o.w; console.log = o.l } }
 const mod = async (p: string): Promise<any> => { try { return await import(join(ROOT, p)) } catch (e) { return { __missing: String((e as Error)?.message ?? e).slice(0, 200) } } }
 const safe = async <T>(fn: () => Promise<T>): Promise<T | { ok: false; error: string; threw: true }> => { try { return await quiet(fn) } catch (e) { return { ok: false, error: String((e as Error)?.message ?? e).slice(0, 300), threw: true } } }
 

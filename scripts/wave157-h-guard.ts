@@ -93,7 +93,7 @@ async function load(rel: string): Promise<any> {
   if (!existsSync(p)) throw new Error(`ABSENT at this tree: ${rel}`)
   return import(pathToFileURL(p).href)
 }
-async function quiet<T>(f: () => Promise<T>): Promise<T> {
+async function quiet(f: () => Promise<any>): Promise<any> {
   const o = { log: console.log, error: console.error, warn: console.warn, info: console.info }
   console.error = () => {}; console.warn = () => {}; console.info = () => {}
   try { return await f() } finally { Object.assign(console, o) }

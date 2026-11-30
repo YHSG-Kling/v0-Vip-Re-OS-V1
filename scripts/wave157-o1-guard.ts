@@ -69,7 +69,7 @@ function check(name: string, ok: boolean, detail?: unknown) {
 const section = (s: string) => console.log(`\n═══ ${s} ═══`)
 const raw = (f: string) => { const p = join(ROOT, f); return existsSync(p) ? readFileSync(p, "utf8") : "" }
 const code = (f: string) => stripComments(raw(f))
-const quiet = async <T,>(f: () => Promise<T>): Promise<T> => { const e = console.error, w = console.warn, l = console.log; console.error = () => {}; console.warn = () => {}; console.log = () => {}; try { return await f() } finally { console.error = e; console.warn = w; console.log = l } }
+const quiet = async (f: () => Promise<any>): Promise<any> => { const e = console.error, w = console.warn, l = console.log; console.error = () => {}; console.warn = () => {}; console.log = () => {}; try { return await f() } finally { console.error = e; console.warn = w; console.log = l } }
 
 // ── THE WORLD (counted seams; data: modules read state from globalThis.__W157O1) ────────────────────────────────────────────
 const G = globalThis as any

@@ -121,12 +121,12 @@ registerHooks({
   },
 })
 const load = async (p: string): Promise<any> => { if (!existsSync(join(ROOT, p))) throw new Error(`${p} does not exist in ${ROOT} (absent at base)`); return import(pathToFileURL(join(ROOT, p)).href) }
-const quiet = async <X,>(fn: () => Promise<X>): Promise<X> => {
+const quiet = async (fn: () => Promise<any>): Promise<any> => {
   const w = console.warn, e = console.error, l = console.log
   console.warn = () => {}; console.error = () => {}; console.log = () => {}
   try { return await fn() } finally { console.warn = w; console.error = e; console.log = l }
 }
-async function as<X>(seat: string | null, fn: () => Promise<X>): Promise<X> { G.__M.seat = seat; try { return await quiet(fn) } finally { G.__M.seat = null } }
+async function as(seat: string | null, fn: () => Promise<any>): Promise<any> { G.__M.seat = seat; try { return await quiet(fn) } finally { G.__M.seat = null } }
 
 // ── PDF READERS (the proof's own — they READ bytes; they never compose them) ────────────────────────────────────────────────
 const req = createRequire(join(process.cwd(), "package.json"))

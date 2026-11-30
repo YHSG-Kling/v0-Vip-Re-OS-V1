@@ -180,12 +180,12 @@ function as(seat: string | null): MemClient {
   return G.__O3.mem
 }
 const T = (m: MemClient, t: string): Row[] => m.tables[t] ?? []
-const quiet = async <X,>(fn: () => Promise<X>): Promise<X> => {
+const quiet = async (fn: () => Promise<any>): Promise<any> => {
   const w = console.warn, e = console.error, l = console.log
   console.warn = () => {}; console.error = () => {}; console.log = () => {}
   try { return await fn() } finally { console.warn = w; console.error = e; console.log = l }
 }
-async function drive<X>(fn: () => Promise<X>): Promise<{ r: X | undefined; threw: string | null }> {
+async function drive(fn: () => Promise<any>): Promise<{ r: any; threw: string | null }> {
   try { return { r: await quiet(fn), threw: null } } catch (e) { return { r: undefined, threw: (e as Error)?.message ?? String(e) } }
 }
 const refused = (x: { r: any; threw: string | null }) => !!x.threw || x.r?.success === false || x.r?.ok === false

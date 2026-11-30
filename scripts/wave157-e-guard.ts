@@ -89,12 +89,12 @@ registerHooks({
   },
 })
 const load = async (p: string): Promise<any> => { if (!existsSync(join(ROOT, p))) throw new Error(`${p} does not exist in ${ROOT}`); return import(pathToFileURL(join(ROOT, p)).href) }
-const quiet = async <X,>(fn: () => Promise<X>): Promise<X> => {
+const quiet = async (fn: () => Promise<any>): Promise<any> => {
   const w = console.warn, e = console.error, l = console.log
   console.warn = () => {}; console.error = () => {}; console.log = () => {}
   try { return await fn() } finally { console.warn = w; console.error = e; console.log = l }
 }
-async function drive<X>(fn: () => Promise<X>): Promise<{ r: any; threw: string | null }> {
+async function drive(fn: () => Promise<any>): Promise<{ r: any; threw: string | null }> {
   // agent_action_ledger.attempts has DEFAULT 1 (m687); the in-memory client applies no defaults (as scripts/wave156-s-guard.ts does).
   for (const r of ((G.__E.mem as MemClient | null)?.tables.agent_action_ledger ?? [])) r.attempts ??= 1
   try { return { r: await quiet(fn), threw: null } } catch (e) { return { r: undefined, threw: (e as Error)?.message ?? String(e) } }
