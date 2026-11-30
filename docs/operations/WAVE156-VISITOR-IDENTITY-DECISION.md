@@ -2,6 +2,8 @@
 
 Lane 156F, 25 November 2026. Proof: `scripts/wave156-f-visitor-truth-guard.ts`.
 
+> **Superseded in part (wave 157, 30 November 2026): see `WAVE157-VISITOR-IDENTITY-DECISION.md`.** The "no provider" finding below still holds for production rights today. It was too categorical about the category: first-party, deterministic identification is now a built capability, and a licensed supplier stays possible only through a dormant, zero-call contract and a bounded pilot.
+
 ## Recommendation: do not offer
 
 The owner's rule was: "the anonymous visitor sometimes can be identified using a provider, and if you can't do it, we don't need to include it."
