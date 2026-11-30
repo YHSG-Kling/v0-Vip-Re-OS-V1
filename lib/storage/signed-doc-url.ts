@@ -200,11 +200,14 @@ export const SHARE_GRANT_PURPOSES = {
   book: { ttlSeconds: 30 * DAY, kinds: ["generated_document"] },
   /** A personal video emailed to the ONE contact it is addressed to — a month, and only for that contact's row. */
   personal_video: { ttlSeconds: 30 * DAY, kinds: ["personal_video", "personal_video_thumbnail"] },
+  /** WAVE 157 (157D): a presentation deck PDF prepared for ONE client (a seller's listing / CMA deck) — a week around the
+   *  appointment, and only for the contact the row is addressed to (the grant names the contact; the row must still be theirs). */
+  client_presentation: { ttlSeconds: 7 * DAY, kinds: ["generated_document"] },
 } as const
 type SharePurpose = keyof typeof SHARE_GRANT_PURPOSES
 
 /** The generated_documents a grant may name: by document_type, else by the producing source in metadata. */
-const GENERATED_SHARE_PURPOSE_BY_TYPE: Record<string, SharePurpose> = { book: "book", market_report: "market_report", appraiser_packet: "appraiser_packet" }
+const GENERATED_SHARE_PURPOSE_BY_TYPE: Record<string, SharePurpose> = { book: "book", market_report: "market_report", appraiser_packet: "appraiser_packet", book_edition: "book", presentation_deck: "client_presentation" }
 const GENERATED_SHARE_PURPOSE_BY_SOURCE: Record<string, SharePurpose> = { lead_magnet_delivery: "lead_magnet", lead_magnet_funnel: "lead_magnet" }
 function generatedSharePurpose(row: { document_type?: unknown; metadata?: unknown }): SharePurpose | null {
   const t = typeof row.document_type === "string" ? row.document_type : ""
@@ -212,6 +215,19 @@ function generatedSharePurpose(row: { document_type?: unknown; metadata?: unknow
   const src = (row.metadata as { source?: unknown } | null)?.source
   return typeof src === "string" && src in GENERATED_SHARE_PURPOSE_BY_SOURCE ? GENERATED_SHARE_PURPOSE_BY_SOURCE[src] : null
 }
+
+/**
+ * WAVE 157 (157D): a book / presentation ARTIFACT (generated_documents.metadata.artifact — lib/documents/artifact-producer.ts) is
+ * released to anyone OUTSIDE the tenant's seats (a share-grant recipient, a contact in the portal) only while its CURRENT bytes
+ * carry an approval and no newer version superseded it. A draft, a stale approval or a superseded edition is not available to
+ * them (staff seats keep previewing it). Any other generated document is unaffected. PURE.
+ */
+export function artifactReleasedToOutsiders(row: { metadata?: unknown }): boolean {
+  const a = (row.metadata as { artifact?: { sha256?: unknown; version?: unknown; approval?: { sha256?: unknown; version?: unknown } | null; superseded_by?: unknown } } | null)?.artifact
+  if (!a || typeof a !== "object") return true
+  return !!a.approval && a.approval.sha256 === a.sha256 && a.approval.version === a.version && !a.superseded_by
+}
+const isArtifactRow = (row: { metadata?: unknown }) => !!(row.metadata as { artifact?: unknown } | null)?.artifact
 
 /** The sealer the caller injects: lib/security/secret-crypto.ts { encryptSecret, decryptSecret, isEncrypted }. */
 export type ShareGrantSealer = { seal: (plain: string) => string; open: (sealed: string) => string | null; isSealed: (v: string) => boolean }
@@ -280,11 +296,13 @@ export async function grantDoorLinksInText(
     if (!ref) continue
     const canonical = toDocumentRef(ref.bucket, ref.path)
     let share: { purpose: SharePurpose; rowId: string; contactId: string | null } | null = null
-    const gen = await q.from("generated_documents").select("id, document_type, metadata").eq("brokerage_id", opts.brokerageId).eq("blob_url", canonical).limit(1)
+    const gen = await q.from("generated_documents").select("id, document_type, metadata, contact_id").eq("brokerage_id", opts.brokerageId).eq("blob_url", canonical).limit(1)
     if (gen.error) return { ok: false, reason: `generated_documents could not be read: ${gen.error.message}` }
-    const g0 = ((gen.data ?? []) as Array<{ id: string; document_type?: unknown; metadata?: unknown }>)[0]
+    const g0 = ((gen.data ?? []) as Array<{ id: string; document_type?: unknown; metadata?: unknown; contact_id?: string | null }>)[0]
     const gp = g0 ? generatedSharePurpose(g0) : null
-    if (g0 && gp) share = { purpose: gp, rowId: g0.id, contactId: null }
+    // 157D: a client presentation is granted only to the ONE contact it is addressed to; an artifact only once it is released.
+    const pinned = gp === "client_presentation" ? (!!opts.recipientContactId && g0?.contact_id === opts.recipientContactId ? opts.recipientContactId : undefined) : null
+    if (g0 && gp && pinned !== undefined && artifactReleasedToOutsiders(g0)) share = { purpose: gp, rowId: g0.id, contactId: pinned }
     if (!share && opts.recipientContactId) {
       for (const column of ["video_url", "thumbnail_url"] as const) {
         const v = await q.from("ai_video_projects").select("id, contact_id").eq("brokerage_id", opts.brokerageId).eq(column, canonical).eq("contact_id", opts.recipientContactId).limit(1)
@@ -527,8 +545,10 @@ async function mayOpenDocumentRow(q: Q, row: DocumentDoorRow, actor: DocumentDoo
   return { ok: true, allowed: false }
 }
 
+/** WAVE 157 (157D): who the door just served, so the door can record an artifact DELIVERY with a real read as its receipt. */
+export type DocumentDoorOpened = { rowId: string; brokerageId: string; via: "share_grant" | "session"; contactId: string | null; recipientKey: string; userType: string | null; isArtifact: boolean }
 type DocumentDoorAnswer =
-  | { status: 302; location: string; ttlSeconds: number; kind: DocumentDoorRow["kind"] }
+  | { status: 302; location: string; ttlSeconds: number; kind: DocumentDoorRow["kind"]; opened?: DocumentDoorOpened }
   | { status: 401; reason: "unauthenticated" }
   /** Unknown reference, another tenant's reference and a forbidden one are this SAME answer — no oracle. */
   | { status: 404; reason: "not_available" }
@@ -572,7 +592,7 @@ async function pathBoundToTenant(q: Q, path: string, brokerageId: string): Promi
 /** Is the row a grant names STILL what the grant was minted for (re-read on every click)? */
 function shareRowStillEligible(row: DocumentDoorRow & { document_type?: unknown; metadata?: unknown }, g: ShareGrant): boolean {
   if (row.id !== g.i || row.brokerage_id !== g.b || !(SHARE_GRANT_PURPOSES[g.p].kinds as readonly string[]).includes(row.kind)) return false
-  if (row.kind === "generated_document") return generatedSharePurpose(row) === g.p
+  if (row.kind === "generated_document") return generatedSharePurpose(row) === g.p && artifactReleasedToOutsiders(row) && (g.p !== "client_presentation" || (!!g.c && row.contact_id === g.c))
   if (row.kind === "personal_video" || row.kind === "personal_video_thumbnail") return !!g.c && row.contact_id === g.c
   return true
 }
@@ -599,7 +619,7 @@ export async function openDocumentReference(deps: DocumentDoorDeps, rawRef: stri
       if (row && bound?.ok && bound.bound) {
         const signed = await deps.sign(ref.bucket, ref.path, DOC_VIEW_TTL_SECONDS)
         if (!signed.ok) return { status: 503, reason: signed.reason }
-        return { status: 302, location: signed.url, ttlSeconds: signed.ttlSeconds ?? DOC_VIEW_TTL_SECONDS, kind: row.kind }
+        return { status: 302, location: signed.url, ttlSeconds: signed.ttlSeconds ?? DOC_VIEW_TTL_SECONDS, kind: row.kind, opened: { rowId: row.id, brokerageId: g.b, via: "share_grant", contactId: g.c ?? null, recipientKey: g.c ? `contact:${g.c}` : `share:${g.p}:${g.e}`, userType: null, isArtifact: isArtifactRow(row) } }
       }
     }
     const who = await deps.actor()
@@ -646,9 +666,11 @@ async function openForSession(deps: DocumentDoorDeps, ref: DocumentRef | null, a
     const may = await mayOpenDocumentRow(deps.db, row, actor, deps.rules)
     if (!may.ok) return { status: 503, reason: may.error }
     if (!may.allowed) continue
+    // 157D: a contact sees an artifact only once its current bytes are approved (never a draft or a superseded edition).
+    if (actor.userType === "contact" && row.kind === "generated_document" && !artifactReleasedToOutsiders(row)) continue
     const signed = await deps.sign(ref.bucket, ref.path, DOC_VIEW_TTL_SECONDS)
     if (!signed.ok) return { status: 503, reason: signed.reason }
-    return { status: 302, location: signed.url, ttlSeconds: signed.ttlSeconds ?? DOC_VIEW_TTL_SECONDS, kind: row.kind }
+    return { status: 302, location: signed.url, ttlSeconds: signed.ttlSeconds ?? DOC_VIEW_TTL_SECONDS, kind: row.kind, opened: { rowId: row.id, brokerageId: actor.brokerageId, via: "session", contactId: row.contact_id ?? null, recipientKey: `user:${actor.userId}`, userType: actor.userType, isArtifact: isArtifactRow(row) } }
   }
   return NOT_AVAILABLE
 }
