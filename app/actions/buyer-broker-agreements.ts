@@ -25,7 +25,7 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { revalidatePath } from "next/cache"
 import { headers } from "next/headers"
 import { resolveESignProviderForActor } from "@/lib/integrations/resolve-esign-provider"
-import { decideBuyerAgreementCancelAuthority } from "@/lib/buyer-broker/gate"
+import { decideBuyerAgreementCancelAuthority, recordBuyerAgreementCancelRequest, readOpenBuyerAgreementCancelRequest, closeBuyerAgreementCancelRequests } from "@/lib/buyer-broker/gate"
 
 // SCOPE LADDER (kept inline — admits agent/team_lead): 'superadmin' removed —
 // dead as users.user_type (0 live rows); broker_owner added — storable seat
@@ -442,8 +442,38 @@ export async function cancelBBAAction(params: {
     const status = (current as { status?: string | null }).status ?? "unknown"
     if (status !== "cancelled") return { ok: false, error: `This agreement cannot be cancelled (status: ${status})` }
   }
+  // WAVE 157 (D10 round 2): a buyer's pending cancellation REQUEST is answered by this cancellation — close it on the timeline.
+  await closeBuyerAgreementCancelRequests(svc, { brokerageId: auth.brokerageId, agreementId: params.agreementId, outcome: "cancelled" })
   return { ok: true }
   }))
+}
+
+// ── THE BUYER ASKS TO CANCEL (a party's REQUEST — wave 157, lane 157R.1, ruling D10 round 2) ────────────────────────────────
+// The person and the tenant come from the PORTAL SESSION (requireContactAccess) and must be the contact THEMSELVES — staff of
+// the tenant (an agent "acting as" the buyer) is refused. Records the request and notifies the agent + oversight; the agreement
+// changes only through cancelBBAAction. See lib/buyer-broker/gate.ts recordBuyerAgreementCancelRequest.
+
+export async function requestBuyerAgreementCancellationAction(params: { contactId: string; agreementId: string; reason: string }): Promise<{ ok: true; existing: boolean } | { ok: false; error: string }> {
+  const { requireContactAccess } = await import("@/lib/portal/require-contact-access")
+  const access = await requireContactAccess(params.contactId)
+  if (!access.ok) return { ok: false, error: access.error === "Access check failed" ? "Your access could not be confirmed. Try again in a moment." : "You can only ask to cancel your own agreement." }
+  if (!access.isContactSelf) return { ok: false, error: "Only the buyer named on this agreement can ask to cancel it." }
+  const svc = createServiceClient()
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  const r = await ledgerSessionAction({ brokerageId: access.brokerageId, action: "transaction.buyer_agreement.cancel_request", actor: { type: "user", userId: access.userId }, subject: { type: "buyer_broker_agreement", id: params.agreementId }, riskClass: "LEGAL", reasonCode: "HUMAN_REQUESTED", detail: { contact_id: params.contactId } }, async () => {
+    const out = await recordBuyerAgreementCancelRequest(svc, { brokerageId: access.brokerageId, contactId: params.contactId, requesterUserId: access.userId, agreementId: params.agreementId, reason: params.reason })
+    return out.ok ? { ok: true as const, existing: out.existing } : out
+  })
+  return "ok" in r ? r : { ok: false, error: r.error ?? "Your request was not recorded, so nothing was sent." }
+}
+
+/** The buyer's own pending request on their agreement (so it is never invisible to them). Contact themselves only. */
+export async function getMyBuyerAgreementCancellationRequestAction(params: { contactId: string; agreementId: string }): Promise<{ ok: true; request: { requestedAt: string; reason: string } | null } | { ok: false; error: string }> {
+  const { requireContactAccess } = await import("@/lib/portal/require-contact-access")
+  const access = await requireContactAccess(params.contactId)
+  if (!access.ok || !access.isContactSelf) return { ok: false, error: "Not available." }
+  const r = await readOpenBuyerAgreementCancelRequest(createServiceClient(), { brokerageId: access.brokerageId, contactId: params.contactId, agreementId: params.agreementId })
+  return r.ok ? { ok: true, request: r.request ? { requestedAt: r.request.requestedAt, reason: r.request.reason } : null } : r
 }
 
 // ── READ ─────────────────────────────────────────────────────────────────────

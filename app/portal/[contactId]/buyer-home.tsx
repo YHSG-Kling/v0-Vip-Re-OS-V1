@@ -22,6 +22,7 @@ import { FinancialMeaningCard } from "@/app/components/shared/FinancialMeaningCa
 import { BuyerFinancialUploadCard } from "@/app/components/portal/BuyerFinancialUploadCard"
 import { BuyerPulseCard } from "@/app/components/portal/BuyerPulseCard"
 import { BuyerBrokerAgreementSignCard } from "@/app/components/portal/BuyerBrokerAgreementSignCard"
+import { BuyerAgreementCancelRequestCard } from "@/app/components/portal/BuyerAgreementCancelRequestCard"
 import { Badge } from "@/app/components/ui/badge"
 import { Button } from "@/app/components/ui/button"
 import { Card, CardContent } from "@/app/components/ui/card"
@@ -264,6 +265,18 @@ export default async function BuyerHome({ contactId, embedded = false }: BuyerHo
     .maybeSingle()
   if (unsignedAgreementError) {
     console.error("[buyer-home] unsigned BBA lookup failed:", unsignedAgreementError.message)
+  }
+  // WAVE 157 (157R.1, D10 round 2): the buyer's ACTIVE agreement — the buyer (a party) may ask to cancel it from here.
+  const { data: activeAgreement, error: activeAgreementError } = await supabase
+    .from("buyer_broker_agreements")
+    .select("id")
+    .eq("buyer_contact_id", contactId)
+    .eq("status", "active")
+    .order("signed_at", { ascending: false })
+    .limit(1)
+    .maybeSingle()
+  if (activeAgreementError) {
+    console.error("[buyer-home] active BBA lookup failed:", activeAgreementError.message)
   }
 
   // Post-1043: completion is on learning_assignments (status='completed').
@@ -614,6 +627,11 @@ export default async function BuyerHome({ contactId, embedded = false }: BuyerHo
             expirationDate={unsignedAgreement.expiration_date ?? null}
             agentName={primaryAgent?.full_name ?? null}
           />
+        )}
+
+        {/* WAVE 157 (D10): the buyer's request to cancel their signed agreement — recorded, routed, never a one-click void. */}
+        {activeAgreement && (
+          <BuyerAgreementCancelRequestCard contactId={contactId} agreementId={activeAgreement.id} agentName={primaryAgent?.full_name ?? null} />
         )}
 
         {/* Immediate needs */}
