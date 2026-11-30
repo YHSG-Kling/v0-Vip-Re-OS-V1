@@ -85,6 +85,7 @@ export type ReasonCode =
   | "form_license"
   | "form_not_in_directory"
   | "form_directory_unread"
+  | "addendum_held"
 
 /**
  * EVERY HOLD HAS A REPAIR THAT TERMINATES (wave 156 round 2). Typed as a total Record, so a new reason code that forgets its repair
@@ -113,6 +114,7 @@ export const REPAIR_PATHS: Readonly<Record<ReasonCode, { path: string; terminate
   form_license:              { path: "re-execute the packet on the form's current revision (the replacement named in the reason) or renew / replace the expired license in the forms directory (/dashboard/forms#add-forms), then upload the executed copy", terminatesWhen: "the directory reads the executed form as licensed and current" },
   form_not_in_directory:     { path: "the reviewer confirms the brokerage may use this form, or adds it to the forms directory (/dashboard/forms#add-forms) — informational, never a hold", terminatesWhen: "a reviewer approves this evidence, or the directory knows the form" },
   form_directory_unread:     { path: "retry: re-open the review (or re-run the scan) once the forms directory can be read — the standing is re-read on every run", terminatesWhen: "the forms directory is read and the form's standing is known" },
+  addendum_held:             { path: "a person resolves the held addendum on the deal (the deal's assigned agent approves that exact revision and it is re-sent, or it is voided) — until then it changes no term", terminatesWhen: "no signed addendum on this contract is held for review" },
 })
 
 /** The terms a reviewer may attest per record — exactly the keys the comparator reads (no free-form fields). */
@@ -440,6 +442,9 @@ export interface OfferRepresentationInput {
   /** The creation-side checks already made on this offer (presence / signatures / initials). */
   gate: { allowed: boolean; refusals: GateRefusal[] }
   approval: { userId: string; at: string; evidenceHash: string; decision: string } | null
+  /** wave 157 (157O.2 round 2): signed addenda on this contract that lane 157O.1's completion HELD (e.g. a coordinator sent them with no
+   *  valid agent approval) — each is a review line, so the packet waits for a person and auto-pass never passes it. */
+  heldAddendumRequests?: Array<{ requestId: string; why: string }>
   attestations?: Record<string, TermAttestation>
   checkedAt?: string
 }
@@ -696,6 +701,8 @@ export function decideOfferRepresentation(input: OfferRepresentationInput): Repr
       message: `This executed contract already became transaction ${[...input.packet.transactionIds, O.transaction_id].filter(Boolean)[0]}. One executed contract creates one transaction.` })
   }
   reasons.push(...gateReasons(input.gate))
+  for (const h of input.heldAddendumRequests ?? []) reasons.push({ code: "addendum_held", severity: "review", documentId: null, field: "addendum",
+    message: `A signed addendum on this contract is HELD for review (signature request ${h.requestId}): ${h.why}. It changes no term until a person resolves it, so this packet waits for a reviewer.` })
 
   const current = applyAttestations(input.contractDocuments.filter((d) => !isSupersededDocument(d.metadata)), input.attestations)
   const offerAddenda = applyAttestations(input.addenda, input.attestations)
@@ -933,6 +940,7 @@ export async function loadAndDecideOfferRepresentation(db: Db, p: {
   const ap = await readRepresentationApproval(db, { brokerageId: p.brokerageId, record: "purchase_offer", subjectId: p.offerId })
   if (!ap.ok) return { ok: false, error: ap.error }
   const withStanding = await attachFormStandings(db, p.brokerageId, null, rows)
+  const heldAddendumRequests = await readHeldAddendumRequests(db, p.brokerageId, p.packet)
   rows.splice(0, rows.length, ...withStanding)
   // wave 156 (156R): `asReviewed` — the deal page asks for the packet AS IT WAS REVIEWED (before it became this deal), so the
   // already-a-transaction refusal does not stand in for the packet's own standing.
@@ -940,12 +948,34 @@ export async function loadAndDecideOfferRepresentation(db: Db, p: {
   const packet = p.asReviewed ? { ...p.packet, transactionIds: [] } : p.packet
   const autoPass = await readPacketAutoPassPolicy(db, p.brokerageId)
   return { ok: true, decision: decideOfferRepresentation({
-    autoPass,
+    autoPass, heldAddendumRequests,
     brokerageId: p.brokerageId, offer: offerRow, packet,
     contractDocuments: rows.filter((d) => d.classification === "signed_contract" || d.classification === "counter_offer"),
     addenda: rows.filter((d) => d.classification === "addendum" || p.packet.addendumDocumentIds.includes(d.id)),
     gate: p.gate, approval: ap.approval, attestations: ap.attestations,
   }) }
+}
+
+/**
+ * wave 157 (157O.2 round 2, D01 — "no unapproved packet can modify controlling transaction terms"): the signed addenda on this contract
+ * that lane 157O.1's completion HELD instead of recording (lib/esign/addendum-signature-request.ts executeSignedAddendum `hold` —
+ * evidence.record_refused, no executed_version_id). Read for the accepted sequence's offers and the deal(s) it became. A refused read is
+ * itself a held line ("could not be read") — the packet goes to a person, never to the auto-pass (fail closed).
+ */
+async function readHeldAddendumRequests(db: Db, brokerageId: string, packet: { sequence: string[]; transactionIds: string[] }): Promise<Array<{ requestId: string; why: string }>> {
+  const out = new Map<string, string>()
+  const take = (rows: Array<Record<string, any>> | null) => { for (const r of rows ?? []) { const ev = (r.evidence ?? {}) as Record<string, any>; if (ev.record_refused && !ev.executed_version_id) out.set(String(r.id), String(ev.record_refused).slice(0, 300)) } }
+  if (packet.sequence.length) {
+    const { data, error } = await db.from("signature_requests").select("id, evidence").eq("brokerage_id", brokerageId).not("contract_term_version_id", "is", null).in("evidence->>root_offer_id", packet.sequence)
+    if (error) return [{ requestId: "unread", why: `the contract's addendum signature requests could not be read (${error.message})` }]
+    take(data as Array<Record<string, any>>)
+  }
+  if (packet.transactionIds.length) {
+    const { data, error } = await db.from("signature_requests").select("id, evidence").eq("brokerage_id", brokerageId).not("contract_term_version_id", "is", null).in("transaction_id", packet.transactionIds)
+    if (error) return [{ requestId: "unread", why: `the deal's addendum signature requests could not be read (${error.message})` }]
+    take(data as Array<Record<string, any>>)
+  }
+  return [...out.entries()].map(([requestId, why]) => ({ requestId, why }))
 }
 
 /**
