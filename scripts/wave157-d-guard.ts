@@ -26,6 +26,8 @@
  *   §F  the print font: a first-party file with a known licence, decoded, read from the repo root and covered by next.config.ts tracing
  *   §G  W157-35 deliveries recorded by the door that delivered (document door portal / share link, email send, mail order) — a draft never
  *   §H  reorder / remove chapters and slides → a new version from the stored structure, approval asked again
+ *   §I  the seven printed-page defects (marker through labels, commission not on file, cut licence, doubled tagline, rule over the
+ *       CHAPTER label, doubled "Appointment", doubled EHO) — read from the extracted text and the layout's own geometry
  *   §E  source rules (comment-stripped, positive controls): every export of the action file is async and session-gated; no public
  *       bucket in the producer; the Create panel is mounted on the Command tab
  *
@@ -777,6 +779,80 @@ async function sectionH() {
   check("EDUCATIONAL DECK · reorder from the STORED outline (Gamma, Alpha; Beta removed) → version 2, nothing re-typed", eduMade.success && !!re2?.success && eLines[1]?.includes("Gamma step") && eLines[2]?.includes("Alpha step") && !eLines.some((l) => l.includes("Beta step")), eLines)
 }
 
+
+// ═══ §I — the seven printed defects the integrator saw on real pages (text extraction + the layout's own geometry) ═════════
+async function sectionI() {
+  section("§I · printed-page defects: marker through labels · commission not on file as -$0 · cut licence · doubled tagline · rule over CHAPTER · 'Appointment Appointment' · doubled EHO")
+  const ap = await load("lib/documents/artifact-pdf.ts")
+  const pd = await load("lib/documents/presentation-deck.ts")
+  const font = await ap.loadPrintFont(ROOT)
+  const LIC = "Lic #SAMPLE-0000 (FL)"
+  const brand = { primaryColor: "#1f3a5f", accentColor: "#c8a24a", brokerageName: "Sample Coast Realty", agentName: "Dana Sample", agentPhone: "(555) 010-0142", agentEmail: "dana@example.com", licenseLine: LIC, showEhoMark: true, tagline: "Local knowledge, plainly told" }
+  const overlap = (a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }, pad = 0) => a.x < b.x + b.w + pad && b.x < a.x + a.w + pad && a.y < b.y + b.h + pad && b.y < a.y + a.h + pad
+  const bookOf = (pageSize: string, b: Record<string, unknown>) => ap.renderBookPdf({
+    title: "Selling Your Home on the Sample Coast", subtitle: "A plain-language guide", tagline: brand.tagline, brand: b, pageSize,
+    edition: { version: 1, dateLabel: "label", copyrightYear: 2000 }, introduction: chapterBody(1, 80),
+    chapters: [{ heading: "Before you list: what to do in the first week", body: chapterBody(2, 300) }, { heading: "How pricing really works", body: chapterBody(3, 300) }],
+    disclaimers: ["Educational only.", "Equal Housing Opportunity."], attributions: [],
+  }, { font })
+
+  // 4 · 5 · 7 · 3 — the half-letter book, then letter.
+  for (const size of ["half_letter", "letter"]) {
+    const r = await bookOf(size, brand)
+    const pages = await pageTexts(r.bytes)
+    const tagCount = (pages[0].match(/Local knowledge, plainly told/g) ?? []).length
+    check(`#4 ${size} · the cover prints the tagline ONCE when the caller passes the same words as the book's tagline and the brand's`, tagCount === 1, tagCount)
+    const geo = (r.geometry ?? []) as Array<any>
+    const rules = geo.filter((g) => g.role === "opener_rule"), texts = geo.filter((g) => g.role === "opener_label" || g.role === "opener_heading")
+    const hits = rules.flatMap((ru) => texts.filter((t) => t.page === ru.page && overlap(ru, t, 2)).map((t) => `p${ru.page}: rule × "${t.text}"`))
+    check(`#5 ${size} · no opener's accent rule comes within 2 pt of its CHAPTER label or heading (${rules.length} openers, ${texts.length} text boxes)`, rules.length >= 4 && texts.some((t) => t.role === "opener_label") && hits.length === 0, hits)
+    const lbl = texts.find((t) => t.role === "opener_label")
+    // CONTROL: the pre-fix placement (rule bottom = label baseline − size·2 + size + 6) is caught by the same test.
+    if (lbl && size === "half_letter") { const base = lbl.y + 10 * 0.22; const old = { x: lbl.x, y: base - 20 + 16, w: 36, h: 3 }; check("#5 POSITIVE CONTROL · the old rule position overlaps the CHAPTER label under the same test", overlap(old, lbl, 2)) }
+    const disc = pages[pages.length - 1]
+    check(`#7 ${size} · the disclaimers page states "Equal Housing Opportunity." once (the standard statement), even though the caller also supplied it`, (disc.match(/Equal Housing Opportunity\./g) ?? []).length === 1 && /We are pledged to the letter and spirit/.test(disc), disc.slice(0, 200))
+    const inner = pages.slice(1)
+    check(`#3 ${size} · the FULL licence line is extractable from every inner page's footer (${inner.length} pages), never "…"`, inner.every((p) => p.includes(LIC)) && !inner.some((p) => /Lic #[^\n]*…/.test(p)), inner.find((p) => !p.includes(LIC))?.slice(-160))
+  }
+  const LONG = "Lic #FL-SL3456789012 · Broker Associate · Sample Coast Realty LLC · expires 2027-12-31 (FL)"
+  const longBook = await bookOf("half_letter", { ...brand, licenseLine: LONG })
+  const longPages = await pageTexts(longBook.bytes)
+  const flat = (t: string) => t.replace(/\s+/g, " ")
+  check("#3 CONTROL · a long licence line on a half-letter page is wrapped, never cut: every inner page and the cover carry it whole", longPages.every((p) => flat(p).includes(LONG)), flat(longPages[2]).slice(-220))
+
+  // 1 · 2 · 6 · 7 — the deck.
+  const deckR = await ap.renderPresentationPdf({
+    title: "Listing Presentation — 12 Sample Lane", brand, pageSize: "slide_16x9", audienceLine: "Prepared for a sample seller", preparedDateLabel: "November 30, 2026", appointmentLabel: "Appointment: December 8, 2026",
+    slides: [
+      { layout: "title", title: "12 Sample Lane", address: "12 Sample Lane" },
+      { layout: "comps", title: "Comparable sales", subjectValue: 428000, comps: [{ address: "8 Sample Lane", soldDate: "2026-10-14", soldPrice: 419000, source: "SAMPLE" }, { address: "31 Example Ct", soldDate: "2026-09-02", soldPrice: 436500, source: "SAMPLE" }, { address: "5 Demo Way", soldDate: "2026-08-21", soldPrice: 411000, source: "SAMPLE" }] },
+      { layout: "net-sheet", title: "Three price scenarios", rows: [{ label: "Low", listPrice: 412000, commission: null, commissionBasis: "not on file", closingCosts: 8240, proceeds: 403760 }, { label: "Mid", listPrice: 428000, commission: 25680, commissionBasis: "scenario input", closingCosts: 8560, proceeds: 393760 }, { label: "High", listPrice: 441000, commission: 0, commissionBasis: "scenario input", closingCosts: 0, proceeds: 441000 }] },
+    ],
+    disclaimers: ["Sample.", "Equal Housing Opportunity."],
+  }, { font })
+  const dp = await pageTexts(deckR.bytes)
+  const geo = (deckR.geometry ?? []) as Array<any>
+  const markers = geo.filter((g) => g.role === "target_marker"), labels = geo.filter((g) => g.role === "bar_value_label" && g.page === 2)
+  const struck = markers.flatMap((m) => labels.filter((l) => l.page === m.page && overlap(m, l)).map((l) => l.text))
+  check(`#1 · the target marker crosses NO value label (${markers.length} marker segment(s) vs ${labels.length} labels on the comps slide)`, markers.length > 0 && labels.length === 3 && struck.length === 0, struck)
+  const full = markers.length ? { x: markers[0].x, w: markers[0].w, y: Math.min(...markers.map((m) => m.y)), h: Math.max(...markers.map((m) => m.y + m.h)) - Math.min(...markers.map((m) => m.y)) } : null
+  check("#1 POSITIVE CONTROL · an unbroken line at the same x would strike at least one label (the case is really exercised)", !!full && labels.some((l) => overlap(full, l)), labels.filter((l) => full && overlap(full, l)).map((l) => l.text))
+  const ns = dp[2] ?? ""
+  check("#2 · a commission NOT ON FILE reads 'not on file' — never \"-$0\"; and no negative zero anywhere in the deck", /not on file/.test(ns) && !/-\$0\b|\$-0\b/.test(dp.join("\n")), ns.slice(0, 300))
+  check("#2 · with a commission not on file the proceeds SAY they exclude it (column header *, the line under the table, the chart caption)", /Est\. net proceeds\*/.test(ns) && /net proceeds exclude commission/.test(ns) && /excludes commission where it is not on file/.test(ns), ns)
+  check("#2 · a labelled scenario figure prints its amount and its basis label; a scenario zero is \"$0\"", /-\$25,680/.test(ns) && /scenario input/.test(ns) && /\$0\b/.test(ns), ns)
+  const legacy = pd.presentationFromListingPresentation({ ...presentationRow(PRES1, B1, U_A1, 410000), net_sheet: NET.map((r) => ({ ...r, estimatedCommission: 0 })), slide_deck: deck(410000, 432500, 455000).map((sl: any) => sl.layout === "net-sheet" ? { ...sl, content: { rows: NET.map((r) => ({ ...r, estimatedCommission: 0 })) } } : sl) }, brand, { pageSize: "slide_16x9" })
+  const legacyRows = legacy.ok ? legacy.input.slides.find((x: any) => x.layout === "net-sheet")?.rows ?? [] : []
+  check("#2 NEG · a stored 0 commission with no basis is NOT a $0 commission: it reaches the slide as not on file (null), and is not a disagreement", legacy.ok && legacyRows.length === 3 && legacyRows.every((r: any) => r.commission === null), legacy.ok ? legacyRows : legacy.error)
+  const labelled = pd.presentationFromListingPresentation({ ...presentationRow(PRES1, B1, U_A1, 410000), net_sheet: NET.map((r) => ({ ...r, commissionBasis: "term on file" })), slide_deck: deck(410000, 432500, 455000).map((sl: any) => sl.layout === "net-sheet" ? { ...sl, content: { rows: NET.map((r) => ({ ...r, commissionBasis: "term on file" })) } } : sl) }, brand, { pageSize: "slide_16x9" })
+  const lr = labelled.ok ? labelled.input.slides.find((x: any) => x.layout === "net-sheet")?.rows ?? [] : []
+  check("#2 POSITIVE · a commission with its basis label on the stored rows reaches the slide with that label (printed as given)", labelled.ok && lr.every((r: any) => r.commission > 0 && r.commissionBasis === "term on file"), lr)
+  check("#6 · the appointment prints once as 'Appointment December 8, 2026' though the label already carried the word", /Appointment December 8, 2026/.test(dp[0]) && !/Appointment\s+Appointment/.test(dp[0]) && ap.appointmentText("December 8, 2026") === "Appointment December 8, 2026" && ap.appointmentText("appointment:  Dec 8") === "Appointment Dec 8", dp[0].slice(0, 300))
+  const disc = dp[dp.length - 1]
+  check("#7 · the deck's disclosures state 'Equal Housing Opportunity.' once when the caller supplied it too", (disc.match(/Equal Housing Opportunity\./g) ?? []).length === 1, disc)
+  check("#3 · the deck footer carries the full licence line on every slide", dp.every((p) => p.includes(LIC)))
+}
+
 // ═══ §E — source rules ═══════════════════════════════════════════════════════════════════════════════════════════════════
 async function sectionE() {
   section("§E · source rules (comment-stripped; each with a positive control)")
@@ -807,7 +883,7 @@ async function sectionE() {
 async function main() {
   console.log(`wave157-d-guard — ROOT=${ROOT}`)
   const ctx: { bookDoc?: string; bookBytes?: Uint8Array } = {}
-  for (const [name, fn] of [["§0", section0], ["§A", () => sectionA(ctx)], ["§A2", sectionA2], ["§B", sectionB], ["§C", sectionC], ["§D", sectionD], ["§F", sectionF], ["§G", sectionG], ["§H", sectionH], ["§E", sectionE]] as Array<[string, () => Promise<void>]>) {
+  for (const [name, fn] of [["§0", section0], ["§A", () => sectionA(ctx)], ["§A2", sectionA2], ["§B", sectionB], ["§C", sectionC], ["§D", sectionD], ["§F", sectionF], ["§G", sectionG], ["§H", sectionH], ["§I", sectionI], ["§E", sectionE]] as Array<[string, () => Promise<void>]>) {
     try { await fn() } catch (e) { check(`${name} ran to completion`, false, (e as Error)?.stack?.split("\n").slice(0, process.env.W157D_DEBUG ? 40 : 5).join(" | ")) }
   }
   console.log(`\n${passed} passed, ${failed} failed`)
