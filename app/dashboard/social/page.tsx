@@ -7,6 +7,8 @@ import { SocialDashboardClient } from "./social-dashboard-client"
 import { ensureAgentContextInPlace } from "@/lib/identity/ensure-agent-context"
 import { approverFor } from "@/lib/kernel/approval-authority"
 import { describeApprover } from "./approver-line"
+import { CoordinatedPostingPanel } from "./coordinated-posting-panel"
+import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
 
 export const metadata = {
   title: "Social Media | Dashboard",
@@ -118,6 +120,7 @@ export default async function SocialDashboardPage({
   }
 
   return (
+    <>
     <SocialDashboardClient
       userId={user.id}
       brokerageId={profile.brokerage_id}
@@ -130,5 +133,8 @@ export default async function SocialDashboardPage({
       requiresBrokerApproval={requiresBrokerApproval}
       approverLine={approverLine}
     />
+    {/* Wave 157 (157C): optional "Post to All" — the switch, my opt-ins, preview → launch (the panel's own doors re-gate everything). */}
+    <div className="mx-auto max-w-5xl px-4 pb-8"><CoordinatedPostingPanel isAdmin={isAdminOrBroker({ user_type: profile.user_type }) && !["team_lead", "compliance_officer"].includes(String(profile.user_type))} /></div>
+    </>
   )
 }

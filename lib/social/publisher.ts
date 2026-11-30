@@ -55,6 +55,11 @@ export interface SocialPublishLedger {
   cycle?: string | null
   reasonCode?: ActionReasonCode | null
   actorUserId?: string | null
+  /** WAVE 157 (lane 157C): an explicit key wins over `cycle` — a coordinated destination is keyed by tenant + account + content
+   *  version (lib/social/coordinated-posting.ts coordinatedReceiptKey), so a second row for the same destination replays. */
+  idempotencyKey?: string | null
+  /** WAVE 157 (lane 157C): receipt facts (destination, account owner, campaign, content version) recorded on the ledger row. */
+  detail?: Record<string, unknown> | null
 }
 
 const TIMEOUT_LIKE = /timed?[\s-]?out|ETIMEDOUT|ECONNRESET|504/i
@@ -102,6 +107,8 @@ export function ledgerSocialPublish(
     reasonCode: ledger.reasonCode ?? "SCHEDULED_CONTENT_PUBLISH",
     reasonDetail: `publish to ${platform}`,
     cycle: ledger.cycle ?? null,
+    idempotencyKey: ledger.idempotencyKey ?? null,
+    detail: ledger.detail ?? null,
     riskClass: "COMMUNICATION",
     systemSource: "social_publisher",
   }, publish, {
