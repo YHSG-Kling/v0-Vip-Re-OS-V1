@@ -606,7 +606,8 @@ async function fillPropertyFactGaps(
   const next: ChainPropertyRecord = { ...record }
   try {
     const { CONTACT_PROVIDER_ROUTES, routeCapability } = await import("@/lib/ai-isa/property-lookup-rail")
-    const exclude = new Set<string>(["batchdata"])
+    // rentcast: the record this gap fill completes IS RentCast's (wave 157: RentCast now heads the property_facts route) — never re-asked.
+    const exclude = new Set<string>(["batchdata", "rentcast"])
     const healthFn = deps.providerHealth ?? (async (k: string) => (await import("@/lib/agentic-os/connector-gateway")).loadProviderHealth(k))
     const health: Record<string, CapabilityProviderHealth | null> = {}
     for (const e of CONTACT_PROVIDER_ROUTES.property_facts) if (!exclude.has(e.provider)) health[e.provider] = await healthFn(e.provider).catch(() => null)
@@ -899,5 +900,107 @@ export async function requestPropertyComparables(req: ComparablesRequest, deps: 
     return { pull, provider: "rentcast", paidRequest: pull.paidRequest === true, notAvailable: null, skipped }
   } catch (e) {
     return await empty(`comparables capability threw: ${e instanceof Error ? e.message : String(e)}`)
+  }
+}
+
+// ═══ WAVE 157 (lane 157K round 3 — D04 "consolidate … through the canonical licensed, cost-governed source chooser"; D25 never shrink) ═══
+// THE PROPERTY-FACTS CAPABILITY for a door that used to buy an address lookup from BatchData (lead intelligence's property
+// intelligence, property ownership and behaviour enrichment). property_facts is REDUNDANT for the dormant BatchData because an ACTIVE
+// provider serves it: RentCast's property record (the owner-ordered head of CONTACT_PROVIDER_ROUTES.property_facts). So the door GOES
+// TO RENTCAST, through the one chooser (decidePrePull: tenant, quota, budget — the cache first inside the RentCast read-through cache),
+// and the fields are mapped HONESTLY (PROPERTY_FACT_SOURCES): what RentCast's record carries is shown; what only the dormant dataset
+// carried (mortgage balance / equity, foreclosure status, last deed type) and what is a separate valuation (an estimated value) are
+// returned in `unavailable` with the reason — never blank-as-zero, never a guess. The plain sentence is kept ONLY for a refusal of
+// the chooser (no tenant, not configured, budget, the platform ceiling). Never throws.
+
+export type PropertyFactField =
+  | "propertyType" | "bedrooms" | "bathrooms" | "squareFeet" | "lotSizeSqft" | "yearBuilt" | "lastSaleDate" | "lastSalePrice"
+  | "assessedValue" | "annualPropertyTax" | "ownerOccupied" | "ownerNames" | "ownerMailingAddress"
+  | "estimatedValue" | "mortgageBalance" | "equityPercent" | "foreclosureStatus" | "lastDeedType"
+
+/** Field → where it comes from now. "rentcast" = RentCast's property record (RentcastPropertyDetail, lib/property/rentcast.ts:847);
+ *  any other value is the reason it is NOT available from the current source (verified against the two adapters' return shapes:
+ *  BatchData's enrichPropertyDatasetsBatchData returned equityPercent / estimatedValue / mortgageBalance / foreclosureStatus /
+ *  lastDeedType / ownerOccupied; RentCast's record has no mortgage, lien, foreclosure or deed fields and no value estimate). */
+export const PROPERTY_FACT_SOURCES: Readonly<Record<PropertyFactField, "rentcast" | string>> = Object.freeze({
+  propertyType: "rentcast", bedrooms: "rentcast", bathrooms: "rentcast", squareFeet: "rentcast", lotSizeSqft: "rentcast", yearBuilt: "rentcast",
+  lastSaleDate: "rentcast", lastSalePrice: "rentcast", assessedValue: "rentcast", annualPropertyTax: "rentcast", ownerOccupied: "rentcast",
+  ownerNames: "rentcast", ownerMailingAddress: "rentcast",
+  estimatedValue: "not part of the property record — a home value is a separate valuation request (requestPropertyValuation)",
+  mortgageBalance: "not available from the current source — RentCast's property record carries no mortgage or lien detail",
+  equityPercent: "not available from the current source — equity needs a mortgage balance, which RentCast's property record does not carry",
+  foreclosureStatus: "not available from the current source — RentCast's property record carries no foreclosure status",
+  lastDeedType: "not available from the current source — RentCast's property record carries no deed type",
+})
+
+export interface PropertyFactsOutcome {
+  facts: Partial<Record<PropertyFactField, unknown>> | null
+  provider: "rentcast" | null
+  /** Requested fields the current source cannot serve, each with its reason (shown, never blank-as-zero). */
+  unavailable: Array<{ field: PropertyFactField; reason: string }>
+  /** A plain sentence when the chooser refused (null when RentCast was asked). Never a provider name or a licensing detail. */
+  notAvailable: string | null
+  /** The chooser's decision receipt (null when nothing needed buying). */
+  decision: import("@/lib/ai-isa/property-lookup-rail").PrePullDecision | null
+  /** Internal reason (logs / staff). */
+  detail: string
+}
+
+export interface PropertyFactsDeps {
+  providerHealth?: (serviceKey: string) => Promise<{ state: string; routeAround: boolean; reason: string }>
+  eligibility?: (brokerageId: string) => Promise<{ eligible: boolean; overBudget: boolean; reason: string | null }>
+  capStatus?: () => Promise<{ allowed: boolean; reason: string }>
+  record?: (p: { brokerageId: string; address: string; systemSource?: string; contactId?: string | null }) => Promise<{ detail: RentcastPropertyDetail | null; outcome: RentcastReadOutcome }>
+}
+
+const FACTS_REFUSED = "This property's details could not be looked up right now."
+
+export async function requestPropertyFacts(
+  req: { brokerageId: string | null | undefined; address: string; wanted: readonly PropertyFactField[]; systemSource?: string; contactId?: string | null },
+  deps: PropertyFactsDeps = {},
+): Promise<PropertyFactsOutcome> {
+  const unavailable = req.wanted.filter((f) => PROPERTY_FACT_SOURCES[f] !== "rentcast").map((f) => ({ field: f, reason: PROPERTY_FACT_SOURCES[f] }))
+  const fromRecord = req.wanted.filter((f) => PROPERTY_FACT_SOURCES[f] === "rentcast")
+  const refuse = (detail: string, decision: PropertyFactsOutcome["decision"] = null): PropertyFactsOutcome => ({ facts: null, provider: null, unavailable, notAvailable: FACTS_REFUSED, decision, detail })
+  try {
+    if (!req.brokerageId) return refuse("no tenant on the request — property facts are never bought unattributed (§4)")
+    if (!req.address?.trim()) return refuse("no address to look up")
+    if (fromRecord.length === 0) return { facts: {}, provider: null, unavailable, notAvailable: null, decision: null, detail: "no requested field is served by the property record — nothing bought" }
+    const { decidePrePull } = await import("@/lib/ai-isa/property-lookup-rail")
+    const healthFn = deps.providerHealth ?? (async (k: string) => (await import("@/lib/agentic-os/connector-gateway")).loadProviderHealth(k))
+    const health = { rentcast: await healthFn("rentcast").catch(() => null) }
+    const elig = deps.eligibility
+      ? await deps.eligibility(req.brokerageId)
+      : await (async () => { const e = await (await import("@/lib/property/rentcast-eligibility")).resolveRentcastEligibility({ brokerageId: req.brokerageId as string, readKind: "property_data" }); return { eligible: e.eligible, overBudget: e.reason === "budget_exhausted", reason: e.reason ?? null } })()
+    if (!elig.eligible && !elig.overBudget) return refuse(`RentCast not eligible (${elig.reason ?? "not configured"})`)
+    const cap = deps.capStatus
+      ? await deps.capStatus()
+      : await (async () => {
+          const { rentcastCapStatus } = await import("@/lib/property/rentcast-eligibility")
+          if (typeof rentcastCapStatus !== "function") return { allowed: true, reason: "ceiling pre-read unavailable — the egress reservation decides" }
+          const s = await rentcastCapStatus((await import("@/lib/supabase/service")).createServiceClient() as never)
+          return { allowed: s.verdict.allowed, reason: s.verdict.reason }
+        })()
+    const decision = decidePrePull({
+      capability: "property_facts", materialFields: fromRecord, providers: ["rentcast"], health,
+      requestTenantId: req.brokerageId, subjectTenantId: req.brokerageId,
+      quota: { remaining: cap.allowed ? 1 : 0 }, budgetAllowed: elig.overBudget ? false : true,
+    })
+    if (decision.stage !== "buy") return refuse(`the chooser held the purchase (${decision.failedCheck ?? decision.stage}): ${decision.reasons.join("; ")}`, decision)
+    const rc = deps.record
+      ? await deps.record({ brokerageId: req.brokerageId, address: req.address, systemSource: req.systemSource, contactId: req.contactId ?? null })
+      : await (await import("@/lib/property/rentcast")).getRentcastPropertyDetailWithOutcome({ brokerageId: req.brokerageId, address: req.address, systemSource: req.systemSource, contactId: req.contactId ?? null } as never)
+    if (!rc.detail) return { facts: null, provider: "rentcast", unavailable, notAvailable: rc.outcome === "no_record" ? "No public property record matched that address." : FACTS_REFUSED, decision, detail: `RentCast did not answer (${rc.outcome})` }
+    const d = rc.detail
+    const all: Record<string, unknown> = {
+      propertyType: d.propertyType, bedrooms: d.bedrooms, bathrooms: d.bathrooms, squareFeet: d.squareFeet, lotSizeSqft: d.lotSizeSqft,
+      yearBuilt: d.yearBuilt, lastSaleDate: d.lastSaleDate, lastSalePrice: d.lastSalePrice, assessedValue: d.assessedValue,
+      annualPropertyTax: d.annualPropertyTax, ownerOccupied: d.ownerOccupied, ownerNames: d.ownerNames, ownerMailingAddress: d.ownerMailingAddress,
+    }
+    const facts: Partial<Record<PropertyFactField, unknown>> = {}
+    for (const f of fromRecord) facts[f] = all[f] ?? null // null = the record did not carry it (unknown), never zero
+    return { facts, provider: "rentcast", unavailable, notAvailable: null, decision, detail: "RentCast property record (owner-ordered primary for property facts)" }
+  } catch (e) {
+    return refuse(`property facts capability threw: ${e instanceof Error ? e.message : String(e)}`)
   }
 }

@@ -736,12 +736,15 @@ function darkCapabilityLayer() {
     /zenrows\.|googleSearch\(/.test("const r = await zenrows.googleSearch(q)") && /potential_leads_count:/.test("potential_leads_count: n,"))
 
   const enrich = fnBody(LEAD, "enrichPropertyIntelligence")
-  check("D19", "property enrichment refuses when BatchData is unconfigured",
-    /if\s*\(!process\.env\.BATCHDATA_API_KEY\)\s*\{[^}]{0,400}?dark:\s*true/.test(enrich))
-  check("D20", "...it actually calls BatchData now, instead of claiming to in a comment",
-    /new BatchDataClient\(\)/.test(enrich) && /batchData\.searchByAddress\(/.test(enrich))
-  check("D21", "...no match writes NOTHING rather than a row of nulls",
-    /if\s*\(!match\)\s*\{[^}]{0,300}?return\s*\{\s*success:\s*false/.test(enrich))
+  // Wave 157 (lane 157K round 3, D04): the address lookup is property facts — RentCast's record through the one chooser
+  // (lib/avm/provider-chain.ts requestPropertyFacts), no longer the dormant BatchData. The RULES these three held are unchanged:
+  // an unavailable source refuses by name (never presented as live), the door really calls the provider, no match writes nothing.
+  check("D19", "property enrichment refuses (with the chooser's plain sentence) when the source cannot be asked — never presented as live",
+    /if\s*\(looked\.notAvailable\)\s*\{[^}]{0,300}?return\s*\{\s*success:\s*false,\s*error:\s*looked\.notAvailable/.test(enrich))
+  check("D20", "...it actually calls the property-facts capability (RentCast's record), instead of claiming to in a comment",
+    /requestPropertyFacts\(\{/.test(enrich) && /await requestPropertyFacts\(/.test(enrich))
+  check("D21", "...no match writes NOTHING rather than a row of nulls (no record = notAvailable, returned before the row)",
+    enrich.indexOf("looked.notAvailable") > -1 && enrich.indexOf("looked.notAvailable") < enrich.indexOf("const row: Record<string, unknown>"))
 
   const enrichRow = /const\s+row:\s*Record<string,\s*unknown>\s*=\s*\{/.exec(enrich)
   const rowLiteral = enrichRow
@@ -749,7 +752,7 @@ function darkCapabilityLayer() {
         matchBrace(enrich, enrichRow.index + enrichRow[0].length - 1) + 1)
     : ""
   check("D22", "...the provenance label is the vendor it came from, not 'manual_entry'",
-    /data_sources:\s*\[\s*["']batchdata["']\s*\]/.test(rowLiteral) &&
+    /data_sources:\s*\[\s*["']rentcast["']\s*\]/.test(rowLiteral) && // wave 157 (157K): the vendor it now comes from
     !/manual_entry/.test(rowLiteral))
   check("D23", "...and it never persists the owner's identity",
     rowLiteral !== "" && !/owner_name/.test(rowLiteral) && !/owner_occupied/.test(rowLiteral))
@@ -1018,12 +1021,12 @@ const MUTATIONS: Mutation[] = [
     find: `    scopeRefused: true as const,`,
     replace: `    scopeRefused: false as const,` },
 
-  { id: "D19", file: LEAD, note: "present an unconfigured BatchData as live",
-    find: `  if (!process.env.BATCHDATA_API_KEY) {`,
-    replace: `  if (false) {` },
+  { id: "D19", file: LEAD, note: "present an unavailable property source as live",
+    find: `    if (looked.notAvailable) {`,
+    replace: `    if (false) {` },
 
-  { id: "D22", file: LEAD, note: "mislabel a BatchData pull as manual entry",
-    find: `      data_sources: ["batchdata"],`,
+  { id: "D22", file: LEAD, note: "mislabel a RentCast pull as manual entry",
+    find: `      data_sources: ["rentcast"],`,
     replace: `      data_sources: ["manual_entry"],` },
 
   { id: "N4", file: CRM_UI, note: "surface the dark Google sampler on a screen",
@@ -1057,8 +1060,8 @@ const MUTATIONS: Mutation[] = [
     replace: `  if (false && !isValidUUID(sessionData.brokerage_id)) {` },
 
   { id: "D23", file: LEAD, note: "persist the homeowner's identity from a public-records pull",
-    find: `      data_sources: ["batchdata"],`,
-    replace: `      owner_name: match.owner?.name ?? null,\n      data_sources: ["batchdata"],` },
+    find: `      data_sources: ["rentcast"],`,
+    replace: `      owner_name: (f.ownerNames as string[] | undefined)?.[0] ?? null,\n      data_sources: ["rentcast"],` },
 
   { id: "N1", file: CRM_UI, note: "surface the stub scraper on a screen",
     find: `import { getUnifiedLeadProfiles, getSocialIntelligence, createUnifiedLeadProfile } from "@/app/actions/lead-intelligence"`,
@@ -1163,7 +1166,7 @@ const VACUOUS_ON_BLANK: Record<string, string> = {
   "L25": "L26 (intent_strength / estimated_timeline must be rendered)",
   "L27": "L28 (the text[] column must be rendered)",
   "D12": "D13 (the signal insert must stamp the resolved tenant)",
-  "D23": "D22 + D24 (the row literal must exist and be labelled batchdata)",
+  "D23": "D22 + D24 (the row literal must exist and be labelled rentcast)",
   "N1": "N7 (the capability must still exist to be un-surfaced)",
   "N2": "N7", "N3": "N7", "N4": "N7", "N5": "N7", "N6": "N7",
   "N8": "N7 (a blank module exports nothing, so the lint passes trivially)",

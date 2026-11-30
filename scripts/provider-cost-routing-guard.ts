@@ -144,8 +144,8 @@ for (const cap of caps) {
     [...FREE_CAPABILITIES.keys()].every((c) => caps.includes(c as Capability))
     && caps.filter((c) => !FREE_CAPABILITIES.has(c)).every((c) => CONTACT_PROVIDER_ROUTES[c].every((e) => e.unitCostUsd > 0)))
 }
-check("the cheapest-first exemption is NARROW: only property_valuation is owner-ordered (every other capability stays cost-sorted)",
-  [...OWNER_ORDERED_CAPABILITIES.keys()].join(",") === "property_valuation")
+check("the cheapest-first exemption is NARROW: only property_valuation and property_facts (RentCast first, owner rulings) are owner-ordered (every other capability stays cost-sorted)",
+  [...OWNER_ORDERED_CAPABILITIES.keys()].join(",") === "property_valuation,property_facts") // wave 157 (157K): + property_facts (RentCast record first)
 const oc = CONTACT_PROVIDER_ROUTES.owner_contact
 check("owner_contact is THE overlap: three providers, VERSIUM FIRST ($0.05/matched output) < BatchData $0.07/match < PeopleData $0.25/match",
   oc.length === 3 && oc[0].provider === "versium" && oc[1].provider === "batchdata" && oc[2].provider === "peopledata"
@@ -154,7 +154,7 @@ check("owner_contact costs ARE the transport constants (VERSIUM_MATCH_CREDIT_USD
   oc[0].unitCostUsd === vs.VERSIUM_MATCH_CREDIT_USD && oc[1].unitCostUsd === bd.BATCHDATA_SKIP_TRACE_COST_USD && oc[2].unitCostUsd === pdl.PEOPLEDATA_MATCH_COST_USD)
 check("dnc_tcpa / property_facts book MCP_TOOL_CALL_COST_USD; email_validation books PEOPLEDATA_EMAIL_VALIDATE_COST_USD; motivated_seller_list books BATCHDATA_PROPERTY_SEARCH_RECORD_COST_USD",
   CONTACT_PROVIDER_ROUTES.dnc_tcpa[0].unitCostUsd === aiTools.MCP_TOOL_CALL_COST_USD
-  && CONTACT_PROVIDER_ROUTES.property_facts[0].unitCostUsd === aiTools.MCP_TOOL_CALL_COST_USD
+  && CONTACT_PROVIDER_ROUTES.property_facts.find((e) => e.provider === "batchdata")?.unitCostUsd === aiTools.MCP_TOOL_CALL_COST_USD // wave 157: RentCast heads the route (owner order)
   && CONTACT_PROVIDER_ROUTES.email_validation[0].unitCostUsd === pdl.PEOPLEDATA_EMAIL_VALIDATE_COST_USD
   && CONTACT_PROVIDER_ROUTES.motivated_seller_list[0].unitCostUsd === bd.BATCHDATA_PROPERTY_SEARCH_RECORD_COST_USD)
 for (const cap of ["person_profile", "dnc_tcpa", "email_validation", "motivated_seller_list"] as const) {
@@ -163,12 +163,14 @@ for (const cap of ["person_profile", "dnc_tcpa", "email_validation", "motivated_
 // Wave 138 (lane 138A): Versium is ALSO a property-data provider (owner) — property_facts gains it
 // BEHIND BatchData at its own transport constant; property_valuation's owner order is untouched.
 const pf = CONTACT_PROVIDER_ROUTES.property_facts
-check("property_facts: BatchData first, Versium BEHIND it at VERSIUM_MATCH_CREDIT_USD (not ahead — the owner's RentCast → BatchData order stands); property_valuation carries no Versium",
-  pf.length === 2 && pf[0].provider === "batchdata" && pf[1].provider === "versium" && pf[1].unitCostUsd === vs.VERSIUM_MATCH_CREDIT_USD
+// Wave 157 (157K round 3): RentCast's property record heads property_facts by owner order (OWNER_ORDERED_CAPABILITIES), at the SAME
+// request constant the valuation route books; BatchData and Versium follow in their old order.
+check("property_facts: RentCast first (owner order, its request constant), then BatchData, Versium BEHIND it at VERSIUM_MATCH_CREDIT_USD; property_valuation carries no Versium",
+  pf.length === 3 && pf[0].provider === "rentcast" && pf[0].unitCostUsd === CONTACT_PROVIDER_ROUTES.property_valuation[0].unitCostUsd && pf[1].provider === "batchdata" && pf[2].provider === "versium" && pf[2].unitCostUsd === vs.VERSIUM_MATCH_CREDIT_USD
   && !CONTACT_PROVIDER_ROUTES.property_valuation.some((e) => e.provider === "versium"))
-check("person_profile / email_validation are PeopleData-only; dnc_tcpa / property_facts / motivated_seller_list are BatchData-only",
+check("person_profile / email_validation are PeopleData-only; dnc_tcpa / motivated_seller_list are BatchData-only; property_facts' BatchData row sits behind RentCast",
   CONTACT_PROVIDER_ROUTES.person_profile[0].provider === "peopledata" && CONTACT_PROVIDER_ROUTES.email_validation[0].provider === "peopledata"
-  && CONTACT_PROVIDER_ROUTES.dnc_tcpa[0].provider === "batchdata" && CONTACT_PROVIDER_ROUTES.property_facts[0].provider === "batchdata" && CONTACT_PROVIDER_ROUTES.motivated_seller_list[0].provider === "batchdata")
+  && CONTACT_PROVIDER_ROUTES.dnc_tcpa[0].provider === "batchdata" && CONTACT_PROVIDER_ROUTES.property_facts[1].provider === "batchdata" && CONTACT_PROVIDER_ROUTES.motivated_seller_list[0].provider === "batchdata")
 check("BatchData skip trace is priced at the published pay-per-match floor ($0.07, batchdata.io 2026-04) — never below it",
   bd.BATCHDATA_SKIP_TRACE_COST_USD >= 0.07)
 check("PeopleData: a no-match books $0 (PDL charges per successful match) and VENDOR_PRICING.peopledata equals the client's matched price",
@@ -398,7 +400,7 @@ const FORMER_BLIND_SPOTS: Array<{ file: string; expect: "gated" | "no_reach"; pu
   { file: "lib/agentic-os/deal-investigator.ts", expect: "no_reach" },
   { file: "lib/offers/public-record-preload.ts", expect: "no_reach" },
   { file: "app/actions/investor-buybox-preview.ts", expect: "gated", purpose: "acquisition" },
-  { file: "app/actions/lead-intelligence.ts", expect: "gated", purpose: "acquisition" },
+  { file: "app/actions/lead-intelligence.ts", expect: "no_reach" }, // wave 157 (157K round 3, D04): its address lookups read RentCast through requestPropertyFacts
   { file: "app/actions/calculators.ts", expect: "no_reach" },   // repointed to the rail (customer audience)
   { file: "app/actions/ai-predictions.ts", expect: "no_reach" }, // dead `new BatchDataClient()` deleted
 ]

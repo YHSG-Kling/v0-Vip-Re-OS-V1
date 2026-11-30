@@ -32,7 +32,9 @@ async function testZenrows(): Promise<TestResponse> {
 }
 
 async function testBatchdata(): Promise<TestResponse> {
-  const key = process.env.BATCHDATA_API_KEY
+  // Wave 157 (157K round 3): even the credential test takes its key from the ONE release point (an empty-body auth check is a free
+  // account read — never a purchase), so no other line in the tree holds the platform BatchData key.
+  const key = (await (await import("@/lib/external/batchdata-tokens")).platformBatchDataKey("search", "account_read")).token
   if (!key) return { ok: false, message: "BATCHDATA_API_KEY not set" }
   // BatchData uses bearer auth — hit the property search endpoint with an empty body.
   const res = await callConnector({
