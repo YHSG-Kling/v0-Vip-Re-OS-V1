@@ -52,11 +52,15 @@ export async function scheduleISAAppointment(params: {
   }
   // A LISTING appointment written here passes THE lead-time policy (wave 157, lane 157M.1) — the lowest door the ISA
   // milestone reaches, so no future caller can write one around it. No exception at this door (the AI cannot acknowledge).
+  // The decision is RECORDED on the row it judged (wave 157 round 2 — the milestone booking shows the decision like every
+  // other door; the chain no longer has to evaluate it after the fact).
+  let leadTimeStamp: Record<string, unknown> | null = null
   if (params.eventType === CalendarEventType.LISTING_APPOINTMENT) {
-    const { decideListingAppointmentBooking, resolveListingAppointmentTimeZone } = await import('@/lib/home-value/listing-appointment')
+    const { decideListingAppointmentBooking, resolveListingAppointmentTimeZone, listingAppointmentPolicyStamp } = await import('@/lib/home-value/listing-appointment')
     const zone = resolveListingAppointmentTimeZone({ appointmentZone: params.timezoneName })
     const lead = decideListingAppointmentBooking({ startAt: params.startAt, timeZone: zone.zone, zoneSource: zone.source })
     if (!lead.ok) throw new Error(lead.message)
+    leadTimeStamp = listingAppointmentPolicyStamp(lead, new Date(), 'ai_isa_seller_milestone')
   }
 
   const supabase = createServiceClient()
@@ -177,7 +181,7 @@ export async function scheduleISAAppointment(params: {
       location:            zoomLocation ?? params.location ?? null,
       is_system_generated: true,
       status:              'scheduled',
-      metadata:            { notes: params.notes ?? null, ...zoomMetadata },
+      metadata:            { notes: params.notes ?? null, ...zoomMetadata, ...(leadTimeStamp ? { lead_time_policy: leadTimeStamp } : {}) },
     })
     .select('id')
     .single()
