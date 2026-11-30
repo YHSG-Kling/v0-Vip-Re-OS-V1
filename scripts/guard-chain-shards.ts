@@ -23,7 +23,9 @@
  *
  * The boundary is a step NAME, never a position: steps added before it land in the first half, steps added after it in
  * the second. New waves append near the end, so the second half grows first; when either half approaches its timeout,
- * add a third entry to GUARD_SHARDS (and to the workflow's matrix — test:guard-chain-shards holds the two in agreement).
+ * add a third entry to GUARD_SHARDS and to the matrix of BOTH workflows that run the chain — `guards` (every push and
+ * pull request) and `e2e` (main, nightly, with the database credentials, one half at a time). test:guard-chain-shards
+ * holds both matrices to this definition and fails if any job in any workflow runs the whole chain in one step.
  *
  * A split like this is only safe while it stays a PARTITION, and while a half does not need what the other left behind.
  * test:guard-chain-shards (in the chain) holds the first; the second was measured once, by running the second half

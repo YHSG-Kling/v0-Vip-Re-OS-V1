@@ -11,11 +11,14 @@
  *   1. GRAMMAR    every part of `scripts.guard` is `npm run <key>` and the only joiner is `&&`. That is what makes
  *                 "run the steps one at a time and stop at the first failure" the same thing as running the chain.
  *   2. PARTITION  the halves, laid end to end, ARE the chain: every step in exactly one half, in the chain's order.
- *   3. WORKFLOW   the matrix in .github/workflows/guards.yml lists exactly the halves the module defines, each runs
- *                 through the one runner, the compliance guards run once (after the last half), and nothing in that
- *                 workflow still runs the whole chain in one job.
- *   4. VERDICT    the job named `egress-guards` is green only when every half succeeded. Its own shell script is
- *                 executed here with each result GitHub can hand it: only `success` exits 0.
+ *   3. WORKFLOWS  every file under .github/workflows is read. No job anywhere runs the whole chain in one step. The
+ *                 two workflows that run it — `guards` on every push and pull request, `e2e` on main every night —
+ *                 each run exactly the halves the module defines, through the one runner. In `guards` the compliance
+ *                 guards still run once, after the last half. In `e2e` the halves carry the database credentials, so
+ *                 they wait for the live flows and never run side by side: one live database, one job in it at a time.
+ *   4. VERDICTS   each of those workflows has one verdict job that is green only when every half succeeded. Its own
+ *                 shell script is executed here with each result GitHub can hand it: only `success` exits 0. In
+ *                 `guards` it keeps the name the single job had, `egress-guards`.
  *
  * The runner is also DRIVEN: a throwaway package with a four-step chain is run through the real CLI, half by half,
  * and with a failing step.
@@ -27,10 +30,12 @@
  *  · Balance is by measured TIME, which no file records. Step counts are printed below; the durations are printed by
  *    every CI run (`[guard:shard <name>] … steps ran in … min`). The boundary is a step name, so steps appended at
  *    the end grow the second half.
- *  · .github/workflows/e2e.yml (nightly, on main) still runs `npm run guard` whole in one job. It is not divided here.
+ *  · The nightly halves have not run yet. Their YAML is the shape the per-push halves proved in CI, and this guard
+ *    holds the two to the same rules, but the first scheduled or manually dispatched `e2e` run is the first evidence
+ *    of how long a half takes WITH its live layers. If one approaches 60 minutes, add a third shard.
  */
 import { spawnSync } from "node:child_process"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs"
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { parse as parseYaml } from "yaml"
@@ -101,54 +106,123 @@ check("`guard` is still ONE chain in package.json (no second list of steps: no o
   Object.entries(pkg.scripts).filter(([k, v]) => k !== "guard" && (v.match(/npm run test:/g) ?? []).length > 100).length === 0,
   Object.entries(pkg.scripts).filter(([k, v]) => k !== "guard" && (v.match(/npm run test:/g) ?? []).length > 100).map(([k]) => k))
 
-console.log("\n[4 · the workflow runs exactly these halves]")
+console.log("\n[4 · every workflow that runs the chain runs exactly these halves — and none runs it whole]")
 interface Step { name?: string; run?: string; if?: string; uses?: string }
-interface Job { needs?: string[] | string; if?: string; name?: string; "timeout-minutes"?: number; strategy?: { "fail-fast"?: boolean; matrix?: { shard?: string[] } }; steps?: Step[] }
-const WORKFLOW = ".github/workflows/guards.yml"
-const workflowText = existsSync(join(ROOT, WORKFLOW)) ? readFileSync(join(ROOT, WORKFLOW), "utf8") : ""
-// The YAML parser reads the file: comments (which quote the old single-job command in prose) are not steps.
-const jobs = ((workflowText ? parseYaml(workflowText) : {}) as { jobs?: Record<string, Job> }).jobs ?? {}
+interface Job { needs?: string[] | string; if?: string; name?: string; "timeout-minutes"?: number; env?: Record<string, string>; strategy?: { "fail-fast"?: boolean; "max-parallel"?: number; matrix?: { shard?: string[] } }; steps?: Step[] }
+type Jobs = Record<string, Job>
+const WORKFLOW_DIR = ".github/workflows"
+/** The workflows that must run the chain: every push and pull request (guards), and main every night (e2e). */
+const CHAIN_WORKFLOWS = ["e2e.yml", "guards.yml"]
 const names = GUARD_SHARDS.map((s) => s.name)
 const lastName = names[names.length - 1]
 const RUN_HALF = "npm run guard:shard -- ${{ matrix.shard }}"
+const OUTCOMES = ["success", "failure", "cancelled", "skipped", ""] as const
 const runsOf = (j: Job | undefined): Step[] => (j?.steps ?? []).filter((s) => typeof s.run === "string")
-const halfJobs = Object.entries(jobs).filter(([, j]) => runsOf(j).some((s) => (s.run ?? "").trim() === RUN_HALF))
-const half = halfJobs[0]?.[1]
-const halfJobId = halfJobs[0]?.[0] ?? ""
-const matrixMatches = (j: Job | undefined): boolean => same(j?.strategy?.matrix?.shard ?? [], names)
-check("exactly one job runs the halves through the one runner", halfJobs.length === 1, halfJobs.map(([k]) => k))
-check(`its matrix lists exactly the halves the module defines, in order (${names.join(", ")})`, matrixMatches(half), half?.strategy?.matrix?.shard)
-check("one half failing does not cancel the other (fail-fast: false) — the verdict reads both", half?.strategy?.["fail-fast"] === false)
-check("a half's timeout is a number and was not raised past 60 (the lever is another shard, never a longer timeout)", typeof half?.["timeout-minutes"] === "number" && (half?.["timeout-minutes"] ?? 999) <= 60, half?.["timeout-minutes"])
-const allRuns = Object.values(jobs).flatMap((j) => runsOf(j))
-check("no job in this workflow still runs the whole chain in one step", !allRuns.some((s) => /^\s*npm run guard\s*$/m.test(s.run ?? "")), allRuns.filter((s) => /^\s*npm run guard\s*$/m.test(s.run ?? "")).map((s) => s.name))
-const compliance = allRuns.filter((s) => /\bnpm run guard:compliance\b/.test(s.run ?? ""))
-check(`the compliance guards run exactly once, after the LAST half ('${lastName}')`,
-  compliance.length === 1 && runsOf(half).includes(compliance[0]) && (compliance[0].if ?? "").replace(/\s+/g, "") === `\${{matrix.shard=='${lastName}'}}`
-  && runsOf(half).findIndex((s) => s === compliance[0]) > runsOf(half).findIndex((s) => (s.run ?? "").trim() === RUN_HALF), compliance.map((s) => s.if))
-check("NEGATIVE CONTROL: a matrix that drops a half, adds one the module does not define, or reorders them is seen",
-  !matrixMatches({ strategy: { matrix: { shard: names.slice(0, -1) } } }) && !matrixMatches({ strategy: { matrix: { shard: [...names, "third"] } } }) && !matrixMatches({ strategy: { matrix: { shard: [...names].reverse() } } }) && matrixMatches({ strategy: { matrix: { shard: [...names] } } }))
-
-console.log("\n[5 · the verdict fails closed — its own script, executed]")
 const needsOf = (j: Job | undefined): string[] => (Array.isArray(j?.needs) ? j.needs : j?.needs ? [j.needs] : [])
-const verdictEntry = Object.entries(jobs).find(([k]) => k === "egress-guards")
-const verdict = verdictEntry?.[1]
-const verdictScript = runsOf(verdict)[0]?.run ?? ""
-const RESULT_EXPR = `\${{ needs.${halfJobId}.result }}`
-check("the job named `egress-guards` (the name the single job had) waits for every half", !!verdict && halfJobId !== "" && needsOf(verdict).includes(halfJobId), needsOf(verdict))
-check("it runs even when a half failed or was cancelled (if: always()) — otherwise GitHub would SKIP it, and a skipped check is not a red one", /\balways\(\)/.test(verdict?.if ?? ""), verdict?.if)
-check("it is not itself the job that runs the halves, and it has a timeout", verdictEntry?.[0] !== halfJobId && typeof verdict?.["timeout-minutes"] === "number")
-check("its script reads the halves' combined result", verdictScript.includes(RESULT_EXPR), verdictScript.slice(0, 120))
+const isHalfStep = (s: Step): boolean => (s.run ?? "").trim() === RUN_HALF
+/** A step that runs the WHOLE chain: `npm run guard` on a line of its own (not guard:shard, not guard:compliance). */
+const isWholeChainStep = (s: Step): boolean => /^\s*npm run guard\s*$/m.test(s.run ?? "")
+const halvesOf = (jobs: Jobs): Array<[string, Job]> => Object.entries(jobs).filter(([, j]) => runsOf(j).some(isHalfStep))
+const resultExpr = (jobId: string): string => `\${{ needs.${jobId}.result }}`
 /** Run a verdict script the way the runner would, with GitHub's expression already substituted. */
-const verdictExit = (script: string, result: string): number | null => spawnSync("bash", ["-e", "-c", script.split(RESULT_EXPR).join(result)], { encoding: "utf8" }).status
-const outcomes = ["success", "failure", "cancelled", "skipped", ""] as const
-const exits = Object.fromEntries(outcomes.map((r) => [r || "(empty)", verdictScript ? verdictExit(verdictScript, r) : null]))
-check("EXECUTED: the script exits 0 for `success` and non-zero for failure, cancelled, skipped and an empty result",
-  exits.success === 0 && outcomes.filter((r) => r !== "success").every((r) => typeof exits[r || "(empty)"] === "number" && exits[r || "(empty)"] !== 0), exits)
-check("NEGATIVE CONTROL: a verdict that always exits 0, and one that treats `cancelled` as fine, are both seen by the same execution",
-  verdictExit(`HALF="${RESULT_EXPR}"\necho "$HALF"\nexit 0`, "cancelled") === 0
-  && verdictExit(`HALF="${RESULT_EXPR}"\nif [ "$HALF" = "failure" ]; then exit 1; fi\nexit 0`, "cancelled") === 0
-  && verdictExit(`HALF="${RESULT_EXPR}"\nif [ "$HALF" = "success" ]; then exit 0; fi\nexit 1`, "cancelled") === 1)
+const verdictExit = (script: string, expr: string, result: string): number | null => spawnSync("bash", ["-e", "-c", script.split(expr).join(result)], { encoding: "utf8" }).status
+const failsClosed = (script: string, expr: string): boolean => {
+  const exits = OUTCOMES.map((r) => verdictExit(script, expr, r))
+  return script.includes(expr) && exits[0] === 0 && exits.slice(1).every((x) => typeof x === "number" && x !== 0)
+}
+
+/** What one workflow does with the chain, and every way it breaks the rules (the verdict's script is EXECUTED). */
+function auditWorkflow(jobs: Jobs): { halves: string[]; problems: string[] } {
+  const problems: string[] = []
+  for (const [id, j] of Object.entries(jobs)) for (const st of runsOf(j).filter(isWholeChainStep)) problems.push(`job '${id}' runs the whole chain in one step ('${st.name ?? "npm run guard"}')`)
+  const halves = halvesOf(jobs)
+  for (const [id, j] of halves) {
+    if (runsOf(j).filter(isHalfStep).length !== 1) problems.push(`'${id}' runs the half runner more than once`)
+    if (!same(j.strategy?.matrix?.shard ?? [], names)) problems.push(`'${id}' matrix [${(j.strategy?.matrix?.shard ?? []).join(", ")}] is not the definition [${names.join(", ")}]`)
+    if (j.strategy?.["fail-fast"] !== false) problems.push(`'${id}' lets one failing half cancel the other (fail-fast is not false)`)
+    if (!(typeof j["timeout-minutes"] === "number" && j["timeout-minutes"] <= 60)) problems.push(`'${id}' timeout is ${j["timeout-minutes"] ?? "absent"} (a number no greater than 60: the lever is another shard)`)
+    const verdicts = Object.entries(jobs).filter(([vid, v]) => vid !== id && needsOf(v).includes(id) && runsOf(v).some((st) => (st.run ?? "").includes(resultExpr(id))))
+    if (verdicts.length !== 1) problems.push(`'${id}' has ${verdicts.length} verdict jobs reading its combined result (exactly one must)`)
+    for (const [vid, v] of verdicts) {
+      if (!/\balways\(\)/.test(v.if ?? "")) problems.push(`verdict '${vid}' has no if: always() — GitHub would SKIP it when a half fails, and a skipped check is not a red one`)
+      if (typeof v["timeout-minutes"] !== "number") problems.push(`verdict '${vid}' has no timeout`)
+      const script = runsOf(v).find((st) => (st.run ?? "").includes(resultExpr(id)))?.run ?? ""
+      if (!failsClosed(script, resultExpr(id))) problems.push(`verdict '${vid}' does not fail closed: executed, its script exits ${OUTCOMES.map((r) => `${r || "(empty)"}→${verdictExit(script, resultExpr(id), r)}`).join(" ")}`)
+    }
+  }
+  return { halves: halves.map(([id]) => id), problems }
+}
+
+const envKey = (e: Record<string, string> | undefined): string => JSON.stringify(Object.entries(e ?? {}).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)))
+/** The nightly's own rules: its halves share ONE live database with the flows job, so they never overlap it or each
+ *  other, and they carry exactly the environment (credentials and heap) the chain had as that job's last step. */
+function nightlyProblems(jobs: Jobs): string[] {
+  const out: string[] = []
+  const flows = Object.entries(jobs).filter(([, j]) => runsOf(j).some((st) => /\bnpm run test:e2e-flows\b/.test(st.run ?? "")))
+  if (flows.length !== 1) out.push(`${flows.length} jobs run the live flows (exactly one expected)`)
+  for (const [id, j] of halvesOf(jobs)) {
+    if (j.strategy?.["max-parallel"] !== 1) out.push(`'${id}' halves may run side by side against the one live database (max-parallel is not 1)`)
+    if (!flows.every(([fid]) => needsOf(j).includes(fid))) out.push(`'${id}' does not wait for the flows job`)
+    if (flows[0] && envKey(j.env) !== envKey(flows[0][1].env)) out.push(`'${id}' environment differs from the flows job's (credentials or heap)`)
+  }
+  return out
+}
+
+const workflowFiles = existsSync(join(ROOT, WORKFLOW_DIR)) ? readdirSync(join(ROOT, WORKFLOW_DIR)).filter((f) => /\.ya?ml$/.test(f)).sort() : []
+// The YAML parser reads each file: comments (which quote the old single-job command in prose) are not steps.
+const workflows = workflowFiles.map((f) => { const jobs = ((parseYaml(readFileSync(join(ROOT, WORKFLOW_DIR, f), "utf8")) ?? {}) as { jobs?: Jobs }).jobs ?? {}; return { f, jobs, audit: auditWorkflow(jobs) } })
+const withChain = workflows.filter((w) => w.audit.halves.length > 0)
+check(`every workflow file is read (${workflowFiles.length}: ${workflowFiles.join(", ")})`, workflowFiles.length >= CHAIN_WORKFLOWS.length && workflows.every((w) => Object.keys(w.jobs).length > 0))
+check("NO job in ANY workflow runs the whole chain in one step", workflows.every((w) => !w.audit.problems.some((p) => p.includes("whole chain"))), workflows.flatMap((w) => w.audit.problems.filter((p) => p.includes("whole chain")).map((p) => `${w.f}: ${p}`)))
+check(`the workflows that run the chain are exactly the per-push one and the nightly one (${CHAIN_WORKFLOWS.join(", ")})`, same(withChain.map((w) => w.f), CHAIN_WORKFLOWS), withChain.map((w) => w.f))
+for (const w of withChain) check(`${w.f}: one job runs the halves ('${w.audit.halves.join("', '")}') — matrix = the definition (${names.join(", ")}), fail-fast off, timeout ≤ 60, and exactly one verdict that waits for it, runs always and, EXECUTED with every result GitHub can hand it, exits 0 only for success`,
+  w.audit.halves.length === 1 && w.audit.problems.length === 0, w.audit.problems)
+
+const guardsJobs = workflows.find((w) => w.f === "guards.yml")?.jobs ?? {}
+const half = halvesOf(guardsJobs)[0]?.[1]
+const halfJobId = halvesOf(guardsJobs)[0]?.[0] ?? ""
+check("guards.yml: the verdict keeps the name the single job had (`egress-guards`), so a required check by that name still means the whole chain",
+  halfJobId !== "" && halfJobId !== "egress-guards" && needsOf(guardsJobs["egress-guards"]).includes(halfJobId))
+const compliance = Object.values(guardsJobs).flatMap((j) => runsOf(j)).filter((st) => /\bnpm run guard:compliance\b/.test(st.run ?? ""))
+check(`guards.yml: the compliance guards run exactly once, after the LAST half ('${lastName}')`,
+  compliance.length === 1 && runsOf(half).includes(compliance[0]) && (compliance[0].if ?? "").replace(/\s+/g, "") === `\${{matrix.shard=='${lastName}'}}`
+  && runsOf(half).findIndex((st) => st === compliance[0]) > runsOf(half).findIndex(isHalfStep), compliance.map((st) => st.if))
+
+const nightlyJobs = workflows.find((w) => w.f === "e2e.yml")?.jobs ?? {}
+const nightlyHalf = halvesOf(nightlyJobs)[0]?.[1]
+const nightly = nightlyProblems(nightlyJobs)
+check("e2e.yml (nightly, with the database credentials): the halves wait for the live flows, never run side by side (max-parallel: 1) and carry exactly the flows job's environment — one live database, one job in it at a time, as before the split",
+  !!nightlyHalf && nightly.length === 0, nightly)
+const heaps = [half?.env?.NODE_OPTIONS, nightlyHalf?.env?.NODE_OPTIONS, Object.values(nightlyJobs).find((j) => runsOf(j).some((st) => /\bnpm run test:e2e-flows\b/.test(st.run ?? "")))?.env?.NODE_OPTIONS]
+check(`the heap cap is one value in every job that runs the chain or the type-check (${heaps[0] ?? "absent"})`, heaps.every((h) => typeof h === "string" && h === heaps[0] && /--max-old-space-size=\d+/.test(h)), heaps)
+
+console.log("\n[5 · controls: the same audit, on workflows built to break each rule]")
+{
+  const VERDICT = (id: string): string => `R="${resultExpr(id)}"\nif [ "$R" = "success" ]; then exit 0; fi\nexit 1`
+  const good = (over: Partial<Job> = {}, verdictOver: Partial<Job> = {}, script?: string): Jobs => ({
+    halves: { "timeout-minutes": 60, strategy: { "fail-fast": false, matrix: { shard: [...names] } }, steps: [{ uses: "actions/checkout@v4" }, { run: RUN_HALF }], ...over },
+    verdict: { needs: ["halves"], if: "${{ always() }}", "timeout-minutes": 5, steps: [{ run: script ?? VERDICT("halves") }], ...verdictOver },
+  })
+  const bad = (jobs: Jobs, word: string): boolean => auditWorkflow(jobs).problems.some((p) => p.includes(word))
+  check("POSITIVE CONTROL: a well-formed halves job with a fail-closed verdict has no problem", auditWorkflow(good()).problems.length === 0 && auditWorkflow(good()).halves.join() === "halves", auditWorkflow(good()).problems)
+  check("NEGATIVE CONTROL: a job that still runs `npm run guard` — alone, or as one line of a longer script — is seen; `npm run guard:compliance` and the half runner are not mistaken for it",
+    bad({ ...good(), old: { steps: [{ name: "Full guard chain", run: "npm run guard" }] } }, "whole chain") && bad({ ...good(), old: { steps: [{ run: "echo start\nnpm run guard\necho done" }] } }, "whole chain")
+    && !bad({ ...good(), other: { steps: [{ run: "npm run guard:compliance" }, { run: "npm run guard:shard -- first" }] } }, "whole chain"))
+  check("NEGATIVE CONTROL: a matrix that drops a half, adds one the definition does not have, or reorders them is seen",
+    bad(good({ strategy: { "fail-fast": false, matrix: { shard: names.slice(0, -1) } } }), "is not the definition") && bad(good({ strategy: { "fail-fast": false, matrix: { shard: [...names, "third"] } } }), "is not the definition") && bad(good({ strategy: { "fail-fast": false, matrix: { shard: [...names].reverse() } } }), "is not the definition"))
+  check("NEGATIVE CONTROL: fail-fast left on, a timeout raised past 60, and a missing timeout are each seen",
+    bad(good({ strategy: { matrix: { shard: [...names] } } }), "fail-fast") && bad(good({ "timeout-minutes": 90 }), "timeout is 90") && bad(good({ "timeout-minutes": undefined }), "timeout is absent"))
+  check("NEGATIVE CONTROL: halves with NO verdict, and a verdict that does not wait for them, are seen", bad({ halves: good().halves }, "0 verdict jobs") && bad(good({}, { needs: [] }), "0 verdict jobs"))
+  check("NEGATIVE CONTROL: a verdict without if: always() is seen (it would be skipped, not red, when a half fails)", bad(good({}, { if: undefined }), "no if: always()"))
+  check("NEGATIVE CONTROL: a verdict that always exits 0, and one that treats `cancelled` as fine, are seen by executing them",
+    bad(good({}, {}, `R="${resultExpr("halves")}"\necho "$R"\nexit 0`), "does not fail closed") && bad(good({}, {}, `R="${resultExpr("halves")}"\nif [ "$R" = "failure" ]; then exit 1; fi\nexit 0`), "does not fail closed"))
+  const flowsEnv = { NODE_OPTIONS: "--max-old-space-size=14336", SUPABASE_URL: "${{ secrets.SUPABASE_URL }}" }
+  const night = (over: Partial<Job> = {}): Jobs => ({ flows: { env: flowsEnv, steps: [{ run: "npm run test:e2e-flows" }] }, ...good({ needs: ["flows"], env: { ...flowsEnv }, strategy: { "fail-fast": false, "max-parallel": 1, matrix: { shard: [...names] } }, ...over }) })
+  check("POSITIVE CONTROL (nightly): halves that wait for the flows, run one at a time and carry the flows' environment have no problem", nightlyProblems(night()).length === 0 && auditWorkflow(night()).problems.length === 0, nightlyProblems(night()))
+  check("NEGATIVE CONTROL (nightly): halves that may run side by side, that do not wait for the flows, or that lost a credential or changed the heap are each seen",
+    nightlyProblems(night({ strategy: { "fail-fast": false, matrix: { shard: [...names] } } })).some((p) => p.includes("side by side")) && nightlyProblems(night({ needs: [] })).some((p) => p.includes("does not wait"))
+    && nightlyProblems(night({ env: { NODE_OPTIONS: flowsEnv.NODE_OPTIONS } })).some((p) => p.includes("environment differs")) && nightlyProblems(night({ env: { ...flowsEnv, NODE_OPTIONS: "--max-old-space-size=8192" } })).some((p) => p.includes("environment differs")))
+}
 
 console.log("\n[6 · the runner, driven: a throwaway four-step chain through the real CLI]")
 {
@@ -186,7 +260,7 @@ console.log("\n[6 · the runner, driven: a throwaway four-step chain through the
 }
 
 console.log(`\n  halves today: ${plan.map((p) => `${p.name} = ${p.steps.length} steps (${p.steps[0]} … ${p.steps[p.steps.length - 1]})`).join(" · ")}`)
-console.log("  not checked here (blind spots): that the second half needs nothing the first left on disk (measured once, in a fresh clone); the time balance (printed by every CI run); the nightly e2e workflow, which still runs the chain whole.")
+console.log("  not checked here (blind spots): that the second half needs nothing the first left on disk (measured once, in a fresh clone); the time balance (printed by every CI run); how long a nightly half takes with its live layers (no nightly has run this shape yet).")
 console.log(`\nRESULT: ${passed} passed, ${failed} failed`)
 if (failed > 0) { console.log("❌ GUARD_CHAIN_SHARDS_FAIL"); process.exit(1) }
 console.log("✅ GUARD_CHAIN_SHARDS_PASS — the halves CI runs are the whole guard chain, each step once, and the verdict is green only when every half succeeded")

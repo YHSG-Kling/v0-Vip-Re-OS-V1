@@ -61,9 +61,12 @@ jobs:
     # 58.5 min into the chain, inside its LAST step (test:wave156-canaries), with every earlier step green. Step by step
     # the second runner was 1.52x slower over the same steps (53.6 against 35.2 minutes) and no step hung. The chain is
     # now two halves divided at a step NAME (test:lead-magnet-creation — 52% of the measured time before it, 48% after),
-    # so a half is about 18 minutes on an ordinary runner and about 28 on one that slow. 60 is UNCHANGED and is
-    # headroom now, not a target. Each half prints how long every step took (`GUARD_SHARD_EXIT=` is its last line);
-    # when a half approaches 60, add a third shard to GUARD_SHARDS and to the matrix above — never raise this.
+    # so each half has the whole limit to itself. MEASURED after the split (2026-11-26, the first seven halves to
+    # finish, at ce7978bc and 15bc2c24): 22.5 to 29.6 minutes of chain time each — the "about 18 minutes on an
+    # ordinary runner" first written here was an estimate nobody observed. 60 is UNCHANGED and is headroom now, not a
+    # target. Each half prints how long every step took (`GUARD_SHARD_EXIT=` is its last line); when a half approaches
+    # 60, add a third shard to GUARD_SHARDS and to the matrix above — never raise this. The nightly e2e workflow runs
+    # the same halves (its own matrix, one at a time, with the database credentials).
     timeout-minutes: 60
     env:
       # tsc + the simulators need more than Node's default ~4GB heap on this large

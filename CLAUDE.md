@@ -248,3 +248,8 @@ and nothing hung). `npm run guard` is unchanged: still ONE chain, still what run
 position) and `test:guard-chain-shards` holds the halves to being the whole chain, each step once. A half's last line is
 `GUARD_SHARD_EXIT=`, and above it the half prints how long every step took. A cancelled half makes the verdict red;
 re-run the cancelled half **unchanged**. When a half approaches 60 minutes, add a third shard — never raise the timeout.
+The nightly `e2e` workflow runs the same halves (`guard-chain-half`, verdict `guard-chain`) and is the only place the
+chain runs WITH the database credentials — 301 of its 1,028 steps read them (counted 2026-11-30; 11 more only delete
+them and 6 only set a stub) — so its halves wait for the live flows and run one at a time (`max-parallel: 1`): one live
+database, never two jobs in it at once. No job in any workflow may run `npm run guard` whole; `test:guard-chain-shards`
+reads every workflow file and fails if one does.
