@@ -8,6 +8,7 @@ import {
 } from '@/app/actions/settings/brokerage-identity';
 import { GeneralSettingsForm } from '@/app/components/settings/GeneralSettingsForm';
 import { BrokerageAffiliationCard } from './brokerage-affiliation-card';
+import { PrivacyNoticeCard } from './privacy-notice-card';
 
 export default function GeneralSettingsPage() {
   const [settings, setSettings] = useState<any>(null);
@@ -68,6 +69,8 @@ export default function GeneralSettingsPage() {
       />
       {/* Solo / team workspaces only: the declared affiliation + adoption requests (wave 141A). */}
       <BrokerageAffiliationCard />
+      {/* Wave 157 (157R.2, D07): the signed-in person's own privacy notice evidence — shown, acknowledged, consented, revoked. */}
+      <PrivacyNoticeCard />
     </div>
   );
 }

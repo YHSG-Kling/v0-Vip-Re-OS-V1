@@ -419,20 +419,24 @@ export async function approveSubscriptionTemplate(svc: Client, input: { template
  * version that re-acceptance is needed (one notification to the account that signed, per brokerage). Refuses a draft.
  */
 export async function activateSubscriptionTemplate(svc: Client, input: { templateId: string; actorUserId: string }): Promise<{ ok: true; retired: number; reacceptanceNotified: number; notifyErrors: string[] } | { ok: false; error: string }> {
-  const { data: t, error } = await svc.from("platform_contract_templates").select("id, name, body_text, body_storage_path, content_sha256, approval_status, version, version_label").eq("id", input.templateId).maybeSingle()
+  const { data: t, error } = await svc.from("platform_contract_templates").select("id, name, contract_type, body_text, body_storage_path, content_sha256, approval_status, version, version_label").eq("id", input.templateId).maybeSingle()
   if (error) return { ok: false, error: error.message }
   if (!t) return { ok: false, error: "Template not found" }
-  const tpl = t as AgreementTemplateFacts & { id: string; name: string; version: number; version_label: string | null }
+  const tpl = t as AgreementTemplateFacts & { id: string; name: string; contract_type?: string | null; version: number; version_label: string | null }
+  // WAVE 157 (157R.2, D07): m1185 lets this table hold a second document type — the privacy notice. Activating one version retires
+  // the active versions OF ITS OWN TYPE only (never the subscription agreement), and only a subscription agreement asks tenants to re-sign.
+  const contractType = String(tpl.contract_type ?? "subscription_agreement")
   const refusal = templateActivationRefusal(tpl)
   if (refusal) return { ok: false, error: refusal }
   const now = new Date().toISOString()
   const { data: retiredRows, error: retireErr } = await svc.from("platform_contract_templates").update({ is_active: false, updated_at: now })
-    .eq("contract_type", "subscription_agreement").eq("is_active", true).neq("id", tpl.id).select("id")
+    .eq("contract_type", contractType).eq("is_active", true).neq("id", tpl.id).select("id")
   if (retireErr) return { ok: false, error: retireErr.message }
   const { data: up, error: upErr } = await svc.from("platform_contract_templates").update({ is_active: true, updated_at: now }).eq("id", tpl.id).select("id")
   if (upErr) return { ok: false, error: upErr.message }
   if ((up ?? []).length !== 1) return { ok: false, error: "Template not found" }
 
+  if (contractType !== "subscription_agreement") return { ok: true, retired: (retiredRows ?? []).length, reacceptanceNotified: 0, notifyErrors: [] }
   // RE-ACCEPTANCE: brokerages that accepted some OTHER version and not this one.
   const { data: sigs, error: sigErr } = await svc.from("tenant_contract_signatures").select("brokerage_id, template_id, signed_by, signed_at")
   const notifyErrors: string[] = []
