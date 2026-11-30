@@ -78,7 +78,7 @@ export default async function BillingAdminPage({
   // its billing surface. The SESSION's own offers only (the action reads auth, never a parameter).
   const mySponsorOffers = await getMySponsorConversionOffersAction()
   const sponsorOfferCard = mySponsorOffers.ok && mySponsorOffers.offers.length > 0
-    ? <SponsorConversionOfferCard offers={mySponsorOffers.offers} custody={mySponsorOffers.custody} />
+    ? <SponsorConversionOfferCard view={mySponsorOffers} />
     : null
   if (!isSuper && !isTenantBillingAdmin) {
     if (sponsorOfferCard) return <div className="max-w-3xl mx-auto px-4 py-8">{sponsorOfferCard}</div>
@@ -209,7 +209,7 @@ export default async function BillingAdminPage({
           {/* Left Column - Subscription & Features */}
           <div className="lg:col-span-2 space-y-6">
             {sponsorOfferCard}
-            {payerSponsorView?.ok && <SponsorConversionPayerCard offers={payerSponsorView.offers} />}
+            {payerSponsorView?.ok && <SponsorConversionPayerCard view={payerSponsorView} />}
             <SeatDoorCard />
             {agreementView && <SubscriptionAgreementCard initialView={agreementView} />}
             {referralEarnings.length > 0 && <ReferralEarningsCard initialRows={referralEarnings} />}
