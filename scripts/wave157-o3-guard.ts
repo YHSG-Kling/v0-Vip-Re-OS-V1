@@ -79,6 +79,8 @@ function seedWorld(): MemClient {
     transactions: [
       { id: TX_A, brokerage_id: B1, agent_id: AG_A, buyer_agent_id: null, seller_agent_id: null, deal_type: "buyer", purchase_price: 400000, status: "under_contract", stage: "UNDER_CONTRACT", property_address: "1 Fixture Way", client_name: "Sam Seller" },
       { id: TX_X, brokerage_id: B2, agent_id: AG_X, buyer_agent_id: null, seller_agent_id: null, deal_type: "buyer", purchase_price: 900000, status: "under_contract", stage: "UNDER_CONTRACT", property_address: "9 Other St", client_name: "Other" },
+      // A CLOSED deal making C_A a past client (the past-clients reader lists only those).
+      { id: u("9", 5), brokerage_id: B1, agent_id: AG_A, contact_id: C_A, deal_type: "seller", purchase_price: 350000, status: "closed", close_date: isoDays(-400).slice(0, 10), property_address: "5 Past Way" },
     ],
     transaction_milestones: [
       { id: MS_OVER, transaction_id: TX_A, brokerage_id: B1, milestone_name: "inspection_deadline", title: "Home Inspection", target_date: isoDays(-2), status: "pending" },
@@ -444,6 +446,14 @@ async function sectionD() {
     m = as(U_AGENT)
     x = await drive(() => lt.calculateEngagementScore(C_A))
     check("D26-SCORE POSITIVE (door): the Recalculate door scores the session tenant's client with ONE receipt", (x.r as any)?.success === true && T(m, "client_engagement_scores").length === 1 && receipts(m, "lifetime.engagement_score.calculate").length === 1, x.r ?? x.threw)
+    // THE PAGE THAT READ A COLUMN NOBODY STORES: a RELOAD (the past-clients reader) shows the referral potential the scorer produced.
+    const produced = (x.r as any)?.referralPotentialScore
+    const lc = await load("app/actions/lifetime-customers.ts")
+    const reload = await drive(() => lc.getLifetimeCustomers({}))
+    const shown = ((reload.r as any)?.clients ?? []).find((c: any) => c.id === C_A)?.client_engagement_scores?.[0]?.referral_potential_score
+    check(`D26-SCORE RELOAD: the past-clients reader shows the SAME referral potential the scorer produced (${produced} → ${shown}), derived from the stored row — not a column nobody writes`,
+      typeof produced === "number" && shown === produced, { produced, shown, reload: (reload.r as any)?.success ?? reload.threw })
+    check("D26-SCORE RELOAD NEGATIVE CONTROL: the stored row carries no referral_potential_score column — the number exists only because the reader derives it", !Object.prototype.hasOwnProperty.call(T(m, "client_engagement_scores")[0] ?? {}, "referral_potential_score"))
     const cron = stripComments(raw("app/api/cron/engagement-scores/route.ts")), btn = stripComments(raw("app/lifetime-customers/recalculate-engagement-button.tsx")), page = stripComments(raw("app/lifetime-customers/page.tsx"))
     check("D26-SCORE TRIGGER + UI: the scheduled cron runs the pass (and records per-item failures); the past-clients card renders the Recalculate control, which calls the door and reads success", /recalculateClientEngagementScores\(/.test(cron) && /recordCronFailureAction\(/.test(cron) && /<RecalculateEngagementButton\b/.test(page) && /calculateEngagementScore\(/.test(btn) && /if \(!r\.success\)/.test(btn))
   })
