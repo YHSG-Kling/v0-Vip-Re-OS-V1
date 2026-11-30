@@ -190,6 +190,25 @@ async function fireStageAutomations(listingId: string, toStage: string, actorUse
   try {
     const { stageAutomationFor } = await import("@/lib/listing-lifecycle/stage-automations")
     const automation = stageAutomationFor(toStage)
+
+    // A CANCELLED LISTING STOPS ITS PRESELL (wave 157 integration, lanes 157M.1 + 157O.3; owner rule 6: "on cancel stop pending
+    // sends, avoid mailing a kit after cancellation"). The stage door is one of the doors that can end a seller's pre-listing
+    // programme, and it told nobody: unsent sections stayed scheduled until the send gate met them. handleListingWithdrawnForPresell
+    // is the one handler (it pins the tenant itself, withdraws unsent sections with the reason and writes one receipt per booking).
+    // This runs BEFORE the "no automation for this stage" return below — LISTING_CANCELLED has none.
+    if (toStage === "LISTING_CANCELLED") {
+      const { createServiceClient: cancelSvcFactory } = await import("@/lib/supabase/service")
+      const cancelSvc = cancelSvcFactory()
+      const { data: cancelled, error: cancelledErr } = await cancelSvc.from("listings").select("brokerage_id").eq("id", listingId).maybeSingle()
+      if (cancelledErr || !cancelled?.brokerage_id) {
+        console.error(`[fireStageAutomations] listing ${listingId} cancelled but its tenant could not be read — the presell was NOT withdrawn here: ${cancelledErr?.message ?? "no brokerage on the listing"}`)
+      } else {
+        const { handleListingWithdrawnForPresell } = await import("@/lib/workflow-orchestrator/chains/listing-appt-prep")
+        const stopped = await handleListingWithdrawnForPresell(cancelSvc, { brokerageId: cancelled.brokerage_id, listingId, reason: "the listing was cancelled", actor: { type: "user", userId: actorUserId } })
+        if (!stopped.ok) console.error(`[fireStageAutomations] listing ${listingId} cancelled but its presell could not be withdrawn: ${stopped.error}`)
+      }
+    }
+
     if (!automation) return
 
     const { createServiceClient } = await import("@/lib/supabase/service")
