@@ -356,9 +356,10 @@ export async function buildPersonTimeline(params: Params): Promise<PersonTimelin
     behavioralIntentScore = summary.behavioralIntentScore
     for (const r of summary.externalBehavior) {
       events.push({
-        id: `ext-behavior:${contactId}:${r.scrapedAt ?? Math.random()}`,
+        id: `ext-behavior:${contactId}:${r.occurredAt ?? r.scrapedAt ?? "undated"}:${r.activityType ?? "activity"}`,
         type: "behavioral_signal",
-        occurredAt: r.scrapedAt,
+        // The event's own time (wave 157, 157H) — never the day it was fetched.
+        occurredAt: r.occurredAt,
         summary: `External behavior: ${r.activityType ?? "activity"} via ${r.source ?? "unknown source"}${r.interestLevel ? ` (interest: ${r.interestLevel})` : ""}`,
         sensitivity: "lead_desk_only",
         detail: { source: r.source, propertyAddressesViewed: r.propertyAddressesViewed, location: r.location, viaZenrows: r.viaZenrows },

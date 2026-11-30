@@ -114,7 +114,7 @@ export class IDXBrokerClient {
   }
 
   /** All egress through the connector-gateway: accesskey header + outputtype=json. */
-  private async request<T = any>(path: string, query?: Record<string, string>): Promise<{ ok: boolean; data: T | null }> {
+  private async request<T = any>(path: string, query?: Record<string, string>): Promise<{ ok: boolean; data: T | null; status: number | null; error: string | null }> {
     const res = await callConnector<T>({
       connector: "idxbroker",
       baseUrl: this.baseUrl,
@@ -124,50 +124,56 @@ export class IDXBrokerClient {
       auth: { style: "header", name: "accesskey", value: this.apiKey },
       headers: { outputtype: "json" },
     })
-    return { ok: res.ok, data: res.data }
+    return { ok: res.ok, data: res.data, status: typeof res.status === "number" ? res.status : null, error: (res as { error?: string | null }).error ?? null }
   }
 
-  async getLeadActivity(email: string) {
-    if (!this.apiKey) throw new Error("IDXBroker API key not configured")
-
+  /**
+   * ONE registered IDX lead's property activity, as a DISCRIMINATED answer (wave 157, lane 157H). TOMBSTONE: this was
+   * `getLeadActivity`, which returned `[]` for an unknown lead, a provider outage AND a thrown fetch alike — so its one caller
+   * (app/actions/lead-intelligence.ts syncIDXBrokerActivity) recorded an outage as "no_idx_activity_found": "we looked and this
+   * person did nothing". The three answers are now three facts: `not_found` (IDX answered: no such registrant), `unavailable`
+   * (IDX did not answer — the caller holds a capped pending retry, lib/intent/external-activity.ts pollExternalSource), `ok`.
+   * The activity's own `created` time is the event time; an activity without one stays undated (never stamped with now()).
+   */
+  async fetchLeadActivity(email: string): Promise<
+    | { status: "ok"; items: Array<{ id: string | null; mlsID: string | null; address: string | null; listPrice: number | null; bedrooms: number | null; bathrooms: number | null; sqft: number | null; propType: string | null; type: string | null; timeSpent: number | null; timestamp: string | null; metadata: Record<string, unknown> | null }> }
+    | { status: "not_found" }
+    | { status: "unavailable"; error: string }
+  > {
+    if (!this.apiKey) return { status: "unavailable", error: "IDXBroker API key not configured" }
     try {
-      // First, find the lead by email
       const leadResponse = await this.request<any>("/leads/lead", { email })
-
       if (!leadResponse.ok) {
-        console.warn("[IDXBroker] Lead not found:", email)
-        return []
+        if (leadResponse.status === 404 || leadResponse.status === 204) return { status: "not_found" }
+        return { status: "unavailable", error: `IDX Broker lead lookup failed (${leadResponse.status ?? "no status"}${leadResponse.error ? `: ${leadResponse.error}` : ""})` }
       }
-
       const lead = leadResponse.data
-
-      if (!lead || !lead.id) {
-        return []
-      }
-
-      // Get lead's property activity
+      if (!lead || !lead.id) return { status: "not_found" }
       const activityResponse = await this.request<any[]>("/leads/activity", { leadID: String(lead.id) })
-
-      if (!activityResponse.ok || !activityResponse.data) return []
-
-      const activities = activityResponse.data
-
-      return activities.map((activity: any) => ({
-        mlsID: activity.mlsID,
-        address: activity.address,
-        listPrice: activity.listPrice,
-        bedrooms: activity.bedrooms,
-        bathrooms: activity.bathrooms,
-        sqft: activity.sqft,
-        propType: activity.propType,
-        type: activity.action, // 'viewed', 'saved', 'shared'
-        timeSpent: activity.timeOnPage || 0,
-        timestamp: activity.created,
-        metadata: activity,
-      }))
+      if (!activityResponse.ok) {
+        if (activityResponse.status === 404 || activityResponse.status === 204) return { status: "ok", items: [] }
+        return { status: "unavailable", error: `IDX Broker activity fetch failed (${activityResponse.status ?? "no status"}${activityResponse.error ? `: ${activityResponse.error}` : ""})` }
+      }
+      const activities = Array.isArray(activityResponse.data) ? activityResponse.data : []
+      return {
+        status: "ok",
+        items: activities.map((activity: any) => ({
+          id: activity.id != null ? String(activity.id) : activity.activityID != null ? String(activity.activityID) : null,
+          mlsID: activity.mlsID ?? null,
+          address: activity.address ?? null,
+          listPrice: activity.listPrice ?? null,
+          bedrooms: activity.bedrooms ?? null,
+          bathrooms: activity.bathrooms ?? null,
+          sqft: activity.sqft ?? null,
+          propType: activity.propType ?? null,
+          type: activity.action ?? null, // 'viewed', 'saved', 'shared'
+          timeSpent: activity.timeOnPage ?? null,
+          timestamp: activity.created ?? null,
+          metadata: activity,
+        })),
+      }
     } catch (error) {
-      console.error("[IDXBroker] Activity fetch error:", error)
-      return []
+      return { status: "unavailable", error: error instanceof Error ? error.message : String(error) }
     }
   }
 

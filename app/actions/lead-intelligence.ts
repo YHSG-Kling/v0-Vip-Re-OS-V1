@@ -1417,57 +1417,25 @@ async function syncIDXBrokerActivity(
 
   const email = (lead?.email as string | null | undefined) ?? null
   if (!email) {
-    // getLeadActivity resolves the IDX-side lead BY EMAIL — there is nothing
-    // else to look this contact up by on IDX Broker's side.
+    // fetchLeadActivity resolves the IDX-side lead BY EMAIL — the address the
+    // person registered with on the tenant's IDX site; nothing else identifies them there.
     console.error("[v0] IDX sync skipped: contact has no email to match against IDX Broker")
     return { synced: false, reason: "no_email_on_contact" }
   }
 
-  const activities = await idx.getLeadActivity(email).catch((err) => {
-    console.error("[v0] IDX Broker activity fetch failed:", err)
-    return [] as Awaited<ReturnType<typeof idx.getLeadActivity>>
-  })
-  if (activities.length === 0) {
-    return { synced: false, reason: "no_idx_activity_found" }
-  }
-
-  const supabase = createServiceClient()
-  let inserted = 0
-  for (const activity of activities) {
-    // supabase-js RESOLVES a refused insert (CLAUDE.md §3) — destructured and
-    // read, never swallowed. A PGRST204 here means m627 has not been applied
-    // yet, not that the sync "ran and found nothing".
-    const { error } = await supabase.from("lead_idx_property_interactions").insert({
-      contact_id: contactId,
-      brokerage_id: ownerBrokerageId,
-      // Live column names (scripts/schema-snapshot.ts lead_idx_property_interactions):
-      // mls_number / view_duration_seconds / occurred_at — the lane's first draft
-      // named property_mls_id / time_spent_seconds / interacted_at, which the
-      // table does not have (PGRST204 refuses the WHOLE insert, CLAUDE.md §3).
-      mls_number: activity.mlsID ?? null,
-      property_address: activity.address ?? null,
-      property_details: {
-        listPrice: activity.listPrice, bedrooms: activity.bedrooms,
-        bathrooms: activity.bathrooms, sqft: activity.sqft, propType: activity.propType,
-      },
-      interaction_type: activity.type ?? "viewed",
-      // Wave 97: the two intent flags the decayed-intent reader (lib/lead-intelligence/
-      // behavioral-summary.ts — showing_request / saved_listing signals) keys on. They had a
-      // reader and no writer; the IDX activity type is the only thing that knows them.
-      requested_showing: /showing|tour/i.test(activity.type ?? ""),
-      saved: /save|favorite|favourite/i.test(activity.type ?? ""),
-      view_duration_seconds: activity.timeSpent ?? null,
-      interaction_metadata: activity.metadata ?? null,
-      occurred_at: activity.timestamp ?? new Date().toISOString(),
-    })
-    if (error) {
-      console.error("[v0] lead_idx_property_interactions insert refused:", error.message)
-      return { synced: false, reason: `insert refused: ${error.message}` }
-    }
-    inserted++
-  }
-
-  return { synced: inserted > 0, reason: inserted > 0 ? undefined : "no_rows_inserted" }
+  // WAVE 157 (lane 157H — owner: "wire external activity action"; D19): the activity now walks THE external-activity entry
+  // (lib/intent/external-activity.ts syncConnectedIdxActivity -> trackExternalActivity). What changed, and why:
+  //   - ONLY THE TENANT'S OWN IDX ACCOUNT counts: a platform-key fallback is refused (a person who registered on the
+  //     platform's IDX site identified themselves to nobody here);
+  //   - ONE ROW PER OBSERVED EVENT: each activity carries an evidence digest and is admitted once (this loop re-inserted
+  //     every activity on every enrichment);
+  //   - THE EVENT'S OWN TIME: an activity IDX did not date is research-only, never stamped with now();
+  //   - AN OUTAGE IS A CAPPED PENDING RETRY: it used to read "no_idx_activity_found";
+  //   - EXPLICIT INTEREST (a save, a share, a showing request) reaches the ONE life-change responder for this Contact.
+  const { syncConnectedIdxActivity } = await import("@/lib/intent/external-activity")
+  const r = await syncConnectedIdxActivity(createServiceClient(), { brokerageId: ownerBrokerageId, contactId, email, idx })
+  if (!r.synced) console.error("[v0] IDX activity not recorded:", r.reason)
+  return { synced: r.synced, reason: r.reason }
 }
 
 /**
@@ -2781,108 +2749,24 @@ export async function scrapeExternalBehavior(
   }
 }
 
-/**
- * Attach one observed off-site activity to an EXISTING tracked visitor.
- *
- * UNCALLED SINCE WAVE 156 (lane 156F) — an owner question, wire or retire.
- * Its wave-65A caller, the intent-campaign territory phase, attached every
- * newly-discovered off-site listing to every visitor whose CITY matched — a
- * "view" nobody observed (tombstone in lib/kernel/intent-campaign.ts). That
- * caller is gone; the door stays, gated (requireCallerOrCron) and pinned to
- * the caller's tenant. A legitimate caller must hold a REAL observation of
- * one known visitor's off-site activity — e.g. a first-party event the
- * visitor's own authenticated portal / app session reports (a listing they
- * saved or shared from a partner site), never an inference by place.
- * A visitor with no matching signal in the caller's tenant is refused.
- *
- *
- * @param data.detectedViaZenrows Which vendor observed this. It is the caller's
- * to state — it used to be hard-coded `true` regardless of who actually
- * collected it, which is a provenance lie in a subject-access-request column.
- */
-export async function trackExternalActivity(
-  data: {
-    visitorId: string
-    source: string
-    behaviorType: string
-    propertyAddress?: string
-    searchCriteria?: Record<string, unknown> | null
-    location: string
-    detectedViaZenrows?: boolean
-  },
-  opts: { internalSecret?: string; brokerageId?: string } = {},
-) {
-  // Behavioral signal write — require auth (session OR the autonomous cron
-  // actor). Visitors don't call this directly; it's called from authenticated
-  // server flows (or the cron phase) that already know a visitor's UUID.
-  const auth = await requireCallerOrCron(opts)
-  if (!auth.ok) return { success: false, error: auth.error }
-
-  const supabase = createServiceClient()
-
-  try {
-    // Resolve the visitor's signal INSIDE the caller's tenant. This is a
-    // service client, so RLS is not in play and the filter has to be explicit;
-    // without it a visitor_id guessed from another tenant would be updated.
-    const { data: signal, error: signalError } = await supabase
-      .from("behavioral_signals")
-      .select("*")
-      .eq("visitor_id", data.visitorId)
-      .eq("brokerage_id", auth.brokerageId)
-      .maybeSingle()
-
-    if (signalError) {
-      console.error("[lead-intelligence] Behavioral signal read error:", signalError)
-      return { success: false, error: signalError.message }
-    }
-    if (!signal) {
-      return { success: false, error: "No behavioral signal found for visitor" }
-    }
-
-    // Log external behavior — stamp brokerage from caller's session
-    const { error: behaviorError } = await supabase.from("external_behavior").insert({
-      behavioral_signal_id: signal.id,
-      brokerage_id: auth.brokerageId,
-      source: data.source,
-      activity_type: data.behaviorType,
-      property_addresses_viewed: data.propertyAddress ? [data.propertyAddress] : [],
-      // COLUMN WITH NO WRITER: external_behavior.search_criteria_json existed
-      // and nothing in the codebase ever filled it, while this function
-      // accepted a `searchCriteria` argument and silently dropped it on the
-      // floor. The caller's criteria are persisted now.
-      search_criteria_json: data.searchCriteria ?? null,
-      location: data.location,
-      detected_interest_level: "active",
-      detected_via_zenrows: data.detectedViaZenrows === true,
-      scraped_at: new Date().toISOString(),
-    })
-
-    if (behaviorError) {
-      console.error("[lead-intelligence] External behavior insert error:", behaviorError)
-      return { success: false, error: behaviorError.message }
-    }
-
-    // Update signal strength based on external activity
-    const { error: bumpError } = await supabase
-      .from("behavioral_signals")
-      .update({
-        intent_confidence_score: Math.min((signal.intent_confidence_score || 0) + 10, 100),
-      })
-      .eq("id", signal.id)
-      .eq("brokerage_id", auth.brokerageId)
-
-    if (bumpError) {
-      console.error("[lead-intelligence] Signal score update error:", bumpError)
-      return { success: false, error: bumpError.message }
-    }
-
-    return { success: true, signalId: signal.id }
-  } catch (error) {
-    console.error("[v0] External activity tracking error:", error)
-    await collectError({ workflowName: "lead_intelligence_external_activity", errorMessage: error instanceof Error ? error.message : String(error), stack: error instanceof Error ? error.stack : undefined, severity: "low", brokerageId: auth.brokerageId, context: { visitorId: data.visitorId } })
-    return { success: false, error: String(error) }
-  }
-}
+// ── MOVED (wave 157, lane 157H — owner: "wire external activity action"; ratified D19 + D25): trackExternalActivity ──────────
+//
+// SURVIVOR: lib/intent/external-activity.ts trackExternalActivity (a library function, NOT a server action). It stood here as
+// an exported member of this "use server" file — a PUBLIC HTTP endpoint — taking a caller-supplied visitorId, source, behaviour
+// type, property address and search criteria (and, through requireCallerOrCron's cron arm, a caller-named brokerageId), and it
+// attached them to a website VISITOR's behavioral_signals row and raised that visitor's intent score by 10. Nothing verified
+// that any such off-site activity was observed; its only caller (the intent-campaign territory phase) fabricated city-match
+// "views" and was removed in wave 156 (tombstone in lib/kernel/intent-campaign.ts). Its unique capabilities and where each went:
+//   - the external_behavior write                -> the survivor's contact-activity row (contact_id-keyed, with an evidence
+//                                                   digest, the event's own time and the provider that observed it);
+//   - the search_criteria_json write             -> the same row (`activity.searchCriteria`);
+//   - the stated collection vendor               -> the row's `source` = the provider that observed it (never asserted);
+//   - the tenant pin on the visitor lookup       -> every survivor read and write pins the VERIFIED tenant; a contact
+//                                                   outside it is refused;
+//   - the +10 behavioral_signals intent bump     -> RETIRED, no survivor: a visitor's score raised by an unobserved event
+//                                                   is the fabrication D19 forbids, and that score has no reader
+//                                                   (behavioral_signals.intent_confidence_score — grep: no reader).
+// Its first production caller is syncIDXBrokerActivity above (the tenant's connected IDX account -> this Contact).
 
 // ============================================
 // MOTIVATED SELLER DETECTION (Public Records + OSINT)
