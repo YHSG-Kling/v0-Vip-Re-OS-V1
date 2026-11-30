@@ -745,6 +745,12 @@ export async function submitOfferToCompliance(
         review: { verdict: d.verdict, evidence_hash: d.evidenceHash, reasons: d.blockingReasons.map((r) => ({ code: r.code, message: r.message, document_id: r.documentId, field: r.field })) },
       }
     }
+    // wave 157 (157O.2): passed on the DETERMINISTIC auto-pass (every covered term compared and agreeing) — its decision receipt
+    // names the compared terms, the policy version and the evidence hash; no person was asked.
+    if (d.autoPass) {
+      const receipt = await recordRepresentationDecision(supabase as any, d, null, offer.brokerage_id as string)
+      if (!receipt.ok) console.error(`[submit-to-compliance] offer ${offerId}: the auto-pass decision receipt was not written (${receipt.error})`)
+    }
   }
 
   // 2. Stamp readiness + compliance pass on the offer.

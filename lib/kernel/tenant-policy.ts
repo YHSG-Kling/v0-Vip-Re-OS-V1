@@ -172,6 +172,11 @@ export const TENANT_POLICY_SETTINGS_KEYS: Record<string, TenantPolicyDefinition>
   // loadComingSoonPolicy → evaluateComingSoonReadiness (an entry is effective only once a compliance approver attests it; absent /
   // unattested / unreadable = UNKNOWN = coming soon stays closed). Written ONLY by the `policy` proposal promotion path
   // (lib/compliance/vocabulary-healing.ts reportComingSoonPolicy → approveVocabularyProposal, compliance approver) and the attestation.
+  // Wave 157 (157O.2; owner: "packets auto pass when everything matches"): { enabled: boolean, set_by, set_at } — whether an executed
+  // packet whose EVERY covered term was compared and agrees passes on the recorded deterministic decision with no person. Read ONLY
+  // through lib/kernel/compliance/representation-gate.ts readPacketAutoPassPolicy (absent = ON; unreadable = OFF, a person reviews);
+  // written ONLY by app/actions/compliance/representation-review.ts setPacketAutoPassAction (tenant admin, session actor).
+  packet_auto_pass:        { label: "Executed-packet auto-pass (every compared term agrees → passes without a reviewer)", store: "brokerage_settings.settings", defaultNote: "on — a packet whose every covered term agrees passes on the deterministic decision; any mismatch, missing or uncovered term is held for a person" },
   coming_soon_policy:      { label: "MLS coming-soon rules (permitted, max days, showings, MLS submission window — cited, compliance-attested)", store: "brokerage_settings.settings", defaultNote: "unknown — coming soon stays closed until a compliance approver records the MLS's published rule" },
 }
 
