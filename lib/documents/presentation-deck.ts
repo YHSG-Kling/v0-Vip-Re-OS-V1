@@ -45,6 +45,21 @@ export function dateLabelOf(iso: string | null | undefined): string | null {
 }
 const LABEL: Record<string, string> = { conservative: "Conservative", target: "Target", aspirational: "Aspirational" }
 
+/** The basis label a stored net-sheet row carries for its commission (printed as given — never invented here). */
+export function commissionBasisOf(r: any): string | null {
+  const b = r?.commissionBasis ?? r?.commission_basis ?? r?.commissionSource ?? null
+  return typeof b === "string" && b.trim() ? b.trim() : null
+}
+/** PURE: the commission a row may print — null when NOT ON FILE: absent, or a zero whose basis is missing or says it is not on
+ *  file (a stored 0 is never shown as a real "$0" commission unless a basis says it is one). @proofSeam */
+export function commissionOf(r: any): number | null {
+  const v = num(r?.estimatedCommission ?? r?.commission)
+  if (v == null) return null
+  const b = commissionBasisOf(r)
+  if (v === 0 && (!b || /not on file/i.test(b))) return null
+  return v
+}
+
 /**
  * PURE: the stored deck → slides, exactly; refused (with the reason) when the deck disagrees with the record, a slide layout
  * is unknown, or a figure is missing. @proofSeam
@@ -98,12 +113,14 @@ export function presentationFromListingPresentation(
       case "net-sheet": {
         const rows = Array.isArray(c.rows) ? c.rows : []
         const recorded = Array.isArray(row.net_sheet) ? (row.net_sheet as any[]) : []
-        const key = (r: any) => [r?.pricePoint, num(r?.listPrice), num(r?.estimatedCommission), num(r?.estimatedClosingCosts), num(r?.estimatedSellerProceeds)].join("|")
+        // A commission NOT ON FILE (owner D02) is not a disagreement and is never printed as zero: it reaches the slide as null with
+        // the row's own basis label (the stored rows carry it as commissionBasis / commission_basis / commissionSource — lane 157R.1).
+        const key = (r: any) => [r?.pricePoint, num(r?.listPrice), commissionOf(r), num(r?.estimatedClosingCosts), num(r?.estimatedSellerProceeds)].join("|")
         if (rows.length === 0 || rows.length !== recorded.length || rows.some((r: any, j: number) => key(r) !== key(recorded[j]))) {
           return { ok: false, error: `The stored deck's net sheet does not match the presentation's recorded net sheet — rebuild the presentation; nothing was printed.` }
         }
-        if (rows.some((r: any) => [r.listPrice, r.estimatedCommission, r.estimatedClosingCosts, r.estimatedSellerProceeds].some((v) => num(v) == null))) return { ok: false, error: `Slide ${i + 1} (${title}) has a net-sheet row with a missing figure.` }
-        slides.push({ layout: "net-sheet", title, rows: rows.map((r: any) => ({ label: LABEL[String(r.pricePoint)] ?? String(r.pricePoint), listPrice: num(r.listPrice)!, commission: num(r.estimatedCommission)!, closingCosts: num(r.estimatedClosingCosts)!, proceeds: num(r.estimatedSellerProceeds)! })) })
+        if (rows.some((r: any) => [r.listPrice, r.estimatedClosingCosts, r.estimatedSellerProceeds].some((v) => num(v) == null))) return { ok: false, error: `Slide ${i + 1} (${title}) has a net-sheet row with a missing figure.` }
+        slides.push({ layout: "net-sheet", title, rows: rows.map((r: any) => ({ label: LABEL[String(r.pricePoint)] ?? String(r.pricePoint), listPrice: num(r.listPrice)!, commission: commissionOf(r), commissionBasis: commissionBasisOf(r), closingCosts: num(r.estimatedClosingCosts)!, proceeds: num(r.estimatedSellerProceeds)! })) })
         break
       }
       case "comps": {
