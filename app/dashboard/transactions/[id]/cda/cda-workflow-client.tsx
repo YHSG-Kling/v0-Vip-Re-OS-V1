@@ -70,6 +70,9 @@ import {
   requestPreliminaryCdCorrectionAction,
   confirmPreliminaryCdReviewAction,
   returnExternallySignedCdaAction,
+  // Wave 157 (lane 157J): a NEWER settlement statement arrived after approval — the payout is held until a person
+  // re-confirms the CDA against that exact document.
+  reconfirmCdaAgainstStatementAction,
 } from "@/app/actions/cda-portal"
 import { preliminaryReviewOf } from "@/lib/transactions/cda-closing-policy"
 import { CdaTemplateFieldsCard } from "./cda-template-fields-card"
@@ -406,6 +409,17 @@ export function CDAWorkflowClient({
   // and never alters title's document — the reviewer types what the statement says, the server
   // compares deterministically.
   const prelimReview = preliminaryReviewOf(cda?.field_values ?? null)
+
+  // ── WAVE 157 (lane 157J): THE STATEMENT CHANGED AFTER APPROVAL ─────────────────────────────────────
+  // lib/commission/cda-correction.ts holdCdaForChangedStatement marks the CDA (field_values.statement_reverification) and
+  // every payout door reads that mark as a HOLD. This is where a person sees it and clears it: against the document the
+  // mark names, never a different one (the server refuses a stale document) and never automatically. The server decides
+  // who may (the deal's desk, then finance admins / compliance); the button is offered to the seats that can succeed.
+  const statementHold = (cda?.field_values as { statement_reverification?: { required?: boolean; document_id?: string; doc_type?: string | null; recorded_at?: string | null } } | null | undefined)?.statement_reverification ?? null
+  const statementHoldDocumentId = statementHold?.required === true && typeof statementHold.document_id === "string" && statementHold.document_id ? statementHold.document_id : null
+  const mayReconfirmStatement = canCorrectEntries || userType === "compliance_officer"
+  const [reconfirmBusy, setReconfirmBusy] = useState(false)
+  const [reconfirmError, setReconfirmError] = useState<string | null>(null)
   const [reviewBusy, setReviewBusy] = useState(false)
   const [reviewError, setReviewError] = useState<string | null>(null)
   const [correctionOpen, setCorrectionOpen] = useState(false)
@@ -631,6 +645,38 @@ export function CDAWorkflowClient({
               <span>{pendingBlockingChecks.length} blocking check(s) are still pending. </span>
             )}
             CDA cannot be approved until all blocking issues are resolved.
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {/* Wave 157 (lane 157J): the settlement statement changed after this CDA was approved — payout is held */}
+      {statementHoldDocumentId && (
+        <Alert className="rounded-none border-x-0 border-t-0 border-amber-500/60">
+          <AlertTriangle className="h-4 w-4" />
+          <AlertTitle>The settlement statement changed after this CDA was approved</AlertTitle>
+          <AlertDescription>
+            <p>
+              A newer {String(statementHold?.doc_type ?? "settlement statement").replace(/_/g, " ")} was added to this deal
+              {statementHold?.recorded_at ? ` on ${new Date(statementHold.recorded_at).toLocaleDateString()}` : ""}. No commission is paid out on
+              this deal until a finance admin or compliance compares the CDA with that statement and re-confirms it.
+            </p>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <Button asChild type="button" variant="outline" size="sm">
+                <Link href={`/dashboard/transactions/${transaction.id}`}>Open the deal&apos;s documents</Link>
+              </Button>
+              {mayReconfirmStatement ? (
+                <Button type="button" size="sm" disabled={reconfirmBusy} onClick={async () => {
+                  setReconfirmBusy(true); setReconfirmError(null)
+                  const r = await reconfirmCdaAgainstStatementAction({ transactionId: transaction.id, documentId: statementHoldDocumentId })
+                  setReconfirmBusy(false)
+                  if (!r.success) { setReconfirmError((r.error ?? "The CDA could not be re-confirmed.").replace(/^[a-z_]+:\s*/, "")); return }
+                  router.refresh()
+                }}>{reconfirmBusy ? "Re-confirming…" : "I compared them — re-confirm this CDA"}</Button>
+              ) : (
+                <span className="text-sm text-muted-foreground">A finance admin or compliance re-confirms it; they have been told.</span>
+              )}
+            </div>
+            {reconfirmError && <p className="mt-2 text-sm text-destructive">{reconfirmError}</p>}
           </AlertDescription>
         </Alert>
       )}

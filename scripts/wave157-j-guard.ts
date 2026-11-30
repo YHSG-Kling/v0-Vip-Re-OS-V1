@@ -472,6 +472,14 @@ async function sectionC() {
   check("(d) WIRING · the title portal's statement upload and the CDA desk's final-statement attach both call the ONE hook (the attach BEFORE it overwrites which statement the CDA reads) — comment-stripped source",
     /\.from\("transaction_documents"\)[\s\S]{0,700}holdCdaForStatementDocument\(/.test(code("app/actions/title-portal.ts")) && /export async function uploadFinalCdAction[\s\S]{0,1600}holdCdaForStatementDocument\([\s\S]{0,700}final_cd_document_id:\s+input\.documentId/.test(code("app/actions/cda-portal.ts")))
   check("(d) WIRING · the payout release gate reads the re-verification marker (lib/kernel/financial.ts payoutReleaseGate)", /cdaStatementReverification\(cda\)/.test(code("lib/kernel/financial.ts")) && /select\("status, broker_approved_at, sent_to_title_at, field_values"\)/.test(code("lib/kernel/financial.ts")))
+  // THE HOLD IS REACHABLE BY A PERSON (placed at integration): the deal's CDA page shows the hold and calls the door with the
+  // document the MARK names — never one typed or chosen on the page — and the door keeps the deal the desk admitted.
+  const cdaPage = code("app/dashboard/transactions/[id]/cda/cda-workflow-client.tsx")
+  const cdaDoor = code("app/actions/cda-portal.ts")
+  check("(d) SURFACE · the CDA page shows the statement hold and re-confirms against the marked document only (comment-stripped source)",
+    /statement_reverification/.test(cdaPage) && /reconfirmCdaAgainstStatementAction\(\{ transactionId: transaction\.id, documentId: statementHoldDocumentId \}\)/.test(cdaPage))
+  check("(d) SURFACE NEGATIVE · the page never offers the button without an open hold, and the door acts on the deal its desk gate admitted — not on the id it was handed",
+    /\{statementHoldDocumentId && \(/.test(cdaPage) && /export async function reconfirmCdaAgainstStatementAction[\s\S]{0,700}cdaDeskGate\(auth, \{ transactionId: input\?\.transactionId \}\)[\s\S]{0,700}transactionId: cdaDesk\.transactionId/.test(cdaDoor))
   // POSITIVE: re-confirmed against the new statement, the same payout is released once.
   const pay2 = await drive(() => ledger.recordSettlementPayment(mem, broker, { transactionId: D1, edgeKey: teamLeg?.key ?? "", amountCents: teamLeg?.amountCents ?? 0, method: "ach", paidOn: ymd(0), reference: "ACH-2", today: ymd(0) }))
   check("(d) POSITIVE · re-confirmed against the new statement, the payout is released: ONE attested row and ONE FINANCIAL ledger receipt", pay2.r?.ok === true && T("commission_settlement_payments").length === 1 && ledgerRows("finance.settlement_payment.record").filter((r) => r.status === "executed").length === 1, pay2.r ?? pay2.threw)
