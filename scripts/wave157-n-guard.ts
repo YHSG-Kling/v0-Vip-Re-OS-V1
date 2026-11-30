@@ -28,6 +28,15 @@
  * §F wiring (stripped source, positive controls): the schedule door and the lost door call the handoff; the handoff is called
  *    from ONE schedule door (no fabricated milestone); the closing readiness that escalates an unscheduled walkthrough survives.
  *
+ * ROUND 2 (integrator's four items):
+ * §G W157-41 — a budgeted policy with NO connected provider still gets the gift ARRANGED: one deal task naming client, vendor,
+ *    approved amount and due date; the purchase recorded on the deal as an attested purchase made OUTSIDE the platform, booked
+ *    once against the caps; over a cap → the approver; a seat off the deal / another tenant refused.
+ * §H W157-42 — a RECORDED walkthrough (completeMilestone — the walkthrough door, the generic complete, a document upload) runs
+ *    the same handoff, idempotent; no walkthrough milestone → nothing; a lost deal → nothing; closing passed → said honestly.
+ * §D (extended) — every principal reaches the setting on a page they can open; a team lead edits only their own delegated team.
+ * §Z every transaction_tasks.status this lane wrote is one of the live CHECK's four values.
+ *
  * RED AT BASE: W157N_ROOT=<base tree> runs the same checks against the pre-wave commit.
  */
 import { existsSync, readFileSync, statSync } from "node:fs"
@@ -54,6 +63,8 @@ const C1 = u("c", 1), C2 = u("c", 2), C_X = u("c", 3)
 const TX1 = u("d", 1), TX2 = u("d", 2), TX_X = u("d", 3)
 const V1 = u("f", 1), V_X = u("f", 2), V_OFF = u("f", 3)
 const L1 = u("1", 1), L2 = u("1", 2)
+const U_TL = u("a", 9), U_TL2 = u("a", 10), TEAM1 = u("5", 1), TEAM2 = u("5", 2)
+const TASK_STATUSES_WRITTEN = new Set<string>()
 
 // ── seams ────────────────────────────────────────────────────────────────────────────────────────────────────────────
 const G = globalThis as any
@@ -101,6 +112,8 @@ const BY_SPEC: Record<string, string> = {
   "@/app/actions/ai-client-gifting": "export const aiRecommendGift = (a) => globalThis.__N.legacyRecommend(a); export const createGiftOrder = (a) => globalThis.__N.legacyCreateGiftOrder(a); export const aiGenerateThankYouNote = async () => ({ note: 'Thank you' })",
   "@/lib/platform/acting-context": "export const resolveActingContext = async () => globalThis.__N.acting(false); export const resolveWriteContext = async () => globalThis.__N.acting(true)",
   "@/lib/kernel/manager-signals": "export async function publishManagerSignal(){ return { ok: true } }",
+  "@/lib/kernel/lifecycle": "export async function transitionLifecycle(){ return { ok: true } }",
+  "@/lib/kernel/transactions": "export async function emitTransactionEvent(){ return { ok: true } }",
 }
 const dataUrl = (code: string) => `data:text/javascript,${encodeURIComponent(code)}`
 function aliasPath(rel: string): string | null {
@@ -140,14 +153,17 @@ function world(extra: Record<string, Row[]> = {}): MemClient {
       { id: U_OFF2, brokerage_id: B1, user_type: "broker_admin", location_id: L2 },
       { id: U_APPROVER, brokerage_id: B1, user_type: "agent", location_id: null },
       { id: U_X, brokerage_id: B2, user_type: "broker", location_id: null },
+      { id: U_TL, brokerage_id: B1, user_type: "team_lead", location_id: null },
+      { id: U_TL2, brokerage_id: B1, user_type: "team_lead", location_id: null },
     ],
     agents: [
-      { id: AG_A, user_id: U_AGENT, brokerage_id: B1, location_id: L1, team_id: null },
+      { id: AG_A, user_id: U_AGENT, brokerage_id: B1, location_id: L1, team_id: TEAM1 },
       { id: AG_TC, user_id: U_TC, brokerage_id: B1, location_id: null, team_id: null },
       { id: AG_X, user_id: U_X, brokerage_id: B2, location_id: null, team_id: null },
     ],
     locations: [{ id: L1, brokerage_id: B1, name: "North" }, { id: L2, brokerage_id: B1, name: "South" }],
-    teams: [], user_role_assignments: [],
+    teams: [{ id: TEAM1, brokerage_id: B1, name: "Rivera Group", team_lead_id: U_TL, deleted_at: null }, { id: TEAM2, brokerage_id: B1, name: "Okafor Team", team_lead_id: U_TL2, deleted_at: null }],
+    user_role_assignments: [], transaction_milestones: [],
     contacts: [
       { id: C1, brokerage_id: B1, first_name: "Dana", last_name: "Rivera", mailing_address: "12 Elm St", mailing_city: "Austin", mailing_state: "TX", mailing_zip: "78701", mailing_address_verified: true, direct_mail_opt_out: false, opt_out_channels: [], tags: ["dog lover"], deleted_at: null },
       { id: C2, brokerage_id: B1, first_name: "Sam", last_name: "Okafor", mailing_address: "9 Oak Ave", mailing_city: "Raleigh", mailing_state: "NC", mailing_zip: "27601", mailing_address_verified: true, direct_mail_opt_out: false, opt_out_channels: [], tags: [], deleted_at: null },
@@ -174,6 +190,7 @@ function world(extra: Record<string, Row[]> = {}): MemClient {
   return db
 }
 function fresh(o: { policy?: Record<string, unknown> | null; connected?: boolean; extra?: Record<string, Row[]> } = {}) {
+  for (const t of ((G.__N.mem as MemClient | null)?.tables.transaction_tasks ?? [])) TASK_STATUSES_WRITTEN.add(String(t.status))
   G.__N.mem = world(o.extra ?? {})
   if (o.policy) (G.__N.mem as MemClient).tables.brokerage_settings.push({ id: u("9", 1), brokerage_id: B1, settings: { closing_gift_policy: o.policy }, updated_at: new Date().toISOString() })
   G.__N.provider = freshProvider(o.connected !== false)
@@ -342,7 +359,7 @@ async function sectionD() {
     return all.find((i: any) => i.key === "closing_gift_policy")
   }
   const before = await item()
-  check("D1 · the onboarding checklist offers 'Choose your closing-gift policy' to the principal, PENDING while not configured", !!before && before.done === false && /settings#closing-gift-policy/.test(before.href), before)
+  check("D1 · the onboarding checklist offers 'Choose your closing-gift policy' to the principal, PENDING while not configured", !!before && before.done === false && before.href === "/dashboard/settings/closing-gift", before)
   const save = (seat: any, input: any) => { G.__N.seat = seat; return quiet(() => act.saveClosingGiftPolicyAction(input)) }
   const body = { level: "principal", mode: "budgeted_provider", providerVendorId: V1, paymentSource: "brokerage card", perGiftUsd: 75, period: "month", periodCapUsd: 500, approvalMode: "standing_within_budget", payor: "brokerage", leadTimeDays: 3 }
   const dAgent = await save({ userId: U_AGENT, brokerageId: B1, userType: "agent" }, body)
@@ -372,6 +389,41 @@ async function sectionD() {
   G.__N.seat = { userId: U_X, brokerageId: B2, userType: "broker" }
   const dX = await quiet(() => act.saveClosingGiftPolicyAction({ ...body, providerVendorId: V_X }))
   check("D7 · another TENANT's principal writes only its own tenant's key (B1's policy untouched)", dX.ok && T("brokerage_settings").find((r) => r.brokerage_id === B1)?.settings?.closing_gift_policy?.provider_vendor_id === V1, dX)
+
+  // ── ROUND 2 · item 1: every principal reaches the setting, scoped to their own team / office ──
+  const tl = { userId: U_TL, brokerageId: B1, userType: "team_lead" }
+  const dTlTenant = await save(tl, body)
+  const dTlOwnEarly = await save(tl, { ...body, level: "team", teamId: TEAM1, perGiftUsd: 30 })
+  check("D8 NEG · a team lead (not the account principal) cannot set the TENANT-WIDE policy, nor their team's before the principal delegates", !dTlTenant.ok && !dTlOwnEarly.ok && /delegat/i.test(dTlOwnEarly.error), { dTlTenant, dTlOwnEarly })
+  await save({ userId: U_BROKER, brokerageId: B1, userType: "broker" }, { ...body, delegateToOffices: true, delegateToTeams: true })
+  const dTlOwn = await save(tl, { ...body, level: "team", teamId: TEAM1, perGiftUsd: 30 })
+  const dTlOther = await save(tl, { ...body, level: "team", teamId: TEAM2, perGiftUsd: 300 })
+  const pol2 = T("brokerage_settings").find((r) => r.brokerage_id === B1)?.settings?.closing_gift_policy
+  check("D8 POS · delegated → the team lead sets THEIR OWN team's policy ($30)", dTlOwn.ok && pol2?.teams?.[TEAM1]?.per_gift_usd === 30, { dTlOwn, teams: pol2?.teams })
+  check("D8 NEG · the team lead cannot set ANOTHER team's policy", !dTlOther.ok && /another team/i.test(dTlOther.error) && !pol2?.teams?.[TEAM2], dTlOther)
+  check("D8 · the principal's re-save kept the office entry it did not touch (North still $40)", pol2?.offices?.[L1]?.per_gift_usd === 40, pol2?.offices)
+  G.__N.seat = tl
+  const vTl = await quiet(() => act.getClosingGiftPolicyAction())
+  check("D9 · the team lead's card offers exactly ONE scope — their own team — and shows no office's or other team's entry",
+    vTl.ok && vTl.view.editTargets.length === 1 && vTl.view.editTargets[0].level === "team" && vTl.view.editTargets[0].id === TEAM1 && Object.keys(vTl.view.policy.offices).length === 0 && Object.keys(vTl.view.policy.teams).join() === TEAM1 && vTl.view.reviewItems.length === 0, vTl.ok ? vTl.view.editTargets : vTl)
+  G.__N.seat = { userId: U_OFF2, brokerageId: B1, userType: "broker_admin" }
+  const vOff2 = await quiet(() => act.getClosingGiftPolicyAction())
+  check("D9 · an office manager's card offers only their own office and never shows another office's entry", vOff2.ok && vOff2.view.editTargets.length === 1 && vOff2.view.editTargets[0].id === L2 && !vOff2.view.policy.offices[L1], vOff2.ok ? vOff2.view.editTargets : vOff2)
+  G.__N.seat = { userId: U_AGENT, brokerageId: B1, userType: "agent" }
+  const vAg = await quiet(() => act.getClosingGiftPolicyAction())
+  check("D9 NEG · a producing agent leading no team reads no caps (recommend only)", !vAg.ok && /recommend/i.test(vAg.error), vAg)
+  const h2 = await quiet(() => load("lib/gifting/closing-gift-handoff.ts"))
+  G.__N.provider = freshProvider(true)
+  T("client_gifts").splice(0)
+  const d11 = await quiet(() => h2.requestPolicyGiftOrder(G.__N.mem, { brokerageId: B1, transactionId: TX2, occasion: "closing", trigger: "t" }))
+  check("D10 · a deal of a TEAM1 agent runs under the team's delegated entry ($30, team closest), not the office's ($40)", d11.outcome === "ordered" && G.__N.provider.lastReq?.maxAmountUsd <= 30, { d11, req: G.__N.provider.lastReq?.maxAmountUsd })
+  const items = ["closing_gift_policy", "closing_gift_policy_solo", "closing_gift_policy_team"].map((k) => (sr.SETUP_ITEMS as any[]).find((i) => i.key === k))
+  check("D11 · each onboarding item has ONE call to action and links to exactly where it is done — the page every principal can open",
+    items.every((i) => i && i.href === "/dashboard/settings/closing-gift") && existsSync(join(ROOT, "app/dashboard/settings/closing-gift/page.tsx")), items.map((i) => i?.href))
+  const pg = stripComments(raw("app/dashboard/settings/closing-gift/page.tsx")), main = stripComments(raw("app/dashboard/settings/page.tsx"))
+  const gated = (src: string) => /isAdminOrBroker\(/.test(src)
+  check("D11 · that page has no seat gate (authority is the action's), and the Settings control centre is NOT widened (still broker/admin)", pg.length > 0 && !gated(pg) && /ClosingGiftPolicyPanel/.test(pg) && gated(main))
+  check("D11 POSITIVE CONTROL · the gate finder sees a seat gate", gated("if (!isAdminOrBroker({ user_type: t })) return null"))
 }
 
 // ═══ §E ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -407,7 +459,10 @@ async function sectionF() {
   const { readdirSync } = await import("node:fs")
   const walk = (d: string, out: string[] = []): string[] => { for (const e of readdirSync(join(ROOT, d), { withFileTypes: true })) { const p = `${d}/${e.name}`; if (e.isDirectory()) { if (e.name !== "node_modules") walk(p, out) } else if (/\.(ts|tsx)$/.test(e.name)) out.push(p) } return out }
   const callers = [...walk("app"), ...walk("lib")].filter((f) => /onFinalWalkthroughScheduled\(/.test(stripComments(raw(f))) && !f.endsWith("closing-gift-handoff.ts"))
-  check(`F3 · the walkthrough handoff has ONE caller — the schedule door (callers: ${callers.join(", ") || "none"})`, callers.length === 1 && callers[0] === "app/actions/transaction-milestones.ts", callers)
+  check(`F3 · the walkthrough handoff is called by the schedule door and the ONE completion path, completeMilestone (callers: ${callers.join(", ") || "none"})`, callers.slice().sort().join(",") === "app/actions/transaction-milestones.ts,lib/transactions/milestone-service.ts", callers)
+  const ms2 = stripComments(raw("lib/transactions/milestone-service.ts"))
+  const cm = ms2.slice(ms2.indexOf("export async function completeMilestone("), ms2.indexOf("export async function overrideMilestone("))
+  check("F3 · completeMilestone hands off only for the walkthrough milestone, and only after reading it back as RECORDED completed (no fabricated walkthrough)", /milestoneName === "final_walkthrough_scheduled"/.test(cm) && /\.eq\("status", "completed"\)/.test(cm) && cm.indexOf('.eq("status", "completed")') < cm.indexOf("onFinalWalkthroughScheduled("))
   const co = stripComments(raw("lib/transactions/closing-orchestration.ts"))
   check("F4 · the existing closing readiness still escalates an UNSCHEDULED walkthrough (not replaced by a fabricated milestone)", /function detectWalkthroughUnscheduled\(/.test(co) && /walkthrough_unscheduled/.test(co) && /final_walkthrough_scheduled/.test(co))
   const sg = stripComments(raw("lib/workflow/adapters/send-gift.ts"))
@@ -418,9 +473,104 @@ async function sectionF() {
   check("F6 · the provider is reached only inside runPaidEgress, after decidePolicyGiftOrder", decideAt > 0 && egressAt > decideAt && placeAt > egressAt && (door.match(/adapter\.placeOrder\(/g) ?? []).length === 1)
 }
 
+// ═══ §G (round 2) ═════════════════════════════════════════════════════════════════════════════════════════════════════
+async function sectionG() {
+  section("§G · W157-41 — no connected provider: the gift is still ARRANGED, and the person's attested purchase is booked once")
+  const h = await quiet(() => load("lib/gifting/closing-gift-handoff.ts"))
+  const act = await quiet(() => load("app/actions/closing-gift-policy.ts"))
+  fresh({ policy: BUDGETED, connected: false })
+  const g1 = await quiet(() => h.onFinalWalkthroughScheduled(G.__N.mem, { brokerageId: B1, transactionId: TX1, walkthroughDate: ymd(8), actorUserId: U_AGENT }))
+  const t1 = giftTasks(TX1)
+  check("G1 · held provider_not_connected — and ONE task on the deal naming the client, the account's vendor, the approved amount and the due date",
+    g1.outcome === "provider" && g1.order.outcome === "held" && t1.length === 1 && /Dana Rivera/.test(t1[0].title) && /Hill Country Baskets/.test(t1[0].title) && /\$\d+\.\d\d/.test(t1[0].title) && t1[0].due_date === ymd(9) && t1[0].status === "pending" && t1[0].assigned_user_id === U_TC, t1[0])
+  check("G1 · nothing charged, nothing 'delivered' — the gift waits for a PURCHASE", T("business_expenses").length === 0 && T("client_gifts")[0]?.status === "awaiting_purchase", T("client_gifts")[0])
+  const rec = (seat: any, amt: number) => { G.__N.seat = seat; return quiet(() => act.recordClosingGiftPurchaseAction({ transactionId: TX1, vendorName: "Hill Country Baskets", actualCostUsd: amt, purchasedOn: ymd(0), receiptRef: "HCB-10442" })) }
+  const tc = { userId: U_TC, brokerageId: B1, userType: "tc" }
+  const gOff = await rec({ userId: U_APPROVER, brokerageId: B1, userType: "agent" }, 60)
+  const gX = await rec({ userId: U_X, brokerageId: B2, userType: "broker" }, 60)
+  check("G2 NEG · a seat with no authority on the deal, and another tenant's broker, cannot record it — nothing booked", !gOff.ok && !gX.ok && T("business_expenses").length === 0, { gOff, gX })
+  const g2 = await rec(tc, 58.4)
+  const gift = T("client_gifts")[0]
+  check("G2 POS · the deal's TC records the purchase made OUTSIDE the platform → booked: one expense line at the actual cost, attested evidence on the gift",
+    g2.ok && g2.outcome === "booked" && T("business_expenses").length === 1 && Number(T("business_expenses")[0].amount) === 58.4 && gift?.status === "purchased_attested" && /OUTSIDE the platform by .*HCB-10442/.test(gift?.delivery_notes ?? "") && Number(gift?.actual_cost) === 58.4, { g2, gift })
+  check("G2 · 'done' only on the attestation: the task completes now (it was pending before), and the gift is NOT marked delivered", giftTasks(TX1)[0]?.status === "completed" && gift?.status !== "delivered" && !gift?.delivered_at, giftTasks(TX1)[0])
+  const g3 = await rec(tc, 58.4)
+  check("G3 NEG · recorded twice → still ONE expense line", g3.ok && T("business_expenses").length === 1 && /already recorded/.test(g3.detail), g3)
+  // over the per-gift cap → the approver
+  fresh({ policy: BUDGETED, connected: false })
+  await quiet(() => h.requestPolicyGiftOrder(G.__N.mem, { brokerageId: B1, transactionId: TX1, occasion: "closing", trigger: "t" }))
+  const g4 = await rec(tc, 90)
+  check("G4 NEG · an attested $90 over the $75 per-gift amount is NOT booked — it waits for the gift approver", g4.ok && g4.outcome === "needs_approval" && T("business_expenses").length === 0 && T("client_gifts")[0]?.status === "purchase_awaiting_approval", g4)
+  G.__N.seat = { userId: U_AGENT, brokerageId: B1, userType: "agent" }
+  const g4b = await quiet(() => act.approveClosingGiftAction({ giftId: T("client_gifts")[0].id }))
+  check("G4 NEG · someone who is not the approver / principal cannot approve the overage", !g4b.ok && T("business_expenses").length === 0, g4b)
+  G.__N.seat = { userId: U_BROKER, brokerageId: B1, userType: "broker" }
+  const g4c = await quiet(() => act.approveClosingGiftAction({ giftId: T("client_gifts")[0].id }))
+  const g4d = await quiet(() => act.approveClosingGiftAction({ giftId: T("client_gifts")[0].id }))
+  check("G4 POS · the principal approves the exact $90 → booked ONCE (a second approval books nothing)", g4c.ok && g4c.outcome === "booked" && !g4d.ok && T("business_expenses").length === 1 && Number(T("business_expenses")[0].amount) === 90 && T("client_gifts")[0]?.status === "purchased_attested", { g4c, g4d })
+  // period cap: $450 already spent of $500 → a $60 attested purchase needs approval
+  fresh({ policy: BUDGETED, connected: false, extra: { client_gifts: [{ id: u("6", 2), brokerage_id: B1, source: "closing_gift_policy", status: "purchased_attested", actual_cost: 450, transaction_id: TX2, contact_id: C2, created_at: new Date().toISOString() }] } })
+  await quiet(() => h.requestPolicyGiftOrder(G.__N.mem, { brokerageId: B1, transactionId: TX1, occasion: "closing", trigger: "t" }))
+  const g5 = await rec(tc, 60)
+  check("G5 NEG · attested purchases COUNT against the period cap: $450 attested + $60 > $500 → approver, nothing booked", g5.ok && g5.outcome === "needs_approval" && T("business_expenses").length === 0, g5)
+  // review mode + no provider: review FIRST (the person must not buy before approval)
+  fresh({ policy: { ...BUDGETED, approval_mode: "review_each", approver_user_id: U_APPROVER }, connected: false })
+  const g6 = await quiet(() => h.requestPolicyGiftOrder(G.__N.mem, { brokerageId: B1, transactionId: TX1, occasion: "closing", trigger: "t" }))
+  const g6b = await quiet(() => h.requestPolicyGiftOrder(G.__N.mem, { brokerageId: B1, transactionId: TX1, occasion: "closing", trigger: "x", approval: { approverUserId: U_APPROVER, amountUsd: g6.amountUsd } }))
+  check("G6 · review mode with no provider: the approver sees the review item FIRST; only after approval does it become a purchase to make", g6.outcome === "needs_review" && g6b.outcome === "held" && g6b.code === "provider_not_connected" && T("client_gifts")[0]?.status === "awaiting_purchase" && giftTasks(TX1).length === 1, { g6: g6.outcome, g6b })
+  // a lost deal: an attested purchase is not auto-cancelled as "nothing charged"
+  fresh({ policy: BUDGETED, connected: false })
+  await quiet(() => h.requestPolicyGiftOrder(G.__N.mem, { brokerageId: B1, transactionId: TX1, occasion: "closing", trigger: "t" }))
+  await rec(tc, 50)
+  T("transactions").find((t) => t.id === TX1)!.status = "lost"
+  const g7 = await quiet(() => h.holdClosingGiftForCancelledDeal(G.__N.mem, { brokerageId: B1, transactionId: TX1, reason: "financing failed", actorUserId: U_TC }))
+  const g7b = await rec(tc, 50)
+  check("G7 · a lost deal leaves an ATTESTED purchase for a human (return it if possible), never relabelled 'nothing charged'; no new purchase is recorded", g7.needsHuman === 1 && T("client_gifts")[0]?.status === "purchased_attested" && T("business_expenses").length === 1 && (g7b.ok ? g7b.detail.includes("already") : true), { g7, g7b })
+}
+
+// ═══ §H (round 2) ═════════════════════════════════════════════════════════════════════════════════════════════════════
+async function sectionH() {
+  section("§H · W157-42 — a RECORDED walkthrough completion runs the same handoff (idempotent); nothing is fabricated")
+  const ms = await quiet(() => load("lib/transactions/milestone-service.ts"))
+  const wt = (tx: string, status = "pending") => ({ id: u("4", tx === TX1 ? 1 : 2), brokerage_id: B1, transaction_id: tx, milestone_name: "final_walkthrough_scheduled", status })
+  fresh({ policy: MANUAL, connected: true, extra: { transaction_milestones: [wt(TX1)] } })
+  await quiet(() => ms.completeMilestone({ transactionId: TX1, brokerageId: B1, milestoneName: "final_walkthrough_scheduled", completedBy: U_TC }))
+  const t1 = giftTasks(TX1)
+  check("H1 POS · a walkthrough recorded complete WITHOUT having been scheduled (completeMilestone — the doc upload / generic complete path) opens the one manual task",
+    t1.length === 1 && /Arrange closing gift for Dana Rivera — manual/.test(t1[0].title) && /completed/.test(t1[0].description), t1[0])
+  await quiet(() => ms.completeMilestone({ transactionId: TX1, brokerageId: B1, milestoneName: "final_walkthrough_scheduled", completedBy: U_TC }))
+  check("H1 NEG · completing it again (or after the scheduled task exists) creates no second task", giftTasks(TX1).length === 1)
+  fresh({ policy: MANUAL, connected: true })
+  await quiet(() => ms.completeMilestone({ transactionId: TX1, brokerageId: B1, milestoneName: "final_walkthrough_scheduled", completedBy: U_TC }))
+  check("H2 NEG · NO walkthrough milestone on the deal (the completion matched nothing) → no gift task (the readiness escalation owns it)", giftTasks(TX1).length === 0)
+  await quiet(() => ms.completeMilestone({ transactionId: TX1, brokerageId: B1, milestoneName: "inspection_completed", completedBy: U_TC }))
+  check("H2 NEG · another milestone's completion opens nothing", giftTasks(TX1).length === 0)
+  fresh({ policy: MANUAL, connected: true, extra: { transaction_milestones: [wt(TX1)] } })
+  T("transactions").find((t) => t.id === TX1)!.status = "lost"
+  await quiet(() => ms.completeMilestone({ transactionId: TX1, brokerageId: B1, milestoneName: "final_walkthrough_scheduled", completedBy: U_TC }))
+  check("H3 NEG · a deal already lost → no gift task", giftTasks(TX1).length === 0)
+  fresh({ policy: MANUAL, connected: true, extra: { transaction_milestones: [wt(TX1)] } })
+  T("transactions").find((t) => t.id === TX1)!.close_date = ymd(-3)
+  await quiet(() => ms.completeMilestone({ transactionId: TX1, brokerageId: B1, milestoneName: "final_walkthrough_scheduled", completedBy: U_TC }))
+  const t4 = giftTasks(TX1)[0]
+  check("H4 · closing already passed → the task says so honestly and is due TODAY, never a date in the past", t4?.due_date === ymd(0) && /already passed/.test(t4?.description ?? ""), t4)
+}
+
+// ═══ §Z ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════
+async function sectionZ() {
+  section("§Z · every transaction_tasks.status written is one of the live CHECK's four values")
+  for (const t of ((G.__N.mem as MemClient | null)?.tables.transaction_tasks ?? [])) TASK_STATUSES_WRITTEN.add(String(t.status))
+  const allowed = new Set(["pending", "in_progress", "completed", "cancelled"])
+  check(`Z1 · statuses written this run: ${[...TASK_STATUSES_WRITTEN].sort().join(", ")}`, TASK_STATUSES_WRITTEN.size >= 3 && [...TASK_STATUSES_WRITTEN].every((s) => allowed.has(s)))
+  const src = stripComments(raw("lib/gifting/closing-gift-handoff.ts"))
+  const literals = [...src.matchAll(/status:\s*"([a-z_]+)"/g)].map((m) => m[1])
+  const taskTyped = /status: "pending" \| "in_progress" \| "completed" \| "cancelled"/.test(src)
+  check("Z1 · the one task writer's status parameter is typed to exactly those four (the compiler holds every caller)", taskTyped, literals)
+}
+
 async function main() {
   console.log(`wave157-n-guard — ROOT=${ROOT}`)
-  for (const [name, fn] of [["§A", sectionA], ["§B", sectionB], ["§C", sectionC], ["§D", sectionD], ["§E", sectionE], ["§F", sectionF]] as Array<[string, () => Promise<void>]>) {
+  for (const [name, fn] of [["§A", sectionA], ["§B", sectionB], ["§C", sectionC], ["§D", sectionD], ["§E", sectionE], ["§F", sectionF], ["§G", sectionG], ["§H", sectionH], ["§Z", sectionZ]] as Array<[string, () => Promise<void>]>) {
     try { await fn() } catch (e) { check(`${name} ran to completion`, false, (e as Error)?.stack?.split("\n").slice(0, 4).join(" | ")) }
   }
   console.log(`\n${passed} passed, ${failed} failed`)
