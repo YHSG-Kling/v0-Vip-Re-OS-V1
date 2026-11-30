@@ -54,7 +54,7 @@ export function ProviderReadinessPanel({ readiness }: ProviderReadinessPanelProp
                 <span className="text-sm font-medium">{r.label}</span>
                 <div className="flex items-center gap-2">
                   <Icon className={`h-4 w-4 ${meta.className}`} />
-                  <span className={`text-xs ${meta.className}`}>{meta.label}</span>
+                  <span className={`text-xs ${meta.className}`}>{meta.label}{r.platformHealth === "failing" ? " · not working right now" : ""}</span>
                 </div>
               </div>
             )

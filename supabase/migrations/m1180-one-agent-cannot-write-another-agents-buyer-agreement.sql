@@ -1,5 +1,4 @@
--- WRITTEN, NOT APPLIED (wave 157, lane 157R.1). The integrator applies it; the owner's privileged role is NOT needed (ALTER POLICY
--- on a public table the migration role owns, same as m781's ALTER POLICY on this very policy).
+-- APPLIED LIVE 2026-11-30 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) (wave 157, lane 157R.1) — applied by the integrator (ALTER POLICY bba_tenant_write only — same user types, an agent or team-lead seat narrowed to its own agreements or its own team; the table held 0 rows; read back: USING equals WITH CHECK, three policies on the table).
 --
 -- m1180 — ONE AGENT CANNOT WRITE (AND SO CANNOT CANCEL) ANOTHER AGENT'S BUYER AGREEMENT (owner ruling D10, 2026-11-30: "One agent
 -- cannot cancel another agent's buyer agreement; legally authorized agent/parties/oversight only").

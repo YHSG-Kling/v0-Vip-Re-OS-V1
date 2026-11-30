@@ -17,6 +17,7 @@ import { Badge } from "@/components/ui/badge"
 import {
   getCoordinatedPostingState, setCoordinatedPostingSwitch, setTeamCoordinatedPosting, setMyDestinationOptIn,
   listMyFacebookPages, chooseMyFacebookPage, previewCoordinatedPost, launchCoordinatedPost,
+  getMyHeldSocialPosts, settleHeldSocialPost,
 } from "@/app/actions/coordinated-posting"
 
 type State = Extract<Awaited<ReturnType<typeof getCoordinatedPostingState>>, { ok: true }>
@@ -31,10 +32,14 @@ export function CoordinatedPostingPanel() {
   const [reachRef, setReachRef] = useState("")
   const [plan, setPlan] = useState<Plan | null>(null)
   const [pages, setPages] = useState<Record<string, Array<{ id: string; name: string; hasInstagram: boolean }>>>({})
+  const [held, setHeld] = useState<Array<{ id: string; platform: string; excerpt: string; why: string | null; attemptedAt: string }>>([])
+  const [refs, setRefs] = useState<Record<string, string>>({})
 
   const load = useCallback(async () => {
     const r = await getCoordinatedPostingState()
     if (r.ok) { setState(r); setError(null) } else setError(r.error)
+    const h = await getMyHeldSocialPosts()
+    if (h.ok) setHeld(h.posts)
   }, [])
   useEffect(() => { void load() }, [load])
 
@@ -61,6 +66,24 @@ export function CoordinatedPostingPanel() {
           <Badge variant={s.enabled ? "default" : "secondary"}>{!s.enabled ? "Off" : s.tenant_wide ? "On for the workspace" : "On for some teams/offices"}</Badge>
         </div>
         {error && <p className="text-sm text-red-600">{error}</p>}
+
+        {held.length > 0 && (
+          <div className="space-y-2 rounded border border-amber-300 p-3">
+            <p className="text-sm font-medium">Posts waiting on your check</p>
+            <p className="text-xs text-muted-foreground">We could not confirm with the platform whether these went out. Look at the account, then tell us what you found — they are never re-sent on a guess.</p>
+            {held.map((h) => (
+              <div key={h.id} className="space-y-1 rounded border p-2 text-xs">
+                <div><span className="font-medium capitalize">{h.platform}</span> · {h.excerpt}</div>
+                {h.why && <div className="text-muted-foreground">{h.why}</div>}
+                <div className="flex flex-wrap items-center gap-2">
+                  <input className="min-w-[14rem] flex-1 rounded border p-1" placeholder="Link or id of the live post" value={refs[h.id] ?? ""} onChange={(e) => setRefs((x) => ({ ...x, [h.id]: e.target.value }))} />
+                  <Button size="sm" disabled={busy || !(refs[h.id] ?? "").trim()} onClick={() => run(() => settleHeldSocialPost({ postId: h.id, finding: "live", reference: refs[h.id] }))}>It is live</Button>
+                  <Button size="sm" variant="outline" disabled={busy} onClick={() => run(() => settleHeldSocialPost({ postId: h.id, finding: "absent" }))}>It is not there — send once</Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
 
         {isAdmin && (
           <div className="space-y-2 rounded border p-3">

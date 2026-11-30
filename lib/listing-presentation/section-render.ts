@@ -37,29 +37,36 @@ async function renderCmaSectionForPresentation(
 ): Promise<SectionRenderResult> {
   const supabase = client ?? createServiceClient()
 
-  const { data: pres } = await supabase
+  const { data: pres, error: presErr } = await supabase
     .from("listing_presentations")
     .select("id, brokerage_id, agent_user_id, contact_id, property_address")
     .eq("id", presentationId)
     .maybeSingle()
+  if (presErr) return { ok: false, skipped: `presentation unreadable: ${presErr.message}` }
   if (!pres || !pres.brokerage_id) return { ok: false, skipped: "presentation not found" }
   if (!pres.contact_id) return { ok: false, skipped: "presentation has no contact" }
 
-  // Latest CMA report for this seller → its comparables.
-  const { data: cma } = await supabase
+  // Latest CMA report for this seller → its comparables. TENANT-PINNED (wave 157, lane 157M.3 — found by 157M.2): this read
+  // used to match contact_id ALONE, so a CMA another tenant held under the same contact id-shaped key could put THAT tenant's
+  // comparable sales on this seller's reel. The tenant is the presentation row's own brokerage_id — never a caller's parameter.
+  const { data: cma, error: cmaErr } = await supabase
     .from("cma_reports")
-    .select("id")
+    .select("id, brokerage_id")
     .eq("contact_id", pres.contact_id)
+    .eq("brokerage_id", pres.brokerage_id)
     .order("created_at", { ascending: false })
     .limit(1)
     .maybeSingle()
+  if (cmaErr) return { ok: false, skipped: `CMA unreadable: ${cmaErr.message}` }
   if (!cma?.id) return { ok: false, skipped: "no CMA report for this contact" }
 
-  const { data: rows } = await supabase
+  // The comparables of THAT (tenant-pinned) report only.
+  const { data: rows, error: rowsErr } = await supabase
     .from("cma_comparables")
     .select("address, sale_price, list_price, adjusted_price, days_on_market, source_provider")
     .eq("cma_id", cma.id)
     .limit(8)
+  if (rowsErr) return { ok: false, skipped: `comparables unreadable: ${rowsErr.message}` }
   const comparables: CmaComp[] = (rows ?? []).map((r: any) => ({
     address:        r.address,
     sale_price:     r.sale_price,

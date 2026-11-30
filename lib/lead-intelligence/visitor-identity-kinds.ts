@@ -53,3 +53,34 @@ export const VISITOR_IDENTITY_KINDS = {
 } as const satisfies Record<string, VisitorIdentityKindSpec>
 
 export type VisitorIdentityKind = keyof typeof VISITOR_IDENTITY_KINDS
+
+// ── WHAT KIND OF PAGE A VISIT WAS ON (wave 157, lane 157I, round 2) ──────────────────────────────────────────────────
+//
+// One classifier for "what was this visit about", read by BOTH the anonymous topic feed (lib/lead-pipeline/site-visitor-sourcer.ts
+// — aggregate only) and the identified return visit (lib/enrichment/first-party-intent-watcher.ts — so the arbiter's choice is
+// specific to what the person looked at). Path only: a query string or fragment is never read (a URL can carry what someone typed).
+
+export type SitePageKind = "listing" | "home_value" | "affordability" | "market" | "neighborhood"
+
+const SITE_PAGE_PATTERNS: ReadonlyArray<{ kind: SitePageKind; re: RegExp }> = [
+  { kind: "listing", re: /\/(listing|listings|property|properties|homes-for-sale|for-sale)(\/|$)/i },
+  { kind: "home_value", re: /\/(home-value|home-valuation|whats-my-home-worth|what-is-my-home-worth|sell|selling|sellers?)(\/|$)/i },
+  { kind: "affordability", re: /\/(mortgage|mortgage-calculator|calculators?|affordability|payment-calculator)(\/|$)/i },
+  { kind: "market", re: /\/(market|market-report|market-update|housing-market)(\/|$)/i },
+  { kind: "neighborhood", re: /\/(neighborhoods?|neighbourhoods?|communities|community)\/([a-z][a-z0-9-]{1,38})(\/|$)/i },
+]
+
+/** PURE — the kind of page a URL is, and for a neighborhood page the place its own path names (`east-hill` → `East Hill`). */
+export function classifySitePage(url: string | null | undefined): { kind: SitePageKind; place: string | null } | null {
+  if (!url) return null
+  let path = ""
+  try { path = new URL(url).pathname } catch { path = String(url).split(/[?#]/)[0] }
+  for (const p of SITE_PAGE_PATTERNS) {
+    const m = p.re.exec(path)
+    if (!m) continue
+    if (p.kind !== "neighborhood") return { kind: p.kind, place: null }
+    const place = (m[2] ?? "").split("-").filter(Boolean).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ")
+    return place ? { kind: "neighborhood", place } : null
+  }
+  return null
+}

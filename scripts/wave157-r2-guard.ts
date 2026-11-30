@@ -37,6 +37,8 @@ const STUB: Record<string, string> = {
   "next/headers": "export async function headers(){ return new Map([['user-agent','157R2-guard']]) }; export async function cookies(){ return { get: () => undefined, getAll: () => [] } }",
   "@/lib/kernel/emit": "export function isKernelEventValue(){ return true }; export async function emitKernelEvent(){ return { inserted: false, lifecycleEventId: null, fanOutOk: true, error: null } }; export function asWriteResult(){ return { data: null, error: null } }",
   "@/lib/kernel/notification-engine": "export async function processKernelEvent(){}",
+  "@/lib/kernel/client-welcome": "export const WELCOME_RATIONALE_TAG='client_welcome_v1'; export function resolveWelcomeManagers(){ return [] } export async function ensureClientWelcome(){ return { state: 'skipped' } }",
+  "@/lib/portal/portal-invite-core": "export async function createSystemPortalInvite(){ return { ok: true } }",
 }
 registerHooks({ resolve(spec: string, ctx: any, next: any) { const b = STUB[spec]; return b !== undefined ? { url: `data:text/javascript,${encodeURIComponent(b)}`, shortCircuit: true } : next(spec, ctx) } })
 for (const k of ["TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "SENDGRID_API_KEY", "STRIPE_SECRET_KEY", "RESEND_API_KEY", "NEXT_PUBLIC_SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"]) delete process.env[k]
@@ -51,7 +53,7 @@ function check(name: string, ok: boolean, detail?: unknown): void {
 const section = (t: string) => console.log(`\n── ${t}`)
 const raw = (p: string) => { try { return readFileSync(join(ROOT, p), "utf8") } catch { return "" } }
 const src = (p: string) => stripComments(raw(p))
-const quiet = async <T>(fn: () => Promise<T>): Promise<T> => { const o = { e: console.error, w: console.warn, l: console.log }; console.error = console.warn = console.log = () => {}; try { return await fn() } finally { console.error = o.e; console.warn = o.w; console.log = o.l } }
+const quiet = async (fn: () => Promise<any>): Promise<any> => { const o = { e: console.error, w: console.warn, l: console.log }; console.error = console.warn = console.log = () => {}; try { return await fn() } finally { console.error = o.e; console.warn = o.w; console.log = o.l } }
 const mod = async (p: string): Promise<any> => { try { return await import(join(ROOT, p)) } catch (e) { return { __missing: String((e as Error)?.message ?? e).slice(0, 200) } } }
 const safe = async <T>(fn: () => Promise<T>): Promise<T | { ok: false; error: string; threw: true }> => { try { return await quiet(fn) } catch (e) { return { ok: false, error: String((e as Error)?.message ?? e).slice(0, 300), threw: true } } }
 
@@ -136,8 +138,8 @@ async function sectionA(): Promise<void> {
     if (h) h.created_at = ago(days)
     return h
   }
-  const h29 = await hold("r2-29", 29), h31 = await hold("r2-31", 31), h31b = await hold("r2-31b", 31), h31c = await hold("r2-31c", 31), h120 = await hold("r2-120", 120)
-  check("the five holds exist (the sink held each model-origin text and kept its envelope)", [h29, h31, h31b, h31c, h120].every((h) => !!h?.id))
+  const h29 = await hold("r2-29", 29), h31 = await hold("r2-31", 31), h31b = await hold("r2-31b", 31), h31c = await hold("r2-31c", 31), h120 = await hold("r2-120", 120), h120x = await hold("r2-120x", 120)
+  check("the six holds exist (the sink held each model-origin text and kept its envelope)", [h29, h31, h31b, h31c, h120, h120x].every((h) => !!h?.id))
   const list = async (b = B) => (await quiet(() => KC.loadHeldSendActions(w.client, b, 50, new Date()))) as Row[]
 
   const l1 = await list()
@@ -145,7 +147,9 @@ async function sectionA(): Promise<void> {
   check("W157-32 POSITIVE · day 29: the held message is LISTED to its approver as held (actionable), with its window's end shown",
     i29?.queue === "held_send" && i29?.status === "held" && typeof i29?.actionInput?.expires_at === "string", i29)
   check("W157-32 NEGATIVE (red at base) · day 31: the unreviewed message does NOT silently leave the queue — it is listed as EXPIRED, never as sendable",
-    i31?.status === "expired" && i31?.actionType === "repair_expired_held_send" && /NOT sent/.test(String(i31?.rationale)), l1.map((a) => [a.id === h31?.id ? "h31" : a.id === h29?.id ? "h29" : "other", a.status]))
+    i31?.status === "due_to_expire" && i31?.actionType === "repair_expired_held_send" && /NOT be sent/.test(String(i31?.rationale)), l1.map((a) => [a.id === h31?.id ? "h31" : a.id === h29?.id ? "h29" : "other", a.status]))
+  check("W157-32 NEGATIVE (red at base) · an OPEN hold 120 days old that no sweep has closed is still LISTED (due to expire) — the queue is defined by state, not a look-back window",
+    l1.some((a) => a.id === h120?.id && a.status === "due_to_expire") && l1.some((a) => a.id === h120x?.id && a.status === "due_to_expire"), l1.map((a) => a.status))
   check("  another tenant's queue lists none of them (tenant-pinned read)", (await list(B2)).length === 0)
 
   // Actionable on day 29: the approver approves → exactly one send.
@@ -179,12 +183,17 @@ async function sectionA(): Promise<void> {
   check("W157-32 NEGATIVE · approveHeldSend refuses an expired hold (hold_expired), writes NO approval, and records the expiry (trigger: approval attempt, attempted_by the person)",
     apLib?.ok === false && /hold_expired/.test(String(apLib?.error)) && !w.rows().some((r) => r.idempotency_key === `${B}:held_send_approval:${h31c?.id}`) && w.rows().find((r) => r.idempotency_key === `${B}:held_send_decline:${h31c?.id}`)?.detail?.expiry?.attempted_by === BROKER, apLib)
 
+  const s120 = sends()
+  const ap120 = await quiet(() => D.approveHeldSend(w.client, { brokerageId: B, holdId: h120x?.id, approverUserId: BROKER, authority: "157R2 direct" })) as Row
+  check("W157-32 NEGATIVE · the 120-day hold nobody swept cannot be approved into a send (refused hold_expired; no approval, no send row)",
+    ap120?.ok === false && /hold_expired/.test(String(ap120?.error)) && sends() === s120 && !w.rows().some((r) => r.idempotency_key === `${B}:held_send_approval:${h120x?.id}`), ap120)
+
   // The sweep (the approval-push cron's call): durable, idempotent, never a send; a hold inside its window is untouched (control).
   const s3 = sends()
   const sw1 = await quiet(() => D.expireAgedHeldSends(w.client, { brokerageId: B, now: new Date(), trigger: "157R2 sweep" })) as Row
   const sw2 = await quiet(() => D.expireAgedHeldSends(w.client, { brokerageId: B, now: new Date(), trigger: "157R2 sweep" })) as Row
   check("W157-32 SWEEP · the expiry sweep closes the open holds past their window (h31b, h120) with one recorded row each, sends nothing, and a second run adds nothing",
-    sw1?.expired === 2 && sw2?.expired === 0 && sends() === s3 && [h31b, h120].every((h) => w.rows().filter((r) => r.idempotency_key === `${B}:held_send_decline:${h?.id}`).length === 1), { sw1, sw2 })
+    sw1?.expired === 2 && sw1?.remaining === 0 && sw1?.done === true && sw2?.expired === 0 && sends() === s3 && [h31b, h120].every((h) => w.rows().filter((r) => r.idempotency_key === `${B}:held_send_decline:${h?.id}`).length === 1), { sw1, sw2 })
   check("  CONTROL · a hold inside its window is not expired by the sweep", !w.rows().some((r) => r.idempotency_key === `${B}:held_send_decline:${h29?.id}` && r.detail?.decline_reason === "expired_unreviewed"))
   const l3 = await list()
   check("W157-32 · an expired message stays VISIBLE to its approver wherever it falls in time (31 days, and 120 days — past the longest window a tenant may set) until a person acts",
@@ -215,6 +224,8 @@ async function sectionA(): Promise<void> {
   const set45 = await safe(() => CC.setHeldSendExpiryDaysAction({ days: 45 })) as Row
   check("POLICY · an agent seat cannot set the window; 3 days is refused in words (the restriction); a broker sets 45 days and the policy key is versioned with the session actor",
     setAgent?.ok === false && setLow?.ok === false && /7 to 90/.test(String(setLow?.error)) && set45?.ok === true && w.t("tenant_policy_versions").some((v) => v.policy_key === "held_send_expiry" && v.brokerage_id === B), { setAgent, setLow, set45, versions: w.t("tenant_policy_versions").map((v) => v.policy_key) })
+  const pol = await safe(() => CC.getHeldSendExpiryPolicyAction()) as Row
+  check("  the window's read shows the current value and its policy VERSION (the settings control displays both)", pol?.ok === true && pol?.days === 45 && typeof pol?.version === "number" && pol.version >= 1, pol)
   const h40 = await hold("r2-40", 40)
   const l4 = await list()
   check("  the tenant's window governs: under 45 days a 40-day-old hold is HELD (actionable), not expired", l4.some((a) => a.id === h40?.id && a.status === "held"), l4.map((a) => [a.id, a.status]))
@@ -224,6 +235,46 @@ async function sectionA(): Promise<void> {
   const HARD30 = /loadHeldSendActions[\s\S]{0,400}?30 \* 86_400_000/
   check("WIRING · the approval-push cron runs expireAgedHeldSends; loadHeldSendActions has no hard-coded 30-day cut-off (stripped source)", /expireAgedHeldSends\(/.test(cron) && !HARD30.test(kc))
   check("  POSITIVE CONTROL · the cut-off finder still sees the pre-wave shape", HARD30.test("export async function loadHeldSendActions(x) {\n  const since = new Date(now.getTime() - 30 * 86_400_000).toISOString()"))
+  const settings = src("app/dashboard/settings/settings-control-os-client.tsx"), panel = src("app/dashboard/settings/components/held-message-window-panel.tsx"), ccc = src("app/dashboard/admin/command-center/command-center-client.tsx")
+  check("WIRING · the window has a CONTROL: Settings mounts HeldMessageWindowPanel beside the ISA approve-before-send card; the panel reads (with the version) and writes through the gated actions, one number field 7–90",
+    /<IsaAutoRespondSettings[\s\S]{0,600}<HeldMessageWindowPanel \/>/.test(settings) && /getHeldSendExpiryPolicyAction\(\)/.test(panel) && /setHeldSendExpiryDaysAction\(\{ days: Number\(days\) \}\)/.test(panel) && /type="number"/.test(panel) && /policy\.version/.test(panel))
+  check("WIRING · the Command Center shows the queue's TOTALS and pages the rest (listHeldSendPageAction)", /<HeldSendTotalsLine /.test(ccc) && /listHeldSendPageAction\(\{ offset: shown/.test(ccc))
+}
+
+// ══ A2 · W157-32 at scale — no silent cap ═══════════════════════════════════════════════════════════════════════════════════
+async function sectionA2(): Promise<void> {
+  section("A2 · W157-32 at scale — 501 aged holds: all listed (paged, with the total), expired across two sweep runs with the remainder reported")
+  const D = await mod("lib/providers/dispatch.ts")
+  const KC = await mod("lib/kernel/command-center.ts")
+  const CC = await mod("app/actions/command-center.ts")
+  if (typeof KC.loadHeldSendQueue !== "function") { check("W157-32 the state-defined queue exists (lib/kernel/command-center.ts loadHeldSendQueue)", false, "absent at base"); return }
+  const now = new Date()
+  const ago = (d: number) => new Date(now.getTime() - d * DAY).toISOString()
+  const w = world({
+    contacts: [{ id: X, brokerage_id: B, phone: "+15555550158", tcpa_consent: true, dnc_status: false, state: "FL" }],
+    messages: [{ id: "m-0", brokerage_id: B, contact_id: X, direction: "inbound", created_at: ago(200) }],
+    users: [{ id: BROKER, brokerage_id: B, user_type: "broker" }], brokerage_settings: [], email_suppressions: [], deconflict_suppression_log: [], isa_outreach_log: [],
+  })
+  await quiet(() => D.dispatchSms({ brokerageId: B, to: "+15555550158", message: "Scale probe", contactId: X, systemSource: "ai_isa", origin: { trustClass: "model_output", cycle: "scale-0" } }))
+  const proto = w.rows().find((r) => r.action === "comms.decision.wait" && r.detail?.held_send) as Row
+  // 500 more holds CLONED from the product's own hold row (same envelope; each its own id and key), backdated 40 days.
+  if (proto) { proto.created_at = ago(40); for (let i = 1; i <= 500; i++) w.rows().push({ ...JSON.parse(JSON.stringify(proto)), id: randomUUID(), idempotency_key: `${proto.idempotency_key}:clone:${i}`, created_at: ago(40) }) }
+  const holds = () => w.rows().filter((r) => r.action === "comms.decision.wait" && r.detail?.held_send)
+  const q1 = await quiet(() => KC.loadHeldSendQueue(w.client, B, new Date(), { offset: 0, limit: 50 })) as Row
+  const qLast = await quiet(() => KC.loadHeldSendQueue(w.client, B, new Date(), { offset: 500, limit: 50 })) as Row
+  check("W157-32 SCALE · all 501 aged holds are LISTED (due to expire): the total is 501, page 1 shows 50, the page at offset 500 shows the last one",
+    holds().length === 501 && q1?.ok === true && q1.totals.listed === 501 && q1.totals.dueToExpire === 501 && q1.items.length === 50 && qLast?.items?.length === 1, q1?.totals)
+  as(BROKER)
+  const pg = await safe(() => CC.listHeldSendPageAction({ offset: 500, limit: 50 })) as Row
+  check("  the approver's page door returns that last page with the same totals (session tenant, approver gate)", pg?.ok === true && pg.items.length === 1 && pg.totals.listed === 501, pg?.totals)
+  const sends = () => w.rows().filter((r) => r.action === "comms.sms.send").length
+  const r1 = await quiet(() => D.expireAgedHeldSends(w.client, { brokerageId: B, now: new Date(), trigger: "157R2 scale run 1" })) as Row
+  const r2 = await quiet(() => D.expireAgedHeldSends(w.client, { brokerageId: B, now: new Date(), trigger: "157R2 scale run 2" })) as Row
+  check("W157-32 SCALE · run 1 expires 500 and REPORTS 1 remaining (not done); run 2 expires the last one and reports done — nothing sent, one expiry row per hold",
+    r1?.expired === 500 && r1?.remaining === 1 && r1?.done === false && r2?.expired === 1 && r2?.remaining === 0 && r2?.done === true && sends() === 0
+    && holds().every((h) => w.rows().filter((r) => r.idempotency_key === `${B}:held_send_decline:${h.id}`).length === 1), { r1: r1 && { e: r1.expired, rem: r1.remaining, done: r1.done }, r2: r2 && { e: r2.expired, rem: r2.remaining, done: r2.done } })
+  const q2 = await quiet(() => KC.loadHeldSendQueue(w.client, B, new Date(), { offset: 0, limit: 50 })) as Row
+  check("  after expiry all 501 stay LISTED as expired (awaiting re-draft or dismissal) — nothing ages out of view", q2?.ok === true && q2.totals.listed === 501 && q2.totals.expired === 501, q2?.totals)
 }
 
 // ══ B · D07 ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -298,6 +349,75 @@ async function sectionB(): Promise<void> {
     /PENDING OWNER \/ COUNSEL APPROVAL/.test(src("lib/privacy/privacy-notice-evidence.ts")) && !/We collect|we collect|your personal information/i.test(src("lib/privacy/privacy-notice-evidence.ts") + src("app/settings/general/privacy-notice-card.tsx")))
 }
 
+// ══ B2 · D07 for a CONTACT with no login ══════════════════════════════════════════════════════════════════════════════════
+async function sectionB2(): Promise<void> {
+  section("B2 · D07 for a CONTACT with no login — evidence at the consented capture, from the approved template; nothing when PENDING; revocation through the DSAR opt-out door")
+  const CAP = await mod("lib/contact-pipeline/contact-capture.ts")
+  const P = await mod("lib/privacy/privacy-notice-evidence.ts")
+  const DSR = await mod("app/actions/privacy/data-subject-requests.ts")
+  if (typeof P.recordContactCaptureEvidence !== "function") { check("D07 the contact-subject writer exists (lib/privacy/privacy-notice-evidence.ts recordContactCaptureEvidence)", false, "absent at base"); return }
+  const TEXT = "FIXTURE NOTICE BODY — test text only, not product wording."
+  const SHA = createHash("sha256").update(TEXT, "utf8").digest("hex")
+  const TPL = "d1570000-0000-4000-8000-0000000000b2"
+  const AGA = "a1570000-0000-4000-8000-0000000000c1", AGB = "a1570000-0000-4000-8000-0000000000c2"
+  const QRA = "a1570000-0000-4000-8000-0000000000d1", QRB = "a1570000-0000-4000-8000-0000000000d2"
+  const STAFF = "c1570000-0000-4000-8000-0000000000d9", OTHER_CONTACT = "e1570000-0000-4000-8000-0000000000ee", DSR_ID = "f1570000-0000-4000-8000-0000000000aa"
+  const tpl = (over: Row = {}) => ({ id: TPL, name: "Privacy notice", contract_type: "privacy_notice", body_text: TEXT, version: 1, version_label: "fixture-1", content_sha256: SHA, approval_status: "approved", is_active: true, updated_at: new Date().toISOString(), ...over })
+  const seed = (templates: Row[]) => ({
+    brokerages: [{ id: B, name: "Alpha Fixture" }, { id: B2, name: "Beta Fixture" }],
+    agents: [{ id: AGA, brokerage_id: B, user_id: "u-a1", is_active: true, status: "active", created_at: new Date(Date.now() - 90 * DAY).toISOString() }, { id: AGB, brokerage_id: B2, user_id: "u-b1", is_active: true, status: "active", created_at: new Date(Date.now() - 90 * DAY).toISOString() }],
+    users: [{ id: STAFF, brokerage_id: B, user_type: "compliance_officer" }],
+    qr_codes: [{ id: QRA, brokerage_id: B, agent_id: AGA, slug: "a" }, { id: QRB, brokerage_id: B2, agent_id: AGB, slug: "b" }],
+    contacts: [{ id: OTHER_CONTACT, brokerage_id: B2, first_name: "Other", email: "other@example.test" }], leads: [],
+    contact_consent_events: [], lead_enrichment_queue: [], manager_signals: [], lifecycle_events: [], manager_completions: [], person_identities: [], person_identity_evidence: [],
+    lead_score_history: [], assignment_rules: [], transactions: [], activities: [], notifications: [], protected_research_attributes: [],
+    platform_contract_templates: templates, privacy_acceptances: [],
+    data_subject_requests: [{ id: DSR_ID, brokerage_id: B, subject_email: "pat.public@example.test", identity_verified: true, request_type: "opt_out_sharing", status: "received" }],
+    website_visitors: [], behavioral_signals: [], newsletter_subscribers: [], person_evidence: [],
+  })
+  const params = (over: Row = {}) => ({
+    brokerageId: B, ownerAgentId: AGA, source: "qr_scan", first_name: "Pat", last_name: "Public", email: "pat.public@example.test", phone: "+15125550177", preferred_channel: "phone",
+    consents: [{ family: "phone", given: true, text: "FIXTURE CONSENT WORDING — test only.", textVersion: "fixture:v1", purposes: ["requested_information"] }],
+    intake: { capturedAt: new Date().toISOString(), channel: "qr", sourceUrl: "/qr/a", evidence: { qr_code_id: QRA, ip: "203.0.113.9", user_agent: "157R2" }, formOwner: { table: "qr_codes", id: QRA } },
+    ...over,
+  })
+  // ACTIVE approved notice: one shown + one tcpa consent, for the captured CONTACT, in the capture's verified tenant.
+  const w = world(seed([tpl()]))
+  const cap = await safe(() => CAP.captureConsentedContact({ ...params(), contact_id: OTHER_CONTACT, contactId: OTHER_CONTACT, brokerage_id: B2 } as never, { client: w.client })) as Row
+  const pa = w.t("privacy_acceptances")
+  const shown = pa.find((r) => r.evidence_kind === "notice_shown"), cons = pa.find((r) => r.evidence_kind === "consented")
+  check("D07 CONTACT POSITIVE · at the consented capture: one notice_shown (the approved template's version + sha256) and one tcpa_consent consent, both for the CONTACT the capture resolved, in its verified tenant, no user",
+    cap?.ok === true && !!shown && !!cons && shown.contact_id === cap.contactId && cons.contact_id === cap.contactId && shown.user_id === null && shown.brokerage_id === B && shown.policy_version === "fixture-1" && shown.content_sha256 === SHA && shown.notice_template_id === TPL && cons.policy_type === "tcpa_consent" && pa.length === 2, { cap: cap?.refused ?? cap?.reason, pa })
+  check("D07 CONTACT NEGATIVE · a body-supplied contact id or tenant is ignored: no evidence names the other contact or the other tenant", !pa.some((r) => r.contact_id === OTHER_CONTACT || r.brokerage_id === B2), pa.map((r) => [r.contact_id, r.brokerage_id]))
+  const st = await quiet(() => P.privacyConsentState(w.client, { contactId: cap?.contactId, brokerageId: B }, "tcpa_consent")) as Row
+  check("  the reader answers the contact's consent (consented, version fixture-1)", st?.state === "consented" && st?.version === "fixture-1", st)
+  // Cross-tenant form owner: refused, no evidence.
+  const wx = world(seed([tpl()]))
+  const xcap = await safe(() => CAP.captureConsentedContact(params({ intake: { ...params().intake, formOwner: { table: "qr_codes", id: QRB } } }) as never, { client: wx.client })) as Row
+  check("D07 CONTACT NEGATIVE · a capture whose form belongs to ANOTHER tenant is refused and writes no privacy evidence", xcap?.ok === false && xcap?.refused === "cross_tenant_form" && wx.t("privacy_acceptances").length === 0, xcap)
+  // PENDING (no approved notice) and a DRAFT-bannered active row: capture not blocked, NOTHING written, existing consent fields as today.
+  const wp = world(seed([]))
+  const pcap = await safe(() => CAP.captureConsentedContact(params() as never, { client: wp.client })) as Row
+  const pContact = wp.t("contacts").find((c) => c.id === pcap?.contactId)
+  check("D07 CONTACT PENDING · with no approved notice the capture still lands (not blocked), NO privacy row is written (none claims a notice was shown), and the existing consent fields are as today (tcpa_consent on the contact, a consent event)",
+    pcap?.ok === true && wp.t("privacy_acceptances").length === 0 && pContact?.tcpa_consent === true && wp.t("contact_consent_events").length >= 1, { pcap: pcap?.reason, rows: wp.t("privacy_acceptances").length, tcpa: pContact?.tcpa_consent })
+  const wd = world(seed([tpl({ body_text: "DRAFT — OWNER AND QUALIFIED LEGAL COUNSEL REVIEW — NOT APPROVED FOR USE\n" + TEXT })]))
+  const dcap = await safe(() => CAP.captureConsentedContact(params() as never, { client: wd.client })) as Row
+  check("D07 CONTACT NEGATIVE · an active row still carrying the draft banner is not an approved notice: capture lands, no 'shown' row", dcap?.ok === true && wd.t("privacy_acceptances").length === 0, dcap?.reason)
+  // Revocation through the DSAR opt-out door: one request → website recognition stopped AND the tracking consent revoked on the record.
+  const ck = await quiet(() => P.recordPrivacyNoticeEvidence(w.client, { contactId: cap?.contactId, brokerageId: B, recordedByUserId: null }, { kind: "consented", policyType: "cookie_policy", affirmative: true })) as Row
+  as(STAFF)
+  G.__R2.svc = w.client // the door's service client is the ACTIVE-notice world's (later worlds rebound it)
+  const ful = await safe(() => DSR.fulfillOptOutRequestAction(DSR_ID)) as Row
+  const rev = w.t("privacy_acceptances").find((r) => r.evidence_kind === "revoked" && r.revokes_acceptance_id === ck?.id)
+  const ckState = await quiet(() => P.privacyConsentState(w.client, { contactId: cap?.contactId, brokerageId: B }, "cookie_policy")) as Row
+  const tcState = await quiet(() => P.privacyConsentState(w.client, { contactId: cap?.contactId, brokerageId: B }, "tcpa_consent")) as Row
+  const c = w.t("contacts").find((x) => x.id === cap?.contactId)
+  check("D07 CONTACT REVOCATION · the DSAR opt-out (sharing) closes the request AND revokes the contact's tracking consent on the record (one row naming the consent, recorded by the staff member, the request named); the reader answers revoked; website_tracking is on the contact",
+    ck?.ok === true && ful?.ok === true && !!rev && rev.recorded_by_user_id === STAFF && String(rev.acceptance_text).includes(DSR_ID) && ckState?.state === "revoked" && (c?.opt_out_channels ?? []).includes("website_tracking") && w.t("data_subject_requests")[0]?.status === "fulfilled", { ful, rev, ckState })
+  check("  CONTROL · the texts / calls consent is NOT a sale / sharing opt-out and still stands (its own STOP channel)", tcState?.state === "consented", tcState)
+}
+
 // ══ C · D23 ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 async function sectionC(): Promise<void> {
   section("C · D23 — evidence-backed lifecycle awards: deterministic, replay-safe; correction / reversal only by an authorized, recorded act")
@@ -356,6 +476,17 @@ async function sectionC(): Promise<void> {
   const reverseAdj = await safe(() => GA.correctAgentPoints({ agentId: AG_A, points: Number(award?.points), reason: "undo the reversal itself", correctionId: corr(), reversesAwardId: adj[0]?.id })) as Row
   check("  NEGATIVE · a correction cannot itself be 'reversed' as if it were an award", reverseAdj?.ok === false, reverseAdj)
   check("  every stored total equals the ledger sum after the reversal", (w.t("agents")).every((a) => (Number(a.gamification_points) || 0) === ledgerSum(w.t("agent_points_log"), a.id)))
+  // THE PICKER (round 2): the admin sees the agent's awards, what each was for, and whether it was already reversed.
+  as(BROKER)
+  const picker = await safe(() => GA.listReversibleAwards({ agentId: AG_A })) as Row
+  const pick = picker?.awards?.find((x: Row) => x.id === award?.id)
+  as(AGENT_U2)
+  const pickerAgent = await safe(() => GA.listReversibleAwards({ agentId: AG_A })) as Row
+  check("D23 PICKER · the broker's award picker lists the agent's awards with reason, points and date, marks the reversed one, and lists no correction row; an agent seat is refused",
+    picker?.ok === true && pick?.reason === "LISTING_CLOSED" && pick?.reversed === true && !picker.awards.some((x: Row) => x.reason === "ADMIN_ADJUSTMENT") && pickerAgent?.ok === false, { picker: picker?.awards, pickerAgent })
+  const mc = src("app/dashboard/motivation/motivation-client.tsx")
+  check("D23 FORM · the correction form makes the admin choose 'reversal of an award' or 'manual correction'; only the reversal sends reversesAwardId (exactly the award's negative); the manual call carries none",
+    /name="correction-kind"/.test(mc) && /correctAgentPoints\(\{ agentId, points: -award\.points, reason, correctionId, reversesAwardId: award\.id \}\)/.test(mc) && /correctAgentPoints\(\{ agentId, points: Number\(points\), reason, correctionId \}\)/.test(mc) && /useState<"" \| "reversal" \| "manual">\(""\)/.test(mc))
 }
 const ledgerSum = (log: Row[], agentId: string) => log.filter((r) => r.agent_id === agentId).reduce((s, r) => s + (Number(r.points) || 0), 0)
 
@@ -461,7 +592,7 @@ function walk(dirs: string[]): string[] {
 
 async function main(): Promise<void> {
   console.log(`wave157-r2-guard — ROOT=${ROOT}`)
-  for (const s of [sectionA, sectionB, sectionC, sectionD, sectionE]) {
+  for (const s of [sectionA, sectionA2, sectionB, sectionB2, sectionC, sectionD, sectionE]) {
     try { await s() } catch (e) { check(`${s.name} ran to completion`, false, (e as Error)?.stack?.split("\n").slice(0, 4).join(" | ")) }
   }
   console.log(`\n${pass} passed, ${fail} failed`)

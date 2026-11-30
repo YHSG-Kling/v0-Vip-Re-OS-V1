@@ -111,6 +111,9 @@ export async function createAppointment(params: {
    * acknowledgment, who asked for the earlier meeting and why.
    */
   shortNotice?: { acknowledged: boolean; initiatedBy: "seller" | "agent"; reason: string } | null
+  /** WAVE 157 (lane 157O.3, merged from the retired listing scheduler): "zoom" attempts a REAL Zoom meeting on the booker's
+   *  connected scope for a listing appointment; the honest in-person default otherwise. */
+  meeting_mode?: "zoom" | "in_person"
 }) {
   try {
     // TENANT FROM THE SESSION (lane 91D2, CLAUDE.md §4): the body brokerageId is
@@ -135,6 +138,17 @@ export async function createAppointment(params: {
     let leadTimeStamp: Record<string, unknown> | null = null
     let zoneForRow: string | null = null
     let presell: { mode: "standard" | "short_notice"; fullProgrammeAvailable: boolean; notice: string | null } | null = null
+    // MERGED FROM THE RETIRED LISTING SCHEDULER (wave 157, lane 157O.3 — W157-40): a listing appointment that names a listing
+    // proves the listing AND the contact are the SESSION tenant's before anything is written (the calendar row used to point at
+    // whatever ids the body named), and is judged in the LISTING's market zone (the property's state), the contact's as fallback.
+    let listingStateForZone: string | null = null
+    if (isListingAppointment && params.listingId) {
+      const { data: lst, error: lstErr } = await supabase
+        .from("listings").select("id, state").eq("id", params.listingId).eq("brokerage_id", tenant.brokerageId).maybeSingle()
+      if (lstErr) return { success: false, error: "Could not verify the listing to schedule this appointment." }
+      if (!lst) return { success: false, error: "Listing not found in your brokerage" }
+      listingStateForZone = (lst as { state?: string | null }).state ?? null
+    }
     if (isListingAppointment) {
       const session = await getAgentContext()
       const policy = await import("@/lib/home-value/listing-appointment")
@@ -144,10 +158,12 @@ export async function createAppointment(params: {
         const { data: c, error: cErr } = await supabase
           .from("contacts").select("time_zone, state").eq("id", params.contactId).eq("brokerage_id", tenant.brokerageId).maybeSingle()
         if (cErr) return { success: false, error: "Could not read the seller's contact to schedule this appointment." }
+        if (!c) return { success: false, error: "Contact not found in your brokerage" }
         contactZone = (c as { time_zone?: string | null } | null)?.time_zone ?? null
         contactState = (c as { state?: string | null } | null)?.state ?? null
       }
-      const zone = policy.resolveListingAppointmentTimeZone({ propertyState: contactState, contactZone })
+      // ONE call to the ONE lead-time policy (157M.1) — the listing's state is only its zone input, never a second check.
+      const zone = policy.resolveListingAppointmentTimeZone({ propertyState: listingStateForZone ?? contactState, contactZone })
       const decision = policy.decideListingAppointmentBooking({
         startAt: params.startTime,
         timeZone: zone.zone,
@@ -166,31 +182,73 @@ export async function createAppointment(params: {
       presell = { mode: decision.mode, fullProgrammeAvailable: decision.fullProgrammeAvailable, notice: decision.notice }
     }
 
-    // Insert to calendar_events table per Kernel OS schema
-    const { data, error } = await supabase
-      .from("calendar_events")
-      .insert({
-        entity_id: entityId,
-        entity_type: entityType,
-        start_at: params.startTime,
-        end_at: params.endTime,
-        // ONE spelling per kind (lane 87B2, §6): a stale client's legacy
-        // "listing_consultation" is stored as "listing_appointment".
-        event_type: canonicalCalendarEventType(params.type || "showing"),
-        brokerage_id: tenant.brokerageId,
-        ...(zoneForRow ? { timezone_name: zoneForRow } : {}),
-        metadata: {
-          title: params.title,
-          location: params.location,
-          notes: params.notes,
-          agentId: params.agentId,
-          ...(leadTimeStamp ? { lead_time_policy: leadTimeStamp } : {}),
-        },
-      })
-      .select()
-      .maybeSingle()
+    // A listing appointment ON A LISTING (wave 157, lane 157O.3 — merged from the retired scheduler): the row names the booking
+    // agent (agent_user_id — the Zoom transcript lane resolves the agent from it), the seller and the listing; the Zoom meeting
+    // is attempted when asked; and the LISTING carries the time and the link (recordListingAppointmentOnListing — the gated
+    // stage → APPOINTMENT_SET, appointment_at / appointment_notes / appointment_event_id). Booking + listing write are ONE act
+    // with ONE receipt (listing.appointment.schedule).
+    const onListing = isListingAppointment && !!params.listingId
+    const bookingSession = onListing ? await getAgentContext() : null
+    let zoom: { location: string | null; metadata: Record<string, unknown> } = { location: null, metadata: {} }
+    if (onListing && params.meeting_mode === "zoom" && bookingSession?.userId) {
+      const { ensureListingAppointmentZoom } = await import("@/lib/application/listing-lifecycle")
+      zoom = await ensureListingAppointmentZoom(bookingSession.userId, tenant.brokerageId, new Date(params.startTime))
+    }
+    const insertBooking = async () => {
+      const { data, error } = await supabase
+        .from("calendar_events")
+        .insert({
+          entity_id: entityId,
+          entity_type: entityType,
+          start_at: params.startTime,
+          end_at: params.endTime,
+          // ONE spelling per kind (lane 87B2, §6): a stale client's legacy
+          // "listing_consultation" is stored as "listing_appointment".
+          event_type: canonicalCalendarEventType(params.type || "showing"),
+          brokerage_id: tenant.brokerageId,
+          ...(zoneForRow ? { timezone_name: zoneForRow } : {}),
+          ...(onListing && bookingSession?.userId ? { agent_user_id: bookingSession.userId } : {}),
+          ...(zoom.location ? { location: zoom.location } : {}),
+          metadata: {
+            title: params.title,
+            location: zoom.location ?? params.location,
+            notes: params.notes,
+            agentId: params.agentId,
+            ...(onListing ? { listing_id: params.listingId, contact_id: params.contactId ?? null, ...zoom.metadata } : {}),
+            ...(leadTimeStamp ? { lead_time_policy: leadTimeStamp } : {}),
+          },
+        })
+        .select()
+        .maybeSingle()
+      if (error) throw error
+      return data
+    }
 
-    if (error) throw error
+    let data: Record<string, any> | null
+    let listingWarning: string | null = null
+    if (onListing) {
+      const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+      const { recordListingAppointmentOnListing } = await import("@/lib/application/listing-lifecycle")
+      const booked = await ledgerSessionAction({
+        brokerageId: tenant.brokerageId, action: "listing.appointment.schedule",
+        actor: { type: "user", userId: bookingSession?.userId ?? null, agentId: bookingSession?.agentId ?? null },
+        subject: { type: "listing", id: params.listingId! }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED",
+        detail: { meeting_mode: params.meeting_mode ?? "in_person", short_notice: presell?.mode === "short_notice" },
+      }, async (): Promise<{ success: boolean; error?: string; row?: Record<string, any> | null }> => {
+        const row = await insertBooking()
+        if (!row?.id) return { success: false, error: "The appointment was not booked." }
+        const onRow = await recordListingAppointmentOnListing(supabase, { listingId: params.listingId!, brokerageId: tenant.brokerageId, appointmentAt: params.startTime, notes: params.notes ?? null, calendarEventId: row.id })
+        // The booking stands even if the listing write is refused; the refusal is reported, never hidden as success.
+        if (!onRow.ok) return { success: false, error: `The appointment is booked, but ${onRow.error}`, row }
+        return { success: true, row }
+      })
+      const b = booked as { success?: boolean; error?: string; row?: Record<string, any> | null }
+      if (!b.row && !b.success) return { success: false, error: b.error ?? "The appointment was not booked." }
+      data = b.row ?? null
+      if (!b.success) { listingWarning = b.error ?? "The listing was not updated with the appointment."; console.error(`[createAppointment] ${listingWarning}`) }
+    } else {
+      data = await insertBooking()
+    }
 
     revalidatePath("/dashboard")
     revalidatePath("/calendar")
@@ -238,7 +296,7 @@ export async function createAppointment(params: {
     }
 
     // The agent SEES whether the full seven-day programme runs (owner ruling 1): a short-notice booking says so.
-    return { success: true, appointment: data, ...(presell ? { presell } : {}) }
+    return { success: true, appointment: data, ...(presell ? { presell } : {}), ...(listingWarning ? { listingWarning } : {}) }
   } catch (error) {
     return handleError(error, "createAppointment")
   }
@@ -328,11 +386,20 @@ export async function updateAppointment(appointmentId: string, updates: Record<s
     }
 
     // Only the OUTSTANDING sections move; sent receipts stay; no CMA, email or postal order is produced (F5 / W157-50).
-    if (movingListingAppointment) {
+    const movedTenantId = ctx.brokerageId
+    if (movingListingAppointment && !movedTenantId) console.error("[updateAppointment] listing appointment moved but the session carries no tenant — its drip and its listing were NOT updated")
+    if (movingListingAppointment && movedTenantId) {
       const { createServiceClient } = await import("@/lib/supabase/service")
       const { handleListingAppointmentChanged } = await import("@/lib/workflow-orchestrator/chains/listing-appt-prep")
-      const moved = await handleListingAppointmentChanged(createServiceClient(), { brokerageId: ctx.brokerageId, calendarEventId: appointmentId, change: "rescheduled" })
+      const moved = await handleListingAppointmentChanged(createServiceClient(), { brokerageId: movedTenantId, calendarEventId: appointmentId, change: "rescheduled", origin: "agent_calendar_reschedule", actor: { type: "user", userId: ctx.userId } })
       if (!moved.ok) console.error(`[updateAppointment] listing appointment moved but its drip was NOT re-planned: ${moved.error}`)
+    }
+    // THE LISTING MOVES WITH ITS APPOINTMENT (wave 157, lane 157O.3 — W157-40): the listing whose appointment_event_id is this
+    // row carries the new time, so the listing card, the ROI ledger and the prep lookup never read the old date.
+    if (movingListingAppointment && movedTenantId && (data as { start_at?: string | null }).start_at) {
+      const { syncListingAppointmentChange } = await import("@/lib/application/listing-lifecycle")
+      const kept = await syncListingAppointmentChange(supabase, { brokerageId: movedTenantId, calendarEventId: appointmentId, change: "rescheduled", appointmentAt: (data as { start_at: string }).start_at })
+      if (!kept.ok) console.error(`[updateAppointment] ${kept.error}`)
     }
 
     revalidatePath("/dashboard")
@@ -401,11 +468,18 @@ export async function cancelAppointment(appointmentId: string, reason?: string) 
       return { success: false, error: "Appointment not found, or access refused" }
     }
 
-    if (cancellingListingAppointment) {
+    const cancelledTenantId = ctx.brokerageId
+    if (cancellingListingAppointment && !cancelledTenantId) console.error("[cancelAppointment] listing appointment cancelled but the session carries no tenant — its drip was NOT withdrawn and its listing was NOT released")
+    if (cancellingListingAppointment && cancelledTenantId) {
       const { createServiceClient } = await import("@/lib/supabase/service")
       const { handleListingAppointmentChanged } = await import("@/lib/workflow-orchestrator/chains/listing-appt-prep")
-      const stopped = await handleListingAppointmentChanged(createServiceClient(), { brokerageId: ctx.brokerageId, calendarEventId: appointmentId, change: "cancelled", reason: reason ?? null })
+      const stopped = await handleListingAppointmentChanged(createServiceClient(), { brokerageId: cancelledTenantId, calendarEventId: appointmentId, change: "cancelled", reason: reason ?? null, origin: "agent_calendar", actor: { type: "user", userId: ctx.userId } })
       if (!stopped.ok) console.error(`[cancelAppointment] listing appointment cancelled but its drip was NOT withdrawn: ${stopped.error}`)
+      // THE LISTING LETS GO OF A CANCELLED APPOINTMENT (wave 157, lane 157O.3 — W157-40): appointment_at / appointment_event_id
+      // are cleared on the listing that pointed at this row, so no reader counts or preps a meeting that will not happen.
+      const { syncListingAppointmentChange } = await import("@/lib/application/listing-lifecycle")
+      const released = await syncListingAppointmentChange(supabase, { brokerageId: cancelledTenantId, calendarEventId: appointmentId, change: "cancelled" })
+      if (!released.ok) console.error(`[cancelAppointment] ${released.error}`)
     }
 
     revalidatePath("/dashboard")

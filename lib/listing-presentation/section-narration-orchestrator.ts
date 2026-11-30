@@ -66,12 +66,15 @@ export interface AgentNarrationAssets {
 export async function resolveAgentNarrationAssets(
   supabase: ReturnType<typeof createServiceClient>,
   agentUserId: string | null | undefined,
+  /** WAVE 157 (157M.3): the tenant the narration is FOR (the presentation's / caller's own brokerage) — the seat is pinned to it. */
+  brokerageId?: string | null,
 ): Promise<AgentNarrationAssets> {
   const none: AgentNarrationAssets = { voiceId: null, avatarSource: null, agentRecordId: null }
   if (!agentUserId) return none
 
-  const { data: agentRow, error: agentError } = await supabase
-    .from("agents").select("id").eq("user_id", agentUserId).maybeSingle()
+  let agentQ = supabase.from("agents").select("id").eq("user_id", agentUserId)
+  if (brokerageId) agentQ = agentQ.eq("brokerage_id", brokerageId)
+  const { data: agentRow, error: agentError } = await agentQ.maybeSingle()
   // §3 — supabase-js RESOLVES refusals. A refused read is NOT "no such agent";
   // reporting it as absent assets is the honest degrade, but it must be visible.
   if (agentError) {
@@ -185,12 +188,13 @@ export async function narratePresentationSections(
   // from the USERS class to agents.id, and the reason it is mandatory, live in
   // resolveAgentNarrationAssets above — ONE spelling, shared with the
   // marketing-system resolver (§6).
-  const { voiceId, avatarSource, agentRecordId } = await resolveAgentNarrationAssets(supabase, pres.agent_user_id)
+  const { voiceId, avatarSource, agentRecordId } = await resolveAgentNarrationAssets(supabase, pres.agent_user_id, pres.brokerage_id)
 
   // Queued section renders carry the narration script in input_props.
   const { data: renders, error: rendersError } = await supabase
     .from("remotion_composition_renders")
     .select("id, composition_id, agent_user_id, input_props")
+    .eq("brokerage_id", pres.brokerage_id)
     .eq("entity_type", "listing_presentation")
     .eq("entity_id", presentationId)
     .eq("render_status", "queued")

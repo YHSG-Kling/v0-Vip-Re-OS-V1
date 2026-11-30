@@ -633,21 +633,23 @@ type ReconcileOutcome = "found" | "released" | "held" | "skipped"
 
 /** Reconcile ONE ledger row against the provider; guarded on the status it read and COUNTED. Never throws. */
 async function reconcileLedgerRow(svc: Svc, row: Record<string, any>, post: Record<string, any>, probe: NonNullable<ReconcileDeps["probe"]>, now: Date, errors: string[]): Promise<{ outcome: ReconcileOutcome; providerRef?: string; why?: string }> {
-  const { data: acct, error: acctErr } = await svc.from("social_media_accounts").select("id, platform, account_id, access_token").eq("id", post.social_account_id ?? "").eq("brokerage_id", row.brokerage_id).maybeSingle()
+  // The destination's token through the ONE credential door (tenant + row pinned) — never a decrypt in this file.
+  const { readSocialAccountCredential } = await import("@/lib/connections/resolve-scoped")
+  const cred = await readSocialAccountCredential(svc, { brokerageId: String(row.brokerage_id), accountRowId: String(post.social_account_id ?? "") })
   let verdict: ProviderProbe
-  if (acctErr || !acct) verdict = { kind: "indeterminate", why: "the destination account could not be read" }
+  if (cred.status !== "found") verdict = { kind: "indeterminate", why: "the destination account could not be read" }
   else {
-    const { decryptSecret } = await import("@/lib/security/secret-crypto")
-    const a = acct as Record<string, any>
-    try { verdict = await probe({ platform: String(a.platform).toLowerCase(), accountId: String(a.account_id ?? ""), accessToken: String(decryptSecret(a.access_token) ?? ""), content: String(post.content ?? ""), since: String(row.created_at) }) }
+    const a = cred.account
+    try { verdict = await probe({ platform: a.platform.toLowerCase(), accountId: String(a.accountId ?? ""), accessToken: String(a.accessToken ?? ""), content: String(post.content ?? ""), since: String(row.created_at) }) }
     catch (e) { verdict = { kind: "indeterminate", why: e instanceof Error ? e.message : String(e) } }
   }
   const stamp = now.toISOString()
+  // THE LEDGER IS SETTLED BY THE ONE SETTLER (lib/outcomes/reconciliation-ledger.ts settleUnknownActionFromEvidence) — never here.
+  const { settleUnknownActionFromEvidence } = await import("@/lib/outcomes/reconciliation-ledger")
   if (verdict.kind === "found") {
-    const { data: upd, error: upErr } = await svc.from("agent_action_ledger").update({ status: "executed", outcome: "reconciled_provider_found", provider_ref: verdict.providerRef, error: null, settled_at: stamp, updated_at: stamp })
-      .eq("id", row.id).eq("brokerage_id", row.brokerage_id).eq("status", row.status).select("id")
-    if (upErr) { errors.push(`${row.id}: settle refused (${upErr.message})`); return { outcome: "skipped" } }
-    if (!Array.isArray(upd) || upd.length !== 1) return { outcome: "skipped" }
+    const st = await settleUnknownActionFromEvidence(svc, { brokerageId: String(row.brokerage_id), ledgerId: String(row.id), fromStatus: String(row.status), outcome: "reconciled_provider_found", providerRef: verdict.providerRef, error: null, now })
+    if (!st.ok) { errors.push(`${row.id}: settle refused (${st.error})`); return { outcome: "skipped" } }
+    if (!st.settled) return { outcome: "skipped" }
     const { error: pErr } = await svc.from("social_posts").update({ status: "published", published_at: stamp, external_post_id: verdict.providerRef, error_message: null, updated_at: stamp }).eq("id", post.id).eq("brokerage_id", row.brokerage_id)
     if (pErr) errors.push(`${post.id}: published state not saved (${pErr.message})`)
     const { error: lErr } = await svc.from("social_publish_log").insert({ social_post_id: post.id, brokerage_id: row.brokerage_id, platform: post.platform, account_id: post.social_account_id, campaign_id: post.marketing_campaign_id ?? null, publish_status: "published", external_post_id: verdict.providerRef, published_at: stamp, provider_response: { reconciled: true, ledger_id: row.id }, created_at: stamp })
@@ -655,10 +657,9 @@ async function reconcileLedgerRow(svc: Svc, row: Record<string, any>, post: Reco
     return { outcome: "found", providerRef: verdict.providerRef }
   }
   if (verdict.kind === "absent") {
-    const { data: upd, error: upErr } = await svc.from("agent_action_ledger").update({ status: "failed", outcome: "reconciled_absent", error: "the provider shows no such post — released for one retry under the same key", settled_at: stamp, updated_at: stamp })
-      .eq("id", row.id).eq("brokerage_id", row.brokerage_id).eq("status", row.status).select("id")
-    if (upErr) { errors.push(`${row.id}: release refused (${upErr.message})`); return { outcome: "skipped" } }
-    if (!Array.isArray(upd) || upd.length !== 1) return { outcome: "skipped" }
+    const st = await settleUnknownActionFromEvidence(svc, { brokerageId: String(row.brokerage_id), ledgerId: String(row.id), fromStatus: String(row.status), outcome: "reconciled_absent", error: "the provider shows no such post — released for one retry under the same key", now })
+    if (!st.ok) { errors.push(`${row.id}: release refused (${st.error})`); return { outcome: "skipped" } }
+    if (!st.settled) return { outcome: "skipped" }
     return { outcome: "released" }
   }
   const why = `Outcome unknown — check the destination: the provider could not confirm whether this posted (${verdict.why}). Held for a person; it will not be re-sent automatically.`
@@ -813,4 +814,90 @@ export async function writeDestinationOptIn(svc: Svc, actor: CoordinatedActor, i
   }, { policy: { type: "user", userId: actor.userId, reason: input.optIn ? `destination ${a.id} opted in by its owner` : `destination ${a.id} opted out by its owner` } })
   if (!r.ok) return { ok: false, error: r.error }
   return { ok: true, grant }
+}
+
+// ─── a person settles a held publish (round 3) ──────────────────────────────────────────────────────────────────────────
+
+/** PURE. What a person may paste as "it is live": a post URL or a provider post id. Anything else is refused. */
+export function parseAttestedPostReference(raw: string | null | undefined): string | null {
+  const t = String(raw ?? "").trim()
+  if (!t || t.length > 500 || /\s/.test(t)) return null
+  if (/^https:\/\/[^\s/]+\/\S*$/i.test(t)) return t
+  return /^[A-Za-z0-9_:.\-]{3,200}$/.test(t) ? t : null
+}
+
+/** The held posts this person may settle: their own (or the account they connected), or every one in the tenant for an admin. */
+export async function listHeldPublishesFor(svc: Svc, actor: CoordinatedActor): Promise<{ ok: true; posts: Array<{ id: string; platform: string; excerpt: string; why: string | null; attemptedAt: string }> } | { ok: false; error: string }> {
+  const v = await coordinatedViewer(svc, actor)
+  if (!v.ok) return { ok: false, error: v.error }
+  const { data: rows, error } = await svc.from("agent_action_ledger").select("id, status, outcome, subject_id, created_at")
+    .eq("brokerage_id", actor.brokerageId).eq("action", SOCIAL_PUBLISH_ACTION).or("status.eq.unknown,outcome.eq.reconcile_no_evidence").order("created_at", { ascending: false }).limit(50)
+  if (error) return { ok: false, error: "Posts waiting on a check could not be read right now." }
+  const open = ((rows ?? []) as Array<Record<string, any>>).filter(outcomeNotKnown)
+  if (open.length === 0) return { ok: true, posts: [] }
+  const { data: posts, error: pErr } = await svc.from("social_posts").select("id, brokerage_id, user_id, platform, content, error_message, social_account_id, status").eq("brokerage_id", actor.brokerageId).in("id", open.map((r) => r.subject_id))
+  if (pErr) return { ok: false, error: "Posts waiting on a check could not be read right now." }
+  const out = []
+  for (const p of (posts ?? []) as Array<Record<string, any>>) {
+    if (p.status === "published" || p.status === "cancelled") continue
+    if (!v.isAdmin && !(await mayAttest(svc, actor, p))) continue
+    out.push({ id: p.id, platform: p.platform, excerpt: String(p.content ?? "").slice(0, 90), why: p.error_message ?? null, attemptedAt: String(open.find((r) => r.subject_id === p.id)?.created_at ?? "") })
+  }
+  return { ok: true, posts: out }
+}
+
+async function mayAttest(svc: Svc, actor: CoordinatedActor, post: Record<string, any>): Promise<boolean> {
+  if (post.user_id === actor.userId) return true
+  if (!post.social_account_id) return false
+  const { data, error } = await svc.from("social_media_accounts").select("id, user_id").eq("id", post.social_account_id).eq("brokerage_id", actor.brokerageId).maybeSingle()
+  return !error && (data as { user_id?: string | null } | null)?.user_id === actor.userId
+}
+
+/**
+ * THE PERSON'S ANSWER for a post held as "outcome unknown — check the destination" (the provider cannot be asked). Only the
+ * post's owner, the person who connected its account, or a workspace administrator; only inside the session's tenant.
+ *   · finding 'live'   → the ledger row is settled executed with the pasted reference as provider_ref, the post is marked
+ *                        published with it, ONE publish receipt is written — all labelled ATTESTED BY A PERSON (who, when), never
+ *                        provider-confirmed; nothing is re-sent.
+ *   · finding 'absent' → the ledger row is released ('failed', attested_absent_by_person) and the post goes back to 'scheduled'
+ *                        → the cron re-claims the SAME idempotency key once (the ledger's guarded re-claim) and posts once.
+ * Every write is guarded on the status it read and COUNTED, so a second answer (a replay) changes nothing.
+ */
+export async function settleHeldPublishByPerson(svc: Svc, actor: CoordinatedActor, input: { postId: string; finding: "live" | "absent"; reference?: string | null }, now: Date = new Date()): Promise<{ ok: true; outcome: "recorded_live" | "retry_once"; reference?: string } | { ok: false; error: string }> {
+  if (input.finding !== "live" && input.finding !== "absent") return { ok: false, error: "Say whether the post is live or not there." }
+  const ref = input.finding === "live" ? parseAttestedPostReference(input.reference) : null
+  if (input.finding === "live" && !ref) return { ok: false, error: "Paste the post's link (https://…) or its id from the platform." }
+  const { data: post, error: pErr } = await svc.from("social_posts").select("id, brokerage_id, user_id, platform, social_account_id, marketing_campaign_id, status").eq("id", input.postId).eq("brokerage_id", actor.brokerageId).maybeSingle()
+  if (pErr) return { ok: false, error: "That post could not be read right now — nothing was changed." }
+  const p = post as Record<string, any> | null
+  if (!p) return { ok: false, error: "That post is not in your workspace." }
+  const v = await coordinatedViewer(svc, actor)
+  if (!v.ok) return { ok: false, error: `${v.error} Nothing was changed.` }
+  if (!v.isAdmin && !(await mayAttest(svc, actor, p))) return { ok: false, error: "Only the post's owner, the person who connected its account, or an administrator can settle it." }
+  const { data: rows, error: lErr } = await svc.from("agent_action_ledger").select("id, brokerage_id, status, outcome, detail, created_at")
+    .eq("brokerage_id", actor.brokerageId).eq("action", SOCIAL_PUBLISH_ACTION).eq("subject_id", p.id).order("created_at", { ascending: false }).limit(5)
+  if (lErr) return { ok: false, error: "This post's attempts could not be read right now — nothing was changed." }
+  const open = ((rows ?? []) as Array<Record<string, any>>).find(outcomeNotKnown)
+  if (!open) return { ok: false, error: "This post is not waiting on a check — nothing was changed." }
+  const stamp = now.toISOString()
+  const attestation = { kind: "person_attested", by_user_id: actor.userId, at: stamp, finding: input.finding, reference: ref, provider_confirmed: false }
+  // The ledger row is settled by THE ONE SETTLER of unknown rows (lib/outcomes/reconciliation-ledger.ts), with the attestation.
+  const { settleUnknownActionFromEvidence } = await import("@/lib/outcomes/reconciliation-ledger")
+  const detail = { ...((open.detail as Record<string, unknown> | null) ?? {}), attestation }
+  if (input.finding === "live") {
+    const st = await settleUnknownActionFromEvidence(svc, { brokerageId: actor.brokerageId, ledgerId: String(open.id), fromStatus: String(open.status), outcome: "attested_live_by_person", providerRef: ref, error: null, detail, now })
+    if (!st.ok) return { ok: false, error: "The answer could not be recorded — nothing was changed." }
+    if (!st.settled) return { ok: false, error: "This post was settled a moment ago — nothing was changed." }
+    const { error: postErr } = await svc.from("social_posts").update({ status: "published", published_at: stamp, external_post_id: ref, error_message: `Recorded as live by a person (attested, not confirmed by the provider): ${ref}`, updated_at: stamp }).eq("id", p.id).eq("brokerage_id", actor.brokerageId)
+    if (postErr) console.error(`[coordinated-posting] attested post ${p.id}: published state not saved (${postErr.message})`)
+    const { error: logErr } = await svc.from("social_publish_log").insert({ social_post_id: p.id, brokerage_id: actor.brokerageId, platform: p.platform, account_id: p.social_account_id, campaign_id: p.marketing_campaign_id ?? null, publish_status: "published", external_post_id: ref, published_at: stamp, provider_response: { attested_by_person: true, attested_by: actor.userId, ledger_id: open.id }, created_at: stamp })
+    if (logErr) console.error(`[coordinated-posting] attested post ${p.id}: receipt not recorded (${logErr.message})`)
+    return { ok: true, outcome: "recorded_live", reference: ref as string }
+  }
+  const st = await settleUnknownActionFromEvidence(svc, { brokerageId: actor.brokerageId, ledgerId: String(open.id), fromStatus: String(open.status), outcome: "attested_absent_by_person", error: "a person checked the destination and found no post — released for one retry under the same key", detail, now })
+  if (!st.ok) return { ok: false, error: "The answer could not be recorded — nothing was changed." }
+  if (!st.settled) return { ok: false, error: "This post was settled a moment ago — nothing was changed." }
+  const { error: postErr } = await svc.from("social_posts").update({ status: "scheduled", scheduled_for: stamp, error_message: "A person checked the destination and found no post — it will be sent once more.", updated_at: stamp }).eq("id", p.id).eq("brokerage_id", actor.brokerageId)
+  if (postErr) return { ok: false, error: "The retry could not be scheduled — the post stays held." }
+  return { ok: true, outcome: "retry_once" }
 }

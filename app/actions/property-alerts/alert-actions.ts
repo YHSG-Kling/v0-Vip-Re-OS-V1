@@ -1,5 +1,6 @@
 "use server"
 
+import { CREDENTIAL_FOUND } from "@/lib/connections/connection-truth"
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { runAlert } from "@/lib/property-alerts/alert-engine"
@@ -535,7 +536,7 @@ export async function resolveAlertListingSourceStatus(brokerageId?: string) {
     }
 
     let source = resolveListingSource({
-      hasIdx: eligibility.idx.status === "connected",
+      hasIdx: eligibility.idx.status === CREDENTIAL_FOUND,
       hasRentcast: eligibility.eligible,
     })
     let idxCredentialTier: "tenant" | "platform_floor" | null =

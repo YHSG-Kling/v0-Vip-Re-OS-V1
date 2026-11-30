@@ -36,7 +36,7 @@ class ContactValidationClient {
     // as "format_valid". PDL doesn't expose disposable/toxic/catch-all signals — left false.
     if (this.peopleDataKey) {
       try {
-        const { data } = await skipTraceWithPeopleData({ email })
+        const { data } = await skipTraceWithPeopleData({ email, capability: "person_profile" /* wave 157 (157K): identity resolution of an email — a person match, unique to PeopleData */ })
         if (data && data.emails?.some((e) => e.toLowerCase() === email.toLowerCase())) {
           return { valid: true, status: "verified", disposable: false, toxic: false, catch_all: false }
         }

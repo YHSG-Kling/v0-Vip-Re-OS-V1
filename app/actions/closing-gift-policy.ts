@@ -204,9 +204,9 @@ export async function approveClosingGiftAction(input: { giftId: string }): Promi
   if (!r.ok) return r
   const svc = createServiceClient()
   const B = r.seat.brokerageId
-  const { data: g, error } = await svc.from("client_gifts").select("id, status, transaction_id, estimated_cost").eq("id", String(input.giftId ?? "")).eq("brokerage_id", B).eq("source", "closing_gift_policy").maybeSingle()
+  const { data: g, error } = await svc.from("client_gifts").select("id, status, transaction_id, estimated_cost, updated_at, created_at").eq("id", String(input.giftId ?? "")).eq("brokerage_id", B).eq("source", "closing_gift_policy").maybeSingle()
   if (error) return { ok: false, error: "The gift could not be read — nothing was approved." }
-  const gift = g as { id: string; status: string | null; transaction_id: string | null; estimated_cost: number | null } | null
+  const gift = g as { id: string; status: string | null; transaction_id: string | null; estimated_cost: number | null; updated_at?: string | null; created_at?: string | null } | null
   if (gift?.status === "purchase_awaiting_approval") {
     const { approveAttestedGiftPurchase } = await import("@/lib/gifting/closing-gift-handoff")
     const a = await approveAttestedGiftPurchase(svc, { brokerageId: B, giftId: gift.id, approverUserId: r.seat.actorUserId })
@@ -219,13 +219,14 @@ export async function approveClosingGiftAction(input: { giftId: string }): Promi
   // The approver is the SESSION's real actor; the door verifies they are the policy's approver (or the principal).
   const out = await requestPolicyGiftOrder(svc, {
     brokerageId: B, transactionId: gift.transaction_id, occasion: "closing", trigger: "review item approved",
-    approval: { approverUserId: r.seat.actorUserId, amountUsd: Number(gift.estimated_cost ?? 0) },
+    approval: { approverUserId: r.seat.actorUserId, amountUsd: Number(gift.estimated_cost ?? 0), proposedAt: gift.updated_at ?? gift.created_at ?? null },
   })
   revalidatePath("/dashboard/settings")
   revalidatePath(`/dashboard/transactions/${gift.transaction_id}`)
   if (out.outcome === "ordered") return { ok: true, outcome: "ordered", detail: `Ordered — provider order ${out.providerRef ?? "(no reference)"}, $${out.actualCostUsd.toFixed(2)} charged.` }
   if (out.outcome === "unreadable") return { ok: false, error: out.reason }
-  return { ok: true, outcome: out.outcome, detail: "reason" in out ? out.reason : out.outcome }
+  // Every remaining arm (needs_review / held / refused / outcome_unknown) carries its reason.
+  return { ok: true, outcome: out.outcome, detail: out.reason }
 }
 
 export async function declineClosingGiftAction(input: { giftId: string; reason?: string | null }): Promise<{ ok: true } | { ok: false; error: string }> {
@@ -238,9 +239,19 @@ export async function declineClosingGiftAction(input: { giftId: string; reason?:
   if (!loaded.ok) return { ok: false, error: loaded.error }
   const mayDecide = (ed.editor.isCommerceAdmin && !ed.editor.officeId) || ed.editor.isPrincipalTeamLead || loaded.policy.approverUserId === r.seat.actorUserId
   if (!mayDecide) return { ok: false, error: "Only the account's gift approver or principal can decline a closing gift." }
+  // Round 3: an over-cap ATTESTED purchase was already paid by a person — declining it says what is true and books nothing.
+  const { data: cur, error: curErr } = await svc.from("client_gifts").select("id, status").eq("id", String(input.giftId ?? "")).eq("brokerage_id", r.seat.brokerageId).eq("source", "closing_gift_policy").maybeSingle()
+  if (curErr) return { ok: false, error: "The gift could not be read." }
+  if ((cur as { status?: string | null } | null)?.status === "purchase_awaiting_approval") {
+    const { declineAttestedGiftPurchase } = await import("@/lib/gifting/closing-gift-handoff")
+    const d = await declineAttestedGiftPurchase(svc, { brokerageId: r.seat.brokerageId, giftId: String(input.giftId), declinedByUserId: r.seat.actorUserId, reason: input.reason ?? null })
+    if (!d.ok) return { ok: false, error: d.error }
+    revalidatePath("/dashboard/settings")
+    return { ok: true }
+  }
   const { data, error } = await svc.from("client_gifts")
     .update({ status: "cancelled", ai_reasoning: `Declined by ${r.seat.actorUserId}${input.reason?.trim() ? `: ${input.reason.trim()}` : ""} — nothing was ordered.`, updated_at: new Date().toISOString() })
-    .eq("id", String(input.giftId ?? "")).eq("brokerage_id", r.seat.brokerageId).in("status", ["awaiting_approval", "purchase_awaiting_approval"]).select("id")
+    .eq("id", String(input.giftId ?? "")).eq("brokerage_id", r.seat.brokerageId).eq("status", "awaiting_approval").select("id")
   if (error) return { ok: false, error: "The gift could not be declined." }
   if (!data || data.length === 0) return { ok: false, error: "That gift is not waiting for approval in your account." }
   revalidatePath("/dashboard/settings")
@@ -268,13 +279,13 @@ export async function getClosingGiftPurchaseStateAction(input: { transactionId: 
   return { ok: true, gift: g ? { id: g.id, status: g.status, amountUsd: g.estimated_cost, vendorName: g.vendor_name, actualCostUsd: g.actual_cost } : null }
 }
 
-export async function recordClosingGiftPurchaseAction(input: { transactionId: string; vendorName: string; actualCostUsd: number; purchasedOn: string; receiptRef: string }): Promise<{ ok: true; outcome: string; detail: string } | { ok: false; error: string }> {
+export async function recordClosingGiftPurchaseAction(input: { transactionId: string; vendorName: string; actualCostUsd: number; purchasedOn: string; receiptRef: string; receiptDocumentId?: string | null }): Promise<{ ok: true; outcome: string; detail: string } | { ok: false; error: string }> {
   const d = await dealDesk(input.transactionId, "write")
   if (!d.ok) return d
   const svc = createServiceClient()
   const { recordAttestedGiftPurchase } = await import("@/lib/gifting/closing-gift-handoff")
   // The attester is the SESSION's real actor (the staff member when acting-as) — never a body value.
-  const r = await recordAttestedGiftPurchase(svc, { brokerageId: d.seat.brokerageId, transactionId: String(input.transactionId ?? ""), attestedByUserId: d.seat.actorUserId, vendorName: String(input.vendorName ?? ""), actualCostUsd: Number(input.actualCostUsd), purchasedOn: String(input.purchasedOn ?? ""), receiptRef: String(input.receiptRef ?? "") })
+  const r = await recordAttestedGiftPurchase(svc, { brokerageId: d.seat.brokerageId, transactionId: String(input.transactionId ?? ""), attestedByUserId: d.seat.actorUserId, vendorName: String(input.vendorName ?? ""), actualCostUsd: Number(input.actualCostUsd), purchasedOn: String(input.purchasedOn ?? ""), receiptRef: String(input.receiptRef ?? ""), receiptDocumentId: input.receiptDocumentId ? String(input.receiptDocumentId) : null })
   revalidatePath(`/dashboard/transactions/${input.transactionId}`)
   if (r.outcome === "refused") return { ok: false, error: r.reason }
   if (r.outcome === "needs_approval") return { ok: true, outcome: "needs_approval", detail: r.reason }

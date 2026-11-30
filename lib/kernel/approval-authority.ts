@@ -718,11 +718,25 @@ export const AGENT_GRANT_SEPARATE_OPS = ["send", "publish", "spend"] as const
 export const AGENT_GRANT_OPS = [...AGENT_GRANT_AUTHORING_OPS, ...AGENT_GRANT_SEPARATE_OPS] as const
 export type AgentGrantOp = (typeof AGENT_GRANT_OPS)[number]
 /** The artifact kinds a grant can name: the studio's own marketing_assets.asset_type vocabulary (the live CHECK) — `qr` is
- *  minted through the governed QR registry with the AGENT as its owner — plus the producers that have their own creation door
- *  and file a queue row in the studio: `lead_magnet` (lead_capture_forms + its landing page, app/actions/lead-magnets-actions.ts),
- *  and `book` / `pdf_deck` (lane 157D's print-kit producers, through prepareDelegatedAsset's `grantKind` seam). */
-export const AGENT_GRANT_ARTIFACT_KINDS = ["graphic", "mailer", "social_post", "newsletter", "blog", "script", "snippet", "video", "template", "ad_creative", "podcast", "image", "qr", "lead_magnet", "book", "pdf_deck"] as const
+ *  minted through the governed QR registry with the AGENT as its owner — plus the producer that has its own creation door
+ *  and files a queue row in the studio: `lead_magnet` (lead_capture_forms + its landing page, app/actions/lead-magnets-actions.ts).
+ *  ONE SPELLING PER KIND (CLAUDE.md §6): lanes 157B and 157D each added the printed artifacts in the same wave — 157B as
+ *  `book` / `pdf_deck` here, 157D as `book` / `presentation` in AGENT_GRANT_DOCUMENT_KINDS below — so the merged list named the
+ *  book twice and the deck under two spellings. The printed kinds live ONLY in AGENT_GRANT_DOCUMENT_KINDS: they are
+ *  generated_documents artifacts whose producer (lib/documents/artifact-producer.ts authorizeArtifactActor) asks
+ *  resolveAgentMarketingGrant directly; no marketing_assets row is written for them. */
+export const AGENT_GRANT_ARTIFACT_KINDS = ["graphic", "mailer", "social_post", "newsletter", "blog", "script", "snippet", "video", "template", "ad_creative", "podcast", "image", "qr", "lead_magnet"] as const
 export type AgentGrantArtifactKind = (typeof AGENT_GRANT_ARTIFACT_KINDS)[number]
+/** WAVE 157 (lane 157D): the two PRINTED artifacts a grant can also name — a book edition and a presentation deck. They are not
+ *  marketing_assets rows (the asset_type CHECK has no value for them, so prepareDelegatedAsset never inserts one): they are
+ *  generated_documents artifacts (lib/documents/artifact-producer.ts), whose preparation for an agent asks THIS resolver. */
+export const AGENT_GRANT_DOCUMENT_KINDS = ["book", "presentation", "meeting_kit"] as const
+// `meeting_kit` (wave 157, lane 157M.2): the agent's PRIVATE pre-listing meeting kit — CMA, net sheet, marketing plan, intake
+// packet, seller leave-behind and print pack (lib/listing-presentation/meeting-kit.ts). It carries the agent's private CMA and
+// net sheet, so it is its OWN kind: a grant that names only social posts (or only the presentation) never admits it.
+/** Every kind a grant can name: the marketing_assets kinds + the printed artifacts. */
+export const AGENT_GRANT_KINDS = [...AGENT_GRANT_ARTIFACT_KINDS, ...AGENT_GRANT_DOCUMENT_KINDS] as const
+export type AgentGrantKind = (typeof AGENT_GRANT_KINDS)[number]
 
 export interface AgentMarketingGrant {
   grantId: string
@@ -738,7 +752,7 @@ export interface AgentMarketingGrant {
   grantedAt: string | null
   effectiveFrom: string | null
   expiresAt: string | null
-  kinds: AgentGrantArtifactKind[]
+  kinds: AgentGrantKind[]
   ops: AgentGrantOp[]
   /** social_media_accounts ids of the PRINCIPAL the staff may queue a publish to (only with the `publish` op). */
   connectedAccountIds: string[]
@@ -770,7 +784,7 @@ export function parseAgentMarketingGrants(membership: { id: string; user_id: str
       principalUserId: g.principal_user_id, principalAgentId: typeof g.principal_agent_id === "string" ? g.principal_agent_id : null,
       grantedBy: typeof g.granted_by === "string" ? g.granted_by : null, grantedAt: asIso(g.granted_at),
       effectiveFrom: asIso(g.effective_from), expiresAt: asIso(g.expires_at),
-      kinds: asStrings(g.kinds).filter((k): k is AgentGrantArtifactKind => (AGENT_GRANT_ARTIFACT_KINDS as readonly string[]).includes(k)),
+      kinds: asStrings(g.kinds).filter((k): k is AgentGrantKind => (AGENT_GRANT_KINDS as readonly string[]).includes(k)),
       ops: asStrings(g.ops).filter((o): o is AgentGrantOp => (AGENT_GRANT_OPS as readonly string[]).includes(o)),
       connectedAccountIds: asStrings(g.connected_account_ids),
       revokedAt: asIso(g.revoked_at), revokedBy: typeof g.revoked_by === "string" ? g.revoked_by : null, revokeReason: typeof g.revoke_reason === "string" ? g.revoke_reason : null,
@@ -789,7 +803,7 @@ function agentGrantInForce(g: AgentMarketingGrant, now: Date, op: AgentGrantOp, 
   if (g.effectiveFrom && Date.parse(g.effectiveFrom) > t) return { ok: false, code: "not_yet", reason: `the grant takes effect ${g.effectiveFrom}` }
   if (g.expiresAt && Date.parse(g.expiresAt) <= t) return { ok: false, code: "expired", reason: `the grant expired ${g.expiresAt}` }
   if (!g.ops.includes(op)) return { ok: false, code: "op", reason: (AGENT_GRANT_SEPARATE_OPS as readonly string[]).includes(op) ? `the grant does not include '${op}' — ${op} is a separate authorization only the agent can give` : `the grant does not include '${op}'` }
-  if (kind && !g.kinds.includes(kind as AgentGrantArtifactKind)) return { ok: false, code: "kind", reason: `the grant does not cover '${kind}' pieces` }
+  if (kind && !g.kinds.includes(kind as AgentGrantKind)) return { ok: false, code: "kind", reason: `the grant does not cover '${kind}' pieces` }
   return { ok: true }
 }
 

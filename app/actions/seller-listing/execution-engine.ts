@@ -300,7 +300,7 @@ export async function scheduleListingAppointment(params: {
       metadata: {
         start_date:    new Date().toISOString(),
         end_date:      appointmentDate,
-        duration_days: Math.ceil((apptDate.getTime() - Date.now()) / (1000 * 60 * 60 * 24)),
+        duration_days: Math.ceil((new Date(appointmentDate).getTime() - Date.now()) / (1000 * 60 * 60 * 24)),
       },
     },
   ]

@@ -191,13 +191,17 @@ async function heldSendDecision(kind: "approve" | "decline", holdId: string, act
  * lib/kernel/held-send-expiry.ts); the write is the one settings writer (mergeBrokerageSettings) and versions the policy key with the
  * session actor. A value outside the restriction is refused in words, never silently clamped on write.
  */
-export async function getHeldSendExpiryPolicyAction(): Promise<{ ok: true; days: number; source: string; min: number; max: number; defaultDays: number } | { ok: false; error: string }> {
+export async function getHeldSendExpiryPolicyAction(): Promise<{ ok: true; days: number; source: string; min: number; max: number; defaultDays: number; version: number | null } | { ok: false; error: string }> {
   const actor = await requireApprover()
   if ("error" in actor) return { ok: false, error: actor.error }
   if (!actor.brokerageId) return { ok: false, error: "Your account has no brokerage." }
   const X = await import("@/lib/kernel/held-send-expiry")
-  const p = await X.loadHeldSendExpiryPolicy(createServiceClient(), actor.brokerageId)
-  return { ok: true, days: p.days, source: p.source, min: X.HELD_SEND_EXPIRY_MIN_DAYS, max: X.HELD_SEND_EXPIRY_MAX_DAYS, defaultDays: X.HELD_SEND_EXPIRY_DEFAULT_DAYS }
+  const svc = createServiceClient()
+  const p = await X.loadHeldSendExpiryPolicy(svc, actor.brokerageId)
+  // The policy key's live version (0 = never changed: the owner default). A refused read is `null` — shown as unknown, never guessed.
+  const { currentPolicyVersion } = await import("@/lib/kernel/tenant-policy")
+  const v = await currentPolicyVersion(svc, actor.brokerageId, X.HELD_SEND_EXPIRY_POLICY_KEY)
+  return { ok: true, days: p.days, source: p.source, min: X.HELD_SEND_EXPIRY_MIN_DAYS, max: X.HELD_SEND_EXPIRY_MAX_DAYS, defaultDays: X.HELD_SEND_EXPIRY_DEFAULT_DAYS, version: v.ok ? v.version : null }
 }
 
 export async function setHeldSendExpiryDaysAction(input: { days: number }): Promise<{ ok: true; days: number } | { ok: false; error: string }> {
@@ -215,6 +219,73 @@ export async function setHeldSendExpiryDaysAction(input: { days: number }): Prom
   if (!r.ok) return { ok: false, error: r.error }
   revalidatePath("/dashboard/admin/command-center")
   return { ok: true, days }
+}
+
+/**
+ * WAVE 157 (157M.3, owner rulings 5 + 7) — THE TENANT'S RECORDED PRE-LISTING PRESELL RELEASE MODE (the policy the release proposer,
+ * the section drip and the postal-kit step read through lib/listing-presentation/presell-policy.ts loadPresellPolicy). An approver
+ * seat sets the release modes; the postal-kit SPEND part additionally needs a seat that may obligate the brokerage to pay
+ * (TENANT_COMMERCE_ADMIN_USER_TYPES). The tenant comes from the session, never the input. Versioned by mergeBrokerageSettings.
+ */
+export async function getPrelistingPresellPolicyAction(): Promise<{ ok: true; policy: import("@/lib/listing-presentation/presell-policy").PresellPolicy; source: string } | { ok: false; error: string }> {
+  const actor = await requireApprover()
+  if ("error" in actor) return { ok: false, error: actor.error }
+  if (!actor.brokerageId) return { ok: false, error: "Your account has no brokerage." }
+  const { loadPresellPolicy } = await import("@/lib/listing-presentation/presell-policy")
+  const p = await loadPresellPolicy(createServiceClient(), actor.brokerageId)
+  return { ok: true, policy: p.policy, source: p.source }
+}
+
+export async function setPrelistingPresellPolicyAction(input: {
+  baseProgramme: "human_release" | "autonomous"
+  likeness: "human_release" | "autonomous_with_consent"
+  unapprovedArtifact: "send_alternate" | "hold_touch"
+  postalKit?: { enabled: boolean; maxUsdPerKit: number | null } | null
+}): Promise<{ ok: true } | { ok: false; error: string }> {
+  const actor = await requireApprover()
+  if ("error" in actor) return { ok: false, error: actor.error }
+  if (!actor.brokerageId) return { ok: false, error: "Your account has no brokerage — nothing was saved." }
+  const okBase = input?.baseProgramme === "human_release" || input?.baseProgramme === "autonomous"
+  const okLike = input?.likeness === "human_release" || input?.likeness === "autonomous_with_consent"
+  const okUn = input?.unapprovedArtifact === "send_alternate" || input?.unapprovedArtifact === "hold_touch"
+  if (!okBase || !okLike || !okUn) return { ok: false, error: "Choose one of the listed release modes — nothing was saved." }
+  const value: Record<string, unknown> = { base_programme: input.baseProgramme, likeness: input.likeness, unapproved_artifact: input.unapprovedArtifact, set_by: actor.userId, set_at: new Date().toISOString() }
+  if (input.postalKit) {
+    const { TENANT_COMMERCE_ADMIN_USER_TYPES } = await import("@/lib/auth/resolve-user-role")
+    if (!TENANT_COMMERCE_ADMIN_USER_TYPES.has(actor.role)) return { ok: false, error: "Only a seat that may commit the brokerage's spend can turn the postal kit on or set its ceiling — nothing was saved." }
+    const cap = input.postalKit.maxUsdPerKit
+    if (input.postalKit.enabled && !(typeof cap === "number" && Number.isFinite(cap) && cap > 0)) return { ok: false, error: "A postal kit needs a per-kit ceiling in dollars — nothing was saved." }
+    value.postal_kit = { enabled: input.postalKit.enabled === true, max_usd_per_kit: input.postalKit.enabled ? cap : null }
+  } else {
+    // The spend part is not the approver's to change: keep whatever the commerce seat recorded.
+    const { loadPresellPolicy } = await import("@/lib/listing-presentation/presell-policy")
+    const cur = await loadPresellPolicy(createServiceClient(), actor.brokerageId)
+    if (cur.source === "default_unreadable") return { ok: false, error: "The current policy could not be read — nothing was saved." }
+    value.postal_kit = { enabled: cur.policy.postalKit.enabled, max_usd_per_kit: cur.policy.postalKit.maxUsdPerKit }
+  }
+  const { mergeBrokerageSettings } = await import("@/lib/settings/brokerage-settings-merge")
+  const r = await mergeBrokerageSettings(createServiceClient(), actor.brokerageId, { prelisting_presell: value },
+    { policy: { type: "user", userId: actor.userId, reason: `pre-listing presell release: base ${input.baseProgramme}, likeness ${input.likeness}, unapproved video ${input.unapprovedArtifact}` } })
+  if (!r.ok) return { ok: false, error: r.error }
+  revalidatePath("/dashboard/admin/command-center")
+  return { ok: true }
+}
+
+/**
+ * WAVE 157 (157R.2 round 2, D08) — THE NEXT PAGE of the held-send queue. The queue is state-defined (every held message listed until
+ * resolved, however old); the Command Center shows the first page and its totals, and this returns any later page. Same gate as
+ * every approve door here; tenant from the session; a refused read is said, never an empty page that reads as "nothing left".
+ */
+export async function listHeldSendPageAction(input: { offset: number; limit?: number }) {
+  const actor = await requireApprover()
+  if ("error" in actor) return { ok: false as const, error: actor.error }
+  if (!actor.brokerageId) return { ok: false as const, error: "Your account has no brokerage." }
+  const { loadHeldSendQueue } = await import("@/lib/kernel/command-center")
+  const { resolveActionManager } = await import("@/lib/kernel/manager-registry")
+  const q = await loadHeldSendQueue(createServiceClient(), actor.brokerageId, new Date(), { offset: Number(input?.offset) || 0, limit: Math.min(100, Number(input?.limit) || 50) })
+  if (!q.ok) return { ok: false as const, error: "The held messages could not be read right now — nothing is hidden; try again." }
+  const items = q.items.map((a) => { const mgr = resolveActionManager("client_message", (a.actionInput?.agent_kind as string | null) ?? null); return { ...a, managerKey: mgr.key, managerLabel: mgr.label } })
+  return { ok: true as const, items, totals: q.totals }
 }
 
 /** Confirm the action exists, is still proposed, and is in the approver's scope. */

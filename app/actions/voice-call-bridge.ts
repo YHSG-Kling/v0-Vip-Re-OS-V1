@@ -1,5 +1,6 @@
 "use server"
 
+import { handleError } from "@/lib/errors"
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { isValidUUID } from "@/lib/validations"
@@ -97,7 +98,7 @@ export async function initiateWhisperBridge(params: {
     })
 
     if (!callResult.success) {
-      return { success: false, error: callResult.error }
+      return { success: false, error: handleError(callResult.error ?? "The call could not be placed", "voice-call-bridge.place-call").error }
     }
 
     // Canonical call record lives on voice_calls; call_whisper_logs only stores the whisper text

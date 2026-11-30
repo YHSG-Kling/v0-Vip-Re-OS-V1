@@ -114,11 +114,16 @@ const realUrl = (p: string) => pathToFileURL(join(ROOT, p)).href
 const OVERRIDE: Record<string, string> = {
   "lib/supabase/service.ts": "export function createServiceClient(){ return globalThis.__W157I.svc() }",
   "lib/supabase/server.ts": "export async function createClient(){ return globalThis.__W157I.svc() }; export async function createServerClient(){ return globalThis.__W157I.svc() }",
+  // The person-identity writers stubbed; every other export of the module is the real one (the watcher's chain reads them).
+  "lib/kernel/person-identity.ts": "export async function resolvePerson(){ return { ok: false, reason: 'no_identity_anchor' } }; export async function linkPersonEvidence(){ return { ok: true } }",
 }
 const REPLACE: Record<string, string> = {
   "lib/kernel/index.ts": "export async function processKernelEvent(){ globalThis.__W157I.calls.kernelEvents++; return { ok: true } }",
-  "lib/kernel/action-ledger.ts": "export async function withActionLedger(_m, fn){ globalThis.__W157I.calls.ledger++; return await fn() }; export async function ledgerSessionAction(_m, fn){ globalThis.__W157I.calls.ledger++; return await fn() }",
-  "lib/kernel/person-identity.ts": "export async function resolvePerson(){ return { ok: false, reason: 'no_identity_anchor' } }; export async function linkPersonEvidence(){ return { ok: true } }",
+  // A KEYED ledger: an act with an idempotencyKey / cycle runs once per key and replays after (the live claim → 23505 → replay);
+  // an act with neither key runs every time (what the real ledger does without a key).
+  "lib/kernel/action-ledger.ts": "const seen = () => (globalThis.__W157I.ledgerKeys ??= new Set()); export async function withActionLedger(m, fn, opts){ globalThis.__W157I.calls.ledger++; const k = !m ? null : m.idempotencyKey ? 'key|' + m.idempotencyKey : (m.cycle && m.subject && m.subject.id) ? [m.brokerageId, m.subject.type, m.subject.id, m.action, m.cycle].join(':') : null; if (k && seen().has(k)) return opts && opts.replay ? opts.replay({ kind: 'replayed' }) : undefined; if (k) seen().add(k); return await fn() }; export async function ledgerSessionAction(_m, fn){ globalThis.__W157I.calls.ledger++; return await fn() }",
+  // The product's sealer (AES envelope) replaced by a proof sealer with the same contract (seal / open / isSealed; open → null on junk).
+  "lib/security/secret-crypto.ts": "export function encryptSecret(p){ return 'sealed:' + Buffer.from(String(p)).toString('base64') }; export function decryptSecret(s){ try { return typeof s === 'string' && s.startsWith('sealed:') ? Buffer.from(s.slice(7), 'base64').toString() : null } catch { return null } }; export function isEncrypted(v){ return typeof v === 'string' && v.startsWith('sealed:') }",
   "lib/errors/collect-error.ts": "export async function collectError(){ return null }",
 }
 const BY_SPEC: Record<string, string> = {
@@ -150,13 +155,13 @@ registerHooks({
 })
 
 const load = async (p: string): Promise<any> => { try { return await import(pathToFileURL(join(ROOT, p)).href) } catch (e) { return { __loadError: (e as Error).message } } }
-function fresh(extra: Record<string, Row[]> = {}, opts: Record<string, unknown> = {}): MemClient { G.__W157I.mem = world(extra, opts); return G.__W157I.mem }
-const quiet = async <X,>(fn: () => Promise<X>): Promise<X> => {
+function fresh(extra: Record<string, Row[]> = {}, opts: Record<string, unknown> = {}): MemClient { G.__W157I.ledgerKeys = new Set(); G.__W157I.mem = world(extra, opts); return G.__W157I.mem }
+const quiet = async (fn: () => Promise<any>): Promise<any> => {
   const w = console.warn, e = console.error, l = console.log
   console.warn = () => {}; console.error = () => {}; console.log = () => {}
   try { return await fn() } finally { console.warn = w; console.error = e; console.log = l }
 }
-async function drive<X>(fn: () => Promise<X>): Promise<{ r: X | undefined; threw: string | null }> {
+async function drive(fn: () => Promise<any>): Promise<{ r: any; threw: string | null }> {
   try { return { r: await quiet(fn), threw: null } } catch (e) { return { r: undefined, threw: (e as Error)?.message ?? String(e) } }
 }
 function walk(dir: string, exts: RegExp, out: string[] = []): string[] {
@@ -277,7 +282,7 @@ async function main() {
 
   // ═══ §B ═══════════════════════════════════════════════════════════════════════════════════════════════════════════
   section("§B  W157-22 — opt-out and deletion close every person-derived edge")
-  const linkedWorld = () => fresh({
+  const linkedWorld = (annSource = "auto_contact") => fresh({
     website_visitors: [anonSession("wv-a", "s-a", { contact_id: C_ANN, identified_at: ago(10) }), anonSession("wv-l", "s-l", { lead_id: L_LEE, identified_at: ago(9) }), anonSession("wv-bob", "s-bob", { contact_id: C_BOB, identified_at: ago(8) })],
     behavioral_signals: [{ id: "bs-a", brokerage_id: B1, visitor_id: "va", contact_id: C_ANN, identified: true, email_captured: ANN, consent_event_id: "cce-1" }, { id: "bs-bob", brokerage_id: B1, visitor_id: "vb", contact_id: C_BOB, identified: true }],
     person_identity_evidence: [
@@ -286,14 +291,24 @@ async function main() {
       { id: "pe-cap", brokerage_id: B1, person_id: "p1", entity_type: "contact", entity_id: C_ANN, source: "contact_capture" },
     ],
     newsletter_subscribers: [
-      { id: "ns-auto", brokerage_id: B1, contact_id: C_ANN, email: ANN, source: "auto_contact", status: "subscribed", subscribed_at: ago(9.5) },
+      { id: "ns-auto", brokerage_id: B1, contact_id: C_ANN, email: ANN, source: annSource, status: "subscribed", subscribed_at: ago(9.5) },
+      { id: "ns-lee-form", brokerage_id: B1, contact_id: null, email: LEE, source: "form", status: "subscribed", subscribed_at: ago(8.5) },
       { id: "ns-bob", brokerage_id: B1, contact_id: C_BOB, email: "bob@example.test", source: "auto_contact", status: "subscribed", subscribed_at: ago(7) },
       { id: "ns-b2", brokerage_id: B2, contact_id: C_B2, email: ANN, source: "auto_contact", status: "subscribed", subscribed_at: ago(7) },
     ],
+    // Sequences: one that STARTS on the identification event, one that does not; Ann is in both, Bob in the first.
+    campaign_sequences: [{ id: "seq-idf", brokerage_id: B1, trigger_event: "website_visitor_identified", is_active: true }, { id: "seq-cap", brokerage_id: B1, trigger_event: "contact_captured", is_active: true }],
+    sequence_enrollments: [
+      { id: "en-ann-idf", brokerage_id: B1, sequence_id: "seq-idf", contact_id: C_ANN, status: "active", enrolled_at: ago(9) },
+      { id: "en-ann-cap", brokerage_id: B1, sequence_id: "seq-cap", contact_id: C_ANN, status: "active", enrolled_at: ago(9) },
+      { id: "en-bob-idf", brokerage_id: B1, sequence_id: "seq-idf", contact_id: C_BOB, status: "active", enrolled_at: ago(7) },
+    ],
+    contact_suppression_list: [{ id: "sup-ann", brokerage_id: B1, contact_id: C_ANN, email: ANN, channel: "email", reason: "unsubscribe" }],
   })
   linkedWorld()
   const rev = await drive(() => resolverMod.revokeVisitorIdentity ? resolverMod.revokeVisitorIdentity(G.__W157I.mem, { brokerageId: B1, contactIds: [C_ANN], leadIds: [L_LEE] }) : Promise.reject(new Error("revokeVisitorIdentity absent")))
   const t = T()
+  const revMem = G.__W157I.mem
   check("W157-22 POSITIVE b1: revocation clears the person's identifier-graph edges — sessions (contact AND lead), visitor signal, visitor-identify evidence — counted (absent at base)",
     (rev.r as any)?.ok === true && !t.website_visitors.find((r) => r.id === "wv-a")?.contact_id && !t.website_visitors.find((r) => r.id === "wv-a")?.identified_at && !t.website_visitors.find((r) => r.id === "wv-l")?.lead_id
     && !t.behavioral_signals.find((r) => r.id === "bs-a")?.contact_id && t.behavioral_signals.find((r) => r.id === "bs-a")?.identified === false
@@ -301,6 +316,23 @@ async function main() {
   check("W157-22 POSITIVE b2: …and cancels the newsletter enrollment the identification produced; records the opt-out on the Contact and the Lead",
     t.newsletter_subscribers.find((r) => r.id === "ns-auto")?.status === "unsubscribed" && (rev.r as any)?.outreachCancelled === 1
     && (t.contacts.find((r) => r.id === C_ANN)?.opt_out_channels ?? []).includes("website_tracking") && (t.leads.find((r) => r.id === L_LEE)?.opt_out_channels ?? []).includes("website_tracking"), (rev.r as any))
+  check("W157-22 b2a (round 2): an EXPLICIT subscription (source form) is kept — withdrawing recognition is not an unsubscribe", t.newsletter_subscribers.find((r) => r.id === "ns-lee-form")?.status === "subscribed" && (rev.r as any)?.outreachKept >= 1, (rev.r as any))
+  check("W157-22 b2b (round 2): the sequence that STARTED on the identification is cancelled through the existing door (unenrolled, counted); the person's other sequence and another person's enrollment stay active",
+    t.sequence_enrollments.find((r) => r.id === "en-ann-idf")?.status === "unenrolled" && t.sequence_enrollments.find((r) => r.id === "en-ann-cap")?.status === "active" && t.sequence_enrollments.find((r) => r.id === "en-bob-idf")?.status === "active" && (rev.r as any)?.sequencesCancelled === 1, t.sequence_enrollments)
+  check("W157-22 b2c (round 2): the suppression list is NEVER reduced by an opt-out (the person's suppression row survives)", t.contact_suppression_list.some((r) => r.id === "sup-ann"))
+  linkedWorld("form")
+  await drive(() => resolverMod.revokeVisitorIdentity(G.__W157I.mem, { brokerageId: B1, contactIds: [C_ANN], leadIds: [] }))
+  const keptExplicit = T().newsletter_subscribers.find((r) => r.id === "ns-auto")?.status
+  linkedWorld("auto_lifetime")
+  await drive(() => resolverMod.revokeVisitorIdentity(G.__W157I.mem, { brokerageId: B1, contactIds: [C_ANN], leadIds: [] }))
+  const cancelledLifetime = T().newsletter_subscribers.find((r) => r.id === "ns-auto")?.status
+  linkedWorld("auto_contact")
+  T().newsletter_subscribers.find((r) => r.id === "ns-auto")!.subscribed_at = ago(30)
+  await drive(() => resolverMod.revokeVisitorIdentity(G.__W157I.mem, { brokerageId: B1, contactIds: [C_ANN], leadIds: [] }))
+  const keptOlder = T().newsletter_subscribers.find((r) => r.id === "ns-auto")?.status
+  check("W157-22 b2d (round 2): by the live CHECK basis — the Contact's explicit `form` subscription is KEPT, an automatic `auto_lifetime` one made after identification is CANCELLED, and an automatic one made BEFORE the identification (not produced by it) is KEPT",
+    keptExplicit === "subscribed" && cancelledLifetime === "unsubscribed" && keptOlder === "subscribed", { keptExplicit, cancelledLifetime, keptOlder })
+  G.__W157I.mem = revMem
   check("b3 …and NOTHING of anyone else's: Bob's session / signal / newsletter, the other tenant's subscription, and the non-visitor evidence survive",
     t.website_visitors.find((r) => r.id === "wv-bob")?.contact_id === C_BOB && t.behavioral_signals.find((r) => r.id === "bs-bob")?.contact_id === C_BOB && t.newsletter_subscribers.find((r) => r.id === "ns-bob")?.status === "subscribed" && t.newsletter_subscribers.find((r) => r.id === "ns-b2")?.status === "subscribed" && t.person_identity_evidence.some((r) => r.id === "pe-cap"))
   const wvRelink = anonSession("wv-n", "s-new")
@@ -329,6 +361,8 @@ async function main() {
   const reqOpt = T().data_subject_requests.find((r) => r.id === "dsr-opt")
   check("W157-22 POSITIVE b6: a verified opt-out request (DRIVEN through the DSAR door) unlinks the subject and is closed fulfilled with what was done (RED at base: no fulfillment door existed)",
     (fo.r as any)?.ok === true && reqOpt?.status === "fulfilled" && !T().website_visitors.find((r) => r.id === "wv-a")?.contact_id && /website recognition stopped/.test(String(reqOpt?.response_summary ?? "")), fo.threw ?? fo.r)
+  check("b7a (round 2): the DSAR opt-out door also cancels the identification-started sequence, keeps the other one, and keeps the suppression row",
+    T().sequence_enrollments.find((r) => r.id === "en-ann-idf")?.status === "unenrolled" && T().sequence_enrollments.find((r) => r.id === "en-ann-cap")?.status === "active" && T().contact_suppression_list.some((r) => r.id === "sup-ann") && /suppression list was not reduced/.test(String(reqOpt?.response_summary ?? "")))
   check("b7 …and leaves the same email in ANOTHER tenant untouched", T().contacts.find((r) => r.id === C_B2)?.opt_out_channels === undefined && T().newsletter_subscribers.find((r) => r.id === "ns-b2")?.status === "subscribed")
   dsarWorld()
   const fu = await drive(() => dsar.fulfillOptOutRequestAction ? dsar.fulfillOptOutRequestAction("dsr-unv") : Promise.reject(new Error("absent")))
@@ -347,6 +381,7 @@ async function main() {
   const er = await drive(() => erasure.eraseVisitorDataForSubject(G.__W157I.mem, { brokerageId: B1, contactIds: [C_ANN], email: ANN.toUpperCase() }))
   check("W157-22 POSITIVE b11: a right-to-delete erasure deletes the subject's newsletter row with the visitor rows, counted (RED at base: the subscription — and the sends — survived erasure)",
     (er.r as any)?.ok === true && !T().newsletter_subscribers.some((r) => r.id === "ns-auto") && (er.r as any)?.deleted?.newsletter_subscribers === 1 && !T().website_visitors.some((r) => r.id === "wv-a"), er.threw ?? er.r)
+  check("b12a (round 2): erasure follows the existing DSR rules — the suppression row is RETAINED (so the erased person is never re-contacted)", T().contact_suppression_list.some((r) => r.id === "sup-ann"))
   check("b12 …another person's and another tenant's subscriptions survive the erasure", T().newsletter_subscribers.some((r) => r.id === "ns-bob") && T().newsletter_subscribers.some((r) => r.id === "ns-b2"))
 
   // GPC on a return visit.
@@ -362,6 +397,114 @@ async function main() {
   check("b17 CONTROL — both finders see their shapes, and the snippet was found", snippet.length > 200 && /if\(navigator\.globalPrivacyControl\)return;/.test("if(navigator.globalPrivacyControl)return;") && /hasAttribute\('data-vip-identify'\)\)return;/.test("if(!f.hasAttribute||!f.hasAttribute('data-vip-identify'))return;"))
   const rowActions = code("app/dashboard/admin/privacy/requests/dsar-row-actions.tsx")
   check("b18 the DSAR queue offers the opt-out door for opt_out_sale / opt_out_sharing (it had no surface)", /fulfillOptOutRequestAction\(/.test(rowActions) && /"opt_out_sale",\s*"opt_out_sharing"/.test(rowActions))
+
+
+  // ═══ §G ═══════════════════════════════════════════════════════════════════════════════════════════════════════════
+  section("§G  ROUND 2 — the personal link (email / SMS / portal hand-off): the SAME sealed grant, the one verifier, forwarding-safe")
+  const siteLink = await load("lib/lead-intelligence/personal-site-link.ts")
+  const W = siteLink.withPersonalSiteGrant as undefined | ((db: any, i: any, d?: any) => Promise<any>)
+  const P = (i: any) => (W ? drive(() => W(G.__W157I.mem, i)) : Promise.resolve({ r: { ok: false, reason: "absent" }, threw: "absent" }))
+  const grantOf = (url: string) => { try { return new URL(url).searchParams.get("vipg") } catch { return null } }
+  fresh({ website_visitors: [anonSession("wv-g1", "s-mail"), anonSession("wv-g2", "s-bob-dev", { contact_id: C_BOB, identified_at: ago(5) }), anonSession("wv-g3", "s-fwd"), anonSession("wv-g4", "s-gpc2"), anonSession("wv-g5", "s-bad")] })
+  const ml = (await P({ brokerageId: B1, contactId: C_ANN, url: "https://tenant.example/listings/9?utm_source=email" })).r as any
+  const g1 = ml?.ok ? grantOf(ml.url) : null
+  check("g1 the outbound helper withPersonalSiteGrant puts ONE sealed grant on a link to the tenant's own site; the link names no Contact id (absent at base)", !!g1 && /^sealed:/.test(g1) && !String(ml.url).includes(C_ANN) && /utm_source=email/.test(ml.url), ml)
+  const foreign = (await P({ brokerageId: B1, contactId: C_ANN, url: "https://evil.example/" })).r as any
+  const crossT = (await P({ brokerageId: B1, contactId: C_B2, url: "https://tenant.example/" })).r as any
+  check("g2 the helper refuses another site (a person's token never goes to someone else's site) and another tenant's Contact", foreign?.ok === false && foreign.reason === "not_tenant_site" && crossT?.ok === false && crossT.reason === "contact_not_in_tenant", { foreign, crossT })
+  G.__W157I.calls.kernelEvents = 0
+  const opened = g1 ? await drive(() => postIdentify({ sessionId: "s-mail", grant: g1 })) : { r: undefined, threw: "no grant" }
+  const body = opened.r ? await (opened.r as any).json() : null
+  check("W157-21 g3: the recipient opens their own link → their browser is linked to that ONE Contact; the answer reveals nothing (constant)", row("s-mail")?.contact_id === C_ANN && G.__W157I.calls.kernelEvents === 1 && JSON.stringify(body) === JSON.stringify({ ok: true }), opened.threw ?? row("s-mail"))
+  await drive(() => firePixel(B1, "s-mail", "https://tenant.example/listings/10"))
+  check("g4 …and their later visits from that browser read as theirs", row("s-mail")?.contact_id === C_ANN && row("s-mail")?.page_url === "https://tenant.example/listings/10")
+  if (g1) await drive(() => postIdentify({ sessionId: "s-bob-dev", grant: g1 }))
+  check("W157-21 NEGATIVE g5: a FORWARDED link opened on a device already linked to someone else → zero links, no overwrite", row("s-bob-dev")?.contact_id === C_BOB, row("s-bob-dev"))
+  if (g1) await drive(() => postIdentify({ sessionId: "s-fwd", grant: g1 }))
+  check("W157-21 NEGATIVE g6: the same link opened in a SECOND fresh browser (already bound elsewhere — the holder is ambiguous) → zero links", !row("s-fwd")?.contact_id && !row("s-fwd")?.identified_at, row("s-fwd"))
+  const SCOPE = tracked.SITE_LINK_GRANT_SCOPE ?? "site-link"
+  const exp = tracked.mintQrPersonalGrant?.(sealer, { qrCodeId: SCOPE, brokerageId: B1, subject: { kind: "contact", id: C_ANN }, nowMs: RUN - 40 * 86_400_000 })
+  const otherT = tracked.mintQrPersonalGrant?.(sealer, { qrCodeId: SCOPE, brokerageId: B2, subject: { kind: "contact", id: C_B2 } })
+  const qrScope = tracked.mintQrPersonalGrant?.(sealer, { qrCodeId: "qr-1", brokerageId: B1, subject: { kind: "contact", id: C_ANN } })
+  const bad: string[] = []
+  const cases: Array<[string, string | null | undefined]> = [["expired", exp?.grant], ["tampered", g1 ? g1.slice(0, -4) + "AAAA" : null], ["other tenant", otherT?.grant], ["a QR grant used as a site link", qrScope?.grant], ["junk", "not-a-grant"]]
+  for (const [label, gr] of cases) {
+    if (!gr) { bad.push(`${label}: not minted`); continue }
+    G.__W157I.mem.tables.website_visitors = G.__W157I.mem.tables.website_visitors.map((r: Row) => r.session_id === "s-bad" ? { ...r, contact_id: null, identified_at: null } : r)
+    await drive(() => postIdentify({ sessionId: "s-bad", grant: gr }))
+    if (row("s-bad")?.contact_id) bad.push(label)
+  }
+  check("W157-21 NEGATIVE g7: an expired, tampered, other-tenant, wrong-scope (QR) or junk token is refused — zero links", bad.length === 0, bad)
+  const fresh2 = (await P({ brokerageId: B1, contactId: C_ANN, url: "https://tenant.example/" })).r as any
+  if (fresh2?.ok) await drive(() => postIdentify({ sessionId: "s-gpc2", grant: grantOf(fresh2.url) }, { "sec-gpc": "1" }))
+  check("g8 a GPC browser opening a personal link is not linked", !!fresh2?.ok && !row("s-gpc2")?.contact_id)
+  T().contacts.find((c) => c.id === C_ANN)!.opt_out_channels = ["website_tracking"]
+  const optLink = (await P({ brokerageId: B1, contactId: C_ANN, url: "https://tenant.example/" })).r as any
+  const minted = tracked.mintQrPersonalGrant?.(sealer, { qrCodeId: SCOPE, brokerageId: B1, subject: { kind: "contact", id: C_ANN } })
+  G.__W157I.mem.tables.website_visitors.push(anonSession("wv-g6", "s-opt"))
+  if (minted?.ok) await drive(() => postIdentify({ sessionId: "s-opt", grant: minted.grant }))
+  check("g9 an opted-out person gets no personal link from the helper, and a grant minted before the opt-out links nothing", optLink?.ok === false && optLink.reason === "contact_opted_out" && !row("s-opt")?.contact_id, { optLink, row: row("s-opt") })
+  check("g10 ONE token format and ONE verifier: the site link is the personal QR grant under the site-link scope, opened by the same resolver", tracked.SITE_LINK_GRANT_SCOPE === "site-link" && /mintQrPersonalGrant\(/.test(code("lib/lead-intelligence/personal-site-link.ts")) && /kind:\s*'personal_grant',\s*grant,\s*qrCodeId:\s*SITE_LINK_GRANT_SCOPE/.test(code("app/api/track/identify/route.ts")))
+  const snip2 = /const snippet = [\s\S]*?<\/script>`/.exec(raw("app/dashboard/admin/visitor-tracking/page.tsx"))?.[0] ?? ""
+  check("g11 the snippet removes the token from the address bar first, and hands it over only after the pixel answered, never under GPC", /searchParams\.delete\('vipg'\);history\.replaceState/.test(snip2) && /im\.onload=function\(\)\{\s*if\(!g\|\|navigator\.globalPrivacyControl\)return;/.test(snip2))
+  const handoff = await load("app/actions/portal-site-handoff.ts")
+  fresh({ portal_contact_invites: [] })
+  G.__W157I.seat = U_PORTAL
+  const ho = await drive(() => handoff.portalSiteHandoffLinkAction ? handoff.portalSiteHandoffLinkAction(C_ANN) : Promise.reject(new Error("absent")))
+  G.__W157I.seat = U_BROKER
+  const hs = await drive(() => handoff.portalSiteHandoffLinkAction ? handoff.portalSiteHandoffLinkAction(C_ANN) : Promise.reject(new Error("absent")))
+  G.__W157I.seat = null
+  check("g12 the signed-in client's portal hand-off returns a personal link to the tenant's registered site, the notice visibly PENDING COUNSEL (absent at base)", (ho.r as any)?.ok === true && (ho.r as any)?.personal === true && /^https:\/\/tenant\.example\/\?vipg=sealed/.test((ho.r as any)?.url ?? "") && /PENDING COUNSEL/.test((ho.r as any)?.notice ?? ""), ho.r ?? ho.threw)
+  check("g13 a staff seat viewing the portal cannot mint the client's link (it would identify the wrong person)", (hs.r as any)?.ok === false, hs.r ?? hs.threw)
+
+  // ═══ §R ═══════════════════════════════════════════════════════════════════════════════════════════════════════════
+  section("§R  ROUND 2 — the returning visitor reaches the arbiter, specific to what they looked at")
+  const watcher2 = await load("lib/enrichment/first-party-intent-watcher.ts")
+  if (watcher2.__loadError) console.log("  [watcher load error] " + String(watcher2.__loadError).slice(0, 400))
+  const arb = await load("lib/ai-isa/followup-arbiter.ts")
+  const engaged: string[] = []
+  const respond = (svc: any, input: any) => arb.respondToLifeChangeSignal(svc, input, {
+    recordSignal: async (p: any) => { const tb = (svc.tables.signal_reactivations ??= []); const id = `sr-${tb.length + 1}`; tb.push({ id, brokerage_id: p.brokerageId, contact_id: p.contactId ?? null, lead_id: p.leadId ?? null, signal_type: p.signalType, signal_data: p.signalData }); return { id } },
+    engage: async (p: any) => { engaged.push(p.contactId); return { success: true, channel: "email" } },
+  })
+  const rWorld = () => fresh({
+    website_visitors: [
+      anonSession("wv-r1", "s-ann-hv", { contact_id: C_ANN, identified_at: ago(400), page_url: "https://tenant.example/home-value", last_seen_at: ago(1) }),
+      anonSession("wv-r2", "s-bob-l", { contact_id: C_BOB, identified_at: ago(400), page_url: "https://tenant.example/listings/12-oak", last_seen_at: ago(1) }),
+      anonSession("wv-r3", "s-anon-r", { page_url: "https://tenant.example/listings/77", last_seen_at: ago(1) }),
+    ],
+    property_alerts: [{ id: "pa-bob", brokerage_id: B1, contact_id: C_BOB, alert_name: "3-bed in Pace", is_active: true, created_at: ago(100) }],
+    signal_reactivations: [], saved_properties: [], property_views: [], client_portal_activity: [], portal_access_logs: [],
+  })
+  rWorld()
+  const wRun = () => drive(() => watcher2.watchFirstPartyIntent(G.__W157I.mem, B1, { now: new Date(RUN) }, { respond, dormancy: { staleDays: 30, lifetimeStaleDays: 90 } }))
+  const w1 = await wRun()
+  const sigs = (T().signal_reactivations ?? []) as Row[]
+  const annSig = sigs.find((r) => r.contact_id === C_ANN), bobSig = sigs.find((r) => r.contact_id === C_BOB)
+  check("r1 an identified return visit reaches the ONE life-change responder → the AI ISA's governed engagement for that Contact (driven)", (w1.r as any)?.routed === 2 && engaged.includes(C_ANN) && engaged.includes(C_BOB), w1.threw ?? w1.r ?? watcher2.__loadError ?? arb.__loadError)
+  check("r2 SPECIFIC to what they looked at: the home-value reader is answered as home-sale interest, the listing reader as buying intent on THEIR saved search (absent at base)",
+    annSig?.signal_type === "home_sale_interest" && annSig?.signal_data?.focus?.page_kind === "home_value" && bobSig?.signal_type === "search_portal_activity" && bobSig?.signal_data?.focus?.saved_search?.id === "pa-bob", { annSig, bobSig })
+  const arbSrc = code("lib/ai-isa/followup-arbiter.ts")
+  check("r3 …and the arbiter's own table turns those kinds into different experiences: home_sale → the market update, buying → matching properties",
+    arb.LIFE_CHANGE_SIGNAL_KINDS?.home_sale_interest === "home_sale" && arb.LIFE_CHANGE_SIGNAL_KINDS?.search_portal_activity === "buying"
+    && /case "home_sale":\s*push\("market_update"/.test(arbSrc) && /case "buying":\s*if \(buyerish \|\| segmentsUnknown\) push\("properties"/.test(arbSrc))
+  check("r4 an ANONYMOUS visit reaches none of it — no signal, no engagement for a session that names nobody", engaged.length === 2 && sigs.every((r) => r.contact_id === C_ANN || r.contact_id === C_BOB))
+  const w2 = await wRun()
+  check("r5 the same visit seen again does not start a second, parallel touch — the watcher's one ledger claim per party / signal / day replays", (w2.r as any)?.routed === 0 && (w2.r as any)?.replayed === 2 && engaged.length === 2, w2.r)
+  check("r6 suppression and channel permission still govern: the responder's only outreach door is engageContact (NBA hard stops → arbiter → consent-gated dispatch); the watcher sends nothing itself",
+    /engageContact\(p\)/.test(arbSrc) && !/\b(dispatchEmail|dispatchSms|sendEmail|sendSms)\s*\(/.test(code("lib/enrichment/first-party-intent-watcher.ts")))
+  rWorld(); engaged.length = 0
+  await drive(() => resolverMod.revokeVisitorIdentity(G.__W157I.mem, { brokerageId: B1, contactIds: [C_ANN], leadIds: [] }))
+  const w3 = await wRun()
+  check("r7 a person who revoked recognition is not reached by their own later visits (their sessions are no longer theirs)", !engaged.includes(C_ANN) && engaged.includes(C_BOB), { engaged, r: w3.r })
+
+  // ═══ §H ═══════════════════════════════════════════════════════════════════════════════════════════════════════════
+  section("§H  ROUND 2 — one path for an identified visit (reconciled with lane 157H)")
+  const ext = code("lib/intent/external-activity.ts")
+  const callsH = [...walk("app", /\.(ts|tsx)$/), ...walk("lib", /\.(ts|tsx)$/)].filter((f) => f !== "lib/intent/external-activity.ts" && /first_party_identified_visit/.test(code(f)))
+  check("h1 no 157I code sends an identified visit through 157H's entry (nothing outside it names first_party_identified_visit) — the watcher is the one person-level path, nothing is counted twice", callsH.length === 0, callsH)
+  check("h2 …and the watcher calls no external-activity entry; its website_visitors read is the one person-level reader", !/trackExternalActivity|external-activity/.test(code("lib/enrichment/first-party-intent-watcher.ts")) && /table:\s*"website_visitors"/.test(code("lib/enrichment/first-party-intent-watcher.ts")))
+  check("h3 CONTROL — the census reads 157H's file (present, and it admits that family name)", ext.length > 0 && /first_party_identified_visit/.test(ext))
 
   // ═══ §C ═══════════════════════════════════════════════════════════════════════════════════════════════════════════
   section("§C  anonymous browsing → aggregate / topic insight, never a Raw Lead")

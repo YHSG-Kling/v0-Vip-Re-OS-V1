@@ -10,7 +10,7 @@
 
 import { createClient } from "@/lib/supabase/server"
 import { syncContactToGHL } from "@/services/goHighLevelService"
-import { addGHLContactNote } from "@/services/goHighLevelService"
+import { addGHLContactNote, logGHLCall } from "@/services/goHighLevelService"
 import { resolveScopedConnection } from "@/lib/connections/resolve-scoped"
 import { syncContactToFollowUpBoss } from "@/lib/crm/providers/followupboss"
 import { syncContactToLofty } from "@/lib/crm/providers/lofty"
@@ -366,27 +366,66 @@ export interface CRMNoteSyncResult {
   providerKey: string
   externalContactId?: string | null
   externalNoteId?: string | null
+  /** True when the tenant HAS its own CRM connected but this module has no note / call push for that provider yet. */
+  unsupportedProvider?: boolean
   /** Plain words a person can act on (never a provider stack). */
   reason?: string
 }
 
 /** The owner tiers whose CRM credential is the TENANT's own (never the platform's location). */
 const TENANT_CRM_OWNER_TYPES: ReadonlySet<string> = new Set(["agent", "team", "brokerage"])
+/** The CRMs a tenant can connect whose sync-out here is CONTACT-ONLY (no note / activity push exists in this tree yet). */
+const CONTACT_ONLY_CRMS: ReadonlyArray<{ key: string; label: string }> = [
+  { key: "followupboss", label: "Follow Up Boss" }, { key: "lofty", label: "Lofty" }, { key: "hubspot", label: "HubSpot" },
+]
 
-export async function syncContactNoteToCRM(input: {
+export type TenantCrmCredential =
+  | { status: "connected"; provider: string; ownerType: string; apiKey: string; ghl: { apiKey: string; locationId: string; brokerageId: string } | null }
+  | { status: "none" }
+  | { status: "unreadable"; reason: string }
+
+/**
+ * THE ONE TENANT-CREDENTIAL RULE for an activity mirror (wave 157, lane 157O.3) — used by the note mirror AND the call mirror.
+ * Resolves `provider` through the unified owner cascade (resolveScopedConnection) and accepts it ONLY when it was found at the
+ * tenant's own scope (agent / team / brokerage): a connection resolved at PLATFORM scope is the product's own account, and a
+ * tenant's note or call log never goes there. For GoHighLevel the location id is required too.
+ */
+export async function resolveTenantCrmCredential(
+  provider: string,
+  ctx: { brokerageId: string; actorUserId: string; agentId?: string | null },
+): Promise<TenantCrmCredential> {
+  let conn: Awaited<ReturnType<typeof resolveScopedConnection>> = null
+  try {
+    conn = await resolveScopedConnection(provider, { agentUserId: ctx.actorUserId, brokerageId: ctx.brokerageId, agentId: ctx.agentId ?? undefined })
+  } catch (e) {
+    return { status: "unreadable", reason: (e as Error)?.message ?? "unknown" }
+  }
+  if (!conn?.apiKey || !TENANT_CRM_OWNER_TYPES.has(String(conn.ownerType))) return { status: "none" }
+  if (provider === "ghl") {
+    const locationId = conn.accountId ?? (conn.config?.locationId as string | undefined) ?? (conn.config?.location_id as string | undefined) ?? null
+    if (!locationId) return { status: "none" }
+    return { status: "connected", provider, ownerType: String(conn.ownerType), apiKey: conn.apiKey, ghl: { apiKey: conn.apiKey, locationId, brokerageId: ctx.brokerageId } }
+  }
+  return { status: "connected", provider, ownerType: String(conn.ownerType), apiKey: conn.apiKey, ghl: null }
+}
+
+type MirrorContact = { firstName: string | null; lastName: string | null; email?: string | null; phone?: string | null }
+
+/**
+ * The shared mirror: tenant credential → egress identity gate → ONE ledgered push (idempotency key per record) → a result a
+ * person can read. GoHighLevel is the only provider with a note / call push in this tree; a tenant whose own CRM is another
+ * provider gets `skipped` with `unsupportedProvider` and words that say so (shown once on the page), never a silent skip.
+ */
+async function mirrorActivityToCRM(input: {
+  kind: "note" | "call"
   brokerageId: string
-  /** users.id of the person who wrote the note (the actor) — the agent tier of the credential cascade. */
   actorUserId: string
-  /** contacts.agent_id (agents.id) — carried to the cascade like syncContactToCRM's payload.agentId. */
   agentId?: string | null
-  noteId: string
-  note: string
-  isPrivate: boolean
-  contact: { firstName: string | null; lastName: string | null; email?: string | null; phone?: string | null }
+  recordId: string
+  contact: MirrorContact
+  push: (ghlContactId: string, override: { apiKey: string; locationId: string; brokerageId: string }) => Promise<{ success: boolean; id?: string | null; error?: string }>
 }): Promise<CRMNoteSyncResult> {
-  if (input.isPrivate) return { status: "skipped", providerKey: "none", reason: "Private notes stay in the OS — they are never sent to an external CRM." }
-  if (!input.brokerageId || !input.noteId || !input.note?.trim()) return { status: "skipped", providerKey: "none", reason: "Nothing to sync." }
-
+  const what = input.kind === "note" ? "note" : "call log"
   const contactPayload = {
     firstName: input.contact.firstName ?? "",
     lastName: input.contact.lastName ?? "",
@@ -399,46 +438,88 @@ export async function syncContactNoteToCRM(input: {
     if (!verdict.ok) return { status: "skipped", providerKey: "egress_gate", reason: `Not sent to your CRM — the contact is missing ${verdict.missing.join(", ")}.` }
   } catch { /* the gate is best-effort, exactly as in syncContactToCRM */ }
 
-  // The tenant's OWN GoHighLevel connection (the only CRM the retired path mirrored notes to).
-  let conn: Awaited<ReturnType<typeof resolveScopedConnection>> = null
-  try {
-    conn = await resolveScopedConnection("ghl", { agentUserId: input.actorUserId, brokerageId: input.brokerageId, agentId: input.agentId ?? undefined })
-  } catch (e) {
-    return { status: "failed", providerKey: "ghl", reason: `Your CRM connection could not be read (${(e as Error)?.message ?? "unknown"}); the note is saved here.` }
+  const ctx = { brokerageId: input.brokerageId, actorUserId: input.actorUserId, agentId: input.agentId ?? null }
+  const cred = await resolveTenantCrmCredential("ghl", ctx)
+  if (cred.status === "unreadable") return { status: "failed", providerKey: "ghl", reason: `Your CRM connection could not be read (${cred.reason}); the ${what} is saved here.` }
+  if (cred.status === "none" || !cred.ghl) {
+    for (const p of CONTACT_ONLY_CRMS) {
+      const other = await resolveTenantCrmCredential(p.key, ctx)
+      if (other.status === "connected") {
+        return { status: "skipped", providerKey: p.key, unsupportedProvider: true, reason: `Your CRM connection (${p.label}) does not accept ${what}s from here yet — the ${what} is saved here.` }
+      }
+    }
+    return { status: "skipped", providerKey: "ghl", reason: `No CRM that accepts ${what}s is connected for your account — the ${what} is saved here only.` }
   }
-  const locationId = conn?.accountId ?? (conn?.config?.locationId as string | undefined) ?? (conn?.config?.location_id as string | undefined) ?? null
-  if (!conn?.apiKey || !locationId || !TENANT_CRM_OWNER_TYPES.has(String(conn.ownerType))) {
-    return { status: "skipped", providerKey: "ghl", reason: "No GoHighLevel CRM is connected for your account — the note is saved here only." }
-  }
-  const override = { apiKey: conn.apiKey, locationId, brokerageId: input.brokerageId }
+  const override = cred.ghl
 
   const run = async (): Promise<{ success: boolean; error?: string; result: CRMNoteSyncResult }> => {
-    const synced = await syncContactToGHL({ ...contactPayload, source: "note" }, override)
+    const synced = await syncContactToGHL({ ...contactPayload, source: input.kind }, override)
     if (!synced.success || !synced.contactId) {
-      const reason = `Your CRM did not accept the contact (${synced.error ?? "no contact id returned"}); the note is saved here.`
+      const reason = `Your CRM did not accept the contact (${synced.error ?? "no contact id returned"}); the ${what} is saved here.`
       return { success: false, error: reason, result: { status: "failed", providerKey: "ghl", reason } }
     }
-    const posted = await addGHLContactNote(synced.contactId, input.note.trim(), override)
+    const posted = await input.push(synced.contactId, override)
     if (!posted.success) {
-      const reason = `Your CRM did not accept the note (${posted.error ?? "no note id returned"}); the note is saved here.`
+      const reason = `Your CRM did not accept the ${what} (${posted.error ?? "no id returned"}); the ${what} is saved here.`
       return { success: false, error: reason, result: { status: "failed", providerKey: "ghl", externalContactId: synced.contactId, reason } }
     }
-    return { success: true, result: { status: "synced", providerKey: "ghl", externalContactId: synced.contactId, externalNoteId: posted.noteId ?? null } }
+    return { success: true, result: { status: "synced", providerKey: "ghl", externalContactId: synced.contactId, externalNoteId: posted.id ?? null } }
   }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  const action = input.kind === "note" ? "contact.note.crm_sync" : "contact.call.crm_sync"
   const out = await ledgerSessionAction({
     brokerageId: input.brokerageId,
-    action: "contact.note.crm_sync",
+    action,
     actor: { type: "user", userId: input.actorUserId },
-    subject: { type: "contact_note", id: input.noteId },
-    idempotencyKey: `contact.note.crm_sync:${input.noteId}`,
+    subject: { type: input.kind === "note" ? "contact_note" : "activity", id: input.recordId },
+    idempotencyKey: `${action}:${input.recordId}`,
     riskClass: "LOW_RISK_WRITE",
     reasonCode: "HUMAN_REQUESTED",
     channel: "crm",
-    detail: { provider: "ghl", owner_type: conn.ownerType },
+    detail: { provider: "ghl", owner_type: cred.ownerType },
   }, run)
   const carried = (out as { result?: CRMNoteSyncResult }).result
   if (carried) return carried
   // A non-acting claim (replay / unknown / in flight / refused) — the push did NOT run again.
-  return { status: "failed", providerKey: "ghl", reason: (out as { error?: string }).error ?? "This note's CRM sync was already attempted." }
+  return { status: "failed", providerKey: "ghl", reason: (out as { error?: string }).error ?? `This ${what}'s CRM sync was already attempted.` }
+}
+
+export async function syncContactNoteToCRM(input: {
+  brokerageId: string
+  /** users.id of the person who wrote the note (the actor) — the agent tier of the credential cascade. */
+  actorUserId: string
+  /** contacts.agent_id (agents.id) — carried to the cascade like syncContactToCRM's payload.agentId. */
+  agentId?: string | null
+  noteId: string
+  note: string
+  isPrivate: boolean
+  contact: MirrorContact
+}): Promise<CRMNoteSyncResult> {
+  if (input.isPrivate) return { status: "skipped", providerKey: "none", reason: "Private notes stay in the OS — they are never sent to an external CRM." }
+  if (!input.brokerageId || !input.noteId || !input.note?.trim()) return { status: "skipped", providerKey: "none", reason: "Nothing to sync." }
+  return mirrorActivityToCRM({
+    kind: "note", brokerageId: input.brokerageId, actorUserId: input.actorUserId, agentId: input.agentId, recordId: input.noteId, contact: input.contact,
+    push: async (ghlContactId, override) => { const r = await addGHLContactNote(ghlContactId, input.note.trim(), override); return { success: r.success, id: (r as { noteId?: string }).noteId ?? null, error: (r as { error?: string }).error } },
+  })
+}
+
+/**
+ * THE CALL-LOG MIRROR (wave 157, lane 157O.3). app/actions/communications.ts logCall pushed every tenant's call to GoHighLevel on
+ * the PLATFORM env credential (the product's own location) and logged the call locally ONLY when that push succeeded — a tenant
+ * with no GHL could not log a call at all. The call is now logged locally first (the record of fact) and mirrored here, under the
+ * same tenant-credential rule as the note mirror, one push per activity row (contact.call.crm_sync).
+ */
+export async function syncContactCallToCRM(input: {
+  brokerageId: string
+  actorUserId: string
+  agentId?: string | null
+  activityId: string
+  contact: MirrorContact
+  call: { direction: "inbound" | "outbound"; duration?: number; recordingUrl?: string; notes?: string; outcome?: "answered" | "voicemail" | "no_answer" | "busy" }
+}): Promise<CRMNoteSyncResult> {
+  if (!input.brokerageId || !input.activityId) return { status: "skipped", providerKey: "none", reason: "Nothing to sync." }
+  return mirrorActivityToCRM({
+    kind: "call", brokerageId: input.brokerageId, actorUserId: input.actorUserId, agentId: input.agentId, recordId: input.activityId, contact: input.contact,
+    push: async (ghlContactId, override) => { const r = await logGHLCall({ contactId: ghlContactId, ...input.call }, override); return { success: r.success, id: (r as { callId?: string }).callId ?? null, error: (r as { error?: string }).error } },
+  })
 }

@@ -167,6 +167,7 @@ export async function enrichLeadAction(params: {
     const { skipTraceWithPeopleData } = await import("@/lib/external/peopledata-client")
     const nameStr = [gate.lead.first_name, gate.lead.last_name].filter(Boolean).join(" ")
     const r = await skipTraceWithPeopleData({
+      capability: "owner_contact", // wave 157 (157K, D04): contact points — redundant (Versium); a dormant account is never asked
       name:  nameStr || undefined,
       email: gate.lead.email ?? undefined,
       phone: gate.lead.phone ?? undefined,

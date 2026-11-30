@@ -795,3 +795,36 @@ export async function acceptIntentFromProviderEvent(input: {
     return { ok: false, brokerageId: null, moved: false, reason: e instanceof Error ? e.message : String(e) }
   }
 }
+
+// ─── SETTLE ONE UNKNOWN ACTION FROM EVIDENCE (wave 157, lane 157C round 3) ─────────────────────────────────────────────────
+// The ONE settler of an `unknown` (or reaper-relabelled) ledger row from evidence of what happened, for every domain: the
+// social publish reconciler (lib/social/coordinated-posting.ts — the provider's own feed says found / absent) and a person's
+// attestation of a held post ("it is live" / "it is not there") both call THIS, so agent_action_ledger keeps exactly two
+// writers (lib/kernel/action-ledger.ts and this file). Guarded on (id, tenant, the status the caller read) and COUNTED: an
+// update matching nothing resolves too (CLAUDE.md §3), so `settled: false` means someone settled it first — not ours.
+const EVIDENCE_OUTCOMES = {
+  reconciled_provider_found: "executed", reconciled_absent: "failed",
+  attested_live_by_person: "executed", attested_absent_by_person: "failed",
+} as const
+export type EvidenceOutcome = keyof typeof EVIDENCE_OUTCOMES
+
+export async function settleUnknownActionFromEvidence(
+  client: { from: (table: string) => any } | null,
+  a: { brokerageId: string; ledgerId: string; fromStatus: string; outcome: EvidenceOutcome; providerRef?: string | null; error?: string | null; detail?: Record<string, unknown> | null; now?: Date },
+): Promise<{ ok: true; settled: boolean } | { ok: false; error: string }> {
+  const status = EVIDENCE_OUTCOMES[a.outcome]
+  if (!status) return { ok: false, error: `unknown evidence outcome ${String(a.outcome)}` }
+  if (a.fromStatus !== "unknown" && a.fromStatus !== "failed") return { ok: false, error: `a ${a.fromStatus} row is not settled from evidence` }
+  try {
+    const svc = client ?? createServiceClient()
+    const stamp = (a.now ?? new Date()).toISOString()
+    const { data, error } = await svc.from("agent_action_ledger")
+      .update({ status, outcome: a.outcome, ...(status === "executed" ? { provider_ref: a.providerRef ?? null } : {}), error: a.error ?? null, ...(a.detail ? { detail: a.detail } : {}), settled_at: stamp, updated_at: stamp })
+      .eq("id", a.ledgerId).eq("brokerage_id", a.brokerageId).eq("status", a.fromStatus)
+      .select("id")
+    if (error) return { ok: false, error: error.message }
+    return { ok: true, settled: Array.isArray(data) && data.length === 1 }
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) }
+  }
+}

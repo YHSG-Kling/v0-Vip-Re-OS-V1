@@ -572,6 +572,19 @@ async function bookAppointmentCore(params: BookAppointmentCoreParams): Promise<B
   )
   if (!inserted) return { success: false, error: "Failed to create the appointment." }
 
+  // THE FUNNEL IS TOLD AT THE TIME OF THE RESCHEDULE (wave 157 round 2 — F6 / W157-50). The superseded listing appointment's
+  // unsent seller parts stop NOW (revivably — the new booking adopts the prep when the agent confirms it), with a logged
+  // receipt; before, they kept sending on the old date until the next send attempt or the agent's confirm.
+  if (params.kind === "listing_appointment" && supersededAppointmentId) {
+    try {
+      const { handleListingAppointmentChanged } = await import("@/lib/workflow-orchestrator/chains/listing-appt-prep")
+      const r = await handleListingAppointmentChanged(svc, { brokerageId: params.brokerageId, calendarEventId: supersededAppointmentId, change: "superseded", origin: "ai_isa_rebook", reason: "the seller rebooked the listing appointment", actor: { type: "manager", managerKey: "ai_isa" } })
+      if (!r.ok) console.error(`[listing_appointment] superseded booking ${supersededAppointmentId}: its drip was NOT paused — ${r.error}`)
+    } catch (e) {
+      console.error(`[listing_appointment] superseded booking ${supersededAppointmentId}: drip pause threw — ${(e as Error)?.message ?? e}`)
+    }
+  }
+
   // Tentative hold on the calendar owner's OWN connected calendar. Best-effort —
   // the internal calendar_events row above is the durable record; a failed
   // external sync degrades gracefully (calendarSynced:false) rather than

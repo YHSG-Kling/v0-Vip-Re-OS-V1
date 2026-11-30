@@ -1,4 +1,4 @@
--- NOT APPLIED — written by wave 157, lane 157E; the integrator applies it (additive: one new table, its CHECKs, indexes and RLS).
+-- APPLIED LIVE 2026-11-30 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) (wave 157, lane 157E) — applied by the integrator (additive: one new table, its CHECKs, indexes and row security; read back: 21 columns, row security on, one SELECT policy admitting platform staff and the subject only).
 --
 -- m1115 — SPONSOR CONVERSION OFFERS (owner, 2026-11-30: "if the brokerage or team payers decide to cancel the plan, the payers
 -- teams/users have a chance to convert to a paying tenant account"; ratified D13 — a 30-calendar-day self-pay conversion

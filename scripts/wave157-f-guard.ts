@@ -94,12 +94,12 @@ registerHooks({
 })
 const has = (p: string) => existsSync(join(ROOT, p))
 const load = async (p: string): Promise<any> => { if (!has(p)) throw new Error(`${p} does not exist in ${ROOT}`); return import(pathToFileURL(join(ROOT, p)).href) }
-const quiet = async <X,>(fn: () => Promise<X>): Promise<X> => {
+const quiet = async (fn: () => Promise<any>): Promise<any> => {
   const w = console.warn, e = console.error, l = console.log
   console.warn = () => {}; console.error = () => {}; console.log = () => {}
   try { return await fn() } finally { console.warn = w; console.error = e; console.log = l }
 }
-async function drive<X>(fn: () => Promise<X>): Promise<{ r: any; threw: string | null }> {
+async function drive(fn: () => Promise<any>): Promise<{ r: any; threw: string | null }> {
   try { return { r: await quiet(fn), threw: null } } catch (e) { return { r: undefined, threw: (e as Error)?.message ?? String(e) } }
 }
 const as = (userId: string | null) => { G.__F.seat = userId }
@@ -114,9 +114,9 @@ function seed(extra: { missingColumns?: Record<string, string[]> } = {}): MemCli
     brokerage_settings: [{ id: id(), brokerage_id: B1, settings: { lifetime_conversion: { require_payout_verified: true } }, updated_at: new Date(NOW - DAY).toISOString() }],
     users: [
       { id: U_BROKER, brokerage_id: B1, user_type: "broker", email: "broker@example.test", platform_role: null },
-      { id: U_LEAD, brokerage_id: B1, user_type: "agent", email: "lead@example.test", platform_role: null },
-      { id: U_AG, brokerage_id: B1, user_type: "agent", email: "ag@example.test", platform_role: null },
-      { id: U_AG2, brokerage_id: B1, user_type: "agent", email: "ag2@example.test", platform_role: null },
+      { id: U_LEAD, brokerage_id: B1, user_type: "agent", email: "lead@example.test", platform_role: null, first_name: "Lena", last_name: "Lead" },
+      { id: U_AG, brokerage_id: B1, user_type: "agent", email: "ag@example.test", platform_role: null, first_name: "Ann", last_name: "Agent" },
+      { id: U_AG2, brokerage_id: B1, user_type: "agent", email: "ag2@example.test", platform_role: null, first_name: "Bo", last_name: "Seller" },
       { id: U_LEAD2, brokerage_id: B1, user_type: "agent", email: "lead2@example.test", platform_role: null },
       { id: U_X, brokerage_id: B2, user_type: "broker", email: "x@example.test", platform_role: null },
     ],
@@ -146,6 +146,7 @@ function seed(extra: { missingColumns?: Record<string, string[]> } = {}): MemCli
     ],
     transaction_title_escrow: [{ id: id(), brokerage_id: B1, transaction_id: D1, settlement_agent_kind: "attorney" }],
     commission_settlement_payments: [],
+    sponsor_conversion_offers: [],
     commission_distributions: [],
     agent_commissions: [],
   }, {
@@ -499,7 +500,7 @@ async function main() {
     check("NEGATIVE CONTROL: unlabeled, the lead's personal split is misread as the team's share — and the finding says so", misread?.payee?.type === "team" && (g7b.r?.findings ?? []).some((f: string) => /predates the team-share label/.test(f)), misread?.payee)
   }
 
-  // Before m1120 is applied: the label column does not exist. The calculation must never be refused for it, and the graph still reads.
+  // On a database m1120 has not reached the label column does not exist. The calculation must never be refused for it, and the graph still reads.
   {
     const live = G.__F.mem
     G.__F.mem = seed({ missingColumns: { commission_distributions: ["team_line_role"] } })
@@ -584,6 +585,96 @@ async function main() {
     check("a forged payee line (another tenant's agent) is refused — payee and amount come from the waterfall, never the request", forged.r?.success === false && /no_such_payment_line/.test(String(forged.r?.error)), forged.r)
   }
 
+
+  // ══ §M — ONE PAYOUT WRITES THE PAID STATE ONCE (round 3, item 1) ═════════════════════════════════════════════════════════
+  section("§M  one payout writes agent_commissions 'paid' ONCE, and the recorded method survives")
+  const paidWritesOf = () => ((mem() as any).writes ?? []).filter((w: any) => w.table === "agent_commissions" && w.op === "update" && w.payload?.status === "paid" && w.matched > 0).length
+  if (LANE && actions) {
+    const X = EXTRA[0]
+    as(U_BROKER)
+    await drive(() => actions.recordCommissionSettlementPaymentAction({ transactionId: X, edgeKey: `b>team:${T1}`, amountCents: 160_000, method: "wire", paidOn: TODAY, reference: "X0-TEAM" }))
+    const w0 = paidWritesOf()
+    const pay = await drive(() => actions.recordCommissionSettlementPaymentAction({ transactionId: X, edgeKey: `b>agent:${A_AG2}`, amountCents: 640_000, method: "check", paidOn: TODAY, reference: "X0-AGENT" }))
+    const w1 = paidWritesOf()
+    check("COUNTED SEAM: the completed payout writes the earnings record 'paid' EXACTLY ONCE (the tail), and the method it recorded is preserved",
+      pay.r?.success === true && w1 - w0 === 1 && acRow(X)?.status === "paid" && acRow(X)?.payment_method === "check", { writes: w1 - w0, method: acRow(X)?.payment_method, pay: pay.r ?? pay.threw })
+    const w2 = paidWritesOf()
+    const k = await drive(() => kernel.markCommissionPaid({ ctx: ctxFor(U_BROKER, "broker"), commissionId: acRow(EXTRA[1])?.id, brokerageId: B1, method: "ach", paidAt: PAID_AT }))
+    check("COUNTED SEAM: the payout button also writes it once (the same tail; the disbursement lock no longer re-writes a paid row)", k.r?.success === true && paidWritesOf() - w2 === 1 && acRow(EXTRA[1])?.payment_method === "ach", { writes: paidWritesOf() - w2 })
+    // CONTROL: the double write the seam exists to catch — a second 'paid' update of the same row is counted as two.
+    const w3 = paidWritesOf()
+    await (mem() as any).from("agent_commissions").update({ status: "paid", paid_at: PAID_AT }).eq("id", acRow(EXTRA[1])?.id).select("id")
+    check("CONTROL: the counting seam catches a second write of the same paid row", paidWritesOf() - w3 === 1 && paidWritesOf() - w2 === 2)
+  } else check("ONE PAID WRITE [ABSENT AT BASE] the attested door exists", false)
+
+  // ══ §N — the settlement view names who is owed (round 3, item 2) ════════════════════════════════════════════════════════
+  section("§N  ruling 6 — the view names people (inside the tenant), never another agent beside an amount for an agent")
+  if (LANE && actions) {
+    as(U_BROKER)
+    const vb = await drive(() => actions.getCommissionSettlementViewAction({ transactionId: D1 }))
+    const txt = JSON.stringify(vb.r?.rows ?? [])
+    check("the brokerage sees the agent by NAME and the team by NAME (no id prefixes)", /Ann Agent/.test(txt) && /Harbor Team/.test(txt) && !/Agent [0-9a-f]{8}/.test(txt) && !/Team [0-9a-f]{8}/.test(txt), (vb.r?.rows?.[0]?.obligations ?? []).map((o: any) => o.payee))
+    as(U_LEAD)
+    const vl = await drive(() => actions.getCommissionSettlementViewAction({ transactionId: D1 }))
+    check("the team lead sees their team's member by name", /Ann Agent/.test(JSON.stringify(vl.r?.rows ?? [])))
+    as(U_AG2)
+    const va = await drive(() => actions.getCommissionSettlementViewAction())
+    const vaTxt = JSON.stringify(va.r?.rows ?? [])
+    check("NEGATIVE: an agent never receives a teammate's name beside an amount (their own lines say 'You'; Ann / Lena absent)", va.r?.success === true && /"You"/.test(vaTxt) && !/Ann Agent|Lena Lead/.test(vaTxt), vaTxt.slice(0, 300))
+    as(U_AG2)
+    const vaTeammate = await drive(() => actions.getCommissionSettlementViewAction({ transactionId: D1 }))
+    check("NEGATIVE: an agent asking for a teammate's deal by id reads no line and no name", (vaTeammate.r?.rows ?? []).length === 0 && !/Ann Agent/.test(JSON.stringify(vaTeammate.r ?? {})), vaTeammate.r)
+    as(U_X)
+    const vx = await drive(() => actions.getCommissionSettlementViewAction({ transactionId: D1 }))
+    check("NEGATIVE: another tenant reads no line and no name", (vx.r?.rows ?? []).length === 0 && !/Ann Agent|Harbor Team/.test(JSON.stringify(vx.r ?? {})), vx.r)
+    // A payee who CONVERTED AWAY (lane 157E's door leaves the agents row here unlinked + a departure snapshot on the offer).
+    const ag = T("agents").find((a) => a.id === A_AG)!
+    ag.user_id = null; ag.is_active = false
+    T("sponsor_conversion_offers").push({ id: id(), brokerage_id: B1, status: "converted", holds: { departure: { agent_id: A_AG, display_name: "Ann Agent", departed_at: new Date(NOW).toISOString() } } })
+    as(U_BROKER)
+    const vd = await drive(() => actions.getCommissionSettlementViewAction({ transactionId: D1 }))
+    check("a departed payee is still NAMED (lane 157E's agentOfRecordIdentity) and marked 'no longer with this brokerage'", /Ann Agent \(no longer with this brokerage\)/.test(JSON.stringify(vd.r?.rows ?? [])), (vd.r?.rows?.[0]?.obligations ?? []).map((o: any) => o.payee))
+    ag.user_id = U_AG; ag.is_active = true
+  }
+
+  // ══ §O — the graph holds when a person is moved to another tenant (round 3, item 3) ═════════════════════════════════════
+  section("§O  W157-34 — a person moved to another tenant: their commission in the FORMER tenant keeps payee and payer edges")
+  if (LANE && actions) {
+    as(U_BROKER)
+    // An UNPAID team-routed commission in B1: Harbor Team pays every member, from the executed agreements' date.
+    await drive(() => actions.setCommissionPaymentTopologyAction({ topology: "brokerage_to_team__team_to_member_agents", teamId: T1, agreementSignatureId: SIG_AG2, effectiveFrom: AGREEMENT_DATE, reason: "team pays its agents" }))
+    const X = EXTRA[2], P = EXTRA[3]
+    const shapeOf = async (d: string) => {
+      const g = await drive(() => ledger.loadSettlementGraph(mem(), { brokerageId: B1, transactionId: d, today: TODAY }))
+      return JSON.stringify({ o: (g.r?.obligations ?? []).map((o: any) => [o.key, o.payee, o.amountCents, o.route, o.routeTeamId, o.status]), e: (g.r?.edges ?? []).map((e: any) => [e.key, e.payer, e.payee, e.amountCents, e.paidCents]) })
+    }
+    const unpaid0 = await shapeOf(X), paid0 = await shapeOf(P)
+    check("setup: the unpaid commission routes brokerage → team → agent; the paid one (P) is paid", /via_team/.test(unpaid0), unpaid0.slice(0, 200))
+    // (1) lib/kernel/users.ts createOrRepairUserDomainRecords — the person is provisioned into ANOTHER tenant (B2).
+    const users = await load("lib/kernel/users.ts")
+    const u = T("users").find((x) => x.id === U_AG2)!
+    const oldRow = T("agents").find((a) => a.id === A_AG2)!
+    u.brokerage_id = B2
+    const dr = await drive(() => users.createOrRepairUserDomainRecords({ userId: U_AG2, email: "ag2@example.test", firstName: "Bo", lastName: "Seller", userType: "agent", brokerageId: B2, teamId: null, tier: "brokerage", callerUserId: U_X }))
+    const newRow = T("agents").find((a) => a.user_id === U_AG2)
+    check("createOrRepairUserDomainRecords KEEPS the former tenant's agents row in place (unlinked, inactive) and creates a NEW row in the new tenant",
+      oldRow.brokerage_id === B1 && oldRow.user_id === null && !!newRow && newRow.id !== A_AG2 && newRow.brokerage_id === B2, { dr: dr.r ?? dr.threw, old: [oldRow.brokerage_id, oldRow.user_id], next: newRow && [newRow.brokerage_id] })
+    check("W157-34 HOLDS under createOrRepairUserDomainRecords: in the former tenant the same payee, the same payer edges, the same status (unpaid AND paid)", (await shapeOf(X)) === unpaid0 && (await shapeOf(P)) === paid0, { before: unpaid0.slice(0, 160), after: (await shapeOf(X)).slice(0, 160) })
+    // CONTROL: had the row MOVED (the pre-fix behaviour), the former tenant's route is rewritten.
+    oldRow.brokerage_id = B2
+    const moved = await shapeOf(X)
+    oldRow.brokerage_id = B1
+    check("CONTROL: a MOVED agents row rewrites the former tenant's payer edges (the hazard is real, and the comparison sees it)", moved !== unpaid0, moved.slice(0, 160))
+    // restore the person into B1 for the transfer measurement below
+    T("agents").splice(T("agents").indexOf(newRow!), 1); oldRow.user_id = U_AG2; oldRow.is_active = true; u.brokerage_id = B1
+    // (2) lib/kernel/brokerage-transfer.ts — its member step moves the person through lib/kernel/users.ts assignUserToBrokerage.
+    const tr = await drive(() => users.assignUserToBrokerage({ userId: U_AG2, brokerageId: B2, callerUserId: U_X }))
+    const afterTransfer = await shapeOf(X)
+    const holds = tr.r?.success === true && afterTransfer === unpaid0
+    console.log(`  · FINDING (measured, routed — not a pass/fail): the brokerage-transfer member move (lib/kernel/users.ts assignUserToBrokerage, called from lib/kernel/brokerage-transfer.ts) ${holds ? "HOLDS" : "BREAKS the rule: the agents row moves to the target, and the former tenant's unpaid team-routed commission is re-routed"} (row now in ${T("agents").find((a) => a.id === A_AG2)?.brokerage_id === B2 ? "the target" : "the source"})`)
+    oldRow.brokerage_id = B1; u.brokerage_id = B1
+  }
+
   // ══ one calculator ══════════════════════════════════════════════════════════════════════════════════════════════════════
   section("ONE CALCULATOR — the settlement modules read the waterfall's output and price nothing")
   if (LANE) {
@@ -599,7 +690,7 @@ async function main() {
   console.log(failed === 0 ? "WAVE157_F_PASS" : "WAVE157_F_FAIL")
   console.log(`BLIND SPOTS:
   · in-memory client — row security (m1120's policies), the append-only trigger and the CHECKs are NOT executed; the tenant predicates
-    and the gates in TypeScript are what is driven. m1120 is written, not applied: live, every writer refuses by name until it is.
+    and the gates in TypeScript are what is driven. m1120 was applied to the live project on 2026-11-30 and read back by the integrator; nothing here executes against it.
   · Executed agreements are read from contract_signatures 'team_agreement' rows; "who pays" is read from field_values.commission_paid_by —
     an executed paper that states it elsewhere is read as SILENT (the setting then decides within the agreement's authority).
   · Rows written before m1120 carry no team_line_role: those fall back to "paid to the team's lead ⇒ the team's share", named as a finding.

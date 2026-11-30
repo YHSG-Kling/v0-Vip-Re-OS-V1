@@ -193,6 +193,11 @@ export const TENANT_POLICY_SETTINGS_KEYS: Record<string, TenantPolicyDefinition>
   // delegate_to_offices, offices{} }. Read ONLY through lib/gifting/closing-gift-policy.ts loadClosingGiftPolicy; written ONLY by
   // app/actions/closing-gift-policy.ts saveClosingGiftPolicyAction (the principal; an office manager for its own delegated office).
   closing_gift_policy:     { label: "Closing-gift policy (budgeted provider or manual reminder at the final walkthrough)", store: "brokerage_settings.settings", defaultNote: "not configured — no gift is bought and no reminder is created until the principal chooses" },
+  // Wave 157 (157M.3, owner rulings 5 + 7): THE PRE-LISTING PRESELL RELEASE MODE — { base_programme: human_release | autonomous,
+  // likeness: human_release | autonomous_with_consent, unapproved_artifact: send_alternate | hold_touch, postal_kit { enabled,
+  // max_usd_per_kit } }. Read ONLY through lib/listing-presentation/presell-policy.ts loadPresellPolicy (the release proposer, the
+  // drip, the postal-kit step); written ONLY by app/actions/command-center.ts setPrelistingPresellPolicyAction (an approver seat).
+  prelisting_presell:      { label: "Pre-listing presell release (base programme, cloned-likeness videos, unapproved video, postal kit spend)", store: "brokerage_settings.settings", defaultNote: "a person releases the programme and each likeness video; an unapproved video is replaced by a branded card or text; no postal kit is bought" },
 }
 
 /** Real columns that are tenant operating policy. */

@@ -71,6 +71,8 @@ type IdentifyBody = {
   sessionId: string
   email?: string | null
   phone?: string | null
+  /** WAVE 157 (157I): the sealed personal grant a personal link to the tenant's site carried (SITE_LINK_GRANT_PARAM). */
+  grant?: string | null
 }
 
 /** A constant answer. See note 3 above — nothing reads this body. */
@@ -94,9 +96,11 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   const sessionId = typeof body?.sessionId === 'string' ? body.sessionId.trim() : ''
   const email = normalizeVisitorEmail(body?.email)
   const phone = normalizeVisitorPhone(body?.phone)
+  // A sealed grant is opaque text the resolver opens (one verifier); anything absurdly long is not ours.
+  const grant = typeof body?.grant === 'string' && body.grant.length > 0 && body.grant.length <= 4096 ? body.grant : null
 
   if (!sessionId || sessionId.length > 128) return NextResponse.json(OPAQUE_OK)
-  if (!email && !phone) return NextResponse.json(OPAQUE_OK)
+  if (!email && !phone && !grant) return NextResponse.json(OPAQUE_OK)
   // WAVE 157 (lane 157I) — GLOBAL PRIVACY CONTROL. A browser that sends `Sec-GPC: 1` creates no person link (the policy and
   // its "pending counsel" status: VISITOR_PRIVACY_POLICY in the resolver). Checked before any read — nothing is looked up.
   if (readGpcSignal(req.headers)) return NextResponse.json(OPAQUE_OK)
@@ -145,7 +149,18 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   // resolveFirstPartyIdentity (lib/lead-intelligence/visitor-identity-resolver.ts) — the one resolver the consented
   // capture and the personal QR grant also use — which adds the person's own opt-out (a record marked
   // `website_tracking` / `all` is never linked). One `.eq()` per identifier, no filter grammar (note 2).
-  const resolved = await resolveFirstPartyIdentity(supabase, { brokerageId, credential: { kind: 'form_entry', email, phone } })
+  //
+  // A PERSONAL LINK (wave 157, 157I — owner rulings 1–2 "email-link / login"): a link the product placed in the Contact's own
+  // email / SMS, or the signed-in portal's hand-off, carries the SAME sealed per-recipient grant as the personal QR, under the
+  // site-link scope (lib/marketing/tracked-qr.ts SITE_LINK_GRANT_SCOPE) — opened by the same verifier inside the same resolver.
+  // FORWARDING-SAFE: a link proves the mailbox, not the person. A browser already linked returned above (never overwritten);
+  // a grant already bound on ANOTHER browser binds no second one (the binding below is one ledger claim per grant) — the holder
+  // is ambiguous, so nobody is linked. A form entry, when the same beacon carries both, is not consulted: one credential.
+  const sealer = grant ? await (async () => { const c = await import('@/lib/security/secret-crypto'); return { seal: c.encryptSecret, open: c.decryptSecret, isSealed: c.isEncrypted } })() : null
+  const { SITE_LINK_GRANT_SCOPE } = await import('@/lib/marketing/tracked-qr')
+  const resolved = grant && sealer
+    ? await resolveFirstPartyIdentity(supabase, { brokerageId, credential: { kind: 'personal_grant', grant, qrCodeId: SITE_LINK_GRANT_SCOPE, sealer } })
+    : await resolveFirstPartyIdentity(supabase, { brokerageId, credential: { kind: 'form_entry', email, phone } })
   if (!resolved.ok) {
     if (resolved.reason !== 'no_match') console.warn('[track/identify] link suppressed:', resolved.reason)
     return NextResponse.json(OPAQUE_OK)
@@ -179,11 +194,19 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   // visitor row. The receipt names only WHICH kind matched — never the Lead's id (Leads belong to the tenant; CLAUDE.md §5).
   // No key: the early return above (already linked) is this act's own at-most-once. A refusing ledger changes nothing.
   const { withActionLedger } = await import('@/lib/kernel/action-ledger')
+  // ONE BROWSER PER GRANT: a personal link binds the first browser that presents it and no other — its own once-only claim
+  // (lib/lead-intelligence/personal-site-link.ts claimPersonalGrantBinding), made BEFORE the stamp. A second browser (forwarded,
+  // or a second device) is ambiguous and is linked to nobody; a ledger that cannot record refuses too.
+  if (grant) {
+    const { claimPersonalGrantBinding } = await import('@/lib/lead-intelligence/personal-site-link')
+    const bind = await claimPersonalGrantBinding({ brokerageId, visitorId: visitor.id, grant })
+    if (!bind.bound) { console.warn('[track/identify] personal link not bound:', bind.why); return NextResponse.json(OPAQUE_OK) }
+  }
   type Stamp = { stamped: true } | { stamped: false; why: string }
   const stamp = await withActionLedger<Stamp>({
     brokerageId: door.brokerageId ?? brokerageId, action: 'marketing.website_visitor.identify', actor: { type: 'system', userId: null },
     subject: { type: 'website_visitor', id: visitor.id }, riskClass: 'LOW_RISK_WRITE', reasonCode: 'CONVERSATION_RESPONSE',
-    channel: 'web', systemSource: 'website_pixel', detail: { matched: contactId ? 'contact' : 'lead', door: door.basis },
+    channel: 'web', systemSource: 'website_pixel', detail: { matched: contactId ? 'contact' : 'lead', door: door.basis, credential: resolved.credential },
   }, async (): Promise<Stamp> => {
   const { data: stamped, error: updateError } = await supabase
     .from('website_visitors')

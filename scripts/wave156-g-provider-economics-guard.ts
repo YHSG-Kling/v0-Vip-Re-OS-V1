@@ -256,9 +256,15 @@ async function main() {
     const fc = plan({ capability: "owner_contact", materialFields: ["email"], freeCount: { available: true, count: null } })
     check("a free count is asked FIRST — no purchase line", fc.stage === "free_count" && fc.buy.length === 0)
     check("a free count of 0 → nothing to buy", plan({ capability: "owner_contact", materialFields: ["email"], freeCount: { available: true, count: 0 } }).stage === "nothing_found")
-    const dormantAll = { versium: { state: "dormant_pending_rights" }, batchdata: { state: "dormant_survivor" }, peopledata: { state: "dormant_survivor" } }
+    // Wave 157 (157K, ratified D04 "keep proven unique capabilities, no dormant failover" + the integrator's ruling): when NO active
+    // provider serves the capability, a dormant SURVIVOR is the unique provider and keeps working while its survivorDoors are
+    // "owner_confirmation_pending" (said on the decision line); with the doors CLOSED, or only dormant-pending-rights providers, it is held.
+    const dormantAll = { versium: { state: "dormant_pending_rights" }, batchdata: { state: "dormant_survivor", survivorDoors: "closed" }, peopledata: { state: "dormant_survivor", survivorDoors: "closed" } }
     const held = plan({ capability: "owner_contact", materialFields: ["email"], activation: dormantAll })
-    check("no licensed provider → HELD with the reason, nothing bought", held.stage === "held" && held.buy.length === 0 && held.reasons.some((r: string) => /license/.test(r)), held)
+    check("no licensed provider (survivors closed) → HELD with the reason, nothing bought", held.stage === "held" && held.buy.length === 0 && held.reasons.some((r: string) => /licen[cs]e/.test(r)), held)
+    const pendingAll = { versium: { state: "dormant_pending_rights" }, batchdata: { state: "dormant_survivor", survivorDoors: "owner_confirmation_pending" }, peopledata: { state: "dormant_survivor", survivorDoors: "owner_confirmation_pending" } }
+    const uniqueSurvivor = plan({ capability: "owner_contact", materialFields: ["email"], activation: pendingAll })
+    check("no ACTIVE provider, survivors pending → the survivor is the unique provider, bought with 'licence confirmation pending with the owner' (wave 157)", uniqueSurvivor.stage === "buy" && uniqueSurvivor.reasons.some((r: string) => /licence confirmation pending/.test(r)), uniqueSurvivor)
     check("budget unreadable → held (fail closed)", plan({ capability: "owner_contact", materialFields: ["email"], budgetAllowed: null }).stage === "held")
     check("over budget → held", plan({ capability: "owner_contact", materialFields: ["email"], budgetAllowed: false }).stage === "held")
     check("identity insufficient → keep raw evidence, never an asserted person", plan({ capability: "owner_contact", materialFields: ["email"], identitySufficient: false }).stage === "keep_raw_evidence")

@@ -1,5 +1,4 @@
--- WRITTEN, NOT APPLIED (wave 157, lane 157F) — the integrator applies it. Additive: one new table, its indexes, an append-only trigger
--- and row security, plus ONE nullable column on commission_distributions (team_line_role). No existing column or policy changes.
+-- APPLIED LIVE 2026-11-30 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) (wave 157, lane 157F) — applied by the integrator (additive: one new table, its indexes, an append-only trigger and row security, plus one nullable column and its CHECK on commission_distributions; read back: 25 columns, row security on, the trigger present, team_line_role present).
 --
 -- m1120 — THE COMMISSION SETTLEMENT PAYMENTS LEDGER: WHO ACTUALLY PAID WHOM (owner ruling D15, 2026-11-30: "add setting if the
 -- brokerage pays the team and agents or brokerage pays the individual agents and teams and the team pays their agents").
@@ -14,7 +13,7 @@
 -- app/actions/commission-policy/payout-topology.ts (session tenant; finance admin for brokerage legs, the paying team's lead for
 -- team legs). READERS: the same module's loadSettlementGraph (the finance screens, the payout sweep exclusion in
 -- lib/commission/payment-tracker.ts, the team-paid gate in lib/kernel/financial.ts markCommissionPaid / initiateCommissionPayout).
--- Before this is applied every reader treats the table as empty and every writer refuses by name ("m1120 is not applied").
+-- On a database this migration has not reached, every reader treats the table as empty and every writer refuses by name.
 --
 -- Row security: a tenant's finance admins read every row; a team lead reads the rows of the team they lead; an agent reads the rows
 -- paid to them. No authenticated write policy: writes go through the gated service client. Owner-privileged: no (ordinary DDL).

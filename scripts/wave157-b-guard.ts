@@ -98,7 +98,7 @@ registerHooks({
   },
 })
 const load = async (p: string): Promise<any> => { if (!existsSync(join(ROOT, p))) return {}; return import(pathToFileURL(join(ROOT, p)).href) }
-const quiet = async <X,>(fn: () => Promise<X>): Promise<X> => {
+const quiet = async (fn: () => Promise<any>): Promise<any> => {
   const w = console.warn, e = console.error, l = console.log
   console.warn = () => {}; console.error = () => {}; console.log = () => {}
   try { return await fn() } finally { console.warn = w; console.error = e; console.log = l }

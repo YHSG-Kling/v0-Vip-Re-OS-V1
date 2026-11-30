@@ -30,11 +30,13 @@
 // signature, the unsubscribe block and the legal disclosures to whatever body it is
 // given, so a full <html> document would push all three outside the document.
 
-import { LISTING_APPOINTMENT_MIN_LEAD_DAYS } from "./listing-appointment"
+import { LISTING_APPOINTMENT_RULE_PLAIN } from "./listing-appointment"
 import { escapeHtmlBasic as escapeHtml } from "@/lib/format/html"
 
 /** The stored figures, exactly as `home_value_estimates` holds them. */
 export interface HomeValueReportEmailInput {
+  /** The first eligible listing-appointment day in words (lib/home-value/listing-appointment.ts formatFirstEligibleListingDay). */
+  firstEligibleDay?: string | null
   /** Seller's first name, for the greeting. Blank falls back to a neutral opener. */
   firstName: string | null
   /** The subject property as the request recorded it. */
@@ -177,7 +179,7 @@ export function composeHomeValueReportEmail(
   <table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;border:1px solid #C7D2FE;border-radius:10px;background:#EEF2FF;margin:0 0 20px">
     <tr><td style="padding:20px">
       <p style="margin:0 0 8px;font-size:16px;font-weight:700;color:#1E1B4B">Ready to talk about actually selling?</p>
-      <p style="margin:0 0 14px;font-size:14px;color:#3730A3">Book a listing appointment with ${escapeHtml(agent)} — the sit-down where you'll see the pricing strategy and the full marketing plan for ${escapeHtml(addr)}. We schedule these at least ${LISTING_APPOINTMENT_MIN_LEAD_DAYS} days out so there's time to prepare your listing plan properly before we meet.</p>
+      <p style="margin:0 0 14px;font-size:14px;color:#3730A3">Book a listing appointment with ${escapeHtml(agent)} — the sit-down where you'll see the pricing strategy and the full marketing plan for ${escapeHtml(addr)}. We schedule these ${LISTING_APPOINTMENT_RULE_PLAIN}${input.firstEligibleDay ? ` — the earliest is ${escapeHtml(input.firstEligibleDay)}` : ""} so there's time to prepare your listing plan properly before we meet.</p>
       <a href="${escapeHtml(input.listingAppointmentUrl)}" style="display:inline-block;background:#4338CA;color:#FFFFFF;text-decoration:none;padding:11px 20px;border-radius:8px;font-weight:600">Schedule a listing appointment</a>
     </td></tr>
   </table>
@@ -203,7 +205,7 @@ export function composeHomeValueReportEmail(
     ...(input.portalUrl ? [`Open your portal: ${input.portalUrl}`] : []),
     "",
     `READY TO TALK ABOUT SELLING?`,
-    `Book a listing appointment with ${agent} — the sit-down where you'll see the pricing strategy and the full marketing plan for ${addr}. We schedule these at least ${LISTING_APPOINTMENT_MIN_LEAD_DAYS} days out so there's time to prepare your listing plan properly before we meet.`,
+    `Book a listing appointment with ${agent} — the sit-down where you'll see the pricing strategy and the full marketing plan for ${addr}. We schedule these ${LISTING_APPOINTMENT_RULE_PLAIN}${input.firstEligibleDay ? ` — the earliest is ${input.firstEligibleDay}` : ""} so there's time to prepare your listing plan properly before we meet.`,
     `Schedule: ${input.listingAppointmentUrl}`,
     "",
     "This is an estimate for informational purposes, not an appraisal. Actual value depends on condition, upgrades, and what buyers are doing in your neighborhood right now.",

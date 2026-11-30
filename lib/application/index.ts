@@ -61,7 +61,6 @@ export {
 
 // ─── LISTING LIFECYCLE ────────────────────────────────────────────────────────
 export {
-  scheduleListingAppointmentService,
   advanceListingStageService,
   getListingTimelineService,
   getListingTasksService,

@@ -10,8 +10,8 @@
  *      `path:line` the tombstone carries resolves to CODE (not a comment) and one of them carries the survivor's token.
  *      (Wave 157, lane 157O.3: transaction.contingency_cleared joined part A on the owner's D25 ruling — retired onto the deadline
  *      monitor that watches contingency deadlines; its tombstone carries the 157O.3 marker.)
- *   B  OWNER-HELD, DORMANT (case 3): transaction.closing_soon is kept (never deleted without
- *      a survivor) and STILL have no emitter anywhere (fixed-string sweep of app/ lib/ supabase/ — comments stripped, so a
+ *   B  OWNER-HELD, DORMANT (case 3): none left — transaction.closing_soon was ruled by owner D30 and retired onto its survivor
+ *      (wave 157, lane 157N; part A). A held entry would be kept (never deleted without a survivor) and STILL have no emitter anywhere (fixed-string sweep of app/ lib/ supabase/ — comments stripped, so a
  *      tombstone is not an emitter). The day one appears this goes red: the owner question must be answered first.
  *   C  DECIDED AND RECEIPTED (SIMULATED — in-memory PostgREST via scripts/canaries/_harness.ts; the render and the proposal are
  *      counted stubs; the model module is a stub that fails if called; fetch refused and counted): journey.stage_completed /
@@ -51,8 +51,12 @@ const RETIRED: Retired[] = [
   { event: "video.high_engagement", konst: "VIDEO_HIGH_ENGAGEMENT", cores: [[VIDEO, "reactToVideoHighEngagement"]], tokens: ["KernelEvent.VIDEO_HIGH_PERFORMER_DETECTED"] },
   // Wave 157 (lane 157O.3, owner D25): the owner-held dormant consumer retired onto the survivor that watches contingency deadlines.
   { event: "transaction.contingency_cleared", konst: "TRANSACTION_CONTINGENCY_CLEARED", cores: [[LET, "contingencyClearedTasks"]], tokens: ["\"inspection_deadline\"", "raiseMilestoneOverdue"], tomb: "TOMBSTONE (wave 157, lane 157O.3" },
+  // Wave 157 (lane 157N, owner D25 + D30): the owner-held closing-gift consumer retired onto the closing-gift policy door — the
+  // final-walkthrough handoff and the one paid door (its unique reader, the deal's Closing Gift card, was migrated first).
+  { event: "transaction.closing_soon", konst: "TRANSACTION_CLOSING_SOON", cores: [[LET, "scheduleClosingGiftForListing"]], tokens: ["onFinalWalkthroughScheduled", "requestPolicyGiftOrder"], tomb: "TOMBSTONE (wave 157, lane 157N" },
 ]
-const HELD = [{ event: "transaction.closing_soon", konst: "TRANSACTION_CLOSING_SOON" }]
+// Wave 157 (lane 157N): the last owner-held dormant consumer (transaction.closing_soon) was ruled by D30 and retired above.
+const HELD: Array<{ event: string; konst: string }> = []
 
 const reEsc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 /** PURE — a live EVENT_HANDLERS key (comments blanked, strings kept: the key IS a string). */

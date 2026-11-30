@@ -40,6 +40,11 @@ import { PROPOSAL_SUBJECT_KINDS, PROPOSERS, PROPOSAL_AUTHORITY, OWNER_AUTHORITY_
 import { TENANT_POLICY_SETTINGS_KEYS } from "../lib/kernel/tenant-policy"
 import { MAINTENANCE_DOMAINS } from "../lib/kernel/manager-registry"
 
+// Wave 157 (157K round 2): the Versium leg now claims its charge on the action ledger through runPaidEgress (cross-process, one charge per
+// subject and window — proven in scripts/wave157-k-guard.ts §B). This guard proves the leg's OWN rules, so the egress is a pass-through.
+const passEgress = async (_door: unknown, call: () => Promise<any>, judge: (r: any) => { ok: boolean; costUsd?: number }) => { const result = await call(); const j = judge(result); return { ran: true as const, result, ok: j.ok, costUsd: j.costUsd ?? 0, booked: false } }
+
+
 let pass = 0, fail = 0
 const fails: string[] = []
 function check(name: string, cond: boolean, detail?: string) {
@@ -262,7 +267,7 @@ async function main() {
   const { runVersiumContactLeg } = await import("../lib/ai-isa/property-lookup-rail")
   const asked: string[] = []
   const hit = async (output: string) => { asked.push(output); return { ok: true, status: 200, data: { versium: { match_counts: { [output]: 1 }, results: [{ "Email Address": "ana@example.com" }] } } } }
-  const legDeps = { call: hit as never, meter: async () => undefined, checkBudget: async () => ({ allowed: true }), allocationPolicy: async () => ({ enrichment_max_usd_per_decision: 1 }) }
+  const legDeps = { egress: passEgress as never, call: hit as never, meter: async () => undefined, checkBudget: async () => ({ allowed: true }), allocationPolicy: async () => ({ enrichment_max_usd_per_decision: 1 }) }
   const identity = { firstName: "Ana", lastName: "Owner", city: "Austin", state: "TX" }
   const noImpact = await runVersiumContactLeg({ brokerageId: B, stage: "contact", identity, hasEmail: false, hasPhone: false, systemSource: "proof", decision: "valuation" }, legDeps)
   check("D5 the Versium leg buys NOTHING for a decision no missing field can change (no call, $0, skipped no_decision_impact)", !noImpact.answered && noImpact.cost === 0 && asked.length === 0 && /^no_decision_impact/.test(noImpact.skipped ?? ""), noImpact.skipped ?? "")

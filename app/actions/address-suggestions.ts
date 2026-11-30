@@ -19,6 +19,7 @@
 
 // Aliased AS requireCaller — the repo convention for the agent-resolving gate (lib/auth/require-caller.ts:183):
 // every call site keeps reading `await requireCaller()`, which is also what test:provider-adapter pins.
+import { handleError } from "@/lib/errors"
 import { requireCallerWithAgent as requireCaller } from "@/lib/auth/require-caller"
 import { suggestAddressesDetailed, type AddressSuggestion } from "@/lib/external/nominatim-geocode"
 import { trackVendorUsageService } from "@/lib/vendor-governance/track-vendor-usage"
@@ -59,7 +60,7 @@ export async function suggestAddresses(query: string): Promise<AddressSuggestion
   }
 
   if (probe.outcome === "unreachable") {
-    return { ok: false, suggestions: [], outcome: "unreachable", error: probe.error ?? "address lookup unavailable" }
+    return { ok: false, suggestions: [], outcome: "unreachable", error: handleError(probe.error ?? "address lookup unavailable", "address-suggestions.lookup").error }
   }
   return { ok: true, suggestions: probe.value ?? [], outcome: probe.outcome }
 }

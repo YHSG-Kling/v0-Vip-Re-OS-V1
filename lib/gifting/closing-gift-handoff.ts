@@ -29,6 +29,7 @@
 
 import {
   CLOSING_GIFT_POLICY_KEY,
+  closingGiftPeriodEnd,
   closingGiftPeriodStart,
   closingGiftPolicyScope,
   decideAttestedGiftPurchase,
@@ -286,7 +287,8 @@ export interface PolicyGiftOrderInput {
   /** A step / model may only NARROW (lower cap, or force review). Never a payee, a vendor or a higher amount. */
   narrow?: { amountCapUsd?: number | null; autoPay?: boolean | null }
   /** A session approver's approval of the review item's exact amount (verified again here). */
-  approval?: { approverUserId: string; amountUsd: number } | null
+  /** `proposedAt` (round 3): when the review item was proposed — the approval expires at the end of that spending period. */
+  approval?: { approverUserId: string; amountUsd: number; proposedAt?: string | null } | null
 }
 
 async function approverIsAuthorized(svc: Svc, brokerageId: string, policy: ClosingGiftPolicyBody, userId: string): Promise<boolean> {
@@ -355,11 +357,12 @@ export async function requestPolicyGiftOrder(svc: Svc, input: PolicyGiftOrderInp
     row = ((rows ?? []) as Array<Record<string, any>>)[0] ?? null
   }
 
-  let vendor: { id: string; name: string | null; is_active: boolean | null; brokerage_id: string } | null = null
+  type GiftVendorRow = { id: string; name: string | null; is_active: boolean | null; brokerage_id: string }
+  let vendor: GiftVendorRow | null = null
   if (policy.providerVendorId) {
     const { data: v, error } = await svc.from("gift_vendors").select("id, name, is_active, brokerage_id").eq("id", policy.providerVendorId).eq("brokerage_id", B).maybeSingle()
     if (error) return { outcome: "unreadable", reason: `the authorized gift vendor could not be read (${error.message})` }
-    vendor = (v as typeof vendor) ?? null
+    vendor = (v as GiftVendorRow | null) ?? null
   }
   const adapter = vendor ? await (await import("./gift-provider")).giftProviderFor({ id: vendor.id, name: vendor.name, brokerageId: B }) : null
 
@@ -392,9 +395,31 @@ export async function requestPolicyGiftOrder(svc: Svc, input: PolicyGiftOrderInp
     vendor: vendor ? { id: vendor.id, isActive: vendor.is_active !== false, brokerageMatches: vendor.brokerage_id === B } : null,
     recipient: { exists: !!c, optedOut: recipientOptedOut(c), hasAddress: !!recipientAddress(c), addressVerified: c?.mailing_address_verified === true },
     proposedAmountUsd: proposed, narrow: input.narrow ?? undefined, periodSpentUsd: spend.spent,
-    approval: input.approval ? { approvedBy: input.approval.approverUserId, amountUsd: input.approval.amountUsd, byAuthorizedApprover: await approverIsAuthorized(svc, B, policy, input.approval.approverUserId) } : null,
+    approval: input.approval ? {
+      approvedBy: input.approval.approverUserId, amountUsd: input.approval.amountUsd, byAuthorizedApprover: await approverIsAuthorized(svc, B, policy, input.approval.approverUserId),
+      expiresAt: input.approval.proposedAt ? closingGiftPeriodEnd(policy.period, new Date(input.approval.proposedAt)) : null,
+    } : null,
+    nowIso: new Date().toISOString(),
   })
   const itemTitle = pick?.title ?? "Closing gift"
+
+  // A DECISION THAT DOES NOT BUY STILL LEAVES A DECISION ROW (round 3; OS-CONSTITUTION law 5). The allow path's own receipt is
+  // runPaidEgress's ledger row (policy ref, approval basis, idempotency key) — not duplicated here. needs_review / hold / refuse
+  // are recorded through the ledger's non-action helper (the one writer of a decision row), once per (deal, verdict, reason).
+  if (decision.verdict !== "allow" && deal) { // (no deal in THIS tenant → nothing to record against: another tenant naming a deal id leaves no row)
+    const { recordNonAction } = await import("@/lib/kernel/action-ledger")
+    const code = decision.verdict === "needs_review" ? "review" : decision.code
+    await recordNonAction({
+      brokerageId: B, domain: "reputation", decision: decision.verdict === "refuse" ? "do_nothing" : "wait",
+      actor: input.approval ? { type: "user", userId: input.approval.approverUserId } : DEAL_COORDINATOR,
+      subject: { type: "transaction", id: T, ref: "closing_gift" }, policyKey: CLOSING_GIFT_POLICY_KEY,
+      reasonCode: "TRANSACTION_MILESTONE", reasonDetail: decision.reason.slice(0, 900),
+      idempotencyKey: `${idempotencyKey}:decision:${decision.verdict}:${code}${decision.verdict === "needs_review" ? `:${decision.amountUsd.toFixed(2)}` : ""}`,
+      systemSource: "closing_gift_handoff",
+      detail: { verdict: decision.verdict, code, trigger: input.trigger, ...(decision.verdict === "needs_review" ? { amount_usd: decision.amountUsd } : {}) },
+      nextTrigger: decision.verdict === "needs_review" ? { kind: "human", detail: "the gift approver approves the exact amount" } : { kind: "none" },
+    }, { client: svc as never })
+  }
 
   if (decision.verdict === "refuse" || decision.verdict === "hold") {
     // A visible setup / action task on the deal — nothing ordered, nothing charged.
@@ -429,6 +454,15 @@ export async function requestPolicyGiftOrder(svc: Svc, input: PolicyGiftOrderInp
     // ARRANGED — by a person. ONE task on the deal names the client, the tenant's vendor, the approved amount and the due
     // date; the purchase they make is recorded on the deal (recordAttestedGiftPurchase) and booked once against the caps.
     const due = dueBeforeClosing(deal, null)
+    // Allowed, yet NOT bought by the platform: that too is a decision row (round 3), so "why was nothing ordered" has an answer.
+    const { recordNonAction } = await import("@/lib/kernel/action-ledger")
+    await recordNonAction({
+      brokerageId: B, domain: "reputation", decision: "wait", actor: input.approval ? { type: "user", userId: input.approval.approverUserId } : DEAL_COORDINATOR,
+      subject: { type: "transaction", id: T, ref: "closing_gift" }, policyKey: CLOSING_GIFT_POLICY_KEY, reasonCode: "TRANSACTION_MILESTONE",
+      reasonDetail: `Allowed up to $${decision.amountUsd.toFixed(2)} (${decision.approvalBasis}), but ${vendor.name ?? "the vendor"} has no connected ordering integration — a person buys it and records the purchase.`,
+      idempotencyKey: `${idempotencyKey}:decision:wait:provider_not_connected:${decision.amountUsd.toFixed(2)}`, systemSource: "closing_gift_handoff",
+      detail: { verdict: "allow", code: "provider_not_connected", amount_usd: decision.amountUsd }, nextTrigger: { kind: "human", detail: "the deal's TC / agent buys the gift and records the purchase" },
+    }, { client: svc as never })
     const giftId = await writeGiftRow(svc, B, row?.id ?? null, {
       brokerage_id: B, agent_id: deal.agentId, contact_id: deal.recipientId, transaction_id: T, occasion: input.occasion,
       gift_type: pick?.key ?? "closing_gift", gift_name: itemTitle, gift_description: pick?.whyThisFits ?? itemTitle,
@@ -642,12 +676,22 @@ export type AttestedPurchaseOutcome =
 export async function recordAttestedGiftPurchase(svc: Svc, a: {
   brokerageId: string; transactionId: string; attestedByUserId: string
   vendorName: string; actualCostUsd: number; purchasedOn: string; receiptRef: string
+  /** Round 3: the receipt FILE, uploaded through the one deal-document writer (uploadClosingGiftReceipt) — the text is the fallback. */
+  receiptDocumentId?: string | null
 }): Promise<AttestedPurchaseOutcome> {
   const B = a.brokerageId, T = a.transactionId
   if (!a.attestedByUserId) return { outcome: "refused", code: "no_actor", reason: "No person to attest the purchase." }
   if (!String(a.vendorName ?? "").trim()) return { outcome: "refused", code: "no_vendor", reason: "Name the vendor you bought from." }
   if (!ymd(a.purchasedOn)) return { outcome: "refused", code: "no_date", reason: "Give the purchase date (YYYY-MM-DD)." }
-  if (!String(a.receiptRef ?? "").trim()) return { outcome: "refused", code: "no_receipt", reason: "Attach or reference the receipt / order confirmation." }
+  // The receipt: an uploaded file of THIS deal in THIS tenant (verified), else the text reference.
+  let receipt = String(a.receiptRef ?? "").trim()
+  if (a.receiptDocumentId) {
+    const { data: doc, error: docErr } = await svc.from("documents").select("id").eq("id", a.receiptDocumentId).eq("brokerage_id", a.brokerageId).eq("transaction_id", a.transactionId).maybeSingle()
+    if (docErr) return { outcome: "refused", code: "unreadable", reason: "The receipt file could not be checked — nothing was recorded." }
+    if (!doc) return { outcome: "refused", code: "receipt_not_on_deal", reason: "That receipt file is not on this deal — upload it again from the deal." }
+    receipt = `document ${a.receiptDocumentId}${receipt ? ` (${receipt})` : ""}`
+  }
+  if (!receipt) return { outcome: "refused", code: "no_receipt", reason: "Attach the receipt file, or type the order number / receipt link." }
   const amount = Math.round(Number(a.actualCostUsd) * 100) / 100
   const loaded = await loadClosingGiftPolicy(svc, B)
   if (!loaded.ok) return { outcome: "refused", code: "unreadable", reason: loaded.error }
@@ -663,6 +707,7 @@ export async function recordAttestedGiftPurchase(svc: Svc, a: {
   if (error) return { outcome: "refused", code: "unreadable", reason: `the deal's gift record could not be read (${error.message})` }
   const row = ((rows ?? []) as Array<{ id: string; status: string | null }>)[0] ?? null
   if (row?.status === "purchased_attested") return { outcome: "booked", giftId: row.id, amountUsd: amount, replay: true }
+  if (row?.status === "purchase_declined" || row?.status === "purchase_awaiting_approval") return { outcome: "refused", code: row.status, reason: row.status === "purchase_declined" ? "This purchase was already recorded and the brokerage declined to book it against the gift budget — talk to the gift approver." : "This purchase is already recorded and waiting for the gift approver." }
   if (row && ["ordering", "outcome_unknown", "ordered", "confirmed", "shipped", "delivered"].includes(String(row.status))) {
     return { outcome: "refused", code: "already_gifted", reason: `This deal's gift is already ${String(row.status).replace(/_/g, " ")} through the provider — no second purchase is recorded.` }
   }
@@ -670,7 +715,7 @@ export async function recordAttestedGiftPurchase(svc: Svc, a: {
   if (!spend.ok) return { outcome: "refused", code: "unreadable", reason: spend.error }
   const decision = decideAttestedGiftPurchase({ policy, amountUsd: amount, periodSpentUsd: spend.spent, dealLost: deal.lost, approval: null })
   if (decision.verdict === "refuse") return { outcome: "refused", code: decision.code, reason: decision.reason }
-  const evidence = `Attested purchase OUTSIDE the platform by ${a.attestedByUserId} on ${ymd(a.purchasedOn)}: ${a.vendorName.trim()}, $${amount.toFixed(2)}, receipt ${a.receiptRef.trim()}.`
+  const evidence = `Attested purchase OUTSIDE the platform by ${a.attestedByUserId} on ${ymd(a.purchasedOn)}: ${a.vendorName.trim()}, $${amount.toFixed(2)}, receipt ${receipt}.`
   const patch = {
     brokerage_id: B, agent_id: deal.agentId, contact_id: deal.recipientId, transaction_id: T, occasion: "closing", source: CLOSING_GIFT_SOURCE,
     vendor_name: a.vendorName.trim(), actual_cost: amount, sent_at: ymd(a.purchasedOn), delivery_notes: evidence, updated_at: new Date().toISOString(),
@@ -716,4 +761,57 @@ export async function approveAttestedGiftPurchase(svc: Svc, a: { brokerageId: st
   if (uErr || !upd || upd.length === 0) return { outcome: "refused", code: "not_written", reason: "The approval was not recorded." }
   await bookAttested(svc, { B, T: gift.transaction_id, deal: d.deal, policy, giftId: gift.id, amount, evidence, assignee: await dealAssignee(svc, B, gift.transaction_id) })
   return { outcome: "booked", giftId: gift.id, amountUsd: amount, replay: false }
+}
+
+/**
+ * Round 3: the approver DECLINES an over-cap attested purchase. The person already paid — so the record says exactly that: the
+ * purchase stays recorded as made by them, the brokerage declined to book it against the closing-gift budget, nothing is booked
+ * to the account's expenses, and the task tells them whom to talk to. A decision row records the decline.
+ */
+export async function declineAttestedGiftPurchase(svc: Svc, a: { brokerageId: string; giftId: string; declinedByUserId: string; reason: string | null }): Promise<{ ok: true } | { ok: false; error: string }> {
+  const B = a.brokerageId
+  const { data: g, error } = await svc.from("client_gifts").select("id, status, transaction_id, actual_cost, vendor_name, delivery_notes").eq("id", a.giftId).eq("brokerage_id", B).eq("source", CLOSING_GIFT_SOURCE).maybeSingle()
+  if (error) return { ok: false, error: "The purchase could not be read." }
+  const gift = g as { id: string; status: string | null; transaction_id: string | null; actual_cost: number | null; vendor_name: string | null; delivery_notes: string | null } | null
+  if (!gift || gift.status !== "purchase_awaiting_approval" || !gift.transaction_id) return { ok: false, error: "That purchase is not waiting for approval in your account." }
+  const amount = Number(gift.actual_cost ?? 0)
+  const loaded = await loadClosingGiftPolicy(svc, B)
+  const d = await loadGiftDeal(svc, B, gift.transaction_id)
+  const contactWho = loaded.ok && loaded.policy.approverUserId ? "the account's gift approver" : "the account principal"
+  const why = a.reason?.trim() ? ` Reason: ${a.reason.trim()}.` : ""
+  const truth = `The $${amount.toFixed(2)} purchase from ${gift.vendor_name ?? "the vendor"} stays recorded as made by the person who bought it; the brokerage declined to book it against the closing-gift budget (declined by ${a.declinedByUserId}).${why} Nothing was booked to the account's expenses — talk to ${contactWho} about reimbursement.`
+  const { data: upd, error: uErr } = await svc.from("client_gifts").update({ status: "purchase_declined", delivery_notes: `${gift.delivery_notes ?? ""} ${truth}`.trim(), updated_at: new Date().toISOString() })
+    .eq("id", gift.id).eq("brokerage_id", B).eq("status", "purchase_awaiting_approval").select("id")
+  if (uErr || !upd || upd.length === 0) return { ok: false, error: "The decline was not recorded." }
+  const { recordNonAction } = await import("@/lib/kernel/action-ledger")
+  await recordNonAction({
+    brokerageId: B, domain: "reputation", decision: "do_nothing", actor: { type: "user", userId: a.declinedByUserId },
+    subject: { type: "transaction", id: gift.transaction_id, ref: "closing_gift" }, policyKey: CLOSING_GIFT_POLICY_KEY, reasonCode: "TRANSACTION_MILESTONE",
+    reasonDetail: truth.slice(0, 900), idempotencyKey: `closing-gift-purchase-declined:${B}:${gift.id}`, systemSource: "closing_gift_handoff",
+    detail: { gift_id: gift.id, amount_usd: amount, code: "attested_purchase_declined" }, nextTrigger: { kind: "none" },
+  }, { client: svc as never })
+  if (d.ok && d.deal) {
+    await upsertClosingGiftTask(svc, { brokerageId: B, transactionId: gift.transaction_id, dueDate: null, assignedUserId: await dealAssignee(svc, B, gift.transaction_id), status: "completed", why: "attested purchase declined for the budget",
+      title: `Closing gift for ${d.deal.clientName} — bought; not booked to the gift budget`, description: truth })
+  }
+  return { ok: true }
+}
+
+/**
+ * Round 3: the RECEIPT FILE for a closing-gift purchase, through THE ONE deal-document writer (lib/documents/deal-document-store.ts
+ * storeDealDocument — the bucket and the path are built there from server-side facts; nothing in the request names either). The
+ * caller (the deal page's upload route) resolved the session and ran the size gate; the seat must work THIS deal (decideDealDesk).
+ */
+export async function uploadClosingGiftReceipt(svc: Svc, actor: { userId: string; brokerageId: string; userType: string | null }, input: { transactionId: string; file: { name: string; type: string; bytes: Uint8Array } }): Promise<{ ok: true; documentId: string } | { ok: false; status: number; error: string }> {
+  const { decideDealDesk } = await import("@/lib/transactions/role-guard")
+  const desk = await decideDealDesk({ userId: actor.userId, role: (actor.userType ?? "") as never, brokerageId: actor.brokerageId, transactionId: input.transactionId })
+  if (!desk.allowed) return { ok: false, status: 403, error: desk.reason }
+  const d = await loadGiftDeal(svc, actor.brokerageId, input.transactionId)
+  if (!d.ok) return { ok: false, status: 500, error: d.error }
+  if (!d.deal) return { ok: false, status: 404, error: "That deal is not on file for your account." }
+  const { storeDealDocument } = await import("@/lib/documents/deal-document-store")
+  return storeDealDocument(svc, {
+    brokerageId: actor.brokerageId, contactId: d.deal.recipientId, transactionId: input.transactionId, file: input.file,
+    documentType: "closing_gift_receipt", uploadedBy: actor.userId, orphanReason: "closing_gift_receipt_sign_failed",
+  })
 }

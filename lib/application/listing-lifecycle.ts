@@ -241,148 +241,108 @@ async function resolveHistoryActorUserId(
   return sameTenant.id as string
 }
 
-export async function scheduleListingAppointmentService(
-  params: {
-    listing_id: string
-    contact_id: string
-    appointment_date: string
-    appointment_time: string
-    notes?: string
-    /** "zoom" → attempt a REAL Zoom meeting on the booking agent's connected
-     *  scope (agent → team → brokerage). Honest in-person default otherwise. */
-    meeting_mode?: "zoom" | "in_person"
-  },
-  agentId: string,
-  brokerageId: string
-) {
-  const supabase = await createClient()
-
-  // The seller listing-presentation appointment is a FIRST-CLASS calendar event
-  // (flows to the agent's daily briefing, calendar view, and Google sync), with the
-  // listing carrying the denormalized time + a FK to the event for the listing card.
-  // (Previously written to phantom listings.appointment_date/_time/notes — silently failed.)
-  const appointmentAt = new Date(`${params.appointment_date}T${params.appointment_time}`).toISOString()
-
-  // THE ONE LEAD-TIME POLICY (wave 157, lane 157M.1). Measured at base 968ce599: the listing consult (and the agent's voice
-  // assistant, whose schedule_appointment command lands here) booked at any time. Judged in the LISTING's market zone. This
-  // door carries no short-notice exception — an exception needs the agent's explicit acknowledgment, which only the agent
-  // calendar door takes (a voice command or a model-filled field can never supply it).
-  const { data: lstForZone, error: lstZoneErr } = await supabase
-    .from("listings").select("state").eq("id", params.listing_id).eq("brokerage_id", brokerageId).maybeSingle()
-  if (lstZoneErr) throw new Error(`Could not read the listing to schedule this appointment: ${lstZoneErr.message}`)
-  const leadPolicy = await import("@/lib/home-value/listing-appointment")
-  const apptZone = leadPolicy.resolveListingAppointmentTimeZone({ propertyState: (lstForZone as { state?: string | null } | null)?.state ?? null })
-  const leadDecision = leadPolicy.decideListingAppointmentBooking({ startAt: appointmentAt, timeZone: apptZone.zone, zoneSource: apptZone.source })
-  if (!leadDecision.ok) throw new Error(leadDecision.message)
-  const leadTimeStamp = leadPolicy.listingAppointmentPolicyStamp(leadDecision, new Date(), "listing_consult")
-
-  // ── Zoom branch (additive, round 39) — never blocks the booking ────────────
-  let zoomLocation: string | null = null
-  let zoomMetadata: Record<string, unknown> = {}
-  if (params.meeting_mode === "zoom") {
-    try {
-      const { ensureZoomMeetingForAppointment } = await import("@/lib/connections/zoom")
-      const { connectionScopeForUserType } = await import("@/lib/connections/field-spec")
-      const { createServiceClient } = await import("@/lib/supabase/service")
-      const svc = createServiceClient()
-      // TENANT SCOPE: `svc` is a service-role client and bypasses RLS, so the
-      // booker lookup carries the brokerage explicitly. A refused read used to
-      // fall through to an empty user_type and silently pick the wrong Zoom
-      // host scope.
-      // platform_role rides along (§4): a platform-staff booker resolves to the
-      // platform host scope only through BOTH identity columns.
-      const { data: booker, error: bookerError } = await svc
-        .from("users").select("user_type, platform_role, team_id, brokerage_id")
-        .eq("id", agentId).eq("brokerage_id", brokerageId).maybeSingle()
-      if (bookerError) throw new Error(`booker lookup failed: ${bookerError.message}`)
-      const scope = connectionScopeForUserType(
-        (booker?.user_type as string) ?? "",
-        (booker?.platform_role as string | null) ?? null,
-      ).scope
-      const start = new Date(appointmentAt)
-      const outcome = await ensureZoomMeetingForAppointment(svc, {
-        host: {
-          scope: scope as any,
-          agentUserId: agentId,
-          teamId: (booker?.team_id as string | null) ?? null,
-          brokerageId: (booker?.brokerage_id as string | null) ?? brokerageId,
-        },
-        topic: "Listing Appointment",
-        startAt: start,
-        endAt: new Date(start.getTime() + 60 * 60_000),
-      })
-      if (outcome.created) {
-        zoomLocation = outcome.joinUrl
-        zoomMetadata = {
-          zoom: {
-            meeting_id: outcome.meetingId,
-            join_url: outcome.joinUrl,
-            start_url: outcome.startUrl,
-            host_owner_type: outcome.hostOwnerType,
-            host_owner_id: outcome.hostOwnerId,
-          },
-        }
-      } else {
-        zoomMetadata = { zoom_outcome: { created: false, reason: outcome.reason, detail: outcome.detail } }
-      }
-    } catch (e: any) {
-      zoomMetadata = { zoom_outcome: { created: false, reason: "api_error", detail: e?.message ?? "Zoom lane error" } }
-    }
-  }
-
-  const { data: calEvent, error: calErr } = await supabase
-    .from("calendar_events")
-    .insert({
-      brokerage_id: brokerageId,
-      entity_type: "listing",
-      entity_id: params.listing_id,
-      event_type: "listing_appointment",
-      start_at: appointmentAt,
-      is_system_generated: false,
-      // agent_user_id lets the Zoom transcript lane resolve the agent later.
-      agent_user_id: agentId,
-      ...(zoomLocation ? { location: zoomLocation } : {}),
-      ...(apptZone.source === "fallback" ? {} : { timezone_name: apptZone.zone }),
-      metadata: { contact_id: params.contact_id, agent_id: agentId, notes: params.notes ?? null, ...zoomMetadata, lead_time_policy: leadTimeStamp },
+/**
+ * The Zoom meeting for a listing appointment on the booker's connected scope (agent → team → brokerage). Never blocks a
+ * booking: a scope with no Zoom (or an API error) returns the honest outcome in `metadata.zoom_outcome` and no location.
+ */
+export async function ensureListingAppointmentZoom(
+  agentUserId: string,
+  brokerageId: string,
+  startAt: Date,
+): Promise<{ location: string | null; metadata: Record<string, unknown> }> {
+  try {
+    const { ensureZoomMeetingForAppointment } = await import("@/lib/connections/zoom")
+    const { connectionScopeForUserType } = await import("@/lib/connections/field-spec")
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const svc = createServiceClient()
+    // TENANT SCOPE: the service client bypasses RLS, so the booker lookup carries the brokerage; platform_role rides along (§4).
+    const { data: booker, error: bookerError } = await svc
+      .from("users").select("user_type, platform_role, team_id, brokerage_id")
+      .eq("id", agentUserId).eq("brokerage_id", brokerageId).maybeSingle()
+    if (bookerError) throw new Error(`booker lookup failed: ${bookerError.message}`)
+    const scope = connectionScopeForUserType((booker?.user_type as string) ?? "", (booker?.platform_role as string | null) ?? null).scope
+    const outcome = await ensureZoomMeetingForAppointment(svc, {
+      host: { scope: scope as any, agentUserId, teamId: (booker?.team_id as string | null) ?? null, brokerageId: (booker?.brokerage_id as string | null) ?? brokerageId },
+      topic: "Listing Appointment",
+      startAt,
+      endAt: new Date(startAt.getTime() + 60 * 60_000),
     })
-    .select("id")
-    .single()
-  if (calErr) throw calErr
-
-  // FOUND 2026-09-09 by scripts/lifecycle-lib-defects-simulator.ts once
-  // d1.both-stage-writers-are-gated DERIVED its writer list from the source instead
-  // of a hand-kept pair: this was a THIRD writer of listings.lifecycle_stage that ran
-  // no gate and pinned no tenant. The booking itself must still land (a seller who
-  // re-books from CMA_GENERATION is not "advancing"), so only the STAGE write is
-  // gated: it moves to APPOINTMENT_SET when the table admits the edge and is left
-  // alone otherwise — never regressed, never invented.
-  const gate = await requireListingStageAdvance(supabase, params.listing_id, "APPOINTMENT_SET")
-  if (!gate.ok) {
-    console.warn(`[scheduleListingAppointmentService] listing ${params.listing_id}: appointment booked, lifecycle_stage left as-is — ${gate.error}`)
+    if (outcome.created) {
+      return { location: outcome.joinUrl, metadata: { zoom: { meeting_id: outcome.meetingId, join_url: outcome.joinUrl, start_url: outcome.startUrl, host_owner_type: outcome.hostOwnerType, host_owner_id: outcome.hostOwnerId } } }
+    }
+    return { location: null, metadata: { zoom_outcome: { created: false, reason: outcome.reason, detail: outcome.detail } } }
+  } catch (e: any) {
+    return { location: null, metadata: { zoom_outcome: { created: false, reason: "api_error", detail: e?.message ?? "Zoom lane error" } } }
   }
+}
+
+/**
+ * THE LISTING SIDE OF A BOOKED LISTING APPOINTMENT (merged from the retired service). The listing carries the denormalized time
+ * and a link to the calendar row (the listing card, the prep chain's lookup, the ROI ledger and the lifecycle award read them).
+ * Only the STAGE write is gated (requireListingStageAdvance): it moves to APPOINTMENT_SET when the table admits the edge and is
+ * left alone otherwise — never regressed, never invented. Tenant-pinned; a zero-row update is a refusal (§3).
+ */
+export async function recordListingAppointmentOnListing(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  input: { listingId: string; brokerageId: string; appointmentAt: string; notes?: string | null; calendarEventId: string },
+): Promise<{ ok: true; stageAdvanced: boolean } | { ok: false; error: string }> {
+  const gate = await requireListingStageAdvance(supabase, input.listingId, "APPOINTMENT_SET")
+  if (!gate.ok) console.warn(`[recordListingAppointmentOnListing] listing ${input.listingId}: appointment booked, lifecycle_stage left as-is — ${gate.error}`)
   const { data, error } = await supabase
     .from("listings")
     .update({
-      appointment_at:       appointmentAt,
-      appointment_notes:    params.notes ?? null,
-      appointment_event_id: calEvent.id,
+      appointment_at:       new Date(input.appointmentAt).toISOString(),
+      appointment_notes:    input.notes ?? null,
+      appointment_event_id: input.calendarEventId,
       ...(gate.ok ? { lifecycle_stage: "APPOINTMENT_SET" } : {}),
       updated_at:           new Date().toISOString(),
     })
-    .eq("id", params.listing_id)
-    .eq("brokerage_id", brokerageId)
-    .select()
-    .single()
-
-  if (error) throw error
-
-  // NOTE: orchestration (the listing-appt-prep chain: CMA → presentation → chapter videos → drip →
-  // pre-listing postcard) is triggered explicitly by the scheduleListingAppointment server action via
-  // triggerChainsForEvent("listing.appointment_set"), which carries the listing's property_data. This
-  // service used to emit a separate logListingAppointmentSet('listing_appointment_scheduled') event
-  // that matched NO chain/handler — removed (drift consolidated onto the single canonical trigger).
-  return { success: true, listing: data, appointmentEventId: calEvent.id }
+    .eq("id", input.listingId)
+    .eq("brokerage_id", input.brokerageId)
+    .select("id")
+  if (error) return { ok: false, error: `The listing was not updated with the appointment: ${error.message}` }
+  if (!data || data.length === 0) return { ok: false, error: "The listing was not updated with the appointment (not found in your brokerage)" }
+  return { ok: true, stageAdvanced: gate.ok }
 }
+
+/**
+ * A RESCHEDULED or CANCELLED listing appointment keeps the listing in step (wave 157, lane 157O.3 — W157-40 negative: "an
+ * appointment changed but the listing / its readers left stale"). Only the listing whose appointment_event_id IS this calendar
+ * row is touched (tenant-pinned): a reschedule moves listings.appointment_at; a cancel clears appointment_at, appointment_notes
+ * and appointment_event_id, so the ROI ledger stops counting it, the prep chain's listing lookup no longer finds a dead row,
+ * and the lifecycle award has no appointment evidence. The lifecycle STAGE is NOT moved back on a cancel: the stage table has
+ * no governed edge out of APPOINTMENT_SET other than the listing's own exit stages, and inventing one would be an ungated stage
+ * writer (§6) — the agent re-books (which keeps the stage) or advances / withdraws the listing through advanceListingStage.
+ * A booking with no listing link is "none" (nothing to keep in step), never a failure.
+ */
+export async function syncListingAppointmentChange(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  input: { brokerageId: string; calendarEventId: string; change: "rescheduled" | "cancelled"; appointmentAt?: string | null },
+): Promise<{ ok: true; listingsUpdated: number } | { ok: false; error: string }> {
+  const patch = input.change === "rescheduled"
+    ? (input.appointmentAt ? { appointment_at: new Date(input.appointmentAt).toISOString(), updated_at: new Date().toISOString() } : null)
+    : { appointment_at: null, appointment_notes: null, appointment_event_id: null, updated_at: new Date().toISOString() }
+  if (!patch) return { ok: false, error: "A rescheduled appointment needs its new time" }
+  const { data, error } = await supabase
+    .from("listings")
+    .update(patch)
+    .eq("appointment_event_id", input.calendarEventId)
+    .eq("brokerage_id", input.brokerageId)
+    .select("id")
+  if (error) return { ok: false, error: `The listing was not kept in step with the ${input.change} appointment: ${error.message}` }
+  return { ok: true, listingsUpdated: Array.isArray(data) ? data.length : 0 }
+}
+
+// TOMBSTONE (wave 157, lane 157O.3 — CLAUDE.md §1 case 1, owner D25 merge-before-retire, W157-40): scheduleListingAppointmentService
+// (listing_id, contact_id, date, time, notes, meeting_mode) lived here, behind the uncalled door app/actions/listing-lifecycle.ts
+// scheduleListingAppointment. SURVIVOR: app/actions/ai-calendar-management.ts:97 createAppointment (the agent calendar and the
+// listing-consultation scheduler). Its unique capabilities were MERGED onto the survivor first, as the three exports below that
+// the survivor calls: the listing-side writes (recordListingAppointmentOnListing — the gated stage → APPOINTMENT_SET,
+// appointment_at / appointment_notes / appointment_event_id, tenant-pinned and counted), the Zoom meeting on the booker's scope
+// (ensureListingAppointmentZoom), and — new, the old service never had it — keeping those listing fields in step when the
+// appointment is RESCHEDULED or CANCELLED (syncListingAppointmentChange). The lead-time decision is the survivor's ONE call to
+// lib/home-value/listing-appointment.ts decideListingAppointmentBooking, judged in the LISTING's market zone (as this service did).
+// Proof: scripts/wave157-o3-guard.ts §40 (parity probe on create / reschedule / cancel).
 
 // markListingSignedService + markListingLiveService were RETIRED — they duplicated the stage spine but
 // fired orphaned underscore events the dotted dispatcher never matched. The UI drives every stage

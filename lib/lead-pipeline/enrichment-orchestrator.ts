@@ -742,6 +742,7 @@ export async function processEnrichmentQueue(
         && (!batchDataFallback || (DEMOGRAPHICS_AFTER_CONTACT_MATCH && batchDataFallback.via !== 'versium'))
       const { data: enriched, cost } = askPeopleData
         ? await skipTraceWithPeopleData({
+            capability: 'owner_contact', // wave 157 (157K, D04): the drain's contact failover (reached only on a licensed route) — redundant (Versium)
             name,
             phone: (entity.phone ?? batchDataFallback?.phones[0]) ?? undefined,
             email: (entity.email ?? batchDataFallback?.emails[0]) ?? undefined,
@@ -1275,7 +1276,7 @@ export async function processEnrichmentQueue(
         // (tier ≠ off AND the platform-staff opt-in). Refused → this step is skipped with
         // the reason logged; the person-enrichment result above stands.
         const propertyAccess = isBatchDataOrigin(entity) && process.env.BATCHDATA_API_KEY
-          ? await resolveBatchDataAccess({ brokerageId, purpose: 'acquisition' })
+          ? await resolveBatchDataAccess({ brokerageId, purpose: 'acquisition', capability: 'property_lien_status' }) // wave 157 (157K, D04): mortgage / foreclosure / deed — a UNIQUE capability
           : null
         if (propertyAccess && !propertyAccess.allowed) {
           console.info('[enrichment-orchestrator] batchdata property-enrichment skipped:', propertyAccess.reason)

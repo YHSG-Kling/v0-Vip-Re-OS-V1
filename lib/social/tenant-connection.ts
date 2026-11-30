@@ -24,7 +24,7 @@
  *     connectionIdentityVerdict;
  *   · the legacy placeholder (`account_id = users.id`) reads as `page_not_chosen` with the one-step fix on the Social page.
  */
-import { encryptSecret, decryptSecret } from "@/lib/security/secret-crypto"
+import { encryptSecret } from "@/lib/security/secret-crypto"
 
 type Svc = { from: (table: string) => any }
 
@@ -93,7 +93,8 @@ export async function connectionTakenByAnother(svc: Svc, a: { brokerageId: strin
 }
 
 async function readOwnMetaRow(svc: Svc, actor: { userId: string; brokerageId: string }, accountRowId: string): Promise<{ ok: true; row: Record<string, any>; userToken: string } | { ok: false; error: string }> {
-  const { data, error } = await svc.from("social_media_accounts").select("id, brokerage_id, user_id, platform, account_id, access_token, token_expires_at, is_active")
+  // NON-SECRET columns only (no access_token / refresh_token): who owns the row and what it points at — the plain refusals.
+  const { data, error } = await svc.from("social_media_accounts").select("id, brokerage_id, user_id, platform, account_id, token_expires_at, is_active")
     .eq("id", accountRowId).eq("brokerage_id", actor.brokerageId).maybeSingle()
   if (error) return { ok: false, error: "That connection could not be read right now." }
   const row = data as Record<string, any> | null
@@ -104,8 +105,12 @@ async function readOwnMetaRow(svc: Svc, actor: { userId: string; brokerageId: st
   const choosable = !id || id === row.user_id || id.startsWith(PENDING_PREFIX)
   if (!choosable) return { ok: false, error: "This connection already posts to a Page. To change it, connect Facebook again." }
   if (row.token_expires_at && Date.parse(row.token_expires_at) <= Date.now()) return { ok: false, error: "This Facebook login has expired — connect Facebook again, then choose the Page." }
-  let token: string | null = null
-  try { token = decryptSecret(row.access_token) } catch { token = null }
+  // THE TOKEN through the ONE credential door (lib/connections/resolve-scoped.ts readSocialAccountCredential): tenant + row +
+  // OWNER pin, so only the connection's own person can operate it.
+  const { readSocialAccountCredential } = await import("@/lib/connections/resolve-scoped")
+  const cred = await readSocialAccountCredential(svc, { brokerageId: actor.brokerageId, accountRowId, ownerUserId: actor.userId })
+  if (cred.status === "unreadable") return { ok: false, error: "That connection could not be read right now." }
+  const token = cred.status === "found" ? cred.account.accessToken : null
   if (!token) return { ok: false, error: "This connection has no usable Facebook login — connect Facebook again." }
   return { ok: true, row, userToken: token }
 }

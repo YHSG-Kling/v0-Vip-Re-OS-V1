@@ -128,7 +128,7 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { toTenDigits } from "@/lib/compliance/phone-scrub"
 import { meterVendorSpend } from "@/lib/vendor-governance/meter-vendor"
-import { resolveBatchDataToken } from "@/lib/external/batchdata-tokens"
+import { batchDataTokenConfigured } from "@/lib/external/batchdata-tokens"
 import { MCP_TOOL_CALL_COST_USD } from "@/lib/external/batchdata-ai-tools"
 import {
   checkDncStatus,
@@ -281,7 +281,7 @@ const PhoneShape = {
  * conversation-less tool surface).
  */
 export async function batchDataIsaTools(ctx: BatchDataIsaToolsContext): Promise<Record<string, unknown>> {
-  if (!resolveBatchDataToken("mcp")) return {}
+  if (!batchDataTokenConfigured("mcp")) return {} // presence only; each tool call asks the one rule (callBatchDataMcp)
   if (!ctx.brokerageId || !ctx.conversationKey) return {}
   // FAIL CLOSED on an unknown persona (wave 73 integration): a persona outside the
   // catalogue has no allowlist and no cap, so it gets NO tools rather than a guess.

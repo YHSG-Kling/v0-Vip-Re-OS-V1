@@ -52,10 +52,13 @@ const LABEL: Record<string, string> = { conservative: "Conservative", target: "T
 export function presentationFromListingPresentation(
   row: ListingPresentationRow,
   brand: ClientPdfBrand,
-  opts: { pageSize: DeckPageSize; preparedFor?: string | null; comps?: DeckComp[] | null },
-): { ok: true; input: PresentationArtifactInput; omitted: string[] } | { ok: false; error: string } {
-  const deck = Array.isArray(row.slide_deck) ? (row.slide_deck as Array<{ title?: unknown; layout?: unknown; content?: any }>) : null
-  if (!deck || deck.length === 0) return { ok: false, error: "This presentation has no stored slide deck to print — build it first." }
+  opts: { pageSize: DeckPageSize; preparedFor?: string | null; comps?: DeckComp[] | null; /** Reorder / remove: 0-based indices into the stored deck, in print order. */ slideOrder?: number[] | null },
+): { ok: true; input: PresentationArtifactInput; omitted: string[]; order: number[] } | { ok: false; error: string } {
+  const stored = Array.isArray(row.slide_deck) ? (row.slide_deck as Array<{ title?: unknown; layout?: unknown; content?: any }>) : null
+  if (!stored || stored.length === 0) return { ok: false, error: "This presentation has no stored slide deck to print — build it first." }
+  const order = opts.slideOrder?.length ? opts.slideOrder.map(Number) : stored.map((_, i) => i)
+  if (order.some((i) => !Number.isInteger(i) || i < 0 || i >= stored.length) || new Set(order).size !== order.length) return { ok: false, error: `Name each slide once, by its position in the stored deck (0–${stored.length - 1}).` }
+  const deck = order.map((i) => stored[i])
   const low = num(row.cma_low_value), mid = num(row.cma_mid_value), high = num(row.cma_high_value)
   const prepared = dateLabelOf(row.built_at ?? row.created_at)
   if (!prepared) return { ok: false, error: "The presentation carries no build date, so its figures cannot be dated." }
@@ -139,7 +142,7 @@ export function presentationFromListingPresentation(
   }
   slides.push({ layout: "agent", title: "Your agent" })
   return {
-    ok: true, omitted,
+    ok: true, omitted, order,
     input: {
       title: `Listing presentation — ${row.property_address ?? "your home"}`, brand, pageSize: opts.pageSize,
       audienceLine: opts.preparedFor ? `Prepared for ${opts.preparedFor}` : null, preparedDateLabel: prepared, appointmentLabel: dateLabelOf(row.appointment_at),
@@ -183,7 +186,10 @@ async function agentIdOf(svc: Db, brokerageId: string, userId: string): Promise<
  * principal is the presentation's agent; the actor must be authorized to prepare for that agent.
  */
 export async function produceListingPresentationDeck(
-  input: { brokerageId: string; presentationId: string; actorUserId: string; actorUserType: string | null; pageSize: DeckPageSize; comps?: DeckComp[] | null },
+  input: { brokerageId: string; presentationId: string; actorUserId: string; actorUserType: string | null; pageSize: DeckPageSize; comps?: DeckComp[] | null; slideOrder?: number[] | null
+    /** Lane 157M.2: the meeting kit's AUTONOMOUS checkpoint run — the presentation's own registered manager prepares it (no
+     *  person is named; the caller already pinned the presentation to its own tenant and booking). Approval stays the agent's. */
+    asManager?: "listing_concierge" | null },
   deps: DeckDeps = {},
 ): Promise<ProduceArtifactResult & { omitted?: string[] }> {
   try {
@@ -194,7 +200,7 @@ export async function produceListingPresentationDeck(
     if (!data) return { ok: false, state: "refused", error: "That presentation is not in your workspace." }
     const row = data as ListingPresentationRow
     const principalUserId = row.agent_user_id ?? input.actorUserId
-    const who = await (deps.authorize ?? authorizeArtifactActor)(svc, { brokerageId: input.brokerageId, actorUserId: input.actorUserId, actorUserType: input.actorUserType, principalUserId, contactId: row.contact_id, purpose: "prepare" })
+    const who = input.asManager ? { ok: true as const, basis: `manager ${input.asManager}`, grant: null } : await (deps.authorize ?? authorizeArtifactActor)(svc, { brokerageId: input.brokerageId, actorUserId: input.actorUserId, actorUserType: input.actorUserType, principalUserId, contactId: row.contact_id, purpose: "prepare", kind: "presentation" })
     if (!who.ok) return { ok: false, state: "refused", error: who.reason }
     let preparedFor: string | null = null
     if (row.contact_id) {
@@ -203,15 +209,19 @@ export async function produceListingPresentationDeck(
       preparedFor = [c.data?.first_name, c.data?.last_name].filter(Boolean).join(" ") || null
     }
     const brand = await (deps.brandResolver ?? defaultBrand)(svc, input.brokerageId, principalUserId)
-    const mapped = presentationFromListingPresentation(row, brand, { pageSize: input.pageSize, preparedFor, comps: input.comps ?? null })
+    const mapped = presentationFromListingPresentation(row, brand, { pageSize: input.pageSize, preparedFor, comps: input.comps ?? null, slideOrder: input.slideOrder ?? null })
     if (!mapped.ok) return { ok: false, state: "refused", error: mapped.error }
     const font = deps.font !== undefined ? deps.font : await loadPrintFont()
     const r = await produceArtifact({
       brokerageId: input.brokerageId, kind: "presentation_deck", title: mapped.input.title, source: { table: "listing_presentations", id: row.id },
-      privacyClass: "private_client", principalUserId, principalAgentId: await agentIdOf(svc, input.brokerageId, principalUserId), preparedBy: input.actorUserId,
+      privacyClass: "private_client", delegation: who.grant, principalUserId, principalAgentId: await agentIdOf(svc, input.brokerageId, principalUserId), preparedBy: input.actorUserId, preparedByManager: input.asManager ?? null,
       contactId: row.contact_id, purpose: "listing_presentation", audience: "seller",
       rights: { sources: ["The presentation's own recorded CMA, net sheet and marketing plan (listing_presentations)", ...(input.comps ?? []).map((c) => `Comparable: ${c.address} — ${c.source}`)], refused: mapped.omitted },
-      detail: { slides: mapped.input.slides.length, cma: { low: num(row.cma_low_value), mid: num(row.cma_mid_value), high: num(row.cma_high_value) }, prepared: mapped.input.preparedDateLabel, page_size: input.pageSize },
+      detail: {
+        slides: mapped.input.slides.length, cma: { low: num(row.cma_low_value), mid: num(row.cma_mid_value), high: num(row.cma_high_value) }, prepared: mapped.input.preparedDateLabel, page_size: input.pageSize,
+        // THE STRUCTURE THIS VERSION PRINTS (reorder / remove makes a new version): indices into the stored deck + their titles.
+        slide_order: mapped.order, items: (row.slide_deck as Array<{ title?: unknown }>).map((s, i) => ({ key: i, label: String(s?.title ?? `Slide ${i + 1}`) })),
+      },
       render: () => (deps.render ?? renderPresentationPdf)(mapped.input, { font }),
     }, { client: svc, now: deps.now, host: deps.host })
     return { ...r, omitted: mapped.omitted }
@@ -237,7 +247,7 @@ export async function produceEducationalDeck(
     const slides = (input.slides ?? []).map((s) => ({ title: String(s.title ?? "").trim(), points: (s.points ?? []).map((p) => String(p).trim()).filter(Boolean) })).filter((s) => s.title)
     if (!String(input.title ?? "").trim() || slides.length === 0) return { ok: false, state: "refused", error: "Give the deck a title and at least one slide with a heading." }
     const svc = await db(deps.client)
-    const who = await (deps.authorize ?? authorizeArtifactActor)(svc, { brokerageId: input.brokerageId, actorUserId: input.actorUserId, actorUserType: input.actorUserType, principalUserId: input.principalUserId, purpose: "prepare" })
+    const who = await (deps.authorize ?? authorizeArtifactActor)(svc, { brokerageId: input.brokerageId, actorUserId: input.actorUserId, actorUserType: input.actorUserType, principalUserId: input.principalUserId, purpose: "prepare", kind: "presentation" })
     if (!who.ok) return { ok: false, state: "refused", error: who.reason }
     const brand = await (deps.brandResolver ?? defaultBrand)(svc, input.brokerageId, input.principalUserId)
     const allText = [input.title, ...slides.flatMap((s) => [s.title, ...s.points])].join("\n")
@@ -252,8 +262,10 @@ export async function produceEducationalDeck(
     const font = deps.font !== undefined ? deps.font : await loadPrintFont()
     return produceArtifact({
       brokerageId: input.brokerageId, kind: "presentation_deck", title: input.title, source: { table: "educational_deck", id: sourceId },
-      privacyClass: "public_marketing", principalUserId: input.principalUserId, principalAgentId: await agentIdOf(svc, input.brokerageId, input.principalUserId), preparedBy: input.actorUserId,
-      purpose: input.purpose, audience: input.audience, rights: { sources: ["Written by the agent in the Create panel"] }, detail: { slides: deckInput.slides.length, page_size: input.pageSize },
+      privacyClass: "public_marketing", delegation: who.grant, principalUserId: input.principalUserId, principalAgentId: await agentIdOf(svc, input.brokerageId, input.principalUserId), preparedBy: input.actorUserId,
+      purpose: input.purpose, audience: input.audience, rights: { sources: ["Written by the agent in the Create panel"] },
+      // THE OUTLINE IS STORED with the version so reorder / remove makes the next version from it (no re-authoring).
+      detail: { slides: deckInput.slides.length, page_size: input.pageSize, outline: slides, prepared: input.preparedDateLabel, slide_order: slides.map((_, i) => i), items: slides.map((s, i) => ({ key: i, label: s.title })) },
       render: () => (deps.render ?? renderPresentationPdf)(deckInput, { font }),
     }, { client: svc, now: deps.now, host: deps.host })
   } catch (e) {

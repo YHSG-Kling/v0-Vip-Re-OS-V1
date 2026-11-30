@@ -1,5 +1,4 @@
--- WRITTEN, NOT APPLIED (wave 157, lane 157R.2) — the integrator applies it (additive: four nullable columns, three CHECKs, one
--- partial unique index on privacy_acceptances; one CHECK widened on platform_contract_templates). No owner-privileged statement.
+-- APPLIED LIVE 2026-11-30 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) (wave 157, lane 157R.2) — applied by the integrator (additive: four nullable columns, two CHECKs and one partial unique index on privacy_acceptances, which held 0 rows; one CHECK widened on platform_contract_templates to admit privacy_notice; read back: 15 columns, both CHECKs and the index present).
 --
 -- m1185 — PRIVACY NOTICE EVIDENCE KEEPS THE LEGAL DISTINCTION (owner ruling D07: "Versioned privacy notice / acknowledgment / consent
 -- evidence, with correct legal distinction and revocation"). Wave 156 §12 item 11: privacy_acceptances had NO writer, and its one
@@ -19,7 +18,9 @@
 --      (its version_label and content_sha256 are copied onto the row as policy_version / content_sha256 at write time).
 --   3. privacy_acceptances.revokes_acceptance_id → privacy_acceptances(id): a revocation names the consent it withdraws; only a
 --      revocation does (CHECK), and a consent is revoked at most once (partial unique index).
---   4. privacy_acceptances.recorded_by_user_id → users(id): the session user who recorded the row (the subject themself today).
+--   4. privacy_acceptances.recorded_by_user_id → users(id): who recorded the row — the signed-in subject themself, the staff member
+--      who fulfilled a DSAR opt-out (a revocation), or NULL for a public consented capture (the subject is then a CONTACT: the
+--      existing contact_id column; no notice row is written there unless an approved notice is active).
 --   5. platform_contract_templates.contract_type admits 'privacy_notice', so a notice version is authored, approved (draft banner
 --      refused, content hash required, approver named) and activated through the existing m481 / m959 template machinery.
 --      lib/legal/subscription-agreement.ts activateSubscriptionTemplate now retires only active versions of the SAME type.

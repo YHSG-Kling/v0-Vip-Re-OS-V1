@@ -245,7 +245,21 @@ export const DUPLICATE_ACTION_LEDGER: Readonly<Record<string, LedgerRow>> = {
       retired_with_tombstone: "ai-content-generation.tsx — tombstone names app/actions/content-studio.ts:337",
       guards_rerun: RERUN + " — wave 155 lane 155R29: its own guard scripts/wave155-uncalled-platform-doors-guard.ts holds the no-call-site + tombstone rule",
     } }] },
-  scheduleListingAppointment: { verdict: "kept", class: "homonym", survivor: null, dependency: "listing-lifecycle.ts:40 books a CONTACT appointment (optional real Zoom on the booker's scope, starts listing prep); seller-listing/execution-engine.ts:214 books the listing-stage appointment ≥ 5 days out (voice). Different behaviour; listing_concierge decides convergence." },
+  // RETIRED (wave 157, lane 157O.3 — owner D25, W157-40): the listing-lifecycle.ts namesake retired onto createAppointment after
+  // scripts/wave157-o3-guard.ts §40 read AT PARITY (create / reschedule / cancel). seller-listing/execution-engine.ts keeps the name
+  // (the voice stage hop) — no longer a duplicate.
+  scheduleListingAppointment: { verdict: "retired", retiredTwins: [{
+    twin: "app/actions/listing-lifecycle.ts", survivor: "app/actions/ai-calendar-management.ts:97", survivorName: "createAppointment",
+    steps: {
+      file_function: "app/actions/listing-lifecycle.ts:40 scheduleListingAppointment({ listing_id, contact_id, appointment_date, appointment_time, notes, meeting_mode }) (wave-157 integration head)",
+      intended_behaviour: "book a seller's listing appointment on a listing, move the listing to APPOINTMENT_SET with its time and calendar link, optionally on Zoom, and start the listing prep",
+      candidate_survivor: "app/actions/ai-calendar-management.ts:97 createAppointment — the agent calendar and the listing-consultation scheduler call it",
+      survivor_covers: "the same booking under 157M.1's one lead-time policy, the listing and contact proven in the tenant, the agent and listing on the row, Zoom, the listing's gated stage / appointment_at / appointment_event_id (lib/application/listing-lifecycle.ts recordListingAppointmentOnListing), one listing.appointment.schedule receipt, the prep start — and a reschedule / cancel keeping the listing in step",
+      callers_migrated: "the twin had 0 importers — nothing to migrate",
+      unique_behaviour: "MERGED FIRST: tenant proof of listing + contact, agent_user_id, Zoom, the listing writes, the receipt. NOT merged: the prep origin label listing_consult (the same chain runs as agent_calendar)",
+      retired_with_tombstone: "listing-lifecycle.ts — tombstone names app/actions/ai-calendar-management.ts:97",
+      guards_rerun: RERUN + " — wave 157 lane 157O.3: scripts/wave157-o3-guard.ts §40, scripts/wave155-uncalled-platform-doors-guard.ts §B5",
+    } }] },
   // scheduleOpenHouse — RECORDED AS RETIRED (wave 155 convergence; see checkCompliance above). Only
   // seller-listing/execution-engine.ts (voice) exports the name now.
   scheduleOpenHouse: { verdict: "retired", retiredTwins: [{

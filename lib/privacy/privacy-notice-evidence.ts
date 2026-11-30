@@ -58,21 +58,31 @@ export async function resolveActivePrivacyNotice(svc: Svc): Promise<PrivacyNotic
   return { state: "active", notice: { templateId: t.id, version: t.version_label ?? `v${t.version ?? 1}`, contentSha256: t.content_sha256, name: t.name ?? "Privacy notice", bodyText: t.body_text } }
 }
 
-export interface PrivacySubject { userId: string; brokerageId: string }
+/**
+ * WHO the evidence is about. A signed-in person (users.id) records their own; a CONTACT with no login (round 2, integrator item 4) is
+ * recorded server-side at the consented capture (lib/contact-pipeline/contact-capture.ts) and revoked through the DSAR opt-out door
+ * (app/actions/privacy/data-subject-requests.ts) — `recordedByUserId` is the staff member who fulfilled it, null for a public form.
+ * The tenant is always the caller's VERIFIED tenant (the session's, or the capture's form-owner-verified one), never a body value.
+ */
+export type PrivacySubject = { userId: string; brokerageId: string } | { contactId: string; brokerageId: string; recordedByUserId?: string | null }
+const subjectColumn = (s: PrivacySubject): { col: "user_id" | "contact_id"; id: string } => ("userId" in s ? { col: "user_id", id: s.userId } : { col: "contact_id", id: s.contactId })
+const subjectRecorder = (s: PrivacySubject): string | null => ("userId" in s ? s.userId : s.recordedByUserId ?? null)
+type EvidenceMeta = { ip?: string | null; userAgent?: string | null; note?: string | null }
 export type RecordEvidenceInput =
-  | { kind: "notice_shown" | "acknowledged"; policyType: PrivacyPolicyType; ip?: string | null; userAgent?: string | null }
-  | { kind: "consented"; policyType: PrivacyPolicyType; affirmative: boolean; ip?: string | null; userAgent?: string | null }
-  | { kind: "revoked"; revokesAcceptanceId: string; ip?: string | null; userAgent?: string | null }
+  | ({ kind: "notice_shown" | "acknowledged"; policyType: PrivacyPolicyType } & EvidenceMeta)
+  | ({ kind: "consented"; policyType: PrivacyPolicyType; affirmative: boolean } & EvidenceMeta)
+  | ({ kind: "revoked"; revokesAcceptanceId: string } & EvidenceMeta)
 export type RecordEvidenceResult = { ok: true; id: string; already: boolean; kind: PrivacyEvidenceKind } | { ok: false; error: string }
 
-type EvidenceRow = { id: string; user_id: string | null; brokerage_id: string | null; policy_type: string; policy_version: string; evidence_kind: string | null; notice_template_id: string | null; revokes_acceptance_id: string | null; content_sha256: string | null; accepted_at: string | null }
-const COLS = "id, user_id, brokerage_id, policy_type, policy_version, evidence_kind, notice_template_id, revokes_acceptance_id, content_sha256, accepted_at"
+type EvidenceRow = { id: string; user_id: string | null; contact_id?: string | null; brokerage_id: string | null; policy_type: string; policy_version: string; evidence_kind: string | null; notice_template_id: string | null; revokes_acceptance_id: string | null; content_sha256: string | null; accepted_at: string | null }
+const COLS = "id, user_id, contact_id, brokerage_id, policy_type, policy_version, evidence_kind, notice_template_id, revokes_acceptance_id, content_sha256, accepted_at"
 const NOT_MIGRATED = "Privacy evidence storage is not migrated yet (m1185) — nothing was recorded."
 const absentColumn = (e: { code?: string; message?: string } | null | undefined) => !!e && (e.code === "PGRST204" || e.code === "42703")
 
 /** This subject's evidence rows (tenant-pinned). */
 async function subjectRows(svc: Svc, s: PrivacySubject, filter?: { policyType?: string }): Promise<{ rows: EvidenceRow[] } | { error: string }> {
-  let q = svc.from("privacy_acceptances").select(COLS).eq("user_id", s.userId).eq("brokerage_id", s.brokerageId)
+  const sub = subjectColumn(s)
+  let q = svc.from("privacy_acceptances").select(COLS).eq(sub.col, sub.id).eq("brokerage_id", s.brokerageId)
   if (filter?.policyType) q = q.eq("policy_type", filter.policyType)
   const { data, error } = await q.order("accepted_at", { ascending: true })
   if (error) return { error: absentColumn(error) ? NOT_MIGRATED : `Privacy evidence could not be read: ${error.message}` }
@@ -84,11 +94,13 @@ async function subjectRows(svc: Svc, s: PrivacySubject, filter?: { policyType?: 
  * "shown" / "acknowledged" of the same version, or a second consent while one stands, returns the standing row (`already`).
  */
 export async function recordPrivacyNoticeEvidence(svc: Svc, subject: PrivacySubject, input: RecordEvidenceInput, now: Date = new Date()): Promise<RecordEvidenceResult> {
-  if (!subject.userId || !subject.brokerageId) return { ok: false, error: "No signed-in subject — nothing was recorded." }
+  const sub = subjectColumn(subject)
+  if (!sub.id || !subject.brokerageId) return { ok: false, error: "No subject — nothing was recorded." }
   const insert = async (row: Record<string, unknown>, kind: PrivacyEvidenceKind): Promise<RecordEvidenceResult> => {
     const { data, error } = await svc.from("privacy_acceptances").insert({
-      user_id: subject.userId, brokerage_id: subject.brokerageId, recorded_by_user_id: subject.userId, accepted_at: now.toISOString(),
-      accepted_ip: input.ip ?? null, accepted_ua: input.userAgent ?? null, evidence_kind: kind, ...row,
+      user_id: sub.col === "user_id" ? sub.id : null, contact_id: sub.col === "contact_id" ? sub.id : null,
+      brokerage_id: subject.brokerageId, recorded_by_user_id: subjectRecorder(subject), accepted_at: now.toISOString(),
+      accepted_ip: input.ip ?? null, accepted_ua: input.userAgent ?? null, acceptance_text: input.note ?? null, evidence_kind: kind, ...row,
     }).select("id")
     if (error) return { ok: false, error: absentColumn(error) ? NOT_MIGRATED : error.code === "23505" ? "This consent was already revoked." : `Privacy evidence was not recorded: ${error.message}` }
     const id = ((data ?? []) as Array<{ id: string }>)[0]?.id
@@ -193,4 +205,66 @@ export async function privacyNoticeStatus(svc: Svc, subject: PrivacySubject): Pr
     acknowledged: !!tid && read.rows.some((r) => r.notice_template_id === tid && r.evidence_kind === "acknowledged"),
     consents,
   }
+}
+
+// ─── A CONTACT WITH NO LOGIN (wave 157, 157R.2 round 2 — integrator item 4) ─────────────────────────────────────────────────────────
+// Called server-side by the ONE consented contact creator (lib/contact-pipeline/contact-capture.ts captureConsentedContact) after
+// the capture landed, with the capture's VERIFIED tenant (form owner re-read) and the contact id the capture itself resolved — never
+// a body value. WHEN AN APPROVED, ACTIVE NOTICE EXISTS: one `notice_shown` row (the version and hash of that template, the door named
+// in `acceptance_text`) and one `consented` row per consent purpose the person affirmatively gave at that door that maps to a privacy
+// consent purpose (a given phone / text consent → `tcpa_consent`). WHEN THERE IS NONE (PENDING): nothing is written here — no row
+// claims a notice was shown — and the capture is never blocked; the existing consent fields (contacts.tcpa_*, contact_consent_events)
+// are written by the capture exactly as before. Best-effort: a failure is returned as warnings, never thrown into the capture.
+
+/** The privacy consent purpose a C8 consent family maps to (only the families that have one). */
+const FAMILY_PURPOSE: Readonly<Record<string, PrivacyPolicyType>> = { phone: "tcpa_consent" }
+
+export async function recordContactCaptureEvidence(
+  svc: Svc,
+  input: { brokerageId: string; contactId: string; givenFamilies: readonly string[]; door: string; ip?: string | null; userAgent?: string | null; now?: Date },
+): Promise<{ notice: "recorded" | "pending" | "unreadable"; shownId: string | null; consentIds: string[]; warnings: string[] }> {
+  const out = { notice: "pending" as "recorded" | "pending" | "unreadable", shownId: null as string | null, consentIds: [] as string[], warnings: [] as string[] }
+  if (!input.brokerageId || !input.contactId) { out.warnings.push("privacy evidence: no tenant or contact — nothing recorded"); return out }
+  const resolved = await resolveActivePrivacyNotice(svc)
+  if (resolved.state === "pending") return out
+  if (resolved.state === "unreadable") { out.notice = "unreadable"; out.warnings.push(`privacy evidence: the notice could not be read (${resolved.error}) — nothing recorded`); return out }
+  const subject: PrivacySubject = { contactId: input.contactId, brokerageId: input.brokerageId, recordedByUserId: null }
+  const meta = { ip: input.ip ?? null, userAgent: input.userAgent ?? null, note: `notice version ${resolved.notice.version} presented with the consent form at ${input.door}`.slice(0, 500) }
+  const shown = await recordPrivacyNoticeEvidence(svc, subject, { kind: "notice_shown", policyType: "privacy_policy", ...meta }, input.now)
+  if (!shown.ok) { out.warnings.push(`privacy evidence: ${shown.error}`); return out }
+  out.notice = "recorded"; out.shownId = shown.id
+  for (const purpose of [...new Set(input.givenFamilies.map((f) => FAMILY_PURPOSE[f]).filter(Boolean))]) {
+    const c = await recordPrivacyNoticeEvidence(svc, subject, { kind: "consented", policyType: purpose, affirmative: true, ...meta, note: `${purpose} given at ${input.door} under notice ${resolved.notice.version}` }, input.now)
+    if (c.ok) out.consentIds.push(c.id); else out.warnings.push(`privacy evidence (${purpose}): ${c.error}`)
+  }
+  return out
+}
+
+/**
+ * The DSAR OPT-OUT's half of the record (round 2, integrator item 4): when an opt-out of sale / sharing is fulfilled, every standing
+ * consent of the matched CONTACTS for the purposes it covers is revoked — one `revoked` row naming each consent, recorded by the staff
+ * member who fulfilled the request, the request named in `acceptance_text`. Idempotent (an already-revoked consent adds nothing).
+ * Refused reads / writes are returned, so the caller keeps the request OPEN rather than closing it with half a record.
+ */
+export async function revokeContactPrivacyConsents(
+  svc: Svc,
+  input: { brokerageId: string; contactIds: readonly string[]; purposes: readonly string[]; byUserId: string; requestId: string; now?: Date },
+): Promise<{ ok: true; revoked: number } | { ok: false; error: string; revoked: number }> {
+  let revoked = 0
+  for (const contactId of input.contactIds) {
+    const subject: PrivacySubject = { contactId, brokerageId: input.brokerageId, recordedByUserId: input.byUserId }
+    const read = await subjectRows(svc, subject)
+    if ("error" in read) {
+      if (read.error === NOT_MIGRATED) continue // before m1185 no consent evidence can exist to revoke
+      return { ok: false, error: read.error, revoked }
+    }
+    for (const purpose of input.purposes) {
+      const s = consentStanding(read.rows, purpose)
+      if (s.state !== "consented") continue
+      const r = await recordPrivacyNoticeEvidence(svc, subject, { kind: "revoked", revokesAcceptanceId: s.consent.id, note: `revoked by data subject request ${input.requestId}` }, input.now)
+      if (!r.ok) return { ok: false, error: r.error, revoked }
+      if (!r.already) revoked++
+    }
+  }
+  return { ok: true, revoked }
 }
