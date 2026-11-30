@@ -348,7 +348,7 @@ export function r6AppliedLive(sheet: string): boolean {
 
 /** The files a CODE GREEN row may change after the commit it certifies: the ledger and the owner sheets the row is WRITTEN
  *  in. Anything else changed since → the row certifies an OLDER tree. */
-export const CODE_GREEN_EXEMPT: readonly string[] = Object.freeze([...EVIDENCE_EXEMPT, OWNER_ACTION_SHEET, OWNER_ACTION_SHEET_156])
+const CODE_GREEN_EXEMPT: readonly string[] = Object.freeze([...EVIDENCE_EXEMPT, OWNER_ACTION_SHEET, OWNER_ACTION_SHEET_156])
 /** The freshness reader CODE GREEN needs (lib/platform/go-live-readiness.ts ReleaseStateContext.codeShaFresh). */
 export const codeShaFreshness = (root: string) => {
   const memo = new Map<string, Freshness>()
@@ -367,8 +367,8 @@ const jobOk = (j: GhJob | undefined) => !!j && j.conclusion === "success"
 const jobMinutes = (j: GhJob | undefined): number | null => j?.started_at && j?.completed_at ? Math.round((Date.parse(j.completed_at) - Date.parse(j.started_at)) / 600) / 100 : null
 
 /** The jobs the per-push `guards` and `build` workflows must finish green (names exactly as GitHub prints them). */
-export const GUARDS_REQUIRED_JOBS: readonly string[] = Object.freeze(["egress-guards-half (first)", "egress-guards-half (second)", "egress-guards"])
-export const BUILD_VERDICT_JOB = "next-build"
+const GUARDS_REQUIRED_JOBS: readonly string[] = Object.freeze(["egress-guards-half (first)", "egress-guards-half (second)", "egress-guards"])
+const BUILD_VERDICT_JOB = "next-build"
 
 export interface ShaCertification { certified: boolean; sha: string; guardsRun: number | null; buildRun: number | null; why: string[] }
 /**
