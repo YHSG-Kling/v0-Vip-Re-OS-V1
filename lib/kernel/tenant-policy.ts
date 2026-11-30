@@ -178,6 +178,10 @@ export const TENANT_POLICY_SETTINGS_KEYS: Record<string, TenantPolicyDefinition>
   // loadComingSoonPolicy → evaluateComingSoonReadiness (an entry is effective only once a compliance approver attests it; absent /
   // unattested / unreadable = UNKNOWN = coming soon stays closed). Written ONLY by the `policy` proposal promotion path
   // (lib/compliance/vocabulary-healing.ts reportComingSoonPolicy → approveVocabularyProposal, compliance approver) and the attestation.
+  // Wave 157 (157R.2, owner ruling D08): THE HELD-SEND REVIEW WINDOW — { days } (whole days, held to [7, 90]) read ONLY through
+  // lib/kernel/held-send-expiry.ts loadHeldSendExpiryPolicy (approveHeldSend, the expiry sweep, the approval queue). Written ONLY by
+  // app/actions/command-center.ts setHeldSendExpiryDaysAction (an approver seat, session actor) through mergeBrokerageSettings.
+  held_send_expiry:        { label: "Held message review window (days before an unreviewed held message expires — never sent)", store: "brokerage_settings.settings", defaultNote: "30 days (owner default); a tenant value is held to 7–90 days" },
   coming_soon_policy:      { label: "MLS coming-soon rules (permitted, max days, showings, MLS submission window — cited, compliance-attested)", store: "brokerage_settings.settings", defaultNote: "unknown — coming soon stays closed until a compliance approver records the MLS's published rule" },
   // Wave 157 (157N, owner D30): THE CLOSING-GIFT POLICY — { mode: budgeted_provider | manual, provider_vendor_id, payment_source,
   // per_gift_usd, period, period_cap_usd, approval_mode, approver_user_id, eligible_occasions, payor, lead_time_days,

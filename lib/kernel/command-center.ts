@@ -1122,18 +1122,49 @@ export async function loadHeldSendActions(
   supabase: { from: (t: string) => any }, brokerageId: string, limit: number, now: Date,
 ): Promise<Array<Omit<CommandCenterAction, "managerKey" | "managerLabel">>> {
   if (!brokerageId) return []
-  const since = new Date(now.getTime() - 30 * 86_400_000).toISOString()
-  const { data: holds, error } = await supabase.from("agent_action_ledger")
-    .select("id, brokerage_id, actor_manager_key, actor_user_id, subject_type, subject_id, system_source, reason_detail, detail, created_at")
+  // WAVE 157 (157R.2, D08 / W157-32): the window was a hard-coded 30-day `since`, so an unreviewed hold silently dropped out of this
+  // queue on day 30 and stayed open forever. Now the read reaches back past the LONGEST window a tenant may set (90 days + 1), a hold
+  // past ITS tenant's window is shown as EXPIRED (never as sendable), and an expired hold whose expiry is already recorded stays
+  // listed — wherever it falls in time — until a person repairs or dismisses it (lib/providers/dispatch.ts repairExpiredHeldSend /
+  // dismissExpiredHeldSend through the same two doors). Nothing leaves this view without a recorded act.
+  const { loadHeldSendExpiryPolicy, heldSendExpiryState, HELD_SEND_EXPIRY_MAX_DAYS, HELD_SEND_EXPIRED_UNREVIEWED } = await import("./held-send-expiry")
+  const policy = await loadHeldSendExpiryPolicy(supabase, brokerageId)
+  const since = new Date(now.getTime() - (HELD_SEND_EXPIRY_MAX_DAYS + 1) * 86_400_000).toISOString()
+  const cols = "id, brokerage_id, actor_manager_key, actor_user_id, subject_type, subject_id, system_source, reason_detail, detail, created_at"
+  const { data: holds, error } = await supabase.from("agent_action_ledger").select(cols)
     .eq("brokerage_id", brokerageId).eq("action", "comms.decision.wait").gte("created_at", since)
     .order("created_at", { ascending: true }).limit(limit)
   if (error) { console.error("[command-center] held-send read refused:", error.message); return [] }
-  const rows = ((holds ?? []) as Array<Record<string, any>>).filter((held) => held.detail?.held_send && /^comms\.(?:sms|email)\.propose$/.test(String(held.detail?.proposed_action ?? "")))
+  const isHeldSend = (held: Record<string, any>) => !!held.detail?.held_send && /^comms\.(?:sms|email)\.propose$/.test(String(held.detail?.proposed_action ?? ""))
+  const rows = ((holds ?? []) as Array<Record<string, any>>).filter(isHeldSend)
+  // Expired holds whose expiry is RECORDED, wherever they fall in time (newest first): each stays listed until repaired / dismissed.
+  const { data: expiries, error: xErr } = await supabase.from("agent_action_ledger").select("id, detail, created_at")
+    .eq("brokerage_id", brokerageId).eq("action", "comms.decision.do_nothing").eq("detail->>decline_reason", HELD_SEND_EXPIRED_UNREVIEWED)
+    .order("created_at", { ascending: false }).limit(200)
+  if (xErr) { console.error("[command-center] expired held-send read refused — none listed (fail closed):", xErr.message); return [] }
+  const expiryByHold = new Map<string, Record<string, any>>()
+  for (const x of (expiries ?? []) as Array<Record<string, any>>) if (x.detail?.declines) expiryByHold.set(String(x.detail.declines), x)
+  const resolutionKeys = [...expiryByHold.keys()].flatMap((h) => [`${brokerageId}:held_send_repair:${h}`, `${brokerageId}:held_send_dismiss:${h}`])
+  const resolved = new Set<string>()
+  if (resolutionKeys.length > 0) {
+    const { data: res, error: rErr } = await supabase.from("agent_action_ledger").select("idempotency_key").eq("brokerage_id", brokerageId).in("idempotency_key", resolutionKeys)
+    if (rErr) { console.error("[command-center] expired held-send resolution read refused — none listed (fail closed):", rErr.message); return [] }
+    for (const r of (res ?? []) as Array<{ idempotency_key?: string | null }>) resolved.add(String(r.idempotency_key ?? "").replace(/^.*:held_send_(?:repair|dismiss):/, ""))
+  }
+  const openExpired = [...expiryByHold.keys()].filter((h) => !resolved.has(h))
+  const inWindow = new Set(rows.map((r) => String(r.id)))
+  const outside = openExpired.filter((h) => !inWindow.has(h))
+  if (outside.length > 0) {
+    const { data: old, error: oErr } = await supabase.from("agent_action_ledger").select(cols).eq("brokerage_id", brokerageId).in("id", outside)
+    if (oErr) { console.error("[command-center] expired held-send read refused — none listed (fail closed):", oErr.message); return [] }
+    rows.push(...((old ?? []) as Array<Record<string, any>>).filter(isHeldSend))
+  }
   if (rows.length === 0) return []
   // Closed = declined (a terminal decision), or approved AND its release executed (the propose row keyed on that approval went out).
   // An approved hold whose release did not go out (a later gate refused, the provider failed) stays listed: approve again retries it.
+  const oldest = rows.reduce((m, r) => (String(r.created_at ?? "") < m ? String(r.created_at ?? "") : m), since)
   const { data: done, error: dErr } = await supabase.from("agent_action_ledger").select("id, action, status, idempotency_key, detail")
-    .eq("brokerage_id", brokerageId).in("action", ["comms.decision.send_touch", "comms.decision.do_nothing", "comms.sms.propose", "comms.email.propose"]).gte("created_at", since).limit(2000)
+    .eq("brokerage_id", brokerageId).in("action", ["comms.decision.send_touch", "comms.decision.do_nothing", "comms.sms.propose", "comms.email.propose"]).gte("created_at", oldest).limit(2000)
   if (dErr) { console.error("[command-center] held-send closure read refused — none listed (fail closed):", dErr.message); return [] }
   const ledger = (done ?? []) as Array<Record<string, any>>
   const releasedKeys = ledger.filter((entry) => /\.propose$/.test(String(entry.action)) && entry.status === "executed").map((entry) => String(entry.idempotency_key ?? ""))
@@ -1142,20 +1173,29 @@ export async function loadHeldSendActions(
     if (entry.action === "comms.decision.do_nothing" && entry.detail?.declines) closed.add(String(entry.detail.declines))
     if (entry.action === "comms.decision.send_touch" && entry.detail?.approves && releasedKeys.some((k) => k.endsWith(`:release:${entry.id}`))) closed.add(String(entry.detail.approves))
   }
-  return rows.filter((held) => !closed.has(String(held.id))).map((held) => {
+  const openExpiredSet = new Set(openExpired)
+  return rows.filter((held) => !closed.has(String(held.id)) || openExpiredSet.has(String(held.id))).map((held) => {
     const env = held.detail.held_send as { kind: "sms" | "email"; params: Record<string, unknown> }
     const p = env.params ?? {}
     const sla = evaluateApprovalSla(held.created_at ?? null, now)
     const why = String(held.detail?.governance?.rationale ?? held.reason_detail ?? "held for a person's verification")
+    const recorded = expiryByHold.get(String(held.id))
+    const win = heldSendExpiryState(held.created_at ?? null, now, policy.days)
+    const expired = !!recorded || win.expired
+    const expiredAt = (recorded?.detail?.expiry?.expired_at as string | undefined) ?? win.expiresAt
+    const expiredDays = (recorded?.detail?.expiry?.policy_days as number | undefined) ?? policy.days
     return {
-      id: String(held.id), queue: "held_send" as const, brokerageId, actionType: "release_held_send",
-      rationale: `Held by the send gate: ${why}`.slice(0, 600),
+      id: String(held.id), queue: "held_send" as const, brokerageId, actionType: expired ? "repair_expired_held_send" : "release_held_send",
+      rationale: (expired
+        ? `Expired unreviewed after ${expiredDays} days${expiredAt ? ` (${expiredAt.slice(0, 10)})` : ""} — it was NOT sent. Re-draft it against the conversation as it stands now, or dismiss it.${recorded ? "" : " (The expiry is recorded the next time the sweep runs or anyone acts on it.)"} Originally held: ${why}`
+        : `Held by the send gate: ${why}`).slice(0, 600),
       actionInput: {
         agent_kind: held.actor_manager_key ?? null, channel: env.kind, to: String(p.to ?? ""), subject: (p.subject as string | undefined) ?? null,
         body: String(env.kind === "sms" ? (p.message ?? "") : (p.text ?? p.html ?? "")).slice(0, 2000), recipient_contact_id: (p.contactId as string | undefined) ?? null,
         proposed_by: String(held.detail?.governance?.trust_class ?? "unknown origin"), system_source: held.system_source ?? null,
+        expired, expires_at: expiredAt, review_window_days: expired ? expiredDays : policy.days, repairs: held.detail?.repairs ?? null,
       },
-      status: "held", proposedAt: held.created_at ?? null, ageHours: sla.ageHours, slaLevel: sla.level,
+      status: expired ? "expired" : "held", proposedAt: held.created_at ?? null, ageHours: sla.ageHours, slaLevel: sla.level,
     }
   })
 }

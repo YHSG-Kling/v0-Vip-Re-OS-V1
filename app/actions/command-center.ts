@@ -122,6 +122,8 @@ function heldSendRefusal(error: string | undefined): string {
   if (/already_approved/.test(e)) return "This held message was already approved — declining it now changes nothing."
   if (/no_envelope/.test(e)) return "This hold kept no message to send — ask for a new draft."
   if (/thread_unreadable/.test(e)) return "The conversation could not be read, so nothing was sent. Try again in a moment."
+  if (/hold_expired/.test(e)) return "This held message passed its review window unreviewed, so it was NOT sent. Re-draft it against the current conversation, or dismiss it."
+  if (/already_resolved/.test(e)) return "This expired message was already re-drafted or dismissed."
   return e || "Not sent."
 }
 
@@ -133,12 +135,39 @@ function heldSendRefusal(error: string | undefined): string {
  * or the approval lapsed, and the hold is then closed). Decline: declineHeldSend (a terminal decision). Both under ledgerSessionAction,
  * keyed on the hold, so a double click acts once. Module-private: the two exported doors above are the only entry points.
  */
-async function heldSendDecision(kind: "approve" | "decline", holdId: string, actor: { userId: string; brokerageId: string | null; role: string }) {
+async function heldSendDecision(kind: "approve" | "decline", holdId: string, actor: { userId: string; brokerageId: string | null; role: string }, editedBody?: string) {
   if (!actor.brokerageId) return { ok: false, error: "Your account has no brokerage — nothing to approve." }
   const brokerageId = actor.brokerageId
   const svc = createServiceClient()
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const D = await import("@/lib/providers/dispatch")
+  // WAVE 157 (157R.2, D08 / W157-32): an EXPIRED hold (past its tenant's review window, or already recorded expired) is never sent.
+  // On it the same two doors become the repair path: approve → re-draft (optionally edited) into a NEW hold bound to the conversation
+  // as it stands now, which then needs its own approval; decline → dismiss (recorded). An unrecorded expiry is recorded first.
+  const now = new Date()
+  const st = await D.heldSendQueueState(svc, { brokerageId, holdId, now })
+  const { HELD_SEND_EXPIRED_UNREVIEWED } = await import("@/lib/kernel/held-send-expiry")
+  if (st.found && ((st.closure === null && st.expiredByPolicy) || st.closure === HELD_SEND_EXPIRED_UNREVIEWED)) {
+    if (st.resolution) return { ok: false, error: heldSendRefusal("already_resolved") }
+    const mode = kind === "approve" ? "repair" : "dismiss"
+    const rr = await ledgerSessionAction({
+      brokerageId, action: `comms.held_send.${mode}`, actor: { type: "user", userId: actor.userId },
+      subject: { type: "held_send", id: holdId }, riskClass: "COMMUNICATION", reasonCode: "HUMAN_REQUESTED", cycle: holdId,
+    }, async (): Promise<{ success: boolean; error?: string; status?: string }> => {
+      if (st.closure === null) {
+        const ex = await D.expireHeldSend(svc, { brokerageId, holdId, now, policyDays: st.policyDays, trigger: "approval queue", attemptedByUserId: actor.userId })
+        if (!ex.ok) return { success: false, error: heldSendRefusal(ex.error) }
+      }
+      if (mode === "dismiss") {
+        const d = await D.dismissExpiredHeldSend(svc, { brokerageId, holdId, userId: actor.userId })
+        return d.ok ? { success: true, status: "dismissed" } : { success: false, error: heldSendRefusal(d.error) }
+      }
+      const rp = await D.repairExpiredHeldSend(svc, { brokerageId, holdId, userId: actor.userId, editedBody: editedBody ?? null })
+      return rp.ok ? { success: true, status: "requeued" } : { success: false, error: heldSendRefusal(rp.error) }
+    })
+    revalidatePath("/dashboard/admin/command-center")
+    return { ok: rr.success === true, status: (rr as { status?: string }).status ?? (mode === "repair" ? "requeued" : "dismissed"), error: rr.success ? undefined : rr.error }
+  }
   const r = await ledgerSessionAction({
     brokerageId, action: kind === "approve" ? "comms.held_send.approve" : "comms.held_send.decline", actor: { type: "user", userId: actor.userId },
     subject: { type: "held_send", id: holdId }, riskClass: "COMMUNICATION", reasonCode: "HUMAN_REQUESTED", cycle: holdId,
@@ -154,6 +183,38 @@ async function heldSendDecision(kind: "approve" | "decline", holdId: string, act
   })
   revalidatePath("/dashboard/admin/command-center")
   return { ok: r.success === true, status: (r as { status?: string }).status ?? (kind === "approve" ? "sent" : "declined"), error: r.success ? undefined : r.error }
+}
+
+/**
+ * WAVE 157 (157R.2, D08) — the held-message REVIEW WINDOW, read and set by the people who approve held messages. Tenant from the
+ * SESSION (requireApprover — the same approver seats every door here uses). The value is held to the restriction (7–90 whole days,
+ * lib/kernel/held-send-expiry.ts); the write is the one settings writer (mergeBrokerageSettings) and versions the policy key with the
+ * session actor. A value outside the restriction is refused in words, never silently clamped on write.
+ */
+export async function getHeldSendExpiryPolicyAction(): Promise<{ ok: true; days: number; source: string; min: number; max: number; defaultDays: number } | { ok: false; error: string }> {
+  const actor = await requireApprover()
+  if ("error" in actor) return { ok: false, error: actor.error }
+  if (!actor.brokerageId) return { ok: false, error: "Your account has no brokerage." }
+  const X = await import("@/lib/kernel/held-send-expiry")
+  const p = await X.loadHeldSendExpiryPolicy(createServiceClient(), actor.brokerageId)
+  return { ok: true, days: p.days, source: p.source, min: X.HELD_SEND_EXPIRY_MIN_DAYS, max: X.HELD_SEND_EXPIRY_MAX_DAYS, defaultDays: X.HELD_SEND_EXPIRY_DEFAULT_DAYS }
+}
+
+export async function setHeldSendExpiryDaysAction(input: { days: number }): Promise<{ ok: true; days: number } | { ok: false; error: string }> {
+  const actor = await requireApprover()
+  if ("error" in actor) return { ok: false, error: actor.error }
+  if (!actor.brokerageId) return { ok: false, error: "Your account has no brokerage — nothing was saved." }
+  const X = await import("@/lib/kernel/held-send-expiry")
+  const days = Number(input?.days)
+  if (!Number.isInteger(days) || days < X.HELD_SEND_EXPIRY_MIN_DAYS || days > X.HELD_SEND_EXPIRY_MAX_DAYS) {
+    return { ok: false, error: `The review window is a whole number of days from ${X.HELD_SEND_EXPIRY_MIN_DAYS} to ${X.HELD_SEND_EXPIRY_MAX_DAYS} — nothing was saved.` }
+  }
+  const { mergeBrokerageSettings } = await import("@/lib/settings/brokerage-settings-merge")
+  const r = await mergeBrokerageSettings(createServiceClient(), actor.brokerageId, { held_send_expiry: { days, set_by: actor.userId, set_at: new Date().toISOString() } },
+    { policy: { type: "user", userId: actor.userId, reason: `held-message review window set to ${days} days` } })
+  if (!r.ok) return { ok: false, error: r.error }
+  revalidatePath("/dashboard/admin/command-center")
+  return { ok: true, days }
 }
 
 /** Confirm the action exists, is still proposed, and is in the approver's scope. */
@@ -191,7 +252,7 @@ export async function approveAgentAction(params: { queue: Queue; actionId: strin
     return { ok: res.ok, status: res.status, error: res.error }
   }
   // WAVE 156 (156M, round 3): a send the sink HELD for a person — approving releases it CARRYING the approval's decision.
-  if (params.queue === "held_send") return heldSendDecision("approve", params.actionId, actor)
+  if (params.queue === "held_send") return heldSendDecision("approve", params.actionId, actor, params.editedBody)
   // Deal-critical managers' client messages: approving SENDS the seller/buyer update.
   if (params.queue === "client_message") {
     const { approveClientMessage } = await import("@/lib/agents/agent-client-messages")

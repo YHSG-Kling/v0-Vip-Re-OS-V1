@@ -201,7 +201,8 @@ export default async function RecruitingROIPage() {
         </p>
       </div>
 
-      {moneyNotice ? (
+      {/* WAVE 157 (157R.2, D09): a seat that may not read the books sees NO money section and no locked card — the money is omitted. */}
+      {moneyNotice && access.money.state !== "not_permitted" ? (
         <Card>
           <CardHeader className="pb-2"><CardTitle className="text-base">Recruiting money is not shown for your seat</CardTitle></CardHeader>
           <CardContent><p className="text-sm text-muted-foreground">{moneyNotice}</p></CardContent>
@@ -293,12 +294,14 @@ export default async function RecruitingROIPage() {
       )}
 
       <Tabs defaultValue={moneyOk ? "analysis" : "pipeline"} className="space-y-6">
-        <TabsList className="grid w-full grid-cols-5">
+        {/* WAVE 157 (157R.2, D09): the four money tabs (analysis, per-recruit ranking, timeline, costs) are OMITTED for a seat that may
+            not read the books — no tab that opens onto a "not shown" sentence. */}
+        <TabsList className={`grid w-full ${moneyOk ? "grid-cols-5" : "grid-cols-1"}`}>
           <TabsTrigger value="pipeline">Pipeline</TabsTrigger>
-          <TabsTrigger value="analysis">Analysis</TabsTrigger>
-          <TabsTrigger value="timeline">Timeline</TabsTrigger>
-          <TabsTrigger value="cohorts">By Recruit</TabsTrigger>
-          <TabsTrigger value="costs">Costs</TabsTrigger>
+          {moneyOk && <TabsTrigger value="analysis">Analysis</TabsTrigger>}
+          {moneyOk && <TabsTrigger value="timeline">Timeline</TabsTrigger>}
+          {moneyOk && <TabsTrigger value="cohorts">By Recruit</TabsTrigger>}
+          {moneyOk && <TabsTrigger value="costs">Costs</TabsTrigger>}
         </TabsList>
 
         {/* Tab 1: Analysis */}
@@ -357,11 +360,11 @@ export default async function RecruitingROIPage() {
             <CardHeader className="pb-2">
               <CardTitle className="text-base">Recruiting funnel</CardTitle>
               <CardDescription>
-                Counted from recorded events only{recruitingFunnel.scope === "team" ? " — the recruits of the team you lead" : recruitingFunnel.scope === "tenant" ? " — the whole brokerage" : ""}. A stage that could not be read says so; one your seat may not read says so; neither is ever shown as zero.
+                Counted from recorded events only{recruitingFunnel.scope === "team" ? " — the recruits of the team you lead" : recruitingFunnel.scope === "tenant" ? " — the whole brokerage" : ""}. A stage that could not be read says so and is never shown as zero; a figure your seat may not read is left out.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-1 text-sm">
-              {recruitingFunnel.stages.map((s) => (
+              {recruitingFunnel.stages.filter((s) => s.state !== "not_permitted").map((s) => (
                 <div key={s.key} className="flex justify-between"><span>{s.label}</span><span className="font-medium">{s.state === "not_permitted" ? "Not shown for your seat" : s.state === "unknown" || s.count === null ? "Unknown — could not be read" : s.count}</span></div>
               ))}
               <div className="flex justify-between text-muted-foreground"><span>Declined</span><span>{recruitingFunnel.declined ?? "Unknown — could not be read"}</span></div>
@@ -371,7 +374,7 @@ export default async function RecruitingROIPage() {
           <RecruitingPipelineClient recruits={(recruitRows as any[]) ?? []} brokerageId={profile.brokerage_id} />
         </TabsContent>
 
-        <TabsContent value="analysis" className="space-y-4">{!moneyOk ? <p className="text-sm text-muted-foreground">{moneyNotice}</p> : (<>
+        <TabsContent value="analysis" className="space-y-4">{!moneyOk ? null : (<>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <Card>
               <CardHeader>
@@ -403,7 +406,7 @@ export default async function RecruitingROIPage() {
         </>)}</TabsContent>
 
         {/* Tab 2: Timeline */}
-        <TabsContent value="timeline" className="space-y-4">{!moneyOk ? <p className="text-sm text-muted-foreground">{moneyNotice}</p> : (<>
+        <TabsContent value="timeline" className="space-y-4">{!moneyOk ? null : (<>
           <Card>
             <CardHeader>
               <CardTitle>Breakeven Timeline</CardTitle>
@@ -416,12 +419,12 @@ export default async function RecruitingROIPage() {
         </>)}</TabsContent>
 
         {/* Tab 3: By Recruit */}
-        <TabsContent value="cohorts" className="space-y-4">{!moneyOk ? <p className="text-sm text-muted-foreground">{moneyNotice}</p> : (<>
+        <TabsContent value="cohorts" className="space-y-4">{!moneyOk ? null : (<>
           <RecruitROITable data={recruitROIs || []} />
         </>)}</TabsContent>
 
         {/* Tab 4: Cost Management */}
-        <TabsContent value="costs" className="space-y-4">{!moneyOk ? <p className="text-sm text-muted-foreground">{moneyNotice}</p> : (<>
+        <TabsContent value="costs" className="space-y-4">{!moneyOk ? null : (<>
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
             <div className="lg:col-span-2">
               <Card>
