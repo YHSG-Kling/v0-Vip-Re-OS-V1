@@ -431,7 +431,7 @@ async function sectionA() {
   check("W157-48 · the booklet's QR is a TRACKED code of this tenant whose target is the agent's verified public page /p/dana-reyes", !!qrRow && qrRow.brokerage_id === B1 && qrRow.target_url === `${ORIGIN}/p/dana-reyes`, qrRow)
   check("W157-48 · the QR drawn in the booklet IS the scan URL of that row (module-for-module), and the printed link annotation is the same URL — control: another URL's matrix differs",
     !!drawn && JSON.stringify(drawn) === JSON.stringify(qrExpected(scanUrl)) && JSON.stringify(drawn) !== JSON.stringify(qrExpected(`${ORIGIN}/api/qr/scan?slug=zzzzzzzzzzzzzzzzzzzzzz`)) && (await linkUris(bbytes, qrPage)).includes(scanUrl))
-  check("W157-48 · the booklet has a cover, value proposition, original tips, verified local proof, marketing roadmap and a home-prep timeline", /Getting 12 Oak Street/.test(book) && /What you can expect from Dana Reyes/.test(book) && /Getting your home ready/.test(book) && /What is happening near you/.test(book) && /3 comparable homes near you closed/.test(book) && /How your home will be marketed/.test(book) && /Your home-prep timeline/.test(book))
+  check("W157-48 · the booklet has a cover, value proposition, original tips, verified local proof, marketing roadmap and a home-prep timeline", /Getting your home ready to sell/.test(book) && /12 Oak Street/.test(book) && /What you can expect from your agent/.test(book) && /Getting your home ready/.test(book) && /What is happening near you/.test(book) && /3 comparable homes near you closed/.test(book) && /How your home will be marketed/.test(book) && /Your home-prep timeline/.test(book))
   check("W157-48 · PRIVATE/PUBLIC: the booklet carries no subject valuation, no net figure and no comp price (control: the CMA carries them)", ![money(432500), money(410000), money(455000), money(400722), money(421000)].some((x) => book.includes(x)) && cma.includes(money(421000)) && (texts.net_sheet ?? "").includes(money(400722)))
   const pr = await load("lib/documents/artifact-producer.ts")
   const pubTry = await quiet(() => pr.recordArtifactDelivery({ brokerageId: B1, documentId: brow.id, channel: "lead_magnet", receipt: "x", actorUserId: U_A1 }, { client: m }))
@@ -486,10 +486,10 @@ async function sectionB() {
   const scen = kit.netSheetCommissionLabel({ commissionBasis: { source: "scenario", label: "not on file — scenario", rate: 0.06 } })
   check("W157-49 control · a row whose calculator says the commission is ON FILE prints its rate (5.5%); a scenario row with a rate still prints no rate", label.onFile && label.ratePct === 5.5 && !scen.onFile && scen.ratePct === null, { label, scen })
   check("W157-49 · the marketing plan is a SEPARATE file that claims only connected channels: Instagram (@danasells) connected; Facebook not claimed; IDX not connected; MLS is the agent's own entry",
-    /Instagram \(@danasells\) — connected/.test(plan) && /Facebook Ads campaign — an advertising OPPORTUNITY only: nothing has been purchased/.test(plan) && /IDX: not connected/.test(plan) && /MLS: your agent enters the listing/.test(plan) && !/Facebook: connected/i.test(plan))
+    /Connected: Instagram \(@danasells\) — posts go out only once you approve them/.test(plan) && /Facebook Ads campaign — an advertising opportunity only: nothing has been purchased/.test(plan) && /IDX: not connected/.test(plan) && /MLS: your agent enters the listing/.test(plan) && !/Facebook: connected/i.test(plan))
   check("W157-49 NEG · PURCHASED AD: the plan says no advertising has been purchased and never claims a running/purchased ad (control: the plan JSON names 'Facebook Ads campaign')", /No advertising has been purchased/.test(plan) && !/(ads? (are|is) (live|running)|purchased (an )?ad\b|ad (was|has been) (bought|purchased))/i.test(plan) && PLAN.digitalChannels.includes("Facebook Ads campaign"))
   check("W157-49 · the intake packet previews the form packet as a DRAFT ('not executed', nothing signed) with a signing checklist per required form, the seller questionnaire and facts to verify",
-    /Form packet preview — DRAFT, not executed/.test(intake) && /Nothing in it has been signed/.test(intake) && /\[ \] Exclusive Right of Sale Listing Agreement/.test(intake) && /Seller questionnaire/.test(intake) && /Bedrooms: 3 \(County public record \(cached\)\)/.test(intake) && !/\bexecuted\b(?! together)/i.test(intake.replace(/not executed/g, "")))
+    /Form packet preview — DRAFT, not executed/.test(intake) && /Nothing in it has been signed/.test(intake) && /\[ \] Exclusive Right of Sale Listing Agreement/.test(intake) && /Seller questionnaire/.test(intake) && /Bedrooms: 3 — source: County public record \(cached\); confirm with the seller/.test(intake) && !/\bexecuted\b(?! together)/i.test(intake.replace(/not executed/g, "")))
   check("W157-49 NEG · WRONG-TENANT COMP: another tenant's newer report for the same contact id is never printed ('99 Foreign Way' absent from the CMA and the deck)", !cma.includes("99 Foreign Way") && !(await text("presentation_deck")).includes("99 Foreign Way"))
   const unpinned = (m.tables.cma_reports ?? []).filter((x) => x.contact_id === C1).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0]
   check("W157-49 control · the trap is live: an UNPINNED 'latest CMA for this contact' read (section-render's shape) returns the other tenant's report", unpinned?.id === CMA_X && unpinned?.brokerage_id === B2)
@@ -690,7 +690,8 @@ async function sectionI() {
   const cfg = raw("next.config.ts")
   const inc = includesOf(cfg)
   for (const route of ROUTES) check(`TRACED · next.config.ts outputFileTracingIncludes ships ${fontPath} and its licence to ${route} (the kit renders there)`, !!fontPath && covered(inc, route, fontPath) && covered(inc, route, licPath), Object.keys(inc))
-  const removed = includesOf(cfg.replace(/"\/dashboard\/listing-appointments\/\*\*":\s*\[[^\]]*\],?/, ""))
+  const DESK_KEY = ["", "dashboard", "listing-appointments", "**"].join("/")
+  const removed: Record<string, string[]> = Object.fromEntries(Object.entries(inc).filter(([k]) => k !== DESK_KEY))
   check("POSITIVE CONTROL · the same check catches the desk entry being removed", !covered(removed, ROUTES[0], fontPath))
   const desk = /<MeetingKitCard\b/.test(stripComments(raw("app/components/features/listing-appointment/listing-appt-copilot-panel.tsx"))) && existsSync(join(ROOT, "app/dashboard/listing-appointments/[runId]/page.tsx"))
   check("the kit's doors are reached from /dashboard/listing-appointments/[runId] (the page that mounts the panel with the print view)", desk)
@@ -722,6 +723,56 @@ async function sectionI() {
   check("PRINT LIMITS · the desk states the merged pack mixes sizes and to send the separate files to a print shop", view.success && /mixes page sizes/.test(view.printPackNote ?? "") && /send the separate files to a print shop/.test(view.printPackNote ?? ""))
   const card = stripComments(raw("app/components/features/listing-appointment/meeting-kit-card.tsx"))
   check("PRINT LIMITS · the print view renders that note and never writes 'print-ready' itself (the label comes from the stored record)", /printPackNote/.test(card) && !/print-ready/.test(card))
+}
+
+// ═══ §J — what was SEEN on the rendered pages, turned into text checks (each with a positive control) ══════════════════════
+/** Junk a reader must never see: a zero shown as a deduction, a non-number, an unset field, an object dumped as text. */
+const JUNK = [/-\$0(?![\d,.])/, /\$NaN|\bNaN\b/, /\bundefined\b/, /\bnull\b/, /\[object Object\]/]
+const junkIn = (t: string) => JUNK.filter((re) => re.test(t)).map((re) => String(re))
+async function sectionJ() {
+  section("§J · what was SEEN on the rendered pages — junk tokens, the licence on every footer, no money in the booklet, no bare $0 commission")
+  const kit = await load("lib/listing-presentation/meeting-kit.ts")
+  const pr = await load("lib/documents/artifact-producer.ts")
+  const m = world()
+  const r = await quiet(() => kit.assembleMeetingKit({ brokerageId: B1, actorUserId: U_A1, actorUserType: "agent", runId: RUN1, printPack: true }, { client: m }))
+  const pieces: Array<[string, PageRead[]]> = []
+  for (const k of [...Object.values(KINDS), "meeting_print_pack"]) {
+    const row = docs(m, k).find((x) => x.metadata?.source_id === PRES1 && !x.metadata?.artifact?.superseded_by)
+    if (row) pieces.push([k, await readPages(storedBytes(String(row.blob_url))!)])
+  }
+  check("SEEN · all seven files rendered for the check (six pieces + the merged pack)", r.ok && pieces.length === 7, pieces.map((p) => p[0]))
+  const junk = pieces.flatMap(([k, pages]) => pages.flatMap((p, i) => junkIn(p.text).map((j) => `${k} p${i + 1}: ${j}`)))
+  check("SEEN · no '-$0', '$NaN', 'undefined', 'null' or '[object Object]' on any page of any piece", junk.length === 0, junk.slice(0, 8))
+  check("SEEN control · the junk finder catches each token in a specimen line", ["Commission: -$0", "net $NaN", "agent undefined", "rate null", "[object Object]"].every((s) => junkIn(s).length === 1) && junkIn("Commission: -$33,810; $0.5M").length === 0)
+  const LIC = "Lic #SL0012345 (FL)"
+  const footerless = pieces.flatMap(([k, pages]) => pages.map((p, i) => ({ k, i, p })).filter(({ k: kk, i }) => !(kk === "leave_behind_booklet" && i === 0) && !(kk === "meeting_print_pack")).filter(({ p }) => !p.text.replace(/\s+/g, " ").includes(LIC)).map(({ k: kk, i }) => `${kk} p${i + 1}`))
+  check(`SEEN · the full licence line "${LIC}" is extractable from every page that carries a footer (every page of the six pieces; the booklet cover carries it in its own block)`, footerless.length === 0, footerless.slice(0, 12))
+  check("SEEN control · a page whose footer cut the licence ('Lic #SL00…') is caught", !"Dana Reyes · Harbor Realty · Lic #SL00…".includes(LIC))
+  const booklet = allText(pieces.find(([k]) => k === "leave_behind_booklet")![1])
+  check("SEEN · the seller's booklet carries NO currency amount at all without the opt-in (no price, comp or net figure)", !/\$\s?\d/.test(booklet), booklet.match(/\$\s?\d[\d,]*/g))
+  const deck = docs(m, "presentation_deck").find((x) => x.metadata?.source_id === PRES1)!
+  await quiet(() => pr.approveArtifact({ brokerageId: B1, documentId: deck.id, approverUserId: U_A1, approverUserType: "agent", expectSha256: deck.metadata.artifact.sha256 }, { client: m }))
+  await quiet(() => kit.assembleMeetingKit({ brokerageId: B1, actorUserId: U_A1, actorUserType: "agent", runId: RUN1, pieces: ["leave_behind_booklet"], booklet: { includeApprovedPricing: true } }, { client: m }))
+  const opted = allText(await readPages(storedBytes(String(docOf(m, "leave_behind_booklet")!.blob_url))!))
+  const optedFlat = opted.replace(/\s+/g, " ")
+  check("SEEN control · WITH the explicit opt-in (approved deck) the booklet does print the approved range — the money check sees money when it is there", /\$410,000/.test(optedFlat) && /\$432,500/.test(optedFlat) && /before mortgage payoff and prorations/.test(optedFlat), optedFlat.slice(optedFlat.lastIndexOf("From our meeting"), optedFlat.lastIndexOf("From our meeting") + 400))
+  // A net sheet with a $0 commission and NO basis on file: never a bare "-$0" commission.
+  const m2 = world()
+  m2.tables.listing_presentations.find((p) => p.id === PRES1)!.net_sheet = NET.map((x) => ({ ...x, estimatedCommission: 0, estimatedSellerProceeds: x.listPrice - x.estimatedClosingCosts }))
+  await quiet(() => kit.assembleMeetingKit({ brokerageId: B1, actorUserId: U_A1, actorUserType: "agent", runId: RUN1, pieces: ["net_sheet"] }, { client: m2 }))
+  const zt = allText(await readPages(storedBytes(String(docOf(m2, "net_sheet")!.blob_url))!))
+  check("SEEN · a $0 commission with NO basis on file is never printed as a commission of '-$0': each option says 'not on file — no figure entered' and that the net EXCLUDES commission",
+    !/-\$0(?![\d,.])/.test(zt) && (zt.match(/no figure entered/g) ?? []).length === 3 && /before commission, payoff and prorations/.test(zt) && /EXCLUDE commission/.test(zt), zt.slice(0, 700))
+  check("SEEN control · the same check sees '-$0' in the table the renderer would have drawn for that row", /-\$0(?![\d,.])/.test(`Target $432,500 -$0 -$5,828 $426,672`))
+  // The summary table's commission CELL (157D round 3: commissionOf / commissionBasisOf): not on file → "not on file", never $0.
+  const tablePage = (await readPages(storedBytes(String(docOf(m2, "net_sheet")!.blob_url))!)).find((p) => /Est\. commission/.test(p.text))?.text ?? ""
+  check("NET SHEET CELL · no commission on file → the table's commission cell reads 'not on file' for each option, never '$0' or '-$0', and the net is said to exclude commission",
+    (tablePage.match(/not on file/g) ?? []).length >= 3 && !/-?\$0(?![\d,.])/.test(tablePage) && /exclude commission/i.test(tablePage), tablePage.slice(0, 500))
+  const m3 = world()
+  m3.tables.listing_presentations.find((p) => p.id === PRES1)!.net_sheet = NET.map((x) => ({ ...x, commissionBasis: "listing agreement on file" }))
+  await quiet(() => kit.assembleMeetingKit({ brokerageId: B1, actorUserId: U_A1, actorUserType: "agent", runId: RUN1, pieces: ["net_sheet"] }, { client: m3 }))
+  const labelled = (await readPages(storedBytes(String(docOf(m3, "net_sheet")!.blob_url))!)).find((p) => /Est\. commission/.test(p.text))?.text ?? ""
+  check("NET SHEET CELL control · a row WITH a labelled basis prints its amount and its label in the cell ('-$25,950' and 'listing agreement on file')", /-\$25,950/.test(labelled) && /listing agreement on file/.test(labelled) && !/not on file\b(?! *—)/.test(labelled.replace(/listing agreement on file/g, "")), labelled.slice(0, 500))
 }
 
 // ═══ §E — F14 ════════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -812,7 +863,7 @@ async function sectionG() {
 
 async function main() {
   console.log(`wave157-m2-guard · tree: ${ROOT}`)
-  for (const [name, fn] of [["§0", section0], ["§A", sectionA], ["§B", sectionB], ["§C", sectionC], ["§D", sectionD], ["§E", sectionE], ["§F", sectionF], ["§G", sectionG], ["§H", sectionH], ["§I", sectionI]] as const) {
+  for (const [name, fn] of [["§0", section0], ["§A", sectionA], ["§B", sectionB], ["§C", sectionC], ["§D", sectionD], ["§E", sectionE], ["§F", sectionF], ["§G", sectionG], ["§H", sectionH], ["§I", sectionI], ["§J", sectionJ]] as const) {
     try { await fn() } catch (e) { failed++; fails.push(`${name} threw`); console.log(`  ✗ ${name} could not run: ${(e as Error)?.message?.slice(0, 300)}${/absent at base/.test(String((e as Error)?.message)) ? "" : `\n${String((e as Error)?.stack ?? "").split("\n").slice(1, 4).join("\n")}`}`) }
   }
   console.log(`\n${passed} passed, ${failed} failed`)
