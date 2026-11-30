@@ -678,11 +678,25 @@ export const listingApptPrepChain: WorkflowChain = {
         // appointment.
         const apptTime = new Date(apptDateRaw).getTime()
         const leadDays = Math.floor((apptTime - Date.now()) / 86_400_000)
-        if (leadDays < 7) {
+        // WAVE 157 (157M.3, owner ruling 7): the arrival estimate is TRUTHFUL — the latest first-class arrival of the pieces must
+        // land a full day before the meeting (lib/listing-presentation/presell-policy.ts estimateKitArrival), not "≥ 7 days".
+        const { estimateKitArrival, loadPresellPolicy, decideKitSpend } = await import("@/lib/listing-presentation/presell-policy")
+        const arrival = estimateKitArrival(["letter", "postcard"], new Date(), new Date(apptTime).toISOString())
+        if (!arrival.arrivesBeforeMeeting) {
           return {
             success: true,
-            output:  { skipped: true, reason: "appointment_too_soon_for_mail", lead_days: leadDays },
+            output:  { skipped: true, reason: "appointment_too_soon_for_mail", lead_days: leadDays, estimated_arrival: { earliest: arrival.earliest, latest: arrival.latest } },
           }
+        }
+        // NO MAILED PROVIDER CALL WITHOUT THE TENANT'S SPEND SETTINGS (ruling 7): the kit is bought only when the tenant switched it
+        // on with a per-kit ceiling that covers the pieces. Read before the address, the templates or any provider. The digital
+        // funnel and the printable materials are untouched by a "no".
+        {
+          const { DIRECT_MAIL_PIECE_COST_USD } = await import("@/lib/vendor-governance/cost-normalizer")
+          const kitCost = DIRECT_MAIL_PIECE_COST_USD.letter + DIRECT_MAIL_PIECE_COST_USD.postcard
+          const { policy, source } = await loadPresellPolicy(createServiceClient(), ctx.brokerageId)
+          const spend = decideKitSpend(policy, kitCost)
+          if (!spend.ok) return { success: true, output: { skipped: true, reason: spend.reason, policy_source: source, kit_cost_usd: kitCost } }
         }
 
         // STILL WANTED? (wave 157, lane 157M.1 — F6 / W157-50). The kit is the chain's LAST step and the run can be days
@@ -892,6 +906,8 @@ export const listingApptPrepChain: WorkflowChain = {
             address_source: address.source,
             pieces:         sent,
             kit_dispatched: anyOk,
+            // What the provider ACCEPTED is an order, not a delivery: the arrival is an ESTIMATE (first-class transit band).
+            estimated_arrival: anyOk ? { earliest: arrival.earliest, latest: arrival.latest, basis: "first-class transit band, not a delivery confirmation" } : null,
           },
         }
       },

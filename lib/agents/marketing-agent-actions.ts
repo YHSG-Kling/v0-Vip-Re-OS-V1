@@ -770,6 +770,11 @@ async function runHandler(
         .update({ delivery_approved_at: new Date().toISOString(), delivery_approved_by: approverUserId ?? null })
         .eq("id", presentationId)
       if (releaseErr) console.error(`[marketing-agent] presentation delivery approval NOT recorded: ${releaseErr.message}`)
+      else {
+        // WAVE 157 (157M.3): the assigned release task (presell-approvals) is done — a person released it.
+        const { closePresellApprovalTask } = await import("@/lib/listing-presentation/presell-approvals")
+        await closePresellApprovalTask(svc, { brokerageId, kind: "programme_release", ref: presentationId, outcome: "completed", note: "released by a person", now: new Date() })
+      }
 
       // Send the announcement email now (the drip then reveals the portal
       // sections on schedule). Best-effort — a send failure must not un-release.

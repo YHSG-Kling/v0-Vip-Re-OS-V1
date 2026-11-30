@@ -620,8 +620,9 @@ export async function loadCommandCenter(params: CommandCenterParams = {}): Promi
   type RawAction = Omit<CommandCenterAction, "managerKey" | "managerLabel">
   const mapAction = (queue: "marketing" | "asset" | "ads") => (a: any): RawAction => {
     // Release approvals escalate against the seller's appointment, not just age.
+    // WAVE 157 (157M.3): the release races the seller's FIRST touch (release_deadline_at), not only the meeting.
     const deadlineIso = a.action_type === "approve_prelisting_delivery"
-      ? (a.action_input?.appointment_at as string | null) ?? null
+      ? (a.action_input?.release_deadline_at as string | null) ?? (a.action_input?.appointment_at as string | null) ?? null
       : null
     const sla = evaluateApprovalSla(a.proposed_at ?? null, now, { deadlineIso })
     return {

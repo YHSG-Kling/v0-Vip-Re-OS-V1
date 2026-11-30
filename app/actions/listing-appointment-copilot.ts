@@ -141,6 +141,15 @@ export interface ListingApptPrepDetail {
   presentation:    ListingApptPresentationSummary | null
   videos:          ListingApptVideoSummary | null
   drip:            ListingApptDripSummary | null
+  /**
+   * WAVE 157 (157M.3, owner ruling 6): what the seller engaged with, each fact at its recorded confidence (sender receipt /
+   * provider-reported delivery / weak open / strong click / portal view / reply), and the seller's own questions QUOTED. Null =
+   * not measured (no presentation, or a read was refused) — never "the seller ignored you".
+   */
+  engagement:      import("@/lib/listing-presentation/presell-engagement").PresellEngagement | null
+  /** The booking this prep is for, and the outcome the agent recorded after the meeting (null until recorded). */
+  appointmentId:   string | null
+  meetingOutcome:  Record<string, unknown> | null
   /** Overall readiness — every step .done counts toward 4/4. */
   readyPercent:    number
 }
@@ -484,6 +493,21 @@ export async function getListingAppointmentPrepDetail(params: {
     }
   }
 
+  // WAVE 157 (157M.3): the seller's recorded engagement + the meeting outcome, through THIS session's client (RLS decides).
+  let engagement: ListingApptPrepDetail["engagement"] = null
+  if (presentationId) {
+    const { readPresellEngagement } = await import("@/lib/listing-presentation/presell-engagement")
+    engagement = await readPresellEngagement(supabase, presentationId)
+  }
+  const appointmentId = typeof run.metadata?.appointment_id === "string" ? (run.metadata.appointment_id as string) : null
+  let meetingOutcome: Record<string, unknown> | null = null
+  if (appointmentId) {
+    const { data: ev, error: evErr } = await supabase.from("calendar_events").select("metadata").eq("id", appointmentId).maybeSingle()
+    if (evErr) console.error(`[listing-appt-copilot] appointment ${appointmentId} unreadable: ${evErr.message}`)
+    const mo = (ev as { metadata?: Record<string, unknown> | null } | null)?.metadata?.meeting_outcome
+    meetingOutcome = mo && typeof mo === "object" ? (mo as Record<string, unknown>) : null
+  }
+
   // Readiness — done steps / total steps (skipped counts toward done)
   const completedish = steps.filter((s) => s.status === "done" || s.status === "skipped").length
   const total = Math.max(steps.length, 1)
@@ -512,9 +536,51 @@ export async function getListingAppointmentPrepDetail(params: {
       presentation,
       videos,
       drip,
+      engagement,
+      appointmentId,
+      meetingOutcome,
       readyPercent,
     },
   }
+}
+
+// ─── Action: record the meeting outcome (WAVE 157, 157M.3 — owner ruling 6) ──
+// THE JOURNEY TRANSITIONS WHEN THE AGENT RECORDS THE OUTCOME. Gate first (the session user is the booking's agent, or a tenant
+// admin of the booking's brokerage — the tenant is the SESSION's, never the request's), then the service client; the write is a
+// ledgered session action. lib/listing-presentation/meeting-outcome.ts holds the rule; nothing here sets a timer or sends.
+export async function recordListingMeetingOutcome(params: {
+  appointmentId: string
+  outcome: import("@/lib/listing-presentation/meeting-outcome").MeetingOutcomeInput
+}): Promise<{ success: boolean; error?: string; transition?: { stage: string }; followOn?: { optionId: string; rationale: string; basis: string[] } | null }> {
+  if (!isValidUUID(params?.appointmentId)) return { success: false, error: "Invalid appointment id" }
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { success: false, error: "Unauthorized" }
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const svc = createServiceClient()
+  const { data: me, error: meErr } = await svc.from("users").select("brokerage_id, user_type").eq("id", user.id).maybeSingle()
+  if (meErr || !me?.brokerage_id) return { success: false, error: "Your seat could not be confirmed — nothing was recorded." }
+  const { data: ev, error: evErr } = await svc.from("calendar_events").select("id, brokerage_id, agent_user_id").eq("id", params.appointmentId).eq("brokerage_id", me.brokerage_id).maybeSingle()
+  if (evErr) return { success: false, error: "The appointment could not be read — nothing was recorded." }
+  if (!ev) return { success: false, error: "That appointment is not in your brokerage." }
+  const { TENANT_ADMIN_USER_TYPES } = await import("@/lib/auth/resolve-user-role")
+  if ((ev as { agent_user_id?: string | null }).agent_user_id !== user.id && !TENANT_ADMIN_USER_TYPES.has(String(me.user_type ?? ""))) {
+    return { success: false, error: "Only the appointment's agent or a brokerage admin can record its outcome." }
+  }
+  const { validateMeetingOutcome, recordMeetingOutcome } = await import("@/lib/listing-presentation/meeting-outcome")
+  const v = validateMeetingOutcome(params.outcome)
+  if (!v.ok) return { success: false, error: v.errors.join(" ") }
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  const now = new Date()
+  const res = await ledgerSessionAction(
+    { brokerageId: me.brokerage_id, action: "listing.meeting_outcome.record", actor: { type: "user", userId: user.id }, subject: { type: "calendar_event", id: params.appointmentId }, cycle: now.toISOString(), riskClass: "LOW_RISK_WRITE", systemSource: "listing_appointment_desk", reasonDetail: `meeting outcome: ${v.value.decision}` },
+    async () => {
+      const r = await recordMeetingOutcome(svc, { brokerageId: me.brokerage_id as string, appointmentId: params.appointmentId, actorUserId: user.id, outcome: v.value, now })
+      return { success: r.ok, error: r.error, transition: r.transition, followOn: r.followOn ?? null }
+    },
+  )
+  revalidatePath("/dashboard/listing-appointments")
+  return res as { success: boolean; error?: string; transition?: { stage: string }; followOn?: { optionId: string; rationale: string; basis: string[] } | null }
 }
 
 // ─── Action: mark prep ready ────────────────────────────────────────────────
