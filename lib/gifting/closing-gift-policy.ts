@@ -61,6 +61,9 @@ export interface ClosingGiftPolicy extends ClosingGiftPolicyBody {
   /** Principal-level only: whether office managers may set their own office's entry. */
   delegateToOffices: boolean
   offices: Record<string, ClosingGiftPolicyBody>
+  /** Principal-level only (round 2): whether a team lead may set their OWN team's entry (a team is a mini brokerage). */
+  delegateToTeams: boolean
+  teams: Record<string, ClosingGiftPolicyBody>
   setBy: string | null
   setAt: string | null
 }
@@ -68,7 +71,7 @@ export interface ClosingGiftPolicy extends ClosingGiftPolicyBody {
 const UNSET_CLOSING_GIFT_POLICY: ClosingGiftPolicy = Object.freeze({
   mode: "not_configured", providerVendorId: null, paymentSource: null, perGiftUsd: null, period: "month", periodCapUsd: null,
   approvalMode: "review_each", approverUserId: null, eligibleOccasions: ["closing"], payor: null, leadTimeDays: 3,
-  delegateToOffices: false, offices: {}, setBy: null, setAt: null,
+  delegateToOffices: false, offices: {}, delegateToTeams: false, teams: {}, setBy: null, setAt: null,
 }) as ClosingGiftPolicy
 
 const num = (v: unknown): number | null => {
@@ -99,15 +102,21 @@ function parseBody(raw: Record<string, unknown>): ClosingGiftPolicyBody {
 
 /** PURE: the stored JSON → the policy. Anything absent or malformed reads NOT CONFIGURED — never a guessed spend. */
 export function parseClosingGiftPolicy(raw: unknown): ClosingGiftPolicy {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ...UNSET_CLOSING_GIFT_POLICY, offices: {} }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ...UNSET_CLOSING_GIFT_POLICY, offices: {}, teams: {} }
   const r = raw as Record<string, unknown>
-  const offices: Record<string, ClosingGiftPolicyBody> = {}
-  if (r.offices && typeof r.offices === "object" && !Array.isArray(r.offices)) {
-    for (const [loc, v] of Object.entries(r.offices as Record<string, unknown>)) {
-      if (v && typeof v === "object" && !Array.isArray(v)) offices[loc] = parseBody(v as Record<string, unknown>)
+  const scoped = (m: unknown): Record<string, ClosingGiftPolicyBody> => {
+    const out: Record<string, ClosingGiftPolicyBody> = {}
+    if (m && typeof m === "object" && !Array.isArray(m)) {
+      for (const [id, v] of Object.entries(m as Record<string, unknown>)) {
+        if (v && typeof v === "object" && !Array.isArray(v)) out[id] = parseBody(v as Record<string, unknown>)
+      }
     }
+    return out
   }
-  return { ...parseBody(r), delegateToOffices: r.delegate_to_offices === true, offices, setBy: str(r.set_by), setAt: str(r.set_at) }
+  return {
+    ...parseBody(r), delegateToOffices: r.delegate_to_offices === true, offices: scoped(r.offices),
+    delegateToTeams: r.delegate_to_teams === true, teams: scoped(r.teams), setBy: str(r.set_by), setAt: str(r.set_at),
+  }
 }
 
 /** PURE: the stored shape of one policy body (snake_case, the JSON the settings key holds). */
@@ -119,10 +128,17 @@ export function serializeClosingGiftPolicyBody(b: ClosingGiftPolicyBody): Record
   }
 }
 
-/** PURE: the policy a deal runs under — its office's entry when the principal delegated and the office set one. */
-export function effectiveClosingGiftPolicy(p: ClosingGiftPolicy, officeId: string | null): ClosingGiftPolicyBody {
-  if (officeId && p.delegateToOffices && p.offices[officeId] && p.offices[officeId].mode !== "not_configured") return p.offices[officeId]
-  return p
+/** PURE: which delegated entry a deal runs under — its agent's TEAM (closest), else its OFFICE, else the principal's. */
+export function closingGiftPolicyScope(p: ClosingGiftPolicy, officeId: string | null, teamId: string | null = null): { level: "principal" } | { level: "team"; teamId: string } | { level: "office"; officeId: string } {
+  if (teamId && p.delegateToTeams && p.teams[teamId] && p.teams[teamId].mode !== "not_configured") return { level: "team", teamId }
+  if (officeId && p.delegateToOffices && p.offices[officeId] && p.offices[officeId].mode !== "not_configured") return { level: "office", officeId }
+  return { level: "principal" }
+}
+
+/** PURE: the policy a deal runs under (closingGiftPolicyScope). */
+export function effectiveClosingGiftPolicy(p: ClosingGiftPolicy, officeId: string | null, teamId: string | null = null): ClosingGiftPolicyBody {
+  const s = closingGiftPolicyScope(p, officeId, teamId)
+  return s.level === "team" ? p.teams[s.teamId] : s.level === "office" ? p.offices[s.officeId] : p
 }
 
 /** PURE: what a budgeted policy is still missing before it may buy anything (empty = complete). */
@@ -148,17 +164,20 @@ export function closingGiftPolicyReady(p: ClosingGiftPolicy): { ready: boolean; 
 // ── WHO MAY CHANGE IT ─────────────────────────────────────────────────────────────────────────────────────────────────
 
 export interface GiftPolicyEditor {
-  /** users.user_type is in TENANT_COMMERCE_ADMIN_USER_TYPES (may obligate the tenant to pay) — resolved by the caller. */
+  /** users.user_type is in BROKERAGE_FINANCE_ADMIN_USER_TYPES (keeps the brokerage's books — NOT team_lead, whose authority is
+   *  their own team via ledTeamIds, or the account via isPrincipalTeamLead) — resolved by the caller. */
   isCommerceAdmin: boolean
   /** lib/auth/resolve-user-role.ts resolveTenantPrincipalTeamLead isPrincipal (stored team / solo tier, leads the one team). */
   isPrincipalTeamLead: boolean
   /** lib/kernel/resolve-user-office.ts — null = not pinned to an office (brokerage-wide). */
   officeId: string | null
+  /** teams.id the seat LEADS (teams.team_lead_id = the session user, live teams of THIS tenant) — never a body value. */
+  ledTeamIds?: string[]
 }
 
-export type GiftPolicyEditTarget = { level: "principal" } | { level: "office"; officeId: string }
+export type GiftPolicyEditTarget = { level: "principal" } | { level: "office"; officeId: string } | { level: "team"; teamId: string }
 
-export type GiftPolicyEditDecision = { allowed: true; as: "principal" | "office_manager" } | { allowed: false; reason: string }
+export type GiftPolicyEditDecision = { allowed: true; as: "principal" | "office_manager" | "team_lead" } | { allowed: false; reason: string }
 
 /** PURE: may this seat write this level of the closing-gift policy? Fails closed. */
 export function decideClosingGiftPolicyEdit(editor: GiftPolicyEditor, target: GiftPolicyEditTarget, current: ClosingGiftPolicy): GiftPolicyEditDecision {
@@ -167,6 +186,13 @@ export function decideClosingGiftPolicyEdit(editor: GiftPolicyEditor, target: Gi
     if (isPrincipal) return { allowed: true, as: "principal" }
     if (editor.isCommerceAdmin && editor.officeId) return { allowed: false, reason: "The closing-gift payor, provider and spending cap are set by the account principal. Your seat manages one office — you can set that office's policy only if the principal delegates it." }
     return { allowed: false, reason: "You can recommend a gift on a deal, but the closing-gift payor, provider and spending cap are chosen by the account principal (the owner or broker who may commit the account to pay)." }
+  }
+  if (target.level === "team") {
+    if (!target.teamId) return { allowed: false, reason: "No team was named." }
+    if (isPrincipal) return { allowed: true, as: "principal" }
+    if (!(editor.ledTeamIds ?? []).includes(target.teamId)) return { allowed: false, reason: "That is another team's closing-gift policy — only that team's lead or the account principal can change it." }
+    if (!current.delegateToTeams) return { allowed: false, reason: "The account principal has not delegated the closing-gift policy to teams — ask them to change it, or to delegate it." }
+    return { allowed: true, as: "team_lead" }
   }
   if (!target.officeId) return { allowed: false, reason: "No office was named." }
   if (isPrincipal) return { allowed: true, as: "principal" }
@@ -232,6 +258,40 @@ export function decidePolicyGiftOrder(f: PolicyGiftOrderFacts): PolicyGiftOrderD
   }
   if (p.approvalMode === "standing_within_budget" && f.narrow?.autoPay !== false) return { verdict: "allow", amountUsd, approvalBasis: "standing_within_budget" }
   return { verdict: "needs_review", amountUsd, reason: p.approvalMode === "review_each" ? "This account reviews each closing gift before it is ordered." : "This step asked for a review before paying." }
+}
+
+// ── A PURCHASE A PERSON MADE OUTSIDE THE PLATFORM (round 2) ──────────────────────────────────────────────────────────
+
+export type AttestedPurchaseDecision =
+  | { verdict: "book"; basis: "within_caps" | "approver_approved" }
+  | { verdict: "needs_approval"; reason: string }
+  | { verdict: "refuse"; reason: string; code: string }
+
+/**
+ * PURE: a person attests they bought the closing gift themselves (the provider is not connected). It is counted against the
+ * SAME per-gift and period caps as a provider order. Within both → booked. Over either → the policy's approver (or the
+ * principal) must approve that exact amount — never a silent overage.
+ */
+export function decideAttestedGiftPurchase(f: {
+  policy: ClosingGiftPolicyBody; amountUsd: number; periodSpentUsd: number; dealLost: boolean
+  approval: { byAuthorizedApprover: boolean; amountUsd: number } | null
+}): AttestedPurchaseDecision {
+  const p = f.policy
+  if (p.mode !== "budgeted_provider") return { verdict: "refuse", code: "policy_not_budgeted", reason: "This account's closing gifts are not paid under a budgeted policy — there is no account expense to record." }
+  const missing = missingForBudgetedProvider(p)
+  if (missing.length > 0) return { verdict: "refuse", code: "policy_incomplete", reason: `The budgeted closing-gift policy is missing ${missing.join(", ")}.` }
+  if (f.dealLost) return { verdict: "refuse", code: "deal_cancelled", reason: "This deal is cancelled — no closing-gift purchase is recorded against it." }
+  if (!(Number.isFinite(f.amountUsd) && f.amountUsd > 0)) return { verdict: "refuse", code: "no_amount", reason: "Enter the amount you actually paid." }
+  const over = f.amountUsd > (p.perGiftUsd as number) || f.periodSpentUsd + f.amountUsd > (p.periodCapUsd as number)
+  if (!over) return { verdict: "book", basis: "within_caps" }
+  if (f.approval) {
+    if (!f.approval.byAuthorizedApprover) return { verdict: "refuse", code: "approver_not_authorized", reason: "Only this account's gift approver or principal can approve a purchase over the caps." }
+    if (Math.round(f.approval.amountUsd * 100) !== Math.round(f.amountUsd * 100)) return { verdict: "needs_approval", reason: "The approval is for a different amount." }
+    return { verdict: "book", basis: "approver_approved" }
+  }
+  return { verdict: "needs_approval", reason: f.amountUsd > (p.perGiftUsd as number)
+    ? `$${f.amountUsd.toFixed(2)} is over the $${(p.perGiftUsd as number).toFixed(2)} per-gift amount — the account's gift approver must approve it before it is booked.`
+    : `$${f.amountUsd.toFixed(2)} would take this ${p.period}'s closing-gift spend past the $${(p.periodCapUsd as number).toFixed(2)} cap — the account's gift approver must approve it before it is booked.` }
 }
 
 /** PURE: the start of the current spending period (UTC) for a cap. */
