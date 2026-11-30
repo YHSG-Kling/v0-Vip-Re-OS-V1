@@ -8,6 +8,7 @@ import { MarketingOpsPanel } from "./components/marketing-ops-panel"
 import { ReadinessTrendsPanel } from "./components/readiness-trends-panel"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
+import { EmailCampaignSendButton } from "./email-campaign-send-button"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
@@ -749,7 +750,9 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
   // right here already renders email_campaigns rows.
   //
   // This does NOT breach surface/studio-does-not-send. That rule keeps EGRESS
-  // off this screen — no sendEmailCampaign, no dispatchEmail, no sendCampaignNow.
+  // off this screen — no dispatchEmail, no sendCampaignNow. (Wave 157, owner D26:
+  // the manual send is a product door now; it lives in email-campaign-send-button.tsx
+  // and reaches only the gated sendEmailCampaign, which hands off to the one sender.)
   // Scheduling performs no send: it writes status='scheduled' + send_date, and
   // the send-email-campaigns cron does the delivery through the consent-gated
   // dispatcher. Scheduling IS the consent-gated path. Deleting sends nothing.
@@ -3128,6 +3131,15 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                                   )}
                                   {c.status === "scheduled" ? "Reschedule" : "Schedule"}
                                 </Button>
+                                {/* D26 (wave 157, lane 157O.3): the manual send — the gated door, never a provider call here. */}
+                                <EmailCampaignSendButton
+                                  campaignId={c.id}
+                                  campaignName={c.campaign_name}
+                                  onDone={(message) => {
+                                    toast({ title: "Campaign sent", description: message })
+                                    void loadEmailCampaigns()
+                                  }}
+                                />
                               </div>
                             )}
                           </div>
