@@ -184,7 +184,7 @@ export default function ArtifactPdfStudio() {
                 </span>
               </div>
               <p className="text-xs text-muted-foreground">
-                {a.kind === "book_edition" ? "Book" : "Presentation"} · {a.pageCount} pages · {(a.byteSize / 1024).toFixed(0)} KB · {a.pageSize.replace(/_/g, " ")} · {a.printReady ? "print-ready (fonts embedded)" : "screen edition (fonts not embedded)"} · {a.privacyClass === "private_client" ? "private to the client" : "public marketing"} · checksum {a.sha256.slice(0, 12)}
+                {a.kind === "book_edition" ? "Book" : a.kind === "presentation_deck" ? "Presentation" : "Meeting kit"} ·{a.pageCount} pages · {(a.byteSize / 1024).toFixed(0)} KB · {a.pageSize.replace(/_/g, " ")} · {a.printReady ? "print-ready (fonts embedded)" : "screen edition (fonts not embedded)"} · {a.privacyClass === "private_client" ? "private to the client" : "public marketing"} · checksum {a.sha256.slice(0, 12)}
                 {a.deliveries ? ` · ${a.deliveries} delivery receipt(s)` : ""}{a.qr ? ` · tracked QR /${a.qr.slug}` : ""}
               </p>
               {a.rightsRefused.length > 0 && <p className="text-xs text-amber-800">Left out: {a.rightsRefused.join("; ")}</p>}

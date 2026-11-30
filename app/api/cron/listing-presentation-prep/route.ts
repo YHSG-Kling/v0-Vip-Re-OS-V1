@@ -135,7 +135,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   }
 
   if (!appointments || appointments.length === 0) {
-    return NextResponse.json({ scanned: 0, built: 0, started: 0, in_progress: 0, skipped: 0, refused: 0, deferred: 0, over_ceiling: 0, rescheduled: 0 })
+    return NextResponse.json({ scanned: 0, built: 0, started: 0, in_progress: 0, skipped: 0, refused: 0, deferred: 0, over_ceiling: 0, rescheduled: 0, meeting_kit: await meetingKitCheckpointSweep(svc) })
   }
 
   let built = 0
@@ -264,8 +264,21 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     over_ceiling: overCeiling,
     // A rebooked appointment whose existing prep moved to it (no second CMA).
     rescheduled,
+    // The meeting kit's readiness checkpoint (business day before the meeting): computed from the STORED kit files; the
+    // assigned agent is notified once when something is missing (lib/listing-presentation/meeting-kit.ts, lane 157M.2).
+    meeting_kit: await meetingKitCheckpointSweep(svc),
     errors: errors.length > 0 ? errors : undefined,
   })
+}
+
+/** Never fails the prep tick: a sweep that throws reports its error in the JSON instead. */
+async function meetingKitCheckpointSweep(svc: ReturnType<typeof createServiceClient>) {
+  try {
+    const { sweepMeetingKitReadiness } = await import("@/lib/listing-presentation/meeting-kit")
+    return await sweepMeetingKitReadiness({ client: svc as never })
+  } catch (e) {
+    return { error: (e as Error)?.message ?? String(e) }
+  }
 }
 
 // SUBJECT PROPERTY / AGENT RESOLUTION — moved (lane 87B) out of this file and, since
