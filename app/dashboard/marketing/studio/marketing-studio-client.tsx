@@ -134,6 +134,7 @@ import dynamic from "next/dynamic"
 const ContentLab = dynamic(() => import("@/app/content-studio/content-studio-client"), { ssr: false })
 const CONTENT_LAB_SECTIONS = ["link-to-video", "ideas", "keywords", "repurpose", "video"] as const
 const ContentCommandCenter = dynamic(() => import("./components/content-command-center"), { ssr: false }); const CalculatorStudio = dynamic(() => import("@/app/components/calculators/CalculatorStudio"), { ssr: false }) // wave 156H: calculator artifacts
+const ArtifactPdfStudio = dynamic(() => import("./components/artifact-pdf-studio"), { ssr: false }) // wave 157D: Create → Book / Presentation
 import { CampaignLauncherPanel } from "@/app/dashboard/marketing/studio/components/ad-os/campaign-launcher-panel"
 import { CompetitorWatchPanel } from "@/app/dashboard/marketing/studio/components/ad-os/competitor-watch-panel"
 import { RepurposeEnginePanel } from "@/app/dashboard/marketing/studio/components/ad-os/repurpose-engine-panel"
@@ -2048,7 +2049,7 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
           {/* Content and Channel Command Center (wave 154, lane 154G2 — G7): one scoped index of every canonical content
               record, with each action calling its existing writer. Loaded on demand so the studio entry stays light. */}
           <TabsContent value="command" className="space-y-6">
-            {activeTab === "command" && <ContentCommandCenter />}{activeTab === "command" && <CalculatorStudio />}
+            {activeTab === "command" && <ContentCommandCenter />}{activeTab === "command" && <ArtifactPdfStudio />}{activeTab === "command" && <CalculatorStudio />}
           </TabsContent>
 
           {/* Content Lab — the legacy content-studio body, mounted (lane 85E). */}
