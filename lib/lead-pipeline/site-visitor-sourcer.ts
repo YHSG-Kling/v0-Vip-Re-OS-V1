@@ -34,6 +34,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { NormalizedScrapedRecord } from './raw-record-types'
+import { classifySitePage, type SitePageKind } from '@/lib/lead-intelligence/visitor-identity-kinds'
 
 type Svc = SupabaseClient<any, any, any>
 
@@ -142,18 +143,14 @@ function aggregateSiteVisitorIntent(interests: AnonymousPageInterest[]) {
 // address: an idea carries a category and a session count, held below the same privacy floor first-party demand uses
 // (FIRST_PARTY_MIN_CONTACTS distinct sessions — fewer could single someone out).
 
-/** The kinds of page a reader's interest is grouped by. `slug` pages (a neighborhood) carry the page's own path segment. */
-const SITE_INTEREST_TOPICS: ReadonlyArray<{ key: string; re: RegExp; title: (place: string | null) => string; categories: string[] }> = [
-  { key: "touring_listings", re: /\/(listing|listings|property|properties|homes-for-sale|for-sale)(\/|$)/i, title: () => "What to look for when you tour homes for sale", categories: ["buyer_advice"] },
-  { key: "home_value", re: /\/(home-value|home-valuation|whats-my-home-worth|what-is-my-home-worth|sell|selling|sellers?)(\/|$)/i, title: () => "What your home is worth right now, and what moves the number", categories: ["seller_advice"] },
-  { key: "affordability", re: /\/(mortgage|mortgage-calculator|calculators?|affordability|payment-calculator)(\/|$)/i, title: () => "How much home you can afford: payments, rates and closing costs explained", categories: ["finance"] },
-  { key: "market", re: /\/(market|market-report|market-update|housing-market)(\/|$)/i, title: () => "Local market check-in: prices, inventory and what they mean for you", categories: ["market_education"] },
-  { key: "neighborhood", re: /\/(neighborhoods?|neighbourhoods?|communities|community)\/([a-z][a-z0-9-]{1,38})(\/|$)/i, title: (place) => `Living in ${place}: what to know before you move`, categories: ["neighborhood"] },
-]
-
-/** PURE — `pace-fl` → `Pace Fl`; only letters, digits and hyphens ever reach a title. */
-function placeFromSlug(slug: string): string {
-  return slug.split("-").filter(Boolean).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ")
+/** The topic each page KIND becomes. The kind itself comes from THE one page classifier
+ *  (lib/lead-intelligence/visitor-identity-kinds.ts classifySitePage), which the identified return visit reads too. */
+const SITE_INTEREST_TOPICS: Readonly<Record<SitePageKind, { key: string; title: (place: string | null) => string; categories: string[] }>> = {
+  listing: { key: "touring_listings", title: () => "What to look for when you tour homes for sale", categories: ["buyer_advice"] },
+  home_value: { key: "home_value", title: () => "What your home is worth right now, and what moves the number", categories: ["seller_advice"] },
+  affordability: { key: "affordability", title: () => "How much home you can afford: payments, rates and closing costs explained", categories: ["finance"] },
+  market: { key: "market", title: () => "Local market check-in: prices, inventory and what they mean for you", categories: ["market_education"] },
+  neighborhood: { key: "neighborhood", title: (place) => `Living in ${place}: what to know before you move`, categories: ["neighborhood"] },
 }
 
 /** The TopicIdea shape the one intake takes (lib/content-intel/topic-intake.ts TopicIdea — structural, no import cycle). */
@@ -180,19 +177,13 @@ export interface SiteInterestTopicIdea {
 export function siteInterestTopicIdeas(interests: ReadonlyArray<{ pageUrl: string }>, opts: { brokerageId: string; now: Date; minSessions: number; lookbackHours: number }): SiteInterestTopicIdea[] {
   const groups = new Map<string, { title: string; categories: string[]; sessions: number }>()
   for (const i of interests) {
-    let path = ""
-    try { path = new URL(i.pageUrl).pathname } catch { path = i.pageUrl.split(/[?#]/)[0] }
-    for (const t of SITE_INTEREST_TOPICS) {
-      const m = t.re.exec(path)
-      if (!m) continue
-      const place = t.key === "neighborhood" ? placeFromSlug(m[2] ?? "") : null
-      if (t.key === "neighborhood" && !place) continue
-      const key = place ? `${t.key}:${(m[2] ?? "").toLowerCase()}` : t.key
-      const g = groups.get(key) ?? { title: t.title(place), categories: t.categories, sessions: 0 }
-      g.sessions++
-      groups.set(key, g)
-      break
-    }
+    const page = classifySitePage(i.pageUrl)
+    if (!page) continue
+    const t = SITE_INTEREST_TOPICS[page.kind]
+    const key = page.place ? `${t.key}:${page.place.toLowerCase().replace(/\s+/g, "-")}` : t.key
+    const g = groups.get(key) ?? { title: t.title(page.place), categories: t.categories, sessions: 0 }
+    g.sessions++
+    groups.set(key, g)
   }
   const nowIso = opts.now.toISOString()
   const expiresAt = new Date(opts.now.getTime() + 14 * 86_400_000).toISOString()
