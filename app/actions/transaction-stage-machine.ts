@@ -395,6 +395,16 @@ export async function markTransactionLost(params: {
     return { success: false, error: updateError.message }
   }
 
+  // A cancelled deal orders no closing gift (wave 157, lane 157N): pending / held gifts are cancelled, an ordered one is
+  // cancelled with the provider or left open for a human, and the deal's gift task carries the evidence. Best-effort.
+  try {
+    const { holdClosingGiftForCancelledDeal } = await import("@/lib/gifting/closing-gift-handoff")
+    const g = await holdClosingGiftForCancelledDeal(svc, { brokerageId: auth.brokerageId, transactionId: params.transactionId, reason: params.lostReason, actorUserId: auth.userId })
+    if (g.error) console.error(`[markTransactionLost] closing-gift hold: ${g.error}`)
+  } catch (err) {
+    console.error("[markTransactionLost] closing-gift hold failed:", err)
+  }
+
   // OUTCOME-CLOSING LOOP (post-acceptance failure) — a deal that died after the
   // offer won is a DIFFERENT failure mode than a rejected offer, so we don't
   // overwrite the strategy_outcomes 'accepted' row. Instead close any still-open
