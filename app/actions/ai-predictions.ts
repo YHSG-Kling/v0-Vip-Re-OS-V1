@@ -1,5 +1,6 @@
 "use server"
 
+import { CREDENTIAL_FOUND } from "@/lib/connections/connection-truth"
 import { bestEffort } from "@/lib/db/best-effort"
 import { createClient } from "@/lib/supabase/server"
 // `bestEffort` import REMOVED with the dead try/catch fallback in
@@ -3431,7 +3432,7 @@ export async function optimizeShowingRoute(data: {
     teamId: routeTeamId,
   })
   const routeSource = resolveListingSource({
-    hasIdx: routeEligibility.idx.status === "connected",
+    hasIdx: routeEligibility.idx.status === CREDENTIAL_FOUND,
     hasRentcast: routeEligibility.eligible,
   })
 

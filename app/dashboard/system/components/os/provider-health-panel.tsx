@@ -129,7 +129,7 @@ export async function ProviderHealthPanel({ brokerageId }: ProviderHealthPanelPr
                   <p className="text-xs text-muted-foreground">{row.note}</p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0 ml-3">
-                  <span className={`text-xs ${meta.className}`}>{meta.label}</span>
+                  <span className={`text-xs ${meta.className}`}>{meta.label}{row.platformHealth === "failing" ? " · not working right now" : ""}</span>
                   <Icon className={`h-4 w-4 ${meta.className}`} />
                 </div>
               </div>

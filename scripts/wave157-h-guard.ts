@@ -130,7 +130,7 @@ const rows = (m: MemClient, t: string) => (m.tables[t] ?? []) as Row[]
 /** Counted seams for one scenario. */
 function seams(over: { integration?: any } = {}) {
   const c = { respond: [] as any[], ingest: [] as any[], topic: [] as any[], movement: [] as any[], integrationReads: 0 }
-  const integration = over.integration ?? { status: "connected", ownerType: "brokerage" }
+  const integration = over.integration ?? { status: "credential_found", ownerType: "brokerage" }
   const deps: any = {
     now: NOW,
     respond: async (_svc: any, input: any) => { c.respond.push(input); return { action: "isa_engagement", subjectClass: "contact", kind: "buying", reason: "seam: the ISA engaged" } },
@@ -353,7 +353,7 @@ async function sectionC() {
     // REVOCATION: a queued (pending) retry finds the integration revoked → no fetch, no derived action.
     const mem = world()
     let live = true
-    const { c, deps } = seams({ integration: () => (live ? { status: "connected", ownerType: "brokerage" } : { status: "not_connected" }) })
+    const { c, deps } = seams({ integration: () => (live ? { status: "credential_found", ownerType: "brokerage" } : { status: "not_connected" }) })
     const item = { id: "idx-r-1", address: "8 Sound Dr", type: "saved", timestamp: ago(H) }
     const { s, idx } = idxStub(["outage", "ok"], [item])
     const first = await quiet(() => X.syncConnectedIdxActivity(mem, { brokerageId: B1, contactId: C_REVOKE, email: "revoke.me@example.test", idx }, deps))
@@ -370,7 +370,7 @@ async function sectionC() {
   }
   {
     const mem = world()
-    const { c, deps } = seams({ integration: { status: "connected", ownerType: "platform" } })
+    const { c, deps } = seams({ integration: { status: "credential_found", ownerType: "platform" } })
     const { s, idx } = idxStub(["ok"], [{ id: "p-1", type: "saved", timestamp: ago(H) }])
     const r = await quiet(() => X.syncConnectedIdxActivity(mem, { brokerageId: B1, contactId: C1, email: "pat.client@example.test", idx }, deps))
     check("NEG the PLATFORM's IDX key is not the tenant's connected source — nothing fetched, nothing recorded", r.poll === "platform_feed_not_tenant" && s.calls === 0 && rows(mem, "lead_idx_property_interactions").length === 0 && c.respond.length === 0, r)

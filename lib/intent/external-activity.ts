@@ -39,6 +39,7 @@
 // NOT server-only and NOT "use server": a library module, simulator-driven (scripts/wave157-h-guard.ts). Heavy survivors are
 // imported lazily so the guard can inject counted seams.
 
+import { CREDENTIAL_FOUND, type CredentialFound } from "@/lib/connections/connection-truth"
 import { createHash } from "node:crypto"
 import { BREAKING_MAX_AGE_MS } from "@/lib/content-intel/topic-intake"
 import { PUBLIC_REQUEST_MAX_AGE_DAYS } from "@/lib/acquisition-plays/contract"
@@ -272,7 +273,7 @@ export function normalizeExternalEvidence(e: ExternalActivityEvent, v: ExternalA
 
 // ── seams ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-export type IntegrationStatus = { status: "connected"; ownerType: string } | { status: "not_connected" } | { status: "unreadable"; detail: string }
+export type IntegrationStatus = { status: CredentialFound; ownerType: string } | { status: "not_connected" } | { status: "unreadable"; detail: string }
 
 export interface ExternalActivityDeps {
   ledger?: typeof import("@/lib/kernel/action-ledger").withActionLedger
@@ -290,7 +291,7 @@ export interface ExternalActivityDeps {
 const defaultIntegrationStatus: NonNullable<ExternalActivityDeps["integrationStatus"]> = async (_svc, brokerageId, provider) => {
   const { resolveScopedConnectionResult } = await import("@/lib/connections/resolve-scoped")
   const r = await resolveScopedConnectionResult(provider, { brokerageId, agentUserId: null, teamId: null })
-  if (r.status === "connected") return { status: "connected", ownerType: String(r.connection.ownerType) }
+  if (r.status === CREDENTIAL_FOUND) return { status: CREDENTIAL_FOUND, ownerType: String(r.connection.ownerType) }
   if (r.status === "not_connected") return { status: "not_connected" }
   return { status: "unreadable", detail: r.detail }
 }

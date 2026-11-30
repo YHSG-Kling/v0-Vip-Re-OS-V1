@@ -8,6 +8,7 @@ import { useRouter, useSearchParams } from "next/navigation"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
+import { CONNECTION_TRUTH_LABEL, type ConnectionTruth } from "@/lib/connections/connection-truth"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
@@ -173,7 +174,7 @@ interface AdsDashboardClientProps {
   campaigns: AdCampaign[]
   performanceData: AdPerformance[]
   audiences: Audience[]
-  adConnections?: Array<{ platform: string; connected: boolean; accountId: string | null }>
+  adConnections?: Array<{ platform: string; connected: boolean; truth?: ConnectionTruth; accountId: string | null }>
   audienceTemplates?: AudienceTemplate[]
   /** Streaming-TV lane (Vibe.co): honest connector posture + TV-eligible creative. */
   vibeConnected?: boolean
@@ -281,8 +282,14 @@ const AD_PLATFORM_META: Record<string, { label: string; provider: string }> = {
   facebook: { label: "Meta Ads (Facebook & Instagram)", provider: "meta_ads" },
   google:   { label: "Google Ads", provider: "google_ads" },
 }
-function AdAccountConnectCard({ connections }: { connections: Array<{ platform: string; connected: boolean; accountId: string | null }> }) {
-  const all = ["facebook", "google"].map((p) => connections.find((c) => c.platform === p) ?? { platform: p, connected: false, accountId: null })
+// Wave 157 (lane 157L — provider truth): the badge reads the ONE three-way truth (lib/connections/connection-truth.ts);
+// "Connected" only for an account the provider confirmed, "Waiting for confirmation" for one saved but unconfirmed.
+function AdAccountConnectCard({ connections }: { connections: Array<{ platform: string; connected: boolean; truth?: ConnectionTruth; accountId: string | null }> }) {
+  const all = ["facebook", "google"].map((p) => {
+    const c = connections.find((x) => x.platform === p) ?? { platform: p, connected: false, accountId: null }
+    const truth: ConnectionTruth = c.truth ?? (c.connected ? "confirmed" : "not_configured")
+    return { ...c, connected: truth === "confirmed", truth }
+  })
   return (
     <Card className="mb-6">
       <CardHeader className="pb-3">
@@ -294,8 +301,8 @@ function AdAccountConnectCard({ connections }: { connections: Array<{ platform: 
           const meta = AD_PLATFORM_META[c.platform]
           return (
             <div key={c.platform} className="flex items-center gap-3 rounded-md border p-3 min-w-[280px]">
-              <Badge className={c.connected ? "bg-green-100 text-green-800" : "bg-slate-100 text-slate-700"}>
-                {c.connected ? "Connected" : "Not connected"}
+              <Badge className={c.connected ? "bg-green-100 text-green-800" : c.truth === "saved_unconfirmed" ? "bg-amber-100 text-amber-800" : "bg-slate-100 text-slate-700"}>
+                {CONNECTION_TRUTH_LABEL[c.truth]}
               </Badge>
               <div className="min-w-0 flex-1">
                 <div className="text-sm font-medium truncate">{meta.label}</div>
