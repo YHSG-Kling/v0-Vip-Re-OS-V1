@@ -106,6 +106,17 @@ export default async function TransactionDetailPage({ params }: PageProps) {
 
   if (txnError || !transaction) notFound()
 
+  // WAVE 157 (lane 157E, W157-34): an agent who converted to their own account leaves this brokerage's agent row in place
+  // (unlinked) under its deals — the deal still names its agent of record from the departure snapshot, never "unassigned".
+  // Read on the service client AFTER the tenant-scoped deal read above (the snapshot lives on the conversion offer).
+  const agentOfRecord = await (async () => {
+    try {
+      const { agentOfRecordIdentity } = await import("@/lib/kernel/sponsor-conversion")
+      const { createServiceClient } = await import("@/lib/supabase/service")
+      return await agentOfRecordIdentity(createServiceClient(), brokerageId, (transaction as { agent_id?: string | null }).agent_id ?? null)
+    } catch { return null }
+  })()
+
   // Auth: owning agent OR broker/admin/TC in same brokerage.
   //
   // IDENTITY CLASS — this comparison was `transaction.agent_id === user.id`,
@@ -480,6 +491,13 @@ export default async function TransactionDetailPage({ params }: PageProps) {
 
   return (
     <>
+      {agentOfRecord?.departed && (
+        <div className="px-4 sm:px-6 text-sm text-muted-foreground">
+          Agent of record: {agentOfRecord.name ?? "an agent who left for their own account"} — left for their own account
+          {agentOfRecord.departedAt ? ` on ${new Date(agentOfRecord.departedAt).toLocaleDateString("en-US", { timeZone: "UTC" })}` : ""}.
+          Your brokerage controls this deal and its commission; they have no sign-in access to it.
+        </div>
+      )}
       {/* Title & Closing Watchtower — server-rendered date-chain status with
           severity badges (pure core shared with the hourly watchtower cron). */}
       <ClosingWatchtowerSection milestones={(milestones ?? []) as any} />

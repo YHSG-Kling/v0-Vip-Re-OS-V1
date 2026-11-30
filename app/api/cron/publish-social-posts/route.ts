@@ -205,7 +205,7 @@ export async function GET(request: Request) {
       const { isCoordinatedPost, coordinatedEgressVerdict } = await import("@/lib/social/coordinated-posting")
       const coordinated = isCoordinatedPost(post)
       if (coordinated) {
-        const v = await coordinatedEgressVerdict(supabase, post, now)
+        const v = await coordinatedEgressVerdict(supabase, post, now, { seatStanding: (await import("@/lib/kernel/sponsor-conversion")).makeSponsorshipSeatStanding(now) })
         if (!v.ok) {
           if (v.final) {
             const { error: refuseErr } = await supabase.from("social_posts")

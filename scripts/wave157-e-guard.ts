@@ -201,6 +201,7 @@ function world(): MemClient {
       { id: u("2", 21), brokerage_id: B1, agent_user_id: A(6), entity_id: null, entity_type: null, title: "A6 dentist", start_at: new Date(RUN).toISOString(), attendees: [] },
       { id: u("2", 22), brokerage_id: B1, agent_user_id: A(6), entity_id: C1, entity_type: "contact", title: "A6 showing with client", start_at: new Date(RUN).toISOString(), attendees: [{ email: "client@example.test" }] },
       { id: u("2", 23), brokerage_id: B1, agent_user_id: A(7), entity_id: null, entity_type: null, title: "A7 gym", start_at: new Date(RUN).toISOString(), attendees: [] },
+      { id: u("2", 24), brokerage_id: B1, agent_user_id: A(6), entity_id: null, entity_type: null, title: "Lunch with Pat Clientname", start_at: new Date(RUN).toISOString(), attendees: [{ email: "pat@example.test" }] },
     ], book_projects: [], user_role_assignments: [], activities: [], tasks: [], transaction_tasks: [], listings: [], property_alerts: [],
   }, { uuidIds: true, stampCreatedAt: true, unique: { agent_action_ledger: [["idempotency_key"]], sponsor_conversion_offers: [["brokerage_id", "subject_user_id", "subject_kind", "cycle_key"]] } })
 }
@@ -210,8 +211,17 @@ const C = { emails: 0, adminBells: 0, checkouts: 0, domain: 0, moves: 0 }
 const resetCounts = () => { C.emails = 0; C.adminBells = 0; C.checkouts = 0; C.domain = 0; C.moves = 0 }
 let mem: MemClient
 let tc: any
+/** Same row effect as lib/kernel/users.ts createOrRepairUserDomainRecords (users.ts:300-330): an agents row found by user_id is MOVED
+ *  to the new tenant (the repair case); none found → a NEW row is inserted. Counted. */
+async function domainRecordsLikeKernel(p: any) {
+  C.domain++
+  const { data: existing } = await mem.from("agents").select("id").eq("user_id", p.userId).limit(1)
+  if ((existing ?? []).length) await mem.from("agents").update({ brokerage_id: p.brokerageId }).eq("user_id", p.userId).select("id")
+  else await mem.from("agents").insert({ user_id: p.userId, brokerage_id: p.brokerageId, team_id: p.teamId ?? null, is_active: true, onboarding_status: "not_started" })
+  return { success: true, agentId: null, coordinatorId: null, domainRecordsCreated: ["agents"] }
+}
 const tenantDeps = () => ({
-  domainRecords: async (p: any) => { C.domain++; await mem.from("agents").update({ brokerage_id: p.brokerageId }).eq("user_id", p.userId).select("id"); return { success: true, agentId: null, coordinatorId: null, domainRecordsCreated: ["agents"] } },
+  domainRecords: (p: any) => domainRecordsLikeKernel(p),
   isaActor: async () => ({ userId: null, created: false }),
   starterAssistant: async () => ({ seeded: false, withPhoto: false }),
   emitEvent: async () => ({ inserted: true }),
@@ -236,6 +246,7 @@ const deps = (now: () => Date, over: Record<string, unknown> = {}) => ({
     await mem.from("agents").update({ brokerage_id: p.brokerageId }).eq("user_id", p.userId).select("id")
     return { success: !error }
   },
+  domainRecords: (p: any) => domainRecordsLikeKernel(p),
   assignUserToTeam: async (p: any) => { await mem.from("users").update({ team_id: p.teamId }).eq("id", p.userId).select("id"); return { success: true } },
   ...over,
 })
@@ -346,22 +357,40 @@ async function main() {
     !T("tasks").some((t) => t.brokerage_id === a4Tenant), { dealTask, bookTask, work: a4.r?.controllerWork })
   // The controller's decision door — never assumed by the departing agent, only the controller's admins / compliance.
   const decide = (userId: string, b: string | null, decision: string, over: Row = {}) => drive(() => sc.decideDepartedDealCustody(mem, { taskId: dealTask?.id, actor: { userId, brokerageId: b }, decision, ...over }, deps(AFTER_P)))
-  const selfGrant = absent ? { r: null } : await decide(A(4), a4Tenant ?? null, "continue_supervised")
+  const selfGrant = absent ? { r: null } : await decide(A(4), a4Tenant ?? null, "retain_agent_of_record")
   const agentGrant = absent ? { r: null } : await decide(A(10), B1, "successor", { successorAgentId: AG(10) })
-  const otherTenant = absent ? { r: null } : await decide(BO3, B3, "continue_supervised")
-  check("W157-12 NEGATIVE: the departing agent cannot grant themselves the deal; another agent cannot decide it; another tenant's admin cannot reach it — nothing changes",
-    selfGrant.r?.code === "forbidden" && agentGrant.r?.code === "forbidden" && otherTenant.r?.code === "forbidden" && JSON.stringify(T("transactions")) === txBefore && !T("deal_team_members").length, { selfGrant: selfGrant.r, agentGrant: agentGrant.r, otherTenant: otherTenant.r })
-  const keep = absent ? { r: null } : await decide(CO1, B1, "continue_supervised")
-  const grant = T("deal_team_members").find((m) => m.transaction_id === TX1 && m.member_id === A(4))
-  check("W157-12: the brokerage's compliance officer records that the departing agent CONTINUES on this one deal under its supervision — a deal-scoped grant BY the brokerage (documents yes, financials and compliance no); the deal stays B1's",
-    keep.r?.ok === true && !!grant && grant.brokerage_id === B1 && grant.portal_access === true && grant.can_view_financials === false && grant.can_view_compliance === false && T("transactions").find((t) => t.id === TX1)?.brokerage_id === B1, { keep: keep.r, grant })
-  const revoke = absent ? { r: null } : await decide(BO, B1, "revoke_continuation")
+  const otherTenant = absent ? { r: null } : await decide(BO3, B3, "retain_agent_of_record")
+  check("W157-12 NEGATIVE: the departing agent cannot record themselves on the deal; another agent cannot decide it; another tenant's admin cannot reach it — nothing changes",
+    selfGrant.r?.code === "forbidden" && agentGrant.r?.code === "forbidden" && otherTenant.r?.code === "forbidden" && JSON.stringify(T("transactions")) === txBefore, { selfGrant: selfGrant.r, agentGrant: agentGrant.r, otherTenant: otherTenant.r })
+  const keep = absent ? { r: null } : await decide(CO1, B1, "retain_agent_of_record")
+  const keptTask = T("tasks").find((t) => t.id === dealTask?.id)
+  check("W157-12: the compliance officer RECORDS that the departing agent stays agent of record on this one deal — on the controller task, with the plain statement that no sign-in access is granted; NOTHING is written to deal_team_members (the client portals render it as the deal team)",
+    keep.r?.ok === true && keep.r.retained === true && (keptTask?.tags ?? []).includes("decision:agent_of_record_retained") && /no sign-in access/.test(String(keptTask?.description ?? "")) &&
+    T("deal_team_members").length === 0 && !mem.writes.some((w) => w.table === "deal_team_members") && T("transactions").find((t) => t.id === TX1)?.brokerage_id === B1, { keep: keep.r, keptTask })
+  // The deal gates: the departed agent's session reads / writes NOTHING of the deal; a same-tenant seat still can.
+  const rg = absent ? null : await quiet(() => load("lib/transactions/role-guard.ts"))
+  const desk = (userId: string, role: string, brokerageId: string | null) => rg ? drive(() => rg.decideDealDesk({ userId, role, brokerageId, transactionId: TX1 })) : Promise.resolve({ r: null })
+  const fromNew = await desk(A(4), "agent", a4Tenant ?? null)
+  const forged = await desk(A(4), "agent", B1)
+  const broker = await desk(BO, "broker_owner", B1)
+  check("W157-12 NEGATIVE: the departed agent's session is refused by the REAL deal gate (lib/transactions/role-guard.ts decideDealDesk, behind every deal read/write door) — from their new tenant, and even claiming the old tenant (their agent row there is no longer theirs)",
+    fromNew.r?.allowed === false && forged.r?.allowed === false, { fromNew: fromNew.r ?? fromNew.threw, forged: forged.r ?? forged.threw })
+  check("W157-12 POSITIVE CONTROL: a same-tenant seat of the former brokerage still works the deal through the same gate", broker.r?.allowed === true, broker.r ?? broker.threw)
+  const aor = absent ? { r: null } : await drive(() => sc.agentOfRecordIdentity(mem, B1, AG(4)))
+  check("W157-34 (e): the deal in the former brokerage still names its agent of record — the departure snapshot (name, date), not 'unassigned'",
+    aor.r?.departed === true && aor.r.name === "agent4 Test" && !!aor.r.departedAt, aor.r)
+  const oldRow = T("agents").find((a) => a.id === AG(4)), newRows = T("agents").filter((a) => a.user_id === A(4))
+  check("W157-34: the former brokerage's agent row STAYS under its deals (same id, same brokerage, unlinked, inactive); the person has ONE new agent row in their own tenant carrying their own licence",
+    oldRow?.brokerage_id === B1 && oldRow.user_id === null && oldRow.is_active === false && newRows.length === 1 && newRows[0].brokerage_id === a4Tenant && newRows[0].id !== AG(4) && newRows[0].license_number === "LIC-4", { oldRow, newRows })
+  const revoke = absent ? { r: null } : await decide(BO, B1, "revoke_agent_of_record")
   const reopened = T("tasks").filter((t) => t.brokerage_id === B1 && t.source === "sponsor_conversion_deal_custody" && t.transaction_id === TX1 && t.status === "pending")
-  check("W157-12: the grant is revocable — revoked by the broker, and a fresh successor task reopens so the deal is never orphaned",
-    revoke.r?.ok === true && revoke.r.revoked === true && grant?.portal_access === false && reopened.length === 1, { revoke: revoke.r })
+  check("W157-12: the record is withdrawable — withdrawn by the broker, and a fresh successor task reopens so the deal is never orphaned",
+    revoke.r?.ok === true && revoke.r.revoked === true && reopened.length === 1, { revoke: revoke.r })
   const succ = absent ? { r: null } : await drive(() => sc.decideDepartedDealCustody(mem, { taskId: reopened[0]?.id, actor: { userId: BO, brokerageId: B1 }, decision: "successor", successorAgentId: AG(10) }, deps(AFTER_P)))
   check("W157-12: the broker names a successor — the deal role moves to the successor INSIDE the former brokerage; commission still byte-identical",
     succ.r?.ok === true && succ.r.moved === 1 && T("transactions").find((t) => t.id === TX1)?.agent_id === AG(10) && T("transactions").find((t) => t.id === TX1)?.brokerage_id === B1 && JSON.stringify(T("commission_distributions")) === cdBefore, succ.r)
+  const succDesk = await desk(A(10), "agent", B1)
+  check("W157-12 POSITIVE CONTROL: the named successor (a same-tenant agent) now works the deal through the real gate", succDesk.r?.allowed === true, succDesk.r)
   // Escalation if nobody decides: the book task is still pending past its due date.
   const escBells = C.adminBells
   const escNot = absent ? { r: null } : await drive(() => sc.escalateUndecidedControllerWork(mem, deps(AFTER_P)))
@@ -570,16 +599,18 @@ async function main() {
     check("licence: a recorded licence is quoted from agents.license_* (LIC-1); the supervising broker is said to be NOT checked here", /LIC-1/.test(note(1)) && /does not record or check/.test(note(1)), note(1))
     check("licence: a recorded EXPIRED licence is said to be expired (from license_expiry)", /EXPIRED/.test(note(8)), note(8))
     check("licence: where nothing is recorded the offer says so plainly instead of implying a check", /not recorded here — confirm it with your broker/.test(note(9)), note(9))
+    const dl = String(offerFor(B1, A(1))?.terms?.controller_deadline_note ?? "")
+    check("the offer states the brokerage's 3-day deal-decision deadline as a working default — not a legal period, not a change to the person's rights", /3 days/.test(dl) && /not a legal period/.test(dl), dl)
 
     // §J — the person's own items: download + recorded release request
     section("§J · ruling 4 / D14 — the person downloads only what is theirs; the rest is a recorded request to the brokerage")
     const ex = absent ? { r: null } : await drive(() => sc.exportSponsorOwnItems(mem, { offerId: offerFor(B1, A(6))?.id, actor: { userId: A(6), brokerageId: B1 } }, deps(AFTER_P)))
     const blob = JSON.stringify(ex.r?.bundle ?? {})
     check("export POSITIVE: the person's own profile, their personal calendar entry and their connected-account list — with an audit receipt on the action ledger",
-      ex.r?.ok === true && ex.r.bundle.items.own_profile.user?.email === "agent6@b1.test" && ex.r.bundle.items.personal_calendar.length === 1 && ex.r.bundle.items.personal_calendar[0].title === "A6 dentist" &&
+      ex.r?.ok === true && ex.r.bundle.items.own_profile.user?.email === "agent6@b1.test" && ex.r.bundle.items.personal_calendar.length === 2 && ex.r.bundle.items.personal_calendar.some((e: Row) => e.title === "A6 dentist") && ex.r.bundle.items.personal_calendar.some((e: Row) => e.title === "Busy" && !!e.start_at) &&
       ex.r.bundle.items.connected_accounts.length === 1 && T("agent_action_ledger").some((l) => l.action === "sponsor_conversion.export.download" && l.status === "executed"), ex.r)
     check("export NEGATIVE: no brokerage-controlled client record, no other agent's entry, no client appointment, no token (positive control: those values exist in the fixture)",
-      !!ex.r?.ok && !blob.includes(C1) && !blob.includes("Client") && !blob.includes("A6 showing with client") && !blob.includes("A7 gym") && !blob.includes("sealed-secret") && !blob.includes("rt-secret") &&
+      !!ex.r?.ok && !blob.includes(C1) && !blob.includes("Client") && !blob.includes("A6 showing with client") && !blob.includes("A7 gym") && !blob.includes("sealed-secret") && !blob.includes("rt-secret") && !blob.includes("Pat Clientname") && !blob.includes("pat@example.test") &&
       T("calendar_events").some((e) => e.title === "A6 showing with client") && T("platform_credentials").some((c) => c.access_token === "sealed-secret-A6"))
     const exOther = absent ? { r: null } : await drive(() => sc.exportSponsorOwnItems(mem, { offerId: offerFor(B1, A(6))?.id, actor: { userId: A(6), brokerageId: B2 } }, deps(AFTER_P)))
     const exSomeoneElse = absent ? { r: null } : await drive(() => sc.exportSponsorOwnItems(mem, { offerId: offerFor(B1, A(6))?.id, actor: { userId: A(5), brokerageId: B1 } }, deps(AFTER_P)))
@@ -699,6 +730,37 @@ async function main() {
     check("m1115: the SELECT policy names NO payer predicate — platform admin + the subject only (a payer admin's own client cannot read terms / consent)",
       using.length > 0 && !namesPayer(using) && /is_platform_admin\(\)/.test(using) && /subject_user_id\s*=\s*auth\.uid\(\)/.test(using), using)
     check("m1115: no other policy on the table (no write policy, no second SELECT)", (sql.match(/CREATE POLICY/gi) ?? []).length === 1)
+  }
+
+
+  // ═══ §O — lane 157C's seam: the sponsorship-aware seat standing for coordinated posting ═══════════════════════════════════
+  section("§O · coordinated posting — a seat whose sponsorship ended does not publish; the rest of the fan-out proceeds")
+  {
+    const saveMem = mem
+    mem = world(); G.__E.mem = mem
+    if (!absent) await quiet(() => sc.issueSponsorConversionOffers(mem, { payerBrokerageId: B3, trigger: "sponsorship_removed", scope: { kind: "agent", userId: N1 }, actorUserId: BO3 }, deps(BEFORE_P)))
+    const stand = (now: () => Date) => (absent || !sc.makeSponsorshipSeatStanding ? null : sc.makeSponsorshipSeatStanding(now()))
+    const fanOut = async (now: () => Date, owners: Array<[string, string]>) => {
+      const f = stand(now)
+      if (!f) return null
+      const out: Record<string, boolean> = {}
+      for (const [b, uid] of owners) out[`${b === B1 ? "B1" : b === B2 ? "B2" : "B3"}:${uid === A(6) ? "A6" : uid === X1 ? "X1" : uid === N1 ? "N1" : uid === L2 ? "L2" : uid}`] = (await quiet(() => f(mem, { brokerageId: b, ownerUserId: uid }))).ok
+      return out
+    }
+    const owners: Array<[string, string]> = [[B1, A(6)], [B2, X1], [B3, N1], [B3, L2]]
+    const after = await fanOut(AFTER_P, owners)
+    const before = await fanOut(BEFORE_P, owners)
+    check("coordinated posting: payer cancelled and its paid-through passed → 0 coordinated posts from its seat (B1:A6); a seat whose own sponsorship was removed and whose plan has not started (B3:N1) is held too; the rest of the fan-out (B2:X1, B3:L2) proceeds",
+      !!after && after["B1:A6"] === false && after["B3:N1"] === false && after["B2:X1"] === true && after["B3:L2"] === true, after)
+    check("coordinated posting CONTROL: before the paid-through date the same sponsored seats still post (the sponsor still pays)", !!before && Object.values(before).every((v) => v === true), before)
+    const u1 = mem.tables.users.find((x) => x.id === A(1))!; u1.brokerage_id = B2
+    const conv = stand(AFTER_P)
+    const oldT = conv ? await quiet(() => conv(mem, { brokerageId: B1, ownerUserId: A(1) })) : null
+    const newT = conv ? await quiet(() => conv(mem, { brokerageId: B2, ownerUserId: A(1) })) : null
+    check("coordinated posting: a person who moved to another tenant publishes under the NEW tenant only (a row staged under the old one is refused, final)", oldT?.ok === false && (oldT as Row).final === true && newT?.ok === true, { oldT, newT })
+    check("coordinated posting: lane 157C's production call site passes the sponsorship check (publish-social-posts cron)",
+      /coordinatedEgressVerdict\(supabase,\s*post,\s*now,\s*\{\s*seatStanding:\s*\(await import\("@\/lib\/kernel\/sponsor-conversion"\)\)\.makeSponsorshipSeatStanding\(now\)\s*\}\)/.test(src("app/api/cron/publish-social-posts/route.ts")))
+    mem = saveMem; G.__E.mem = mem
   }
 
   console.log(`\n${passed} passed, ${failed} failed`)

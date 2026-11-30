@@ -145,11 +145,12 @@ export async function getPayerSponsorConversionViewAction(): Promise<PayerSponso
   }
 }
 
-/** The controller decides a departed agent's open deal: name a successor, keep them on it under supervision (revocable), or revoke. */
-export async function decideDepartedDealCustodyAction(input: { taskId: string; decision: "successor" | "continue_supervised" | "revoke_continuation"; successorAgentId?: string | null }): Promise<{ ok: boolean; error?: string }> {
+/** The controller decides a departed agent's open deal: name a successor, or RECORD that the departing agent stays agent of record
+ *  while the brokerage's own staff work it (no sign-in access is granted), or withdraw that record. */
+export async function decideDepartedDealCustodyAction(input: { taskId: string; decision: "successor" | "retain_agent_of_record" | "revoke_agent_of_record"; successorAgentId?: string | null }): Promise<{ ok: boolean; error?: string }> {
   const s = await session()
   if (!s) return { ok: false, error: "Unauthenticated" }
-  if (!["successor", "continue_supervised", "revoke_continuation"].includes(String(input?.decision))) return { ok: false, error: "Choose a decision." }
+  if (!["successor", "retain_agent_of_record", "revoke_agent_of_record"].includes(String(input?.decision))) return { ok: false, error: "Choose a decision." }
   const r = await decideDepartedDealCustody(createServiceClient(), { taskId: String(input.taskId ?? ""), actor: { userId: s.userId, brokerageId: s.brokerageId }, decision: input.decision, successorAgentId: input.successorAgentId ?? null })
   if (r.ok) {
     const { revalidatePath } = await import("next/cache")
