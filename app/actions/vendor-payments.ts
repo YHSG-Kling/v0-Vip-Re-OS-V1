@@ -1,5 +1,6 @@
 "use server"
 
+import { handleError } from "@/lib/errors"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createServiceClient } from "@/lib/supabase/service"
 import { createClient } from "@/lib/supabase/server"
@@ -1719,7 +1720,7 @@ export async function startVendorInvoiceCheckout(params: {
     { side: "tenant", brokerageId: sessionBrokerageId },
   )
   if (!checkout.success || !checkout.url) {
-    return { success: false, error: checkout.error ?? "Could not start checkout" }
+    return { success: false, error: handleError(checkout.error ?? "Could not start checkout", "vendor-payments.checkout").error }
   }
   return { success: true, url: checkout.url }
 }
@@ -1761,7 +1762,7 @@ export async function confirmVendorInvoiceCheckout(params: {
     brokerageId: sessionBrokerageId,
   })
   if (!session.success) {
-    return { success: false, error: session.error ?? "The payment could not be verified with Stripe." }
+    return { success: false, error: handleError(session.error ?? "The payment could not be verified with Stripe.", "vendor-payments.verify").error }
   }
   if (session.metadata?.vendor_invoice_id !== params.invoiceId) {
     return { success: false, error: "Checkout session does not match this invoice" }
