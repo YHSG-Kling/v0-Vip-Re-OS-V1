@@ -215,12 +215,25 @@ export interface RevokeVisitorIdentityInput {
 }
 
 export type RevokeVisitorIdentityResult =
-  | { ok: true; optOutRecorded: number; sessionsUnlinked: number; signalsUnlinked: number; evidenceDeleted: number; outreachCancelled: number; outreachKept: number }
+  | { ok: true; optOutRecorded: number; sessionsUnlinked: number; signalsUnlinked: number; evidenceDeleted: number; outreachCancelled: number; outreachKept: number; sequencesCancelled: number }
   | { ok: false; error: string; optOutRecorded: number }
 
-/** Outreach sources an identification can have produced (the identify reaction's newsletter auto-enrollment). An explicit
- *  subscription (form / portal / open house / QR / manual / import) is the person's own act and is never cancelled here. */
-const IDENTITY_DERIVED_NEWSLETTER_SOURCES = new Set(["auto_contact", "auto_lead_capture"])
+/**
+ * The AUTOMATIC newsletter sources (the live CHECK on newsletter_subscribers.source, read 2026-11-30: manual / import / form /
+ * open_house / qr_scan / portal / auto_lead_capture / auto_contact / auto_lifetime). Only an automatic row enrolled at or after
+ * the person's first identification can be what the identification produced; an EXPLICIT subscription (form / manual / portal /
+ * open_house / qr_scan / import) is the person's own act — withdrawing website recognition is not an unsubscribe.
+ */
+const IDENTITY_DERIVED_NEWSLETTER_SOURCES = new Set(["auto_contact", "auto_lead_capture", "auto_lifetime"])
+
+/** The kernel event an identification emits (lib/kernel/events.ts WEBSITE_VISITOR_IDENTIFIED); a sequence that starts on it is
+ *  outreach the identification produced. */
+const IDENTIFICATION_TRIGGER_EVENT = "website_visitor_identified"
+
+export interface RevokeVisitorIdentityDeps {
+  /** THE existing enrollment-cancel door (lib/campaign-sequences/enrollment-engine.ts unenrollContact). */
+  unenroll?: (p: { sequenceId: string; contactId: string; brokerageId: string }) => Promise<{ success: boolean; unenrolled: number; error?: string }>
+}
 
 /**
  * REVOKE. In order, every statement tenant-pinned and counted (CLAUDE.md §3), any refusal stopping it (fail closed):
@@ -229,13 +242,14 @@ const IDENTITY_DERIVED_NEWSLETTER_SOURCES = new Set(["auto_contact", "auto_lead_
  *   2. identifier-graph edges: website_visitors.contact_id / lead_id / identified_at cleared on the person's sessions,
  *      behavioral_signals.contact_id / identified cleared, and the person_identity_evidence the visitor-identify loop wrote
  *      (source 'visitor_identify') deleted;
- *   3. outreach derived from those edges: the newsletter auto-enrollment the identification reaction makes
- *      (campaign_orchestrator:website_visitor_identified → enrollContactInNewsletter, source auto_contact /
- *      auto_lead_capture) is set to unsubscribed when it was enrolled at or after the person's first identification.
+ *   3. outreach derived from those edges, and ONLY that: the AUTOMATIC newsletter enrollment (auto_contact / auto_lead_capture /
+ *      auto_lifetime) made at or after the person's first identification is set to unsubscribed — an explicit subscription is
+ *      kept; and an enrollment in a sequence that STARTS on the identification event is cancelled through the existing
+ *      enrollment-cancel door. The suppression list is never deleted (an opt-out adds; it never removes).
  * The session rows themselves stay as anonymous sessions (deletion of the data is the DSAR erasure's job —
  * lib/privacy/visitor-data-erasure.ts).
  */
-export async function revokeVisitorIdentity(client: Client, input: RevokeVisitorIdentityInput, now: Date = new Date()): Promise<RevokeVisitorIdentityResult> {
+export async function revokeVisitorIdentity(client: Client, input: RevokeVisitorIdentityInput, now: Date = new Date(), deps: RevokeVisitorIdentityDeps = {}): Promise<RevokeVisitorIdentityResult> {
   const b = input.brokerageId
   const contactIds = [...new Set(input.contactIds.filter(Boolean))]
   const leadIds = [...new Set(input.leadIds.filter(Boolean))]
@@ -291,24 +305,63 @@ export async function revokeVisitorIdentity(client: Client, input: RevokeVisitor
     evidenceDeleted += ((data ?? []) as unknown[]).length
   }
 
-  // 3 — derived outreach.
+  // 3 — derived outreach. (a) The newsletter: automatic rows enrolled at or after the first identification — by the Contact, and
+  //     a Lead's brokerage-scope row by its email; explicit subscriptions are counted as kept and never touched.
   const firstIdentified = sessions.map((s) => s.identified_at).filter((t): t is string => !!t).sort()[0] ?? null
-  let outreachCancelled = 0, outreachKept = 0
+  let outreachCancelled = 0, outreachKept = 0, sequencesCancelled = 0
+  type Sub = { id: string; source: string | null; status: string | null; subscribed_at: string | null }
+  const subs = new Map<string, Sub>()
   if (contactIds.length > 0) {
-    const { data: subs, error: subErr } = await client.from("newsletter_subscribers").select("id, source, status, subscribed_at").eq("brokerage_id", b).in("contact_id", contactIds)
-    if (subErr) return stop(`newsletter_subscribers read refused: ${subErr.message ?? "refused"}`)
-    const derived: string[] = []
-    for (const s of (subs ?? []) as Array<{ id: string; source: string | null; status: string | null; subscribed_at: string | null }>) {
-      const fromIdentity = s.status === "subscribed" && IDENTITY_DERIVED_NEWSLETTER_SOURCES.has(String(s.source ?? ""))
-        && !!firstIdentified && !!s.subscribed_at && s.subscribed_at >= firstIdentified
-      if (fromIdentity) derived.push(s.id)
-      else if (s.status === "subscribed") outreachKept++
-    }
-    if (derived.length > 0) {
-      const { data, error } = await client.from("newsletter_subscribers").update({ status: "unsubscribed", unsubscribed_at: now.toISOString() }).eq("brokerage_id", b).in("id", derived).select("id")
-      if (error) return stop(`newsletter_subscribers cancel refused: ${error.message ?? "refused"}`)
-      outreachCancelled = ((data ?? []) as unknown[]).length
+    const { data, error } = await client.from("newsletter_subscribers").select("id, source, status, subscribed_at").eq("brokerage_id", b).in("contact_id", contactIds)
+    if (error) return stop(`newsletter_subscribers read refused: ${error.message ?? "refused"}`)
+    for (const r of (data ?? []) as Sub[]) subs.set(r.id, r)
+  }
+  if (leadIds.length > 0) {
+    const { data: leads, error: lErr } = await client.from("leads").select("id, email").eq("brokerage_id", b).in("id", leadIds)
+    if (lErr) return stop(`leads read refused: ${lErr.message ?? "refused"}`)
+    const emails = [...new Set(((leads ?? []) as Array<{ email: string | null }>).map((l) => (l.email ?? "").trim().toLowerCase()).filter(Boolean))]
+    if (emails.length > 0) {
+      const { data, error } = await client.from("newsletter_subscribers").select("id, source, status, subscribed_at").eq("brokerage_id", b).is("contact_id", null).in("email", emails)
+      if (error) return stop(`newsletter_subscribers read refused: ${error.message ?? "refused"}`)
+      for (const r of (data ?? []) as Sub[]) subs.set(r.id, r)
     }
   }
-  return { ok: true, optOutRecorded, sessionsUnlinked, signalsUnlinked, evidenceDeleted, outreachCancelled, outreachKept }
+  const derived: string[] = []
+  for (const sub of subs.values()) {
+    const fromIdentity = sub.status === "subscribed" && IDENTITY_DERIVED_NEWSLETTER_SOURCES.has(String(sub.source ?? ""))
+      && !!firstIdentified && !!sub.subscribed_at && sub.subscribed_at >= firstIdentified
+    if (fromIdentity) derived.push(sub.id)
+    else if (sub.status === "subscribed") outreachKept++
+  }
+  if (derived.length > 0) {
+    const { data, error } = await client.from("newsletter_subscribers").update({ status: "unsubscribed", unsubscribed_at: now.toISOString() }).eq("brokerage_id", b).in("id", derived).select("id")
+    if (error) return stop(`newsletter_subscribers cancel refused: ${error.message ?? "refused"}`)
+    outreachCancelled = ((data ?? []) as unknown[]).length
+  }
+
+  // (b) Sequences STARTED BECAUSE of an identification: the tenant's sequences whose trigger_event is the identification event,
+  //     enrollments of this Contact made at or after the first identification, still active / paused — cancelled through THE
+  //     existing enrollment-cancel door (unenrollContact), counted. Every other sequence is the person's or the agent's and stays.
+  //     The suppression list is NEVER deleted here: an opt-out adds what it asks for (the website_tracking marker, step 1).
+  if (contactIds.length > 0 && firstIdentified) {
+    const { data: seqs, error: seqErr } = await client.from("campaign_sequences").select("id").eq("brokerage_id", b).eq("trigger_event", IDENTIFICATION_TRIGGER_EVENT)
+    if (seqErr) return stop(`campaign_sequences read refused: ${seqErr.message ?? "refused"}`)
+    const seqIds = ((seqs ?? []) as Array<{ id: string }>).map((r) => r.id)
+    if (seqIds.length > 0) {
+      const { data: enr, error: enrErr } = await client.from("sequence_enrollments").select("id, sequence_id, contact_id, enrolled_at, status").eq("brokerage_id", b).in("sequence_id", seqIds).in("contact_id", contactIds).in("status", ["active", "paused"])
+      if (enrErr) return stop(`sequence_enrollments read refused: ${enrErr.message ?? "refused"}`)
+      const pairs = new Set<string>()
+      for (const e of (enr ?? []) as Array<{ sequence_id: string; contact_id: string; enrolled_at: string | null }>) {
+        if (e.enrolled_at && e.enrolled_at >= firstIdentified) pairs.add(`${e.sequence_id}|${e.contact_id}`)
+      }
+      const unenroll = deps.unenroll ?? (async (p) => (await import("@/lib/campaign-sequences/enrollment-engine")).unenrollContact(p))
+      for (const pair of pairs) {
+        const [sequenceId, contactId] = pair.split("|")
+        const r = await unenroll({ sequenceId, contactId, brokerageId: b })
+        if (!r.success) return stop(`sequence enrollment not cancelled: ${r.error ?? "refused"}`)
+        sequencesCancelled += r.unenrolled
+      }
+    }
+  }
+  return { ok: true, optOutRecorded, sessionsUnlinked, signalsUnlinked, evidenceDeleted, outreachCancelled, outreachKept, sequencesCancelled }
 }
