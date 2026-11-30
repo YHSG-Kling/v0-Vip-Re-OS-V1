@@ -1,0 +1,655 @@
+#!/usr/bin/env tsx
+/**
+ * scripts/wave157-d-guard.ts — wave 157, lane 157D. A REAL BOOK PDF AND A REAL PRESENTATION PDF, DRIVEN AND READ BACK FROM THEIR BYTES.
+ *
+ * Run: NODE_OPTIONS=--max-old-space-size=4096 npx tsx --conditions=react-server scripts/wave157-d-guard.ts
+ * (react-server: the producers reach lib/documents/client-document-producer.ts and lib/marketing/tracked-qr.ts, which import
+ * "server-only"; the hook below also stubs it, so either form runs.)
+ *
+ * Every section DRIVES the product doors — the "use server" actions of app/actions/artifact-pdf-actions.ts (session stubbed:
+ * getAgentContext / resolveWriteContext read the seat this proof sets), and below them lib/lead-magnets/book-edition.ts,
+ * lib/documents/presentation-deck.ts, lib/documents/artifact-producer.ts and lib/documents/artifact-pdf.ts — on the in-memory
+ * client (scripts/in-memory-supabase.ts) with a COUNTED storage stub. The real hostRenderedMedia, resolveArtifactQrSlot /
+ * mintTrackedQr, resolvePdfBrand, scanPublicCopy, withActionLedger, reviseBookChapter and the marketing approval rule run.
+ * Then the STORED BYTES are opened with pdf-lib and pdf-parse: pages counted, text extracted (searchable), contents page numbers
+ * held to the pages the sections really open on, every font checked for an embedded program, the QR's vector modules read back
+ * out of the content stream and compared with the matrix of the scan URL the tracked code row resolves.
+ *
+ *   §A  W157-07  a branded multipage book PDF opens and prints correctly  ·  NEG only an outline / unapproved chapters → nothing
+ *                says delivered; a failed render stays failed; an unlicensed photo is refused; a version edit stales the approval
+ *   §B  W157-08  a listing deck PDF exists with true numbers and pages  ·  NEG an invented / mismatched CMA is refused; the CMA
+ *                leave-behind (a portrait brochure) is not a slide deck; another tenant cannot read or make it; a private CMA is
+ *                never delivered through a public lead magnet; the fair-housing gate refuses a steering educational deck
+ *   §C  W157-09  a public book carries a tenant-unique QR with a valid destination  ·  NEG no live destination → no QR; two tenants
+ *                never share a code
+ *   §D  delegation: an agent-specific delegate may prepare; revoked → the draft is HELD at approval and delivery
+ *   §E  source rules (comment-stripped, positive controls): every export of the action file is async and session-gated; no public
+ *       bucket in the producer; the Create panel is mounted on the Command tab
+ *
+ * RED AT BASE: W157D_ROOT=<base tree> runs the same checks against the pre-wave commit (the producers are absent there).
+ * BLIND SPOTS are printed at the end.
+ */
+import { existsSync, readFileSync, statSync } from "node:fs"
+import { join } from "node:path"
+import { pathToFileURL } from "node:url"
+import { registerHooks, createRequire } from "node:module"
+import { createHash } from "node:crypto"
+import { stripComments } from "./strip-comments"
+import { memSupabase, type MemClient, type Row } from "./in-memory-supabase"
+
+const ROOT = process.env.W157D_ROOT || process.cwd()
+let passed = 0, failed = 0
+const fails: string[] = []
+function check(name: string, ok: boolean, detail?: unknown) {
+  if (ok) { passed++; console.log(`  ✓ ${name}`) } else { failed++; fails.push(name); console.log(`  ✗ ${name}${detail !== undefined ? `\n      ${JSON.stringify(detail)?.slice(0, 500)}` : ""}`) }
+}
+const section = (s: string) => console.log(`\n═══ ${s} ═══`)
+const raw = (f: string) => { const p = join(ROOT, f); return existsSync(p) ? readFileSync(p, "utf8") : "" }
+
+process.env.NEXT_PUBLIC_APP_URL = "https://app.example.test"
+const ORIGIN = "https://app.example.test"
+
+// ── ids ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+const u = (p: string, n: number) => `${p}${String(n).padStart(7, "0")}-0000-4000-8000-000000000157`
+const B1 = u("b", 1), B2 = u("b", 2)
+const U_A1 = u("a", 1), U_A2 = u("a", 2), U_BR = u("a", 3), U_D = u("a", 4), U_D2 = u("a", 5), U_X = u("a", 6)
+const AG_A1 = u("e", 1), AG_A2 = u("e", 2), AG_X = u("e", 3), AG_D = u("e", 4)
+const BOOK1 = u("c", 1), BOOK2 = u("c", 2), BOOK_OUTLINE = u("c", 3)
+const FORM1 = u("f", 1), FORM2 = u("f", 2)
+const PRES1 = u("d", 1), PRES_BAD = u("d", 2)
+const CONTACT1 = u("1", 1)
+const MEM_D = u("9", 1), MEM_D2 = u("9", 2)
+
+// ── seams (installed BEFORE any app module loads) ─────────────────────────────────────────────────────────────────────────
+const G = globalThis as any
+G.__D = { mem: null as MemClient | null, seat: null as string | null, uploads: [] as Array<{ bucket: string; path: string; bytes: Uint8Array }> }
+function attachStorage(m: MemClient): MemClient {
+  ;(m as any).storage = {
+    from: (bucket: string) => ({
+      upload: async (path: string, bytes: Uint8Array) => { G.__D.uploads.push({ bucket, path, bytes: new Uint8Array(bytes) }); return { data: { path }, error: null } },
+      remove: async (paths: string[]) => { G.__D.uploads = G.__D.uploads.filter((x: any) => !(x.bucket === bucket && paths.includes(x.path))); return { data: [], error: null } },
+      getPublicUrl: (p: string) => ({ data: { publicUrl: `https://public.example.test/${bucket}/${p}` } }),
+      createSignedUrl: async (p: string) => ({ data: { signedUrl: `https://signed.example.test/${bucket}/${p}?t=1` }, error: null }),
+    }),
+  }
+  return m
+}
+G.__D.service = () => G.__D.mem
+G.__D.ctx = () => {
+  const m = G.__D.mem as MemClient
+  const user = G.__D.seat ? (m.tables.users ?? []).find((r: Row) => r.id === G.__D.seat) : null
+  const agent = user ? (m.tables.agents ?? []).find((a: Row) => a.user_id === user.id) : null
+  return user
+    ? { isAuthenticated: true, userId: user.id, agentId: agent?.id ?? null, brokerageId: user.brokerage_id, userType: user.user_type, isImpersonating: false, impersonationMode: null, impersonatorUserId: null }
+    : { isAuthenticated: false, userId: "", agentId: null, brokerageId: null, userType: "agent", isImpersonating: false, impersonationMode: null, impersonatorUserId: null }
+}
+G.__D.write = () => {
+  const c = G.__D.ctx()
+  return c.isAuthenticated ? { ok: true, userId: c.userId, agentId: c.agentId, brokerageId: c.brokerageId, userType: c.userType, isImpersonating: false, impersonatorUserId: null, actorUserId: c.userId, db: G.__D.mem } : { ok: false, error: "Unauthorized" }
+}
+
+const BY_SPEC: Record<string, string> = {
+  "server-only": "export {}",
+  "next/cache": "export function revalidatePath(){}; export function revalidateTag(){}; export function unstable_noStore(){}; export function unstable_cache(f){ return f }",
+  "next/headers": "export async function headers(){ return new Map() }; export async function cookies(){ return { get(){}, getAll(){ return [] }, set(){}, delete(){} } }",
+  "@/lib/supabase/server": "export async function createClient(){ return globalThis.__D.mem }; export async function createServerClient(){ return globalThis.__D.mem }",
+  "@/lib/supabase/service": "export function createServiceClient(){ return globalThis.__D.service() }",
+  "@/lib/identity": "export const getAgentContext = async () => globalThis.__D.ctx()",
+  "@/lib/identity/get-agent-context": "export const getAgentContext = async () => globalThis.__D.ctx()",
+  "@/lib/platform/acting-context": "export const resolveWriteContext = async () => globalThis.__D.write(); export const resolveWriteContextForTenant = async () => globalThis.__D.write()",
+}
+const dataUrl = (code: string) => `data:text/javascript,${encodeURIComponent(code)}`
+function aliasPath(rel: string): string | null {
+  for (const c of [rel, `${rel}.ts`, `${rel}.tsx`, `${rel}/index.ts`, `${rel}/index.tsx`]) {
+    const p = join(ROOT, c)
+    if (existsSync(p) && !statSync(p).isDirectory()) return p
+  }
+  return null
+}
+registerHooks({
+  resolve(spec: string, ctx: any, next: any) {
+    if (BY_SPEC[spec] !== undefined) return { url: dataUrl(BY_SPEC[spec]), shortCircuit: true }
+    const aliased = spec.startsWith("@/") ? aliasPath(spec.slice(2)) : null
+    return aliased ? { url: pathToFileURL(aliased).href, shortCircuit: true } : next(spec, ctx)
+  },
+})
+const load = async (p: string): Promise<any> => { if (!existsSync(join(ROOT, p))) throw new Error(`${p} does not exist in ${ROOT} (absent at base)`); return import(pathToFileURL(join(ROOT, p)).href) }
+const quiet = async <X,>(fn: () => Promise<X>): Promise<X> => {
+  const w = console.warn, e = console.error, l = console.log
+  console.warn = () => {}; console.error = () => {}; console.log = () => {}
+  try { return await fn() } finally { console.warn = w; console.error = e; console.log = l }
+}
+async function as<X>(seat: string | null, fn: () => Promise<X>): Promise<X> { G.__D.seat = seat; try { return await quiet(fn) } finally { G.__D.seat = null } }
+
+// ── PDF READERS (the proof's own — they READ bytes; they never compose them) ────────────────────────────────────────────────
+const req = createRequire(join(process.cwd(), "package.json"))
+const pdfLib = req("pdf-lib")
+async function pageTexts(bytes: Uint8Array): Promise<string[]> {
+  const pdfParse = req("pdf-parse/lib/pdf-parse.js")
+  const pages: string[] = []
+  // pdf.js is handed `{ data: <a fresh Uint8Array> }`, never a Node Buffer: measured here, a small Buffer parsed AFTER larger
+  // documents was misread ("Unknown compression method in flate stream" → "Invalid PDF structure") while the same bytes as a
+  // plain Uint8Array parse every time. The bytes judged are unchanged — only the container pdf.js receives.
+  await quiet(() => pdfParse({ data: new Uint8Array(bytes) } as never, {
+    pagerender: async (pd: any) => {
+      const tc = await pd.getTextContent({ normalizeWhitespace: true, disableCombineTextItems: false })
+      const lines = new Map<number, string[]>()
+      for (const it of tc.items) { const y = Math.round(it.transform[5]); const l = lines.get(y) ?? []; l.push(it.str); lines.set(y, l) }
+      const txt = [...lines.entries()].sort((a, b) => b[0] - a[0]).map(([, v]) => v.join(" ").replace(/\s+/g, " ").trim()).join("\n")
+      pages.push(txt)
+      return txt
+    },
+  }))
+  return pages
+}
+/** Every font dictionary in the file, and whether it carries its own font program (FontFile / FontFile2 / FontFile3). */
+async function fontEmbedding(bytes: Uint8Array): Promise<{ fonts: number; embedded: number; names: string[] }> {
+  const doc = await pdfLib.PDFDocument.load(bytes, { updateMetadata: false })
+  const N = (s: string) => pdfLib.PDFName.of(s)
+  let fonts = 0, embedded = 0
+  const names: string[] = []
+  for (const [, obj] of doc.context.enumerateIndirectObjects()) {
+    if (!(obj instanceof pdfLib.PDFDict) || String(obj.get(N("Type"))) !== "/Font") continue
+    const sub = String(obj.get(N("Subtype")))
+    if (sub === "/Type0") continue // judged through its descendant
+    fonts++
+    names.push(`${sub}:${String(obj.get(N("BaseFont")))}`)
+    const fd = obj.lookup(N("FontDescriptor"))
+    if (fd instanceof pdfLib.PDFDict && (fd.get(N("FontFile")) || fd.get(N("FontFile2")) || fd.get(N("FontFile3")))) embedded++
+  }
+  return { fonts, embedded, names }
+}
+async function pageSizes(bytes: Uint8Array): Promise<Array<{ w: number; h: number }>> {
+  const doc = await pdfLib.PDFDocument.load(bytes, { updateMetadata: false })
+  return doc.getPages().map((p: any) => ({ w: p.getWidth(), h: p.getHeight() }))
+}
+/** The /VipQr marked-content block's module rectangles → a boolean matrix (row 0 = top). */
+async function qrMatrixOnPage(bytes: Uint8Array, pageIndex: number): Promise<boolean[][] | null> {
+  const doc = await pdfLib.PDFDocument.load(bytes, { updateMetadata: false })
+  const page = doc.getPages()[pageIndex]
+  const c = page.node.Contents()
+  const streams = c instanceof pdfLib.PDFArray ? c.asArray().map((r: any) => doc.context.lookup(r)) : [c]
+  let text = ""
+  for (const s of streams) text += Buffer.from(pdfLib.decodePDFRawStream(s).decode()).toString("latin1") + "\n"
+  const m = /\/VipQr BMC([\s\S]*?)EMC/.exec(text)
+  if (!m) return null
+  const rects = [...m[1].matchAll(/(-?[\d.]+) (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) re/g)].map((r) => r.slice(1, 5).map(Number))
+  if (!rects.length) return null
+  const size = rects[0][2]
+  const minX = Math.min(...rects.map((r) => r[0])), maxTop = Math.max(...rects.map((r) => r[1] + r[3]))
+  const cells = rects.map((r) => [Math.round((maxTop - (r[1] + r[3])) / size), Math.round((r[0] - minX) / size)])
+  const n = Math.max(...cells.map((x) => Math.max(x[0], x[1]))) + 1
+  const grid = Array.from({ length: n }, () => Array.from({ length: n }, () => false))
+  for (const [r, col] of cells) grid[r][col] = true
+  return grid
+}
+function qrExpected(payload: string): boolean[][] {
+  const QR = req("qrcode")
+  const q = QR.create(payload, { errorCorrectionLevel: "M" })
+  return Array.from({ length: q.modules.size }, (_, r) => Array.from({ length: q.modules.size }, (_, c) => !!q.modules.get(r, c)))
+}
+async function linkUris(bytes: Uint8Array, pageIndex: number): Promise<string[]> {
+  const doc = await pdfLib.PDFDocument.load(bytes, { updateMetadata: false })
+  const annots = doc.getPages()[pageIndex].node.lookup(pdfLib.PDFName.of("Annots"))
+  if (!annots) return []
+  return annots.asArray().map((r: any) => doc.context.lookup(r)).map((a: any) => a.lookup(pdfLib.PDFName.of("A"))?.lookup(pdfLib.PDFName.of("URI"))?.decodeText?.() ?? "")
+}
+/** TOC check: every "title ....... N" line on the contents pages names the page that section truly OPENS on. */
+function tocMismatches(pages: string[], toc: Array<{ title: string; page: number }>, opener: (title: string) => string | null): string[] {
+  const out: string[] = []
+  const contents = pages.filter((p) => /\nContents\n|^.*Contents\n/.test(p)).join("\n")
+  for (const e of toc) {
+    const re = new RegExp(`${e.title.slice(0, 18).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[^\\n]*?\\.{3,}\\s*(\\d+)`)
+    const hit = re.exec(contents)
+    if (!hit) { out.push(`"${e.title}" is not on the contents page`); continue }
+    const n = Number(hit[1])
+    const pageText = pages[n - 1] ?? ""
+    const mark = opener(e.title)
+    if (!pageText.includes(mark ?? e.title.split(" · ").pop()!)) out.push(`"${e.title}" → printed ${n}, but page ${n} does not open it`)
+    if (mark && pages.slice(0, n - 1).some((p) => p.includes(mark))) out.push(`"${e.title}" → its opener appears before page ${n}`)
+  }
+  return out
+}
+const openerOf = (title: string) => { const m = /^Chapter (\d+) · /.exec(title); return m ? `CHAPTER ${m[1]}` : null }
+
+// ── fixtures ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+const RUN_ISO = new Date().toISOString() // the run's own clock — no fixture date is judged against it
+const SENTENCES = [
+  "Start by writing down what you need the home to do for your daily routine, and what you would simply enjoy.",
+  "A lender conversation early on turns a vague budget into a number you can plan around with confidence.",
+  "Tour with a short list of questions so each visit compares the same things in the same order.",
+  "Inspection reports read best side by side with the disclosure packet, one system at a time.",
+  "Your agent's job is to keep the timeline visible, so nothing important waits until the last week.",
+  "Ask how the property has been maintained, and ask to see the records rather than a summary.",
+  "Negotiation is easier when you know in advance which terms matter most to you and which can flex.",
+  "Keep copies of every signed page in one folder, and note when each deadline in the contract falls.",
+]
+const chapterBody = (seed: number, words = 620) => {
+  const out: string[] = []
+  let n = 0, i = seed
+  while (n < words) { const s = SENTENCES[i % SENTENCES.length]; out.push(s); n += s.split(" ").length; i++; if (out.length % 5 === 0) out.push("\n\n") }
+  return out.join(" ").replace(/ \n\n /g, "\n\n")
+}
+const HEADINGS = ["Knowing what you need", "Planning the money side", "Touring with a purpose", "Reading the paperwork", "Making a confident offer"]
+function bookProject(title: string, startedBy: string, chapters = HEADINGS.length): Record<string, unknown> {
+  return {
+    stage: chapters ? "ready_for_review" : "chapters", concept: "A calm, step-by-step guide for first-time buyers moving to Pace, FL", audience: "buyer", area: "Pace, FL", brand: "Harbor Realty",
+    title, subtitle: "A step-by-step guide to buying without the noise", tagline: "Plan it, tour it, own it.",
+    introduction: chapterBody(3, 160), closing: "When you are ready to talk it through, reach out — the first conversation is about your plans, not a sale.",
+    research: { topics: ["How do I start buying a home?"], bank_topics: [], fetched_at: RUN_ISO },
+    outline: HEADINGS.map((h) => ({ heading: h, summary: "", key_points: [] })),
+    chapters: HEADINGS.slice(0, chapters).map((h, i) => ({ heading: h, body: chapterBody(i), words: 620, written_at: RUN_ISO, edited: { fact_findings: 0, fair_housing_rewrites: 0, escalated: false, findings: [], ai_tells: [] } })),
+    fact_check: { findings: [], checked_at: RUN_ISO }, pdf_url: "docref://documents/client-docs/review.pdf", document_id: null, page_count: null,
+    cost: { tokens: 0, model_calls: 0 }, needs_human_review: [], started_by: startedBy, started_at: RUN_ISO, updated_at: RUN_ISO, log: [],
+  }
+}
+// The stored deck, in the shape lib/workflow/intelligence/listing-presentation-builder.ts saves (buildSlideDeck + the cover unshift).
+const NET = [
+  { pricePoint: "conservative", listPrice: 397900, estimatedCommission: 23874, estimatedClosingCosts: 5585, estimatedSellerProceeds: 368441, breakdown: {} },
+  { pricePoint: "target", listPrice: 432500, estimatedCommission: 25950, estimatedClosingCosts: 5828, estimatedSellerProceeds: 400722, breakdown: {} },
+  { pricePoint: "aspirational", listPrice: 467100, estimatedCommission: 28026, estimatedClosingCosts: 6070, estimatedSellerProceeds: 433004, breakdown: {} },
+]
+const PLAN = { comingSoonStrategy: "Launch as Coming Soon for a week while photos are finished.", photographyPlan: "Professional photography and a floor plan.", openHousePlan: "First open house the weekend after going active.", digitalChannels: ["MLS", "Brokerage website"], printChannels: ["Feature sheets"], mlsHighlights: ["Updated kitchen", "Fenced yard"], predictedDom: null, recommendedTier: "essential" }
+function deck(low: number, mid: number, high: number) {
+  return [
+    { title: "12 Oak Street, Pace, FL", layout: "title", content: { coverPhotoUrl: "https://maps.googleapis.com/maps/api/streetview?size=640x400&location=12+Oak", description: "A three-bedroom home on a quiet street, with an updated kitchen.", propertyFacts: { beds: 3, baths: 2, sqft: 1840, yearBuilt: 1998 }, enrichment: { source: "tenant_idx", isEstimate: false, sourceNote: "Tenant IDX record" } } },
+    { title: "Pricing Your Home", layout: "title", content: { propertyAddress: "12 Oak Street, Pace, FL", subtitle: "Strategy + Marketing + Net to You" } },
+    { title: "Estimated Value Range", layout: "value-range", content: { low, mid, high, narrative: "Recent nearby sales support a range centred on the target. The analysis weighs size, condition and recency." } },
+    { title: "Net to You at 3 Price Points", layout: "net-sheet", content: { rows: NET } },
+    { title: "Marketing Plan", layout: "marketing", content: PLAN },
+    { title: "Required Forms", layout: "next-steps", content: { forms: ["Listing agreement", "Seller's disclosure"], state: "FL", note: "These are the documents we'll execute together to launch your listing." } },
+    { title: "Timeline", layout: "timeline", content: { steps: [{ day: "Today", label: "Listing agreement signed" }, { day: "Day 1-3", label: "Photography + final prep" }, { day: "Day 8", label: "MLS active" }] } },
+  ]
+}
+function presentationRow(id: string, tenant: string, agentUser: string, deckLow: number) {
+  return { id, brokerage_id: tenant, agent_user_id: agentUser, contact_id: CONTACT1, appointment_id: null, appointment_at: "2026-11-14T16:00:00.000Z", property_address: "12 Oak Street, Pace, FL", state: "FL",
+    cma_low_value: 410000, cma_mid_value: 432500, cma_high_value: 455000, cma_confidence: 0.82, cma_narrative: "x", net_sheet: NET, marketing_plan: PLAN, slide_deck: deck(deckLow, 432500, 455000),
+    built_at: "2026-11-12T15:00:00.000Z", created_at: "2026-11-12T15:00:00.000Z", status: "ready" }
+}
+
+function world(): MemClient {
+  G.__D.uploads = []
+  const m = memSupabase({
+    brokerages: [{ id: B1, name: "Harbor Realty", primary_color: "#1f4e79", license_number: "BK3001", license_state: "FL", is_demo: false }, { id: B2, name: "Summit Homes", primary_color: "#7a1f3d", license_number: "BK9002", license_state: "FL", is_demo: false }],
+    users: [
+      { id: U_A1, brokerage_id: B1, user_type: "agent", first_name: "Dana", last_name: "Reyes", email: "dana@harbor.test", phone: "555-0100", location_id: null, deleted_at: null },
+      { id: U_A2, brokerage_id: B1, user_type: "agent", first_name: "Sam", last_name: "Lee", email: "sam@harbor.test", phone: "555-0101", location_id: null, deleted_at: null },
+      { id: U_BR, brokerage_id: B1, user_type: "broker", first_name: "Pat", last_name: "Broker", email: "pat@harbor.test", phone: null, location_id: null, deleted_at: null },
+      { id: U_D, brokerage_id: B1, user_type: "agent", first_name: "Office", last_name: "Helper", email: "help@harbor.test", phone: null, location_id: null, deleted_at: null },
+      { id: U_D2, brokerage_id: B1, user_type: "agent", first_name: "Brokerage", last_name: "Delegate", email: "bd@harbor.test", phone: null, location_id: null, deleted_at: null },
+      { id: U_X, brokerage_id: B2, user_type: "agent", first_name: "Xen", last_name: "Other", email: "x@summit.test", phone: null, location_id: null, deleted_at: null },
+    ],
+    agents: [
+      { id: AG_A1, user_id: U_A1, brokerage_id: B1, team_id: null }, { id: AG_A2, user_id: U_A2, brokerage_id: B1, team_id: null },
+      { id: AG_D, user_id: U_D, brokerage_id: B1, team_id: null }, { id: AG_X, user_id: U_X, brokerage_id: B2, team_id: null },
+    ],
+    agent_licenses: [{ agent_id: AG_A1, license_number: "SL0012345", license_state: "FL" }],
+    organization_members: [
+      { id: MEM_D, brokerage_id: B1, user_id: U_D, scope_kind: "tenant", team_id: null, revoked_at: null, permissions: { marketing_delegation: { may: ["prepare"], for_agent_user_ids: [U_A1] } } },
+      { id: MEM_D2, brokerage_id: B1, user_id: U_D2, scope_kind: "tenant", team_id: null, revoked_at: null, permissions: { marketing_delegation: { may: ["prepare", "approve"] } } },
+    ],
+    book_projects: [
+      { id: BOOK1, brokerage_id: B1, owner_scope: "agent", team_id: null, agent_id: AG_A1, created_by: U_A1, title: "The Calm Buyer's Guide to Pace", audience: "buyer", publication_context: "lead_magnet", stage: "ready_for_review", project: bookProject("The Calm Buyer's Guide to Pace", U_A1), publishing: null, distribution_form_id: FORM1 },
+      { id: BOOK2, brokerage_id: B2, owner_scope: "agent", team_id: null, agent_id: AG_X, created_by: U_X, title: "Summit Buyer Basics", audience: "buyer", publication_context: "lead_magnet", stage: "ready_for_review", project: bookProject("Summit Buyer Basics", U_X), publishing: null, distribution_form_id: FORM2 },
+      { id: BOOK_OUTLINE, brokerage_id: B1, owner_scope: "agent", team_id: null, agent_id: AG_A1, created_by: U_A1, title: "Only an outline", audience: "buyer", publication_context: "lead_magnet", stage: "chapters", project: bookProject("Only an outline", U_A1, 0), publishing: null, distribution_form_id: null },
+    ],
+    lead_capture_forms: [
+      { id: FORM1, brokerage_id: B1, agent_id: AG_A1, name: "Calm Buyer's Guide", slug: "calm-buyers-guide", is_active: true, settings: { book_id: BOOK1 }, landing_content: null, magnet_type: "buyer_guide" },
+      { id: FORM2, brokerage_id: B2, agent_id: AG_X, name: "Summit Buyer Basics", slug: "summit-buyer-basics", is_active: true, settings: { book_id: BOOK2 }, landing_content: null, magnet_type: "buyer_guide" },
+    ],
+    listing_presentations: [presentationRow(PRES1, B1, U_A1, 410000), presentationRow(PRES_BAD, B1, U_A1, 401000)],
+    contacts: [{ id: CONTACT1, contact_id: u("2", 1), brokerage_id: B1, first_name: "Jane", last_name: "Seller", agent_id: AG_A1 }],
+    generated_documents: [], qr_codes: [], agent_action_ledger: [], lead_magnet_promises: [], team_members: [], user_role_assignments: [], locations: [], teams: [],
+    transaction_coordinators: [], brokerage_settings: [], older_persons_verifications: [],
+  }, { uuidIds: true })
+  G.__D.mem = attachStorage(m)
+  return m
+}
+const docs = (m: MemClient, kind?: string) => (m.tables.generated_documents ?? []).filter((r) => !kind || r.document_type === kind)
+const ledger = (m: MemClient, action: string) => (m.tables.agent_action_ledger ?? []).filter((l) => l.action === action)
+const storedBytes = (ref: string): Uint8Array | null => {
+  const m = /^docref:\/\/([^/]+)\/(.+)$/.exec(ref)
+  if (!m) return null
+  return (G.__D.uploads as Array<{ bucket: string; path: string; bytes: Uint8Array }>).find((x) => x.bucket === m[1] && x.path === m[2])?.bytes ?? null
+}
+const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex")
+
+// ═══ §0 — THE TREE'S OWN PRODUCERS, judged by their bytes (runs on the base tree too: red there, by what it produces) ══════
+async function section0() {
+  section("§0 · whatever book / presentation producer THIS tree has, judged by its bytes (at base: client-pdf's bookPdfSpec and the CMA leave-behind)")
+  const cp = await load("lib/documents/client-pdf.ts")
+  const hasNew = existsSync(join(ROOT, "lib/documents/artifact-pdf.ts"))
+  const ap = hasNew ? await load("lib/documents/artifact-pdf.ts") : null
+  const brand = { brokerageName: "Harbor Realty", agentName: "Dana Reyes", licenseLine: "Lic #SL0012345 (FL)", primaryColor: "#1f4e79" }
+  const chapters = HEADINGS.map((h, i) => ({ heading: h, body: chapterBody(i) }))
+  const scanUrl = `${ORIGIN}/api/qr/scan?slug=abcdefghijklmnopqrstuv`
+  const book: Uint8Array = ap
+    ? (await ap.renderBookPdf({ title: "The Calm Buyer's Guide to Pace", brand, pageSize: "letter", edition: { version: 1, dateLabel: "label", copyrightYear: 2000 }, introduction: chapterBody(3, 160), chapters, disclaimers: ["General information only."], attributions: [], qr: { scanUrl, caption: "Scan" } }, { font: await ap.loadPrintFont() })).bytes
+    : await cp.renderClientPdf(cp.bookPdfSpec({ title: "The Calm Buyer's Guide to Pace", introduction: chapterBody(3, 160), chapters }, brand, "label"))
+  const pages = await pageTexts(book)
+  const contents = pages.find((p) => /Contents/i.test(p)) ?? ""
+  const numbered = HEADINGS.filter((h) => new RegExp(`${h}[^\\n]*?\\.{3,}\\s*\\d+`).test(contents))
+  check(`W157-07 · this tree's book PDF has a contents page whose entries carry page numbers (${numbered.length}/${HEADINGS.length}) — red at base: client-pdf lists headings with no numbers`, numbered.length === HEADINGS.length, contents.slice(0, 300))
+  const fonts = await fontEmbedding(book)
+  check(`W157-07 · this tree's book PDF embeds every font (${fonts.embedded}/${fonts.fonts}) — red at base: standard fonts, not embedded`, fonts.fonts > 0 && fonts.embedded === fonts.fonts, fonts)
+  const qrFound = (await Promise.all(pages.map((_, i) => qrMatrixOnPage(book, i)))).some((g) => !!g)
+  check("W157-09 · this tree's book PDF can carry a tracked QR (a /VipQr block) — red at base: the book layout has no QR", qrFound)
+  // The presentation: this tree's producer, or — at base — what the builder files as "listing_presentation" (the CMA leave-behind).
+  const deckBytes: Uint8Array = ap
+    ? (await ap.renderPresentationPdf({ title: "t", brand, pageSize: "slide_16x9", preparedDateLabel: "November 12, 2026", slides: [{ layout: "title", title: "Pricing Your Home" }, { layout: "value-range", title: "Estimated Value Range", low: 410000, mid: 432500, high: 455000 }] })).bytes
+    : await cp.renderClientPdf(cp.cmaPdfSpec({ propertyAddress: "12 Oak Street", valueLow: 410000, valueMid: 432500, valueHigh: 455000 }, brand, "November 12, 2026"))
+  const sizes = await pageSizes(deckBytes)
+  const dpages = await pageTexts(deckBytes)
+  check("W157-08 · this tree's presentation PDF is a SLIDE deck (landscape pages, one titled slide per page) — red at base: the 'listing_presentation' document is a portrait CMA brochure",
+    sizes.every((s) => s.w > s.h) && dpages[0]?.split("\n")[0].includes("Pricing Your Home") && dpages[1]?.split("\n")[0].includes("Estimated Value Range"), { sizes: sizes[0], first: dpages.map((p) => p.split("\n")[0]) })
+}
+
+// ═══ §A — W157-07 THE BOOK ═══════════════════════════════════════════════════════════════════════════════════════════════
+async function sectionA(ctx: { bookDoc?: string; bookBytes?: Uint8Array }) {
+  section("§A · W157-07 a branded multipage book PDF opens and prints correctly — NEG: only an outline / unapproved chapters never read delivered")
+  const actions = await load("app/actions/artifact-pdf-actions.ts")
+  const m = world()
+
+  // NEG — an OUTLINE is not a book; unapproved chapters do not print.
+  const outlineOnly = await as(U_A1, () => actions.createBookEditionAction({ bookId: BOOK_OUTLINE, pageSize: "letter", purpose: "guide", audience: "buyers", includeQr: false }))
+  const unapproved = await as(U_A1, () => actions.createBookEditionAction({ bookId: BOOK1, pageSize: "letter", purpose: "guide", audience: "buyers", includeQr: true }))
+  check("W157-07 NEG · an outline-only book is refused (\"an outline is not a book\") and an unapproved book is refused — no file, no upload, nothing listed as delivered",
+    !outlineOnly.success && /outline is not a book|no written chapters/i.test(outlineOnly.error ?? "") && !unapproved.success && /Approve every chapter/.test(unapproved.error ?? "") && docs(m).length === 0 && G.__D.uploads.length === 0,
+    { outlineOnly, unapproved })
+
+  // Chapter approvals: a plain agent who is not the author cannot approve; the author can, one chapter at a time.
+  const stranger = await as(U_A2, () => actions.approveBookChapterAction(BOOK1, 1))
+  check("NEG · another agent of the same brokerage cannot approve the author's chapter", !stranger.success, stranger)
+  const approvals = [] as any[]
+  for (let c = 1; c <= HEADINGS.length; c++) approvals.push(await as(U_A1, () => actions.approveBookChapterAction(BOOK1, c)))
+  check("POSITIVE · the author approves each of the 5 chapters (v1 each, one ledger row per approval)", approvals.every((a) => a.success && a.version === 1) && ledger(m, "marketing.book.chapter_approve").length === 5, approvals)
+
+  const made = await as(U_A1, () => actions.createBookEditionAction({ bookId: BOOK1, pageSize: "letter", purpose: "buyer_education", audience: "first-time buyers", includeQr: true }))
+  const row = docs(m, "book_edition")[0]
+  const rec = row?.metadata?.artifact
+  const bytes = row ? storedBytes(row.blob_url) : null
+  check("W157-07 POSITIVE · Create → Book renders ONE edition: one generated_documents row (book_edition), one upload, state rendered_verified", made.success && made.state === "rendered_verified" && docs(m, "book_edition").length === 1 && G.__D.uploads.length === 1 && !!bytes, made)
+  if (!bytes || !rec) return
+  ctx.bookDoc = row.id; ctx.bookBytes = bytes
+  const up = G.__D.uploads[0]
+  check("the bytes are stored in the document-class `documents` bucket under client-docs/<tenant>/ and the row holds a docref (sign on read), never a URL", up.bucket === "documents" && up.path.startsWith(`client-docs/${B1}/artifacts/book_edition/${BOOK1}/v1-`) && /^docref:\/\/documents\//.test(row.blob_url), { bucket: up.bucket, path: up.path, ref: row.blob_url })
+  check("the registry record carries producer/version, sha256 OF THE STORED BYTES, page count, byte size, page size, embedded fonts, privacy class, sources, approver slot and storage path",
+    rec.producer === "vipagents-artifact-pdf" && !!rec.producer_version && rec.sha256 === sha(bytes) && rec.byte_size === bytes.length && rec.page_size?.name === "letter" && rec.fonts_embedded === true && rec.privacy_class === "public_marketing"
+    && Array.isArray(rec.rights?.sources) && rec.rights.sources.length > 0 && rec.approval === null && rec.storage?.path === up.path, { ...rec, toc: undefined, rights: rec.rights })
+
+  const doc = await pdfLib.PDFDocument.load(bytes)
+  const pages = await pageTexts(bytes)
+  check(`the stored file OPENS as a PDF: %PDF header, ${doc.getPageCount()} pages = the record's page count, ≥ 12 pages`, Buffer.from(bytes.slice(0, 5)).toString() === "%PDF-" && doc.getPageCount() === rec.page_count && rec.page_count >= 12 && pages.length === rec.page_count, { pages: doc.getPageCount(), rec: rec.page_count, text: pages.length })
+  check("SEARCHABLE · the chapter prose is extractable text (a sentence of chapter 3 is found on a page)", pages.some((p) => p.includes("Tour with a short list of questions")), pages[6]?.slice(0, 200))
+  check("COVER + AUTHOR IDENTITY · page 1 carries the title and the agent · brokerage; the licence line prints", /The Calm Buyer's Guide/.test(pages[0]) && /Dana Reyes · Harbor Realty/.test(pages[0]) && /Lic #SL0012345 \(FL\)/.test(pages.join("\n")), pages[0])
+  const tocErr = tocMismatches(pages, rec.toc, openerOf)
+  check(`TOC · every contents line names the page its section truly opens on (${rec.toc.length} entries: intro, 5 chapters, next step, sources, disclaimers)`, rec.toc.length === 9 && tocErr.length === 0, tocErr)
+  const shifted = tocMismatches(pages.map((_, i) => pages[(i + 1) % pages.length]), rec.toc, openerOf)
+  check("POSITIVE CONTROL · the same TOC check fails when the pages are shifted by one (it can see a wrong number)", shifted.length > 0, shifted.slice(0, 2))
+  check("CHAPTERS · each chapter opens on its own page with a CHAPTER n opener and its heading", HEADINGS.every((h, i) => pages.some((p) => p.includes(`CHAPTER ${i + 1}`) && p.includes(h))))
+  const inner = pages.slice(1)
+  check("HEADERS/FOOTERS · every inner page carries the book title (running header), its own page number and the author attribution + EHO footer",
+    inner.every((p, i) => p.includes("The Calm Buyer's Guide to Pace") && new RegExp(`Equal Housing Opportunity · ${i + 2}(\\b|$)`).test(p.replace(/\s+/g, " ")) && p.includes("Dana Reyes")), inner.find((p, i) => !new RegExp(`Equal Housing Opportunity · ${i + 2}`).test(p.replace(/\s+/g, " ")))?.slice(-200))
+  check("DISCLAIMERS + ATTRIBUTIONS · the disclaimers page and the sources & attributions page print their content", pages.some((p) => p.includes("not legal, tax, or lending advice")) && pages.some((p) => /Sources & attributions/.test(p) && /approved by a person/.test(p)))
+  const fonts = await fontEmbedding(bytes)
+  check(`FONTS · every font in the file carries its own program (${fonts.embedded}/${fonts.fonts}: ${fonts.names.join(", ")})`, fonts.fonts > 0 && fonts.embedded === fonts.fonts, fonts)
+  const cp = await load("lib/documents/client-pdf.ts")
+  const plain = await cp.renderClientPdf(cp.guideBookletSpec({ kind: "buyer_guide", title: "x", chapters: [{ heading: "h", body: "b" }] }, { brokerageName: "Harbor Realty" }, "today"))
+  const plainFonts = await fontEmbedding(plain)
+  check("POSITIVE CONTROL · the font check reports the standard-font booklet (client-pdf) as NOT embedded", plainFonts.fonts > 0 && plainFonts.embedded === 0, plainFonts)
+
+  // APPROVAL is bound to the bytes previewed.
+  const wrongSha = await as(U_A1, () => actions.approveArtifactAction({ documentId: row.id, sha256: "0".repeat(64) }))
+  const otherAgent = await as(U_A2, () => actions.approveArtifactAction({ documentId: row.id, sha256: rec.sha256 }))
+  check("NEG · approving with a checksum other than the file's is refused; another agent cannot approve it", !wrongSha.success && /not the file on record/.test(wrongSha.error ?? "") && !otherAgent.success, { wrongSha, otherAgent })
+  const listedBefore = await as(U_A1, () => actions.getArtifactStudioAction())
+  const before = listedBefore.artifacts?.find((a: any) => a.documentId === row.id)
+  check("W157-07 NEG · before approval and any receipt, the shelf says rendered & verified — NOT delivered", before?.state === "rendered_verified", before?.state)
+  const ok = await as(U_A1, () => actions.approveArtifactAction({ documentId: row.id, sha256: rec.sha256 }))
+  const book = (m.tables.book_projects ?? []).find((b) => b.id === BOOK1)
+  check("POSITIVE · the author approves the previewed file → approved; the edition becomes the PDF the book's existing lead-magnet delivery ships (project.document_id)", ok.success && /now the book's delivered PDF/.test(ok.promoted ?? "") && book?.project?.document_id === row.id && ledger(m, "marketing.artifact.approve").length === 1, { ok, doc: book?.project?.document_id })
+  const pr = await load("lib/documents/artifact-producer.ts")
+  const prem = await quiet(() => pr.recordArtifactDelivery({ brokerageId: B1, documentId: row.id, channel: "email", receipt: "", actorUserId: U_A1 }, { client: m }))
+  check("NEG · a delivery with no channel receipt is not recorded", !prem.ok, prem)
+  m.tables.lead_magnet_promises.push({ id: u("7", 1), brokerage_id: B1, status: "delivered", delivered_at: RUN_ISO, delivered_via: "email", asset_ref: { table: "book_projects", document_id: row.id } })
+  const after = (await as(U_A1, () => actions.getArtifactStudioAction())).artifacts?.find((a: any) => a.documentId === row.id)
+  check("W157-07 POSITIVE · DELIVERED only from evidence: a lead-magnet promise delivered WITH this document flips the shelf to delivered", after?.state === "delivered" && after?.deliveries === 1, after)
+}
+
+// ═══ §A2 — failures, rights, regeneration ════════════════════════════════════════════════════════════════════════════════
+async function sectionA2() {
+  section("§A2 · a render failure stays failed · an unlicensed photo is refused · one chapter regenerates without touching the others · a version edit stales approval")
+  const ed = await load("lib/lead-magnets/book-edition.ts")
+  const pdf = await load("lib/documents/artifact-pdf.ts")
+  const pr = await load("lib/documents/artifact-producer.ts")
+  const creator = await load("lib/lead-magnets/book-creator.ts")
+  const actions = await load("app/actions/artifact-pdf-actions.ts")
+  const m = world()
+  for (let c = 1; c <= HEADINGS.length; c++) await as(U_A1, () => actions.approveBookChapterAction(BOOK1, c))
+
+  // A render that THROWS, and one whose bytes are not a PDF: render_failed, nothing stored, the ledger says failed.
+  const thrown = await quiet(() => ed.produceBookEdition({ brokerageId: B1, bookId: BOOK1, actorUserId: U_A1, actorUserType: "agent", pageSize: "letter", purpose: "guide", audience: "buyers", includeQr: false }, { client: m, render: async () => { throw new Error("renderer crashed") } }))
+  const garbage = await quiet(() => ed.produceBookEdition({ brokerageId: B1, bookId: BOOK1, actorUserId: U_A1, actorUserType: "agent", pageSize: "letter", purpose: "guide", audience: "buyers", includeQr: false }, { client: m, render: async () => ({ bytes: new Uint8Array([60, 104, 116, 109, 108, 62]), pageCount: 12, sha256: "x", byteSize: 6, pageSize: { name: "letter", width: 612, height: 792 }, fontsEmbedded: true, toc: [], producer: "p", producerVersion: "1", imageCredits: [] }) }))
+  const failedRows = ledger(m, "marketing.artifact.produce").filter((l) => l.status === "failed")
+  check("W157-07 NEG · a render that throws and a render whose bytes are not a PDF both stay render_failed — no row, no upload, nothing approvable; the ledger records both failures",
+    !thrown.ok && thrown.state === "render_failed" && !garbage.ok && garbage.state === "render_failed" && /did not verify/.test(garbage.error) && docs(m).length === 0 && G.__D.uploads.length === 0 && failedRows.length === 2, { thrown, garbage, failed: failedRows.length })
+
+  // An unlicensed photo is refused; a photo with a recorded right prints with its credit.
+  const QR = (await import("qrcode")).default as any
+  const png = new Uint8Array(await QR.toBuffer("photo", { type: "png", width: 120 }))
+  const brand = { brokerageName: "Harbor Realty", agentName: "Dana Reyes" }
+  const base = { title: "Rights test", brand, pageSize: "letter", edition: { version: 1, dateLabel: "label", copyrightYear: 2000 }, disclaimers: ["d"], attributions: [] }
+  let refused: string | null = null
+  try { await pdf.renderBookPdf({ ...base, chapters: [{ heading: "One", body: "Text.", images: [{ bytes: png, kind: "png", caption: "Front porch", rights: null }] }] }) } catch (e) { refused = (e as Error).message }
+  let licensed: any = null
+  try { licensed = await pdf.renderBookPdf({ ...base, chapters: [{ heading: "One", body: "Text.", images: [{ bytes: png, kind: "png", caption: "Front porch", rights: { basis: "owned", holder: "Dana Reyes", credit: "Photo © Dana Reyes" } }] }] }) } catch (e) { licensed = { error: (e as Error).message } }
+  const licensedText = licensed?.bytes ? (await pageTexts(licensed.bytes)).join("\n") : ""
+  const viaProducer = await quiet(() => pr.produceArtifact({ brokerageId: B1, kind: "book_edition", title: "x", source: { table: "book_projects", id: BOOK1 }, privacyClass: "public_marketing", principalUserId: U_A1, principalAgentId: AG_A1, preparedBy: U_A1, purpose: "guide", audience: "a", rights: { sources: [] }, render: () => pdf.renderBookPdf({ ...base, chapters: [{ heading: "One", body: "Text.", images: [{ bytes: png, kind: "png", caption: "MLS photo", rights: { basis: "scraped", holder: "someone" } }] }] }) }, { client: m }))
+  check("UNLICENSED PHOTO · an image with no recorded right is refused (the render fails with the reason); a bogus basis is refused through the producer (render_failed, no row)",
+    !!refused && /Unlicensed image refused/.test(refused) && !viaProducer.ok && viaProducer.state === "render_failed" && /unrecognised rights basis/.test(viaProducer.error) && docs(m).length === 0, { refused, viaProducer })
+  check("POSITIVE CONTROL · an image with a recorded right (owned, holder named) prints, and its credit appears in the text", !!licensed?.bytes && /Photo © Dana Reyes/.test(licensedText), licensed?.error ?? licensedText.slice(0, 200))
+
+  // Version 1 → approve → regenerate ONE chapter (the real reviseBookChapter) → others stay approved → v2 needs its own approval.
+  const v1 = await quiet(() => ed.produceBookEdition({ brokerageId: B1, bookId: BOOK1, actorUserId: U_A1, actorUserType: "agent", pageSize: "trade_6x9", purpose: "guide", audience: "buyers", includeQr: false }, { client: m }))
+  const v1again = await quiet(() => ed.produceBookEdition({ brokerageId: B1, bookId: BOOK1, actorUserId: U_A1, actorUserType: "agent", pageSize: "trade_6x9", purpose: "guide", audience: "buyers", includeQr: false }, { client: m }))
+  check("IDEMPOTENT · asking again with nothing changed returns the same edition (no second render, no second upload)", v1.ok && v1again.ok && v1again.reused && v1again.documentId === v1.documentId && G.__D.uploads.length === 1, { v1: v1.ok, again: v1again })
+  if (!v1.ok) return
+  const ap1 = await quiet(() => pr.approveArtifact({ brokerageId: B1, documentId: v1.documentId, approverUserId: U_A1, approverUserType: "agent", expectSha256: v1.record.sha256 }, { client: m }))
+  const revised = chapterBody(5, 300).replace("Start by writing", "Begin by listing")
+  const rev = await quiet(() => creator.reviseBookChapter({ brokerageId: B1, bookId: BOOK1, chapter: 3, body: revised, actorUserId: U_A1 }, { client: m }))
+  const proj = (m.tables.book_projects ?? []).find((b) => b.id === BOOK1)!.project
+  const ready = ed.bookEditionReadiness(proj)
+  check("REGENERATE ONE CHAPTER · after the real reviseBookChapter on chapter 3, chapters 1,2,4,5 are still approved and current; chapter 3 keeps its approved text and reads 'newer draft not approved'",
+    ap1.ok && rev.success && ready.ready && ready.newerDrafts.join() === "3" && ready.chapters.filter((c: any) => c.chapter !== 3).every((c: any) => c.approved && c.currentMatchesApproved), { ap1: ap1.ok, rev: rev.error, ready })
+  const stillV1 = await quiet(() => ed.produceBookEdition({ brokerageId: B1, bookId: BOOK1, actorUserId: U_A1, actorUserType: "agent", pageSize: "trade_6x9", purpose: "guide", audience: "buyers", includeQr: false }, { client: m }))
+  check("THE EDITION PRINTS APPROVED VERSIONS ONLY · with chapter 3's new draft unapproved, the edition is still v1 (the approved text) — not re-rendered from the draft", stillV1.ok && stillV1.documentId === v1.documentId && stillV1.reused, stillV1)
+  const ap3 = await as(U_A1, () => actions.approveBookChapterAction(BOOK1, 3))
+  const v2 = await quiet(() => ed.produceBookEdition({ brokerageId: B1, bookId: BOOK1, actorUserId: U_A1, actorUserType: "agent", pageSize: "trade_6x9", purpose: "guide", audience: "buyers", includeQr: false }, { client: m }))
+  const v2text = v2.ok ? (await pageTexts(storedBytes(v2.record.storage.ref)!)).join("\n") : ""
+  const v1row = docs(m, "book_edition").find((r) => r.id === v1.documentId)
+  const digests = (r: any) => (r.detail.chapter_versions as any[]).map((c) => `${c.chapter}:${c.version}:${c.digest.slice(0, 8)}`)
+  check("VERSION 2 · re-approving chapter 3 (v2) and asking again renders v2 FROM THE SNAPSHOTS: the revised text prints, chapters 1,2,4,5 keep v1 and their digests",
+    ap3.success && ap3.version === 2 && v2.ok && v2.record.version === 2 && /Begin by listing/.test(v2text) && digests(v2.record).filter((d: string) => !d.startsWith("3:")).join() === digests(v1.record).filter((d: string) => !d.startsWith("3:")).join(), { ap3, v2: v2.ok ? digests(v2.record) : v2 })
+  if (!v2.ok) return
+  const st2 = pr.artifactStateOf(v2.record)
+  const oldApproval = await quiet(() => pr.approveArtifact({ brokerageId: B1, documentId: v2.documentId, approverUserId: U_A1, approverUserType: "agent", expectSha256: v1.record.sha256 }, { client: m }))
+  const deliverOld = await quiet(() => pr.recordArtifactDelivery({ brokerageId: B1, documentId: v1.documentId, channel: "email", receipt: "msg-1", actorUserId: U_A1 }, { client: m }))
+  const deliverNew = await quiet(() => pr.recordArtifactDelivery({ brokerageId: B1, documentId: v2.documentId, channel: "email", receipt: "msg-2", actorUserId: U_A1 }, { client: m }))
+  check("W157-07 / VERSION EDIT STALES APPROVAL · v2 is rendered_verified (v1's approval does not cover it); approving v2 with v1's checksum is refused; v1 is superseded and cannot be delivered; v2 cannot be delivered unapproved",
+    st2.state === "rendered_verified" && !oldApproval.ok && !!v1row?.metadata?.artifact?.superseded_by && !deliverOld.ok && /newer version/.test(deliverOld.error) && !deliverNew.ok && /rendered_verified/.test(deliverNew.error), { st2, oldApproval, deliverOld, deliverNew })
+  const staleRec = { ...v2.record, approval: { ...v1.record.approval, by: U_A1, at: RUN_ISO, sha256: v1.record.sha256, version: 1, basis: "x" } }
+  check("PURE · an approval recorded on different bytes reads as STALE, never approved (artifactStateOf)", pr.artifactStateOf(staleRec).state === "rendered_verified" && pr.artifactStateOf(staleRec).staleApproval === true)
+}
+
+// ═══ §B — W157-08 THE PRESENTATION ═══════════════════════════════════════════════════════════════════════════════════════
+async function sectionB() {
+  section("§B · W157-08 a listing deck PDF exists with true numbers and pages — NEG: invented CMA, a brochure renamed presentation, another tenant, a public channel")
+  const actions = await load("app/actions/artifact-pdf-actions.ts")
+  const pr = await load("lib/documents/artifact-producer.ts")
+  const m = world()
+  const made = await as(U_A1, () => actions.createListingPresentationPdfAction({ presentationId: PRES1, pageSize: "slide_16x9" }))
+  const row = docs(m, "presentation_deck")[0]
+  const rec = row?.metadata?.artifact
+  const bytes = row ? storedBytes(row.blob_url) : null
+  check("W157-08 POSITIVE · the stored deck becomes ONE presentation_deck file (private_client, the seller's contact on the row), rendered and verified", made.success && made.state === "rendered_verified" && !!bytes && rec?.privacy_class === "private_client" && row.contact_id === CONTACT1, made)
+  if (!bytes || !rec) return
+  const pages = await pageTexts(bytes)
+  const sizes = await pageSizes(bytes)
+  const titles = ["12 Oak Street, Pace, FL", "Pricing Your Home", "Estimated Value Range", "Net to You at 3 Price Points", "Marketing Plan", "Required Forms", "Timeline", "Your agent", "Disclosures"]
+  const isDeck = (pg: string[], sz: Array<{ w: number; h: number }>, want: string[]) => sz.length >= want.length && sz.every((s) => s.w > s.h) && want.every((t, i) => (pg[i] ?? "").split("\n")[0].includes(t.slice(0, 20)))
+  check(`SLIDES · ${sizes.length} landscape 16:9 pages, one per stored slide in order, then the agent and disclosures slides; the record's page count matches`, isDeck(pages, sizes, titles) && sizes.every((s) => s.w === 960 && s.h === 540) && rec.page_count === sizes.length && rec.toc.length === titles.length, { first: pages.map((p) => p.split("\n")[0]), sizes: sizes[0] })
+  const cp = await load("lib/documents/client-pdf.ts")
+  const leave = await cp.renderClientPdf(cp.cmaPdfSpec({ propertyAddress: "12 Oak Street, Pace, FL", valueLow: 410000, valueMid: 432500, valueHigh: 455000 }, { brokerageName: "Harbor Realty" }, "November 12, 2026"))
+  check("W157-08 NEG · the CMA leave-behind the builder files as 'listing_presentation' (a portrait brochure) FAILS the same slide-deck test — a brochure is not a presentation", !isDeck(await pageTexts(leave), await pageSizes(leave), titles))
+  const all = pages.join("\n")
+  const money = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`
+  const allowed = new Set([410000, 432500, 455000, ...NET.flatMap((r) => [r.listPrice, r.estimatedCommission, r.estimatedClosingCosts, r.estimatedSellerProceeds])].map(money))
+  const printed = [...new Set(all.match(/\$[\d,]+/g) ?? [])]
+  check(`TRUE NUMBERS · the exact CMA range and all 12 net-sheet figures print, and EVERY dollar figure in the PDF (${printed.length}) is one of the record's`, [...allowed].every((f) => all.includes(f)) && printed.every((f) => allowed.has(f)), { missing: [...allowed].filter((f) => !all.includes(f)), extra: printed.filter((f) => !allowed.has(f)) })
+  check("EXACT KNOWN DATES + AUDIENCE + SPEAKER · 'Prepared November 12, 2026' (the row's built_at) on every slide, the appointment date and 'Prepared for Jane Seller' on the cover, the agent's name/licence/phone on the contact slide",
+    pages.every((p) => p.includes("Prepared November 12, 2026")) && pages[0].includes("Appointment November 14, 2026") && pages[0].includes("Prepared for Jane Seller") && /Dana Reyes[\s\S]*Lic #SL0012345 \(FL\)[\s\S]*555-0100/.test(pages[titles.indexOf("Your agent")]), pages[0])
+  check("CHARTS · the value-range slide draws its range chart labels (low / Target mid / high) and the net-sheet slide its proceeds bars, from the same figures", /Target \$432,500/.test(pages[2]) && pages[3].includes("Estimated net proceeds by scenario"))
+  check("UNLICENSED PHOTO · the stored Street View cover is NOT printed (no image in the file) and its omission is recorded in the artifact's rights", rec.rights.refused.some((r: string) => /cover photo/.test(r)) && !/\/Subtype\s*\/Image/.test(Buffer.from(bytes).toString("latin1")), rec.rights)
+  const fonts = await fontEmbedding(bytes)
+  check("FONTS · every font in the deck is embedded", fonts.fonts > 0 && fonts.embedded === fonts.fonts, fonts)
+
+  // NEG — a deck whose value range disagrees with the recorded CMA is refused, nothing stored.
+  const uploads0 = G.__D.uploads.length
+  const bad = await as(U_A1, () => actions.createListingPresentationPdfAction({ presentationId: PRES_BAD, pageSize: "slide_16x9" }))
+  check("W157-08 NEG · INVENTED CMA: a stored deck whose value range ($401,000) differs from the recorded CMA ($410,000) is refused — no file, no upload", !bad.success && /does not match the presentation's recorded CMA/.test(bad.error ?? "") && docs(m, "presentation_deck").length === 1 && G.__D.uploads.length === uploads0, bad)
+
+  // NEG — another tenant cannot make it, read it, approve it; a non-principal agent cannot make it either.
+  const xMake = await as(U_X, () => actions.createListingPresentationPdfAction({ presentationId: PRES1, pageSize: "slide_16x9" }))
+  const xList = await as(U_X, () => actions.getArtifactStudioAction())
+  const xApprove = await as(U_X, () => actions.approveArtifactAction({ documentId: row.id, sha256: rec.sha256 }))
+  const a2Make = await as(U_A2, () => actions.createListingPresentationPdfAction({ presentationId: PRES1, pageSize: "slide_16x9" }))
+  const a2List = await as(U_A2, () => actions.getArtifactStudioAction())
+  check("NEG · ANOTHER TENANT cannot make, list or approve it (not in your workspace / 0 artifacts / refused)", !xMake.success && /not in your workspace/.test(xMake.error ?? "") && xList.success && xList.artifacts.length === 0 && !xApprove.success, { xMake, xList: xList.artifacts?.length, xApprove })
+  check("NEG · another agent of the SAME brokerage cannot make the principal's private deck and does not see it on their shelf", !a2Make.success && a2List.success && a2List.artifacts.length === 0, { a2Make, a2: a2List.artifacts?.length })
+  const brList = await as(U_BR, () => actions.getArtifactStudioAction())
+  check("POSITIVE CONTROL · the brokerage's broker (admin roster) sees it", brList.success && brList.artifacts.some((a: any) => a.documentId === row.id), brList.error)
+
+  // NEG — a private CMA deck never goes to a public lead magnet; never to a public bucket.
+  const ap = await as(U_A1, () => actions.approveArtifactAction({ documentId: row.id, sha256: rec.sha256 }))
+  const toMagnet = await quiet(() => pr.recordArtifactDelivery({ brokerageId: B1, documentId: row.id, channel: "lead_magnet", receipt: "form-1", actorUserId: U_A1 }, { client: m }))
+  const toEmail = await quiet(() => pr.recordArtifactDelivery({ brokerageId: B1, documentId: row.id, channel: "email", receipt: "provider-msg-77", actorUserId: U_A1 }, { client: m }))
+  const buckets = await load("lib/storage/document-buckets.ts")
+  const privatePaths = G.__D.uploads.filter((x: any) => x.path.includes("presentation_deck"))
+  check("NEG · PRIVATE CMA ≠ PUBLIC LEAD MAGNET: the approved private deck is refused on the lead-magnet channel; every private upload sits in a document-class bucket, none in PUBLIC_MEDIA_BUCKETS; approval did NOT promote it to any book",
+    ap.success && ap.promoted === null && !toMagnet.ok && /never goes to a public/.test(toMagnet.error) && privatePaths.length === 1 && privatePaths.every((x: any) => buckets.isDocumentClassBucket(x.bucket) && !(x.bucket in buckets.PUBLIC_MEDIA_BUCKETS)), { ap, toMagnet, buckets: privatePaths.map((x: any) => x.bucket) })
+  check("POSITIVE · the same approved deck IS delivered by email with the provider's receipt → delivered", toEmail.ok && pr.artifactStateOf(toEmail.record).state === "delivered", toEmail)
+
+  // Educational / consultation deck: the agent's own outline; the fair-housing gate runs before anything renders.
+  const clean = await as(U_A1, () => actions.createEducationalDeckAction({ title: "Your buyer consultation", purpose: "buyer_consultation", audience: "buyers at a consultation", pageSize: "letter_landscape", slides: [{ title: "How we search together", points: ["What you need the home to do", "How tours are planned"] }, { title: "The steps to an offer", points: ["Pre-approval with a lender you choose"] }] }))
+  const steer = await as(U_A1, () => actions.createEducationalDeckAction({ title: "Neighborhood tour", purpose: "buyer_education", audience: "buyers", pageSize: "slide_16x9", slides: [{ title: "Why this area", points: ["Perfect for families", "A safe neighborhood"] }] }))
+  const eduRow = docs(m, "presentation_deck").find((r) => r.metadata?.artifact?.purpose === "buyer_consultation")
+  const eduPages = eduRow ? await pageTexts(storedBytes(eduRow.blob_url)!) : []
+  check("EDUCATIONAL DECK · a consultation outline renders as landscape slides (public_marketing), with the agent's words verbatim", clean.success && eduRow?.metadata?.artifact?.privacy_class === "public_marketing" && eduPages.some((p) => p.includes("How we search together")), clean)
+  check("NEG · FAIR HOUSING: a steering educational deck is refused by the existing gate before any render (no row)", !steer.success && /Fair-housing review/.test(steer.error ?? "") && docs(m, "presentation_deck").every((r) => r.metadata?.artifact?.title !== "Neighborhood tour"), steer)
+}
+
+// ═══ §C — W157-09 THE PUBLIC BOOK'S QR ═══════════════════════════════════════════════════════════════════════════════════
+async function sectionC() {
+  section("§C · W157-09 a public book includes a tenant-unique QR with a valid destination — NEG: no live destination, a code shared across tenants")
+  const actions = await load("app/actions/artifact-pdf-actions.ts")
+  const m = world()
+  for (let c = 1; c <= HEADINGS.length; c++) { await as(U_A1, () => actions.approveBookChapterAction(BOOK1, c)); await as(U_X, () => actions.approveBookChapterAction(BOOK2, c)) }
+  // NEG first: an unpublished lead magnet is no live destination.
+  m.tables.lead_capture_forms.find((f) => f.id === FORM1)!.is_active = false
+  const dead = await as(U_A1, () => actions.createBookEditionAction({ bookId: BOOK1, pageSize: "letter", purpose: "guide", audience: "buyers", includeQr: true }))
+  check("W157-09 NEG · no live destination (the book's lead magnet is unpublished) → refused, NO code minted, no file", !dead.success && /publish the book's lead magnet/.test(dead.error ?? "") && m.tables.qr_codes.length === 0 && docs(m).length === 0, dead)
+  m.tables.lead_capture_forms.find((f) => f.id === FORM1)!.is_active = true
+  const b1 = await as(U_A1, () => actions.createBookEditionAction({ bookId: BOOK1, pageSize: "letter", purpose: "guide", audience: "buyers", includeQr: true }))
+  const b2 = await as(U_X, () => actions.createBookEditionAction({ bookId: BOOK2, pageSize: "a4", purpose: "guide", audience: "buyers", includeQr: true }))
+  const r1 = docs(m, "book_edition").find((r) => r.brokerage_id === B1), r2 = docs(m, "book_edition").find((r) => r.brokerage_id === B2)
+  const q1 = m.tables.qr_codes.find((q) => q.brokerage_id === B1), q2 = m.tables.qr_codes.find((q) => q.brokerage_id === B2)
+  check("W157-09 POSITIVE · each tenant's book edition mints its OWN tracked code through the one minter (qr_codes: one per tenant, own brokerage_id, label naming the book)",
+    b1.success && b2.success && m.tables.qr_codes.length === 2 && !!q1 && !!q2 && String(q1.label).includes(BOOK1) && String(q2.label).includes(BOOK2), { b1, b2, qr: m.tables.qr_codes.map((q) => ({ b: q.brokerage_id, label: q.label })) })
+  if (!r1 || !r2 || !q1 || !q2) return
+  check("NEG · TENANT-UNIQUE: the two codes share no slug and no row; each record's QR names its own tenant's code", q1.slug !== q2.slug && q1.id !== q2.id && r1.metadata.artifact.qr.qr_code_id === q1.id && r2.metadata.artifact.qr.qr_code_id === q2.id)
+  check("VALID DESTINATION · each code's target is ITS tenant's published lead-magnet landing (/lm/<slug>) and that form is active in the same tenant",
+    q1.target_url === `${ORIGIN}/lm/calm-buyers-guide` && q2.target_url === `${ORIGIN}/lm/summit-buyer-basics` && m.tables.lead_capture_forms.every((f) => f.is_active === true), { t1: q1.target_url, t2: q2.target_url })
+  const bytes1 = storedBytes(r1.blob_url)!
+  const pages1 = await pageTexts(bytes1)
+  const qrPage = r1.metadata.artifact.toc.find((t: any) => t.title === "Your next step").page - 1
+  const scanUrl = `${ORIGIN}/api/qr/scan?slug=${q1.slug}`
+  const drawn = await qrMatrixOnPage(bytes1, qrPage)
+  const expect = qrExpected(scanUrl)
+  const same = (a: boolean[][] | null, b: boolean[][]) => !!a && a.length === b.length && a.every((row, i) => row.every((v, j) => v === b[i][j]))
+  check(`DECODED · the QR drawn on page ${qrPage + 1} is, module for module, the code for ${scanUrl.replace(ORIGIN, "")} (the tracked row's own slug)`, same(drawn, expect), { drawn: drawn?.length, expected: expect.length })
+  check("POSITIVE CONTROL · the same matrix does NOT match the OTHER tenant's scan URL", !same(drawn, qrExpected(`${ORIGIN}/api/qr/scan?slug=${q2.slug}`)))
+  const uris = await linkUris(bytes1, qrPage)
+  check("ACTIVE · the printed scan URL is the tracked one, and the digital copy carries a tappable link annotation to it", pages1[qrPage].includes(scanUrl) && uris.includes(scanUrl), { uris, page: pages1[qrPage].slice(0, 200) })
+  check("PUBLIC BOOK CARRIES NO PRIVATE DEAL DATA · the public edition's text names no seller, no contact and no CMA figure", !/Jane Seller|\$4\d\d,\d{3}/.test(pages1.join("\n")))
+}
+
+// ═══ §D — delegated preparation, revoked → held ══════════════════════════════════════════════════════════════════════════
+async function sectionD() {
+  section("§D · an agent-specific delegate prepares for that agent; a brokerage-wide or other-agent attempt is refused; revoked → the draft is HELD")
+  const actions = await load("app/actions/artifact-pdf-actions.ts")
+  const pr = await load("lib/documents/artifact-producer.ts")
+  const m = world()
+  const slides = [{ title: "What to expect", points: ["We meet, listen, and plan the search together"] }]
+  const prep = await as(U_D, () => actions.createEducationalDeckAction({ title: "Consultation for Dana", purpose: "buyer_consultation", audience: "buyers", pageSize: "slide_16x9", principalUserId: U_A1, slides }))
+  const otherAgent = await as(U_D, () => actions.createEducationalDeckAction({ title: "For Sam", purpose: "buyer_consultation", audience: "buyers", pageSize: "slide_16x9", principalUserId: U_A2, slides }))
+  const wide = await as(U_D2, () => actions.createEducationalDeckAction({ title: "Wide grant", purpose: "buyer_consultation", audience: "buyers", pageSize: "slide_16x9", principalUserId: U_A1, slides }))
+  const row = docs(m, "presentation_deck").find((r) => r.metadata?.artifact?.prepared_by === U_D)
+  check("POSITIVE · the office helper holding a delegation FOR Dana prepares a deck in Dana's name (principal Dana, prepared_by the helper)", prep.success && row?.metadata?.artifact?.principal_user_id === U_A1, prep)
+  check("NEG · the same helper cannot prepare for another agent (Sam) — rights do not flow to every agent", !otherAgent.success && /not for this agent/.test(otherAgent.error ?? ""), otherAgent)
+  check("NEG · a brokerage-wide marketing delegation does not let someone put words in one agent's mouth", !wide.success, wide)
+  if (!row) return
+  m.tables.organization_members.find((x) => x.id === MEM_D)!.revoked_at = RUN_ISO
+  const held = await as(U_A1, () => actions.approveArtifactAction({ documentId: row.id, sha256: row.metadata.artifact.sha256 }))
+  const heldDelivery = await quiet(() => pr.recordArtifactDelivery({ brokerageId: B1, documentId: row.id, channel: "email", receipt: "m", actorUserId: U_A1 }, { client: m }))
+  check("OWNER REVOKES THE DELEGATE → the delegate's draft is HELD: approval refused with held:true and the reason; delivery refused; nothing written", held.success === false && held.held === true && /no longer holds the right to prepare/.test(held.error ?? "") && !heldDelivery.ok && row.metadata.artifact.approval === null, { held, heldDelivery })
+  m.tables.organization_members.find((x) => x.id === MEM_D)!.revoked_at = null
+  const restored = await as(U_A1, () => actions.approveArtifactAction({ documentId: row.id, sha256: row.metadata.artifact.sha256 }))
+  check("POSITIVE CONTROL · with the delegation restored, Dana approves the same draft", restored.success, restored)
+}
+
+// ═══ §E — source rules ═══════════════════════════════════════════════════════════════════════════════════════════════════
+async function sectionE() {
+  section("§E · source rules (comment-stripped; each with a positive control)")
+  const exportsOf = (src: string) => [...src.matchAll(/^export\s+(async\s+)?(function|const|let|class)\s+(\w+)/gm)].map((m) => ({ name: m[3], async: !!m[1], kind: m[2] }))
+  const actSrc = stripComments(raw("app/actions/artifact-pdf-actions.ts"))
+  const ex = exportsOf(actSrc)
+  check(`"use server" · every export of app/actions/artifact-pdf-actions.ts is an async function (${ex.length} exports)`, /^"use server"/.test(raw("app/actions/artifact-pdf-actions.ts")) && ex.length >= 6 && ex.every((e) => e.kind === "function" && e.async), ex)
+  const specimen = exportsOf('"use server"\nexport function leaky() { return 1 }\nexport async function ok() {}')
+  check("POSITIVE CONTROL · the export rule sees a non-async export", specimen.some((e) => !e.async))
+  // Each door = the text from its `export async function` to the next one (signatures hold no `await`, so order is the body's).
+  const doors = (src: string) => src.split(/(?=export async function )/).filter((c) => c.startsWith("export async function ")).map((chunk) => ({ name: /export async function (\w+)/.exec(chunk)?.[1] ?? "?", body: chunk }))
+  const ungatedOf = (src: string) => doors(src).filter(({ body }) => { const gate = Math.min(...["await writer()", "await getAgentContext()"].map((g) => (body.indexOf(g) < 0 ? 1e9 : body.indexOf(g)))); const svc = body.indexOf("await service()"); return gate === 1e9 || (svc >= 0 && svc < gate) }).map((d) => d.name)
+  const bodies = doors(actSrc)
+  const ungated = ungatedOf(actSrc)
+  check(`GATE FIRST · every door resolves the session (writer / getAgentContext) before the service client, and no door reads a tenant from its input (${bodies.length} doors)`, bodies.length >= 6 && ungated.length === 0 && !/input\??\.brokerageId|input\??\.tenant/.test(actSrc), ungated)
+  check("POSITIVE CONTROL · the gate rule flags a door that opens the service client before the session", ungatedOf('export async function a() {\n  const s = await service()\n  const w = await writer()\n}\nexport async function b() {\n  const w = await writer()\n  const s = await service()\n}').join() === "a")
+  const prodSrc = stripComments(raw("lib/documents/artifact-producer.ts"))
+  const buckets = await load("lib/storage/document-buckets.ts").catch(() => ({ PUBLIC_MEDIA_BUCKETS: {} }))
+  const publicNamed = Object.keys(buckets.PUBLIC_MEDIA_BUCKETS).filter((b) => prodSrc.includes(`"${b}"`))
+  check("NO PUBLIC BUCKET · the artifact producer names no public-media bucket and stores only to GENERATED_DOCUMENT_BUCKET", prodSrc.length > 0 && publicNamed.length === 0 && /ARTIFACT_STORAGE_BUCKET = GENERATED_DOCUMENT_BUCKET/.test(prodSrc), publicNamed)
+  check("POSITIVE CONTROL · the bucket scan sees a public bucket literal in a specimen", Object.keys(buckets.PUBLIC_MEDIA_BUCKETS).filter((b) => `host(svc, "video-assets", p)`.includes(`"${b}"`)).length === 1)
+  const studio = stripComments(raw("app/dashboard/marketing/studio/marketing-studio-client.tsx"))
+  check("ONE CREATE PATH · the Create → Book / Presentation panel is mounted on the Command tab of the existing Marketing Studio, beside the Content and Channel Command Center", /import\("\.\/components\/artifact-pdf-studio"\)/.test(studio) && /activeTab === "command" && <ArtifactPdfStudio \/>/.test(studio))
+  const panel = stripComments(raw("app/dashboard/marketing/studio/components/artifact-pdf-studio.tsx"))
+  check("the panel offers purpose, principal agent, audience and page size for both products, preview, download and approve", ["Purpose", "Principal agent", "Audience", "Page size", "Slide size", "Preview every page", "Download print-ready PDF", "Approve this file"].every((w) => panel.includes(w)))
+}
+
+async function main() {
+  console.log(`wave157-d-guard — ROOT=${ROOT}`)
+  const ctx: { bookDoc?: string; bookBytes?: Uint8Array } = {}
+  for (const [name, fn] of [["§0", section0], ["§A", () => sectionA(ctx)], ["§A2", sectionA2], ["§B", sectionB], ["§C", sectionC], ["§D", sectionD], ["§E", sectionE]] as Array<[string, () => Promise<void>]>) {
+    try { await fn() } catch (e) { check(`${name} ran to completion`, false, (e as Error)?.stack?.split("\n").slice(0, process.env.W157D_DEBUG ? 40 : 5).join(" | ")) }
+  }
+  console.log(`\n${passed} passed, ${failed} failed`)
+  console.log(failed ? "WAVE157_D_FAIL" : "WAVE157_D_PASS")
+  if (failed) console.log(`FAILED:\n  - ${fails.join("\n  - ")}`)
+  console.log(`BLIND SPOTS:
+  - SIMULATED storage and database: the in-memory client and a counted storage stub; no live bucket, policy or RLS is exercised.
+  - The QR is verified STRUCTURALLY (its vector modules equal the qrcode matrix of the tracked scan URL), not by an optical decoder.
+  - Text is extracted with pdf-parse (pdf.js 1.10); print fidelity on a physical press / KDP preflight is not exercised.
+  - The embedded face is Geist Regular read from the next dependency (SIL OFL 1.1 per Vercel — owner to confirm); bold is fill+outline.
+  - Delivery receipts: the lead-magnet promise is SEEDED as delivered; the real email send is not driven here.
+  - The agent-specific delegation shape (permissions.marketing_delegation.for_agent_user_ids) is this lane's reader; lane 157B owns the grant door.`)
+  if (failed) process.exit(1)
+}
+main().catch((e) => { console.error(e); process.exit(1) })
