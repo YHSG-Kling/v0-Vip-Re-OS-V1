@@ -357,11 +357,12 @@ export async function requestPolicyGiftOrder(svc: Svc, input: PolicyGiftOrderInp
     row = ((rows ?? []) as Array<Record<string, any>>)[0] ?? null
   }
 
-  let vendor: { id: string; name: string | null; is_active: boolean | null; brokerage_id: string } | null = null
+  type GiftVendorRow = { id: string; name: string | null; is_active: boolean | null; brokerage_id: string }
+  let vendor: GiftVendorRow | null = null
   if (policy.providerVendorId) {
     const { data: v, error } = await svc.from("gift_vendors").select("id, name, is_active, brokerage_id").eq("id", policy.providerVendorId).eq("brokerage_id", B).maybeSingle()
     if (error) return { outcome: "unreadable", reason: `the authorized gift vendor could not be read (${error.message})` }
-    vendor = (v as typeof vendor) ?? null
+    vendor = (v as GiftVendorRow | null) ?? null
   }
   const adapter = vendor ? await (await import("./gift-provider")).giftProviderFor({ id: vendor.id, name: vendor.name, brokerageId: B }) : null
 

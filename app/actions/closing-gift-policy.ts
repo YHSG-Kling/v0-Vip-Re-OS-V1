@@ -225,7 +225,8 @@ export async function approveClosingGiftAction(input: { giftId: string }): Promi
   revalidatePath(`/dashboard/transactions/${gift.transaction_id}`)
   if (out.outcome === "ordered") return { ok: true, outcome: "ordered", detail: `Ordered — provider order ${out.providerRef ?? "(no reference)"}, $${out.actualCostUsd.toFixed(2)} charged.` }
   if (out.outcome === "unreadable") return { ok: false, error: out.reason }
-  return { ok: true, outcome: out.outcome, detail: "reason" in out ? out.reason : out.outcome }
+  // Every remaining arm (needs_review / held / refused / outcome_unknown) carries its reason.
+  return { ok: true, outcome: out.outcome, detail: out.reason }
 }
 
 export async function declineClosingGiftAction(input: { giftId: string; reason?: string | null }): Promise<{ ok: true } | { ok: false; error: string }> {

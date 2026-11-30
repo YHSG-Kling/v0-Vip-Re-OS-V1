@@ -86,9 +86,15 @@ export function ClosingGiftPolicyPanel() {
 
   function decide(giftId: string, approve: boolean) {
     startTransition(async () => {
-      const res = approve ? await approveClosingGiftAction({ giftId }) : await declineClosingGiftAction({ giftId })
-      if (!res.ok) { toast.error(res.error); return }
-      toast.success(approve && "detail" in res ? res.detail : "Declined — nothing was ordered.")
+      if (approve) {
+        const res = await approveClosingGiftAction({ giftId })
+        if (!res.ok) { toast.error(res.error); return }
+        toast.success(res.detail)
+      } else {
+        const res = await declineClosingGiftAction({ giftId })
+        if (!res.ok) { toast.error(res.error); return }
+        toast.success("Declined — nothing was booked to the gift budget.")
+      }
       load()
     })
   }

@@ -38,6 +38,7 @@ import { writeSmartSuggestion, type SuggestionPriority } from "@/lib/assistant/s
 import {
   appointmentBookedTasks,
   agreementSignedTasks,
+  // (wave 157, lane 157N) scheduleClosingGiftForListing — retired; see the transaction.closing_soon tombstone below.
 } from "@/lib/listing-lifecycle/lifecycle-event-tasks"
 import {
   reactToJourneyTaskCompleted,
