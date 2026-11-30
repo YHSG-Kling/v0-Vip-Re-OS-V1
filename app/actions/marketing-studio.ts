@@ -178,6 +178,12 @@ export interface CreateAssetParams {
    *  (resolveActingSender), never the platform's or another office's. */
   actsFor?: "brokerage" | "team"
   teamId?: string
+  /** WAVE 157 (157B, D16/D20): prepare this piece FOR one agent (a users.id) — the session seat needs a LIVE delegated grant
+   *  for that agent (lib/kernel/approval-authority.ts resolveAgentMarketingGrant); the piece is the agent's, in the agent's
+   *  voice, and carries the preparer, grant and version (lib/marketing/agent-delegated-work.ts prepareDelegatedAsset). */
+  forAgentUserId?: string
+  listingId?: string
+  contactId?: string
 }
 
 export interface CreateCalendarEventParams {
@@ -520,6 +526,21 @@ export async function createAsset(params: CreateAssetParams) {
       return { success: false, error: access.reason ?? "Access to Marketing Studio denied" }
     }
 
+    // WAVE 157 (157B): PREPARED FOR ONE AGENT — the grant is checked server-side at this write; the service client is used
+    // only AFTER that gate (the row belongs to the agent, not to the session seat).
+    if (params.forAgentUserId) {
+      if (!brokerageId || !userId) return { success: false, error: "Your workspace couldn't be confirmed. Sign in again." }
+      if (params.actsFor || (params.visibilityScope && params.visibilityScope !== "agent")) return { success: false, error: "A piece prepared for one agent speaks for that agent only — not for a team or the brokerage." }
+      const { createServiceClient } = await import("@/lib/supabase/service")
+      const { prepareDelegatedAsset } = await import("@/lib/marketing/agent-delegated-work")
+      const r = await prepareDelegatedAsset(createServiceClient() as never, { userId, brokerageId, userType: ctxUserType ?? null }, {
+        principalUserId: params.forAgentUserId, assetType: params.assetType, assetName: params.assetName, previewText: params.previewText ?? null,
+        assetUrl: params.assetUrl ?? null, thumbnailUrl: params.thumbnailUrl ?? null, campaignId: params.campaignId ?? null,
+        listingId: params.listingId ?? null, contactId: params.contactId ?? null, tags: params.tags ?? [],
+      })
+      return r.success ? { success: true, asset: { id: r.assetId }, qrCodeId: null } : { success: false, error: r.error }
+    }
+
     const supabase = await createClient()
 
     // D4 (wave 155, lane 155D): a brokerage-voice piece (or an explicit team-voice one) needs authority to speak for that
@@ -673,6 +694,17 @@ export async function approveAsset(assetId: string) {
   }
   if (!brokerageId || !userId) return { success: false, error: "No workspace on your session; nothing was approved." }
 
+  // WAVE 157 (157B, D20): a piece PREPARED FOR AN AGENT is approved through the delegated rule — the agent's own
+  // authorization plus the tenant's configured review, never by its preparer, only at the submitted version. The same
+  // brand + real-estate (fair-housing) gates below run first, after the approver is decided.
+  const delegated = await delegatedAssetOf(brokerageId, assetId)
+  if (!delegated.ok) return { success: false, error: delegated.error }
+  if (delegated.delegated) {
+    const { approveDelegatedAsset } = await import("@/lib/marketing/agent-delegated-work")
+    const r = await approveDelegatedAsset(delegated.svc as never, { userId, brokerageId, userType: userType ?? null }, assetId, new Date(), () => approvalContentGates(assetId, brokerageId, userId))
+    return r.success ? { success: true, approved: r.approved, missingReviews: r.missing } : { success: false, error: r.error, violations: r.violations }
+  }
+
   // WHO MAY APPROVE (wave 155, lane 155D — owner R7): the ONE marketing rule (lib/kernel/approval-authority.ts
   // decideMarketingApproval) — owner, team lead, assigned compliance / TC, an in-scope admin, a delegated office. At
   // 9d9626b9 any seat with the studio feature approved any asset in the tenant (another office's included).
@@ -682,49 +714,8 @@ export async function approveAsset(assetId: string) {
 
   const supabase = await createClient()
 
-  // Run brand compliance check before approval
-  const complianceResult = await checkBrandCompliance({
-    contentType: "listing_media",
-    contentId: assetId,
-    brokerageId: brokerageId ?? "",
-  })
-
-  if (!complianceResult.passed) {
-    return {
-      success: false,
-      error: `Brand compliance failed: ${complianceResult.violations.join(", ")}`,
-      violations: complianceResult.violations,
-    }
-  }
-
-  // Also run real-estate compliance gate for ad/social assets
-  const { data: asset } = await supabase
-    .from("marketing_assets")
-    .select("asset_type, preview_text")
-    .eq("id", assetId)
-    .eq("brokerage_id", brokerageId)
-    .maybeSingle()
-
-  if (asset?.preview_text) {
-    const contentType =
-      asset.asset_type === "ad" ? "ad" : "social_post"
-    const reGate = await runComplianceGate({
-      content: asset.preview_text,
-      brokerageId,
-      authorUserId: userId,
-      contentType,
-    })
-    if (!reGate.passed) {
-      const blockers = reGate.violations
-        .filter((v) => v.severity === "blocker")
-        .map((v) => v.detail)
-      return {
-        success: false,
-        error: `Real-estate compliance failed: ${blockers.join("; ")}`,
-        violations: blockers,
-      }
-    }
-  }
+  const gates = await approvalContentGates(assetId, brokerageId, userId)
+  if (!gates.ok) return { success: false, error: gates.error, violations: gates.violations }
 
   // COUNTED (CLAUDE.md §3): an update that matches nothing resolves exactly like one that
   // worked, so a wrong-tenant or already-gone asset would report "approved". .select() the
@@ -756,6 +747,35 @@ export async function approveAsset(assetId: string) {
   return { success: true }
 }
 
+/** The approval's content gates (brand compliance + the real-estate / fair-housing gate) — ONE body for the owner path and
+ *  the delegated path. Module-private (a "use server" file's exports are public endpoints, §4). */
+async function approvalContentGates(assetId: string, brokerageId: string, userId: string): Promise<{ ok: true } | { ok: false; error: string; violations: string[] }> {
+  const complianceResult = await checkBrandCompliance({ contentType: "listing_media", contentId: assetId, brokerageId })
+  if (!complianceResult.passed) return { ok: false, error: `Brand compliance failed: ${complianceResult.violations.join(", ")}`, violations: complianceResult.violations }
+  const supabase = await createClient()
+  const { data: asset } = await supabase.from("marketing_assets").select("asset_type, preview_text").eq("id", assetId).eq("brokerage_id", brokerageId).maybeSingle()
+  if (asset?.preview_text) {
+    const contentType = asset.asset_type === "ad" ? "ad" : "social_post"
+    const reGate = await runComplianceGate({ content: asset.preview_text, brokerageId, authorUserId: userId, contentType })
+    if (!reGate.passed) {
+      const blockers = reGate.violations.filter((v) => v.severity === "blocker").map((v) => v.detail)
+      return { ok: false, error: `Real-estate compliance failed: ${blockers.join("; ")}`, violations: blockers }
+    }
+  }
+  return { ok: true }
+}
+
+/** WAVE 157 (157B): is this tenant asset a piece prepared FOR an agent? Tenant-pinned read on the service client (the
+ *  session gate already ran); a refused read refuses (never "not delegated"). Module-private. */
+async function delegatedAssetOf(brokerageId: string, assetId: string): Promise<{ ok: true; delegated: boolean; svc: unknown } | { ok: false; error: string }> {
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const svc = createServiceClient()
+  const { data, error } = await svc.from("marketing_assets").select("metadata").eq("id", assetId).eq("brokerage_id", brokerageId).maybeSingle()
+  if (error) return { ok: false, error: `That piece could not be read (${error.message}); nothing was changed.` }
+  const { readDelegation } = await import("@/lib/marketing/agent-delegated-work")
+  return { ok: true, delegated: !!readDelegation((data as { metadata?: unknown } | null)?.metadata), svc }
+}
+
 export async function rejectAsset(assetId: string, reason?: string) {
   const { userId, brokerageId, userType } = await getAgentContext()
   const access = await assertMarketingStudioAccess(userId)
@@ -765,6 +785,16 @@ export async function rejectAsset(assetId: string, reason?: string) {
 
   if (!brokerageId) {
     return { success: false, error: "No brokerage on your session; nothing was rejected." }
+  }
+  // WAVE 157 (157B): a delegated piece is rejected WITH a reason the preparer sees, never by its preparer.
+  if (userId) {
+    const delegated = await delegatedAssetOf(brokerageId, assetId)
+    if (!delegated.ok) return { success: false, error: delegated.error }
+    if (delegated.delegated) {
+      const { reviewDelegatedAsset } = await import("@/lib/marketing/agent-delegated-work")
+      const r = await reviewDelegatedAsset(delegated.svc as never, { userId, brokerageId, userType: userType ?? null }, assetId, { decision: "reject", reason: reason ?? "" })
+      return r.success ? { success: true } : { success: false, error: r.error }
+    }
   }
   // the same authority decides a rejection (a rejection is an approval decision — wave 155, lane 155D)
   const { requireMarketingApprover } = await import("@/lib/kernel/approval-authority")
@@ -830,6 +860,55 @@ export async function rejectAsset(assetId: string, reason?: string) {
 
   return { success: true }
   })
+}
+
+// ─── PREPARED FOR ONE AGENT (wave 157, lane 157B — D16 / D20) ─────────────────
+// The doors of the delegated path (lib/marketing/agent-delegated-work.ts). Each one: session → studio feature gate → the
+// verified actor (tenant from the session, never a body) → the service client only AFTER that gate; the grant itself is
+// re-checked inside every call (resolveAgentMarketingGrant), so a revoked / expired / out-of-scope grant refuses here too.
+
+async function delegatedDoor(): Promise<{ ok: true; svc: never; actor: { userId: string; brokerageId: string; userType: string | null } } | { ok: false; error: string }> {
+  const { userId, brokerageId, userType } = await getAgentContext()
+  if (!userId || !brokerageId) return { ok: false, error: "Your workspace couldn't be confirmed. Sign in again." }
+  const access = await assertMarketingStudioAccess(userId)
+  if (!access.allowed) return { ok: false, error: access.reason ?? "Access to Marketing Studio denied" }
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  return { ok: true, svc: createServiceClient() as never, actor: { userId, brokerageId, userType: userType ?? null } }
+}
+
+export async function getDelegatedMarketingWork() {
+  const door = await delegatedDoor()
+  if (!door.ok) return { success: false as const, error: door.error }
+  const { listDelegatedWork } = await import("@/lib/marketing/agent-delegated-work")
+  return listDelegatedWork(door.svc, door.actor)
+}
+
+export async function editDelegatedMarketingAsset(assetId: string, patch: { assetName?: string; previewText?: string | null; assetUrl?: string | null; thumbnailUrl?: string | null }) {
+  const door = await delegatedDoor()
+  if (!door.ok) return { success: false as const, error: door.error }
+  const { editDelegatedAsset } = await import("@/lib/marketing/agent-delegated-work")
+  return editDelegatedAsset(door.svc, door.actor, assetId, patch)
+}
+
+export async function submitDelegatedMarketingAsset(assetId: string) {
+  const door = await delegatedDoor()
+  if (!door.ok) return { success: false as const, error: door.error }
+  const { submitDelegatedAsset } = await import("@/lib/marketing/agent-delegated-work")
+  return submitDelegatedAsset(door.svc, door.actor, assetId)
+}
+
+export async function requestDelegatedMarketingEdits(assetId: string, reason: string) {
+  const door = await delegatedDoor()
+  if (!door.ok) return { success: false as const, error: door.error }
+  const { reviewDelegatedAsset } = await import("@/lib/marketing/agent-delegated-work")
+  return reviewDelegatedAsset(door.svc, door.actor, assetId, { decision: "request_edits", reason })
+}
+
+export async function scheduleDelegatedMarketingPost(assetId: string, input: { platform: string; scheduledFor: string; socialAccountId?: string | null }) {
+  const door = await delegatedDoor()
+  if (!door.ok) return { success: false as const, error: door.error }
+  const { scheduleDelegatedSocialPost } = await import("@/lib/marketing/agent-delegated-work")
+  return scheduleDelegatedSocialPost(door.svc, door.actor, assetId, input)
 }
 
 // ─── QR LINKING (delegated to qr-asset-linker) ────────────────────────────────
