@@ -178,7 +178,8 @@ async function main() {
     !!newTenant && JSON.stringify(shape(after.r)) === JSON.stringify(shape(before.r)) && shape(after.r).ob.length > 0, { before: shape(before.r), after: shape(after.r) })
   as(U_BROKER)
   const view = actions ? await drive(() => actions.getCommissionSettlementViewAction({ transactionId: D1 })) : { r: null }
-  const ob = (view.r?.rows?.[0]?.obligations ?? []).find((o: any) => /^Agent /.test(o.payee))
+  // Lane 157F round 3: the view NAMES payees (a departed one "… (no longer with this brokerage)"); id-prefix labels are gone.
+  const ob = (view.r?.rows?.[0]?.obligations ?? []).find((o: any) => /^Agent |\(no longer with this brokerage\)$/.test(o.payee))
   check("(a) the former brokerage's settlement VIEW (157F's real door) still shows the amount owed to that agent, unpaid — never a blank or 'unknown' payee",
     view.r?.success === true && !!ob && ob.amountCents > 0 && ob.status !== "paid" && !/unknown/i.test(ob.payee) && ob.payee.trim().length > 0, view.r ?? view.threw)
   if (sc && newTenant) {

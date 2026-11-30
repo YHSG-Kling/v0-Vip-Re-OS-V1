@@ -299,13 +299,39 @@ export async function createOrRepairUserDomainRecords(
 
     // ── 2. agents row — AGENT_ROLES + solo/team tenant OWNER ─────────────
     if (requiresAgentRow(userType, tier) && brokerageId) {
-      const { data: existingAgent } = await service
+      const { data: foundAgent } = await service
         .from("agents")
-        .select("id")
+        .select("id, brokerage_id")
         .eq("user_id", userId)
         .maybeSingle()
 
-      if (existingAgent) {
+      // WAVE 157 (lane 157F, round 3 — W157-34: "payment custody rewritten by a tier change / a transfer"). An agents row that
+      // belongs to ANOTHER tenant is never MOVED here: that tenant's commission lines, earnings records and settlement payments
+      // still name it as their payee, and the settlement graph resolves payee → team → route inside THAT tenant. The old row stays
+      // where its history is (unlinked, inactive — exactly as lib/kernel/sponsor-conversion.ts does at a conversion) and the person
+      // gets a NEW agents row in this tenant below. A row with no tenant, or already in this one, is repaired in place as before.
+      let existingAgent = foundAgent as { id: string; brokerage_id?: string | null } | null
+      let keepRefused = false
+      if (existingAgent && existingAgent.brokerage_id && existingAgent.brokerage_id !== brokerageId) {
+        const { data: unlinked, error: unlinkErr } = await service
+          .from("agents")
+          .update({ user_id: null, is_active: false })
+          .eq("id", existingAgent.id)
+          .eq("brokerage_id", existingAgent.brokerage_id)
+          .eq("user_id", userId)
+          .select("id")
+        if (unlinkErr || (unlinked ?? []).length !== 1) {
+          // FAIL CLOSED: neither moved nor duplicated — the refusal is carried on the result.
+          noteRefusal("agents", `the former tenant's agent record could not be kept in place: ${unlinkErr?.message ?? "matched no row"}`)
+          keepRefused = true
+        } else {
+          existingAgent = null
+        }
+      }
+
+      if (keepRefused) {
+        // nothing further for the agents row on this run
+      } else if (existingAgent) {
         agentId = existingAgent.id
         // Ensure brokerage matches (repair case). Awaited and READ: a refused
         // repair left the agent in the old tenant while this run reported a
