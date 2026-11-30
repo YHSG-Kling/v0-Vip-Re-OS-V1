@@ -365,9 +365,19 @@ export interface CanonicalBrokerageState {
   readError: string | null
 }
 
+/** A state as a two-letter code: a name or code the regional table knows ("Florida" / "fl" → "FL"), else any two-letter code
+ *  as written (a jurisdiction outside that table — a territory — is still a jurisdiction, never dropped), else null. */
+function stateCodeOf(v: unknown): string | null {
+  if (typeof v !== "string") return null
+  const known = normalizeStateCode(v)
+  if (known) return known
+  const t = v.trim()
+  return /^[A-Za-z]{2}$/.test(t) ? t.toUpperCase() : null
+}
+
 /** PURE. The canonical decision from the three raw values. */
 export function decideCanonicalBrokerageState(raw: { record: unknown; primaryState: unknown; complianceStateCode: unknown; readError?: string | null }): CanonicalBrokerageState {
-  const norm = (v: unknown) => (typeof v === "string" ? normalizeStateCode(v) : null)
+  const norm = stateCodeOf
   const candidates: CanonicalBrokerageState["candidates"] = []
   const rec = norm(raw.record), ps = norm(raw.primaryState), cs = norm(raw.complianceStateCode)
   if (rec) candidates.push({ source: "brokerage_record", value: rec })
@@ -425,7 +435,7 @@ export async function readCanonicalBrokerageState(brokerageId: string, opts: { c
  * (brokerages close out of state); a brokerage fallback that is itself inconsistent or unverified carries its flag.
  */
 export function resolveTransactionJurisdiction(input: { propertyState: unknown; brokerage: CanonicalBrokerageState | null }): { state: string | null; source: "property" | "brokerage_account" | null; flag: string | null } {
-  const prop = typeof input.propertyState === "string" ? normalizeStateCode(input.propertyState) : null
+  const prop = stateCodeOf(input.propertyState)
   if (prop) return { state: prop, source: "property", flag: null }
   const b = input.brokerage
   if (b?.state) return { state: b.state, source: "brokerage_account", flag: `The property's state is not on file, so the brokerage's state (${b.state}) was used${b.flag ? ` — ${b.flag}` : "."}` }

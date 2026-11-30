@@ -260,9 +260,7 @@ export const CALCULATOR_SPECS: Readonly<Record<CalculatorKind, CalculatorSpec>> 
 })
 
 // ── result contract ──────────────────────────────────────────────────────────
-/** WAVE 157 (lane 157R.1, owner ruling D02): `scenario_input` — a figure the preparer entered as a LABELLED scenario because no
- *  verified contractual term is on file (the internal seller net sheet's listing commission). Never a default, never a guess. */
-export type AssumptionBasis = "you_entered" | "you_entered_estimate" | "cited_source" | "brokerage_agreement" | "not_included" | "property_record" | "scenario_input"
+export type AssumptionBasis = "you_entered" | "you_entered_estimate" | "cited_source" | "brokerage_agreement" | "not_included" | "property_record" | "scenario_input" // wave 157 (157R.1, D02): scenario_input = a figure ENTERED as a labelled scenario because no verified term is on file — never a default
 export interface Assumption {
   key: string
   label: string
@@ -304,10 +302,8 @@ export interface CalculatorContext {
   /** "US-FL" etc. — selects a cited statute; null → the person enters every figure. */
   jurisdiction?: string | null
   agreedCommission?: AgreedCommission | null
-  /** Input keys the person marked as estimates. */
-  estimateKeys?: readonly string[]
-  /** WAVE 157 (D02): input keys the CALLER labels as scenario inputs (no verified term on file) — basis `scenario_input`. */
-  scenarioKeys?: readonly string[]
+  /** Input keys the person marked as estimates; (wave 157, D02) scenarioKeys: keys the CALLER labels scenario inputs — basis `scenario_input`. */
+  estimateKeys?: readonly string[]; scenarioKeys?: readonly string[]
   /**
    * Inputs that did NOT come from the person, each with where it came from — never a default. Today only the property's own
    * public record (its county tax bill, via the ONE property rail: lib/ai-isa/property-lookup-rail.ts lookupPublicPropertyFacts).
@@ -421,8 +417,7 @@ function addDaysIso(iso: string, days: number): string {
 
 // ── assumption builder ───────────────────────────────────────────────────────
 function assumptionsFor(spec: CalculatorSpec, values: Values, ctx: CalculatorContext, skip: ReadonlySet<string> = new Set()): Assumption[] {
-  const est = new Set(ctx.estimateKeys ?? [])
-  const scen = new Set(ctx.scenarioKeys ?? [])
+  const est = new Set(ctx.estimateKeys ?? []), scen = new Set(ctx.scenarioKeys ?? [])
   const out: Assumption[] = []
   for (const f of spec.fields) {
     if (skip.has(f.key)) continue
@@ -431,8 +426,7 @@ function assumptionsFor(spec: CalculatorSpec, values: Values, ctx: CalculatorCon
       const display = typeof v === "string" ? v : f.kind === "money" ? usd(v) : f.kind === "percent" ? `${v}%` : `${v} ${f.kind === "years" ? "years" : f.kind === "months" ? "months" : ""}`.trim()
       const from = ctx.inputSources?.[f.key]
       if (from) out.push({ key: f.key, label: f.label, display, basis: from.basis, source: { citation: from.citation, url: from.url ?? "", retrievedOn: from.retrievedOn ?? "", caveats: "From the property's public record; taxes can be reassessed after a sale." } })
-      else if (scen.has(f.key)) out.push({ key: f.key, label: f.label, display: `${display} — scenario input, not a contractual term`, basis: "scenario_input" })
-      else out.push({ key: f.key, label: f.label, display, basis: est.has(f.key) ? "you_entered_estimate" : "you_entered" })
+      else if (scen.has(f.key)) out.push({ key: f.key, label: f.label, display: `${display} — scenario input, not a contractual term`, basis: "scenario_input" }); else out.push({ key: f.key, label: f.label, display, basis: est.has(f.key) ? "you_entered_estimate" : "you_entered" })
     } else if (f.required !== true) {
       out.push({ key: f.key, label: f.label, display: "not included", basis: "not_included" })
     }
