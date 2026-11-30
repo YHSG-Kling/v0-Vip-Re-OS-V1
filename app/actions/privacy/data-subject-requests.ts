@@ -766,3 +766,72 @@ export async function denyDSARRequestAction(params: {
   revalidatePath("/dashboard/admin/privacy/requests")
   return { ok: true }
 }
+
+// ── ADMIN: FULFILL AN OPT-OUT (wave 157, lane 157I) ─────────────────────────
+//
+// THE MISSING FULFILLMENT. opt_out_sale / opt_out_sharing were accepted by
+// submitDataSubjectRequestAction and listed in the queue, and the row actions
+// said they "route to their own fulfillment action" — no such action existed, so
+// an opt-out could only be denied or left to age past its clock. This is it.
+//
+// WHAT IT DOES (lib/lead-intelligence/visitor-identity-resolver.ts
+// revokeVisitorIdentity, inside the request's tenant only): records the
+// `website_tracking` opt-out on the subject's contact and lead rows FIRST (from
+// then on no credential links them to a website session again), clears every
+// identifier-graph edge (sessions, visitor signals, the visitor-identify
+// evidence) and cancels the newsletter auto-enrollment an identification
+// produced. It deletes nothing (that is a delete request) and closes the request
+// only after every statement was counted. The product sells and shares no
+// visitor data with any third party; this is the conservative reading of the
+// opt-out — the final legal policy is counsel's.
+export async function fulfillOptOutRequestAction(requestId: string): Promise<
+  { ok: boolean; error?: string; summary?: string }
+> {
+  const auth = await requireFulfillmentRole()
+  if (!auth.ok) return auth
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  const done = await ledgerSessionAction({ brokerageId: auth.brokerageId, action: "privacy.data_subject_request.fulfill_opt_out", actor: { type: "user", userId: auth.userId }, subject: { type: "data_subject_request", id: requestId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async (): Promise<{ ok: boolean; error?: string; summary?: string }> => {
+    const svc = createServiceClient()
+    const { data: req, error: reqErr } = await svc
+      .from("data_subject_requests")
+      .select("id, subject_email, brokerage_id, identity_verified, request_type, status")
+      .eq("id", requestId)
+      .maybeSingle()
+    if (reqErr) return { ok: false, error: reqErr.message }
+    if (!req) return { ok: false, error: "Request not found" }
+    if (req.brokerage_id !== auth.brokerageId) return { ok: false, error: "Forbidden" }
+    if (req.request_type !== "opt_out_sale" && req.request_type !== "opt_out_sharing") return { ok: false, error: "This is not an opt-out request" }
+    if (!(DSAR_OPEN_STATUSES as readonly string[]).includes(String(req.status))) return { ok: false, error: "This request is already closed" }
+    if (!req.identity_verified) return { ok: false, error: "Verify identity before applying the opt-out" }
+
+    const email = String(req.subject_email ?? "").trim().toLowerCase()
+    if (!email) return { ok: false, error: "The request carries no email to match" }
+    const literal = email.replace(/[\\%_]/g, (ch) => `\\${ch}`)
+    const [{ data: contacts, error: cErr }, { data: leads, error: lErr }] = await Promise.all([
+      svc.from("contacts").select("id").eq("brokerage_id", auth.brokerageId).ilike("email", literal),
+      svc.from("leads").select("id").eq("brokerage_id", auth.brokerageId).ilike("email", literal),
+    ])
+    if (cErr || lErr) return { ok: false, error: `The subject's records could not be read (${(cErr ?? lErr)?.message}). Nothing was changed.` }
+    const contactIds = ((contacts ?? []) as Array<{ id: string }>).map((r) => r.id)
+    const leadIds = ((leads ?? []) as Array<{ id: string }>).map((r) => r.id)
+
+    const { revokeVisitorIdentity } = await import("@/lib/lead-intelligence/visitor-identity-resolver")
+    const revoked = await revokeVisitorIdentity(svc, { brokerageId: auth.brokerageId, contactIds, leadIds })
+    if (!revoked.ok) return { ok: false, error: `The opt-out was not fully applied (${revoked.error}). ${revoked.optOutRecorded} record(s) were marked so no new link is made. The request was NOT closed.` }
+
+    const summary = contactIds.length + leadIds.length === 0
+      ? `No contact or lead matched ${email} in this brokerage — nothing to opt out. No visitor data is sold or shared.`
+      : `Opt-out applied to ${revoked.optOutRecorded} record(s): website recognition stopped; ${revoked.sessionsUnlinked} session(s) and ${revoked.signalsUnlinked} visitor signal(s) unlinked; ${revoked.evidenceDeleted} identification evidence row(s) removed; ${revoked.outreachCancelled} newsletter enrollment(s) that came from an identification cancelled (${revoked.outreachKept} the person subscribed to themselves kept). No visitor data is sold or shared.`
+    const { error: closeErr, count } = await svc
+      .from("data_subject_requests")
+      .update({ status: "fulfilled", fulfilled_at: new Date().toISOString(), fulfilled_by: auth.userId, response_summary: summary }, { count: "exact" })
+      .eq("id", requestId)
+      .eq("brokerage_id", auth.brokerageId)
+      .in("status", [...DSAR_OPEN_STATUSES])
+    if (closeErr) return { ok: false, error: `The opt-out was applied but the request could not be closed: ${closeErr.message}` }
+    if ((count ?? 0) === 0) return { ok: false, error: "The opt-out was applied but no open request matched to close." }
+    revalidatePath("/dashboard/admin/privacy/requests")
+    return { ok: true, summary }
+  })
+  return "ok" in done ? done : { ok: false, error: done.error ?? "The opt-out was not applied" }
+}
