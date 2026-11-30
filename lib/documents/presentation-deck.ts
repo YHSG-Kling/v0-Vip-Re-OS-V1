@@ -186,7 +186,10 @@ async function agentIdOf(svc: Db, brokerageId: string, userId: string): Promise<
  * principal is the presentation's agent; the actor must be authorized to prepare for that agent.
  */
 export async function produceListingPresentationDeck(
-  input: { brokerageId: string; presentationId: string; actorUserId: string; actorUserType: string | null; pageSize: DeckPageSize; comps?: DeckComp[] | null; slideOrder?: number[] | null },
+  input: { brokerageId: string; presentationId: string; actorUserId: string; actorUserType: string | null; pageSize: DeckPageSize; comps?: DeckComp[] | null; slideOrder?: number[] | null
+    /** Lane 157M.2: the meeting kit's AUTONOMOUS checkpoint run — the presentation's own registered manager prepares it (no
+     *  person is named; the caller already pinned the presentation to its own tenant and booking). Approval stays the agent's. */
+    asManager?: "listing_concierge" | null },
   deps: DeckDeps = {},
 ): Promise<ProduceArtifactResult & { omitted?: string[] }> {
   try {
@@ -197,7 +200,7 @@ export async function produceListingPresentationDeck(
     if (!data) return { ok: false, state: "refused", error: "That presentation is not in your workspace." }
     const row = data as ListingPresentationRow
     const principalUserId = row.agent_user_id ?? input.actorUserId
-    const who = await (deps.authorize ?? authorizeArtifactActor)(svc, { brokerageId: input.brokerageId, actorUserId: input.actorUserId, actorUserType: input.actorUserType, principalUserId, contactId: row.contact_id, purpose: "prepare", kind: "presentation" })
+    const who = input.asManager ? { ok: true as const, basis: `manager ${input.asManager}`, grant: null } : await (deps.authorize ?? authorizeArtifactActor)(svc, { brokerageId: input.brokerageId, actorUserId: input.actorUserId, actorUserType: input.actorUserType, principalUserId, contactId: row.contact_id, purpose: "prepare", kind: "presentation" })
     if (!who.ok) return { ok: false, state: "refused", error: who.reason }
     let preparedFor: string | null = null
     if (row.contact_id) {
@@ -211,7 +214,7 @@ export async function produceListingPresentationDeck(
     const font = deps.font !== undefined ? deps.font : await loadPrintFont()
     const r = await produceArtifact({
       brokerageId: input.brokerageId, kind: "presentation_deck", title: mapped.input.title, source: { table: "listing_presentations", id: row.id },
-      privacyClass: "private_client", delegation: who.grant, principalUserId, principalAgentId: await agentIdOf(svc, input.brokerageId, principalUserId), preparedBy: input.actorUserId,
+      privacyClass: "private_client", delegation: who.grant, principalUserId, principalAgentId: await agentIdOf(svc, input.brokerageId, principalUserId), preparedBy: input.actorUserId, preparedByManager: input.asManager ?? null,
       contactId: row.contact_id, purpose: "listing_presentation", audience: "seller",
       rights: { sources: ["The presentation's own recorded CMA, net sheet and marketing plan (listing_presentations)", ...(input.comps ?? []).map((c) => `Comparable: ${c.address} — ${c.source}`)], refused: mapped.omitted },
       detail: {

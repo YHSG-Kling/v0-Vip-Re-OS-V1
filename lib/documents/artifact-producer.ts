@@ -120,7 +120,7 @@ export interface ArtifactAuthorityQuery {
   /** prepare / approve / send (a delivery by a person) — send is a SEPARATE authorization, never implied by prepare (D16). */
   purpose: "prepare" | "approve" | "send"
   /** The grant vocabulary's kind (lib/kernel/approval-authority.ts AGENT_GRANT_DOCUMENT_KINDS). */
-  kind: "book" | "presentation"
+  kind: "book" | "presentation" | "meeting_kit"
   /** Pin ONE grant (a draft re-checks the grant it was prepared under — a new grant never silently adopts old work). */
   grantId?: string | null
   now?: Date
@@ -129,7 +129,11 @@ export type ArtifactAuthority = { ok: true; basis: string; grant: { grantId: str
 export type ArtifactAuthorizer = (svc: Db, q: ArtifactAuthorityQuery) => Promise<ArtifactAuthority>
 
 /** The grant vocabulary's kind for an artifact kind. */
-export const ARTIFACT_GRANT_KIND: Record<ArtifactKind, "book" | "presentation"> = { book_edition: "book", presentation_deck: "presentation" }
+export const ARTIFACT_GRANT_KIND: Record<ArtifactKind, "book" | "presentation" | "meeting_kit"> = {
+  book_edition: "book", presentation_deck: "presentation",
+  // The meeting kit's pieces (lane 157M.2) — one grant kind for the kit; the kit's slide deck stays `presentation`.
+  seller_cma_report: "meeting_kit", seller_net_sheet: "meeting_kit", listing_marketing_plan: "meeting_kit", listing_intake_packet: "meeting_kit", leave_behind_booklet: "meeting_kit", meeting_print_pack: "meeting_kit",
+}
 
 /**
  * DEFAULT — ONE SCOPE RESOLVER (owner law: one canonical path). The principal acts for themself. Otherwise:
@@ -199,6 +203,12 @@ export interface ProduceArtifactArgs {
   detail?: Record<string, unknown>
   /** Prepared under a 157B grant (authorizeArtifactActor's `grant`): recorded with principal, preparer and the version. */
   delegation?: { grantId: string; membershipId: string } | null
+  /**
+   * Prepared AUTONOMOUSLY by a registered manager (wave 157, lane 157M.2 — the meeting kit at the listing-appointment
+   * checkpoint), not by a person: the record's preparer reads `manager:<key>` and the ledger row's actor is that manager, so no
+   * person is named who did not act. `preparedBy` is ignored when this is set. Approval stays a person's (the principal's).
+   */
+  preparedByManager?: "listing_concierge" | null
   render: () => Promise<RenderedArtifactPdf>
 }
 
@@ -243,6 +253,7 @@ export async function readArtifactVersions(svc: Db, brokerageId: string, kind: A
  * throws or whose bytes do not re-open writes NOTHING and returns render_failed; the ledger row records the failure.
  */
 export async function produceArtifact(args: ProduceArtifactArgs, deps: ProduceArtifactDeps = {}): Promise<ProduceArtifactResult> {
+  if (args.preparedByManager) args = { ...args, preparedBy: `manager:${args.preparedByManager}`, delegation: null }
   if (!args.brokerageId || !args.source?.id || !args.principalUserId || !args.preparedBy) return { ok: false, state: "refused", error: "Missing workspace, source, agent or preparer." }
   if (!(ARTIFACT_KINDS as readonly string[]).includes(args.kind)) return { ok: false, state: "refused", error: `Unknown artifact kind '${args.kind}'.` }
   if (!(ARTIFACT_PRIVACY_CLASSES as readonly string[]).includes(args.privacyClass)) return { ok: false, state: "refused", error: "Every artifact needs a privacy class." }
@@ -305,8 +316,9 @@ export async function produceArtifact(args: ProduceArtifactArgs, deps: ProduceAr
     const { withActionLedger } = await import("@/lib/kernel/action-ledger")
     return await withActionLedger<Out>(
       {
-        brokerageId: args.brokerageId, action: "marketing.artifact.produce", actor: { type: "user", userId: args.preparedBy },
-        subject: { type: args.source.table, id: args.source.id }, reasonCode: "HUMAN_REQUESTED",
+        brokerageId: args.brokerageId, action: "marketing.artifact.produce",
+        actor: args.preparedByManager ? { type: "manager", managerKey: args.preparedByManager, userId: null } : { type: "user", userId: args.preparedBy },
+        subject: { type: args.source.table, id: args.source.id }, reasonCode: args.preparedByManager ? "TRANSACTION_MILESTONE" : "HUMAN_REQUESTED",
         reasonDetail: `${args.kind} for ${args.purpose} (${args.privacyClass})`, riskClass: "LOW_RISK_WRITE", systemSource: "artifact_pdf",
         detail: { kind: args.kind, privacy_class: args.privacyClass, principal_user_id: args.principalUserId, purpose: args.purpose, audience: args.audience },
       },
@@ -343,6 +355,8 @@ async function writeRecord(svc: Db, brokerageId: string, row: Record<string, any
 /** A delegate's draft is HELD once the delegate no longer holds the right to prepare for the principal. */
 async function preparerStillAuthorized(svc: Db, brokerageId: string, rec: ArtifactRecord, row: Record<string, any>, authorize: ArtifactAuthorizer): Promise<{ ok: true } | { ok: false; reason: string }> {
   if (rec.prepared_by === rec.principal_user_id) return { ok: true }
+  // A registered manager's autonomous preparation carries no grant to lose; the principal's own approval covers it.
+  if (/^manager:listing_concierge$/.test(rec.prepared_by)) return { ok: true }
   const { data, error } = await svc.from("users").select("user_type").eq("id", rec.prepared_by).eq("brokerage_id", brokerageId).maybeSingle()
   if (error) return { ok: false, reason: "the preparer's seat could not be read" }
   if (!data) return { ok: false, reason: "the person who prepared it is no longer in this workspace" }
