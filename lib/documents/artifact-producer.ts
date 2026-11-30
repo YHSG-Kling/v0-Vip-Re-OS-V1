@@ -224,8 +224,12 @@ export type ProduceArtifactResult =
   | { ok: false; state: "render_failed" | "refused"; error: string }
 
 const defaultHost: NonNullable<ProduceArtifactDeps["host"]> = async (svc, bucket, path, bytes) => {
+  // The default host stores to the ONE document-class bucket and NAMES it at the call — not a pass-through of its argument —
+  // so where these bytes go can be read from the source (scripts/public-bucket-egress-guard.ts fails closed on a bucket it
+  // cannot resolve, and was right to: a variable here could carry a public-media bucket). Any other bucket is refused.
+  if (bucket !== GENERATED_DOCUMENT_BUCKET) throw new Error("the artifact host serves only the generated-documents bucket")
   const { hostRenderedMedia } = await import("@/lib/remotion/media-host")
-  return hostRenderedMedia(svc, path, Buffer.from(bytes), "application/pdf", bucket)
+  return hostRenderedMedia(svc, path, Buffer.from(bytes), "application/pdf", GENERATED_DOCUMENT_BUCKET)
 }
 
 async function db(client?: Db): Promise<Db> {
