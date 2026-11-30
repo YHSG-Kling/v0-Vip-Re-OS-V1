@@ -180,6 +180,24 @@ export async function updateTransaction(
   // change them; the write is counted (the service's `.single()` refuses zero rows) and leaves one receipt.
   const refusedFields = Object.keys(updates ?? {}).filter((k) => !DEAL_DETAIL_FIELDS.has(k))
   if (refusedFields.length > 0) return { success: false, error: `Only the deal's property address and client name are corrected here — not ${refusedFields.join(", ")}.` }
+  // NO BLANK PROPERTY FIELD (wave 157, lane 157O.3). The address was protected only on the page; a blank city, state or zip went
+  // straight through. The property's STATE decides the forms and the settlement roles (owner D03), so a blank or unrecognisable
+  // state is refused, and a recognised one is stored as its canonical two-letter code (lib/offers/regional-closing-costs.ts
+  // normalizeStateCode — the existing 50-state + DC reader; lane 157R.1's canonical-state reader was not on the integration
+  // branch at this merge). A zip must be a US ZIP or ZIP+4.
+  {
+    const u = updates as Record<string, unknown>
+    for (const [k, label] of [["property_address", "property address"], ["property_city", "city"], ["property_state", "state"], ["property_zip", "ZIP code"]] as const) {
+      if (k in u && (typeof u[k] !== "string" || !(u[k] as string).trim())) return { success: false, error: `The ${label} cannot be blank.` }
+    }
+    if ("property_state" in u) {
+      const { normalizeStateCode } = await import("@/lib/offers/regional-closing-costs")
+      const code = normalizeStateCode(u.property_state as string)
+      if (!code) return { success: false, error: `"${String(u.property_state).trim()}" is not a US state — enter its two-letter code (for example FL) or its name.` }
+      updates = { ...updates, property_state: code }
+    }
+    if ("property_zip" in u && !/^\d{5}(-\d{4})?$/.test((u.property_zip as string).trim())) return { success: false, error: "The ZIP code must be five digits (or ZIP+4)." }
+  }
   const gate = await requireTransactionActor(transactionId)
   if (!gate.ok) return { success: false, error: gate.error }
   const { ledgerSessionAction, resultFamily } = await import("@/lib/kernel/action-ledger")

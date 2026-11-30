@@ -9,10 +9,8 @@
 // wired directly since they are GHL-only features with no provider alternative.
 
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
-import {
-  logGHLCall,
-  syncContactToGHL,
-} from "@/services/goHighLevelService"
+// Wave 157 (lane 157O.3): logGHLCall / syncContactToGHL are no longer imported here — the call log's CRM mirror rides
+// lib/crm/sync.ts syncContactCallToCRM on the tenant's own credential.
 import { createClient } from "@/lib/supabase/server"
 import { getAgentContext } from "@/lib/identity"
 import { dispatchSms, dispatchEmail } from "@/lib/providers/dispatch"
@@ -213,41 +211,38 @@ export async function logCall(params: {
     return { success: false, error: "Contact not found" }
   }
 
-  // Sync to GHL
-  const ghlSync = await syncContactToGHL({
-    firstName: contact.first_name,
-    lastName: contact.last_name,
-    email: contact.email || undefined,
-    phone: contact.phone || undefined,
+  // THE CALL IS LOGGED HERE FIRST (wave 157, lane 157O.3). It used to be pushed to GoHighLevel on the PLATFORM env credential —
+  // every tenant's call log landed in the product's own GHL location — and logged locally ONLY when that push succeeded, so a
+  // tenant with no GHL could not log a call at all. Now: the local activity is the record of fact; the mirror to the tenant's
+  // OWN CRM runs after it through lib/crm/sync.ts syncContactCallToCRM (the same tenant-credential rule as the note mirror — a
+  // platform-scope connection refused, one push per activity row, a timeout never re-pushed blind).
+  const logged = await supabaseService.logActivity({
+    contact_id: params.contactId,
+    activity_type: `call_${params.direction}`,
+    description: `${params.direction} call - ${params.outcome || "answered"}${params.duration ? ` (${Math.floor(params.duration / 60)}m ${params.duration % 60}s)` : ""}`,
+    metadata: {
+      duration: params.duration,
+      outcome: params.outcome,
+      recording_url: params.recordingUrl,
+    },
   })
+  const activityId = (logged as { id?: string } | null)?.id ?? null
+  if (!activityId) return { success: false, error: "The call could not be logged." }
 
-  const ghlContactId = ghlSync.contactId || params.contactId
-
-  // Log call to GHL
-  const result = await logGHLCall({
-    contactId: ghlContactId,
-    direction: params.direction,
-    duration: params.duration,
-    recordingUrl: params.recordingUrl,
-    notes: params.notes,
-    outcome: params.outcome,
-  })
-
-  // Log locally
-  if (result.success) {
-    await supabaseService.logActivity({
-      contact_id: params.contactId,
-      activity_type: `call_${params.direction}`,
-      description: `${params.direction} call - ${params.outcome || "answered"}${params.duration ? ` (${Math.floor(params.duration / 60)}m ${params.duration % 60}s)` : ""}`,
-      metadata: {
-        ghl_call_id: result.callId,
-        ghl_contact_id: ghlContactId,
-        duration: params.duration,
-        outcome: params.outcome,
-        recording_url: params.recordingUrl,
-      },
+  let crmSync: import("@/lib/crm/sync").CRMNoteSyncResult | null = null
+  try {
+    const { syncContactCallToCRM } = await import("@/lib/crm/sync")
+    crmSync = await syncContactCallToCRM({
+      brokerageId: ctx.brokerageId, actorUserId: ctx.userId, agentId: (contact as { agent_id?: string | null }).agent_id ?? null, activityId,
+      contact: { firstName: contact.first_name ?? null, lastName: contact.last_name ?? null, email: contact.email ?? null, phone: contact.phone ?? null },
+      call: { direction: params.direction, duration: params.duration, recordingUrl: params.recordingUrl, notes: params.notes, outcome: params.outcome },
     })
+  } catch (e) {
+    crmSync = { status: "failed", providerKey: "ghl", reason: `The CRM sync could not run (${(e as Error)?.message ?? "unknown"}); the call is logged here.` }
+  }
+  const result = { success: true, activityId, crmSync, callId: crmSync?.externalNoteId ?? null }
 
+  if (result.success) {
     // ── BEHAVIOURAL EVENT (orphan burn-down, lane O — trackBehavioralEvent WIRED) ──
     // `call_answered` is worth 20 points in the scored vocabulary
     // (lib/lead-scoring/behavioral-events.ts:60) and is one of the four REPLY
@@ -386,7 +381,7 @@ export async function getRecentCommunications(contactId: string, limit = 20) {
 // TOMBSTONE (wave 157, lane 157O.3 — CLAUDE.md §1 case 1, D25 merge-before-retire, W157-39): addContactNote({ contactId, note,
 // category }) lived here — the unused NAMESAKE of the canonical note writer. SURVIVOR: app/actions/contacts.ts:559 addContactNote
 // (the CRM note box app/crm/page.tsx and the voice assistant call it). MERGED ONTO THE SURVIVOR FIRST, every unique capability:
-//   · the external-CRM mirror (syncContactToGHL + addGHLContactNote) → lib/crm/sync.ts:376 syncContactNoteToCRM, called by the
+//   · the external-CRM mirror (syncContactToGHL + addGHLContactNote) → lib/crm/sync.ts:487 syncContactNoteToCRM, called by the
 //     survivor after its insert — now on the TENANT's own GHL credential (this path used the PLATFORM env credential, so a tenant's
 //     note bodies went to the product's own GHL location), never for a private note, with one receipt per note
 //     (contact.note.crm_sync, at most once; a timeout is `unknown`, reconciled before any re-push);
