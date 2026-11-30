@@ -2219,7 +2219,7 @@ async function loadChannelReadiness(
   svc: { from: (t: string) => any },
   a: { brokerageId: string; contactId: string; tenantAllowed: readonly string[] },
   deps: {
-    providers?: (svc: unknown, brokerageId: string) => Promise<{ rows: Array<{ provider: string; category: string; ready: boolean }> }>
+    providers?: (svc: unknown, brokerageId: string) => Promise<{ rows: Array<{ provider: string; category: string; ready: boolean; state?: string }> }>
     budget?: (brokerageId: string) => Promise<{ allowed?: boolean; reason?: string; remainingBudget: number | null }>
     prices?: () => Promise<Partial<Record<ArbiterChannel, number | null>>>
   } = {},
@@ -2261,7 +2261,17 @@ async function loadChannelReadiness(
       for (const [ch, rule] of Object.entries(CHANNEL_PROVIDER_MATRIX) as Array<[ArbiterChannel, ChannelProviderRule]>) {
         if (!(rule.categories?.length || rule.providers?.length)) continue
         const rows = r.rows.filter((row) => (rule.categories ?? []).includes(row.category) || (rule.providers ?? []).includes(row.provider))
-        providers[ch] = rows.some((row) => row.ready) ? "ready" : "not_ready"
+        // WAVE 157 (integration of lane 157L) — DISPLAY TRUTH IS NOT A SEND VERDICT. A credential the tenant SAVED that no
+        // provider check has confirmed reads `saved_unverified` on every screen ("Waiting for confirmation", never Connected)
+        // and its readiness row is not ready. That is not evidence the lane is down: integration_credentials has no
+        // verification column, so such a row can never be confirmed, and before wave 157 it carried the send. Dropping the
+        // channel here would silently turn every automated follow-up for that tenant into a wait. The channel stays
+        // ATTEMPTABLE — this is a pre-check, the dispatcher's provider gate decides and the provider's answer to the real
+        // send is the confirmation — and the fact is published as a blind spot, never as "ready".
+        const confirmed = rows.some((row) => row.ready)
+        const savedOnly = !confirmed && rows.some((row) => row.state === "saved_unverified")
+        providers[ch] = confirmed || savedOnly ? "ready" : "not_ready"
+        if (savedOnly) tenantSpots.push(`provider: ${ch} rides a credential that is saved but not yet confirmed by its provider — the dispatcher's provider gate decides`)
       }
     } catch (e) {
       tenantSpots.push(`provider: the readiness scan could not run (${e instanceof Error ? e.message : String(e)}) — the dispatcher's provider gate decides`)

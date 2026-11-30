@@ -260,6 +260,9 @@ async function main(): Promise<void> {
     // brokerage's agreed commission — commission_structures, read in the engine's caller, not in this span), so its own span
     // writes only the ledger carrier: a log-only row whose subject is the commission structure → its steward.
     "server_action:app/actions/calculators.ts#calculateSellerNet": { via: "domain", owner: "finance_manager" },
+    // WAVE 157 (lane 157E): a sponsored agent downloads their OWN items after the payer cancels. The span reads the conversion offer
+    // (and the person's own rows) and writes only the evidence of the export — a log-only row whose subject is the offer → its steward.
+    "server_action:app/actions/sponsor-conversion.ts#exportMySponsorItemsAction": { via: "read:sponsor_conversion_offers" },
   }
   // A RETIRED door stays retired: it is no longer a census row, and its file no longer exports it as a public endpoint.
   const retired = Object.entries(G09).filter(([, d]) => d.via.startsWith("retired:"))

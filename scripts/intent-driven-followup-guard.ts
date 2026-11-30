@@ -490,6 +490,37 @@ async function sections4to7(c: Ctx): Promise<void> {
       const again = await conduct(svc, mkDeps(choose("communication")))
       check("D1 IDEMPOTENT: a re-run finds nothing due, sends nothing, asks nothing", again.scanned === 0 && rec.sends.length === 0 && rec.decides === 0)
     }
+    // D1b (wave 157 — found when lane 157L's connection truth was integrated): this fixture's tenant holds SAVED e-mail and SMS
+    // credentials that no provider check confirmed. Every screen now says so ("Waiting for confirmation", never Connected) and the
+    // readiness row is not ready. That is DISPLAY truth, not a send verdict: D1 above is the positive (the due moment still goes,
+    // because the arbiter keeps a saved channel attemptable and the dispatcher's provider gate decides). Without the rule D1
+    // sends nothing and every automated follow-up for such a tenant becomes a wait. The platform's own env keys are taken out for
+    // these two checks, so the answer is this tenant's credentials and not whatever the machine running the proof holds.
+    {
+      const posture = await import("../lib/platform/provider-posture")
+      const envVars = Object.keys(process.env).filter((k) => /SENDGRID|TWILIO/i.test(k))
+      const held = new Map(envVars.map((v) => [v, process.env[v]] as const))
+      for (const v of envVars) delete process.env[v]
+      try {
+        check("D1b fixture sanity: no platform e-mail / SMS key is visible while these two checks run", posture.platformEnvConfigured("sendgrid") !== true && posture.platformEnvConfigured("twilio") !== true)
+        const readiness = await posture.getBrokerageProviderReadiness(world() as never, B)
+        const sg = readiness.rows.find((r) => r.provider === "sendgrid")
+        check("D1b DISPLAY TRUTH: this tenant's saved, unconfirmed e-mail credential reads `saved_unverified` and is NOT ready — never Connected",
+          sg?.state === "saved_unverified" && sg?.ready === false, sg)
+        // CONTROL — the pre-check can still say no: the same person and the same due moment in a tenant with NO credential at all.
+        // (Another brokerage id: the tenant-level readiness is memoised per brokerage for a minute in a warm process.)
+        const B2 = "b-no-credential"
+        const bare = world()
+        for (const rows of Object.values(bare.tables)) for (const r of rows) if (r.brokerage_id === B) r.brokerage_id = B2
+        bare.tables.integration_credentials = []
+        reset()
+        const none = await conduct(bare, mkDeps(choose("communication")))
+        check("D1b CONTROL: with NO e-mail credential and no platform key the channel is not offered — the model's `communication` is refused and nothing is sent",
+          none.scanned === 1 && none.sent === 0 && rec.sends.length === 0, none)
+      } finally {
+        for (const [v, val] of held) { if (val === undefined) delete process.env[v]; else process.env[v] = val }
+      }
+    }
     // D2: wait
     {
       reset()

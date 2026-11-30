@@ -63,7 +63,9 @@ export function PresellEngagementOutcome({ prep }: { prep: ListingApptPrepDetail
           </ul>
           {prep.presentation?.presentationId && (
             <Button type="button" variant="outline" size="sm" onClick={async () => {
-              const r = await resumeListingPresellDrip({ presentationId: prep.presentation!.presentationId })
+              const presentationId = prep.presentation?.presentationId
+              if (!presentationId) return
+              const r = await resumeListingPresellDrip({ presentationId })
               if (!r.success) { toast.error(r.error ?? "Nothing was resumed."); return }
               toast.success(r.resumed ? `Resumed ${r.resumed} held part${r.resumed === 1 ? "" : "s"} — placed on the remaining runway.` : "No part is waiting for you.")
               router.refresh()
