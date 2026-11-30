@@ -263,6 +263,19 @@ export async function scheduleListingAppointmentService(
   // (Previously written to phantom listings.appointment_date/_time/notes — silently failed.)
   const appointmentAt = new Date(`${params.appointment_date}T${params.appointment_time}`).toISOString()
 
+  // THE ONE LEAD-TIME POLICY (wave 157, lane 157M.1). Measured at base 968ce599: the listing consult (and the agent's voice
+  // assistant, whose schedule_appointment command lands here) booked at any time. Judged in the LISTING's market zone. This
+  // door carries no short-notice exception — an exception needs the agent's explicit acknowledgment, which only the agent
+  // calendar door takes (a voice command or a model-filled field can never supply it).
+  const { data: lstForZone, error: lstZoneErr } = await supabase
+    .from("listings").select("state").eq("id", params.listing_id).eq("brokerage_id", brokerageId).maybeSingle()
+  if (lstZoneErr) throw new Error(`Could not read the listing to schedule this appointment: ${lstZoneErr.message}`)
+  const leadPolicy = await import("@/lib/home-value/listing-appointment")
+  const apptZone = leadPolicy.resolveListingAppointmentTimeZone({ propertyState: (lstForZone as { state?: string | null } | null)?.state ?? null })
+  const leadDecision = leadPolicy.decideListingAppointmentBooking({ startAt: appointmentAt, timeZone: apptZone.zone, zoneSource: apptZone.source })
+  if (!leadDecision.ok) throw new Error(leadDecision.message)
+  const leadTimeStamp = leadPolicy.listingAppointmentPolicyStamp(leadDecision, new Date(), "listing_consult")
+
   // ── Zoom branch (additive, round 39) — never blocks the booking ────────────
   let zoomLocation: string | null = null
   let zoomMetadata: Record<string, unknown> = {}
@@ -329,7 +342,8 @@ export async function scheduleListingAppointmentService(
       // agent_user_id lets the Zoom transcript lane resolve the agent later.
       agent_user_id: agentId,
       ...(zoomLocation ? { location: zoomLocation } : {}),
-      metadata: { contact_id: params.contact_id, agent_id: agentId, notes: params.notes ?? null, ...zoomMetadata },
+      ...(apptZone.source === "fallback" ? {} : { timezone_name: apptZone.zone }),
+      metadata: { contact_id: params.contact_id, agent_id: agentId, notes: params.notes ?? null, ...zoomMetadata, lead_time_policy: leadTimeStamp },
     })
     .select("id")
     .single()

@@ -50,6 +50,14 @@ export async function scheduleISAAppointment(params: {
   if (!params.leadId && !params.contactId) {
     throw new Error('scheduleISAAppointment requires either leadId or contactId')
   }
+  // A LISTING appointment written here passes THE lead-time policy (wave 157, lane 157M.1) — the lowest door the ISA
+  // milestone reaches, so no future caller can write one around it. No exception at this door (the AI cannot acknowledge).
+  if (params.eventType === CalendarEventType.LISTING_APPOINTMENT) {
+    const { decideListingAppointmentBooking, resolveListingAppointmentTimeZone } = await import('@/lib/home-value/listing-appointment')
+    const zone = resolveListingAppointmentTimeZone({ appointmentZone: params.timezoneName })
+    const lead = decideListingAppointmentBooking({ startAt: params.startAt, timeZone: zone.zone, zoneSource: zone.source })
+    if (!lead.ok) throw new Error(lead.message)
+  }
 
   const supabase = createServiceClient()
 

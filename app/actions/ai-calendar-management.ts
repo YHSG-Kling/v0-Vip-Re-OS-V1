@@ -105,6 +105,12 @@ export async function createAppointment(params: {
   notes?: string
   type?: string
   brokerageId: string
+  /**
+   * WAVE 157 (lane 157M.1) — the SHORT-NOTICE EXCEPTION for a listing appointment fewer than seven full days out. The
+   * acknowledging agent is the SESSION user (never a body field); the body only says that the agent ticked the
+   * acknowledgment, who asked for the earlier meeting and why.
+   */
+  shortNotice?: { acknowledged: boolean; initiatedBy: "seller" | "agent"; reason: string } | null
 }) {
   try {
     // TENANT FROM THE SESSION (lane 91D2, CLAUDE.md §4): the body brokerageId is
@@ -121,6 +127,45 @@ export async function createAppointment(params: {
       return { success: false, error: "Either contactId or listingId required" }
     }
 
+    // THE ONE LEAD-TIME POLICY (wave 157, lane 157M.1). Measured at base 968ce599: this door — the agent calendar and the
+    // listing-consultation scheduler — booked a listing appointment at ANY time, so a meeting two days out started a
+    // seven-part drip with no runway. It now asks lib/home-value/listing-appointment.ts decideListingAppointmentBooking,
+    // the policy every listing-appointment door asks, before it writes.
+    const isListingAppointment = canonicalCalendarEventType(params.type ?? "") === CalendarEventType.LISTING_APPOINTMENT
+    let leadTimeStamp: Record<string, unknown> | null = null
+    let zoneForRow: string | null = null
+    let presell: { mode: "standard" | "short_notice"; fullProgrammeAvailable: boolean; notice: string | null } | null = null
+    if (isListingAppointment) {
+      const session = await getAgentContext()
+      const policy = await import("@/lib/home-value/listing-appointment")
+      let contactZone: string | null = null
+      let contactState: string | null = null
+      if (params.contactId) {
+        const { data: c, error: cErr } = await supabase
+          .from("contacts").select("time_zone, state").eq("id", params.contactId).eq("brokerage_id", tenant.brokerageId).maybeSingle()
+        if (cErr) return { success: false, error: "Could not read the seller's contact to schedule this appointment." }
+        contactZone = (c as { time_zone?: string | null } | null)?.time_zone ?? null
+        contactState = (c as { state?: string | null } | null)?.state ?? null
+      }
+      const zone = policy.resolveListingAppointmentTimeZone({ propertyState: contactState, contactZone })
+      const decision = policy.decideListingAppointmentBooking({
+        startAt: params.startTime,
+        timeZone: zone.zone,
+        zoneSource: zone.source,
+        exception: params.shortNotice
+          ? {
+              acknowledgedByUserId: params.shortNotice.acknowledged === true && session.isAuthenticated ? session.userId : null,
+              initiatedBy: params.shortNotice.initiatedBy,
+              reason: params.shortNotice.reason,
+            }
+          : null,
+      })
+      if (!decision.ok) return { success: false, error: decision.message, code: decision.code }
+      leadTimeStamp = policy.listingAppointmentPolicyStamp(decision, new Date(), "agent_calendar")
+      zoneForRow = zone.source === "fallback" ? null : zone.zone
+      presell = { mode: decision.mode, fullProgrammeAvailable: decision.fullProgrammeAvailable, notice: decision.notice }
+    }
+
     // Insert to calendar_events table per Kernel OS schema
     const { data, error } = await supabase
       .from("calendar_events")
@@ -133,11 +178,13 @@ export async function createAppointment(params: {
         // "listing_consultation" is stored as "listing_appointment".
         event_type: canonicalCalendarEventType(params.type || "showing"),
         brokerage_id: tenant.brokerageId,
+        ...(zoneForRow ? { timezone_name: zoneForRow } : {}),
         metadata: {
           title: params.title,
           location: params.location,
           notes: params.notes,
           agentId: params.agentId,
+          ...(leadTimeStamp ? { lead_time_policy: leadTimeStamp } : {}),
         },
       })
       .select()
@@ -167,7 +214,7 @@ export async function createAppointment(params: {
     // ::lookupPropertyForConversation, purpose listing_intake), whose public-records rung
     // IS lib/property/address-lookup.ts::lookupPropertyByAddress — the same Perplexity
     // reader, on the verified tenant, cache and RentCast first.
-    if (canonicalCalendarEventType(params.type ?? "") === CalendarEventType.LISTING_APPOINTMENT && params.contactId && data?.id) {
+    if (isListingAppointment && params.contactId && data?.id) {
       try {
         const session = await getAgentContext()
         if (!session.isAuthenticated || !session.brokerageId) {
@@ -190,7 +237,8 @@ export async function createAppointment(params: {
       }
     }
 
-    return { success: true, appointment: data }
+    // The agent SEES whether the full seven-day programme runs (owner ruling 1): a short-notice booking says so.
+    return { success: true, appointment: data, ...(presell ? { presell } : {}) }
   } catch (error) {
     return handleError(error, "createAppointment")
   }
@@ -222,6 +270,45 @@ export async function updateAppointment(appointmentId: string, updates: Record<s
       return { success: false, error: "Nothing to update" }
     }
 
+    // RESCHEDULE OF A LISTING APPOINTMENT (wave 157, lane 157M.1). Measured at base 968ce599: moving a listing appointment
+    // here checked no lead time and touched nothing downstream — the seller's drip kept counting down to the OLD date.
+    // The new time now passes the SAME policy as a booking (a short-notice move needs the same agent exception), the
+    // decision is stamped on the row, and after the write the chain re-plans ONLY the outstanding sections.
+    const { data: before, error: beforeErr } = await supabase
+      .from("calendar_events").select("id, event_type, metadata, timezone_name")
+      .eq("id", appointmentId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+    // FAIL CLOSED: a row we cannot read cannot be judged — never moved on the assumption it is not a listing appointment.
+    if (beforeErr) return { success: false, error: "Could not read the appointment to reschedule it." }
+    const isListingType = (t: unknown) => canonicalCalendarEventType(String(t ?? "")) === CalendarEventType.LISTING_APPOINTMENT
+    if (calendarUpdates.event_type) calendarUpdates.event_type = canonicalCalendarEventType(String(calendarUpdates.event_type))
+    // A move of a listing appointment, OR a row being turned INTO one, is judged — retyping cannot dodge the policy.
+    const movingListingAppointment =
+      !!before &&
+      ((!!calendarUpdates.start_at && isListingType((before as { event_type?: string | null }).event_type)) ||
+        (!!calendarUpdates.event_type && isListingType(calendarUpdates.event_type) && !isListingType((before as { event_type?: string | null }).event_type)))
+    if (movingListingAppointment && !calendarUpdates.start_at) {
+      const { data: st, error: stErr } = await supabase
+        .from("calendar_events").select("start_at").eq("id", appointmentId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+      if (stErr || !(st as { start_at?: string | null } | null)?.start_at) return { success: false, error: "Could not read the appointment time to judge it." }
+      calendarUpdates.start_at = (st as { start_at: string }).start_at
+    }
+    if (movingListingAppointment) {
+      const policy = await import("@/lib/home-value/listing-appointment")
+      const sn = updates.short_notice as { acknowledged?: boolean; initiatedBy?: string; reason?: string } | undefined
+      const zone = policy.resolveListingAppointmentTimeZone({ appointmentZone: (before as { timezone_name?: string | null }).timezone_name ?? null })
+      const decision = policy.decideListingAppointmentBooking({
+        startAt: String(calendarUpdates.start_at),
+        timeZone: zone.zone,
+        zoneSource: zone.source,
+        exception: sn ? { acknowledgedByUserId: sn.acknowledged === true ? ctx.userId : null, initiatedBy: sn.initiatedBy ?? null, reason: sn.reason ?? null } : null,
+      })
+      if (!decision.ok) return { success: false, error: decision.message, code: decision.code }
+      calendarUpdates.metadata = {
+        ...(((before as { metadata?: Record<string, unknown> | null }).metadata) ?? {}),
+        lead_time_policy: policy.listingAppointmentPolicyStamp(decision, new Date(), "agent_calendar_reschedule"),
+      }
+    }
+
     // WAVE 155 (lane 155R21): ONE receipt per reschedule — the session's user and tenant (CLAUDE.md §4, LAW 5). No key: a person
     // may move the same appointment twice. A refusing / absent ledger leaves today's behavior.
     const { ledgerSessionAction, resultFamily } = await import("@/lib/kernel/action-ledger")
@@ -238,6 +325,14 @@ export async function updateAppointment(appointmentId: string, updates: Record<s
     if (!data) {
       // A zero-row update resolves cleanly (§3) — report it, never "success".
       return { success: false, error: "Appointment not found, or access refused" }
+    }
+
+    // Only the OUTSTANDING sections move; sent receipts stay; no CMA, email or postal order is produced (F5 / W157-50).
+    if (movingListingAppointment) {
+      const { createServiceClient } = await import("@/lib/supabase/service")
+      const { handleListingAppointmentChanged } = await import("@/lib/workflow-orchestrator/chains/listing-appt-prep")
+      const moved = await handleListingAppointmentChanged(createServiceClient(), { brokerageId: ctx.brokerageId, calendarEventId: appointmentId, change: "rescheduled" })
+      if (!moved.ok) console.error(`[updateAppointment] listing appointment moved but its drip was NOT re-planned: ${moved.error}`)
     }
 
     revalidatePath("/dashboard")
@@ -267,7 +362,7 @@ export async function cancelAppointment(appointmentId: string, reason?: string) 
 
     const { data: existing, error: readErr } = await supabase
       .from("calendar_events")
-      .select("id, metadata")
+      .select("id, metadata, event_type")
       .eq("id", appointmentId)
       .eq("brokerage_id", ctx.brokerageId)
       .maybeSingle()
@@ -282,13 +377,20 @@ export async function cancelAppointment(appointmentId: string, reason?: string) 
       cancelledReason: reason ?? null,
       cancelledAt: new Date().toISOString(),
     }
+    // A CANCELLED LISTING APPOINTMENT (wave 157, lane 157M.1 — F6). Measured at base 968ce599: this door stamped only
+    // metadata.cancelled, which no prep reader checked (the chain's gate reads `status`) — the daily safety net would
+    // still prep the seller and the chain still mailed the postal kit. The row now carries the canonical cancelled
+    // status (the AI-ISA module's own spelling), and after the write the chain withdraws every outstanding section and
+    // cancels an in-flight prep run.
+    const cancellingListingAppointment =
+      canonicalCalendarEventType(String((existing as { event_type?: string | null }).event_type ?? "")) === CalendarEventType.LISTING_APPOINTMENT
 
     // WAVE 155 (lane 155R21): ONE receipt per cancellation (session user and tenant). The reason text stays on the row, not here.
     const { ledgerSessionAction, resultFamily } = await import("@/lib/kernel/action-ledger")
     return resultFamily(await ledgerSessionAction({ brokerageId: ctx.brokerageId, action: "calendar.appointment.cancel", actor: { type: "user", userId: ctx.userId, agentId: ctx.agentId }, subject: { type: "calendar_event", id: existing.id }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { has_reason: !!reason } }, async (): Promise<{ success: boolean; error?: string; appointment?: Record<string, unknown> }> => {
     const { data, error } = await supabase
       .from("calendar_events")
-      .update({ metadata: mergedMetadata })
+      .update(cancellingListingAppointment ? { metadata: mergedMetadata, status: "cancelled" } : { metadata: mergedMetadata })
       .eq("id", appointmentId)
       .eq("brokerage_id", ctx.brokerageId)
       .select()
@@ -297,6 +399,13 @@ export async function cancelAppointment(appointmentId: string, reason?: string) 
     if (error) throw error
     if (!data) {
       return { success: false, error: "Appointment not found, or access refused" }
+    }
+
+    if (cancellingListingAppointment) {
+      const { createServiceClient } = await import("@/lib/supabase/service")
+      const { handleListingAppointmentChanged } = await import("@/lib/workflow-orchestrator/chains/listing-appt-prep")
+      const stopped = await handleListingAppointmentChanged(createServiceClient(), { brokerageId: ctx.brokerageId, calendarEventId: appointmentId, change: "cancelled", reason: reason ?? null })
+      if (!stopped.ok) console.error(`[cancelAppointment] listing appointment cancelled but its drip was NOT withdrawn: ${stopped.error}`)
     }
 
     revalidatePath("/dashboard")
@@ -441,6 +550,14 @@ export async function suggestAppointmentSlots(params: {
       .eq("id", params.contactId)
       .maybeSingle()
 
+    // A LISTING APPOINTMENT'S SLOTS FAVOUR THE SEVEN-FULL-DAY RUNWAY (wave 157, lane 157M.1). The model is told the first
+    // eligible local day and its answer is re-checked against THE policy (lib/home-value/listing-appointment.ts) — a
+    // model-proposed date is never trusted to have honoured it.
+    const isListing = params.appointmentType === "listing_presentation"
+    const policy = isListing ? await import("@/lib/home-value/listing-appointment") : null
+    const listingZone = policy ? policy.resolveListingAppointmentTimeZone({ contactZone: (contact as { time_zone?: string | null } | null)?.time_zone ?? null }) : null
+    const earliestDay = policy && listingZone ? policy.listingAppointmentLeadTime({ startAt: new Date(), timeZone: listingZone.zone })?.earliestEligibleDay ?? null : null
+
     const { object: suggestions } = await generateObject({
       model: resolveModel("anthropic/claude-sonnet-4-20250514"),
       schema: z.object({
@@ -486,10 +603,23 @@ Consider:
 2. Buffer time before/after
 3. Travel time if needed
 4. Contact preferences
-5. Agent energy levels throughout day`,
+5. Agent energy levels throughout day${earliestDay ? `
+6. HARD RULE: a listing appointment must be on or after ${earliestDay} (seven full days after today, so the seller's pre-appointment programme can run). Suggest no earlier date.` : ""}`,
     })
 
-    return { success: true, suggestions }
+    if (earliestDay) {
+      // Eligible first, in date order; an ineligible suggestion is dropped from the top list (it stays visible to the agent
+      // only as an alternative they would have to book through the short-notice exception).
+      const eligible = (suggestions.topSlots ?? []).filter((s) => s.date >= earliestDay).sort((a, b) => `${a.date}T${a.startTime}`.localeCompare(`${b.date}T${b.startTime}`))
+      const early = (suggestions.topSlots ?? []).filter((s) => s.date < earliestDay)
+      suggestions.topSlots = eligible
+      suggestions.alternativeSlots = [
+        ...(suggestions.alternativeSlots ?? []),
+        ...early.map((s) => ({ date: s.date, startTime: s.startTime, endTime: s.endTime, tradeoff: `fewer than seven full days out — only bookable as a short-notice exception (earliest normal day ${earliestDay})` })),
+      ]
+    }
+
+    return { success: true, suggestions, ...(earliestDay ? { earliestEligibleDay: earliestDay } : {}) }
   } catch (error) {
     return handleError(error, "suggestAppointmentSlots")
   }
