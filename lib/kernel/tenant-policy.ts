@@ -106,6 +106,9 @@ export const TENANT_POLICY_SETTINGS_KEYS: Record<string, TenantPolicyDefinition>
   // read by lib/intelligence/network-benchmarks.ts readNetworkOptIn (absent / unreadable = NOT contributing);
   // written by app/actions/network-intelligence.ts setNetworkBenchmarksOptIn (tenant admin, session actor).
   network_benchmarks_opt_in: { label: "Network benchmarks — contribute anonymized aggregates", store: "brokerage_settings.settings", defaultNote: "opted OUT (no owner ruling yet — contribution is opt-in)" },
+  // Wave 157 (157C, owner D17 "Post to All"): { enabled, office_ids, team_ids, destinations: { [social_media_accounts.id]: owner grant } }
+  // read by lib/social/coordinated-posting.ts (planner + the publish cron's send-time check); written ONLY by its two session-gated writers.
+  coordinated_posting:     { label: "Coordinated posting across authorized agent channels (Post to All)", store: "brokerage_settings.settings", defaultNote: "OFF — no reach level enabled, no destination opted in" },
   // Wave 108 (108G, SELF-OPTIMIZING MANAGER TEAMS — lib/kernel/self-optimization.ts): what the manager team's ALLOWED
   // classes promote — { experience_bias: { education?, properties? } (±15, read by lib/ai-isa/lead-action-plan.ts
   // planNextBestExperience), provider_skip: { property_valuation?: [backup providers] } (read by lib/avm/provider-chain.ts
