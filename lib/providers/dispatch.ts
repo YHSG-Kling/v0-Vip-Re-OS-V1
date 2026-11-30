@@ -58,7 +58,7 @@ import { resolveUserIdForAgentRecord } from "@/lib/kernel/agent-identity"
 import { needsCassCheck, interpretLobForGate, decideSenderAddress, type MailingGateLead, type SenderAddress } from "@/lib/providers/mailing-cass-gate"
 import { resolveManagerAutonomy, resolveAgentAuthorityLevel, autonomyDecision, managerForDispatch, HUMAN_APPROVED_SYSTEM_SOURCE } from "@/lib/managers/autonomy-gate"
 import { managerPolicyKey } from "@/lib/kernel/tenant-policy"
-import { loadHeldSendExpiryPolicy, heldSendExpiryState, isRepairableHeldSendClosure, HELD_SEND_EXPIRY_POLICY_KEY, HELD_SEND_EXPIRED_UNREVIEWED } from "@/lib/kernel/held-send-expiry"
+import { loadHeldSendExpiryPolicy, heldSendExpiryState, isRepairableHeldSendClosure, walkHeldSendHolds, classifyHeldSends, HELD_SEND_SWEEP_LIMIT, HELD_SEND_EXPIRY_POLICY_KEY, HELD_SEND_EXPIRED_UNREVIEWED } from "@/lib/kernel/held-send-expiry"
 import { contentSafetyBackstop } from "@/lib/providers/content-safety"
 import { channelRefusalForRecipient } from "@/lib/ai-isa/lead-channel-policy"
 import type { ManagerKey } from "@/lib/kernel/manager-registry"
@@ -2349,8 +2349,11 @@ export async function expireHeldSend(
   if (!st.expired) return { ok: false, error: "not_expired: this held send is still inside its review window" }
   const closed = await heldSendClosure(svc, a.brokerageId, h.id)
   if (closed) return closed === HELD_SEND_EXPIRED_UNREVIEWED ? { ok: true, expired: true, already: true } : { ok: false, error: `hold_closed: this held send was already ${closed}` }
-  const { data: approved } = await svc.from("agent_action_ledger").select("id").eq("brokerage_id", a.brokerageId).eq("idempotency_key", `${a.brokerageId}:held_send_approval:${h.id}`).maybeSingle()
-  if (approved) return { ok: false, error: "already_approved: this held send was approved before its window closed — it is not expired" }
+  // Round 2: an approval whose release never went out (a later gate refused, the provider failed) did NOT send — such a hold stays
+  // in the queue and must be able to expire too, or the sweep would count it as remaining forever. Only a RELEASED send is refused.
+  const cls = await classifyHeldSends(svc, a.brokerageId, [h.id])
+  if (!cls.ok) return { ok: false, error: `hold_state_unreadable: ${cls.error}` }
+  if (cls.states.get(h.id)?.released) return { ok: false, error: "already_released: this held send was approved and went out — it is not expired" }
   const why = `held ${String(h.detail.proposed_action ?? "send")} expired unreviewed after ${a.policyDays} days (policy ${HELD_SEND_EXPIRY_POLICY_KEY}; held ${st.ageDays} days; checked by ${a.trigger}) — never sent`
   const r = await recordNonAction({
     brokerageId: a.brokerageId, domain: "comms", decision: "do_nothing", actor: { type: "system", userId: null }, subject: { type: h.subject_type, id: h.subject_id },
@@ -2367,19 +2370,32 @@ export async function expireHeldSend(
   return { ok: true, expired: true, already: !r.id }
 }
 
-/** The sweep (approval-push cron): every OPEN held send of this tenant past its policy age is expired durably. Never sends. */
-export async function expireAgedHeldSends(svc: { from: (t: string) => any }, a: { brokerageId: string; now: Date; trigger?: string }): Promise<{ expired: number; policyDays: number; errors: string[] }> {
+/**
+ * The sweep (approval-push cron). Round 2 (integrator item 1): walks EVERY held send of the tenant at least the window old (keyset
+ * pages, no time floor), classifies them by their own keys, and expires up to HELD_SEND_SWEEP_LIMIT open ones per run, oldest first.
+ * The rest are COUNTED and returned as `remaining` — the next run carries on; a run that hit its limit never reports done. Never sends.
+ */
+export async function expireAgedHeldSends(svc: { from: (t: string) => any }, a: { brokerageId: string; now: Date; trigger?: string; limit?: number }): Promise<{ expired: number; remaining: number; done: boolean; policyDays: number; scanned: number; errors: string[] }> {
   const policy = await loadHeldSendExpiryPolicy(svc, a.brokerageId)
   const cutoff = new Date(a.now.getTime() - policy.days * 86_400_000).toISOString()
-  const { data, error } = await svc.from("agent_action_ledger").select("id, detail").eq("brokerage_id", a.brokerageId).eq("action", "comms.decision.wait").lte("created_at", cutoff).order("created_at", { ascending: true }).limit(500)
-  if (error) return { expired: 0, policyDays: policy.days, errors: [`held-send sweep read refused: ${error.message}`] }
-  let expired = 0
+  const due: Array<{ id: string; created_at: string }> = []
   const errors: string[] = []
-  for (const row of ((data ?? []) as Array<{ id: string; detail: Record<string, any> | null }>).filter((r) => r.detail?.held_send)) {
+  const walked = await walkHeldSendHolds(svc, a.brokerageId, "id, detail, created_at", async (rows) => {
+    if (rows.length === 0) return
+    const cls = await classifyHeldSends(svc, a.brokerageId, rows.map((r) => r.id))
+    if (!cls.ok) { errors.push(`held-send sweep state read refused: ${cls.error}`); return }
+    for (const r of rows) { const st = cls.states.get(r.id); if (st && st.closure === null && !st.released) due.push({ id: r.id, created_at: String(r.created_at ?? "") }) }
+  }, { createdAtOrBefore: cutoff })
+  if (!walked.ok) errors.push(`held-send sweep read refused: ${walked.error}`)
+  due.sort((x, y) => x.created_at.localeCompare(y.created_at) || x.id.localeCompare(y.id))
+  const limit = Math.max(1, a.limit ?? HELD_SEND_SWEEP_LIMIT)
+  let expired = 0, failed = 0
+  for (const row of due.slice(0, limit)) {
     const r = await expireHeldSend(svc, { brokerageId: a.brokerageId, holdId: row.id, now: a.now, policyDays: policy.days, trigger: a.trigger ?? "approval-push cron" })
-    if (r.ok) { if (!r.already) expired++ } else if (!/^(hold_closed|already_approved)/.test(r.error)) errors.push(`${row.id}: ${r.error}`)
+    if (r.ok) { if (!r.already) expired++ } else if (!/^(hold_closed|already_released)/.test(r.error)) { failed++; errors.push(`${row.id}: ${r.error}`) }
   }
-  return { expired, policyDays: policy.days, errors }
+  const remaining = Math.max(0, due.length - limit) + failed
+  return { expired, remaining, done: remaining === 0 && errors.length === 0, policyDays: policy.days, scanned: walked.scanned, errors }
 }
 
 /** Has this expired hold been resolved by a person (repaired into a new hold, or dismissed)? */
