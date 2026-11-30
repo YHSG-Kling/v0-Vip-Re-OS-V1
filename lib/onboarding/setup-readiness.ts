@@ -305,11 +305,11 @@ export const SETUP_ITEMS: SetupItem[] = [
 
   // ── Wave 157 (157N, owner D30): the closing-gift policy, chosen by the account principal (one item per principal shape). ──
   { key: "closing_gift_policy", label: "Choose your closing-gift policy", roles: ["broker", "admin"], required: false, category: "brokerage",
-    why: CLOSING_GIFT_WHY, href: "/dashboard/settings#closing-gift-policy", detect: (s) => s.hasClosingGiftPolicy },
+    why: CLOSING_GIFT_WHY, href: "/dashboard/settings/closing-gift", detect: (s) => s.hasClosingGiftPolicy },
   { key: "closing_gift_policy_solo", label: "Choose your closing-gift policy", roles: ["agent"], required: false, category: "brokerage", tiers: ["solo_agent"],
-    why: CLOSING_GIFT_WHY, href: "/dashboard/settings#closing-gift-policy", detect: (s) => s.hasClosingGiftPolicy },
+    why: CLOSING_GIFT_WHY, href: "/dashboard/settings/closing-gift", detect: (s) => s.hasClosingGiftPolicy },
   { key: "closing_gift_policy_team", label: "Choose your closing-gift policy", roles: ["team_lead"], required: false, category: "team", tiers: ["team"],
-    why: CLOSING_GIFT_WHY, href: "/dashboard/settings#closing-gift-policy", detect: (s) => s.hasClosingGiftPolicy },
+    why: CLOSING_GIFT_WHY, href: "/dashboard/settings/closing-gift", detect: (s) => s.hasClosingGiftPolicy },
 ]
 
 export interface ResolvedSetupItem extends Omit<SetupItem, "detect"> { done: boolean }
