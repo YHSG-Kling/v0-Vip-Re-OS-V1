@@ -63,6 +63,7 @@ import { createServiceClient } from '@/lib/supabase/service'
 import { decidePublicDoor, callerIpFrom } from '@/lib/security/public-rate-limit'
 import { processKernelEvent } from '@/lib/kernel'
 import { KernelEvent } from '@/lib/kernel/events'
+import { normalizeVisitorEmail, normalizeVisitorPhone, readGpcSignal, resolveFirstPartyIdentity } from '@/lib/lead-intelligence/visitor-identity-resolver'
 
 export const dynamic = 'force-dynamic'
 
@@ -75,27 +76,8 @@ type IdentifyBody = {
 /** A constant answer. See note 3 above — nothing reads this body. */
 const OPAQUE_OK = { ok: true } as const
 
-/**
- * Accept only a shape that cannot carry PostgREST filter grammar. `,` `.` `(`
- * `)` and whitespace are the separators `.or()` parses, and a plain `.eq()` is
- * used regardless — this is belt-and-braces, and it also stops a junk value
- * costing a round trip.
- */
-function normalizeEmail(raw: unknown): string | null {
-  if (typeof raw !== 'string') return null
-  const v = raw.trim().toLowerCase()
-  if (v.length < 5 || v.length > 254) return null
-  if (!/^[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(v)) return null
-  return v
-}
-
-/** Digits only, and only if the count is plausibly a phone number. */
-function normalizePhone(raw: unknown): string | null {
-  if (typeof raw !== 'string') return null
-  const digits = raw.replace(/\D+/g, '')
-  if (digits.length < 10 || digits.length > 15) return null
-  return digits
-}
+// WAVE 157 (lane 157I): the two input normalizers moved to THE one resolver
+// (lib/lead-intelligence/visitor-identity-resolver.ts normalizeVisitorEmail / normalizeVisitorPhone) — same rules, one copy.
 
 export async function POST(req: NextRequest): Promise<NextResponse> {
   let body: IdentifyBody
@@ -110,11 +92,14 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   }
 
   const sessionId = typeof body?.sessionId === 'string' ? body.sessionId.trim() : ''
-  const email = normalizeEmail(body?.email)
-  const phone = normalizePhone(body?.phone)
+  const email = normalizeVisitorEmail(body?.email)
+  const phone = normalizeVisitorPhone(body?.phone)
 
   if (!sessionId || sessionId.length > 128) return NextResponse.json(OPAQUE_OK)
   if (!email && !phone) return NextResponse.json(OPAQUE_OK)
+  // WAVE 157 (lane 157I) — GLOBAL PRIVACY CONTROL. A browser that sends `Sec-GPC: 1` creates no person link (the policy and
+  // its "pending counsel" status: VISITOR_PRIVACY_POLICY in the resolver). Checked before any read — nothing is looked up.
+  if (readGpcSignal(req.headers)) return NextResponse.json(OPAQUE_OK)
 
   const supabase = createServiceClient()
 
@@ -153,37 +138,20 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
   const brokerageId = visitor.brokerage_id as string
 
-  // ── Step 1: contacts, then Step 2: active leads ─────────────────────────────
-  // One `.eq()` per identifier rather than one `.or()` string — see note 2.
-  //
-  // WAVE 156 (lane 156F) — A LOW-CONFIDENCE MATCH IS SUPPRESSED, NEVER GUESSED. This read `.limit(1).maybeSingle()`
-  // and took whichever row came first: a household phone or a shared family inbox held by TWO contacts linked the
-  // session to an arbitrary one of them, and a form that carried one person's email and ANOTHER person's phone (a
-  // "send to a friend" form, a co-buyer field) linked it to whichever identifier was read first. That is a guessed
-  // identity. The rule is now decideVisitorLink (lib/lead-intelligence/visitor-link-decision.ts): every identifier
-  // the visitor typed must resolve to exactly ONE row, and all of them to the SAME row — or nothing is linked. A
-  // refused read is not "no match", it is "cannot decide": nothing is linked (fail closed).
-  const { decideVisitorLink } = await import('@/lib/lead-intelligence/visitor-link-decision')
-  let suppressed = false
-  async function matchIn(table: 'contacts' | 'leads'): Promise<string | null> {
-    if (suppressed) return null
-    const found: Array<{ ids: string[]; refused: boolean }> = []
-    for (const [column, value] of [['email', email], ['phone', phone]] as const) {
-      if (!value) continue
-      let q = supabase.from(table).select('id').eq('brokerage_id', brokerageId).eq(column, value)
-      if (table === 'leads') q = q.eq('is_active', true)
-      const { data, error } = await q.limit(2)
-      if (error) console.error(`[track/identify] ${table}.${column} lookup refused:`, error.message)
-      found.push({ ids: ((data ?? []) as Array<{ id: string }>).map((r) => r.id), refused: !!error })
-    }
-    const verdict = decideVisitorLink(found)
-    // An uncertain contact match does not fall through to the leads table — that would be a second guess.
-    if (!verdict.link && verdict.reason !== 'no_match') { suppressed = true; console.warn(`[track/identify] ${table} match suppressed:`, verdict.reason) }
-    return verdict.link ? verdict.id : null
+  // ── Step 1: contacts, then Step 2: active leads — THROUGH THE ONE RESOLVER ─
+  // WAVE 156 (lane 156F) made a low-confidence match suppressed, never guessed (decideVisitorLink: every identifier the
+  // visitor typed must resolve to exactly ONE row, all to the SAME row; an uncertain contact match never falls through to
+  // the leads table; a refused read links nothing). WAVE 157 (lane 157I): that match moved, unchanged, into
+  // resolveFirstPartyIdentity (lib/lead-intelligence/visitor-identity-resolver.ts) — the one resolver the consented
+  // capture and the personal QR grant also use — which adds the person's own opt-out (a record marked
+  // `website_tracking` / `all` is never linked). One `.eq()` per identifier, no filter grammar (note 2).
+  const resolved = await resolveFirstPartyIdentity(supabase, { brokerageId, credential: { kind: 'form_entry', email, phone } })
+  if (!resolved.ok) {
+    if (resolved.reason !== 'no_match') console.warn('[track/identify] link suppressed:', resolved.reason)
+    return NextResponse.json(OPAQUE_OK)
   }
-
-  const contactId = await matchIn('contacts')
-  const leadId = contactId ? null : await matchIn('leads')
+  const contactId = resolved.subject.kind === 'contact' ? resolved.subject.id : null
+  const leadId = resolved.subject.kind === 'lead' ? resolved.subject.id : null
 
   if (!contactId && !leadId) return NextResponse.json(OPAQUE_OK)
 

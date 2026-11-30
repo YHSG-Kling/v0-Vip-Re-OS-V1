@@ -61,14 +61,23 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     // between tenants); the owner's row is refreshed in place, pinned to its own id AND tenant; no row → insert.
     const { data: existing, error: readError } = await supabase
       .from('website_visitors')
-      .select('id, brokerage_id')
+      .select('id, brokerage_id, contact_id, lead_id')
       .eq('session_id', sessionId)
       .maybeSingle()
-    const owned = existing as { id: string; brokerage_id: string | null } | null
+    const owned = existing as { id: string; brokerage_id: string | null; contact_id?: string | null; lead_id?: string | null } | null
+    // WAVE 157 (lane 157I) — A RETURN VISIT FROM A LINKED BROWSER IS THAT PERSON'S ACTIVITY, so the same Global Privacy
+    // Control signal that stops a new link (app/api/track/identify) stops a person-attributed visit: a `Sec-GPC: 1` hit on
+    // a session already linked to a Contact or Lead refreshes nothing (the first-party intent watcher reads last_seen_at /
+    // page_url off that row as the person's activity). An anonymous session is still counted as anonymous.
+    // Policy and its "pending counsel" status: VISITOR_PRIVACY_POLICY (lib/lead-intelligence/visitor-identity-resolver.ts).
+    const { readGpcSignal } = await import('@/lib/lead-intelligence/visitor-identity-resolver')
+    const gpcOnLinkedSession = !!owned && !!(owned.contact_id || owned.lead_id) && readGpcSignal(req.headers)
     if (readError) {
       console.error('[track/pixel] session read refused — nothing written:', readError.message)
     } else if (owned && owned.brokerage_id !== brokerageId) {
       console.warn('[track/pixel] session id already belongs to another tenant — refused, nothing written')
+    } else if (gpcOnLinkedSession) {
+      // Nothing written: a person-linked session under a GPC signal records no person-attributed visit.
     } else if (owned) {
       await sentinelWrite(supabase, supabase
         .from('website_visitors')
