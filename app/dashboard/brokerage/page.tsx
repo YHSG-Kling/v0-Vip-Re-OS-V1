@@ -607,7 +607,8 @@ export default async function BrokerageDashboard({
           criticalDeals: dealHealthSummary.critical,
           fatigueAlerts: fatigueAlerts.length,
           pendingPayouts: pendingCommissions || 0,
-          recruitingROI: recruitingROI ? recruitingROI.avgROI : (recruitingFigureWords(recruitingROIFigure) ?? "Unknown — could not be read"),
+          // WAVE 157 (157R.2, D09): omitted (null) for a seat that may not read the books — never a zero, never "not shown" words.
+          recruitingROI: recruitingROI ? recruitingROI.avgROI : recruitingROIFigure.state === "not_permitted" ? null : (recruitingFigureWords(recruitingROIFigure) ?? "Unknown — could not be read"),
         }}
       />
 
@@ -932,7 +933,7 @@ export default async function BrokerageDashboard({
             breakEvenAnalysis={breakEvenAnalysis as any}
             costBreakdown={costBreakdown}
           />
-          </>) : (
+          </>) : recruitingMoneyFigure?.state === "not_permitted" ? null /* WAVE 157 (157R.2, D09): a seat that may not read the books sees NO recruiting money card — omitted, not a locked card */ : (
             <Card>
               <CardHeader className="pb-2"><CardTitle className="text-sm font-semibold">Recruiting ROI — {recruitingMoneyFigure ? recruitingFigureWords(recruitingMoneyFigure) : "Unknown — could not be read"}</CardTitle></CardHeader>
               <CardContent className="pt-0"><p className="text-sm text-muted-foreground">{recruitingMoneyFigure && "reason" in recruitingMoneyFigure ? recruitingMoneyFigure.reason : ""}</p></CardContent>
