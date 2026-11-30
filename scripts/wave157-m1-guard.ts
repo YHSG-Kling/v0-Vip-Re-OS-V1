@@ -747,8 +747,8 @@ async function main() {
     lead converter are counted stubs. The engine's step loop is not driven end to end here (test:listing-appt-prep does, live-gated).
   · §B judges doors by FILE on stripped source: a file that asks the policy once is assumed to ask it on every listing write it
     makes; a door reached only through an RPC, a DB trigger or a raw SQL string is invisible. Exclusions are printed above.
-  · The agent calendar door (createAppointment / updateAppointment / cancelAppointment) and the seller self-booking door are
-    source-derived here, not driven (their module graphs carry the AI SDK and the contact pipeline); the policy they ask is driven in §A.
+  · §J drives the real exported doors with the SESSION seam only; the model (bookedGenerateObject), contact capture, campaign auto-enrol,
+    kernel emit and pitch reel are stubbed edges. The engine loop itself is replaced by runSteps (same ctx shape, metadata re-read per step).
   · The zone of a booking with no recorded zone is the property's / brokerage's state (lib/fatigue/after-hours.ts), else UTC —
     said on the stamp (zone_source), never silent. A multi-zone state is judged in its principal zone.
   · F13's no-key FALLBACK inside the CMA engine (cached/local facts, missing-field honesty) is M.2's printable-kit surface and is
