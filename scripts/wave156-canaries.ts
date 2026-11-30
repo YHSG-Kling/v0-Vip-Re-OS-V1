@@ -790,7 +790,7 @@ function eWorld(): MemClient {
     ],
     agents: [{ id: eAG, user_id: eAGENT, brokerage_id: eB }, { id: eAG2, user_id: eAGENT2, brokerage_id: eB }, { id: eAGX, user_id: eX, brokerage_id: eB2 }],
     transactions: [
-      { id: eTX, brokerage_id: eB, agent_id: eAG, buyer_agent_id: null, seller_agent_id: null, status: "under_contract", purchase_price: 400000, contact_id: eC1, listing_id: eL1, property_address: "1 Fixture Way", close_date: "2026-12-30" },
+      { id: eTX, brokerage_id: eB, agent_id: eAG, buyer_agent_id: null, seller_agent_id: null, status: "under_contract", purchase_price: 400000, contact_id: eC1, listing_id: eL1, property_address: "1 Fixture Way", property_state: "TX", close_date: "2026-12-30" }, // wave 157 (D03): the review reads the deal's own state server-side
       { id: eTXX, brokerage_id: eB2, agent_id: eAGX, buyer_agent_id: null, seller_agent_id: null, status: "under_contract" },
     ],
     vendors: [{ id: eVROW, brokerage_id: eB, category: "lender" }],
