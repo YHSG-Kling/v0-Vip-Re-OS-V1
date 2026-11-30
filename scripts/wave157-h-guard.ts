@@ -1,72 +1,76 @@
 #!/usr/bin/env tsx
 /**
- * scripts/wave157-h-guard.ts — wave 157, lane 157H. EXTERNAL ACTIVITY: ONE GOVERNED ENTRY, REAL SOURCES, NO PHANTOM PERSON.
+ * scripts/wave157-h-guard.ts — wave 157, lane 157H. EXTERNAL ACTIVITY: ONE GOVERNED ENTRY, REAL DOORS, NO PHANTOM PERSON.
  *
  * Owner: "wire external activity action." Ratified D19 (external activity only from an actually observed first-party or
  * contracted integrated event with provenance) and D25 (keep the legitimate trackExternalActivity wired; remove only the
- * fabricated tracking). Survivor: lib/intent/external-activity.ts (trackExternalActivity / syncConnectedIdxActivity).
+ * fabricated tracking). Survivor: lib/intent/external-activity.ts — two doors, each with a production caller:
+ * trackExternalActivity / syncConnectedIdxActivity (the tenant's connected IDX account) and admitPublicFirstPersonPosts (the
+ * territory hunt AND the Exa monitor webhook, through lib/acquisition-plays/runner.ts).
  *
- * §S  SOURCE RULES (comment-stripped source, each with a positive control):
- *       S1 no "use server" file exports trackExternalActivity (the public door that took a caller-supplied visitor / interest);
- *       S2 every person-level external_behavior insert is the survivor's; the listing lane's insert names no person;
- *       S3 the behavioural reader reads external_behavior by CONTACT, tenant-pinned — not through visitor signal ids;
- *       S4 the IDX sync walks the entry (no direct lead_idx_property_interactions insert left in the action file);
- *       S5 the IDX client cannot turn an outage into "no activity";
- *       S6 the data-subject request exports and erases the connected-integration activity.
- * §A  W157-19 — one verified external Contact activity (the tenant's connected IDX account: a showing request) → ONE row with its
- *     evidence and ONE call to the life-change responder; replay → nothing new. NEGATIVE: an anonymous site visit, a neighbourhood
- *     permit naming a person, a household IP / shared email, another tenant's contact → no person-level row, no responder call.
- * §B  W157-20 — a grounded first-person public post → ONE RawData candidate through the ONE producer (counted ingest), no contact,
- *     no responder. NEGATIVE: a competitor's post → topic pool only (zero RawData, zero responder); a third party's post → no
- *     person record; a stale post → nothing.
- * §C  CANARIES / RECOVERY — a site cookie alone → zero Raw Leads; 90-day-old chatter is never "breaking" (control: one hour);
- *     duplicate webhook once; outage → capped pending retry (never "no activity"); revoked integration → the queued retry fetches
- *     nothing and acts on nothing; a platform-only IDX key is not the tenant's; undated → research only; an opted-out contact →
- *     nothing recorded; a model/body cannot set the tenant.
- * §D  ERASURE — eraseExternalActivityForSubject deletes the subject's IDX activity inside the tenant only (counted); the visitor
- *     selector erases the survivor's contact-keyed external_behavior rows.
+ * §S  SOURCE RULES (comment-stripped, each with a positive control): S1 no public door; S2 no external_behavior writer remains and
+ *     the listing lane keeps its survivors; S3 no reader of external_behavior is left in the behavioural summary (IDX is the
+ *     survivor); S4 the IDX sync walks the entry; S5 the IDX client calls only DOCUMENTED endpoints and cannot swallow an outage;
+ *     S6 the data-subject request exports and erases; S7 both public-post callers walk the ONE entry (the runner calls no play
+ *     directly).
+ * §A  W157-19 — a verified external Contact activity (a listing SAVED on the tenant's connected IDX) → ONE row + ONE responder call;
+ *     replay → nothing. NEGATIVE: a household / cookie identity, another tenant's contact, a retired family (named where it is
+ *     handled), a neighbourhood permit naming a person → no person-level row, no responder. ONE PATH FOR VISITS: one identified
+ *     visit → one Contact activity row and one responder decision (the first-party watcher), and the entry refuses it.
+ * §B  W157-20 — a grounded first-person post → ONE RawData candidate through the ONE producer; the SAME monitor event delivered
+ *     twice through the REAL webhook handler, and the same post under a NEW event id → still one. NEGATIVE: competitor → topic
+ *     pool only; third party → no person; stale → nothing; a platform-pool territory has no ledger (said).
+ * §C  CANARIES / RECOVERY — cookie → zero Raw Leads; 90-day chatter never "breaking"; outage → capped pending retry; revoked
+ *     integration → no fetch AND the not-yet-acted signal the REAL responder derived is retracted; platform-only key refused;
+ *     undated → research only; opted-out contact → nothing.
+ * §D  ERASURE — lead_idx_property_interactions, signal_reactivations, PERSON movement_signals and unified_lead_profile are
+ *     collected and erased inside the tenant, counted; property movement rows and another tenant's rows stay; a short delete fails.
+ * §E  IDX PARSER — driven against the DOCUMENTED shapes (lead by email → saved properties); 204, two leads on one email, an
+ *     unrecognised shape and a 503 each give their own answer — never a silent "no activity".
  *
- * RED AT BASE: W157H_ROOT=<base tree> runs the same checks against the starting commit (the survivor module is ABSENT there, so
- * §A–§D fail as "absent at base"; §S fails on the old code).
- * SIMULATED: in-memory Supabase; the IDX provider, the responder, the RawData producer, the topic intake and the movement recorder
- * are COUNTED seams. The action ledger is the REAL lib/kernel/action-ledger.ts withActionLedger on the in-memory client with the
- * live UNIQUE(idempotency_key). The public-request play is the REAL runPublicRequestPlay (its ingest / dedup reads are seams).
+ * RED AT BASE: W157H_ROOT=<base tree>. SIMULATED: in-memory Supabase; the IDX transport, the topic intake, the RawData producer
+ * and the engagement are counted seams; the action ledger, the public-request play, the runner, the Exa webhook handler, the
+ * first-party watcher and (in §C) the life-change responder are REAL.
  */
 import { existsSync, readFileSync, statSync, readdirSync } from "node:fs"
 import { join, relative } from "node:path"
 import { pathToFileURL } from "node:url"
 import { registerHooks } from "node:module"
-import { stripComments } from "./strip-comments"
+import { createHmac } from "node:crypto"
+import { stripComments, blankStrings } from "./strip-comments"
 import { memSupabase, type MemClient, type Row } from "./in-memory-supabase"
 
 const ROOT = process.env.W157H_ROOT || process.cwd()
 let passed = 0, failed = 0
 const fails: string[] = []
 function check(name: string, ok: boolean, detail?: unknown) {
-  if (ok) { passed++; console.log(`  ✓ ${name}`) } else { failed++; fails.push(name); console.log(`  ✗ ${name}${detail !== undefined ? `\n      ${JSON.stringify(detail)?.slice(0, 500)}` : ""}`) }
+  if (ok) { passed++; console.log(`  ✓ ${name}`) } else { failed++; fails.push(name); console.log(`  ✗ ${name}${detail !== undefined ? `\n      ${JSON.stringify(detail)?.slice(0, 600)}` : ""}`) }
 }
 const section = (s: string) => console.log(`\n═══ ${s} ═══`)
 const raw = (f: string) => { const p = join(ROOT, f); return existsSync(p) ? readFileSync(p, "utf8") : "" }
 const code = (f: string) => stripComments(raw(f))
 
-// ── ids + the run's own clock (no calendar fixture is judged against the real clock) ───────────────────────────────────────
+// ── ids + the run's own clock ─────────────────────────────────────────────────────────────────────────────────────────────
 const u = (p: string, n: number) => `${p}${String(n).padStart(7, "0")}-0000-4000-8000-000000000157`
 const B1 = u("b", 1), B2 = u("b", 2)
-const C1 = u("c", 1), C2 = u("c", 2), C_OPT = u("c", 3), C_POLL = u("c", 4), C_REVOKE = u("c", 5), C_HH1 = u("c", 6), C_HH2 = u("c", 7), C_ERASE = u("c", 8)
-const M1 = u("d", 1)
+const C1 = u("c", 1), C2 = u("c", 2), C_OPT = u("c", 3), C_POLL = u("c", 4), C_REVOKE = u("c", 5), C_ERASE = u("c", 8), C_VISIT = u("c", 9)
+const L_ERASE = u("e", 1)
+const M1 = u("d", 1), MON = u("f", 1)
 const NOW = new Date()
 const ago = (ms: number) => new Date(NOW.getTime() - ms).toISOString()
 const H = 3_600_000, D = 86_400_000
 
 // ── seams installed BEFORE any product module loads ────────────────────────────────────────────────────────────────────────
 const G = globalThis as any
-G.__H = { mem: null as MemClient | null }
+G.__H = { mem: null as MemClient | null, connector: null as null | ((req: any) => any) }
 const BY_SPEC: Record<string, string> = {
   "server-only": "export {}",
   "next/cache": "export function revalidatePath(){}; export function revalidateTag(){}; export function unstable_noStore(){}; export function unstable_cache(f){ return f }",
   "next/headers": "export async function headers(){ return new Map() }; export async function cookies(){ return { get(){}, getAll(){ return [] }, set(){}, delete(){} } }",
   "@/lib/supabase/service": "export function createServiceClient(){ return globalThis.__H.mem }",
   "@/lib/supabase/server": "export async function createClient(){ return globalThis.__H.mem }",
+  // §E: the IDX transport (no network). Every request is answered by the scenario's scripted connector.
+  "@/lib/agentic-os/connector-gateway": "export async function callConnector(req){ return globalThis.__H.connector(req) }",
 }
 const dataUrl = (c: string) => `data:text/javascript,${encodeURIComponent(c)}`
 function aliasPath(rel: string): string | null {
@@ -96,24 +100,25 @@ async function quiet<T>(f: () => Promise<T>): Promise<T> {
 }
 
 // ── the world ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
-function world(): MemClient {
+function world(extra: Record<string, Row[]> = {}): MemClient {
   const mem = memSupabase({
     contacts: [
-      { id: C1, brokerage_id: B1, email: "pat.client@example.test", phone: "8505550101", contact_type: "buyer", deleted_at: null, opted_out_at: null },
-      { id: C2, brokerage_id: B2, email: "other.tenant@example.test", phone: "8505550102", contact_type: "buyer", deleted_at: null, opted_out_at: null },
-      { id: C_OPT, brokerage_id: B1, email: "opted.out@example.test", phone: null, contact_type: "buyer", deleted_at: null, opted_out_at: ago(5 * D) },
-      { id: C_POLL, brokerage_id: B1, email: "poll.me@example.test", phone: null, contact_type: "buyer", deleted_at: null, opted_out_at: null },
-      { id: C_REVOKE, brokerage_id: B1, email: "revoke.me@example.test", phone: null, contact_type: "buyer", deleted_at: null, opted_out_at: null },
-      // A HOUSEHOLD: two people, one shared inbox.
-      { id: C_HH1, brokerage_id: B1, email: "the.smiths@example.test", phone: null, contact_type: "buyer", deleted_at: null, opted_out_at: null },
-      { id: C_HH2, brokerage_id: B1, email: "the.smiths@example.test", phone: null, contact_type: "seller", deleted_at: null, opted_out_at: null },
-      { id: C_ERASE, brokerage_id: B1, email: "erase.me@example.test", phone: null, contact_type: "buyer", deleted_at: null, opted_out_at: null },
+      { id: C1, brokerage_id: B1, email: "pat.client@example.test", contact_type: "buyer", deleted_at: null, opted_out_at: null },
+      { id: C2, brokerage_id: B2, email: "other.tenant@example.test", contact_type: "buyer", deleted_at: null, opted_out_at: null },
+      { id: C_OPT, brokerage_id: B1, email: "opted.out@example.test", contact_type: "buyer", deleted_at: null, opted_out_at: ago(5 * D) },
+      { id: C_POLL, brokerage_id: B1, email: "poll.me@example.test", contact_type: "buyer", deleted_at: null, opted_out_at: null },
+      { id: C_REVOKE, brokerage_id: B1, email: "revoke.me@example.test", contact_type: "buyer", deleted_at: null, opted_out_at: null },
+      { id: C_ERASE, brokerage_id: B1, email: "erase.me@example.test", contact_type: "buyer", deleted_at: null, opted_out_at: null },
+      { id: C_VISIT, brokerage_id: B1, email: "visit.me@example.test", contact_type: "buyer", deleted_at: null, opted_out_at: null },
     ],
     agent_action_ledger: [], external_behavior: [], lead_idx_property_interactions: [], raw_scraped_leads: [], leads: [],
+    signal_reactivations: [], movement_signals: [], unified_lead_profile: [], movement_source_items: [],
     behavioral_signals: [], site_activity: [], website_visitors: [], person_identity_evidence: [], person_identities: [],
+    provider_monitors: [{ id: MON, brokerage_id: B1, market_id: M1, provider: "exa", provider_monitor_id: "mon-1", play_key: "public_request_assist", status: "active", cadence: null, webhook_secret_ciphertext: null, deliveries: 0 }],
+    lead_scraping_markets: [{ id: M1, brokerage_id: B1, name: "Pace", city: "Pace", state: "FL", zip_codes: ["32571"], counties: null, agent_id: null }],
+    ...extra,
   }, { unique: { agent_action_ledger: [["idempotency_key"]] }, uuidIds: true, stampCreatedAt: true })
-  // m687: `attempts integer NOT NULL DEFAULT 1` — the column default the live table applies (the ledger's re-claim is guarded on it;
-  // scripts/action-ledger-guard.ts models the same default).
+  // m687: `attempts integer NOT NULL DEFAULT 1` (scripts/action-ledger-guard.ts models the same default).
   const from = mem.from.bind(mem)
   ;(mem as any).from = (t: string) => {
     const b: any = from(t)
@@ -126,34 +131,48 @@ function world(): MemClient {
   return mem
 }
 const rows = (m: MemClient, t: string) => (m.tables[t] ?? []) as Row[]
+const market = { id: M1, brokerage_id: B1, name: "Pace", city: "Pace", state: "FL", zip_codes: ["32571"] }
 
 /** Counted seams for one scenario. */
-function seams(over: { integration?: any } = {}) {
-  const c = { respond: [] as any[], ingest: [] as any[], topic: [] as any[], movement: [] as any[], integrationReads: 0 }
+function seams(over: { integration?: any; respond?: any } = {}) {
+  const c = { respond: [] as any[], ingest: [] as any[], topic: [] as any[], integrationReads: 0 }
   const integration = over.integration ?? { status: "connected", ownerType: "brokerage" }
+  // A STATEFUL producer stand-in: the C35 key (the record's external event id, else source + record id) replays, like the real one.
+  const held = new Set<string>()
+  const ingest = async (p: any) => {
+    c.ingest.push(p)
+    let inserted = 0, replayed = 0
+    for (const r of p.records) {
+      const k = r.envelope?.externalEventId ?? `${p.source}|${r.sourceRecordId}`
+      if (held.has(k)) replayed++
+      else { held.add(k); inserted++ }
+    }
+    return { inserted, skipped_duplicate: replayed, skipped_not_viable: 0, skipped_territory: 0, skipped_refused: 0, skipped_stale: 0, skipped_rights: 0, replayed, envelope_columns_absent: 0, held_history: 0 }
+  }
+  const request = {
+    ingest,
+    loadKnown: async () => ({ sourceRecordIds: new Set(), personKeys: new Set(), propertyKeys: new Set(), priorProviderResults: new Map(), scope: { brokerageId: B1, includesPlatformPool: false } }),
+    findContact: async () => ({ contactId: null, error: null }),
+  }
   const deps: any = {
     now: NOW,
-    respond: async (_svc: any, input: any) => { c.respond.push(input); return { action: "isa_engagement", subjectClass: "contact", kind: "buying", reason: "seam: the ISA engaged" } },
-    ingest: async (p: any) => { c.ingest.push(p); return { inserted: p.records.length, skipped_duplicate: 0, skipped_not_viable: 0, skipped_territory: 0, skipped_refused: 0, skipped_stale: 0, skipped_rights: 0, replayed: 0, envelope_columns_absent: 0, held_history: 0 } },
+    respond: over.respond ?? (async (_svc: any, input: any) => { c.respond.push(input); return { action: "isa_engagement", subjectClass: "contact", kind: "buying", reason: "seam: the ISA engaged" } }),
     topicIntake: async (_db: any, args: any) => { c.topic.push(args); return { ok: true, inserted: 1, merged: 0, excluded: [], rows: [], strippedFields: 0, sameObservation: 0, errors: [] } },
-    recordMovement: async (_svc: any, input: any) => { c.movement.push(input); return { status: "recorded", id: "mv-1", evaluation: null } },
     integrationStatus: async () => { c.integrationReads++; return typeof integration === "function" ? integration() : integration },
-    publicRequestDeps: {
-      loadKnown: async () => ({ sourceRecordIds: new Set(), personKeys: new Set(), propertyKeys: new Set(), priorProviderResults: new Map(), scope: { brokerageId: B1, includesPlatformPool: false } }),
-      findContact: async () => ({ contactId: null, error: null }),
-    },
+    publicRequestDeps: request,
   }
-  return { c, deps }
+  return { c, deps, request }
 }
+const persons = (c: { ingest: any[] }) => c.ingest.flatMap((p: any) => p.records.filter((x: any) => x.envelope?.subjectKind === "person"))
 
-/** A scripted IDX provider (counted). */
+/** A scripted IDX provider at the client seam (counted). */
 function idxStub(modes: Array<"ok" | "outage" | "not_found">, items: any[]) {
   const s = { calls: 0 }
   const idx = {
     fetchLeadActivity: async (_email: string) => {
       s.calls++
       const m = modes.shift() ?? "ok"
-      if (m === "outage") return { status: "unavailable", error: "IDX Broker activity fetch failed (503)" }
+      if (m === "outage") return { status: "unavailable", error: "IDX Broker saved-property read failed (503)" }
       if (m === "not_found") return { status: "not_found" }
       return { status: "ok", items }
     },
@@ -176,49 +195,48 @@ function walk(dir: string, out: string[] = []): string[] {
 }
 const isUseServer = (src: string) => /^\s*["']use server["']/.test(src)
 const exportsFn = (src: string, fn: string) => new RegExp(`export\\s+(?:async\\s+)?function\\s+${fn}\\b|export\\s+(?:const|let)\\s+${fn}\\b|export\\s*\\{[^}]*\\b${fn}\\b`).test(src)
-/** The `.from("<table>").insert(` payloads in a stripped source (strings blanked only to find the call sites). */
-function insertSites(src: string, table: string): string[] {
-  const out: string[] = []
-  const re = new RegExp(`\\.from\\(\\s*["']${table}["']\\s*\\)\\s*\\.insert\\(`, "g")
-  for (const m of src.matchAll(re)) out.push(src.slice(m.index!, m.index! + 900))
-  return out
-}
+const insertSites = (src: string, table: string): string[] => [...src.matchAll(new RegExp(`\\.from\\(\\s*["']${table}["']\\s*\\)\\s*\\.insert\\(`, "g"))].map((m) => src.slice(m.index!, m.index! + 600))
 
 async function sectionS() {
   section("§S source rules (comment-stripped)")
   const files = [...walk("app"), ...walk("lib")]
-  const publicDoors = files.filter((f) => { const s = code(f); return isUseServer(s) && exportsFn(s, "trackExternalActivity") })
-  check(`S1 no "use server" file exports trackExternalActivity — a public door taking a caller-supplied visitor / interest (${files.length} files scanned)`, publicDoors.length === 0, publicDoors)
-  const spec = stripComments(`"use server"\n// export async function trackExternalActivity(\nexport async function trackExternalActivity(data: any) { return data }`)
-  check("S1 POSITIVE CONTROL: the finder sees a live public export (and not one inside a comment)", isUseServer(spec) && exportsFn(spec, "trackExternalActivity") && !exportsFn(stripComments(`"use server"\n// export async function trackExternalActivity(`), "trackExternalActivity"))
+  const src = new Map(files.map((f) => [f, code(f)] as const))
+  const publicDoors = files.filter((f) => { const s = src.get(f)!; return isUseServer(s) && exportsFn(s, "trackExternalActivity") })
+  check(`S1 no "use server" file exports trackExternalActivity (${files.length} files scanned)`, publicDoors.length === 0, publicDoors)
+  check("S1 POSITIVE CONTROL: the finder sees a live public export, not one in a comment", exportsFn(stripComments(`"use server"\nexport async function trackExternalActivity(d: any) { return d }`), "trackExternalActivity") && !exportsFn(stripComments(`"use server"\n// export async function trackExternalActivity(`), "trackExternalActivity"))
 
-  const writers = files.filter((f) => insertSites(code(f), "external_behavior").length > 0)
-  const li = insertSites(code("app/actions/lead-intelligence.ts"), "external_behavior")
-  const survivor = insertSites(code("lib/intent/external-activity.ts"), "external_behavior")
-  check("S2 external_behavior is written only by the survivor entry and the subjectless listing lane", writers.every((f) => f === "lib/intent/external-activity.ts" || f === "app/actions/lead-intelligence.ts") && survivor.length === 1, writers)
-  check("S2 the listing lane's external_behavior insert names NO person (no contact_id, no behavioral_signal_id)", li.length === 1 && li.every((p) => !/behavioral_signal_id|contact_id/.test(p.slice(0, p.indexOf("})") > 0 ? p.indexOf("})") : 600))), li.map((p) => p.slice(0, 200)))
-  check("S2 POSITIVE CONTROL: the finder sees an insert that names a visitor signal", /behavioral_signal_id/.test(insertSites(`x.from("external_behavior").insert({ behavioral_signal_id: s.id, source: "z" })`, "external_behavior")[0] ?? ""))
+  const writers = files.filter((f) => insertSites(src.get(f)!, "external_behavior").length > 0)
+  const li = src.get("app/actions/lead-intelligence.ts") ?? ""
+  const listing = /export async function scrapeExternalBehavior\([\s\S]*?\n}\n/.exec(li)?.[0] ?? ""
+  check("S2 external_behavior has NO writer left (fabricated visitor rows and the subjectless listing rows both retired)", writers.length === 0, writers)
+  check("S2 PARITY: the listing lane keeps both survivors — its property_intelligence insert and its RawData ingest", insertSites(listing, "property_intelligence").length === 1 && /ingestRawSourceBatch\(/.test(listing), listing.length)
+  check("S2 POSITIVE CONTROL: the finder sees an insert into the table", insertSites(`x.from("external_behavior").insert({ source: "z" })`, "external_behavior").length === 1)
 
-  const bs = code("lib/lead-intelligence/behavioral-summary.ts")
-  const extRead = /\.from\(\s*"external_behavior"\s*\)[\s\S]{0,400}?(\.eq\(\s*"contact_id"|\.in\(\s*"behavioral_signal_id")/.exec(bs)
-  check("S3 the behavioural reader reads external_behavior BY CONTACT (not through visitor signal ids) and pins the tenant", !!extRead && extRead[1].startsWith(".eq") && /extQuery\s*=\s*extQuery\.eq\(\s*"brokerage_id"/.test(bs) && !/\.in\(\s*"behavioral_signal_id"/.test(bs), extRead?.[0]?.slice(0, 200))
-  const ctrl = /\.from\(\s*"external_behavior"\s*\)[\s\S]{0,400}?(\.eq\(\s*"contact_id"|\.in\(\s*"behavioral_signal_id")/.exec(`supabase.from("external_behavior").select("x").in("behavioral_signal_id", ids)`)
-  check("S3 POSITIVE CONTROL: the rule recognises the signal-id read it retired", !!ctrl && ctrl[1].startsWith(".in"))
+  const bs = src.get("lib/lead-intelligence/behavioral-summary.ts") ?? ""
+  const readsExt = (s: string) => /\.from\(\s*["']external_behavior["']\s*\)/.test(s)
+  check("S3 the behavioural summary reads no external_behavior (no legitimate writer); it reads the IDX survivor by contact", !readsExt(bs) && /\.from\(\s*"lead_idx_property_interactions"\s*\)[\s\S]{0,300}?\.eq\(\s*"contact_id"/.test(bs))
+  check("S3 POSITIVE CONTROL: the rule recognises a read of the table", readsExt(`supabase.from("external_behavior").select("x")`))
 
-  const liCode = code("app/actions/lead-intelligence.ts")
-  const syncBody = /async function syncIDXBrokerActivity\([\s\S]*?\n}\n/.exec(liCode)?.[0] ?? ""
-  check("S4 the IDX sync walks the entry (syncConnectedIdxActivity) and inserts no IDX row itself", /syncConnectedIdxActivity\(/.test(syncBody) && insertSites(liCode, "lead_idx_property_interactions").length === 0, syncBody.slice(0, 200))
+  const syncBody = /async function syncIDXBrokerActivity\([\s\S]*?\n}\n/.exec(li)?.[0] ?? ""
+  check("S4 the IDX sync walks the entry (syncConnectedIdxActivity) and inserts no IDX row itself", /syncConnectedIdxActivity\(/.test(syncBody) && insertSites(li, "lead_idx_property_interactions").length === 0)
   check("S4 POSITIVE CONTROL: the finder sees a direct IDX insert", insertSites(`s.from("lead_idx_property_interactions").insert({ contact_id: c })`, "lead_idx_property_interactions").length === 1)
 
-  const idxc = code("lib/idxbroker-client.ts")
+  const idxc = src.get("lib/idxbroker-client.ts") ?? ""
   const fetchBody = /async fetchLeadActivity\([\s\S]*?\n  }\n/.exec(idxc)?.[0] ?? ""
   const swallows = (b: string) => /catch\s*\([^)]*\)\s*{[^}]*return\s*\[\s*\]/.test(b) || /if\s*\(\s*!\w+\.ok\s*\)[^}]*return\s*\[\s*\]/.test(b)
-  check("S5 the IDX client cannot turn an outage into an empty activity list (an outage is `unavailable`)", !!fetchBody && !swallows(fetchBody) && /status:\s*"unavailable"/.test(fetchBody) && !/async getLeadActivity\(/.test(idxc), fetchBody.slice(0, 160))
-  check("S5 POSITIVE CONTROL: the rule sees the old swallow", swallows(`try { x() } catch (error) { console.error(error); return [] }`))
+  check("S5 the IDX client calls only DOCUMENTED lead endpoints (/leads/lead, /leads/property) — no /leads/activity — and cannot swallow an outage",
+    !!fetchBody && /"\/leads\/lead"/.test(fetchBody) && /\/leads\/property\//.test(fetchBody) && !/leads\/activity/.test(idxc) && !swallows(fetchBody) && /status:\s*"unavailable"/.test(fetchBody), fetchBody.slice(0, 120))
+  check("S5 POSITIVE CONTROL: the rule sees the old swallow and the undocumented path", swallows(`try { x() } catch (error) { return [] }`) && /leads\/activity/.test(`this.request("/leads/activity", {})`))
 
-  const dsr = code("app/actions/privacy/data-subject-requests.ts")
-  check("S6 the data-subject request exports AND erases the connected-integration activity (fail closed)", /collectExternalActivityForSubject\(/.test(dsr) && /eraseExternalActivityForSubject\(/.test(dsr) && /if\s*\(\s*!externalErasure\.ok\s*\)/.test(dsr))
-  check("S6 POSITIVE CONTROL: the rule needs both calls", !(/collectExternalActivityForSubject\(/.test("eraseExternalActivityForSubject(x)") && /eraseExternalActivityForSubject\(/.test("eraseExternalActivityForSubject(x)")))
+  const dsr = src.get("app/actions/privacy/data-subject-requests.ts") ?? ""
+  check("S6 the data-subject request exports AND erases the source-derived activity (fail closed)", /collectExternalActivityForSubject\(/.test(dsr) && /eraseExternalActivityForSubject\(/.test(dsr) && /if\s*\(\s*!externalErasure\.ok\s*\)/.test(dsr))
+  check("S6 POSITIVE CONTROL: a file with neither call fails the rule", !/collectExternalActivityForSubject\(/.test("x()"))
+
+  const runner = src.get("lib/acquisition-plays/runner.ts") ?? ""
+  // Strings blanked too: a registry naming the play in a description is not a call site (CLAUDE.md §2).
+  const callers = files.filter((f) => f !== "lib/acquisition-plays/public-request.ts" && f !== "lib/intent/external-activity.ts" && /runPublicRequestPlay/.test(src.get(f)!) && /\brunPublicRequestPlay\s*\(/.test(blankStrings(src.get(f)!)))
+  check("S7 ONE entry for public posts: the runner (hunt + Exa webhook) calls admitPublicFirstPersonPosts and nothing else calls the play directly", /admitPublicFirstPersonPosts\(/.test(runner) && callers.length === 0, callers)
+  check("S7 POSITIVE CONTROL: the finder sees a direct play call, and not one named inside a string", /\brunPublicRequestPlay\s*\(/.test(blankStrings("await runPublicRequestPlay(svc, a)")) && !/\brunPublicRequestPlay\s*\(/.test(blankStrings('const d = "runPublicRequestPlay (persons)"')))
 }
 
 // ═══ §A — W157-19 ══════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -227,186 +245,263 @@ async function sectionA() {
   const X = await load("lib/intent/external-activity.ts")
   const mem = world()
   const { c, deps } = seams()
-  const showing = { id: "idx-act-1", mlsID: "MLS-1", address: "12 Gulf Breeze Pkwy, Pace, FL 32571", type: "showing_request", timeSpent: 40, timestamp: ago(3 * H), metadata: { id: "idx-act-1" } }
-  const { s, idx } = idxStub(["ok"], [showing])
+  const saved = { id: "idx-sp-1", mlsID: "MLS-1", type: "saved", timestamp: ago(3 * H), metadata: { propertyName: "Gulf Breeze" } }
+  const { s, idx } = idxStub(["ok"], [saved])
   const r = await quiet(() => X.syncConnectedIdxActivity(mem, { brokerageId: B1, contactId: C1, email: "pat.client@example.test", idx }, deps))
   const idxRows = rows(mem, "lead_idx_property_interactions")
-  check("W157-19 POSITIVE: the connected IDX showing request → ONE contact activity row, on this tenant, at the EVENT's time, with its evidence digest", r.synced === true && r.admitted === 1 && idxRows.length === 1 && idxRows[0].contact_id === C1 && idxRows[0].brokerage_id === B1 && idxRows[0].occurred_at === showing.timestamp && typeof idxRows[0].interaction_metadata?.provenance?.evidence_digest === "string" && idxRows[0].requested_showing === true, { r, idxRows })
-  check("W157-19 POSITIVE: explicit interest → ONE call to the life-change responder for THIS contact (the next useful action is decided now)", c.respond.length === 1 && c.respond[0].subject?.type === "contact" && c.respond[0].subject?.id === C1 && c.respond[0].brokerageId === B1 && c.respond[0].signalType === "buying_intent", c.respond)
+  check("W157-19 POSITIVE: a listing SAVED on the tenant's connected IDX → ONE contact activity row, this tenant, the EVENT's time, its evidence digest",
+    r.synced === true && r.admitted === 1 && idxRows.length === 1 && idxRows[0].contact_id === C1 && idxRows[0].brokerage_id === B1 && idxRows[0].occurred_at === saved.timestamp && typeof idxRows[0].interaction_metadata?.provenance?.evidence_digest === "string" && idxRows[0].saved === true, { r, idxRows })
+  check("W157-19 POSITIVE: explicit interest → ONE responder call for THIS contact (the next useful action is decided now)", c.respond.length === 1 && c.respond[0].subject?.id === C1 && c.respond[0].brokerageId === B1 && c.respond[0].source === "external_activity:connected_idx_event:idx_broker", c.respond)
   const led = rows(mem, "agent_action_ledger").filter((x) => x.action === "intent.external_activity.admit")
-  check("W157-19 RECEIPT: one ledger row, executed, provenance only (no address / email / text in the receipt)", led.length === 1 && led[0].status === "executed" && !JSON.stringify(led[0].detail ?? {}).includes("Gulf Breeze") && !JSON.stringify(led[0].detail ?? {}).includes("pat.client"), led.map((x) => ({ s: x.status, d: x.detail })))
-  check("W157-19 the provider was asked once", s.calls === 1, s)
-
-  // Replay (a webhook redelivery / the same event on the next poll) — the entry directly, twice more.
-  const ev = { family: "connected_idx_event", provider: "idx_broker", sourceRecordId: "idx-act-1", observedAt: showing.timestamp, activity: { kind: "showing_requested", propertyAddress: showing.address, mlsNumber: "MLS-1" }, subject: { identity: "self_identified", email: "pat.client@example.test" } }
+  check("W157-19 RECEIPT: one executed ledger row, provenance only (no email in the receipt)", led.length === 1 && led[0].status === "executed" && !JSON.stringify(led[0].detail ?? {}).includes("pat.client"), led.map((x) => x.status))
+  const ev = { family: "connected_idx_event", provider: "idx_broker", sourceRecordId: "idx-sp-1", observedAt: saved.timestamp, activity: { kind: "listing_saved", mlsNumber: "MLS-1" }, subject: { identity: "self_identified", email: "pat.client@example.test" } }
   const ver = { brokerageId: B1, verifiedBy: "integration_poll", integration: { provider: "idxbroker" }, contactId: C1 }
   const r2 = await quiet(() => X.trackExternalActivity(mem, ev, ver, deps))
-  check("W157-19 REPLAY: the same observed event again → `replayed`, no second row, no second responder call", r2.status === "replayed" && rows(mem, "lead_idx_property_interactions").length === 1 && c.respond.length === 1, { status: r2.status, code: r2.code })
+  check("W157-19 REPLAY: the same saved listing again → `replayed`, no second row, no second responder call", r2.status === "replayed" && rows(mem, "lead_idx_property_interactions").length === 1 && c.respond.length === 1 && s.calls === 1, r2.code)
 
-  // NEGATIVES
-  const before = { eb: rows(mem, "external_behavior").length, idx: rows(mem, "lead_idx_property_interactions").length, resp: c.respond.length, ingest: c.ingest.length }
-  const anon = await quiet(() => X.trackExternalActivity(mem, { family: "anonymous_site_activity", provider: "tenant_site", observedAt: ago(H), activity: { kind: "page_view", propertyAddress: "9 Oak St, Pace, FL 32571" }, subject: { identity: "cookie" } }, { brokerageId: B1, verifiedBy: "first_party_session" }, deps))
-  check("W157-19 NEGATIVE: an anonymous site visit → aggregate only — no person row, no Raw Lead, no responder", anon.route === "aggregate_only" && rows(mem, "external_behavior").length === before.eb && c.ingest.length === before.ingest && c.respond.length === before.resp, anon)
-  const permit = await quiet(() => X.trackExternalActivity(mem, { family: "property_record", provider: "socrata_permits", sourceRecordId: "PRM-77", observedAt: ago(2 * D), activity: { kind: "property_record", propertyAddress: "44 Elm Ave, Pace, FL", zip: "32571" }, subject: { identity: "name_only", name: "Robert Jones" } }, { brokerageId: B1, verifiedBy: "cron" }, deps))
-  const mv = c.movement[c.movement.length - 1]
-  check("W157-19 NEGATIVE: a neighbourhood permit naming a person → PROPERTY intelligence on the address, the name never stored, no buyer intent, no responder", permit.route === "property_intelligence" && mv?.subject?.type === "property" && !JSON.stringify(mv ?? {}).includes("Robert Jones") && c.respond.length === before.resp && rows(mem, "external_behavior").length === before.eb, { permit: permit.code, mv })
-  const hhIp = await quiet(() => X.trackExternalActivity(mem, { family: "authorized_partner_webhook", provider: "partner_x", sourceRecordId: "p-1", observedAt: ago(H), activity: { kind: "listing_saved", propertyAddress: "1 Bay Dr" }, subject: { identity: "household", email: "pat.client@example.test" } }, { brokerageId: B1, verifiedBy: "signed_webhook", integration: { provider: "partner_x" } }, deps))
-  check("W157-19 NEGATIVE: a household IP / household signal is never matched to an individual (refused, nothing written)", hhIp.status === "refused" && hhIp.code === "shared_identity_not_a_person" && rows(mem, "external_behavior").length === before.eb && c.respond.length === before.resp, hhIp)
-  const hhEmail = await quiet(() => X.trackExternalActivity(mem, { family: "connected_business_reply", provider: "gmail_connected", sourceRecordId: "msg-1", observedAt: ago(H), activity: { kind: "reply_stated_intent", side: "buyer" }, subject: { identity: "self_identified", email: "the.smiths@example.test" } }, { brokerageId: B1, verifiedBy: "integration_poll", integration: { provider: "gmail" } }, deps))
-  check("W157-19 NEGATIVE: an email two contacts share never picks the first person (refused)", hhEmail.status === "refused" && /share this email/.test(hhEmail.reason) && rows(mem, "external_behavior").length === before.eb, hhEmail)
-  const xt = await quiet(() => X.trackExternalActivity(mem, { ...ev, sourceRecordId: "idx-act-x", brokerageId: B1 } as any, { brokerageId: B1, verifiedBy: "integration_poll", integration: { provider: "idxbroker" }, contactId: C2 }, deps))
-  check("W157-19 NEGATIVE: another tenant's contact → refused, nothing written (tenant comes from the verifying door)", xt.status === "refused" && xt.code === "contact_not_in_tenant" && rows(mem, "lead_idx_property_interactions").length === before.idx, xt)
-  // POSITIVE CONTROL for the negatives: the SAME family with a person-capable identity on this tenant's contact IS admitted.
-  const ok = await quiet(() => X.trackExternalActivity(mem, { family: "connected_business_reply", provider: "gmail_connected", sourceRecordId: "msg-2", observedAt: ago(H), activity: { kind: "reply_stated_intent", side: "seller" }, subject: { identity: "self_identified", email: "pat.client@example.test" } }, { brokerageId: B1, verifiedBy: "integration_poll", integration: { provider: "gmail" } }, deps))
-  const ebRow = rows(mem, "external_behavior").find((x) => x.contact_id === C1)
-  check("W157-19 POSITIVE CONTROL: a reply from the contact's own address IS one contact activity (external_behavior, by contact, this tenant, event time) + one responder call", ok.status === "admitted" && !!ebRow && ebRow.brokerage_id === B1 && ebRow.occurred_at === ago(H) && ebRow.behavioral_signal_id === null && c.respond.length === before.resp + 1 && c.respond[c.respond.length - 1].signalType === "home_sale_interest", { ok: ok.code, ebRow })
+  const before = { idx: rows(mem, "lead_idx_property_interactions").length, resp: c.respond.length }
+  const cookie = await quiet(() => X.trackExternalActivity(mem, { ...ev, sourceRecordId: "x-1", subject: { identity: "cookie" } }, ver, deps))
+  const hh = await quiet(() => X.trackExternalActivity(mem, { ...ev, sourceRecordId: "x-2", subject: { identity: "household", email: "pat.client@example.test" } }, ver, deps))
+  check("W157-19 NEGATIVE: a cookie / a household signal is never matched to an individual (refused, nothing written)", cookie.code === "shared_identity_not_a_person" && hh.code === "shared_identity_not_a_person" && rows(mem, "lead_idx_property_interactions").length === before.idx && c.respond.length === before.resp, [cookie.code, hh.code])
+  const xt = await quiet(() => X.trackExternalActivity(mem, { ...ev, sourceRecordId: "x-3" }, { ...ver, contactId: C2 }, deps))
+  check("W157-19 NEGATIVE: another tenant's contact → refused, nothing written", xt.code === "contact_not_in_tenant" && rows(mem, "lead_idx_property_interactions").length === before.idx, xt.code)
+  const retired = ["user_submitted_property_search", "connected_business_reply", "authorized_partner_webhook", "licensed_vendor_event", "first_party_identified_visit", "anonymous_site_activity", "property_record"]
+  const ret: any[] = []
+  for (const f of retired) ret.push(await quiet(() => X.trackExternalActivity(mem, { ...ev, family: f, sourceRecordId: `r-${f}` }, ver, deps)))
+  check("W157-19 NO DOOR WITHOUT A CALLER: every retired family is refused and the refusal names where that activity IS handled", ret.every((x: any) => x.code === "source_not_allowed" && /handled by/.test(x.reason)) && rows(mem, "lead_idx_property_interactions").length === before.idx && c.respond.length === before.resp, ret.map((x: any) => x.reason.slice(0, 70)))
+  check("W157-19 POSITIVE CONTROL: the admitted family still admits (a new saved listing → one more row)", (await quiet(() => X.trackExternalActivity(mem, { ...ev, sourceRecordId: "idx-sp-2" }, ver, deps))).status === "admitted" && rows(mem, "lead_idx_property_interactions").length === before.idx + 1)
+
+  // A neighbourhood PERMIT page naming a person, through the public-post door → property / market intelligence, never a person.
+  const p = seams()
+  const permit = { id: "exa-permit-1", url: "https://permits.santarosa.fl.gov/records/BLD-2026-9911", title: "Building permit BLD-2026-9911", text: "Permit issued to Robert Jones for a roof replacement at 44 Elm Ave, Pace, FL. We are looking to buy a house soon.", author: null, publishedDate: ago(2 * D), highlights: null, extracted: null, publisher: "permits.santarosa.fl.gov" }
+  await quiet(() => X.admitPublicFirstPersonPosts(mem, { market, hunt: null, results: [permit], now: NOW }, p.deps))
+  check("W157-19 NEGATIVE: a neighbourhood permit naming a person → no person record, no responder (public record = market / property intelligence)", persons(p.c).length === 0 && p.c.respond.length === 0, p.c.ingest.map((x: any) => x.records.map((r: any) => r.envelope?.subjectKind)))
+
+  // ONE PATH FOR IDENTIFIED VISITS (lane 157I): the first-party watcher, never this entry.
+  const W = await load("lib/enrichment/first-party-intent-watcher.ts")
+  const vm = world({ website_visitors: [{ id: "wv-1", brokerage_id: B1, contact_id: C_VISIT, lead_id: null, last_seen_at: ago(H) }] })
+  const wc = { respond: [] as any[] }
+  const wdeps = { respond: async (_s: any, input: any) => { wc.respond.push(input); return { action: "isa_engagement", subjectClass: "contact", kind: "buying", reason: "seam" } }, dormancy: { staleDays: 30, lifetimeStaleDays: 90 } }
+  const w1 = await quiet(() => W.watchFirstPartyIntent(vm, B1, { now: NOW }, wdeps))
+  const w2 = await quiet(() => W.watchFirstPartyIntent(vm, B1, { now: new Date(NOW.getTime() + 15 * 60_000) }, wdeps))
+  const viaEntry = await quiet(() => X.trackExternalActivity(vm, { ...ev, family: "first_party_identified_visit", sourceRecordId: "wv-1" }, { ...ver, contactId: C_VISIT }, deps))
+  check("ONE PATH: one identified visit → exactly ONE Contact activity row (website_visitors) and ONE responder decision across two watcher ticks; the entry refuses it",
+    rows(vm, "website_visitors").length === 1 && wc.respond.length === 1 && wc.respond[0].subject?.id === C_VISIT && viaEntry.code === "source_not_allowed" && rows(vm, "external_behavior").length === 0 && rows(vm, "lead_idx_property_interactions").length === 0,
+    { routed: [w1.routed, w2.routed], replayed: w2.replayed, errors: [...w1.errors, ...w2.errors].slice(0, 3), respond: wc.respond.length, viaEntry: viaEntry.code })
 }
 
 // ═══ §B — W157-20 ══════════════════════════════════════════════════════════════════════════════════════════════════════════
 async function sectionB() {
-  section("§B W157-20 — a grounded first-person public post → ONE RawData candidate through the ONE producer")
+  section("§B W157-20 — a grounded first-person post → ONE RawData candidate through the ONE producer, from every caller")
   const X = await load("lib/intent/external-activity.ts")
-  const mem = world()
-  const { c, deps } = seams()
-  const ver = { brokerageId: B1, verifiedBy: "monitor_registry", market: { id: M1, name: "Pace", city: "Pace", state: "FL", zip_codes: ["32571"] } }
-  const post = { family: "public_first_person_post", provider: "exa", sourceRecordId: "exa-r-1", evidenceUrl: "https://www.reddit.com/r/Pensacola/comments/abc/buying_in_pace", observedAt: ago(2 * D), title: "Buying in Pace this year", text: "We are looking to buy a house in Pace, FL this year, any advice? Please email me at jane.buyer@example.test", activity: { kind: "public_statement" }, subject: { identity: "published_contact", author: "jane_b" } }
-  const r = await quiet(() => X.trackExternalActivity(mem, post, ver, deps))
-  const persons = c.ingest.flatMap((p: any) => p.records.filter((x: any) => x.envelope?.subjectKind === "person"))
-  check("W157-20 POSITIVE: one RawData candidate through the ONE producer (subject person, the author's own words and the source URL as proof)", r.route === "raw_data" && persons.length === 1 && persons[0].email === "jane.buyer@example.test" && (persons[0].envelope?.proofUrls ?? []).includes(post.evidenceUrl) && !!persons[0].envelope?.evidence?.quote, { r: r.code, reason: r.reason, persons: persons.length })
-  check("W157-20 POSITIVE: no agent visibility — no contact, no lead, no responder call; the next trigger is the promotion gate", rows(mem, "contacts").length === 8 && rows(mem, "leads").length === 0 && c.respond.length === 0 && r.nextTrigger?.kind === "raw_lead_promotion_gate", r.nextTrigger)
-  const ingestBefore = c.ingest.length
-  const competitor = { ...post, sourceRecordId: "exa-r-2", evidenceUrl: "https://www.facebook.com/groups/pace/posts/9", title: "Just sold!", text: "Just sold another one over asking! Thinking of selling? Call me at 850-555-0199, the #1 agent in Pace. Join our team!" }
-  const rc = await quiet(() => X.trackExternalActivity(mem, competitor, ver, deps))
-  check("W157-20 NEGATIVE: a competitor's post → the topic pool ONLY (zero RawData, zero responder)", rc.route === "topic_pool" && c.topic.length === 1 && c.ingest.length === ingestBefore && c.respond.length === 0, { rc: rc.code, topic: c.topic.length, ingest: c.ingest.length - ingestBefore })
-  const third = { ...post, sourceRecordId: "exa-r-3", text: "My neighbor Bob Jones told me he is selling his house in Pace soon, his email is bob.j@example.test", title: "neighbor selling" }
-  const rt = await quiet(() => X.trackExternalActivity(mem, third, ver, deps))
-  const thirdPersons = c.ingest.slice(ingestBefore).flatMap((p: any) => p.records.filter((x: any) => x.envelope?.subjectKind === "person"))
-  check("W157-20 NEGATIVE: a third party's post about a named person → no person record (never a Raw Lead), no responder", rt.route !== "raw_data" && thirdPersons.length === 0 && c.respond.length === 0, { rt: rt.code, reason: rt.reason })
-  const stale = { ...post, sourceRecordId: "exa-r-4", observedAt: ago(120 * D) }
-  const ingestBeforeStale = c.ingest.length
-  const rs = await quiet(() => X.trackExternalActivity(mem, stale, ver, deps))
-  check("W157-20 NEGATIVE: a 120-day-old post is history, not a person asking now — nothing ingested", rs.route !== "raw_data" && c.ingest.length === ingestBeforeStale && rs.evidence?.freshness === "expired", { rs: rs.code, f: rs.evidence?.freshness })
-  const unver = await quiet(() => X.trackExternalActivity(mem, { ...post, sourceRecordId: "exa-r-5" }, { brokerageId: B1, verifiedBy: "signed_webhook", market: ver.market }, deps))
-  check("W157-20 NEGATIVE: a post not from a registered monitor / the tenant's hunt is refused", unver.status === "refused" && unver.code === "post_source_unverified", unver.code)
+  const post = { id: "exa-r-1", url: "https://www.reddit.com/r/Pensacola/comments/abc/buying_in_pace", title: "Buying in Pace this year", text: "We are looking to buy a house in Pace, FL this year, any advice? Please email me at jane.buyer@example.test", author: "jane_b", publishedDate: ago(2 * D), highlights: ["We are looking to buy a house in Pace, FL this year, any advice? Please email me at jane.buyer@example.test"], extracted: null, publisher: "reddit.com" }
+  {
+    const mem = world()
+    const { c, deps } = seams()
+    const r = await quiet(() => X.admitPublicFirstPersonPosts(mem, { market, hunt: null, results: [post], now: NOW }, deps))
+    const ps = persons(c)
+    check("W157-20 POSITIVE: one RawData candidate (subject person, the author's quote, the URL as proof) through the ONE producer", ps.length === 1 && ps[0].email === "jane.buyer@example.test" && (ps[0].envelope?.proofUrls ?? []).includes(post.url) && !!ps[0].envelope?.evidence?.quote, { status: r.status, refused: r.refused })
+    check("W157-20 POSITIVE: no agent visibility — no contact, no lead, no responder call", rows(mem, "contacts").length === 7 && rows(mem, "leads").length === 0 && c.respond.length === 0)
+    const again = await quiet(() => X.admitPublicFirstPersonPosts(mem, { market, hunt: null, results: [post], now: new Date(NOW.getTime() + H) }, deps))
+    check("W157-20 REPLAY: the same post again → no second play run, no second candidate (the evidence digest's ledger claim)", persons(c).length === 1 && c.ingest.length === 1 && again.refused.some((x: any) => /already admitted/.test(x.why)), again.refused)
+    const competitor = { ...post, id: "exa-r-2", url: "https://www.facebook.com/groups/pace/posts/9", title: "Just sold!", text: "Just sold another one over asking! Thinking of selling? Call me at 850-555-0199, the #1 agent in Pace. Join our team!", highlights: null }
+    await quiet(() => X.admitPublicFirstPersonPosts(mem, { market, hunt: null, results: [competitor], now: NOW }, deps))
+    check("W157-20 NEGATIVE: a competitor's post → the topic pool ONLY (zero RawData, zero responder)", c.topic.length === 1 && c.ingest.length === 1 && c.respond.length === 0, { topic: c.topic.length, ingest: c.ingest.length })
+    const third = { ...post, id: "exa-r-3", text: "My neighbor Bob Jones told me he is selling his house in Pace soon, his email is bob.j@example.test", title: "neighbor selling", highlights: null }
+    const before = persons(c).length
+    await quiet(() => X.admitPublicFirstPersonPosts(mem, { market, hunt: null, results: [third], now: NOW }, deps))
+    check("W157-20 NEGATIVE: a third party's post about a named person → no person record, no responder", persons(c).length === before && c.respond.length === 0)
+    const stale = { ...post, id: "exa-r-4", publishedDate: ago(120 * D) }
+    const ib = c.ingest.length
+    const rs = await quiet(() => X.admitPublicFirstPersonPosts(mem, { market, hunt: null, results: [stale], now: NOW }, deps))
+    check("W157-20 NEGATIVE: a 120-day-old post (its own date, not the fetch day) is history — nothing ingested", c.ingest.length === ib && rs.refused.some((x: any) => /window/.test(x.why)), rs.refused)
+  }
+  {
+    // THROUGH THE REAL EXA WEBHOOK HANDLER (its signature, its registry row, its 7-day audit replay and its own receipt), into the
+    // REAL runner → the entry → the play. One monitor event delivered twice, then the same post under a NEW event id.
+    const mem = world()
+    const { c, request } = seams()
+    const M = await load("lib/providers/exa/monitors.ts")
+    const R = await load("lib/acquisition-plays/runner.ts")
+    const seen = new Set<string>()
+    const emit = async (i: any) => (seen.has(i.dedupeKey) ? { inserted: false, lifecycleEventId: "le-1" } : (seen.add(i.dedupeKey), { inserted: true, lifecycleEventId: "le-1" }))
+    const secret = "whsec-test"
+    const deliver = async (eventId: string) => {
+      const body = JSON.stringify({ id: eventId, type: "monitor.run.completed", data: { id: `run-${eventId}`, monitorId: "mon-1", output: { results: [{ ...post }] } } })
+      const t = Math.floor(NOW.getTime() / 1000)
+      const sig = `t=${t},v1=${createHmac("sha256", secret).update(`${t}.${body}`, "utf8").digest("hex")}`
+      return quiet(() => M.handleExaWebhookDelivery(mem, { rawBody: body, signatureHeader: sig, envSecret: secret }, { emit, now: NOW, nowSec: t, runPlays: (svc: any, a: any) => R.runEarlyOpportunityPlays(svc, a, { request }) }))
+    }
+    const d1 = await deliver("evt-1")
+    const d2 = await deliver("evt-1")
+    const d3 = await deliver("evt-2")
+    check("W157-20 WEBHOOK: the same monitor event delivered twice → ONE RawData candidate (the second is the handler's replay)", d1.status === 200 && d2.body?.replayed === true && persons(c).length === 1, { d1: d1.status, d2: d2.body })
+    check("W157-20 WEBHOOK: the same post under a NEW event id → the handler RUNS the plays again, and still ONE candidate (the entry's evidence digest, which the handler alone could not see)", d3.status === 200 && d3.body?.replayed === false && persons(c).length === 1 && c.ingest.length === 1, { d3: d3.body, ingest: c.ingest.length })
+    const admits = rows(mem, "agent_action_ledger").filter((x) => x.action === "intent.external_activity.admit")
+    check("W157-20 RECEIPT: one admission ledger row for the post, whichever door it came through", admits.length === 1 && admits[0].status === "executed", admits.map((x) => [x.status, x.outcome]))
+  }
+  {
+    const mem = world()
+    const { c, deps } = seams()
+    const pool = { ...market, brokerage_id: null }
+    const r = await quiet(() => X.admitPublicFirstPersonPosts(mem, { market: pool, hunt: null, results: [post], now: NOW }, deps))
+    check("W157-20 PLATFORM POOL: no tenant → no ledger claim; the candidate still walks the ONE producer, and the blind spot is SAID", persons(c).length === 1 && rows(mem, "agent_action_ledger").length === 0 && r.blindSpots.some((b: string) => /platform-pool/.test(b)))
+  }
 }
 
 // ═══ §C — CANARIES + RECOVERY ══════════════════════════════════════════════════════════════════════════════════════════════
 async function sectionC() {
-  section("§C canaries — cookie, breaking, duplicate, outage, revocation, platform key, undated, opt-out, tenant")
+  section("§C canaries — cookie, breaking, outage, revocation (with the REAL responder), platform key, undated, opt-out")
   const X = await load("lib/intent/external-activity.ts")
   {
     const mem = world()
     const { c, deps } = seams()
-    for (let i = 0; i < 5; i++) await quiet(() => X.trackExternalActivity(mem, { family: "anonymous_site_activity", provider: "tenant_site", sourceRecordId: `ck-${i}`, observedAt: ago(H), activity: { kind: "listing_viewed", propertyAddress: "5 Pine St" }, subject: { identity: "cookie" } }, { brokerageId: B1, verifiedBy: "first_party_session" }, deps))
-    check("CANARY a site cookie alone (five visits) → ZERO Raw Leads, zero person rows, zero responder calls", c.ingest.length === 0 && rows(mem, "raw_scraped_leads").length === 0 && rows(mem, "external_behavior").length === 0 && c.respond.length === 0)
+    const ev = { family: "connected_idx_event", provider: "idx_broker", observedAt: ago(H), activity: { kind: "listing_saved" }, subject: { identity: "cookie" } }
+    for (let i = 0; i < 5; i++) await quiet(() => X.trackExternalActivity(mem, { ...ev, sourceRecordId: `ck-${i}` }, { brokerageId: B1, verifiedBy: "integration_poll", integration: { provider: "idxbroker" }, contactId: C1 }, deps))
+    check("CANARY a site cookie alone (five events) → ZERO Raw Leads, zero person rows, zero responder calls", c.ingest.length === 0 && rows(mem, "raw_scraped_leads").length === 0 && rows(mem, "lead_idx_property_interactions").length === 0 && c.respond.length === 0)
   }
   {
-    const n = (ms: number) => X.normalizeExternalEvidence({ family: "topic_material", provider: "nextdoor_public", observedAt: ago(ms), activity: { kind: "topic_post" }, subject: { identity: "none" }, text: "BREAKING: new zoning plan for Pace" }, { brokerageId: B1, verifiedBy: "cron" }, NOW)
+    const n = (ms: number) => X.normalizeExternalEvidence({ family: "topic_material", provider: "nextdoor_public", observedAt: ago(ms), activity: { kind: "topic_post" }, subject: { identity: "none" }, text: "BREAKING: new zoning plan for Pace" }, { brokerageId: B1, verifiedBy: "territory_hunt" }, NOW)
     const old = n(90 * D), fresh = n(H)
-    check("CANARY 90-day-old chatter is never labelled 'breaking' (its own age, not the fetch day)", old.ok && old.evidence.freshness !== "breaking" && old.evidence.freshness === "expired", old.ok ? old.evidence.freshness : old)
-    check("CANARY POSITIVE CONTROL: one-hour-old chatter IS breaking", fresh.ok && fresh.evidence.freshness === "breaking", fresh.ok ? fresh.evidence.freshness : fresh)
+    check("CANARY 90-day-old chatter is never labelled 'breaking' (its own age, not the fetch day)", old.ok && old.evidence.freshness === "expired", old.ok ? old.evidence.freshness : old)
+    check("CANARY POSITIVE CONTROL: one-hour-old chatter IS breaking", fresh.ok && fresh.evidence.freshness === "breaking")
     const undated = X.normalizeExternalEvidence({ family: "connected_idx_event", provider: "idx_broker", activity: { kind: "listing_saved" }, subject: { identity: "self_identified" } }, { brokerageId: B1, verifiedBy: "integration_poll", contactId: C1 }, NOW)
-    check("CANARY undated evidence → research-only, lower confidence, no action", undated.ok && undated.evidence.freshness === "undated" && undated.evidence.confidence === "research_only" && undated.evidence.eligible_next_action === "research_only", undated.ok ? undated.evidence : undated)
+    check("CANARY undated evidence → research-only, lower confidence, no action", undated.ok && undated.evidence.freshness === "undated" && undated.evidence.confidence === "research_only" && undated.evidence.eligible_next_action === "research_only")
     const a = X.normalizeExternalEvidence({ family: "connected_idx_event", provider: "IDX_Broker", sourceRecordId: "e-9", observedAt: ago(D), activity: { kind: "listing_saved" }, subject: { identity: "self_identified" } }, { brokerageId: B1, verifiedBy: "integration_poll", contactId: C1 }, NOW)
     const b = X.normalizeExternalEvidence({ family: "connected_idx_event", provider: "idx_broker", sourceRecordId: "e-9", observedAt: ago(D), activity: { kind: "listing_saved" }, subject: { identity: "self_identified" } }, { brokerageId: B1, verifiedBy: "integration_poll", contactId: C1 }, new Date(NOW.getTime() + 5 * H))
-    const other = X.normalizeExternalEvidence({ family: "connected_idx_event", provider: "idx_broker", sourceRecordId: "e-9", observedAt: ago(D), activity: { kind: "listing_saved" }, subject: { identity: "self_identified" } }, { brokerageId: B2, verifiedBy: "integration_poll", contactId: C2 }, NOW)
-    check("CANARY the evidence digest is stable across fetch times and spellings of the provider, and differs by tenant", a.ok && b.ok && other.ok && a.evidence.evidence_digest === b.evidence.evidence_digest && a.evidence.evidence_digest !== other.evidence.evidence_digest && a.evidence.fetched_at !== b.evidence.fetched_at)
+    const o = X.normalizeExternalEvidence({ family: "connected_idx_event", provider: "idx_broker", sourceRecordId: "e-9", observedAt: ago(D), activity: { kind: "listing_saved" }, subject: { identity: "self_identified" } }, { brokerageId: B2, verifiedBy: "integration_poll", contactId: C2 }, NOW)
+    check("CANARY the evidence digest is stable across fetch times and provider spellings, and differs by tenant", a.ok && b.ok && o.ok && a.evidence.evidence_digest === b.evidence.evidence_digest && a.evidence.evidence_digest !== o.evidence.evidence_digest)
     const fields = ["source_family", "provider", "source_record_id", "evidence_url", "observed_at", "fetched_at", "source_updated_at", "confidence", "subject_class", "subject_id_or_null", "consent_rights", "freshness", "territory", "tenant", "eligible_next_action", "cost", "evidence_digest", "ttl_days"]
-    check("CANARY the normalized evidence carries every field the directive names (+ digest and TTL)", a.ok && fields.every((f) => f in a.evidence), a.ok ? fields.filter((f) => !(f in a.evidence)) : a)
+    check("CANARY the normalized evidence carries every field the directive names (+ digest and TTL)", a.ok && fields.every((f) => f in a.evidence))
   }
   {
     const mem = world()
     const { c, deps } = seams()
-    const ev = { family: "authorized_partner_webhook", provider: "partner_x", sourceRecordId: "wh-evt-1", observedAt: ago(2 * H), activity: { kind: "listing_saved", propertyAddress: "3 Bay Dr" }, subject: { identity: "verified_match", email: "pat.client@example.test" } }
-    const ver = { brokerageId: B1, verifiedBy: "signed_webhook", integration: { provider: "partner_x" } }
-    const r1 = await quiet(() => X.trackExternalActivity(mem, ev, ver, deps))
-    const r2 = await quiet(() => X.trackExternalActivity(mem, ev, ver, deps))
-    const r3 = await quiet(() => X.trackExternalActivity(mem, { ...ev }, ver, { ...deps, now: new Date(NOW.getTime() + 2 * H) }))
-    check("CANARY duplicate webhook (three deliveries) → ONE canonical signal: one row, one responder call", r1.status === "admitted" && r2.status === "replayed" && r3.status === "replayed" && rows(mem, "external_behavior").length === 1 && c.respond.length === 1, [r1.status, r2.status, r3.status, rows(mem, "external_behavior").length, c.respond.length])
-    const tenantRow = rows(mem, "external_behavior")[0]
-    const sneaky = await quiet(() => X.trackExternalActivity(mem, { ...ev, sourceRecordId: "wh-evt-2", brokerageId: B2, tenant: B2 } as any, ver, deps))
-    check("NEG a body field naming another tenant cannot move the row: the tenant is the verifying door's", tenantRow?.brokerage_id === B1 && sneaky.status === "admitted" && rows(mem, "external_behavior").every((x) => x.brokerage_id === B1))
-    const opt = await quiet(() => X.trackExternalActivity(mem, { ...ev, sourceRecordId: "wh-evt-3", subject: { identity: "verified_match", email: "opted.out@example.test" } }, ver, deps))
-    check("CANARY an opted-out contact → nothing new recorded about them, no responder", opt.status === "refused" && opt.code === "consent_revoked" && !rows(mem, "external_behavior").some((x) => x.contact_id === C_OPT), opt)
-    const old = await quiet(() => X.trackExternalActivity(mem, { ...ev, sourceRecordId: "wh-evt-4", observedAt: ago(60 * D) }, ver, deps))
-    check("CANARY a 60-day-old save is recorded as history only — no responder call today", old.status === "admitted" && old.arbiter === null && old.nextTrigger.kind === "next_observed_event" && c.respond.length === 2, { s: old.status, a: old.arbiter, n: c.respond.length })
-    const view = await quiet(() => X.trackExternalActivity(mem, { ...ev, sourceRecordId: "wh-evt-5", activity: { kind: "listing_viewed", propertyAddress: "3 Bay Dr" } }, ver, deps))
-    check("CANARY a single listing view is recorded, not chased (no responder); the next observed event re-decides", view.status === "admitted" && view.arbiter === null && c.respond.length === 2)
+    const ver = { brokerageId: B1, verifiedBy: "integration_poll", integration: { provider: "idxbroker" } }
+    const ev = { family: "connected_idx_event", provider: "idx_broker", observedAt: ago(2 * H), activity: { kind: "listing_saved" }, subject: { identity: "self_identified" } }
+    const opt = await quiet(() => X.trackExternalActivity(mem, { ...ev, sourceRecordId: "o-1" }, { ...ver, contactId: C_OPT }, deps))
+    check("CANARY an opted-out contact → nothing new recorded about them, no responder", opt.code === "consent_revoked" && rows(mem, "lead_idx_property_interactions").length === 0 && c.respond.length === 0)
+    const old = await quiet(() => X.trackExternalActivity(mem, { ...ev, sourceRecordId: "o-2", observedAt: ago(60 * D) }, { ...ver, contactId: C1 }, deps))
+    check("CANARY a 60-day-old save is recorded as history only — no responder call today", old.status === "admitted" && old.arbiter === null && old.nextTrigger.kind === "next_observed_event" && c.respond.length === 0)
   }
   {
-    // OUTAGE → CAPPED PENDING RETRY, never "no activity".
     const mem = world()
     const { c, deps } = seams()
     const { s, idx } = idxStub(["outage", "outage", "outage", "outage", "outage", "outage"], [])
     const seen: any[] = []
     for (let i = 0; i < 6; i++) seen.push(await quiet(() => X.syncConnectedIdxActivity(mem, { brokerageId: B1, contactId: C_POLL, email: "poll.me@example.test", idx }, deps)))
-    const statuses = seen.map((x) => x.poll)
-    const firstExhausted = statuses.indexOf("retry_exhausted")
-    check("RECOVERY an IDX outage is a PENDING RETRY — never 'no_idx_activity_found'", statuses[0] === "pending_retry" && !seen.some((x) => /no_idx_activity_found/.test(String(x.reason))), seen.map((x) => x.reason))
-    check("RECOVERY the retry is CAPPED: after the cap the cycle is HELD retry_exhausted and the provider is not asked again", firstExhausted > 0 && statuses.slice(0, firstExhausted).every((x) => x === "pending_retry") && statuses.slice(firstExhausted).every((x) => x === "retry_exhausted") && s.calls === firstExhausted, { statuses, calls: s.calls })
-    check("RECOVERY nothing was recorded or answered during the outage", rows(mem, "lead_idx_property_interactions").length === 0 && c.respond.length === 0)
-    const notFound = idxStub(["not_found"], [])
-    const nf = await quiet(() => X.syncConnectedIdxActivity(mem, { brokerageId: B1, contactId: C1, email: "pat.client@example.test", idx: notFound.idx }, deps))
-    check("RECOVERY POSITIVE CONTROL: a provider that ANSWERED 'no such registrant' is 'no activity' (a real answer)", nf.poll === "no_activity" && nf.reason === "no_idx_activity_found", nf)
+    const st = seen.map((x) => x.poll)
+    const first = st.indexOf("retry_exhausted")
+    check("RECOVERY an IDX outage is a PENDING RETRY — never 'no_idx_activity_found'", st[0] === "pending_retry" && !seen.some((x) => /no_idx_activity_found/.test(String(x.reason))))
+    check("RECOVERY the retry is CAPPED, then HELD retry_exhausted; the provider is not asked again", first > 0 && st.slice(0, first).every((x) => x === "pending_retry") && st.slice(first).every((x) => x === "retry_exhausted") && s.calls === first, { st, calls: s.calls })
+    check("RECOVERY nothing recorded or answered during the outage", rows(mem, "lead_idx_property_interactions").length === 0 && c.respond.length === 0)
   }
   {
-    // REVOCATION: a queued (pending) retry finds the integration revoked → no fetch, no derived action.
+    // REVOCATION, with the REAL life-change responder (only its engagement is a seam): the activity is admitted, the responder files
+    // its not-yet-acted signal; the integration is revoked; the next sync fetches nothing and RETRACTS that queued signal.
     const mem = world()
+    const A = await load("lib/ai-isa/followup-arbiter.ts")
     let live = true
-    const { c, deps } = seams({ integration: () => (live ? { status: "connected", ownerType: "brokerage" } : { status: "not_connected" }) })
-    const item = { id: "idx-r-1", address: "8 Sound Dr", type: "saved", timestamp: ago(H) }
-    const { s, idx } = idxStub(["outage", "ok"], [item])
+    const engaged: any[] = []
+    const realRespond = (svc: any, input: any) => A.respondToLifeChangeSignal(svc, input, { engage: async (p: any) => { engaged.push(p); return { success: false, reason: "seam: held for the next window" } } })
+    const { deps } = seams({ integration: () => (live ? { status: "connected", ownerType: "brokerage" } : { status: "not_connected" }), respond: realRespond })
+    // A signal another source derived (must survive) and one this source derived that was ALREADY acted on (history, stays).
+    mem.tables.signal_reactivations.push({ id: "sr-other", brokerage_id: B1, contact_id: C_REVOKE, signal_type: "equity_milestone", signal_data: { source: "equity_trigger" }, isa_reactivated: false })
+    mem.tables.signal_reactivations.push({ id: "sr-acted", brokerage_id: B1, contact_id: C_REVOKE, signal_type: "buying_intent", signal_data: { source: "external_activity:connected_idx_event:idx_broker" }, isa_reactivated: true })
+    const { s, idx } = idxStub(["ok", "ok"], [{ id: "idx-r-1", mlsID: "MLS-9", type: "saved", timestamp: ago(H) }])
     const first = await quiet(() => X.syncConnectedIdxActivity(mem, { brokerageId: B1, contactId: C_REVOKE, email: "revoke.me@example.test", idx }, deps))
+    const queued = rows(mem, "signal_reactivations").filter((x) => x.signal_data?.source === "external_activity:connected_idx_event:idx_broker" && x.isa_reactivated === false)
+    check("REVOCATION setup: the REAL responder filed one not-yet-acted signal derived from the IDX activity", first.admitted === 1 && queued.length === 1, { first, queued: queued.length, sr: rows(mem, "signal_reactivations").map((x) => [x.id, x.signal_data?.source, x.isa_reactivated]) })
     live = false
-    const retry = await quiet(() => X.syncConnectedIdxActivity(mem, { brokerageId: B1, contactId: C_REVOKE, email: "revoke.me@example.test", idx }, deps))
-    check("RECOVERY revoked integration: the queued retry is INELIGIBLE — no fetch, no row, no responder", first.poll === "pending_retry" && retry.poll === "integration_not_connected" && s.calls === 1 && rows(mem, "lead_idx_property_interactions").length === 0 && c.respond.length === 0, { first: first.poll, retry: retry.poll, calls: s.calls })
-    live = true
-    const again = await quiet(() => X.syncConnectedIdxActivity(mem, { brokerageId: B1, contactId: C_REVOKE, email: "revoke.me@example.test", idx }, deps))
-    check("RECOVERY POSITIVE CONTROL: reconnected, the same retry fetches and admits the activity once", again.poll === "fetched" && again.admitted === 1 && s.calls === 2 && c.respond.length === 1, { again, calls: s.calls })
-    const ev = { family: "connected_idx_event", provider: "idx_broker", sourceRecordId: "idx-r-2", observedAt: ago(H), activity: { kind: "listing_saved" }, subject: { identity: "self_identified" } }
-    live = false
-    const direct = await quiet(() => X.trackExternalActivity(mem, ev, { brokerageId: B1, verifiedBy: "integration_poll", integration: { provider: "idxbroker" }, contactId: C_REVOKE }, deps))
-    check("RECOVERY a revoked integration stops collection at the entry too (an event already in hand is not admitted)", direct.status === "refused" && direct.code === "integration_not_connected" && rows(mem, "lead_idx_property_interactions").length === 1, direct.code)
+    const after = await quiet(() => X.syncConnectedIdxActivity(mem, { brokerageId: B1, contactId: C_REVOKE, email: "revoke.me@example.test", idx }, { ...deps, now: new Date(NOW.getTime() + D) }))
+    const left = rows(mem, "signal_reactivations")
+    check("REVOCATION the integration is revoked → no fetch, and the queued signal derived from it is RETRACTED (it cannot fire as current)",
+      after.poll === "integration_not_connected" && after.retracted === 1 && s.calls === 1 && !left.some((x) => x.signal_data?.source === "external_activity:connected_idx_event:idx_broker" && x.isa_reactivated === false), { after, left: left.map((x) => x.id) })
+    check("REVOCATION POSITIVE CONTROL: another source's signal and the already-acted one stay; the dated activity row stays as history", left.some((x) => x.id === "sr-other") && left.some((x) => x.id === "sr-acted") && rows(mem, "lead_idx_property_interactions").length === 1)
   }
   {
     const mem = world()
     const { c, deps } = seams({ integration: { status: "connected", ownerType: "platform" } })
     const { s, idx } = idxStub(["ok"], [{ id: "p-1", type: "saved", timestamp: ago(H) }])
     const r = await quiet(() => X.syncConnectedIdxActivity(mem, { brokerageId: B1, contactId: C1, email: "pat.client@example.test", idx }, deps))
-    check("NEG the PLATFORM's IDX key is not the tenant's connected source — nothing fetched, nothing recorded", r.poll === "platform_feed_not_tenant" && s.calls === 0 && rows(mem, "lead_idx_property_interactions").length === 0 && c.respond.length === 0, r)
+    check("NEG the PLATFORM's IDX key is not the tenant's connected source — nothing fetched, nothing recorded", r.poll === "platform_feed_not_tenant" && s.calls === 0 && rows(mem, "lead_idx_property_interactions").length === 0 && c.respond.length === 0)
     const und = idxStub(["ok"], [{ id: "u-1", type: "saved", timestamp: null }])
-    const { deps: d2 } = seams()
-    const ru = await quiet(() => X.syncConnectedIdxActivity(world(), { brokerageId: B1, contactId: C1, email: "pat.client@example.test", idx: und.idx }, d2))
-    check("CANARY an IDX activity with no time of its own is research only — never stamped with now()", ru.researchOnly === 1 && ru.admitted === 0 && rows(G.__H.mem, "lead_idx_property_interactions").length === 0, ru)
+    const m2 = world()
+    const ru = await quiet(() => X.syncConnectedIdxActivity(m2, { brokerageId: B1, contactId: C1, email: "pat.client@example.test", idx: und.idx }, seams().deps))
+    check("CANARY an IDX save with no time of its own is research only — never stamped with now()", ru.researchOnly === 1 && ru.admitted === 0 && rows(m2, "lead_idx_property_interactions").length === 0)
   }
 }
 
 // ═══ §D — ERASURE ══════════════════════════════════════════════════════════════════════════════════════════════════════════
 async function sectionD() {
-  section("§D erasure — the subject's source-derived activity, inside the tenant only")
+  section("§D erasure — every source-derived person row, inside the tenant only, counted")
   const X = await load("lib/intent/external-activity.ts")
-  const V = await load("lib/privacy/visitor-data-erasure.ts")
-  const mem = world()
+  const mem = world({
+    leads: [{ id: L_ERASE, brokerage_id: B1, contact_id: C_ERASE }],
+  })
   const { deps } = seams()
-  const { idx } = idxStub(["ok"], [{ id: "e-1", type: "saved", address: "1 A St", timestamp: ago(H) }, { id: "e-2", type: "viewed", address: "2 B St", timestamp: ago(2 * H) }])
+  const { idx } = idxStub(["ok"], [{ id: "e-1", type: "saved", timestamp: ago(H) }, { id: "e-2", type: "saved", timestamp: ago(2 * H) }])
   await quiet(() => X.syncConnectedIdxActivity(mem, { brokerageId: B1, contactId: C_ERASE, email: "erase.me@example.test", idx }, deps))
-  await quiet(() => X.trackExternalActivity(mem, { family: "connected_business_reply", provider: "gmail_connected", sourceRecordId: "m-e", observedAt: ago(H), activity: { kind: "reply_stated_intent", side: "buyer" }, subject: { identity: "self_identified", email: "erase.me@example.test" } }, { brokerageId: B1, verifiedBy: "integration_poll", integration: { provider: "gmail" } }, deps))
-  // Another tenant's row on the same contact id must survive (a wrong-tenant delete matches nothing).
+  mem.tables.signal_reactivations.push({ id: "sr-1", brokerage_id: B1, contact_id: C_ERASE, signal_type: "buying_intent", signal_data: { source: "external_activity:connected_idx_event:idx_broker" }, isa_reactivated: false })
+  mem.tables.signal_reactivations.push({ id: "sr-lead", brokerage_id: B1, lead_id: L_ERASE, contact_id: null, signal_type: "buying_intent", signal_data: {}, isa_reactivated: true })
+  mem.tables.movement_signals.push({ id: "mv-contact", brokerage_id: B1, subject_type: "contact", contact_id: C_ERASE, lead_id: null })
+  mem.tables.movement_signals.push({ id: "mv-lead", brokerage_id: B1, subject_type: "lead", contact_id: null, lead_id: L_ERASE })
+  mem.tables.movement_signals.push({ id: "mv-property", brokerage_id: B1, subject_type: "property", contact_id: null, lead_id: null, property_address_key: "44 elm ave|32571" })
+  mem.tables.movement_source_items.push({ id: "msi-1", brokerage_id: B1, last_signal_id: "mv-contact" })
+  mem.tables.unified_lead_profile.push({ id: "ulp-1", brokerage_id: B1, contact_id: C_ERASE, lead_id: null, confidence_score: 70 })
+  // Another tenant's rows on the same ids must survive.
   mem.tables.lead_idx_property_interactions.push({ id: "foreign-1", contact_id: C_ERASE, brokerage_id: B2, interaction_type: "listing_saved" })
-  const before = rows(mem, "lead_idx_property_interactions").filter((x) => x.contact_id === C_ERASE && x.brokerage_id === B1).length
-  const collected = await X.collectExternalActivityForSubject(mem, { brokerageId: B1, contactIds: [C_ERASE] })
-  check("RIGHT TO KNOW: the subject's IDX activity is collected inside the tenant", collected.ok && (collected.rows.lead_idx_property_interactions ?? []).length === before && before === 2, collected)
-  const erased = await X.eraseExternalActivityForSubject(mem, { brokerageId: B1, contactIds: [C_ERASE] })
-  check("RIGHT TO DELETE: every IDX row of the subject in this tenant is deleted and COUNTED; another tenant's row survives", erased.ok && erased.deleted.lead_idx_property_interactions === 2 && rows(mem, "lead_idx_property_interactions").filter((x) => x.contact_id === C_ERASE).every((x) => x.brokerage_id === B2), erased)
-  const ve = await V.eraseVisitorDataForSubject(mem, { brokerageId: B1, contactIds: [C_ERASE], email: "erase.me@example.test" })
-  check("RIGHT TO DELETE: the survivor's contact-keyed external_behavior row is reached by the visitor erasure", ve.ok && ve.deleted.external_behavior === 1 && !rows(mem, "external_behavior").some((x) => x.contact_id === C_ERASE), ve)
+  mem.tables.movement_signals.push({ id: "mv-foreign", brokerage_id: B2, subject_type: "contact", contact_id: C_ERASE, lead_id: null })
+  const col = await X.collectExternalActivityForSubject(mem, { brokerageId: B1, contactIds: [C_ERASE] })
+  const n = (t: string) => (col.ok ? (col.rows[t] ?? []).length : -1)
+  check("RIGHT TO KNOW: IDX activity, derived signals (contact + lead), PERSON movement records and the scored profile are collected inside the tenant",
+    col.ok && n("lead_idx_property_interactions") === 2 && n("signal_reactivations") === 2 && n("movement_signals") === 2 && n("unified_lead_profile") === 1, col.ok ? Object.fromEntries(Object.entries(col.rows).map(([k, v]) => [k, (v as unknown[]).length])) : col)
+  const er = await X.eraseExternalActivityForSubject(mem, { brokerageId: B1, contactIds: [C_ERASE] })
+  check("RIGHT TO DELETE: each erased and COUNTED; the watcher pointer cleared first",
+    er.ok && er.deleted.lead_idx_property_interactions === 2 && er.deleted.signal_reactivations === 2 && er.deleted.movement_signals === 2 && er.deleted.unified_lead_profile === 1 && rows(mem, "movement_source_items")[0].last_signal_id === null, er)
+  check("RIGHT TO DELETE POSITIVE CONTROL: the PROPERTY movement record and another tenant's rows stay",
+    rows(mem, "movement_signals").some((x) => x.id === "mv-property") && rows(mem, "movement_signals").some((x) => x.id === "mv-foreign") && rows(mem, "lead_idx_property_interactions").some((x) => x.id === "foreign-1"))
+  // A delete that matches fewer rows than were found (a row vanished / a policy refused silently) fails CLOSED.
+  const m2 = world({ unified_lead_profile: [{ id: "ulp-2", brokerage_id: B1, contact_id: C_ERASE, lead_id: null }] })
+  const from = m2.from.bind(m2)
+  ;(m2 as any).from = (t: string) => { const b: any = from(t); if (t !== "unified_lead_profile") return b; const del = b.delete.bind(b); b.delete = () => del().eq("id", "nothing-matches"); return b }
+  const short = await X.eraseExternalActivityForSubject(m2, { brokerageId: B1, contactIds: [C_ERASE] })
+  check("NEG a delete that matches nothing resolves too — the erasure fails CLOSED instead of reporting success", !short.ok && /matched 0 of 1/.test(short.error), short)
   const none = await X.eraseExternalActivityForSubject(mem, { brokerageId: "", contactIds: [C_ERASE] })
   check("NEG an erasure with no tenant erases nothing (fail closed)", !none.ok)
 }
 
+// ═══ §E — IDX PARSER AGAINST THE DOCUMENTED SHAPES ═════════════════════════════════════════════════════════════════════════
+async function sectionE() {
+  section("§E IDX parser — documented endpoints; every unexpected shape is `unavailable`, never 'no activity'")
+  const I = await load("lib/idxbroker-client.ts")
+  const client = new I.IDXBrokerClient("test-key")
+  const asked: string[] = []
+  const script = (answers: Record<string, any>) => { G.__H.connector = (req: any) => { asked.push(req.path); const a = answers[req.path] ?? { ok: false, status: 503, data: null, error: "unscripted" }; return { headers: {}, drift: null, error: null, ...a } } }
+  script({ "/leads/lead": { ok: true, status: 200, data: [{ id: 42, email: "pat.client@example.test" }] }, "/leads/property/42": { ok: true, status: 200, data: { 7: { id: 7, propertyName: "Dream home", property: { idxID: "a001", listingID: "345678" }, created: "2026-11-20 10:00:00" } } } })
+  const ok = await client.fetchLeadActivity("pat.client@example.test")
+  check("§E documented shapes: lead by email → /leads/property/{leadID} → one saved listing with its listing id and its own created time", ok.status === "ok" && ok.items.length === 1 && ok.items[0].mlsID === "345678" && ok.items[0].timestamp === "2026-11-20 10:00:00" && ok.items[0].address === null && asked.includes("/leads/property/42") && !asked.some((p) => /activity/.test(p)), { ok, asked })
+  script({ "/leads/lead": { ok: true, status: 200, data: [{ id: 42 }] }, "/leads/property/42": { ok: true, status: 204, data: null } })
+  const none = await client.fetchLeadActivity("x@example.test")
+  check("§E 204 on the saved-property list = no saved listings (a real answer)", none.status === "ok" && none.items.length === 0)
+  script({ "/leads/lead": { ok: false, status: 204, data: null } })
+  check("§E 204 on the lead lookup = not found (IDX answered)", (await client.fetchLeadActivity("x@example.test")).status === "not_found")
+  script({ "/leads/lead": { ok: true, status: 200, data: [{ id: 1 }, { id: 2 }] } })
+  const two = await client.fetchLeadActivity("the.smiths@example.test")
+  check("§E two IDX leads on one email → refused (a shared address names no individual; never the first)", two.status === "refused")
+  script({ "/leads/lead": { ok: true, status: 200, data: "<html>maintenance</html>" } })
+  const weird = await client.fetchLeadActivity("x@example.test")
+  check("§E an unrecognised shape → `unavailable` WITH the reason (a capped retry), never 'no activity'", weird.status === "unavailable" && /unrecognised/.test(weird.error), weird)
+  script({ "/leads/lead": { ok: true, status: 200, data: [{ id: 42 }] }, "/leads/property/42": { ok: true, status: 200, data: [{ foo: 1 }] } })
+  const weird2 = await client.fetchLeadActivity("x@example.test")
+  check("§E a saved-property row with no id and no property → `unavailable`, not an empty success", weird2.status === "unavailable", weird2)
+  script({ "/leads/lead": { ok: false, status: 503, data: null, error: "upstream" } })
+  check("§E a 503 → `unavailable` (the poll holds a capped retry)", (await client.fetchLeadActivity("x@example.test")).status === "unavailable")
+}
+
 async function main() {
   console.log(`wave157-h-guard — ROOT=${ROOT}`)
-  for (const [name, fn] of [["§S", sectionS], ["§A", sectionA], ["§B", sectionB], ["§C", sectionC], ["§D", sectionD]] as Array<[string, () => Promise<void>]>) {
+  for (const [name, fn] of [["§S", sectionS], ["§A", sectionA], ["§B", sectionB], ["§C", sectionC], ["§D", sectionD], ["§E", sectionE]] as Array<[string, () => Promise<void>]>) {
     try { await fn() } catch (e) { check(`${name} ran to completion`, false, (e as Error)?.stack?.split("\n").slice(0, 4).join(" | ")) }
   }
   console.log(`\n${passed} passed, ${failed} failed`)
@@ -414,14 +509,14 @@ async function main() {
   if (failed) console.log(`FAILED:\n  - ${fails.join("\n  - ")}`)
   console.log([
     "BLIND SPOTS:",
-    "  · SIMULATED — in-memory Supabase; the IDX provider, the life-change responder, the RawData producer, the topic intake and the",
-    "    movement recorder are counted seams (the responder's own consent / DNC / engagement gates are proven by test:intent-driven-followup).",
-    "  · The REAL action ledger runs on the in-memory client; its 'unknown' (timed-out) claim path is not driven here.",
-    "  · Only the connected-IDX family has a production caller in this lane (enrichLeadData → syncIDXBrokerActivity). The partner-webhook,",
-    "    business-reply, vendor and identified-visit families are admitted by the entry but no live door calls them yet.",
-    "  · The public-post path drives the REAL runPublicRequestPlay; its production trigger stays the Exa monitor webhook, which calls the play",
-    "    directly (the same gates). Live IDX activity field names (id / created / action) are read from lib/idxbroker-client.ts, not live.",
-    "  · S1/S2 scan app/ and lib/ only (scripts/, workflows/ are not product doors).",
+    "  · SIMULATED — in-memory Supabase; the IDX transport, the topic intake, the RawData producer (a stateful stand-in keyed like C35) and",
+    "    the ISA engagement are counted seams. REAL: the action ledger, the public-request play, the runner, the Exa webhook handler, the",
+    "    first-party watcher, and (§C revocation) the life-change responder with its signal writer.",
+    "  · IDX: the endpoints and parameters are the DOCUMENTED ones (middleware.idxbroker.com api_data.js, read 2026-11-30); the docs give no",
+    "    example body for the saved-property list, so only id / propertyName / property.{idxID,listingID} / created / updated are read —",
+    "    UNVERIFIED against a live tenant account.",
+    "  · A platform-pool territory has no tenant ledger: a post redelivered there is held by the producer's statement key only (driven).",
+    "  · S1/S2/S7 scan app/ and lib/ only.",
   ].join("\n"))
   if (failed) process.exit(1)
 }

@@ -348,26 +348,17 @@ export async function buildPersonTimeline(params: Params): Promise<PersonTimelin
   }
 
   // ── 3. BEHAVIORAL SIGNALS — EXTENDED from lib/lead-intelligence/behavioral-summary.ts ─
-  // Never duplicated: this calls the one reader for external_behavior, IDX,
+  // Never duplicated: this calls the one reader for IDX,
   // nextdoor, google search and OSINT, and folds its rows into timeline events.
   let behavioralIntentScore = 0
   if (contactId) {
     const summary = await buildBehavioralIntentSummary(contactId, brokerageId, svc)
     behavioralIntentScore = summary.behavioralIntentScore
-    for (const r of summary.externalBehavior) {
-      events.push({
-        id: `ext-behavior:${contactId}:${r.occurredAt ?? r.scrapedAt ?? "undated"}:${r.activityType ?? "activity"}`,
-        type: "behavioral_signal",
-        // The event's own time (wave 157, 157H) — never the day it was fetched.
-        occurredAt: r.occurredAt,
-        summary: `External behavior: ${r.activityType ?? "activity"} via ${r.source ?? "unknown source"}${r.interestLevel ? ` (interest: ${r.interestLevel})` : ""}`,
-        sensitivity: "lead_desk_only",
-        detail: { source: r.source, propertyAddressesViewed: r.propertyAddressesViewed, location: r.location, viaZenrows: r.viaZenrows },
-      })
-    }
+    // TOMBSTONE (wave 157, 157H): the external_behavior fold stood here — that table has no legitimate writer left (see
+    // lib/lead-intelligence/behavioral-summary.ts); the connected-IDX activity folded just below is the survivor.
     for (const r of summary.idxInteractions) {
       events.push({
-        id: `idx:${contactId}:${r.occurredAt ?? Math.random()}`,
+        id: `idx:${contactId}:${r.occurredAt ?? "undated"}:${r.mlsNumber ?? r.propertyAddress ?? r.interactionType ?? "activity"}`,
         type: "behavioral_signal",
         occurredAt: r.occurredAt,
         summary: `IDX property interaction: ${r.interactionType ?? "activity"}${r.propertyAddress ? ` — ${r.propertyAddress}` : ""}`,

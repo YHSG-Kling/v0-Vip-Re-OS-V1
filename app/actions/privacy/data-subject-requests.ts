@@ -716,7 +716,7 @@ export async function fulfillDeleteRequestAction(requestId: string): Promise<
     ? `No contact record matched ${email} in this brokerage — nothing to anonymize. Transaction records retained per state real-estate retention rules.`
     : `${anonymizedRows.length} contact record(s) anonymized and verified (${piiFields.length} PII fields cleared per record). Transaction records retained per state real-estate retention rules.`)
     + ` Website visitor data: ${visitorRows} row(s) deleted.`
-    + ` Connected-integration activity: ${externalRows} row(s) deleted.`
+    + ` Source-derived activity (IDX activity, derived signals, movement records, scored profile): ${externalRows} row(s) deleted.`
 
   const { error: closeErr } = await svc
     .from("data_subject_requests")
