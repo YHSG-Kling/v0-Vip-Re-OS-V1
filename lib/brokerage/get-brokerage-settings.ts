@@ -15,6 +15,7 @@
 
 import { createServiceClient } from "@/lib/supabase/service"
 import type { ProviderName } from "@/lib/integrations/providers/catalog"
+import { normalizeStateCode } from "@/lib/offers/regional-closing-costs"
 
 // ─────────────────────────────────────────────────────────────
 // Types
@@ -326,34 +327,132 @@ export async function getAccountingProvider(
   return (await getBrokerageSettings(brokerageId)).accounting_provider
 }
 
+// ─────────────────────────────────────────────────────────────
+// THE ONE CANONICAL BROKERAGE STATE (wave 157, lane 157R.1 — owner ruling D03, 2026-11-30)
+//
+// "Verified canonical brokerage state for account; property's state and actual transaction jurisdiction determine
+//  forms/settlement roles; flag inconsistencies."
+//
+// THREE places carried "the brokerage's state" and nothing reconciled them (Wave 156 §12 item 7 — they disagreed in three of
+// four live tenants, and the only reader of the settings value was uncalled):
+//   · brokerages.state — the ACCOUNT RECORD (written by onboarding / the brokerage profile; read by almost every caller);
+//   · global_settings.additional_settings.primary_state — no writer in the product (hand-set JSON);
+//   · global_settings.additional_settings.compliance_levels.state_code — the same, for the state compliance rules.
+// RULING APPLIED: the account record is the ONE verified canonical state. The settings values are CANDIDATES only: when they
+// disagree with the record (or each other) the answer carries `inconsistent: true` and a plain-language `flag` naming every
+// value — never a silent pick. With no account state, ONE agreeing settings value is returned labelled `source: "settings"`
+// with a flag asking that it be verified on the account; disagreeing settings values with no record return NO state.
+// A brokerage's state is NEVER the jurisdiction of a deal when the property's state is known (resolveTransactionJurisdiction).
+//
+// SURVIVOR of lib/brokerage/get-required-state.ts (tombstoned in lib/brokerage/index.ts): its two readers of brokerages.state
+// had the same names as the two settings-only readers below and no callers; both now answer through this one reader.
+// ─────────────────────────────────────────────────────────────
+
+export type BrokerageStateSource = "brokerage_record" | "settings_primary_state" | "settings_compliance_state_code"
+
+export interface CanonicalBrokerageState {
+  /** The ONE state for the account, or null (none on file, or conflicting settings with no account record). */
+  state: string | null
+  /** Where `state` came from: the verified account record, or (unverified, flagged) the settings. */
+  source: "brokerage_record" | "settings" | null
+  /** true when two sources carry DIFFERENT states — the flag says which. */
+  inconsistent: boolean
+  /** Every value found, by source (normalized two-letter codes). */
+  candidates: Array<{ source: BrokerageStateSource; value: string }>
+  /** One plain sentence for a person when the answer is inconsistent or unverified; null when clean. */
+  flag: string | null
+  /** The account record could not be read (supabase refusal) — state is then null; nothing is guessed. */
+  readError: string | null
+}
+
+/** PURE. The canonical decision from the three raw values. */
+export function decideCanonicalBrokerageState(raw: { record: unknown; primaryState: unknown; complianceStateCode: unknown; readError?: string | null }): CanonicalBrokerageState {
+  const norm = (v: unknown) => (typeof v === "string" ? normalizeStateCode(v) : null)
+  const candidates: CanonicalBrokerageState["candidates"] = []
+  const rec = norm(raw.record), ps = norm(raw.primaryState), cs = norm(raw.complianceStateCode)
+  if (rec) candidates.push({ source: "brokerage_record", value: rec })
+  if (ps) candidates.push({ source: "settings_primary_state", value: ps })
+  if (cs) candidates.push({ source: "settings_compliance_state_code", value: cs })
+  const distinct = [...new Set(candidates.map((c) => c.value))]
+  const list = candidates.map((c) => `${c.value} (${c.source === "brokerage_record" ? "account record" : c.source === "settings_primary_state" ? "settings: primary state" : "settings: compliance state"})`).join(", ")
+  const readError = raw.readError ?? null
+  if (readError) return { state: null, source: null, inconsistent: false, candidates, flag: `The brokerage's state could not be read (${readError}) — nothing was assumed.`, readError }
+  if (rec) {
+    const inconsistent = distinct.length > 1
+    return { state: rec, source: "brokerage_record", inconsistent, candidates, flag: inconsistent ? `The brokerage's state disagrees between sources: ${list}. The account record (${rec}) is canonical — correct the other value.` : null, readError: null }
+  }
+  if (distinct.length === 1) return { state: distinct[0], source: "settings", inconsistent: false, candidates, flag: `The brokerage's account record has no state; the settings value ${distinct[0]} is used until it is verified on the account.`, readError: null }
+  if (distinct.length > 1) return { state: null, source: null, inconsistent: true, candidates, flag: `The brokerage's account record has no state and the settings disagree (${list}) — no state was picked. Set the state on the account.`, readError: null }
+  return { state: null, source: null, inconsistent: false, candidates, flag: null, readError: null }
+}
+
+type StateReadClient = { from: (table: string) => any }
+
 /**
- * The brokerage's primary operating state.
- *
- * Returns null if not configured — callers must guard:
- *   const state = await getPrimaryState(brokerageId)
- *   if (!state) throw new Error("Brokerage primary_state not configured")
+ * THE reader. Reads the account record and the settings candidates for ONE brokerage (tenant-keyed by id; the caller's client
+ * when given — a cron's service client, a proof's in-memory client — else the service client). Never throws. A refused account
+ * read is `readError` (state null); a refused or absent settings read leaves the settings candidates out.
+ */
+export async function readCanonicalBrokerageState(brokerageId: string, opts: { client?: StateReadClient } = {}): Promise<CanonicalBrokerageState> {
+  if (!brokerageId) return decideCanonicalBrokerageState({ record: null, primaryState: null, complianceStateCode: null })
+  let db: StateReadClient
+  try { db = opts.client ?? createServiceClient() } catch (e) { return decideCanonicalBrokerageState({ record: null, primaryState: null, complianceStateCode: null, readError: (e as Error)?.message ?? String(e) }) }
+  let record: unknown = null
+  try {
+    const { data, error } = await db.from("brokerages").select("state").eq("id", brokerageId).maybeSingle()
+    if (error) return decideCanonicalBrokerageState({ record: null, primaryState: null, complianceStateCode: null, readError: error.message ?? String(error) })
+    record = (data as { state?: unknown } | null)?.state ?? null
+  } catch (e) {
+    return decideCanonicalBrokerageState({ record: null, primaryState: null, complianceStateCode: null, readError: (e as Error)?.message ?? String(e) })
+  }
+  let primaryState: unknown = null, complianceStateCode: unknown = null
+  try {
+    const { data, error } = await db.from("global_settings").select("additional_settings").eq("brokerage_id", brokerageId).maybeSingle()
+    if (!error) {
+      const s = ((data as { additional_settings?: Record<string, unknown> | null } | null)?.additional_settings ?? null) as Record<string, any> | null
+      primaryState = s?.primary_state ?? null
+      complianceStateCode = s?.compliance_levels?.state_code ?? null
+    } else console.warn(`[settings-resolver] settings state candidates unreadable for ${brokerageId}: ${error.message}`)
+  } catch (e) { console.warn(`[settings-resolver] settings state candidates unreadable for ${brokerageId}:`, e) }
+  const out = decideCanonicalBrokerageState({ record, primaryState, complianceStateCode })
+  if (out.flag) console.warn(`[settings-resolver] brokerage ${brokerageId}: ${out.flag}`)
+  return out
+}
+
+/**
+ * PURE. The jurisdiction of ONE deal: the PROPERTY's state when known (D03 — it decides forms and settlement roles), else the
+ * brokerage's canonical state, labelled as such. A property state that differs from the brokerage's is NOT an inconsistency
+ * (brokerages close out of state); a brokerage fallback that is itself inconsistent or unverified carries its flag.
+ */
+export function resolveTransactionJurisdiction(input: { propertyState: unknown; brokerage: CanonicalBrokerageState | null }): { state: string | null; source: "property" | "brokerage_account" | null; flag: string | null } {
+  const prop = typeof input.propertyState === "string" ? normalizeStateCode(input.propertyState) : null
+  if (prop) return { state: prop, source: "property", flag: null }
+  const b = input.brokerage
+  if (b?.state) return { state: b.state, source: "brokerage_account", flag: `The property's state is not on file, so the brokerage's state (${b.state}) was used${b.flag ? ` — ${b.flag}` : "."}` }
+  return { state: null, source: null, flag: b?.flag ?? "Neither the property's state nor the brokerage's state is on file." }
+}
+
+/**
+ * The brokerage's ONE canonical state (readCanonicalBrokerageState). Returns null if none — callers must guard.
  */
 export async function getPrimaryState(
   brokerageId: string
 ): Promise<string | null> {
-  return (await getBrokerageSettings(brokerageId)).primary_state
+  return (await readCanonicalBrokerageState(brokerageId)).state
 }
 
 /**
- * The primary operating state with a hard guard.
- * Use this when state is required and absence is a fatal error.
+ * The canonical state with a hard guard: refuses when none is on file AND when the sources disagree (an inconsistent state is
+ * flagged, never silently used for a state-dependent operation).
  */
 export async function getRequiredPrimaryState(
   brokerageId: string
 ): Promise<string> {
-  const state = await getPrimaryState(brokerageId)
-  if (!state) {
-    throw new Error(
-      `[settings-resolver] Brokerage ${brokerageId} has no primary_state configured. ` +
-      `Set primary_state in global_settings.additional_settings before running state-dependent operations.`
-    )
+  const c = await readCanonicalBrokerageState(brokerageId)
+  if (!c.state || c.inconsistent) {
+    throw new Error(`[settings-resolver] Brokerage ${brokerageId}: ${c.flag ?? "no state is on file — set the state on the brokerage account before running state-dependent operations."}`)
   }
-  return state
+  return c.state
 }
 
 /** Whether closing is handled by title company, escrow, or attorney */

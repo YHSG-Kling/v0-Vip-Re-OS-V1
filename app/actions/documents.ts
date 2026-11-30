@@ -542,7 +542,7 @@ async function processDocumentWithAI(documentId: string, fileUrl: string, fileTy
     // Get document to get brokerage_id
     const { data: docRecord } = await supabase
       .from("client_documents")
-      .select("id, brokerage_id, contact_id")
+      .select("id, brokerage_id, contact_id, transaction_id, listing_id")
       .eq("id", documentId)
       .maybeSingle()
 
@@ -634,15 +634,27 @@ Use simple language, avoid jargon, and be reassuring.`,
     let signatureScan: any = null
     if (CONTRACT_TYPES.includes(classification.document_type)) {
       try {
-        // Resolve state from brokerage
+        // WAVE 157 (157R.1, ruling D03): the PROPERTY's state decides which state's signature rules apply to a contract — the
+        // deal's property_state, else the listing's state (both tenant-pinned), else the brokerage's ONE canonical state
+        // (labelled by the flag). This used to read brokerages.state alone, so an out-of-state deal was scanned against the
+        // office's state. The variable keeps its name for the rows below; it now holds the DOCUMENT's jurisdiction.
         let brokerageState: string | null = null
         if (docRecord?.brokerage_id) {
-          const { data: brokerage } = await supabase
-            .from("brokerages")
-            .select("state")
-            .eq("id", docRecord.brokerage_id)
-            .maybeSingle()
-          brokerageState = brokerage?.state ?? null
+          let propertyState: unknown = null
+          if (docRecord.transaction_id) {
+            const { data: tx, error: txErr } = await supabase.from("transactions").select("property_state").eq("id", docRecord.transaction_id).eq("brokerage_id", docRecord.brokerage_id).maybeSingle()
+            if (txErr) console.error(`[documents] the deal's property state could not be read: ${txErr.message}`)
+            propertyState = (tx as { property_state?: unknown } | null)?.property_state ?? null
+          }
+          if (!propertyState && docRecord.listing_id) {
+            const { data: li, error: liErr } = await supabase.from("listings").select("state").eq("id", docRecord.listing_id).eq("brokerage_id", docRecord.brokerage_id).maybeSingle()
+            if (liErr) console.error(`[documents] the listing's state could not be read: ${liErr.message}`)
+            propertyState = (li as { state?: unknown } | null)?.state ?? null
+          }
+          const { readCanonicalBrokerageState, resolveTransactionJurisdiction } = await import("@/lib/brokerage/get-brokerage-settings")
+          const j = resolveTransactionJurisdiction({ propertyState, brokerage: await readCanonicalBrokerageState(docRecord.brokerage_id, { client: supabase }) })
+          if (j.flag) console.warn(`[documents] ${documentId}: ${j.flag}`)
+          brokerageState = j.state
         }
 
         // Pull state requirements
