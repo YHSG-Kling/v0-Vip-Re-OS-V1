@@ -13,6 +13,7 @@ import { SettingsBatchMaintenancePanel } from "@/app/dashboard/settings/componen
 
 import { IsaAutoRespondSettings } from "@/app/components/isa/IsaAutoRespondSettings"
 import { HeldMessageWindowPanel } from "./components/held-message-window-panel"
+import { PrelistingPresellPanel } from "./components/prelisting-presell-panel"
 import { VoiceAccessSettings } from "@/app/components/settings/VoiceAccessSettings"
 import { LeadRoutingPanel } from "./components/lead-routing-panel"
 import { ShowingFinancialGatePanel } from "./components/showing-financial-gate-panel"
@@ -221,6 +222,9 @@ export function SettingsControlOSClient({
 
         {/* Wave 157 (157R.2, D08): how long a held outbound message waits for an approver before it expires (never sent). */}
         <HeldMessageWindowPanel />
+
+        {/* Pre-listing presell approvals + the optional postal kit (wave 157, lane 157M.3; owner rulings 5 + 7). */}
+        <PrelistingPresellPanel />
 
         {/* Voice Assistant Access — management-controlled staff expansion */}
         <VoiceAccessSettings />

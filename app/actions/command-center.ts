@@ -227,13 +227,43 @@ export async function setHeldSendExpiryDaysAction(input: { days: number }): Prom
  * seat sets the release modes; the postal-kit SPEND part additionally needs a seat that may obligate the brokerage to pay
  * (TENANT_COMMERCE_ADMIN_USER_TYPES). The tenant comes from the session, never the input. Versioned by mergeBrokerageSettings.
  */
-export async function getPrelistingPresellPolicyAction(): Promise<{ ok: true; policy: import("@/lib/listing-presentation/presell-policy").PresellPolicy; source: string } | { ok: false; error: string }> {
+export async function getPrelistingPresellPolicyAction(): Promise<{
+  ok: true
+  policy: import("@/lib/listing-presentation/presell-policy").PresellPolicy
+  defaults: import("@/lib/listing-presentation/presell-policy").PresellPolicy
+  source: string
+  /** The policy key's live version (0 = never changed); null = it could not be read. */
+  version: number | null
+  /** What THIS seat may change — answered by the same rule the save enforces, so the panel and the action agree. */
+  canEditReleaseMode: boolean
+  canEditPostalKit: boolean
+  /** The letter + postcard cost a kit's ceiling must cover, and what is still missing before any kit can be mailed. */
+  kitCostUsd: number
+  kitStillNeeded: string[]
+} | { ok: false; error: string }> {
   const actor = await requireApprover()
   if ("error" in actor) return { ok: false, error: actor.error }
   if (!actor.brokerageId) return { ok: false, error: "Your account has no brokerage." }
-  const { loadPresellPolicy } = await import("@/lib/listing-presentation/presell-policy")
-  const p = await loadPresellPolicy(createServiceClient(), actor.brokerageId)
-  return { ok: true, policy: p.policy, source: p.source }
+  const brokerageId: string = actor.brokerageId
+  const P = await import("@/lib/listing-presentation/presell-policy")
+  const svc = createServiceClient()
+  const p = await P.loadPresellPolicy(svc, brokerageId)
+  const { currentPolicyVersion } = await import("@/lib/kernel/tenant-policy")
+  const v = await currentPolicyVersion(svc, brokerageId, P.PRELISTING_PRESELL_POLICY_KEY)
+  const { TENANT_COMMERCE_ADMIN_USER_TYPES } = await import("@/lib/auth/resolve-user-role")
+  const { DIRECT_MAIL_PIECE_COST_USD } = await import("@/lib/vendor-governance/cost-normalizer")
+  const kitCostUsd = DIRECT_MAIL_PIECE_COST_USD.letter + DIRECT_MAIL_PIECE_COST_USD.postcard
+  const { routeMailFormat } = await import("@/lib/direct-mail/piece-type")
+  const letter = routeMailFormat("letter"), postcard = routeMailFormat("postcard")
+  const kitStillNeeded: string[] = []
+  if (!p.policy.postalKit.enabled) kitStillNeeded.push("turn the kit on and set a per-kit spending cap")
+  else if ((p.policy.postalKit.maxUsdPerKit ?? 0) < kitCostUsd) kitStillNeeded.push(`raise the per-kit cap to at least $${kitCostUsd.toFixed(2)} (a letter and a postcard)`)
+  if (!(letter.ok && letter.templates.templateId) && !(postcard.ok && postcard.templates.templateId)) kitStillNeeded.push("the platform's letter / postcard mail templates are not configured — nothing can be printed yet")
+  kitStillNeeded.push("for each seller: a verified mailing address, and a meeting far enough out that the kit arrives at least a day before it (up to 8 days in the mail)")
+  return {
+    ok: true, policy: p.policy, defaults: P.resolvePresellPolicy(null).policy, source: p.source, version: v.ok ? v.version : null,
+    canEditReleaseMode: true, canEditPostalKit: TENANT_COMMERCE_ADMIN_USER_TYPES.has(actor.role), kitCostUsd, kitStillNeeded,
+  }
 }
 
 export async function setPrelistingPresellPolicyAction(input: {
@@ -253,8 +283,9 @@ export async function setPrelistingPresellPolicyAction(input: {
   if (input.postalKit) {
     const { TENANT_COMMERCE_ADMIN_USER_TYPES } = await import("@/lib/auth/resolve-user-role")
     if (!TENANT_COMMERCE_ADMIN_USER_TYPES.has(actor.role)) return { ok: false, error: "Only a seat that may commit the brokerage's spend can turn the postal kit on or set its ceiling — nothing was saved." }
+    if (typeof input.postalKit.enabled !== "boolean") return { ok: false, error: "Say whether the postal kit is on or off — nothing was saved." }
     const cap = input.postalKit.maxUsdPerKit
-    if (input.postalKit.enabled && !(typeof cap === "number" && Number.isFinite(cap) && cap > 0)) return { ok: false, error: "A postal kit needs a per-kit ceiling in dollars — nothing was saved." }
+    if (input.postalKit.enabled && !(typeof cap === "number" && Number.isFinite(cap) && cap > 0)) return { ok: false, error: "A postal kit needs a per-kit spending cap in dollars, above zero — nothing was saved." }
     value.postal_kit = { enabled: input.postalKit.enabled === true, max_usd_per_kit: input.postalKit.enabled ? cap : null }
   } else {
     // The spend part is not the approver's to change: keep whatever the commerce seat recorded.
