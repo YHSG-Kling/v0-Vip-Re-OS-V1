@@ -795,7 +795,8 @@ export async function denyDSARRequestAction(params: {
 // then on no credential links them to a website session again), clears every
 // identifier-graph edge (sessions, visitor signals, the visitor-identify
 // evidence) and cancels the newsletter auto-enrollment an identification
-// produced. It deletes nothing (that is a delete request) and closes the request
+// produced (automatic sources only) and any sequence an identification started.
+// It deletes nothing (that is a delete request), never removes a suppression, and closes the request
 // only after every statement was counted. The product sells and shares no
 // visitor data with any third party; this is the conservative reading of the
 // opt-out — the final legal policy is counsel's.
@@ -836,7 +837,7 @@ export async function fulfillOptOutRequestAction(requestId: string): Promise<
 
     const summary = contactIds.length + leadIds.length === 0
       ? `No contact or lead matched ${email} in this brokerage — nothing to opt out. No visitor data is sold or shared.`
-      : `Opt-out applied to ${revoked.optOutRecorded} record(s): website recognition stopped; ${revoked.sessionsUnlinked} session(s) and ${revoked.signalsUnlinked} visitor signal(s) unlinked; ${revoked.evidenceDeleted} identification evidence row(s) removed; ${revoked.outreachCancelled} newsletter enrollment(s) that came from an identification cancelled (${revoked.outreachKept} the person subscribed to themselves kept). No visitor data is sold or shared.`
+      : `Opt-out applied to ${revoked.optOutRecorded} record(s): website recognition stopped; ${revoked.sessionsUnlinked} session(s) and ${revoked.signalsUnlinked} visitor signal(s) unlinked; ${revoked.evidenceDeleted} identification evidence row(s) removed; ${revoked.outreachCancelled} automatic newsletter enrollment(s) that came from an identification cancelled (${revoked.outreachKept} other subscription(s), including any the person made themselves, kept); ${revoked.sequencesCancelled} sequence enrollment(s) started by an identification cancelled. The suppression list was not reduced. No visitor data is sold or shared.`
     const { error: closeErr, count } = await svc
       .from("data_subject_requests")
       .update({ status: "fulfilled", fulfilled_at: new Date().toISOString(), fulfilled_by: auth.userId, response_summary: summary }, { count: "exact" })
