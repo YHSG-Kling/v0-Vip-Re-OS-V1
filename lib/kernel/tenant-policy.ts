@@ -182,6 +182,11 @@ export const TENANT_POLICY_SETTINGS_KEYS: Record<string, TenantPolicyDefinition>
   // lib/kernel/held-send-expiry.ts loadHeldSendExpiryPolicy (approveHeldSend, the expiry sweep, the approval queue). Written ONLY by
   // app/actions/command-center.ts setHeldSendExpiryDaysAction (an approver seat, session actor) through mergeBrokerageSettings.
   held_send_expiry:        { label: "Held message review window (days before an unreviewed held message expires — never sent)", store: "brokerage_settings.settings", defaultNote: "30 days (owner default); a tenant value is held to 7–90 days" },
+  // Wave 157 (157O.2; owner: "packets auto pass when everything matches"): { enabled: boolean, set_by, set_at } — whether an executed
+  // packet whose EVERY covered term was compared and agrees passes on the recorded deterministic decision with no person. Read ONLY
+  // through lib/kernel/compliance/representation-gate.ts readPacketAutoPassPolicy (absent = ON; unreadable = OFF, a person reviews);
+  // written ONLY by app/actions/compliance/representation-review.ts setPacketAutoPassAction (tenant admin, session actor).
+  packet_auto_pass:        { label: "Executed-packet auto-pass (every compared term agrees → passes without a reviewer)", store: "brokerage_settings.settings", defaultNote: "on — a packet whose every covered term agrees passes on the deterministic decision; any mismatch, missing or uncovered term is held for a person" },
   coming_soon_policy:      { label: "MLS coming-soon rules (permitted, max days, showings, MLS submission window — cited, compliance-attested)", store: "brokerage_settings.settings", defaultNote: "unknown — coming soon stays closed until a compliance approver records the MLS's published rule" },
   // Wave 157 (157N, owner D30): THE CLOSING-GIFT POLICY — { mode: budgeted_provider | manual, provider_vendor_id, payment_source,
   // per_gift_usd, period, period_cap_usd, approval_mode, approver_user_id, eligible_occasions, payor, lead_time_days,

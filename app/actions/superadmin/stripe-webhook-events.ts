@@ -60,7 +60,16 @@ export async function registerStripeWebhookEventsAction(endpoint: StripeWebhookE
   if (!auth.ok) return { ok: false, reason: "forbidden", error: auth.error }
   const ep = resolveEndpoint(endpoint)
   if (!ep) return { ok: false, reason: "forbidden", error: `Unknown webhook endpoint "${String(endpoint)}" — this app registers ${Object.keys(STRIPE_WEBHOOK_ROUTES).join(" and ")}.` }
-  const result = await syncStripeWebhookEvents({ apply: true, endpoint: ep })
+  // D22 (wave 157, lane 157O.2): changing the platform's Stripe endpoint is PRIVILEGED_HUMAN_CONTROLLED — this staff member's own session
+  // holding 'providers' with WRITE access, re-read at execution (lib/kernel/approval-tiers.ts). The dry run above is unchanged.
+  const { governPlatformSessionAct } = await import("@/lib/kernel/approval-tiers")
+  const governed = await governPlatformSessionAct(
+    "server_action:app/actions/superadmin/stripe-webhook-events.ts#registerStripeWebhookEventsAction", { type: "stripe_webhook_endpoint", id: null },
+    () => syncStripeWebhookEvents({ apply: true, endpoint: ep }),
+    { succeeded: (r) => r.ok, summarize: (r) => (r.ok ? { endpoint: ep, applied: r.applied, added: r.plan.missing } : { endpoint: ep, refused: r.reason }) },
+  )
+  if (!governed.ok) return { ok: false, reason: "forbidden", error: governed.error }
+  const result = governed.result
   await audit(auth, "stripe_webhook.events_registered", result.ok
     ? { endpoint: ep, webhookEndpointId: result.webhookEndpointId, url: result.url, before: result.before, after: result.after, added: result.plan.missing, applied: result.applied, livemode: result.livemode }
     : { endpoint: ep, refused: result.reason, error: result.error })

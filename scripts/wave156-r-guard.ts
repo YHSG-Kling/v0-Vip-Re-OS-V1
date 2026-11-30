@@ -120,6 +120,10 @@ function world(o: { offer?: Partial<Row>; doc?: Row; library?: Row[]; plan?: str
     user_role_assignments: [], teams: [], brokerages: o.plan === null ? [] : [{ id: B, plan_tier: o.plan ?? "brokerage" }],
     transactions: o.transactions ?? [], transaction_milestones: [], compliance_events: [], contacts: [{ id: CB, brokerage_id: B, first_name: "Bea", last_name: "Buyer", tc_user_id: null }],
     activities: [], contract_term_versions: [], listings: [],
+    // wave 157 (157O.2): these sections prove the PERSON's review path (form standing beside the reviewer, the deal's status line,
+    // the reviewer's approval), so the tenant's auto-pass switch is OFF here — with it ON (the owner's default) a fully matching packet
+    // passes with no reviewer, which scripts/wave157-o2-guard.ts §D proves.
+    brokerage_settings: [{ id: "00000000-0000-4000-8000-0000000157a2", brokerage_id: B, settings: { packet_auto_pass: { enabled: false } } }],
   }, { uuidIds: true, stampCreatedAt: true, refuse: o.refuse })
 }
 const seatOf = (userId: string, userType: string, agentId: string | null = null, brokerageId = B) => ({ userId, agentId, brokerageId, userType, isTenantPrincipal: false })

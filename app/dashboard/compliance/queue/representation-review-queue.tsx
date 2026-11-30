@@ -10,7 +10,7 @@ import { useEffect, useState } from "react"
 import Link from "next/link"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { listRepresentationReviewQueueAction } from "@/app/actions/compliance/representation-review"
+import { listRepresentationReviewQueueAction, getPacketAutoPassAction, setPacketAutoPassAction } from "@/app/actions/compliance/representation-review"
 import { RepresentationReviewPanel } from "./representation-review-panel"
 
 type Q = Awaited<ReturnType<typeof listRepresentationReviewQueueAction>>
@@ -22,8 +22,10 @@ export function RepresentationReviewQueue() {
   useEffect(() => { listRepresentationReviewQueueAction().then(setQ).catch(() => setQ({ success: false, error: "The review queue could not be loaded, so this is not an empty queue.", items: [] })) }, [])
   if (!q) return <p className="text-sm text-muted-foreground">Loading executed packets…</p>
   if (!q.success) return <p className="text-sm text-red-700">{q.error}</p>
-  if (q.items.length === 0) return <p className="text-sm text-muted-foreground py-4 text-center">No executed listing agreements or offers are waiting for review or repair.</p>
+  if (q.items.length === 0) return <><AutoPassSwitch /><p className="text-sm text-muted-foreground py-4 text-center">No executed listing agreements or offers are waiting for review or repair.</p></>
   return (
+    <>
+    <AutoPassSwitch />
     <ul className="divide-y">
       {q.items.map((it) => {
         const key = `${it.record}:${it.subjectId}`
@@ -47,5 +49,26 @@ export function RepresentationReviewQueue() {
         )
       })}
     </ul>
+    </>
+  )
+}
+
+/** wave 157 (157O.2): the tenant's auto-pass switch — shown to every reviewer seat, changeable only where the server says so. */
+function AutoPassSwitch() {
+  const [s, setS] = useState<Awaited<ReturnType<typeof getPacketAutoPassAction>> | null>(null)
+  const [msg, setMsg] = useState<string | null>(null)
+  useEffect(() => { getPacketAutoPassAction().then(setS).catch(() => setS({ ok: false, error: "The auto-pass setting could not be loaded." })) }, [])
+  if (!s) return null
+  if (!s.ok) return <p className="text-xs text-muted-foreground pb-2">{s.error}</p>
+  const flip = async () => {
+    const r = await setPacketAutoPassAction({ enabled: !s.enabled })
+    if (r.ok) { setS({ ...s, enabled: r.enabled }); setMsg(null) } else setMsg(r.error)
+  }
+  return (
+    <div className="flex items-center gap-2 pb-2 text-xs text-muted-foreground">
+      <span>Packets whose every compared term agrees {s.enabled ? "pass automatically" : "wait for a reviewer"}.</span>
+      {s.mayChange && <Button size="sm" variant="outline" onClick={flip}>{s.enabled ? "Turn off auto-pass" : "Turn on auto-pass"}</Button>}
+      {msg && <span className="text-red-700">{msg}</span>}
+    </div>
   )
 }
