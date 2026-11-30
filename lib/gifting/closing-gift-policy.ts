@@ -218,7 +218,9 @@ export interface PolicyGiftOrderFacts {
   narrow?: { amountCapUsd?: number | null; autoPay?: boolean | null }
   periodSpentUsd: number
   /** A named approver's approval of an exact amount for THIS gift — null when none. */
-  approval: { approvedBy: string; amountUsd: number; byAuthorizedApprover: boolean } | null
+  approval: { approvedBy: string; amountUsd: number; byAuthorizedApprover: boolean; /** Round 3: the end of the spending period the review item was proposed in — an approval after it is stale. */ expiresAt?: string | null } | null
+  /** The decision time (ISO) the expiry is judged against — the caller's clock, read once per decision. */
+  nowIso?: string
 }
 
 export type PolicyGiftOrderDecision =
@@ -253,6 +255,7 @@ export function decidePolicyGiftOrder(f: PolicyGiftOrderFacts): PolicyGiftOrderD
   if (f.periodSpentUsd + amountUsd > (p.periodCapUsd as number)) return { verdict: "refuse", code: "period_cap_exceeded", reason: `This ${p.period}'s closing-gift spend ($${f.periodSpentUsd.toFixed(2)} of $${(p.periodCapUsd as number).toFixed(2)}) leaves no room for a $${amountUsd.toFixed(2)} gift.` }
   if (f.approval) {
     if (!f.approval.byAuthorizedApprover) return { verdict: "refuse", code: "approver_not_authorized", reason: "The approval did not come from this account's named gift approver or principal." }
+    if (f.approval.expiresAt && f.nowIso && f.nowIso >= f.approval.expiresAt) return { verdict: "needs_review", amountUsd, reason: `That approval expired at the end of the ${p.period} it was proposed in (${f.approval.expiresAt.slice(0, 10)}) — the gift is proposed again at today's amount and needs a fresh approval.` }
     if (Math.round(f.approval.amountUsd * 100) !== Math.round(amountUsd * 100)) return { verdict: "needs_review", amountUsd, reason: `The approved amount ($${f.approval.amountUsd.toFixed(2)}) is not this gift's amount ($${amountUsd.toFixed(2)}) — it needs a fresh approval.` }
     return { verdict: "allow", amountUsd, approvalBasis: "explicit_approval" }
   }
@@ -292,6 +295,13 @@ export function decideAttestedGiftPurchase(f: {
   return { verdict: "needs_approval", reason: f.amountUsd > (p.perGiftUsd as number)
     ? `$${f.amountUsd.toFixed(2)} is over the $${(p.perGiftUsd as number).toFixed(2)} per-gift amount — the account's gift approver must approve it before it is booked.`
     : `$${f.amountUsd.toFixed(2)} would take this ${p.period}'s closing-gift spend past the $${(p.periodCapUsd as number).toFixed(2)} cap — the account's gift approver must approve it before it is booked.` }
+}
+
+/** PURE (round 3): the END of the spending period containing `at` — the natural expiry of an approval proposed then. */
+export function closingGiftPeriodEnd(period: ClosingGiftPeriod, at: Date): string {
+  const y = at.getUTCFullYear(), m = at.getUTCMonth()
+  const end = period === "year" ? new Date(Date.UTC(y + 1, 0, 1)) : period === "quarter" ? new Date(Date.UTC(y, m - (m % 3) + 3, 1)) : new Date(Date.UTC(y, m + 1, 1))
+  return end.toISOString()
 }
 
 /** PURE: the start of the current spending period (UTC) for a cap. */
