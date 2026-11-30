@@ -61,11 +61,32 @@ export async function GET(req: NextRequest) {
       }
     }
 
+    // WAVE 157 (157R.2, D08 / W157-32): HELD SENDS PAST THEIR REVIEW WINDOW EXPIRE DURABLY — one terminal row each (who: the
+    // deterministic rule; when; why: the tenant's window and the hold's age), never a send. The expired hold stays in the approval
+    // queue until a person re-drafts or dismisses it (lib/providers/dispatch.ts expireAgedHeldSends). Tenants are those with a hold
+    // older than the shortest window a tenant may set; each tenant's own window then decides.
+    let heldExpired = 0
+    try {
+      const { HELD_SEND_EXPIRY_MIN_DAYS } = await import("@/lib/kernel/held-send-expiry")
+      const now = new Date()
+      const { data: oldHolds, error: holdErr } = await supabase.from("agent_action_ledger").select("brokerage_id")
+        .eq("action", "comms.decision.wait").lte("created_at", new Date(now.getTime() - HELD_SEND_EXPIRY_MIN_DAYS * 86_400_000).toISOString()).limit(5000)
+      if (holdErr) errors.push(`held-send expiry read refused: ${holdErr.message}`)
+      const { expireAgedHeldSends } = await import("@/lib/providers/dispatch")
+      for (const brokerageId of Array.from(new Set(((oldHolds ?? []) as Array<{ brokerage_id: string | null }>).map((r) => r.brokerage_id).filter((b): b is string => !!b)))) {
+        const r = await expireAgedHeldSends(supabase, { brokerageId, now, trigger: "approval-push cron" })
+        heldExpired += r.expired
+        errors.push(...r.errors.map((e) => `${brokerageId}: ${e}`))
+      }
+    } catch (e: any) {
+      errors.push(`held-send expiry sweep: ${e?.message ?? String(e)}`)
+    }
+
     await recordCronSuccessAction({
-      context_id: contextId, records_processed: agentAlerts + managerEscalations,
-      metadata: { agentAlerts, managerEscalations, brokerages: brokerages.length, errors: errors.slice(0, 20) },
+      context_id: contextId, records_processed: agentAlerts + managerEscalations + heldExpired,
+      metadata: { agentAlerts, managerEscalations, heldExpired, brokerages: brokerages.length, errors: errors.slice(0, 20) },
     }).catch(() => {})
-    return NextResponse.json({ ok: true, agentAlerts, managerEscalations, brokerages: brokerages.length, errors: errors.length })
+    return NextResponse.json({ ok: true, agentAlerts, managerEscalations, heldExpired, brokerages: brokerages.length, errors: errors.length })
   } catch (e: any) {
     await recordCronFailureAction({ context_id: contextId, error: e, stage: "main-processing" }).catch(() => {})
     return NextResponse.json({ ok: false, error: e?.message ?? String(e), errors }, { status: 500 })
