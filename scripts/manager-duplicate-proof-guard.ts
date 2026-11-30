@@ -272,7 +272,7 @@ export const DUPLICATE_ACTION_LEDGER: Readonly<Record<string, LedgerRow>> = {
       retired_with_tombstone: "workflows.ts — tombstone names app/actions/ai-communication-hub.ts:54",
       guards_rerun: RERUN + " — wave 155 lane 155R29: its own guard scripts/wave155-uncalled-platform-doors-guard.ts holds the no-call-site + tombstone rule",
     } }] },
-  submitVendorInvoice: { verdict: "kept", class: "money_legal", survivor: null, dependency: "vendor-payments.ts:297 flips an existing invoice draft → submitted (0 importers); multi-persona.ts:1967 creates an invoice from a booking (vendor bookings panel). Different money operations — Finance." },
+  submitVendorInvoice: { verdict: "kept", class: "money_legal", survivor: null, dependency: "vendor-payments.ts submitVendorInvoice flips an existing invoice draft → submitted (wave 157: wired on the vendor charges / bills panels for drafts, leadership or the raising agent, draft only); multi-persona.ts:1967 creates an invoice from a booking (vendor bookings panel). Different money operations — Finance." },
   unsaveProperty: { verdict: "kept", class: "both_wired", survivor: null, dependency: "idx-search.ts:340 (persona properties dashboard) and smart-insights.ts:888 (portal property detail)." },
   updateSocialPost: { verdict: "retired", retiredTwins: [{
     twin: "app/actions/social-publishing.ts", survivor: "app/actions/social-media-automation.ts:1360",

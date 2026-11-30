@@ -31,7 +31,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { FileText, Loader2 } from "lucide-react"
-import { issueVendorCharge, markVendorChargePaid } from "@/app/actions/vendor-payments"
+import { issueVendorCharge, markVendorChargePaid, submitVendorInvoice } from "@/app/actions/vendor-payments"
 
 export interface ChargeableVendor {
   id: string
@@ -127,6 +127,23 @@ export function VendorChargesPanel({
       setDescription("")
       setAmount("")
       setNotes("")
+      router.refresh()
+    })
+  }
+
+  // D26 (wave 157, lane 157O.3): a DRAFT charge — one issueVendorCharge drafted but could not issue — is issued here through
+  // the gated submit door (leadership, or the agent who raised it; draft only; the vendor is told; one receipt). The server's
+  // refusal is shown verbatim and the draft stays for another try.
+  function handleSubmitDraft(invoiceId: string) {
+    setMessage(null)
+    setError(null)
+    startTransition(async () => {
+      const res = await submitVendorInvoice(invoiceId)
+      if (!res.success) {
+        setError(res.error ?? "The draft was not issued")
+        return
+      }
+      setMessage("Charge issued — the vendor has been notified.")
       router.refresh()
     })
   }
@@ -273,9 +290,15 @@ export function VendorChargesPanel({
                       ))}
                     </SelectContent>
                   </Select>
-                  <Button size="sm" onClick={() => handleMarkPaid(inv.id)} disabled={isPending}>
-                    {isPending ? "Saving..." : "Mark paid"}
-                  </Button>
+                  {inv.status === "draft" ? (
+                    <Button size="sm" variant="outline" onClick={() => handleSubmitDraft(inv.id)} disabled={isPending}>
+                      {isPending ? "Saving..." : "Issue draft"}
+                    </Button>
+                  ) : (
+                    <Button size="sm" onClick={() => handleMarkPaid(inv.id)} disabled={isPending}>
+                      {isPending ? "Saving..." : "Mark paid"}
+                    </Button>
+                  )}
                 </div>
               </div>
             ))}
