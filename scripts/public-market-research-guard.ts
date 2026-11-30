@@ -67,9 +67,17 @@ async function main() {
   check("the directive's research subjects are asked (employer, WARN, base/campus/infrastructure, zoning, inventory, rents, cost shifts, questions)", themesCovered.every((w) => qs.some((q) => q.query.toLowerCase().includes(w.toLowerCase()))), themesCovered.filter((w) => !qs.some((q) => q.query.toLowerCase().includes(w.toLowerCase()))).join(","))
 
   section("B. normalizer — a cited evidence record, no identity")
+  // THE FIXTURE'S DATE IS RELATIVE TO THE RUN, NEVER A CALENDAR DATE. It was "2026-10-30". The producer keeps a `market`
+  // observation for 30 days and judges that against the real clock, so on 2026-11-30 it — correctly — began refusing
+  // this page as stale, and three checks in section C went red because a month had passed, not because anything
+  // changed. A fixed date in a freshness fixture is a waypoint (CLAUDE.md §2): true for a while, then false forever.
+  // Two days ago is inside every window below (30 / 90 / 180); the refusal that bit is asserted on its own in section C.
+  const DAY_MS = 86_400_000
+  const dayIso = (daysAgo: number): string => `${new Date(Date.now() - daysAgo * DAY_MS).toISOString().slice(0, 10)}T00:00:00Z`
+  const PUBLISHED = dayIso(2)
   const page = {
-    id: "exa-abc123", url: "https://www.pnj.com/story/money/2026/10/30/navy-expansion-pensacola/", title: "Navy base expansion brings 1,200 jobs to Pensacola",
-    author: "Jane Q. Doe", publishedDate: "2026-10-30T00:00:00Z",
+    id: "exa-abc123", url: `https://www.pnj.com/story/money/${PUBLISHED.slice(0, 10).split("-").join("/")}/navy-expansion-pensacola/`, title: "Navy base expansion brings 1,200 jobs to Pensacola",
+    author: "Jane Q. Doe", publishedDate: PUBLISHED,
     text: "Posted by janeq_pcola. Contact jane.doe@example.org or 850-555-0142. The Navy announced an expansion that brings 1,200 jobs to the area. " + "x".repeat(2000),
     highlights: ["The Navy announced an expansion that brings 1,200 jobs to the area; housing demand near the base is expected to rise. " + "y".repeat(600)],
   }
@@ -103,6 +111,18 @@ async function main() {
     return days("market") === 30 && days("anonymous_question") === 90 && days("job_civic_event") === 180
   })(), JSON.stringify(rows.map((x) => [x.subject_kind, x.signal_at, x.ttl_expires_at])))
   check("no row carries a name, email, phone or handle", !PERSON_RE.test(JSON.stringify(rows)) && rows.every((x) => !x.first_name && !x.last_name && !x.email && !x.phone))
+  {
+    // The rule the fixed date ran into, stated as a rule: the same producer refuses a market article past its window.
+    const staleDb = memSupabase({ raw_scraped_leads: [], scraper_executions: [], lifecycle_events: [], lead_scraping_markets: [] }, { unique: { raw_scraped_leads: [["idempotency_key"]] } })
+    const batch = (id: string, daysAgo: number) => ingestRawSourceBatch({ brokerageId: T1, marketId: MARKET, source: "exa_buyer_intent", sourceFamily: "social_intent", sourceChannel: "exa", executionId: `exec-${id}`, marketGeo: { city: "Pensacola", state: "FL", zip_codes: [] }, client: staleDb as never,
+      records: [exa.normalizeExaResult({ ...page, id: `exa-${id}`, url: `https://example-news.com/pensacola-rents-${id}`, title: "Pensacola rents rise 4% as inventory tightens", publishedDate: dayIso(daysAgo) } as never, market, "market")] })
+    const old = await batch("m-old", 31)
+    const fresh = await batch("m-fresh", 29)
+    check("a `market` article published 31 days before the run is REFUSED as stale by the one producer (nothing inserted, reason market_article)",
+      old.inserted === 0 && old.skipped_stale === 1 && old.skipped_stale_reasons.market_article === 1, JSON.stringify(old))
+    check("POSITIVE CONTROL: the same article published 29 days before the run is kept (the window is 30 days, not 'anything recent')",
+      fresh.inserted === 1 && fresh.skipped_stale === 0 && ((staleDb as any).tables.raw_scraped_leads as any[]).length === 1, JSON.stringify(fresh))
+  }
   const replay = await ingestRawSourceBatch({ brokerageId: T1, marketId: MARKET, source: "exa_buyer_intent", sourceFamily: "social_intent", sourceChannel: "exa", records: [question], executionId: "exec-2", marketGeo: { city: "Pensacola", state: "FL", zip_codes: [] }, client: db as never })
   check("a replayed page is ONE observation (the vendor event id anchors the key)", replay.inserted === 0 && replay.replayed === 1 && rows.length === 3, JSON.stringify(replay))
   check("the Lead door refuses every evidence kind (canary 8: an anonymous question never creates a person)", [...EVIDENCE].every((k) => cle.subjectKindLeadProblem(k) !== null))
