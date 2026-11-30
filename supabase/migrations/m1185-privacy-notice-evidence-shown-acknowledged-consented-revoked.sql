@@ -1,5 +1,4 @@
--- WRITTEN, NOT APPLIED (wave 157, lane 157R.2) — the integrator applies it (additive: four nullable columns, three CHECKs, one
--- partial unique index on privacy_acceptances; one CHECK widened on platform_contract_templates). No owner-privileged statement.
+-- APPLIED LIVE 2026-11-30 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) (wave 157, lane 157R.2) — applied by the integrator (additive: four nullable columns, two CHECKs and one partial unique index on privacy_acceptances, which held 0 rows; one CHECK widened on platform_contract_templates to admit privacy_notice; read back: 15 columns, both CHECKs and the index present).
 --
 -- m1185 — PRIVACY NOTICE EVIDENCE KEEPS THE LEGAL DISTINCTION (owner ruling D07: "Versioned privacy notice / acknowledgment / consent
 -- evidence, with correct legal distinction and revocation"). Wave 156 §12 item 11: privacy_acceptances had NO writer, and its one
