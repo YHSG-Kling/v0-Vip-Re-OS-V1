@@ -19,6 +19,10 @@
  *      the AI service identity posts nothing. The credential-refresh CRON (the low-risk auto-action) runs on its policy with no person
  *      and records the actual result; a wrong cron secret records nothing. markNotificationRead marks ONLY the session's own row. The
  *      tenant helper path: a principal's act runs ONCE carrying its ledger decision; another tenant / an expired decision run nothing.
+ *   E. (round 2) THE SIX REMAINING DOORS, DRIVEN: provider test, reception bind, social connect, Stripe register, subscriber resend,
+ *      signal replay. The person's session -> decision + one act + the ACTUAL result (a provider failure recorded as failed); a model
+ *      identity / no session / read-only grant -> 0 side effects; replay and another tenant where the door has them.
+ *   F. (round 2) AUTO-PASS NEVER OUTRANKS the 157O.1 HOLD on an unapproved coordinator send (both lanes' real code).
  *   D. PACKET AUTO-PASS — every covered term agrees → allow on a recorded deterministic decision (terms, policy ref, evidence hash); one
  *      mismatch → hold; one missing term → not passed; a model's "all good" key over a mismatch → hold; an uncovered term → not passed;
  *      a missing signature → hold; another tenant → refuse; the tenant switch off → a person; the switch's default ON and unreadable OFF.
@@ -38,7 +42,7 @@ import { memSupabase, type Row } from "./in-memory-supabase"
 
 const ROOT = resolve(process.env.W157O2_ROOT || process.cwd())
 const G = globalThis as any
-G.__O2 = { svc: null, user: null, reseals: 0, notices: 0, writeCtx: null }
+G.__O2 = { svc: null, user: null, reseals: 0, notices: 0, writeCtx: null, connector: [], stripe: [], oauth: [], invites: 0, connectorAnswer: () => ({ ok: true }), stripeAnswer: () => ({ ok: true }), inviteAnswer: { data: {}, error: null } }
 const STUB: Record<string, string> = {
   "server-only": "export{}",
   "@/lib/supabase/service": "export function createServiceClient(){ const s = globalThis.__O2.svc; if (!s) throw new Error('O2: no world'); return s }; export const createClient = createServiceClient",
@@ -51,6 +55,10 @@ const STUB: Record<string, string> = {
   "@/app/actions/cron-kernel": "export async function createCronRunContextAction(){ return { success: true, data: { context_id: 'ctx-1' } } }; export async function recordCronStartAction(){ return { success: true } }; export async function recordCronSuccessAction(){ return { success: true } }; export async function recordCronFailureAction(){ return { success: true } }",
   "@/lib/social/token-refresh": "export async function runSocialTokenSweep(){ return { exchanged: 0, refreshed: 0, nudged: 0 } }",
   "@/lib/platform/acting-context": "export async function resolveWriteContext(){ return globalThis.__O2.writeCtx }; export async function resolveActingContext(){ return globalThis.__O2.writeCtx }",
+  // round 2 — the provider seams of the six doors, COUNTED (each answer is set per case by the guard).
+  "@/lib/agentic-os/connector-gateway": "export async function callConnector(req){ const o = globalThis.__O2; o.connector.push(req); return o.connectorAnswer(req) }",
+  "@/lib/billing/stripe-webhook-registration": "export async function syncStripeWebhookEvents(opts){ const o = globalThis.__O2; o.stripe.push(opts); return o.stripeAnswer(opts) }",
+  "@/lib/platform/platform-social": "const n = () => null; export const getPlatformSocialAccounts = async () => []; export function startPlatformSocialConnect(ch){ globalThis.__O2.oauth.push(ch); return { url: 'https://oauth.example/' + ch } }; export const disconnectPlatformChannel = async () => ({ ok: true }); export const verifyPlatformChannel = async () => ({ ok: true }); export const getChannelPublishCredential = n; export const channelDispatchSupport = n; export const fetchChannelProfile = n; export const completePlatformFacebookPageSelection = async () => ({ ok: false, error: 'x' }); export const fetchMetaPostPermalink = n; export function isPlatformSocialChannel(c){ return c === 'linkedin' || c === 'facebook' }; export const CHANNEL_LABELS = {}",
 }
 registerHooks({ resolve(spec: string, ctx: any, next: any) { const b = STUB[spec]; return b !== undefined ? { url: `data:text/javascript,${encodeURIComponent(b)}`, shortCircuit: true } : next(spec, ctx) } })
 for (const k of ["SECRETS_ENCRYPTION_KEY", "GOOGLE_CLIENT_ID", "MICROSOFT_CLIENT_ID", "STRIPE_SECRET_KEY", "TWILIO_ACCOUNT_SID"]) delete process.env[k]
@@ -258,6 +266,202 @@ async function main(): Promise<void> {
     check("  POSITIVE CONTROL · a call named only in a comment does not count", !/governPlatformSessionAct\(/.test(stripComments("// governPlatformSessionAct(x)\nconst a = 1")))
   }
 
+  // ══ E (round 2) ═════════════════════════════════════════════════════════════════════════════════════════════════════
+  section("E · the six remaining doors, DRIVEN — decision recorded, the act once, the ACTUAL result (a provider failure recorded as failed), 0 side effects for a model / no session / read-only")
+  {
+    const O = G.__O2
+    const reset = (answer: (r: any) => unknown = () => ({ ok: true, status: 200, data: {} })) => { O.connector = []; O.stripe = []; O.oauth = []; O.invites = 0; O.connectorAnswer = answer }
+    const decidedOf = (m: any) => audit(m, "d22.approval.decided").map((r) => r.details?.approval?.outcome)
+    const execOf = (m: any) => audit(m, "d22.approval.executed").map((r) => ({ outcome: r.details?.outcome, result: r.details?.result }))
+    const readOnly = (cap: string) => [{ role: "admin", capability: cap, allowed: true, access: "read" }]
+    const claims = { approved: true, platformRole: "superadmin", approvedBy: "ai_ops" }
+
+    // E1 — http:/api/admin/system/providers/test (POLICY_AUTOMATABLE): a free credential probe.
+    {
+      const R = await mod("app/api/admin/system/providers/test/route.ts")
+      process.env.ZENROWS_API_KEY = "fixture"
+      const post = (body: Row) => quiet(() => R.POST(new Request("http://x/api/admin/system/providers/test", { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" } }) as never)).then((r: Response) => r.json())
+      let m = world({ users: staffUsers() }); asUser(SA); reset(() => ({ ok: true, status: 200, data: {} }))
+      const ok = await post({ provider: "zenrows" })
+      const okRec = execOf(m)
+      check("E1 provider test (POLICY_AUTOMATABLE) POSITIVE · the superadmin's probe: decision allow, ONE provider call, receipt with the actual result (red at base: no record)",
+        ok.ok === true && O.connector.length === 1 && decidedOf(m).join() === "allow" && okRec.length === 1 && okRec[0].outcome === "executed" && okRec[0].result?.ok === true, { ok, calls: O.connector.length, d: decidedOf(m), okRec })
+      m = world({ users: staffUsers() }); asUser(SA); reset(() => ({ ok: false, status: 401, data: null, error: "denied" }))
+      const bad = await post({ provider: "zenrows" })
+      const badRec = execOf(m)
+      check("E1 · a provider FAILURE (401) is recorded as FAILED with its message — never approved-therefore-done (red at base)", bad.ok === false && badRec.length === 1 && badRec[0].outcome === "failed" && badRec[0].result?.message === "Auth rejected", badRec)
+      for (const [who, uid] of [["the AI service identity, body claiming approval", AI], ["no session (a manager / scheduler caller)", null]] as const) {
+        m = world({ users: staffUsers() }); asUser(uid); reset()
+        const r = await post({ provider: "zenrows", ...claims })
+        check(`E1 NEGATIVE · ${who} → refused, ZERO provider calls, nothing executed`, r.ok !== true && O.connector.length === 0 && execOf(m).length === 0, { r, calls: O.connector.length })
+      }
+      delete process.env.ZENROWS_API_KEY
+    }
+
+    // E2 — bindPlatformReceptionAction (PRIVILEGED): re-points the platform's own line.
+    {
+      const A = await mod("app/actions/superadmin/platform-reception.ts")
+      Object.assign(process.env, { TWILIO_ACCOUNT_SID: "AC_fixture", TWILIO_AUTH_TOKEN: "tok", TWILIO_PHONE_NUMBER: "+15550001111", NEXT_PUBLIC_APP_URL: "https://app.example" })
+      const twilio = (bindOk: boolean) => (req: any) => req.method === "GET" ? { ok: true, status: 200, data: { incoming_phone_numbers: [{ sid: "PN1" }] } } : bindOk ? { ok: true, status: 200, data: {} } : { ok: false, status: 500, error: "twilio down" }
+      let m = world({ users: staffUsers() }); asUser(SA); reset(twilio(true))
+      const ok = await quiet(() => A.bindPlatformReceptionAction()) as Row
+      check("E2 reception bind (PRIVILEGED) POSITIVE · the superadmin binds ONCE (lookup + one update), decision allow + receipt executed (red at base: no decision)",
+        ok?.ok === true && O.connector.filter((c: Row) => c.method === "POST").length === 1 && decidedOf(m).join() === "allow" && execOf(m)[0]?.outcome === "executed", { ok, d: decidedOf(m), e: execOf(m) })
+      m = world({ users: staffUsers() }); asUser(SA); reset(twilio(false))
+      const bad = await quiet(() => A.bindPlatformReceptionAction()) as Row
+      check("E2 · Twilio refusing the update is recorded as FAILED with its error (red at base)", bad?.ok === false && execOf(m)[0]?.outcome === "failed" && /twilio down/.test(String(execOf(m)[0]?.result?.error)), execOf(m))
+      m = world({ users: staffUsers(), platform_role_capability_overrides: readOnly("providers") }); asUser(AD); reset(twilio(true))
+      const ro = await quiet(() => A.bindPlatformReceptionAction()) as Row
+      check("E2 NEGATIVE · an admin whose 'providers' is READ-only → refused (read_only_access), ZERO provider calls (red at base: it bound)", ro?.ok === false && O.connector.length === 0 && audit(m, "d22.approval.decided")[0]?.details?.approval?.reason === "read_only_access", { ro, calls: O.connector.length })
+      for (const [who, uid] of [["the AI service identity", AI], ["no session", null]] as const) {
+        m = world({ users: staffUsers() }); asUser(uid); reset(twilio(true))
+        const r = await quiet(() => A.bindPlatformReceptionAction()) as Row
+        check(`E2 NEGATIVE · ${who} → refused, ZERO provider calls`, r?.ok === false && O.connector.length === 0 && execOf(m).length === 0)
+      }
+      for (const k of ["TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "TWILIO_PHONE_NUMBER", "NEXT_PUBLIC_APP_URL"]) delete process.env[k]
+    }
+
+    // E3 — startPlatformSocialConnectAction (PRIVILEGED): starts a platform social OAuth connection.
+    {
+      const A = await mod("app/actions/superadmin/platform-social.ts")
+      let m = world({ users: staffUsers() }); asUser(AD); reset()
+      const ok = await quiet(() => A.startPlatformSocialConnectAction("linkedin")) as Row
+      check("E3 social connect (PRIVILEGED) POSITIVE · a platform admin (marketing, write) starts ONE connection; decision + receipt (red at base: no decision)",
+        ok?.ok === true && O.oauth.length === 1 && decidedOf(m).join() === "allow" && execOf(m)[0]?.result?.started === true, { ok, oauth: O.oauth.length, e: execOf(m) })
+      for (const [who, uid, over] of [["the AI service identity", AI, []], ["no session", null, []], ["an admin whose 'marketing' is READ-only", AD, readOnly("marketing")]] as const) {
+        m = world({ users: staffUsers(), platform_role_capability_overrides: [...over] }); asUser(uid); reset()
+        const r = await quiet(() => A.startPlatformSocialConnectAction("linkedin")) as Row
+        check(`E3 NEGATIVE · ${who} → refused, ZERO connections started`, r?.ok === false && O.oauth.length === 0 && execOf(m).length === 0, r)
+      }
+    }
+
+    // E4 — registerStripeWebhookEventsAction (PRIVILEGED): changes the platform's Stripe endpoint.
+    {
+      const A = await mod("app/actions/superadmin/stripe-webhook-events.ts")
+      const good = (o: Row) => ({ ok: true, endpoint: o.endpoint, url: "https://app.example/api/webhooks/stripe", webhookEndpointId: "we_1", applied: true, plan: { missing: ["invoice.paid"] }, before: [], after: ["invoice.paid"], livemode: false })
+      let m = world({ users: staffUsers() }); asUser(SA); reset(); O.stripeAnswer = good
+      const ok = await quiet(() => A.registerStripeWebhookEventsAction("tenant_billing")) as Row
+      check("E4 Stripe register (PRIVILEGED) POSITIVE · the superadmin registers ONCE; receipt records what was ADDED (red at base: no decision)",
+        ok?.ok === true && O.stripe.length === 1 && O.stripe[0].apply === true && decidedOf(m).join() === "allow" && (execOf(m)[0]?.result?.added ?? []).includes("invoice.paid"), { ok, e: execOf(m) })
+      m = world({ users: staffUsers() }); asUser(SA); reset(); O.stripeAnswer = () => ({ ok: false, reason: "stripe_unreachable", error: "network" })
+      await quiet(() => A.registerStripeWebhookEventsAction("tenant_billing"))
+      check("E4 · Stripe refusing is recorded as FAILED with its reason (red at base)", execOf(m)[0]?.outcome === "failed" && execOf(m)[0]?.result?.refused === "stripe_unreachable", execOf(m))
+      for (const [who, uid, over] of [["the AI service identity", AI, []], ["no session", null, []], ["an admin whose 'providers' is READ-only", AD, readOnly("providers")]] as const) {
+        m = world({ users: staffUsers(), platform_role_capability_overrides: [...over] }); asUser(uid); reset(); O.stripeAnswer = good
+        const r = await quiet(() => A.registerStripeWebhookEventsAction("tenant_billing")) as Row
+        check(`E4 NEGATIVE · ${who} → refused, ZERO Stripe updates${uid === AD ? " (red at base: the code-map gate admitted it)" : ""}`, r?.ok === false && O.stripe.filter((s: Row) => s.apply).length === 0, { r, stripe: O.stripe.length })
+      }
+    }
+
+    // E5 — retrySubscriberInvite (POLICY_AUTOMATABLE): resend to a seat that already exists on THAT brokerage.
+    {
+      const A = await mod("app/actions/admin/create-subscriber.ts")
+      const seed = () => { const m = world({ users: [...staffUsers(), { id: U1, email: "owner@tenant.test", user_type: "admin", brokerage_id: B }, { id: U2, email: "other@tenant2.test", user_type: "admin", brokerage_id: B2 }] })
+        m.auth = { admin: { inviteUserByEmail: async () => { O.invites++; return O.inviteAnswer } } }; return m }
+      let m = seed(); asUser(AD); reset(); O.inviteAnswer = { data: {}, error: null }
+      const ok = await quiet(() => A.retrySubscriberInvite({ adminEmail: "owner@tenant.test", brokerageId: B })) as Row
+      check("E5 subscriber resend (POLICY_AUTOMATABLE) POSITIVE · a platform admin (tenants, write) resends ONCE to the seat on that brokerage; receipt sent:true (red at base: no decision)",
+        ok?.success === true && O.invites === 1 && decidedOf(m).join() === "allow" && execOf(m)[0]?.result?.sent === true, { ok, invites: O.invites, e: execOf(m) })
+      m = seed(); asUser(AD); reset(); O.inviteAnswer = { data: null, error: { message: "rate limited" } }
+      const bad = await quiet(() => A.retrySubscriberInvite({ adminEmail: "owner@tenant.test", brokerageId: B })) as Row
+      check("E5 · the auth provider refusing the invite is recorded as FAILED (sent:false) and reported (red at base)", bad?.success === false && execOf(m)[0]?.outcome === "failed" && execOf(m)[0]?.result?.sent === false, execOf(m))
+      m = seed(); asUser(AD); reset(); O.inviteAnswer = { data: {}, error: null }
+      const foreign = await quiet(() => A.retrySubscriberInvite({ adminEmail: "other@tenant2.test", brokerageId: B })) as Row
+      check("E5 NEGATIVE · another tenant's address named under this brokerage → refused by the target check, ZERO invites", foreign?.success === false && O.invites === 0, foreign)
+      for (const [who, uid] of [["the AI service identity", AI], ["no session", null]] as const) {
+        m = seed(); asUser(uid); reset(); O.inviteAnswer = { data: {}, error: null }
+        const r = await quiet(() => A.retrySubscriberInvite({ adminEmail: "owner@tenant.test", brokerageId: B, ...claims } as never)) as Row
+        check(`E5 NEGATIVE · ${who} → refused, ZERO invites`, r?.success === false && O.invites === 0)
+      }
+    }
+
+    // E6 — replaySignalAction (POLICY_AUTOMATABLE): a bounded retry of ONE open signal.
+    {
+      const A = await mod("app/actions/superadmin/ai-ops.ts")
+      const SIG = "5160aaaa-0000-4000-8000-000000000001"
+      const seed = () => world({ users: staffUsers(), manager_signals: [{ id: SIG, brokerage_id: B, from_manager: "ai_isa", to_manager: "deal_coordinator", signal_type: "deal_followup", message: "stuck", entity_type: "transaction", entity_id: null, contact_id: null, payload: {}, status: "open", created_at: new Date(Date.now() - 86_400_000).toISOString() }] })
+      const published = (m: any) => (m.tables.manager_signals as Row[]).filter((r) => r.id !== SIG).length
+      let m = seed(); asUser(SA); reset()
+      const ok = await quiet(() => A.replaySignalAction(SIG)) as Row
+      check("E6 signal replay (POLICY_AUTOMATABLE) POSITIVE · the superadmin replays ONCE: the stuck signal expired, ONE re-published, receipt names the new signal (red at base: no decision)",
+        ok?.ok === true && published(m) === 1 && (m.tables.manager_signals as Row[]).find((r) => r.id === SIG)?.status === "expired" && decidedOf(m).join() === "allow" && !!execOf(m)[0]?.result?.new_signal_id, { ok, pub: published(m), e: execOf(m) })
+      const again = await quiet(() => A.replaySignalAction(SIG)) as Row
+      check("E6 REPLAY · the same signal replayed again → refused (no longer open), still ONE re-publish", again?.ok === false && published(m) === 1, again)
+      for (const [who, uid] of [["the AI service identity", AI], ["no session", null]] as const) {
+        m = seed(); asUser(uid); reset()
+        const r = await quiet(() => A.replaySignalAction(SIG)) as Row
+        check(`E6 NEGATIVE · ${who} → refused, ZERO re-publishes, the signal untouched`, r?.ok === false && published(m) === 0 && (m.tables.manager_signals as Row[])[0]?.status === "open")
+      }
+    }
+  }
+
+  // ══ F (round 2) ═════════════════════════════════════════════════════════════════════════════════════════════════════
+  section("F · auto-pass NEVER outranks the hold on an unapproved coordinator send (157O.1 completion hold × 157O.2 auto-pass, both lanes' real code)")
+  {
+    const C = await mod("lib/esign/addendum-signature-request.ts")
+    const RG = await mod("lib/kernel/compliance/representation-gate.ts")
+    if (!C || typeof C.syncAddendumSignatureRequest !== "function") check("F 157O.1's completion door exists (syncAddendumSignatureRequest)", false, "absent")
+    else {
+      const OFFER = "0ffe0000-0000-4000-8000-000000000001", V = "c7a00000-0000-4000-8000-000000000001", SR = "5a5a0000-0000-4000-8000-000000000001"
+      const CONTRACT = "d0c00000-0000-4000-8000-000000000001", TC = "7c000000-0000-4000-8000-000000000001", AGENT = "a9000000-0000-4000-8000-000000000001"
+      const iso = new Date().toISOString(), close = new Date(Date.now() + 40 * 86_400_000).toISOString().slice(0, 10)
+      const sig = { signatures: [{ signer_role: "buyer", signed: true }, { signer_role: "seller", signed: true }], initials: [{ signer_role: "buyer", all_required_initials_present: true }, { signer_role: "seller", all_required_initials_present: true }] }
+      const terms = { property_address: "12 Oak St Austin TX", price: 400000, earnest_money_amount: 5000, closing_date: close }
+      const build = (approved: boolean) => {
+        const m = world({ brokerage_settings: [], compliance_events: [], notifications: [], documents: [], contract_term_versions: [], signature_requests: [],
+          brokerage_form_library: [{ id: "f0000000-0000-4000-8000-000000000001", brokerage_id: B, state: "TX", name: "Contract", form_code: "TREC-20", version: 1, is_active: true, license_expires_at: null, replaced_by_id: null, provider_name: null, provider_form_id: null, provider_form_version: null }],
+          offers: [{ id: OFFER, brokerage_id: B, offer_price: 400000, earnest_money: 5000, closing_date: close, property_address: "12 Oak Street, Austin, TX", transaction_id: null }] })
+        const T = m.tables as Record<string, Row[]>
+        T.documents.push({ id: CONTRACT, brokerage_id: B, classification: "signed_contract", extracted_fields: terms, classification_confidence: "high", signature_completeness: sig, scanned_at: iso, scan_error: null, metadata: { linked_offer_id: OFFER }, state_code: "TX", state_form_id: "TREC-20", created_at: iso, storage_url: null })
+        T.contract_term_versions.push({ id: V, brokerage_id: B, root_offer_id: OFFER, transaction_id: null, offer_id: OFFER, document_id: null, source: "addendum", status: "proposed", terms: { closing_date: close }, evidence: {}, version_no: 2 })
+        T.signature_requests.push({ id: SR, brokerage_id: B, transaction_id: null, contact_id: null, contract_term_version_id: V, request_status: "sent", provider_envelope_id: "ENV-O2", created_at: iso, sent_at: iso,
+          all_parties: { recipients: [{ email: "b@x.test", role: "buyer" }, { email: "s@x.test", role: "seller" }], required: [{ side: "buyer", role: "buyer", route: "envelope", email: "b@x.test" }, { side: "seller", role: "seller", route: "envelope", email: "s@x.test" }] },
+          evidence: { provider: "dotloop", kind: "addendum", sent_by_role: "assigned_tc", requested_by: TC, agent_user_id: AGENT, root_offer_id: OFFER, ...(approved ? { agent_approval: { digest: "d".repeat(64), approved_by: AGENT, at: iso } } : {}) } })
+        return m
+      }
+      const recorded: Row[] = [], signals: Row[] = []
+      const deps = (m: any) => ({
+        provider: async () => ({ getSignatureStatus: async () => ({ success: true, total: 2, signed: 2, pending: 0, percentComplete: 100 }),
+          syncDocuments: async () => ({ success: true, documents: [{ isSigned: true, url: "https://provider.example/ENV-O2.pdf", documentName: "Addendum.pdf", signers: [{ email: "b@x.test", signedAt: iso }, { email: "s@x.test", signedAt: iso }] }] }) }),
+        fetchBytes: async () => ({ ok: true, bytes: new TextEncoder().encode("signed addendum") }),
+        storeSignedCopy: async (_s: unknown, i: Row) => { const id = "ad0c0000-0000-4000-8000-000000000001"; (m.tables.documents as Row[]).push({ id, brokerage_id: B, classification: "addendum", extracted_fields: { closing_date: close }, classification_confidence: "high", signature_completeness: sig, scanned_at: iso, scan_error: null, metadata: { linked_offer_id: i.offerId }, state_code: "TX", state_form_id: "TREC-20", created_at: iso, storage_url: null }); return { ok: true, documentId: id } },
+        recordExecuted: async (_s: unknown, i: Row) => { recorded.push(i); (m.tables.contract_term_versions as Row[]).push({ id: "e0000000-0000-4000-8000-00000000000" + recorded.length, brokerage_id: B, root_offer_id: i.rootOfferId, source: "addendum", status: "executed", document_id: i.documentId, terms: i.terms }); return { ok: true, id: "e0000000-0000-4000-8000-00000000000" + recorded.length, versionNo: 3 } },
+        signal: async (s: Row) => { signals.push(s); return { ok: true } }, event: async () => ({ ok: true }),
+      })
+      // the packet as lib/offers/governing-terms.ts governingOfferPacket assembles it: the sequence + the EXECUTED addenda's documents
+      const packetOf = (m: any) => ({ sequence: [OFFER], headOfferId: OFFER, transactionIds: [], addendumDocumentIds: (m.tables.contract_term_versions as Row[]).filter((v) => v.status === "executed" && v.source === "addendum" && v.document_id).map((v) => v.document_id) })
+      // HELD — a coordinator sent it with NO agent approval; every covered term matches, every signature present, auto-pass ON (default).
+      const mh = build(false)
+      const held = await quiet(() => C.syncAddendumSignatureRequest(mh, { brokerageId: B, requestId: SR, source: "webhook" }, deps(mh))) as Row
+      const dh = await quiet(() => RG.loadAndDecideOfferRepresentation(mh, { brokerageId: B, offerId: OFFER, packet: packetOf(mh), gate: { allowed: true, refusals: [] } })) as Row
+      check("F 157O.1 HOLD · the coordinator-sent, unapproved addendum is HELD at completion: ZERO term versions recorded, the compliance signal raised",
+        held?.ok === true && held?.executed === false && /without a recorded approval/.test(String(held?.held)) && recorded.length === 0 && signals.some((s) => s.signalType === "addendum_execution_held"), { held, recorded: recorded.length })
+      check("F AUTO-PASS NEVER OUTRANKS IT · with auto-pass ON and every covered term matching, the packet does NOT pass: the held addendum is a review line (addendum_held), no auto-pass decision (RED at base: it auto-passed — absent at base: auto-pass)",
+        dh?.ok === true && dh.decision.verdict !== "allow" && !dh.decision.autoPass && dh.decision.blockingReasons.some((r: Row) => r.code === "addendum_held"), dh?.ok ? { v: dh.decision.verdict, reasons: dh.decision.blockingReasons.map((r: Row) => r.code), b: dh.decision.autoPassBlockers } : dh)
+      // CONTROL — the same packet WITH the assigned agent's approval of that exact revision.
+      recorded.length = 0; signals.length = 0
+      const ma = build(true)
+      const exe = await quiet(() => C.syncAddendumSignatureRequest(ma, { brokerageId: B, requestId: SR, source: "webhook" }, deps(ma))) as Row
+      const da = await quiet(() => RG.loadAndDecideOfferRepresentation(ma, { brokerageId: B, offerId: OFFER, packet: packetOf(ma), gate: { allowed: true, refusals: [] } })) as Row
+      check("F CONTROL · the same packet WITH the agent's approval executes through the ONE recorder (one version) and is NOT held as unapproved (no addendum_held line)",
+        exe?.executed === true && recorded.length === 1 && da?.ok === true && !da.decision.blockingReasons.some((r: Row) => r.code === "addendum_held"), { exe, recorded: recorded.length, v: da?.decision?.verdict, r: da?.decision?.blockingReasons?.map((r: Row) => r.code) })
+      // FINDING (cross-lane): 157O.1 rewrites the executed copy's signature_completeness to the provider's SIGNATURE attestation only (no
+      // initials), so the representation decision holds the packet on initials_missing until initials are attested. With initials on the
+      // executed copy (a provider / person that attests them), auto-pass may pass the approved packet.
+      console.log(`  · FINDING: the approved packet's verdict on the provider's attestation alone is ${da?.decision?.verdict} (${(da?.decision?.blockingReasons ?? []).map((r: Row) => r.code).join(", ") || "no reasons"})`)
+      const exeDoc = (ma.tables.documents as Row[]).find((d) => d.classification === "addendum")
+      if (exeDoc) exeDoc.signature_completeness = { ...exeDoc.signature_completeness, initials: sig.initials }
+      const da2 = await quiet(() => RG.loadAndDecideOfferRepresentation(ma, { brokerageId: B, offerId: OFFER, packet: packetOf(ma), gate: { allowed: true, refusals: [] } })) as Row
+      check("F CONTROL · …and with the initials attested on the executed copy, auto-pass MAY pass the approved packet (allow, deterministic decision)", da2?.ok === true && da2.decision.verdict === "allow" && !!da2.decision.autoPass, { v: da2?.decision?.verdict, b: da2?.decision?.autoPassBlockers })
+      // ORDER — every completion path runs the hold BEFORE the recorder, and none of them calls the representation decision (auto-pass).
+      const src = stripComments(raw("lib/esign/addendum-signature-request.ts"))
+      const exec = src.slice(src.indexOf("async function executeSignedAddendum"), src.indexOf("async function loadRequestForActor"))
+      const holdAt = exec.search(/sent_by_role === "assigned_tc"/), recAt = exec.search(/dep\(deps, "recordExecuted"\)/)
+      check("F ORDER · 157O.1's one execute step checks the coordinator hold BEFORE the recorder, and the completion module never calls the auto-pass decision (webhook, filed copy and re-sync all go through it)",
+        holdAt > 0 && recAt > holdAt && !/loadAndDecide(Offer|Listing)Representation|decideOfferRepresentation/.test(src) && /executeSignedAddendum\(/.test(src.slice(src.indexOf("export async function fileSignedAddendumCopy"))), { holdAt, recAt })
+    }
+  }
+
   // ══ D ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════
   section("D · PACKET AUTO-PASS (owner: \"packets auto pass when everything matches\")")
   {
@@ -319,7 +523,7 @@ async function main(): Promise<void> {
   console.log(`\n${pass} passed, ${fail} failed`)
   console.log(fail === 0 ? "WAVE157_O2_PASS" : "WAVE157_O2_FAIL")
   if (fail) console.log(`FAILED: ${failures.join(" | ")}`)
-  console.log("BLIND SPOTS: session seam stubbed (no real cookie/JWT); no RLS / constraints / concurrency; six wired doors are source-checked, not driven (provider test, reception bind, social connect, Stripe register, subscriber resend, signal replay); listing-loop / offer-submit receipts are source-checked; a decision's idempotency is per decision, not per click; auto-pass relies on the scanner's extraction (a high-confidence misread that matches the record would pass).")
+  console.log("BLIND SPOTS: session seam stubbed (no real cookie/JWT); no RLS / constraints / concurrency; the six round-2 doors are driven with their provider seams stubbed (connector gateway, Stripe registration, platform-social module, auth invite) - no real provider; F drives the 157O.1 completion with injected deps (provider, bytes, store, recorder) and assembles the packet by the governingOfferPacket rule (executed addenda), not by calling it; listing-loop / offer-submit receipts are source-checked; a decision's idempotency is per decision, not per click; auto-pass relies on the scanner's extraction (a high-confidence misread that matches the record would pass).")
   process.exit(fail === 0 ? 0 : 1)
 }
 
