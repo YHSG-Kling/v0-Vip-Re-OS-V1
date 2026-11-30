@@ -33,7 +33,8 @@
 //     and is never sent, our ElevenLabs key. An unrecorded id therefore cannot borrow our account: if it is a clone we lost
 //     track of, D-ID cannot find it in ITS account and refuses — never a stranger's voice;
 //   · a clone must belong to THIS tenant (and, when the speaker is named, to THAT agent), carry its licence (a ready
-//     voice profile / twin asset, or the tenant's own ISA voice), and needs our ElevenLabs key — a missing key is a
+//     voice profile / twin asset, or the tenant's own ISA voice), a RECORDED, un-withdrawn consent (m1125,
+//     lib/did/voice-consent.ts — round 2), and needs our ElevenLabs key — a missing key is a
 //     refusal, never a silent fall-back to D-ID's stock voice;
 //   · no voice named, for a speaker who HAS a clone → the speaker's clone. A generic voice is never substituted for an
 //     agent's clone by omission.
@@ -61,6 +62,8 @@ export type VoiceOwnership =
       licensed: boolean
       licenceEvidence: string | null
       resolvedFrom: "named" | "speaker_profile"
+      /** The RECORDED consent (m1125 agent_voice_consents, lib/did/voice-consent.ts) — the only thing that lets a clone speak. */
+      consent: "live" | "revoked" | "missing" | "unreadable"
     }
   | { kind: "unreadable"; detail: string }
 
@@ -80,6 +83,9 @@ export type SpeechRefusalCode =
   | "voice_licence_missing"
   | "voice_clone_needs_elevenlabs_key"
   | "voice_ownership_unreadable"
+  | "voice_consent_missing"
+  | "voice_consent_revoked"
+  | "voice_consent_unverifiable"
 
 export type SpeechRouteDecision =
   | {
@@ -150,6 +156,18 @@ export function chooseSpeechRoute(input: SpeechRouteInput): SpeechRouteDecision 
   if (!v.licensed) {
     return refuse("voice_licence_missing", "This cloned voice is no longer active (it was removed or never finished). Re-record it in Settings → Voice & Avatar, or choose a stock voice. Nothing was rendered or charged.")
   }
+  // CONSENT IS A RECORDED FACT (wave 157 round 2, m1125). Checked before EVERY route a clone can take — the cached-audio
+  // route included, so a withdrawal is honoured by the very next render even when the narration was already bought. A
+  // clone enrolled before consent was recorded is NOT grandfathered: it gets the one-step confirm, not a silent pass.
+  if (v.consent === "unreadable") {
+    return refuse("voice_consent_unverifiable", "We couldn't confirm the voice owner's consent right now, so nothing was rendered or charged. Please try again shortly.")
+  }
+  if (v.consent === "revoked") {
+    return refuse("voice_consent_revoked", "The owner of this cloned voice has withdrawn their consent, so it can't be used. Choose a stock voice, or the owner can confirm consent again in Settings → Twin Studio. Nothing was rendered or charged.")
+  }
+  if (v.consent !== "live") {
+    return refuse("voice_consent_missing", "Please confirm your voice consent before this cloned voice is used — one click (\"Confirm voice consent\") on your twin's card in Settings → Twin Studio. Nothing was rendered or charged.")
+  }
   if (input.cachedAudio) {
     return {
       ok: true, route: "cached_audio_then_did", voiceId: v.voiceId, sendExternalKey: false, callsElevenLabsDirectly: false,
@@ -171,6 +189,16 @@ export function chooseSpeechRoute(input: SpeechRouteInput): SpeechRouteDecision 
     billedOperations: [DID, EL_VIA_DID], planTerms: "unverified",
     reason: "an IVC clone in our ElevenLabs account — D-ID speaks it with our key (x-api-key-external); two accounts bill",
   }
+}
+
+/**
+ * PURE. Does a LIVE D-ID Agent configured with this voice speak through OUR ElevenLabs key? lib/did/agents.ts sends
+ * x-api-key-external at agent create / update exactly when this is true (an ElevenLabs voice that is not a premade one —
+ * i.e. an IVC clone in our account), and app/api/did/custom-llm books the spoken reply's characters exactly when this is
+ * true. One predicate for "the key was handed over" and "the characters are booked", so the two can never disagree.
+ */
+export function liveAgentSpeaksThroughOurKey(voiceId: string | null | undefined): boolean {
+  return !!voiceId && voiceId.trim().length > 0 && !isPremadeVoice(voiceId)
 }
 
 /** PURE. ElevenLabs premade voices this platform already lists (lib/video/assistant-options.ts). */
@@ -247,7 +275,9 @@ export async function resolveVoiceOwnership(
     : identities.length ? "ai_identity_profiles.elevenlabs_voice_id"
     : isaSettings.length ? "ai_isa_settings.elevenlabs_voice_id"
     : null
-  return { kind: "clone", voiceId, ownerTenantIds, ownerUserIds, licensed: evidence !== null, licenceEvidence: evidence, resolvedFrom: "named" }
+  const { readVoiceConsent } = await import("./voice-consent")
+  const consent = await readVoiceConsent(svc, voiceId)
+  return { kind: "clone", voiceId, ownerTenantIds, ownerUserIds, licensed: evidence !== null, licenceEvidence: evidence, resolvedFrom: "named", consent: consent.state }
 }
 
 // ─── Likeness (the face) never crosses tenants ───────────────────────────────────────────────────────────────────────
@@ -296,4 +326,49 @@ export async function resolveLikenessOwnership(
     }
   }
   return { ok: true, evidence: identities.length ? "the tenant's AI identity avatar" : "the tenant's own ready avatar" }
+}
+
+// ─── The LIVE D-ID Agent's voice (wave 157 round 2) ──────────────────────────────────────────────────────────────────
+
+export type LiveAgentSpeechDecision =
+  | { ok: true; voiceId: string | null; speaksThroughOurKey: boolean }
+  | { ok: false; code: SpeechRefusalCode; tenantMessage: string }
+
+/**
+ * Which voice a tenant's live D-ID Agent speaks in, and whether it may. The voice is resolved the way the session doors
+ * resolve it (app/api/did/agents/session: the default twin's voice, else the voice profile's clone, else agents.voice_id)
+ * unless the caller already holds it. A clone goes through the SAME ownership + recorded-consent + key rules as a render
+ * (chooseSpeechRoute) — so a withdrawn consent silences the live agent on its very next turn. Read at session start and
+ * on every turn by app/api/did/custom-llm, whose booking is keyed on `speaksThroughOurKey`.
+ */
+export async function decideLiveAgentSpeech(
+  svc: SupabaseClient<any, any, any>,
+  a: { agentId: string | null; tenantId: string; voiceId?: string | null },
+): Promise<LiveAgentSpeechDecision> {
+  if (!a.agentId) return { ok: true, voiceId: a.voiceId ?? null, speaksThroughOurKey: liveAgentSpeaksThroughOurKey(a.voiceId) }
+  const unreadable = (): LiveAgentSpeechDecision => ({ ok: false, code: "voice_ownership_unreadable", tenantMessage: "The live agent's voice couldn't be confirmed right now. Please try again in a moment." })
+  const ag = (await svc.from("agents").select("id, user_id, voice_id").eq("id", a.agentId)) as Read
+  if (ag.error) return unreadable()
+  const agentRow = (ag.data ?? [])[0] as { user_id?: string | null; voice_id?: string | null } | undefined
+  let voiceId: string | null | undefined = a.voiceId
+  if (voiceId === undefined) {
+    const twin = (await svc.from("agent_avatar_assets").select("voice_id").eq("agent_id", a.agentId).eq("is_default", true)) as Read
+    if (twin.error) return unreadable()
+    if ((twin.data ?? []).length) voiceId = (twin.data ?? [])[0].voice_id ?? null
+    else {
+      const prof = (await svc.from("agent_voice_profiles").select("elevenlabs_voice_id").eq("agent_id", a.agentId)) as Read
+      if (prof.error) return unreadable()
+      voiceId = (prof.data ?? [])[0]?.elevenlabs_voice_id ?? agentRow?.voice_id ?? null
+    }
+  }
+  const speaksThroughOurKey = liveAgentSpeaksThroughOurKey(voiceId)
+  if (!speaksThroughOurKey) return { ok: true, voiceId: voiceId ?? null, speaksThroughOurKey }
+  const speakerUserId = agentRow?.user_id ?? null
+  const owned = await resolveVoiceOwnership(svc, { voiceId, speakerUserId, tenantId: a.tenantId })
+  const d = chooseSpeechRoute({
+    voice: owned, tenantId: a.tenantId, speakerUserId,
+    elevenLabsKeyConfigured: !!(process.env.ELEVENLABS_API_KEY ?? "").trim(), didConfigured: true,
+  })
+  if (!d.ok) return { ok: false, code: d.code, tenantMessage: d.tenantMessage }
+  return { ok: true, voiceId: voiceId ?? null, speaksThroughOurKey }
 }

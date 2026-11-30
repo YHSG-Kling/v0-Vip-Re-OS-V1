@@ -145,14 +145,19 @@ function extractMarkers(messages: any[]): { contactId: string | null; embedSessi
 
 // ─── OpenAI-format SSE wrap — ONE writer for both deployments ─────────────────
 
-function streamAsOpenAiSse(result: Awaited<ReturnType<typeof streamTextRouted>>, modelLabel: string): Response {
+// `onSpoken` (wave 157, 157G round 2) receives the FULL text we returned — exactly what D-ID will speak — once the stream
+// ends (also after an error mid-stream: whatever was sent was spoken). It books the reply's ElevenLabs characters when the
+// live agent speaks through our key; it never changes what is streamed.
+function streamAsOpenAiSse(result: Awaited<ReturnType<typeof streamTextRouted>>, modelLabel: string, onSpoken?: (text: string) => Promise<unknown>): Response {
   const encoder = new TextEncoder()
   const chunkId = `chatcmpl-${Date.now().toString(36)}`
   const created = Math.floor(Date.now() / 1000)
   const out = new ReadableStream({
     async start(controller) {
+      let spoken = ""
       try {
         for await (const delta of result.textStream) {
+          spoken += delta
           const chunk = {
             id: chunkId,
             object: "chat.completion.chunk",
@@ -176,6 +181,7 @@ function streamAsOpenAiSse(result: Awaited<ReturnType<typeof streamTextRouted>>,
           encoder.encode(`data: ${JSON.stringify({ error: String(e) })}\n\n`),
         )
       } finally {
+        if (onSpoken && spoken.length > 0) await onSpoken(spoken).catch(() => {})
         controller.close()
       }
     },
@@ -589,6 +595,25 @@ export async function POST(request: NextRequest) {
     persona: toolPersona,
   })
 
+  // ── THE VOICE THIS REPLY WILL BE SPOKEN IN (wave 157, lane 157G round 2) ─
+  // A clone speaks only under its owner's recorded, un-withdrawn consent (lib/did/speech-route.ts decideLiveAgentSpeech —
+  // the same rule as a render), so a withdrawal silences the live agent on this very turn. When the agent speaks through
+  // OUR ElevenLabs key, the budget is asked BEFORE the reply is written and the reply's characters are booked once per turn
+  // (lib/did/live-session-metering.ts bookLiveAgentSpokenReply); a voice D-ID speaks from its own catalogue books nothing.
+  const { decideLiveAgentSpeech } = await import("@/lib/did/speech-route")
+  const speech = await decideLiveAgentSpeech(createServiceClient(), { agentId: agentId ?? null, tenantId: brokerageId })
+  if (!speech.ok) return NextResponse.json({ error: speech.tenantMessage, refused: speech.code }, { status: 403 })
+  let onSpoken: ((text: string) => Promise<unknown>) | undefined
+  if (speech.speaksThroughOurKey) {
+    const { preflightLiveAgentSpeech, bookLiveAgentSpokenReply } = await import("@/lib/did/live-session-metering")
+    const budget = await preflightLiveAgentSpeech(brokerageId)
+    if (!budget.allowed) return NextResponse.json({ error: "This month's vendor budget is used up — the live agent's voice is paused.", budgetExceeded: true }, { status: 402 })
+    const { createHash } = await import("node:crypto")
+    // ONE booking per turn: the turn is its conversation plus its exact history (a D-ID retry resends the same payload).
+    const turnKey = `did_live_turn:${brokerageId}:${createHash("sha256").update(JSON.stringify([conversationKey, speech.voiceId, cleaned.map((m) => [m.role, String(m.content ?? "")])])).digest("hex").slice(0, 40)}`
+    onSpoken = (text) => bookLiveAgentSpokenReply({ brokerageId, text, voiceId: speech.voiceId, idempotencyKey: turnKey, surface: "tenant", preflight: budget })
+  }
+
   // ── Stream via the routed entry ─────────────────────────────────────────
   const { model: routedModel } = selectModelForTask("live_avatar_conversation")
   let result: Awaited<ReturnType<typeof streamTextRouted>>
@@ -624,7 +649,7 @@ export async function POST(request: NextRequest) {
   }
 
   // ── Wrap AI SDK text deltas in OpenAI chat-completion SSE format ────────
-  return streamAsOpenAiSse(result, body.model ?? routedModel)
+  return streamAsOpenAiSse(result, body.model ?? routedModel, onSpoken)
 }
 
 // ─── PLATFORM deployment (lane 77B) ─────────────────────────────────────────
@@ -695,5 +720,17 @@ async function handlePlatformTurn(params: { liveSessionId: string; cleaned: any[
     if (err instanceof AIFairUseError) return NextResponse.json({ error: err.message }, { status: 429 })
     throw err
   }
-  return streamAsOpenAiSse(result, params.modelLabel ?? routedModel)
+  // The PLATFORM's own live agent (its voice is the platform brand kit's): booked platform-paid, no tenant ceiling, under
+  // the same predicate — a clone handed our key books its characters, a catalogue voice books nothing (wave 157, 157G).
+  const { liveAgentSpeaksThroughOurKey } = await import("@/lib/did/speech-route")
+  const { loadPlatformLiveAgentConfig } = await import("@/lib/did/platform-live-agent")
+  const platformVoice = (await loadPlatformLiveAgentConfig(supabase).catch(() => null))?.voiceId ?? null
+  let onSpoken: ((text: string) => Promise<unknown>) | undefined
+  if (liveAgentSpeaksThroughOurKey(platformVoice)) {
+    const { bookLiveAgentSpokenReply } = await import("@/lib/did/live-session-metering")
+    const { createHash } = await import("node:crypto")
+    const turnKey = `did_live_turn:platform:${createHash("sha256").update(JSON.stringify([params.liveSessionId, platformVoice, params.cleaned.map((m) => [m.role, String(m.content ?? "")])])).digest("hex").slice(0, 40)}`
+    onSpoken = (text) => bookLiveAgentSpokenReply({ brokerageId: null, text, voiceId: platformVoice, idempotencyKey: turnKey, surface: "platform" })
+  }
+  return streamAsOpenAiSse(result, params.modelLabel ?? routedModel, onSpoken)
 }
