@@ -35,6 +35,8 @@ async function settlementActor() {
       userId: s.actor.userId,
       brokerageId: s.actor.brokerageId,
       agentId: s.actor.agentId ?? null,
+      userType: s.actor.userType ?? null,
+      isTenantPrincipal: s.actor.isTenantPrincipal ?? null,
       financeAdmin: isBrokerageFinanceAdmin({ user_type: s.actor.userType, is_tenant_principal: s.actor.isTenantPrincipal }),
       ledTeamIds: ((led ?? []) as Array<{ id: string }>).map((t) => t.id),
     },
@@ -47,13 +49,17 @@ export async function getCommissionPaymentTopologyAction(): Promise<ActionResult
   options: Array<{ value: string; label: string }>
   teamOverrides: Array<{ teamId: string; teamName: string | null; label: string; teamPaidAgentIds: string[] | null; effectiveFrom: string; agreementSignatureId: string | null }>
   teams: Array<{ id: string; name: string | null }>
+  /** Who issues the 1099, per team, as RECORDED by the brokerage (never inferred). */
+  taxRecords: Array<{ teamId: string; teamName: string | null; value: string; label: string; effectiveFrom: string }>
+  taxOptions: Array<{ value: string; label: string }>
+  taxNotice: string
   findings: string[]
   canEdit: boolean
 }>> {
   const a = await settlementActor()
   if (!a.ok) return { success: false, error: a.error }
   const { loadPaymentTopologySetting } = await import("@/lib/commission/settlement-ledger")
-  const { COMMISSION_PAYMENT_TOPOLOGIES, COMMISSION_PAYMENT_TOPOLOGY_LABEL, DEFAULT_COMMISSION_PAYMENT_TOPOLOGY } = await import("@/lib/commission/payout-topology")
+  const { COMMISSION_PAYMENT_TOPOLOGIES, COMMISSION_PAYMENT_TOPOLOGY_LABEL, DEFAULT_COMMISSION_PAYMENT_TOPOLOGY, TAX_RESPONSIBILITY_VALUES, TAX_RESPONSIBILITY_LABEL, TAX_RESPONSIBILITY_NOTICE } = await import("@/lib/commission/payout-topology")
   const r = await loadPaymentTopologySetting(a.svc as never, a.actor.brokerageId)
   if (!r.ok) return { success: false, error: r.error }
   const now = today()
@@ -71,6 +77,9 @@ export async function getCommissionPaymentTopologyAction(): Promise<ActionResult
       teamPaidAgentIds: o.team_paid_agent_ids, effectiveFrom: o.effective_from, agreementSignatureId: o.agreement_signature_id,
     })),
     teams: ((teams ?? []) as Array<{ id: string; name: string | null }>).map((t) => ({ id: t.id, name: t.name })),
+    taxRecords: r.setting.tax_responsibility.map((t) => ({ teamId: t.team_id, teamName: teamName.get(t.team_id) ?? null, value: t.value, label: TAX_RESPONSIBILITY_LABEL[t.value], effectiveFrom: t.effective_from })),
+    taxOptions: TAX_RESPONSIBILITY_VALUES.map((value) => ({ value, label: TAX_RESPONSIBILITY_LABEL[value] })),
+    taxNotice: TAX_RESPONSIBILITY_NOTICE,
     findings: r.findings,
     canEdit: a.actor.financeAdmin,
   }
@@ -109,9 +118,30 @@ export async function setCommissionPaymentTopologyAction(input: {
   return { success: true, policyVersionRecorded: r.policyVersionRecorded }
 }
 
-/** What is owed, who must pay, and the status — scoped to the session's role. */
-export async function getCommissionSettlementViewAction(input?: { transactionId?: string | null }): Promise<ActionResult<{
+/** A finance admin RECORDS who issues a team's 1099 (brokerage / team / not recorded), effective from a date. A record, not a tax conclusion. */
+export async function setCommissionTaxResponsibilityAction(input: { teamId: string; value: string; effectiveFrom?: string | null; reason?: string | null }): Promise<ActionResult<{ policyVersionRecorded: boolean }>> {
+  if (!UUID.test(String(input?.teamId ?? ""))) return { success: false, error: "team_invalid" }
+  const a = await settlementActor()
+  if (!a.ok) return { success: false, error: a.error }
+  if (!a.actor.financeAdmin) return { success: false, error: "forbidden: only the brokerage's finance admins record who issues the 1099" }
+  const { TAX_RESPONSIBILITY_VALUES } = await import("@/lib/commission/payout-topology")
+  const value = String(input.value ?? "")
+  if (!(TAX_RESPONSIBILITY_VALUES as readonly string[]).includes(value)) return { success: false, error: "tax_responsibility_invalid" }
+  const { setTeamTaxResponsibility } = await import("@/lib/commission/settlement-ledger")
+  const r = await setTeamTaxResponsibility(a.svc as never, { userId: a.actor.userId, brokerageId: a.actor.brokerageId }, {
+    teamId: String(input.teamId), value: value as (typeof TAX_RESPONSIBILITY_VALUES)[number], effectiveFrom: String(input.effectiveFrom ?? "").trim() || today(), reason: input.reason ?? null,
+  })
+  if (!r.ok) return { success: false, error: r.error }
+  revalidatePath("/dashboard/financials/payouts")
+  return { success: true, policyVersionRecorded: r.policyVersionRecorded }
+}
+
+/** What is owed, who must pay, and the status — scoped to the session's role, one page at a time, with the true total. */
+export async function getCommissionSettlementViewAction(input?: { transactionId?: string | null; page?: number | null }): Promise<ActionResult<{
   rows: SettlementViewRow[]
+  total: number
+  page: number
+  pageSize: number
   role: "brokerage" | "team_lead" | "agent"
 }>> {
   const a = await settlementActor()
@@ -119,9 +149,9 @@ export async function getCommissionSettlementViewAction(input?: { transactionId?
   const tx = input?.transactionId ? String(input.transactionId) : null
   if (tx && !UUID.test(tx)) return { success: false, error: "invalid_transaction" }
   const { settlementViewFor } = await import("@/lib/commission/settlement-ledger")
-  const r = await settlementViewFor(a.svc as never, a.actor, { today: today(), transactionId: tx })
+  const r = await settlementViewFor(a.svc as never, a.actor, { today: today(), transactionId: tx, page: Number(input?.page ?? 0) || 0 })
   if (!r.ok) return { success: false, error: r.error }
-  return { success: true, rows: r.rows, role: a.actor.financeAdmin ? "brokerage" : a.actor.ledTeamIds.length ? "team_lead" : "agent" }
+  return { success: true, rows: r.rows, total: r.total, page: r.page, pageSize: r.pageSize, role: a.actor.financeAdmin ? "brokerage" : a.actor.ledTeamIds.length ? "team_lead" : "agent" }
 }
 
 /** Record a payment made OUTSIDE the platform (ACH, check, payroll, wire) — attested by the payer, never a platform transfer. */

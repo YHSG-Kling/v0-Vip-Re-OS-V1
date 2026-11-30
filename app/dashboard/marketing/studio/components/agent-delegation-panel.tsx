@@ -10,8 +10,9 @@
 //     to customers "From <agent>".
 
 import { useCallback, useEffect, useState } from "react"
-import { getAgentMarketingDelegations, grantMarketingDelegation, revokeMarketingDelegation, setDelegatedMarketingReview } from "@/lib/marketing/campaign-registry"
-import { approveAsset, createAsset, editDelegatedMarketingAsset, getDelegatedMarketingWork, rejectAsset, requestDelegatedMarketingEdits, scheduleDelegatedMarketingPost, submitDelegatedMarketingAsset } from "@/app/actions/marketing-studio"
+import { confirmAgentMarketingDelegation, getAgentMarketingDelegations, grantMarketingDelegation, revokeMarketingDelegation, setDelegatedMarketingReview } from "@/lib/marketing/campaign-registry"
+import { approveAsset, createAsset, editDelegatedMarketingAsset, getDelegatedMarketingWork, queueDelegatedNewsletterSendAction, rejectAsset, requestDelegatedMarketingEdits, scheduleDelegatedMarketingPost, submitDelegatedMarketingAsset } from "@/app/actions/marketing-studio"
+import { createLeadMagnetAction } from "@/app/actions/lead-magnets-actions"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -22,7 +23,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 const KINDS: Array<{ value: string; label: string }> = [
   { value: "graphic", label: "Flyer / graphic" }, { value: "mailer", label: "Postcard / mailer" }, { value: "social_post", label: "Social post" },
   { value: "newsletter", label: "Newsletter" }, { value: "blog", label: "Blog" }, { value: "script", label: "Video / avatar script" },
-  { value: "ad_creative", label: "Ad proposal" }, { value: "template", label: "Template" },
+  { value: "ad_creative", label: "Ad proposal" }, { value: "template", label: "Template" }, { value: "qr", label: "QR art (link = destination)" },
+  { value: "lead_magnet", label: "Lead magnet + landing page (draft)" },
 ]
 const PLATFORMS = ["facebook", "instagram", "linkedin", "google_business", "twitter", "pinterest", "tiktok", "youtube"]
 const STATE_LABEL: Record<string, string> = { draft: "Draft", submitted: "Waiting for approval", changes_requested: "Edits requested", approved: "Approved", rejected: "Rejected" }
@@ -42,6 +44,8 @@ function GrantCard() {
   const [principal, setPrincipal] = useState("")
   const [staff, setStaff] = useState("")
   const [publish, setPublish] = useState(false)
+  const [send, setSend] = useState(false)
+  const [spend, setSpend] = useState(false)
   const [expires, setExpires] = useState("")
   const [msg, setMsg] = useState<string | null>(null)
   const refresh = useCallback(async () => { setBoard(await getAgentMarketingDelegations()) }, [])
@@ -51,7 +55,7 @@ function GrantCard() {
   if (board.principals.length === 0) return null
   async function grant() {
     if (!principal || !staff) { setMsg("Choose the agent and the staff member."); return }
-    const r = await grantMarketingDelegation({ memberUserId: staff, actsFor: "agent", principalUserId: principal, ops: publish ? ["prepare", "edit", "submit", "publish"] : ["prepare", "edit", "submit"], expiresAt: expires ? new Date(expires).toISOString() : null })
+    const r = await grantMarketingDelegation({ memberUserId: staff, actsFor: "agent", principalUserId: principal, ops: ["prepare", "edit", "submit", ...(publish ? ["publish"] : []), ...(send ? ["send"] : []), ...(spend ? ["spend"] : [])], expiresAt: expires ? new Date(expires).toISOString() : null })
     setMsg(r.success ? "Grant saved." : r.error ?? "The grant was not saved.")
     if (r.success) await refresh()
   }
@@ -91,7 +95,10 @@ function GrantCard() {
               <SelectTrigger className="w-[220px]"><SelectValue placeholder="Staff member" /></SelectTrigger>
               <SelectContent>{board.staff.map((s) => <SelectItem key={s.userId} value={s.userId}>{s.name} · {s.userType.replace(/_/g, " ")}</SelectItem>)}</SelectContent>
             </Select>
-            <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={publish} onChange={(e) => setPublish(e.target.checked)} /> may also queue posts (agent only)</label>
+            <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={publish} onChange={(e) => setPublish(e.target.checked)} /> may queue posts</label>
+            <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={send} onChange={(e) => setSend(e.target.checked)} /> may queue newsletter sends</label>
+            <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={spend} onChange={(e) => setSpend(e.target.checked)} /> may start paid video renders you approved</label>
+            <span className="text-xs text-muted-foreground">(only the agent can add these three)</span>
             <Input type="date" className="w-[160px]" value={expires} onChange={(e) => setExpires(e.target.value)} aria-label="Expires" />
             <Button size="sm" onClick={() => void grant()}>Grant</Button>
           </div>
@@ -109,6 +116,7 @@ function GrantCard() {
           <li key={g.grantId} className="flex flex-wrap items-center gap-2 text-xs">
             <span>{g.staffName} prepares for {g.principalName} ({g.ops.join(", ")}){g.expiresAt ? ` until ${g.expiresAt.slice(0, 10)}` : ""}</span>
             {g.revokedAt ? <Badge variant="outline">revoked{g.revokeReason ? `: ${g.revokeReason}` : ""}</Badge> : <Button size="sm" variant="outline" onClick={() => void revoke(g.staffUserId, g.grantId)}>Revoke</Button>}
+            {!g.revokedAt && !g.confirmedByAgent && <Button size="sm" variant="outline" onClick={async () => { const r = await confirmAgentMarketingDelegation({ staffUserId: g.staffUserId, grantId: g.grantId }); setMsg(r.success ? "Confirmed — the grant no longer depends on the person who issued it." : r.error ?? "Not confirmed."); if (r.success) await refresh() }}>Confirm (agent)</Button>}
           </li>
         ))}</ul>
       </CardContent>
@@ -125,14 +133,20 @@ function WorkCard() {
   const [text, setText] = useState("")
   const [url, setUrl] = useState("")
   const [msg, setMsg] = useState<string | null>(null)
-  const refresh = useCallback(async () => { setWork(await getDelegatedMarketingWork()) }, [])
+  const [fAgent, setFAgent] = useState("")
+  const [fKind, setFKind] = useState("")
+  const [fState, setFState] = useState("")
+  const [fText, setFText] = useState("")
+  const refresh = useCallback(async () => { setWork(await getDelegatedMarketingWork({ agentUserId: fAgent || null, kind: fKind || null, state: fState || null, q: fText || null })) }, [fAgent, fKind, fState, fText])
   useEffect(() => { void refresh() }, [refresh])
   if (!work || !work.success) return null
-  if (!work.canPrepareFor.length && !work.asPrincipal.length && !work.asTeamLead.length) return null
+  if (!work.canPrepareFor.length && !work.asPrincipal.length && !work.asTeamLead.length && !work.asOversight.length && !fAgent && !fKind && !fState && !fText) return null
   const say = async (r: { success: boolean; error?: string }, ok: string) => { setMsg(r.success ? ok : r.error ?? "Not saved."); if (r.success) await refresh() }
   async function prepare() {
     if (!agent || !name.trim()) { setMsg("Choose the agent and name the piece."); return }
-    const r = await createAsset({ forAgentUserId: agent, assetType: kind as never, assetName: name, previewText: text || undefined, assetUrl: url || undefined })
+    const r = kind === "lead_magnet"
+      ? await createLeadMagnetAction({ name, magnet_type: "listing_alert", description: text || undefined, publish_state: "draft", for_agent_user_id: agent })
+      : await createAsset({ forAgentUserId: agent, assetType: kind as never, assetName: name, previewText: text || undefined, ...(kind === "qr" ? { qrTargetUrl: url } : { assetUrl: url || undefined }) })
     await say(r, "Prepared as a draft in the agent's voice. Submit it when it is ready.")
     if (r.success) { setName(""); setText(""); setUrl("") }
   }
@@ -141,6 +155,11 @@ function WorkCard() {
     const when = window.prompt("When? (YYYY-MM-DD HH:MM, your local time)") ?? ""
     if (!platform || !when) return
     await say(await scheduleDelegatedMarketingPost(id, { platform, scheduledFor: new Date(when).toISOString() }), "Queued for the agent.")
+  }
+  const sendNl = async (id: string) => {
+    const when = window.prompt("Send when? (YYYY-MM-DD HH:MM, your local time)") ?? ""
+    if (!when) return
+    await say(await queueDelegatedNewsletterSendAction(id, { sendAt: new Date(when).toISOString() }), "Newsletter queued under the agent's name.")
   }
   const Row = ({ r, role }: { r: any; role: "preparer" | "principal" | "lead" }) => (
     <li className="rounded border p-2 space-y-1 text-xs">
@@ -156,8 +175,12 @@ function WorkCard() {
         {role !== "preparer" && r.state === "submitted" && <Button size="sm" onClick={async () => say(await approveAsset(r.id), "Approval recorded.")}>Approve</Button>}
         {role !== "preparer" && r.state === "submitted" && <Button size="sm" variant="outline" onClick={async () => { const why = window.prompt("What should change?"); if (why) await say(await requestDelegatedMarketingEdits(r.id, why), "Edits requested.") }}>Request edits</Button>}
         {role !== "preparer" && r.state === "submitted" && <Button size="sm" variant="outline" onClick={async () => { const why = window.prompt("Why is it rejected?"); if (why) await say(await rejectAsset(r.id, why), "Rejected.") }}>Reject</Button>}
-        {r.state === "approved" && role !== "lead" && <Button size="sm" variant="outline" onClick={() => void schedule(r.id)}>Queue post</Button>}
+        {r.state === "approved" && role !== "lead" && r.type !== "newsletter" && <Button size="sm" variant="outline" onClick={() => void schedule(r.id)}>Queue post</Button>}
+        {r.state === "approved" && role !== "lead" && r.type === "newsletter" && <Button size="sm" variant="outline" onClick={() => void sendNl(r.id)}>Queue send</Button>}
       </div>
+      {(r.receipts ?? []).length > 0 && <ul className="text-muted-foreground">{r.receipts.map((x: any) => <li key={x.ref}>{x.channel}: {x.status}{x.delivered != null ? ` · ${x.delivered} delivered` : ""}{x.note ? ` · ${x.note}` : ""}</li>)}</ul>}
+      {r.receiptsError && <p className="text-muted-foreground">Delivery evidence could not be read ({r.receiptsError}) — not shown as "nothing sent".</p>}
+      <details><summary className="cursor-pointer text-muted-foreground">History ({(r.history ?? []).length})</summary><ul>{(r.history ?? []).map((h: any, i: number) => <li key={i}>{String(h.at).slice(0, 16).replace("T", " ")} · {h.event}{h.reason ? ` — ${h.reason}` : ""}</li>)}</ul></details>
     </li>
   )
   return (
@@ -185,10 +208,26 @@ function WorkCard() {
             <Button size="sm" onClick={() => void prepare()}>Prepare draft</Button>
           </div>
         )}
+        <div className="flex flex-wrap gap-2 items-center text-xs">
+          <Input className="w-[180px] h-8" placeholder="Search" value={fText} onChange={(e) => setFText(e.target.value)} />
+          <Select value={fAgent || "all"} onValueChange={(v) => setFAgent(v === "all" ? "" : v)}>
+            <SelectTrigger className="w-[160px] h-8"><SelectValue placeholder="Agent" /></SelectTrigger>
+            <SelectContent><SelectItem value="all">All agents</SelectItem>{work.canPrepareFor.map((p) => <SelectItem key={p.userId} value={p.userId}>{p.name ?? "Agent"}</SelectItem>)}</SelectContent>
+          </Select>
+          <Select value={fKind || "all"} onValueChange={(v) => setFKind(v === "all" ? "" : v)}>
+            <SelectTrigger className="w-[160px] h-8"><SelectValue placeholder="Kind" /></SelectTrigger>
+            <SelectContent><SelectItem value="all">All kinds</SelectItem>{KINDS.map((k) => <SelectItem key={k.value} value={k.value}>{k.label}</SelectItem>)}</SelectContent>
+          </Select>
+          <Select value={fState || "all"} onValueChange={(v) => setFState(v === "all" ? "" : v)}>
+            <SelectTrigger className="w-[160px] h-8"><SelectValue placeholder="Status" /></SelectTrigger>
+            <SelectContent><SelectItem value="all">All statuses</SelectItem>{Object.entries(STATE_LABEL).map(([k, v]) => <SelectItem key={k} value={k}>{v}</SelectItem>)}</SelectContent>
+          </Select>
+        </div>
         {msg && <p className="text-xs">{msg}</p>}
         {work.asPreparer.length > 0 && <div><p className="text-xs font-medium">You prepared</p><ul className="space-y-1">{work.asPreparer.map((r: any) => <Row key={r.id} r={r} role="preparer" />)}</ul></div>}
         {work.asPrincipal.length > 0 && <div><p className="text-xs font-medium">Prepared for you</p><ul className="space-y-1">{work.asPrincipal.map((r: any) => <Row key={r.id} r={r} role="principal" />)}</ul></div>}
         {work.asTeamLead.length > 0 && <div><p className="text-xs font-medium">Your team</p><ul className="space-y-1">{work.asTeamLead.map((r: any) => <Row key={r.id} r={r} role="lead" />)}</ul></div>}
+        {work.asOversight.length > 0 && <div><p className="text-xs font-medium">Your offices</p><ul className="space-y-1">{work.asOversight.map((r: any) => <Row key={r.id} r={r} role="lead" />)}</ul></div>}
       </CardContent>
     </Card>
   )

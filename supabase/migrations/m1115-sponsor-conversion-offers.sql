@@ -1,4 +1,4 @@
--- NOT APPLIED — written by wave 157, lane 157E; the integrator applies it (additive: one new table, its CHECKs, indexes and RLS).
+-- APPLIED LIVE 2026-11-30 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) (wave 157, lane 157E) — applied by the integrator (additive: one new table, its CHECKs, indexes and row security; read back: 21 columns, row security on, one SELECT policy admitting platform staff and the subject only).
 --
 -- m1115 — SPONSOR CONVERSION OFFERS (owner, 2026-11-30: "if the brokerage or team payers decide to cancel the plan, the payers
 -- teams/users have a chance to convert to a paying tenant account"; ratified D13 — a 30-calendar-day self-pay conversion
@@ -14,7 +14,8 @@
 --
 -- WRITER: lib/kernel/sponsor-conversion.ts ONLY (issueSponsorConversionOffers, respondToSponsorConversionOffer,
 -- activateSponsorConversion, reconcileSponsorReinstatement, runSponsorConversionSweep), on the service client after a session /
--- event gate. READERS: the same module's listMySponsorOffers (the subject), listPayerSponsorOffers (status-only payer view),
+-- event gate. READERS: the same module's listMySponsorOffers (the subject), listPayerSponsorOffers (status-only payer view, service
+-- client — the payer has no row policy),
 -- app/actions/sponsor-conversion.ts and app/dashboard/admin/billing.
 --
 -- TENANT: brokerage_id is the PAYER (the sponsor tenant whose plan paid for the seat) — the row's owner. converted_brokerage_id is
@@ -58,6 +59,11 @@ CREATE TABLE IF NOT EXISTS public.sponsor_conversion_offers (
 COMMENT ON TABLE public.sponsor_conversion_offers IS
   'm1115 (wave 157E): one self-pay conversion offer per (payer, person, kind, cycle) when a paying brokerage / team cancels, does not renew, is suspended for non-payment, or stops sponsoring one team / agent. D13 window = 30 calendar days after paid_through_at. Accepting records consent to terms_digest and charges nothing; the person''s own tenant and its ONE billing relationship are opened by createTenantCore (paid, hosted checkout) only on their own activation after the paid-through date. Written only by lib/kernel/sponsor-conversion.ts.';
 
+COMMENT ON COLUMN public.sponsor_conversion_offers.cycle_key IS
+  'm1115: <payer subscription id>:<paid-through date>#<generation>. A replay of the same cancellation reuses the generation (nothing re-issued); a cancellation AFTER a reinstatement withdrew the previous generation opens the next one (fresh offers). Written by lib/kernel/sponsor-conversion.ts sponsorCycleKey.';
+COMMENT ON COLUMN public.sponsor_conversion_offers.consent IS
+  'm1115: the person''s own decision — { user_id, at, decision, statement, terms_digest, billing_cycle, choice: own_plan | join_team | join_other, join_other: { invitation_id, target_brokerage_id } }. Private to the person: the payer has no row policy.';
+
 -- Idempotency: one offer per payer, person, kind and cycle (a re-run issues nothing).
 CREATE UNIQUE INDEX IF NOT EXISTS sponsor_conversion_offers_one_per_cycle
   ON public.sponsor_conversion_offers (brokerage_id, subject_user_id, subject_kind, cycle_key);
@@ -75,9 +81,11 @@ CREATE INDEX IF NOT EXISTS sponsor_conversion_offers_open_window_idx
   ON public.sponsor_conversion_offers (window_ends_at)
   WHERE status IN ('offered', 'accepted');
 
--- RLS. SELECT: platform staff, the PERSON the offer is addressed to, and the PAYER's finance admins (the payer's surface shows status
--- only — lib/kernel/sponsor-conversion.ts listPayerSponsorOffers never returns terms / consent). NO write policy for authenticated:
--- every write goes through the gated server actions on the service client.
+-- RLS. SELECT: platform staff and the PERSON the offer is addressed to — nobody else. The PAYER has NO row access: a row carries the
+-- dependent's chosen terms and consent, which are that person's private billing (ruling 4: "avoid showing other dependents' private
+-- billing"). The payer's status-only view is served by lib/kernel/sponsor-conversion.ts listPayerSponsorOffers on the service client
+-- after the session gate (app/actions/sponsor-conversion.ts getPayerSponsorConversionViewAction) and never returns terms / consent.
+-- NO write policy for authenticated: every write goes through the gated server actions on the service client.
 ALTER TABLE public.sponsor_conversion_offers ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY sponsor_conversion_offers_select ON public.sponsor_conversion_offers
@@ -85,5 +93,4 @@ CREATE POLICY sponsor_conversion_offers_select ON public.sponsor_conversion_offe
   USING (
     is_platform_admin()
     OR subject_user_id = auth.uid()
-    OR (has_brokerage_access(brokerage_id) AND is_brokerage_finance_admin())
   );

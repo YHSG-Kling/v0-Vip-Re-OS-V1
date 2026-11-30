@@ -1056,6 +1056,19 @@ export async function updateListingStatus(
 
     if (error) throw error
 
+    // A WITHDRAWN LISTING CANCELS ITS PENDING LISTING APPOINTMENT'S SELLER PROGRAMME (wave 157 round 2, lane 157M.1 — F6):
+    // through the ONE handler, at the time of the withdrawal, with a logged receipt. Best-effort: the status change stands.
+    if (status === "withdrawn") {
+      try {
+        const { createServiceClient } = await import("@/lib/supabase/service")
+        const { handleListingWithdrawnForPresell } = await import("@/lib/workflow-orchestrator/chains/listing-appt-prep")
+        const w = await handleListingWithdrawnForPresell(createServiceClient(), { brokerageId: callerRow.brokerage_id, listingId, reason: "the listing was withdrawn", actor: { type: "user", userId: user.id } })
+        if (!w.ok) console.error(`[listings-kernel] listing ${listingId} withdrawn but its listing-appointment programme was NOT stopped: ${w.error}`)
+      } catch (e) {
+        console.error(`[listings-kernel] listing ${listingId} withdrawn — presell stop threw: ${(e as Error)?.message ?? e}`)
+      }
+    }
+
     revalidatePath("/dashboard/listings")
     revalidatePath(`/dashboard/listings/${listingId}`)
     revalidatePath(`/dashboard/listings/${listingId}/lifecycle`)

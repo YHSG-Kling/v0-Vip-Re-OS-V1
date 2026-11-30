@@ -194,7 +194,8 @@ function wiringLayer() {
   console.log("\n[wiring — action sources the region, surfaces carry the labels, LTV re-sources hold]")
   const action = src("app/actions/buyer-closing-costs.ts")
   check("action resolves region property_state → brokerage state fallback, and passes it to the estimator",
-    /property_state/.test(action) && /\(brokerage as any\)\?\.state/.test(action) && /state,\s*\n\s*\}\)/.test(action))
+    // WAVE 157 (157R.1, ruling D03): the fallback is the brokerage's ONE canonical state through resolveTransactionJurisdiction.
+    /property_state/.test(action) && /resolveTransactionJurisdiction\(\{ propertyState: \(tx as any\)\.property_state, brokerage/.test(action) && /readCanonicalBrokerageState\(/.test(action) && /state,\s*\n\s*\}\)/.test(action))
   check("action's AI pass is OPT-IN (refineWithAi), applied only through applyAiRefinements (explanations, no figures), gateway-routed (generateObjectRouted), deterministic floor on failure",
     /refineWithAi/.test(action) && /applyAiRefinements/.test(action)
     && /generateObjectRouted/.test(action) && /deterministic floor holds/.test(action))

@@ -13,9 +13,33 @@ check that stops the purchase: a cached usable answer; the same-tenant subject; 
 may be reused across tenants, a person record only by the tenant that bought it); source currentness; jurisdiction; the provider account
 owner (platform activation, or the tenant's own connected account); quota and budget; a contracted right; marginal value. Concurrent
 lookups for one subject collapse into one charged request (`lib/ai-isa/property-lookup-rail.ts chargedSingleFlight`; RentCast's own
-single-flight already did this for addresses). A dormant platform provider is not a fallback: the PeopleData transport makes zero
-requests while dormant, and the one BatchData gate (`lib/ai-isa/property-lookup-rail.ts resolveBatchDataAccess`) holds every billed
-platform purpose (DNC, the compliance scrub only BatchData sells, is kept).
+single-flight already did this for addresses); across serverless instances the Versium append rides the existing paid-egress rail
+under a deterministic key (`lib/ai-isa/property-lookup-rail.ts paidLookupKey`), so a second instance finds the first one's claim or
+receipt. A dormant provider is never a fallback for a capability an active provider serves, and keeps a capability only it sells
+(`lib/ai-isa/property-lookup-rail.ts decidePlatformProviderUse` — ratified D04 "keep proven unique capabilities, no dormant failover").
+
+## D04 purpose table (for the owner sheet)
+
+Classified from the route table (`CONTACT_PROVIDER_ROUTES`) and the code. UNIQUE = no active licensed provider serves the capability:
+it keeps working exactly as before while `PROVIDER_ACTIVATION.<provider>.survivorDoors` is `owner_confirmation_pending`, and every
+decision line says "unique capability; licence confirmation pending with the owner". REDUNDANT = an active provider serves it: the
+dormant account is never asked, automatically or as a fallback, and a person reads a plain sentence (no provider name, no licensing
+detail). The owner's two choices for every row: **record the contract** in `PROVIDER_ACTIVATION` (the provider becomes `active`; a
+redundant row then routes by price / owner order again) or **set `survivorDoors: "closed"`** (a unique row is then refused with the
+licence reason). Neither switch was flipped by this lane.
+
+| Purpose (doors) | Capability | Class | Served by now |
+|---|---|---|---|
+| Motivated-seller / quicklist list building — lead-scraping cron pulls, intent campaign, pooled pull, Smart Search subscriptions and their hydration, incremental property search (investor off-market runner, territory listing feed), neighbor farm, expired-listing owner record, BatchRank, investor buy-box preview (MCP) | `motivated_seller_list` | UNIQUE | BatchData platform account — works as before, licence pending |
+| Enrichment drain's property-dataset step (mortgage balance, equity, foreclosure status, last deed) | `property_lien_status` | UNIQUE | BatchData — works as before, licence pending |
+| DNC / TCPA / line-type scrub (phone-scrub runner, TCPA gate, MCP check tools) | `dnc_tcpa` | UNIQUE | BatchData — works as before, licence pending. Closing it makes scrubs defer (nothing unscrubbed is dialed) |
+| Skip trace / reverse skip trace (drain failover, reverse-trace wrapper, MCP skip tools) | `owner_contact` / `reverse_contact` | REDUNDANT | Versium (active). BatchData never asked |
+| Valuation backup (`requestPropertyValuation`, AVM / record fallback, MCP comparables) | `property_valuation` | REDUNDANT | RentCast (active). BatchData never the fallback |
+| Address / ownership lookups (lead-intelligence property intelligence ×3, `BatchDataClient.searchByAddress`, MCP property lookups) | `property_facts` | REDUNDANT | Versium property append / RentCast record exist, but these three lead-intelligence doors are **not re-routed** to them: they now say "Property intelligence was not looked up — this information comes from our current data provider…" (gap named in §6 of the lane report) |
+| Person / employment profile (deal investigator, contact enrichment, lead-intelligence profile, contact-validation identity match) | `person_profile` | UNIQUE | PeopleData platform account — works as before, licence pending |
+| Email validation, deep tier (email verifier, quick-action verify) | `email_validation` | UNIQUE on the routed stack (Versium sells one, but no transport is built — `NOT_ROUTED_SURVIVOR` in `lib/external/versium-client.ts`) | PeopleData — works as before, licence pending |
+| Contact points (quick-action re-enrich, signal re-scrape, MCP `lead_skip_trace`, drain / promotion failover, reverse-trace fallback) | `owner_contact` / `reverse_contact` | REDUNDANT | Versium. PeopleData never asked; the quick action and MCP tool return a plain sentence |
+| Wallet balance / consumption, Smart Search list / delete, MCP tool listing | account read | not a purchase | released as before |
 
 ## Decision table
 
@@ -54,14 +78,11 @@ Every route in the topic brief now links to the page where the tenant acts on it
 - **Public policy change → verified explainer / podcast episode** — credited news headlines reach the pool (`news_article`), but no
   authoritative policy-source registry with recheck exists; RESEARCH ONLY beyond the credited-headline newsletter route.
 - **Perplexity Search API vs Exa benchmark** — paid, not authorized.
-- **PeopleData employment profile and BatchData acquisition pulls** — the code is kept intact (parity proven when activation is flipped in
-  the guard), but both platform accounts stay dormant until the owner records a contract; until then they are held, not routed.
 
 ## Owner decisions this table depends on
 
-1. Whether to license and activate PeopleData or BatchData (each needs a contract, incremental coverage and unit economics on record in
-   `PROVIDER_ACTIVATION`). Until then their doors make zero platform requests.
-2. The scraper-lane BatchData pulls (motivated-seller quicklists through the lead-scraping cron) still follow owner ruling R9: a dormant
-   survivor's live doors stay open until the owner closes them. Setting `survivorDoors: "closed"` for BatchData makes the source door
-   refuse them; this lane did not make that change.
+1. Per provider, the two choices in the D04 table above: record the contract in `PROVIDER_ACTIVATION`, or set `survivorDoors: "closed"`.
+   Until then UNIQUE purposes keep working (licence pending, said on each decision) and REDUNDANT ones never reach the dormant account.
+2. Whether the three lead-intelligence address lookups should be re-routed to RentCast's property record (today they are unavailable
+   with a plain sentence rather than routed to a dormant account).
 3. The RentCast plan and monthly ceiling (m1019) — until set, the platform stops at the 1,000 plan-included requests.

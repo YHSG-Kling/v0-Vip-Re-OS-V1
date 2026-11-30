@@ -165,7 +165,9 @@ const LEADS: Record<string, string[]> = { [U_LEAD]: [AG_A], [U_LEAD2]: [AG_B] }
 
 function world(): MemClient {
   const w = memSupabase({
-    brokerages: [{ id: B1 }, { id: B2 }],
+    // WAVE 157 (157R.1, ruling D03): the contract-review doors read the deal's jurisdiction SERVER-side (property state, else the
+    // brokerage's canonical state) and refuse when neither is on file — the body's `state` is only a claim. B1 carries its state.
+    brokerages: [{ id: B1, state: "TX" }, { id: B2 }],
     users: [
       { id: U_BROKER, brokerage_id: B1, user_type: "broker" }, { id: U_TC, brokerage_id: B1, user_type: "tc" },
       { id: U_CO, brokerage_id: B1, user_type: "compliance_officer" }, { id: U_AGENT, brokerage_id: B1, user_type: "agent" },

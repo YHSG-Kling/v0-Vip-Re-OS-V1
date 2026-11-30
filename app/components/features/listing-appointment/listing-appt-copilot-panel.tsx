@@ -38,6 +38,7 @@ import {
   type ListingApptPrepDetail,
 } from "@/app/actions/listing-appointment-copilot"
 import { PresellEngagementOutcome } from "./presell-engagement-outcome"
+import { MeetingKitCard } from "./meeting-kit-card"
 
 interface Props {
   prep: ListingApptPrepDetail
@@ -284,6 +285,9 @@ export function ListingApptCoPilotPanel({ prep }: Props) {
           </p>
         </div>
       )}
+
+      {/* Meeting kit — the one print view (wave 157, lane 157M.2) */}
+      <MeetingKitCard runId={prep.runId} />
 
       {/* Chapter videos card */}
       {prep.videos && prep.videos.videoIds.length > 0 && (

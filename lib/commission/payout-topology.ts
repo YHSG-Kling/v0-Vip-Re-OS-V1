@@ -67,9 +67,22 @@ export interface TeamTopologyOverride {
   set_by?: string | null
 }
 
+/** Tax / 1099 responsibility — RECORDED by the brokerage per team, effective-dated; never inferred from who pays (item 4). */
+export const TAX_RESPONSIBILITY_VALUES = ["brokerage", "team", "not_recorded"] as const
+export type TaxResponsibility = (typeof TAX_RESPONSIBILITY_VALUES)[number]
+export const TAX_RESPONSIBILITY_LABEL: Record<TaxResponsibility, string> = {
+  brokerage: "The brokerage's record: the brokerage issues the 1099",
+  team: "The brokerage's record: the team issues the 1099",
+  not_recorded: "Not recorded",
+}
+/** Said beside every tax record: it is the brokerage's own record, not a tax conclusion. */
+export const TAX_RESPONSIBILITY_NOTICE = "This is the brokerage's own record of who issues the 1099 — not tax advice. Confirm with your accountant."
+export interface TaxResponsibilityEntry { team_id: string; value: TaxResponsibility; effective_from: Ymd; set_by?: string | null }
+
 export interface CommissionPaymentTopologySetting {
   schedule: TopologyScheduleEntry[]
   team_overrides: TeamTopologyOverride[]
+  tax_responsibility: TaxResponsibilityEntry[]
 }
 
 const YMD = /^\d{4}-\d{2}-\d{2}$/
@@ -78,7 +91,7 @@ const UUIDISH = /^[0-9a-f-]{8,}$/i
 /** PURE — read the stored JSON tolerantly. A malformed entry is DROPPED and said, never guessed into a route. */
 export function parseTopologySetting(raw: unknown): { setting: CommissionPaymentTopologySetting; findings: string[] } {
   const findings: string[] = []
-  const setting: CommissionPaymentTopologySetting = { schedule: [], team_overrides: [] }
+  const setting: CommissionPaymentTopologySetting = { schedule: [], team_overrides: [], tax_responsibility: [] }
   if (raw == null) return { setting, findings }
   if (typeof raw !== "object" || Array.isArray(raw)) return { setting, findings: ["the payment-topology setting is not an object — ignored (direct payment applies)"] }
   const r = raw as Record<string, unknown>
@@ -107,7 +120,22 @@ export function parseTopologySetting(raw: unknown): { setting: CommissionPayment
       set_by: (x.set_by as string) ?? null,
     })
   }
+  for (const e of Array.isArray(r.tax_responsibility) ? r.tax_responsibility : []) {
+    const x = (e ?? {}) as Record<string, unknown>
+    if (typeof x.team_id !== "string" || !UUIDISH.test(x.team_id) || !(TAX_RESPONSIBILITY_VALUES as readonly unknown[]).includes(x.value) || typeof x.effective_from !== "string" || !YMD.test(x.effective_from)) {
+      findings.push("a team tax-responsibility record is malformed — ignored (reads as not recorded)")
+      continue
+    }
+    setting.tax_responsibility.push({ team_id: x.team_id, value: x.value as TaxResponsibility, effective_from: x.effective_from, set_by: (x.set_by as string) ?? null })
+  }
   return { setting, findings }
+}
+
+/** PURE — the tax / 1099 record in force for a team on a deal's date. Not on a team, or nothing recorded → 'not_recorded'. Never
+ *  derived from the payment route. */
+export function taxResponsibilityFor(setting: CommissionPaymentTopologySetting, teamId: string | null, asOf: Ymd): TaxResponsibility {
+  if (!teamId) return "not_recorded"
+  return inForce(setting.tax_responsibility.filter((t) => t.team_id === teamId), asOf)?.value ?? "not_recorded"
 }
 
 /** PURE — the latest entry in force on `asOf` (effective_from ≤ asOf). Ties: the later-listed entry wins (appended last). */
@@ -181,6 +209,9 @@ export function resolvePayeeRoute(input: {
     const entry = inForce(setting.schedule, asOf)
     if (entry) { wanted = entry.topology; source = "tenant_setting" }
   }
+  if (executedTeamAgreement && !said && wanted === "brokerage_to_team__team_to_member_agents") {
+    findings.push("the signed team agreement does not record who pays (no commission_paid_by field) — this arrangement comes from the brokerage's setting")
+  }
   if (wanted === "brokerage_direct_to_team_and_agents") return { route: "direct", teamId, source, findings }
   if (!executedTeamAgreement) {
     return {
@@ -205,6 +236,8 @@ export interface WaterfallLine {
   entry_type?: string | null
   adjusts_distribution_id?: string | null
   paid_at?: string | null
+  /** m1120: 'team_share' | 'member_split' on a 'team_member' line (null = written before m1120). */
+  team_line_role?: string | null
 }
 
 export type PartyType = "brokerage" | "team" | "agent" | "referral_partner" | "settlement_agent"
@@ -224,8 +257,10 @@ export interface Obligation {
   routeSource: RouteSource
   /** A residual awaiting the Finance Manager's review is owed but not yet payable (the existing review step). */
   held: boolean
-  /** The waterfall line already reads 'paid' (posted by the existing payout record). */
+  /** The waterfall line already reads 'paid' — every live entry of it posted (original + its corrections). */
   postedPaid: boolean
+  /** The team whose tax / 1099 record applies (the routing team, the payee team, or the payee agent's team). */
+  taxTeamId: string | null
 }
 
 export type Leg = "settlement_to_brokerage" | "brokerage_to_payee" | "brokerage_to_team" | "team_to_member"
@@ -255,15 +290,19 @@ const RETAINED_TYPES = new Set(["brokerage", "fee", "royalty"])
 const LIVE = (l: WaterfallLine) => (l.status ?? "").toLowerCase() !== "voided"
 
 /** PURE — fold m690 corrections onto their original entry; voided rows drop out. Amounts are summed, never re-priced. */
-function foldWaterfallLines(lines: readonly WaterfallLine[]): Array<WaterfallLine & { entryIds: string[] }> {
+function foldWaterfallLines(lines: readonly WaterfallLine[]): Array<WaterfallLine & { entryIds: string[]; allPaid: boolean }> {
   const originals = lines.filter((l) => LIVE(l) && (l.entry_type ?? "entry") === "entry")
-  const byId = new Map(originals.map((l): [string, WaterfallLine & { entryIds: string[] }] => [l.id, { ...l, entryIds: [l.id] }]))
+  const isPaid = (l: WaterfallLine) => (l.status ?? "").toLowerCase() === "paid"
+  const byId = new Map(originals.map((l): [string, WaterfallLine & { entryIds: string[]; allPaid: boolean }] => [l.id, { ...l, entryIds: [l.id], allPaid: isPaid(l) }]))
   for (const c of lines) {
     if (!LIVE(c) || (c.entry_type ?? "entry") === "entry" || !c.adjusts_distribution_id) continue
     const o = byId.get(c.adjusts_distribution_id)
     if (!o) continue
     o.amountCents += c.amountCents
     o.entryIds.push(c.id)
+    // A returned payment re-opens the line with an OPEN correction row (lib/kernel/financial.ts correctCommissionDistribution,
+    // returnedPayment): the line reads paid again only once that row is posted.
+    if (!isPaid(c)) o.allPaid = false
   }
   return [...byId.values()]
 }
@@ -297,11 +336,16 @@ export function buildSettlementGraph(input: {
     if (RETAINED_TYPES.has(l.distribution_type)) { retained.push({ distributionId: l.id, distributionType: l.distribution_type, amountCents: l.amountCents }); continue }
     if (l.amountCents === 0) continue
     const key = `dist:${l.id}`
-    const posted = (l.status ?? "").toLowerCase() === "paid"
+    const posted = l.allPaid
     const held = l.distribution_type === "residual" && (l.status ?? "").toLowerCase() === "pending" && !l.paid_at
     let payee: Party
     let route: RouteDecision = { route: "direct", teamId: null, source: "not_on_a_team", findings: [] }
-    if (l.distribution_type === "team_member" && l.team_id && l.agent_id && input.teamLeadAgent[l.team_id] === l.agent_id) {
+    // THE TEAM'S SHARE vs A MEMBER'S OWN SPLIT (item 3): the calculator says which (m1120 team_line_role). Only a row written before
+    // m1120 falls back to "paid to the team's lead ⇒ the team's share" — and says so, because a lead who also sells is ambiguous.
+    const role = l.distribution_type === "team_member" ? (l.team_line_role ?? null) : null
+    const legacyTeamShare = role === null && l.distribution_type === "team_member" && !!l.team_id && !!l.agent_id && input.teamLeadAgent[l.team_id] === l.agent_id
+    if (legacyTeamShare) findings.push(`waterfall line ${l.id} predates the team-share label (m1120): read as the team's share because it is paid to the team's lead — recalculate to label it`)
+    if (l.distribution_type === "team_member" && l.team_id && (role === "team_share" || legacyTeamShare)) {
       // The team-lead override is the TEAM's share (option (a): "the brokerage pays team(s) and agent(s)").
       payee = { type: "team", id: l.team_id }
     } else if (l.distribution_type === "referral") {
@@ -326,6 +370,9 @@ export function buildSettlementGraph(input: {
     obligations.push({
       key, distributionId: l.id, entryIds: l.entryIds, distributionType: l.distribution_type, payee, amountCents: l.amountCents,
       route: route.route, routeTeamId: route.route === "via_team" ? route.teamId : null, routeSource: route.source, held, postedPaid: posted,
+      taxTeamId: payee.type === "team" ? payee.id
+        : (l.distribution_type === "agent" || l.distribution_type === "team_member") ? (route.teamId ?? (l.agent_id ? input.agentTeam[l.agent_id] ?? null : null))
+        : null,
     })
   }
 

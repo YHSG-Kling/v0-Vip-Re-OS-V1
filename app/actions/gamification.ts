@@ -370,6 +370,44 @@ export async function getPointsCorrectionRoster(): Promise<{ allowed: boolean; a
   return { allowed: true, agents }
 }
 
+/**
+ * WAVE 157 (157R.2 round 2, D23 — "authorized correction / reversal only"): THE AWARD PICKER for a reversal. The agent's awards
+ * (never a correction row), each with what it was for, its points and date, and whether it was already reversed (an executed
+ * `gamification.points.reverse:<award>` receipt in the session tenant). Same gate as the correction itself; the agent is read in the
+ * session tenant; the caller's own record is refused. Paged (`offset`) with the total, so no award is silently out of reach.
+ */
+export async function listReversibleAwards(input: { agentId: string; offset?: number }): Promise<
+  { ok: true; total: number; awards: Array<{ id: string; reason: string; points: number; createdAt: string | null; reversed: boolean }> } | { ok: false; error: string }
+> {
+  const { requireCaller } = await import("@/lib/auth/require-caller")
+  const caller = await requireCaller()
+  if (!caller.ok) return { ok: false, error: caller.error }
+  const gate = await pointsCorrectionGate(caller)
+  if (!gate.ok) return { ok: false, error: gate.error }
+  const { isUuid } = await import("@/lib/gamification/award-points")
+  if (!isUuid(input?.agentId)) return { ok: false, error: "Choose an agent." }
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const svc = createServiceClient()
+  const { data: agent, error: agentErr } = await svc.from("agents").select("id, user_id").eq("id", input.agentId).eq("brokerage_id", caller.brokerageId).maybeSingle()
+  if (agentErr) return { ok: false, error: `Could not read that agent: ${agentErr.message}` }
+  if (!agent) return { ok: false, error: "That agent is not in your brokerage." }
+  if ((agent as { user_id?: string | null }).user_id === caller.userId) return { ok: false, error: "You cannot correct your own points." }
+  const { data: rows, error } = await svc.from("agent_points_log").select("id, reason, points, created_at")
+    .eq("agent_id", input.agentId).eq("brokerage_id", caller.brokerageId).neq("reason", "ADMIN_ADJUSTMENT").order("created_at", { ascending: false })
+  if (error) return { ok: false, error: `Could not read the awards: ${error.message}` }
+  const all = ((rows ?? []) as Array<{ id: string; reason: string | null; points: number | null; created_at: string | null }>).filter((r) => (Number(r.points) || 0) > 0)
+  const offset = Math.max(0, Math.trunc(Number(input.offset) || 0))
+  const page = all.slice(offset, offset + 100)
+  const keys = page.map((r) => `gamification.points.reverse:${r.id}`)
+  const reversed = new Set<string>()
+  if (keys.length > 0) {
+    const { data: rec, error: recErr } = await svc.from("agent_action_ledger").select("idempotency_key").eq("brokerage_id", caller.brokerageId).eq("status", "executed").in("idempotency_key", keys)
+    if (recErr) return { ok: false, error: `Could not read which awards were already reversed: ${recErr.message}` }
+    for (const r of (rec ?? []) as Array<{ idempotency_key?: string | null }>) reversed.add(String(r.idempotency_key ?? "").replace("gamification.points.reverse:", ""))
+  }
+  return { ok: true, total: all.length, awards: page.map((r) => ({ id: r.id, reason: String(r.reason ?? ""), points: Number(r.points) || 0, createdAt: r.created_at, reversed: reversed.has(r.id) })) }
+}
+
 // ─── ADD POINTS — RETIRED (wave 153, lane 153I) ───────────────────────────────
 // TOMBSTONE (CLAUDE.md §1). `export async function addPoints(agentId, pointType)` stood here. This file is "use server",
 // so it was a PUBLIC endpoint: any signed-in seat could POST (its own agents.id, "FIRST_CLOSE") in a loop — m484's

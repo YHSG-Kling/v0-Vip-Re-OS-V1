@@ -157,6 +157,18 @@ export default function VisitorTrackingPage() {
   // (WAVE156-VISITOR-IDENTITY-DECISION.md), so no installed site lost a working
   // link. Policy status: VISITOR_PRIVACY_POLICY — pending counsel.
   //
+  // ── WAVE 157 (lane 157I, round 2): A PERSONAL LINK ───────────────────────
+  //
+  // A link the product put in a Contact's own email / SMS, or the portal's
+  // "visit our website" hand-off, lands here carrying `vipg` — the sealed
+  // per-recipient grant (lib/lead-intelligence/personal-site-link.ts). The
+  // snippet removes it from the address bar FIRST (so it never reaches the
+  // pixel, the referrer of the next page, or a shared screenshot), and only
+  // after the pixel answered (the session row now exists) beacons it to the
+  // identify route — never under Global Privacy Control. The route links the
+  // browser only if nothing else is linked to it and the grant was not bound on
+  // another browser already (forwarding-safe).
+  //
   // Note the doubled backslashes: this is a TS template literal, so `\\D` here
   // is the single `\D` the pasted script needs. A bare `\D` would collapse to a
   // literal "D" and the phone test would silently match nothing.
@@ -165,7 +177,16 @@ export default function VisitorTrackingPage() {
 (function(b,a,o){
   var s=localStorage.getItem('_vip')||Math.random().toString(36).slice(2);
   localStorage.setItem('_vip',s);
-  new Image().src=o+'/api/track/pixel?b='+b+'&a='+a+'&s='+s
+  var g=null;
+  try{var u=new URL(location.href);g=u.searchParams.get('vipg');if(g){u.searchParams.delete('vipg');history.replaceState(null,'',u.pathname+u.search+u.hash);}}catch(x){}
+  var im=new Image();
+  im.onload=function(){
+    if(!g||navigator.globalPrivacyControl)return;
+    var d=JSON.stringify({sessionId:s,grant:g});
+    try{if(navigator.sendBeacon&&navigator.sendBeacon(o+'/api/track/identify',new Blob([d],{type:'text/plain'})))return;}catch(x){}
+    try{fetch(o+'/api/track/identify',{method:'POST',mode:'no-cors',keepalive:true,body:d});}catch(x){}
+  };
+  im.src=o+'/api/track/pixel?b='+b+'&a='+a+'&s='+s
     +'&p='+encodeURIComponent(location.href)
     +'&'+location.search.replace(/^\\?/,'');
   function send(e,p){
@@ -362,6 +383,13 @@ export default function VisitorTrackingPage() {
               just the email or phone from it so the session can be matched to a lead or contact you already have.
               It never creates anyone new, sends nothing else from the form, reads no other form, and sends nothing
               when the visitor&apos;s browser has Global Privacy Control turned on.
+            </p>
+            <p>
+              Personal links work the same way: a link to your website that the product puts in a contact&apos;s own
+              email or text, or the &quot;Visit our website&quot; button in their portal, recognizes that contact on your
+              site. A link opened in a browser that is already recognized as someone else, or a link already opened in
+              another browser (it may have been forwarded), recognizes nobody. Your privacy notice must say that
+              personal links do this — that wording is pending legal review and is not provided here.
             </p>
           </div>
         )}

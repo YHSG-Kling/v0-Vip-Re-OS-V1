@@ -99,7 +99,25 @@ export async function POST(request: NextRequest) {
       target_composition_id,
       composition_voiceover_url,
       composition_input_props,
+      // WAVE 157 (lane 157B): office staff render a video FOR one agent — the agent is the speaker, never the session seat.
+      for_agent_user_id,
+      delegated_asset_id,
     } = body
+
+    // ─── WHO IS SPEAKING (wave 157, lane 157B) ─────────────────────────────────────────────────────────────────
+    // By default the session seat speaks. Office staff preparing a video FOR an agent name the agent (for_agent_user_id) and
+    // the agent's approved script piece (delegated_asset_id): lib/marketing/agent-delegated-work.ts authorizeDelegatedRender
+    // checks the agent's live `spend` grant (a render is a paid act), the agent's approval of THIS script at its current
+    // version, and that the video project is the agent's. THE AGENT is then the speaker below — the agent's own voice and
+    // likeness licence and consent (lib/did/speech-route.ts) still decide, and the vendor budget gate (runPaidEgress) still runs.
+    let speakerUserId: string | null = auth.userId ?? null
+    if (for_agent_user_id && for_agent_user_id !== auth.userId) {
+      const { createServiceClient: svcFor } = await import("@/lib/supabase/service")
+      const { authorizeDelegatedRender } = await import("@/lib/marketing/agent-delegated-work")
+      const delegated = await authorizeDelegatedRender(svcFor() as never, { brokerageId: auth.brokerageId ?? "", staffUserId: auth.userId ?? "", principalUserId: String(for_agent_user_id), assetId: String(delegated_asset_id ?? ""), videoProjectId: String(video_project_id ?? ""), script: String(script ?? "") })
+      if (!delegated.ok) return NextResponse.json({ error: delegated.error, refused: "delegated_render_not_authorized" }, { status: delegated.status })
+      speakerUserId = delegated.speakerUserId
+    }
 
     if (!video_project_id || !script || !elevenlabs_voice_id) {
       return NextResponse.json(
@@ -113,12 +131,12 @@ export async function POST(request: NextRequest) {
     // more consistently because D-ID has already processed the source video.
     // Fall back to source_url for photo mode and legacy profiles without an avatar_id.
     let resolvedAvatarId: string | null = callerAvatarId ?? null
-    if (!resolvedAvatarId && auth.userId) {
-      // Check if agent has a ready default avatar in their library
+    if (!resolvedAvatarId && speakerUserId) {
+      // Check if the SPEAKING agent has a ready default avatar in their library
       const { data: agentRow } = await supabase
         .from("agents")
         .select("id")
-        .eq("user_id", auth.userId)
+        .eq("user_id", speakerUserId)
         .maybeSingle()
 
       if (agentRow?.id) {
@@ -150,12 +168,12 @@ export async function POST(request: NextRequest) {
     const { resolveVoiceOwnership, resolveLikenessOwnership, chooseSpeechRoute } = await import("@/lib/did/speech-route")
     const ownershipReader = createServiceClient()
     if (callerAvatarId) {
-      const likeness = await resolveLikenessOwnership(ownershipReader, { actorId: String(callerAvatarId), tenantId: auth.brokerageId ?? null, speakerUserId: auth.userId ?? null })
+      const likeness = await resolveLikenessOwnership(ownershipReader, { actorId: String(callerAvatarId), tenantId: auth.brokerageId ?? null, speakerUserId })
       if (!likeness.ok) return NextResponse.json({ error: likeness.tenantMessage, refused: "likeness_not_yours" }, { status: 403 })
     }
-    const voiceOwnership = await resolveVoiceOwnership(ownershipReader, { voiceId: String(elevenlabs_voice_id), speakerUserId: auth.userId ?? null, tenantId: auth.brokerageId ?? null })
+    const voiceOwnership = await resolveVoiceOwnership(ownershipReader, { voiceId: String(elevenlabs_voice_id), speakerUserId, tenantId: auth.brokerageId ?? null })
     const speech = chooseSpeechRoute({
-      voice: voiceOwnership, tenantId: auth.brokerageId ?? null, speakerUserId: auth.userId ?? null,
+      voice: voiceOwnership, tenantId: auth.brokerageId ?? null, speakerUserId,
       elevenLabsKeyConfigured: !!(process.env.ELEVENLABS_API_KEY ?? "").trim(), didConfigured: true,
       // A clone is narrated ONCE into a hosted file the retries reuse (the voice door's replay copy); a stock voice is
       // spoken by D-ID itself and needs no file.

@@ -17,6 +17,7 @@ import { TridReceiptSection } from "./trid-receipt-section"
 import { DealOwnershipSection } from "./deal-ownership-section"; import { ClosingTeamSection } from "./closing-team-section" // wave 156 (156D) — same line: page lines are cited by number
 import { CommissionTermsPanel } from "@/app/dashboard/financials/agent/components/commission-terms-panel"
 import { AddendumSection } from "./addendum-section" // wave 157 (157O.1): the proposed-addendum panel on the deal page
+import { ClosingGiftPurchaseSection } from "./closing-gift-purchase-section" // wave 157 (157N r2): record the closing-gift purchase on the deal
 import { LenderInsuranceCheckpointCard } from "./lender-insurance-checkpoint-card"
 import { AiCoordinatorPanel } from "./ai-coordinator-panel"
 import { SmartChecklistPanel } from "./smart-checklist-panel"
@@ -104,6 +105,17 @@ export default async function TransactionDetailPage({ params }: PageProps) {
     .maybeSingle()
 
   if (txnError || !transaction) notFound()
+
+  // WAVE 157 (lane 157E, W157-34): an agent who converted to their own account leaves this brokerage's agent row in place
+  // (unlinked) under its deals — the deal still names its agent of record from the departure snapshot, never "unassigned".
+  // Read on the service client AFTER the tenant-scoped deal read above (the snapshot lives on the conversion offer).
+  const agentOfRecord = await (async () => {
+    try {
+      const { agentOfRecordIdentity } = await import("@/lib/kernel/sponsor-conversion")
+      const { createServiceClient } = await import("@/lib/supabase/service")
+      return await agentOfRecordIdentity(createServiceClient(), brokerageId, (transaction as { agent_id?: string | null }).agent_id ?? null)
+    } catch { return null }
+  })()
 
   // Auth: owning agent OR broker/admin/TC in same brokerage.
   //
@@ -378,8 +390,8 @@ export default async function TransactionDetailPage({ params }: PageProps) {
   ])
 
   // READER (orphan doctrine §1.2) for cost_breakdown_tracking —
-  // generateCostBreakdown() (lib/application/transactions.ts) writes it and
-  // nothing read it back. Scoped by transaction_id, which is already proven
+  // saveClosingCostEstimateAction (app/actions/transactions/closing-cost-estimate.ts — the deterministic
+  // estimate; wave 157 retired the model-authored generateCostBreakdown) writes it. Scoped by transaction_id, which is already proven
   // to belong to this brokerage by the `.eq("brokerage_id", brokerageId)`
   // predicate on the `transaction` fetch above (§4) — cost_breakdown_tracking
   // rows written before the writer stamped brokerage_id have it NULL, so a
@@ -479,6 +491,13 @@ export default async function TransactionDetailPage({ params }: PageProps) {
 
   return (
     <>
+      {agentOfRecord?.departed && (
+        <div className="px-4 sm:px-6 text-sm text-muted-foreground">
+          Agent of record: {agentOfRecord.name ?? "an agent who left for their own account"} — left for their own account
+          {agentOfRecord.departedAt ? ` on ${new Date(agentOfRecord.departedAt).toLocaleDateString("en-US", { timeZone: "UTC" })}` : ""}.
+          Your brokerage controls this deal and its commission; they have no sign-in access to it.
+        </div>
+      )}
       {/* Title & Closing Watchtower — server-rendered date-chain status with
           severity badges (pure core shared with the hourly watchtower cron). */}
       <ClosingWatchtowerSection milestones={(milestones ?? []) as any} />
@@ -556,6 +575,7 @@ export default async function TransactionDetailPage({ params }: PageProps) {
       {/* WAVE 157 (157O.1, D01): proposed addenda on this deal — the assigned coordinator prepares and (once the agent approves the
           exact revision) sends; the agent approves or denies. The server decides who may do what. */}
       <AddendumSection transactionId={id} offerId={(transaction as { offer_id?: string | null }).offer_id ?? null} />
+      <ClosingGiftPurchaseSection transactionId={id} />
       <CommissionTermsPanel transactionId={id} label={(transaction as { property_address?: string | null } | null)?.property_address ?? null} />
       {/* Client Notification Delivery — status/response reader for
           notification_log (readerless-write-census). */}

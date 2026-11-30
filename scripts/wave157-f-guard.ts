@@ -56,6 +56,11 @@ const A_LEAD = id(), A_AG = id(), A_AG2 = id(), A_LEAD2 = id(), A_X = id()
 const T1 = id(), T2 = id()
 const SIG_AG = id(), SIG_AG2 = id()
 const D1 = id(), D2 = id(), D3 = id()
+// Round 2: D4 paid by the payout button, D5 by the attested door (parity), D6 the pre-fix narrow path (negative control), D7 a team
+// lead who also sells (the team's share vs the lead's own split), EXTRA — 20 more closings so a brokerage has more than one page.
+const D4 = id(), D5 = id(), D6 = id(), D7 = id()
+const C4 = id(), C5 = id(), C6 = id()
+const EXTRA = Array.from({ length: 20 }, () => id())
 
 // ── seams (installed BEFORE any product module loads) ───────────────────────────────────────────────────────────────────────
 const G = globalThis as any
@@ -100,12 +105,13 @@ async function drive<X>(fn: () => Promise<X>): Promise<{ r: any; threw: string |
 const as = (userId: string | null) => { G.__F.seat = userId }
 
 // ── the tenant ───────────────────────────────────────────────────────────────────────────────────────────────────────────
-function seed(): MemClient {
+function seed(extra: { missingColumns?: Record<string, string[]> } = {}): MemClient {
   const deal = (tid: string, agentId: string) => ({ id: tid, brokerage_id: B1, agent_id: agentId, purchase_price: 400_000, commission_percentage: 2.5, close_date: CLOSE_DATE, status: "closed", stage: "CLOSED", property_address: `${tid.slice(0, 4)} Main St` })
   const profile = (agentId: string) => ({ id: id(), agent_id: agentId, brokerage_id: B1, is_active: true, split_percent: 80, effective_date: AGREEMENT_DATE })
   const mem = memSupabase({
     brokerages: [{ id: B1, offers_cda: false, commission_payout_timing: null, revenue_share_enabled: false, subscription_status: "active" }, { id: B2, offers_cda: false }],
-    brokerage_settings: [],
+    // Lifetime conversion held until payout — so the payout tail's lifetime release is OBSERVABLE in the parity proof.
+    brokerage_settings: [{ id: id(), brokerage_id: B1, settings: { lifetime_conversion: { require_payout_verified: true } }, updated_at: new Date(NOW - DAY).toISOString() }],
     users: [
       { id: U_BROKER, brokerage_id: B1, user_type: "broker", email: "broker@example.test", platform_role: null },
       { id: U_LEAD, brokerage_id: B1, user_type: "agent", email: "lead@example.test", platform_role: null },
@@ -125,10 +131,14 @@ function seed(): MemClient {
       { id: T1, brokerage_id: B1, name: "Harbor Team", team_lead_id: U_LEAD, team_split_type: "percent", team_split_value: 20, team_split_percent: 20, terms_effective_date: AGREEMENT_DATE, cap_amount: null, deleted_at: null },
       { id: T2, brokerage_id: B1, name: "Ridge Team", team_lead_id: U_LEAD2, team_split_type: "percent", team_split_value: 10, team_split_percent: 10, terms_effective_date: AGREEMENT_DATE, cap_amount: null, deleted_at: null },
     ],
-    team_members: [],
+    // The team lead also sells and has their OWN split on the team (the normal case — round 2, item 3).
+    team_members: [{ id: id(), agent_id: A_LEAD, team_id: T1, brokerage_id: B1, split_percent: 10, source_of_funds: "agent", role: "lead", is_active: true, effective_from: AGREEMENT_DATE, effective_to: null }],
     commission_structures: [{ id: id(), brokerage_id: B1, is_default: true, is_active: true, base_percentage: 2.5 }],
-    transactions: [deal(D1, A_AG), deal(D2, A_AG2), deal(D3, A_AG)],
-    agent_commission_profiles: [profile(A_AG), profile(A_AG2)],
+    transactions: [deal(D1, A_AG), deal(D2, A_AG2), deal(D3, A_AG), { ...deal(D4, A_AG2), buyer_contact_id: C4 }, { ...deal(D5, A_AG2), buyer_contact_id: C5 }, { ...deal(D6, A_AG2), buyer_contact_id: C6 }, deal(D7, A_LEAD), ...EXTRA.map((x) => deal(x, A_AG2))],
+    agent_commission_profiles: [profile(A_AG), profile(A_AG2), profile(A_LEAD)],
+    contacts: [C4, C5, C6].map((c) => ({ id: c, contact_id: id(), brokerage_id: B1, contact_type: "client", status: "active", agent_id: A_AG2, first_name: "Pat", last_name: "Buyer" })),
+    activities: [[D4, C4], [D5, C5], [D6, C6]].map(([d]) => ({ id: id(), brokerage_id: B1, transaction_id: d, activity_type: "lifetime_conversion_pending_payout", status: "pending", title: "CLOSED / PAYOUT PENDING" })),
+    transaction_commissions: [D4, D5, D6].map((d) => ({ id: id(), brokerage_id: B1, transaction_id: d, recipient_type: "agent", recipient_id: A_AG2, status: "approved", calculated_amount: 6400, paid_date: null })),
     contract_signatures: [
       // The executed team agreements in force on the deals' date (silent on who pays: the SETTING decides, within their authority).
       { id: SIG_AG, brokerage_id: B1, team_id: T1, agent_id: A_AG, contract_type: "team_agreement", esign_status: "fully_signed", fully_signed_at: `${AGREEMENT_DATE}T12:00:00Z`, effective_date: AGREEMENT_DATE, field_values: {} },
@@ -139,7 +149,7 @@ function seed(): MemClient {
     commission_distributions: [],
     agent_commissions: [],
   }, {
-    stampCreatedAt: true, uuidIds: true,
+    stampCreatedAt: true, uuidIds: true, ...extra,
     unique: { commission_settlement_payments: [["brokerage_id", "idempotency_key"], ["reverses_payment_id"]], agent_action_ledger: [["idempotency_key"]] },
   })
   const m = mem as any
@@ -164,18 +174,19 @@ async function main() {
 
   // ── price the deals through the ONE calculator, then close them the product's way ──────────────────────────────────────
   section("SETUP — the real waterfall prices three $10,000 closings (final mode, persisted)")
-  for (const d of [D1, D2, D3]) {
+  for (const d of [D1, D2, D3, D4, D5, D6, D7, ...EXTRA]) {
     const r = await drive(() => calculateCommission({ transactionId: d, brokerageId: B1, calculationMode: "final", triggeredBy: null }))
-    check(`calculateCommission(${d.slice(0, 4)}) succeeded and persisted its lines`, r.r?.success === true && T("commission_distributions").some((x) => x.transaction_id === d), r.r ?? r.threw)
+    if (r.r?.success !== true || !T("commission_distributions").some((x) => x.transaction_id === d)) check(`calculateCommission(${d.slice(0, 4)}) succeeded and persisted its lines`, false, r.r ?? r.threw)
     await drive(() => finalizeCommissionAtClose(mem(), { transactionId: d, brokerageId: B1, actorUserId: U_BROKER }))
     await drive(() => recordCommissionDepositReceived(mem(), { transactionId: d, brokerageId: B1, actorUserId: U_BROKER }))
   }
+  check(`calculateCommission priced and persisted all ${7 + EXTRA.length} closings`, [D1, D2, D3, D4, D5, D6, D7, ...EXTRA].every((d) => T("commission_distributions").some((x) => x.transaction_id === d)))
   const lines = (d: string) => T("commission_distributions").filter((x) => x.transaction_id === d)
   const cents = (v: unknown) => Math.round(Number(v) * 100)
   const gross1 = lines(D1).reduce((s, x) => s + cents(x.calculated_amount), 0)
   check("the waterfall conserved the $10,000 gross across its persisted lines (agent, team share, brokerage)", gross1 === 1_000_000, lines(D1).map((x) => [x.distribution_type, x.calculated_amount]))
   const acRow = (d: string) => T("agent_commissions").find((x) => x.transaction_id === d)
-  check("the earnings record of each deal is APPROVED and its deposit received (non-CDA auto-approve at close)", [D1, D2, D3].every((d) => acRow(d)?.status === "approved" && !!acRow(d)?.deposit_received_at), [D1, D2, D3].map((d) => acRow(d)?.status))
+  check("the earnings record of each deal is APPROVED and its deposit received (non-CDA auto-approve at close)", [D1, D2, D3, D4, D5, D6, D7].every((d) => acRow(d)?.status === "approved" && !!acRow(d)?.deposit_received_at), [D1, D2, D3].map((d) => acRow(d)?.status))
 
   // ══ §A — the canary ══════════════════════════════════════════════════════════════════════════════════════════════════════
   section("§A  W157-14/15 CANARY — same $10,000, two topologies: same obligations, different payer edges")
@@ -379,11 +390,161 @@ async function main() {
   const COMMISSION_TABLES = ["commission_distributions", "agent_commissions", "commission_settlement_payments", "commission_splits", "transaction_commissions"]
   const writesCommission = (src: string) => COMMISSION_TABLES.some((t) => new RegExp(`from\\(\\s*["'\`]${t}["'\`]\\s*\\)[\\s\\S]{0,240}?\\.(update|delete|insert|upsert)\\(`).test(src))
   const walk = (dir: string): string[] => { const p = join(ROOT, dir); if (!existsSync(p)) return []; return readdirSync(p).flatMap((f) => { const q = join(dir, f); return statSync(join(ROOT, q)).isDirectory() ? walk(q) : /\.(ts|tsx)$/.test(f) ? [q] : [] }) }
-  const billing = [...walk("lib/billing"), ...walk("app/api/billing"), ...walk("app/actions/billing"), ...walk("lib/sponsorship")].filter((f) => /billing|sponsor/i.test(f))
+  // Round 2: + lib/kernel/sponsor-conversion.ts — lane 157E's sponsorship-cancellation door (the W157-34 seam, named).
+  const billing = [...walk("lib/billing"), ...walk("app/api/billing"), ...walk("app/actions/billing"), ...walk("lib/sponsorship"), ...(existsSync(join(ROOT, "lib/kernel/sponsor-conversion.ts")) ? ["lib/kernel/sponsor-conversion.ts"] : [])].filter((f) => /billing|sponsor/i.test(f))
+  if (has("lib/kernel/sponsor-conversion.ts")) check("W157-34 the scan includes lane 157E's cancellation door lib/kernel/sponsor-conversion.ts", billing.includes("lib/kernel/sponsor-conversion.ts"))
   const offenders = billing.filter((f) => writesCommission(stripComments(raw(f))))
   check(`W157-34 NEGATIVE: no subscription / sponsorship cancellation file writes a commission table (${billing.length} files scanned: lib/billing, app/api/billing, app/actions/billing, lib/sponsorship)`, billing.length > 0 && offenders.length === 0, offenders)
   check("POSITIVE CONTROL: the same scan DOES see the commission writes in lib/commission/payment-tracker.ts", writesCommission(stripComments(raw("lib/commission/payment-tracker.ts"))))
   if (LANE) check("W157-34 the settlement reader consults no subscription / plan tier (stripped source)", !/subscription|plan_tier/.test(stripComments(raw("lib/commission/settlement-ledger.ts")) + stripComments(raw("lib/commission/payout-topology.ts"))))
+
+
+  // ══ §I — ONE PAYOUT PATH ═════════════════════════════════════════════════════════════════════════════════════════════════
+  section("§I  ONE PAYOUT PATH — the button and the attested door leave byte-identical downstream state")
+  const DROP_KEY = (k: string) => k === "id" || /_id$/.test(k) || (/_at$/.test(k) && k !== "paid_at" && k !== "payment_initiated_at") || /^(approved_by|deposit_received_by|title|notes|description|created_by)$/.test(k)
+  const norm = (rows: Row[]) => rows.map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => !DROP_KEY(k)).sort(([a], [b]) => a.localeCompare(b))))
+  const snap = (d: string, contact: string | null) => {
+    const ac = T("agent_commissions").filter((x) => x.transaction_id === d)
+    const order = (a: Row, b: Row) => `${a.distribution_type}|${a.entry_type ?? ""}|${a.calculated_amount}`.localeCompare(`${b.distribution_type}|${b.entry_type ?? ""}|${b.calculated_amount}`)
+    return {
+      earnings: JSON.stringify(norm(ac)),
+      lines: JSON.stringify(norm(lines(d).slice().sort(order))),
+      splits: JSON.stringify(norm(T("commission_splits").filter((x) => ac.some((a) => a.id === x.commission_id)))),
+      stamp: JSON.stringify(norm(T("transaction_commissions").filter((x) => x.transaction_id === d))),
+      lifetime: JSON.stringify([...norm(T("contacts").filter((x) => x.id === contact)), ...norm(T("activities").filter((x) => x.transaction_id === d && x.activity_type === "lifetime_conversion_pending_payout"))]),
+    }
+  }
+  const PAID_AT = `${TODAY}T12:00:00.000Z`
+  const ytd = () => Number(T("agents").find((a) => a.id === A_AG2)?.ytd_transactions ?? 0)
+  const y0 = ytd()
+  const button = await drive(() => kernel.markCommissionPaid({ ctx: ctxFor(U_BROKER, "broker"), commissionId: acRow(D4)?.id, brokerageId: B1, method: "ach", paidAt: PAID_AT }))
+  const y1 = ytd()
+  check("parity setup: the payout button paid D4", button.r?.success === true && acRow(D4)?.status === "paid", button.r ?? button.threw)
+  if (LANE && actions) {
+    as(U_BROKER)
+    const p1 = await drive(() => actions.recordCommissionSettlementPaymentAction({ transactionId: D5, edgeKey: `b>team:${T1}`, amountCents: 160_000, method: "ach", paidOn: TODAY, reference: "D5-TEAM" }))
+    const p2 = await drive(() => actions.recordCommissionSettlementPaymentAction({ transactionId: D5, edgeKey: `b>agent:${A_AG2}`, amountCents: 640_000, method: "ach", paidOn: TODAY, reference: "D5-AGENT" }))
+    const y2 = ytd()
+    check("parity setup: the attested door paid D5 (team share, then the agent)", p1.r?.success === true && p2.r?.success === true, { p1: p1.r ?? p1.threw, p2: p2.r ?? p2.threw })
+    const a = snap(D4, C4), b = snap(D5, C5)
+    for (const k of Object.keys(a) as Array<keyof typeof a>) check(`PARITY (${k}): the same commission paid through either door leaves identical ${k}`, a[k] === b[k], { button: a[k].slice(0, 300), attested: b[k].slice(0, 300) })
+    check("PARITY (YTD): each door counts the closing once in the agent's YTD", y1 === y0 + 1 && y2 === y1 + 1, { y0, y1, y2 })
+    check("PARITY (lifetime release): the payout released the held lifetime conversion through both doors", T("activities").filter((x) => (x.transaction_id === D4 || x.transaction_id === D5) && x.activity_type === "lifetime_conversion_pending_payout").every((x) => x.status === "completed"))
+  } else check("ONE PAYOUT PATH [ABSENT AT BASE] the attested door exists", false)
+  // NEGATIVE CONTROL — the pre-round-2 attested door: a narrow update of the earnings record + the lines, without the payout tail.
+  const acD6 = acRow(D6)!
+  const savedD6 = { ac: { ...acD6 }, lines: lines(D6).map((l) => [l, { ...l }] as const) }
+  acD6.status = "paid"; acD6.paid_at = PAID_AT; acD6.payment_method = "ach"; acD6.payment_initiated_at = PAID_AT
+  for (const l of lines(D6)) { l.status = "paid"; l.paid_at = PAID_AT }
+  const c4 = snap(D4, C4), c6 = snap(D6, C6)
+  check("NEGATIVE CONTROL: a payout that skips the tail (narrow update — no stamp sync, no lifetime release) is CAUGHT by the parity comparison",
+    c4.stamp !== c6.stamp && c4.lifetime !== c6.lifetime, { stamp: c4.stamp === c6.stamp, lifetime: c4.lifetime === c6.lifetime })
+  Object.assign(acD6, savedD6.ac); for (const [l, v] of savedD6.lines) Object.assign(l, v)
+
+  // ══ §J — a reversal restores the obligation in the CANONICAL state ══════════════════════════════════════════════════════
+  section("§J  ruling 5 — a returned payment re-opens the line in the canonical state; re-payment is paid once; replay changes nothing")
+  if (LANE && actions) {
+    const agentLine = () => lines(D5).filter((x) => x.distribution_type === "agent")
+    const pay = T("commission_settlement_payments").find((p) => p.transaction_id === D5 && p.reference === "D5-AGENT")
+    const yBefore = ytd()
+    as(U_BROKER)
+    const rv = await drive(() => actions.reverseCommissionSettlementPaymentAction({ transactionId: D5, paymentId: pay?.id, reason: "ACH returned R01 — insufficient funds" }))
+    const openRows = agentLine().filter((x) => x.status === "pending")
+    check("the reversal is recorded and re-opens the line through correctCommissionDistribution (a posted reversal + an OPEN adjustment of the same amount)",
+      rv.r?.success === true && agentLine().some((x) => x.entry_type === "reversal" && x.status === "paid" && cents(x.calculated_amount) === -640_000) && openRows.length === 1 && cents(openRows[0].calculated_amount) === 640_000, rv.r ?? rv.threw)
+    check("CANONICAL: the earnings record reads OWED again (paid → approved), the stamp follows, YTD drops by the one closing", acRow(D5)?.status === "approved" && !acRow(D5)?.paid_at && T("transaction_commissions").find((x) => x.transaction_id === D5)?.status === "approved" && ytd() === yBefore - 1, { ac: acRow(D5)?.status, ytd: ytd(), yBefore })
+    check("CANONICAL: the amount owed is unchanged (entries sum to $6,400) — a returned payment is not a change of what was earned", agentLine().reduce((t, x) => t + cents(x.calculated_amount), 0) === 640_000)
+    const q = await drive(() => kernel.loadCommissionQueue({ ctx: ctxFor(U_BROKER, "broker"), brokerageId: B1 }))
+    check("CANONICAL: the brokerage's payout queue lists the commission again (approved, awaiting payout)", ((q.r?.data ?? []) as any[]).some((c) => c.transactionId === D5 && c.status === "approved"), q.r?.success)
+    as(U_AG2)
+    const av = await drive(() => actions.getCommissionSettlementViewAction({ transactionId: D5 }))
+    check("the agent's own view reads the line as not paid", (av.r?.rows?.[0]?.obligations ?? []).some((o: any) => o.payeeIsViewer && o.status !== "paid"), av.r)
+    const rowsBefore = lines(D5).length, payBefore = T("commission_settlement_payments").length
+    as(U_BROKER)
+    const rv2 = await drive(() => actions.reverseCommissionSettlementPaymentAction({ transactionId: D5, paymentId: pay?.id, reason: "ACH returned R01 — again" }))
+    const direct = await drive(() => kernel.correctCommissionDistribution({ ctx: { ...ctxFor(U_BROKER, "broker"), brokerageId: B1 }, distributionId: agentLine().find((x) => (x.entry_type ?? "entry") === "entry")?.id, kind: "reversal", reason: "replayed returned payment", returnedPayment: { reference: pay?.id } }))
+    check("REPLAY: a replayed reversal (door or correction path) changes NOTHING — no new ledger rows, no new payment rows", rv2.r?.success === false && direct.r?.success === true && lines(D5).length === rowsBefore && T("commission_settlement_payments").length === payBefore, { rv2: rv2.r, direct: direct.r, rows: [rowsBefore, lines(D5).length] })
+    const again = await drive(() => actions.recordCommissionSettlementPaymentAction({ transactionId: D5, edgeKey: `b>agent:${A_AG2}`, amountCents: 640_000, method: "check", paidOn: TODAY, reference: "D5-AGENT-2" }))
+    const paidCents = agentLine().filter((x) => x.status === "paid").reduce((t, x) => t + cents(x.calculated_amount), 0)
+    check("RE-PAYMENT: paid ONCE — the open row is posted, the paid entries net exactly $6,400, nothing is left open, the earnings record reads paid, YTD counts it once",
+      again.r?.success === true && paidCents === 640_000 && agentLine().every((x) => x.status === "paid") && acRow(D5)?.status === "paid" && ytd() === yBefore, { again: again.r ?? again.threw, paidCents, ytd: ytd(), yBefore })
+    const over = await drive(() => actions.recordCommissionSettlementPaymentAction({ transactionId: D5, edgeKey: `b>agent:${A_AG2}`, amountCents: 640_000, method: "check", paidOn: TODAY, reference: "D5-AGENT-3" }))
+    check("NEGATIVE: a third payment is refused — no double credit after a reversal", over.r?.success === false && /exceeds_outstanding/.test(String(over.r?.error)), over.r)
+  } else check("ruling 5 [ABSENT AT BASE] the reversal door exists", false)
+
+  // ══ §K — the team's share vs the lead's own split ═══════════════════════════════════════════════════════════════════════
+  section("§K  W157-15 — a team lead who also sells: the team's share and the lead's own split are two obligations")
+  // The calculator never puts both on ONE deal: resolveTeamLeadOverride takes no cut of the lead's own deal (team-lead-split.ts), and a
+  // team_members split is keyed to the CLOSING agent (08-team-split.ts). So the collision is: on the lead's OWN deal (D7) the lead's
+  // personal split line names the lead — exactly what "paid to the team's lead" read as the TEAM's share; on a member's deal (D1) the
+  // team's share also names the lead. The label tells them apart.
+  const d7 = lines(D7), d1tm = lines(D1).filter((x) => x.distribution_type === "team_member")
+  check("the calculator labels what it persists: the lead's own split is 'member_split' (D7), the team's share on a member's deal is 'team_share' (D1)",
+    d7.filter((x) => x.distribution_type === "team_member").map((x) => `${x.team_line_role}:${x.agent_id === A_LEAD}`).join() === "member_split:true" && d1tm.map((x) => `${x.team_line_role}:${x.agent_id === A_LEAD}`).join() === "team_share:true",
+    { d7: d7.map((x) => [x.distribution_type, x.agent_id === A_LEAD, x.team_line_role]), d1: d1tm.map((x) => x.team_line_role) })
+  if (LANE) {
+    const g7 = await drive(() => ledger.loadSettlementGraph(mem(), { brokerageId: B1, transactionId: D7, today: TODAY }))
+    const g1 = await drive(() => ledger.loadSettlementGraph(mem(), { brokerageId: B1, transactionId: D1, today: TODAY }))
+    const own = ((g7.r?.obligations ?? []) as any[]).find((o) => o.distributionType === "team_member")
+    const share = ((g1.r?.obligations ?? []) as any[]).find((o) => o.distributionType === "team_member")
+    check("POSITIVE: the lead's own split is owed to the LEAD personally (payer: brokerage); the team's share is owed to the TEAM — two obligations, two payees, each with its payer",
+      own?.payee?.type === "agent" && own?.payee?.id === A_LEAD && own?.payer?.type === "brokerage" && share?.payee?.type === "team" && share?.payee?.id === T1 && share?.payer?.type === "brokerage", { own: own && [own.payee, own.payer], share: share && [share.payee, share.payer] })
+    // NEGATIVE CONTROL: the same D7 rows without the label (a row written before m1120) — the old payee heuristic reads the lead's
+    // PERSONAL payout as the TEAM's share (the defect, W157-15 negative) — and the graph names it as a finding.
+    const saved = d7.map((x) => [x, x.team_line_role] as const)
+    for (const x of d7) delete x.team_line_role
+    const g7b = await drive(() => ledger.loadSettlementGraph(mem(), { brokerageId: B1, transactionId: D7, today: TODAY }))
+    for (const [x, r] of saved) x.team_line_role = r
+    const misread = ((g7b.r?.obligations ?? []) as any[]).find((o) => o.distributionType === "team_member")
+    check("NEGATIVE CONTROL: unlabeled, the lead's personal split is misread as the team's share — and the finding says so", misread?.payee?.type === "team" && (g7b.r?.findings ?? []).some((f: string) => /predates the team-share label/.test(f)), misread?.payee)
+  }
+
+  // Before m1120 is applied: the label column does not exist. The calculation must never be refused for it, and the graph still reads.
+  {
+    const live = G.__F.mem
+    G.__F.mem = seed({ missingColumns: { commission_distributions: ["team_line_role"] } })
+    const r = await drive(() => calculateCommission({ transactionId: D1, brokerageId: B1, calculationMode: "final", triggeredBy: null }))
+    const persisted = T("commission_distributions").filter((x) => x.transaction_id === D1)
+    check("PRE-m1120: the calculation is NOT refused for the label (stage 11 retries without team_line_role) — every line persisted",
+      r.r?.success === true && persisted.length >= 3 && persisted.every((x) => !("team_line_role" in x)), r.r ?? r.threw)
+    if (LANE) {
+      const g = await drive(() => ledger.loadSettlementGraph(mem(), { brokerageId: B1, transactionId: D1, today: TODAY }))
+      check("PRE-m1120: the settlement graph still reads (the read retries without the column) and names the fallback", g.r?.ok === true && (g.r?.findings ?? []).some((f: string) => /predates the team-share label/.test(f)), g.r?.error ?? g.threw)
+    }
+    G.__F.mem = live
+  }
+
+  // ══ §L — tax / 1099 responsibility is recorded, never inferred ═══════════════════════════════════════════════════════════
+  section("§L  tax / 1099 responsibility — RECORDED per team, effective-dated, never derived from who pays")
+  if (LANE && actions) {
+    as(U_BROKER)
+    const before = await drive(() => actions.getCommissionSettlementViewAction({ transactionId: D3 }))
+    const routesBefore = JSON.stringify((before.r?.rows?.[0]?.obligations ?? []).map((o: any) => [o.key, o.route, o.payer]))
+    check("default: not recorded — even for a team that routes money (nothing is inferred from who pays)", (before.r?.rows?.[0]?.obligations ?? []).every((o: any) => o.taxRecord === "Not recorded"), before.r?.rows?.[0]?.obligations)
+    const set = await drive(() => actions.setCommissionTaxResponsibilityAction({ teamId: T1, value: "team", effectiveFrom: AGREEMENT_DATE }))
+    const after = await drive(() => actions.getCommissionSettlementViewAction({ transactionId: D3 }))
+    const ob = after.r?.rows?.[0]?.obligations ?? []
+    check("a finance admin records 'the team issues the 1099' for Harbor Team: shown next to the payer, in plain words, with the not-tax-advice notice",
+      set.r?.success === true && ob.some((o: any) => /team issues the 1099/.test(o.taxRecord)) && (after.r?.rows?.[0]?.findings ?? []).some((f: string) => /accountant/.test(f)), { set: set.r, ob })
+    check("recording tax responsibility changes NO payment route", JSON.stringify(ob.map((o: any) => [o.key, o.route, o.payer])) === routesBefore)
+    const st = T("brokerage_settings").find((x) => x.brokerage_id === B1)?.settings?.commission_payment_topology?.tax_responsibility ?? []
+    check("stored effective-dated under the same tenant policy key (no new table)", st.length === 1 && st[0].value === "team" && st[0].effective_from === AGREEMENT_DATE, st)
+    const later = await drive(() => ledger.loadSettlementGraph(mem(), { brokerageId: B1, transactionId: D3, today: TODAY }))
+    check("effective-dated: a record effective after a deal's date does not reach it (positive control above reached it)", topo.taxResponsibilityFor({ schedule: [], team_overrides: [], tax_responsibility: [{ team_id: T1, value: "team", effective_from: ymd(5) }] }, T1, CLOSE_DATE) === "not_recorded" && later.r?.taxByTeam?.[T1] === "team")
+    as(U_AG)
+    const ag = await drive(() => actions.setCommissionTaxResponsibilityAction({ teamId: T1, value: "brokerage" }))
+    check("an agent cannot record who issues the 1099", ag.r?.success === false && /forbidden/.test(String(ag.r?.error)), ag.r)
+  }
+
+  // ══ m1120 hygiene ══════════════════════════════════════════════════════════════════════════════════════════════════════
+  const m1120 = raw("supabase/migrations/m1120-commission-settlement-payments-attested-payer-to-payee-ledger.sql").split("\n").filter((l) => !/^\s*--/.test(l)).join("\n")
+  if (LANE) {
+    const restrict = (t: string) => new RegExp(`${t}\\s+uuid NOT NULL REFERENCES public\\.\\w+\\(id\\) ON DELETE RESTRICT`).test(m1120)
+    check("m1120: brokerage_id and transaction_id are ON DELETE RESTRICT (no irreversible deletion of a closing record under the ledger)", restrict("brokerage_id") && restrict("transaction_id") && !/ON DELETE CASCADE/.test(m1120))
+    check("POSITIVE CONTROL: the same rule reads a CASCADE text as a violation", /ON DELETE CASCADE/.test(m1120.replace("transaction_id      uuid NOT NULL REFERENCES public.transactions(id) ON DELETE RESTRICT", "transaction_id uuid NOT NULL REFERENCES public.transactions(id) ON DELETE CASCADE")))
+    check("m1120: the append-only trigger function pins SET search_path = public", /commission_settlement_payments_append_only\(\) RETURNS trigger\s+LANGUAGE plpgsql SET search_path = public/.test(m1120))
+    check("m1120: commission_distributions.team_line_role is additive (nullable, CHECKed to team_member lines)", /ADD COLUMN IF NOT EXISTS team_line_role text;/.test(m1120) && /team_line_role IN \('team_share', 'member_split'\)/.test(m1120))
+  }
 
   // ══ §H — finance screens & tenancy ═══════════════════════════════════════════════════════════════════════════════════════
   section("§H  finance screens: brokerage / team lead / agent scopes; another tenant sees nothing")
@@ -399,10 +560,16 @@ async function main() {
     as(null)
     const vn = await drive(() => actions.getCommissionSettlementViewAction())
     const dealsOf = (v: any) => (v?.rows ?? []).map((r: any) => r.transactionId).sort()
-    check("the brokerage sees its own accounting: every deal, every payee line", vb.r?.success === true && vb.r.role === "brokerage" && dealsOf(vb.r).length === 3, vb.r ?? vb.threw)
-    check("the team lead sees the team's obligations and payments (Harbor Team deals)", vl.r?.success === true && vl.r.role === "team_lead" && dealsOf(vl.r).length === 3 && (vl.r.rows ?? []).every((r: any) => r.obligations.length > 0), vl.r ?? vl.threw)
+    const ALL = 7 + EXTRA.length
+    check(`the brokerage sees its own accounting: the TRUE total (${ALL} closings), one page of 25`, vb.r?.success === true && vb.r.role === "brokerage" && vb.r.total === ALL && dealsOf(vb.r).length === 25, { total: vb.r?.total, rows: dealsOf(vb.r).length })
+    as(U_BROKER)
+    const vb2 = await drive(() => actions.getCommissionSettlementViewAction({ page: 1 }))
+    const union = new Set([...dealsOf(vb.r), ...dealsOf(vb2.r)])
+    check(`NO SILENT CAP: page 2 holds the remaining ${ALL - 25}; the two pages together are every closing, none twice`, vb2.r?.total === ALL && dealsOf(vb2.r).length === ALL - 25 && union.size === ALL, { p2: dealsOf(vb2.r).length, union: union.size })
+    check("the team lead sees the team's obligations and payments (Harbor Team deals, true total)", vl.r?.success === true && vl.r.role === "team_lead" && vl.r.total === ALL && (vl.r.rows ?? []).every((r: any) => r.obligations.length > 0), { total: vl.r?.total })
     const agRows = va.r?.rows ?? []
-    check("an agent sees ONLY their own lines — never another agent's private payout", va.r?.success === true && va.r.role === "agent" && agRows.length === 1 && agRows.every((r: any) => r.obligations.every((o: any) => o.payeeIsViewer)) && !JSON.stringify(agRows).includes(A_AG), agRows)
+    const agentDeals = T("transactions").filter((t) => t.agent_id === A_AG2).length
+    check("an agent sees ONLY their own lines — never another agent's private payout (their own closings, true total)", va.r?.success === true && va.r.role === "agent" && va.r.total === agentDeals && agRows.every((r: any) => r.obligations.every((o: any) => o.payeeIsViewer)) && !JSON.stringify(agRows).includes(A_AG + "\""), { total: va.r?.total, agentDeals })
     check("another tenant reads NOTHING of this brokerage's commissions", vx.r?.success === true && (vx.r.rows ?? []).length === 0, vx.r)
     check("no session → refused", vn.r?.success === false, vn.r)
     as(U_X)
@@ -432,13 +599,13 @@ async function main() {
   console.log(failed === 0 ? "WAVE157_F_PASS" : "WAVE157_F_FAIL")
   console.log(`BLIND SPOTS:
   · in-memory client — row security (m1120's policies), the append-only trigger and the CHECKs are NOT executed; the tenant predicates
-    and the gates in TypeScript are what is driven. m1120 is written, not applied: live, every writer refuses by name until it is.
+    and the gates in TypeScript are what is driven. m1120 was applied to the live project on 2026-11-30 and read back by the integrator; nothing here executes against it.
   · Executed agreements are read from contract_signatures 'team_agreement' rows; "who pays" is read from field_values.commission_paid_by —
     an executed paper that states it elsewhere is read as SILENT (the setting then decides within the agreement's authority).
-  · The team-lead override line is recognised as the TEAM's share by its payee being the team's lead (persisted rows carry no note).
+  · Rows written before m1120 carry no team_line_role: those fall back to "paid to the team's lead ⇒ the team's share", named as a finding.
   · Attested payments are attestations: nothing reconciles them against a bank feed (QuickBooks matching is the existing, separate rail).
-  · A reversal of a payment whose waterfall line was already POSTED cannot un-post the line (m689 append-only): the settlement view shows
-    the amount owed again and returns a finding naming the correction path; the earnings record stays 'paid' (terminal) — said, not fixed.
+  · Parity (§I) is proven on the tables the tail writes and the guard can see (earnings record, lines, splits, transaction stamp, lifetime
+    contacts/hold activity, YTD); the lifecycle echo (lib/kernel/emit) and transitionLifecycle are stubs here.
   · W157-34 is asserted on the COMMISSION side only (graph identity across a cancelled subscription + a stripped-source scan of the
     billing / sponsorship files for commission writes); the cancellation door itself is lane 157E's.
   · SIMULATED: no live database, no provider; the payment-provider and Stripe modules are counted seams (0 calls).`)

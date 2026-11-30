@@ -45,24 +45,35 @@ export function ClosingGiftPolicyPanel() {
   const [approvalMode, setApprovalMode] = useState<"standing_within_budget" | "review_each">("review_each")
   const [leadDays, setLeadDays] = useState("3")
   const [delegate, setDelegate] = useState(false)
+  const [delegateTeams, setDelegateTeams] = useState(false)
+  const [targetIdx, setTargetIdx] = useState(0)
+
+  /** Fill the form from the entry of the scope being edited (the account, the seat's own office, or its own team). */
+  function fill(v: ClosingGiftPolicyView, idx: number) {
+    const t = v.editTargets[idx]
+    const p = t?.level === "office" && t.id ? (v.policy.offices[t.id] ?? v.policy) : t?.level === "team" && t.id ? (v.policy.teams[t.id] ?? v.policy) : v.policy
+    setMode(p.mode); setVendorId(p.providerVendorId ?? ""); setPaymentSource(p.paymentSource ?? "")
+    setPerGift(p.perGiftUsd != null ? String(p.perGiftUsd) : ""); setPeriod(p.period); setCap(p.periodCapUsd != null ? String(p.periodCapUsd) : "")
+    setPayor(p.payor ?? ""); setApprovalMode(p.approvalMode); setLeadDays(String(p.leadTimeDays))
+  }
 
   function load() {
     getClosingGiftPolicyAction().then((r) => {
       if (!r.ok) { setLoadError(r.error); return }
       setLoadError(null)
       setView(r.view)
-      const p = r.view.policy
-      setMode(p.mode); setVendorId(p.providerVendorId ?? ""); setPaymentSource(p.paymentSource ?? "")
-      setPerGift(p.perGiftUsd != null ? String(p.perGiftUsd) : ""); setPeriod(p.period); setCap(p.periodCapUsd != null ? String(p.periodCapUsd) : "")
-      setPayor(p.payor ?? ""); setApprovalMode(p.approvalMode); setLeadDays(String(p.leadTimeDays)); setDelegate(p.delegateToOffices)
+      setDelegate(r.view.policy.delegateToOffices); setDelegateTeams(r.view.policy.delegateToTeams)
+      fill(r.view, targetIdx < r.view.editTargets.length ? targetIdx : 0)
     })
   }
   useEffect(load, [])
 
   function save() {
     startTransition(async () => {
+      const t = view?.editTargets[targetIdx]
+      if (!t) { toast.error("You cannot change the closing-gift policy from this seat."); return }
       const res = await saveClosingGiftPolicyAction({
-        level: view?.mayEditPrincipal ? "principal" : "office", officeId: view?.mayEditPrincipal ? null : view?.mayEditOffice ?? null,
+        level: t.level, officeId: t.level === "office" ? t.id : null, teamId: t.level === "team" ? t.id : null, delegateToTeams: delegateTeams,
         mode, providerVendorId: vendorId || null, paymentSource: paymentSource || null,
         perGiftUsd: perGift ? Number(perGift) : null, period, periodCapUsd: cap ? Number(cap) : null,
         approvalMode, payor: payor || null, leadTimeDays: leadDays ? Number(leadDays) : 3, delegateToOffices: delegate,
@@ -82,7 +93,7 @@ export function ClosingGiftPolicyPanel() {
     })
   }
 
-  const canEdit = !!view && (view.mayEditPrincipal || !!view.mayEditOffice)
+  const canEdit = !!view && view.editTargets.length > 0
   return (
     <Card id="closing-gift-policy" className="md:col-span-2">
       <CardHeader>
@@ -102,6 +113,13 @@ export function ClosingGiftPolicyPanel() {
         {view && !canEdit && view.refusal && <p className="text-muted-foreground">{view.refusal}</p>}
         {view && (
           <fieldset disabled={!canEdit || isPending} className="space-y-3">
+            {view.editTargets.length > 1 && (
+              <div><Label>Policy you are setting</Label>
+                <select className="w-full rounded border p-2" value={targetIdx} onChange={(e) => { const i = Number(e.target.value); setTargetIdx(i); fill(view, i) }}>
+                  {view.editTargets.map((t, i) => <option key={`${t.level}:${t.id ?? ""}`} value={i}>{t.label}</option>)}
+                </select></div>
+            )}
+            {view.editTargets.length === 1 && view.editTargets[0].level !== "principal" && <p className="text-muted-foreground">You are setting the policy for: <strong>{view.editTargets[0].label}</strong>.</p>}
             <div className="flex flex-wrap gap-4">
               {(["budgeted_provider", "manual", "not_configured"] as Mode[]).map((m) => (
                 <label key={m} className="flex items-center gap-2">
@@ -137,6 +155,9 @@ export function ClosingGiftPolicyPanel() {
                 {view.mayEditPrincipal && view.offices.length > 0 && (
                   <label className="flex items-center gap-2"><input type="checkbox" checked={delegate} onChange={(e) => setDelegate(e.target.checked)} />Let each office manager set their own office's policy</label>
                 )}
+                {view.mayEditPrincipal && (
+                  <label className="flex items-center gap-2"><input type="checkbox" checked={delegateTeams} onChange={(e) => setDelegateTeams(e.target.checked)} />Let each team lead set their own team's policy</label>
+                )}
               </div>
             )}
             <Button onClick={save} disabled={!canEdit || isPending}>Save closing-gift policy</Button>
@@ -147,7 +168,7 @@ export function ClosingGiftPolicyPanel() {
             <p className="font-medium">Review items</p>
             {view.reviewItems.map((g) => (
               <div key={g.id} className="flex flex-wrap items-center justify-between gap-2 rounded border p-2">
-                <span>{g.gift_name ?? "Closing gift"} — <strong>${Number(g.estimated_cost ?? 0).toFixed(2)}</strong> from {g.vendor_name ?? "the vendor"}</span>
+                <span>{g.status === "purchase_awaiting_approval" ? "Purchase over the caps" : (g.gift_name ?? "Closing gift")} — <strong>${Number((g.status === "purchase_awaiting_approval" ? g.actual_cost : g.estimated_cost) ?? 0).toFixed(2)}</strong> from {g.vendor_name ?? "the vendor"}</span>
                 <span className="flex gap-2">
                   <Button size="sm" onClick={() => decide(g.id, true)} disabled={isPending}>Approve this amount</Button>
                   <Button size="sm" variant="outline" onClick={() => decide(g.id, false)} disabled={isPending}>Decline</Button>

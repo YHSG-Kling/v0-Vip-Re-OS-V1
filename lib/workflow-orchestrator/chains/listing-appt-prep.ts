@@ -553,12 +553,15 @@ export const listingApptPrepChain: WorkflowChain = {
         // when the agent moves the appointment; the reschedule handler re-plans sections that EXIST, and this step plans
         // the ones it creates — on the date the booking holds now, so the two can never disagree.
         const apptId = typeof ctx.metadata.appointment_id === "string" ? ctx.metadata.appointment_id : null
+        let bookingCancelled = false
         if (apptId) {
           const { data: bk, error: bkErr } = await svc
-            .from("calendar_events").select("start_at").eq("id", apptId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+            .from("calendar_events").select("start_at, status, metadata").eq("id", apptId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
           if (bkErr) console.error(`[listing-appt-prep] booking ${apptId} unreadable — planning on the event's date: ${bkErr.message}`)
-          const cur = (bk as { start_at?: string | null } | null)?.start_at ?? null
+          const b0 = bk as { start_at?: string | null; status?: string | null; metadata?: Record<string, unknown> | null } | null
+          const cur = b0?.start_at ?? null
           if (cur && cur !== apptDate) apptDate = cur
+          bookingCancelled = !!b0 && (CANCELLED_BOOKING_STATUSES.has(String(b0.status ?? "").toLowerCase()) || (b0.metadata ?? {}).cancelled === true)
         }
 
         // The presentation the reels belong to. Prefer the one this run just
@@ -604,6 +607,18 @@ export const listingApptPrepChain: WorkflowChain = {
         const attached = await attachChapterReelsToSections(presentationId, reels, svc)
         if (!attached.ok) {
           return { success: false, error: `Could not attach chapter reels to the drip: ${attached.error}` }
+        }
+
+        // A BOOKING CANCELLED WHILE THIS RUN WAS IN FLIGHT (wave 157 round 2): the sections just planned never send. A
+        // booking REPLACED by a rebook (a newer row names it in superseded_appointment_id) is withdrawn revivably — the rebook
+        // adopts this run and re-plans them; a plain cancel is final.
+        if (bookingCancelled && apptId) {
+          const { data: repl, error: replErr } = await svc
+            .from("calendar_events").select("id").eq("brokerage_id", ctx.brokerageId).eq("metadata->>superseded_appointment_id", apptId).limit(1)
+          if (replErr) console.error(`[listing-appt-prep] replacement lookup for ${apptId} refused: ${replErr.message}`)
+          const replaced = ((repl as unknown[] | null) ?? []).length > 0
+          const r = await handleListingAppointmentChanged(svc, { brokerageId: ctx.brokerageId, calendarEventId: apptId, change: replaced ? "superseded" : "cancelled", origin: "prep_run_enroll_drip", reason: replaced ? "the appointment was rebooked while its prep was running" : "the appointment was cancelled while its prep was running", actor: { type: "manager", managerKey: "listing_concierge" } })
+          return { success: true, output: { presentationId, skipped: true, reason: replaced ? "booking_superseded" : "booking_cancelled", sectionsWithdrawn: r.withdrawn } }
         }
 
         // THE PROGRAMME THIS BOOKING ACTUALLY GOT (wave 157, lane 157M.1 — owner ruling 1). Read back from the rows the
@@ -921,8 +936,8 @@ export const listingApptPrepChain: WorkflowChain = {
  * Two sources, because the three booking paths do not all carry it the same way:
  *   1. metadata.appointment_id — set by lib/ai-isa/book-seller-appointment.ts.
  *   2. listings.appointment_event_id — written by
- *      lib/application/listing-lifecycle.ts::scheduleListingAppointmentService
- *      when an agent books a consult on a listing.
+ *      lib/application/listing-lifecycle.ts::recordListingAppointmentOnListing (wave 157: called by
+ *      app/actions/ai-calendar-management.ts createAppointment) when an agent books a consult on a listing.
  * Returns null when neither yields one; the presentation is still built, it just
  * cannot be keyed to an appointment.
  */
@@ -1460,7 +1475,7 @@ async function resolveBookingAgentUserId(
 export type ListingAppointmentSetResult =
   | { status: "started" | "deduped"; eventId: string; runId: string | null; runStatus: string | null; context: BookingPrepContext }
   /** A supersede-and-rebook reschedule: the EXISTING presentation moved to this booking, outstanding parts re-planned — no new event, run or CMA. */
-  | { status: "rescheduled"; presentationId: string; replanned: number; preserved: number; reason: string }
+  | { status: "rescheduled"; presentationId: string | null; replanned: number; preserved: number; adoptedRuns: number; reason: string }
   | { status: "refused" | "deferred" | "skipped" | "error"; reason: string }
 
 /** The run this chain started from ONE event (the orchestrator keys it on the event id). */
@@ -1723,10 +1738,18 @@ async function notifyAgentPrepNeedsProperty(svc: Svc, ctx: BookingPrepContext): 
 
 /**
  * A rebooked appointment that REPLACES an earlier one (metadata.superseded_appointment_id) takes over the earlier booking's
- * presentation instead of starting a second prep. Null when there is nothing to take over (the earlier booking was never
- * prepped, or belongs to a different seller) — the caller then prepares the new booking normally.
+ * prep instead of starting a second one. Null when there is nothing to take over (the earlier booking was never prepped,
+ * or belongs to a different seller) — the caller then prepares the new booking normally.
+ *
+ * WAVE 157 ROUND 2 — THE IN-FLIGHT RUN IS ADOPTED TOO. "One run per booking" was true only once the earlier booking's
+ * presentation was saved: with its prep run still in flight (CMA bought or about to be, presentation not yet written) the
+ * rebook found no presentation and started its OWN run — a second CMA for the same seller and home. Now every live prep run
+ * of the earlier booking is re-pointed at the new booking (workflow_runs.metadata.appointment_id / appointment_date, which
+ * the engine hands each later step): its presentation is keyed to the new booking, its drip counts down to the new date and
+ * its postal-kit check reads the new booking. Whichever comes first — the presentation or the rebook — exactly one CMA.
  */
 async function movePresentationToRescheduledBooking(svc: Svc, ctx: BookingPrepContext): Promise<ListingAppointmentSetResult | null> {
+  if (!ctx.startAt) return { status: "error", reason: "rescheduled booking has no start time" }
   const { data, error } = await svc
     .from("listing_presentations")
     .select("id, contact_id")
@@ -1735,10 +1758,29 @@ async function movePresentationToRescheduledBooking(svc: Svc, ctx: BookingPrepCo
     .limit(1)
   // A refused read is an ERROR, never "nothing to move" — guessing would buy a second CMA for the same seller.
   if (error) return { status: "error", reason: `rescheduled-from presentation read refused: ${error.message}` }
-  const pres = ((data as Array<{ id: string; contact_id: string | null }> | null) ?? [])[0]
-  if (!pres) return null
-  if (pres.contact_id && pres.contact_id !== ctx.contactId) return null
-  if (!ctx.startAt) return { status: "error", reason: "rescheduled booking has no start time" }
+  const found = ((data as Array<{ id: string; contact_id: string | null }> | null) ?? [])[0]
+  const pres = found && (!found.contact_id || found.contact_id === ctx.contactId) ? found : null
+
+  const { data: runRows, error: runErr } = await svc
+    .from("workflow_runs").select("id, status, metadata, contact_id")
+    .eq("chain_key", listingApptPrepChain.key).eq("brokerage_id", ctx.brokerageId)
+    .eq("metadata->>appointment_id", ctx.rescheduledFrom as string)
+  if (runErr) return { status: "error", reason: `rescheduled-from prep run read refused: ${runErr.message}` }
+  const liveRuns = ((runRows as Array<{ id: string; status: string; metadata: Record<string, unknown> | null; contact_id: string | null }> | null) ?? [])
+    .filter((r) => (r.status === "running" || r.status === "paused") && (!r.contact_id || r.contact_id === ctx.contactId))
+  if (!pres && liveRuns.length === 0) return null
+
+  let adopted = 0
+  for (const r of liveRuns) {
+    const metadata = { ...(r.metadata ?? {}), appointment_id: ctx.calendarEventId, appointment_date: ctx.startAt, rescheduled_from_appointment_id: ctx.rescheduledFrom }
+    const { data: upd, error: updErr } = await svc.from("workflow_runs").update({ metadata }).eq("id", r.id).in("status", ["running", "paused"]).select("id")
+    if (updErr) return { status: "error", reason: `in-flight prep run ${r.id} not adopted: ${updErr.message}` }
+    if (Array.isArray(upd) && upd.length === 1) adopted++
+  }
+
+  if (!pres) {
+    return { status: "rescheduled", presentationId: null, replanned: 0, preserved: 0, adoptedRuns: adopted, reason: `rescheduled from booking ${ctx.rescheduledFrom}: the in-flight prep run now prepares this booking` }
+  }
   const { data: moved, error: moveErr } = await svc
     .from("listing_presentations").update({ appointment_id: ctx.calendarEventId })
     .eq("id", pres.id).eq("brokerage_id", ctx.brokerageId).select("id")
@@ -1747,7 +1789,7 @@ async function movePresentationToRescheduledBooking(svc: Svc, ctx: BookingPrepCo
   const { replanOutstandingSections } = await import("@/lib/listing-presentation/section-drip")
   const re = await replanOutstandingSections(pres.id, ctx.startAt, svc)
   if (!re.ok) return { status: "error", reason: `outstanding sections not re-planned: ${re.error}` }
-  return { status: "rescheduled", presentationId: pres.id, replanned: re.replanned, preserved: re.preserved, reason: `rescheduled from booking ${ctx.rescheduledFrom}` }
+  return { status: "rescheduled", presentationId: pres.id, replanned: re.replanned, preserved: re.preserved, adoptedRuns: adopted, reason: `rescheduled from booking ${ctx.rescheduledFrom}` }
 }
 
 export interface ListingAppointmentChangeResult {
@@ -1757,21 +1799,38 @@ export interface ListingAppointmentChangeResult {
   preserved: number
   withdrawn: number
   runsCancelled: number
+  /** agent_action_ledger row recording a withdrawal (cancel / supersede), when the ledger took it. */
+  receiptId?: string | null
   error?: string
 }
+
+/** Who changed the booking — recorded on the withdrawal receipt. The tenant never comes from here. */
+export interface ListingAppointmentChangeActor { type: "user" | "manager" | "system"; userId?: string | null; managerKey?: string | null }
 
 /**
  * THE ONE HANDLER every reschedule / cancel door calls with the booking it changed (wave 157 owner ruling 6; F5, F6,
  * W157-50). Tenant = the brokerage the DOOR proved (its session or the row it already pinned).
  *   · rescheduled → each presentation of the booking re-plans ONLY its outstanding parts onto the booking's new start;
  *                   sent receipts are kept; no CMA, presentation, email or postal order is produced here;
- *   · cancelled   → every outstanding part is withdrawn (never sent), and a prep run still in flight is cancelled so its
- *                   later steps (chapter renders, drip, the postal kit) never run. The kit step ALSO re-reads the booking
- *                   before ordering (defence in depth). Servicing mail (the cancellation notice itself) is not touched.
+ *   · superseded  → the booking was REPLACED by a rebook (AI-ISA / voice): its outstanding parts stop NOW, revivably
+ *                   ('withdrawn_superseded'); the prep run stays alive for the new booking to adopt;
+ *   · cancelled   → every outstanding part is withdrawn for good (never sent), and a prep run still in flight is cancelled
+ *                   so its later steps (chapter renders, drip, the postal kit) never run. The kit step ALSO re-reads the
+ *                   booking before ordering (defence in depth). Servicing mail (the cancellation notice itself) is untouched.
+ * A withdrawal is LOGGED at the time of the change: one agent_action_ledger receipt ('listing.presell.withdrawn') naming the
+ * door, the actor, the reason and the counts — replay-safe per booking and change.
  */
 export async function handleListingAppointmentChanged(
   svc: Svc,
-  params: { brokerageId: string; calendarEventId: string; change: "rescheduled" | "cancelled"; reason?: string | null },
+  params: {
+    brokerageId: string
+    calendarEventId: string
+    change: "rescheduled" | "cancelled" | "superseded"
+    reason?: string | null
+    /** The door that changed the booking (agent_calendar, ai_isa_rebook, listing_withdrawn, …). */
+    origin?: string | null
+    actor?: ListingAppointmentChangeActor | null
+  },
 ): Promise<ListingAppointmentChangeResult> {
   const out: ListingAppointmentChangeResult = { ok: true, presentations: 0, replanned: 0, preserved: 0, withdrawn: 0, runsCancelled: 0 }
   const { data: booking, error: bErr } = await svc
@@ -1800,23 +1859,112 @@ export async function handleListingAppointmentChanged(
     return out
   }
 
-  const reason = (params.reason ?? "").trim() || "the listing appointment was cancelled"
-  for (const id of presIds) {
-    const w = await drip.withdrawOutstandingSections(id, reason, svc)
-    if (!w.ok) return { ...out, ok: false, error: w.error }
-    out.withdrawn += w.withdrawn; out.preserved += w.preserved
+  const superseded = params.change === "superseded"
+  const reason = (params.reason ?? "").trim() || (superseded ? "the listing appointment was replaced by a rebooking" : "the listing appointment was cancelled")
+  const withdraw = async (): Promise<ListingAppointmentChangeResult> => {
+    const r = { ...out }
+    for (const id of presIds) {
+      const w = await drip.withdrawOutstandingSections(id, reason, svc, { state: superseded ? "withdrawn_superseded" : "withdrawn_cancelled" })
+      if (!w.ok) return { ...r, ok: false, error: w.error }
+      r.withdrawn += w.withdrawn; r.preserved += w.preserved
+    }
+    if (superseded) return r
+    const { data: runs, error: rErr } = await svc
+      .from("workflow_runs").select("id, status")
+      .eq("chain_key", listingApptPrepChain.key).eq("brokerage_id", params.brokerageId)
+      .eq("metadata->>appointment_id", params.calendarEventId)
+    if (rErr) return { ...r, ok: false, error: `prep run read refused: ${rErr.message}` }
+    const live = ((runs as Array<{ id: string; status: string }> | null) ?? []).filter((x) => x.status === "running" || x.status === "paused")
+    if (live.length > 0) {
+      const { cancelRun } = await import("@/lib/workflow-orchestrator/engine")
+      for (const x of live) { await cancelRun(x.id, `listing appointment cancelled: ${reason}`); r.runsCancelled++ }
+    }
+    return r
   }
-  const { data: runs, error: rErr } = await svc
-    .from("workflow_runs").select("id, status")
-    .eq("chain_key", listingApptPrepChain.key).eq("brokerage_id", params.brokerageId)
-    .eq("metadata->>appointment_id", params.calendarEventId)
-  if (rErr) return { ...out, ok: false, error: `prep run read refused: ${rErr.message}` }
-  const live = ((runs as Array<{ id: string; status: string }> | null) ?? []).filter((r) => r.status === "running" || r.status === "paused")
-  if (live.length > 0) {
-    const { cancelRun } = await import("@/lib/workflow-orchestrator/engine")
-    for (const r of live) { await cancelRun(r.id, `listing appointment cancelled: ${reason}`); out.runsCancelled++ }
+
+  // THE LOGGED CANCELLATION (wave 157 round 2): one receipt per booking and change, written WHEN the door acts.
+  const actor = params.actor ?? { type: "system" as const }
+  try {
+    const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+    const result = await withActionLedger<ListingAppointmentChangeResult>(
+      {
+        brokerageId: params.brokerageId,
+        action: "listing.presell.withdrawn",
+        actor: { type: actor.type, userId: actor.userId ?? null, managerKey: actor.managerKey ?? null },
+        subject: { type: "calendar_event", id: params.calendarEventId },
+        reasonCode: actor.type === "user" ? "HUMAN_REQUESTED" : "UNSPECIFIED",
+        reasonDetail: `${params.change} via ${params.origin ?? "unnamed door"}: ${reason}`.slice(0, 500),
+        idempotencyKey: `presell_withdrawn:${params.calendarEventId}:${params.change}`,
+        riskClass: "LOW_RISK_WRITE",
+        systemSource: "listing-appt-prep",
+        detail: { change: params.change, origin: params.origin ?? null, presentations: presIds.length },
+      },
+      withdraw,
+      {
+        settle: (r) => (r.ok
+          ? { status: "executed", outcome: `withdrawn:${r.withdrawn} kept:${r.preserved} runs_cancelled:${r.runsCancelled}` }
+          : { status: "failed", outcome: "refused", error: r.error ?? "withdrawal failed" }),
+        // Already recorded for this booking and change: the parts were withdrawn then. Re-withdrawing is idempotent, so a
+        // replay still makes sure nothing outstanding is left to send.
+        replay: () => ({ ...out, ok: true }),
+      },
+      { client: svc as never },
+    )
+    const { data: rec, error: recErr } = await svc.from("agent_action_ledger").select("id").eq("idempotency_key", `presell_withdrawn:${params.calendarEventId}:${params.change}`).limit(1)
+    if (recErr) console.error(`[listing-appt-prep] withdrawal receipt unreadable for ${params.calendarEventId}: ${recErr.message}`)
+    const receiptId = ((rec as Array<{ id: string }> | null) ?? [])[0]?.id ?? null
+    // A replayed receipt (the same change recorded before) still re-checks that nothing outstanding is left to send.
+    if (result.ok && result.withdrawn === 0 && result.runsCancelled === 0 && presIds.length > 0) return { ...(await withdraw()), receiptId }
+    return { ...result, receiptId }
+  } catch (e) {
+    // The ledger itself failing must not leave the seller's drip running: withdraw, and say the receipt is missing.
+    console.error(`[listing-appt-prep] withdrawal receipt not recorded for ${params.calendarEventId}: ${(e as Error)?.message ?? e}`)
+    return { ...(await withdraw()), receiptId: null }
   }
-  return out
+}
+
+/**
+ * A LISTING WITHDRAWN / CANCELLED before its appointment (wave 157 round 2 — "a deal or listing being withdrawn" is a cancel
+ * door). Every still-open listing appointment on the listing (its listings.appointment_event_id and any listing-keyed
+ * booking from now on) is marked cancelled — status AND metadata, the two spellings every reader checks — and handed to
+ * the ONE handler, so its unsent seller parts are withdrawn with the reason and a receipt at the moment of the withdrawal.
+ */
+export async function handleListingWithdrawnForPresell(
+  svc: Svc,
+  params: { brokerageId: string; listingId: string; reason?: string | null; actor?: ListingAppointmentChangeActor | null; now?: Date },
+): Promise<{ ok: boolean; bookings: number; withdrawn: number; error?: string }> {
+  const now = params.now ?? new Date()
+  const { data: listing, error: lErr } = await svc
+    .from("listings").select("id, appointment_event_id").eq("id", params.listingId).eq("brokerage_id", params.brokerageId).maybeSingle()
+  if (lErr) return { ok: false, bookings: 0, withdrawn: 0, error: `listing read refused: ${lErr.message}` }
+  if (!listing) return { ok: false, bookings: 0, withdrawn: 0, error: "listing not found in this tenant" }
+  const { data: keyed, error: kErr } = await svc
+    .from("calendar_events").select("id, status, metadata, start_at")
+    .eq("brokerage_id", params.brokerageId).eq("event_type", CalendarEventType.LISTING_APPOINTMENT)
+    .eq("entity_type", "listing").eq("entity_id", params.listingId)
+  if (kErr) return { ok: false, bookings: 0, withdrawn: 0, error: `listing bookings read refused: ${kErr.message}` }
+  type B = { id: string; status: string | null; metadata: Record<string, unknown> | null; start_at: string | null }
+  const rows = new Map<string, B>(((keyed as B[] | null) ?? []).map((b) => [b.id, b]))
+  const apptId = (listing as { appointment_event_id?: string | null }).appointment_event_id
+  if (apptId && !rows.has(apptId)) {
+    const { data: b, error: bErr } = await svc.from("calendar_events").select("id, status, metadata, start_at").eq("id", apptId).eq("brokerage_id", params.brokerageId).maybeSingle()
+    if (bErr) return { ok: false, bookings: 0, withdrawn: 0, error: `listing appointment read refused: ${bErr.message}` }
+    if (b) rows.set(apptId, b as B)
+  }
+  const reason = (params.reason ?? "").trim() || "the listing was withdrawn"
+  let bookings = 0, withdrawn = 0
+  for (const b of rows.values()) {
+    if (CANCELLED_BOOKING_STATUSES.has(String(b.status ?? "").toLowerCase())) continue
+    if (b.start_at && Date.parse(b.start_at) < now.getTime()) continue
+    const { error: cErr } = await svc.from("calendar_events")
+      .update({ status: "cancelled", metadata: { ...(b.metadata ?? {}), cancelled: true, cancelledReason: reason, cancelledAt: now.toISOString() } })
+      .eq("id", b.id).eq("brokerage_id", params.brokerageId)
+    if (cErr) return { ok: false, bookings, withdrawn, error: `booking ${b.id} not cancelled: ${cErr.message}` }
+    const r = await handleListingAppointmentChanged(svc, { brokerageId: params.brokerageId, calendarEventId: b.id, change: "cancelled", reason, origin: "listing_withdrawn", actor: params.actor ?? null })
+    if (!r.ok) return { ok: false, bookings, withdrawn, error: r.error }
+    bookings++; withdrawn += r.withdrawn
+  }
+  return { ok: true, bookings, withdrawn }
 }
 
 /**

@@ -61,7 +61,6 @@ export {
 
 // ─── LISTING LIFECYCLE ────────────────────────────────────────────────────────
 export {
-  scheduleListingAppointmentService,
   advanceListingStageService,
   getListingTimelineService,
   getListingTasksService,
@@ -113,7 +112,6 @@ export {
   getTransactionStats,
   getPendingDocuments,
   generateClientTimeline,
-  generateCostBreakdown,
   generateStatusUpdate,
   generateSmartChecklist,
   getSmartChecklists,

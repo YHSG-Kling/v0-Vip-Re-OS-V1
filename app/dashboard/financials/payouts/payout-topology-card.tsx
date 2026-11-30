@@ -9,7 +9,7 @@ import { useEffect, useState, useTransition } from "react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
-import { getCommissionPaymentTopologyAction, setCommissionPaymentTopologyAction } from "@/app/actions/commission-policy/payout-topology"
+import { getCommissionPaymentTopologyAction, setCommissionPaymentTopologyAction, setCommissionTaxResponsibilityAction } from "@/app/actions/commission-policy/payout-topology"
 
 type Loaded = Extract<Awaited<ReturnType<typeof getCommissionPaymentTopologyAction>>, { success: true }>
 
@@ -21,6 +21,9 @@ export function PayoutTopologyCard() {
   const [agreementId, setAgreementId] = useState("")
   const [effectiveFrom, setEffectiveFrom] = useState("")
   const [message, setMessage] = useState<string | null>(null)
+  const [taxTeam, setTaxTeam] = useState("")
+  const [taxValue, setTaxValue] = useState("not_recorded")
+  const [taxFrom, setTaxFrom] = useState("")
   const [pending, startTransition] = useTransition()
 
   const load = () => startTransition(async () => {
@@ -38,6 +41,12 @@ export function PayoutTopologyCard() {
       teamPaidAgentIds: teamId && ids.length ? ids : null, agreementSignatureId: teamId && agreementId ? agreementId : null,
     })
     setMessage(r.success ? (r.policyVersionRecorded ? "Saved." : "Saved; the policy history entry was not recorded.") : r.error)
+    if (r.success) load()
+  })
+
+  const saveTax = () => startTransition(async () => {
+    const r = await setCommissionTaxResponsibilityAction({ teamId: taxTeam, value: taxValue, effectiveFrom: taxFrom || null })
+    setMessage(r.success ? "Saved the 1099 record." : r.error)
     if (r.success) load()
   })
 
@@ -95,6 +104,28 @@ export function PayoutTopologyCard() {
             <Button size="sm" disabled={pending} onClick={save}>Save who pays commissions</Button>
           </>
         ) : null}
+        <div className="space-y-1 border-t pt-3">
+          <Label>Who issues the 1099 for a team&apos;s commissions</Label>
+          <p className="text-muted-foreground">{data?.taxNotice}</p>
+          {(data?.taxRecords ?? []).length === 0 ? <p className="text-muted-foreground">Not recorded for any team.</p> : (
+            <ul className="list-disc pl-5 text-muted-foreground">
+              {(data?.taxRecords ?? []).map((t, i) => <li key={`${t.teamId}-${t.effectiveFrom}-${i}`}>{t.teamName ?? "A team"} from {t.effectiveFrom}: {t.label}</li>)}
+            </ul>
+          )}
+          {data?.canEdit ? (
+            <div className="grid grid-cols-3 gap-2">
+              <select className="rounded-md border px-2 py-1" value={taxTeam} onChange={(e) => setTaxTeam(e.target.value)}>
+                <option value="">Choose a team</option>
+                {(data?.teams ?? []).map((t) => <option key={t.id} value={t.id}>{t.name ?? "Unnamed team"}</option>)}
+              </select>
+              <select className="rounded-md border px-2 py-1" value={taxValue} onChange={(e) => setTaxValue(e.target.value)}>
+                {(data?.taxOptions ?? []).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+              </select>
+              <input type="date" className="rounded-md border px-2 py-1" value={taxFrom} onChange={(e) => setTaxFrom(e.target.value)} />
+              <Button size="sm" disabled={pending || !taxTeam} onClick={saveTax}>Save 1099 record</Button>
+            </div>
+          ) : null}
+        </div>
         {message ? <p className="text-muted-foreground">{message}</p> : null}
       </CardContent>
     </Card>

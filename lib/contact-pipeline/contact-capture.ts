@@ -1142,6 +1142,23 @@ export async function captureConsentedContact(
         source: params.intake.consentSource ?? String(params.source), consents: params.consents, intake: { ...params.intake, capturedAt }, idempotencyKey,
         creatorUserId: params.creatorUserId ?? null,
       })
+      // WAVE 157 (157R.2 round 2, D07): THE PRIVACY EVIDENCE OF THIS CAPTURE, for the CONTACT subject — which approved notice version
+      // was presented with this consent form and what the person consented to. Tenant = this capture's verified tenant; contact = the
+      // one this capture resolved (never a body value). No approved notice → nothing written (no row claims a notice was shown) and
+      // the capture is not blocked; the consent fields above are exactly as before. Best-effort: a miss is a named warning.
+      try {
+        const { recordContactCaptureEvidence } = await import('@/lib/privacy/privacy-notice-evidence')
+        const ev = await recordContactCaptureEvidence(svc, {
+          brokerageId: params.brokerageId, contactId: captured.contactId,
+          givenFamilies: params.consents.filter((g) => g.given).map((g) => g.family), door: `${params.intake.channel} (${String(params.source)})`,
+          ip: typeof params.intake.evidence?.ip === 'string' ? (params.intake.evidence.ip as string) : null,
+          userAgent: typeof params.intake.evidence?.user_agent === 'string' ? (params.intake.evidence.user_agent as string) : null,
+          now: new Date(capturedAt),
+        })
+        done.warnings.push(...ev.warnings)
+      } catch (e) {
+        done.warnings.push(`privacy evidence not recorded: ${e instanceof Error ? e.message : String(e)}`)
+      }
       return { ...done, ok: true, contactId: captured.contactId, action: captured.action, personId: captured.personId ?? null, idempotencyKey }
     },
     {

@@ -308,6 +308,16 @@ export async function runListingComplianceLoop(
     if (inWindow && !awaiting) await stamp("correction_required", { notify: false })
     return { outcome: awaiting ? "awaiting_review" : "blocked", stage, blockers: reviewBlockers, notified: reviewNotified, reason: reviewBlockers.join(" ") }
   }
+  // wave 157 (157O.2): a packet that passed on the DETERMINISTIC auto-pass leaves its decision receipt (the compared terms, the policy
+  // version, the evidence hash) — the record of who decided when no person did. Deduped on the evidence hash the gate state carries.
+  if (decision.autoPass && (prior as { evidence_hash?: string }).evidence_hash !== decision.evidenceHash) {
+    const receipt = await recordRepresentationDecision(supabase, decision, null, brokerageId)
+    if (!receipt.ok) console.error(`[listing-compliance-loop] listing ${listingId}: the auto-pass decision receipt was not written (${receipt.error})`)
+    await writeGateState(supabase, listingId, brokerageId, meta, {
+      state: "passed", blockers: [], blockers_hash: blockerHash([]), checked_at: new Date().toISOString(), trigger, verdict: "allow", evidence_hash: decision.evidenceHash, version: decision.version,
+      decided_by: "deterministic_auto_pass", auto_pass_policy: decision.autoPass.policyRef,
+    })
+  }
   // Approved and consistent. Past the window this RESTORES a revoked listing (the repair landed and was re-approved).
   if (!inWindow && priorGateState === "revoked") {
     await writeGateState(supabase, listingId, brokerageId, meta, {

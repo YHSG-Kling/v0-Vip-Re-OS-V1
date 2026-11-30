@@ -32,7 +32,7 @@ import { Badge } from "@/components/ui/badge"
 import { Skeleton } from "@/components/ui/skeleton"
 import { CalendarClock, CheckCircle2, User, ChevronDown, ChevronUp } from "lucide-react"
 import { getListingAppointmentSlots, scheduleSellerListingAppointment } from "@/app/actions/home-value"
-import { LISTING_APPOINTMENT_MIN_LEAD_DAYS } from "@/lib/home-value/listing-appointment"
+import { LISTING_APPOINTMENT_RULE_PLAIN } from "@/lib/home-value/listing-appointment"
 
 interface Slot {
   startAt: string
@@ -149,7 +149,7 @@ export function ListingAppointmentCard({
         </CardTitle>
         <CardDescription>
           The sit-down where you&apos;ll see the pricing strategy and the full marketing plan for{" "}
-          {propertyAddress}. We book these at least {LISTING_APPOINTMENT_MIN_LEAD_DAYS} days out so
+          {propertyAddress}. We book these {LISTING_APPOINTMENT_RULE_PLAIN} so
           there&apos;s time to prepare your listing plan properly before we meet.
         </CardDescription>
       </CardHeader>
@@ -236,7 +236,8 @@ export function ListingAppointmentCard({
               <div>
                 <p className="text-sm font-medium text-foreground mb-1">Select a Time</p>
                 <p className="text-xs text-muted-foreground mb-3">
-                  Earliest available is {LISTING_APPOINTMENT_MIN_LEAD_DAYS} days from today.
+                  {/* The first OFFERED slot is the first eligible day as the server judged it (the same zone the booking uses). */}
+                  Listing appointments are {LISTING_APPOINTMENT_RULE_PLAIN}.{visibleSlots[0] ? ` Earliest available: ${visibleSlots[0].label}.` : ""}
                 </p>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                   {visibleSlots.map((slot) => (

@@ -30,6 +30,8 @@
 import {
   CLOSING_GIFT_POLICY_KEY,
   closingGiftPeriodStart,
+  closingGiftPolicyScope,
+  decideAttestedGiftPurchase,
   decidePolicyGiftOrder,
   effectiveClosingGiftPolicy,
   loadClosingGiftPolicy,
@@ -42,7 +44,7 @@ type Svc = any
 const CLOSING_GIFT_SOURCE = "closing_gift_policy"
 const CLOSING_GIFT_TASK_CATEGORY = "closing_gift"
 /** client_gifts statuses that commit money against the period cap. */
-const COMMITTED_SPEND = ["ordering", "outcome_unknown", "ordered", "confirmed", "shipped", "delivered"]
+const COMMITTED_SPEND = ["ordering", "outcome_unknown", "ordered", "confirmed", "shipped", "delivered", "purchased_attested"]
 
 const DEAL_COORDINATOR = { type: "manager" as const, managerKey: "deal_coordinator" }
 
@@ -209,8 +211,12 @@ async function dealAssignee(svc: Svc, brokerageId: string, transactionId: string
   return team.coordinatorUserId ?? team.agentUserId ?? null
 }
 
-const dueBeforeClosing = (deal: GiftDeal, walkthroughDate: string | null): string | null =>
-  deal.closeDate ? addDays(deal.closeDate, -1) : (walkthroughDate ? ymd(walkthroughDate) : null)
+/** Due the day before closing — but never a date already past: a closing that has passed is due today (and the task says so). */
+const dueBeforeClosing = (deal: GiftDeal, walkthroughDate: string | null): string | null => {
+  const due = deal.closeDate ? addDays(deal.closeDate, -1) : (walkthroughDate ? ymd(walkthroughDate) : null)
+  return due && due < todayYmd() ? todayYmd() : due
+}
+const closingPassed = (deal: GiftDeal): boolean => !!deal.closeDate && deal.closeDate < todayYmd()
 
 // ── THE TRIGGER: final walkthrough scheduled ─────────────────────────────────────────────────────────────────────────
 
@@ -227,22 +233,28 @@ export type WalkthroughGiftOutcome =
  *   budgeted_provider → the Deal Coordinator proposes through requestPolicyGiftOrder (decide → paid door, or a review item).
  *   not configured    → nothing: no task, no order (the onboarding / Settings item stays visibly pending).
  */
-export async function onFinalWalkthroughScheduled(svc: Svc, a: { brokerageId: string; transactionId: string; walkthroughDate: string; actorUserId: string | null }): Promise<WalkthroughGiftOutcome> {
+export async function onFinalWalkthroughScheduled(svc: Svc, a: {
+  brokerageId: string; transactionId: string; walkthroughDate: string; actorUserId: string | null
+  /** Round 2: a RECORDED completion (document upload, generic complete, the walkthrough door) is the same real milestone. */
+  recorded?: "scheduled" | "completed"
+}): Promise<WalkthroughGiftOutcome> {
+  const happened = a.recorded === "completed" ? "completed" : "scheduled for"
   const loaded = await loadClosingGiftPolicy(svc, a.brokerageId)
   if (!loaded.ok) return { outcome: "unreadable", error: loaded.error }
   const d = await loadGiftDeal(svc, a.brokerageId, a.transactionId)
   if (!d.ok) return { outcome: "unreadable", error: d.error }
   if (!d.deal) return { outcome: "deal_not_found" }
   if (d.deal.lost) return { outcome: "deal_cancelled" }
-  const policy = effectiveClosingGiftPolicy(loaded.policy, d.deal.officeId)
+  const policy = effectiveClosingGiftPolicy(loaded.policy, d.deal.officeId, d.deal.teamId)
   if (policy.mode === "not_configured") return { outcome: "policy_not_configured" }
   if (policy.mode === "budgeted_provider") {
-    return { outcome: "provider", order: await requestPolicyGiftOrder(svc, { brokerageId: a.brokerageId, transactionId: a.transactionId, occasion: "closing", trigger: `final walkthrough scheduled for ${ymd(a.walkthroughDate) ?? a.walkthroughDate}` }) }
+    return { outcome: "provider", order: await requestPolicyGiftOrder(svc, { brokerageId: a.brokerageId, transactionId: a.transactionId, occasion: "closing", trigger: `final walkthrough ${happened} ${ymd(a.walkthroughDate) ?? a.walkthroughDate}` }) }
   }
   if (!d.deal.recipientId) return { outcome: "no_recipient" }
   const ideas = await giftIdeas(svc, d.deal, null, 3)
   const description = [
-    `Final walkthrough scheduled for ${ymd(a.walkthroughDate) ?? a.walkthroughDate}${d.deal.closeDate ? `; closing ${d.deal.closeDate}` : ""}.`,
+    `Final walkthrough ${happened} ${ymd(a.walkthroughDate) ?? a.walkthroughDate}${d.deal.closeDate ? `; closing ${d.deal.closeDate}` : ""}.`,
+    closingPassed(d.deal) ? `Closing (${d.deal.closeDate}) has already passed — send this as a post-closing thank-you; it is due today, not before closing.` : null,
     `Recipient: ${d.deal.clientName} — the client on this deal.`,
     "This account's closing-gift policy is MANUAL: choose and send the gift yourself. Nothing is ordered or charged by the platform.",
     ideas.length > 0 ? "Gift Studio ideas (optional):" : null,
@@ -252,7 +264,7 @@ export async function onFinalWalkthroughScheduled(svc: Svc, a: { brokerageId: st
     brokerageId: a.brokerageId, transactionId: a.transactionId,
     title: `Arrange closing gift for ${d.deal.clientName} — manual`, description,
     dueDate: dueBeforeClosing(d.deal, a.walkthroughDate), assignedUserId: await dealAssignee(svc, a.brokerageId, a.transactionId),
-    status: "pending", why: "final walkthrough scheduled; manual closing-gift policy",
+    status: "pending", why: `final walkthrough ${a.recorded === "completed" ? "completed" : "scheduled"}; manual closing-gift policy`,
   })
   return { outcome: "manual_task", ...w }
 }
@@ -282,8 +294,8 @@ async function approverIsAuthorized(svc: Svc, brokerageId: string, policy: Closi
   const { data: u, error } = await svc.from("users").select("id, user_type, brokerage_id, location_id").eq("id", userId).eq("brokerage_id", brokerageId).maybeSingle()
   if (error || !u) return false
   const userType = (u as { user_type?: string | null }).user_type ?? null
-  const { isTenantCommerceAdmin } = await import("@/lib/auth/resolve-user-role")
-  if (isTenantCommerceAdmin({ user_type: userType }) && !(u as { location_id?: string | null }).location_id) return true
+  const { isBrokerageFinanceAdmin } = await import("@/lib/auth/resolve-user-role")
+  if (isBrokerageFinanceAdmin({ user_type: userType }) && !(u as { location_id?: string | null }).location_id) return true
   const { resolveTenantPrincipalTeamLead } = await import("@/lib/auth/resolve-user-role")
   const lead = await resolveTenantPrincipalTeamLead(svc, userId, brokerageId)
   if (lead.ok && lead.isPrincipal) return true
@@ -293,14 +305,16 @@ async function approverIsAuthorized(svc: Svc, brokerageId: string, policy: Closi
   return !bErr && (b as { plan_tier?: string | null } | null)?.plan_tier === "solo_agent"
 }
 
-async function periodSpend(svc: Svc, brokerageId: string, policy: ClosingGiftPolicyBody, deal: GiftDeal, officeScoped: boolean): Promise<{ ok: true; spent: number } | { ok: false; error: string }> {
+async function periodSpend(svc: Svc, brokerageId: string, policy: ClosingGiftPolicyBody, deal: GiftDeal, scope: ReturnType<typeof closingGiftPolicyScope>): Promise<{ ok: true; spent: number } | { ok: false; error: string }> {
   let q = svc.from("client_gifts").select("actual_cost, estimated_cost, status, agent_id")
     .eq("brokerage_id", brokerageId).eq("source", CLOSING_GIFT_SOURCE).in("status", COMMITTED_SPEND)
     .gte("created_at", closingGiftPeriodStart(policy.period, new Date()))
   if (policy.payor === "agent") q = q.eq("agent_id", deal.agentId ?? "00000000-0000-0000-0000-000000000000")
-  else if (officeScoped && deal.officeId) {
-    const { data: ags, error } = await svc.from("agents").select("id").eq("brokerage_id", brokerageId).eq("location_id", deal.officeId)
-    if (error) return { ok: false, error: `the office's agents could not be read (${error.message})` }
+  else if (scope.level !== "principal") {
+    const { data: ags, error } = scope.level === "team"
+      ? await svc.from("agents").select("id").eq("brokerage_id", brokerageId).eq("team_id", scope.teamId)
+      : await svc.from("agents").select("id").eq("brokerage_id", brokerageId).eq("location_id", scope.officeId)
+    if (error) return { ok: false, error: `the ${scope.level}'s agents could not be read (${error.message})` }
     const ids = ((ags ?? []) as Array<{ id: string }>).map((r) => r.id)
     if (ids.length === 0) return { ok: true, spent: 0 }
     q = q.in("agent_id", ids)
@@ -323,8 +337,8 @@ export async function requestPolicyGiftOrder(svc: Svc, input: PolicyGiftOrderInp
   const d = await loadGiftDeal(svc, B, T)
   if (!d.ok) return { outcome: "unreadable", reason: d.error }
   const deal = d.deal
-  const officeScoped = !!(deal?.officeId && loaded.policy.delegateToOffices && loaded.policy.offices[deal.officeId] && loaded.policy.offices[deal.officeId].mode !== "not_configured")
-  const policy = effectiveClosingGiftPolicy(loaded.policy, deal?.officeId ?? null)
+  const scope = closingGiftPolicyScope(loaded.policy, deal?.officeId ?? null, deal?.teamId ?? null)
+  const policy = effectiveClosingGiftPolicy(loaded.policy, deal?.officeId ?? null, deal?.teamId ?? null)
   const { resolvePolicyRef } = await import("@/lib/kernel/tenant-policy")
   const policyRef = await resolvePolicyRef(svc, B, CLOSING_GIFT_POLICY_KEY)
   const idempotencyKey = `closing-gift:${B}:${T}:${deal?.recipientId ?? "none"}`
@@ -368,7 +382,7 @@ export async function requestPolicyGiftOrder(svc: Svc, input: PolicyGiftOrderInp
   const ideas = deal ? await giftIdeas(svc, deal, policy.perGiftUsd, 1) : []
   const pick = ideas[0] ?? null
   const proposed = pick ? Math.min(pick.priceBand[1], policy.perGiftUsd ?? pick.priceBand[1]) : (policy.perGiftUsd ?? 0)
-  const spend = deal ? await periodSpend(svc, B, policy, deal, officeScoped) : { ok: true as const, spent: 0 }
+  const spend = deal ? await periodSpend(svc, B, policy, deal, scope) : { ok: true as const, spent: 0 }
   if (!spend.ok) return { outcome: "unreadable", reason: spend.error }
   const c = deal?.recipient ?? null
   const decision = decidePolicyGiftOrder({
@@ -396,12 +410,6 @@ export async function requestPolicyGiftOrder(svc: Svc, input: PolicyGiftOrderInp
     return { outcome: decision.verdict === "hold" ? "held" : "refused", code: decision.code, reason: decision.reason, giftId: row?.id ?? null }
   }
   if (!vendor || !deal || !deal.recipientId) return { outcome: "refused", code: "no_deal", reason: "No deal / vendor to order for.", giftId: null }
-  if (!adapter) {
-    // Allowed by the policy, but no provider integration exists for this vendor: HOLD, nothing charged (PENDING OWNER).
-    await task(`Closing gift for ${deal.clientName} — order it from ${vendor.name ?? "your vendor"}`, `The policy allows a $${decision.amountUsd.toFixed(2)} gift (${itemTitle}), but ${vendor.name ?? "this vendor"} has no connected ordering integration — place the order with the vendor directly. Nothing was charged by the platform.`, "pending", "provider not connected")
-    return { outcome: "held", code: "provider_not_connected", reason: `${vendor.name ?? "The authorized vendor"} has no connected ordering integration — nothing was charged.`, giftId: row?.id ?? null }
-  }
-
   const address = recipientAddress(c) as string
   const giftPatch = {
     brokerage_id: B, agent_id: deal.agentId, contact_id: deal.recipientId, transaction_id: T, occasion: input.occasion,
@@ -413,6 +421,33 @@ export async function requestPolicyGiftOrder(svc: Svc, input: PolicyGiftOrderInp
     const giftId = await writeGiftRow(svc, B, row?.id ?? null, { ...giftPatch, status: "awaiting_approval", ai_reasoning: `${decision.reason} Proposed: ${itemTitle} — exactly $${decision.amountUsd.toFixed(2)} from ${vendor.name}. Trigger: ${input.trigger}. Policy ${policyRef}.` })
     await task(`Approve closing gift for ${deal.clientName} — $${decision.amountUsd.toFixed(2)}`, `Proposed gift: ${itemTitle}\nExact amount: $${decision.amountUsd.toFixed(2)} from ${vendor.name} (paid by the ${policy.payor}).\nRecipient: ${deal.clientName}, ${address}.\n${decision.reason} Approve it in Settings → Closing gift policy → Review items. Nothing is ordered until it is approved.`, "pending", "closing gift needs review")
     return { outcome: "needs_review", giftId, amountUsd: decision.amountUsd, item: itemTitle, reason: decision.reason }
+  }
+
+  // (A review-mode gift was routed to its approver above; only an ALLOWED gift reaches this.)
+  if (!adapter) {
+    // Allowed by the policy, but no provider integration exists for this vendor (today, every vendor): the gift is still
+    // ARRANGED — by a person. ONE task on the deal names the client, the tenant's vendor, the approved amount and the due
+    // date; the purchase they make is recorded on the deal (recordAttestedGiftPurchase) and booked once against the caps.
+    const due = dueBeforeClosing(deal, null)
+    const giftId = await writeGiftRow(svc, B, row?.id ?? null, {
+      brokerage_id: B, agent_id: deal.agentId, contact_id: deal.recipientId, transaction_id: T, occasion: input.occasion,
+      gift_type: pick?.key ?? "closing_gift", gift_name: itemTitle, gift_description: pick?.whyThisFits ?? itemTitle,
+      personalization_note: pick?.personalization ?? null, estimated_cost: decision.amountUsd, budget_max: policy.perGiftUsd,
+      vendor_name: vendor.name, delivery_address: recipientAddress(c), source: CLOSING_GIFT_SOURCE, status: "awaiting_purchase",
+      ai_reasoning: `Approved up to $${decision.amountUsd.toFixed(2)} under ${policyRef} (${decision.approvalBasis}${input.approval ? ` by ${input.approval.approverUserId}` : ""}); ${vendor.name ?? "the vendor"} has no connected ordering integration, so a person buys it and records the purchase.`,
+      updated_at: new Date().toISOString(),
+    })
+    await task(
+      `Buy closing gift for ${deal.clientName} from ${vendor.name ?? "your vendor"} — up to $${decision.amountUsd.toFixed(2)}`,
+      [
+        `Recipient: ${deal.clientName}, ${recipientAddress(c) ?? "(address on file)"}.`,
+        `Vendor (chosen by your account): ${vendor.name ?? "the authorized vendor"}. Approved amount: up to $${decision.amountUsd.toFixed(2)} (per-gift $${(policy.perGiftUsd as number).toFixed(2)}, ${policy.period}ly cap $${(policy.periodCapUsd as number).toFixed(2)}).`,
+        `Suggested item: ${itemTitle}. Due: ${due ?? "before closing"}${closingPassed(deal) ? " (closing has passed — send it as a post-closing thank-you)" : ""}.`,
+        "The platform cannot order from this vendor and charged nothing. Place the order yourself, then record it on this deal (Closing gift → Record the purchase): vendor, actual cost, date and receipt. It is booked to the account's expenses once; an amount over the caps goes to the gift approver.",
+      ].join("\n"),
+      "pending", "provider not connected — a person buys the gift",
+    )
+    return { outcome: "held", code: "provider_not_connected", reason: `${vendor.name ?? "The authorized vendor"} has no connected ordering integration — a person buys it and records the purchase on the deal; nothing was charged.`, giftId }
   }
 
   // ALLOW: claim the row, then the paid door.
@@ -565,7 +600,7 @@ export async function holdClosingGiftForCancelledDeal(svc: Svc, a: { brokerageId
   const loaded = await loadClosingGiftPolicy(svc, B)
   const policy = loaded.ok ? loaded.policy : null
   for (const g of (rows ?? []) as Array<Record<string, any>>) {
-    if (["cancelled", "returned", "delivered", "shipped"].includes(String(g.status))) { if (g.status === "shipped" || g.status === "delivered") { needsHuman++; notes.push(`Gift ${g.id} already ${g.status} — no automatic cancellation.`) } continue }
+    if (["cancelled", "returned", "delivered", "shipped", "purchased_attested"].includes(String(g.status))) { if (g.status !== "cancelled" && g.status !== "returned") { needsHuman++; notes.push(`Gift ${g.id} already ${String(g.status).replace(/_/g, " ")} — no automatic cancellation; return it with the vendor if it can be.`) } continue }
     if ((g.status === "ordered" || g.status === "confirmed") && g.tracking_number) {
       const vendorId = policy?.providerVendorId ?? null
       const adapter = vendorId ? await (await import("./gift-provider")).giftProviderFor({ id: vendorId, name: g.vendor_name ?? null, brokerageId: B }) : null
@@ -588,4 +623,97 @@ export async function holdClosingGiftForCancelledDeal(svc: Svc, a: { brokerageId
     status: needsHuman > 0 ? "pending" : "cancelled", why: "deal cancelled",
   })
   return { cancelled, needsHuman, error: t.error }
+}
+
+// ── A PURCHASE MADE OUTSIDE THE PLATFORM, ATTESTED BY THE PERSON WHO MADE IT (round 2) ───────────────────────────────
+
+export type AttestedPurchaseOutcome =
+  | { outcome: "booked"; giftId: string; amountUsd: number; replay: boolean }
+  | { outcome: "needs_approval"; giftId: string; amountUsd: number; reason: string }
+  | { outcome: "refused"; code: string; reason: string }
+
+/**
+ * A person on the deal desk attests they bought the closing gift outside the platform: vendor, actual cost, date, receipt,
+ * who bought it. Counted against the SAME per-gift and period caps; within them it is booked ONCE to the expense ledger
+ * (the same `closing-gift-expense:<gift>` key a provider order uses) and the deal task completes on THIS attestation — never
+ * on a recommendation. Over a cap it waits for the policy's approver (approveAttestedGiftPurchase). Recorded twice → one line.
+ * The caller has ALREADY gated the seat on the deal (decideDealDesk) and resolved the tenant from the session.
+ */
+export async function recordAttestedGiftPurchase(svc: Svc, a: {
+  brokerageId: string; transactionId: string; attestedByUserId: string
+  vendorName: string; actualCostUsd: number; purchasedOn: string; receiptRef: string
+}): Promise<AttestedPurchaseOutcome> {
+  const B = a.brokerageId, T = a.transactionId
+  if (!a.attestedByUserId) return { outcome: "refused", code: "no_actor", reason: "No person to attest the purchase." }
+  if (!String(a.vendorName ?? "").trim()) return { outcome: "refused", code: "no_vendor", reason: "Name the vendor you bought from." }
+  if (!ymd(a.purchasedOn)) return { outcome: "refused", code: "no_date", reason: "Give the purchase date (YYYY-MM-DD)." }
+  if (!String(a.receiptRef ?? "").trim()) return { outcome: "refused", code: "no_receipt", reason: "Attach or reference the receipt / order confirmation." }
+  const amount = Math.round(Number(a.actualCostUsd) * 100) / 100
+  const loaded = await loadClosingGiftPolicy(svc, B)
+  if (!loaded.ok) return { outcome: "refused", code: "unreadable", reason: loaded.error }
+  const d = await loadGiftDeal(svc, B, T)
+  if (!d.ok) return { outcome: "refused", code: "unreadable", reason: d.error }
+  if (!d.deal) return { outcome: "refused", code: "deal_not_found", reason: "That deal is not in your account." }
+  const deal = d.deal
+  if (!deal.recipientId) return { outcome: "refused", code: "no_recipient", reason: "No client is recorded on this deal." }
+  const scope = closingGiftPolicyScope(loaded.policy, deal.officeId, deal.teamId)
+  const policy = effectiveClosingGiftPolicy(loaded.policy, deal.officeId, deal.teamId)
+  const { data: rows, error } = await svc.from("client_gifts").select("id, status")
+    .eq("brokerage_id", B).eq("transaction_id", T).eq("contact_id", deal.recipientId).eq("source", CLOSING_GIFT_SOURCE).limit(1)
+  if (error) return { outcome: "refused", code: "unreadable", reason: `the deal's gift record could not be read (${error.message})` }
+  const row = ((rows ?? []) as Array<{ id: string; status: string | null }>)[0] ?? null
+  if (row?.status === "purchased_attested") return { outcome: "booked", giftId: row.id, amountUsd: amount, replay: true }
+  if (row && ["ordering", "outcome_unknown", "ordered", "confirmed", "shipped", "delivered"].includes(String(row.status))) {
+    return { outcome: "refused", code: "already_gifted", reason: `This deal's gift is already ${String(row.status).replace(/_/g, " ")} through the provider — no second purchase is recorded.` }
+  }
+  const spend = await periodSpend(svc, B, policy, deal, scope)
+  if (!spend.ok) return { outcome: "refused", code: "unreadable", reason: spend.error }
+  const decision = decideAttestedGiftPurchase({ policy, amountUsd: amount, periodSpentUsd: spend.spent, dealLost: deal.lost, approval: null })
+  if (decision.verdict === "refuse") return { outcome: "refused", code: decision.code, reason: decision.reason }
+  const evidence = `Attested purchase OUTSIDE the platform by ${a.attestedByUserId} on ${ymd(a.purchasedOn)}: ${a.vendorName.trim()}, $${amount.toFixed(2)}, receipt ${a.receiptRef.trim()}.`
+  const patch = {
+    brokerage_id: B, agent_id: deal.agentId, contact_id: deal.recipientId, transaction_id: T, occasion: "closing", source: CLOSING_GIFT_SOURCE,
+    vendor_name: a.vendorName.trim(), actual_cost: amount, sent_at: ymd(a.purchasedOn), delivery_notes: evidence, updated_at: new Date().toISOString(),
+    status: decision.verdict === "book" ? "purchased_attested" : "purchase_awaiting_approval",
+  }
+  const giftId = await writeGiftRow(svc, B, row?.id ?? null, row ? patch : { ...patch, gift_type: "closing_gift", gift_name: "Closing gift", gift_description: "Closing gift (bought outside the platform)" })
+  if (!giftId) return { outcome: "refused", code: "not_written", reason: "The purchase could not be recorded — nothing was booked." }
+  const assignee = await dealAssignee(svc, B, T)
+  if (decision.verdict === "needs_approval") {
+    await upsertClosingGiftTask(svc, { brokerageId: B, transactionId: T, dueDate: dueBeforeClosing(deal, null), assignedUserId: assignee, status: "pending", why: "attested purchase over the caps",
+      title: `Closing gift for ${deal.clientName} — $${amount.toFixed(2)} purchase awaits the gift approver`, description: `${evidence}\n${decision.reason} Nothing is booked until it is approved.` })
+    return { outcome: "needs_approval", giftId, amountUsd: amount, reason: decision.reason }
+  }
+  await bookAttested(svc, { B, T, deal, policy, giftId, amount, evidence, assignee })
+  return { outcome: "booked", giftId, amountUsd: amount, replay: false }
+}
+
+async function bookAttested(svc: Svc, a: { B: string; T: string; deal: GiftDeal; policy: ClosingGiftPolicyBody; giftId: string; amount: number; evidence: string; assignee: string | null }) {
+  await bookGiftExpense(svc, { B: a.B, giftId: a.giftId, deal: a.deal, payor: a.policy.payor, amount: a.amount, description: `Closing gift — ${a.evidence} (gift ${a.giftId}, deal ${a.T})`, key: `closing-gift-expense:${a.giftId}` })
+  await upsertClosingGiftTask(svc, { brokerageId: a.B, transactionId: a.T, dueDate: null, assignedUserId: a.assignee, status: "completed", why: "attested purchase recorded",
+    title: `Closing gift for ${a.deal.clientName} — bought ($${a.amount.toFixed(2)})`, description: a.evidence })
+}
+
+/** The policy's approver (or the principal) approves an attested purchase that went over a cap — at its exact amount. */
+export async function approveAttestedGiftPurchase(svc: Svc, a: { brokerageId: string; giftId: string; approverUserId: string }): Promise<AttestedPurchaseOutcome> {
+  const B = a.brokerageId
+  const { data: g, error } = await svc.from("client_gifts").select("id, status, transaction_id, actual_cost, delivery_notes").eq("id", a.giftId).eq("brokerage_id", B).eq("source", CLOSING_GIFT_SOURCE).maybeSingle()
+  if (error) return { outcome: "refused", code: "unreadable", reason: "The gift could not be read." }
+  const gift = g as { id: string; status: string | null; transaction_id: string | null; actual_cost: number | null; delivery_notes: string | null } | null
+  if (!gift || gift.status !== "purchase_awaiting_approval" || !gift.transaction_id) return { outcome: "refused", code: "not_awaiting", reason: "That purchase is not waiting for approval in your account." }
+  const loaded = await loadClosingGiftPolicy(svc, B)
+  if (!loaded.ok) return { outcome: "refused", code: "unreadable", reason: loaded.error }
+  const d = await loadGiftDeal(svc, B, gift.transaction_id)
+  if (!d.ok || !d.deal) return { outcome: "refused", code: "unreadable", reason: d.ok ? "The deal is gone." : d.error }
+  const policy = effectiveClosingGiftPolicy(loaded.policy, d.deal.officeId, d.deal.teamId)
+  const amount = Number(gift.actual_cost ?? 0)
+  const decision = decideAttestedGiftPurchase({ policy, amountUsd: amount, periodSpentUsd: 0, dealLost: d.deal.lost,
+    approval: { byAuthorizedApprover: await approverIsAuthorized(svc, B, policy, a.approverUserId), amountUsd: amount } })
+  if (decision.verdict !== "book") return decision.verdict === "refuse" ? { outcome: "refused", code: decision.code, reason: decision.reason } : { outcome: "needs_approval", giftId: gift.id, amountUsd: amount, reason: decision.reason }
+  const evidence = `${gift.delivery_notes ?? "Attested purchase."} Approved by ${a.approverUserId}.`
+  const { data: upd, error: uErr } = await svc.from("client_gifts").update({ status: "purchased_attested", delivery_notes: evidence, updated_at: new Date().toISOString() })
+    .eq("id", gift.id).eq("brokerage_id", B).eq("status", "purchase_awaiting_approval").select("id")
+  if (uErr || !upd || upd.length === 0) return { outcome: "refused", code: "not_written", reason: "The approval was not recorded." }
+  await bookAttested(svc, { B, T: gift.transaction_id, deal: d.deal, policy, giftId: gift.id, amount, evidence, assignee: await dealAssignee(svc, B, gift.transaction_id) })
+  return { outcome: "booked", giftId: gift.id, amountUsd: amount, replay: false }
 }

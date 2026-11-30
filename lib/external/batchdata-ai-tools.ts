@@ -38,7 +38,7 @@
 import { isBatchDataPropertyLookupTool } from "@/lib/ai-isa/persona-tool-policy"
 import { tool, jsonSchema, type Tool } from "ai"
 import { listBatchDataMcpTools, callBatchDataMcp } from "@/lib/external/batchdata-mcp"
-import { resolveBatchDataToken } from "@/lib/external/batchdata-tokens"
+import { batchDataTokenConfigured } from "@/lib/external/batchdata-tokens"
 import { meterVendorSpend } from "@/lib/vendor-governance/meter-vendor"
 
 export interface BatchDataAiToolsContext {
@@ -92,7 +92,7 @@ async function discoverTools() {
  * before returning — the caller's tool registry needs no BatchData-specific glue.
  */
 export async function batchDataMcpTools(ctx: BatchDataAiToolsContext): Promise<Record<string, Tool>> {
-  if (!resolveBatchDataToken("mcp")) return {}
+  if (!batchDataTokenConfigured("mcp")) return {} // presence only; each tool call asks the one rule (callBatchDataMcp)
   if (!ctx.brokerageId) return {} // §4: never build a tenant-less tool surface
 
   const catalogue = await discoverTools()

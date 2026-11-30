@@ -247,8 +247,12 @@ export async function getLifetimeCustomers({
     transactionMap.get(t.contact_id).push(t)
   })
 
+  // referral_potential_score is NOT a column (wave 157, lane 157O.3): it is derived here, from the stored row, by the SAME pure
+  // function the scorer uses (lib/sphere/client-engagement-score.ts referralPotentialFromStored) — so a reload shows exactly the
+  // number the scorer produced, and the page's "high referral" count stops reading a column nobody writes.
+  const { referralPotentialFromStored } = await import("@/lib/sphere/client-engagement-score")
   const engagementMap = new Map(
-    (engagementScores || []).map(e => [e.contact_id, e])
+    (engagementScores || []).map(e => [e.contact_id, { ...e, referral_potential_score: referralPotentialFromStored({ score: (e as { engagement_score?: number | null }).engagement_score ?? null, referrals_given: (e as { referrals_given?: number | null }).referrals_given ?? null }) }])
   )
 
   let pastClients = filteredContacts

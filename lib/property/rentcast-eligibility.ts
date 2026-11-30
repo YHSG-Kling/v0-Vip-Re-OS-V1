@@ -95,6 +95,7 @@
 // client→server-only guard follows dynamic imports too, so a client module that
 // reached this file would still be caught. It only means the module can be
 // LOADED anywhere while its privileged reads still happen on the server.
+import { CREDENTIAL_FOUND, type CredentialFound } from "@/lib/connections/connection-truth"
 import type { ScopedConnectionResult } from "@/lib/connections/resolve-scoped"
 import type { ConnectionScope } from "@/lib/connections/scope"
 import { resolveVendorAction } from "@/lib/vendor-governance/vendor-policy"
@@ -162,7 +163,7 @@ export type RentcastReadKind = "sale_listings" | "property_data"
  * on the system the moment a platform IDX row exists.
  */
 export type TenantIdxConnection =
-  | { status: "connected"; ownerType: Exclude<ConnectionScope, "platform"> }
+  | { status: CredentialFound; ownerType: Exclude<ConnectionScope, "platform"> }
   | { status: "not_connected" }
   | { status: "unreadable"; detail: string }
 
@@ -294,7 +295,7 @@ async function resolveTenantIdxConnection(
   const conn = resolved.connection
   if (conn.ownerType === "platform") return { status: "not_connected" }
   if (!conn.apiKey) return { status: "not_connected" }
-  return { status: "connected", ownerType: conn.ownerType }
+  return { status: CREDENTIAL_FOUND, ownerType: conn.ownerType }
 }
 
 /**
@@ -360,7 +361,7 @@ export async function resolveRentcastEligibility(
     : { status: "not_connected" }
   const budgetUnchecked = { checked: false, degraded: false }
 
-  if (idx.status === "connected") {
+  if (idx.status === CREDENTIAL_FOUND) {
     const detail =
       `RentCast was not called: this tenant has connected their own IDX Broker credentials at ${idx.ownerType} scope, and RentCast is the platform's provider for tenants who have not. This is a deliberate decision, not a provider failure.`
     reportOnce(ctx.brokerageId, "tenant_has_idx", detail)

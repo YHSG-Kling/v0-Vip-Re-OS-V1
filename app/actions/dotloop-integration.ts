@@ -1,5 +1,6 @@
 "use server"
 
+import { handleError } from "@/lib/errors"
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
@@ -42,7 +43,7 @@ export async function syncDotloopDocuments(data: DotloopSyncData) {
       contactId: data.contactId,
       transactionId: data.transactionId ?? null,
     })
-    if (!r.success) return { success: false, error: r.error }
+    if (!r.success) return { success: false, error: handleError(r.error ?? "Dotloop did not accept the request", "dotloop-integration").error }
 
     revalidatePath(`/transactions/${data.transactionId}`)
 
@@ -179,7 +180,7 @@ export async function sendForDotloopSignature(data: {
         name: signer.name,
         role: signer.role,
       })
-      if (!r.success) return { success: false, error: r.error ?? "addParticipant failed" }
+      if (!r.success) return { success: false, error: handleError(r.error ?? "Dotloop did not add the participant", "dotloop-integration.add-participant").error }
     }
 
     // Upload document to Dotloop if not already there
@@ -433,7 +434,7 @@ export async function getDotloopDocumentStatus(loopId: string, documentId?: stri
     }
 
     const activityRes = await getLoopActivity(ctx.brokerageId, loopId)
-    if (!activityRes.success) return { success: false, error: activityRes.error ?? "getLoopActivity failed" }
+    if (!activityRes.success) return { success: false, error: handleError(activityRes.error ?? "Dotloop did not return the loop activity", "dotloop-integration.activity").error }
     const allActivities = activityRes.activities
 
     let signatureActivities = allActivities.filter(

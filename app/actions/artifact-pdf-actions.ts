@@ -37,7 +37,7 @@ const UUID = /^[0-9a-f-]{36}$/i
 /** The Create panel's whole read: sources the seat may build from, the agents it may build for, and its shelf of artifacts. */
 export async function getArtifactStudioAction(): Promise<{
   success: boolean; error?: string
-  books: Array<{ id: string; title: string; stage: string; chapters: Array<{ chapter: number; heading: string; approved: boolean; currentMatchesApproved: boolean; approvedVersion: number | null; escalated: boolean }>; ready: boolean; distributed: boolean }>
+  books: Array<{ id: string; title: string; stage: string; chapters: Array<{ chapter: number; heading: string; approved: boolean; currentMatchesApproved: boolean; approvedVersion: number | null; escalated: boolean; included: boolean; position: number | null }>; order: number[]; ready: boolean; distributed: boolean }>
   presentations: Array<{ id: string; address: string; builtAt: string | null; slides: number }>
   agents: Array<{ userId: string; name: string }>
   artifacts: Array<import("@/lib/documents/artifact-producer").ArtifactListing & { openHref: string | null; downloadHref: string | null }>
@@ -47,18 +47,22 @@ export async function getArtifactStudioAction(): Promise<{
   if (!ctx.isAuthenticated || !ctx.userId || !ctx.brokerageId) return { success: false, error: "Sign in to create books and presentations.", ...empty }
   const svc = await service()
   const all = await seesAll(ctx.userType)
+  // A delegated staff seat also sees the books / presentations of the agents whose 157B grant (not revoked) names that kind —
+  // LISTING only; every action re-asks THE resolver (resolveAgentMarketingGrant) at the moment it runs.
+  const granted = all ? { book: [] as string[], presentation: [] as string[], names: new Map<string, string>() } : await grantedPrincipals(svc, ctx.brokerageId, ctx.userId)
+  const bookAgentIds = [...(ctx.agentId ? [ctx.agentId] : []), ...(await agentIdsOf(svc, ctx.brokerageId, granted.book))]
   let bq = svc.from("book_projects").select("id, title, stage, agent_id, distribution_form_id, project").eq("brokerage_id", ctx.brokerageId)
-  if (!all) bq = ctx.agentId ? bq.eq("agent_id", ctx.agentId) : bq.eq("created_by", ctx.userId)
+  if (!all) bq = bookAgentIds.length ? bq.in("agent_id", bookAgentIds) : bq.eq("created_by", ctx.userId)
   let pq = svc.from("listing_presentations").select("id, property_address, built_at, created_at, slide_deck, agent_user_id").eq("brokerage_id", ctx.brokerageId)
-  if (!all) pq = pq.eq("agent_user_id", ctx.userId)
+  if (!all) pq = pq.in("agent_user_id", [ctx.userId, ...granted.presentation])
   const [books, pres] = await Promise.all([bq.order("created_at", { ascending: false }).limit(50), pq.order("created_at", { ascending: false }).limit(50)])
   if (books.error || pres.error) return { success: false, error: `Your books and presentations could not be read (${(books.error ?? pres.error).message}).`, ...empty }
   const { bookEditionReadiness } = await import("@/lib/lead-magnets/book-edition")
   const { listArtifacts } = await import("@/lib/documents/artifact-producer")
   const { documentOpenHref } = await import("@/lib/storage/signed-doc-url")
-  const listed = await listArtifacts(svc, { brokerageId: ctx.brokerageId, agentId: ctx.agentId ?? null, seeAll: all })
+  const listed = await listArtifacts(svc, { brokerageId: ctx.brokerageId, agentId: ctx.agentId ?? null, seeAll: all, userId: ctx.userId })
   if (!listed.ok) return { success: false, error: listed.error, ...empty }
-  let agents: Array<{ userId: string; name: string }> = [{ userId: ctx.userId, name: "Me" }]
+  let agents: Array<{ userId: string; name: string }> = [{ userId: ctx.userId, name: "Me" }, ...granted.presentation.map((id) => ({ userId: id, name: granted.names.get(id) ?? "Agent (delegated)" }))]
   if (all) {
     const a = await svc.from("users").select("id, first_name, last_name, user_type").eq("brokerage_id", ctx.brokerageId).in("user_type", ["agent", "team_lead", "broker", "broker_owner"]).is("deleted_at", null).limit(500)
     if (!a.error) agents = [...agents, ...((a.data ?? []) as Array<{ id: string; first_name: string | null; last_name: string | null }>).filter((u) => u.id !== ctx.userId).map((u) => ({ userId: u.id, name: [u.first_name, u.last_name].filter(Boolean).join(" ") || "Agent" }))]
@@ -67,7 +71,7 @@ export async function getArtifactStudioAction(): Promise<{
     success: true,
     books: ((books.data ?? []) as Array<any>).map((b) => {
       const r = bookEditionReadiness({ chapters: b.project?.chapters ?? [], needs_human_review: b.project?.needs_human_review ?? [], edition: b.project?.edition ?? null })
-      return { id: b.id, title: b.title, stage: b.stage, chapters: r.chapters, ready: r.ready, distributed: !!b.distribution_form_id }
+      return { id: b.id, title: b.title, stage: b.stage, chapters: r.chapters, order: r.order, ready: r.ready, distributed: !!b.distribution_form_id }
     }),
     presentations: ((pres.data ?? []) as Array<any>).map((p) => ({ id: p.id, address: p.property_address ?? "Listing presentation", builtAt: p.built_at ?? p.created_at ?? null, slides: Array.isArray(p.slide_deck) ? p.slide_deck.length : 0 })),
     agents,
@@ -76,6 +80,31 @@ export async function getArtifactStudioAction(): Promise<{
       return { ...i, openHref: href, downloadHref: href }
     }),
   }
+}
+
+/** The principals the session's own active memberships carry an unrevoked 157B grant for, by printed kind (listing aid only). */
+async function grantedPrincipals(svc: any, brokerageId: string, userId: string): Promise<{ book: string[]; presentation: string[]; names: Map<string, string> }> {
+  const out = { book: [] as string[], presentation: [] as string[], names: new Map<string, string>() }
+  const { parseAgentMarketingGrants } = await import("@/lib/kernel/approval-authority")
+  const { data, error } = await svc.from("organization_members").select("id, user_id, scope_kind, location_id, team_id, permissions").eq("brokerage_id", brokerageId).eq("user_id", userId).is("revoked_at", null)
+  if (error) return out
+  for (const g of ((data ?? []) as any[]).flatMap(parseAgentMarketingGrants)) {
+    if (g.revokedAt || !g.ops.includes("prepare")) continue
+    if (g.kinds.includes("book")) out.book.push(g.principalUserId)
+    if (g.kinds.includes("presentation")) out.presentation.push(g.principalUserId)
+  }
+  out.book = [...new Set(out.book)]; out.presentation = [...new Set(out.presentation)]
+  const ids = [...new Set([...out.book, ...out.presentation])]
+  if (ids.length) {
+    const u = await svc.from("users").select("id, first_name, last_name").eq("brokerage_id", brokerageId).in("id", ids)
+    for (const r of (u.data ?? []) as Array<{ id: string; first_name: string | null; last_name: string | null }>) out.names.set(r.id, [r.first_name, r.last_name].filter(Boolean).join(" ") || "Agent")
+  }
+  return out
+}
+async function agentIdsOf(svc: any, brokerageId: string, userIds: string[]): Promise<string[]> {
+  if (!userIds.length) return []
+  const { data } = await svc.from("agents").select("id").eq("brokerage_id", brokerageId).in("user_id", userIds)
+  return ((data ?? []) as Array<{ id: string }>).map((a) => a.id)
 }
 
 /** Approve ONE chapter's current text for the printed edition. */
@@ -135,4 +164,24 @@ export async function approveArtifactAction(input: { documentId: string; sha256:
   const { approveArtifact } = await import("@/lib/documents/artifact-producer")
   const r = await approveArtifact({ brokerageId: w.brokerageId, documentId: input.documentId, approverUserId: w.userId, approverUserType: w.userType, expectSha256: String(input.sha256 ?? "") }, { client: await service() })
   return r.ok ? { success: true, promoted: r.promoted?.note ?? null } : { success: false, error: r.error, held: r.held }
+}
+
+/** Reorder / remove chapters of a book's edition (the stored layout; the next edition is a NEW version needing approval). */
+export async function setBookEditionLayoutAction(bookId: string, order: number[]): Promise<{ success: boolean; error?: string; changed?: boolean }> {
+  const w = await writer()
+  if (!("ok" in w)) return w
+  if (!UUID.test(String(bookId ?? ""))) return { success: false, error: "Choose a book first." }
+  const { setBookEditionLayout } = await import("@/lib/lead-magnets/book-edition")
+  const r = await setBookEditionLayout({ brokerageId: w.brokerageId, bookId, order: (Array.isArray(order) ? order : []).slice(0, 50).map(Number), actorUserId: w.userId, actorUserType: w.userType }, { client: await service() })
+  return r.ok ? { success: true, changed: r.changed } : { success: false, error: r.error }
+}
+
+/** Reorder / remove chapters or slides of a file on the shelf → a NEW version from the stored structure (approval asked again). */
+export async function restructureArtifactAction(input: { documentId: string; order: number[] }): Promise<{ success: boolean; error?: string; documentId?: string; state?: string }> {
+  const w = await writer()
+  if (!("ok" in w)) return w
+  if (!UUID.test(String(input?.documentId ?? ""))) return { success: false, error: "Choose a file first." }
+  const { restructureArtifact } = await import("@/lib/documents/artifact-restructure")
+  const r = await restructureArtifact({ brokerageId: w.brokerageId, documentId: input.documentId, order: (Array.isArray(input.order) ? input.order : []).slice(0, 60).map(Number), actorUserId: w.userId, actorUserType: w.userType }, { client: await service() })
+  return r.ok ? { success: true, documentId: r.documentId, state: r.state } : { success: false, error: r.error, state: r.state }
 }

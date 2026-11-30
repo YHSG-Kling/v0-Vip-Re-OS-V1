@@ -70,6 +70,7 @@
 // which added it because an operator reading a cron log saw "IDX API error" with
 // no way to tell WHICH alert, or which brokerage's credential, produced it.
 
+import { CREDENTIAL_FOUND } from "@/lib/connections/connection-truth"
 import { IDXBrokerClient } from "@/lib/idxbroker-client"
 import { createServiceClient } from "@/lib/supabase/service"
 import { resolveRentcastEligibility } from "@/lib/property/rentcast-eligibility"
@@ -236,7 +237,7 @@ export async function searchIDXForAlert(
   }
 
   let source = resolveListingSource({
-    hasIdx: eligibility.idx.status === "connected",
+    hasIdx: eligibility.idx.status === CREDENTIAL_FOUND,
     hasRentcast: eligibility.eligible,
   })
   let idxCredentialTier: "tenant" | "platform_floor" | undefined =
@@ -272,7 +273,7 @@ export async function searchIDXForAlert(
     // from no credential at all, and an operator reading this line has to be
     // able to act on the right one.
     const idxSentence =
-      eligibility.idx.status === "connected"
+      eligibility.idx.status === CREDENTIAL_FOUND
         ? `An IDX Broker credential is connected at ${eligibility.idx.ownerType} scope but carries no usable API key, so the tenant's own board could not be searched.`
         : "The tenant has not connected an IDX Broker account, and no platform IDX key is configured."
     const detail =

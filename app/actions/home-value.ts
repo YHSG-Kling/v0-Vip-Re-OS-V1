@@ -13,6 +13,8 @@ import { autoEnrollContact } from "@/lib/campaign-sequences/auto-enroll"
 import { pushPortalValueCard } from "@/lib/kernel/portal-value"
 import {
   LISTING_APPOINTMENT_MIN_LEAD_DAYS,
+  LISTING_APPOINTMENT_RULE_PLAIN,
+  formatFirstEligibleListingDay,
   earliestListingAppointmentAt,
   decideListingAppointmentBooking,
   listingAppointmentPolicyStamp,
@@ -785,6 +787,11 @@ async function deliverHomeValueReport(args: {
   }
 
   const address = estimate.property_address ?? "your home"
+  // The rule in the ONE plain phrase and the first eligible day, judged in the brokerage market's zone — the zone the
+  // booking door judges in (wave 157 round 2: this card said "at least 7 days out").
+  const { data: brkZoneRow, error: brkZoneErr } = await args.supabase.from("brokerages").select("state").eq("id", args.brokerageId).maybeSingle()
+  if (brkZoneErr) console.error(`[home-value] brokerage state unreadable for the first-eligible-day line: ${brkZoneErr.message}`)
+  const firstEligibleDay = formatFirstEligibleListingDay(new Date(), resolveListingAppointmentTimeZone({ brokerageState: (brkZoneRow as { state?: string | null } | null)?.state ?? null }).zone)
   const compsCount = Array.isArray(estimate.comps_json) ? estimate.comps_json.length : 0
   // TOMBSTONE (§1.1, 2026-09-08): local `usd` lived here; survivor lib/format/money.ts:usd
 
@@ -804,7 +811,7 @@ async function deliverHomeValueReport(args: {
       summary:
         `We estimate ${address} at ${usd(mid)} — a range of ${usd(low)} to ${usd(high)}. ` +
         `Open your portal to see how we got there, and to book a listing appointment when you're ready ` +
-        `(we schedule those at least ${LISTING_APPOINTMENT_MIN_LEAD_DAYS} days out).`,
+        `(we schedule those ${LISTING_APPOINTMENT_RULE_PLAIN} — the earliest is ${firstEligibleDay}).`,
       updateType: "home_value_report",
       metadata: {
         home_value_estimate_id: estimate.id,
@@ -858,6 +865,7 @@ async function deliverHomeValueReport(args: {
     compsCount,
     aiNarrative: estimate.ai_narrative,
     reportUrl,
+    firstEligibleDay,
     // Only offered when a portal login was actually issued — a "log in to your
     // portal" link for a contact with no invite is a dead end.
     portalUrl: args.portalInvited ? `${appUrl}/portal/${args.contactId}` : null,

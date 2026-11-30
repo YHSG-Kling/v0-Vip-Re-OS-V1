@@ -53,7 +53,7 @@ const L1 = u("4", 1)
 
 // ── seams (installed BEFORE any product module loads) ─────────────────────────────────────────────────────────────────────
 const G = globalThis as any
-G.__M = { mem: null as MemClient | null, events: 0, runs: 0, cancelRuns: [] as string[], kitSends: 0, promotes: 0, welcomes: 0 }
+G.__M = { mem: null as MemClient | null, events: 0, runs: 0, cancelRuns: [] as string[], kitSends: 0, promotes: 0, welcomes: 0, renders: 0, seat: null as string | null }
 G.__M.service = () => G.__M.mem
 // The lifecycle-event core + the orchestrator's dispatch, COUNTED: the event row lands, and the orchestrator's one run keyed
 // on it is recorded (workflow_runs.trigger_event_id = the event id) exactly as lib/orchestrator/internal.ts does.
@@ -96,10 +96,24 @@ const BY_SPEC: Record<string, string> = {
   "@/lib/kernel/notification-engine": "export async function processKernelEvent(e){ if (e && e.event === 'contact_agent_assigned' || (e && String(e.event).toLowerCase().includes('agent_assigned'))) globalThis.__M.welcomes++; return {} }",
   "@/lib/kernel/write-sentinel": "export async function sentinelWrite(_s, q){ const r = await q; return !r.error }; export async function recordBestEffortLoss(){}",
   "@/lib/ai-isa/qualification-outcome-stamp": "export async function stampQualificationOutcome(){ return { ok: true } }",
+  "@/lib/kernel/lead-acquisition-handlers": "export function assertValidTransition(){ return true }",
+  // ROUND 2 — the doors' own module graphs. The SESSION is the in-memory client's auth.getUser (G.__M.seat); the tenant gate
+  // (lib/auth/require-caller.ts) and getAgentContext run for REAL on it. Only framework / model / outbound edges are stubbed.
+  "next/cache": "export function revalidatePath(){}; export function revalidateTag(){}; export function unstable_noStore(){}; export function unstable_cache(f){ return f }",
+  "next/headers": "export async function headers(){ return new Headers() }; export async function cookies(){ return { get(){}, getAll(){ return [] }, set(){}, delete(){} } }",
+  "@/lib/supabase/server": "export async function createClient(){ return globalThis.__M.mem }; export const createServerClient = createClient",
+  "@/lib/ai/generate": "export function bookedGenerateObject(){ return async () => { throw new Error('no model in this proof') } }; export async function generateObject(){ throw new Error('no model') }",
+  "@/lib/ai/resolve-model": "export function resolveModel(x){ return x }",
+  "@/lib/video/listing-pitch-reel": "export async function queueListingPitchReel(){ return { queued: false } }",
+  "@/lib/kernel/emit": "export async function emitKernelEvent(){ return { inserted: true } }; export function asWriteResult(){ return { error: null } }",
+  "@/lib/contact-pipeline/contact-capture": "export async function captureContact(){ return { ok: false } }; export async function captureConsentedContact(){ return { ok: false } }; export function consentGrantsFromComponent(){ return [] }; export async function resolveConsentBrand(){ return null }",
+  "@/lib/campaign-sequences/auto-enroll": "export async function autoEnrollContact(){ return { ok: false } }",
 }
 // book-seller-appointment imports its scheduler RELATIVELY; the stub writes the calendar row the real one writes.
+// section-drip's best-effort PRODUCTION pass (Remotion renders + narration) — counted, never rendered.
 const RELATIVE_STUBS: Record<string, string> = {
-  "./appointment-scheduler": "export async function scheduleISAAppointment(p){ const id = '00000000-0000-4000-8159-' + String(Date.now() % 1e12).padStart(12,'0'); (globalThis.__M.mem.tables.calendar_events ??= []).push({ id, brokerage_id: p.brokerageId, entity_type: 'contact', entity_id: p.contactId, event_type: p.eventType, status: 'scheduled', start_at: p.startAt.toISOString(), metadata: {}, agent_user_id: p.agentUserId, timezone_name: p.timezoneName }); return id }",
+  "./section-render": "export async function renderSectionsForPresentation(){ globalThis.__M.renders++; return { rendered: 0, skipped: 0, refused: 0, refusals: [] } }",
+  "./section-narration-orchestrator": "export async function narratePresentationSections(){ return { sections: 0, avatarNarrated: 0, avatarSubmitted: 0, voiceOnly: 0, onScreenOnly: 0, avatarSkipped: [], refusals: [], hasVoiceClone: false, hasAvatarSource: false } }",
 }
 const dataUrl = (code: string) => `data:text/javascript,${encodeURIComponent(code)}`
 function aliasPath(rel: string): string | null {
@@ -112,7 +126,7 @@ function aliasPath(rel: string): string | null {
 registerHooks({
   resolve(spec: string, ctx: any, next: any) {
     if (BY_SPEC[spec] !== undefined) return { url: dataUrl(BY_SPEC[spec]), shortCircuit: true }
-    if (RELATIVE_STUBS[spec] !== undefined && String(ctx?.parentURL ?? "").includes("book-seller-appointment")) return { url: dataUrl(RELATIVE_STUBS[spec]), shortCircuit: true }
+    if (RELATIVE_STUBS[spec] !== undefined && String(ctx?.parentURL ?? "").includes("section-drip")) return { url: dataUrl(RELATIVE_STUBS[spec]), shortCircuit: true }
     const aliased = spec.startsWith("@/") ? aliasPath(spec.slice(2)) : null
     return aliased ? { url: pathToFileURL(aliased).href, shortCircuit: true } : next(spec, ctx)
   },
@@ -132,9 +146,9 @@ const NOW = new Date()
 const daysOut = (d: number, hourUtc = 15) => { const t = new Date(NOW.getTime() + d * 86_400_000); t.setUTCHours(hourUtc, 0, 0, 0); return t.toISOString() }
 
 function world(extra: Record<string, Row[]> = {}): MemClient {
-  return memSupabase({
+  const m = memSupabase({
     brokerages: [{ id: B1, state: "TX" }, { id: B2, state: "CA" }],
-    users: [{ id: U_AGENT, brokerage_id: B1 }],
+    users: [{ id: U_AGENT, brokerage_id: B1, user_type: "agent", platform_role: null, email: "agent@example.test", first_name: "Ava", last_name: "Agent" }],
     agents: [{ id: AG_A, user_id: U_AGENT, brokerage_id: B1, team_id: null }],
     contacts: [
       { id: C_SELLER, brokerage_id: B1, contact_type: "seller", address: "742 Evergreen Ter", city: "Austin", state: "TX", zip_code: "78701", time_zone: "America/Chicago", direct_mail_opt_out: false, opted_out_at: null, first_name: "Sam", last_name: "Seller" },
@@ -146,11 +160,15 @@ function world(extra: Record<string, Row[]> = {}): MemClient {
     leads: [], direct_mail_campaigns: [],
     ...extra,
   }, { uuidIds: true, stampCreatedAt: true })
+  // THE SESSION SEAM: auth.getUser answers with the seated user (G.__M.seat), or nobody.
+  ;(m as any).auth = { getUser: async () => G.__M.seat ? { data: { user: { id: G.__M.seat, email: "agent@example.test", user_metadata: {}, app_metadata: {} } }, error: null } : { data: { user: null }, error: { message: "no session" } } }
+  ;(m as any).rpc = async (fn: string) => ({ data: null, error: { message: `rpc ${fn} not modelled`, code: "42883" } })
+  return m
 }
 const T = (t: string): Row[] => (G.__M.mem as MemClient).tables[t] ?? []
 function fresh(extra: Record<string, Row[]> = {}) {
   G.__M.mem = world(extra)
-  G.__M.events = 0; G.__M.runs = 0; G.__M.cancelRuns = []; G.__M.kitSends = 0; G.__M.promotes = 0; G.__M.welcomes = 0
+  G.__M.events = 0; G.__M.runs = 0; G.__M.cancelRuns = []; G.__M.kitSends = 0; G.__M.promotes = 0; G.__M.welcomes = 0; G.__M.renders = 0; G.__M.seat = null
 }
 const booking = (id: string, over: Row = {}): Row => ({ id, brokerage_id: B1, entity_type: "contact", entity_id: C_SELLER, event_type: "listing_appointment", status: "scheduled", start_at: daysOut(9), location: null, metadata: {}, agent_user_id: U_AGENT, timezone_name: null, ...over })
 
@@ -230,7 +248,6 @@ function doorKind(src: string): string | null {
 const ASKS_POLICY = /decideListingAppointmentBooking\(/
 // Doors that reach the policy through ONE named callee (the callee is itself checked to ask it).
 const DELEGATES: Record<string, string> = {
-  "app/actions/listing-lifecycle.ts": "lib/application/listing-lifecycle.ts",
   "app/actions/voice-assistant/helpers/command-executors.ts": "app/actions/seller-listing/execution-engine.ts",
   "lib/ai-isa/convert-seller-lead-on-intent.ts": "lib/ai-isa/book-seller-appointment.ts",
   "app/actions/portal-stream.ts": "lib/ai-isa/listing-appointment.ts",
@@ -239,6 +256,10 @@ const DELEGATES: Record<string, string> = {
 const NOT_A_DOOR: Record<string, string> = {
   "app/api/cron/listing-presentation-prep/route.ts": "the safety net preps rows a booking door already wrote; the planner condenses an unstamped short one",
   "lib/workflow-orchestrator/chains/listing-appt-prep.ts": "the chain itself — it reads the door's stamp and evaluates the policy for an unstamped row",
+  // Wave 157 (lane 157O.3, W157-40): the listing scheduler that lived in this file is RETIRED onto createAppointment (the agent
+  // calendar door, which asks the policy). What remains here is advanceListingStage's prep start from the listing's EXISTING
+  // booking (listings.appointment_event_id) — a row the booking door already judged; it books and moves nothing.
+  "app/actions/listing-lifecycle.ts": "the stage pipeline starts prep from the listing's existing booking (appointment_event_id) — the booking door already judged it",
 }
 function sectionB() {
   section("§B · EVERY BOOKING / SCHEDULING / RESCHEDULING DOOR ASKS THE ONE POLICY (derived from stripped source)")
@@ -256,7 +277,9 @@ function sectionB() {
   }
   console.log(`  doors derived: ${doors.length} (exclusions stated: ${Object.keys(NOT_A_DOOR).join(", ")})`)
   for (const d of doors) console.log(`    ${d.asks ? "asks " : "MISSES"}  ${d.f} — ${d.kind}${d.via ? ` (via ${d.via})` : ""}`)
-  const named = ["app/actions/ai-calendar-management.ts", "app/actions/home-value.ts", "lib/application/listing-lifecycle.ts", "lib/ai-isa/book-seller-appointment.ts", "lib/ai-isa/listing-appointment.ts", "app/actions/seller-listing/execution-engine.ts"]
+  // Wave 157 (lane 157O.3): the listing consult books through the agent calendar door (ai-calendar-management.ts) — the
+  // lib/application/listing-lifecycle.ts scheduler is retired onto it (W157-40), so it is no longer a door of its own.
+  const named = ["app/actions/ai-calendar-management.ts", "app/actions/home-value.ts", "lib/ai-isa/book-seller-appointment.ts", "lib/ai-isa/listing-appointment.ts", "app/actions/seller-listing/execution-engine.ts"]
   check("the derivation sees every door the brief names (agent calendar + reschedule, seller self-booking/report/portal, listing consult, AI-ISA milestone, AI-ISA/voice booking + confirm, the stage door)",
     named.every((n) => doors.some((d) => d.f === n)), doors.map((d) => d.f))
   const missing = doors.filter((d) => !d.asks)
@@ -440,7 +463,9 @@ async function sectionF() {
   fresh({ leads: [{ id: LEAD, brokerage_id: B1, contact_id: C_SELLER, is_active: false, lifecycle_state: "converted", lead_stage: "qualified" }] })
   const ok = await run(daysOut(9))
   check("F2 — an existing Contact booked by the AI ISA eight+ days out: booked, ONE event, and NO second welcome",
-    ok.r?.success === true && ok.r?.alreadyConverted === true && G.__M.welcomes === 0 && T("lifecycle_events").length === 1, { r: ok.r ?? ok.threw, welcomes: G.__M.welcomes })
+    ok.r?.success === true && ok.r?.alreadyConverted === true && G.__M.welcomes === 0 && T("lifecycle_events").filter((e) => e.event_type === "listing.appointment_set").length === 1, { r: ok.r ?? ok.threw, welcomes: G.__M.welcomes })
+  check("rule 1 (round 2) — the AI-ISA milestone's booking row RECORDS the policy decision at the door (red at base)",
+    T("calendar_events")[0]?.metadata?.lead_time_policy?.door === "ai_isa_seller_milestone" && T("calendar_events")[0]?.metadata?.lead_time_policy?.mode === "standard", T("calendar_events")[0]?.metadata)
   fresh({ leads: [{ id: LEAD, brokerage_id: B1, contact_id: C_SELLER, is_active: false, lifecycle_state: "converted", lead_stage: "qualified" }] })
   const soon = await run(daysOut(3))
   check("W157-45 (negative, red at base) — a three-day AI-ISA request is refused BEFORE anything is converted or written (the agent must take the exception)",
@@ -485,6 +510,224 @@ async function sectionH(chain: any) {
   chain.setListingApptPrepExecutors(null)
 }
 
+// ═══ ROUND 2 — shared: run the chain's steps on the run row the orchestrator recorded (the engine's ctx shape) ════════════
+interface Spend { cma: number; presentations: number; chapterRenders: number }
+function installCountedLeaves(chain: any, spend: Spend) {
+  chain.setListingApptPrepExecutors({
+    generateCMA: async () => { spend.cma++; return { success: true, id: `cma-${spend.cma}`, valuation: { estimatedValueLow: 400000, estimatedValue: 420000, estimatedValueHigh: 440000, confidenceScore: 0.6, narrative: "market-level narrative" } } },
+    generatePresentation: async (a: any) => {
+      spend.presentations++
+      const id = `00000000-0000-4000-8160-${String(spend.presentations).padStart(12, "0")}`
+      ;((G.__M.mem as MemClient).tables.listing_presentations ??= []).push({ id, brokerage_id: a.brokerageId, contact_id: a.contactId, appointment_id: a.appointmentId, appointment_at: a.appointmentAt, agent_user_id: a.agentUserId, cma_narrative: null, slide_deck: [] })
+      return { success: true, presentationId: id, chapters: [] }
+    },
+    generateChapterVideos: async (a: any) => { spend.chapterRenders += a.chapters.length; return { success: true, videoIds: a.chapters.map((_: unknown, i: number) => `00000000-0000-4000-8161-${String(spend.chapterRenders * 10 + i).padStart(12, "0")}`), chapterTitles: a.chapters.map((c: any) => c.title) } },
+  })
+}
+/** Runs the steps of ONE run row from `fromStep`, re-reading the run's metadata before every step (as the engine does). */
+async function runSteps(chain: any, runId: string, fromStep = 0, toStep = 99): Promise<Record<string, any>> {
+  const outputs: Record<string, any> = {}
+  const steps = chain.listingApptPrepChain.steps
+  for (let i = fromStep; i < Math.min(steps.length, toStep); i++) {
+    const run = T("workflow_runs").find((r) => r.id === runId)!
+    if (run.status !== "running" && run.status !== "paused") break
+    const md = run.metadata ?? {}
+    const ctx = { runId, chainKey: "listing-appt-prep", brokerageId: run.brokerage_id, contactId: md.contact_id ?? null, listingId: md.listing_id ?? null, agentUserId: md.agent_user_id ?? null, transactionId: null, metadata: md, previousStepOutputs: { ...(run.step_outputs ?? {}) } }
+    const r = await quiet(() => steps[i].handler(ctx))
+    outputs[steps[i].key] = r
+    run.step_outputs = { ...(run.step_outputs ?? {}), [steps[i].key]: r?.output ?? null }
+    run.current_step_index = i + 1
+  }
+  return outputs
+}
+
+// ═══ §I — NO SECOND CMA WHEN A REBOOK REPLACES A BOOKING WHOSE PREP IS IN FLIGHT ══════════════════════════════════════════
+async function sectionI(chain: any) {
+  section("§I · NO SECOND CMA — a rebook during an in-flight prep adopts that run (both orderings), exactly one CMA")
+  for (const ordering of ["CMA already bought, presentation not yet saved", "prep started, CMA not yet bought"] as const) {
+    const OLD = u("c", 31), NEW = u("c", 32)
+    fresh({ calendar_events: [booking(OLD, { start_at: daysOut(9) })] })
+    const spend: Spend = { cma: 0, presentations: 0, chapterRenders: 0 }
+    installCountedLeaves(chain, spend)
+    const first = await drive(() => chain.fireListingAppointmentSetForBooking(G.__M.mem, { calendarEventId: OLD, expectedBrokerageId: B1, origin: "ai_isa_confirmed_booking" }))
+    const runId = first.r?.runId
+    if (ordering.startsWith("CMA")) await runSteps(chain, runId, 0, 2)
+    // The AI ISA rebooks: the old hold is cancelled and a new row names it (lib/ai-isa/listing-appointment.ts bookAppointmentCore).
+    const old = T("calendar_events").find((r) => r.id === OLD)!; old.status = "cancelled"
+    T("calendar_events").push(booking(NEW, { start_at: daysOut(12), metadata: { superseded_appointment_id: OLD } }))
+    const re = await drive(() => chain.fireListingAppointmentSetForBooking(G.__M.mem, { calendarEventId: NEW, expectedBrokerageId: B1, origin: "ai_isa_confirmed_booking" }))
+    await runSteps(chain, runId, ordering.startsWith("CMA") ? 2 : 0)
+    const pres = T("listing_presentations")
+    check(`F5 / rule 2 (${ordering}) — the rebook records NO second event and starts NO second run`, T("lifecycle_events").length === 1 && T("workflow_runs").length === 1 && re.r?.status === "rescheduled" && re.r?.adoptedRuns === 1, { status: re.r?.status ?? re.threw, events: T("lifecycle_events").length, runs: T("workflow_runs").length })
+    check(`F5 / rule 2 (${ordering}) — exactly ONE CMA and ONE presentation, and the presentation belongs to the NEW booking`, spend.cma === 1 && spend.presentations === 1 && pres.length === 1 && pres[0].appointment_id === NEW, { cma: spend.cma, presentations: spend.presentations, appt: pres[0]?.appointment_id })
+    const sched = T("presentation_sections").filter((s) => s.status === "scheduled")
+    check(`F5 (${ordering}) — the drip counts down to the NEW date (every scheduled part before the new appointment − buffer, some after the old one)`, sched.length === 7 && sched.every((s) => Date.parse(s.scheduled_for) <= Date.parse(daysOut(12)) - 12 * 3_600_000 + 1000) && sched.some((s) => Date.parse(s.scheduled_for) > Date.parse(daysOut(9))))
+  }
+  chain.setListingApptPrepExecutors(null)
+}
+
+// ═══ §J — THE REAL DOORS, DRIVEN (session seam only) ═════════════════════════════════════════════════════════════════════
+async function sectionJ(chain: any) {
+  section("§J · THE REAL DOORS, DRIVEN — agent calendar create / reschedule / cancel, seller self-booking, AI-ISA milestone")
+  const cal = await quiet(() => load("app/actions/ai-calendar-management.ts")).catch((e) => ({ __err: String(e) }))
+  if ((cal as any).__err) { check("app/actions/ai-calendar-management.ts loads under the session seam", false, (cal as any).__err); return }
+  const spend: Spend = { cma: 0, presentations: 0, chapterRenders: 0 }
+  const create = (startAt: string, extra: Row = {}) => drive(() => (cal as any).createAppointment({ agentId: AG_A, contactId: C_SELLER, title: "Listing appointment", startTime: startAt, endTime: new Date(Date.parse(startAt) + 3_600_000).toISOString(), type: "listing_appointment", brokerageId: B1, ...extra }))
+
+  // F1 — the agent calendar, eight days out, run end to end on the run the orchestrator recorded.
+  fresh(); G.__M.seat = U_AGENT; installCountedLeaves(chain, spend)
+  const f1 = await create(daysOut(8))
+  const row = T("calendar_events")[0]
+  check("F1 — createAppointment (the agent calendar door) books an eight-day listing appointment with the policy's decision on the row",
+    f1.r?.success === true && row?.metadata?.lead_time_policy?.mode === "standard" && row?.metadata?.lead_time_policy?.door === "agent_calendar", f1.r ?? f1.threw)
+  const runId = T("workflow_runs")[0]?.id
+  if (runId) await runSteps(chain, runId)
+  const secs = T("presentation_sections")
+  const reels = secs.filter((s) => s.body?.chapter_video?.ai_video_project_id)
+  check("F1 — through the real door: ONE event, ONE run, ONE CMA, ONE presentation, SEVEN scheduled sections, FOUR chapter reels on four sections, origin agent_calendar",
+    T("lifecycle_events").length === 1 && T("workflow_runs").length === 1 && spend.cma === 1 && spend.presentations === 1 && secs.length === 7 && secs.every((s) => s.status === "scheduled") && reels.length === 4 && new Set(reels.map((s) => s.section_key)).size === 4 && T("lifecycle_events")[0]?.metadata?.seller_prep?.origin === "agent_calendar",
+    { events: T("lifecycle_events").length, runs: T("workflow_runs").length, cma: spend.cma, pres: spend.presentations, secs: secs.length, reels: reels.length })
+  // Re-firing the SAME booking (a retried trigger, the safety net) is deduped: no second event, run or CMA.
+  const refire = await drive(() => chain.fireListingAppointmentSetForBooking(G.__M.mem, { calendarEventId: row.id, expectedBrokerageId: B1, origin: "cron_safety_net" }))
+  check("[negative] the safety net re-firing the booked appointment is deduped — no second event, run or CMA", refire.r?.status === "deduped" && T("lifecycle_events").length === 1 && T("workflow_runs").length === 1 && spend.cma === 1, refire.r)
+
+  // F5 — the agent calendar's reschedule door, after two parts went out.
+  fresh(); G.__M.seat = U_AGENT; spend.cma = 0; spend.presentations = 0; installCountedLeaves(chain, spend)
+  await create(daysOut(8))
+  const rid = T("workflow_runs")[0]?.id
+  if (rid) await runSteps(chain, rid)
+  const ordered = T("presentation_sections").sort((a, b) => a.section_order - b.section_order)
+  for (const s of ordered.slice(0, 2)) { s.status = "delivered"; s.delivered_at = new Date().toISOString(); s.body = { ...s.body, email_delivery: { ok: true, message_id: `msg-${s.section_key}` } } }
+  const sentBefore = JSON.stringify(ordered.slice(0, 2))
+  const kitsBefore = G.__M.kitSends
+  const apptId = T("calendar_events")[0].id
+  const moved = await drive(() => (cal as any).updateAppointment(apptId, { start_time: daysOut(13), end_time: daysOut(13, 16) }))
+  const out5 = T("presentation_sections").filter((s) => s.status === "scheduled")
+  check("F5 — updateAppointment (the real reschedule door): sent parts byte-identical, five outstanding parts re-planned onto the new date, no second event / CMA / postal kit",
+    moved.r?.success === true && JSON.stringify(T("presentation_sections").filter((s) => s.status === "delivered").sort((a, b) => a.section_order - b.section_order)) === sentBefore &&
+    out5.length === 5 && out5.every((s) => Date.parse(s.scheduled_for) <= Date.parse(daysOut(13)) - 12 * 3_600_000 + 1000) && out5.some((s) => Date.parse(s.scheduled_for) > Date.parse(daysOut(8))) && T("lifecycle_events").length === 1 && spend.cma === 1 && G.__M.kitSends === kitsBefore,
+    { r: moved.r ?? moved.threw, outstanding: out5.length, cma: spend.cma })
+  const tooSoonMove = await drive(() => (cal as any).updateAppointment(apptId, { start_time: daysOut(2) }))
+  check("[negative] moving it to two days out without the exception is refused and moves nothing", tooSoonMove.r?.success === false && T("calendar_events")[0].start_at === daysOut(13), tooSoonMove.r)
+
+  // F6 — the agent calendar's cancel door.
+  const cancelled = await drive(() => (cal as any).cancelAppointment(apptId, "seller decided to wait"))
+  const receipt = T("agent_action_ledger").find((r) => r.action === "listing.presell.withdrawn")
+  check("F6 — cancelAppointment (the real cancel door): status cancelled, ZERO parts left to send, a logged withdrawal receipt, sent parts kept",
+    cancelled.r?.success === true && T("calendar_events")[0].status === "cancelled" && T("presentation_sections").filter((s) => s.status === "scheduled").length === 0 && !!receipt && T("presentation_sections").filter((s) => s.status === "delivered").length === 2,
+    { r: cancelled.r ?? cancelled.threw, receipt: !!receipt })
+
+  // F4 — the short-notice exception through the real door.
+  fresh(); G.__M.seat = U_AGENT
+  const bare = await create(daysOut(3))
+  check("F4 (negative) — three days out with no exception: refused with the code the scheduler opens the exception on, and NOTHING written", bare.r?.success === false && bare.r?.code === "short_notice_requires_exception" && T("calendar_events").length === 0 && /first normal day is/i.test(bare.r?.error ?? ""), bare.r)
+  const unticked = await create(daysOut(3), { shortNotice: { acknowledged: false, initiatedBy: "seller", reason: "relocating for work" } })
+  check("F4 (negative) — the exception without the agent's tick is refused", unticked.r?.success === false && T("calendar_events").length === 0)
+  const ok4 = await create(daysOut(3), { shortNotice: { acknowledged: true, initiatedBy: "seller", reason: "relocating for work" } })
+  const sn = T("calendar_events")[0]?.metadata?.lead_time_policy?.short_notice
+  check("F4 (positive) — the acknowledged exception books it; the row records the SESSION agent, who asked and why; the agent is told the full programme is not available",
+    ok4.r?.success === true && ok4.r?.presell?.mode === "short_notice" && sn?.acknowledged_by_user_id === U_AGENT && sn?.initiated_by === "seller" && sn?.reason === "relocating for work", ok4.r)
+  G.__M.seat = null
+  const noSeat = await create(daysOut(3), { shortNotice: { acknowledged: true, initiatedBy: "seller", reason: "relocating" } })
+  check("[negative] with nobody signed in the door refuses outright (the body's tick grants nothing)", noSeat.r?.success === false && T("calendar_events").length === 1)
+
+  // Item 6 — a buyer consultation keeps the planner's spacing but has NO seven-day booking minimum.
+  fresh(); G.__M.seat = U_AGENT
+  const buyer = await drive(() => (cal as any).createAppointment({ agentId: AG_A, contactId: C_SELLER, title: "Buyer consultation", startTime: daysOut(2), endTime: daysOut(2, 16), type: "buyer_consultation", brokerageId: B1 }))
+  check("BUYER (rule scope) — a buyer consultation two days out is booked: the seven-day minimum is for LISTING appointments only", buyer.r?.success === true && T("calendar_events")[0]?.event_type === "buyer_consultation" && !T("calendar_events")[0]?.metadata?.lead_time_policy, buyer.r)
+  const drip = await quiet(() => load("lib/listing-presentation/section-drip.ts"))
+  const buyerSpecs = Array.from({ length: 6 }, (_, i) => ({ key: `buyer_${i}`, title: `Buyer part ${i + 1}`, body: { kind: "buyer" } }))
+  const bplan = drip.planPresentationSections({ presentationId: "pb", brokerageId: B1, contactId: C_SELLER, appointmentAt: daysOut(2), now: new Date(), sections: buyerSpecs })
+  const bt = bplan.filter((s: any) => s.status === "scheduled").map((s: any) => Date.parse(s.scheduled_for)).sort((a: number, b: number) => a - b)
+  check("BUYER — the same planner SPACES a two-day buyer deck (≥ 12 h apart, none on the booking minute), never a same-minute blast",
+    bt.length >= 1 && bt.every((t: number, i: number) => (i === 0 ? t - Date.now() : t - bt[i - 1]) >= 12 * 3_600_000 - 5000))
+
+  // F2 — the seller's self-booking door (report page AND portal: app/components/home-value/ListingAppointmentCard.tsx calls it).
+  const hv = await quiet(() => load("app/actions/home-value.ts")).catch((e) => ({ __err: String(e) }))
+  if ((hv as any).__err) { check("app/actions/home-value.ts loads under the seams", false, (hv as any).__err) } else {
+    fresh({ contacts: [{ id: C_PROSPECT, brokerage_id: B1, contact_type: null, first_name: "Pat", last_name: "Prospect", direct_mail_opt_out: false, opted_out_at: null }] }); G.__M.seat = null
+    spend.cma = 0; spend.presentations = 0; installCountedLeaves(chain, spend)
+    const book = (d: number) => drive(() => (hv as any).scheduleSellerListingAppointment({ contactId: C_PROSPECT, agentId: AG_A, brokerageId: B1, startAt: daysOut(d), endAt: daysOut(d, 16), propertyAddress: "12 Oak Ln, Austin, TX 78702", contactName: "Pat Prospect" }))
+    const soon = await book(3)
+    check("F2 (negative) — the seller cannot self-book three days out (no exception from a seller door); nothing written", soon.r?.success === false && T("calendar_events").length === 0, soon.r)
+    const ok2 = await book(9)
+    const r2 = T("workflow_runs")[0]?.id
+    if (r2) await runSteps(chain, r2)
+    check("F2 — the seller self-booking door (no listing row): booked with its decision stamped, ONE event, ONE run, ONE CMA, ONE presentation, SEVEN sections, origin seller_self_booking",
+      ok2.r?.success === true && T("calendar_events")[0]?.metadata?.lead_time_policy?.door === "seller_self_booking" && T("lifecycle_events").length === 1 && T("workflow_runs").length === 1 && spend.cma === 1 && spend.presentations === 1 && T("presentation_sections").length === 7 && T("lifecycle_events")[0]?.metadata?.seller_prep?.origin === "seller_self_booking" && T("listings").length === 0,
+      { r: ok2.r ?? ok2.threw, events: T("lifecycle_events").length, cma: spend.cma, secs: T("presentation_sections").length })
+  }
+  chain.setListingApptPrepExecutors(null)
+}
+
+// ═══ §K — EVERY CANCEL / MOVE DOOR TELLS THE FUNNEL; ONE RULE IN PLAIN WORDS ══════════════════════════════════════════════
+async function sectionK(chain: any) {
+  section("§K · EVERY CANCEL / MOVE DOOR TELLS THE FUNNEL AT THE TIME OF THE CHANGE; THE RULE READS THE SAME EVERYWHERE")
+  // Derived: every product file that sets a calendar_events row to a cancelled status, or moves a listing row's start_at, or
+  // withdraws a listing, must reach the one handler.
+  const files = [...walk(join(ROOT, "app")), ...walk(join(ROOT, "lib"))]
+  const cancelDoor = (src: string) =>
+    (/\.from\(\s*["']calendar_events["']\s*\)[\s\S]{0,200}?\.update\(\s*[^)]*?(["']cancelled["']|STATUS\.CANCELLED)/.test(src) && /listing/i.test(src)) ||
+    (/status\s*===\s*["']withdrawn["']/.test(src) && /\.from\(\s*["']listings["']\s*\)/.test(src) && /LISTING_CANCELLED/.test(src))
+  const HANDLER = /handleListingAppointmentChanged\(|handleListingWithdrawnForPresell\(/
+  const NOT_A_CANCEL_DOOR: Record<string, string> = { "lib/workflow-orchestrator/chains/listing-appt-prep.ts": "the handler itself" }
+  const doors = files.map((a) => relative(ROOT, a)).filter((f) => !NOT_A_CANCEL_DOOR[f]).map((f) => ({ f, src: stripComments(raw(f)) })).filter((d) => cancelDoor(d.src))
+  for (const d of doors) console.log(`    ${HANDLER.test(d.src) ? "tells" : "SILENT"}  ${d.f}`)
+  check("F6 / W157-50 (red at base) — every derived cancel door (agent calendar, AI-ISA rebook, listing withdrawn) reaches the one handler",
+    doors.length >= 3 && doors.every((d) => HANDLER.test(d.src)), doors.map((d) => `${d.f}:${HANDLER.test(d.src)}`))
+  check("[control] the cancel-door finder sees a bare listing-appointment cancel", cancelDoor(`svc.from("calendar_events").update({ status: "cancelled" }) // listing`))
+
+  // DRIVEN — the AI-ISA rebook pauses the old booking's parts NOW (revivably); the listing withdrawal cancels for good.
+  const OLD = u("c", 41), P = u("5", 41)
+  const seedPres = (appt: string) => ({
+    listing_presentations: [{ id: P, brokerage_id: B1, contact_id: C_SELLER, appointment_id: appt, appointment_at: daysOut(9) }],
+    presentation_sections: ["intro", "market", "credibility"].map((k, i) => ({ id: u("6", 40 + i), presentation_id: P, brokerage_id: B1, contact_id: C_SELLER, section_key: k, section_order: i, title: k, body: { kind: k }, status: "scheduled", scheduled_for: daysOut(i + 1), channel: "both" })),
+  })
+  fresh({ calendar_events: [booking(OLD, { status: "cancelled" })], ...seedPres(OLD) })
+  const sup = await drive(() => chain.handleListingAppointmentChanged(G.__M.mem, { brokerageId: B1, calendarEventId: OLD, change: "superseded", origin: "ai_isa_rebook", actor: { type: "manager", managerKey: "ai_isa" } }))
+  check("F6 — an AI-ISA rebook stops the old booking's unsent parts at the time of the rebook (revivably), with a receipt",
+    sup.r?.ok === true && T("presentation_sections").every((s) => s.status === "pending" && s.body?.plan?.state === "withdrawn_superseded") && T("agent_action_ledger").some((r) => r.action === "listing.presell.withdrawn"), sup.r ?? sup.threw)
+  const isaSrc = stripComments(raw("lib/ai-isa/listing-appointment.ts"))
+  check("F6 — bookAppointmentCore calls the handler with change 'superseded' after a supersede (source)", /change:\s*"superseded"/.test(isaSrc) && HANDLER.test(isaSrc))
+  const NEW = u("c", 42)
+  T("calendar_events").push(booking(NEW, { start_at: daysOut(12), metadata: { superseded_appointment_id: OLD } }))
+  const revive = await drive(() => chain.fireListingAppointmentSetForBooking(G.__M.mem, { calendarEventId: NEW, expectedBrokerageId: B1, origin: "ai_isa_confirmed_booking" }))
+  check("F5 — when the rebook is confirmed, the paused parts are REVIVED onto the new date (not lost, not duplicated)", revive.r?.status === "rescheduled" && T("presentation_sections").filter((s) => s.status === "scheduled").length === 3, revive.r ?? revive.threw)
+
+  const L = u("4", 41), LB = u("c", 43)
+  fresh({ listings: [{ id: L, brokerage_id: B1, appointment_event_id: LB }], calendar_events: [booking(LB, { entity_type: "listing", entity_id: L })], ...seedPres(LB) })
+  if (typeof chain.handleListingWithdrawnForPresell !== "function") check("a withdrawn listing stops its appointment's programme (absent at base)", false)
+  else {
+    const w = await drive(() => chain.handleListingWithdrawnForPresell(G.__M.mem, { brokerageId: B1, listingId: L, actor: { type: "user", userId: U_AGENT } }))
+    check("F6 — a withdrawn LISTING cancels its pending listing appointment and withdraws every unsent part, with a receipt",
+      w.r?.ok === true && T("calendar_events")[0].status === "cancelled" && T("presentation_sections").every((s) => s.body?.plan?.state === "withdrawn_cancelled") && T("agent_action_ledger").some((r) => r.action === "listing.presell.withdrawn" && r.actor_user_id === U_AGENT), w.r ?? w.threw)
+    const cross = await drive(() => chain.handleListingWithdrawnForPresell(G.__M.mem, { brokerageId: B2, listingId: L }))
+    check("[negative] another tenant cannot withdraw this listing's programme", cross.r?.ok === false)
+  }
+  const kernel = stripComments(raw("app/actions/listings-kernel.ts"))
+  check("the listings board's withdraw door calls handleListingWithdrawnForPresell (source)", /status\s*===\s*["']withdrawn["'][\s\S]{0,600}handleListingWithdrawnForPresell\(/.test(kernel))
+
+  // ITEM 3 — the AI-ISA milestone booking records its decision at the door.
+  const sched = stripComments(raw("lib/ai-isa/appointment-scheduler.ts"))
+  check("rule 1 — the AI-ISA milestone's writer stamps lead_time_policy on the row it books (source; driven in §F)", /lead_time_policy:\s*leadTimeStamp/.test(sched))
+
+  // ITEM 4 — one plain phrase; the first eligible day shown; the quick-create panel cannot book a listing appointment.
+  const policy = await quiet(() => load("lib/home-value/listing-appointment.ts"))
+  const plain = policy.LISTING_APPOINTMENT_RULE_PLAIN as string | undefined
+  check("one plain phrase for the rule exists and says FULL days and the eighth day", typeof plain === "string" && /7 full days/.test(plain) && /8th day/.test(plain))
+  const surfaces = ["app/components/home-value/ListingAppointmentCard.tsx", "lib/home-value/report-email.ts", "app/actions/home-value.ts", "app/crm/components/listing-consultation-scheduler.tsx"]
+  const oldCopy = surfaces.filter((f) => /at least\s*\$?\{?\s*LISTING_APPOINTMENT_MIN_(LEAD|FULL)_DAYS\s*\}?\s*(full\s+)?days/.test(raw(f)) || /\{LISTING_APPOINTMENT_MIN_LEAD_DAYS\} days from today/.test(raw(f)))
+  check("every surface a person reads uses the one phrase — none still says 'at least 7 days out' (red at base)", oldCopy.length === 0 && surfaces.every((f) => /LISTING_APPOINTMENT_RULE_PLAIN/.test(raw(f))), oldCopy)
+  check("[control] the old-copy finder sees the retired wording", /at least\s*\$?\{?\s*LISTING_APPOINTMENT_MIN_(LEAD|FULL)_DAYS\s*\}?\s*(full\s+)?days/.test("We book these at least {LISTING_APPOINTMENT_MIN_LEAD_DAYS} days out"))
+  const d = policy.decideListingAppointmentBooking?.({ startAt: daysOut(3), timeZone: "America/Chicago" })
+  check("every refusal names the first eligible day in words", d && d.ok === false && /first normal day is [A-Z][a-z]+day, [A-Z][a-z]+ \d+/.test(d.message), d?.message)
+  const qc = stripComments(raw("app/dashboard/calendar/components/os/calendar-quick-create-panel.tsx"))
+  const cats = [...qc.matchAll(/\{\s*value:\s*"([a-z_]+)"\s*,\s*label:/g)].map((m) => m[1])
+  const types = await quiet(() => load("lib/kernel/calendar-types.ts"))
+  check("the calendar quick-create panel offers NO listing-appointment kind (its categories never become one) — so it never shows the seven-day refusal",
+    cats.length > 0 && cats.every((c) => types.canonicalCalendarEventType(c) !== "listing_appointment"), cats)
+}
+
 // ═══ RUN ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 async function main() {
   console.log(`wave157-m1-guard — tree: ${ROOT}`)
@@ -500,6 +743,9 @@ async function main() {
   await sectionF()
   await sectionG(chain)
   await sectionH(chain)
+  await sectionI(chain)
+  await sectionJ(chain)
+  await sectionK(chain)
   console.log(`\n${passed} passed, ${failed} failed`)
   console.log(failed === 0 ? "WAVE157_M1_PASS" : "WAVE157_M1_FAIL")
   if (failed) for (const f of fails) console.log(`  FAILED: ${f}`)
@@ -508,8 +754,8 @@ async function main() {
     lead converter are counted stubs. The engine's step loop is not driven end to end here (test:listing-appt-prep does, live-gated).
   · §B judges doors by FILE on stripped source: a file that asks the policy once is assumed to ask it on every listing write it
     makes; a door reached only through an RPC, a DB trigger or a raw SQL string is invisible. Exclusions are printed above.
-  · The agent calendar door (createAppointment / updateAppointment / cancelAppointment) and the seller self-booking door are
-    source-derived here, not driven (their module graphs carry the AI SDK and the contact pipeline); the policy they ask is driven in §A.
+  · §J drives the real exported doors with the SESSION seam only; the model (bookedGenerateObject), contact capture, campaign auto-enrol,
+    kernel emit and pitch reel are stubbed edges. The engine loop itself is replaced by runSteps (same ctx shape, metadata re-read per step).
   · The zone of a booking with no recorded zone is the property's / brokerage's state (lib/fatigue/after-hours.ts), else UTC —
     said on the stamp (zone_source), never silent. A multi-zone state is judged in its principal zone.
   · F13's no-key FALLBACK inside the CMA engine (cached/local facts, missing-field honesty) is M.2's printable-kit surface and is

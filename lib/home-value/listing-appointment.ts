@@ -164,18 +164,33 @@ function isEligibleListingAppointmentStart(startAt: string | Date, now: Date = n
 }
 
 /**
+ * THE RULE IN PLAIN WORDS — the ONE phrase every surface a person reads uses (wave 157 round 2: the seller card, the portal
+ * card, the report email, the agent's scheduler and every refusal said "at least 7 days out", which reads as 7 × 24 h; the
+ * rule is seven FULL days between booking and meeting, i.e. the eighth day or later).
+ */
+export const LISTING_APPOINTMENT_RULE_PLAIN = `at least ${LISTING_APPOINTMENT_MIN_FULL_DAYS} full days after booking (the ${LISTING_APPOINTMENT_MIN_FULL_DAYS + 1}th day or later)`
+
+/** PURE — the first eligible day in words ("Tuesday, March 12"), in the appointment's zone. */
+export function formatFirstEligibleListingDay(now: Date = new Date(), timeZone?: string | null): string {
+  const zone = usableZone(timeZone) ?? LISTING_APPOINTMENT_FALLBACK_ZONE
+  const day = listingAppointmentLeadTime({ startAt: now, confirmedAt: now, timeZone: zone })?.earliestEligibleDay
+  if (!day) return `the ${LISTING_APPOINTMENT_MIN_FULL_DAYS + 1}th day from today`
+  return new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "long", month: "long", day: "numeric" }).format(new Date(`${day}T12:00:00Z`))
+}
+
+/**
  * What the seller is told when a posted time is inside the window. A client can post
  * any timestamp it likes; the server refuses with this and offers no alternative it
  * would also refuse.
  */
 const LISTING_APPOINTMENT_TOO_SOON_ERROR =
-  `A listing appointment has to be at least ${LISTING_APPOINTMENT_MIN_FULL_DAYS} full days out — ` +
+  `A listing appointment has to be ${LISTING_APPOINTMENT_RULE_PLAIN} — ` +
   `that lead time is what lets your agent prepare your listing plan properly. ` +
   `Please pick a later time.`
 
 /** What an AGENT-facing door says when it refuses a short-notice time without the exception. */
 const LISTING_APPOINTMENT_NEEDS_EXCEPTION_ERROR =
-  `This listing appointment is less than ${LISTING_APPOINTMENT_MIN_FULL_DAYS} full days away, so the seller's ` +
+  `This listing appointment is not ${LISTING_APPOINTMENT_RULE_PLAIN}, so the seller's ` +
   `full pre-appointment programme cannot run. If the seller genuinely wants the earlier meeting, book it as a ` +
   `short-notice exception: confirm you acknowledge it, say who asked for it and why — a smaller set of ` +
   `touches is planned for the time there is. Otherwise pick a later time.`
@@ -236,7 +251,7 @@ export function decideListingAppointmentBooking(input: {
     return {
       ok: false,
       code: "short_notice_requires_exception",
-      message: input.allowException === false ? LISTING_APPOINTMENT_TOO_SOON_ERROR : LISTING_APPOINTMENT_NEEDS_EXCEPTION_ERROR,
+      message: `${input.allowException === false ? LISTING_APPOINTMENT_TOO_SOON_ERROR : LISTING_APPOINTMENT_NEEDS_EXCEPTION_ERROR} The first normal day is ${formatFirstEligibleListingDay(now, leadTime.zone)}.`,
       leadTime,
     }
   }
