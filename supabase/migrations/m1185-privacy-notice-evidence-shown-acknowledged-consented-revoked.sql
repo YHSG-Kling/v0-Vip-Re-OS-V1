@@ -19,7 +19,9 @@
 --      (its version_label and content_sha256 are copied onto the row as policy_version / content_sha256 at write time).
 --   3. privacy_acceptances.revokes_acceptance_id → privacy_acceptances(id): a revocation names the consent it withdraws; only a
 --      revocation does (CHECK), and a consent is revoked at most once (partial unique index).
---   4. privacy_acceptances.recorded_by_user_id → users(id): the session user who recorded the row (the subject themself today).
+--   4. privacy_acceptances.recorded_by_user_id → users(id): who recorded the row — the signed-in subject themself, the staff member
+--      who fulfilled a DSAR opt-out (a revocation), or NULL for a public consented capture (the subject is then a CONTACT: the
+--      existing contact_id column; no notice row is written there unless an approved notice is active).
 --   5. platform_contract_templates.contract_type admits 'privacy_notice', so a notice version is authored, approved (draft banner
 --      refused, content hash required, approver named) and activated through the existing m481 / m959 template machinery.
 --      lib/legal/subscription-agreement.ts activateSubscriptionTemplate now retires only active versions of the SAME type.
