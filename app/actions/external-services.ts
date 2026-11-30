@@ -54,13 +54,12 @@ export async function generateAvatarVideo(params: {
     return { success: false, error: "Not authenticated" }
   }
 
-  const didApiKey = process.env.DID_API_KEY
-  const elApiKey = process.env.ELEVENLABS_API_KEY
-
-  if (!didApiKey || !elApiKey) {
+  // D-ID only (wave 157, lane 157G): a stock voice is spoken by D-ID's integrated catalogue and never needs our
+  // ElevenLabs key; a clone that does is refused by lib/did/speech-route.ts inside generateVideo, with its own reason.
+  if (!(process.env.DID_API_KEY ?? "").trim()) {
     return {
       success: false,
-      error: "Video provider (D-ID + ElevenLabs) not configured. Add DID_API_KEY and ELEVENLABS_API_KEY to environment variables.",
+      error: "Avatar video isn't available yet — the video provider is not connected for this platform.",
       requiresConfiguration: true,
     }
   }
@@ -75,6 +74,9 @@ export async function generateAvatarVideo(params: {
       // FROM THE SESSION, never the body (§4). This is the tenant the D-ID and
       // ElevenLabs spend is metered against.
       brokerageId: ctx.brokerageId ?? "",
+      // The SESSION user is the speaker: a body-supplied voice or avatar id must be THEIR clone / twin (or the tenant's,
+      // or a stock one) — lib/did/speech-route.ts refuses another agent's or another tenant's (wave 157, 157G).
+      agentUserId: ctx.userId || undefined,
     })
 
     if (result.status === "error") {

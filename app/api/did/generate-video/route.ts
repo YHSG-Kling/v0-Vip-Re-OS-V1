@@ -9,12 +9,18 @@
  *                  speaking/neutral. Produces realistic, high-quality results.
  *                  Best for: formal brand, listing presentations, agent intro.
  *
- * In both cases the voice audio comes from ElevenLabs TTS via the cloned voice.
+ * The voice (wave 157, lane 157G — lib/did/speech-route.ts chooses, one charge per separately billed call):
+ *   · the agent's own cloned voice → ElevenLabs TTS once (keyed, so a retry reuses the audio uncharged), then D-ID
+ *     with the audio — two billed calls, two rows; a retry with the audio already bought is one D-ID row;
+ *   · a stock (premade) voice → D-ID speaks it from its own integrated catalogue — ONE D-ID call, no ElevenLabs call,
+ *     no ElevenLabs key needed or sent.
+ *   Another agent's or another tenant's clone or avatar is refused; a clone with no ElevenLabs key is refused rather
+ *   than rendered in a different voice.
  *
  * Body: {
  *   video_project_id: string,
  *   script: string,
- *   elevenlabs_voice_id: string,
+ *   elevenlabs_voice_id: string,  // the agent's clone OR a stock voice id
  *   agent_photo_url?: string,   // preferred for UGC / social content
  *   agent_video_url?: string,   // preferred for formal / brand videos
  *   background?: { type: "color" | "image" | "video"; value: string },
@@ -60,12 +66,15 @@ export async function POST(request: NextRequest) {
     const auth = await requireAuth(supabase)
     if (!auth.ok) return auth.response
 
-    const didApiKey = process.env.DID_API_KEY
-    const elApiKey = process.env.ELEVENLABS_API_KEY
-
-    if (!didApiKey || !elApiKey) {
+    // THE KEYS THIS RENDER ACTUALLY NEEDS (wave 157, lane 157G). This used to demand BOTH DID_API_KEY and
+    // ELEVENLABS_API_KEY for every render — but a stock voice D-ID speaks from its own integrated catalogue never touches
+    // our ElevenLabs account. D-ID is always needed; ElevenLabs only for an agent's clone, and that is decided by the
+    // speech route below (lib/did/speech-route.ts chooseSpeechRoute), which refuses a clone with no key rather than
+    // rendering it in a different voice.
+    const { didConfigured } = await import("@/lib/did/gateway")
+    if (!didConfigured()) {
       return NextResponse.json(
-        { error: "D-ID or ElevenLabs API key not configured" },
+        { error: "Avatar video isn't available yet — the video provider is not connected for this platform. Nothing was rendered or charged." },
         { status: 503 }
       )
     }
@@ -131,6 +140,30 @@ export async function POST(request: NextRequest) {
         { error: "Avatar not set up. Upload your headshot or video clip in Settings → Voice & Avatar before generating videos." },
         { status: 400 }
       )
+    }
+
+    // ─── WHOSE FACE, WHOSE VOICE, WHICH ACCOUNT PAYS (wave 157, lane 157G) ────────
+    // The voice id and an avatar id arrive in the BODY. Every tenant's clones and avatars live in the one platform
+    // ElevenLabs / D-ID account, so a body could name another tenant's agent: both are resolved against the SESSION
+    // tenant and speaker before any spend (lib/did/speech-route.ts), and a refusal says what to do next.
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const { resolveVoiceOwnership, resolveLikenessOwnership, chooseSpeechRoute } = await import("@/lib/did/speech-route")
+    const ownershipReader = createServiceClient()
+    if (callerAvatarId) {
+      const likeness = await resolveLikenessOwnership(ownershipReader, { actorId: String(callerAvatarId), tenantId: auth.brokerageId ?? null, speakerUserId: auth.userId ?? null })
+      if (!likeness.ok) return NextResponse.json({ error: likeness.tenantMessage, refused: "likeness_not_yours" }, { status: 403 })
+    }
+    const voiceOwnership = await resolveVoiceOwnership(ownershipReader, { voiceId: String(elevenlabs_voice_id), speakerUserId: auth.userId ?? null, tenantId: auth.brokerageId ?? null })
+    const speech = chooseSpeechRoute({
+      voice: voiceOwnership, tenantId: auth.brokerageId ?? null, speakerUserId: auth.userId ?? null,
+      elevenLabsKeyConfigured: !!(process.env.ELEVENLABS_API_KEY ?? "").trim(), didConfigured: true,
+      // A clone is narrated ONCE into a hosted file the retries reuse (the voice door's replay copy); a stock voice is
+      // spoken by D-ID itself and needs no file.
+      needsAudioFile: true,
+    })
+    if (!speech.ok) {
+      const status = speech.code === "voice_clone_needs_elevenlabs_key" ? 503 : speech.code === "voice_ownership_unreadable" ? 500 : speech.code === "voice_not_yours" ? 403 : 422
+      return NextResponse.json({ error: speech.tenantMessage, refused: speech.code }, { status })
     }
 
     // When using a persistent avatar_id it's always a video-quality /clips render
@@ -317,35 +350,49 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // ─── STEP 1: Generate voice audio via ElevenLabs ─────────────────────────
-    const ttsRes = await fetch(`${appUrl}/api/elevenlabs/tts`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Cookie: request.headers.get("cookie") ?? "",
-      },
-      body: JSON.stringify({
-        text: renderScript,
-        voice_id: elevenlabs_voice_id,
-        upload_to_storage: true,
-        // ONE narration per (project, script, voice) — a retried render reuses the audio it already paid for (156S round 4).
-        idempotency_key: `did_generate_video:${video_project_id}:${(await import("node:crypto")).createHash("sha256").update(`${renderScript}|${elevenlabs_voice_id}`).digest("hex").slice(0, 32)}`,
-      }),
-    })
+    // ─── STEP 1: The narration — ONLY on the route that calls ElevenLabs itself ─
+    // standalone_tts_then_did (an agent's clone): ElevenLabs once, through the paid voice door, keyed per (project,
+    // script, voice) so a retried render gets THE SAME audio back uncharged (the door's replay copy) — the route is then
+    // recorded as cached_audio_then_did. did_integrated (a stock voice): no ElevenLabs call at all; D-ID speaks the
+    // script from its own catalogue and is the one billed operation.
+    let speechRoute: string = speech.route
+    let narrationAudioUrl: string | null = null
+    if (speech.callsElevenLabsDirectly) {
+      const ttsRes = await fetch(`${appUrl}/api/elevenlabs/tts`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Cookie: request.headers.get("cookie") ?? "",
+        },
+        body: JSON.stringify({
+          text: renderScript,
+          voice_id: speech.voiceId,
+          upload_to_storage: true,
+          // ONE narration per (project, script, voice) — a retried render reuses the audio it already paid for (156S round 4).
+          idempotency_key: `did_generate_video:${video_project_id}:${(await import("node:crypto")).createHash("sha256").update(`${renderScript}|${speech.voiceId}`).digest("hex").slice(0, 32)}`,
+        }),
+      })
 
-    const ttsData = await ttsRes.json()
-    if (ttsData?.budgetExceeded === true) {
-      // The narration was refused on THIS month's vendor budget — said as that, not as a generic voice failure.
-      await releaseSlot("Vendor budget exceeded — narration paused")
-      return NextResponse.json({ error: "Your plan's monthly vendor budget is used up — the video was not rendered.", budgetExceeded: true }, { status: 402 })
+      const ttsData = await ttsRes.json()
+      if (ttsData?.budgetExceeded === true) {
+        // The narration was refused on THIS month's vendor budget — said as that, not as a generic voice failure.
+        await releaseSlot("Vendor budget exceeded — narration paused")
+        return NextResponse.json({ error: "Your plan's monthly vendor budget is used up — the video was not rendered.", budgetExceeded: true }, { status: 402 })
+      }
+      if (!ttsRes.ok || !ttsData.audio_url) {
+        console.error("[D-ID] TTS step failed:", ttsData)
+        // The slot is claimed and nothing will ever fill it — release it, or the
+        // project sits in 'generating' forever with no provider_job_id to poll.
+        await releaseSlot("Failed to generate voice audio")
+        return NextResponse.json({ error: "Failed to generate voice audio" }, { status: 500 })
+      }
+      narrationAudioUrl = String(ttsData.audio_url)
+      if (ttsData.replayed === true) speechRoute = "cached_audio_then_did"
     }
-    if (!ttsRes.ok || !ttsData.audio_url) {
-      console.error("[D-ID] TTS step failed:", ttsData)
-      // The slot is claimed and nothing will ever fill it — release it, or the
-      // project sits in 'generating' forever with no provider_job_id to poll.
-      await releaseSlot("Failed to generate voice audio")
-      return NextResponse.json({ error: "Failed to generate voice audio" }, { status: 500 })
-    }
+    // D-ID's script: the hosted narration, or the text D-ID speaks itself (integrated voice, never our ElevenLabs key).
+    const didScript: Record<string, unknown> = narrationAudioUrl
+      ? { type: "audio", audio_url: narrationAudioUrl }
+      : { type: "text", input: renderScript, ...(speech.voiceId ? { provider: { type: "elevenlabs", voice_id: speech.voiceId } } : {}) }
 
     // ─── STEP 2: Submit to D-ID ───────────────────────────────────────────────
     // For video sources D-ID uses /clips (higher quality lip sync).
@@ -401,10 +448,7 @@ export async function POST(request: NextRequest) {
           ...(resolvedAvatarId
             ? { avatar_id: resolvedAvatarId }
             : { source_url: sourceUrl }),
-          script: {
-            type: "audio",
-            audio_url: ttsData.audio_url,
-          },
+          script: didScript,
           ...(bgValue ? { background: bgValue } : {}),
           // D-ID natively burns captions into the mp4 when subtitles=true.
           ...(captionsEnabled ? { subtitles: true } : {}),
@@ -413,10 +457,7 @@ export async function POST(request: NextRequest) {
       : {
           // /talks endpoint — animate a still photo with natural movement
           source_url: sourceUrl,
-          script: {
-            type: "audio",
-            audio_url: ttsData.audio_url,
-          },
+          script: didScript,
           driver_url: "bank://natural",
           expression,
           ...(bgValue ? { background: bgValue } : {}),
@@ -445,9 +486,15 @@ export async function POST(request: NextRequest) {
       // so a retried identical render replays the job it already bought.
       idempotencyKey: `did_generate_video:${video_project_id}:${createHash("sha256").update(JSON.stringify({ ...didPayload, script: { ...(didPayload as { script?: Record<string, unknown> }).script, audio_url: undefined } })).digest("hex").slice(0, 32)}`,
       systemSource: "video_generation",
+      // Spend is attributed to the VIDEO (its project), never the script — a render that never becomes playable is visible
+      // as spend with no playable video (lib/video/playable-video.ts resolvePlayableVideo is the playable verdict).
+      metadata: { video_project_id, speech_route: speechRoute, billed_operations: speech.billedOperations.map((o) => `${o.vendor}:${o.via}`), plan_terms: speech.planTerms },
     }, () => didRequest<any>(submitPath, {
       method: "POST",
       body: didPayload,
+      // Neither script on this route needs D-ID to call ElevenLabs with OUR key: an audio script is already speech, and a
+      // stock voice is D-ID's own. The key is never handed to D-ID where it is not the route (lib/did/speech-route.ts).
+      withExternalKey: false,
     }), (r) => ({ ok: r.ok && !!r.data?.id, providerRef: r.data?.id ?? null, error: r.ok ? null : (r.error ?? `HTTP ${r.status}`) }))
     if (!paid.ran && paid.reason === "budget_refused") {
       await releaseSlot("Vendor budget exceeded — D-ID render paused")
@@ -492,6 +539,9 @@ export async function POST(request: NextRequest) {
           talk_id: did_talk_id,
           source_type: isVideoSource ? "video" : "photo",
           used_avatar_id: resolvedAvatarId ?? null,
+          // Which account(s) bill this render, and how many times (wave 157, 157G) — the ledger rows carry the same.
+          speech_route: speechRoute,
+          speech_billed_operations: speechRoute === "cached_audio_then_did" ? ["did:direct"] : speech.billedOperations.map((o) => `${o.vendor}:${o.via}`),
           // Avatar→Remotion chain request (consumed by poll-did-videos handoff).
           ...(target_composition_id ? {
             target_composition_id,
