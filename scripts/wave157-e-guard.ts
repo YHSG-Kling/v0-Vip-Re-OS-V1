@@ -202,7 +202,7 @@ function world(): MemClient {
       { id: u("2", 22), brokerage_id: B1, agent_user_id: A(6), entity_id: C1, entity_type: "contact", title: "A6 showing with client", start_at: new Date(RUN).toISOString(), attendees: [{ email: "client@example.test" }] },
       { id: u("2", 23), brokerage_id: B1, agent_user_id: A(7), entity_id: null, entity_type: null, title: "A7 gym", start_at: new Date(RUN).toISOString(), attendees: [] },
       { id: u("2", 24), brokerage_id: B1, agent_user_id: A(6), entity_id: null, entity_type: null, title: "Lunch with Pat Clientname", start_at: new Date(RUN).toISOString(), attendees: [{ email: "pat@example.test" }] },
-    ], book_projects: [], user_role_assignments: [], activities: [], tasks: [], transaction_tasks: [], listings: [], property_alerts: [],
+    ], book_projects: [], user_role_assignments: [], activities: [], transaction_tasks: [], listings: [], property_alerts: [],
   }, { uuidIds: true, stampCreatedAt: true, unique: { agent_action_ledger: [["idempotency_key"]], sponsor_conversion_offers: [["brokerage_id", "subject_user_id", "subject_kind", "cycle_key"]] } })
 }
 
@@ -633,18 +633,18 @@ async function main() {
     const live = () => { const m = world(); const s1 = m.tables.subscriptions.find((s) => s.id === S1)!; s1.cancel_at = null; return m }
     mem = live(); G.__E.mem = mem; G.__E.seat = BO
     const dact = absent ? null : await quiet(() => load("app/actions/agent-deactivation.ts"))
-    const d1 = dact ? await drive(() => dact.deactivateAgent({ agentId: AG(9), successorAgentId: AG(10), agentBookDisposition: "reassign" })) : { r: null }
+    const d1 = dact ? await drive(() => dact.deactivateAgent({ agentId: AG(9), successorAgentId: AG(10), agentBookDisposition: "reassign" })) : { r: null, threw: null as string | null }
     const offerIdx = mem.writes.findIndex((w) => w.table === "sponsor_conversion_offers" && w.op === "insert")
     const deactIdx = mem.writes.findIndex((w) => w.table === "agents" && w.op === "update" && w.payload?.is_active === false)
     check("removal POSITIVE: deactivating a sponsored agent through the EXISTING door offers them their own plan FIRST (sponsorship_removed), then removes the seat",
       d1.r?.ok === true && offerFor(B1, A(9))?.trigger === "sponsorship_removed" && offerIdx >= 0 && deactIdx > offerIdx && T("notifications").some((n) => n.user_id === A(9) && n.type === "sponsor_conversion_offer"), { d1: d1.r ?? d1.threw, offerIdx, deactIdx })
     mem = memSupabase({ ...Object.fromEntries(Object.entries(live().tables)) }, { uuidIds: true, stampCreatedAt: true, refuse: { sponsor_conversion_offers: "permission denied for table sponsor_conversion_offers" }, unique: { agent_action_ledger: [["idempotency_key"]] } }); G.__E.mem = mem
-    const d2 = dact ? await drive(() => dact.deactivateAgent({ agentId: AG(9), successorAgentId: AG(10), agentBookDisposition: "reassign" })) : { r: null }
+    const d2 = dact ? await drive(() => dact.deactivateAgent({ agentId: AG(9), successorAgentId: AG(10), agentBookDisposition: "reassign" })) : { r: null, threw: null as string | null }
     check("removal NEGATIVE (fail closed): when the offer cannot be issued, NOTHING is removed — the agent stays active with their book",
       d2.r?.ok === false && T("agents").find((a) => a.id === AG(9))?.is_active === true && !mem.writes.some((w) => w.table === "agents" && w.payload?.is_active === false), d2.r)
     mem = live(); G.__E.mem = mem
     const acts = absent ? null : await quiet(() => load("app/actions/sponsor-conversion.ts"))
-    const as = async (seat: string, input: Row) => { G.__E.seat = seat; return acts ? drive(() => acts.offerSponsorConversionForSeatAction(input)) : { r: null } }
+    const as = async (seat: string, input: Row) => { G.__E.seat = seat; return acts ? drive(() => acts.offerSponsorConversionForSeatAction(input)) : { r: null, threw: null as string | null } }
     const coTry = await as(CO1, { userId: A(5) }), agTry = await as(A(6), { userId: A(5) }), crossTry = await as(BO, { teamId: T1 })
     const boTry = await as(BO, { userId: A(5) })
     check("seat control: a compliance officer or an agent cannot stop a sponsorship; a payer cannot name another tenant's team; the billing owner can (offer issued)",
@@ -669,7 +669,7 @@ async function main() {
     const post = async (event: Row, mode: "platform" | "tenant" | "unverified" = "platform") => {
       G.__E.verifyMode = mode
       const body = JSON.stringify(event)
-      return wh ? drive(() => wh.POST({ text: async () => body, headers: { get: (k: string) => (k === "stripe-signature" ? "t=1,v1=stub" : null) } })) : { r: null }
+      return wh ? drive(() => wh.POST({ text: async () => body, headers: { get: (k: string) => (k === "stripe-signature" ? "t=1,v1=stub" : null) } })) : { r: null, threw: null as string | null }
     }
     const rowOf = (b?: string) => T("subscriptions").find((s) => s.brokerage_id === b)
     const stateOf = async (userId: string) => { const o = T("sponsor_conversion_offers").find((x) => x.subject_user_id === userId && x.status === "converted"); return absent || !o ? null : sc.sponsorConversionBillingState(mem, o) }

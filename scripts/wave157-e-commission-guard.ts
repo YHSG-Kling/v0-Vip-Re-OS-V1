@@ -132,13 +132,13 @@ async function main() {
   const ac = (d: string) => T("agent_commissions").find((x) => x.transaction_id === d)
   check("SETUP: the closed deal's commission is priced and EARNED (approved, deposit received), unpaid", priced.r?.success === true && ac(D1)?.status === "approved", priced.r ?? priced.threw)
   as(U_BROKER)
-  const set = actions ? await drive(() => actions.setCommissionPaymentTopologyAction({ topology: "brokerage_to_team__team_to_member_agents", teamId: T1, teamPaidAgentIds: [A_AG], agreementSignatureId: SIG_AG, effectiveFrom: AGREEMENT_DATE, reason: "team agreement: the team pays its own agents" })) : { r: null }
+  const set = actions ? await drive(() => actions.setCommissionPaymentTopologyAction({ topology: "brokerage_to_team__team_to_member_agents", teamId: T1, teamPaidAgentIds: [A_AG], agreementSignatureId: SIG_AG, effectiveFrom: AGREEMENT_DATE, reason: "team agreement: the team pays its own agents" })) : { r: null, threw: null as string | null }
   check("SETUP: the brokerage's finance admin routes this agent's pay brokerage → team → agent (lane 157F's real door)", set.r?.success === true, set.r ?? set.threw)
   const shape = (g: any) => ({
     ob: (g?.obligations ?? []).map((o: any) => `${o.payee.type}:${o.payee.id}=${o.amountCents}:${o.route}:${o.status}`).sort(),
     ed: (g?.edges ?? []).filter((e: any) => e.leg !== "settlement_to_brokerage").map((e: any) => `${e.payer.type}:${e.payer.id ?? "-"}>${e.payee.type}:${e.payee.id}=${e.amountCents}`).sort(),
   })
-  const before = ledger ? await drive(() => ledger.loadSettlementGraph(mem(), { brokerageId: B1, transactionId: D1, today: TODAY })) : { r: null }
+  const before = ledger ? await drive(() => ledger.loadSettlementGraph(mem(), { brokerageId: B1, transactionId: D1, today: TODAY })) : { r: null, threw: null as string | null }
   check("SETUP: before the person leaves, the graph owes the agent through the team (via_team)", shape(before.r).ob.some((x: string) => x.startsWith(`agent:${A_AG}=`) && x.includes(":via_team:")), shape(before.r))
 
   section("THE CONVERSION — the brokerage stops sponsoring the agent; the agent starts their own tenant (lane 157E, REAL)")
@@ -173,11 +173,11 @@ async function main() {
   }
 
   section("W157-34 (a) — the former brokerage still owes the person what they earned, on the SAME route")
-  const after = ledger ? await drive(() => ledger.loadSettlementGraph(mem(), { brokerageId: B1, transactionId: D1, today: TODAY })) : { r: null }
+  const after = ledger ? await drive(() => ledger.loadSettlementGraph(mem(), { brokerageId: B1, transactionId: D1, today: TODAY })) : { r: null, threw: null as string | null }
   check("W157-34 POS · (a) the settlement graph's obligations and payer edges are BYTE-IDENTICAL before and after the person converts (payee = the agent; route via_team unchanged)",
     !!newTenant && JSON.stringify(shape(after.r)) === JSON.stringify(shape(before.r)) && shape(after.r).ob.length > 0, { before: shape(before.r), after: shape(after.r) })
   as(U_BROKER)
-  const view = actions ? await drive(() => actions.getCommissionSettlementViewAction({ transactionId: D1 })) : { r: null }
+  const view = actions ? await drive(() => actions.getCommissionSettlementViewAction({ transactionId: D1 })) : { r: null, threw: null as string | null }
   // Lane 157F round 3: the view NAMES payees (a departed one "… (no longer with this brokerage)"); id-prefix labels are gone.
   const ob = (view.r?.rows?.[0]?.obligations ?? []).find((o: any) => /^Agent |\(no longer with this brokerage\)$/.test(o.payee))
   check("(a) the former brokerage's settlement VIEW (157F's real door) still shows the amount owed to that agent, unpaid — never a blank or 'unknown' payee",
@@ -215,7 +215,7 @@ async function main() {
   const priced2 = await drive(() => calculateCommission({ transactionId: D_OPEN, brokerageId: B1, calculationMode: "final", triggeredBy: null }))
   await drive(() => finalizeCommissionAtClose(mem(), { transactionId: D_OPEN, brokerageId: B1, actorUserId: U_BROKER }))
   await drive(() => recordCommissionDepositReceived(mem(), { transactionId: D_OPEN, brokerageId: B1, actorUserId: U_BROKER }))
-  const g2 = ledger ? await drive(() => ledger.loadSettlementGraph(mem(), { brokerageId: B1, transactionId: D_OPEN, today: TODAY })) : { r: null }
+  const g2 = ledger ? await drive(() => ledger.loadSettlementGraph(mem(), { brokerageId: B1, transactionId: D_OPEN, today: TODAY })) : { r: null, threw: null as string | null }
   check("(c) the real calculator prices the later closing with the departed agent's line (in the former brokerage), the earnings record is approved and the graph owes the agent",
     priced2.r?.success === true && T("commission_distributions").some((x) => x.transaction_id === D_OPEN && x.agent_id === A_AG && x.brokerage_id === B1) && ac(D_OPEN)?.status === "approved" &&
     (g2.r?.obligations ?? []).some((o: any) => o.payee.type === "agent" && o.payee.id === A_AG && o.amountCents > 0), { priced2: priced2.r ?? priced2.threw, ac: ac(D_OPEN)?.status, ob: shape(g2.r).ob })
@@ -232,7 +232,7 @@ async function main() {
   } else check("(d) [ABSENT AT BASE]", false)
 
   section("W157-34 (e) — the former brokerage still names the agent of record")
-  const aor = sc ? await drive(() => sc.agentOfRecordIdentity(mem(), B1, A_AG)) : { r: null }
+  const aor = sc ? await drive(() => sc.agentOfRecordIdentity(mem(), B1, A_AG)) : { r: null, threw: null as string | null }
   check("(e) the former brokerage's deal names the departed agent from the departure snapshot (\"Ada Agent\"), not 'unassigned'", aor.r?.departed === true && aor.r.name === "Ada Agent", aor.r)
   check("no provider call was made anywhere (attested payments only; Stripe checkout is the counted conversion stub)", G.__F.providerCalls === 0 && counts.checkouts === (newTenant ? 1 : 0))
 
