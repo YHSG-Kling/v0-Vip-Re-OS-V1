@@ -671,9 +671,12 @@ async function sectionT() {
   fresh({ policy: BUDGETED, connected: false })
   await quiet(() => h.requestPolicyGiftOrder(G.__N.mem, { brokerageId: B1, transactionId: TX1, occasion: "closing", trigger: "t" }))
   const file = { name: "receipt.pdf", type: "application/pdf", bytes: new Uint8Array([37, 80, 68, 70]) }
-  const offDeal = await quiet(() => h.uploadClosingGiftReceipt(G.__N.mem, { userId: U_APPROVER, brokerageId: B1, userType: "agent" }, { transactionId: TX1, file }))
+  // The writer is HANDED IN by the upload door (the handoff module no longer imports the document pipeline — see the WIRING
+  // check below). The proof hands the same counted stand-in the stub module above would have supplied.
+  const store = async (_s: unknown, i: any) => G.__N.storeDoc(i)
+  const offDeal = await quiet(() => h.uploadClosingGiftReceipt(G.__N.mem, { userId: U_APPROVER, brokerageId: B1, userType: "agent" }, { transactionId: TX1, file }, store))
   check("T3 NEG · a seat that does not work this deal cannot upload a receipt — the writer is never reached", !offDeal.ok && G.__N.stored.length === 0, offDeal)
-  const up = await quiet(() => h.uploadClosingGiftReceipt(G.__N.mem, { userId: U_TC, brokerageId: B1, userType: "tc" }, { transactionId: TX1, file }))
+  const up = await quiet(() => h.uploadClosingGiftReceipt(G.__N.mem, { userId: U_TC, brokerageId: B1, userType: "tc" }, { transactionId: TX1, file }, store))
   const handed = G.__N.stored[0] ?? {}
   check("T3 POS · the deal's TC uploads the receipt through THE ONE deal-document writer (storeDealDocument): type closing_gift_receipt, this deal, no bucket/path from the caller",
     up.ok && G.__N.stored.length === 1 && handed.documentType === "closing_gift_receipt" && handed.transactionId === TX1 && handed.brokerageId === B1 && !("bucket" in handed) && !("path" in handed), { up, handed: { ...handed, file: undefined } })
@@ -686,7 +689,13 @@ async function sectionT() {
   const route = stripComments(raw("app/api/transactions/[transactionId]/upload-document/route.ts")), lib = stripComments(raw("lib/gifting/closing-gift-handoff.ts"))
   check("T3 · the receipt rides the deal page's EXISTING upload route (after its size gate), and this lane holds no second uploader (no .storage call)",
     /checkUpload\([\s\S]*closing_gift_receipt[\s\S]*uploadClosingGiftReceipt\(/.test(route) && !/\.storage\b/.test(lib) && /storeDealDocument\(/.test(lib))
+  check("T3 WIRING · the route hands uploadClosingGiftReceipt THE ONE writer it imported from lib/documents/deal-document-store, and the handoff module imports no document pipeline of its own (it is reached from every milestone)",
+    /import\("@\/lib\/documents\/deal-document-store"\)[\s\S]{0,400}uploadClosingGiftReceipt\([\s\S]{0,500},\s*storeDealDocument\)/.test(route)
+      && !/(?:from\s+|import\()\s*["']@\/lib\/documents\/(?:deal-document-store|upload-document|scan-uploaded-document)["']/.test(blankTypeImports(lib)))
 }
+
+/** A type-position `typeof import("…")` and an `import type` statement load nothing at run time and are not import edges; blank them before scanning for imports. */
+function blankTypeImports(code: string): string { return code.replace(/typeof\s+import\(\s*["'][^"']+["']\s*\)/g, "typeof _").replace(/^import\s+type\s[^\n]*$/gm, "") }
 
 async function main() {
   console.log(`wave157-n-guard — ROOT=${ROOT}`)

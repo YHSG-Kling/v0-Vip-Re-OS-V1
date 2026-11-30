@@ -44,9 +44,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ tra
   // the seat must work this deal (decideDealDesk, inside uploadClosingGiftReceipt). No second uploader.
   if (formData.get("docType") === "closing_gift_receipt") {
     const { uploadClosingGiftReceipt } = await import("@/lib/gifting/closing-gift-handoff")
+    const { storeDealDocument } = await import("@/lib/documents/deal-document-store")
     const g = await uploadClosingGiftReceipt(svc as never, { userId: user.id, brokerageId: me.brokerage_id as string, userType: (me.user_type as string | null) ?? null }, {
       transactionId, file: { name: file.name, type: file.type, bytes: new Uint8Array(await file.arrayBuffer()) },
-    })
+    }, storeDealDocument)
     if (!g.ok) return NextResponse.json({ error: g.error }, { status: g.status })
     return NextResponse.json({ document_id: g.documentId })
   }

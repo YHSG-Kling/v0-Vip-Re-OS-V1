@@ -27,6 +27,7 @@
  * to the represented side's contact by deal_type) — never the title company, the attorney or the other side.
  */
 
+import type { storeDealDocument as TheOneDealDocumentWriter } from "@/lib/documents/deal-document-store" // TYPE ONLY: the writer is handed in (uploadClosingGiftReceipt), never loaded from here
 import {
   CLOSING_GIFT_POLICY_KEY,
   closingGiftPeriodEnd,
@@ -802,14 +803,22 @@ export async function declineAttestedGiftPurchase(svc: Svc, a: { brokerageId: st
  * storeDealDocument — the bucket and the path are built there from server-side facts; nothing in the request names either). The
  * caller (the deal page's upload route) resolved the session and ran the size gate; the seat must work THIS deal (decideDealDesk).
  */
-export async function uploadClosingGiftReceipt(svc: Svc, actor: { userId: string; brokerageId: string; userType: string | null }, input: { transactionId: string; file: { name: string; type: string; bytes: Uint8Array } }): Promise<{ ok: true; documentId: string } | { ok: false; status: number; error: string }> {
+export async function uploadClosingGiftReceipt(
+  svc: Svc,
+  actor: { userId: string; brokerageId: string; userType: string | null },
+  input: { transactionId: string; file: { name: string; type: string; bytes: Uint8Array } },
+  // THE ONE deal-document writer, HANDED IN by the upload door (wave 157 integration). This module is reached from every
+  // milestone (lib/transactions/milestone-service.ts → onFinalWalkthroughScheduled); importing the writer here put the whole
+  // upload / scan / offer-compliance pipeline (about twenty modules) into the graph of every page that reaches a milestone.
+  // The type is the writer's own, so nothing else can be handed in its place.
+  storeDealDocument: typeof TheOneDealDocumentWriter,
+): Promise<{ ok: true; documentId: string } | { ok: false; status: number; error: string }> {
   const { decideDealDesk } = await import("@/lib/transactions/role-guard")
   const desk = await decideDealDesk({ userId: actor.userId, role: (actor.userType ?? "") as never, brokerageId: actor.brokerageId, transactionId: input.transactionId })
   if (!desk.allowed) return { ok: false, status: 403, error: desk.reason }
   const d = await loadGiftDeal(svc, actor.brokerageId, input.transactionId)
   if (!d.ok) return { ok: false, status: 500, error: d.error }
   if (!d.deal) return { ok: false, status: 404, error: "That deal is not on file for your account." }
-  const { storeDealDocument } = await import("@/lib/documents/deal-document-store")
   return storeDealDocument(svc, {
     brokerageId: actor.brokerageId, contactId: d.deal.recipientId, transactionId: input.transactionId, file: input.file,
     documentType: "closing_gift_receipt", uploadedBy: actor.userId, orphanReason: "closing_gift_receipt_sign_failed",
