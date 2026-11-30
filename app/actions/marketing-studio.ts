@@ -532,13 +532,38 @@ export async function createAsset(params: CreateAssetParams) {
       if (!brokerageId || !userId) return { success: false, error: "Your workspace couldn't be confirmed. Sign in again." }
       if (params.actsFor || (params.visibilityScope && params.visibilityScope !== "agent")) return { success: false, error: "A piece prepared for one agent speaks for that agent only — not for a team or the brokerage." }
       const { createServiceClient } = await import("@/lib/supabase/service")
+      const svc = createServiceClient()
       const { prepareDelegatedAsset } = await import("@/lib/marketing/agent-delegated-work")
-      const r = await prepareDelegatedAsset(createServiceClient() as never, { userId, brokerageId, userType: ctxUserType ?? null }, {
+      // QR ART FOR THE AGENT (ruling 6 — QR ownership): the grant first, then the ONE governed mint files the code to THE AGENT
+      // (actor.agentId = the agent: qr_codes.agent_id, so scans attribute to the agent); the preparer is the minting seat on the
+      // record (created_by_user_id) and the mint's own scope rule still decides whether this seat may file to that agent.
+      let qrAssetUrl: string | null = null, qrId: string | null = null
+      if (params.assetType === "qr") {
+        const target = (params.qrTargetUrl ?? "").trim()
+        if (!target) return { success: false, error: "A QR asset needs the page it should open. Paste the destination link, then create it again." }
+        const { resolveAgentMarketingGrant } = await import("@/lib/kernel/approval-authority")
+        const g = await resolveAgentMarketingGrant(svc as never, { brokerageId, staffUserId: userId, principalUserId: params.forAgentUserId, op: "prepare", kind: "qr" })
+        if (!g.ok) return { success: false, error: `You can't prepare a QR code for this agent: ${g.reason}.` }
+        const label = params.assetName.trim().replace(/\s+/g, " ").slice(0, 120)
+        const minted = await mintStudioQr({
+          idempotencyKey: `studio_asset.${studioKeyDigest(`${g.principal.agentId}|${label.toLowerCase()}`)}`,
+          label, targetUrl: target, destinationType: "other", purpose: "general",
+          marketingCampaignId: params.campaignId ?? null, channel: "marketing_studio", source: "studio_asset",
+        }, { brokerageId, userId, agentId: g.principal.agentId, userType: ctxUserType })
+        if (!minted.ok) return { success: false, error: minted.message }
+        qrAssetUrl = minted.imageDataUrl; qrId = minted.id
+      }
+      const r = await prepareDelegatedAsset(svc as never, { userId, brokerageId, userType: ctxUserType ?? null }, {
         principalUserId: params.forAgentUserId, assetType: params.assetType, assetName: params.assetName, previewText: params.previewText ?? null,
-        assetUrl: params.assetUrl ?? null, thumbnailUrl: params.thumbnailUrl ?? null, campaignId: params.campaignId ?? null,
+        assetUrl: qrAssetUrl ?? params.assetUrl ?? null, thumbnailUrl: params.thumbnailUrl ?? null, campaignId: params.campaignId ?? null,
         listingId: params.listingId ?? null, contactId: params.contactId ?? null, tags: params.tags ?? [],
+        ...(qrId ? { sourceTable: "qr_codes", sourceId: qrId } : {}),
       })
-      return r.success ? { success: true, asset: { id: r.assetId }, qrCodeId: null } : { success: false, error: r.error }
+      if (r.success && qrId) {
+        const { error: linkError } = await svc.from("marketing_asset_qr_links").insert({ brokerage_id: brokerageId, marketing_asset_id: r.assetId, qr_code_id: qrId, placement_type: "flyer" })
+        if (linkError) console.error("[MarketingStudio] delegated QR registered but the asset link was refused:", linkError.message)
+      }
+      return r.success ? { success: true, asset: { id: r.assetId }, qrCodeId: qrId } : { success: false, error: r.error }
     }
 
     const supabase = await createClient()
@@ -876,11 +901,19 @@ async function delegatedDoor(): Promise<{ ok: true; svc: never; actor: { userId:
   return { ok: true, svc: createServiceClient() as never, actor: { userId, brokerageId, userType: userType ?? null } }
 }
 
-export async function getDelegatedMarketingWork() {
+export async function getDelegatedMarketingWork(filters?: { agentUserId?: string | null; kind?: string | null; state?: string | null; listingId?: string | null; campaignId?: string | null; q?: string | null }) {
   const door = await delegatedDoor()
   if (!door.ok) return { success: false as const, error: door.error }
   const { listDelegatedWork } = await import("@/lib/marketing/agent-delegated-work")
-  return listDelegatedWork(door.svc, door.actor)
+  return listDelegatedWork(door.svc, door.actor, new Date(), filters ?? {})
+}
+
+/** The agent's separate `send` authorization, on the existing newsletter rail (wave 157B). */
+export async function queueDelegatedNewsletterSendAction(assetId: string, input: { sendAt: string }) {
+  const door = await delegatedDoor()
+  if (!door.ok) return { success: false as const, error: door.error }
+  const { queueDelegatedNewsletterSend } = await import("@/lib/marketing/agent-delegated-work")
+  return queueDelegatedNewsletterSend(door.svc, door.actor, assetId, input)
 }
 
 export async function editDelegatedMarketingAsset(assetId: string, patch: { assetName?: string; previewText?: string | null; assetUrl?: string | null; thumbnailUrl?: string | null }) {

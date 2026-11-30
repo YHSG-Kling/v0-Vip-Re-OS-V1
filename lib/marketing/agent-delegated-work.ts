@@ -227,6 +227,21 @@ async function returnQueuedWork(svc: Db, brokerageId: string, where: { grantId?:
       await notify(svc, brokerageId, [String(brief.principal_user_id ?? p.user_id ?? "")], { type: "marketing.delegated.returned", title: "A scheduled post was returned to you", body: `It was not published: ${why}. Reschedule it yourself or reassign it.`, assetId: String(brief.delegation_asset_id ?? p.id), priority: "high" })
     }
   }
+  // queued NEWSLETTERS that relied on this grant / this piece — the ONE execution check decides each, now (it returns a stale
+  // one to the agent exactly as the send cron would)
+  let aq = svc.from("marketing_assets").select("id, metadata").eq("brokerage_id", brokerageId).eq("source_table", "newsletter_campaigns")
+  if (where.assetId) aq = aq.eq("id", where.assetId)
+  const { data: arows, error: aErr } = await aq
+  if (aErr) throw new Error(`the queued newsletters could not be read (${aErr.message})`)
+  const nlIds = ((arows ?? []) as Array<{ metadata: unknown }>).flatMap((r) => ((readDelegation(r.metadata)?.sends as Array<Record<string, any>> | undefined) ?? []).filter((s) => !where.grantId || s.grant_id === where.grantId).map((s) => String(s.newsletter_id)))
+  if (nlIds.length) {
+    const { data: nls, error: nErr } = await svc.from("newsletter_campaigns").select("id, brokerage_id").eq("brokerage_id", brokerageId).eq("status", "scheduled").in("id", [...new Set(nlIds)])
+    if (nErr) throw new Error(`the queued newsletters could not be read (${nErr.message})`)
+    for (const nl of (nls ?? []) as Array<{ id: string; brokerage_id: string }>) {
+      const v = await delegatedQueueVerdict(svc, nl, now, "newsletter_campaigns")
+      if (v.verdict === "returned") n++
+    }
+  }
   return n
 }
 
@@ -277,14 +292,23 @@ interface PrepareDelegatedInput {
   listingId?: string | null
   contactId?: string | null
   tags?: string[]
+  /** THE PRODUCER SEAM: a producer with its own creation door (lead magnets, QR art, lane 157D's books / PDF decks) names the
+   *  GRANT kind it consumes and the record it created — the studio row is then the person-facing queue entry for that record. */
+  grantKind?: string | null
+  sourceTable?: string | null
+  sourceId?: string | null
 }
+
+/** marketing_assets.asset_type — the live CHECK (scripts/check-vocabularies.ts). A producer kind outside it files as `template`. */
+const STUDIO_ASSET_TYPES = ["ad_creative", "blog", "graphic", "image", "mailer", "newsletter", "podcast", "qr", "script", "snippet", "social_post", "template", "video"] as const
 
 export async function prepareDelegatedAsset(svc: Db, actor: DelegationActor, input: PrepareDelegatedInput, now: Date = new Date()): Promise<{ success: true; assetId: string; grantId: string; publicAttribution: string } | Fail> {
   if (!actor.userId || !actor.brokerageId) return { success: false, error: "Your workspace couldn't be confirmed. Sign in again." }
   const name = String(input.assetName ?? "").trim().slice(0, 200)
   if (!name) return { success: false, error: "Name the piece." }
-  if (!(AGENT_GRANT_ARTIFACT_KINDS as readonly string[]).includes(input.assetType)) return { success: false, error: input.assetType === "qr" ? "A QR code is registered to the person who mints it — the agent mints their own QR codes." : `'${input.assetType}' is not a piece that can be prepared for an agent.` }
-  const g = await resolveAgentMarketingGrant(svc as never, { brokerageId: actor.brokerageId, staffUserId: actor.userId, principalUserId: input.principalUserId, op: "prepare", kind: input.assetType, now })
+  const grantKind = input.grantKind ?? input.assetType
+  if (!(STUDIO_ASSET_TYPES as readonly string[]).includes(input.assetType) || !(AGENT_GRANT_ARTIFACT_KINDS as readonly string[]).includes(grantKind)) return { success: false, error: `'${grantKind}' is not a piece that can be prepared for an agent.` }
+  const g = await resolveAgentMarketingGrant(svc as never, { brokerageId: actor.brokerageId, staffUserId: actor.userId, principalUserId: input.principalUserId, op: "prepare", kind: grantKind, now })
   if (!g.ok) return { success: false, error: `You can't prepare marketing for this agent: ${g.reason}.` }
   // every linked record must be THIS agent's, in THIS tenant — staff never reach an unrelated office's or agent's contacts
   if (input.campaignId) {
@@ -308,7 +332,7 @@ export async function prepareDelegatedAsset(svc: Db, actor: DelegationActor, inp
     grant_id: g.grant.grantId, membership_id: g.grant.membershipId, principal_user_id: g.principal.userId, principal_agent_id: g.principal.agentId,
     preparer_user_id: actor.userId, preparer_name: g.staff.name, tenant_id: actor.brokerageId, scope_kind: g.grant.scopeKind,
     office_id: g.grant.locationId ?? g.principal.locationId, team_id: g.grant.teamId, listing_id: input.listingId ?? null, contact_id: input.contactId ?? null, campaign_id: input.campaignId ?? null,
-    delivery_identity: publicAttribution, state: "draft", version: null, approvals: [],
+    delivery_identity: publicAttribution, state: "draft", version: null, approvals: [], grant_kind: grantKind,
     history: [{ at: now.toISOString(), by: actor.userId, event: "prepared" }],
   }
   const row = {
@@ -316,6 +340,7 @@ export async function prepareDelegatedAsset(svc: Db, actor: DelegationActor, inp
     listing_id: input.listingId ?? null, contact_id: input.contactId ?? null, asset_type: input.assetType, asset_name: name,
     preview_text: input.previewText ?? null, asset_url: input.assetUrl ?? null, thumbnail_url: input.thumbnailUrl ?? null,
     tags: input.tags ?? [], visibility_scope: "agent", approval_status: "pending", brand, metadata: { delegation },
+    source_table: input.sourceTable ?? null, source_id: input.sourceId ?? null,
   }
   const r = await ledger<{ id: string | null }>(svc, actor, "marketing.delegated.prepare", { type: "agent", id: g.principal.agentId }, `marketing_delegated_prepare:${g.grant.grantId}:${now.toISOString()}:${name}`, { grant_id: g.grant.grantId, principal_user_id: g.principal.userId, asset_type: input.assetType }, async () => {
     const { data, error } = await svc.from("marketing_assets").insert(row).select("id")
@@ -325,6 +350,9 @@ export async function prepareDelegatedAsset(svc: Db, actor: DelegationActor, inp
   })
   return r.ok && r.id ? { success: true, assetId: r.id, grantId: g.grant.grantId, publicAttribution } : { success: false, error: r.error ?? "The piece was not saved." }
 }
+
+/** The GRANT kind a delegated row consumes (a producer row files as `template` but consumes e.g. `lead_magnet`). */
+const kindOf = (row: Record<string, any>, d: DelegationMeta) => (typeof d.grant_kind === "string" ? d.grant_kind : String(row.asset_type))
 
 const SUBSTANTIVE_PATCH: Record<string, string> = { assetName: "asset_name", previewText: "preview_text", assetUrl: "asset_url", thumbnailUrl: "thumbnail_url" }
 
@@ -347,7 +375,7 @@ async function mayAuthor(svc: Db, actor: DelegationActor, d: DelegationMeta, op:
 export async function editDelegatedAsset(svc: Db, actor: DelegationActor, assetId: string, patch: { assetName?: string; previewText?: string | null; assetUrl?: string | null; thumbnailUrl?: string | null }, now: Date = new Date()): Promise<{ success: true; approvalsInvalidated: boolean; returnedPosts: number } | Fail> {
   const cur = await readDelegatedRow(svc, actor.brokerageId, assetId)
   if (!("ok" in cur)) return cur
-  const who = await mayAuthor(svc, actor, cur.d, "edit", String(cur.row.asset_type), now)
+  const who = await mayAuthor(svc, actor, cur.d, "edit", kindOf(cur.row, cur.d), now)
   if (!("ok" in who)) return who
   const update: Record<string, unknown> = {}
   for (const [k, col] of Object.entries(SUBSTANTIVE_PATCH)) if ((patch as Record<string, unknown>)[k] !== undefined) update[col] = (patch as Record<string, unknown>)[k]
@@ -372,7 +400,7 @@ export async function editDelegatedAsset(svc: Db, actor: DelegationActor, assetI
 export async function submitDelegatedAsset(svc: Db, actor: DelegationActor, assetId: string, now: Date = new Date()): Promise<{ success: true; notified: number; requiredReviews: string[] } | Fail> {
   const cur = await readDelegatedRow(svc, actor.brokerageId, assetId)
   if (!("ok" in cur)) return cur
-  const who = await mayAuthor(svc, actor, cur.d, "submit", String(cur.row.asset_type), now)
+  const who = await mayAuthor(svc, actor, cur.d, "submit", kindOf(cur.row, cur.d), now)
   if (!("ok" in who)) return who
   if (cur.row.approval_status === "approved" && cur.d.state === "approved") return { success: false, error: "This piece is already approved." }
   const fp = marketingAssetFingerprint(cur.row)
@@ -508,7 +536,7 @@ export async function scheduleDelegatedSocialPost(svc: Db, actor: DelegationActo
   const reopened = marketingApprovalReopened(row, actor.brokerageId)
   if (row.approval_status !== "approved" || d.state !== "approved" || reopened.reopened) return { success: false, error: `This piece is not approved at its current version${reopened.reason ? ` (${reopened.reason})` : ""} — it cannot be queued.` }
   if (delegatedApprovalProgress(d, fp, ["agent"]).missing.length > 0) return { success: false, error: "The agent has not approved this version." }
-  const who = await mayAuthor(svc, actor, d, "publish", String(row.asset_type), now)
+  const who = await mayAuthor(svc, actor, d, "publish", kindOf(row, d), now)
   if (!("ok" in who)) return who
   if (input.socialAccountId) {
     if (!who.asPrincipal && !who.grant?.connectedAccountIds.includes(input.socialAccountId)) return { success: false, error: "That account is not one the agent let you publish to." }
@@ -538,96 +566,285 @@ export async function scheduleDelegatedSocialPost(svc: Db, actor: DelegationActo
   return r.ok && r.id ? { success: true, postId: r.id, reused: false } : { success: false, error: r.error ?? "The post was not queued." }
 }
 
-/**
- * EXECUTION-TIME CHECK for the publisher cron (app/api/cron/publish-social-posts/route.ts). A delegated post is published only
- * if, NOW: the piece still exists, is approved at exactly the version the post was queued with, and — when staff queued it —
- * the grant it relied on is still in force for `publish` (seat active, membership active, in scope, not revoked/expired).
- * Otherwise the post is RETURNED to the agent (status draft + notification). An unreadable check holds the post (never
- * published on "nobody checked").
- */
-export async function delegatedQueueVerdict(svc: Db, post: { id: string; brokerage_id?: string | null; post_brief?: unknown }, now: Date = new Date()): Promise<{ verdict: "not_delegated" | "admitted" | "returned" | "unverified"; why: string }> {
-  const brief = isObj(post.post_brief) ? post.post_brief : null
-  if (!brief || brief.source !== SOURCE) return { verdict: "not_delegated", why: "not delegated work" }
-  const B = post.brokerage_id ?? ""
-  const assetId = String(brief.delegation_asset_id ?? "")
-  const back = async (why: string) => {
-    try {
-      const { data, error } = await svc.from("social_posts").update({ status: "draft", error_message: `returned to the agent for reassignment: ${why}`, post_brief: { ...brief, rerouted_at: now.toISOString(), reroute_reason: why }, updated_at: now.toISOString() }).eq("id", post.id).eq("brokerage_id", B).eq("status", "scheduled").select("id")
-      if (error) return { verdict: "unverified" as const, why: `${why} — and the return was refused (${error.message}); held` }
-      if ((data ?? []).length === 1) await notify(svc, B, [String(brief.principal_user_id ?? "")], { type: "marketing.delegated.returned", title: "A scheduled post was returned to you", body: `It was not published: ${why}. Reschedule it yourself or reassign it.`, assetId, priority: "high" })
-      return { verdict: "returned" as const, why }
-    } catch (e) { return { verdict: "unverified" as const, why: `${why} — return threw (${(e as Error).message}); held` } }
+// ─── SEND (the agent's separate `send` authorization) — the EXISTING newsletter queue ───────────────────────────────────
+
+/** QUEUE an approved delegated NEWSLETTER on the existing newsletter rail (newsletter_campaigns + its
+ *  newsletter_scheduled_sends ledger row — the shape app/actions/newsletter/schedule-newsletter.ts writes and
+ *  app/api/cron/publish-newsletters drains through dispatchEmail's consent / suppression / compliance gates). The send goes
+ *  out under the AGENT's identity (agent_id = the agent, created_by = the agent's users.id — the cron's sender and its
+ *  subscriber scope); staff need the agent's `send` grant, and the agent's approval at the CURRENT version. The piece records
+ *  which grant + version the send relied on — the cron re-checks both at send time (delegatedQueueVerdict). */
+export async function queueDelegatedNewsletterSend(svc: Db, actor: DelegationActor, assetId: string, input: { sendAt: string }, now: Date = new Date()): Promise<{ success: true; newsletterId: string; reused: boolean } | Fail> {
+  const at = Date.parse(input.sendAt)
+  if (!Number.isFinite(at) || at <= now.getTime()) return { success: false, error: "Choose a send time in the future." }
+  const cur = await readDelegatedRow(svc, actor.brokerageId, assetId)
+  if (!("ok" in cur)) return cur
+  const { d, row } = cur
+  if (row.asset_type !== "newsletter") return { success: false, error: "Only a newsletter piece is sent on the newsletter rail." }
+  const fp = marketingAssetFingerprint(row)
+  const reopened = marketingApprovalReopened(row, actor.brokerageId)
+  if (row.approval_status !== "approved" || d.state !== "approved" || reopened.reopened || delegatedApprovalProgress(d, fp, ["agent"]).missing.length > 0) return { success: false, error: `This newsletter is not approved by the agent at its current version${reopened.reason ? ` (${reopened.reason})` : ""} — it cannot be queued.` }
+  const who = await mayAuthor(svc, actor, d, "send", kindOf(row, d), now)
+  if (!("ok" in who)) return who
+  const sends = Array.isArray(d.sends) ? (d.sends as Array<Record<string, any>>) : []
+  const prior = sends.find((s) => s.version === fp && typeof s.newsletter_id === "string")
+  if (prior) {
+    const { data, error } = await svc.from("newsletter_campaigns").select("id, status").eq("id", prior.newsletter_id).eq("brokerage_id", actor.brokerageId).maybeSingle()
+    if (error) return { success: false, error: `The send queue could not be read (${error.message}) — nothing was queued.` }
+    if (data && ["scheduled", "sending", "sent"].includes(String((data as { status: string }).status))) return { success: true, newsletterId: prior.newsletter_id, reused: true }
   }
-  if (!B || !assetId) return back("the post names no workspace or piece")
-  const { data: a, error } = await svc.from("marketing_assets").select("*").eq("id", assetId).eq("brokerage_id", B).maybeSingle()
-  if (error) return { verdict: "unverified", why: `the piece could not be read (${error.message})` }
-  if (!a) return back("the piece no longer exists")
-  const row = a as Record<string, any>
+  const sendDate = new Date(at).toISOString()
+  const grantId = who.asPrincipal ? null : who.grant?.grantId ?? null
+  const r = await ledger<{ id: string | null }>(svc, actor, "marketing.delegated.queue_send", { type: "marketing_asset", id: assetId }, `marketing_delegated_send:${assetId}:${fp}:${sendDate}`, { grant_id: grantId, version: fp, send_date: sendDate }, async () => {
+    const { data: nl, error } = await svc.from("newsletter_campaigns").insert({
+      brokerage_id: actor.brokerageId, agent_id: d.principal_agent_id, created_by: d.principal_user_id, campaign_name: row.asset_name, subject_line: row.asset_name,
+      content: row.preview_text ?? null, approval_status: "approved", status: "scheduled", send_date: sendDate, marketing_campaign_id: row.campaign_id ?? null,
+    }).select("id")
+    if (error) return { ok: false, error: error.message as string, id: null }
+    const id = ((nl ?? []) as Array<{ id: string }>)[0]?.id ?? null
+    if (!id) return { ok: false, error: "the newsletter was not queued", id: null }
+    const { error: lErr } = await svc.from("newsletter_scheduled_sends").insert({ brokerage_id: actor.brokerageId, newsletter_id: id, agent_id: d.principal_agent_id, subject_line: row.asset_name, preview_text: row.preview_text ?? null, scheduled_time: sendDate, send_status: "scheduled" }).select("id")
+    if (lErr) console.error(`[agent-delegated-work] newsletter ${id} queued; its scheduled-send ledger row was refused: ${lErr.message}`)
+    const nd = { ...d, sends: [...sends, { newsletter_id: id, grant_id: grantId, version: fp, scheduled_by: actor.userId, queued_at: now.toISOString() }], history: [...(d.history ?? []), { at: now.toISOString(), by: actor.userId, event: "send_queued", fingerprint: fp }] }
+    const { data: up, error: uErr } = await svc.from("marketing_assets").update({ source_table: "newsletter_campaigns", source_id: id, metadata: { ...(isObj(row.metadata) ? row.metadata : {}), delegation: nd }, updated_at: now.toISOString() }).eq("id", assetId).eq("brokerage_id", actor.brokerageId).select("id")
+    if (uErr || (up ?? []).length !== 1) {
+      // the piece could not record what the send relies on — the send must not go out unchecked: take it back off the queue
+      const { error: offErr } = await svc.from("newsletter_campaigns").update({ status: "draft", defer_reason: "the delegated piece could not record this send — not sent" }).eq("id", id).eq("brokerage_id", actor.brokerageId).select("id")
+      if (offErr) console.error(`[agent-delegated-work] newsletter ${id} could not be taken off the queue: ${offErr.message}`)
+      return { ok: false, error: `the send was not recorded on the piece (${uErr?.message ?? "0 rows"}) — nothing will be sent`, id: null }
+    }
+    return { ok: true, error: null, id }
+  })
+  return r.ok && r.id ? { success: true, newsletterId: r.id, reused: false } : { success: false, error: r.error ?? "The newsletter was not queued." }
+}
+
+// ─── SPEND (the agent's separate `spend` authorization) — a PAID RENDER of the agent's avatar video ────────────────────
+
+/**
+ * May staff start a PAID avatar render for the agent? (app/api/did/generate-video/route.ts calls this when the body names
+ * `for_agent_user_id`.) `spend` here is exactly one thing: committing the TENANT's vendor budget to a render the AGENT already
+ * approved — the agent's `spend` grant, an approved delegated script / video piece at its current version whose text IS the
+ * script being rendered, and the agent's own video project. The route then decides voice and likeness for THE AGENT
+ * (lib/did/speech-route.ts — the agent's licence and consent still decide) and still passes the vendor budget gate
+ * (runPaidEgress). Ad money is NOT this authority: it stays with the spend_publication rule (decideMarketingApproval).
+ */
+export async function authorizeDelegatedRender(svc: Db, input: { brokerageId: string; staffUserId: string; principalUserId: string; assetId: string; videoProjectId: string; script: string; now?: Date }): Promise<{ ok: true; speakerUserId: string; principalAgentId: string; grantId: string } | { ok: false; status: number; error: string }> {
+  const now = input.now ?? new Date()
+  if (!input.assetId) return { ok: false, status: 400, error: "Name the approved script piece this video renders." }
+  const g = await resolveAgentMarketingGrant(svc as never, { brokerageId: input.brokerageId, staffUserId: input.staffUserId, principalUserId: input.principalUserId, op: "spend", kind: "video", now })
+  if (!g.ok) return { ok: false, status: g.code === "unreadable" ? 500 : 403, error: `You can't start a paid render for this agent: ${g.reason}. Nothing was rendered or charged.` }
+  const cur = await readDelegatedRow(svc, input.brokerageId, input.assetId)
+  if (!("ok" in cur)) return { ok: false, status: 404, error: cur.error }
+  const { d, row } = cur
+  if (d.principal_user_id !== input.principalUserId || !["script", "video"].includes(String(row.asset_type))) return { ok: false, status: 403, error: "That piece is not this agent's video script." }
+  const fp = marketingAssetFingerprint(row)
+  if (row.approval_status !== "approved" || d.state !== "approved" || marketingApprovalReopened(row, input.brokerageId).reopened || delegatedApprovalProgress(d, fp, ["agent"]).missing.length > 0) return { ok: false, status: 409, error: "The agent has not approved this script at its current version — nothing was rendered or charged." }
+  if (String(row.preview_text ?? "").trim() !== String(input.script ?? "").trim()) return { ok: false, status: 409, error: "The script differs from the one the agent approved — nothing was rendered or charged." }
+  const { data: p, error } = await svc.from("ai_video_projects").select("id, agent_id").eq("id", input.videoProjectId).eq("brokerage_id", input.brokerageId).maybeSingle()
+  if (error) return { ok: false, status: 500, error: `The video project could not be read (${error.message}) — nothing was rendered or charged.` }
+  if (!p || (p as { agent_id: string | null }).agent_id !== g.principal.agentId) return { ok: false, status: 403, error: "That video project is not this agent's." }
+  return { ok: true, speakerUserId: g.principal.userId, principalAgentId: g.principal.agentId, grantId: g.grant.grantId }
+}
+
+/** The AGENT confirms a grant their team lead / broker issued — it then no longer rests on that grantor's authority. */
+export async function confirmAgentDelegation(svc: Db, actor: DelegationActor, input: { staffUserId: string; grantId: string }, now: Date = new Date()): Promise<{ success: true } | Fail> {
+  const { data: mems, error } = await svc.from("organization_members").select("id, user_id, scope_kind, location_id, team_id, permissions").eq("brokerage_id", actor.brokerageId).eq("user_id", input.staffUserId).is("revoked_at", null)
+  if (error) return { success: false, error: `The grant could not be read (${error.message}) — nothing was changed.` }
+  const hit = ((mems ?? []) as any[]).map((m) => ({ m, g: parseAgentMarketingGrants(m).find((x) => x.grantId === input.grantId) })).find((x) => !!x.g)
+  if (!hit?.g || hit.g.revokedAt) return { success: false, error: "That grant is not in force here." }
+  if (hit.g.principalUserId !== actor.userId) return { success: false, error: "Only the agent the grant is for can confirm it." }
+  const prior = isObj(hit.m.permissions) ? hit.m.permissions : {}
+  const list = (Array.isArray(prior[MARKETING_AGENT_GRANTS_KEY]) ? (prior[MARKETING_AGENT_GRANTS_KEY] as unknown[]) : []).map((e) => (isObj(e) && e.grant_id === input.grantId ? { ...e, confirmed_by_principal_at: now.toISOString() } : e))
+  const r = await ledger(svc, actor, "marketing.delegation.agent_confirm", { type: "organization_member", id: hit.m.id }, `marketing_agent_confirm:${input.grantId}`, { grant_id: input.grantId }, async () => {
+    const { data, error: uErr } = await svc.from("organization_members").update({ permissions: { ...prior, [MARKETING_AGENT_GRANTS_KEY]: list }, updated_at: now.toISOString() }).eq("id", hit.m.id).eq("brokerage_id", actor.brokerageId).is("revoked_at", null).select("id")
+    if (uErr) return { ok: false, error: uErr.message as string }
+    return (data ?? []).length === 1 ? { ok: true, error: null } : { ok: false, error: "0 rows matched — nothing was confirmed" }
+  })
+  return r.ok ? { success: true } : { success: false, error: r.error ?? "Not confirmed." }
+}
+
+// ─── EXECUTION ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+type DelegatedQueue = "social_posts" | "newsletter_campaigns"
+
+/**
+ * THE ONE EXECUTION-TIME CHECK for every queue a delegated piece rides — the social publisher cron
+ * (app/api/cron/publish-social-posts/route.ts, `queue` social_posts) and the newsletter send cron
+ * (app/api/cron/publish-newsletters/route.ts, `queue` newsletter_campaigns). The item goes out only if, NOW: the piece still
+ * exists, is approved at exactly the version it was queued with, and — when staff queued it — the grant it relied on is still
+ * in force for the operation (`publish` / `send`: seat active, membership active, in scope, grantor still covering the agent,
+ * not revoked / expired). Otherwise the item is RETURNED to the agent (status draft + notification). An unreadable check holds
+ * it (never sent on "nobody checked").
+ */
+export async function delegatedQueueVerdict(svc: Db, item: { id: string; brokerage_id?: string | null; post_brief?: unknown }, now: Date = new Date(), queue: DelegatedQueue = "social_posts"): Promise<{ verdict: "not_delegated" | "admitted" | "returned" | "unverified"; why: string }> {
+  const B = item.brokerage_id ?? ""
+  let ref: { assetId: string; version: unknown; scheduledBy: string; grantId: string | null; principal: string }
+  let assetRow: Record<string, any> | null = null
+  if (queue === "social_posts") {
+    const brief = isObj(item.post_brief) ? item.post_brief : null
+    if (!brief || brief.source !== SOURCE) return { verdict: "not_delegated", why: "not delegated work" }
+    ref = { assetId: String(brief.delegation_asset_id ?? ""), version: brief.delegation_version, scheduledBy: String(brief.delegation_scheduled_by ?? ""), grantId: typeof brief.delegation_grant_id === "string" ? brief.delegation_grant_id : null, principal: String(brief.principal_user_id ?? "") }
+  } else {
+    if (!B) return { verdict: "not_delegated", why: "no workspace" }
+    const { data, error } = await svc.from("marketing_assets").select("*").eq("brokerage_id", B).eq("source_table", "newsletter_campaigns").eq("source_id", item.id)
+    if (error) return { verdict: "unverified", why: `the delegated piece behind this newsletter could not be read (${error.message})` }
+    const rows = ((data ?? []) as Array<Record<string, any>>).filter((r) => !!readDelegation(r.metadata))
+    if (!rows.length) return { verdict: "not_delegated", why: "not delegated work" }
+    assetRow = rows[0]
+    const d0 = readDelegation(assetRow.metadata)!
+    const s = (Array.isArray(d0.sends) ? (d0.sends as Array<Record<string, any>>) : []).find((x) => x.newsletter_id === item.id)
+    ref = { assetId: String(assetRow.id), version: s?.version ?? null, scheduledBy: String(s?.scheduled_by ?? ""), grantId: typeof s?.grant_id === "string" ? s.grant_id : null, principal: d0.principal_user_id }
+  }
+  const back = async (why: string): Promise<{ verdict: "returned" | "unverified"; why: string }> => {
+    try {
+      const nowIso = now.toISOString()
+      const q = queue === "social_posts"
+        ? svc.from("social_posts").update({ status: "draft", error_message: `returned to the agent for reassignment: ${why}`, post_brief: { ...(item.post_brief as Record<string, unknown>), rerouted_at: nowIso, reroute_reason: why }, updated_at: nowIso }).eq("id", item.id).eq("brokerage_id", B).eq("status", "scheduled")
+        : svc.from("newsletter_campaigns").update({ status: "draft", defer_reason: `returned to the agent for reassignment: ${why}`.slice(0, 300) }).eq("id", item.id).eq("brokerage_id", B).eq("status", "scheduled")
+      const { data, error } = await q.select("id")
+      if (error) return { verdict: "unverified", why: `${why} — and the return was refused (${error.message}); held` }
+      if ((data ?? []).length === 1) await notify(svc, B, [ref.principal], { type: "marketing.delegated.returned", title: queue === "social_posts" ? "A scheduled post was returned to you" : "A scheduled newsletter was returned to you", body: `It was not ${queue === "social_posts" ? "published" : "sent"}: ${why}. Reschedule it yourself or reassign it.`, assetId: ref.assetId || item.id, priority: "high" })
+      return { verdict: "returned", why }
+    } catch (e) { return { verdict: "unverified", why: `${why} — return threw (${(e as Error).message}); held` } }
+  }
+  if (!B || !ref.assetId) return back("the item names no workspace or piece")
+  if (!assetRow) {
+    const { data: a, error } = await svc.from("marketing_assets").select("*").eq("id", ref.assetId).eq("brokerage_id", B).maybeSingle()
+    if (error) return { verdict: "unverified", why: `the piece could not be read (${error.message})` }
+    if (!a) return back("the piece no longer exists")
+    assetRow = a as Record<string, any>
+  }
+  const row = assetRow
   const d = readDelegation(row.metadata)
   const fp = marketingAssetFingerprint(row)
-  if (!d || row.approval_status !== "approved" || d.state !== "approved" || fp !== brief.delegation_version || marketingApprovalReopened(row, B).reopened) return back("the piece changed (or lost its approval) after it was queued — an old approval is never used")
-  const scheduledBy = String(brief.delegation_scheduled_by ?? "")
-  if (scheduledBy && scheduledBy !== d.principal_user_id) {
-    const g = await resolveAgentMarketingGrant(svc as never, { brokerageId: B, staffUserId: scheduledBy, principalUserId: d.principal_user_id, op: "publish", kind: String(row.asset_type), grantId: typeof brief.delegation_grant_id === "string" ? brief.delegation_grant_id : null, now })
+  if (!d || row.approval_status !== "approved" || d.state !== "approved" || fp !== ref.version || marketingApprovalReopened(row, B).reopened) return back("the piece changed (or lost its approval) after it was queued — an old approval is never used")
+  if (ref.scheduledBy && ref.scheduledBy !== d.principal_user_id) {
+    const g = await resolveAgentMarketingGrant(svc as never, { brokerageId: B, staffUserId: ref.scheduledBy, principalUserId: d.principal_user_id, op: queue === "social_posts" ? "publish" : "send", kind: kindOf(row, d), grantId: ref.grantId, now })
     if (!g.ok) return g.code === "unreadable" ? { verdict: "unverified", why: g.reason } : back(`the staff grant it relied on is no longer in force — ${g.reason}`)
   }
   return { verdict: "admitted", why: "grant and approved version hold" }
 }
 
-// ─── THE WORK LIST (scoped: the agent sees their own; staff see pieces for agents they hold a LIVE grant for; a team lead
-// sees their team members' delegated pieces — never tenant-wide by assumption) ─────────────────────────────────────────
+// ─── THE ONE PERSON-FACING QUEUE: search / filter, revision history, real sent / published receipts ───────────────────
+// Scoped: the agent sees their own; staff see pieces for agents they hold a LIVE grant for; a team lead sees their team's;
+// a tenant ADMIN (the C5 roster) sees the agents its C34 hierarchy reaches — the aggregated view only with tenant leadership.
 
-export async function listDelegatedWork(svc: Db, viewer: DelegationActor, now: Date = new Date()): Promise<{ success: true; asPrincipal: any[]; asPreparer: any[]; asTeamLead: any[]; canPrepareFor: Array<{ userId: string; name: string | null; ops: string[]; kinds: string[]; expiresAt: string | null; grantId: string }> } | Fail> {
+export interface DelegatedWorkFilters { agentUserId?: string | null; kind?: string | null; state?: string | null; listingId?: string | null; campaignId?: string | null; q?: string | null }
+type PrepareFor = { userId: string; name: string | null; ops: string[]; kinds: string[]; expiresAt: string | null; grantId: string }
+
+export async function listDelegatedWork(svc: Db, viewer: DelegationActor, now: Date = new Date(), filters: DelegatedWorkFilters = {}): Promise<{ success: true; asPrincipal: any[]; asPreparer: any[]; asTeamLead: any[]; asOversight: any[]; canPrepareFor: PrepareFor[] } | Fail> {
   if (!viewer.userId || !viewer.brokerageId) return { success: false, error: "Sign in to see delegated marketing." }
   const B = viewer.brokerageId
-  const cols = "id, asset_name, asset_type, preview_text, asset_url, thumbnail_url, approval_status, agent_user_id, created_by, metadata, brand, updated_at, visibility_scope, team_id, variants, audience"
-  const shape = (r: Record<string, any>) => {
-    const d = readDelegation(r.metadata)!
-    const fp = marketingAssetFingerprint(r)
-    return {
-      id: r.id, name: r.asset_name, type: r.asset_type, previewText: r.preview_text, assetUrl: r.asset_url, thumbnailUrl: r.thumbnail_url, approvalStatus: r.approval_status,
-      state: d.state, principalUserId: d.principal_user_id, preparedBy: d.preparer_name ?? "office staff", publicAttribution: (isObj(r.brand) ? r.brand.public_attribution : null) ?? d.delivery_identity,
-      agentApprovedThisVersion: delegatedApprovalProgress(d, fp, ["agent"]).missing.length === 0, lastReason: [...(d.history ?? [])].reverse().find((h) => h.reason)?.reason ?? null, updatedAt: r.updated_at,
-    }
+  const cols = "id, asset_name, asset_type, preview_text, asset_url, thumbnail_url, approval_status, agent_user_id, created_by, metadata, brand, updated_at, visibility_scope, team_id, variants, audience, listing_id, campaign_id, source_table, source_id"
+  const rowsFor = async (userIds: string[] | "all"): Promise<{ ok: true; rows: Array<Record<string, any>> } | { ok: false; error: string }> => {
+    if (userIds !== "all" && !userIds.length) return { ok: true, rows: [] }
+    let q = svc.from("marketing_assets").select(cols).eq("brokerage_id", B).not("metadata->>delegation", "is", null)
+    if (userIds !== "all") q = q.in("agent_user_id", userIds)
+    const { data, error } = await q.order("updated_at", { ascending: false }).limit(300)
+    if (error) return { ok: false, error: error.message }
+    return { ok: true, rows: ((data ?? []) as Array<Record<string, any>>).filter((r) => !!readDelegation(r.metadata)) }
   }
-  const mine = await svc.from("marketing_assets").select(cols).eq("brokerage_id", B).eq("agent_user_id", viewer.userId).not("metadata->>delegation", "is", null).order("updated_at", { ascending: false }).limit(100)
-  if (mine.error) return { success: false, error: `Your delegated pieces could not be read (${mine.error.message}).` }
+  const mine = await rowsFor([viewer.userId])
+  if (!mine.ok) return { success: false, error: `Your delegated pieces could not be read (${mine.error}).` }
   // the viewer as STAFF: only the agents a grant is in force for, right now
   const { data: mems, error: mErr } = await svc.from("organization_members").select("id, user_id, scope_kind, location_id, team_id, permissions").eq("brokerage_id", B).eq("user_id", viewer.userId).is("revoked_at", null)
   if (mErr) return { success: false, error: `Your grants could not be read (${mErr.message}).` }
   const principals = [...new Set(((mems ?? []) as any[]).flatMap(parseAgentMarketingGrants).filter((g) => !g.revokedAt).map((g) => g.principalUserId))]
-  const canPrepareFor: Array<{ userId: string; name: string | null; ops: string[]; kinds: string[]; expiresAt: string | null; grantId: string }> = []
+  const canPrepareFor: PrepareFor[] = []
   for (const p of principals) {
     const g = await resolveAgentMarketingGrant(svc as never, { brokerageId: B, staffUserId: viewer.userId, principalUserId: p, op: "prepare", now })
     if (g.ok) canPrepareFor.push({ userId: p, name: g.principal.name, ops: g.grant.ops, kinds: g.grant.kinds, expiresAt: g.grant.expiresAt, grantId: g.grant.grantId })
   }
-  let asPreparer: any[] = []
-  if (canPrepareFor.length) {
-    const { data, error } = await svc.from("marketing_assets").select(cols).eq("brokerage_id", B).in("agent_user_id", canPrepareFor.map((c) => c.userId)).not("metadata->>delegation", "is", null).order("updated_at", { ascending: false }).limit(200)
-    if (error) return { success: false, error: `The pieces you prepare could not be read (${error.message}).` }
-    asPreparer = ((data ?? []) as any[]).filter((r) => !!readDelegation(r.metadata)).map(shape)
+  const prep = await rowsFor(canPrepareFor.map((c) => c.userId))
+  if (!prep.ok) return { success: false, error: `The pieces you prepare could not be read (${prep.error}).` }
+  const agentUsersOf = async (agentIds: string[]): Promise<string[] | null> => {
+    if (!agentIds.length) return []
+    const { data, error } = await svc.from("agents").select("user_id").eq("brokerage_id", B).in("id", agentIds)
+    if (error) return null
+    return ((data ?? []) as Array<{ user_id: string | null }>).map((a) => a.user_id).filter((x): x is string => !!x && x !== viewer.userId)
   }
-  // the viewer as TEAM LEAD: delegated pieces of the agents on the teams they lead (teams.team_lead_id — CLAUDE.md §4)
-  let asTeamLead: any[] = []
+  // the viewer as TEAM LEAD (teams.team_lead_id — CLAUDE.md §4)
   const { data: led, error: lErr } = await svc.from("teams").select("id").eq("brokerage_id", B).eq("team_lead_id", viewer.userId).is("deleted_at", null)
   if (lErr) return { success: false, error: `Your teams could not be read (${lErr.message}).` }
   const ledIds = ((led ?? []) as Array<{ id: string }>).map((t) => t.id)
+  let lead: Array<Record<string, any>> = []
   if (ledIds.length) {
     const { data: tm, error: tErr } = await svc.from("team_members").select("agent_id").eq("brokerage_id", B).in("team_id", ledIds).eq("is_active", true)
     if (tErr) return { success: false, error: `Your teams' members could not be read (${tErr.message}).` }
-    const agentIds = ((tm ?? []) as Array<{ agent_id: string | null }>).map((t) => t.agent_id).filter((x): x is string => !!x)
-    if (agentIds.length) {
-      const { data: ags, error: aErr } = await svc.from("agents").select("user_id").eq("brokerage_id", B).in("id", agentIds)
-      if (aErr) return { success: false, error: `Your teams' agents could not be read (${aErr.message}).` }
-      const userIds = ((ags ?? []) as Array<{ user_id: string | null }>).map((a) => a.user_id).filter((x): x is string => !!x && x !== viewer.userId)
-      if (userIds.length) {
-        const { data, error: rErr } = await svc.from("marketing_assets").select(cols).eq("brokerage_id", B).in("agent_user_id", userIds).not("metadata->>delegation", "is", null).limit(200)
-        if (rErr) return { success: false, error: `Your teams' pieces could not be read (${rErr.message}).` }
-        asTeamLead = ((data ?? []) as any[]).filter((r) => !!readDelegation(r.metadata)).map(shape)
-      }
+    const users = await agentUsersOf(((tm ?? []) as Array<{ agent_id: string | null }>).map((t) => t.agent_id).filter((x): x is string => !!x))
+    if (users === null) return { success: false, error: "Your teams' agents could not be read." }
+    const r = await rowsFor(users)
+    if (!r.ok) return { success: false, error: `Your teams' pieces could not be read (${r.error}).` }
+    lead = r.rows
+  }
+  // the viewer as a tenant ADMIN (the C5 roster) — only what its C34 hierarchy reaches
+  let oversight: Array<Record<string, any>> = []
+  const { ORG_STAFF_ROLES } = await import("@/lib/kernel/org-recipients")
+  if (viewer.userType && ORG_STAFF_ROLES.includes(viewer.userType)) {
+    const { resolveViewerHierarchy } = await import("@/lib/kernel/resolve-user-office")
+    const h = await resolveViewerHierarchy(svc as never, { userId: viewer.userId, brokerageId: B })
+    if (!h.ok) return { success: false, error: `Your office access could not be checked (${h.error}).` }
+    if (h.scope.aggregate) {
+      const r = await rowsFor("all")
+      if (!r.ok) return { success: false, error: `The workspace's delegated pieces could not be read (${r.error}).` }
+      oversight = r.rows.filter((x) => x.agent_user_id !== viewer.userId)
+    } else if (h.scope.locationIds.length || h.scope.teamIds.length) {
+      const byLoc = h.scope.locationIds.length ? await svc.from("users").select("id").eq("brokerage_id", B).in("location_id", h.scope.locationIds) : { data: [], error: null }
+      const byTeam = h.scope.teamIds.length ? await svc.from("team_members").select("agent_id").eq("brokerage_id", B).in("team_id", h.scope.teamIds).eq("is_active", true) : { data: [], error: null }
+      if (byLoc.error || byTeam.error) return { success: false, error: "Your offices' agents could not be read." }
+      const teamUsers = await agentUsersOf(((byTeam.data ?? []) as Array<{ agent_id: string | null }>).map((t) => t.agent_id).filter((x): x is string => !!x))
+      if (teamUsers === null) return { success: false, error: "Your offices' agents could not be read." }
+      const r = await rowsFor([...new Set([...((byLoc.data ?? []) as Array<{ id: string }>).map((u) => u.id).filter((x) => x !== viewer.userId), ...teamUsers])])
+      if (!r.ok) return { success: false, error: `Your offices' pieces could not be read (${r.error}).` }
+      oversight = r.rows
     }
   }
-  return { success: true, asPrincipal: ((mine.data ?? []) as any[]).filter((r) => !!readDelegation(r.metadata)).map(shape), asPreparer, asTeamLead, canPrepareFor }
+  // RECEIPTS — the real published / sent evidence of every piece shown (social_posts by the piece; the newsletter rail by the
+  // ids the piece recorded, with its newsletter_sends delivery rows). A refused read is said, never shown as "nothing sent".
+  const all = [...mine.rows, ...prep.rows, ...lead, ...oversight]
+  const ids = [...new Set(all.map((r) => String(r.id)))]
+  const nlIds = [...new Set(all.flatMap((r) => ((readDelegation(r.metadata)?.sends as Array<Record<string, any>> | undefined) ?? []).map((s) => String(s.newsletter_id))))]
+  const empty = { data: [] as Array<Record<string, any>>, error: null as { message: string } | null }
+  const posts = ids.length ? await svc.from("social_posts").select("id, platform, status, published_at, external_post_id, error_message, post_brief").eq("brokerage_id", B).in("post_brief->>delegation_asset_id", ids) : empty
+  const nls = nlIds.length ? await svc.from("newsletter_campaigns").select("id, status, send_date, defer_reason").eq("brokerage_id", B).in("id", nlIds) : empty
+  const nlSends = nlIds.length ? await svc.from("newsletter_sends").select("campaign_id, status").eq("brokerage_id", B).in("campaign_id", nlIds) : empty
+  const receiptsError: string | null = posts.error?.message ?? nls.error?.message ?? nlSends.error?.message ?? null
+  const receiptsOf = (r: Record<string, any>) => {
+    const d = readDelegation(r.metadata)!
+    const out: Array<{ channel: string; ref: string; status: string; at: string | null; delivered: number | null; note: string | null }> = []
+    for (const p of (posts.data ?? []) as Array<Record<string, any>>) if (isObj(p.post_brief) && p.post_brief.delegation_asset_id === r.id) out.push({ channel: `social:${p.platform}`, ref: p.id, status: p.status, at: p.published_at ?? null, delivered: null, note: p.status === "published" ? (p.external_post_id ? `posted (${p.external_post_id})` : "posted") : p.error_message ?? null })
+    for (const s of (Array.isArray(d.sends) ? (d.sends as Array<Record<string, any>>) : [])) {
+      const n = ((nls.data ?? []) as Array<Record<string, any>>).find((x) => x.id === s.newsletter_id)
+      const sent = ((nlSends.data ?? []) as Array<Record<string, any>>).filter((x) => x.campaign_id === s.newsletter_id && ["sent", "delivered", "opened", "clicked"].includes(String(x.status))).length
+      out.push({ channel: "email:newsletter", ref: String(s.newsletter_id), status: n?.status ?? "unknown", at: n?.send_date ?? null, delivered: n ? sent : null, note: n?.defer_reason ?? null })
+    }
+    return out
+  }
+  const shape = (r: Record<string, any>) => {
+    const d = readDelegation(r.metadata)!
+    const fp = marketingAssetFingerprint(r)
+    return {
+      id: r.id, name: r.asset_name, type: r.asset_type, kind: kindOf(r, d), previewText: r.preview_text, assetUrl: r.asset_url, thumbnailUrl: r.thumbnail_url, approvalStatus: r.approval_status,
+      state: d.state, principalUserId: d.principal_user_id, preparedBy: d.preparer_name ?? "office staff", publicAttribution: (isObj(r.brand) ? r.brand.public_attribution : null) ?? d.delivery_identity,
+      agentApprovedThisVersion: delegatedApprovalProgress(d, fp, ["agent"]).missing.length === 0, lastReason: [...(d.history ?? [])].reverse().find((h) => h.reason)?.reason ?? null, updatedAt: r.updated_at,
+      listingId: r.listing_id ?? null, campaignId: r.campaign_id ?? null, source: r.source_table ? { table: r.source_table, id: r.source_id } : null,
+      history: (d.history ?? []).map((h) => ({ at: h.at, by: h.by, event: h.event, reason: h.reason ?? null, version: h.fingerprint ?? null })),
+      receipts: receiptsOf(r), receiptsError,
+    }
+  }
+  const q = String(filters.q ?? "").trim().toLowerCase()
+  const keep = (r: Record<string, any>) => {
+    const d = readDelegation(r.metadata)!
+    if (filters.agentUserId && r.agent_user_id !== filters.agentUserId) return false
+    if (filters.kind && kindOf(r, d) !== filters.kind && r.asset_type !== filters.kind) return false
+    if (filters.state && d.state !== filters.state) return false
+    if (filters.listingId && r.listing_id !== filters.listingId) return false
+    if (filters.campaignId && r.campaign_id !== filters.campaignId) return false
+    if (q && !`${r.asset_name ?? ""} ${r.preview_text ?? ""}`.toLowerCase().includes(q)) return false
+    return true
+  }
+  const out = (rows: Array<Record<string, any>>) => rows.filter(keep).map(shape)
+  return { success: true, asPrincipal: out(mine.rows), asPreparer: out(prep.rows), asTeamLead: out(lead), asOversight: out(oversight), canPrepareFor }
 }
 
 /** The tenant's configured review (D20) — written only by a seat with the tenant's aggregated (leadership) view. */
