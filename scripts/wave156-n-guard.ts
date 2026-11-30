@@ -282,7 +282,9 @@ async function sectionB() {
     check(`POS · the same contact: a ${p} (servicing) text is still permitted by the representation`, r.allowed === true, r)
   }
   const unstated = await ask(undefined)
-  check("POS · an UNSTATED purpose keeps the previous behavior (servicing is never cut off by a caller that did not say)", unstated.allowed === true, unstated)
+  // WAVE 157 (157R.1, owner ruling D11 round 2): an UNSTATED purpose is never the permissive one — it gets the promotional
+  // treatment; every production SMS caller now states its purpose (scripts/wave157-r1-guard.ts §D enumerates them).
+  check("NEG · an UNSTATED purpose is treated as promotional: the representation does not stand in (wave 157 D11)", unstated.allowed === false, unstated)
   const none = await ask("transactional", contact(), {})
   check("CONTROL · with no agreement and no consent, even a servicing text is refused (the representation is what carried it)", none.allowed === false, none)
   const consented = await ask("campaign", contact({ tcpa_consent: true }))
@@ -291,8 +293,8 @@ async function sectionB() {
   check("CONTROL · an SMS opt-out still blocks a servicing text (opt-out honored on every purpose)", optedOut.allowed === false, optedOut)
 
   const ar = await quiet(() => load("lib/kernel/compliance/active-representation.ts"))
-  check("the pure rule: campaign is never covered; conversation / update / transactional / unstated are",
-    typeof ar.representationConsentCovers === "function" && ar.representationConsentCovers("campaign") === false && ["conversation", "update", "transactional", undefined].every((p) => ar.representationConsentCovers(p) === true))
+  check("the pure rule: campaign and an UNSTATED purpose are never covered (wave 157 D11); conversation / update / transactional are",
+    typeof ar.representationConsentCovers === "function" && ar.representationConsentCovers("campaign") === false && ar.representationConsentCovers(undefined) === false && ["conversation", "update", "transactional"].every((p) => ar.representationConsentCovers(p) === true))
   const kernel = stripComments(raw("lib/kernel/compliance.ts"))
   const rule = (src: string) => /representationConsentCovers\(\s*params\.channelPurpose\s*\)\s*&&\s*\(await hasActiveRepresentation\(/.test(src)
   check("the kernel content gate (Gate 2) asks the same rule before treating representation as consent (stripped source)", rule(kernel))

@@ -126,7 +126,7 @@ export async function sendInboundSmsReply(
     const { dispatchSms } = await import("@/lib/providers/dispatch")
     const r = await dispatchSms({
       brokerageId: p.brokerageId, contactId: p.contactId, to: phone, message: p.text,
-      managerKey: "ai_isa", systemSource: "ai_isa_inbound_reply",
+      managerKey: "ai_isa", systemSource: "ai_isa_inbound_reply", channelPurpose: "conversation", // D11 (157R.1): a reply inside the person's own live thread
       ledger: { reasonCode: "CONVERSATION_RESPONSE", reasonDetail: "answering a text the person sent", cycle: `inbound-reply:${p.recordId}` },
       metadata: { in_reply_to: p.recordId },
     })

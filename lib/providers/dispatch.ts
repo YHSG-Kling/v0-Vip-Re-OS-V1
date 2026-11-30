@@ -676,6 +676,17 @@ export function channelPurposeFor(p: { channelPurpose?: ChannelPurpose; systemSo
     : "conversation")
 }
 
+/**
+ * PURE. WAVE 157 (lane 157R.1, owner ruling D11 + integrator round 2): the purpose a TEXT is judged under. The caller's stated
+ * purpose, else "campaign" — an UNSTATED purpose is NEVER the permissive one (it needs the consent a promotional send needs; a
+ * signed representation agreement does not stand in for it). The systemSource inference above stays the EMAIL assembler's
+ * (footer / unsubscribe), not a consent decision. Every production SMS caller states its purpose (scripts/wave157-r1-guard.ts
+ * enumerates them); a new caller that forgets is treated as promotional, never as a conversation.
+ */
+export function smsChannelPurpose(p: { channelPurpose?: ChannelPurpose }): ChannelPurpose {
+  return p.channelPurpose ?? "campaign"
+}
+
 // ─── EMAIL ────────────────────────────────────────────────────────────────────
 
 export interface DispatchEmailParams extends DispatchActorContext {
@@ -1062,7 +1073,7 @@ export async function dispatchSms(params: DispatchSmsParams): Promise<DispatchRe
       const complianceResult = await evaluateOutboundCompliance({
         contact: recipient,
         channel: "sms",
-        content: params.message, channelPurpose: channelPurposeFor(params), // 156N via 156M: a campaign text never rides a representation as consent
+        content: params.message, channelPurpose: smsChannelPurpose(params), // 156N via 156M: a campaign text never rides a representation as consent; 157R.1: unstated → campaign
         actorContext: {
           brokerageId: params.brokerageId,
           // ONE ISA predicate (lib/kernel/action-ledger.ts isAiIsaSystemSource — ghost_recovery and
@@ -1095,7 +1106,7 @@ export async function dispatchSms(params: DispatchSmsParams): Promise<DispatchRe
     // service-delivery box included). A CAMPAIGN text asks more: does a recorded consent naming SMS cover a MARKETING
     // purpose? Answered by the ONE consent-scope reader (consentScopeFor → answerConsentQuestion, the reader the arbiter
     // already uses), never a sibling. A transactional send is outside this gate (recipient-initiated, its own contract).
-    if (params.contactId && params.transactional !== true && channelPurposeFor(params) === "campaign") {
+    if (params.contactId && params.transactional !== true && smsChannelPurpose(params) === "campaign") {
       const { consentScopeFor, answerConsentQuestion } = await import("@/lib/kernel/compliance/require-contact-consent")
       const scope = await consentScopeFor(supabase, { brokerageId: params.brokerageId, contactId: params.contactId })
       const answer = answerConsentQuestion(scope, { channel: "sms", purpose: params.consentPurpose ?? "real_estate_services" })

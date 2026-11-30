@@ -172,6 +172,7 @@ export async function sendBirthdayMessage(contactId: string, opts?: TouchpointAc
     to: contact.phone,
     message,
     systemSource: "lifetime_touchpoints",
+    channelPurpose: "campaign", // D11 (157R.1): a scheduled birthday touch — not a conversation (PENDING COUNSEL)
     contactId,
     metadata: { touchpoint: "birthday" },
     ledger: touchLedger(opts, `birthday:${new Date().toISOString().slice(0, 4)}`),

@@ -276,7 +276,7 @@ export async function buildPlatformProspectTools(ctx: PlatformProspectToolContex
           const sent = await dispatchSms({
             to: ctx.phone, brokerageId: rep.brokerageId, userId: rep.userId,
             message: `${ctx.brand.name}: here's your signup link for the free trial — ${url} . Reply STOP to opt out.`,
-            transactional: true, systemSource: "platform_prospect_signup_link",
+            transactional: true, systemSource: "platform_prospect_signup_link", channelPurpose: "transactional", // D11: the link the person just asked for
           })
           if (!sent.success) return { success: false, error: sent.error ?? "Text could not be sent — offer to email it instead." }
         } else {
