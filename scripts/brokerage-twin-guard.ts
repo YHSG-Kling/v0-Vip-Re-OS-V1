@@ -301,11 +301,23 @@ console.log("\nH. wiring — one read, not six")
     const refusing = makeClient({}, { refuse: new Set(["transactions", "agent_relationships", "ai_tool_usage", "vendor_usage_tracking", "agent_action_ledger", "vendor_invoices", "referral_payouts", "vendor_payouts"]) })
     const r1 = await cm!(refusing as any, A, null)
     check("H7 the economic seam answers 0¢ (measured) on an empty ledger and null (unmeasured, refusal named) on a refused one — never a fake margin", r0.cents === 0 && /economic-graph/.test(r0.source) && r1.cents === null && /unmeasured/.test(r1.source) && /refused/.test(r1.source), JSON.stringify({ r0, r1 }))
-    const { twin } = await buildBrokerageTwin(A, NOW, { svc: makeClient(world()) as any, capacityFor: fakeCapacity, competencyFor: fakeCompetency, persist: false })
+    // THE COST ROWS THIS BLOCK HANDS THE SEAM ARE DATED AT THE RUN. The registered seam is loadEconomicGraph's default
+    // window — the CALENDAR YEAR TO DATE on the real clock (Jan 1 00:00 UTC → now); it is not handed the twin's `now`.
+    // world() dates its two cost rows 2 and 60 days before the fixed NOW (2026-10-05), so they were inside that window
+    // only from the day the later one stopped being "in the future" until 2026-12-31: measured with a shifted clock, this
+    // check went red at 2027-01-01T00:30Z (cents 0 where −1150 was expected) and would have stayed red. A cost booked now
+    // is in the year that contains now, whatever the calendar says; the window itself is asserted as a rule below.
+    const costsDatedAt = (at: string) => ({ ...world(), ai_tool_usage: world().ai_tool_usage.map((r) => ({ ...r, created_at: at })) })
+    const { twin } = await buildBrokerageTwin(A, NOW, { svc: makeClient(costsDatedAt(new Date().toISOString())) as any, capacityFor: fakeCapacity, competencyFor: fakeCompetency, persist: false })
     // The fixture's only ledger rows are tenant-borne ai_tool_usage costs (no commission rows) → the
     // YTD margin is MINUS their sum, derived from the fixture rather than pinned.
     const fixtureCost = world().ai_tool_usage.filter((r) => r.brokerage_id === A).reduce((a, r) => a + r.cost_cents, 0)
     check("H7 with the module loaded the twin's economic.contributionMargin reads 'present' through the registered seam (no seams option passed): −Σ tenant-borne cost rows", twin.economic.contributionMargin.status === "present" && twin.economic.contributionMargin.cents === -fixtureCost && fixtureCost > 0, JSON.stringify({ cm: twin.economic.contributionMargin, blind: twin.blindSpots }))
+    const lastYearEnd = new Date(Date.UTC(new Date().getUTCFullYear(), 0, 1) - 1).toISOString()
+    const lastYear = await cm!(makeClient(costsDatedAt(lastYearEnd)) as any, A, null)
+    check("H7 THE YEAR-TO-DATE RULE, through the same seam: the same cost rows dated in the last millisecond of LAST year are not this year's margin — 0¢, and measured (not a refusal)", lastYear.cents === 0 && !/unmeasured/.test(lastYear.source), JSON.stringify(lastYear))
+    const thisYear = await cm!(makeClient(costsDatedAt(new Date().toISOString())) as any, A, null)
+    check("H7 POSITIVE CONTROL: dated at the run, the same rows ARE this year's margin (−Σ) — the seam reads the year, it does not ignore the ledger", thisYear.cents === -fixtureCost, JSON.stringify(thisYear))
   }
   const ccSrc = src("lib/kernel/command-center.ts")
   check("H8 the Command Center loads economic-graph + missions (lazily, settled, degrading) BEFORE buildBrokerageTwin, and feeds the built twin to syncMissionProgressFromTwin", ccSrc.indexOf("Promise.allSettled([import(") < ccSrc.indexOf("buildBrokerageTwin(brokerageId") && ccSrc.includes('import("@/lib/kernel/economic-graph")') && ccSrc.includes('import("@/lib/kernel/missions")') && ccSrc.includes("syncMissionProgressFromTwin("))
