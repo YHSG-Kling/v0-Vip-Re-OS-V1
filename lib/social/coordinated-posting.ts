@@ -644,11 +644,12 @@ async function reconcileLedgerRow(svc: Svc, row: Record<string, any>, post: Reco
     catch (e) { verdict = { kind: "indeterminate", why: e instanceof Error ? e.message : String(e) } }
   }
   const stamp = now.toISOString()
+  // THE LEDGER IS SETTLED BY THE ONE SETTLER (lib/outcomes/reconciliation-ledger.ts settleUnknownActionFromEvidence) — never here.
+  const { settleUnknownActionFromEvidence } = await import("@/lib/outcomes/reconciliation-ledger")
   if (verdict.kind === "found") {
-    const { data: upd, error: upErr } = await svc.from("agent_action_ledger").update({ status: "executed", outcome: "reconciled_provider_found", provider_ref: verdict.providerRef, error: null, settled_at: stamp, updated_at: stamp })
-      .eq("id", row.id).eq("brokerage_id", row.brokerage_id).eq("status", row.status).select("id")
-    if (upErr) { errors.push(`${row.id}: settle refused (${upErr.message})`); return { outcome: "skipped" } }
-    if (!Array.isArray(upd) || upd.length !== 1) return { outcome: "skipped" }
+    const st = await settleUnknownActionFromEvidence(svc, { brokerageId: String(row.brokerage_id), ledgerId: String(row.id), fromStatus: String(row.status), outcome: "reconciled_provider_found", providerRef: verdict.providerRef, error: null, now })
+    if (!st.ok) { errors.push(`${row.id}: settle refused (${st.error})`); return { outcome: "skipped" } }
+    if (!st.settled) return { outcome: "skipped" }
     const { error: pErr } = await svc.from("social_posts").update({ status: "published", published_at: stamp, external_post_id: verdict.providerRef, error_message: null, updated_at: stamp }).eq("id", post.id).eq("brokerage_id", row.brokerage_id)
     if (pErr) errors.push(`${post.id}: published state not saved (${pErr.message})`)
     const { error: lErr } = await svc.from("social_publish_log").insert({ social_post_id: post.id, brokerage_id: row.brokerage_id, platform: post.platform, account_id: post.social_account_id, campaign_id: post.marketing_campaign_id ?? null, publish_status: "published", external_post_id: verdict.providerRef, published_at: stamp, provider_response: { reconciled: true, ledger_id: row.id }, created_at: stamp })
@@ -656,10 +657,9 @@ async function reconcileLedgerRow(svc: Svc, row: Record<string, any>, post: Reco
     return { outcome: "found", providerRef: verdict.providerRef }
   }
   if (verdict.kind === "absent") {
-    const { data: upd, error: upErr } = await svc.from("agent_action_ledger").update({ status: "failed", outcome: "reconciled_absent", error: "the provider shows no such post — released for one retry under the same key", settled_at: stamp, updated_at: stamp })
-      .eq("id", row.id).eq("brokerage_id", row.brokerage_id).eq("status", row.status).select("id")
-    if (upErr) { errors.push(`${row.id}: release refused (${upErr.message})`); return { outcome: "skipped" } }
-    if (!Array.isArray(upd) || upd.length !== 1) return { outcome: "skipped" }
+    const st = await settleUnknownActionFromEvidence(svc, { brokerageId: String(row.brokerage_id), ledgerId: String(row.id), fromStatus: String(row.status), outcome: "reconciled_absent", error: "the provider shows no such post — released for one retry under the same key", now })
+    if (!st.ok) { errors.push(`${row.id}: release refused (${st.error})`); return { outcome: "skipped" } }
+    if (!st.settled) return { outcome: "skipped" }
     return { outcome: "released" }
   }
   const why = `Outcome unknown — check the destination: the provider could not confirm whether this posted (${verdict.why}). Held for a person; it will not be re-sent automatically.`
@@ -881,21 +881,22 @@ export async function settleHeldPublishByPerson(svc: Svc, actor: CoordinatedActo
   if (!open) return { ok: false, error: "This post is not waiting on a check — nothing was changed." }
   const stamp = now.toISOString()
   const attestation = { kind: "person_attested", by_user_id: actor.userId, at: stamp, finding: input.finding, reference: ref, provider_confirmed: false }
+  // The ledger row is settled by THE ONE SETTLER of unknown rows (lib/outcomes/reconciliation-ledger.ts), with the attestation.
+  const { settleUnknownActionFromEvidence } = await import("@/lib/outcomes/reconciliation-ledger")
+  const detail = { ...((open.detail as Record<string, unknown> | null) ?? {}), attestation }
   if (input.finding === "live") {
-    const { data: upd, error: uErr } = await svc.from("agent_action_ledger").update({ status: "executed", outcome: "attested_live_by_person", provider_ref: ref, error: null, detail: { ...((open.detail as Record<string, unknown> | null) ?? {}), attestation }, settled_at: stamp, updated_at: stamp })
-      .eq("id", open.id).eq("brokerage_id", actor.brokerageId).eq("status", open.status).select("id")
-    if (uErr) return { ok: false, error: "The answer could not be recorded — nothing was changed." }
-    if (!Array.isArray(upd) || upd.length !== 1) return { ok: false, error: "This post was settled a moment ago — nothing was changed." }
+    const st = await settleUnknownActionFromEvidence(svc, { brokerageId: actor.brokerageId, ledgerId: String(open.id), fromStatus: String(open.status), outcome: "attested_live_by_person", providerRef: ref, error: null, detail, now })
+    if (!st.ok) return { ok: false, error: "The answer could not be recorded — nothing was changed." }
+    if (!st.settled) return { ok: false, error: "This post was settled a moment ago — nothing was changed." }
     const { error: postErr } = await svc.from("social_posts").update({ status: "published", published_at: stamp, external_post_id: ref, error_message: `Recorded as live by a person (attested, not confirmed by the provider): ${ref}`, updated_at: stamp }).eq("id", p.id).eq("brokerage_id", actor.brokerageId)
     if (postErr) console.error(`[coordinated-posting] attested post ${p.id}: published state not saved (${postErr.message})`)
     const { error: logErr } = await svc.from("social_publish_log").insert({ social_post_id: p.id, brokerage_id: actor.brokerageId, platform: p.platform, account_id: p.social_account_id, campaign_id: p.marketing_campaign_id ?? null, publish_status: "published", external_post_id: ref, published_at: stamp, provider_response: { attested_by_person: true, attested_by: actor.userId, ledger_id: open.id }, created_at: stamp })
     if (logErr) console.error(`[coordinated-posting] attested post ${p.id}: receipt not recorded (${logErr.message})`)
     return { ok: true, outcome: "recorded_live", reference: ref as string }
   }
-  const { data: upd, error: uErr } = await svc.from("agent_action_ledger").update({ status: "failed", outcome: "attested_absent_by_person", error: "a person checked the destination and found no post — released for one retry under the same key", detail: { ...((open.detail as Record<string, unknown> | null) ?? {}), attestation }, settled_at: stamp, updated_at: stamp })
-    .eq("id", open.id).eq("brokerage_id", actor.brokerageId).eq("status", open.status).select("id")
-  if (uErr) return { ok: false, error: "The answer could not be recorded — nothing was changed." }
-  if (!Array.isArray(upd) || upd.length !== 1) return { ok: false, error: "This post was settled a moment ago — nothing was changed." }
+  const st = await settleUnknownActionFromEvidence(svc, { brokerageId: actor.brokerageId, ledgerId: String(open.id), fromStatus: String(open.status), outcome: "attested_absent_by_person", error: "a person checked the destination and found no post — released for one retry under the same key", detail, now })
+  if (!st.ok) return { ok: false, error: "The answer could not be recorded — nothing was changed." }
+  if (!st.settled) return { ok: false, error: "This post was settled a moment ago — nothing was changed." }
   const { error: postErr } = await svc.from("social_posts").update({ status: "scheduled", scheduled_for: stamp, error_message: "A person checked the destination and found no post — it will be sent once more.", updated_at: stamp }).eq("id", p.id).eq("brokerage_id", actor.brokerageId)
   if (postErr) return { ok: false, error: "The retry could not be scheduled — the post stays held." }
   return { ok: true, outcome: "retry_once" }
