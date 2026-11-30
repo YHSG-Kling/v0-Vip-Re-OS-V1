@@ -687,8 +687,12 @@ export async function runVersiumContactLeg(
   }
   try {
     const { appendVersiumContact, appendVersiumDemographics } = await import("@/lib/external/versium-client")
-    const r = await appendVersiumContact(req.identity, outputs, { call: deps.call })
+    // WAVE 157 (157K): concurrent appends for the SAME person in the SAME tenant collapse into ONE charged request — a joiner gets the
+    // answer and books nothing (the first caller's meter below books the one charge).
+    const flight = await chargedSingleFlight(`versium_contact|${req.brokerageId}|${JSON.stringify(req.identity)}|${outputs.join(",")}`, async () => await appendVersiumContact(req.identity, outputs, { call: deps.call }))
+    const r = flight.value
     if (r.skipped) return { answered: false, emails: [], phones: [], cost: 0, skipped: r.skipped, ...none }
+    if (flight.joined) return { answered: r.matched, emails: r.emails, phones: r.phones, cost: 0, skipped: "joined_in_flight: the same append was already being bought for this person — answered from it, nothing charged twice", ...none }
     const meterFn = deps.meter
       ?? ((m: import("@/lib/vendor-governance/meter-vendor").MeterVendorInput) => import("@/lib/vendor-governance/meter-vendor").then((v) => v.meterVendorSpend(m)))
     // Wave 96 (lane 96B): the booking's answer is READ. meterVendorSpend resolves `false` when the row
@@ -1547,7 +1551,7 @@ export function decideBatchDataAccess(
  */
 export async function resolveBatchDataAccess(
   req: { brokerageId?: string | null; purpose: PropertyLookupPurpose; afterRentcastMiss?: RentcastMissReason | null },
-  deps: { policy?: PropertyLookupPolicy } = {},
+  deps: { policy?: PropertyLookupPolicy; /** wave 157 (157K) @proofSeam — defaults to PROVIDER_ACTIVATION (a reviewed declaration). */ activation?: Partial<Record<string, { state: string }>> } = {},
 ): Promise<BatchDataAccess> {
   // Wave 93 (lane 93B): a valuation FALLBACK with an accepted miss reads the tier like any billed reach.
   const fallbackRead = req.purpose === "valuation" && !!req.afterRentcastMiss
@@ -1557,7 +1561,17 @@ export async function resolveBatchDataAccess(
     return decideBatchDataAccess(req, deps.policy ?? { batchDataTier: "off", batchDataOptedIn: false })
   }
   const policy = deps.policy ?? (await readProductionPolicy(req.brokerageId ?? ""))
-  return decideBatchDataAccess(req, policy)
+  const decided = decideBatchDataAccess(req, policy)
+  // WAVE 157 (157K, ratified D04 "no dormant provider left in a fallback"): THE ONE BatchData gate also asks the chooser's account
+  // step. Every billed PLATFORM purpose it admits (acquisition pulls incl. the enrichment drain's property-dataset step, the skip trace,
+  // the valuation backup) is refused while the platform BatchData account is not licensed for activation (PROVIDER_ACTIVATION.batchdata).
+  // DNC is not reached here (it returned above): it is a COMPLIANCE scrub BatchData alone sells, kept as the provider's unique capability.
+  // A tenant's OWN BatchData account is a separate door (lib/providers/tenant-provider-connections.ts) and is untouched.
+  if (decided.allowed && !isPlatformProviderLicensed("batchdata", deps.activation)) {
+    const state = (deps.activation ?? (PROVIDER_ACTIVATION as unknown as Record<string, { state: string }>)).batchdata?.state ?? "unknown"
+    return { allowed: false, purpose: req.purpose, reason: `the platform BatchData account is ${state} — not licensed for paid activation, never a fallback (D04); nothing is bought` }
+  }
+  return decided
 }
 
 /**
@@ -1812,6 +1826,19 @@ export const PROVIDER_ACTIVATION: Readonly<Record<ScorecardProvider, ProviderAct
 // ═════════════════════════════════════════════════════════════════════════════
 
 export type PrePullStage = "reuse_own_record" | "already_purchased" | "free_count" | "nothing_found" | "held" | "keep_raw_evidence" | "buy"
+  // wave 157 (157K): a request whose subject belongs to another tenant, or that names no tenant, is REFUSED (not merely held)
+  | "refused"
+
+/**
+ * WAVE 157 (lane 157K, ratified D04 / D27 — "before ANY paid request: cached usable answer; same-tenant subject identity; a previously
+ * purchased record; source currentness; jurisdiction; provider account owner; quota; contracted right; marginal value"). THE ORDER the
+ * one chooser asks its questions in — a decision names the FIRST check that stopped it (`failedCheck`), so two failing checks always
+ * report the earlier one. Each check is asked only when the caller supplies its input (an absent input is "not_asked" in `checks`).
+ * The wave-156 stages keep their places inside this order: the free count beside the prior purchase, the budget beside the quota,
+ * identity strength just before the plan.
+ */
+export const PRE_PULL_CHECK_ORDER = ["cached_answer", "same_tenant_subject", "prior_purchase", "source_currentness", "jurisdiction", "account_owner", "quota", "contracted_right", "marginal_value"] as const
+export type PrePullCheck = (typeof PRE_PULL_CHECK_ORDER)[number]
 
 export interface PrePullNeed {
   capability: ProviderCapability
@@ -1836,6 +1863,29 @@ export interface PrePullNeed {
   health?: Partial<Record<ContactDataProvider, CapabilityProviderHealth | null>>
   /** Activation per provider — defaults to PROVIDER_ACTIVATION (a reviewed declaration, never a runtime flag). */
   activation?: Partial<Record<string, { state: string }>>
+  // ── wave 157 (157K): the remaining checks of PRE_PULL_CHECK_ORDER. Each is asked only when supplied. ──
+  /** The SESSION's tenant (never a body value). null = a tenant-less paid request → refused. */
+  requestTenantId?: string | null
+  /** The tenant the subject row belongs to (a person / contact / lead). A different tenant → refused: never another tenant's subject. */
+  subjectTenantId?: string | null
+  /** A prior purchase of THIS subject: who paid, how old, how long it stays usable. A platform-paid PUBLIC property fact is reusable by
+   *  any tenant; a person / tenant-private record only by the tenant that bought it (another tenant's purchase is never reused). */
+  priorPurchase?: { tenantId: string | null; ageDays: number | null; ttlDays: number; scope: "public_property" | "tenant_private" } | null
+  /** How current the answer must be vs how far the provider's own data lags (null lag = unknown → held; never bought as "current"). */
+  currentness?: { requiredWithinDays: number; providerLagDays: number | null }
+  /** The subject's jurisdiction (two-letter state) and the states where this capability cannot answer truthfully (e.g. non-disclosure
+   *  sale prices). Unknown state → held. */
+  jurisdiction?: { state: string | null; restricted?: readonly string[]; why?: string }
+  /** Whose provider account would be charged. "tenant" = the tenant's OWN connected account (its terms, its bill) — the platform
+   *  activation does not apply, but an active connection must exist. "platform" (default) = PROVIDER_ACTIVATION governs. */
+  accountOwner?: "platform" | "tenant"
+  tenantConnection?: { active: boolean } | null
+  /** Requests left under the provider ceiling (RentCast's platform cutoff, a plan's included calls). null = unreadable → held. */
+  quota?: { remaining: number | null }
+  /** Does a contracted right cover THIS use (storage on the tenant record / outreach / AI processing)? false or null (unknown) → held. */
+  contractedRight?: boolean | null
+  /** What answering is worth to the decision (USD). Below the planned purchase → held; the cheaper truth is to not buy. */
+  marginalValueUsd?: number | null
 }
 
 export interface PrePullDecision {
@@ -1845,37 +1895,93 @@ export interface PrePullDecision {
   /** Material fields still missing after the plan (a supplement's gap, or everything when nothing is bought). */
   gap: string[]
   reasons: string[]
+  /** wave 157 (157K): the FIRST check of PRE_PULL_CHECK_ORDER that stopped the purchase (null = nothing stopped it, or a $0 answer). */
+  failedCheck: PrePullCheck | null
+  /** wave 157 (157K): every check, in order, with its verdict — the receipt of what was asked before any spend. */
+  checks: Array<{ check: PrePullCheck; verdict: "pass" | "fail" | "not_asked" }>
 }
 
 /**
- * PURE — the pre-pull waterfall for ONE subject. Deterministic; reads no network and spends nothing. Product reader:
- * runVersiumContactLeg above (its rights step).
- * @proofSeam kept exported for scripts/wave156-g-provider-economics-guard.ts §E, which drives every stage of the waterfall directly
+ * PURE — the pre-pull waterfall for ONE subject. Deterministic; reads no network and spends nothing. Product readers:
+ * runVersiumContactLeg above (its rights step) and, wave 157, the PeopleData transport's license step
+ * (lib/external/peopledata-client.ts peopleDataHold) — so a dormant provider is refused by the SAME chooser at every door.
+ * @proofSeam kept exported for scripts/wave156-g-provider-economics-guard.ts §E and scripts/wave157-k-guard.ts §A, which drive every
+ * stage and the order directly
  */
 export function decidePrePull(n: PrePullNeed): PrePullDecision {
   const maxAge = n.maxAgeDays ?? 180
   const held = n.held ?? {}
   const missing = n.materialFields.filter((f) => { const h = held[f]; return !(h && h.verified && h.ageDays !== null && h.ageDays <= maxAge) })
-  const out = (stage: PrePullStage, reasons: string[], buy: PrePullDecision["buy"] = [], gap: string[] = missing): PrePullDecision => ({ stage, buy, gap, reasons })
+  const checks: PrePullDecision["checks"] = PRE_PULL_CHECK_ORDER.map((check) => ({ check, verdict: "not_asked" as const }))
+  const mark = (c: PrePullCheck, v: "pass" | "fail") => { checks[PRE_PULL_CHECK_ORDER.indexOf(c)].verdict = v }
+  const out = (stage: PrePullStage, reasons: string[], buy: PrePullDecision["buy"] = [], gap: string[] = missing, failedCheck: PrePullCheck | null = null): PrePullDecision => {
+    if (failedCheck) mark(failedCheck, "fail")
+    return { stage, buy, gap, reasons, failedCheck, checks }
+  }
+  // 1. a cached usable answer (our own verified record, inside its age window) — asked first, always.
+  mark("cached_answer", "pass")
   if (missing.length === 0) return out("reuse_own_record", [`every material field is already in our own verified record within ${maxAge} days — $0 pull`])
-  if (n.alreadyPurchased) return out("already_purchased", ["this subject was already purchased inside its window — reuse that result; the same subject is never bought twice"])
+  // 2. same-tenant subject identity
+  if (n.requestTenantId !== undefined || n.subjectTenantId !== undefined) {
+    if (!n.requestTenantId) return out("refused", ["no tenant on the request — a paid lookup is never made unattributed (§4)"], [], missing, "same_tenant_subject")
+    if (n.subjectTenantId !== undefined && n.subjectTenantId !== n.requestTenantId) return out("refused", ["the subject belongs to another tenant — never looked up, bought or reused across tenants"], [], missing, "same_tenant_subject")
+    mark("same_tenant_subject", "pass")
+  }
+  // 3. a previously purchased record
+  if (n.alreadyPurchased) { mark("prior_purchase", "pass"); return out("already_purchased", ["this subject was already purchased inside its window — reuse that result; the same subject is never bought twice"]) }
+  if (n.priorPurchase) {
+    const p = n.priorPurchase
+    const fresh = p.ageDays !== null && p.ageDays <= p.ttlDays
+    const ours = p.scope === "public_property" || (!!n.requestTenantId && p.tenantId === n.requestTenantId)
+    mark("prior_purchase", "pass")
+    if (fresh && ours) return out("already_purchased", [`already purchased ${p.ageDays} day(s) ago (usable for ${p.ttlDays}) — reused at $0${p.scope === "public_property" ? " (a public property fact)" : " by the tenant that bought it"}`])
+  }
   if (n.freeCount?.available && n.freeCount.count === null) return out("free_count", ["the provider offers a free count / cached summary — ask it first; nothing is downloaded or charged by a count"])
   if (n.freeCount?.available && n.freeCount.count === 0) return out("nothing_found", ["the free count found no records — nothing to buy"])
-  const activation = n.activation ?? (PROVIDER_ACTIVATION as unknown as Record<string, { state: string }>)
+  // 4. source currentness
+  if (n.currentness) {
+    const c = n.currentness
+    if (c.providerLagDays === null) return out("held", ["the provider's data age is unknown — never bought and shown as current"], [], missing, "source_currentness")
+    if (c.providerLagDays > c.requiredWithinDays) return out("held", [`the provider's data lags ${c.providerLagDays} day(s); the question needs ${c.requiredWithinDays} — it cannot answer as current as needed`], [], missing, "source_currentness")
+    mark("source_currentness", "pass")
+  }
+  // 5. jurisdiction
+  if (n.jurisdiction) {
+    const st = (n.jurisdiction.state ?? "").trim().toUpperCase()
+    if (!/^[A-Z]{2}$/.test(st)) return out("held", ["the subject's jurisdiction (state) is unknown — the rules that apply cannot be named, so nothing is bought"], [], missing, "jurisdiction")
+    if ((n.jurisdiction.restricted ?? []).map((s) => s.toUpperCase()).includes(st)) return out("held", [`${st}: ${n.jurisdiction.why ?? "this capability cannot answer truthfully in this jurisdiction"} — nothing is bought`], [], missing, "jurisdiction")
+    mark("jurisdiction", "pass")
+  }
+  // 6. provider account owner (the platform's activation, or the tenant's own connected account)
+  const tenantOwned = n.accountOwner === "tenant"
+  if (tenantOwned && !n.tenantConnection?.active) return out("held", ["the tenant's own provider account is not connected and active — the platform account is never charged in its place"], [], missing, "account_owner")
+  const activation = tenantOwned ? {} : (n.activation ?? (PROVIDER_ACTIVATION as unknown as Record<string, { state: string }>))
   const only = n.providers ? new Set<string>(n.providers) : null
   const exclude = new Set<string>((CONTACT_PROVIDER_ROUTES[n.capability] ?? []).map((e) => e.provider).filter((p) => only !== null && !only.has(p)))
   const route = routeCapability(n.capability, n.health ?? {}, exclude, activation)
   const notExcluded = route.skipped.filter((s) => !exclude.has(s.provider))
-  if (route.providers.length === 0) return out("held", [`no licensed, healthy provider for ${n.capability} — dormant / held, nothing is bought`, ...notExcluded.map((s) => `${s.provider}: ${s.reason}`)])
-  if (n.budgetAllowed === null) return out("held", ["the budget could not be read — held (fail closed), nothing is bought"])
-  if (n.budgetAllowed === false) return out("held", ["over budget — held, nothing is bought"])
+  if (route.providers.length === 0) return out("held", [`no licensed, healthy provider for ${n.capability} — dormant / held, nothing is bought`, ...notExcluded.map((s) => `${s.provider}: ${s.reason}`)], [], missing, "account_owner")
+  mark("account_owner", "pass")
+  // 7. quota (+ the caller's budget verdict)
+  if (n.quota) {
+    if (n.quota.remaining === null) return out("held", ["the provider ceiling could not be read — held (fail closed), nothing is bought"], [], missing, "quota")
+    if (n.quota.remaining <= 0) return out("held", ["the provider ceiling is reached — held, nothing is bought until the owner raises it or the period rolls over"], [], missing, "quota")
+  }
+  if (n.budgetAllowed === null) return out("held", ["the budget could not be read — held (fail closed), nothing is bought"], [], missing, "quota")
+  if (n.budgetAllowed === false) return out("held", ["over budget — held, nothing is bought"], [], missing, "quota")
+  if (n.quota || n.budgetAllowed !== undefined) mark("quota", "pass")
+  // 8. contracted right
+  if (n.contractedRight !== undefined) {
+    if (n.contractedRight !== true) return out("held", [n.contractedRight === false ? "no contracted right covers this use — held" : "whether a contracted right covers this use is unknown — held until it is read"], [], missing, "contracted_right")
+    mark("contracted_right", "pass")
+  }
   if (n.identitySufficient === false) return out("keep_raw_evidence", ["identity / freshness is insufficient to assert a person — keep the raw evidence; no purchase, no asserted person"])
   const cost = (p: ContactDataProvider) => (CONTACT_PROVIDER_ROUTES[n.capability] ?? []).find((e) => e.provider === p)?.unitCostUsd ?? 0
   const suppliedBy = (p: ContactDataProvider, fields: readonly string[]) => fields.filter((f) => (n.supplies?.[p] ?? fields).includes(f))
   const buy: PrePullDecision["buy"] = []
   let gap = [...missing]
   const first = route.providers.find((p) => suppliedBy(p, gap).length > 0)
-  if (!first) return out("held", [`no licensed provider on the ${n.capability} route supplies ${missing.join(", ")} — held`])
+  if (!first) return out("held", [`no licensed provider on the ${n.capability} route supplies ${missing.join(", ")} — held`], [], missing, "account_owner")
   buy.push({ provider: first, fields: suppliedBy(first, gap), unitCostUsd: cost(first) })
   gap = gap.filter((f) => !buy[0].fields.includes(f))
   const reasons = [`cheapest licensed provider for the missing material fields: ${first} (${buy[0].fields.join(", ")})`, ...notExcluded.map((s) => `${s.provider} skipped — ${s.reason}`)]
@@ -1884,7 +1990,28 @@ export function decidePrePull(n: PrePullNeed): PrePullDecision {
     if (supp) { const f = suppliedBy(supp, gap); buy.push({ provider: supp, fields: f, unitCostUsd: cost(supp) }); gap = gap.filter((x) => !f.includes(x)); reasons.push(`narrow supplement from ${supp} for the verified gap only (${f.join(", ")})`) }
     else reasons.push(`no licensed provider supplies the remaining gap (${gap.join(", ")}) — left missing, never bought from an unlicensed source`)
   }
+  // 9. marginal value
+  if (typeof n.marginalValueUsd === "number") {
+    const planned = Math.round(buy.reduce((s, b) => s + b.unitCostUsd, 0) * 10000) / 10000
+    if (n.marginalValueUsd < planned) return out("held", [`answering is worth $${n.marginalValueUsd} to the decision and would cost $${planned} — not bought`], [], missing, "marginal_value")
+    mark("marginal_value", "pass")
+  }
   return out("buy", reasons, buy, gap)
+}
+
+// ─── WAVE 157 (lane 157K): ONE CHARGED REQUEST PER SUBJECT IN FLIGHT ───────────────────────────────────────────────────────
+// RentCast already joins concurrent asks for one address (lib/property/rentcast.ts rentcastSingleFlight). The other paid legs on this
+// rail had no such join: two concurrent enrichments of the same person each bought the same Versium append. chargedSingleFlight is
+// the rail's join for those legs: the first caller makes the ONE charged request; a caller arriving while it is in flight receives the
+// same answer with `joined: true` and books nothing. Process-local (a separate serverless instance is a published blind spot); the
+// key carries the tenant, so two tenants never share an answer.
+const chargedInFlight = new Map<string, Promise<unknown>>()
+export async function chargedSingleFlight<T>(key: string, charged: () => Promise<T>): Promise<{ value: T; joined: boolean }> {
+  const existing = chargedInFlight.get(key) as Promise<T> | undefined
+  if (existing) return { value: await existing, joined: true }
+  const p = charged()
+  chargedInFlight.set(key, p)
+  try { return { value: await p, joined: false } } finally { chargedInFlight.delete(key) }
 }
 
 /** PURE — is a PLATFORM route to this provider licensed for paid activation? A provider outside PROVIDER_ACTIVATION

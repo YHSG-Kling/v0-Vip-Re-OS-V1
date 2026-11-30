@@ -160,6 +160,13 @@ export async function skipTraceWithPeopleData(params: {
   if (!params.name && !params.phone && !params.email && !params.profileUrl) {
     throw new Error('At least one of name, phone, email, or profileUrl required for skip trace')
   }
+  // WAVE 157 (157K, ratified D04): EVERY PeopleData door (the enrichment drain, raw-record promotion, quick actions, the deal
+  // investigator, contact enrichment, contact validation, the signal re-scrape, the MCP tool, the reverse-trace fallback) ends HERE,
+  // so the chooser's account step is asked HERE, before the platform key is used. A dormant platform PeopleData account makes zero
+  // requests; the door is told why (a thrown error, never a fabricated "no match"). Its unique capability (the person / employment
+  // profile) is kept intact behind the hold: once PROVIDER_ACTIVATION.peopledata is active the same call goes out unchanged.
+  const hold = await peopleDataHold("person_profile")
+  if (hold) throw Object.assign(new Error(`PeopleData held (D04 — not licensed for activation): ${hold}`), { code: "PROVIDER_HELD" })
 
   // Official SDK adapter (wave 71A) — see lib/providers/peopledata/client.ts.
   // Preserves the throw-on-error contract this enrichment caller expects.
@@ -193,6 +200,14 @@ export async function skipTraceWithPeopleData(params: {
     data: mapPeopleDataPerson(data.data, { name: params.name, likelihood: (data as any).likelihood }),
     cost: PEOPLEDATA_MATCH_COST_USD,
   }
+}
+
+/** WAVE 157 (157K) — the chooser's account step for the platform PeopleData key (lib/ai-isa/property-lookup-rail.ts decidePrePull,
+ *  the ONE chooser — no second license table). null = licensed; otherwise the reason nothing may be bought. */
+async function peopleDataHold(capability: "person_profile" | "email_validation"): Promise<string | null> {
+  const { decidePrePull } = await import("@/lib/ai-isa/property-lookup-rail")
+  const plan = decidePrePull({ capability, materialFields: [capability], providers: ["peopledata"] })
+  return plan.stage === "held" ? plan.reasons.join("; ") : null
 }
 
 /** PURE — the `location` qualifier PDL pairs with a name: "City, ST" from whatever parts exist
@@ -352,10 +367,15 @@ export interface EmailValidationResult {
 export async function validateEmailViaPeopleData(email: string): Promise<{
   data: EmailValidationResult | null
   cost: number
+  /** wave 157 (157K): why nothing was asked — the platform account is held by the chooser (D04). */
+  held?: string
 }> {
   if (!email || !email.includes("@")) {
     return { data: null, cost: 0 }
   }
+  // WAVE 157 (157K, D04): the same account step as skipTraceWithPeopleData — a dormant account validates nothing and books nothing.
+  const hold = await peopleDataHold("email_validation")
+  if (hold) return { data: null, cost: 0, held: hold }
   // KEPT ON REST (wave 71A): `peopledatalabs@14.6.0` exposes no `email`
   // namespace at all (person/company/school/location/autocomplete/jobTitle/
   // jobPosting/ip only — confirmed by reading the SDK's bundled dist/index.cjs,
