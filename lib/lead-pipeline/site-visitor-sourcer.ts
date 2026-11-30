@@ -133,6 +133,85 @@ function aggregateSiteVisitorIntent(interests: AnonymousPageInterest[]) {
   }
 }
 
+// ── WAVE 157 (lane 157I): ANONYMOUS INTEREST → THE TOPIC POOL ─────────────────────────────────────────────────────────
+//
+// The aggregate above was only LOGGED by the cron, so anonymous browsing — the bulk of every tenant's traffic — produced
+// nothing anyone could use. It now feeds TOPIC intelligence through THE one intake (lib/content-intel/topic-intake.ts
+// intakeTopicIdeas): what KIND of page held readers (listings, home value, affordability, the market, a neighborhood the
+// tenant's own site has a page for) becomes a reworded consumer topic. Never a person, never a Raw Lead, never a listing
+// address: an idea carries a category and a session count, held below the same privacy floor first-party demand uses
+// (FIRST_PARTY_MIN_CONTACTS distinct sessions — fewer could single someone out).
+
+/** The kinds of page a reader's interest is grouped by. `slug` pages (a neighborhood) carry the page's own path segment. */
+const SITE_INTEREST_TOPICS: ReadonlyArray<{ key: string; re: RegExp; title: (place: string | null) => string; categories: string[] }> = [
+  { key: "touring_listings", re: /\/(listing|listings|property|properties|homes-for-sale|for-sale)(\/|$)/i, title: () => "What to look for when you tour homes for sale", categories: ["buyer_advice"] },
+  { key: "home_value", re: /\/(home-value|home-valuation|whats-my-home-worth|what-is-my-home-worth|sell|selling|sellers?)(\/|$)/i, title: () => "What your home is worth right now, and what moves the number", categories: ["seller_advice"] },
+  { key: "affordability", re: /\/(mortgage|mortgage-calculator|calculators?|affordability|payment-calculator)(\/|$)/i, title: () => "How much home you can afford: payments, rates and closing costs explained", categories: ["finance"] },
+  { key: "market", re: /\/(market|market-report|market-update|housing-market)(\/|$)/i, title: () => "Local market check-in: prices, inventory and what they mean for you", categories: ["market_education"] },
+  { key: "neighborhood", re: /\/(neighborhoods?|neighbourhoods?|communities|community)\/([a-z][a-z0-9-]{1,38})(\/|$)/i, title: (place) => `Living in ${place}: what to know before you move`, categories: ["neighborhood"] },
+]
+
+/** PURE — `pace-fl` → `Pace Fl`; only letters, digits and hyphens ever reach a title. */
+function placeFromSlug(slug: string): string {
+  return slug.split("-").filter(Boolean).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ")
+}
+
+/** The TopicIdea shape the one intake takes (lib/content-intel/topic-intake.ts TopicIdea — structural, no import cycle). */
+export interface SiteInterestTopicIdea {
+  sourceKind: "site_interest_first_party"
+  title: string
+  angle: string
+  categories: string[]
+  geo: null
+  sourceUrl: null
+  publishedAt: string
+  observedAt: string
+  expiresAt: string
+  evidence: { kind: "measured"; metric: "anonymous_site_sessions"; value: number; unit: "sessions"; note: string }
+  rights: "first_party"
+  dedupKey: string
+}
+
+/**
+ * PURE — anonymous page interests → topic ideas for THE one intake. Counts SESSIONS per page kind (each interest is one
+ * session), keeps only kinds at or above `minSessions`, and carries no session, page URL, query string or person.
+ * @proofSeam scripts/wave157-i-guard.ts drives it on fixture interests; production caller sourceSiteVisitorIntent below.
+ */
+export function siteInterestTopicIdeas(interests: ReadonlyArray<{ pageUrl: string }>, opts: { brokerageId: string; now: Date; minSessions: number; lookbackHours: number }): SiteInterestTopicIdea[] {
+  const groups = new Map<string, { title: string; categories: string[]; sessions: number }>()
+  for (const i of interests) {
+    let path = ""
+    try { path = new URL(i.pageUrl).pathname } catch { path = i.pageUrl.split(/[?#]/)[0] }
+    for (const t of SITE_INTEREST_TOPICS) {
+      const m = t.re.exec(path)
+      if (!m) continue
+      const place = t.key === "neighborhood" ? placeFromSlug(m[2] ?? "") : null
+      if (t.key === "neighborhood" && !place) continue
+      const key = place ? `${t.key}:${(m[2] ?? "").toLowerCase()}` : t.key
+      const g = groups.get(key) ?? { title: t.title(place), categories: t.categories, sessions: 0 }
+      g.sessions++
+      groups.set(key, g)
+      break
+    }
+  }
+  const nowIso = opts.now.toISOString()
+  const expiresAt = new Date(opts.now.getTime() + 14 * 86_400_000).toISOString()
+  return [...groups.entries()].filter(([, g]) => g.sessions >= opts.minSessions).map(([key, g]) => ({
+    sourceKind: "site_interest_first_party" as const,
+    title: g.title,
+    angle: "Readers on our own website are spending time on this — a helpful guide answers what they came for",
+    categories: g.categories,
+    geo: null,
+    sourceUrl: null,
+    publishedAt: nowIso,
+    observedAt: nowIso,
+    expiresAt,
+    evidence: { kind: "measured" as const, metric: "anonymous_site_sessions" as const, value: g.sessions, unit: "sessions" as const, note: `anonymous sessions on this tenant's own site that read this kind of page for at least a minute in the last ${opts.lookbackHours} hours; no visitor is named and no page address is kept` },
+    rights: "first_party" as const,
+    dedupKey: `site_interest:${opts.brokerageId}:${key}`,
+  }))
+}
+
 interface SiteVisitorSourceResult {
   /** ALWAYS EMPTY (wave 156) — an anonymous session is never handed to the RawData producer. Kept so the cron's
    *  call shape (the family contract email_engagement_intent also keeps) is unchanged. */
@@ -142,6 +221,8 @@ interface SiteVisitorSourceResult {
   rowsExamined: number
   /** The anonymous aggregate: counts and the pages that held readers — never a session, never a person. */
   aggregate: ReturnType<typeof aggregateSiteVisitorIntent>
+  /** WAVE 157 (157I): identity-free topic ideas for THE one topic intake (privacy floor applied). */
+  topicIdeas: SiteInterestTopicIdea[]
 }
 
 /** LIVE: reads website_visitors for ONE brokerage's still-unidentified, high-dwell sessions in the lookback window
@@ -169,7 +250,7 @@ export async function sourceSiteVisitorIntent(
     .gte('time_on_page_seconds', minDwell)
     .limit(200)
 
-  if (error || !data) return { records: [], cost: 0, rowsExamined: 0, aggregate: aggregateSiteVisitorIntent([]) }
+  if (error || !data) return { records: [], cost: 0, rowsExamined: 0, aggregate: aggregateSiteVisitorIntent([]), topicIdeas: [] }
 
   const interests: AnonymousPageInterest[] = []
   for (const row of data as SiteVisitorIntentRow[]) {
@@ -177,5 +258,7 @@ export async function sourceSiteVisitorIntent(
     if (interest) interests.push(interest)
   }
 
-  return { records: [], cost: 0, rowsExamined: data.length, aggregate: aggregateSiteVisitorIntent(interests) }
+  const { FIRST_PARTY_MIN_CONTACTS } = await import('@/lib/content-intel/topic-intake')
+  const topicIdeas = siteInterestTopicIdeas(interests, { brokerageId, now, minSessions: FIRST_PARTY_MIN_CONTACTS, lookbackHours })
+  return { records: [], cost: 0, rowsExamined: data.length, aggregate: aggregateSiteVisitorIntent(interests), topicIdeas }
 }

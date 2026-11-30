@@ -11,7 +11,7 @@ import { KernelEvent } from '@/lib/kernel/events'
 // context (coarse device, referring host, a per-code-per-day visitor key — never the raw IP or browser string).
 import { resolveQrScanDestination, qrLifecycleState, qrUnavailableNotice, isAbsentColumnRefusal, type QrMintContext } from '@/lib/marketing/qr-contract'
 import { classifyScanForCode, loadQrTenantHosts } from '@/lib/marketing/qr-governance'
-import { qrScanEvidence, openQrPersonalGrant } from '@/lib/marketing/tracked-qr'
+import { qrScanEvidence } from '@/lib/marketing/tracked-qr'
 import { createHash } from 'node:crypto'
 
 export const dynamic = 'force-dynamic'
@@ -138,20 +138,21 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     let personLeadId: string | null = null
     const grantParam = searchParams.get('g')
     if (grantParam && qr.brokerage_id) {
+      // WAVE 157 (lane 157I): the grant is opened and its person read through THE one first-party resolver
+      // (lib/lead-intelligence/visitor-identity-resolver.ts, credential `personal_grant`) — the same openQrPersonalGrant,
+      // the same tenant-pinned row read, plus the person's own opt-out: someone who asked not to be recognized is an
+      // anonymous scan. The identify route and the consented capture ask the same function.
       const { encryptSecret, decryptSecret, isEncrypted } = await import('@/lib/security/secret-crypto')
-      const person = openQrPersonalGrant({ seal: encryptSecret, open: decryptSecret, isSealed: isEncrypted }, grantParam, { qrCodeId: qr.id, brokerageId: qr.brokerage_id })
-      if (person) {
-        const { data: personRow, error: personErr } = await supabase
-          .from(person.kind === 'contact' ? 'contacts' : 'leads')
-          .select('id')
-          .eq('id', person.id)
-          .eq('brokerage_id', qr.brokerage_id)
-          .maybeSingle()
-        if (personErr) console.error('[qr/scan] personal grant subject not read — scan stays anonymous:', personErr.message)
-        else if (personRow) {
-          if (person.kind === 'contact') personContactId = person.id
-          else personLeadId = person.id
-        }
+      const { resolveFirstPartyIdentity } = await import('@/lib/lead-intelligence/visitor-identity-resolver')
+      const resolved = await resolveFirstPartyIdentity(supabase, {
+        brokerageId: qr.brokerage_id,
+        credential: { kind: 'personal_grant', grant: grantParam, qrCodeId: qr.id, sealer: { seal: encryptSecret, open: decryptSecret, isSealed: isEncrypted } },
+      })
+      if (resolved.ok) {
+        if (resolved.subject.kind === 'contact') personContactId = resolved.subject.id
+        else personLeadId = resolved.subject.id
+      } else if (resolved.reason === 'lookup_refused') {
+        console.error('[qr/scan] personal grant subject not read — scan stays anonymous')
       }
     }
 

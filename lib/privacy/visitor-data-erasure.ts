@@ -33,7 +33,7 @@ export interface VisitorSubjectInput {
   email: string
 }
 
-const TABLES = ["website_visitors", "behavioral_signals", "site_activity", "external_behavior", "person_identity_evidence", "person_identities"] as const
+const TABLES = ["website_visitors", "behavioral_signals", "site_activity", "external_behavior", "person_identity_evidence", "person_identities", "newsletter_subscribers"] as const
 type VisitorTable = (typeof TABLES)[number]
 type Rows = Record<VisitorTable, Row[]>
 
@@ -42,7 +42,7 @@ async function subjectVisitorData(client: Client, input: VisitorSubjectInput): P
   const b = input.brokerageId
   const contactIds = [...new Set(input.contactIds.filter(Boolean))]
   const email = input.email.trim().toLowerCase()
-  const rows: Rows = { website_visitors: [], behavioral_signals: [], site_activity: [], external_behavior: [], person_identity_evidence: [], person_identities: [] }
+  const rows: Rows = { website_visitors: [], behavioral_signals: [], site_activity: [], external_behavior: [], person_identity_evidence: [], person_identities: [], newsletter_subscribers: [] }
   const seen = new Map<VisitorTable, Set<string>>(TABLES.map((t) => [t, new Set<string>()]))
   let refused: string | null = null
   async function read(table: VisitorTable, build: (q: any) => any): Promise<Row[]> {
@@ -75,6 +75,14 @@ async function subjectVisitorData(client: Client, input: VisitorSubjectInput): P
     await read("person_identity_evidence", (q) => q.eq("entity_type", "contact").eq("source", "visitor_identify").in("entity_id", contactIds))
   }
   if (leadIds.length > 0) await read("website_visitors", (q) => q.in("lead_id", leadIds))
+  // WAVE 157 (lane 157I) — OUTREACH DERIVED FROM THE PERSON GOES WITH THEM. The identified-visitor reaction
+  // (campaign_orchestrator:website_visitor_identified → enrollContactInNewsletter) and every other enrollment keep the
+  // subject's EMAIL in clear on newsletter_subscribers, and the newsletter sender reads that row — so an "erased" person
+  // kept receiving the newsletter. Those rows (by contact or by the verified email) are now part of the subject's data:
+  // exported on a right-to-know, deleted on a right-to-delete, counted, fail-closed like the rest.
+  if (contactIds.length > 0) await read("newsletter_subscribers", (q) => q.in("contact_id", contactIds))
+  // Case-insensitive and literal (an address may have been stored as typed; `%` / `_` are not wildcards here).
+  if (email) await read("newsletter_subscribers", (q) => q.ilike("email", email.replace(/[\\%_]/g, (ch) => `\\${ch}`)))
   if (refused) return { ok: false, error: refused }
 
   // A person row that exists only because of this evidence goes with it; a person other evidence still names stays.
@@ -108,7 +116,7 @@ export async function eraseVisitorDataForSubject(client: Client, input: VisitorS
   const found = await subjectVisitorData(client, input)
   if (!found.ok) return found
   const deleted = Object.fromEntries(TABLES.map((t) => [t, 0])) as Record<VisitorTable, number>
-  for (const table of ["site_activity", "external_behavior", "person_identity_evidence", "behavioral_signals", "website_visitors", "person_identities"] as VisitorTable[]) {
+  for (const table of ["site_activity", "external_behavior", "person_identity_evidence", "behavioral_signals", "website_visitors", "person_identities", "newsletter_subscribers"] as VisitorTable[]) {
     const ids = found.rows[table].map((r) => r.id)
     if (ids.length === 0) continue
     const { data, error } = await client.from(table).delete().eq("brokerage_id", input.brokerageId).in("id", ids).select("id")
