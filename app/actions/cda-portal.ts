@@ -2624,9 +2624,9 @@ async function cdaDeskGate(auth: { userId: string; userType: string; brokerageId
 export async function reconfirmCdaAgainstStatementAction(input: { transactionId: string; documentId: string; note?: string | null }): Promise<{ success: boolean; error?: string; released?: boolean }> {
   const supabase = await createClient()
   const auth = await requireAuth(supabase)
-  if (!auth.ok) return { success: false, error: "unauthenticated" }
+  if (!auth.ok) return { success: false, error: "unauthenticated" }; const cdaDesk = await cdaDeskGate(auth, { transactionId: input?.transactionId }); if (!cdaDesk.ok) return { success: false, error: "not_on_deal_desk: only the deal's team, its coordinator, compliance and the broker can act on this CDA" } // wave 156 (156D): the deal desk for THIS deal, fail closed
   const { createServiceClient } = await import("@/lib/supabase/service")
   const { reconfirmCdaAgainstStatement } = await import("@/lib/commission/cda-correction")
-  const r = await reconfirmCdaAgainstStatement(createServiceClient() as never, { brokerageId: auth.brokerageId, transactionId: String(input?.transactionId ?? ""), documentId: String(input?.documentId ?? ""), actorUserId: auth.userId, note: input?.note ?? null })
+  const r = await reconfirmCdaAgainstStatement(createServiceClient() as never, { brokerageId: auth.brokerageId, transactionId: cdaDesk.transactionId, documentId: String(input?.documentId ?? ""), actorUserId: auth.userId, note: input?.note ?? null })
   return r.ok ? { success: true, released: r.released } : { success: false, error: r.error }
 }
