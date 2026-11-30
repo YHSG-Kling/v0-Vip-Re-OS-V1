@@ -289,6 +289,12 @@ const dateLabel = (iso: string | null | undefined, zone = "UTC"): string | null 
   const d = new Date(iso)
   return Number.isNaN(d.getTime()) ? null : d.toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric", timeZone: validZone(zone) ?? "UTC" })
 }
+/** "Sep 30, 2026" — fits the comps table's Sold column whole (a long month was cut to "September 30,…" when viewed). */
+const shortDateLabel = (iso: string | null | undefined): string | null => {
+  if (!iso) return null
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? null : d.toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" })
+}
 const monthLabel = (iso: string | null | undefined): string | null => {
   if (!iso) return null
   const d = new Date(iso)
@@ -303,7 +309,11 @@ const monthLabel = (iso: string | null | undefined): string | null => {
  * here by dividing the dollar figure by the price). The field names read are the calculator's (lane 157R.1 owns them). @proofSeam
  */
 export function netSheetCommissionLabel(row: Record<string, any>): { label: string; onFile: boolean; ratePct: number | null } {
-  const basis = row?.commissionBasis ?? row?.commission_basis ?? row?.commissionSource ?? row?.commission_source ?? null
+  const basis = row?.commissionBasis ?? row?.commission_basis ?? row?.commissionSource ?? row?.commission_source ?? row?.basis ?? null
+  // Lane 157R.1's calculator vocabulary (lib/calculators/engine.ts AssumptionBasis): `scenario_input` is a figure ENTERED as a
+  // labelled scenario because no term is on file; `brokerage_agreement` is the term on file. Printed in its own words.
+  if (basis === "scenario_input") return { label: "scenario input, not a contractual term", onFile: false, ratePct: null }
+  if (basis === "brokerage_agreement") { const rate = num(row?.commissionRate ?? row?.commission_rate); return { label: "on file: brokerage agreement", onFile: true, ratePct: rate == null ? null : rate <= 1 ? rate * 100 : rate } }
   if (typeof basis === "string" && basis.trim()) {
     const s = basis.trim()
     const scenario = /not on file|scenario|assum|estimate/i.test(s)
@@ -327,23 +337,30 @@ const AD_WORDS = /\bads?\b|advertis|boost|sponsored|ppc|paid (social|search|camp
 
 /** PURE: split a plan's named channels into connected / opportunity-only, with the tenant's real connections. @proofSeam */
 export function marketingChannelTruth(plan: Record<string, any> | null, channels: MeetingKitFacts["channels"]): { connected: string[]; opportunities: string[]; adsNote: string } {
-  const named = [...(Array.isArray(plan?.digitalChannels) ? plan!.digitalChannels : []), ...(Array.isArray(plan?.printChannels) ? plan!.printChannels : [])].map(String).filter((x) => x.trim())
+  const digital = (Array.isArray(plan?.digitalChannels) ? plan!.digitalChannels : []).map(String).filter((x: string) => x.trim())
+  const print = new Set<string>((Array.isArray(plan?.printChannels) ? plan!.printChannels : []).map(String).filter((x: string) => x.trim()))
   const connected: string[] = []
   const opportunities: string[] = []
   const platformConnected = (p: string) => channels.social.find((s) => s.platform === p || s.platform.includes(p))
-  for (const s of channels.social) connected.push(`${titleCase(s.platform)}${s.accountName ? ` (${s.accountName})` : ""} — connected; posts go out only once you approve them`)
-  if (channels.idxConnected) connected.push("IDX feed — connected; the listing appears on the brokerage's IDX search once it is active in the MLS")
-  if (channels.publicSlug) connected.push("The agent's public web page — live; the listing and a tracked link point here")
-  for (const n of named) {
+  for (const s of channels.social) connected.push(`${platformName(s.platform)}${s.accountName ? ` (${s.accountName})` : ""} — posts go out only once you approve them`)
+  if (channels.idxConnected) connected.push("IDX feed — the listing appears on the brokerage's IDX search once it is active in the MLS")
+  if (channels.publicSlug) connected.push("The agent's public web page — the listing and a tracked link point here")
+  for (const n of [...digital, ...print]) {
     if (/^mls$/i.test(n.trim())) continue // MLS entry is the agent's own act, stated in the plan's MLS section
     const platform = Object.entries(SOCIAL_NAMES).find(([, re]) => re.test(n))?.[0] ?? null
     const isAd = AD_WORDS.test(n)
     if (platform && platformConnected(platform) && !isAd) continue // already listed as connected
-    opportunities.push(`${n}${isAd ? " — an advertising OPPORTUNITY only: nothing has been purchased" : platform ? " — not connected in this workspace; not claimed" : " — not a connection this workspace verifies; listed as an opportunity, not a promise"}`)
+    opportunities.push(`${n}${isAd ? " — an advertising opportunity only: nothing has been purchased"
+      : print.has(n) ? " — a printed piece: proposed only; nothing is ordered without your approval and a print / mail budget"
+      : platform ? " — not connected in this workspace; not claimed"
+      : " — not a connection this workspace verifies; an opportunity, not a promise"}`)
   }
   return { connected, opportunities, adsNote: "No advertising has been purchased for this home. Any paid ad needs your approval and an approved budget before a dollar is spent." }
 }
 const titleCase = (s: string) => s.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())
+const PLATFORM_NAMES: Record<string, string> = { linkedin: "LinkedIn", tiktok: "TikTok", youtube: "YouTube", instagram: "Instagram", facebook: "Facebook", x: "X (Twitter)", twitter: "X (Twitter)", pinterest: "Pinterest", google_business: "Google Business Profile" }
+/** PURE: a platform's own spelling (LinkedIn, TikTok, YouTube) — never a naive title case. */
+export function platformName(p: string): string { return PLATFORM_NAMES[String(p).toLowerCase()] ?? titleCase(p) }
 
 // ─── F14: the ONE seller-facing source (brand voice + verified local market facts) ─────────────────────────────────────────
 
@@ -402,6 +419,9 @@ export type PieceBuild<T> = PieceInput<T> | { ok: false; reason: string }
 const pd = (f: MeetingKitFacts) => dateLabel(f.presentation.built_at ?? f.presentation.created_at) ?? "date not recorded"
 const created = (f: MeetingKitFacts) => new Date(f.presentation.built_at ?? f.presentation.created_at ?? 0)
 const addr = (f: MeetingKitFacts) => String(f.presentation.property_address ?? "the home")
+/** The street line only ("12 Oak Street"), for a cover subtitle. */
+const streetOf = (f: MeetingKitFacts) => addr(f).split(",")[0].trim() || "Your home"
+const joinAnd = (xs: string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`)
 
 /** The detailed, source-backed CMA. Comps print only with a sale date AND a source; missing fields are printed as missing. */
 export function cmaReportInput(f: MeetingKitFacts, brand: ClientPdfBrand): PieceBuild<PresentationArtifactInput> {
@@ -430,10 +450,11 @@ export function cmaReportInput(f: MeetingKitFacts, brand: ClientPdfBrand): Piece
   const printable = closed.filter((c) => c.saleDate && c.source && c.salePrice != null)
   const excluded = closed.filter((c) => !(c.saleDate && c.source && c.salePrice != null))
   if (printable.length) {
-    slides.push({ layout: "comps", title: "Closed comparable sales", subjectValue: haveRange ? mid : null, comps: printable.map((c): DeckComp => ({ address: c.address, soldDate: dateLabel(c.saleDate) ?? c.saleDate!, soldPrice: c.salePrice!, beds: c.beds, baths: c.baths, sqft: c.sqft, source: providerName(c.source) })) })
-    slides.push({ layout: "content", title: "Adjustments to each comparable", bullets: printable.map((c) => {
+    slides.push({ layout: "comps", title: "Closed comparable sales", subjectValue: haveRange ? mid : null, comps: printable.map((c): DeckComp => ({ address: c.address, soldDate: shortDateLabel(c.saleDate) ?? c.saleDate!, soldPrice: c.salePrice!, beds: c.beds, baths: c.baths, sqft: c.sqft, source: providerName(c.source) })) })
+    // EACH comp's own sale date and source, beside its adjustments (the table's footer only lists the sources together).
+    slides.push({ layout: "content", title: "Each comparable: source, sale date and adjustments", bullets: printable.map((c) => {
       const lines = c.adjustments.length ? c.adjustments.map((a) => `${a.type.replace(/_/g, " ")} ${a.amount >= 0 ? "+" : "-"}${formatArtifactMoney(Math.abs(a.amount))}${a.rationale ? ` (${a.rationale})` : ""}`).join("; ") : "no adjustment recorded"
-      return `${c.address}: sold ${formatArtifactMoney(c.salePrice)}; ${lines}; adjusted ${c.adjustedPrice != null ? formatArtifactMoney(c.adjustedPrice) : "not recorded"}`
+      return `${c.address} — ${providerName(c.source)}, sold ${dateLabel(c.saleDate) ?? c.saleDate} for ${formatArtifactMoney(c.salePrice)}; ${lines}; adjusted ${c.adjustedPrice != null ? formatArtifactMoney(c.adjustedPrice) : "not recorded"}`
     }) })
   } else {
     missing.push("closed comparable sales")
@@ -448,7 +469,7 @@ export function cmaReportInput(f: MeetingKitFacts, brand: ClientPdfBrand): Piece
     ...(dates.length ? [`Sale dates from ${dateLabel(dates[0])} to ${dateLabel(dates[dates.length - 1])}.`] : []),
     ...(excluded.length ? [`Left out (no sale date, price or source on record): ${excluded.map((c) => c.address).join("; ")}.`] : []),
     ...(others.length ? [`Active / pending listings on file (asking prices — market direction only, not in the range): ${others.map((c) => `${c.address} (${c.status ?? "listed"}${c.listPrice != null ? `, ${formatArtifactMoney(c.listPrice)}` : ""})`).join("; ")}.`] : []),
-    ...(f.cma.report && num(f.cma.report.avm_baseline_value) != null ? [`Provider automated estimate (a baseline to argue with, never the value above): ${formatArtifactMoney(num(f.cma.report.avm_baseline_value))} from ${String(f.cma.report.avm_baseline_provider ?? "the provider")}.`] : f.cma.report?.avm_baseline_unavailable_reason ? [`Provider automated estimate: not available (${f.cma.report.avm_baseline_unavailable_reason}).`] : []),
+    ...(f.cma.report && num(f.cma.report.avm_baseline_value) != null ? [`Provider automated estimate (a baseline to argue with, never the value above): ${formatArtifactMoney(num(f.cma.report.avm_baseline_value))} from ${f.cma.report.avm_baseline_provider ? providerName(String(f.cma.report.avm_baseline_provider)).replace(/ public-record data$/, "") : "the provider"}.`] : f.cma.report?.avm_baseline_unavailable_reason ? [`Provider automated estimate: not available (${f.cma.report.avm_baseline_unavailable_reason}).`] : []),
     ...f.cma.notes,
   ] })
   const sources = [...new Set(printable.map((c) => `Comparable: ${c.address} — ${providerName(c.source)}`))]
@@ -467,10 +488,16 @@ export function netSheetInput(f: MeetingKitFacts, brand: ClientPdfBrand): PieceB
   const missing: string[] = []
   const labels = rows.map(netSheetCommissionLabel)
   const state = String(f.presentation.state ?? "").toUpperCase() || "—"
+  // A $0 commission with NO basis on file is "no figure entered", never a commission of $0: the summary table (which can only
+  // print a dollar figure) is left out, and every line says the net EXCLUDES commission (seen when viewed: "-$0").
+  const noCommission = rows.map((r, i) => num(r.estimatedCommission) === 0 && !labels[i].onFile)
+  const anyNoCommission = noCommission.some(Boolean)
   const slides: DeckSlide[] = [
-    { layout: "title", title: "Seller net sheet — three options", address: addr(f), facts: [{ label: "State", value: state }, { label: "Commission", value: labels.every((l) => l.onFile) ? "on file" : "scenario" }], description: "Estimates from the recorded net sheet. Final figures come from the settlement statement." },
-    { layout: "net-sheet", title: "Estimated net at three list prices", rows: rows.map((r) => ({ label: PRICE_POINT_LABEL[String(r.pricePoint)] ?? String(r.pricePoint ?? "Option"), listPrice: num(r.listPrice)!, commission: num(r.estimatedCommission)!, closingCosts: num(r.estimatedClosingCosts)!, proceeds: num(r.estimatedSellerProceeds)! })) },
+    { layout: "title", title: "Seller net sheet — three options", address: addr(f), facts: [{ label: "State", value: state }, { label: "Commission", value: anyNoCommission ? "not on file" : labels.every((l) => l.onFile) ? "on file" : "scenario" }], description: "Estimates from the recorded net sheet. Final figures come from the settlement statement." },
   ]
+  // The title says what the totals EXCLUDE and what the commission is (seen on the page: the table alone did not say).
+  if (!anyNoCommission) slides.push(
+    { layout: "net-sheet", title: labels.every((l) => l.onFile) ? "Estimated net — before payoff and prorations" : "Est. net — scenario commission; before payoff & prorations", rows: rows.map((r) => ({ label: PRICE_POINT_LABEL[String(r.pricePoint)] ?? String(r.pricePoint ?? "Option"), listPrice: num(r.listPrice)!, commission: num(r.estimatedCommission)!, closingCosts: num(r.estimatedClosingCosts)!, proceeds: num(r.estimatedSellerProceeds)! })) })
   rows.forEach((r, i) => {
     const l = labels[i]
     const b = (r.breakdown ?? {}) as Record<string, unknown>
@@ -478,18 +505,18 @@ export function netSheetInput(f: MeetingKitFacts, brand: ClientPdfBrand): PieceB
     if (payoff == null) missing.push(`mortgage payoff (${PRICE_POINT_LABEL[String(r.pricePoint)] ?? i + 1})`)
     slides.push({ layout: "content", title: `Itemized — ${PRICE_POINT_LABEL[String(r.pricePoint)] ?? `option ${i + 1}`}`, bullets: [
       `List price: ${formatArtifactMoney(num(r.listPrice))}`,
-      `Commission (${l.label}${l.ratePct != null ? `, ${l.ratePct.toFixed(2).replace(/\.?0+$/, "")}% on file` : ""}): -${formatArtifactMoney(num(r.estimatedCommission))}`,
+      noCommission[i] ? "Commission: not on file — no figure entered; the net below EXCLUDES commission" : `Commission (${l.label}${l.ratePct != null ? `, ${l.ratePct.toFixed(2).replace(/\.?0+$/, "")}% on file` : ""}): -${formatArtifactMoney(num(r.estimatedCommission))}`,
       ...Object.entries(b).filter(([, v]) => num(v) != null).map(([k, v]) => `${BREAKDOWN_LABEL[k] ?? titleCase(k)}${k === "transferTax" ? ` — ${state}` : ""}: -${formatArtifactMoney(num(v))}`),
       `Estimated closing costs as recorded: -${formatArtifactMoney(num(r.estimatedClosingCosts))}`,
       payoff != null ? `Mortgage payoff: -${formatArtifactMoney(payoff)}` : "Mortgage payoff: not on file — use the lender's payoff statement",
       pror != null ? `Prorations: ${formatArtifactMoney(pror)}` : "Property-tax and HOA prorations: not on file — settled at closing from the tax bill and HOA statement",
-      `Estimated net proceeds as recorded${payoff == null ? " (before payoff and prorations)" : ""}: ${formatArtifactMoney(num(r.estimatedSellerProceeds))}`,
+      (() => { const ex = [noCommission[i] ? "commission" : null, payoff == null ? "payoff" : null, pror == null ? "prorations" : null].filter((x): x is string => !!x); return `Estimated net proceeds as recorded${ex.length ? ` (before ${joinAnd(ex)})` : ""}: ${formatArtifactMoney(num(r.estimatedSellerProceeds))}` })(),
     ] })
   })
   slides.push({ layout: "content", title: "Jurisdiction facts", bullets: [
     `Property state: ${state}. Forms and settlement roles follow the property's state and the transaction's actual jurisdiction.`,
     "Who pays each closing cost follows local custom and your contract — confirm with the title / escrow company or closing attorney.",
-    `Commission: ${labels.every((x) => x.onFile) ? "the figures above use the commission on file." : `${COMMISSION_NOT_ON_FILE}: the commission figures above are a scenario, not a signed agreement — your listing agreement sets the actual commission.`}`,
+    anyNoCommission ? "Commission: not on file and no scenario figure entered — the net figures above EXCLUDE commission; your listing agreement sets it." : labels.every((x) => x.onFile) ? "Commission: the figures above use the commission on file." : `Commission (${COMMISSION_NOT_ON_FILE}): the commission figures above are a scenario, not a signed agreement — your listing agreement sets the actual commission.`,
   ] })
   return { ok: true, missing, sources: ["The presentation's recorded net sheet (listing_presentations.net_sheet)"], input: { title: `Seller net sheet — ${addr(f)}`, brand, pageSize: "letter_landscape", audienceLine: f.contactName ? `Prepared for ${f.contactName}` : null, preparedDateLabel: pd(f), appointmentLabel: dateLabel(f.appointment.at, f.appointment.zone), slides, createdAt: created(f) } }
 }
@@ -505,15 +532,18 @@ export function marketingPlanInput(f: MeetingKitFacts, brand: ClientPdfBrand): P
   const steps = (Array.isArray(tl) ? tl : []).map((p: any) => ({ when: String(p?.day ?? p?.when ?? ""), label: String(p?.label ?? "") })).filter((p: { when: string; label: string }) => p.when || p.label)
   const slides: DeckSlide[] = [
     { layout: "title", title: "Marketing plan", subtitle: "What is connected today, what is proposed, and how results are measured", address: addr(f) },
-    { layout: "marketing", title: "The plan", groups: [
+    // Two slides, so no group heading is left alone at the foot of a page (seen when viewed: "Advertising" orphaned).
+    { layout: "marketing", title: "The plan — launch", groups: [
       { heading: "Prelaunch", items: proposed(plan.comingSoonStrategy) },
       { heading: "Photography & media", items: proposed(plan.photographyPlan) },
       { heading: "MLS & IDX", items: ["MLS: your agent enters the listing at go-live (the agent's own entry, not an automated feed).", f.channels.idxConnected ? "IDX: connected — the listing shows on the brokerage's IDX search once active." : "IDX: not connected in this workspace — not claimed."] },
       { heading: "Website & search", items: [f.channels.publicSlug ? "The agent's public page is live; the listing page is published at go-live and linked from it." : "No public agent page is published in this workspace — not claimed."] },
-      { heading: "Email & social", items: ["Email: to the agent's own contacts who have agreed to hear from them — only with that consent.", ...(f.channels.social.length ? f.channels.social.map((s) => `${titleCase(s.platform)}: connected — posts go out once you approve them.`) : ["No social account is connected — no social posting is claimed."])] },
       { heading: "Open house", items: proposed(plan.openHousePlan) },
-      { heading: "QR & print", items: ["Tracked QR codes on printed pieces point to the listing page; scans are counted.", "Direct mail: proposed only — nothing is ordered without your approval and a mail budget."] },
+    ] },
+    { layout: "marketing", title: "The plan — reach", groups: [
       { heading: "Advertising", items: [truth.adsNote] },
+      { heading: "Email & social", items: ["Email: to the agent's own contacts who have agreed to hear from them — only with that consent.", ...(f.channels.social.length ? f.channels.social.map((s) => `${platformName(s.platform)}: connected — posts go out once you approve them.`) : ["No social account is connected — no social posting is claimed."])] },
+      { heading: "QR & print", items: ["Tracked QR codes on printed pieces point to the listing page; scans are counted.", "Direct mail and printed pieces: proposed only — nothing is ordered without your approval and a print / mail budget."] },
       { heading: "Listing highlights to verify", items: (Array.isArray(plan.mlsHighlights) ? plan.mlsHighlights : []).map((h: unknown) => `${String(h)} (confirm at the meeting)`) },
     ] },
     { layout: "content", title: "Channels: connected vs. opportunity", bullets: [...truth.connected.map((c) => `Connected: ${c}`), ...truth.opportunities.map((c) => `Opportunity: ${c}`)].concat(truth.connected.length + truth.opportunities.length ? [] : ["No channel beyond MLS entry is named."]) },
@@ -541,15 +571,16 @@ export const SELLER_QUESTIONNAIRE: readonly string[] = [
 /** Intake, recorded upgrades, facts to verify, the DRAFT packet preview and a signing checklist — never "executed". */
 export function intakeInput(f: MeetingKitFacts, brand: ClientPdfBrand): PieceBuild<PresentationArtifactInput> {
   const verify: string[] = []
-  const src = f.property.sourceNote ? `${f.property.sourceNote}${f.property.isEstimate ? ", an ESTIMATE" : ""}` : "no licensed record on file"
+  const src = f.property.sourceNote ? `source: ${f.property.sourceNote}${f.property.isEstimate ? ", an ESTIMATE" : ""}` : "no licensed record on file"
+  const fmt = (label: string, v: number) => (label.startsWith("Year") ? String(v) : Math.round(v).toLocaleString("en-US"))
   for (const [label, v] of [["Bedrooms", f.property.beds], ["Bathrooms", f.property.baths], ["Living area (sq ft)", f.property.sqft], ["Year built", f.property.yearBuilt]] as const) {
-    verify.push(v == null ? `${label}: not on file — ask the seller` : `${label}: ${v} (${src}) — confirm with the seller`)
+    verify.push(v == null ? `${label}: not on file — ask the seller` : `${label}: ${fmt(label, v)} — ${src}; confirm with the seller`)
   }
   const rep = f.cma.report
   if (rep && num(rep.square_feet) != null && f.property.sqft != null && num(rep.square_feet) !== f.property.sqft) verify.push(`Living area differs: the CMA used ${num(rep.square_feet)} sq ft, the property record says ${f.property.sqft} — resolve before pricing.`)
   const forms = f.packet?.requiredForms ?? []
   const slides: DeckSlide[] = [
-    { layout: "title", title: "Listing intake & meeting checklist", address: addr(f), subtitle: f.contactName ? `With ${f.contactName}` : null },
+    { layout: "title", title: "Listing intake & meeting checklist", address: addr(f) },
     { layout: "content", title: "Seller questionnaire", bullets: SELLER_QUESTIONNAIRE.map((q) => `${q}  Answer: ______________________`) },
     { layout: "content", title: "Property upgrades on file", bullets: f.upgrades.length ? f.upgrades.map((u) => `${u.description}${u.status ? ` (${u.status})` : ""} — seller-reported; described in the CMA narrative, never priced as a dollar adjustment`) : ["None recorded yet — ask the seller what they have improved since buying."] },
     { layout: "content", title: "Facts to verify", bullets: verify },
@@ -593,15 +624,16 @@ export function bookletInput(f: MeetingKitFacts, brand: ClientPdfBrand, src: Sel
     ...(v.tagline ? [v.tagline] : []),
     ...(v.missionStatement ? [v.missionStatement] : []),
     ...(v.keyMessages.length ? [v.keyMessages.join(" ")] : []),
-    ...(v.specializations.length || v.areas.length ? [`${agent} works ${v.areas.length ? `in ${v.areas.join(", ")}` : "locally"}${v.specializations.length ? `, with a focus on ${v.specializations.join(", ")}` : ""}.`] : []),
+    ...(v.specializations.length || v.areas.length ? [`${agent} works ${v.areas.length ? `in ${v.areas.join(", ")}` : "locally"}${v.specializations.length ? `, with a focus on ${joinAnd(v.specializations)}` : ""}.`] : []),
     `Selling a home is a project with a deadline. ${agent} keeps it on schedule: one plan, clear steps, and a call before anything is decided for you.`,
   ].join("\n\n")
   const truth = marketingChannelTruth((f.presentation.marketing_plan ?? null) as Record<string, any> | null, f.channels)
   const chapters: BookArtifactInput["chapters"] = [
-    { heading: `What you can expect from ${agent}`, body: valueProp, images: opts.photos ?? [] },
+    // A short heading: "What you can expect from <long name>" was cut in the half-letter contents line (seen when viewed).
+    { heading: "What you can expect from your agent", body: valueProp, images: opts.photos ?? [] },
     { heading: "Getting your home ready", body: HOME_PREP_TIPS.join("\n\n") },
     { heading: "What is happening near you", body: src.market.lines.length ? `${src.market.lines.join(" ")}\n\nThese are recorded sales near your home, chosen for how closely they match it. Your agent will walk you through what they mean for your price at the meeting.` : "Recent verified sales near your home are not on file yet. Your agent will bring the local sales picture to the meeting rather than print an estimate here." },
-    { heading: "How your home will be marketed", body: [...truth.connected.map((c) => `Connected today: ${c}.`), "Every post, mailing or ad is shown to you before it goes out.", truth.adsNote].join("\n\n") },
+    { heading: "How your home will be marketed", body: [...(truth.connected.length ? truth.connected.map((c) => `Connected today: ${c}.`) : ["No marketing channel is connected yet beyond your agent's own MLS entry."]), "Every post, mailing or ad is shown to you before it goes out.", truth.adsNote].join("\n\n") },
     { heading: "Your home-prep timeline", body: PREP_TIMELINE.join("\n\n") },
   ]
   let pricing = false
@@ -610,7 +642,7 @@ export function bookletInput(f: MeetingKitFacts, brand: ClientPdfBrand, src: Sel
     const rows = Array.isArray(f.presentation.net_sheet) ? (f.presentation.net_sheet as Array<Record<string, any>>) : []
     chapters.push({ heading: "From our meeting: pricing", body: [
       `The approved presentation's range: ${formatArtifactMoney(num(f.presentation.cma_low_value))} to ${formatArtifactMoney(num(f.presentation.cma_high_value))}, target ${formatArtifactMoney(num(f.presentation.cma_mid_value))}.`,
-      ...rows.map((r) => `${PRICE_POINT_LABEL[String(r.pricePoint)] ?? "Option"}: list ${formatArtifactMoney(num(r.listPrice))}, estimated net ${formatArtifactMoney(num(r.estimatedSellerProceeds))} (commission ${netSheetCommissionLabel(r).label}).`),
+      ...rows.map((r) => `${PRICE_POINT_LABEL[String(r.pricePoint)] ?? "Option"}: list ${formatArtifactMoney(num(r.listPrice))}, estimated net ${formatArtifactMoney(num(r.estimatedSellerProceeds))} before mortgage payoff and prorations (commission ${netSheetCommissionLabel(r).label}).`),
     ].join("\n\n") })
     pricing = true
   }
@@ -618,11 +650,12 @@ export function bookletInput(f: MeetingKitFacts, brand: ClientPdfBrand, src: Sel
     ok: true, missing: [...(qr ? [] : ["tracked QR (no published public agent page)"]), ...(src.market.lines.length ? [] : ["verified local sales"])],
     sources: [...src.market.sources.map((s) => `Local sales: ${s}`), ...(v.version ? [`Brand voice ${v.version}`] : [])],
     input: {
-      title: `Getting ${addr(f)} ready to sell`, subtitle: `A leave-behind from ${agent}`, tagline: v.tagline, brand, pageSize: "half_letter",
+      // A short title: the full street address on the cover pushed "ready to sell" off the four cover lines (seen when viewed).
+      title: "Getting your home ready to sell", subtitle: `${streetOf(f)} · a leave-behind from ${agent}`, tagline: v.tagline, brand, pageSize: "half_letter",
       edition: { version: 1, dateLabel: pd(f), copyrightYear: created(f).getUTCFullYear(), approvalLine: pricing ? "Includes pricing pages from the approved presentation, at the agent's request." : "Contains no private pricing.", createdAt: created(f) },
       introduction: `Thank you for meeting with ${agent}. This booklet is yours to keep: what to expect, how to get the home ready, and how it will be marketed.`,
       chapters, closing: `Questions after the meeting? ${agent} is a call or an email away.${v.signature ? `\n\n${v.signature}` : ""}`,
-      cta: qr ? "Scan the code to open your agent's page." : null,
+      cta: null, // the QR's own caption says it — printing both repeated the same sentence (seen when viewed)
       disclaimers: ["General information for the homeowner, not legal, tax or lending advice.", "Market facts are recorded sales from the named source; they are not an appraisal or a valuation of your home."],
       attributions: src.market.sources.map((s) => `Recorded sales: ${s}`), qr,
     },
@@ -755,7 +788,7 @@ export async function assembleMeetingKit(input: AssembleInput, deps: MeetingKitD
       const { produceListingPresentationDeck } = await import("@/lib/documents/presentation-deck")
       const closed = f.cma.comps.filter((c) => (c.status ?? "closed") === "closed" && c.saleDate && c.source && c.salePrice != null)
       const r = await produceListingPresentationDeck({ brokerageId: input.brokerageId, presentationId: presId, actorUserId: input.actorUserId, actorUserType: input.actorUserType, pageSize: "slide_16x9", asManager: manager,
-        comps: closed.map((c) => ({ address: c.address, soldDate: dateLabel(c.saleDate) ?? c.saleDate!, soldPrice: c.salePrice!, beds: c.beds, baths: c.baths, sqft: c.sqft, source: providerName(c.source) })) },
+        comps: closed.map((c) => ({ address: c.address, soldDate: shortDateLabel(c.saleDate) ?? c.saleDate!, soldPrice: c.salePrice!, beds: c.beds, baths: c.baths, sqft: c.sqft, source: providerName(c.source) })) },
         { client: svc, now: deps.now, authorize, brandResolver: async () => brand, font, host: deps.host, render: async (i, o) => { const x = await renderPresentationPdf(i, o); renders.set("presentation_deck", x); return x } })
       outcomes.push(r.ok ? { piece: "presentation_deck", ok: true, state: r.state, documentId: r.documentId, reused: r.reused, reason: null, missing: r.omitted ?? [], printReady: r.record.print_ready, pageCount: r.record.page_count } : { piece: "presentation_deck", ok: false, state: /no stored slide deck/i.test(r.error) ? "missing" : r.state, documentId: null, reused: false, reason: r.error, missing: [], printReady: null, pageCount: null })
     }
@@ -816,7 +849,7 @@ async function mergePrintPack(parts: Array<{ piece: MeetingKitPiece; r: Rendered
     let at = offset + 1
     const order = parts.map((p) => { const o = { piece: p.piece, firstPage: at, pages: p.r.pageCount }; at += p.r.pageCount; return o })
     const r = await renderPresentationPdf({ title: `Meeting print pack — ${addr(f)}`, brand, pageSize: "letter_landscape", preparedDateLabel: pd(f), appointmentLabel: dateLabel(f.appointment.at, f.appointment.zone), createdAt: created(f),
-      slides: [{ layout: "content", title: "Contents — in print order", bullets: order.map((o) => `${MEETING_KIT_LABEL[o.piece as MeetingKitPiece]} — page ${o.firstPage} (${o.pages} page${o.pages === 1 ? "" : "s"})`) }] }, { font })
+      slides: [{ layout: "content", title: "Contents — in print order", paragraphs: [`${addr(f)}${f.contactName ? ` — prepared for ${f.contactName}` : ""}.`, PRINT_PACK_NOTE], bullets: order.map((o) => `${MEETING_KIT_LABEL[o.piece as MeetingKitPiece]} — page ${o.firstPage} (${o.pages} page${o.pages === 1 ? "" : "s"})`) }] }, { font })
     return { r, order }
   }
   let c = await contents(1)
