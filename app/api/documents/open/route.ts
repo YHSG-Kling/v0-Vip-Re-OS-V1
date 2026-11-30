@@ -85,7 +85,23 @@ export async function GET(req: Request) {
   )
 
   const noStore = { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" }
-  if (answer.status === 302) return NextResponse.redirect(answer.location, { status: 302, headers: noStore })
+  if (answer.status === 302) {
+    // WAVE 157 (157D): an approved book / presentation ARTIFACT just opened by someone OUTSIDE the tenant's seats (a contact in
+    // the portal, or the recipient of an emailed share link) is a DELIVERY, and this read is its receipt — recorded once per
+    // version + recipient + channel (lib/documents/artifact-producer.ts recordArtifactDoorOpen). A staff preview never counts;
+    // a failed recording never blocks the document.
+    const o = answer.opened
+    if (o?.isArtifact && (o.via === "share_grant" || o.userType === "contact")) {
+      try {
+        const { recordArtifactDoorOpen } = await import("@/lib/documents/artifact-producer")
+        const r = await recordArtifactDoorOpen(svc as never, { brokerageId: o.brokerageId, documentId: o.rowId, via: o.via === "share_grant" ? "share_grant" : "portal_session", recipient: o.contactId ? `contact:${o.contactId}` : o.recipientKey })
+        if (!r.ok && !r.ignored) console.error(`[documents/open] the artifact delivery was not recorded: ${r.error}`)
+      } catch (e) {
+        console.error("[documents/open] the artifact delivery could not be recorded:", e instanceof Error ? e.message : String(e))
+      }
+    }
+    return NextResponse.redirect(answer.location, { status: 302, headers: noStore })
+  }
   if (answer.status === 401) {
     const back = `${DOCUMENT_OPEN_PATH}?ref=${encodeURIComponent(rawRef ?? "")}`
     return NextResponse.redirect(new URL(`/auth/login?redirect=${encodeURIComponent(back)}`, url.origin), { status: 302, headers: noStore })

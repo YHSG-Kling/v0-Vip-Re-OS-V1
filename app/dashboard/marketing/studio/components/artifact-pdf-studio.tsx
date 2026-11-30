@@ -13,7 +13,16 @@
 import { useCallback, useEffect, useState } from "react"
 import {
   getArtifactStudioAction, approveBookChapterAction, createBookEditionAction, createListingPresentationPdfAction, createEducationalDeckAction, approveArtifactAction,
+  setBookEditionLayoutAction, restructureArtifactAction,
 } from "@/app/actions/artifact-pdf-actions"
+
+/** Move `chapter` one place within the printed order. */
+const moveIn = (order: number[], chapter: number, d: -1 | 1): number[] => {
+  const o = [...order]; const i = o.indexOf(chapter); const j = i + d
+  if (i < 0 || j < 0 || j >= o.length) return o
+  ;[o[i], o[j]] = [o[j], o[i]]
+  return o
+}
 
 type Studio = Awaited<ReturnType<typeof getArtifactStudioAction>>
 type Kind = "book" | "listing_deck" | "education_deck"
@@ -98,8 +107,14 @@ export default function ArtifactPdfStudio() {
               <ul className="divide-y rounded-md border text-sm">
                 {book.chapters.map((c) => (
                   <li key={c.chapter} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-                    <span>Ch. {c.chapter} · {c.heading}</span>
+                    <span className={c.included ? "" : "text-muted-foreground line-through"}>{c.position ? `${c.position}. ` : ""}Ch. {c.chapter} · {c.heading}{c.included ? "" : " (left out of the edition)"}</span>
                     <span className="flex items-center gap-2 text-xs">
+                      {/* REORDER / REMOVE — the edition's stored layout; the next edition is a new version that is approved again. */}
+                      {c.included && <button className="rounded border px-1.5" aria-label={`Move chapter ${c.chapter} up`} disabled={busy || c.position === 1} onClick={() => run(() => setBookEditionLayoutAction(book.id, moveIn(book.order, c.chapter, -1)), "Order saved — create the edition again to print it.")}>↑</button>}
+                      {c.included && <button className="rounded border px-1.5" aria-label={`Move chapter ${c.chapter} down`} disabled={busy || c.position === book.order.length} onClick={() => run(() => setBookEditionLayoutAction(book.id, moveIn(book.order, c.chapter, 1)), "Order saved — create the edition again to print it.")}>↓</button>}
+                      {c.included
+                        ? <button className="rounded border px-1.5" disabled={busy || book.order.length <= 1} onClick={() => run(() => setBookEditionLayoutAction(book.id, book.order.filter((n) => n !== c.chapter)), "Chapter left out — create the edition again to print it.")}>Leave out</button>
+                        : <button className="rounded border px-1.5" disabled={busy} onClick={() => run(() => setBookEditionLayoutAction(book.id, [...book.order, c.chapter]), "Chapter added back at the end.")}>Add back</button>}
                       {c.approved ? <span className="rounded bg-green-100 px-2 py-0.5 text-green-900">Approved v{c.approvedVersion}{c.currentMatchesApproved ? "" : " · newer draft not approved"}</span> : <span className="rounded bg-amber-100 px-2 py-0.5 text-amber-900">Not approved</span>}
                       {c.escalated ? <span className="text-red-700">Needs a human rewrite</span> : (!c.approved || !c.currentMatchesApproved) && (
                         <button className="rounded border px-2 py-0.5" disabled={busy} onClick={() => run(() => approveBookChapterAction(book.id, c.chapter), `Chapter ${c.chapter} approved.`)}>Approve this text</button>
@@ -195,6 +210,30 @@ export default function ArtifactPdfStudio() {
                   <button className="rounded border px-2 py-1" disabled={busy} onClick={() => run(() => approveArtifactAction({ documentId: a.documentId, sha256: a.sha256 }), "Approved.")}>Approve this file</button>
                 )}
               </div>
+              {!a.superseded && a.order.length > 0 && (
+                <details className="mt-2 text-xs"><summary>Reorder or remove {a.kind === "book_edition" ? "chapters" : "slides"} (makes a new version to approve)</summary>
+                  <ol className="mt-1 space-y-0.5">
+                    {a.order.map((key, i) => {
+                      const label = a.items.find((it) => it.key === key)?.label ?? `#${key}`
+                      const mv = (d: -1 | 1) => { const o = [...a.order]; const j = i + d; [o[i], o[j]] = [o[j], o[i]]; return o }
+                      return (
+                        <li key={key} className="flex items-center gap-2">
+                          <span className="flex-1">{i + 1}. {label}</span>
+                          <button className="rounded border px-1.5" aria-label={`Move ${label} up`} disabled={busy || i === 0} onClick={() => run(() => restructureArtifactAction({ documentId: a.documentId, order: mv(-1) }), "New version rendered — preview it, then approve.")}>↑</button>
+                          <button className="rounded border px-1.5" aria-label={`Move ${label} down`} disabled={busy || i === a.order.length - 1} onClick={() => run(() => restructureArtifactAction({ documentId: a.documentId, order: mv(1) }), "New version rendered — preview it, then approve.")}>↓</button>
+                          <button className="rounded border px-1.5" disabled={busy || a.order.length <= 1} onClick={() => run(() => restructureArtifactAction({ documentId: a.documentId, order: a.order.filter((k) => k !== key) }), "New version rendered without it — preview it, then approve.")}>Remove</button>
+                        </li>
+                      )
+                    })}
+                    {a.kind !== "book_edition" && a.items.filter((it) => !a.order.includes(it.key)).map((it) => (
+                      <li key={`out-${it.key}`} className="flex items-center gap-2 text-muted-foreground">
+                        <span className="flex-1 line-through">{it.label}</span>
+                        <button className="rounded border px-1.5" disabled={busy} onClick={() => run(() => restructureArtifactAction({ documentId: a.documentId, order: [...a.order, it.key] }), "New version rendered with it — preview it, then approve.")}>Add back</button>
+                      </li>
+                    ))}
+                  </ol>
+                </details>
+              )}
               {a.toc.length > 0 && (
                 <details className="mt-2 text-xs"><summary>Contents</summary>
                   <ol className="mt-1 space-y-0.5">{a.toc.map((t) => <li key={`${t.page}-${t.title}`}>{t.title} — page {t.page}</li>)}</ol>

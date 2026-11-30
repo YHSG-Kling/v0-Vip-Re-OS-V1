@@ -28,7 +28,7 @@
 
 import { randomUUID } from "node:crypto"
 import {
-  AGENT_GRANT_ARTIFACT_KINDS, AGENT_GRANT_AUTHORING_OPS, AGENT_GRANT_OPS, AGENT_GRANT_SEPARATE_OPS, MARKETING_AGENT_GRANTS_KEY,
+  AGENT_GRANT_ARTIFACT_KINDS, AGENT_GRANT_KINDS, AGENT_GRANT_AUTHORING_OPS, AGENT_GRANT_OPS, AGENT_GRANT_SEPARATE_OPS, MARKETING_AGENT_GRANTS_KEY,
   PUBLICATION_APPROVAL_POLICY_KEY, decideMarketingApproval, loadMarketingApproverFacts, marketingApprovalReopened,
   marketingAssetFingerprint, marketingArtifactScope, marketingScopeKey, parseAgentMarketingGrants, resolveAgentMarketingGrant, type AgentGrantOp, type AgentMarketingGrant,
 } from "@/lib/kernel/approval-authority"
@@ -161,7 +161,8 @@ export async function grantAgentDelegation(svc: Db, actor: DelegationActor, inpu
   if (!ops.includes("prepare")) return { success: false, error: "A delegated grant always includes preparing the piece." }
   const separate = ops.filter((o) => (AGENT_GRANT_SEPARATE_OPS as readonly string[]).includes(o))
   if (separate.length && !cover.self) return { success: false, error: `Only the agent can authorize ${separate.join(", ")} in their own name — each is a separate authorization (D16).` }
-  const kinds = [...new Set((input.kinds?.length ? input.kinds : [...AGENT_GRANT_ARTIFACT_KINDS]).filter((k) => (AGENT_GRANT_ARTIFACT_KINDS as readonly string[]).includes(k)))]
+  // 157D: a grant may also name the printed artifacts (book / presentation — AGENT_GRANT_DOCUMENT_KINDS); the default covers all.
+  const kinds = [...new Set((input.kinds?.length ? input.kinds : [...AGENT_GRANT_KINDS]).filter((k) => (AGENT_GRANT_KINDS as readonly string[]).includes(k)))]
   if (!kinds.length) return { success: false, error: "Choose at least one kind of piece they may prepare." }
   const effectiveFrom = input.effectiveFrom && Number.isFinite(Date.parse(input.effectiveFrom)) ? new Date(input.effectiveFrom).toISOString() : now.toISOString()
   const expiresAt = input.expiresAt ? (Number.isFinite(Date.parse(input.expiresAt)) ? new Date(input.expiresAt).toISOString() : null) : null
