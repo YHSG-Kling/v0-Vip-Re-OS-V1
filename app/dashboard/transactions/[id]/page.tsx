@@ -376,8 +376,8 @@ export default async function TransactionDetailPage({ params }: PageProps) {
   ])
 
   // READER (orphan doctrine §1.2) for cost_breakdown_tracking —
-  // generateCostBreakdown() (lib/application/transactions.ts) writes it and
-  // nothing read it back. Scoped by transaction_id, which is already proven
+  // saveClosingCostEstimateAction (app/actions/transactions/closing-cost-estimate.ts — the deterministic
+  // estimate; wave 157 retired the model-authored generateCostBreakdown) writes it. Scoped by transaction_id, which is already proven
   // to belong to this brokerage by the `.eq("brokerage_id", brokerageId)`
   // predicate on the `transaction` fetch above (§4) — cost_breakdown_tracking
   // rows written before the writer stamped brokerage_id have it NULL, so a
