@@ -32,6 +32,11 @@ import {
   admitSettlementPayment,
   planSettlementReversal,
   isCommissionPaymentTopology,
+  taxResponsibilityFor,
+  TAX_RESPONSIBILITY_LABEL,
+  TAX_RESPONSIBILITY_NOTICE,
+  TAX_RESPONSIBILITY_VALUES,
+  type TaxResponsibility,
   type CommissionPaymentTopologySetting,
   type CommissionPaymentTopology,
   type ExecutedTeamAgreement,
@@ -133,6 +138,33 @@ export async function setPaymentTopology(
   return { ok: true, setting: next!, policyVersionRecorded: !!version && version.version !== null }
 }
 
+/**
+ * The brokerage RECORDS who issues the 1099 for a team's commission — brokerage / team / not recorded — effective from a date.
+ * A record, never inferred from who pays and never a tax conclusion (TAX_RESPONSIBILITY_NOTICE is shown beside it). Same one
+ * settings writer, same versioned policy key; history is appended. The caller has gated a finance admin and passes the session tenant.
+ */
+export async function setTeamTaxResponsibility(
+  svc: Svc,
+  actor: { userId: string; brokerageId: string },
+  input: { teamId: string; value: TaxResponsibility; effectiveFrom: Ymd; reason?: string | null },
+): Promise<{ ok: true; policyVersionRecorded: boolean } | Fail> {
+  if (!(TAX_RESPONSIBILITY_VALUES as readonly string[]).includes(input.value)) return { ok: false, error: "tax_responsibility_invalid: brokerage, team or not_recorded" }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(input.effectiveFrom ?? ""))) return { ok: false, error: "effective_date_invalid: YYYY-MM-DD" }
+  const { data: team, error } = await svc.from("teams").select("id").eq("id", input.teamId).eq("brokerage_id", actor.brokerageId).maybeSingle()
+  if (error) return { ok: false, error: `team_read_refused: ${error.message}` }
+  if (!team) return { ok: false, error: "team_not_found: no such team in this brokerage" }
+  const reason = String(input.reason ?? "").trim().slice(0, 500) || "finance admin recorded who issues the team's 1099"
+  const { mergeBrokerageSettings } = await import("@/lib/settings/brokerage-settings-merge")
+  const merged = await mergeBrokerageSettings(svc, actor.brokerageId, (current) => {
+    const { setting } = parseTopologySetting(current[COMMISSION_PAYMENT_TOPOLOGY_SETTINGS_KEY])
+    setting.tax_responsibility.push({ team_id: input.teamId, value: input.value, effective_from: input.effectiveFrom, set_by: actor.userId })
+    return { [COMMISSION_PAYMENT_TOPOLOGY_SETTINGS_KEY]: setting }
+  }, { policy: { type: "user", userId: actor.userId, reason } })
+  if (!merged.ok) return { ok: false, error: merged.error }
+  const version = merged.policyVersions.find((v) => v.key === COMMISSION_PAYMENT_TOPOLOGY_SETTINGS_KEY)
+  return { ok: true, policyVersionRecorded: !!version && version.version !== null }
+}
+
 // ── The graph of one closing ───────────────────────────────────────────────────────────────────────────────────────────
 
 export interface LoadedSettlement {
@@ -148,6 +180,8 @@ export interface LoadedSettlement {
   obligations: ObligationState[]
   /** false until m1120 is applied — the graph still reads, nothing can be recorded. */
   paymentsLedgerAvailable: boolean
+  /** The tax / 1099 record in force on the deal's date, per team on this deal (RECORDED by the brokerage; 'not_recorded' default). */
+  taxByTeam: Record<string, TaxResponsibility>
   findings: string[]
 }
 
@@ -166,14 +200,21 @@ export async function loadSettlementGraph(
   const t = (txn ?? {}) as { agent_id?: string | null; close_date?: string | null; estimated_close_date?: string | null; contract_date?: string | null; property_address?: string | null }
   const asOf = agreementAsOf(t, args.today).date
 
-  const { data: distRows, error: dErr } = await svc.from("commission_distributions")
-    .select("id, distribution_type, agent_id, team_id, referral_partner_id, calculated_amount, status, entry_type, adjusts_distribution_id, paid_at")
+  const LINE_COLS = "id, distribution_type, agent_id, team_id, referral_partner_id, calculated_amount, status, entry_type, adjusts_distribution_id, paid_at"
+  let { data: distRows, error: dErr } = await svc.from("commission_distributions")
+    .select(`${LINE_COLS}, team_line_role`)
     .eq("transaction_id", transactionId).eq("brokerage_id", brokerageId)
+  // Before m1120 adds team_line_role the read is refused by name (42703 / PGRST204): read the same lines without it — the graph
+  // then falls back for team_member lines and says so (buildSettlementGraph's finding). Any other refusal fails closed.
+  if (dErr && /team_line_role/.test(dErr.message ?? "")) {
+    ;({ data: distRows, error: dErr } = await svc.from("commission_distributions").select(LINE_COLS).eq("transaction_id", transactionId).eq("brokerage_id", brokerageId))
+  }
   if (dErr) return { ok: false, error: `waterfall_read_refused: ${dErr.message}` }
   const lines: WaterfallLine[] = ((distRows ?? []) as Array<Record<string, unknown>>).map((r) => ({
     id: String(r.id), distribution_type: String(r.distribution_type ?? ""), agent_id: (r.agent_id as string | null) ?? null, team_id: (r.team_id as string | null) ?? null,
     referral_partner_id: (r.referral_partner_id as string | null) ?? null, amountCents: toCents(r.calculated_amount), status: (r.status as string | null) ?? null,
     entry_type: (r.entry_type as string | null) ?? null, adjusts_distribution_id: (r.adjusts_distribution_id as string | null) ?? null, paid_at: (r.paid_at as string | null) ?? null,
+    team_line_role: (r.team_line_role as string | null | undefined) ?? null,
   }))
 
   const agentIds = [...new Set(lines.map((l) => l.agent_id).filter((x): x is string => !!x))]
@@ -233,6 +274,7 @@ export async function loadSettlementGraph(
   return {
     ok: true, transactionId, closingAgentId: t.agent_id ?? null, propertyAddress: t.property_address ?? null, transactionFound, asOf, graph, payments,
     edges: folded.edges, obligations: folded.obligations, paymentsLedgerAvailable,
+    taxByTeam: Object.fromEntries(teamIds.map((tid) => [tid, taxResponsibilityFor(settingRes.setting, tid, asOf)])),
     findings: [...settingRes.findings, ...graph.findings, ...(paymentsLedgerAvailable ? [] : ["the settlement payments ledger (m1120) is not applied — payments cannot be recorded yet"])],
   }
 }
@@ -254,8 +296,8 @@ export async function brokeragePayoutRoute(
   return { ok: true, teamPaid: o?.route === "via_team", teamId: o?.routeTeamId ?? null }
 }
 
-/** The waterfall rows the brokerage's payout sweep must NOT post: team-paid members' lines, and any line the settlement ledger
- *  is already tracking (its payments are the truth for that line). */
+/** The waterfall rows the brokerage's payout sweep must NOT post: team-paid members' lines and lines the settlement ledger is
+ *  tracking — UNTIL their final leg is paid in full (then the one payout tail posts them like any other paid line). */
 export async function teamRoutedEntryIds(
   svc: Svc,
   args: { brokerageId: string; transactionId: string; today: Ymd },
@@ -269,16 +311,20 @@ export async function teamRoutedEntryIds(
     .map((o) => String(o.payee.id))
   const tracked = new Set(s.payments.map((p) => p.edge_key))
   const ids: string[] = []
-  for (const o of s.graph.obligations) {
+  for (const o of s.obligations) {
     const onLedger = s.graph.edges.some((e) => e.obligationKeys.includes(o.key) && tracked.has(e.key))
-    if (o.route === "via_team" || onLedger) ids.push(...o.entryIds)
+    if ((o.route === "via_team" || onLedger) && o.status !== "paid") ids.push(...o.entryIds)
   }
   return { ok: true, ids, teamPaidUnsettledAgentIds }
 }
 
 // ── Recording what was paid ─────────────────────────────────────────────────────────────────────────────────────────────
 
-export interface SettlementWriteActor extends SettlementActor { userId: string; brokerageId: string; agentId: string | null }
+export interface SettlementWriteActor extends SettlementActor {
+  userId: string; brokerageId: string; agentId: string | null
+  /** The session's users.user_type and tenant-principal fact — handed to the kernel's correction path, which gates on them itself. */
+  userType?: string | null; isTenantPrincipal?: boolean | null
+}
 
 export interface RecordSettlementPaymentInput {
   transactionId: string
@@ -389,27 +435,43 @@ export async function recordSettlementPayment(
   return { ok: true, paymentId: inserted.id, replayed: inserted.replayed, posted, edge }
 }
 
-/** After a payment: every obligation whose FINAL leg is now paid in full is posted on the waterfall through the existing writer. */
+/**
+ * After a payment: every obligation whose FINAL leg is now paid in full is posted. ONE PAYOUT PATH (owner law): the producing
+ * agent's own line goes through the kernel's payout tail (lib/kernel/financial.ts recordCommissionPaidTail — the earnings record,
+ * the splits mirror, the transaction stamp, the COMMISSION_PAID echo, the disbursement lock with YTD, the lifetime release), exactly
+ * as the payout button does; every other payee's line is posted by the existing per-line writer (payment-tracker.markDistributionPaid).
+ */
 async function postCompletedLines(svc: Svc, actor: SettlementWriteActor, input: RecordSettlementPaymentInput, before: LoadedSettlement): Promise<string[]> {
   const after = await loadSettlementGraph(svc, { brokerageId: actor.brokerageId, transactionId: input.transactionId, today: input.today })
   if (!after.ok) return []
   const wasPaid = new Set(before.obligations.filter((o) => o.status === "paid").map((o) => o.key))
+  const paidAt = `${input.paidOn}T12:00:00.000Z`
   const posted: string[] = []
-  const { markDistributionPaid, syncAgentYtdStats } = await import("./payment-tracker")
-  for (const o of after.obligations) {
-    if (o.status !== "paid" || wasPaid.has(o.key) || o.postedPaid) continue
+  const { markDistributionPaid } = await import("./payment-tracker")
+  const done = after.obligations.filter((o) => o.status === "paid" && !wasPaid.has(o.key) && !o.postedPaid)
+  const isOwn = (o: ObligationState) => o.distributionType === "agent" && !!o.payee.id && o.payee.id === after.closingAgentId
+  for (const o of done.filter((x) => !isOwn(x))) {
     for (const id of o.entryIds) {
-      const r = await markDistributionPaid({ distributionId: id, brokerageId: actor.brokerageId, paidBy: actor.userId, paymentMethod: input.method, paymentReference: input.reference ?? undefined, notes: `settled ${o.payer.type} → ${o.payee.type} (attested external payment)` })
+      const r = await markDistributionPaid({ distributionId: id, brokerageId: actor.brokerageId, paidBy: actor.userId, paidAt, paymentMethod: input.method, paymentReference: input.reference ?? undefined, notes: `settled ${o.payer.type} → ${o.payee.type} (attested external payment)` })
       if (r.success) posted.push(id)
     }
-    if (o.distributionType === "agent" && o.payee.id && o.payee.id === after.closingAgentId) {
-      // The producing agent's earnings record reads paid only when THEIR final leg is paid — never because a team received.
-      const { data: upd, error } = await svc.from("agent_commissions")
-        .update({ status: "paid", paid_at: new Date(`${input.paidOn}T12:00:00Z`).toISOString(), payment_method: input.method })
-        .eq("transaction_id", input.transactionId).eq("brokerage_id", actor.brokerageId).eq("agent_id", o.payee.id).eq("status", "approved")
-        .select("id")
-      if (error) console.error("[settlement-ledger] earnings record not marked paid:", error.message)
-      if (!error && (upd ?? []).length > 0) await syncAgentYtdStats(svc as never, o.payee.id)
+  }
+  for (const o of done.filter(isOwn)) {
+    // The producing agent's earnings record reads paid only when THEIR final leg is paid — never because a team received.
+    const { data: ac, error } = await svc.from("agent_commissions").select("*")
+      .eq("transaction_id", input.transactionId).eq("brokerage_id", actor.brokerageId).eq("agent_id", String(o.payee.id)).maybeSingle()
+    if (error) { console.error("[settlement-ledger] earnings record unreadable:", error.message); continue }
+    const row = (ac ?? null) as Record<string, unknown> | null
+    if (row && row.status === "approved") {
+      const { recordCommissionPaidTail } = await import("@/lib/kernel/financial")
+      const tail = await recordCommissionPaidTail(svc as never, { commission: row, commissionId: String(row.id), brokerageId: actor.brokerageId, actorUserId: actor.userId, paidAt, method: input.method, advance: null })
+      if (!tail.ok) console.error("[settlement-ledger] payout tail refused:", tail.error)
+      else posted.push(...o.entryIds)
+    } else {
+      for (const id of o.entryIds) {
+        const r = await markDistributionPaid({ distributionId: id, brokerageId: actor.brokerageId, paidBy: actor.userId, paidAt, paymentMethod: input.method, paymentReference: input.reference ?? undefined })
+        if (r.success) posted.push(id)
+      }
     }
   }
   return posted
@@ -429,6 +491,25 @@ export async function reverseSettlementPayment(
   const plan = planSettlementReversal({ payments: s.payments, paymentId: input.paymentId, graph: s.graph, actor })
   if (!plan.ok) return plan
   const original = s.payments.find((p) => p.id === input.paymentId) as SettlementPaymentRow & Record<string, unknown>
+  // THE CANONICAL STATE FIRST (ruling 5): every line this payment had completed and that is posted paid is re-opened through the
+  // kernel's correction path (correctCommissionDistribution, returnedPayment — a posted reversal + an OPEN adjustment, idempotent
+  // on the payment id), so the agent's commission page, the payout sweep, YTD and the brokerage's books read it owed again. Done
+  // before the reversal row: a failure leaves nothing half-recorded, and a retry re-runs idempotently.
+  const edge = s.graph.edges.find((e) => e.key === plan.reversal.edge_key)
+  const finalHere = (o: ObligationState) => (edge?.leg === "team_to_member" || edge?.leg === "brokerage_to_payee" || (edge?.leg === "brokerage_to_team" && o.payee.type === "team"))
+  const reopened: string[] = []
+  for (const k of edge?.obligationKeys ?? []) {
+    const o = s.obligations.find((x) => x.key === k)
+    if (!o || !o.postedPaid || !finalHere(o)) continue
+    const { correctCommissionDistribution } = await import("@/lib/kernel/financial")
+    const r = await correctCommissionDistribution({
+      ctx: { userId: actor.userId, agentId: actor.agentId, brokerageId: actor.brokerageId, userType: (actor.userType ?? "agent") as never, isTenantPrincipal: actor.isTenantPrincipal ?? null } as never,
+      distributionId: o.distributionId, kind: "reversal", reason,
+      returnedPayment: { reference: original.id, payerTeamId: edge?.payer.type === "team" ? edge.payer.id : null },
+    })
+    if (!r.success) return { ok: false, error: `reversal_not_recorded: the commission line could not be re-opened (${r.error}) — nothing was reversed` }
+    reopened.push(o.distributionId)
+  }
   const { data, error } = await svc.from(SETTLEMENT_PAYMENTS_TABLE).insert({
     brokerage_id: actor.brokerageId, transaction_id: input.transactionId, edge_key: plan.reversal.edge_key, leg: original.leg,
     payer_type: original.payer_type, payer_id: original.payer_id ?? null, payee_type: original.payee_type, payee_id: original.payee_id, team_id: original.team_id ?? null,
@@ -442,12 +523,7 @@ export async function reverseSettlementPayment(
   }
   const id = Array.isArray(data) ? (data[0] as { id?: string } | undefined)?.id : undefined
   if (!id) return { ok: false, error: "reversal_not_saved: the insert returned no row" }
-  const findings: string[] = []
-  const edge = s.graph.edges.find((e) => e.key === plan.reversal.edge_key)
-  for (const k of edge?.obligationKeys ?? []) {
-    const o = s.obligations.find((x) => x.key === k)
-    if (o?.status === "paid") findings.push(`waterfall line ${o.distributionId} was already posted paid; posted entries are append-only, so finance posts the reversal on the line through the correction path (lib/kernel/financial.ts correctCommissionDistribution) — the settlement view shows it owed again now`)
-  }
+  const findings = reopened.map((d) => `commission line ${d} re-opened as owed (a posted reversal and an open adjustment on the waterfall ledger)`)
   return { ok: true, reversalId: id, findings }
 }
 
@@ -482,7 +558,7 @@ export interface SettlementViewRow {
   transactionId: string
   propertyAddress: string | null
   /** What is owed and to whom — only lines this viewer may see. */
-  obligations: Array<{ key: string; payee: string; payeeIsViewer: boolean; amountCents: number; payer: string; route: "direct" | "via_team"; status: string }>
+  obligations: Array<{ key: string; payee: string; payeeIsViewer: boolean; amountCents: number; payer: string; route: "direct" | "via_team"; status: string; taxRecord: string }>
   /** Who must pay whom — only edges this viewer may see. */
   edges: Array<{ key: string; leg: string; payer: string; payee: string; amountCents: number; paidCents: number; outstandingCents: number; status: string; viewerMayRecord: boolean }>
   /** The recorded payments on the visible edges (attested external payments; reversals are their own rows). */
@@ -498,34 +574,46 @@ export interface SettlementViewRow {
 export async function settlementViewFor(
   svc: Svc,
   actor: SettlementWriteActor,
-  args: { today: Ymd; transactionId?: string | null; limit?: number },
-): Promise<{ ok: true; rows: SettlementViewRow[] } | Fail> {
+  args: { today: Ymd; transactionId?: string | null; page?: number; pageSize?: number },
+): Promise<{ ok: true; rows: SettlementViewRow[]; total: number; page: number; pageSize: number } | Fail> {
+  const pageSize = Math.min(100, Math.max(1, Math.floor(args.pageSize ?? 25)))
+  const page = Math.max(0, Math.floor(args.page ?? 0))
   let txIds: string[] = []
+  // NO SILENT CAP: every matching line is read, in pages of 1000 rows, so the total is the real count of closings.
+  const CHUNK = 1000
+  const collect = async (build: () => any): Promise<string | null> => {
+    for (let from = 0; ; from += CHUNK) {
+      const { data, error } = await build().range(from, from + CHUNK - 1)
+      if (error) return `settlement_view_read_refused: ${error.message}`
+      const got = (data ?? []) as Array<{ transaction_id: string | null }>
+      for (const r of got) if (r.transaction_id && !txIds.includes(r.transaction_id)) txIds.push(r.transaction_id)
+      if (got.length < CHUNK) return null
+    }
+  }
   if (args.transactionId) txIds = [args.transactionId]
   else {
-    let q = svc.from("commission_distributions").select("transaction_id, agent_id, team_id").eq("brokerage_id", actor.brokerageId)
-    if (!actor.financeAdmin) {
-      if (actor.ledTeamIds.length === 0 && !actor.agentId) return { ok: true, rows: [] }
-      const ors = [...actor.ledTeamIds.map((t) => `team_id.eq.${t}`), ...(actor.agentId ? [`agent_id.eq.${actor.agentId}`] : [])]
-      q = q.or(ors.join(","))
-    }
-    const { data, error } = await q.limit(500)
-    if (error) return { ok: false, error: `settlement_view_read_refused: ${error.message}` }
-    txIds = [...new Set(((data ?? []) as Array<{ transaction_id: string | null }>).map((r) => r.transaction_id).filter((x): x is string => !!x))]
+    if (!actor.financeAdmin && actor.ledTeamIds.length === 0 && !actor.agentId) return { ok: true, rows: [], total: 0, page, pageSize }
+    const ors = [...actor.ledTeamIds.map((t) => `team_id.eq.${t}`), ...(actor.agentId ? [`agent_id.eq.${actor.agentId}`] : [])]
+    const err = await collect(() => {
+      const q = svc.from("commission_distributions").select("transaction_id").eq("brokerage_id", actor.brokerageId)
+      return actor.financeAdmin ? q.order("transaction_id") : q.or(ors.join(",")).order("transaction_id")
+    })
+    if (err) return { ok: false, error: err }
     if (actor.ledTeamIds.length && !actor.financeAdmin) {
       // A team-paid member's own line carries no team_id — reach it through the team's members.
       const { data: members, error: mErr } = await svc.from("agents").select("id").eq("brokerage_id", actor.brokerageId).in("team_id", [...actor.ledTeamIds])
       if (mErr) return { ok: false, error: `team_members_read_refused: ${mErr.message}` }
       const ids = ((members ?? []) as Array<{ id: string }>).map((m) => m.id)
       if (ids.length) {
-        const { data: more, error: e2 } = await svc.from("commission_distributions").select("transaction_id").eq("brokerage_id", actor.brokerageId).in("agent_id", ids).limit(500)
-        if (e2) return { ok: false, error: `settlement_view_read_refused: ${e2.message}` }
-        for (const r of (more ?? []) as Array<{ transaction_id: string | null }>) if (r.transaction_id && !txIds.includes(r.transaction_id)) txIds.push(r.transaction_id)
+        const e2 = await collect(() => svc.from("commission_distributions").select("transaction_id").eq("brokerage_id", actor.brokerageId).in("agent_id", ids).order("transaction_id"))
+        if (e2) return { ok: false, error: e2 }
       }
     }
+    txIds.sort()
   }
+  const total = txIds.length
   const rows: SettlementViewRow[] = []
-  for (const txId of txIds.slice(0, args.limit ?? 25)) {
+  for (const txId of txIds.slice(page * pageSize, page * pageSize + pageSize)) {
     const s = await loadSettlementGraph(svc, { brokerageId: actor.brokerageId, transactionId: txId, today: args.today })
     if (!s.ok) return s
     if (!s.transactionFound) continue
@@ -549,7 +637,10 @@ export async function settlementViewFor(
     if (obligations.length === 0 && edges.length === 0) continue
     rows.push({
       transactionId: txId, propertyAddress: s.propertyAddress,
-      obligations: obligations.map((o) => ({ key: o.key, payee: label(o.payee), payeeIsViewer: o.payee.type === "agent" && o.payee.id === actor.agentId, amountCents: o.amountCents, payer: label(o.payer), route: o.route, status: o.status })),
+      obligations: obligations.map((o) => ({
+        key: o.key, payee: label(o.payee), payeeIsViewer: o.payee.type === "agent" && o.payee.id === actor.agentId, amountCents: o.amountCents, payer: label(o.payer), route: o.route, status: o.status,
+        taxRecord: TAX_RESPONSIBILITY_LABEL[o.taxTeamId ? (s.taxByTeam[o.taxTeamId] ?? "not_recorded") : "not_recorded"],
+      })),
       edges: edges.map((e) => ({
         key: e.key, leg: e.leg, payer: label(e.payer), payee: label(e.payee), amountCents: e.amountCents, paidCents: e.paidCents, outstandingCents: e.outstandingCents, status: e.status,
         viewerMayRecord: e.leg !== "settlement_to_brokerage" && e.status !== "paid" && (e.payer.type === "brokerage" ? actor.financeAdmin : !!e.payer.id && actor.ledTeamIds.includes(e.payer.id)),
@@ -558,8 +649,8 @@ export async function settlementViewFor(
         const r = p as SettlementPaymentRow & { method?: string | null; paid_on?: string | null; verification_status?: string | null }
         return { id: r.id, edgeKey: r.edge_key, amountCents: Number(r.amount_cents), entryType: r.entry_type, method: r.method ?? null, paidOn: r.paid_on ?? null, reference: r.reference ?? null, verificationStatus: r.verification_status ?? null, reversed: s.payments.some((x) => x.reverses_payment_id === r.id) }
       }),
-      findings: actor.financeAdmin ? s.findings : [],
+      findings: actor.financeAdmin ? [...s.findings, TAX_RESPONSIBILITY_NOTICE] : [TAX_RESPONSIBILITY_NOTICE],
     })
   }
-  return { ok: true, rows }
+  return { ok: true, rows, total, page, pageSize }
 }
