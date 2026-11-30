@@ -47,7 +47,7 @@ const u = (p: string, n: number) => `${p}${String(n).padStart(7, "0")}-0000-4000
 const B1 = u("b", 1), B2 = u("b", 2)
 const U_BROKER = u("a", 1), U_AGENT = u("a", 2), U_AGENT2 = u("a", 3), U_X = u("a", 9)
 const AG_BR = u("e", 1), AG_A = u("e", 2), AG_B = u("e", 3), AG_X = u("e", 9)
-const C_A = u("c", 1), C_X = u("c", 9), L_A = u("1", 1)
+const C_A = u("c", 1), C_X = u("c", 9), L_A = u("1", 1), L_X = u("1", 9)
 const TX_A = u("9", 1), TX_X = u("9", 9)
 const EC_A = u("2", 1), EC_B = u("2", 2), EC_X = u("2", 9), EC_SENT = u("2", 3)
 const VI_DRAFT = u("3", 1), VI_PAID = u("3", 2), VI_CHARGE = u("3", 3), V1 = u("4", 1)
@@ -72,7 +72,10 @@ function seedWorld(): MemClient {
       { id: C_A, brokerage_id: B1, agent_id: AG_A, first_name: "Sam", last_name: "Seller", email: "sam@example.test", phone: "+15555550101", contact_type: "seller" },
       { id: C_X, brokerage_id: B2, agent_id: AG_X, first_name: "Other", last_name: "Client", email: "other@example.test", contact_type: "seller" },
     ],
-    listings: [{ id: L_A, brokerage_id: B1, agent_id: AG_A, address: "1 Fixture Way", lifecycle_stage: "LEAD", status: "draft", seller_contact_id: C_A }],
+    listings: [
+      { id: L_A, brokerage_id: B1, agent_id: AG_A, address: "1 Fixture Way", lifecycle_stage: "LEAD", status: "draft", seller_contact_id: C_A, state: "FL" },
+      { id: L_X, brokerage_id: B2, agent_id: AG_X, address: "9 Other St", lifecycle_stage: "LEAD", status: "draft", seller_contact_id: C_X, state: "FL" },
+    ],
     transactions: [
       { id: TX_A, brokerage_id: B1, agent_id: AG_A, buyer_agent_id: null, seller_agent_id: null, deal_type: "buyer", purchase_price: 400000, status: "under_contract", stage: "UNDER_CONTRACT", property_address: "1 Fixture Way", client_name: "Sam Seller" },
       { id: TX_X, brokerage_id: B2, agent_id: AG_X, buyer_agent_id: null, seller_agent_id: null, deal_type: "buyer", purchase_price: 900000, status: "under_contract", stage: "UNDER_CONTRACT", property_address: "9 Other St", client_name: "Other" },
@@ -111,7 +114,7 @@ function seedWorld(): MemClient {
 const G = globalThis as any
 G.__O3 = {
   mem: seedWorld() as MemClient, seat: null as string | null, conn: null as any,
-  calls: { ghlContact: [] as any[], ghlNote: [] as any[], prep: 0, model: 0, campaignSend: [] as string[], email: [] as any[], zoom: 0 },
+  calls: { ghlContact: [] as any[], ghlNote: [] as any[], prep: 0, model: 0, campaignSend: [] as string[], email: [] as any[], zoom: 0, policy: 0 },
   sess: () => Object.assign(G.__O3.mem, { auth: { getUser: async () => ({ data: { user: G.__O3.seat ? { id: G.__O3.seat, email: "seat@example.test", user_metadata: {} } : null }, error: null }) } }),
 }
 const STUBS: Record<string, string> = {
@@ -126,6 +129,8 @@ const STUBS: Record<string, string> = {
   "lib/marketing/email-campaign-sender.ts": "export async function sendCampaignNow(_svc, id){ globalThis.__O3.calls.campaignSend.push(id); return { ok: true, sent: 2, failed: 0, recipients: 2, error: null } }",
   "lib/billing/billing-access.ts": "export async function mayUseFeature(){ return { allowed: true } }; export async function mayUseAndAfford(){ return { allowed: true } }",
   "lib/providers/dispatch.ts": "export async function dispatchEmail(p){ globalThis.__O3.calls.email.push(p); return { success: true, providerKey: 'stub', messageId: 'm-1' } }; export async function dispatchSms(){ return { success: false, providerKey: 'stub_gate', error: 'not in this guard' } }",
+  // 157M.1's ONE lead-time policy, COUNTED (the real decision runs — __REAL__ is the real module's URL).
+  "lib/home-value/listing-appointment.ts": "import * as __r from __REAL__; export function decideListingAppointmentBooking(i){ globalThis.__O3.calls.policy++; return __r.decideListingAppointmentBooking(i) }",
   "lib/kernel/emit.ts": "export async function emitKernelEvent(){ return { inserted: true } }; export function asWriteResult(){ return { data: null, error: null } }",
 }
 /** FULL replacements (the real module is NOT loaded): a .tsx action module the email door imports only for its composer. */
@@ -158,7 +163,8 @@ registerHooks({
     if (full) return { url: dataUrl(REPLACE[full]), shortCircuit: true }
     const key = Object.keys(STUBS).find((k) => path.endsWith("/" + k))
     if (!key) return r
-    return { url: dataUrl(`export * from ${JSON.stringify(pathToFileURL(path).href)}; ${STUBS[key]}`), shortCircuit: true }
+    const realUrl = JSON.stringify(pathToFileURL(path).href)
+    return { url: dataUrl(`export * from ${realUrl}; ${STUBS[key].replace(/__REAL__/g, realUrl)}`), shortCircuit: true }
   },
 })
 for (const k of ["AI_GATEWAY_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GHL_API_KEY", "GHL_LOCATION_ID", "SENDGRID_API_KEY", "TWILIO_AUTH_TOKEN"]) delete process.env[k]
@@ -166,7 +172,7 @@ for (const k of ["AI_GATEWAY_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "G
 const load = (p: string) => import(pathToFileURL(join(ROOT, p)).href)
 function as(seat: string | null): MemClient {
   G.__O3.mem = seedWorld(); G.__O3.seat = seat; G.__O3.conn = null
-  G.__O3.calls = { ghlContact: [], ghlNote: [], prep: 0, model: 0, campaignSend: [], email: [], zoom: 0 }
+  G.__O3.calls = { ghlContact: [], ghlNote: [], prep: 0, model: 0, campaignSend: [], email: [], zoom: 0, policy: 0 }
   return G.__O3.mem
 }
 const T = (m: MemClient, t: string): Row[] => m.tables[t] ?? []
@@ -257,32 +263,81 @@ function listingWrites(m: MemClient): ListingWrites {
 }
 const allWrites = (w: ListingWrites) => w.stage && w.appointmentAt && w.eventLinked
 async function section40() {
-  section("§40 · W157-40 — the listing scheduler's stage/date writes must ride the appointment survivor before it retires (parity probe)")
-  let oldW: ListingWrites | null = null, newW: ListingWrites | null = null
+  section("§40 · W157-40 — the listing scheduler's stage/date writes ride the appointment survivor: create, reschedule, cancel (DRIVEN)")
   const date = isoDays(10).slice(0, 10)
-  await guarded("W157-40 old door", async () => {
-    const ll = await load("app/actions/listing-lifecycle.ts")
-    const m = as(U_AGENT)
-    const x = await drive(() => ll.scheduleListingAppointment({ listing_id: L_A, contact_id: C_A, appointment_date: date, appointment_time: "10:00" }))
-    oldW = listingWrites(m)
-    check("W157-40 POSITIVE CONTROL: the probe SEES the capability on the old door — stage → APPOINTMENT_SET, appointment_at, appointment_event_id linked to the calendar row", !x.threw && allWrites(oldW), { x: x.r ?? x.threw, oldW })
-  })
+  // POSITIVE CONTROL ON THE OLD DOOR — only while it stands (after the retirement the survivor's own pass is the proof that the
+  // probe can see the capability, and the no-listing booking below is the probe's negative control).
+  const oldPresent = exportsFn("app/actions/listing-lifecycle.ts", "scheduleListingAppointment")
+  if (oldPresent) {
+    await guarded("W157-40 old door", async () => {
+      const ll = await load("app/actions/listing-lifecycle.ts")
+      const m = as(U_AGENT)
+      const x = await drive(() => ll.scheduleListingAppointment({ listing_id: L_A, contact_id: C_A, appointment_date: date, appointment_time: "10:00" }))
+      const w = listingWrites(m)
+      check("W157-40 POSITIVE CONTROL (old door, while it stands): the probe SEES stage → APPOINTMENT_SET, appointment_at and the event link", !x.threw && allWrites(w), { x: x.r ?? x.threw, w })
+    })
+  } else {
+    console.log("  · the old door is retired — its positive control is carried by the survivor's own pass below")
+  }
+  let created = false, moved = false, released = false
   await guarded("W157-40 survivor", async () => {
     const cal = await load("app/actions/ai-calendar-management.ts")
-    const m = as(U_AGENT)
-    const start = new Date(`${date}T10:00:00`).toISOString(), end = new Date(new Date(start).getTime() + 3_600_000).toISOString()
-    const x = await drive(() => cal.createAppointment({ agentId: AG_A, contactId: C_A, listingId: L_A, title: "Listing appointment", startTime: start, endTime: end, type: "listing_appointment", brokerageId: B1 }))
-    newW = listingWrites(m)
-    check("W157-40 the survivor books the appointment (one calendar row)", !x.threw && (x.r as any)?.success === true && newW.calendarRows === 1, { x: x.r ?? x.threw, newW })
+    const start = new Date(`${date}T10:00:00Z`).toISOString(), end = new Date(new Date(start).getTime() + 3_600_000).toISOString()
+    const book = (over: Record<string, unknown> = {}) => cal.createAppointment({ agentId: AG_A, contactId: C_A, listingId: L_A, title: "Listing appointment", startTime: start, endTime: end, type: "listing_appointment", brokerageId: B1, ...over })
+
+    // CREATE
+    let m = as(U_AGENT)
+    let x = await drive(() => book())
+    const w = listingWrites(m), rc = receipts(m, "listing.appointment.schedule")
+    const row = T(m, "calendar_events")[0]
+    created = !x.threw && (x.r as any)?.success === true && allWrites(w) && rc.length === 1 && row?.agent_user_id === U_AGENT && row?.metadata?.listing_id === L_A
+    check("W157-40 POSITIVE (create): the survivor books ONE calendar row naming the agent and the listing, moves the listing to APPOINTMENT_SET, stamps appointment_at and links appointment_event_id, under ONE listing.appointment.schedule receipt", created, { x: x.r ?? x.threw, w, rc: rc.length, row })
+    check("W157-40 the survivor asks 157M.1's ONE lead-time policy EXACTLY once per booking", G.__O3.calls.policy === 1, { policy: G.__O3.calls.policy })
+    check("W157-40 the prep chain is still started (once)", G.__O3.calls.prep === 1, { prep: G.__O3.calls.prep })
+
+    // RESCHEDULE
+    const eventId = row?.id
+    const newStart = new Date(`${isoDays(12).slice(0, 10)}T15:00:00Z`).toISOString()
+    x = await drive(() => cal.updateAppointment(eventId, { start_time: newStart }))
+    const afterMove = T(m, "listings").find((r) => r.id === L_A) ?? {}
+    moved = (x.r as any)?.success === true && new Date(afterMove.appointment_at).getTime() === new Date(newStart).getTime() && afterMove.appointment_event_id === eventId
+    check("W157-40 POSITIVE (reschedule): moving the appointment moves the listing's appointment_at with it (the link stays)", moved, { x: x.r ?? x.threw, afterMove })
+
+    // CANCEL
+    x = await drive(() => cal.cancelAppointment(eventId, "seller postponed"))
+    const afterCancel = T(m, "listings").find((r) => r.id === L_A) ?? {}
+    released = (x.r as any)?.success === true && afterCancel.appointment_at == null && afterCancel.appointment_event_id == null
+    check("W157-40 POSITIVE (cancel): cancelling clears the listing's appointment_at and appointment_event_id — no reader counts or preps a dead meeting", released, { x: x.r ?? x.threw, afterCancel })
+
+    // NEGATIVES
+    m = as(U_AGENT)
+    x = await drive(() => book({ listingId: L_X }))
+    check("W157-40 NEGATIVE (tenant): another tenant's listing is refused BEFORE any write — no calendar row, no listing touched", refused(x) && T(m, "calendar_events").length === 0, x.r ?? x.threw)
+    m = as(U_AGENT)
+    x = await drive(() => book({ contactId: C_X }))
+    check("W157-40 NEGATIVE (tenant): another tenant's contact is refused — no calendar row", refused(x) && T(m, "calendar_events").length === 0, x.r ?? x.threw)
+    m = as(U_AGENT)
+    const soon = new Date(NOW.getTime() + 2 * 86_400_000).toISOString()
+    x = await drive(() => book({ startTime: soon, endTime: new Date(new Date(soon).getTime() + 3_600_000).toISOString() }))
+    check("W157-40 NEGATIVE (policy): a booking two days out with no acknowledged exception is refused by the ONE policy — nothing written, the listing untouched", refused(x) && T(m, "calendar_events").length === 0 && T(m, "listings").find((r) => r.id === L_A)?.lifecycle_stage === "LEAD", x.r ?? x.threw)
+    m = as(U_AGENT)
+    x = await drive(() => book({ listingId: undefined }))
+    const stale = listingWrites(m)
+    check("W157-40 PROBE NEGATIVE CONTROL: a booking that names no listing leaves the listing untouched — the probe reads it as NOT at parity (it can fail)", (x.r as any)?.success === true && !allWrites(stale), stale)
   })
-  const p = !!newW && allWrites(newW)
+  const p = created && moved && released
   parity["W157-40"] = p
-  console.log(`  · PARITY (measured, this run): survivor writes stage=${(newW as ListingWrites | null)?.stage} appointment_at=${(newW as ListingWrites | null)?.appointmentAt} event_linked=${(newW as ListingWrites | null)?.eventLinked} — ${p ? "AT PARITY" : "NOT AT PARITY: an appointment booked through the survivor leaves the listing stage and its readers stale"}`)
-  const oldPresent = exportsFn("app/actions/listing-lifecycle.ts", "scheduleListingAppointment")
+  console.log(`  · PARITY (measured, this run): create=${created} reschedule=${moved} cancel=${released} — ${p ? "AT PARITY" : "NOT AT PARITY"}`)
   const v = retirementVerdict(oldPresent, p)
-  check(`W157-40 RULE: the listing scheduler stays until the survivor carries its stage/date writes — verdict ${v}`, v !== "RETIRED_WITHOUT_PARITY", { oldPresent, parity: p })
-  check("W157-40 NEGATIVE (the unique consumer): deleting scheduleListingAppointment NOW, with the MEASURED survivor parity, is refused by the rule (an appointment would be created and the listing stage / readers left stale)",
-    p || retirementVerdict(false, p) === "RETIRED_WITHOUT_PARITY", { parity: p })
+  check(`W157-40 RULE: the listing scheduler is retired only with create / reschedule / cancel proven through the survivor — verdict ${v}`, v !== "RETIRED_WITHOUT_PARITY", { oldPresent, parity: p })
+  check("W157-40 NEGATIVE (the unique consumer): a retirement whose survivor left the listing stale (the measured no-listing booking) is refused by the rule", retirementVerdict(false, false) === "RETIRED_WITHOUT_PARITY")
+  if (!oldPresent) {
+    const tomb = tombstoneNamesLiveSurvivor("app/actions/listing-lifecycle.ts", "app/actions/ai-calendar-management.ts", "createAppointment")
+    check("W157-40 the tombstone in listing-lifecycle.ts names the survivor's live line (createAppointment)", tomb.ok, tomb.detail)
+    const svcTomb = tombstoneNamesLiveSurvivor("lib/application/listing-lifecycle.ts", "app/actions/ai-calendar-management.ts", "createAppointment")
+    check("W157-40 the service's tombstone names the survivor's live line", svcTomb.ok, svcTomb.detail)
+    check("W157-40 the service and its barrel entry are gone from code", !exportsFn("lib/application/listing-lifecycle.ts", "scheduleListingAppointmentService") && !/\bscheduleListingAppointmentService\b/.test(stripComments(raw("lib/application/index.ts"))))
+  }
 }
 
 // ══ §C — contingency deadlines ══════════════════════════════════════════════════════════════════════════════════════════
