@@ -14,6 +14,8 @@ import {
   respondToSponsorConversionOfferAction, startSponsorConversionAction, type MySponsorOffersView, type PayerSponsorView,
 } from "@/app/actions/sponsor-conversion"
 
+/** Mirrors lib/kernel/sponsor-conversion.ts CONTROLLER_DECISION_DAYS (a client component cannot import the kernel module). */
+const DECISION_DAYS = 3
 const date = (s: string) => new Date(Date.parse(s)).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" })
 const money = (c: number | null) => (c === null ? "—" : `$${(c / 100).toFixed(2)}`)
 const CUSTODIAN_LABEL = { agent: "Yours — download below", both_parties: "Needs the brokerage's permission — request below", former_brokerage: "Stays with the brokerage" } as const
@@ -73,6 +75,7 @@ export function SponsorConversionOfferCard({ view }: { view: MySponsorOffersView
       </dl>
       <p className="text-sm">{t.charge_statement}</p>
       {t.licence_note && <p className="text-sm text-muted-foreground">{t.licence_note}</p>}
+      {t.controller_deadline_note && <p className="text-sm text-muted-foreground">{t.controller_deadline_note} If your brokerage keeps you as agent of record on a deal, that is its record only — you will not have sign-in access to that deal; its staff work it.</p>}
       {billing && <p role="status" className="text-sm font-medium">{billing}</p>}
       <details className="text-sm"><summary className="cursor-pointer font-medium">What is yours, what needs permission, what stays with the brokerage</summary>
         <table className="mt-2 w-full text-left">
@@ -127,9 +130,9 @@ export function SponsorConversionPayerCard({ view }: { view: PayerSponsorView })
   const [message, setMessage] = useState<string | null>(null)
   const [successor, setSuccessor] = useState<Record<string, string>>({})
   const [team, setTeam] = useState(view.teams[0]?.id ?? "")
-  const decide = (taskId: string, decision: "successor" | "continue_supervised") => start(async () => {
+  const decide = (taskId: string, decision: "successor" | "retain_agent_of_record") => start(async () => {
     const r = await decideDepartedDealCustodyAction({ taskId, decision, successorAgentId: successor[taskId] ?? null })
-    setMessage(r.ok ? "Recorded. The deal stays with your brokerage." : r.error ?? "That did not work.")
+    setMessage(r.ok ? (decision === "retain_agent_of_record" ? "Recorded: they stay the agent of record on this deal. Your staff work it in the system; they have no sign-in access to it." : "Recorded. The deal stays with your brokerage.") : r.error ?? "That did not work.")
   })
   const stopTeam = () => {
     const name = view.teams.find((t) => t.id === team)?.name ?? "this team"
@@ -158,7 +161,8 @@ export function SponsorConversionPayerCard({ view }: { view: PayerSponsorView })
                     {view.agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
                   </select>
                   <Button size="sm" disabled={pending || !successor[t.id]} onClick={() => decide(t.id, "successor")}>Name successor</Button>
-                  <Button size="sm" variant="outline" disabled={pending} onClick={() => decide(t.id, "continue_supervised")}>Keep them on this deal under our supervision</Button>
+                  <Button size="sm" variant="outline" disabled={pending} onClick={() => decide(t.id, "retain_agent_of_record")}>Keep them as agent of record (our staff work it)</Button>
+                  <p className="w-full text-xs text-muted-foreground">Keeping them as agent of record is a record only — they get no sign-in access to this deal; your staff work it. Decide within {DECISION_DAYS} days (a working reminder for your staff, not a legal period).</p>
                 </div>
               )}
             </li>
