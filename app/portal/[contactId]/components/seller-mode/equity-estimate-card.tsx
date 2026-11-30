@@ -93,7 +93,7 @@ export function EquityEstimateCard({
         {/* Breakdown */}
         <div className="space-y-1.5 text-sm">
           <Row label="Estimated value" value={usd(est.estimatedValue)} />
-          <Row label={`Selling costs (commission, taxes, fees)`} value={`− ${usd(est.sellingCosts)}`} muted />
+          <Row label={est.commissionIncluded ? `Selling costs (commission, taxes, fees)` : `Selling costs (taxes, fees — commission not included)`} value={`− ${usd(est.sellingCosts)}`} muted />
           {/* Mortgage balance — editable */}
           <div className="flex items-center justify-between gap-2">
             <span className="text-muted-foreground">Mortgage payoff</span>
@@ -172,7 +172,7 @@ export function EquityEstimateCard({
         <Button asChild variant="outline" size="sm" className="w-full">
           <Link href={`/portal/${contactId}/messages`}>Talk through my numbers with my agent</Link>
         </Button>
-        <p className="text-[10px] text-muted-foreground text-center">Estimate only — your agent confirms every figure. Assumes a 6% commission; ask about your actual rate.</p>
+        <p className="text-[10px] text-muted-foreground text-center">Estimate only — your agent confirms every figure. {est.commissionIncluded ? "Includes the commission rate on your agreement." : "Commission is not included — your agent will confirm it from your listing agreement."}</p>
       </CardContent>
     </Card>
   )

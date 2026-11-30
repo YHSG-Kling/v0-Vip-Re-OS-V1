@@ -56,6 +56,12 @@ export interface NetSheetRow {
     escrowFees?:     number
     miscFees?:       number
   }
+  /** WAVE 157 (D02): where the commission figure came from — never a product default. Absent on rows stored before wave 157. */
+  commissionBasis?:  "brokerage_agreement" | "scenario_input" | "not_on_file" | "unreadable"
+  /** The sentence to print beside the commission line (NET_SHEET_COMMISSION_LABEL / the brokerage term's own label). */
+  commissionLabel?:  string
+  /** true when estimatedCommission is 0 because no commission was priced — the totals EXCLUDE commission. */
+  totalsExcludeCommission?: boolean
 }
 
 export interface MarketingPlan {
@@ -90,6 +96,8 @@ export interface ListingPresentationInput {
   listingId?:      string | null
   propertyAddress: string
   state:           string                                    // 2-letter
+  /** WAVE 157 (D02): a listing commission % a PERSON entered as a scenario — used only when no commission term is on file. */
+  listingCommissionPct?: number | null
   city?:           string | null
   zip?:            string | null
   // Optional pre-known property fields — passed through to CMA
@@ -176,9 +184,50 @@ const STATE_TRANSFER_TAX_RATE: Record<string, number> = {
   // Most states fall in 0-0.5%; default 0.0025
 }
 
-function computeNetSheet(midValue: number, state: string): NetSheetRow[] {
+/**
+ * WAVE 157 (lane 157R.1, owner ruling D02 — "amounts from verified contractual terms or labeled scenario inputs; never
+ * fabricate rates"). TOMBSTONE: `const commission = 0.06 // 6% total` stood here — the one place the product itself supplied a
+ * commission rate. SURVIVOR rule (the same one the internal net sheet uses, lib/calculators/artifact.ts agreedCommissionOnFile):
+ *   · a commission term ON FILE wins (commissionBasis "brokerage_agreement");
+ *   · with none on file, ONLY a figure a person entered prices it (commissionBasis "scenario_input", labelled);
+ *   · otherwise the commission line is NOT priced: commissionBasis "not_on_file" (or "unreadable" when the term could not be
+ *     read — refused, never treated as none), estimatedCommission 0, and the row SAYS its totals exclude commission.
+ */
+export type NetSheetCommission =
+  | { basis: "brokerage_agreement" | "scenario_input"; ratePct: number; label: string }
+  | { basis: "not_on_file" | "unreadable"; ratePct: null; label: string }
+
+/** The exact label wording each basis carries (157M.2's printed kit reads `commissionLabel` from the stored rows). */
+export const NET_SHEET_COMMISSION_LABEL = {
+  scenario_input: (pct: number) => `${pct}% — scenario input entered by the agent, not a contractual term`,
+  not_on_file: "Commission not on file — the totals below exclude commission",
+  unreadable: "Commission terms could not be read — not priced; the totals below exclude commission",
+} as const
+
+/** Resolve the commission the presentation's net sheet may use. Never a default rate. */
+export async function resolveNetSheetCommission(
+  brokerageId: string | null | undefined,
+  enteredPct: number | null | undefined,
+  read?: (brokerageId: string) => Promise<{ listingRatePct: number | null; flatAmount: number | null; label: string } | null>,
+): Promise<NetSheetCommission> {
+  let onFile: { listingRatePct: number | null; label: string } | null = null
+  if (brokerageId) {
+    try {
+      const reader = read ?? (async (b: string) => (await import("@/lib/calculators/agreed-commission")).agreedCommissionOnFile(b))
+      onFile = await reader(brokerageId)
+    } catch (e) {
+      console.error(`[listing-presentation] commission terms unreadable for ${brokerageId}: ${(e as Error)?.message ?? e}`)
+      return { basis: "unreadable", ratePct: null, label: NET_SHEET_COMMISSION_LABEL.unreadable }
+    }
+  }
+  if (onFile && typeof onFile.listingRatePct === "number" && onFile.listingRatePct >= 0) return { basis: "brokerage_agreement", ratePct: onFile.listingRatePct, label: onFile.label }
+  if (typeof enteredPct === "number" && Number.isFinite(enteredPct) && enteredPct >= 0 && enteredPct <= 100) return { basis: "scenario_input", ratePct: enteredPct, label: NET_SHEET_COMMISSION_LABEL.scenario_input(enteredPct) }
+  return { basis: "not_on_file", ratePct: null, label: NET_SHEET_COMMISSION_LABEL.not_on_file }
+}
+
+export function computeNetSheet(midValue: number, state: string, commissionTerm: NetSheetCommission): NetSheetRow[] {
   const transferRate = STATE_TRANSFER_TAX_RATE[state] ?? 0.0025
-  const commission = 0.06          // 6% total — broker can override per agent
+  const commission = commissionTerm.ratePct === null ? null : commissionTerm.ratePct / 100
   const titleFees = 1500
   const escrowFees = 800
   const miscFees = 500
@@ -191,7 +240,7 @@ function computeNetSheet(midValue: number, state: string): NetSheetRow[] {
 
   return points.map(({ pp, multiplier }) => {
     const listPrice = Math.round(midValue * multiplier)
-    const estimatedCommission = Math.round(listPrice * commission)
+    const estimatedCommission = commission === null ? 0 : Math.round(listPrice * commission)
     const transferTax = Math.round(listPrice * transferRate)
     const estimatedClosingCosts = transferTax + titleFees + escrowFees + miscFees
     const estimatedSellerProceeds = listPrice - estimatedCommission - estimatedClosingCosts
@@ -202,6 +251,9 @@ function computeNetSheet(midValue: number, state: string): NetSheetRow[] {
       estimatedClosingCosts,
       estimatedSellerProceeds,
       breakdown: { transferTax, titleFees, escrowFees, miscFees },
+      commissionBasis: commissionTerm.basis,
+      commissionLabel: commissionTerm.label,
+      totalsExcludeCommission: commission === null,
     }
   })
 }
@@ -491,7 +543,8 @@ export async function buildListingPresentation(
     })
 
     // 2. Net sheet
-    const netSheet = computeNetSheet(cma.estimatedValueMid, input.state)
+    //    WAVE 157 (D02): the commission is the term on file, else a person-entered scenario figure, else NOT priced — never 6%.
+    const netSheet = computeNetSheet(cma.estimatedValueMid, input.state, await resolveNetSheetCommission(input.brokerageId, input.listingCommissionPct ?? null))
 
     // 3. Marketing plan
     const marketingPlan = await buildMarketingPlan({

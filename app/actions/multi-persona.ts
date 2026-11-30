@@ -1352,7 +1352,8 @@ export async function forecastBrokerageRevenue(
   const pipelineGCI =
     pipeline?.reduce((sum, t) => {
       const commission =
-        (t.purchase_price || 0) * ((t.commission_percentage || 3) / 100)
+        // WAVE 157 (157R.1, D02): no assumed 3% — a deal with no commission % on file contributes nothing to the forecast.
+        t.commission_percentage == null ? 0 : (t.purchase_price || 0) * (Number(t.commission_percentage) / 100)
       const probability =
         closeConfidence(t.status)
       return sum + commission * probability

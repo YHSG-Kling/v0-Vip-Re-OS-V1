@@ -348,23 +348,11 @@ export async function computeInternalSellerNet(
   return { success: true, outcome }
 }
 
-/** PURE. The brokerage's default structure → the agreed listing commission the engine prices with (one mapping, two callers). */
-export function agreedCommissionFromStructure(s: { grossRateDecimal: number }): AgreedCommission { const pct = Math.round(s.grossRateDecimal * 100 * 10_000) / 10_000; return { listingRatePct: pct, flatAmount: null, label: `${pct}% — the brokerage's default commission structure` } }
-/** The two refusals lib/brokerage/get-default-commission-structure.ts throws when NOTHING is configured (its own messages). */
-const NO_TERM_ON_FILE = /^\[commission-resolver\] No (default commission structure found|commission rate configured)/
-/** The brokerage's verified listing commission, or null when none is ON FILE. Any other failure is re-thrown (the caller refuses).
- *  BLIND SPOT: the resolver reports a refused structure read with the same "No default commission structure found" message, so a
- *  refused read degrades to "no term on file" — the preparer is then asked for a labelled scenario figure, never given a guess. */
-export async function agreedCommissionOnFile(
-  brokerageId: string,
-  read?: (brokerageId: string) => Promise<{ grossRateDecimal: number }>,
-): Promise<AgreedCommission | null> {
-  const reader = read ?? (await import("@/lib/brokerage/get-default-commission-structure")).getDefaultCommissionStructure
-  try { return agreedCommissionFromStructure(await reader(brokerageId)) } catch (e) {
-    if (NO_TERM_ON_FILE.test((e as Error)?.message ?? "")) return null
-    throw e
-  }
-}
+// MOVED (wave 157, 157R.1 round 2): agreedCommissionFromStructure + agreedCommissionOnFile now live in the light module
+// lib/calculators/agreed-commission.ts (the offer / presentation net sheets reach them without this file's lead-magnet graph);
+// re-exported here so every existing caller of this path keeps one definition.
+export { agreedCommissionFromStructure, agreedCommissionOnFile } from "./agreed-commission"
+import { agreedCommissionOnFile } from "./agreed-commission"
 /** The explicit-assignment fact for a staff seat on one deal — the ONE deal-roster reader, tenant-pinned, fail closed. */
 const defaultAssignmentCheck: AssignmentCheck = async ({ userId, brokerageId, transactionId }) => {
   const [{ createServiceClient }, { loadDealWorkAccess }] = await Promise.all([import("@/lib/supabase/service"), import("@/lib/auth/deal-work-ownership")])
