@@ -47,7 +47,7 @@ export async function bindPlatformReceptionAction(): Promise<{ ok: true; phoneNu
 
   // D22 (wave 157, lane 157O.2): re-pointing the platform's own line is a provider-connection change — PRIVILEGED_HUMAN_CONTROLLED:
   // this staff member's own session holding 'providers' with WRITE access, re-read at execution (lib/kernel/approval-tiers.ts).
-  const { governPlatformSessionAct } = await import("@/lib/kernel/approval-tiers")
+  const { governPlatformSessionAct } = await import("@/lib/platform/approval-tiers-platform")
   const governed = await governPlatformSessionAct(
     "server_action:app/actions/superadmin/platform-reception.ts#bindPlatformReceptionAction", { type: "platform_reception_line", id: null },
     () => bindLine(accountSid, authToken, phoneNumber, voiceUrl, appUrl),

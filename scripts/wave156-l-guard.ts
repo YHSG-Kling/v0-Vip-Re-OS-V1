@@ -41,6 +41,15 @@
  *    the compiler (SWC/tsc), so they are not followed — the walker's existing rule, controlled here. A value-syntax import of
  *    a name that is only a type IS followed (SWC may erase it; over-reports, never under-reports).
  *
+ * §F (wave 157, lane 157P) A TENANT ACT'S APPROVAL RUN REACHES NO PLATFORM STAFF MODULE. lib/kernel/approval-tiers.ts (the D22
+ *    table, the pure decision, the TENANT run) and lib/platform/approval-tiers-platform.ts (the platform half and the one door
+ *    helper) are separate modules. The platform staff modules are DERIVED (every lib/platform/ module the platform half reaches,
+ *    the shared roster of capability NAMES excepted); the tenant half reaches none of them, app/crm/page.tsx still reaches the
+ *    tenant run and none of them, and the two tenant doors call runTenantUnderApprovalTier. Driven: the tenant run handed a
+ *    platform path refuses and never runs the act. Positive controls: a synthetic mixed tiers module's dynamic edge to a staff
+ *    gate is followed; on the real tree the platform half and the provider-test route do reach the staff evidence door.
+ *    ABSENT AT BASE (the D22 module is wave 157's).
+ *
  * RED AT BASE (WAVE156L_ROOT=<the tree before this lane>): §A both budget rules, §B the moved-symbol checks (no ledger
  * module), §C (no ledger module to load), §D (the tech-stack client reached lib/supabase/service.ts).
  *
@@ -396,6 +405,60 @@ async function main() {
   }
   check("no client graph reaches a `node:` import, \"server-only\", or a builtin with no client resolution (each is a next build failure)", breaking.length === 0, breaking.map(([m, v]) => `${m} :: ${v.bads.map((b) => b.spec).join(",")}`))
   check("no client graph reaches a bare builtin that Next silently replaces with a browser polyfill", polyHits.length === 0, polyHits.map(([m, v]) => `${m} :: ${v.bads.map((b) => b.spec).join(",")}`))
+
+  section("§F (wave 157, lane 157P) · a tenant act's approval run reaches no platform staff module")
+  {
+    // POSITIVE CONTROL: a tenant module importing a MIXED tiers module that dynamically imports a staff gate reaches the gate (the
+    // walker follows dynamic edges); the same tenant module importing the TENANT-only half does not.
+    const dir = fixture({
+      "app/mixed/page.tsx": `import { run } from "../../lib/tiers-mixed"\nexport default function P() { return run }\n`,
+      "app/split/page.tsx": `import { runTenant } from "../../lib/tiers"\nexport default function P() { return runTenant }\n`,
+      "lib/tiers-mixed.ts": `export async function run() { return (await import("./platform/staff-gate")).record() }\n`,
+      "lib/tiers.ts": `export async function runTenant() { return 1 }\n`,
+      "lib/platform/staff-gate.ts": `export function record() { return 1 }\n`,
+    })
+    try {
+      const w = makeWalker(dir)
+      const mixed = [...w.reach(path.join(dir, "app/mixed/page.tsx")).seen].map((p) => rel(dir, p))
+      const split = [...w.reach(path.join(dir, "app/split/page.tsx")).seen].map((p) => rel(dir, p))
+      check("POSITIVE CONTROL: a tenant page through a mixed tiers module reaches the staff gate (dynamic edge); through the tenant-only half it does not",
+        mixed.includes("lib/platform/staff-gate.ts") && !split.includes("lib/platform/staff-gate.ts"), { mixed, split })
+    } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+  }
+  {
+    const w = makeWalker(ROOT)
+    const TIERS = "lib/kernel/approval-tiers.ts", PLATFORM = "lib/platform/approval-tiers-platform.ts"
+    const tiers = tryFile(path.join(ROOT, TIERS)), plat = tryFile(path.join(ROOT, PLATFORM))
+    check(`the tenant half (${TIERS}) and the platform half (${PLATFORM}) both exist`, !!tiers && !!plat, { tiers: !!tiers, plat: !!plat })
+    if (tiers && plat) {
+      // THE PLATFORM STAFF MODULES, derived (never retyped): the platform half itself, the lib/platform/ modules it imports, and the
+      // lib/platform/ modules THOSE import (two hops — the staff evidence door, the capability gate and its override layer). The
+      // roster of capability NAMES is excepted (a vocabulary the tenant table names its authorities with). Not the transitive
+      // closure: through the action ledger the platform half also reaches the shared kernel core, which every page reaches anyway.
+      const hop = (f: string) => w.edges(f).filter((t) => rel(ROOT, t).startsWith("lib/platform/") && !t.endsWith("platform-staff-roster.ts"))
+      const staff = new Set([plat, ...hop(plat), ...hop(plat).flatMap(hop)].map((p) => rel(ROOT, p)))
+      check("POSITIVE CONTROL (real tree): the platform half reaches the staff evidence door and the capability gate (the derived set is not empty)",
+        staff.has("lib/platform/staff-action-gate.ts") && staff.has("lib/platform/require-capability.ts"), [...staff])
+      const fromTiers = [...w.reach(tiers).seen].map((p) => rel(ROOT, p)).filter((m) => staff.has(m))
+      check(`the tenant half reaches none of the ${staff.size} platform staff modules`, fromTiers.length === 0, fromTiers)
+      const crm = tryFile(path.join(ROOT, "app/crm/page.tsx"))
+      const crmSeen = crm ? new Set([...w.reach(crm).seen].map((p) => rel(ROOT, p))) : new Set<string>()
+      check("app/crm/page.tsx still reaches the tenant approval run (the door is there) and reaches no platform staff module through it",
+        crmSeen.has(TIERS) && [...staff].every((m) => !crmSeen.has(m)), [...staff].filter((m) => crmSeen.has(m)))
+      const probe = tryFile(path.join(ROOT, "app/api/admin/system/providers/test/route.ts"))
+      check("POSITIVE CONTROL: a platform door (the provider-test route) does reach the staff evidence door through the platform half",
+        !!probe && [...w.reach(probe).seen].some((p) => rel(ROOT, p) === "lib/platform/staff-action-gate.ts"))
+      const tenantCallers = ["app/actions/communications.ts", "app/actions/admin/manager-evals.ts"]
+      const wrong = tenantCallers.filter((f) => !/runTenantUnderApprovalTier\(/.test(code(ROOT, f)) || !/import\(\s*["']@\/lib\/kernel\/approval-tiers["']\s*\)/.test(code(ROOT, f)))
+      check("the two tenant doors run their act through runTenantUnderApprovalTier from lib/kernel/approval-tiers.ts (stripped source)", wrong.length === 0, wrong)
+      const T = await import(pathToFileURL(tiers).href)
+      const platformPath = Object.keys(T.D22_APPROVAL_PATHS ?? {}).find((k) => T.D22_APPROVAL_PATHS[k].scope === "platform")
+      let ran = 0
+      const r = platformPath ? await T.runTenantUnderApprovalTier({ path: platformPath, initiator: { kind: "session_user", userId: "u", verifiedBy: "g", capability: null, access: null }, scope: { brokerageId: null }, subject: { type: "x", id: null }, now: new Date() }, async () => { ran++; return 1 }) : null
+      check("DRIVEN, FAIL CLOSED: the tenant run handed a platform path refuses (not_a_tenant_path) and never runs the act",
+        !!platformPath && r?.ok === false && r?.decision?.reason === "not_a_tenant_path" && ran === 0, { platformPath, ok: r?.ok, reason: r?.decision?.reason, ran })
+    }
+  }
 
   console.log(`\n RESULT: ${passed} passed, ${failed} failed`)
   if (failed) { for (const f of fails) console.log(`   ✗ ${f}`); process.exit(1) }

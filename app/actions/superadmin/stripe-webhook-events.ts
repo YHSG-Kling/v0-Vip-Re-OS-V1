@@ -62,7 +62,7 @@ export async function registerStripeWebhookEventsAction(endpoint: StripeWebhookE
   if (!ep) return { ok: false, reason: "forbidden", error: `Unknown webhook endpoint "${String(endpoint)}" — this app registers ${Object.keys(STRIPE_WEBHOOK_ROUTES).join(" and ")}.` }
   // D22 (wave 157, lane 157O.2): changing the platform's Stripe endpoint is PRIVILEGED_HUMAN_CONTROLLED — this staff member's own session
   // holding 'providers' with WRITE access, re-read at execution (lib/kernel/approval-tiers.ts). The dry run above is unchanged.
-  const { governPlatformSessionAct } = await import("@/lib/kernel/approval-tiers")
+  const { governPlatformSessionAct } = await import("@/lib/platform/approval-tiers-platform")
   const governed = await governPlatformSessionAct(
     "server_action:app/actions/superadmin/stripe-webhook-events.ts#registerStripeWebhookEventsAction", { type: "stripe_webhook_endpoint", id: null },
     () => syncStripeWebhookEvents({ apply: true, endpoint: ep }),

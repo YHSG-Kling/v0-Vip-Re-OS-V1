@@ -21,7 +21,7 @@ export async function resealLegacyPlaintextSecretsAction(
   // D22 (wave 157, lane 157O.2): resealing secrets is PRIVILEGED_HUMAN_CONTROLLED — the decision needs this person's own session
   // holding 'sentinel' with WRITE access (re-read at execution); a model, a manager key or a policy never runs it. Decision and
   // receipt are superadmin_audit_log rows (lib/kernel/approval-tiers.ts).
-  const { governPlatformSessionAct } = await import("@/lib/kernel/approval-tiers")
+  const { governPlatformSessionAct } = await import("@/lib/platform/approval-tiers-platform")
   const governed = await governPlatformSessionAct(
     "server_action:app/actions/superadmin/secret-migration.ts#resealLegacyPlaintextSecretsAction", { type: "platform_secrets", id: null },
     () => migrateLegacyPlaintextSecrets(svc, { dryRun: input.dryRun === true }),

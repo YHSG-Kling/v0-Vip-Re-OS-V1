@@ -88,7 +88,7 @@ export async function runCredentialRefreshAction(): Promise<{ ok: boolean; attem
   const svc = createServiceClient()
   // D22 (wave 157, lane 157O.2): POLICY_AUTOMATABLE — the same sweep the credential-refresh cron runs under its registered policy;
   // a staff click is the same act, decided and receipted (lib/kernel/approval-tiers.ts).
-  const { governPlatformSessionAct } = await import("@/lib/kernel/approval-tiers")
+  const { governPlatformSessionAct } = await import("@/lib/platform/approval-tiers-platform")
   const governed = await governPlatformSessionAct(
     "server_action:app/actions/superadmin/ai-ops.ts#runCredentialRefreshAction", { type: "platform_credentials", id: null },
     () => runCredentialRefresh(svc), { client: svc, summarize: (x) => ({ attempted: x.attempted, refreshed: x.refreshed, skipped: x.skipped, failed: x.failed }) },
@@ -111,7 +111,7 @@ export async function replaySignalAction(signalId: string): Promise<{ ok: boolea
   if ((sig as any).status !== "open") return { ok: false, error: "Only an open (stuck) signal can be replayed" }
   // D22 (wave 157, lane 157O.2): POLICY_AUTOMATABLE — a bounded retry of ONE open signal; decided for this staff member (ai_ops, write)
   // and re-read at execution; no policy lets a model start it (lib/kernel/approval-tiers.ts).
-  const { governPlatformSessionAct } = await import("@/lib/kernel/approval-tiers")
+  const { governPlatformSessionAct } = await import("@/lib/platform/approval-tiers-platform")
   const governed = await governPlatformSessionAct(
     "server_action:app/actions/superadmin/ai-ops.ts#replaySignalAction", { type: "manager_signal", id: signalId },
     () => replayOpenSignal(svc, signalId, sig as any), { client: svc, succeeded: (r) => r.ok, summarize: (r) => ({ ok: r.ok, new_signal_id: r.ok ? r.newSignalId : null }) },

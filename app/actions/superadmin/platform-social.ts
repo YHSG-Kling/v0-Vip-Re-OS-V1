@@ -80,7 +80,7 @@ export async function startPlatformSocialConnectAction(channel: string): Promise
   // D22 (wave 157, lane 157O.2): connecting a platform social account is PRIVILEGED_HUMAN_CONTROLLED — this staff member's own session
   // holding 'marketing' with WRITE access, re-read at execution (lib/kernel/approval-tiers.ts).
   const ch = channel // the narrowed channel, held as a const for the closure below
-  const { governPlatformSessionAct } = await import("@/lib/kernel/approval-tiers")
+  const { governPlatformSessionAct } = await import("@/lib/platform/approval-tiers-platform")
   const governed = await governPlatformSessionAct(
     "server_action:app/actions/superadmin/platform-social.ts#startPlatformSocialConnectAction", { type: "platform_social_channel", id: ch },
     async () => startPlatformSocialConnect(ch),

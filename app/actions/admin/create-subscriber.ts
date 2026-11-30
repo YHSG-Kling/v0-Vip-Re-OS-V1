@@ -265,7 +265,7 @@ export async function retrySubscriberInvite(params: {
   try {
     // D22 (wave 157, lane 157O.2): POLICY_AUTOMATABLE — a bounded retry to a seat that ALREADY exists on this brokerage (the target
     // check above); decided for this staff member ('tenants', write) and re-read at execution (lib/kernel/approval-tiers.ts).
-    const { governPlatformSessionAct } = await import("@/lib/kernel/approval-tiers")
+    const { governPlatformSessionAct } = await import("@/lib/platform/approval-tiers-platform")
     const governed = await governPlatformSessionAct(
       "server_action:app/actions/admin/create-subscriber.ts#retrySubscriberInvite", { type: "user", id: (target as { id: string }).id },
       () => service.auth.admin.inviteUserByEmail(email, { data: { brokerage_id: params.brokerageId, user_type: targetType }, redirectTo: invitationLandingUrl() }),

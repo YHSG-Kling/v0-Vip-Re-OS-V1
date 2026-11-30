@@ -253,16 +253,12 @@ export function recheckApprovalDecision(decision: ApprovalDecision, fresh: Appro
 
 type Db = { from: (table: string) => any }
 
-/** The record of a PLATFORM decision / receipt (superadmin_audit_log through the platform evidence door). */
-async function recordPlatform(decision: ApprovalDecision, action: string, extra: Record<string, unknown>, client?: Db): Promise<{ ok: boolean; error?: string }> {
-  const { recordPlatformEvidence } = await import("@/lib/platform/staff-action-gate")
-  return recordPlatformEvidence({
-    actorUserId: decision.initiator.kind === "session_user" ? decision.initiator.id : null,
-    actorEmail: decision.initiator.kind === "session_user" ? null : `${decision.initiator.kind}:${decision.initiator.id ?? "-"}`,
-    action, targetType: "d22_platform_act", targetId: decision.subject.id,
-    details: { approval: decision, idempotency_key: decision.idempotencyKey, policy_ref: decision.policyRef, ...extra },
-  }, { client })
-}
+// TOMBSTONE (wave 157, lane 157P): the PLATFORM half of this module MOVED VERBATIM to lib/platform/approval-tiers-platform.ts —
+// recordPlatform (superadmin_audit_log through lib/platform/staff-action-gate.ts recordPlatformEvidence), the in-process
+// at-most-once claim, platformSessionInitiator (requirePlatformCapability), governPlatformSessionAct, and runUnderApprovalTier, the
+// one door helper for ANY registered path (lib/platform/approval-tiers-platform.ts:48), which hands a tenant path to
+// runTenantUnderApprovalTier below. Here stay the table, the pure decision and re-check, and the TENANT run on the existing ledger,
+// so a tenant caller (app/actions/communications.ts, app/actions/admin/manager-evals.ts) reaches no platform staff module.
 
 /** The governance block of a TENANT decision row (the approval plane — ALLOW / HOLD / DENY on the existing record). */
 async function tenantGovernance(decision: ApprovalDecision): Promise<Record<string, unknown>> {
@@ -280,52 +276,33 @@ async function tenantGovernance(decision: ApprovalDecision): Promise<Record<stri
   })
 }
 
-/** The platform decisions already executed in this process (bounded; see runUnderApprovalTier). */
-const EXECUTED_PLATFORM_DECISIONS = new Set<string>()
-
 export type GovernedResult<T> =
   | { ok: true; result: T; decision: ApprovalDecision }
   | { ok: false; decision: ApprovalDecision; error: string }
 
+/** The plain words a person is told when a decision does not allow the act (one sentence for both scopes). */
+export const approvalNotDoneText = (d: ApprovalDecision): string =>
+  `Not done — ${d.outcome === "needs_review" ? "escalated for a person with authority" : d.outcome === "hold" ? "held" : "refused"}: ${d.detail}.`
+
 /**
- * THE ONE DOOR HELPER: decide → record the decision → re-check at execution (a fresh request from `recheck`, else the same one at
- * a fresh clock) → run at most once → record the receipt with the actual result. A refusal / hold / escalation runs nothing and is
+ * THE TENANT RUN: decide → record the decision → re-check at execution (a fresh request from `recheck`, else the same one at a fresh
+ * clock) → run at most once → record the receipt with the actual result. The decision is an agent_action_ledger row on the approval
+ * plane; the run goes through withActionLedger carrying that row as the ArbiterDecisionRef, so the existing sink re-checks tenant /
+ * office / expiry, and the ledger's unique idempotency key makes it at-most-once. A refusal / hold / escalation runs nothing and is
  * recorded; the caller returns `error` (plain words) to the person.
- *   platform scope — decision and receipt are superadmin_audit_log rows (`d22.approval.decided` / `d22.approval.executed`); a second
- *                    execution of the same decision is refused (claimed in process — a platform decision is consumed in the call).
- *   tenant scope   — the decision is an agent_action_ledger row on the approval plane; the run goes through withActionLedger carrying
- *                    that row as the ArbiterDecisionRef, so the existing sink re-checks tenant / office / expiry, and the ledger's
- *                    unique idempotency key makes it at-most-once.
+ * FAIL CLOSED: a path that is not a registered TENANT act is refused here and nothing runs — a platform act decides through
+ * lib/platform/approval-tiers-platform.ts runUnderApprovalTier (its receipt is not a tenant ledger row).
  */
-export async function runUnderApprovalTier<T>(
+export async function runTenantUnderApprovalTier<T>(
   req: ApprovalRequest,
   run: () => Promise<T>,
   opts: { client?: Db; recheck?: () => Promise<ApprovalRequest>; summarize?: (r: T) => Record<string, unknown>; succeeded?: (r: T) => boolean } = {},
 ): Promise<GovernedResult<T>> {
   const decision = decideApprovalTier(req)
   const spec = D22_APPROVAL_PATHS[req.path]
-  const platform = !spec || spec.scope !== "tenant"
-  const says = (d: ApprovalDecision) => `Not done — ${d.outcome === "needs_review" ? "escalated for a person with authority" : d.outcome === "hold" ? "held" : "refused"}: ${d.detail}.`
-
-  if (platform) {
-    const rec = await recordPlatform(decision, "d22.approval.decided", {}, opts.client)
-    if (decision.outcome !== "allow") return { ok: false, decision, error: says(decision) }
-    // FAIL CLOSED: a decision that could not be recorded does not execute (no evidence, no act).
-    if (!rec.ok) return { ok: false, decision: { ...decision, outcome: "refuse", reason: "decision_not_recorded" }, error: `Not done — the decision could not be recorded (${rec.error ?? "refused"}), so nothing ran.` }
-    const fresh = opts.recheck ? await opts.recheck() : { ...req, now: new Date() }
-    const re = recheckApprovalDecision(decision, fresh)
-    if (re.outcome !== "allow") { await recordPlatform(re, "d22.approval.decided", { recheck: true }, opts.client); return { ok: false, decision: re, error: says(re) } }
-    // AT MOST ONCE. A platform decision is never persisted for a later execution: it is made and consumed inside this one call (a
-    // `needs_review` escalation is not executable — the person's own later act is a NEW decision). So a decision key is claimed here,
-    // in process, before the run; a second execution of the same decision is refused. (The receipt in superadmin_audit_log names the
-    // key; it is deliberately not READ here — reading the audit log would make the census credit its steward as the act's owner.)
-    if (EXECUTED_PLATFORM_DECISIONS.has(decision.idempotencyKey)) return { ok: false, decision: { ...decision, outcome: "refuse", reason: "already_executed" }, error: "Not done — this decision already executed once." }
-    EXECUTED_PLATFORM_DECISIONS.add(decision.idempotencyKey)
-    if (EXECUTED_PLATFORM_DECISIONS.size > 5000) EXECUTED_PLATFORM_DECISIONS.delete(EXECUTED_PLATFORM_DECISIONS.values().next().value as string)
-    const result = await run()
-    const ok = opts.succeeded ? opts.succeeded(result) : true
-    await recordPlatform(decision, "d22.approval.executed", { outcome: ok ? "executed" : "failed", result: opts.summarize ? opts.summarize(result) : null }, opts.client)
-    return { ok: true, result, decision }
+  const says = approvalNotDoneText
+  if (!spec || spec.scope !== "tenant") {
+    return { ok: false, decision: { ...decision, outcome: "refuse", reason: "not_a_tenant_path", expiresAt: null }, error: "Not done — this is not a tenant act, so the tenant door does not run it; nothing ran." }
   }
 
   // TENANT scope — the existing ledger and its sink.
@@ -371,31 +348,4 @@ export async function runUnderApprovalTier<T>(
   )
   if (!ran) return { ok: false, decision: { ...decision, outcome: "refuse", reason: "sink_refused" }, error: `Not done — ${sinkOut.error ?? "the action sink refused it"}.` }
   return { ok: true, result: out as T, decision }
-}
-
-/**
- * A platform-staff initiator AS THE GATE SEES IT NOW — requirePlatformCapability (code map + the superadmin override layer), so a
- * role an override downgraded to read-only reads `access: "read"`. null = not staff for that capability. Called by the door before the
- * decision and AGAIN at execution (the re-check re-reads the authority; a revoked or downgraded grant refuses).
- */
-async function platformSessionInitiator(capability: PlatformCapability): Promise<Extract<ApprovalInitiator, { kind: "session_user" }> | null> {
-  const { requirePlatformCapability } = await import("@/lib/platform/require-capability")
-  const g = await requirePlatformCapability(capability)
-  if (!g.ok || !g.userId) return null
-  return { kind: "session_user", userId: g.userId, verifiedBy: `requirePlatformCapability(${capability})`, capability, access: g.access ?? null }
-}
-
-/** A platform act by the signed-in staff member: the decision, the re-check (authority re-read), the run and the receipt. */
-export async function governPlatformSessionAct<T>(
-  path: string,
-  subject: { type: string; id: string | null },
-  run: () => Promise<T>,
-  opts: { client?: Db; summarize?: (r: T) => Record<string, unknown>; succeeded?: (r: T) => boolean; suggestion?: ApprovalRequest["suggestion"] } = {},
-): Promise<GovernedResult<T>> {
-  const spec = D22_APPROVAL_PATHS[path]
-  const capability = spec?.authority.kind === "platform_capability" ? spec.authority.capability : null
-  const initiatorNow = async (): Promise<ApprovalInitiator> =>
-    (capability ? await platformSessionInitiator(capability) : null) ?? { kind: "session_user", userId: "unverified", verifiedBy: "no platform capability", capability: null, access: null }
-  const req: ApprovalRequest = { path, initiator: await initiatorNow(), scope: { brokerageId: null }, subject, suggestion: opts.suggestion ?? null, now: new Date() }
-  return runUnderApprovalTier(req, run, { ...opts, recheck: async () => ({ ...req, initiator: await initiatorNow(), now: new Date() }) })
 }

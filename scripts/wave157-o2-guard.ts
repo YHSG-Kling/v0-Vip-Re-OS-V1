@@ -97,6 +97,10 @@ const audit = (m: any, action: string) => (m.tables.superadmin_audit_log as Row[
 
 async function main(): Promise<void> {
   const T = await mod("lib/kernel/approval-tiers.ts")
+  // The PLATFORM half (recordPlatform, the at-most-once claim, governPlatformSessionAct and the one door helper runUnderApprovalTier,
+  // which hands a tenant path to T.runTenantUnderApprovalTier) moved verbatim to lib/platform/approval-tiers-platform.ts (wave 157,
+  // lane 157P) so a tenant page reaches no platform staff module. Before that move the helper lived in T.
+  const P = (await mod("lib/platform/approval-tiers-platform.ts")) ?? T
   console.log(`  root: ${ROOT}${T ? "" : "  (lib/kernel/approval-tiers.ts is ABSENT here — every check that needs it reads red)"}`)
 
   // ══ A ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -199,8 +203,8 @@ async function main(): Promise<void> {
       let runs = 0
       const at = new Date()
       const req = { path: "server_action:app/actions/superadmin/ai-ops.ts#runCredentialRefreshAction", initiator: { kind: "platform_policy", policyKey: T.CREDENTIAL_REFRESH_AUTOMATION_KEY, verifiedBy: "cron_secret" }, scope: { brokerageId: null }, subject: { type: "platform_credentials", id: null }, now: at }
-      const a = await quiet(() => T.runUnderApprovalTier(req, async () => { runs++; return 1 }, { client: m })) as Row
-      const b = await quiet(() => T.runUnderApprovalTier(req, async () => { runs++; return 1 }, { client: m })) as Row
+      const a = await quiet(() => P.runUnderApprovalTier(req, async () => { runs++; return 1 }, { client: m })) as Row
+      const b = await quiet(() => P.runUnderApprovalTier(req, async () => { runs++; return 1 }, { client: m })) as Row
       check("AT MOST ONCE · the same platform decision executed twice runs ONCE; the replay is refused (already_executed)", a?.ok === true && b?.ok === false && b?.decision?.reason === "already_executed" && runs === 1, { a: a?.ok, b: b?.decision?.reason, runs })
     }
     // C4 — a platform-wide notice from the AI's service identity.
@@ -240,18 +244,29 @@ async function main(): Promise<void> {
       m = world()
       let runs = 0
       const req = { path: NOTIFY, initiator: { kind: "session_user", userId: U1, verifiedBy: "g", brokerageId: B, principal: true }, scope: { brokerageId: B }, subject: { type: "brokerage", id: B }, now: new Date() }
-      const g1 = await quiet(() => T.runUnderApprovalTier(req, async () => { runs++; return { sent: 3 } }, { client: m })) as Row
+      const tenantRun = T.runTenantUnderApprovalTier ?? T.runUnderApprovalTier
+      const g1 = await quiet(() => tenantRun(req, async () => { runs++; return { sent: 3 } }, { client: m })) as Row
       const led = m.tables.agent_action_ledger as Row[]
       const decRow = led.find((r) => /\.approval\.decide$/.test(r.action))
       const exe = led.find((r) => r.action === "tenant.announcement.post")
       check("TENANT privileged POSITIVE · the principal's act runs ONCE: an approval-plane ALLOW decision row, and the execution row carrying it (executed)",
         g1?.ok === true && runs === 1 && decRow?.detail?.governance?.decision === "ALLOW" && decRow?.detail?.governance?.plane === "approval" && exe?.status === "executed" && exe?.detail?.approval_decision_row === decRow?.id, { ok: g1?.ok, runs, dec: decRow?.detail?.governance?.decision, exe: exe?.status })
-      const g2 = await quiet(() => T.runUnderApprovalTier({ ...req, initiator: { ...req.initiator, brokerageId: B2 } }, async () => { runs++; return {} }, { client: m })) as Row
+      const g2 = await quiet(() => tenantRun({ ...req, initiator: { ...req.initiator, brokerageId: B2 } }, async () => { runs++; return {} }, { client: m })) as Row
       check("  NEGATIVE · another tenant's principal → refused, run never called", g2?.ok === false && runs === 1)
-      const g3 = await quiet(() => T.runUnderApprovalTier({ ...req, now: new Date(Date.now() + 1000) }, async () => { runs++; return {} }, { client: m, recheck: async () => ({ ...req, now: new Date(Date.now() + 3 * 3_600_000) }) })) as Row
+      const g3 = await quiet(() => tenantRun({ ...req, now: new Date(Date.now() + 1000) }, async () => { runs++; return {} }, { client: m, recheck: async () => ({ ...req, now: new Date(Date.now() + 3 * 3_600_000) }) })) as Row
       check("  NEGATIVE · a decision that expired before execution (re-checked) → refused, run never called", g3?.ok === false && g3?.decision?.reason === "decision_expired" && runs === 1, g3?.decision?.reason)
-      const g4 = await quiet(() => T.runUnderApprovalTier({ ...req, initiator: { kind: "model", proposer: "recruiting_manager_draft" } }, async () => { runs++; return {} }, { client: m })) as Row
+      const g4 = await quiet(() => tenantRun({ ...req, initiator: { kind: "model", proposer: "recruiting_manager_draft" } }, async () => { runs++; return {} }, { client: m })) as Row
       check("  NEGATIVE · a model proposing the roster announcement → escalated (needs_review) and recorded, run never called", g4?.ok === false && g4?.decision?.outcome === "needs_review" && runs === 1)
+      // 157P — the tenant run handed a PLATFORM path refuses (fail closed): nothing runs, no ledger row, no platform receipt.
+      const before = { led: (m.tables.agent_action_ledger as Row[]).length, audit: (m.tables.superadmin_audit_log as Row[]).length }
+      const plat = { path: "server_action:app/actions/superadmin/ai-ops.ts#runCredentialRefreshAction", initiator: { kind: "platform_policy", policyKey: T.CREDENTIAL_REFRESH_AUTOMATION_KEY, verifiedBy: "cron_secret" }, scope: { brokerageId: null }, subject: { type: "platform_credentials", id: null }, now: new Date() }
+      const g5 = await quiet(() => tenantRun(plat, async () => { runs++; return {} }, { client: m })) as Row
+      check("  157P NEGATIVE · the TENANT run handed a platform path → refused (not_a_tenant_path), run never called, nothing written",
+        !!T.runTenantUnderApprovalTier && g5?.ok === false && g5?.decision?.reason === "not_a_tenant_path" && runs === 1
+        && (m.tables.agent_action_ledger as Row[]).length === before.led && (m.tables.superadmin_audit_log as Row[]).length === before.audit, { ok: g5?.ok, reason: g5?.decision?.reason, runs })
+      const g6 = await quiet(() => P.runUnderApprovalTier({ ...req, now: new Date(Date.now() + 2000) }, async () => { runs++; return { sent: 1 } }, { client: m })) as Row
+      check("  157P POSITIVE CONTROL · the one door helper (platform module) hands the SAME tenant path to the tenant run: it runs once, on the tenant ledger, with no platform receipt",
+        g6?.ok === true && runs === 2 && (m.tables.superadmin_audit_log as Row[]).length === before.audit, { ok: g6?.ok, runs })
     } else check("TENANT path of the helper exists", false, "absent")
     // C8 — WIRING (stripped source): every non-observation door decides through the helper.
     const WIRED: Array<[string, RegExp]> = [
@@ -259,7 +274,7 @@ async function main(): Promise<void> {
       ["app/actions/superadmin/stripe-webhook-events.ts", /governPlatformSessionAct\(/], ["app/actions/superadmin/platform-reception.ts", /governPlatformSessionAct\(/],
       ["app/actions/superadmin/platform-social.ts", /governPlatformSessionAct\(/], ["app/actions/superadmin/ai-ops.ts", /governPlatformSessionAct\([\s\S]*governPlatformSessionAct\(/],
       ["app/actions/admin/create-subscriber.ts", /governPlatformSessionAct\(/], ["app/api/admin/system/providers/test/route.ts", /governPlatformSessionAct\(/],
-      ["app/api/cron/credential-refresh/route.ts", /runUnderApprovalTier\(/], ["app/actions/admin/manager-evals.ts", /runUnderApprovalTier\(/], ["app/actions/communications.ts", /runUnderApprovalTier\(/],
+      ["app/api/cron/credential-refresh/route.ts", /runUnderApprovalTier\(/], ["app/actions/admin/manager-evals.ts", /runTenantUnderApprovalTier\(/], ["app/actions/communications.ts", /runTenantUnderApprovalTier\(/],
     ]
     const unwired = WIRED.filter(([f, re]) => !re.test(stripComments(raw(f)))).map(([f]) => f)
     check(`WIRING · ${WIRED.length} doors decide through the D22 helper (stripped source; unwired: ${unwired.length})`, unwired.length === 0, unwired)

@@ -788,9 +788,9 @@ export async function overrideDeliberationWinner(
     const c = await getAgentContext()
     return { kind: "session_user" as const, userId: c.userId ?? "unverified", verifiedBy: "getAgentContext+isAdminOrBroker", brokerageId: c.brokerageId ?? null, principal: c.isAuthenticated && isAdminOrBroker({ user_type: c.userType }) }
   }
-  const { runUnderApprovalTier } = await import("@/lib/kernel/approval-tiers")
+  const { runTenantUnderApprovalTier } = await import("@/lib/kernel/approval-tiers")
   const req = { path: "server_action:app/actions/admin/manager-evals.ts#overrideDeliberationWinner", initiator: await initiatorNow(), scope: { brokerageId }, subject: { type: "manager_signal", id: referralId }, now: new Date() }
-  const governed = await runUnderApprovalTier(req,
+  const governed = await runTenantUnderApprovalTier(req,
     () => recordPrincipalOverride({ brokerageId, signalId: referralId, winner, reason, by: ctx.userId ?? null }, svc),
     { client: svc, succeeded: (x) => x.ok, summarize: (x) => ({ ok: x.ok, winner }), recheck: async () => ({ ...req, initiator: await initiatorNow(), now: new Date() }) })
   if (!governed.ok) return { ok: false, error: governed.error }

@@ -518,7 +518,7 @@ async function runTool(
       // builds a cookie-based RLS client. This webhook is unauthenticated
       // (secret-header only, no Supabase user session), so an RLS client has no
       // auth.uid() and the activities SELECT returns zero rows → always null.
-      const { getCurrentLifecycleStage } = await import("@/lib/listing-lifecycle")
+      const { getCurrentLifecycleStage } = await import("@/lib/listing-lifecycle/lifecycle-logger")
       const currentStage = await getCurrentLifecycleStage(supabase, listingId)
       return { success: true, currentStage }
     }
@@ -543,7 +543,7 @@ async function runTool(
       // brokerage vs. caller's brokerage — is the entity_owner gate performed six lines
       // above against session.brokerage_id. Same two facts, resolved the way this lane
       // can resolve them.
-      const { getBuyerJourneyStatus, getBuyerFriendlyMessage } = await import("@/lib/buyer-execution")
+      const { getBuyerJourneyStatus, getBuyerFriendlyMessage } = await import("@/lib/buyer-execution/buyer-execution-engine")
       const journey = await getBuyerJourneyStatus({
         contactId,
         userId: session.user_id,
@@ -589,7 +589,7 @@ async function runTool(
       // they hold a vendor_contact_assignment for this contact with 'financial' scope
       // (assertVendorAssignedToContact). session.user_id is the real speaker from the
       // agent_assistant_sessions row, never anything the caller said.
-      const { lenderConfirmFinancialVerification } = await import("@/lib/buyer-execution")
+      const { lenderConfirmFinancialVerification } = await import("@/lib/buyer-execution/multi-party-updates")
       const res = await lenderConfirmFinancialVerification({
         contactId,
         lenderId: session.user_id,          // the acting lender/vendor USER

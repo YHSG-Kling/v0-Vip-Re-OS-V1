@@ -311,7 +311,8 @@ console.log("\n── SOURCE: wiring ──")
   const binding = src("lib/voice/inbound-number-binding.ts")
   check("binding is Twilio-ONLY (VAPI retired — no VOICE_ENGINE flag, no vapi assistant/number-import)",
     binding.includes("bindNumberToTwilioLane") && !binding.includes("VOICE_ENGINE") && !binding.includes("registerNumberWithVapi"))
-  const bind = src("lib/voice/twilio-voice.ts")
+  // bindNumberToTwilioLane moved verbatim to the binding module (wave 157, lane 157P — tombstone in lib/voice/twilio-voice.ts).
+  const bind = src("lib/voice/inbound-number-binding.ts")
   check("bind sets VoiceUrl via the TENANT's creds — no vendor assistant object",
     bind.includes("VoiceUrl") && bind.includes("resolveTenantTwilioCreds") && bind.includes("IncomingPhoneNumbers/"))
   const matrix = src("lib/providers/tenancy-matrix.ts")
