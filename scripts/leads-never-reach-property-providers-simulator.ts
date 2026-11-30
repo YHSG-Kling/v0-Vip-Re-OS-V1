@@ -1013,8 +1013,8 @@ A.push({
   breaks: [
     {
       file: F.extActivity,
-      find: `      contact_id: contactId, brokerage_id: v.brokerageId, mls_number:`,
-      replace: `      lead_id: contactId, brokerage_id: v.brokerageId, mls_number:`,
+      find: `    contact_id: contactId, brokerage_id: brokerageId, mls_number:`,
+      replace: `    lead_id: contactId, brokerage_id: brokerageId, mls_number:`,
     },
   ],
 })
