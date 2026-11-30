@@ -50,6 +50,8 @@ import type { DirectMailCopyContext } from "@/lib/direct-mail/draft-copy"
 import { pushPortalValueCard } from "@/lib/kernel/portal-value"
 import { CalendarEventType } from "@/lib/kernel/calendar-types"
 import type { ManagerKey } from "@/lib/kernel/manager-registry"
+// THE ONE lead-time policy (wave 157, lane 157M.1) — pure, no server graph.
+import { decideListingAppointmentBooking } from "@/lib/home-value/listing-appointment"
 
 // ---------------------------------------------------------------------------
 // Injection seam for the three MONEY-SPENDING leaves of this chain.
@@ -534,7 +536,7 @@ export const listingApptPrepChain: WorkflowChain = {
       label: "Enroll in Pre-Appointment Drip",
       handler: async (ctx) => {
         const videos = ctx.previousStepOutputs.generate_chapter_videos
-        const apptDate = ctx.metadata.appointment_date
+        let apptDate = ctx.metadata.appointment_date
         if (!videos?.videoIds?.length) {
           return { success: false, error: "No chapter videos available for drip" }
         }
@@ -546,6 +548,18 @@ export const listingApptPrepChain: WorkflowChain = {
         }
 
         const svc = createServiceClient()
+
+        // THE BOOKING'S CURRENT DATE, not the one the event carried (wave 157, lane 157M.1 — F5). A run can be in flight
+        // when the agent moves the appointment; the reschedule handler re-plans sections that EXIST, and this step plans
+        // the ones it creates — on the date the booking holds now, so the two can never disagree.
+        const apptId = typeof ctx.metadata.appointment_id === "string" ? ctx.metadata.appointment_id : null
+        if (apptId) {
+          const { data: bk, error: bkErr } = await svc
+            .from("calendar_events").select("start_at").eq("id", apptId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+          if (bkErr) console.error(`[listing-appt-prep] booking ${apptId} unreadable — planning on the event's date: ${bkErr.message}`)
+          const cur = (bk as { start_at?: string | null } | null)?.start_at ?? null
+          if (cur && cur !== apptDate) apptDate = cur
+        }
 
         // The presentation the reels belong to. Prefer the one this run just
         // produced; fall back to the newest presentation already on file for
@@ -592,9 +606,40 @@ export const listingApptPrepChain: WorkflowChain = {
           return { success: false, error: `Could not attach chapter reels to the drip: ${attached.error}` }
         }
 
+        // THE PROGRAMME THIS BOOKING ACTUALLY GOT (wave 157, lane 157M.1 — owner ruling 1). Read back from the rows the
+        // planner wrote, never assumed: a condensed plan is reported as condensed, the agent is told the full seven-day
+        // programme did not run, and `full_programme` is true ONLY when every planned part is scheduled across a full
+        // runway — so a short-notice booking can never surface as a completed full funnel.
+        const { data: planRows, error: planErr } = await svc
+          .from("presentation_sections").select("status, body").eq("presentation_id", presentationId)
+        if (planErr) console.error(`[listing-appt-prep] plan read-back refused for ${presentationId}: ${planErr.message}`)
+        const rowsRead = (planRows as Array<{ status: string; body: Record<string, unknown> | null }> | null) ?? []
+        const programmeOf = (b: Record<string, unknown> | null) => {
+          const p = b && typeof b === "object" ? (b as Record<string, unknown>).plan : null
+          return p && typeof p === "object" ? String((p as Record<string, unknown>).programme ?? "") : ""
+        }
+        const condensed = rowsRead.some((r) => programmeOf(r.body) === "condensed" || programmeOf(r.body) === "appointment_passed")
+        const scheduledCount = rowsRead.filter((r) => r.status === "scheduled").length
+        const pendingCount = rowsRead.filter((r) => r.status === "pending").length
+        const presell = (ctx.metadata.presell_programme ?? null) as Record<string, unknown> | null
+        const fullProgramme = !planErr && rowsRead.length > 0 && !condensed && pendingCount === 0 && presell?.full_programme_available !== false
+        if (!fullProgramme && ctx.agentUserId) {
+          const { error: nErr } = await svc.from("notifications").insert({
+            user_id: ctx.agentUserId, brokerage_id: ctx.brokerageId, type: "listing_presell_condensed",
+            title: "The full seven-day seller programme is not running for this appointment",
+            body: `This listing appointment is too close for the full pre-appointment programme. ${scheduledCount} touch(es) are planned before the meeting${pendingCount ? ` and ${pendingCount} are held back for lack of time` : ""}; cover the rest in person.`,
+            priority: "high", entity_type: "listing_presentation", entity_id: presentationId, is_read: false, channel: "in_app",
+          })
+          if (nErr) console.error(`[listing-appt-prep] condensed-programme notice NOT written for ${presentationId}: ${nErr.message}`)
+        }
+
         return {
           success: true,
           output: {
+            full_programme:       fullProgramme,
+            programme_mode:       fullProgramme ? "full" : "condensed",
+            sections_scheduled:   scheduledCount,
+            sections_held:        pendingCount,
             presentationId,
             sectionsMaterialized: materialized.inserted,
             reelsAttached:        attached.attached,
@@ -638,6 +683,33 @@ export const listingApptPrepChain: WorkflowChain = {
             success: true,
             output:  { skipped: true, reason: "appointment_too_soon_for_mail", lead_days: leadDays },
           }
+        }
+
+        // STILL WANTED? (wave 157, lane 157M.1 — F6 / W157-50). The kit is the chain's LAST step and the run can be days
+        // old by the time it gets here; the booking may have been cancelled or the seller may have opted out since. Both
+        // are read fresh, tenant-pinned, BEFORE any provider call. A booking this run cannot identify mails nothing.
+        {
+          const svcK = createServiceClient()
+          const apptId = typeof ctx.metadata.appointment_id === "string" ? ctx.metadata.appointment_id : null
+          const [bk, ct] = await Promise.all([
+            apptId
+              ? svcK.from("calendar_events").select("id, status, metadata").eq("id", apptId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+              : Promise.resolve({ data: null, error: null }),
+            svcK.from("contacts").select("direct_mail_opt_out, opted_out_at").eq("id", ctx.contactId).eq("brokerage_id", ctx.brokerageId).maybeSingle(),
+          ])
+          if (bk.error || ct.error) {
+            return { success: true, output: { skipped: true, reason: "kit_preconditions_unreadable", detail: (bk.error ?? ct.error)?.message ?? null } }
+          }
+          const b = bk.data as { status?: string | null; metadata?: Record<string, unknown> | null } | null
+          const c0 = ct.data as { direct_mail_opt_out?: boolean | null; opted_out_at?: string | null } | null
+          const wanted = preListingKitStillWanted({
+            bookingFound: !!b,
+            bookingStatus: b?.status ?? null,
+            bookingCancelledFlag: (b?.metadata ?? {}).cancelled === true,
+            contactDirectMailOptOut: c0?.direct_mail_opt_out === true,
+            contactOptedOutAt: c0?.opted_out_at ?? null,
+          })
+          if (!wanted.ok) return { success: true, output: { skipped: true, reason: wanted.reason } }
         }
 
         const { resolveMailingAddressForContact } = await import("@/lib/contacts/resolve-mailing-address")
@@ -942,7 +1014,9 @@ async function resolveDripPresentation(
   // users.id) is the from-address the section emails send as.
   const patch: Record<string, unknown> = {}
   if (!row.contact_id) patch.contact_id = args.contactId
-  if (!row.appointment_at) patch.appointment_at = new Date(args.appointmentAt).toISOString()
+  // The BOOKING's date is the truth (wave 157, 157M.1): a presentation built on a date the agent has since moved is
+  // corrected here, before its sections are planned, so the drip counts down to the meeting that will actually happen.
+  if (!row.appointment_at || new Date(row.appointment_at).getTime() !== new Date(args.appointmentAt).getTime()) patch.appointment_at = new Date(args.appointmentAt).toISOString()
   if (!row.agent_user_id && args.agentUserId) patch.agent_user_id = args.agentUserId
   if (Object.keys(patch).length > 0) {
     const { error } = await svc.from("listing_presentations").update(patch).eq("id", row.id)
@@ -1036,11 +1110,14 @@ export function classifySellerPrepContext(input: {
 export function bookingPrepGate(input: {
   eventType: string | null
   status: string | null
+  /** calendar_events.metadata.cancelled — the agent calendar's cancel door stamped ONLY this until wave 157 (157M.1). */
+  metadataCancelled?: boolean
 }): { go: true } | { go: false; outcome: "refused" | "deferred" | "skipped"; reason: string } {
   const et = (input.eventType ?? "").trim()
   if (et !== CalendarEventType.LISTING_APPOINTMENT) return { go: false, outcome: "refused", reason: `not_a_listing_appointment:${et || "none"}` }
   const st = (input.status ?? "").trim().toLowerCase()
   if (CANCELLED_BOOKING_STATUSES.has(st)) return { go: false, outcome: "skipped", reason: `booking_${st}` }
+  if (input.metadataCancelled === true) return { go: false, outcome: "skipped", reason: "booking_cancelled" }
   if (st === PENDING_CONFIRMATION_STATUS) return { go: false, outcome: "deferred", reason: "awaiting_agent_confirmation" }
   return { go: true }
 }
@@ -1062,6 +1139,29 @@ export function decideSafetyNetAction(input: {
   if (input.runStatuses.some((s) => live.has(s))) return "in_progress"
   if (input.runStatuses.length === 0) return "start_prep"
   return "build_presentation"
+}
+
+/**
+ * THE SAFETY NET'S BUILD BUDGET (wave 157, lane 157M.1 — owner ruling 2: "MAX_BUILDS_PER_TICK is not a license to defer
+ * until a day before appointment"). PURE. The cron walks bookings soonest-first (appointment proximity). Over the per-tick
+ * ceiling a booking may be DEFERRED to tomorrow only when, at tomorrow's tick, it would still have the FULL seven-day
+ * runway (lib/home-value/listing-appointment.ts — the same policy the booking doors use). Any booking that would lose a
+ * day of the seller's programme by waiting is built NOW, over the ceiling, and counted as such so a ceiling that is too
+ * low is visible instead of silently eating the runway. Measured at base 968ce599: the ceiling deferred whatever came
+ * after the first 25 builds, however close — a backlog could push a booking to the day before its meeting.
+ */
+export function decideSafetyNetBudget(input: {
+  startAt: string
+  now: Date
+  timeZone?: string | null
+  usedThisTick: number
+  ceiling: number
+  tickIntervalHours?: number
+}): "build" | "build_over_ceiling" | "defer" {
+  if (input.usedThisTick < input.ceiling) return "build"
+  const nextTick = new Date(input.now.getTime() + (input.tickIntervalHours ?? 24) * 3_600_000)
+  const stillFull = decideListingAppointmentBooking({ startAt: input.startAt, now: nextTick, timeZone: input.timeZone }).ok
+  return stillFull ? "defer" : "build_over_ceiling"
 }
 
 /** Loose address comparison for picking WHICH valuation_request. */
@@ -1102,6 +1202,12 @@ interface BookingPrepContext {
   agentUserId: string | null
   property: SellerProperty
   sellerBasis: "contact_type" | "listing_seller" | "valuation_request"
+  /** The booking door's lead-time decision (calendar_events.metadata.lead_time_policy) — wave 157, lane 157M.1. */
+  leadTimePolicy: Record<string, unknown> | null
+  /** The booking this one replaced (a reschedule written as supersede-and-rebook), when the row says so. */
+  rescheduledFrom: string | null
+  /** The appointment's real zone (lib/home-value/listing-appointment.ts resolveListingAppointmentTimeZone). */
+  zone: string
 }
 
 type ResolveBookingPrepResult =
@@ -1130,7 +1236,7 @@ interface ResolveBookingPrepParams {
 export async function resolveBookingPrepContext(svc: Svc, params: ResolveBookingPrepParams): Promise<ResolveBookingPrepResult> {
   const { data: row, error: rowErr } = await svc
     .from("calendar_events")
-    .select("id, brokerage_id, entity_type, entity_id, event_type, status, start_at, location, metadata, agent_user_id")
+    .select("id, brokerage_id, entity_type, entity_id, event_type, status, start_at, location, metadata, agent_user_id, timezone_name")
     .eq("id", params.calendarEventId)
     .maybeSingle()
   if (rowErr) return { ok: false, outcome: "error", reason: `booking read refused: ${rowErr.message}` }
@@ -1138,7 +1244,7 @@ export async function resolveBookingPrepContext(svc: Svc, params: ResolveBooking
   const r = row as {
     id: string; brokerage_id: string | null; entity_type: string | null; entity_id: string | null
     event_type: string | null; status: string | null; start_at: string | null; location: string | null
-    metadata: Record<string, unknown> | null; agent_user_id: string | null
+    metadata: Record<string, unknown> | null; agent_user_id: string | null; timezone_name?: string | null
   }
 
   const brokerageId = r.brokerage_id
@@ -1147,7 +1253,7 @@ export async function resolveBookingPrepContext(svc: Svc, params: ResolveBooking
     return { ok: false, outcome: "refused", reason: "booking_not_in_caller_tenant" }
   }
 
-  const gate = bookingPrepGate({ eventType: r.event_type, status: r.status })
+  const gate = bookingPrepGate({ eventType: r.event_type, status: r.status, metadataCancelled: (r.metadata ?? {}).cancelled === true })
   if (!gate.go) return { ok: false, outcome: gate.outcome, reason: gate.reason }
 
   const meta = r.metadata ?? {}
@@ -1170,12 +1276,12 @@ export async function resolveBookingPrepContext(svc: Svc, params: ResolveBooking
     (r.entity_type === "contact" ? r.entity_id : null) ??
     str(meta.contact_id) ??
     (listing ? str(listing.seller_contact_id) ?? str(listing.contact_id) : null)
-  type ContactRow = { id: string; contact_type: string | null; address: string | null; city: string | null; state: string | null; zip_code: string | null }
+  type ContactRow = { id: string; contact_type: string | null; address: string | null; city: string | null; state: string | null; zip_code: string | null; time_zone?: string | null }
   let contact: ContactRow | null = null
   if (contactCandidate) {
     const { data, error } = await svc
       .from("contacts")
-      .select("id, contact_type, address, city, state, zip_code")
+      .select("id, contact_type, address, city, state, zip_code, time_zone")
       .eq("id", contactCandidate)
       .eq("brokerage_id", brokerageId)
       .maybeSingle()
@@ -1222,11 +1328,21 @@ export async function resolveBookingPrepContext(svc: Svc, params: ResolveBooking
     metadataAgentId: str(meta.agent_id) ?? str(meta.agentId),
   })
 
+  // THE APPOINTMENT'S REAL ZONE and the door's recorded lead-time decision (wave 157, lane 157M.1) — read here once so the
+  // event payload carries them and the presell programme is measured on the same clock the booking door used.
+  const { resolveListingAppointmentTimeZone } = await import("@/lib/home-value/listing-appointment")
+  const zone = resolveListingAppointmentTimeZone({ appointmentZone: r.timezone_name ?? null, propertyState: property.state, contactZone: contact.time_zone ?? null }).zone
+  const ltp = meta.lead_time_policy
+  const rescheduledFrom = str(meta.superseded_appointment_id) ?? str(meta.rescheduled_from_appointment_id)
+
   return {
     ok: true,
     context: {
       calendarEventId: r.id, brokerageId, startAt: r.start_at, contactId: contact.id,
       agentUserId, property, sellerBasis: verdict.basis,
+      leadTimePolicy: ltp && typeof ltp === "object" ? (ltp as Record<string, unknown>) : null,
+      rescheduledFrom: rescheduledFrom && rescheduledFrom !== r.id ? rescheduledFrom : null,
+      zone,
     },
   }
 }
@@ -1327,6 +1443,8 @@ async function resolveBookingAgentUserId(
 
 export type ListingAppointmentSetResult =
   | { status: "started" | "deduped"; eventId: string; runId: string | null; runStatus: string | null; context: BookingPrepContext }
+  /** A supersede-and-rebook reschedule: the EXISTING presentation moved to this booking, outstanding parts re-planned — no new event, run or CMA. */
+  | { status: "rescheduled"; presentationId: string; replanned: number; preserved: number; reason: string }
   | { status: "refused" | "deferred" | "skipped" | "error"; reason: string }
 
 /** The run this chain started from ONE event (the orchestrator keys it on the event id). */
@@ -1423,8 +1541,21 @@ async function fireListingAppointmentSetCore(
       return { status: resolved.outcome, reason: resolved.reason }
     }
     const ctx = resolved.context
+
+    // RESCHEDULE WRITTEN AS SUPERSEDE-AND-REBOOK (wave 157, lane 157M.1 — F5 / W157-50). The AI-ISA / voice door cancels the
+    // old hold and books a new row (lib/ai-isa/listing-appointment.ts bookAppointmentCore: metadata.superseded_appointment_id).
+    // Measured at base 968ce599: the new row got its OWN listing.appointment_set event → a second run → a second CMA, a second
+    // presentation, a second seven-part drip and a second postal kit for one seller. The prep that already exists is MOVED
+    // to the new booking and only its outstanding parts are re-planned; nothing is bought or sent again.
+    if (ctx.rescheduledFrom) {
+      const moved = await movePresentationToRescheduledBooking(svc, ctx)
+      if (moved) return moved
+    }
+
     if (!ctx.property.propertyAddress || !ctx.property.state) {
-      // Honest skip: the CMA is state-scoped and listing_presentations.state is NOT NULL.
+      // Honest skip: the CMA is state-scoped and listing_presentations.state is NOT NULL. NOT SILENT (W157-44): the agent is
+      // told the seller's prep could not start and what to add — a prospect with no property on file is never just dropped.
+      await notifyAgentPrepNeedsProperty(svc, ctx)
       return { status: "skipped", reason: "no_seller_property_with_state" }
     }
     const p = ctx.property
@@ -1436,6 +1567,9 @@ async function fireListingAppointmentSetCore(
       appointment_id: ctx.calendarEventId,
       appointment_date: ctx.startAt,
       seller_prep: { basis: ctx.sellerBasis, property_source: p.source, origin: params.origin },
+      // THE PRESELL PROGRAMME this booking can carry (wave 157, lane 157M.1): the booking door's recorded decision, or — for a
+      // row written before the policy, or by a door that did not stamp — the policy evaluated now, said as unstamped.
+      presell_programme: presellProgrammeFor(ctx),
       property_data: {
         address: p.propertyAddress, city: p.city, state: p.state, zip: p.zip,
         bedrooms: p.bedrooms, bathrooms: p.bathrooms, sqft: p.sqft, yearBuilt: p.yearBuilt,
@@ -1529,6 +1663,163 @@ export async function prepRunStatusesForBooking(
     .limit(20)
   if (error) return { ok: false, error: error.message }
   return { ok: true, statuses: ((data as Array<{ status: string }> | null) ?? []).map((r) => r.status) }
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// WAVE 157 (lane 157M.1) — THE CHAIN'S START, RESCHEDULE AND CANCEL HANDLING.
+// ═════════════════════════════════════════════════════════════════════════════
+
+/** PURE — what presell programme this booking can carry, for the event payload and the agent. */
+function presellProgrammeFor(ctx: BookingPrepContext): Record<string, unknown> {
+  if (ctx.leadTimePolicy) return { ...ctx.leadTimePolicy, source: "booking_door" }
+  if (!ctx.startAt) return { mode: "unknown", full_programme_available: false, zone: ctx.zone, source: "no_start" }
+  const d = decideListingAppointmentBooking({ startAt: ctx.startAt, timeZone: ctx.zone })
+  return {
+    // A booking no door stamped (written before the policy, or a door outside it) is measured now and SAID as such: an
+    // unacknowledged short booking still preps — the planner condenses it — but it is never a full programme.
+    mode: d.ok ? d.mode : "short_notice_unacknowledged",
+    full_programme_available: d.ok ? d.fullProgrammeAvailable : false,
+    full_days_between: d.leadTime?.fullDaysBetween ?? null,
+    zone: ctx.zone,
+    source: "evaluated_at_event",
+  }
+}
+
+/** The agent is told when a seller's prep cannot start for want of a property — never a silent omission (W157-44). */
+async function notifyAgentPrepNeedsProperty(svc: Svc, ctx: BookingPrepContext): Promise<void> {
+  if (!ctx.agentUserId) {
+    console.error(`[listing-appt-prep] booking ${ctx.calendarEventId}: no property with a state on file and no agent to tell`)
+    return
+  }
+  const { data: prior, error: priorErr } = await svc
+    .from("notifications").select("id")
+    .eq("user_id", ctx.agentUserId).eq("type", "listing_prep_needs_property").eq("entity_id", ctx.calendarEventId).limit(1)
+  if (priorErr) { console.error(`[listing-appt-prep] prior notice read refused: ${priorErr.message}`); return }
+  if (((prior as unknown[] | null) ?? []).length > 0) return
+  const { error } = await svc.from("notifications").insert({
+    user_id: ctx.agentUserId, brokerage_id: ctx.brokerageId, type: "listing_prep_needs_property",
+    title: "Add the seller's property to start the listing prep",
+    body: "A listing appointment was booked, but no property address with a state is on file for this seller (no listing, home-value request, booked address or home address). Add it to the contact and the CMA, presentation and pre-appointment programme start.",
+    priority: "high", entity_type: "calendar_event", entity_id: ctx.calendarEventId, is_read: false, channel: "in_app",
+  })
+  if (error) console.error(`[listing-appt-prep] needs-property notice NOT written for ${ctx.calendarEventId}: ${error.message}`)
+}
+
+/**
+ * A rebooked appointment that REPLACES an earlier one (metadata.superseded_appointment_id) takes over the earlier booking's
+ * presentation instead of starting a second prep. Null when there is nothing to take over (the earlier booking was never
+ * prepped, or belongs to a different seller) — the caller then prepares the new booking normally.
+ */
+async function movePresentationToRescheduledBooking(svc: Svc, ctx: BookingPrepContext): Promise<ListingAppointmentSetResult | null> {
+  const { data, error } = await svc
+    .from("listing_presentations")
+    .select("id, contact_id")
+    .eq("brokerage_id", ctx.brokerageId)
+    .eq("appointment_id", ctx.rescheduledFrom as string)
+    .limit(1)
+  // A refused read is an ERROR, never "nothing to move" — guessing would buy a second CMA for the same seller.
+  if (error) return { status: "error", reason: `rescheduled-from presentation read refused: ${error.message}` }
+  const pres = ((data as Array<{ id: string; contact_id: string | null }> | null) ?? [])[0]
+  if (!pres) return null
+  if (pres.contact_id && pres.contact_id !== ctx.contactId) return null
+  if (!ctx.startAt) return { status: "error", reason: "rescheduled booking has no start time" }
+  const { data: moved, error: moveErr } = await svc
+    .from("listing_presentations").update({ appointment_id: ctx.calendarEventId })
+    .eq("id", pres.id).eq("brokerage_id", ctx.brokerageId).select("id")
+  if (moveErr) return { status: "error", reason: `presentation not moved to the rescheduled booking: ${moveErr.message}` }
+  if (!Array.isArray(moved) || moved.length !== 1) return { status: "error", reason: "presentation move matched no row" }
+  const { replanOutstandingSections } = await import("@/lib/listing-presentation/section-drip")
+  const re = await replanOutstandingSections(pres.id, ctx.startAt, svc)
+  if (!re.ok) return { status: "error", reason: `outstanding sections not re-planned: ${re.error}` }
+  return { status: "rescheduled", presentationId: pres.id, replanned: re.replanned, preserved: re.preserved, reason: `rescheduled from booking ${ctx.rescheduledFrom}` }
+}
+
+export interface ListingAppointmentChangeResult {
+  ok: boolean
+  presentations: number
+  replanned: number
+  preserved: number
+  withdrawn: number
+  runsCancelled: number
+  error?: string
+}
+
+/**
+ * THE ONE HANDLER every reschedule / cancel door calls with the booking it changed (wave 157 owner ruling 6; F5, F6,
+ * W157-50). Tenant = the brokerage the DOOR proved (its session or the row it already pinned).
+ *   · rescheduled → each presentation of the booking re-plans ONLY its outstanding parts onto the booking's new start;
+ *                   sent receipts are kept; no CMA, presentation, email or postal order is produced here;
+ *   · cancelled   → every outstanding part is withdrawn (never sent), and a prep run still in flight is cancelled so its
+ *                   later steps (chapter renders, drip, the postal kit) never run. The kit step ALSO re-reads the booking
+ *                   before ordering (defence in depth). Servicing mail (the cancellation notice itself) is not touched.
+ */
+export async function handleListingAppointmentChanged(
+  svc: Svc,
+  params: { brokerageId: string; calendarEventId: string; change: "rescheduled" | "cancelled"; reason?: string | null },
+): Promise<ListingAppointmentChangeResult> {
+  const out: ListingAppointmentChangeResult = { ok: true, presentations: 0, replanned: 0, preserved: 0, withdrawn: 0, runsCancelled: 0 }
+  const { data: booking, error: bErr } = await svc
+    .from("calendar_events").select("id, start_at, event_type")
+    .eq("id", params.calendarEventId).eq("brokerage_id", params.brokerageId).maybeSingle()
+  if (bErr) return { ...out, ok: false, error: `booking read refused: ${bErr.message}` }
+  if (!booking) return { ...out, ok: false, error: "booking not found in this tenant" }
+  if ((booking as { event_type?: string | null }).event_type !== CalendarEventType.LISTING_APPOINTMENT) return out
+
+  const { data: pres, error: pErr } = await svc
+    .from("listing_presentations").select("id")
+    .eq("brokerage_id", params.brokerageId).eq("appointment_id", params.calendarEventId)
+  if (pErr) return { ...out, ok: false, error: `presentation read refused: ${pErr.message}` }
+  const presIds = ((pres as Array<{ id: string }> | null) ?? []).map((p) => p.id)
+  out.presentations = presIds.length
+  const drip = await import("@/lib/listing-presentation/section-drip")
+
+  if (params.change === "rescheduled") {
+    const start = (booking as { start_at?: string | null }).start_at
+    if (!start) return { ...out, ok: false, error: "rescheduled booking has no start time" }
+    for (const id of presIds) {
+      const r = await drip.replanOutstandingSections(id, start, svc)
+      if (!r.ok) return { ...out, ok: false, error: r.error }
+      out.replanned += r.replanned; out.preserved += r.preserved
+    }
+    return out
+  }
+
+  const reason = (params.reason ?? "").trim() || "the listing appointment was cancelled"
+  for (const id of presIds) {
+    const w = await drip.withdrawOutstandingSections(id, reason, svc)
+    if (!w.ok) return { ...out, ok: false, error: w.error }
+    out.withdrawn += w.withdrawn; out.preserved += w.preserved
+  }
+  const { data: runs, error: rErr } = await svc
+    .from("workflow_runs").select("id, status")
+    .eq("chain_key", listingApptPrepChain.key).eq("brokerage_id", params.brokerageId)
+    .eq("metadata->>appointment_id", params.calendarEventId)
+  if (rErr) return { ...out, ok: false, error: `prep run read refused: ${rErr.message}` }
+  const live = ((runs as Array<{ id: string; status: string }> | null) ?? []).filter((r) => r.status === "running" || r.status === "paused")
+  if (live.length > 0) {
+    const { cancelRun } = await import("@/lib/workflow-orchestrator/engine")
+    for (const r of live) { await cancelRun(r.id, `listing appointment cancelled: ${reason}`); out.runsCancelled++ }
+  }
+  return out
+}
+
+/**
+ * PURE — is the booking a postal kit is for still live, and may this contact be mailed? Read by send_pre_listing_kit
+ * BEFORE any provider call (F6: no new postal order after a cancellation or an opt-out).
+ */
+export function preListingKitStillWanted(input: {
+  bookingFound: boolean
+  bookingStatus: string | null
+  bookingCancelledFlag: boolean
+  contactDirectMailOptOut: boolean
+  contactOptedOutAt: string | null
+}): { ok: true } | { ok: false; reason: string } {
+  if (!input.bookingFound) return { ok: false, reason: "booking_not_found" }
+  const st = (input.bookingStatus ?? "").trim().toLowerCase()
+  if (CANCELLED_BOOKING_STATUSES.has(st) || input.bookingCancelledFlag) return { ok: false, reason: "appointment_cancelled" }
+  if (input.contactDirectMailOptOut) return { ok: false, reason: "contact_direct_mail_opt_out" }
+  if (input.contactOptedOutAt) return { ok: false, reason: "contact_opted_out" }
+  return { ok: true }
 }
 
 // TOMBSTONE (lane 88D, CLAUDE.md §1.1): lib/listing-presentation/booking-prep.ts (lane 87B)

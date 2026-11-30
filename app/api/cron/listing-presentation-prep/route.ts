@@ -53,6 +53,7 @@ import {
   prepRunStatusesForBooking,
   resolveBookingPrepContext,
   fireListingAppointmentSetForBooking,
+  decideSafetyNetBudget,
 } from "@/lib/workflow-orchestrator/chains/listing-appt-prep"
 
 /**
@@ -70,9 +71,13 @@ const PREP_LOOKAHEAD_DAYS = 14
  * How many presentations one tick will BUILD. Skips are a single indexed read
  * and are not counted — only real builds, each of which runs a CMA. Appointments
  * are prepped soonest-first, so a tick that hits the ceiling defers the furthest
- * ones to tomorrow, when they are still inside the runway. (A SQL LIMIT would
- * not do: ordered by start_at the first rows are the already-built ones, so a
- * new booking further out would never be reached.)
+ * ones to tomorrow. (A SQL LIMIT would not do: ordered by start_at the first rows
+ * are the already-built ones, so a new booking further out would never be reached.)
+ *
+ * THE CEILING NEVER EATS THE RUNWAY (wave 157, lane 157M.1): over the ceiling a booking
+ * is deferred ONLY when tomorrow it would still have the full seven-day programme
+ * (decideSafetyNetBudget, beside the chain) — anything closer is built now, over the
+ * ceiling, and reported as `over_ceiling` so a ceiling that is too low is visible.
  */
 const MAX_BUILDS_PER_TICK = 25
 
@@ -118,7 +123,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   // resolver here.
   const { data: appointments, error: apptErr } = await svc
     .from("calendar_events")
-    .select("id, brokerage_id, start_at, event_type")
+    .select("id, brokerage_id, start_at, event_type, timezone_name")
     .gte("start_at", now)
     .lte("start_at", horizon)
     .eq("event_type", CalendarEventType.LISTING_APPOINTMENT)
@@ -130,7 +135,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   }
 
   if (!appointments || appointments.length === 0) {
-    return NextResponse.json({ scanned: 0, built: 0, started: 0, in_progress: 0, skipped: 0, refused: 0, deferred: 0 })
+    return NextResponse.json({ scanned: 0, built: 0, started: 0, in_progress: 0, skipped: 0, refused: 0, deferred: 0, over_ceiling: 0, rescheduled: 0 })
   }
 
   let built = 0
@@ -139,13 +144,18 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   let skipped = 0
   let refused = 0
   let deferred = 0
+  let overCeiling = 0
+  let rescheduled = 0
+  const tickNow = new Date()
   const errors: Array<{ appointmentId: string; error: string }> = []
 
   for (const appt of appointments) {
-    const apptAny = appt as { id: string; brokerage_id: string | null; start_at: string }
+    const apptAny = appt as { id: string; brokerage_id: string | null; start_at: string; timezone_name?: string | null }
     if (!apptAny.brokerage_id) { refused++; continue }
 
-    if (built + started >= MAX_BUILDS_PER_TICK) { deferred++; continue }
+    const budget = decideSafetyNetBudget({ startAt: apptAny.start_at, now: tickNow, timeZone: apptAny.timezone_name ?? null, usedThisTick: built + started, ceiling: MAX_BUILDS_PER_TICK })
+    if (budget === "defer") { deferred++; continue }
+    if (budget === "build_over_ceiling") overCeiling++
 
     // Idempotency — a presentation for this appointment already exists.
     // An unreadable row is NOT treated as absent: building on a failed read
@@ -175,6 +185,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       // The booking missed its event — start it exactly as the booking would have.
       const r = await fireListingAppointmentSetForBooking(svc, { calendarEventId: appt.id, origin: "cron_safety_net" })
       if (r.status === "started" || r.status === "deduped") started++
+      else if (r.status === "rescheduled") rescheduled++
       else if (r.status === "refused") refused++
       else if (r.status === "deferred") deferred++
       else if (r.status === "skipped") skipped++
@@ -249,6 +260,10 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     // Over the per-tick build ceiling — picked up by tomorrow's tick, still
     // inside the runway. Reported so a ceiling that is too low is visible.
     deferred,
+    // Built over the ceiling because waiting a day would have cost the seller part of the seven-day programme.
+    over_ceiling: overCeiling,
+    // A rebooked appointment whose existing prep moved to it (no second CMA).
+    rescheduled,
     errors: errors.length > 0 ? errors : undefined,
   })
 }
