@@ -722,6 +722,13 @@ export type AgentGrantOp = (typeof AGENT_GRANT_OPS)[number]
  *  on another person's behalf in this wave. */
 export const AGENT_GRANT_ARTIFACT_KINDS = ["graphic", "mailer", "social_post", "newsletter", "blog", "script", "snippet", "video", "template", "ad_creative", "podcast", "image"] as const
 export type AgentGrantArtifactKind = (typeof AGENT_GRANT_ARTIFACT_KINDS)[number]
+/** WAVE 157 (lane 157D): the two PRINTED artifacts a grant can also name — a book edition and a presentation deck. They are not
+ *  marketing_assets rows (the asset_type CHECK has no value for them, so prepareDelegatedAsset never inserts one): they are
+ *  generated_documents artifacts (lib/documents/artifact-producer.ts), whose preparation for an agent asks THIS resolver. */
+export const AGENT_GRANT_DOCUMENT_KINDS = ["book", "presentation"] as const
+/** Every kind a grant can name: the marketing_assets kinds + the printed artifacts. */
+export const AGENT_GRANT_KINDS = [...AGENT_GRANT_ARTIFACT_KINDS, ...AGENT_GRANT_DOCUMENT_KINDS] as const
+export type AgentGrantKind = (typeof AGENT_GRANT_KINDS)[number]
 
 export interface AgentMarketingGrant {
   grantId: string
@@ -737,7 +744,7 @@ export interface AgentMarketingGrant {
   grantedAt: string | null
   effectiveFrom: string | null
   expiresAt: string | null
-  kinds: AgentGrantArtifactKind[]
+  kinds: AgentGrantKind[]
   ops: AgentGrantOp[]
   /** social_media_accounts ids of the PRINCIPAL the staff may queue a publish to (only with the `publish` op). */
   connectedAccountIds: string[]
@@ -766,7 +773,7 @@ export function parseAgentMarketingGrants(membership: { id: string; user_id: str
       principalUserId: g.principal_user_id, principalAgentId: typeof g.principal_agent_id === "string" ? g.principal_agent_id : null,
       grantedBy: typeof g.granted_by === "string" ? g.granted_by : null, grantedAt: asIso(g.granted_at),
       effectiveFrom: asIso(g.effective_from), expiresAt: asIso(g.expires_at),
-      kinds: asStrings(g.kinds).filter((k): k is AgentGrantArtifactKind => (AGENT_GRANT_ARTIFACT_KINDS as readonly string[]).includes(k)),
+      kinds: asStrings(g.kinds).filter((k): k is AgentGrantKind => (AGENT_GRANT_KINDS as readonly string[]).includes(k)),
       ops: asStrings(g.ops).filter((o): o is AgentGrantOp => (AGENT_GRANT_OPS as readonly string[]).includes(o)),
       connectedAccountIds: asStrings(g.connected_account_ids),
       revokedAt: asIso(g.revoked_at), revokedBy: typeof g.revoked_by === "string" ? g.revoked_by : null, revokeReason: typeof g.revoke_reason === "string" ? g.revoke_reason : null,
@@ -784,7 +791,7 @@ function agentGrantInForce(g: AgentMarketingGrant, now: Date, op: AgentGrantOp, 
   if (g.effectiveFrom && Date.parse(g.effectiveFrom) > t) return { ok: false, code: "not_yet", reason: `the grant takes effect ${g.effectiveFrom}` }
   if (g.expiresAt && Date.parse(g.expiresAt) <= t) return { ok: false, code: "expired", reason: `the grant expired ${g.expiresAt}` }
   if (!g.ops.includes(op)) return { ok: false, code: "op", reason: (AGENT_GRANT_SEPARATE_OPS as readonly string[]).includes(op) ? `the grant does not include '${op}' — ${op} is a separate authorization only the agent can give` : `the grant does not include '${op}'` }
-  if (kind && !g.kinds.includes(kind as AgentGrantArtifactKind)) return { ok: false, code: "kind", reason: `the grant does not cover '${kind}' pieces` }
+  if (kind && !g.kinds.includes(kind as AgentGrantKind)) return { ok: false, code: "kind", reason: `the grant does not cover '${kind}' pieces` }
   return { ok: true }
 }
 
