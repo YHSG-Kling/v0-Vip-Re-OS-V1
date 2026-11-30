@@ -293,7 +293,19 @@ export async function getTouchpointCalendar(
 // another tenant's client score); the touchpoints read had no tenant predicate; both reads swallowed refusals (a refused read scored
 // the client 0); and the upsert was neither counted nor recorded. Now: session tenant, contact proven in it, tenant-pinned reads that
 // throw on refusal, a counted upsert, and ONE receipt (lifetime.engagement_score.calculate, no key — a re-score runs again).
-export async function calculateEngagementScore(contactId: string) {
+//
+// WAVE 157 (lane 157O.3, owner D26): WIRED — the past-clients screen's "Recalculate score" control calls it, and the nightly
+// scheduler runs the same scorer for every client with a sent touchpoint. It now RETURNS its refusal in plain words
+// ({ success: false, error }) instead of throwing, so the person reads why (a thrown server-action error reaches the browser redacted).
+export async function calculateEngagementScore(contactId: string): Promise<{ success: true; engagementScore: number; referralPotentialScore: number } | { success: false; error: string }> {
+  try {
+    return { success: true, ...(await scoreOneClientForSession(contactId)) }
+  } catch (e) {
+    return { success: false, error: e instanceof Error ? e.message : "The engagement score could not be recalculated." }
+  }
+}
+
+async function scoreOneClientForSession(contactId: string): Promise<{ engagementScore: number; referralPotentialScore: number }> {
   const supabase = await createClient()
   const {
     data: { user },
@@ -315,58 +327,16 @@ export async function calculateEngagementScore(contactId: string) {
   if (contactError) throw new Error(`Could not verify the contact: ${contactError.message}`)
   if (!contact) throw new Error("Contact not found in your brokerage")
 
+  // WAVE 157 (lane 157O.3, owner D26): the body is the ONE scorer, lib/sphere/client-engagement-score.ts — the nightly scheduler
+  // (app/api/cron/engagement-scores) runs the same arithmetic. This door keeps the session gate above and its one receipt.
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
-  return ledgerSessionAction({ brokerageId, action: "lifetime.engagement_score.calculate", actor: { type: "user", userId: user.id, agentId }, subject: { type: "contact", id: contactId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async (): Promise<{ engagementScore: number; referralPotentialScore: number }> => {
-  const { data: touchpoints, error: touchpointsError } = await supabase
-    .from("lifetime_customer_touchpoints")
-    .select("*")
-    .eq("contact_id", contactId)
-    .eq("brokerage_id", brokerageId)
-    .eq("status", "sent")
-  if (touchpointsError) throw new Error(`Could not read the touchpoints: ${touchpointsError.message}`)
-
-  // referrals given BY this contact: canonical column is referred_by (text).
-  // tenant anchor (scope burn-down): pinned to the session's brokerage.
-  const { data: referrals, error: referralsError } = await supabase
-    .from("referrals")
-    .select("*")
-    .eq("brokerage_id", brokerageId)
-    .eq("referred_by", contactId)
-  if (referralsError) throw new Error(`Could not read the referrals: ${referralsError.message}`)
-
-  const totalTouchpoints = touchpoints?.length || 0
-  const respondedTouchpoints = touchpoints?.filter((t) => t.engagement_data?.replied).length || 0
-  const responseRate = totalTouchpoints > 0 ? (respondedTouchpoints / totalTouchpoints) * 100 : 0
-  const referralsGiven = referrals?.length || 0
-
-  // Calculate engagement score (0-100)
-  const engagementScore = Math.min(100, Math.round(responseRate * 0.6 + referralsGiven * 10 + totalTouchpoints * 2))
-
-  // Calculate referral potential score
-  const referralPotentialScore = Math.min(
-    100,
-    Math.round(responseRate * 0.4 + engagementScore * 0.4 + referralsGiven * 5),
-  )
-
-  // client_engagement_scores real columns: score/touchpoints_count/referrals_given/
-  // last_interaction/calculated_at (no engagement_score/referral_potential_score/
-  // total_touchpoints/touchpoints_responded/response_rate/last_calculated_at). UNIQUE(contact_id).
-  // referralPotentialScore/respondedTouchpoints/responseRate remain computed for the return value.
-  const { data: written, error } = await supabase.from("client_engagement_scores").upsert({
-    brokerage_id: brokerageId,
-    contact_id: contactId,
-    agent_id: agentId,
-    score: engagementScore,
-    touchpoints_count: totalTouchpoints,
-    referrals_given: referralsGiven,
-    last_interaction: new Date().toISOString(),
-    calculated_at: new Date().toISOString(),
-  }, { onConflict: "contact_id" }).select("contact_id")
-
-  if (error) throw error
-  // A write that landed nothing is not a score (§3).
-  if (!written || written.length === 0) throw new Error("The engagement score was not recorded")
-
-  return { engagementScore, referralPotentialScore }
+  const out = await ledgerSessionAction({ brokerageId, action: "lifetime.engagement_score.calculate", actor: { type: "user", userId: user.id, agentId }, subject: { type: "contact", id: contactId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async (): Promise<{ engagementScore: number; referralPotentialScore: number }> => {
+    const { computeClientEngagementScore } = await import("@/lib/sphere/client-engagement-score")
+    const r = await computeClientEngagementScore(supabase, { brokerageId, contactId, agentId })
+    revalidatePath("/lifetime-customers")
+    revalidatePath("/referrals")
+    return { engagementScore: r.engagementScore, referralPotentialScore: r.referralPotentialScore }
   })
+  if (typeof (out as { engagementScore?: unknown }).engagementScore !== "number") throw new Error((out as { error?: string }).error ?? "The engagement score was not recorded")
+  return out as { engagementScore: number; referralPotentialScore: number }
 }
