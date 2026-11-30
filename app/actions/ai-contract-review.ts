@@ -334,6 +334,7 @@ export async function reviewTransactionDocuments(params: {
     return {
       success: true,
       reviews,
+      jurisdiction: forms.label, // D03: which state was used, and from where
       transactionSummary: {
         documentsReviewed: reviews.length,
         averageScore: Math.round(avgScore),
@@ -488,7 +489,7 @@ ${stateReqs?.map(r => `- ${r.requirement_name} (${r.required ? "Required" : "Opt
 Create a complete checklist of all required and recommended documents, marking which ones are already received vs missing.`,
     })
 
-    return { success: true, checklist }
+    return { success: true, checklist, jurisdiction: forms.label } // D03: which state was used, and from where
   } catch (error) {
     return handleError(error, "generateDocumentChecklist")
   }
@@ -655,7 +656,7 @@ export async function applyContractExtraction(params: {
  */
 async function dealFormsJurisdiction(
   svc: ReturnType<typeof createServiceClient>, propertyState: unknown, brokerageId: string, claimed: unknown,
-): Promise<{ ok: true; state: string } | { ok: false; error: string }> {
+): Promise<{ ok: true; state: string; label: string } | { ok: false; error: string }> {
   const { readCanonicalBrokerageState, resolveTransactionJurisdiction } = await import("@/lib/brokerage/get-brokerage-settings")
   const { normalizeStateCode } = await import("@/lib/offers/regional-closing-costs")
   const brokerage = normalizeStateCode(typeof propertyState === "string" ? propertyState : null) ? null : await readCanonicalBrokerageState(brokerageId, { client: svc })
@@ -664,7 +665,9 @@ async function dealFormsJurisdiction(
   const claim = typeof claimed === "string" ? normalizeStateCode(claimed) : null
   if (claim && claim !== j.state) console.warn(`[ai-contract-review] the requested state ${claim} differs from the deal's ${j.state} (${j.source}) — the deal's is used`)
   if (j.flag) console.warn(`[ai-contract-review] ${j.flag}`)
-  return { ok: true, state: j.state }
+  // Said to the person, not only logged (D03, integrator round 2): which value was used and where it came from.
+  const label = j.source === "property" ? `${j.state} — the property's state` : `${j.state} — the brokerage's state (the deal has no property state)${j.flag && /disagree|verified/.test(j.flag) ? `. ${j.flag}` : ""}`
+  return { ok: true, state: j.state, label }
 }
 
 // Helper to infer document type from name
