@@ -1047,6 +1047,10 @@ export async function markCommissionPaid(
 
     const paidAt = paidAtInput ?? new Date().toISOString()
 
+    // WHO SENDS THIS MONEY (wave 157, lane 157F; D15): an agent the TEAM pays on this deal is never marked paid by the brokerage.
+    const route = await brokerageMayPayAgent(supabase, brokerageId, commission as Record<string, unknown>)
+    if (!route.ok) return { success: false, error: route.error }
+
     // THE FUNDS-RECEIVED GATE (wave 143, lane 143C): a payout already INITIATED passed this gate when it was
     // initiated; a one-step record (initiation and record coincide) must pass it here. Fail closed, by name.
     // WAVE 144 (lane 144D, owner ruling 8): under the brokerage's PAYOUT SETTING — after receipt (the default) or at
@@ -1276,6 +1280,30 @@ async function loadPayoutGateInputs(
   return { ok: true, timing: verdict.timing, cda: (cdaRes.data ?? null) as { status?: string | null; broker_approved_at?: string | null; sent_to_title_at?: string | null } | null, closedVerified }
 }
 
+/**
+ * WAVE 157 (lane 157F; D15) — the brokerage pays an agent's commission itself only when that agent is NOT team-paid on the deal
+ * (lib/commission/settlement-ledger.ts brokeragePayoutRoute: the executed team agreement, else the tenant's payment topology).
+ * A route that cannot be read refuses (fail closed). Module-private: proved through markCommissionPaid / initiateCommissionPayout.
+ */
+async function brokerageMayPayAgent(
+  supabase: ReturnType<typeof createServiceClient>,
+  brokerageId: string,
+  commission: Record<string, unknown>,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const { brokeragePayoutRoute } = await import("@/lib/commission/settlement-ledger")
+  const r = await brokeragePayoutRoute(supabase as never, {
+    brokerageId,
+    transactionId: (commission.transaction_id as string | null | undefined) ?? null,
+    agentId: String(commission.agent_id ?? ""),
+    today: new Date().toISOString().slice(0, 10),
+  })
+  if (!r.ok) return { ok: false, error: r.error }
+  if (r.teamPaid) {
+    return { ok: false, error: "team_paid_agent: on this deal the agent's team pays the agent — record the brokerage's payment to the team on the settlement panel; the agent's commission reads paid when the team records paying them" }
+  }
+  return { ok: true }
+}
+
 /** Evidence that a payout went ahead of the recorded funds: WHO stated WHY (an activity on the deal, never silent). */
 async function recordPayoutAdvance(
   supabase: ReturnType<typeof createServiceClient>,
@@ -1352,6 +1380,8 @@ export async function initiateCommissionPayout(
       return { success: true, data: { commissionId, initiatedAt: String(row.payment_initiated_at ?? row.paid_at ?? ""), alreadyInitiated: true } }
     }
     if (row.status !== "approved") return { success: false, error: `A payout is initiated only on an APPROVED commission (status: ${String(row.status)})` }
+    const route = await brokerageMayPayAgent(supabase, brokerageId, row)
+    if (!route.ok) return { success: false, error: route.error }
     // THE FUNDS-RECEIVED GATE (wave 143, lane 143C): the brokerage pays the agent from funds it has RECEIVED, or states why not.
     // WAVE 144 (lane 144D, owner ruling 8): or — when the brokerage's setting is closing-time payout — as the broker-signed,
     // delivered CDA authorizes at the verified closing (payoutReleaseGate).
