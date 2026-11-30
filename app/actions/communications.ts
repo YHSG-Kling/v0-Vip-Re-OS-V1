@@ -607,12 +607,12 @@ caller?: { client: { from: (t: string) => any }; actorUserId: string },
   // D22 (wave 157, lane 157O.2): a roster-wide announcement is PRIVILEGED_HUMAN_CONTROLLED — decided for THIS principal on the action
   // ledger's approval plane, the principal check re-read at execution, and the fan-out executed carrying the decision (the sink re-checks
   // tenant and expiry). The AI draft (draftTeamAnnouncementAction) only returns copy to the composer; it never sends.
-  const { runUnderApprovalTier } = await import("@/lib/kernel/approval-tiers")
+  const { runTenantUnderApprovalTier } = await import("@/lib/kernel/approval-tiers")
   const principalNow = async () => ({ kind: "session_user" as const, userId: ctx.userId, verifiedBy: caller ? "verified caller client + isTenancyPrincipal" : "getAgentContext + isTenancyPrincipal", brokerageId: ctx.brokerageId,
     principal: await isTenancyPrincipal(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, role: ctx.role }) })
   const announceReq = { path: "server_action:app/actions/communications.ts#notifyBrokerageAgentsAction", initiator: await principalNow(), scope: { brokerageId: ctx.brokerageId },
     subject: { type: scope === "team" ? "team" : "brokerage", id: scope === "team" && teamId ? teamId : ctx.brokerageId }, now: new Date() }
-  const governed = await runUnderApprovalTier(announceReq, async () => svc.from("notifications").insert(rows) as unknown as Promise<{ error: { message: string } | null }>,
+  const governed = await runTenantUnderApprovalTier(announceReq, async () => svc.from("notifications").insert(rows) as unknown as Promise<{ error: { message: string } | null }>,
     { client: svc, succeeded: (x) => !x.error, summarize: (x) => ({ recipients: rows.length, scope, written: !x.error }), recheck: async () => ({ ...announceReq, initiator: await principalNow(), now: new Date() }) })
   if (!governed.ok) return { ok: false, error: governed.error }
   const insertError = governed.result.error

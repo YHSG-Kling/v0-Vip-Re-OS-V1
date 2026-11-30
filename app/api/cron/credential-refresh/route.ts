@@ -40,7 +40,7 @@ export async function GET(request: NextRequest) {
     const svc = createServiceClient()
     // D22 (wave 157, lane 157O.2): the LOW-RISK AUTO-ACTION — the scheduler passed verifyCronAuth above, so the registered policy
     // decides it with no person in the loop (bounded to the sweep's own 1,500-row ceiling); decision + actual result are receipted.
-    const { runUnderApprovalTier, CREDENTIAL_REFRESH_AUTOMATION_KEY, CREDENTIAL_REFRESH_MAX_UNITS } = await import("@/lib/kernel/approval-tiers")
+    const [{ runUnderApprovalTier }, { CREDENTIAL_REFRESH_AUTOMATION_KEY, CREDENTIAL_REFRESH_MAX_UNITS }] = await Promise.all([import("@/lib/platform/approval-tiers-platform"), import("@/lib/kernel/approval-tiers")])
     const governed = await runUnderApprovalTier(
       { path: "server_action:app/actions/superadmin/ai-ops.ts#runCredentialRefreshAction", initiator: { kind: "platform_policy", policyKey: CREDENTIAL_REFRESH_AUTOMATION_KEY, verifiedBy: "cron_secret", units: CREDENTIAL_REFRESH_MAX_UNITS },
         scope: { brokerageId: null }, subject: { type: "platform_credentials", id: null }, now: new Date() },
