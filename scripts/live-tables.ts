@@ -1,7 +1,7 @@
 /**
  * scripts/live-tables.ts
  *
- * EVERY relation the live public schema exposes — 819 of them — as a flat sorted list.
+ * EVERY relation the live public schema exposes — 822 of them — as a flat sorted list.
  *
  * This is the oracle for "does this name exist in the database", which SCHEMA_SNAPSHOT cannot be:
  * that file holds only the tables the code QUERIES and the database HAS (`referenced ∩ live`), so a
@@ -18,9 +18,9 @@
  * it is committed.
  *
  * ── PROVENANCE — this file is MACHINE-WRITTEN. Do not hand-edit it. ──────────
- * generated: 2026-11-25
+ * generated: 2026-11-30
  * source: public.live_schema_json()
- * body-sha256: 24f127e9a21ee07c1ceab7f645db635a06ccf2e2d8d2914f8f332d8ed2fdf011
+ * body-sha256: ecf967f24d2ea8962f7be73874c7c504b8c6a70375374e843fac63b0a390165b
  *
  * scripts/schema-cache-drift-guard.ts recomputes body-sha256 from the bytes below and compares
  * this file against the LIVE database. A hand-edit fails the first check even with no credentials;
@@ -90,6 +90,7 @@ export const LIVE_TABLES: readonly string[] = [
   "agent_state_machine",
   "agent_step_completions",
   "agent_tax_profile",
+  "agent_voice_consents",
   "agent_voice_profiles",
   "agentic_invocation_log",
   "agents",
@@ -238,6 +239,7 @@ export const LIVE_TABLES: readonly string[] = [
   "commission_calculations",
   "commission_distributions",
   "commission_rules",
+  "commission_settlement_payments",
   "commission_splits",
   "commission_structures",
   "communication_audit_log",
@@ -704,6 +706,7 @@ export const LIVE_TABLES: readonly string[] = [
   "social_publish_log",
   "social_search_raw_results",
   "sphere_engagement_scores",
+  "sponsor_conversion_offers",
   "state_appraiser_adjustment_rates",
   "state_compliance_requirements",
   "state_protected_classes",

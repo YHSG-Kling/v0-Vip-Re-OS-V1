@@ -45,7 +45,7 @@
  * separator: every relname in this schema matches /^[a-z0-9_]+$/.
  *
  * ONLY PAIRS ABOVE ONE ARE STORED. A pair with exactly one FK is unambiguous and is the
- * overwhelming majority (1994 of 2079 pairs) — storing them would be
+ * overwhelming majority (2004 of 2093 pairs) — storing them would be
  * many times the bytes to encode "nothing to see here". An absent key therefore means "one FK or
  * none", i.e. NOT ambiguous. A self-referential pair (a === b) is stored under "t|t" and is
  * included: two self-FKs on one table are ambiguous exactly like two FKs between different
@@ -75,18 +75,18 @@
  * nothing, which the SAFETY PROPERTY above turns into a skipped embed rather than a wrong answer.
  * 3 columns are in that state.
  *
- * MEASURED AT GENERATION: 2190 edges across 770 source tables — one target per
- * (table, column), every ambiguous column excluded and listed separately. 2079 unordered
- * table pairs carry at least one FK; 85
- * carry more than one and are listed below. 23 of the constraints are self-referential.
+ * MEASURED AT GENERATION: 2208 edges across 773 source tables — one target per
+ * (table, column), every ambiguous column excluded and listed separately. 2093 unordered
+ * table pairs carry at least one FK; 89
+ * carry more than one and are listed below. 25 of the constraints are self-referential.
  * THE PAIR COUNT COUNTS CONSTRAINTS, NOT COLUMNS: a composite FK is ONE relationship to PostgREST
  * however many columns it spans, so counting its unnested rows separately would flag an
  * unambiguous pair as ambiguous.
  *
  * ── PROVENANCE — this file is MACHINE-WRITTEN. Do not hand-edit it. ──────────
- * generated: 2026-11-25
+ * generated: 2026-11-30
  * source: public.live_foreign_keys_json()
- * body-sha256: 49ada2a0d5c72baabac8df6e71200549a13d129d4a9b5e4d2d9fa84b25a74c1c
+ * body-sha256: 123cff7e7d9ad0126230e6b4226f0434dc917913cb791439337c7f380ae1d7c1
  *
  * scripts/schema-cache-drift-guard.ts recomputes body-sha256 from the bytes below and compares
  * this file against the LIVE database. A hand-edit fails the first check even with no credentials;
@@ -157,6 +157,7 @@ export const SCHEMA_FK_MAP: Record<string, Record<string, string>> = {
   "agent_state_machine": { "brokerage_id": "brokerages" },
   "agent_step_completions": { "agent_id": "agents", "brokerage_id": "brokerages", "step_id": "onboarding_steps" },
   "agent_tax_profile": { "agent_id": "agents", "brokerage_id": "brokerages" },
+  "agent_voice_consents": { "agent_id": "agents", "brokerage_id": "brokerages", "consented_by_user_id": "users", "revoked_by_user_id": "users" },
   "agent_voice_profiles": { "agent_id": "agents", "brokerage_id": "brokerages" },
   "agentic_invocation_log": { "brokerage_id": "brokerages" },
   "agents": { "brokerage_id": "brokerages", "covering_agent_id": "agents", "location_id": "locations", "start_date_source": "contract_signatures", "team_id": "teams", "user_id": "users" },
@@ -301,6 +302,7 @@ export const SCHEMA_FK_MAP: Record<string, Record<string, string>> = {
   "commission_calculations": { "agent_id": "agents", "brokerage_id": "brokerages", "transaction_id": "transactions" },
   "commission_distributions": { "adjusts_distribution_id": "commission_distributions", "agent_id": "agents", "brokerage_id": "brokerages", "commission_id": "agent_commissions", "corrected_by": "users", "referral_partner_id": "referral_partners", "rule_id": "commission_rules", "team_id": "teams", "transaction_id": "transactions" },
   "commission_rules": { "agent_id": "agents", "brokerage_id": "brokerages" },
+  "commission_settlement_payments": { "brokerage_id": "brokerages", "recorded_by": "users", "reverses_payment_id": "commission_settlement_payments", "team_id": "teams", "transaction_id": "transactions" },
   "commission_splits": { "agent_id": "agents", "brokerage_id": "brokerages", "location_id": "locations", "transaction_id": "transactions" },
   "commission_structures": { "brokerage_id": "brokerages" },
   "communication_audit_log": { "agent_id": "agents", "brokerage_id": "brokerages", "contact_id": "contacts", "lead_id": "leads", "user_id": "users" },
@@ -647,7 +649,7 @@ export const SCHEMA_FK_MAP: Record<string, Record<string, string>> = {
   "price_predictions": { "brokerage_id": "brokerages", "listing_id": "listings" },
   "price_trend_alerts": { "brokerage_id": "brokerages", "listing_id": "listings" },
   "pricing_history": { "brokerage_id": "brokerages", "listing_id": "listings" },
-  "privacy_acceptances": { "brokerage_id": "brokerages", "contact_id": "contacts", "user_id": "users" },
+  "privacy_acceptances": { "brokerage_id": "brokerages", "contact_id": "contacts", "notice_template_id": "platform_contract_templates", "recorded_by_user_id": "users", "revokes_acceptance_id": "privacy_acceptances", "user_id": "users" },
   "proactive_interventions": { "brokerage_id": "brokerages", "resolved_by": "users", "transaction_id": "transactions" },
   "prohibited_phrases": { "brokerage_id": "brokerages" },
   "property_alert_delivery_log": { "alert_id": "property_alerts", "brokerage_id": "brokerages", "contact_id": "contacts" },
@@ -732,6 +734,7 @@ export const SCHEMA_FK_MAP: Record<string, Record<string, string>> = {
   "social_posts": { "agent_id": "agents", "approved_by": "users", "brokerage_id": "brokerages", "listing_id": "listings", "marketing_campaign_id": "marketing_campaigns", "social_account_id": "social_media_accounts", "user_id": "users" },
   "social_publish_log": { "account_id": "social_media_accounts", "brokerage_id": "brokerages", "campaign_id": "marketing_campaigns", "social_post_id": "social_posts" },
   "social_search_raw_results": { "brokerage_id": "brokerages", "lead_id": "leads" },
+  "sponsor_conversion_offers": { "brokerage_id": "brokerages", "converted_brokerage_id": "brokerages", "converted_subscription_id": "subscriptions", "payer_subscription_id": "subscriptions", "subject_user_id": "users", "team_id": "teams" },
   "storage_orphaned_objects": { "brokerage_id": "brokerages" },
   "strategy_activations": { "activated_by": "users", "brokerage_id": "brokerages", "library_id": "strategy_library" },
   "strategy_library": { "brokerage_id": "brokerages" },
@@ -899,6 +902,7 @@ export const SCHEMA_FK_PAIR_CARDINALITY: Record<string, number> = {
   "agent_commissions|users": 3,
   "agent_mentor_relationships|agents": 2,
   "agent_relationships|agents": 2,
+  "agent_voice_consents|users": 2,
   "agents|commission_adjustments": 3,
   "agents|contract_signatures": 2,
   "agents|embed_widgets": 2,
@@ -919,6 +923,7 @@ export const SCHEMA_FK_PAIR_CARDINALITY: Record<string, number> = {
   "brokerage_transfer_requests|brokerages": 3,
   "brokerage_transfer_requests|users": 2,
   "brokerages|leads": 2,
+  "brokerages|sponsor_conversion_offers": 2,
   "brokerages|users": 2,
   "business_card_scans|users": 2,
   "business_expense_allocations|users": 2,
@@ -960,6 +965,7 @@ export const SCHEMA_FK_PAIR_CARDINALITY: Record<string, number> = {
   "platform_impersonation_sessions|users": 2,
   "platform_staff_profiles|users": 2,
   "portal_event_stream|users": 2,
+  "privacy_acceptances|users": 2,
   "referral_payouts|users": 2,
   "remotion_composition_renders|remotion_composition_renders": 2,
   "remotion_composition_renders|video_assets": 3,
@@ -967,6 +973,7 @@ export const SCHEMA_FK_PAIR_CARDINALITY: Record<string, number> = {
   "seo_keywords|users": 2,
   "skill_marketplace_listings|users": 2,
   "social_posts|users": 2,
+  "sponsor_conversion_offers|subscriptions": 2,
   "teams|users": 2,
   "teams|vendors": 2,
   "transaction_compliance_log|users": 2,
