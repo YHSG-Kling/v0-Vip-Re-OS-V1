@@ -504,6 +504,11 @@ export async function fulfillExportRequestAction(requestId: string): Promise<
   const { collectVisitorDataForSubject } = await import("@/lib/privacy/visitor-data-erasure")
   const visitorData = await collectVisitorDataForSubject(svc, { brokerageId: req.brokerage_id as string, contactIds: subjectContactIds, email: email as string })
   if (!visitorData.ok) failedSources.push(`website visitor data: ${visitorData.error}`)
+  // WAVE 157 (lane 157H): the subject's CONNECTED-INTEGRATION activity (the tenant's IDX account — saved, shared, viewed,
+  // showing requests) admitted by lib/intent/external-activity.ts. external_behavior rides the visitor selector above.
+  const { collectExternalActivityForSubject } = await import("@/lib/intent/external-activity")
+  const externalActivity = await collectExternalActivityForSubject(svc, { brokerageId: req.brokerage_id as string, contactIds: subjectContactIds })
+  if (!externalActivity.ok) failedSources.push(`external activity: ${externalActivity.error}`)
   if (failedSources.length > 0) {
     return {
       ok: false,
@@ -563,6 +568,8 @@ export async function fulfillExportRequestAction(requestId: string): Promise<
     protected_attributes: protectedAttributes,
     // Wave 156 (156F): website visits — sessions, behavioral signals, pages and searches, off-site activity, identification evidence.
     website_visitor_data: visitorData.ok ? visitorData.data : null,
+    // Wave 157 (157H): activity observed through the brokerage's connected integrations (IDX), each row with its provenance.
+    external_activity: externalActivity.ok ? externalActivity.rows : null,
     ccpa_categories_disclosed: [
       "identifiers (email, phone, name)",
       "commercial information (transactions, offers)",
@@ -694,6 +701,13 @@ export async function fulfillDeleteRequestAction(requestId: string): Promise<
     return { ok: false, error: `Contact(s) anonymized but the website visitor data was NOT erased (${visitorErasure.error}). The request was NOT marked fulfilled.` }
   }
   const visitorRows = Object.values(visitorErasure.deleted).reduce((a, n) => a + n, 0)
+  // WAVE 157 (lane 157H): the erasure reaches the subject's connected-integration activity too (counted; fail closed).
+  const { eraseExternalActivityForSubject } = await import("@/lib/intent/external-activity")
+  const externalErasure = await eraseExternalActivityForSubject(svc, { brokerageId: req.brokerage_id as string, contactIds: anonymizedRows.map((contactRow) => String(contactRow.id)) })
+  if (!externalErasure.ok) {
+    return { ok: false, error: `Contact(s) anonymized but the connected-integration activity was NOT erased (${externalErasure.error}). The request was NOT marked fulfilled.` }
+  }
+  const externalRows = Object.values(externalErasure.deleted).reduce((a, n) => a + n, 0)
 
   // ZERO ROWS is a legitimate outcome (the subject has no contact row in this
   // brokerage) but it is a different fact from "anonymized", so it is stated as
@@ -702,6 +716,7 @@ export async function fulfillDeleteRequestAction(requestId: string): Promise<
     ? `No contact record matched ${email} in this brokerage — nothing to anonymize. Transaction records retained per state real-estate retention rules.`
     : `${anonymizedRows.length} contact record(s) anonymized and verified (${piiFields.length} PII fields cleared per record). Transaction records retained per state real-estate retention rules.`)
     + ` Website visitor data: ${visitorRows} row(s) deleted.`
+    + ` Connected-integration activity: ${externalRows} row(s) deleted.`
 
   const { error: closeErr } = await svc
     .from("data_subject_requests")
