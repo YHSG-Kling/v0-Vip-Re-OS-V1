@@ -262,6 +262,8 @@ export interface PropertyValuationDeps {
   /** Wave 108G — the tenant's promoted provider skips (optimization_tuning.provider_skip.property_valuation, the
    *  provider_selection class of lib/kernel/self-optimization.ts). Default reads the tenant policy; unreadable → none. */
   tenantProviderSkips?: (brokerageId: string) => Promise<string[]>
+  /** Wave 157 (157K) @proofSeam — provider activation; production = PROVIDER_ACTIVATION (a reviewed declaration, never a runtime flag). */
+  activation?: Partial<Record<string, { state: string }>>
 }
 
 /** THE ONE ELIGIBILITY GATE for the RentCast leg (lib/property/rentcast-eligibility.ts, readKind
@@ -291,7 +293,7 @@ export async function requestPropertyValuation(req: ValuationRequest, deps?: Pro
     return out
   }
   try {
-    const { CONTACT_PROVIDER_ROUTES, routeCapability } = await import("@/lib/ai-isa/property-lookup-rail")
+    const { CONTACT_PROVIDER_ROUTES, routeCapability, PROVIDER_ACTIVATION } = await import("@/lib/ai-isa/property-lookup-rail")
     const exclude = new Set<string>(req.exclude ?? [])
     const healthFn = deps?.providerHealth
       ?? (async (k: string) => (await import("@/lib/agentic-os/connector-gateway")).loadProviderHealth(k))
@@ -299,7 +301,10 @@ export async function requestPropertyValuation(req: ValuationRequest, deps?: Pro
     for (const e of CONTACT_PROVIDER_ROUTES.property_valuation) {
       if (!exclude.has(e.provider)) health[e.provider] = await healthFn(e.provider).catch(() => null)
     }
-    const routed = routeCapability("property_valuation", health, exclude)
+    // WAVE 157 (157K, ratified D04): the route walks LICENSED providers only — a dormant platform account (BatchData is a dormant
+    // survivor) is skipped WITH its license reason and is never the failover after a RentCast miss. Once the owner activates it,
+    // PROVIDER_ACTIVATION changes and the backup returns unchanged (proof: scripts/wave157-k-guard.ts §C, positive control).
+    const routed = routeCapability("property_valuation", health, exclude, deps?.activation ?? (PROVIDER_ACTIVATION as unknown as Record<string, { state: string }>))
     out.skipped.push(...routed.skipped)
     // TENANT PROVIDER SKIP (wave 108G, promoted by the manager team after a deterministic reliability re-measure):
     // a BACKUP this tenant's own calls show failing is not paid for. The owner-ruled primary (RentCast) is never skipped.
