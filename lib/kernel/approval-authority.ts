@@ -691,3 +691,165 @@ export async function resolveActingSender(client: Db | undefined, input: { broke
   const bb = b as { name: string | null; dba: string | null }
   return { ok: true, level: input.actsFor, teamId, brandName: input.actsFor === "team" ? brief.sender.teamName ?? brief.sender.brandName ?? bb.dba ?? bb.name : bb.dba ?? bb.name, returnAddress, voiceSources: brief.sources, signatureSource: brief.signature.source, basis: delegated ? `delegated marketing grant (membership ${delegated.membershipId})` : input.actsFor === "team" ? "the team's lead" : "in-scope brokerage admin" }
 }
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// WAVE 157 (lane 157B) — DELEGATED AUTHORING FOR ONE AGENT. Owner, 2026-11-30: "the office staff should be able to prepare
+// marketing for an individual agent in case that brokerage or team offers that service. a solo agent can also have office
+// staff preparing the marketing." D16: delegated staff prepare / edit / submit; send, publish and spend are SEPARATE
+// explicit authorizations. D20: a personally attributed piece needs the agent's own authorization plus the tenant's
+// configurable team / compliance review. D06: no invented user type — the staff seat is an existing WORKSPACE_STAFF_ROLES
+// seat that the tier's existing seat rules already admitted.
+//
+// EXTENDS THE ONE DELEGATION RESOLVER ABOVE (wave 155's marketing_delegation acts for the brokerage or a team): an AGENT
+// grant rides the same rail — the staff member's ACTIVE scope membership (organization_members, m958), whose scope
+// (tenant / location = office / team) is the grant's office/team scope — under a sibling permissions key, because one
+// membership may carry grants for several agents. Nothing new is minted: no table, no role, no user type. A grant is
+// REVOKED, never deleted (revoked_at / revoked_by / revoke_reason stay on the entry, beside the action-ledger row); revoking
+// the membership itself (Settings → Offices) ends every grant it carries. The check is made at EVERY write and again at
+// EXECUTION (resolveAgentMarketingGrant) — never trusted from the moment the work was queued.
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+/** organization_members.permissions key carrying the staff member's grants to prepare marketing for individual agents. */
+export const MARKETING_AGENT_GRANTS_KEY = "marketing_agent_grants"
+/** D16 — what delegated staff may do by default: author the piece. */
+export const AGENT_GRANT_AUTHORING_OPS = ["prepare", "edit", "submit"] as const
+/** D16 — SEPARATE explicit authorizations, never implied by the authoring ops; only the principal agent may grant them. */
+export const AGENT_GRANT_SEPARATE_OPS = ["send", "publish", "spend"] as const
+export const AGENT_GRANT_OPS = [...AGENT_GRANT_AUTHORING_OPS, ...AGENT_GRANT_SEPARATE_OPS] as const
+export type AgentGrantOp = (typeof AGENT_GRANT_OPS)[number]
+/** The artifact kinds a grant can name — the studio's own marketing_assets.asset_type vocabulary (the live CHECK), minus
+ *  `qr`: a QR code is minted to the SESSION seat by the governed mint (lib/marketing/qr-governance.ts) and is not prepared
+ *  on another person's behalf in this wave. */
+export const AGENT_GRANT_ARTIFACT_KINDS = ["graphic", "mailer", "social_post", "newsletter", "blog", "script", "snippet", "video", "template", "ad_creative", "podcast", "image"] as const
+export type AgentGrantArtifactKind = (typeof AGENT_GRANT_ARTIFACT_KINDS)[number]
+
+export interface AgentMarketingGrant {
+  grantId: string
+  membershipId: string
+  staffUserId: string
+  /** The membership's scope — the grant's optional office / team scope. */
+  scopeKind: "tenant" | "location" | "team"
+  locationId: string | null
+  teamId: string | null
+  principalUserId: string
+  principalAgentId: string | null
+  grantedBy: string | null
+  grantedAt: string | null
+  effectiveFrom: string | null
+  expiresAt: string | null
+  kinds: AgentGrantArtifactKind[]
+  ops: AgentGrantOp[]
+  /** social_media_accounts ids of the PRINCIPAL the staff may queue a publish to (only with the `publish` op). */
+  connectedAccountIds: string[]
+  revokedAt: string | null
+  revokedBy: string | null
+  revokeReason: string | null
+}
+
+const asStrings = (x: unknown): string[] => (Array.isArray(x) ? x.filter((v): v is string => typeof v === "string" && v.length > 0) : [])
+const asIso = (x: unknown): string | null => (typeof x === "string" && Number.isFinite(Date.parse(x)) ? x : null)
+
+/** PURE: every agent grant an organization_members row carries (revoked ones included — they are the evidence). */
+export function parseAgentMarketingGrants(membership: { id: string; user_id: string; scope_kind: string; location_id?: string | null; team_id?: string | null; permissions: unknown }): AgentMarketingGrant[] {
+  const p = membership.permissions && typeof membership.permissions === "object" && !Array.isArray(membership.permissions) ? (membership.permissions as Record<string, unknown>)[MARKETING_AGENT_GRANTS_KEY] : null
+  if (!Array.isArray(p)) return []
+  const scopeKind = membership.scope_kind === "location" || membership.scope_kind === "team" || membership.scope_kind === "tenant" ? membership.scope_kind : null
+  if (!scopeKind) return []
+  const out: AgentMarketingGrant[] = []
+  for (const raw of p) {
+    if (!raw || typeof raw !== "object") continue
+    const g = raw as Record<string, unknown>
+    if (typeof g.grant_id !== "string" || typeof g.principal_user_id !== "string") continue
+    out.push({
+      grantId: g.grant_id, membershipId: membership.id, staffUserId: membership.user_id, scopeKind,
+      locationId: scopeKind === "location" ? membership.location_id ?? null : null, teamId: scopeKind === "team" ? membership.team_id ?? null : null,
+      principalUserId: g.principal_user_id, principalAgentId: typeof g.principal_agent_id === "string" ? g.principal_agent_id : null,
+      grantedBy: typeof g.granted_by === "string" ? g.granted_by : null, grantedAt: asIso(g.granted_at),
+      effectiveFrom: asIso(g.effective_from), expiresAt: asIso(g.expires_at),
+      kinds: asStrings(g.kinds).filter((k): k is AgentGrantArtifactKind => (AGENT_GRANT_ARTIFACT_KINDS as readonly string[]).includes(k)),
+      ops: asStrings(g.ops).filter((o): o is AgentGrantOp => (AGENT_GRANT_OPS as readonly string[]).includes(o)),
+      connectedAccountIds: asStrings(g.connected_account_ids),
+      revokedAt: asIso(g.revoked_at), revokedBy: typeof g.revoked_by === "string" ? g.revoked_by : null, revokeReason: typeof g.revoke_reason === "string" ? g.revoke_reason : null,
+    })
+  }
+  return out
+}
+
+export type AgentGrantFailCode = "unreadable" | "seat" | "principal" | "no_grant" | "scope" | "revoked" | "not_yet" | "expired" | "op" | "kind"
+
+/** PURE: is this grant in force at `now` for `op` (and `kind`, when named)? The reason names the first thing that fails. */
+function agentGrantInForce(g: AgentMarketingGrant, now: Date, op: AgentGrantOp, kind?: string | null): { ok: true } | { ok: false; code: AgentGrantFailCode; reason: string } {
+  if (g.revokedAt) return { ok: false, code: "revoked", reason: `the grant was revoked${g.revokeReason ? ` (${g.revokeReason})` : ""}` }
+  const t = now.getTime()
+  if (g.effectiveFrom && Date.parse(g.effectiveFrom) > t) return { ok: false, code: "not_yet", reason: `the grant takes effect ${g.effectiveFrom}` }
+  if (g.expiresAt && Date.parse(g.expiresAt) <= t) return { ok: false, code: "expired", reason: `the grant expired ${g.expiresAt}` }
+  if (!g.ops.includes(op)) return { ok: false, code: "op", reason: (AGENT_GRANT_SEPARATE_OPS as readonly string[]).includes(op) ? `the grant does not include '${op}' — ${op} is a separate authorization only the agent can give` : `the grant does not include '${op}'` }
+  if (kind && !g.kinds.includes(kind as AgentGrantArtifactKind)) return { ok: false, code: "kind", reason: `the grant does not cover '${kind}' pieces` }
+  return { ok: true }
+}
+
+type AgentGrantResolution =
+  | {
+      ok: true
+      grant: AgentMarketingGrant
+      principal: { userId: string; agentId: string; name: string | null; locationId: string | null; teamIds: string[] }
+      staff: { userId: string; userType: string; name: string | null }
+    }
+  | { ok: false; code: AgentGrantFailCode; reason: string }
+
+/**
+ * THE EXECUTION-TIME CHECK (D16/D20, §4 fail closed). May `staffUserId` do `op` on `principalUserId`'s marketing NOW?
+ * Re-reads, every time: the staff seat (same tenant, active, not deleted, an existing WORKSPACE staff type — never a
+ * contact / vendor / system / AI seat), the principal (an ACTIVE agent of this tenant), the staff member's ACTIVE
+ * membership carrying the grant, the grant's revocation / effective window / op / kind, and that the principal is still
+ * inside the membership's office or team. Any refused read refuses ("nobody checked" never reads as "allowed").
+ * `grantId` pins one grant (queued work names the grant it relied on — a NEW grant does not silently adopt old work).
+ */
+export async function resolveAgentMarketingGrant(client: Db | undefined, input: { brokerageId: string; staffUserId: string; principalUserId: string; op: AgentGrantOp; kind?: string | null; grantId?: string | null; now?: Date }): Promise<AgentGrantResolution> {
+  const now = input.now ?? new Date()
+  if (!input.brokerageId || !input.staffUserId || !input.principalUserId) return { ok: false, code: "principal", reason: "no tenant, staff seat or agent was named — nothing is prepared outside a workspace" }
+  if (input.staffUserId === input.principalUserId) return { ok: false, code: "principal", reason: "an agent working on their own marketing needs no grant" }
+  const svc = await db(client)
+  const { WORKSPACE_STAFF_ROLES } = await import("@/lib/kernel/tier-role-matrix")
+  const [staffQ, principalQ, agentQ, memQ] = await Promise.all([
+    svc.from("users").select("id, brokerage_id, user_type, status, deleted_at, first_name, last_name").eq("id", input.staffUserId).maybeSingle(),
+    svc.from("users").select("id, brokerage_id, status, deleted_at, location_id, first_name, last_name").eq("id", input.principalUserId).maybeSingle(),
+    svc.from("agents").select("id, user_id, brokerage_id, is_active").eq("user_id", input.principalUserId).eq("brokerage_id", input.brokerageId).maybeSingle(),
+    svc.from("organization_members").select("id, user_id, scope_kind, location_id, team_id, permissions").eq("brokerage_id", input.brokerageId).eq("user_id", input.staffUserId).is("revoked_at", null),
+  ])
+  for (const [what, r] of [["staff seat", staffQ], ["agent", principalQ], ["agent record", agentQ], ["memberships", memQ]] as const) {
+    const e = (r as { error: { message?: string } | null }).error
+    if (e) return { ok: false, code: "unreadable", reason: `the grant could not be checked (${what}: ${e.message ?? "refused"}) — nothing runs until it can` }
+  }
+  const staff = staffQ.data as { brokerage_id: string | null; user_type: string | null; status: string | null; deleted_at: string | null; first_name: string | null; last_name: string | null } | null
+  if (!staff || staff.brokerage_id !== input.brokerageId) return { ok: false, code: "seat", reason: "the staff member no longer belongs to this workspace" }
+  if (staff.deleted_at) return { ok: false, code: "seat", reason: "the staff member's seat was removed" }
+  if (staff.status != null && staff.status !== "active") return { ok: false, code: "seat", reason: `the staff member's seat is ${staff.status}` }
+  if (!staff.user_type || !(WORKSPACE_STAFF_ROLES as readonly string[]).includes(staff.user_type)) return { ok: false, code: "seat", reason: `a '${staff.user_type ?? "unknown"}' seat cannot prepare an agent's marketing — only an existing workspace staff seat can` }
+  const principal = principalQ.data as { brokerage_id: string | null; status: string | null; deleted_at: string | null; location_id: string | null; first_name: string | null; last_name: string | null } | null
+  const agent = agentQ.data as { id: string; is_active: boolean | null } | null
+  if (!principal || principal.brokerage_id !== input.brokerageId || principal.deleted_at || !agent) return { ok: false, code: "principal", reason: "that agent is not an agent of this workspace (or has left it)" }
+  if ((principal.status != null && principal.status !== "active") || agent.is_active === false) return { ok: false, code: "principal", reason: "that agent's seat is not active" }
+  const memberships = (memQ.data ?? []) as Array<{ id: string; user_id: string; scope_kind: string; location_id: string | null; team_id: string | null; permissions: unknown }>
+  const grants = memberships.flatMap(parseAgentMarketingGrants).filter((g) => g.principalUserId === input.principalUserId && (!input.grantId || g.grantId === input.grantId))
+  if (!grants.length) return { ok: false, code: "no_grant", reason: input.grantId ? "the grant this work relied on is no longer carried by an active membership (the staff member was moved or removed, or the grant was withdrawn)" : "you have no delegated marketing grant for this agent — the agent (or their team lead / brokerage admin) grants one in Marketing Studio → Content command → Delegated marketing" }
+  let teamIds: string[] = []
+  if (grants.some((g) => g.scopeKind === "team")) {
+    const { data: tm, error: tmErr } = await svc.from("team_members").select("team_id").eq("agent_id", agent.id).eq("brokerage_id", input.brokerageId).eq("is_active", true)
+    if (tmErr) return { ok: false, code: "unreadable", reason: `the grant could not be checked (the agent's team: ${tmErr.message ?? "refused"}) — nothing runs until it can` }
+    teamIds = ((tm ?? []) as Array<{ team_id: string | null }>).map((t) => t.team_id).filter((x): x is string => !!x)
+  }
+  let firstFail: { code: AgentGrantFailCode; reason: string } | null = null
+  for (const g of grants) {
+    const f = agentGrantInForce(g, now, input.op, input.kind ?? null)
+    if (!f.ok) { firstFail ??= { code: f.code, reason: f.reason }; continue }
+    const inScope = g.scopeKind === "tenant" || (g.scopeKind === "location" && !!g.locationId && principal.location_id === g.locationId) || (g.scopeKind === "team" && !!g.teamId && teamIds.includes(g.teamId))
+    if (!inScope) { firstFail ??= { code: "scope", reason: `the agent is no longer inside the ${g.scopeKind === "team" ? "team" : "office"} this grant was made for` }; continue }
+    return {
+      ok: true, grant: g,
+      principal: { userId: input.principalUserId, agentId: agent.id, name: [principal.first_name, principal.last_name].filter(Boolean).join(" ") || null, locationId: principal.location_id, teamIds },
+      staff: { userId: input.staffUserId, userType: staff.user_type, name: [staff.first_name, staff.last_name].filter(Boolean).join(" ") || null },
+    }
+  }
+  return { ok: false, code: firstFail?.code ?? "no_grant", reason: firstFail?.reason ?? "no grant is in force" }
+}

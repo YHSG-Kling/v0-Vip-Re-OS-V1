@@ -160,6 +160,17 @@ export async function GET(request: Request) {
         continue
       }
 
+      // Step 0a — WAVE 157 (lane 157B, D16): A POST STAFF QUEUED FOR AN AGENT NEEDS ITS GRANT AND ITS APPROVED VERSION NOW. A removed /
+      // suspended / moved staff seat, a revoked or expired grant, or an edit after approval returns the post to the agent (draft +
+      // notification) instead of publishing; an unreadable check holds it for the next tick (lib/marketing/agent-delegated-work.ts).
+      const { delegatedQueueVerdict } = await import("@/lib/marketing/agent-delegated-work")
+      const delegated = await delegatedQueueVerdict(supabase as never, post as { id: string; brokerage_id?: string | null; post_brief?: unknown }, now)
+      if (delegated.verdict === "unverified" || delegated.verdict === "returned") {
+        if (delegated.verdict === "unverified") console.error(`[publish-social-posts] post ${post.id} held: ${delegated.why}`)
+        results.push({ postId: post.id, status: "skipped", error: delegated.why })
+        continue
+      }
+
       // Step 0b — WAVE 154 (lane 154H2, directive H10.7): A TOPIC-BORN POST IS NEVER PUBLISHED LATE. A post written from a trending
       // pool topic (lib/repurpose/refurbish-run.ts stamps post_brief.source 'topic_refurbish' + topic_expires_at) whose freshness window
       // ended while it waited for approval is CLOSED (cancelled, with the reason) — never posted as stale "breaking" content.

@@ -16,6 +16,7 @@ import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Loader2, Search, ExternalLink, Lock } from "lucide-react"
+import AgentDelegationPanel from "./agent-delegation-panel" // wave 157B: prepare marketing FOR one agent
 
 type View = "campaign" | "topic" | "channel" | "artifact" | "recipient" | "creator" | "status" | "result"
 const VIEWS: Array<{ value: View; label: string }> = [
@@ -232,6 +233,7 @@ export default function ContentCommandCenter() {
         )}
       </Card>
       <div className="lg:col-span-2"><DelegatedMarketingCard /></div>
+      <div className="lg:col-span-2"><AgentDelegationPanel /></div>
     </div>
   )
 }
