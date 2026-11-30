@@ -212,7 +212,7 @@ export const CHILD_TRANSFER_CLASS_MEANING: Readonly<Record<ChildTransferClass, s
 const CHILD_CLASS_GROUPS: ReadonlyArray<{ cls: ChildTransferClass; rule: string; tables: readonly string[] }> = [
   // ── not transferable ──
   { cls: "not_transferable", rule: "MONEY — commission, payout, earnest-money (trust), books, cost, invoice and referral-fee records stay with the brokerage that booked them; money never crosses tenants (m765; ruling 9: a referral obligation is the executing brokerage's)", tables: [
-    "agent_commissions", "commission_adjustments", "commission_calculations", "commission_distributions", "commission_splits", "transaction_commissions",
+    "agent_commissions", "commission_adjustments", "commission_calculations", "commission_distributions", "commission_settlement_payments", "commission_splits", "transaction_commissions",
     "closing_disclosure_agreement", "company_books_obligations", "deposits", "cost_breakdown_tracking", "transaction_cost_breakdown", "net_sheet_reconciliations",
     "referrals", "listing_marketing_packages", "listing_marketing_services", "vendor_invoices",
     // wave 145 (lane 145Z, from lane 145C Outside-lane 9): the partner's EXECUTED referral agreement (m860) is the
