@@ -1929,12 +1929,13 @@ export function decidePrePull(n: PrePullNeed): PrePullDecision {
   }
   // 3. a previously purchased record
   if (n.alreadyPurchased) { mark("prior_purchase", "pass"); return out("already_purchased", ["this subject was already purchased inside its window — reuse that result; the same subject is never bought twice"]) }
-  if (n.priorPurchase) {
-    const p = n.priorPurchase
+  if (n.priorPurchase !== undefined) {
+    // null = the caller looked and found no prior purchase (asked, none) — the chooser continues.
+    const p = n.priorPurchase ?? { tenantId: null, ageDays: null, ttlDays: 0, scope: "tenant_private" as const }
     const fresh = p.ageDays !== null && p.ageDays <= p.ttlDays
     const ours = p.scope === "public_property" || (!!n.requestTenantId && p.tenantId === n.requestTenantId)
     mark("prior_purchase", "pass")
-    if (fresh && ours) return out("already_purchased", [`already purchased ${p.ageDays} day(s) ago (usable for ${p.ttlDays}) — reused at $0${p.scope === "public_property" ? " (a public property fact)" : " by the tenant that bought it"}`])
+    if (n.priorPurchase && fresh && ours) return out("already_purchased", [`already purchased ${p.ageDays} day(s) ago (usable for ${p.ttlDays}) — reused at $0${p.scope === "public_property" ? " (a public property fact)" : " by the tenant that bought it"}`])
   }
   if (n.freeCount?.available && n.freeCount.count === null) return out("free_count", ["the provider offers a free count / cached summary — ask it first; nothing is downloaded or charged by a count"])
   if (n.freeCount?.available && n.freeCount.count === 0) return out("nothing_found", ["the free count found no records — nothing to buy"])
