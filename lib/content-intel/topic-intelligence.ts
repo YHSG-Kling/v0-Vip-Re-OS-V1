@@ -412,6 +412,7 @@ export const TOPIC_ROUTE_DESTINATIONS: Readonly<Record<Exclude<TopicRoute, "no_a
   portal_article: { label: "Blog / portal answer", href: "/dashboard/marketing/blog" },
 })
 /** The multi-channel follow-through: a route's approved piece can ride an authorized campaign bundle (app/actions/campaign-bundles.ts). */
+/** @proofSeam scripts/wave157-k-guard.ts §E checks the page exists; the product reader is buildTerritoryIntelligenceBrief (campaignBundlesHref). */
 export const TOPIC_CAMPAIGN_BUNDLES_HREF = "/settings/campaign-bundles"
 
 export interface TopicRouteDecision { route: TopicRoute; alternates: TopicRoute[]; executor: string | null; why: string; /** wave 157 (157K): the existing page where the tenant acts on it */ destination?: { label: string; href: string } | null }

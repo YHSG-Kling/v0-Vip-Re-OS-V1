@@ -235,7 +235,7 @@ export type RefurbishTriggerKind = "competitor_watch" | "google_trend" | "public
  * `minLift`, that baseline must stand on at least `minBaselinePosts` measured posts, and the piece itself must have been seen at least
  * `minImpressions` times. Anything unmeasured is UNKNOWN — a winner is never assumed.
  */
-export const OWN_WINNER_POLICY = Object.freeze({ minLift: 1.5, minBaselinePosts: 5, minImpressions: 100 })
+const OWN_WINNER_POLICY = Object.freeze({ minLift: 1.5, minBaselinePosts: 5, minImpressions: 100 })
 
 export interface IdeaSourceInput {
   kind: "competitor_post" | "own_asset" | "google_trend" | "public_chatter" | "external_url"

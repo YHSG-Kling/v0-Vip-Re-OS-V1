@@ -1837,6 +1837,7 @@ export type PrePullStage = "reuse_own_record" | "already_purchased" | "free_coun
  * The wave-156 stages keep their places inside this order: the free count beside the prior purchase, the budget beside the quota,
  * identity strength just before the plan.
  */
+/** @proofSeam read by scripts/wave157-k-guard.ts §A (the order is asserted, not restated); the product reader is decidePrePull below. */
 export const PRE_PULL_CHECK_ORDER = ["cached_answer", "same_tenant_subject", "prior_purchase", "source_currentness", "jurisdiction", "account_owner", "quota", "contracted_right", "marginal_value"] as const
 export type PrePullCheck = (typeof PRE_PULL_CHECK_ORDER)[number]
 
@@ -2007,7 +2008,7 @@ export function decidePrePull(n: PrePullNeed): PrePullDecision {
 // same answer with `joined: true` and books nothing. Process-local (a separate serverless instance is a published blind spot); the
 // key carries the tenant, so two tenants never share an answer.
 const chargedInFlight = new Map<string, Promise<unknown>>()
-export async function chargedSingleFlight<T>(key: string, charged: () => Promise<T>): Promise<{ value: T; joined: boolean }> {
+async function chargedSingleFlight<T>(key: string, charged: () => Promise<T>): Promise<{ value: T; joined: boolean }> {
   const existing = chargedInFlight.get(key) as Promise<T> | undefined
   if (existing) return { value: await existing, joined: true }
   const p = charged()
