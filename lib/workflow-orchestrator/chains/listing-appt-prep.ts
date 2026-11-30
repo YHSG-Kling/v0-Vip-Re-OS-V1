@@ -267,6 +267,18 @@ export const listingApptPrepChain: WorkflowChain = {
         if (agentError) return { success: false, error: `Agent lookup refused: ${agentError.message}` }
         if (!agent) return { success: false, error: "Agent profile not found" }
 
+        // ADOPT BEFORE BUYING (wave 157 round 3 — owner rule 2: "repairs missed events or stalled builds, without buying a
+        // second CMA"). A run that FAILED after its CMA was bought left that CMA as a stored fact (its step output + the
+        // tenant's cma_reports row). A repair run, a rebook after that failure, or any later run for the SAME seller and
+        // property adopts it while it is current; only none, or a stale one (recorded with its age), is paid for again.
+        const adoptable = await findAdoptableCma(svc, {
+          brokerageId: ctx.brokerageId, contactId: ctx.contactId, propertyAddress: propertyData.address, excludeRunId: ctx.runId,
+        })
+        if (adoptable.kind === "adopt") {
+          return { success: true, output: { ...adoptable.output, adopted_cma: adoptable.provenance } }
+        }
+        const staleNote = adoptable.kind === "stale" ? { prior_cma_not_adopted: adoptable.reason } : {}
+
         // Use the canonical CMA generator via the injectable executor seam.
         // Real path lazily imports the server action (avoids bundling it into
         // the lib layer at edge); tests inject a fake so no AVM spend in CI.
@@ -314,6 +326,7 @@ export const listingApptPrepChain: WorkflowChain = {
             cmaId: cma.id ?? cma.cmaId,
             valuation: cma.valuation,
             pricingStrategy: cma.pricingStrategy,
+            ...staleNote,
           },
         }
       },
@@ -393,24 +406,8 @@ export const listingApptPrepChain: WorkflowChain = {
           // Absent or malformed (a gated/skipped step 1, an older run replayed) it
           // stays undefined and the builder values the property itself, exactly as
           // before. Reuse is an optimisation, never a precondition.
-          cma: (() => {
-            const v = ctx.previousStepOutputs.generate_cma?.valuation as
-              | { estimatedValueLow?: number; estimatedValue?: number; estimatedValueHigh?: number; confidenceScore?: number; narrative?: string }
-              | undefined
-            if (
-              typeof v?.estimatedValueLow !== "number" ||
-              typeof v?.estimatedValue !== "number" ||
-              typeof v?.estimatedValueHigh !== "number" ||
-              typeof v?.confidenceScore !== "number"
-            ) return undefined
-            return {
-              estimatedValueLow:  v.estimatedValueLow,
-              estimatedValueMid:  v.estimatedValue,
-              estimatedValueHigh: v.estimatedValueHigh,
-              confidenceScore:    v.confidenceScore,
-              aiNarrative:        v.narrative ?? "",
-            }
-          })(),
+          // (The mapping is cmaForBuilder below — one definition, also read by the safety net's direct build.)
+          cma: cmaForBuilder(ctx.previousStepOutputs.generate_cma),
           appointmentId,
           appointmentAt: ctx.metadata.appointment_date ?? null,
           propertyData: {
@@ -1177,6 +1174,83 @@ export function decideSafetyNetBudget(input: {
   const nextTick = new Date(input.now.getTime() + (input.tickIntervalHours ?? 24) * 3_600_000)
   const stillFull = decideListingAppointmentBooking({ startAt: input.startAt, now: nextTick, timeZone: input.timeZone }).ok
   return stillFull ? "defer" : "build_over_ceiling"
+}
+
+/**
+ * PURE — the builder's narrow CMA shape from a generate_cma step output (bought or adopted). UNITS: confidenceScore is the
+ * engine's native 0..1 (valuation.confidenceLevel is 0..100 for display — passing that would render 8500%). Undefined when
+ * the output carries no complete valuation: the builder then values the property itself; reuse is never a precondition.
+ */
+export function cmaForBuilder(output: unknown): { estimatedValueLow: number; estimatedValueMid: number; estimatedValueHigh: number; confidenceScore: number; aiNarrative: string } | undefined {
+  const v = (output && typeof output === "object" ? (output as Record<string, unknown>).valuation : null) as
+    | { estimatedValueLow?: number; estimatedValue?: number; estimatedValueHigh?: number; confidenceScore?: number; narrative?: string }
+    | null | undefined
+  if (
+    typeof v?.estimatedValueLow !== "number" ||
+    typeof v?.estimatedValue !== "number" ||
+    typeof v?.estimatedValueHigh !== "number" ||
+    typeof v?.confidenceScore !== "number"
+  ) return undefined
+  return { estimatedValueLow: v.estimatedValueLow, estimatedValueMid: v.estimatedValue, estimatedValueHigh: v.estimatedValueHigh, confidenceScore: v.confidenceScore, aiNarrative: v.narrative ?? "" }
+}
+
+/**
+ * HOW LONG A PURCHASED CMA STAYS CURRENT for reuse: the platform's ONE freshness table's market-fact window
+ * (lib/lead-pipeline/freshness.ts FRESHNESS_POLICIES.market_article.freshDays — "a market fact answers for a month",
+ * RAWDATA_TTL_DAYS market = 30). Not a second number: read from that table at call time.
+ */
+async function cmaCurrentDays(): Promise<number> {
+  const { FRESHNESS_POLICIES } = await import("@/lib/lead-pipeline/freshness")
+  return FRESHNESS_POLICIES.market_article.freshDays
+}
+
+export type AdoptableCma =
+  | { kind: "adopt"; output: Record<string, unknown>; provenance: { from_run_id: string; cma_report_id: string; bought_at: string; age_days: number; current_days: number } }
+  | { kind: "stale"; reason: string }
+  | { kind: "none"; reason: string }
+
+/**
+ * THE PRIOR PURCHASED CMA FOR THIS SELLER AND PROPERTY, IF ONE IS STILL CURRENT (wave 157 round 3). Read ONLY inside the
+ * tenant: prior runs of this chain in `brokerageId` for this contact whose generate_cma output carries a complete valuation
+ * and whose property address matches, newest first; the CMA's cma_reports row is then re-read PINNED to the same
+ * brokerage — a run that names a report in another tenant (or a report that no longer exists) is never adopted. Age is
+ * measured from the report's created_at against cmaCurrentDays(). A refused read is "none" (buy honestly) and is said.
+ */
+export async function findAdoptableCma(
+  svc: Svc,
+  args: { brokerageId: string; contactId: string; propertyAddress: string; excludeRunId?: string | null; now?: Date },
+): Promise<AdoptableCma> {
+  const now = args.now ?? new Date()
+  const { data: runs, error } = await svc
+    .from("workflow_runs")
+    .select("id, status, step_outputs, metadata, started_at")
+    .eq("chain_key", listingApptPrepChain.key)
+    .eq("brokerage_id", args.brokerageId)
+    .eq("contact_id", args.contactId)
+    .order("started_at", { ascending: false })
+    .limit(20)
+  if (error) { console.error(`[listing-appt-prep] prior CMA read refused (buying fresh): ${error.message}`); return { kind: "none", reason: `prior run read refused: ${error.message}` } }
+  const want = addressKey(args.propertyAddress)
+  type R = { id: string; status: string; step_outputs: Record<string, any> | null; metadata: Record<string, any> | null }
+  const candidates = ((runs as R[] | null) ?? []).filter((r) =>
+    r.id !== args.excludeRunId &&
+    typeof r.step_outputs?.generate_cma?.cmaId === "string" &&
+    !!cmaForBuilder(r.step_outputs?.generate_cma) &&
+    typeof r.metadata?.property_data?.address === "string" && addressKey(r.metadata.property_data.address) === want)
+  const currentDays = await cmaCurrentDays()
+  let staleReason: string | null = null
+  for (const r of candidates) {
+    const cmaId = r.step_outputs!.generate_cma.cmaId as string
+    const { data: rep, error: repErr } = await svc
+      .from("cma_reports").select("id, brokerage_id, created_at").eq("id", cmaId).eq("brokerage_id", args.brokerageId).maybeSingle()
+    if (repErr) { console.error(`[listing-appt-prep] cma_reports ${cmaId} unreadable: ${repErr.message}`); continue }
+    const report = rep as { id: string; created_at: string | null } | null
+    if (!report?.created_at) continue
+    const ageDays = Math.floor((now.getTime() - Date.parse(report.created_at)) / 86_400_000)
+    if (ageDays > currentDays) { staleReason ??= `prior CMA ${cmaId} from run ${r.id} is ${ageDays} days old (current for ${currentDays})`; continue }
+    return { kind: "adopt", output: { ...r.step_outputs!.generate_cma }, provenance: { from_run_id: r.id, cma_report_id: report.id, bought_at: report.created_at, age_days: ageDays, current_days: currentDays } }
+  }
+  return staleReason ? { kind: "stale", reason: staleReason } : { kind: "none", reason: candidates.length ? "no prior CMA report in this tenant" : "no prior CMA for this seller and property" }
 }
 
 /** Loose address comparison for picking WHICH valuation_request. */
