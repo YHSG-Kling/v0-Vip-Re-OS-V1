@@ -192,11 +192,32 @@ export async function declineClosingGiftAction(input: { giftId: string; reason?:
   if (!loaded.ok) return { ok: false, error: loaded.error }
   const mayDecide = (ed.editor.isCommerceAdmin && !ed.editor.officeId) || ed.editor.isPrincipalTeamLead || loaded.policy.approverUserId === r.seat.actorUserId
   if (!mayDecide) return { ok: false, error: "Only the account's gift approver or principal can decline a closing gift." }
-  const { data, error } = await svc.from("client_gifts")
-    .update({ status: "cancelled", ai_reasoning: `Declined by ${r.seat.actorUserId}${input.reason?.trim() ? `: ${input.reason.trim()}` : ""} — nothing was ordered.`, updated_at: new Date().toISOString() })
-    .eq("id", String(input.giftId ?? "")).eq("brokerage_id", r.seat.brokerageId).eq("status", "awaiting_approval").select("id")
-  if (error) return { ok: false, error: "The gift could not be declined." }
-  if (!data || data.length === 0) return { ok: false, error: "That gift is not waiting for approval in your account." }
+  // WAVE 157 (157J — LAW 5): the decision NOT to spend is a decision too — who declined which review item, why, under which policy.
+  const giftId = String(input.giftId ?? "")
+  const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+  const res = await withActionLedger<{ ok: boolean; error?: string }>(
+    {
+      brokerageId: r.seat.brokerageId, action: "reputation.closing_gift.decline", actor: { type: "user", userId: r.seat.actorUserId },
+      subject: { type: "client_gift", id: giftId }, reasonCode: "HUMAN_REQUESTED", riskClass: "LOW_RISK_WRITE", systemSource: "closing_gift_policy",
+      reasonDetail: `review item declined${input.reason?.trim() ? `: ${input.reason.trim()}` : ""} — nothing ordered`.slice(0, 500),
+      idempotencyKey: `closing-gift-decline:${r.seat.brokerageId}:${giftId}`, policyKey: CLOSING_GIFT_POLICY_KEY,
+      detail: { gift_id: giftId, impersonating: r.seat.isImpersonating },
+    },
+    async () => {
+      const { data, error } = await svc.from("client_gifts")
+        .update({ status: "cancelled", ai_reasoning: `Declined by ${r.seat.actorUserId}${input.reason?.trim() ? `: ${input.reason.trim()}` : ""} — nothing was ordered.`, updated_at: new Date().toISOString() })
+        .eq("id", giftId).eq("brokerage_id", r.seat.brokerageId).eq("status", "awaiting_approval").select("id")
+      if (error) return { ok: false, error: "The gift could not be declined." }
+      if (!data || data.length === 0) return { ok: false, error: "That gift is not waiting for approval in your account." }
+      return { ok: true }
+    },
+    {
+      settle: (x) => (x.ok ? { status: "executed", outcome: "declined" } : { status: "failed", outcome: "refused", error: x.error ?? null }),
+      replay: (c) => (c.kind === "replay" ? { ok: true } : { ok: false, error: c.kind === "refused" ? "The decline could not be recorded — nothing was changed." : "That gift is already being decided — reload." }),
+    },
+    { client: svc as never },
+  )
+  if (!res.ok) return { ok: false, error: res.error ?? "The gift could not be declined." }
   revalidatePath("/dashboard/settings")
   return { ok: true }
 }

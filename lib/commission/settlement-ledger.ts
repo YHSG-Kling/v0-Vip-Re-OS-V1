@@ -429,19 +429,42 @@ export async function reverseSettlementPayment(
   const plan = planSettlementReversal({ payments: s.payments, paymentId: input.paymentId, graph: s.graph, actor })
   if (!plan.ok) return plan
   const original = s.payments.find((p) => p.id === input.paymentId) as SettlementPaymentRow & Record<string, unknown>
-  const { data, error } = await svc.from(SETTLEMENT_PAYMENTS_TABLE).insert({
-    brokerage_id: actor.brokerageId, transaction_id: input.transactionId, edge_key: plan.reversal.edge_key, leg: original.leg,
-    payer_type: original.payer_type, payer_id: original.payer_id ?? null, payee_type: original.payee_type, payee_id: original.payee_id, team_id: original.team_id ?? null,
-    method: original.method, amount_cents: plan.reversal.amount_cents, paid_on: input.today, reference: original.reference ?? null, proof_url: null,
-    verification_status: "attested", entry_type: "reversal", reverses_payment_id: original.id, origin: "external_attested",
-    idempotency_key: `reverse:${original.id}`, routing: {}, obligation_keys: (original.obligation_keys as string[] | null) ?? [], recorded_by: actor.userId, note: reason.slice(0, 500),
-  }).select("id")
-  if (error) {
-    if ((error as { code?: string }).code === "23505") return { ok: false, error: "already_reversed: this payment was already reversed" }
-    return { ok: false, error: `reversal_not_saved: ${error.message}` }
-  }
-  const id = Array.isArray(data) ? (data[0] as { id?: string } | undefined)?.id : undefined
-  if (!id) return { ok: false, error: "reversal_not_saved: the insert returned no row" }
+  // WAVE 157 (157J — LAW 5): a reversal moves money STATE (the obligation is owed again), so it leaves the same evidence the record
+  // door leaves (who, why, which policy, what happened) through the ONE ledger door, keyed once per reversed payment.
+  const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+  let failure: string | null = null
+  const made = await withActionLedger<{ id: string | null }>(
+    {
+      brokerageId: actor.brokerageId, action: "finance.settlement_payment.reverse",
+      actor: { type: "user", userId: actor.userId, agentId: actor.agentId }, subject: { type: "transaction", id: input.transactionId },
+      reasonCode: "HUMAN_REQUESTED", reasonDetail: `reversal of payment ${original.id}: ${reason}`.slice(0, 500),
+      riskClass: "FINANCIAL", systemSource: "commission_settlement", idempotencyKey: `settle.reverse:${original.id}`, policyKey: COMMISSION_PAYMENT_TOPOLOGY_SETTINGS_KEY,
+      detail: { reverses_payment_id: original.id, edge_key: plan.reversal.edge_key, amount_cents: plan.reversal.amount_cents, origin: "external_attested", provider_call: false },
+    },
+    async () => {
+      const { data, error } = await svc.from(SETTLEMENT_PAYMENTS_TABLE).insert({
+        brokerage_id: actor.brokerageId, transaction_id: input.transactionId, edge_key: plan.reversal.edge_key, leg: original.leg,
+        payer_type: original.payer_type, payer_id: original.payer_id ?? null, payee_type: original.payee_type, payee_id: original.payee_id, team_id: original.team_id ?? null,
+        method: original.method, amount_cents: plan.reversal.amount_cents, paid_on: input.today, reference: original.reference ?? null, proof_url: null,
+        verification_status: "attested", entry_type: "reversal", reverses_payment_id: original.id, origin: "external_attested",
+        idempotency_key: `reverse:${original.id}`, routing: {}, obligation_keys: (original.obligation_keys as string[] | null) ?? [], recorded_by: actor.userId, note: reason.slice(0, 500),
+      }).select("id")
+      if (error) {
+        failure = (error as { code?: string }).code === "23505" ? "already_reversed: this payment was already reversed" : `reversal_not_saved: ${error.message}`
+        return { id: null }
+      }
+      const got = Array.isArray(data) ? (data[0] as { id?: string } | undefined)?.id ?? null : null
+      if (!got) failure = "reversal_not_saved: the insert returned no row"
+      return { id: got }
+    },
+    {
+      settle: (x) => (x.id ? { status: "executed", outcome: "reversal_recorded" } : { status: "failed", outcome: "refused", error: failure }),
+      replay: (c) => { if (c.kind === "refused") failure = `reversal_not_recorded: the action ledger refused it (${c.error}) — nothing was changed`; else if (c.kind !== "replay") failure = `reversal_${c.kind}: an earlier reversal of this payment has not settled — reload before trying again`; return { id: null } },
+    },
+    { client: svc as never },
+  )
+  const id = made.id
+  if (!id) return { ok: false, error: failure ?? "already_reversed: this payment was already reversed" }
   const findings: string[] = []
   const edge = s.graph.edges.find((e) => e.key === plan.reversal.edge_key)
   for (const k of edge?.obligationKeys ?? []) {
@@ -469,11 +492,29 @@ export async function confirmSettlementPaymentReceived(
   if (rErr) return { ok: false, error: `settlement_payment_read_refused: ${rErr.message}` }
   if ((rev ?? []).length > 0) return { ok: false, error: "reversed: this payment was reversed — there is nothing to confirm" }
   if (row.verification_status === "payee_confirmed") return { ok: true }
-  const { data: upd, error: uErr } = await svc.from(SETTLEMENT_PAYMENTS_TABLE).update({ verification_status: "payee_confirmed" })
-    .eq("id", input.paymentId).eq("brokerage_id", actor.brokerageId).eq("verification_status", "attested").select("id")
-  if (uErr) return { ok: false, error: `confirmation_not_saved: ${uErr.message}` }
-  if (!upd || upd.length !== 1) return { ok: false, error: "confirmation_not_saved: the payment changed underneath — reload and try again" }
-  return { ok: true }
+  // WAVE 157 (157J — LAW 5): the payee's confirmation is the read-back of a money movement — recorded once per payment.
+  const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+  return withActionLedger<{ ok: true } | Fail>(
+    {
+      brokerageId: actor.brokerageId, action: "finance.settlement_payment.confirm_received",
+      actor: { type: "user", userId: actor.userId, agentId: actor.agentId }, subject: { type: "transaction", id: input.transactionId },
+      reasonCode: "HUMAN_REQUESTED", reasonDetail: `the payee confirmed payment ${input.paymentId} arrived`, riskClass: "FINANCIAL",
+      systemSource: "commission_settlement", idempotencyKey: `settle.confirm:${input.paymentId}`, policyKey: COMMISSION_PAYMENT_TOPOLOGY_SETTINGS_KEY,
+      detail: { payment_id: input.paymentId, payee_type: row.payee_type ?? null, verification: "payee_confirmed" },
+    },
+    async () => {
+      const { data: upd, error: uErr } = await svc.from(SETTLEMENT_PAYMENTS_TABLE).update({ verification_status: "payee_confirmed" })
+        .eq("id", input.paymentId).eq("brokerage_id", actor.brokerageId).eq("verification_status", "attested").select("id")
+      if (uErr) return { ok: false, error: `confirmation_not_saved: ${uErr.message}` }
+      if (!upd || upd.length !== 1) return { ok: false, error: "confirmation_not_saved: the payment changed underneath — reload and try again" }
+      return { ok: true }
+    },
+    {
+      settle: (r) => (r.ok ? { status: "executed", outcome: "payee_confirmed" } : { status: "failed", outcome: "refused", error: r.error }),
+      replay: (c) => (c.kind === "replay" ? { ok: true } : { ok: false, error: c.kind === "refused" ? `confirmation_not_recorded: the action ledger refused it (${c.error}) — nothing was changed` : `confirmation_${c.kind}: an earlier confirmation of this payment has not settled — reload` }),
+    },
+    { client: svc as never },
+  )
 }
 
 // ── The finance screens' read ───────────────────────────────────────────────────────────────────────────────────────────

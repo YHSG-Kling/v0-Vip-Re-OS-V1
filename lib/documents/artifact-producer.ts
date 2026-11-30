@@ -421,9 +421,31 @@ export async function recordArtifactDelivery(input: RecordDeliveryInput, deps: {
     const prep = await preparerStillAuthorized(svc, input.brokerageId, record, row, deps.authorize ?? authorizeArtifactActor)
     if (!prep.ok) return { ok: false, held: true, error: `Held: ${prep.reason}.` }
     const now = (deps.now ?? new Date()).toISOString()
-    const next: ArtifactRecord = { ...record, deliveries: [...(record.deliveries ?? []), { channel: input.channel, at: now, receipt: String(input.receipt).slice(0, 300), by: input.actorUserId, sha256: record.sha256, source: "recorded" }] }
-    const err = await writeRecord(svc, input.brokerageId, row, next)
-    return err ? { ok: false, error: err } : { ok: true, record: next }
+    const receipt = String(input.receipt).slice(0, 300)
+    const next: ArtifactRecord = { ...record, deliveries: [...(record.deliveries ?? []), { channel: input.channel, at: now, receipt, by: input.actorUserId, sha256: record.sha256, source: "recorded" }] }
+    // WAVE 157 (157J — W157-35, LAW 5): the delivery receipt is an EXECUTED ledger row about the person it reached (the document's
+    // contact, when it names one), so the ONE outcome attribution (lib/intelligence/roi-ledger.ts attributeOutcomesToLedger — executed
+    // rows only) can credit a delivered artifact and never a draft. Keyed per document version + channel + receipt: a replayed receipt
+    // records nothing twice.
+    const recipient = typeof row.contact_id === "string" && row.contact_id ? row.contact_id : null
+    const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+    const err = await withActionLedger<string | null>(
+      {
+        brokerageId: input.brokerageId, action: "marketing.artifact.deliver",
+        actor: input.actorUserId ? { type: "user", userId: input.actorUserId } : { type: "system", managerKey: "campaign_orchestrator" },
+        subject: recipient ? { type: "contact", id: recipient } : { type: "generated_document", id: input.documentId },
+        reasonCode: "HUMAN_REQUESTED", riskClass: "COMMUNICATION", systemSource: "artifact_pdf", channel: input.channel,
+        reasonDetail: `${record.kind} v${record.version} delivered by ${input.channel}`.slice(0, 500),
+        idempotencyKey: `artifact.deliver:${input.documentId}:${record.sha256.slice(0, 16)}:${input.channel}:${receipt.slice(0, 160)}`,
+        detail: { document_id: input.documentId, kind: record.kind, version: record.version, sha256: record.sha256, channel: input.channel, receipt, privacy_class: record.privacy_class },
+      },
+      () => writeRecord(svc, input.brokerageId, row, next),
+      { settle: (e) => e ? { status: "failed", outcome: "delivery_not_recorded", error: e } : { status: "executed", outcome: "artifact_delivered", providerRef: receipt }, replay: (c) => c.kind === "replay" ? null : `the ledger did not admit this delivery receipt (${c.kind})` },
+      { client: svc as never, now: deps.now },
+    )
+    if (err) return { ok: false, error: err }
+    const fresh = await readOne(svc, input.brokerageId, input.documentId)
+    return { ok: true, record: fresh.ok ? fresh.record : next }
   } catch (e) {
     return { ok: false, error: (e as Error)?.message ?? String(e) }
   }

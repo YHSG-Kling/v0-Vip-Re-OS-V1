@@ -116,6 +116,42 @@ async function cancelSeatBundleFollowOns(svc: Svc, brokerageId: string, userId: 
   return { cancelled, truncated: rows.length === QUEUE_PAGE }
 }
 
+/**
+ * WAVE 157 (lane 157J — F12, "no stale branded piece under a dead mandate"): a seat that left the tenant HOLDS the pre-listing
+ * presell sections still SCHEDULED in its name (presentation_sections of the listing_presentations whose agent_user_id is the seat).
+ * Without this the seller drip (lib/listing-presentation/section-drip.ts deliverDueSections, which reads only 'scheduled') kept
+ * emailing "from" the departed agent, under the former tenant's name, from that agent's own mailbox. 'scheduled' → 'pending' (both in
+ * the live CHECK) with body.plan.state = 'held_sender_departed' and the reason: never sent, the row and every receipt kept, and —
+ * unlike a cancellation ('withdrawn_cancelled') — re-planned by the ONE re-planner (replanOutstandingSections) once the brokerage
+ * names the seller's new agent. Counted with .select(); a section a drip tick already claimed is not touched.
+ */
+async function holdSeatPresellSections(svc: Svc, brokerageId: string, userId: string, reason: string, now: Date): Promise<{ held: number; truncated: boolean }> {
+  const { data: pres, error: pErr } = await svc.from("listing_presentations").select("id").eq("brokerage_id", brokerageId).eq("agent_user_id", userId).limit(QUEUE_PAGE)
+  if (pErr) throw new Error(`the seat's pre-listing plans could not be read: ${pErr.message}`)
+  const ids = ((pres ?? []) as Array<{ id: string }>).map((p) => p.id)
+  if (!ids.length) return { held: 0, truncated: false }
+  const { data, error } = await svc.from("presentation_sections").select("id, body").eq("brokerage_id", brokerageId).in("presentation_id", ids).eq("status", "scheduled").limit(QUEUE_PAGE)
+  if (error) throw new Error(`the seat's scheduled pre-listing sections could not be read: ${error.message}`)
+  const rows = (data ?? []) as Array<{ id: string; body: Record<string, unknown> | null }>
+  let held = 0
+  for (const r of rows) {
+    const prior = (r.body && typeof r.body === "object" ? r.body : {}) as Record<string, unknown>
+    const plan = (prior.plan && typeof prior.plan === "object" ? prior.plan : {}) as Record<string, unknown>
+    const body = { ...prior, plan: { ...plan, state: "held_sender_departed", reason: reason.slice(0, 200), held_at: now.toISOString() } }
+    const { data: upd, error: uErr } = await svc.from("presentation_sections").update({ status: "pending", body })
+      .eq("id", r.id).eq("brokerage_id", brokerageId).eq("status", "scheduled").select("id")
+    if (uErr) throw new Error(`pre-listing section ${r.id} could not be held: ${uErr.message}`)
+    held += (upd ?? []).length
+  }
+  if (held > 0) {
+    try {
+      const { notifyBrokerageAdmins } = await import("@/lib/notifications/brokerage-admins")
+      await notifyBrokerageAdmins(svc as never, brokerageId, { type: "presell_sender_departed", title: "A seller's pre-listing plan is on hold", body: `${held} scheduled part(s) of a seller's pre-listing plan were held because the agent sending them no longer sits in this workspace. Assign the seller's new agent and re-plan — nothing was sent.`, entityType: "user", entityId: userId, priority: "high" })
+    } catch (e) { console.error("[authority-reactions] the held-presell notice was not written:", (e as Error)?.message ?? String(e)) }
+  }
+  return { held, truncated: rows.length === QUEUE_PAGE }
+}
+
 // ══ 1. SUBSCRIPTION AUTHORITY (gap rows 1–2) ═════════════════════════════════════════════════════════════════════════════
 
 export interface SubscriptionAuthorityOutcome {
@@ -198,6 +234,8 @@ export interface MembershipRecheckOutcome {
   enrollmentsPaused: number
   /** WAVE 155 (155J3): queued campaign-bundle pieces sent in this seat's name, cancelled (orchestrator_tasks bundle_follow_on). */
   followOnsCancelled?: number
+  /** WAVE 157 (157J — F12): pre-listing presell sections still scheduled in this seat's name, held (never sent under a dead mandate). */
+  presellSectionsHeld?: number
   recorded: boolean
   claim?: string
   error?: string | null
@@ -254,12 +292,13 @@ export async function reactToMembershipChange(svc: Svc, p: AuthorityReactionEven
       // (lib/sphere/lifetime-touch-arbitration.ts executeLifetimeFollowOn) re-reads the responsible seat and SUSPENDS until a person
       // reassigns the relationship — a recheck, by design, not a cancel.
       const f = await cancelSeatBundleFollowOns(svc, p.brokerageId, userId, `the sender's seat changed (${p.event}: ${basis})`, now)
-      return { decision, basis, postsHeld: (held ?? []).length, enrollmentsPaused: e.paused, followOnsCancelled: f.cancelled, recorded: true }
+      const ps = await holdSeatPresellSections(svc, p.brokerageId, userId, `the sending agent left the workspace (${p.event})`, now)
+      return { decision, basis, postsHeld: (held ?? []).length, enrollmentsPaused: e.paused, followOnsCancelled: f.cancelled, presellSectionsHeld: ps.held, recorded: true }
     },
     {
       settle: (r) => r.decision === "unreadable"
         ? { status: "skipped", outcome: "seat_unreadable", error: r.basis }
-        : { status: "executed", outcome: r.decision === "gone" ? `queue_held:posts=${r.postsHeld},enrollments=${r.enrollmentsPaused}${r.followOnsCancelled ? `,follow_ons=${r.followOnsCancelled}` : ""}` : "seat_live_no_change" },
+        : { status: "executed", outcome: r.decision === "gone" ? `queue_held:posts=${r.postsHeld},enrollments=${r.enrollmentsPaused}${r.followOnsCancelled ? `,follow_ons=${r.followOnsCancelled}` : ""}${r.presellSectionsHeld ? `,presell=${r.presellSectionsHeld}` : ""}` : "seat_live_no_change" },
       replay: (claim) => ({ decision, basis, postsHeld: 0, enrollmentsPaused: 0, ...notActed(claim) }),
     },
     { client: svc as never },
