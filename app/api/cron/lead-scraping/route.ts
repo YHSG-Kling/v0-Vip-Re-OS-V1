@@ -400,7 +400,15 @@ export async function GET(request: Request) {
       if (enabledSources.has("site_visitor_intent") && market.brokerage_id && !siteVisitorBrokeragesRun.has(market.brokerage_id)) {
         siteVisitorBrokeragesRun.add(market.brokerage_id)
         try {
-          const { records, rowsExamined, aggregate } = await sourceSiteVisitorIntent(supabase, market.brokerage_id)
+          const { records, rowsExamined, aggregate, topicIdeas } = await sourceSiteVisitorIntent(supabase, market.brokerage_id)
+          // WAVE 157 (lane 157I): anonymous interest feeds TOPIC intelligence through THE one intake — identity-free ideas
+          // (a page KIND and a session count, privacy floor applied in the sourcer), never a person or a Raw Lead. A
+          // refused intake is reported here and changes nothing else this tick does.
+          if (topicIdeas.length > 0) {
+            const { intakeTopicIdeas } = await import("@/lib/content-intel/topic-intake")
+            const topicIntake = await intakeTopicIdeas(supabase, { brokerageId: market.brokerage_id, ideas: topicIdeas })
+            if (!topicIntake.ok || topicIntake.refused) results.errors.push(`Site interest topics for brokerage ${market.brokerage_id}: ${topicIntake.refused ?? "intake refused"}`)
+          }
           const { inserted: siteVisitorInserted } = await insertRawBatch({
             records, marketId: market.id,
             marketGeo: { city: market.city, state: market.state, zip_codes: market.zip_codes },
