@@ -248,8 +248,9 @@ function actionIdempotencyKey(k: {
   return [k.brokerageId, k.subjectType, k.subjectId, k.action, k.cycle].map((s) => String(s).trim()).join(":")
 }
 
-/** A provider that did not answer — the message may or may not have left. Never retried blindly. */
-function isTimeoutLike(message: string | null | undefined): boolean {
+/** A provider that did not answer — the message may or may not have left. Never retried blindly. Exported (wave 157, 157O.1) so
+ *  the addendum send reads "unknown" by THIS rule, not a second regex. */
+export function isTimeoutLike(message: string | null | undefined): boolean {
   return !!message && /timed?[\s-]?out|ETIMEDOUT|ESOCKETTIMEDOUT|ECONNRESET|AbortError|aborted|socket hang up|504|gateway timeout/i.test(message)
 }
 

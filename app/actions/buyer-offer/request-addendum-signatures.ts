@@ -86,15 +86,64 @@ export async function proposeContractAddendum(params: Ref & {
   return r.ok ? { success: true, versionId: r.versionId, versionNo: r.versionNo } : { success: false, error: r.message }
 }
 
-/** Every proposed addendum on the contract, with its signature requests in plain words. */
-export async function listAddendumSignatures(params: Ref): Promise<{ success: boolean; error?: string; proposals: Extract<Awaited<ReturnType<typeof door.listAddendumSignatureState>>, { ok: true }>["proposals"] }> {
+/** Every proposed addendum on the contract, with its signature requests in plain words. WAVE 157: only for a seat that works it. */
+export async function listAddendumSignatures(params: Ref): Promise<{ success: boolean; error?: string; viewerRole?: door.AddendumRole; proposals: Extract<Awaited<ReturnType<typeof door.listAddendumSignatureState>>, { ok: true }>["proposals"] }> {
   const g = await gate()
   if (!g.ok) return { success: false, error: g.error, proposals: [] }
   const ref = refOf(params)
   if (typeof ref === "string") return { success: false, error: ref, proposals: [] }
   const svc = createServiceClient()
   const r = await door.listAddendumSignatureState(svc as never, g.actor, ref)
-  return r.ok ? { success: true, proposals: r.proposals } : { success: false, error: r.message, proposals: [] }
+  return r.ok ? { success: true, viewerRole: r.viewerRole, proposals: r.proposals } : { success: false, error: r.message, proposals: [] }
+}
+
+/**
+ * WAVE 157 (lane 157O.1, owner ruling D01 as amended) — THE TRANSACTION COORDINATOR SUBMITS THE EXACT REVISION TO THE AGENT.
+ * Only the coordinator assigned to this deal (decided in the lib, from the session); the fingerprint is taken server-side. Nothing
+ * is sent; the agent is told (bell + task).
+ */
+export async function submitAddendumForAgentApproval(params: { versionId: string; choices?: door.AddendumPartyChoices }): Promise<{ success: boolean; error?: string; digest?: string }> {
+  const g = await gate()
+  if (!g.ok) return { success: false, error: g.error }
+  if (!isValidUUID(params.versionId)) return { success: false, error: "Invalid addendum ID" }
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  return await ledgerSessionAction({ brokerageId: g.actor.brokerageId, action: "transaction.addendum_approval.request", actor: { type: "user", userId: g.actor.userId }, subject: { type: "contract_term_version", id: params.versionId }, riskClass: "LEGAL", reasonCode: "HUMAN_REQUESTED" }, async () => {
+    const svc = createServiceClient()
+    const r = await door.submitAddendumForAgentApproval(svc as never, g.actor, { versionId: params.versionId, choices: choicesOf(params.choices) })
+    return r.ok ? { success: true, digest: r.digest } : { success: false, error: r.message }
+  })
+}
+
+/**
+ * WAVE 157 (157O.1, D01) — THE DEAL'S AGENT APPROVES (binding the fingerprint they were shown) OR DENIES (with a reason) the
+ * coordinator's exact revision. A coordinator, another agent and another tenant are refused in the lib.
+ */
+export async function decideAddendumAgentApproval(params: { versionId: string; decision: "approve" | "deny"; digest?: string | null; reason?: string | null }): Promise<{ success: boolean; error?: string; state?: "approved" | "denied" }> {
+  const g = await gate()
+  if (!g.ok) return { success: false, error: g.error }
+  if (!isValidUUID(params.versionId)) return { success: false, error: "Invalid addendum ID" }
+  if (params.decision !== "approve" && params.decision !== "deny") return { success: false, error: "Approve or deny." }
+  if (params.decision === "approve" && !/^[0-9a-f]{64}$/.test(String(params.digest ?? ""))) return { success: false, error: "Review the revision before approving it." }
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  return await ledgerSessionAction({ brokerageId: g.actor.brokerageId, action: params.decision === "approve" ? "transaction.addendum_approval.approve" : "transaction.addendum_approval.deny", actor: { type: "user", userId: g.actor.userId }, subject: { type: "contract_term_version", id: params.versionId }, riskClass: "LEGAL", reasonCode: "HUMAN_REQUESTED", detail: { digest: params.digest ?? null } }, async () => {
+    const svc = createServiceClient()
+    const r = await door.decideAddendumAgentApproval(svc as never, g.actor, { versionId: params.versionId, decision: params.decision, digest: params.digest ?? null, reason: params.reason ?? null })
+    return r.ok ? { success: true, state: r.state } : { success: false, error: r.message }
+  })
+}
+
+/** WAVE 157 (157O.1) — RECONCILE a send the e-sign provider never confirmed, before anything is sent again. */
+export async function reconcileAddendumSignatureRequest(params: { requestId: string; finding: "sent" | "not_sent"; envelopeId?: string | null }): Promise<{ success: boolean; error?: string; status?: string }> {
+  const g = await gate()
+  if (!g.ok) return { success: false, error: g.error }
+  if (!isValidUUID(params.requestId)) return { success: false, error: "Invalid request ID" }
+  if (params.finding !== "sent" && params.finding !== "not_sent") return { success: false, error: "Say whether it was sent." }
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  return await ledgerSessionAction({ brokerageId: g.actor.brokerageId, action: "transaction.addendum_signature.reconcile", actor: { type: "user", userId: g.actor.userId }, subject: { type: "signature_request", id: params.requestId }, riskClass: "LEGAL", reasonCode: "HUMAN_REQUESTED", detail: { finding: params.finding } }, async () => {
+    const svc = createServiceClient()
+    const r = await door.reconcileAddendumSignatureRequest(svc as never, g.actor, { requestId: params.requestId, finding: params.finding, envelopeId: params.envelopeId ?? null })
+    return r.ok ? { success: true, status: r.status } : { success: false, error: r.message }
+  })
 }
 
 /** THE PARTY REVIEW: who signs, through what route, what is missing, and whether an e-sign route exists. Writes nothing. */

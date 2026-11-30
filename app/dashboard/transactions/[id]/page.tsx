@@ -16,6 +16,7 @@ import { listDealReviewNotesAction } from "@/app/actions/deal-review-notes"
 import { TridReceiptSection } from "./trid-receipt-section"
 import { DealOwnershipSection } from "./deal-ownership-section"; import { ClosingTeamSection } from "./closing-team-section" // wave 156 (156D) — same line: page lines are cited by number
 import { CommissionTermsPanel } from "@/app/dashboard/financials/agent/components/commission-terms-panel"
+import { AddendumSection } from "./addendum-section" // wave 157 (157O.1): the proposed-addendum panel on the deal page
 import { LenderInsuranceCheckpointCard } from "./lender-insurance-checkpoint-card"
 import { AiCoordinatorPanel } from "./ai-coordinator-panel"
 import { SmartChecklistPanel } from "./smart-checklist-panel"
@@ -91,6 +92,7 @@ export default async function TransactionDetailPage({ params }: PageProps) {
       deal_name,
       client_name,
       listing_id,
+      offer_id,
       health_score,
       commission_percentage,
       estimated_commission,
@@ -551,6 +553,9 @@ export default async function TransactionDetailPage({ params }: PageProps) {
       <TridReceiptSection transactionId={id} initial={tridStatus} />{/* WAVE 156 (156D): who conducts the closing, whom each lawyer represents, who owns each closing document. */}<ClosingTeamSection transactionId={id} />
       <DealOwnershipSection entityType="transaction" entityId={id} initial={dealRolesAndNotes} />
       {/* WAVE 153 (153B): the deal's commission terms — governed pre-close changes, frozen at close (the server decides who may act). */}
+      {/* WAVE 157 (157O.1, D01): proposed addenda on this deal — the assigned coordinator prepares and (once the agent approves the
+          exact revision) sends; the agent approves or denies. The server decides who may do what. */}
+      <AddendumSection transactionId={id} offerId={(transaction as { offer_id?: string | null }).offer_id ?? null} />
       <CommissionTermsPanel transactionId={id} label={(transaction as { property_address?: string | null } | null)?.property_address ?? null} />
       {/* Client Notification Delivery — status/response reader for
           notification_log (readerless-write-census). */}
