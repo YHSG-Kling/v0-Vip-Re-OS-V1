@@ -84,7 +84,9 @@ export async function POST(request: NextRequest) {
     }
 
     // ─── Log TTS character usage on success ─────────────────────────────────
-    logMediaUsage({
+    // NOT on a replay (wave 157, lane 157G): a replay is the SAME audio a keyed earlier call already bought — no provider
+    // call, no vendor charge — so the tenant's tts_characters meter must not count it a second time either.
+    if (!tts.replayed) logMediaUsage({
       brokerageId: auth.brokerageId,
       metric: "tts_characters",
       quantity: charCount,
@@ -134,7 +136,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Failed to upload audio to storage" }, { status: 500 })
     }
 
-    return NextResponse.json({ success: true, audio_url: audioUrl })
+    return NextResponse.json({ success: true, audio_url: audioUrl, ...(tts.replayed ? { replayed: true } : {}) })
   } catch (error: any) {
     console.error("[ElevenLabs] tts error:", error)
     return NextResponse.json({ error: error.message ?? "Internal server error" }, { status: 500 })
