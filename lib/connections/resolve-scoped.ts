@@ -350,3 +350,40 @@ export async function resolveScopedConnection(
   const result = await resolveScopedConnectionResult(provider, ctx)
   return result.status === "connected" ? result.connection : null
 }
+
+/**
+ * WAVE 157 (lane 157C round 3) — THE PER-ACCOUNT SOCIAL STORE, THROUGH THIS DOOR. A tenant social connection
+ * (social_media_accounts) is ONE account owned by ONE person, not a provider credential on the owner cascade above, so it has
+ * its own read — but it lives HERE, beside readOwnerCredential, so the credential census sees one door rather than a decrypt in
+ * every caller. Tenant pin always (brokerage_id), the row pin always (id), and the OWNER pin (user_id) whenever the caller acts
+ * for a person (choosing a Page, listing their Pages). A refused read is `unreadable`, never "not connected" (§3). Internal,
+ * deterministic callers only — no stated origin, so no decision row (the operation the token unlocks is recorded at its own sink:
+ * the social publish ledger). Callers: lib/social/tenant-connection.ts, lib/social/coordinated-posting.ts.
+ */
+export type SocialAccountCredentialRead =
+  | { status: "found"; account: { id: string; brokerageId: string; userId: string | null; platform: string; accountId: string | null; tokenExpiresAt: string | null; isActive: boolean; accessToken: string | null } }
+  | { status: "absent" }
+  | { status: "unreadable"; detail: string }
+
+export async function readSocialAccountCredential(
+  client: { from: (table: string) => any } | null,
+  pin: { brokerageId: string; accountRowId: string; ownerUserId?: string | null },
+): Promise<SocialAccountCredentialRead> {
+  if (!pin.brokerageId || !pin.accountRowId) return { status: "absent" }
+  try {
+    const svc = client ?? createServiceClient()
+    let q = svc.from("social_media_accounts")
+      .select("id, brokerage_id, user_id, platform, account_id, access_token, token_expires_at, is_active")
+      .eq("id", pin.accountRowId).eq("brokerage_id", pin.brokerageId)
+    if (pin.ownerUserId) q = q.eq("user_id", pin.ownerUserId)
+    const { data, error } = await q.maybeSingle()
+    if (error) return { status: "unreadable", detail: `${error.code ?? "no-code"}: ${error.message ?? "social account read refused"}` }
+    const row = data as Record<string, any> | null
+    if (!row) return { status: "absent" }
+    let accessToken: string | null = null
+    try { accessToken = decryptSecret(row.access_token ?? null) } catch (e) { return { status: "unreadable", detail: `the stored token could not be opened (${(e as Error)?.message ?? "unknown"})` } }
+    return { status: "found", account: { id: row.id, brokerageId: row.brokerage_id, userId: row.user_id ?? null, platform: String(row.platform ?? ""), accountId: row.account_id ?? null, tokenExpiresAt: row.token_expires_at ?? null, isActive: row.is_active === true, accessToken } }
+  } catch (err) {
+    return { status: "unreadable", detail: `social account read threw — ${(err as Error)?.message ?? "unknown error"}` }
+  }
+}

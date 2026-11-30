@@ -165,3 +165,22 @@ export async function launchCoordinatedPost(input: { sourcePostId: string; reach
   const { planCoordinatedPost } = await import("@/lib/social/coordinated-posting")
   return planCoordinatedPost(createServiceClient(), s.actor, { sourcePostId: input.sourcePostId, reach, launch: true })
 }
+
+/** Posts waiting on a check (outcome unknown — the provider could not be asked) that THIS person may settle. */
+export async function getMyHeldSocialPosts(): Promise<{ ok: true; posts: Array<{ id: string; platform: string; excerpt: string; why: string | null; attemptedAt: string }> } | Refusal> {
+  const s = await sessionActor()
+  if (!s.ok) return s
+  const { listHeldPublishesFor } = await import("@/lib/social/coordinated-posting")
+  return listHeldPublishesFor(createServiceClient(), s.actor)
+}
+
+/** A person's answer for a held post: "it is live" (with its link or id — recorded as attested, never re-sent) or "it is not
+ *  there" (exactly one normal retry under the same key). */
+export async function settleHeldSocialPost(input: { postId: string; finding: "live" | "absent"; reference?: string }): Promise<{ ok: true; outcome: "recorded_live" | "retry_once" } | Refusal> {
+  const s = await sessionActor()
+  if (!s.ok) return s
+  if (!input || typeof input.postId !== "string" || !UUID.test(input.postId)) return { ok: false, error: "Choose a post." }
+  const { settleHeldPublishByPerson } = await import("@/lib/social/coordinated-posting")
+  const r = await settleHeldPublishByPerson(createServiceClient(), s.actor, { postId: input.postId, finding: input.finding === "live" ? "live" : input.finding === "absent" ? "absent" : ("" as never), reference: typeof input.reference === "string" ? input.reference : null })
+  return r.ok ? { ok: true, outcome: r.outcome } : { ok: false, error: r.error }
+}
