@@ -130,6 +130,14 @@ function IntelligenceBriefSection({ brief }: { brief: BriefResult }) {
                     {e.evidence.value !== null ? ` (${e.evidence.metric ?? "value"} ${e.evidence.value})` : ""} · next:{" "}
                     {e.route.route.replace(/_/g, " ")} — {e.route.why}
                   </span>
+                  {e.route.destination ? (
+                    <>
+                      {" "}
+                      <a href={e.route.destination.href} className="text-blue-600 underline">
+                        {e.route.destination.label}
+                      </a>
+                    </>
+                  ) : null}
                 </li>
               ))}
             </ul>
@@ -140,10 +148,17 @@ function IntelligenceBriefSection({ brief }: { brief: BriefResult }) {
         <p className="text-xs text-gray-600 mt-2">
           Last {b.cost.windowDays} days: intelligence spend {b.cost.spendUsd === null ? "unknown" : `$${b.cost.spendUsd}`} ({b.cost.spendBasis});{" "}
           {b.cost.topicLinkedAssets} topic-linked asset(s); cost per asset{" "}
-          {b.cost.costPerTopicLinkedAsset === null ? "unknown" : `$${b.cost.costPerTopicLinkedAsset}`}. Cost per assisted conversation and per
-          qualified contact: unknown ({b.cost.unknownBecause}).
+          {b.cost.costPerTopicLinkedAsset === null ? "unknown" : `$${b.cost.costPerTopicLinkedAsset}`} (drafts included — not delivery). Cost per
+          DELIVERED asset: {b.cost.costPerDeliveredAsset === null ? "unknown" : `$${b.cost.costPerDeliveredAsset}`} ({b.cost.deliveryBasis}).
+          {b.cost.bySource.length > 0 ? ` Charged calls by source: ${b.cost.bySource.map((s) => `${s.vendor} ${s.chargedCalls} ($${s.spendUsd})`).join(", ")}.` : ""}{" "}
+          Cost per assisted conversation and per qualified contact: unknown ({b.cost.unknownBecause}).
         </p>
       )}
+      {b.campaignBundlesHref ? (
+        <p className="text-xs text-gray-600 mt-1">
+          An approved piece can ride a multi-channel send: <a href={b.campaignBundlesHref} className="text-blue-600 underline">campaign bundles</a>.
+        </p>
+      ) : null}
     </section>
   )
 }

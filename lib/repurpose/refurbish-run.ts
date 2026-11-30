@@ -6,7 +6,7 @@
 // 154C's classifyTopicExclusion for `exclude`. Nothing here schedules or publishes: distribution stays on executePipeline →
 // scheduleSocialPost → the publish cron, which alone records a provider acknowledgement (external_post_id).
 
-import { classifyTopicExclusion, refurbishTriggerKindForTopicSource } from "@/lib/content-intel/topic-intake"
+import { classifyTopicExclusion, intakeTopicIdeas, refurbishTriggerKindForTopicSource, type TopicIdea } from "@/lib/content-intel/topic-intake"
 import { assessOriginality, buildRefurbishIdeaBrief, composeRefurbishPrompt, fenceUntrustedSource, labelCompetitorEvidence, refurbishTriggerVerdict, type ComposeInput, type IdeaSourceInput, type OriginalityResult, type RefurbishExcludeFn } from "@/lib/repurpose/refurbish-idea"
 
 /**
@@ -102,7 +102,7 @@ export async function abstractIdeaFromUntrusted(deps: RefurbishDraftDeps, untrus
 // ledger (its idempotency key is the dedup). The creative step is executeTopicRefurbishDefault (lane 154H2).
 
 export type TopicRefurbishRoute = "refurbish" | "omnipresence" | "both" | "research" | "hold" | "close"
-type TopicTriggerKind = "google_trend" | "public_chatter" | "competitor_watch" | "own_underperformer" | "first_party_question"
+type TopicTriggerKind = "google_trend" | "public_chatter" | "competitor_watch" | "own_underperformer" | "first_party_question" | "own_winner"
 type Svc = { from: (t: string) => any }
 
 // ══ WAVE 155 (lane 155K — directive K3, owner R14): MARKETING EDUCATION IS NOT PERSON ACQUISITION ═══════════════════════════════
@@ -119,6 +119,7 @@ type Svc = { from: (t: string) => any }
 // The territory check on the pull itself (resolveActivePullGate on every scrape / paid geography pull) is untouched.
 export const FIRST_PARTY_TOPIC_SOURCE_KINDS: ReadonlySet<string> = new Set([
   "website_question", "search_demand_first_party", "search_demand_search_console", "own_content_outcome", "own_observation", "own_asset", "producer_outcome", "topic_intelligence",
+  "own_content_winner", // wave 157 (157K, D05): the tenant's own measured winner — its own delivered content, no territory needed
 ])
 /** PURE — does this pool topic's source need an acquisition territory? Unknown / empty kinds are third-party (fail closed). */
 export function topicAcquisitionClass(sourceKind: string | null | undefined): "first_party" | "third_party" {
@@ -162,11 +163,13 @@ export interface TopicRefurbishDeps {
   creative?: TopicCreativeDeps
   /** @proofSeam — production: recordNonAction (lib/kernel/action-ledger.ts). */
   record?: (svc: Svc, row: Record<string, unknown>) => Promise<{ recorded: boolean; error?: string }>
+  /** @proofSeam wave 157 (157K) — the measured-winner producer; production: produceOwnContentWinnerTopics (this file). */
+  winners?: (svc: Svc, brokerageId: string, opts: { now?: Date }) => Promise<OwnWinnerResult>
 }
 
 export interface TopicRefurbishResult { route: TopicRefurbishRoute; trigger: string | null; reason: string; duplicate: boolean; started: boolean }
 
-const TRIGGER_KINDS: ReadonlySet<string> = new Set(["google_trend", "public_chatter", "competitor_watch", "own_underperformer", "first_party_question"])
+const TRIGGER_KINDS: ReadonlySet<string> = new Set(["google_trend", "public_chatter", "competitor_watch", "own_underperformer", "first_party_question", "own_winner"])
 const ledgerRecord = async (s: Svc, r: Record<string, unknown>) => (await import("@/lib/kernel/action-ledger")).recordNonAction(r as never, { client: s as never })
 
 /**
@@ -212,7 +215,10 @@ export async function startTopicRefurbish(svc: Svc, a: { brokerageId: string; to
   if (!rights || rights === "unknown") return out("hold", "the topic's source rights are unknown — no refurbish without a recorded basis", trigger)
   const gate = classifyTopicExclusion({ title: String(t.topic_title ?? ""), sourceKind })
   if (gate.excluded) return out("hold", `excluded before any generation: ${gate.reason}`, trigger)
-  const own = rd.own_performance && typeof rd.own_performance === "object" ? { measuredRate: typeof rd.own_performance.measuredRate === "number" ? rd.own_performance.measuredRate : null, baselineRate: typeof rd.own_performance.baselineRate === "number" ? rd.own_performance.baselineRate : null } : { measuredRate: null, baselineRate: null }
+  const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null)
+  const own = rd.own_performance && typeof rd.own_performance === "object"
+    ? { measuredRate: num(rd.own_performance.measuredRate), baselineRate: num(rd.own_performance.baselineRate), baselineSample: num(rd.own_performance.baselineSample), impressions: num(rd.own_performance.impressions) }
+    : { measuredRate: null, baselineRate: null, baselineSample: null, impressions: null }
   let authorized: boolean | undefined
   if (trigger === "competitor_watch") {
     const w = await (deps.watchlisted ?? competitorOnWatchlist)(svc, a.brokerageId, rd).catch((e: unknown) => ({ authorized: false, why: `the watchlist check threw (${e instanceof Error ? e.message : String(e)}) — not authorized` }))
@@ -413,7 +419,7 @@ export async function executeTopicRefurbishDefault(svc: Svc, a: { brokerageId: s
     if (!ent.allowed) return hold(`not entitled: ${ent.reason}`, { outcome: "refused_entitlement" })
     // THE BRIEF from the STORED reworded topic (never a source's wording — the pool stores none).
     const question = String(rd.creative_brief?.consumer_question ?? t.topic_title ?? "").trim()
-    const kind: IdeaSourceInput["kind"] = a.trigger === "own_underperformer" || a.trigger === "first_party_question" ? "own_asset" : a.trigger === "competitor_watch" ? "competitor_post" : a.trigger === "google_trend" ? "google_trend" : "public_chatter"
+    const kind: IdeaSourceInput["kind"] = a.trigger === "own_underperformer" || a.trigger === "first_party_question" || a.trigger === "own_winner" ? "own_asset" : a.trigger === "competitor_watch" ? "competitor_post" : a.trigger === "google_trend" ? "google_trend" : "public_chatter"
     const topics = [...(t.categories ?? []).filter((c) => c && c !== "competitor_intel"), ...String(t.topic_title ?? "").toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 4)].slice(0, 3)
     const ev = String(rd.evidence?.kind ?? rd.popularity_evidence_type ?? "unknown")
     const built = buildRefurbishIdeaBrief({ exclude: refurbishExcludeDefault }, {
@@ -523,6 +529,10 @@ export async function runTopicRefurbishPass(svc: Svc, brokerageId: string, opts:
   const now = opts.now ?? new Date()
   const out = { considered: 0, started: 0, held: 0, skipped: 0, variants: 0, errors: [] as string[] }
   try {
+    // WAVE 157 (157K, D05): the tenant's MEASURED own winners join the pool first (first-party evidence, no territory), so the same
+    // starter below decides them under the same gates. An unmeasurable tenant files nothing and says "unknown".
+    const winners = await (deps.winners ?? produceOwnContentWinnerTopics)(svc, brokerageId, { now })
+    if (winners.errors.length) out.errors.push(...winners.errors.slice(0, 2).map((e) => `own winners: ${e}`))
     const { data, error } = await svc.from("content_topic_bank").select("id, expires_at, scraped_at").eq("brokerage_id", brokerageId).eq("status", "fresh").gt("expires_at", now.toISOString()).order("scraped_at", { ascending: false }).limit(25)
     if (error) { out.errors.push(`fresh topics unreadable: ${error.message}`); return out }
     const topics = (data ?? []) as Array<{ id: string; expires_at: string }>
@@ -598,4 +608,107 @@ export async function runFirstPartyTopicSweep(svc: Svc, opts: { now?: Date; maxT
     out.errors.push(`first-party topic sweep threw: ${e instanceof Error ? e.message : String(e)}`)
   }
   return out
+}
+
+// ══ WAVE 157 (lane 157K — ratified D05, Wave 156 open item "market intelligence row 8"): THE MEASURED-WINNER INPUT ══════════════
+// MEASURED AT BASE 968ce599: the pool's `own_content_outcome` kind mapped only to "own_underperformer", no producer wrote it with
+// own_performance, and refurbishTriggerVerdict refused every winner. D05: "verified successful tenant content can trigger an ORIGINAL
+// Refurbish draft and optional Omnipresence distribution under approvals". This is the producer, built ONLY from evidence that exists:
+//   delivered  — social_posts the PUBLISH CRON recorded as published WITH the provider's external id (a draft, an approval-pending post
+//                or a "published" row without an acknowledgement is never a winner — it was never delivered);
+//   engagement — the post's LATEST social_engagement_tracking capture (counters are cumulative snapshots: the newest is the total, a sum
+//                would double count), rate = (likes + comments + shares) ÷ impressions; no impressions = unknown;
+//   baseline   — the tenant's OWN 28-day baseline for that platform + post type (the social_post_baselines_28d view, the one the ROI reader
+//                getRefurbishResults already compares against), with its sample size;
+//   verdict    — refurbishTriggerVerdict("own_winner") under OWN_WINNER_POLICY; anything unmeasured is UNKNOWN and files nothing.
+// A winner files ONE pool topic (source kind own_content_winner, rights own_content, brand owner = the post's author) through the ONE
+// intake; runTopicRefurbishPass then starts it like any first-party topic — originality, fair housing, entitlement and the Command
+// Center approval all unchanged; omnipresence variants only from the APPROVED master. A refresh of a refresh is never re-filed.
+
+export interface OwnWinnerResult {
+  /** "measured" = at least one delivered post had a readable result AND baseline; "unknown" = nothing could be measured (said why). */
+  status: "measured" | "unknown"
+  deliveredPosts: number
+  measuredPosts: number
+  winners: number
+  filed: number
+  reason: string
+  /** Per delivered post: its verdict (a receipt of why each was or was not a winner). */
+  verdicts: Array<{ postId: string; start: boolean; reason: string }>
+  errors: string[]
+}
+
+const OWN_WINNER_WINDOW_DAYS = 28
+
+export async function produceOwnContentWinnerTopics(svc: Svc, brokerageId: string, opts: { now?: Date } = {}, deps: { intake?: typeof intakeTopicIdeas } = {}): Promise<OwnWinnerResult> {
+  const now = opts.now ?? new Date()
+  const out: OwnWinnerResult = { status: "unknown", deliveredPosts: 0, measuredPosts: 0, winners: 0, filed: 0, reason: "", verdicts: [], errors: [] }
+  const unknown = (reason: string) => ({ ...out, status: "unknown" as const, reason })
+  try {
+    if (!brokerageId) return unknown("no tenant")
+    const since = new Date(now.getTime() - OWN_WINNER_WINDOW_DAYS * 86_400_000).toISOString()
+    const { data: posts, error: pErr } = await svc.from("social_posts").select("id, user_id, platform, post_type, content, status, external_post_id, published_at, created_at, post_brief")
+      .eq("brokerage_id", brokerageId).eq("status", "published").not("external_post_id", "is", null).gte("created_at", since).limit(200)
+    if (pErr) { out.errors.push(`delivered posts unreadable: ${pErr.message}`); return unknown(`delivered posts could not be read (${pErr.message}) — unknown, never "no winner"`) }
+    type Post = { id: string; user_id: string | null; platform: string | null; post_type: string | null; content: string | null; status: string | null; external_post_id: string | null; published_at: string | null; created_at: string | null; post_brief: Record<string, any> | null }
+    const delivered = ((posts ?? []) as Post[]).filter((p) => p.status === "published" && !!p.external_post_id)
+    out.deliveredPosts = delivered.length
+    if (!delivered.length) return unknown(`no provider-acknowledged published post in the last ${OWN_WINNER_WINDOW_DAYS} days — a winner cannot be measured yet`)
+    const ids = delivered.map((p) => p.id)
+    const [{ data: eng, error: eErr }, { data: base, error: bErr }] = await Promise.all([
+      svc.from("social_engagement_tracking").select("social_post_id, likes_count, comments_count, shares_count, impressions_count, captured_at").eq("brokerage_id", brokerageId).in("social_post_id", ids),
+      svc.from("social_post_baselines_28d").select("platform, post_type, posts_measured, engagement_rate").eq("brokerage_id", brokerageId),
+    ])
+    if (eErr) { out.errors.push(`engagement unreadable: ${eErr.message}`); return unknown(`engagement could not be read (${eErr.message}) — unknown`) }
+    if (bErr) { out.errors.push(`baseline unreadable: ${bErr.message}`); return unknown(`the tenant's own baseline could not be read (${bErr.message}) — unknown`) }
+    const latest = new Map<string, { inter: number; imp: number | null; at: string }>()
+    for (const e of (eng ?? []) as Array<{ social_post_id: string; likes_count: number | null; comments_count: number | null; shares_count: number | null; impressions_count: number | null; captured_at: string | null }>) {
+      const at = String(e.captured_at ?? "")
+      const prev = latest.get(e.social_post_id)
+      if (prev && prev.at >= at) continue
+      latest.set(e.social_post_id, { inter: (e.likes_count ?? 0) + (e.comments_count ?? 0) + (e.shares_count ?? 0), imp: typeof e.impressions_count === "number" ? e.impressions_count : null, at })
+    }
+    const baselineOf = (platform: string | null, postType: string | null) => {
+      const b = ((base ?? []) as Array<{ platform: string; post_type: string; posts_measured: number | null; engagement_rate: string | number | null }>).find((r) => r.platform === platform && r.post_type === postType)
+      if (!b) return null
+      const rate = b.engagement_rate === null ? null : Number(b.engagement_rate)
+      return { rate: rate !== null && Number.isFinite(rate) ? rate : null, sample: typeof b.posts_measured === "number" ? b.posts_measured : null }
+    }
+    const ideas: TopicIdea[] = []
+    for (const p of delivered) {
+      if (p.post_brief?.trigger === "own_winner") { out.verdicts.push({ postId: p.id, start: false, reason: "a refresh of a refresh is never re-filed" }); continue }
+      const m = latest.get(p.id)
+      const b = baselineOf(p.platform, p.post_type)
+      const measuredRate = m && m.imp && m.imp > 0 ? m.inter / m.imp : null
+      if (measuredRate !== null && b?.rate != null) out.measuredPosts++
+      const own = { measuredRate, baselineRate: b?.rate ?? null, baselineSample: b?.sample ?? null, impressions: m?.imp ?? null }
+      const v = refurbishTriggerVerdict({ kind: "own_winner", own })
+      out.verdicts.push({ postId: p.id, start: v.start, reason: v.reason })
+      if (!v.start) continue
+      out.winners++
+      const title = String(p.content ?? "").replace(/(^|\s)#[\p{L}0-9_]+/gu, " ").replace(/https?:\/\/\S+/g, " ").replace(/\s+/g, " ").trim().split(/(?<=[.!?])\s/)[0]?.slice(0, 160) ?? ""
+      ideas.push({
+        sourceKind: "own_content_winner", title, observedAt: now.toISOString(), publishedAt: p.published_at ?? p.created_at,
+        evidence: { kind: "measured", metric: "engagement_rate_vs_own_28d_baseline", value: Math.round((measuredRate! / own.baselineRate!) * 100) / 100, unit: "ratio", note: "the tenant's own delivered post vs its own baseline" },
+        rights: "own_content", dedupKey: `own_winner:${p.id}`,
+        brief: {
+          observation_key: `own_winner:${p.id}`, transport: "own_outcome",
+          own_performance: { ...own, metric: "engagement_rate", source_post_id: p.id, platform: p.platform, post_type: p.post_type, evidence: "social_engagement_tracking (latest capture) ÷ social_post_baselines_28d" },
+          brand_owner_user_id: p.user_id, brand_owner_brokerage_id: brokerageId,
+        },
+      })
+    }
+    if (out.measuredPosts === 0) return unknown(`${delivered.length} delivered post(s), none with both a measured result and a baseline — unknown`)
+    out.status = "measured"
+    if (!ideas.length) { out.reason = `${out.measuredPosts} measured post(s), no winner under the policy`; return out }
+    const res = await (deps.intake ?? intakeTopicIdeas)(svc, { brokerageId, ideas, now })
+    out.filed = res.inserted + res.merged
+    if (res.refused) out.errors.push(res.refused)
+    out.errors.push(...res.errors, ...res.excluded.map((e) => `winner not filed (${e.title.slice(0, 60)}): ${e.reason}`))
+    out.reason = `${out.winners} measured winner(s); ${out.filed} filed to the topic pool`
+    return out
+  } catch (e) {
+    out.errors.push(`own-winner producer threw: ${e instanceof Error ? e.message : String(e)}`)
+    return unknown("the producer failed — unknown")
+  }
 }

@@ -226,6 +226,16 @@ export function compareLikeWithLike(target: CohortPost, pool: ReadonlyArray<Coho
 export type RefurbishExcludeFn = (i: { title: string; text?: string; sourceKind?: string }) => { excluded: boolean; reason: string | null }
 
 export type RefurbishTriggerKind = "competitor_watch" | "google_trend" | "public_chatter" | "own_underperformer" | "first_party_question" | "manual_url"
+  // WAVE 157 (157K, ratified D05): a tenant's OWN delivered piece MEASURED above its own baseline may start an ORIGINAL refresh.
+  | "own_winner"
+
+/**
+ * WAVE 157 (157K, D05) — WHEN AN OWN PIECE IS A "WINNER". A PRODUCT POLICY, not a measurement (said so the numbers never read as
+ * evidence): the piece's delivered engagement rate must beat the tenant's own 28-day baseline for its platform and post type by
+ * `minLift`, that baseline must stand on at least `minBaselinePosts` measured posts, and the piece itself must have been seen at least
+ * `minImpressions` times. Anything unmeasured is UNKNOWN — a winner is never assumed.
+ */
+export const OWN_WINNER_POLICY = Object.freeze({ minLift: 1.5, minBaselinePosts: 5, minImpressions: 100 })
 
 export interface IdeaSourceInput {
   kind: "competitor_post" | "own_asset" | "google_trend" | "public_chatter" | "external_url"
@@ -419,7 +429,7 @@ export function refurbishTriggerVerdict(t: {
   kind: RefurbishTriggerKind
   /** competitor_watch: the competitor is on THIS tenant's watchlist */
   authorized?: boolean
-  own?: { measuredRate: number | null; baselineRate: number | null }
+  own?: { measuredRate: number | null; baselineRate: number | null; /** wave 157 (157K): posts behind the baseline; impressions of the piece. */ baselineSample?: number | null; impressions?: number | null }
 }): { start: boolean; sourceKind: IdeaSourceInput["kind"] | null; rights: RefurbishMode | null; reason: string } {
   switch (t.kind) {
     case "competitor_watch":
@@ -437,6 +447,16 @@ export function refurbishTriggerVerdict(t: {
     // privacy floor — lib/customer-intelligence/website-question-topics.ts) is first-party education material: no territory, no scrape.
     case "first_party_question":
       return { start: true, sourceKind: "own_asset", rights: "tenant_owned", reason: "a question the tenant's own customers asked (first-party, a reworded FAQ)" }
+    // WAVE 157 (lane 157K, ratified D05): a MEASURED winner of the tenant's own — an ORIGINAL fresh piece on the same idea, in the sender's
+    // voice, behind the same originality, fair-housing and approval gates. Unknown result, baseline, sample or reach = no start.
+    case "own_winner": {
+      const m = t.own?.measuredRate, b = t.own?.baselineRate, n = t.own?.baselineSample, imp = t.own?.impressions
+      if (m == null || b == null || n == null || imp == null) return { start: false, sourceKind: null, rights: null, reason: "the piece's delivered result, the tenant's baseline, its sample or the piece's reach is unknown — a winner is never assumed" }
+      if (n < OWN_WINNER_POLICY.minBaselinePosts) return { start: false, sourceKind: null, rights: null, reason: `the baseline stands on ${n} measured post(s) — fewer than ${OWN_WINNER_POLICY.minBaselinePosts}, too few to call a winner` }
+      if (imp < OWN_WINNER_POLICY.minImpressions) return { start: false, sourceKind: null, rights: null, reason: `the piece was seen ${imp} time(s) — fewer than ${OWN_WINNER_POLICY.minImpressions}, too little reach to call a winner` }
+      if (!(b > 0) || m < b * OWN_WINNER_POLICY.minLift) return { start: false, sourceKind: null, rights: null, reason: `the piece did not beat the tenant's own baseline by ${OWN_WINNER_POLICY.minLift}×` }
+      return { start: true, sourceKind: "own_asset", rights: "tenant_owned", reason: `own delivered piece measured ${(m / b).toFixed(2)}× the tenant's own baseline (${n} posts) — a fresh ORIGINAL piece on the idea` }
+    }
     default:
       return { start: false, sourceKind: null, rights: null, reason: "manual URL runs are started by a person, not a signal" }
   }
