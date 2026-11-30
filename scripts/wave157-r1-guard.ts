@@ -1,0 +1,455 @@
+#!/usr/bin/env tsx
+/**
+ * scripts/wave157-r1-guard.ts — wave 157, lane 157R.1. FOUR OWNER RULINGS (D02, D03, D10, D11), DRIVEN.
+ *
+ * §A  D02 — THE SELLER NET SHEET. computeInternalSellerNet (lib/calculators/artifact.ts) and its one door calculateSellerNet
+ *     (app/actions/calculators.ts) are DRIVEN: the agent, the team lead and oversight price with the brokerage's term on file; an
+ *     EXPLICITLY ASSIGNED TC prices for its deal (red at base: refused); an unassigned / deal-less TC and every non-preparer seat is
+ *     refused without the terms being read; with NO term on file an entered figure is a LABELLED scenario input (red at base:
+ *     refused) and nothing entered is "Enter a value" — never a 6% default. The assignment fact is driven through
+ *     loadDealWorkAccess on the in-memory client (assignedTc, absent at base).
+ * §B  D03 — THE BROKERAGE'S STATE. decideCanonicalBrokerageState / readCanonicalBrokerageState / resolveTransactionJurisdiction
+ *     (lib/brokerage/get-brokerage-settings.ts) DRIVEN on every source combination (absent at base); generateDocumentChecklist
+ *     (app/actions/ai-contract-review.ts) DRIVEN: the PROPERTY's state decides the checklist whatever the browser claims, and a deal
+ *     with no state anywhere is refused before the model (red at base: the browser's "FL" reached the model). Source rules (with
+ *     controls): no routed caller reads `brokerages.state` on its own any more; the duplicate reader file is gone, tombstoned.
+ * §C  D10 — CANCELLING A BUYER'S AGREEMENT. cancelBBAAction (app/actions/buyer-broker-agreements.ts) DRIVEN for seven seats:
+ *     another agent and another team's lead are refused with the row untouched (red at base: cancelled); the agreement's agent,
+ *     its team lead and the broker may; another tenant's row is "not found". The PostgREST door: m1180 narrows bba_tenant_write.
+ * §D  D11 — SERVICING vs PROMOTIONAL AUTHORITY. evaluateOutboundCompliance DRIVEN: a represented contact with no consent gets a
+ *     servicing text, never a campaign text. orchestrateSmsPresetSend (the campaign bundle's SMS) DRIVEN with dispatchSms as a
+ *     counted seam: the purpose it hands the gate is now "campaign" (red at base: "conversation" — the agreement cleared it).
+ *     dispatchSms's own pass-through of the purpose into the gate is held by a stripped-source rule (ALREADY TRUE at base).
+ *
+ * RED AT BASE: W157R1_ROOT=<base tree> runs the same checks against the pre-wave commit.
+ * BLIND SPOTS (published): all data is the in-memory client (SIMULATED) — no live row, no live policy; m1180 is checked as TEXT,
+ * not applied. dispatchSms is not driven end to end (its provider, ledger, budget and de-conflict seams are many); its pass-through
+ * is a source rule and the wire-level TCPA gate (lib/communication/tcpa-gate.ts, which still requires contacts.tcpa_consent for every
+ * non-transactional text) is not exercised here. Live disagreement between brokerages.state and the settings values is NOT re-read
+ * (no database in a lane): Wave 156's "three of four" is quoted, not re-measured. Readers of the office ADDRESS state (marketing
+ * copy, mailers, markets — ~30 selects of `city, state`) are not routed: they describe where the office is, not a jurisdiction.
+ */
+import { existsSync, readFileSync, statSync } from "node:fs"
+import { join } from "node:path"
+import { pathToFileURL } from "node:url"
+import { registerHooks } from "node:module"
+import { stripComments } from "./strip-comments"
+import { memSupabase, type MemClient, type Row } from "./in-memory-supabase"
+
+const ROOT = process.env.W157R1_ROOT || process.cwd()
+let passed = 0, failed = 0
+const fails: string[] = []
+function check(name: string, ok: boolean, detail?: unknown) {
+  if (ok) { passed++; console.log(`  ✓ ${name}`) } else { failed++; fails.push(name); console.log(`  ✗ ${name}${detail !== undefined ? `\n      ${JSON.stringify(detail)?.slice(0, 500)}` : ""}`) }
+}
+const section = (s: string) => console.log(`\n═══ ${s} ═══`)
+const raw = (f: string) => { const p = join(ROOT, f); return existsSync(p) ? readFileSync(p, "utf8") : "" }
+
+// ── ids ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+const u = (p: string, n: number) => `${p}${String(n).padStart(7, "0")}-0000-4000-8000-000000000157`
+const B1 = u("b", 1), B2 = u("b", 2)
+const U_BROKER = u("a", 1), U_AG_A = u("a", 2), U_AG_B = u("a", 3), U_LEAD_A = u("a", 4), U_LEAD_C = u("a", 5), U_CO = u("a", 6), U_X = u("a", 7), U_TC = u("a", 8), U_TC2 = u("a", 9)
+const AG_A = u("e", 1), AG_B = u("e", 2), AG_LEAD_A = u("e", 3), AG_LEAD_C = u("e", 4), AG_X = u("e", 5)
+const TEAM_A = u("7", 1), TEAM_C = u("7", 2)
+const BBA_A = u("3", 1), BBA_X = u("3", 2)
+const TX1 = u("d", 1), TX2 = u("d", 2), TX3 = u("d", 3)
+const TC1 = u("8", 1), TC2 = u("8", 2)
+const C1 = u("1", 1), C2 = u("1", 2)
+
+// ── seams (installed BEFORE any app module loads) ─────────────────────────────────────────────────────────────────────────
+const G = globalThis as any
+G.__R = { mem: null as MemClient | null, seat: null as string | null, ledger: 0, model: [] as string[], sms: [] as any[], terms: "on_file" as "on_file" | "none" | "broken" }
+G.__R.cookie = () => {
+  const m = G.__R.mem as MemClient
+  return Object.assign(m, { auth: { getUser: async () => ({ data: { user: G.__R.seat ? { id: G.__R.seat, email: "seat@example.test", user_metadata: {} } : null }, error: null }) } })
+}
+G.__R.ctx = () => {
+  const m = G.__R.mem as MemClient
+  const user = G.__R.seat ? (m.tables.users ?? []).find((r: Row) => r.id === G.__R.seat) : null
+  const agent = user ? (m.tables.agents ?? []).find((a: Row) => a.user_id === user.id) : null
+  return user
+    ? { isAuthenticated: true, userId: user.id, agentId: agent?.id ?? null, brokerageId: user.brokerage_id, userType: user.user_type, role: user.user_type, isImpersonating: false }
+    : { isAuthenticated: false, userId: "", agentId: null, brokerageId: null, userType: "", role: "", isImpersonating: false }
+}
+G.__R.terms_read = 0
+G.__R.structure = async () => {
+  G.__R.terms_read++
+  if (G.__R.terms === "none") throw new Error("[commission-resolver] No default commission structure found for brokerage x. Configure a default commission structure before running commission calculations.")
+  if (G.__R.terms === "broken") throw new Error("connection reset by peer")
+  return { grossRateDecimal: 0.0275, resolvedFrom: "brokerage_default", resolvedGrossRateDecimal: 0.0275 }
+}
+G.__R.leads = async (_svc: unknown, userId: string, agentId: string) => {
+  const m = G.__R.mem as MemClient
+  const led = (m.tables.teams ?? []).find((t: Row) => t.team_lead_id === userId)
+  const ag = (m.tables.agents ?? []).find((a: Row) => a.id === agentId)
+  return { ok: true, leads: !!led && !!ag && ag.team_id === led.id, ledTeamId: led?.id ?? null }
+}
+
+const LEDGER_STUB = [
+  "export async function ledgerSessionAction(_c, run){ globalThis.__R.ledger++; return run() }",
+  "export async function withActionLedger(_c, run){ globalThis.__R.ledger++; return run() }",
+  "export async function ledgerToolCall(_c, run){ return run() }",
+  "export function governanceRecord(){ return {} }; export async function recordNonAction(){ return null }; export function decisionRefFromRow(){ return null }",
+  "export function isAiIsaSystemSource(s){ return typeof s === 'string' && s.startsWith('ai_isa') }",
+  "export function settleDispatchResult(){ return { status: 'executed', outcome: 'ok' } }; export function replayDispatchResult(){ return { success: false } }",
+].join("\n")
+const BY_SPEC: Record<string, string> = {
+  "server-only": "export {}",
+  "next/cache": "export function revalidatePath(){}; export function revalidateTag(){}; export function unstable_noStore(){}; export function unstable_cache(f){ return f }",
+  "next/headers": "export async function headers(){ return new Map() }; export async function cookies(){ return { get(){}, getAll(){ return [] }, set(){}, delete(){} } }",
+  "@/lib/supabase/server": "export async function createClient(){ return globalThis.__R.cookie() }",
+  "@/lib/supabase/service": "export function createServiceClient(){ return globalThis.__R.mem }",
+  "@/lib/identity": "export const getAgentContext = async () => globalThis.__R.ctx()",
+  "@/lib/identity/get-agent-context": "export const getAgentContext = async () => globalThis.__R.ctx()",
+  "@/lib/kernel/action-ledger": LEDGER_STUB,
+  "@/lib/brokerage/get-default-commission-structure": "export async function getDefaultCommissionStructure(b){ return globalThis.__R.structure(b) }",
+  "@/lib/teams/team-scope": "export async function leadsAgentsTeam(s, u, a){ return globalThis.__R.leads(s, u, a) }",
+  "@/lib/transactions/role-guard": "export async function requireDealDesk(){ return { ok: true } }; export function agentsOnDeal(t){ return [t.agent_id, t.buyer_agent_id, t.seller_agent_id].filter(Boolean) }",
+  "@/lib/ai/generate": "export function bookedGenerateObject(){ return async (a) => { globalThis.__R.model.push(String(a?.prompt ?? '')); return { object: { requiredDocuments: [], optionalDocuments: [], upcomingDeadlines: [] } } } }",
+  "@/lib/ai/resolve-model": "export function resolveModel(m){ return m }",
+  "@/lib/ai/models": "export async function generateTextRouted(){ globalThis.__R.model.push('text'); return { text: '' } }",
+  "@/lib/ai": "export async function generateAIJSON(){ globalThis.__R.model.push('json'); return {} }",
+  "@/lib/kernel/write-sentinel": "export async function sentinelWrite(_a, run){ return typeof run === 'function' ? run() : { error: null } }",
+  "@/lib/integrations/resolve-esign-provider": "export async function resolveESignProviderForActor(){ return null }",
+  "@/lib/providers/dispatch": "export async function dispatchSms(p){ globalThis.__R.sms.push(p); return { success: false, providerKey: 'counted_seam', error: 'not sent (proof seam)' } }",
+  "@/lib/branding/resolve-brand-context": "export async function resolveBrandContext(){ return { agentName: 'Ann', displayName: 'Ann', brokerageName: 'Alpha Realty' } }",
+}
+const dataUrl = (code: string) => `data:text/javascript,${encodeURIComponent(code)}`
+function aliasPath(rel: string): string | null {
+  for (const c of [rel, `${rel}.ts`, `${rel}.tsx`, `${rel}/index.ts`, `${rel}/index.tsx`]) {
+    const p = join(ROOT, c)
+    if (existsSync(p) && !statSync(p).isDirectory()) return p
+  }
+  return null
+}
+registerHooks({
+  resolve(spec: string, ctx: any, next: any) {
+    if (BY_SPEC[spec] !== undefined) return { url: dataUrl(BY_SPEC[spec]), shortCircuit: true }
+    const aliased = spec.startsWith("@/") ? aliasPath(spec.slice(2)) : null
+    return aliased ? { url: pathToFileURL(aliased).href, shortCircuit: true } : next(spec, ctx)
+  },
+})
+const load = async (p: string): Promise<any> => { if (!existsSync(join(ROOT, p))) throw new Error(`${p} does not exist in ${ROOT}`); return import(pathToFileURL(join(ROOT, p)).href) }
+const tryLoad = async (p: string): Promise<any> => { try { return await quiet(() => load(p)) } catch (e) { console.log(`  · ${p} could not be loaded here: ${(e as Error)?.message?.slice(0, 200)}`); return {} } }
+const quiet = async <X,>(fn: () => Promise<X>): Promise<X> => {
+  const w = console.warn, e = console.error, l = console.log
+  console.warn = () => {}; console.error = () => {}; console.log = () => {}
+  try { return await fn() } finally { console.warn = w; console.error = e; console.log = l }
+}
+async function drive<X>(fn: () => Promise<X>): Promise<{ r: any; threw: string | null }> {
+  try { return { r: await quiet(fn), threw: null } } catch (e) { return { r: undefined, threw: (e as Error)?.message ?? String(e) } }
+}
+
+// ── the world ────────────────────────────────────────────────────────────────────────────────────────────────────────────
+const USERS: Row[] = [
+  { id: U_BROKER, brokerage_id: B1, user_type: "broker" },
+  { id: U_AG_A, brokerage_id: B1, user_type: "agent" },
+  { id: U_AG_B, brokerage_id: B1, user_type: "agent" },
+  { id: U_LEAD_A, brokerage_id: B1, user_type: "agent" }, // leads team A by the FACT (teams.team_lead_id), typed agent — the live shape
+  { id: U_LEAD_C, brokerage_id: B1, user_type: "team_lead" }, // leads ANOTHER team
+  { id: U_CO, brokerage_id: B1, user_type: "compliance_officer" },
+  { id: U_X, brokerage_id: B2, user_type: "broker" },
+  { id: U_TC, brokerage_id: B1, user_type: "tc" },
+  { id: U_TC2, brokerage_id: B1, user_type: "tc" },
+]
+const AGENTS: Row[] = [
+  { id: AG_A, user_id: U_AG_A, brokerage_id: B1, team_id: TEAM_A },
+  { id: AG_B, user_id: U_AG_B, brokerage_id: B1, team_id: TEAM_C },
+  { id: AG_LEAD_A, user_id: U_LEAD_A, brokerage_id: B1, team_id: TEAM_A },
+  { id: AG_LEAD_C, user_id: U_LEAD_C, brokerage_id: B1, team_id: TEAM_C },
+  { id: AG_X, user_id: U_X, brokerage_id: B2, team_id: null },
+]
+function world(extra: Record<string, Row[]> = {}): MemClient {
+  return memSupabase({
+    users: USERS.map((r) => ({ ...r })), agents: AGENTS.map((r) => ({ ...r })),
+    brokerages: [{ id: B1, state: "FL" }, { id: B2, state: "TX" }], global_settings: [],
+    teams: [{ id: TEAM_A, brokerage_id: B1, team_lead_id: U_LEAD_A }, { id: TEAM_C, brokerage_id: B1, team_lead_id: U_LEAD_C }],
+    buyer_broker_agreements: [
+      { id: BBA_A, brokerage_id: B1, agent_id: AG_A, buyer_contact_id: C1, status: "active", cancelled_at: null, cancelled_by: null, cancellation_reason: null },
+      { id: BBA_X, brokerage_id: B2, agent_id: AG_X, buyer_contact_id: C2, status: "active", cancelled_at: null, cancelled_by: null, cancellation_reason: null },
+    ],
+    transactions: [
+      { id: TX1, brokerage_id: B1, agent_id: AG_A, coordinator_id: null, status: "active", stage: "UNDER_CONTRACT", property_state: "TX", contact_id: null, buyer_contact_id: null, seller_contact_id: null },
+      { id: TX2, brokerage_id: B1, agent_id: AG_A, coordinator_id: null, status: "active", stage: "UNDER_CONTRACT", property_state: null, contact_id: null, buyer_contact_id: null, seller_contact_id: null },
+      { id: TX3, brokerage_id: B2, agent_id: AG_X, coordinator_id: null, status: "active", stage: "UNDER_CONTRACT", property_state: null, contact_id: null, buyer_contact_id: null, seller_contact_id: null },
+    ],
+    transaction_coordinators: [{ id: TC1, brokerage_id: B1, user_id: U_TC, is_active: true }, { id: TC2, brokerage_id: B1, user_id: U_TC2, is_active: true }],
+    transaction_assignments: [{ id: u("9", 1), brokerage_id: B1, transaction_id: TX1, coordinator_id: TC1, is_primary: true }],
+    user_role_assignments: [], transaction_documents: [], state_compliance_requirements: [],
+    contacts: [], listing_agreements: [], offers: [], compliance_events: [], communication_compliance_log: [], sms_presets: [], marketing_campaigns: [],
+    ...extra,
+  }, { uuidIds: true, stampCreatedAt: true })
+}
+function fresh(seat: string | null, extra: Record<string, Row[]> = {}) { G.__R.mem = world(extra); G.__R.seat = seat; G.__R.ledger = 0; G.__R.model = []; G.__R.sms = []; G.__R.terms = "on_file"; G.__R.terms_read = 0 }
+const T = (t: string): Row[] => (G.__R.mem as MemClient).tables[t] ?? []
+
+const NET = { salePrice: 500000, mortgagePayoff: 200000, titleEscrowFees: 3000, includeTransferTax: "no" }
+const lineOf = (o: any, k: string) => o?.lines?.find((l: any) => l.key === k)?.amount
+
+// ═══ §A — D02 ═══════════════════════════════════════════════════════════════════════════════════════════════════════════
+async function sectionA() {
+  section("§A · D02 — who prepares the seller net sheet, and from which figures")
+  const A = await tryLoad("lib/calculators/artifact.ts")
+  if (typeof A.computeInternalSellerNet !== "function") { check("D02 computeInternalSellerNet is loadable", false); return }
+  let loads = 0
+  const onFile = async () => { loads++; return { listingRatePct: 2.75, flatAmount: null, label: "2.75% — the brokerage's default commission structure" } }
+  const none = async () => { loads++; return null }
+  const S = (userType: string) => ({ userId: U_AG_A, brokerageId: B1, userType })
+
+  // positives — the preparers
+  const ag = await A.computeInternalSellerNet({ inputs: NET }, S("agent"), { loadAgreedCommission: onFile })
+  check("W157-D02 POS: the AGENT prices from the term on file — basis brokerage_agreement, 2.75% of $500,000 = $13,750",
+    ag.success && ag.outcome.ok && lineOf(ag.outcome, "listingCommission") === 13750 && ag.outcome.assumptions.some((a: any) => a.basis === "brokerage_agreement"), ag)
+  const lead = await A.computeInternalSellerNet({ inputs: NET }, S("team_lead"), { loadAgreedCommission: onFile })
+  const oversight = await Promise.all(["broker", "broker_owner", "broker_admin", "admin", "compliance_officer"].map((t) => A.computeInternalSellerNet({ inputs: NET }, S(t), { loadAgreedCommission: onFile })))
+  check("W157-D02 POS: the team LEAD and authorized OVERSIGHT (broker, broker_owner, broker_admin, admin, compliance_officer) may prepare it",
+    lead.success && oversight.every((r: any) => r.success && r.outcome.ok), [lead.success, oversight.map((r: any) => r.success)])
+  let assignCalls = 0
+  const assigned = async (a: any) => { assignCalls++; return { ok: true, assigned: a.transactionId === TX1 && a.userId === U_TC } }
+  const tc = await A.computeInternalSellerNet({ inputs: NET, transactionId: TX1 }, { userId: U_TC, brokerageId: B1, userType: "tc" }, { loadAgreedCommission: onFile, isAssignedToDeal: assigned })
+  check("W157-D02 POS (red at base): an EXPLICITLY ASSIGNED TC prepares the net sheet for ITS deal ($13,750 from the term on file)",
+    tc.success === true && tc.outcome?.ok && lineOf(tc.outcome, "listingCommission") === 13750 && assignCalls === 1, tc)
+
+  // negatives — who may not
+  const before = loads
+  const tcNoDeal = await A.computeInternalSellerNet({ inputs: NET }, { userId: U_TC, brokerageId: B1, userType: "tc" }, { loadAgreedCommission: onFile, isAssignedToDeal: assigned })
+  const tcOther = await A.computeInternalSellerNet({ inputs: NET, transactionId: TX1 }, { userId: U_TC2, brokerageId: B1, userType: "tc" }, { loadAgreedCommission: onFile, isAssignedToDeal: assigned })
+  const tcBroken = await A.computeInternalSellerNet({ inputs: NET, transactionId: TX1 }, { userId: U_TC, brokerageId: B1, userType: "tc" }, { loadAgreedCommission: onFile, isAssignedToDeal: async () => ({ ok: false, error: "read refused" }) })
+  check("W157-D02 NEG: a TC with NO deal named, a TC NOT assigned to the deal, and a TC whose assignment cannot be read are refused — the terms are never read",
+    tcNoDeal.success === false && tcOther.success === false && /not assigned/i.test(tcOther.error) && tcBroken.success === false && loads === before, { tcNoDeal, tcOther, tcBroken, loads, before })
+  const seats = ["vendor", "contact", "lender", "isa", "support", "system", ""]
+  const refused = await Promise.all(seats.map((t) => A.computeInternalSellerNet({ inputs: NET }, S(t), { loadAgreedCommission: onFile })))
+  const anon = await A.computeInternalSellerNet({ inputs: NET }, { userId: null, brokerageId: null, userType: null }, { loadAgreedCommission: onFile })
+  check("W157-D02 NEG: a vendor, contact, lender-typed, ISA, support, system or typeless seat and a signed-out caller are refused WITHOUT the terms being read",
+    refused.every((r: any) => r.success === false) && anon.success === false && loads === before, refused.map((r: any) => r.success))
+
+  // the figures — no term on file
+  const scen = await A.computeInternalSellerNet({ inputs: { ...NET, listingCommissionPct: 5 } }, S("agent"), { loadAgreedCommission: none })
+  const sa = scen.outcome?.assumptions?.find((a: any) => a.key === "listingCommissionPct")
+  check("W157-D02 POS (red at base): NO term on file + an entered 5% → priced as a LABELLED scenario input ($25,000; basis scenario_input; the note says it is not a contractual term)",
+    scen.success && scen.outcome.ok && lineOf(scen.outcome, "listingCommission") === 25000 && sa?.basis === "scenario_input" && /scenario/i.test(sa?.display ?? "") && scen.outcome.notes.some((n: string) => /not a contractual term/.test(n)), scen)
+  const blank = await A.computeInternalSellerNet({ inputs: NET }, S("agent"), { loadAgreedCommission: none })
+  const blob = JSON.stringify(blank)
+  check("W157-D02 NEG (red at base): NO term on file and NOTHING entered → the engine asks ('No commission term is on file — enter … as a scenario input'); no amount, no 6% ($30,000) anywhere",
+    blank.success === true && blank.outcome?.ok === false && blank.outcome.missing.some((m: any) => m.key === "listing_commission" && /No commission term is on file/.test(m.message)) && !/30000/.test(blob), blank)
+  const ignored = await A.computeInternalSellerNet({ inputs: { ...NET, listingCommissionPct: 6 } }, S("agent"), { loadAgreedCommission: onFile })
+  check("W157-D02 NEG: with a term ON FILE an entered figure never displaces it (2.75% → $13,750, not 6% → $30,000), and the sheet says so",
+    ignored.success && lineOf(ignored.outcome, "listingCommission") === 13750 && ignored.outcome.notes.some((n: string) => /term on file was used/.test(n)), ignored)
+  const broken = await A.computeInternalSellerNet({ inputs: { ...NET, listingCommissionPct: 5 } }, S("agent"), { loadAgreedCommission: async () => { throw new Error("connection reset by peer") } })
+  check("W157-D02 NEG: a term that could not be READ (not 'none on file') refuses — fail closed, the scenario figure is NOT used", broken.success === false && /could not be read/.test(broken.error), broken)
+  if (typeof A.agreedCommissionOnFile === "function") {
+    const n = await A.agreedCommissionOnFile(B1, async () => { throw new Error("[commission-resolver] No default commission structure found for brokerage b") })
+    const y = await A.agreedCommissionOnFile(B1, async () => ({ grossRateDecimal: 0.03 }))
+    let rethrew = false; try { await A.agreedCommissionOnFile(B1, async () => { throw new Error("connection reset") }) } catch { rethrew = true }
+    check("D02 agreedCommissionOnFile: the resolver's 'nothing configured' refusal → null (none on file); a term → 3%; any other failure is re-thrown (POSITIVE CONTROL for the fail-closed arm)", n === null && y?.listingRatePct === 3 && rethrew, { n, y, rethrew })
+  } else check("D02 agreedCommissionOnFile exists (absent at base)", false)
+
+  // the door, end to end
+  const calc = await tryLoad("app/actions/calculators.ts")
+  if (typeof calc.calculateSellerNet === "function") {
+    const base = { homeValue: 500000, mortgageBalance: 200000, location: "Miami", state: "FL", brokerageId: B1, titleEscrowFees: 3000, transferTaxAmount: 0 }
+    fresh(U_AG_A); G.__R.terms = "none"
+    const d1 = await drive(() => calc.calculateSellerNet({ ...base, listingCommissionPct: 5 }))
+    check("W157-D02 DOOR POS (red at base): calculateSellerNet with NO structure configured and a 5% scenario → success; the assumption is labelled a scenario input",
+      d1.r?.success === true && JSON.stringify(d1.r).includes("25000") && (d1.r.assumptions ?? []).some((a: any) => a.basis === "scenario_input"), d1)
+    fresh(U_AG_A); G.__R.terms = "none"
+    const d2 = await drive(() => calc.calculateSellerNet(base))
+    check("W157-D02 DOOR NEG: …with nothing entered it refuses and ASKS for the figure — no guessed commission", d2.r?.success === false && /No commission term is on file/.test(d2.r?.error ?? "") && !/30000/.test(JSON.stringify(d2.r)), d2)
+    fresh(U_AG_A)
+    const d3 = await drive(() => calc.calculateSellerNet({ ...base, listingCommissionPct: 6 }))
+    check("D02 DOOR POS (control): with the structure on file the door prices 2.75% → $13,750 from the term, one terms read", d3.r?.success === true && JSON.stringify(d3.r).includes("13750") && G.__R.terms_read === 1, d3)
+    fresh(U_TC)
+    const d4 = await drive(() => calc.calculateSellerNet({ ...base, transactionId: TX1 }))
+    fresh(U_TC2)
+    const d5 = await drive(() => calc.calculateSellerNet({ ...base, transactionId: TX1 }))
+    check("W157-D02 DOOR (red at base): the ASSIGNED TC prices TX1 through the real assignment reader; the TC NOT assigned to TX1 is refused with 0 terms reads",
+      d4.r?.success === true && d5.r?.success === false && /not assigned/i.test(d5.r?.error ?? "") && G.__R.terms_read === 0, { d4: d4.r?.success ?? d4.threw, d5: d5.r ?? d5.threw })
+    fresh(U_X)
+    const d6 = await drive(() => calc.calculateSellerNet({ ...base, brokerageId: B1 }))
+    check("D02 DOOR NEG: another tenant's seat naming this brokerage is refused (the session's tenant, never the body's)", d6.r?.success === false, d6.r)
+  } else check("D02 calculateSellerNet is loadable", false)
+
+  // the assignment fact (the ONE deal roster reader)
+  const W = await tryLoad("lib/auth/deal-work-ownership.ts")
+  if (typeof W.loadDealWorkAccess === "function") {
+    fresh(null)
+    const m = G.__R.mem
+    const a1 = await W.loadDealWorkAccess(m, { userId: U_TC, brokerageId: B1, userType: "tc", transactionId: TX1 })
+    const a2 = await W.loadDealWorkAccess(m, { userId: U_TC2, brokerageId: B1, userType: "tc", transactionId: TX1 })
+    check("W157-D02 (absent at base): loadDealWorkAccess reports the EXPLICIT assignment — the assigned TC true; a bare `tc` seat false (POSITIVE CONTROL: it still holds the assisting_tc ROLE, so the role alone could not tell them apart)",
+      a1.ok && a1.assignedTc === true && a2.ok && a2.assignedTc === false && a2.access.roles.includes("assisting_tc"), { a1: a1.assignedTc, a2: a2.assignedTc, roles: a2.access?.roles })
+  }
+}
+
+// ═══ §B — D03 ═══════════════════════════════════════════════════════════════════════════════════════════════════════════
+async function sectionB() {
+  section("§B · D03 — one verified canonical brokerage state; the property's state decides forms")
+  const S = await tryLoad("lib/brokerage/get-brokerage-settings.ts")
+  if (typeof S.decideCanonicalBrokerageState !== "function") { check("W157-D03 the canonical reader exists (absent at base)", false); }
+  else {
+    const d = S.decideCanonicalBrokerageState
+    const clean = d({ record: "fl", primaryState: "FL", complianceStateCode: null })
+    const clash = d({ record: "FL", primaryState: "GA", complianceStateCode: "Georgia" })
+    const settingsOnly = d({ record: null, primaryState: "TX", complianceStateCode: "TX" })
+    const settingsClash = d({ record: null, primaryState: "TX", complianceStateCode: "NM" })
+    const nothing = d({ record: null, primaryState: null, complianceStateCode: null })
+    const err = d({ record: "FL", primaryState: null, complianceStateCode: null, readError: "permission denied" })
+    check("W157-D03 POS: record + agreeing settings → FL from the account record, no flag", clean.state === "FL" && clean.source === "brokerage_record" && !clean.inconsistent && clean.flag === null, clean)
+    check("W157-D03 NEG: record FL vs settings GA → the account record (FL) is canonical, the answer is INCONSISTENT and the flag names BOTH values — never a silent pick",
+      clash.state === "FL" && clash.inconsistent && /FL/.test(clash.flag ?? "") && /GA/.test(clash.flag ?? "") && clash.candidates.length === 3, clash)
+    check("W157-D03: no account state + one agreeing settings value → that value, labelled source 'settings' and flagged for verification", settingsOnly.state === "TX" && settingsOnly.source === "settings" && /verified/.test(settingsOnly.flag ?? ""), settingsOnly)
+    check("W157-D03 NEG: no account state + DISAGREEING settings → NO state is picked (null, inconsistent, flagged)", settingsClash.state === null && settingsClash.inconsistent && /no state was picked/.test(settingsClash.flag ?? ""), settingsClash)
+    check("D03: nothing anywhere → null, no flag; a refused account read → null with the error (nothing assumed)", nothing.state === null && nothing.flag === null && err.state === null && err.readError === "permission denied", { nothing, err })
+    fresh(null, { global_settings: [{ brokerage_id: B1, additional_settings: { primary_state: "GA", compliance_levels: { state_code: "GA" } } }] })
+    const live = await quiet(() => S.readCanonicalBrokerageState(B1, { client: G.__R.mem }))
+    const other = await quiet(() => S.readCanonicalBrokerageState(B2, { client: G.__R.mem }))
+    check("W157-D03 DRIVEN reader: B1 (record FL, settings GA) reads FL + inconsistent; B2 (record TX, no settings) reads TX clean — each tenant's own rows",
+      live.state === "FL" && live.inconsistent === true && other.state === "TX" && other.inconsistent === false, { live, other })
+    const refusing = { from: (t: string) => ({ select: () => ({ eq: () => ({ maybeSingle: async () => (t === "brokerages" ? { data: null, error: { message: "permission denied" } } : { data: null, error: null }) }) }) }) }
+    const r = await quiet(() => S.readCanonicalBrokerageState(B1, { client: refusing }))
+    check("D03 FAIL CLOSED: a refused brokerages read is reported (readError), never read as 'no state'", r.state === null && /permission denied/.test(r.readError ?? ""), r)
+    const j1 = S.resolveTransactionJurisdiction({ propertyState: "Texas", brokerage: live })
+    const j2 = S.resolveTransactionJurisdiction({ propertyState: null, brokerage: live })
+    const j3 = S.resolveTransactionJurisdiction({ propertyState: null, brokerage: nothing })
+    check("W157-D03 POS: the PROPERTY's state decides (Texas → TX over the brokerage's FL, no flag); with none, the brokerage's canonical state is used AND labelled (with its inconsistency); with neither, null",
+      j1.state === "TX" && j1.source === "property" && j1.flag === null && j2.state === "FL" && j2.source === "brokerage_account" && /GA/.test(j2.flag ?? "") && j3.state === null, { j1, j2, j3 })
+  }
+
+  // the forms door, driven
+  const R = await tryLoad("app/actions/ai-contract-review.ts")
+  if (typeof R.generateDocumentChecklist === "function") {
+    fresh(U_AG_A)
+    const c1 = await drive(() => R.generateDocumentChecklist({ transactionId: TX1, transactionType: "purchase", state: "FL" }))
+    check("W157-D03 FORMS POS (red at base): a deal whose PROPERTY is in TX gets a TX checklist even when the browser claims FL",
+      c1.r?.success === true && G.__R.model.length === 1 && /transaction in TX\./.test(G.__R.model[0]) && !/transaction in FL\./.test(G.__R.model[0]), { r: c1.r ?? c1.threw, prompt: G.__R.model[0]?.slice(0, 120) })
+    fresh(U_AG_A, { brokerages: [{ id: B1, state: null }, { id: B2, state: "TX" }] })
+    const c2 = await drive(() => R.generateDocumentChecklist({ transactionId: TX2, transactionType: "purchase", state: "FL" }))
+    check("W157-D03 FORMS NEG (red at base): no property state and no brokerage state → refused BEFORE the model (0 calls) — the browser's FL is never used",
+      c2.r?.success === false && /no property state/i.test(c2.r?.error ?? "") && G.__R.model.length === 0, { r: c2.r ?? c2.threw, model: G.__R.model.length })
+    fresh(U_AG_A)
+    const c3 = await drive(() => R.generateDocumentChecklist({ transactionId: TX2, transactionType: "purchase" }))
+    check("D03 FORMS: no property state → the brokerage's canonical state (FL) is used, server-side", c3.r?.success === true && /transaction in FL\./.test(G.__R.model[0] ?? ""), { r: c3.r ?? c3.threw })
+  } else check("D03 generateDocumentChecklist is loadable", false)
+
+  // source rules (comment-stripped)
+  const routed = ["lib/compliance-rules/state-fair-housing.ts", "lib/kernel/milestone-calendar-bridge.ts", "lib/kernel/law-rule-healing.ts", "lib/offers/closing-cost-accuracy.ts", "app/actions/buyer-closing-costs.ts", "app/actions/documents.ts"]
+  const own = /from\(\s*["']brokerages["']\s*\)\s*\.select\(\s*["']state["']\s*\)/
+  const ownReaders = routed.filter((f) => own.test(stripComments(raw(f)).replace(/\s+/g, " ")))
+  check(`W157-D03 NEG (red at base): none of the ${routed.length} routed callers reads brokerages.state on its own — each asks the canonical reader (${routed.length - ownReaders.length}/${routed.length})`,
+    ownReaders.length === 0 && routed.every((f) => /readCanonicalBrokerageState|dealJurisdiction/.test(stripComments(raw(f)))), ownReaders)
+  check("…POSITIVE CONTROL: the rule catches the old spelling (multi-line select)", own.test(`svc .from("brokerages") .select("state") .eq("id", b)`))
+  const mcb = stripComments(raw("lib/kernel/milestone-calendar-bridge.ts"))
+  check("W157-D03 NEG (red at base): the calendar bridge no longer picks `brokerages.state ?? settings.primary_state` silently", !/\?\?\s*settings\.primary_state/.test(mcb) && /readCanonicalBrokerageState/.test(mcb))
+  check("…POSITIVE CONTROL", /\?\?\s*settings\.primary_state/.test("state: (b?.state ?? null) ?? settings.primary_state,"))
+  const client = stripComments(raw("app/dashboard/transactions/[id]/transaction-detail-client.tsx"))
+  check("W157-D03 NEG (red at base): the deal page no longer fills a missing state with a hard-coded 'FL'", !/\|\|\s*['"]FL['"]/.test(client))
+  check("…POSITIVE CONTROL", /\|\|\s*['"]FL['"]/.test("return m?.[1] || 'FL'"))
+  const idx = raw("lib/brokerage/index.ts")
+  check("W157-D03: the duplicate reader file is gone and its tombstone names the survivor at lib/brokerage/get-brokerage-settings.ts (CLAUDE.md §1)",
+    !existsSync(join(ROOT, "lib/brokerage/get-required-state.ts")) && /TOMBSTONE[\s\S]{0,600}readCanonicalBrokerageState at\s*\/\/?\s*lib\/brokerage\/get-brokerage-settings\.ts|TOMBSTONE[\s\S]{0,600}readCanonicalBrokerageState at[\s\S]{0,40}lib\/brokerage\/get-brokerage-settings\.ts/.test(idx) && !/from "\.\/get-required-state"/.test(stripComments(idx)))
+}
+
+// ═══ §C — D10 ═══════════════════════════════════════════════════════════════════════════════════════════════════════════
+async function sectionC() {
+  section("§C · D10 — one agent cannot cancel another agent's buyer agreement")
+  const M = await tryLoad("app/actions/buyer-broker-agreements.ts")
+  if (typeof M.cancelBBAAction !== "function") { check("D10 cancelBBAAction is loadable", false); return }
+  const cancel = async (seat: string, id = BBA_A) => { fresh(seat); const r = await drive(() => M.cancelBBAAction({ agreementId: id, reason: "Buyer withdrew in writing" })); const row = T("buyer_broker_agreements").find((x) => x.id === id); return { r: r.r ?? r.threw, status: row?.status, by: row?.cancelled_by, ledger: G.__R.ledger } }
+  const own = await cancel(U_AG_A)
+  check("W157-D10 POS: the agreement's OWN agent cancels it — status cancelled, cancelled_by the agent, one LEGAL receipt", own.r?.ok === true && own.status === "cancelled" && own.by === U_AG_A && own.ledger === 1, own)
+  const other = await cancel(U_AG_B)
+  check("W157-D10 NEG (red at base): ANOTHER agent of the same brokerage is refused — the row stays active, no receipt claimed", other.r?.ok === false && /another agent/.test(other.r?.error ?? "") && other.status === "active" && other.by === null && other.ledger === 0, other)
+  const otherLead = await cancel(U_LEAD_C)
+  check("W157-D10 NEG (red at base): the lead of ANOTHER team (seat team_lead) is refused — leading a team is not leading this agent", otherLead.r?.ok === false && otherLead.status === "active" && otherLead.ledger === 0, otherLead)
+  const lead = await cancel(U_LEAD_A)
+  check("W157-D10 POS: the lead of the agent's OWN team (by the teams.team_lead_id fact, seat typed agent) may cancel", lead.r?.ok === true && lead.status === "cancelled", lead)
+  const broker = await cancel(U_BROKER)
+  check("W157-D10 POS: brokerage oversight (broker) may cancel", broker.r?.ok === true && broker.status === "cancelled", broker)
+  const co = await cancel(U_CO)
+  check("D10 NEG: a compliance officer does not cancel a client's contract (refused at the seat roster)", co.r?.ok === false && co.status === "active", co)
+  const xt = await cancel(U_X, BBA_A)
+  check("W157-D10 NEG: another TENANT's broker naming this agreement gets 'not found' and writes nothing", xt.r?.ok === false && xt.status === "active", xt)
+  const xo = await cancel(U_AG_A, BBA_X)
+  check("D10 NEG: this tenant's agent naming another tenant's agreement — not found, that row untouched", xo.r?.ok === false && T("buyer_broker_agreements").find((x) => x.id === BBA_X)?.status === "active", xo)
+  const G2 = await tryLoad("lib/buyer-broker/gate.ts")
+  if (typeof G2.buyerAgreementCancelDecision === "function") {
+    const ov = new Set(["broker", "broker_owner", "broker_admin", "admin"])
+    const f = (o: any) => G2.buyerAgreementCancelDecision({ sameTenantRowFound: true, isAgreementAgent: false, userType: "agent", leadsAgreementAgentsTeam: false, ...o }, ov)
+    check("D10 PURE rule: own agent / oversight / own team lead → allowed; anyone else and a missing row → refused", f({ isAgreementAgent: true }).ok && f({ userType: "broker" }).ok && f({ leadsAgreementAgentsTeam: true }).ok && !f({}).ok && !f({ userType: "team_lead" }).ok && !f({ sameTenantRowFound: false, isAgreementAgent: true }).ok)
+  } else check("W157-D10 the cancel decision exists (absent at base)", false)
+
+  // the PostgREST door — m1180 (text; not applied)
+  const mig = stripComments(raw("supabase/migrations/m1180-one-agent-cannot-write-another-agents-buyer-agreement.sql").replace(/--[^\n]*/g, ""))
+  const narrows = (sql: string) => {
+    const m = /ALTER POLICY bba_tenant_write ON public\.buyer_broker_agreements\s+USING\s*\(([\s\S]*?)\)\s*WITH CHECK\s*\(([\s\S]*)\)\s*;/.exec(sql)
+    if (!m) return false
+    const arm = (s: string) => /'agent'::text/.test(s) && /agent_id\s*=\s*public\.current_user_agent_id\(\)/.test(s) && /public\.agent_team_id\(agent_id\)\s*=\s*public\.current_user_led_team_id\(\)/.test(s) && !/'team_lead'::text,\s*'agent'::text\]\)\)\)\)\s*$/.test(s.trim())
+    return arm(m[1]) && arm(m[2])
+  }
+  check("W157-D10 (absent at base): m1180 narrows bba_tenant_write — an agent / team_lead seat writes only its own agreement or its led team's, in USING and in WITH CHECK", narrows(mig))
+  const m781 = raw("supabase/migrations/m781-legacy-superadmin-user-type-arms-leave-the-live-policies.sql")
+  const m781stmt = /ALTER POLICY bba_tenant_write[\s\S]*?;\n/.exec(m781)?.[0] ?? ""
+  check("…POSITIVE CONTROL: m781's statement (any agent, any row of the tenant) FAILS the rule", m781stmt.length > 0 && !narrows(m781stmt))
+}
+
+// ═══ §D — D11 ═══════════════════════════════════════════════════════════════════════════════════════════════════════════
+async function sectionD() {
+  section("§D · D11 — a signed agreement supports servicing texts, not campaign texts")
+  const CC = await tryLoad("lib/kernel/communication-compliance.ts")
+  const contact = { id: C1, brokerage_id: B1, tcpa_consent: false, dnc_status: false, sms_opt_out: false, call_stop_flag: false, phone_opt_out: false, email_opt_out: false, opt_out_channels: [], state: "FL", status: "active" }
+  const repr = { contacts: [contact] }
+  const gate = async (purpose: string | undefined, withRep = true) => {
+    fresh(null, withRep ? repr : { contacts: [contact], buyer_broker_agreements: [] })
+    return (await drive(() => CC.evaluateOutboundCompliance({ contact, channel: "sms", content: "Hi", actorContext: { brokerageId: B1, actorType: "system" }, ...(purpose ? { channelPurpose: purpose } : {}) }))).r
+  }
+  if (typeof CC.evaluateOutboundCompliance === "function") {
+    const camp = await gate("campaign"), upd = await gate("update"), conv = await gate("conversation"), tr = await gate("transactional")
+    check("W157-D11 NEG: a represented contact (active buyer agreement) with NO consent — a CAMPAIGN text is blocked (no_tcpa_consent)", camp?.allowed === false && camp?.primaryReason === "no_tcpa_consent", camp)
+    check("W157-D11 POS: …while a SERVICING text (update / conversation / transactional) to the same contact is still cleared by the representation", upd?.allowed === true && conv?.allowed === true && tr?.allowed === true, [upd?.allowed, conv?.allowed, tr?.allowed])
+    const none = await gate("update", false)
+    check("D11 POSITIVE CONTROL: with NO representation the same servicing text is blocked — the representation is what cleared it", none?.allowed === false, none)
+  } else check("D11 evaluateOutboundCompliance is loadable", false)
+
+  // the campaign path: the bundle's SMS preset → dispatchSms (counted seam)
+  const P = await tryLoad("lib/sms/orchestrate-sms-preset-send.ts")
+  if (typeof P.orchestrateSmsPresetSend === "function") {
+    fresh(null, { ...repr, sms_presets: [{ id: u("5", 1), brokerage_id: B1, name: "Spring push", body: "Hi {{first_name}}, homes are moving!", is_active: true }] })
+    await drive(() => P.orchestrateSmsPresetSend({ brokerageId: B1, presetId: u("5", 1), contactId: C1, toPhone: "+13055550100", systemSource: "crm_contact_bundle_send" }))
+    const sent = G.__R.sms[0]
+    // the purpose dispatchSms hands the gate = the REAL channelPurposeFor (lib/providers/dispatch.ts, loaded by path — only its
+    // `@/lib/providers/dispatch` specifier is the counted seam above) applied to the params the preset sender passed.
+    const DISP = await tryLoad("lib/providers/dispatch.ts")
+    const purposeAtGate = typeof DISP.channelPurposeFor === "function" && sent ? DISP.channelPurposeFor(sent) : null
+    check("W157-D11 NEG (red at base): the campaign bundle's SMS preset states channelPurpose 'campaign' to dispatchSms (unstated, 'crm_contact_bundle_send' inferred to 'conversation')",
+      G.__R.sms.length === 1 && sent?.channelPurpose === "campaign", { sent: sent && { channelPurpose: sent.channelPurpose, systemSource: sent.systemSource }, purposeAtGate })
+    if (typeof CC.evaluateOutboundCompliance === "function") {
+      const atGate = await gate(purposeAtGate)
+      check("W157-D11 NEG (red at base): …so at the dispatch gate the signed agreement does NOT clear that campaign text for an unconsented contact", atGate?.allowed === false, { purposeAtGate, atGate })
+    }
+  } else check("D11 orchestrateSmsPresetSend is loadable", false)
+
+  // dispatchSms passes the purpose INTO the gate (ALREADY TRUE at base) — stripped source, with a control
+  const disp = stripComments(raw("lib/providers/dispatch.ts"))
+  const smsBody = (() => { const i = disp.indexOf("export async function dispatchSms("); const j = disp.indexOf("\nexport ", i + 10); return i < 0 ? "" : disp.slice(i, j) })()
+  const passes = (s: string) => /evaluateOutboundCompliance\(\{[\s\S]{0,400}channel:\s*"sms"[\s\S]{0,300}channelPurpose:\s*channelPurposeFor\(params\)/.test(s)
+  check("W157-D11 (ALREADY TRUE at base): dispatchSms hands evaluateOutboundCompliance the send's purpose (channelPurpose: channelPurposeFor(params))", passes(smsBody))
+  check("…POSITIVE CONTROL: a call without the purpose fails the rule", !passes(`evaluateOutboundCompliance({ contact: recipient, channel: "sms", content: params.message, actorContext: {} })`))
+  const vd = stripComments(raw("lib/voicedrop/orchestrate-voicedrop-send.ts"))
+  check("W157-D11 NEG (red at base): the bundle's ringless voicemail (a call) states channelPurpose 'campaign' to the kernel gate", /evaluateOutbound\(\{[\s\S]{0,500}channelPurpose:\s*"campaign"/.test(vd))
+  const ar = stripComments(raw("lib/kernel/compliance/active-representation.ts"))
+  check("D11: the servicing purposes the representation may cover are exactly conversation, update, transactional — never campaign", /REPRESENTATION_SERVICING_PURPOSES[^=]*=\s*new Set<ChannelPurpose>\(\["conversation", "update", "transactional"\]\)/.test(ar))
+}
+
+async function main() {
+  console.log(`wave157-r1-guard — tree: ${ROOT}`)
+  await sectionA()
+  await sectionB()
+  await sectionC()
+  await sectionD()
+  console.log(`\n${passed} passed, ${failed} failed`)
+  if (failed) { console.log("FAILED:"); for (const f of fails) console.log(`  - ${f}`) }
+  console.log(failed === 0 ? "WAVE157_R1_PASS" : "WAVE157_R1_FAIL")
+  console.log("BLIND SPOTS: in-memory data only (SIMULATED); m1180 checked as text, not applied; dispatchSms not driven end to end (pass-through is a source rule) and the wire TCPA gate is not exercised; live state disagreement not re-measured; office-address state readers not routed; no deal-scoped page yet passes transactionId to the net sheet (the TC path is the door's).")
+  process.exit(failed === 0 ? 0 : 1)
+}
+main().catch((e) => { console.error(e); process.exit(1) })

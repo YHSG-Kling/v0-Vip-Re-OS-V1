@@ -1624,9 +1624,11 @@ export function TransactionDetailClient({
 
   // ─── CONTRACT REVIEW HANDLERS ─────────────────────────────────────────────────
 
+  // WAVE 157 (157R.1, ruling D03): a claim only — the server reads the deal's property state (else the brokerage's canonical
+  // state) and refuses when neither is on file. The hard-coded 'FL' fallback that stood here is gone: never a guessed state.
   const getState = () => transaction.property_state || (() => {
     const m = (transaction.property_address || '').split(',').pop()?.trim().match(/\b([A-Z]{2})\b/)
-    return m?.[1] || 'FL'
+    return m?.[1] || null
   })()
 
   const handleReviewDocuments = async () => {

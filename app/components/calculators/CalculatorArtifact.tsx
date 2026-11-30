@@ -166,7 +166,7 @@ export function CalculatorArtifact(p: CalculatorArtifactProps) {
               {outcome.assumptions.map((a) => (
                 <li key={a.key}>
                   <span className="font-medium">{a.label}:</span> {a.display}{" "}
-                  <span className="text-xs text-muted-foreground">({a.basis === "you_entered" ? "you entered" : a.basis === "you_entered_estimate" ? "your estimate" : a.basis === "cited_source" ? "cited source" : a.basis === "not_included" ? "not included" : "agreement"})</span>
+                  <span className="text-xs text-muted-foreground">({a.basis === "you_entered" ? "you entered" : a.basis === "you_entered_estimate" ? "your estimate" : a.basis === "cited_source" ? "cited source" : a.basis === "not_included" ? "not included" : a.basis === "scenario_input" ? "scenario input" : a.basis === "property_record" ? "property record" : "agreement"})</span>
                   {a.source && <span className="block text-xs text-muted-foreground"><a className="underline" href={a.source.url} target="_blank" rel="noopener noreferrer">{a.source.citation}</a> — read {a.source.retrievedOn}. {a.source.caveats}</span>}
                 </li>
               ))}

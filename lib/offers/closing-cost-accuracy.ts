@@ -46,6 +46,17 @@ import { financingKindFor } from "@/lib/compliance/checklist-dimensions"
 
 type Svc = SupabaseClient<any, any, any>
 
+/** WAVE 157 (lane 157R.1, ruling D03): a deal's region — the PROPERTY's state, else the brokerage's ONE canonical state
+ *  (lib/brokerage/get-brokerage-settings.ts resolveTransactionJurisdiction / readCanonicalBrokerageState), read on THIS
+ *  client. A brokerage fallback that is inconsistent or unverified is logged with its flag; nothing is guessed. */
+async function dealJurisdiction(svc: Svc, propertyState: unknown, brokerageId: string): Promise<string | null> {
+  if (normalizeStateCode(typeof propertyState === "string" ? propertyState : null)) return normalizeStateCode(propertyState as string)
+  const { readCanonicalBrokerageState, resolveTransactionJurisdiction } = await import("@/lib/brokerage/get-brokerage-settings")
+  const j = resolveTransactionJurisdiction({ propertyState: null, brokerage: await readCanonicalBrokerageState(brokerageId, { client: svc }) })
+  if (j.flag) console.warn(`[closing-cost-accuracy] ${brokerageId}: ${j.flag}`)
+  return j.state
+}
+
 // ─── Pure: the CD field keys the kernel can extract, and their parsing ──────
 
 /** Ledger field keys read off a scanned Closing Disclosure. The first four are
@@ -457,12 +468,8 @@ export async function recordBuyerClosingCostAccuracy(
   // Region: the property's state, else the brokerage's home state — the same
   // resolution the estimator surface uses. No state → the regional model was
   // never in play, so there is nothing to grade.
-  let state = normalizeStateCode((tx as any).property_state)
-  if (!state) {
-    const { data: brokerage } = await svc
-      .from("brokerages").select("state").eq("id", input.brokerageId).maybeSingle()
-    state = normalizeStateCode((brokerage as any)?.state)
-  }
+  // WAVE 157 (157R.1, ruling D03): the deal's jurisdiction through the ONE resolver (property first, then the canonical state).
+  const state = await dealJurisdiction(svc, (tx as any).property_state, input.brokerageId)
   if (!state) return { recorded: false, reason: "no state on file — the regional model was never in play" }
 
   // The scanned Closing Disclosure on the kernel rail (documents + per-field ledger).
@@ -574,12 +581,7 @@ export async function recordSellerClosingCostAccuracy(
     return { recorded: false, reason: "no purchase price on the closed deal" }
   }
 
-  let state = normalizeStateCode(t.property_state)
-  if (!state) {
-    const { data: brokerage } = await svc
-      .from("brokerages").select("state").eq("id", input.brokerageId).maybeSingle()
-    state = normalizeStateCode((brokerage as any)?.state)
-  }
+  const state = await dealJurisdiction(svc, t.property_state, input.brokerageId) // WAVE 157 (D03): the ONE resolver
   if (!state) return { recorded: false, reason: "no state on file — the regional model was never in play" }
 
   // The settlement statement / CD on the guard's rail — real extracted figures.

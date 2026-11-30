@@ -113,7 +113,10 @@ type Svc = SupabaseClient<any, any, any>
  * CLOSED (ok:false; the caller refuses), and a deal outside the caller's tenant answers `none`, never another tenant's facts.
  */
 export async function loadDealWorkAccess(svc: Svc, input: { userId: string; brokerageId: string; userType: string | null; transactionId: string }): Promise<
-  { ok: true; access: DealWorkAccess; deal: { id: string; agentId: string | null; status: string | null; stage: string | null } } | { ok: false; error: string }
+  // WAVE 157 (lane 157R.1, owner ruling D02): `assignedTc` is the EXPLICIT assignment fact alone (the caller's
+  // transaction_coordinators row named by transactions.coordinator_id or a transaction_assignments row) — unlike the
+  // `assisting_tc` role, which a bare `tc` seat also earns. "Explicitly assigned staff" may prepare the deal's seller net sheet.
+  { ok: true; access: DealWorkAccess; deal: { id: string; agentId: string | null; status: string | null; stage: string | null }; assignedTc: boolean } | { ok: false; error: string }
 > {
   const { userId, brokerageId, transactionId } = input
   if (!userId || !brokerageId || !transactionId) return { ok: false, error: "the caller and the deal are required" }
@@ -121,7 +124,7 @@ export async function loadDealWorkAccess(svc: Svc, input: { userId: string; brok
   if (txErr) return { ok: false, error: `the deal could not be read: ${txErr.message}` }
   if (!tx) {
     const access = resolveDealWork({ sameTenant: false, userType: input.userType, grantedRoles: [], isOwningAgent: false, isAssignedTc: false, isTeamLeadOfDealAgent: false, dealStatus: null, dealStage: null })
-    return { ok: true, access, deal: { id: transactionId, agentId: null, status: null, stage: null } }
+    return { ok: true, access, deal: { id: transactionId, agentId: null, status: null, stage: null }, assignedTc: false }
   }
   const t = tx as { id: string; agent_id: string | null; buyer_agent_id?: string | null; seller_agent_id?: string | null; coordinator_id: string | null; status: string | null; stage: string | null }
   const [meAgent, meTc, grants, assigned] = await Promise.all([
@@ -157,11 +160,12 @@ export async function loadDealWorkAccess(svc: Svc, input: { userId: string; brok
       isTeamLeadOfDealAgent = ((teams ?? []) as Array<{ team_lead_id?: string | null }>).some((x) => x.team_lead_id === userId)
     }
   }
+  const assignedTc = [...myTcIds].some((id) => assignedTcIds.has(id))
   const access = resolveDealWork({
     sameTenant: true, userType: input.userType, grantedRoles,
     isOwningAgent,
-    isAssignedTc: [...myTcIds].some((id) => assignedTcIds.has(id)),
+    isAssignedTc: assignedTc,
     isTeamLeadOfDealAgent, dealStatus: t.status, dealStage: t.stage,
   })
-  return { ok: true, access, deal: { id: t.id, agentId: t.agent_id, status: t.status, stage: t.stage } }
+  return { ok: true, access, deal: { id: t.id, agentId: t.agent_id, status: t.status, stage: t.stage }, assignedTc }
 }
