@@ -158,7 +158,7 @@ const defaultQr: NonNullable<BookEditionDeps["qrResolver"]> = async (svc, a) => 
     brokerageId: a.brokerageId, sourceTable: "book_projects", sourceId: a.bookId, slot: "print_footer", destinationUrl: a.destinationUrl,
     destinationType: "landing_page", purpose: "lead_magnet", creatorUserId: a.creatorUserId, size: { sideInches: a.sideInches },
   }, svc as never)
-  return r.status === "placed" ? { ok: true, qrCodeId: r.qrCodeId, slug: r.slug, scanUrl: r.scanUrl, targetUrl: r.targetUrl } : { ok: false, reason: "reason" in r ? r.reason : r.status }
+  return r.status === "placed" ? { ok: true, qrCodeId: r.qrCodeId, slug: r.slug, scanUrl: r.scanUrl, targetUrl: r.targetUrl } : { ok: false, reason: "reason" in r ? r.reason : String((r as { status: string }).status) }
 }
 
 /**

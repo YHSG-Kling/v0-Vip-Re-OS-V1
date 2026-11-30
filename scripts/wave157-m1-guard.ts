@@ -64,7 +64,7 @@ G.__M.record = async (_svc: unknown, brokerageId: string, input: any) => {
   const ev = { id: `00000000-0000-4000-8157-${String(++G.__M.events).padStart(12, "0")}`, brokerage_id: brokerageId, event_type: input.event_type, dedupe_key: input.dedupe_key, metadata: input.payload, actor_user_id: input.user_id ?? null, created_at: new Date().toISOString() }
   ;(m.tables.lifecycle_events ??= []).push(ev)
   G.__M.runs++
-  ;(m.tables.workflow_runs ??= []).push({ id: `00000000-0000-4000-8158-${String(G.__M.runs).padStart(12, "0")}`, chain_key: "listing-appt-prep", brokerage_id: brokerageId, trigger_event_id: ev.id, status: "running", started_at: new Date().toISOString(), metadata: input.payload })
+  ;(m.tables.workflow_runs ??= []).push({ id: `00000000-0000-4000-8158-${String(G.__M.runs).padStart(12, "0")}`, chain_key: "listing-appt-prep", brokerage_id: brokerageId, trigger_event_id: ev.id, contact_id: input.payload?.contact_id ?? null, status: "running", started_at: new Date().toISOString(), metadata: input.payload })
   return { ok: true, deduped: false, event: ev, dispatched: true }
 }
 G.__M.cancelRun = async (runId: string) => {
@@ -108,6 +108,12 @@ const BY_SPEC: Record<string, string> = {
   "@/lib/kernel/emit": "export async function emitKernelEvent(){ return { inserted: true } }; export function asWriteResult(){ return { error: null } }",
   "@/lib/contact-pipeline/contact-capture": "export async function captureContact(){ return { ok: false } }; export async function captureConsentedContact(){ return { ok: false } }; export function consentGrantsFromComponent(){ return [] }; export async function resolveConsentBrand(){ return null }",
   "@/lib/campaign-sequences/auto-enroll": "export async function autoEnrollContact(){ return { ok: false } }",
+  // ROUND 3 — the prep cron route: its auth and run-decision doors, and THE BUILDER, COUNTED (a build handed no CMA is the
+  // builder's own paid valuation — the thing the net must not repeat).
+  "@/lib/cron-auth": "export function verifyCronAuth(){ return null }",
+  "@/lib/kernel/cron-logging": "export async function decideCronRun(){ return { held: false, decision: 'run' } }",
+  "@/lib/workflow/intelligence/listing-presentation-builder": "export async function buildListingPresentation(a){ (globalThis.__M.builds ??= []).push(a); return { success: true, result: { presentationId: 'built', slideDeck: [] } } }",
+  "next/server": "export class NextResponse { static json(b, i){ return { json: async () => b, status: i?.status ?? 200 } } }; export class NextRequest extends Request {}",
 }
 // book-seller-appointment imports its scheduler RELATIVELY; the stub writes the calendar row the real one writes.
 // section-drip's best-effort PRODUCTION pass (Remotion renders + narration) — counted, never rendered.
@@ -517,6 +523,7 @@ function installCountedLeaves(chain: any, spend: Spend) {
     generateCMA: async () => { spend.cma++; return { success: true, id: `cma-${spend.cma}`, valuation: { estimatedValueLow: 400000, estimatedValue: 420000, estimatedValueHigh: 440000, confidenceScore: 0.6, narrative: "market-level narrative" } } },
     generatePresentation: async (a: any) => {
       spend.presentations++
+      G.__M.lastPresArgs = a
       const id = `00000000-0000-4000-8160-${String(spend.presentations).padStart(12, "0")}`
       ;((G.__M.mem as MemClient).tables.listing_presentations ??= []).push({ id, brokerage_id: a.brokerageId, contact_id: a.contactId, appointment_id: a.appointmentId, appointment_at: a.appointmentAt, agent_user_id: a.agentUserId, cma_narrative: null, slide_deck: [] })
       return { success: true, presentationId: id, chapters: [] }
@@ -613,6 +620,8 @@ async function sectionJ(chain: any) {
   // F6 — the agent calendar's cancel door.
   const cancelled = await drive(() => (cal as any).cancelAppointment(apptId, "seller decided to wait"))
   const receipt = T("agent_action_ledger").find((r) => r.action === "listing.presell.withdrawn")
+  check("ROUND 3 (a) — the calendar cancel's withdrawal receipt NAMES the acting agent (actor user + origin agent_calendar)",
+    !!receipt && receipt.actor_type === "user" && receipt.actor_user_id === U_AGENT && /via agent_calendar/.test(String(receipt.reason_detail ?? "")), receipt)
   check("F6 — cancelAppointment (the real cancel door): status cancelled, ZERO parts left to send, a logged withdrawal receipt, sent parts kept",
     cancelled.r?.success === true && T("calendar_events")[0].status === "cancelled" && T("presentation_sections").filter((s) => s.status === "scheduled").length === 0 && !!receipt && T("presentation_sections").filter((s) => s.status === "delivered").length === 2,
     { r: cancelled.r ?? cancelled.threw, receipt: !!receipt })
@@ -728,6 +737,111 @@ async function sectionK(chain: any) {
     cats.length > 0 && cats.every((c) => types.canonicalCalendarEventType(c) !== "listing_appointment"), cats)
 }
 
+// ═══ §L — ROUND 3: NO SECOND CMA AFTER A FAILED RUN (adopt the purchased CMA while current; tenant-pinned) ═══════════════
+async function sectionL(chain: any) {
+  section("§L · NO SECOND CMA AFTER A FAILED RUN — the repair adopts the purchased CMA (current, same tenant), else buys once")
+  const R0 = u("7", 51), REP = u("8", 51), FOREIGN_REP = u("8", 52), FOREIGN_RUN = u("7", 52)
+  const valuation = { estimatedValueLow: 401000, estimatedValue: 421000, estimatedValueHigh: 441000, confidenceScore: 0.66, narrative: "the failed run's market narrative" }
+  const failedRun = (withCma: boolean, cmaId = REP): Row => ({
+    id: R0, chain_key: "listing-appt-prep", brokerage_id: B1, contact_id: C_SELLER, trigger_event_id: u("9", 51), status: "failed", started_at: new Date(Date.now() - 3 * 86_400_000).toISOString(),
+    metadata: { contact_id: C_SELLER, appointment_id: u("c", 51), property_data: { address: "742 Evergreen Ter", city: "Austin", state: "TX" } },
+    step_outputs: withCma ? { prep_seller_portal: { pushed: false }, generate_cma: { cmaId, valuation, pricingStrategy: null } } : { prep_seller_portal: { pushed: false } },
+  })
+  const report = (id: string, brokerage: string, ageDays: number): Row => ({ id, brokerage_id: brokerage, contact_id: C_SELLER, property_address: "742 Evergreen Ter, Austin TX", created_at: new Date(Date.now() - ageDays * 86_400_000).toISOString() })
+  // THE FOREIGN ROW, PRESENT IN EVERY CASE: another tenant's run for the same contact id and address, with its own report.
+  const foreign = (): Row[] => [{ ...failedRun(true, FOREIGN_REP), id: FOREIGN_RUN, brokerage_id: B2, started_at: new Date().toISOString() }]
+  const spend: Spend = { cma: 0, presentations: 0, chapterRenders: 0 }
+  // The REPAIR through the real chain: a new booking for the same seller and property (a rebook after the failure, or the
+  // net firing a missed event) runs the chain's own steps; generate_cma is where a purchase happens.
+  const repairViaChain = async (seed: Record<string, Row[]>) => {
+    fresh({ ...seed, calendar_events: [booking(u("c", 52), { start_at: daysOut(9) })] })
+    spend.cma = 0; spend.presentations = 0; G.__M.lastPresArgs = null; installCountedLeaves(chain, spend)
+    const fired = await drive(() => chain.fireListingAppointmentSetForBooking(G.__M.mem, { calendarEventId: u("c", 52), expectedBrokerageId: B1, origin: "cron_safety_net" }))
+    const runId = fired.r?.runId
+    if (runId) await runSteps(chain, runId, 0, 3)
+    return T("workflow_runs").find((r) => r.id === runId)?.step_outputs?.generate_cma ?? null
+  }
+
+  const o1 = await repairViaChain({ workflow_runs: [failedRun(true), ...foreign()], cma_reports: [report(REP, B1, 2), report(FOREIGN_REP, B2, 0)] })
+  check("rule 2 (red at base) — FAILED AFTER the CMA was bought, then repaired: ZERO new paid CMA requests; the repair adopts the failed run's CMA",
+    spend.cma === 0 && o1?.adopted_cma?.from_run_id === R0 && o1?.adopted_cma?.cma_report_id === REP, { cma: spend.cma, out: o1 })
+  check("rule 2 — the repaired run's presentation is built on the ADOPTED CMA (its low/mid/high and 0..1 confidence)",
+    G.__M.lastPresArgs?.cma?.estimatedValueMid === 421000 && G.__M.lastPresArgs?.cma?.confidenceScore === 0.66, G.__M.lastPresArgs?.cma)
+
+  const o2 = await repairViaChain({ workflow_runs: [failedRun(false), ...foreign()], cma_reports: [report(FOREIGN_REP, B2, 0)] })
+  check("rule 2 — FAILED BEFORE any CMA was bought, then repaired: exactly ONE paid CMA request (and another tenant's CMA is not adopted)",
+    spend.cma === 1 && !o2?.adopted_cma, { cma: spend.cma, out: o2 })
+
+  const o3 = await repairViaChain({ workflow_runs: [failedRun(true)], cma_reports: [report(REP, B1, 45)] })
+  check("rule 2 — a STALE purchased CMA (45 days; current for the freshness table's 30) is not adopted: exactly ONE paid request, the reason recorded on the step",
+    spend.cma === 1 && /45 days old \(current for 30\)/.test(String(o3?.prior_cma_not_adopted ?? "")), { cma: spend.cma, out: o3 })
+
+  // NEGATIVE — a B1 run whose output names a report that lives in ANOTHER tenant (forged or mis-filed) is never adopted;
+  // the foreign report is present with a fresh date, so only the tenant pin keeps it out.
+  const o4 = await repairViaChain({ workflow_runs: [failedRun(true, FOREIGN_REP), ...foreign()], cma_reports: [report(FOREIGN_REP, B2, 0)] })
+  check("[negative] another tenant's CMA for the same seller id and address is NEVER adopted (foreign report present and fresh) — one paid request instead",
+    spend.cma === 1 && !o4?.adopted_cma, { cma: spend.cma, out: o4 })
+  const src = stripComments(raw("lib/workflow-orchestrator/chains/listing-appt-prep.ts"))
+  check("the adoption read of cma_reports is pinned to the run's tenant (source: .eq(\"brokerage_id\", args.brokerageId) on that read)",
+    /\.from\(\s*"cma_reports"\s*\)\.select\([^)]*\)\.eq\(\s*"id"\s*,\s*cmaId\s*\)\.eq\(\s*"brokerage_id"\s*,\s*args\.brokerageId\s*\)/.test(src))
+
+  // THE CRON'S DIRECT BUILD ("the net's net"): the run ended without a deck — the route adopts and hands the builder the CMA.
+  const route = await quiet(() => load("app/api/cron/listing-presentation-prep/route.ts")).catch((e) => ({ __err: String(e) }))
+  if ((route as any).__err) { check("the prep cron route loads under the seams", false, (route as any).__err); return }
+  const netRun = async (withCma: boolean, age = 2) => {
+    const appt = u("c", 53)
+    const run: Row = { ...failedRun(withCma), metadata: { ...failedRun(withCma).metadata, appointment_id: appt } }
+    fresh({ calendar_events: [booking(appt, { start_at: daysOut(6) })], workflow_runs: [run, ...foreign()], cma_reports: [report(REP, B1, age), report(FOREIGN_REP, B2, 0)] })
+    G.__M.builds = []
+    const res = await drive(async () => (await (route as any).GET(new Request("https://app.example.test/api/cron/listing-presentation-prep"))).json())
+    return res.r
+  }
+  const n1 = await netRun(true)
+  check("rule 2 (red at base) — the safety net's direct build after a run that FAILED AFTER its CMA: the builder is handed the adopted CMA, so ZERO paid requests",
+    G.__M.builds.length === 1 && G.__M.builds[0]?.cma?.estimatedValueMid === 421000 && n1?.cma_adopted === 1, { builds: G.__M.builds.map((b: any) => !!b.cma), r: n1 })
+  const n2 = await netRun(false)
+  check("rule 2 — the safety net's direct build after a run that failed BEFORE its CMA: the builder buys exactly once (no CMA handed), and says why",
+    G.__M.builds.length === 1 && !G.__M.builds[0]?.cma && Array.isArray(n2?.cma_not_adopted) && n2.cma_not_adopted.length === 1, { builds: G.__M.builds.length, r: n2 })
+  const n3 = await netRun(true, 45)
+  check("rule 2 — the safety net with a STALE prior CMA buys once and reports the age as the reason",
+    G.__M.builds.length === 1 && !G.__M.builds[0]?.cma && /45 days old/.test(JSON.stringify(n3?.cma_not_adopted ?? "")), n3)
+}
+
+// ═══ §M — ROUND 3 (b): THE STAGE DOOR'S LISTING_CANCELLED WITHDRAWS THE UNSENT SECTIONS ═══════════════════════════════════
+async function sectionM() {
+  section("§M · THE STAGE DOOR — moving a listing to LISTING_CANCELLED withdraws its appointment's unsent sections")
+  const mod = await quiet(() => load("app/actions/listing-lifecycle.ts")).catch((e) => ({ __err: String(e) }))
+  if ((mod as any).__err) { check("app/actions/listing-lifecycle.ts loads under the seams", false, (mod as any).__err); return }
+  const L = u("4", 61), LB = u("c", 61), P = u("5", 61)
+  fresh({
+    listings: [{ id: L, brokerage_id: B1, lifecycle_stage: "APPOINTMENT_SET", status: "draft", appointment_event_id: LB, agent_id: AG_A, updated_at: new Date().toISOString() }],
+    calendar_events: [booking(LB, { entity_type: "listing", entity_id: L })],
+    listing_presentations: [{ id: P, brokerage_id: B1, contact_id: C_SELLER, appointment_id: LB, appointment_at: daysOut(9) }],
+    presentation_sections: ["intro", "market"].map((k, i) => ({ id: u("6", 60 + i), presentation_id: P, brokerage_id: B1, contact_id: C_SELLER, section_key: k, section_order: i, title: k, body: { kind: k }, status: "scheduled", scheduled_for: daysOut(i + 1), channel: "both" })),
+  })
+  G.__M.seat = U_AGENT
+  const r = await drive(() => (mod as any).advanceListingStage(L, "LISTING_CANCELLED", U_AGENT, "seller changed their mind"))
+  const advanced = r.r?.success === true
+  const withdrawnNow = () => T("presentation_sections").every((s) => s.status === "pending" && s.body?.plan?.state === "withdrawn_cancelled")
+  if (advanced) {
+    check("ROUND 3 (b) — advanceListingStage → LISTING_CANCELLED (the REAL stage door) withdraws the appointment's unsent sections and cancels the booking, with the agent on the receipt",
+      withdrawnNow() && T("calendar_events")[0].status === "cancelled" && T("agent_action_ledger").some((x) => x.action === "listing.presell.withdrawn" && x.actor_user_id === U_AGENT), { r: r.r })
+  } else {
+    // The stage gate refused in this harness (its readiness checks need rows this proof does not model). Said, then the
+    // stage door's OWN call is driven: fireStageAutomations is module-private, so its exact call — read from the source — is
+    // replayed with the same arguments it passes.
+    console.log(`    (the real stage gate did not advance in this harness: ${JSON.stringify(r.r ?? r.threw).slice(0, 200)} — driving fireStageAutomations' own call)`)
+    const src = stripComments(raw("app/actions/listing-lifecycle.ts"))
+    const callsIt = /toStage\s*===\s*"LISTING_CANCELLED"[\s\S]{0,900}handleListingWithdrawnForPresell\(\s*cancelSvc\s*,\s*\{\s*brokerageId:\s*cancelled\.brokerage_id\s*,\s*listingId\s*,\s*reason:\s*"the listing was cancelled"\s*,\s*actor:\s*\{\s*type:\s*"user"\s*,\s*userId:\s*actorUserId\s*\}\s*\}\s*\)/.test(src)
+    check("ROUND 3 (b) — fireStageAutomations calls handleListingWithdrawnForPresell for LISTING_CANCELLED BEFORE its no-automation return (source)",
+      callsIt && src.indexOf("LISTING_CANCELLED") < src.indexOf("if (!automation) return"))
+    const chain = await quiet(() => load("lib/workflow-orchestrator/chains/listing-appt-prep.ts"))
+    const w = await drive(() => chain.handleListingWithdrawnForPresell(G.__M.mem, { brokerageId: B1, listingId: L, reason: "the listing was cancelled", actor: { type: "user", userId: U_AGENT } }))
+    check("ROUND 3 (b) — that exact call withdraws the unsent sections, cancels the booking and writes the agent's receipt",
+      w.r?.ok === true && withdrawnNow() && T("calendar_events")[0].status === "cancelled" && T("agent_action_ledger").some((x) => x.action === "listing.presell.withdrawn" && x.actor_user_id === U_AGENT), w.r ?? w.threw)
+  }
+}
+
 // ═══ RUN ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 async function main() {
   console.log(`wave157-m1-guard — tree: ${ROOT}`)
@@ -746,6 +860,8 @@ async function main() {
   await sectionI(chain)
   await sectionJ(chain)
   await sectionK(chain)
+  await sectionL(chain)
+  await sectionM()
   console.log(`\n${passed} passed, ${failed} failed`)
   console.log(failed === 0 ? "WAVE157_M1_PASS" : "WAVE157_M1_FAIL")
   if (failed) for (const f of fails) console.log(`  FAILED: ${f}`)

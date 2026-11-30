@@ -174,11 +174,12 @@ async function main() {
 
   section("W157-34 (a) — the former brokerage still owes the person what they earned, on the SAME route")
   const after = ledger ? await drive(() => ledger.loadSettlementGraph(mem(), { brokerageId: B1, transactionId: D1, today: TODAY })) : { r: null }
-  check("(a) the settlement graph's obligations and payer edges are BYTE-IDENTICAL before and after the person converts (payee = the agent; route via_team unchanged)",
+  check("W157-34 POS · (a) the settlement graph's obligations and payer edges are BYTE-IDENTICAL before and after the person converts (payee = the agent; route via_team unchanged)",
     !!newTenant && JSON.stringify(shape(after.r)) === JSON.stringify(shape(before.r)) && shape(after.r).ob.length > 0, { before: shape(before.r), after: shape(after.r) })
   as(U_BROKER)
   const view = actions ? await drive(() => actions.getCommissionSettlementViewAction({ transactionId: D1 })) : { r: null }
-  const ob = (view.r?.rows?.[0]?.obligations ?? []).find((o: any) => /^Agent /.test(o.payee))
+  // Lane 157F round 3: the view NAMES payees (a departed one "… (no longer with this brokerage)"); id-prefix labels are gone.
+  const ob = (view.r?.rows?.[0]?.obligations ?? []).find((o: any) => /^Agent |\(no longer with this brokerage\)$/.test(o.payee))
   check("(a) the former brokerage's settlement VIEW (157F's real door) still shows the amount owed to that agent, unpaid — never a blank or 'unknown' payee",
     view.r?.success === true && !!ob && ob.amountCents > 0 && ob.status !== "paid" && !/unknown/i.test(ob.payee) && ob.payee.trim().length > 0, view.r ?? view.threw)
   if (sc && newTenant) {
@@ -188,7 +189,7 @@ async function main() {
     row.brokerage_id = newTenant
     const moved = await drive(() => ledger!.loadSettlementGraph(mem(), { brokerageId: B1, transactionId: D1, today: TODAY }))
     row.brokerage_id = saved.brokerage_id
-    check("(a) POSITIVE CONTROL: with the agent row MOVED to the new tenant (round-2 behaviour) the same graph re-routes the agent's pay — payment custody would be rewritten by a plan change",
+    check("W157-34 NEG · (a) POSITIVE CONTROL: with the agent row MOVED to the new tenant (round-2 behaviour) the same graph re-routes the agent's pay — payment custody would be rewritten by a plan change",
       JSON.stringify(shape(moved.r)) !== JSON.stringify(shape(before.r)), { moved: shape(moved.r), before: shape(before.r) })
   }
 

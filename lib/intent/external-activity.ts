@@ -586,7 +586,7 @@ export async function syncConnectedIdxActivity(
     const reason = poll.status === "pending_retry" ? `idx_unavailable_pending_retry (attempt ${poll.attempts} of ${EXTERNAL_POLL_MAX_ATTEMPTS}): ${poll.error}`
       : poll.status === "retry_exhausted" ? `idx_retry_exhausted after ${poll.attempts} attempts — held, not "no activity"`
       : poll.status === "no_activity" ? "no_idx_activity_found"
-      : "reason" in poll ? `${poll.status}: ${poll.reason}` : "detail" in poll ? `${poll.status}: ${poll.detail}` : poll.status
+      : "reason" in poll ? `${poll.status}: ${poll.reason}` : "detail" in poll ? `${poll.status}: ${poll.detail}` : String((poll as { status: string }).status)
     return { synced: false, reason, ...empty, retracted: poll.status === "integration_not_connected" ? poll.retracted : 0, poll: poll.status }
   }
   const tally = { ...empty }

@@ -207,7 +207,11 @@ export async function loadSettlementGraph(
   // Before m1120 adds team_line_role the read is refused by name (42703 / PGRST204): read the same lines without it — the graph
   // then falls back for team_member lines and says so (buildSettlementGraph's finding). Any other refusal fails closed.
   if (dErr && /team_line_role/.test(dErr.message ?? "")) {
-    ;({ data: distRows, error: dErr } = await svc.from("commission_distributions").select(LINE_COLS).eq("transaction_id", transactionId).eq("brokerage_id", brokerageId))
+    // The fallback read selects fewer columns, so its row type is narrower than the first read's; the lines are mapped field by
+    // field below, where an absent team_line_role reads as null.
+    const fallback = await svc.from("commission_distributions").select(LINE_COLS).eq("transaction_id", transactionId).eq("brokerage_id", brokerageId)
+    distRows = fallback.data as unknown as typeof distRows
+    dErr = fallback.error
   }
   if (dErr) return { ok: false, error: `waterfall_read_refused: ${dErr.message}` }
   const lines: WaterfallLine[] = ((distRows ?? []) as Array<Record<string, unknown>>).map((r) => ({
@@ -275,7 +279,7 @@ export async function loadSettlementGraph(
     ok: true, transactionId, closingAgentId: t.agent_id ?? null, propertyAddress: t.property_address ?? null, transactionFound, asOf, graph, payments,
     edges: folded.edges, obligations: folded.obligations, paymentsLedgerAvailable,
     taxByTeam: Object.fromEntries(teamIds.map((tid) => [tid, taxResponsibilityFor(settingRes.setting, tid, asOf)])),
-    findings: [...settingRes.findings, ...graph.findings, ...(paymentsLedgerAvailable ? [] : ["the settlement payments ledger (m1120) is not applied — payments cannot be recorded yet"])],
+    findings: [...settingRes.findings, ...graph.findings, ...(paymentsLedgerAvailable ? [] : ["the settlement payments ledger (m1120) has not reached this database — payments cannot be recorded here yet"])],
   }
 }
 
@@ -360,7 +364,7 @@ export async function recordSettlementPayment(
   const s = await loadSettlementGraph(svc, { brokerageId: actor.brokerageId, transactionId: input.transactionId, today: input.today })
   if (!s.ok) return s
   if (!s.transactionFound) return { ok: false, error: "transaction_not_found: no such transaction in this brokerage" }
-  if (!s.paymentsLedgerAvailable) return { ok: false, error: "settlement_ledger_unavailable: m1120 is not applied — nothing was recorded" }
+  if (!s.paymentsLedgerAvailable) return { ok: false, error: "settlement_ledger_unavailable: the settlement payments ledger (m1120) has not reached this database — nothing was recorded" }
   const reference = (input.reference ?? "").trim() || null
   const idem = settlementIdempotencyKey({ ...input, reference })
   const prior = s.payments.find((p) => (p as { idempotency_key?: string }).idempotency_key === idem)
@@ -487,7 +491,7 @@ export async function reverseSettlementPayment(
   if (reason.length < 5) return { ok: false, error: "reason_required: say why the payment is reversed (returned ACH, voided check…)" }
   const s = await loadSettlementGraph(svc, { brokerageId: actor.brokerageId, transactionId: input.transactionId, today: input.today })
   if (!s.ok) return s
-  if (!s.paymentsLedgerAvailable) return { ok: false, error: "settlement_ledger_unavailable: m1120 is not applied — nothing was recorded" }
+  if (!s.paymentsLedgerAvailable) return { ok: false, error: "settlement_ledger_unavailable: the settlement payments ledger (m1120) has not reached this database — nothing was recorded" }
   const plan = planSettlementReversal({ payments: s.payments, paymentId: input.paymentId, graph: s.graph, actor })
   if (!plan.ok) return plan
   const original = s.payments.find((p) => p.id === input.paymentId) as SettlementPaymentRow & Record<string, unknown>
@@ -552,6 +556,37 @@ export async function confirmSettlementPaymentReceived(
   return { ok: true }
 }
 
+/**
+ * Display names for graph parties, resolved INSIDE the tenant: agents → users through agents.user_id, or — for a seat that converted
+ * away and left its agents row here unlinked — lane 157E's departure snapshot (lib/kernel/sponsor-conversion.ts agentOfRecordIdentity),
+ * marked "no longer with this brokerage"; teams by teams.name; referral partners by partner_name / company_name. A refused read
+ * leaves the party unnamed (said as "name not on record"), never named from anywhere else.
+ */
+async function partyNames(svc: Svc, brokerageId: string, parties: ReadonlyArray<{ type: string; id: string | null }>, cache: Map<string, string>): Promise<Map<string, string>> {
+  const want = (t: string) => [...new Set(parties.filter((p) => p.type === t && p.id && !cache.has(`${t}:${p.id}`)).map((p) => String(p.id)))]
+  const teams = want("team"), partners = want("referral_partner"), agents = want("agent")
+  if (teams.length) {
+    const { data } = await svc.from("teams").select("id, name").eq("brokerage_id", brokerageId).in("id", teams)
+    for (const t of (data ?? []) as Array<{ id: string; name: string | null }>) if (t.name) cache.set(`team:${t.id}`, t.name)
+  }
+  if (partners.length) {
+    const { data } = await svc.from("referral_partners").select("id, partner_name, company_name").eq("brokerage_id", brokerageId).in("id", partners)
+    for (const r of (data ?? []) as Array<{ id: string; partner_name: string | null; company_name: string | null }>) {
+      const n = r.partner_name || r.company_name
+      if (n) cache.set(`referral_partner:${r.id}`, n)
+    }
+  }
+  if (agents.length) {
+    const { agentOfRecordIdentity } = await import("@/lib/kernel/sponsor-conversion")
+    for (const a of agents) {
+      const who = await agentOfRecordIdentity(svc as never, brokerageId, a)
+      if (who?.name) cache.set(`agent:${a}`, who.departed ? `${who.name} (no longer with this brokerage)` : who.name)
+      else if (who?.departed) cache.set(`agent:${a}`, "A former agent (no longer with this brokerage)")
+    }
+  }
+  return cache
+}
+
 // ── The finance screens' read ───────────────────────────────────────────────────────────────────────────────────────────
 
 export interface SettlementViewRow {
@@ -613,6 +648,7 @@ export async function settlementViewFor(
   }
   const total = txIds.length
   const rows: SettlementViewRow[] = []
+  const cache = new Map<string, string>()
   for (const txId of txIds.slice(page * pageSize, page * pageSize + pageSize)) {
     const s = await loadSettlementGraph(svc, { brokerageId: actor.brokerageId, transactionId: txId, today: args.today })
     if (!s.ok) return s
@@ -623,9 +659,6 @@ export async function settlementViewFor(
       if (error) return { ok: false, error: `team_members_read_refused: ${error.message}` }
       teamMembers = new Set(((m ?? []) as Array<{ id: string }>).map((x) => x.id))
     }
-    const label = (p: { type: string; id: string | null; kind?: string | null }) =>
-      p.type === "brokerage" ? "Brokerage" : p.type === "team" ? `Team ${String(p.id ?? "").slice(0, 8)}` : p.type === "settlement_agent" ? (p.kind === "attorney" ? "Closing attorney" : "Title / settlement agent")
-        : p.type === "referral_partner" ? "Referral partner" : p.id === actor.agentId ? "You" : `Agent ${String(p.id ?? "").slice(0, 8)}`
     const seesObligation = (o: ObligationState) => actor.financeAdmin
       || (o.payee.type === "agent" && o.payee.id === actor.agentId)
       || (actor.ledTeamIds.length > 0 && ((o.payee.type === "team" && actor.ledTeamIds.includes(String(o.payee.id))) || (o.routeTeamId && actor.ledTeamIds.includes(o.routeTeamId)) || (o.payee.type === "agent" && teamMembers.has(String(o.payee.id)))))
@@ -635,6 +668,14 @@ export async function settlementViewFor(
       ? true
       : e.leg !== "settlement_to_brokerage" && e.obligationKeys.length > 0 && e.obligationKeys.every((k) => visibleKeys.has(k)))
     if (obligations.length === 0 && edges.length === 0) continue
+    // WHO IS OWED, BY NAME (round 3, ruling 6). Names are resolved server-side, pinned to the session's tenant, ONLY for the parties
+    // on the lines this viewer may see (so an agent never receives a teammate's name beside an amount). Never from a request.
+    const parties = [...obligations.flatMap((o) => [o.payee, o.payer]), ...edges.flatMap((e) => [e.payer, e.payee])]
+    const names = await partyNames(svc, actor.brokerageId, parties, cache)
+    const label = (p: { type: string; id: string | null; kind?: string | null }) =>
+      p.type === "brokerage" ? "Brokerage" : p.type === "settlement_agent" ? (p.kind === "attorney" ? "Closing attorney" : "Title / settlement agent")
+        : p.type === "agent" && p.id === actor.agentId ? "You"
+        : names.get(`${p.type}:${p.id}`) ?? (p.type === "team" ? "A team" : p.type === "referral_partner" ? "A referral partner" : "An agent (name not on record)")
     rows.push({
       transactionId: txId, propertyAddress: s.propertyAddress,
       obligations: obligations.map((o) => ({

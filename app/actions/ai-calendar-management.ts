@@ -386,17 +386,19 @@ export async function updateAppointment(appointmentId: string, updates: Record<s
     }
 
     // Only the OUTSTANDING sections move; sent receipts stay; no CMA, email or postal order is produced (F5 / W157-50).
-    if (movingListingAppointment) {
+    const movedTenantId = ctx.brokerageId
+    if (movingListingAppointment && !movedTenantId) console.error("[updateAppointment] listing appointment moved but the session carries no tenant — its drip and its listing were NOT updated")
+    if (movingListingAppointment && movedTenantId) {
       const { createServiceClient } = await import("@/lib/supabase/service")
       const { handleListingAppointmentChanged } = await import("@/lib/workflow-orchestrator/chains/listing-appt-prep")
-      const moved = await handleListingAppointmentChanged(createServiceClient(), { brokerageId: ctx.brokerageId, calendarEventId: appointmentId, change: "rescheduled", origin: "agent_calendar_reschedule", actor: { type: "user", userId: ctx.userId } })
+      const moved = await handleListingAppointmentChanged(createServiceClient(), { brokerageId: movedTenantId, calendarEventId: appointmentId, change: "rescheduled", origin: "agent_calendar_reschedule", actor: { type: "user", userId: ctx.userId } })
       if (!moved.ok) console.error(`[updateAppointment] listing appointment moved but its drip was NOT re-planned: ${moved.error}`)
     }
     // THE LISTING MOVES WITH ITS APPOINTMENT (wave 157, lane 157O.3 — W157-40): the listing whose appointment_event_id is this
     // row carries the new time, so the listing card, the ROI ledger and the prep lookup never read the old date.
-    if (movingListingAppointment && (data as { start_at?: string | null }).start_at) {
+    if (movingListingAppointment && movedTenantId && (data as { start_at?: string | null }).start_at) {
       const { syncListingAppointmentChange } = await import("@/lib/application/listing-lifecycle")
-      const kept = await syncListingAppointmentChange(supabase, { brokerageId: ctx.brokerageId, calendarEventId: appointmentId, change: "rescheduled", appointmentAt: (data as { start_at: string }).start_at })
+      const kept = await syncListingAppointmentChange(supabase, { brokerageId: movedTenantId, calendarEventId: appointmentId, change: "rescheduled", appointmentAt: (data as { start_at: string }).start_at })
       if (!kept.ok) console.error(`[updateAppointment] ${kept.error}`)
     }
 
@@ -466,15 +468,17 @@ export async function cancelAppointment(appointmentId: string, reason?: string) 
       return { success: false, error: "Appointment not found, or access refused" }
     }
 
-    if (cancellingListingAppointment) {
+    const cancelledTenantId = ctx.brokerageId
+    if (cancellingListingAppointment && !cancelledTenantId) console.error("[cancelAppointment] listing appointment cancelled but the session carries no tenant — its drip was NOT withdrawn and its listing was NOT released")
+    if (cancellingListingAppointment && cancelledTenantId) {
       const { createServiceClient } = await import("@/lib/supabase/service")
       const { handleListingAppointmentChanged } = await import("@/lib/workflow-orchestrator/chains/listing-appt-prep")
-      const stopped = await handleListingAppointmentChanged(createServiceClient(), { brokerageId: ctx.brokerageId, calendarEventId: appointmentId, change: "cancelled", reason: reason ?? null, origin: "agent_calendar", actor: { type: "user", userId: ctx.userId } })
+      const stopped = await handleListingAppointmentChanged(createServiceClient(), { brokerageId: cancelledTenantId, calendarEventId: appointmentId, change: "cancelled", reason: reason ?? null, origin: "agent_calendar", actor: { type: "user", userId: ctx.userId } })
       if (!stopped.ok) console.error(`[cancelAppointment] listing appointment cancelled but its drip was NOT withdrawn: ${stopped.error}`)
       // THE LISTING LETS GO OF A CANCELLED APPOINTMENT (wave 157, lane 157O.3 — W157-40): appointment_at / appointment_event_id
       // are cleared on the listing that pointed at this row, so no reader counts or preps a meeting that will not happen.
       const { syncListingAppointmentChange } = await import("@/lib/application/listing-lifecycle")
-      const released = await syncListingAppointmentChange(supabase, { brokerageId: ctx.brokerageId, calendarEventId: appointmentId, change: "cancelled" })
+      const released = await syncListingAppointmentChange(supabase, { brokerageId: cancelledTenantId, calendarEventId: appointmentId, change: "cancelled" })
       if (!released.ok) console.error(`[cancelAppointment] ${released.error}`)
     }
 
