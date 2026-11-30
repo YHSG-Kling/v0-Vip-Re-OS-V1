@@ -18,7 +18,8 @@ import { Input } from "@/app/components/ui/input"
 import { Label } from "@/app/components/ui/label"
 import { Textarea } from "@/app/components/ui/textarea"
 import { toast } from "sonner"
-import { setDefaultTwin, deleteTwin, updateTwinDetails, type Twin } from "@/app/actions/twin-studio"
+import { setDefaultTwin, deleteTwin, updateTwinDetails, confirmMyVoiceConsent, withdrawMyVoiceConsent, type Twin } from "@/app/actions/twin-studio"
+import { VOICE_CONSENT_WORDING } from "@/lib/did/contract"
 import { TwinVoiceStep } from "./twin-voice-step"
 
 interface Props {
@@ -57,6 +58,23 @@ export function TwinCard({ twin, canEdit }: Props) {
       const res = await setDefaultTwin(twin.id)
       if (res.ok) toast.success("Default twin updated")
       else toast.error(res.error ?? "Couldn't update default")
+    })
+  }
+
+  // Wave 157 (157G): the recorded voice consent — confirm (the one-step fix for a clone enrolled earlier) or withdraw.
+  function handleConfirmConsent() {
+    startTransition(async () => {
+      const res = await confirmMyVoiceConsent({ voiceId: twin.voiceId ?? "", version: VOICE_CONSENT_WORDING.version })
+      if (res.ok) { toast.success("Voice consent recorded"); router.refresh() }
+      else toast.error(res.error ?? "Couldn't record consent")
+    })
+  }
+  function handleWithdrawConsent() {
+    if (!confirm("Withdraw consent for this cloned voice? It will stop being used in videos and your live agent right away.")) return
+    startTransition(async () => {
+      const res = await withdrawMyVoiceConsent({ voiceId: twin.voiceId ?? "" })
+      if (res.ok) { toast.success("Voice consent withdrawn"); router.refresh() }
+      else toast.error(res.error ?? "Couldn't withdraw consent")
     })
   }
 
@@ -182,6 +200,30 @@ export function TwinCard({ twin, canEdit }: Props) {
             </Button>
           )}
         </div>
+
+        {/* VOICE CONSENT (wave 157, 157G — m1125). A cloned voice speaks only under a recorded consent; a clone made before
+            consent was recorded is refused with a reason that points HERE, and this is the one-step fix. The wording is
+            counsel's and is shown with its pending label, never as final terms. */}
+        {canEdit && twin.voiceId && twin.voiceConsent && twin.voiceConsent !== "not_needed" && (
+          <div className="mt-2 rounded border px-2 py-1.5 text-xs space-y-1">
+            {twin.voiceConsent === "live" ? (
+              <div className="flex items-center justify-between gap-2">
+                <span className="flex items-center gap-1"><CheckCircle2 className="h-3 w-3 text-emerald-600" />Voice consent recorded</span>
+                <button type="button" className="text-muted-foreground hover:text-foreground underline" disabled={pending} onClick={handleWithdrawConsent}>Withdraw</button>
+              </div>
+            ) : twin.voiceConsent === "unknown" ? (
+              <span className="text-muted-foreground">Voice consent status can't be read right now — this voice won't be used until it can.</span>
+            ) : (
+              <>
+                <p>{twin.voiceConsent === "revoked" ? "You withdrew consent for this cloned voice, so it isn't used." : "Confirm your voice consent so this cloned voice can be used."}</p>
+                <p className="text-muted-foreground">&ldquo;{VOICE_CONSENT_WORDING.attestation}&rdquo; <span className="italic">(Consent wording {VOICE_CONSENT_WORDING.version}: {VOICE_CONSENT_WORDING.approval})</span></p>
+                <Button variant="outline" size="sm" className="h-6 px-2 text-[11px]" disabled={pending} onClick={handleConfirmConsent}>
+                  Confirm voice consent
+                </Button>
+              </>
+            )}
+          </div>
+        )}
 
         {twin.approvalStatus === "rejected" && twin.rejectionReason && (
           <div className="mt-2 rounded border border-destructive/40 bg-destructive/5 px-2 py-1.5 text-xs text-destructive flex gap-1.5">

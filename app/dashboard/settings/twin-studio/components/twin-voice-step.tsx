@@ -31,6 +31,7 @@ import { listTwinVoiceOptions, setTwinStockVoice, type TwinVoiceOption } from "@
 import { previewAssistantVoiceAction } from "@/app/actions/ai-identity"
 import { VoiceRecorder } from "./voice-recorder"
 import { paidDoorRefusalMessage } from "@/lib/vendor-governance/budget-eval"
+import { VOICE_CONSENT_WORDING } from "@/lib/did/contract"
 
 type Mode = "choose" | "record" | "stock"
 
@@ -131,7 +132,11 @@ function RecordVoice({
   onComplete: () => void
   onBack: () => void
 }) {
+  // VOICE CONSENT AT ENROLLMENT (wave 157, 157G — m1125): ticked before the sample is sent, and the wording VERSION shown
+  // travels with it so the record says which text was agreed to. The wording is counsel's (shown with its pending label).
+  const [consented, setConsented] = useState(false)
   async function handleSample(blob: Blob, mimeType: string) {
+    if (!consented) { toast.error("Please tick the voice consent box first."); return }
     onWorkingChange(true)
     try {
       const base64 = await blobToBase64(blob)
@@ -150,6 +155,7 @@ function RecordVoice({
           name: `Twin: ${label}`,
           sample_audio_urls: [upload.url],
           twin_id: twinId,
+          voice_consent: { version: VOICE_CONSENT_WORDING.version, confirmed: true },
         }),
       })
       const cloneData = await cloneRes.json().catch(() => ({}))
@@ -166,6 +172,13 @@ function RecordVoice({
 
   return (
     <div className="space-y-3">
+      <label className="flex items-start gap-2 text-xs">
+        <input type="checkbox" className="mt-0.5" checked={consented} onChange={(e) => setConsented(e.target.checked)} />
+        <span>
+          {VOICE_CONSENT_WORDING.attestation}{" "}
+          <span className="italic text-muted-foreground">(Consent wording {VOICE_CONSENT_WORDING.version}: {VOICE_CONSENT_WORDING.approval})</span>
+        </span>
+      </label>
       <VoiceRecorder onSampleReady={handleSample} maxSeconds={60} />
       <button onClick={onBack} className="block mx-auto text-xs text-muted-foreground hover:text-foreground">
         ← Use a stock voice instead

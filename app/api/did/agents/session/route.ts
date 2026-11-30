@@ -178,6 +178,17 @@ export async function POST(request: NextRequest) {
     )
   }
 
+  // ── The twin's voice may speak? (wave 157, lane 157G round 2) ────────────
+  // A cloned voice needs its owner's recorded, un-withdrawn consent (and must be this tenant's) — the same rule as every
+  // render (lib/did/speech-route.ts). Refused BEFORE the D-ID agent is created or a client key minted; every later turn is
+  // re-checked by /api/did/custom-llm, so a withdrawal also silences a session already open.
+  {
+    const { decideLiveAgentSpeech } = await import("@/lib/did/speech-route")
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const speech = await decideLiveAgentSpeech(createServiceClient(), { agentId: agentRow.id, tenantId: contact.brokerage_id!, voiceId: voiceId ?? null })
+    if (!speech.ok) return NextResponse.json({ error: speech.tenantMessage, refused: speech.code }, { status: 409 })
+  }
+
   // ── Ensure D-ID Agent exists for this twin ───────────────────────────────
   // WALL-CLOCK + OUTCOME (wave 60, §3.2 "instrument the turn — log D-ID
   // session init success/failure … so the provider decision can be

@@ -79,6 +79,7 @@ import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createServiceClient } from "@/lib/supabase/service"
 import { didRequest } from "./gateway"
 import { classifyDidError } from "./contract"
+import { liveAgentSpeaksThroughOurKey } from "./speech-route"
 import { buildAgentPresenter, presenterTypeForTwin, type DidPresenterType } from "./agent-presenter"
 import { SPOKEN_REALISM_DIRECTIVE, scanForAiTells } from "@/lib/video/realism-profile"
 
@@ -318,7 +319,10 @@ export async function ensureDIDAgent(
     deployment: params.deployment,
   })
 
-  const res = await didRequest<{ id?: string }>("/agents", { method: "POST", body })
+  // OUR ElevenLabs key is handed to D-ID ONLY for a clone (wave 157, 157G round 2): a premade voice is D-ID's own catalogue
+  // and must not consume our ElevenLabs quota. The same predicate decides whether a spoken reply is booked
+  // (app/api/did/custom-llm → lib/did/live-session-metering.ts bookLiveAgentSpokenReply), so the two cannot disagree.
+  const res = await didRequest<{ id?: string }>("/agents", { method: "POST", body, withExternalKey: liveAgentSpeaksThroughOurKey(params.elevenLabsVoiceId) })
 
   if (!res.ok || !res.data?.id) {
     const failure = classifyDidError(res.status, res.data ?? { description: res.error })
@@ -400,7 +404,7 @@ export async function syncDIDAgent(params: SyncDIDAgentParams): Promise<SyncDIDA
     deployment: params.deployment,
   })
 
-  const res = await didRequest(`/agents/${encodeURIComponent(params.didAgentId)}`, { method: "PATCH", body })
+  const res = await didRequest(`/agents/${encodeURIComponent(params.didAgentId)}`, { method: "PATCH", body, withExternalKey: liveAgentSpeaksThroughOurKey(params.elevenLabsVoiceId) })
   if (!res.ok) {
     const failure = classifyDidError(res.status, res.data ?? { description: res.error })
     // A 404 here means the cached did_agent_id no longer exists on D-ID's

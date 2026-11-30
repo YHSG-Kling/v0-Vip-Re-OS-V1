@@ -32,6 +32,8 @@ import {
 import { VOICE_CLONE_SAMPLE_PHRASES } from "@/app/actions/video-voice.constants"
 import type { SamplePhrase, SampleManifest } from "@/app/actions/video-voice.types"
 import { paidDoorRefusalMessage } from "@/lib/vendor-governance/budget-eval"
+import { VOICE_CONSENT_WORDING } from "@/lib/did/contract"
+import { confirmMyVoiceConsent } from "@/app/actions/twin-studio"
 
 // ─── PROPS ───────────────────────────────────────────────────────────────────
 
@@ -260,8 +262,16 @@ export function VoiceCloneClient({
   }
 
   /** All phrases captured → open the training job → clone at ElevenLabs. */
+  // VOICE CONSENT AT ENROLLMENT (wave 157, 157G — m1125): ticked before the clone is made; the wording VERSION shown
+  // travels with the request so the record says which text was agreed to. The wording is counsel's (pending label shown).
+  const [voiceConsented, setVoiceConsented] = useState(false)
+  async function confirmConsentFor(voiceId: string) {
+    const res = await confirmMyVoiceConsent({ voiceId, version: VOICE_CONSENT_WORDING.version })
+    setVoiceStatus(res.ok ? "success" : "error")
+    setVoiceMessage(res.ok ? "Voice consent recorded — this voice can be used in your videos and live agent." : (res.error ?? "Couldn't record consent"))
+  }
   async function handleCreateClone() {
-    if (!captureProfileId || !allRecorded) return
+    if (!captureProfileId || !allRecorded || !voiceConsented) return
     setIsCloning(true)
     setVoiceStatus("idle")
     setVoiceMessage(null)
@@ -283,6 +293,7 @@ export function VoiceCloneClient({
           sample_audio_urls: sampleUrls,
           profile_id: captureProfileId,
           training_id: job.id,
+          voice_consent: { version: VOICE_CONSENT_WORDING.version, confirmed: true },
         }),
       })
       const data = await res.json()
@@ -471,6 +482,11 @@ export function VoiceCloneClient({
                             <p className="text-xs text-destructive mt-1">Last attempt failed: {failure}</p>
                           )}
                         </div>
+                        {profile.training_status === "ready" && profile.elevenlabs_voice_id && (
+                          <Button size="sm" variant="outline" title={`Consent wording ${VOICE_CONSENT_WORDING.version}: ${VOICE_CONSENT_WORDING.approval}`} onClick={() => confirmConsentFor(profile.elevenlabs_voice_id)}>
+                            Confirm voice consent
+                          </Button>
+                        )}
                         {resumePhrases(profile) && (
                           <Button size="sm" variant="outline" onClick={() => resumeCapture(profile)}>
                             Resume
@@ -621,12 +637,21 @@ export function VoiceCloneClient({
                 </Alert>
               )}
 
+              {!voiceDone && (
+                <label className="flex items-start gap-2 text-xs">
+                  <input type="checkbox" className="mt-0.5" checked={voiceConsented} onChange={(e) => setVoiceConsented(e.target.checked)} />
+                  <span>
+                    {VOICE_CONSENT_WORDING.attestation}{" "}
+                    <span className="italic text-muted-foreground">(Consent wording {VOICE_CONSENT_WORDING.version}: {VOICE_CONSENT_WORDING.approval})</span>
+                  </span>
+                </label>
+              )}
               <div className="flex gap-3">
                 <Button variant="outline" onClick={() => setStep("intro")}>Back</Button>
                 {!voiceDone ? (
                   <Button
                     className="flex-1"
-                    disabled={!allRecorded || isCloning || busyPhrase || !videoConfigured}
+                    disabled={!allRecorded || isCloning || busyPhrase || !videoConfigured || !voiceConsented}
                     onClick={handleCreateClone}
                   >
                     {isCloning ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : null}

@@ -63,6 +63,17 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       )
     }
+    // VOICE CONSENT AT ENROLLMENT (wave 157, lane 157G round 2 — m1125, lib/did/voice-consent.ts). The page sends the
+    // wording VERSION the person was shown and their confirmation; it is checked HERE, before any spend, and recorded
+    // once the clone exists. Absent → the clone is still made (the existing pages keep working) but cannot SPEAK until its
+    // owner confirms consent (lib/did/speech-route.ts refuses it with the one-step fix). A wrong / stale version is refused.
+    const consentIn = (body as { voice_consent?: { version?: unknown; confirmed?: unknown } }).voice_consent
+    if (consentIn !== undefined) {
+      const { VOICE_CONSENT_WORDING } = await import("@/lib/did/contract")
+      if (consentIn?.confirmed !== true || consentIn?.version !== VOICE_CONSENT_WORDING.version) {
+        return NextResponse.json({ error: "Please tick the voice consent box (the wording on the page has been updated — reload if it persists). No voice was cloned.", consentRequired: true }, { status: 400 })
+      }
+    }
     if (training_id && !profile_id) {
       return NextResponse.json(
         { error: "training_id must be sent with the profile_id the job belongs to" },
@@ -163,6 +174,20 @@ export async function POST(request: NextRequest) {
     }
 
     const elevenlabs_voice_id: string = elData.voice_id
+    // Records the consent given with THIS sample (the session user; the voice's agent = the session agent, or none for the
+    // tenant's ISA voice). A refused record does not undo the clone — it reports "not_recorded" and the voice stays
+    // unusable until confirmed, which is the safe direction.
+    const recordEnrollmentConsent = async (agentId: string | null): Promise<"recorded" | "not_recorded" | "not_given"> => {
+      if (consentIn === undefined) return "not_given"
+      const { createServiceClient } = await import("@/lib/supabase/service")
+      const { recordVoiceConsent } = await import("@/lib/did/voice-consent")
+      const r = await recordVoiceConsent(createServiceClient(), {
+        brokerageId: auth.brokerageId, agentId, voiceId: elevenlabs_voice_id, consentedByUserId: auth.userId,
+        version: String(consentIn?.version ?? ""), source: "enrollment",
+      })
+      if (!r.ok) console.error("[voice-clone] voice consent not recorded:", r.error)
+      return r.ok ? "recorded" : "not_recorded"
+    }
     const sample_url = sample_audio_urls[0] ?? null
 
     // ISA voice path: save the clone as the brokerage's default ISA voice, so the
@@ -184,7 +209,7 @@ export async function POST(request: NextRequest) {
         metadata: { isa_default: true },
       }).catch(() => {})
 
-      return NextResponse.json({ success: true, elevenlabs_voice_id })
+      return NextResponse.json({ success: true, elevenlabs_voice_id, voice_consent: await recordEnrollmentConsent(null) })
     }
 
     // Twin Studio path: bind the clone to a specific twin row.
@@ -233,7 +258,7 @@ export async function POST(request: NextRequest) {
         metadata: { twin_id },
       }).catch(() => {})
 
-      return NextResponse.json({ success: true, elevenlabs_voice_id })
+      return NextResponse.json({ success: true, elevenlabs_voice_id, voice_consent: await recordEnrollmentConsent(auth.agentId ?? null) })
     }
 
     // Per-agent profile path.
@@ -305,7 +330,7 @@ export async function POST(request: NextRequest) {
       metadata: { profile_id, training_id: training_id ?? null, sample_count: sample_audio_urls.length },
     }).catch(() => {})
 
-    return NextResponse.json({ success: true, elevenlabs_voice_id })
+    return NextResponse.json({ success: true, elevenlabs_voice_id, voice_consent: await recordEnrollmentConsent(auth.agentId ?? null) })
   } catch (error: any) {
     console.error("[ElevenLabs] voice-clone error:", error)
     if (trainingIdForCleanup) {

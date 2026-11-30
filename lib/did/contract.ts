@@ -351,3 +351,27 @@ export const CONSENT_INSTRUCTIONS = [
   "Read the three words on screen aloud, clearly and at a normal pace.",
   "Recording must be done here on camera — an uploaded file cannot be accepted.",
 ] as const
+
+// ─────────────────────────────────────────────────────────────────────────────
+// VOICE-CLONE CONSENT (pure half, wave 157 lane 157G) — the server I/O lives in lib/did/voice-consent.ts
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * The consent wording VERSION a person is shown before their voice is cloned (or confirmed for a clone enrolled earlier).
+ *
+ * THE LEGAL TEXT IS COUNSEL'S, NOT OURS. `approval` stays "PENDING OWNER / COUNSEL APPROVAL" and every recorded consent
+ * carries wording_status 'pending_owner_counsel_approval' until the owner supplies approved wording — then the version is
+ * bumped and `approval` set to "APPROVED". `attestation` is the plain statement of fact the person ticks (that it is their
+ * own voice and they agree to its use for them); it is always shown WITH the pending label, never as final terms.
+ * A consent recorded under an older version stays valid until withdrawn — re-consent on a new version is the owner's call.
+ */
+export const VOICE_CONSENT_WORDING = {
+  version: "voice-consent-2026-11-30.pending",
+  approval: "PENDING OWNER / COUNSEL APPROVAL" as "PENDING OWNER / COUNSEL APPROVAL" | "APPROVED",
+  attestation: "This is my own voice, and I agree to it being used to speak on my behalf in my videos and live agent.",
+}
+
+/** The recorded wording_status for the current wording (m1125 CHECK vocabulary). */
+export function voiceConsentWordingStatus(): "pending_owner_counsel_approval" | "approved" {
+  return VOICE_CONSENT_WORDING.approval === "APPROVED" ? "approved" : "pending_owner_counsel_approval"
+}
