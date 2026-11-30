@@ -47,15 +47,16 @@ const ORIGIN = "https://app.example.test"
 // ── ids ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 const u = (p: string, n: number) => `${p}${String(n).padStart(7, "0")}-0000-4000-8000-000000001572`
 const B1 = u("b", 1), B2 = u("b", 2)
-const U_A1 = u("a", 1), U_A2 = u("a", 2), U_S = u("a", 3), U_S2 = u("a", 4), U_X = u("a", 5)
+const U_A1 = u("a", 1), U_A2 = u("a", 2), U_S = u("a", 3), U_S2 = u("a", 4), U_X = u("a", 5), U_S3 = u("a", 6)
 const AG_A1 = u("e", 1), AG_A2 = u("e", 2), AG_X = u("e", 3)
-const PRES1 = u("d", 1), PRES2 = u("d", 2), PRES_NOKEY = u("d", 3)
-const RUN1 = u("c", 1), RUN2 = u("c", 2), RUN_NOKEY = u("c", 3)
+const PRES1 = u("d", 1), PRES2 = u("d", 2), PRES_NOKEY = u("d", 3), PRES_B2 = u("d", 4)
+const RUN1 = u("c", 1), RUN2 = u("c", 2), RUN_NOKEY = u("c", 3), RUN_FOREIGN = u("c", 4)
 const CMA1 = u("f", 1), CMA_X = u("f", 2), CMA2 = u("f", 3)
-const C1 = u("1", 1), C2 = u("1", 2), C3 = u("1", 3)
-const EV1 = u("2", 1), EV2 = u("2", 2), EV3 = u("2", 3)
+const C1 = u("1", 1), C2 = u("1", 2), C3 = u("1", 3), C_X = u("1", 4)
+const EV1 = u("2", 1), EV2 = u("2", 2), EV3 = u("2", 3), EV_B2 = u("2", 4)
 const DOC1 = u("3", 1)
-const MEM_S = u("9", 1), MEM_S2 = u("9", 2)
+const MEM_S = u("9", 1), MEM_S2 = u("9", 2), MEM_S3 = u("9", 3)
+const GRANT_SOCIAL = "grant-m2-social"
 const GRANT_S = "grant-m2-0001"
 
 // ── seams (installed BEFORE any app module loads) ─────────────────────────────────────────────────────────────────────────
@@ -88,7 +89,6 @@ G.__M.write = () => {
   const c = G.__M.ctx()
   return c.isAuthenticated ? { ok: true, userId: c.userId, agentId: c.agentId, brokerageId: c.brokerageId, userType: c.userType, isImpersonating: false, impersonatorUserId: null, actorUserId: c.userId, db: G.__M.mem } : { ok: false, error: "Unauthorized" }
 }
-const counted = (name: string, exports: string[]) => exports.map((e) => `export const ${e} = async (...a) => { globalThis.__M.providerCalls.push("${name}.${e}"); throw new Error("provider stub: no key") };`).join("\n")
 const BY_SPEC: Record<string, string> = {
   "server-only": "export {}",
   "next/cache": "export function revalidatePath(){}; export function revalidateTag(){}; export function unstable_noStore(){}; export function unstable_cache(f){ return f }",
@@ -98,13 +98,14 @@ const BY_SPEC: Record<string, string> = {
   "@/lib/identity": "export const getAgentContext = async () => globalThis.__M.ctx()",
   "@/lib/identity/get-agent-context": "export const getAgentContext = async () => globalThis.__M.ctx()",
   "@/lib/platform/acting-context": "export const resolveWriteContext = async () => globalThis.__M.write(); export const resolveWriteContextForTenant = async () => globalThis.__M.write()",
-  // F13 — the CMA engine and every property provider are COUNTED stubs: the kit must reach none of them.
-  "@/lib/cma/ai-cma-orchestrator": counted("cma", ["runAiCma"]),
-  "@/lib/cma/ai-cma-report": counted("cma", ["generateCmaReport"]),
-  "@/lib/cma/comp-provider": counted("comps", ["sourceCompsForCma"]),
-  "@/lib/property/rentcast": counted("rentcast", ["getRentcastAvmAndComps", "getRentcastAVM", "getRentcastPropertyRecord"]),
-  "@/lib/avm/provider-chain": counted("avm", ["requestPropertyValuation"]),
+  // F13 — every MODEL call is counted (the CMA engine's narrative and its AI web-search fallback both route here). Every network
+  // request is counted and refused by the fetch seam below, and no provider key is set: the REAL engine, comp sourcing, RentCast
+  // eligibility and provider chain run unstubbed.
+  "@/lib/ai/models": "export const generateTextRouted = async (a) => { globalThis.__M.providerCalls.push(`ai:${a?.feature ?? 'routed'}`); return { text: '' } }; export const generateText = async () => { globalThis.__M.providerCalls.push('ai:generateText'); return { text: '' } }",
 }
+// No provider key in this process; every outbound request is counted and refused (a proof never reaches a vendor).
+for (const k of Object.keys(process.env)) if (/RENTCAST|BATCHDATA|PERPLEXITY|IDX_?BROKER|DATAFINITI|ATTOM|OPENAI|ANTHROPIC|AI_GATEWAY|GOOGLE_MAPS|MAPBOX/i.test(k)) delete process.env[k]
+globalThis.fetch = (async (url: unknown) => { G.__M.providerCalls.push(`fetch:${String(url).slice(0, 60)}`); throw new Error("network refused by the proof") }) as typeof fetch
 const dataUrl = (code: string) => `data:text/javascript,${encodeURIComponent(code)}`
 function aliasPath(rel: string): string | null {
   for (const c of [rel, `${rel}.ts`, `${rel}.tsx`, `${rel}/index.ts`, `${rel}/index.tsx`]) {
@@ -253,7 +254,7 @@ const comp = (id: string, cma: string, address: string, price: number, saleDate:
 function world(opts: { grantRevoked?: boolean } = {}): MemClient {
   G.__M.uploads = []
   G.__M.providerCalls = []
-  const grant = { grant_id: GRANT_S, principal_user_id: U_A1, principal_agent_id: AG_A1, granted_by: U_A1, granted_at: daysAgo(10), effective_from: daysAgo(10), expires_at: null, kinds: ["graphic", "mailer"], ops: ["prepare", "edit", "submit"], ...(opts.grantRevoked ? { revoked_at: daysAgo(1), revoked_by: U_A1, revoke_reason: "staff moved" } : {}) }
+  const grant = { grant_id: GRANT_S, principal_user_id: U_A1, principal_agent_id: AG_A1, granted_by: U_A1, granted_at: daysAgo(10), effective_from: daysAgo(10), expires_at: null, kinds: ["meeting_kit", "presentation"], ops: ["prepare", "edit", "submit"], ...(opts.grantRevoked ? { revoked_at: daysAgo(1), revoked_by: U_A1, revoke_reason: "staff moved" } : {}) }
   const m = memSupabase({
     brokerages: [{ id: B1, name: "Harbor Realty", primary_color: "#1f4e79", license_number: "BK3001", license_state: "FL", is_demo: false, city: "Pace", state: "FL" }, { id: B2, name: "Summit Homes", primary_color: "#7a1f3d", license_number: "BK9002", license_state: "FL", is_demo: false }],
     users: [
@@ -261,6 +262,7 @@ function world(opts: { grantRevoked?: boolean } = {}): MemClient {
       { id: U_A2, brokerage_id: B1, user_type: "agent", status: "active", first_name: "Sam", last_name: "Lee", email: "sam@harbor.test", phone: "555-0101", location_id: null, deleted_at: null, team_id: null },
       { id: U_S, brokerage_id: B1, user_type: "tc", status: "active", first_name: "Mia", last_name: "Office", email: "mia@harbor.test", phone: null, location_id: null, deleted_at: null, team_id: null },
       { id: U_S2, brokerage_id: B1, user_type: "tc", status: "active", first_name: "Ned", last_name: "Unscoped", email: "ned@harbor.test", phone: null, location_id: null, deleted_at: null, team_id: null },
+      { id: U_S3, brokerage_id: B1, user_type: "tc", status: "active", first_name: "Sol", last_name: "Social", email: "sol@harbor.test", phone: null, location_id: null, deleted_at: null, team_id: null },
       { id: U_X, brokerage_id: B2, user_type: "agent", status: "active", first_name: "Xen", last_name: "Other", email: "x@summit.test", phone: null, location_id: null, deleted_at: null, team_id: null },
     ],
     agents: [
@@ -272,20 +274,26 @@ function world(opts: { grantRevoked?: boolean } = {}): MemClient {
     organization_members: [
       { id: MEM_S, brokerage_id: B1, user_id: U_S, scope_kind: "tenant", location_id: null, team_id: null, revoked_at: null, permissions: { marketing_agent_grants: [grant] } },
       { id: MEM_S2, brokerage_id: B1, user_id: U_S2, scope_kind: "tenant", location_id: null, team_id: null, revoked_at: null, permissions: {} },
+      // A LIVE grant for Dana that names only social posts — it must not admit her private kit.
+      { id: MEM_S3, brokerage_id: B1, user_id: U_S3, scope_kind: "tenant", location_id: null, team_id: null, revoked_at: null, permissions: { marketing_agent_grants: [{ ...grant, grant_id: GRANT_SOCIAL, kinds: ["social_post"], revoked_at: undefined, revoked_by: undefined, revoke_reason: undefined }] } },
     ],
     brand_voice_profile: [{ id: u("7", 1), brokerage_id: B1, agent_id: AG_A1, team_id: null, is_active: true, tagline: "Calm plans, clear numbers.", key_brand_messages: ["Every step is explained before it happens."], mission_statement: null, tone: "warm", formality_level: "medium", preferred_words: [], prohibited_words: [] }],
     workflow_runs: [
       { id: RUN1, brokerage_id: B1, chain_key: "listing-appt-prep", contact_id: C1, listing_id: null, agent_user_id: U_A1, status: "completed", metadata: { appointment_date: APPT1.toISOString(), property_data: { address: "12 Oak Street", state: "FL" } }, step_outputs: { generate_cma: { cmaId: CMA1 }, generate_presentation: { presentationId: PRES1 } } },
       { id: RUN2, brokerage_id: B1, chain_key: "listing-appt-prep", contact_id: C2, listing_id: null, agent_user_id: U_A2, status: "completed", metadata: { appointment_date: APPT2.toISOString() }, step_outputs: { generate_cma: { cmaId: CMA2 }, generate_presentation: { presentationId: PRES2 } } },
       { id: RUN_NOKEY, brokerage_id: B1, chain_key: "listing-appt-prep", contact_id: C3, listing_id: null, agent_user_id: U_A1, status: "completed", metadata: { appointment_date: APPT2.toISOString() }, step_outputs: { generate_presentation: { presentationId: PRES_NOKEY } } },
+      // A run in B1 whose step output names ANOTHER tenant's presentation (forged / mis-linked).
+      { id: RUN_FOREIGN, brokerage_id: B1, chain_key: "listing-appt-prep", contact_id: C1, listing_id: null, agent_user_id: U_A1, status: "completed", metadata: {}, step_outputs: { generate_presentation: { presentationId: PRES_B2 } } },
     ],
     workflow_run_steps: [{ run_id: RUN_NOKEY, step_index: 0, step_key: "generate_cma", status: "failed", error_message: "No closed comparable sales could be sourced for this property, so no value range can be produced. RentCast is not configured for this platform." }],
     listing_presentations: [
       pres(PRES1, C1, EV1, APPT1),
       { ...pres(PRES2, C2, EV2, APPT2), agent_user_id: U_A2, property_address: "40 Elm Road, Pace, FL" },
       pres(PRES_NOKEY, C3, EV3, APPT2, { cma_low_value: 0, cma_mid_value: 0, cma_high_value: 0, cma_confidence: 0, cma_narrative: "", net_sheet: NET.map((r) => ({ ...r, listPrice: 0, estimatedCommission: 0, estimatedClosingCosts: 2800, estimatedSellerProceeds: -2800 })), slide_deck: deck(0, 0, 0, NET.map((r) => ({ ...r, listPrice: 0, estimatedCommission: 0, estimatedClosingCosts: 2800, estimatedSellerProceeds: -2800 }))), packet_document_id: null }),
+      { ...pres(PRES_B2, C_X, EV_B2, APPT1), brokerage_id: B2, agent_user_id: U_X, property_address: "77 Summit Lane, Pace, FL", packet_document_id: null },
     ],
     calendar_events: [
+      { id: EV_B2, brokerage_id: B2, start_at: APPT1.toISOString(), timezone_name: NY, status: "confirmed", event_type: "listing_appointment" },
       { id: EV1, brokerage_id: B1, start_at: APPT1.toISOString(), timezone_name: NY, status: "confirmed", event_type: "listing_appointment" },
       { id: EV2, brokerage_id: B1, start_at: APPT2.toISOString(), timezone_name: NY, status: "confirmed", event_type: "listing_appointment" },
       { id: EV3, brokerage_id: B1, start_at: APPT2.toISOString(), timezone_name: null, status: "confirmed", event_type: "listing_appointment" },
@@ -310,6 +318,7 @@ function world(opts: { grantRevoked?: boolean } = {}): MemClient {
       { id: C1, contact_id: u("6", 1), brokerage_id: B1, first_name: "Jane", last_name: "Seller", agent_id: AG_A1 },
       { id: C2, contact_id: u("6", 2), brokerage_id: B1, first_name: "Omar", last_name: "Owner", agent_id: AG_A2 },
       { id: C3, contact_id: u("6", 3), brokerage_id: B1, first_name: "Kim", last_name: "Nokey", agent_id: AG_A1 },
+      { id: C_X, contact_id: u("6", 4), brokerage_id: B2, first_name: "Ola", last_name: "Other", agent_id: AG_X },
     ],
     social_media_accounts: [
       { id: u("8", 1), brokerage_id: B1, user_id: U_A1, agent_id: AG_A1, platform: "instagram", account_name: "@danasells", is_active: true },
@@ -450,7 +459,7 @@ async function sectionA() {
   const noFont = await quiet(() => kit.assembleMeetingKit({ brokerageId: B1, actorUserId: U_A1, actorUserType: "agent", runId: RUN1, pieces: ["marketing_plan"] }, { client: m, font: null }))
   const v2 = await as(U_A1, () => actions.getMeetingKitAction(RUN1))
   const mp = v2.pieces.find((p: any) => p.piece === "marketing_plan")
-  check("W157-48 NEG · without an embeddable font the file is recorded print_ready:false and the desk says 'screen edition', never print-ready", noFont.ok && mp?.printReady === false && /screen edition/.test(mp?.reason ?? ""), mp)
+  check("W157-48 NEG · without an embeddable font the file is recorded print_ready:false and the desk says 'screen edition', never print-ready", noFont.ok && mp?.printReady === false && /screen edition/.test(mp?.reason ?? "") && !/print-ready/.test(mp?.reason ?? ""), mp)
   // Print pack.
   const pack = await quiet(() => kit.assembleMeetingKit({ brokerageId: B1, actorUserId: U_A1, actorUserType: "agent", runId: RUN1, printPack: true }, { client: m }))
   const packRow = docs(m, "meeting_print_pack")[0]
@@ -494,12 +503,31 @@ async function sectionB() {
 async function sectionC() {
   section("§C · F11 / W157-51 — office staff prepare the solo agent's kit under 157B's grant; approve/send stay distinct")
   const actions = await load("app/actions/meeting-kit-actions.ts")
+  const pr = await load("lib/documents/artifact-producer.ts")
   const m = world()
   const r = await as(U_S, () => actions.assembleMeetingKitAction({ runId: RUN1 }))
   const rows = Object.keys(KINDS).map((k) => docOf(m, k as keyof typeof KINDS))
-  check("W157-51 · the office assistant (a 'tc' seat holding 157B's grant for Dana) assembles all six pieces", r.success && r.pieces.every((p: any) => p.ok), r)
-  check("W157-51 · every file is ATTRIBUTED to the principal agent (principal = Dana, agent_id = Dana's, her brand printed) and records the assistant as preparer under the grant",
-    rows.every((x) => x && x.metadata.artifact.principal_user_id === U_A1 && x.metadata.artifact.prepared_by === U_S && x.agent_id === AG_A1) && rows.filter((x) => x?.metadata?.artifact?.detail?.prepared_basis).every((x) => /delegated marketing grant grant-m2-0001/.test(x.metadata.artifact.detail.prepared_basis)))
+  check("F11 · W157-51 · the office assistant in a solo-agent tenant (a 'tc' seat holding 157B's grant for Dana naming meeting_kit + presentation) assembles all six pieces", r.success && r.pieces.every((p: any) => p.ok), r)
+  // THE RULE, not a sentence: the grant 157B's own resolver issues for this staff seat is the grant every record names.
+  const aa = await load("lib/kernel/approval-authority.ts")
+  const issued = await quiet(() => aa.resolveAgentMarketingGrant(m, { brokerageId: B1, staffUserId: U_S, principalUserId: U_A1, op: "prepare", kind: "meeting_kit" }))
+  check("F11 · W157-51 · every file is ATTRIBUTED to the principal (principal = Dana, agent_id = Dana's) and its RECORD carries the delegation 157B's resolver issues — grant, membership, principal, preparer and the record's own version",
+    issued.ok && rows.every((x) => x && x.agent_id === AG_A1 && x.metadata.artifact.principal_user_id === U_A1 && x.metadata.artifact.prepared_by === U_S
+      && x.metadata.artifact.delegation?.grant_id === issued.grant.grantId && x.metadata.artifact.delegation?.membership_id === issued.grant.membershipId
+      && x.metadata.artifact.delegation?.principal_user_id === U_A1 && x.metadata.artifact.delegation?.preparer_user_id === U_S && x.metadata.artifact.delegation?.version === x.metadata.artifact.version),
+    rows.map((x) => x?.metadata?.artifact?.delegation ?? null))
+  // THE GRANT KIND: a live grant for Dana that names only social posts does not admit her private kit.
+  G.__M.trace = []
+  const social = await as(U_S3, () => actions.assembleMeetingKitAction({ runId: RUN1 }))
+  const socialRead = await as(U_S3, () => actions.getMeetingKitAction(RUN1))
+  const socialCma = G.__M.trace.includes("cma_reports") || G.__M.trace.includes("cma_comparables")
+  G.__M.trace = null
+  const socialRows = (m.tables.generated_documents ?? []).filter((x) => x.metadata?.artifact?.prepared_by === U_S3).length
+  check("F11 NEG · W157-51 · a LIVE grant for Dana that names only social_post cannot prepare or open the kit (0 files, no CMA read) — the kit is its own grant kind, meeting_kit",
+    !social.success && !socialRead.success && /meeting_kit|does not cover/i.test(social.error ?? "") && socialRows === 0 && !socialCma, { social, socialRead, socialCma })
+  check("W157-51 control · AGENT_GRANT_DOCUMENT_KINDS carries meeting_kit, and every kit kind maps to it (the kit's deck stays presentation)",
+    (aa.AGENT_GRANT_DOCUMENT_KINDS as string[]).includes("meeting_kit") && !(aa.AGENT_GRANT_ARTIFACT_KINDS as string[]).includes("meeting_kit")
+      && Object.entries(KINDS).every(([p, k]) => ((pr as any).ARTIFACT_GRANT_KIND[k] === (p === "presentation_deck" ? "presentation" : "meeting_kit"))) && (pr as any).ARTIFACT_GRANT_KIND.meeting_print_pack === "meeting_kit")
   const ledger = (m.tables.agent_action_ledger ?? []).filter((l) => l.action === "marketing.artifact.produce" && l.actor_user_id === U_S)
   check("W157-51 · each produce leaves a ledger row naming the assistant", ledger.length >= 5, ledger.length)
   const deckRow = docOf(m, "net_sheet")!
@@ -507,17 +535,25 @@ async function sectionC() {
   check("W157-51 NEG · the assistant who prepared it CANNOT approve it ('the agent approves it themselves')", !staffApprove.success && /agent approves it themselves/.test(staffApprove.error ?? ""), staffApprove)
   const agentApprove = await as(U_A1, () => actions.approveMeetingKitPieceAction({ documentId: deckRow.id, sha256: deckRow.metadata.artifact.sha256 }))
   check("W157-51 · the agent approves the assistant's file under 157B's grant (preparer re-checked through resolveAgentMarketingGrant — not held)", agentApprove.success && agentApprove.state === "approved", agentApprove)
+  // F11 — posting publicly / sending without a grant: the assistant's grant carries prepare/edit/submit only.
+  const book = docOf(m, "leave_behind_booklet")!
+  await as(U_A1, () => actions.approveMeetingKitPieceAction({ documentId: book.id, sha256: book.metadata.artifact.sha256 }))
+  const pub = await quiet(() => pr.recordArtifactDelivery({ brokerageId: B1, documentId: book.id, channel: "lead_magnet", receipt: "lm:1", recipient: "public", actorUserId: U_S, actorUserType: "tc", door: "lead_magnet" }, { client: m }))
+  const mail = await quiet(() => pr.recordArtifactDelivery({ brokerageId: B1, documentId: book.id, channel: "email", receipt: "msg:1", recipient: `contact:${C1}`, actorUserId: U_S, actorUserType: "tc", door: "email:test" }, { client: m }))
+  const agentMail = await quiet(() => pr.recordArtifactDelivery({ brokerageId: B1, documentId: book.id, channel: "email", receipt: "msg:2", recipient: `contact:${C1}`, actorUserId: U_A1, actorUserType: "agent", door: "email:test" }, { client: m }))
+  check("F11 NEG · the assistant cannot POST the approved kit publicly (private_client on a lead-magnet channel) nor SEND it without a send grant — 0 deliveries by the assistant; control: the agent's own send records",
+    !pub.ok && !mail.ok && /send/i.test(mail.error ?? "") && agentMail.ok && (docOf(m, "leave_behind_booklet")!.metadata.artifact.deliveries ?? []).every((d: Row) => d.by !== U_S), { pub, mail, agentMail: agentMail.ok })
   // Unscoped staff.
   G.__M.trace = []
   const unscoped = await as(U_S2, () => actions.getMeetingKitAction(RUN1))
   const readCma = G.__M.trace.includes("cma_reports") || G.__M.trace.includes("cma_comparables")
   G.__M.trace = null
-  check("W157-51 NEG · UNSCOPED staff (no grant) cannot open Dana's kit — refused BEFORE any CMA or comparable read", !unscoped.success && /grant/i.test(unscoped.error ?? "") && !readCma, { unscoped, readCma })
+  check("F11 NEG · W157-51 · UNSCOPED staff (no grant) cannot open Dana's kit — refused BEFORE any CMA or comparable read", !unscoped.success && /grant/i.test(unscoped.error ?? "") && !readCma, { unscoped, readCma })
   G.__M.trace = []
   const other = await as(U_S, () => actions.getMeetingKitAction(RUN2))
   const readOther = G.__M.trace.includes("cma_reports") || G.__M.trace.includes("cma_comparables")
   G.__M.trace = null
-  check("W157-51 NEG · the assistant's grant is for Dana only: Sam's kit (another principal's CMA) is refused before any CMA read", !other.success && !readOther, { other, readOther })
+  check("F11 NEG · W157-51 · the assistant's grant is for Dana only: Sam's kit (another principal's CMA) is refused before any CMA read", !other.success && !readOther, { other, readOther })
   G.__M.trace = []
   const mine = await as(U_S, () => actions.getMeetingKitAction(RUN1))
   const readMine = G.__M.trace.includes("cma_reports")
@@ -536,33 +572,156 @@ async function sectionC() {
   const m3 = world()
   await as(U_S, () => actions.assembleMeetingKitAction({ runId: RUN1 }))
   const ns = docOf(m3, "net_sheet")!
+  const bk = docOf(m3, "leave_behind_booklet")!
+  const bkApproved = await as(U_A1, () => actions.approveMeetingKitPieceAction({ documentId: bk.id, sha256: bk.metadata.artifact.sha256 }))
   ;(m3.tables.organization_members.find((x) => x.id === MEM_S)!.permissions.marketing_agent_grants[0] as Row).revoked_at = daysAgo(0)
   const held = await as(U_A1, () => actions.approveMeetingKitPieceAction({ documentId: ns.id, sha256: ns.metadata.artifact.sha256 }))
   check("W157-51 NEG · a file prepared under a grant revoked BEFORE approval is HELD at approval, not approved", !held.success && held.held === true, held)
+  const heldDelivery = await as(U_A1, () => actions.recordLeaveBehindHandoverAction({ runId: RUN1, documentId: bk.id }))
+  check("W157-51 NEG · the booklet approved while the grant lived is HELD at DELIVERY once the grant is revoked (no handover recorded)", bkApproved.success && !heldDelivery.success && heldDelivery.held === true && (docOf(m3, "leave_behind_booklet")!.metadata.artifact.deliveries ?? []).length === 0, { bkApproved, heldDelivery })
   const src = stripComments(raw("lib/listing-presentation/meeting-kit.ts"))
-  check("W157-51 · SEND stays distinct: the kit module has no send / dispatch / delivery door (positive control: it does call produceArtifact)", !/dispatchEmail|recordArtifactDelivery\(|sendEmail|direct-mail|\bLob\b|publishSocial|social_posts/.test(src) && /produceArtifact\(/.test(src))
+  check("W157-51 · SEND stays distinct: the kit's ONLY outbound act is the recorded in-person handover (channel presented_in_person); no email / mail / social door (positive control: it does call recordArtifactDelivery once)",
+    !/dispatchEmail|sendEmail|direct-mail|\bLob\b|publishSocial|social_posts/.test(src) && (src.match(/recordArtifactDelivery\(/g) ?? []).length === 1 && /channel: "presented_in_person"/.test(src))
 }
 
 // ═══ §D — F13 ════════════════════════════════════════════════════════════════════════════════════════════════════════════
 async function sectionD() {
-  section("§D · F13 — no provider key: missing CMA fields shown honestly, cached verified facts used, no valuation claimed, zero provider calls")
-  const kit = await load("lib/listing-presentation/meeting-kit.ts")
+  section("§D · F13 — no provider key: the REAL CMA entry the chain's generate_cma step calls, then the kit that prints its refusal")
+  const report = await load("lib/cma/ai-cma-report.ts")
   const m = world()
+  G.__M.providerCalls = []
+  const vut0 = (m.tables.vendor_usage_tracking ?? []).length, cma0 = (m.tables.cma_reports ?? []).length
+  const eng = await quiet(() => report.generateCmaReport(m, { brokerageId: B1, agentUserId: U_A1, params: { agentId: AG_A1, contactId: C3, propertyAddress: "12 Oak Street", propertyCity: "Pace", propertyState: "FL", propertyZip: "32571", bedrooms: 3, bathrooms: 2, squareFeet: 1840, propertyType: "single_family", listingType: "seller" } }))
+  const engineCalls = [...G.__M.providerCalls]
+  const charges = (m.tables.vendor_usage_tracking ?? []).slice(vut0)
+  check("F13 ENGINE · with no provider key the real CMA entry REFUSES honestly: no closed comparable → no value range, the RentCast lane named dark ('no_platform_key'), no cma_reports row written, no valuation claimed",
+    eng?.success === false && /No closed comparable sales could be sourced/.test(eng.error ?? "") && eng.compProvenance?.rentcastEligibility === "no_platform_key" && (m.tables.cma_reports ?? []).length === cma0 && !/(?<!not a )(?<!no )verified valuation/i.test(eng.error ?? ""), { success: eng?.success, elig: eng?.compProvenance?.rentcastEligibility })
+  check(`F13 ENGINE · NO SECOND PAID ATTEMPT ON THE FALLBACK: 0 provider / network requests, 0 model calls and 0 charges (measured ${engineCalls.length} calls, ${charges.length} charge rows) — red at base: the engine booked an AI web search and wrote a narrative for a refusal`,
+    engineCalls.length === 0 && charges.length === 0, { engineCalls, charges: charges.map((c) => `${c.vendor_name}:${c.total_cost}`) })
+  check("F13 ENGINE · the refusal records what is missing and why nothing was spent (no AI web search was attempted; the note says so)", eng?.compProvenance?.aiGapFillAttempted === false && /nothing was spent on a fallback/.test(JSON.stringify(eng?.compProvenance ?? {})), eng?.compProvenance?.notes)
+  const kit = await load("lib/listing-presentation/meeting-kit.ts")
+  // The run stores that refusal exactly as the chain records a failed generate_cma step.
+  m.tables.workflow_run_steps.find((s) => s.run_id === RUN_NOKEY)!.error_message = eng.error
+  G.__M.providerCalls = []
   const r = await quiet(() => kit.assembleMeetingKit({ brokerageId: B1, actorUserId: U_A1, actorUserType: "agent", runId: RUN_NOKEY }, { client: m }))
   const row = docOf(m, "cma_report", PRES_NOKEY)
   const t = row ? allText(await readPages(storedBytes(String(row.blob_url))!)) : ""
-  check("F13 · the CMA page is produced and says the range is NOT AVAILABLE, quotes the engine's own reason, and states 'This is not a verified valuation'", r.ok && !!row && /Price range — not available/.test(t) && /No closed comparable sales could be sourced/.test(t) && /This is not a verified valuation/.test(t), t.slice(0, 600))
-  check("F13 · it uses the licensed cached facts on file (County public record (cached)) and prints no $ figure and no comparable", /County public record \(cached\)/.test(t) && !/\$\d/.test(t.replace(/Equal Housing/g, "")) && /Comparable sales — none on file/.test(t))
-  check("F13 NEG · it never claims a verified valuation (no un-negated 'verified valuation')", !/(?<!not a )verified valuation/i.test(t))
+  const flat = t.replace(/\s+/g, " ")
+  check("F13 KIT · the CMA page prints EXACTLY the engine's refusal, says the range is NOT AVAILABLE and 'This is not a verified valuation'", r.ok && !!row && /Price range — not available/.test(flat) && flat.includes("No closed comparable sales could be sourced for this property, so no value range can be produced.") && /This is not a verified valuation/.test(flat), flat.slice(0, 600))
+  check("F13 KIT · it uses the licensed cached facts on file (County public record (cached)) and prints no $ figure and no comparable", /County public record \(cached\)/.test(t) && !/\$\d/.test(t.replace(/Equal Housing/g, "")) && /Comparable sales — none on file/.test(t))
+  check("F13 KIT NEG · it never claims a verified valuation (no un-negated 'verified valuation')", !/(?<!not a )verified valuation/i.test(t))
   const net = r.ok ? r.pieces.find((p: any) => p.piece === "net_sheet") : null
   const dk = r.ok ? r.pieces.find((p: any) => p.piece === "presentation_deck") : null
-  check("F13 NEG · a zero-value net sheet and a $0 deck are NOT printed (refused with the reason), not shown as a valuation", !!net && !net.ok && /value range/i.test(net.reason ?? "") && !!dk && !dk.ok, { net, dk })
-  check("F13 · ZERO provider / CMA-engine calls during the whole assembly (no spend twice on a fallback)", G.__M.providerCalls.length === 0, G.__M.providerCalls)
-  const stub = await load("lib/cma/ai-cma-orchestrator.ts").catch(() => null)
-  await import(pathToFileURL(join(ROOT, "lib/listing-presentation/meeting-kit.ts")).href) // noop — the module graph is the one above
-  let ctrl = 0
-  try { const s = await import(dataUrl(BY_SPEC["@/lib/cma/ai-cma-orchestrator"])); await s.runAiCma().catch(() => {}); ctrl = G.__M.providerCalls.length } catch { /* */ }
-  check("F13 control · the counter works: calling the stubbed engine directly is counted (1)", ctrl === 1, { ctrl, real: !!stub })
+  check("F13 KIT NEG · a zero-value net sheet and a $0 deck are NOT printed (refused with the reason), not shown as a valuation", !!net && !net.ok && /value range/i.test(net.reason ?? "") && !!dk && !dk.ok, { net, dk })
+  check("F13 KIT · ZERO provider / network / model calls during the whole kit assembly", G.__M.providerCalls.length === 0, G.__M.providerCalls)
+  let ctrl: string[] = []
+  try { await fetch("https://api.rentcast.io/v1/avm/value") } catch { /* refused by the seam */ }
+  ctrl = [...G.__M.providerCalls]
+  check("F13 control · the counter works: a direct request is counted (1) and refused", ctrl.length === 1 && /rentcast/.test(ctrl[0]), ctrl)
+}
+
+// ═══ §H — rule 5: production runs without a person ════════════════════════════════════════════════════════════════════════
+async function sectionH() {
+  section("§H · rule 5 — the kit is assembled by the listing concierge before the checkpoint (no person named), idempotent, inside the ceiling")
+  const kit = await load("lib/listing-presentation/meeting-kit.ts")
+  const actions = await load("app/actions/meeting-kit-actions.ts")
+  const m = world()
+  ;(m.tables.calendar_events.find((e) => e.id === EV2) as Row).metadata = { cancelled: true } // Sam's booking was cancelled
+  const cp = kit.meetingKitCheckpoint(APPT1.toISOString(), NY)
+  const t0 = new Date(Date.parse(cp.at) - 2 * 86_400_000)
+  G.__M.providerCalls = []
+  const s1 = await quiet(() => kit.sweepMeetingKitReadiness({ client: m, now: t0 }))
+  const mine = Object.keys(KINDS).map((k) => docOf(m, k as keyof typeof KINDS))
+  check("RULE 5 · two days BEFORE the checkpoint, with nobody pressing anything, the sweep assembled Dana's six pieces from what the run stored", s1.assembled >= 1 && mine.every((x) => !!x), { s1, have: mine.map((x) => !!x) })
+  check("RULE 5 · each file is prepared by the MANAGER (prepared_by 'manager:listing_concierge', no grant, principal Dana) — no person is named who did not act",
+    mine.every((x) => x?.metadata.artifact.prepared_by === "manager:listing_concierge" && x.metadata.artifact.delegation === null && x.metadata.artifact.principal_user_id === U_A1))
+  const led = (m.tables.agent_action_ledger ?? []).filter((l) => l.action === "marketing.artifact.produce" && String(l.subject_id ?? "") === PRES1)
+  check("RULE 5 · each produce leaves a REAL ledger row whose actor is the manager listing_concierge (actor_type manager), none naming a user", led.length >= 6 && led.every((l) => l.actor_type === "manager" && l.actor_manager_key === "listing_concierge" && !l.actor_user_id), led.map((l) => [l.actor_type, l.actor_manager_key, l.actor_user_id]).slice(0, 3))
+  check("RULE 5 · zero provider / network / model calls during the autonomous assembly", G.__M.providerCalls.length === 0, G.__M.providerCalls)
+  const desk = await as(U_A1, () => actions.getMeetingKitAction(RUN1))
+  check("RULE 5 · the desk reads the kit COMPLETE from the stored files and labels who prepared it ('prepared automatically by the listing concierge')", desk.success && desk.complete && desk.pieces.every((p: any) => p.preparedKind === "manager"), desk.pieces?.map((p: any) => [p.piece, p.status, p.preparedKind]))
+  check("RULE 5 NEG · a CANCELLED booking gets nothing assembled (Sam's kit: 0 files)", docs(m).filter((x) => x.metadata?.source_id === PRES2).length === 0 && s1.cancelled >= 1, s1)
+  const before = docs(m).length
+  const s2 = await quiet(() => kit.sweepMeetingKitReadiness({ client: m, now: new Date(t0.getTime() + 3_600_000) }))
+  check("RULE 5 NEG · the sweep runs twice → ONE version: no new file, nothing re-rendered", docs(m).length === before && s2.pieces_rendered === 0, { before, after: docs(m).length, s2 })
+  // Approval stays the agent's.
+  const ns1 = docOf(m, "net_sheet")!
+  const staffApprove = await as(U_S, () => actions.approveMeetingKitPieceAction({ documentId: ns1.id, sha256: ns1.metadata.artifact.sha256 }))
+  const agentApprove = await as(U_A1, () => actions.approveMeetingKitPieceAction({ documentId: ns1.id, sha256: ns1.metadata.artifact.sha256 }))
+  check("RULE 5 · approval stays the agent's: staff cannot approve the manager's file, the agent can", !staffApprove.success && agentApprove.success && agentApprove.state === "approved", { staffApprove, agentApprove })
+  // A changed input is a new version the old approval no longer covers.
+  m.tables.listing_presentations.find((p) => p.id === PRES1)!.net_sheet = NET.map((x) => ({ ...x, estimatedSellerProceeds: x.estimatedSellerProceeds - 500 }))
+  const s3 = await quiet(() => kit.sweepMeetingKitReadiness({ client: m, now: new Date(t0.getTime() + 2 * 3_600_000) }))
+  const ns2 = docOf(m, "net_sheet")!
+  const v1 = docs(m, "seller_net_sheet").find((x) => x.id === ns1.id)!
+  check("RULE 5 · a changed net sheet → the next sweep re-renders ONLY that piece as v2; v1 is superseded and its approval does not cover v2", s3.pieces_rendered === 1 && ns2.id !== ns1.id && ns2.metadata.artifact.version === 2 && v1.metadata.artifact.superseded_by === ns2.id && ns2.metadata.artifact.approval === null, { s3, v: ns2.metadata.artifact.version })
+  // Inside the ceiling.
+  const mc = world()
+  const sc = await quiet(() => kit.sweepMeetingKitReadiness({ client: mc, now: t0, maxAssemblies: 1 }))
+  check("RULE 5 · inside the cron's build ceiling: with room for one, one presentation is assembled and the rest are counted as deferred", sc.assembled === 1 && sc.deferred_over_ceiling >= 1, sc)
+  // Another tenant's run → nothing.
+  const forg = await quiet(() => kit.assembleMeetingKit({ brokerageId: B1, actorUserId: U_A1, actorUserType: "agent", runId: RUN_FOREIGN }, { client: m }))
+  check("RULE 5 NEG · a run in this tenant naming ANOTHER tenant's presentation assembles nothing ('not in your workspace')", !forg.ok && /not in your workspace/.test(forg.error) && docs(m).filter((x) => x.metadata?.source_id === PRES_B2 && x.brokerage_id === B1).length === 0, forg)
+  const b2rows = docs(m).filter((x) => x.metadata?.source_id === PRES_B2)
+  check("RULE 5 · the sweep judges each presentation inside ITS OWN tenant: B2's kit rows are B2's, principal Xen — never B1's", b2rows.length > 0 && b2rows.every((x) => x.brokerage_id === B2 && x.metadata.artifact.principal_user_id === U_X), b2rows.length)
+}
+
+// ═══ §I — font tracing, the in-person handover, the print limits on the page ═════════════════════════════════════════════════
+async function sectionI() {
+  section("§I · the print font is traced to the kit's routes; the booklet's handover is a recorded delivery; print limits are stated on the page")
+  const ap = await load("lib/documents/artifact-pdf.ts")
+  const ts = req("typescript")
+  const picomatch = req("next/dist/compiled/picomatch")
+  const includesOf = (src: string): Record<string, string[]> => {
+    const out: Record<string, string[]> = {}
+    const sf = ts.createSourceFile("next.config.ts", src, ts.ScriptTarget.Latest, true)
+    const visit = (n: any) => {
+      if (ts.isPropertyAssignment(n) && ts.isIdentifier(n.name) && n.name.text === "outputFileTracingIncludes" && ts.isObjectLiteralExpression(n.initializer)) {
+        for (const p of n.initializer.properties) if (ts.isPropertyAssignment(p) && ts.isArrayLiteralExpression(p.initializer) && (ts.isStringLiteral(p.name) || ts.isIdentifier(p.name))) out[p.name.text] = p.initializer.elements.filter(ts.isStringLiteralLike).map((e: any) => e.text)
+      }
+      ts.forEachChild(n, visit)
+    }
+    visit(sf)
+    return out
+  }
+  const ROUTES = ["/dashboard/listing-appointments/[runId]", "/api/cron/listing-presentation-prep"]
+  const covered = (inc: Record<string, string[]>, route: string, file: string) => Object.entries(inc).filter(([k]) => picomatch(k, { dot: true, contains: true })(route) || k === route).flatMap(([, v]) => v.map((g) => g.replace(/^\.\//, ""))).some((g) => picomatch(g, { dot: true })(file))
+  const fontPath = String(ap.PRINT_FONT_PATH ?? ""), licPath = "public/fonts/inter/OFL.txt"
+  const cfg = raw("next.config.ts")
+  const inc = includesOf(cfg)
+  for (const route of ROUTES) check(`TRACED · next.config.ts outputFileTracingIncludes ships ${fontPath} and its licence to ${route} (the kit renders there)`, !!fontPath && covered(inc, route, fontPath) && covered(inc, route, licPath), Object.keys(inc))
+  const removed = includesOf(cfg.replace(/"\/dashboard\/listing-appointments\/\*\*":\s*\[[^\]]*\],?/, ""))
+  check("POSITIVE CONTROL · the same check catches the desk entry being removed", !covered(removed, ROUTES[0], fontPath))
+  const desk = /<MeetingKitCard\b/.test(stripComments(raw("app/components/features/listing-appointment/listing-appt-copilot-panel.tsx"))) && existsSync(join(ROOT, "app/dashboard/listing-appointments/[runId]/page.tsx"))
+  check("the kit's doors are reached from /dashboard/listing-appointments/[runId] (the page that mounts the panel with the print view)", desk)
+  const font = await ap.loadPrintFont()
+  check("FONT · the kit renders with the repository's own font (loadPrintFont() reads it here) — the files say print-ready only because it is embedded", !!font && font.length > 1000)
+  // The in-person handover.
+  const actions = await load("app/actions/meeting-kit-actions.ts")
+  const m = world()
+  await as(U_A1, () => actions.assembleMeetingKitAction({ runId: RUN1 }))
+  const bk = docOf(m, "leave_behind_booklet")!, ns = docOf(m, "net_sheet")!
+  const early = await as(U_A1, () => actions.recordLeaveBehindHandoverAction({ runId: RUN1, documentId: bk.id }))
+  check("W157-35 NEG · an UNAPPROVED booklet cannot be recorded as handed over", !early.success && /Not delivered/.test(early.error ?? ""), early)
+  const wrong = await as(U_A1, () => actions.recordLeaveBehindHandoverAction({ runId: RUN1, documentId: ns.id }))
+  check("W157-35 NEG · only this appointment's booklet can be recorded (the net sheet is refused)", !wrong.success && /not this appointment's leave-behind/.test(wrong.error ?? ""), wrong)
+  await as(U_A1, () => actions.approveMeetingKitPieceAction({ documentId: bk.id, sha256: bk.metadata.artifact.sha256 }))
+  const foreign = await as(U_X, () => actions.recordLeaveBehindHandoverAction({ runId: RUN1, documentId: bk.id }))
+  check("W157-35 NEG · another tenant cannot record the handover", !foreign.success, foreign)
+  const h1 = await as(U_A1, () => actions.recordLeaveBehindHandoverAction({ runId: RUN1, documentId: bk.id }))
+  const h2 = await as(U_A1, () => actions.recordLeaveBehindHandoverAction({ runId: RUN1, documentId: bk.id }))
+  const del = docOf(m, "leave_behind_booklet")!.metadata.artifact.deliveries ?? []
+  check("W157-35 · the agent records the APPROVED booklet handed over at the meeting: one delivery — presented_in_person, receipt = the appointment, recipient = the seller contact, door 'appointment'; a repeat is the same delivery",
+    h1.success && h2.success && h2.alreadyRecorded === true && del.length === 1 && del[0].channel === "presented_in_person" && del[0].receipt === EV1 && del[0].recipient === `contact:${C1}` && del[0].door === "appointment" && del[0].by === U_A1, del)
+  const view = await as(U_A1, () => actions.getMeetingKitAction(RUN1))
+  check("W157-35 · the desk now reads the booklet 'delivered' (handed over), from its record", view.pieces.find((p: any) => p.piece === "leave_behind_booklet")?.status === "delivered")
+  // Print limits on the page.
+  const kit = await load("lib/listing-presentation/meeting-kit.ts")
+  check("PRINT LIMITS · a font-embedded file is labelled 'print-ready' AND 'trim-safe: no art runs to the edge — no bleed needed'; a screen edition is NEVER labelled print-ready",
+    /print-ready/.test(kit.printLabel(true)) && /trim-safe: no art runs to the edge — no bleed needed/.test(kit.printLabel(true)) && !/print-ready/.test(kit.printLabel(false)) && /screen edition/.test(kit.printLabel(false)))
+  check("PRINT LIMITS · the desk states the merged pack mixes sizes and to send the separate files to a print shop", view.success && /mixes page sizes/.test(view.printPackNote ?? "") && /send the separate files to a print shop/.test(view.printPackNote ?? ""))
+  const card = stripComments(raw("app/components/features/listing-appointment/meeting-kit-card.tsx"))
+  check("PRINT LIMITS · the print view renders that note and never writes 'print-ready' itself (the label comes from the stored record)", /printPackNote/.test(card) && !/print-ready/.test(card))
 }
 
 // ═══ §E — F14 ════════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -607,13 +766,13 @@ async function sectionF() {
   check("readiness · an unknown zone falls back to UTC (said so on the desk as zoneSource)", new Date(fb.at).getUTCHours() === 8)
   const m = world()
   const at = Date.parse(cp1.at)
-  const s0 = await quiet(() => kit.sweepMeetingKitReadiness({ client: m, now: new Date(at - 3_600_000) }))
+  const s0 = await quiet(() => kit.sweepMeetingKitReadiness({ client: m, now: new Date(at - 3_600_000), maxAssemblies: 0 }))
   const notes0 = (m.tables.notifications ?? []).filter((n) => n.type === kit.MEETING_KIT_NOTIFICATION_TYPE && n.entity_id === PRES1).length
   check("readiness · BEFORE the checkpoint nothing is sent (window stated: checkpoint − 1 h)", notes0 === 0 && s0.before_checkpoint >= 1, s0)
-  const s1 = await quiet(() => kit.sweepMeetingKitReadiness({ client: m, now: new Date(at + 3_600_000) }))
+  const s1 = await quiet(() => kit.sweepMeetingKitReadiness({ client: m, now: new Date(at + 3_600_000), maxAssemblies: 0 }))
   const n1 = (m.tables.notifications ?? []).filter((n) => n.type === kit.MEETING_KIT_NOTIFICATION_TYPE && n.entity_id === PRES1)
-  check("readiness · AT the checkpoint with nothing on file, the ASSIGNED agent gets ONE real notification naming what is missing", n1.length === 1 && n1[0].user_id === U_A1 && /Not ready:/.test(n1[0].body) && /Comparative market analysis/.test(n1[0].body), { s1, n1 })
-  await quiet(() => kit.sweepMeetingKitReadiness({ client: m, now: new Date(at + 2 * 3_600_000) }))
+  check("readiness · AT the checkpoint with nothing on file (no build room left this tick), the ASSIGNED agent gets ONE real notification naming what is missing", n1.length === 1 && n1[0].user_id === U_A1 && /Not ready:/.test(n1[0].body) && /Comparative market analysis/.test(n1[0].body), { s1, n1 })
+  await quiet(() => kit.sweepMeetingKitReadiness({ client: m, now: new Date(at + 2 * 3_600_000), maxAssemblies: 0 }))
   check("readiness NEG · a second sweep the same checkpoint sends NO duplicate", (m.tables.notifications ?? []).filter((n) => n.type === kit.MEETING_KIT_NOTIFICATION_TYPE && n.entity_id === PRES1).length === 1)
   // Generation REQUESTED is not readiness: a stored row that does not verify is still missing.
   await quiet(() => kit.assembleMeetingKit({ brokerageId: B1, actorUserId: U_A1, actorUserType: "agent", runId: RUN1 }, { client: m }))
@@ -639,30 +798,32 @@ async function sectionG() {
   section("§G · source rules (comment-stripped, with positive controls)")
   const act = stripComments(raw("app/actions/meeting-kit-actions.ts"))
   const exportsAll = [...act.matchAll(/export\s+(async\s+)?function\s+(\w+)/g)]
-  check("every export of the meeting-kit action file is an async function behind a session read (getAgentContext / resolveWriteContext)", /^"use server"/.test(raw("app/actions/meeting-kit-actions.ts").trimStart()) && exportsAll.length === 3 && exportsAll.every((x) => !!x[1]) && /getAgentContext\(\)/.test(act) && /resolveWriteContext\(\)/.test(act) && !/brokerageId:\s*input\./.test(act), exportsAll.map((x) => x[2]))
+  check("every export of the meeting-kit action file is an async function behind a session read (getAgentContext / resolveWriteContext)", /^"use server"/.test(raw("app/actions/meeting-kit-actions.ts").trimStart()) && exportsAll.length === 4 && exportsAll.every((x) => !!x[1]) && /getAgentContext\(\)/.test(act) && /resolveWriteContext\(\)/.test(act) && !/brokerageId:\s*input\./.test(act) && !/asManager/.test(act), exportsAll.map((x) => x[2]))
   const kitSrc = stripComments(raw("lib/listing-presentation/meeting-kit.ts"))
   const fromCmaReports = [...kitSrc.matchAll(/\.from\("cma_reports"\)[^\n]*/g)].map((x) => x[0])
   check("every cma_reports read in the kit is pinned to the tenant (.eq(\"brokerage_id\") on the same line) — control: 2 reads found", fromCmaReports.length === 2 && fromCmaReports.every((l) => /brokerage_id/.test(l)), fromCmaReports)
   check("the kit renders through 157D's renderers only — no drawText / PDFDocument.create of its own beyond the print-pack page copy (control: it calls renderPresentationPdf and renderBookPdf)", !/drawText|drawRectangle/.test(kitSrc) && (kitSrc.match(/PDFDocument\.create/g) ?? []).length === 1 && /renderPresentationPdf\(/.test(kitSrc) && /renderBookPdf\(/.test(kitSrc))
   const cron = stripComments(raw("app/api/cron/listing-presentation-prep/route.ts"))
-  check("the daily prep cron runs the meeting-kit checkpoint sweep on both its paths", (cron.match(/meetingKitCheckpointSweep\(svc\)/g) ?? []).length === 2 && /sweepMeetingKitReadiness/.test(cron))
-  check("157B's ONE grant resolver is the delegation the kit uses (resolveAgentMarketingGrant with op \"prepare\")", /resolveAgentMarketingGrant\(/.test(kitSrc) && /op: "prepare"/.test(kitSrc))
+  check("the daily prep cron runs the meeting-kit checkpoint sweep on both its paths, inside its own build ceiling (MAX_BUILDS_PER_TICK)", (cron.match(/meetingKitCheckpointSweep\(svc, [^)]*MAX_BUILDS_PER_TICK/g) ?? []).length === 2 && /sweepMeetingKitReadiness\(\{[^}]*maxAssemblies/.test(cron))
+  const prodSrc = stripComments(raw("lib/documents/artifact-producer.ts"))
+  check("ONE resolver call path: the kit never calls 157B's resolveAgentMarketingGrant itself; it asks 157D's authorizeArtifactActor with kind meeting_kit (control: the producer is where the grant is resolved)",
+    !/resolveAgentMarketingGrant\(/.test(kitSrc) && /authorizeArtifactActor/.test(kitSrc) && /kind: MEETING_KIT_GRANT_KIND/.test(kitSrc) && /resolveAgentMarketingGrant\(/.test(prodSrc))
 }
 
 async function main() {
   console.log(`wave157-m2-guard · tree: ${ROOT}`)
-  for (const [name, fn] of [["§0", section0], ["§A", sectionA], ["§B", sectionB], ["§C", sectionC], ["§D", sectionD], ["§E", sectionE], ["§F", sectionF], ["§G", sectionG]] as const) {
+  for (const [name, fn] of [["§0", section0], ["§A", sectionA], ["§B", sectionB], ["§C", sectionC], ["§D", sectionD], ["§E", sectionE], ["§F", sectionF], ["§G", sectionG], ["§H", sectionH], ["§I", sectionI]] as const) {
     try { await fn() } catch (e) { failed++; fails.push(`${name} threw`); console.log(`  ✗ ${name} could not run: ${(e as Error)?.message?.slice(0, 300)}${/absent at base/.test(String((e as Error)?.message)) ? "" : `\n${String((e as Error)?.stack ?? "").split("\n").slice(1, 4).join("\n")}`}`) }
   }
   console.log(`\n${passed} passed, ${failed} failed`)
   console.log(failed === 0 ? "WAVE157_M2_PASS" : "WAVE157_M2_FAIL")
   console.log(`BLIND SPOTS:
   - SIMULATED: in-memory database and storage; no live RLS, bucket or session-gated open door is exercised. The cron's own route is not driven (its call is read from source); the sweep function it calls is.
-  - Fonts: Geist Regular (157D's loadPrintFont); production embedding needs next.config outputFileTracingIncludes (157D's CROSS-LANE) — without it the files say "screen edition".
-  - Bleed: lane 157D's renderer supports no bleed; files trim to the page with white margins. Margins are measured on text only (not on drawn rules).
+  - Fonts: the repository's Inter (157D's loadPrintFont); next.config.ts tracing is read from source (AST), not from a build's .nft.json.
+  - Bleed: none (157D's renderer draws no art to the edge — the desk says "trim-safe, no bleed needed"). Margins are measured on text only.
   - QR: verified structurally (vector modules = the qrcode matrix of the tracked scan URL), not with an optical decoder.
   - Business days: weekends only; public holidays are not modelled.
-  - F13: the CMA engine's own no-key behaviour (runAiCma → no closed comp → refusal) is NOT re-driven here; its stored refusal is what the kit prints. The engine and providers are counted stubs (0 calls).
+  - F13: the REAL engine runs with every key removed and every network request refused; a live provider that answers is not exercised. The AI model seam is counted, not called.
   - F14: the seller section EMAIL does not yet carry the note (lane 157M.3 owns composeSectionEmail's caller); proven: the one reader feeds both and the real composer accepts the note.
   - The live net-sheet commission label field name is lane 157R.1's; netSheetCommissionLabel reads commissionBasis / commission_basis / commissionSource.`)
   process.exit(failed === 0 ? 0 : 1)
