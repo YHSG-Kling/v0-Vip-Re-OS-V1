@@ -16,6 +16,7 @@ const STATE_META: Record<
   live_connected: { label: 'Connected', className: 'text-green-700', Icon: CheckCircle2 },
   live_platform: { label: 'Included', className: 'text-blue-600', Icon: Cloud },
   keyless: { label: 'Included', className: 'text-emerald-700', Icon: Gift },
+  saved_unverified: { label: 'Waiting for confirmation', className: 'text-amber-700', Icon: CircleDashed },
   needs_connection: { label: 'Connect', className: 'text-amber-700', Icon: PlugZap },
   platform_dark: { label: 'Pending', className: 'text-muted-foreground', Icon: CircleDashed },
 }

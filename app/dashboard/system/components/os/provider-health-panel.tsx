@@ -42,6 +42,7 @@ const STATE_META: Record<BrokerageReadinessState, {
   live_connected:   { label: 'Connected', icon: CheckCircle, className: 'text-emerald-700' },
   live_platform:    { label: 'Included',  icon: CheckCircle, className: 'text-blue-600' },
   keyless:          { label: 'Included',  icon: Gift,        className: 'text-blue-600' },
+  saved_unverified: { label: 'Waiting for confirmation', icon: PlugZap, className: 'text-amber-700' },
   needs_connection: { label: 'Connect',   icon: PlugZap,     className: 'text-amber-700' },
   platform_dark:    { label: 'Not lit',   icon: MoonStar,    className: 'text-muted-foreground' },
 }
