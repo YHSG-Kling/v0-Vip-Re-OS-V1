@@ -32,7 +32,8 @@ import {
 import { VOICE_CLONE_SAMPLE_PHRASES } from "@/app/actions/video-voice.constants"
 import type { SamplePhrase, SampleManifest } from "@/app/actions/video-voice.types"
 import { paidDoorRefusalMessage } from "@/lib/vendor-governance/budget-eval"
-import { VOICE_CONSENT_WORDING } from "@/lib/did/contract"
+// The consent wording arrives as a prop from the server page (lib/did/contract.ts reads a server secret; a client never imports it).
+import type { VoiceConsentWording } from "@/lib/did/contract"
 import { confirmMyVoiceConsent } from "@/app/actions/twin-studio"
 
 // ─── PROPS ───────────────────────────────────────────────────────────────────
@@ -43,6 +44,8 @@ interface VoiceCloneClientProps {
   userId: string
   initialProfiles: any[]
   videoConfigured: boolean
+  /** The ONE consent wording (lib/did/contract.ts VOICE_CONSENT_WORDING), handed down from the server page. */
+  consentWording: VoiceConsentWording
 }
 
 // ─── STEP INDICATOR ──────────────────────────────────────────────────────────
@@ -151,6 +154,7 @@ export function VoiceCloneClient({
   userId,
   initialProfiles,
   videoConfigured,
+  consentWording: VOICE_CONSENT_WORDING,
 }: VoiceCloneClientProps) {
   const router = useRouter()
   const [step, setStep] = useState<WizardStep>("intro")

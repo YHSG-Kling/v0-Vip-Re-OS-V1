@@ -19,15 +19,17 @@ import { Label } from "@/app/components/ui/label"
 import { Textarea } from "@/app/components/ui/textarea"
 import { toast } from "sonner"
 import { setDefaultTwin, deleteTwin, updateTwinDetails, confirmMyVoiceConsent, withdrawMyVoiceConsent, type Twin } from "@/app/actions/twin-studio"
-import { VOICE_CONSENT_WORDING } from "@/lib/did/contract"
+import type { VoiceConsentWording } from "@/lib/did/contract"
 import { TwinVoiceStep } from "./twin-voice-step"
 
 interface Props {
   twin: Twin
   canEdit: boolean
+  /** The ONE consent wording (lib/did/contract.ts VOICE_CONSENT_WORDING), handed down from the server page. */
+  consentWording: VoiceConsentWording
 }
 
-export function TwinCard({ twin, canEdit }: Props) {
+export function TwinCard({ twin, canEdit, consentWording: VOICE_CONSENT_WORDING }: Props) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [hoverPreview, setHoverPreview] = useState(false)
@@ -295,6 +297,7 @@ export function TwinCard({ twin, canEdit }: Props) {
           <TwinVoiceStep
             twinId={twin.id}
             label={twin.label}
+            consentWording={VOICE_CONSENT_WORDING}
             onComplete={() => {
               setVoiceOpen(false)
               // The server action revalidates the Twin Studio path; this pulls

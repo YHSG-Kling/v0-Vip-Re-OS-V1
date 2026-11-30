@@ -371,6 +371,10 @@ export const VOICE_CONSENT_WORDING = {
   attestation: "This is my own voice, and I agree to it being used to speak on my behalf in my videos and live agent.",
 }
 
+/** The wording's shape — clients receive the wording as a PROP from their server page and name only this type (an `import type`
+ *  is erased), so no browser bundle loads this module, which reads ELEVENLABS_API_KEY (wave 157, lane 157P). */
+export type VoiceConsentWording = typeof VOICE_CONSENT_WORDING
+
 /** The recorded wording_status for the current wording (m1125 CHECK vocabulary). */
 export function voiceConsentWordingStatus(): "pending_owner_counsel_approval" | "approved" {
   return VOICE_CONSENT_WORDING.approval === "APPROVED" ? "approved" : "pending_owner_counsel_approval"
