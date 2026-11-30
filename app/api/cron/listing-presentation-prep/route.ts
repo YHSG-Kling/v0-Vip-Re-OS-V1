@@ -137,7 +137,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   }
 
   if (!appointments || appointments.length === 0) {
-    return NextResponse.json({ scanned: 0, built: 0, started: 0, in_progress: 0, skipped: 0, refused: 0, deferred: 0, over_ceiling: 0, rescheduled: 0, meeting_kit: await meetingKitCheckpointSweep(svc) })
+    return NextResponse.json({ scanned: 0, built: 0, started: 0, in_progress: 0, skipped: 0, refused: 0, deferred: 0, over_ceiling: 0, rescheduled: 0, meeting_kit: await meetingKitCheckpointSweep(svc, MAX_BUILDS_PER_TICK) })
   }
 
   let built = 0
@@ -280,18 +280,19 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     // Direct builds that reused the failed run's purchased CMA, and why the others did not.
     cma_adopted: cmaAdopted,
     cma_not_adopted: cmaNotAdopted.length > 0 ? cmaNotAdopted : undefined,
-    // The meeting kit's readiness checkpoint (business day before the meeting): computed from the STORED kit files; the
-    // assigned agent is notified once when something is missing (lib/listing-presentation/meeting-kit.ts, lane 157M.2).
-    meeting_kit: await meetingKitCheckpointSweep(svc),
+    // The meeting kit at its checkpoint (lane 157M.2): pieces still missing / out of date are ASSEMBLED by the listing concierge
+    // (no person named, zero provider calls) inside what is left of this tick's build ceiling; then the stored files are read
+    // and the assigned agent is notified once when something is still missing at the business-day-before checkpoint.
+    meeting_kit: await meetingKitCheckpointSweep(svc, Math.max(0, MAX_BUILDS_PER_TICK - built - started)),
     errors: errors.length > 0 ? errors : undefined,
   })
 }
 
 /** Never fails the prep tick: a sweep that throws reports its error in the JSON instead. */
-async function meetingKitCheckpointSweep(svc: ReturnType<typeof createServiceClient>) {
+async function meetingKitCheckpointSweep(svc: ReturnType<typeof createServiceClient>, maxAssemblies: number) {
   try {
     const { sweepMeetingKitReadiness } = await import("@/lib/listing-presentation/meeting-kit")
-    return await sweepMeetingKitReadiness({ client: svc as never })
+    return await sweepMeetingKitReadiness({ client: svc as never, maxAssemblies })
   } catch (e) {
     return { error: (e as Error)?.message ?? String(e) }
   }

@@ -25,18 +25,18 @@
  *
  * WHO. The tenant is the caller's session (the doors in app/actions/meeting-kit-actions.ts) — never a body. The principal is
  * the presentation's agent. Before ANY private read (the CMA, the comps, the net sheet) the actor is authorized FOR THAT
- * PRINCIPAL by meetingKitAuthorizer: the agent; a seat the existing marketing approval rule admits over the agent (team lead,
- * in-scope admin, assigned compliance — 157D's authorizeArtifactActor → decideMarketingApproval); or office staff holding lane
- * 157B's delegated grant for THAT agent (resolveAgentMarketingGrant, op "prepare" — THE one grant resolver). The kit is
- * attributed to the principal (the PDFs carry the agent's brand; the registry row's principal is the agent, preparer the staff
- * member). Approval and sending stay distinct from preparing: a delegate never approves, and the kit sends nothing.
+ * PRINCIPAL through ONE path, 157D's authorizeArtifactActor (kind `meeting_kit`): the agent; a seat the existing marketing
+ * approval rule admits over the agent; or office staff holding lane 157B's grant for THAT agent naming `meeting_kit`
+ * (resolveAgentMarketingGrant). The grant reference rides onto each file's record (record.delegation) and 157D re-checks the
+ * draft against it at approval and at delivery. The kit is attributed to the principal. A delegate never approves; the kit's
+ * only outbound act is the recorded in-person handover of the approved booklet.
  *
  * READINESS (business rule 3). meetingKitReadiness reads the STORED artifacts (generated_documents rows by kind + source) and
  * the facts they were laid out from (a content key over the exact render input) — "generation was requested" is never read.
  * The checkpoint is 08:00 on the business day before the meeting in the appointment's own zone (calendar_events.timezone_name,
- * stamped by lane 157M.1; UTC when absent, and said so). sweepMeetingKitReadiness — called by the daily prep cron — notifies
- * the assigned agent once when anything is missing at the checkpoint. It renders nothing itself: production is a person's
- * click on the appointment desk (the agent or their delegate), so the record never names a person who did not act.
+ * stamped by lane 157M.1; UTC when absent, and said so). sweepMeetingKitReadiness — called by the daily prep cron — ASSEMBLES
+ * the missing / out-of-date pieces as the registered manager listing_concierge (no person named), then notifies the assigned
+ * agent once when anything is still missing at the checkpoint. Approval stays the agent's.
  *
  * F13. The kit never calls the CMA engine or a property provider. With no CMA on file (no provider key → no closed comp → the
  * engine refuses, lib/cma/ai-cma-report.ts §2), the CMA report prints the missing fields and the engine's own reason, the
@@ -196,11 +196,13 @@ export async function loadMeetingKitFacts(svc: Db, subject: { brokerageId: strin
   }
   let appointment: MeetingKitFacts["appointment"] = { at: str(pres.appointment_at) ?? str(run?.metadata?.appointment_date), zone: "UTC", zoneSource: "fallback_utc", status: null, calendarEventId: str(pres.appointment_id) }
   if (pres.appointment_id) {
-    const a = await svc.from("calendar_events").select("id, start_at, timezone_name, status").eq("id", pres.appointment_id).eq("brokerage_id", brokerageId).maybeSingle()
+    const a = await svc.from("calendar_events").select("id, start_at, timezone_name, status, metadata").eq("id", pres.appointment_id).eq("brokerage_id", brokerageId).maybeSingle()
     if (a.error) return { ok: false, error: `The appointment could not be read (${a.error.message}).` }
     if (a.data) {
       const zone = validZone(a.data.timezone_name)
-      appointment = { at: str(a.data.start_at) ?? appointment.at, zone: zone ?? "UTC", zoneSource: zone ? "booking" : "fallback_utc", status: str(a.data.status), calendarEventId: String(a.data.id) }
+      // A cancel is recorded as status 'cancelled' or (lane 157M.1's cancel door) metadata.cancelled.
+      const cancelled = String(a.data.status ?? "") === "cancelled" || !!(a.data.metadata as Record<string, unknown> | null)?.cancelled
+      appointment = { at: str(a.data.start_at) ?? appointment.at, zone: zone ?? "UTC", zoneSource: zone ? "booking" : "fallback_utc", status: cancelled ? "cancelled" : str(a.data.status), calendarEventId: String(a.data.id) }
     }
   }
   let packet: MeetingKitFacts["packet"] = null
@@ -635,25 +637,12 @@ export function contentKeyOf(piece: string, input: unknown): string {
   return createHash("sha256").update(`${piece}|${JSON.stringify(input, replacer)}`).digest("hex")
 }
 
-// ─── Authority: 157D's rule, then 157B's ONE grant resolver ──────────────────────────────────────────────────────────────────
-
-export interface KitAuthDeps { now?: Date; base?: ArtifactAuthorizer }
-/** The principal; a seat the existing marketing approval rule admits; or (prepare only) office staff with 157B's grant. */
-export function makeMeetingKitAuthorizer(deps: KitAuthDeps = {}): ArtifactAuthorizer {
-  return async (svc, q) => {
-    const base = await (deps.base ?? authorizeArtifactActor)(svc, q)
-    if (base.ok || q.purpose !== "prepare") return base
-    try {
-      const { resolveAgentMarketingGrant } = await import("@/lib/kernel/approval-authority")
-      const g = await resolveAgentMarketingGrant(svc as never, { brokerageId: q.brokerageId, staffUserId: q.actorUserId, principalUserId: q.principalUserId, op: "prepare", now: deps.now })
-      if (g.ok) return { ok: true, basis: `delegated marketing grant ${g.grant.grantId} (membership ${g.grant.membershipId})` }
-      return { ok: false, reason: `You can prepare the kit for yourself, for an agent you lead or oversee, or under that agent's delegated grant — ${g.reason}.` }
-    } catch (e) {
-      return { ok: false, reason: `Authority could not be checked (${(e as Error)?.message ?? String(e)}) — nothing is prepared.` }
-    }
-  }
-}
-export const meetingKitAuthorizer: ArtifactAuthorizer = makeMeetingKitAuthorizer()
+// ─── Authority: ONE path — 157D's authorizeArtifactActor (principal → marketing approval rule → 157B's grant) ────────────────
+// The kit's grant kind is `meeting_kit` (lib/kernel/approval-authority.ts AGENT_GRANT_DOCUMENT_KINDS): it carries the agent's
+// private CMA and net sheet, so a grant that names only social posts — or only the presentation — never admits it.
+export const MEETING_KIT_GRANT_KIND = "meeting_kit" as const
+/** The registered manager that prepares the kit autonomously at the checkpoint (lib/kernel/manager-registry.ts). */
+export const MEETING_KIT_MANAGER = "listing_concierge" as const
 
 // ─── Assemble ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -684,7 +673,7 @@ const defaultBrand: NonNullable<MeetingKitDeps["brandResolver"]> = async (svc, b
 const defaultQr: NonNullable<MeetingKitDeps["qrResolver"]> = async (svc, a) => {
   const { resolveArtifactQrSlot } = await import("@/lib/marketing/tracked-qr")
   const r = await resolveArtifactQrSlot({ brokerageId: a.brokerageId, sourceTable: SOURCE_TABLE, sourceId: a.presentationId, slot: "print_footer", destinationUrl: a.destinationUrl, destinationType: "landing_page", purpose: "campaign", creatorUserId: a.creatorUserId, contactId: a.contactId, variant: "leave_behind", size: { sideInches: 1.9 } }, svc as never)
-  return r.status === "placed" ? { ok: true, qrCodeId: r.qrCodeId, slug: r.slug, scanUrl: r.scanUrl, targetUrl: r.targetUrl } : { ok: false, reason: "reason" in r ? String(r.reason) : r.status }
+  return r.status === "placed" ? { ok: true, qrCodeId: r.qrCodeId, slug: r.slug, scanUrl: r.scanUrl, targetUrl: r.targetUrl } : { ok: false, reason: `${r.status}: ${r.reason}` }
 }
 const defaultScan: NonNullable<MeetingKitDeps["scan"]> = async (text, brokerageName) => {
   const { scanPublicCopy } = await import("@/lib/kernel/marketing/public-copy-rewrite")
@@ -706,6 +695,11 @@ export interface AssembleInput {
   booklet?: BookletOptions
   /** Also store the merged print pack (contents + every piece in print order). */
   printPack?: boolean
+  /**
+   * The AUTONOMOUS checkpoint run (sweepMeetingKitReadiness): the presentation's registered manager prepares it, no person is
+   * named. Only the sweep passes it — never a door — and it is admitted only for the presentation's own tenant and booking.
+   */
+  asManager?: typeof MEETING_KIT_MANAGER | null
 }
 export interface PieceOutcome { piece: MeetingKitPiece | "print_pack"; ok: boolean; state: ArtifactState | "missing" | "refused" | "render_failed"; documentId: string | null; reused: boolean; reason: string | null; missing: string[]; printReady: boolean | null; pageCount: number | null }
 export type AssembleResult = { ok: true; presentationId: string; principalUserId: string; pieces: PieceOutcome[] } | { ok: false; error: string }
@@ -717,10 +711,13 @@ export type AssembleResult = { ok: true; presentationId: string; principalUserId
 export async function assembleMeetingKit(input: AssembleInput, deps: MeetingKitDeps = {}): Promise<AssembleResult> {
   try {
     const svc = await db(deps.client)
-    const authorize = deps.authorize ?? makeMeetingKitAuthorizer({ now: deps.now })
+    const authorize = deps.authorize ?? authorizeArtifactActor
     const subj = await resolveKitSubject(svc, input)
     if (!subj.ok) return subj
-    const who = await authorize(svc, { brokerageId: input.brokerageId, actorUserId: input.actorUserId, actorUserType: input.actorUserType, principalUserId: subj.principalUserId, contactId: subj.presentation.contact_id ?? null, purpose: "prepare" })
+    const manager = input.asManager === MEETING_KIT_MANAGER ? MEETING_KIT_MANAGER : null
+    const who = manager
+      ? { ok: true as const, basis: `manager ${manager} (appointment checkpoint)`, grant: null }
+      : await authorize(svc, { brokerageId: input.brokerageId, actorUserId: input.actorUserId, actorUserType: input.actorUserType, principalUserId: subj.principalUserId, contactId: subj.presentation.contact_id ?? null, purpose: "prepare", kind: MEETING_KIT_GRANT_KIND, now: deps.now })
     if (!who.ok) return { ok: false, error: who.reason }
     const loaded = await loadMeetingKitFacts(svc, { brokerageId: input.brokerageId, ...subj })
     if (!loaded.ok) return loaded
@@ -732,7 +729,9 @@ export async function assembleMeetingKit(input: AssembleInput, deps: MeetingKitD
     const outcomes: PieceOutcome[] = []
     const renders = new Map<MeetingKitPiece, RenderedArtifactPdf>()
     const presId = String(f.presentation.id)
-    const common = { brokerageId: input.brokerageId, source: { table: SOURCE_TABLE, id: presId }, privacyClass: "private_client" as const, principalUserId: f.principalUserId, principalAgentId, preparedBy: input.actorUserId, contactId: f.presentation.contact_id ?? null, audience: "seller" }
+    const common = { brokerageId: input.brokerageId, source: { table: SOURCE_TABLE, id: presId }, privacyClass: "private_client" as const, principalUserId: f.principalUserId, principalAgentId, preparedBy: input.actorUserId, contactId: f.presentation.contact_id ?? null, audience: "seller",
+      // The record carries principal, preparer, grant reference and version exactly as a book or a deck does (157D).
+      delegation: who.grant, preparedByManager: manager }
 
     const produceDoc = async (piece: MeetingKitPiece, build: PieceBuild<PresentationArtifactInput | BookArtifactInput>, render: (i: any) => Promise<RenderedArtifactPdf>, extra: { qr?: ArtifactRecord["qr"]; detail?: Record<string, unknown> } = {}) => {
       if (!build.ok) { outcomes.push({ piece, ok: false, state: "missing", documentId: null, reused: false, reason: build.reason, missing: [], printReady: null, pageCount: null }); return }
@@ -755,7 +754,7 @@ export async function assembleMeetingKit(input: AssembleInput, deps: MeetingKitD
     } else if (wanted.has("presentation_deck")) {
       const { produceListingPresentationDeck } = await import("@/lib/documents/presentation-deck")
       const closed = f.cma.comps.filter((c) => (c.status ?? "closed") === "closed" && c.saleDate && c.source && c.salePrice != null)
-      const r = await produceListingPresentationDeck({ brokerageId: input.brokerageId, presentationId: presId, actorUserId: input.actorUserId, actorUserType: input.actorUserType, pageSize: "slide_16x9",
+      const r = await produceListingPresentationDeck({ brokerageId: input.brokerageId, presentationId: presId, actorUserId: input.actorUserId, actorUserType: input.actorUserType, pageSize: "slide_16x9", asManager: manager,
         comps: closed.map((c) => ({ address: c.address, soldDate: dateLabel(c.saleDate) ?? c.saleDate!, soldPrice: c.salePrice!, beds: c.beds, baths: c.baths, sqft: c.sqft, source: providerName(c.source) })) },
         { client: svc, now: deps.now, authorize, brandResolver: async () => brand, font, host: deps.host, render: async (i, o) => { const x = await renderPresentationPdf(i, o); renders.set("presentation_deck", x); return x } })
       outcomes.push(r.ok ? { piece: "presentation_deck", ok: true, state: r.state, documentId: r.documentId, reused: r.reused, reason: null, missing: r.omitted ?? [], printReady: r.record.print_ready, pageCount: r.record.page_count } : { piece: "presentation_deck", ok: false, state: /no stored slide deck/i.test(r.error) ? "missing" : r.state, documentId: null, reused: false, reason: r.error, missing: [], printReady: null, pageCount: null })
@@ -842,7 +841,7 @@ async function mergePrintPack(parts: Array<{ piece: MeetingKitPiece; r: Rendered
 
 export interface PieceReadiness {
   piece: MeetingKitPiece; label: string
-  status: "ready" | "approved" | "stale" | "missing" | "cannot_prepare"
+  status: "ready" | "approved" | "delivered" | "stale" | "missing" | "cannot_prepare"
   reason: string; documentId: string | null; version: number | null; sha256: string | null; printReady: boolean | null; pageCount: number | null; openRef: string | null
   preparedBy: string | null; approval: ArtifactRecord["approval"]; missingFields: string[]
 }
@@ -881,16 +880,25 @@ export async function meetingKitReadinessFromFacts(svc: Db, f: MeetingKitFacts, 
       : build ? (!build.ok ? build.reason : stored && contentKeyOf(piece, build.input) !== stored ? "The facts behind this page changed after it was printed — print it again." : null)
       : null
     if (stale) { pieces.push({ ...filled, status: "stale", reason: stale }); continue }
-    pieces.push({ ...filled, status: st.state === "approved" || st.state === "delivered" ? "approved" : "ready", reason: `${st.reason}${rec.print_ready ? "; print-ready (fonts embedded; no bleed — trims to page)" : "; screen edition (fonts not embedded)"}` })
+    pieces.push({ ...filled, status: st.state === "delivered" ? "delivered" : st.state === "approved" ? "approved" : "ready", reason: `${st.reason}; ${printLabel(rec.print_ready)}` })
   }
   const checkpoint = meetingKitCheckpoint(f.appointment.at, f.appointment.zone)
-  const notReady = pieces.filter((p) => p.status !== "ready" && p.status !== "approved")
+  const notReady = pieces.filter((p) => p.status !== "ready" && p.status !== "approved" && p.status !== "delivered")
   return {
     presentationId: presId, principalUserId: f.principalUserId, appointmentAt: f.appointment.at, zone: f.appointment.zone, zoneSource: f.appointment.zoneSource,
     checkpoint, checkpointPassed: !!checkpoint && now.getTime() >= Date.parse(checkpoint.at), complete: notReady.length === 0, pieces,
     missing: notReady.map((p) => `${p.label}: ${p.reason}`),
   }
 }
+
+/**
+ * PURE: the print label the desk shows beside a file — stated on the page where the agent chooses what to print. "print-ready"
+ * ONLY when every font is embedded; the renderer draws no art to the edge, so no bleed is needed. @proofSeam
+ */
+export function printLabel(printReady: boolean | null | undefined): string {
+  return printReady ? "print-ready (fonts embedded) · trim-safe: no art runs to the edge — no bleed needed" : "screen edition — the print font is missing, not for print"
+}
+export const PRINT_PACK_NOTE = "The merged pack mixes page sizes (16:9 slides, landscape Letter and the half-letter booklet) — print it at home or on screen; send the separate files to a print shop."
 
 /** The presentation's CMA moved since the deck was printed → stale. */
 function deckStale(rec: ArtifactRecord, f: MeetingKitFacts): string | null {
@@ -905,7 +913,7 @@ export async function readMeetingKit(input: { brokerageId: string; actorUserId: 
     const svc = await db(deps.client)
     const subj = await resolveKitSubject(svc, input)
     if (!subj.ok) return subj
-    const who = await (deps.authorize ?? makeMeetingKitAuthorizer({ now: deps.now }))(svc, { brokerageId: input.brokerageId, actorUserId: input.actorUserId, actorUserType: input.actorUserType, principalUserId: subj.principalUserId, contactId: subj.presentation.contact_id ?? null, purpose: "prepare" })
+    const who = await (deps.authorize ?? authorizeArtifactActor)(svc, { brokerageId: input.brokerageId, actorUserId: input.actorUserId, actorUserType: input.actorUserType, principalUserId: subj.principalUserId, contactId: subj.presentation.contact_id ?? null, purpose: "prepare", kind: MEETING_KIT_GRANT_KIND, now: deps.now })
     if (!who.ok) return { ok: false, error: who.reason }
     const loaded = await loadMeetingKitFacts(svc, { brokerageId: input.brokerageId, ...subj })
     if (!loaded.ok) return loaded
@@ -936,40 +944,88 @@ export async function approveMeetingKitPiece(input: { brokerageId: string; docum
     if (!rec) return { ok: false, error: "That file has no artifact record." }
     if (rec.prepared_by !== rec.principal_user_id && input.approverUserId !== rec.principal_user_id) return { ok: false, error: "This file was prepared on the agent's behalf — the agent approves it themselves." }
     const { approveArtifact } = await import("@/lib/documents/artifact-producer")
-    const r = await approveArtifact({ brokerageId: input.brokerageId, documentId: input.documentId, approverUserId: input.approverUserId, approverUserType: input.approverUserType, expectSha256: input.expectSha256 }, { client: svc, now: deps.now, authorize: deps.authorize ?? makeMeetingKitAuthorizer({ now: deps.now }) })
+    const r = await approveArtifact({ brokerageId: input.brokerageId, documentId: input.documentId, approverUserId: input.approverUserId, approverUserType: input.approverUserType, expectSha256: input.expectSha256 }, { client: svc, now: deps.now, authorize: deps.authorize })
     return r.ok ? { ok: true, state: artifactStateOf(r.record).state } : { ok: false, held: r.held, error: r.error }
   } catch (e) {
     return { ok: false, error: (e as Error)?.message ?? String(e) }
   }
 }
 
-// ─── The checkpoint sweep (daily prep cron) ──────────────────────────────────────────────────────────────────────────────────
-
-export const MEETING_KIT_NOTIFICATION_TYPE = "listing_meeting_kit_incomplete"
-export const MEETING_KIT_SWEEP_LOOKAHEAD_DAYS = 10
+// ─── Handover at the meeting (a recorded delivery) ───────────────────────────────────────────────────────────────────────────
 
 /**
- * For every upcoming presentation: compute readiness from the stored artifacts; at/after the checkpoint, with something
- * missing, notify the assigned agent ONCE for that checkpoint. Renders nothing, spends nothing.
+ * The agent hands the APPROVED leave-behind to the seller at the meeting: recorded through 157D's recordArtifactDelivery (the
+ * delivering door) — channel presented_in_person, receipt = the appointment's calendar event id, recipient = the seller contact,
+ * door "appointment". Refused unless the file is this appointment's own booklet, approved, current and not held.
  */
-export async function sweepMeetingKitReadiness(deps: MeetingKitDeps & { limit?: number } = {}): Promise<{ checked: number; complete: number; before_checkpoint: number; notified: number; already_notified: number; errors: string[] }> {
-  const out = { checked: 0, complete: 0, before_checkpoint: 0, notified: 0, already_notified: 0, errors: [] as string[] }
+export async function recordLeaveBehindHandover(input: { brokerageId: string; actorUserId: string; actorUserType: string | null; runId: string; documentId: string }, deps: { client?: Db; now?: Date; authorize?: ArtifactAuthorizer } = {}): Promise<{ ok: true; reused: boolean } | { ok: false; held?: boolean; error: string }> {
+  try {
+    const svc = await db(deps.client)
+    const subj = await resolveKitSubject(svc, { brokerageId: input.brokerageId, runId: input.runId })
+    if (!subj.ok) return subj
+    const pres = subj.presentation
+    if (!pres.contact_id) return { ok: false, error: "The appointment names no seller — there is nobody to record the handover to." }
+    if (!pres.appointment_id) return { ok: false, error: "The presentation is not tied to a booked appointment — a handover is recorded against the appointment." }
+    const { data, error } = await svc.from("generated_documents").select("id, document_type, metadata").eq("id", input.documentId).eq("brokerage_id", input.brokerageId).maybeSingle()
+    if (error) return { ok: false, error: `The booklet could not be read (${error.message}).` }
+    if (!data || data.document_type !== MEETING_KIT_KIND.leave_behind_booklet || String(data.metadata?.source_id ?? "") !== String(pres.id)) return { ok: false, error: "That file is not this appointment's leave-behind booklet." }
+    const { recordArtifactDelivery } = await import("@/lib/documents/artifact-producer")
+    const r = await recordArtifactDelivery({ brokerageId: input.brokerageId, documentId: input.documentId, channel: "presented_in_person", receipt: String(pres.appointment_id), recipient: `contact:${pres.contact_id}`, actorUserId: input.actorUserId, actorUserType: input.actorUserType, door: "appointment" }, { client: svc, now: deps.now, authorize: deps.authorize })
+    return r.ok ? { ok: true, reused: r.reused } : { ok: false, held: r.held, error: r.error }
+  } catch (e) {
+    return { ok: false, error: (e as Error)?.message ?? String(e) }
+  }
+}
+
+// ─── The checkpoint sweep (daily prep cron): AUTONOMOUS production + readiness + one notification ──────────────────────────
+
+export const MEETING_KIT_NOTIFICATION_TYPE = "listing_meeting_kit_incomplete"
+/** The prep cron's own lookahead (app/api/cron/listing-presentation-prep PREP_LOOKAHEAD_DAYS is 14) plus a day of slack. */
+export const MEETING_KIT_SWEEP_LOOKAHEAD_DAYS = 15
+
+export interface SweepResult { checked: number; assembled: number; pieces_rendered: number; deferred_over_ceiling: number; complete: number; before_checkpoint: number; notified: number; already_notified: number; cancelled: number; errors: string[] }
+
+/**
+ * For every upcoming presentation whose booking is live: (1) PRODUCTION RUNS WITHOUT A PERSON — the pieces that are missing or
+ * out of date are assembled by the registered manager (listing_concierge; ledger actor = that manager, no person named),
+ * from what the run already stored: zero provider calls, idempotent per input version (a ready piece is not re-rendered; a changed
+ * CMA or presentation is a new version the old approval no longer covers), at most `maxAssemblies` presentations per tick (the
+ * cron passes what is left of its own build ceiling). (2) Readiness is re-read from the stored files. (3) At/after the
+ * checkpoint, with something still missing, the assigned agent is notified ONCE. Approval stays the agent's.
+ */
+export async function sweepMeetingKitReadiness(deps: MeetingKitDeps & { limit?: number; maxAssemblies?: number } = {}): Promise<SweepResult> {
+  const out: SweepResult = { checked: 0, assembled: 0, pieces_rendered: 0, deferred_over_ceiling: 0, complete: 0, before_checkpoint: 0, notified: 0, already_notified: 0, cancelled: 0, errors: [] }
   try {
     const svc = await db(deps.client)
     const now = deps.now ?? new Date()
+    let budget = Math.max(0, deps.maxAssemblies ?? 25)
     const horizon = new Date(now.getTime() + MEETING_KIT_SWEEP_LOOKAHEAD_DAYS * 86_400_000).toISOString()
-    const { data, error } = await svc.from("listing_presentations").select("id, brokerage_id, agent_user_id, appointment_at, property_address, status").gte("appointment_at", now.toISOString()).lte("appointment_at", horizon).limit(deps.limit ?? 200)
+    const { data, error } = await svc.from("listing_presentations").select("id, brokerage_id, agent_user_id, appointment_at, property_address, status").gte("appointment_at", now.toISOString()).lte("appointment_at", horizon).order("appointment_at", { ascending: true }).limit(deps.limit ?? 200)
     if (error) { out.errors.push(`presentations read refused: ${error.message}`); return out }
     for (const p of (data ?? []) as Array<Record<string, any>>) {
-      if (String(p.status ?? "") === "cancelled") continue
+      if (String(p.status ?? "") === "cancelled") { out.cancelled++; continue }
+      // Each presentation is judged inside ITS OWN tenant — the row's brokerage, never another.
       const subj = await resolveKitSubject(svc, { brokerageId: p.brokerage_id, presentationId: p.id })
       if (!subj.ok) { out.errors.push(`${p.id}: ${subj.error}`); continue }
-      const loaded = await loadMeetingKitFacts(svc, { brokerageId: p.brokerage_id, ...subj })
+      let loaded = await loadMeetingKitFacts(svc, { brokerageId: p.brokerage_id, ...subj })
       if (!loaded.ok) { out.errors.push(`${p.id}: ${loaded.error}`); continue }
-      if (loaded.facts.appointment.status === "cancelled") continue
+      if (loaded.facts.appointment.status === "cancelled") { out.cancelled++; continue }
       out.checked++
       const brand = await (deps.brandResolver ?? defaultBrand)(svc, p.brokerage_id, subj.principalUserId)
-      const r = await meetingKitReadinessFromFacts(svc, loaded.facts, { now, brand })
+      let r = await meetingKitReadinessFromFacts(svc, loaded.facts, { now, brand })
+      const todo = r.pieces.filter((x) => x.status === "missing" || x.status === "stale").map((x) => x.piece)
+      if (todo.length) {
+        if (budget <= 0) out.deferred_over_ceiling++
+        else {
+          budget--
+          const a = await assembleMeetingKit({ brokerageId: p.brokerage_id, actorUserId: `manager:${MEETING_KIT_MANAGER}`, actorUserType: null, presentationId: p.id, pieces: todo, asManager: MEETING_KIT_MANAGER }, { ...deps, client: svc, now })
+          if (!a.ok) out.errors.push(`${p.id}: ${a.error}`)
+          else { out.assembled++; out.pieces_rendered += a.pieces.filter((x) => x.ok && !x.reused).length }
+          loaded = await loadMeetingKitFacts(svc, { brokerageId: p.brokerage_id, ...subj })
+          if (!loaded.ok) { out.errors.push(`${p.id}: ${loaded.error}`); continue }
+          r = await meetingKitReadinessFromFacts(svc, loaded.facts, { now, brand })
+        }
+      }
       if (r.complete) { out.complete++; continue }
       if (!r.checkpointPassed || !r.checkpoint) { out.before_checkpoint++; continue }
       const since = new Date(Date.parse(r.checkpoint.at) - 86_400_000).toISOString()
@@ -979,7 +1035,7 @@ export async function sweepMeetingKitReadiness(deps: MeetingKitDeps & { limit?: 
       const { error: insErr } = await svc.from("notifications").insert({
         user_id: subj.principalUserId, brokerage_id: p.brokerage_id, type: MEETING_KIT_NOTIFICATION_TYPE, priority: "high", channel: "in_app", entity_type: "listing_presentation", entity_id: p.id,
         title: `Meeting kit not ready for ${p.property_address ?? "your listing appointment"}`,
-        body: `Your appointment is ${dateLabel(r.appointmentAt, r.zone)}. Not ready: ${r.missing.slice(0, 6).join(" · ")}. Open the appointment desk to assemble and print the kit.`,
+        body: `Your appointment is ${dateLabel(r.appointmentAt, r.zone)}. Not ready: ${r.missing.slice(0, 6).join(" · ")}. Open the appointment desk to review the kit.`,
         created_at: now.toISOString(),
       })
       if (insErr) out.errors.push(`${p.id}: notification refused (${insErr.message})`)

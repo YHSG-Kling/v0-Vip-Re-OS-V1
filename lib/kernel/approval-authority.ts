@@ -730,7 +730,10 @@ export type AgentGrantArtifactKind = (typeof AGENT_GRANT_ARTIFACT_KINDS)[number]
 /** WAVE 157 (lane 157D): the two PRINTED artifacts a grant can also name — a book edition and a presentation deck. They are not
  *  marketing_assets rows (the asset_type CHECK has no value for them, so prepareDelegatedAsset never inserts one): they are
  *  generated_documents artifacts (lib/documents/artifact-producer.ts), whose preparation for an agent asks THIS resolver. */
-export const AGENT_GRANT_DOCUMENT_KINDS = ["book", "presentation"] as const
+export const AGENT_GRANT_DOCUMENT_KINDS = ["book", "presentation", "meeting_kit"] as const
+// `meeting_kit` (wave 157, lane 157M.2): the agent's PRIVATE pre-listing meeting kit — CMA, net sheet, marketing plan, intake
+// packet, seller leave-behind and print pack (lib/listing-presentation/meeting-kit.ts). It carries the agent's private CMA and
+// net sheet, so it is its OWN kind: a grant that names only social posts (or only the presentation) never admits it.
 /** Every kind a grant can name: the marketing_assets kinds + the printed artifacts. */
 export const AGENT_GRANT_KINDS = [...AGENT_GRANT_ARTIFACT_KINDS, ...AGENT_GRANT_DOCUMENT_KINDS] as const
 export type AgentGrantKind = (typeof AGENT_GRANT_KINDS)[number]

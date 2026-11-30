@@ -251,6 +251,11 @@ const nextConfig: NextConfig = {
     // "screen edition (fonts not embedded)". The doors are server actions (app/actions/artifact-pdf-actions.ts) executed by
     // the Marketing Studio page. scripts/wave157-d-guard.ts holds this entry and PRINT_FONT_PATH together.
     "/dashboard/marketing/studio": ["./public/fonts/inter/inter-latin-wght-normal.woff2", "./public/fonts/inter/OFL.txt"],
+    // Lane 157M.2 — the pre-listing MEETING KIT renders through the same producers: by a person from the appointment desk
+    // (app/actions/meeting-kit-actions.ts, executed by /dashboard/listing-appointments/[runId]) and autonomously by the daily
+    // prep cron's checkpoint sweep. scripts/wave157-m2-guard.ts holds both entries to PRINT_FONT_PATH.
+    "/dashboard/listing-appointments/**": ["./public/fonts/inter/inter-latin-wght-normal.woff2", "./public/fonts/inter/OFL.txt"],
+    "/api/cron/listing-presentation-prep": ["./public/fonts/inter/inter-latin-wght-normal.woff2", "./public/fonts/inter/OFL.txt"],
   },
   outputFileTracingExcludes: {
     "/api/internal/remotion/**": [
