@@ -6,10 +6,12 @@
  * for egress (which enforces TCPA + suppression + sms_opt_out at
  * dispatch time).
  *
- * TCPA important note: dispatchSms refuses sends to contacts without
- * verified tcpa_consent UNLESS active representation is detected. The
- * preset-save compliance gate doesn't authorize bypass — every SMS
- * send still re-checks consent at dispatch.
+ * TCPA important note: every preset send is a CAMPAIGN text (wave 157, ruling
+ * D11) — an active representation never stands in for consent on it
+ * (lib/kernel/compliance/active-representation.ts representationConsentCovers),
+ * and dispatchSms's consent-purpose gate asks whether a recorded consent
+ * covers marketing. The preset-save compliance gate doesn't authorize
+ * bypass — every SMS send still re-checks consent at dispatch.
  */
 import "server-only"
 import { createServiceClient } from "@/lib/supabase/service"
@@ -86,6 +88,12 @@ export async function orchestrateSmsPresetSend(
     to:          args.toPhone,
     message,
     systemSource: args.systemSource ?? "sms_preset",
+    // WAVE 157 (lane 157R.1, owner ruling D11): a preset is a CAMPAIGN piece from the marketing library, sent by a campaign
+    // bundle (lib/direct-mail/orchestrate-bundle-send.ts — first item on a click, every later item an automated follow-on).
+    // Unstated, its purpose was INFERRED from systemSource ("crm_contact_bundle_send" / "bundle:<name>" / "sms_preset" →
+    // "conversation"), so a signed representation agreement stood in for consent at the dispatch gate and the campaign
+    // consent-purpose gate never ran. Stated now: a campaign text needs its own channel consent covering marketing.
+    channelPurpose: "campaign",
     metadata: {
       preset_id:   preset.id,
       preset_name: preset.name,
