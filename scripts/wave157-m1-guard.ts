@@ -452,6 +452,8 @@ async function sectionE(chain: any, drip: any) {
   const k2 = await drive(() => kit.handler(kitCtx(NEW)))
   check("F6 (negative, red at base) — a Contact who opted out of direct mail gets NO postal order", G.__M.kitSends === 0 && k2.r?.output?.skipped === true, k2.r ?? k2.threw)
   fresh({ calendar_events: [booking(NEW, { start_at: daysOut(12) })] })
+  // WAVE 157 (157M.3, owner ruling 7): a kit is bought only under the tenant's spend settings — the control's tenant has them.
+  ;(G.__M.mem as MemClient).tables.brokerage_settings = [{ brokerage_id: B1, settings: { prelisting_presell: { postal_kit: { enabled: true, max_usd_per_kit: 5 } } } }]
   const k3 = await drive(() => kit.handler(kitCtx(NEW)))
   check("[control] a live booking for a mailable Contact DOES reach the (stubbed) postal provider — the gate is not blind", G.__M.kitSends >= 1, k3.r ?? k3.threw)
   if (typeof drip.withdrawOutstandingSections !== "function") check("withdrawOutstandingSections exists (absent at base)", false)

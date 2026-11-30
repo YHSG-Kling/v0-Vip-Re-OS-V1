@@ -37,6 +37,7 @@ import {
   markListingApptPrepReady,
   type ListingApptPrepDetail,
 } from "@/app/actions/listing-appointment-copilot"
+import { PresellEngagementOutcome } from "./presell-engagement-outcome"
 import { MeetingKitCard } from "./meeting-kit-card"
 
 interface Props {
@@ -346,6 +347,9 @@ export function ListingApptCoPilotPanel({ prep }: Props) {
           )}
         </div>
       )}
+
+      {/* WAVE 157 (157M.3): recorded engagement at its real confidence + the agent-recorded meeting outcome. */}
+      <PresellEngagementOutcome prep={prep} />
 
       {/* Footer actions */}
       <div className="flex items-center justify-between pt-1 border-t border-indigo-100">
