@@ -26,7 +26,10 @@
 //     charged by this module; the person pays on Stripe's own page.
 //   · CUSTODY VOCABULARY: lib/kernel/brokerage-transfer.ts CHILD_TRANSFER_CLASSES (one vocabulary per function, CLAUDE.md §6).
 //   · THE DEPARTING AGENT'S BOOK: lib/agents/agent-deactivation.ts classifyContactOwnership / executeAgentDeactivation (the
-//     brokerage's own successor decision — this module HOLDS activation until it has run; it never moves a contact itself).
+//     brokerage's own successor decision — the person never waits on it: an open deal or an assigned book becomes CONTROLLER WORK
+//     (tasks + decideDepartedDealCustody, escalated by the sweep); this module never moves a contact or a deal itself).
+//   · JOIN ANOTHER BROKERAGE: the existing invite rail (user_invitations, issued by that tenant's admin) + its seatGate — no second
+//     transfer mechanism (brokerage_transfer_requests moves a whole independent tenant and refuses a brokerage member, by design).
 //   · MEMBERSHIP END: lib/kernel/tenant-creation.ts revokeScopeMemberships + lib/kernel/authority-reactions.ts reactToMembershipChange
 //     (the seat's queued posts held, its enrollments paused, its bundle follow-ons cancelled — the queue recheck). Sends that are
 //     still queued are re-judged AT EXECUTION by lib/providers/dispatch.ts's billing gate (mayUseAndAfford 'comms.send').
@@ -42,7 +45,7 @@ import type { ManagerKey } from "@/lib/kernel/manager-registry"
 import type { ChildTransferClass } from "@/lib/kernel/brokerage-transfer"
 import type { TenantCreationInput, TenantCreationResult } from "@/lib/kernel/tenant-creation"
 import { PRODUCER_SEAT_ROLES, normalizeCatalogSeatLimit } from "@/lib/kernel/tier-role-matrix"
-import { BROKERAGE_FINANCE_ADMIN_USER_TYPES, TENANT_COMMERCE_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
+import { BROKERAGE_FINANCE_ADMIN_USER_TYPES, TENANT_ADMIN_USER_TYPES, TENANT_COMMERCE_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
 import { TRANSACTION_STATUSES_OPEN } from "@/lib/transactions/transaction-status"
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -71,7 +74,7 @@ export const OPEN_SPONSOR_OFFER_STATUSES: readonly SponsorOfferStatus[] = ["offe
 
 /** Every human touchpoint → the REGISTERED manager that owns it (real registry keys only). */
 export type SponsorConversionTouch =
-  | "offer_issued" | "payer_summary" | "offer_decided" | "custody_plan" | "pending_deal_hold" | "pending_contract_review"
+  | "offer_issued" | "payer_summary" | "offer_decided" | "custody_plan" | "pending_deal_decision" | "pending_contract_review"
   | "queued_marketing_recheck" | "window_expiry" | "converted" | "reinstated"
 export const SPONSOR_CONVERSION_ROUTES: Readonly<Record<SponsorConversionTouch, ManagerKey>> = Object.freeze({
   offer_issued: "finance_manager",
@@ -80,7 +83,7 @@ export const SPONSOR_CONVERSION_ROUTES: Readonly<Record<SponsorConversionTouch, 
   converted: "finance_manager",
   reinstated: "finance_manager",
   custody_plan: "data_steward",
-  pending_deal_hold: "deal_coordinator",
+  pending_deal_decision: "deal_coordinator",
   pending_contract_review: "compliance_officer",
   queued_marketing_recheck: "campaign_orchestrator",
   window_expiry: "cron_manager",
@@ -97,6 +100,8 @@ export const SPONSOR_CONVERSION_ROUTES: Readonly<Record<SponsorConversionTouch, 
 export type SponsorCustodian = "former_brokerage" | "agent" | "both_parties"
 
 export interface SponsorCustodyItem {
+  /** Stable key — the export and the release request name items by it. */
+  key: SponsorCustodyKey
   item: string
   tables: readonly string[]
   custodian: SponsorCustodian
@@ -109,32 +114,42 @@ export interface SponsorCustodyItem {
   moved_by_this_module: false
 }
 
+export const SPONSOR_CUSTODY_KEYS = [
+  "brokerage_contacts", "sphere_contacts", "deal_uploads", "communications", "authored_assets", "client_calendar", "personal_calendar",
+  "own_profile", "connected_calendar", "qr_codes", "books", "connected_accounts", "pending_deals", "earned_commissions", "opt_outs",
+] as const
+export type SponsorCustodyKey = (typeof SPONSOR_CUSTODY_KEYS)[number]
+
 export const SPONSOR_CUSTODY_MATRIX: readonly SponsorCustodyItem[] = Object.freeze([
-  { item: "Contacts the brokerage acquired (system-sourced leads, brokerage-assigned clients)", tables: ["contacts", "leads"], custodian: "former_brokerage", cls: "explicit_transfer",
-    movesWhen: "never by default — the brokerage reassigns them to a successor agent (agent-deactivation) before the seat leaves", retained: true, retention: "client relationship and consent evidence of the brokerage", moved_by_this_module: false },
-  { item: "Contacts the agent personally sourced (their sphere — contacts.source_agent_id)", tables: ["contacts"], custodian: "both_parties", cls: "explicit_transfer",
-    movesWhen: "the brokerage releases them in writing AND each client consents; then they are re-created in the new account (opt-outs copied, never dropped)", retained: true, retention: "the brokerage keeps its own history of the relationship", moved_by_this_module: false },
-  { item: "Uploads tied to a client, listing or deal (documents, client documents)", tables: ["documents", "client_documents", "transaction_documents"], custodian: "former_brokerage", cls: "explicit_transfer",
+  { key: "brokerage_contacts", item: "Contacts the brokerage acquired (system-sourced leads, brokerage-assigned clients)", tables: ["contacts", "leads"], custodian: "former_brokerage", cls: "explicit_transfer",
+    movesWhen: "never — the brokerage reassigns them to a successor agent (agent-deactivation); the departing seat keeps no access", retained: true, retention: "client relationship and consent evidence of the brokerage", moved_by_this_module: false },
+  { key: "sphere_contacts", item: "Contacts the agent personally sourced (their sphere — contacts.source_agent_id)", tables: ["contacts"], custodian: "both_parties", cls: "explicit_transfer",
+    movesWhen: "the person asks (a RECORDED release request to the brokerage), the brokerage releases them in writing AND each client consents; then they are re-created in the new account (opt-outs copied, never dropped)", retained: true, retention: "the brokerage keeps its own history of the relationship", moved_by_this_module: false },
+  { key: "deal_uploads", item: "Uploads tied to a client, listing or deal (documents, client documents)", tables: ["documents", "client_documents", "transaction_documents"], custodian: "former_brokerage", cls: "explicit_transfer",
     movesWhen: "only on an explicit, evidenced release (third-party PII and signatures)", retained: true, retention: "deal-file record retention binds the supervising brokerage", moved_by_this_module: false },
-  { item: "Communications sent or received under the brokerage's identity", tables: ["communications", "email_sends", "messages"], custodian: "former_brokerage", cls: "historical_immutable",
+  { key: "communications", item: "Communications sent or received under the brokerage's identity", tables: ["communications", "email_sends", "messages"], custodian: "former_brokerage", cls: "historical_immutable",
     movesWhen: "never — they are TCPA / CAN-SPAM evidence of the brokerage's consent basis", retained: true, retention: "consent and messaging evidence", moved_by_this_module: false },
-  { item: "Marketing assets the agent authored with no brokerage branding and no client data", tables: ["marketing_assets"], custodian: "both_parties", cls: "follows_parent",
-    movesWhen: "the brokerage releases them (brand and rights check); brokerage-branded or client-bearing assets stay", retained: false, retention: null, moved_by_this_module: false },
-  { item: "Calendar: client appointments and deal deadlines", tables: ["calendar_events"], custodian: "former_brokerage", cls: "follows_parent",
+  { key: "authored_assets", item: "Marketing assets the agent authored with no brokerage branding and no client data", tables: ["marketing_assets"], custodian: "both_parties", cls: "follows_parent",
+    movesWhen: "the person asks (a recorded release request) and the brokerage releases them (brand and rights check); brokerage-branded or client-bearing assets stay", retained: false, retention: null, moved_by_this_module: false },
+  { key: "client_calendar", item: "Calendar: client appointments and deal deadlines", tables: ["calendar_events"], custodian: "former_brokerage", cls: "follows_parent",
     movesWhen: "they follow the client / deal (reassigned to the successor with the book)", retained: false, retention: null, moved_by_this_module: false },
-  { item: "Calendar: the agent's own connected calendar account", tables: ["platform_credentials"], custodian: "agent", cls: "not_transferable",
-    movesWhen: "the account is the agent's; the old tenant's token is never re-scoped — the agent reconnects it fresh in the new account", retained: false, retention: null, moved_by_this_module: false },
-  { item: "Personal QR codes printed under the brokerage", tables: ["qr_codes"], custodian: "former_brokerage", cls: "follows_parent",
+  { key: "personal_calendar", item: "Calendar: the agent's own entries with no client, listing or deal attached", tables: ["calendar_events"], custodian: "agent", cls: "follows_parent",
+    movesWhen: "the person's own — downloadable by them during the window (title, time, place; never attendees)", retained: false, retention: null, moved_by_this_module: false },
+  { key: "own_profile", item: "The agent's own profile (name, contact details, licence on record, bio)", tables: ["users", "agents"], custodian: "agent", cls: "follows_parent",
+    movesWhen: "the person's own — downloadable by them during the window; it follows them to their new account", retained: false, retention: null, moved_by_this_module: false },
+  { key: "connected_calendar", item: "Calendar: the agent's own connected calendar account", tables: ["platform_credentials"], custodian: "agent", cls: "not_transferable",
+    movesWhen: "the account is the agent's; the old tenant's token is never re-scoped or exported — the download lists which accounts to reconnect fresh", retained: false, retention: null, moved_by_this_module: false },
+  { key: "qr_codes", item: "Personal QR codes printed under the brokerage", tables: ["qr_codes"], custodian: "former_brokerage", cls: "follows_parent",
     movesWhen: "the code and its scan history stay; a destination redirect only where the brokerage authorizes it; the new account mints its own codes (a QR id is never reused across tenants)", retained: true, retention: "scan / lead attribution history", moved_by_this_module: false },
-  { item: "Generated books the agent authored", tables: ["book_projects"], custodian: "both_parties", cls: "follows_parent",
-    movesWhen: "the brokerage releases the manuscript (no brokerage brand, no client data); its landing page and captured leads stay", retained: false, retention: null, moved_by_this_module: false },
-  { item: "Connected social / email / ad accounts", tables: ["platform_credentials"], custodian: "agent", cls: "not_transferable",
-    movesWhen: "bearer tokens never cross tenants — revoked with the old seat; the agent reconnects their own accounts; brokerage ad accounts stay with the brokerage", retained: false, retention: null, moved_by_this_module: false },
-  { item: "Pending deals (open transactions, listings under agreement)", tables: ["transactions", "listings"], custodian: "former_brokerage", cls: "explicit_transfer",
-    movesWhen: "the brokerage stays the controller of record; a deal changes controller only on an executed assignment / release by the client and both brokerages; a closing record is never deleted", retained: true, retention: "the supervising broker's deal file", moved_by_this_module: false },
-  { item: "Earned commissions", tables: ["commission_distributions", "agent_commissions"], custodian: "former_brokerage", cls: "not_transferable",
+  { key: "books", item: "Generated books the agent authored", tables: ["book_projects"], custodian: "both_parties", cls: "follows_parent",
+    movesWhen: "the person asks (a recorded release request) and the brokerage releases the manuscript (no brokerage brand, no client data); its landing page and captured leads stay", retained: false, retention: null, moved_by_this_module: false },
+  { key: "connected_accounts", item: "Connected social / email / ad accounts", tables: ["platform_credentials"], custodian: "agent", cls: "not_transferable",
+    movesWhen: "bearer tokens never cross tenants and are never exported — the download lists the accounts to reconnect; brokerage ad accounts stay with the brokerage", retained: false, retention: null, moved_by_this_module: false },
+  { key: "pending_deals", item: "Pending deals (open transactions, listings under agreement)", tables: ["transactions", "listings"], custodian: "former_brokerage", cls: "explicit_transfer",
+    movesWhen: "the brokerage stays the controller of record and the only tenant that can edit the contract; the brokerage names a successor or records that the departing agent continues on that one deal under its supervision (revocable); a closing record is never deleted", retained: true, retention: "the supervising broker's deal file", moved_by_this_module: false },
+  { key: "earned_commissions", item: "Earned commissions", tables: ["commission_distributions", "agent_commissions"], custodian: "former_brokerage", cls: "not_transferable",
     movesWhen: "never — commission custody follows the executed agreements and the payout topology (lane 157F); a subscription or sponsor change never rewrites it", retained: true, retention: "financial records", moved_by_this_module: false },
-  { item: "Opt-outs and do-not-contact entries", tables: ["contact_suppression_list"], custodian: "former_brokerage", cls: "follows_parent",
+  { key: "opt_outs", item: "Opt-outs and do-not-contact entries", tables: ["contact_suppression_list"], custodian: "former_brokerage", cls: "follows_parent",
     movesWhen: "copied (never moved) alongside any released contact, so the new account is never more permissive", retained: true, retention: "the person's own request", moved_by_this_module: false },
 ]) as readonly SponsorCustodyItem[]
 
@@ -179,6 +194,8 @@ export interface SponsorDependent {
   /** Team offers: the users.id of every active member seated under it (lead included). */
   seatUserIds: string[]
   licensed: boolean
+  /** The licence as the product RECORDS it (agents.license_*), or null where nothing is recorded. */
+  licence: { number: string | null; state: string | null; expiry: string | null } | null
 }
 
 export interface SponsorDependentGraph {
@@ -304,7 +321,7 @@ export interface ConversionArbitrationFacts {
   queuedSends: number
 }
 export interface ConversionArbitration {
-  verdict: "activate" | "hold" | "wait" | "withdraw" | "expire" | "none"
+  verdict: "activate" | "wait" | "withdraw" | "expire" | "none"
   winner: ManagerKey
   reasons: string[]
   handoffs: Array<{ manager: ManagerKey; why: string }>
@@ -316,9 +333,10 @@ export interface ConversionArbitration {
  *   1 finance_manager  — a sponsor that is live again WITHDRAWS every open offer (nothing was charged; no duplicate seat).
  *   2 cron_manager     — a closed window EXPIRES the offer (the person keeps nothing they did not elect).
  *   3 finance_manager  — before the paid-through date the sponsor still pays the seat: WAIT (one payment relationship per seat).
- *   4 deal_coordinator — an open deal role still held in the old tenant HOLDS activation (+ compliance_officer reviews the contract);
- *   5 data_steward     — contacts / leads still assigned there HOLD activation until the brokerage names a successor (D14).
- *   6 finance_manager  — otherwise ACTIVATE; campaign_orchestrator is handed the queued sends to recheck in every verdict that has any.
+ *   4 finance_manager  — otherwise ACTIVATE. An open deal role still held in the old tenant is handed to deal_coordinator +
+ *                        compliance_officer as CONTROLLER WORK, a still-assigned book to data_steward — neither holds the person
+ *                        (owner W157-12: "agent converts WHILE closing and commission remain under correct controller");
+ *                        campaign_orchestrator is handed the queued sends to recheck in every verdict that has any.
  */
 export function arbitrateSponsorConversion(f: ConversionArbitrationFacts): ConversionArbitration {
   const handoffs: ConversionArbitration["handoffs"] = []
@@ -328,18 +346,19 @@ export function arbitrateSponsorConversion(f: ConversionArbitrationFacts): Conve
   if (Date.parse(f.now) > Date.parse(f.windowEndsAt)) return { verdict: "expire", winner: "cron_manager", reasons: ["the conversion window closed"], handoffs }
   if (f.offerStatus === "offered") return { verdict: "none", winner: "finance_manager", reasons: ["the person has not accepted"], handoffs }
   if (Date.parse(f.now) < Date.parse(f.paidThroughAt)) return { verdict: "wait", winner: "finance_manager", reasons: [`the sponsor has paid for this seat through ${f.paidThroughAt}`], handoffs }
-  const reasons: string[] = []
+  // An open deal or a still-assigned book is WORK FOR THE CONTROLLER (the former brokerage), never a hold on the person: the deal,
+  // its documents, CDA / escrow and commission stay where they are, and the brokerage decides successor vs supervised continuation.
+  const reasons: string[] = ["accepted, paid-through passed, window open"]
   if (f.openDealRoles > 0) {
-    reasons.push(`${f.openDealRoles} open deal role(s) are still held in the former brokerage`)
-    handoffs.push({ manager: "deal_coordinator", why: "name the successor or record the executed assignment for each open deal" })
-    handoffs.push({ manager: "compliance_officer", why: "review the pending contracts before the deal changes hands" })
+    reasons.push(`${f.openDealRoles} open deal role(s) stay with the former brokerage — controller work issued`)
+    handoffs.push({ manager: "deal_coordinator", why: "name a successor, or record that the departing agent continues on that one deal under the brokerage's supervision" })
+    handoffs.push({ manager: "compliance_officer", why: "review the pending contracts the departing agent was on" })
   }
   if (f.heldContacts > 0 || f.openLeads > 0) {
-    reasons.push(`${f.heldContacts} contact(s) and ${f.openLeads} lead(s) are still assigned to this seat in the former brokerage`)
-    handoffs.push({ manager: "data_steward", why: "the brokerage reassigns or archives the book (D14) before the seat leaves" })
+    reasons.push(`${f.heldContacts} contact(s) and ${f.openLeads} lead(s) stay with the former brokerage — reassignment work issued`)
+    handoffs.push({ manager: "data_steward", why: "the brokerage reassigns or archives the book (D14); the departing seat keeps no access" })
   }
-  if (reasons.length) return { verdict: "hold", winner: f.openDealRoles > 0 ? "deal_coordinator" : "data_steward", reasons, handoffs }
-  return { verdict: "activate", winner: "finance_manager", reasons: ["accepted, paid-through passed, window open, no custody holds"], handoffs }
+  return { verdict: "activate", winner: "finance_manager", reasons, handoffs }
 }
 
 // ── 1. THE PAYER OF RECORD ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -384,7 +403,7 @@ export async function computeSponsorDependentGraph(svc: Svc, p: { payerBrokerage
   const { data: users, error: uErr } = await svc.from("users")
     .select("id, email, first_name, last_name, user_type, team_id, status, deleted_at").eq("brokerage_id", p.payerBrokerageId).is("deleted_at", null)
   if (uErr) return { ...out, ok: false, error: `members read refused: ${uErr.message}` }
-  const { data: agents, error: aErr } = await svc.from("agents").select("id, user_id, team_id, license_number, is_active").eq("brokerage_id", p.payerBrokerageId)
+  const { data: agents, error: aErr } = await svc.from("agents").select("id, user_id, team_id, license_number, license_state, license_expiry, is_active").eq("brokerage_id", p.payerBrokerageId)
   if (aErr) return { ...out, ok: false, error: `agents read refused: ${aErr.message}` }
   const { data: teams, error: tErr } = await svc.from("teams").select("id, name, team_lead_id").eq("brokerage_id", p.payerBrokerageId).is("deleted_at", null)
   if (tErr) return { ...out, ok: false, error: `teams read refused: ${tErr.message}` }
@@ -405,10 +424,11 @@ export async function computeSponsorDependentGraph(svc: Svc, p: { payerBrokerage
   const inScope = producers.filter((u) => p.scope.kind === "tenant" ? true
     : p.scope.kind === "team" ? teamOf(u) === p.scope.teamId
     : String(u.id) === p.scope.userId)
+  const licenceOf = (a: Record<string, any> | undefined) => (a && (a.license_number || a.license_state) ? { number: a.license_number ?? null, state: a.license_state ?? null, expiry: a.license_expiry ?? null } : null)
   const name = (u: Record<string, any>) => [u.first_name, u.last_name].filter(Boolean).join(" ").trim() || String(u.email ?? "Agent")
   for (const u of inScope) {
     const a = agentByUser.get(String(u.id))
-    out.dependents.push({ kind: "agent", subjectUserId: String(u.id), email: u.email ?? null, name: name(u), agentId: a?.id ?? null, teamId: teamOf(u), seatUserIds: [String(u.id)], licensed: !!(a?.license_number) })
+    out.dependents.push({ kind: "agent", subjectUserId: String(u.id), email: u.email ?? null, name: name(u), agentId: a?.id ?? null, teamId: teamOf(u), seatUserIds: [String(u.id)], licensed: !!(a?.license_number), licence: licenceOf(a) })
   }
   // TEAM offers only where the payer SPONSORS a team inside a larger tenant: a team-tier payer IS the team (its own cancellation).
   if (p.payerTier !== "team" && p.payerTier !== "solo_agent" && p.scope.kind !== "agent") {
@@ -418,7 +438,7 @@ export async function computeSponsorDependentGraph(svc: Svc, p: { payerBrokerage
       if (!lead) continue
       const seats = inScope.filter((u) => teamOf(u) === t.id).map((u) => String(u.id))
       if (!seats.includes(String(lead.id))) seats.unshift(String(lead.id))
-      out.dependents.push({ kind: "team", subjectUserId: String(lead.id), email: lead.email ?? null, name: t.name ?? `${name(lead)}'s team`, agentId: agentByUser.get(String(lead.id))?.id ?? null, teamId: t.id, seatUserIds: seats, licensed: !!agentByUser.get(String(lead.id))?.license_number })
+      out.dependents.push({ kind: "team", subjectUserId: String(lead.id), email: lead.email ?? null, name: t.name ?? `${name(lead)}'s team`, agentId: agentByUser.get(String(lead.id))?.id ?? null, teamId: t.id, seatUserIds: seats, licensed: !!agentByUser.get(String(lead.id))?.license_number, licence: licenceOf(agentByUser.get(String(lead.id))) })
     }
   }
   return out
@@ -440,7 +460,17 @@ export function tierForDependent(kind: SponsorOfferKind, seats: number, catalog:
   return null
 }
 
-export function buildSponsorOfferTerms(p: { payer: SponsorPayer; dependent: SponsorDependent; catalog: TierRow[]; paidThroughAt: string }): SponsorOfferTerms | null {
+/** PURE: the licence sentence comes FROM THE RECORD (agents.license_number / license_state / license_expiry). The product records no
+ *  supervising-broker affiliation for a person outside a brokerage, so that half is said plainly as NOT checked here. */
+export function licenceNoteFromRecord(lic: SponsorDependent["licence"], formerName: string | null, now: string | null): string {
+  if (!lic) return "Your licence affiliation is not recorded here — confirm it with your broker before you practise under your own account."
+  const id = [lic.state, lic.number].filter(Boolean).join(" ")
+  const expired = lic.expiry && now && Date.parse(lic.expiry) < Date.parse(now)
+  const exp = lic.expiry ? (expired ? ` — it is recorded as EXPIRED on ${fmtDate(lic.expiry)}; renew it before you practise` : ` (recorded expiry ${fmtDate(lic.expiry)})`) : ""
+  return `Licence on record: ${id || "number not recorded"}${exp}. It was recorded while you were with ${formerName ?? "your brokerage"}; this account does not record or check which supervising broker holds it — confirm that with your broker.`
+}
+
+export function buildSponsorOfferTerms(p: { payer: SponsorPayer; dependent: SponsorDependent; catalog: TierRow[]; paidThroughAt: string; now?: string | null }): SponsorOfferTerms | null {
   const seats = p.dependent.seatUserIds.length
   const fit = tierForDependent(p.dependent.kind, seats, p.catalog)
   if (!fit) return null
@@ -461,7 +491,7 @@ export function buildSponsorOfferTerms(p: { payer: SponsorPayer; dependent: Spon
     paid_through_at: effectiveAt, effective_at: effectiveAt, window_ends_at: windowEndsAt, window_days: SPONSOR_CONVERSION_WINDOW_DAYS,
     charge_statement: `Nothing is charged unless you accept these exact terms and then complete payment yourself on the secure checkout page. ${p.payer.payerName ?? "Your brokerage"} has paid for your seat through ${fmtDate(effectiveAt)}; your own plan would begin then. If you do nothing, nothing is charged and the offer closes on ${fmtDate(windowEndsAt)}.`,
     continues: custody.continues, needs_permission: custody.needsPermission, stays_with_brokerage: custody.staysWithBrokerage,
-    licence_note: p.dependent.licensed ? "Your license must be held by a supervising broker — declare that affiliation on your new account." : "No license is on file for this seat — a license held by a supervising broker is required before you can practice under your own account.",
+    licence_note: licenceNoteFromRecord(p.dependent.licence, p.payer.payerName, p.now ?? null),
   }
 }
 
@@ -518,6 +548,28 @@ async function notifyPayer(svc: Svc, deps: SponsorConversionDeps, brokerageId: s
   }
 }
 
+/** PURE: the cycle key of one generation. The paid period alone is NOT the cycle (a payer can cancel, reinstate and cancel again
+ *  inside one period); the generation counts the reinstatements that closed earlier offers of that period. */
+export function sponsorCycleKey(subscriptionId: string, paidThrough: string, generation: number): string {
+  return `${subscriptionId}:${new Date(Date.parse(paidThrough)).toISOString().slice(0, 10)}#${generation}`
+}
+
+/** The generation to issue in: the latest one for this payer + period, or the next one when a reinstatement withdrew the latest.
+ *  A REPLAY of the same cancellation finds the same generation (and the ledger / unique key issue nothing); a NEW cancellation after
+ *  a reinstatement finds the latest generation withdrawn by 'sponsor_reinstated' and opens the next. */
+async function currentCycleGeneration(svc: Svc, payer: string, subscriptionId: string, paidThrough: string): Promise<{ ok: true; cycleKey: string; generation: number } | { ok: false; error: string }> {
+  const base = sponsorCycleKey(subscriptionId, paidThrough, 0).replace(/#0$/, "")
+  const { data, error } = await svc.from("sponsor_conversion_offers").select("cycle_key, status, holds").eq("brokerage_id", payer).eq("payer_subscription_id", subscriptionId)
+  if (error) return { ok: false, error: `offers read refused: ${error.message}` }
+  const rows = ((data ?? []) as Array<{ cycle_key: string; status: string; holds: Record<string, unknown> | null }>).filter((r) => r.cycle_key.startsWith(`${base}#`))
+  if (!rows.length) return { ok: true, cycleKey: `${base}#1`, generation: 1 }
+  const latest = Math.max(...rows.map((r) => Number(r.cycle_key.slice(base.length + 1)) || 1))
+  const latestRows = rows.filter((r) => (Number(r.cycle_key.slice(base.length + 1)) || 1) === latest)
+  const closedByReinstatement = latestRows.some((r) => r.status === "withdrawn" && r.holds?.reason === "sponsor_reinstated")
+  const g = closedByReinstatement ? latest + 1 : latest
+  return { ok: true, cycleKey: `${base}#${g}`, generation: g }
+}
+
 /**
  * On cancel_requested / nonrenewal / payment_suspension / sponsorship_removed: compute the dependent graph and issue ONE offer per
  * eligible person (and one per sponsored team, to its lead) for THIS cycle. Idempotent on (payer, subject, kind, cycle): a second
@@ -537,7 +589,9 @@ export async function issueSponsorConversionOffers(svc: Svc, input: IssueSponsor
   if (!graph.ok) return { ok: false, code: "graph_unreadable", error: graph.error, ...empty }
   const { data: catalog, error: cErr } = await svc.from("subscription_tiers").select("tier_name, display_name, max_agents, monthly_price_cents, annual_price_cents, setup_fee_cents, is_active")
   if (cErr) return { ok: false, code: "catalog_unreadable", error: `plan catalogue read refused: ${cErr.message}`, ...empty }
-  const cycleKey = `${payer.subscriptionId}:${new Date(Date.parse(paidThrough)).toISOString().slice(0, 10)}`
+  const gen = await currentCycleGeneration(svc, payer.payerBrokerageId, payer.subscriptionId, paidThrough)
+  if (!gen.ok) return { ok: false, code: "graph_unreadable", error: gen.error, ...empty }
+  const cycleKey = gen.cycleKey
   const out: IssueSponsorOffersResult = { ok: true, cycleKey, ...empty }
 
   return ledgered<IssueSponsorOffersResult>(svc, {
@@ -550,7 +604,7 @@ export async function issueSponsorConversionOffers(svc: Svc, input: IssueSponsor
     const send = deps.sendEmail ?? (async (p: Record<string, unknown>) => (await import("@/lib/providers/dispatch")).dispatchEmail(p as never))
     const base = deps.siteUrl ? deps.siteUrl() : (await import("@/lib/platform/site-url")).siteUrl()
     for (const d of graph.dependents) {
-      const terms = buildSponsorOfferTerms({ payer, dependent: d, catalog: (catalog ?? []) as TierRow[], paidThroughAt: paidThrough })
+      const terms = buildSponsorOfferTerms({ payer, dependent: d, catalog: (catalog ?? []) as TierRow[], paidThroughAt: paidThrough, now: iso(now) })
       if (!terms) { out.untierable.push(`${d.kind}:${d.subjectUserId}`); continue }
       const { data: existing, error: exErr } = await svc.from("sponsor_conversion_offers").select("id")
         .eq("brokerage_id", payer.payerBrokerageId).eq("subject_user_id", d.subjectUserId).eq("subject_kind", d.kind).eq("cycle_key", cycleKey).limit(1)
@@ -600,10 +654,14 @@ export interface SponsorDecisionInput {
   termsDigest?: string | null
   billingCycle?: "monthly" | "annual"
   statement?: string | null
+  /** own_plan (default) — their own subscription; join_other — an invitation ANOTHER tenant's admin issued through the existing
+   *  invite rail (user_invitations), seated within THAT tenant's cap and paid by it. Joining their team's accepted plan is automatic. */
+  choice?: "own_plan" | "join_other"
+  invitationId?: string | null
 }
 export interface SponsorDecisionResult {
   ok: boolean
-  code?: "not_found" | "not_your_offer" | "not_open" | "expired" | "terms_changed" | "price_not_configured" | "custom_priced" | "already_covered" | "write_refused"
+  code?: "not_found" | "not_your_offer" | "not_open" | "expired" | "terms_changed" | "price_not_configured" | "custom_priced" | "already_covered" | "write_refused" | "invitation_invalid"
   error?: string
   status?: SponsorOfferStatus
   /** Always 0 — a decision never charges. Counted so the guard can hold it. */
@@ -633,6 +691,28 @@ async function coveredElsewhere(svc: Svc, offer: SponsorOfferRow): Promise<{ ref
   return { refusal: null, teamSeat }
 }
 
+/** The invitation another tenant's ADMIN issued through the existing invite rail (lib/kernel/users.ts inviteTenantMember →
+ *  user_invitations): pending, unexpired, addressed to this person's account email, from a tenant that is not the sponsor, issued by
+ *  one of that tenant's operational admins, and that tenant's plan is current. Nothing of the former brokerage moves. */
+async function verifyJoinInvitation(svc: Svc, offer: SponsorOfferRow, invitationId: string | null, now: Date): Promise<{ ok: true; invitationId: string; targetBrokerageId: string } | { ok: false; error: string }> {
+  if (!invitationId || !UUID_RE.test(invitationId)) return { ok: false, error: "Choose the invitation you want to accept." }
+  const { data: inv, error } = await svc.from("user_invitations").select("id, brokerage_id, email, status, expires_at, invited_by, user_type").eq("id", invitationId).maybeSingle()
+  if (error) return { ok: false, error: `invitation read refused: ${error.message}` }
+  const i = inv as { id: string; brokerage_id: string; email: string | null; status: string; expires_at: string | null; invited_by: string | null; user_type: string | null } | null
+  const { data: me } = await svc.from("users").select("email").eq("id", offer.subject_user_id).maybeSingle()
+  const email = String((me as { email?: string | null } | null)?.email ?? "").toLowerCase()
+  if (!i || i.status !== "pending" || String(i.email ?? "").toLowerCase() !== email || !email) return { ok: false, error: "That invitation is not an open invitation addressed to you." }
+  if (i.expires_at && Date.parse(i.expires_at) < now.getTime()) return { ok: false, error: "That invitation has expired — ask the brokerage to send a new one." }
+  if (i.brokerage_id === offer.brokerage_id) return { ok: false, error: "That invitation is from your former brokerage." }
+  if (!(PRODUCER_SEAT_ROLES as readonly string[]).includes(String(i.user_type ?? "agent"))) return { ok: false, error: "That invitation is not for a producing seat." }
+  const { data: inviter } = await svc.from("users").select("brokerage_id, user_type").eq("id", i.invited_by ?? "").maybeSingle()
+  const by = inviter as { brokerage_id?: string | null; user_type?: string | null } | null
+  if (!by || by.brokerage_id !== i.brokerage_id || !TENANT_ADMIN_USER_TYPES.has(String(by.user_type ?? ""))) return { ok: false, error: "That invitation was not issued by an admin of the inviting brokerage." }
+  const payer = await resolveSponsorPayer(svc, i.brokerage_id)
+  if (!payer.ok || !(payer.payer.status === "active" || payer.payer.status === "trialing")) return { ok: false, error: "The inviting brokerage's plan is not current, so it cannot seat you right now." }
+  return { ok: true, invitationId: i.id, targetBrokerageId: i.brokerage_id }
+}
+
 export async function respondToSponsorConversionOffer(svc: Svc, input: SponsorDecisionInput, deps: SponsorConversionDeps = {}): Promise<SponsorDecisionResult> {
   const now = (deps.now ?? (() => new Date()))()
   const { row: offer, error: rErr } = await readOffer(svc, input.offerId)
@@ -652,7 +732,13 @@ export async function respondToSponsorConversionOffer(svc: Svc, input: SponsorDe
     if (covered.refusal) return { ok: false, code: covered.refusal.startsWith("offers read refused") ? "write_refused" : "already_covered", error: covered.refusal, charges: 0 }
     joinTeam = covered.teamSeat
   }
-  if (input.decision === "accept" && !joinTeam) {
+  let joinOther: { invitation_id: string; target_brokerage_id: string } | null = null
+  if (input.decision === "accept" && !joinTeam && input.choice === "join_other") {
+    const inv = await verifyJoinInvitation(svc, offer, input.invitationId ?? null, now)
+    if (!inv.ok) return { ok: false, code: "invitation_invalid", error: inv.error, charges: 0 }
+    joinOther = { invitation_id: inv.invitationId, target_brokerage_id: inv.targetBrokerageId }
+  }
+  if (input.decision === "accept" && !joinTeam && !joinOther) {
     if (offer.terms.price.custom_priced) return { ok: false, code: "custom_priced", error: "This plan is custom-priced — a person will quote it before anything can be agreed.", charges: 0 }
     if (!offer.terms.price.configured) return { ok: false, code: "price_not_configured", error: "This plan's price is not set yet, so it cannot be agreed to. Nothing has been charged.", charges: 0 }
     const cycle = input.billingCycle ?? "monthly"
@@ -671,9 +757,11 @@ export async function respondToSponsorConversionOffer(svc: Svc, input: SponsorDe
     user_id: input.actor.userId, at: iso(now), decision: input.decision, channel: "in_app",
     statement: (input.statement ?? (input.decision === "accept"
       ? (joinTeam ? "I agree to join my team's own plan on the effective date. My team's plan pays for my seat; nothing is charged to me."
+        : joinOther ? "I accept the invitation to join the brokerage that invited me, on the effective date. That brokerage's plan pays for my seat; nothing is charged to me."
         : "I agree to continue on my own plan on the terms shown, starting on the effective date. I understand nothing is charged until I complete payment myself.")
       : "I decline to continue on my own plan.")).slice(0, 500),
-    terms_digest: offer.terms_digest, billing_cycle: input.decision === "accept" && !joinTeam ? (input.billingCycle ?? "monthly") : null, join_team: joinTeam,
+    terms_digest: offer.terms_digest, billing_cycle: input.decision === "accept" && !joinTeam && !joinOther ? (input.billingCycle ?? "monthly") : null, join_team: joinTeam,
+    choice: input.decision !== "accept" ? null : joinTeam ? "join_team" : joinOther ? "join_other" : "own_plan", join_other: joinOther,
     seats_after_trim: seatTrim,
   }
   return ledgered<SponsorDecisionResult>(svc, {
@@ -699,15 +787,17 @@ export interface ActivateSponsorConversionInput {
 }
 export interface ActivateSponsorConversionResult {
   ok: boolean
-  code?: "not_found" | "not_your_offer" | "not_accepted" | "withdrawn" | "expired" | "wait" | "custody_hold" | "already_paying" | "seat_gate" | "team_not_converted" | "membership_refused" | "tenant_refused" | "write_refused"
+  code?: "not_found" | "not_your_offer" | "not_accepted" | "withdrawn" | "expired" | "wait" | "already_paying" | "seat_gate" | "team_not_converted" | "membership_refused" | "tenant_refused" | "write_refused"
   error?: string
   arbitration?: ConversionArbitration
   /** The new tenant (agent / team conversion) or the team's converted tenant (a member joining it). */
   brokerageId?: string | null
   /** Stripe's hosted page — the person pays there; nothing is charged by this call. */
   checkoutUrl?: string | null
-  /** Billing relationships this call opened: 1 for an own conversion, 0 for a member joining their team's plan. */
+  /** Billing relationships this call opened: 1 for an own conversion, 0 for a member joining their team's / another tenant's plan. */
   billingRelationships: number
+  /** Controller work issued in the FORMER brokerage (tasks), never anything moved. */
+  controllerWork?: { dealTasks: number; bookTasks: number }
 }
 
 async function custodyFacts(svc: Svc, sponsor: string, userId: string): Promise<{ openDealRoles: number; heldContacts: number; openLeads: number; queuedSends: number; error: string | null }> {
@@ -759,14 +849,6 @@ export async function activateSponsorConversion(svc: Svc, input: ActivateSponsor
   if (arbitration.verdict === "withdraw") return { ok: false, code: "withdrawn", error: "Your brokerage reinstated its plan — your seat continues as before and nothing is charged.", arbitration, billingRelationships: 0 }
   if (arbitration.verdict === "expire") return { ok: false, code: "expired", error: `This offer closed on ${fmtDate(offer.window_ends_at)}.`, arbitration, billingRelationships: 0 }
   if (arbitration.verdict === "wait") return { ok: false, code: "wait", error: `Your brokerage has paid for your seat through ${fmtDate(offer.paid_through_at)} — your own plan starts then. Come back on that date.`, arbitration, billingRelationships: 0 }
-  if (arbitration.verdict === "hold") {
-    const holds = { at: iso(now), reasons: arbitration.reasons, handoffs: arbitration.handoffs, ...facts }
-    const { error: hErr } = await svc.from("sponsor_conversion_offers").update({ holds, updated_at: iso(now) }).eq("id", offer.id).eq("status", "accepted").select("id")
-    if (hErr) console.warn("[sponsor-conversion] hold record refused:", hErr.message)
-    if (facts.openDealRoles > 0) await notifyPayer(svc, deps, offer.brokerage_id, "pending_deal_hold", `A seat that accepted its own plan still holds ${facts.openDealRoles} open deal role(s). Name a successor or record the executed assignment — the deal stays under your control and no closing record is changed. Their own plan cannot start until you do.`, offer.id)
-    if (facts.heldContacts > 0 || facts.openLeads > 0) await notifyPayer(svc, deps, offer.brokerage_id, "custody_plan", `A seat that accepted its own plan still has ${facts.heldContacts} contact(s) and ${facts.openLeads} lead(s) assigned. Reassign or archive them (Team → deactivate agent); your records stay yours.`, offer.id)
-    return { ok: false, code: "custody_hold", error: "Your former brokerage still has to hand over your open work before your own plan can start. They have been asked; nothing is charged meanwhile.", arbitration, billingRelationships: 0 }
-  }
   const paying = await alreadyPaying(svc, offer.subject_user_id, offer.brokerage_id)
   if (paying) return { ok: false, code: paying.includes("refused") ? "write_refused" : "already_paying", error: paying, arbitration, billingRelationships: 0 }
 
@@ -777,8 +859,18 @@ export async function activateSponsorConversion(svc: Svc, input: ActivateSponsor
   }, async () => {
     // (0) DECIDE THE PATH BEFORE ANYTHING MOVES: a member whose seat sits on their team's accepted plan JOINS that tenant (the team
     //     pays — no relationship for the member); its refusals (team not started, no free seat) leave the seat exactly where it is.
-    let join: { brokerageId: string } | null = null
-    if (offer.subject_kind === "agent" && offer.team_id) {
+    let join: { brokerageId: string; invitationId?: string } | null = null
+    const other = (offer.consent as { join_other?: { invitation_id: string; target_brokerage_id: string } | null } | null)?.join_other ?? null
+    if (other) {
+      // JOIN ANOTHER TENANT — the invitation is re-verified NOW (it may have been revoked) and THAT tenant's real seat cap decides.
+      const inv = await verifyJoinInvitation(svc, offer, other.invitation_id, now)
+      if (!inv.ok || inv.targetBrokerageId !== other.target_brokerage_id) return { ok: false, code: "membership_refused", error: inv.ok ? "The invitation changed — choose again." : inv.error, billingRelationships: 0 }
+      const gate = deps.seatGate ?? (async (s: Svc, b: string, role: string, o?: { subjectUserId?: string | null }) => (await import("@/lib/kernel/seat-usage")).seatGate(s, b, role, o as never))
+      const g = await gate(svc, inv.targetBrokerageId, "agent", { subjectUserId: offer.subject_user_id })
+      if (!g.allowed) return { ok: false, code: "seat_gate", error: g.message ?? `the inviting brokerage's plan has no free seat (${g.reason})`, billingRelationships: 0 }
+      join = { brokerageId: inv.targetBrokerageId, invitationId: inv.invitationId }
+    }
+    if (!join && offer.subject_kind === "agent" && offer.team_id) {
       const { data: teamOffer, error: tErr } = await svc.from("sponsor_conversion_offers").select("id, status, converted_brokerage_id, terms")
         .eq("brokerage_id", offer.brokerage_id).eq("cycle_key", offer.cycle_key).eq("subject_kind", "team").eq("team_id", offer.team_id).in("status", ["accepted", "converted"]).limit(1)
       if (tErr) return { ok: false, code: "write_refused", error: `team offer read refused: ${tErr.message}`, billingRelationships: 0 }
@@ -806,12 +898,20 @@ export async function activateSponsorConversion(svc: Svc, input: ActivateSponsor
     await recheck(svc, { event: "sponsor_conversion.seat_left", brokerageId: offer.brokerage_id, entityType: "user", entityId: offer.subject_user_id, metadata: { offerId: offer.id } })
       .catch((e: unknown) => console.warn("[sponsor-conversion] queue recheck failed (dispatch's billing gate still refuses):", (e as Error)?.message))
 
-    // (b) JOIN the team's converted tenant through the canonical movers.
+    // (a2) CONTROLLER WORK in the former brokerage for whatever the departing seat still held there (it stays there).
+    const work = await issueControllerWork(svc, deps, offer, facts, now)
+
+    // (b) JOIN the team's converted tenant / the inviting tenant through the canonical movers.
     if (join) {
       const move = deps.assignUserToBrokerage ?? (async (p: { userId: string; brokerageId: string; callerUserId: string }) => (await import("@/lib/kernel/users")).assignUserToBrokerage(p))
       const m = await move({ userId: offer.subject_user_id, brokerageId: join.brokerageId, callerUserId: input.actor.userId })
       if (!m.success) { await restore(); return { ok: false, code: "membership_refused", error: m.error ?? "the seat could not join the team's account", billingRelationships: 0 } }
-      const { data: newTeam } = await svc.from("teams").select("id").eq("brokerage_id", join.brokerageId).limit(1)
+      if (join.invitationId) {
+        const { error: invErr } = await svc.from("user_invitations").update({ status: "accepted", accepted_at: iso(now), accepted_user_id: offer.subject_user_id, updated_at: iso(now) })
+          .eq("id", join.invitationId).eq("status", "pending").select("id")
+        if (invErr) console.warn("[sponsor-conversion] invitation not marked accepted:", invErr.message)
+      }
+      const { data: newTeam } = join.invitationId ? { data: [] } : await svc.from("teams").select("id").eq("brokerage_id", join.brokerageId).limit(1)
       const newTeamId = ((newTeam ?? []) as Array<{ id: string }>)[0]?.id ?? null
       if (newTeamId) {
         const toTeam = deps.assignUserToTeam ?? (async (p: { userId: string; teamId: string; brokerageId: string; callerUserId: string }) => (await import("@/lib/kernel/users")).assignUserToTeam(p))
@@ -821,7 +921,7 @@ export async function activateSponsorConversion(svc: Svc, input: ActivateSponsor
       const { data: done, error: cErr } = await svc.from("sponsor_conversion_offers").update({ status: "converted", converted_brokerage_id: join.brokerageId, converted_subscription_id: null, holds: null, updated_at: iso(now) })
         .eq("id", offer.id).eq("status", "accepted").select("id")
       if (cErr || (done ?? []).length !== 1) return { ok: false, code: "write_refused", error: `conversion record refused: ${cErr?.message ?? "matched no row"}`, billingRelationships: 0 }
-      return { ok: true, brokerageId: join.brokerageId, checkoutUrl: null, arbitration, billingRelationships: 0 }
+      return { ok: true, brokerageId: join.brokerageId, checkoutUrl: null, arbitration, billingRelationships: 0, controllerWork: work }
     }
 
     // (c) THEIR OWN TENANT, ONE BILLING RELATIONSHIP: the existing paid-activation door (hosted checkout; paywalled until Stripe
@@ -844,11 +944,13 @@ export async function activateSponsorConversion(svc: Svc, input: ActivateSponsor
       await restore()
       return { ok: false, code: "tenant_refused", error: created.error ?? "your new account could not be created", billingRelationships: 0 }
     }
+    // The moved agents row carries the seat's old is_active — the person's own account must seat them as active.
+    await svc.from("agents").update({ is_active: true }).eq("user_id", offer.subject_user_id).eq("brokerage_id", created.brokerageId).select("id")
     const { data: done, error: cErr } = await svc.from("sponsor_conversion_offers").update({ status: "converted", converted_brokerage_id: created.brokerageId, converted_subscription_id: created.subscriptionId ?? null, holds: null, updated_at: iso(now) })
       .eq("id", offer.id).eq("status", "accepted").select("id")
     if (cErr || (done ?? []).length !== 1) return { ok: false, code: "write_refused", error: `conversion record refused: ${cErr?.message ?? "matched no row"}`, brokerageId: created.brokerageId, billingRelationships: created.subscriptionId ? 1 : 0 }
     await notifyPayer(svc, deps, offer.brokerage_id, "converted", `A ${offer.subject_kind} you sponsored started their own plan. Their records you control stay with you; their billing is private to them.`, offer.id)
-    return { ok: true, brokerageId: created.brokerageId, checkoutUrl: created.checkoutUrl ?? null, arbitration, billingRelationships: created.subscriptionId ? 1 : 0 }
+    return { ok: true, brokerageId: created.brokerageId, checkoutUrl: created.checkoutUrl ?? null, arbitration, billingRelationships: created.subscriptionId ? 1 : 0, controllerWork: work }
   }, (why) => ({ ok: false, code: "write_refused", error: `this activation was already recorded (${why})`, billingRelationships: 0 }))
 }
 
@@ -885,7 +987,7 @@ export async function reconcileSponsorReinstatement(svc: Svc, p: { payerBrokerag
   return out
 }
 
-export interface SponsorSweepResult { reconciled: number; expired: number; issued: number; errors: string[] }
+export interface SponsorSweepResult { reconciled: number; expired: number; issued: number; escalated: number; errors: string[] }
 
 /**
  * cron_manager's daily sweep (rides app/api/cron/billing-dunning): (1) a payer whose plan is live again → reconcile; (2) an open
@@ -894,7 +996,11 @@ export interface SponsorSweepResult { reconciled: number; expired: number; issue
  */
 export async function runSponsorConversionSweep(svc: Svc, deps: SponsorConversionDeps = {}): Promise<SponsorSweepResult> {
   const now = (deps.now ?? (() => new Date()))()
-  const out: SponsorSweepResult = { reconciled: 0, expired: 0, issued: 0, errors: [] }
+  const out: SponsorSweepResult = { reconciled: 0, expired: 0, issued: 0, escalated: 0, errors: [] }
+  // Controller work nobody decided by its due date is escalated once (the deal is never orphaned).
+  const esc = await escalateUndecidedControllerWork(svc, deps)
+  out.escalated = esc.escalated
+  if (esc.error) out.errors.push(`controller work read refused: ${esc.error}`)
   const { data: open, error } = await svc.from("sponsor_conversion_offers").select("id, brokerage_id, status, window_ends_at").in("status", [...OPEN_SPONSOR_OFFER_STATUSES]).limit(1000)
   if (error) { out.errors.push(`offers read refused: ${error.message}`); return out }
   const payers = new Set(((open ?? []) as SponsorOfferRow[]).map((r) => r.brokerage_id))
@@ -949,7 +1055,7 @@ export async function listPayerSponsorOffers(svc: Svc, payerBrokerageId: string)
   return { ok: true, offers: ((data ?? []) as Array<Record<string, any>>).map((r) => ({ id: r.id, subject_user_id: r.subject_user_id, subject_kind: r.subject_kind, status: r.status, window_ends_at: r.window_ends_at, held: !!(r.holds && r.holds.reasons) })) }
 }
 
-export interface SponsorCustodyPlanRow { item: string; custodian: SponsorCustodian; cls: ChildTransferClass; count: number | null; movesWhen: string; retained: boolean }
+export interface SponsorCustodyPlanRow { key: SponsorCustodyKey; item: string; custodian: SponsorCustodian; cls: ChildTransferClass; count: number | null; movesWhen: string; retained: boolean }
 
 /** data_steward's READ-ONLY custody plan for one departing seat: the matrix with this seat's own counts (ids never leave). */
 export async function planSponsorDepartureCustody(svc: Svc, p: { sponsorBrokerageId: string; userId: string }): Promise<{ ok: boolean; error?: string; rows: SponsorCustodyPlanRow[] }> {
@@ -967,15 +1073,311 @@ export async function planSponsorDepartureCustody(svc: Svc, p: { sponsorBrokerag
   const sourced = cErr ? null : ((cs ?? []) as Array<{ source_agent_id: string | null }>).filter((c) => c.source_agent_id === p.userId || c.source_agent_id === agentId).length
   const brokerageContacts = cErr || sourced === null ? null : (cs ?? []).length - sourced
   const openDeals = agentId ? await count("transactions", "agent_id", agentId, (q) => q.in("status", TRANSACTION_STATUSES_OPEN as unknown as string[])) : 0
-  const counts: Record<string, number | null> = {
-    [SPONSOR_CUSTODY_MATRIX[0].item]: brokerageContacts,
-    [SPONSOR_CUSTODY_MATRIX[1].item]: sourced,
-    [SPONSOR_CUSTODY_MATRIX[4].item]: await count("marketing_assets", "agent_user_id", p.userId, (q) => q.is("contact_id", null).is("listing_id", null)),
-    [SPONSOR_CUSTODY_MATRIX[5].item]: await count("calendar_events", "agent_user_id", p.userId),
-    [SPONSOR_CUSTODY_MATRIX[7].item]: await count("qr_codes", "agent_id", agentId),
-    [SPONSOR_CUSTODY_MATRIX[8].item]: await count("book_projects", "agent_id", agentId),
-    [SPONSOR_CUSTODY_MATRIX[9].item]: await count("platform_credentials", "agent_user_id", p.userId),
-    [SPONSOR_CUSTODY_MATRIX[10].item]: openDeals,
+  const { data: me, error: meErr } = await svc.from("users").select("id").eq("id", p.userId).limit(1)
+  const counts: Partial<Record<SponsorCustodyKey, number | null>> = {
+    brokerage_contacts: brokerageContacts,
+    sphere_contacts: sourced,
+    authored_assets: await count("marketing_assets", "agent_user_id", p.userId, (q) => q.is("contact_id", null).is("listing_id", null)),
+    client_calendar: await count("calendar_events", "agent_user_id", p.userId, (q) => q.not("entity_id", "is", null)),
+    personal_calendar: await count("calendar_events", "agent_user_id", p.userId, (q) => q.is("entity_id", null)),
+    own_profile: meErr ? null : (me ?? []).length,
+    qr_codes: await count("qr_codes", "agent_id", agentId),
+    books: await count("book_projects", "agent_id", agentId),
+    connected_accounts: await count("platform_credentials", "agent_user_id", p.userId),
+    pending_deals: openDeals,
   }
-  return { ok: true, rows: SPONSOR_CUSTODY_MATRIX.map((m) => ({ item: m.item, custodian: m.custodian, cls: m.cls, count: Object.prototype.hasOwnProperty.call(counts, m.item) ? counts[m.item] : null, movesWhen: m.movesWhen, retained: m.retained })) }
+  return { ok: true, rows: SPONSOR_CUSTODY_MATRIX.map((m) => ({ key: m.key, item: m.item, custodian: m.custodian, cls: m.cls, count: Object.prototype.hasOwnProperty.call(counts, m.key) ? (counts[m.key] ?? null) : null, movesWhen: m.movesWhen, retained: m.retained })) }
+}
+
+// ── 9. CONTROLLER WORK (owner W157-12: the person converts; the former brokerage keeps the deal and DECIDES) ─────────────
+//
+// An open deal the departing agent was on stays with the former brokerage — the controller of record and the ONLY tenant whose
+// members can edit its contract. Its documents, CDA / escrow and commission rows are not copied or moved. What the open deal creates is
+// WORK FOR THE CONTROLLER: one task per deal (and one for a still-assigned book) on the existing `tasks` rail (no CHECK on source /
+// assignee_type / status; KernelEvent.TASK_DUE already routes a due task to deal_coordinator), the payer's admins told now, and an
+// escalation by the daily sweep if nobody decides by the due date. The decision is the brokerage's: name a successor, or record that
+// the departing agent continues on THAT ONE deal under its supervision (a deal-scoped grant, revocable) — never assumed by the agent.
+
+export const CONTROLLER_DEAL_TASK_SOURCE = "sponsor_conversion_deal_custody"
+export const CONTROLLER_BOOK_TASK_SOURCE = "sponsor_conversion_book_custody"
+export const RELEASE_REQUEST_TASK_SOURCE = "sponsor_conversion_release_request"
+/** Days the controller has to decide before the sweep escalates (a work deadline, not a grace period on anyone's rights). */
+export const CONTROLLER_DECISION_DAYS = 3
+/** Who may decide for the controller: the operational admin roster (CLAUDE.md §4 — spread, never retyped) minus team_lead, whose
+ *  authority is its own team's board, not the brokerage's deal custody. compliance_officer is in. */
+export const CONTROLLER_DECIDER_USER_TYPES: ReadonlySet<string> = new Set([...TENANT_ADMIN_USER_TYPES].filter((t) => t !== "team_lead"))
+
+const day10 = (d: Date) => d.toISOString().slice(0, 10)
+
+async function openTasksBySource(svc: Svc, brokerageId: string, sources: string[]): Promise<{ rows: Array<Record<string, any>>; error: string | null }> {
+  const { data, error } = await svc.from("tasks").select("id, brokerage_id, transaction_id, title, description, status, priority, source, tags, due_date, completed_at")
+    .eq("brokerage_id", brokerageId).in("source", sources)
+  return { rows: (data ?? []) as Array<Record<string, any>>, error: error ? error.message : null }
+}
+
+async function issueControllerWork(svc: Svc, deps: SponsorConversionDeps, offer: SponsorOfferRow, facts: { openDealRoles: number; heldContacts: number; openLeads: number }, now: Date): Promise<{ dealTasks: number; bookTasks: number }> {
+  const out = { dealTasks: 0, bookTasks: 0 }
+  if (facts.openDealRoles === 0 && facts.heldContacts === 0 && facts.openLeads === 0) return out
+  const { data: a } = await svc.from("agents").select("id").eq("user_id", offer.subject_user_id).limit(1)
+  const agentId = ((a ?? []) as Array<{ id: string }>)[0]?.id ?? null
+  const existing = await openTasksBySource(svc, offer.brokerage_id, [CONTROLLER_DEAL_TASK_SOURCE, CONTROLLER_BOOK_TASK_SOURCE])
+  if (existing.error) { console.warn("[sponsor-conversion] controller work not issued (tasks unreadable):", existing.error); return out }
+  const has = (tx: string | null, src: string) => existing.rows.some((r) => r.source === src && (r.transaction_id ?? null) === tx && (r.tags ?? []).includes(`offer:${offer.id}`))
+  const due = day10(new Date(now.getTime() + CONTROLLER_DECISION_DAYS * DAY_MS))
+  const tags = ["sponsor_conversion", `offer:${offer.id}`, `departed_user:${offer.subject_user_id}`, ...(agentId ? [`departed_agent:${agentId}`] : [])]
+  if (agentId && facts.openDealRoles > 0) {
+    const txIds = new Set<string>()
+    for (const col of ["agent_id", "buyer_agent_id", "seller_agent_id"]) {
+      const { data } = await svc.from("transactions").select("id").eq("brokerage_id", offer.brokerage_id).eq(col, agentId).in("status", TRANSACTION_STATUSES_OPEN as unknown as string[])
+      for (const r of (data ?? []) as Array<{ id: string }>) txIds.add(r.id)
+    }
+    for (const tx of txIds) {
+      if (has(tx, CONTROLLER_DEAL_TASK_SOURCE)) continue
+      const { error } = await svc.from("tasks").insert({
+        brokerage_id: offer.brokerage_id, transaction_id: tx, title: "A departing agent's open deal needs your decision",
+        description: "The agent on this deal has left for their own account. The deal, its documents, CDA / escrow and commission stay with your brokerage. Decide: name a successor agent, or keep the departing agent on THIS deal under your supervision (revocable).",
+        assignee_type: "brokerage_admin", assigned_to_agent_id: null, priority: "high", status: "pending", source: CONTROLLER_DEAL_TASK_SOURCE,
+        auto_generated: true, due_date: due, tags, created_at: iso(now), updated_at: iso(now),
+      })
+      if (!error) out.dealTasks++
+      else console.warn("[sponsor-conversion] deal custody task refused:", error.message)
+    }
+  }
+  if ((facts.heldContacts > 0 || facts.openLeads > 0) && !has(null, CONTROLLER_BOOK_TASK_SOURCE)) {
+    const { error } = await svc.from("tasks").insert({
+      brokerage_id: offer.brokerage_id, transaction_id: null, title: "Reassign a departed agent's contacts and leads",
+      description: `${facts.heldContacts} contact(s) and ${facts.openLeads} lead(s) are still assigned to an agent who left for their own account. They are your brokerage's records — reassign or archive them (Team → deactivate agent). The departed agent has no access to them.`,
+      assignee_type: "brokerage_admin", assigned_to_agent_id: null, priority: "high", status: "pending", source: CONTROLLER_BOOK_TASK_SOURCE,
+      auto_generated: true, due_date: due, tags, created_at: iso(now), updated_at: iso(now),
+    })
+    if (!error) out.bookTasks++
+    else console.warn("[sponsor-conversion] book custody task refused:", error.message)
+  }
+  if (out.dealTasks) await notifyPayer(svc, deps, offer.brokerage_id, "pending_deal_decision", `An agent who left for their own account was on ${out.dealTasks} open deal(s). Each deal stays with you — decide by ${fmtDate(due)}: name a successor, or keep them on that deal under your supervision.`, offer.id)
+  if (out.dealTasks) await notifyPayer(svc, deps, offer.brokerage_id, "pending_contract_review", `Review the ${out.dealTasks} pending contract(s) a departed agent was on before ${fmtDate(due)}.`, offer.id)
+  if (out.bookTasks) await notifyPayer(svc, deps, offer.brokerage_id, "custody_plan", `A departed agent still has ${facts.heldContacts} contact(s) and ${facts.openLeads} lead(s) assigned — reassign or archive them; they are yours.`, offer.id)
+  return out
+}
+
+export interface DealCustodyDecisionInput {
+  taskId: string
+  /** The SESSION's user and tenant — never a body. */
+  actor: { userId: string; brokerageId: string | null }
+  decision: "successor" | "continue_supervised" | "revoke_continuation"
+  successorAgentId?: string | null
+}
+export interface DealCustodyDecisionResult { ok: boolean; code?: "not_found" | "forbidden" | "not_open" | "bad_successor" | "write_refused"; error?: string; moved?: number; granted?: boolean; revoked?: boolean }
+
+/** THE CONTROLLER'S DECISION on one departed agent's open deal. Only the former brokerage's operational admins (compliance included). */
+export async function decideDepartedDealCustody(svc: Svc, input: DealCustodyDecisionInput, deps: SponsorConversionDeps = {}): Promise<DealCustodyDecisionResult> {
+  const now = (deps.now ?? (() => new Date()))()
+  if (!UUID_RE.test(input.taskId ?? "")) return { ok: false, code: "not_found", error: "That task does not exist." }
+  const { data: t, error: tErr } = await svc.from("tasks").select("id, brokerage_id, transaction_id, status, source, tags").eq("id", input.taskId).maybeSingle()
+  if (tErr) return { ok: false, code: "write_refused", error: `task read refused: ${tErr.message}` }
+  const task = t as { id: string; brokerage_id: string; transaction_id: string | null; status: string; source: string; tags: string[] | null } | null
+  if (!task || task.source !== CONTROLLER_DEAL_TASK_SOURCE || !task.transaction_id) return { ok: false, code: "not_found", error: "That task does not exist." }
+  // Gate first: the actor sits in the CONTROLLER tenant, with the controller's authority.
+  const { data: me, error: meErr } = await svc.from("users").select("id, brokerage_id, user_type").eq("id", input.actor.userId).maybeSingle()
+  const actor = me as { brokerage_id: string | null; user_type: string | null } | null
+  if (meErr || !actor || actor.brokerage_id !== task.brokerage_id || (input.actor.brokerageId && input.actor.brokerageId !== task.brokerage_id) || !CONTROLLER_DECIDER_USER_TYPES.has(String(actor.user_type ?? ""))) {
+    return { ok: false, code: "forbidden", error: "Only the deal's own brokerage admins or compliance officer can decide this." }
+  }
+  const tag = (prefix: string) => (task.tags ?? []).find((x) => x.startsWith(prefix))?.slice(prefix.length) ?? null
+  const departedUser = tag("departed_user:"), departedAgent = tag("departed_agent:")
+  if (!departedUser) return { ok: false, code: "not_found", error: "This task does not name the departed agent." }
+  if (input.decision !== "revoke_continuation" && task.status !== "pending") return { ok: false, code: "not_open", error: `This task is ${task.status}.` }
+  return ledgered<DealCustodyDecisionResult>(svc, {
+    brokerageId: task.brokerage_id, action: `sponsor_conversion.deal_custody.${input.decision}`, actor: { type: "user", userId: input.actor.userId },
+    subjectId: task.transaction_id, key: `sponsor_conversion:deal_custody:${task.id}:${input.decision}:${iso(now)}`, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED",
+    detail: { transaction_id: task.transaction_id, departed_user: departedUser, decision: input.decision, successor: input.successorAgentId ?? null },
+  }, async () => {
+    const closeTask = async (note: string) => {
+      const { data: up, error } = await svc.from("tasks").update({ status: "completed", completed_at: iso(now), description: note, updated_at: iso(now) }).eq("id", task.id).eq("brokerage_id", task.brokerage_id).select("id")
+      return !error && (up ?? []).length === 1
+    }
+    if (input.decision === "successor") {
+      const succ = String(input.successorAgentId ?? "")
+      const { data: s0, error: sErr } = await svc.from("agents").select("id, is_active").eq("id", succ).eq("brokerage_id", task.brokerage_id).maybeSingle()
+      if (sErr || !s0 || (s0 as { is_active?: boolean }).is_active === false) return { ok: false, code: "bad_successor", error: "Choose an active agent of your brokerage." }
+      let moved = 0
+      for (const col of ["agent_id", "buyer_agent_id", "seller_agent_id"]) {
+        if (!departedAgent) break
+        const { data: up, error } = await svc.from("transactions").update({ [col]: succ, updated_at: iso(now) }).eq("id", task.transaction_id).eq("brokerage_id", task.brokerage_id).eq(col, departedAgent).select("id")
+        if (error) return { ok: false, code: "write_refused", error: `the deal role could not be reassigned: ${error.message}` }
+        moved += (up ?? []).length
+      }
+      // A successor ends any supervised continuation on this deal.
+      await svc.from("deal_team_members").update({ portal_access: false, can_view_documents: false, can_view_financials: false, can_view_compliance: false })
+        .eq("transaction_id", task.transaction_id).eq("brokerage_id", task.brokerage_id).eq("member_type", "agent").eq("member_id", departedUser).select("id")
+      await closeTask("Successor named — the deal stays with this brokerage.")
+      return { ok: true, moved }
+    }
+    if (input.decision === "continue_supervised") {
+      const { data: u } = await svc.from("users").select("first_name, last_name, email").eq("id", departedUser).maybeSingle()
+      const w = (u ?? {}) as { first_name?: string | null; last_name?: string | null; email?: string | null }
+      const { data: prior } = await svc.from("deal_team_members").select("id").eq("transaction_id", task.transaction_id).eq("brokerage_id", task.brokerage_id).eq("member_type", "agent").eq("member_id", departedUser).limit(1)
+      const grant = { portal_access: true, can_view_documents: true, can_view_financials: false, can_view_compliance: false }
+      const { error } = (prior ?? []).length
+        ? await svc.from("deal_team_members").update(grant).eq("id", (prior as Array<{ id: string }>)[0].id).eq("brokerage_id", task.brokerage_id).select("id")
+        : await svc.from("deal_team_members").insert({ brokerage_id: task.brokerage_id, transaction_id: task.transaction_id, member_type: "agent", member_id: departedUser, name: [w.first_name, w.last_name].filter(Boolean).join(" ") || null, email: w.email ?? null, ...grant, created_at: iso(now) }).select("id")
+      if (error) return { ok: false, code: "write_refused", error: `the supervised continuation could not be recorded: ${error.message}` }
+      await closeTask("The departing agent continues on this deal under the brokerage's supervision (granted by the brokerage; revocable). The deal and its contract stay here.")
+      return { ok: true, granted: true }
+    }
+    // revoke_continuation — the brokerage takes the deal-scoped grant back and the deal needs a successor again.
+    const { data: rv, error: rvErr } = await svc.from("deal_team_members").update({ portal_access: false, can_view_documents: false, can_view_financials: false, can_view_compliance: false })
+      .eq("transaction_id", task.transaction_id).eq("brokerage_id", task.brokerage_id).eq("member_type", "agent").eq("member_id", departedUser).select("id")
+    if (rvErr) return { ok: false, code: "write_refused", error: `the continuation could not be revoked: ${rvErr.message}` }
+    const { error: reErr } = await svc.from("tasks").insert({
+      brokerage_id: task.brokerage_id, transaction_id: task.transaction_id, title: "Name a successor for a deal whose supervised continuation was revoked",
+      description: "The brokerage revoked the departing agent's continuation on this deal. Name a successor.", assignee_type: "brokerage_admin",
+      assigned_to_agent_id: null, priority: "high", status: "pending", source: CONTROLLER_DEAL_TASK_SOURCE, auto_generated: true,
+      due_date: day10(new Date(now.getTime() + CONTROLLER_DECISION_DAYS * DAY_MS)), tags: (task.tags ?? []).filter((x) => x !== "escalated"), created_at: iso(now), updated_at: iso(now),
+    })
+    if (reErr) return { ok: false, code: "write_refused", error: `the follow-up task could not be filed: ${reErr.message}` }
+    return { ok: true, revoked: (rv ?? []).length > 0 }
+  }, (why) => ({ ok: false, code: "write_refused", error: `this decision was already recorded (${why})` }))
+}
+
+/** The sweep's escalation: controller work nobody decided by its due date is raised to urgent and the payer told again — once. */
+export async function escalateUndecidedControllerWork(svc: Svc, deps: SponsorConversionDeps = {}): Promise<{ escalated: number; error: string | null }> {
+  const now = (deps.now ?? (() => new Date()))()
+  const { data, error } = await svc.from("tasks").select("id, brokerage_id, status, due_date, tags, source").in("source", [CONTROLLER_DEAL_TASK_SOURCE, CONTROLLER_BOOK_TASK_SOURCE]).eq("status", "pending").limit(1000)
+  if (error) return { escalated: 0, error: error.message }
+  let escalated = 0
+  for (const t of (data ?? []) as Array<{ id: string; brokerage_id: string; due_date: string | null; tags: string[] | null; source: string }>) {
+    if (!t.due_date || t.due_date >= day10(now) || (t.tags ?? []).includes("escalated")) continue
+    const { data: up, error: uErr } = await svc.from("tasks").update({ priority: "urgent", tags: [...(t.tags ?? []), "escalated"], updated_at: iso(now) }).eq("id", t.id).eq("status", "pending").select("id")
+    if (uErr || (up ?? []).length !== 1) continue
+    escalated++
+    await notifyPayer(svc, deps, t.brokerage_id, t.source === CONTROLLER_DEAL_TASK_SOURCE ? "pending_contract_review" : "custody_plan",
+      "ESCALATED: a departed agent's open work is past its decision date and nobody has decided. The deal stays with you; name a successor or record a supervised continuation now.", t.id)
+  }
+  return { escalated, error: null }
+}
+
+// ── 10. THE PERSON'S OWN ITEMS (D14: only what is theirs; a both-parties item is a RECORDED request, never a silent copy) ──
+
+export interface SponsorExportBundle {
+  generated_at: string
+  offer_id: string
+  former_brokerage: string | null
+  items: {
+    own_profile: { user: Record<string, unknown> | null; agent: Record<string, unknown> | null }
+    personal_calendar: Array<Record<string, unknown>>
+    connected_accounts: Array<{ platform: string | null; account_name: string | null }>
+  }
+  not_included: string[]
+}
+
+async function ownOfferForActor(svc: Svc, offerId: string, actor: { userId: string; brokerageId: string | null }, now: Date): Promise<{ ok: true; offer: SponsorOfferRow } | { ok: false; code: "not_found" | "not_your_offer" | "closed"; error: string }> {
+  const { row: offer, error } = await readOffer(svc, offerId)
+  if (error || !offer) return { ok: false, code: "not_found", error: "That offer does not exist." }
+  if (offer.subject_user_id !== actor.userId) return { ok: false, code: "not_your_offer", error: "This offer is addressed to someone else." }
+  // From another tenant's session: only the sponsor or the person's own converted tenant.
+  if (actor.brokerageId && actor.brokerageId !== offer.brokerage_id && actor.brokerageId !== offer.converted_brokerage_id) return { ok: false, code: "not_your_offer", error: "This offer is addressed to someone else." }
+  if (!["offered", "accepted", "converted"].includes(offer.status) || now.getTime() > Date.parse(offer.window_ends_at)) return { ok: false, code: "closed", error: "The transition window for this offer has closed." }
+  return { ok: true, offer }
+}
+
+/** The person downloads the items the custody matrix classifies as THEIRS (custodian 'agent') — their rows only, no client record, no
+ *  token, an audit receipt on the action ledger. Brokerage-controlled and both-parties items are named as not included. */
+export async function exportSponsorOwnItems(svc: Svc, input: { offerId: string; actor: { userId: string; brokerageId: string | null } }, deps: SponsorConversionDeps = {}): Promise<{ ok: boolean; code?: string; error?: string; bundle?: SponsorExportBundle }> {
+  const now = (deps.now ?? (() => new Date()))()
+  const g = await ownOfferForActor(svc, input.offerId, input.actor, now)
+  if (!g.ok) return { ok: false, code: g.code, error: g.error }
+  const offer = g.offer
+  const uid = offer.subject_user_id
+  const [{ data: u }, { data: a }, { data: cal }, { data: cred }] = await Promise.all([
+    svc.from("users").select("first_name, last_name, email, phone").eq("id", uid).maybeSingle(),
+    svc.from("agents").select("license_number, license_state, license_expiry, bio, languages, specializations, years_experience, phone_mobile").eq("user_id", uid).limit(1),
+    svc.from("calendar_events").select("title, start_at, end_at, location, event_type, timezone_name").eq("brokerage_id", offer.brokerage_id).eq("agent_user_id", uid).is("entity_id", null),
+    svc.from("platform_credentials").select("platform, account_name").eq("agent_user_id", uid),
+  ])
+  const bundle: SponsorExportBundle = {
+    generated_at: iso(now), offer_id: offer.id, former_brokerage: offer.terms?.sponsor?.name ?? null,
+    items: {
+      own_profile: { user: (u ?? null) as Record<string, unknown> | null, agent: ((a ?? []) as Array<Record<string, unknown>>)[0] ?? null },
+      personal_calendar: (cal ?? []) as Array<Record<string, unknown>>,
+      connected_accounts: ((cred ?? []) as Array<{ platform: string | null; account_name: string | null }>).map((c) => ({ platform: c.platform ?? null, account_name: c.account_name ?? null })),
+    },
+    not_included: SPONSOR_CUSTODY_MATRIX.filter((m) => m.custodian !== "agent").map((m) => `${m.item} — ${m.custodian === "both_parties" ? "ask the brokerage to release it" : "stays with the brokerage"}`),
+  }
+  return ledgered<{ ok: boolean; error?: string; bundle?: SponsorExportBundle }>(svc, {
+    brokerageId: offer.brokerage_id, action: "sponsor_conversion.export.download", actor: { type: "user", userId: uid },
+    subjectId: offer.id, key: `sponsor_conversion:export:${offer.id}:${iso(now)}`, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED",
+    detail: { items: ["own_profile", "personal_calendar", "connected_calendar", "connected_accounts"], personal_calendar: bundle.items.personal_calendar.length, connected_accounts: bundle.items.connected_accounts.length, tokens_exported: 0, client_records_exported: 0 },
+  }, async () => ({ ok: true, bundle }), (why) => ({ ok: false, error: `the download receipt could not be recorded (${why}) — nothing was exported` }))
+}
+
+/** A both-parties item (sphere contacts, authored assets, books) is REQUESTED from the brokerage — a recorded task, never a copy. */
+export async function requestSponsorItemsRelease(svc: Svc, input: { offerId: string; actor: { userId: string; brokerageId: string | null }; items: string[] }, deps: SponsorConversionDeps = {}): Promise<{ ok: boolean; code?: string; error?: string; requested: number; already: number }> {
+  const now = (deps.now ?? (() => new Date()))()
+  const g = await ownOfferForActor(svc, input.offerId, input.actor, now)
+  if (!g.ok) return { ok: false, code: g.code, error: g.error, requested: 0, already: 0 }
+  const offer = g.offer
+  const keys = [...new Set((input.items ?? []).map(String))]
+  const bad = keys.filter((k) => SPONSOR_CUSTODY_MATRIX.find((m) => m.key === k)?.custodian !== "both_parties")
+  if (!keys.length || bad.length) return { ok: false, code: "not_releasable", error: bad.length ? `Only items that need both parties' permission can be requested (${bad.join(", ")} cannot).` : "Choose what to request.", requested: 0, already: 0 }
+  const existing = await openTasksBySource(svc, offer.brokerage_id, [RELEASE_REQUEST_TASK_SOURCE])
+  if (existing.error) return { ok: false, code: "write_refused", error: existing.error, requested: 0, already: 0 }
+  let requested = 0, already = 0
+  for (const k of keys) {
+    const tag = `release:${offer.id}:${k}`
+    if (existing.rows.some((r) => (r.tags ?? []).includes(tag))) { already++; continue }
+    const item = SPONSOR_CUSTODY_MATRIX.find((m) => m.key === k)!
+    const { error } = await svc.from("tasks").insert({
+      brokerage_id: offer.brokerage_id, transaction_id: null, title: `A departing agent asks you to release: ${item.item}`,
+      description: `${item.movesWhen}. Nothing has been copied. Approve or decline the release; a released client still needs their own consent.`,
+      assignee_type: "brokerage_admin", assigned_to_agent_id: null, priority: "medium", status: "pending", source: RELEASE_REQUEST_TASK_SOURCE,
+      auto_generated: false, due_date: day10(new Date(Date.parse(offer.window_ends_at))), tags: ["sponsor_conversion", `offer:${offer.id}`, tag, `departed_user:${offer.subject_user_id}`], created_at: iso(now), updated_at: iso(now),
+    })
+    if (error) return { ok: false, code: "write_refused", error: `the request could not be recorded: ${error.message}`, requested, already }
+    requested++
+  }
+  if (requested) {
+    await notifyPayer(svc, deps, offer.brokerage_id, "custody_plan", `A departing agent asked you to release ${requested} item(s) of theirs that need your permission. Nothing was copied.`, offer.id)
+    await ledgered(svc, { brokerageId: offer.brokerage_id, action: "sponsor_conversion.release.request", actor: { type: "user", userId: offer.subject_user_id }, subjectId: offer.id, key: `sponsor_conversion:release:${offer.id}:${keys.sort().join(",")}`, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { items: keys, copied: 0 } },
+      async () => ({ ok: true }), () => ({ ok: true }))
+  }
+  return { ok: true, requested, already }
+}
+
+// ── 11. HONEST BILLING STATE of a conversion (the offer says what Stripe has and has not confirmed) ───────────────────────
+
+export type SponsorConversionBillingState = "not_started" | "awaiting_payment" | "active" | "payment_failed" | "covered_by_other_plan" | "unreadable"
+
+export async function sponsorConversionBillingState(svc: Svc, offer: Pick<SponsorOfferRow, "status" | "converted_brokerage_id" | "converted_subscription_id">, now: Date = new Date()): Promise<SponsorConversionBillingState> {
+  if (offer.status !== "converted" || !offer.converted_brokerage_id) return "not_started"
+  if (!offer.converted_subscription_id) return "covered_by_other_plan"
+  const { data, error } = await svc.from("subscriptions").select("id, status, trial_end").eq("id", offer.converted_subscription_id).eq("brokerage_id", offer.converted_brokerage_id).maybeSingle()
+  if (error || !data) return "unreadable"
+  const row = data as { status: string | null; trial_end: string | null }
+  if (row.status === "past_due") return "payment_failed"
+  const { resolveBillingAccess } = await import("@/lib/billing/billing-access")
+  const access = resolveBillingAccess({ status: row.status, trial_end: row.trial_end }, now)
+  if (row.status === "active" && !access.blocked) return "active"
+  return access.blocked ? "awaiting_payment" : row.status === "trialing" ? "awaiting_payment" : "active"
+}
+
+/** Open invitations ANOTHER tenant's admin sent this person through the existing invite rail — the "join another payer" choices. */
+export async function listMyJoinInvitations(svc: Svc, userId: string, sponsorBrokerageId: string): Promise<Array<{ id: string; brokerage_id: string; brokerage_name: string | null; expires_at: string | null }>> {
+  const { data: me } = await svc.from("users").select("email").eq("id", userId).maybeSingle()
+  const email = String((me as { email?: string | null } | null)?.email ?? "").toLowerCase()
+  if (!email) return []
+  const { data } = await svc.from("user_invitations").select("id, brokerage_id, email, status, expires_at").ilike("email", email).eq("status", "pending")
+  const rows = ((data ?? []) as Array<{ id: string; brokerage_id: string; expires_at: string | null }>).filter((r) => r.brokerage_id !== sponsorBrokerageId)
+  const out: Array<{ id: string; brokerage_id: string; brokerage_name: string | null; expires_at: string | null }> = []
+  for (const r of rows) {
+    const { data: b } = await svc.from("brokerages").select("name").eq("id", r.brokerage_id).maybeSingle()
+    out.push({ id: r.id, brokerage_id: r.brokerage_id, brokerage_name: (b as { name?: string | null } | null)?.name ?? null, expires_at: r.expires_at })
+  }
+  return out
+}
+
+/** The controller's open custody work, for the payer's billing card. */
+export async function listPayerCustodyTasks(svc: Svc, payerBrokerageId: string): Promise<{ ok: boolean; error?: string; tasks: Array<{ id: string; transaction_id: string | null; title: string; status: string; priority: string | null; due_date: string | null; source: string; escalated: boolean }> }> {
+  const r = await openTasksBySource(svc, payerBrokerageId, [CONTROLLER_DEAL_TASK_SOURCE, CONTROLLER_BOOK_TASK_SOURCE, RELEASE_REQUEST_TASK_SOURCE])
+  if (r.error) return { ok: false, error: r.error, tasks: [] }
+  return { ok: true, tasks: r.rows.filter((t) => t.status === "pending" || t.status === "in_progress").map((t) => ({ id: t.id, transaction_id: t.transaction_id ?? null, title: t.title, status: t.status, priority: t.priority ?? null, due_date: t.due_date ?? null, source: t.source, escalated: (t.tags ?? []).includes("escalated") })) }
 }
