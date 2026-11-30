@@ -319,10 +319,14 @@ export async function withdrawOutstandingSections(
   presentationId: string,
   reason: string,
   client?: ReturnType<typeof createServiceClient>,
-  opts: { now?: Date } = {},
+  opts: { now?: Date; state?: "withdrawn_cancelled" | "withdrawn_superseded" } = {},
 ): Promise<WithdrawResult> {
   const supabase = client ?? createServiceClient()
   const now = opts.now ?? new Date()
+  // 'withdrawn_superseded' (wave 157 round 2): the booking was REPLACED by a rebook — the parts stop NOW and are revived by
+  // replanOutstandingSections when the new booking takes the prep over. 'withdrawn_cancelled' is final; a cancel overrides
+  // an earlier supersede, never the reverse.
+  const state = opts.state ?? "withdrawn_cancelled"
   const { data: rows, error } = await supabase
     .from("presentation_sections")
     .select("id, body, status")
@@ -333,8 +337,9 @@ export async function withdrawOutstandingSections(
   let withdrawn = 0
   let preserved = 0
   for (const r of all) {
-    if (!(r.status === "scheduled" || r.status === "pending") || sectionPlanState(r.body) === "withdrawn_cancelled") { preserved++; continue }
-    const body = { ...(r.body ?? {}), plan: { state: "withdrawn_cancelled", reason, withdrawn_at: now.toISOString() } }
+    const cur = sectionPlanState(r.body)
+    if (!(r.status === "scheduled" || r.status === "pending") || cur === "withdrawn_cancelled" || cur === state) { preserved++; continue }
+    const body = { ...(r.body ?? {}), plan: { state, reason, withdrawn_at: now.toISOString() } }
     const { data: upd, error: updErr } = await supabase
       .from("presentation_sections")
       .update({ status: "pending", body })
