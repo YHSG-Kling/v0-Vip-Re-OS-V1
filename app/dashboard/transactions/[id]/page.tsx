@@ -17,6 +17,7 @@ import { TridReceiptSection } from "./trid-receipt-section"
 import { DealOwnershipSection } from "./deal-ownership-section"; import { ClosingTeamSection } from "./closing-team-section" // wave 156 (156D) — same line: page lines are cited by number
 import { CommissionTermsPanel } from "@/app/dashboard/financials/agent/components/commission-terms-panel"
 import { AddendumSection } from "./addendum-section" // wave 157 (157O.1): the proposed-addendum panel on the deal page
+import { ClosingGiftPurchaseSection } from "./closing-gift-purchase-section" // wave 157 (157N r2): record the closing-gift purchase on the deal
 import { LenderInsuranceCheckpointCard } from "./lender-insurance-checkpoint-card"
 import { AiCoordinatorPanel } from "./ai-coordinator-panel"
 import { SmartChecklistPanel } from "./smart-checklist-panel"
@@ -556,6 +557,7 @@ export default async function TransactionDetailPage({ params }: PageProps) {
       {/* WAVE 157 (157O.1, D01): proposed addenda on this deal — the assigned coordinator prepares and (once the agent approves the
           exact revision) sends; the agent approves or denies. The server decides who may do what. */}
       <AddendumSection transactionId={id} offerId={(transaction as { offer_id?: string | null }).offer_id ?? null} />
+      <ClosingGiftPurchaseSection transactionId={id} />
       <CommissionTermsPanel transactionId={id} label={(transaction as { property_address?: string | null } | null)?.property_address ?? null} />
       {/* Client Notification Delivery — status/response reader for
           notification_log (readerless-write-census). */}
