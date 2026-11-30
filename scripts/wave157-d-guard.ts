@@ -22,7 +22,10 @@
  *                never delivered through a public lead magnet; the fair-housing gate refuses a steering educational deck
  *   §C  W157-09  a public book carries a tenant-unique QR with a valid destination  ·  NEG no live destination → no QR; two tenants
  *                never share a code
- *   §D  delegation: an agent-specific delegate may prepare; revoked → the draft is HELD at approval and delivery
+ *   §D  delegation (ONE scope resolver): 157B grants prepare a book / deck for ONE agent; approve never; send separate; revoked → HELD
+ *   §F  the print font: a first-party file with a known licence, decoded, read from the repo root and covered by next.config.ts tracing
+ *   §G  W157-35 deliveries recorded by the door that delivered (document door portal / share link, email send, mail order) — a draft never
+ *   §H  reorder / remove chapters and slides → a new version from the stored structure, approval asked again
  *   §E  source rules (comment-stripped, positive controls): every export of the action file is async and session-gated; no public
  *       bucket in the producer; the Create panel is mounted on the Command tab
  *
@@ -47,6 +50,8 @@ const section = (s: string) => console.log(`\n═══ ${s} ═══`)
 const raw = (f: string) => { const p = join(ROOT, f); return existsSync(p) ? readFileSync(p, "utf8") : "" }
 
 process.env.NEXT_PUBLIC_APP_URL = "https://app.example.test"
+// A proof-only passphrase for the share-grant sealer (lib/security/secret-crypto.ts) — not a real secret.
+process.env.SECRETS_ENCRYPTION_KEY = "wave157-d-proof-only-passphrase"
 const ORIGIN = "https://app.example.test"
 
 // ── ids ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -64,6 +69,9 @@ const MEM_D = u("9", 1), MEM_D2 = u("9", 2)
 const G = globalThis as any
 G.__D = { mem: null as MemClient | null, seat: null as string | null, uploads: [] as Array<{ bucket: string; path: string; bytes: Uint8Array }> }
 function attachStorage(m: MemClient): MemClient {
+  // PostgREST LIKE (the document door's legacy-URL lookup) — the in-memory client has ilike; the patterns it matches carry no case.
+  const from0 = m.from.bind(m)
+  ;(m as any).from = (t: string) => { const b: any = from0(t); if (!b.like) b.like = (c: string, p: string) => b.ilike(c, p); return b }
   ;(m as any).storage = {
     from: (bucket: string) => ({
       upload: async (path: string, bytes: Uint8Array) => { G.__D.uploads.push({ bucket, path, bytes: new Uint8Array(bytes) }); return { data: { path }, error: null } },
@@ -75,6 +83,8 @@ function attachStorage(m: MemClient): MemClient {
   return m
 }
 G.__D.service = () => G.__D.mem
+/** The cookie client: the same rows, with auth.getUser answering the seat this proof set (the document door reads it). */
+G.__D.cookie = () => ({ ...G.__D.mem, from: (t: string) => G.__D.mem.from(t), storage: G.__D.mem.storage, auth: { getUser: async () => ({ data: { user: G.__D.seat ? { id: G.__D.seat } : null }, error: null }) } })
 G.__D.ctx = () => {
   const m = G.__D.mem as MemClient
   const user = G.__D.seat ? (m.tables.users ?? []).find((r: Row) => r.id === G.__D.seat) : null
@@ -92,7 +102,7 @@ const BY_SPEC: Record<string, string> = {
   "server-only": "export {}",
   "next/cache": "export function revalidatePath(){}; export function revalidateTag(){}; export function unstable_noStore(){}; export function unstable_cache(f){ return f }",
   "next/headers": "export async function headers(){ return new Map() }; export async function cookies(){ return { get(){}, getAll(){ return [] }, set(){}, delete(){} } }",
-  "@/lib/supabase/server": "export async function createClient(){ return globalThis.__D.mem }; export async function createServerClient(){ return globalThis.__D.mem }",
+  "@/lib/supabase/server": "export async function createClient(){ return globalThis.__D.cookie() }; export async function createServerClient(){ return globalThis.__D.cookie() }",
   "@/lib/supabase/service": "export function createServiceClient(){ return globalThis.__D.service() }",
   "@/lib/identity": "export const getAgentContext = async () => globalThis.__D.ctx()",
   "@/lib/identity/get-agent-context": "export const getAgentContext = async () => globalThis.__D.ctx()",
@@ -275,17 +285,18 @@ function world(): MemClient {
       { id: U_A1, brokerage_id: B1, user_type: "agent", first_name: "Dana", last_name: "Reyes", email: "dana@harbor.test", phone: "555-0100", location_id: null, deleted_at: null },
       { id: U_A2, brokerage_id: B1, user_type: "agent", first_name: "Sam", last_name: "Lee", email: "sam@harbor.test", phone: "555-0101", location_id: null, deleted_at: null },
       { id: U_BR, brokerage_id: B1, user_type: "broker", first_name: "Pat", last_name: "Broker", email: "pat@harbor.test", phone: null, location_id: null, deleted_at: null },
-      { id: U_D, brokerage_id: B1, user_type: "agent", first_name: "Office", last_name: "Helper", email: "help@harbor.test", phone: null, location_id: null, deleted_at: null },
+      { id: U_D, brokerage_id: B1, user_type: "tc", first_name: "Office", last_name: "Helper", email: "help@harbor.test", phone: null, location_id: null, deleted_at: null, status: null },
       { id: U_D2, brokerage_id: B1, user_type: "agent", first_name: "Brokerage", last_name: "Delegate", email: "bd@harbor.test", phone: null, location_id: null, deleted_at: null },
       { id: U_X, brokerage_id: B2, user_type: "agent", first_name: "Xen", last_name: "Other", email: "x@summit.test", phone: null, location_id: null, deleted_at: null },
     ],
     agents: [
       { id: AG_A1, user_id: U_A1, brokerage_id: B1, team_id: null }, { id: AG_A2, user_id: U_A2, brokerage_id: B1, team_id: null },
-      { id: AG_D, user_id: U_D, brokerage_id: B1, team_id: null }, { id: AG_X, user_id: U_X, brokerage_id: B2, team_id: null },
+      { id: AG_X, user_id: U_X, brokerage_id: B2, team_id: null },
     ],
     agent_licenses: [{ agent_id: AG_A1, license_number: "SL0012345", license_state: "FL" }],
     organization_members: [
-      { id: MEM_D, brokerage_id: B1, user_id: U_D, scope_kind: "tenant", team_id: null, revoked_at: null, permissions: { marketing_delegation: { may: ["prepare"], for_agent_user_ids: [U_A1] } } },
+      // The office helper's ACTIVE placement — no grant on it: grants are written only by 157B's own grantAgentDelegation below.
+      { id: MEM_D, brokerage_id: B1, user_id: U_D, scope_kind: "tenant", team_id: null, location_id: null, revoked_at: null, permissions: {} },
       { id: MEM_D2, brokerage_id: B1, user_id: U_D2, scope_kind: "tenant", team_id: null, revoked_at: null, permissions: { marketing_delegation: { may: ["prepare", "approve"] } } },
     ],
     book_projects: [
@@ -300,7 +311,7 @@ function world(): MemClient {
     listing_presentations: [presentationRow(PRES1, B1, U_A1, 410000), presentationRow(PRES_BAD, B1, U_A1, 401000)],
     contacts: [{ id: CONTACT1, contact_id: u("2", 1), brokerage_id: B1, first_name: "Jane", last_name: "Seller", agent_id: AG_A1 }],
     generated_documents: [], qr_codes: [], agent_action_ledger: [], lead_magnet_promises: [], team_members: [], user_role_assignments: [], locations: [], teams: [],
-    transaction_coordinators: [], brokerage_settings: [], older_persons_verifications: [],
+    transaction_coordinators: [], brokerage_settings: [], older_persons_verifications: [], social_posts: [], notifications: [],
   }, { uuidIds: true })
   G.__D.mem = attachStorage(m)
   return m
@@ -409,7 +420,7 @@ async function sectionA(ctx: { bookDoc?: string; bookBytes?: Uint8Array }) {
   const book = (m.tables.book_projects ?? []).find((b) => b.id === BOOK1)
   check("POSITIVE · the author approves the previewed file → approved; the edition becomes the PDF the book's existing lead-magnet delivery ships (project.document_id)", ok.success && /now the book's delivered PDF/.test(ok.promoted ?? "") && book?.project?.document_id === row.id && ledger(m, "marketing.artifact.approve").length === 1, { ok, doc: book?.project?.document_id })
   const pr = await load("lib/documents/artifact-producer.ts")
-  const prem = await quiet(() => pr.recordArtifactDelivery({ brokerageId: B1, documentId: row.id, channel: "email", receipt: "", actorUserId: U_A1 }, { client: m }))
+  const prem = await quiet(() => pr.recordArtifactDelivery({ brokerageId: B1, documentId: row.id, channel: "email", receipt: "", recipient: `contact:${CONTACT1}`, actorUserId: U_A1, door: "guard" }, { client: m }))
   check("NEG · a delivery with no channel receipt is not recorded", !prem.ok, prem)
   m.tables.lead_magnet_promises.push({ id: u("7", 1), brokerage_id: B1, status: "delivered", delivered_at: RUN_ISO, delivered_via: "email", asset_ref: { table: "book_projects", document_id: row.id } })
   const after = (await as(U_A1, () => actions.getArtifactStudioAction())).artifacts?.find((a: any) => a.documentId === row.id)
@@ -473,8 +484,8 @@ async function sectionA2() {
   if (!v2.ok) return
   const st2 = pr.artifactStateOf(v2.record)
   const oldApproval = await quiet(() => pr.approveArtifact({ brokerageId: B1, documentId: v2.documentId, approverUserId: U_A1, approverUserType: "agent", expectSha256: v1.record.sha256 }, { client: m }))
-  const deliverOld = await quiet(() => pr.recordArtifactDelivery({ brokerageId: B1, documentId: v1.documentId, channel: "email", receipt: "msg-1", actorUserId: U_A1 }, { client: m }))
-  const deliverNew = await quiet(() => pr.recordArtifactDelivery({ brokerageId: B1, documentId: v2.documentId, channel: "email", receipt: "msg-2", actorUserId: U_A1 }, { client: m }))
+  const deliverOld = await quiet(() => pr.recordArtifactDelivery({ brokerageId: B1, documentId: v1.documentId, channel: "email", receipt: "msg-1", recipient: `contact:${CONTACT1}`, actorUserId: U_A1, door: "guard" }, { client: m }))
+  const deliverNew = await quiet(() => pr.recordArtifactDelivery({ brokerageId: B1, documentId: v2.documentId, channel: "email", receipt: "msg-2", recipient: `contact:${CONTACT1}`, actorUserId: U_A1, door: "guard" }, { client: m }))
   check("W157-07 / VERSION EDIT STALES APPROVAL · v2 is rendered_verified (v1's approval does not cover it); approving v2 with v1's checksum is refused; v1 is superseded and cannot be delivered; v2 cannot be delivered unapproved",
     st2.state === "rendered_verified" && !oldApproval.ok && !!v1row?.metadata?.artifact?.superseded_by && !deliverOld.ok && /newer version/.test(deliverOld.error) && !deliverNew.ok && /rendered_verified/.test(deliverNew.error), { st2, oldApproval, deliverOld, deliverNew })
   const staleRec = { ...v2.record, approval: { ...v1.record.approval, by: U_A1, at: RUN_ISO, sha256: v1.record.sha256, version: 1, basis: "x" } }
@@ -531,8 +542,8 @@ async function sectionB() {
 
   // NEG — a private CMA deck never goes to a public lead magnet; never to a public bucket.
   const ap = await as(U_A1, () => actions.approveArtifactAction({ documentId: row.id, sha256: rec.sha256 }))
-  const toMagnet = await quiet(() => pr.recordArtifactDelivery({ brokerageId: B1, documentId: row.id, channel: "lead_magnet", receipt: "form-1", actorUserId: U_A1 }, { client: m }))
-  const toEmail = await quiet(() => pr.recordArtifactDelivery({ brokerageId: B1, documentId: row.id, channel: "email", receipt: "provider-msg-77", actorUserId: U_A1 }, { client: m }))
+  const toMagnet = await quiet(() => pr.recordArtifactDelivery({ brokerageId: B1, documentId: row.id, channel: "lead_magnet", receipt: "form-1", recipient: "lead:x", actorUserId: U_A1, door: "guard" }, { client: m }))
+  const toEmail = await quiet(() => pr.recordArtifactDelivery({ brokerageId: B1, documentId: row.id, channel: "email", receipt: "provider-msg-77", recipient: `contact:${CONTACT1}`, actorUserId: U_A1, door: "guard" }, { client: m }))
   const buckets = await load("lib/storage/document-buckets.ts")
   const privatePaths = G.__D.uploads.filter((x: any) => x.path.includes("presentation_deck"))
   check("NEG · PRIVATE CMA ≠ PUBLIC LEAD MAGNET: the approved private deck is refused on the lead-magnet channel; every private upload sits in a document-class bucket, none in PUBLIC_MEDIA_BUCKETS; approval did NOT promote it to any book",
@@ -585,26 +596,185 @@ async function sectionC() {
 
 // ═══ §D — delegated preparation, revoked → held ══════════════════════════════════════════════════════════════════════════
 async function sectionD() {
-  section("§D · an agent-specific delegate prepares for that agent; a brokerage-wide or other-agent attempt is refused; revoked → the draft is HELD")
+  section("§D · ONE SCOPE RESOLVER: grants written by 157B's grantAgentDelegation, decided by resolveAgentMarketingGrant — prepare yes, approve never, send separate, revoked → HELD")
+  const actions = await load("app/actions/artifact-pdf-actions.ts")
+  const pr = await load("lib/documents/artifact-producer.ts")
+  const dw = await load("lib/marketing/agent-delegated-work.ts")
+  const aa = await load("lib/kernel/approval-authority.ts")
+  const m = world()
+  check("157B's grant vocabulary admits the two printed kinds (book, presentation) beside the marketing_assets kinds", ["book", "presentation"].every((k) => (aa.AGENT_GRANT_KINDS as string[]).includes(k)) && !(aa.AGENT_GRANT_ARTIFACT_KINDS as string[]).includes("book"), aa.AGENT_GRANT_KINDS)
+  // Dana (the principal) grants her office helper — through 157B's OWN grant function, never a hand-built JSON.
+  const g = await quiet(() => dw.grantAgentDelegation(m, { userId: U_A1, brokerageId: B1, userType: "agent" }, { staffUserId: U_D, principalUserId: U_A1 }))
+  const stored = (m.tables.organization_members.find((x) => x.id === MEM_D)?.permissions?.marketing_agent_grants ?? [])[0]
+  check("SETUP · 157B's grantAgentDelegation writes the grant (default kinds include book + presentation; ops are authoring only)", g.success && !!stored && stored.kinds.includes("book") && stored.kinds.includes("presentation") && !stored.ops.includes("send"), { g, stored })
+  for (let c = 1; c <= HEADINGS.length; c++) await as(U_A1, () => actions.approveBookChapterAction(BOOK1, c))
+  const helperChapter = await as(U_D, () => actions.approveBookChapterAction(BOOK1, 1))
+  check("NEG · the helper's grant does NOT let them approve a chapter (a grant never confers approval)", !helperChapter.success && /approv/i.test(helperChapter.error ?? ""), helperChapter)
+  const book = await as(U_D, () => actions.createBookEditionAction({ bookId: BOOK1, pageSize: "letter", purpose: "guide", audience: "buyers", includeQr: false }))
+  const row = docs(m, "book_edition").find((r) => r.metadata?.artifact?.prepared_by === U_D)
+  const del = row?.metadata?.artifact?.delegation
+  check("POSITIVE · the helper with a grant for Dana prepares DANA's book: principal Dana, preparer the helper, grant reference + version recorded on the artifact",
+    book.success && row?.metadata?.artifact?.principal_user_id === U_A1 && del?.grant_id === stored?.grant_id && del?.preparer_user_id === U_D && del?.version === 1, { book, del })
+  const slides = [{ title: "What to expect", points: ["We meet, listen, and plan the search together"] }]
+  const forSam = await as(U_D, () => actions.createEducationalDeckAction({ title: "For Sam", purpose: "buyer_consultation", audience: "buyers", pageSize: "slide_16x9", principalUserId: U_A2, slides }))
+  check("NEG · the same helper for agent B (Sam, no grant) is refused by the resolver — rights do not flow to every agent", !forSam.success && /no delegated marketing grant/.test(forSam.error ?? ""), forSam)
+  const wide = await as(U_D2, () => actions.createEducationalDeckAction({ title: "Wide grant", purpose: "buyer_consultation", audience: "buyers", pageSize: "slide_16x9", principalUserId: U_A1, slides }))
+  check("NEG · a brokerage-wide marketing delegation (wave 155 rail) does not let someone prepare one agent's piece", !wide.success, wide)
+  if (!row) return
+  const sha = row.metadata.artifact.sha256
+  const selfApprove = await as(U_D, () => actions.approveArtifactAction({ documentId: row.id, sha256: sha }))
+  check("NEG · THE PREPARER NEVER APPROVES their own piece prepared for the agent", !selfApprove.success && /never the preparer/.test(selfApprove.error ?? ""), selfApprove)
+  // REVOKE through 157B's own door → the draft is HELD at approval.
+  const rv = await quiet(() => dw.revokeAgentDelegation(m, { userId: U_A1, brokerageId: B1, userType: "agent" }, { staffUserId: U_D, grantId: stored.grant_id, reason: "proof" }))
+  const held = await as(U_A1, () => actions.approveArtifactAction({ documentId: row.id, sha256: sha }))
+  check("REVOKED GRANT → HELD AT APPROVAL: 157B's revokeAgentDelegation, then Dana's approval is refused held:true with the resolver's reason; nothing written",
+    rv.success && held.success === false && held.held === true && /revoked/.test(held.error ?? "") && docs(m, "book_edition").find((r) => r.id === row.id)?.metadata?.artifact?.approval === null, { rv, held })
+  // A FRESH grant does not adopt the old draft (pinned to the grant it was prepared under).
+  const g2 = await quiet(() => dw.grantAgentDelegation(m, { userId: U_A1, brokerageId: B1, userType: "agent" }, { staffUserId: U_D, principalUserId: U_A1 }))
+  const stillHeld = await as(U_A1, () => actions.approveArtifactAction({ documentId: row.id, sha256: sha }))
+  check("a NEW grant does not silently adopt the old draft — still HELD (re-checked against the grant it was prepared under)", g2.success && stillHeld.held === true, stillHeld)
+  // Delivery: the old draft is held at delivery too; a fresh draft under the new grant is approved by Dana, then SEND is separate.
+  const helperBook2 = await as(U_D, () => actions.createEducationalDeckAction({ title: "Consultation for Dana", purpose: "buyer_consultation", audience: "buyers", pageSize: "slide_16x9", principalUserId: U_A1, slides }))
+  const row2 = docs(m, "presentation_deck").find((r) => r.metadata?.artifact?.prepared_by === U_D)
+  const ap2 = row2 ? await as(U_A1, () => actions.approveArtifactAction({ documentId: row2.id, sha256: row2.metadata.artifact.sha256 })) : null
+  const helperSend = row2 ? await quiet(() => pr.recordArtifactDelivery({ brokerageId: B1, documentId: row2.id, channel: "email", receipt: "provider-1", recipient: "lead:1", actorUserId: U_D, actorUserType: "tc", door: "guard" }, { client: m })) : null
+  const danaSend = row2 ? await quiet(() => pr.recordArtifactDelivery({ brokerageId: B1, documentId: row2.id, channel: "email", receipt: "provider-1", recipient: "lead:1", actorUserId: U_A1, actorUserType: "agent", door: "guard" }, { client: m })) : null
+  check("SEND IS DISTINCT FROM PREPARE · the helper (grant without 'send') cannot record a send of the approved piece; Dana can", helperBook2.success && !!ap2?.success && !!helperSend && !helperSend.ok && /send/.test(helperSend.error) && !!danaSend?.ok, { helperBook2, ap2, helperSend, danaSend })
+  const lastGrant = (m.tables.organization_members.find((x) => x.id === MEM_D)?.permissions?.marketing_agent_grants ?? []).find((x: any) => !x.revoked_at)
+  await quiet(() => dw.revokeAgentDelegation(m, { userId: U_A1, brokerageId: B1, userType: "agent" }, { staffUserId: U_D, grantId: lastGrant?.grant_id, reason: "proof 2" }))
+  const heldDelivery = row2 ? await quiet(() => pr.recordArtifactDelivery({ brokerageId: B1, documentId: row2.id, channel: "email", receipt: "provider-2", recipient: "lead:2", actorUserId: U_A1, actorUserType: "agent", door: "guard" }, { client: m })) : null
+  check("REVOKED GRANT → HELD AT DELIVERY: after the grant it was prepared under is revoked, even Dana's send of the helper's approved piece is held", !!heldDelivery && !heldDelivery.ok && heldDelivery.held === true, heldDelivery)
+}
+
+
+// ═══ §F — the print font ships with the function that renders ════════════════════════════════════════════════════════════
+async function sectionF() {
+  section("§F · the print font is a first-party file with a known licence, readable from the repository root AND traced into the rendering function")
+  const ap = await load("lib/documents/artifact-pdf.ts")
+  const fontPath: string = ap.PRINT_FONT_PATH, licPath: string = ap.PRINT_FONT_LICENSE_PATH
+  check(`the producer's font path (${fontPath}) resolves from the repository root, beside its licence (${licPath}: SIL Open Font License)`, existsSync(join(ROOT, fontPath)) && /SIL OPEN FONT LICENSE/i.test(raw(licPath)), { fontPath, licPath })
+  const ttf = await ap.loadPrintFont(ROOT)
+  const face = ttf ? ap.readTrueTypeFace(ttf) : null
+  check("the WOFF2 decodes in process to an embeddable TrueType program (head/hhea/hmtx/cmap read; 'A' and '0' have glyphs)", !!face && face.advance1000(0x41) > 0 && face.advance1000(0x30) > 0, { bytes: ttf?.length })
+  const w2 = await load("lib/documents/woff2-to-ttf.ts")
+  const whole = new Uint8Array(readFileSync(join(ROOT, fontPath))); const bad = whole.slice(0, Math.floor(whole.length / 2))
+  check("POSITIVE CONTROL · a corrupted WOFF2 is refused (null → 'screen edition', never a broken program embedded)", w2.woff2ToTtf(bad) === null || ap.readTrueTypeFace(w2.woff2ToTtf(bad)) === null)
+  const missing = await ap.loadPrintFont(join(ROOT, "does-not-exist"))
+  const screen = await ap.renderPresentationPdf({ title: "t", brand: { brokerageName: "Harbor Realty" }, pageSize: "slide_16x9", preparedDateLabel: "x", slides: [{ layout: "content", title: "One" }] }, { font: missing })
+  check("HONEST LABEL · with the font genuinely missing the render still works and says fontsEmbedded:false", missing === null && screen.fontsEmbedded === false)
+  // THE TRACING ENTRY — next.config.ts read through the TypeScript AST and matched the way Next matches it (picomatch, contains).
+  const ts = req("typescript")
+  const picomatch = req("next/dist/compiled/picomatch")
+  const includesOf = (src: string): Record<string, string[]> => {
+    const out: Record<string, string[]> = {}
+    const sf = ts.createSourceFile("next.config.ts", src, ts.ScriptTarget.Latest, true)
+    const visit = (n: any) => {
+      if (ts.isPropertyAssignment(n) && ts.isIdentifier(n.name) && n.name.text === "outputFileTracingIncludes" && ts.isObjectLiteralExpression(n.initializer)) {
+        for (const p of n.initializer.properties) if (ts.isPropertyAssignment(p) && ts.isArrayLiteralExpression(p.initializer) && (ts.isStringLiteral(p.name) || ts.isIdentifier(p.name))) out[p.name.text] = p.initializer.elements.filter(ts.isStringLiteralLike).map((e: any) => e.text)
+      }
+      ts.forEachChild(n, visit)
+    }
+    visit(sf)
+    return out
+  }
+  const ROUTE = "/dashboard/marketing/studio" // the page whose server actions (app/actions/artifact-pdf-actions.ts) render
+  const covered = (inc: Record<string, string[]>, file: string) => Object.entries(inc).filter(([k]) => picomatch(k, { dot: true, contains: true })(ROUTE)).flatMap(([, v]) => v.map((g) => g.replace(/^\.\//, ""))).some((g) => picomatch(g, { dot: true })(file))
+  const cfg = raw("next.config.ts")
+  const inc = includesOf(cfg)
+  check(`TRACED · next.config.ts outputFileTracingIncludes ships ${fontPath} (and its licence) to ${ROUTE}`, covered(inc, fontPath) && covered(inc, licPath), Object.keys(inc))
+  const removed = includesOf(cfg.replace(/"\/dashboard\/marketing\/studio":\s*\[[^\]]*\],?/, ""))
+  check("POSITIVE CONTROL · the same check catches the entry being removed", !covered(removed, fontPath), Object.keys(removed))
+  const servesStudio = /import\("\.\/components\/artifact-pdf-studio"\)/.test(stripComments(raw("app/dashboard/marketing/studio/marketing-studio-client.tsx"))) && existsSync(join(ROOT, "app/dashboard/marketing/studio/page.tsx"))
+  check(`the rendering doors are reached from ${ROUTE} (the page that mounts the Create panel) — so that is the route the entry must name`, servesStudio)
+}
+
+// ═══ §G — a delivery is recorded by the door that delivers ══════════════════════════════════════════════════════════════
+async function sectionG() {
+  section("§G · W157-35 a delivery is recorded BY THE DOOR THAT DELIVERED, with its real receipt, once per version + recipient + channel — NEG: a draft is never delivered")
+  const actions = await load("app/actions/artifact-pdf-actions.ts")
+  const pr = await load("lib/documents/artifact-producer.ts")
+  const sdu = await load("lib/storage/signed-doc-url.ts")
+  const route = await load("app/api/documents/open/route.ts")
+  const m = world()
+  const U_C = u("a", 9)
+  m.tables.users.push({ id: U_C, brokerage_id: B1, user_type: "contact", first_name: "Jane", last_name: "Seller", email: "jane@example.test", deleted_at: null, status: null })
+  m.tables.contacts.find((c) => c.id === CONTACT1)!.contact_user_id = U_C
+  const made = await as(U_A1, () => actions.createListingPresentationPdfAction({ presentationId: PRES1, pageSize: "slide_16x9" }))
+  const row = docs(m, "presentation_deck")[0]
+  if (!made.success || !row) { check("setup: a private deck exists", false, made); return }
+  const open = async (seat: string | null, ref: string, g?: string) => { G.__D.seat = seat; try { return await quiet(() => route.GET(new Request(`${ORIGIN}/api/documents/open?ref=${encodeURIComponent(ref)}${g ? `&g=${encodeURIComponent(g)}` : ""}`))) } finally { G.__D.seat = null } }
+  const deliveriesOf = () => docs(m, "presentation_deck").find((r) => r.id === row.id)?.metadata?.artifact?.deliveries ?? []
+  // NEG — before approval: the seller's portal open of the DRAFT is refused and nothing is delivered; an email naming it records nothing.
+  const draftOpen = await open(U_C, row.blob_url)
+  const draftBody = await quiet(() => pr.recordArtifactDeliveriesInSentBody(m, { brokerageId: B1, body: `Your deck: ${ORIGIN}/api/documents/open?ref=${encodeURIComponent(row.blob_url)}`, channel: "email", recipient: `contact:${CONTACT1}`, providerMessageId: "msg-draft", actorUserId: U_A1, door: "guard" }))
+  check("W157-35 NEG · a DRAFT is never delivered: the seller's portal open of the unapproved deck is refused (404) and an email that links it records nothing", draftOpen.status === 404 && draftBody.recorded === 0 && deliveriesOf().length === 0, { status: draftOpen.status, draftBody })
+  const staff = await open(U_A1, row.blob_url)
+  check("NEG · the agent's own preview opens the draft (302) and is NOT a delivery", staff.status === 302 && deliveriesOf().length === 0, staff.status)
+  await as(U_A1, () => actions.approveArtifactAction({ documentId: row.id, sha256: row.metadata.artifact.sha256 }))
+  // PORTAL — the signed document door: the seller (contact seat) opens it; that read is the receipt. Twice → one delivery.
+  const o1 = await open(U_C, row.blob_url)
+  const o2 = await open(U_C, row.blob_url)
+  const portal = deliveriesOf().filter((d: any) => d.channel === "portal")
+  check("PORTAL DOOR · the seller opening the APPROVED deck through /api/documents/open records ONE delivery (channel portal, receipt = the door read, recipient = the contact); a second open adds none",
+    o1.status === 302 && o2.status === 302 && portal.length === 1 && /^document_door:portal_session:/.test(portal[0].receipt) && portal[0].recipient === `contact:${CONTACT1}` && portal[0].door === "document_door", portal)
+  // EMAIL LINK — the sender upgrades the link with a contact-pinned share grant; the recipient opens it with no session.
+  const sealer = { seal: (await load("lib/security/secret-crypto.ts")).encryptSecret, open: (await load("lib/security/secret-crypto.ts")).decryptSecret, isSealed: (await load("lib/security/secret-crypto.ts")).isEncrypted }
+  const toSeller = await sdu.grantDoorLinksInText(m, `See ${row.blob_url}`, { brokerageId: B1, recipientContactId: CONTACT1, sealer, origin: ORIGIN })
+  const toStranger = await sdu.grantDoorLinksInText(m, `See ${row.blob_url}`, { brokerageId: B1, recipientContactId: u("1", 9), sealer, origin: ORIGIN })
+  check("SHARE GRANT · a client deck is granted ONLY to the contact it is addressed to (another recipient gets the sign-in door, no grant)", toSeller.ok && toSeller.granted === 1 && toStranger.ok && toStranger.granted === 0, { s: toSeller.ok && toSeller.granted, x: toStranger.ok && toStranger.granted })
+  const gParam = toSeller.ok ? new URL(toSeller.text.split(" ")[1]).searchParams.get("g") : null
+  const viaLink = await open(null, row.blob_url, gParam ?? undefined)
+  const email = deliveriesOf().filter((d: any) => d.channel === "email")
+  check("EMAIL LINK · the seller opening the emailed share link (no session) is a 302 and records ONE email delivery whose receipt is the door read", viaLink.status === 302 && email.length === 1 && /^document_door:share_grant:/.test(email[0].receipt), { status: viaLink.status, email })
+  // EMAIL SEND — the message door records with the PROVIDER'S message id (idempotent per version + recipient + channel).
+  const sent1 = await quiet(() => pr.recordArtifactDeliveriesInSentBody(m, { brokerageId: B1, body: `Your deck: ${row.blob_url}`, channel: "email", recipient: "contact:other-recipient", providerMessageId: "sg-msg-123", actorUserId: U_A1, actorUserType: "agent", door: "email:guard" }))
+  const sent2 = await quiet(() => pr.recordArtifactDeliveriesInSentBody(m, { brokerageId: B1, body: `Again: ${row.blob_url}`, channel: "email", recipient: "contact:other-recipient", providerMessageId: "sg-msg-124", actorUserId: U_A1, actorUserType: "agent", door: "email:guard" }))
+  const byProvider = deliveriesOf().filter((d: any) => d.receipt === "sg-msg-123")
+  check("EMAIL SEND · recordArtifactDeliveriesInSentBody records the linked artifact with the provider message id once; the same version to the same recipient on the same channel is not counted twice", sent1.recorded === 1 && sent2.recorded === 0 && byProvider.length === 1 && deliveriesOf().filter((d: any) => d.recipient === "contact:other-recipient").length === 1, { sent1, sent2 })
+  // LOB — the mail step's call shape (no door mails an artifact today): the order id is the receipt.
+  const mail = await quiet(() => pr.recordArtifactDelivery({ brokerageId: B1, documentId: row.id, channel: "direct_mail", receipt: "ltr_4868c3b754655f90", recipient: "address:12-oak", actorUserId: U_A1, actorUserType: "agent", door: "lob_letter" }, { client: m }))
+  check("DIRECT MAIL · a mail order id records one direct_mail delivery", mail.ok && deliveriesOf().some((d: any) => d.channel === "direct_mail" && d.receipt === "ltr_4868c3b754655f90"), mail)
+  const listed = (await as(U_A1, () => actions.getArtifactStudioAction())).artifacts?.find((a: any) => a.documentId === row.id)
+  check("the shelf reads DELIVERED from those receipts only (portal + email link + email send + mail = 4)", listed?.state === "delivered" && listed?.deliveries === 4, listed && { state: listed.state, n: listed.deliveries })
+}
+
+// ═══ §H — edit without re-authoring ═════════════════════════════════════════════════════════════════════════════════════
+async function sectionH() {
+  section("§H · reorder / remove chapters and slides as a change to the stored structure → a NEW version, approval asked again")
   const actions = await load("app/actions/artifact-pdf-actions.ts")
   const pr = await load("lib/documents/artifact-producer.ts")
   const m = world()
-  const slides = [{ title: "What to expect", points: ["We meet, listen, and plan the search together"] }]
-  const prep = await as(U_D, () => actions.createEducationalDeckAction({ title: "Consultation for Dana", purpose: "buyer_consultation", audience: "buyers", pageSize: "slide_16x9", principalUserId: U_A1, slides }))
-  const otherAgent = await as(U_D, () => actions.createEducationalDeckAction({ title: "For Sam", purpose: "buyer_consultation", audience: "buyers", pageSize: "slide_16x9", principalUserId: U_A2, slides }))
-  const wide = await as(U_D2, () => actions.createEducationalDeckAction({ title: "Wide grant", purpose: "buyer_consultation", audience: "buyers", pageSize: "slide_16x9", principalUserId: U_A1, slides }))
-  const row = docs(m, "presentation_deck").find((r) => r.metadata?.artifact?.prepared_by === U_D)
-  check("POSITIVE · the office helper holding a delegation FOR Dana prepares a deck in Dana's name (principal Dana, prepared_by the helper)", prep.success && row?.metadata?.artifact?.principal_user_id === U_A1, prep)
-  check("NEG · the same helper cannot prepare for another agent (Sam) — rights do not flow to every agent", !otherAgent.success && /not for this agent/.test(otherAgent.error ?? ""), otherAgent)
-  check("NEG · a brokerage-wide marketing delegation does not let someone put words in one agent's mouth", !wide.success, wide)
-  if (!row) return
-  m.tables.organization_members.find((x) => x.id === MEM_D)!.revoked_at = RUN_ISO
-  const held = await as(U_A1, () => actions.approveArtifactAction({ documentId: row.id, sha256: row.metadata.artifact.sha256 }))
-  const heldDelivery = await quiet(() => pr.recordArtifactDelivery({ brokerageId: B1, documentId: row.id, channel: "email", receipt: "m", actorUserId: U_A1 }, { client: m }))
-  check("OWNER REVOKES THE DELEGATE → the delegate's draft is HELD: approval refused with held:true and the reason; delivery refused; nothing written", held.success === false && held.held === true && /no longer holds the right to prepare/.test(held.error ?? "") && !heldDelivery.ok && row.metadata.artifact.approval === null, { held, heldDelivery })
-  m.tables.organization_members.find((x) => x.id === MEM_D)!.revoked_at = null
-  const restored = await as(U_A1, () => actions.approveArtifactAction({ documentId: row.id, sha256: row.metadata.artifact.sha256 }))
-  check("POSITIVE CONTROL · with the delegation restored, Dana approves the same draft", restored.success, restored)
+  for (let c = 1; c <= HEADINGS.length; c++) await as(U_A1, () => actions.approveBookChapterAction(BOOK1, c))
+  const v1 = await as(U_A1, () => actions.createBookEditionAction({ bookId: BOOK1, pageSize: "letter", purpose: "guide", audience: "buyers", includeQr: false }))
+  const r1 = docs(m, "book_edition")[0]
+  await as(U_A1, () => actions.approveArtifactAction({ documentId: r1.id, sha256: r1.metadata.artifact.sha256 }))
+  const re = await as(U_A1, () => actions.restructureArtifactAction({ documentId: r1.id, order: [2, 1, 3, 4] }))
+  const r2 = docs(m, "book_edition").find((r) => r.metadata?.artifact?.version === 2)
+  const pages = r2 ? await pageTexts(storedBytes(r2.blob_url)!) : []
+  const opener1 = pages.find((p) => p.includes("CHAPTER 1")) ?? ""
+  check("BOOK · reorder (2,1,3,4) and remove chapter 5 → version 2: CHAPTER 1 now opens with the manuscript's chapter 2, chapter 5's heading is gone, the contents follow",
+    v1.success && re.success && !!r2 && opener1.includes(HEADINGS[1]) && !pages.join("\n").includes(HEADINGS[4]) && r2.metadata.artifact.toc.filter((t: any) => /^Chapter/.test(t.title)).length === 4, { re, toc: r2?.metadata?.artifact?.toc?.map((t: any) => t.title) })
+  check("APPROVAL ASKED AGAIN · v2 is rendered_verified (v1's approval does not cover it); v1 is superseded", !!r2 && pr.artifactStateOf(r2.metadata.artifact).state === "rendered_verified" && !!docs(m, "book_edition").find((r) => r.id === r1.id)?.metadata?.artifact?.superseded_by)
+  const book = (await as(U_A1, () => actions.getArtifactStudioAction())).books.find((b: any) => b.id === BOOK1)
+  check("the stored layout is on the book (order 2,1,3,4; chapter 5 left out, still approved — nothing re-authored)", book?.order?.join() === "2,1,3,4" && book.chapters.find((c: any) => c.chapter === 5)?.included === false && book.chapters.every((c: any) => c.approved), book?.order)
+  const bad = await as(U_A1, () => actions.setBookEditionLayoutAction(BOOK1, [1, 1]))
+  const other = await as(U_A2, () => actions.setBookEditionLayoutAction(BOOK1, [1]))
+  check("NEG · a duplicate chapter is refused; another agent cannot change Dana's layout", !bad.success && !other.success, { bad, other })
+  // DECK — remove the Marketing Plan slide and move Timeline before the value range.
+  await as(U_A1, () => actions.createListingPresentationPdfAction({ presentationId: PRES1, pageSize: "slide_16x9" }))
+  const d1 = docs(m, "presentation_deck")[0]
+  const reorder = [0, 1, 6, 2, 3, 5]
+  const rd = await as(U_A1, () => actions.restructureArtifactAction({ documentId: d1.id, order: reorder }))
+  const d2 = docs(m, "presentation_deck").find((r) => r.metadata?.artifact?.version === 2)
+  const firstLines = d2 ? (await pageTexts(storedBytes(d2.blob_url)!)).map((p) => p.split("\n")[0]) : []
+  check("DECK · the stored deck is untouched; version 2 prints the new order (Timeline third) without the Marketing Plan, and its figures still match the record",
+    rd.success && !!d2 && firstLines[2]?.includes("Timeline") && !firstLines.some((l) => l.includes("Marketing Plan")) && d2.metadata.artifact.detail.slide_order.join() === reorder.join() && m.tables.listing_presentations.find((p) => p.id === PRES1)!.slide_deck.length === 7, firstLines)
+  const eduMade = await as(U_A1, () => actions.createEducationalDeckAction({ title: "Buyer basics", purpose: "buyer_education", audience: "buyers", pageSize: "slide_16x9", slides: [{ title: "Alpha step", points: ["a"] }, { title: "Beta step", points: ["b"] }, { title: "Gamma step", points: ["c"] }] }))
+  const e1 = docs(m, "presentation_deck").find((r) => r.metadata?.artifact?.title === "Buyer basics")
+  const re2 = e1 ? await as(U_A1, () => actions.restructureArtifactAction({ documentId: e1.id, order: [2, 0] })) : null
+  const e2 = docs(m, "presentation_deck").find((r) => r.metadata?.artifact?.title === "Buyer basics" && r.metadata?.artifact?.version === 2)
+  const eLines = e2 ? (await pageTexts(storedBytes(e2.blob_url)!)).map((p) => p.split("\n")[0]) : []
+  check("EDUCATIONAL DECK · reorder from the STORED outline (Gamma, Alpha; Beta removed) → version 2, nothing re-typed", eduMade.success && !!re2?.success && eLines[1]?.includes("Gamma step") && eLines[2]?.includes("Alpha step") && !eLines.some((l) => l.includes("Beta step")), eLines)
 }
 
 // ═══ §E — source rules ═══════════════════════════════════════════════════════════════════════════════════════════════════
@@ -637,7 +807,7 @@ async function sectionE() {
 async function main() {
   console.log(`wave157-d-guard — ROOT=${ROOT}`)
   const ctx: { bookDoc?: string; bookBytes?: Uint8Array } = {}
-  for (const [name, fn] of [["§0", section0], ["§A", () => sectionA(ctx)], ["§A2", sectionA2], ["§B", sectionB], ["§C", sectionC], ["§D", sectionD], ["§E", sectionE]] as Array<[string, () => Promise<void>]>) {
+  for (const [name, fn] of [["§0", section0], ["§A", () => sectionA(ctx)], ["§A2", sectionA2], ["§B", sectionB], ["§C", sectionC], ["§D", sectionD], ["§F", sectionF], ["§G", sectionG], ["§H", sectionH], ["§E", sectionE]] as Array<[string, () => Promise<void>]>) {
     try { await fn() } catch (e) { check(`${name} ran to completion`, false, (e as Error)?.stack?.split("\n").slice(0, process.env.W157D_DEBUG ? 40 : 5).join(" | ")) }
   }
   console.log(`\n${passed} passed, ${failed} failed`)
@@ -647,9 +817,10 @@ async function main() {
   - SIMULATED storage and database: the in-memory client and a counted storage stub; no live bucket, policy or RLS is exercised.
   - The QR is verified STRUCTURALLY (its vector modules equal the qrcode matrix of the tracked scan URL), not by an optical decoder.
   - Text is extracted with pdf-parse (pdf.js 1.10); print fidelity on a physical press / KDP preflight is not exercised.
-  - The embedded face is Geist Regular read from the next dependency (SIL OFL 1.1 per Vercel — owner to confirm); bold is fill+outline.
+  - The embedded face is the repository's own Inter (public/fonts/inter, SIL OFL 1.1), decoded from WOFF2 in process; bold is fill+outline. Whether the deployed function contains the file is held by the tracing ENTRY (§F), not by a build — confirm with next build (see the 157D report).
   - Delivery receipts: the lead-magnet promise is SEEDED as delivered; the real email send is not driven here.
-  - The agent-specific delegation shape (permissions.marketing_delegation.for_agent_user_ids) is this lane's reader; lane 157B owns the grant door.`)
+  - Delegation: grants are written by 157B's grantAgentDelegation / revokeAgentDelegation and decided by resolveAgentMarketingGrant; the office / team scope variants of a grant are 157B's proof, not re-driven here.
+  - Delivery doors: the document door is driven through its real route; the email / Lob doors are driven through the ONE function they call (recordArtifactDeliveriesInSentBody / recordArtifactDelivery) — no provider is called.`)
   if (failed) process.exit(1)
 }
 main().catch((e) => { console.error(e); process.exit(1) })
