@@ -41,6 +41,15 @@
  *       envelope reference / unreachable / recipients but no signature) → the person decides, and the record says who decided.
  *   §K COMPARE-AND-SET — an unrelated evidence write that read before an approval cannot drop it.
  *
+ *   ROUND 3 (integrator, cross-lane findings):
+ *   §L AN APPROVED, FULLY E-SIGNED ADDENDUM CAN PASS — through the REAL completion path and lane 157O.2's REAL packet decision:
+ *       the provider attests initials → recorded → auto-pass allows; the provider attests that none were required → recorded as such
+ *       → allows; the provider attests signatures only → no initials invented, the packet holds with the exact sentence; the
+ *       unapproved coordinator send still holds.
+ *   §M "READY" ONLY WHEN THE PROVIDER CONFIRMED THE CREDENTIAL — lane 157L's ConnectionTruth: confirmed / waiting for confirmation /
+ *       failed check (refused before anything is claimed); a send on a saved-unconfirmed credential is allowed (stated rule) and a
+ *       refusal there is reported as the connection's failure.
+ *
  * RED AT BASE: W157O1_ROOT=<pre-wave tree> loads that tree's modules.
  */
 import { registerHooks } from "node:module"
@@ -626,6 +635,101 @@ async function main() {
   check("§K the approval that landed between the escalation's read and its write SURVIVES (the stale write matched no row: it is pinned to the approval revision it read)",
     landed && proposalRow(k1.versionId)?.evidence?.agent_review?.state === "approved" && proposalRow(k1.versionId)?.evidence?.agent_review_rev !== undefined, proposalRow(k1.versionId)?.evidence)
   check("§K POSITIVE CONTROL — the same sweep DID escalate the proposal nothing raced (k2)", !!proposalRow(k2.versionId)?.evidence?.attention_escalated_at)
+
+  // ═══ §L AN APPROVED, FULLY E-SIGNED ADDENDUM CAN PASS ══════════════════════════════════════════════════════════════════════
+  section("§L initials, truthfully — the real completion path × lane 157O.2's real packet decision")
+  const RG = await load("lib/kernel/compliance/representation-gate.ts")
+  if (typeof RG.loadAndDecideOfferRepresentation !== "function" || typeof C.syncAddendumSignatureRequest !== "function") check("L0 the packet decision and the completion door exist on this tree", false, "ABSENT AT THIS TREE")
+  else {
+    const OFF = "0ffe0000-0000-4000-8000-0000000000a1", PV = "c7a00000-0000-4000-8000-0000000000a1", SRQ = "5a5a0000-0000-4000-8000-0000000000a1", CDOC = "d0c00000-0000-4000-8000-0000000000a1", ADOC = "ad0c0000-0000-4000-8000-0000000000a1"
+    const iso = new Date().toISOString(), close = new Date(Date.now() + 40 * 86_400_000).toISOString().slice(0, 10)
+    const contractSig = { signatures: [{ signer_role: "buyer", signed: true }, { signer_role: "seller", signed: true }], initials: [{ signer_role: "buyer", all_required_initials_present: true }, { signer_role: "seller", all_required_initials_present: true }] }
+    const build = (approved: boolean) => {
+      const m = memSupabase({ users: [], agent_action_ledger: [], notifications: [], brokerage_settings: [], compliance_events: [], documents: [], contract_term_versions: [], signature_requests: [], manager_signals: [], tenant_policy_versions: [],
+        brokerage_form_library: [{ id: "f0000000-0000-4000-8000-0000000000a1", brokerage_id: B, state: "TX", name: "Contract", form_code: "TREC-20", version: 1, is_active: true, license_expires_at: null, replaced_by_id: null, provider_name: null, provider_form_id: null, provider_form_version: null }],
+        offers: [{ id: OFF, brokerage_id: B, offer_price: 400000, earnest_money: 5000, closing_date: close, property_address: "12 Oak Street, Austin, TX", transaction_id: null }] }, { uuidIds: true, stampCreatedAt: true }) as any
+      m.tables.documents.push({ id: CDOC, brokerage_id: B, classification: "signed_contract", extracted_fields: { property_address: "12 Oak St Austin TX", price: 400000, earnest_money_amount: 5000, closing_date: close }, classification_confidence: "high", signature_completeness: contractSig, scanned_at: iso, scan_error: null, metadata: { linked_offer_id: OFF }, state_code: "TX", state_form_id: "TREC-20", created_at: iso, storage_url: null })
+      m.tables.contract_term_versions.push({ id: PV, brokerage_id: B, root_offer_id: OFF, transaction_id: null, offer_id: OFF, document_id: null, source: "addendum", status: "proposed", terms: { closing_date: close }, evidence: {}, version_no: 2 })
+      m.tables.signature_requests.push({ id: SRQ, brokerage_id: B, transaction_id: null, contact_id: null, contract_term_version_id: PV, request_status: "sent", provider_envelope_id: "ENV-L", created_at: iso, sent_at: iso,
+        all_parties: { recipients: [{ email: "b@x.test", role: "buyer" }, { email: "s@x.test", role: "seller" }], required: [{ side: "buyer", role: "buyer", route: "envelope", email: "b@x.test" }, { side: "seller", role: "seller", route: "envelope", email: "s@x.test" }] },
+        evidence: { provider: "docusign", kind: "addendum", sent_by_role: "assigned_tc", requested_by: U_TC, agent_user_id: U_AGENT, root_offer_id: OFF, ...(approved ? { agent_approval: { digest: "d".repeat(64), approved_by: U_AGENT, approver_agent_id: AG, approver_basis: "assigned_agent" } } : {}) } })
+      return m
+    }
+    let providerReads = 0
+    // the COUNTED STUB provider: what a completed envelope returns, with (or without) the per-recipient initial-field count
+    const depsL = (m: any, attest: "counts" | "none_required" | "signatures_only") => ({
+      provider: async () => ({ getSignatureStatus: async () => { providerReads++; return { success: true, total: 2, signed: 2, pending: 0, percentComplete: 100 } },
+        syncDocuments: async () => { providerReads++; return { success: true, documents: [{ isSigned: true, url: "https://provider.example/ENV-L.pdf", documentName: "Addendum.pdf",
+          signers: ["b@x.test", "s@x.test"].map((email) => ({ name: email, email, role: "signer", signedAt: iso, ...(attest === "counts" ? { initialsRequired: 2, initialsCompleted: 2 } : attest === "none_required" ? { initialsRequired: 0, initialsCompleted: 0 } : {}) })) }] } } }),
+      fetchBytes: async () => ({ ok: true, bytes: enc("signed addendum") }),
+      // the stored copy carries NO prior initials reading (the scanner has not run) — the provider is the only evidence
+      storeSignedCopy: async (_s: unknown, i: any) => { m.tables.documents.push({ id: ADOC, brokerage_id: B, classification: "addendum", extracted_fields: { closing_date: close }, classification_confidence: "high", signature_completeness: null, scanned_at: iso, scan_error: null, metadata: { linked_offer_id: i.offerId }, state_code: "TX", state_form_id: "TREC-20", created_at: iso, storage_url: null }); return { ok: true, documentId: ADOC } },
+      recordExecuted: async (_s: unknown, i: any) => { m.tables.contract_term_versions.push({ id: "e0000000-0000-4000-8000-0000000000a1", brokerage_id: B, root_offer_id: i.rootOfferId, source: "addendum", status: "executed", document_id: i.documentId, terms: i.terms }); return { ok: true, id: "e0000000-0000-4000-8000-0000000000a1", versionNo: 3 } },
+      signal: async () => ({ ok: true }), event: async () => ({ ok: true }),
+    })
+    const packetOf = (m: any) => ({ sequence: [OFF], headOfferId: OFF, transactionIds: [], addendumDocumentIds: (m.tables.contract_term_versions as any[]).filter((v) => v.status === "executed" && v.source === "addendum" && v.document_id).map((v) => v.document_id) })
+    const runCase = async (approved: boolean, attest: "counts" | "none_required" | "signatures_only") => {
+      const m = build(approved)
+      const done = await quiet(() => C.syncAddendumSignatureRequest(m, { brokerageId: B, requestId: SRQ, source: "webhook" }, depsL(m, attest))) as any
+      const d = await quiet(() => RG.loadAndDecideOfferRepresentation(m, { brokerageId: B, offerId: OFF, packet: packetOf(m), gate: { allowed: true, refusals: [] } })) as any
+      return { done, d, doc: (m.tables.documents as any[]).find((x) => x.id === ADOC) }
+    }
+    const a = await runCase(true, "counts")
+    check("§L (provider ATTESTS initials) — the completion records each party's initials from the provider's own count, and lane 157O.2's auto-pass ALLOWS the approved, fully e-signed packet (deterministic decision)",
+      a.done?.executed === true && (a.doc?.signature_completeness?.initials ?? []).filter((i: any) => i.source === "esign_provider" && i.all_required_initials_present === true && i.initials_required === 2).length === 2 && a.d?.ok === true && a.d.decision.verdict === "allow" && !!a.d.decision.autoPass,
+      { exe: a.done, initials: a.doc?.signature_completeness?.initials, v: a.d?.decision?.verdict, r: a.d?.decision?.blockingReasons?.map((x: any) => x.code) })
+    const n = await runCase(true, "none_required")
+    check("§L (the provider attests NO initial fields were required) — recorded as 'no initials were required' (absence is not read as missing) and the packet auto-passes",
+      n.done?.executed === true && (n.doc?.signature_completeness?.initials ?? []).every((i: any) => i.initials_required === 0 && i.all_required_initials_present === true && /no initials were required/.test(i.note ?? "")) && (n.doc?.signature_completeness?.initials ?? []).length === 2 && n.d?.decision?.verdict === "allow" && !!n.d?.decision?.autoPass,
+      { initials: n.doc?.signature_completeness?.initials, v: n.d?.decision?.verdict })
+    const o = await runCase(true, "signatures_only")
+    const reason = (o.d?.decision?.blockingReasons ?? []).find((x: any) => x.code === "initials_missing")
+    check("§L NEGATIVE (the provider attests SIGNATURES ONLY) — NO initials are invented; the packet HOLDS with exactly: \"the e-sign provider confirmed signatures but not initials — a reviewer confirms the initials\"",
+      o.done?.executed === true && (o.doc?.signature_completeness?.initials ?? []).length === 0 && o.doc?.signature_completeness?.initials_attestation === "signatures_only" && o.d?.decision?.verdict !== "allow" && !o.d?.decision?.autoPass
+      && /the e-sign provider confirmed signatures but not initials — a reviewer confirms the initials/.test(reason?.message ?? ""), { initials: o.doc?.signature_completeness, v: o.d?.decision?.verdict, reason })
+    const h = await runCase(false, "counts")
+    check("§L NEGATIVE (unapproved coordinator send) — even with the provider attesting initials, the TC-sent packet with no agent approval is still HELD: not executed, the packet waits (addendum_held), no auto-pass",
+      h.done?.executed === false && /without a recorded approval/.test(String(h.done?.held)) && h.d?.decision?.verdict !== "allow" && !h.d?.decision?.autoPass && (h.d?.decision?.blockingReasons ?? []).some((x: any) => x.code === "addendum_held"), { held: h.done, v: h.d?.decision?.verdict })
+    check("§L the provider was read through the counted stub seam (the completion's own provider reads)", providerReads >= 8, providerReads)
+  }
+
+  // ═══ §M "READY" ONLY WHEN THE PROVIDER CONFIRMED THE CREDENTIAL ═════════════════════════════════════════════════════════════
+  section("§M readiness speaks lane 157L's ConnectionTruth; an unconfirmed credential's refusal is the connection's failure")
+  if (typeof C.reviewAddendumSignatures !== "function") check("M0 review exists", false, "ABSENT AT THIS TREE")
+  else {
+    const CT = await load("lib/connections/connection-truth.ts")
+    const actorA = { userId: U_AGENT, brokerageId: B, userType: "agent", teamId: null }
+    const p6 = await quiet(() => C.proposeContractAddendumVersion(db(), actorA, { ref: { transactionId: TXN }, kind: "addendum", documentId: DOC2, terms: { closing_date: "2027-08-01" }, effectiveOn: null, termEvidence: null }, {})) as any
+    const V6 = p6.versionId as string
+    db().tables.platform_credentials = [
+      { id: "cred-pass", is_active: true, test_status: "pass" }, { id: "cred-pending", is_active: true, test_status: "pending" }, { id: "cred-fail", is_active: true, test_status: "fail" },
+    ]
+    const choiceWith = (credentialId: string | null, resolvedScope = "brokerage") => async () => ({ ok: true as const, kind: "api" as const, providerName: "docusign", credentialId, resolvedScope })
+    const rev = (credentialId: string | null, scope?: string) => quiet(() => C.reviewAddendumSignatures(db(), actorA, { versionId: V6, choices: { includeAttorneys: false } }, { esignChoice: choiceWith(credentialId, scope) })) as Promise<any>
+    const rPass = await rev("cred-pass"), rPend = await rev("cred-pending"), rFail = await rev("cred-fail"), rPlat = await rev(null, "platform")
+    check("§M CONFIRMED (test_status 'pass') — the only case that says Connected / ready", rPass.provider?.connection === "confirmed" && rPass.provider?.message?.startsWith(`${(CT.CONNECTION_TRUTH_LABEL ?? {} as any).confirmed}: ready`) && rPass.provider?.state === "provider_route", rPass.provider)
+    check("§M SAVED, NOT CONFIRMED ('pending') — 'Waiting for confirmation', never 'ready'; and the platform's default account (no confirmation record) reads the same",
+      rPend.provider?.connection === "saved_unconfirmed" && rPend.provider?.message?.startsWith((CT.CONNECTION_TRUTH_LABEL ?? {} as any).saved_unconfirmed) && !/ready/i.test(rPend.provider?.message ?? "") && rPlat.provider?.connection === "saved_unconfirmed", { rPend: rPend.provider, rPlat: rPlat.provider })
+    check("§M FAILED LAST CHECK ('fail') — not usable: connection_required, with the plain reason", rFail.provider?.connection === "not_configured" && rFail.provider?.state === "connection_required" && /failed its last check/.test(rFail.provider?.message ?? ""), rFail.provider)
+    check("§M ONE VOCABULARY — the readiness labels ARE lane 157L's CONNECTION_TRUTH_LABEL (no other spelling of 'connected' in the module)",
+      rPass.provider?.connectionLabel === (CT.CONNECTION_TRUTH_LABEL ?? {} as any).confirmed && !/["']connected["']/.test(code("lib/esign/addendum-signature-request.ts")))
+    // the send on a FAILED credential is refused before anything is claimed; on a SAVED-UNCONFIRMED one it goes out, and a refusal
+    // there is the connection's failure
+    let dispatched = 0
+    const sendWith = (credentialId: string, ok: boolean) => quiet(() => C.requestAddendumSignatures(db(), actorA, { versionId: V6, choices: { includeAttorneys: false } }, {
+      esignChoice: choiceWith(credentialId), readiness: async () => ({ transactable: true, blockers: [], message: null }), documentUrl: async (_s: any, u: string) => u, event: async () => ({}), signal: async () => ({ ok: true }),
+      dispatch: async () => { dispatched++; return ok ? { ok: true, status: "sent", envelopeId: "ENV-M", providerName: "docusign" } : { ok: false, error: "DocuSign 401 USER_AUTHENTICATION_FAILED", providerName: "docusign" } },
+    })) as Promise<any>
+    const rowsBefore = requestsFor(V6).length
+    const sFail = await sendWith("cred-fail", true)
+    check("§M NEGATIVE — a send on a credential whose last check FAILED is refused BEFORE anything is claimed or dispatched, in plain words", !sFail.ok && sFail.state === "connection_required" && dispatched === 0 && requestsFor(V6).length === rowsBefore, sFail)
+    const sUnconf = await sendWith("cred-pending", false)
+    const uRow = requestsFor(V6).find((r) => r.id === sUnconf.requestId)
+    check("§M STATED RULE — a send on a SAVED-UNCONFIRMED credential is allowed (it reaches the dispatch: the send is the provider's first check), and the provider's refusal is reported as the CONNECTION's failure, not the addendum's (failure_cause credential_unconfirmed; raw provider text kept out of tenant words; the proposal unchanged)",
+      dispatched === 1 && !sUnconf.ok && /connection's problem, not the addendum's/.test(sUnconf.message ?? "") && !/401|USER_AUTHENTICATION/.test(sUnconf.message ?? "") && uRow?.evidence?.failure_cause === "credential_unconfirmed" && proposalRow(V6)?.status === "proposed", { sUnconf, ev: uRow?.evidence })
+    const sOk = await sendWith("cred-pass", true)
+    check("§M CONTROL — on a confirmed credential the same send goes out, and its failure path carries no credential cause", sOk.ok && sOk.status === "sent" && dispatched === 2 && !requestsFor(V6).find((r) => r.id === sOk.requestId)?.evidence?.failure_cause, sOk)
+  }
 
   // ═══ §G WIRING ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
   section("§G wiring — the gate is inside the egress, before the claim; the UI reaches the doors")

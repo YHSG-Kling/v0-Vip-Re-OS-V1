@@ -88,7 +88,7 @@ export async function markCommissionPaid(
     // team-paid member's line is paid by the TEAM (lib/commission/settlement-ledger.ts), and a line the settlement ledger is
     // tracking is posted by that ledger when its final leg is paid. A route that cannot be read holds the sweep (fail closed).
     const { data: owner, error: ownerErr } = await supabase
-      .from('agent_commissions').select('transaction_id, agent_id').eq('id', params.commissionId).eq('brokerage_id', params.brokerageId).maybeSingle()
+      .from('agent_commissions').select('transaction_id, agent_id, status').eq('id', params.commissionId).eq('brokerage_id', params.brokerageId).maybeSingle()
     if (ownerErr) return { success: false, error: ownerErr.message }
     let notThisDisbursement: string[] = []
     const ownerTxn = (owner as { transaction_id?: string | null } | null)?.transaction_id ?? null
@@ -112,19 +112,29 @@ export async function markCommissionPaid(
     // the row this same statement just moved to 'paid' (CLAUDE.md §3: a
     // DELETE/UPDATE that matches nothing still resolves cleanly, so the row
     // actually returned is the only proof the tenant predicate matched).
-    const { data: updatedCommission, error: commissionError } = await supabase
-      .from('agent_commissions')
-      .update({
-        status: 'paid',
-        paid_at: paidAt,
-      })
-      .eq('id', params.commissionId)
-      .eq('brokerage_id', params.brokerageId)
-      .select('agent_id')
-      .maybeSingle()
+    //
+    // WAVE 157 (lane 157F, round 3): ONE PAYOUT WRITES THE PAID STATE ONCE. When the earnings record is ALREADY paid — the
+    // kernel's payout tail (lib/kernel/financial.ts recordCommissionPaidTail) wrote it, with its method, and this runs as that
+    // tail's disbursement lock (reconcileCommissionDisbursement) — the row is not written again: a second write re-stamped
+    // paid_at and could blank the recorded payment method. The sweep and the YTD refresh below still run.
+    const alreadyPaid = (owner as { status?: string | null } | null)?.status === 'paid'
+    let updatedCommission: { agent_id?: string | null } | null = alreadyPaid ? { agent_id: (owner as { agent_id?: string | null }).agent_id ?? null } : null
+    if (!alreadyPaid) {
+      const { data: upd, error: commissionError } = await supabase
+        .from('agent_commissions')
+        .update({
+          status: 'paid',
+          paid_at: paidAt,
+        })
+        .eq('id', params.commissionId)
+        .eq('brokerage_id', params.brokerageId)
+        .select('agent_id')
+        .maybeSingle()
 
-    if (commissionError) {
-      return { success: false, error: commissionError.message }
+      if (commissionError) {
+        return { success: false, error: commissionError.message }
+      }
+      updatedCommission = upd as { agent_id?: string | null } | null
     }
 
     // 2. Update all related distributions (except the lines held back above).

@@ -42,6 +42,7 @@ import { TENANT_ADMIN_USER_TYPES, BROKERAGE_FINANCE_ADMIN_USER_TYPES } from "@/l
 import { resolveAgentIdInBrokerage } from "@/lib/kernel/agent-identity"
 import { NUDGE_HOURS, ESCALATE_HOURS } from "@/lib/kernel/signature-chase"
 import { presentTenantError } from "@/lib/errors"
+import { CONNECTION_TRUTH_LABEL, connectionTruthOfCredential, type ConnectionTruth } from "@/lib/connections/connection-truth"
 import type { DispatchPacketInput, DispatchPacketResult } from "@/lib/esign/dispatch-packet"
 import type { ITransactionProvider } from "@/lib/integrations/providers/transaction-provider.interface"
 import {
@@ -64,7 +65,10 @@ type ProviderClient = Pick<ITransactionProvider, "getSignatureStatus" | "syncDoc
 interface AddendumSignatureDeps {
   now?: () => Date
   /** Preflight: which e-sign route the sender's account has (resolveESignChoice). Nothing is written when it has none. */
-  esignChoice?: (ctx: { brokerageId: string; userId: string; teamId: string | null }) => Promise<{ ok: true; kind: "google" | "api"; providerName: string } | { ok: false; error: string }>
+  esignChoice?: (ctx: { brokerageId: string; userId: string; teamId: string | null }) => Promise<{ ok: true; kind: "google" | "api"; providerName: string; credentialId?: string | null; resolvedScope?: string | null } | { ok: false; error: string }>
+  /** WAVE 157 (157O.1 round 3, lane 157L's vocabulary): did the PROVIDER confirm the credential the route found? Default: the
+   *  credential's own row through connectionTruthOfCredential (lib/connections/connection-truth.ts) — the ONE rule. */
+  credentialTruth?: (svc: Svc, route: { credentialId: string | null; resolvedScope: string | null }) => Promise<ConnectionTruth>
   dispatch?: (svc: Svc, input: DispatchPacketInput) => Promise<DispatchPacketResult>
   /** The account that SENT the envelope (resolveESignProviderForActor with the provider hint). */
   provider?: (ctx: { brokerageId: string; userId: string | null; provider: string }) => Promise<ProviderClient>
@@ -78,6 +82,8 @@ interface AddendumSignatureDeps {
   signal?: (input: { brokerageId: string; fromManager: "deal_coordinator" | "compliance_officer"; toManager: "deal_coordinator" | "compliance_officer"; signalType: string; message: string; entityType: string; entityId: string; payload?: Record<string, unknown> }, svc: Svc) => Promise<{ ok: boolean }>
 }
 
+/** WAVE 157 (157O.1 round 3): why an e-signed addendum's initials wait for a person — read by the packet review's hold. */
+export const ADDENDUM_INITIALS_UNATTESTED_NOTE = "the e-sign provider confirmed signatures but not initials — a reviewer confirms the initials"
 /** WAVE 157 (157O.1): the one sentence for a send whose outcome the provider never confirmed — reconcile before any resend. */
 const OUTCOME_UNKNOWN_MESSAGE = "We could not confirm whether the e-sign provider sent this addendum, so it is NOT being sent again automatically — nobody receives it twice. Check the e-sign account, then mark it here as sent (with its reference) or not sent; only then can it be sent again."
 const REQUEST_TTL_DAYS = 14 // the survivor writers' expiry (lib/workflow/adapters/send-for-esign.ts, app/actions/dotloop-integration.ts)
@@ -94,9 +100,18 @@ const DEFAULTS: Required<Omit<AddendumSignatureDeps, "now">> = {
   esignChoice: async (ctx) => {
     const { resolveESignChoice } = await import("@/lib/integrations/resolve-esign-provider")
     const c = await resolveESignChoice(ctx)
-    return c.ok ? { ok: true, kind: c.kind, providerName: c.providerName } : { ok: false, error: c.error }
+    if (!c.ok) return { ok: false, error: c.error }
+    return c.kind === "api" ? { ok: true, kind: "api", providerName: c.providerName, credentialId: c.resolved.credentialId, resolvedScope: c.resolved.resolvedScope } : { ok: true, kind: c.kind, providerName: c.providerName }
   },
   dispatch: async (svc, input) => (await import("@/lib/esign/dispatch-packet")).dispatchEsignPacket(svc, input),
+  credentialTruth: async (svc, route) => {
+    // The platform's own DocuSign account (the default with nothing connected) has no confirmation record in any store, and a
+    // credential id the route did not name cannot be read: neither is "confirmed". A refused read is not "confirmed" either.
+    if (!route.credentialId || route.resolvedScope === "platform") return "saved_unconfirmed"
+    const { data, error } = await svc.from("platform_credentials").select("is_active, test_status").eq("id", route.credentialId).maybeSingle()
+    if (error) { console.error(`[addendum-signatures] credential ${route.credentialId}: its confirmation could not be read (${error.message})`); return "saved_unconfirmed" }
+    return connectionTruthOfCredential(data as { is_active?: boolean | null; test_status?: string | null } | null)
+  },
   provider: async (ctx) => {
     const { resolveESignProviderForActor } = await import("@/lib/integrations/resolve-esign-provider")
     return (await resolveESignProviderForActor({ brokerageId: ctx.brokerageId, userId: ctx.userId, provider: ctx.provider })).provider
@@ -719,17 +734,33 @@ export async function reconcileAddendumOutcomeWithProvider(svc: Svc, brokerageId
 
 // ─── reading ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-type ProviderReadiness = { state: "connected" | "handoff" | "connection_required"; providerName: string | null; message: string }
+/**
+ * WAVE 157 (157O.1 round 3 — lane 157L's ONE vocabulary, CLAUDE.md §6). "Ready" is said only when the PROVIDER confirmed the
+ * credential the route found (connectionTruthOfCredential: test_status 'pass' / verified). A credential that is saved but not
+ * confirmed reads "Waiting for confirmation"; one whose last check FAILED is not usable (connection_required, nothing claimed).
+ *
+ * THE RULE FOR A SAVED, UNCONFIRMED CREDENTIAL (stated, and proved in scripts/wave157-o1-guard.ts §L): the send is ALLOWED — the
+ * shared dispatch core (lib/esign/dispatch-packet.ts), which every e-sign send in the product goes through, routes on a credential
+ * the resolver FOUND and has no confirmation step, and the platform's default DocuSign account has no confirmation record at all, so
+ * refusing here would refuse every tenant on the default. The panel says so before the send ("the send is the provider's first check
+ * of it"), and a refusal on such a credential is reported as the CONNECTION's failure, not the addendum's (failure_cause
+ * credential_unconfirmed; the proposal and its approval are untouched).
+ */
+type ProviderReadiness = { state: "provider_route" | "handoff" | "connection_required"; connection: ConnectionTruth | null; connectionLabel: string | null; providerName: string | null; message: string }
 
-async function providerReadiness(actor: AddendumActor, deps: AddendumSignatureDeps): Promise<ProviderReadiness> {
+async function providerReadiness(svc: Svc, actor: AddendumActor, deps: AddendumSignatureDeps): Promise<ProviderReadiness> {
   const c = await dep(deps, "esignChoice")({ brokerageId: actor.brokerageId, userId: actor.userId, teamId: actor.teamId })
   if (!c.ok) {
     // The resolver's own sentence names vendors and settings; the tenant hears the contract's words (the detail stays internal).
     console.error(`[addendum-signatures] no e-sign route for user ${actor.userId}: ${c.error}`)
-    return { state: "connection_required", providerName: null, message: "No e-signature connection is available for your account, so this addendum cannot be sent for signature from here. Nothing was sent and the proposed addendum is still saved. An account admin can connect an e-sign provider in Settings → Integrations — or download the addendum, have it signed, and file the signed copy here." }
+    return { state: "connection_required", connection: "not_configured", connectionLabel: CONNECTION_TRUTH_LABEL.not_configured, providerName: null, message: "No e-signature connection is available for your account, so this addendum cannot be sent for signature from here. Nothing was sent and the proposed addendum is still saved. An account admin can connect an e-sign provider in Settings → Integrations — or download the addendum, have it signed, and file the signed copy here." }
   }
-  if (c.kind === "google") return { state: "handoff", providerName: c.providerName, message: "Your e-signature is set to send from your own Google Drive. The addendum is placed there for you to request the signatures; file the signed copy here when every party has signed." }
-  return { state: "connected", providerName: c.providerName, message: "Ready to review: the signers below will receive the addendum in the order shown." }
+  if (c.kind === "google") return { state: "handoff", connection: null, connectionLabel: null, providerName: c.providerName, message: "Your e-signature is set to send from your own Google Drive. The addendum is placed there for you to request the signatures; file the signed copy here when every party has signed." }
+  const truth = await dep(deps, "credentialTruth")(svc, { credentialId: c.credentialId ?? null, resolvedScope: c.resolvedScope ?? null })
+  const label = CONNECTION_TRUTH_LABEL[truth]
+  if (truth === "not_configured") return { state: "connection_required", connection: truth, connectionLabel: label, providerName: c.providerName, message: `${label}: your e-signature connection failed its last check (or is switched off), so this addendum cannot be sent for signature from here. Nothing was sent and the proposed addendum is still saved. Reconnect or test it in Settings → Integrations — or download the addendum, have it signed, and file the signed copy here.` }
+  if (truth === "saved_unconfirmed") return { state: "provider_route", connection: truth, connectionLabel: label, providerName: c.providerName, message: `${label}: your e-signature connection is saved, but the provider has not confirmed it yet. You can send — the send is the provider's first check of it, and if the provider refuses the connection nothing is sent and this addendum stays as it is. To confirm it first, test the connection in Settings → Integrations.` }
+  return { state: "provider_route", connection: truth, connectionLabel: label, providerName: c.providerName, message: `${label}: ready to review — the signers below will receive the addendum in the order shown.` }
 }
 
 export interface AddendumReview {
@@ -776,7 +807,7 @@ export async function reviewAddendumSignatures(svc: Svc, actor: AddendumActor, i
   return {
     ok: true,
     proposal: { id: loaded.ctx.proposal.id, source: loaded.ctx.proposal.source, terms: loaded.ctx.proposal.terms, documentName: loaded.ctx.document?.name ?? null, status: loaded.ctx.proposal.status },
-    plan, provider: await providerReadiness(actor, deps),
+    plan, provider: await providerReadiness(svc, actor, deps),
     liveRequest: live.row ? { id: live.row.id, status: live.row.request_status, display: describeAddendumRequest(live.row.request_status, live.row.evidence) } : null,
     documentUrl: loaded.ctx.document?.storageUrl ? await dep(deps, "documentUrl")(svc, loaded.ctx.document.storageUrl) : null,
     viewerRole: auth.role, agentReview,
@@ -990,7 +1021,7 @@ export async function requestAddendumSignatures(svc: Svc, actor: AddendumActor, 
     tcApproval = gate
   }
 
-  const route = await providerReadiness(actor, deps)
+  const route = await providerReadiness(svc, actor, deps)
   if (route.state === "connection_required") return { ok: false, state: "connection_required", message: route.message, plan }
 
   // THE CLAIM — before any provider call. m953's partial unique index refuses a second LIVE row for the proposal (23505).
@@ -1074,7 +1105,10 @@ export async function requestAddendumSignatures(svc: Svc, actor: AddendumActor, 
 
   if (!dispatch.ok) {
     const failure = dispatch.needsReconnect ? "your e-sign connection needs to be reconnected" : "the e-sign provider did not accept it"
-    await advanceRequest(svc, actor.brokerageId, { id: requestId, request_status: "pending", evidence: {} }, "failed", { failure, failure_detail: dispatch.error ?? null, provider: dispatch.providerName ?? route.providerName, failed_at: iso(nowOf(deps)) }, { quiet: true })
+    // WAVE 157 (157O.1 round 3): on a credential the provider never confirmed, a refusal is the CONNECTION's failure.
+    const credentialCause = route.connection === "saved_unconfirmed"
+    await advanceRequest(svc, actor.brokerageId, { id: requestId, request_status: "pending", evidence: {} }, "failed", { failure, failure_detail: dispatch.error ?? null, provider: dispatch.providerName ?? route.providerName, failed_at: iso(nowOf(deps)), ...(credentialCause ? { failure_cause: "credential_unconfirmed" } : {}) }, { quiet: true })
+    if (credentialCause) return { ok: false, state: "failed", requestId, retryable: true, message: "The addendum was not sent: the e-sign provider did not accept your saved e-signature connection, which it had not confirmed yet. This is the connection's problem, not the addendum's — nothing was signed and the addendum (and any approval on it) is unchanged. Reconnect or test the connection in Settings → Integrations, then send it again." }
     return { ok: false, state: "failed", requestId, retryable: true, message: `The addendum was not sent: ${failure}. Nothing was signed and the proposed addendum is still saved. ${dispatch.needsReconnect ? "Reconnect your e-sign provider in Settings → Integrations, then send it again." : "Send it again, or file a signed copy here once it is signed another way."}` }
   }
 
@@ -1444,7 +1478,7 @@ export async function syncAddendumSignatureRequest(svc: Svc, input: { brokerageI
   const parties = (row.all_parties ?? {}) as { recipients?: Array<{ email: string; role: string }>; required?: AddendumRoutingPlan["required"]; routed?: AddendumRoutingPlan["routed"] }
   const required = parties.required ?? []
   const providerDocs = (docs.success ? docs.documents ?? [] : [])
-  const signers = providerDocs.flatMap((d) => d.signers ?? []).map((s) => ({ email: s.email ?? null, signedAt: s.signedAt ?? null }))
+  const signers = providerDocs.flatMap((d) => d.signers ?? []).map((s) => ({ email: s.email ?? null, signedAt: s.signedAt ?? null, initialsRequired: typeof s.initialsRequired === "number" ? s.initialsRequired : null, initialsCompleted: typeof s.initialsCompleted === "number" ? s.initialsCompleted : null }))
   const allRecipientsSigned = status.success && status.total > 0 && status.signed >= status.total && status.total >= (parties.recipients?.length ?? 1)
   const verdict = requiredSignaturesFrom(required, signers, allRecipientsSigned)
   const partyState = { signed: verdict.signed.map((r) => ({ side: r.side, role: r.role, email: r.email })), missing: verdict.missing.map((r) => ({ side: r.side, role: r.role, route: r.route })), read_at: iso(nowOf(deps)) }
@@ -1483,7 +1517,38 @@ export async function syncAddendumSignatureRequest(svc: Svc, input: { brokerageI
     // The PROVIDER's attestation, per signer, on the copy it signed — the recorder reads it (signature_completeness). Only the parties
     // the provider says signed; a routed side is absent until its own copy comes back. Source named; nothing is inferred.
     const signatures = verdict.signed.map((r) => ({ signer_role: signatureRoleOf(r.role) ?? r.role, signed: true, email: r.email, source: "esign_provider", envelope_id: row!.provider_envelope_id, signed_at: signers.find((s) => s.email && r.email && s.email.toLowerCase() === r.email)?.signedAt ?? null }))
-    const { data: sc, error: scErr } = await svc.from("documents").update({ signature_completeness: { source: "esign_provider_attested", signatures } }).eq("id", signedDocumentId).eq("brokerage_id", input.brokerageId).select("id")
+    // WAVE 157 (157O.1 round 3) — INITIALS, TRUTHFULLY. The packet review and the contract-creation gate read initials per party
+    // (lib/compliance/signature-completeness.ts evaluateExecution: { signer_role, all_required_initials_present }); writing the
+    // signatures alone made every e-signed addendum read "initials missing". Each signed party gets an initials entry ONLY from evidence:
+    //   · the provider's own per-recipient initial-field count (ProviderDocument.signers[].initialsRequired / initialsCompleted):
+    //       0 required → "no initials were required" (recorded, so absence is not read as missing); else present = completed ≥ required;
+    //   · else an initials reading already on the stored copy (the document scanner's) for that party is kept as it is;
+    //   · else NOTHING is invented: no entry, and the copy says why — the review holds on it with that sentence.
+    // NO ADAPTER IN THE TREE SUPPLIES THE COUNT TODAY (lib/integrations/providers/docusign-provider.ts:357-372 syncDocuments returns
+    // no signer list; :243-261 getSignatureStatus counts recipients), so a live e-signed addendum is held for a reviewer's initials
+    // check until an adapter reads the initial tabs — the contract is there for it.
+    const { data: storedCopy } = await svc.from("documents").select("signature_completeness").eq("id", signedDocumentId).eq("brokerage_id", input.brokerageId).maybeSingle()
+    const priorInitials = (((storedCopy as any)?.signature_completeness?.initials ?? []) as Array<Record<string, unknown>>).filter((i) => i && typeof i === "object")
+    const initials: Array<Record<string, unknown>> = []
+    const unattested: string[] = []
+    for (const r of verdict.signed) {
+      const role = signatureRoleOf(r.role) ?? r.role
+      if (initials.some((i) => i.signer_role === role)) continue
+      const att = signers.find((x) => x.email && r.email && x.email.toLowerCase() === r.email)
+      if (att && att.initialsRequired !== null) {
+        const required = att.initialsRequired
+        const completed = att.initialsCompleted ?? 0
+        initials.push(required === 0
+          ? { signer_role: role, all_required_initials_present: true, initials_required: 0, source: "esign_provider", note: "no initials were required of this party" }
+          : { signer_role: role, all_required_initials_present: completed >= required, initials_required: required, initials_completed: completed, source: "esign_provider" })
+        continue
+      }
+      const read = priorInitials.find((i) => String(i.signer_role ?? "").toLowerCase() === role)
+      if (read) { initials.push({ ...read, source: (read.source as string | undefined) ?? "document_reading" }); continue }
+      unattested.push(role)
+    }
+    const initialsNote = unattested.length ? ADDENDUM_INITIALS_UNATTESTED_NOTE : null
+    const { data: sc, error: scErr } = await svc.from("documents").update({ signature_completeness: { source: "esign_provider_attested", signatures, initials, ...(initialsNote ? { initials_attestation: "signatures_only", initials_unattested_for: unattested, initials_note: initialsNote } : {}) } }).eq("id", signedDocumentId).eq("brokerage_id", input.brokerageId).select("id")
     if (scErr || !sc || sc.length === 0) return { ok: false, reason: `the signed copy is filed but its signatures could not be recorded (${scErr?.message ?? "no row matched"})` }
   }
   const pinned = { signed_sha256: hash, signed_document_id: signedDocumentId, signed_retrieved_at: (ev.signed_retrieved_at as string | undefined) ?? iso(nowOf(deps)), party_state: partyState }

@@ -54,6 +54,8 @@ import {
   resolveBookingPrepContext,
   fireListingAppointmentSetForBooking,
   decideSafetyNetBudget,
+  findAdoptableCma,
+  cmaForBuilder,
 } from "@/lib/workflow-orchestrator/chains/listing-appt-prep"
 
 /**
@@ -146,6 +148,8 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   let deferred = 0
   let overCeiling = 0
   let rescheduled = 0
+  let cmaAdopted = 0
+  const cmaNotAdopted: Array<{ appointmentId: string; reason: string }> = []
   const tickNow = new Date()
   const errors: Array<{ appointmentId: string; error: string }> = []
 
@@ -210,6 +214,14 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     // Nothing is invented to get past this line.
     if (!ctx.property.propertyAddress || !ctx.property.state) { skipped++; continue }
 
+    // THE NET'S NET NEVER BUYS A SECOND CMA (wave 157 round 3 — rule 2). The run that ended without a deck may have
+    // bought the CMA before it failed; that purchase is adopted (tenant-pinned, still current) and handed to the builder,
+    // which then values nothing itself. Only none — or a stale one, whose reason is reported — is paid for again.
+    const prior = await findAdoptableCma(svc, { brokerageId: ctx.brokerageId, contactId: ctx.contactId, propertyAddress: ctx.property.propertyAddress })
+    const adoptedCma = prior.kind === "adopt" ? cmaForBuilder(prior.output) : undefined
+    if (adoptedCma) cmaAdopted++
+    else cmaNotAdopted.push({ appointmentId: appt.id, reason: prior.kind === "adopt" ? "adopted output incomplete" : prior.reason })
+
     const result = await buildListingPresentation({
       brokerageId:     ctx.brokerageId,
       agentUserId:     ctx.agentUserId,
@@ -225,6 +237,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       bathrooms:       ctx.property.bathrooms,
       sqft:            ctx.property.sqft,
       yearBuilt:       ctx.property.yearBuilt,
+      ...(adoptedCma ? { cma: adoptedCma } : {}),
     })
 
     if (result.success) {
@@ -264,6 +277,9 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     over_ceiling: overCeiling,
     // A rebooked appointment whose existing prep moved to it (no second CMA).
     rescheduled,
+    // Direct builds that reused the failed run's purchased CMA, and why the others did not.
+    cma_adopted: cmaAdopted,
+    cma_not_adopted: cmaNotAdopted.length > 0 ? cmaNotAdopted : undefined,
     // The meeting kit at its checkpoint (lane 157M.2): pieces still missing / out of date are ASSEMBLED by the listing concierge
     // (no person named, zero provider calls) inside what is left of this tick's build ceiling; then the stored files are read
     // and the assigned agent is notified once when something is still missing at the business-day-before checkpoint.
