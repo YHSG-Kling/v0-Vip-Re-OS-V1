@@ -149,6 +149,11 @@ export async function calculateSellerNet(data: {
   transferTaxAmount?: number
   /** Buyer-broker compensation the seller agrees to pay, as a percent — optional, never assumed. */
   buyerBrokerCompPct?: number; /** 156H round 3 — merged from the retired computeInternalSellerNetAction: the rest of the engine's net-sheet inputs + estimate marks. */ buyerBrokerCompAmount?: number; otherLiens?: number; sellerConcessions?: number; proratedPropertyTax?: number; estimateKeys?: string[]
+  /** WAVE 157 (157R.1, ruling D02): the listing commission as a SCENARIO input — used ONLY when the brokerage has no commission
+   *  term on file, and then labelled a scenario (never a default). A term on file always wins. */
+  listingCommissionPct?: number; listingCommissionAmount?: number
+  /** WAVE 157 (D02): the deal an explicitly ASSIGNED staff seat (a TC) prepares the sheet for — its assignment is re-read, never trusted. */
+  transactionId?: string
 }) {
   const actor = await calcSessionActor()
   if (!actor.ok) return { success: false as const, error: actor.error }
@@ -164,7 +169,7 @@ export async function calculateSellerNet(data: {
   // 12-month appreciation for a seller. TOMBSTONE — all of it removed; SURVIVOR: lib/calculators/engine.ts runCalculator
   // ("seller_net_sheet") reached through lib/calculators/artifact.ts computeInternalSellerNet, which prices the listing
   // commission from the brokerage's agreed structure for an authorized seat and refuses to guess any other figure.
-  const { computeInternalSellerNet, agreedCommissionFromStructure } = await import("@/lib/calculators/artifact"); const { getDefaultCommissionStructure } = await import("@/lib/brokerage/get-default-commission-structure") // the door names the reader of the terms it prices with
+  const { computeInternalSellerNet, agreedCommissionOnFile } = await import("@/lib/calculators/artifact"); const { getDefaultCommissionStructure } = await import("@/lib/brokerage/get-default-commission-structure") // the door names the reader of the terms it prices with
   const { getAgentContext } = await import("@/lib/identity/get-agent-context")
   const ctx = await getAgentContext()
   const extra = (data.stagingCost ?? 0) + (data.movingCost ?? 0)
@@ -173,9 +178,11 @@ export async function calculateSellerNet(data: {
       salePrice: data.homeValue, mortgagePayoff: data.mortgageBalance, titleEscrowFees: data.titleEscrowFees,
       includeTransferTax: "yes", transferTaxAmount: data.transferTaxAmount, buyerBrokerCompPct: data.buyerBrokerCompPct,
       hoaAtClosing: data.hoaFees, repairCredits: data.repairsConcessions, otherCosts: extra > 0 ? extra : undefined, buyerBrokerCompAmount: data.buyerBrokerCompAmount, otherLiens: data.otherLiens, sellerConcessions: data.sellerConcessions, proratedPropertyTax: data.proratedPropertyTax,
+      listingCommissionPct: data.listingCommissionPct, listingCommissionAmount: data.listingCommissionAmount,
     }, estimateKeys: Array.isArray(data.estimateKeys) ? data.estimateKeys.map(String).slice(0, 40) : [],
     jurisdiction: data.state ? `US-${String(data.state).trim().toUpperCase()}` : null,
-  }, { userId: actor.userId, brokerageId: tenant.brokerageId, userType: ctx.role }, { loadAgreedCommission: async (b: string) => agreedCommissionFromStructure(await getDefaultCommissionStructure(b)) })
+    transactionId: typeof data.transactionId === "string" ? data.transactionId : null,
+  }, { userId: actor.userId, brokerageId: tenant.brokerageId, userType: ctx.role }, { loadAgreedCommission: (b: string) => agreedCommissionOnFile(b, getDefaultCommissionStructure) })
   if (!r.success) return { success: false as const, error: r.error }
   const o = r.outcome
   if (!o.ok) return { success: false as const, error: [...o.missing.map((m) => m.message), ...o.refused.map((x) => `${x.label}: ${x.reason}`)].join("; "), missing: o.missing }

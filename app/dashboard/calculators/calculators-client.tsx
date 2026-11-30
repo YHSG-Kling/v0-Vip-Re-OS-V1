@@ -96,6 +96,7 @@ function SellerNetTab({ brokerageId }: { brokerageId: string }) {
   const [titleEscrowFees, setTitleEscrowFees] = useState("")
   const [transferTaxAmount, setTransferTaxAmount] = useState("")
   const [buyerBrokerCompPct, setBuyerBrokerCompPct] = useState("")
+  const [scenarioCommissionPct, setScenarioCommissionPct] = useState("")
 
   const US_STATES = [
     "AL","AK","AZ","AR","CA","CO","CT","DE","FL","GA","HI","ID","IL","IN","IA",
@@ -125,6 +126,7 @@ function SellerNetTab({ brokerageId }: { brokerageId: string }) {
         titleEscrowFees: titleEscrowFees ? parseFloat(titleEscrowFees) : undefined,
         transferTaxAmount: transferTaxAmount ? parseFloat(transferTaxAmount) : undefined,
         buyerBrokerCompPct: buyerBrokerCompPct ? parseFloat(buyerBrokerCompPct) : undefined,
+        listingCommissionPct: scenarioCommissionPct ? parseFloat(scenarioCommissionPct) : undefined,
       })
       setResult(res)
       setSaveMsg(null)
@@ -205,6 +207,11 @@ function SellerNetTab({ brokerageId }: { brokerageId: string }) {
             <div className="space-y-1.5">
               <Label>Transfer tax ($ — blank uses the cited statute for FL, CA or NY; enter 0 if none)</Label>
               <Input type="number" placeholder="cited statute" value={transferTaxAmount} onChange={(e) => setTransferTaxAmount(e.target.value)} />
+            </div>
+            <div className="space-y-1.5">
+              {/* WAVE 157 (D02): used ONLY when the brokerage has no commission term on file — then labelled a scenario, never a default. */}
+              <Label>Listing commission — scenario % (used only if no commission term is on file)</Label>
+              <Input type="number" placeholder="the term on file" value={scenarioCommissionPct} onChange={(e) => setScenarioCommissionPct(e.target.value)} />
             </div>
             <div className="space-y-1.5">
               <Label>Buyer-broker compensation the seller pays (%, optional)</Label>
