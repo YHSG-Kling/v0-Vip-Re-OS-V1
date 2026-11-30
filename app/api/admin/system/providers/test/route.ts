@@ -114,7 +114,13 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const result = await timed(tester)
+    // D22 (wave 157, lane 157O.2): POLICY_AUTOMATABLE — a free credential probe (the one billed check refuses itself above), decided
+    // for this staff session ('providers'), re-read at execution and receipted; it used to leave no record at all.
+    const { governPlatformSessionAct } = await import("@/lib/kernel/approval-tiers")
+    const governed = await governPlatformSessionAct("http:/api/admin/system/providers/test", { type: "provider_credential", id: provider },
+      () => timed(tester), { succeeded: (r) => r.ok, summarize: (r) => ({ provider, ok: r.ok, message: r.message, latencyMs: r.latencyMs ?? null }) })
+    if (!governed.ok) return NextResponse.json({ ok: false, message: governed.error }, { status: 403 })
+    const result = governed.result
     // Wave 156 (156G): an accepted credential is NOT "connected" for a provider the platform keeps dormant (PROVIDER_ACTIVATION,
     // owner ruling R9) — the console must say it is not routed, never show it as a live connection.
     const { PROVIDER_ACTIVATION } = await import("@/lib/ai-isa/property-lookup-rail")

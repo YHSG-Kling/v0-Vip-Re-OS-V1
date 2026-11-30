@@ -63,6 +63,15 @@ function check(name: string, ok: boolean, detail?: unknown) {
 }
 const section = (s: string) => console.log(`\n═══ ${s} ═══`)
 const raw = (f: string): string => { const p = join(ROOT, f); return existsSync(p) ? readFileSync(p, "utf8") : "" }
+/** wave 157 (157O.2): the provider-test route's D22 decision re-reads the session's platform capability — a superadmin users row. */
+const PROBE_STAFF = "a0000011-0000-4000-8000-000000000157"
+function asProbeStaff(): void {
+  const g = globalThis as any
+  const t = g.__G.mem.tables as Record<string, any[]>
+  t.users = [...(t.users ?? []).filter((u: any) => u.id !== PROBE_STAFF), { id: PROBE_STAFF, email: "probe@platform.test", user_type: "admin", platform_role: "superadmin" }]
+  t.superadmin_audit_log = t.superadmin_audit_log ?? []
+  g.__G.seat = PROBE_STAFF
+}
 
 const B1 = "b0000001-0000-4000-8000-000000000156", B2 = "b0000002-0000-4000-8000-000000000156", U1 = "a0000001-0000-4000-8000-000000000156"
 const thisMonth = () => new Date().toISOString().slice(0, 7)
@@ -324,6 +333,9 @@ async function main() {
   check("the settings card words 'configured' and 'dormant' honestly (positive: the labels exist in the rendered source)", /Key configured \(not live-verified\)/.test(content) && /Dormant \(not in use\)/.test(content))
   process.env.HOUSECANARY_API_KEY = "fixture"; process.env.HOUSECANARY_API_SECRET = "fixture"
   const route = await load("app/api/admin/system/providers/test/route.ts")
+  // wave 157 (157O.2): the route now records a D22 decision for the staff session, re-reading the caller's platform capability — so the
+  // seat the stubbed superadmin gate admits is a real superadmin users row here (the stub alone no longer stands in for the authority).
+  asProbeStaff()
   const post = async (provider: string) => (await route.POST(new Request("http://x/api", { method: "POST", body: JSON.stringify({ provider }), headers: { "content-type": "application/json" } }) as never)).json()
   G.__G.gateway = []; G.__G.gatewayAnswer = () => ({ ok: false, status: 400, data: null, error: "empty body" })
   const bd = await post("batchdata")
@@ -517,6 +529,7 @@ async function roundTwo(rail: any) {
   check("the provider test route reads apifyToken(), never APIFY_API_KEY", /apifyToken\(\)/.test(rt) && !/APIFY_API_KEY/.test(rt))
   delete process.env.APIFY_API_KEY; process.env.APIFY_API_TOKEN = "fixture"
   G.__G.mem = memSupabase({}); G.__G.gateway = []; G.__G.gatewayAnswer = () => ({ ok: true, status: 200, data: {}, error: null })
+  asProbeStaff()
   const route = await load("app/api/admin/system/providers/test/route.ts")
   const apify = await (await route.POST(new Request("http://x/api", { method: "POST", body: JSON.stringify({ provider: "apify" }), headers: { "content-type": "application/json" } }) as never)).json()
   check("driven: with only APIFY_API_TOKEN set the Apify test runs (not 'not set')", apify.ok === true && (G.__G.gateway as any[]).some((r) => r.connector === "apify"), apify)
