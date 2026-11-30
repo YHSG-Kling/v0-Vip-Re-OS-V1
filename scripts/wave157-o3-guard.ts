@@ -47,7 +47,7 @@ const u = (p: string, n: number) => `${p}${String(n).padStart(7, "0")}-0000-4000
 const B1 = u("b", 1), B2 = u("b", 2)
 const U_BROKER = u("a", 1), U_AGENT = u("a", 2), U_AGENT2 = u("a", 3), U_X = u("a", 9)
 const AG_BR = u("e", 1), AG_A = u("e", 2), AG_B = u("e", 3), AG_X = u("e", 9)
-const C_A = u("c", 1), C_X = u("c", 9), L_A = u("1", 1)
+const C_A = u("c", 1), C_X = u("c", 9), L_A = u("1", 1), L_X = u("1", 9)
 const TX_A = u("9", 1), TX_X = u("9", 9)
 const EC_A = u("2", 1), EC_B = u("2", 2), EC_X = u("2", 9), EC_SENT = u("2", 3)
 const VI_DRAFT = u("3", 1), VI_PAID = u("3", 2), VI_CHARGE = u("3", 3), V1 = u("4", 1)
@@ -72,10 +72,15 @@ function seedWorld(): MemClient {
       { id: C_A, brokerage_id: B1, agent_id: AG_A, first_name: "Sam", last_name: "Seller", email: "sam@example.test", phone: "+15555550101", contact_type: "seller" },
       { id: C_X, brokerage_id: B2, agent_id: AG_X, first_name: "Other", last_name: "Client", email: "other@example.test", contact_type: "seller" },
     ],
-    listings: [{ id: L_A, brokerage_id: B1, agent_id: AG_A, address: "1 Fixture Way", lifecycle_stage: "LEAD", status: "draft", seller_contact_id: C_A }],
+    listings: [
+      { id: L_A, brokerage_id: B1, agent_id: AG_A, address: "1 Fixture Way", lifecycle_stage: "LEAD", status: "draft", seller_contact_id: C_A, state: "FL" },
+      { id: L_X, brokerage_id: B2, agent_id: AG_X, address: "9 Other St", lifecycle_stage: "LEAD", status: "draft", seller_contact_id: C_X, state: "FL" },
+    ],
     transactions: [
       { id: TX_A, brokerage_id: B1, agent_id: AG_A, buyer_agent_id: null, seller_agent_id: null, deal_type: "buyer", purchase_price: 400000, status: "under_contract", stage: "UNDER_CONTRACT", property_address: "1 Fixture Way", client_name: "Sam Seller" },
       { id: TX_X, brokerage_id: B2, agent_id: AG_X, buyer_agent_id: null, seller_agent_id: null, deal_type: "buyer", purchase_price: 900000, status: "under_contract", stage: "UNDER_CONTRACT", property_address: "9 Other St", client_name: "Other" },
+      // A CLOSED deal making C_A a past client (the past-clients reader lists only those).
+      { id: u("9", 5), brokerage_id: B1, agent_id: AG_A, contact_id: C_A, deal_type: "seller", purchase_price: 350000, status: "closed", close_date: isoDays(-400).slice(0, 10), property_address: "5 Past Way" },
     ],
     transaction_milestones: [
       { id: MS_OVER, transaction_id: TX_A, brokerage_id: B1, milestone_name: "inspection_deadline", title: "Home Inspection", target_date: isoDays(-2), status: "pending" },
@@ -111,14 +116,16 @@ function seedWorld(): MemClient {
 const G = globalThis as any
 G.__O3 = {
   mem: seedWorld() as MemClient, seat: null as string | null, conn: null as any,
-  calls: { ghlContact: [] as any[], ghlNote: [] as any[], prep: 0, model: 0, campaignSend: [] as string[], email: [] as any[], zoom: 0 },
+  calls: { ghlContact: [] as any[], ghlNote: [] as any[], ghlCall: [] as any[], prep: 0, model: 0, campaignSend: [] as string[], email: [] as any[], zoom: 0, policy: 0 },
   sess: () => Object.assign(G.__O3.mem, { auth: { getUser: async () => ({ data: { user: G.__O3.seat ? { id: G.__O3.seat, email: "seat@example.test", user_metadata: {} } : null }, error: null }) } }),
 }
 const STUBS: Record<string, string> = {
   "lib/supabase/server.ts": "export async function createClient(){ return globalThis.__O3.sess() }; export async function createServerClient(){ return globalThis.__O3.sess() }",
   "lib/supabase/service.ts": "export function createServiceClient(){ return globalThis.__O3.sess() }",
-  "lib/connections/resolve-scoped.ts": "export async function resolveScopedConnection(){ return globalThis.__O3.conn }",
-  "services/goHighLevelService.ts": "export async function syncContactToGHL(c, o){ globalThis.__O3.calls.ghlContact.push({ c, o }); return { success: true, contactId: 'ghl-contact-1', action: 'created' } }; export async function addGHLContactNote(id, note, o){ globalThis.__O3.calls.ghlNote.push({ id, note, o }); return { success: true, noteId: 'ghl-note-1' } }",
+  "lib/connections/resolve-scoped.ts": "export async function resolveScopedConnection(p){ const c = globalThis.__O3.conn; return c && (!c.provider || c.provider === p) ? c : null }",
+  "services/goHighLevelService.ts": "export async function syncContactToGHL(c, o){ globalThis.__O3.calls.ghlContact.push({ c, o }); return { success: true, contactId: 'ghl-contact-1', action: 'created' } }; export async function addGHLContactNote(id, note, o){ globalThis.__O3.calls.ghlNote.push({ id, note, o }); return { success: true, noteId: 'ghl-note-1' } }; export async function logGHLCall(p, o){ globalThis.__O3.calls.ghlCall.push({ p, o }); return { success: true, callId: 'ghl-call-1' } }",
+  // The service-role helpers logCall uses, on the in-memory client (the real ones build their own admin client from env).
+  "services/supabaseService.ts": "import { supabaseService as __s } from __REAL__; export const supabaseService = { ...__s, async getContactById(id, b){ const r = await globalThis.__O3.sess().from('contacts').select('*').eq('id', id).eq('brokerage_id', b).maybeSingle(); return r.data ?? null }, async logActivity(e){ const m = globalThis.__O3.sess(); const c = (m.tables.contacts || []).find((x) => x.id === e.contact_id); const r = await m.from('activities').insert({ ...e, brokerage_id: e.brokerage_id ?? (c ? c.brokerage_id : null) }).select('id').maybeSingle(); return r.data ?? null } }",
   "lib/workflow-orchestrator/chains/listing-appt-prep.ts": "export async function fireListingAppointmentSetForBooking(){ globalThis.__O3.calls.prep++; return { status: 'skipped' } }",
   "lib/connections/zoom.ts": "export async function ensureZoomMeetingForAppointment(){ globalThis.__O3.calls.zoom++; return { created: false, reason: 'not_connected' } }",
   "lib/ai/models.ts": "export async function generateTextRouted(){ globalThis.__O3.calls.model++; return { text: '{}' } }; export async function generateObjectRouted(){ globalThis.__O3.calls.model++; return { object: {} } }",
@@ -126,6 +133,8 @@ const STUBS: Record<string, string> = {
   "lib/marketing/email-campaign-sender.ts": "export async function sendCampaignNow(_svc, id){ globalThis.__O3.calls.campaignSend.push(id); return { ok: true, sent: 2, failed: 0, recipients: 2, error: null } }",
   "lib/billing/billing-access.ts": "export async function mayUseFeature(){ return { allowed: true } }; export async function mayUseAndAfford(){ return { allowed: true } }",
   "lib/providers/dispatch.ts": "export async function dispatchEmail(p){ globalThis.__O3.calls.email.push(p); return { success: true, providerKey: 'stub', messageId: 'm-1' } }; export async function dispatchSms(){ return { success: false, providerKey: 'stub_gate', error: 'not in this guard' } }",
+  // 157M.1's ONE lead-time policy, COUNTED (the real decision runs — __REAL__ is the real module's URL).
+  "lib/home-value/listing-appointment.ts": "import * as __r from __REAL__; export function decideListingAppointmentBooking(i){ globalThis.__O3.calls.policy++; return __r.decideListingAppointmentBooking(i) }",
   "lib/kernel/emit.ts": "export async function emitKernelEvent(){ return { inserted: true } }; export function asWriteResult(){ return { data: null, error: null } }",
 }
 /** FULL replacements (the real module is NOT loaded): a .tsx action module the email door imports only for its composer. */
@@ -158,7 +167,8 @@ registerHooks({
     if (full) return { url: dataUrl(REPLACE[full]), shortCircuit: true }
     const key = Object.keys(STUBS).find((k) => path.endsWith("/" + k))
     if (!key) return r
-    return { url: dataUrl(`export * from ${JSON.stringify(pathToFileURL(path).href)}; ${STUBS[key]}`), shortCircuit: true }
+    const realUrl = JSON.stringify(pathToFileURL(path).href)
+    return { url: dataUrl(`export * from ${realUrl}; ${STUBS[key].replace(/__REAL__/g, realUrl)}`), shortCircuit: true }
   },
 })
 for (const k of ["AI_GATEWAY_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GHL_API_KEY", "GHL_LOCATION_ID", "SENDGRID_API_KEY", "TWILIO_AUTH_TOKEN"]) delete process.env[k]
@@ -166,7 +176,7 @@ for (const k of ["AI_GATEWAY_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "G
 const load = (p: string) => import(pathToFileURL(join(ROOT, p)).href)
 function as(seat: string | null): MemClient {
   G.__O3.mem = seedWorld(); G.__O3.seat = seat; G.__O3.conn = null
-  G.__O3.calls = { ghlContact: [], ghlNote: [], prep: 0, model: 0, campaignSend: [], email: [], zoom: 0 }
+  G.__O3.calls = { ghlContact: [], ghlNote: [], ghlCall: [], prep: 0, model: 0, campaignSend: [], email: [], zoom: 0, policy: 0 }
   return G.__O3.mem
 }
 const T = (m: MemClient, t: string): Row[] => m.tables[t] ?? []
@@ -183,7 +193,7 @@ const receipts = (m: MemClient, action: string) => T(m, "agent_action_ledger").f
 async function guarded(label: string, fn: () => Promise<void>) {
   try { await fn() } catch (e) { check(`${label} — the harness ran (absent at base when the module does not exist)`, false, (e as Error)?.message?.slice(0, 300)) }
 }
-const providerCalls = () => G.__O3.calls.ghlContact.length + G.__O3.calls.ghlNote.length
+const providerCalls = () => G.__O3.calls.ghlContact.length + G.__O3.calls.ghlNote.length + G.__O3.calls.ghlCall.length
 const tenantConn = { apiKey: "tenant-ghl-key", accountId: "tenant-location", config: {}, ownerType: "brokerage", ownerId: B1 }
 
 // ══ §R — THE RETIREMENT RULE ════════════════════════════════════════════════════════════════════════════════════════════
@@ -238,6 +248,19 @@ async function section39() {
     const input = { brokerageId: B1, actorUserId: U_AGENT, agentId: AG_A, noteId: u("7", 1), note: "Once only", isPrivate: false, contact: { firstName: "Sam", lastName: "Seller", email: "sam@example.test" } }
     const first = await drive(() => sync.syncContactNoteToCRM(input)), second = await drive(() => sync.syncContactNoteToCRM(input))
     check("W157-39 NEGATIVE (replay): the same note's sync twice → ONE push; the second is refused by the receipt's idempotency key", (first.r as any)?.status === "synced" && (second.r as any)?.status !== "synced" && G.__O3.calls.ghlNote.length === 1, { first: first.r ?? first.threw, second: second.r ?? second.threw, pushes: G.__O3.calls.ghlNote.length })
+
+    // BEYOND ONE PROVIDER: a tenant whose OWN CRM is Follow Up Boss (contact sync only in this tree) is told, never silently skipped.
+    m = as(U_AGENT); G.__O3.conn = { ...tenantConn, provider: "followupboss" }
+    x = await drive(() => contacts.addContactNote(C_A, "Asked about staging"))
+    const fub = (x.r as any)?.crmSync
+    check("W157-39 NEGATIVE (other CRM): a tenant on Follow Up Boss — the note is saved, 0 provider calls, crmSync=skipped with unsupportedProvider and words that name their CRM", (x.r as any)?.success === true && providerCalls() === 0 && fub?.status === "skipped" && fub?.unsupportedProvider === true && /Follow Up Boss/.test(fub?.reason ?? "") && /does not accept notes from here yet/.test(fub?.reason ?? ""), fub)
+    const notice = await load("app/crm/crm-sync-notice.ts")
+    const store = new Map<string, string>(); (globalThis as any).window = { sessionStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v) } } }
+    const shown: string[] = []; const t = { warning: (msg: string) => shown.push(`warn:${msg}`), info: (msg: string) => shown.push(`info:${msg}`) }
+    notice.announceCrmSync(fub, t, "note"); notice.announceCrmSync(fub, t, "note")
+    notice.announceCrmSync({ status: "failed", reason: "bad key" }, t, "note")
+    delete (globalThis as any).window
+    check("W157-39 the unsupported-CRM reason is shown to the person ONCE per session (two saves → one notice); a failure is always a warning", shown.filter((x) => x.startsWith("info:")).length === 1 && shown.includes("warn:bad key"), shown)
   })
   // The old path: gone, with a tombstone naming the live survivor line.
   const oldPresent = exportsFn("app/actions/communications.ts", "addContactNote")
@@ -257,32 +280,81 @@ function listingWrites(m: MemClient): ListingWrites {
 }
 const allWrites = (w: ListingWrites) => w.stage && w.appointmentAt && w.eventLinked
 async function section40() {
-  section("§40 · W157-40 — the listing scheduler's stage/date writes must ride the appointment survivor before it retires (parity probe)")
-  let oldW: ListingWrites | null = null, newW: ListingWrites | null = null
+  section("§40 · W157-40 — the listing scheduler's stage/date writes ride the appointment survivor: create, reschedule, cancel (DRIVEN)")
   const date = isoDays(10).slice(0, 10)
-  await guarded("W157-40 old door", async () => {
-    const ll = await load("app/actions/listing-lifecycle.ts")
-    const m = as(U_AGENT)
-    const x = await drive(() => ll.scheduleListingAppointment({ listing_id: L_A, contact_id: C_A, appointment_date: date, appointment_time: "10:00" }))
-    oldW = listingWrites(m)
-    check("W157-40 POSITIVE CONTROL: the probe SEES the capability on the old door — stage → APPOINTMENT_SET, appointment_at, appointment_event_id linked to the calendar row", !x.threw && allWrites(oldW), { x: x.r ?? x.threw, oldW })
-  })
+  // POSITIVE CONTROL ON THE OLD DOOR — only while it stands (after the retirement the survivor's own pass is the proof that the
+  // probe can see the capability, and the no-listing booking below is the probe's negative control).
+  const oldPresent = exportsFn("app/actions/listing-lifecycle.ts", "scheduleListingAppointment")
+  if (oldPresent) {
+    await guarded("W157-40 old door", async () => {
+      const ll = await load("app/actions/listing-lifecycle.ts")
+      const m = as(U_AGENT)
+      const x = await drive(() => ll.scheduleListingAppointment({ listing_id: L_A, contact_id: C_A, appointment_date: date, appointment_time: "10:00" }))
+      const w = listingWrites(m)
+      check("W157-40 POSITIVE CONTROL (old door, while it stands): the probe SEES stage → APPOINTMENT_SET, appointment_at and the event link", !x.threw && allWrites(w), { x: x.r ?? x.threw, w })
+    })
+  } else {
+    console.log("  · the old door is retired — its positive control is carried by the survivor's own pass below")
+  }
+  let created = false, moved = false, released = false
   await guarded("W157-40 survivor", async () => {
     const cal = await load("app/actions/ai-calendar-management.ts")
-    const m = as(U_AGENT)
-    const start = new Date(`${date}T10:00:00`).toISOString(), end = new Date(new Date(start).getTime() + 3_600_000).toISOString()
-    const x = await drive(() => cal.createAppointment({ agentId: AG_A, contactId: C_A, listingId: L_A, title: "Listing appointment", startTime: start, endTime: end, type: "listing_appointment", brokerageId: B1 }))
-    newW = listingWrites(m)
-    check("W157-40 the survivor books the appointment (one calendar row)", !x.threw && (x.r as any)?.success === true && newW.calendarRows === 1, { x: x.r ?? x.threw, newW })
+    const start = new Date(`${date}T10:00:00Z`).toISOString(), end = new Date(new Date(start).getTime() + 3_600_000).toISOString()
+    const book = (over: Record<string, unknown> = {}) => cal.createAppointment({ agentId: AG_A, contactId: C_A, listingId: L_A, title: "Listing appointment", startTime: start, endTime: end, type: "listing_appointment", brokerageId: B1, ...over })
+
+    // CREATE
+    let m = as(U_AGENT)
+    let x = await drive(() => book())
+    const w = listingWrites(m), rc = receipts(m, "listing.appointment.schedule")
+    const row = T(m, "calendar_events")[0]
+    created = !x.threw && (x.r as any)?.success === true && allWrites(w) && rc.length === 1 && row?.agent_user_id === U_AGENT && row?.metadata?.listing_id === L_A
+    check("W157-40 POSITIVE (create): the survivor books ONE calendar row naming the agent and the listing, moves the listing to APPOINTMENT_SET, stamps appointment_at and links appointment_event_id, under ONE listing.appointment.schedule receipt", created, { x: x.r ?? x.threw, w, rc: rc.length, row })
+    check("W157-40 the survivor asks 157M.1's ONE lead-time policy EXACTLY once per booking", G.__O3.calls.policy === 1, { policy: G.__O3.calls.policy })
+    check("W157-40 the prep chain is still started (once)", G.__O3.calls.prep === 1, { prep: G.__O3.calls.prep })
+
+    // RESCHEDULE
+    const eventId = row?.id
+    const newStart = new Date(`${isoDays(12).slice(0, 10)}T15:00:00Z`).toISOString()
+    x = await drive(() => cal.updateAppointment(eventId, { start_time: newStart }))
+    const afterMove = T(m, "listings").find((r) => r.id === L_A) ?? {}
+    moved = (x.r as any)?.success === true && new Date(afterMove.appointment_at).getTime() === new Date(newStart).getTime() && afterMove.appointment_event_id === eventId
+    check("W157-40 POSITIVE (reschedule): moving the appointment moves the listing's appointment_at with it (the link stays)", moved, { x: x.r ?? x.threw, afterMove })
+
+    // CANCEL
+    x = await drive(() => cal.cancelAppointment(eventId, "seller postponed"))
+    const afterCancel = T(m, "listings").find((r) => r.id === L_A) ?? {}
+    released = (x.r as any)?.success === true && afterCancel.appointment_at == null && afterCancel.appointment_event_id == null
+    check("W157-40 POSITIVE (cancel): cancelling clears the listing's appointment_at and appointment_event_id — no reader counts or preps a dead meeting", released, { x: x.r ?? x.threw, afterCancel })
+
+    // NEGATIVES
+    m = as(U_AGENT)
+    x = await drive(() => book({ listingId: L_X }))
+    check("W157-40 NEGATIVE (tenant): another tenant's listing is refused BEFORE any write — no calendar row, no listing touched", refused(x) && T(m, "calendar_events").length === 0, x.r ?? x.threw)
+    m = as(U_AGENT)
+    x = await drive(() => book({ contactId: C_X }))
+    check("W157-40 NEGATIVE (tenant): another tenant's contact is refused — no calendar row", refused(x) && T(m, "calendar_events").length === 0, x.r ?? x.threw)
+    m = as(U_AGENT)
+    const soon = new Date(NOW.getTime() + 2 * 86_400_000).toISOString()
+    x = await drive(() => book({ startTime: soon, endTime: new Date(new Date(soon).getTime() + 3_600_000).toISOString() }))
+    check("W157-40 NEGATIVE (policy): a booking two days out with no acknowledged exception is refused by the ONE policy — nothing written, the listing untouched", refused(x) && T(m, "calendar_events").length === 0 && T(m, "listings").find((r) => r.id === L_A)?.lifecycle_stage === "LEAD", x.r ?? x.threw)
+    m = as(U_AGENT)
+    x = await drive(() => book({ listingId: undefined }))
+    const stale = listingWrites(m)
+    check("W157-40 PROBE NEGATIVE CONTROL: a booking that names no listing leaves the listing untouched — the probe reads it as NOT at parity (it can fail)", (x.r as any)?.success === true && !allWrites(stale), stale)
   })
-  const p = !!newW && allWrites(newW)
+  const p = created && moved && released
   parity["W157-40"] = p
-  console.log(`  · PARITY (measured, this run): survivor writes stage=${(newW as ListingWrites | null)?.stage} appointment_at=${(newW as ListingWrites | null)?.appointmentAt} event_linked=${(newW as ListingWrites | null)?.eventLinked} — ${p ? "AT PARITY" : "NOT AT PARITY: an appointment booked through the survivor leaves the listing stage and its readers stale"}`)
-  const oldPresent = exportsFn("app/actions/listing-lifecycle.ts", "scheduleListingAppointment")
+  console.log(`  · PARITY (measured, this run): create=${created} reschedule=${moved} cancel=${released} — ${p ? "AT PARITY" : "NOT AT PARITY"}`)
   const v = retirementVerdict(oldPresent, p)
-  check(`W157-40 RULE: the listing scheduler stays until the survivor carries its stage/date writes — verdict ${v}`, v !== "RETIRED_WITHOUT_PARITY", { oldPresent, parity: p })
-  check("W157-40 NEGATIVE (the unique consumer): deleting scheduleListingAppointment NOW, with the MEASURED survivor parity, is refused by the rule (an appointment would be created and the listing stage / readers left stale)",
-    p || retirementVerdict(false, p) === "RETIRED_WITHOUT_PARITY", { parity: p })
+  check(`W157-40 RULE: the listing scheduler is retired only with create / reschedule / cancel proven through the survivor — verdict ${v}`, v !== "RETIRED_WITHOUT_PARITY", { oldPresent, parity: p })
+  check("W157-40 NEGATIVE (the unique consumer): a retirement whose survivor left the listing stale (the measured no-listing booking) is refused by the rule", retirementVerdict(false, false) === "RETIRED_WITHOUT_PARITY")
+  if (!oldPresent) {
+    const tomb = tombstoneNamesLiveSurvivor("app/actions/listing-lifecycle.ts", "app/actions/ai-calendar-management.ts", "createAppointment")
+    check("W157-40 the tombstone in listing-lifecycle.ts names the survivor's live line (createAppointment)", tomb.ok, tomb.detail)
+    const svcTomb = tombstoneNamesLiveSurvivor("lib/application/listing-lifecycle.ts", "app/actions/ai-calendar-management.ts", "createAppointment")
+    check("W157-40 the service's tombstone names the survivor's live line", svcTomb.ok, svcTomb.detail)
+    check("W157-40 the service and its barrel entry are gone from code", !exportsFn("lib/application/listing-lifecycle.ts", "scheduleListingAppointmentService") && !/\bscheduleListingAppointmentService\b/.test(stripComments(raw("lib/application/index.ts"))))
+  }
 }
 
 // ══ §C — contingency deadlines ══════════════════════════════════════════════════════════════════════════════════════════
@@ -389,6 +461,14 @@ async function sectionD() {
     m = as(U_AGENT)
     x = await drive(() => lt.calculateEngagementScore(C_A))
     check("D26-SCORE POSITIVE (door): the Recalculate door scores the session tenant's client with ONE receipt", (x.r as any)?.success === true && T(m, "client_engagement_scores").length === 1 && receipts(m, "lifetime.engagement_score.calculate").length === 1, x.r ?? x.threw)
+    // THE PAGE THAT READ A COLUMN NOBODY STORES: a RELOAD (the past-clients reader) shows the referral potential the scorer produced.
+    const produced = (x.r as any)?.referralPotentialScore
+    const lc = await load("app/actions/lifetime-customers.ts")
+    const reload = await drive(() => lc.getLifetimeCustomers({}))
+    const shown = ((reload.r as any)?.clients ?? []).find((c: any) => c.id === C_A)?.client_engagement_scores?.[0]?.referral_potential_score
+    check(`D26-SCORE RELOAD: the past-clients reader shows the SAME referral potential the scorer produced (${produced} → ${shown}), derived from the stored row — not a column nobody writes`,
+      typeof produced === "number" && shown === produced, { produced, shown, reload: (reload.r as any)?.success ?? reload.threw })
+    check("D26-SCORE RELOAD NEGATIVE CONTROL: the stored row carries no referral_potential_score column — the number exists only because the reader derives it", !Object.prototype.hasOwnProperty.call(T(m, "client_engagement_scores")[0] ?? {}, "referral_potential_score"))
     const cron = stripComments(raw("app/api/cron/engagement-scores/route.ts")), btn = stripComments(raw("app/lifetime-customers/recalculate-engagement-button.tsx")), page = stripComments(raw("app/lifetime-customers/page.tsx"))
     check("D26-SCORE TRIGGER + UI: the scheduled cron runs the pass (and records per-item failures); the past-clients card renders the Recalculate control, which calls the door and reads success", /recalculateClientEngagementScores\(/.test(cron) && /recordCronFailureAction\(/.test(cron) && /<RecalculateEngagementButton\b/.test(page) && /calculateEngagementScore\(/.test(btn) && /if \(!r\.success\)/.test(btn))
   })
@@ -433,6 +513,55 @@ async function sectionD() {
   })
 }
 
+// ══ §3 — the two things this lane found and left: the call log's CRM push, and blank property fields ═════════════════════
+async function section3() {
+  section("§3 · logCall mirrors on the tenant's own credential (DRIVEN); updateTransaction refuses blank / unknown property fields")
+  await guarded("logCall", async () => {
+    const comms = await load("app/actions/communications.ts")
+    const call = { contactId: C_A, direction: "outbound", outcome: "answered", duration: 125, notes: "Discussed price" }
+    let m = as(U_AGENT); G.__O3.conn = tenantConn
+    let x = await drive(() => comms.logCall(call))
+    const acts = T(m, "activities").filter((a) => a.activity_type === "call_outbound"), rc = receipts(m, "contact.call.crm_sync")
+    check("CALL POSITIVE: the call is logged locally (one activity) and pushed ONCE to the tenant's own GHL (the tenant key), ONE receipt contact.call.crm_sync",
+      (x.r as any)?.success === true && acts.length === 1 && G.__O3.calls.ghlCall.length === 1 && G.__O3.calls.ghlCall[0]?.o?.apiKey === "tenant-ghl-key" && rc.length === 1 && (x.r as any)?.crmSync?.status === "synced", { x: x.r ?? x.threw, acts: acts.length, calls: G.__O3.calls.ghlCall.length, rc: rc.length })
+    m = as(U_AGENT); G.__O3.conn = { ...tenantConn, ownerType: "platform", ownerId: "platform" }
+    x = await drive(() => comms.logCall(call))
+    check("CALL NEGATIVE (credential): a PLATFORM-scope connection is refused — 0 provider calls — and the call is STILL logged here", (x.r as any)?.success === true && providerCalls() === 0 && T(m, "activities").filter((a) => a.activity_type === "call_outbound").length === 1, { x: x.r ?? x.threw, calls: providerCalls() })
+    m = as(U_AGENT); G.__O3.conn = null
+    x = await drive(() => comms.logCall(call))
+    check("CALL NEGATIVE (no CRM): a tenant with no CRM can still log a call (it used to be logged only when the push succeeded) — 0 provider calls", (x.r as any)?.success === true && providerCalls() === 0 && T(m, "activities").filter((a) => a.activity_type === "call_outbound").length === 1, x.r ?? x.threw)
+    m = as(U_AGENT); G.__O3.conn = tenantConn
+    x = await drive(() => comms.logCall({ ...call, contactId: C_X }))
+    check("CALL NEGATIVE (tenant): another tenant's contact is refused — no activity, 0 provider calls", refused(x) && T(m, "activities").length === 0 && providerCalls() === 0, x.r ?? x.threw)
+    m = as(U_AGENT); G.__O3.conn = tenantConn
+    const sync = await load("lib/crm/sync.ts")
+    const input = { brokerageId: B1, actorUserId: U_AGENT, agentId: AG_A, activityId: u("8", 1), contact: { firstName: "Sam", lastName: "Seller", email: "sam@example.test" }, call: { direction: "outbound", outcome: "answered" } }
+    const a1 = await drive(() => sync.syncContactCallToCRM(input)), a2 = await drive(() => sync.syncContactCallToCRM(input))
+    check("CALL NEGATIVE (replay): the same call's sync twice → ONE push (the receipt's key refuses the replay; an unknown outcome is never re-pushed blind)", (a1.r as any)?.status === "synced" && (a2.r as any)?.status !== "synced" && G.__O3.calls.ghlCall.length === 1, { a1: a1.r ?? a1.threw, a2: a2.r ?? a2.threw })
+  })
+  const commsSrc = stripComments(raw("app/actions/communications.ts"))
+  check("CALL SOURCE: communications.ts no longer calls syncContactToGHL or logGHLCall itself (the platform-credential push is gone)", !/\bsyncContactToGHL\(|\blogGHLCall\(/.test(commsSrc))
+  check("CALL SOURCE POSITIVE CONTROL: the finder sees a direct push", /\blogGHLCall\(/.test("await logGHLCall({ contactId })"))
+
+  await guarded("updateTransaction property fields", async () => {
+    const tx = await load("app/actions/transactions.ts")
+    const addr = () => T(G.__O3.mem, "transactions").find((r) => r.id === TX_A)
+    let m = as(U_AGENT)
+    for (const [field, value] of [["property_city", "  "], ["property_state", ""], ["property_zip", " "]] as const) {
+      const x = await drive(() => tx.updateTransaction(TX_A, { [field]: value }))
+      check(`DEAL NEGATIVE: a blank ${field} is refused — the deal is unchanged`, refused(x) && !(field in (addr() ?? {})), x.r ?? x.threw)
+    }
+    m = as(U_AGENT)
+    let x = await drive(() => tx.updateTransaction(TX_A, { property_state: "Atlantis" }))
+    check("DEAL NEGATIVE: a state that is not a US state is refused (the state decides forms and settlement roles)", refused(x) && !("property_state" in (addr() ?? {})), x.r ?? x.threw)
+    x = await drive(() => tx.updateTransaction(TX_A, { property_zip: "3250" }))
+    check("DEAL NEGATIVE: a malformed ZIP is refused", refused(x), x.r ?? x.threw)
+    x = await drive(() => tx.updateTransaction(TX_A, { property_state: "florida", property_city: "Destin", property_zip: "32541" }))
+    check("DEAL POSITIVE: a real state is stored as its canonical code (florida → FL) with the city and ZIP", (x.r as any)?.success === true && addr()?.property_state === "FL" && addr()?.property_city === "Destin" && addr()?.property_zip === "32541", { x: x.r ?? x.threw, row: addr() })
+    void m
+  })
+}
+
 async function main() {
   console.log(`wave157-o3-guard — tree: ${ROOT === WT ? "this worktree" : ROOT}`)
   await section39()
@@ -440,6 +569,7 @@ async function main() {
   await sectionC()
   await sectionK()
   await sectionD()
+  await section3()
   section("§R · the rule's own controls")
   check("RULE CONTROL: an old path still present is HELD, never failed (parity pending is legitimate while it stands)", retirementVerdict(true, false) === "held_until_parity")
   check("RULE CONTROL: a retirement with proven parity passes", retirementVerdict(false, true) === "retired_with_parity")
@@ -450,8 +580,8 @@ async function main() {
   console.log(failed === 0 ? "WAVE157_O3_PASS" : "WAVE157_O3_FAIL")
   console.log("BLIND SPOTS")
   console.log("  · SIMULATED: every driven door runs over the in-memory client (scripts/in-memory-supabase.ts) — RLS, triggers and live CHECKs are not modelled; GHL, the email sender and dispatchEmail are COUNTED STUBS; no provider was reached.")
-  console.log("  · W157-40 is measured, not migrated: lane 157M.1 owns the booking files during this wave; the caller switch and the deletion are the lane's resume work (report CROSS-LANE).")
-  console.log("  · The CRM mirror is GoHighLevel only — the retired path mirrored to GHL alone; FUB / Lofty / HubSpot note sync is not built.")
+  console.log("  · W157-40: a listing appointment CANCEL clears the listing's time and link but does NOT move lifecycle_stage back — the stage table has no governed edge out of APPOINTMENT_SET (owner question in the report).")
+  console.log("  · The note / call mirror pushes to GoHighLevel only: this tree has no note or activity push for Follow Up Boss, Lofty or HubSpot (contact sync only) — those tenants get a visible skipped reason, shown once per session.")
   console.log("  · The score scheduler's candidates are clients with a SENT lifetime touchpoint (≤ 5000 rows read per run, ≤ 200 scored); a client with referrals but no sent touchpoint is scored only by the Recalculate control.")
   console.log("  · The deal page / Studio / vendor panels are read on stripped source, not rendered.")
   if (failed) { for (const f of fails) console.log(`  ✗ ${f}`); process.exit(1) }

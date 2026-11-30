@@ -267,8 +267,10 @@ export async function logGHLCall(params: {
   recordingUrl?: string
   notes?: string
   outcome?: "answered" | "voicemail" | "no_answer" | "busy"
-}) {
-  const config = getGHLConfig()
+}, credentialOverride?: GHLConfig | null) {
+  // credentialOverride: the TENANT's own GHL (wave 157, lane 157O.3 — logCall's mirror rides lib/crm/sync.ts syncContactCallToCRM,
+  // which refuses a platform-scope connection; the env credential below is reached only by a caller that passes none).
+  const config = credentialOverride ?? getGHLConfig()
   if (!config) {
     return { success: false, error: "GHL not configured. Add GHL_API_KEY and GHL_LOCATION_ID to environment variables.", requiresConfiguration: true }
   }
@@ -285,7 +287,7 @@ export async function logGHLCall(params: {
         recordingUrl: params.recordingUrl,
         message: params.notes || `${params.direction} call - ${params.outcome || "answered"}`,
       }),
-    })
+    }, config)
 
     return { success: true, callId: result.id }
   } catch (error: any) {
@@ -348,7 +350,7 @@ export async function addGHLContactNote(contactId: string, note: string, credent
 // (app/actions/crm.ts:221 reads it too).
 //
 // `addGHLContactNote` above stays because it MIRRORS an OS note outward
-// (wave 157: app/actions/contacts.ts:559 addContactNote writes locally, then lib/crm/sync.ts:376 syncContactNoteToCRM mirrors it on
+// (wave 157: app/actions/contacts.ts:559 addContactNote writes locally, then lib/crm/sync.ts:487 syncContactNoteToCRM mirrors it on
 // the tenant's own credential — the communications.ts namesake that used to do both is retired). Reading notes
 // back the other way would make GHL an authority over a table the OS owns, and
 // no surface asked for it. Nothing needed merging — the read that exists reads

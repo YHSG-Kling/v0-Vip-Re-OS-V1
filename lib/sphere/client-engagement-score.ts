@@ -33,8 +33,20 @@ export interface EngagementScoreResult {
 export function scoreEngagement(f: { sent: number; replied: number; referralsGiven: number }): { engagementScore: number; referralPotentialScore: number } {
   const responseRate = f.sent > 0 ? (f.replied / f.sent) * 100 : 0
   const engagementScore = Math.min(100, Math.round(responseRate * 0.6 + f.referralsGiven * 10 + f.sent * 2))
-  const referralPotentialScore = Math.min(100, Math.round(responseRate * 0.4 + engagementScore * 0.4 + f.referralsGiven * 5))
-  return { engagementScore, referralPotentialScore }
+  return { engagementScore, referralPotentialScore: referralPotentialFromStored({ score: engagementScore, referrals_given: f.referralsGiven }) }
+}
+
+/**
+ * PURE — the REFERRAL POTENTIAL, derived ONLY from what client_engagement_scores STORES (score, referrals_given). Wave 157 (lane
+ * 157O.3): the past-clients page read `referral_potential_score`, which no column holds, so its "high referral" count was 0 after
+ * every reload (a reader with no writer, CLAUDE.md §1). The old formula also weighed the raw response rate, which is not stored
+ * either — so the number could never be re-derived. Now the scorer and every reader compute it with THIS function from the
+ * stored row, and a reload shows exactly the number the scorer produced. (The response rate still counts: it is 60 % of `score`.)
+ */
+export function referralPotentialFromStored(row: { score?: number | null; referrals_given?: number | null } | null | undefined): number {
+  const score = Number(row?.score ?? 0) || 0
+  const given = Number(row?.referrals_given ?? 0) || 0
+  return Math.min(100, Math.round(score * 0.8 + given * 5))
 }
 
 export async function computeClientEngagementScore(
