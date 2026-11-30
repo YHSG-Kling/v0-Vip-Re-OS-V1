@@ -58,6 +58,7 @@ import {
   produceArtifact, readArtifactVersions, artifactStateOf, authorizeArtifactActor,
   type ArtifactAuthorizer, type ArtifactKind, type ArtifactRecord, type ArtifactState, type ProduceArtifactDeps,
 } from "@/lib/documents/artifact-producer"
+import { commissionOf, commissionBasisOf } from "@/lib/documents/presentation-deck"
 import type { ClientPdfBrand } from "@/lib/documents/client-pdf"
 
 type Db = { from: (t: string) => any; storage?: any }
@@ -488,16 +489,16 @@ export function netSheetInput(f: MeetingKitFacts, brand: ClientPdfBrand): PieceB
   const missing: string[] = []
   const labels = rows.map(netSheetCommissionLabel)
   const state = String(f.presentation.state ?? "").toUpperCase() || "—"
-  // A $0 commission with NO basis on file is "no figure entered", never a commission of $0: the summary table (which can only
-  // print a dollar figure) is left out, and every line says the net EXCLUDES commission (seen when viewed: "-$0").
-  const noCommission = rows.map((r, i) => num(r.estimatedCommission) === 0 && !labels[i].onFile)
+  // A $0 commission with NO basis on file is "no figure entered", never a commission of $0: 157D's commissionOf hands the table null
+  // ("not on file", proceeds said to exclude it), and every itemized line says the net EXCLUDES commission (seen when viewed: "-$0").
+  const noCommission = rows.map((r, i) => commissionOf(r) == null && !labels[i].onFile)
   const anyNoCommission = noCommission.some(Boolean)
   const slides: DeckSlide[] = [
     { layout: "title", title: "Seller net sheet — three options", address: addr(f), facts: [{ label: "State", value: state }, { label: "Commission", value: anyNoCommission ? "not on file" : labels.every((l) => l.onFile) ? "on file" : "scenario" }], description: "Estimates from the recorded net sheet. Final figures come from the settlement statement." },
   ]
   // The title says what the totals EXCLUDE and what the commission is (seen on the page: the table alone did not say).
-  if (!anyNoCommission) slides.push(
-    { layout: "net-sheet", title: labels.every((l) => l.onFile) ? "Estimated net — before payoff and prorations" : "Est. net — scenario commission; before payoff & prorations", rows: rows.map((r) => ({ label: PRICE_POINT_LABEL[String(r.pricePoint)] ?? String(r.pricePoint ?? "Option"), listPrice: num(r.listPrice)!, commission: num(r.estimatedCommission)!, closingCosts: num(r.estimatedClosingCosts)!, proceeds: num(r.estimatedSellerProceeds)! })) })
+  slides.push(
+    { layout: "net-sheet", title: anyNoCommission ? "Est. net — commission not on file; before payoff & prorations" : labels.every((l) => l.onFile) ? "Estimated net — before payoff and prorations" : "Est. net — scenario commission; before payoff & prorations", rows: rows.map((r, i) => ({ label: PRICE_POINT_LABEL[String(r.pricePoint)] ?? String(r.pricePoint ?? "Option"), listPrice: num(r.listPrice)!, commission: commissionOf(r), commissionBasis: commissionBasisOf(r) ?? (commissionOf(r) == null ? null : labels[i].label), closingCosts: num(r.estimatedClosingCosts)!, proceeds: num(r.estimatedSellerProceeds)! })) })
   rows.forEach((r, i) => {
     const l = labels[i]
     const b = (r.breakdown ?? {}) as Record<string, unknown>

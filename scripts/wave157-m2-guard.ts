@@ -690,7 +690,8 @@ async function sectionI() {
   const cfg = raw("next.config.ts")
   const inc = includesOf(cfg)
   for (const route of ROUTES) check(`TRACED · next.config.ts outputFileTracingIncludes ships ${fontPath} and its licence to ${route} (the kit renders there)`, !!fontPath && covered(inc, route, fontPath) && covered(inc, route, licPath), Object.keys(inc))
-  const removed = includesOf(cfg.replace(/"\/dashboard\/listing-appointments\/\*\*":\s*\[[^\]]*\],?/, ""))
+  const DESK_KEY = ["", "dashboard", "listing-appointments", "**"].join("/")
+  const removed: Record<string, string[]> = Object.fromEntries(Object.entries(inc).filter(([k]) => k !== DESK_KEY))
   check("POSITIVE CONTROL · the same check catches the desk entry being removed", !covered(removed, ROUTES[0], fontPath))
   const desk = /<MeetingKitCard\b/.test(stripComments(raw("app/components/features/listing-appointment/listing-appt-copilot-panel.tsx"))) && existsSync(join(ROOT, "app/dashboard/listing-appointments/[runId]/page.tsx"))
   check("the kit's doors are reached from /dashboard/listing-appointments/[runId] (the page that mounts the panel with the print view)", desk)
@@ -763,6 +764,15 @@ async function sectionJ() {
   check("SEEN · a $0 commission with NO basis on file is never printed as a commission of '-$0': each option says 'not on file — no figure entered' and that the net EXCLUDES commission",
     !/-\$0(?![\d,.])/.test(zt) && (zt.match(/no figure entered/g) ?? []).length === 3 && /before commission, payoff and prorations/.test(zt) && /EXCLUDE commission/.test(zt), zt.slice(0, 700))
   check("SEEN control · the same check sees '-$0' in the table the renderer would have drawn for that row", /-\$0(?![\d,.])/.test(`Target $432,500 -$0 -$5,828 $426,672`))
+  // The summary table's commission CELL (157D round 3: commissionOf / commissionBasisOf): not on file → "not on file", never $0.
+  const tablePage = (await readPages(storedBytes(String(docOf(m2, "net_sheet")!.blob_url))!)).find((p) => /Est\. commission/.test(p.text))?.text ?? ""
+  check("NET SHEET CELL · no commission on file → the table's commission cell reads 'not on file' for each option, never '$0' or '-$0', and the net is said to exclude commission",
+    (tablePage.match(/not on file/g) ?? []).length >= 3 && !/-?\$0(?![\d,.])/.test(tablePage) && /exclude commission/i.test(tablePage), tablePage.slice(0, 500))
+  const m3 = world()
+  m3.tables.listing_presentations.find((p) => p.id === PRES1)!.net_sheet = NET.map((x) => ({ ...x, commissionBasis: "listing agreement on file" }))
+  await quiet(() => kit.assembleMeetingKit({ brokerageId: B1, actorUserId: U_A1, actorUserType: "agent", runId: RUN1, pieces: ["net_sheet"] }, { client: m3 }))
+  const labelled = (await readPages(storedBytes(String(docOf(m3, "net_sheet")!.blob_url))!)).find((p) => /Est\. commission/.test(p.text))?.text ?? ""
+  check("NET SHEET CELL control · a row WITH a labelled basis prints its amount and its label in the cell ('-$25,950' and 'listing agreement on file')", /-\$25,950/.test(labelled) && /listing agreement on file/.test(labelled) && !/not on file\b(?! *—)/.test(labelled.replace(/listing agreement on file/g, "")), labelled.slice(0, 500))
 }
 
 // ═══ §E — F14 ════════════════════════════════════════════════════════════════════════════════════════════════════════════
