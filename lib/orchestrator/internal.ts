@@ -38,7 +38,6 @@ import { writeSmartSuggestion, type SuggestionPriority } from "@/lib/assistant/s
 import {
   appointmentBookedTasks,
   agreementSignedTasks,
-  contingencyClearedTasks,
   scheduleClosingGiftForListing,
 } from "@/lib/listing-lifecycle/lifecycle-event-tasks"
 import {
@@ -266,8 +265,15 @@ const EVENT_HANDLERS: Record<string, EventHandlerInvoker> = {
   // spelling, KernelEvent.MILESTONE_OVERDUE ('milestone_overdue'), which lib/events/event-helpers.ts logMilestoneOverdue (called
   // by app/actions/copilot.ts) actually writes. SURVIVOR: the `case KernelEvent.MILESTONE_OVERDUE:` in orchestrateEvent below →
   // handleMilestoneOverdue (the urgent suggestion + the agent notification), which the dotted case label never let it reach.
-  // OWNER-HELD, DORMANT (wave 155, lane 155R24 — case 3): no producer of the moment exists; kept, unrun, pending the owner.
-  "transaction.contingency_cleared": async (e) => mustSucceed("contingency task", contingencyClearedTasks(createServiceClient(), e.brokerage_id, e.payload ?? {})),
+  // TOMBSTONE (wave 157, lane 157O.3 — CLAUDE.md §1 case 2, owner D25 merge-before-retire): "transaction.contingency_cleared" →
+  // contingencyClearedTasks (one "contingency cleared — update transaction status" task) lived here, OWNER-HELD and DORMANT since
+  // 155R24: nothing ever emitted the event (no writer of transactions.*_contingency_removed_at, no trigger, no catalog moment), so
+  // the task never ran once. The capability the owner named — CONTINGENCY DEADLINES — lives in the survivor that watches them:
+  // SURVIVOR lib/transactions/deadline-monitor.ts:10 ("inspection_deadline" with appraisal / financing in CRITICAL_MILESTONES, the
+  // 24 h / 48 h warning thresholds beside them) and lib/transactions/deadline-monitor.ts:126 raiseMilestoneOverdue (the one overdue
+  // raise, once per milestone per day, CRITICAL for a contingency). A contingency the TC clears completes its milestone, and the
+  // monitor stops watching it — no stale task. The status move itself is the stage machine's (advanceTransactionStage). Nothing to
+  // merge: the retired body ran zero times. Proof: scripts/wave157-o3-guard.ts §CONTINGENCY drives raiseMilestoneOverdue.
   // TOMBSTONE (wave 155, lane 155R24): "transaction.close_approaching" → closingApproachingTasks (walkthrough / closing disclosure /
   // wire-instruction tasks) lived here; nothing emits it. SURVIVORS: lib/transactions/closing-orchestration.ts:265 and :283, and
   // KernelEvent.CD_DUE from lib/kernel/calendar-deadline-watcher.ts:40.
@@ -450,7 +456,8 @@ export async function orchestrateEvent(event: Event): Promise<void> {
       // here. SURVIVORS (header, WAVE 155 block): handlePriceReduction, lib/reputation/review-ask.ts, referToCreditPartner.
       // TOMBSTONE (wave 155, lane 155R24): LISTING_OFFER_RECEIVED, TRANSACTION_CLOSE_APPROACHING, CREDIT_TARGET_REACHED,
       // VIDEO_PUBLISHED and VIDEO_HIGH_ENGAGEMENT were routed here. SURVIVORS: the registry tombstones above (header, 155R24 block).
-      case EVENT_TYPES.TRANSACTION_CONTINGENCY_CLEARED:
+      // TOMBSTONE (wave 157, lane 157O.3): TRANSACTION_CONTINGENCY_CLEARED was routed here. SURVIVOR: the registry tombstone above
+      // (lib/transactions/deadline-monitor.ts — the contingency deadlines).
       case EVENT_TYPES.TRANSACTION_CLOSING_SOON:
       case EVENT_TYPES.VIDEO_SCRIPT_APPROVED:
       case EVENT_TYPES.JOURNEY_TASK_COMPLETED:
