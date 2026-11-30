@@ -22,6 +22,7 @@ import PortalNav from "@/app/components/features/portal/base/PortalNav"
 import PortalUserMenu from "@/app/components/features/portal/base/PortalUserMenu"
 import PortalChatLauncher from "@/app/components/features/portal/ai/PortalChatLauncher"
 import { PortalNotificationBell } from "./components/PortalNotificationBell"
+import { VisitWebsiteButton } from "./components/VisitWebsiteButton"
 import { Badge } from "@/components/ui/badge"
 import { Skeleton } from "@/components/ui/skeleton"
 import { portalDisplayFor, readAccessibilityPreferences } from "@/lib/contacts/accessibility-preferences"
@@ -337,6 +338,7 @@ export default async function PortalLayout({
             </p>
           </div>
           <div className="flex items-center gap-2">
+            <VisitWebsiteButton contactId={contactId} />
             <PortalNotificationBell
               contactId={contactId}
               initialUnread={unreadNotifications ?? 0}
