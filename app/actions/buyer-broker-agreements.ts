@@ -25,6 +25,7 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { revalidatePath } from "next/cache"
 import { headers } from "next/headers"
 import { resolveESignProviderForActor } from "@/lib/integrations/resolve-esign-provider"
+import { decideBuyerAgreementCancelAuthority } from "@/lib/buyer-broker/gate"
 
 // SCOPE LADDER (kept inline — admits agent/team_lead): 'superadmin' removed —
 // dead as users.user_type (0 live rows); broker_owner added — storable seat
@@ -402,6 +403,14 @@ export async function cancelBBAAction(params: {
     return { ok: false, error: "Cancellation reason required (5+ chars)" }
   }
   const svc = createServiceClient()
+  // WAVE 157 (lane 157R.1, owner ruling D10): "One agent cannot cancel another agent's buyer agreement; legally authorized
+  // agent/parties/oversight only." The seat roster above admits EVERY agent and team lead of the tenant, and the update below
+  // pinned only the tenant — so any agent could cancel any colleague's buyer's agreement. Decided BEFORE the ledger claim and
+  // the write, from the agreement row itself (tenant-pinned, error read): the agreement's own agent, the brokerage's oversight
+  // (broker / broker_owner / broker_admin / admin), or the lead of the TEAM that agent is on (teams.team_lead_id — the fact,
+  // never a seat label). A refusal writes nothing and settles no LEGAL receipt.
+  const authority = await decideBuyerAgreementCancelAuthority(svc, { agreementId: params.agreementId, brokerageId: auth.brokerageId, userId: auth.userId, userType: auth.userType, agentId: auth.agentId })
+  if (!authority.ok) return { ok: false, error: authority.error }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger"); return bbaReceipt(await ledgerSessionAction({ brokerageId: auth.brokerageId, action: "transaction.buyer_agreement.cancel", actor: { type: "user", userId: auth.userId, agentId: auth.agentId }, subject: { type: "buyer_broker_agreement", id: params.agreementId }, riskClass: "LEGAL", reasonCode: "HUMAN_REQUESTED" }, async (): Promise<{ ok: true } | { ok: false; error: string }> => {
   // WAVE 155 (lane 155S3 — CLAUDE.md §3): COUNT what the update changed. A zero-match update resolves like one that worked, so a
   // wrong id, another tenant's agreement or an EXECUTED / expired one reported "cancelled" and the LEGAL receipt settled

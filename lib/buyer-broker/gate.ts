@@ -114,3 +114,49 @@ export async function requireActiveBBA(params: {
 // (wired from app/components/contact/buyer-broker-agreement-panel.tsx),
 // returning the FULL agreement history — active state included — where this
 // summary returned a single trimmed row.
+
+// ═══ WHO MAY CANCEL A BUYER'S AGREEMENT (wave 157, lane 157R.1 — owner ruling D10, 2026-11-30) ═══════════════════════════
+// "One agent cannot cancel another agent's buyer agreement; legally authorized agent/parties/oversight only."
+// The agreement is the client's contract with the BROKERAGE, carried by ONE agent (buyer_broker_agreements.agent_id). So:
+//   · the agreement's own agent (the caller's agents.id — crossed from users via agents.user_id, CLAUDE.md §3);
+//   · the brokerage's oversight — the operational tenant roster MINUS team_lead and compliance_officer (named subtraction,
+//     never a retyped list: compliance reviews, it does not void the client's contract; a team lead is answered by the fact);
+//   · the lead of the team the agreement's agent is on (teams.team_lead_id — lib/teams/team-scope.ts leadsAgentsTeam, the fact,
+//     never a seat label: a team is a mini brokerage, its own board only).
+// Everyone else is refused — another agent, another team's lead, any seat of another tenant (the row is read tenant-pinned, so
+// another tenant's agreement is simply "not found"). The PARTIES (the buyer) have no self-service cancel door in the product; a
+// buyer's withdrawal reaches the agreement through its agent or the brokerage. Fails CLOSED on any refused read.
+
+type CancelFacts = { sameTenantRowFound: boolean; isAgreementAgent: boolean; userType: string | null; leadsAgreementAgentsTeam: boolean }
+type CancelDecision = { ok: true; basis: "agreement_agent" | "brokerage_oversight" | "team_lead_of_agent" } | { ok: false; error: string }
+
+/** PURE. The decision from the facts. */
+export function buyerAgreementCancelDecision(f: CancelFacts, oversight: ReadonlySet<string>): CancelDecision {
+  if (!f.sameTenantRowFound) return { ok: false, error: "Agreement not found" }
+  if (f.isAgreementAgent) return { ok: true, basis: "agreement_agent" }
+  if (oversight.has(String(f.userType ?? "").toLowerCase())) return { ok: true, basis: "brokerage_oversight" }
+  if (f.leadsAgreementAgentsTeam) return { ok: true, basis: "team_lead_of_agent" }
+  return { ok: false, error: "This buyer's agreement belongs to another agent. Only that agent, their team lead or the brokerage can cancel it." }
+}
+
+/** Read the facts for the SESSION's caller on one agreement (tenant-pinned, every error read) and decide. */
+export async function decideBuyerAgreementCancelAuthority(
+  svc: ReturnType<typeof createServiceClient>,
+  p: { agreementId: string; brokerageId: string; userId: string; userType: string | null; agentId: string | null },
+): Promise<CancelDecision> {
+  if (!p.agreementId || !p.brokerageId || !p.userId) return { ok: false, error: "Agreement not found" }
+  const { data: row, error } = await svc.from("buyer_broker_agreements").select("id, agent_id").eq("id", p.agreementId).eq("brokerage_id", p.brokerageId).maybeSingle()
+  if (error) return { ok: false, error: `Could not confirm who holds this agreement: ${error.message}` }
+  const { TENANT_ADMIN_USER_TYPES } = await import("@/lib/auth/resolve-user-role")
+  const oversight: ReadonlySet<string> = new Set([...TENANT_ADMIN_USER_TYPES].filter((t) => t !== "team_lead" && t !== "compliance_officer"))
+  const agreementAgent = ((row ?? null) as { agent_id?: string | null } | null)?.agent_id ?? null
+  const isAgreementAgent = !!row && !!p.agentId && !!agreementAgent && agreementAgent === p.agentId
+  let leads = false
+  if (row && !isAgreementAgent && !oversight.has(String(p.userType ?? "").toLowerCase()) && agreementAgent) {
+    const { leadsAgentsTeam } = await import("@/lib/teams/team-scope")
+    const l = await leadsAgentsTeam(svc, p.userId, agreementAgent)
+    if (!l.ok) return { ok: false, error: `Could not confirm your team: ${l.error}` }
+    leads = l.leads
+  }
+  return buyerAgreementCancelDecision({ sameTenantRowFound: !!row, isAgreementAgent, userType: p.userType, leadsAgreementAgentsTeam: leads }, oversight)
+}
