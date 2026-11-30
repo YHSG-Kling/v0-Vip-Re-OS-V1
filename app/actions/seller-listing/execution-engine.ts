@@ -234,16 +234,18 @@ export async function scheduleListingAppointment(params: {
     return { success: false, error: "Invalid listing ID" }
   }
 
-  // Validate appointment date (must be >= 5 days from now)
-  const apptDate = new Date(appointmentDate)
-  const minDate = new Date()
-  minDate.setDate(minDate.getDate() + 5)
-
-  if (apptDate < minDate) {
-    return {
-      success: false,
-      error: "Appointment must be at least 5 days in the future for drip sequence",
-    }
+  // THE ONE LEAD-TIME POLICY (wave 157, lane 157M.1). This door carried its OWN minimum — five 24-hour days — beside the
+  // seven-day rule every other listing-appointment door states (the §6 defect: one idea, three minima). It now asks
+  // lib/home-value/listing-appointment.ts decideListingAppointmentBooking in the listing's market zone. No short-notice
+  // exception here: that needs the agent's explicit acknowledgment, taken only at the agent calendar door.
+  const { data: lstZone, error: lstZoneErr } = await supabase
+    .from("listings").select("state").eq("id", listingId).eq("brokerage_id", brokerageId).maybeSingle()
+  if (lstZoneErr) return { success: false, error: "Could not read the listing to schedule this appointment." }
+  const leadPolicy = await import("@/lib/home-value/listing-appointment")
+  const zone = leadPolicy.resolveListingAppointmentTimeZone({ propertyState: (lstZone as { state?: string | null } | null)?.state ?? null })
+  const lead = leadPolicy.decideListingAppointmentBooking({ startAt: appointmentDate, timeZone: zone.zone, zoneSource: zone.source })
+  if (!lead.ok) {
+    return { success: false, error: lead.message }
   }
 
   // Stage transition: LEAD → APPOINTMENT_SET

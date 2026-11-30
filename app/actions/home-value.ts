@@ -13,8 +13,10 @@ import { autoEnrollContact } from "@/lib/campaign-sequences/auto-enroll"
 import { pushPortalValueCard } from "@/lib/kernel/portal-value"
 import {
   LISTING_APPOINTMENT_MIN_LEAD_DAYS,
-  LISTING_APPOINTMENT_TOO_SOON_ERROR,
   earliestListingAppointmentAt,
+  decideListingAppointmentBooking,
+  listingAppointmentPolicyStamp,
+  resolveListingAppointmentTimeZone,
 } from "@/lib/home-value/listing-appointment"
 import { composeHomeValueReportEmail } from "@/lib/home-value/report-email"
 import { bestEffort } from "@/lib/db/best-effort"
@@ -1248,11 +1250,18 @@ export async function getListingAppointmentSlots(
   // agent session. Tenant scope is the explicit brokerage_id filter below.
   const supabase = createServiceClient()
 
-  // The floor is 7 days, so the window has to run past it to show anything —
-  // 7 days of lead time plus a fortnight of choices.
+  // The floor is seven FULL days in the appointment's zone (wave 157, lane 157M.1 — the one policy), so the window has to
+  // run past it to show anything — the lead time plus a fortnight of choices. The zone is the brokerage's market (its
+  // state), the SAME zone scheduleSellerListingAppointment judges the booking in, so an offered slot is never refused.
+  const { data: brkRow, error: brkErr } = await supabase.from("brokerages").select("state").eq("id", brokerageId).maybeSingle()
+  if (brkErr) {
+    console.error("[home-value] brokerage read refused:", brkErr.message)
+    return { success: false, error: "Scheduling is unavailable right now." }
+  }
+  const slotZone = resolveListingAppointmentTimeZone({ brokerageState: (brkRow as { state?: string | null } | null)?.state ?? null }).zone
   const opts = {
-    earliest: earliestListingAppointmentAt(),
-    windowDays: LISTING_APPOINTMENT_MIN_LEAD_DAYS + 14,
+    earliest: earliestListingAppointmentAt(new Date(), slotZone),
+    windowDays: LISTING_APPOINTMENT_MIN_LEAD_DAYS + 15,
   }
 
   // Fetch all active agents for this brokerage
@@ -1448,9 +1457,19 @@ export async function scheduleSellerListingAppointment(args: {
 
   // ── THE LEAD-TIME FLOOR ────────────────────────────────────────────────────
   // The ONE appointment this lane books carries it. Unconditional: there is no
-  // second, floor-less kind of home-value booking any more.
-  if (start < earliestListingAppointmentAt()) {
-    return { success: false, error: LISTING_APPOINTMENT_TOO_SOON_ERROR }
+  // second, floor-less kind of home-value booking any more. WAVE 157 (157M.1): judged
+  // by THE policy (seven full local days, the brokerage market's zone — the same zone the
+  // offered slots use), and a seller can never grant themselves the short-notice exception:
+  // only the agent can, through the agent calendar.
+  const { data: brkRow, error: brkErr } = await supabase.from("brokerages").select("state").eq("id", args.brokerageId).maybeSingle()
+  if (brkErr) {
+    console.error("[home-value] brokerage read refused:", brkErr.message)
+    return { success: false, error: "Booking is unavailable right now. Please try again." }
+  }
+  const bookingZone = resolveListingAppointmentTimeZone({ brokerageState: (brkRow as { state?: string | null } | null)?.state ?? null })
+  const leadTime = decideListingAppointmentBooking({ startAt: args.startAt, timeZone: bookingZone.zone, zoneSource: bookingZone.source, allowException: false })
+  if (!leadTime.ok) {
+    return { success: false, error: leadTime.message }
   }
 
   // ── TENANCY. The service client bypasses RLS, so the ids in the payload are
@@ -1524,12 +1543,14 @@ export async function scheduleSellerListingAppointment(args: {
       // agent_user_id is the USERS id — the column downstream calendar sync and
       // the Zoom/transcript lanes read. agents.id lives in entity_id.
       agent_user_id: agentUserId,
+      ...(bookingZone.source === "fallback" ? {} : { timezone_name: bookingZone.zone }),
       metadata: {
         contact_id: args.contactId,
         agent_id: args.agentId,
         property_address: args.propertyAddress,
         contact_name: args.contactName,
         source: "home_value_page",
+        lead_time_policy: listingAppointmentPolicyStamp(leadTime, new Date(), "seller_self_booking"),
       },
     })
     .select("id")

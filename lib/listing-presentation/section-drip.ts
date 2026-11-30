@@ -62,15 +62,25 @@ export const SECTION_SEQUENCE: SectionSpec[] = [
 // appointmentAt = now), and each section after the first asks the ONE arbiter at delivery whether to send it now or
 // hold it a bounded time — deliverDueSections → arbitrateSectionDelivery (below), arbitrateFollowUp in
 // lib/ai-isa/followup-arbiter.ts. A known appointment still bounds the plan (the seller's own date is a service date).
+// WAVE 157 (lane 157M.1): that no-appointment mode is now SAID rather than smuggled — a caller with no appointment passes
+// `appointmentAt: null` (materializePresentationSections / attachChapterReelsToSections below), and the planner returns
+// exactly what it returned before for "appointmentAt = now": every section due now, the arbiter spacing them at delivery.
 
 export interface PlanInput {
   presentationId: string
   brokerageId:    string
   contactId?:     string | null
-  appointmentAt:  string | Date
+  /** The BOOKED appointment — the real horizon. null = no appointment on file → the follow-up arbiter spaces the parts. */
+  appointmentAt:  string | Date | null
   now?:           Date
   sections?:      SectionSpec[]
   bufferHoursBeforeAppt?: number
+  /**
+   * The least time between two planned touches. Default 12 h — the platform fatigue floor the delivery arbiter already
+   * enforces on its fallback (lib/ai-isa/followup-policy.ts guardrails.minHoursBetweenTouches), so the plan never asks it
+   * for something it would then refuse.
+   */
+  minSpacingHours?: number
   channel?:       "email" | "portal" | "both"
   /** Market narrative (price-free) merged into the CMA section. */
   marketNarrative?: string | null
@@ -86,38 +96,123 @@ export interface PlannedSection {
   body:            Record<string, unknown>
   channel:         "email" | "portal" | "both"
   price_withheld:  true
-  status:          "scheduled"
+  /** 'scheduled' = a planned touch the drip delivers; 'pending' = kept on the plan but NOT sent (no runway for it). */
+  status:          "scheduled" | "pending"
   scheduled_for:   string
 }
 
 /**
- * Pure: plan the seller-safe sections + their drip schedule. Sections are
- * spread evenly between `now` and `appointmentAt - buffer` so the last lands
- * comfortably before the meeting. If the appointment is too soon (or past),
- * everything is scheduled immediately. Every body is scrubbed of price keys.
+ * Which canonical sections matter most when the runway is SHORT (a short-notice exception, or a late confirmation): who
+ * the agent is, what the meeting will be like, how the home will be marketed, the local market — before the case studies,
+ * the strategy talk and the (market-only) CMA, which the agent covers in person anyway. A section not named here (an
+ * overflow chapter reel) ranks after all of them. The CHOICE of how many is the runway's; the TIMING of each chosen touch
+ * is still the delivery arbiter's (deliverDueSections → arbitrateSectionDelivery), which may hold or space it further.
+ */
+const SHORT_RUNWAY_SECTION_PRIORITY: readonly string[] = ["intro", "process", "marketing", "market", "credibility", "closing", "cma"]
+
+export type SectionRunwayMode = "full" | "condensed" | "arbiter" | "appointment_passed"
+
+export interface SectionRunway {
+  mode: SectionRunwayMode
+  /** Hours between now and (appointment − buffer); null with no appointment. */
+  runwayHours: number | null
+  /** How many touches the runway carries at the minimum spacing (all of them in arbiter / full mode). */
+  capacity: number
+  /** section_keys planned as 'scheduled', in drip order. */
+  scheduledKeys: string[]
+  /** section_keys kept on the plan as 'pending' — not sent, because there is no runway for them. */
+  withheldKeys: string[]
+  /** True only when every section is scheduled across a real booked runway. Never true for a condensed plan. */
+  fullProgramme: boolean
+}
+
+/**
+ * PURE — how a plan fits the REAL runway. THE RULE (wave 157 owner ruling 4 + the confirmed defect): touches are spaced
+ * across booking → (appointment − buffer); never more of them than the runway carries at the minimum spacing; never every
+ * section on the booking timestamp. Measured at base 968ce599: an appointment inside the buffer made ALL seven sections
+ * due at `now` (the "immediate drip" a simulator asserted as expected) — seven emails in one tick.
+ *   · no appointment (null)          → 'arbiter': every section due now, spaced by the delivery arbiter (wave-150 ruling);
+ *   · appointment already passed     → nothing scheduled;
+ *   · runway ≥ N × spacing           → 'full': all N, evenly spread (byte-identical to the pre-wave plan);
+ *   · shorter                        → 'condensed': floor(runway / spacing) of them (at least ONE while the meeting is
+ *                                      still ahead), chosen by SHORT_RUNWAY_SECTION_PRIORITY; the rest 'pending'.
+ */
+export function describeSectionRunway(input: Pick<PlanInput, "appointmentAt" | "now" | "sections" | "bufferHoursBeforeAppt" | "minSpacingHours">): SectionRunway {
+  const sections = input.sections ?? SECTION_SEQUENCE
+  const keys = sections.map((s) => s.key)
+  const N = sections.length
+  if (input.appointmentAt === null || input.appointmentAt === undefined) {
+    return { mode: "arbiter", runwayHours: null, capacity: N, scheduledKeys: keys, withheldKeys: [], fullProgramme: false }
+  }
+  const now = input.now ?? new Date()
+  const apptMs = new Date(input.appointmentAt).getTime()
+  if (!Number.isFinite(apptMs)) {
+    // An unreadable date is not an appointment — the arbiter mode, said.
+    return { mode: "arbiter", runwayHours: null, capacity: N, scheduledKeys: keys, withheldKeys: [], fullProgramme: false }
+  }
+  if (apptMs <= now.getTime()) {
+    return { mode: "appointment_passed", runwayHours: 0, capacity: 0, scheduledKeys: [], withheldKeys: keys, fullProgramme: false }
+  }
+  const bufferMs = (input.bufferHoursBeforeAppt ?? 12) * 3_600_000
+  const spacingMs = Math.max(1, (input.minSpacingHours ?? 12)) * 3_600_000
+  const windowMs = apptMs - bufferMs - now.getTime()
+  const runwayHours = Math.max(0, Math.round((windowMs / 3_600_000) * 10) / 10)
+  const capacity = windowMs <= 0 ? 1 : Math.max(1, Math.min(N, Math.floor(windowMs / spacingMs)))
+  if (capacity >= N) return { mode: "full", runwayHours, capacity: N, scheduledKeys: keys, withheldKeys: [], fullProgramme: true }
+  const rank = (k: string) => { const r = SHORT_RUNWAY_SECTION_PRIORITY.indexOf(k); return r < 0 ? SHORT_RUNWAY_SECTION_PRIORITY.length : r }
+  const chosen = new Set(keys.map((k, i) => ({ k, i })).sort((a, b) => rank(a.k) - rank(b.k) || a.i - b.i).slice(0, capacity).map((x) => x.k))
+  return {
+    mode: "condensed", runwayHours, capacity,
+    scheduledKeys: keys.filter((k) => chosen.has(k)),
+    withheldKeys: keys.filter((k) => !chosen.has(k)),
+    fullProgramme: false,
+  }
+}
+
+/**
+ * Pure: plan the seller-safe sections + their drip schedule across the REAL runway (describeSectionRunway is the rule).
+ * The scheduled touches are spread evenly between `now` and `appointmentAt - buffer` so the last lands comfortably before
+ * the meeting; a touch the runway cannot carry is kept as a 'pending' row naming why, never sent and never crammed onto
+ * the booking timestamp. With no appointment every section is due now and the delivery arbiter spaces them. Every body
+ * is scrubbed of price keys.
  */
 export function planPresentationSections(input: PlanInput): PlannedSection[] {
   const sections = input.sections ?? SECTION_SEQUENCE
   const now = input.now ?? new Date()
-  const appt = new Date(input.appointmentAt)
-  const bufferMs = (input.bufferHoursBeforeAppt ?? 12) * 3_600_000
   const channel = input.channel ?? "both"
-  const N = sections.length
-
-  const endMs = (Number.isFinite(appt.getTime()) ? appt.getTime() : now.getTime()) - bufferMs
-  const windowMs = endMs - now.getTime()
+  const runway = describeSectionRunway({ ...input, now, sections })
+  const bufferMs = (input.bufferHoursBeforeAppt ?? 12) * 3_600_000
+  const apptMs = input.appointmentAt === null || input.appointmentAt === undefined ? NaN : new Date(input.appointmentAt).getTime()
+  const windowMs = Number.isFinite(apptMs) ? apptMs - bufferMs - now.getTime() : 0
+  const k = runway.scheduledKeys.length
+  // The withheld rows carry the moment they would have been needed by — the meeting's buffer edge (or now, if passed).
+  const withheldAt = Number.isFinite(apptMs) ? Math.max(now.getTime(), apptMs - bufferMs) : now.getTime()
 
   return sections.map((s, i) => {
-    const fraction = (i + 1) / N
-    const at = windowMs > 0 ? now.getTime() + fraction * windowMs : now.getTime()
+    const slot = runway.scheduledKeys.indexOf(s.key)
+    const scheduled = slot >= 0
+    const at = !scheduled
+      ? withheldAt
+      : runway.mode === "arbiter" || windowMs <= 0
+        ? now.getTime()
+        : now.getTime() + ((slot + 1) / k) * windowMs
     // Merge the market narrative into the CMA section, then scrub any price keys.
     // The narrative is FREE TEXT (often AI-written) — the key scrub cannot see a
     // number inside it, so it goes through the text redactor first (wired
     // 2026-09-03; it used to land verbatim).
     const narrative = input.marketNarrative ? redactPriceAmounts(input.marketNarrative) : null
-    const rawBody = s.key === "cma" && narrative
+    const merged = s.key === "cma" && narrative
       ? { ...s.body, market_narrative: narrative }
       : s.body
+    // A condensed or withheld plan SAYS so on the row (the full plan's bodies are unchanged).
+    const rawBody = runway.mode === "condensed" || runway.mode === "appointment_passed"
+      ? {
+          ...merged,
+          plan: scheduled
+            ? { state: "scheduled", programme: runway.mode, runway_hours: runway.runwayHours }
+            : { state: "not_in_runway", programme: runway.mode, runway_hours: runway.runwayHours, reason: runway.mode === "appointment_passed" ? "the appointment has already passed" : `only ${runway.capacity} touch(es) fit the ${runway.runwayHours}h before the meeting` },
+        }
+      : merged
     return {
       presentation_id: input.presentationId,
       brokerage_id:    input.brokerageId,
@@ -128,10 +223,129 @@ export function planPresentationSections(input: PlanInput): PlannedSection[] {
       body:            scrubSuggestedPriceKeys(rawBody) as Record<string, unknown>,
       channel,
       price_withheld:  true as const,
-      status:          "scheduled" as const,
+      status:          scheduled ? ("scheduled" as const) : ("pending" as const),
       scheduled_for:   new Date(at).toISOString(),
     }
   })
+}
+
+/** The plan-state a section row carries on body.plan: "scheduled" | "not_in_runway" | "withdrawn_cancelled" (one vocabulary, §6). */
+function sectionPlanState(body: Record<string, unknown> | null | undefined): string | null {
+  const p = body && typeof body === "object" ? (body as Record<string, unknown>).plan : null
+  return p && typeof p === "object" ? String((p as Record<string, unknown>).state ?? "") || null : null
+}
+
+export interface ReplanResult {
+  ok: boolean
+  /** Outstanding rows re-planned onto the new runway. */
+  replanned: number
+  /** Rows already sent (delivered / viewed / failed) — receipts kept exactly as they were. */
+  preserved: number
+  /** Of the replanned rows, how many the new runway could not carry ('pending'). */
+  withheld: number
+  runway: SectionRunway | null
+  error?: string
+}
+
+/**
+ * RESCHEDULE (wave 157 owner ruling 6, F5 / W157-50): re-plan ONLY the outstanding sections of a presentation onto the
+ * new appointment. A section already sent keeps its row, its delivered_at and its email receipt untouched; a section
+ * withdrawn by a cancellation stays withdrawn; everything still waiting ('scheduled', or 'pending' for want of runway) is
+ * planned again by THE planner across the new runway. Nothing is generated, bought or sent here — no CMA, no email, no
+ * postal order. Also moves listing_presentations.appointment_at so the delivery arbiter reads the new date.
+ */
+export async function replanOutstandingSections(
+  presentationId: string,
+  appointmentAt: string,
+  client?: ReturnType<typeof createServiceClient>,
+  opts: { now?: Date } = {},
+): Promise<ReplanResult> {
+  const supabase = client ?? createServiceClient()
+  const now = opts.now ?? new Date()
+  const { data: pres, error: presErr } = await supabase
+    .from("listing_presentations").select("id, brokerage_id, contact_id").eq("id", presentationId).maybeSingle()
+  if (presErr) return { ok: false, replanned: 0, preserved: 0, withheld: 0, runway: null, error: presErr.message }
+  if (!pres?.brokerage_id) return { ok: false, replanned: 0, preserved: 0, withheld: 0, runway: null, error: "presentation not found" }
+
+  const { data: rows, error: rowErr } = await supabase
+    .from("presentation_sections")
+    .select("id, section_key, section_order, title, body, status, channel")
+    .eq("presentation_id", presentationId)
+    .order("section_order")
+  if (rowErr) return { ok: false, replanned: 0, preserved: 0, withheld: 0, runway: null, error: rowErr.message }
+  type Row = { id: string; section_key: string; section_order: number; title: string | null; body: Record<string, unknown> | null; status: string; channel: string | null }
+  const all = (rows ?? []) as Row[]
+  const outstanding = all.filter((r) => (r.status === "scheduled" || r.status === "pending") && sectionPlanState(r.body) !== "withdrawn_cancelled")
+  const preserved = all.length - outstanding.length
+
+  const { error: apptErr } = await supabase.from("listing_presentations").update({ appointment_at: new Date(appointmentAt).toISOString() }).eq("id", presentationId)
+  if (apptErr) return { ok: false, replanned: 0, preserved, withheld: 0, runway: null, error: `appointment date not moved: ${apptErr.message}` }
+  if (outstanding.length === 0) return { ok: true, replanned: 0, preserved, withheld: 0, runway: null }
+
+  const specs: SectionSpec[] = outstanding.map((r) => {
+    const { plan: _drop, ...body } = (r.body ?? {}) as Record<string, unknown>
+    return { key: r.section_key, title: r.title ?? r.section_key, body }
+  })
+  const runway = describeSectionRunway({ appointmentAt, now, sections: specs })
+  const planned = planPresentationSections({ presentationId, brokerageId: pres.brokerage_id, contactId: pres.contact_id ?? null, appointmentAt, now, sections: specs })
+
+  let replanned = 0
+  let withheld = 0
+  for (let i = 0; i < outstanding.length; i++) {
+    const r = outstanding[i]
+    const p = planned[i]
+    const { data: upd, error: updErr } = await supabase
+      .from("presentation_sections")
+      .update({ status: p.status, scheduled_for: p.scheduled_for, body: p.body })
+      .eq("id", r.id)
+      .in("status", ["scheduled", "pending"])
+      .select("id")
+    if (updErr) return { ok: false, replanned, preserved, withheld, runway, error: `section ${r.id} not re-planned: ${updErr.message}` }
+    // A row that left 'scheduled'/'pending' between the read and this write was SENT in between — it is preserved, not counted.
+    if (Array.isArray(upd) && upd.length === 1) { replanned++; if (p.status === "pending") withheld++ }
+  }
+  return { ok: true, replanned, preserved, withheld, runway }
+}
+
+export interface WithdrawResult { ok: boolean; withdrawn: number; preserved: number; error?: string }
+
+/**
+ * CANCEL (wave 157 owner ruling 6, F6 / W157-50): every outstanding section of the presentation leaves the drip — it
+ * becomes 'pending' with body.plan.state = 'withdrawn_cancelled' and the reason, so deliverDueSections (which reads only
+ * 'scheduled') never sends it, the row still exists for the record, and a later reschedule does not resurrect it. Already
+ * sent sections are untouched. Counted with .select() — a cancellation that matched nothing is said, not assumed.
+ */
+export async function withdrawOutstandingSections(
+  presentationId: string,
+  reason: string,
+  client?: ReturnType<typeof createServiceClient>,
+  opts: { now?: Date } = {},
+): Promise<WithdrawResult> {
+  const supabase = client ?? createServiceClient()
+  const now = opts.now ?? new Date()
+  const { data: rows, error } = await supabase
+    .from("presentation_sections")
+    .select("id, body, status")
+    .eq("presentation_id", presentationId)
+  if (error) return { ok: false, withdrawn: 0, preserved: 0, error: error.message }
+  type Row = { id: string; body: Record<string, unknown> | null; status: string }
+  const all = (rows ?? []) as Row[]
+  let withdrawn = 0
+  let preserved = 0
+  for (const r of all) {
+    if (!(r.status === "scheduled" || r.status === "pending") || sectionPlanState(r.body) === "withdrawn_cancelled") { preserved++; continue }
+    const body = { ...(r.body ?? {}), plan: { state: "withdrawn_cancelled", reason, withdrawn_at: now.toISOString() } }
+    const { data: upd, error: updErr } = await supabase
+      .from("presentation_sections")
+      .update({ status: "pending", body })
+      .eq("id", r.id)
+      .in("status", ["scheduled", "pending"])
+      .select("id")
+    if (updErr) return { ok: false, withdrawn, preserved, error: `section ${r.id} not withdrawn: ${updErr.message}` }
+    if (Array.isArray(upd) && upd.length === 1) withdrawn++
+    else preserved++
+  }
+  return { ok: true, withdrawn, preserved }
 }
 
 // ── Chapter reels ↔ sections (pure) ─────────────────────────────────────────
@@ -445,7 +659,9 @@ export interface MaterializeOpts {
 /**
  * Read a listing_presentations row, plan its sections, and insert them.
  * Idempotent on (presentation_id, section_key). Schedules against the
- * presentation's appointment_at (falls back to a 5-day window from now).
+ * presentation's appointment_at — the real runway. With no appointment_at there is no invented window: the planner's
+ * 'arbiter' mode makes every section due now and the delivery arbiter spaces them (wave 157: the stale "5-day window"
+ * note this line carried described a fallback retired in wave 150).
  */
 export async function materializePresentationSections(
   presentationId: string,
@@ -473,8 +689,9 @@ export async function materializePresentationSections(
 
   const brokerageId = presRow.brokerage_id as string
 
-  // No appointment on file → no invented window: every section is due now and the arbiter spaces them at delivery.
-  const appointmentAt = pres.appointment_at ?? new Date().toISOString()
+  // No appointment on file → no invented window: null is the planner's 'arbiter' mode (every section due now, spaced by the
+  // arbiter at delivery). A booked appointment is the real horizon, and a short one is condensed, never blasted.
+  const appointmentAt = pres.appointment_at ?? null
   const planned = planPresentationSections({
     presentationId,
     brokerageId,
@@ -619,7 +836,7 @@ export async function attachChapterReelsToSections(
   // the SAME now→appointment window. One timetable, no second scheduler.
   const overflow = plan.filter((a) => a.isNewSection)
   if (overflow.length) {
-    const appointmentAt = pres.appointment_at ?? new Date().toISOString()
+    const appointmentAt = pres.appointment_at ?? null
     const planned = planPresentationSections({
       presentationId,
       brokerageId: pres.brokerage_id,
