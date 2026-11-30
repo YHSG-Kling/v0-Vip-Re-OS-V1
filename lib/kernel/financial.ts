@@ -1064,91 +1064,10 @@ export async function markCommissionPaid(
       advance = gate.advance ? gate.reason : null
     }
 
-    // Update status. THIS IS THE PAYOUT RECORD. A refused write here previously
-    // returned success, and the splits ledger and the seven-year deal stamp were
-    // then mirrored to 'paid' against a row still reading 'pending'.
-    const { error: payError } = await supabase
-      .from("agent_commissions")
-      .update({
-        status: newStatus, paid_at: paidAt, payment_method: method ?? null,
-        // Wave 142 (142C): the payout instruction is INITIATED at latest when it is RECORDED. The stamp is
-        // written only when the row carries the column (select("*") above returns every live column), so
-        // this never names an absent column before m787 is applied — PGRST204 would refuse the whole payout.
-        ...("payment_initiated_at" in (commission as Record<string, unknown>)
-          ? { payment_initiated_at: (commission as { payment_initiated_at?: string | null }).payment_initiated_at ?? paidAt }
-          : {}),
-      })
-      .eq("id", commissionId)
-    if (payError) {
-      return { success: false, error: `Could not mark the commission paid: ${payError.message}` }
-    }
-
-    if (advance) await recordPayoutAdvance(supabase, { commission: commission as Record<string, unknown>, brokerageId, userId: ctx.userId, reason: advance })
-
-    // Mirror onto the splits ledger (same lifecycle, keyed by commission_id).
-    await sentinelWrite(supabase, supabase.from("commission_splits").update({ status: "paid", paid_at: paidAt, updated_at: paidAt }).eq("commission_id", commissionId), { table: "commission_splits", flow: "commission_splits_mirror_paid", brokerageId: brokerageId, reason: "mirror of agent_commissions (already paid, the source of truth); the tracking-drift reaper heals a single-sided miss — ledgered so the miss is visible" })
-
-    // Mirror onto the DEAL STAMP (transaction_commissions) — the record real-estate
-    // retention keeps for seven years. Paying the agent here without stamping the
-    // deal leaves that record saying "pending" forever, which is a false record.
-    await syncAgentLedgerToStamp(supabase, {
-      transaction_id: (commission as { transaction_id?: string | null }).transaction_id ?? null,
-      agent_id:       (commission as { agent_id: string }).agent_id,
-      status:         newStatus,
-      paid_at:        paidAt,
-    })
-
-    // Emit lifecycle event
-    await sentinelWrite(supabase, import("@/lib/kernel/emit").then((k) => k.emitKernelEvent({
-        brokerageId: brokerageId, // NOT NULL (pass 5)
-        entityType: "agent_commission",
-        entityId:   commissionId,
-        event:  KernelEvent.COMMISSION_PAID,
-        metadata:    { oldStatus, newStatus, paidAt, method },
-        createdAt:  paidAt,
-        auditOnly: true,
-      }).then(k.asWriteResult)), { table: "lifecycle_events", flow: "commission_paid_echo", brokerageId: brokerageId, reason: "lifecycle echo after the payout record landed" })
-
-    // TOMBSTONE (wave 143, lane 143C) — the payout-time write to agent_cap_tracking.cap_paid_to_date is GONE. It was a
-    // SECOND writer of a ledger the calculation already advanced, and a wrong one on three counts: (1) the cap ledger
-    // counts what the BROKERAGE collected from the agent (stage 07's amountTowardsCap), and this added the AGENT's
-    // commission (agent_commissions.agent_commission, the generated gross x split) — a different quantity; (2) stage 11
-    // had ALREADY advanced the ledger at calculation, so every payout counted the deal twice; (3) the update filtered
-    // on agent + brokerage only — not on the anniversary window — so it moved EVERY window the agent has ever had.
-    // Net effect: a cap reached early, the brokerage collecting less than its agreement, caused by recording a payment.
-    // SURVIVOR: lib/commission/waterfall/11-validate-persist.ts:473 (the `Update cap tracking` block, one row by id, window
-    // = the deal's, amountTowardsCap). Nothing is merged onto it: the payout-time write held no behaviour the
-    // calculation-time write lacks.
-
-    // THE ONE LOCK AT DISBURSEMENT — the earnings record is now paid; lock the LEDGER (commissions +
-    // commission_distributions) for the same transaction in the same step, so the two trackings
-    // converge on 'paid' at the real disbursement event, never at close. Best-effort — never fails the
-    // payout; the tracking-drift reaper heals any single-sided miss.
-    try {
-      const transactionId = (commission as { transaction_id?: string | null }).transaction_id ?? null
-      if (transactionId) {
-        const { reconcileCommissionDisbursement } = await import("@/lib/commission/reconcile-tracking")
-        await reconcileCommissionDisbursement(supabase, {
-          transactionId,
-          brokerageId,
-          actorUserId: ctx.userId,
-          paidAt,
-        })
-      }
-    } catch { /* ledger lock is best-effort; the reaper reconciles any miss */ }
-
-    // LIFETIME CONVERSION HELD FOR THIS PAYOUT? (wave 142, lane 142C; owner: "CLOSED / PAYOUT PENDING
-    // until payout verified where rules require"). A tenant whose policy holds the customer's lifetime
-    // conversion until the agent is paid releases it HERE, through the ONE writer the close path uses
-    // (lib/kernel/lifetime-conversion.ts) — idempotent, so a convert-at-close tenant is a no-op.
-    try {
-      const transactionId = (commission as { transaction_id?: string | null }).transaction_id ?? null
-      if (transactionId) {
-        const { releaseLifetimeConversionOnPayout } = await import("@/lib/kernel/lifetime-conversion")
-        const released = await releaseLifetimeConversionOnPayout(supabase, { brokerageId, transactionId, actorUserId: ctx.userId })
-        for (const e of released.promotion?.errors ?? []) console.error(`[financial] lifetime release after payout: ${e}`)
-      }
-    } catch (e) { console.error("[financial] lifetime release after payout failed:", e instanceof Error ? e.message : String(e)) }
+    // THE ONE PAYOUT TAIL (wave 157, lane 157F): the record + every consequence of it, shared with the settlement ledger's attested
+    // door so a commission paid through either door leaves the same downstream state.
+    const tail = await recordCommissionPaidTail(supabase, { commission: commission as Record<string, unknown>, commissionId, brokerageId, actorUserId: ctx.userId, paidAt, method: method ?? null, advance })
+    if (!tail.ok) return { success: false, error: tail.error }
 
     return {
       success: true,
@@ -1278,6 +1197,111 @@ async function loadPayoutGateInputs(
   const tx = (txRes.data ?? null) as { status?: string | null; stage?: string | null } | null
   const closedVerified = !!tx && (tx.status === "closed" || tx.status === "funded" || tx.stage === "CLOSED")
   return { ok: true, timing: verdict.timing, cda: (cdaRes.data ?? null) as { status?: string | null; broker_approved_at?: string | null; sent_to_title_at?: string | null } | null, closedVerified }
+}
+
+/**
+ * THE ONE PAYOUT TAIL (wave 157, lane 157F — owner law "one canonical path"). Everything that follows the decision to record a
+ * commission as paid: the agent_commissions record (status, paid_at, payment_method, payment_initiated_at), the advance evidence,
+ * the commission_splits mirror, the seven-year transaction stamp, the COMMISSION_PAID echo, the disbursement lock over the ledger
+ * (reconcileCommissionDisbursement → payment-tracker sweep + YTD), and the lifetime-conversion release. Called by markCommissionPaid
+ * (after ITS gates: finance roster, transition, team-paid route, release gate) and by lib/commission/settlement-ledger.ts when an
+ * attested payment completes the producing agent's FINAL leg (after ITS gates: the payer's authority + the release gate) — so the
+ * paid state, the stamp, YTD and the lifetime release are identical whichever door recorded it.
+ */
+export async function recordCommissionPaidTail(
+  supabase: ReturnType<typeof createServiceClient>,
+  args: { commission: Record<string, unknown>; commissionId: string; brokerageId: string; actorUserId: string; paidAt: string; method: string | null; advance: string | null },
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const { commission, commissionId, brokerageId, actorUserId, paidAt, method, advance } = args
+  const oldStatus = commission.status as string
+  const newStatus = "paid"
+    // Update status. THIS IS THE PAYOUT RECORD. A refused write here previously
+    // returned success, and the splits ledger and the seven-year deal stamp were
+    // then mirrored to 'paid' against a row still reading 'pending'.
+    const { error: payError } = await supabase
+      .from("agent_commissions")
+      .update({
+        status: newStatus, paid_at: paidAt, payment_method: method ?? null,
+        // Wave 142 (142C): the payout instruction is INITIATED at latest when it is RECORDED. The stamp is
+        // written only when the row carries the column (select("*") above returns every live column), so
+        // this never names an absent column before m787 is applied — PGRST204 would refuse the whole payout.
+        ...("payment_initiated_at" in (commission as Record<string, unknown>)
+          ? { payment_initiated_at: (commission as { payment_initiated_at?: string | null }).payment_initiated_at ?? paidAt }
+          : {}),
+      })
+      .eq("id", commissionId)
+    if (payError) {
+      return { ok: false, error: `Could not mark the commission paid: ${payError.message}` }
+    }
+
+    if (advance) await recordPayoutAdvance(supabase, { commission: commission as Record<string, unknown>, brokerageId, userId: actorUserId, reason: advance })
+
+    // Mirror onto the splits ledger (same lifecycle, keyed by commission_id).
+    await sentinelWrite(supabase, supabase.from("commission_splits").update({ status: "paid", paid_at: paidAt, updated_at: paidAt }).eq("commission_id", commissionId), { table: "commission_splits", flow: "commission_splits_mirror_paid", brokerageId: brokerageId, reason: "mirror of agent_commissions (already paid, the source of truth); the tracking-drift reaper heals a single-sided miss — ledgered so the miss is visible" })
+
+    // Mirror onto the DEAL STAMP (transaction_commissions) — the record real-estate
+    // retention keeps for seven years. Paying the agent here without stamping the
+    // deal leaves that record saying "pending" forever, which is a false record.
+    await syncAgentLedgerToStamp(supabase, {
+      transaction_id: (commission as { transaction_id?: string | null }).transaction_id ?? null,
+      agent_id:       (commission as { agent_id: string }).agent_id,
+      status:         newStatus,
+      paid_at:        paidAt,
+    })
+
+    // Emit lifecycle event
+    await sentinelWrite(supabase, import("@/lib/kernel/emit").then((k) => k.emitKernelEvent({
+        brokerageId: brokerageId, // NOT NULL (pass 5)
+        entityType: "agent_commission",
+        entityId:   commissionId,
+        event:  KernelEvent.COMMISSION_PAID,
+        metadata:    { oldStatus, newStatus, paidAt, method },
+        createdAt:  paidAt,
+        auditOnly: true,
+      }).then(k.asWriteResult)), { table: "lifecycle_events", flow: "commission_paid_echo", brokerageId: brokerageId, reason: "lifecycle echo after the payout record landed" })
+
+    // TOMBSTONE (wave 143, lane 143C) — the payout-time write to agent_cap_tracking.cap_paid_to_date is GONE. It was a
+    // SECOND writer of a ledger the calculation already advanced, and a wrong one on three counts: (1) the cap ledger
+    // counts what the BROKERAGE collected from the agent (stage 07's amountTowardsCap), and this added the AGENT's
+    // commission (agent_commissions.agent_commission, the generated gross x split) — a different quantity; (2) stage 11
+    // had ALREADY advanced the ledger at calculation, so every payout counted the deal twice; (3) the update filtered
+    // on agent + brokerage only — not on the anniversary window — so it moved EVERY window the agent has ever had.
+    // Net effect: a cap reached early, the brokerage collecting less than its agreement, caused by recording a payment.
+    // SURVIVOR: lib/commission/waterfall/11-validate-persist.ts:473 (the `Update cap tracking` block, one row by id, window
+    // = the deal's, amountTowardsCap). Nothing is merged onto it: the payout-time write held no behaviour the
+    // calculation-time write lacks.
+
+    // THE ONE LOCK AT DISBURSEMENT — the earnings record is now paid; lock the LEDGER (commissions +
+    // commission_distributions) for the same transaction in the same step, so the two trackings
+    // converge on 'paid' at the real disbursement event, never at close. Best-effort — never fails the
+    // payout; the tracking-drift reaper heals any single-sided miss.
+    try {
+      const transactionId = (commission as { transaction_id?: string | null }).transaction_id ?? null
+      if (transactionId) {
+        const { reconcileCommissionDisbursement } = await import("@/lib/commission/reconcile-tracking")
+        await reconcileCommissionDisbursement(supabase, {
+          transactionId,
+          brokerageId,
+          actorUserId: actorUserId,
+          paidAt,
+        })
+      }
+    } catch { /* ledger lock is best-effort; the reaper reconciles any miss */ }
+
+    // LIFETIME CONVERSION HELD FOR THIS PAYOUT? (wave 142, lane 142C; owner: "CLOSED / PAYOUT PENDING
+    // until payout verified where rules require"). A tenant whose policy holds the customer's lifetime
+    // conversion until the agent is paid releases it HERE, through the ONE writer the close path uses
+    // (lib/kernel/lifetime-conversion.ts) — idempotent, so a convert-at-close tenant is a no-op.
+    try {
+      const transactionId = (commission as { transaction_id?: string | null }).transaction_id ?? null
+      if (transactionId) {
+        const { releaseLifetimeConversionOnPayout } = await import("@/lib/kernel/lifetime-conversion")
+        const released = await releaseLifetimeConversionOnPayout(supabase, { brokerageId, transactionId, actorUserId: actorUserId })
+        for (const e of released.promotion?.errors ?? []) console.error(`[financial] lifetime release after payout: ${e}`)
+      }
+    } catch (e) { console.error("[financial] lifetime release after payout failed:", e instanceof Error ? e.message : String(e)) }
+
+  return { ok: true }
 }
 
 /**
@@ -2271,16 +2295,28 @@ export interface CorrectCommissionDistributionInput {
   kind: DistributionCorrectionKind
   correctedAmount?: number | null
   reason: string
+  /**
+   * WAVE 157 (lane 157F; owner ruling 5 "a reversal restores unpaid obligations without creating double credits"). A RETURNED
+   * PAYMENT (returned ACH, voided check, reversed payroll) is not a change of the amount owed — the plain reversal / adjustment
+   * kinds cannot express it: every correction row they write is POSTED ('paid', see the insert below), so a reversal would say
+   * "not owed" and an adjustment would say "owed and already paid". This additive branch writes the PAIR the ledger needs: a
+   * posted reversal of what was posted (net posted-paid → 0) and an OPEN adjustment of the same amount (status 'pending') — the
+   * line is owed again, payable by the existing sweeps, and the summary amount is unchanged. No cap move and no residual cascade
+   * (the amount did not change). The producing agent's earnings record re-opens (paid → approved) with its stamp, splits mirror and
+   * YTD. Idempotent on `reference` (a replay writes nothing). `payerTeamId`: the lead of the paying team may reverse its own payment.
+   */
+  returnedPayment?: { reference: string; payerTeamId?: string | null } | null
 }
 
 export async function correctCommissionDistribution(
   input: CorrectCommissionDistributionInput,
 ): Promise<KernelFinancialResult<{ correctionId: string; amount: number; netAfter: number; summaries: CommissionSummaryRestamp; capLedger?: CapLedgerMove }>> {
   const { ctx, distributionId, kind } = input
+  if (!ctx.brokerageId) return { success: false, error: "Missing brokerage context" }
+  if (input.returnedPayment) return reopenReturnedPayment(input as CorrectCommissionDistributionInput & { returnedPayment: { reference: string; payerTeamId?: string | null } })
   if (!isBrokerageFinanceAdmin({ user_type: ctx.userType, is_tenant_principal: ctx.isTenantPrincipal })) {
     return { success: false, error: "Only the brokerage's finance admins can correct a posted commission entry." }
   }
-  if (!ctx.brokerageId) return { success: false, error: "Missing brokerage context" }
   const supabase = createServiceClient()
   try {
     const { data: original, error: readErr } = await supabase
@@ -2375,6 +2411,110 @@ export async function correctCommissionDistribution(
       success: true,
       data: { correctionId: (inserted[0] as { id: string }).id, amount: plan.amount, netAfter: plan.netAfter, summaries: restamp, capLedger },
     }
+  } catch (error) {
+    return { success: false, error: error instanceof Error ? error.message : String(error) }
+  }
+}
+
+/** The returned-payment branch of correctCommissionDistribution (see `returnedPayment` on its input). Module-private. */
+async function reopenReturnedPayment(
+  input: CorrectCommissionDistributionInput & { returnedPayment: { reference: string; payerTeamId?: string | null } },
+): Promise<KernelFinancialResult<{ correctionId: string; amount: number; netAfter: number; summaries: CommissionSummaryRestamp; capLedger?: CapLedgerMove }>> {
+  const { ctx, distributionId } = input
+  const brokerageId = ctx.brokerageId
+  const reason = String(input.reason ?? "").trim()
+  if (reason.length < 5) return { success: false, error: "reason_required: say why the payment came back" }
+  const ref = String(input.returnedPayment.reference ?? "").trim()
+  if (!ref) return { success: false, error: "reference_required: name the payment that came back" }
+  const supabase = createServiceClient()
+  try {
+    const { data: original, error: readErr } = await supabase
+      .from("commission_distributions")
+      .select("id, brokerage_id, transaction_id, commission_id, agent_id, team_id, rule_id, distribution_type, source_of_funds, cap_status, status, entry_type, calculated_amount")
+      .eq("id", distributionId)
+      .eq("brokerage_id", brokerageId)
+      .maybeSingle()
+    if (readErr) return { success: false, error: `Could not read the entry: ${readErr.message}` }
+    if (!original) return { success: false, error: "Commission entry not found" }
+    const o = original as Record<string, unknown>
+    // AUTHORITY: the brokerage's finance roster, or the lead of the team that made the payment (the teams.team_lead_id FACT) for a
+    // line of that team (the line's team, or its agent's team).
+    if (!isBrokerageFinanceAdmin({ user_type: ctx.userType, is_tenant_principal: ctx.isTenantPrincipal })) {
+      const teamId = input.returnedPayment.payerTeamId ?? null
+      if (!teamId) return { success: false, error: "Only the brokerage's finance admins, or the lead of the team that paid, can record a returned payment." }
+      const { data: team, error: tErr } = await supabase.from("teams").select("id").eq("id", teamId).eq("brokerage_id", brokerageId).eq("team_lead_id", ctx.userId).maybeSingle()
+      if (tErr) return { success: false, error: `Could not read the team: ${tErr.message}` }
+      let onTeam = !!team && o.team_id === teamId
+      if (team && !onTeam && o.agent_id) {
+        const { data: ag, error: aErr } = await supabase.from("agents").select("team_id").eq("id", o.agent_id as string).eq("brokerage_id", brokerageId).maybeSingle()
+        if (aErr) return { success: false, error: `Could not read the agent: ${aErr.message}` }
+        onTeam = (ag as { team_id?: string | null } | null)?.team_id === teamId
+      }
+      if (!onTeam) return { success: false, error: "Only the brokerage's finance admins, or the lead of the team that paid, can record a returned payment." }
+    }
+    if ((o.entry_type ?? "entry") !== "entry") return { success: false, error: "A returned payment re-opens the original entry, not a correction row." }
+    const tag = `returned payment ${ref}`
+    const { data: corrections, error: cErr } = await supabase
+      .from("commission_distributions")
+      .select("id, calculated_amount, status, entry_type, correction_reason")
+      .eq("adjusts_distribution_id", distributionId)
+      .eq("brokerage_id", brokerageId)
+    if (cErr) return { success: false, error: `Could not read earlier corrections: ${cErr.message}` }
+    const rows = (corrections ?? []) as Array<{ id: string; calculated_amount: number | null; status: string | null; entry_type: string | null; correction_reason: string | null }>
+    const already = rows.find((r) => r.correction_reason === tag && r.entry_type === "adjustment")
+    if (already) {
+      // IDEMPOTENT: this returned payment was already recorded — nothing new is written.
+      return { success: true, data: { correctionId: already.id, amount: Number(already.calculated_amount ?? 0), netAfter: Number(already.calculated_amount ?? 0), summaries: { agentCommissions: 0, transactionStamps: 0, skipped: "already recorded" } } }
+    }
+    const toC = (v: unknown) => Math.round(Number(v ?? 0) * 100)
+    const live = [{ status: o.status as string | null, calculated_amount: o.calculated_amount as number | null }, ...rows].filter((r) => (r.status ?? "") !== "voided")
+    const postedCents = live.filter((r) => (r.status ?? "") === "paid").reduce((t, r) => t + toC(r.calculated_amount), 0)
+    const openCents = live.filter((r) => (r.status ?? "") !== "paid").reduce((t, r) => t + toC(r.calculated_amount), 0)
+    if (postedCents <= 0 || openCents !== 0) return { success: false, error: "not_posted: this line is not paid — there is no payment to return" }
+    const amount = postedCents / 100
+    const now = new Date().toISOString()
+    const base = {
+      brokerage_id: brokerageId, transaction_id: o.transaction_id ?? null, commission_id: o.commission_id ?? null, agent_id: o.agent_id ?? null,
+      team_id: o.team_id ?? null, rule_id: o.rule_id ?? null, distribution_type: o.distribution_type, source_of_funds: o.source_of_funds ?? "brokerage",
+      cap_status: o.cap_status ?? null, calculation_type: "flat", adjusts_distribution_id: distributionId, correction_reason: tag, corrected_by: ctx.userId,
+    }
+    const { data: inserted, error: insErr } = await supabase
+      .from("commission_distributions")
+      .insert([
+        // The posted money came back: a POSTED reversal of what was posted…
+        { ...base, calculation_value: -amount, calculated_amount: -amount, status: "paid", paid_at: now, entry_type: "reversal" },
+        // …and the obligation, OWED AGAIN: an OPEN adjustment of the same amount, payable by the existing sweeps.
+        { ...base, calculation_value: amount, calculated_amount: amount, status: "pending", paid_at: null, entry_type: "adjustment" },
+      ])
+      .select("id, entry_type")
+    if (insErr) return { success: false, error: `Returned payment refused: ${insErr.message}` }
+    if (!inserted || inserted.length !== 2) return { success: false, error: `Returned payment not recorded (${inserted?.length ?? 0} rows written)` }
+    const reopenId = (inserted as Array<{ id: string; entry_type: string }>).find((r) => r.entry_type === "adjustment")!.id
+    const restamp = await restampCommissionSummaries(supabase, {
+      brokerageId, commissionId: (o.commission_id as string | null) ?? null, transactionId: (o.transaction_id as string | null) ?? null,
+      agentId: (o.agent_id as string | null) ?? null, distributionType: (o.distribution_type as string | null) ?? null,
+    })
+    if (restamp.error) console.error("[financial] returned payment posted; summary re-stamp incomplete:", restamp.error)
+    // The producing agent's EARNINGS RECORD re-opens with every mirror the payout tail moved (status, splits, stamp, YTD).
+    if (o.distribution_type === "agent" && o.commission_id) {
+      const { data: ac, error: acErr } = await supabase.from("agent_commissions").select("*").eq("id", o.commission_id as string).eq("brokerage_id", brokerageId).maybeSingle()
+      if (acErr) console.error("[financial] returned payment: earnings record unreadable:", acErr.message)
+      const acRow = (ac ?? null) as Record<string, unknown> | null
+      if (acRow && acRow.status === "paid") {
+        const { data: upd, error: updErr } = await supabase.from("agent_commissions")
+          .update({ status: "approved", paid_at: null, ...("payment_initiated_at" in acRow ? { payment_initiated_at: null } : {}), updated_at: now })
+          .eq("id", o.commission_id as string).eq("brokerage_id", brokerageId).eq("status", "paid")
+          .select("id")
+        if (updErr || (upd ?? []).length !== 1) console.error("[financial] returned payment: earnings record not re-opened:", updErr?.message ?? "0 rows")
+        else {
+          await sentinelWrite(supabase, supabase.from("commission_splits").update({ status: "approved", paid_at: null, updated_at: now }).eq("commission_id", o.commission_id as string), { table: "commission_splits", flow: "commission_splits_mirror_reopened", brokerageId, reason: "mirror of agent_commissions re-opened by a returned payment" })
+          await syncAgentLedgerToStamp(supabase, { transaction_id: (o.transaction_id as string | null) ?? null, agent_id: String(acRow.agent_id), status: "approved", paid_at: null })
+          const { syncAgentYtdStats } = await import("@/lib/commission/payment-tracker")
+          await syncAgentYtdStats(supabase, String(acRow.agent_id))
+        }
+      }
+    }
+    return { success: true, data: { correctionId: reopenId, amount, netAfter: amount, summaries: restamp } }
   } catch (error) {
     return { success: false, error: error instanceof Error ? error.message : String(error) }
   }
