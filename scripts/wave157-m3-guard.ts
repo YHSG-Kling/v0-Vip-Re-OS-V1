@@ -48,32 +48,36 @@ const src = (f: string) => { const p = join(ROOT, f); return existsSync(p) ? str
 
 // ── ids ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 const u = (p: string, n: number) => `${p}${String(n).padStart(7, "0")}-0000-4000-8000-000000000353`
-const B1 = u("b", 1), B2 = u("b", 2), B3 = u("b", 3)
+const B1 = u("b", 1), B2 = u("b", 2), B3 = u("b", 3), B4 = u("b", 4)
 const U_AGENT = u("a", 1), U_OTHER = u("a", 2), U_ADMIN = u("a", 3), A1 = u("e", 1), A_OTHER = u("e", 2)
-const C1 = u("c", 1), C2 = u("c", 2), C3 = u("c", 3), C4 = u("c", 4)
-const P1 = u("f", 1), P2 = u("f", 2), P3 = u("f", 3), P4 = u("f", 4), P5 = u("f", 5), P6 = u("f", 6), P7 = u("f", 7)
+const C1 = u("c", 1), C2 = u("c", 2), C3 = u("c", 3), C4 = u("c", 4), C5 = u("c", 5)
+const P1 = u("f", 1), P2 = u("f", 2), P3 = u("f", 3), P4 = u("f", 4), P5 = u("f", 5), P6 = u("f", 6), P7 = u("f", 7), P8 = u("f", 8)
+const CMA_A = u("4", 1), CMA_B = u("4", 2)
 const E1 = u("d", 1), E5 = u("d", 5), E6 = u("d", 6), E_X = u("d", 9)
 const V_OK = u("9", 1), V_WRONG = u("9", 2), V_LIKE = u("9", 3), V_SCRIPT = u("9", 4), V_LIKE2 = u("9", 5)
 const R_PENDING = u("8", 1), R_CARD = u("8", 2), R_FAIL = u("8", 3)
 
 // ── seams (installed BEFORE any product module loads) ─────────────────────────────────────────────────────────────────────
 const G = globalThis as any
-G.__M3 = { mem: null as MemClient | null, sends: [] as Row[], portal: 0, kitSends: 0, clock: null as Date | null, failFor: new Set<string>(), noAddress: false }
+G.__M3 = { mem: null as MemClient | null, sends: [] as Row[], portal: 0, kitSends: 0, clock: null as Date | null, failFor: new Set<string>(), noAddress: false, lapsed: new Set<string>(), deliveryRecords: [] as Row[], reelComps: [] as Row[] }
 // THE DRIP'S ONE INNER JOIN, emulated: presentation_sections ⋈ listing_presentations!inner(...) with the not-null release filter.
 function joined(mem: MemClient): MemClient {
-  const wrapB = (b: any, st: { embed: boolean; notNull: string[] }): any => new Proxy(b, {
+  const wrapB = (b: any, st: { embed: boolean; notNull: string[]; limit?: number }): any => new Proxy(b, {
     get(t, p) {
       if (p === "then") return (res: any, rej: any) => t.then((r: any) => {
         if (!st.embed || !r || r.error || !Array.isArray(r.data)) return res(r)
         const pres = mem.tables.listing_presentations ?? []
         const data = r.data.map((row: Row) => ({ ...row, listing_presentations: (() => { const p = pres.find((x) => x.id === row.presentation_id); return p ? { delivery_approved_at: p.delivery_approved_at ?? null, appointment_at: p.appointment_at ?? null, appointment_id: p.appointment_id ?? null } : null })() }))
           .filter((row: Row) => row.listing_presentations && st.notNull.every((c) => row.listing_presentations[c] !== null && row.listing_presentations[c] !== undefined))
+          .slice(0, st.limit ?? Infinity)
         return res({ ...r, data })
       }, rej)
       if (p === "select") return (cols?: string, o?: any) => {
         if (typeof cols === "string" && cols.includes("listing_presentations!inner(")) { st.embed = true; cols = cols.replace(/,\s*listing_presentations!inner\([^)]*\)/, ",presentation_id") }
         return wrapB(t.select(cols, o), st)
       }
+      // PostgREST applies the inner join BEFORE the limit — so the emulation does too.
+      if (p === "limit") return (n: number) => st.embed ? (st.limit = n, wrapB(t, st)) : wrapB(t.limit(n), st)
       if (p === "not") return (col: string, op: string, v: unknown) => col.startsWith("listing_presentations.") ? (st.notNull.push(col.slice("listing_presentations.".length)), wrapB(t, st)) : wrapB(t.not(col, op, v), st)
       const f = t[p]
       return typeof f === "function" ? (...a: any[]) => { const out = f.apply(t, a); return out === t ? wrapB(t, st) : out && typeof out.then === "function" && out !== t ? wrapB(out, st) : out } : f
@@ -88,7 +92,8 @@ const BY_SPEC: Record<string, string> = {
   "@/lib/supabase/service": "export function createServiceClient(){ return globalThis.__M3.service() }",
   // THE ONE SEND DOOR, COUNTED (the real one is the suppression / consent / compliance gate; here every call is recorded).
   "@/lib/providers/dispatch": "export async function dispatchEmail(p){ const M = globalThis.__M3; M.sends.push({ ...p, at: M.clock ? M.clock.toISOString() : null }); if (M.failFor.has(p.to)) return { success: false, providerKey: 'sendgrid', error: 'provider refused (stub)' }; return { success: true, messageId: 'sg' + M.sends.length + '.filter0001', providerKey: 'sendgrid' } }",
-  "@/lib/storage/signed-doc-url": "export async function grantDoorLinksInText(_s, t){ return { ok: true, text: t } }",
+  // The door-link grant, COUNTED (no secret in a proof); the module's other exports are the REAL ones (artifact-producer uses them).
+  "@/lib/storage/signed-doc-url": `export * from ${JSON.stringify(pathToFileURL(join(ROOT, "lib/storage/signed-doc-url.ts")).href)}; export async function grantDoorLinksInText(_s, t, o){ (globalThis.__M3.grants ??= []).push(o && o.recipientContactId); return { ok: true, text: t } }`,
   "@/lib/security/secret-crypto": "export const encryptSecret = (x) => x; export const decryptSecret = (x) => x; export const isEncrypted = () => false",
   "@/lib/platform/site-url": "export function siteUrl(){ return 'https://app.test' }",
   "@/lib/kernel/event-fanout": "export async function writePortalUpdate(){ globalThis.__M3.portal++ }",
@@ -108,6 +113,17 @@ const BY_SPEC: Record<string, string> = {
   "@/lib/kernel/agent-identity-resolver": "export async function resolveUserIdToAgentRecord(){ return null }; export async function resolveAgentRecordToUserId(){ return null }",
   "@/lib/kernel/notification-engine": "export async function processKernelEvent(){ return {} }",
   "@/lib/kernel/write-sentinel": "export async function sentinelWrite(_s, q){ const r = await q; return !r.error }; export async function recordBestEffortLoss(){}",
+  // THE ONE SEND ENTITLEMENT (the gate dispatchEmail asks), COUNTED: a brokerage in `lapsed` is refused.
+  "@/lib/billing/billing-access": "export async function mayUseAndAfford(i){ return globalThis.__M3.lapsed.has(i.brokerageId) ? { allowed: false, reason: 'subscription_lapsed', plan: null, remainingBudget: null } : { allowed: true, reason: 'ok', plan: null, remainingBudget: null } }; export const BILLING_NOTICE_SOURCES = new Set()",
+  // W157-35's recorder (lane 157D), COUNTED: the guard proves the drip calls it with the provider's receipt after an accepted send.
+  // The REAL module, wrapped (its other exports pass through; meeting-kit imports them).
+  "@/lib/documents/artifact-producer": existsSync(join(ROOT, "lib/documents/artifact-producer.ts"))
+    ? `export * from ${JSON.stringify(pathToFileURL(join(ROOT, "lib/documents/artifact-producer.ts")).href)}; import * as R from ${JSON.stringify(pathToFileURL(join(ROOT, "lib/documents/artifact-producer.ts")).href)}; export async function recordArtifactDeliveriesInSentBody(s, i){ globalThis.__M3.deliveryRecords.push(i); return R.recordArtifactDeliveriesInSentBody(s, i) }`
+    : "export async function recordArtifactDeliveriesInSentBody(_s, i){ globalThis.__M3.deliveryRecords.push(i); return { recorded: 0, skipped: [] } }",
+  // The agent's brand voice (the one seller-facing source reads it).
+  "@/lib/kernel/brand-voice": "export async function loadSenderVoiceBrief(){ return { version: 'v1', tagline: 'Calm plans, clear numbers.' } }",
+  // The CMA reel's enqueue, CAPTURED: which comparables would be burned into the seller's reel.
+  "@/lib/video/cma-reel-orchestrator": "export async function enqueueCmaReelRender(i){ globalThis.__M3.reelComps.push(...(i.comparables || [])); return { ok: false, error: 'stub' } }",
 }
 const RELATIVE_STUBS: Record<string, string> = {
   "./section-render": "export async function renderSectionsForPresentation(){ return { rendered: 0, skipped: 0, refused: 0, refusals: [] } }",
@@ -147,7 +163,7 @@ const deliverAll = async () => ({ optionId: "deliver", channel: "email", format:
 function world(): MemClient {
   const pres = (id: string, b: string, c: string, ev: string | null, apptH: number, over: Row = {}): Row => ({ id, brokerage_id: b, contact_id: c, agent_id: b === B1 ? A1 : null, agent_user_id: U_AGENT, property_address: "742 Evergreen Ter, Austin TX", presentation_type: "listing", appointment_at: iso(apptH), appointment_id: ev, delivery_approved_at: null, delivery_approved_by: null, cma_low_value: 500000, cma_mid_value: 525000, cma_high_value: 550000, cma_narrative: "Low inventory and steady demand.", slide_deck: { slides: [] }, state: "TX", status: "ready", ...over })
   return memSupabase({
-    brokerages: [{ id: B1, name: "Harbour & Co." }, { id: B2, name: "Second Realty" }, { id: B3, name: "Third Realty" }],
+    brokerages: [{ id: B1, name: "Harbour & Co." }, { id: B2, name: "Second Realty" }, { id: B3, name: "Third Realty" }, { id: B4, name: "Fourth Realty" }],
     brokerage_settings: [
       { brokerage_id: B2, settings: { prelisting_presell: { base_programme: "autonomous" } } },
       { brokerage_id: B3, settings: { prelisting_presell: { unapproved_artifact: "hold_touch" } } },
@@ -158,11 +174,11 @@ function world(): MemClient {
       { id: U_ADMIN, brokerage_id: B1, user_type: "broker_owner", first_name: "Bea", last_name: "Broker", email: "bea@harbour.test" },
     ],
     agents: [{ id: A1, user_id: U_AGENT, brokerage_id: B1 }, { id: A_OTHER, user_id: U_OTHER, brokerage_id: B1 }],
-    contacts: [C1, C2, C3, C4].map((id, i) => ({ id, brokerage_id: i === 2 ? B2 : i === 3 ? B3 : B1, email: `seller${i + 1}@home.test`, email_opt_out: false, email_unsubscribed: false, opted_out_at: null, deleted_at: null, dnc_status: false, first_name: "Sam", last_name: "Seller" })),
+    contacts: [C1, C2, C3, C4, C5].map((id, i) => ({ id, brokerage_id: i === 2 ? B2 : i === 3 ? B3 : i === 4 ? B4 : B1, email: `seller${i + 1}@home.test`, email_opt_out: false, email_unsubscribed: false, opted_out_at: null, deleted_at: null, dnc_status: false, first_name: "Sam", last_name: "Seller" })),
     calendar_events: [E1, E5, E6].map((id) => ({ id, brokerage_id: B1, status: "scheduled", metadata: {}, entity_type: "contact", entity_id: C1, agent_user_id: U_AGENT, start_at: iso(192) })),
     listing_presentations: [
       pres(P1, B1, C1, E1, 192), pres(P2, B2, C3, null, 192), pres(P3, B1, C1, null, -2),
-      pres(P4, B3, C4, null, 192, { agent_id: null }), pres(P5, B1, C2, E5, 192), pres(P6, B1, C1, E6, 192), pres(P7, B1, C1, null, 192),
+      pres(P4, B3, C4, null, 192, { agent_id: null }), pres(P5, B1, C2, E5, 192), pres(P6, B1, C1, E6, 192), pres(P7, B1, C1, null, 192), pres(P8, B4, C5, null, 192, { agent_id: null }),
     ],
     ai_video_projects: [
       { id: V_OK, brokerage_id: B1, agent_id: A1, status: "completed", video_url: "https://bucket.test/intro-reel.mp4", thumbnail_url: "https://bucket.test/intro-reel.jpg", compliance_status: "passed", approval_status: "approved", video_provider: "did", provider_metadata: {} },
@@ -177,6 +193,13 @@ function world(): MemClient {
       { id: R_FAIL, brokerage_id: B1, agent_user_id: U_AGENT, render_status: "failed", output_url: null, thumbnail_url: null, used_did_avatar: false, used_voiceover: false, input_props: {} },
     ],
     presentation_sections: [], marketing_agent_actions: [], tasks: [], notifications: [], messages: [], email_tracking: [], agent_action_ledger: [],
+    // Two tenants hold a CMA for the SAME contact id-shaped key; tenant B's is newer (an unpinned "latest" read picks it).
+    cma_reports: [{ id: CMA_A, brokerage_id: B1, contact_id: C1, created_at: iso(-48) }, { id: CMA_B, brokerage_id: B2, contact_id: C1, created_at: iso(-1) }],
+    cma_comparables: [
+      { id: u("3", 1), cma_id: CMA_A, address: "11 Alpha St", status: "closed", sale_price: 410000, sale_date: iso(-900).slice(0, 10), days_on_market: 21, source_provider: "rentcast" },
+      { id: u("3", 2), cma_id: CMA_A, address: "13 Alpha St", status: "closed", sale_price: 430000, sale_date: iso(-700).slice(0, 10), days_on_market: 17, source_provider: "rentcast" },
+      { id: u("3", 3), cma_id: CMA_B, address: "99 Foreign Ave", status: "closed", sale_price: 990000, sale_date: iso(-300).slice(0, 10), days_on_market: 9, source_provider: "rentcast" },
+    ],
   }, { uuidIds: true })
 }
 
@@ -192,7 +215,7 @@ async function main() {
   const svc = () => G.__M3.service()
 
   // ── materialize every presentation's sections on the REAL planner (no render pass: the renderers are counted stubs) ──
-  for (const p of [P1, P2, P3, P4, P5, P6, P7]) await drive(() => drip.materializePresentationSections(p, svc()))
+  for (const p of [P1, P2, P3, P4, P5, P6, P7, P8]) await drive(() => drip.materializePresentationSections(p, svc()))
   const secs = (p: string) => T("presentation_sections").filter((s) => s.presentation_id === p).sort((a, b) => a.section_order - b.section_order)
   const sec = (p: string, k: string) => secs(p).find((s) => s.section_key === k)!
   check("[setup] the real planner wrote seven scheduled, price-withheld sections for the 8-day booking", secs(P1).length === 7 && secs(P1).every((s) => s.status === "scheduled" && s.price_withheld === true), secs(P1).map((s) => s.status))
@@ -294,6 +317,14 @@ async function main() {
   check("[control] the reel-carrying touch raised no alternate notice", !T("notifications").some((n) => n.type === "prelisting_presell_alternate" && n.entity_id === P1 && String(n.title).includes("Meet Your Listing Team")))
   check("W157-53 — the likeness approval closed on the record once its touch had gone with the alternate (never sent late)", T("tasks").some((t) => (t.tags ?? []).includes(`presell_approval:likeness_release:${V_LIKE}`) && t.status === "cancelled"))
 
+  // F14 — the emailed MARKET touch states the same verified local facts in the same voice as the printed booklet (one source).
+  const mkt = mine.find((s: Row) => s.metadata?.section_key === "market" && s.metadata?.presentation_id === P1)
+  check("F14 (positive; absent at base) — the market email carries the ONE seller-facing source: this tenant's verified closed sales and the agent's tagline, price-free",
+    /2 comparable homes near you closed/.test(String(mkt?.text)) && String(mkt?.text).includes("Calm plans, clear numbers.") && !guardMod.containsPriceAmount(String(mkt?.text).split(/\s+/).filter((w: string) => !w.startsWith("http")).join(" ")), String(mkt?.text).slice(0, 400))
+  check("F14 (negative) — another tenant's CMA for the same contact key never reaches the email (its count / address are absent)", !/99 Foreign|3 comparable homes/.test(String(mkt?.text)))
+  // W157-35 — the door that delivers records the delivery, with the provider's receipt, only after the provider accepted.
+  const recs = G.__M3.deliveryRecords.filter((r: Row) => r.recipient === `contact:${C1}` && r.door === "email:section_drip" && /^sg\d+/.test(String(r.providerMessageId)))
+  check("W157-35 (positive; absent at base) — each ACCEPTED section email asks the artifact recorder with its provider receipt, the contact and the door", recs.length >= 7 && recs.every((r: Row) => r.channel === "email" && r.actorUserId === null) && (G.__M3.grants ?? []).includes(C1), recs.length)
   // ═══ §C — CMA ═════════════════════════════════════════════════════════════════════════════════════════════════════════
   section("§C · CMA (W157-47) — market education to the seller, the agent's complete CMA untouched")
   const p1row = T("listing_presentations").find((p) => p.id === P1)!
@@ -360,7 +391,7 @@ async function main() {
   } else check("the chain's postal-kit step is loadable", false)
 
   // ═══ §F — THE ARBITER ═════════════════════════════════════════════════════════════════════════════════════════════════
-  section("§F · THE ARBITER — a timeout keeps the due touch; SKIP only on a real signal, recorded, never re-planned")
+  section("§F · THE ARBITER + THE PERSON — a timeout keeps the due touch; a reply or a takeover holds the next part for the agent; entitlement before the claim")
   const arb = await load("lib/ai-isa/followup-arbiter.ts")
   const s7 = sec(P7, "market")
   const base7 = { id: s7.id, brokerage_id: B1, contact_id: C1, section_order: 1, title: "Your Market Right Now", section_key: "market" }
@@ -370,19 +401,58 @@ async function main() {
   check(`F7 / ruling 5 — a planning model that never answers is cut at its latency budget (${arb.ARBITER_LATENCY_BUDGET_MS?.planned ?? "?"} ms for the drip) and the DUE TOUCH STANDS (fallback deliver), never erased`, hung.r?.deliver === true && took < (arb.ARBITER_LATENCY_BUDGET_MS?.planned ?? 8000) + 1500, { r: hung.r, took })
   const outage = await drive(() => arb.arbitrateSectionDelivery(svc(), base7, { now: at(50), appointmentAt: iso(192), lastDeliveredAt: iso(-10), sectionCount: 7 }, { decide: async () => { throw new Error("provider down") } }))
   check("[control] an outage is the same fallback: the touch is delivered on plan", outage.r?.deliver === true, outage.r ?? outage.threw)
-  const skipDecide = async () => ({ optionId: "skip", channel: null, format: null, waitHours: null, rationale: "the seller replied — the agent answers that, not the next part", evidence: ["history", "journey"], confidence: 0.9 })
-  const noSignal = await drive(() => arb.arbitrateSectionDelivery(svc(), base7, { now: at(50), appointmentAt: iso(192), lastDeliveredAt: iso(-10), sectionCount: 7, signals: { sellerRepliedSinceLastPart: false, portalViews: 0 } }, { decide: skipDecide }))
-  check("ruling 4 (negative) — with NO real signal a model cannot skip a touch (skip is not on the menu; the plan's delivery stands)", noSignal.r?.deliver === true && !noSignal.r?.skip, noSignal.r ?? noSignal.threw)
-  // Drive the drip: the seller wrote back after part 1.
+  // ── A PERSON'S REPLY / AN AGENT'S TAKEOVER (157J; owner rule 4) ──
   T("listing_presentations").find((p) => p.id === P7)!.delivery_approved_at = NOW.toISOString()
-  for (const s of secs(P7)) if (s.section_key === "intro") Object.assign(s, { status: "delivered", delivered_at: iso(10) })
-  T("messages").push({ id: u("6", 1), brokerage_id: B1, contact_id: C1, direction: "inbound", created_at: iso(12), body: "Thanks! When would photos happen? I'm curious.\n> earlier quoted text?" })
+  for (const s of secs(P7)) if (s.section_key === "intro") Object.assign(s, { status: "delivered", delivered_at: new Date(Date.now() - 2 * 3_600_000).toISOString() })
   const t7 = new Date(Date.parse(s7.scheduled_for) + 60_000); G.__M3.clock = t7
-  const sendsB7 = G.__M3.sends.length
-  const r7 = (await drive(() => drip.deliverDueSections({ now: t7, decide: skipDecide }, svc()))).r
-  check("ruling 4 (positive; absent at base) — on the seller's reply the arbiter SKIPPED the touch: recorded on the row, not sent", r7?.skippedByArbiter >= 1 && sec(P7, "market").status === "pending" && sec(P7, "market").body?.delivery_decision?.state === "skipped_by_arbiter" && G.__M3.sends.slice(sendsB7).every((s: Row) => s.metadata?.section_key !== "market" || s.metadata?.presentation_id !== P7), { r7, row: sec(P7, "market").body?.delivery_decision })
-  const rp = await drive(() => drip.replanOutstandingSections(P7, iso(240), svc(), { now: t7 }))
-  check("ruling 4 — a reschedule never resurrects a skipped touch (it stays part of the record)", sec(P7, "market").status === "pending" && sec(P7, "market").body?.delivery_decision?.state === "skipped_by_arbiter", rp.r ?? rp.threw)
+  // The seller wrote back AFTER part 1 (dated relative to t7 so it is inside the thread's reply window).
+  T("messages").push({ id: u("6", 1), brokerage_id: B1, contact_id: C1, direction: "inbound", sender_type: "contact", created_at: new Date(t7.getTime() - 60 * 60_000).toISOString(), body: "Thanks! When would photos happen? I'm curious." })
+  const sendsB7 = G.__M3.sends.length, nB7 = T("notifications").filter((n) => n.type === "prelisting_presell_held_for_agent").length
+  const r7 = (await drive(() => drip.deliverDueSections({ now: t7, decide: deliverAll }, svc()))).r
+  const p7Sent = () => G.__M3.sends.slice(sendsB7).filter((s: Row) => s.metadata?.presentation_id === P7).length
+  check("rule 4 (negative; absent at base) — the seller REPLIED since the last part: the next automated part is NOT sent, it is HELD for the agent (pending, reason on the row — not consumed)",
+    r7?.heldForAgent >= 1 && p7Sent() === 0 && sec(P7, "market").status === "pending" && sec(P7, "market").body?.delivery_decision?.state === "held_seller_replied", { r7, d: sec(P7, "market").body?.delivery_decision })
+  const t7b = new Date(Date.parse(sec(P7, "credibility").scheduled_for) + 60_000)
+  await drive(() => drip.deliverDueSections({ now: new Date(Math.min(t7b.getTime(), t7.getTime() + 3_600_000)), decide: deliverAll }, svc()))
+  check("rule 4 — the agent is told ONCE per reply (a second tick does not repeat the notice)", T("notifications").filter((n) => n.type === "prelisting_presell_held_for_agent").length - nB7 === 1, T("notifications").filter((n) => n.type === "prelisting_presell_held_for_agent").map((n) => n.title))
+  const rs = await drive(() => drip.replanOutstandingSections(P7, iso(240), svc(), { now: t7 }))
+  check("rule 4 — a reschedule does not slip a held part back onto the plan behind the agent's back", sec(P7, "market").status === "pending" && sec(P7, "market").body?.delivery_decision?.state === "held_seller_replied", rs.r ?? rs.threw)
+  const res7 = await drive(() => drip.resumePresellForAgent(svc(), { brokerageId: B1, presentationId: P7, actorUserId: U_AGENT, now: t7 }))
+  check("rule 4 (positive) — the AGENT resumes: the held part goes back on the plan (scheduled, the hold kept as history), placed by the one re-planner",
+    res7.r?.ok === true && res7.r?.resumed === 1 && sec(P7, "market").status === "scheduled" && sec(P7, "market").body?.resumed?.by === U_AGENT && !sec(P7, "market").body?.delivery_decision, res7.r ?? res7.threw)
+  const x7 = await drive(() => drip.resumePresellForAgent(svc(), { brokerageId: B2, presentationId: P7, actorUserId: U_AGENT, now: t7 }))
+  check("rule 4 (negative) — another tenant cannot resume this seller's programme", x7.r?.ok === false && /not in your brokerage/.test(String(x7.r?.error)), x7.r)
+  // The agent TAKES OVER: a person's own outbound message in the live window.
+  const tk = new Date(Date.parse(sec(P7, "market").scheduled_for) + 60_000)
+  T("messages").push({ id: u("6", 3), brokerage_id: B1, contact_id: C1, direction: "outbound", sender_type: "user", created_at: new Date(tk.getTime() - 5 * 60_000).toISOString(), body: "Hi Sam — happy to walk you through photos on Thursday." })
+  const sendsTk = G.__M3.sends.length
+  await drive(() => drip.deliverDueSections({ now: tk, decide: deliverAll }, svc()))
+  check("rule 4 (negative; absent at base) — the AGENT TOOK OVER: the drip pauses with the reason (paused_agent_takeover), nothing automated is sent over them",
+    G.__M3.sends.slice(sendsTk).filter((s: Row) => s.metadata?.presentation_id === P7).length === 0 && secs(P7).some((s) => s.body?.delivery_decision?.state === "paused_agent_takeover"), secs(P7).map((s) => [s.section_key, s.status, s.body?.delivery_decision?.state]))
+
+  // ── ENTITLEMENT BEFORE THE CLAIM; AN UNKNOWN PLAN STATE IS NEVER RELEASED (157J) ──
+  T("listing_presentations").find((p) => p.id === P8)!.delivery_approved_at = NOW.toISOString()
+  G.__M3.lapsed.add(B4)
+  const s8 = sec(P8, "intro"), t8 = new Date(Date.parse(s8.scheduled_for) + 60_000)
+  const sends8 = G.__M3.sends.length, portal8 = G.__M3.portal
+  const r8 = (await drive(() => drip.deliverDueSections({ now: t8, decide: deliverAll }, svc()))).r
+  check("157J (negative; red at base) — a lapsed sender's due part is NOT claimed: no portal card, no send, the row stays scheduled with the gate's reason",
+    sec(P8, "intro").status === "scheduled" && sec(P8, "intro").body?.send_gate?.reason === "subscription_lapsed" && G.__M3.sends.slice(sends8).every((s: Row) => s.metadata?.presentation_id !== P8) && r8?.entitlementRefused >= 1 && G.__M3.portal === portal8, { r8, row: sec(P8, "intro") })
+  G.__M3.lapsed.delete(B4)
+  sec(P8, "market").body = { ...sec(P8, "market").body, plan: { state: "held_sender_departed", reason: "the sending agent left the workspace" } }
+  sec(P8, "market").scheduled_for = s8.scheduled_for
+  const r8b = (await drive(() => drip.deliverDueSections({ now: t8, decide: deliverAll }, svc()))).r
+  check("[control] once entitled, the same due part IS sent", G.__M3.sends.slice(sends8).some((s: Row) => s.metadata?.presentation_id === P8 && s.metadata?.section_key === "intro"), r8b)
+  check("157J (negative) — a part in a plan state this drip does not know (held_sender_departed) is NEVER released", sec(P8, "market").status === "scheduled" && !G.__M3.sends.some((s: Row) => s.metadata?.presentation_id === P8 && s.metadata?.section_key === "market") && r8b?.notReleasable >= 1, r8b)
+  // A send the PROVIDER refuses: no delivery recorded, no video claimed, the failure on the row.
+  G.__M3.failFor.add("seller5@home.test")
+  sec(P8, "credibility").scheduled_for = s8.scheduled_for
+  const recBefore = G.__M3.deliveryRecords.length
+  await drive(() => drip.deliverDueSections({ now: t8, decide: deliverAll }, svc()))
+  const ed8 = sec(P8, "credibility").body?.email_delivery
+  check("W157-35 / W157-53 (negative) — a send the provider REFUSED records NO artifact delivery and claims no video ('not_sent', the error on the row)",
+    G.__M3.deliveryRecords.length === recBefore && ed8?.ok === false && ed8?.video?.state === "not_sent" && /refused/.test(String(ed8?.error)), ed8)
+  G.__M3.failFor.delete("seller5@home.test")
 
   // ═══ §G — ENGAGEMENT + OUTCOME ═══════════════════════════════════════════════════════════════════════════════════════
   section("§G · ENGAGEMENT + OUTCOME (ruling 6) — recorded facts at their confidence; the agent's outcome transitions the journey")
@@ -423,12 +493,50 @@ async function main() {
     check("[control] the timer scan can see a timer when one is written", /setTimeout|scheduled_for/.test("x.scheduled_for = y"))
   } else check("engagement and outcome modules exist (absent at base)", false)
 
+  // ═══ §I — TENANT PINS ════════════════════════════════════════════════════════════════════════════════════════════════
+  section("§I · TENANT PINS — the CMA reel reads THIS tenant's CMA; every read in the presell modules is pinned, keyed or a named sweep")
+  const unpinned = (await (G.__M3.mem as MemClient).from("cma_reports").select("id, brokerage_id").eq("contact_id", C1).order("created_at", { ascending: false }).limit(1).maybeSingle()).data
+  check("[control] the UNPINNED read ('latest CMA for this contact') does return the OTHER tenant's report — the hazard is real", unpinned?.id === CMA_B && unpinned?.brokerage_id === B2, unpinned)
+  const render = await tryLoad("lib/listing-presentation/section-render.ts")
+  G.__M3.reelComps = []
+  if (render) await drive(() => render.renderSectionsForPresentation(P1, svc()))
+  const comps = (G.__M3.reelComps as Row[]).map((c) => c.address)
+  check("TENANT (negative, red at base; found by 157M.2) — the seller's CMA reel for tenant A carries tenant A's comparables only, never tenant B's",
+    comps.length > 0 && comps.every((a) => /Alpha/.test(a)) && !comps.some((a) => /Foreign/.test(a)), comps)
+  // THE SWEEP: every `.from(..).select(..)` read in lib/listing-presentation/* and lib/video/listing-pitch-reel.ts, comment-stripped.
+  const { readdirSync } = await import("node:fs")
+  const files = readdirSync(join(ROOT, "lib/listing-presentation")).filter((f: string) => f.endsWith(".ts")).map((f: string) => `lib/listing-presentation/${f}`).concat(["lib/video/listing-pitch-reel.ts"])
+  const classify = (stmt: string) => /\.eq\("brokerage_id"/.test(stmt) ? "tenant" : /\.(eq|in)\("(id|presentation_id|cma_id|render_id|run_id|agent_id|user_id)"/.test(stmt) ? "keyed" : "open"
+  // The NAMED cross-tenant sweeps: cron reads whose every row carries its own brokerage_id, and every later read/write pins to it.
+  const NAMED_SWEEPS = new Set([
+    "lib/listing-presentation/prelisting-delivery.ts presentation_sections",   // the release sweep (presentations with scheduled parts)
+    "lib/listing-presentation/section-drip.ts presentation_sections",          // the due-section read (+ inner join) and the stall pulse
+    "lib/listing-presentation/meeting-kit.ts listing_presentations",           // 157M.2's readiness sweep
+    "lib/video/listing-pitch-reel.ts remotion_composition_renders",           // the finished pitch reels → their own agent
+  ])
+  const reads: Array<{ where: string; table: string; cls: string }> = []
+  for (const f of files) {
+    const s = src(f)
+    const re = /\.from\("([a-z_]+)"\)/g
+    let m: RegExpExecArray | null
+    while ((m = re.exec(s))) {
+      const next = s.indexOf(".from(", m.index + 6)
+      const stmt = s.slice(m.index, next > 0 ? Math.min(next, m.index + 900) : m.index + 900)
+      if (!/\.select\(/.test(stmt) || /\.(insert|update|upsert|delete)\(/.test(stmt.split(".select(")[0])) continue
+      reads.push({ where: `${f}:${s.slice(0, m.index).split("\n").length}`, table: m[1], cls: classify(stmt) })
+    }
+  }
+  const open = reads.filter((r) => r.cls === "open" && !NAMED_SWEEPS.has(`${r.where.split(":")[0]} ${r.table}`))
+  console.log(`    sweep denominator: ${reads.length} reads in ${files.length} files — ${reads.filter((r) => r.cls === "tenant").length} tenant-pinned, ${reads.filter((r) => r.cls === "keyed").length} keyed by an already-pinned parent id, ${reads.filter((r) => r.cls === "open").length - open.length} named sweeps, ${open.length} unexplained`)
+  check("TENANT — no read in the presell modules is unpinned, unkeyed and unnamed (finder + denominator above)", reads.length > 40 && open.length === 0, open)
+  check("[control] the finder flags the exact shape 157M.2 found (a CMA read by contact alone)", classify(`.from("cma_reports").select("id").eq("contact_id", x).order("created_at")`) === "open" && classify(`.from("cma_reports").select("id").eq("contact_id", x).eq("brokerage_id", b)`) === "tenant")
+
   // ── Source shape (stripped) ──
   section("§H · SHAPE — the one sender, the one resolver, the session-gated outcome door")
   const sd = src("lib/listing-presentation/section-drip.ts")
   check("W157-46 — the drip resolves every video through THE resolver (resolvePlayableVideo) and sends through dispatchEmail only", /resolvePlayableVideo/.test(sd) && /dispatchEmail/.test(sd) && !/\bsendEmail\(/.test(sd))
   const cp = src("app/actions/listing-appointment-copilot.ts")
-  check("ruling 6 — the outcome door is session-gated (the booking's agent or a tenant admin; tenant from the session) and ledgered", /recordListingMeetingOutcome/.test(cp) && /auth\.getUser\(\)/.test(cp) && /TENANT_ADMIN_USER_TYPES/.test(cp) && /ledgerSessionAction/.test(cp))
+  check("ruling 6 / rule 4 — the outcome and resume doors are session-gated (the agent or a tenant admin; tenant from the session) and ledgered", /recordListingMeetingOutcome/.test(cp) && /resumeListingPresellDrip/.test(cp) && (cp.match(/ledgerSessionAction\(/g) ?? []).length >= 2 && /auth\.getUser\(\)/.test(cp) && /TENANT_ADMIN_USER_TYPES/.test(cp) && /ledgerSessionAction/.test(cp))
 
   console.log(`\n${passed} passed, ${failed} failed`)
   console.log(failed === 0 ? "WAVE157_M3_PASS" : "WAVE157_M3_FAIL")

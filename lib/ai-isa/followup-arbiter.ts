@@ -3046,8 +3046,6 @@ type SectionArbiterSeam = { arbitrateFollowUp: typeof arbitrateFollowUp; recordA
 
 interface SectionDeliveryArbitration {
   deliver: boolean
-  /** WAVE 157 (157M.3): the arbiter dropped this touch on a real signal (offered ONLY when one exists) — recorded, never re-planned. */
-  skip?: boolean
   /** When held: the bounded time the arbiter chose (never past the appointment's buffer). */
   holdUntil: string | null
   rationale: string
@@ -3067,12 +3065,7 @@ interface SectionDeliveryArbitration {
 export async function arbitrateSectionDelivery(
   svc: { from: (t: string) => any },
   s: { id: string; brokerage_id: string; contact_id: string | null; section_order: number; title: string | null; section_key: string },
-  ctx: {
-    now: Date; appointmentAt: string | null; lastDeliveredAt: string | null; sectionCount: number | null
-    /** WAVE 157 (157M.3, owner ruling 4): real signals read by the drip. A reply since the previous part puts SKIP on the menu (a
-     *  person answers the seller, not the next automated part); portal views inform the judgment. Unknown (null) offers no skip. */
-    signals?: { sellerRepliedSinceLastPart: boolean | null; portalViews: number | null }
-  },
+  ctx: { now: Date; appointmentAt: string | null; lastDeliveredAt: string | null; sectionCount: number | null },
   deps: { decide?: ArbiterDecide; policy?: FollowupPolicy; budget?: ArbiterBudget; arbiter?: SectionArbiterSeam } = {},
 ): Promise<SectionDeliveryArbitration> {
   if (s.section_order <= 0 || !s.contact_id) return { deliver: true, holdUntil: null, rationale: s.section_order <= 0 ? "the first part of the plan opens it" : "no contact on the section — nothing to space", source: "deterministic" }
@@ -3084,21 +3077,17 @@ export async function arbitrateSectionDelivery(
     const hoursSinceLast = ctx.lastDeliveredAt ? Math.max(0, Math.round((ctx.now.getTime() - Date.parse(ctx.lastDeliveredAt)) / 3_600_000)) : null
     const deliver = { id: "deliver", kind: "education" as const, channels: ["email" as const, "in_app" as const], why: [`part ${s.section_order + 1}${ctx.sectionCount ? ` of ${ctx.sectionCount}` : ""} of the listing plan the seller asked for ("${s.title ?? s.section_key}")`, hoursToAppt !== null ? `the appointment is in about ${hoursToAppt}h` : "no appointment date is on file"] }
     const hold = { id: "wait", kind: "wait" as const, channels: [] as never[], why: ["the previous part arrived recently — give the seller time to read it"] }
-    // WAVE 157 (157M.3): SKIP is on the menu only on a REAL signal — the seller wrote back since the previous part. Never a cadence.
-    const replied = ctx.signals?.sellerRepliedSinceLastPart === true
-    // A skip HANDS THE MOMENT TO A PERSON (agent_intervention on the private human_task channel) — it is not a timed wait.
-    const skip = { id: "skip", kind: "agent_intervention" as const, channels: ["human_task" as const], why: ["the seller wrote back since the previous part — a person answers that; this automated part can be dropped rather than sent on top of the conversation"] }
     const facts = {
       subject: "contact" as const,
       relationship: { type: "seller_preparing_for_listing_appointment", persona: null, hasAssignedAgent: true },
       intent: null,
-      history: { hoursSinceAnyTouch: hoursSinceLast, hoursSinceAgentTouch: null, campaignTouches7d: null, lastChannel: "email", portalEducationViews: ctx.signals?.portalViews ?? null },
+      history: { hoursSinceAnyTouch: hoursSinceLast, hoursSinceAgentTouch: null, campaignTouches7d: null, lastChannel: "email", portalEducationViews: null },
       journey: { transactionStage: null, nextMilestone: hoursToAppt !== null ? `listing appointment in about ${hoursToAppt}h` : "listing appointment (date not on file)", openLessons: ctx.sectionCount !== null ? Math.max(0, ctx.sectionCount - s.section_order) : null, nextLesson: s.title ?? s.section_key },
       preferences: [], fatigueRisk: hoursSinceLast !== null && hoursSinceLast < 12 ? `the previous part went out ${hoursSinceLast}h ago` : null, localHour: null,
       moment: { key: "listing_presentation_section_due", intent: "A seller released their pre-appointment listing plan; the next part is ready. Decide whether it helps them now or should wait so the parts do not pile up — it must land before the meeting.", daysSinceOpen: 0 },
-      blindSpots: ctx.signals ? [replied ? "the seller wrote back since the previous part" : ctx.signals.sellerRepliedSinceLastPart === null ? "whether the seller wrote back could not be read" : "the seller has not written back since the previous part", "email opens are weak evidence and are not used here"] : ["whether the seller opened the previous part is not visible here"],
+      blindSpots: ["whether the seller opened the previous part is not visible here"],
     }
-    const decision = await A.arbitrateFollowUp({ brokerageId: s.brokerage_id, facts, menu: { menu: replied ? [deliver, hold, skip] : [deliver, hold], locked: null }, planned: deliver, policy, budget: deps.budget }, { decide: deps.decide })
+    const decision = await A.arbitrateFollowUp({ brokerageId: s.brokerage_id, facts, menu: { menu: [deliver, hold], locked: null }, planned: deliver, policy, budget: deps.budget }, { decide: deps.decide })
     // THE FATIGUE FLOOR ON THE FALLBACK (never a timetable): when the model did NOT decide (outage, refusal, spent budget, the
     // arbiter switched off) the plan's verdict is "deliver" — but never inside the tenant's own fatigue floor
     // (policy.guardrails.minHoursBetweenTouches) after the previous part, or a plan with no appointment would land every part in
@@ -3108,14 +3097,6 @@ export async function arbitrateSectionDelivery(
       let floorUntil = Date.parse(ctx.lastDeliveredAt) + floorHours * 3_600_000
       if (Number.isFinite(apptMs)) floorUntil = Math.min(floorUntil, apptMs - 12 * 3_600_000)
       if (floorUntil > ctx.now.getTime()) return { deliver: false, holdUntil: new Date(floorUntil).toISOString(), rationale: `${decision.rationale} — held to the tenant's fatigue floor (${floorHours}h after the previous part)`, source: decision.source }
-    }
-    // A SKIP the model chose from a menu that only offers it on a real signal — ledgered like a hold, recorded on the row by the drip.
-    if (decision.optionId === "skip" && replied) {
-      if (decision.source === "ai") {
-        const r = await A.recordArbitration(svc, { brokerageId: s.brokerage_id, subject: { type: "contact", id: s.contact_id }, decision, now: ctx.now, policyRef: null, systemSource: "listing_presentation_drip" })
-        if (!r.recorded) console.warn(`[section-drip] the skip of section ${s.id} was decided but not ledgered: ${r.error ?? "unknown"}`)
-      }
-      return { deliver: false, skip: true, holdUntil: null, rationale: decision.rationale, source: decision.source }
     }
     if (decision.optionId !== "wait" || !decision.waitHours) return { deliver: true, holdUntil: null, rationale: decision.rationale, source: decision.source }
     let until = ctx.now.getTime() + decision.waitHours * 3_600_000

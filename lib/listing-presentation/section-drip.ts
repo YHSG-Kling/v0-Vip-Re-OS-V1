@@ -275,8 +275,8 @@ export async function replanOutstandingSections(
   if (rowErr) return { ok: false, replanned: 0, preserved: 0, withheld: 0, runway: null, error: rowErr.message }
   type Row = { id: string; section_key: string; section_order: number; title: string | null; body: Record<string, unknown> | null; status: string; channel: string | null }
   const all = (rows ?? []) as Row[]
-  // WAVE 157 (157M.3): a touch the arbiter SKIPPED on a real signal is part of the record, not outstanding work — never re-planned.
-  const outstanding = all.filter((r) => (r.status === "scheduled" || r.status === "pending") && sectionPlanState(r.body) !== "withdrawn_cancelled" && !isArbiterSkippedSection(r.body))
+  // WAVE 157 (157M.3): a touch HELD FOR THE AGENT (the seller replied, or the agent took over) is the agent's to resume — not re-planned here.
+  const outstanding = all.filter((r) => (r.status === "scheduled" || r.status === "pending") && sectionPlanState(r.body) !== "withdrawn_cancelled" && !isHeldForAgentSection(r.body))
   const preserved = all.length - outstanding.length
 
   const { error: apptErr } = await supabase.from("listing_presentations").update({ appointment_at: new Date(appointmentAt).toISOString() }).eq("id", presentationId)
@@ -969,13 +969,17 @@ export interface DeliverResult {
    *   heldForApproval — due touches holding (bounded) for a likeness approval the tenant chose to wait for;
    *   alternates      — touches that went with an AUTHORIZED alternate (branded card / text) because the video could not go;
    *   withdrawn       — outstanding touches withdrawn because the Contact opted out or the appointment was cancelled;
-   *   skippedByArbiter — touches the arbiter dropped on a real signal (the seller wrote back since the last part);
+   *   heldForAgent    — due touches held for the agent because the seller replied or the agent took over (not consumed);
+   *   notReleasable   — due rows carrying a plan state this drip does not release (e.g. held_sender_departed);
+   *   entitlementRefused — due rows the send entitlement refused BEFORE any claim (the reason is on the row);
    *   stopUnreadable  — presentations whose opt-out / cancellation could not be read: NOTHING was sent for them (fail closed).
    */
   heldForApproval: number
   alternates:      number
   withdrawn:       number
-  skippedByArbiter: number
+  heldForAgent:    number
+  notReleasable:   number
+  entitlementRefused: number
   stopUnreadable:  number
   error?:        string
 }
@@ -1058,7 +1062,7 @@ export async function deliverDueSections(
   const result: DeliverResult = {
     delivered: 0, considered: 0, portalPosted: 0, emailsSent: 0, emailsFailed: 0,
     waitingOnReel: 0, heldByArbiter: 0, lastDeliveredAt: null, stalledPresentations: 0,
-    heldForApproval: 0, alternates: 0, withdrawn: 0, skippedByArbiter: 0, stopUnreadable: 0,
+    heldForApproval: 0, alternates: 0, withdrawn: 0, heldForAgent: 0, notReleasable: 0, entitlementRefused: 0, stopUnreadable: 0,
   }
 
   // GATE 2: a section is delivered only after a human RELEASED its presentation
@@ -1104,6 +1108,7 @@ export async function deliverDueSections(
   const policyByBrokerage = new Map<string, Awaited<ReturnType<typeof loadPresellPolicy>>["policy"]>()
   const stopByPresentation = new Map<string, PresellStop>()
   const reviewedByPresentation = new Map<string, Set<string>>()
+  const entitlementByBrokerage = new Map<string, { allowed: boolean; reason: string }>()
 
   for (const s of rows) {
     const channel = s.channel ?? "both"
@@ -1130,10 +1135,48 @@ export async function deliverDueSections(
       continue
     }
 
-    if (!policyByBrokerage.has(s.brokerage_id)) policyByBrokerage.set(s.brokerage_id, (await loadPresellPolicy(supabase, s.brokerage_id)).policy)
-    const policy = policyByBrokerage.get(s.brokerage_id)!
+    // A PLAN STATE THIS DRIP DOES NOT KNOW IS NOT RELEASABLE (157J's held_sender_departed, and any later one): only an unplanned
+    // row or plan.state 'scheduled' may go. Two lanes can never disagree into a send.
+    const planState = sectionPlanState(s.body)
+    if (planState !== null && planState !== "scheduled") { result.notReleasable++; continue }
+
     if (!presCache.has(s.presentation_id)) presCache.set(s.presentation_id, await loadPresentationContext(s.presentation_id, supabase))
     const ctx0 = presCache.get(s.presentation_id) ?? null
+
+    // ENTITLEMENT BEFORE THE CLAIM (157J): the ONE send gate dispatchEmail asks (mayUseAndAfford 'comms.send') is asked HERE, before
+    // a part is claimed or a portal card posted, so a lapsed sponsorship never uses a part up. A refused part stays unclaimed and
+    // says why on the row. A gate that cannot be asked refuses (fail closed).
+    if (!entitlementByBrokerage.has(s.brokerage_id)) {
+      let verdict: { allowed: boolean; reason: string }
+      try {
+        const { mayUseAndAfford } = await import("@/lib/billing/billing-access")
+        const v = await mayUseAndAfford({ brokerageId: s.brokerage_id, capability: "comms.send", estCostUsd: 0 })
+        verdict = { allowed: v.allowed, reason: v.reason }
+      } catch (e) { verdict = { allowed: false, reason: `the send entitlement could not be checked (${(e as Error).message})` } }
+      entitlementByBrokerage.set(s.brokerage_id, verdict)
+    }
+    const ent = entitlementByBrokerage.get(s.brokerage_id)!
+    if (!ent.allowed) {
+      result.entitlementRefused++
+      if ((s.body as Record<string, any> | null)?.send_gate?.reason !== ent.reason) {
+        const { error: gErr } = await supabase.from("presentation_sections").update({ body: { ...(s.body ?? {}), send_gate: { refused_at: now.toISOString(), reason: ent.reason } } }).eq("id", s.id).eq("status", "scheduled")
+        if (gErr) console.error(`[section-drip] the entitlement refusal could not be recorded on section ${s.id}: ${gErr.message}`)
+      }
+      continue
+    }
+
+    // A PERSON'S REPLY OR AN AGENT'S TAKEOVER STOPS THE NEXT AUTOMATED PART (157J; owner rule 4). Read from what the product keeps:
+    // the thread (messages — inbound since the previous part; a person's own outbound) and the human-ownership marker
+    // (loadConversationOwnership). The part is HELD for the agent (pending, the reason on the row — not consumed), the agent is
+    // told once, and resumePresellForAgent puts it back on the plan. An unreadable thread holds (fail closed).
+    if (s.contact_id) {
+      const held = await holdForHumanIfNeeded(supabase, s, ctx0, lastDeliveryByPresentation.get(s.presentation_id) ?? null, now)
+      if (held === "unreadable") { result.stopUnreadable++; continue }
+      if (held) { result.heldForAgent++; continue }
+    }
+
+    if (!policyByBrokerage.has(s.brokerage_id)) policyByBrokerage.set(s.brokerage_id, (await loadPresellPolicy(supabase, s.brokerage_id)).policy)
+    const policy = policyByBrokerage.get(s.brokerage_id)!
     if (!reviewedByPresentation.has(s.presentation_id)) reviewedByPresentation.set(s.presentation_id, await readReviewedLikenessRenders(supabase, s))
 
     // ── WHAT RIDES THIS TOUCH (W157-46 / W157-53 / F7 / F8) ────────────────────────────────────────────────────────────────
@@ -1153,18 +1196,9 @@ export async function deliverDueSections(
       video = { decision: chosen.decision, source: reel.state === "ready" ? reel.source : null }
     }
 
-    // THE ARBITER decides whether this part goes now, waits a bounded time, or — on a real signal — is skipped (the plan's date
-    // is only its proposal). A hold RESCHEDULES the row (still 'scheduled'); a skip is recorded on the row — never a silent drop.
-    const signals = await readSectionSignals(supabase, s, lastDeliveryByPresentation.get(s.presentation_id) ?? null)
-    const timing = await arbitrateSectionDelivery(supabase, s, { now, appointmentAt, lastDeliveredAt: lastDeliveryByPresentation.get(s.presentation_id) ?? null, sectionCount: null, signals }, { decide: opts.decide, budget: arbiterBudget })
-    if (!timing.deliver && timing.skip) {
-      const { data: sk, error: skErr } = await supabase.from("presentation_sections")
-        .update({ status: "pending", body: { ...(s.body ?? {}), delivery_decision: { state: SECTION_SKIPPED_BY_ARBITER, rationale: timing.rationale, source: timing.source, at: now.toISOString() } } })
-        .eq("id", s.id).eq("status", "scheduled").select("id")
-      if (skErr || !Array.isArray(sk) || sk.length !== 1) console.error(`[section-drip] the arbiter skipped section ${s.id} but the record did not land (${skErr?.message ?? "matched no row"})`)
-      else result.skippedByArbiter++
-      continue
-    }
+    // THE ARBITER decides whether this part goes now or waits a bounded time (the plan's date is only its proposal).
+    // A hold RESCHEDULES the row (still 'scheduled'), counted and read back — never a silent skip.
+    const timing = await arbitrateSectionDelivery(supabase, s, { now, appointmentAt, lastDeliveredAt: lastDeliveryByPresentation.get(s.presentation_id) ?? null, sectionCount: null }, { decide: opts.decide, budget: arbiterBudget })
     if (!timing.deliver && timing.holdUntil) {
       const { data: held, error: holdErr } = await supabase.from("presentation_sections").update({ scheduled_for: timing.holdUntil }).eq("id", s.id).eq("status", "scheduled").select("id")
       if (holdErr || !Array.isArray(held) || held.length !== 1) console.error(`[section-drip] the arbiter held section ${s.id} but the reschedule did not land (${holdErr?.message ?? "matched no row"}) — it stays due and is asked again next tick`)
@@ -1274,15 +1308,83 @@ export async function deliverDueSections(
 
 // ── WAVE 157 (lane 157M.3) — the send side's reads, each tenant-pinned and fail-closed ───────────────────────────────────
 
-/** The one spelling of an arbiter skip on presentation_sections.body.delivery_decision.state (§6). */
-export const SECTION_SKIPPED_BY_ARBITER = "skipped_by_arbiter"
+/** The one vocabulary of a touch HELD FOR THE AGENT on presentation_sections.body.delivery_decision.state (§6). */
+export const SECTION_HELD_FOR_AGENT_STATES = ["held_seller_replied", "paused_agent_takeover"] as const
 /** The notification an agent gets when a touch went with an authorized alternate instead of its video. */
 export const PRESELL_ALTERNATE_NOTIFICATION_TYPE = "prelisting_presell_alternate"
+/** The notification an agent gets when the seller replied / the agent took over and the next automated part is held for them. */
+export const PRESELL_HELD_FOR_AGENT_NOTIFICATION_TYPE = "prelisting_presell_held_for_agent"
 
-/** True when the arbiter dropped this touch on a real signal — it is part of the record and is never re-planned. */
-export function isArbiterSkippedSection(body: Record<string, unknown> | null | undefined): boolean {
+/** True when the touch is held for the agent's decision — it is not sent and not re-planned until the agent resumes it. */
+export function isHeldForAgentSection(body: Record<string, unknown> | null | undefined): boolean {
   const d = body && typeof body === "object" ? (body as Record<string, unknown>).delivery_decision : null
-  return !!d && typeof d === "object" && (d as Record<string, unknown>).state === SECTION_SKIPPED_BY_ARBITER
+  return !!d && typeof d === "object" && (SECTION_HELD_FOR_AGENT_STATES as readonly string[]).includes(String((d as Record<string, unknown>).state))
+}
+
+/**
+ * 157J / owner rule 4 — has a PERSON entered the conversation since the previous automated part? (a) the seller replied (an inbound
+ * message after the previous part), or (b) the agent took over (a person's own outbound in the live window, or the human-ownership
+ * marker the inbound responder records) — both read by the arbiter's own reader, loadConversationOwnership. If so the due part is
+ * HELD for the agent: pending, the reason on the row (not consumed), the agent told ONCE per reply / takeover.
+ */
+async function holdForHumanIfNeeded(supabase: ReturnType<typeof createServiceClient>, s: DueSectionRow, ctx: PresentationContext | null, lastDeliveredAt: string | null, now: Date): Promise<boolean | "unreadable"> {
+  const { loadConversationOwnership } = await import("@/lib/ai-isa/followup-arbiter")
+  const own = await loadConversationOwnership(supabase, { brokerageId: s.brokerage_id, contactId: s.contact_id, conversationId: null, now })
+  if (!own.ok) { console.error(`[section-drip] conversation unreadable for section ${s.id} (${own.reason}) — held`); return "unreadable" }
+  const o = own.ownership
+  // The previous part: this tick's / the table's last delivery of the presentation (an inbound before it was answered by it).
+  const since = lastDeliveredAt
+  const replied = !!since && !!o.lastInboundAt && o.lastInboundAt > since
+  const tookOver = (!!o.humanOwnedUntil && Date.parse(o.humanOwnedUntil) > now.getTime()) || (!!o.humanEngagedAt && (!since || o.humanEngagedAt > since))
+  if (!replied && !tookOver) return false
+  const state = tookOver ? "paused_agent_takeover" : "held_seller_replied"
+  const reason = tookOver ? (o.ownedReason ?? "a person on the team is in the conversation — the automated parts pause until the agent resumes them") : "the seller wrote back since the previous part — the agent answers before any automated part goes"
+  const { data: h, error: hErr } = await supabase.from("presentation_sections")
+    .update({ status: "pending", body: { ...(s.body ?? {}), delivery_decision: { state, reason, at: now.toISOString(), reply_at: o.lastInboundAt ?? null } } })
+    .eq("id", s.id).eq("status", "scheduled").select("id")
+  if (hErr || !Array.isArray(h) || h.length !== 1) { console.error(`[section-drip] section ${s.id} could not be held for the agent (${hErr?.message ?? "matched no row"}) — not sent`); return true }
+  if (ctx?.agentUserId) {
+    // Once per reply / takeover: a notice already raised for this presentation since that moment is not repeated.
+    const mark = (tookOver ? o.humanEngagedAt ?? o.humanOwnedUntil : o.lastInboundAt) ?? now.toISOString()
+    const { data: prior, error: pErr } = await supabase.from("notifications").select("id").eq("brokerage_id", s.brokerage_id).eq("user_id", ctx.agentUserId).eq("type", PRESELL_HELD_FOR_AGENT_NOTIFICATION_TYPE).eq("entity_id", s.presentation_id).gte("created_at", mark).limit(1)
+    if (!pErr && (prior ?? []).length === 0) {
+      const { error: nErr } = await supabase.from("notifications").insert({
+        brokerage_id: s.brokerage_id, user_id: ctx.agentUserId, contact_id: s.contact_id, type: PRESELL_HELD_FOR_AGENT_NOTIFICATION_TYPE,
+        title: tookOver ? "Pre-listing touches paused — you're in the conversation" : "Your seller replied — the next pre-listing part is waiting for you",
+        body: `${reason}. "${s.title ?? s.section_key}" was not sent. Resume the programme from the appointment desk when you're ready.`,
+        entity_type: "listing_presentation", entity_id: s.presentation_id, priority: "high", channel: "in_app", created_at: now.toISOString(),
+      })
+      if (nErr) console.error(`[section-drip] the agent was not told about the held part on section ${s.id}: ${nErr.message}`)
+    }
+  }
+  return true
+}
+
+/**
+ * The AGENT resumes the parts held for them: the hold is cleared (who and when stays on the row) and THE re-planner places them
+ * on the remaining runway — never all at once. The caller gated the session (the presentation's agent or a tenant admin) and
+ * passes the session tenant. Counted.
+ */
+export async function resumePresellForAgent(
+  client: ReturnType<typeof createServiceClient>,
+  a: { brokerageId: string; presentationId: string; actorUserId: string; now: Date },
+): Promise<{ ok: boolean; resumed: number; replan?: ReplanResult; error?: string }> {
+  const { data: pres, error } = await client.from("listing_presentations").select("id, appointment_at").eq("id", a.presentationId).eq("brokerage_id", a.brokerageId).maybeSingle()
+  if (error) return { ok: false, resumed: 0, error: `presentation unreadable: ${error.message}` }
+  if (!pres) return { ok: false, resumed: 0, error: "That presentation is not in your brokerage." }
+  const { data: rows, error: rErr } = await client.from("presentation_sections").select("id, body, status").eq("presentation_id", a.presentationId).eq("status", "pending")
+  if (rErr) return { ok: false, resumed: 0, error: rErr.message }
+  let resumed = 0
+  for (const r of (rows ?? []) as Array<{ id: string; body: Record<string, unknown> | null }>) {
+    if (!isHeldForAgentSection(r.body)) continue
+    const { delivery_decision: d, ...rest } = (r.body ?? {}) as Record<string, unknown>
+    const { data: u, error: uErr } = await client.from("presentation_sections").update({ body: { ...rest, resumed: { by: a.actorUserId, at: a.now.toISOString(), held: d } } }).eq("id", r.id).eq("status", "pending").select("id")
+    if (uErr) return { ok: false, resumed, error: uErr.message }
+    if (Array.isArray(u) && u.length === 1) resumed++
+  }
+  if (!pres.appointment_at) return { ok: true, resumed }
+  const replan = await replanOutstandingSections(a.presentationId, pres.appointment_at, client, { now: a.now })
+  return { ok: replan.ok, resumed, replan, error: replan.error }
 }
 
 interface PresJoin { delivery_approved_at?: string | null; appointment_at?: string | null; appointment_id?: string | null }
@@ -1577,7 +1679,26 @@ async function sendSectionEmail(
     ? `${appUrl.replace(/\/$/, "")}/portal/${s.contact_id}/journey`
     : `${appUrl.replace(/\/$/, "")}/portal/listing-plan/${s.presentation_id}`
 
-  const bodyNote = typeof (s.body ?? {})["note"] === "string" ? String((s.body as Record<string, unknown>).note) : null
+  let bodyNote = typeof (s.body ?? {})["note"] === "string" ? String((s.body as Record<string, unknown>).note) : null
+  // F14 (wave 157, lanes 157M.2 + 157M.3): the seller's MARKET touch states the SAME verified local facts in the SAME brand voice
+  // as the printed leave-behind — read through the one seller-facing source (meeting-kit readSellerFacingSources), tenant-pinned
+  // by the presentation's own brokerage. Price-free by construction; the composer's price guard still runs. An unreadable source
+  // falls back to the section's own note (never an invented fact).
+  if (s.section_key === "market" && !isBuyerDeck) {
+    try {
+      const kit = await import("./meeting-kit")
+      const subj = await kit.resolveKitSubject(supabase as never, { brokerageId: s.brokerage_id, presentationId: s.presentation_id })
+      if (subj.ok) {
+        const f = await kit.loadMeetingKitFacts(supabase as never, { brokerageId: s.brokerage_id, run: subj.run, presentation: subj.presentation, principalUserId: subj.principalUserId })
+        if (f.ok) {
+          const note = kit.sellerSectionMarketNote(await kit.readSellerFacingSources(supabase as never, f.facts))
+          if (note) bodyNote = bodyNote ? `${note} ${bodyNote}` : note
+        }
+      }
+    } catch (e) {
+      console.error(`[section-drip] the seller-facing market facts were unreadable for section ${s.id} — the section's own note is used: ${(e as Error).message}`)
+    }
+  }
   let email: ComposedSectionEmail
   try {
     email = composeSectionEmail({
@@ -1631,6 +1752,17 @@ async function sendSectionEmail(
         reel_source:     reel.state === "ready" ? reel.source : null,
       },
     })
+    // W157-35 (lane 157D): A DELIVERY IS RECORDED BY THE DOOR THAT DELIVERS — once the provider ACCEPTED, every stored artifact
+    // the granted body links is recorded as delivered to this contact (idempotent per version + recipient + channel).
+    if (res.success && res.messageId) {
+      try {
+        const { recordArtifactDeliveriesInSentBody } = await import("@/lib/documents/artifact-producer")
+        const rec = await recordArtifactDeliveriesInSentBody(supabase as never, { brokerageId: s.brokerage_id, body: `${sharedHtml.text}\n${sharedText.text}`, channel: "email", recipient: `contact:${s.contact_id}`, providerMessageId: res.messageId, actorUserId: null, actorUserType: null, door: "email:section_drip" })
+        if (rec.skipped.length) console.error(`[section-drip] artifact delivery not recorded for section ${s.id}: ${rec.skipped.join("; ")}`)
+      } catch (e) {
+        console.error(`[section-drip] artifact delivery recorder unavailable for section ${s.id}: ${(e as Error).message}`)
+      }
+    }
     return {
       ok:        !!res.success,
       to,

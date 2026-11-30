@@ -544,6 +544,39 @@ export async function getListingAppointmentPrepDetail(params: {
   }
 }
 
+// ─── Action: resume the pre-listing parts held for the agent (WAVE 157, 157M.3 — 157J / owner rule 4) ──
+// A seller reply or the agent's own takeover HOLDS the next automated part for the agent; the agent resumes it here. Gate first (the
+// presentation's agent or a tenant admin; tenant from the session), then the service client; ledgered.
+export async function resumeListingPresellDrip(params: { presentationId: string }): Promise<{ success: boolean; error?: string; resumed?: number }> {
+  if (!isValidUUID(params?.presentationId)) return { success: false, error: "Invalid presentation id" }
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { success: false, error: "Unauthorized" }
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const svc = createServiceClient()
+  const { data: me, error: meErr } = await svc.from("users").select("brokerage_id, user_type").eq("id", user.id).maybeSingle()
+  if (meErr || !me?.brokerage_id) return { success: false, error: "Your seat could not be confirmed — nothing was resumed." }
+  const { data: pres, error: pErr } = await svc.from("listing_presentations").select("id, agent_user_id").eq("id", params.presentationId).eq("brokerage_id", me.brokerage_id).maybeSingle()
+  if (pErr) return { success: false, error: "The presentation could not be read — nothing was resumed." }
+  if (!pres) return { success: false, error: "That presentation is not in your brokerage." }
+  const { TENANT_ADMIN_USER_TYPES } = await import("@/lib/auth/resolve-user-role")
+  if ((pres as { agent_user_id?: string | null }).agent_user_id !== user.id && !TENANT_ADMIN_USER_TYPES.has(String(me.user_type ?? ""))) {
+    return { success: false, error: "Only the presentation's agent or a brokerage admin can resume it." }
+  }
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  const { resumePresellForAgent } = await import("@/lib/listing-presentation/section-drip")
+  const now = new Date()
+  const res = await ledgerSessionAction(
+    { brokerageId: me.brokerage_id, action: "listing.presell_drip.resume", actor: { type: "user", userId: user.id }, subject: { type: "listing_presentation", id: params.presentationId }, cycle: now.toISOString(), riskClass: "LOW_RISK_WRITE", systemSource: "listing_appointment_desk" },
+    async () => {
+      const r = await resumePresellForAgent(svc, { brokerageId: me.brokerage_id as string, presentationId: params.presentationId, actorUserId: user.id, now })
+      return { success: r.ok, error: r.error, resumed: r.resumed }
+    },
+  )
+  revalidatePath("/dashboard/listing-appointments")
+  return res as { success: boolean; error?: string; resumed?: number }
+}
+
 // ─── Action: record the meeting outcome (WAVE 157, 157M.3 — owner ruling 6) ──
 // THE JOURNEY TRANSITIONS WHEN THE AGENT RECORDS THE OUTCOME. Gate first (the session user is the booking's agent, or a tenant
 // admin of the booking's brokerage — the tenant is the SESSION's, never the request's), then the service client; the write is a

@@ -12,7 +12,7 @@ import { useState } from "react"
 import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import { toast } from "sonner"
-import { recordListingMeetingOutcome, type ListingApptPrepDetail } from "@/app/actions/listing-appointment-copilot"
+import { recordListingMeetingOutcome, resumeListingPresellDrip, type ListingApptPrepDetail } from "@/app/actions/listing-appointment-copilot"
 
 const DECISIONS: Array<{ value: string; label: string }> = [
   { value: "listing_agreement_signed", label: "Listing agreement signed" },
@@ -61,6 +61,14 @@ export function PresellEngagementOutcome({ prep }: { prep: ListingApptPrepDetail
               </li>
             ))}
           </ul>
+          {prep.presentation?.presentationId && (
+            <Button type="button" variant="outline" size="sm" onClick={async () => {
+              const r = await resumeListingPresellDrip({ presentationId: prep.presentation!.presentationId })
+              if (!r.success) { toast.error(r.error ?? "Nothing was resumed."); return }
+              toast.success(r.resumed ? `Resumed ${r.resumed} held part${r.resumed === 1 ? "" : "s"} — placed on the remaining runway.` : "No part is waiting for you.")
+              router.refresh()
+            }}>Resume held pre-listing parts</Button>
+          )}
           {e.questions.length > 0 && (
             <div>
               <p className="text-[11px] font-semibold">Questions the seller asked (their words)</p>

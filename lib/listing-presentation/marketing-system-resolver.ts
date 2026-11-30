@@ -57,7 +57,7 @@ export async function resolveMarketingSystem(
   try {
     const [caps, assets, brokerageRow] = await Promise.all([
       resolveTenantCapabilities(supabase, opts.brokerageId, marketingSystemFeatureKeys()),
-      resolveAgentNarrationAssets(supabase, opts.agentUserId),
+      resolveAgentNarrationAssets(supabase, opts.agentUserId, opts.brokerageId),
       // The tenant's OWN outbound-mail switch. §3 — the error is destructured
       // and read; an unreadable row means the claim is withheld, not assumed.
       supabase.from("brokerages").select("farm_mail_enabled").eq("id", opts.brokerageId).maybeSingle(),
