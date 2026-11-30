@@ -108,7 +108,12 @@ export interface RenderedArtifactPdf {
   producerVersion: string
   /** Image credits drawn (for the registry's rights record). */
   imageCredits: string[]
+  /** What the layout placed where (PDF points, origin bottom-left) for the boxes a reader could see collide — the chart value
+   *  labels and target marker segments, the chapter opener's label / rule / heading. A proof holds them apart without pixels. */
+  geometry?: ArtifactGeometry[]
 }
+
+export interface ArtifactGeometry { page: number; role: "bar_value_label" | "target_marker" | "opener_label" | "opener_rule" | "opener_heading"; x: number; y: number; w: number; h: number; text?: string }
 
 export class ArtifactRenderRefused extends Error {
   constructor(message: string) { super(message); this.name = "ArtifactRenderRefused" }
@@ -147,11 +152,16 @@ export function printableText(s: string | null | undefined): string {
   return out
 }
 
-const money = (n: number | null | undefined): string => (n == null || !Number.isFinite(Number(n)) ? "—" : `$${Math.round(Number(n)).toLocaleString("en-US")}`)
+/** Whole dollars; a zero is "$0" — never a negative zero ("-$0" / "$-0"). */
+const money = (n: number | null | undefined): string => (n == null || !Number.isFinite(Number(n)) ? "—" : `$${(Math.round(Number(n)) || 0).toLocaleString("en-US")}`)
+/** A deduction: "-$8,240"; a zero deduction is "$0" (never "-$0"); an amount NOT ON FILE says so (never a zero). */
+const deduction = (n: number | null | undefined): string => (n == null || !Number.isFinite(Number(n)) ? "not on file" : (Math.round(Number(n)) || 0) === 0 ? "$0" : `-${money(Math.abs(Number(n)))}`)
 /** PURE: the one money spelling the deck prints (so a proof can hold every printed figure to its source). @proofSeam */
 export const formatArtifactMoney = money
 
 interface Kit {
+  /** Placed boxes the proof checks (see ArtifactGeometry). */
+  geometry: ArtifactGeometry[]
   doc: PDFDocument
   /** The ENCODER (pdf-lib's WinAnsi standard font) — its dictionary is replaced by the embedded face at the end. */
   font: PDFFont
@@ -161,7 +171,7 @@ interface Kit {
 }
 
 async function makeKit(doc: PDFDocument, primaryColor: string | null | undefined, fontBytes: Uint8Array | null | undefined): Promise<Kit> {
-  return { doc, font: await doc.embedFont(StandardFonts.Helvetica), accent: hexToRgb(primaryColor), face: fontBytes ? readTrueTypeFace(fontBytes) : null }
+  return { geometry: [], doc, font: await doc.embedFont(StandardFonts.Helvetica), accent: hexToRgb(primaryColor), face: fontBytes ? readTrueTypeFace(fontBytes) : null }
 }
 
 /** Draw one line of text; `bold` = the same face filled AND outlined (the embedded face has one weight). */
@@ -238,6 +248,30 @@ function attributionLine(brand: ClientPdfBrand): string {
   return [brand.agentName, brand.brokerageName, brand.licenseLine ?? undefined, [brand.agentPhone, brand.agentEmail].filter(Boolean).join(" · ") || undefined]
     .filter(Boolean).join("  ·  ")
 }
+
+/**
+ * THE ATTRIBUTION FOOTER, never cutting a licence number (a client-facing piece must carry the licence whole). In `width`:
+ * the full line; else without the phone / e-mail; else TWO lines — name · brokerage (ellipsized if it must be), then the licence
+ * line whole (wrapped, never ellipsized, if it is itself wider than the page). Returns the lines top-down.
+ */
+function footerLines(k: Kit, brand: ClientPdfBrand, size: number, width: number, fullWidth: number): string[] {
+  const full = attributionLine(brand)
+  if (!full) return []
+  if (widthOf(k, full, size) <= width) return [full]
+  const noContact = [brand.agentName, brand.brokerageName, brand.licenseLine ?? undefined].filter(Boolean).join("  ·  ")
+  if (widthOf(k, noContact, size) <= width) return [noContact]
+  const who = [brand.agentName, brand.brokerageName].filter(Boolean).join("  ·  ")
+  const lic = brand.licenseLine ? wrap(k, brand.licenseLine, size, fullWidth) : []
+  return [...(who ? [fit(k, who, size, width)] : []), ...lic]
+}
+
+/** The word "Appointment" is the renderer's; a label that already carries it (or "Appointment:") is not doubled. */
+export function appointmentText(label: string | null | undefined): string | null {
+  const t = printableText(label ?? "").replace(/^\s*appointment\b\s*:?\s*/i, "").trim()
+  return t ? `Appointment ${t}` : null
+}
+
+const norm = (x: string | null | undefined) => printableText(x ?? "").replace(/\s+/g, " ").trim().replace(/[.\s]+$/, "").toLowerCase()
 
 // ─── Embedded type ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -390,7 +424,7 @@ async function finish(k: Kit, meta: { title: string; author: string; subject: st
   const bytes = await k.doc.save({ updateFieldAppearances: false })
   return {
     bytes, pageCount: k.doc.getPageCount(), sha256: createHash("sha256").update(bytes).digest("hex"), byteSize: bytes.length,
-    pageSize, fontsEmbedded, toc, producer: ARTIFACT_PDF_PRODUCER, producerVersion: ARTIFACT_PDF_PRODUCER_VERSION, imageCredits: credits,
+    pageSize, fontsEmbedded, toc, producer: ARTIFACT_PDF_PRODUCER, producerVersion: ARTIFACT_PDF_PRODUCER_VERSION, imageCredits: credits, geometry: k.geometry,
   }
 }
 
@@ -506,9 +540,11 @@ export async function renderBookPdf(input: BookArtifactInput, opts: { font?: Uin
   if (input.subtitle) for (const ln of wrap(k, input.subtitle, g.size + 4, g.body).slice(0, 3)) { cy -= 4; text(k, cover, ln, g.mx, cy, g.size + 4, { color: WHITE }); cy -= (g.size + 4) * 1.25 }
   if (input.tagline) for (const ln of wrap(k, input.tagline, g.size, g.body).slice(0, 2)) { cy -= 4; text(k, cover, ln, g.mx, cy, g.size, { color: WHITE }); cy -= g.size * 1.4 }
   const authorLine = [input.brand.agentName, input.brand.brokerageName].filter(Boolean).join(" · ")
-  if (input.brand.tagline) text(k, cover, fit(k, input.brand.tagline, 9.5, g.body), g.mx, g.bottom + 34, 9.5, { color: WHITE })
+  // The brand's approved tagline prints ONCE: not again when the caller passed the same words as the book's tagline.
+  if (input.brand.tagline && norm(input.brand.tagline) !== norm(input.tagline)) text(k, cover, fit(k, input.brand.tagline, 9.5, g.body), g.mx, g.bottom + 34, 9.5, { color: WHITE })
   if (authorLine) text(k, cover, fit(k, authorLine, 12, g.body), g.mx, g.bottom + 14, 12, { bold: true, color: WHITE })
-  if (input.brand.licenseLine) text(k, cover, fit(k, input.brand.licenseLine, 8.5, g.body), g.mx, g.bottom, 8.5, { color: WHITE })
+  // The licence line is never cut: wrapped below the author line if the page is narrow.
+  if (input.brand.licenseLine) wrap(k, input.brand.licenseLine, 8.5, g.body).forEach((ln, i) => text(k, cover, ln, g.mx, g.bottom - i * 10.5, 8.5, { color: WHITE }))
 
   // ── 2 · EDITION / COPYRIGHT PAGE ──
   const ed = newPage(null)
@@ -558,10 +594,25 @@ export async function renderBookPdf(input: BookArtifactInput, opts: { font?: Uin
     y -= opts.gap ?? size * 0.7
   }
   const paragraphsOf = (s: string) => String(s ?? "").split(/\n{2,}/).map((p) => p.trim()).filter(Boolean)
+  // THE OPENER, top-down with nothing overlapping: [CHAPTER n label] → accent rule → heading. The boxes are recorded (geometry).
   const opener = (label: string | null, heading: string, section: string) => {
-    if (label) { text(k, page, label, g.mx, y, g.size - 1, { bold: true, color: k.accent }); y -= g.size * 2 }
-    page.drawRectangle({ x: g.mx, y: y + g.size + 6, width: 36, height: 3, color: k.accent })
-    for (const ln of wrap(k, heading, g.size + 9, g.body)) { ensure(g.size + 14, section); text(k, page, ln, g.mx, y, g.size + 9, { bold: true }); y -= (g.size + 9) * 1.25 }
+    const pageNo = pages.length
+    const hs = g.size + 9
+    if (label) {
+      const ls = g.size - 1
+      text(k, page, label, g.mx, y, ls, { bold: true, color: k.accent })
+      k.geometry.push({ page: pageNo, role: "opener_label", x: g.mx, y: y - ls * 0.22, w: widthOf(k, label, ls), h: ls * 0.97, text: label })
+      y -= ls + 8
+    }
+    page.drawRectangle({ x: g.mx, y: y - 3, width: 36, height: 3, color: k.accent })
+    k.geometry.push({ page: pageNo, role: "opener_rule", x: g.mx, y: y - 3, w: 36, h: 3 })
+    y -= 3 + 10 + hs * 0.78
+    for (const ln of wrap(k, heading, hs, g.body)) {
+      ensure(hs + 5, section)
+      text(k, page, ln, g.mx, y, hs, { bold: true })
+      k.geometry.push({ page: pages.length, role: "opener_heading", x: g.mx, y: y - hs * 0.22, w: widthOf(k, ln, hs), h: hs * 0.97, text: ln })
+      y -= hs * 1.25
+    }
     y -= g.size * 1.2
   }
 
@@ -618,8 +669,10 @@ export async function renderBookPdf(input: BookArtifactInput, opts: { font?: Uin
   // Disclaimers.
   startSection("Disclaimers", "Disclaimers")
   opener(null, "Disclaimers", "Disclaimers")
-  for (const d of input.disclaimers.filter((x) => printableText(x).trim())) body(d, "Disclaimers", { size: g.size - 1 })
-  if (input.brand.showEhoMark !== false) body("Equal Housing Opportunity. We are pledged to the letter and spirit of U.S. policy for the achievement of equal housing opportunity throughout the nation.", "Disclaimers", { size: g.size - 1 })
+  // The standard Equal Housing statement prints once; a caller's bare "Equal Housing Opportunity." is not printed beside it.
+  const ehoStatement = input.brand.showEhoMark !== false
+  for (const d of input.disclaimers.filter((x) => printableText(x).trim()).filter((x) => !(ehoStatement && norm(x) === "equal housing opportunity"))) body(d, "Disclaimers", { size: g.size - 1 })
+  if (ehoStatement) body("Equal Housing Opportunity. We are pledged to the letter and spirit of U.S. policy for the achievement of equal housing opportunity throughout the nation.", "Disclaimers", { size: g.size - 1 })
 
   // ── 5 · fill the reserved CONTENTS pages with the TRUE start pages ──
   let tp = 0, ty = g.h - g.top - 30
@@ -654,8 +707,10 @@ export async function renderBookPdf(input: BookArtifactInput, opts: { font?: Uin
     p.page.drawRectangle({ x: g.mx, y: g.bottom - 18, width: g.body, height: 0.6, color: FAINT })
     const right = `${eho ? "Equal Housing Opportunity  ·  " : ""}${n}`
     const rw = widthOf(k, right, hs)
-    text(k, p.page, right, g.mx + g.body - rw, g.bottom - 32, hs, { color: MUTE })
-    if (attribution) text(k, p.page, fit(k, attribution, hs, g.body - rw - 14), g.mx, g.bottom - 32, hs, { color: MUTE })
+    const lines = attribution ? footerLines(k, input.brand, hs, g.body - rw - 14, g.body - rw - 14) : []
+    const top = lines.length > 1 ? g.bottom - 29 : g.bottom - 32
+    text(k, p.page, right, g.mx + g.body - rw, top, hs, { color: MUTE })
+    lines.forEach((ln, j) => text(k, p.page, ln, g.mx, top - j * (hs + 2.5), hs, { color: MUTE }))
   })
 
   return finish(k, {
@@ -672,7 +727,10 @@ export interface DeckComp { address: string; soldDate: string; soldPrice: number
 export type DeckSlide =
   | { layout: "title"; title: string; subtitle?: string | null; address?: string | null; description?: string | null; facts?: Array<{ label: string; value: string }>; sourceNote?: string | null; image?: ArtifactImage | null }
   | { layout: "value-range"; title: string; low: number; mid: number; high: number; confidencePct?: number | null; narrative?: string | null }
-  | { layout: "net-sheet"; title: string; rows: Array<{ label: string; listPrice: number; commission: number; closingCosts: number; proceeds: number }> }
+  /** commission: the amount, or null when NOT ON FILE (owner D02 — never fabricated, never printed as zero). commissionBasis: the
+   *  label the row carries (a term on file, "scenario input", …) — printed as given, never invented here. When any row's commission
+   *  is not on file the slide SAYS its proceeds exclude commission. */
+  | { layout: "net-sheet"; title: string; rows: Array<{ label: string; listPrice: number; commission: number | null; commissionBasis?: string | null; closingCosts: number; proceeds: number }> }
   | { layout: "comps"; title: string; subjectValue?: number | null; comps: DeckComp[] }
   | { layout: "marketing"; title: string; groups: Array<{ heading: string; items: string[] }> }
   | { layout: "timeline"; title: string; steps: Array<{ when: string; label: string }> }
@@ -754,16 +812,34 @@ export async function renderPresentationPdf(input: PresentationArtifactInput, op
     const labelW = Math.min(170, width * 0.32)
     const track = width - labelW - 90
     const rowH = Math.min(30, (top - FOOT - 20) / Math.max(rows.length, 1))
+    const pageNo = pages.length
+    const labels: Array<{ x: number; y: number; w: number; h: number }> = []
     rows.forEach((r, i) => {
       const yy = top - (i + 1) * rowH
       text(k, page, fit(k, r.label, 11, labelW - 8), x, yy + rowH * 0.3, 11)
       const bw = Math.max(2, (Math.max(r.value, 0) / max) * track)
       page.drawRectangle({ x: x + labelW, y: yy + rowH * 0.18, width: bw, height: rowH * 0.6, color: r.highlight ? k.accent : rgb(0.55, 0.6, 0.68) })
-      text(k, page, money(r.value), x + labelW + bw + 6, yy + rowH * 0.3, 11, { bold: true })
+      const v = money(r.value), vx = x + labelW + bw + 6, vy = yy + rowH * 0.3
+      text(k, page, v, vx, vy, 11, { bold: true })
+      const box = { x: vx, y: vy - 11 * 0.22, w: widthOf(k, v, 11), h: 11 * 0.97 }
+      labels.push(box)
+      k.geometry.push({ page: pageNo, role: "bar_value_label", ...box, text: v })
     })
     if (ref) {
-      const rx = x + labelW + (ref.value / max) * track
-      page.drawRectangle({ x: rx, y: top - rows.length * rowH, width: 1.4, height: rows.length * rowH, color: INK })
+      // THE TARGET MARKER never strikes a value label: the line is drawn in segments that break (2 pt clear) around every label
+      // whose box spans the marker's x.
+      const rx = x + labelW + (ref.value / max) * track, mw = 1.4
+      const y0 = top - rows.length * rowH, y1 = top
+      const gaps = labels.filter((b) => rx + mw >= b.x - 2 && rx <= b.x + b.w + 2).map((b) => [b.y - 2, b.y + b.h + 2] as [number, number]).sort((a, b) => a[0] - b[0])
+      let from = y0
+      for (const [g0, g1] of [...gaps, [y1, y1] as [number, number]]) {
+        const to = Math.min(g0, y1)
+        if (to - from > 0.5) {
+          page.drawRectangle({ x: rx, y: from, width: mw, height: to - from, color: INK })
+          k.geometry.push({ page: pageNo, role: "target_marker", x: rx, y: from, w: mw, h: to - from })
+        }
+        from = Math.max(from, g1)
+      }
       text(k, page, `${ref.label} ${money(ref.value)}`, Math.min(rx + 4, x + width - 160), top + 4, 10, { color: MUTE })
     }
   }
@@ -777,7 +853,8 @@ export async function renderPresentationPdf(input: PresentationArtifactInput, op
         if (s.subtitle) { text(k, st.page, fit(k, s.subtitle, 16, BW), MX, y, 16, { color: MUTE }); y -= 26 }
         if (s.address) { text(k, st.page, fit(k, s.address, 15, BW), MX, y, 15, { bold: true }); y -= 26 }
         if (input.audienceLine) { text(k, st.page, fit(k, input.audienceLine, 13, BW), MX, y, 13); y -= 20 }
-        text(k, st.page, fit(k, `Prepared ${input.preparedDateLabel}${input.appointmentLabel ? `  ·  Appointment ${input.appointmentLabel}` : ""}`, 12, BW), MX, y, 12, { color: MUTE })
+        const appt = appointmentText(input.appointmentLabel)
+        text(k, st.page, fit(k, `Prepared ${input.preparedDateLabel}${appt ? `  ·  ${appt}` : ""}`, 12, BW), MX, y, 12, { color: MUTE })
         y -= 28
         let textW = BW
         if (s.image) {
@@ -831,20 +908,30 @@ export async function renderPresentationPdf(input: PresentationArtifactInput, op
         break
       }
       case "net-sheet": {
-        const cols = ["Scenario", "List price", "Est. commission", "Est. closing costs", "Est. net proceeds"]
+        // A commission NOT ON FILE reads "not on file" (never "-$0"), and the proceeds SAY they exclude it — in the column header,
+        // under the table and in the chart caption. A labelled figure prints its basis label under the amount, as given.
+        const missing = s.rows.some((r) => r.commission == null || !Number.isFinite(Number(r.commission)))
+        const cols = ["Scenario", "List price", "Est. commission", "Est. closing costs", missing ? "Est. net proceeds*" : "Est. net proceeds"]
         const cw = BW / cols.length
         let y = st.y
         st.page.drawRectangle({ x: MX, y: y - 6, width: BW, height: 22, color: FAINT })
         cols.forEach((c, i) => { const w = widthOf(k, c, 11); text(k, st.page, c, i === 0 ? MX + 8 : MX + cw * (i + 1) - 8 - w, y, 11, { bold: true }) })
         y -= 26
         for (const r of s.rows) {
-          const cells = [r.label, money(r.listPrice), `-${money(r.commission)}`, `-${money(r.closingCosts)}`, money(r.proceeds)]
-          cells.forEach((c, i) => { const w = widthOf(k, c, 12); text(k, st.page, c, i === 0 ? MX + 8 : MX + cw * (i + 1) - 8 - w, y, 12, { bold: i === 4 }) })
-          st.page.drawRectangle({ x: MX, y: y - 8, width: BW, height: 0.6, color: FAINT })
-          y -= 26
+          const notOnFile = r.commission == null || !Number.isFinite(Number(r.commission))
+          // the row's own basis label, printed as given — unless it only repeats the cell's "not on file"
+          const basisRaw = printableText(r.commissionBasis ?? "").trim()
+          const basis = notOnFile && norm(basisRaw) === "not on file" ? "" : basisRaw
+          const cells = [r.label, money(r.listPrice), deduction(r.commission), deduction(r.closingCosts), money(r.proceeds)]
+          cells.forEach((c, i) => { const w = widthOf(k, c, 12); text(k, st.page, c, i === 0 ? MX + 8 : MX + cw * (i + 1) - 8 - w, y, 12, { bold: i === 4, color: i === 2 && cells[2] === "not on file" ? MUTE : INK }) })
+          const rowH = basis ? 36 : 26
+          if (basis) { const b = fit(k, basis, 8.5, cw - 12); text(k, st.page, b, MX + cw * 3 - 8 - widthOf(k, b, 8.5), y - 12, 8.5, { color: MUTE }) }
+          st.page.drawRectangle({ x: MX, y: y - 8 - (rowH - 26), width: BW, height: 0.6, color: FAINT })
+          y -= rowH
         }
+        if (missing) { text(k, st.page, "* Where commission is not on file, the net proceeds exclude commission — they are shown before any commission.", MX, y - 2, 10, { color: MUTE }); y -= 16 }
         y -= 14
-        text(k, st.page, "Estimated net proceeds by scenario", MX, y, 11, { bold: true, color: MUTE })
+        text(k, st.page, missing ? "Estimated net proceeds by scenario (excludes commission where it is not on file)" : "Estimated net proceeds by scenario", MX, y, 11, { bold: true, color: MUTE })
         bars(st.page, MX, y - 8, BW, s.rows.map((r) => ({ label: r.label, value: r.proceeds, highlight: /target/i.test(r.label) })))
         break
       }
@@ -922,7 +1009,7 @@ export async function renderPresentationPdf(input: PresentationArtifactInput, op
   const disclaimers = [...(input.disclaimers ?? [])]
   if (input.slides.some((s) => s.layout === "value-range" || s.layout === "comps")) disclaimers.unshift(CMA_DISCLAIMER)
   if (input.slides.some((s) => s.layout === "net-sheet")) disclaimers.push(NET_SHEET_DISCLAIMER)
-  if (input.brand.showEhoMark !== false) disclaimers.push("Equal Housing Opportunity.")
+  if (input.brand.showEhoMark !== false && !disclaimers.some((d) => norm(d).startsWith("equal housing opportunity"))) disclaimers.push("Equal Housing Opportunity.")
   const dst = slidePage("Disclosures")
   toc.push({ title: "Disclosures", page: pages.length })
   for (const d of disclaimers) { flow(dst, "Disclosures", wrap(k, d, 11, BW), 11, { color: INK }); dst.y -= 10 }
@@ -933,8 +1020,10 @@ export async function renderPresentationPdf(input: PresentationArtifactInput, op
     const right = `Prepared ${input.preparedDateLabel}  ·  ${i + 1} / ${pages.length}`
     const rw = widthOf(k, right, 9)
     p.drawRectangle({ x: MX, y: FOOT - 8, width: BW, height: 0.6, color: FAINT })
-    text(k, p, right, MX + BW - rw, FOOT - 22, 9, { color: MUTE })
-    if (attribution) text(k, p, fit(k, attribution, 9, BW - rw - 16), MX, FOOT - 22, 9, { color: MUTE })
+    const lines = attribution ? footerLines(k, input.brand, 9, BW - rw - 16, BW - rw - 16) : []
+    const top = lines.length > 1 ? FOOT - 19 : FOOT - 22
+    text(k, p, right, MX + BW - rw, top, 9, { color: MUTE })
+    lines.forEach((ln, j) => text(k, p, ln, MX, top - j * 11, 9, { color: MUTE }))
   })
 
   return finish(k, {
