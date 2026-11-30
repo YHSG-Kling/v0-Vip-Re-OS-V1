@@ -61,7 +61,21 @@ interface LedgerRow {
 const RERUN = "test:manager-duplicate-proofs, test:no-orphan-actions, test:use-server-exports, test:sessionless-use-server-census and every proof naming the touched file, run one at a time (lane 146G notes)"
 /** @proofSeam the census is held to this ledger; lane 146G's notes carry the same rows as a table. */
 export const DUPLICATE_ACTION_LEDGER: Readonly<Record<string, LedgerRow>> = {
-  addContactNote: { verdict: "kept", class: "owner_decision", survivor: "app/actions/contacts.ts:559", dependency: "communications.ts:391 (0 importers) pushes the note to GoHighLevel (syncContactToGHL + addGHLContactNote) before the local save; contacts.ts:559 is the canonical contact_notes writer (2 importers). Whether notes still sync to GHL is an owner decision (144I Still open 3): merging adds a vendor egress to the canonical writer, retiring drops it." },
+  // RETIRED (wave 157, lane 157O.3 — owner D25 "merge-before-retire" answered the 144I owner decision: notes still sync, on the
+  // canonical writer). The communications.ts namesake's CRM mirror was merged onto lib/crm/sync.ts syncContactNoteToCRM, called by
+  // the survivor, BEFORE the twin was deleted; scripts/wave157-o3-guard.ts W157-39 drives it.
+  addContactNote: { verdict: "retired", retiredTwins: [{
+    twin: "app/actions/communications.ts", survivor: "app/actions/contacts.ts:559",
+    steps: {
+      file_function: "app/actions/communications.ts:391 addContactNote({ contactId, note, category }) (wave-157 base 968ce599)",
+      intended_behaviour: "pin a note to a contact and mirror it to the external CRM (GoHighLevel)",
+      candidate_survivor: "app/actions/contacts.ts:559 addContactNote — the canonical contact_notes writer the CRM note box (app/crm/page.tsx) and the voice assistant call",
+      survivor_covers: "the same contact_notes row (with author_user_id and is_private the twin never wrote), the contact proven in the session tenant, and the CRM mirror through lib/crm/sync.ts syncContactNoteToCRM on the tenant's own GHL credential with one receipt per note",
+      callers_migrated: "the twin had 0 importers and no string-keyed mention — nothing to migrate; the survivor's two callers now carry the mirror",
+      unique_behaviour: "MERGED FIRST: the GHL mirror (syncContactToGHL + addGHLContactNote), the contact-in-tenant proof, the external ids returned. NOT merged: the PLATFORM env credential (a tenant's notes went to the product's own GHL location — now the tenant's own connection only), mirroring a private note, and the unused `category` (no column)",
+      retired_with_tombstone: "communications.ts — tombstone names app/actions/contacts.ts:559",
+      guards_rerun: RERUN + " — wave 157 lane 157O.3: scripts/wave157-o3-guard.ts W157-39 (the survivor's mirror driven, its disappearance caught)",
+    } }] },
   approveSocialPost: { verdict: "kept", class: "lane_domain", survivor: null, dependency: "both wired — listing-media.ts:329 (listing social panel) and social-media-automation.ts:464 (command center, social dashboard); app/actions/social* is lane 146E's domain and the approval door is contract C5 (approverFor)." },
   // checkCompliance — RECORDED AS RETIRED (wave 155 convergence). Lane 155R29 removed the row once the name stopped being a duplicate
   // and left this history in a comment; the wave-146 governance canary reads VERDICTS from this ledger's data, never from comments,
@@ -258,7 +272,7 @@ export const DUPLICATE_ACTION_LEDGER: Readonly<Record<string, LedgerRow>> = {
       retired_with_tombstone: "workflows.ts — tombstone names app/actions/ai-communication-hub.ts:54",
       guards_rerun: RERUN + " — wave 155 lane 155R29: its own guard scripts/wave155-uncalled-platform-doors-guard.ts holds the no-call-site + tombstone rule",
     } }] },
-  submitVendorInvoice: { verdict: "kept", class: "money_legal", survivor: null, dependency: "vendor-payments.ts:297 flips an existing invoice draft → submitted (0 importers); multi-persona.ts:1967 creates an invoice from a booking (vendor bookings panel). Different money operations — Finance." },
+  submitVendorInvoice: { verdict: "kept", class: "money_legal", survivor: null, dependency: "vendor-payments.ts submitVendorInvoice flips an existing invoice draft → submitted (wave 157: wired on the vendor charges / bills panels for drafts, leadership or the raising agent, draft only); multi-persona.ts:1967 creates an invoice from a booking (vendor bookings panel). Different money operations — Finance." },
   unsaveProperty: { verdict: "kept", class: "both_wired", survivor: null, dependency: "idx-search.ts:340 (persona properties dashboard) and smart-insights.ts:888 (portal property detail)." },
   updateSocialPost: { verdict: "retired", retiredTwins: [{
     twin: "app/actions/social-publishing.ts", survivor: "app/actions/social-media-automation.ts:1360",

@@ -5,6 +5,8 @@ import { useState, useTransition, useEffect } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { ClosingCostActualInput } from "./closing-cost-actual-input"
+import { ClosingCostEstimateForm } from "./closing-cost-estimate-form"
+import { DealDetailsEditor } from "./deal-details-editor"
 import { TaxProrationCard } from "./tax-proration-card"
 import { RepairCoPilotPanel } from "@/app/components/features/transactions/repair-copilot-panel"
 import { resolveInterventionAction, rescanDealHealthAction } from "@/app/actions/deal-health-actions"
@@ -384,9 +386,9 @@ interface TransactionDetailClientProps {
     status: string
     paid_date: string | null
   }>
-  // READER (orphan doctrine §1.2) for cost_breakdown_tracking — the AI-generated
-  // closing-cost line items generateCostBreakdown() writes
-  // (lib/application/transactions.ts) and no surface ever showed. Uses the
+  // READER (orphan doctrine §1.2) for cost_breakdown_tracking — the closing-cost line items the
+  // deterministic estimate writes (app/actions/transactions/closing-cost-estimate.ts; wave 157 retired
+  // the model-authored generateCostBreakdown). Uses the
   // live columns (schema-snapshot.ts:260).
   closingCosts?: Array<{
     id: string
@@ -1709,6 +1711,10 @@ export function TransactionDetailClient({
               <p className="text-sm text-muted-foreground">
                 ${transaction.purchase_price?.toLocaleString()} | {transaction.deal_type ?? "Purchase"}
               </p>
+              <DealDetailsEditor
+                transactionId={transaction.id}
+                details={{ property_address: transaction.property_address, property_city: transaction.property_city, property_state: transaction.property_state, property_zip: transaction.property_zip, client_name: transaction.client_name }}
+              />
             </div>
             {/* ── ORPHAN-ROUTE SWEEP (lane G) — THE LINK THIS HEADER OWED. ─────
                 /dashboard/transactions/[id]/milestones is the ad-hoc milestone
@@ -4987,10 +4993,10 @@ export function TransactionDetailClient({
                 </CardContent>
               </Card>
 
-              {/* READER (orphan doctrine §1.2) for cost_breakdown_tracking —
-                  generateCostBreakdown()'s AI-estimated closing-cost line
-                  items had no reader anywhere before this lane. */}
-              {closingCosts.length > 0 && (
+              {/* READER (orphan doctrine §1.2) for cost_breakdown_tracking. Wave 157 (lane 157O.3): its writer is now the
+                  DETERMINISTIC estimate (closing-cost-estimate-form.tsx → saveClosingCostEstimateAction); the model-authored
+                  generateCostBreakdown is retired. The card renders with no lines too, so the estimate can be started here. */}
+              {(
                 <Card className="mt-4">
                   <CardHeader className="pb-3">
                     <CardTitle className="text-sm font-medium flex items-center gap-2">
@@ -4999,6 +5005,13 @@ export function TransactionDetailClient({
                     </CardTitle>
                   </CardHeader>
                   <CardContent>
+                    <div className="mb-3">
+                      <ClosingCostEstimateForm
+                        transactionId={transaction.id}
+                        defaultSide={transaction.deal_type === "seller" ? "seller" : "buyer"}
+                        recordedPrice={typeof transaction.purchase_price === "number" && transaction.purchase_price > 0 ? transaction.purchase_price : null}
+                      />
+                    </div>
                     {(["buyer", "seller"] as const).map((party) => {
                       const rows = closingCosts.filter((c) => c.party === party)
                       if (rows.length === 0) return null

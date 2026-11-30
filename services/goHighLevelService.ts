@@ -325,12 +325,14 @@ export async function logGHLCall(params: {
 // NOTES
 // =====================================================
 
-export async function addGHLContactNote(contactId: string, note: string) {
+export async function addGHLContactNote(contactId: string, note: string, credentialOverride?: GHLConfig | null) {
   try {
+    // credentialOverride carries the TENANT's own GHL key + locationId (wave 157, lane 157O.3 — the note mirror now rides
+    // lib/crm/sync.ts syncContactNoteToCRM, which resolves the tenant's connection exactly as syncContactToGHL's callers do).
     const result = await ghlFetch(`/contacts/${contactId}/notes`, {
       method: "POST",
       body: JSON.stringify({ body: note }),
-    })
+    }, credentialOverride ?? undefined)
     return { success: true, noteId: result.id }
   } catch (error: any) {
     return { success: false, error: error.message }
@@ -346,7 +348,8 @@ export async function addGHLContactNote(contactId: string, note: string) {
 // (app/actions/crm.ts:221 reads it too).
 //
 // `addGHLContactNote` above stays because it MIRRORS an OS note outward
-// (app/actions/communications.ts:358 writes locally and mirrors). Reading notes
+// (wave 157: app/actions/contacts.ts:559 addContactNote writes locally, then lib/crm/sync.ts:376 syncContactNoteToCRM mirrors it on
+// the tenant's own credential — the communications.ts namesake that used to do both is retired). Reading notes
 // back the other way would make GHL an authority over a table the OS owns, and
 // no surface asked for it. Nothing needed merging — the read that exists reads
 // the store of record.

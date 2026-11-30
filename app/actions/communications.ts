@@ -12,7 +12,6 @@ import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import {
   logGHLCall,
   syncContactToGHL,
-  addGHLContactNote,
 } from "@/services/goHighLevelService"
 import { createClient } from "@/lib/supabase/server"
 import { getAgentContext } from "@/lib/identity"
@@ -384,63 +383,18 @@ export async function getRecentCommunications(contactId: string, limit = 20) {
   }
 }
 
-// =====================================================
-// ADD NOTE (synced to GHL)
-// =====================================================
-
-export async function addContactNote(params: {
-  contactId: string
-  note: string
-  category?: string
-}) {
-  // SESSION GATE + TENANT ANCHOR (§4, lane N3a 2026-09-01 — added when
-  // getContactById grew its required tenant parameter). This "use server"
-  // export is a public HTTP endpoint and it WRITES a note onto the contact; it
-  // previously called the service-role reader with no gate at all, so anyone
-  // authenticated-or-not could pin notes to any tenant's contact. Same gate
-  // shape as its sibling logCall above.
-  const ctx = await getAgentContext()
-  if (!ctx.isAuthenticated || !ctx.brokerageId) {
-    return { success: false, error: "Not authenticated" }
-  }
-
-  const contact = await supabaseService.getContactById(params.contactId, ctx.brokerageId)
-
-  if (!contact) {
-    return { success: false, error: "Contact not found" }
-  }
-
-  // Sync to GHL
-  const ghlSync = await syncContactToGHL({
-    firstName: contact.first_name,
-    lastName: contact.last_name,
-    email: contact.email || undefined,
-    phone: contact.phone || undefined,
-  })
-
-  const ghlContactId = ghlSync.contactId || params.contactId
-
-  // Add note to GHL
-  const ghlResult = await addGHLContactNote(ghlContactId, params.note)
-
-  // Also save locally. `category` and `ghl_note_id` are dropped here rather than passed:
-  // contact_notes has no column for either, so they were never going to persist. The
-  // external note id still comes back to the caller below.
-  const localResult = await supabaseService.addContactNote({
-    contact_id: params.contactId,
-    note: params.note,
-  })
-
-  if (!localResult) {
-    return { success: false, error: "Note synced externally but could not be saved locally" }
-  }
-
-  return {
-    success: true,
-    noteId: localResult.id,
-    ghlNoteId: ghlResult.noteId,
-  }
-}
+// TOMBSTONE (wave 157, lane 157O.3 — CLAUDE.md §1 case 1, D25 merge-before-retire, W157-39): addContactNote({ contactId, note,
+// category }) lived here — the unused NAMESAKE of the canonical note writer. SURVIVOR: app/actions/contacts.ts:559 addContactNote
+// (the CRM note box app/crm/page.tsx and the voice assistant call it). MERGED ONTO THE SURVIVOR FIRST, every unique capability:
+//   · the external-CRM mirror (syncContactToGHL + addGHLContactNote) → lib/crm/sync.ts:376 syncContactNoteToCRM, called by the
+//     survivor after its insert — now on the TENANT's own GHL credential (this path used the PLATFORM env credential, so a tenant's
+//     note bodies went to the product's own GHL location), never for a private note, with one receipt per note
+//     (contact.note.crm_sync, at most once; a timeout is `unknown`, reconciled before any re-push);
+//   · the contact-in-tenant proof (getContactById(contactId, brokerageId)) → the survivor's tenant-pinned contacts read;
+//   · the external ids it returned (ghlNoteId) → the survivor's `crmSync.externalNoteId` / `externalContactId`.
+// NOT migrated, deliberately: `category` (no column — never persisted) and the service-role local insert
+// (services/supabaseService.ts addContactNote, retired with it — it wrote no author_user_id; the survivor stamps the real actor).
+// Proof: scripts/wave157-o3-guard.ts §W157-39 drives the survivor and fails if the mirror disappears.
 
 // =====================================================
 // SOCIAL MEDIA POSTING (via GHL)
