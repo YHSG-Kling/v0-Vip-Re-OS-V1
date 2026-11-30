@@ -1143,10 +1143,17 @@ export async function commissionPayoutStanding(
   return { ok: true, ...base, releasable: gate.ok && !gate.advance, hold: gate.ok ? null : gate.error }
 }
 
+/** PURE (WAVE 157, 157J). The open statement re-verification marker on a CDA (field_values.statement_reverification), or null. */
+function cdaStatementReverification(cda: { field_values?: unknown } | null): { document_id?: string | null } | null {
+  const fv = cda?.field_values && typeof cda.field_values === "object" ? (cda.field_values as Record<string, unknown>) : null
+  const m = fv?.statement_reverification as { required?: unknown; document_id?: string | null } | undefined
+  return m && m.required === true ? m : null
+}
+
 function payoutReleaseGate(input: {
   timing: "at_closing_per_cda" | "after_brokerage_receipt"
   commission: { deposit_received_at?: string | null }
-  cda?: { status?: string | null; broker_approved_at?: string | null; sent_to_title_at?: string | null } | null
+  cda?: { status?: string | null; broker_approved_at?: string | null; sent_to_title_at?: string | null; field_values?: unknown } | null
   closedVerified?: boolean
   advanceReason?: string | null
 }): { ok: true; advance: boolean; reason: string | null } | { ok: false; error: string } {
@@ -1161,6 +1168,11 @@ function payoutReleaseGate(input: {
     if (!cda.sent_to_title_at) {
       return { ok: false, error: "cda_not_delivered: the broker-signed CDA has not been delivered to title, so title has no authorization to disburse at closing" }
     }
+    // WAVE 157 (157J — conflict (d)): a NEWER settlement statement / Closing Disclosure arrived after this CDA was approved
+    // (lib/commission/cda-correction.ts holdCdaForChangedStatement). No payout moves on the old numbers until a finance admin or
+    // compliance re-confirms the CDA against the new statement (reconfirmCdaAgainstStatement) — never an automatic rewrite of money.
+    const rv = cdaStatementReverification(cda)
+    if (rv) return { ok: false, error: `cda_reverification_required: the settlement statement changed after the CDA was approved (document ${rv.document_id ?? "unknown"}) — a finance admin or compliance re-confirms the CDA against the new statement before any payout` }
     return { ok: true, advance: false, reason: null }
   }
   return payoutFundsGate(input.commission, input.advanceReason)
@@ -1177,7 +1189,7 @@ async function loadPayoutGateInputs(
   brokerageId: string,
   commission: Record<string, unknown>,
 ): Promise<
-  | { ok: true; timing: "at_closing_per_cda" | "after_brokerage_receipt"; cda: { status?: string | null; broker_approved_at?: string | null; sent_to_title_at?: string | null } | null; closedVerified: boolean }
+  | { ok: true; timing: "at_closing_per_cda" | "after_brokerage_receipt"; cda: { status?: string | null; broker_approved_at?: string | null; sent_to_title_at?: string | null; field_values?: unknown } | null; closedVerified: boolean }
   | { ok: false; error: string }
 > {
   const { data: brk, error: brkErr } = await supabase.from("brokerages").select("*").eq("id", brokerageId).maybeSingle()
@@ -1190,13 +1202,13 @@ async function loadPayoutGateInputs(
   if (!transactionId) return { ok: false, error: "payout_unlinked: a closing-time payout needs the commission's transaction (and its CDA) — this commission has none" }
   const [txRes, cdaRes] = await Promise.all([
     supabase.from("transactions").select("id, status, stage").eq("id", transactionId).eq("brokerage_id", brokerageId).maybeSingle(),
-    supabase.from("closing_disclosure_agreement").select("status, broker_approved_at, sent_to_title_at").eq("transaction_id", transactionId).eq("brokerage_id", brokerageId).maybeSingle(),
+    supabase.from("closing_disclosure_agreement").select("status, broker_approved_at, sent_to_title_at, field_values").eq("transaction_id", transactionId).eq("brokerage_id", brokerageId).maybeSingle(),
   ])
   if (txRes.error) return { ok: false, error: `payout_transaction_read_refused: ${txRes.error.message}` }
   if (cdaRes.error) return { ok: false, error: `payout_cda_read_refused: ${cdaRes.error.message}` }
   const tx = (txRes.data ?? null) as { status?: string | null; stage?: string | null } | null
   const closedVerified = !!tx && (tx.status === "closed" || tx.status === "funded" || tx.stage === "CLOSED")
-  return { ok: true, timing: verdict.timing, cda: (cdaRes.data ?? null) as { status?: string | null; broker_approved_at?: string | null; sent_to_title_at?: string | null } | null, closedVerified }
+  return { ok: true, timing: verdict.timing, cda: (cdaRes.data ?? null) as { status?: string | null; broker_approved_at?: string | null; sent_to_title_at?: string | null; field_values?: unknown } | null, closedVerified }
 }
 
 /**

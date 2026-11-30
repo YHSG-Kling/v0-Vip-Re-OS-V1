@@ -495,38 +495,60 @@ export async function reverseSettlementPayment(
   const plan = planSettlementReversal({ payments: s.payments, paymentId: input.paymentId, graph: s.graph, actor })
   if (!plan.ok) return plan
   const original = s.payments.find((p) => p.id === input.paymentId) as SettlementPaymentRow & Record<string, unknown>
-  // THE CANONICAL STATE FIRST (ruling 5): every line this payment had completed and that is posted paid is re-opened through the
-  // kernel's correction path (correctCommissionDistribution, returnedPayment — a posted reversal + an OPEN adjustment, idempotent
-  // on the payment id), so the agent's commission page, the payout sweep, YTD and the brokerage's books read it owed again. Done
-  // before the reversal row: a failure leaves nothing half-recorded, and a retry re-runs idempotently.
-  const edge = s.graph.edges.find((e) => e.key === plan.reversal.edge_key)
-  const finalHere = (o: ObligationState) => (edge?.leg === "team_to_member" || edge?.leg === "brokerage_to_payee" || (edge?.leg === "brokerage_to_team" && o.payee.type === "team"))
+  // WAVE 157 (157J — LAW 5): the reversal DOOR (the canonical re-open below + the one reversal row) runs ONCE under one FINANCIAL ledger
+  // receipt, keyed per reversed payment — who, why, which policy, what happened. It adds no second write of its own.
   const reopened: string[] = []
-  for (const k of edge?.obligationKeys ?? []) {
-    const o = s.obligations.find((x) => x.key === k)
-    if (!o || !o.postedPaid || !finalHere(o)) continue
-    const { correctCommissionDistribution } = await import("@/lib/kernel/financial")
-    const r = await correctCommissionDistribution({
-      ctx: { userId: actor.userId, agentId: actor.agentId, brokerageId: actor.brokerageId, userType: (actor.userType ?? "agent") as never, isTenantPrincipal: actor.isTenantPrincipal ?? null } as never,
-      distributionId: o.distributionId, kind: "reversal", reason,
-      returnedPayment: { reference: original.id, payerTeamId: edge?.payer.type === "team" ? edge.payer.id : null },
-    })
-    if (!r.success) return { ok: false, error: `reversal_not_recorded: the commission line could not be re-opened (${r.error}) — nothing was reversed` }
-    reopened.push(o.distributionId)
-  }
-  const { data, error } = await svc.from(SETTLEMENT_PAYMENTS_TABLE).insert({
-    brokerage_id: actor.brokerageId, transaction_id: input.transactionId, edge_key: plan.reversal.edge_key, leg: original.leg,
-    payer_type: original.payer_type, payer_id: original.payer_id ?? null, payee_type: original.payee_type, payee_id: original.payee_id, team_id: original.team_id ?? null,
-    method: original.method, amount_cents: plan.reversal.amount_cents, paid_on: input.today, reference: original.reference ?? null, proof_url: null,
-    verification_status: "attested", entry_type: "reversal", reverses_payment_id: original.id, origin: "external_attested",
-    idempotency_key: `reverse:${original.id}`, routing: {}, obligation_keys: (original.obligation_keys as string[] | null) ?? [], recorded_by: actor.userId, note: reason.slice(0, 500),
-  }).select("id")
-  if (error) {
-    if ((error as { code?: string }).code === "23505") return { ok: false, error: "already_reversed: this payment was already reversed" }
-    return { ok: false, error: `reversal_not_saved: ${error.message}` }
-  }
-  const id = Array.isArray(data) ? (data[0] as { id?: string } | undefined)?.id : undefined
-  if (!id) return { ok: false, error: "reversal_not_saved: the insert returned no row" }
+  const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+  const made = await withActionLedger<{ id: string | null; error: string | null }>(
+    {
+      brokerageId: actor.brokerageId, action: "finance.settlement_payment.reverse",
+      actor: { type: "user", userId: actor.userId, agentId: actor.agentId }, subject: { type: "transaction", id: input.transactionId },
+      reasonCode: "HUMAN_REQUESTED", reasonDetail: `reversal of payment ${original.id}: ${reason}`.slice(0, 500),
+      riskClass: "FINANCIAL", systemSource: "commission_settlement", idempotencyKey: `settle.reverse:${original.id}`, policyKey: COMMISSION_PAYMENT_TOPOLOGY_SETTINGS_KEY,
+      detail: { reverses_payment_id: original.id, edge_key: plan.reversal.edge_key, amount_cents: plan.reversal.amount_cents, origin: "external_attested", provider_call: false },
+    },
+    async () => {
+      // THE CANONICAL STATE FIRST (ruling 5): every line this payment had completed and that is posted paid is re-opened through the
+      // kernel's correction path (correctCommissionDistribution, returnedPayment — a posted reversal + an OPEN adjustment, idempotent
+      // on the payment id), so the agent's commission page, the payout sweep, YTD and the brokerage's books read it owed again. Done
+      // before the reversal row: a failure leaves nothing half-recorded, and a retry re-runs idempotently.
+      const edge = s.graph.edges.find((e) => e.key === plan.reversal.edge_key)
+      const finalHere = (o: ObligationState) => (edge?.leg === "team_to_member" || edge?.leg === "brokerage_to_payee" || (edge?.leg === "brokerage_to_team" && o.payee.type === "team"))
+      for (const k of edge?.obligationKeys ?? []) {
+        const o = s.obligations.find((x) => x.key === k)
+        if (!o || !o.postedPaid || !finalHere(o)) continue
+        const { correctCommissionDistribution } = await import("@/lib/kernel/financial")
+        const r = await correctCommissionDistribution({
+          ctx: { userId: actor.userId, agentId: actor.agentId, brokerageId: actor.brokerageId, userType: (actor.userType ?? "agent") as never, isTenantPrincipal: actor.isTenantPrincipal ?? null } as never,
+          distributionId: o.distributionId, kind: "reversal", reason,
+          returnedPayment: { reference: original.id, payerTeamId: edge?.payer.type === "team" ? edge.payer.id : null },
+        })
+        if (!r.success) return { id: null, error: `reversal_not_recorded: the commission line could not be re-opened (${r.error}) — nothing was reversed` }
+        reopened.push(o.distributionId)
+      }
+      const { data, error } = await svc.from(SETTLEMENT_PAYMENTS_TABLE).insert({
+        brokerage_id: actor.brokerageId, transaction_id: input.transactionId, edge_key: plan.reversal.edge_key, leg: original.leg,
+        payer_type: original.payer_type, payer_id: original.payer_id ?? null, payee_type: original.payee_type, payee_id: original.payee_id, team_id: original.team_id ?? null,
+        method: original.method, amount_cents: plan.reversal.amount_cents, paid_on: input.today, reference: original.reference ?? null, proof_url: null,
+        verification_status: "attested", entry_type: "reversal", reverses_payment_id: original.id, origin: "external_attested",
+        idempotency_key: `reverse:${original.id}`, routing: {}, obligation_keys: (original.obligation_keys as string[] | null) ?? [], recorded_by: actor.userId, note: reason.slice(0, 500),
+      }).select("id")
+      if (error) {
+        if ((error as { code?: string }).code === "23505") return { id: null, error: "already_reversed: this payment was already reversed" }
+        return { id: null, error: `reversal_not_saved: ${error.message}` }
+      }
+      const id = Array.isArray(data) ? (data[0] as { id?: string } | undefined)?.id : undefined
+      if (!id) return { id: null, error: "reversal_not_saved: the insert returned no row" }
+      return { id, error: null }
+    },
+    {
+      settle: (x) => (x.id ? { status: "executed", outcome: "reversal_recorded" } : { status: "failed", outcome: "refused", error: x.error }),
+      replay: (c) => ({ id: null, error: c.kind === "replay" ? "already_reversed: this payment was already reversed" : c.kind === "refused" ? `reversal_not_recorded: the action ledger refused it (${c.error}) — nothing was changed` : `reversal_${c.kind}: an earlier reversal of this payment has not settled — reload before trying again` }),
+    },
+    { client: svc as never },
+  )
+  if (!made.id) return { ok: false, error: made.error ?? "reversal_not_saved" }
+  const id = made.id
   const findings = reopened.map((d) => `commission line ${d} re-opened as owed (a posted reversal and an open adjustment on the waterfall ledger)`)
   return { ok: true, reversalId: id, findings }
 }
@@ -549,11 +571,29 @@ export async function confirmSettlementPaymentReceived(
   if (rErr) return { ok: false, error: `settlement_payment_read_refused: ${rErr.message}` }
   if ((rev ?? []).length > 0) return { ok: false, error: "reversed: this payment was reversed — there is nothing to confirm" }
   if (row.verification_status === "payee_confirmed") return { ok: true }
-  const { data: upd, error: uErr } = await svc.from(SETTLEMENT_PAYMENTS_TABLE).update({ verification_status: "payee_confirmed" })
-    .eq("id", input.paymentId).eq("brokerage_id", actor.brokerageId).eq("verification_status", "attested").select("id")
-  if (uErr) return { ok: false, error: `confirmation_not_saved: ${uErr.message}` }
-  if (!upd || upd.length !== 1) return { ok: false, error: "confirmation_not_saved: the payment changed underneath — reload and try again" }
-  return { ok: true }
+  // WAVE 157 (157J — LAW 5): the payee's confirmation is the read-back of a money movement — recorded once per payment.
+  const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+  return withActionLedger<{ ok: true } | Fail>(
+    {
+      brokerageId: actor.brokerageId, action: "finance.settlement_payment.confirm_received",
+      actor: { type: "user", userId: actor.userId, agentId: actor.agentId }, subject: { type: "transaction", id: input.transactionId },
+      reasonCode: "HUMAN_REQUESTED", reasonDetail: `the payee confirmed payment ${input.paymentId} arrived`, riskClass: "FINANCIAL",
+      systemSource: "commission_settlement", idempotencyKey: `settle.confirm:${input.paymentId}`, policyKey: COMMISSION_PAYMENT_TOPOLOGY_SETTINGS_KEY,
+      detail: { payment_id: input.paymentId, payee_type: row.payee_type ?? null, verification: "payee_confirmed" },
+    },
+    async () => {
+      const { data: upd, error: uErr } = await svc.from(SETTLEMENT_PAYMENTS_TABLE).update({ verification_status: "payee_confirmed" })
+        .eq("id", input.paymentId).eq("brokerage_id", actor.brokerageId).eq("verification_status", "attested").select("id")
+      if (uErr) return { ok: false, error: `confirmation_not_saved: ${uErr.message}` }
+      if (!upd || upd.length !== 1) return { ok: false, error: "confirmation_not_saved: the payment changed underneath — reload and try again" }
+      return { ok: true }
+    },
+    {
+      settle: (r) => (r.ok ? { status: "executed", outcome: "payee_confirmed" } : { status: "failed", outcome: "refused", error: r.error }),
+      replay: (c) => (c.kind === "replay" ? { ok: true } : { ok: false, error: c.kind === "refused" ? `confirmation_not_recorded: the action ledger refused it (${c.error}) — nothing was changed` : `confirmation_${c.kind}: an earlier confirmation of this payment has not settled — reload` }),
+    },
+    { client: svc as never },
+  )
 }
 
 /**
