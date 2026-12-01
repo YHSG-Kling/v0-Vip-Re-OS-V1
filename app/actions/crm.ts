@@ -404,6 +404,9 @@ export async function findDuplicateContacts(contactId: string): Promise<
 // remaining caller to be compatible with. SURVIVOR: app/actions/communications.ts:391 addContactNote. (The
 // note writer the CRM page actually uses is app/actions/contacts.ts addContactNote — the act-as write seam;
 // whether a note should ALSO sync to GHL is a product decision recorded in lane 144I notes, not made here.)
+// UPDATED (wave 157, lane 157X3): that survivor was itself retired in wave 157 (lane 157O.3, tombstone at
+// app/actions/communications.ts:382) after its GHL mirror and tenant proof were merged onto the one note writer.
+// CURRENT SURVIVOR: app/actions/contacts.ts:559 addContactNote (the mirror: lib/crm/sync.ts:487 syncContactNoteToCRM).
 
 /**
  * Record an explicit FUTURE-INTENT re-contact date on a contact.
