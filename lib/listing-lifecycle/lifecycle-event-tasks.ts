@@ -156,4 +156,4 @@ export function priceReductionTasks(svc: any, brokerageId: string, payload: Reco
 // TOMBSTONE (wave 157, lane 157N — CLAUDE.md §1 case 2, owner D25 / D30): scheduleClosingGiftForListing lived here — the dormant
 // transaction.closing_soon reaction that inserted a closing_gifts row (a hard-coded $75 basket, order date close − 7 days) with no
 // policy, approval or receipt. Its only caller was the retired lib/orchestrator/internal.ts consumer. SURVIVOR:
-// lib/gifting/closing-gift-handoff.ts:237 onFinalWalkthroughScheduled → lib/gifting/closing-gift-handoff.ts:335 requestPolicyGiftOrder.
+// lib/gifting/closing-gift-handoff.ts:240 onFinalWalkthroughScheduled → lib/gifting/closing-gift-handoff.ts:338 requestPolicyGiftOrder.
