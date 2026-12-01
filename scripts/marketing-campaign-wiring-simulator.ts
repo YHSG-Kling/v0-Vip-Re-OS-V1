@@ -64,7 +64,7 @@ const F = {
   descriptionTool: "lib/listings/listing-description-tool.ts",
   studio: "app/dashboard/marketing/studio/marketing-studio-client.tsx",
   // Wave 157 (lane 157O.3, owner D26): the manual email-campaign send is a product door — its ONE control.
-  studioSend: "app/dashboard/marketing/studio/email-campaign-send-button.tsx",
+  studioSend: "app/dashboard/marketing/studio/marketing-studio-client.tsx", // EmailCampaignSendButton merged into the Studio client (wave 157, lane 157P)
   // THE CAMPAIGN AUDIENCE WIRE. `marketing_campaigns` carries the audience
   // criteria twice: `target_audience` (jsonb, written, resolved by nothing) and
   // six typed columns the resolver actually reads. The typed six had READERS

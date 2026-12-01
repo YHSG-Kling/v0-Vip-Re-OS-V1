@@ -15,6 +15,7 @@ import { checkUpload } from "@/lib/storage/file-limits"
 import { createTwinDraft, finalizeTwin } from "@/app/actions/twin-studio"
 import { uploadTwinAvatar } from "@/app/actions/twin-studio-upload"
 import { TwinVoiceStep } from "./twin-voice-step"
+import type { VoiceConsentWording } from "@/lib/did/contract"
 import { ConsentRecorder } from "./consent-recorder"
 
 type Step = "look" | "consent" | "voice" | "personality" | "done"
@@ -107,6 +108,8 @@ function reportAvatarFailure(failure: AvatarApiFailure, opts?: { onRetry?: () =>
 interface Props {
   open: boolean
   onOpenChange: (open: boolean) => void
+  /** The ONE consent wording (lib/did/contract.ts VOICE_CONSENT_WORDING), handed down from the server page. */
+  consentWording: VoiceConsentWording
 }
 
 /**
@@ -128,7 +131,7 @@ const PERSONALITY_PRESETS = [
   { label: "Professional & brief", text: "Professional and concise. Confident, no filler, respectful of time." },
 ]
 
-export function TwinWizard({ open, onOpenChange }: Props) {
+export function TwinWizard({ open, onOpenChange, consentWording }: Props) {
   const [step, setStep] = useState<Step>("look")
   const [twinId, setTwinId] = useState<string | null>(null)
   // Which source the agent chose. A VIDEO twin is a V3 Instant Avatar and D-ID
@@ -243,6 +246,7 @@ export function TwinWizard({ open, onOpenChange }: Props) {
           <TwinVoiceStep
             twinId={twinId}
             label={label}
+            consentWording={consentWording}
             onSkip={() => setStep("personality")}
             onComplete={() => setStep("personality")}
           />

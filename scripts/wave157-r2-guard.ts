@@ -235,7 +235,7 @@ async function sectionA(): Promise<void> {
   const HARD30 = /loadHeldSendActions[\s\S]{0,400}?30 \* 86_400_000/
   check("WIRING · the approval-push cron runs expireAgedHeldSends; loadHeldSendActions has no hard-coded 30-day cut-off (stripped source)", /expireAgedHeldSends\(/.test(cron) && !HARD30.test(kc))
   check("  POSITIVE CONTROL · the cut-off finder still sees the pre-wave shape", HARD30.test("export async function loadHeldSendActions(x) {\n  const since = new Date(now.getTime() - 30 * 86_400_000).toISOString()"))
-  const settings = src("app/dashboard/settings/settings-control-os-client.tsx"), panel = src("app/dashboard/settings/components/held-message-window-panel.tsx"), ccc = src("app/dashboard/admin/command-center/command-center-client.tsx")
+  const settings = src("app/dashboard/settings/settings-control-os-client.tsx"), panel = stripComments(((s: string) => { const i = s.indexOf("MOVED HERE VERBATIM from app/dashboard/settings/components/held-message-window-panel.tsx"); if (i < 0) return raw("app/dashboard/settings/components/held-message-window-panel.tsx"); const j = s.indexOf("MOVED HERE VERBATIM from ", i + 10); return s.slice(i, j < 0 ? undefined : j) })(raw("app/dashboard/settings/settings-control-os-client.tsx"))), ccc = src("app/dashboard/admin/command-center/command-center-client.tsx")
   check("WIRING · the window has a CONTROL: Settings mounts HeldMessageWindowPanel beside the ISA approve-before-send card; the panel reads (with the version) and writes through the gated actions, one number field 7–90",
     /<IsaAutoRespondSettings[\s\S]{0,600}<HeldMessageWindowPanel \/>/.test(settings) && /getHeldSendExpiryPolicyAction\(\)/.test(panel) && /setHeldSendExpiryDaysAction\(\{ days: Number\(days\) \}\)/.test(panel) && /type="number"/.test(panel) && /policy\.version/.test(panel))
   check("WIRING · the Command Center shows the queue's TOTALS and pages the rest (listHeldSendPageAction)", /<HeldSendTotalsLine /.test(ccc) && /listHeldSendPageAction\(\{ offset: shown/.test(ccc))
@@ -346,7 +346,7 @@ async function sectionB(): Promise<void> {
   const pre = await safe(() => A.recordPrivacyNoticeShownAction()) as Row
   check("D07 · before m1185 is applied the writer refuses in words (not migrated) and writes nothing — evidence is never stored without its kind", pre?.ok === false && /m1185/.test(String(pre?.error)) && wm.t("privacy_acceptances").length === 0, pre)
   check("D07 · the legal text is counsel's: the module writes no notice wording (the only body is the template's) and names the PENDING label",
-    /PENDING OWNER \/ COUNSEL APPROVAL/.test(src("lib/privacy/privacy-notice-evidence.ts")) && !/We collect|we collect|your personal information/i.test(src("lib/privacy/privacy-notice-evidence.ts") + src("app/settings/general/privacy-notice-card.tsx")))
+    /PENDING OWNER \/ COUNSEL APPROVAL/.test(src("lib/privacy/privacy-notice-evidence.ts")) && !/We collect|we collect|your personal information/i.test(src("lib/privacy/privacy-notice-evidence.ts") + stripComments(((s: string) => { const i = s.indexOf("MOVED HERE VERBATIM from app/settings/general/privacy-notice-card.tsx"); if (i < 0) return raw("app/settings/general/privacy-notice-card.tsx"); const j = s.indexOf("MOVED HERE VERBATIM from ", i + 10); return s.slice(i, j < 0 ? undefined : j) })(raw("app/settings/general/page.tsx")))))
 }
 
 // ══ B2 · D07 for a CONTACT with no login ══════════════════════════════════════════════════════════════════════════════════

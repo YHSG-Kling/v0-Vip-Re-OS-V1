@@ -437,8 +437,8 @@ async function main() {
       // closure: through the action ledger the platform half also reaches the shared kernel core, which every page reaches anyway.
       const hop = (f: string) => w.edges(f).filter((t) => rel(ROOT, t).startsWith("lib/platform/") && !t.endsWith("platform-staff-roster.ts"))
       const staff = new Set([plat, ...hop(plat), ...hop(plat).flatMap(hop)].map((p) => rel(ROOT, p)))
-      check("POSITIVE CONTROL (real tree): the platform half reaches the staff evidence door and the capability gate (the derived set is not empty)",
-        staff.has("lib/platform/staff-action-gate.ts") && staff.has("lib/platform/require-capability.ts"), [...staff])
+      check("POSITIVE CONTROL (real tree): the platform half reaches the platform evidence door and the capability gate (the derived set is not empty)",
+        staff.has("lib/platform/platform-evidence.ts") && staff.has("lib/platform/require-capability.ts"), [...staff])
       const fromTiers = [...w.reach(tiers).seen].map((p) => rel(ROOT, p)).filter((m) => staff.has(m))
       check(`the tenant half reaches none of the ${staff.size} platform staff modules`, fromTiers.length === 0, fromTiers)
       const crm = tryFile(path.join(ROOT, "app/crm/page.tsx"))
@@ -446,8 +446,8 @@ async function main() {
       check("app/crm/page.tsx still reaches the tenant approval run (the door is there) and reaches no platform staff module through it",
         crmSeen.has(TIERS) && [...staff].every((m) => !crmSeen.has(m)), [...staff].filter((m) => crmSeen.has(m)))
       const probe = tryFile(path.join(ROOT, "app/api/admin/system/providers/test/route.ts"))
-      check("POSITIVE CONTROL: a platform door (the provider-test route) does reach the staff evidence door through the platform half",
-        !!probe && [...w.reach(probe).seen].some((p) => rel(ROOT, p) === "lib/platform/staff-action-gate.ts"))
+      check("POSITIVE CONTROL: a platform door (the provider-test route) does reach the platform evidence door through the platform half",
+        !!probe && [...w.reach(probe).seen].some((p) => rel(ROOT, p) === "lib/platform/platform-evidence.ts"))
       const tenantCallers = ["app/actions/communications.ts", "app/actions/admin/manager-evals.ts"]
       const wrong = tenantCallers.filter((f) => !/runTenantUnderApprovalTier\(/.test(code(ROOT, f)) || !/import\(\s*["']@\/lib\/kernel\/approval-tiers["']\s*\)/.test(code(ROOT, f)))
       check("the two tenant doors run their act through runTenantUnderApprovalTier from lib/kernel/approval-tiers.ts (stripped source)", wrong.length === 0, wrong)

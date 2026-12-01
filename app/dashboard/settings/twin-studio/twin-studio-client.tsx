@@ -8,15 +8,18 @@ import { Badge } from "@/app/components/ui/badge"
 import type { Twin } from "@/app/actions/twin-studio"
 import { TwinCard } from "./components/twin-card"
 import { TwinWizard } from "./components/twin-wizard"
+import type { VoiceConsentWording } from "@/lib/did/contract"
 import { ApprovalQueue } from "./components/approval-queue"
 
 interface Props {
   twins: Twin[]
   pending: Twin[]
   canApprove: boolean
+  /** The ONE consent wording (lib/did/contract.ts VOICE_CONSENT_WORDING), read by the server page and handed down. */
+  consentWording: VoiceConsentWording
 }
 
-export function TwinStudioClient({ twins, pending, canApprove }: Props) {
+export function TwinStudioClient({ twins, pending, canApprove, consentWording }: Props) {
   const [wizardOpen, setWizardOpen] = useState(false)
 
   return (
@@ -51,7 +54,7 @@ export function TwinStudioClient({ twins, pending, canApprove }: Props) {
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {twins.map((twin) => (
-              <TwinCard key={twin.id} twin={twin} canEdit />
+              <TwinCard key={twin.id} twin={twin} canEdit consentWording={consentWording} />
             ))}
           </div>
         )}
@@ -63,7 +66,7 @@ export function TwinStudioClient({ twins, pending, canApprove }: Props) {
         </TabsContent>
       )}
 
-      <TwinWizard open={wizardOpen} onOpenChange={setWizardOpen} />
+      <TwinWizard open={wizardOpen} onOpenChange={setWizardOpen} consentWording={consentWording} />
     </Tabs>
   )
 }

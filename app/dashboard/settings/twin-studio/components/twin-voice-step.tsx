@@ -31,7 +31,8 @@ import { listTwinVoiceOptions, setTwinStockVoice, type TwinVoiceOption } from "@
 import { previewAssistantVoiceAction } from "@/app/actions/ai-identity"
 import { VoiceRecorder } from "./voice-recorder"
 import { paidDoorRefusalMessage } from "@/lib/vendor-governance/budget-eval"
-import { VOICE_CONSENT_WORDING } from "@/lib/did/contract"
+// The consent wording arrives as a prop from the server page (lib/did/contract.ts reads a server secret; a client never imports it).
+import type { VoiceConsentWording } from "@/lib/did/contract"
 
 type Mode = "choose" | "record" | "stock"
 
@@ -43,9 +44,11 @@ interface Props {
   onComplete: () => void
   /** Rendered as "Skip — I'll do this later" when provided. */
   onSkip?: () => void
+  /** The ONE consent wording (lib/did/contract.ts VOICE_CONSENT_WORDING), handed down from the server page. */
+  consentWording: VoiceConsentWording
 }
 
-export function TwinVoiceStep({ twinId, label, onComplete, onSkip }: Props) {
+export function TwinVoiceStep({ twinId, label, onComplete, onSkip, consentWording: VOICE_CONSENT_WORDING }: Props) {
   const [mode, setMode] = useState<Mode>("choose")
   const [cloning, setCloning] = useState(false)
 
@@ -99,6 +102,7 @@ export function TwinVoiceStep({ twinId, label, onComplete, onSkip }: Props) {
           onWorkingChange={setCloning}
           onComplete={onComplete}
           onBack={() => setMode("choose")}
+          consentWording={VOICE_CONSENT_WORDING}
         />
       )}
 
@@ -124,13 +128,14 @@ export function TwinVoiceStep({ twinId, label, onComplete, onSkip }: Props) {
 // ─── Record → real ElevenLabs clone ───────────────────────────────────────
 
 function RecordVoice({
-  twinId, label, onWorkingChange, onComplete, onBack,
+  twinId, label, onWorkingChange, onComplete, onBack, consentWording: VOICE_CONSENT_WORDING,
 }: {
   twinId: string
   label: string
   onWorkingChange: (working: boolean) => void
   onComplete: () => void
   onBack: () => void
+  consentWording: VoiceConsentWording
 }) {
   // VOICE CONSENT AT ENROLLMENT (wave 157, 157G — m1125): ticked before the sample is sent, and the wording VERSION shown
   // travels with it so the record says which text was agreed to. The wording is counsel's (shown with its pending label).

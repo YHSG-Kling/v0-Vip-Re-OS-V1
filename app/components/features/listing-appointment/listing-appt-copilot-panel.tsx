@@ -37,8 +37,8 @@ import {
   markListingApptPrepReady,
   type ListingApptPrepDetail,
 } from "@/app/actions/listing-appointment-copilot"
-import { PresellEngagementOutcome } from "./presell-engagement-outcome"
-import { MeetingKitCard } from "./meeting-kit-card"
+// PresellEngagementOutcome: merged into this file from app/components/features/listing-appointment/presell-engagement-outcome.tsx (wave 157, lane 157P) — see the end of this file.
+// MeetingKitCard: merged into this file from app/components/features/listing-appointment/meeting-kit-card.tsx (wave 157, lane 157P) — see the end of this file.
 
 interface Props {
   prep: ListingApptPrepDetail
@@ -401,6 +401,245 @@ export function ListingApptCoPilotPanel({ prep }: Props) {
         )}
         </div>
       </div>
+    </div>
+  )
+}
+
+// ═══ MOVED HERE VERBATIM from app/components/features/listing-appointment/meeting-kit-card.tsx (wave 157, lane 157P) — that file is deleted; this file was its only importer. ═══
+// Its imports this file did not already have:
+import { useCallback, useEffect } from "react"
+import { Printer, Download } from "lucide-react"
+import { getMeetingKitAction, assembleMeetingKitAction, approveMeetingKitPieceAction, recordLeaveBehindHandoverAction, type MeetingKitPieceView } from "@/app/actions/meeting-kit-actions"
+/**
+ * <MeetingKitCard> — THE ONE PRINT VIEW of the agent's pre-listing meeting kit, on the appointment desk (the Listing
+ * Appointment Co-Pilot). Wave 157, lane 157M.2.
+ *
+ * Shows, from the STORED files (app/actions/meeting-kit-actions.ts getMeetingKitAction → lib/listing-presentation/meeting-kit.ts
+ * readMeetingKit): each piece's state (ready / approved / handed over / stale / missing / cannot prepare) and why, its page count,
+ * the print limits stated where the agent chooses what to print (print-ready only when the font is embedded; trim-safe, no bleed
+ * needed; the merged pack mixes sizes), who prepared it, and the readiness checkpoint (the business day before the meeting). The
+ * kit is assembled automatically by the listing concierge before the checkpoint; Assemble re-renders. Approve binds to the checksum
+ * of the file on record. "Handed to the seller" records the approved booklet's in-person delivery against the appointment.
+ */
+
+
+type Kit = Awaited<ReturnType<typeof getMeetingKitAction>>
+
+const STATUS_STYLE: Record<string, string> = {
+  ready: "text-emerald-700", approved: "text-emerald-800 font-semibold", delivered: "text-emerald-900 font-semibold", stale: "text-amber-700", missing: "text-red-700", cannot_prepare: "text-red-700",
+}
+const STATUS_LABEL: Record<string, string> = { ready: "Ready to review", approved: "Approved", delivered: "Approved · handed over", stale: "Out of date", missing: "Missing", cannot_prepare: "Cannot prepare" }
+const PREPARED_LABEL: Record<string, string> = {
+  manager: "prepared automatically by the listing concierge — your approval is still needed",
+  delegate: "prepared by office staff on your behalf — you approve it",
+}
+
+function MeetingKitCard({ runId }: { runId: string }) {
+  const [kit, setKit] = useState<Kit | null>(null)
+  const [busy, setBusy] = useState<string | null>(null)
+  const [includePricing, setIncludePricing] = useState(false)
+
+  const load = useCallback(async () => { setKit(await getMeetingKitAction(runId)) }, [runId])
+  useEffect(() => { void load() }, [load])
+
+  async function assemble(printPack: boolean) {
+    setBusy(printPack ? "pack" : "assemble")
+    try {
+      const r = await assembleMeetingKitAction({ runId, includeApprovedPricing: includePricing, printPack })
+      if (!r.success) toast.error(r.error ?? "The kit could not be assembled.")
+      else {
+        const failed = (r.pieces ?? []).filter((p) => !p.ok)
+        if (failed.length) toast.warning(`${failed.length} piece(s) not prepared: ${failed.map((p) => `${p.piece} — ${p.reason}`).join("; ")}`)
+        else toast.success("Meeting kit prepared — review and approve each file.")
+      }
+      await load()
+    } finally { setBusy(null) }
+  }
+  async function approve(p: MeetingKitPieceView) {
+    if (!p.documentId || !p.sha256) return
+    setBusy(p.piece)
+    try {
+      const r = await approveMeetingKitPieceAction({ documentId: p.documentId, sha256: p.sha256 })
+      if (!r.success) toast.error(r.error ?? "Not approved.")
+      else toast.success(`${p.label} approved.`)
+      await load()
+    } finally { setBusy(null) }
+  }
+  async function handOver(p: MeetingKitPieceView) {
+    if (!p.documentId) return
+    setBusy(`${p.piece}:handover`)
+    try {
+      const r = await recordLeaveBehindHandoverAction({ runId, documentId: p.documentId })
+      if (!r.success) toast.error(r.error ?? "The handover was not recorded.")
+      else toast.success(r.alreadyRecorded ? "The handover was already recorded." : "Recorded: the booklet was handed to the seller at the meeting.")
+      await load()
+    } finally { setBusy(null) }
+  }
+
+  if (!kit) return <div className="rounded-md bg-white border border-indigo-100 p-3 text-[11px] text-muted-foreground flex items-center gap-1.5"><Loader2 className="h-3 w-3 animate-spin" /> Loading the meeting kit…</div>
+  if (!kit.success) return <div className="rounded-md bg-white border border-indigo-100 p-3 text-[11px] text-muted-foreground"><Printer className="h-3.5 w-3.5 inline mr-1" />Meeting kit: {kit.error}</div>
+
+  const checkpointLabel = kit.checkpoint ? new Date(kit.checkpoint.at).toLocaleString(undefined, { weekday: "long", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: kit.zone }) : null
+  return (
+    <div className="rounded-md bg-white border border-indigo-100 p-3 space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-xs font-semibold text-indigo-900 flex items-center gap-1.5"><Printer className="h-3.5 w-3.5" /> Meeting kit — print view</p>
+        <span className={kit.complete ? "text-[11px] text-emerald-700 flex items-center gap-1" : "text-[11px] text-amber-700 flex items-center gap-1"}>
+          {kit.complete ? <><CheckCircle2 className="h-3 w-3" /> Ready</> : <><AlertTriangle className="h-3 w-3" /> Not complete</>}
+        </span>
+      </div>
+      {checkpointLabel && (
+        <p className="text-[11px] text-muted-foreground">
+          Ready by {checkpointLabel} ({kit.zoneSource === "booking" ? kit.zone : "UTC — the booking carries no time zone"}). The listing concierge prepares the kit automatically before then; you review and approve.{kit.checkpointPassed && !kit.complete ? " The checkpoint has passed with pieces missing — you were notified." : ""}
+        </p>
+      )}
+      <ul className="space-y-1.5">
+        {(kit.pieces ?? []).map((p) => (
+          <li key={p.piece} className="border border-input rounded-md p-2 text-[11px] space-y-0.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-medium">{p.label}</span>
+              <span className={STATUS_STYLE[p.status] ?? ""}>{STATUS_LABEL[p.status] ?? p.status}</span>
+            </div>
+            <p className="text-muted-foreground">
+              {p.pageCount ? `${p.pageCount} page${p.pageCount === 1 ? "" : "s"} · ` : ""}{p.reason}
+              {p.preparedKind && PREPARED_LABEL[p.preparedKind] ? ` · ${PREPARED_LABEL[p.preparedKind]}` : ""}
+            </p>
+            {p.missingFields.length > 0 && <p className="text-amber-700">Not on file: {p.missingFields.join("; ")}</p>}
+            {p.openHref && (
+              <div className="flex gap-3 pt-0.5">
+                <a href={p.openHref} target="_blank" rel="noreferrer" className="text-indigo-700 hover:underline flex items-center gap-1"><Download className="h-3 w-3" /> {p.printReady ? "Open / print" : "Open (screen edition)"}</a>
+                {p.status === "ready" && <button type="button" disabled={busy === p.piece} onClick={() => approve(p)} className="text-indigo-700 hover:underline disabled:opacity-50">{busy === p.piece ? "Approving…" : "Approve this file"}</button>}
+                {p.piece === "leave_behind_booklet" && p.status === "approved" && <button type="button" disabled={busy === `${p.piece}:handover`} onClick={() => handOver(p)} className="text-indigo-700 hover:underline disabled:opacity-50">{busy === `${p.piece}:handover` ? "Recording…" : "Handed to the seller at the meeting"}</button>}
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+      {kit.printPack && kit.printPack.openHref && (
+        <p className="text-[11px]"><a href={kit.printPack.openHref} target="_blank" rel="noreferrer" className="text-indigo-700 hover:underline">Open the merged print pack ({kit.printPack.pageCount} pages{kit.printPack.printReady ? "" : ", screen edition"})</a> — the separate files above stay available.</p>
+      )}
+      {kit.printPackNote && <p className="text-[11px] text-muted-foreground">{kit.printPackNote}</p>}
+      <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+        <input type="checkbox" checked={includePricing} onChange={(e) => setIncludePricing(e.target.checked)} />
+        Include the approved presentation&apos;s pricing pages in the seller&apos;s leave-behind (off: the booklet carries no private pricing)
+      </label>
+      <div className="flex gap-2">
+        <Button size="sm" variant="outline" disabled={!!busy} onClick={() => assemble(false)}>{busy === "assemble" ? <Loader2 className="h-3 w-3 animate-spin" /> : null} Re-render the kit</Button>
+        <Button size="sm" variant="outline" disabled={!!busy} onClick={() => assemble(true)}>{busy === "pack" ? <Loader2 className="h-3 w-3 animate-spin" /> : null} Also make a merged print pack</Button>
+      </div>
+    </div>
+  )
+}
+
+// ═══ MOVED HERE VERBATIM from app/components/features/listing-appointment/presell-engagement-outcome.tsx (wave 157, lane 157P) — that file is deleted; this file was its only importer. ═══
+// Its imports this file did not already have:
+import { recordListingMeetingOutcome, resumeListingPresellDrip } from "@/app/actions/listing-appointment-copilot"
+/**
+ * WAVE 157 (157M.3, owner ruling 6) — the appointment desk's two new cards:
+ *   1. WHAT THE SELLER ENGAGED WITH — each fact at its recorded confidence (an open is labelled weak; "delivered" is the provider's
+ *      word for the mailbox, not "read"), what rode each touch (the reel, or which authorized alternate), and the seller's own
+ *      questions quoted from their replies. Null = not measured, rendered as nothing (never a zero).
+ *   2. THE MEETING OUTCOME — the agent records the decision, what was agreed, action items (each with an owner and a date) and open
+ *      questions; the journey transitions on that record and the arbiter's proposed follow-on (with its basis) is shown back.
+ */
+
+const DECISIONS: Array<{ value: string; label: string }> = [
+  { value: "listing_agreement_signed", label: "Listing agreement signed" },
+  { value: "will_list_pending_agreement", label: "Will list — agreement pending" },
+  { value: "needs_more_time", label: "Needs more time" },
+  { value: "chose_another_agent", label: "Chose another agent" },
+  { value: "not_selling", label: "Not selling" },
+]
+
+function PresellEngagementOutcome({ prep }: { prep: ListingApptPrepDetail }) {
+  const router = useRouter()
+  const [decision, setDecision] = useState("")
+  const [agreed, setAgreed] = useState("")
+  const [items, setItems] = useState<Array<{ what: string; owner: string; dueDate: string }>>([{ what: "", owner: "", dueDate: "" }])
+  const [questions, setQuestions] = useState("")
+  const [saving, setSaving] = useState(false)
+  const e = prep.engagement
+  const recorded = prep.meetingOutcome as null | { decision?: string; agreed?: string; recorded_at?: string; follow_on_proposal?: { optionId?: string; rationale?: string; basis?: string[] } }
+
+  async function save() {
+    if (!prep.appointmentId) return
+    setSaving(true)
+    const res = await recordListingMeetingOutcome({
+      appointmentId: prep.appointmentId,
+      outcome: { decision: decision as never, agreed, actionItems: items.filter((i) => i.what || i.owner || i.dueDate), openQuestions: questions.split("\n").map((q) => q.trim()).filter(Boolean) },
+    })
+    setSaving(false)
+    if (!res.success) { toast.error(res.error ?? "The outcome was not recorded."); return }
+    toast.success("Meeting outcome recorded.")
+    router.refresh()
+  }
+
+  return (
+    <div className="space-y-3">
+      {e && (
+        <div className="rounded-md bg-white border border-indigo-100 p-3 space-y-1.5">
+          <p className="text-xs font-semibold text-indigo-900">What the seller engaged with</p>
+          <p className="text-[11px] text-muted-foreground">
+            {e.counts.accepted} sent (our receipt) · {e.counts.providerDelivered} reported delivered · {e.counts.opened} opened (weak signal) · {e.counts.clicked} clicked{e.counts.videoClicks ? ` (${e.counts.videoClicks} video)` : ""} · {e.counts.portalViewed} viewed in the portal · {e.counts.replies} repl{e.counts.replies === 1 ? "y" : "ies"}
+          </p>
+          <ul className="text-[11px] space-y-0.5">
+            {e.sections.filter((s) => s.accepted || s.video).map((s) => (
+              <li key={s.sectionKey}>
+                {s.title}: {s.video?.state === "reel_sent" ? "video sent" : s.video?.state === "alternate_sent" ? `went ${s.video.alternate === "branded_card" ? "with the branded card" : "as text"} (no video)` : s.accepted ? "sent" : "not sent"}
+                {s.clicked ? ` · clicked ${s.clicked.kind}` : s.opened ? " · opened (weak)" : ""}{s.portalViewedAt ? " · viewed in portal" : ""}
+              </li>
+            ))}
+          </ul>
+          {prep.presentation?.presentationId && (
+            <Button type="button" variant="outline" size="sm" onClick={async () => {
+              const presentationId = prep.presentation?.presentationId
+              if (!presentationId) return
+              const r = await resumeListingPresellDrip({ presentationId })
+              if (!r.success) { toast.error(r.error ?? "Nothing was resumed."); return }
+              toast.success(r.resumed ? `Resumed ${r.resumed} held part${r.resumed === 1 ? "" : "s"} — placed on the remaining runway.` : "No part is waiting for you.")
+              router.refresh()
+            }}>Resume held pre-listing parts</Button>
+          )}
+          {e.questions.length > 0 && (
+            <div>
+              <p className="text-[11px] font-semibold">Questions the seller asked (their words)</p>
+              <ul className="text-[11px] list-disc pl-4">{e.questions.map((q, i) => <li key={i}>&ldquo;{q.question}&rdquo;</li>)}</ul>
+            </div>
+          )}
+        </div>
+      )}
+
+      {prep.appointmentId && (
+        <div className="rounded-md bg-white border border-indigo-100 p-3 space-y-2">
+          <p className="text-xs font-semibold text-indigo-900">Meeting outcome</p>
+          {recorded ? (
+            <div className="text-[11px] space-y-1">
+              <p>Recorded: {DECISIONS.find((d) => d.value === recorded.decision)?.label ?? recorded.decision} — {recorded.agreed}</p>
+              {recorded.follow_on_proposal?.optionId && (
+                <p className="text-muted-foreground">Proposed next step: {recorded.follow_on_proposal.optionId.replace(/_/g, " ")} — {recorded.follow_on_proposal.rationale} (based on what you recorded)</p>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-2 text-[11px]">
+              <select className="w-full border rounded px-2 py-1" value={decision} onChange={(ev) => setDecision(ev.target.value)} aria-label="Decision">
+                <option value="">What did the seller decide?</option>
+                {DECISIONS.map((d) => <option key={d.value} value={d.value}>{d.label}</option>)}
+              </select>
+              <textarea className="w-full border rounded px-2 py-1" rows={2} placeholder="What was agreed" value={agreed} onChange={(ev) => setAgreed(ev.target.value)} />
+              {items.map((it, i) => (
+                <div key={i} className="grid grid-cols-3 gap-1">
+                  <input className="border rounded px-2 py-1" placeholder="Action item" value={it.what} onChange={(ev) => setItems(items.map((x, j) => j === i ? { ...x, what: ev.target.value } : x))} />
+                  <input className="border rounded px-2 py-1" placeholder="Owner" value={it.owner} onChange={(ev) => setItems(items.map((x, j) => j === i ? { ...x, owner: ev.target.value } : x))} />
+                  <input className="border rounded px-2 py-1" type="date" value={it.dueDate} onChange={(ev) => setItems(items.map((x, j) => j === i ? { ...x, dueDate: ev.target.value } : x))} aria-label="Due date" />
+                </div>
+              ))}
+              <Button type="button" variant="outline" size="sm" onClick={() => setItems([...items, { what: "", owner: "", dueDate: "" }])}>Add action item</Button>
+              <textarea className="w-full border rounded px-2 py-1" rows={2} placeholder="Open questions (one per line)" value={questions} onChange={(ev) => setQuestions(ev.target.value)} />
+              <Button type="button" size="sm" disabled={saving || !decision} onClick={save}>{saving ? "Saving…" : "Record outcome"}</Button>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   )
 }

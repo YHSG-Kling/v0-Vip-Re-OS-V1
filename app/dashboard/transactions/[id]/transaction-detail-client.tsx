@@ -5,10 +5,10 @@ import { useState, useTransition, useEffect } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { ClosingCostActualInput } from "./closing-cost-actual-input"
-import { ClosingCostEstimateForm } from "./closing-cost-estimate-form"
-import { DealDetailsEditor } from "./deal-details-editor"
+// ClosingCostEstimateForm: merged into this file from app/dashboard/transactions/[id]/closing-cost-estimate-form.tsx (wave 157, lane 157P) — see the end of this file.
+// DealDetailsEditor: merged into this file from app/dashboard/transactions/[id]/deal-details-editor.tsx (wave 157, lane 157P) — see the end of this file.
 import { TaxProrationCard } from "./tax-proration-card"
-import { DealNetSheetCard } from "./deal-net-sheet-card"
+// DealNetSheetCard: merged into this file from app/dashboard/transactions/[id]/deal-net-sheet-card.tsx (wave 157, lane 157P) — see the end of this file.
 import { RepairCoPilotPanel } from "@/app/components/features/transactions/repair-copilot-panel"
 import { resolveInterventionAction, rescanDealHealthAction } from "@/app/actions/deal-health-actions"
 import { analyzeTransactionHealth } from "@/app/actions/ai-transaction-coordinator"
@@ -5000,7 +5000,7 @@ export function TransactionDetailClient({
               </Card>
 
               {/* READER (orphan doctrine §1.2) for cost_breakdown_tracking. Wave 157 (lane 157O.3): its writer is now the
-                  DETERMINISTIC estimate (closing-cost-estimate-form.tsx → saveClosingCostEstimateAction); the model-authored
+                  DETERMINISTIC estimate (ClosingCostEstimateForm below → saveClosingCostEstimateAction); the model-authored
                   generateCostBreakdown is retired. The card renders with no lines too, so the estimate can be started here. */}
               {(
                 <Card className="mt-4">
@@ -6084,6 +6084,261 @@ export function TransactionDetailClient({
           </SheetFooter>
         </SheetContent>
       </Sheet>
+    </div>
+  )
+}
+
+// ═══ MOVED HERE VERBATIM from app/dashboard/transactions/[id]/deal-net-sheet-card.tsx (wave 157, lane 157P) — that file is deleted; this file was its only importer. ═══
+// Its imports this file did not already have:
+import { calculateSellerNet } from "@/app/actions/calculators"
+// WAVE 157 (lane 157R.1, owner ruling D02): the seller net sheet ON THE DEAL, so the TC assigned to this deal can prepare it
+// (the agent, the team lead and oversight can too). The deal id comes from this session-gated page; WHO may price it is decided
+// by the action (calculateSellerNet → computeInternalSellerNet: an assigned TC is re-checked against the deal's assignment).
+// The listing commission is the brokerage's term on file; when none is on file, the figure entered here is used and LABELLED a
+// scenario input — never a default.
+
+
+type Result = Awaited<ReturnType<typeof calculateSellerNet>>
+const fmt = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`
+
+function DealNetSheetCard(props: { transactionId: string; brokerageId: string; purchasePrice: number | null; propertyState: string | null }) {
+  const [price, setPrice] = useState(props.purchasePrice ? String(props.purchasePrice) : "")
+  const [payoff, setPayoff] = useState("")
+  const [titleEscrow, setTitleEscrow] = useState("")
+  const [transferTax, setTransferTax] = useState("")
+  const [scenarioPct, setScenarioPct] = useState("")
+  const [result, setResult] = useState<Result | null>(null)
+  const [pending, start] = useTransition()
+
+  const run = () => start(async () => {
+    const r = await calculateSellerNet({
+      homeValue: Number(price), mortgageBalance: payoff === "" ? 0 : Number(payoff), location: "", state: props.propertyState ?? "",
+      brokerageId: props.brokerageId, transactionId: props.transactionId,
+      titleEscrowFees: titleEscrow === "" ? undefined : Number(titleEscrow),
+      transferTaxAmount: transferTax === "" ? undefined : Number(transferTax),
+      listingCommissionPct: scenarioPct === "" ? undefined : Number(scenarioPct),
+    })
+    setResult(r)
+  })
+
+  return (
+    <Card data-testid="deal-net-sheet">
+      <CardHeader><CardTitle className="text-base">Seller net sheet</CardTitle></CardHeader>
+      <CardContent className="space-y-3 text-sm">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="space-y-1"><Label>Sale price ($)</Label><Input type="number" value={price} onChange={(e) => setPrice(e.target.value)} /></div>
+          <div className="space-y-1"><Label>Mortgage payoff ($)</Label><Input type="number" value={payoff} onChange={(e) => setPayoff(e.target.value)} /></div>
+          <div className="space-y-1"><Label>Title, escrow and settlement ($ — from the quote)</Label><Input type="number" value={titleEscrow} onChange={(e) => setTitleEscrow(e.target.value)} /></div>
+          <div className="space-y-1"><Label>Transfer tax ($ — blank uses a cited statute where one exists)</Label><Input type="number" value={transferTax} onChange={(e) => setTransferTax(e.target.value)} /></div>
+          <div className="space-y-1"><Label>Listing commission — scenario % (used only if no commission term is on file)</Label><Input type="number" value={scenarioPct} placeholder="the term on file" onChange={(e) => setScenarioPct(e.target.value)} /></div>
+        </div>
+        <Button type="button" onClick={run} disabled={pending || !price}>{pending ? "Calculating…" : "Prepare net sheet"}</Button>
+        {result && !result.success && <p className="text-amber-800">{result.error}</p>}
+        {result && result.success && (
+          <div className="space-y-1">
+            {Object.entries(result.cost_breakdown).map(([k, v]) => <p key={k} className="flex justify-between"><span>{k}</span><span>{fmt(Number(v))}</span></p>)}
+            <p className="flex justify-between font-semibold"><span>Estimated net to seller</span><span>{fmt(result.net_proceeds)}</span></p>
+            {result.assumptions.map((a) => <p key={a.key} className="text-xs text-muted-foreground">{a.label}: {a.display} ({a.basis.replace(/_/g, " ")})</p>)}
+            {result.notes.map((n) => <p key={n} className="text-xs">{n}</p>)}
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
+// ═══ MOVED HERE VERBATIM from app/dashboard/transactions/[id]/deal-details-editor.tsx (wave 157, lane 157P) — that file is deleted; this file was its only importer. ═══
+// Its imports this file did not already have:
+import { updateTransaction } from "@/app/actions/transactions"
+// THE DEAL DETAIL EDITOR (wave 157, lane 157O.3 — owner D26 "finish the deal detail editor as a real product door"). The UI half
+// of app/actions/transactions.ts updateTransaction, which was the only door that corrects a deal's own descriptive details and had
+// no caller. Only the fields that door admits are offered (property address / city / state / zip, client name); status, closing
+// date, commission, contract date and the agent each keep their own governed door and are never sent from here. The server
+// decides who may edit (the deal desk, the session's tenant) and leaves the receipt (transaction.details.update) and the timeline
+// entry; this control only sends what CHANGED, shows the server's refusal verbatim, and keeps the draft so the person can retry.
+
+type Details = {
+  property_address: string
+  property_city: string | null
+  property_state: string | null
+  property_zip: string | null
+  client_name: string | null
+}
+const FIELDS: Array<[keyof Details, string]> = [
+  ["property_address", "Property address"],
+  ["property_city", "City"],
+  ["property_state", "State"],
+  ["property_zip", "ZIP"],
+  ["client_name", "Client name"],
+]
+
+function DealDetailsEditor({ transactionId, details }: { transactionId: string; details: Details }) {
+  const router = useRouter()
+  const [pending, startTransition] = useTransition()
+  const [open, setOpen] = useState(false)
+  const [draft, setDraft] = useState<Record<string, string>>({})
+  const [error, setError] = useState<string | null>(null)
+  const [saved, setSaved] = useState<string | null>(null)
+
+  const start = () => {
+    setDraft(Object.fromEntries(FIELDS.map(([k]) => [k, (details[k] ?? "") as string])))
+    setError(null)
+    setSaved(null)
+    setOpen(true)
+  }
+
+  const save = () => {
+    const changes: Record<string, string> = {}
+    for (const [k] of FIELDS) {
+      const next = (draft[k] ?? "").trim()
+      if (next !== ((details[k] ?? "") as string).trim()) changes[k] = next
+    }
+    if (Object.keys(changes).length === 0) { setOpen(false); return }
+    if (changes.property_address === "") { setError("The property address cannot be empty."); return }
+    setError(null)
+    startTransition(async () => {
+      const result = await updateTransaction(transactionId, changes as Parameters<typeof updateTransaction>[1])
+      if (!result?.success) {
+        setError(result?.error ?? "The deal details were not saved.")
+        return
+      }
+      setSaved(`Saved: ${Object.keys(changes).map((k) => FIELDS.find(([f]) => f === k)?.[1] ?? k).join(", ")}.`)
+      setOpen(false)
+      router.refresh()
+    })
+  }
+
+  if (!open) {
+    return (
+      <span className="inline-flex items-center gap-2">
+        <button type="button" onClick={start} className="text-xs underline text-muted-foreground">Edit deal details</button>
+        {saved ? <span className="text-xs text-green-700">{saved}</span> : null}
+      </span>
+    )
+  }
+
+  return (
+    <div className="mt-2 space-y-2 rounded-md border p-3 text-xs">
+      <div className="grid grid-cols-2 gap-2">
+        {FIELDS.map(([k, label]) => (
+          <label key={k} className="flex flex-col gap-0.5">
+            <span className="text-muted-foreground">{label}</span>
+            <input value={draft[k] ?? ""} onChange={(e) => setDraft((d) => ({ ...d, [k]: e.target.value }))} className="rounded border px-1.5 py-0.5" />
+          </label>
+        ))}
+      </div>
+      <p className="text-muted-foreground">Status, closing date, commission and the agent change through their own controls on this page.</p>
+      <div className="flex items-center gap-2">
+        <button type="button" disabled={pending} onClick={save} className="rounded bg-primary px-2 py-1 text-primary-foreground disabled:opacity-50">
+          {pending ? "Saving…" : "Save details"}
+        </button>
+        <button type="button" disabled={pending} onClick={() => setOpen(false)} className="underline text-muted-foreground">Cancel</button>
+      </div>
+      {error ? <p className="text-destructive">{error}</p> : null}
+    </div>
+  )
+}
+
+// ═══ MOVED HERE VERBATIM from app/dashboard/transactions/[id]/closing-cost-estimate-form.tsx (wave 157, lane 157P) — that file is deleted; this file was its only importer. ═══
+// Its imports this file did not already have:
+import { saveClosingCostEstimateAction } from "@/app/actions/transactions/closing-cost-estimate"
+// The deal page's DETERMINISTIC closing-cost estimate control (wave 157, lane 157O.3) — the UI half of
+// app/actions/transactions/closing-cost-estimate.ts saveClosingCostEstimateAction, the survivor of the retired model-authored
+// generateCostBreakdown. Every figure here is the person's own (from their quotes / Loan Estimate) or the deal's recorded
+// price; a blank line is "not included", never a default. The server's refusal is shown verbatim, and the entered figures stay
+// in the form so the person can fix the one that is missing and save again (recovery is a re-run: it replaces only the open
+// estimate lines, never an actual already recorded).
+
+const LINES = [
+  ["lenderFees", "Lender fees"],
+  ["titleInsurance", "Title insurance"],
+  ["settlementFees", "Escrow / settlement / attorney"],
+  ["recordingFees", "Recording fees"],
+  ["prepaidsEscrows", "Prepaids & escrows"],
+  ["inspections", "Inspections & appraisal"],
+  ["otherCosts", "Other costs"],
+  ["transferTaxAmount", "Transfer tax (your figure)"],
+] as const
+
+function ClosingCostEstimateForm({ transactionId, defaultSide, recordedPrice }: { transactionId: string; defaultSide: "buyer" | "seller"; recordedPrice: number | null }) {
+  const router = useRouter()
+  const [pending, startTransition] = useTransition()
+  const [open, setOpen] = useState(false)
+  const [side, setSide] = useState<"buyer" | "seller">(defaultSide)
+  const [scenarioPrice, setScenarioPrice] = useState("")
+  const [values, setValues] = useState<Record<string, string>>({})
+  const [message, setMessage] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  const num = (s: string | undefined) => {
+    const t = (s ?? "").trim()
+    if (t === "") return null
+    const n = Number(t)
+    return Number.isFinite(n) && n >= 0 ? n : NaN
+  }
+
+  const save = () => {
+    setMessage(null)
+    setError(null)
+    const payload: Record<string, number | null> = {}
+    for (const [k] of LINES) {
+      const n = num(values[k])
+      if (Number.isNaN(n)) { setError("Every figure must be a number of 0 or more."); return }
+      payload[k] = n
+    }
+    const sp = num(scenarioPrice)
+    if (Number.isNaN(sp)) { setError("The scenario price must be a number."); return }
+    startTransition(async () => {
+      const r = await saveClosingCostEstimateAction({ transactionId, side, scenarioPrice: sp, ...payload })
+      if (!r.ok) { setError(r.error); return }
+      setMessage(`Estimate saved — ${r.written} line${r.written === 1 ? "" : "s"}, $${r.total.toLocaleString(undefined, { maximumFractionDigits: 0 })} (${r.priceBasis === "scenario" ? "scenario price" : "the deal's recorded price"}).`)
+      router.refresh()
+    })
+  }
+
+  if (!open) {
+    return (
+      <button type="button" onClick={() => setOpen(true)} className="text-xs underline text-muted-foreground">
+        Estimate closing costs from your quotes
+      </button>
+    )
+  }
+
+  return (
+    <div className="space-y-2 rounded-md border p-3 text-xs">
+      <p className="text-muted-foreground">
+        Enter the figures you have from quotes or the Loan Estimate. Blank lines are left out — nothing is assumed.
+        {recordedPrice ? ` The deal's recorded price ($${recordedPrice.toLocaleString()}) is used unless you enter a scenario price.` : " This deal has no recorded price — enter a scenario price."}
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="flex items-center gap-1">
+          Side
+          <select value={side} onChange={(e) => setSide(e.target.value as "buyer" | "seller")} className="rounded border px-1 py-0.5">
+            <option value="buyer">buyer</option>
+            <option value="seller">seller</option>
+          </select>
+        </label>
+        <label className="flex items-center gap-1">
+          Scenario price
+          <input type="number" min={0} value={scenarioPrice} onChange={(e) => setScenarioPrice(e.target.value)} className="w-28 rounded border px-1 py-0.5" placeholder="optional" />
+        </label>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        {LINES.map(([k, label]) => (
+          <label key={k} className="flex items-center justify-between gap-2">
+            <span>{label}</span>
+            <input type="number" min={0} value={values[k] ?? ""} onChange={(e) => setValues((v) => ({ ...v, [k]: e.target.value }))} className="w-24 rounded border px-1 py-0.5" />
+          </label>
+        ))}
+      </div>
+      <div className="flex items-center gap-2">
+        <button type="button" disabled={pending} onClick={save} className="rounded bg-primary px-2 py-1 text-primary-foreground disabled:opacity-50">
+          {pending ? "Saving…" : "Save estimate"}
+        </button>
+        <button type="button" disabled={pending} onClick={() => setOpen(false)} className="underline text-muted-foreground">Close</button>
+      </div>
+      {message ? <p className="text-green-700">{message}</p> : null}
+      {error ? <p className="text-destructive">{error}</p> : null}
     </div>
   )
 }

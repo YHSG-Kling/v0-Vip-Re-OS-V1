@@ -130,7 +130,7 @@ export async function createTransaction(transactionData: {
 
 /**
  * THE DEAL DETAIL EDITOR's door (wave 157, lane 157O.3 — owner D26: WIRED). Called by the deal page header
- * (app/dashboard/transactions/[id]/deal-details-editor.tsx) to correct the deal's own descriptive details (property address,
+ * (DealDetailsEditor, app/dashboard/transactions/[id]/transaction-detail-client.tsx — merged there from deal-details-editor.tsx, wave 157 lane 157P) to correct the deal's own descriptive details (property address,
  * client name). Status, closing date, commission, contract date and the agent each have their own governed door and are refused
  * here. Gate → receipt → timeline entry → the page re-reads the deal (the reader).
  */
@@ -936,7 +936,7 @@ export async function respondToRepairRequest(
 // amounts) and the only writer of cost_breakdown_tracking. SURVIVOR: app/actions/transactions/closing-cost-estimate.ts:41
 // saveClosingCostEstimateAction — the same rows (cost_category <side>_closing, party, status 'estimated') computed by the ONE
 // deterministic engine (lib/calculators/engine.ts runCalculator "closing_cost_estimate") from the deal's recorded price or a
-// labeled scenario price and the person's own quoted figures; CALLED BY app/dashboard/transactions/[id]/closing-cost-estimate-form.tsx
+// labeled scenario price and the person's own quoted figures; CALLED BY ClosingCostEstimateForm in app/dashboard/transactions/[id]/transaction-detail-client.tsx
 // (on the deal page's "Closing Cost Estimate" card, whose reader and actual-entry door are unchanged). MERGED FIRST: the deal-desk
 // gate before any write, the tenant on every row, counted lines (zero saved is a refusal), one receipt
 // (transaction.closing_cost_estimate.save). NOT merged, deliberately: the model call and every amount it invented; the seller-side
