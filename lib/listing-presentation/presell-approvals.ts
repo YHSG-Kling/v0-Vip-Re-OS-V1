@@ -67,9 +67,17 @@ async function notify(svc: Svc, row: { brokerageId: string; userId: string; cont
   return !error
 }
 
-/** The brokerage's seats that can release (an approver seat), told only when an approval turns URGENT. Tenant-pinned. */
+/**
+ * The brokerage's administrator seats, told only when an approval turns URGENT. Tenant-pinned. SPREAD from the roster tier
+ * (CLAUDE.md §4 "never copy the list, spread the Set"): BROKERAGE_FINANCE_ADMIN_USER_TYPES is the operational admin roster minus
+ * team_lead and compliance_officer — the approver seats (admin, broker, broker_owner) plus broker_admin, which the hand-typed copy
+ * this replaced had silently left out (scripts/role-roster-fold-guard.ts FOLDS records the delta).
+ */
 async function approverUserIds(svc: Svc, brokerageId: string): Promise<string[]> {
-  const { data, error } = await svc.from("users").select("id, user_type").eq("brokerage_id", brokerageId).in("user_type", ["admin", "broker", "broker_owner"]).limit(5)
+  // The roster is read BEFORE the query, not inside the filter's arguments: a module path inside `.in("user_type", …)` is read by
+  // the vocabulary census as a user type the column cannot hold (test:check-vocabulary).
+  const { BROKERAGE_FINANCE_ADMIN_USER_TYPES } = await import("@/lib/auth/resolve-user-role")
+  const { data, error } = await svc.from("users").select("id, user_type").eq("brokerage_id", brokerageId).in("user_type", [...BROKERAGE_FINANCE_ADMIN_USER_TYPES]).limit(5)
   if (error) { console.error(`[presell-approvals] approver list unreadable for ${brokerageId}: ${error.message}`); return [] }
   return ((data ?? []) as Array<{ id: string }>).map((r) => r.id)
 }

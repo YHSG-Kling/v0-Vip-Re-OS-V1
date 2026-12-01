@@ -1548,7 +1548,7 @@ export interface BatchDataAccess {
   allowed: boolean
   purpose: PropertyLookupPurpose
   reason: string
-  /** wave 157 (157K): the internal licence detail behind a D04 refusal (logs / staff) — `reason` is then the tenant-safe sentence. */
+  /** wave 157 (157K): the internal license detail behind a D04 refusal (logs / staff) — `reason` is then the tenant-safe sentence. */
   detail?: string
 }
 
@@ -1607,7 +1607,7 @@ export async function resolveBatchDataAccess(
   // WAVE 157 (157K, ratified D04 "keep proven unique capabilities, no dormant failover"): the gate asks the chooser's account rule
   // (decidePlatformProviderUse, the SAME rule the BatchData key resolver and the PeopleData transport ask). A REDUNDANT purpose — one an
   // active licensed provider serves (skip trace → Versium, valuation → RentCast) — never reaches the dormant account. A UNIQUE purpose
-  // (list pulls, the property-dataset step, DNC) works as before while the owner's licence confirmation is pending, and is refused once
+  // (list pulls, the property-dataset step, DNC) works as before while the owner's license confirmation is pending, and is refused once
   // the owner sets survivorDoors "closed". A tenant's OWN BatchData account is a separate door and is untouched.
   const use = decidePlatformProviderUse("batchdata", req.capability ?? BATCHDATA_PURPOSE_CAPABILITY[req.purpose] ?? "property_facts", deps.activation)
   if (!use.allowed) return { allowed: false, purpose: req.purpose, reason: use.customerMessage, detail: use.reason }
@@ -1621,11 +1621,11 @@ const BATCHDATA_PURPOSE_CAPABILITY: Partial<Record<PropertyLookupPurpose, Provid
 
 export interface PlatformProviderUse {
   allowed: boolean
-  /** active = licensed; unique_pending_owner = a dormant survivor that alone serves the capability, the owner's licence confirmation
+  /** active = licensed; unique_pending_owner = a dormant survivor that alone serves the capability, the owner's license confirmation
    *  pending (works as before); redundant = an active provider serves it (never the dormant one); closed = the owner closed the
    *  survivor's doors; pending_rights = dormant pending rights (never live). */
   classification: "active" | "unique_pending_owner" | "redundant" | "closed" | "pending_rights"
-  /** The internal reason (logs, decision lines, staff) — may name the provider and its licence state. */
+  /** The internal reason (logs, decision lines, staff) — may name the provider and its license state. */
   reason: string
   /** The sentence a tenant may see — never a provider name or a licensing detail. */
   customerMessage: string
@@ -1650,8 +1650,8 @@ export function decidePlatformProviderUse(provider: string, capability: Provider
   if (a.state !== "dormant_survivor") return { allowed: false, classification: "pending_rights", reason: `${provider} is ${a.state} — never live until the owner records the licensing decision`, customerMessage: "This lookup isn't available right now.", servedBy }
   // The survivor's own switch (PROVIDER_ACTIVATION.<provider>.survivorDoors) — the static declaration, unless a proof passes one.
   const doors = a.survivorDoors ?? (PROVIDER_ACTIVATION as unknown as Record<string, { survivorDoors?: string }>)[provider]?.survivorDoors ?? "owner_confirmation_pending"
-  if (doors === "closed") return { allowed: false, classification: "closed", reason: `the owner closed the platform ${provider} account's doors (survivorDoors "closed") — ${capability} is refused; licence not on record`, customerMessage: "This lookup isn't available right now.", servedBy }
-  return { allowed: true, classification: "unique_pending_owner", reason: `unique capability (${capability} — no active provider serves it); licence confirmation pending with the owner`, customerMessage: "", servedBy }
+  if (doors === "closed") return { allowed: false, classification: "closed", reason: `the owner closed the platform ${provider} account's doors (survivorDoors "closed") — ${capability} is refused; license not on record`, customerMessage: "This lookup isn't available right now.", servedBy }
+  return { allowed: true, classification: "unique_pending_owner", reason: `unique capability (${capability} — no active provider serves it); license confirmation pending with the owner`, customerMessage: "", servedBy }
 }
 
 /**
@@ -2038,7 +2038,7 @@ export function decidePrePull(n: PrePullNeed): PrePullDecision {
   const tenantOwned = n.accountOwner === "tenant"
   if (tenantOwned && !n.tenantConnection?.active) return out("held", ["the tenant's own provider account is not connected and active — the platform account is never charged in its place"], [], missing, "account_owner")
   const declared = tenantOwned ? {} : (n.activation ?? (PROVIDER_ACTIVATION as unknown as Record<string, { state: string }>))
-  // WAVE 157 (157K, D04 + D25): a dormant SURVIVOR that ALONE serves this capability keeps working while the owner's licence
+  // WAVE 157 (157K, D04 + D25): a dormant SURVIVOR that ALONE serves this capability keeps working while the owner's license
   // confirmation is pending (decidePlatformProviderUse); it is routed like an active provider and reported at the contracted-right
   // step. A REDUNDANT dormant provider stays out of the route (no dormant failover); a CLOSED one is refused at the contracted right.
   const uses = new Map<string, PlatformProviderUse>()
@@ -2079,7 +2079,7 @@ export function decidePrePull(n: PrePullNeed): PrePullDecision {
   buy.push({ provider: first, fields: suppliedBy(first, gap), unitCostUsd: cost(first) })
   gap = gap.filter((f) => !buy[0].fields.includes(f))
   const reasons = [`cheapest licensed provider for the missing material fields: ${first} (${buy[0].fields.join(", ")})`, ...notExcluded.map((s) => `${s.provider} skipped — ${s.reason}`)]
-  // The decision line says when the purchase rides a unique capability whose licence the owner has not yet confirmed (D04).
+  // The decision line says when the purchase rides a unique capability whose license the owner has not yet confirmed (D04).
   for (const b of [first]) { const u = uses.get(b); if (u?.classification === "unique_pending_owner") { reasons.push(`${b}: ${u.reason}`); if (checks[PRE_PULL_CHECK_ORDER.indexOf("contracted_right")].verdict === "not_asked") mark("contracted_right", "pass") } }
   if (gap.length > 0) {
     const supp = route.providers.find((p) => p !== first && suppliedBy(p, gap).length > 0)

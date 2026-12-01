@@ -90,9 +90,9 @@ export const D22_APPROVAL_PATHS: Readonly<Record<string, D22PathSpec>> = Object.
   "server_action:app/actions/superadmin/ai-ops.ts#replaySignalAction": auto("platform.signal.replay", "platform", cap("ai_ops"), []),
   "server_action:app/actions/admin/create-subscriber.ts#retrySubscriberInvite": auto("platform.subscriber_invite.resend", "platform", cap("tenants"), []),
   "http:/api/admin/system/providers/test": auto("platform.provider_credential.probe", "platform", cap("providers"), []),
-  // Closing-gift spend under the tenant's gift policy (D30) — lane 157N owns the policy and the order door; until it lands the
-  // consumer stays dormant and the row stays held (no automation is registered here).
-  "orchestrator_event:transaction.closing_soon": auto("transaction.closing_gift.order", "tenant", { kind: "tenant_principal" }, []),
+  // TOMBSTONE (lane 157X2): "orchestrator_event:transaction.closing_soon" is no longer a path — lane 157N retired its dormant consumer
+  // under D30 (lib/orchestrator/internal.ts:285) and no door ran under this key. The closing-gift spend is decided where it happens:
+  // lib/gifting/closing-gift-handoff.ts:240 onFinalWalkthroughScheduled → :338 requestPolicyGiftOrder (decidePolicyGiftOrder, runPaidEgress).
   // ── PRIVILEGED_HUMAN_CONTROLLED ──
   "server_action:app/actions/superadmin/secret-migration.ts#resealLegacyPlaintextSecretsAction": priv("platform.secrets.reseal", "platform", cap("sentinel")),
   "server_action:app/actions/superadmin/platform-announcements.ts#postPlatformAnnouncementAction": priv("platform.announcement.post", "platform", cap("announcements")),

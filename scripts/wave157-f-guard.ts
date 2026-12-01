@@ -216,6 +216,12 @@ async function main() {
     broken.edges.push({ ...viaGraph.graph.edges.find((e: any) => e.leg === "brokerage_to_team"), key: "dupe", leg: "brokerage_to_payee" })
     check("POSITIVE CONTROL: the conservation check catches an obligation discharged twice", topo.graphConservationViolations(broken).length > 0)
     check("the screen shows plain language, never the enum (both labels are sentences, neither contains '_')", Object.values(topo.COMMISSION_PAYMENT_TOPOLOGY_LABEL).every((l: any) => / /.test(l) && !/_/.test(l)))
+    // Owner, 2026-11-11 (lib/errors' payer rule; lane 157X2): WHO pays is the tenant's own payer in the ONE presenter's words.
+    const E: any = await load("lib/errors/index.ts")
+    const lbl = (kind: string) => typeof topo.commissionPaymentTopologyLabel === "function" ? topo.COMMISSION_PAYMENT_TOPOLOGIES.map((t: string) => topo.commissionPaymentTopologyLabel(t, E.tenantPayerWords({ kind }))).join(" | ") : "<<no commissionPaymentTopologyLabel>>"
+    check("PAYER WORDS POSITIVE: a BROKERAGE tenant reads its brokerage as the payer on both arrangements ('Your brokerage pays each team …')", lbl("brokerage").split(" | ").length === 2 && lbl("brokerage").split(" | ").every((l: string) => /^Your brokerage pays each team/.test(l)), lbl("brokerage"))
+    check("PAYER WORDS NEGATIVE: a solo / team / unread tenant never reads a brokerage payer (the presenter's payer rule refuses none of them)", typeof topo.commissionPaymentTopologyLabel === "function" && ["solo", "team", "unknown"].every((k) => !/brokerage/i.test(lbl(k)) && E.tenantCopyVerdict(lbl(k), { payer: { kind: k } }).ok) && !/brokerage/i.test(Object.values(topo.COMMISSION_PAYMENT_TOPOLOGY_LABEL).join(" ")), { solo: lbl("solo"), team: lbl("team"), unknown: lbl("unknown") })
+    check("PAYER WORDS POSITIVE CONTROL: the presenter's payer rule DOES refuse 'The brokerage pays each team its share' for a solo tenant", !E.tenantCopyVerdict("The brokerage pays each team its share and pays every agent directly", { payer: { kind: "solo" } }).ok)
   }
 
   // ══ §B — brokerage → team → agent ══════════════════════════════════════════════════════════════════════════════════════

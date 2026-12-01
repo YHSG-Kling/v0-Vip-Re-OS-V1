@@ -55,13 +55,20 @@ export async function getCommissionPaymentTopologyAction(): Promise<ActionResult
   taxNotice: string
   findings: string[]
   canEdit: boolean
+  /** Who pays, in the presenter's words for this tenant ("your brokerage" / "your team" / "your account"). */
+  payerNoun: string
 }>> {
   const a = await settlementActor()
   if (!a.ok) return { success: false, error: a.error }
   const { loadPaymentTopologySetting } = await import("@/lib/commission/settlement-ledger")
-  const { COMMISSION_PAYMENT_TOPOLOGIES, COMMISSION_PAYMENT_TOPOLOGY_LABEL, DEFAULT_COMMISSION_PAYMENT_TOPOLOGY, TAX_RESPONSIBILITY_VALUES, TAX_RESPONSIBILITY_LABEL, TAX_RESPONSIBILITY_NOTICE } = await import("@/lib/commission/payout-topology")
+  const { COMMISSION_PAYMENT_TOPOLOGIES, commissionPaymentTopologyLabel, DEFAULT_COMMISSION_PAYMENT_TOPOLOGY, TAX_RESPONSIBILITY_VALUES, TAX_RESPONSIBILITY_LABEL, TAX_RESPONSIBILITY_NOTICE } = await import("@/lib/commission/payout-topology")
   const r = await loadPaymentTopologySetting(a.svc as never, a.actor.brokerageId)
   if (!r.ok) return { success: false, error: r.error }
+  // WHO pays, in the ONE presenter's words for THIS tenant's shape (owner, 2026-11-11): a solo or team tenant never reads "the
+  // brokerage pays". An unreadable tier resolves to the actor-neutral payer ("your account"), never to brokerage.
+  const { resolveTenantPayer, tenantPayerWords } = await import("@/lib/errors")
+  const words = tenantPayerWords(await resolveTenantPayer(a.svc as never, a.actor.brokerageId))
+  const COMMISSION_PAYMENT_TOPOLOGY_LABEL = Object.fromEntries(COMMISSION_PAYMENT_TOPOLOGIES.map((t) => [t, commissionPaymentTopologyLabel(t, words)])) as Record<(typeof COMMISSION_PAYMENT_TOPOLOGIES)[number], string>
   const now = today()
   const inForce = r.setting.schedule.filter((e) => e.effective_from <= now).sort((x, y) => x.effective_from.localeCompare(y.effective_from)).pop() ?? null
   const { data: teams, error } = await a.svc.from("teams").select("id, name").eq("brokerage_id", a.actor.brokerageId)
@@ -82,6 +89,7 @@ export async function getCommissionPaymentTopologyAction(): Promise<ActionResult
     taxNotice: TAX_RESPONSIBILITY_NOTICE,
     findings: r.findings,
     canEdit: a.actor.financeAdmin,
+    payerNoun: words.payer,
   }
 }
 
