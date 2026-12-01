@@ -135,7 +135,25 @@ export async function recordPrivacyNoticeEvidence(svc: Svc, subject: PrivacySubj
 
   if (input.kind === "notice_shown") {
     const prior = ofVersion.find((r) => r.evidence_kind === "notice_shown")
-    return prior ? { ok: true, id: prior.id, already: true, kind: "notice_shown" } : insert({ ...version, policy_type: input.policyType }, "notice_shown")
+    if (prior) return { ok: true, id: prior.id, already: true, kind: "notice_shown" }
+    // THE RECEIPT (wave 157, lane 157Q — Law 5), as acknowledgment, consent and revocation already have one: the FIRST showing of a
+    // version to a subject (a re-render returns the standing row above and records nothing). Who: the signed-in subject, or the
+    // staff member who recorded it, or the system for a public capture form; the tenant is the caller's verified one; the cycle is
+    // the notice version, so a retried first showing replays instead of writing a second row. Claimed BEFORE the insert: a ledger
+    // that refuses the claim records nothing here either.
+    const recorder = subjectRecorder(subject)
+    const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+    return withActionLedger<RecordEvidenceResult>(
+      { brokerageId: subject.brokerageId, action: "privacy.notice.show", actor: recorder ? { type: "user", userId: recorder } : { type: "system" }, subject: { type: sub.col === "user_id" ? "user" : "contact", id: sub.id },
+        reasonCode: "HUMAN_REQUESTED", riskClass: "LEGAL", systemSource: "privacy_notice", ...("userId" in subject ? { trustClass: "authorized_human" } : {}), cycle: `privacy_notice_shown:${n.templateId}:${input.policyType}`,
+        detail: { evidence_kind: "notice_shown", policy_type: input.policyType, policy_version: n.version, notice_template_id: n.templateId, content_sha256: n.contentSha256 } },
+      () => insert({ ...version, policy_type: input.policyType }, "notice_shown"),
+      {
+        settle: (r) => (r.ok ? { status: "executed", outcome: "notice_shown", costUsd: null } : { status: "failed", outcome: "refused", error: r.error }),
+        replay: (claim) => ({ ok: false, error: claim.kind === "refused" ? `The privacy notice showing could not be recorded (${claim.error}) — nothing was recorded.` : "This showing of the privacy notice is already being recorded — try again in a moment." }),
+      },
+      { client: svc as never },
+    )
   }
   // Acknowledgment and consent rest on the notice of THIS version having been shown to this subject — never inferred from it.
   if (!ofVersion.some((r) => r.evidence_kind === "notice_shown")) return { ok: false, error: "This version of the privacy notice was not shown to you yet — open it first; nothing was recorded." }
