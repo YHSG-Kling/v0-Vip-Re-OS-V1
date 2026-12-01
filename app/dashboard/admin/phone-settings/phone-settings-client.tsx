@@ -177,14 +177,14 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
           res.status === 503
             ? "Voice cloning is not switched on yet — ElevenLabs isn't configured for the platform; platform staff can turn it on, and no voice was cloned."
             // budgetExceeded (this month's vendor budget is spent) / capExceeded / the route's error — the ONE mapper.
-            : paidDoorRefusalMessage({ budgetExceeded: data?.budgetExceeded, capExceeded: data?.capExceeded, error: data?.error }, "Voice clone failed", "the voice"),
+            : data?.consentRequired ? "The voice consent could not be accepted — reload the page and try again. No voice was cloned." : paidDoorRefusalMessage({ budgetExceeded: data?.budgetExceeded, capExceeded: data?.capExceeded, error: data?.error }, "Voice clone failed", "the voice"),
           // (line-neutral with the three-line ternary it replaced; the capability-surface audit cites the 503 sentence above by line)
         )
         return
       }
       setSettings((s) => ({ ...s, defaultIsaVoiceId: data.elevenlabs_voice_id }))
       setRecording(false)
-      setVoiceNote("Your recorded voice is now the default ISA voice.")
+      setVoiceNote(data.voice_consent === "recorded" ? "Your recorded voice is now the default ISA voice." : "Your recorded voice is now the default ISA voice. No voice consent is on record for it yet: before it can speak in a video, its owner confirms consent in Settings → Twin Studio.")
     } finally {
       setCloning(false)
     }

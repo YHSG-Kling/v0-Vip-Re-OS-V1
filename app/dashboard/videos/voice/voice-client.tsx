@@ -307,7 +307,9 @@ export function VoiceCloneClient({
         // other refusal, so the message points at the actual cause instead of
         // a generic retry.
         // budgetExceeded (this month's vendor budget is spent — the route's own reason) / capExceeded / the route's error.
-        throw new Error(paidDoorRefusalMessage({ budgetExceeded: data.budgetExceeded, capExceeded: data.capExceeded, error: data.error }, "Voice cloning failed — please try again.", "the voice"))
+        throw new Error(data.consentRequired
+          ? "The voice consent wording has changed since this page loaded. Reload the page, read it and tick the box again — no voice was cloned."
+          : paidDoorRefusalMessage({ budgetExceeded: data.budgetExceeded, capExceeded: data.capExceeded, error: data.error }, "Voice cloning failed — please try again.", "the voice"))
       }
 
       // First clone becomes the default so video generation can pick it up
@@ -320,7 +322,10 @@ export function VoiceCloneClient({
       }
 
       setVoiceStatus("success")
-      setVoiceMessage("Your voice has been cloned and is ready to use in videos.")
+      // The route answers whether the consent was RECORDED; a clone without it cannot speak until it is confirmed below.
+      setVoiceMessage(data.voice_consent === "recorded"
+        ? "Your voice has been cloned and is ready to use in videos."
+        : "Your voice has been cloned, but your consent could not be saved, so it cannot be used yet. Use “Confirm voice consent” on this voice below.")
       setVoiceDone(true)
       await refreshProfiles()
     } catch (err: any) {

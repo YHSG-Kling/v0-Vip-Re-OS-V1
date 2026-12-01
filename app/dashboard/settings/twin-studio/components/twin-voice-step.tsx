@@ -165,10 +165,16 @@ function RecordVoice({
       })
       const cloneData = await cloneRes.json().catch(() => ({}))
       if (!cloneRes.ok || !cloneData.success) {
+        // The route says when the refusal is the consent itself (the wording changed since this page loaded): the box is
+        // cleared so the person reads and ticks the current wording, instead of retrying a confirmation that no longer applies.
+        if (cloneData.consentRequired) setConsented(false)
         toast.error(paidDoorRefusalMessage({ budgetExceeded: cloneData.budgetExceeded, capExceeded: cloneData.capExceeded, error: cloneData.error }, "Voice clone failed", "the voice")) // budgetExceeded / capExceeded / the route's error
         return
       }
-      toast.success("Your voice clone is ready")
+      // The route answers whether the consent was RECORDED. A clone whose consent did not save cannot speak (the speech route
+      // refuses it) — say so now, not at the first render that fails.
+      if (cloneData.voice_consent === "recorded") toast.success("Your voice clone is ready")
+      else toast.warning("Your voice was cloned, but your consent could not be saved, so it cannot be used yet. Confirm it in Settings → Twin Studio.")
       onComplete()
     } finally {
       onWorkingChange(false)
