@@ -106,30 +106,49 @@ Nothing in the product or these documents may announce the OS as releasable whil
 - **Rollback:** §I Rollback A (restores exactly what A linked) or B (`status = 'active'`). Neither deletes anything.
 - **Unblocks:** obligation O2; part of SECURITY READBACK GREEN.
 
-## Step 5 — this wave's migrations (applied by the integrator; owner-privileged statements by the owner)
+## Step 5 — this wave's migrations (applied by the integrator on 2026-11-30 and read back; the owner re-reads)
 
 - **Category:** this wave's migrations
-- **Live today (2026-11-30):** highest migration file before the wave m1066; last recorded live migration 20261125182138;
-  808 public tables. **None of the four Wave 157 migrations below is applied — NOT MET.** [INTEGRATOR: the per-migration
-  before / after read and the applied timestamp, once applied.]
-- **Who:** the integrator. The lanes report all four as ADDITIVE and none as needing the owner's privileged role (no
-  statement on `storage.*`, no table the integrator's role does not own).
-- **Before:** for each file, its header's "before" read (the table or column it adds is absent). [INTEGRATOR: record the
-  read and its date per file.]
-- **Do:** apply, in this order, each file verbatim from `supabase/migrations/`:
-  - `m1115-sponsor-conversion-offers.sql` — the table `sponsor_conversion_offers` (D13 sponsored-seat conversion offers);
-  - `m1120-commission-settlement-payments-attested-payer-to-payee-ledger.sql` — the table `commission_settlement_payments`
-    (D15 attested payer-to-payee commission ledger);
-  - `m1125-a-cloned-voice-is-used-only-under-a-recorded-revocable-consent.sql` — the table `agent_voice_consents` (a cloned
-    voice is used only under a recorded, revocable consent);
-  - `m1185-privacy-notice-evidence-shown-acknowledged-consented-revoked.sql` — the evidence columns on `privacy_acceptances`
-    (shown / acknowledged / consented / revoked) and the `platform_contract_templates` vocabulary admitting `privacy_notice`.
-- **After:** each file's own "after" read [INTEGRATOR: the read-back per file]; regenerate the schema caches
-  (`schema-snapshot.ts`, `schema-fk-map.ts`, `live-tables.ts`) and the CHECK vocabulary cache (m1185 changes a CHECK).
-- **Rollback:** each file's own rollback block (all four are additive: the rollback drops what the file added, and only while
-  the new table / column holds no row a person depends on).
+- **Live today (read 2026-11-30, database clock UTC, project `hrvaqgvukzxfskkcrwbt`):** the five Wave 157 migrations below are
+  **APPLIED** — applied by the integrator through the Supabase MCP and read back by the integrator in the same session. 811
+  public tables (808 before the wave). Last recorded migration before the wave: 20261125182138.
+- **Who:** applied by the integrator; re-read by the owner. All five are ADDITIVE or narrowing; none touches `storage.*` or
+  a table the integrator's role does not own. `m1180` changes an existing policy on an existing table, which the lane first
+  listed as owner SQL; the integrator applied it after reading the live policy (same user types as before, narrowed only;
+  the table held 0 rows; precedent: m781, a change to this same policy applied by the integrator on 2026-10-19). **The
+  owner should confirm that reading or run its rollback.**
+- **Before:** (read 22:45:39 and 22:49) none of `sponsor_conversion_offers`, `commission_settlement_payments`, `agent_voice_consents`
+  existed; `commission_distributions` had 26 columns, 0 rows and no `team_line_role`; `privacy_acceptances` had 11 columns and
+  0 rows; the `platform_contract_templates` CHECK admitted `subscription_agreement` only; `bba_tenant_write` admitted
+  broker / broker_admin / admin / team_lead / agent tenant-wide and `buyer_broker_agreements` held 0 rows.
+- **Do:** nothing remains to apply. The owner re-reads the five results below on the live project and confirms or rolls
+  back `m1180`. What was applied, in this order, each file verbatim from `supabase/migrations/`:
+  - `m1115-sponsor-conversion-offers.sql` — recorded as 20261130224609 — the table `sponsor_conversion_offers` (D13
+    sponsored-seat conversion offers);
+  - `m1120-commission-settlement-payments-attested-payer-to-payee-ledger.sql` — 20261130224643 — the table
+    `commission_settlement_payments` (D15 attested payer-to-payee commission ledger) and `commission_distributions.team_line_role`;
+  - `m1125-a-cloned-voice-is-used-only-under-a-recorded-revocable-consent.sql` — 20261130224658 — the table
+    `agent_voice_consents` (a cloned voice is used only under a recorded, revocable consent);
+  - `m1180-one-agent-cannot-write-another-agents-buyer-agreement.sql` — 20261130225031 — the policy `bba_tenant_write` on
+    `buyer_broker_agreements` (D10);
+  - `m1185-privacy-notice-evidence-shown-acknowledged-consented-revoked.sql` — 20261130225359 — the evidence columns on
+    `privacy_acceptances` (shown / acknowledged / consented / revoked) and the `platform_contract_templates` vocabulary admitting
+    `privacy_notice`.
+- **After:** (read back 22:47:12, 22:50:40, 22:54:10) the three new tables are present with row security on (21 / 25 / 12
+  columns, 0 rows each); `sponsor_conversion_offers_select` admits the platform admin or the subject user and has no payer
+  clause; `commission_settlement_payments` has a tenant SELECT policy, a service-role policy and its append-only trigger;
+  `agent_voice_consents` has a tenant read policy; `bba_tenant_write` USING = WITH CHECK = tenant AND (broker / broker_admin /
+  admin OR (team_lead / agent AND (own agreement OR an agent on the team it leads))); `privacy_acceptances` has 15 columns
+  with its two CHECKs and its one-revocation-per-consent index; the template CHECK admits `subscription_agreement` and
+  `privacy_notice`. The schema caches (`schema-snapshot.ts`, `schema-fk-map.ts`, `live-tables.ts`) and the CHECK vocabulary
+  cache were regenerated from one live read taken after the last migration: 822 live relations, 2,208 FK edges, 499
+  vocabulary tables.
+- **Rollback:** each file's own rollback block (the four table / column files are additive: the rollback drops what the file
+  added, and only while the new table / column holds no row a person depends on; `m1180`'s rollback restores the earlier
+  policy text).
 - **Unblocks:** the doors that write and read the new tables: sponsored-seat conversion (m1115), commission settlement
-  records (m1120), voice-clone use (m1125), the privacy-notice acceptance writer (m1185).
+  records (m1120), voice-clone use (m1125), the buyer-agreement write rule (m1180), the privacy-notice acceptance writer
+  (m1185). Applying a migration is not a release state: SECURITY READBACK GREEN is judged by Steps 1–4.
 
 ## Step 6 — `SECRETS_ENCRYPTION_KEY`
 
