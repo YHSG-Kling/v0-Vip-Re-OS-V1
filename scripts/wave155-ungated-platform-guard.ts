@@ -460,7 +460,10 @@ async function driven() {
   // 21. buyer-broker-agreements cancelBBAAction ──────────────────────────────────────────────────────────────────
   {
     const m = await mod("app/actions/buyer-broker-agreements")
-    const seed = () => ({ users: [usersRow(AS_AGENT)], agents: [agentsRow()], buyer_broker_agreements: [{ id: X, brokerage_id: A, status: "active" }, { id: Y, brokerage_id: B, status: "active" }, { id: Z, brokerage_id: A, status: "executed" }, { id: M, brokerage_id: A, status: "cancelled", cancellation_reason: "first" }] })
+    // Lane 157R.1 (owner ruling D10, m1180): only the agreement's OWN agent, their team lead or the brokerage's oversight may cancel.
+    // The positives are therefore held by the actor's agent (AG); W is a colleague's agreement in the SAME tenant (agent AG2).
+    const AG2 = u(23), W = u(44)
+    const seed = () => ({ users: [usersRow(AS_AGENT)], agents: [agentsRow(), { id: AG2, user_id: u(14), brokerage_id: A, is_active: true, team_id: null }], teams: [], buyer_broker_agreements: [{ id: X, brokerage_id: A, agent_id: AG, status: "active" }, { id: Y, brokerage_id: B, agent_id: AG, status: "active" }, { id: Z, brokerage_id: A, agent_id: AG, status: "executed" }, { id: M, brokerage_id: A, agent_id: AG, status: "cancelled", cancellation_reason: "first" }, { id: W, brokerage_id: A, agent_id: AG2, status: "active" }] })
     fresh(seed())
     const r = await as(AS_AGENT, () => m.cancelBBAAction({ agreementId: Y, reason: "changed plans" }))
     const r1 = await as(AS_AGENT, () => m.cancelBBAAction({ agreementId: Z, reason: "changed plans" }))
@@ -469,6 +472,9 @@ async function driven() {
     const r2 = await as(AS_AGENT, () => m.cancelBBAAction({ agreementId: X, reason: "changed plans" }))
     const r3 = await as(AS_AGENT, () => m.cancelBBAAction({ agreementId: M, reason: "again please" }))
     check("cancelBBAAction: an active agreement → cancelled; an already-cancelled one → ok, its first reason stands", ok(r2) && ok(r3) && T("buyer_broker_agreements").find((a) => a.id === X)?.status === "cancelled" && T("buyer_broker_agreements").find((a) => a.id === M)?.cancellation_reason === "first", `${JSON.stringify(r2)} ${JSON.stringify(r3)}`)
+    fresh(seed())
+    const r4 = await as(AS_AGENT, () => m.cancelBBAAction({ agreementId: W, reason: "changed plans" }))
+    neg("cancelBBAAction (D10): ANOTHER agent's agreement in the same tenant → refused, nothing written, it stays active", !ok(r4) && /another agent/i.test(String((r4 as { error?: string }).error ?? "")) && T("buyer_broker_agreements").find((a) => a.id === W)?.status === "active" && !T("buyer_broker_agreements").find((a) => a.id === W)?.cancelled_by, JSON.stringify(r4))
   }
 
   // 22. isa-phone-numbers toggle / delete ────────────────────────────────────────────────────────────────────────

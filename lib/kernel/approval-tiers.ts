@@ -90,9 +90,9 @@ export const D22_APPROVAL_PATHS: Readonly<Record<string, D22PathSpec>> = Object.
   "server_action:app/actions/superadmin/ai-ops.ts#replaySignalAction": auto("platform.signal.replay", "platform", cap("ai_ops"), []),
   "server_action:app/actions/admin/create-subscriber.ts#retrySubscriberInvite": auto("platform.subscriber_invite.resend", "platform", cap("tenants"), []),
   "http:/api/admin/system/providers/test": auto("platform.provider_credential.probe", "platform", cap("providers"), []),
-  // Closing-gift spend under the tenant's gift policy (D30) — lane 157N owns the policy and the order door; until it lands the
-  // consumer stays dormant and the row stays held (no automation is registered here).
-  "orchestrator_event:transaction.closing_soon": auto("transaction.closing_gift.order", "tenant", { kind: "tenant_principal" }, []),
+  // TOMBSTONE (lane 157X2): "orchestrator_event:transaction.closing_soon" is no longer a path — lane 157N retired its dormant consumer
+  // under D30 (lib/orchestrator/internal.ts:285) and no door ran under this key. The closing-gift spend is decided where it happens:
+  // lib/gifting/closing-gift-handoff.ts:244 onFinalWalkthroughScheduled → :343 requestPolicyGiftOrder (decidePolicyGiftOrder, runPaidEgress).
   // ── PRIVILEGED_HUMAN_CONTROLLED ──
   "server_action:app/actions/superadmin/secret-migration.ts#resealLegacyPlaintextSecretsAction": priv("platform.secrets.reseal", "platform", cap("sentinel")),
   "server_action:app/actions/superadmin/platform-announcements.ts#postPlatformAnnouncementAction": priv("platform.announcement.post", "platform", cap("announcements")),
@@ -320,12 +320,15 @@ export async function runTenantUnderApprovalTier<T>(
     return { ok: false, decision, error: says(decision) }
   }
   let decisionRowId: string | null = null
-  await L.withActionLedger<{ id: string | null }>(
+  // A REFUSED claim recorded no decision: it is said in the ledger's own words and nothing runs. (A replay / in-flight claim found
+  // the row this decision already wrote — it is read back below like a fresh one.)
+  const recorded = await L.withActionLedger<{ id: string | null; refused: string | null }>(
     { brokerageId, action: `${domain}.approval.decide`, actor, subject, reasonCode: "HUMAN_REQUESTED", riskClass: "LOW_RISK_WRITE", idempotencyKey: `${decision.idempotencyKey}:decided`, detail: { approval: decision, governance } },
-    async () => ({ id: null }),
-    { settle: () => ({ status: "skipped", outcome: "approval_allow" }), replay: () => ({ id: null }) },
+    async () => ({ id: null, refused: null }),
+    { settle: () => ({ status: "skipped", outcome: "approval_allow" }), replay: (claim) => ({ id: null, refused: claim.kind === "refused" ? claim.error : null }) },
     { client },
   )
+  if (recorded.refused) return { ok: false, decision: { ...decision, outcome: "refuse", reason: "decision_not_recorded" }, error: `Not done — the decision could not be recorded (the action ledger refused it: ${recorded.refused}), so nothing ran.` }
   const { data: drow, error: dErr } = await (client as Db).from("agent_action_ledger").select("id, brokerage_id, actor_manager_key, actor_user_id, detail").eq("idempotency_key", `${decision.idempotencyKey}:decided`).maybeSingle()
   if (dErr || !drow) return { ok: false, decision: { ...decision, outcome: "refuse", reason: "decision_not_recorded" }, error: `Not done — the decision could not be recorded (${dErr?.message ?? "no row"}), so nothing ran.` }
   decisionRowId = (drow as { id: string }).id

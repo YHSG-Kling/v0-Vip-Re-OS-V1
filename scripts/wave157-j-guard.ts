@@ -488,7 +488,20 @@ async function sectionC() {
   check("(d) RECOVERY · a returned transfer is reversed through the ledger door: one executed 'finance.settlement_payment.reverse' row (who / why / policy)", rev.r?.ok === true && ledgerRows("finance.settlement_payment.reverse").filter((r) => r.status === "executed" && r.risk_class === "FINANCIAL" && r.actor_user_id === U_BROKER).length === 1, { rev: rev.r ?? rev.threw, rows: ledgerRows(/settlement_payment/).map((r) => [r.action, r.status]) })
   const rev2 = await drive(() => ledger.reverseSettlementPayment(mem, broker, { transactionId: D1, paymentId: pay2.r?.paymentId, reason: "ACH returned again", today: ymd(0) }))
   check("(d) NEGATIVE · the same payment cannot be reversed twice (one reversal row, one receipt)", rev2.r?.ok === false && T("commission_settlement_payments").filter((p) => p.entry_type === "reversal").length === 1 && ledgerRows("finance.settlement_payment.reverse").length === 1, rev2.r)
+  // 157X1 — the action ledger REFUSES the payment's claim (RLS-shaped): nothing is recorded, and the words say the ledger refused it —
+  // never a "replayed" payment (the replay hook used to answer every non-acting claim { replayed: true }).
+  {
+    const before = { rows: T("commission_settlement_payments").length, receipts: ledgerRows("finance.settlement_payment.record").length }
+    const refusedLedger = memSupabase({}, { refuse: { agent_action_ledger: "permission denied for table agent_action_ledger" } })
+    const realFrom = (mem as any).from.bind(mem)
+    ;(mem as any).from = (t: string) => (t === "agent_action_ledger" ? refusedLedger.from(t) : realFrom(t))
+    const payRefused = await drive(() => ledger.recordSettlementPayment(mem, broker, { transactionId: D1, edgeKey: teamLeg?.key ?? "", amountCents: teamLeg?.amountCents ?? 0, method: "wire", paidOn: ymd(0), reference: "WIRE-3", today: ymd(0) }))
+    ;(mem as any).from = realFrom
+    check("157X1 NEGATIVE · a REFUSED ledger claim records NO payment and says the ledger refused it (not a replay, not ok)",
+      payRefused.r?.ok === false && /action ledger refused it/.test(String(payRefused.r?.error)) && T("commission_settlement_payments").length === before.rows && ledgerRows("finance.settlement_payment.record").length === before.receipts, payRefused.r ?? payRefused.threw)
+  }
   const pay3 = await drive(() => ledger.recordSettlementPayment(mem, broker, { transactionId: D1, edgeKey: teamLeg?.key ?? "", amountCents: teamLeg?.amountCents ?? 0, method: "wire", paidOn: ymd(0), reference: "WIRE-3", today: ymd(0) }))
+  check("157X1 POSITIVE CONTROL · the SAME payment, once the ledger accepts the claim, is recorded (the refusal did not burn its key)", pay3.r?.ok === true && !!pay3.r?.paymentId && pay3.r?.replayed === false, pay3.r ?? pay3.threw)
   const notLead = await drive(() => ledger.confirmSettlementPaymentReceived(mem, { userId: U_AG, brokerageId: B1, agentId: A_AG, financeAdmin: false, ledTeamIds: [] }, { transactionId: D1, paymentId: pay3.r?.paymentId }))
   const lead = await drive(() => ledger.confirmSettlementPaymentReceived(mem, { userId: U_LEAD, brokerageId: B1, agentId: A_LEAD, financeAdmin: false, ledTeamIds: [T1] }, { transactionId: D1, paymentId: pay3.r?.paymentId }))
   check("(d) READ-BACK · only the payee (the team's lead) confirms the money arrived; the confirmation is a ledgered receipt; anyone else is refused by name",

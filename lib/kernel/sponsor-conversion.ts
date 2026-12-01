@@ -522,9 +522,11 @@ export interface IssueSponsorOffersResult {
   payerNotified: number
 }
 
-async function ledgered<T>(svc: Svc, ctx: { brokerageId: string; action: string; actor: { type: "user"; userId: string } | { type: "manager"; managerKey: ManagerKey } | { type: "system" }; subjectId: string; key: string; riskClass: "LOW_RISK_WRITE" | "FINANCIAL"; reasonCode: "SUBSCRIPTION_LIFECYCLE" | "HUMAN_REQUESTED"; detail: Record<string, unknown> }, run: () => Promise<T & { ok: boolean; error?: string }>, onReplay: (why: string) => T & { ok: boolean; error?: string }): Promise<T & { ok: boolean; error?: string }> {
+/** A pass-through to withActionLedger: returns the callback's OWN result (T) — or onReplay's, which is a T too — never a reshaped one
+ *  (test:swallowed-refusal-census holds every `ledgered` declaration to `<T>(… () => Promise<T> …): Promise<T>`). */
+async function ledgered<T extends { ok: boolean; error?: string }>(svc: Svc, ctx: { brokerageId: string; action: string; actor: { type: "user"; userId: string } | { type: "manager"; managerKey: ManagerKey } | { type: "system" }; subjectId: string; key: string; riskClass: "LOW_RISK_WRITE" | "FINANCIAL"; reasonCode: "SUBSCRIPTION_LIFECYCLE" | "HUMAN_REQUESTED"; detail: Record<string, unknown> }, run: () => Promise<T>, onReplay: (why: string) => T): Promise<T> {
   const { withActionLedger } = await import("@/lib/kernel/action-ledger")
-  return withActionLedger<T & { ok: boolean; error?: string }>({
+  return withActionLedger<T>({
     brokerageId: ctx.brokerageId, action: ctx.action, actor: ctx.actor as never,
     subject: { type: "sponsor_conversion", id: ctx.subjectId, ref: ctx.key },
     reasonCode: ctx.reasonCode, idempotencyKey: ctx.key, riskClass: ctx.riskClass, systemSource: "sponsor_conversion", detail: ctx.detail,
@@ -801,6 +803,8 @@ export interface ActivateSponsorConversionResult {
   checkoutUrl?: string | null
   /** Billing relationships this call opened: 1 for an own conversion, 0 for a member joining their team's / another tenant's plan. */
   billingRelationships: number
+  /** Something that did NOT carry over although the seat moved (e.g. the profile copy was refused) — said, never hidden (157X1). */
+  warnings?: string[]
   /** Controller work issued in the FORMER brokerage (tasks), never anything moved. */
   controllerWork?: { dealTasks: number; bookTasks: number }
 }
@@ -899,9 +903,23 @@ export async function activateSponsorConversion(svc: Svc, input: ActivateSponsor
     //      team route and settlement graph all key on agents.id INSIDE that brokerage, so the row is NOT moved out from under them.
     //      agents.user_id is UNIQUE, so the row is UNLINKED from the person (user_id null, inactive) and the person gets a NEW agents
     //      row in their new tenant; who the row was is kept as the departure snapshot on this offer (agentOfRecordIdentity reads it).
+    // PUT THE SEAT BACK (every failure path below): the seat returns to the former brokerage (CAS on brokerage_id null) and, when it
+    // was unlinked, its agent row is re-linked. Each write's refusal AND each write that matched nothing is READ (157X1, CLAUDE.md §3):
+    // null = back in place; otherwise the words a person needs, because the seat is then in NO account until support restores it.
+    const putSeatBack = async (relinkAgentId: string | null): Promise<string | null> => {
+      const problems: string[] = []
+      const { data: seatBack, error: seatBackErr } = await svc.from("users").update({ brokerage_id: offer.brokerage_id, updated_at: iso(now) }).eq("id", offer.subject_user_id).is("brokerage_id", null).select("id")
+      if (seatBackErr || (seatBack ?? []).length !== 1) problems.push(`the seat was not returned to the former brokerage (${seatBackErr?.message ?? "matched no row"})`)
+      if (relinkAgentId) {
+        const { data: agentBack, error: agentBackErr } = await svc.from("agents").update({ user_id: offer.subject_user_id, is_active: true }).eq("id", relinkAgentId).eq("brokerage_id", offer.brokerage_id).is("user_id", null).select("id")
+        if (agentBackErr || (agentBack ?? []).length !== 1) problems.push(`the former brokerage's agent record was not re-linked (${agentBackErr?.message ?? "matched no row"})`)
+      }
+      return problems.length ? `${problems.join("; ")} — nothing was charged, but your seat is not in any account right now: contact support with offer ${offer.id} to restore it` : null
+    }
+    const undone = (msg: string, back: string | null): string => (back ? `${msg}. ALSO: ${back}` : msg)
     const { data: oldA, error: oaErr } = await svc.from("agents").select("id, team_id, license_number, license_state, license_expiry, bio, languages, specializations, years_experience, phone_mobile, photo_url")
       .eq("user_id", offer.subject_user_id).eq("brokerage_id", offer.brokerage_id).limit(1)
-    if (oaErr) { await svc.from("users").update({ brokerage_id: offer.brokerage_id, updated_at: iso(now) }).eq("id", offer.subject_user_id).is("brokerage_id", null).select("id"); return { ok: false, code: "membership_refused", error: `the former brokerage's agent record could not be read: ${oaErr.message}`, billingRelationships: 0 } }
+    if (oaErr) return { ok: false, code: "membership_refused", error: undone(`the former brokerage's agent record could not be read: ${oaErr.message}`, await putSeatBack(null)), billingRelationships: 0 }
     const oldAgent = ((oldA ?? []) as Array<Record<string, any>>)[0] ?? null
     const { data: whoNow } = await svc.from("users").select("email, first_name, last_name").eq("id", offer.subject_user_id).maybeSingle()
     const wn = (whoNow ?? {}) as { email?: string | null; first_name?: string | null; last_name?: string | null }
@@ -913,18 +931,21 @@ export async function activateSponsorConversion(svc: Svc, input: ActivateSponsor
       const { data: un, error: unErr } = await svc.from("agents").update({ user_id: null, is_active: false })
         .eq("id", oldAgent.id).eq("brokerage_id", offer.brokerage_id).eq("user_id", offer.subject_user_id).select("id")
       if (unErr || (un ?? []).length !== 1) {
-        await svc.from("users").update({ brokerage_id: offer.brokerage_id, updated_at: iso(now) }).eq("id", offer.subject_user_id).is("brokerage_id", null).select("id")
-        return { ok: false, code: "membership_refused", error: `the former brokerage's agent record could not be kept in place: ${unErr?.message ?? "matched no row"}`, billingRelationships: 0 }
+        return { ok: false, code: "membership_refused", error: undone(`the former brokerage's agent record could not be kept in place: ${unErr?.message ?? "matched no row"}`, await putSeatBack(null)), billingRelationships: 0 }
       }
     }
-    const restore = async () => {
-      await svc.from("users").update({ brokerage_id: offer.brokerage_id, updated_at: iso(now) }).eq("id", offer.subject_user_id).is("brokerage_id", null).select("id")
-      if (oldAgent) await svc.from("agents").update({ user_id: offer.subject_user_id, is_active: true }).eq("id", oldAgent.id).eq("brokerage_id", offer.brokerage_id).is("user_id", null).select("id")
-    }
-    /** The person's OWN profile facts follow them onto their new agent row (custody: own_profile → agent). */
+    const restore = async (): Promise<string | null> => putSeatBack(oldAgent?.id ?? null)
+    /** The person's OWN profile facts follow them onto their new agent row (custody: own_profile → agent). The seat has moved by
+     *  then, so a refused copy does not undo the move — it is SAID (a warning on the result), never reported as carried. */
+    const warnings: string[] = []
     const carryProfile = async (brokerageId: string) => {
       const portable = oldAgent ? Object.fromEntries(["license_number", "license_state", "license_expiry", "bio", "languages", "specializations", "years_experience", "phone_mobile", "photo_url"].filter((k) => oldAgent[k] !== undefined && oldAgent[k] !== null).map((k) => [k, oldAgent[k]])) : {}
-      await svc.from("agents").update({ ...portable, is_active: true }).eq("user_id", offer.subject_user_id).eq("brokerage_id", brokerageId).select("id")
+      const { data: carried, error: carryErr } = await svc.from("agents").update({ ...portable, is_active: true }).eq("user_id", offer.subject_user_id).eq("brokerage_id", brokerageId).select("id")
+      if (carryErr || (carried ?? []).length === 0) {
+        const why = carryErr?.message ?? "no agent record in the new account yet"
+        console.warn(`[sponsor-conversion] profile not carried for ${offer.subject_user_id}: ${why}`)
+        warnings.push(`Your profile details (license, bio, languages …) were not copied to your new account (${why}) — re-enter them in Settings → Profile.`)
+      }
     }
     const { revokeScopeMemberships } = await import("@/lib/kernel/tenant-creation")
     const rev = await revokeScopeMemberships(svc, { brokerageId: offer.brokerage_id, userId: offer.subject_user_id, actorUserId: input.actor.userId, scopes: ["tenant", "location", "team"], evidence: { reason: "sponsor_conversion", offer_id: offer.id } })
@@ -940,7 +961,7 @@ export async function activateSponsorConversion(svc: Svc, input: ActivateSponsor
     if (join) {
       const move = deps.assignUserToBrokerage ?? (async (p: { userId: string; brokerageId: string; callerUserId: string }) => (await import("@/lib/kernel/users")).assignUserToBrokerage(p))
       const m = await move({ userId: offer.subject_user_id, brokerageId: join.brokerageId, callerUserId: input.actor.userId })
-      if (!m.success) { await restore(); return { ok: false, code: "membership_refused", error: m.error ?? "the seat could not join the team's account", billingRelationships: 0 } }
+      if (!m.success) return { ok: false, code: "membership_refused", error: undone(m.error ?? "the seat could not join the team's account", await restore()), billingRelationships: 0 }
       // A NEW agents row in the joined tenant (the former brokerage's row stayed with its history).
       const { data: tb } = await svc.from("brokerages").select("plan_tier").eq("id", join.brokerageId).maybeSingle()
       const { data: ut } = await svc.from("users").select("user_type").eq("id", offer.subject_user_id).maybeSingle()
@@ -963,7 +984,7 @@ export async function activateSponsorConversion(svc: Svc, input: ActivateSponsor
       const { data: done, error: cErr } = await svc.from("sponsor_conversion_offers").update({ status: "converted", converted_brokerage_id: join.brokerageId, converted_subscription_id: null, holds: { departure }, updated_at: iso(now) })
         .eq("id", offer.id).eq("status", "accepted").select("id")
       if (cErr || (done ?? []).length !== 1) return { ok: false, code: "write_refused", error: `conversion record refused: ${cErr?.message ?? "matched no row"}`, billingRelationships: 0 }
-      return { ok: true, brokerageId: join.brokerageId, checkoutUrl: null, arbitration, billingRelationships: 0, controllerWork: work }
+      return { ok: true, brokerageId: join.brokerageId, checkoutUrl: null, arbitration, billingRelationships: 0, controllerWork: work, ...(warnings.length ? { warnings } : {}) }
     }
 
     // (c) THEIR OWN TENANT, ONE BILLING RELATIONSHIP: the existing paid-activation door (hosted checkout; paywalled until Stripe
@@ -983,8 +1004,7 @@ export async function activateSponsorConversion(svc: Svc, input: ActivateSponsor
     })
     if (!created.ok || !created.brokerageId) {
       // Put the seat back where it was — the person keeps the sponsor's (now ended) seat and can retry; nothing was charged.
-      await restore()
-      return { ok: false, code: "tenant_refused", error: created.error ?? "your new account could not be created", billingRelationships: 0 }
+      return { ok: false, code: "tenant_refused", error: undone(created.error ?? "your new account could not be created", await restore()), billingRelationships: 0 }
     }
     // The person's NEW agent row (createTenantCore's domain records) carries their own profile facts and is active.
     await carryProfile(created.brokerageId)
@@ -992,7 +1012,7 @@ export async function activateSponsorConversion(svc: Svc, input: ActivateSponsor
       .eq("id", offer.id).eq("status", "accepted").select("id")
     if (cErr || (done ?? []).length !== 1) return { ok: false, code: "write_refused", error: `conversion record refused: ${cErr?.message ?? "matched no row"}`, brokerageId: created.brokerageId, billingRelationships: created.subscriptionId ? 1 : 0 }
     await notifyPayer(svc, deps, offer.brokerage_id, "converted", `A ${offer.subject_kind} you sponsored started their own plan. Their records you control stay with you; their billing is private to them.`, offer.id)
-    return { ok: true, brokerageId: created.brokerageId, checkoutUrl: created.checkoutUrl ?? null, arbitration, billingRelationships: created.subscriptionId ? 1 : 0, controllerWork: work }
+    return { ok: true, brokerageId: created.brokerageId, checkoutUrl: created.checkoutUrl ?? null, arbitration, billingRelationships: created.subscriptionId ? 1 : 0, controllerWork: work, ...(warnings.length ? { warnings } : {}) }
   }, (why) => ({ ok: false, code: "write_refused", error: `this activation was already recorded (${why})`, billingRelationships: 0 }))
 }
 

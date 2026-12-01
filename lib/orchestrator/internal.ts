@@ -282,8 +282,8 @@ const EVENT_HANDLERS: Record<string, EventHandlerInvoker> = {
   // What it did, field by field: read the listing (estimated close, seller contact, agent) and INSERTED a closing_gifts row — a
   // hard-coded "Closing gift basket" at a fabricated $75, order date close − 7 days, status 'scheduled' — with no policy, no
   // vendor, no approval, no task and no receipt. Owner D30 rules the trigger is the FINAL WALKTHROUGH and the spend the tenant's
-  // policy. SURVIVOR: lib/gifting/closing-gift-handoff.ts:237 onFinalWalkthroughScheduled (called by the walkthrough door and by
-  // completeMilestone) → lib/gifting/closing-gift-handoff.ts:335 requestPolicyGiftOrder (policy, vendor right, caps, approval, then
+  // policy. SURVIVOR: lib/gifting/closing-gift-handoff.ts:244 onFinalWalkthroughScheduled (called by the walkthrough door and by
+  // completeMilestone) → lib/gifting/closing-gift-handoff.ts:343 requestPolicyGiftOrder (policy, vendor right, caps, approval, then
   // the one paid door). MERGED FIRST: the seller-side recipient (the deal's represented client), a delivery date planned around
   // the vendor's lead time, and the record (client_gifts, transaction_id) — the old row's one reader, the Closing Gift card on
   // app/transactions/[transactionId]/page.tsx, now reads client_gifts for the deal. NOT carried: the $75 (a fabricated price).
@@ -466,7 +466,7 @@ export async function orchestrateEvent(event: Event): Promise<void> {
       // TOMBSTONE (wave 157, lane 157O.3): TRANSACTION_CONTINGENCY_CLEARED was routed here. SURVIVOR: the registry tombstone above
       // (lib/transactions/deadline-monitor.ts — the contingency deadlines).
       // TOMBSTONE (wave 157, lane 157N): EVENT_TYPES.TRANSACTION_CLOSING_SOON was routed here. SURVIVOR: the registry tombstone
-      // above — lib/gifting/closing-gift-handoff.ts:237 onFinalWalkthroughScheduled → :335 requestPolicyGiftOrder.
+      // above — lib/gifting/closing-gift-handoff.ts:244 onFinalWalkthroughScheduled → :343 requestPolicyGiftOrder.
       case EVENT_TYPES.VIDEO_SCRIPT_APPROVED:
       case EVENT_TYPES.JOURNEY_TASK_COMPLETED:
       case EVENT_TYPES.JOURNEY_STAGE_COMPLETED:

@@ -486,7 +486,7 @@ function BrokerageStateAgreementNotice({ canEdit }: { canEdit: boolean }) {
         <button
           type="button"
           disabled={pending}
-          className="px-3 py-1.5 rounded-md bg-amber-600 text-white disabled:opacity-60"
+          className="px-3 py-1.5 rounded-md bg-amber-700 text-white disabled:opacity-60"
           onClick={() =>
             start(async () => {
               const r = await alignBrokerageStateSettingsAction();

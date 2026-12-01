@@ -107,6 +107,9 @@ function seedWorld(): MemClient {
       // A row whose tenant does NOT own the contact (C_X is B2's) — the scorer must refuse it, never write a score for it.
       { id: u("6", 9), brokerage_id: B1, contact_id: C_X, agent_id: AG_A, status: "sent", sent_date: isoDays(-1).slice(0, 10), scheduled_date: isoDays(-1).slice(0, 10), engagement_data: {} },
     ],
+    // Each campaign agent's subscriber list (the sender's broadcast path): two recipients per campaign.
+    newsletter_subscribers: [U_AGENT, U_AGENT2].flatMap((a, i) => [1, 2].map((n) => ({ id: u("3", 10 * (i + 1) + n), brokerage_id: B1, agent_id: a, email: `sub${i}${n}@example.org`, contact_id: null, status: "subscribed" }))),
+    email_sends: [], newsletter_sends: [], contact_segments: [],
     client_engagement_scores: [], referrals: [], contact_notes: [], calendar_events: [], agent_action_ledger: [], activities: [],
     lifecycle_events: [], listing_stage_history: [], automation_errors: [], notifications: [], timeline_entries: [], transaction_timeline: [],
   }, { uuidIds: true, unique: { agent_action_ledger: [["idempotency_key"]] } })
@@ -130,7 +133,12 @@ const STUBS: Record<string, string> = {
   "lib/connections/zoom.ts": "export async function ensureZoomMeetingForAppointment(){ globalThis.__O3.calls.zoom++; return { created: false, reason: 'not_connected' } }",
   "lib/ai/models.ts": "export async function generateTextRouted(){ globalThis.__O3.calls.model++; return { text: '{}' } }; export async function generateObjectRouted(){ globalThis.__O3.calls.model++; return { object: {} } }",
   "lib/ai/pipeline.ts": "export async function runPipelineSimple(){ globalThis.__O3.calls.model++; return '{}' }",
-  "lib/marketing/email-campaign-sender.ts": "export async function sendCampaignNow(_svc, id){ globalThis.__O3.calls.campaignSend.push(id); return { ok: true, sent: 2, failed: 0, recipients: 2, error: null } }",
+  // 157X1: the hand-off is COUNTED and then the REAL sender runs (its claim — draft → 'sending', pinned, read back — is the
+  // campaign's at-most-once lock now that the session receipt carries no replay key). Its message edge is the counted
+  // dispatchEmail below; only its final-copy phase and its sender lookup are stubbed (next two entries).
+  "lib/marketing/email-campaign-sender.ts": "import * as __r from __REAL__; export async function sendCampaignNow(svc, id){ globalThis.__O3.calls.campaignSend.push(id); return __r.sendCampaignNow(svc, id) }",
+  "lib/marketing/humanize-final.ts": "export async function resolveTenantBrandForFinal(){ return { brand: null, error: null } }; export async function checkDistributionPublication(){ return { ok: true } }; export async function recordDoorPublication(){ return { ok: true } }",
+  "lib/providers/outbound-sender.ts": "export async function resolveOutboundSender(){ return { email: 'campaigns@harbour-realty.com', name: 'Harbour Realty', source: 'platform_env' } }",
   "lib/billing/billing-access.ts": "export async function mayUseFeature(){ return { allowed: true } }; export async function mayUseAndAfford(){ return { allowed: true } }",
   "lib/providers/dispatch.ts": "export async function dispatchEmail(p){ globalThis.__O3.calls.email.push(p); return { success: true, providerKey: 'stub', messageId: 'm-1' } }; export async function dispatchSms(){ return { success: false, providerKey: 'stub_gate', error: 'not in this guard' } }",
   // 157M.1's ONE lead-time policy, COUNTED (the real decision runs — __REAL__ is the real module's URL).
@@ -424,8 +432,20 @@ async function sectionD() {
     let m = as(U_AGENT)
     let x = await drive(() => ec.sendEmailCampaign(EC_A))
     check("D26-EMAIL POSITIVE: the campaign's author sends it — ONE hand-off to the one sender, ONE receipt email.campaign.send (COMMUNICATION)", (x.r as any)?.success === true && G.__O3.calls.campaignSend.length === 1 && receipts(m, "email.campaign.send").length === 1 && receipts(m, "email.campaign.send")[0]?.risk_class === "COMMUNICATION", { x: x.r ?? x.threw, sends: G.__O3.calls.campaignSend.length })
+    const emailsAfterFirst = G.__O3.calls.email.length
+    check("157X1 POSITIVE CONTROL: the first send DISPATCHED through the real sender — 2 subscribers, 2 counted messages, the campaign now 'sent'",
+      emailsAfterFirst === 2 && T(m, "email_campaigns").find((r) => r.id === EC_A)?.status === "sent", { emails: emailsAfterFirst, status: T(m, "email_campaigns").find((r) => r.id === EC_A)?.status })
+    check("157X1 the send receipt carries NO idempotency key (a person's request; the status transition is the lock)",
+      receipts(m, "email.campaign.send").length === 1 && !receipts(m, "email.campaign.send")[0]?.idempotency_key, receipts(m, "email.campaign.send").map((r) => r.idempotency_key))
     x = await drive(() => ec.sendEmailCampaign(EC_A))
-    check("D26-EMAIL NEGATIVE (replay): pressing Send again does not send again — still ONE hand-off", G.__O3.calls.campaignSend.length === 1, { x: x.r ?? x.threw, sends: G.__O3.calls.campaignSend.length })
+    check("D26-EMAIL NEGATIVE (replay): pressing Send again does not send again — still ONE hand-off, ZERO further messages (the status refuses it, not a key)",
+      refused(x) && G.__O3.calls.campaignSend.length === 1 && G.__O3.calls.email.length === emailsAfterFirst, { x: x.r ?? x.threw, sends: G.__O3.calls.campaignSend.length, emails: G.__O3.calls.email.length })
+    // Two clicks RACING: both read the draft before either claims it — only the sender's pinned claim stands between them.
+    m = as(U_AGENT)
+    const [r1, r2] = await Promise.all([drive(() => ec.sendEmailCampaign(EC_A)), drive(() => ec.sendEmailCampaign(EC_A))])
+    const okCount = [r1, r2].filter((r) => (r.r as any)?.success === true).length
+    check("157X1 NEGATIVE (two sends racing): the same campaign sent twice at once dispatches ONCE — both requests reach the sender, 2 messages for 2 subscribers, the second refused by the claim",
+      okCount === 1 && G.__O3.calls.email.length === 2 && G.__O3.calls.campaignSend.length === 2 && [r1, r2].some((r) => /claimed by another worker|already/i.test(String((r.r as any)?.error ?? ""))), { r1: r1.r ?? r1.threw, r2: r2.r ?? r2.threw, emails: G.__O3.calls.email.length, handoffs: G.__O3.calls.campaignSend.length })
     m = as(U_AGENT)
     x = await drive(() => ec.sendEmailCampaign(EC_B))
     check("D26-EMAIL NEGATIVE (authority): another agent's campaign is refused — 0 sends, no receipt", refused(x) && G.__O3.calls.campaignSend.length === 0 && receipts(m, "email.campaign.send").length === 0, x.r ?? x.threw)

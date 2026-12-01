@@ -185,7 +185,7 @@ async function upsertClosingGiftTask(svc: Svc, a: {
   }
   if (a.status === "cancelled") return { taskId: null, created: false, updated: false, error: null } // nothing to cancel
   const { withActionLedger } = await import("@/lib/kernel/action-ledger")
-  const made = await withActionLedger<{ id: string | null }>(
+  const made = await withActionLedger<{ id: string | null; refused: string | null }>(
     {
       brokerageId: B, action: "transaction.closing_gift.task_open", actor: DEAL_COORDINATOR, subject: { type: "transaction", id: T, ref: "closing_gift" },
       reasonCode: "TRANSACTION_MILESTONE", reasonDetail: a.why, riskClass: "LOW_RISK_WRITE", systemSource: "closing_gift_handoff",
@@ -198,15 +198,19 @@ async function upsertClosingGiftTask(svc: Svc, a: {
         category: CLOSING_GIFT_TASK_CATEGORY, ai_generated: true, status: a.status, assigned_user_id: a.assignedUserId,
       }).select("id")
       if (error) throw new Error(`the closing-gift task was not written: ${error.message}`)
-      return { id: ((ins ?? []) as Array<{ id: string }>)[0]?.id ?? null }
+      return { id: ((ins ?? []) as Array<{ id: string }>)[0]?.id ?? null, refused: null }
     },
-    { settle: (x) => (x.id ? { status: "executed", outcome: "task_opened" } : { status: "failed", outcome: "no_row" }), replay: () => ({ id: null }) },
+    // A REFUSED claim opened nothing and must say so (157X1); a replay / in-flight claim means another run owns the task — read it.
+    { settle: (x) => (x.id ? { status: "executed", outcome: "task_opened" } : { status: "failed", outcome: "no_row" }), replay: (claim) => ({ id: null, refused: claim.kind === "refused" ? claim.error : null }) },
     { client: svc as never },
   )
   if (made.id) return { taskId: made.id, created: true, updated: false, error: null }
+  if (made.refused) return { taskId: null, created: false, updated: false, error: `the closing-gift task was not opened: the action ledger refused it (${made.refused})` }
   // A replay (another run created it): read the winner — still exactly one row.
-  const { data: again } = await svc.from("transaction_tasks").select("id").eq("brokerage_id", B).eq("transaction_id", T).eq("category", CLOSING_GIFT_TASK_CATEGORY).limit(1)
-  return { taskId: ((again ?? []) as Array<{ id: string }>)[0]?.id ?? null, created: false, updated: false, error: null }
+  const { data: again, error: againErr } = await svc.from("transaction_tasks").select("id").eq("brokerage_id", B).eq("transaction_id", T).eq("category", CLOSING_GIFT_TASK_CATEGORY).limit(1)
+  if (againErr) return { taskId: null, created: false, updated: false, error: `the closing-gift task could not be read back: ${againErr.message}` }
+  const winnerTaskId = ((again ?? []) as Array<{ id: string }>)[0]?.id ?? null
+  return { taskId: winnerTaskId, created: false, updated: false, error: winnerTaskId ? null : "the closing-gift task is being opened by another run and is not visible yet — reload the deal" }
 }
 
 async function dealAssignee(svc: Svc, brokerageId: string, transactionId: string): Promise<string | null> {
@@ -276,7 +280,8 @@ export async function onFinalWalkthroughScheduled(svc: Svc, a: {
 // ── THE MONEY DOOR ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 export type PolicyGiftOrderOutcome =
-  | { outcome: "ordered"; giftId: string; amountUsd: number; actualCostUsd: number; providerRef: string | null; policyRef: string }
+  /** `recordError`: the order WAS placed, but its evidence (the gift row, or the one expense line) could not be written — said in words. */
+  | { outcome: "ordered"; giftId: string; amountUsd: number; actualCostUsd: number; providerRef: string | null; policyRef: string; recordError?: string }
   | { outcome: "needs_review"; giftId: string | null; amountUsd: number; item: string; reason: string }
   | { outcome: "held" | "refused"; code: string; reason: string; giftId: string | null }
   | { outcome: "outcome_unknown"; giftId: string | null; reason: string }
@@ -377,9 +382,12 @@ export async function requestPolicyGiftOrder(svc: Svc, input: PolicyGiftOrderInp
     if (found.found) {
       const amount = Number(row.estimated_cost ?? 0)
       const rec = await recordGiftOrdered(svc, { B, T, deal: deal!, policy, giftId: row.id, vendorName: vendor.name, providerRef: found.orderRef, actualCostUsd: found.actualCostUsd ?? amount, status: found.status === "confirmed" ? "confirmed" : "ordered", policyRef, estimatedDelivery: null, task })
-      return { outcome: "ordered", giftId: row.id, amountUsd: amount, actualCostUsd: rec, providerRef: found.orderRef, policyRef }
+      return { outcome: "ordered", giftId: row.id, amountUsd: amount, actualCostUsd: rec.actual, providerRef: found.orderRef, policyRef, ...(rec.recordError ? { recordError: rec.recordError } : {}) }
     }
-    await svc.from("client_gifts").update({ status: "held", ai_reasoning: "Reconciled with the provider: no order exists under this deal's key. Not re-sent automatically — approve it again to order.", updated_at: new Date().toISOString() }).eq("id", row.id).eq("brokerage_id", B).select("id")
+    // The gift record is the evidence a later attempt reads: if it cannot be marked held it still reads unknown, and that is said.
+    if (!(await writeGiftRow(svc, B, row.id, { status: "held", ai_reasoning: "Reconciled with the provider: no order exists under this deal's key. Not re-sent automatically — approve it again to order.", updated_at: new Date().toISOString() }))) {
+      return { outcome: "outcome_unknown", giftId: row.id, reason: "The provider has no record of the earlier order, but the gift record could not be marked held — nothing was re-sent; check the gift record before approving it again." }
+    }
     await task(`Closing gift for ${deal?.clientName ?? "your client"} — held`, "The provider has no record of the earlier order (reconciled). Nothing was re-sent — approve it again if it should be ordered.", "pending", "provider reconciliation found no order")
     return { outcome: "held", code: "reconciled_no_order", reason: "The provider has no record of the earlier order. Nothing was re-sent.", giftId: row.id }
   }
@@ -508,27 +516,31 @@ export async function requestPolicyGiftOrder(svc: Svc, input: PolicyGiftOrderInp
       (r) => ({ ok: r.status === "ordered" || r.status === "confirmed", costUsd: r.actualCostUsd ?? undefined, providerRef: r.orderRef, error: r.error ?? null }),
     )
   } catch (e) {
-    await svc.from("client_gifts").update({ status: "outcome_unknown", ai_reasoning: `The provider did not answer (${(e as Error)?.message ?? e}). Reconcile with the provider before any retry — never re-sent blind.`, updated_at: new Date().toISOString() }).eq("id", giftId).eq("brokerage_id", B).select("id")
+    // Every status write below is READ (157X1). The row was claimed 'ordering' above, and 'ordering' is itself reconciled with the
+    // provider before anything is re-sent — so a refused mark is never a second order; it is said, not hidden.
+    const notMarked = " (The gift record could not be updated and still reads 'ordering'; the next attempt reconciles it with the provider the same way.)"
+    const markedUnknown = await writeGiftRow(svc, B, giftId, { status: "outcome_unknown", ai_reasoning: `The provider did not answer (${(e as Error)?.message ?? e}). Reconcile with the provider before any retry — never re-sent blind.`, updated_at: new Date().toISOString() })
     await task(`Closing gift for ${deal.clientName} — confirming with ${vendor.name}`, "The provider did not answer the order. The platform will ask the provider before anything is re-sent — no second charge.", "in_progress", "provider outcome unknown")
-    return { outcome: "outcome_unknown", giftId, reason: "The provider did not answer — reconcile before any retry." }
+    return { outcome: "outcome_unknown", giftId, reason: `The provider did not answer — reconcile before any retry.${markedUnknown ? "" : notMarked}` }
   }
+  const stillOrdering = " (The gift record could not be updated and still reads 'ordering'; the next attempt asks the provider before anything is re-sent.)"
   if (!paid.ran) {
     if (paid.reason === "budget_refused") {
-      await svc.from("client_gifts").update({ status: "held", ai_reasoning: paid.detail, updated_at: new Date().toISOString() }).eq("id", giftId).eq("brokerage_id", B).select("id")
+      const markedHeld = await writeGiftRow(svc, B, giftId, { status: "held", ai_reasoning: paid.detail, updated_at: new Date().toISOString() })
       await task(`Closing gift for ${deal.clientName} — held`, `${paid.detail}. Nothing was charged.`, "pending", "platform vendor ceiling")
-      return { outcome: "held", code: "vendor_budget", reason: paid.detail, giftId }
+      return { outcome: "held", code: "vendor_budget", reason: `${paid.detail}${markedHeld ? "" : stillOrdering}`, giftId }
     }
     // replay / in flight / ledger refused: the first attempt owns it — reconcile, never call again here.
-    await svc.from("client_gifts").update({ status: "outcome_unknown", updated_at: new Date().toISOString() }).eq("id", giftId).eq("brokerage_id", B).select("id")
-    return { outcome: "outcome_unknown", giftId, reason: paid.detail }
+    const markedUnknown = await writeGiftRow(svc, B, giftId, { status: "outcome_unknown", updated_at: new Date().toISOString() })
+    return { outcome: "outcome_unknown", giftId, reason: `${paid.detail}${markedUnknown ? "" : stillOrdering}` }
   }
   if (!paid.ok) {
-    await svc.from("client_gifts").update({ status: "held", ai_reasoning: `The provider refused the order: ${paid.result.error ?? "no reason given"}. Nothing was charged.`, updated_at: new Date().toISOString() }).eq("id", giftId).eq("brokerage_id", B).select("id")
+    const markedHeld = await writeGiftRow(svc, B, giftId, { status: "held", ai_reasoning: `The provider refused the order: ${paid.result.error ?? "no reason given"}. Nothing was charged.`, updated_at: new Date().toISOString() })
     await task(`Closing gift for ${deal.clientName} — provider refused`, `${vendor.name} refused the order (${paid.result.error ?? "no reason given"}). Nothing was charged.`, "pending", "provider refused")
-    return { outcome: "held", code: "provider_refused", reason: paid.result.error ?? "provider refused", giftId }
+    return { outcome: "held", code: "provider_refused", reason: `${paid.result.error ?? "provider refused"}${markedHeld ? "" : stillOrdering}`, giftId }
   }
-  const actual = await recordGiftOrdered(svc, { B, T, deal, policy, giftId, vendorName: vendor.name, providerRef: paid.result.orderRef, actualCostUsd: paid.result.actualCostUsd ?? paid.costUsd, status: paid.result.status === "confirmed" ? "confirmed" : "ordered", policyRef, estimatedDelivery: paid.result.estimatedDelivery ?? deliverBy, task })
-  return { outcome: "ordered", giftId, amountUsd: decision.amountUsd, actualCostUsd: actual, providerRef: paid.result.orderRef, policyRef }
+  const rec = await recordGiftOrdered(svc, { B, T, deal, policy, giftId, vendorName: vendor.name, providerRef: paid.result.orderRef, actualCostUsd: paid.result.actualCostUsd ?? paid.costUsd, status: paid.result.status === "confirmed" ? "confirmed" : "ordered", policyRef, estimatedDelivery: paid.result.estimatedDelivery ?? deliverBy, task })
+  return { outcome: "ordered", giftId, amountUsd: decision.amountUsd, actualCostUsd: rec.actual, providerRef: paid.result.orderRef, policyRef, ...(rec.recordError ? { recordError: rec.recordError } : {}) }
 }
 
 async function writeGiftRow(svc: Svc, B: string, id: string | null, patch: Record<string, unknown>): Promise<string | null> {
@@ -547,15 +559,19 @@ async function recordGiftOrdered(svc: Svc, a: {
   B: string; T: string; deal: GiftDeal; policy: ClosingGiftPolicyBody; giftId: string; vendorName: string | null; providerRef: string | null
   actualCostUsd: number; status: "ordered" | "confirmed"; policyRef: string; estimatedDelivery: string | null
   task: (title: string, description: string, status: "pending" | "in_progress" | "completed" | "cancelled", why: string) => Promise<unknown>
-}): Promise<number> {
+}): Promise<{ actual: number; recordError: string | null }> {
   const actual = Math.round(Number(a.actualCostUsd || 0) * 100) / 100
-  await svc.from("client_gifts").update({
+  // The provider order EXISTS whatever happens below; each piece of its evidence that could not be written is said (157X1).
+  const problems: string[] = []
+  const recorded = await writeGiftRow(svc, a.B, a.giftId, {
     status: a.status, actual_cost: actual, tracking_number: a.providerRef, sent_at: new Date().toISOString(), scheduled_delivery: a.estimatedDelivery,
     ai_reasoning: `Ordered from ${a.vendorName ?? "the vendor"} — provider order ${a.providerRef ?? "(no reference)"}, charged $${actual.toFixed(2)} under ${a.policyRef}.`, updated_at: new Date().toISOString(),
-  }).eq("id", a.giftId).eq("brokerage_id", a.B).select("id")
-  await bookGiftExpense(svc, { B: a.B, giftId: a.giftId, deal: a.deal, payor: a.policy.payor, amount: actual, description: `Closing gift — ${a.vendorName ?? "vendor"} order ${a.providerRef ?? "?"} (gift ${a.giftId}, deal ${a.T}, ${a.policyRef})`, key: `closing-gift-expense:${a.giftId}` })
-  await a.task(`Closing gift for ${a.deal.clientName} — ordered`, `Ordered from ${a.vendorName ?? "the vendor"}: provider order ${a.providerRef ?? "(no reference)"}, $${actual.toFixed(2)} charged${a.estimatedDelivery ? `, delivery expected ${a.estimatedDelivery}` : ""}. This task completes when the provider reports delivery.`, "in_progress", "closing gift ordered")
-  return actual
+  })
+  if (!recorded) problems.push(`the gift record could not be updated with provider order ${a.providerRef ?? "(no reference)"} — the next attempt reconciles it with the provider (no second order)`)
+  const booked = await bookGiftExpense(svc, { B: a.B, giftId: a.giftId, deal: a.deal, payor: a.policy.payor, amount: actual, description: `Closing gift — ${a.vendorName ?? "vendor"} order ${a.providerRef ?? "?"} (gift ${a.giftId}, deal ${a.T}, ${a.policyRef})`, key: `closing-gift-expense:${a.giftId}` })
+  if (actual > 0 && !booked) problems.push(`the $${actual.toFixed(2)} expense line was not booked — book it on the account's expenses by hand`)
+  await a.task(`Closing gift for ${a.deal.clientName} — ordered`, `Ordered from ${a.vendorName ?? "the vendor"}: provider order ${a.providerRef ?? "(no reference)"}, $${actual.toFixed(2)} charged${a.estimatedDelivery ? `, delivery expected ${a.estimatedDelivery}` : ""}. This task completes when the provider reports delivery.${problems.length ? ` NOT RECORDED: ${problems.join("; ")}.` : ""}`, "in_progress", "closing gift ordered")
+  return { actual, recordError: problems.length ? `Ordered, but ${problems.join("; ")}.` : null }
 }
 
 /** ONE expense line per gift (and one refund line per refund), on the business_expenses ledger, attributed to the payor. */
@@ -572,7 +588,13 @@ async function bookGiftExpense(svc: Svc, a: { B: string; giftId: string; deal: G
       if (error) throw new Error(`the gift expense was not booked: ${error.message}`)
       return { booked: true }
     },
-    { settle: (x) => (x.booked ? { status: "executed", outcome: "expense_booked", costUsd: a.amount > 0 ? a.amount : 0 } : { status: "failed", outcome: "not_booked" }), replay: () => ({ booked: false }) },
+    // A replay is the SAME line already booked (true). A REFUSED / unknown / in-flight claim booked nothing here — never read as a
+    // booked line (157X1); the refusal is said, and the caller says the line is missing.
+    { settle: (x) => (x.booked ? { status: "executed", outcome: "expense_booked", costUsd: a.amount > 0 ? a.amount : 0 } : { status: "failed", outcome: "not_booked" }),
+      replay: (claim) => {
+        if (claim.kind === "refused") console.error(`[closing-gift] expense NOT booked for ${a.giftId}: the action ledger refused it (${claim.error})`)
+        return { booked: claim.kind === "replay" }
+      } },
     { client: svc as never },
   ).catch((e: unknown) => { console.error(`[closing-gift] expense NOT booked for ${a.giftId}: ${(e as Error)?.message ?? e}`); return { booked: false } })
   return r.booked
@@ -592,6 +614,9 @@ export async function recordGiftProviderEvent(svc: Svc, a: { brokerageId: string
   const g = ((rows ?? []) as Array<Record<string, any>>)[0]
   if (!g) return { applied: false, giftId: null, error: "no closing gift in this account carries that provider order" }
   const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+  // A duplicate delivery (a replay) changes nothing and is not an error. A REFUSED / in-flight / unknown claim applied nothing either,
+  // but it is NOT a duplicate: it is said, so the webhook can answer non-2xx and the provider delivers it again (157X1).
+  const notApplied: { why: string | null } = { why: null }
   const out = await withActionLedger<{ applied: boolean }>(
     { brokerageId: B, action: "reputation.closing_gift.provider_event", actor: { type: "system" }, subject: { type: "client_gift", id: g.id, ref: a.orderRef }, idempotencyKey: `gift-provider-event:${B}:${a.eventId}`, reasonCode: "SERVICE_NOTICE", riskClass: "LOW_RISK_WRITE", systemSource: "gift_provider_webhook", detail: { status: a.status, refunded_usd: a.refundedUsd ?? null } },
     async () => {
@@ -615,10 +640,15 @@ export async function recordGiftProviderEvent(svc: Svc, a: { brokerageId: string
       }
       return { applied: true }
     },
-    { settle: (x) => (x.applied ? { status: "executed", outcome: a.status } : { status: "failed", outcome: "not_applied" }), replay: () => ({ applied: false }) },
+    { settle: (x) => (x.applied ? { status: "executed", outcome: a.status } : { status: "failed", outcome: "not_applied" }),
+      replay: (claim) => {
+        if (claim.kind === "refused") notApplied.why = `the provider event was not recorded: the action ledger refused it (${claim.error})`
+        else if (claim.kind !== "replay") notApplied.why = `an earlier delivery of this provider event is still being recorded (${claim.kind}) — deliver it again later`
+        return { applied: false }
+      } },
     { client: svc as never },
   )
-  return { applied: out.applied, giftId: g.id }
+  return { applied: out.applied, giftId: g.id, ...(notApplied.why ? { error: notApplied.why } : {}) }
 }
 
 // ── A CANCELLED DEAL ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -643,14 +673,23 @@ export async function holdClosingGiftForCancelledDeal(svc: Svc, a: { brokerageId
       const adapter = vendorId ? await (await import("./gift-provider")).giftProviderFor({ id: vendorId, name: g.vendor_name ?? null, brokerageId: B }) : null
       const r = adapter && vendorId ? await adapter.cancelOrder({ brokerageId: B, vendorId, orderRef: g.tracking_number, reason: a.reason }) : { cancelled: false, refundedUsd: null, error: "no provider integration to cancel through" }
       if (!r.cancelled) { needsHuman++; notes.push(`Gift ${g.id} (order ${g.tracking_number}) could not be cancelled automatically: ${r.error ?? "provider refused"} — cancel it with ${g.vendor_name ?? "the vendor"}.`); continue }
-      await svc.from("client_gifts").update({ status: "cancelled", ai_reasoning: `Deal cancelled (${a.reason}); provider order ${g.tracking_number} cancelled.`, updated_at: new Date().toISOString() }).eq("id", g.id).eq("brokerage_id", B).select("id")
+      // The provider order IS cancelled; the record and the refund line are its evidence — each one that could not be written is said.
+      const markedCancelled = await writeGiftRow(svc, B, g.id, { status: "cancelled", ai_reasoning: `Deal cancelled (${a.reason}); provider order ${g.tracking_number} cancelled.`, updated_at: new Date().toISOString() })
       const d = await loadGiftDeal(svc, B, T)
-      if (d.ok && d.deal && (r.refundedUsd ?? 0) > 0) await bookGiftExpense(svc, { B, giftId: g.id, deal: d.deal, payor: null, amount: -Math.abs(r.refundedUsd as number), description: `Closing gift refund — deal cancelled, provider order ${g.tracking_number} (gift ${g.id})`, key: `closing-gift-refund:${g.id}:deal-cancelled` })
+      const refundBooked = d.ok && d.deal && (r.refundedUsd ?? 0) > 0 ? await bookGiftExpense(svc, { B, giftId: g.id, deal: d.deal, payor: null, amount: -Math.abs(r.refundedUsd as number), description: `Closing gift refund — deal cancelled, provider order ${g.tracking_number} (gift ${g.id})`, key: `closing-gift-refund:${g.id}:deal-cancelled` }) : true
+      if (!markedCancelled || !refundBooked) {
+        needsHuman++
+        notes.push(`Gift ${g.id}: provider order ${g.tracking_number} was cancelled${r.refundedUsd ? ` ($${Number(r.refundedUsd).toFixed(2)} refunded)` : ""}, but ${[!markedCancelled ? "the gift record could not be marked cancelled" : null, !refundBooked ? "the refund line was not booked" : null].filter(Boolean).join(" and ")} — correct it by hand.`)
+        continue
+      }
       cancelled++; notes.push(`Gift ${g.id}: provider order ${g.tracking_number} cancelled${r.refundedUsd ? `, $${Number(r.refundedUsd).toFixed(2)} refunded` : ""}.`)
       continue
     }
     if (g.status === "outcome_unknown" || g.status === "ordering") { needsHuman++; notes.push(`Gift ${g.id}: the provider outcome is unknown — confirm with the vendor and cancel if it was placed.`); continue }
-    await svc.from("client_gifts").update({ status: "cancelled", ai_reasoning: `Deal cancelled (${a.reason}) before the gift was ordered — nothing was charged.`, updated_at: new Date().toISOString() }).eq("id", g.id).eq("brokerage_id", B).select("id")
+    if (!(await writeGiftRow(svc, B, g.id, { status: "cancelled", ai_reasoning: `Deal cancelled (${a.reason}) before the gift was ordered — nothing was charged.`, updated_at: new Date().toISOString() }))) {
+      needsHuman++; notes.push(`Gift ${g.id} (${g.status}) could not be marked cancelled — nothing was ordered or charged, but it still reads ${String(g.status).replace(/_/g, " ")}; cancel it by hand so no one approves it.`)
+      continue
+    }
     cancelled++; notes.push(`Gift ${g.id} (${g.status}) cancelled before ordering — nothing charged.`)
   }
   const t = await upsertClosingGiftTask(svc, {

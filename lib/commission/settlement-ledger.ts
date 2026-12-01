@@ -423,7 +423,13 @@ export async function recordSettlementPayment(
     },
     {
       settle: (x) => (x.id ? { status: "executed", outcome: x.replayed ? "replayed" : "attested_payment_recorded" } : { status: "failed", outcome: "refused", error: failure }),
-      replay: () => ({ id: null, replayed: true }),
+      // A REFUSED claim recorded nothing — it must never read as a replay of a payment (157X1). A replay / in-flight / unknown claim
+      // means an attempt under THIS key exists: its row (if it landed) is read back below; if none landed, the words say why.
+      replay: (claim) => {
+        if (claim.kind === "refused") { failure = `settlement_payment_not_recorded: the action ledger refused it (${claim.error}) — nothing was recorded`; return { id: null, replayed: false } }
+        if (claim.kind !== "replay") failure = `settlement_payment_${claim.kind}: an earlier attempt to record this payment has not settled — reload before trying again`
+        return { id: null, replayed: true }
+      },
     },
     { client: svc as never },
   )

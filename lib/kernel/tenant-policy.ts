@@ -95,7 +95,7 @@ export const TENANT_POLICY_SETTINGS_KEYS: Record<string, TenantPolicyDefinition>
   // the policy-proposal promotion path (improvement_proposals → appendTenantPolicyVersion → mergeBrokerageSettings).
   // Wave 157 (157F, D15): WHO SENDS the commission money — { schedule: [{ topology, effective_from }], team_overrides: [...] } read by
   // lib/commission/settlement-ledger.ts loadPaymentTopologySetting; written only by its setPaymentTopology (mergeBrokerageSettings, policy named).
-  commission_payment_topology:    { label: "Commission payment topology (brokerage pays agents directly vs team pays its agents)", store: "brokerage_settings.settings", defaultNote: "the brokerage pays each team and each agent directly" },
+  commission_payment_topology:    { label: "Commission payment topology (every agent paid directly vs a team paying its own agents)", store: "brokerage_settings.settings", defaultNote: "each team and each agent is paid directly" },
   // Wave 107 (107B, marketplace procurement): { enabled, max_auto_approve_usd, allowed_service_categories } read by
   // lib/kernel/procurement.ts loadProcurementAutonomy — DEFAULT OFF (recommendation only, agent approval required).
   procurement_autonomy:    { label: "Procurement autonomy (auto-approve cap + allowed vendor categories)", store: "brokerage_settings.settings", defaultNote: "off — every vendor purchase waits for agent approval" },
