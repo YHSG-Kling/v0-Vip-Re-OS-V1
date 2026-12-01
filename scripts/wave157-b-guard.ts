@@ -213,6 +213,11 @@ async function main() {
   check("W157-01 NEG · the helper CANNOT edit a different agent's piece — refused, the text unchanged", editOther?.success === false && asset(u("6", 3))?.preview_text === "Bo's flyer", { editOther, text: asset(u("6", 3))?.preview_text })
   const editOwn = await call(studio, "editDelegatedMarketingAsset", flyer?.asset?.id, { previewText: "Beach cottage, open Saturday 10-2." })
   check("W157-01 CONTROL · the same helper CAN edit the agent's piece the grant covers (the refusal above is the grant, not a broken door)", editOwn?.success === true && asset(flyer?.asset?.id)?.preview_text === "Beach cottage, open Saturday 10-2.", editOwn)
+  // LANE 157Q — LAW 5: the delegated edit leaves exactly one receipt (actor, tenant, subject); the refused edit leaves none.
+  const editRx = T("agent_action_ledger").filter((r) => r.action === "marketing.delegated_asset.edit")
+  check("157Q · W157-01 POS · the helper's edit of the agent's piece leaves EXACTLY ONE ledger row: actor = the helper, tenant = B1, subject = that piece, executed",
+    editRx.length === 1 && editRx[0].actor_user_id === U_HELP && editRx[0].brokerage_id === B1 && editRx[0].subject_type === "marketing_asset" && editRx[0].subject_id === flyer?.asset?.id && editRx[0].status === "executed", editRx)
+  check("157Q · W157-01 NEG · the REFUSED edit of a different agent's piece left NO ledger row (positive control: the row above)", !T("agent_action_ledger").some((r) => r.subject_id === u("6", 3) && /^marketing\.delegated_asset\./.test(String(r.action))))
   const kindOut = await call(studio, "createAsset", { forAgentUserId: U_SOLO, assetType: "newsletter", assetName: "News", previewText: "x" })
   check("W157-01 NEG · a kind the grant does not cover (newsletter) is refused", kindOut?.success === false && /cover/.test(String(kindOut?.error)), kindOut)
 
@@ -269,6 +274,7 @@ async function main() {
   const xList = await call(studio, "getDelegatedMarketingWork")
   const xEdit = await call(studio, "editDelegatedMarketingAsset", camp?.asset?.id, { previewText: "cross-tenant" })
   check("W157-02 NEG · another tenant sees none of it and cannot edit it", [...(xList?.asPreparer ?? []), ...(xList?.asPrincipal ?? []), ...(xList?.asTeamLead ?? [])].length === 0 && xEdit?.success === false && asset(camp?.asset?.id)?.preview_text !== "cross-tenant", { xList, xEdit })
+  check("157Q · W157-02 NEG · another tenant's refused edit left NO ledger row on the piece (no row for U_X, none in B3)", !T("agent_action_ledger").some((r) => /^marketing\.delegated_asset\./.test(String(r.action)) && (r.actor_user_id === U_X || r.brokerage_id === B3)))
   check("W157-02 · every column the delegated path wrote exists in the live schema cache (no PGRST204 row refusal)", unknownColumns().length === 0, unknownColumns())
 
   // ═══ W157-03 — SUBMIT → APPROVE, VERSION, SEPARATION, SPEND ═══════════════════════════════════════════════════════════
@@ -280,6 +286,9 @@ async function main() {
   check("W157-03 NEG · the PREPARER (an admin seat who could otherwise approve) cannot approve their own piece", early?.success === false && asset(pid)?.approval_status === "pending", early)
   const sub = await call(studio, "submitDelegatedMarketingAsset", pid)
   check("W157-03 POS · the preparer submits; the agent is notified", sub?.success === true && T("notifications").some((n) => n.user_id === U_A1 && n.type === "marketing.delegated.submitted" && n.entity_id === pid), { sub, n: T("notifications") })
+  const subRx = T("agent_action_ledger").filter((r) => r.action === "marketing.delegated_asset.submit" && r.subject_id === pid)
+  check("157Q · W157-03 POS · the submit leaves EXACTLY ONE ledger row: actor = the preparer, tenant = B2, subject = the piece, executed",
+    subRx.length === 1 && subRx[0].actor_user_id === U_MKT && subRx[0].brokerage_id === B2 && subRx[0].subject_type === "marketing_asset" && subRx[0].status === "executed", subRx)
   const self2 = await call(studio, "approveAsset", pid)
   check("W157-03 NEG · after submission the preparer still cannot approve (draft / approver separation)", self2?.success === false && asset(pid)?.approval_status === "pending", self2)
   as(U_A1)
@@ -340,6 +349,11 @@ async function main() {
   as(U_HELP)
   const selfRej = await call(studio, "rejectAsset", fh?.asset?.id, "x")
   check("W157-03 NEG · the preparer cannot review their own piece", selfRej?.success === false, selfRej)
+  const reqRx = T("agent_action_ledger").filter((r) => r.action === "marketing.delegated_asset.request_edits" && r.subject_id === fh?.asset?.id)
+  check("157Q · W157-03 POS · the agent's request for edits leaves EXACTLY ONE ledger row: actor = the agent, tenant = B1, subject = the piece, reason kept",
+    reqRx.length === 1 && reqRx[0].actor_user_id === U_SOLO && reqRx[0].brokerage_id === B1 && reqRx[0].status === "executed" && /familial-status/.test(JSON.stringify(reqRx[0].detail ?? {})), reqRx)
+  check("157Q · W157-03 NEG · the preparer's REFUSED self-review left NO review row in their name (positive control: the agent's row above)",
+    !T("agent_action_ledger").some((r) => /^marketing\.delegated_asset\.(?:reject|request_edits)$/.test(String(r.action)) && r.actor_user_id === U_HELP))
 
   // ═══ DRIVEN TESTS (directive line 243) — queue, stale grants, tenant moves ══════════════════════════════════════════════
   section("Driven · removed staff cannot publish a scheduled post; tenant cancellation leaks no draft; the cron checks at execution")

@@ -36,6 +36,31 @@ export async function storeDealDocument(
   },
 ): Promise<{ ok: true; documentId: string } | { ok: false; status: number; error: string }> {
   const path = dealDocumentPath({ brokerageId: input.brokerageId, contactId: input.contactId, fileName: input.file.name, now: Date.now() })
+  // THE RECEIPT (wave 157, lane 157Q — Law 5): every door that files a document onto a deal (the offer card, the deal page's addendum
+  // upload, the closing-gift receipt) stores through here, so the one receipt is here — who filed it (the caller's SESSION user), the
+  // tenant (the caller's session tenant), the deal it is filed on, and what happened. Claimed BEFORE a byte is stored: a ledger that
+  // refuses the claim stores nothing. The cycle is the server-built object path (one object, one receipt).
+  type Stored = { ok: true; documentId: string } | { ok: false; status: number; error: string }
+  const subject = input.transactionId ? { type: "transaction", id: input.transactionId } : input.offerId ? { type: "offer", id: input.offerId } : { type: "contact", id: input.contactId }
+  const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+  return withActionLedger<Stored>(
+    { brokerageId: input.brokerageId, action: "documents.deal_document.store", actor: { type: "user", userId: input.uploadedBy }, subject,
+      reasonCode: "HUMAN_REQUESTED", riskClass: "LOW_RISK_WRITE", systemSource: "deal_document_store", trustClass: "authorized_human", cycle: `deal_document:${path}`,
+      detail: { document_type: input.documentType, offer_id: input.offerId ?? null, transaction_id: input.transactionId ?? null, contact_id: input.contactId, file_name: input.file.name, mime: input.file.type || null, bytes: input.file.bytes.byteLength } },
+    () => storeUnderReceipt(svc, input, path),
+    {
+      settle: (r) => (r.ok ? { status: "executed", outcome: "stored", costUsd: null } : { status: "failed", outcome: "refused", error: r.error }),
+      replay: (claim) => ({ ok: false, status: claim.kind === "refused" ? 503 : 409, error: claim.kind === "refused" ? `The upload could not be recorded (${claim.error}) — nothing was stored.` : "This exact upload was already recorded." }),
+    },
+    { client: svc as never },
+  )
+}
+
+async function storeUnderReceipt(
+  svc: SupabaseClient<any, any, any>,
+  input: Parameters<typeof storeDealDocument>[1],
+  path: string,
+): Promise<{ ok: true; documentId: string } | { ok: false; status: number; error: string }> {
   const { data: upRes, error: upErr } = await svc.storage
     .from(DEAL_DOCUMENT_BUCKET)
     .upload(path, Buffer.from(input.file.bytes), { contentType: input.file.type || "application/octet-stream", upsert: false })

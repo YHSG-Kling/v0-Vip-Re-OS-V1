@@ -315,6 +315,15 @@ async function sectionB(): Promise<void> {
   const shownRow = w.t("privacy_acceptances").find((r) => r.id === shown?.id)
   check("D07 POSITIVE · SHOWN: one row, kind notice_shown, the version and the sha256 of the APPROVED template's text (server-read, not the browser's), the subject and tenant from the session",
     shown?.ok === true && shownRow?.evidence_kind === "notice_shown" && shownRow?.policy_version === "fixture-1" && shownRow?.content_sha256 === SHA && shownRow?.notice_template_id === TPL && shownRow?.user_id === AGENT_U && shownRow?.brokerage_id === B, shownRow)
+  // LANE 157Q — LAW 5: the FIRST showing of a version leaves exactly one receipt (actor, tenant, subject); a re-render and a refused showing leave none.
+  const showRx = () => w.rows().filter((r) => r.action === "privacy.notice.show")
+  const sx = showRx()
+  check("157Q · D07 POSITIVE · the first SHOWING leaves EXACTLY ONE ledger row: actor = the signed-in person, tenant = the session tenant, subject = that person, LEGAL, executed",
+    sx.length === 1 && sx[0].actor_user_id === AGENT_U && sx[0].brokerage_id === B && sx[0].subject_type === "user" && sx[0].subject_id === AGENT_U && sx[0].risk_class === "LEGAL" && sx[0].status === "executed", sx)
+  const again = await safe(() => A.recordPrivacyNoticeShownAction()) as Row
+  check("157Q · D07 NEGATIVE · a RE-RENDER of the same version returns the standing row (already) and adds no evidence row and no ledger row",
+    again?.ok === true && again?.already === true && again?.id === shown?.id && showRx().length === 1 && w.t("privacy_acceptances").filter((r) => r.evidence_kind === "notice_shown").length === 1, { again, rx: showRx().length })
+  check("157Q · D07 NEGATIVE · the PENDING world's refused showing left NO ledger row (positive control: the row above)", !wp.rows().some((r) => r.action === "privacy.notice.show"), wp.rows())
   const notConsent = await quiet(() => P.privacyConsentState(w.client, { userId: AGENT_U, brokerageId: B }, "tcpa_consent")) as Row
   const ack = await safe(() => A.acknowledgePrivacyNoticeAction()) as Row
   const afterAck = await quiet(() => P.privacyConsentState(w.client, { userId: AGENT_U, brokerageId: B }, "tcpa_consent")) as Row

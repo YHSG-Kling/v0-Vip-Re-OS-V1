@@ -596,14 +596,22 @@ async function main() {
     upTc.status === 200 && !!upRow && upRow.transaction_id === TXN2 && G.__W157O1.uploads.length === upBefore + 1, upTc)
   check("§H NEGATIVE (path / bucket from the request) — the form's `path` and `bucket` are ignored: the object went to the `documents` bucket under the session tenant's server-built path",
     upTc.status === 200 && G.__W157O1.uploads.length === upBefore + 1 && String(upObj?.path ?? "").endsWith("_pine-addendum.pdf") && upObj?.bucket === "documents" && String(upObj?.path ?? "").startsWith(`${B}/${BUYER}/`) && !/evil|other-tenant|\.\./.test(String(upObj?.path ?? "")), upObj)
+  // LANE 157Q — LAW 5: the one writer leaves exactly one receipt per stored document (actor, tenant, subject).
+  const storeRx = () => db().tables.agent_action_ledger.filter((r) => r.action === "documents.deal_document.store")
+  const sRx = storeRx().filter((r) => r.subject_id === TXN2)
+  check("157Q · §H POSITIVE — the TC's upload leaves EXACTLY ONE ledger row: actor = the TC (session), tenant = the session tenant, subject = the deal, executed",
+    sRx.length === 1 && sRx[0].actor_user_id === U_TC && sRx[0].brokerage_id === B && sRx[0].subject_type === "transaction" && sRx[0].status === "executed", storeRx())
   const pTx2 = await (async () => { as(U_TC, "tc"); return call(D, "proposeContractAddendum", { transactionId: TXN2, kind: "addendum", documentId: upTc.json?.document_id, terms: { closing_date: "2027-06-01" } }) })()
   check("§H …and the TC PREPARES the proposal on that offer-less deal from the uploaded document", pTx2.success && proposalRow(pTx2.versionId)?.transaction_id === TXN2, pTx2)
   const nUp = G.__W157O1.uploads.length
+  const nRx = storeRx().length
   const upTc2 = await post(U_TC2, TXN2)
   const upX = await post(U_X, TXN2)
   const upAnon = await post(null, TXN2)
   check("§H NEGATIVE — an UNASSIGNED TC is refused (403), ANOTHER TENANT's seat does not even find the deal (404), no session is 401 — and none of the three stored a byte",
     upTc2.status === 403 && upX.status === 404 && upAnon.status === 401 && G.__W157O1.uploads.length === nUp, { upTc2, upX, upAnon })
+  check("157Q · §H NEGATIVE — the three refused uploads (unassigned TC, another tenant, no session) left NO ledger row (positive control: the TC's row above)",
+    storeRx().length === nRx && !storeRx().some((r) => r.actor_user_id === U_TC2 || r.actor_user_id === U_X), storeRx())
   const offerRoute = code("app/api/offers/[offerId]/upload-document/route.ts")
   const txRoute = code("app/api/transactions/[transactionId]/upload-document/route.ts")
   const store = code("lib/documents/deal-document-store.ts")
