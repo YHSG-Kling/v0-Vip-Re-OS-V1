@@ -275,6 +275,7 @@ export interface BehavioralIntentSummary {
     propertyDetails: Record<string, unknown> | null
     metadata: Record<string, unknown> | null
     occurredAt: string | null
+    /** null = NOT SUPPLIED by any admitted source (never "0 seconds") — see the note where it is set. */
     viewDurationSeconds: number | null
   }>
   nextdoorActivityCount: number
@@ -426,7 +427,7 @@ export async function buildBehavioralIntentSummary(
   let idxRows: Array<Record<string, unknown>> = []
   {
     const { data: idx, error: idxError } = await supabase.from("lead_idx_property_interactions")
-      .select("interaction_type, property_address, mls_number, property_details, interaction_metadata, occurred_at, view_duration_seconds, requested_showing, saved")
+      .select("interaction_type, property_address, mls_number, property_details, interaction_metadata, occurred_at, requested_showing, saved")
       .eq("contact_id", contactId)
       .order("occurred_at", { ascending: false })
       .limit(50)
@@ -517,7 +518,12 @@ export async function buildBehavioralIntentSummary(
       propertyDetails: (r.property_details as Record<string, unknown>) ?? null,
       metadata: (r.interaction_metadata as Record<string, unknown>) ?? null,
       occurredAt: (r.occurred_at as string) ?? null,
-      viewDurationSeconds: (r.view_duration_seconds as number) ?? null,
+      // ABSENT, NOT ZERO (wave 157, lane 157X3). No admitted source supplies a dwell time: the table's ONE writer,
+      // lib/intent/external-activity.ts writeContactActivityRow, admits connected-IDX SAVED listings (IdxLeadActivityRow carries
+      // no duration) and ExternalActivityEvent.activity has no duration field. view_duration_seconds therefore has no writer, and
+      // reading it could only ever return null — so it is not read, and the field says "not supplied" as null, never 0. When an
+      // admitted source carries a real dwell time, the writer stores it and this reads it back (both halves at once).
+      viewDurationSeconds: null,
     })),
     nextdoorActivityCount: nextdoorRows.length,
     nextdoorActivity: nextdoorRows.map((r) => ({
