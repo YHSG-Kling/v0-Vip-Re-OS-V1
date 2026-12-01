@@ -56,7 +56,7 @@ export function PayoutTopologyCard() {
         <CardTitle>Who pays commissions</CardTitle>
         <CardDescription>
           {data ? <>Now: {data.current.label}{data.current.source === "platform_default" ? " (the default — not changed here yet)" : data.current.effectiveFrom ? ` (since ${data.current.effectiveFrom})` : ""}.</> : "Loading…"}
-          {" "}What each person is owed is the same either way; only who sends the money changes. A signed team agreement that says who pays always wins, and a team without a signed agreement in force is never put in the middle — the brokerage pays its agents directly.
+          {" "}What each person is owed is the same either way; only who sends the money changes. A signed team agreement that says who pays always wins, and a team without a signed agreement in force is never put in the middle — {data?.payerNoun ?? "your account"} pays its agents directly.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3 text-sm">

@@ -38,10 +38,23 @@ export type CommissionPaymentTopology = (typeof COMMISSION_PAYMENT_TOPOLOGIES)[n
 /** D15: direct payment is the default — every tenant that never chose, and every team without intermediary authority. */
 export const DEFAULT_COMMISSION_PAYMENT_TOPOLOGY: CommissionPaymentTopology = "brokerage_direct_to_team_and_agents"
 
-/** Plain language — the screen never shows the enum. */
+/**
+ * Plain language — the screen never shows the enum. WHO pays is the tenant's own payer, in the ONE presenter's words
+ * (lib/errors tenantPayerWords: "your brokerage" / "your team" / "your account"), never a hard-coded "the brokerage pays"
+ * (owner, 2026-11-11: a tenant that is not a brokerage never reads that it is). The caller resolves the payer from the session's
+ * tenant (resolveTenantPayer) and passes its words; pure, so the action and the proof judge the same sentence.
+ */
+export function commissionPaymentTopologyLabel(topology: CommissionPaymentTopology, words: Pick<import("@/lib/errors").TenantPayerWords, "payer">): string {
+  const who = words.payer ? `${words.payer.charAt(0).toUpperCase()}${words.payer.slice(1)}` : "Your account"
+  return topology === "brokerage_to_team__team_to_member_agents"
+    ? `${who} pays each team its share plus its agents' shares, and the team pays its own agents`
+    : `${who} pays each team its share and pays every agent directly`
+}
+
+/** The actor-neutral labels (the presenter's unknown-tier payer, "your account") — for a reader that has no tenant payer in hand. */
 export const COMMISSION_PAYMENT_TOPOLOGY_LABEL: Record<CommissionPaymentTopology, string> = {
-  brokerage_direct_to_team_and_agents: "The brokerage pays each team its share and pays every agent directly",
-  brokerage_to_team__team_to_member_agents: "The brokerage pays each team its share plus its agents' shares, and the team pays its own agents",
+  brokerage_direct_to_team_and_agents: commissionPaymentTopologyLabel("brokerage_direct_to_team_and_agents", { payer: "your account" }),
+  brokerage_to_team__team_to_member_agents: commissionPaymentTopologyLabel("brokerage_to_team__team_to_member_agents", { payer: "your account" }),
 }
 
 export function isCommissionPaymentTopology(v: unknown): v is CommissionPaymentTopology {
@@ -189,7 +202,7 @@ export function resolvePayeeRoute(input: {
   const { setting, asOf, teamId, agentId, executedTeamAgreement } = input
   if (!teamId) return { route: "direct", teamId: null, source: "not_on_a_team", findings: [] }
   const said = executedTeamAgreement?.commissionPaidBy ?? null
-  if (said === "brokerage") return { route: "direct", teamId, source: "executed_agreement", findings: [`the executed team agreement (${executedTeamAgreement!.id}) says the brokerage pays this agent`] }
+  if (said === "brokerage") return { route: "direct", teamId, source: "executed_agreement", findings: [`the executed team agreement (${executedTeamAgreement!.id}) says this agent is paid directly, not through the team`] }
   if (said === "team") return { route: "via_team", teamId, source: "executed_agreement", findings: [`the executed team agreement (${executedTeamAgreement!.id}) says the team pays this agent`] }
 
   let wanted: CommissionPaymentTopology = DEFAULT_COMMISSION_PAYMENT_TOPOLOGY
@@ -200,7 +213,7 @@ export function resolvePayeeRoute(input: {
     source = "team_override"
     wanted = override.topology
     if (wanted === "brokerage_to_team__team_to_member_agents" && override.team_paid_agent_ids && !override.team_paid_agent_ids.includes(agentId)) {
-      return { route: "direct", teamId, source, findings: ["the team's arrangement names other agents as team-paid — this agent is paid directly by the brokerage"] }
+      return { route: "direct", teamId, source, findings: ["the team's arrangement names other agents as team-paid — this agent is paid directly, not through the team"] }
     }
     if (override.agreement_signature_id && executedTeamAgreement && override.agreement_signature_id !== executedTeamAgreement.id) {
       findings.push(`the team's arrangement cites agreement ${override.agreement_signature_id}, but the executed agreement in force on ${asOf} is ${executedTeamAgreement.id}`)
@@ -216,7 +229,7 @@ export function resolvePayeeRoute(input: {
   if (!executedTeamAgreement) {
     return {
       route: "direct", teamId, source, findings: [...findings,
-        `no executed team agreement is in force on ${asOf} giving the team authority to receive and pay this agent's commission — the brokerage pays the agent directly (D15)`],
+        `no executed team agreement is in force on ${asOf} giving the team authority to receive and pay this agent's commission — the agent is paid directly, not through the team (D15)`],
     }
   }
   return { route: "via_team", teamId, source, findings }
