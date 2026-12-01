@@ -506,7 +506,7 @@ function marketingPlanInput(f: MeetingKitFacts, brand: ClientPdfBrand): PieceBui
   return { ok: true, missing: [], sources: ["The presentation's recorded marketing plan (listing_presentations.marketing_plan)", "The workspace's connected accounts (social_media_accounts, brokerage_settings)"], input: { title: `Marketing plan — ${addr(f)}`, brand, pageSize: "letter_landscape", preparedDateLabel: pd(f), appointmentLabel: dateLabel(f.appointment.at, f.appointment.zone), slides, createdAt: created(f) } }
 }
 
-export const SELLER_QUESTIONNAIRE: readonly string[] = [
+const SELLER_QUESTIONNAIRE: readonly string[] = [
   "Why are you selling, and by when do you need to move?",
   "Where are you moving, and do you need to buy before you sell?",
   "What do you owe on the home (lender, and any second loan or line of credit)?",

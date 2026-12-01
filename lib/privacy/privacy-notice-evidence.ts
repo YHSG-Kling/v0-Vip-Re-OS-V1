@@ -23,7 +23,7 @@
  */
 import { isDraftMarked } from "@/lib/legal/subscription-agreement"
 
-export const PRIVACY_NOTICE_CONTRACT_TYPE = "privacy_notice"
+const PRIVACY_NOTICE_CONTRACT_TYPE = "privacy_notice"
 /** The words every surface shows while no approved, active notice exists. */
 export const PRIVACY_NOTICE_PENDING_LABEL = "PENDING OWNER / COUNSEL APPROVAL"
 

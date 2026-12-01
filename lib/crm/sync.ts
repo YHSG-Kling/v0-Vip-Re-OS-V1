@@ -379,7 +379,7 @@ const CONTACT_ONLY_CRMS: ReadonlyArray<{ key: string; label: string }> = [
   { key: "followupboss", label: "Follow Up Boss" }, { key: "lofty", label: "Lofty" }, { key: "hubspot", label: "HubSpot" },
 ]
 
-export type TenantCrmCredential =
+type TenantCrmCredential =
   | { status: "connected"; provider: string; ownerType: string; apiKey: string; ghl: { apiKey: string; locationId: string; brokerageId: string } | null }
   | { status: "none" }
   | { status: "unreadable"; reason: string }

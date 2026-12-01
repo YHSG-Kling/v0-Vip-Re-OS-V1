@@ -87,7 +87,7 @@ export interface CoordinatedPostingSetting {
   destinations: Record<string, DestinationGrant>
 }
 
-export const COORDINATED_POSTING_DEFAULT: CoordinatedPostingSetting = Object.freeze({ enabled: false, tenant_wide: false, office_ids: [], team_ids: [], off_office_ids: [], off_team_ids: [], destinations: {} }) as CoordinatedPostingSetting
+const COORDINATED_POSTING_DEFAULT: CoordinatedPostingSetting = Object.freeze({ enabled: false, tenant_wide: false, office_ids: [], team_ids: [], off_office_ids: [], off_team_ids: [], destinations: {} }) as CoordinatedPostingSetting
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v)
 const strList = (v: unknown): string[] => (Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === "string" && x.length > 0))] : [])

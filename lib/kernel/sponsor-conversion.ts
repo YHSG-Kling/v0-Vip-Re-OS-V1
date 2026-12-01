@@ -164,7 +164,7 @@ function custodyStatementFromMatrix(matrix: readonly SponsorCustodyItem[] = SPON
 
 // ── SHAPES ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-export interface SponsorPayer {
+interface SponsorPayer {
   payerBrokerageId: string
   payerName: string | null
   payerTier: string | null
@@ -183,7 +183,7 @@ export interface SponsorPayer {
 
 export type SponsorScope = { kind: "tenant" } | { kind: "team"; teamId: string } | { kind: "agent"; userId: string }
 
-export interface SponsorDependent {
+interface SponsorDependent {
   kind: SponsorOfferKind
   /** users.id of the person the offer is addressed to (the agent, or the team's lead). */
   subjectUserId: string
@@ -198,7 +198,7 @@ export interface SponsorDependent {
   licence: { number: string | null; state: string | null; expiry: string | null } | null
 }
 
-export interface SponsorDependentGraph {
+interface SponsorDependentGraph {
   ok: boolean
   error?: string
   payerBrokerageId: string
