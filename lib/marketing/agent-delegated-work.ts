@@ -388,9 +388,15 @@ export async function editDelegatedAsset(svc: Db, actor: DelegationActor, assetI
   const nowIso = now.toISOString()
   const d: DelegationMeta = { ...cur.d, state: changed ? "draft" : cur.d.state, history: [...(cur.d.history ?? []), { at: nowIso, by: actor.userId, event: changed ? "edited" : "touched", fingerprint: after }] }
   const meta = { ...(isObj(cur.row.metadata) ? cur.row.metadata : {}), delegation: d }
-  const { data, error } = await svc.from("marketing_assets").update({ ...update, ...(changed ? { approval_status: "pending" } : {}), metadata: meta, updated_at: nowIso }).eq("id", assetId).eq("brokerage_id", actor.brokerageId).select("id")
-  if (error) return { success: false, error: `The edit was not saved (${error.message}).` }
-  if ((data ?? []).length !== 1) return { success: false, error: "That piece is not in your workspace (or no longer exists); nothing was changed." }
+  // THE RECEIPT (wave 157, lane 157Q — Law 5): an edit of a piece prepared for an agent (it voids any approval it changes) is recorded
+  // like the grant it acts under. The cycle is the piece's prior history length and the fingerprint the edit produces.
+  const saved = await ledger(svc, actor, "marketing.delegated_asset.edit", { type: "marketing_asset", id: assetId }, `marketing_delegated_edit:${assetId}:${(cur.d.history ?? []).length}:${after}`, { grant_id: cur.d.grant_id, as_principal: who.asPrincipal, changed, fingerprint_before: before, fingerprint_after: after }, async () => {
+    const { data, error } = await svc.from("marketing_assets").update({ ...update, ...(changed ? { approval_status: "pending" } : {}), metadata: meta, updated_at: nowIso }).eq("id", assetId).eq("brokerage_id", actor.brokerageId).select("id")
+    if (error) return { ok: false, error: `The edit was not saved (${error.message}).` }
+    if ((data ?? []).length !== 1) return { ok: false, error: "That piece is not in your workspace (or no longer exists); nothing was changed." }
+    return { ok: true }
+  })
+  if (!saved.ok) return { success: false, error: saved.error ?? "The edit was not saved." }
   let returned = 0
   if (changed) {
     try { returned = await returnQueuedWork(svc, actor.brokerageId, { assetId }, "the piece was edited after it was approved", now) } catch (e) { console.error(`[agent-delegated-work] edit saved; queued posts will be held at publish time: ${(e as Error).message}`) }
@@ -407,9 +413,13 @@ export async function submitDelegatedAsset(svc: Db, actor: DelegationActor, asse
   const fp = marketingAssetFingerprint(cur.row)
   const nowIso = now.toISOString()
   const d: DelegationMeta = { ...cur.d, state: "submitted", version: fp, history: [...(cur.d.history ?? []), { at: nowIso, by: actor.userId, event: "submitted", fingerprint: fp }] }
-  const { data, error } = await svc.from("marketing_assets").update({ approval_status: "pending", metadata: { ...(isObj(cur.row.metadata) ? cur.row.metadata : {}), delegation: d }, updated_at: nowIso }).eq("id", assetId).eq("brokerage_id", actor.brokerageId).select("id")
-  if (error) return { success: false, error: `The piece was not submitted (${error.message}).` }
-  if ((data ?? []).length !== 1) return { success: false, error: "That piece is not in your workspace (or no longer exists); nothing was submitted." }
+  const saved = await ledger(svc, actor, "marketing.delegated_asset.submit", { type: "marketing_asset", id: assetId }, `marketing_delegated_submit:${assetId}:${(cur.d.history ?? []).length}:${fp}`, { grant_id: cur.d.grant_id, as_principal: who.asPrincipal, fingerprint: fp }, async () => {
+    const { data, error } = await svc.from("marketing_assets").update({ approval_status: "pending", metadata: { ...(isObj(cur.row.metadata) ? cur.row.metadata : {}), delegation: d }, updated_at: nowIso }).eq("id", assetId).eq("brokerage_id", actor.brokerageId).select("id")
+    if (error) return { ok: false, error: `The piece was not submitted (${error.message}).` }
+    if ((data ?? []).length !== 1) return { ok: false, error: "That piece is not in your workspace (or no longer exists); nothing was submitted." }
+    return { ok: true }
+  })
+  if (!saved.ok) return { success: false, error: saved.error ?? "The piece was not submitted." }
   const policy = await readDelegatedReviewPolicy(svc, actor.brokerageId)
   const required = ["agent", ...policy.require, ...(policy.brokerageRequired ? ["brokerage"] : [])]
   // who is asked: the agent always (D20); the agent's team lead(s) when the tenant requires a team-lead review
@@ -513,9 +523,13 @@ export async function reviewDelegatedAsset(svc: Db, actor: DelegationActor, asse
   const nd: DelegationMeta = { ...d, state: input.decision === "reject" ? "rejected" : "changes_requested", history: [...(d.history ?? []), { at: nowIso, by: actor.userId, event: input.decision === "reject" ? "rejected" : "changes_requested", reason }] }
   const priorMeta = isObj(row.metadata) ? row.metadata : {}
   const meta = { ...priorMeta, delegation: nd, ...(input.decision === "reject" ? { rejection_reason: reason, rejected_by: actor.userId, rejected_at: nowIso } : {}) }
-  const { data, error } = await svc.from("marketing_assets").update({ approval_status: input.decision === "reject" ? "rejected" : "pending", metadata: meta, updated_at: nowIso }).eq("id", assetId).eq("brokerage_id", actor.brokerageId).select("id")
-  if (error) return { success: false, error: `The decision was not saved (${error.message}).` }
-  if ((data ?? []).length !== 1) return { success: false, error: "That piece is not in your workspace (or no longer exists); nothing was changed." }
+  const saved = await ledger(svc, actor, input.decision === "reject" ? "marketing.delegated_asset.reject" : "marketing.delegated_asset.request_edits", { type: "marketing_asset", id: assetId }, `marketing_delegated_${input.decision}:${assetId}:${(d.history ?? []).length}`, { grant_id: d.grant_id, decision: input.decision, reason }, async () => {
+    const { data, error } = await svc.from("marketing_assets").update({ approval_status: input.decision === "reject" ? "rejected" : "pending", metadata: meta, updated_at: nowIso }).eq("id", assetId).eq("brokerage_id", actor.brokerageId).select("id")
+    if (error) return { ok: false, error: `The decision was not saved (${error.message}).` }
+    if ((data ?? []).length !== 1) return { ok: false, error: "That piece is not in your workspace (or no longer exists); nothing was changed." }
+    return { ok: true }
+  })
+  if (!saved.ok) return { success: false, error: saved.error ?? "The decision was not saved." }
   await notify(svc, actor.brokerageId, [d.preparer_user_id], { type: input.decision === "reject" ? "marketing.delegated.rejected" : "marketing.delegated.changes_requested", title: input.decision === "reject" ? "A piece you prepared was rejected" : "Edits requested on a piece you prepared", body: `"${row.asset_name}": ${reason}`, assetId, priority: "medium" })
   try { await returnQueuedWork(svc, actor.brokerageId, { assetId }, input.decision === "reject" ? `the piece was rejected (${reason})` : `edits were requested (${reason})`, now) } catch (e) { console.error(`[agent-delegated-work] queued posts will be held at publish time: ${(e as Error).message}`) }
   return { success: true }
