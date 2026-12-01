@@ -681,6 +681,71 @@ async function main() {
     oldRow.brokerage_id = B1; u.brokerage_id = B1
   }
 
+  // ══ §P — a residual awaiting the finance review is not payable, alone OR on a shared line ═══════════════════════════════════════
+  section("§P  a residual awaiting the finance review is owed but not payable — on its own line and on a line it shares")
+  if (LANE) {
+    // Found by the PR's automated review (2026-12-01): an agent's own split and their residual on the same deal are ONE payment
+    // line (brokerage → that agent). The rule asked whether EVERY obligation on the line was held, so beside a payable split the
+    // residual could be recorded paid before the review decided it. Pure rule, driven on the real graph builder.
+    const AG = "agent-held-probe"
+    const FIN = { financeAdmin: true, ledTeamIds: [] as string[] }
+    const graphOf = (residualStatus: string | null, withSplit = true) => topo.buildSettlementGraph({
+      transactionId: "tx-held-probe",
+      lines: [
+        ...(withSplit ? [{ id: "d-split", distribution_type: "agent", agent_id: AG, team_id: null, amountCents: 600_000, status: "approved", paid_at: null }] : []),
+        ...(residualStatus ? [{ id: "d-res", distribution_type: "residual", agent_id: AG, team_id: null, amountCents: 50_000, status: residualStatus, paid_at: null }] : []),
+      ],
+      agentTeam: {}, teamLeadAgent: {},
+      routeFor: () => ({ route: "direct", teamId: null, source: "not_on_a_team", findings: [] }),
+    })
+    const EDGE = `b>agent:${AG}`
+    const pay = (g: any, payments: any[], cents: number) => topo.admitSettlementPayment({ graph: g, payments, edgeKey: EDGE, amountCents: cents, method: "ach", reference: null, actor: FIN })
+    const paid = (cents: number, id = "p1") => [{ id, edge_key: EDGE, amount_cents: cents, entry_type: "payment" as const }]
+    const mixed = graphOf("pending")
+    const approved0 = () => graphOf("approved")
+    const st = topo.foldSettlementState(mixed, [])
+    const line = st.edges.find((e: any) => e.key === EDGE)
+    check("the split ($6,000) and the pending residual ($500) of one agent on one deal are ONE payment line of $6,500 — $500 of it held, $6,000 payable",
+      mixed.edges.filter((e: any) => e.leg !== "settlement_to_brokerage").length === 1 && line?.amountCents === 650_000 && line?.heldCents === 50_000 && line?.payableCents === 600_000 && line?.outstandingCents === 650_000, line)
+    const whole = pay(mixed, [], 650_000)
+    check("NEGATIVE: recording the WHOLE line ($6,500) is refused held_for_review — the residual cannot be paid before the finance review, even beside a payable split; the refusal names what is payable now",
+      whole.ok === false && /^held_for_review:/.test(whole.error) && whole.error.includes("600000¢ is payable now"), whole)
+    const oneOver = pay(mixed, [], 600_001)
+    check("NEGATIVE: one cent into the residual ($6,000.01) is refused the same way", oneOver.ok === false && /^held_for_review:/.test(oneOver.error), oneOver)
+    const split = pay(mixed, [], 600_000)
+    check("POSITIVE: the payable split ($6,000) is admitted on the shared line", split.ok === true, split)
+    const afterSplit = pay(mixed, paid(600_000), 50_000)
+    const stAfter = topo.foldSettlementState(mixed, paid(600_000))
+    const obl = (st2: any, k: string) => st2.obligations.find((o: any) => o.key === k)
+    check("NEGATIVE: once the split is paid, what is left on the line is ONLY the held residual — a further payment is refused held_for_review, and the residual reads held with NOTHING paid",
+      afterSplit.ok === false && /^held_for_review:/.test(afterSplit.error) && stAfter.edges.find((e: any) => e.key === EDGE)?.payableCents === 0
+      && obl(stAfter, "dist:d-res")?.status === "held_for_review" && obl(stAfter, "dist:d-res")?.paidCents === 0, { afterSplit, res: obl(stAfter, "dist:d-res") })
+    const stHalf = topo.foldSettlementState(mixed, paid(300_000))
+    check("POSITIVE: the money recorded on a shared line discharges what is PAYABLE first — the split reads PAID ($6,000 of $6,000) once its own money is paid, not 'partially paid' until the residual is reviewed; half of it reads partially paid ($3,000) with the residual still at $0",
+      obl(stAfter, "dist:d-split")?.status === "paid" && obl(stAfter, "dist:d-split")?.paidCents === 600_000
+      && obl(stHalf, "dist:d-split")?.status === "partially_paid" && obl(stHalf, "dist:d-split")?.paidCents === 300_000 && obl(stHalf, "dist:d-res")?.paidCents === 0,
+      { paid: obl(stAfter, "dist:d-split"), half: obl(stHalf, "dist:d-split") })
+    const stClean = topo.foldSettlementState(approved0(), paid(325_000))
+    check("CONTROL: with nothing held the fold is unchanged — half of a $6,500 line is shared pro rata ($3,000 + $250) and the whole line pays both",
+      obl(stClean, "dist:d-split")?.paidCents === 300_000 && obl(stClean, "dist:d-res")?.paidCents === 25_000
+      && topo.foldSettlementState(approved0(), paid(650_000)).obligations.every((o: any) => o.status === "paid"), stClean.obligations.map((o: any) => [o.key, o.paidCents, o.status]))
+    const approved = graphOf("approved")
+    const afterReview = pay(approved, paid(600_000), 50_000)
+    check("POSITIVE: after the finance review approves the residual, the same $500 is admitted (the hold is the review's, not the line's)", afterReview.ok === true && topo.foldSettlementState(approved, []).edges.find((e: any) => e.key === EDGE)?.heldCents === 0, afterReview)
+    const alone = pay(graphOf("pending", false), [], 50_000)
+    check("the residual on a line of its OWN is still refused held_for_review (the rule as it stood)", alone.ok === false && /^held_for_review:/.test(alone.error), alone)
+    const over = pay(approved, [], 650_001)
+    check("CONTROL: with nothing held, more than the line is still refused as exceeds_outstanding (the two refusals stay distinct) and the whole line is admitted",
+      over.ok === false && /^exceeds_outstanding:/.test(over.error) && pay(approved, [], 650_000).ok === true, over)
+    // POSITIVE CONTROL — the rule as it was written ("every obligation on the line is held") admits the whole mixed line.
+    const everyHeld = (g: any) => (g.edges.find((e: any) => e.key === EDGE)?.obligationKeys ?? []).every((k: string) => g.obligations.find((o: any) => o.key === k)?.held)
+    check("POSITIVE CONTROL: the old question ('is EVERY obligation on this line held?') answers NO for the shared line and YES only for the residual alone — which is why it admitted the residual beside a split",
+      everyHeld(mixed) === false && everyHeld(graphOf("pending", false)) === true)
+    const view = stripComments(raw("lib/commission/settlement-ledger.ts"))
+    check("the finance screen offers 'Record payment' only while something on the line is payable, and prefills the payable amount (never the held residual)",
+      /viewerMayRecord:[^\n]*e\.payableCents > 0/.test(view) && /amount: \(e\.payableCents \/ 100\)/.test(stripComments(raw("app/dashboard/financials/components/settlement-responsibility-card.tsx"))))
+  }
+
   // ══ one calculator ══════════════════════════════════════════════════════════════════════════════════════════════════════
   section("ONE CALCULATOR — the settlement modules read the waterfall's output and price nothing")
   if (LANE) {

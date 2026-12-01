@@ -108,9 +108,9 @@ export function SettlementResponsibilityCard({ title = "Commission settlement �
             <div className="space-y-1">
               {row.edges.filter((e) => e.leg !== "settlement_to_brokerage").map((e) => (
                 <div key={e.key} className="flex flex-wrap items-center gap-2">
-                  <span>{e.payer} → {e.payee}: {usd(e.amountCents)} ({usd(e.outstandingCents)} still to send)</span>
+                  <span>{e.payer} → {e.payee}: {usd(e.amountCents)} ({usd(e.outstandingCents)} still to send{e.heldCents > 0 && e.outstandingCents > 0 ? `; ${usd(Math.min(e.heldCents, e.outstandingCents))} of it awaits finance review and cannot be recorded yet` : ""})</span>
                   {e.viewerMayRecord ? (
-                    <Button size="sm" variant="outline" disabled={pending} onClick={() => setForm({ tx: row.transactionId, edge: e.key, amount: (e.outstandingCents / 100).toFixed(2), method: "ach", paidOn: new Date().toISOString().slice(0, 10), reference: "", proof: "" })}>Record payment</Button>
+                    <Button size="sm" variant="outline" disabled={pending} onClick={() => setForm({ tx: row.transactionId, edge: e.key, amount: (e.payableCents / 100).toFixed(2), method: "ach", paidOn: new Date().toISOString().slice(0, 10), reference: "", proof: "" })}>Record payment</Button>
                   ) : null}
                 </div>
               ))}

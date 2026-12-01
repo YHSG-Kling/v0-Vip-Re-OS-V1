@@ -641,7 +641,8 @@ export interface SettlementViewRow {
   /** What is owed and to whom — only lines this viewer may see. */
   obligations: Array<{ key: string; payee: string; payeeIsViewer: boolean; amountCents: number; payer: string; route: "direct" | "via_team"; status: string; taxRecord: string }>
   /** Who must pay whom — only edges this viewer may see. */
-  edges: Array<{ key: string; leg: string; payer: string; payee: string; amountCents: number; paidCents: number; outstandingCents: number; status: string; viewerMayRecord: boolean }>
+  /** `heldCents` is the part of a line that is a residual awaiting the finance review; `payableCents` is what may be recorded now. */
+  edges: Array<{ key: string; leg: string; payer: string; payee: string; amountCents: number; paidCents: number; outstandingCents: number; heldCents: number; payableCents: number; status: string; viewerMayRecord: boolean }>
   /** The recorded payments on the visible edges (attested external payments; reversals are their own rows). */
   payments: Array<{ id: string; edgeKey: string; amountCents: number; entryType: string; method: string | null; paidOn: string | null; reference: string | null; verificationStatus: string | null; reversed: boolean }>
   findings: string[]
@@ -729,8 +730,9 @@ export async function settlementViewFor(
         taxRecord: TAX_RESPONSIBILITY_LABEL[o.taxTeamId ? (s.taxByTeam[o.taxTeamId] ?? "not_recorded") : "not_recorded"],
       })),
       edges: edges.map((e) => ({
-        key: e.key, leg: e.leg, payer: label(e.payer), payee: label(e.payee), amountCents: e.amountCents, paidCents: e.paidCents, outstandingCents: e.outstandingCents, status: e.status,
-        viewerMayRecord: e.leg !== "settlement_to_brokerage" && e.status !== "paid" && (e.payer.type === "brokerage" ? actor.financeAdmin : !!e.payer.id && actor.ledTeamIds.includes(e.payer.id)),
+        key: e.key, leg: e.leg, payer: label(e.payer), payee: label(e.payee), amountCents: e.amountCents, paidCents: e.paidCents, outstandingCents: e.outstandingCents, heldCents: e.heldCents, payableCents: e.payableCents, status: e.status,
+        // Nothing to record while all that is left on the line is held for the finance review (the door refuses it; the button would only lead there).
+        viewerMayRecord: e.leg !== "settlement_to_brokerage" && e.status !== "paid" && e.payableCents > 0 && (e.payer.type === "brokerage" ? actor.financeAdmin : !!e.payer.id && actor.ledTeamIds.includes(e.payer.id)),
       })),
       payments: s.payments.filter((p) => edges.some((e) => e.key === p.edge_key)).map((p) => {
         const r = p as SettlementPaymentRow & { method?: string | null; paid_on?: string | null; verification_status?: string | null }

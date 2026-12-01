@@ -457,7 +457,16 @@ export interface SettlementPaymentRow {
 export type EdgeStatus = "unpaid" | "partially_paid" | "paid"
 export type ObligationStatus = "held_for_review" | "unpaid" | "partially_paid" | "with_team_agent_unpaid" | "paid"
 
-export interface EdgeState extends SettlementEdge { paidCents: number; outstandingCents: number; status: EdgeStatus }
+export interface EdgeState extends SettlementEdge {
+  paidCents: number
+  outstandingCents: number
+  /** The part of this line that is a RESIDUAL still awaiting the finance review: owed, but not yet payable. A payee's own split and
+   *  their residual on the same deal share ONE payment line, so a line can be partly held. */
+  heldCents: number
+  /** What may be recorded as paid NOW: what is outstanding minus what is held (never below zero). */
+  payableCents: number
+  status: EdgeStatus
+}
 export interface ObligationState extends Obligation { paidCents: number; status: ObligationStatus; payer: Party }
 
 /** PURE — net cents recorded on each edge (payments minus reversals). */
@@ -480,22 +489,32 @@ export function foldSettlementState(g: SettlementGraph, payments: readonly Settl
     g.obligations.filter((o) => o.postedPaid && o.route === "direct" && (byObligation.get(o.key) ?? []).every((e) => !net.has(e.key))).map((o) => o.key),
   )
   const edges: EdgeState[] = g.edges.map((e): EdgeState => {
-    if (e.leg === "settlement_to_brokerage") return { ...e, paidCents: 0, outstandingCents: e.amountCents, status: "unpaid" as EdgeStatus }
+    if (e.leg === "settlement_to_brokerage") return { ...e, paidCents: 0, outstandingCents: e.amountCents, heldCents: 0, payableCents: 0, status: "unpaid" as EdgeStatus }
     const legacy = e.obligationKeys.filter((k) => legacyPaid.has(k)).reduce((s, k) => s + (g.obligations.find((o) => o.key === k)?.amountCents ?? 0), 0)
     const paid = Math.min(e.amountCents, (net.get(e.key) ?? 0) + legacy)
     const outstanding = e.amountCents - paid
-    return { ...e, paidCents: paid, outstandingCents: outstanding, status: outstanding <= 0 ? "paid" : paid > 0 ? "partially_paid" : "unpaid" }
+    // What this line carries that is HELD (a residual awaiting the finance review) is owed but not payable — whether the line carries
+    // only that residual or also something payable (the same payee's own split on the same deal lands on the same line).
+    const held = e.obligationKeys.reduce((s, k) => { const o = g.obligations.find((x) => x.key === k); return s + (o?.held ? Math.max(0, o.amountCents) : 0) }, 0)
+    return { ...e, paidCents: paid, outstandingCents: outstanding, heldCents: held, payableCents: Math.max(0, outstanding - held), status: outstanding <= 0 ? "paid" : paid > 0 ? "partially_paid" : "unpaid" }
   })
   const edgeState = new Map(edges.map((e): [string, EdgeState] => [e.key, e]))
   const obligations: ObligationState[] = g.obligations.map((o): ObligationState => {
     const legs = (byObligation.get(o.key) ?? []).map((e) => edgeState.get(e.key)!)
     const final = legs.find((e) => e.leg !== "brokerage_to_team" || o.payee.type === "team") ?? legs[0]
     const toTeam = legs.find((e) => e.leg === "brokerage_to_team" && o.payee.type !== "team")
-    const finalShare = final ? (final.amountCents === 0 ? 0 : Math.round((final.paidCents * o.amountCents) / final.amountCents)) : 0
-    const paidCents = final?.status === "paid" ? o.amountCents : Math.min(o.amountCents, finalShare)
+    // A line's recorded money discharges what is PAYABLE on it first: a held residual takes none of it until its review releases it
+    // (admitSettlementPayment refuses to record it). So a payee's own split reads paid when ITS money is paid — never "partially
+    // paid" until a residual that happens to share the line is reviewed — and the held residual reads nothing paid.
+    const payablePool = final ? final.amountCents - final.heldCents : 0
+    const pool = o.held ? (final?.heldCents ?? 0) : payablePool
+    const paidIntoPool = !final ? 0 : o.held ? Math.max(0, final.paidCents - payablePool) : Math.min(final.paidCents, payablePool)
+    const settled = !!final && (final.status === "paid" || (!o.held && pool > 0 && paidIntoPool >= pool))
+    const finalShare = pool <= 0 ? 0 : Math.round((paidIntoPool * o.amountCents) / pool)
+    const paidCents = settled ? o.amountCents : Math.min(o.amountCents, finalShare)
     let status: ObligationStatus
     if (o.held) status = "held_for_review"
-    else if (final?.status === "paid") status = "paid"
+    else if (settled) status = "paid"
     else if (toTeam && toTeam.status === "paid") status = "with_team_agent_unpaid"
     else status = paidCents > 0 ? "partially_paid" : "unpaid"
     return { ...o, paidCents, status, payer: final?.payer ?? { type: "brokerage", id: null } }
@@ -549,10 +568,21 @@ export function admitSettlementPayment(input: {
         : "forbidden: only the lead of the paying team records the team's payment to its agent" }
     }
   }
-  const owedHeld = edge.obligationKeys.every((k) => graph.obligations.find((o) => o.key === k)?.held)
-  if (owedHeld) return { ok: false, error: "held_for_review: this line is a residual still awaiting the finance review — it is owed but not yet payable" }
+  // A RESIDUAL STILL AWAITING THE FINANCE REVIEW IS OWED BUT NOT YET PAYABLE — on a line of its own OR on a line it shares. An agent's
+  // own split and their residual on the same deal are ONE payment line (brokerage → that agent). Asking "is EVERY obligation on this
+  // line held?" refused the residual only when it stood alone: beside a payable split the whole line, residual included, could be
+  // recorded paid before the review decided it. So the question is the AMOUNT: what is payable now is the line's outstanding minus
+  // what is held (foldSettlementState payableCents).
+  if (edge.heldCents > 0 && edge.payableCents <= 0) {
+    return { ok: false, error: edge.heldCents >= edge.amountCents
+      ? "held_for_review: this line is a residual still awaiting the finance review — it is owed but not yet payable"
+      : `held_for_review: the ${edge.outstandingCents}¢ still owed on this payment line is a residual awaiting the finance review — it is owed but not yet payable` }
+  }
   if (amountCents > edge.outstandingCents) {
     return { ok: false, error: `exceeds_outstanding: ${amountCents}¢ is more than the ${edge.outstandingCents}¢ still owed on this payment line — a payment is never credited twice` }
+  }
+  if (amountCents > edge.payableCents) {
+    return { ok: false, error: `held_for_review: ${edge.heldCents}¢ of this payment line is a residual still awaiting the finance review — ${edge.payableCents}¢ is payable now; the residual is owed but not yet payable` }
   }
   const ref = (input.reference ?? "").trim()
   if (ref) {
