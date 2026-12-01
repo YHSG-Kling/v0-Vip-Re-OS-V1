@@ -1804,7 +1804,11 @@ function topLevelFns(v: Views): FnSpan[] {
     const s = m.index! + m[1].length
     let i = s + m[0].length - m[1].length
     if (m[3]) {
-      // past the parameter list, then the first `{` that is a BODY (a return-type object is followed by > | & , [ { =)
+      // past the parameter list, then the first `{` that is a BODY (a return-type object is followed by > | & , [ { = or `)`).
+      // `)` (wave 157): a return type that PARENTHESISES an intersection — `Promise<{ ok: true } | (Fail & { choices?: … })>` — closes
+      // its object type against a `)`. Without it the type literal was taken for the body, the function's span ended there, and a
+      // door that writes read as read-only and LEFT the census (scheduleDelegatedMarketingPost did, 3108 → 3107 rows). A top-level
+      // function declaration's body is never followed by `)`. Control: section G.
       let depth = 0, j = v.ids.indexOf("(", s)
       for (; j < v.ids.length; j++) { const c = v.ids[j]; if (c === "(") depth++; else if (c === ")") { depth--; if (depth === 0) break } }
       i = j + 1
@@ -1812,7 +1816,7 @@ function topLevelFns(v: Views): FnSpan[] {
         const o = v.ids.indexOf("{", i); if (o < 0) { i = -1; break }
         const close = matchBrace(v.ids, o)
         const after = v.ids.slice(close + 1).match(/^\s*(\S)/)?.[1] ?? ""
-        if (/[>|&,\[{=]/.test(after)) { i = close + 1; continue }
+        if (/[>|&,\[{=)]/.test(after)) { i = close + 1; continue }
         out.push({ name, start: s, end: close + 1, exported: !!m[2], line: lineAt(v, s) }); break
       }
     } else {
@@ -3090,6 +3094,33 @@ async function main(): Promise<void> {
 
   section("G — THE ANALYZER TELLS THE TRUTH IN BOTH DIRECTIONS (wave 155, lane 155R16): each change has a positive and a negative control")
   {
+    // G0 (wave 157) — THE BODY OF A FUNCTION WHOSE RETURN TYPE PARENTHESISES AN OBJECT TYPE. `Promise<{ ok: true } | (Fail & { choices?:
+    // … })>` closes an object type against a `)`. topLevelFns took that type literal for the body: the span ended inside the
+    // signature, the function "wrote nothing", and its door left the census as read-only (13 of 20,504 top-level function
+    // declarations in app/ lib/ components/ were truncated this way, measured 2026-12-01 — one of them a door this wave had just made).
+    const pv = views("app/actions/__os_coverage_paren_return__.ts", [
+      `"use server"`,
+      `type Fail = { success: false; error: string }`,
+      `export async function plantedParenReturn(id: string): Promise<{ success: true; id: string } | (Fail & { choices?: Array<{ id: string; name: string }> })> {`,
+      `  const { data, error } = await svc.from("social_posts").insert({ id }).select("id")`,
+      `  return error ? { success: false, error: error.message } : { success: true, id: data[0].id }`,
+      `}`,
+      `export async function plantedPlainReturn(id: string): Promise<{ success: true } | Fail> {`,
+      `  await svc.from("social_posts").update({}).eq("id", id)`,
+      `  return { success: true }`,
+      `}`,
+    ].join("\n"))!
+    const pf = topLevelFns(pv)
+    const bodyOf = (n: string) => { const f = pf.find((x) => x.name === n); return f ? pv.ids.slice(f.start, f.end) : "" }
+    check("G0 POSITIVE (newly FOUND): a function whose return type closes an object type against `)` keeps its BODY — the insert is inside its span, and its facts name the table it writes",
+      /\.insert\(/.test(bodyOf("plantedParenReturn")) && factsOfSpan("app/actions/__os_coverage_paren_return__.ts", pv, pf.find((x) => x.name === "plantedParenReturn")!.start, pf.find((x) => x.name === "plantedParenReturn")!.end).writes.has("social_posts"), bodyOf("plantedParenReturn").slice(0, 160))
+    check("G0 CONTROL: a plain `Promise<{ … } | Fail>` return type is spanned exactly as before, and the two functions do not swallow each other",
+      /\.update\(/.test(bodyOf("plantedPlainReturn")) && !/\.insert\(/.test(bodyOf("plantedPlainReturn")) && !/\.update\(/.test(bodyOf("plantedParenReturn")) && pf.length === 2, pf.map((x) => x.name).join())
+    check("G0 NEGATIVE CONTROL: the follow-set as it was (no `)`) ends that span at the type literal — no write inside it, which is how the door read as read-only",
+      (() => { const src = pv.ids; const s0 = src.indexOf("export async function plantedParenReturn"); let d = 0, j = src.indexOf("(", s0); for (; j < src.length; j++) { const c = src[j]; if (c === "(") d++; else if (c === ")") { d--; if (d === 0) break } }
+        let i = j + 1; for (;;) { const o = src.indexOf("{", i); const close = matchBrace(src, o); const after = src.slice(close + 1).match(/^\s*(\S)/)?.[1] ?? ""; if (/[>|&,\[{=]/.test(after)) { i = close + 1; continue } return !/\.insert\(/.test(src.slice(s0, close + 1)) } })())
+    check("G0 LIVE: the door that showed it is a ROW again — scheduleDelegatedMarketingPost (it queues a post) — and the door the same blindness had always hidden is a row too: generateWeeklyCoachingReport",
+      realRows.some((r) => r.id === "server_action:app/actions/marketing-studio.ts#scheduleDelegatedMarketingPost") && realRows.some((r) => r.id === "server_action:app/actions/coaching.ts#generateWeeklyCoachingReport"))
     // G1 — the log rule (G08b): one predicate for ownership AND evidence
     check("G1 POSITIVE: a log by name is a log even when rewritten (agent_action_ledger); an append-only record-suffixed table is a log — NEGATIVE: a REWRITTEN record-suffixed table (calendar_events) and a plain domain table are not",
       logTableRule("agent_action_ledger", true) && logTableRule("compliance_events", false) && !logTableRule("calendar_events", true) && !logTableRule("deals", false))

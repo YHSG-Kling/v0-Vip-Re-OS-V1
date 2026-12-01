@@ -30,7 +30,7 @@ export async function generateWeeklyCoachingReport(
   const { requireCallerTenant } = await import("@/lib/auth/require-caller")
   const caller = await requireCallerTenant(brokerageId)
   if (!caller.ok) throw new Error(caller.error)
-  const report = await runAgentCoachingForAgent(agentId, caller.brokerageId)
+  const report = await runAgentCoachingForAgent(agentId, caller.brokerageId, { actorUserId: caller.userId })
   // runAgentCoachingForAgent returns null only when the agent is unknown — surface a
   // safe, honest empty report rather than throwing (the dashboard renders its empty state).
   return (

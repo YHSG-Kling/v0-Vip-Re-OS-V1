@@ -193,6 +193,9 @@ const A = {
   AG_AGT: u("e", 2), AG_SUCC: u("e", 3), AG_X: u("e", 9),
   C1: u("c", 1), C2: u("c", 2), TX1: u("d", 1), LA1: u("f", 1), LP1: u("6", 1),
   SEC: [u("7", 0), u("7", 1), u("7", 2), u("7", 3)], DOC1: u("8", 1),
+  // The agent's ONE connected facebook Page: a delegated post names its destination (157B — the queueing door never stores an
+  // empty account), and the staff grant names the account it may publish to.
+  ACC_FB: u("3", 1),
 }
 function sponsorWorld(): MemClient {
   const sub = (id: string, b: string, over: Row = {}): Row => ({ id, brokerage_id: b, status: "active", cancel_at: null, cancelled_at: null, current_period_start: new Date(Date.parse(P) - 30 * DAY).toISOString(), current_period_end: P, trial_end: null, stripe_subscription_id: null, tier_id: null, created_at: isoAt(-90 * DAY), ...over })
@@ -222,7 +225,8 @@ function sponsorWorld(): MemClient {
     listing_presentations: [{ id: A.LP1, brokerage_id: A.B1, agent_user_id: A.AGT, contact_id: A.C2, property_address: "9 Bay Rd", presentation_type: "listing", appointment_at: isoAt(8 * DAY), delivery_approved_at: isoAt(-2 * DAY), status: "ready" }],
     presentation_sections: [section(0, "delivered", -DAY), section(1, "scheduled", DAY), section(2, "scheduled", 3 * DAY), section(3, "scheduled", 5 * DAY)],
     generated_documents: [{ id: A.DOC1, brokerage_id: A.B1, agent_id: A.AG_AGT, contact_id: A.C2, listing_id: null, document_type: "presentation_deck", blob_url: "docref://documents/x/doc1.pdf", file_name: "deck.pdf", file_size: 120_000, metadata: { artifact: artifactRecord({ principal: A.AGT, sha: "a".repeat(64), title: "9 Bay Rd listing deck", approved: true }) }, created_at: isoAt(-HOUR) }],
-    calendar_events: [], lifecycle_events: [], social_posts: [], social_media_accounts: [], marketing_assets: [], marketing_campaigns: [], listings: [],
+    calendar_events: [], lifecycle_events: [], social_posts: [], marketing_assets: [], marketing_campaigns: [], listings: [],
+    social_media_accounts: [{ id: A.ACC_FB, brokerage_id: A.B1, user_id: A.AGT, platform: "facebook", account_name: "Ann's Page", account_id: "pg-ann", is_active: true }],
     transaction_documents: [], closing_disclosure_agreement: [], deal_team_members: [], user_invitations: [],
     sequence_enrollments: [], orchestrator_tasks: [], notifications: [], agent_action_ledger: [], sponsor_conversion_offers: [], commission_distributions: [], agent_commissions: [],
     platform_credentials: [], tasks: [], transaction_tasks: [], activities: [], user_role_assignments: [], property_alerts: [], qr_codes: [], book_projects: [], agent_client_messages: [],
@@ -258,7 +262,7 @@ async function sectionA() {
   let post: Row | undefined
   if (work) {
     const agentActor = { userId: A.AGT, brokerageId: A.B1, userType: "agent" }, staffActor = { userId: A.TC, brokerageId: A.B1, userType: "tc" }
-    const g = await drive(() => work.grantAgentDelegation(mem, agentActor, { staffUserId: A.TC, principalUserId: A.AGT, kinds: ["social_post"], ops: ["prepare", "edit", "submit", "publish"] }, new Date(RUN)))
+    const g = await drive(() => work.grantAgentDelegation(mem, agentActor, { staffUserId: A.TC, principalUserId: A.AGT, kinds: ["social_post"], ops: ["prepare", "edit", "submit", "publish"], connectedAccountIds: [A.ACC_FB] }, new Date(RUN)))
     const p = await drive(() => work.prepareDelegatedAsset(mem, staffActor, { principalUserId: A.AGT, assetType: "social_post", assetName: "Just listed on Bay Rd", previewText: "Just listed on Bay Rd — tour Sunday." }, new Date(RUN)))
     const sub1 = await drive(() => work.submitDelegatedAsset(mem, staffActor, p.r?.assetId, new Date(RUN)))
     const ap = await drive(() => work.approveDelegatedAsset(mem, agentActor, p.r?.assetId, new Date(RUN)))
@@ -372,7 +376,7 @@ async function sectionB() {
   if (!work) { check("conflict (b) [ABSENT AT BASE] lib/marketing/agent-delegated-work.ts", false); return }
   const mem = bind(sponsorWorld())
   const agentActor = { userId: A.AGT, brokerageId: A.B1, userType: "agent" }, staffActor = { userId: A.TC, brokerageId: A.B1, userType: "tc" }
-  const g = await drive(() => work.grantAgentDelegation(mem, agentActor, { staffUserId: A.TC, principalUserId: A.AGT, kinds: ["social_post"], ops: ["prepare", "edit", "submit", "publish"] }, new Date(RUN)))
+  const g = await drive(() => work.grantAgentDelegation(mem, agentActor, { staffUserId: A.TC, principalUserId: A.AGT, kinds: ["social_post"], ops: ["prepare", "edit", "submit", "publish"], connectedAccountIds: [A.ACC_FB] }, new Date(RUN)))
   const p1 = await drive(() => work.prepareDelegatedAsset(mem, staffActor, { principalUserId: A.AGT, assetType: "social_post", assetName: "Open house Saturday", previewText: "Open house Saturday on Bay Rd." }, new Date(RUN)))
   await drive(() => work.submitDelegatedAsset(mem, staffActor, p1.r?.assetId, new Date(RUN)))
   await drive(() => work.approveDelegatedAsset(mem, agentActor, p1.r?.assetId, new Date(RUN)))

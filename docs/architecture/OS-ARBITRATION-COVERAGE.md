@@ -5,7 +5,7 @@
 
 ## 1. Totals (numerator / denominator)
 
-Rows: **3108** — working **2986** · partial **0** · missing **59** · owner-held **63**. Consequential rows: 2744.
+Rows: **3109** — working **2987** · partial **0** · missing **59** · owner-held **63**. Consequential rows: 2745.
 
 | population | rows / scanned |
 |---|---|
@@ -18,8 +18,8 @@ Rows: **3108** — working **2986** · partial **0** · missing **59** · owner-
 | provider_egress | 6 |
 | http | 126 |
 | webhook | 28 |
-| server_action | 1962 |
-| server_action (read-only, not rows) | 1194 |
+| server_action | 1963 |
+| server_action (read-only, not rows) | 1193 |
 | capability (catalog-only, not callable — not rows) | 48 |
 | use-server modules scanned | 679 |
 | runtime files scanned | 5527 |
@@ -34,7 +34,7 @@ Rows: **3108** — working **2986** · partial **0** · missing **59** · owner-
 | manager_signal | 328 | 328 | 0 | 0 |
 | orchestrator_event | 8 | 8 | 0 | 0 |
 | provider_egress | 6 | 6 | 0 | 0 |
-| server_action | 1962 | 1938 | 0 | 0 |
+| server_action | 1963 | 1939 | 0 | 0 |
 | webhook | 28 | 28 | 0 | 0 |
 
 Missing links across all rows: worker 82 · owner 24 · trigger 6 · evidence 2.
@@ -58,14 +58,14 @@ Missing links across all rows: worker 82 · owner 24 · trigger 6 · evidence 2.
 |---|---|---|---|---|
 | P1 platform · billing · metering | 769 | 754 | 0 | 4 |
 | P2 tenant provisioning · seats · offices · websites | 347 | 337 | 0 | 3 |
-| P3 command center · NL / voice · tasks · approvals | 735 | 720 | 0 | 14 |
+| P3 command center · NL / voice · tasks · approvals | 736 | 721 | 0 | 14 |
 | P4 raw acquisition · RawData · Raw Lead · Lead | 516 | 497 | 0 | 17 |
-| P5 prospects · contacts · portal · conversation | 902 | 884 | 0 | 7 |
+| P5 prospects · contacts · portal · conversation | 903 | 885 | 0 | 7 |
 | P6 marketing · content · channels · ads | 998 | 987 | 0 | 2 |
 | P7 listings · shopping agent · MLS / IDX | 553 | 549 | 0 | 2 |
 | P8 offers · transactions · documents · closing | 966 | 957 | 0 | 1 |
 | P9 commission · settlement · brokerage finance | 467 | 458 | 0 | 6 |
-| P10 recruiting · gamification · support · ops | 1008 | 981 | 0 | 8 |
+| P10 recruiting · gamification · support · ops | 1009 | 982 | 0 | 8 |
 
 Unclassified rows (no plane matcher): 232.
 
@@ -94,7 +94,7 @@ Unclassified rows (no plane matcher): 232.
 | Content-topic pool | 105 | 105 | 0 | 0 | `server_action:app/actions/content-intel/sources.ts#createContentSource` @ app/actions/content-intel/sources.ts:62 |
 | Brand / asset studio | 304 | 302 | 0 | 0 | `http:/api/did/agents/session/heartbeat` @ app/api/did/agents/session/heartbeat/route.ts:24 |
 | Paid advertising | 167 | 165 | 0 | 2 | `capability:app:ad_campaign_launch` @ lib/agentic-os/app-capability-registry.ts:222 |
-| Outbound channels | 1134 | 1110 | 0 | 4 | `http:/api/admin/qr-codes` @ app/api/admin/qr-codes/route.ts:41 |
+| Outbound channels | 1135 | 1111 | 0 | 4 | `http:/api/admin/qr-codes` @ app/api/admin/qr-codes/route.ts:41 |
 | Campaign bundles / Refurbish / Omnipresence | 70 | 70 | 0 | 0 | `server_action:app/actions/ai-lead-nurturing.ts#aiGenerateDripCampaign` @ app/actions/ai-lead-nurturing.ts:123 |
 | Events and community intelligence | 67 | 65 | 0 | 1 | `server_action:app/actions/open-house-automation.ts#monitorCompetingEvents` @ app/actions/open-house-automation.ts:1634 |
 | Circle learning and top producers | 10 | 10 | 0 | 0 | `server_action:app/actions/events-and-circles.ts#revokeCircleTacticAction` @ app/actions/events-and-circles.ts:153 |
@@ -153,7 +153,7 @@ Approval SLA (lib/kernel/approval-sla.ts evaluateApprovalSla, default windows): 
 
 Deterministic outbound chain (never an LLM): `autonomyGate` @ lib/providers/dispatch.ts:435 → `deconflictGate` @ lib/providers/dispatch.ts:643 → `checkSuppression` @ lib/providers/dispatch.ts:757 → `evaluateOutboundCompliance` @ lib/providers/dispatch.ts:780 → `contentSafetyBackstop` @ lib/providers/dispatch.ts:875 → `channelRefusalForRecipient` @ lib/providers/dispatch.ts:1035 → `requireConsentForVideoAvatarSource` @ lib/providers/dispatch.ts:1870.
 
-Per row: 944 rows start without a person (cron / event / signal / webhook), of which 119 carry no decision gate on their path; 63 rows hold for a human approver on the path; 2049 rows are decided by the signed-in person.
+Per row: 944 rows start without a person (cron / event / signal / webhook), of which 119 carry no decision gate on their path; 64 rows hold for a human approver on the path; 2050 rows are decided by the signed-in person.
 
 ## 6. Gap list (ranked by consequence; top 60 — the full set is the JSON)
 
