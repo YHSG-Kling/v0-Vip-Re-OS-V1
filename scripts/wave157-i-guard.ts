@@ -344,6 +344,43 @@ async function main() {
   const revRef = await drive(() => resolverMod.revokeVisitorIdentity ? resolverMod.revokeVisitorIdentity(world(G.__W157I.mem.tables, { refuse: { newsletter_subscribers: "permission denied (fixture)" } }), { brokerageId: B1, contactIds: [C_ANN], leadIds: [] }) : Promise.reject(new Error("absent")))
   check("b5 a refused statement fails the revocation closed (ok:false) and says how many records were already marked", (revRef.r as any)?.ok === false && typeof (revRef.r as any)?.optOutRecorded === "number", revRef.r ?? revRef.threw)
 
+  // b6 — A RETRY FINISHES THE JOB (found by the PR's automated review, 2026-12-01). "What the identification produced" is found
+  // THROUGH the identity edges: the first identified_at on the person's sessions dates the derived outreach, and a signal's
+  // contact_id finds its evidence. The routine used to clear those edges BEFORE it looked for the outreach, so a refusal after the
+  // unlink left the retry nothing to look through: it found no session, derived nothing, and answered ok with the automatic
+  // subscription and the identification-started sequence still active. The edges are now cleared LAST.
+  const attemptThenRetry = async (refuse: Record<string, string>) => {
+    linkedWorld()
+    G.__W157I.mem = world(G.__W157I.mem.tables, { refuse })
+    const first = await drive(() => resolverMod.revokeVisitorIdentity(G.__W157I.mem, { brokerageId: B1, contactIds: [C_ANN], leadIds: [] }))
+    const mid = JSON.parse(JSON.stringify(G.__W157I.mem.tables)) as Record<string, Row[]>
+    G.__W157I.mem = world(G.__W157I.mem.tables)
+    const retry = await drive(() => resolverMod.revokeVisitorIdentity(G.__W157I.mem, { brokerageId: B1, contactIds: [C_ANN], leadIds: [] }))
+    return { first: first.r as any, retry: retry.r as any, mid, end: T() }
+  }
+  const nl = await attemptThenRetry({ newsletter_subscribers: "permission denied (fixture)" })
+  check("W157-22 b6a: a refusal at the outreach read stops the revocation (ok:false) with the edge it still needs IN PLACE — the session keeps its identified_at; the opt-out marker is already recorded",
+    nl.first?.ok === false && !!nl.mid.website_visitors.find((r) => r.id === "wv-a")?.identified_at && nl.mid.website_visitors.find((r) => r.id === "wv-a")?.contact_id === C_ANN
+    && (nl.mid.contacts.find((r) => r.id === C_ANN)?.opt_out_channels ?? []).includes("website_tracking"), { first: nl.first, session: nl.mid.website_visitors.find((r) => r.id === "wv-a") })
+  check("W157-22 NEGATIVE b6b: the RETRY answers ok only with the derived outreach actually cancelled — the automatic subscription unsubscribed (1), the identification-started sequence unenrolled (1) — and then the edges cleared",
+    nl.retry?.ok === true && nl.retry.outreachCancelled === 1 && nl.retry.sequencesCancelled === 1
+    && nl.end.newsletter_subscribers.find((r) => r.id === "ns-auto")?.status === "unsubscribed" && nl.end.sequence_enrollments.find((r) => r.id === "en-ann-idf")?.status === "unenrolled"
+    && !nl.end.website_visitors.find((r) => r.id === "wv-a")?.contact_id && !nl.end.website_visitors.find((r) => r.id === "wv-a")?.identified_at
+    && nl.end.newsletter_subscribers.find((r) => r.id === "ns-bob")?.status === "subscribed" && nl.end.sequence_enrollments.find((r) => r.id === "en-bob-idf")?.status === "active", { retry: nl.retry })
+  const ev = await attemptThenRetry({ person_identity_evidence: "permission denied (fixture)" })
+  check("W157-22 NEGATIVE b6c: a refusal at the evidence delete leaves the SIGNAL edge in place, so the retry still finds and deletes the signal's visitor-identify evidence (and only that source's)",
+    ev.first?.ok === false && ev.mid.behavioral_signals.find((r) => r.id === "bs-a")?.contact_id === C_ANN
+    && ev.retry?.ok === true && ev.retry.evidenceDeleted === 2 && !ev.end.person_identity_evidence.some((r) => r.id === "pe-c" || r.id === "pe-s") && ev.end.person_identity_evidence.some((r) => r.id === "pe-cap")
+    && !ev.end.behavioral_signals.find((r) => r.id === "bs-a")?.contact_id && ev.retry.signalsUnlinked === 1 && ev.retry.sessionsUnlinked === 1, { first: ev.first, retry: ev.retry })
+  // CONTROL — the state the OLD order left behind after a refusal (session edges already cleared, outreach untouched): the routine
+  // answers ok, cancels nothing, and the subscription stays active. So "ok" alone is not the evidence b6b reads, and b6b cannot
+  // pass on an order that clears the edges first.
+  linkedWorld()
+  for (const r of T().website_visitors) if (r.id === "wv-a") { r.contact_id = null; r.identified_at = null }
+  const oldOrder = await drive(() => resolverMod.revokeVisitorIdentity(G.__W157I.mem, { brokerageId: B1, contactIds: [C_ANN], leadIds: [] }))
+  check("W157-22 b6d CONTROL: with the session edge already cleared the routine answers ok with 0 cancelled and the automatic subscription still active — the defect b6b exists to refuse",
+    (oldOrder.r as any)?.ok === true && (oldOrder.r as any)?.outreachCancelled === 0 && (oldOrder.r as any)?.sequencesCancelled === 0 && T().newsletter_subscribers.find((r) => r.id === "ns-auto")?.status === "subscribed", oldOrder.r)
+
   // The DSAR opt-out door, driven.
   const dsar = await load("app/actions/privacy/data-subject-requests.ts")
   const dsarWorld = (opts: Record<string, unknown> = {}) => {

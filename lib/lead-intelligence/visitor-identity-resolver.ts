@@ -239,13 +239,22 @@ export interface RevokeVisitorIdentityDeps {
  * REVOKE. In order, every statement tenant-pinned and counted (CLAUDE.md §3), any refusal stopping it (fail closed):
  *   1. the opt-out marker FIRST — WEBSITE_TRACKING_OPT_OUT on the person's records, so even if a later step is refused the
  *      resolver already refuses every new link;
- *   2. identifier-graph edges: website_visitors.contact_id / lead_id / identified_at cleared on the person's sessions,
- *      behavioral_signals.contact_id / identified cleared, and the person_identity_evidence the visitor-identify loop wrote
- *      (source 'visitor_identify') deleted;
+ *   2. the identifier-graph edges are READ (the person's sessions with the moment each was identified, their visitor signals) —
+ *      read only, nothing cleared yet;
  *   3. outreach derived from those edges, and ONLY that: the AUTOMATIC newsletter enrollment (auto_contact / auto_lead_capture /
  *      auto_lifetime) made at or after the person's first identification is set to unsubscribed — an explicit subscription is
  *      kept; and an enrollment in a sequence that STARTS on the identification event is cancelled through the existing
- *      enrollment-cancel door. The suppression list is never deleted (an opt-out adds; it never removes).
+ *      enrollment-cancel door. The suppression list is never deleted (an opt-out adds; it never removes);
+ *   4. the edges are CLEARED LAST: the person_identity_evidence the visitor-identify loop wrote (source 'visitor_identify') is
+ *      deleted, behavioral_signals.contact_id / identified cleared, then website_visitors.contact_id / lead_id / identified_at.
+ *
+ * WHY THE EDGES GO LAST (a retry must finish the job). "What the identification produced" is found THROUGH the edges: the first
+ * identified_at on the person's sessions dates the derived outreach, and a signal's contact_id finds its evidence. Clearing them
+ * first meant that a refusal in a later step left a retry with nothing to look through — it found no session, concluded nothing
+ * had been derived, and answered ok while the derived subscription and sequence stayed active. Now a refusal anywhere leaves
+ * every key it has not finished using in place, each step skips what an earlier attempt already did (an unsubscribed row is not
+ * "subscribed", a cancelled enrollment is not active), and the same call can simply be made again.
+ *
  * The session rows themselves stay as anonymous sessions (deletion of the data is the DSAR erasure's job —
  * lib/privacy/visitor-data-erasure.ts).
  */
@@ -271,7 +280,8 @@ export async function revokeVisitorIdentity(client: Client, input: RevokeVisitor
     }
   }
 
-  // 2 — the edges. The person's sessions first (and the earliest moment they were identified, for step 3).
+  // 2 — READ the edges (nothing is cleared until step 4): the person's sessions with the moment each was identified, and their
+  //     visitor signals.
   const sessions: Array<{ id: string; identified_at: string | null }> = []
   for (const [col, ids] of [["contact_id", contactIds], ["lead_id", leadIds]] as const) {
     if (ids.length === 0) continue
@@ -279,30 +289,11 @@ export async function revokeVisitorIdentity(client: Client, input: RevokeVisitor
     if (error) return stop(`website_visitors read refused: ${error.message ?? "refused"}`)
     for (const r of (data ?? []) as Array<{ id: string; identified_at: string | null }>) if (!sessions.some((s) => s.id === r.id)) sessions.push(r)
   }
-  let sessionsUnlinked = 0
-  if (sessions.length > 0) {
-    const { data, error } = await client.from("website_visitors").update({ contact_id: null, lead_id: null, identified_at: null }).eq("brokerage_id", b).in("id", sessions.map((s) => s.id)).select("id")
-    if (error) return stop(`website_visitors unlink refused: ${error.message ?? "refused"}`)
-    sessionsUnlinked = ((data ?? []) as unknown[]).length
-  }
   let signalIds: string[] = []
-  let signalsUnlinked = 0
   if (contactIds.length > 0) {
     const { data: sigs, error: sigErr } = await client.from("behavioral_signals").select("id").eq("brokerage_id", b).in("contact_id", contactIds)
     if (sigErr) return stop(`behavioral_signals read refused: ${sigErr.message ?? "refused"}`)
     signalIds = ((sigs ?? []) as Array<{ id: string }>).map((r) => r.id)
-    if (signalIds.length > 0) {
-      const { data, error } = await client.from("behavioral_signals").update({ contact_id: null, identified: false }).eq("brokerage_id", b).in("id", signalIds).select("id")
-      if (error) return stop(`behavioral_signals unlink refused: ${error.message ?? "refused"}`)
-      signalsUnlinked = ((data ?? []) as unknown[]).length
-    }
-  }
-  let evidenceDeleted = 0
-  for (const [entityType, ids] of [["contact", contactIds], ["behavioral_signal", signalIds]] as const) {
-    if (ids.length === 0) continue
-    const { data, error } = await client.from("person_identity_evidence").delete().eq("brokerage_id", b).eq("source", "visitor_identify").eq("entity_type", entityType).in("entity_id", ids).select("id")
-    if (error) return stop(`person_identity_evidence delete refused: ${error.message ?? "refused"}`)
-    evidenceDeleted += ((data ?? []) as unknown[]).length
   }
 
   // 3 — derived outreach. (a) The newsletter: automatic rows enrolled at or after the first identification — by the Contact, and
@@ -362,6 +353,29 @@ export async function revokeVisitorIdentity(client: Client, input: RevokeVisitor
         sequencesCancelled += r.unenrolled
       }
     }
+  }
+
+  // 4 — CLEAR the edges, LAST. The evidence first (it is found through the signal ids), then the signals, then the sessions — whose
+  //     identified_at dated everything above. A refusal here leaves the remaining edges in place for the retry.
+  let evidenceDeleted = 0
+  for (const [entityType, ids] of [["contact", contactIds], ["behavioral_signal", signalIds]] as const) {
+    if (ids.length === 0) continue
+    const { data, error } = await client.from("person_identity_evidence").delete().eq("brokerage_id", b).eq("source", "visitor_identify").eq("entity_type", entityType).in("entity_id", ids).select("id")
+    if (error) return stop(`person_identity_evidence delete refused: ${error.message ?? "refused"}`)
+    evidenceDeleted += ((data ?? []) as unknown[]).length
+  }
+
+  let signalsUnlinked = 0
+  if (signalIds.length > 0) {
+    const { data, error } = await client.from("behavioral_signals").update({ contact_id: null, identified: false }).eq("brokerage_id", b).in("id", signalIds).select("id")
+    if (error) return stop(`behavioral_signals unlink refused: ${error.message ?? "refused"}`)
+    signalsUnlinked = ((data ?? []) as unknown[]).length
+  }
+  let sessionsUnlinked = 0
+  if (sessions.length > 0) {
+    const { data, error } = await client.from("website_visitors").update({ contact_id: null, lead_id: null, identified_at: null }).eq("brokerage_id", b).in("id", sessions.map((s) => s.id)).select("id")
+    if (error) return stop(`website_visitors unlink refused: ${error.message ?? "refused"}`)
+    sessionsUnlinked = ((data ?? []) as unknown[]).length
   }
   return { ok: true, optOutRecorded, sessionsUnlinked, signalsUnlinked, evidenceDeleted, outreachCancelled, outreachKept, sequencesCancelled }
 }
