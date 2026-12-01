@@ -51,14 +51,14 @@
  */
 import { createHash } from "node:crypto"
 import {
-  renderPresentationPdf, renderBookPdf, loadPrintFont, printableText, formatArtifactMoney, ArtifactRenderRefused,
+  renderPresentationPdf, renderBookPdf, loadPrintFont, printableText, formatArtifactMoney, ArtifactRenderRefused, COMMISSION_NOT_ON_FILE,
   type ArtifactImage, type BookArtifactInput, type DeckComp, type DeckSlide, type PresentationArtifactInput, type RenderedArtifactPdf,
 } from "@/lib/documents/artifact-pdf"
 import {
   produceArtifact, readArtifactVersions, artifactStateOf, authorizeArtifactActor,
   type ArtifactAuthorizer, type ArtifactKind, type ArtifactRecord, type ArtifactState, type ProduceArtifactDeps,
 } from "@/lib/documents/artifact-producer"
-import { commissionOf, commissionBasisOf } from "@/lib/documents/presentation-deck"
+import { commissionOf, commissionBasisOf, netSheetCommissionLabel, marketingChannelTruth, platformName } from "@/lib/documents/presentation-deck"
 import type { ClientPdfBrand } from "@/lib/documents/client-pdf"
 
 type Db = { from: (t: string) => any; storage?: any }
@@ -90,7 +90,9 @@ export const MEETING_KIT_LABEL: Record<MeetingKitPiece, string> = {
 }
 
 /** What the commission line says when the sheet carries no basis on file — the wording lane 157R.1's calculator labels with. */
-export const COMMISSION_NOT_ON_FILE = "not on file — scenario"
+/** What the commission line says when the sheet carries no basis on file — ONE wording, defined beside the renderer
+ *  (lib/documents/artifact-pdf.ts COMMISSION_NOT_ON_FILE) so the deck slide and this kit print the same words. */
+export { COMMISSION_NOT_ON_FILE }
 
 const SOURCE_TABLE = "listing_presentations"
 const DECK_NO_RANGE = "No verified value range is on file — the deck's pricing slides would print $0, so the deck is not printed until a CMA exists."
@@ -302,66 +304,12 @@ const monthLabel = (iso: string | null | undefined): string | null => {
   return Number.isNaN(d.getTime()) ? null : d.toLocaleDateString("en-US", { year: "numeric", month: "long", timeZone: "UTC" })
 }
 
-// ─── The net sheet's commission label (printed exactly as the calculator labels it) ──────────────────────────────────────────
-
-/**
- * PURE: the commission basis a stored net-sheet row CARRIES — never one this module infers. A row with no basis on it is
- * printed "not on file — scenario", and a RATE is printed only when the row says it is on file (no percentage is ever derived
- * here by dividing the dollar figure by the price). The field names read are the calculator's (lane 157R.1 owns them). @proofSeam
- */
-export function netSheetCommissionLabel(row: Record<string, any>): { label: string; onFile: boolean; ratePct: number | null } {
-  const basis = row?.commissionBasis ?? row?.commission_basis ?? row?.commissionSource ?? row?.commission_source ?? row?.basis ?? null
-  // Lane 157R.1's calculator vocabulary (lib/calculators/engine.ts AssumptionBasis): `scenario_input` is a figure ENTERED as a
-  // labelled scenario because no term is on file; `brokerage_agreement` is the term on file. Printed in its own words.
-  if (basis === "scenario_input") return { label: "scenario input, not a contractual term", onFile: false, ratePct: null }
-  if (basis === "brokerage_agreement") { const rate = num(row?.commissionRate ?? row?.commission_rate); return { label: "on file: brokerage agreement", onFile: true, ratePct: rate == null ? null : rate <= 1 ? rate * 100 : rate } }
-  if (typeof basis === "string" && basis.trim()) {
-    const s = basis.trim()
-    const scenario = /not on file|scenario|assum|estimate/i.test(s)
-    return { label: s, onFile: !scenario && /on file|agreement|contract|profile|signed/i.test(s), ratePct: null }
-  }
-  if (basis && typeof basis === "object") {
-    const label = str(basis.label) ?? str(basis.source) ?? COMMISSION_NOT_ON_FILE
-    const onFile = basis.onFile === true || basis.on_file === true || (!/not on file|scenario/i.test(label) && /agreement|contract|profile|on file/i.test(String(basis.source ?? "")))
-    const rate = num(basis.rate ?? basis.ratePct ?? basis.rate_pct)
-    return { label, onFile, ratePct: onFile && rate != null ? (rate <= 1 ? rate * 100 : rate) : null }
-  }
-  return { label: COMMISSION_NOT_ON_FILE, onFile: false, ratePct: null }
-}
-
-// ─── Channel truth (the marketing plan claims only what is connected; never a purchased ad) ─────────────────────────────────
-
-const SOCIAL_NAMES: Record<string, RegExp> = {
-  facebook: /facebook|\bmeta\b/i, instagram: /instagram/i, linkedin: /linkedin/i, tiktok: /tiktok/i, youtube: /youtube/i, x: /\btwitter\b|\bx\.com\b|\bx \(twitter\)/i, pinterest: /pinterest/i, google_business: /google business|google my business|\bgbp\b/i,
-}
-const AD_WORDS = /\bads?\b|advertis|boost|sponsored|ppc|paid (social|search|campaign)/i
-
-/** PURE: split a plan's named channels into connected / opportunity-only, with the tenant's real connections. @proofSeam */
-export function marketingChannelTruth(plan: Record<string, any> | null, channels: MeetingKitFacts["channels"]): { connected: string[]; opportunities: string[]; adsNote: string } {
-  const digital = (Array.isArray(plan?.digitalChannels) ? plan!.digitalChannels : []).map(String).filter((x: string) => x.trim())
-  const print = new Set<string>((Array.isArray(plan?.printChannels) ? plan!.printChannels : []).map(String).filter((x: string) => x.trim()))
-  const connected: string[] = []
-  const opportunities: string[] = []
-  const platformConnected = (p: string) => channels.social.find((s) => s.platform === p || s.platform.includes(p))
-  for (const s of channels.social) connected.push(`${platformName(s.platform)}${s.accountName ? ` (${s.accountName})` : ""} — posts go out only once you approve them`)
-  if (channels.idxConnected) connected.push("IDX feed — the listing appears on the brokerage's IDX search once it is active in the MLS")
-  if (channels.publicSlug) connected.push("The agent's public web page — the listing and a tracked link point here")
-  for (const n of [...digital, ...print]) {
-    if (/^mls$/i.test(n.trim())) continue // MLS entry is the agent's own act, stated in the plan's MLS section
-    const platform = Object.entries(SOCIAL_NAMES).find(([, re]) => re.test(n))?.[0] ?? null
-    const isAd = AD_WORDS.test(n)
-    if (platform && platformConnected(platform) && !isAd) continue // already listed as connected
-    opportunities.push(`${n}${isAd ? " — an advertising opportunity only: nothing has been purchased"
-      : print.has(n) ? " — a printed piece: proposed only; nothing is ordered without your approval and a print / mail budget"
-      : platform ? " — not connected in this workspace; not claimed"
-      : " — not a connection this workspace verifies; an opportunity, not a promise"}`)
-  }
-  return { connected, opportunities, adsNote: "No advertising has been purchased for this home. Any paid ad needs your approval and an approved budget before a dollar is spent." }
-}
+// ─── The net sheet's commission label · the channel truth ────────────────────────────────────────────────────────────────────
+// MOVED (wave 157, lane 157D round 4) to lib/documents/presentation-deck.ts — the module the deck adapter AND this kit both import,
+// so the deck's marketing / net-sheet slides and the kit's documents use ONE channel truth and ONE commission wording (no cycle:
+// presentation-deck never imports this file). Re-exported here unchanged for this kit's callers and proofs.
+export { netSheetCommissionLabel, marketingChannelTruth, platformName }
 const titleCase = (s: string) => s.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())
-const PLATFORM_NAMES: Record<string, string> = { linkedin: "LinkedIn", tiktok: "TikTok", youtube: "YouTube", instagram: "Instagram", facebook: "Facebook", x: "X (Twitter)", twitter: "X (Twitter)", pinterest: "Pinterest", google_business: "Google Business Profile" }
-/** PURE: a platform's own spelling (LinkedIn, TikTok, YouTube) — never a naive title case. */
-export function platformName(p: string): string { return PLATFORM_NAMES[String(p).toLowerCase()] ?? titleCase(p) }
 
 // ─── F14: the ONE seller-facing source (brand voice + verified local market facts) ─────────────────────────────────────────
 
@@ -788,7 +736,7 @@ export async function assembleMeetingKit(input: AssembleInput, deps: MeetingKitD
     } else if (wanted.has("presentation_deck")) {
       const { produceListingPresentationDeck } = await import("@/lib/documents/presentation-deck")
       const closed = f.cma.comps.filter((c) => (c.status ?? "closed") === "closed" && c.saleDate && c.source && c.salePrice != null)
-      const r = await produceListingPresentationDeck({ brokerageId: input.brokerageId, presentationId: presId, actorUserId: input.actorUserId, actorUserType: input.actorUserType, pageSize: "slide_16x9", asManager: manager,
+      const r = await produceListingPresentationDeck({ brokerageId: input.brokerageId, presentationId: presId, actorUserId: input.actorUserId, actorUserType: input.actorUserType, pageSize: "slide_16x9", asManager: manager, channels: f.channels,
         comps: closed.map((c) => ({ address: c.address, soldDate: shortDateLabel(c.saleDate) ?? c.saleDate!, soldPrice: c.salePrice!, beds: c.beds, baths: c.baths, sqft: c.sqft, source: providerName(c.source) })) },
         { client: svc, now: deps.now, authorize, brandResolver: async () => brand, font, host: deps.host, render: async (i, o) => { const x = await renderPresentationPdf(i, o); renders.set("presentation_deck", x); return x } })
       outcomes.push(r.ok ? { piece: "presentation_deck", ok: true, state: r.state, documentId: r.documentId, reused: r.reused, reason: null, missing: r.omitted ?? [], printReady: r.record.print_ready, pageCount: r.record.page_count } : { piece: "presentation_deck", ok: false, state: /no stored slide deck/i.test(r.error) ? "missing" : r.state, documentId: null, reused: false, reason: r.error, missing: [], printReady: null, pageCount: null })
