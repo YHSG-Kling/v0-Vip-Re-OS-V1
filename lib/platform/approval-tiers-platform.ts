@@ -4,7 +4,7 @@
  *
  * WHY A SEPARATE MODULE. lib/kernel/approval-tiers.ts is the D22 table and the PURE decision, and it runs TENANT acts on the
  * existing action ledger. A platform act's decision and receipt are superadmin_audit_log rows through the platform's ONE evidence
- * door (lib/platform/staff-action-gate.ts recordPlatformEvidence), and its initiator is read through requirePlatformCapability
+ * door (recordPlatformEvidence, lib/platform/platform-evidence.ts — re-exported by staff-action-gate.ts), and its initiator is read through requirePlatformCapability
  * (lib/platform/require-capability.ts, capability-overrides.ts). Living in one module, every TENANT page that runs a tenant act
  * (the CRM page, through app/actions/communications.ts) compiled the platform staff gate it never calls. Now a tenant caller imports
  * lib/kernel/approval-tiers.ts runTenantUnderApprovalTier and reaches no platform staff module; a platform door imports this one.
@@ -22,9 +22,11 @@ import type { PlatformCapability } from "@/lib/platform/platform-staff-roster"
 
 type Db = { from: (table: string) => any }
 
-/** The record of a PLATFORM decision / receipt (superadmin_audit_log through the platform evidence door). */
+/** The record of a PLATFORM decision / receipt (superadmin_audit_log through the platform evidence door). The evidence door is
+ *  imported from its own module, never through staff-action-gate.ts: a sessionless caller (the credential-refresh cron) records
+ *  here and must not reach the module that builds the cookie client (test:sessionless-use-server-census). */
 async function recordPlatform(decision: ApprovalDecision, action: string, extra: Record<string, unknown>, client?: Db): Promise<{ ok: boolean; error?: string }> {
-  const { recordPlatformEvidence } = await import("@/lib/platform/staff-action-gate")
+  const { recordPlatformEvidence } = await import("@/lib/platform/platform-evidence")
   return recordPlatformEvidence({
     actorUserId: decision.initiator.kind === "session_user" ? decision.initiator.id : null,
     actorEmail: decision.initiator.kind === "session_user" ? null : `${decision.initiator.kind}:${decision.initiator.id ?? "-"}`,
