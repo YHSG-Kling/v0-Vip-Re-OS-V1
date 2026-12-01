@@ -1094,6 +1094,32 @@ async function main() {
       [...`await withActionLedger<T>({ action: "a.b" })\nledgeredRoutingCall({ action: "a.b.c" })\nawait (deps.ledger ?? defaultLedger)({ action: "x.y" })`.matchAll(DOORS)].length === 3)
   }
 
+  console.log("\n[isTimeoutLike — 504 is a status code, not three digits anywhere (wave 157)]")
+  {
+    // The ONE "did the provider answer?" rule. It matched a bare `504`, so a plain failure whose message merely quoted an id that
+    // contains those digits was settled `unknown` (a provider timeout) — found when test:ledger-receipts-round5, whose ids are minted
+    // per run, went red in the chain on a ghost id.
+    const { isTimeoutLike } = await import("../lib/kernel/action-ledger")
+    const timeouts = ["HTTP 504", "Request failed with status code 504", "504 Gateway Timeout", "upstream answered (504)", "status=504", "twilio error 504: no answer from carrier", "The operation timed out", "connect ETIMEDOUT 10.0.0.1:443", "socket hang up", "This operation was aborted"]
+    const failures = [
+      "No suggestion 3f504a12-7c1e-4b2a-9d3e-0a1b2c3d4e5f is visible to you to mark actioned",
+      "row e7d2b504-11aa-4c55-8f00-9d3e0a1b2c3d was not found in this brokerage",
+      "invoice 1504 was not found", "amount 5040 exceeds the cap", "contact c504 is not in this tenant", "permission denied for table tasks", "", null,
+    ]
+    check("POSITIVE: a 504 that stands alone, a timeout, a reset, an abort and a hung socket all read as 'the provider did not answer'", timeouts.every((m) => isTimeoutLike(m)), timeouts.filter((m) => !isTimeoutLike(m)).join(" | "))
+    check("NEGATIVE: a failure that merely QUOTES an id, an invoice number or an amount containing the digits 504 is NOT a timeout — nor is an empty or absent message", failures.every((m) => !isTimeoutLike(m)), failures.filter((m) => isTimeoutLike(m)).join(" | "))
+    const OLD = /timed?[\s-]?out|ETIMEDOUT|ESOCKETTIMEDOUT|ECONNRESET|AbortError|aborted|socket hang up|504|gateway timeout/i
+    const { randomUUID } = await import("node:crypto")
+    let oldHits = 0, newHits = 0
+    for (let i = 0; i < 20_000; i++) { const m = `No suggestion ${randomUUID()} is visible to you to mark actioned`; if (OLD.test(m)) oldHits++; if (isTimeoutLike(m)) newHits++ }
+    check(`POSITIVE CONTROL: the rule as it was (a bare 504) reads the quoted-id message as a timeout, and misreads ${oldHits} of 20,000 messages that carry one random id (about 0.54% expected); the rule now misreads ${newHits}`,
+      OLD.test(String(failures[0])) && oldHits > 0 && newHits === 0, `old ${oldHits} · new ${newHits}`)
+    const { stripComments } = await import("./strip-comments")
+    const { readFileSync } = await import("node:fs")
+    const copies = ["lib/social/publisher.ts", "lib/voice/twilio-outbound.ts"].map((f) => ({ f, src: stripComments(readFileSync(f, "utf8")) }))
+    check("ONE rule: the social publisher and the voice dialer settle 'unknown' by isTimeoutLike — neither keeps its own timeout regex", copies.every((c) => /isTimeoutLike\(r\.error\)/.test(c.src) && !/ETIMEDOUT\|ECONNRESET/.test(c.src)), copies.filter((c) => !/isTimeoutLike\(r\.error\)/.test(c.src) || /ETIMEDOUT\|ECONNRESET/.test(c.src)).map((c) => c.f).join())
+  }
+
   console.log("\n[blind spots]")
   console.log("  · policy_ref (102D): the version is read per ledger row from tenant_policy_versions (one extra read per claim); dispatch names the posture key, not the authority rung it also consulted (that rides the same managed_agents row); the direct-mail bandit names no policy until its 102C kill switch key lands; a human-approved send names no tenant policy")
   console.log("  · lifecycle_events inserters NOT moved are NAMED with their reasons in section 13 (payload/processed writers, injected-client audits, the transition writer, an entity-less row). The finder sees only the literal .from(\"lifecycle_events\").insert( shape — a table-name constant or a single-quoted literal is invisible to it")

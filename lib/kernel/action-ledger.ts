@@ -249,9 +249,17 @@ function actionIdempotencyKey(k: {
 }
 
 /** A provider that did not answer — the message may or may not have left. Never retried blindly. Exported (wave 157, 157O.1) so
- *  the addendum send reads "unknown" by THIS rule, not a second regex. */
+ *  the addendum send reads "unknown" by THIS rule, not a second regex — and the social publisher and the voice dialer, which each
+ *  carried their own shorter copy, read it here too (lib/social/publisher.ts, lib/voice/twilio-outbound.ts).
+ *
+ *  504 IS A STATUS CODE, NOT THREE DIGITS ANYWHERE. The rule used to match a bare `504`, so a plain failure whose message merely
+ *  QUOTES an id — "No suggestion 3f504a12-… is visible to you" — was settled `unknown` (provider timeout) instead of `failed`:
+ *  0.54% of messages carrying one random UUID (22 three-digit windows of 4,096). An `unknown` outcome is reconciled with the
+ *  provider before any retry, so the misreading costs a person a reconciliation that has nothing to reconcile. The digits now
+ *  count only when they stand alone — not inside a longer run of letters or digits ("HTTP 504", "(504)", "status: 504" — never
+ *  "3f504a", "1504" or "5040"). Controls: scripts/action-ledger-guard.ts. */
 export function isTimeoutLike(message: string | null | undefined): boolean {
-  return !!message && /timed?[\s-]?out|ETIMEDOUT|ESOCKETTIMEDOUT|ECONNRESET|AbortError|aborted|socket hang up|504|gateway timeout/i.test(message)
+  return !!message && /timed?[\s-]?out|ETIMEDOUT|ESOCKETTIMEDOUT|ECONNRESET|AbortError|aborted|socket hang up|(?<![0-9a-z])504(?![0-9a-z])|gateway timeout/i.test(message)
 }
 
 /** Error codes that mean "m687 is not applied yet" — degrade, do not fail. */

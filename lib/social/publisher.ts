@@ -9,7 +9,7 @@
 
 import { callConnector, type GatewayAuth } from "@/lib/agentic-os/connector-gateway"
 import { graphPost } from "@/lib/providers/meta/client"
-import { withActionLedger, type ActionReasonCode, type LedgerClient } from "@/lib/kernel/action-ledger"
+import { withActionLedger, isTimeoutLike, type ActionReasonCode, type LedgerClient } from "@/lib/kernel/action-ledger"
 
 /** One social POST through the gateway. Returns the gateway result; callers map the provider shape. */
 function socialPost(connector: string, baseUrl: string, path: string, body: unknown, auth: GatewayAuth, headers?: Record<string, string>) {
@@ -62,7 +62,8 @@ export interface SocialPublishLedger {
   detail?: Record<string, unknown> | null
 }
 
-const TIMEOUT_LIKE = /timed?[\s-]?out|ETIMEDOUT|ECONNRESET|504/i
+// TOMBSTONE (CLAUDE.md §1.1, wave 157): `TIMEOUT_LIKE`, a shorter copy of the ledger's "did the provider answer?" rule, stood here
+// (and matched a bare `504` inside any id the error quoted). The survivor is lib/kernel/action-ledger.ts isTimeoutLike.
 
 export async function publishToSocialPlatform(
   platform: string,
@@ -114,7 +115,7 @@ export function ledgerSocialPublish(
   }, publish, {
     settle: (r) => r.success
       ? { status: "executed", outcome: "published", provider: platform, providerRef: r.externalPostId ?? null, costUsd: 0 }
-      : { status: TIMEOUT_LIKE.test(r.error ?? "") ? "unknown" : "failed", outcome: "publish_failed", provider: platform, error: r.error ?? null },
+      : { status: isTimeoutLike(r.error) ? "unknown" : "failed", outcome: "publish_failed", provider: platform, error: r.error ?? null },
     replay: (claim) => claim.kind === "replay"
       ? { success: true, externalPostId: claim.entry.provider_ref ?? undefined, platform }
       : { success: false, platform, error: claim.kind === "refused" ? claim.error : `publish ${claim.kind === "unknown" ? "outcome unknown — not re-posted; reconcile it first" : "already in flight"}` },
