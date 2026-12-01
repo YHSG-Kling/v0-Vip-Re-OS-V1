@@ -38,7 +38,7 @@ Distinct; no state implies another. Wave 157 tightened three rules (lane 157L):
 <!-- release-states:start -->
 | State | Status | Date | Origin | Reader | Evidence |
 |---|---|---|---|---|---|
-| CODE GREEN | NOT MET | 2026-12-01 | ci | integrator | pending: this row is written MET only after the chain prints its green exit line on the commit that holds this sheet and CI finishes green on that same commit; until then nothing is certified. The pre-wave head 968ce599 was certified by guards run 46426984167 and build run 46426984181, which is the PRE-WAVE tree, not this wave's. |
+| CODE GREEN | MET | 2026-12-01 | ci | integrator | head 37d3bb83fa51b38f10f205ab1b6fd227a3343fd5: guards run 46647984982 green, both halves and the verdict (the push-event guards run 46647976811 is green as well); build run 46647985033 green, next-build success; chain log final line GUARD_EXIT=0 (all 1,050 steps, 2026-12-01 11:30 to 12:37 UTC, working tree clean afterwards). Only this sheet has changed since that commit. |
 | SECURITY READBACK GREEN | NOT MET | 2026-11-30 | live_read | Wave 157 integrator | read 2026-11-30 22:00:17 UTC on hrvaqgvukzxfskkcrwbt: five private buckets open, listing-media 0 RESTRICTIVE, §R.6 not applied, 4 seed seats unlinked — unchanged since 2026-11-25 |
 | LEGAL/LICENSING READY | NOT MET | — | — | — | no counsel sign-off and no provider license or contract recorded |
 | PREVIEW LIVE VERIFIED | NOT MET | — | — | — | no deployment exists; the owner-approved manual E2E has not run |
