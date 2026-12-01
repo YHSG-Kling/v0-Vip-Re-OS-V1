@@ -475,6 +475,20 @@ export async function fulfillExportRequestAction(requestId: string): Promise<
   noteFailure("showings", showings.error)
   noteFailure("contact_consent_events", consents.error)
 
+  // WAVE 157 (integration) — THE SUBJECT'S OWN PRIVACY EVIDENCE AND VOICE CONSENTS. privacy_acceptances (m1066 / m1185: which
+  // notice version was shown, acknowledged, consented to or revoked — with the time, the address and browser it came from, the
+  // text, and who recorded it) and agent_voice_consents (m1125: the consent under which this person's cloned voice may speak)
+  // are records ABOUT this person, and the export left them out: it told the subject "this is everything" while it was not.
+  // Whole rows on purpose (the completeness rule further down). A refused read aborts the export like every other source.
+  const subjectUserId: string | null = (user.data as { id?: string } | null)?.id ?? null
+  const privacyEvidence = await svc.from("privacy_acceptances").select("*").eq("brokerage_id", req.brokerage_id)
+    .or(`contact_id.in.(${idList})${subjectUserId ? `,user_id.eq.${subjectUserId}` : ""}`)
+  noteFailure("privacy_acceptances", privacyEvidence.error)
+  const voiceConsents = subjectUserId
+    ? await svc.from("agent_voice_consents").select("*").eq("brokerage_id", req.brokerage_id).eq("consented_by_user_id", subjectUserId)
+    : { data: [] as Array<Record<string, unknown>>, error: null }
+  noteFailure("agent_voice_consents", voiceConsents.error)
+
   // THE SUBJECT'S PROTECTED / SENSITIVE ATTRIBUTES (wave 147, lane 147A — owner ruling 2 + the right to know). The segregated
   // research store (m864) holds vendor-modeled protected fields about this person; a right-to-know export that omitted them
   // would tell the subject "this is everything" while it is not. Read through THE purpose-gated reader (purpose
@@ -563,6 +577,10 @@ export async function fulfillExportRequestAction(requestId: string): Promise<
     offers:              offers.data ?? [],
     showings:            showings.data ?? [],
     consent_history:     consents.data ?? [],
+    // Wave 157: every privacy notice shown to, acknowledged by, consented to or revoked by the subject, and the consents
+    // under which their cloned voice may be used — each row as stored (time, version, where it came from, who recorded it).
+    privacy_evidence:    privacyEvidence.data ?? [],
+    voice_consents:      voiceConsents.data ?? [],
     // Wave 147 (147A): every protected / sensitive attribute held about the subject, each with its source, date, basis and the
     // rights it is held under — vendor-MODELED values are labelled as such, never presented as facts about the person.
     protected_attributes: protectedAttributes,

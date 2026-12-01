@@ -106,13 +106,14 @@ Nothing in the product or these documents may announce the OS as releasable whil
 - **Rollback:** §I Rollback A (restores exactly what A linked) or B (`status = 'active'`). Neither deletes anything.
 - **Unblocks:** obligation O2; part of SECURITY READBACK GREEN.
 
-## Step 5 — this wave's migrations (applied by the integrator on 2026-11-30 and read back; the owner re-reads)
+## Step 5 — this wave's migrations (applied by the integrator on 2026-11-30 and 2026-12-01 and read back; the owner re-reads)
 
 - **Category:** this wave's migrations
-- **Live today (read 2026-11-30, database clock UTC, project `hrvaqgvukzxfskkcrwbt`):** the five Wave 157 migrations below are
+- **Live today (read 2026-11-30, database clock UTC, project `hrvaqgvukzxfskkcrwbt`):** the six Wave 157 migrations below are
   **APPLIED** — applied by the integrator through the Supabase MCP and read back by the integrator in the same session. 811
   public tables (808 before the wave). Last recorded migration before the wave: 20261125182138.
-- **Who:** applied by the integrator; re-read by the owner. All five are ADDITIVE or narrowing; none touches `storage.*` or
+- **Who:** applied by the integrator; re-read by the owner. All six are ADDITIVE, narrowing or (m1190) the removal of one
+  leftover NOT NULL on an empty table; none touches `storage.*` or
   a table the integrator's role does not own. `m1180` changes an existing policy on an existing table, which the lane first
   listed as owner SQL; the integrator applied it after reading the live policy (same user types as before, narrowed only;
   the table held 0 rows; precedent: m781, a change to this same policy applied by the integrator on 2026-10-19). **The
@@ -121,8 +122,8 @@ Nothing in the product or these documents may announce the OS as releasable whil
   existed; `commission_distributions` had 26 columns, 0 rows and no `team_line_role`; `privacy_acceptances` had 11 columns and
   0 rows; the `platform_contract_templates` CHECK admitted `subscription_agreement` only; `bba_tenant_write` admitted
   broker / broker_admin / admin / team_lead / agent tenant-wide and `buyer_broker_agreements` held 0 rows.
-- **Do:** nothing remains to apply. The owner re-reads the five results below on the live project and confirms or rolls
-  back `m1180`. What was applied, in this order, each file verbatim from `supabase/migrations/`:
+- **Do:** nothing remains to apply. The owner re-reads the six results below on the live project and confirms or rolls
+  back `m1180` and `m1190`. What was applied, in this order, each file verbatim from `supabase/migrations/`:
   - `m1115-sponsor-conversion-offers.sql` — recorded as 20261130224609 — the table `sponsor_conversion_offers` (D13
     sponsored-seat conversion offers);
   - `m1120-commission-settlement-payments-attested-payer-to-payee-ledger.sql` — 20261130224643 — the table
@@ -133,7 +134,13 @@ Nothing in the product or these documents may announce the OS as releasable whil
     `buyer_broker_agreements` (D10);
   - `m1185-privacy-notice-evidence-shown-acknowledged-consented-revoked.sql` — 20261130225359 — the evidence columns on
     `privacy_acceptances` (shown / acknowledged / consented / revoked) and the `platform_contract_templates` vocabulary admitting
-    `privacy_notice`.
+    `privacy_notice`;
+  - `m1190-an-idx-interaction-row-is-keyed-by-a-lead-or-a-contact-so-lead-id-is-optional.sql` — 20261201004132 —
+    `lead_idx_property_interactions.lead_id` may be empty. Found at integration by reading the live table: the column was
+    required while the table's own rule (`lead_idx_property_interactions_one_entity`) says a row carries a lead OR a contact,
+    so the external-activity door's contact-keyed row would have been refused every time. Before (2026-12-01 00:40:58): 0
+    rows, `lead_id` required. After (00:41:37): 0 rows, `lead_id` optional, the one-entity rule unchanged, 5 constraints, 1
+    policy. **The owner should confirm this reading or run its rollback** (valid while no contact-keyed row exists).
 - **After:** (read back 22:47:12, 22:50:40, 22:54:10) the three new tables are present with row security on (21 / 25 / 12
   columns, 0 rows each); `sponsor_conversion_offers_select` admits the platform admin or the subject user and has no payer
   clause; `commission_settlement_payments` has a tenant SELECT policy, a service-role policy and its append-only trigger;
@@ -148,7 +155,7 @@ Nothing in the product or these documents may announce the OS as releasable whil
   policy text).
 - **Unblocks:** the doors that write and read the new tables: sponsored-seat conversion (m1115), commission settlement
   records (m1120), voice-clone use (m1125), the buyer-agreement write rule (m1180), the privacy-notice acceptance writer
-  (m1185). Applying a migration is not a release state: SECURITY READBACK GREEN is judged by Steps 1–4.
+  (m1185), the external-activity evidence row (m1190). Applying a migration is not a release state: SECURITY READBACK GREEN is judged by Steps 1–4.
 
 ## Step 6 — `SECRETS_ENCRYPTION_KEY`
 

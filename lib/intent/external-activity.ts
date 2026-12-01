@@ -373,7 +373,8 @@ async function writeContactActivityRow(svc: Svc, e: ExternalActivityEvent, broke
   const { data, error } = await svc.from("lead_idx_property_interactions").insert({
     contact_id: contactId, brokerage_id: brokerageId, mls_number: e.activity.mlsNumber ?? null, property_address: e.activity.propertyAddress ?? null,
     property_details: e.activity.details ?? null, interaction_type: e.activity.kind,
-    requested_showing: false, saved: e.activity.kind === "listing_saved", shared: false,
+    // `shared` is left to its column default (false): no admitted activity kind is a share, and a write nobody reads is noise.
+    requested_showing: false, saved: e.activity.kind === "listing_saved",
     interaction_metadata: { provenance: { evidence_digest: ev.evidence_digest, provider: ev.provider, source_record_id: ev.source_record_id, confidence: ev.confidence, freshness: ev.freshness, fetched_at: ev.fetched_at, consent_rights: ev.consent_rights } },
     occurred_at: ev.observed_at,
   }).select("id").single()
