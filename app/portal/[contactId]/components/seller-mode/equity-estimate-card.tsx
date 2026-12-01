@@ -131,6 +131,10 @@ export function EquityEstimateCard({
         {est.mortgageKnown && scenarios.some((s) => s.netProceeds !== null) && (
           <div>
             <p className="text-xs font-medium text-muted-foreground mb-1.5">What if you…</p>
+            {/* D02: no commission rate is invented — when none is on file every net below excludes commission, and says so. */}
+            {scenarios.some((s) => !s.commissionIncluded) && (
+              <p className="text-[10px] text-muted-foreground mb-1.5">Commission not included — no rate is on file yet.</p>
+            )}
             <div className="space-y-1">
               {scenarios.filter((s) => s.netProceeds !== null).map((s) => {
                 // WHICH ONE ACTUALLY NETS MOST (wave 26). The list rendered flat,
