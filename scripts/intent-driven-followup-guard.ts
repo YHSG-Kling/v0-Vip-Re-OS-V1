@@ -506,7 +506,7 @@ async function sections4to7(c: Ctx): Promise<void> {
         const readiness = await posture.getBrokerageProviderReadiness(world() as never, B)
         const sg = readiness.rows.find((r) => r.provider === "sendgrid")
         check("D1b DISPLAY TRUTH: this tenant's saved, unconfirmed e-mail credential reads `saved_unverified` and is NOT ready — never Connected",
-          sg?.state === "saved_unverified" && sg?.ready === false, sg)
+          sg?.state === "saved_unverified" && sg?.ready === false, JSON.stringify(sg ?? null))
         // CONTROL — the pre-check can still say no: the same person and the same due moment in a tenant with NO credential at all.
         // (Another brokerage id: the tenant-level readiness is memoised per brokerage for a minute in a warm process.)
         const B2 = "b-no-credential"
@@ -516,7 +516,7 @@ async function sections4to7(c: Ctx): Promise<void> {
         reset()
         const none = await conduct(bare, mkDeps(choose("communication")))
         check("D1b CONTROL: with NO e-mail credential and no platform key the channel is not offered — the model's `communication` is refused and nothing is sent",
-          none.scanned === 1 && none.sent === 0 && rec.sends.length === 0, none)
+          none.scanned === 1 && none.sent === 0 && rec.sends.length === 0, JSON.stringify(none))
       } finally {
         for (const [v, val] of held) { if (val === undefined) delete process.env[v]; else process.env[v] = val }
       }

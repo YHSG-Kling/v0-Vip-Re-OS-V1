@@ -557,7 +557,7 @@ async function sectionE() {
   const pub = await drive(() => art.recordArtifactDelivery({ brokerageId: B, documentId: A.DOC1, channel: "lead_magnet", receipt: "lm:1", recipient: `contact:${C2}`, door: "email:test", actorUserId: AGT }, { client: mem }))
   check("PRIVACY · private client material is never recorded onto a public channel (lead magnet / web)", pub.r?.ok === false && /Private client material/.test(String(pub.r?.error)), pub.r)
   // The ONE attribution over the rows the doors wrote: an appointment AFTER the delivery credits the delivery; no extrapolation.
-  const rows = T("agent_action_ledger").map((r) => ({ ...r, reason_code: r.reason_code ?? "HUMAN_REQUESTED", created_at: r.created_at ?? isoAt(HOUR) }))
+  const rows: Row[] = T("agent_action_ledger").map((r: Row) => ({ ...r, reason_code: r.reason_code ?? "HUMAN_REQUESTED", created_at: r.created_at ?? isoAt(HOUR) }))
   const outcome = { ref: `appointment:listing:${A.LP1}`, kind: "appointment", brokerageId: B, subjectIds: [C2], at: isoAt(2 * DAY), revenueCents: 0 }
   const attr = roi.attributeOutcomesToLedger([outcome], rows)
   const credited = attr.credits.filter((c: Row) => c.model === "last_touch")
