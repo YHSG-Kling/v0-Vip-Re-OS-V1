@@ -1875,6 +1875,8 @@ export interface ListingAppointmentChangeResult {
   runsCancelled: number
   /** agent_action_ledger row recording a withdrawal (cancel / supersede), when the ledger took it. */
   receiptId?: string | null
+  /** The withdrawal itself happened, but its receipt was not written — and why (157X1). */
+  receiptError?: string
   error?: string
 }
 
@@ -1958,6 +1960,9 @@ export async function handleListingAppointmentChanged(
 
   // THE LOGGED CANCELLATION (wave 157 round 2): one receipt per booking and change, written WHEN the door acts.
   const actor = params.actor ?? { type: "system" as const }
+  // A REFUSED receipt claim is not a replay of an earlier withdrawal (157X1): the parts are still withdrawn (the safe direction —
+  // the seller's drip must stop), but the result says no receipt was written and why.
+  const receiptClaim: { refused: string | null } = { refused: null }
   try {
     const { withActionLedger } = await import("@/lib/kernel/action-ledger")
     const result = await withActionLedger<ListingAppointmentChangeResult>(
@@ -1980,10 +1985,17 @@ export async function handleListingAppointmentChanged(
           : { status: "failed", outcome: "refused", error: r.error ?? "withdrawal failed" }),
         // Already recorded for this booking and change: the parts were withdrawn then. Re-withdrawing is idempotent, so a
         // replay still makes sure nothing outstanding is left to send.
-        replay: () => ({ ...out, ok: true }),
+        replay: (claim) => {
+          if (claim.kind === "refused") receiptClaim.refused = claim.error
+          return { ...out, ok: true }
+        },
       },
       { client: svc as never },
     )
+    if (receiptClaim.refused) {
+      console.error(`[listing-appt-prep] withdrawal receipt REFUSED for ${params.calendarEventId}: ${receiptClaim.refused}`)
+      return { ...(await withdraw()), receiptId: null, receiptError: `the withdrawal receipt was not recorded: the action ledger refused it (${receiptClaim.refused}) — the unsent parts were still withdrawn` }
+    }
     const { data: rec, error: recErr } = await svc.from("agent_action_ledger").select("id").eq("idempotency_key", `presell_withdrawn:${params.calendarEventId}:${params.change}`).limit(1)
     if (recErr) console.error(`[listing-appt-prep] withdrawal receipt unreadable for ${params.calendarEventId}: ${recErr.message}`)
     const receiptId = ((rec as Array<{ id: string }> | null) ?? [])[0]?.id ?? null

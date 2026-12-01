@@ -267,6 +267,12 @@ async function main(): Promise<void> {
       const g6 = await quiet(() => P.runUnderApprovalTier({ ...req, now: new Date(Date.now() + 2000) }, async () => { runs++; return { sent: 1 } }, { client: m })) as Row
       check("  157P POSITIVE CONTROL · the one door helper (platform module) hands the SAME tenant path to the tenant run: it runs once, on the tenant ledger, with no platform receipt",
         g6?.ok === true && runs === 2 && (m.tables.superadmin_audit_log as Row[]).length === before.audit, { ok: g6?.ok, runs })
+      // 157X1 — the decision row's claim REFUSED by the ledger (RLS-shaped refusal): nothing runs, and the person is told the ledger
+      // refused it (the replay hook reads the claim; it used to answer every non-acting claim the same `{ id: null }`).
+      const refusedWorld = memSupabase({ users: [], agent_action_ledger: [] }, { uuidIds: true, refuse: { agent_action_ledger: "permission denied for table agent_action_ledger" } }) as any
+      const g7 = await quiet(() => tenantRun({ ...req, now: new Date(Date.now() + 3000) }, async () => { runs++; return { sent: 1 } }, { client: refusedWorld })) as Row
+      check("157X1 NEGATIVE · a REFUSED decision claim → nothing runs, decision_not_recorded, and the words name the ledger's refusal",
+        g7?.ok === false && runs === 2 && g7?.decision?.reason === "decision_not_recorded" && /action ledger refused it: .*permission denied/.test(String(g7?.error)), { ok: g7?.ok, runs, error: g7?.error })
     } else check("TENANT path of the helper exists", false, "absent")
     // C8 — WIRING (stripped source): every non-observation door decides through the helper.
     const WIRED: Array<[string, RegExp]> = [
@@ -402,6 +408,17 @@ async function main(): Promise<void> {
         ok?.ok === true && published(m) === 1 && (m.tables.manager_signals as Row[]).find((r) => r.id === SIG)?.status === "expired" && decidedOf(m).join() === "allow" && !!execOf(m)[0]?.result?.new_signal_id, { ok, pub: published(m), e: execOf(m) })
       const again = await quiet(() => A.replaySignalAction(SIG)) as Row
       check("E6 REPLAY · the same signal replayed again → refused (no longer open), still ONE re-publish", again?.ok === false && published(m) === 1, again)
+      // 157X1 — the expiry is the replay's CLAIM: pinned to status 'open' and counted. The signal settles BETWEEN the door's read and
+      // the run (flipped when the decision is recorded): the expiry matches nothing → refused, ZERO re-publishes, receipt 'failed'.
+      m = seed(); asUser(SA); reset()
+      {
+        const orig = m.from.bind(m)
+        let flipped = false
+        m.from = (t: string) => { if (t === "superadmin_audit_log" && !flipped) { flipped = true; const row = (m.tables.manager_signals as Row[]).find((r) => r.id === SIG); if (row) row.status = "processed" } return orig(t) }
+      }
+      const raced = await quiet(() => A.replaySignalAction(SIG)) as Row
+      check("157X1 NEGATIVE · a signal settled between the read and the run → refused in words, ZERO re-publishes, its status untouched, the receipt says FAILED (was: an unpinned expiry re-published it)",
+        raced?.ok === false && /no longer open/.test(String(raced?.error)) && published(m) === 0 && (m.tables.manager_signals as Row[])[0]?.status === "processed" && execOf(m)[0]?.outcome === "failed", { raced, pub: published(m), e: execOf(m) })
       for (const [who, uid] of [["the AI service identity", AI], ["no session", null]] as const) {
         m = seed(); asUser(uid); reset()
         const r = await quiet(() => A.replaySignalAction(SIG)) as Row

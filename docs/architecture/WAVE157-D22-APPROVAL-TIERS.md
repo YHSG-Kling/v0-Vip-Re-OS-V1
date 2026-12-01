@@ -49,8 +49,8 @@ code table, this table and the adjudication's set equal (derived, never retyped)
 **Retired row (lane 157X2, 2026-12-01).** `orchestrator_event:transaction.closing_soon` (POLICY_AUTOMATABLE) is no longer a path: lane
 157N retired its dormant consumer under owner ruling D30 (tombstone at `lib/orchestrator/internal.ts:285`), and lane 157Q took it off
 the adjudication's owner-held set (`docs/architecture/WAVE156-OWNER-HELD-ADJUDICATION.md:150`). The closing-gift spend it stood for is
-decided where it now happens — `lib/gifting/closing-gift-handoff.ts:240` `onFinalWalkthroughScheduled` →
-`lib/gifting/closing-gift-handoff.ts:338` `requestPolicyGiftOrder`, which decides through `lib/gifting/closing-gift-policy.ts`
+decided where it now happens — `lib/gifting/closing-gift-handoff.ts:244` `onFinalWalkthroughScheduled` →
+`lib/gifting/closing-gift-handoff.ts:343` `requestPolicyGiftOrder`, which decides through `lib/gifting/closing-gift-policy.ts`
 `decidePolicyGiftOrder` (standing approval within caps → allow on the tenant policy ref; otherwise review / refuse) and leaves its
 evidence on `runPaidEgress`. No door ever ran under the retired key (`runTenantUnderApprovalTier` had no caller for it), so its row in
 `D22_APPROVAL_PATHS` (`lib/kernel/approval-tiers.ts`) goes with it.
