@@ -562,7 +562,7 @@ async function sectionE() {
   const attr = roi.attributeOutcomesToLedger([outcome], rows)
   const credited = attr.credits.filter((c: Row) => c.model === "last_touch")
   check("W157-35 POSITIVE · the later listing appointment is credited to the DELIVERED artifact's receipt (last touch = marketing.artifact.deliver)", credited.length === 1 && rows.find((r) => r.id === credited[0].actionId)?.action === "marketing.artifact.deliver", { credits: attr.credits, uncredited: attr.uncredited })
-  const draftOnly = rows.filter((r) => r.action !== "marketing.artifact.deliver").map((r) => ({ ...r, status: r.action === "marketing.artifact.approve" ? "proposed" : r.status }))
+  const draftOnly: Row[] = rows.filter((r) => r.action !== "marketing.artifact.deliver").map((r): Row => ({ ...r, status: r.action === "marketing.artifact.approve" ? "proposed" : r.status }))
   const attr2 = roi.attributeOutcomesToLedger([outcome], draftOnly.filter((r) => r.subject_id === C2))
   check("W157-35 NEGATIVE · without a delivery receipt the same outcome is NOT credited to the artifact (a draft / approval is never a delivered lead)", attr2.credits.length === 0 && attr2.uncredited.includes(outcome.ref), attr2)
   const before = roi.attributeOutcomesToLedger([{ ...outcome, at: isoAt(-DAY) }], rows)
