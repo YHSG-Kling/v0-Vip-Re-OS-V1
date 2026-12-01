@@ -94,8 +94,8 @@ console.log("\n[1–4 · the intelligence ladder and its Datafiniti seam — MER
   const tomb = raw(F.planner).slice(raw(F.planner).indexOf("TOMBSTONE (wave 155, lane 155R25b"))
   const LINES: Array<[string, RegExp]> = [
     ["app/api/cron/lead-scraping/route.ts:384", /FREE RUNGS FIRST/], ["lib/content-intel/local-intel.ts:796", /heldNow\.has\(/],
-    ["lib/content-intel/topic-intelligence.ts:347", /export const TOPIC_KIND_LADDER\b/], ["lib/content-intel/topic-intake.ts:412", /rights_unknown/],
-    ["lib/content-intel/topic-intake.ts:417", /stale_source/], ["lib/content-intel/topic-intake.ts:204", /export function rewordedNearCopyProblem\b/],
+    ["lib/content-intel/topic-intelligence.ts:347", /export const TOPIC_KIND_LADDER\b/], ["lib/content-intel/topic-intake.ts:418", /rights_unknown/],
+    ["lib/content-intel/topic-intake.ts:423", /stale_source/], ["lib/content-intel/topic-intake.ts:204", /export function rewordedNearCopyProblem\b/],
     ["lib/providers/scrape-checkpoint.ts:171", /not a public post page/], ["lib/lead-pipeline/freshness.ts:209", /export function evaluateFreshness\b/],
     ["lib/lead-pipeline/pipeline-processor.ts:258", /evaluateFreshness\(/], ["lib/vendor-governance/budget-eval.ts:159", /export function decideSpendBackpressure\b/],
     ["lib/lead-pipeline/datafiniti-dataset-door.ts:141", /export function datafinitiDatasetSelection\b/], ["lib/lead-pipeline/datafiniti-territory-door.ts:246", /activation\.state !== "active"/],
