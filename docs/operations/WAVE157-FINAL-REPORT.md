@@ -106,6 +106,22 @@ the live database, and by opening the rendered files. All are fixed at source an
 | 21 | A seller scenario still assumed a 6% default commission. | `test:sweep` (lane 157X3). | The rate is passed explicitly; with none, commission is not priced and the result says so. |
 | 22 | Four tombstones cited survivors at lines that had moved; twelve retired exports were recorded without a verified survivor. | `test:orchestrator-dormant-events`, `test:proof-only-exports`, `test:orphan-exports`. | Citations refreshed; each survivor read and confirmed before the census was re-recorded. Truly unreferenced exports: 0 before, 0 after. |
 
+### Found by the automated review on the pull request, after the first push
+
+The first pushed head, `f608db62`, had passed the full chain. An automated reviewer on the pull request then reported three
+defects. Each was read against the code before anything was changed; all three were real, and none had a check that could
+have caught it. Each is fixed at source with checks that are red on the old code.
+
+| # | What was wrong | How it was found | Fix |
+|---|---|---|---|
+| 23 | **A post that staff (or the agent) queued from the delegation panel could never publish.** The panel names a platform and a time and no account; the queueing door stored an empty destination, answered "queued", and the publisher — which reads exactly one account by that id — would have failed the post at its publish time. The grant could carry the agent's account ids, but no screen ever sent any. | Automated PR review, then traced: panel → `scheduleDelegatedSocialPost` → the cron's account read. | The door decides the destination: the account named, or the one active account on that platform this actor may publish to (the agent: their own; staff: only an account the grant names). None is refused in words; more than one is refused with the choices. At execution a staff-queued post naming no account, or one the grant does not name, is returned to the agent. The grant form now lets the agent name which of their own accounts staff may post to. `test:wave157-b`: 11 new checks, all red on the old door. |
+| 24 | **A residual still awaiting the finance review could be recorded paid.** An agent's own split and their residual on the same deal are one payment line; the rule asked whether *every* obligation on the line was held, so it refused the residual only when it stood alone. The held rule had no check at all. Fixing it exposed a second error in the same fold: a split that was paid in full read "partially paid" until the residual sharing its line was reviewed. | Automated PR review; the second error by the new check. | A payment line carries what is held and what is payable; a payment may not exceed the payable part, and the refusal names it. Recorded money discharges the payable part first. The finance card prefills the payable amount and offers "Record payment" only while something is payable. `test:wave157-f`: 12 new checks, 7 red on the old rule. |
+| 25 | **A visitor's opt-out that failed partway could be retried into a false success.** The routine cleared the person's identity links *before* it looked for the outreach those links had produced. After a refusal in a later step, a retry found no link, concluded nothing had been derived, and answered ok — with the automatic newsletter subscription and the identification-started sequence still active. | Automated PR review. | The links are cleared last; each step skips what an earlier attempt already did, so the same call can be made again. `test:wave157-i`: 4 new checks, 3 red on the old order, plus a control. |
+
+What this says about the method: the lane guards proved each rule on the paths the lanes thought of. None drove a partial
+failure followed by a retry, a payment line carrying two obligations of different standing, or the panel's actual call
+shape (no account). Those three shapes are now driven.
+
 ---
 
 ## 5. The live database
@@ -241,16 +257,16 @@ This wave stops here. No Wave 158 was started.
 
 ## Appendix A — the wave's guards on the final head
 
-Counts from the all-steps run at `4dd04325a` (passed / failed). Every one is SIMULATED.
+Counts from the all-steps run at `4dd04325a` (passed / failed); `test:wave157-b`, `-f` and `-i` are the counts after the three review fixes (section 4, items 23–25). Every one is SIMULATED.
 
 | Guard | Count | Guard | Count | Guard | Count |
 |---|---|---|---|---|---|
-| `test:wave157-b` | 105 / 0 | `test:wave157-i` | 93 / 0 | `test:wave157-n` | 124 / 0 |
+| `test:wave157-b` | 116 / 0 | `test:wave157-i` | 97 / 0 | `test:wave157-n` | 124 / 0 |
 | `test:wave157-c` | 103 / 0 | `test:wave157-j` | 131 / 0 | `test:wave157-o1` | 106 / 0 |
 | `test:wave157-d` | 134 / 0 | `test:wave157-k` | 110 / 0 | `test:wave157-o2` | 81 / 0 |
 | `test:wave157-e` | 118 / 0 | `test:wave157-l` | 95 / 0 | `test:wave157-o3` | 83 / 0 |
 | `test:wave157-e-commission` | 14 / 0 | `test:wave157-m1` | 112 / 0 | `test:wave157-r1` | 86 / 0 |
-| `test:wave157-f` | 114 / 0 | `test:wave157-m2` | 130 / 0 | `test:wave157-r2` | 84 / 0 |
+| `test:wave157-f` | 126 / 0 | `test:wave157-m2` | 130 / 0 | `test:wave157-r2` | 84 / 0 |
 | `test:wave157-g` | 73 / 0 | `test:wave157-m3` | 79 / 0 | `test:wave157-canaries` | 77 / 0 |
 | `test:wave157-h` | 63 / 0 | | | | |
 
