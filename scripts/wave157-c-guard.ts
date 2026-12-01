@@ -447,7 +447,13 @@ async function roundTwo() {
     as(U.a4); const foreign = await actions.chooseMyFacebookPage({ accountId: LEGACY, pageId: "9009" })
     const writesBefore = svc.writes.filter((w) => w.table === "social_media_accounts" && w.op === "update").length
     check("R2-1 NEGATIVE — an admin choosing A4's Page, and A4 sending ANOTHER tenant's Page id (one their login does not administer), are refused; nothing written", !usurp.ok && /Only the person who connected/.test(usurp.error) && !foreign.ok && /not one this Facebook login manages/.test(foreign.error) && writesBefore === 0 && svc.tables.social_media_accounts.find((a) => a.id === LEGACY)!.account_id === U.a4, [usurp, foreign])
+    // LANE 157Q — LAW 5: the Page choice re-points a publishing credential and leaves exactly one receipt; a refused choice leaves none.
+    const pickRx = () => svc.tables.agent_action_ledger.filter((l) => l.action === "social.account.choose_page")
+    check("157Q · R2-1 NEGATIVE — the two REFUSED choices (the admin on A4's row; A4 naming a Page their login does not administer) left NO ledger row", pickRx().length === 0, pickRx())
     const chose = await actions.chooseMyFacebookPage({ accountId: LEGACY, pageId: "1001" })
+    const pk = pickRx()
+    check("157Q · R2-1 POSITIVE — A4's Page choice leaves EXACTLY ONE ledger row: actor = A4, tenant = B, subject = the connection row, executed — and no token in it",
+      pk.length === 1 && pk[0].actor_user_id === U.a4 && pk[0].brokerage_id === B && pk[0].subject_type === "social_media_account" && pk[0].subject_id === LEGACY && pk[0].status === "executed" && !/pagetok|usertok/.test(JSON.stringify(pk[0])), pk)
     const row = svc.tables.social_media_accounts.find((a) => a.id === LEGACY)!
     const { decryptSecret } = await import(pathToFileURL(join(ROOT, "lib/security/secret-crypto.ts")).href)
     check("R2-1 POSITIVE — A4 chooses their own Page: the row carries the Page id and the Page's OWN token (sealed), and is publishable", chose.ok && row.account_id === "1001" && String(row.access_token).startsWith("enc:") && decryptSecret(row.access_token) === "pagetok-1001" && lib.classifyDestination(row, new Date()).route === "publish", { chose, id: row.account_id })

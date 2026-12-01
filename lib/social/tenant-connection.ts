@@ -39,7 +39,10 @@ export const PENDING_PREFIX = "pending:"
 export const PERSONAL_PREFIX = "personal:"
 export const UNRESOLVED_PREFIX = "unresolved:"
 
-async function platformSocial() { return import("@/lib/platform/platform-social") }
+// The platform channels' own rails are imported where they are used, member by member (`const { listMetaPages } = await import(…)`),
+// so a reader of this file — a person or the coverage census — sees exactly which of them each door calls. (Lane 157Q: a lazy
+// `platformSocial()` module getter here hid the member, and the census charged the Page LIST — a provider read — with every write
+// of lib/platform/platform-social.ts, the platform's own channel store, which this file never touches.)
 
 export interface TenantConnectionIdentity {
   /** What social_media_accounts.account_id is set to — a real provider id, or a pending: / personal: / unresolved: marker. */
@@ -63,7 +66,7 @@ export interface TenantConnectionIdentity {
 export async function resolveTenantConnectionIdentity(a: { userId: string; platform: string; tokens: TenantConnectTokens }): Promise<{ ok: true; identity: TenantConnectionIdentity } | { ok: false; error: string }> {
   const platform = a.platform.toLowerCase()
   const expiresAt = (s: number | null) => (s ? new Date(Date.now() + s * 1000).toISOString() : null)
-  const ps = await platformSocial()
+  const ps = await import("@/lib/platform/platform-social")
   if (META_PLATFORMS.has(platform)) {
     const ex = await ps.exchangeMetaLongLivedToken(a.tokens.accessToken)
     const userToken = ex.ok ? ex.token : a.tokens.accessToken
@@ -119,7 +122,8 @@ async function readOwnMetaRow(svc: Svc, actor: { userId: string; brokerageId: st
 export async function listTenantMetaPages(svc: Svc, actor: { userId: string; brokerageId: string }, accountRowId: string): Promise<{ ok: true; pages: Array<{ id: string; name: string; hasInstagram: boolean }> } | { ok: false; error: string }> {
   const r = await readOwnMetaRow(svc, actor, accountRowId)
   if (!r.ok) return r
-  const listed = await (await platformSocial()).listMetaPages(r.userToken)
+  const { listMetaPages } = await import("@/lib/platform/platform-social")
+  const listed = await listMetaPages(r.userToken)
   if (!listed.ok) return { ok: false, error: "Facebook did not return your Pages — connect Facebook again." }
   return { ok: true, pages: listed.pages.map((p) => ({ id: p.id, name: p.name, hasInstagram: !!p.instagram_business_account?.id })) }
 }
@@ -132,17 +136,46 @@ export async function listTenantMetaPages(svc: Svc, actor: { userId: string; bro
 export async function chooseTenantMetaPage(svc: Svc, actor: { userId: string; brokerageId: string }, input: { accountRowId: string; pageId: string }): Promise<{ ok: true; accountName: string; accountId: string } | { ok: false; error: string }> {
   const r = await readOwnMetaRow(svc, actor, input.accountRowId)
   if (!r.ok) return r
-  const ps = await platformSocial()
-  const listed = await ps.listMetaPages(r.userToken)
+  const { listMetaPages, fetchMetaPage } = await import("@/lib/platform/platform-social")
+  const listed = await listMetaPages(r.userToken)
   if (!listed.ok) return { ok: false, error: "Facebook did not return your Pages — connect Facebook again." }
   if (!listed.pages.some((p) => String(p.id) === String(input.pageId))) return { ok: false, error: "That Page is not one this Facebook login manages — choose one of your own Pages." }
-  const fetched = await ps.fetchMetaPage(String(input.pageId), r.userToken)
+  const fetched = await fetchMetaPage(String(input.pageId), r.userToken)
   if (!fetched.ok || !fetched.page.access_token) return { ok: false, error: "Facebook did not give posting access to that Page — you need full control of the Page in Meta Business Suite." }
   const page = fetched.page
   const platform = String(r.row.platform)
   const accountId = platform === "instagram" ? page.instagram_business_account?.id ?? null : page.id
   if (!accountId) return { ok: false, error: "This Facebook Page has no linked Instagram business account — link it in Meta Business Suite, then choose it again." }
   const accountName = platform === "instagram" && page.instagram_business_account?.username ? `@${page.instagram_business_account.username}` : page.name
+  // THE RECEIPT (wave 157, lane 157Q — Law 5): the Page choice re-points a publishing credential (the row gets a new provider id and
+  // the Page's own token), so it is recorded — who chose (the connection's own person: the session seat on the Social page, the
+  // OAuth state's user on the callback's one-Page auto-choice), the tenant, the connection row, the Page, what happened. Claimed
+  // BEFORE any write: a ledger that refuses the claim changes nothing. Every refusal above (not this person's row, a Page this login
+  // does not administer, no posting access) returns before the claim and leaves no row.
+  // The cycle is this login's choice of this Page on this row: a one-way fingerprint of the login's token (never the token), so a
+  // retried request replays, while a NEW login of the same row (a reconnect re-uses a retired pending row) is a new act.
+  type Chosen = { ok: true; accountName: string; accountId: string } | { ok: false; error: string }
+  const { createHash } = await import("node:crypto")
+  const login = createHash("sha256").update(r.userToken).digest("hex").slice(0, 16)
+  const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+  return withActionLedger<Chosen>(
+    { brokerageId: actor.brokerageId, action: "social.account.choose_page", actor: { type: "user", userId: actor.userId }, subject: { type: "social_media_account", id: String(r.row.id) },
+      reasonCode: "HUMAN_REQUESTED", riskClass: "LOW_RISK_WRITE", systemSource: "social_connection", trustClass: "authorized_human", cycle: `choose_page:${r.row.id}:${platform}:${accountId}:${login}`,
+      detail: { platform, page_id: String(input.pageId), account_id: accountId, account_name: accountName } },
+    () => commitMetaPageChoice(svc, actor, r.row, { platform, accountId, accountName, pageToken: String(page.access_token) }),
+    {
+      settle: (x) => (x.ok ? { status: "executed", outcome: "page_chosen", costUsd: null } : { status: "failed", outcome: "refused", error: x.error }),
+      replay: (claim) => ({ ok: false, error: claim.kind === "refused" ? `The Page choice could not be recorded (${claim.error}) — nothing was changed.` : "This Page was already chosen for this connection." }),
+    },
+    { client: svc as never },
+  )
+}
+
+/** The writes of the Page choice, run only under its receipt (chooseTenantMetaPage). */
+async function commitMetaPageChoice(svc: Svc, actor: { userId: string; brokerageId: string }, row: Record<string, any>, c: { platform: string; accountId: string; accountName: string; pageToken: string }): Promise<{ ok: true; accountName: string; accountId: string } | { ok: false; error: string }> {
+  const { platform, accountId, accountName } = c
+  const page = { access_token: c.pageToken }
+  const r = { row }
   const nowIso = new Date().toISOString()
   const { data: clash, error: clashErr } = await svc.from("social_media_accounts").select("id, user_id").eq("brokerage_id", actor.brokerageId).eq("platform", platform).eq("account_id", accountId).maybeSingle()
   if (clashErr) return { ok: false, error: "Could not check your existing connections — try again." }
