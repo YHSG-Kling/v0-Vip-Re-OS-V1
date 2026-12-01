@@ -46,7 +46,7 @@ export function validateMeetingOutcome(i: Partial<MeetingOutcomeInput> | null | 
 }
 
 /** PURE — where the journey goes from a recorded decision. A signed agreement goes to the listing / compliance gates, never a presell. */
-export function journeyTransitionFor(decision: MeetingDecision): { stage: string; startsSellerPresell: false; gate: string | null } {
+function journeyTransitionFor(decision: MeetingDecision): { stage: string; startsSellerPresell: false; gate: string | null } {
   switch (decision) {
     case "listing_agreement_signed":     return { stage: "listing_compliance_review", startsSellerPresell: false, gate: "representation_review" }
     case "will_list_pending_agreement":  return { stage: "listing_agreement_pending", startsSellerPresell: false, gate: null }

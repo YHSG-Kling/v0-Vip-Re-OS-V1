@@ -16,7 +16,7 @@ import type { SupabaseClient } from "@supabase/supabase-js"
 const DEAL_DOCUMENT_BUCKET = "documents" as const
 
 /** PURE — the storage path, from server-side facts only (the tenant, the deal's contact, the clock, a sanitised file name). */
-export function dealDocumentPath(input: { brokerageId: string; contactId: string | null; fileName: string; now: number }): string {
+function dealDocumentPath(input: { brokerageId: string; contactId: string | null; fileName: string; now: number }): string {
   const safe = input.fileName.replace(/[^a-zA-Z0-9._-]/g, "_")
   return `${input.brokerageId}/${input.contactId ?? "anon"}/${input.now}_${safe}`
 }

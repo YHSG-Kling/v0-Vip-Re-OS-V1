@@ -373,7 +373,7 @@ const streetOf = (f: MeetingKitFacts) => addr(f).split(",")[0].trim() || "Your h
 const joinAnd = (xs: string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`)
 
 /** The detailed, source-backed CMA. Comps print only with a sale date AND a source; missing fields are printed as missing. */
-export function cmaReportInput(f: MeetingKitFacts, brand: ClientPdfBrand): PieceBuild<PresentationArtifactInput> {
+function cmaReportInput(f: MeetingKitFacts, brand: ClientPdfBrand): PieceBuild<PresentationArtifactInput> {
   const low = num(f.presentation.cma_low_value), mid = num(f.presentation.cma_mid_value), high = num(f.presentation.cma_high_value)
   const haveRange = low != null && mid != null && high != null && mid > 0
   const missing: string[] = []
@@ -471,7 +471,7 @@ export function netSheetInput(f: MeetingKitFacts, brand: ClientPdfBrand): PieceB
 }
 
 /** A SEPARATE plan — every channel claim checked against the tenant's real connections; ads are opportunities only. */
-export function marketingPlanInput(f: MeetingKitFacts, brand: ClientPdfBrand): PieceBuild<PresentationArtifactInput> {
+function marketingPlanInput(f: MeetingKitFacts, brand: ClientPdfBrand): PieceBuild<PresentationArtifactInput> {
   const plan = (f.presentation.marketing_plan ?? null) as Record<string, any> | null
   if (!plan) return { ok: false, reason: "No marketing plan is stored on the presentation." }
   const truth = marketingChannelTruth(plan, f.channels)
@@ -518,7 +518,7 @@ export const SELLER_QUESTIONNAIRE: readonly string[] = [
 ]
 
 /** Intake, recorded upgrades, facts to verify, the DRAFT packet preview and a signing checklist — never "executed". */
-export function intakeInput(f: MeetingKitFacts, brand: ClientPdfBrand): PieceBuild<PresentationArtifactInput> {
+function intakeInput(f: MeetingKitFacts, brand: ClientPdfBrand): PieceBuild<PresentationArtifactInput> {
   const verify: string[] = []
   const src = f.property.sourceNote ? `source: ${f.property.sourceNote}${f.property.isEstimate ? ", an ESTIMATE" : ""}` : "no licensed record on file"
   const fmt = (label: string, v: number) => (label.startsWith("Year") ? String(v) : Math.round(v).toLocaleString("en-US"))
@@ -614,7 +614,7 @@ export function bookletInput(f: MeetingKitFacts, brand: ClientPdfBrand, src: Sel
 // ─── Content key (what makes a stored piece CURRENT) ────────────────────────────────────────────────────────────────────────
 
 /** PURE: a digest of the exact layout input (image bytes by their own digest) — a stored piece is current iff its key matches. */
-export function contentKeyOf(piece: string, input: unknown): string {
+function contentKeyOf(piece: string, input: unknown): string {
   const replacer = (_k: string, v: unknown) => (v instanceof Uint8Array ? `sha256:${createHash("sha256").update(v).digest("hex")}` : v instanceof Date ? v.toISOString() : v)
   return createHash("sha256").update(`${piece}|${JSON.stringify(input, replacer)}`).digest("hex")
 }
@@ -834,7 +834,7 @@ export interface MeetingKitReadiness {
 }
 
 /** Readiness from what is ON FILE (and whether it still matches the facts it was laid out from). Authorize before calling. */
-export async function meetingKitReadinessFromFacts(svc: Db, f: MeetingKitFacts, deps: { now?: Date; brand: ClientPdfBrand }): Promise<MeetingKitReadiness> {
+async function meetingKitReadinessFromFacts(svc: Db, f: MeetingKitFacts, deps: { now?: Date; brand: ClientPdfBrand }): Promise<MeetingKitReadiness> {
   const presId = String(f.presentation.id)
   const now = deps.now ?? new Date()
   const builders: Partial<Record<MeetingKitPiece, PieceBuild<PresentationArtifactInput>>> = {

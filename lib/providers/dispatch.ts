@@ -307,7 +307,7 @@ export function ledgerKeyFromCycle(k: { brokerageId: string; subjectType: string
   return [k.brokerageId, k.subjectType, k.subjectId, k.action, k.cycle].map((s) => String(s).trim()).join(":")
 }
 
-export function sendContentDigest(content: unknown): string {
+function sendContentDigest(content: unknown): string {
   return createHash("sha256").update(JSON.stringify(content ?? null)).digest("hex")
 }
 

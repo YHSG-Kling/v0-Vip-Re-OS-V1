@@ -39,7 +39,7 @@ export interface ListingPresentationRow {
 
 const num = (v: unknown): number | null => (v == null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v))
 /** A known date printed as a date (UTC — the row's own instant, never re-read from the clock). */
-export function dateLabelOf(iso: string | null | undefined): string | null {
+function dateLabelOf(iso: string | null | undefined): string | null {
   if (!iso) return null
   const d = new Date(iso)
   return Number.isNaN(d.getTime()) ? null : d.toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" })

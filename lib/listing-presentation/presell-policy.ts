@@ -150,7 +150,7 @@ export interface TouchVideoDecision {
 }
 
 /** PURE — the latest a touch may wait: due + waitHours, never later than 12h before the appointment. */
-export function touchWaitDeadline(dueAt: string | null, appointmentAt: string | null, waitHours: number): number | null {
+function touchWaitDeadline(dueAt: string | null, appointmentAt: string | null, waitHours: number): number | null {
   const due = dueAt ? Date.parse(dueAt) : NaN
   if (!Number.isFinite(due)) return null
   let until = due + waitHours * 3_600_000

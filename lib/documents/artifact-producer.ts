@@ -426,7 +426,7 @@ export async function approveArtifact(input: ApproveArtifactInput, deps: Approve
  * document_id, read by lib/kernel/lead-magnets.ts leadMagnetBookRefOf → promised-deliverables). Only a finished book
  * (ready_for_review) is touched; a later chapter revision (reviseBookChapter) drops it back to layout exactly as before.
  */
-export async function promoteBookEdition(svc: Db, brokerageId: string, rec: ArtifactRecord, documentId: string): Promise<{ promoted: boolean; note: string }> {
+async function promoteBookEdition(svc: Db, brokerageId: string, rec: ArtifactRecord, documentId: string): Promise<{ promoted: boolean; note: string }> {
   if (rec.source.table !== "book_projects") return { promoted: false, note: "not a book" }
   const { loadBookRow, saveBookRow } = await import("@/lib/lead-magnets/book-entity")
   const loaded = await loadBookRow(svc as never, brokerageId, { bookId: rec.source.id })
@@ -559,7 +559,7 @@ export async function recordArtifactDeliveriesInSentBody(svc: Db, input: { broke
 }
 
 /** Delivery receipts the EXISTING lead-magnet spine wrote for these documents (a promise delivered with the document). */
-export async function readPromiseDeliveries(svc: Db, brokerageId: string, records: Array<{ documentId: string; sha256: string }>): Promise<Map<string, ArtifactDelivery[]>> {
+async function readPromiseDeliveries(svc: Db, brokerageId: string, records: Array<{ documentId: string; sha256: string }>): Promise<Map<string, ArtifactDelivery[]>> {
   const out = new Map<string, ArtifactDelivery[]>()
   if (!records.length) return out
   const ids = records.map((r) => r.documentId)

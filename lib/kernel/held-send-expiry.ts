@@ -76,7 +76,7 @@ const PROPOSE_ACTIONS = ["comms.sms.propose", "comms.email.propose"]
 export type HeldSendHoldRow = { id: string; created_at?: string | null; detail?: Record<string, any> | null; [k: string]: unknown }
 
 /** PURE — is this ledger row a held outbound send that kept its envelope? */
-export function isHeldSendRow(r: { detail?: Record<string, any> | null }): boolean {
+function isHeldSendRow(r: { detail?: Record<string, any> | null }): boolean {
   return !!r.detail?.held_send && PROPOSE_ACTIONS.includes(String(r.detail?.proposed_action ?? ""))
 }
 

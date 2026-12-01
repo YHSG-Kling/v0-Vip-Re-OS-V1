@@ -1316,7 +1316,7 @@ export const PRESELL_ALTERNATE_NOTIFICATION_TYPE = "prelisting_presell_alternate
 const PRESELL_HELD_FOR_AGENT_NOTIFICATION_TYPE = "prelisting_presell_held_for_agent"
 
 /** True when the touch is held for the agent's decision — it is not sent and not re-planned until the agent resumes it. */
-export function isHeldForAgentSection(body: Record<string, unknown> | null | undefined): boolean {
+function isHeldForAgentSection(body: Record<string, unknown> | null | undefined): boolean {
   const d = body && typeof body === "object" ? (body as Record<string, unknown>).delivery_decision : null
   return !!d && typeof d === "object" && (SECTION_HELD_FOR_AGENT_STATES as readonly string[]).includes(String((d as Record<string, unknown>).state))
 }

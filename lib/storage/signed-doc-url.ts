@@ -222,7 +222,7 @@ function generatedSharePurpose(row: { document_type?: unknown; metadata?: unknow
  * carry an approval and no newer version superseded it. A draft, a stale approval or a superseded edition is not available to
  * them (staff seats keep previewing it). Any other generated document is unaffected. PURE.
  */
-export function artifactReleasedToOutsiders(row: { metadata?: unknown }): boolean {
+function artifactReleasedToOutsiders(row: { metadata?: unknown }): boolean {
   const a = (row.metadata as { artifact?: { sha256?: unknown; version?: unknown; approval?: { sha256?: unknown; version?: unknown } | null; superseded_by?: unknown } } | null)?.artifact
   if (!a || typeof a !== "object") return true
   return !!a.approval && a.approval.sha256 === a.sha256 && a.approval.version === a.version && !a.superseded_by

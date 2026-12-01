@@ -157,7 +157,7 @@ export const CDA_REVERIFICATION_TASK_CATEGORY = "cda_statement_reverification"
 
 export type StatementHoldOutcome = "held" | "already_held" | "not_a_statement" | "no_approved_cda" | "same_document" | "cda_closed"
 
-export async function holdCdaForChangedStatement(
+async function holdCdaForChangedStatement(
   db: Db,
   input: { brokerageId: string; transactionId: string; documentId: string; docType: string | null; source: string; actedBy: string | null },
 ): Promise<{ ok: true; outcome: StatementHoldOutcome; cdaId: string | null; taskId?: string | null } | { ok: false; error: string }> {

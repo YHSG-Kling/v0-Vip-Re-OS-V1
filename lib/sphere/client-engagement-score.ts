@@ -30,7 +30,7 @@ export interface EngagementScoreResult {
 }
 
 /** PURE — the score from the facts (the arithmetic the screens have always described). */
-export function scoreEngagement(f: { sent: number; replied: number; referralsGiven: number }): { engagementScore: number; referralPotentialScore: number } {
+function scoreEngagement(f: { sent: number; replied: number; referralsGiven: number }): { engagementScore: number; referralPotentialScore: number } {
   const responseRate = f.sent > 0 ? (f.replied / f.sent) * 100 : 0
   const engagementScore = Math.min(100, Math.round(responseRate * 0.6 + f.referralsGiven * 10 + f.sent * 2))
   return { engagementScore, referralPotentialScore: referralPotentialFromStored({ score: engagementScore, referrals_given: f.referralsGiven }) }
