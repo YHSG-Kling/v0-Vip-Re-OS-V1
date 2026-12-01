@@ -119,7 +119,6 @@ const OWNER_HELD: Record<string, string> = {
   // WAVE 155 (lane 155R16, folding lane 155R18 request B1 — exact line from its notes): no caller in app/ lib/ scripts/
   // (app/newsletters/newsletters-client.tsx and marketing-studio-client.tsx say why NOT to call it); the scheduled path's survivor is
   // app/api/cron/send-email-campaigns; scripts/orphan-export-guard.ts already lists it as owner-ruled.
-  "server_action:app/actions/email-campaigns.ts#sendEmailCampaign": "@ownerRuled documented-hold — manual counterpart of the send-email-campaigns cron, waiting on an email-campaign management surface (email-campaigns.ts:454)",
   // WAVE 155 (lane 155R20 request R2, applied by the integrator): four rows whose owner the census rule cannot derive. Each is
   // dispositioned in scripts/owner-resolution-guard.ts §D with a reference owner; whether that reference IS the owner is the
   // owner's ruling (lane 155R18 owner decision 3), so they are held with the question — never frozen into the baseline.
@@ -145,8 +144,6 @@ const OWNER_HELD: Record<string, string> = {
   "server_action:app/actions/buyer-lifecycle-core.ts#executeBuyerStateTransition": "owner-held pending owner ruling (lane 155R22 part 3 — the census could not derive an accountable manager, and none is typed): Is every buyer lifecycle transition, whatever state it lands in, the Shopping Agent's act — or does each target state belong to the manager its event reaches? Until ruled: the act runs for the session seat under its gate, it is recorded, and no manager acts on its own",
   "server_action:app/actions/newsletter/fetch-local-news.ts#fetchLocalNews": "owner-held pending owner ruling (lane 155R22 part 3 — the census could not derive an accountable manager, and none is typed): Are a tenant's local news SOURCES part of the newsletter (the Campaign Orchestrator stewards local_news_sources) or tenant data the Data Steward keeps? The read ties one table of each. Until ruled: the act runs for the session seat under its gate, it is recorded, and no manager acts on its own",
   "server_action:app/actions/social/generate-social-post.ts#generateContextualDraft": "owner-held pending owner ruling (lane 155R22 part 3 — the census could not derive an accountable manager, and none is typed): Is a contextual social-post draft — returned to the composer, compliance-checked, nothing published — the Campaign Orchestrator's act? No table on its path says so (its only stewarded read is inside the compliance gate). Until ruled: the act runs for the session seat under its gate, it is recorded, and no manager acts on its own",
-  "orchestrator_event:transaction.contingency_cleared": "owner-held pending owner decision (lane 155R24): build or retire? Nothing produces the moment — no writer of transactions.*_contingency_removed_at, no trigger, no catalog milestone; the consumer is kept dormant (nothing runs)",
-  "orchestrator_event:transaction.closing_soon": "owner-held pending owner decision (lane 155R24): build or retire? A closing gift (closing_gifts.price_cents) is spend; the producer would be the deadline watcher's close-date approach; kept dormant (nothing runs) until the gift policy is ruled",
   "kernel_event:referral_converted": "owner-held pending owner decision 2 (does a registered manager's deterministic evidence rule count as the decision owner?): the award is decided by referralEvidenceTransaction (a closed/funded transaction must evidence the won referral) under recruiting_manager — a rule, not a named gate token",
   // ROUND 7 (lane 155R27) — four P2 rows whose only writes are carriers, each folded into a question the owner already holds: a principal's
   // governance act over the managers (two), the roster announcement beside its held sibling, and the seat's own audit row (own-record ruling).
@@ -157,18 +154,22 @@ const OWNER_HELD: Record<string, string> = {
   // ROUND 7 (lanes 155R28 / 155R29 / 155R30) — KEPT DOORS NOTHING CALLS. Each has no survivor to retire onto, is gated and receipted, and waits on
   // ONE product decision: wire it or retire it. Five sibling doors with a screen and readers were BUILT instead (the deal page's title / escrow,
   // participant and deadline dialogs); these seven are the ones where the missing half is a choice between designs, which is the owner's.
-  "server_action:app/actions/transactions.ts#updateTransaction": "owner-held pending owner decision (lanes 155R28 / 155R30): WIRE OR RETIRE? The only door that corrects a deal's own details (property address, client name) after creation. Nothing in the product calls it and the deal header has no edit affordance to hang it on. Kept safe meanwhile: tenant from the session, the agent on the deal or a tenant admin, its own fields only, a counted write, one receipt",
-  "server_action:app/actions/transactions.ts#generateCostBreakdown": "owner-held pending owner decision (lanes 155R28 / 155R30): WIRE, REPLACE OR RETIRE? The only writer of cost_breakdown_tracking (its reader card and the actual-cost input stand on it) is a MODEL-authored closing-cost estimate. Its prompt named an invented 6% commission and a column that does not exist (the price always read $0); both are fixed — it is now handed only recorded facts or 'not on file' — but a model writing money estimates a client may see is the owner's call (a deterministic estimator would be the honest survivor). Not wired; gated before any model spend",
   "server_action:app/actions/lead-intelligence.ts#resolveIdentity": "owner-held pending owner decision (lane 155R29, Q1): WIRE OR RETIRE? A staff re-match of one stored visitor signal to a contact. The automatic capture loop (trackBehavior → resolveSignalIdentity) already does this on arrival; nothing calls the manual door. If kept, should it be a lead-desk control (Leads belong to the brokerage — today any seat of the tenant may run it)? Kept safe meanwhile: uuid refusal, tenant from the session, one receipt",
-  "server_action:app/actions/lifetime-customer-touchpoints.ts#calculateEngagementScore": "owner-held pending owner decision (lane 155R29, Q2): WIRE (a recalculate control on the past-clients / referrals screen, or the nightly sphere cycle) OR RETIRE WITH ITS READERS? It is the ONLY writer of client_engagement_scores, which app/referrals/page.tsx reads for its sphere figures — until it is wired those figures have nothing to read. Kept safe meanwhile: tenant from the session, the contact proven in it, tenant-pinned reads that throw, a counted upsert, one receipt",
-  "server_action:app/actions/listing-lifecycle.ts#scheduleListingAppointment": "owner-held pending owner decision (lane 155R29, Q3): ROUTE THE LISTING-CONSULTATION SCHEDULER THROUGH IT (stage → APPOINTMENT_SET, listings.appointment_at) OR MERGE THOSE TWO WRITES ONTO createAppointment AND RETIRE IT? Two designs, one product rule (an appointment with a signed agreement is the owner's stated stage rule). Kept safe meanwhile: the listing and the contact proven in the session's tenant before any write, one receipt",
-  "server_action:app/actions/vendor-payments.ts#submitVendorInvoice": "owner-held pending owner decision (lane 155R29, Q4; the wave-146 money_legal ruling still holds): WIRE draft → submit beside createVendorInvoice on the vendor bills panel, OR RETIRE both onto the multi-persona submitVendorInvoice? Kept safe meanwhile: gated, tenant-pinned, counted, one FINANCIAL receipt",
-  "server_action:app/actions/communications.ts#addContactNote": "owner-held pending the wave-146 owner decision, unchanged (lane 155R29, Q5): should contact notes still sync to the external CRM? The live note door is app/actions/contacts.ts addContactNote; this namesake is the one that syncs, nothing calls it, and retiring it retires the sync",
   // WAVE 156 (integrator, after lane 156F): ONE MORE KEPT DOOR NOTHING CALLS. Lane 156F removed its only caller (the territory phase, which
   // recorded an off-site listing "view" for anonymous visitors who merely shared a city — a fabrication) and then retired the door; the
   // retirement named no survivor while external_behavior still has readers (lead-pipeline freshness / coverage / planner, the behavioral
   // summary, the person timeline, the privacy export), so the door was restored exactly as it stood: gated, tenant-pinned, uncalled.
-  "server_action:app/actions/lead-intelligence.ts#trackExternalActivity": "owner-held pending owner decision (wave 156, lanes 156F / integrator): WIRE OR RETIRE WITH ITS READERS? The only writer of external_behavior. Its one caller fabricated off-site views and is gone; the only legitimate caller would be a real first-party observation of ONE known visitor's off-site activity (a listing they saved or shared from a partner site, reported by their own signed-in portal or app session) — never an inference from city, IP or place. Kept safe meanwhile: gated by requireCallerOrCron and pinned to the caller's tenant; nothing runs",
+  // WAVE 157 (lane 157Q) — TEN ENTRIES LEFT THIS MAP, each because its question was answered in code (never to move a number):
+  //   ROW GONE (the door or consumer was retired or moved; the check above demands a real row):
+  //     contingency_cleared (157O.3: handler removed — the deadline monitor is the survivor), closing_soon (owner ruling D30: retired onto
+  //     its survivor, 157N's lib/gifting/closing-gift-handoff.ts walkthrough door → requestPolicyGiftOrder — recorded in
+  //     scripts/orchestrator-dormant-events-guard.ts, whose HELD list is now empty), generateCostBreakdown (157O.3: retired onto the deterministic
+  //     closing-cost estimate), scheduleListingAppointment (157O.3: retired), communications.ts addContactNote (157O.3: retired onto
+  //     app/actions/contacts.ts addContactNote), trackExternalActivity (157H: moved to lib/intent/external-activity.ts, a library
+  //     function — no longer a server action).
+  //   READS `working` WITHOUT THE HOLD (157O.3 wired each door the owner ruled on, D26): sendEmailCampaign (Studio "Send now"),
+  //     updateTransaction (deal header editor), calculateEngagementScore (nightly engagement-scores cron + Recalculate),
+  //     submitVendorInvoice (vendor panels' Submit / Issue draft).
 }
 /** Set by the census: manifest capabilities that are discoverable but not callable over MCP / REST (published, not rows). */
 let capabilityCatalogOnly = 0
@@ -977,9 +978,11 @@ function actsAsGate(f: Facts): boolean {
  *  judged by name and structure only. */
 const AUTH_MODULE_RE = /(?:^|\/)(?:auth|security)\/|(?:^|\/)(?:[\w-]*-auth|auth-[\w-]*|require-[\w-]+)\.tsx?$/
 function isAuthorizationModule(file: string): boolean { return AUTH_MODULE_RE.test(file) }
-interface DelegatedWorker { name: string; at: string; reads: string[] }
+interface DelegatedWorker { name: string; at: string; reads: string[]
+  /** WAVE 157 (lane 157Q, rule K): the tables this worker reads BY PRIMARY KEY (`.eq("id", …)` on the read's own chain) */
+  addressed?: string[] }
 /** PURE — the worker-hop owner (rule above). `own` = the action's own span, `path` = its whole path, `workers` = its delegates. */
-function ownerOfDelegatedRead(own: Facts, path: Facts, workers: DelegatedWorker[]): { owner: string | null; why: string } | null {
+function ownerOfDelegatedRead(own: Facts, path: Facts, workers: DelegatedWorker[], keys: string[] = []): { owner: string | null; why: string } | null {
   if (!path.writes.size || [...path.writes.keys()].some((t) => !CARRIER_TABLES.has(t) && !isLogTable(t))) return null
   if ([...path.writes.keys()].some((t) => !CARRIER_TABLES.has(t) && !GENERIC_TELEMETRY.has(t) && !!TABLE_MANAGER[t])) return null
   if ([...own.reads].some((t) => !ACTOR_IDENTITY_READS.has(t) && !CARRIER_TABLES.has(t) && !!TABLE_MANAGER[t])) return null
@@ -990,10 +993,61 @@ function ownerOfDelegatedRead(own: Facts, path: Facts, workers: DelegatedWorker[
     const m = TABLE_MANAGER[t]; if (!m) continue
     if (!by.has(m)) by.set(m, []); by.get(m)!.push({ table: t, worker: w })
   }
+  if (by.size > 1) return addressedRowOwner(workers, keys)
   if (by.size !== 1) return null
   const [owner, hits] = [...by.entries()][0]
   const w0 = hits[0].worker
   return { owner, why: `steward of what the worker it delegates to reads (${w0.name} @ ${w0.at} reads ${[...new Set(hits.map((h) => h.table))].slice(0, 2).join(", ")}); its only writes are carriers / logs` }
+}
+// WAVE 157 (lane 157Q, rule K) — THE ROW THE ACT IS ADDRESSED TO. When the workers' stewarded reads name TWO OR MORE stewards (the
+// rule above resolves nothing), the act's subject is still readable when BOTH ends name the same row: the ACTION is handed that
+// row's key (one of its own parameters is `<stem>Id` / `<stem>_id` — actionKeyStems) AND its delegates read exactly ONE stewarded
+// table whose name carries that stem BY ITS PRIMARY KEY (`.eq("id", …)` on that read's own chain): that is the row the act is
+// about; the reads keyed by an owner or tenant column (`.eq("agent_user_id", uid)`, `.eq("brokerage_id", b)`) are what the act
+// collects or is configured by. The key half is required: a delegate's id-keyed read of a row the caller never names (the brand-
+// voice loader's optional contact read, reached from draftTeamAnnouncementAction, whose input is { subject, body }) is not the act's
+// subject — the first measurement of K without it credited that action to the contacts' steward, a false owner. The census found it
+// on app/actions/sponsor-conversion.ts exportMySponsorItemsAction (lane 157E): the worker reads the conversion offer by id and the
+// person's own calendar entries and connected accounts by their user id — three stewards, so unresolved, while
+// scripts/owner-resolution-guard.ts §D (G09) names the offer's steward. Applied ONLY where the worker rule found two or more
+// stewards (it never overrides a single-steward answer, and never creates an owner where the workers read nothing stewarded);
+// identity tables (ACTOR_IDENTITY_READS) and carriers never count; two addressed stewards resolve NOTHING. Controls: section G (G14 K).
+// Blind spot: lexical — a key column other than `id`, a `.match({ id })`, an `.in("id", …)` or a key read through a helper outside the
+// worker's same-file closure is not seen (the row stays unresolved, as before).
+function addressedRowOwner(workers: DelegatedWorker[], keys: string[]): { owner: string | null; why: string } | null {
+  if (!keys.length) return null
+  const named = (t: string) => t.split("_").some((seg) => keys.includes(seg.replace(/s$/, "")))
+  const addr = subjectReads(workers.flatMap((w) => w.addressed ?? [])).filter((t) => !ACTOR_IDENTITY_READS.has(t) && named(t))
+  const stewards = [...new Set(addr.map((t) => TABLE_MANAGER[t]).filter(Boolean))]
+  if (stewards.length !== 1) return null
+  const w0 = workers.find((w) => (w.addressed ?? []).some((t) => TABLE_MANAGER[t] === stewards[0]))!
+  return { owner: stewards[0], why: `steward of the row its delegate addresses by primary key (${w0.name} @ ${w0.at} reads ${addr.filter((t) => TABLE_MANAGER[t] === stewards[0]).slice(0, 2).join(", ")} by id; its other stewarded reads are keyed by owner / tenant); its only writes are carriers / logs` }
+}
+/** PURE (rule K) — the stems of the row keys an action is HANDED: every `<stem>Id` / `<stem>_id` identifier in its signature (the text
+ *  of its first parameter list, string-blanked), lower-cased, at least three letters (`offerId` → "offer"; `id` alone names nothing). */
+function actionKeyStems(signature: string): string[] {
+  return [...new Set([...signature.matchAll(/\b([a-z][A-Za-z]{2,}?)(?:Id|_id)\b/g)].map((m) => m[1].toLowerCase()))]
+}
+/** PURE (rule K) — the tables read BY PRIMARY KEY in [start, end) of a file: a READ `.from("t")` (a real call — present in the
+ *  string-blanked view) whose own chain, cut at the next `.from(` or the end of its statement, carries `.eq("id", …)`. `code` is the
+ *  COMMENT-BLANKED source (strings kept), so a key in a comment is not one. */
+function addressedReadsIn(code: string, ids: string, froms: FromLit[], start: number, end: number): string[] {
+  const out = new Set<string>()
+  const R = new RegExp(READ_RE.source)
+  for (const s of froms) {
+    if (s.at < start || s.at >= end || !ids.startsWith(".from(", s.at)) continue
+    const r = R.exec(s.text); if (!r) continue
+    const rest = code.slice(s.at + 6, end)
+    const cut = rest.search(/\.from\(|;|\n\s*\n|\n\s*(?:const|let|if|return|for|throw)\b/)
+    const chain = cut < 0 ? rest : rest.slice(0, cut)
+    if (/\.eq\(\s*["'`]id["'`]\s*,/.test(chain)) out.add(r[1])
+  }
+  return [...out]
+}
+/** PURE (lane 157Q, rule L) — the identifiers a span PASSES as a bare call argument (`f(b, getX)`, `f(getX)`): a function handed to
+ *  a worker that the worker invokes is a delegate too. A call (`getX()`), a member (`o.getX`), an assignment and a string are not. */
+function passedReferences(ids: string): Set<string> {
+  return new Set([...ids.matchAll(/[(,]\s*([A-Za-z_$][\w$]*)\s*(?=[,)])/g)].map((m) => m[1]))
 }
 const CALLEE_RE = /\b([A-Za-z_$][\w$]*)\s*(?:<[^<>()]*>)?\s*\(/g
 /** The delegates of the span [from, to) of `file` (rule above). `fns` / `v` are passed so a planted fixture walks too. */
@@ -1011,7 +1065,8 @@ function delegatedWorkers(file: string, v: Views, fns: FnSpan[], from: number, t
       return
     }
     const byName = new Map(tfns.map((f) => [f.name, f]))
-    const reads = new Set<string>(); const seen = new Set([fn.name]); const queue = [fn]
+    const reads = new Set<string>(); const addressed = new Set<string>(); const seen = new Set([fn.name]); const queue = [fn]
+    let tcode: string | null = null
     while (queue.length) {
       const cur = queue.pop()!
       const cf = factsOfSpan(tFile, tv, cur.start, cur.end)
@@ -1019,11 +1074,19 @@ function delegatedWorkers(file: string, v: Views, fns: FnSpan[], from: number, t
       // helper whatever its name (app/actions/open-house-kernel.ts resolveOpenHouseScope: getAgentContext + the tenant proof)
       if (actsAsGate(cf)) { if (cur === fn) return; continue }
       for (const t of cf.reads) reads.add(t)
+      if (cf.reads.size) { tcode ??= viewCache.get(tFile) === tv ? codeOf(tFile) : null; if (tcode) for (const t of addressedReadsIn(tcode, tv.ids, tv.froms, cur.start, cur.end)) addressed.add(t) }
       for (const m of tv.ids.slice(cur.start, cur.end).matchAll(CALLEE_RE)) { const c = byName.get(m[1]); if (c && !seen.has(c.name) && !isNotAWorker(c.name)) { seen.add(c.name); queue.push(c) } }
     }
-    out.set(key, { name: fnName, at: `${tFile}:${fn.line}`, reads: [...reads] })
+    out.set(key, { name: fnName, at: `${tFile}:${fn.line}`, reads: [...reads], addressed: [...addressed] })
   }
   const called = new Set([...ids.matchAll(CALLEE_RE)].map((m) => m[1]))
+  // WAVE 157 (lane 157Q, rule L): an imported function the span HANDS to a worker as an argument (`agreedCommissionOnFile(b,
+  // getDefaultCommissionStructure)`) is invoked by that worker — a delegate exactly as if the span called it. Found on
+  // app/actions/calculators.ts calculateSellerNet: lane 157R.1 changed `loadAgreedCommission: async (b) => f(await
+  // getDefaultCommissionStructure(b))` into `(b) => agreedCommissionOnFile(b, getDefaultCommissionStructure)` — the same reader of
+  // the brokerage's commission terms, now passed instead of called, and the worker hop lost it. IMPORTED bindings only (a same-file
+  // value passed on is a local, not a door), through the same gate / identity / ledger filters as a call. Controls: section G (G14 L).
+  const passed = passedReferences(ids)
   for (const n of called) if (n !== self && fns.some((x) => x.name === n)) add(file, v, fns, n, n)
   for (const e of edgesOf(file)) {
     if (e.target === file) continue
@@ -1031,7 +1094,7 @@ function delegatedWorkers(file: string, v: Views, fns: FnSpan[], from: number, t
     for (const p of e.pairs) {
       if (!p.local) { if (inSpan && p.name !== "*" && p.name !== "default") add(e.target, views(e.target), fnsOf(e.target), p.name, p.name); continue }
       if (p.name === "*") { for (const m of ids.matchAll(new RegExp(`\\b${reEsc(p.local)}\\s*\\.\\s*([A-Za-z_$][\\w$]*)\\s*\\(`, "g"))) add(e.target, views(e.target), fnsOf(e.target), m[1], m[1]); continue }
-      if (p.name !== "default" && called.has(p.local)) add(e.target, views(e.target), fnsOf(e.target), p.name, p.local)
+      if (p.name !== "default" && (called.has(p.local) || passed.has(p.local))) add(e.target, views(e.target), fnsOf(e.target), p.name, p.local)
     }
   }
   return [...out.values()]
@@ -2382,7 +2445,7 @@ async function census(extraCron: Array<{ path: string; schedule: string }> = [],
       const callers = [...(importers?.get(fn.name) ?? []), ...(importers?.get("*") ?? [])]
       // WAVE 155 (lane 155R22): …then the worker hop (ownerOfDelegatedRead) where the own span read no stewarded table at all
       // …and FIRST a write through a same-file literal table map (rule I, part 3): a write outranks any read
-      const ow = ((o) => { if (o.owner) return o; const tm = tableMapOwner(file, v, fixture ? codeOf(file, fixture.raw) : codeOf(file), closureSpans(fns, v, fn)); if (tm) return tm; const own = factsOfSpan(file, v, fn.start, fn.end); return ownerOfAuditedRead(own, facts) ?? ownerOfDelegatedRead(own, facts, delegatedWorkers(file, v, fns, fn.start, fn.end, fn.name)) ?? o })(ownerFromWrites(facts))
+      const ow = ((o) => { if (o.owner) return o; const tm = tableMapOwner(file, v, fixture ? codeOf(file, fixture.raw) : codeOf(file), closureSpans(fns, v, fn)); if (tm) return tm; const own = factsOfSpan(file, v, fn.start, fn.end); return ownerOfAuditedRead(own, facts) ?? ownerOfDelegatedRead(own, facts, delegatedWorkers(file, v, fns, fn.start, fn.end, fn.name), actionKeyStems(/\(([^)]*)\)/.exec(v.ids.slice(fn.start, fn.end))?.[1] ?? "")) ?? o })(ownerFromWrites(facts))
       // WAVE 155 (lane 155B1) — A SIBLING CALL IS A CALLER. An export that no file imports may still run: another export of the
       // SAME module that IS imported calls it (closureSpans — the exact same-file call graph the facts already walk). The
       // census read only importers, so such an export read as "no trigger". Controls: section F (a sibling-called export
@@ -3361,6 +3424,49 @@ async function main(): Promise<void> {
       const vpFacts = vp ? factsOfSpan("app/actions/vendor-portfolio.ts", vp, 0, vp.ids.length) : emptyFacts()
       check("G13 J LIVE: app/actions/vendor-portfolio.ts writes and reads vendor_portfolio_items through its TABLE constant, and its `.storage.from(BUCKET)` (\"documents\") is NOT read as the documents table",
         vpFacts.writes.has("vendor_portfolio_items") && vpFacts.reads.has("vendor_portfolio_items") && !vpFacts.writes.has("documents"), JSON.stringify([...vpFacts.writes.keys()]))
+    }
+
+    // G14 — lane 157Q: RULE K (the row the act is addressed to) and RULE L (a function handed to a worker is a delegate).
+    {
+      const kRaw = [
+        "export async function k(svc, id, uid) {",
+        '  const { data } = await svc.from("k_alpha").select("*").eq("id", id).maybeSingle()',
+        '  const { data: b } = await svc.from("k_beta").select("x").eq("agent_user_id", uid)',
+        '  // const { data: c } = await svc.from("k_gamma").select("*").eq("id", id)',
+        '  const specimen = \'svc.from("k_delta").select("*").eq("id", id)\'',
+        '  await svc.from("k_eps").select("*").eq("brokerage_id", uid); const q = await svc.from("k_zeta").select("*").eq("id", id)',
+        "}",
+      ].join("\n")
+      const kv = views("__os_coverage_k__.ts", kRaw)!
+      const got = addressedReadsIn(codeOf("__os_coverage_k__.ts", kRaw), kv.ids, kv.froms, 0, kv.ids.length).sort()
+      check("G14 K PURE: a read keyed `.eq(\"id\", …)` on its own chain is ADDRESSED (k_alpha, and k_zeta after a `;`) — NEGATIVE: a read keyed by an owner column, one in a comment, one inside a string, and the read BEFORE the `;` are not",
+        got.join(",") === "k_alpha,k_zeta", got.join(","))
+      const wk = (reads: string[], addressed: string[]): DelegatedWorker => ({ name: "w", at: `${FX}:1`, reads, addressed })
+      const kStem = (t: string) => t.split("_").map((x) => x.replace(/s$/, "")).filter((x) => x.length >= 3)[0] ?? t
+      check(`G14 K POSITIVE: workers reading two stewards (${hopA} → ${TABLE_MANAGER[hopA]}, ${hopB} → ${TABLE_MANAGER[hopB]}) resolve to the steward of the ONE table read by primary key`,
+        ownerOfDelegatedRead(fx8([]), fx8(["audit_log"]), [wk([hopA, hopB], [hopA])], [kStem(hopA)])?.owner === TABLE_MANAGER[hopA])
+      check("G14 K NEGATIVE: an action handed NO key of the row (the draftTeamAnnouncementAction shape), a key naming another table, no addressed read, two addressed stewards, an identity-only addressed read, a domain write, and an own-span stewarded read resolve NOTHING — and a single-steward worker answer is never overridden by K",
+        ownerOfDelegatedRead(fx8([]), fx8(["audit_log"]), [wk([hopA, hopB], [hopA])]) === null
+        && ownerOfDelegatedRead(fx8([]), fx8(["audit_log"]), [wk([hopA, hopB], [hopA])], ["zzzunrelated"]) === null
+        && ownerOfDelegatedRead(fx8([]), fx8(["audit_log"]), [wk([hopA, hopB], [])], [kStem(hopA)]) === null
+        && ownerOfDelegatedRead(fx8([]), fx8(["audit_log"]), [wk([hopA, hopB], [hopA, hopB])], [kStem(hopA), kStem(hopB)]) === null
+        && ownerOfDelegatedRead(fx8([]), fx8(["audit_log"]), [wk([hopA, hopB, "users"], ["users"])], ["user"]) === null
+        && ownerOfDelegatedRead(fx8([]), fx8([hopA]), [wk([hopA, hopB], [hopA])], [kStem(hopA)]) === null
+        && ownerOfDelegatedRead(fx8([], [hopB]), fx8(["audit_log"]), [wk([hopA, hopB], [hopA])], [kStem(hopA)]) === null
+        && ownerOfDelegatedRead(fx8([]), fx8(["audit_log"]), [wk([hopA], [hopB])], [kStem(hopB)])?.owner === TABLE_MANAGER[hopA])
+      check("G14 K PURE: the keys an action is handed are its `<stem>Id` / `<stem>_id` parameters (offerId → offer, contact_id → contact) — NEGATIVE: a bare `id`, `subject`, `body` name nothing",
+        actionKeyStems("offerId: string").join() === "offer" && actionKeyStems("input: { contact_id: string; offerId: string }").sort().join() === "contact,offer"
+        && actionKeyStems("id: string").length === 0 && actionKeyStems("input: { subject: string; body: string }").length === 0)
+      const pr = (t: string) => passedReferences(blankStrings(t))
+      check("G14 L PURE: a bare argument is a passed reference (`f(b, getX)`, `f(getX)`) — NEGATIVE: a call `f(getX())`, a member `f(o.getX)`, an assignment and a string are not",
+        pr("f(b, getX)").has("getX") && pr("f(getX)").has("getX") && !pr("f(getX())").has("getX") && !pr("f(o.getX)").has("getX") && !pr("const y = getX").has("getX") && !pr(`const s = "f(b, getX)"`).has("getX"))
+      const live = (id: string) => realRows.find((r) => r.id === id)?.registered_manager
+      check("G14 K LIVE NEGATIVE: draftTeamAnnouncementAction (handed { subject, body }) is NOT credited to the steward of the contact row its brand-voice loader may read by id — its worker reads stay unresolved (the action stays held with its own question)",
+        !!realRows.find((r) => r.id === "server_action:app/actions/communications.ts#draftTeamAnnouncementAction") && realRows.find((r) => r.id === "server_action:app/actions/communications.ts#draftTeamAnnouncementAction")!.registered_manager.startsWith("unresolved"),
+        realRows.find((r) => r.id === "server_action:app/actions/communications.ts#draftTeamAnnouncementAction")?.registered_manager)
+      check("G14 LIVE (the rows that showed them): calculateSellerNet is owned by the steward of the commission terms it hands its worker (rule L), exportMySponsorItemsAction by the steward of the offer its worker reads by id (rule K) — the owners scripts/owner-resolution-guard.ts §D names",
+        live("server_action:app/actions/calculators.ts#calculateSellerNet") === TABLE_MANAGER.commission_structures && live("server_action:app/actions/sponsor-conversion.ts#exportMySponsorItemsAction") === TABLE_MANAGER.sponsor_conversion_offers,
+        `${live("server_action:app/actions/calculators.ts#calculateSellerNet")} · ${live("server_action:app/actions/sponsor-conversion.ts#exportMySponsorItemsAction")}`)
     }
   }
 
