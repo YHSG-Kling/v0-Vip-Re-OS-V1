@@ -8,7 +8,7 @@ import { MarketingOpsPanel } from "./components/marketing-ops-panel"
 import { ReadinessTrendsPanel } from "./components/readiness-trends-panel"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
-import { EmailCampaignSendButton } from "./email-campaign-send-button"
+// EmailCampaignSendButton: merged into this file from app/dashboard/marketing/studio/email-campaign-send-button.tsx (wave 157, lane 157P) — see the end of this file.
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
@@ -752,7 +752,7 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
   //
   // This does NOT breach surface/studio-does-not-send. That rule keeps EGRESS
   // off this screen — no dispatchEmail, no sendCampaignNow. (Wave 157, owner D26:
-  // the manual send is a product door now; it lives in email-campaign-send-button.tsx
+  // the manual send is a product door now; it lives in EmailCampaignSendButton (end of this file)
   // and reaches only the gated sendEmailCampaign, which hands off to the one sender.)
   // Scheduling performs no send: it writes status='scheduled' + send_date, and
   // the send-email-campaigns cron does the delivery through the consent-gated
@@ -5077,5 +5077,45 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
         </Dialog>
       </div>
     </div>
+  )
+}
+
+// ═══ MOVED HERE VERBATIM from app/dashboard/marketing/studio/email-campaign-send-button.tsx (wave 157, lane 157P) — that file is deleted; this file was its only importer. ═══
+// Its imports this file did not already have:
+import { useTransition } from "react"
+import { sendEmailCampaign } from "@/app/actions/email-campaigns"
+// "Send now" for ONE email campaign (wave 157, lane 157O.3 — owner D26: the manual email send is a real product door). It calls
+// app/actions/email-campaigns.ts sendEmailCampaign ONLY — the gated door (the campaign's own people or a tenant admin, the session
+// tenant, one receipt per campaign) that hands the campaign to the ONE sender the send-email-campaigns cron also uses, so every
+// message still rides the consent-gated dispatchEmail. Nothing here sends by itself and nothing here talks to a provider.
+// The person confirms first; the server's refusal is shown verbatim (a missing sender, an empty audience, the copy check), and
+// the button stays so they can fix the cause and send again. A campaign already sending or sent never shows the button.
+
+function EmailCampaignSendButton({ campaignId, campaignName, onDone }: { campaignId: string; campaignName: string; onDone: (message: string) => void }) {
+  const [pending, startTransition] = useTransition()
+  const [error, setError] = useState<string | null>(null)
+
+  const send = () => {
+    if (!window.confirm(`Send "${campaignName}" now to its audience? This cannot be undone.`)) return
+    setError(null)
+    startTransition(async () => {
+      const result = await sendEmailCampaign(campaignId)
+      if (!result?.success) {
+        setError((result as { error?: string })?.error ?? "The campaign was not sent.")
+        return
+      }
+      const r = result as { sent?: number; failed?: number; recipientCount?: number }
+      onDone(typeof r.sent === "number" ? `Sent to ${r.sent} of ${r.recipientCount ?? r.sent} recipients${r.failed ? ` (${r.failed} not delivered)` : ""}.` : "Campaign sent.")
+    })
+  }
+
+  return (
+    <span className="inline-flex flex-col items-start gap-1">
+      <Button size="sm" className="h-8" disabled={pending} onClick={send}>
+        {pending ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <Send className="h-3.5 w-3.5 mr-1.5" />}
+        Send now
+      </Button>
+      {error ? <span className="text-xs text-destructive">{error}</span> : null}
+    </span>
   )
 }

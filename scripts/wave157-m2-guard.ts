@@ -721,7 +721,7 @@ async function sectionI() {
   check("PRINT LIMITS · a font-embedded file is labelled 'print-ready' AND 'trim-safe: no art runs to the edge — no bleed needed'; a screen edition is NEVER labelled print-ready",
     /print-ready/.test(kit.printLabel(true)) && /trim-safe: no art runs to the edge — no bleed needed/.test(kit.printLabel(true)) && !/print-ready/.test(kit.printLabel(false)) && /screen edition/.test(kit.printLabel(false)))
   check("PRINT LIMITS · the desk states the merged pack mixes sizes and to send the separate files to a print shop", view.success && /mixes page sizes/.test(view.printPackNote ?? "") && /send the separate files to a print shop/.test(view.printPackNote ?? ""))
-  const card = stripComments(raw("app/components/features/listing-appointment/meeting-kit-card.tsx"))
+  const card = stripComments(((s: string) => { const i = s.indexOf("MOVED HERE VERBATIM from app/components/features/listing-appointment/meeting-kit-card.tsx"); if (i < 0) return raw("app/components/features/listing-appointment/meeting-kit-card.tsx"); const j = s.indexOf("MOVED HERE VERBATIM from ", i + 10); return s.slice(i, j < 0 ? undefined : j) })(raw("app/components/features/listing-appointment/listing-appt-copilot-panel.tsx")))
   check("PRINT LIMITS · the print view renders that note and never writes 'print-ready' itself (the label comes from the stored record)", /printPackNote/.test(card) && !/print-ready/.test(card))
 }
 

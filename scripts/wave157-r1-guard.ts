@@ -268,7 +268,7 @@ async function sectionA() {
 
   // ROUND 2 (item 3): the assigned TC reaches the sheet FROM THE DEAL PAGE (stripped source; the gate stays in the action).
   const dealClient = stripComments(raw("app/dashboard/transactions/[id]/transaction-detail-client.tsx"))
-  const card = stripComments(raw("app/dashboard/transactions/[id]/deal-net-sheet-card.tsx"))
+  const card = stripComments(((s: string) => { const i = s.indexOf("MOVED HERE VERBATIM from app/dashboard/transactions/[id]/deal-net-sheet-card.tsx"); if (i < 0) return raw("app/dashboard/transactions/[id]/deal-net-sheet-card.tsx"); const j = s.indexOf("MOVED HERE VERBATIM from ", i + 10); return s.slice(i, j < 0 ? undefined : j) })(raw("app/dashboard/transactions/[id]/transaction-detail-client.tsx")))
   check("W157-D02 R3 (absent at base): the deal page renders the net sheet card with the deal's id, and the card calls calculateSellerNet with transactionId (the action re-checks the assignment)",
     /<DealNetSheetCard[^>]*transactionId=\{transaction\.id\}/.test(dealClient) && /calculateSellerNet\(\{[\s\S]{0,400}transactionId: props\.transactionId/.test(card))
   const art = raw("lib/calculators/artifact.ts"), eng = raw("lib/calculators/engine.ts")

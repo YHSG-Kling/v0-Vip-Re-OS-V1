@@ -454,7 +454,7 @@ Return ONLY valid JSON with NO markdown:
 
 /**
  * THE MANUAL EMAIL-CAMPAIGN SEND (wave 157, lane 157O.3 — owner D26: WIRED). Called by the Studio's email-campaign list
- * (app/dashboard/marketing/studio/email-campaign-send-button.tsx) — the manual counterpart of the send-email-campaigns cron,
+ * (EmailCampaignSendButton, app/dashboard/marketing/studio/marketing-studio-client.tsx) — the manual counterpart of the send-email-campaigns cron,
  * through the SAME sender (lib/marketing/email-campaign-sender.ts sendCampaignNow: the final copy check, the 'sending' claim, the
  * consent-gated dispatchEmail per recipient, the per-recipient rows, the version record, EMAIL_CAMPAIGN_SENT).
  *   · WHO (D16 — send is its own authorization): the campaign's own composer (created_by) or agent (agent_id), or a tenant admin

@@ -412,7 +412,7 @@ async function sectionK() {
   check("COST RULE: the model-authored door is gone only with the deterministic writer proven — verdict " + retirementVerdict(oldPresent, parity["cost"] === true), retirementVerdict(oldPresent, parity["cost"] === true) === "retired_with_parity", { oldPresent, parity: parity["cost"] })
   const tomb = tombstoneNamesLiveSurvivor("app/actions/transactions.ts", "app/actions/transactions/closing-cost-estimate.ts", "saveClosingCostEstimateAction")
   check("COST the tombstone names the survivor's live line", tomb.ok, tomb.detail)
-  const form = stripComments(raw("app/dashboard/transactions/[id]/closing-cost-estimate-form.tsx")), page = stripComments(raw("app/dashboard/transactions/[id]/transaction-detail-client.tsx"))
+  const form = stripComments(((s: string) => { const i = s.indexOf("MOVED HERE VERBATIM from app/dashboard/transactions/[id]/closing-cost-estimate-form.tsx"); if (i < 0) return raw("app/dashboard/transactions/[id]/closing-cost-estimate-form.tsx"); const j = s.indexOf("MOVED HERE VERBATIM from ", i + 10); return s.slice(i, j < 0 ? undefined : j) })(raw("app/dashboard/transactions/[id]/transaction-detail-client.tsx"))), page = stripComments(raw("app/dashboard/transactions/[id]/transaction-detail-client.tsx"))
   check("COST UI: the deal page renders the estimate control and the control calls the deterministic door", /<ClosingCostEstimateForm\b/.test(page) && /saveClosingCostEstimateAction\(/.test(form))
 }
 
@@ -438,7 +438,7 @@ async function sectionD() {
     m = as(U_BROKER)
     x = await drive(() => ec.sendEmailCampaign(EC_B))
     check("D26-EMAIL POSITIVE (admin): a broker may send a colleague's campaign in their own tenant", (x.r as any)?.success === true && G.__O3.calls.campaignSend.length === 1, x.r ?? x.threw)
-    const btn = stripComments(raw("app/dashboard/marketing/studio/email-campaign-send-button.tsx")), studio = stripComments(raw("app/dashboard/marketing/studio/marketing-studio-client.tsx"))
+    const btn = stripComments(((s: string) => { const i = s.indexOf("MOVED HERE VERBATIM from app/dashboard/marketing/studio/email-campaign-send-button.tsx"); if (i < 0) return raw("app/dashboard/marketing/studio/email-campaign-send-button.tsx"); const j = s.indexOf("MOVED HERE VERBATIM from ", i + 10); return s.slice(i, j < 0 ? undefined : j) })(raw("app/dashboard/marketing/studio/marketing-studio-client.tsx"))), studio = stripComments(raw("app/dashboard/marketing/studio/marketing-studio-client.tsx"))
     check("D26-EMAIL UI: the Studio row renders the send control; the control confirms, calls ONLY sendEmailCampaign, reads success before saying sent", /<EmailCampaignSendButton\b/.test(studio) && /window\.confirm\(/.test(btn) && /sendEmailCampaign\(/.test(btn) && !/dispatchEmail\(|sendCampaignNow\(/.test(btn + studio) && btn.indexOf("if (!result?.success)") < btn.indexOf("onDone("))
   })
 
@@ -469,7 +469,7 @@ async function sectionD() {
     check(`D26-SCORE RELOAD: the past-clients reader shows the SAME referral potential the scorer produced (${produced} → ${shown}), derived from the stored row — not a column nobody writes`,
       typeof produced === "number" && shown === produced, { produced, shown, reload: (reload.r as any)?.success ?? reload.threw })
     check("D26-SCORE RELOAD NEGATIVE CONTROL: the stored row carries no referral_potential_score column — the number exists only because the reader derives it", !Object.prototype.hasOwnProperty.call(T(m, "client_engagement_scores")[0] ?? {}, "referral_potential_score"))
-    const cron = stripComments(raw("app/api/cron/engagement-scores/route.ts")), btn = stripComments(raw("app/lifetime-customers/recalculate-engagement-button.tsx")), page = stripComments(raw("app/lifetime-customers/page.tsx"))
+    const cron = stripComments(raw("app/api/cron/engagement-scores/route.ts")), btn = stripComments(((s: string) => { const i = s.indexOf("MOVED HERE VERBATIM from app/lifetime-customers/recalculate-engagement-button.tsx"); if (i < 0) return raw("app/lifetime-customers/recalculate-engagement-button.tsx"); const j = s.indexOf("MOVED HERE VERBATIM from ", i + 10); return s.slice(i, j < 0 ? undefined : j) })(raw("app/lifetime-customers/page.tsx"))), page = stripComments(raw("app/lifetime-customers/page.tsx"))
     check("D26-SCORE TRIGGER + UI: the scheduled cron runs the pass (and records per-item failures); the past-clients card renders the Recalculate control, which calls the door and reads success", /recalculateClientEngagementScores\(/.test(cron) && /recordCronFailureAction\(/.test(cron) && /<RecalculateEngagementButton\b/.test(page) && /calculateEngagementScore\(/.test(btn) && /if \(!r\.success\)/.test(btn))
   })
 
@@ -485,7 +485,7 @@ async function sectionD() {
     m = as(U_AGENT)
     x = await drive(() => tx.updateTransaction(TX_A, { property_address: "1 Fixture Way", agent_id: AG_B } as any))
     check("D26-DEAL NEGATIVE: a governed field (agent_id) cannot ride a detail edit — refused, unchanged", refused(x) && T(m, "transactions").find((r) => r.id === TX_A)?.agent_id === AG_A, x.r ?? x.threw)
-    const ed = stripComments(raw("app/dashboard/transactions/[id]/deal-details-editor.tsx")), page = stripComments(raw("app/dashboard/transactions/[id]/transaction-detail-client.tsx")), act = stripComments(raw("app/actions/transactions.ts"))
+    const ed = stripComments(((s: string) => { const i = s.indexOf("MOVED HERE VERBATIM from app/dashboard/transactions/[id]/deal-details-editor.tsx"); if (i < 0) return raw("app/dashboard/transactions/[id]/deal-details-editor.tsx"); const j = s.indexOf("MOVED HERE VERBATIM from ", i + 10); return s.slice(i, j < 0 ? undefined : j) })(raw("app/dashboard/transactions/[id]/transaction-detail-client.tsx"))), page = stripComments(raw("app/dashboard/transactions/[id]/transaction-detail-client.tsx")), act = stripComments(raw("app/actions/transactions.ts"))
     const allow = new Set([...(act.match(/DEAL_DETAIL_FIELDS[^=]*=\s*new Set\(\[([^\]]*)\]/)?.[1] ?? "").matchAll(/"(\w+)"/g)].map((mm) => mm[1]))
     const sent = [...(ed.match(/const FIELDS[^=]*=\s*\[([\s\S]*?)\n\]/)?.[1] ?? "").matchAll(/\["(\w+)"/g)].map((mm) => mm[1])
     check(`D26-DEAL UI: the deal header renders the editor; it calls updateTransaction, reads success before "Saved", and sends only fields the door admits (${sent.join(", ")} ⊆ ${[...allow].join(", ")})`,
