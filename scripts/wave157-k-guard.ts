@@ -17,7 +17,7 @@
  *     control: another person → another call. Canary: a cached sold comp costs 0 additional queries (requestPropertyComparables).
  * §C  W157-27 / D04 (as ruled: "keep proven unique capabilities, no dormant failover") — decidePlatformProviderUse classifies every
  *     billed purpose from the route table: UNIQUE purposes (list pulls, the property-dataset step, DNC, the person profile, email
- *     validation) keep making their one call while the owner's licence confirmation is pending; REDUNDANT purposes (skip traces,
+ *     validation) keep making their one call while the owner's license confirmation is pending; REDUNDANT purposes (skip traces,
  *     valuation, property facts) never reach the dormant provider and the person reads a plain sentence; survivorDoors "closed"
  *     (flipped IN THE TEST ONLY) refuses the unique ones; a tenant's OWN key still makes its call; exactly one file releases the
  *     BatchData key and one uses the PeopleData key; the census of the transport's importers is printed (real calls vs types).
@@ -150,9 +150,9 @@ async function sectionA() {
   const dormant = rail.decidePrePull({ capability: "owner_contact", materialFields: ["email"], providers: ["peopledata"], ...ok })
   check("W157-27 NEGATIVE a dormant platform provider asked for a REDUNDANT capability (PeopleData contact points — Versium serves them) → held at the account step", dormant.stage === "held" && dormant.failedCheck === "account_owner" && dormant.reasons.some((r: string) => /served by the active versium/.test(r)), dormant)
   const unique = rail.decidePrePull({ capability: "person_profile", materialFields: ["profile"], providers: ["peopledata"], ...ok })
-  check("W157-27 POSITIVE the same dormant provider asked for its UNIQUE capability (the person profile) is bought as before, and the decision line says the licence is pending with the owner", unique.stage === "buy" && unique.buy[0]?.provider === "peopledata" && unique.reasons.some((r: string) => /licence confirmation pending with the owner/.test(r)), unique)
+  check("W157-27 POSITIVE the same dormant provider asked for its UNIQUE capability (the person profile) is bought as before, and the decision line says the license is pending with the owner", unique.stage === "buy" && unique.buy[0]?.provider === "peopledata" && unique.reasons.some((r: string) => /license confirmation pending with the owner/.test(r)), unique)
   const closedU = rail.decidePrePull({ capability: "person_profile", materialFields: ["profile"], providers: ["peopledata"], ...ok, activation: { peopledata: { state: "dormant_survivor", survivorDoors: "closed" } } })
-  check("W157-27 CONTROL: with survivorDoors \"closed\" (test only) the unique purpose is refused at the contracted-right check with the licence reason", closedU.stage === "held" && closedU.failedCheck === "contracted_right", closedU)
+  check("W157-27 CONTROL: with survivorDoors \"closed\" (test only) the unique purpose is refused at the contracted-right check with the license reason", closedU.stage === "held" && closedU.failedCheck === "contracted_right", closedU)
   const tenantOwn = rail.decidePrePull({ capability: "person_profile", materialFields: ["profile"], providers: ["peopledata"], ...ok, accountOwner: "tenant", tenantConnection: { active: true } })
   check("POSITIVE CONTROL: the same provider on the TENANT's own active account is bought (its terms, its bill)", tenantOwn.stage === "buy" && tenantOwn.buy[0]?.provider === "peopledata", tenantOwn)
   const mine = d({ priorPurchase: { tenantId: B1, ageDays: 10, ttlDays: 180, scope: "tenant_private" } })
@@ -223,7 +223,7 @@ async function sectionB() {
 const CLOSED = { state: "dormant_survivor", survivorDoors: "closed" }
 const PLAIN = (m: unknown) => typeof m === "string" && m.length > 0 && !/batchdata|peopledata|people data|dormant|licen|survivor|D04|platform account/i.test(m)
 async function sectionC() {
-  section("§C W157-27 / D04 — unique capabilities keep working (licence pending), redundant ones never reach a dormant provider, one key release")
+  section("§C W157-27 / D04 — unique capabilities keep working (license pending), redundant ones never reach a dormant provider, one key release")
   const rail = await load("lib/ai-isa/property-lookup-rail.ts")
   const use = (p: string, c: string, a?: Record<string, unknown>) => rail.decidePlatformProviderUse?.(p, c, a)
   check("the one rule exists (decidePlatformProviderUse)", typeof rail.decidePlatformProviderUse === "function")
@@ -235,14 +235,14 @@ async function sectionC() {
   ]
   const got = table.map(([p, c]) => use(p, c)?.classification)
   check("W157-27 the classification, derived from the route table: list pulls, the property-dataset step, DNC, the person profile and email validation are UNIQUE; skip traces, valuation and property facts are REDUNDANT", JSON.stringify(got) === JSON.stringify(table.map((t) => t[2])), table.map((t, i) => `${t[0]}/${t[1]}=${got[i]}`))
-  check("…a redundant purpose names the active provider that serves it; a unique one says the licence confirmation is pending with the owner", use("batchdata", "owner_contact").servedBy.includes("versium") && /licence confirmation pending with the owner/.test(use("batchdata", "motivated_seller_list").reason))
+  check("…a redundant purpose names the active provider that serves it; a unique one says the license confirmation is pending with the owner", use("batchdata", "owner_contact").servedBy.includes("versium") && /license confirmation pending with the owner/.test(use("batchdata", "motivated_seller_list").reason))
   check("W157-27 CONTROL: flipping survivorDoors to \"closed\" IN THE TEST refuses the unique purpose too", use("batchdata", "motivated_seller_list", { batchdata: CLOSED }).allowed === false && use("peopledata", "person_profile", { peopledata: CLOSED }).classification === "closed")
 
   // PeopleData — the transport.
   const pdl = await load("lib/external/peopledata-client.ts")
   G.__K.pdl = []; G.__K.gateway = []; G.__K.flip = null
   const profile = await safe(() => pdl.skipTraceWithPeopleData({ name: "Ana Owner", email: "ana@example.com", capability: "person_profile" }))
-  check("W157-27 POSITIVE a UNIQUE purpose (the person / employment profile) makes its ONE call exactly as before (licence pending)", G.__K.pdl.length === 1 && (profile as any).data?.currentEmployer === "Acme Fixtures", { calls: G.__K.pdl.length, profile })
+  check("W157-27 POSITIVE a UNIQUE purpose (the person / employment profile) makes its ONE call exactly as before (license pending)", G.__K.pdl.length === 1 && (profile as any).data?.currentEmployer === "Acme Fixtures", { calls: G.__K.pdl.length, profile })
   const contact = await safe(() => pdl.skipTraceWithPeopleData({ name: "Ana Owner", email: "ana@example.com", capability: "owner_contact" }))
   check("W157-27 NEGATIVE a REDUNDANT purpose (contact points — Versium serves them) never reaches the dormant PeopleData: zero requests", G.__K.pdl.length === 1 && "threw" in (contact as any), { calls: G.__K.pdl.length, contact })
   check("…and the person sees a plain sentence — no provider name, no 'dormant', no licensing detail", PLAIN((contact as any).threw), (contact as any).threw)
@@ -259,7 +259,7 @@ async function sectionC() {
   const acq = await rail.resolveBatchDataAccess({ brokerageId: B1, purpose: "acquisition" }, { policy: permissive })
   const lien = await rail.resolveBatchDataAccess({ brokerageId: B1, purpose: "acquisition", capability: "property_lien_status" }, { policy: permissive })
   const dnc = await rail.resolveBatchDataAccess({ purpose: "dnc" })
-  check("W157-27 POSITIVE the UNIQUE BatchData purposes work as before — list pulls (investor buy-box / off-market / acquisition), the drain's property-dataset step, DNC — and the decision line says the licence is pending with the owner", acq.allowed && lien.allowed && dnc.allowed && /licence confirmation pending/.test(acq.reason), { acq, lien, dnc })
+  check("W157-27 POSITIVE the UNIQUE BatchData purposes work as before — list pulls (investor buy-box / off-market / acquisition), the drain's property-dataset step, DNC — and the decision line says the license is pending with the owner", acq.allowed && lien.allowed && dnc.allowed && /license confirmation pending/.test(acq.reason), { acq, lien, dnc })
   const st = await rail.resolveBatchDataAccess({ brokerageId: B1, purpose: "skip_trace" }, { policy: permissive })
   const val = await rail.resolveBatchDataAccess({ brokerageId: B1, purpose: "valuation", afterRentcastMiss: "no_record" }, { policy: permissive })
   check("W157-27 NEGATIVE the REDUNDANT purposes (skip trace → Versium, valuation → RentCast) never reach the dormant account — with a plain sentence", !st.allowed && !val.allowed && PLAIN(st.reason) && PLAIN(val.reason) && /versium/i.test(st.detail ?? ""), { st, val })
