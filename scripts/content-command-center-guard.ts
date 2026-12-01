@@ -45,6 +45,7 @@ import { publishVideoCoordinationSignals } from "../lib/kernel/video-coordinatio
 import { mintGovernedQr, editQrDestination, type QrActor } from "../lib/marketing/qr-governance"
 import { loadDealWorkAccess } from "../lib/auth/deal-work-ownership"
 import { BROKERAGE_FINANCE_ADMIN_USER_TYPES } from "../lib/auth/resolve-user-role"
+import { mentionsFigure, figureFinderControl } from "./figure-absence"
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..")
 const src = (p: string) => readFileSync(join(root, p), "utf8")
@@ -601,7 +602,8 @@ async function newFormatsSection() {
   const adminVariants = keys((await readContentCatalog(db, admin, { sourceType: "asset_persona_renders" })).rows)
   check("CONTROL: the admin (who sees both masters) sees both variants — the hiding is the master's scope", ["asset_persona_renders:" + PR1, "asset_persona_renders:" + PR2].every((k) => adminVariants.includes(k)))
   const cma = byKey(all, `cma_reports:${CMA1}`)!, sw = byKey(all, `seller_weekly_reports:${SW1}`)!
-  check("CMA / seller report are LINKS: no price, value or report content reaches the catalog (§5)", !JSON.stringify(cma).includes("987654") && !JSON.stringify(sw).includes("SECRET-SELLER-NUMBERS") && cma.openHref === `/dashboard/cma/${CMA1}` && sw.openHref === `/dashboard/listings/${L1}`)
+  check("CMA / seller report are LINKS: no price, value or report content reaches the catalog (§5)", !mentionsFigure(JSON.stringify(cma), "987654") && !JSON.stringify(sw).includes("SECRET-SELLER-NUMBERS") && cma.openHref === `/dashboard/cma/${CMA1}` && sw.openHref === `/dashboard/listings/${L1}`)
+  check("CONTROL (figure finder): it sees a figure that is in the data, and not the same digits inside a run-minted id or timestamp — where a plain substring search is fooled", figureFinderControl())
   check("a listing brochure is a BROCHURE (a marketing piece linked to its listing), not a secured deal document — and still no blob", byKey(all, `generated_documents:${BR1}`)?.secured === false && !JSON.stringify(byKey(all, `generated_documents:${BR1}`)).includes("blob.example.test"))
   // ACT — only through an existing writer
   const av = byKey(all, `ad_creative_variations:${AV1}`)!

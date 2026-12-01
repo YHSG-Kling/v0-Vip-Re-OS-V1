@@ -41,6 +41,7 @@ import { join } from "node:path"
 import { spawnSync } from "node:child_process"
 import { memSupabase, type MemClient, type Row } from "./in-memory-supabase"
 import { stripComments } from "./strip-comments"
+import { mentionsFigure, figureFinderControl } from "./figure-absence"
 
 const WT = process.cwd()
 const ROOT = process.env.WAVE156P_ROOT || WT
@@ -1076,8 +1077,9 @@ canary({
     neg("…and no model is asked to predict the seller's appreciation", calls("model") === 0, calls("model"))
     const quoted: any = await quiet(() => calc.calculateSellerNet({ ...base, titleEscrowFees: 3200, transferTaxAmount: 0, repairsConcessions: 0, movingCost: 0 }))
     const qb = JSON.stringify(quoted ?? {})
-    pos("with the user's OWN quote ($3,200) and transfer tax ($0) the sheet computes and carries exactly those figures", quoted?.success === true && /3200/.test(qb) && !/\b3500\b/.test(qb) && !/\b7500\b/.test(qb), quoted)
-    neg("…the commission is the brokerage's agreed rate applied ONCE (5% of $500,000 = $25,000), not the agent split counted twice or a guessed 6%", /25000/.test(qb) && !/30000/.test(qb), quoted)
+    pos("with the user's OWN quote ($3,200) and transfer tax ($0) the sheet computes and carries exactly those figures", quoted?.success === true && mentionsFigure(qb, "3200") && !mentionsFigure(qb, /\b3500\b/) && !mentionsFigure(qb, /\b7500\b/), quoted)
+    neg("…the commission is the brokerage's agreed rate applied ONCE (5% of $500,000 = $25,000), not the agent split counted twice or a guessed 6%", mentionsFigure(qb, "25000") && !mentionsFigure(qb, "30000"), quoted)
+    pos("CONTROL (figure finder): it sees a figure that is in the data, and not the same digits inside a run-minted id or timestamp — where a plain substring search is fooled", figureFinderControl())
     const E = await load("lib/calculators/engine.ts")
     if (!loaded(E, "lib/calculators/engine.ts", "runCalculator", "CALCULATOR_SPECS")) return
     const pub = { audience: "public" }

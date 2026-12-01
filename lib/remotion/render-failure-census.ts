@@ -289,6 +289,9 @@ export function describeRenderFailureCensus(census: RenderFailureCensus): string
  * platform has rendered in production.
  * @proofSeam scripts/video-pipeline-truth-guard.ts holds the SQL to the same bucket vocabulary the code classifies.
  */
+// 504 and 429 are STATUS CODES in this SQL too (wave 157): `\\y504\\y` / `\\y429\\y` are PostgreSQL's word boundaries, the twin of the
+// `\\b504\\b` / `\\b429\\b` the signatures above already use. Bare digits matched any error that quoted an id containing them, so the
+// SQL-editor census and the code's census could disagree on the same row. Controls: scripts/video-pipeline-truth-guard.ts.
 export const LIVE_RENDER_FAILURE_CENSUS_SQL = `
 select
   case
@@ -304,10 +307,10 @@ select
     when error_message ~* 'chromium|browserExecutable|Failed to launch|ERR_TUNNEL|Target closed|Protocol error' then 'chromium_launch'
     when error_message ~* 'inputRange must be strictly monotonically increasing|interpolate' then 'frame_interpolation'
     when error_message ~* 'ffmpeg exited|ffmpeg failed|filter_complex|xfade|acrossfade|ffmpeg-static' then 'ffmpeg_stitch'
-    when error_message ~* 'FUNCTION_INVOCATION_TIMEOUT|Task timed out|timed out|ETIMEDOUT|504|maxDuration' then 'function_timeout'
+    when error_message ~* 'FUNCTION_INVOCATION_TIMEOUT|Task timed out|timed out|ETIMEDOUT|\\y504\\y|maxDuration' then 'function_timeout'
     when error_message ~* 'heap out of memory|Ineffective mark-compacts|ENOMEM|SIGABRT' then 'memory'
     when error_message ~* '\\[media-host\\]|upload refused|no URL could be issued|refusing to store' then 'host_refused'
-    when error_message ~* 'D-ID|elevenlabs|429|rate limit' then 'provider'
+    when error_message ~* 'D-ID|elevenlabs|\\y429\\y|rate limit' then 'provider'
     when error_message ~* 'composition_not_reachable_at_tier|composition_inactive' then 'not_renderable'
     else 'unknown'
   end as bucket,

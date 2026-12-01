@@ -420,7 +420,7 @@ async function main() {
     const t = await ask("Roughly what are homes on Pine Ave going for?")
     G.__PA.streamReply = () => ({ text: "The estimated value on file is $512,000.", tools: [] })
     const t2 = await ask("Roughly what are homes on Pine Ave going for these days?")
-    check("a figure the turn's TOOL returned is a retrieved source and is delivered; POSITIVE CONTROL: the same figure with no tool output is stripped", /\$512,000/.test(t.body) && !/512/.test(t2.body), [t.body.slice(0, 200), t2.body.slice(0, 200)])
+    check("a figure the turn's TOOL returned is a retrieved source and is delivered; POSITIVE CONTROL: the same figure with no tool output is stripped", /\$512,000/.test(t.body) && !/512,?000/.test(t2.body), [t.body.slice(0, 200), t2.body.slice(0, 200)])
     // The deadline race: a late draft is discarded, never sent.
     let lateResolved = false
     const slow = new Promise<string>((res) => setTimeout(() => { lateResolved = true; res("late draft with $999") }, 120))

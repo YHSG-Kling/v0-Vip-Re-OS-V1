@@ -43,6 +43,7 @@ import { statedHardConstraints, answerStatedConstraints, type ConstraintCandidat
 import { licensedResultPhotoUrl } from "../lib/buyer-search/explanation-evidence"
 import * as homes from "../lib/portal/saved-homes"
 import * as share from "../lib/portal/collaborative-share"
+import { mentionsFigure, figureFinderControl } from "./figure-absence"
 
 const root = process.cwd()
 const code = (rel: string) => stripComments(readFileSync(join(root, rel), "utf8"))
@@ -190,7 +191,8 @@ async function main() {
   check("the link save creates ONE row in the buyer's tenant, origin buyer_url, with the link as source_url", r1.ok && r1.created && mine.length === 1 && mine[0].source === "buyer_url" && /^https:\/\/www\.zillow\.com\/homedetails\//.test(mine[0].source_url) && mine[0].contact_id === BUYER && mine[0].user_id === AGENT_USER, JSON.stringify(mine))
   check("the facts came through the rail as a CUSTOMER lookup for the address read from the link", calls.length === 1 && calls[0].audience === "customer" && calls[0].purpose === "conversation" && calls[0].brokerageId === BRK && (calls[0].address as any)?.street === "1234 Oak Hill Dr")
   check("public listing facts are stored (address, beds, baths, sqft, MLS number, the ACTIVE asking price)", mine[0].bedrooms === 4 && mine[0].sqft === 2400 && mine[0].mls_number === "MLS-778" && mine[0].list_price === 489000 && mine[0].property_address === "1234 Oak Hill Dr")
-  check("NO valuation, tax basis or photo is stored for the portal contact (no financials but their own)", !JSON.stringify(mine[0]).includes("999999") && !("estimated_value" in mine[0]) && mine[0].primary_photo_url === null)
+  check("NO valuation, tax basis or photo is stored for the portal contact (no financials but their own)", !mentionsFigure(JSON.stringify(mine[0]), "999999") && !("estimated_value" in mine[0]) && mine[0].primary_photo_url === null)
+  check("CONTROL (figure finder): it sees a figure that is in the data, and not the same digits inside a run-minted id or timestamp — where a plain substring search is fooled", figureFinderControl())
   const r2 = await homes.saveHomeFromLink(db as never, ctx, "https://www.zillow.com/homedetails/1234-Oak-Hill-Dr-Killeen-TX-76542/29384_zpid/?utm_campaign=x", { lookup, now: NOW })
   check("saving the same link again refreshes the one row (idempotent)", r2.ok && !r2.created && db.tables.saved_properties.filter((r) => r.brokerage_id === BRK).length === 1)
   check("another tenant's row with the same link is never touched", db.tables.saved_properties.find((r) => r.id === "other-tenant")?.source_url === "https://x")

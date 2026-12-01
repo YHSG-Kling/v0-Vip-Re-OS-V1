@@ -33,6 +33,7 @@ import { join } from "node:path"
 import { createRequire } from "node:module"
 import { stripComments } from "./strip-comments"
 import { memSupabase, type Row, type MemClient } from "./in-memory-supabase"
+import { mentionsFigure, figureFinderControl } from "./figure-absence"
 
 const ROOT = process.cwd()
 const _require = createRequire(import.meta.url)
@@ -405,7 +406,8 @@ async function driven() {
     neg("setSellerMortgageBalance: no session → refused, the seller's balance unchanged", !ok(r) && T("contacts")[0].metadata.mortgage_balance === 100000, `${JSON.stringify(r)} md=${JSON.stringify(T("contacts")[0].metadata)}`)
     fresh(seed(AS_CONTACT))
     const r2 = await as(AS_CONTACT, () => m.setSellerMortgageBalance(C, 250000))
-    check("setSellerMortgageBalance: the seller themselves → saved (counted), one receipt that carries no amount", ok(r2) && T("contacts")[0].metadata.mortgage_balance === 250000 && receipts("portal.seller_mortgage_balance.set").length === 1 && !JSON.stringify(receipts("portal.seller_mortgage_balance.set")[0]).includes("250000"), JSON.stringify(r2))
+    check("setSellerMortgageBalance: the seller themselves → saved (counted), one receipt that carries no amount", ok(r2) && T("contacts")[0].metadata.mortgage_balance === 250000 && receipts("portal.seller_mortgage_balance.set").length === 1 && !mentionsFigure(JSON.stringify(receipts("portal.seller_mortgage_balance.set")[0]), "250000"), JSON.stringify(r2))
+    check("CONTROL (figure finder): it sees a figure that is in the data, and not the same digits inside a run-minted id or timestamp — where a plain substring search is fooled", figureFinderControl())
   }
 
   // 18. generate-social-post generateWeeklyContentPlan ───────────────────────────────────────────────────────────
