@@ -34,11 +34,15 @@ export type { CommissionStructureResolved } from "./get-default-commission-struc
 export { getDefaultCommissionStructure } from "./get-default-commission-structure"
 
 // ─── REQUIRED PROVIDERS ───────────────────────────────────────────────────────
+// TOMBSTONE (wave 157, lane 157P — CLAUDE.md §1 case 1): lib/brokerage/get-required-providers.ts is deleted. It duplicated the
+// survivor's getTransactionProvider / getAccountingProvider / getClosingEntityType (lib/brokerage/get-brokerage-settings.ts) and
+// added the THROWING variants; those were merged onto the survivor first (get-brokerage-settings.ts getRequiredTransactionProvider /
+// getRequiredClosingEntityType, at the end of that file). The three names this barrel exported are unchanged.
 export {
   getRequiredTransactionProvider,
   getAccountingProvider as getRequiredAccountingProvider,
-  getClosingEntityType as getRequiredClosingEntityType,
-} from "./get-required-providers"
+  getRequiredClosingEntityType,
+} from "./get-brokerage-settings"
 
 // ─── ADVERTISING / COMPLIANCE IDENTITY ────────────────────────────────────────
 // The one resolver for "who is advertising" — brokerage name/DBA/license plus

@@ -568,3 +568,29 @@ export async function getVoiceAssistantExpandedRoles(
 //   const { closing_entity_type, compliance_levels, pipeline_settings } = settings
 //
 // ─────────────────────────────────────────────────────────────
+
+// ─────────────────────────────────────────────────────────────
+// THE THROWING VARIANTS (merged here from lib/brokerage/get-required-providers.ts, wave 157, lane 157P — CLAUDE.md §1 case 1:
+// the duplicate's one capability the survivor lacked, moved onto the survivor before the duplicate was deleted). For a caller
+// that cannot proceed without the setting: no Dotloop fallback, no silent default — an unset value throws.
+// (getRequiredAccountingProvider was the duplicate's spelling of getAccountingProvider above: the same read, re-exported under
+// that name by lib/brokerage/index.ts.)
+// ─────────────────────────────────────────────────────────────
+
+/** THROWS if not configured — no Dotloop fallback. */
+export async function getRequiredTransactionProvider(brokerageId: string): Promise<TransactionProvider> {
+  const settings = await getBrokerageSettings(brokerageId)
+  if (!settings.transaction_provider) {
+    throw new Error(`Brokerage ${brokerageId} must configure transaction_provider in settings`)
+  }
+  return settings.transaction_provider
+}
+
+/** THROWS if not configured. */
+export async function getRequiredClosingEntityType(brokerageId: string): Promise<ClosingEntityType> {
+  const settings = await getBrokerageSettings(brokerageId)
+  if (!settings.closing_entity_type) {
+    throw new Error(`Brokerage ${brokerageId} must configure closing_entity_type in settings`)
+  }
+  return settings.closing_entity_type
+}
