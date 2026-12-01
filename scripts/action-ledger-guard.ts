@@ -530,7 +530,11 @@ async function main() {
       if (/\breasonCode\b|Ledger\(|\bledger\s*[:,}]|humanApproved\s*:\s*true/.test(arg)) return true
       // The systemSource VALUE (to the end of its line): a literal, a `x ?? "fallback"`, or a ternary
       // of literals. Every literal in it must map; an expression with no literal does not resolve.
-      const value = /systemSource\s*:\s*([^\n]*)/.exec(arg)?.[1] ?? ""
+      // …and to the next COMMA: the value ends where the next property begins. Reading to the end of the line made the next
+      // property's quoted value on the same line count as a systemSource literal (wave 157: `systemSource: "x", channelPurpose:
+      // "transactional"` read "transactional" as an unmapped source and accused a call that names its WHY). A source name
+      // carries no comma, and neither a ternary nor a `??` of literals does.
+      const value = /systemSource\s*:\s*([^,\n]*)/.exec(arg)?.[1] ?? ""
       // Only RESULT literals count (at the start, or after `??` / `?` / `:`) — not a comparison operand.
       const lits = [...value.matchAll(/(?:^|\?\?|\?|:)\s*["'`]([a-z0-9_:]+)["'`]/g)].map((x) => x[1])
       return lits.length > 0 && lits.every((lit) => (canonicalReasonCode("system_source", lit) ?? canonicalReasonCode("system_source_prefix", lit)) !== null)
@@ -564,6 +568,10 @@ async function main() {
       !namesWhy(`{ brokerageId, to, subject }`) && !namesWhy(`{ systemSource: "banana_source" }`) && !namesWhy(`{ systemSource: spec.systemSource }`)
       && !namesWhy(`{ systemSource: x ? "ai_isa" : "banana_source" }`) && namesWhy(`{ systemSource: r === "ghosted" ? "ghost_recovery" : "ai_isa" }`) && namesWhy(`{ systemSource: "ai_isa" }`) && namesWhy(`{ ledger: { reasonCode: "CAMPAIGN_STEP" } }`)
       && isForwarder("params as never") && !isForwarder("{ to }"))
+    check("POSITIVE CONTROL (wave 157): a mapped systemSource followed ON THE SAME LINE by another quoted property still names its WHY — NEGATIVE: an unmapped one in the same position does not, and the next property's value never stands in for it",
+      namesWhy(`{ transactional: true, systemSource: "ai_isa", channelPurpose: "transactional", to }`)
+      && !namesWhy(`{ transactional: true, systemSource: "banana_source", channelPurpose: "transactional", to }`)
+      && !namesWhy(`{ systemSource: spec.systemSource, channelPurpose: "ai_isa" }`))
     console.log("  · blind spots: a `systemSource: args.x ?? \"literal\"` site is judged by its FALLBACK (a caller passing another spelling resolves at run time through the same map, or records UNSPECIFIED); the other ledger writers (web push, social, Stripe lifecycle, AI tool wrapper, recordNonAction) fix their WHY inside the chokepoint and are proven by behaviour in sections 3/9, not by this census")
   }
 
