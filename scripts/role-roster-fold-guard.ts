@@ -95,6 +95,7 @@ const LEFT: Array<{ file: string; list: string; kind: "display" | "picker" | "se
   { file: "app/dashboard/admin/components/provisioning-health-panel.tsx", list: "admin,agent,broker,tc", kind: "display", why: "the provisioning-health panel lists recent seats of these kinds for an admin to inspect; it grants nothing" },
   { file: "app/dashboard/team/page.tsx", list: "admin,agent,broker,isa,tc,team_lead", kind: "display", why: "the team page's member list (who is on the roster), not a gate" },
   { file: "app/dashboard/team/page.tsx", list: "agent,broker,team_lead", kind: "picker", why: "the CreateTeamDialog's lead picker — producing seats that may lead a team; not an admin gate" },
+  { file: "app/actions/artifact-pdf-actions.ts", list: "agent,broker,broker_owner,team_lead", kind: "picker", why: "the artifact desk's agent filter for a see-all viewer — the names of producing seats whose books and presentations can be listed; the gate (seeAll) is decided before this read, and the list grants nothing" },
   { file: "lib/ai-isa/outreach-identity.ts", list: "broker,broker_owner", kind: "sender", why: "the brokerage's public face for outbound identity (oldest broker / owner); adding admin seats would change who outreach is FROM" },
   { file: "lib/workflow-orchestrator/chains/compliance-transaction-auto-create.ts", list: "compliance_officer,tc", kind: "non-roster recipients", why: "TCs and compliance officers are notified of an auto-created compliance transaction; tc is not on the admin roster, so no tier names this set" },
 ]
@@ -139,6 +140,8 @@ const FOLDS: Array<{ file: string; expr: string; count?: number; before: string[
   { file: "lib/recruiting/license-readiness-sweep.ts", expr: FIN, before: BA, delta: ["broker_admin", "broker_owner"] },
   { file: "lib/social/token-refresh.ts", expr: FIN, before: BA, delta: ["broker_admin", "broker_owner"] },
   { file: "lib/video/reel-brand.ts", expr: FIN, before: BA, delta: ["broker_admin", "broker_owner"] },
+  // Wave 157 (lane 157X2): the presell-approval URGENT notice's recipients (lane 157M.3) were hand-typed admin/broker/broker_owner.
+  { file: "lib/listing-presentation/presell-approvals.ts", expr: FIN_DYN, before: BAO, delta: ["broker_admin"] },
 ]
 
 /** An office SEAT type would be spelled with `office` as a whole segment (compliance_officer is not one). */
