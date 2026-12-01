@@ -459,8 +459,13 @@ Return ONLY valid JSON with NO markdown:
  * consent-gated dispatchEmail per recipient, the per-recipient rows, the version record, EMAIL_CAMPAIGN_SENT).
  *   · WHO (D16 — send is its own authorization): the campaign's own composer (created_by) or agent (agent_id), or a tenant admin
  *     (TENANT_ADMIN_USER_TYPES). Another agent in the same brokerage is refused. Tenant from the SESSION; the campaign must be its.
- *   · RECEIPT: ONE agent_action_ledger row per campaign (`email.campaign.send`, idempotency key per campaign id) — a double click
- *     or a retried request replays instead of sending twice; a provider timeout settles `unknown` and is reconciled, never resent.
+ *   · AT MOST ONCE: the campaign's own status transition is the lock, not a replay key. This door refuses a 'sent' / 'sending'
+ *     campaign before anything runs, and the sender CLAIMS the campaign (draft/scheduled → 'sending', pinned with
+ *     .neq('sending').neq('sent'), the claimed row read back) before the first message — a second click, or two clicks racing,
+ *     finds the claim taken and dispatches nothing (test:wave157-o3 drives both).
+ *   · RECEIPT: an agent_action_ledger row per request (`email.campaign.send`) with NO idempotency key: it is a person's request,
+ *     and a key would replay the first attempt's refusal (no sender configured, an empty audience) to a second, legitimate
+ *     one after the cause is fixed (test:ledger-receipts-marketing1; the same ruling as vendor.invoice.submit, c4ad52bd5).
  *   · RECOVERY: a refusal BEFORE the claim (no sender configured, an empty audience, the copy check) leaves the campaign in its
  *     prior status and the receipt `failed`, so the person fixes the cause and presses Send again; a campaign left 'sending' is
  *     reported as in flight and is never re-sent from here.
@@ -521,7 +526,7 @@ export async function sendEmailCampaign(campaignId: string, _actorUserId?: strin
     type SendOutcome = { success: boolean; error?: string; recipientCount?: number; sent?: number; failed?: number }
     const out = (await ledgerSessionAction({
       brokerageId, action: "email.campaign.send", actor: { type: "user", userId: actorUserId },
-      subject: { type: "email_campaign", id: campaignId }, idempotencyKey: `email.campaign.send:${campaignId}`,
+      subject: { type: "email_campaign", id: campaignId },
       riskClass: "COMMUNICATION", reasonCode: "HUMAN_REQUESTED", channel: "email", detail: { own_campaign: ownCampaign },
     }, async (): Promise<SendOutcome> => {
       const result = await sendCampaignNow(createServiceClient(), campaignId)
