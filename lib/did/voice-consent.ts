@@ -1,7 +1,9 @@
 // lib/did/voice-consent.ts — THE RECORDED, REVOCABLE CONSENT BEHIND A CLONED VOICE (wave 157, lane 157G; table m1125).
 //
 // The ONE reader and writer of agent_voice_consents. Callers gate first (the session) and hand in the service client.
-//   readVoiceConsent      ← lib/did/speech-route.ts resolveVoiceOwnership (every D-ID render / live-agent turn), listMyTwins
+//   readVoiceConsent      ← lib/did/speech-route.ts resolveVoiceOwnership (every D-ID render / live-agent turn)
+//   readVoiceConsentRecords ← app/actions/twin-studio.ts listMyTwins (the twin card's consent status: when, by whom, door,
+//                           wording approval, who withdrew)
 //   recordVoiceConsent    ← app/api/elevenlabs/voice-clone/route.ts (enrollment), confirmMyVoiceConsent (one-step confirm)
 //   withdrawVoiceConsent  ← withdrawMyVoiceConsent (revocation — honoured by the very next render / turn, which reads again)
 //
@@ -25,6 +27,79 @@ export async function readVoiceConsent(svc: Svc, voiceId: string): Promise<{ sta
   const live = rows.find((r) => !r.revoked_at)
   if (live) return { state: "live", version: live.consent_version }
   return { state: rows.length ? "revoked" : "missing" }
+}
+
+/**
+ * THE CONSENT'S OWN STATUS SURFACE (wave 157, lane 157X3). readVoiceConsent answers "may this voice speak"; a person looking at
+ * their voice in Twin Studio is also owed the record behind that answer: WHEN it was confirmed, BY WHOM, from WHICH door
+ * (`source` — the enrollment form or the one-step confirm), whether the wording they agreed to is the APPROVED one
+ * (`wording_status` — counsel's text is still pending), which agent it was recorded FOR, and — for a withdrawal — who withdrew it.
+ * Every column m1125 writes is read here, by name. "By whom" is told relative to the viewer ("you" / "someone else on your
+ * account"); no other person's id or name leaves the server.
+ */
+export type VoiceConsentRecord = {
+  state: "live" | "revoked" | "missing"
+  /** consented_at of the live row (or of the latest withdrawn one when none is live). */
+  confirmedAt: string | null
+  confirmedBy: "you" | "someone_else" | null
+  source: "enrollment" | "confirmation" | null
+  /** wording_status === 'approved'. false while counsel's wording is pending — the card says so. */
+  wordingApproved: boolean | null
+  /** agent_id on the row matches the twin's agent; null when the row names no agent or there is no row. */
+  forThisAgent: boolean | null
+  revokedAt: string | null
+  revokedBy: "you" | "someone_else" | null
+}
+
+type ConsentRow = {
+  elevenlabs_voice_id: string
+  agent_id: string | null
+  consent_version: string
+  wording_status: string
+  consented_by_user_id: string
+  consented_at: string
+  source: string
+  revoked_at: string | null
+  revoked_by_user_id: string | null
+}
+
+/** PURE. Fold one voice's consent rows into what its owner is shown. The live row wins; else the most recently withdrawn. */
+function describeVoiceConsent(rows: ConsentRow[], viewer: { userId: string; agentId: string | null }): VoiceConsentRecord {
+  const who = (id: string | null): "you" | "someone_else" | null => (id ? (id === viewer.userId ? "you" : "someone_else") : null)
+  const live = rows.find((r) => !r.revoked_at)
+  const latestRevoked = [...rows].filter((r) => r.revoked_at).sort((a, b) => String(b.revoked_at).localeCompare(String(a.revoked_at)))[0]
+  const r = live ?? latestRevoked
+  if (!r) return { state: "missing", confirmedAt: null, confirmedBy: null, source: null, wordingApproved: null, forThisAgent: null, revokedAt: null, revokedBy: null }
+  return {
+    state: live ? "live" : "revoked",
+    confirmedAt: r.consented_at ?? null,
+    confirmedBy: who(r.consented_by_user_id),
+    source: r.source === "enrollment" || r.source === "confirmation" ? r.source : null,
+    wordingApproved: r.wording_status === "approved",
+    forThisAgent: r.agent_id && viewer.agentId ? r.agent_id === viewer.agentId : null,
+    revokedAt: live ? null : r.revoked_at,
+    revokedBy: live ? null : who(r.revoked_by_user_id),
+  }
+}
+
+/**
+ * The status records for the given voices, in the caller's (session) tenant. null = the read was refused — the caller shows
+ * "can't be read right now", never "consented" (fail closed, as readVoiceConsent).
+ */
+export async function readVoiceConsentRecords(svc: Svc, a: { brokerageId: string; voiceIds: string[]; viewerUserId: string; viewerAgentId: string | null }): Promise<Map<string, VoiceConsentRecord> | null> {
+  const out = new Map<string, VoiceConsentRecord>()
+  if (!a.voiceIds.length) return out
+  const { data, error } = await svc
+    .from("agent_voice_consents")
+    .select("elevenlabs_voice_id, agent_id, consent_version, wording_status, consented_by_user_id, consented_at, source, revoked_at, revoked_by_user_id")
+    .eq("brokerage_id", a.brokerageId)
+    .in("elevenlabs_voice_id", a.voiceIds)
+  if (error) return null
+  const rows = (data ?? []) as ConsentRow[]
+  for (const v of a.voiceIds) {
+    out.set(v, describeVoiceConsent(rows.filter((r) => r.elevenlabs_voice_id === v), { userId: a.viewerUserId, agentId: a.viewerAgentId }))
+  }
+  return out
 }
 
 /**

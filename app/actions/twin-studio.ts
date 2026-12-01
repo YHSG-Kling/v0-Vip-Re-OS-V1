@@ -63,6 +63,9 @@ export interface Twin {
   /** Wave 157 (157G): the RECORDED consent behind a cloned voice (m1125). "not_needed" = a stock voice or none; "unknown" =
    *  the consent read was refused (the card says so — never shown as consented). Set by listMyTwins only. */
   voiceConsent?: "live" | "revoked" | "missing" | "not_needed" | "unknown"
+  /** Wave 157 (157X3): the record behind voiceConsent — when / by whom / which door / wording approved / who withdrew.
+   *  Set by listMyTwins for a cloned voice whose consent read succeeded. */
+  voiceConsentRecord?: import("@/lib/did/voice-consent").VoiceConsentRecord
 }
 
 function rowToTwin(row: any): Twin {
@@ -111,16 +114,19 @@ export async function listMyTwins(): Promise<{ twins: Twin[]; error?: string }> 
   // The consent state per CLONED voice (a stock voice needs none) — one read, through the ONE reader's table.
   const { liveAgentSpeaksThroughOurKey } = await import("@/lib/did/speech-route")
   const cloneIds = [...new Set(twins.map((t) => t.voiceId).filter((v): v is string => liveAgentSpeaksThroughOurKey(v)))]
-  let consentRows: Array<{ elevenlabs_voice_id: string; revoked_at: string | null }> | null = []
-  if (cloneIds.length) {
-    const { data: rows, error: consentError } = await supabase.from("agent_voice_consents").select("elevenlabs_voice_id, revoked_at").in("elevenlabs_voice_id", cloneIds)
-    consentRows = consentError ? null : (rows ?? [])
-  }
+  // Wave 157 (157X3): through the ONE module's status reader, tenant-pinned, which also returns the record behind the state —
+  // when, by whom, from which door, whether the wording is the approved one, and who withdrew it.
+  const { readVoiceConsentRecords } = await import("@/lib/did/voice-consent")
+  // No session tenant → no read, and every clone shows "can't be read right now" (fail closed, never "consented").
+  const records = ctx.brokerageId
+    ? await readVoiceConsentRecords(supabase, { brokerageId: ctx.brokerageId, voiceIds: cloneIds, viewerUserId: ctx.userId, viewerAgentId: ctx.agentId })
+    : null
   for (const t of twins) {
     if (!liveAgentSpeaksThroughOurKey(t.voiceId)) { t.voiceConsent = "not_needed"; continue }
-    if (consentRows === null) { t.voiceConsent = "unknown"; continue }
-    const mine = consentRows.filter((r) => r.elevenlabs_voice_id === t.voiceId)
-    t.voiceConsent = mine.some((r) => !r.revoked_at) ? "live" : mine.length ? "revoked" : "missing"
+    const rec = records?.get(t.voiceId as string)
+    if (!records || !rec) { t.voiceConsent = "unknown"; continue }
+    t.voiceConsent = rec.state
+    t.voiceConsentRecord = rec
   }
   return { twins }
 }

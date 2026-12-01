@@ -213,11 +213,28 @@ export function TwinCard({ twin, canEdit, consentWording: VOICE_CONSENT_WORDING 
                 <span className="flex items-center gap-1"><CheckCircle2 className="h-3 w-3 text-emerald-600" />Voice consent recorded</span>
                 <button type="button" className="text-muted-foreground hover:text-foreground underline" disabled={pending} onClick={handleWithdrawConsent}>Withdraw</button>
               </div>
-            ) : twin.voiceConsent === "unknown" ? (
+            ) : null}
+            {/* THE RECORD BEHIND THE STATE (wave 157, 157X3 — lib/did/voice-consent.ts readVoiceConsentRecords): when, by whom,
+                from which door, whether the wording is counsel-approved, and who withdrew it. */}
+            {twin.voiceConsentRecord && twin.voiceConsentRecord.state !== "missing" && (() => {
+              const r = twin.voiceConsentRecord!
+              const when = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : null)
+              const by = (w: "you" | "someone_else" | null) => (w === "you" ? "you" : w === "someone_else" ? "someone else on your account" : "an unrecorded person")
+              const door = r.source === "enrollment" ? "when the voice was recorded" : r.source === "confirmation" ? "with the one-step confirm in Twin Studio" : "from an unrecorded door"
+              return (
+                <div className="text-muted-foreground space-y-0.5">
+                  <p>Confirmed {when(r.confirmedAt) ? `on ${when(r.confirmedAt)} ` : ""}by {by(r.confirmedBy)}, {door}.</p>
+                  <p>{r.wordingApproved ? "Under the approved consent wording." : "Under consent wording still pending owner / counsel approval."}</p>
+                  {r.forThisAgent === false && <p>This consent was recorded for a different agent on your account.</p>}
+                  {r.state === "revoked" && <p>Withdrawn {when(r.revokedAt) ? `on ${when(r.revokedAt)} ` : ""}by {by(r.revokedBy)}.</p>}
+                </div>
+              )
+            })()}
+            {twin.voiceConsent === "live" ? null : twin.voiceConsent === "unknown" ? (
               <span className="text-muted-foreground">Voice consent status can't be read right now — this voice won't be used until it can.</span>
             ) : (
               <>
-                <p>{twin.voiceConsent === "revoked" ? "You withdrew consent for this cloned voice, so it isn't used." : "Confirm your voice consent so this cloned voice can be used."}</p>
+                <p>{twin.voiceConsent === "revoked" ? `${twin.voiceConsentRecord?.revokedBy === "someone_else" ? "Consent for this cloned voice was withdrawn" : "You withdrew consent for this cloned voice"}, so it isn't used.` : "Confirm your voice consent so this cloned voice can be used."}</p>
                 <p className="text-muted-foreground">&ldquo;{VOICE_CONSENT_WORDING.attestation}&rdquo; <span className="italic">(Consent wording {VOICE_CONSENT_WORDING.version}: {VOICE_CONSENT_WORDING.approval})</span></p>
                 <Button variant="outline" size="sm" className="h-8 px-2 text-xs" disabled={pending} onClick={handleConfirmConsent}>
                   Confirm voice consent
