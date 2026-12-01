@@ -82,8 +82,10 @@ async function loadGiftDeal(svc: Svc, brokerageId: string, transactionId: string
     .maybeSingle()
   if (error) return { ok: false, error: `The deal could not be read (${error.message}).` }
   if (!t) return { ok: true, deal: null }
-  const row = t as Record<string, any>
-  const recipientId: string | null = row.contact_id ?? (row.deal_type === "seller" ? row.seller_contact_id : row.buyer_contact_id) ?? null
+  // Named for what it is: `row` elsewhere in this file is a client_gifts row, and a shared name made the vocabulary census
+  // judge gift statuses against the transactions CHECK (test:check-vocabulary).
+  const dealRow = t as Record<string, any>
+  const recipientId: string | null = dealRow.contact_id ?? (dealRow.deal_type === "seller" ? dealRow.seller_contact_id : dealRow.buyer_contact_id) ?? null
   let recipient: Record<string, any> | null = null
   if (recipientId) {
     const { data: c, error: cErr } = await svc
@@ -96,8 +98,8 @@ async function loadGiftDeal(svc: Svc, brokerageId: string, transactionId: string
     recipient = (c as Record<string, any> | null) && !(c as Record<string, any>).deleted_at ? (c as Record<string, any>) : null
   }
   let officeId: string | null = null, teamId: string | null = null
-  if (row.agent_id) {
-    const { data: a, error: aErr } = await svc.from("agents").select("id, user_id, location_id, team_id").eq("id", row.agent_id).eq("brokerage_id", brokerageId).maybeSingle()
+  if (dealRow.agent_id) {
+    const { data: a, error: aErr } = await svc.from("agents").select("id, user_id, location_id, team_id").eq("id", dealRow.agent_id).eq("brokerage_id", brokerageId).maybeSingle()
     if (aErr) return { ok: false, error: `The deal's agent could not be read (${aErr.message}).` }
     const ar = (a ?? null) as Record<string, any> | null
     teamId = ar?.team_id ?? null
@@ -109,14 +111,14 @@ async function loadGiftDeal(svc: Svc, brokerageId: string, transactionId: string
     const { pickUserOffice } = await import("@/lib/kernel/resolve-user-office")
     officeId = pickUserOffice(userLoc, ar?.location_id ?? null).locationId
   }
-  const status = (row.status as string | null) ?? null
-  const lost = status === "lost" || status === "archived" || row.stage === "LOST" || !!row.lost_at || !!row.deleted_at
+  const status = (dealRow.status as string | null) ?? null
+  const lost = status === "lost" || status === "archived" || dealRow.stage === "LOST" || !!dealRow.lost_at || !!dealRow.deleted_at
   const name = recipient ? ([recipient.preferred_name ?? recipient.first_name, recipient.last_name].filter(Boolean).join(" ") || "your client") : "your client"
   return {
     ok: true,
     deal: {
-      id: row.id, status, lost, closeDate: ymd(row.close_date) ?? ymd(row.estimated_close_date), propertyAddress: row.property_address ?? null,
-      agentId: row.agent_id ?? null, teamId, officeId, recipientId: recipient ? recipientId : null, recipient, clientName: name,
+      id: dealRow.id, status, lost, closeDate: ymd(dealRow.close_date) ?? ymd(dealRow.estimated_close_date), propertyAddress: dealRow.property_address ?? null,
+      agentId: dealRow.agent_id ?? null, teamId, officeId, recipientId: recipient ? recipientId : null, recipient, clientName: name,
     },
   }
 }

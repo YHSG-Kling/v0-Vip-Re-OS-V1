@@ -573,7 +573,7 @@ export async function resumeListingPresellDrip(params: { presentationId: string 
       return { success: r.ok, error: r.error, resumed: r.resumed }
     },
   )
-  revalidatePath("/dashboard/listing-appointments")
+  revalidatePath("/dashboard/listing-appointments/[runId]", "page")
   return res as { success: boolean; error?: string; resumed?: number }
 }
 
@@ -612,7 +612,7 @@ export async function recordListingMeetingOutcome(params: {
       return { success: r.ok, error: r.error, transition: r.transition, followOn: r.followOn ?? null }
     },
   )
-  revalidatePath("/dashboard/listing-appointments")
+  revalidatePath("/dashboard/listing-appointments/[runId]", "page")
   return res as { success: boolean; error?: string; transition?: { stage: string }; followOn?: { optionId: string; rationale: string; basis: string[] } | null }
 }
 

@@ -654,8 +654,8 @@ const defaultBrand: NonNullable<MeetingKitDeps["brandResolver"]> = async (svc, b
 }
 const defaultQr: NonNullable<MeetingKitDeps["qrResolver"]> = async (svc, a) => {
   const { resolveArtifactQrSlot } = await import("@/lib/marketing/tracked-qr")
-  const r = await resolveArtifactQrSlot({ brokerageId: a.brokerageId, sourceTable: SOURCE_TABLE, sourceId: a.presentationId, slot: "print_footer", destinationUrl: a.destinationUrl, destinationType: "landing_page", purpose: "campaign", creatorUserId: a.creatorUserId, contactId: a.contactId, variant: "leave_behind", size: { sideInches: 1.9 } }, svc as never)
-  return r.status === "placed" ? { ok: true, qrCodeId: r.qrCodeId, slug: r.slug, scanUrl: r.scanUrl, targetUrl: r.targetUrl } : { ok: false, reason: `${r.status}: ${r.reason}` }
+  const placed = await resolveArtifactQrSlot({ brokerageId: a.brokerageId, sourceTable: SOURCE_TABLE, sourceId: a.presentationId, slot: "print_footer", destinationUrl: a.destinationUrl, destinationType: "landing_page", purpose: "campaign", creatorUserId: a.creatorUserId, contactId: a.contactId, variant: "leave_behind", size: { sideInches: 1.9 } }, svc as never)
+  return placed.status === "placed" ? { ok: true, qrCodeId: placed.qrCodeId, slug: placed.slug, scanUrl: placed.scanUrl, targetUrl: placed.targetUrl } : { ok: false, reason: `${placed.status}: ${placed.reason}` }
 }
 const defaultScan: NonNullable<MeetingKitDeps["scan"]> = async (text, brokerageName) => {
   const { scanPublicCopy } = await import("@/lib/kernel/marketing/public-copy-rewrite")
@@ -865,7 +865,7 @@ export async function meetingKitReadinessFromFacts(svc: Db, f: MeetingKitFacts, 
     pieces.push({ ...filled, status: st.state === "delivered" ? "delivered" : st.state === "approved" ? "approved" : "ready", reason: `${st.reason}; ${printLabel(rec.print_ready)}` })
   }
   const checkpoint = meetingKitCheckpoint(f.appointment.at, f.appointment.zone)
-  const notReady = pieces.filter((p) => p.status !== "ready" && p.status !== "approved" && p.status !== "delivered")
+  const notReady = pieces.filter((piece) => piece.status !== "ready" && piece.status !== "approved" && piece.status !== "delivered")
   return {
     presentationId: presId, principalUserId: f.principalUserId, appointmentAt: f.appointment.at, zone: f.appointment.zone, zoneSource: f.appointment.zoneSource,
     checkpoint, checkpointPassed: !!checkpoint && now.getTime() >= Date.parse(checkpoint.at), complete: notReady.length === 0, pieces,
@@ -982,10 +982,13 @@ export async function sweepMeetingKitReadiness(deps: MeetingKitDeps & { limit?: 
     const now = deps.now ?? new Date()
     let budget = Math.max(0, deps.maxAssemblies ?? 25)
     const horizon = new Date(now.getTime() + MEETING_KIT_SWEEP_LOOKAHEAD_DAYS * 86_400_000).toISOString()
-    const { data, error } = await svc.from("listing_presentations").select("id, brokerage_id, agent_user_id, appointment_at, property_address, status").gte("appointment_at", now.toISOString()).lte("appointment_at", horizon).order("appointment_at", { ascending: true }).limit(deps.limit ?? 200)
+    const { data: upcoming, error } = await svc.from("listing_presentations").select("id, brokerage_id, agent_user_id, appointment_at, property_address, status").gte("appointment_at", now.toISOString()).lte("appointment_at", horizon).order("appointment_at", { ascending: true }).limit(deps.limit ?? 200)
     if (error) { out.errors.push(`presentations read refused: ${error.message}`); return out }
-    for (const p of (data ?? []) as Array<Record<string, any>>) {
-      if (String(p.status ?? "") === "cancelled") { out.cancelled++; continue }
+    for (const p of (upcoming ?? []) as Array<Record<string, any>>) {
+      // listing_presentations.status holds abandoned / converted / draft / presented / ready (its live CHECK). This line read
+      // "cancelled", a value the column cannot hold, so it never matched (test:check-vocabulary). A presentation that was given
+      // up is `abandoned`; a cancelled MEETING is the appointment's own status, read below.
+      if (String(p.status ?? "") === "abandoned") { out.cancelled++; continue }
       // Each presentation is judged inside ITS OWN tenant — the row's brokerage, never another.
       const subj = await resolveKitSubject(svc, { brokerageId: p.brokerage_id, presentationId: p.id })
       if (!subj.ok) { out.errors.push(`${p.id}: ${subj.error}`); continue }

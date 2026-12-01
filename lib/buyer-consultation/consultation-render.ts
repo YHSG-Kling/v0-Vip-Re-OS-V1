@@ -518,7 +518,7 @@ export async function renderBuyerConsultationSlides(
     //    deliverable, and no failure here un-stages it.
     try {
       const { resolveAgentNarrationAssets } = await import("@/lib/listing-presentation/section-narration-orchestrator")
-      const assets = await resolveAgentNarrationAssets(supabase, pres.agent_user_id)
+      const assets = await resolveAgentNarrationAssets(supabase, pres.agent_user_id, pres.brokerage_id)
       if (assets.avatarSource && r.narration.script && agentRecordId) {
         const { buildBuyerSlideCompositionRequest } = await import("@/lib/video/avatar-render-orchestrator")
         const request = buildBuyerSlideCompositionRequest({ presentationId, inputProps })

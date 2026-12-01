@@ -66,15 +66,19 @@ export interface AgentNarrationAssets {
 export async function resolveAgentNarrationAssets(
   supabase: ReturnType<typeof createServiceClient>,
   agentUserId: string | null | undefined,
-  /** WAVE 157 (157M.3): the tenant the narration is FOR (the presentation's / caller's own brokerage) — the seat is pinned to it. */
-  brokerageId?: string | null,
+  /** WAVE 157 (157M.3): the tenant the narration is FOR (the presentation's / caller's own brokerage) — the seat is pinned to it.
+   *  REQUIRED: every caller holds a presentation row and so knows its tenant. A missing tenant resolves NO assets (the written
+   *  part goes instead) — it never decays into "this user's seat in any tenant" (test:conditional-tenant-predicate). */
+  brokerageId: string | null | undefined,
 ): Promise<AgentNarrationAssets> {
   const none: AgentNarrationAssets = { voiceId: null, avatarSource: null, agentRecordId: null }
   if (!agentUserId) return none
+  if (!brokerageId) {
+    console.warn(`[section-narration] narration assets for user ${agentUserId} were asked for without a tenant — none resolved`)
+    return none
+  }
 
-  let agentQ = supabase.from("agents").select("id").eq("user_id", agentUserId)
-  if (brokerageId) agentQ = agentQ.eq("brokerage_id", brokerageId)
-  const { data: agentRow, error: agentError } = await agentQ.maybeSingle()
+  const { data: agentRow, error: agentError } = await supabase.from("agents").select("id").eq("user_id", agentUserId).eq("brokerage_id", brokerageId).maybeSingle()
   // §3 — supabase-js RESOLVES refusals. A refused read is NOT "no such agent";
   // reporting it as absent assets is the honest degrade, but it must be visible.
   if (agentError) {

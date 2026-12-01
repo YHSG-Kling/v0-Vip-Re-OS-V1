@@ -879,13 +879,13 @@ export async function activateSponsorConversion(svc: Svc, input: ActivateSponsor
       const { data: teamOffer, error: tErr } = await svc.from("sponsor_conversion_offers").select("id, status, converted_brokerage_id, terms")
         .eq("brokerage_id", offer.brokerage_id).eq("cycle_key", offer.cycle_key).eq("subject_kind", "team").eq("team_id", offer.team_id).in("status", ["accepted", "converted"]).limit(1)
       if (tErr) return { ok: false, code: "write_refused", error: `team offer read refused: ${tErr.message}`, billingRelationships: 0 }
-      const t = ((teamOffer ?? []) as SponsorOfferRow[])[0]
-      if (t && (t.terms?.seat_user_ids ?? []).includes(offer.subject_user_id)) {
-        if (t.status !== "converted" || !t.converted_brokerage_id) return { ok: false, code: "team_not_converted", error: "Your team lead accepted the team plan but has not started it yet — you will join it once they do.", billingRelationships: 0 }
+      const teamOfferRow = ((teamOffer ?? []) as SponsorOfferRow[])[0]
+      if (teamOfferRow && (teamOfferRow.terms?.seat_user_ids ?? []).includes(offer.subject_user_id)) {
+        if (teamOfferRow.status !== "converted" || !teamOfferRow.converted_brokerage_id) return { ok: false, code: "team_not_converted", error: "Your team lead accepted the team plan but has not started it yet — you will join it once they do.", billingRelationships: 0 }
         const gate = deps.seatGate ?? (async (s: Svc, b: string, role: string, o?: { subjectUserId?: string | null }) => (await import("@/lib/kernel/seat-usage")).seatGate(s, b, role, o as never))
-        const g = await gate(svc, t.converted_brokerage_id, "agent", { subjectUserId: offer.subject_user_id })
+        const g = await gate(svc, teamOfferRow.converted_brokerage_id, "agent", { subjectUserId: offer.subject_user_id })
         if (!g.allowed) return { ok: false, code: "seat_gate", error: g.message ?? `the team's plan has no free seat (${g.reason})`, billingRelationships: 0 }
-        join = { brokerageId: t.converted_brokerage_id }
+        join = { brokerageId: teamOfferRow.converted_brokerage_id }
       }
     }
 
@@ -1151,10 +1151,12 @@ export const CONTROLLER_DECIDER_USER_TYPES: ReadonlySet<string> = new Set([...TE
 
 const day10 = (d: Date) => d.toISOString().slice(0, 10)
 
-async function openTasksBySource(svc: Svc, brokerageId: string, sources: string[]): Promise<{ rows: Array<Record<string, any>>; error: string | null }> {
+// Returned as `openTasks`, not `rows`: `rows` in this file also names offer, subscription and invitation rows, and a shared name
+// made the vocabulary census judge a task's status against those tables' CHECKs (test:check-vocabulary).
+async function openTasksBySource(svc: Svc, brokerageId: string, sources: string[]): Promise<{ openTasks: Array<Record<string, any>>; error: string | null }> {
   const { data, error } = await svc.from("tasks").select("id, brokerage_id, transaction_id, title, description, status, priority, source, tags, due_date, completed_at")
     .eq("brokerage_id", brokerageId).in("source", sources)
-  return { rows: (data ?? []) as Array<Record<string, any>>, error: error ? error.message : null }
+  return { openTasks: (data ?? []) as Array<Record<string, any>>, error: error ? error.message : null }
 }
 
 async function issueControllerWork(svc: Svc, deps: SponsorConversionDeps, offer: SponsorOfferRow, facts: { openDealRoles: number; heldContacts: number; openLeads: number }, now: Date, agentId: string | null): Promise<{ dealTasks: number; bookTasks: number }> {
@@ -1162,7 +1164,7 @@ async function issueControllerWork(svc: Svc, deps: SponsorConversionDeps, offer:
   if (facts.openDealRoles === 0 && facts.heldContacts === 0 && facts.openLeads === 0) return out
   const existing = await openTasksBySource(svc, offer.brokerage_id, [CONTROLLER_DEAL_TASK_SOURCE, CONTROLLER_BOOK_TASK_SOURCE])
   if (existing.error) { console.warn("[sponsor-conversion] controller work not issued (tasks unreadable):", existing.error); return out }
-  const has = (tx: string | null, src: string) => existing.rows.some((r) => r.source === src && (r.transaction_id ?? null) === tx && (r.tags ?? []).includes(`offer:${offer.id}`))
+  const has = (tx: string | null, src: string) => existing.openTasks.some((r) => r.source === src && (r.transaction_id ?? null) === tx && (r.tags ?? []).includes(`offer:${offer.id}`))
   const due = day10(new Date(now.getTime() + CONTROLLER_DECISION_DAYS * DAY_MS))
   const tags = ["sponsor_conversion", `offer:${offer.id}`, `departed_user:${offer.subject_user_id}`, ...(agentId ? [`departed_agent:${agentId}`] : [])]
   if (agentId && facts.openDealRoles > 0) {
@@ -1222,9 +1224,9 @@ export const AGENT_OF_RECORD_STATEMENT = "Recorded: the departing agent stays th
 export async function decideDepartedDealCustody(svc: Svc, input: DealCustodyDecisionInput, deps: SponsorConversionDeps = {}): Promise<DealCustodyDecisionResult> {
   const now = (deps.now ?? (() => new Date()))()
   if (!UUID_RE.test(input.taskId ?? "")) return { ok: false, code: "not_found", error: "That task does not exist." }
-  const { data: t, error: tErr } = await svc.from("tasks").select("id, brokerage_id, transaction_id, status, source, tags").eq("id", input.taskId).maybeSingle()
+  const { data: taskRow, error: tErr } = await svc.from("tasks").select("id, brokerage_id, transaction_id, status, source, tags").eq("id", input.taskId).maybeSingle()
   if (tErr) return { ok: false, code: "write_refused", error: `task read refused: ${tErr.message}` }
-  const task = t as { id: string; brokerage_id: string; transaction_id: string | null; status: string; source: string; tags: string[] | null } | null
+  const task = taskRow as { id: string; brokerage_id: string; transaction_id: string | null; status: string; source: string; tags: string[] | null } | null
   if (!task || task.source !== CONTROLLER_DEAL_TASK_SOURCE || !task.transaction_id) return { ok: false, code: "not_found", error: "That task does not exist." }
   // Gate first: the actor sits in the CONTROLLER tenant, with the controller's authority.
   const { data: me, error: meErr } = await svc.from("users").select("id, brokerage_id, user_type").eq("id", input.actor.userId).maybeSingle()
@@ -1388,7 +1390,7 @@ export async function requestSponsorItemsRelease(svc: Svc, input: { offerId: str
   let requested = 0, already = 0
   for (const k of keys) {
     const tag = `release:${offer.id}:${k}`
-    if (existing.rows.some((r) => (r.tags ?? []).includes(tag))) { already++; continue }
+    if (existing.openTasks.some((r) => (r.tags ?? []).includes(tag))) { already++; continue }
     const item = SPONSOR_CUSTODY_MATRIX.find((m) => m.key === k)!
     const { error } = await svc.from("tasks").insert({
       brokerage_id: offer.brokerage_id, transaction_id: null, title: `A departing agent asks you to release: ${item.item}`,
@@ -1441,9 +1443,9 @@ export async function listMyJoinInvitations(svc: Svc, userId: string, sponsorBro
 
 /** The controller's open custody work, for the payer's billing card. */
 export async function listPayerCustodyTasks(svc: Svc, payerBrokerageId: string): Promise<{ ok: boolean; error?: string; tasks: Array<{ id: string; transaction_id: string | null; title: string; status: string; priority: string | null; due_date: string | null; source: string; escalated: boolean }> }> {
-  const r = await openTasksBySource(svc, payerBrokerageId, [CONTROLLER_DEAL_TASK_SOURCE, CONTROLLER_BOOK_TASK_SOURCE, RELEASE_REQUEST_TASK_SOURCE])
-  if (r.error) return { ok: false, error: r.error, tasks: [] }
-  return { ok: true, tasks: r.rows.filter((t) => t.status === "pending" || t.status === "in_progress").map((t) => ({ id: t.id, transaction_id: t.transaction_id ?? null, title: t.title, status: t.status, priority: t.priority ?? null, due_date: t.due_date ?? null, source: t.source, escalated: (t.tags ?? []).includes("escalated") })) }
+  const custody = await openTasksBySource(svc, payerBrokerageId, [CONTROLLER_DEAL_TASK_SOURCE, CONTROLLER_BOOK_TASK_SOURCE, RELEASE_REQUEST_TASK_SOURCE])
+  if (custody.error) return { ok: false, error: custody.error, tasks: [] }
+  return { ok: true, tasks: custody.openTasks.filter((openTask) => openTask.status === "pending" || openTask.status === "in_progress").map((openTask) => ({ id: openTask.id, transaction_id: openTask.transaction_id ?? null, title: openTask.title, status: openTask.status, priority: openTask.priority ?? null, due_date: openTask.due_date ?? null, source: openTask.source, escalated: (openTask.tags ?? []).includes("escalated") })) }
 }
 
 // ── 12. COORDINATED POSTING: the sponsorship-aware seat standing (lane 157C's seam, lib/social/coordinated-posting.ts) ────

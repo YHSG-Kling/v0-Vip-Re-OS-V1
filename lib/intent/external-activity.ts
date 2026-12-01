@@ -512,8 +512,10 @@ async function pollExternalSource<T>(
   const key = `external_poll:${a.brokerageId}:${a.provider}:${a.subject.type}:${a.subject.id}:${now.toISOString().slice(0, 10)}`
   const { data: prior, error: priorErr } = await svc.from("agent_action_ledger").select("status, attempts, outcome").eq("brokerage_id", a.brokerageId).eq("idempotency_key", key).maybeSingle()
   if (priorErr && !/42P01|PGRST205|does not exist/i.test(`${priorErr.code ?? ""} ${priorErr.message ?? ""}`)) return { status: "refused", reason: `the poll's ledger could not be read (${priorErr.message}) — not polled (fail closed)` }
-  const p = prior as { status?: string; attempts?: number; outcome?: string } | null
-  if (p && p.status === "failed" && p.outcome === "pending_retry" && (p.attempts ?? 1) >= EXTERNAL_POLL_MAX_ATTEMPTS) return { status: "retry_exhausted", attempts: p.attempts ?? EXTERNAL_POLL_MAX_ATTEMPTS }
+  // Named for what it is (a ledger row): `p` elsewhere in this file is a plan result, and a shared name made the vocabulary
+  // census judge the plan's "refused" against the ledger's status CHECK (test:check-vocabulary).
+  const priorRow = prior as { status?: string; attempts?: number; outcome?: string } | null
+  if (priorRow && priorRow.status === "failed" && priorRow.outcome === "pending_retry" && (priorRow.attempts ?? 1) >= EXTERNAL_POLL_MAX_ATTEMPTS) return { status: "retry_exhausted", attempts: priorRow.attempts ?? EXTERNAL_POLL_MAX_ATTEMPTS }
   const ledger = deps.ledger ?? (await import("@/lib/kernel/action-ledger")).withActionLedger
   let res: PollResult<T> = { status: "already_polled", detail: "this source was already polled for this person today" }
   const answered = await ledger<PollResult<T>>(
@@ -526,7 +528,7 @@ async function pollExternalSource<T>(
       const st = await (deps.integrationStatus ?? defaultIntegrationStatus)(svc, a.brokerageId, a.provider)
       const refusal = integrationRefusal(st)
       if (refusal) {
-        if (refusal.retry) return (res = { status: "pending_retry", attempts: (p?.attempts ?? 0) + 1, error: refusal.reason })
+        if (refusal.retry) return (res = { status: "pending_retry", attempts: (priorRow?.attempts ?? 0) + 1, error: refusal.reason })
         if (refusal.code === "integration_not_connected") {
           const r = await retractDerivedSignals(svc, a.brokerageId, a.derivedFrom)
           return (res = r.ok ? { status: "integration_not_connected", reason: refusal.reason, retracted: r.retracted } : { status: "refused", reason: `${refusal.reason}; ${r.error} — the retraction did not run (said, not assumed)` })
@@ -534,7 +536,7 @@ async function pollExternalSource<T>(
         return (res = { status: "platform_feed_not_tenant", reason: refusal.reason })
       }
       const f = await fetch()
-      if (f.status === "unavailable") return (res = { status: "pending_retry", attempts: (p?.attempts ?? 0) + 1, error: f.error })
+      if (f.status === "unavailable") return (res = { status: "pending_retry", attempts: (priorRow?.attempts ?? 0) + 1, error: f.error })
       if (f.status === "refused") return (res = { status: "refused", reason: f.reason })
       if (f.status === "not_found" || f.items.length === 0) return (res = { status: "no_activity" })
       return (res = { status: "fetched", items: f.items })

@@ -455,7 +455,7 @@ export async function planCoordinatedPost(svc: Svc, actor: CoordinatedActor, inp
     }
     if (input.launch) {
       const childDigest = coordinatedContentDigest({ content, media_urls: source.media_urls ?? [], hashtags: source.hashtags ?? [] })
-      const { data: row, error: insErr } = await svc.from("social_posts").insert({
+      const { data: stagedPost, error: insErr } = await svc.from("social_posts").insert({
         brokerage_id: actor.brokerageId,
         user_id: owner,
         agent_id: a.agent_id ?? null,
@@ -493,7 +493,7 @@ export async function planCoordinatedPost(svc: Svc, actor: CoordinatedActor, inp
         },
       }).select("id")
       if (insErr) { entry.route = "refused"; entry.why = "This destination could not be scheduled — nothing was sent to it."; console.error(`[coordinated-posting] stage for ${a.id} refused: ${insErr.message}`) }
-      else { entry.stagedPostId = (Array.isArray(row) ? row[0]?.id : (row as { id?: string } | null)?.id) ?? null; staged++ }
+      else { entry.stagedPostId = (Array.isArray(stagedPost) ? stagedPost[0]?.id : (stagedPost as { id?: string } | null)?.id) ?? null; staged++ }
     }
     destinations.push(entry)
   }
