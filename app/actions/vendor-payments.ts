@@ -318,7 +318,9 @@ export async function submitVendorInvoice(invoiceId: string): Promise<InvoiceRes
   //     only for a vendor charge they raised (the charge_attribution line, canManageVendorCharge — the rule markVendorChargePaid uses);
   //   · ONE transition writer: issueVendorCharge's inline draft → submitted now calls the same issueDraftVendorInvoice below;
   //   · the vendor is told, as issueVendorCharge tells them, when a vendor CHARGE (billed_to='vendor') is issued;
-  //   · at most once: idempotency key per invoice on the receipt (vendor.invoice.submit).
+  //   · at most once: the transition itself is the lock — the write is pinned to status='draft', so a second submit changes
+  //     nothing and says so. The receipt (vendor.invoice.submit) carries NO idempotency key: it is a person's request, and a
+  //     key would replay the first attempt's refusal to a second, legitimate one (test:ledger-receipts-platform1).
   if (verify.status !== "draft") return { success: false, error: verify.status === "submitted" ? "That invoice has already been submitted." : `Only a draft can be submitted — this invoice is ${verify.status}.` }
   if (!VENDOR_CHARGE_ADMIN_ROLES.has(ctx.userType)) {
     let allowed = false
@@ -331,7 +333,7 @@ export async function submitVendorInvoice(invoiceId: string): Promise<InvoiceRes
     if (!allowed) return { success: false, error: "Forbidden: only brokerage leadership, or the agent who raised this charge, can submit it" }
   }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
-  return ledgerSessionAction({ brokerageId: ctx.brokerageId, action: "vendor.invoice.submit", actor: { type: "user", userId: ctx.actorUserId }, subject: { type: "vendor_invoice", id: invoiceId }, idempotencyKey: `vendor.invoice.submit:${invoiceId}`, riskClass: "FINANCIAL", reasonCode: "HUMAN_REQUESTED", detail: { billed_to: verify.billed_to } }, async (): Promise<InvoiceResult> => {
+  return ledgerSessionAction({ brokerageId: ctx.brokerageId, action: "vendor.invoice.submit", actor: { type: "user", userId: ctx.actorUserId }, subject: { type: "vendor_invoice", id: invoiceId }, riskClass: "FINANCIAL", reasonCode: "HUMAN_REQUESTED", detail: { billed_to: verify.billed_to } }, async (): Promise<InvoiceResult> => {
   const svc = createServiceClient()
   const issued = await issueDraftVendorInvoice(svc, { invoiceId, brokerageId: ctx.brokerageId! })
   if (!issued.ok) {

@@ -559,7 +559,9 @@ export async function scheduleDelegatedSocialPost(svc: Db, actor: DelegationActo
     post_brief: { source: SOURCE, delegation_grant_id: who.asPrincipal ? null : who.grant!.grantId, delegation_asset_id: assetId, delegation_version: fp, delegation_staff_user_id: d.preparer_user_id, delegation_scheduled_by: actor.userId, principal_user_id: d.principal_user_id },
   }
   const r = await ledger<{ id: string | null }>(svc, actor, "marketing.delegated.schedule_publish", { type: "marketing_asset", id: assetId }, `marketing_delegated_schedule:${assetId}:${fp}:${input.platform}:${scheduledFor}`, { platform: input.platform, scheduled_for: scheduledFor, grant_id: post.post_brief.delegation_grant_id, version: fp }, async () => {
-    const { data, error } = await svc.from("social_posts").insert(post).select("id")
+    // The tenant stamp is written AT the insert, where it can be read (test:ai-insight-tenant D1 cannot follow `post` into this
+    // closure and fails closed on a row it cannot prove is stamped).
+    const { data, error } = await svc.from("social_posts").insert({ ...post, brokerage_id: actor.brokerageId }).select("id")
     if (error) return { ok: false, error: error.message as string, id: null }
     const id = ((data ?? []) as Array<{ id: string }>)[0]?.id ?? null
     return id ? { ok: true, error: null, id } : { ok: false, error: "the post was not queued", id: null }
