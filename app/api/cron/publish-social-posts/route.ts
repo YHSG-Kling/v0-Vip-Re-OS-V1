@@ -176,7 +176,7 @@ export async function GET(request: Request) {
       // suspended / moved staff seat, a revoked or expired grant, or an edit after approval returns the post to the agent (draft +
       // notification) instead of publishing; an unreadable check holds it for the next tick (lib/marketing/agent-delegated-work.ts).
       const { delegatedQueueVerdict } = await import("@/lib/marketing/agent-delegated-work")
-      const delegated = await delegatedQueueVerdict(supabase as never, post as { id: string; brokerage_id?: string | null; post_brief?: unknown }, now)
+      const delegated = await delegatedQueueVerdict(supabase as never, post as { id: string; brokerage_id?: string | null; post_brief?: unknown; social_account_id?: string | null }, now)
       if (delegated.verdict === "unverified" || delegated.verdict === "returned") {
         if (delegated.verdict === "unverified") console.error(`[publish-social-posts] post ${post.id} held: ${delegated.why}`)
         results.push({ postId: post.id, status: "skipped", error: delegated.why })

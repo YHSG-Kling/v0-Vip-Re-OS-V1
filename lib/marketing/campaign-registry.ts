@@ -547,11 +547,14 @@ export async function getMarketingDelegations(): Promise<{
 export async function getAgentMarketingDelegations(): Promise<{
   success: boolean; error?: string
   principals: Array<{ userId: string; name: string }>; staff: Array<{ userId: string; name: string; userType: string }>
-  grants: Array<{ grantId: string; staffUserId: string; staffName: string; principalUserId: string; principalName: string; ops: string[]; kinds: string[]; effectiveFrom: string | null; expiresAt: string | null; revokedAt: string | null; revokeReason: string | null; scope: string; grantedBy: string | null; confirmedByAgent: boolean }>
+  grants: Array<{ grantId: string; staffUserId: string; staffName: string; principalUserId: string; principalName: string; ops: string[]; kinds: string[]; effectiveFrom: string | null; expiresAt: string | null; revokedAt: string | null; revokeReason: string | null; scope: string; grantedBy: string | null; confirmedByAgent: boolean; publishAccountIds: string[] }>
+  /** The VIEWER's OWN active connected accounts — what they may name on a grant that lets staff queue posts in their name (D16:
+   *  only the agent adds publish, and staff publish only to an account the grant names). Never anyone else's accounts. */
+  myPublishAccounts: Array<{ id: string; platform: string; name: string }>
   seatConstraint: { staffSeat: { allowed: boolean; message: string }; producerSeat: { allowed: boolean; message: string } } | null
   delegatedReview: string[]; canSetReview: boolean
 }> {
-  const empty = { principals: [], staff: [], grants: [], seatConstraint: null, delegatedReview: [], canSetReview: false }
+  const empty = { principals: [], staff: [], grants: [], myPublishAccounts: [], seatConstraint: null, delegatedReview: [], canSetReview: false }
   const s = await agentGrantActor()
   if (!s) return { success: false, ...empty, error: "Sign in to manage delegated marketing." }
   const svc = s.svc as any, B = s.actor.brokerageId, me = s.actor.userId
@@ -559,13 +562,14 @@ export async function getAgentMarketingDelegations(): Promise<{
   const h = await resolveViewerHierarchy(svc, { userId: me, brokerageId: B })
   if (!h.ok) return { success: false, ...empty, error: `Your access could not be checked (${h.error}).` }
   const { WORKSPACE_STAFF_ROLES } = await import("@/lib/kernel/tier-role-matrix")
-  const [agents, users, mem, tm] = await Promise.all([
+  const [agents, users, mem, tm, mine] = await Promise.all([
     svc.from("agents").select("id, user_id, is_active").eq("brokerage_id", B).not("user_id", "is", null),
     svc.from("users").select("id, first_name, last_name, user_type, status, deleted_at, location_id").eq("brokerage_id", B).limit(500),
     svc.from("organization_members").select("id, user_id, scope_kind, location_id, team_id, permissions").eq("brokerage_id", B).is("revoked_at", null),
     svc.from("team_members").select("agent_id, team_id").eq("brokerage_id", B).eq("is_active", true),
+    svc.from("social_media_accounts").select("id, platform, account_name").eq("brokerage_id", B).eq("user_id", me).eq("is_active", true),
   ])
-  const err = agents.error ?? users.error ?? mem.error ?? tm.error
+  const err = agents.error ?? users.error ?? mem.error ?? tm.error ?? mine.error
   if (err) return { success: false, ...empty, error: `The delegation board could not be read (${err.message}).` }
   const userRows = (users.data ?? []) as Array<{ id: string; first_name: string | null; last_name: string | null; user_type: string | null; status: string | null; deleted_at: string | null; location_id: string | null }>
   const byId = new Map(userRows.map((u) => [u.id, u]))
@@ -583,11 +587,13 @@ export async function getAgentMarketingDelegations(): Promise<{
   const grants = ((mem.data ?? []) as any[]).flatMap(parseAgentMarketingGrants).filter((g) => pset.has(g.principalUserId)).map((g) => ({
     grantId: g.grantId, staffUserId: g.staffUserId, staffName: nm(g.staffUserId), principalUserId: g.principalUserId, principalName: nm(g.principalUserId),
     ops: g.ops, kinds: g.kinds, effectiveFrom: g.effectiveFrom, expiresAt: g.expiresAt, revokedAt: g.revokedAt, revokeReason: g.revokeReason, scope: g.scopeKind, grantedBy: g.grantedBy, confirmedByAgent: !!g.confirmedByPrincipalAt || g.grantedBy === g.principalUserId,
+    publishAccountIds: g.connectedAccountIds ?? [],
   }))
+  const myPublishAccounts = ((mine.data ?? []) as Array<{ id: string; platform: string | null; account_name: string | null }>).map((a) => ({ id: a.id, platform: a.platform ?? "", name: a.account_name ?? "Unnamed account" }))
   const { readDelegatedReviewPolicy, delegationSeatConstraint } = await import("@/lib/marketing/agent-delegated-work")
   const policy = await readDelegatedReviewPolicy(svc, B)
   const otherStaff = staff.filter((x) => x.userId !== me)
-  return { success: true, principals, staff: otherStaff, grants, seatConstraint: otherStaff.length ? null : await delegationSeatConstraint(svc, B), delegatedReview: policy.require, canSetReview: h.scope.aggregate }
+  return { success: true, principals, staff: otherStaff, grants, myPublishAccounts, seatConstraint: otherStaff.length ? null : await delegationSeatConstraint(svc, B), delegatedReview: policy.require, canSetReview: h.scope.aggregate }
 }
 
 /** WAVE 157 (157B): the AGENT confirms a grant their team lead / broker issued, so it no longer rests on that grantor. */

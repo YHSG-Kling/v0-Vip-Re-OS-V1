@@ -44,6 +44,9 @@ const U_SOLO = u("a", 1), U_HELP = u("a", 2), U_B1A2 = u("a", 3), U_CONTACT = u(
 // B2 — a brokerage with two offices: broker-owner, two agents (L1 / L2), office marketing staff (L1 / L2), team lead, TC, compliance
 const U_BROKER = u("a", 11), U_A1 = u("a", 12), U_A2 = u("a", 13), U_MKT = u("a", 14), U_MKT2 = u("a", 15), U_LEAD = u("a", 16), U_TC = u("a", 17), U_CO = u("a", 18)
 const U_X = u("a", 21) // B3
+// The solo agent's connected accounts (and one of the tenant's second agent): one facebook, one instagram, TWO linkedin, a
+// disconnected twitter. A delegated post always names one of these — never an empty account.
+const ACC_SOLO_FB = u("f", 1), ACC_SOLO_IG = u("f", 2), ACC_SOLO_LI1 = u("f", 3), ACC_SOLO_LI2 = u("f", 4), ACC_SOLO_TW_OFF = u("f", 5), ACC_BO_FB = u("f", 6)
 const AG_SOLO = u("e", 1), AG_B1A2 = u("e", 2), AG_A1 = u("e", 12), AG_A2 = u("e", 13), AG_LEAD = u("e", 16), AG_X = u("e", 21)
 const L1 = u("1", 1), L2 = u("1", 2), T1 = u("2", 1)
 const C_A1 = u("c", 1), C_A2 = u("c", 2)
@@ -161,7 +164,15 @@ function world(): MemClient {
     ],
     newsletter_campaigns: [], newsletter_scheduled_sends: [], newsletter_sends: [], ai_video_projects: [], agent_voice_profiles: [], agent_voice_consents: [], agent_avatar_assets: [],
     ai_identity_profiles: [], ai_isa_settings: [], qr_codes: [], lead_capture_forms: [], lifecycle_events: [], marketing_campaign_touchpoints: [], marketing_attribution_credits: [],
-    marketing_campaigns: [], listings: [], social_posts: [], social_media_accounts: [], notifications: [], agent_action_ledger: [], brokerage_settings: [],
+    marketing_campaigns: [], listings: [], social_posts: [], notifications: [], agent_action_ledger: [], brokerage_settings: [],
+    social_media_accounts: [
+      { id: ACC_SOLO_FB, brokerage_id: B1, user_id: U_SOLO, platform: "facebook", account_name: "Sam Test Homes", account_id: "pg-1", is_active: true },
+      { id: ACC_SOLO_IG, brokerage_id: B1, user_id: U_SOLO, platform: "instagram", account_name: "@samtesthomes", account_id: "ig-1", is_active: true },
+      { id: ACC_SOLO_LI1, brokerage_id: B1, user_id: U_SOLO, platform: "linkedin", account_name: "Sam Test", account_id: "li-1", is_active: true },
+      { id: ACC_SOLO_LI2, brokerage_id: B1, user_id: U_SOLO, platform: "linkedin", account_name: "Sam Test Realty (company page)", account_id: "li-2", is_active: true },
+      { id: ACC_SOLO_TW_OFF, brokerage_id: B1, user_id: U_SOLO, platform: "twitter", account_name: "@samtest", account_id: "tw-1", is_active: false },
+      { id: ACC_BO_FB, brokerage_id: B1, user_id: U_B1A2, platform: "facebook", account_name: "Bo's Page", account_id: "pg-2", is_active: true },
+    ],
     user_role_assignments: [], transaction_coordinators: [], transactions: [], transaction_assignments: [], marketing_asset_qr_links: [], tenant_policy_versions: [],
   }, { uuidIds: true, stampCreatedAt: true, unique: { agent_action_ledger: [["idempotency_key"]] } })
 }
@@ -359,7 +370,7 @@ async function main() {
   section("Driven · removed staff cannot publish a scheduled post; tenant cancellation leaks no draft; the cron checks at execution")
   // the solo agent adds PUBLISH (only the agent may), the helper queues an approved flyer, then the helper is removed
   fresh(U_SOLO)
-  const gp = await call(registry, "grantMarketingDelegation", { memberUserId: U_HELP, actsFor: "agent", principalUserId: U_SOLO, ops: ["prepare", "edit", "submit", "publish"], kinds: ["graphic"] })
+  const gp = await call(registry, "grantMarketingDelegation", { memberUserId: U_HELP, actsFor: "agent", principalUserId: U_SOLO, ops: ["prepare", "edit", "submit", "publish"], kinds: ["graphic"], connectedAccountIds: [ACC_SOLO_FB] })
   as(U_HELP)
   const f2 = await call(studio, "createAsset", { forAgentUserId: U_SOLO, assetType: "graphic", assetName: "Flyer 2", previewText: "Cottage open Saturday.", assetUrl: "https://cdn.example.test/f2.png" })
   await call(studio, "submitDelegatedMarketingAsset", f2?.asset?.id)
@@ -401,6 +412,63 @@ async function main() {
   as(U_HELP)
   const after = await call(studio, "editDelegatedMarketingAsset", f2?.asset?.id, { previewText: "still here?" })
   check("NEG · after revocation every write by the former helper is refused at the door", after?.success === false, after)
+  // ── THE DESTINATION ACCOUNT (found by the PR's automated review, 2026-12-01) ────────────────────────────────────────────────────
+  // The delegation panel names a platform and a time and no account, and this door wrote social_account_id null: it answered
+  // "queued" and the publisher — which reads exactly one account by that id — failed the post at its publish time. The door now
+  // decides the destination (the one account this actor may publish to on that platform) or refuses in words.
+  fresh(U_SOLO)
+  const gd = await call(registry, "grantMarketingDelegation", { memberUserId: U_HELP, actsFor: "agent", principalUserId: U_SOLO, ops: ["prepare", "edit", "submit", "publish"], kinds: ["graphic"], connectedAccountIds: [ACC_SOLO_FB] })
+  as(U_HELP)
+  const fd = await call(studio, "createAsset", { forAgentUserId: U_SOLO, assetType: "graphic", assetName: "Flyer D", previewText: "Lake house open Sunday.", assetUrl: "https://cdn.example.test/fd.png" })
+  await call(studio, "submitDelegatedMarketingAsset", fd?.asset?.id)
+  as(U_SOLO); await call(studio, "approveAsset", fd?.asset?.id)
+  const queue = (input: Record<string, unknown>) => call(studio, "scheduleDelegatedMarketingPost", fd?.asset?.id, { scheduledFor: iso(3 * 3600e3), ...input })
+  as(U_HELP)
+  const dFb = await queue({ platform: "facebook" })
+  const dPost = T("social_posts").find((p) => p.id === dFb?.postId)
+  check("POS · a post staff queue with NO account named still NAMES its destination: the agent's one facebook account the grant names — never an empty account", gd?.success === true && dFb?.success === true && dPost?.social_account_id === ACC_SOLO_FB, { gd, dFb, account: dPost?.social_account_id })
+  const dIg = await queue({ platform: "instagram" })
+  check("NEG · staff cannot queue to an account of the agent's that the grant does not name — refused in words (it says to ask the agent), nothing queued", dIg?.success === false && /has not named a connected instagram account/.test(String(dIg?.error)) && T("social_posts").length === 1, dIg)
+  const dIgNamed = await queue({ platform: "instagram", socialAccountId: ACC_SOLO_IG })
+  const dBo = await queue({ platform: "facebook", socialAccountId: ACC_BO_FB })
+  check("NEG · …nor by naming it outright, nor another agent's account", dIgNamed?.success === false && dBo?.success === false && T("social_posts").length === 1, { dIgNamed, dBo })
+  as(U_SOLO)
+  const dPin = await queue({ platform: "pinterest" })
+  const dTw = await queue({ platform: "twitter" })
+  check("NEG · the agent with NO active account on that platform is refused in words and NOTHING is queued (this is the post the old door queued with an empty account, to fail at its publish time)",
+    dPin?.success === false && /no connected pinterest account/.test(String(dPin?.error)) && dTw?.success === false && T("social_posts").length === 1, { dPin, dTw })
+  const dLi = await queue({ platform: "linkedin" })
+  check("NEG · two of the agent's accounts on one platform: the door does not guess — it refuses and hands back the two choices by name",
+    dLi?.success === false && Array.isArray(dLi?.choices) && dLi.choices.length === 2 && dLi.choices.map((c: Row) => c.id).sort().join() === [ACC_SOLO_LI1, ACC_SOLO_LI2].sort().join() && dLi.choices.every((c: Row) => typeof c.name === "string" && c.name) && T("social_posts").length === 1, dLi)
+  const dLi2 = await queue({ platform: "linkedin", socialAccountId: ACC_SOLO_LI2 })
+  const dLi1 = await queue({ platform: "linkedin", socialAccountId: ACC_SOLO_LI1 })
+  const dLi2again = await queue({ platform: "linkedin", socialAccountId: ACC_SOLO_LI2 })
+  check("POS · …and queues to the one chosen; the same version to the agent's OTHER account on that platform is a second post, and the same account again is the same post",
+    dLi2?.success === true && T("social_posts").find((p) => p.id === dLi2?.postId)?.social_account_id === ACC_SOLO_LI2
+    && dLi1?.success === true && dLi1?.reused === false && dLi1?.postId !== dLi2?.postId && T("social_posts").find((p) => p.id === dLi1?.postId)?.social_account_id === ACC_SOLO_LI1
+    && dLi2again?.success === true && dLi2again?.reused === true && dLi2again?.postId === dLi2?.postId && T("social_posts").length === 3, { dLi2, dLi1, dLi2again })
+  const dOff = await queue({ platform: "twitter", socialAccountId: ACC_SOLO_TW_OFF })
+  const dMis = await queue({ platform: "instagram", socialAccountId: ACC_SOLO_FB })
+  check("NEG · a DISCONNECTED account, or an account of another platform, is refused when named (each would fail at publish time)", dOff?.success === false && /disconnected/.test(String(dOff?.error)) && dMis?.success === false && /facebook account/.test(String(dMis?.error)) && T("social_posts").length === 3, { dOff, dMis })
+  check("every post this door queued names an account — 3 queued, 0 with an empty destination", T("social_posts").length === 3 && T("social_posts").every((p) => typeof p.social_account_id === "string" && p.social_account_id.length > 0), T("social_posts").map((p) => [p.platform, p.social_account_id]))
+  // …and the publisher's own check at execution time (the cron asks delegatedQueueVerdict before it touches a provider).
+  const svcD = G.__B.service()
+  const vNamed = work.delegatedQueueVerdict ? await quiet(() => work.delegatedQueueVerdict(svcD, dPost)) : null
+  const vEmpty = work.delegatedQueueVerdict ? await quiet(() => work.delegatedQueueVerdict(svcD, { ...dPost, social_account_id: null })) : null
+  const returnedEmpty = T("social_posts").find((p) => p.id === dFb?.postId)?.status
+  const restored = T("social_posts").find((p) => p.id === dFb?.postId); if (restored) restored.status = "scheduled"
+  const vOther = work.delegatedQueueVerdict ? await quiet(() => work.delegatedQueueVerdict(svcD, { ...dPost, social_account_id: ACC_SOLO_IG })) : null
+  check("NEG · at execution, a staff-queued post naming NO account, or an account the grant does not name, is RETURNED to the agent (draft + reason) — never handed to the publisher; CONTROL: naming the granted account it is admitted",
+    vNamed?.verdict === "admitted" && vEmpty?.verdict === "returned" && /no connected account/.test(String(vEmpty?.why)) && returnedEmpty === "draft" && vOther?.verdict === "returned" && /does not name the account/.test(String(vOther?.why)), { vNamed, vEmpty, vOther })
+  as(U_SOLO)
+  const board = await call(registry, "getAgentMarketingDelegations")
+  check("the grant form can NAME the accounts: the agent's board lists their OWN active connected accounts (4 — not the disconnected one, not another agent's) and each grant's named accounts",
+    board?.success === true && (board?.myPublishAccounts ?? []).map((a: Row) => a.id).sort().join() === [ACC_SOLO_FB, ACC_SOLO_IG, ACC_SOLO_LI1, ACC_SOLO_LI2].sort().join()
+    && (board?.grants ?? []).find((g: Row) => g.grantId === gd?.grantId)?.publishAccountIds?.join() === ACC_SOLO_FB, { mine: board?.myPublishAccounts, grant: (board?.grants ?? []).find((g: Row) => g.grantId === gd?.grantId) })
+  const panelSrc = stripComments(raw("app/dashboard/marketing/studio/components/agent-delegation-panel.tsx"))
+  check("the panel is wired to both halves: the grant sends the named accounts, and queueing asks which account when the door hands back choices",
+    /connectedAccountIds:\s*accounts/.test(panelSrc) && /"choices" in r/.test(panelSrc) && /socialAccountId:\s*chosen\.id/.test(panelSrc))
+
   // an edit after approval also returns a queued post (an old approval never rides an edit)
   fresh(U_SOLO)
   const gq = await call(registry, "grantMarketingDelegation", { memberUserId: U_HELP, actsFor: "agent", principalUserId: U_SOLO, ops: ["prepare", "edit", "submit", "publish"], kinds: ["graphic"] })

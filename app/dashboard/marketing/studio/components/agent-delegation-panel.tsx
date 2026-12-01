@@ -44,6 +44,9 @@ function GrantCard() {
   const [principal, setPrincipal] = useState("")
   const [staff, setStaff] = useState("")
   const [publish, setPublish] = useState(false)
+  // Which of the agent's OWN connected accounts the staff member may queue posts to. A grant that lets staff queue posts names its
+  // accounts (D16): with none named there is nowhere they may post, and the queueing door says so.
+  const [accounts, setAccounts] = useState<string[]>([])
   const [send, setSend] = useState(false)
   const [spend, setSpend] = useState(false)
   const [expires, setExpires] = useState("")
@@ -55,9 +58,11 @@ function GrantCard() {
   if (board.principals.length === 0) return null
   async function grant() {
     if (!principal || !staff) { setMsg("Choose the agent and the staff member."); return }
-    const r = await grantMarketingDelegation({ memberUserId: staff, actsFor: "agent", principalUserId: principal, ops: ["prepare", "edit", "submit", ...(publish ? ["publish"] : []), ...(send ? ["send"] : []), ...(spend ? ["spend"] : [])], expiresAt: expires ? new Date(expires).toISOString() : null })
+    if (publish && board!.myPublishAccounts.length === 0) { setMsg("Connect a social account first — there is no account of yours they could queue a post to."); return }
+    if (publish && accounts.length === 0) { setMsg("Choose which of your connected accounts they may queue posts to."); return }
+    const r = await grantMarketingDelegation({ memberUserId: staff, actsFor: "agent", principalUserId: principal, ops: ["prepare", "edit", "submit", ...(publish ? ["publish"] : []), ...(send ? ["send"] : []), ...(spend ? ["spend"] : [])], expiresAt: expires ? new Date(expires).toISOString() : null, ...(publish ? { connectedAccountIds: accounts } : {}) })
     setMsg(r.success ? "Grant saved." : r.error ?? "The grant was not saved.")
-    if (r.success) await refresh()
+    if (r.success) { setAccounts([]); await refresh() }
   }
   async function revoke(staffUserId: string, grantId: string) {
     const reason = window.prompt("Why is this grant being revoked? (kept with the record)") ?? ""
@@ -95,7 +100,19 @@ function GrantCard() {
               <SelectTrigger className="w-[220px]"><SelectValue placeholder="Staff member" /></SelectTrigger>
               <SelectContent>{board.staff.map((s) => <SelectItem key={s.userId} value={s.userId}>{s.name} · {s.userType.replace(/_/g, " ")}</SelectItem>)}</SelectContent>
             </Select>
-            <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={publish} onChange={(e) => setPublish(e.target.checked)} /> may queue posts</label>
+            <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={publish} onChange={(e) => { setPublish(e.target.checked); if (!e.target.checked) setAccounts([]) }} /> may queue posts</label>
+            {publish && (
+              <span className="flex flex-wrap items-center gap-2 text-xs rounded border px-2 py-1">
+                <span>to your accounts:</span>
+                {board.myPublishAccounts.length === 0
+                  ? <span className="text-muted-foreground">you have no connected social account yet</span>
+                  : board.myPublishAccounts.map((a) => (
+                    <label key={a.id} className="flex items-center gap-1">
+                      <input type="checkbox" checked={accounts.includes(a.id)} onChange={(e) => setAccounts((cur) => e.target.checked ? [...new Set([...cur, a.id])] : cur.filter((x) => x !== a.id))} /> {a.name} ({a.platform.replace(/_/g, " ")})
+                    </label>
+                  ))}
+              </span>
+            )}
             <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={send} onChange={(e) => setSend(e.target.checked)} /> may queue newsletter sends</label>
             <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={spend} onChange={(e) => setSpend(e.target.checked)} /> may start paid video renders you approved</label>
             <span className="text-xs text-muted-foreground">(only the agent can add these three)</span>
@@ -114,7 +131,7 @@ function GrantCard() {
         {msg && <p className="text-xs">{msg}</p>}
         <ul className="space-y-1">{board.grants.map((g) => (
           <li key={g.grantId} className="flex flex-wrap items-center gap-2 text-xs">
-            <span>{g.staffName} prepares for {g.principalName} ({g.ops.join(", ")}){g.expiresAt ? ` until ${g.expiresAt.slice(0, 10)}` : ""}</span>
+            <span>{g.staffName} prepares for {g.principalName} ({g.ops.join(", ")}){g.ops.includes("publish") ? (g.publishAccountIds.length ? ` — may queue posts to ${g.publishAccountIds.length} named account${g.publishAccountIds.length === 1 ? "" : "s"}` : " — no account named yet, so no post can be queued") : ""}{g.expiresAt ? ` until ${g.expiresAt.slice(0, 10)}` : ""}</span>
             {g.revokedAt ? <Badge variant="outline">revoked{g.revokeReason ? `: ${g.revokeReason}` : ""}</Badge> : <Button size="sm" variant="outline" onClick={() => void revoke(g.staffUserId, g.grantId)}>Revoke</Button>}
             {!g.revokedAt && !g.confirmedByAgent && <Button size="sm" variant="outline" onClick={async () => { const r = await confirmAgentMarketingDelegation({ staffUserId: g.staffUserId, grantId: g.grantId }); setMsg(r.success ? "Confirmed — the grant no longer depends on the person who issued it." : r.error ?? "Not confirmed."); if (r.success) await refresh() }}>Confirm (agent)</Button>}
           </li>
@@ -154,7 +171,18 @@ function WorkCard() {
     const platform = window.prompt(`Platform (${PLATFORMS.join(", ")})`, "facebook") ?? ""
     const when = window.prompt("When? (YYYY-MM-DD HH:MM, your local time)") ?? ""
     if (!platform || !when) return
-    await say(await scheduleDelegatedMarketingPost(id, { platform, scheduledFor: new Date(when).toISOString() }), "Queued for the agent.")
+    const at = new Date(when)
+    if (Number.isNaN(at.getTime())) { setMsg("That time could not be read — use YYYY-MM-DD HH:MM."); return }
+    const scheduledFor = at.toISOString()
+    let r = await scheduleDelegatedMarketingPost(id, { platform, scheduledFor })
+    // More than one of the agent's accounts on that platform could take it: the door hands back the choices; ask which, then queue to that one.
+    if (!r.success && "choices" in r && r.choices?.length) {
+      const pick = window.prompt(`${r.error}\n${r.choices.map((c, i) => `${i + 1}. ${c.name}`).join("\n")}\nType the number.`) ?? ""
+      const chosen = r.choices[Number(pick) - 1]
+      if (!chosen) { setMsg("No account chosen — nothing was queued."); return }
+      r = await scheduleDelegatedMarketingPost(id, { platform, scheduledFor, socialAccountId: chosen.id })
+    }
+    await say(r, "Queued for the agent.")
   }
   const sendNl = async (id: string) => {
     const when = window.prompt("Send when? (YYYY-MM-DD HH:MM, your local time)") ?? ""

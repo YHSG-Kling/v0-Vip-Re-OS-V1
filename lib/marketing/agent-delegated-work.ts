@@ -540,7 +540,7 @@ export async function reviewDelegatedAsset(svc: Db, actor: DelegationActor, asse
 /** QUEUE an approved delegated piece as a scheduled social post FOR THE AGENT. Publishing is a SEPARATE authorization (D16):
  *  the agent may always queue their own approved piece; staff need the grant's `publish` op (and only the agent's own
  *  connected accounts the grant names). The post names the grant and the version it relied on — the cron checks both. */
-export async function scheduleDelegatedSocialPost(svc: Db, actor: DelegationActor, assetId: string, input: { platform: string; scheduledFor: string; socialAccountId?: string | null }, now: Date = new Date()): Promise<{ success: true; postId: string; reused: boolean } | Fail> {
+export async function scheduleDelegatedSocialPost(svc: Db, actor: DelegationActor, assetId: string, input: { platform: string; scheduledFor: string; socialAccountId?: string | null }, now: Date = new Date()): Promise<{ success: true; postId: string; reused: boolean } | (Fail & { choices?: Array<{ id: string; name: string }> })> {
   if (!(POST_PLATFORMS as readonly string[]).includes(input.platform)) return { success: false, error: `Choose one platform (${POST_PLATFORMS.join(", ")}).` }
   const at = Date.parse(input.scheduledFor)
   if (!Number.isFinite(at) || at <= now.getTime()) return { success: false, error: "Choose a time in the future." }
@@ -553,26 +553,50 @@ export async function scheduleDelegatedSocialPost(svc: Db, actor: DelegationActo
   if (delegatedApprovalProgress(d, fp, ["agent"]).missing.length > 0) return { success: false, error: "The agent has not approved this version." }
   const who = await mayAuthor(svc, actor, d, "publish", kindOf(row, d), now)
   if (!("ok" in who)) return who
+  // THE DESTINATION IS DECIDED HERE AND IS NEVER LEFT EMPTY. The publisher reads exactly ONE account by social_posts.social_account_id
+  // (app/api/cron/publish-social-posts, step 3); a post queued without one answered "queued" here and failed at its publish time —
+  // which is what the delegation panel produced, because it names a platform and a time and no account. So: the account named,
+  // or — when none is named — the agent's ONE active connected account on that platform that THIS actor may publish to (the agent:
+  // any of their own; staff: only an account the grant names, D16). None → refused in words and nothing is queued; more than one
+  // → refused WITH the choices, so the caller asks which.
+  const mayUse = (accountId: string) => who.asPrincipal || !!who.grant?.connectedAccountIds.includes(accountId)
+  let destinationId: string
   if (input.socialAccountId) {
-    if (!who.asPrincipal && !who.grant?.connectedAccountIds.includes(input.socialAccountId)) return { success: false, error: "That account is not one the agent let you publish to." }
-    const { data, error } = await svc.from("social_media_accounts").select("id").eq("id", input.socialAccountId).eq("brokerage_id", actor.brokerageId).eq("user_id", d.principal_user_id).maybeSingle()
+    if (!mayUse(input.socialAccountId)) return { success: false, error: "That account is not one the agent let you publish to." }
+    const { data, error } = await svc.from("social_media_accounts").select("id, platform, is_active").eq("id", input.socialAccountId).eq("brokerage_id", actor.brokerageId).eq("user_id", d.principal_user_id).maybeSingle()
     if (error) return { success: false, error: `The account could not be read (${error.message}).` }
     if (!data) return { success: false, error: "That account is not the agent's." }
+    const named = data as { id: string; platform: string | null; is_active: boolean | null }
+    if (named.platform !== input.platform) return { success: false, error: `That is a ${named.platform ?? "different"} account — choose one of the agent's ${input.platform} accounts for a ${input.platform} post.` }
+    if (named.is_active !== true) return { success: false, error: "That account is disconnected — it must be reconnected before a post can be queued to it." }
+    destinationId = named.id
+  } else {
+    const { data, error } = await svc.from("social_media_accounts").select("id, account_name").eq("brokerage_id", actor.brokerageId).eq("user_id", d.principal_user_id).eq("platform", input.platform).eq("is_active", true)
+    if (error) return { success: false, error: `The agent's connected accounts could not be read (${error.message}) — nothing was scheduled.` }
+    const usable = ((data ?? []) as Array<{ id: string; account_name: string | null }>).filter((a) => mayUse(a.id))
+    if (usable.length === 0) {
+      return { success: false, error: who.asPrincipal
+        ? `You have no connected ${input.platform} account — connect one before queueing this post. Nothing was scheduled.`
+        : `The agent has not named a connected ${input.platform} account you may post to — ask them to add one to your grant. Nothing was scheduled.` }
+    }
+    if (usable.length > 1) return { success: false, error: `There are ${usable.length} ${input.platform} accounts this could go to — choose one.`, choices: usable.map((a) => ({ id: a.id, name: a.account_name ?? "Unnamed account" })) }
+    destinationId = usable[0].id
   }
   const scheduledFor = new Date(at).toISOString()
-  const { data: dup, error: dErr } = await svc.from("social_posts").select("id, platform, scheduled_for, post_brief").eq("brokerage_id", actor.brokerageId).eq("status", "scheduled").eq("post_brief->>delegation_asset_id", assetId)
+  const { data: dup, error: dErr } = await svc.from("social_posts").select("id, platform, scheduled_for, social_account_id, post_brief").eq("brokerage_id", actor.brokerageId).eq("status", "scheduled").eq("post_brief->>delegation_asset_id", assetId)
   if (dErr) return { success: false, error: `The queue could not be read (${dErr.message}) — nothing was scheduled.` }
-  const same = ((dup ?? []) as Array<{ id: string; platform: string; scheduled_for: string; post_brief: Record<string, unknown> }>).find((p) => p.platform === input.platform && p.post_brief?.delegation_version === fp)
+  // The same version to the same ACCOUNT is the same post; the same version to the agent's other account on that platform is not.
+  const same = ((dup ?? []) as Array<{ id: string; platform: string; scheduled_for: string; social_account_id: string | null; post_brief: Record<string, unknown> }>).find((p) => p.platform === input.platform && p.social_account_id === destinationId && p.post_brief?.delegation_version === fp)
   if (same) return { success: true, postId: same.id, reused: true }
   const lastAgentApproval = [...(d.approvals ?? [])].reverse().find((a) => a.role === "principal" && a.fingerprint === fp)
   const post = {
     brokerage_id: actor.brokerageId, agent_id: d.principal_agent_id, user_id: d.principal_user_id, content: row.preview_text ?? row.asset_name,
     media_urls: row.asset_url ? [row.asset_url] : [], platform: input.platform, post_type: "custom", status: "scheduled", approval_status: "approved",
     approved_by: lastAgentApproval?.by ?? d.principal_user_id, approved_at: lastAgentApproval?.at ?? now.toISOString(), scheduled_for: scheduledFor,
-    social_account_id: input.socialAccountId ?? null, ai_generated: false, listing_id: row.listing_id ?? null, marketing_campaign_id: row.campaign_id ?? null,
+    social_account_id: destinationId, ai_generated: false, listing_id: row.listing_id ?? null, marketing_campaign_id: row.campaign_id ?? null,
     post_brief: { source: SOURCE, delegation_grant_id: who.asPrincipal ? null : who.grant!.grantId, delegation_asset_id: assetId, delegation_version: fp, delegation_staff_user_id: d.preparer_user_id, delegation_scheduled_by: actor.userId, principal_user_id: d.principal_user_id },
   }
-  const r = await ledger<{ id: string | null }>(svc, actor, "marketing.delegated.schedule_publish", { type: "marketing_asset", id: assetId }, `marketing_delegated_schedule:${assetId}:${fp}:${input.platform}:${scheduledFor}`, { platform: input.platform, scheduled_for: scheduledFor, grant_id: post.post_brief.delegation_grant_id, version: fp }, async () => {
+  const r = await ledger<{ id: string | null }>(svc, actor, "marketing.delegated.schedule_publish", { type: "marketing_asset", id: assetId }, `marketing_delegated_schedule:${assetId}:${fp}:${input.platform}:${destinationId}:${scheduledFor}`, { platform: input.platform, scheduled_for: scheduledFor, grant_id: post.post_brief.delegation_grant_id, version: fp }, async () => {
     // The tenant stamp is written AT the insert, where it can be read (test:ai-insight-tenant D1 cannot follow `post` into this
     // closure and fails closed on a row it cannot prove is stamped).
     const { data, error } = await svc.from("social_posts").insert({ ...post, brokerage_id: actor.brokerageId }).select("id")
@@ -693,7 +717,7 @@ type DelegatedQueue = "social_posts" | "newsletter_campaigns"
  * not revoked / expired). Otherwise the item is RETURNED to the agent (status draft + notification). An unreadable check holds
  * it (never sent on "nobody checked").
  */
-export async function delegatedQueueVerdict(svc: Db, item: { id: string; brokerage_id?: string | null; post_brief?: unknown }, now: Date = new Date(), queue: DelegatedQueue = "social_posts"): Promise<{ verdict: "not_delegated" | "admitted" | "returned" | "unverified"; why: string }> {
+export async function delegatedQueueVerdict(svc: Db, item: { id: string; brokerage_id?: string | null; post_brief?: unknown; social_account_id?: string | null }, now: Date = new Date(), queue: DelegatedQueue = "social_posts"): Promise<{ verdict: "not_delegated" | "admitted" | "returned" | "unverified"; why: string }> {
   const B = item.brokerage_id ?? ""
   let ref: { assetId: string; version: unknown; scheduledBy: string; grantId: string | null; principal: string }
   let assetRow: Record<string, any> | null = null
@@ -738,6 +762,14 @@ export async function delegatedQueueVerdict(svc: Db, item: { id: string; brokera
   if (ref.scheduledBy && ref.scheduledBy !== d.principal_user_id) {
     const g = await resolveAgentMarketingGrant(svc as never, { brokerageId: B, staffUserId: ref.scheduledBy, principalUserId: d.principal_user_id, op: queue === "social_posts" ? "publish" : "send", kind: kindOf(row, d), grantId: ref.grantId, now })
     if (!g.ok) return g.code === "unreadable" ? { verdict: "unverified", why: g.reason } : back(`the staff grant it relied on is no longer in force — ${g.reason}`)
+    // THE DESTINATION IS PART OF WHAT THE GRANT AUTHORIZED (D16): staff publish only to an account of the agent's that the grant names.
+    // A post naming no account, or one the grant does not name, goes BACK to the agent — never on to the publisher, which would fail
+    // it at its account read (or post where the agent never agreed).
+    if (queue === "social_posts") {
+      const destination = typeof item.social_account_id === "string" ? item.social_account_id : ""
+      if (!destination) return back("it names no connected account to post to")
+      if (!g.grant.connectedAccountIds.includes(destination)) return back("the staff grant it relied on does not name the account this post would go to")
+    }
   }
   return { verdict: "admitted", why: "grant and approved version hold" }
 }
