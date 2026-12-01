@@ -358,6 +358,60 @@ async function sectionC() {
   check("C1 NEG · the SAME event delivered again changes nothing (one application, no second write)", e2.applied === false && writesAfter === writesBefore && T("client_gifts")[0]?.delivered_at === deliveredAt, { e2, writesBefore, writesAfter })
   const e3 = await quiet(() => h.recordGiftProviderEvent(G.__N.mem, { brokerageId: B2, orderRef: "ord_1", eventId: "evt_2", status: "returned" }))
   check("C1 NEG · another tenant cannot move this gift with its order ref", e3.applied === false && T("client_gifts")[0]?.status === "delivered", e3)
+  check("157X1 POSITIVE CONTROL · a plain DUPLICATE delivery is not an error (a replay is quiet)", e2.applied === false && !e2.error, e2)
+
+  // 157X1 — a REFUSED ledger claim is never read as a replay / success. SIMULATED: the in-memory ledger refuses the named acts
+  // (RLS-shaped, 42501) while every other table answers normally.
+  const refuseLedger = (actions: string[] | null) => {
+    const m = G.__N.mem as any
+    const refusedDb = memSupabase({}, { refuse: { agent_action_ledger: "permission denied for table agent_action_ledger" } }) as any
+    const realFrom = m.from.bind(m)
+    m.from = (t: string) => {
+      if (t !== "agent_action_ledger") return realFrom(t)
+      if (!actions) return refusedDb.from(t)
+      const b = realFrom(t); const ins = b.insert.bind(b)
+      b.insert = (p: any) => (actions.includes(p?.action) ? refusedDb.from(t).insert(p) : ins(p))
+      return b
+    }
+  }
+  fresh({ policy: BUDGETED, connected: true })
+  await quiet(() => h.requestPolicyGiftOrder(G.__N.mem, { brokerageId: B1, transactionId: TX1, occasion: "closing", trigger: "t" }))
+  refuseLedger(["reputation.closing_gift.provider_event"])
+  const e4 = await quiet(() => h.recordGiftProviderEvent(G.__N.mem, { brokerageId: B1, orderRef: "ord_1", eventId: "evt_9", status: "delivered", at: new Date().toISOString() }))
+  check("157X1 NEG · a provider event whose ledger claim is REFUSED applies nothing and SAYS so (the webhook can ask for redelivery) — never a silent duplicate",
+    e4.applied === false && /action ledger refused it/.test(String(e4.error)) && T("client_gifts")[0]?.status === "ordered", e4)
+
+  fresh({ policy: MANUAL, connected: true })
+  refuseLedger(["transaction.closing_gift.task_open"])
+  const t5 = await quiet(() => h.onFinalWalkthroughScheduled(G.__N.mem, { brokerageId: B1, transactionId: TX1, walkthroughDate: ymd(8), actorUserId: U_AGENT }))
+  check("157X1 NEG · the manual task's ledger claim REFUSED → no task, and the outcome says the ledger refused it (was: error null, as if another run had opened it)",
+    t5.outcome === "manual_task" && t5.taskId === null && /action ledger refused it/.test(String(t5.error)) && giftTasks(TX1).length === 0, t5)
+
+  fresh({ policy: BUDGETED, connected: true })
+  refuseLedger(["finance.closing_gift_expense.book"])
+  const o6 = await quiet(() => h.requestPolicyGiftOrder(G.__N.mem, { brokerageId: B1, transactionId: TX1, occasion: "closing", trigger: "t" }))
+  check("157X1 NEG · the order is placed but the expense line's claim is REFUSED → 'ordered' WITH a recordError naming the missing line, ZERO expense lines, and the deal task says it",
+    o6.outcome === "ordered" && /expense line was not booked/.test(String(o6.recordError)) && T("business_expenses").length === 0 && /NOT RECORDED/.test(String(giftTasks(TX1)[0]?.description ?? "")), { o6, task: giftTasks(TX1)[0]?.description })
+  fresh({ policy: BUDGETED, connected: true })
+  const o6ok = await quiet(() => h.requestPolicyGiftOrder(G.__N.mem, { brokerageId: B1, transactionId: TX1, occasion: "closing", trigger: "t" }))
+  check("157X1 POSITIVE CONTROL · the same order with the ledger accepting → ordered, NO recordError, ONE expense line", o6ok.outcome === "ordered" && !o6ok.recordError && T("business_expenses").length === 1, o6ok)
+
+  // A refused gift-record write (client_gifts refused after the order): 'ordered', and the words say the record is missing.
+  fresh({ policy: BUDGETED, connected: true })
+  {
+    const m = G.__N.mem as any
+    const realFrom = m.from.bind(m)
+    const refusedDb = memSupabase({}, { refuse: { client_gifts: "permission denied for table client_gifts" } }) as any
+    m.from = (t: string) => {
+      if (t !== "client_gifts") return realFrom(t)
+      const b = realFrom(t); const upd = b.update.bind(b)
+      b.update = (p: any) => (p?.status === "ordered" || p?.status === "confirmed" ? refusedDb.from(t).update(p) : upd(p))
+      return b
+    }
+  }
+  const o7 = await quiet(() => h.requestPolicyGiftOrder(G.__N.mem, { brokerageId: B1, transactionId: TX1, occasion: "closing", trigger: "t" }))
+  check("157X1 NEG · the provider order lands but the gift record update is REFUSED → 'ordered' with a recordError (the next attempt reconciles), the record still 'ordering' — not reported as recorded",
+    o7.outcome === "ordered" && /gift record could not be updated/.test(String(o7.recordError)) && T("client_gifts")[0]?.status === "ordering" && G.__N.provider.place === 1, { o7, st: T("client_gifts")[0]?.status })
 }
 
 // ═══ §D ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════
