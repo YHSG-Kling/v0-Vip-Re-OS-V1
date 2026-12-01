@@ -152,12 +152,12 @@ export async function reopenCdaForCorrection(
 // holds once); the tenant and the deal come from the document row's own columns, never from a caller.
 
 /** The settlement-statement family (one artifact, several spellings — read as ONE family, CLAUDE.md §6). */
-export const CDA_STATEMENT_DOC_TYPES = ["settlement_statement", "final_closing_disclosure", "closing_disclosure", "preliminary_closing_disclosure"] as const
+const CDA_STATEMENT_DOC_TYPES = ["settlement_statement", "final_closing_disclosure", "closing_disclosure", "preliminary_closing_disclosure"] as const
 export const CDA_REVERIFICATION_TASK_CATEGORY = "cda_statement_reverification"
 
 export type StatementHoldOutcome = "held" | "already_held" | "not_a_statement" | "no_approved_cda" | "same_document" | "cda_closed"
 
-export async function holdCdaForChangedStatement(
+async function holdCdaForChangedStatement(
   db: Db,
   input: { brokerageId: string; transactionId: string; documentId: string; docType: string | null; source: string; actedBy: string | null },
 ): Promise<{ ok: true; outcome: StatementHoldOutcome; cdaId: string | null; taskId?: string | null } | { ok: false; error: string }> {

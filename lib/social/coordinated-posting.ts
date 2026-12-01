@@ -87,13 +87,13 @@ export interface CoordinatedPostingSetting {
   destinations: Record<string, DestinationGrant>
 }
 
-export const COORDINATED_POSTING_DEFAULT: CoordinatedPostingSetting = Object.freeze({ enabled: false, tenant_wide: false, office_ids: [], team_ids: [], off_office_ids: [], off_team_ids: [], destinations: {} }) as CoordinatedPostingSetting
+const COORDINATED_POSTING_DEFAULT: CoordinatedPostingSetting = Object.freeze({ enabled: false, tenant_wide: false, office_ids: [], team_ids: [], off_office_ids: [], off_team_ids: [], destinations: {} }) as CoordinatedPostingSetting
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v)
 const strList = (v: unknown): string[] => (Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === "string" && x.length > 0))] : [])
 
 /** PURE. Whatever is stored → the setting; anything malformed reads as OFF (never as on). */
-export function parseCoordinatedPostingSetting(raw: unknown): CoordinatedPostingSetting {
+function parseCoordinatedPostingSetting(raw: unknown): CoordinatedPostingSetting {
   if (!isObj(raw)) return { ...COORDINATED_POSTING_DEFAULT, destinations: {} }
   const destinations: Record<string, DestinationGrant> = {}
   if (isObj(raw.destinations)) {
@@ -126,7 +126,7 @@ export async function readCoordinatedPostingSetting(svc: Svc, brokerageId: strin
 const OFF_WORKSPACE = "Coordinated posting is turned off for this workspace."
 
 /** PURE. Is coordinated posting on for ONE seat (its team / office) — bounded by the workspace master switch? */
-export function recipientAllowed(s: CoordinatedPostingSetting, seat: { teamId?: string | null; officeId?: string | null }): boolean {
+function recipientAllowed(s: CoordinatedPostingSetting, seat: { teamId?: string | null; officeId?: string | null }): boolean {
   if (!s.enabled) return false
   if (seat.teamId && s.off_team_ids.includes(seat.teamId)) return false
   if (seat.officeId && s.off_office_ids.includes(seat.officeId)) return false
@@ -134,7 +134,7 @@ export function recipientAllowed(s: CoordinatedPostingSetting, seat: { teamId?: 
 }
 
 /** PURE. Does the setting allow THIS reach level at all? (Each recipient is then checked by recipientAllowed.) OFF by default. */
-export function reachAllowedBySetting(s: CoordinatedPostingSetting, reach: CoordinatedReach): { allowed: boolean; why: string } {
+function reachAllowedBySetting(s: CoordinatedPostingSetting, reach: CoordinatedReach): { allowed: boolean; why: string } {
   if (!s.enabled) return { allowed: false, why: OFF_WORKSPACE }
   if (reach.kind === "tenant") return s.tenant_wide ? { allowed: true, why: "on for the whole workspace" } : { allowed: false, why: "Coordinated posting is not on for the whole workspace — choose a team or office where it is on." }
   if (reach.kind === "team") return reach.teamId && recipientAllowed(s, { teamId: reach.teamId }) ? { allowed: true, why: "on for this team" } : { allowed: false, why: "Coordinated posting is turned off for this team." }
@@ -227,7 +227,7 @@ export function coordinatedContentDigest(p: { content?: string | null; media_url
 }
 
 /** The ONE idempotency key of a coordinated publish: tenant + destination + content version (never the child row's id). */
-export function coordinatedReceiptKey(brokerageId: string, accountRowId: string, digest: string): string {
+function coordinatedReceiptKey(brokerageId: string, accountRowId: string, digest: string): string {
   return `${RECEIPT_KEY_PREFIX}:${brokerageId}:${accountRowId}:${digest.slice(0, 40)}`
 }
 
@@ -819,7 +819,7 @@ export async function writeDestinationOptIn(svc: Svc, actor: CoordinatedActor, i
 // ─── a person settles a held publish (round 3) ──────────────────────────────────────────────────────────────────────────
 
 /** PURE. What a person may paste as "it is live": a post URL or a provider post id. Anything else is refused. */
-export function parseAttestedPostReference(raw: string | null | undefined): string | null {
+function parseAttestedPostReference(raw: string | null | undefined): string | null {
   const t = String(raw ?? "").trim()
   if (!t || t.length > 500 || /\s/.test(t)) return null
   if (/^https:\/\/[^\s/]+\/\S*$/i.test(t)) return t

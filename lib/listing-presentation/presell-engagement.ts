@@ -18,7 +18,7 @@
  */
 type Client = { from: (t: string) => any }
 
-export type EngagementConfidence = "sender_receipt" | "provider_reported" | "weak" | "strong" | "observed"
+type EngagementConfidence = "sender_receipt" | "provider_reported" | "weak" | "strong" | "observed"
 
 export interface SectionEngagement {
   sectionKey: string
@@ -50,7 +50,7 @@ interface InboundRow { created_at: string; body: string | null }
 const providerId = (id: string | null | undefined) => (id ? String(id).split(".")[0] : null)
 
 /** PURE — the seller's own questions, quoted. A sentence counts only when the seller ended it with "?". */
-export function quoteSellerQuestions(inbound: InboundRow[], max = 6): SellerQuestion[] {
+function quoteSellerQuestions(inbound: InboundRow[], max = 6): SellerQuestion[] {
   const out: SellerQuestion[] = []
   for (const m of inbound) {
     // Drop quoted history (lines starting with ">") and an "On … wrote:" tail, so we quote THEIR words, not ours.
@@ -65,7 +65,7 @@ export function quoteSellerQuestions(inbound: InboundRow[], max = 6): SellerQues
 }
 
 /** PURE — fold the recorded facts into the desk's view. */
-export function summarizePresellEngagement(sections: SectionRow[], tracking: TrackingRow[], inbound: InboundRow[], portalBase: string | null): PresellEngagement {
+function summarizePresellEngagement(sections: SectionRow[], tracking: TrackingRow[], inbound: InboundRow[], portalBase: string | null): PresellEngagement {
   const out: SectionEngagement[] = sections.map((s) => {
     const ed = (s.body?.email_delivery ?? null) as { ok?: boolean; attempted_at?: string; message_id?: string | null; video?: { state?: string; alternate?: string | null } | null } | null
     const mid = providerId(ed?.message_id ?? null)

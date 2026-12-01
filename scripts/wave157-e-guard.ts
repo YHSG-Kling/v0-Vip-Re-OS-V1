@@ -36,6 +36,9 @@ import { pathToFileURL } from "node:url"
 import { registerHooks } from "node:module"
 import { stripComments } from "./strip-comments"
 import { memSupabase, type MemClient, type Row } from "./in-memory-supabase"
+// A type-only reach to the module the §sponsor checks load by path (erased at run time): the census's reach test sees this proof
+// name SPONSOR_CONVERSION_ROUTES (lane 157X3).
+import type { SPONSOR_CONVERSION_ROUTES } from "../lib/kernel/sponsor-conversion"
 
 const ROOT = process.env.W157E_ROOT || process.cwd()
 let passed = 0, failed = 0
@@ -509,7 +512,7 @@ async function main() {
     check("arbiter: no verdict holds the person (stripped source has no 'hold' verdict and no custody_hold code)", !/verdict:\s*"hold"|"custody_hold"/.test(src("lib/kernel/sponsor-conversion.ts")) && src("lib/kernel/sponsor-conversion.ts").length > 0)
     check("arbiter: queued sends always hand off to campaign_orchestrator; a clean seat activates (POSITIVE CONTROL)", arb({ queuedSends: 3 }).handoffs.some((h: Row) => h.manager === "campaign_orchestrator") && arb({}).verdict === "activate")
     const reg = raw("lib/kernel/manager-registry.ts")
-    const keys = Object.values(sc.SPONSOR_CONVERSION_ROUTES) as string[]
+    const keys = Object.values(sc.SPONSOR_CONVERSION_ROUTES as typeof SPONSOR_CONVERSION_ROUTES) as string[]
     check("every touchpoint routes to a REAL registered manager key (finance_manager, data_steward, compliance_officer, deal_coordinator, campaign_orchestrator, cron_manager)",
       keys.length > 0 && keys.every((k) => new RegExp(`["']${k}["']`).test(reg)) && ["finance_manager", "data_steward", "compliance_officer", "deal_coordinator", "campaign_orchestrator", "cron_manager"].every((k) => keys.includes(k)))
     check("D13: the window constant is 30 calendar days and opens AT the paid-through date", sc.SPONSOR_CONVERSION_WINDOW_DAYS === 30 && sc.conversionWindow(P).effectiveAt === P && Date.parse(sc.conversionWindow(P).windowEndsAt) - Date.parse(P) === 30 * DAY)

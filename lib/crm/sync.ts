@@ -379,7 +379,7 @@ const CONTACT_ONLY_CRMS: ReadonlyArray<{ key: string; label: string }> = [
   { key: "followupboss", label: "Follow Up Boss" }, { key: "lofty", label: "Lofty" }, { key: "hubspot", label: "HubSpot" },
 ]
 
-export type TenantCrmCredential =
+type TenantCrmCredential =
   | { status: "connected"; provider: string; ownerType: string; apiKey: string; ghl: { apiKey: string; locationId: string; brokerageId: string } | null }
   | { status: "none" }
   | { status: "unreadable"; reason: string }
@@ -390,7 +390,7 @@ export type TenantCrmCredential =
  * tenant's own scope (agent / team / brokerage): a connection resolved at PLATFORM scope is the product's own account, and a
  * tenant's note or call log never goes there. For GoHighLevel the location id is required too.
  */
-export async function resolveTenantCrmCredential(
+async function resolveTenantCrmCredential(
   provider: string,
   ctx: { brokerageId: string; actorUserId: string; agentId?: string | null },
 ): Promise<TenantCrmCredential> {

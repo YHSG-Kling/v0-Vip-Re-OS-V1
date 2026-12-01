@@ -256,8 +256,9 @@ function attributionLine(brand: ClientPdfBrand): string {
  * THE ATTRIBUTION FOOTER, never cutting a licence number (a client-facing piece must carry the licence whole). In `width`:
  * the full line; else without the phone / e-mail; else TWO lines — name · brokerage (ellipsized if it must be), then the licence
  * line whole (wrapped, never ellipsized, if it is itself wider than the page). Returns the lines top-down.
+ * (Lane 157X3: a fifth parameter, `fullWidth`, was removed — both callers passed the same value as `width` and nothing read it.)
  */
-function footerLines(k: Kit, brand: ClientPdfBrand, size: number, width: number, fullWidth: number): string[] {
+function footerLines(k: Kit, brand: ClientPdfBrand, size: number, width: number): string[] {
   const full = attributionLine(brand)
   if (!full) return []
   if (widthOf(k, full, size) <= width) return [full]
@@ -415,6 +416,7 @@ async function embedPrintFont(k: Kit): Promise<boolean> {
  * (scripts/wave157-d-guard.ts holds the path and the tracing entry together). @proofSeam
  */
 export const PRINT_FONT_PATH = "public/fonts/inter/inter-latin-wght-normal.woff2"
+/** @proofSeam the licence file that must ship beside PRINT_FONT_PATH — scripts/wave157-d-guard.ts §F holds the two together and reads the SIL OFL text at this path. */
 export const PRINT_FONT_LICENSE_PATH = "public/fonts/inter/OFL.txt"
 
 /**
@@ -735,7 +737,7 @@ export async function renderBookPdf(input: BookArtifactInput, opts: { font?: Uin
     p.page.drawRectangle({ x: g.mx, y: g.bottom - 18, width: g.body, height: 0.6, color: FAINT })
     const right = `${eho ? "Equal Housing Opportunity  ·  " : ""}${n}`
     const rw = widthOf(k, right, hs)
-    const lines = attribution ? footerLines(k, input.brand, hs, g.body - rw - 14, g.body - rw - 14) : []
+    const lines = attribution ? footerLines(k, input.brand, hs, g.body - rw - 14) : []
     const top = lines.length > 1 ? g.bottom - 29 : g.bottom - 32
     text(k, p.page, right, g.mx + g.body - rw, top, hs, { color: MUTE })
     lines.forEach((ln, j) => text(k, p.page, ln, g.mx, top - j * (hs + 2.5), hs, { color: MUTE }))
@@ -1065,7 +1067,7 @@ export async function renderPresentationPdf(input: PresentationArtifactInput, op
     const right = `Prepared ${input.preparedDateLabel}  ·  ${i + 1} / ${pages.length}`
     const rw = widthOf(k, right, 9)
     p.drawRectangle({ x: MX, y: FOOT - 8, width: BW, height: 0.6, color: FAINT })
-    const lines = attribution ? footerLines(k, input.brand, 9, BW - rw - 16, BW - rw - 16) : []
+    const lines = attribution ? footerLines(k, input.brand, 9, BW - rw - 16) : []
     const top = lines.length > 1 ? FOOT - 19 : FOOT - 22
     text(k, p, right, MX + BW - rw, top, 9, { color: MUTE })
     lines.forEach((ln, j) => text(k, p, ln, MX, top - j * 11, 9, { color: MUTE }))

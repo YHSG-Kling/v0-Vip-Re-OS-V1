@@ -361,7 +361,7 @@ export type ReleaseStateKey = "CODE GREEN" | "SECURITY READBACK GREEN" | "LEGAL/
  *  PostgreSQL) are named ONLY so that they can be refused by name — no live state accepts either. */
 export type EvidenceOrigin = "ci" | "local_chain" | "live_read" | "counsel" | "owner" | "deployment" | "simulated" | "local_db"
 
-export interface ReleaseStateSpec {
+interface ReleaseStateSpec {
   key: ReleaseStateKey
   means: string
   /** true = the evidence must come from the real world (the live project, counsel, the owner, a deployment). */

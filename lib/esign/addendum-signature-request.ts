@@ -702,7 +702,7 @@ export async function uploadAddendumDocumentForDeal(svc: Svc, actor: AddendumAct
  *   · recipients exist but nobody signed → the recipient list cannot say whether the final send happened → UNANSWERABLE.
  * What the provider returned is recorded on the request (`provider_lookup`), and `reconciled_by_source` names who decided.
  */
-export async function reconcileAddendumOutcomeWithProvider(svc: Svc, brokerageId: string, row: Record<string, any>, deps: AddendumSignatureDeps = {}): Promise<{ decided: "found" | "absent" | "unanswerable"; ok: boolean; status?: SignatureRequestStatus; reason: string }> {
+async function reconcileAddendumOutcomeWithProvider(svc: Svc, brokerageId: string, row: Record<string, any>, deps: AddendumSignatureDeps = {}): Promise<{ decided: "found" | "absent" | "unanswerable"; ok: boolean; status?: SignatureRequestStatus; reason: string }> {
   const ev = (row.evidence ?? {}) as Record<string, any>
   const env = (ev.outcome_unknown?.envelope_id as string | null | undefined) ?? null
   const at = iso(nowOf(deps))

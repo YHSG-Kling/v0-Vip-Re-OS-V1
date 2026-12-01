@@ -807,6 +807,9 @@ export async function advanceListingStageService(
 // SURVIVOR: lib/listing-lifecycle/lifecycle-event-tasks.ts::scheduleClosingGiftForListing
 // — the same insert on the service client with the EVENT row's tenant, now also
 // stamping closing_gifts.brokerage_id (a live column this never wrote).
+// UPDATED (wave 157, lane 157X3): that survivor was itself retired (lane 157N, tombstone at
+// lib/listing-lifecycle/lifecycle-event-tasks.ts:156). CURRENT SURVIVOR: lib/gifting/closing-gift-handoff.ts:237
+// onFinalWalkthroughScheduled → lib/gifting/closing-gift-handoff.ts:335 requestPolicyGiftOrder.
 
 /**
  * THE ONE LISTING-TIMELINE READ.

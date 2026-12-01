@@ -21,7 +21,7 @@ import { escalateApproval, type ApprovalEscalation } from "./presell-policy"
 type Svc = { from: (t: string) => any }
 
 export const PRESELL_APPROVAL_TASK_SOURCE = "prelisting_presell_approval"
-export const PRESELL_APPROVAL_NOTIFICATION_TYPE = "prelisting_presell_approval"
+const PRESELL_APPROVAL_NOTIFICATION_TYPE = "prelisting_presell_approval"
 export type PresellApprovalKind = "programme_release" | "likeness_release"
 
 export interface EnsurePresellApprovalInput {

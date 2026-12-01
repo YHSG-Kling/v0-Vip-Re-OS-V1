@@ -1309,14 +1309,14 @@ export async function deliverDueSections(
 // ── WAVE 157 (lane 157M.3) — the send side's reads, each tenant-pinned and fail-closed ───────────────────────────────────
 
 /** The one vocabulary of a touch HELD FOR THE AGENT on presentation_sections.body.delivery_decision.state (§6). */
-export const SECTION_HELD_FOR_AGENT_STATES = ["held_seller_replied", "paused_agent_takeover"] as const
+const SECTION_HELD_FOR_AGENT_STATES = ["held_seller_replied", "paused_agent_takeover"] as const
 /** The notification an agent gets when a touch went with an authorized alternate instead of its video. */
 export const PRESELL_ALTERNATE_NOTIFICATION_TYPE = "prelisting_presell_alternate"
 /** The notification an agent gets when the seller replied / the agent took over and the next automated part is held for them. */
-export const PRESELL_HELD_FOR_AGENT_NOTIFICATION_TYPE = "prelisting_presell_held_for_agent"
+const PRESELL_HELD_FOR_AGENT_NOTIFICATION_TYPE = "prelisting_presell_held_for_agent"
 
 /** True when the touch is held for the agent's decision — it is not sent and not re-planned until the agent resumes it. */
-export function isHeldForAgentSection(body: Record<string, unknown> | null | undefined): boolean {
+function isHeldForAgentSection(body: Record<string, unknown> | null | undefined): boolean {
   const d = body && typeof body === "object" ? (body as Record<string, unknown>).delivery_decision : null
   return !!d && typeof d === "object" && (SECTION_HELD_FOR_AGENT_STATES as readonly string[]).includes(String((d as Record<string, unknown>).state))
 }

@@ -35,7 +35,7 @@
  */
 import "server-only"
 
-export type LifecycleTaskResult = { success: boolean; inserted?: number; error?: string }
+type LifecycleTaskResult = { success: boolean; inserted?: number; error?: string }
 
 /** The listing's own agent is the honest assignee (tasks.assigned_to_agent_id FKs
  *  agents(id); listings.agent_id is agents-class). Tenant-pinned. */

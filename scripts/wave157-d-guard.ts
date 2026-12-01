@@ -43,6 +43,9 @@ import { registerHooks, createRequire } from "node:module"
 import { createHash } from "node:crypto"
 import { stripComments } from "./strip-comments"
 import { memSupabase, type MemClient, type Row } from "./in-memory-supabase"
+// A type-only reach to the module §F loads by path (erased at run time): the census's reach test sees this proof name the
+// print-font licence path (lane 157X3).
+import type { PRINT_FONT_LICENSE_PATH } from "../lib/documents/artifact-pdf"
 
 const ROOT = process.env.W157D_ROOT || process.cwd()
 let passed = 0, failed = 0
@@ -655,7 +658,7 @@ async function sectionD() {
 async function sectionF() {
   section("§F · the print font is a first-party file with a known licence, readable from the repository root AND traced into the rendering function")
   const ap = await load("lib/documents/artifact-pdf.ts")
-  const fontPath: string = ap.PRINT_FONT_PATH, licPath: string = ap.PRINT_FONT_LICENSE_PATH
+  const fontPath: string = ap.PRINT_FONT_PATH, licPath: typeof PRINT_FONT_LICENSE_PATH = ap.PRINT_FONT_LICENSE_PATH
   check(`the producer's font path (${fontPath}) resolves from the repository root, beside its licence (${licPath}: SIL Open Font License)`, existsSync(join(ROOT, fontPath)) && /SIL OPEN FONT LICENSE/i.test(raw(licPath)), { fontPath, licPath })
   const ttf = await ap.loadPrintFont(ROOT)
   const face = ttf ? ap.readTrueTypeFace(ttf) : null

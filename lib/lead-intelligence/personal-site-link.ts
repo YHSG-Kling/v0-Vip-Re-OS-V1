@@ -23,7 +23,9 @@
  */
 
 type Db = { from: (table: string) => any }
-type Sealer = { seal: (plain: string) => string; open: (sealed: string) => string | null; isSealed: (v: string) => boolean }
+// ONE spelling of the personal-grant sealer (CLAUDE.md §6, lane 157X3): the shape this file retyped is the resolver's, which
+// opens the grant this file seals. A type-only import — erased, no module edge.
+type Sealer = import("./visitor-identity-resolver").PersonalGrantSealer
 
 /** The query parameter the tenant's snippet reads (and removes from the address bar) on the landing page. */
 export const SITE_LINK_GRANT_PARAM = "vipg"

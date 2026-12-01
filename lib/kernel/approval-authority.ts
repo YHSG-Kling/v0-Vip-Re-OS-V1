@@ -726,7 +726,7 @@ export type AgentGrantOp = (typeof AGENT_GRANT_OPS)[number]
  *  generated_documents artifacts whose producer (lib/documents/artifact-producer.ts authorizeArtifactActor) asks
  *  resolveAgentMarketingGrant directly; no marketing_assets row is written for them. */
 export const AGENT_GRANT_ARTIFACT_KINDS = ["graphic", "mailer", "social_post", "newsletter", "blog", "script", "snippet", "video", "template", "ad_creative", "podcast", "image", "qr", "lead_magnet"] as const
-export type AgentGrantArtifactKind = (typeof AGENT_GRANT_ARTIFACT_KINDS)[number]
+type AgentGrantArtifactKind = (typeof AGENT_GRANT_ARTIFACT_KINDS)[number]
 /** WAVE 157 (lane 157D): the two PRINTED artifacts a grant can also name — a book edition and a presentation deck. They are not
  *  marketing_assets rows (the asset_type CHECK has no value for them, so prepareDelegatedAsset never inserts one): they are
  *  generated_documents artifacts (lib/documents/artifact-producer.ts), whose preparation for an agent asks THIS resolver. */

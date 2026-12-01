@@ -23,7 +23,7 @@
  */
 import { isDraftMarked } from "@/lib/legal/subscription-agreement"
 
-export const PRIVACY_NOTICE_CONTRACT_TYPE = "privacy_notice"
+const PRIVACY_NOTICE_CONTRACT_TYPE = "privacy_notice"
 /** The words every surface shows while no approved, active notice exists. */
 export const PRIVACY_NOTICE_PENDING_LABEL = "PENDING OWNER / COUNSEL APPROVAL"
 
@@ -45,7 +45,7 @@ export type PrivacyNoticeResolution =
   | { state: "unreadable"; error: string }
 
 /** The ONE approved, active privacy notice version — or PENDING. A draft-bannered or unhashed row is never "active". */
-export async function resolveActivePrivacyNotice(svc: Svc): Promise<PrivacyNoticeResolution> {
+async function resolveActivePrivacyNotice(svc: Svc): Promise<PrivacyNoticeResolution> {
   const { data, error } = await svc.from("platform_contract_templates")
     .select("id, name, version, version_label, content_sha256, approval_status, is_active, body_text")
     .eq("contract_type", PRIVACY_NOTICE_CONTRACT_TYPE).eq("is_active", true).eq("approval_status", "approved")

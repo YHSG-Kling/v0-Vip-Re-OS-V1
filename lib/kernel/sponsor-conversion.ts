@@ -154,7 +154,7 @@ export const SPONSOR_CUSTODY_MATRIX: readonly SponsorCustodyItem[] = Object.free
 ]) as readonly SponsorCustodyItem[]
 
 /** PURE: what the offer says continues for the person vs what stays with the former brokerage. Derived from the matrix. */
-export function custodyStatementFromMatrix(matrix: readonly SponsorCustodyItem[] = SPONSOR_CUSTODY_MATRIX): { continues: string[]; needsPermission: string[]; staysWithBrokerage: string[] } {
+function custodyStatementFromMatrix(matrix: readonly SponsorCustodyItem[] = SPONSOR_CUSTODY_MATRIX): { continues: string[]; needsPermission: string[]; staysWithBrokerage: string[] } {
   return {
     continues: matrix.filter((m) => m.custodian === "agent").map((m) => m.item),
     needsPermission: matrix.filter((m) => m.custodian === "both_parties").map((m) => m.item),
@@ -164,7 +164,7 @@ export function custodyStatementFromMatrix(matrix: readonly SponsorCustodyItem[]
 
 // ── SHAPES ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-export interface SponsorPayer {
+interface SponsorPayer {
   payerBrokerageId: string
   payerName: string | null
   payerTier: string | null
@@ -183,7 +183,7 @@ export interface SponsorPayer {
 
 export type SponsorScope = { kind: "tenant" } | { kind: "team"; teamId: string } | { kind: "agent"; userId: string }
 
-export interface SponsorDependent {
+interface SponsorDependent {
   kind: SponsorOfferKind
   /** users.id of the person the offer is addressed to (the agent, or the team's lead). */
   subjectUserId: string
@@ -198,7 +198,7 @@ export interface SponsorDependent {
   licence: { number: string | null; state: string | null; expiry: string | null } | null
 }
 
-export interface SponsorDependentGraph {
+interface SponsorDependentGraph {
   ok: boolean
   error?: string
   payerBrokerageId: string
@@ -306,7 +306,7 @@ export function paidThroughFor(trigger: SponsorConversionTrigger, sub: { current
 }
 
 /** PURE: sha-256 of the canonical terms — the person agrees to THESE bytes, and a changed offer is a different digest. */
-export function sponsorTermsDigest(terms: SponsorOfferTerms): string {
+function sponsorTermsDigest(terms: SponsorOfferTerms): string {
   const canon = (v: unknown): unknown => Array.isArray(v) ? v.map(canon) : v && typeof v === "object"
     ? Object.fromEntries(Object.keys(v as Record<string, unknown>).sort().map((k) => [k, canon((v as Record<string, unknown>)[k])]))
     : v
@@ -367,7 +367,7 @@ export function arbitrateSponsorConversion(f: ConversionArbitrationFacts): Conve
 
 // ── 1. THE PAYER OF RECORD ─────────────────────────────────────────────────────────────────────────────────────────────
 
-export async function resolveSponsorPayer(svc: Svc, brokerageId: string, trigger: SponsorConversionTrigger = "cancel_requested"): Promise<{ ok: true; payer: SponsorPayer } | { ok: false; error: string }> {
+async function resolveSponsorPayer(svc: Svc, brokerageId: string, trigger: SponsorConversionTrigger = "cancel_requested"): Promise<{ ok: true; payer: SponsorPayer } | { ok: false; error: string }> {
   if (!UUID_RE.test(brokerageId ?? "")) return { ok: false, error: "invalid tenant id" }
   const { data: brk, error: bErr } = await svc.from("brokerages").select("id, name, plan_tier").eq("id", brokerageId).maybeSingle()
   if (bErr) return { ok: false, error: `payer read refused: ${bErr.message}` }
@@ -402,7 +402,7 @@ export async function resolveSponsorPayer(svc: Svc, brokerageId: string, trigger
 
 // ── 2. THE DEPENDENT GRAPH ─────────────────────────────────────────────────────────────────────────────────────────────
 
-export async function computeSponsorDependentGraph(svc: Svc, p: { payerBrokerageId: string; payerTier: string | null; scope: SponsorScope; actorUserId: string | null }): Promise<SponsorDependentGraph> {
+async function computeSponsorDependentGraph(svc: Svc, p: { payerBrokerageId: string; payerTier: string | null; scope: SponsorScope; actorUserId: string | null }): Promise<SponsorDependentGraph> {
   const out: SponsorDependentGraph = { ok: true, payerBrokerageId: p.payerBrokerageId, dependents: [], excluded: [] }
   const { data: users, error: uErr } = await svc.from("users")
     .select("id, email, first_name, last_name, user_type, team_id, status, deleted_at").eq("brokerage_id", p.payerBrokerageId).is("deleted_at", null)
@@ -453,7 +453,7 @@ export async function computeSponsorDependentGraph(svc: Svc, p: { payerBrokerage
 interface TierRow { tier_name: string; display_name: string | null; max_agents: number | null; monthly_price_cents: number | null; annual_price_cents: number | null; setup_fee_cents: number | null; is_active: boolean | null }
 
 /** PURE: the existing tier that seats this many producers (catalogue caps; a team never lands on solo). */
-export function tierForDependent(kind: SponsorOfferKind, seats: number, catalog: TierRow[]): { tier: string; cap: number | null } | null {
+function tierForDependent(kind: SponsorOfferKind, seats: number, catalog: TierRow[]): { tier: string; cap: number | null } | null {
   const start = kind === "team" ? 1 : 0
   for (const name of TIER_WALK.slice(start)) {
     const row = catalog.find((r) => r.tier_name === name && r.is_active !== false)
@@ -466,7 +466,7 @@ export function tierForDependent(kind: SponsorOfferKind, seats: number, catalog:
 
 /** PURE: the licence sentence comes FROM THE RECORD (agents.license_number / license_state / license_expiry). The product records no
  *  supervising-broker affiliation for a person outside a brokerage, so that half is said plainly as NOT checked here. */
-export function licenceNoteFromRecord(lic: SponsorDependent["licence"], formerName: string | null, now: string | null): string {
+function licenceNoteFromRecord(lic: SponsorDependent["licence"], formerName: string | null, now: string | null): string {
   if (!lic) return "Your licence affiliation is not recorded here — confirm it with your broker before you practise under your own account."
   const id = [lic.state, lic.number].filter(Boolean).join(" ")
   const expired = lic.expiry && now && Date.parse(lic.expiry) < Date.parse(now)
@@ -474,7 +474,7 @@ export function licenceNoteFromRecord(lic: SponsorDependent["licence"], formerNa
   return `Licence on record: ${id || "number not recorded"}${exp}. It was recorded while you were with ${formerName ?? "your brokerage"}; this account does not record or check which supervising broker holds it — confirm that with your broker.`
 }
 
-export function buildSponsorOfferTerms(p: { payer: SponsorPayer; dependent: SponsorDependent; catalog: TierRow[]; paidThroughAt: string; now?: string | null }): SponsorOfferTerms | null {
+function buildSponsorOfferTerms(p: { payer: SponsorPayer; dependent: SponsorDependent; catalog: TierRow[]; paidThroughAt: string; now?: string | null }): SponsorOfferTerms | null {
   const seats = p.dependent.seatUserIds.length
   const fit = tierForDependent(p.dependent.kind, seats, p.catalog)
   if (!fit) return null
@@ -557,7 +557,7 @@ async function notifyPayer(svc: Svc, deps: SponsorConversionDeps, brokerageId: s
 
 /** PURE: the cycle key of one generation. The paid period alone is NOT the cycle (a payer can cancel, reinstate and cancel again
  *  inside one period); the generation counts the reinstatements that closed earlier offers of that period. */
-export function sponsorCycleKey(subscriptionId: string, paidThrough: string, generation: number): string {
+function sponsorCycleKey(subscriptionId: string, paidThrough: string, generation: number): string {
   return `${subscriptionId}:${new Date(Date.parse(paidThrough)).toISOString().slice(0, 10)}#${generation}`
 }
 

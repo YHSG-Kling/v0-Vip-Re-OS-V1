@@ -72,7 +72,9 @@ const OVERRIDE: Record<string, string> = {
     if (req.connector === 'elevenlabs') { S.el++; return { ok: true, status: 200, data: { voice_id: 'voice-new-' + S.el }, headers: {}, drift: null, error: null } }
     return { ok: false, status: 599, data: null, headers: {}, drift: null, error: 'fixture: unmodelled connector ' + req.connector } }`,
   // ROUND 2 seams: the session write context (twin-studio consent actions) and the live agent brain's non-paid helpers.
-  "lib/platform/acting-context.ts": "export async function resolveWriteContextForTenant(){ const w = globalThis.__G.write; return w ? { ok: true, ...w } : { ok: false } }",
+  // …and the READ context Twin Studio's listMyTwins resolves (157X3: the consent status surface is driven through it).
+  "lib/platform/acting-context.ts": `export async function resolveWriteContextForTenant(){ const w = globalThis.__G.write; return w ? { ok: true, ...w } : { ok: false } }
+    export async function resolveActingContext(){ const a = globalThis.__G.write; return a ? { ok: true, userType: 'agent', isImpersonating: false, impersonatorUserId: null, readOnly: false, ...a } : { ok: false, error: 'Not authenticated', userId: '', agentId: null, brokerageId: null, userType: '', isImpersonating: false, impersonatorUserId: null, actorUserId: '', readOnly: true } }`,
   "lib/ai/models.ts": `export function selectModelForTask(){ return { model: 'fixture-model' } }
     export async function streamTextRouted(){ const S = globalThis.__G; S.llm++; const parts = S.reply; return { textStream: (async function*(){ for (const p of parts) yield p })() } }`,
   "lib/ai-isa/brand-voice-prompt.ts": "export async function loadBrandVoicePrompt(){ return { systemBlock: '' } }",
@@ -427,6 +429,77 @@ async function main() {
       check("WITHDRAW · the owner withdraws; the NEXT render is refused (0 new D-ID calls) and the row keeps who/when", w.r?.ok === true && g2.r?.status === "error" && G.__G.didPosts.length === before && db.tables.agent_voice_consents.some((r) => r.elevenlabs_voice_id === "clone-ada" && r.revoked_at && r.revoked_by_user_id === U1), { w, g2: g2.r })
       break reset_keep
     }
+    G.__G.write = null
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+  section("§G2 (157X3) — the consent's own status surface: when, by whom, which door, wording approval, who withdrew")
+  {
+    // The census (test:opposite-missing) found agent_id, consented_by_user_id, revoked_by_user_id, source and wording_status
+    // written by lib/did/voice-consent.ts and read by NOTHING. The reader they were written for is the person looking at their
+    // own voice in Twin Studio — driven here through listMyTwins (app/actions/twin-studio.ts) → readVoiceConsentRecords.
+    const CONSENTED_AT = new Date(Date.now() - 3 * 86_400_000).toISOString()
+    const twinFor = async () => {
+      const res = await drive(() => twinActions.listMyTwins())
+      return { res, t: (res.r?.twins ?? []).find((x: any) => x.id === "twin-ada") }
+    }
+    const setup = () => {
+      const db = reset()
+      db.tables.agent_avatar_assets.find((x) => x.id === "twin-ada")!.voice_id = "clone-ada"
+      for (const c of db.tables.agent_voice_consents) c.consented_at = CONSENTED_AT
+      G.__G.write = { userId: U1, actorUserId: U1, brokerageId: T1, agentId: A1 }
+      return db
+    }
+    if (typeof twinActions.listMyTwins !== "function") {
+      check("app/actions/twin-studio.ts listMyTwins loads", false)
+    } else {
+      let db = setup()
+      let { res, t } = await twinFor()
+      const r = t?.voiceConsentRecord
+      check("STATUS POSITIVE · a live consent shows WHEN (consented_at), BY WHOM (\"you\"), WHICH DOOR (enrollment), the wording PENDING, and that it is for this agent",
+        t?.voiceConsent === "live" && r?.state === "live" && r?.confirmedAt === CONSENTED_AT && r?.confirmedBy === "you" && r?.source === "enrollment" && r?.wordingApproved === false && r?.forThisAgent === true && r?.revokedAt === null,
+        { r: res.r, threw: res.threw })
+
+      db = setup()
+      db.tables.agent_voice_consents.find((c) => c.id === "vc-ada")!.wording_status = "approved"
+      ;({ t } = await twinFor())
+      check("STATUS POSITIVE CONTROL · the same row under APPROVED wording reads wordingApproved true (the false above is read, not defaulted)", t?.voiceConsentRecord?.wordingApproved === true, t?.voiceConsentRecord)
+
+      db = setup()
+      const vc = db.tables.agent_voice_consents.find((c) => c.id === "vc-ada")!
+      vc.source = "confirmation"; vc.consented_by_user_id = "u-broker-admin"; vc.agent_id = A2
+      ;({ t } = await twinFor())
+      check("STATUS · a consent confirmed by SOMEONE ELSE, through the one-step confirm, recorded for a DIFFERENT agent says all three (no other person's id reaches the card)",
+        t?.voiceConsentRecord?.confirmedBy === "someone_else" && t?.voiceConsentRecord?.source === "confirmation" && t?.voiceConsentRecord?.forThisAgent === false && !JSON.stringify(t?.voiceConsentRecord).includes("u-broker-admin"),
+        t?.voiceConsentRecord)
+
+      db = setup()
+      const REVOKED_AT = new Date(Date.now() - 86_400_000).toISOString()
+      Object.assign(db.tables.agent_voice_consents.find((c) => c.id === "vc-ada")!, { revoked_at: REVOKED_AT, revoked_by_user_id: "u-broker-admin" })
+      ;({ t } = await twinFor())
+      check("STATUS · a withdrawal says WHO withdrew it (someone else) and WHEN", t?.voiceConsent === "revoked" && t?.voiceConsentRecord?.revokedBy === "someone_else" && t?.voiceConsentRecord?.revokedAt === REVOKED_AT, t?.voiceConsentRecord)
+      Object.assign(db.tables.agent_voice_consents.find((c) => c.id === "vc-ada")!, { revoked_by_user_id: U1 })
+      ;({ t } = await twinFor())
+      check("STATUS POSITIVE CONTROL · the owner's own withdrawal reads \"you\"", t?.voiceConsentRecord?.revokedBy === "you", t?.voiceConsentRecord)
+
+      // TENANT: another tenant's LIVE row for the same voice id is not read (the status read is pinned to the session tenant).
+      db.tables.agent_voice_consents.push({ id: "vc-ada-foreign", brokerage_id: T2, agent_id: AB, elevenlabs_voice_id: "clone-ada", consent_version: "v", wording_status: "approved", consented_by_user_id: UB, consented_at: CONSENTED_AT, source: "enrollment", revoked_at: null, revoked_by_user_id: null })
+      ;({ t } = await twinFor())
+      check("STATUS NEG · another TENANT's live row for the same voice id does not make this voice read as consented", t?.voiceConsent === "revoked", t)
+      db.tables.agent_voice_consents.find((c) => c.id === "vc-ada-foreign")!.brokerage_id = T1
+      ;({ t } = await twinFor())
+      check("STATUS POSITIVE CONTROL · the same row in THIS tenant does read as live", t?.voiceConsent === "live", t)
+
+      db = setup()
+      const origFrom = (db as any).from.bind(db)
+      ;(db as any).from = (tb: string) => tb === "agent_voice_consents" ? { select: () => ({ eq: () => ({ in: async () => ({ data: null, error: { message: "fixture: consent table unreadable" } }) }) }) } : origFrom(tb)
+      ;({ t } = await twinFor())
+      check("STATUS NEG · an UNREADABLE consent table shows \"unknown\" with no record — never \"consented\" (fail closed)", t?.voiceConsent === "unknown" && !t?.voiceConsentRecord, t)
+    }
+    const tw = code("app/actions/twin-studio.ts"), vcSrc = code("lib/did/voice-consent.ts")
+    check("ONE READER · Twin Studio no longer reads agent_voice_consents itself; the status columns are read by name in lib/did/voice-consent.ts (positive control: that module does read the table)",
+      !/\.from\(\s*["']agent_voice_consents["']/.test(tw) && /\.from\(\s*["']agent_voice_consents["']/.test(vcSrc) &&
+      ["agent_id", "consented_by_user_id", "revoked_by_user_id", "source", "wording_status", "consented_at"].every((c) => new RegExp(`select\\([^)]*\\b${c}\\b`).test(vcSrc)) && !/select\(\s*["']\*["']\s*\)/.test(vcSrc))
     G.__G.write = null
   }
 
