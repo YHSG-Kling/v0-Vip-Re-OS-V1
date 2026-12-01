@@ -713,6 +713,20 @@ async function sectionK(chain: any) {
     const cross = await drive(() => chain.handleListingWithdrawnForPresell(G.__M.mem, { brokerageId: B2, listingId: L }))
     check("[negative] another tenant cannot withdraw this listing's programme", cross.r?.ok === false)
   }
+  // 157X1 — the withdrawal receipt's ledger claim REFUSED (SIMULATED: the in-memory ledger refuses, RLS-shaped). The parts are still
+  // withdrawn (the safe direction), and the result says NO receipt was written and why — never a replayed receipt.
+  {
+    const OLD2 = u("c", 44)
+    fresh({ calendar_events: [booking(OLD2, { status: "cancelled" })], ...seedPres(OLD2) })
+    const m = G.__M.mem as any
+    const refusedDb = memSupabase({}, { refuse: { agent_action_ledger: "permission denied for table agent_action_ledger" } }) as any
+    const realFrom = m.from.bind(m)
+    m.from = (t: string) => (t === "agent_action_ledger" ? refusedDb.from(t) : realFrom(t))
+    const rc = await drive(() => chain.handleListingAppointmentChanged(G.__M.mem, { brokerageId: B1, calendarEventId: OLD2, change: "cancelled", origin: "agent_calendar", actor: { type: "user", userId: U_AGENT } }))
+    check("157X1 NEG · a REFUSED withdrawal receipt: every unsent part is still withdrawn, receiptId null and receiptError names the ledger's refusal",
+      rc.r?.ok === true && rc.r?.receiptId === null && /action ledger refused it/.test(String(rc.r?.receiptError)) && T("presentation_sections").every((s) => s.body?.plan?.state === "withdrawn_cancelled") && T("agent_action_ledger").length === 0, rc.r ?? rc.threw)
+    check("157X1 POSITIVE CONTROL · with the ledger accepting, the same cancellation has a receipt and no receiptError (the superseded case above)", sup.r?.ok === true && !sup.r?.receiptError && !!sup.r?.receiptId, sup.r)
+  }
   const kernel = stripComments(raw("app/actions/listings-kernel.ts"))
   check("the listings board's withdraw door calls handleListingWithdrawnForPresell (source)", /status\s*===\s*["']withdrawn["'][\s\S]{0,600}handleListingWithdrawnForPresell\(/.test(kernel))
 
