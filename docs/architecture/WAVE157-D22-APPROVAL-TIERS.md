@@ -1,6 +1,6 @@
-# Wave 157 — D22 approval tiers for the 17 "human or platform authority" paths
+# Wave 157 — D22 approval tiers for the "human or platform authority" paths
 
-Lane 157O.2, 2026-11-30. Owner ruling D22 (amended): risk-tiered, governed AI approval outcomes. The 17 rows are exactly the rows
+Lane 157O.2, 2026-11-30. Owner ruling D22 (amended): risk-tiered, governed AI approval outcomes. The rows are exactly the rows
 `docs/architecture/WAVE156-OWNER-HELD-ADJUDICATION.md` recommended as **human/platform authority**. The code that enforces this table
 is `lib/kernel/approval-tiers.ts` (`D22_APPROVAL_PATHS`, policy `d22_approval_tiers@1`); `scripts/wave157-o2-guard.ts` §A holds the
 code table, this table and the adjudication's set equal (derived, never retyped).
@@ -25,7 +25,7 @@ code table, this table and the adjudication's set equal (derived, never retyped)
   `PRIVILEGED_HUMAN_CONTROLLED`: only the verified session of a person holding the named authority (platform capability with WRITE, or
   the tenancy principal); a model or a manager is escalated (`needs_review`), a policy is refused.
 
-## The 17 rows
+## The rows
 
 | row | class | caller | initiating actor | risk / impact | typed proposal or AI suggestion | deterministic allow / hold / refuse rule | required real authority | optional human sign-off | receipt | read-back |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -38,7 +38,6 @@ code table, this table and the adjudication's set equal (derived, never retyped)
 | `server_action:app/actions/superadmin/ai-ops.ts#replaySignalAction` | **POLICY_AUTOMATABLE** | the AI-ops dead-letter list | platform staff (`ai_ops`, write) | re-publishes ONE open signal; bounded retry | a model may recommend the replay | only an `open` signal; staff `ai_ops` write → allow; a model → hold (no policy registered for model initiation) | staff `ai_ops` write | none | `d22.approval.*` + `ai_ops.signal_replayed` | `/dashboard/superadmin/audit`; `manager_signals` |
 | `server_action:app/actions/admin/create-subscriber.ts#retrySubscriberInvite` | **POLICY_AUTOMATABLE** | the subscriber provisioning screen | platform staff (`tenants`, write) | resends a magic link to a seat that already exists on that brokerage | none | target check: the address is already a user of THAT brokerage with a user type; staff `tenants` write → allow; a model → hold | staff `tenants` write | none | `d22.approval.*` + `subscriber.invite.resent` | brokerage audit list (`brokerage-management.ts`) |
 | `http:/api/admin/system/providers/test` | **POLICY_AUTOMATABLE** | the staff providers page | platform staff (superadmin session) | a free credential probe; the one billed check refuses itself | none | `requireSuperadminAuth`; provider in the probe table; staff `providers` write → allow (it previously left no record) | staff `providers` | none | `d22.approval.*` | `/dashboard/superadmin/audit` |
-| `orchestrator_event:transaction.closing_soon` | **POLICY_AUTOMATABLE** | DORMANT: nothing emits it; its consumer (lib/orchestrator/internal.ts:281) still points at the retired listing-gift scheduler | none today — the D30 trigger is the final-walkthrough scheduling (lib/gifting/closing-gift-handoff.ts onFinalWalkthroughScheduled) | spend (a closing gift) | the Gift Studio proposal; a step may only NARROW (lower cap / force review) | lane 157N's door: lib/gifting/closing-gift-policy.ts:234 decidePolicyGiftOrder — standing_within_budget inside per-gift and period caps → allow on the tenant policy ref (closing-gift-handoff.ts:342); review_each / a step asking review → needs_review; over a cap / no vendor / opted out → refuse / hold | the tenant's standing approval within caps (policy-automatable), else the named gift approver or the principal at the exact amount | the named approver (D30) | runPaidEgress ledger row carrying policy_ref + approval_basis (closing-gift-handoff.ts:462-468); the deal task and client_gifts row for review / hold | the deal's closing steps; flight recorder |
 | `server_action:app/actions/superadmin/secret-migration.ts#resealLegacyPlaintextSecretsAction` | **PRIVILEGED_HUMAN_CONTROLLED** | the sentinel console | platform staff (`sentinel`, write) | rewrites stored secrets platform-wide | AI may detect plaintext and propose a re-seal | staff `sentinel` WRITE in their own session → allow; read-only → refuse; a model / manager → needs_review (escalated); a policy → refuse | staff `sentinel` write | — (the act IS the human decision) | `d22.approval.*` + `legacy_plaintext_secrets_resealed` (counts only) | `/dashboard/superadmin/audit` |
 | `server_action:app/actions/superadmin/platform-announcements.ts#postPlatformAnnouncementAction` | **PRIVILEGED_HUMAN_CONTROLLED** | the staff home composer | platform staff (`announcements`, write) | a platform-wide notice to every staffer | AI may draft copy | staff `announcements` WRITE → allow; a model → needs_review; a policy → refuse | staff `announcements` write | — | `d22.approval.*` + `platform_announcement.posted` | the staff bell; `/dashboard/superadmin/audit` |
 | `server_action:app/actions/superadmin/stripe-webhook-events.ts#registerStripeWebhookEventsAction` | **PRIVILEGED_HUMAN_CONTROLLED** | the launch checklist | platform staff (`providers`, write) | changes the platform's Stripe endpoint | AI may detect drift (the dry run) | staff `providers` WRITE → allow; a model → needs_review | staff `providers` write | — | `d22.approval.*` + `stripe_webhook.events_registered` | `/dashboard/superadmin/audit` |
@@ -46,6 +45,15 @@ code table, this table and the adjudication's set equal (derived, never retyped)
 | `server_action:app/actions/superadmin/platform-social.ts#startPlatformSocialConnectAction` | **PRIVILEGED_HUMAN_CONTROLLED** | the growth console | platform staff (`marketing`, write) | starts an OAuth connection of a platform social account | none | staff `marketing` WRITE → allow; a model → needs_review | staff `marketing` write | — | `d22.approval.*` + `platform_social.connect_started` | `/dashboard/superadmin/audit` |
 | `server_action:app/actions/admin/manager-evals.ts#overrideDeliberationWinner` | **PRIVILEGED_HUMAN_CONTROLLED** | the manager-trust governance page | the broker / admin (tenant) | overrides the managers' argued winner (a governance override) | the deliberation record | tenant from the session; broker/admin principal → allow; another tenant → refuse; a model / manager → needs_review | the tenancy principal | — | ledger approval-plane decision + `governance.deliberation.override` carrying it; the override on the referral payload | the manager-trust page; flight recorder |
 | `server_action:app/actions/communications.ts#notifyBrokerageAgentsAction` | **PRIVILEGED_HUMAN_CONTROLLED** | the team announcement composer; the voice assistant (for the verified speaker) | the tenancy principal | an announcement to the whole roster | `draftTeamAnnouncementAction` returns AI copy to the composer only | `isTenancyPrincipal` re-read at execution → allow; another tenant → refuse; a model → needs_review | the tenancy principal | — | ledger approval-plane decision + `tenant.announcement.post`; the notifications rows | the agents' bells; flight recorder |
+
+**Retired row (lane 157X2, 2026-12-01).** `orchestrator_event:transaction.closing_soon` (POLICY_AUTOMATABLE) is no longer a path: lane
+157N retired its dormant consumer under owner ruling D30 (tombstone at `lib/orchestrator/internal.ts:285`), and lane 157Q took it off
+the adjudication's owner-held set (`docs/architecture/WAVE156-OWNER-HELD-ADJUDICATION.md:150`). The closing-gift spend it stood for is
+decided where it now happens — `lib/gifting/closing-gift-handoff.ts:240` `onFinalWalkthroughScheduled` →
+`lib/gifting/closing-gift-handoff.ts:338` `requestPolicyGiftOrder`, which decides through `lib/gifting/closing-gift-policy.ts`
+`decidePolicyGiftOrder` (standing approval within caps → allow on the tenant policy ref; otherwise review / refuse) and leaves its
+evidence on `runPaidEgress`. No door ever ran under the retired key (`runTenantUnderApprovalTier` had no caller for it), so its row in
+`D22_APPROVAL_PATHS` (`lib/kernel/approval-tiers.ts`) goes with it.
 
 ## Census rows (for the integrator — see the lane report's REGISTRATIONS)
 
