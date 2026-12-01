@@ -616,7 +616,7 @@ async function main() {
   console.log(failed ? "WAVE157_L_FAIL" : "WAVE157_L_PASS")
   console.log("BLIND SPOTS:")
   console.log("  · §B/§C drive the rules over GitHub's REST shape with facts read once on 2026-11-30; nothing here calls GitHub. The integrator re-reads the runs for the pushed head (read-only GETs) before writing CODE GREEN or the MANUAL-E2E line.")
-  console.log("  · §B's freshness reader is real git on a throwaway repository; in a shallow CI clone an older evidence commit reads 'unknown' and CODE GREEN refuses (fail closed).")
+  console.log("  · §B's freshness reader is real git on a throwaway repository; in a SHALLOW clone that does not hold the evidence commit it reads 'unknown' and CODE GREEN refuses (fail closed) — W157-30 is then red on a row that says MET. The jobs that run the chain therefore check out full history (fetch-depth: 0; test:guard-chain-shards holds that). A shallow clone made by hand shows the same red.")
   console.log("  · §D is SIMULATED: in-memory rows, the real gates. Row security on the live tables (OWNER-SQL §L4 for team-lead Contacts) is the database's, not proved here; the document door's tenant shapes are test:wave155-access-canaries'.")
   console.log("  · §E is SIMULATED: a counted connector stub; the real gateway endpoint (/v1/credits, read-only) is the owner's first live board run to confirm.")
   console.log("  · A row's evidence text is judged by shape and words; the rule cannot prove the owner really ran the read it describes — the named reader and the dated ids are what make it re-checkable.")
