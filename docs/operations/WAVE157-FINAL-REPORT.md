@@ -44,10 +44,11 @@ closures D02, D03, D07–D11, D23, D28 (157R.1, 157R.2).
 
 | Check | Result |
 |---|---|
-| Type-check, both programs, run alone | 0 errors in both programs at `4dd04325a`. App program: 6 min 23 s, about 10.9 GB peak. Scripts program: about 8.4 GB peak. One error was found on the first full run (a proof fixture missing three fields a lane added) and fixed. |
-| Every chain step run once without stopping at a failure | 1,049 steps at `4dd04325a`, three at a time: 1,048 green. `test:tenant-scope` was red only inside the parallel run — another step plants and removes a fixture file while it lists that directory — and green alone three times of three. The chain runs serially. |
+| Type-check, both programs, run alone | 0 errors in both programs at `4dd04325a`. App program: 6 min 23 s, about 10.9 GB peak. Scripts program: about 8.4 GB peak. One error was found on the first full run (a proof fixture missing three fields a lane added) and fixed. Run again after the review fixes, at `ad33d313`: 0 errors in both programs. The final head is type-checked by the chain's first step. |
+| Every chain step run once without stopping at a failure | 1,049 steps at `4dd04325a`, three at a time: 1,048 green. `test:tenant-scope` was red only inside the parallel run — another step plants and removes a fixture file while it lists that directory — and green alone three times of three. The chain runs serially. Run again after the review fixes: at `f6ae3cbe4`, four steps red (two generated documents stale, one lane guard whose fixture queued a post with no account, and the census — section 4, item 26), each fixed; then at `70aec5cb6`, **1,049 of 1,049 green**. |
 | The full chain, `NODE_OPTIONS="--max-old-space-size=14336" npm run guard`, alone on the 16 GB box | recorded in the owner sheet's CODE GREEN row (`GUARD_EXIT=0` is required there before the row may read MET) |
 | CI on the pushed head | recorded in the owner sheet's CODE GREEN row (guards, both halves and the verdict; build) |
+| The first pushed head, `f608db62` | The chain printed `GUARD_EXIT=0` (2026-12-01 02:51 → 03:43 UTC) and CI finished green on it (guards: both halves and the verdict; build). It is **not** the certified commit: the automated review on the pull request then found real defects in it (section 4, items 23–26), and the head changed. |
 | Acceptance ledger (`test:wave157-canaries`, the chain's last step): W157-01 … W157-55 and F1 … F14, each named by a check in a registered chain step | 77 passed, 0 failed |
 | App import budget (`test:proxy-graph-budget`) | heaviest entry 1,282 of 1,300 (`app/crm/page.tsx`); union 5,296 of 5,300; proxy 23 of 40 |
 | Coverage census (`test:os-coverage-ledger`) | 171 passed, 0 failed — 3,109 rows: 2,987 working, 0 partial, 59 missing (frozen), 63 owner-held. It read 3,108 / 2,986 at the first push; the extra row is a door the census could not see until its parser was fixed (section 4, item 26). |
@@ -55,7 +56,7 @@ closures D02, D03, D07–D11, D23, D28 (157R.1, 157R.2).
 | Live schema | six migrations applied and read back; every insert the wave added checked against the live required columns (section 5) |
 
 The chain grew from 1,028 to 1,050 steps: 21 lane guards and the acceptance ledger. The wave is about 490 files changed
-(about 47,000 insertions, about 4,200 deletions) in about 300 commits; 92 files are new.
+(about 48,000 insertions, about 4,200 deletions) in about 300 commits; 94 files are new.
 
 **What the acceptance ledger does and does not prove.** It proves that each of the 69 rows is named by a check in a chain
 step that is registered and stewarded by one of the 13 managers. It does not prove the check tests what its label says;
@@ -259,7 +260,7 @@ This wave stops here. No Wave 158 was started.
 
 ## Appendix A — the wave's guards on the final head
 
-Counts from the all-steps run at `4dd04325a` (passed / failed); `test:wave157-b`, `-f` and `-i` are the counts after the three review fixes (section 4, items 23–25). Every one is SIMULATED.
+Counts from the all-steps run at `70aec5cb6`, after the review fixes (passed / failed). Only `test:wave157-b`, `-f` and `-i` differ from the run at `4dd04325a` (105, 114 and 93). Every one is SIMULATED.
 
 | Guard | Count | Guard | Count | Guard | Count |
 |---|---|---|---|---|---|
