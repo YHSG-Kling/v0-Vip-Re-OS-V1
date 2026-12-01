@@ -28,6 +28,8 @@
  *   §H  reorder / remove chapters and slides → a new version from the stored structure, approval asked again
  *   §I  the seven printed-page defects (marker through labels, commission not on file, cut licence, doubled tagline, rule over the
  *       CHAPTER label, doubled "Appointment", doubled EHO) — read from the extracted text and the layout's own geometry
+ *   §J  round 4 (meeting-kit pages): names never ellipsized at any size · ONE channel truth (connected vs proposed) · no unlabelled
+ *       commission · one cover, cover title never cut · no group heading stranded from its list
  *   §E  source rules (comment-stripped, positive controls): every export of the action file is async and session-gated; no public
  *       bucket in the producer; the Create panel is mounted on the Command tab
  *
@@ -508,9 +510,9 @@ async function sectionB() {
   if (!bytes || !rec) return
   const pages = await pageTexts(bytes)
   const sizes = await pageSizes(bytes)
-  const titles = ["12 Oak Street, Pace, FL", "Pricing Your Home", "Estimated Value Range", "Net to You at 3 Price Points", "Marketing Plan", "Required Forms", "Timeline", "Your agent", "Disclosures"]
+  const titles = ["Pricing Your Home", "Estimated Value Range", "Net to You at 3 Price Points", "Marketing Plan", "Required Forms", "Timeline", "Your agent", "Disclosures"]
   const isDeck = (pg: string[], sz: Array<{ w: number; h: number }>, want: string[]) => sz.length >= want.length && sz.every((s) => s.w > s.h) && want.every((t, i) => (pg[i] ?? "").split("\n")[0].includes(t.slice(0, 20)))
-  check(`SLIDES · ${sizes.length} landscape 16:9 pages, one per stored slide in order, then the agent and disclosures slides; the record's page count matches`, isDeck(pages, sizes, titles) && sizes.every((s) => s.w === 960 && s.h === 540) && rec.page_count === sizes.length && rec.toc.length === titles.length, { first: pages.map((p) => p.split("\n")[0]), sizes: sizes[0] })
+  check(`SLIDES · ${sizes.length} landscape 16:9 pages, one per stored slide in order (the two stored title slides are ONE cover), then the agent and disclosures slides; the record's page count matches`, isDeck(pages, sizes, titles) && sizes.every((s) => s.w === 960 && s.h === 540) && rec.page_count === sizes.length && rec.toc.length === titles.length, { first: pages.map((p) => p.split("\n")[0]), sizes: sizes[0] })
   const cp = await load("lib/documents/client-pdf.ts")
   const leave = await cp.renderClientPdf(cp.cmaPdfSpec({ propertyAddress: "12 Oak Street, Pace, FL", valueLow: 410000, valueMid: 432500, valueHigh: 455000 }, { brokerageName: "Harbor Realty" }, "November 12, 2026"))
   check("W157-08 NEG · the CMA leave-behind the builder files as 'listing_presentation' (a portrait brochure) FAILS the same slide-deck test — a brochure is not a presentation", !isDeck(await pageTexts(leave), await pageSizes(leave), titles))
@@ -521,7 +523,7 @@ async function sectionB() {
   check(`TRUE NUMBERS · the exact CMA range and all 12 net-sheet figures print, and EVERY dollar figure in the PDF (${printed.length}) is one of the record's`, [...allowed].every((f) => all.includes(f)) && printed.every((f) => allowed.has(f)), { missing: [...allowed].filter((f) => !all.includes(f)), extra: printed.filter((f) => !allowed.has(f)) })
   check("EXACT KNOWN DATES + AUDIENCE + SPEAKER · 'Prepared November 12, 2026' (the row's built_at) on every slide, the appointment date and 'Prepared for Jane Seller' on the cover, the agent's name/licence/phone on the contact slide",
     pages.every((p) => p.includes("Prepared November 12, 2026")) && pages[0].includes("Appointment November 14, 2026") && pages[0].includes("Prepared for Jane Seller") && /Dana Reyes[\s\S]*Lic #SL0012345 \(FL\)[\s\S]*555-0100/.test(pages[titles.indexOf("Your agent")]), pages[0])
-  check("CHARTS · the value-range slide draws its range chart labels (low / Target mid / high) and the net-sheet slide its proceeds bars, from the same figures", /Target \$432,500/.test(pages[2]) && pages[3].includes("Estimated net proceeds by scenario"))
+  check("CHARTS · the value-range slide draws its range chart labels (low / Target mid / high) and the net-sheet slide its proceeds bars, from the same figures", /Target \$432,500/.test(pages[1]) && pages[2].includes("Estimated net proceeds by scenario"))
   check("UNLICENSED PHOTO · the stored Street View cover is NOT printed (no image in the file) and its omission is recorded in the artifact's rights", rec.rights.refused.some((r: string) => /cover photo/.test(r)) && !/\/Subtype\s*\/Image/.test(Buffer.from(bytes).toString("latin1")), rec.rights)
   const fonts = await fontEmbedding(bytes)
   check("FONTS · every font in the deck is embedded", fonts.fonts > 0 && fonts.embedded === fonts.fonts, fonts)
@@ -769,8 +771,8 @@ async function sectionH() {
   const rd = await as(U_A1, () => actions.restructureArtifactAction({ documentId: d1.id, order: reorder }))
   const d2 = docs(m, "presentation_deck").find((r) => r.metadata?.artifact?.version === 2)
   const firstLines = d2 ? (await pageTexts(storedBytes(d2.blob_url)!)).map((p) => p.split("\n")[0]) : []
-  check("DECK · the stored deck is untouched; version 2 prints the new order (Timeline third) without the Marketing Plan, and its figures still match the record",
-    rd.success && !!d2 && firstLines[2]?.includes("Timeline") && !firstLines.some((l) => l.includes("Marketing Plan")) && d2.metadata.artifact.detail.slide_order.join() === reorder.join() && m.tables.listing_presentations.find((p) => p.id === PRES1)!.slide_deck.length === 7, firstLines)
+  check("DECK · the stored deck is untouched; version 2 prints the new order (Timeline right after the one cover) without the Marketing Plan, and its figures still match the record",
+    rd.success && !!d2 && firstLines[1]?.includes("Timeline") && !firstLines.some((l) => l.includes("Marketing Plan")) && d2.metadata.artifact.detail.slide_order.join() === reorder.join() && m.tables.listing_presentations.find((p) => p.id === PRES1)!.slide_deck.length === 7, firstLines)
   const eduMade = await as(U_A1, () => actions.createEducationalDeckAction({ title: "Buyer basics", purpose: "buyer_education", audience: "buyers", pageSize: "slide_16x9", slides: [{ title: "Alpha step", points: ["a"] }, { title: "Beta step", points: ["b"] }, { title: "Gamma step", points: ["c"] }] }))
   const e1 = docs(m, "presentation_deck").find((r) => r.metadata?.artifact?.title === "Buyer basics")
   const re2 = e1 ? await as(U_A1, () => actions.restructureArtifactAction({ documentId: e1.id, order: [2, 0] })) : null
@@ -853,6 +855,81 @@ async function sectionI() {
   check("#3 · the deck footer carries the full licence line on every slide", dp.every((p) => p.includes(LIC)))
 }
 
+
+// ═══ §J — round 4: what reached a seller on the meeting-kit pages ══════════════════════════════════════════════════════════
+async function sectionJ() {
+  section("§J · round 4: names never cut · one channel truth · no unlabelled commission · one cover, title never cut · no stranded heading")
+  const ap = await load("lib/documents/artifact-pdf.ts")
+  const pd = await load("lib/documents/presentation-deck.ts")
+  const kit = await load("lib/listing-presentation/meeting-kit.ts")
+  const font = await ap.loadPrintFont(ROOT)
+  const flat = (t: string) => t.replace(/\s+/g, " ")
+  const AGENT = "Dana Reyes-Montgomery", BROK = "Harbor Realty Group of Northwest Florida and the Emerald Coast", LIC = "Lic #SL3456789012 (FL)"
+  const brand = { primaryColor: "#1f3a5f", brokerageName: BROK, agentName: AGENT, agentPhone: "(555) 010-0142", agentEmail: "dana@example.com", licenseLine: LIC, showEhoMark: true }
+  const whole = (t: string) => [AGENT, BROK, LIC].every((n) => flat(t).includes(n))
+  const cut = (t: string) => /(Dana Reyes-Montgomery|Harbor Realty Group[^\n…]*|Lic #[^\n…]*)(…|\.\.\.)/.test(t)
+  check("#1 CONTROL · the names test flags a footer that cuts the brokerage ('Harbor Realty Group of…')", !whole(`${AGENT} · Harbor Realty Group of… ${LIC}`) && cut("Dana Reyes-Montgomery · Harbor Realty Group of…"))
+  for (const size of ["half_letter", "trade_6x9", "letter", "a4"]) {
+    const r = await ap.renderBookPdf({ title: "Getting your home ready to sell", brand, pageSize: size, edition: { version: 1, dateLabel: "label", copyrightYear: 2000 },
+      chapters: [{ heading: "What you can expect from your agent", body: chapterBody(1, 260) }], disclaimers: ["General information."], attributions: [] }, { font })
+    const pages = await pageTexts(r.bytes)
+    const bad = pages.map((p, i) => (whole(p) && !cut(p) ? null : i + 1)).filter((x) => x != null)
+    check(`#1 ${size} · the agent's name, the FULL brokerage name and the licence line are whole on the cover and every footer page (${pages.length} pages), never ellipsized`, bad.length === 0, { bad, sample: flat(pages[bad[0] ?? 1] ?? "").slice(-260) })
+  }
+
+  // The kit's own fixture shape: builder net sheet (no commission basis), a plan naming connected AND unconnected channels and an ad.
+  const ADDR = "SAMPLE DATA — 12345 Old Magnolia Plantation Boulevard, Unit 4B, Pace, FL 32571"
+  const PLAN2 = { ...PLAN, digitalChannels: ["MLS", "Instagram", "LinkedIn", "Facebook Ads campaign", "TikTok", "Zillow"], printChannels: ["Just-Listed postcards (250)", "Premium feature sheets"], mlsHighlights: ["Renovated kitchen (2022)", "Screened lanai", "Half-acre lot", "New roof (2021)"], predictedDom: 24 }
+  const base = presentationRow(PRES1, B1, U_A1, 410000)
+  const stored = (deck(410000, 432500, 455000) as any[]).map((sl, i) => i === 0 ? { ...sl, title: ADDR } : sl.layout === "marketing" ? { ...sl, content: PLAN2 } : sl)
+  const row = { ...base, property_address: ADDR, marketing_plan: PLAN2, slide_deck: stored }
+  const connected = { social: [{ platform: "instagram", accountName: "@danasellsplace" }, { platform: "linkedin", accountName: "Dana Reyes-Montgomery" }], idxConnected: true, publicSlug: "dana" }
+  const render = async (opts: Record<string, unknown>) => {
+    const m = pd.presentationFromListingPresentation(row, brand, { pageSize: "slide_16x9", preparedFor: "Jane Seller", ...opts })
+    if (!m.ok) throw new Error(m.error)
+    return { input: m.input, pages: await pageTexts((await ap.renderPresentationPdf(m.input, { font })).bytes) }
+  }
+  check("#2 ONE channel truth · the meeting kit's marketingChannelTruth IS the deck adapter's (one function, re-exported), and one commission wording", kit.marketingChannelTruth === pd.marketingChannelTruth && kit.netSheetCommissionLabel === pd.netSheetCommissionLabel && kit.COMMISSION_NOT_ON_FILE === ap.COMMISSION_NOT_ON_FILE)
+  const kitRun = await render({ channels: connected })
+  const studio = await render({})
+  const mkt = (r: { pages: string[] }) => r.pages.filter((p) => /^Marketing Plan/.test(p)).join("\n")
+  const groupOf = (r: { input: any }, item: RegExp) => (r.input.slides.find((x: any) => x.layout === "marketing")?.groups ?? []).find((g: any) => g.items.some((i: string) => item.test(i)))?.heading ?? null
+  check("#2 NEG · no heading reads as the plan in force: 'Digital channels' is gone; the ad, TikTok and Zillow sit under 'Proposed — not yet connected' with the truth's own words",
+    !/Digital channels/.test(mkt(kitRun)) && groupOf(kitRun, /^Facebook Ads/) === "Proposed — not yet connected" && groupOf(kitRun, /^TikTok/) === "Proposed — not yet connected" && groupOf(kitRun, /^Zillow/) === "Proposed — not yet connected"
+    && /Facebook Ads campaign — an advertising opportunity only: nothing has been purchased/.test(flat(mkt(kitRun))) && /No advertising has been purchased/.test(flat(mkt(kitRun))), flat(mkt(kitRun)).slice(0, 600))
+  check("#2 POSITIVE · a CONNECTED channel prints as a channel (Instagram, LinkedIn, IDX, the public page under 'Connected channels')", groupOf(kitRun, /^Instagram/) === "Connected channels" && groupOf(kitRun, /^IDX feed/) === "Connected channels" && /Instagram \(@danasellsplace\) — posts go out only once you approve them/.test(flat(mkt(kitRun))))
+  const tiktokOn = await render({ channels: { ...connected, social: [...connected.social, { platform: "tiktok", accountName: "@dana" }] } })
+  check("#2 CONTROL · the same slide with TikTok connected prints TikTok under 'Connected channels'", groupOf(tiktokOn, /^TikTok/) === "Connected channels" && /TikTok \(@dana\) — posts go out only once you approve them/.test(flat(mkt(tiktokOn))))
+  check("#2 STUDIO (no connection facts handed in) · nothing is presented as connected: Instagram too is 'Proposed channels — not yet connected'", groupOf(studio, /^Instagram/) === "Proposed channels — not yet connected" && !/Connected channels/.test(mkt(studio)))
+
+  const ns = (r: { pages: string[] }) => r.pages.find((p) => /^Net to You/.test(p)) ?? ""
+  const labels = (ns(kitRun).match(/not on file — scenario/g) ?? []).length
+  check(`#3 · a stored commission with NO basis prints with the shared label "not on file — scenario" under each figure (${labels}/3) — never an unlabelled deduction`, labels === 3 && /-\$23,874/.test(ns(kitRun)), ns(kitRun).slice(0, 400))
+  const agreeRow = { ...row, net_sheet: NET.map((r) => ({ ...r, commissionBasis: "brokerage_agreement" })), slide_deck: stored.map((sl: any) => sl.layout === "net-sheet" ? { ...sl, content: { rows: NET.map((r) => ({ ...r, commissionBasis: "brokerage_agreement" })) } } : sl) }
+  const agree = pd.presentationFromListingPresentation(agreeRow, brand, { pageSize: "slide_16x9" })
+  const agreePages = agree.ok ? await pageTexts((await ap.renderPresentationPdf(agree.input, { font })).bytes) : []
+  const ans = agreePages.find((p) => /^Net to You/.test(p)) ?? ""
+  check("#3 CONTROL · a row carrying `brokerage_agreement` prints that basis's label (the kit's wording 'on file: brokerage agreement') instead", (ans.match(/on file: brokerage agreement/g) ?? []).length === 3 && !/not on file — scenario/.test(ans), ans.slice(0, 400))
+
+  const covers = kitRun.pages.filter((p) => /Prepared for Jane Seller/.test(p))
+  check("#4 ONE COVER · the stored address cover and the 'Pricing Your Home' title slide become ONE cover carrying the title, subtitle and the property", covers.length === 1 && /^Pricing Your Home/.test(kitRun.pages[0]) && /Strategy \+ Marketing \+ Net to You/.test(kitRun.pages[0]) && flat(kitRun.pages[0]).includes(ADDR) && /BEDS/.test(kitRun.pages[0]), kitRun.pages.slice(0, 2).map((p) => p.split("\n")[0]))
+  const single = await ap.renderPresentationPdf({ title: ADDR, brand, pageSize: "slide_16x9", preparedDateLabel: "x", slides: [{ layout: "title", title: ADDR, address: ADDR }] }, { font })
+  const sp = (await pageTexts(single.bytes))[0]
+  check("#4 · a cover title is never cut (wraps) and an address equal to the title is not printed twice", !/…|\.\.\./.test(sp) && flat(sp).split(ADDR).length - 1 === 1, flat(sp).slice(0, 300))
+
+  const strandedIn = (pages: string[], groups: Array<{ heading: string; items: string[] }>) => groups.flatMap((g) => {
+    const pi = pages.findIndex((p) => p.split("\n").some((l) => l.trim() === g.heading))
+    if (pi < 0) return []
+    const after = pages[pi].split("\n").slice(pages[pi].split("\n").findIndex((l) => l.trim() === g.heading) + 1)
+    const with_ = g.items.filter((it) => after.some((l) => { const t = flat(l).replace(/^[•\s]+/, "").trim(); return t.length > 3 && flat(it).startsWith(t.slice(0, 18)) })).length
+    return with_ >= Math.min(2, g.items.length) ? [] : [`"${g.heading}" has ${with_} of its items with it`]
+  })
+  const groups = kitRun.input.slides.find((x: any) => x.layout === "marketing").groups
+  const stranded = strandedIn(kitRun.pages, groups)
+  check(`#5 · every marketing group heading keeps at least two of its items (or all, if fewer) on its page (${groups.length} groups)`, groups.length >= 6 && stranded.length === 0, stranded)
+  check("#5 CONTROL · the test flags a heading left at the foot of a page with one item", strandedIn(["Marketing Plan\nListing highlights\nRenovated kitchen (2022)", "Marketing Plan (continued)\nScreened lanai"], [{ heading: "Listing highlights", items: ["Renovated kitchen (2022)", "Screened lanai", "Half-acre lot"] }]).length === 1)
+}
+
 // ═══ §E — source rules ═══════════════════════════════════════════════════════════════════════════════════════════════════
 async function sectionE() {
   section("§E · source rules (comment-stripped; each with a positive control)")
@@ -883,7 +960,7 @@ async function sectionE() {
 async function main() {
   console.log(`wave157-d-guard — ROOT=${ROOT}`)
   const ctx: { bookDoc?: string; bookBytes?: Uint8Array } = {}
-  for (const [name, fn] of [["§0", section0], ["§A", () => sectionA(ctx)], ["§A2", sectionA2], ["§B", sectionB], ["§C", sectionC], ["§D", sectionD], ["§F", sectionF], ["§G", sectionG], ["§H", sectionH], ["§I", sectionI], ["§E", sectionE]] as Array<[string, () => Promise<void>]>) {
+  for (const [name, fn] of [["§0", section0], ["§A", () => sectionA(ctx)], ["§A2", sectionA2], ["§B", sectionB], ["§C", sectionC], ["§D", sectionD], ["§F", sectionF], ["§G", sectionG], ["§H", sectionH], ["§I", sectionI], ["§J", sectionJ], ["§E", sectionE]] as Array<[string, () => Promise<void>]>) {
     try { await fn() } catch (e) { check(`${name} ran to completion`, false, (e as Error)?.stack?.split("\n").slice(0, process.env.W157D_DEBUG ? 40 : 5).join(" | ")) }
   }
   console.log(`\n${passed} passed, ${failed} failed`)

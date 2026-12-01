@@ -154,6 +154,9 @@ export function printableText(s: string | null | undefined): string {
 
 /** Whole dollars; a zero is "$0" — never a negative zero ("-$0" / "$-0"). */
 const money = (n: number | null | undefined): string => (n == null || !Number.isFinite(Number(n)) ? "—" : `$${(Math.round(Number(n)) || 0).toLocaleString("en-US")}`)
+/** The commission line's basis when a stored row carries NO basis — the ONE wording the deck and the meeting kit share
+ *  (re-exported by lib/documents/presentation-deck.ts and lib/listing-presentation/meeting-kit.ts). */
+export const COMMISSION_NOT_ON_FILE = "not on file — scenario"
 /** A deduction: "-$8,240"; a zero deduction is "$0" (never "-$0"); an amount NOT ON FILE says so (never a zero). */
 const deduction = (n: number | null | undefined): string => (n == null || !Number.isFinite(Number(n)) ? "not on file" : (Math.round(Number(n)) || 0) === 0 ? "$0" : `-${money(Math.abs(Number(n)))}`)
 /** PURE: the one money spelling the deck prints (so a proof can hold every printed figure to its source). @proofSeam */
@@ -260,9 +263,30 @@ function footerLines(k: Kit, brand: ClientPdfBrand, size: number, width: number,
   if (widthOf(k, full, size) <= width) return [full]
   const noContact = [brand.agentName, brand.brokerageName, brand.licenseLine ?? undefined].filter(Boolean).join("  ·  ")
   if (widthOf(k, noContact, size) <= width) return [noContact]
-  const who = [brand.agentName, brand.brokerageName].filter(Boolean).join("  ·  ")
-  const lic = brand.licenseLine ? wrap(k, brand.licenseLine, size, fullWidth) : []
-  return [...(who ? [fit(k, who, size, width)] : []), ...lic]
+  return nameLines(k, [brand.agentName, brand.brokerageName, brand.licenseLine], size, width)
+}
+
+/**
+ * THE NAMES RULE (round 4): the agent's name, the brokerage's name and the licence line are NEVER ellipsized — a printed
+ * advertisement carries them whole. Greedy lines of "a  ·  b  ·  c", breaking BETWEEN parts; a part wider than the line is
+ * itself wrapped at word boundaries. Returns the lines top-down.
+ */
+function nameLines(k: Kit, parts: Array<string | null | undefined>, size: number, width: number): string[] {
+  const out: string[] = []
+  let cur = ""
+  for (const raw of parts) {
+    const part = printableText(raw ?? "").trim()
+    if (!part) continue
+    const cand = cur ? `${cur}  ·  ${part}` : part
+    if (widthOf(k, cand, size) <= width) { cur = cand; continue }
+    if (cur) out.push(cur)
+    if (widthOf(k, part, size) <= width) { cur = part; continue }
+    const w = wrap(k, part, size, width)
+    out.push(...w.slice(0, -1))
+    cur = w[w.length - 1] ?? ""
+  }
+  if (cur) out.push(cur)
+  return out
 }
 
 /** The word "Appointment" is the renderer's; a label that already carries it (or "Appointment:") is not doubled. */
@@ -541,10 +565,14 @@ export async function renderBookPdf(input: BookArtifactInput, opts: { font?: Uin
   if (input.tagline) for (const ln of wrap(k, input.tagline, g.size, g.body).slice(0, 2)) { cy -= 4; text(k, cover, ln, g.mx, cy, g.size, { color: WHITE }); cy -= g.size * 1.4 }
   const authorLine = [input.brand.agentName, input.brand.brokerageName].filter(Boolean).join(" · ")
   // The brand's approved tagline prints ONCE: not again when the caller passed the same words as the book's tagline.
-  if (input.brand.tagline && norm(input.brand.tagline) !== norm(input.tagline)) text(k, cover, fit(k, input.brand.tagline, 9.5, g.body), g.mx, g.bottom + 34, 9.5, { color: WHITE })
-  if (authorLine) text(k, cover, fit(k, authorLine, 12, g.body), g.mx, g.bottom + 14, 12, { bold: true, color: WHITE })
-  // The licence line is never cut: wrapped below the author line if the page is narrow.
-  if (input.brand.licenseLine) wrap(k, input.brand.licenseLine, 8.5, g.body).forEach((ln, i) => text(k, cover, ln, g.mx, g.bottom - i * 10.5, 8.5, { color: WHITE }))
+  // THE NAMES RULE: agent · brokerage (bold) and the licence line are wrapped, never cut — stacked up from the bottom margin.
+  const licLines = input.brand.licenseLine ? wrap(k, input.brand.licenseLine, 8.5, g.body) : []
+  const whoLines = nameLines(k, [input.brand.agentName, input.brand.brokerageName], 12, g.body)
+  let by = g.bottom + (licLines.length - 1) * 10.5
+  licLines.forEach((ln, i) => text(k, cover, ln, g.mx, g.bottom + (licLines.length - 1 - i) * 10.5, 8.5, { color: WHITE }))
+  by += licLines.length ? 14 : 0
+  whoLines.slice().reverse().forEach((ln) => { text(k, cover, ln, g.mx, by, 12, { bold: true, color: WHITE }); by += 15 })
+  if (input.brand.tagline && norm(input.brand.tagline) !== norm(input.tagline)) text(k, cover, fit(k, input.brand.tagline, 9.5, g.body), g.mx, by + 5, 9.5, { color: WHITE })
 
   // ── 2 · EDITION / COPYRIGHT PAGE ──
   const ed = newPage(null)
@@ -783,10 +811,19 @@ export async function renderPresentationPdf(input: PresentationArtifactInput, op
   const toc: Array<{ title: string; page: number }> = []
   const credits: string[] = []
 
-  const slidePage = (t: string, continued = false): { page: PDFPage; y: number } => {
+  const slidePage = (t: string, continued = false, cover = false): { page: PDFPage; y: number } => {
     const page = doc.addPage([W, H])
     pages.push(page)
     page.drawRectangle({ x: 0, y: H - 8, width: W, height: 8, color: k.accent })
+    if (cover) {
+      // A COVER TITLE is never cut: two lines at 24 pt, else a smaller size (20 → 17 → 15, wrapping as needed).
+      let size = 24, lines = wrap(k, t, 24, BW)
+      for (const sz of [20, 17, 15]) { if (lines.length <= 2) break; size = sz; lines = wrap(k, t, sz, BW) }
+      let ty = H - TOP
+      lines.forEach((ln, i) => { if (i) ty -= size * 1.2; text(k, page, ln, MX, ty, size, { bold: true }) })
+      page.drawRectangle({ x: MX, y: ty - 12, width: 40, height: 3, color: k.accent })
+      return { page, y: ty - 40 }
+    }
     text(k, page, fit(k, continued ? `${t} (continued)` : t, 24, BW), MX, H - TOP, 24, { bold: true })
     page.drawRectangle({ x: MX, y: H - TOP - 12, width: 40, height: 3, color: k.accent })
     return { page, y: H - TOP - 40 }
@@ -845,13 +882,16 @@ export async function renderPresentationPdf(input: PresentationArtifactInput, op
   }
 
   for (const s of input.slides) {
-    const st = slidePage(s.title)
+    const st = slidePage(s.title, false, s.layout === "title")
     toc.push({ title: printableText(s.title), page: pages.length })
     switch (s.layout) {
       case "title": {
         let y = st.y
-        if (s.subtitle) { text(k, st.page, fit(k, s.subtitle, 16, BW), MX, y, 16, { color: MUTE }); y -= 26 }
-        if (s.address) { text(k, st.page, fit(k, s.address, 15, BW), MX, y, 15, { bold: true }); y -= 26 }
+        if (s.subtitle) for (const ln of wrap(k, s.subtitle, 16, BW)) { text(k, st.page, ln, MX, y, 16, { color: MUTE }); y -= 22 }
+        if (s.subtitle) y -= 4
+        // The address is not printed twice when the title already is (or contains) it.
+        const sameAsTitle = !!s.address && (norm(s.address) === norm(s.title) || norm(s.title).includes(norm(s.address)))
+        if (s.address && !sameAsTitle) { for (const ln of wrap(k, s.address, 15, BW)) { text(k, st.page, ln, MX, y, 15, { bold: true }); y -= 20 } y -= 6 }
         if (input.audienceLine) { text(k, st.page, fit(k, input.audienceLine, 13, BW), MX, y, 13); y -= 20 }
         const appt = appointmentText(input.appointmentLabel)
         text(k, st.page, fit(k, `Prepared ${input.preparedDateLabel}${appt ? `  ·  ${appt}` : ""}`, 12, BW), MX, y, 12, { color: MUTE })
@@ -921,7 +961,8 @@ export async function renderPresentationPdf(input: PresentationArtifactInput, op
           const notOnFile = r.commission == null || !Number.isFinite(Number(r.commission))
           // the row's own basis label, printed as given — unless it only repeats the cell's "not on file"
           const basisRaw = printableText(r.commissionBasis ?? "").trim()
-          const basis = notOnFile && norm(basisRaw) === "not on file" ? "" : basisRaw
+          // A stored commission with NO basis is labelled with the shared wording — never an unlabelled deduction.
+          const basis = notOnFile ? (norm(basisRaw) === "not on file" ? "" : basisRaw) : (basisRaw || COMMISSION_NOT_ON_FILE)
           const cells = [r.label, money(r.listPrice), deduction(r.commission), deduction(r.closingCosts), money(r.proceeds)]
           cells.forEach((c, i) => { const w = widthOf(k, c, 12); text(k, st.page, c, i === 0 ? MX + 8 : MX + cw * (i + 1) - 8 - w, y, 12, { bold: i === 4, color: i === 2 && cells[2] === "not on file" ? MUTE : INK }) })
           const rowH = basis ? 36 : 26
@@ -958,6 +999,9 @@ export async function renderPresentationPdf(input: PresentationArtifactInput, op
       case "marketing": {
         const state = { page: st.page, y: st.y }
         for (const g of s.groups.filter((x) => x.items.some((i) => printableText(i).trim()))) {
+          // KEEP WITH NEXT: the heading plus its first two items (or all, if fewer) must fit, else the group starts on the next slide.
+          const keep = g.items.slice(0, 2).reduce((h, it) => h + wrap(k, it, 12.5, BW - 16).length * 12.5 * 1.4 + 4, 13 * 1.4)
+          if (state.y - keep < FOOT + 14) Object.assign(state, slidePage(s.title, true))
           flow(state, s.title, [g.heading], 13, { bold: true, color: k.accent })
           bulletList(state, s.title, g.items, 12.5)
           state.y -= 4
@@ -992,7 +1036,8 @@ export async function renderPresentationPdf(input: PresentationArtifactInput, op
       case "agent": {
         let y = st.y
         const lines = [input.brand.agentName, input.brand.brokerageName, input.brand.licenseLine, input.brand.agentPhone, input.brand.agentEmail].filter((x): x is string => !!x)
-        lines.forEach((ln, i) => { text(k, st.page, fit(k, ln, i === 0 ? 22 : 15, BW * 0.6), MX, y, i === 0 ? 22 : 15, { bold: i === 0 }); y -= i === 0 ? 34 : 24 })
+        // THE NAMES RULE: each line wraps inside its column; nothing is ellipsized.
+        lines.forEach((ln, i) => { for (const w of wrap(k, ln, i === 0 ? 22 : 15, BW * 0.6)) { text(k, st.page, w, MX, y, i === 0 ? 22 : 15, { bold: i === 0 }); y -= i === 0 ? 28 : 20 } y -= i === 0 ? 6 : 4 })
         if (s.qr?.scanUrl) {
           const side = Math.min(170, H - TOP - FOOT - 90)
           drawQr(k, st.page, s.qr.scanUrl, MX + BW - side, st.y - side, side)

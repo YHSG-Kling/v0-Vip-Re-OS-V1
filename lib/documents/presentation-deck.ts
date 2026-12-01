@@ -21,7 +21,8 @@
  * authored by the agent is `public_marketing` and passes the fair-housing gate (scanPublicCopy) before it renders.
  */
 import type { ClientPdfBrand } from "./client-pdf"
-import { renderPresentationPdf, loadPrintFont, isDeckPageSize, type DeckPageSize, type DeckSlide, type DeckComp, type PresentationArtifactInput, ArtifactRenderRefused } from "./artifact-pdf"
+import { renderPresentationPdf, loadPrintFont, isDeckPageSize, COMMISSION_NOT_ON_FILE, type DeckPageSize, type DeckSlide, type DeckComp, type PresentationArtifactInput, ArtifactRenderRefused } from "./artifact-pdf"
+export { COMMISSION_NOT_ON_FILE }
 import { produceArtifact, authorizeArtifactActor, type ArtifactAuthorizer, type ProduceArtifactDeps, type ProduceArtifactResult } from "./artifact-producer"
 import { createHash } from "node:crypto"
 
@@ -45,6 +46,74 @@ export function dateLabelOf(iso: string | null | undefined): string | null {
 }
 const LABEL: Record<string, string> = { conservative: "Conservative", target: "Target", aspirational: "Aspirational" }
 
+
+/** The tenant's REAL marketing connections (the meeting kit reads them: lib/listing-presentation/meeting-kit.ts readMeetingKitFacts). */
+export interface DeckChannelFacts { social: Array<{ platform: string; accountName: string | null }>; idxConnected: boolean; publicSlug: string | null }
+/** No connection facts handed in (a deck made from the studio): nothing is presented as connected. */
+export const NO_VERIFIED_CHANNELS: DeckChannelFacts = { social: [], idxConnected: false, publicSlug: null }
+const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null)
+
+// ─── The net sheet's commission label (printed exactly as the calculator labels it) — MOVED here from lib/listing-presentation/meeting-kit.ts (157D round 4) ──────────────────────────────────────────
+
+/**
+ * PURE: the commission basis a stored net-sheet row CARRIES — never one this module infers. A row with no basis on it is
+ * printed "not on file — scenario", and a RATE is printed only when the row says it is on file (no percentage is ever derived
+ * here by dividing the dollar figure by the price). The field names read are the calculator's (lane 157R.1 owns them). @proofSeam
+ */
+export function netSheetCommissionLabel(row: Record<string, any>): { label: string; onFile: boolean; ratePct: number | null } {
+  const basis = row?.commissionBasis ?? row?.commission_basis ?? row?.commissionSource ?? row?.commission_source ?? row?.basis ?? null
+  // Lane 157R.1's calculator vocabulary (lib/calculators/engine.ts AssumptionBasis): `scenario_input` is a figure ENTERED as a
+  // labelled scenario because no term is on file; `brokerage_agreement` is the term on file. Printed in its own words.
+  if (basis === "scenario_input") return { label: "scenario input, not a contractual term", onFile: false, ratePct: null }
+  if (basis === "brokerage_agreement") { const rate = num(row?.commissionRate ?? row?.commission_rate); return { label: "on file: brokerage agreement", onFile: true, ratePct: rate == null ? null : rate <= 1 ? rate * 100 : rate } }
+  if (typeof basis === "string" && basis.trim()) {
+    const s = basis.trim()
+    const scenario = /not on file|scenario|assum|estimate/i.test(s)
+    return { label: s, onFile: !scenario && /on file|agreement|contract|profile|signed/i.test(s), ratePct: null }
+  }
+  if (basis && typeof basis === "object") {
+    const label = str(basis.label) ?? str(basis.source) ?? COMMISSION_NOT_ON_FILE
+    const onFile = basis.onFile === true || basis.on_file === true || (!/not on file|scenario/i.test(label) && /agreement|contract|profile|on file/i.test(String(basis.source ?? "")))
+    const rate = num(basis.rate ?? basis.ratePct ?? basis.rate_pct)
+    return { label, onFile, ratePct: onFile && rate != null ? (rate <= 1 ? rate * 100 : rate) : null }
+  }
+  return { label: COMMISSION_NOT_ON_FILE, onFile: false, ratePct: null }
+}
+
+// ─── Channel truth (the marketing plan claims only what is connected; never a purchased ad) ─────────────────────────────────
+
+const SOCIAL_NAMES: Record<string, RegExp> = {
+  facebook: /facebook|\bmeta\b/i, instagram: /instagram/i, linkedin: /linkedin/i, tiktok: /tiktok/i, youtube: /youtube/i, x: /\btwitter\b|\bx\.com\b|\bx \(twitter\)/i, pinterest: /pinterest/i, google_business: /google business|google my business|\bgbp\b/i,
+}
+const AD_WORDS = /\bads?\b|advertis|boost|sponsored|ppc|paid (social|search|campaign)/i
+
+/** PURE: split a plan's named channels into connected / opportunity-only, with the tenant's real connections. @proofSeam */
+export function marketingChannelTruth(plan: Record<string, any> | null, channels: DeckChannelFacts): { connected: string[]; opportunities: string[]; adsNote: string } {
+  const digital = (Array.isArray(plan?.digitalChannels) ? plan!.digitalChannels : []).map(String).filter((x: string) => x.trim())
+  const print = new Set<string>((Array.isArray(plan?.printChannels) ? plan!.printChannels : []).map(String).filter((x: string) => x.trim()))
+  const connected: string[] = []
+  const opportunities: string[] = []
+  const platformConnected = (p: string) => channels.social.find((s) => s.platform === p || s.platform.includes(p))
+  for (const s of channels.social) connected.push(`${platformName(s.platform)}${s.accountName ? ` (${s.accountName})` : ""} — posts go out only once you approve them`)
+  if (channels.idxConnected) connected.push("IDX feed — the listing appears on the brokerage's IDX search once it is active in the MLS")
+  if (channels.publicSlug) connected.push("The agent's public web page — the listing and a tracked link point here")
+  for (const n of [...digital, ...print]) {
+    if (/^mls$/i.test(n.trim())) continue // MLS entry is the agent's own act, stated in the plan's MLS section
+    const platform = Object.entries(SOCIAL_NAMES).find(([, re]) => re.test(n))?.[0] ?? null
+    const isAd = AD_WORDS.test(n)
+    if (platform && platformConnected(platform) && !isAd) continue // already listed as connected
+    opportunities.push(`${n}${isAd ? " — an advertising opportunity only: nothing has been purchased"
+      : print.has(n) ? " — a printed piece: proposed only; nothing is ordered without your approval and a print / mail budget"
+      : platform ? " — not connected in this workspace; not claimed"
+      : " — not a connection this workspace verifies; an opportunity, not a promise"}`)
+  }
+  return { connected, opportunities, adsNote: "No advertising has been purchased for this home. Any paid ad needs your approval and an approved budget before a dollar is spent." }
+}
+const titleCase = (s: string) => s.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())
+const PLATFORM_NAMES: Record<string, string> = { linkedin: "LinkedIn", tiktok: "TikTok", youtube: "YouTube", instagram: "Instagram", facebook: "Facebook", x: "X (Twitter)", twitter: "X (Twitter)", pinterest: "Pinterest", google_business: "Google Business Profile" }
+/** PURE: a platform's own spelling (LinkedIn, TikTok, YouTube) — never a naive title case. */
+export function platformName(p: string): string { return PLATFORM_NAMES[String(p).toLowerCase()] ?? titleCase(p) }
+
 /** The basis label a stored net-sheet row carries for its commission (printed as given — never invented here). */
 export function commissionBasisOf(r: any): string | null {
   const b = r?.commissionBasis ?? r?.commission_basis ?? r?.commissionSource ?? null
@@ -67,7 +136,7 @@ export function commissionOf(r: any): number | null {
 export function presentationFromListingPresentation(
   row: ListingPresentationRow,
   brand: ClientPdfBrand,
-  opts: { pageSize: DeckPageSize; preparedFor?: string | null; comps?: DeckComp[] | null; /** Reorder / remove: 0-based indices into the stored deck, in print order. */ slideOrder?: number[] | null },
+  opts: { pageSize: DeckPageSize; preparedFor?: string | null; comps?: DeckComp[] | null; /** Reorder / remove: 0-based indices into the stored deck, in print order. */ slideOrder?: number[] | null; /** The tenant's real connections (the meeting kit hands them in); absent = none verified. */ channels?: DeckChannelFacts | null },
 ): { ok: true; input: PresentationArtifactInput; omitted: string[]; order: number[] } | { ok: false; error: string } {
   const stored = Array.isArray(row.slide_deck) ? (row.slide_deck as Array<{ title?: unknown; layout?: unknown; content?: any }>) : null
   if (!stored || stored.length === 0) return { ok: false, error: "This presentation has no stored slide deck to print — build it first." }
@@ -120,7 +189,7 @@ export function presentationFromListingPresentation(
           return { ok: false, error: `The stored deck's net sheet does not match the presentation's recorded net sheet — rebuild the presentation; nothing was printed.` }
         }
         if (rows.some((r: any) => [r.listPrice, r.estimatedClosingCosts, r.estimatedSellerProceeds].some((v) => num(v) == null))) return { ok: false, error: `Slide ${i + 1} (${title}) has a net-sheet row with a missing figure.` }
-        slides.push({ layout: "net-sheet", title, rows: rows.map((r: any) => ({ label: LABEL[String(r.pricePoint)] ?? String(r.pricePoint), listPrice: num(r.listPrice)!, commission: commissionOf(r), commissionBasis: commissionBasisOf(r), closingCosts: num(r.estimatedClosingCosts)!, proceeds: num(r.estimatedSellerProceeds)! })) })
+        slides.push({ layout: "net-sheet", title, rows: rows.map((r: any) => ({ label: LABEL[String(r.pricePoint)] ?? String(r.pricePoint), listPrice: num(r.listPrice)!, commission: commissionOf(r), commissionBasis: commissionOf(r) == null ? commissionBasisOf(r) : netSheetCommissionLabel(r).label, closingCosts: num(r.estimatedClosingCosts)!, proceeds: num(r.estimatedSellerProceeds)! })) })
         break
       }
       case "comps": {
@@ -131,10 +200,20 @@ export function presentationFromListingPresentation(
       }
       case "marketing": {
         const asList = (v: unknown) => (Array.isArray(v) ? v.map(String) : typeof v === "string" && v.trim() ? [v] : [])
+        // THE ONE CHANNEL TRUTH (marketingChannelTruth — the same function the meeting kit's marketing-plan document uses): only a
+        // CONNECTED channel prints as a channel; everything else — an ad, an unconnected platform, a print piece — is listed as
+        // PROPOSED, never under a heading that reads as the plan in force. No connection facts handed in (a studio deck) → none is
+        // presented as connected.
+        const truth = marketingChannelTruth(c, opts.channels ?? NO_VERIFIED_CHANNELS)
+        const mls = asList(c.digitalChannels).some((x) => /^mls$/i.test(x.trim()))
         const groups = [
           { heading: "Coming soon", items: asList(c.comingSoonStrategy) }, { heading: "Photography", items: asList(c.photographyPlan) },
-          { heading: "Open house", items: asList(c.openHousePlan) }, { heading: "Digital channels", items: asList(c.digitalChannels) },
-          { heading: "Print", items: asList(c.printChannels) }, { heading: "Listing highlights", items: asList(c.mlsHighlights) },
+          { heading: "Open house", items: asList(c.openHousePlan) },
+          { heading: "Connected channels", items: truth.connected },
+          { heading: "Listing service", items: mls ? ["MLS — your agent enters the listing once the listing agreement is signed"] : [] },
+          { heading: opts.channels ? "Proposed — not yet connected" : "Proposed channels — not yet connected", items: truth.opportunities },
+          { heading: "Advertising", items: truth.opportunities.length || asList(c.digitalChannels).length ? [truth.adsNote] : [] },
+          { heading: "Listing highlights", items: asList(c.mlsHighlights) },
           ...(num(c.predictedDom) != null ? [{ heading: "Planning assumption", items: [`Days on market used for planning: ${num(c.predictedDom)} (a planning figure, not a promise).`] }] : []),
         ].filter((g) => g.items.length)
         slides.push({ layout: "marketing", title, groups })
@@ -152,6 +231,20 @@ export function presentationFromListingPresentation(
       default:
         return { ok: false, error: `Slide ${i + 1} has a layout this producer does not know ('${String(s?.layout)}') — nothing was printed.` }
     }
+  }
+  // ONE COVER: the stored deck opens with a property cover AND a "Pricing Your Home" title slide — merged into one cover that
+  // carries the stored title / subtitle and the property (address, facts, description, source note), never two title slides.
+  let lead = 0
+  while (slides[lead]?.layout === "title") lead++
+  if (lead > 1) {
+    const ts = slides.slice(0, lead) as Array<Extract<DeckSlide, { layout: "title" }>>
+    const sameAsAddress = (t: string) => !!row.property_address && t.replace(/\s+/g, " ").trim().toLowerCase() === String(row.property_address).replace(/\s+/g, " ").trim().toLowerCase()
+    const titled = ts.find((t) => !sameAsAddress(t.title)) ?? ts[0]
+    const pick = <K extends keyof Extract<DeckSlide, { layout: "title" }>>(key: K) => ts.map((t) => t[key]).find((v) => v != null && !(Array.isArray(v) && v.length === 0)) ?? null
+    slides.splice(0, lead, {
+      layout: "title", title: titled.title, subtitle: titled.subtitle ?? pick("subtitle"), address: row.property_address ?? pick("address"),
+      description: pick("description") as string | null, facts: (pick("facts") as Array<{ label: string; value: string }> | null) ?? [], sourceNote: pick("sourceNote") as string | null,
+    })
   }
   if (opts.comps?.length) {
     const at = slides.findIndex((s) => s.layout === "value-range")
@@ -204,6 +297,8 @@ async function agentIdOf(svc: Db, brokerageId: string, userId: string): Promise<
  */
 export async function produceListingPresentationDeck(
   input: { brokerageId: string; presentationId: string; actorUserId: string; actorUserType: string | null; pageSize: DeckPageSize; comps?: DeckComp[] | null; slideOrder?: number[] | null
+    /** 157D round 4: the tenant's real connections (the meeting kit hands in what it read); absent = none verified. */
+    channels?: DeckChannelFacts | null
     /** Lane 157M.2: the meeting kit's AUTONOMOUS checkpoint run — the presentation's own registered manager prepares it (no
      *  person is named; the caller already pinned the presentation to its own tenant and booking). Approval stays the agent's. */
     asManager?: "listing_concierge" | null },
@@ -226,7 +321,7 @@ export async function produceListingPresentationDeck(
       preparedFor = [c.data?.first_name, c.data?.last_name].filter(Boolean).join(" ") || null
     }
     const brand = await (deps.brandResolver ?? defaultBrand)(svc, input.brokerageId, principalUserId)
-    const mapped = presentationFromListingPresentation(row, brand, { pageSize: input.pageSize, preparedFor, comps: input.comps ?? null, slideOrder: input.slideOrder ?? null })
+    const mapped = presentationFromListingPresentation(row, brand, { pageSize: input.pageSize, preparedFor, comps: input.comps ?? null, slideOrder: input.slideOrder ?? null, channels: input.channels ?? null })
     if (!mapped.ok) return { ok: false, state: "refused", error: mapped.error }
     const font = deps.font !== undefined ? deps.font : await loadPrintFont()
     const r = await produceArtifact({
