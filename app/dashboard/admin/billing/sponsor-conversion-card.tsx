@@ -78,14 +78,26 @@ export function SponsorConversionOfferCard({ view }: { view: MySponsorOffersView
       {t.controller_deadline_note && <p className="text-sm text-muted-foreground">{t.controller_deadline_note} If your brokerage keeps you as agent of record on a deal, that is its record only — you will not have sign-in access to that deal; its staff work it.</p>}
       {billing && <p role="status" className="text-sm font-medium">{billing}</p>}
       <details className="text-sm"><summary className="cursor-pointer font-medium">What is yours, what needs permission, what stays with the brokerage</summary>
-        <table className="mt-2 w-full text-left">
-          <thead><tr><th className="py-1">Item</th><th>Who keeps it</th><th>Count</th></tr></thead>
-          <tbody>
-            {(view.custody ?? []).map((r) => (
-              <tr key={r.key} className="border-t align-top"><td className="py-1 pr-2">{r.item}<div className="text-xs text-muted-foreground">{r.movesWhen}</div></td><td className="pr-2">{CUSTODIAN_LABEL[r.custodian]}</td><td>{r.count === null ? "—" : r.count}</td></tr>
-            ))}
-          </tbody>
-        </table>
+        {/* Small screens: one stacked entry per item. Wider screens: the table (in a scroll container). */}
+        <ul className="mt-2 divide-y md:hidden">
+          {(view.custody ?? []).map((r) => (
+            <li key={r.key} className="py-2">
+              <div className="font-medium">{r.item}</div>
+              <div className="text-xs text-muted-foreground">{r.movesWhen}</div>
+              <div>Who keeps it: {CUSTODIAN_LABEL[r.custodian]}{r.count === null ? "" : ` · ${r.count}`}</div>
+            </li>
+          ))}
+        </ul>
+        <div className="hidden md:block overflow-x-auto">
+          <table className="mt-2 w-full text-left">
+            <thead><tr><th className="py-1">Item</th><th>Who keeps it</th><th>Count</th></tr></thead>
+            <tbody>
+              {(view.custody ?? []).map((r) => (
+                <tr key={r.key} className="border-t align-top"><td className="py-1 pr-2">{r.item}<div className="text-xs text-muted-foreground">{r.movesWhen}</div></td><td className="pr-2">{CUSTODIAN_LABEL[r.custodian]}</td><td>{r.count === null ? "—" : r.count}</td></tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
         <div className="mt-2 flex gap-2">
           <Button variant="outline" size="sm" disabled={pending} onClick={download}>Download my own items</Button>
           <Button variant="outline" size="sm" disabled={pending} onClick={askRelease}>Ask the brokerage to release the rest that is mine</Button>

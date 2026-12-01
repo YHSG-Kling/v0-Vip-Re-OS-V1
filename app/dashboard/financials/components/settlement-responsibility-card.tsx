@@ -84,14 +84,27 @@ export function SettlementResponsibilityCard({ title = "Commission settlement â€
           <div key={row.transactionId} className="rounded-md border p-3 space-y-2">
             <p className="font-medium">{row.propertyAddress ?? "Closing"}</p>
             {row.findings.map((f) => <p key={f} className="text-amber-700">{f}</p>)}
-            <table className="w-full">
-              <thead><tr className="text-left text-muted-foreground"><th>Owed to</th><th className="text-right">Amount</th><th>Paid by</th><th>Who issues the 1099 (brokerage record)</th><th>Status</th></tr></thead>
-              <tbody>
-                {row.obligations.map((o) => (
-                  <tr key={o.key}><td>{o.payee}</td><td className="text-right">{usd(o.amountCents)}</td><td>{o.payer}</td><td>{o.taxRecord}</td><td><Badge variant={o.status === "paid" ? "default" : "secondary"}>{STATUS_WORDS[o.status] ?? o.status}</Badge></td></tr>
-                ))}
-              </tbody>
-            </table>
+            {/* Small screens: one stacked entry per obligation. Wider screens: the table (in a scroll container). */}
+            <ul className="divide-y md:hidden">
+              {row.obligations.map((o) => (
+                <li key={o.key} className="py-2 space-y-0.5">
+                  <div className="flex items-baseline justify-between gap-3"><span className="font-medium">{o.payee}</span><span>{usd(o.amountCents)}</span></div>
+                  <div className="text-muted-foreground">Paid by {o.payer}</div>
+                  <div className="text-muted-foreground">1099 (brokerage record): {o.taxRecord}</div>
+                  <Badge variant={o.status === "paid" ? "default" : "secondary"}>{STATUS_WORDS[o.status] ?? o.status}</Badge>
+                </li>
+              ))}
+            </ul>
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full">
+                <thead><tr className="text-left text-muted-foreground"><th>Owed to</th><th className="text-right">Amount</th><th>Paid by</th><th>Who issues the 1099 (brokerage record)</th><th>Status</th></tr></thead>
+                <tbody>
+                  {row.obligations.map((o) => (
+                    <tr key={o.key}><td>{o.payee}</td><td className="text-right">{usd(o.amountCents)}</td><td>{o.payer}</td><td>{o.taxRecord}</td><td><Badge variant={o.status === "paid" ? "default" : "secondary"}>{STATUS_WORDS[o.status] ?? o.status}</Badge></td></tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
             <div className="space-y-1">
               {row.edges.filter((e) => e.leg !== "settlement_to_brokerage").map((e) => (
                 <div key={e.key} className="flex flex-wrap items-center gap-2">

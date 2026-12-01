@@ -225,7 +225,7 @@ export function DSARRowActions({
       )}
 
       {identityVerified && OPT_OUTS.has(requestType) && (
-        <Button size="sm" variant="outline" className="h-7 gap-1 text-xs" onClick={handleOptOut} disabled={optingOut}>
+        <Button size="sm" variant="outline" className="h-8 gap-1 text-xs" onClick={handleOptOut} disabled={optingOut}>
           {optingOut ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <EyeOff className="h-3.5 w-3.5" />}
           Apply opt-out
         </Button>

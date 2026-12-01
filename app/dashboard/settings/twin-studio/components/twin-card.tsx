@@ -219,7 +219,7 @@ export function TwinCard({ twin, canEdit, consentWording: VOICE_CONSENT_WORDING 
               <>
                 <p>{twin.voiceConsent === "revoked" ? "You withdrew consent for this cloned voice, so it isn't used." : "Confirm your voice consent so this cloned voice can be used."}</p>
                 <p className="text-muted-foreground">&ldquo;{VOICE_CONSENT_WORDING.attestation}&rdquo; <span className="italic">(Consent wording {VOICE_CONSENT_WORDING.version}: {VOICE_CONSENT_WORDING.approval})</span></p>
-                <Button variant="outline" size="sm" className="h-6 px-2 text-[11px]" disabled={pending} onClick={handleConfirmConsent}>
+                <Button variant="outline" size="sm" className="h-8 px-2 text-xs" disabled={pending} onClick={handleConfirmConsent}>
                   Confirm voice consent
                 </Button>
               </>
