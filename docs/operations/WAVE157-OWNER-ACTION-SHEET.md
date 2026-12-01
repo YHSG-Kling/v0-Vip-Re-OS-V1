@@ -1,8 +1,8 @@
-# Wave 157 — the owner's ordered action sheet (lane 157L DRAFT, 2026-11-30)
+# Wave 157 — the owner's ordered action sheet (2026-12-01)
 
 **For:** the owner (privileged SQL, Vercel, GitHub Actions, counsel, provider accounts). **Drafted by:** wave 157, lane 157L;
-the integrator fills the bracketed `[INTEGRATOR: …]` placeholders from the other lanes' reports. **Nothing on this sheet has
-been run by a lane or by the integrator.** It supersedes `WAVE156-OWNER-ACTION-SHEET.md` as the CURRENT list; that file stays
+completed by the integrator from the other lanes' reports. **Nothing on this sheet has been run by a lane. The integrator
+ran exactly one thing: the six migrations of step 5, each read before and after.** It supersedes `WAVE156-OWNER-ACTION-SHEET.md` as the CURRENT list; that file stays
 as the dated wave-156 record (its "Live today" reads are of 2026-11-25).
 
 Every "Live today" fact below is the Wave 157 integrator's live read-back of **2026-11-30 22:00:17 UTC** (database clock),
@@ -38,7 +38,7 @@ Distinct; no state implies another. Wave 157 tightened three rules (lane 157L):
 <!-- release-states:start -->
 | State | Status | Date | Origin | Reader | Evidence |
 |---|---|---|---|---|---|
-| CODE GREEN | NOT MET | 2026-11-30 | ci | integrator | [INTEGRATOR: write MET only after the merged head's chain and CI — `head <sha>: guards run <id> green, both halves; build run <id> green; chain log final line GUARD_EXIT=0`. The pre-wave head 968ce599 was certified by guards run 46426984167 and build run 46426984181, but that is the PRE-WAVE tree, not this wave's.] |
+| CODE GREEN | NOT MET | 2026-12-01 | ci | integrator | pending: this row is written MET only after the chain prints its green exit line on the commit that holds this sheet and CI finishes green on that same commit; until then nothing is certified. The pre-wave head 968ce599 was certified by guards run 46426984167 and build run 46426984181, which is the PRE-WAVE tree, not this wave's. |
 | SECURITY READBACK GREEN | NOT MET | 2026-11-30 | live_read | Wave 157 integrator | read 2026-11-30 22:00:17 UTC on hrvaqgvukzxfskkcrwbt: five private buckets open, listing-media 0 RESTRICTIVE, §R.6 not applied, 4 seed seats unlinked — unchanged since 2026-11-25 |
 | LEGAL/LICENSING READY | NOT MET | — | — | — | no counsel sign-off and no provider license or contract recorded |
 | PREVIEW LIVE VERIFIED | NOT MET | — | — | — | no deployment exists; the owner-approved manual E2E has not run |
