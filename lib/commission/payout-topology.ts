@@ -428,7 +428,7 @@ export function graphConservationViolations(g: SettlementGraph): string[] {
 // ── Payments against the graph ──────────────────────────────────────────────────────────────────────────────────────────
 
 export const SETTLEMENT_PAYMENT_METHODS = ["ach", "check", "payroll", "wire", "other"] as const
-export type SettlementPaymentMethod = (typeof SETTLEMENT_PAYMENT_METHODS)[number]
+type SettlementPaymentMethod = (typeof SETTLEMENT_PAYMENT_METHODS)[number]
 
 export interface SettlementPaymentRow {
   id: string

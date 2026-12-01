@@ -18,7 +18,7 @@
  */
 type Client = { from: (t: string) => any }
 
-export type EngagementConfidence = "sender_receipt" | "provider_reported" | "weak" | "strong" | "observed"
+type EngagementConfidence = "sender_receipt" | "provider_reported" | "weak" | "strong" | "observed"
 
 export interface SectionEngagement {
   sectionKey: string

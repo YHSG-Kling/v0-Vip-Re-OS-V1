@@ -1313,7 +1313,7 @@ export const SECTION_HELD_FOR_AGENT_STATES = ["held_seller_replied", "paused_age
 /** The notification an agent gets when a touch went with an authorized alternate instead of its video. */
 export const PRESELL_ALTERNATE_NOTIFICATION_TYPE = "prelisting_presell_alternate"
 /** The notification an agent gets when the seller replied / the agent took over and the next automated part is held for them. */
-export const PRESELL_HELD_FOR_AGENT_NOTIFICATION_TYPE = "prelisting_presell_held_for_agent"
+const PRESELL_HELD_FOR_AGENT_NOTIFICATION_TYPE = "prelisting_presell_held_for_agent"
 
 /** True when the touch is held for the agent's decision — it is not sent and not re-planned until the agent resumes it. */
 export function isHeldForAgentSection(body: Record<string, unknown> | null | undefined): boolean {

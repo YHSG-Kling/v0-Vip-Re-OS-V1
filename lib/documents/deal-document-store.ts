@@ -13,7 +13,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
 
 /** The one bucket a deal document lands in. Not an input. */
-export const DEAL_DOCUMENT_BUCKET = "documents" as const
+const DEAL_DOCUMENT_BUCKET = "documents" as const
 
 /** PURE — the storage path, from server-side facts only (the tenant, the deal's contact, the clock, a sanitised file name). */
 export function dealDocumentPath(input: { brokerageId: string; contactId: string | null; fileName: string; now: number }): string {

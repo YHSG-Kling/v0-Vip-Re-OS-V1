@@ -51,7 +51,7 @@ export const ARTIFACT_STATES = ["draft", "render_failed", "rendered_verified", "
 export type ArtifactState = (typeof ARTIFACT_STATES)[number]
 /** Where an approved artifact can go. Each is a SEPARATE outbound act with its own receipt — the artifact is not the channel. */
 export const ARTIFACT_DELIVERY_CHANNELS = ["email", "portal", "lead_magnet", "web", "direct_mail", "presented_in_person"] as const
-export type ArtifactDeliveryChannel = (typeof ARTIFACT_DELIVERY_CHANNELS)[number]
+type ArtifactDeliveryChannel = (typeof ARTIFACT_DELIVERY_CHANNELS)[number]
 /** Channels that put the file where anyone can reach it — never for private client material. */
 export const PUBLIC_DELIVERY_CHANNELS: ReadonlySet<string> = new Set(["lead_magnet", "web"])
 /** The one bucket artifacts are stored in (document-class; asserted before every upload). */
