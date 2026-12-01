@@ -763,6 +763,36 @@ async function main() {
     mem = saveMem; G.__E.mem = mem
   }
 
+  // ═══ 157X1 — a refused PUT-BACK is said, never swallowed ═══════════════════════════════════════════════════════════════
+  section("157X1 · the seat's put-back after a failed activation reads its refusals (SIMULATED: the in-memory users table refuses the restore)")
+  if (absent) check("157X1 the activation door exists", false, "absent at base")
+  else {
+    const putBackRun = async (refuseRestore: boolean) => {
+      mem = world(); G.__E.mem = mem; resetCounts()
+      await quiet(() => sc.issueSponsorConversionOffers(mem, { payerBrokerageId: B1, trigger: "cancel_requested", actorUserId: BO }, deps(BEFORE_P)))
+      const o = offerFor(B1, A(1))
+      await quiet(() => sc.respondToSponsorConversionOffer(mem, { offerId: o?.id, actor: { userId: A(1), brokerageId: B1 }, decision: "accept", termsDigest: o?.terms_digest, billingCycle: "monthly" }, deps(BEFORE_P)))
+      if (refuseRestore) {
+        const refusedDb = memSupabase({}, { refuse: { users: "permission denied for table users" } }) as any
+        const realFrom = (mem as any).from.bind(mem)
+        ;(mem as any).from = (t: string) => {
+          if (t !== "users") return realFrom(t)
+          const b = realFrom(t); const upd = b.update.bind(b)
+          b.update = (p: any) => (p?.brokerage_id === B1 ? refusedDb.from(t).update(p) : upd(p))   // only the put-back (back INTO the sponsor) is refused
+          return b
+        }
+      }
+      const failTenant = { createTenant: async () => ({ ok: false, error: "the new account could not be created (simulated)" }) }
+      return drive(() => sc.activateSponsorConversion(mem, { offerId: o?.id, actor: { userId: A(1), brokerageId: B1 } }, deps(AFTER_P, failTenant)))
+    }
+    const okBack = await putBackRun(false)
+    check("157X1 POSITIVE CONTROL · the tenant creation fails and the seat IS put back: tenant_refused, the seat in B1 again, no 'ALSO' clause",
+      okBack.r?.ok === false && okBack.r.code === "tenant_refused" && !/ALSO/.test(String(okBack.r.error)) && T("users").find((x) => x.id === A(1))?.brokerage_id === B1, okBack.r ?? okBack.threw)
+    const noBack = await putBackRun(true)
+    check("157X1 NEGATIVE · the put-back itself REFUSED: the result says the seat is in NO account and to contact support (was: the refusal was dropped and only 'could not be created' was said)",
+      noBack.r?.ok === false && noBack.r.code === "tenant_refused" && /the seat was not returned to the former brokerage \(permission denied/.test(String(noBack.r.error)) && /contact support/.test(String(noBack.r.error)) && T("users").find((x) => x.id === A(1))?.brokerage_id === null, noBack.r ?? noBack.threw)
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`)
   console.log(failed === 0 ? "WAVE157_E_PASS" : "WAVE157_E_FAIL")
   if (failed) console.log(`FAILED: ${fails.join(" | ")}`)
