@@ -1,5 +1,4 @@
--- WRITTEN, NOT APPLIED (wave 158, lane 158A). Additive: one new table, its CHECKs, indexes, row security and one trigger. The
--- integrator applies it.
+-- APPLIED LIVE 2026-12-03 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) (wave 158, lane 158A) — applied by the integrator and AWAITING OWNER ACCEPTANCE (additive: one new table, its CHECKs, indexes, row security and one trigger; no existing table, row, policy or storage object changed; the read policy was narrowed before applying; read back the same hour: 22 columns, row security on, 0 rows, 6 CHECKs, 6 indexes, 2 policies, 1 trigger).
 --
 -- m1201 — DEAL MOBILITY CASES (owner, 2026-12: "there are times where the agent can leave with their open deal to their new
 -- brokerage and/or team"; directive W158 §A; W157 §9 #12).

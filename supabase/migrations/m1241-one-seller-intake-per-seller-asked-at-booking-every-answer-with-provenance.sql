@@ -1,5 +1,5 @@
--- WRITTEN, NOT APPLIED (wave 158, lane 158E). The integrator applies it; until then every writer below resolves the refusal
--- (42P01) and says so — a booking is never undone by a missing intake table.
+-- APPLIED LIVE 2026-12-03 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) (wave 158, lane 158E) — applied by the integrator and AWAITING OWNER ACCEPTANCE (additive: one new table with its CHECKs, indexes and row security; the read policy was narrowed to tenant staff before applying; read back: 14 columns, row security on, 0 rows, 5 CHECKs, 4 indexes, 2 policies). Before it was applied every writer below resolved
+-- the refusal (42P01) and said so — a booking is never undone by a missing intake table.
 --
 -- m1241 — ONE SELLER INTAKE PER SELLER, ASKED AT BOOKING, EVERY ANSWER WITH ITS PROVENANCE (owner ruling 2026-12-03: "when making
 -- this listing appointment, one of the questions should be asked if the seller could tell what upgrades they did why owning the

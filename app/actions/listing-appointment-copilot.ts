@@ -694,7 +694,7 @@ export async function issueSellerIntakeLink(params: { appointmentId: string }): 
   if (!r.ok) return { success: false, error: "The seller's questions could not be read right now." }
   if (!r.intake) return { success: false, error: "No intake has been opened for this seller yet." }
   const { data: vr, error: vrErr } = await g.svc.from("valuation_requests").select("id")
-    .eq("brokerage_id", g.brokerageId).eq("contact_id", g.contactId).order("created_at", { ascending: false }).limit(5)
+    .eq("brokerage_id", g.brokerageId).eq("contact_id", g.contactId).order("submitted_at", { ascending: false }).limit(5) // valuation_requests has no created_at; submitted_at is when the seller asked
   if (vrErr) return { success: false, error: "The seller's home-value page could not be found right now." }
   const ids = ((vr ?? []) as Array<{ id: string }>).map((x) => x.id)
   let requestId: string | null = null

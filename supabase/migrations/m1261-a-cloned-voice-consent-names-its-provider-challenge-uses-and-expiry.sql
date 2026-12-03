@@ -1,5 +1,4 @@
--- WRITTEN, NOT APPLIED (wave 158, lane 158G). Additive only: nullable columns and shape CHECKs on one existing table. The
--- integrator applies it; no statement needs the owner's privileged role (no new table, no policy change, no trigger).
+-- APPLIED LIVE 2026-12-03 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) (wave 158, lane 158G) — applied by the integrator and AWAITING OWNER ACCEPTANCE (additive only: 17 nullable columns and 8 shape CHECKs on one existing table that held 0 rows; no new table, no policy change, no trigger; read back: 29 columns, 11 CHECKs, 0 rows).
 --
 -- m1261 — A CLONED-VOICE CONSENT NAMES THE PROVIDER CHALLENGE IT WAS RECORDED UNDER, THE USES ITS OWNER GRANTED, ITS EXPIRY,
 -- WHO THE VOICE BELONGS TO, AND HOW FAR A WITHDRAWAL REACHED (owner ruling 2026-12-03: "both elevenlabs and D-ID, etc. gives

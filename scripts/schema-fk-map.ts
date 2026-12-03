@@ -45,7 +45,7 @@
  * separator: every relname in this schema matches /^[a-z0-9_]+$/.
  *
  * ONLY PAIRS ABOVE ONE ARE STORED. A pair with exactly one FK is unambiguous and is the
- * overwhelming majority (2004 of 2093 pairs) — storing them would be
+ * overwhelming majority (2011 of 2103 pairs) — storing them would be
  * many times the bytes to encode "nothing to see here". An absent key therefore means "one FK or
  * none", i.e. NOT ambiguous. A self-referential pair (a === b) is stored under "t|t" and is
  * included: two self-FKs on one table are ambiguous exactly like two FKs between different
@@ -75,18 +75,18 @@
  * nothing, which the SAFETY PROPERTY above turns into a skipped embed rather than a wrong answer.
  * 3 columns are in that state.
  *
- * MEASURED AT GENERATION: 2208 edges across 773 source tables — one target per
- * (table, column), every ambiguous column excluded and listed separately. 2093 unordered
- * table pairs carry at least one FK; 89
+ * MEASURED AT GENERATION: 2223 edges across 775 source tables — one target per
+ * (table, column), every ambiguous column excluded and listed separately. 2103 unordered
+ * table pairs carry at least one FK; 92
  * carry more than one and are listed below. 25 of the constraints are self-referential.
  * THE PAIR COUNT COUNTS CONSTRAINTS, NOT COLUMNS: a composite FK is ONE relationship to PostgREST
  * however many columns it spans, so counting its unnested rows separately would flag an
  * unambiguous pair as ambiguous.
  *
  * ── PROVENANCE — this file is MACHINE-WRITTEN. Do not hand-edit it. ──────────
- * generated: 2026-11-30
+ * generated: 2026-12-03
  * source: public.live_foreign_keys_json()
- * body-sha256: 123cff7e7d9ad0126230e6b4226f0434dc917913cb791439337c7f380ae1d7c1
+ * body-sha256: 137890fcc27937cbb9a955e96dfbc5219c0ace743e344d51687bd96e42554cba
  *
  * scripts/schema-cache-drift-guard.ts recomputes body-sha256 from the bytes below and compares
  * this file against the LIVE database. A hand-edit fails the first check even with no credentials;
@@ -157,7 +157,7 @@ export const SCHEMA_FK_MAP: Record<string, Record<string, string>> = {
   "agent_state_machine": { "brokerage_id": "brokerages" },
   "agent_step_completions": { "agent_id": "agents", "brokerage_id": "brokerages", "step_id": "onboarding_steps" },
   "agent_tax_profile": { "agent_id": "agents", "brokerage_id": "brokerages" },
-  "agent_voice_consents": { "agent_id": "agents", "brokerage_id": "brokerages", "consented_by_user_id": "users", "revoked_by_user_id": "users" },
+  "agent_voice_consents": { "agent_id": "agents", "brokerage_id": "brokerages", "consented_by_user_id": "users", "revoked_by_user_id": "users", "voice_owner_user_id": "users" },
   "agent_voice_profiles": { "agent_id": "agents", "brokerage_id": "brokerages" },
   "agentic_invocation_log": { "brokerage_id": "brokerages" },
   "agents": { "brokerage_id": "brokerages", "covering_agent_id": "agents", "location_id": "locations", "start_date_source": "contract_signatures", "team_id": "teams", "user_id": "users" },
@@ -367,6 +367,7 @@ export const SCHEMA_FK_MAP: Record<string, Record<string, string>> = {
   "deal_health_factors": { "brokerage_id": "brokerages", "transaction_id": "transactions" },
   "deal_health_scores": { "brokerage_id": "brokerages", "transaction_id": "transactions" },
   "deal_health_snapshots": { "brokerage_id": "brokerages", "transaction_id": "transactions" },
+  "deal_mobility_cases": { "brokerage_id": "brokerages", "created_by_user_id": "users", "source_agent_id": "agents", "source_brokerage_id": "brokerages", "source_transaction_id": "transactions", "subject_user_id": "users", "target_brokerage_id": "brokerages", "target_transaction_id": "transactions", "transfer_request_id": "brokerage_transfer_requests" },
   "deal_team_members": { "brokerage_id": "brokerages", "transaction_id": "transactions" },
   "deconflict_suppression_log": { "brokerage_id": "brokerages", "contact_id": "contacts" },
   "deposits": { "agent_id": "agents", "brokerage_id": "brokerages", "created_by": "users", "transaction_id": "transactions" },
@@ -698,6 +699,7 @@ export const SCHEMA_FK_MAP: Record<string, Record<string, string>> = {
   "script_variations": { "brokerage_id": "brokerages", "created_by": "users", "script_library_id": "video_scripts_library" },
   "scripts": { "brokerage_id": "brokerages", "created_by": "users" },
   "self_heal_events": { "brokerage_id": "brokerages" },
+  "seller_intakes": { "agent_user_id": "users", "brokerage_id": "brokerages", "calendar_event_id": "calendar_events", "contact_id": "contacts", "listing_id": "listings" },
   "seller_share_feed": { "brokerage_id": "brokerages", "contact_id": "contacts", "listing_id": "listings" },
   "seller_stage_coaching": { "brokerage_id": "brokerages" },
   "seller_updates": { "brokerage_id": "brokerages", "contact_id": "contacts", "listing_id": "listings" },
@@ -902,7 +904,7 @@ export const SCHEMA_FK_PAIR_CARDINALITY: Record<string, number> = {
   "agent_commissions|users": 3,
   "agent_mentor_relationships|agents": 2,
   "agent_relationships|agents": 2,
-  "agent_voice_consents|users": 2,
+  "agent_voice_consents|users": 3,
   "agents|commission_adjustments": 3,
   "agents|contract_signatures": 2,
   "agents|embed_widgets": 2,
@@ -922,6 +924,7 @@ export const SCHEMA_FK_PAIR_CARDINALITY: Record<string, number> = {
   "brokerage_required_documents|users": 2,
   "brokerage_transfer_requests|brokerages": 3,
   "brokerage_transfer_requests|users": 2,
+  "brokerages|deal_mobility_cases": 3,
   "brokerages|leads": 2,
   "brokerages|sponsor_conversion_offers": 2,
   "brokerages|users": 2,
@@ -940,6 +943,8 @@ export const SCHEMA_FK_PAIR_CARDINALITY: Record<string, number> = {
   "contacts|users": 6,
   "contract_term_versions|offers": 2,
   "data_subject_requests|users": 3,
+  "deal_mobility_cases|transactions": 2,
+  "deal_mobility_cases|users": 2,
   "direct_mail_campaigns|users": 2,
   "direct_mail_sender_addresses|users": 2,
   "distribution_finals|users": 3,

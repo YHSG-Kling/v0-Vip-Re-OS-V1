@@ -15,12 +15,12 @@
  * sweep filtering lifecycle_stage="active" and status="closed" — neither of which exists — so it
  * matched zero rows on every run since it shipped.
  *
- * MEASURED AT GENERATION: 499 tables, 1006 columns.
+ * MEASURED AT GENERATION: 501 tables, 1016 columns.
  *
  * ── PROVENANCE — this file is MACHINE-WRITTEN. Do not hand-edit it. ──────────
- * generated: 2026-11-30
+ * generated: 2026-12-03
  * source: public.live_check_constraints_json()
- * body-sha256: 2eeb551239e7fa73f88b331a2a96a813bb93139cfb5f9328d1bc7b6d6a8a8fad
+ * body-sha256: cc320b3e00b899eb7ae77cd4152ae4ed5c41937e25dacc03c426b2a1b84ef8c7
  *
  * scripts/schema-cache-drift-guard.ts recomputes body-sha256 from the bytes below and compares
  * this file against the LIVE database. A hand-edit fails the first check even with no credentials;
@@ -177,6 +177,12 @@ export const CHECK_VOCABULARIES: Record<string, Record<string, string[]>> = {
     entity_type: ["contact", "lead", "listing", "transaction"],
   },
   agent_voice_consents: {
+    capture_method: ["attestation_click", "in_app_camera", "in_app_microphone", "provider_hosted"],
+    challenge_kind: ["fixed_statement", "provider_attestation", "provider_generated_challenge"],
+    clone_account: ["platform_account", "voice_owner_own_account"],
+    provider: ["did", "elevenlabs"],
+    provider_product: ["clone_voice", "ivc", "pvc"],
+    provider_verification_status: ["failed", "not_applicable", "pending", "verified"],
     source: ["confirmation", "enrollment"],
     wording_status: ["approved", "pending_owner_counsel_approval"],
   },
@@ -730,6 +736,10 @@ export const CHECK_VOCABULARIES: Record<string, Record<string, string[]>> = {
   },
   deal_health_scores: {
     risk_level: ["at_risk", "critical", "healthy", "watch"],
+  },
+  deal_mobility_cases: {
+    decision: ["held_for_approval", "retain_at_former_brokerage", "split_archived_copy_and_new_active_case", "transfer_as_active"],
+    status: ["awaiting_destination_compliance", "executed", "held", "open", "reconcile_required", "retained"],
   },
   deal_team_members: {
     member_type: ["agent", "inspector", "insurance_provider", "lender", "other", "title"],
@@ -1391,7 +1401,7 @@ export const CHECK_VOCABULARIES: Record<string, Record<string, string[]>> = {
   },
   platform_contract_templates: {
     approval_status: ["approved", "draft"],
-    contract_type: ["privacy_notice", "subscription_agreement"],
+    contract_type: ["consent_wording", "privacy_notice", "subscription_agreement"],
   },
   platform_coupons: {
     applies_to_tier: ["brokerage", "multi_location", "solo_agent", "team"],
@@ -1634,6 +1644,10 @@ export const CHECK_VOCABULARIES: Record<string, Record<string, string[]>> = {
   self_heal_events: {
     domain: ["connector", "data_flow"],
     outcome: ["dismissed", "escalated", "failed", "healed", "resolved"],
+  },
+  seller_intakes: {
+    opened_door: ["agent_calendar", "ai_isa", "cron_safety_net", "portal", "seller_self_booking", "staff"],
+    status: ["closed", "complete", "deferred", "partial", "requested"],
   },
   seller_stage_coaching: {
     persona: ["analytical", "emotional", "indecisive", "investor", "motivated", "skeptical"],

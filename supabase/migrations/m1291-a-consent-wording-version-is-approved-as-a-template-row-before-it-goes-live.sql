@@ -1,4 +1,4 @@
--- WRITTEN, NOT APPLIED (wave 158, lane 158J). The integrator applies it; until then every stored consent wording reads HELD.
+-- APPLIED LIVE 2026-12-03 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) (wave 158, lane 158J) — applied by the integrator and AWAITING OWNER ACCEPTANCE (one CHECK widened on platform_contract_templates, which held 0 rows, to admit consent_wording; read back: the CHECK names subscription_agreement, privacy_notice and consent_wording). No approval row was written: every stored consent wording still reads HELD until the owner records one.
 --
 -- m1291 — A CONSENT WORDING VERSION GOES LIVE ONLY ON A RECORDED APPROVAL OF THAT EXACT TEXT (owner, 2026-12-03: "make sure all
 -- forms have proper legal terms for tcpa, collection of data, etc."; directive W158-12: "The model can draft; it cannot certify

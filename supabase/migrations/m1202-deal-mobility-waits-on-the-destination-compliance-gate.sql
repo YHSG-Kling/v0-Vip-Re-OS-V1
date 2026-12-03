@@ -1,5 +1,4 @@
--- WRITTEN, NOT APPLIED (wave 158, lane 158A follow-up). Additive on m1201: one column, one CHECK widened, one partial index
--- recreated. The integrator applies it AFTER m1201.
+-- APPLIED LIVE 2026-12-03 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) (wave 158, lane 158A follow-up) — applied by the integrator AFTER m1201 and AWAITING OWNER ACCEPTANCE (additive on m1201: one nullable column, one CHECK widened, one partial unique index recreated, on a table holding 0 rows; read back: staged_evidence present, the status CHECK and the index both name awaiting_destination_compliance, 23 columns).
 --
 -- m1202 — A MOVED DEAL EXISTS IN THE DESTINATION ONLY AFTER THE DESTINATION'S CREATION GATE ALLOWED IT.
 --

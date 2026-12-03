@@ -1,7 +1,7 @@
 /**
  * scripts/live-tables.ts
  *
- * EVERY relation the live public schema exposes — 822 of them — as a flat sorted list.
+ * EVERY relation the live public schema exposes — 824 of them — as a flat sorted list.
  *
  * This is the oracle for "does this name exist in the database", which SCHEMA_SNAPSHOT cannot be:
  * that file holds only the tables the code QUERIES and the database HAS (`referenced ∩ live`), so a
@@ -18,9 +18,9 @@
  * it is committed.
  *
  * ── PROVENANCE — this file is MACHINE-WRITTEN. Do not hand-edit it. ──────────
- * generated: 2026-11-30
+ * generated: 2026-12-03
  * source: public.live_schema_json()
- * body-sha256: ecf967f24d2ea8962f7be73874c7c504b8c6a70375374e843fac63b0a390165b
+ * body-sha256: f8b9ac20d5b1357d37a725d7af2d35898a1d7e8773b7ad11c9ad9bba70f8f8cb
  *
  * scripts/schema-cache-drift-guard.ts recomputes body-sha256 from the bytes below and compares
  * this file against the LIVE database. A hand-edit fails the first check even with no credentials;
@@ -310,6 +310,7 @@ export const LIVE_TABLES: readonly string[] = [
   "deal_health_factors",
   "deal_health_scores",
   "deal_health_snapshots",
+  "deal_mobility_cases",
   "deal_team_members",
   "deconflict_suppression_log",
   "deposits",
@@ -668,6 +669,7 @@ export const LIVE_TABLES: readonly string[] = [
   "script_variations",
   "scripts",
   "self_heal_events",
+  "seller_intakes",
   "seller_share_feed",
   "seller_stage_coaching",
   "seller_updates",

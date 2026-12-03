@@ -1922,8 +1922,10 @@ async function executeDealMobility(svc: any, c: DealMobilityCaseRow, g: { facts:
       const { data: open, error: tErr } = await svc.from("tasks").select("title, description, due_date, priority, status").eq("brokerage_id", c.source_brokerage_id).eq("transaction_id", c.source_transaction_id).not("status", "in", `(${TERMINAL_TASK_STATUSES.join(",")})`)
       if (tErr) warnings.push(`open tasks were not copied (${tErr.message})`)
       else if ((open ?? []).length) {
-        const rows = (open as Array<Record<string, unknown>>).map((t) => ({ ...t, brokerage_id: c.target_brokerage_id, transaction_id: newId, assigned_to_agent_id: targetAgentId, source: "deal_mobility", created_at: at, updated_at: at }))
-        const { data: made, error: mErr } = await svc.from("tasks").insert(rows).select("id")
+        // Named apart from the staged DOCUMENT `rows` above (they carry `metadata`; `tasks` has no such column): the schema guard
+        // resolves an inserted variable by NAME within the file, so one shared name made it read this insert as naming tasks.metadata.
+        const taskCopies = (open as Array<Record<string, unknown>>).map((t) => ({ ...t, brokerage_id: c.target_brokerage_id, transaction_id: newId, assigned_to_agent_id: targetAgentId, source: "deal_mobility", created_at: at, updated_at: at }))
+        const { data: made, error: mErr } = await svc.from("tasks").insert(taskCopies).select("id")
         if (mErr) warnings.push(`open tasks were not copied (${mErr.message})`)
         else tasksCopied = (made ?? []).length
       }

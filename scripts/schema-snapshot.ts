@@ -6,7 +6,7 @@
  * the "code references a column the table doesn't have → query silently errors" bug class (which
  * broke buyer matching, lead-magnet capture, and the agents-identity selects) can't come back.
  *
- * COVERAGE: 764 tables — those the code queries AND the live schema has. Tables
+ * COVERAGE: 765 tables — those the code queries AND the live schema has. Tables
  * referenced in code but ABSENT from the live schema (RPC names / phantom tables) go to
  * scripts/schema-drift-unguarded-baseline.json instead, which the guard ratchets.
  *
@@ -15,9 +15,9 @@
  * it is committed.
  *
  * ── PROVENANCE — this file is MACHINE-WRITTEN. Do not hand-edit it. ──────────
- * generated: 2026-11-30
+ * generated: 2026-12-03
  * source: public.live_schema_json()
- * body-sha256: 0931860ca6ebc8d98b97f7f5c31ca161aa1a005546b257937da0a58f20d15cbf
+ * body-sha256: 92a610296e70ea53ff3b867ff64883bb66524b1a01c3b42586316c2b984234e4
  *
  * scripts/schema-cache-drift-guard.ts recomputes body-sha256 from the bytes below and compares
  * this file against the LIVE database. A hand-edit fails the first check even with no credentials;
@@ -81,7 +81,7 @@ export const SCHEMA_SNAPSHOT: Record<string, string[]> = {
   agent_state_machine: ["agent_type", "assigned_agent_id", "brokerage_id", "context", "created_at", "current_state", "ended_at", "entity_id", "entity_type", "escalation_reason", "escalation_urgency", "handoff_reason", "handoff_to", "human_override", "id", "outcome_summary", "priority", "session_id", "started_at", "status", "updated_at"],
   agent_step_completions: ["agent_id", "brokerage_id", "completed", "completed_at", "created_at", "id", "notes", "quiz_score", "step_id", "time_spent_minutes", "updated_at"],
   agent_tax_profile: ["agent_id", "assumption_history", "assumptions", "brokerage_id", "created_at", "estimated_effective_rate", "filing_status", "home_state", "id", "quarterly_payments", "set_aside_percent", "tax_year", "updated_at"],
-  agent_voice_consents: ["agent_id", "brokerage_id", "consent_version", "consented_at", "consented_by_user_id", "created_at", "elevenlabs_voice_id", "id", "revoked_at", "revoked_by_user_id", "source", "wording_status"],
+  agent_voice_consents: ["agent_id", "allowed_uses", "brokerage_id", "capture_method", "challenge_kind", "challenge_language", "challenge_text_shown", "challenge_version", "clone_account", "consent_version", "consented_at", "consented_by_user_id", "created_at", "elevenlabs_voice_id", "expires_at", "id", "provider", "provider_product", "provider_response", "provider_verification_id", "provider_verification_status", "provider_verified_at", "provider_verified_voice_id", "revocation_reach", "revoked_at", "revoked_by_user_id", "source", "voice_owner_user_id", "wording_status"],
   agent_voice_profiles: ["agent_id", "avatar_url", "brokerage_id", "created_at", "default_expression", "did_agent_id", "did_avatar_id", "did_photo_url", "did_video_url", "elevenlabs_voice_id", "expression_intensity", "id", "is_default", "preferred_avatar_provider", "profile_name", "quality_score", "sample_count", "training_status", "updated_at"],
   agentic_invocation_log: ["authorized", "brokerage_id", "caller_via", "capability", "created_at", "decision", "detail", "duration_ms", "error", "id", "kind", "outcome", "verb"],
   agents: ["anniversary_date", "assistant_avatar_id", "assistant_voice_id", "avatar_id", "bio", "brokerage_id", "career_tier", "ce_cycle_end_date", "ce_hours_completed", "ce_hours_required", "commission_split", "conv_ai_agent_id", "coverage_until", "covering_agent_id", "created_at", "default_payment_method_id", "desk_fee", "direct_mail_size_prefs", "eo_insurance_fee", "ethics_completed_at", "ethics_due_date", "fees_autopay_enabled", "gamification_points", "id", "is_active", "languages", "license_expiry", "license_number", "license_state", "listings_active", "location_id", "notification_preferences", "onboarding_status", "phone_mobile", "phone_office", "photo_url", "profile_image_url", "prospect_voice_id", "public_slug", "royalty_percent", "specializations", "start_date", "start_date_source", "stripe_customer_id", "team_id", "technology_fee", "tier_updated_at", "total_sales_lifetime", "transaction_fee", "transactions_ytd", "updated_at", "user_id", "voice_id", "voice_preference", "widget_embed_enabled", "widget_position", "years_experience", "ytd_gci", "ytd_transactions"],
@@ -621,6 +621,7 @@ export const SCHEMA_SNAPSHOT: Record<string, string[]> = {
   script_variations: ["audience_segment", "brokerage_id", "call_to_action", "created_at", "created_by", "id", "is_ab_test", "performance_notes", "script_content", "script_library_id", "updated_at", "variation_goal", "variation_label"],
   scripts: ["brokerage_id", "category", "content", "created_at", "created_by", "id", "status", "title", "updated_at", "visibility"],
   self_heal_events: ["action", "brokerage_id", "created_at", "detail", "domain", "id", "outcome", "subject"],
+  seller_intakes: ["agent_user_id", "answers", "brokerage_id", "calendar_event_id", "contact_id", "created_at", "deferred_at", "id", "listing_id", "opened_door", "requests", "seller_token_hash", "status", "updated_at"],
   seller_share_feed: ["agent_note", "brokerage_id", "contact_id", "created_at", "id", "listing_id", "public_url", "pushed_at", "pushed_by_user_id", "share_messages"],
   seller_stage_coaching: ["ai_generated", "avoid_pitfalls", "brokerage_id", "coaching_body", "coaching_headline", "common_objections", "created_at", "estimated_stage_duration", "generated_by", "id", "listing_stage", "next_action_prompt", "persona", "risk_signals", "seller_needs_now", "success_signals", "suggested_talking_points", "updated_at"],
   seller_updates: ["body", "brokerage_id", "contact_id", "created_at", "id", "listing_id", "subject", "thumbnail_url", "updated_at", "video_url"],
