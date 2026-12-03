@@ -8,7 +8,7 @@ written in a later, sheet-only commit. If that row says NOT MET, this wave is no
 This report covers the directive `WAVE158_OWNER_CORRECTED_PRODUCTION_AND_MARKET_DOMINANCE_DIRECTIVE.md`, its 13-item output
 contract (§7), and the owner's message of 2026-12-03. It stops at Wave 158. No Wave 159 work was started.
 
-**Four things the owner should read first.**
+**Five things the owner should read first.**
 
 1. **Six schema changes are live on the integrator's decision, not the owner's.** m1201, m1202, m1241, m1261, m1291 and
    m1346 were applied to the live database on 2026-12-03 and read back. The owner did not approve them beforehand. They are
@@ -23,6 +23,12 @@ contract (§7), and the owner's message of 2026-12-03. It stops at Wave 158. No 
 4. **One of the owner's sentences was built narrower than it reads.** "Permits and pcs bulletins should be a persons
    signals": a permit reaches a person only through an address match at a stated confidence, and a PCS bulletin never does —
    only the person's own statement. Section 2 says exactly what the code does. Question 26 asks the owner to confirm it.
+5. **The security defect a review found is one of a class, and an audit found worse.** The owner asked for a read-only audit
+   of every door that admits the admin roster by user type. It read 331 files. 381 audited rows have the appointment desk's
+   shape; most can matter only in a tenant with two offices or two teams. Outside that question, twelve defects were
+   confirmed in the code, three of them writes across tenants. **None is fixed.** A security finding is the owner's to decide
+   (questions 32 and 33). Section 9 gives the counts. The audit's files were given to the owner and are not in this
+   repository, because they list the exact steps.
 
 ---
 
@@ -70,8 +76,9 @@ the all-steps sweep and the full serial chain.
 ## 3. What was verified, and how (contract item 8)
 
 The verification that certifies the commit is on the owner sheet. This section records what was run **before this file was
-written**, on the integrated tree, by the integrator. This file was written twice: a first head (`258cc75ba`) was verified
-and pushed, a review of it found three defects, and this version follows their fixes. Both rounds are in the table.
+written**, on the integrated tree, by the integrator. This file was written three times. A first head (`258cc75ba`) was
+verified and pushed, and a review of it found three defects. The fixed head (`6a758f2e7`) was verified and pushed, and a
+second review found two more. This version follows their fixes. All three rounds are in the table.
 
 **Everything in this section is SIMULATED** unless section 6 lists it as live: guards run in memory with counted stubs, on
 fixtures, with no provider call and no customer session.
@@ -87,39 +94,48 @@ fixtures, with no provider call and no customer session.
 | The whole chain, alone on the machine, clean tree | `258cc75ba` | Last line `GUARD_EXIT=0`. Started 2026-12-03 15:18 UTC, finished 16:14 UTC. That commit was then pushed. |
 | The pull request's automated review of that head | `258cc75ba` | **Three defects. All three are real** (section 5, rows 37–39). One is a security defect. Every run above had passed on that commit. |
 | The three lane guards with their new checks, run against the OLD product code | the product code of `258cc75ba` | 158E: 132 passed, 3 failed. 158F: 81 passed, 7 failed. 158M: 90 passed, 5 failed. The new checks fail where the defects were. |
-| Both type-check programs, alone, after the three fixes | the tree committed as `dbbb6afc0` | App program: 0 errors. Scripts program: 0 errors. Not run again after row 40's fixes (three renamed variables, comment text, one generated document); the chain's first step runs both programs on the final commit. |
+| Both type-check programs, alone, after the three fixes | the tree committed as `dbbb6afc0` | App program: 0 errors. Scripts program: 0 errors. Not run separately after row 40's fixes (three renamed variables, comment text, one generated document); the chain's first step ran both on `6a758f2e7`: 0 errors in each. |
 | The same 1,065 steps — fifth run, after the three fixes | `dbbb6afc0` | **4 red** (`check-vocabulary`, `os-coverage-ledger`, `wave156-h-calculators`, `wave156-m`). Three causes, all of them the integrator's own fixes (section 5, row 40). |
 | The same 1,065 steps — sixth run, after those fixes | `4c4a1ecae` | **0 red.** All 1,065 steps exited 0; none was left unreached. |
 | The rendered half of T55 (seven personas at 360 px and by keyboard alone) | `4c4a1ecae`, clean tree, run alone | 67 passed, 0 failed. Appendix F.6 says what it does not run. A first attempt, made beside the sixth run, stopped at 24 checks when the browser could not take a screenshot; that attempt is not a result. |
-| The acceptance ledger (`test:wave158-canaries`) | `4c4a1ecae` (sixth run) | 71 checks passed, 0 failed. 60 of 60 cases found: 58 met, 2 partial (T55, T60), 0 awaiting. |
-| The Wave 156 and Wave 157 acceptance ledgers | `4c4a1ecae` | Wave 156: 30 of 30 canaries, 348 checks passed, 0 failed. Wave 157: 76 passed, 0 failed. `wave157-l`: 95 passed, 0 failed. |
-| The one-sided-pair, orphaned-child and parent/child censuses | `4c4a1ecae` | No new one-sided pair (9 remain on the older wire list). No orphaned child (0 on the wire list). Parent/child graph: 44 passed, 0 failed. No baseline was edited. |
-| The import-budget guard | `4c4a1ecae` | 13 passed, 0 failed. 1,027 app entries; union 5,293 of 5,300; heaviest entry 1,254 of 1,300 (`app/crm/page.tsx`). The review fix added one module; no ceiling was raised. |
+| The whole chain, alone on the machine, clean tree | `6a758f2e7`, the second head that was pushed (`4c4a1ecae` plus this report) | Last line `GUARD_EXIT=0`. Started 2026-12-03 17:35 UTC, finished 18:27 UTC. That commit was then pushed. CI on it ended green: guards runs 47174009489 and 47174024040, both halves; build run 47174024129. |
+| The pull request's automated review of that head | `6a758f2e7` | **Two more defects. Both are real** (section 5, rows 41 and 42). Neither is a security defect. Row 41 was caused by the fix for row 37. The chain and CI had passed on that commit. |
+| The two guards with their new checks, run against the OLD product code | the product code of `6a758f2e7` | 158E: 139 passed, 3 failed. Wave 157's lane C guard: 104 passed, 3 failed. The new checks fail where the defects were. |
+| The same 1,065 steps — seventh run, after those two fixes | `0694970ce` | **0 red.** All 1,065 steps exited 0; none was left unreached. |
+| The rendered half of T55, again | `0694970ce`, clean tree, run alone | 67 passed, 0 failed. |
+| Both type-check programs after rows 41 and 42 | — | Not run separately (three product files and two guards changed). The chain's first step runs both on the final commit. |
+| The acceptance ledger (`test:wave158-canaries`) | `0694970ce` (seventh run) | 71 checks passed, 0 failed. 60 of 60 cases found: 58 met, 2 partial (T55, T60), 0 awaiting. |
+| The Wave 156 and Wave 157 acceptance ledgers | `0694970ce` | Wave 156: 30 of 30 canaries, 348 checks passed, 0 failed. Wave 157: 76 passed, 0 failed. `wave157-l`: 95 passed, 0 failed. |
+| The one-sided-pair, orphaned-child and parent/child censuses | `0694970ce` | No new one-sided pair (9 remain on the older wire list). No orphaned child (0 on the wire list). Parent/child graph: 44 passed, 0 failed. No baseline was edited. |
+| The import-budget guard | `0694970ce` | 13 passed, 0 failed. 1,027 app entries; union 5,293 of 5,300; heaviest entry 1,255 of 1,300 (`app/crm/page.tsx`). The fix for row 41 put one more module in that entry's reach (1,254 before); the union did not move. No ceiling was raised. |
 
-Lane guards on the integrated tree (sixth run, `4c4a1ecae`; passed / failed):
+Lane guards on the integrated tree (seventh run, `0694970ce`; passed / failed):
 
 | 158A | 158B | 158C | 158D | 158E | 158F | 158G | 158H | 158I | 158J | 158K | 158L | 158M | 158N |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 107 / 0 | 148 / 0 | 66 / 0 | 95 / 0 | 135 / 0 | 88 / 0 | 75 / 0 | 111 / 0 | 59 / 0 | 103 / 0 | 74 / 0 | 55 / 0 | 95 / 0 | 51 / 0 |
+| 107 / 0 | 148 / 0 | 66 / 0 | 95 / 0 | 142 / 0 | 88 / 0 | 75 / 0 | 111 / 0 | 59 / 0 | 103 / 0 | 74 / 0 | 55 / 0 | 95 / 0 | 51 / 0 |
 
 Lane 158P has no guard of its own; the import-budget guard above is its proof. These counts differ from the lanes' own final
 counts in Appendix B wherever integration added or merged checks (Appendix H, row 22). 158E, 158F and 158M also carry the
-checks added for the three review findings (11, 11 and 5 checks).
+checks added for the first review's findings (11, 11 and 5 checks). 158E carries seven more for row 41. Wave 157's lane C
+guard carries four more for row 42 (107 passed, 0 failed in the seventh run).
 
 **What these runs do not show.** A guard that passes proves its own checks, in memory. None of them signed in, called a
 provider, sent anything or read row security with two sessions. A type-check that passes proves the types agree; it does not
 run anything. **The review is the measure of that:** every step, the whole chain and both type-check programs had passed on
 `258cc75ba`, and a reader of the diff still found three defects, one of them a security defect. Each guard had driven the
-appointment desk as the appointment's own agent, so no guard could see what another office's broker was allowed. The fixed
-head has not had a second review at the time of writing; what one finds is not in this report.
+appointment desk as the appointment's own agent, so no guard could see what another office's broker was allowed. **It then
+happened again.** The fixed head, `6a758f2e7`, passed every step, the chain and CI, and a second review found two more
+defects, one of them made by the fix for the first. The guards written for that fix had booked every appointment the same
+way, with the agent in the one column the fix read. What a third review of this head finds is not in this report.
 
-The sixth run was of `4c4a1ecae`; the commit that carries this report adds this file to it (and any generated document that this
-file changes). After this file is added the whole chain is run alone on that commit. Its result cannot be quoted here,
+The seventh run was of `0694970ce`; the commit that carries this report adds this file, three rows on the owner sheet and
+any generated document they change. After this file is added the whole chain is run alone on that commit. Its result cannot be quoted here,
 because this file is part of the commit it judges. It is on the owner sheet (`WAVE158-OWNER-ACTION-SHEET.md`), beside the
 CODE GREEN row.
 
 Rules that were kept: no assertion was lowered to turn a guard green; no import budget was raised (the union of app-reachable
-modules is 5,293 and the heaviest entry reaches 1,254, under ceilings of 5,300 and 1,300); no test was skipped or disabled; the two type-check programs and
+modules is 5,293 and the heaviest entry reaches 1,255, under ceilings of 5,300 and 1,300); no test was skipped or disabled; the two type-check programs and
 the chain never ran beside another heavy job.
 
 ## 4. The five release states (contract item 11)
@@ -135,9 +151,10 @@ the chain never ran beside another heavy job.
 ## 5. Defects found at integration, after the lanes reported green
 
 Each lane reported its own guard green. Rows 1–36 were found only when the lanes met each other, the whole chain, or the
-type-checker. Rows 20, 28, 33 and 40 are the integrator's own mistakes and say so. **Rows 37–39 were found by none of those.**
-The pull request's automated review found them after the first head had passed every step, the whole chain and both
-type-check programs, and had been pushed. Row 37 is a security defect.
+type-checker. Rows 20, 28, 33, 40 and 41 are the integrator's own mistakes and say so. **Rows 37–39, 41 and 42 were found by
+none of those.** The pull request's automated review found rows 37–39 after the first head had passed every step, the whole
+chain and both type-check programs, and had been pushed. Row 37 is a security defect. A second review, of the fixed head,
+found rows 41 and 42; row 41 was caused by the fix for row 37.
 
 | # | Found by | What was wrong | What was done |
 |---|---|---|---|
@@ -181,6 +198,8 @@ type-check programs, and had been pushed. Row 37 is a security defect.
 | 38 | the same review | The executed-agreement column list this wave introduced (lane F) named the rate and fee columns only. The commission resolver reads absent concession columns as "no concession". So every seller net sheet that read through the list charged the full commission on an agreement that grants a discount — a defect an earlier wave had already fixed once. While fixing it the integrator found a second door with the same result: the CMA tab's three agreement reads selected a concession's amount without its unit, so that tab printed the full commission beside its own "Adjustment applies" badge. | The list names the four concession columns, so no door can leave them out. A dollar concession is kept as dollars and taken off at each price a sheet prices, not stretched as a rate. A concession that cannot be priced is said, on the label and in the sheet's refusals; it is never silent. The three CMA reads select the unit. |
 | 39 | the same review | The closing-gift expense sweep (lane M) read one unordered page of 200 gifts and set the booked ones aside afterwards. Once 200 booked gifts filled that page, an unbooked gift outside it was never reached, on any run. | The sweep walks the whole window by cursor, in id order. One run is bounded by pages read (25) and re-books attempted (200). A scan a bound ended early says so, and the cron records that run as incomplete, not clean. |
 | 40 | every chain step run once on the commit that fixed rows 37–39 (`dbbb6afc0`): 4 red | **The integrator's own fixes caused all four.** (a) The rewritten gift sweep named its page `data` and `rows`. Elsewhere in that file those names hold other tables' rows, and the vocabulary census follows a name through the whole file, so it judged gift statuses against another table's allowed values. (b) The concession fix added lines to two files, so fifteen citations that name code at a file and line pointed at the wrong line (eleven in code comments, four in documents). A guard checks some of them and failed; the rest were found by search. (c) A generated coverage document counted one file fewer than the tree now holds (two guards read it). | (a) The variables are named for what they hold; the same file already records this collision once. No baseline was edited. (b) Each of the fifteen was right on the first pushed head; each was corrected against the code. Citations that were already wrong on the first pushed head were left as found. (c) Regenerated. All four steps were then re-run green, and every step was run again on the result. |
+| 41 | a second automated review, of the fixed head (`6a758f2e7`); confirmed in the code by the integrator before anything was changed | **The fix for row 37 caused it.** The appointment desk's new reach rule asked "whose appointment is this?" of one column. A listing appointment booked without a listing (the CRM's consultation scheduler, or the seller's own booking) leaves that column empty and names the agent in the booking's details. The prep chain already read both places, so it put the right agent on the presentation, while the desk refused that same agent their own appointment. | The desk asks the one resolver the chain asks. It now lives in `lib/auth/agent-work-oversight.ts`; the chain's copy is deleted, with a tombstone naming the survivor. An appointment that names no agent anywhere is nobody's, and only a tenant-wide seat opens it. An agent id from another tenant resolves to nobody. A read that fails refuses. The booking door was left as it was. Seven new checks; three of them fail on the old code. |
+| 42 | the same review | Connecting a social account again after its login had expired, and choosing the same Page, refreshed the stored token and left the old expiry date beside it. The posting gate reads that date, so the account still read as expired after a successful reconnect. The code is Wave 157's (lane C); it was found now. | The expiry travels with the token: the row takes the new login's expiry, or none when the provider gave none. Four new checks; three of them fail on the old code. |
 
 ## 6. Live versus simulated (contract item 9)
 
@@ -267,7 +286,9 @@ None of these was decided by the integrator. Each is held at its safe default.
 | 28 | The one-reel-per-presentation rule is a read-then-insert with no unique index, so two bookings in the same second could queue two reels. | no index | add a partial unique index in an owner-reviewed migration |
 | 29 | The do-not-contact list records which brokerage an opt-out came through. m1346 made that a foreign key with `ON DELETE SET NULL`: if a brokerage is ever removed, the opt-out stays and its origin is forgotten. Is that the rule the owner wants? | applied that way, 0 rows | keep it if "the opt-out must outlive the brokerage" matters most. If the origin must be kept as evidence even after a brokerage is removed, roll m1346 back (one statement) and rule that this column carries no key; the integrator then records that ruling in the census. `RESTRICT` and `CASCADE` are both worse: one blocks removing a brokerage, the other deletes opt-outs. |
 | 30 | A voice consent stores six evidence fields nothing shows: the words shown to the speaker, the language, how it was captured, and the provider's verification id, answer and time. | stored, never displayed | add them to the consent record a compliance officer can open; next wave |
-| 31 | **A security decision.** The review found that the appointment desk let a team lead reach another team's appointments and an office broker another office's (section 5, row 37). It is fixed with this rule: a team lead reaches the teams they lead; a broker or admin their office scope; the tenant owner the whole tenant; a compliance officer the whole tenant, able to correct a seller's answers as before. Is that the rule? And should the other doors that admit the admin roster by user type be read for the same shape (section 9)? | the rule is in force; the other doors are unread | accept the rule; make reading the other 101 files the first item of the next work; say whether a compliance officer should read a seller's answers but not correct them |
+| 31 | **A security decision.** The first review found that the appointment desk let a team lead reach another team's appointments and an office broker another office's (section 5, row 37). It is fixed with this rule: a team lead reaches the teams they lead; a broker or admin their office scope; the tenant owner the whole tenant; a compliance officer the whole tenant, able to correct a seller's answers as before. Is that the rule? | the rule is in force at the appointment desk | accept the rule; say whether a compliance officer should read a seller's answers but not correct them |
+| 32 | **A security decision.** The audit confirmed twelve defects that are not about team or office reach (section 9). Three are writes across tenants, two are reads across tenants, and one hands the brokerage's net to any signed-in member. Which are fixed, and in what order? | nothing was changed; every one is open | fix the three cross-tenant writes and the two cross-tenant reads first, then the money doors with no role check; each fix with a positive and a negative control |
+| 33 | **Rulings the audit's 381 candidate rows wait on.** (a) Are the brokerage's books kept per office, or tenant-wide by every finance admin (90 rows)? (b) Is the support desk tenant-wide (5 rows)? (c) Two rules decide who may work a deal: the one from lane 158A asks the office, the stage machine's does not (26 rows). Which is the rule? (d) Are routing rules, lead territories and training modules a team's records or the tenant's configuration? (e) Several doors admit any agent on any contact or deal in the tenant (at least 20 rows). Is that meant? | no door was changed | (a) tenant-wide, as the row-security policy m472 already is; (b) tenant-wide; (c) the rule that asks the office, everywhere; (d) the team's records; (e) no: own work, or the reach rule. Then the remaining candidates are fixed cluster by cluster, each row confirmed as it is fixed |
 
 ## 9. What is not done
 
@@ -280,19 +301,38 @@ None of these was decided by the integrator. Each is held at its safe default.
   as not fully knowable, so it can no longer see those six columns either — a blind spot, stated here.
 - A skip-to-content link; an agent-side view of their own deal-move cases; the eight route-family merges.
 - Three offer-comparison calculators are still separate.
-- **A second review of the fixed head.** The review that found rows 37–39 read the first pushed head. Nothing has reviewed the
-  fixes at the time of writing.
-- The appointment desk's reach rule (row 37) was added to the three doors of one file. Other doors that admit the admin roster
-  by user type were not read for the same shape. Counted on the fixed tree: 119 files under `app/` and `lib/` name the roster;
-  18 of them also name a scope rule; the other 101 were not read. Many of those are tenant-wide by design (settings, billing).
-  A count of names is not an audit, and it is not a finding either way.
+- **A third review.** Two reviews each found real defects in a head that had passed everything (rows 37–39, then 41 and
+  42). Nothing has reviewed this head at the time of writing.
+- **The audit's findings are not fixed.** The owner asked for a read-only audit of the doors that admit the admin roster by
+  user type, and it was done on 2026-12-03 on `0694970ce`. Nothing was run and no door was changed.
+  - *A correction.* The earlier version of this report said 119 files name the roster and 101 were unread. That count used
+    one spelling. By every spelling, 483 files under `app/` and `lib/` name an admin type. The audit read 331 of them: the
+    221 doors that also use the service client, and 110 files under `lib/` that carry a gate. The other 152 use only a
+    session client, are client components, or name the type without gating on it; they were not read.
+  - *The reach question.* 1,346 rows were written, one per door or gate. 381 are candidates: the door admits by user type,
+    then acts on one agent's, team's or office's record with the tenant as its only filter. In 225 a team lead reaches
+    another team; in 156 only an office broker reaches another office. 228 change something. 95 of the 381 wait on a ruling
+    (question 33). The integrator read a random sample of 28 against the code and all 28 were as described; that does not
+    prove the other 353.
+  - *Outside the question.* Twelve defects were confirmed in the code by the integrator: three writes across tenants (an
+    approve-and-send of another brokerage's client message, a payout hold, a review flag), two reads across tenants, the
+    brokerage's net shown to any signed-in member, an approvals route that treats every seat not typed `agent` as
+    tenant-wide, a tenant check skipped when the approver has no brokerage, an authority read from the request, a principal
+    check that fails open, a gate on seller offers that admits any member, and four reads by id with no tenant filter.
+    More were reported by the auditors and not read by the integrator.
+  - *Reach today.* On 2026-12-03 the live database held 2 tenants and none with two active offices, so the cross-office
+    rows can reach nobody yet. The cross-tenant items need only two tenants.
+  - *What the audit did not read.* Row security (123 rows end there). Doors that name no admin type. Large files under
+    `lib/` beyond their gates.
 - A compliance officer keeps tenant-wide reach at the appointment desk, as on the contact gate, and can still correct a
   seller's answers there. Whether that seat should only read them is the owner's call; nothing was changed.
 - The offer page takes the signed commission as one rate at the offer's price. A concession that cannot be priced is said
   wherever the commission's label is printed; that page prints only the number.
 - The gift-expense sweep reads at most 25 pages of 200 gifts and attempts at most 200 re-books in one run. Past either bound
   it reports the run incomplete; it does not finish the window in that run.
-- The journeys script failed once in six runs with no explanation found. It passed the other five, including the final run at `315f18e63` (Appendix F.6). It is not a chain step.
+- The journeys script failed once in eight runs with no explanation found. It passed the other seven, including the runs at
+  `4c4a1ecae` and `0694970ce` (Appendix F.6 describes the run). One more attempt, made beside another job, stopped early and
+  is not counted. It is not a chain step.
 - Storage policies, seed accounts, contracts and counsel text: steps 1–9 of the owner sheet, the owner's.
 
 ## 10. Next steps, with risk and estimated cost (contract item 13)
@@ -310,7 +350,7 @@ Costs are list prices read on 2026-12-03. "None" means no vendor spend; the owne
 | Activate D-ID voice consent for one agent | owner | low; one gate; consent recorded first | not verified — D-ID's price page was not reachable |
 | Contract a print and mail provider for the box kit | owner | low; nothing ships without a carrier receipt | Lob postcards from $0.615 each, letters from $0.628; plans from $0 to $550 a month |
 | Server-side video renders | owner | low | Remotion Automators license, $0.01 a render with a $100 monthly minimum, plus hosting |
-| Read the other doors that admit the admin roster by user type for the shape of section 5, row 37 | integrator, on the owner's word | not known: the same defect may or may not exist elsewhere; 101 files are unread | none |
+| Decide the audit's findings (questions 32 and 33), then fix them | owner decides; integrator fixes on the owner's word | high if left for the cross-tenant items: they need only two tenants, and the live database held two on 2026-12-03. The cross-office rows wait for the first multi-office tenant | none |
 | Next-wave code: the invite-as-move door, the skip link, the agent's deal-move view, the meeting-document defects, the net-sheet explanation gate | integrator, on the owner's word | low | none |
 | Public release | owner only | — | — |
 
@@ -321,7 +361,8 @@ Costs are list prices read on 2026-12-03. "None" means no vendor spend; the owne
 activation, customer communications, production deployment and public launch. The integrator applied six additive migrations
 without the owner's prior approval (section 6); none of them needed the owner's privileged role, and each waits for the
 owner's acceptance. Nothing else on that list was done. The security defect the review found (section 5, row 37) is fixed in
-the code, and it stays open until the owner decides question 31.
+the code, and it stays open until the owner decides question 31. The audit's findings (section 9) are not fixed; they wait
+for questions 32 and 33.
 
 ---
 
@@ -1153,7 +1194,7 @@ Each row quotes or states both sides and names the files. Nothing here is resolv
 | 6 | Permits and PCS as person signals | Owner ruling quoted by 158B: "permits and pcs bulletins should be a persons signals" | Directive W158-03 and 158B's code: a permit is a property signal (T31) and becomes a person signal only on a link of at least 0.85; a PCS bulletin is a topic (T32) | `W/reports/158B.md`, `W/DIRECTIVE.md` | Built as the directive states it. Carried to the owner as question 26 of the main report and as a row on the owner sheet. |
 | 7 | provider-cost-routing assertion | 158B moved it from at least 3 to at least 2 | 158B later moved it back to at least 3 | `W/reports/158B.md` | Final: at least 3. |
 | 8 | RentCast MCP and Versium tiers | Directive: the RentCast MCP is docs-only; the directive lists Versium tiers | Evidence file: with a key the RentCast MCP "executes billed requests"; the directive's Versium tiers are incomplete (10k $450, 60k $2,000 and annual $5,000 / 250k are missing) | `W/DIRECTIVE.md`, `docs/operations/WAVE158-PROVIDER-EVIDENCE.md` | The evidence file is dated 2026-12-03. |
-| 9 | Import budget figures | 158C: union 5296, crm 1282 | 158P: union 5289, crm 1252 after six cuts; later values seen: 5290 / 1253 / 1254 | `W/reports/158C.md`, `W/reports/158P.md` | Different bases; the union target of ≤5270 is not met. Last measured by the integrator on the tree that carries this report: union 5,292, heaviest entry 1,254 (`app/crm/page.tsx`). The ceilings (5,300 and 1,300) were not raised. |
+| 9 | Import budget figures | 158C: union 5296, crm 1282 | 158P: union 5289, crm 1252 after six cuts; later values seen: 5290 / 1253 / 1254 / 1255 | `W/reports/158C.md`, `W/reports/158P.md` | Different bases; the union target of ≤5270 is not met. Last measured by the integrator on the tree that carries this report: union 5,293, heaviest entry 1,255 (`app/crm/page.tsx`). The ceilings (5,300 and 1,300) were not raised. |
 | 10 | wave156-canaries | 158F: C14 restated, 348/0 | 158B: wave156-canaries 345/2 | `W/reports/158F.md`, `W/reports/158B.md` | Different trees; which tree each ran on is not stated beside the counts. |
 | 11 | #5 source commit | 158M ledger: #5 closed at `03f00a9c2` | That commit was not merged into 158M's own branch when checked; the ledger says it was merged at `0fcae68a6` and the cited line re-read on the merged tree | `docs/operations/WAVE158-EXCEPTION-LEDGER.md:136` | Explained in the ledger. |
 | 12 | T56 status | 158J first: T56 "ALREADY TRUE" | 158J follow-up found defects: URL query strings and IP address were stored; fixed by `privacySafeVisitUrl` | `W/reports/158J.md` | Corrected by 158J. |
