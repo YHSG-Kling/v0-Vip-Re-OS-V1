@@ -591,7 +591,7 @@ export function resolveAgreedCommission(args: {
 
 // TOMBSTONE (wave 158, integration) — `resolveClosingCosts` (entered figure → the brokerage's configured percent → the regional
 // band midpoint → ask), its result type `ResolvedClosingCosts` and `BROKERAGE_SETTINGS_UNSET_CLOSING_PERCENT` stood here; after
-// lane 158F no product code called it (only a guard). SURVIVOR: lib/offers/net-sheet-calc.ts:825 buildSellerNetOptions — an
+// lane 158F no product code called it (only a guard). SURVIVOR: lib/offers/net-sheet-calc.ts:869 buildSellerNetOptions — an
 // entered figure is `known.closingCosts` (finite, ≥ 0, a named source, a dated quote) and is printed with that source; with none,
 // owner's title / settlement / recording are each NOT PROVIDED with what to ask for, and every total is labelled BEFORE them. The
 // brokerage-percent and regional-band tiers are gone from the seller net sheet by the owner's wave-158 ruling (no invented closing

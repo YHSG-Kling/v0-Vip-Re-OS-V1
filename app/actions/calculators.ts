@@ -611,7 +611,7 @@ Determine if this is a good investment:
 
 // TOMBSTONE (wave 156, lane 156H, round 2) — `estimateMovingCosts` stood here: an invented dollar table per home size (movers
 // $800–$4,000, boxes, truck, $150 storage, $200 utilities, $300 cleaning, $500 contingency) × an invented 1.5 "distance multiplier",
-// shown to a client as their moving costs. SURVIVOR: lib/calculators/engine.ts:731 runCalculator("relocation_budget", …) — the
+// shown to a client as their moving costs. SURVIVOR: lib/calculators/engine.ts:733 runCalculator("relocation_budget", …) — the
 // person's own quotes, "Enter a value" when none is given — run in the browser by its one caller,
 // app/portal/[contactId]/resources/portal-financial-tools.tsx, which still saves the result through saveCalculatorResult below.
 
@@ -1260,7 +1260,7 @@ export async function calculatePropertyPayment(input: {
 // 2.5% closing costs, 1% maintenance and $250 utilities nobody entered) and `calculateRentVsBuy` (3% appreciation, 3% rent
 // growth, 1.25% tax, 1% maintenance, $150 insurance, 2.5% closing, a 7% "opportunity" return and a 25% tax bracket, plus the
 // caller-named brokerage's commission split as the selling cost) stood here. SURVIVOR: runCalculatorTool at app/actions/calculators.ts:1256, which runs
-// lib/calculators/engine.ts:575 / :601 runCalculator for "affordability_range" / "buy_vs_rent" (and every other public calculator) on the
+// lib/calculators/engine.ts:577 / :603 runCalculator for "affordability_range" / "buy_vs_rent" (and every other public calculator) on the
 // person's OWN figures and keeps the anonymous usage row + the signed-in receipt these two filed. Callers moved:
 // app/dashboard/calculators/calculators-client.tsx, app/dashboard/ai-tools/ai-tools-client.tsx; the AI tools hub's affordability
 // tool runs the engine directly (app/actions/ai-tools-hub.ts runAffordabilityTool).

@@ -234,7 +234,7 @@ export async function generateNetSheet(input: NetSheetInput): Promise<NetSheetRe
       console.error("[net-sheet] seller.net_sheet.started NOT recorded:", nsStartError.message)
     }
 
-    // Calculate scenarios — every one through THE ONE producer (lib/offers/net-sheet-calc.ts:825 buildSellerNetOptions).
+    // Calculate scenarios — every one through THE ONE producer (lib/offers/net-sheet-calc.ts:869 buildSellerNetOptions).
     // Commission: the EXECUTED agreement, else the rate the agent typed LABELLED an example, else not provided. Price points: the
     // primary (and alternate) price the agent named, then the CMA's own low / recommended / high, else labelled illustrations of
     // the typed price (sellerNetPricePoints) — never an unlabelled ±5%.
@@ -325,7 +325,7 @@ export async function generateNetSheet(input: NetSheetInput): Promise<NetSheetRe
  * TOMBSTONE (wave 156, lane 156H, round 4) — lib/cma/net-sheet-math.ts (computeNetSheetScenario) is DELETED.
  * TOMBSTONE (wave 158, 158F follow-up) — this delegated to lib/calculators/engine.ts sellerNetScenario with a tiered closing cost
  * (entered → the brokerage's configured percent → the regional band midpoint), `?? 0` for a payoff nobody gave, and ±5%
- * "Conservative" / "Optimistic" multipliers. SURVIVOR: lib/offers/net-sheet-calc.ts:825 buildSellerNetOptions (+ sellerNetPricePoints).
+ * "Conservative" / "Optimistic" multipliers. SURVIVOR: lib/offers/net-sheet-calc.ts:869 buildSellerNetOptions (+ sellerNetPricePoints).
  */
 function calculateScenario(
   scenarioName: string,

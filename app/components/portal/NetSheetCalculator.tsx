@@ -5,7 +5,7 @@
 // to 4–7%), a flat 2% closing-cost fallback, and prorations added straight into the net.
 // WAVE 158 (158F follow-up) — ONE PRODUCER. TOMBSTONE: runCalculator("seller_net_sheet") fed with the regional band's MIDPOINT as
 // the closing cost, a mortgage payoff the page hardcoded to 0, and unlabelled "5% below / over ask" multipliers. SURVIVOR:
-// lib/offers/net-sheet-calc.ts:825 buildSellerNetOptions and its vocabulary — the commission is the figure the seller types (labelled
+// lib/offers/net-sheet-calc.ts:869 buildSellerNetOptions and its vocabulary — the commission is the figure the seller types (labelled
 // an example, not an agreed rate), the closing cost is the seller's quote (the band is a cited REFERENCE range, never added), a
 // blank payoff is NOT PROVIDED and the total says BEFORE it (sellerProceedsLabel), and the quick prices are labelled
 // illustrations of the list price (sellerNetPricePoints).

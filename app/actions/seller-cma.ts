@@ -643,7 +643,7 @@ export async function saveNetSheet(params: {
   //      is a signed term — anything else the agent types is labelled an example.
   // WAVE 158 (158F follow-up) — ONE PRODUCER. TOMBSTONE: sellerNetScenario at a "Quick Sale (−5%)" / "Premium (+5%)" multiplier,
   // with the listing record's rate and an UNEXECUTED agreement read as the agreed commission, a regional band MIDPOINT priced as the
-  // closing cost, and `?? 0` for a payoff nobody gave. SURVIVOR: lib/offers/net-sheet-calc.ts:825 buildSellerNetOptions — the EXECUTED
+  // closing cost, and `?? 0` for a payoff nobody gave. SURVIVOR: lib/offers/net-sheet-calc.ts:869 buildSellerNetOptions — the EXECUTED
   // agreement on this listing, else the rate the agent typed LABELLED an example; closing costs only as the agent's quote (the band
   // is a reference range, never added); a blank payoff stays NOT PROVIDED and the total says BEFORE it; the price points are the
   // CMA's own low / recommended / high, else labelled illustrations of the typed price (sellerNetPricePoints).

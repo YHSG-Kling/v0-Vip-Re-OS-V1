@@ -780,14 +780,14 @@ export function calculatorSpec(kind: string): CalculatorSpec | null {
 }
 
 // TOMBSTONE (wave 158, 158F follow-up): `scenarioPrice(base, offsetPct)` stood here — an unlabelled ±5% multiplier that four seller
-// surfaces printed as "Quick Sale" / "Premium" / "Conservative" / "Optimistic". SURVIVOR: lib/offers/net-sheet-calc.ts:789
+// surfaces printed as "Quick Sale" / "Premium" / "Conservative" / "Optimistic". SURVIVOR: lib/offers/net-sheet-calc.ts:833
 // sellerNetPricePoints — the CMA's own low / recommended / high where the range exists, else ±5% of the typed price LABELLED an
 // illustration of that price.
 
 // TOMBSTONE (wave 158, integration) — `sellerNetScenario` (with its `SellerNetScenario` / `SellerNetScenarioInput` shape, merged here
 // from lib/cma/net-sheet-math.ts in 156H round 4) stood here: a named-scenario adapter over runCalculator("seller_net_sheet"). After
 // lane 158F every seller net-sheet surface calls the one producer directly and no product code called this (only guards and a
-// canary). SURVIVOR: lib/offers/net-sheet-calc.ts:825 buildSellerNetOptions — for the same facts it prints each provided line with
+// canary). SURVIVOR: lib/offers/net-sheet-calc.ts:869 buildSellerNetOptions — for the same facts it prints each provided line with
 // its source (a credit to the seller adds, a fee / prorated tax / seller concession deducts), and a figure nobody gave (commission,
 // closing quote, payoff) is NOT PROVIDED with an ask and the total is labelled BEFORE it, never $0. The engine's own front door
 // (runCalculator above) still refuses a missing commission or title quote with a null net and keeps internal terms out of a public

@@ -109,10 +109,10 @@ Lane 158M's code SHAs:
 
 - **Root cause:** Several net-sheet surfaces filled unknown costs with hardcoded rates and a payoff of 0.
 - **User consequence:** A seller could read an estimate as their net.
-- **Code:** `lib/offers/net-sheet-calc.ts:825` `buildSellerNetOptions` is the one producer of a seller's net figure. The
+- **Code:** `lib/offers/net-sheet-calc.ts:869` `buildSellerNetOptions` is the one producer of a seller's net figure. The
   pre-listing, offer, calculator and equity surfaces moved onto it in `884706b15`. The three surfaces that were still open
   moved in the follow-up: the CMA net-sheet tab (`app/dashboard/listings/[id]/cma/tabs/net-sheet-tab.tsx`),
-  `app/actions/seller-cma.ts:684` and the portal calculator (`app/components/portal/NetSheetCalculator.tsx:72`).
+  `app/actions/seller-cma.ts:686` and the portal calculator (`app/components/portal/NetSheetCalculator.tsx:72`).
 - **SHA:** `884706b15`, follow-up `dd0715ab6`.
 - **Positive proof:** test:wave158-f §E: a payoff typed as 0 is honoured, and the executed agreement's rate prices the deal
   once.

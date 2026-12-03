@@ -29,7 +29,7 @@ import { deriveNetSheetClosingCostSection } from "@/lib/offers/seller-closing-co
 import { REGIONAL_CONVENTION_CITATION } from "@/lib/offers/regional-closing-costs"
 // WAVE 158 (158F follow-up) — ONE PRODUCER. TOMBSTONE: this tab priced its sheet through sellerNetScenario with a ±5% "Quick Sale" /
 // "Premium" multiplier, the regional band's MIDPOINT as the closing cost, a draft agreement's rate as the agreed commission, and
-// `Number(payoff) || 0`. SURVIVOR: lib/offers/net-sheet-calc.ts:825 buildSellerNetOptions + its vocabulary (SettlementFigure,
+// `Number(payoff) || 0`. SURVIVOR: lib/offers/net-sheet-calc.ts:869 buildSellerNetOptions + its vocabulary (SettlementFigure,
 // settlementFigureText, sellerProceedsLabel via proceedsLabel, sellerNetPricePoints, REGIONAL_BAND_REFERENCE_NOTE).
 import {
   buildSellerNetOptions, resolveSellerCommissionTerm, signedCommissionFromAgreement, sellerNetPricePoints, settlementFigureText,

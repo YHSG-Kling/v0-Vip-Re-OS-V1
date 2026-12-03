@@ -697,12 +697,15 @@ export async function sweepUnbookedClosingGiftExpenses(svc: Svc, opts: { limit?:
   for (let page = 0; ; page++) {
     if (page >= maxPages) return { scanned, results, readRefused: null, truncated: `the scan stopped after ${maxPages} page(s) of ${pageSize} — any closing gift later in the window was not looked at this run` }
     const window = svc.from("client_gifts").select("id, brokerage_id, actual_cost").eq("source", CLOSING_GIFT_SOURCE).in("status", BOOKABLE_GIFT_STATUSES).gte("updated_at", since)
-    const { data, error } = await (after ? window.gt("id", after) : window).order("id", { ascending: true }).limit(pageSize)
-    if (error) return { scanned, results, readRefused: error.message, truncated: null }
-    const rows = (data ?? []) as Array<{ id: string; brokerage_id: string; actual_cost: number | null }>
-    if (rows.length === 0) break
-    after = rows[rows.length - 1].id
-    const gifts = rows.filter((x) => Number(x.actual_cost ?? 0) > 0)
+    // Named for what they are. `data` and `rows` are other tables' rows elsewhere in this file (a transaction_tasks insert, a
+    // client_gifts read), and the vocabulary census tracks a name across the whole file: a shared name made it judge gift
+    // statuses against the transaction_tasks CHECK (test:check-vocabulary) — the collision `dealRow` above records.
+    const { data: giftPage, error: pageErr } = await (after ? window.gt("id", after) : window).order("id", { ascending: true }).limit(pageSize)
+    if (pageErr) return { scanned, results, readRefused: pageErr.message, truncated: null }
+    const pageGifts = (giftPage ?? []) as Array<{ id: string; brokerage_id: string; actual_cost: number | null }>
+    if (pageGifts.length === 0) break
+    after = pageGifts[pageGifts.length - 1].id
+    const gifts = pageGifts.filter((x) => Number(x.actual_cost ?? 0) > 0)
     scanned += gifts.length
     if (gifts.length > 0) {
       const { data: done, error: dErr } = await svc.from("agent_action_ledger").select("idempotency_key").in("idempotency_key", gifts.map((x) => `closing-gift-expense:${x.id}`)).eq("status", "executed")
@@ -714,7 +717,7 @@ export async function sweepUnbookedClosingGiftExpenses(svc: Svc, opts: { limit?:
         results.push(await reconcileClosingGiftExpense(svc, { brokerageId: x.brokerage_id, giftId: x.id }))
       }
     }
-    if (rows.length < pageSize) break
+    if (pageGifts.length < pageSize) break
   }
   return { scanned, results, readRefused: null, truncated: null }
 }
