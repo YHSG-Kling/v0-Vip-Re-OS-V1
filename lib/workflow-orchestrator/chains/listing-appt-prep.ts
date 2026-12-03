@@ -720,12 +720,13 @@ export const listingApptPrepChain: WorkflowChain = {
         // NO MAILED PROVIDER CALL WITHOUT THE TENANT'S SPEND SETTINGS (ruling 7): the kit is bought only when the tenant switched it
         // on with a per-kit ceiling that covers the pieces. Read before the address, the templates or any provider. The digital
         // funnel and the printable materials are untouched by a "no".
+        const { DIRECT_MAIL_PIECE_COST_USD } = await import("@/lib/vendor-governance/cost-normalizer")
+        const kitCost = DIRECT_MAIL_PIECE_COST_USD.letter + DIRECT_MAIL_PIECE_COST_USD.postcard
+        // Hoisted (WAVE 158, 158H): the same policy read decides the optional box kit below — one read, one setting.
+        const { policy: presellPolicy, source: policySource } = await loadPresellPolicy(createServiceClient(), ctx.brokerageId)
         {
-          const { DIRECT_MAIL_PIECE_COST_USD } = await import("@/lib/vendor-governance/cost-normalizer")
-          const kitCost = DIRECT_MAIL_PIECE_COST_USD.letter + DIRECT_MAIL_PIECE_COST_USD.postcard
-          const { policy, source } = await loadPresellPolicy(createServiceClient(), ctx.brokerageId)
-          const spend = decideKitSpend(policy, kitCost)
-          if (!spend.ok) return { success: true, output: { skipped: true, reason: spend.reason, policy_source: source, kit_cost_usd: kitCost } }
+          const spend = decideKitSpend(presellPolicy, kitCost)
+          if (!spend.ok) return { success: true, output: { skipped: true, reason: spend.reason, policy_source: policySource, kit_cost_usd: kitCost } }
         }
 
         // STILL WANTED? (wave 157, lane 157M.1 — F6 / W157-50). The kit is the chain's LAST step and the run can be days
@@ -760,15 +761,19 @@ export const listingApptPrepChain: WorkflowChain = {
           contactId:   ctx.contactId,
           brokerageId: ctx.brokerageId,
         })
+        // WAVE 158 (158H, T23) — THE OPTIONAL BOX KIT is decided here, once the address question is answered: it ships only with a
+        // verified address, the tenant's approved per-kit budget, a contracted provider and (before anyone says "shipped") a
+        // carrier receipt. Otherwise the seller gets the digital kit and the agent — only when the tenant asked for boxes — is told.
+        const svc = createServiceClient()
+        const boxPlan = await planBoxKitForChain(svc, ctx, presellPolicy, !!address, new Date(apptTime).toISOString())
         if (!address) {
           return {
             success: true,
-            output:  { skipped: true, reason: "no_verified_mailing_address" },
+            output:  { skipped: true, reason: "no_verified_mailing_address", box_kit: boxPlan },
           }
         }
 
         // Pull contact name (the resolver returned only the address).
-        const svc = createServiceClient()
         const { data: c } = await svc
           .from("contacts")
           .select("first_name, last_name")
@@ -791,7 +796,7 @@ export const listingApptPrepChain: WorkflowChain = {
         if (!letterTpl && !postcardTpl) {
           return {
             success: true,
-            output:  { skipped: true, reason: "no_lob_template_configured" },
+            output:  { skipped: true, reason: "no_lob_template_configured", box_kit: boxPlan },
           }
         }
 
@@ -832,6 +837,7 @@ export const listingApptPrepChain: WorkflowChain = {
         const sent: Array<{
           piece: string; success: boolean; messageId?: string; error?: string
           rendered?: boolean; fellBackReason?: string | null
+          artifact?: { sha256: string | null; stored: boolean }
         }> = []
 
         // WAVE 83C — THE PRE-LISTING POSTCARD CARRIES A TRACKED QR (82D open
@@ -905,7 +911,17 @@ export const listingApptPrepChain: WorkflowChain = {
             kitAgentId = await resolveUserIdToAgentRecord(ctx.agentUserId, ctx.brokerageId)
           }
 
+          // WAVE 158 (158H — W157 §9 #5 / appendix F C21): THE MAILED PIECE IS A STORED ARTIFACT. The exact HTML a rendered letter
+          // handed the provider is kept in copy_text; its sha256 / size / version / who released it / the provider's delivery
+          // record ride template_provenance.mailed_artifact. Before this, the pre-listing letter left only a Lob order id.
+          const mailedRecord = await mailedArtifactRecord(piece, result, {
+            releasedBy: "tenant_policy:prelisting_presell.postal_kit",
+            releaseBasis: `policy ${policySource}; per-kit ceiling ${presellPolicy.postalKit.maxUsdPerKit ?? "none"} USD ≥ cost ${kitCost} USD`,
+            estimatedArrival: result.success ? { earliest: arrival.earliest, latest: arrival.latest } : null,
+          })
           const { error: kitMailErr } = await svc.from("direct_mail_campaigns").insert({
+            copy_text:           result.mailed?.kind === "rendered_html" ? result.mailed.content : null,
+            template_provenance: mailedRecord,
             brokerage_id:    ctx.brokerageId,
             agent_id:        kitAgentId,
             contact_id:      ctx.contactId,
@@ -925,6 +941,7 @@ export const listingApptPrepChain: WorkflowChain = {
             created_at:          new Date().toISOString(),
           })
           if (kitMailErr) console.error(`[listing-appt-prep] pre-listing kit mailing NOT queued: ${kitMailErr.message}`)
+          sent[sent.length - 1].artifact = { sha256: (mailedRecord.mailed_artifact as { sha256?: string } | null)?.sha256 ?? null, stored: !kitMailErr }
         }
 
         const anyOk = sent.some((s) => s.success)
@@ -937,11 +954,46 @@ export const listingApptPrepChain: WorkflowChain = {
             kit_dispatched: anyOk,
             // What the provider ACCEPTED is an order, not a delivery: the arrival is an ESTIMATE (first-class transit band).
             estimated_arrival: anyOk ? { earliest: arrival.earliest, latest: arrival.latest, basis: "first-class transit band, not a delivery confirmation" } : null,
+            box_kit: boxPlan,
           },
         }
       },
     },
   ],
+}
+
+/**
+ * WAVE 158 (158H, T23): decide the optional box kit for this booking and, when the tenant ASKED for boxes but one cannot go, tell
+ * the agent once (type `prelisting_box_kit_digital`). With no contracted provider (this wave) the provider leg is the dormant
+ * contract — zero calls. Never claims a box arrived.
+ */
+async function planBoxKitForChain(svc: Svc, ctx: { brokerageId: string; contactId?: string | null; agentUserId?: string | null; metadata: Record<string, any> }, policy: import("@/lib/listing-presentation/presell-policy").PresellPolicy, verifiedAddress: boolean, appointmentAt: string) {
+  const { planPrelistingBoxKit } = await import("@/lib/listing-presentation/presell-policy")
+  const apptId = typeof ctx.metadata.appointment_id === "string" ? ctx.metadata.appointment_id : null
+  const plan = await planPrelistingBoxKit({ brokerageId: ctx.brokerageId, contactId: ctx.contactId!, appointmentId: apptId, policy, verifiedAddress, appointmentAt, now: new Date() })
+  let noticeWritten = false
+  if (plan.agentNotice && ctx.agentUserId) {
+    const { error } = await svc.from("notifications").insert({
+      user_id: ctx.agentUserId, brokerage_id: ctx.brokerageId, type: "prelisting_box_kit_digital",
+      title: "No box kit for this appointment — the seller gets the digital kit", body: plan.agentNotice,
+      priority: "medium", entity_type: "contact", entity_id: ctx.contactId, is_read: false, channel: "in_app",
+    })
+    if (error) console.error(`[listing-appt-prep] box-kit notice NOT written for contact ${ctx.contactId}: ${error.message}`)
+    else noticeWritten = true
+  }
+  return { mode: plan.mode, reasons: plan.reasons, claim: plan.claim, shipment: plan.shipment, agent_notified: noticeWritten }
+}
+
+/** WAVE 158 (158H, #5 / C21): hash the exact bytes the provider was handed and build the stored artifact + delivery record. */
+async function mailedArtifactRecord(piece: string, result: { success: boolean; providerKey?: string; messageId?: string; mailed?: { kind: "rendered_html" | "rendered_image_urls" | "provider_template"; content: string; templateSource: string } }, a: { releasedBy: string; releaseBasis: string; estimatedArrival: { earliest: string; latest: string } | null }) {
+  const { prelistingMailArtifact } = await import("@/lib/listing-presentation/presell-policy")
+  const { createHash } = await import("node:crypto")
+  const bytes = result.mailed ? Buffer.from(result.mailed.content, "utf8") : null
+  return prelistingMailArtifact({
+    piece,
+    mailed: result.mailed && bytes ? { kind: result.mailed.kind, content: result.mailed.content, sha256: createHash("sha256").update(bytes).digest("hex"), byteSize: bytes.byteLength } : null,
+    version: 1, releasedBy: a.releasedBy, releaseBasis: a.releaseBasis, providerKey: result.providerKey ?? null, orderId: result.messageId ?? null, success: result.success, estimatedArrival: a.estimatedArrival,
+  })
 }
 
 /**

@@ -170,7 +170,8 @@ export function presentationFromListingPresentation(
         slides.push({
           layout: "title", title, subtitle: c.subtitle ?? null, address: c.propertyAddress ?? (i === 0 ? row.property_address : null),
           description: c.description ?? null, facts,
-          sourceNote: en?.sourceNote ? `${String(en.sourceNote)}${en.isEstimate ? " (an estimate — verify before relying on it)" : ""}` : null,
+          // WAVE 158 (158H): "(cached)" is an internal word — stripped here as on the kit's CMA/intake (seen on the deck's contact sheet).
+          sourceNote: en?.sourceNote ? `${String(en.sourceNote).replace(/\s*\(cached\)/i, "")}${en.isEstimate ? " (an estimate — verify before relying on it)" : ""}` : null,
         })
         break
       }
@@ -180,8 +181,9 @@ export function presentationFromListingPresentation(
         if (low == null || mid == null || high == null || l !== low || m !== mid || h !== high) {
           return { ok: false, error: `The stored deck's value range (${l}/${m}/${h}) does not match the presentation's recorded CMA (${low}/${mid}/${high}) — rebuild the presentation; nothing was printed.` }
         }
-        const conf = num(row.cma_confidence)
-        slides.push({ layout: "value-range", title, low: l, mid: m, high: h, confidencePct: conf == null ? null : conf <= 1 ? conf * 100 : conf, narrative: c.narrative ?? row.cma_narrative ?? null })
+        // WAVE 158 (158H): the stored confidence carries no stated meaning, so the seller's deck does not print a bare
+        // "Model confidence: 78%" (digest defect) — the same rule as the kit's CMA report (lib/listing-presentation/meeting-kit.ts).
+        slides.push({ layout: "value-range", title, low: l, mid: m, high: h, confidencePct: null, narrative: c.narrative ?? row.cma_narrative ?? null })
         break
       }
       case "net-sheet": {

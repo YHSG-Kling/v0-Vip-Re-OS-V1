@@ -224,10 +224,13 @@ const BUILT = new Date(NOW.getTime() - 3_600_000).toISOString()
 const daysAgo = (d: number) => new Date(NOW.getTime() - d * 86_400_000).toISOString().slice(0, 10)
 
 // ── world ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+// WAVE 158 (158H): the conservative / aspirational list prices were 397,900 / 467,100 (target × 0.92 / × 1.08 — the hardcoded
+// multiplier the reference digest flagged); the kit's consistency check now refuses a net sheet whose prices are not the CMA's
+// three points, so the fixture carries the range 410,000 / 432,500 / 455,000. The other figures are fixture data, not recomputed.
 const NET = [ // the builder's row shape (computeNetSheet) — NO commission basis on it
-  { pricePoint: "conservative", listPrice: 397900, estimatedCommission: 23874, estimatedClosingCosts: 5585, estimatedSellerProceeds: 368441, breakdown: { transferTax: 2785, titleFees: 1500, escrowFees: 800, miscFees: 500 } },
+  { pricePoint: "conservative", listPrice: 410000, estimatedCommission: 23874, estimatedClosingCosts: 5585, estimatedSellerProceeds: 368441, breakdown: { transferTax: 2785, titleFees: 1500, escrowFees: 800, miscFees: 500 } },
   { pricePoint: "target", listPrice: 432500, estimatedCommission: 25950, estimatedClosingCosts: 5828, estimatedSellerProceeds: 400722, breakdown: { transferTax: 3028, titleFees: 1500, escrowFees: 800, miscFees: 500 } },
-  { pricePoint: "aspirational", listPrice: 467100, estimatedCommission: 28026, estimatedClosingCosts: 6070, estimatedSellerProceeds: 433004, breakdown: { transferTax: 3270, titleFees: 1500, escrowFees: 800, miscFees: 500 } },
+  { pricePoint: "aspirational", listPrice: 455000, estimatedCommission: 28026, estimatedClosingCosts: 6070, estimatedSellerProceeds: 433004, breakdown: { transferTax: 3270, titleFees: 1500, escrowFees: 800, miscFees: 500 } },
 ]
 const PLAN = { comingSoonStrategy: "Launch as Coming Soon for a week while photos are finished.", photographyPlan: "Professional photography and a floor plan.", openHousePlan: "First open house the weekend after going active.", digitalChannels: ["MLS", "Instagram", "Facebook Ads campaign", "Zillow"], printChannels: ["Just-Listed postcards (250)"], mlsHighlights: ["Updated kitchen", "Fenced yard"], predictedDom: null, recommendedTier: "essential" }
 function deck(low: number, mid: number, high: number, net = NET) {
@@ -277,7 +280,7 @@ function world(opts: { grantRevoked?: boolean } = {}): MemClient {
       // A LIVE grant for Dana that names only social posts — it must not admit her private kit.
       { id: MEM_S3, brokerage_id: B1, user_id: U_S3, scope_kind: "tenant", location_id: null, team_id: null, revoked_at: null, permissions: { marketing_agent_grants: [{ ...grant, grant_id: GRANT_SOCIAL, kinds: ["social_post"], revoked_at: undefined, revoked_by: undefined, revoke_reason: undefined }] } },
     ],
-    brand_voice_profile: [{ id: u("7", 1), brokerage_id: B1, agent_id: AG_A1, team_id: null, is_active: true, tagline: "Calm plans, clear numbers.", key_brand_messages: ["Every step is explained before it happens."], mission_statement: null, tone: "warm", formality_level: "medium", preferred_words: [], prohibited_words: [] }],
+    brand_voice_profile: [{ id: u("7", 1), brokerage_id: B1, agent_id: AG_A1, team_id: null, is_active: true, tagline: "Straight answers about Pace sales." /* WAVE 158 (158H): was "Calm plans, clear numbers." — a filler shape (102) the booklet no longer prints */, key_brand_messages: ["Every step is explained before it happens."], mission_statement: null, tone: "warm", formality_level: "medium", preferred_words: [], prohibited_words: [] }],
     workflow_runs: [
       { id: RUN1, brokerage_id: B1, chain_key: "listing-appt-prep", contact_id: C1, listing_id: null, agent_user_id: U_A1, status: "completed", metadata: { appointment_date: APPT1.toISOString(), property_data: { address: "12 Oak Street", state: "FL" } }, step_outputs: { generate_cma: { cmaId: CMA1 }, generate_presentation: { presentationId: PRES1 } } },
       { id: RUN2, brokerage_id: B1, chain_key: "listing-appt-prep", contact_id: C2, listing_id: null, agent_user_id: U_A2, status: "completed", metadata: { appointment_date: APPT2.toISOString() }, step_outputs: { generate_cma: { cmaId: CMA2 }, generate_presentation: { presentationId: PRES2 } } },
@@ -418,7 +421,7 @@ async function sectionA() {
   // CMA detail.
   const cma = texts.cma_report ?? ""
   check("F9 · the CMA prints each closed comp with its sale date and source, the per-comp adjustments, the range rationale and the source freshness", ["18 Oak Street", "7 Birch Lane", "22 Cedar Court"].every((a) => cma.includes(a)) && /RentCast/.test(cma) && /sqft \+\$3,200/.test(cma) && /Price range and rationale/.test(cma) && /Sources and freshness/.test(cma) && /Sale dates from/.test(cma))
-  check("F9 · NO IMAGINED COMP OR COUNT: a comp with no source is left out and named as left out; the printed count is the rows printed (3) beside the report's recorded 4", /Left out \(no sale date, price or source on record\): 5 Unsourced Row/.test(cma) && /Closed comparables printed: 3; the report recorded 4/.test(cma), cma.slice(0, 1500))
+  check("F9 · NO IMAGINED COMP OR COUNT: a comp with no source is left out and named as left out; the printed count is the rows printed (3) beside the report's recorded 4", /Left out \(no sale date, price or source on record\): 5 Unsourced Row/.test(cma) && /Closed comparable sales shown: 3 of 4 found/.test(cma), cma.slice(0, 1500)) // WAVE 158 (158H): the count line is seller wording now ("shown: 3 of 4 found"), same rule
   // The booklet.
   const book = texts.leave_behind_booklet ?? ""
   const brow = docOf(m, "leave_behind_booklet")
@@ -431,7 +434,10 @@ async function sectionA() {
   check("W157-48 · the booklet's QR is a TRACKED code of this tenant whose target is the agent's verified public page /p/dana-reyes", !!qrRow && qrRow.brokerage_id === B1 && qrRow.target_url === `${ORIGIN}/p/dana-reyes`, qrRow)
   check("W157-48 · the QR drawn in the booklet IS the scan URL of that row (module-for-module), and the printed link annotation is the same URL — control: another URL's matrix differs",
     !!drawn && JSON.stringify(drawn) === JSON.stringify(qrExpected(scanUrl)) && JSON.stringify(drawn) !== JSON.stringify(qrExpected(`${ORIGIN}/api/qr/scan?slug=zzzzzzzzzzzzzzzzzzzzzz`)) && (await linkUris(bbytes, qrPage)).includes(scanUrl))
-  check("W157-48 · the booklet has a cover, value proposition, original tips, verified local proof, marketing roadmap and a home-prep timeline", /Getting your home ready to sell/.test(book) && /12 Oak Street/.test(book) && /What you can expect from your agent/.test(book) && /Getting your home ready/.test(book) && /What is happening near you/.test(book) && /3 comparable homes near you closed/.test(book) && /How your home will be marketed/.test(book) && /Your home-prep timeline/.test(book))
+  // WAVE 158 (158H): the booklet's FIXED chapters (value proposition, six generic tips, relative-week timeline) were the
+  // reference digest's defect 4 and are gone; the rule is now "every chapter is built from this seller's facts" — cover,
+  // what you told us, the home's story, the prep plan, verified local proof and how buyers will find the home.
+  check("W157-48 · the booklet has a cover, what the seller told us, the home's story, a prep plan from the answers, verified local proof and how buyers will find the home — and none of the fixed generic chapters", /Getting your home ready to sell/.test(book) && /12 Oak Street/.test(book) && /What you told us/.test(book) && /Your home's story/.test(book) && /Your prep plan, from your answers/.test(book) && /3 comparable homes near you sold/.test(book) && /How buyers will find your home/.test(book) && !/What you can expect from your agent/.test(book) && !/Your home-prep timeline/.test(book))
   check("W157-48 · PRIVATE/PUBLIC: the booklet carries no subject valuation, no net figure and no comp price (control: the CMA carries them)", ![money(432500), money(410000), money(455000), money(400722), money(421000)].some((x) => book.includes(x)) && cma.includes(money(421000)) && (texts.net_sheet ?? "").includes(money(400722)))
   const pr = await load("lib/documents/artifact-producer.ts")
   const pubTry = await quiet(() => pr.recordArtifactDelivery({ brokerageId: B1, documentId: brow.id, channel: "lead_magnet", receipt: "x", actorUserId: U_A1 }, { client: m }))
@@ -488,8 +494,9 @@ async function sectionB() {
   check("W157-49 · the marketing plan is a SEPARATE file that claims only connected channels: Instagram (@danasells) connected; Facebook not claimed; IDX not connected; MLS is the agent's own entry",
     /Connected: Instagram \(@danasells\) — posts go out only once you approve them/.test(plan) && /Facebook Ads campaign — an advertising opportunity only: nothing has been purchased/.test(plan) && /IDX: not connected/.test(plan) && /MLS: your agent enters the listing/.test(plan) && !/Facebook: connected/i.test(plan))
   check("W157-49 NEG · PURCHASED AD: the plan says no advertising has been purchased and never claims a running/purchased ad (control: the plan JSON names 'Facebook Ads campaign')", /No advertising has been purchased/.test(plan) && !/(ads? (are|is) (live|running)|purchased (an )?ad\b|ad (was|has been) (bought|purchased))/i.test(plan) && PLAN.digitalChannels.includes("Facebook Ads campaign"))
+  // WAVE 158 (158H): the intake prints its source without the internal word "(cached)" and no workflow status ("needs agent input").
   check("W157-49 · the intake packet previews the form packet as a DRAFT ('not executed', nothing signed) with a signing checklist per required form, the seller questionnaire and facts to verify",
-    /Form packet preview — DRAFT, not executed/.test(intake) && /Nothing in it has been signed/.test(intake) && /\[ \] Exclusive Right of Sale Listing Agreement/.test(intake) && /Seller questionnaire/.test(intake) && /Bedrooms: 3 — source: County public record \(cached\); confirm with the seller/.test(intake) && !/\bexecuted\b(?! together)/i.test(intake.replace(/not executed/g, "")))
+    /Form packet preview — DRAFT, not executed/.test(intake) && /Nothing in it has been signed/.test(intake) && /\[ \] Exclusive Right of Sale Listing Agreement/.test(intake) && /Seller questionnaire/.test(intake) && /Bedrooms: 3 — source: County public record; confirm with the seller/.test(intake) && !/\(cached\)|status: needs/.test(intake) && !/\bexecuted\b(?! together)/i.test(intake.replace(/not executed/g, "")))
   check("W157-49 NEG · WRONG-TENANT COMP: another tenant's newer report for the same contact id is never printed ('99 Foreign Way' absent from the CMA and the deck)", !cma.includes("99 Foreign Way") && !(await text("presentation_deck")).includes("99 Foreign Way"))
   const unpinned = (m.tables.cma_reports ?? []).filter((x) => x.contact_id === C1).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0]
   check("W157-49 control · the trap is live: an UNPINNED 'latest CMA for this contact' read (section-render's shape) returns the other tenant's report", unpinned?.id === CMA_X && unpinned?.brokerage_id === B2)
@@ -608,7 +615,8 @@ async function sectionD() {
   const t = row ? allText(await readPages(storedBytes(String(row.blob_url))!)) : ""
   const flat = t.replace(/\s+/g, " ")
   check("F13 KIT · the CMA page prints EXACTLY the engine's refusal, says the range is NOT AVAILABLE and 'This is not a verified valuation'", r.ok && !!row && /Price range — not available/.test(flat) && flat.includes("No closed comparable sales could be sourced for this property, so no value range can be produced.") && /This is not a verified valuation/.test(flat), flat.slice(0, 600))
-  check("F13 KIT · it uses the licensed cached facts on file (County public record (cached)) and prints no $ figure and no comparable", /County public record \(cached\)/.test(t) && !/\$\d/.test(t.replace(/Equal Housing/g, "")) && /Comparable sales — none on file/.test(t))
+  // WAVE 158 (158H): the source prints without the internal word "(cached)" (the digest's "no internal words printed").
+  check("F13 KIT · it uses the licensed cached facts on file (County public record — printed without the internal word '(cached)') and prints no $ figure and no comparable", /County public record/.test(t) && !/\(cached\)/.test(t) && !/\$\d/.test(t.replace(/Equal Housing/g, "")) && /Comparable sales — none on file/.test(t))
   check("F13 KIT NEG · it never claims a verified valuation (no un-negated 'verified valuation')", !/(?<!not a )verified valuation/i.test(t))
   const net = r.ok ? r.pieces.find((p: any) => p.piece === "net_sheet") : null
   const dk = r.ok ? r.pieces.find((p: any) => p.piece === "presentation_deck") : null
@@ -744,10 +752,11 @@ async function sectionJ() {
   const junk = pieces.flatMap(([k, pages]) => pages.flatMap((p, i) => junkIn(p.text).map((j) => `${k} p${i + 1}: ${j}`)))
   check("SEEN · no '-$0', '$NaN', 'undefined', 'null' or '[object Object]' on any page of any piece", junk.length === 0, junk.slice(0, 8))
   check("SEEN control · the junk finder catches each token in a specimen line", ["Commission: -$0", "net $NaN", "agent undefined", "rate null", "[object Object]"].every((s) => junkIn(s).length === 1) && junkIn("Commission: -$33,810; $0.5M").length === 0)
-  const LIC = "Lic #SL0012345 (FL)"
+  // WAVE 158 (158H, T18): the brand line is stored "Lic #SL0012345 (FL)"; every footer prints it "License #" in full.
+  const LIC = "License #SL0012345 (FL)"
   const footerless = pieces.flatMap(([k, pages]) => pages.map((p, i) => ({ k, i, p })).filter(({ k: kk, i }) => !(kk === "leave_behind_booklet" && i === 0) && !(kk === "meeting_print_pack")).filter(({ p }) => !p.text.replace(/\s+/g, " ").includes(LIC)).map(({ k: kk, i }) => `${kk} p${i + 1}`))
   check(`SEEN · the full licence line "${LIC}" is extractable from every page that carries a footer (every page of the six pieces; the booklet cover carries it in its own block)`, footerless.length === 0, footerless.slice(0, 12))
-  check("SEEN control · a page whose footer cut the licence ('Lic #SL00…') is caught", !"Dana Reyes · Harbor Realty · Lic #SL00…".includes(LIC))
+  check("SEEN control · a page whose footer cut the license ('License #SL00…') or kept the abbreviation ('Lic #SL0012345 (FL)') is caught", !"Dana Reyes · Harbor Realty · License #SL00…".includes(LIC) && !"Dana Reyes · Harbor Realty · Lic #SL0012345 (FL)".includes(LIC))
   const booklet = allText(pieces.find(([k]) => k === "leave_behind_booklet")![1])
   check("SEEN · the seller's booklet carries NO currency amount at all without the opt-in (no price, comp or net figure)", !/\$\s?\d/.test(booklet), booklet.match(/\$\s?\d[\d,]*/g))
   const deck = docs(m, "presentation_deck").find((x) => x.metadata?.source_id === PRES1)!
@@ -762,7 +771,8 @@ async function sectionJ() {
   await quiet(() => kit.assembleMeetingKit({ brokerageId: B1, actorUserId: U_A1, actorUserType: "agent", runId: RUN1, pieces: ["net_sheet"] }, { client: m2 }))
   const zt = allText(await readPages(storedBytes(String(docOf(m2, "net_sheet")!.blob_url))!))
   check("SEEN · a $0 commission with NO basis on file is never printed as a commission of '-$0': each option says 'not on file — no figure entered' and that the net EXCLUDES commission",
-    !/-\$0(?![\d,.])/.test(zt) && (zt.match(/no figure entered/g) ?? []).length === 3 && /before commission, payoff and prorations/.test(zt) && /EXCLUDE commission/.test(zt), zt.slice(0, 700))
+    // WAVE 158 (158H): the three per-option pages became ONE line-by-line page, so "no figure entered" is said once for all three.
+    !/-\$0(?![\d,.])/.test(zt) && (zt.match(/no figure entered/g) ?? []).length >= 1 && (zt.match(/before commission, payoff and prorations/g) ?? []).length === 3 && /EXCLUDE commission/.test(zt), zt.slice(0, 700))
   check("SEEN control · the same check sees '-$0' in the table the renderer would have drawn for that row", /-\$0(?![\d,.])/.test(`Target $432,500 -$0 -$5,828 $426,672`))
   // The summary table's commission CELL (157D round 3: commissionOf / commissionBasisOf): not on file → "not on file", never $0.
   const tablePage = (await readPages(storedBytes(String(docOf(m2, "net_sheet")!.blob_url))!)).find((p) => /Est\. commission/.test(p.text))?.text ?? ""
@@ -791,7 +801,7 @@ async function sectionE() {
     return kit.sellerSectionMarketNote(await quiet(() => kit.readSellerFacingSources(m, f.facts)))
   }
   const b1 = await booklet(), n1 = await note()
-  check("F14 · baseline: the booklet and the section note carry the same tagline and the same verified count (3 closed)", b1.includes("Calm plans, clear numbers.") && (n1 ?? "").includes("Calm plans, clear numbers.") && b1.includes("3 comparable homes") && (n1 ?? "").includes("3 comparable homes"), { n1 })
+  check("F14 · baseline: the booklet and the section note carry the same tagline and the same verified count (3 closed)", b1.includes("Straight answers about Pace sales.") && (n1 ?? "").includes("Straight answers about Pace sales.") && b1.includes("3 comparable homes") && (n1 ?? "").includes("3 comparable homes"), { n1 })
   m.tables.brand_voice_profile[0].tagline = "Honest numbers, no pressure."
   m.tables.cma_comparables.push(comp(u("5", 9), CMA1, "3 Pine Path", 428000, daysAgo(20), "rentcast"))
   const b2 = await booklet(), n2 = await note()
