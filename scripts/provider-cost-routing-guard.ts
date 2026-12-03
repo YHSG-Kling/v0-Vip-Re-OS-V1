@@ -459,7 +459,9 @@ check("lib/vendor-tracking.ts is retired: the file is gone and nothing imports i
 check(`no second writer of vendor_usage_tracking under app/ lib/ (${secondWriters.length} found)`, secondWriters.length === 0, secondWriters.join(", "))
 check("POSITIVE CONTROL: the finder sees a caller-priced insert into vendor_usage_tracking", SECOND_LEDGER_WRITER.test(`await supabase.from('vendor_usage_tracking').insert({ vendor_name: 'apify', total_cost: 1 })`))
 check("the social scrape books the whole run: a share per banked post AND the remainder, both through meterVendorSpend",
-  /\bbookScrapeShare\(/.test(code("app/actions/scrape-social-media.ts")) && (code("app/actions/scrape-social-media.ts").match(/\bbookScrapeRemainder\(/g) ?? []).length >= 3 && (code("app/actions/scrape-social-media.ts").match(/\bmeterVendorSpend\(/g) ?? []).length === 2)
+  // WAVE 158 (158B): was `>= 3` — a WAYPOINT (the definition + the Facebook-group loop + Reddit). The Facebook-group loop is
+  // deleted (closed groups are a typed refusal); the RULE is the definition plus the remainder booked by every live run (Reddit).
+  /\bbookScrapeShare\(/.test(code("app/actions/scrape-social-media.ts")) && (code("app/actions/scrape-social-media.ts").match(/\bbookScrapeRemainder\(/g) ?? []).length >= 2 && (code("app/actions/scrape-social-media.ts").match(/\bmeterVendorSpend\(/g) ?? []).length === 2)
 const metering = stripped("lib/finance/usage-metering.ts")
 check("the tenant usage rollup (lib/finance/usage-metering.ts) folds usage_events + usage_logs + ai_tool_usage into meter_readings and NEVER reads vendor_usage_tracking",
   /from\("usage_events"\)/.test(metering) && /from\("usage_logs"\)/.test(metering) && /from\("ai_tool_usage"\)/.test(metering) && /from\("meter_readings"\)/.test(metering) && !/vendor_usage_tracking/.test(metering))

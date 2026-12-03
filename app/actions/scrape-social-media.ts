@@ -1,7 +1,7 @@
 'use server'
 
 import { createClient } from '@/lib/supabase/server'
-import { scrapeFacebookGroupPosts, scrapeRedditPosts } from '@/lib/external'
+import { scrapeRedditPosts } from '@/lib/external'
 import { meterVendorSpend } from '@/lib/vendor-governance/meter-vendor'
 import { analyzeLead } from '@/lib/ai'
 import { processRawRecord } from '@/lib/lead-pipeline'
@@ -33,14 +33,14 @@ async function bookScrapeRemainder(a: { usageType: string; runCost: number; book
   return meterVendorSpend({ vendorName: 'apify', usageType: a.usageType, cost: remainder, unitCount: 1, brokerageId: a.brokerageId, priceState: 'variable', costBasis: 'estimated', systemSource: 'lead_scraping', metadata: { ...a.metadata, unattributed_remainder: true } })
 }
 
-const FACEBOOK_GROUP_TEMPLATES = [
-  '{city} Homeowners',
-  '{city} Real Estate',
-  '{city} Buy Sell Trade',
-  '{city} Moms',
-  '{city} Neighbors',
-  'First Time Home Buyers {state}'
-]
+// TOMBSTONE (wave 158, lane 158B — decision W158-03): FACEBOOK_GROUP_TEMPLATES and the Facebook-group loop are DELETED. Each
+// run guessed six closed-group URLs ('{city} Moms' among them — a familial-status proxy audience) and banked their members'
+// posts as PERSON raw leads. A closed / login-gated group is never a source; SURVIVORS: the typed refusal
+// lib/lead-pipeline/social-sourcer.ts closedGroupSourceRefusal (CLOSED_GROUP_REFUSAL), and for public discussion the topic
+// path lib/content-intel/public-chatter-topics.ts (ideas only, never a person). This line count is held on purpose:
+// app/actions/lead-intelligence.ts cites `scrapeSocialMedia` at line 67 of this file.
+const CLOSED_GROUP_REFUSED = 'closed_or_login_gated_group: Facebook groups are closed communities — never sourced (wave 158)'
+//
 
 const REDDIT_SUBREDDITS_BASE = [
   'RealEstate',
@@ -96,7 +96,8 @@ export async function scrapeSocialMedia(params: {
     redditPosts: 0,
     leadsCreated: 0,
     totalCost: 0,
-    errors: [] as string[]
+    errors: [] as string[],
+    refusedSources: [] as string[]
   }
 
   /** Scraper invocations that actually left the building this run — the unit
@@ -105,82 +106,8 @@ export async function scrapeSocialMedia(params: {
    *  credit, and a scrape that throws burned one before it threw. */
   let scraperCalls = 0
 
-  const facebookGroups = FACEBOOK_GROUP_TEMPLATES.map(template =>
-    template.replace('{city}', targetCity).replace('{state}', targetState)
-  )
-
-  for (const groupName of facebookGroups) {
-    try {
-      const groupUrl = `https://www.facebook.com/groups/${groupName.toLowerCase().replace(/\s/g, '')}`
-
-      scraperCalls += 1
-      const fbResult = await scrapeFacebookGroupPosts({
-        groupUrl,
-        keywords: SEARCH_KEYWORDS,
-        limit: 100
-      })
-
-      results.totalCost += fbResult.cost
-      results.facebookPosts += fbResult.posts.length
-      // THE RUN IS BILLED WHETHER OR NOT A POST QUALIFIES. Each banked post books its share against the person it became
-      // (cost-per-lead reads vendor_usage_tracking by lead_id); what is left — the posts that did not qualify — is booked
-      // once after the loop, so the ledger sums to the run's cost. See bookScrapeRemainder below.
-      const fbShare = fbResult.posts.length > 0 ? fbResult.cost / fbResult.posts.length : 0
-      let fbBooked = 0
-
-      for (const post of fbResult.posts) {
-        const analysis = await analyzeLead({
-          content: post.text || post.message || '',
-          authorName: post.from?.name
-        })
-
-        if (analysis.confidence < 0.70) continue
-
-        // TENANCY: brokerage_id is deliberately left NULL here. This is the
-        // PLATFORM raw-lead pool, not tenant data — the owner's rule is that
-        // raw leads are platform-viewable and feed deduping/enrichment, and a
-        // tenant only ever sees its own leads. The tenant-scoped artifact is
-        // produced below by processRawRecord(rawRecord.id, brokerageId), which
-        // is what carries the brokerage. Every reader agrees: getMotivatedSellers
-        // and getIntelligenceDashboardStats (app/actions/lead-intelligence.ts)
-        // query this table unscoped on purpose while scoping their sibling
-        // queries by brokerage, and the neighborhood report reads property
-        // history across a whole zip. Stamping a tenant here would fragment the
-        // dedup pool. Same call as platform_credentials in m273.
-        const banked = await bankSocialPost(supabase, {
-          channel: 'facebook_group',
-          sourceRecordId: `fb-${post.id ?? post.post_id ?? post.url ?? `${groupName}-${String(post.text || post.message || '').slice(0, 60)}`}`,
-          post,
-          text: post.text || post.message || '',
-          username: post.from?.name ?? null,
-          city: targetCity,
-          state: targetState,
-          intent: analysis.intent,
-          confidence: analysis.confidence,
-          brokerageId,
-        })
-        if (banked.error) results.errors.push(`Facebook-${groupName}: ${banked.error}`)
-
-        if (banked.rawLeadId) {
-          const pipelineResult = await processRawRecord(banked.rawLeadId, brokerageId)
-
-          if (pipelineResult.action === 'created') {
-            results.leadsCreated++
-          }
-
-          if (await bookScrapeShare({ usageType: 'facebook_group_scrape', share: fbShare, brokerageId, leadId: pipelineResult.leadId, rawRecordId: banked.rawLeadId, metadata: { groupName } })) fbBooked += fbShare
-          else if (fbShare > 0) results.errors.push(`Facebook-${groupName}: a post's share of the scrape cost was not booked`)
-        }
-      }
-      if (!(await bookScrapeRemainder({ usageType: 'facebook_group_scrape', runCost: fbResult.cost, booked: fbBooked, brokerageId, metadata: { groupName, posts: fbResult.posts.length } }))) {
-        results.errors.push(`Facebook-${groupName}: the unattributed part of the scrape cost was not booked`)
-      }
-
-    } catch (error) {
-      console.error(`[v0] Failed to scrape Facebook group ${groupName}:`, error)
-      results.errors.push(`Facebook-${groupName}: ${String(error)}`)
-    }
-  }
+  // WAVE 158 (158B): no Facebook group is read (zero scraper calls, zero cost) — the refusal is said, never a quiet zero.
+  results.refusedSources.push(CLOSED_GROUP_REFUSED)
 
   const redditSubreddits = [
     targetCity.toLowerCase(),
@@ -210,8 +137,9 @@ export async function scrapeSocialMedia(params: {
       if (analysis.confidence < 0.70) continue
 
       // TENANCY: brokerage_id deliberately NULL — platform raw-lead pool, not
-      // tenant data. See the matching note on the Facebook insert above; the
-      // tenant-scoped artifact is created by processRawRecord(..., brokerageId).
+      // tenant data (raw leads are platform-viewable and feed dedup / enrichment; a
+      // tenant only ever sees its own leads); the tenant-scoped artifact is created
+      // by processRawRecord(..., brokerageId).
       const banked = await bankSocialPost(supabase, {
         channel: 'reddit',
         sourceRecordId: `reddit-${post.id ?? post.url ?? `${post.subreddit}-${post.author}-${String(post.title || '').slice(0, 60)}`}`,
@@ -299,7 +227,7 @@ export async function scrapeSocialMedia(params: {
 async function bankSocialPost(
   supabase: Awaited<ReturnType<typeof createClient>>,
   args: {
-    channel: 'facebook_group' | 'reddit'
+    channel: 'reddit'
     sourceRecordId: string
     post: unknown
     text: string
@@ -312,7 +240,7 @@ async function bankSocialPost(
   },
 ): Promise<{ rawLeadId: string | null; error: string | null }> {
   // TENANCY: brokerage_id deliberately NULL on the motivated-seller pool row (see the
-  // note at the Facebook call site below); the raw LEAD carries the brokerage because
+  // note at the Reddit call site above); the raw LEAD carries the brokerage because
   // this is an explicit brokerage-triggered scrape (ingestRawSourceBatch's own rule).
   const { error: poolErr } = await supabase
     .from('batchdata_motivated_sellers_raw')
