@@ -291,8 +291,9 @@ export interface BoxKitProvider {
   contracted: boolean
   /** The contracted per-kit price; null = no quote (the box cannot be budgeted, so it does not ship). */
   quoteUsd?: number | null
-  /** Order the box. Returns the provider's order id and, once handed to a carrier, its receipt / tracking number. */
-  ship?: (order: { brokerageId: string; contactId: string; idempotencyKey: string; pieces: readonly string[]; maxUsd: number }) => Promise<{ ok: true; orderId: string; carrierReceipt: string | null; tracking: string | null } | { ok: false; reason: string; outcomeUnknown?: boolean }>
+  /** Order the box. Returns the provider's order id and, once handed to a carrier, its receipt / tracking number (and what it
+   *  charged, when it says — otherwise the contracted quote is the expense). The recorded door is box-kit-order.ts. */
+  ship?: (order: { brokerageId: string; contactId: string; idempotencyKey: string; pieces: readonly string[]; maxUsd: number }) => Promise<{ ok: true; orderId: string; carrierReceipt: string | null; tracking: string | null; chargedUsd?: number | null } | { ok: false; reason: string; outcomeUnknown?: boolean }>
 }
 export const DORMANT_BOX_KIT_PROVIDER: BoxKitProvider = Object.freeze({ key: null, contracted: false })
 
