@@ -1279,6 +1279,8 @@ export interface DealMobilityFacts {
   heldDeposits: number | null
   openEnvelopes: number | null
   documentsAtSource: number | null
+  /** The destination's invitation (the case's transfer request) is still open. false = withdrawn / expired / unreadable. */
+  invitationOpen: boolean
   settlementPartyOnFile: boolean
   formerAttestation: DealMobilityAttestation | null
   newAttestation: DealMobilityAttestation | null
@@ -1323,6 +1325,7 @@ export function decideOpenDealMobility(f: DealMobilityFacts): DealMobilityDecisi
     held.push("Missing: the client's authorization, with its evidence, for a deal under an executed agreement or contract.")
     referrals.push({ to: "compliance_officer", why: "client authorization required" })
   }
+  if (!f.invitationOpen) held.push("Missing: the destination brokerage's invitation (its transfer request for this agent) is no longer open — nothing moves without it.")
   if (!f.destinationSeat) held.push("Missing: the agent has no seat in the destination brokerage yet — nothing moves until they do.")
   if ((f.openEnvelopes ?? 0) > 0) held.push(`${f.openEnvelopes} e-sign envelope(s) are still out for signature at the former brokerage — complete or void them there first.`)
   const money = (f.unpaidCommissionLines ?? 0) + (f.openReferrals ?? 0) + (f.heldDeposits ?? 0)
@@ -1423,7 +1426,7 @@ async function gatherMobilityFacts(svc: any, c: DealMobilityCaseRow): Promise<{ 
   const { isTransactionLive } = await import("@/lib/enrichment/deal-vocabulary")
   const count = async (q: PromiseLike<{ data: unknown[] | null; error: { message: string } | null }>): Promise<number | null> => { const { data, error } = await q; return error ? null : (data ?? []).length }
   const tx = c.source_transaction_id
-  const [lines, referrals, deposits, envelopes, docs, escrow, la, bba, seat, sponsor] = await Promise.all([
+  const [lines, referrals, deposits, envelopes, docs, escrow, la, bba, seat, sponsor, invitation] = await Promise.all([
     count(svc.from("commission_distributions").select("id").eq("brokerage_id", src).eq("transaction_id", tx).is("paid_at", null).is("voided_at", null)),
     count(svc.from("referrals").select("id").eq("brokerage_id", src).eq("transaction_id", tx).not("status", "in", "(closed,lost)")),
     count(svc.from("deposits").select("id").eq("brokerage_id", src).eq("transaction_id", tx).not("status", "in", "(disbursed,forfeited,returned)")),
@@ -1434,6 +1437,7 @@ async function gatherMobilityFacts(svc: any, c: DealMobilityCaseRow): Promise<{ 
     d?.buyer_contact_id ? count(svc.from("buyer_broker_agreements").select("id").eq("brokerage_id", src).eq("buyer_contact_id", d.buyer_contact_id).not("signed_at", "is", null)) : Promise.resolve(0),
     svc.from("agents").select("id").eq("brokerage_id", c.target_brokerage_id).eq("user_id", c.subject_user_id).limit(1),
     count(svc.from("sponsor_conversion_offers").select("id").eq("brokerage_id", src).eq("subject_user_id", c.subject_user_id).in("status", ["offered", "accepted"])),
+    c.transfer_request_id ? count(svc.from("brokerage_transfer_requests").select("id").eq("id", c.transfer_request_id).eq("target_brokerage_id", c.target_brokerage_id).eq("source_brokerage_id", src).eq("subject_user_id", c.subject_user_id).in("status", [...OPEN_TRANSFER_STATUSES])) : Promise.resolve(0),
   ])
   if (seat.error) return { ok: false, error: `the destination seat could not be read: ${seat.error.message}` }
   if (la === null || bba === null || escrow === null || sponsor === null) return { ok: false, error: "the deal's agreements, settlement party or sponsorship could not be read" }
@@ -1446,6 +1450,7 @@ async function gatherMobilityFacts(svc: any, c: DealMobilityCaseRow): Promise<{ 
     executedClientAgreement: la + bba > 0,
     destinationSeat: !!targetAgentId,
     unpaidCommissionLines: lines, openReferrals: referrals, heldDeposits: deposits, openEnvelopes: envelopes, documentsAtSource: docs,
+    invitationOpen: (invitation ?? 0) > 0,
     settlementPartyOnFile: escrow > 0,
     formerAttestation: c.attestations?.former ?? null, newAttestation: c.attestations?.new ?? null, clientAuthorization: c.client_authorization ?? null,
   }
@@ -1503,6 +1508,13 @@ export async function openDealMobilityCase(svc: any, input: { actor: DealMobilit
   const path = classifyAgentMovePath({ sourceBrokerageId: src, targetBrokerageId: target.row.id, sponsoredSeat: (sp ?? []).length > 0 })
   if (path === "team_change") return { ok: false, error: "That is a team change inside your own brokerage: the deal stays where it is and only the team membership changes (Settings → Teams)." }
   if (path === "sponsored_conversion") return { ok: false, error: "This agent's seat is sponsored and their sponsor stopped paying: their deals are decided on the sponsored-conversion offer, not here." }
+  // THE INVITATION: the destination is corroborated by a SERVER-SIDE record, never only by the caller's input — an open transfer
+  // request (OPEN_TRANSFER_STATUSES, the module's own list) from THAT destination, for THIS agent, out of THIS brokerage. Without one
+  // nothing is recorded and the destination is told nothing.
+  const { data: inv, error: invErr } = await svc.from("brokerage_transfer_requests").select("id").eq("target_brokerage_id", target.row.id).eq("source_brokerage_id", src).eq("subject_user_id", subjectUserId).in("status", [...OPEN_TRANSFER_STATUSES]).limit(1)
+  if (invErr) return { ok: false, error: `Could not check for the destination's invitation: ${invErr.message}` }
+  const invitationId = ((inv ?? []) as Array<{ id: string }>)[0]?.id ?? null
+  if (!invitationId) return { ok: false, error: `${target.row.name ?? "That brokerage"} has not invited this agent: a deal can only follow an agent to a brokerage that has an open transfer request for them. Nothing was recorded and that brokerage was not contacted.` }
   const { data: existing, error: exErr } = await svc.from(MOBILITY_TABLE).select("id, status").eq("source_transaction_id", d.id).in("status", [...MOBILITY_OPEN]).limit(1)
   if (exErr) return { ok: false, error: `Could not check for an open case: ${exErr.message}` }
   if ((existing ?? []).length) return { ok: false, error: `This deal already has a ${(existing as Array<{ status: string }>)[0].status} mobility case — one case per deal.` }
@@ -1514,7 +1526,7 @@ export async function openDealMobilityCase(svc: any, input: { actor: DealMobilit
   }, async () => {
     const { data: ins, error: insErr } = await svc.from(MOBILITY_TABLE).insert({
       brokerage_id: src, source_brokerage_id: src, target_brokerage_id: targetRow.id, subject_user_id: subjectUserId,
-      source_transaction_id: d.id, source_agent_id: subjectAgent.id, target_transaction_id: null, transfer_request_id: null,
+      source_transaction_id: d.id, source_agent_id: subjectAgent.id, target_transaction_id: null, transfer_request_id: invitationId,
       status: "open", decision: "held_for_approval", facts: null, attestations: {}, client_authorization: null, reasons: [], referrals: [], lineage: null, notices: null,
       created_by_user_id: input.actor.userId, created_at: at, updated_at: at, executed_at: null,
     }).select("*").single()
@@ -1755,37 +1767,81 @@ async function executeDealMobility(svc: any, c: DealMobilityCaseRow, g: { facts:
     detail: { decision: dec.decision, source_transaction_id: c.source_transaction_id, target_brokerage_id: c.target_brokerage_id, staged_offer_id: stagedRef.offer_id, referrals: dec.referrals },
   }, async () => {
     const at = nowIso(deps)
-    // (1) THE ONE GATE, for the DESTINATION tenant, on the destination's own copy. Nothing below runs unless it allowed.
+    // RECONCILE / ESCALATE: a named terminal state; both brokerages and platform staff told. Never a silent stall.
+    const reconcile = async (why: string, targetTx: string | null, title: string) => {
+      const { error: recErr } = await svc.from(MOBILITY_TABLE).update({ status: "reconcile_required", ...(targetTx ? { target_transaction_id: targetTx } : {}), reasons: [`RECONCILE: ${why}.`], updated_at: at }).eq("id", c.id).select("id")
+      await mobilityAdmins(svc, deps, c.source_brokerage_id, c.id, `Deal Coordinator: ${title}`, `${why}. Do not work either deal until support reconciles it.`)
+      await mobilityAdmins(svc, deps, c.target_brokerage_id, c.id, `Deal Coordinator: ${title}`, `${why}. Do not work either deal until support reconciles it.`)
+      try { const staff = deps.notifyStaff ?? (async (client: any, n: any) => (await import("@/lib/notifications/platform-staff")).notifyPlatformStaff(client as never, n)); await staff(svc, { type: "deal_mobility_reconcile", title: "Deal move needs reconciling", body: why, entityType: "deal_mobility_case", entityId: c.id, priority: "high" }) } catch { /* the case row carries the state */ }
+      return { ok: false as const, error: `The move needs reconciling: ${why}.${recErr ? ` The case record could not be marked (${recErr.message}).` : ""} Both brokerages and platform support were told.` }
+    }
+    // (0) DID THE DESTINATION'S OWN DOOR ALREADY MAKE THE DEAL? Its compliance review (app/actions/buyer-offer/submit-to-compliance.ts)
+    //     creates the transaction from the copy itself, through the same gate. Read the copy (destination tenant, this case's lineage).
+    let doorTx: string | null = null
+    if (stagedRef.offer_id) {
+      const { data: cp, error: cpErr } = await svc.from("offers").select("id, brokerage_id, transaction_id, metadata").eq("id", stagedRef.offer_id).eq("brokerage_id", c.target_brokerage_id).maybeSingle()
+      if (cpErr) return { ok: false as const, error: `The destination's copy of the contract could not be read (${cpErr.message}) — nothing moved.` }
+      // No copy in the destination → nothing to adopt; the gate below re-reads the offer and refuses in its own words (a missing
+      // or another tenant's offer is gate_could_not_run), and the case waits — never an adoption, never an insert.
+      if (cp && (cp as any).metadata?.carried_from?.deal_mobility_case_id !== c.id) return reconcile(`offer ${stagedRef.offer_id} does not carry this case's lineage — it is not this case's copy`, null, "a deal move points at the wrong contract")
+      doorTx = cp && (cp as any).transaction_id ? String((cp as any).transaction_id) : null
+    }
+    // (1) THE ONE GATE, for the DESTINATION tenant, on the destination's own copy. Its full read runs on EVERY path — the adoption
+    //     below included: a deal the destination's door made is adopted only when the gate's only objection is that very deal.
     const { assertTransactionCreationAllowed } = await import("@/lib/transactions/transaction-creation-gate")
     const gate = await assertTransactionCreationAllowed(svc, { brokerageId: c.target_brokerage_id, offerId: stagedRef.offer_id, contactIds: [], agentUserId: c.subject_user_id, dealType: sideOf(), stateCode: (d.property_state as string | null) ?? null, door: "deal mobility" })
-    if (!gate.allowed) {
-      const status: DealMobilityStatus = stagedRef.offer_id ? "awaiting_destination_compliance" : "held"
-      const facts = { ...(caseRef.facts ?? {}), creation_gate: { allowed: false, requirements: gate.refusals.map((x) => x.requirement), missing_required: gate.detail.missingRequired, unexecuted: gate.detail.unexecuted.map((u) => ({ document_id: u.documentId, label: u.label, missing_signatures: u.missingSignatures, missing_initials: u.missingInitials, unscanned: u.unscanned })), compliance_state: gate.detail.complianceState, checked_at: gate.detail.checkedAt } }
-      const reasons = [...gate.refusals.map((x) => x.message), stagedRef.offer_id ? "Nothing was created in the destination and nothing was archived at the former brokerage: the deal moves once the destination's own compliance gate allows it." : "Nothing was created or archived: without an executed contract the destination's compliance gate cannot allow a deal there."]
-      const { data: up, error: upErr } = await svc.from(MOBILITY_TABLE).update({ status, decision: dec.decision, reasons, referrals: dec.referrals, facts, updated_at: at }).eq("id", c.id).in("status", [...MOBILITY_UNDECIDED]).select("*")
-      if (upErr || (up ?? []).length !== 1) return { ok: false as const, error: `The destination's compliance gate refused the move (${gate.reason}) and the refusal could not be recorded on the case (${upErr?.message ?? "matched no row"}). Nothing moved.` }
-      const told = `The deal at ${String(d.property_address ?? "")} has not moved — the destination's compliance gate refused: ${gate.reason}`
-      await mobilityAdmins(svc, deps, c.source_brokerage_id, c.id, "Deal Coordinator: a deal move is waiting on the destination's compliance", told)
-      await mobilityAdmins(svc, deps, c.target_brokerage_id, c.id, "Deal Coordinator: an arriving deal is waiting on your compliance review", told)
-      return { ok: false as const, error: gate.reason, heldCase: (up as DealMobilityCaseRow[])[0], refusals: gate.refusals }
+    let newId: string
+    let adopted = false
+    let lo: unknown[] | null = null, ld: unknown[] | null = null, loErr: { message: string } | null = null, ldErr: { message: string } | null = null
+    if (doorTx) {
+      // (1a) ADOPTION — the deal must be IN THE DESTINATION, made FROM THIS COPY and no other, with the copy's compliance passed.
+      const { data: tx, error: txErr } = await svc.from("transactions").select("id, brokerage_id, offer_id, status, deleted_at").eq("id", doorTx).maybeSingle()
+      if (txErr) return { ok: false as const, error: `The destination's deal ${doorTx} could not be read (${txErr.message}) — nothing moved.` }
+      const t = tx as { id: string; brokerage_id: string; offer_id: string | null; deleted_at: string | null } | null
+      if (!t || t.deleted_at) return reconcile(`the copy says it became deal ${doorTx}, which does not exist`, null, "a deal move points at a missing deal")
+      if (t.brokerage_id !== c.target_brokerage_id) return reconcile(`the copy says it became deal ${doorTx}, which belongs to ANOTHER brokerage — never adopted`, null, "a deal move points at another brokerage's deal")
+      if (t.offer_id !== stagedRef.offer_id) return reconcile(`destination deal ${doorTx} was made from a different offer (${t.offer_id ?? "none"}), not this case's copy ${stagedRef.offer_id} — never adopted`, null, "a deal move points at a deal from another contract")
+      const objections = gate.refusals.filter((x) => !(x.requirement === "governing_packet" && x.message.includes(doorTx!)))
+      if (objections.length) return reconcile(`destination deal ${doorTx} exists but the destination's creation gate does not stand behind it (${objections.map((x) => x.requirement).join(", ")}: ${objections.map((x) => x.message).join(" ")}) — never adopted`, null, "a destination deal exists without a passed compliance review")
+      newId = t.id
+      adopted = true
+      // The copied documents follow the deal the door made (counted; a shortfall is SAID, never undone — the deal is the destination's own).
+      const r2 = stagedRef.document_ids.length ? await svc.from("documents").update({ transaction_id: newId, updated_at: at }).eq("brokerage_id", c.target_brokerage_id).in("id", stagedRef.document_ids).is("transaction_id", null).select("id") : { data: [], error: null }
+      ld = r2.data; ldErr = r2.error
+    } else {
+      if (!gate.allowed) {
+        const status: DealMobilityStatus = stagedRef.offer_id ? "awaiting_destination_compliance" : "held"
+        const facts = { ...(caseRef.facts ?? {}), creation_gate: { allowed: false, requirements: gate.refusals.map((x) => x.requirement), missing_required: gate.detail.missingRequired, unexecuted: gate.detail.unexecuted.map((u) => ({ document_id: u.documentId, label: u.label, missing_signatures: u.missingSignatures, missing_initials: u.missingInitials, unscanned: u.unscanned })), compliance_state: gate.detail.complianceState, checked_at: gate.detail.checkedAt } }
+        const reasons = [...gate.refusals.map((x) => x.message), stagedRef.offer_id ? "Nothing was created in the destination and nothing was archived at the former brokerage: the deal moves once the destination's own compliance gate allows it." : "Nothing was created or archived: without an executed contract the destination's compliance gate cannot allow a deal there."]
+        const { data: up, error: upErr } = await svc.from(MOBILITY_TABLE).update({ status, decision: dec.decision, reasons, referrals: dec.referrals, facts, updated_at: at }).eq("id", c.id).in("status", [...MOBILITY_UNDECIDED]).select("*")
+        if (upErr || (up ?? []).length !== 1) return { ok: false as const, error: `The destination's compliance gate refused the move (${gate.reason}) and the refusal could not be recorded on the case (${upErr?.message ?? "matched no row"}). Nothing moved.` }
+        const told = `The deal at ${String(d.property_address ?? "")} has not moved — the destination's compliance gate refused: ${gate.reason}`
+        await mobilityAdmins(svc, deps, c.source_brokerage_id, c.id, "Deal Coordinator: a deal move is waiting on the destination's compliance", told)
+        await mobilityAdmins(svc, deps, c.target_brokerage_id, c.id, "Deal Coordinator: an arriving deal is waiting on your compliance review", told)
+        return { ok: false as const, error: gate.reason, heldCase: (up as DealMobilityCaseRow[])[0], refusals: gate.refusals }
+      }
+      // (2) THE NEW ACTIVE CASE in the destination — only now: the contract's terms AS WRITTEN, linked to the destination's own reviewed
+      //     offer copy; the departing agent's side re-pointed to their own seat there; every other party id is NOT carried. No
+      //     commission, CDA or payout row is created.
+      const copy: Record<string, unknown> = {}
+      for (const k of MOBILITY_COPY_COLUMNS) if (d[k] !== undefined) copy[k] = d[k]
+      const mine = (v: unknown) => (v && v === c.source_agent_id ? targetAgentId : null)
+      const newRow = { ...copy, brokerage_id: c.target_brokerage_id, offer_id: stagedRef.offer_id, agent_id: targetAgentId, buyer_agent_id: mine(d.buyer_agent_id), seller_agent_id: mine(d.seller_agent_id), coordinator_id: null, created_at: at, updated_at: at }
+      const { data: ins, error: insErr } = await svc.from("transactions").insert(newRow).select("id")
+      if (insErr || !(ins ?? []).length) return { ok: false as const, error: `The new case could not be created in the destination brokerage: ${insErr?.message ?? "no row"} — nothing moved.` }
+      newId = String((ins as Array<{ id: string }>)[0].id)
+      // (2b) The destination's offer copy and its documents now belong to the new deal (compare-and-set; counted).
+      const r1 = await svc.from("offers").update({ transaction_id: newId, updated_at: at }).eq("id", stagedRef.offer_id).eq("brokerage_id", c.target_brokerage_id).is("transaction_id", null).select("id")
+      lo = r1.data; loErr = r1.error
+      const r2 = stagedRef.document_ids.length ? await svc.from("documents").update({ transaction_id: newId, updated_at: at }).eq("brokerage_id", c.target_brokerage_id).in("id", stagedRef.document_ids).is("transaction_id", null).select("id") : { data: [], error: null }
+      ld = r2.data; ldErr = r2.error
     }
-    // (2) THE NEW ACTIVE CASE in the destination — only now: the contract's terms AS WRITTEN, linked to the destination's own reviewed
-    //     offer copy; the departing agent's side re-pointed to their own seat there; every other party id is NOT carried. No
-    //     commission, CDA or payout row is created.
-    const copy: Record<string, unknown> = {}
-    for (const k of MOBILITY_COPY_COLUMNS) if (d[k] !== undefined) copy[k] = d[k]
-    const mine = (v: unknown) => (v && v === c.source_agent_id ? targetAgentId : null)
-    const newRow = { ...copy, brokerage_id: c.target_brokerage_id, offer_id: stagedRef.offer_id, agent_id: targetAgentId, buyer_agent_id: mine(d.buyer_agent_id), seller_agent_id: mine(d.seller_agent_id), coordinator_id: null, created_at: at, updated_at: at }
-    const { data: ins, error: insErr } = await svc.from("transactions").insert(newRow).select("id")
-    if (insErr || !(ins ?? []).length) return { ok: false as const, error: `The new case could not be created in the destination brokerage: ${insErr?.message ?? "no row"} — nothing moved.` }
-    const newId = String((ins as Array<{ id: string }>)[0].id)
-    // (2b) The destination's offer copy and its documents now belong to the new deal (compare-and-set; counted).
-    const { data: lo, error: loErr } = await svc.from("offers").update({ transaction_id: newId, updated_at: at }).eq("id", stagedRef.offer_id).eq("brokerage_id", c.target_brokerage_id).is("transaction_id", null).select("id")
-    const { data: ld, error: ldErr } = stagedRef.document_ids.length ? await svc.from("documents").update({ transaction_id: newId, updated_at: at }).eq("brokerage_id", c.target_brokerage_id).in("id", stagedRef.document_ids).is("transaction_id", null).select("id") : { data: [], error: null }
-    const linked = !loErr && (lo ?? []).length === 1 && !ldErr && (ld ?? []).length === stagedRef.document_ids.length
+    const linked = adopted || (!loErr && (lo ?? []).length === 1 && !ldErr && (ld ?? []).length === stagedRef.document_ids.length)
     // (3) THE ORIGINAL IS ARCHIVED (never deleted) — compare-and-set on its status, rows counted. Refused or unmatched → ROLLBACK.
     const { data: arch, error: archErr } = linked ? await svc.from("transactions").update({ status: "archived", updated_at: at }).eq("id", c.source_transaction_id).eq("brokerage_id", c.source_brokerage_id).eq("status", d.status).select("id") : { data: [], error: { message: `the destination's contract copy could not be attached to the new case (${loErr?.message ?? ldErr?.message ?? "matched no row"})` } }
     if (archErr || (arch ?? []).length !== 1) {
+      // An ADOPTED deal is the destination's own (its door made it): it is never deleted by the mover — two live deals is the named state.
+      if (adopted) return reconcile(`the destination's own deal ${newId} was adopted but the original could not be archived (${archErr?.message ?? "matched no row"})`, newId, "a deal move needs reconciling")
       // ROLLBACK WHOLE, every step counted: detach the copy (it stays staged — the destination's compliance review of it is kept),
       // then remove the new case.
       const { data: uo, error: uoErr } = await svc.from("offers").update({ transaction_id: null }).eq("id", stagedRef.offer_id).eq("brokerage_id", c.target_brokerage_id).eq("transaction_id", newId).select("id")
@@ -1793,13 +1849,7 @@ async function executeDealMobility(svc: any, c: DealMobilityCaseRow, g: { facts:
       const { data: gone, error: delErr } = await svc.from("transactions").delete().eq("id", newId).eq("brokerage_id", c.target_brokerage_id).select("id")
       const detached = !uoErr && (uo ?? []).length === (lo ?? []).length && !udErr && (ud ?? []).length === (ld ?? []).length
       if (detached && !delErr && (gone ?? []).length === 1) return { ok: false as const, error: `The original deal could not be archived (${archErr?.message ?? "it changed underneath"}) — the new case was removed again and the contract copy detached (${(uo ?? []).length} offer, ${(ud ?? []).length} document(s)); nothing moved.` }
-      // RECONCILE: two live deals may exist. Named state; both brokerages and platform staff told.
-      const why = `the original could not be archived (${archErr?.message ?? "matched no row"}) AND the new case ${newId} could not be removed cleanly (delete: ${delErr?.message ?? `${(gone ?? []).length} row(s)`}; copy detached: ${detached ? "yes" : `no — ${uoErr?.message ?? udErr?.message ?? "counts differ"}`})`
-      const { error: recErr } = await svc.from(MOBILITY_TABLE).update({ status: "reconcile_required", target_transaction_id: newId, reasons: [`RECONCILE: ${why}.`], updated_at: at }).eq("id", c.id).select("id")
-      await mobilityAdmins(svc, deps, c.source_brokerage_id, c.id, "Deal Coordinator: a deal move needs reconciling", `A deal move stopped half-way: ${why}. Do not work either copy until support reconciles it.`)
-      await mobilityAdmins(svc, deps, c.target_brokerage_id, c.id, "Deal Coordinator: a deal move needs reconciling", `A deal move stopped half-way: ${why}. Do not work either copy until support reconciles it.`)
-      try { const staff = deps.notifyStaff ?? (async (client: any, n: any) => (await import("@/lib/notifications/platform-staff")).notifyPlatformStaff(client as never, n)); await staff(svc, { type: "deal_mobility_reconcile", title: "Deal move needs reconciling", body: why, entityType: "deal_mobility_case", entityId: c.id, priority: "high" }) } catch { /* the case row carries the state */ }
-      return { ok: false as const, error: `The move needs reconciling: ${why}.${recErr ? ` The case record could not be marked (${recErr.message}).` : ""} Both brokerages and platform support were told.` }
+      return reconcile(`the original could not be archived (${archErr?.message ?? "matched no row"}) AND the new case ${newId} could not be removed cleanly (delete: ${delErr?.message ?? `${(gone ?? []).length} row(s)`}; copy detached: ${detached ? "yes" : `no — ${uoErr?.message ?? udErr?.message ?? "counts differ"}`})`, newId, "a deal move needs reconciling")
     }
     // (4) LIVE WORK follows a case that moves AS ACTIVE (transfer_as_active): its open tasks are copied to the new case and the
     //     agent's seat there; a split case starts its own checklists in the destination. Counted; a refusal is SAID, not undone.
@@ -1825,8 +1875,14 @@ async function executeDealMobility(svc: any, c: DealMobilityCaseRow, g: { facts:
       const { data: task, error: taskErr } = await svc.from("tasks").insert({ brokerage_id: c.target_brokerage_id, transaction_id: newId, assigned_to_agent_id: targetAgentId, title: "Tell the title company / closing attorney about the change of brokerage", description: "There is no recorded permission to contact the settlement party automatically. Confirm with them, in writing, which brokerage now represents your client.", priority: "high", status: "pending", source: "deal_mobility", auto_generated: true, created_at: at, updated_at: at }).select("id")
       notices.settlement_party_task = taskErr ? `refused: ${taskErr.message}` : ((task ?? []) as Array<{ id: string }>)[0]?.id ?? null
     }
-    const creationGate = { allowed: true, reason: gate.reason, compliance_evidence: gate.detail.complianceEvidence, execution_evidence: gate.detail.executionEvidence, required_total: gate.detail.requiredTotal, checked_at: gate.detail.checkedAt }
-    const lineage = { source_transaction_id: c.source_transaction_id, target_transaction_id: newId, source_brokerage_id: c.source_brokerage_id, target_brokerage_id: c.target_brokerage_id, decision: dec.decision, executed_by_user_id: actor.userId, at, tasks_copied: tasksCopied, carried_offer_id: stagedRef.offer_id, source_offer_id: stagedRef.source_offer_id, carried_document_ids: stagedRef.document_ids, source_document_ids: stagedRef.source_document_ids, not_carried: stagedRef.not_carried, creation_gate: creationGate, warnings }
+    if (adopted && ldErr) warnings.push(`the copied documents were not attached to the adopted deal (${ldErr.message})`)
+    else if (adopted && (ld ?? []).length !== stagedRef.document_ids.length) warnings.push(`${stagedRef.document_ids.length - (ld ?? []).length} copied document(s) were already attached elsewhere and were left as they are`)
+    // ADOPTED: the gate's full read ran and its ONLY objection was this very deal ("already became transaction"); the deal was made
+    // by the destination's own compliance door, which ran the same gate when it created it.
+    const creationGate = adopted
+      ? { allowed: "adopted" as const, adopted_transaction_id: newId, made_by: "destination compliance door (createTransactionFromOffer)", only_objection: gate.refusals.map((x) => x.requirement), compliance_evidence: gate.detail.complianceEvidence, execution_evidence: gate.detail.executionEvidence, required_total: gate.detail.requiredTotal, checked_at: gate.detail.checkedAt }
+      : { allowed: true, reason: gate.reason, compliance_evidence: gate.detail.complianceEvidence, execution_evidence: gate.detail.executionEvidence, required_total: gate.detail.requiredTotal, checked_at: gate.detail.checkedAt }
+    const lineage = { source_transaction_id: c.source_transaction_id, target_transaction_id: newId, source_brokerage_id: c.source_brokerage_id, target_brokerage_id: c.target_brokerage_id, decision: dec.decision, executed_by_user_id: actor.userId, at, adopted, transfer_request_id: c.transfer_request_id ?? null, tasks_copied: tasksCopied, carried_offer_id: stagedRef.offer_id, source_offer_id: stagedRef.source_offer_id, carried_document_ids: stagedRef.document_ids, source_document_ids: stagedRef.source_document_ids, not_carried: stagedRef.not_carried, creation_gate: creationGate, warnings }
     const { data: done, error: doneErr } = await svc.from(MOBILITY_TABLE).update({ status: "executed", decision: dec.decision, target_transaction_id: newId, lineage, reasons: dec.reasons, referrals: dec.referrals, notices, executed_at: at, updated_at: at }).eq("id", c.id).in("status", [...MOBILITY_UNDECIDED]).select("*")
     if (doneErr || (done ?? []).length !== 1) return { ok: false as const, error: `The deal moved (new case ${newId}) but the case record was not updated: ${doneErr?.message ?? "matched no row"} — support must record the lineage.` }
     return { ok: true as const, case: (done as DealMobilityCaseRow[])[0], decision: dec }
