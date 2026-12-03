@@ -337,6 +337,79 @@ async function main() {
     check("T56 NEGATIVE an IP, cookie, device fingerprint or third-party graph is not a credential — an anonymous visitor stays anonymous", anon.every((a: any) => a?.ok === false && a.identityKind === "anonymous_session"), anon)
     check("T56 NEGATIVE an email with no consent record is not a credential; a person with a global opt-out is never linked", noConsent?.ok === false && opted?.ok === false, { noConsent, opted })
   }
+  // ── THE TELEMETRY HALF (follow-up): the survivor is the tenant's tracking pixel (app/api/track/pixel/route.ts → website_visitors)
+  //    read back as tenant-level aggregate traffic by lib/kernel/site-traffic-insights.ts; the widget tracker
+  //    (lib/lead-intelligence/track-behavior.ts → behavioral_signals / site_activity) is the second visit writer. Driven here.
+  {
+    const SITE_A = "https://harbor.example", SITE_B = "https://other.example"
+    const U_A = id(), U_B = id()
+    const tm = memSupabase({
+      brokerages: [{ id: B1, name: BRAND, website: null }, { id: B2, name: "Other Realty", website: null }],
+      brokerage_brand_settings: [{ id: id(), brokerage_id: B1, website_url: SITE_A }, { id: id(), brokerage_id: B2, website_url: SITE_B }],
+      tenant_custom_domains: [],
+      website_visitors: [],
+      behavioral_signals: [],
+      site_activity: [],
+      notifications: [],
+      users: [{ id: U_A, brokerage_id: B1, user_type: "broker", created_at: iso(-90) }, { id: U_B, brokerage_id: B2, user_type: "broker", created_at: iso(-90) }],
+      agents: [],
+    }, { uuidIds: true, stampCreatedAt: true })
+    G.__J.mem = tm
+    const IP = "198.51.100.23", UA = "Mozilla/5.0 (TestKit) Guard/1.0"
+    const PAGE = `${SITE_A}/listings/123?utm_source=google&utm_campaign=spring&gclid=Cj0KCQ-crosssite&email=pat%40example.test&contact_id=${C1}#gallery`
+    const REF = `${SITE_A}/search?fbclid=IwAR-crosssite&q=3+bed`
+    let pixelErr: string | null = null
+    try {
+      const { NextRequest } = await import("next/server")
+      const pixel = await load("app/api/track/pixel/route.ts")
+      const hit = (b: string, s: string, page: string, referer: string) => quiet(() => pixel.GET(new NextRequest(`https://app.test/api/track/pixel?b=${b}&s=${s}&p=${encodeURIComponent(page)}&utm_source=google`, { headers: { "x-forwarded-for": IP, "user-agent": UA, referer } })))
+      const S1 = `sess-${id()}`
+      await hit(B1, S1, PAGE, REF)
+      for (let i = 0; i < 11; i++) await hit(B1, `sess-${id()}`, `${SITE_A}/${i % 2 ? "about" : "listings/123"}?utm_source=google`, `${SITE_A}/`)
+      // the same visit fired at ANOTHER tenant (its page is not that tenant's site) and the same session id under another tenant
+      await hit(B2, `sess-${id()}`, PAGE, REF)
+      await hit(B2, S1, `${SITE_B}/`, `${SITE_B}/`)
+      const rowsV = tm.tables.website_visitors ?? []
+      const first = rowsV.find((r) => r.session_id === S1 && r.brokerage_id === B1)
+      const ALLOWED = new Set(["id", "brokerage_id", "agent_id", "session_id", "page_url", "referrer", "utm_source", "utm_medium", "utm_campaign", "first_seen_at", "last_seen_at", "created_at"])
+      const keys = first ? Object.keys(first) : []
+      const serialized = JSON.stringify(first ?? {})
+      check("T56 POSITIVE an anonymous visit to a tenant's page is recorded for THAT tenant (brokerage_id = the tenant whose registered site fired it)", !!first && first.brokerage_id === B1, first)
+      check("T56 POSITIVE the stored visit, field by field, carries nothing that names the visitor: only page, referrer, campaign, tenant, a first-party session key and timestamps — no contact / lead id, no IP, no user agent",
+        !!first && keys.every((k) => ALLOWED.has(k)) && first.contact_id == null && first.lead_id == null && !("ip_address" in first) && !("user_agent" in first) && !serialized.includes(IP) && !serialized.includes("TestKit"), { keys, first })
+      check("T56 POSITIVE the stored page and referrer keep the path and campaign but drop the email, the contact id, the fragment and the cross-site click ids (gclid, fbclid)",
+        !!first && first.page_url === `${SITE_A}/listings/123?utm_source=google&utm_campaign=spring` && first.referrer === `${SITE_A}/search?q=3+bed` && first.utm_source === "google" && !/gclid|fbclid|example\.test|%40|@|contact_id|#/.test(serialized), { page_url: first?.page_url, referrer: first?.referrer })
+      check("T56 NEGATIVE the same visit is NOT counted for another tenant: a hit naming tenant B from tenant A's site writes nothing for B, and A's session id cannot be re-homed into B",
+        rowsV.filter((r) => r.brokerage_id === B2).length === 0 && rowsV.filter((r) => r.session_id === S1).length === 1 && rowsV.filter((r) => r.brokerage_id === B1).length === 12, rowsV.map((r) => ({ b: r.brokerage_id === B1 ? "A" : "B", s: r.session_id })))
+      const sts = await load("lib/kernel/site-traffic-insights.ts")
+      const agg = sts.composeSiteInsights(rowsV.filter((r) => r.brokerage_id === B1).map((r) => ({ page: r.page_url, seconds: r.time_on_page_seconds ?? null, source: r.utm_source ?? r.referrer })))
+      check("T56 POSITIVE the tenant-level aggregate counts the visits (busiest page with its visit count, top source) and holds no per-visitor field",
+        agg.topPage?.visits >= 6 && agg.topSource === "google" && !JSON.stringify(agg).match(/sess-|ip|contact/i), agg)
+      const run = await quiet(() => sts.runSiteTrafficInsights(tm, new Date(NOW)))
+      const notes = tm.tables.notifications ?? []
+      const noteA = notes.find((n) => n.user_id === U_A)
+      check("T56 POSITIVE the tenant's principal reads the aggregate (a visit count, the busiest page, the top source) and nothing that names a visitor",
+        run?.sent === 1 && !!noteA && noteA.brokerage_id === B1 && /\d+ visits/.test(String(noteA.body)) && !/sess-|198\.51|TestKit|gclid|fbclid|example\.test/.test(JSON.stringify(noteA)), { run, noteA })
+      check("T56 NEGATIVE reading the aggregate gives a person in ANOTHER tenant nothing: no note reaches tenant B, and no row anywhere names tenant A's pages to B",
+        notes.filter((n) => n.user_id === U_B || n.brokerage_id === B2).length === 0, notes.map((n) => ({ u: n.user_id === U_A ? "A" : "B", b: n.brokerage_id === B1 ? "A" : "B" })))
+      // the widget tracker — the other visit writer
+      const tb = await load("lib/lead-intelligence/track-behavior.ts")
+      const tr = await quiet(() => tb.trackBehavior({ visitor_id: `fp-${id()}`, page_visited: "/home-value", time_spent: 42, ip_address: IP, user_agent: UA, brokerage_id: B1 }))
+      const sig = (tm.tables.behavioral_signals ?? []).at(-1)
+      const act = (tm.tables.site_activity ?? []).at(-1)
+      check("T56 POSITIVE the widget tracker records the anonymous visit for its tenant WITHOUT the raw IP or the user agent (the visit row and its activity row)",
+        tr?.success === true && !!sig && sig.brokerage_id === B1 && sig.ip_address == null && sig.user_agent == null && sig.contact_id == null && !!act && act.brokerage_id === B1 && act.contact_id == null && !JSON.stringify([sig, act]).includes(IP), { sig, act })
+      check("T56 NEGATIVE the widget tracker refuses an untenanted visit (no row readable by every tenant)", (await quiet(() => tb.trackBehavior({ visitor_id: "x", page_visited: "/", time_spent: 1 }))).success === false)
+    } catch (e) {
+      pixelErr = (e as Error)?.message ?? String(e)
+      check("T56 POSITIVE the tenant visit telemetry could be driven", false, pixelErr)
+    }
+    const binding = await load("lib/lead-intelligence/visitor-site-binding.ts").catch(() => ({}))
+    const safe = (binding as any).privacySafeVisitUrl
+    check("T56 POSITIVE CONTROL the URL reducer keeps what the aggregate needs (path, utm_*) and removes an email in any parameter",
+      typeof safe === "function" && safe("https://a.example/p/1?utm_medium=cpc&ref=x") === "https://a.example/p/1?utm_medium=cpc&ref=x" && safe("https://a.example/?note=pat@example.test") === "https://a.example/" && safe("javascript:alert(1)") === null)
+    G.__J.mem = mem
+  }
   const pkg = raw("package.json")
   const FORBIDDEN_DEPS = /"(leadpipe[^"]*|@leadpipe\/[^"]*|socket\.io[^"]*|express|rb2b[^"]*|clearbit[^"]*|rrweb[^"]*|@fullstory\/[^"]*|hotjar[^"]*)"\s*:/i
   check("T56 NEGATIVE package.json carries no Leadpipe, socket.io, express, RB2B, Clearbit or session-replay dependency", pkg.length > 0 && !FORBIDDEN_DEPS.test(pkg), FORBIDDEN_DEPS.exec(pkg)?.[1])
