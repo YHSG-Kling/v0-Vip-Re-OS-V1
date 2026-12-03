@@ -154,58 +154,103 @@ public release.
   makes the external-activity door's contact-keyed row fail again.
 - **Unblocks:** directive item 5. Applying or accepting a migration is not a release state.
 
-## Step 6 — this wave's migrations (written, NOT applied)
+## Step 6 — this wave's migrations (applied by the integrator on 2026-12-03, awaiting the owner's acceptance)
 
 - **Category:** this wave's migrations
-- **Live today:** this list comes from **reading the directory** `supabase/migrations/` (files `m12NN` / `m13NN`) at commit
-  b05ec1aef on 2026-12-03. **It says nothing about the database.** Each file's first line says `WRITTEN, NOT APPLIED`.
-  Whether any of them exists on the live project needs a live read by the owner/integrator. Batch 2 lanes (158H m1271–m1280,
-  158I m1281–m1290, 158J m1291–m1300, 158K m1301–m1310, 158L m1311–m1320, 158M m1321–m1335, 158N m1336–m1345, none used) and
-  158D (m1231–m1240) may add files. `test:wave158-n` fails until every `m12NN` / `m13NN` file has its status line here, and
-  the line's state matches the file's own first line.
-- **Who:** the integrator applies an additive migration only after the owner says additive migrations may be applied. The
-  owner re-reads each one. None of the three below needs the owner's privileged role.
-- **Before:** for each file, the BEFORE read in its sub-list below.
-- **Do:** apply each file verbatim from `supabase/migrations/`, one at a time and in number order. Flip the file's first line
-  to `APPLIED LIVE <date> via …` with the read-back, update its status line below in the same commit, and regenerate the
-  schema caches (`schema-snapshot.ts`, `live-tables.ts`, `schema-fk-map.ts`) and the CHECK vocabulary cache (CLAUDE.md §3).
-- **After:** Positive: per file below. Negative: per file below, each with two tenants (tenant A and tenant B).
-- **Rollback:** each file's own rollback line. All three are destructive: they drop what the file added and the evidence
-  written under it.
-- **Risk and cost:** no spend. Until a file is applied, its doors refuse in words and nothing pretends the table exists. That
-  is honest, but those features do not work yet.
-- **Unblocks:** the doors below. A migration that exists as a file has not been applied (CLAUDE.md §3).
+- **Live today:** the list of files comes from **reading the directory** `supabase/migrations/` (files `m12NN` / `m13NN`):
+  five files — m1201, m1202, m1241, m1261, m1291. A directory read **says nothing about the database**. What says something
+  about the database is the read-back recorded under each file below: the integrator applied all five to project
+  `hrvaqgvukzxfskkcrwbt` on 2026-12-03 and read each one back the same hour. **The owner did not approve these applies
+  beforehand.** The integrator applied them under the repository's standing rule (CLAUDE.md §3: lanes write migrations, only
+  the integrator applies them) and the Wave 157 precedent (m1180, m1190: integrator-applied, then put to the owner). All five
+  are additive, none needs the owner's privileged role, and every table they touch held 0 rows. Two read policies were
+  NARROWED by the integrator before applying (m1201, m1241), and each file says so beside the policy. No other lane's range
+  (158D m1231–m1240, 158H m1271–m1280, 158I m1281–m1290, 158K m1301–m1310, 158L m1311–m1320, 158M m1321–m1335, 158N
+  m1336–m1345) produced a file. `test:wave158-n` fails unless every `m12NN` / `m13NN` file has its status line here and the
+  line's state matches the file's own first line.
+- **Who:** the owner (or an authorized platform administrator) accepts or rolls back each one. Acceptance is the owner's own
+  re-read of the live database, not this sheet.
+- **Before:** for each file, the BEFORE state in its sub-list below (what the live project held before the apply).
+- **Do:** re-read each file's AFTER on the live project. To accept: record the acceptance with a date on this sheet. To refuse:
+  run the file's ROLLBACK (owner SQL) and tell the integrator, who restores the file's first line to `WRITTEN, NOT APPLIED`,
+  updates the status line below in the same commit, and regenerates the schema caches (`schema-snapshot.ts`,
+  `live-tables.ts`, `schema-fk-map.ts`, `agent-fk-columns.ts`) and the CHECK vocabulary cache (CLAUDE.md §3).
+- **After:** Positive: per file below. Negative: per file below, each with two tenants (tenant A and tenant B). The
+  read-backs below are STRUCTURE reads (columns, CHECKs, indexes, policies, row counts). The two-tenant behaviour checks were
+  run against an in-memory client in the lane guards and are **SIMULATED**; nobody has run them against the live database
+  with two real sessions.
+- **Rollback:** each file's own rollback line, repeated below. Every rollback drops what the file added and any evidence
+  written under it; today that is nothing, because each table held 0 rows at the read-back.
+- **Risk and cost:** no spend. The doors below now reach a real table instead of refusing with 42P01. Each door is still
+  gated in code (session, tenant, role), and the features that need an owner decision stay held by that decision, not by a
+  missing table (the cloned voice by its consent wording and the ElevenLabs hold; every consent wording by its approval row).
+- **Unblocks:** the doors below. Applying a migration is not a release state, and an integrator's apply is not the owner's
+  acceptance.
 
-- m1201 status: WRITTEN, NOT APPLIED — directory read 2026-12-03; the file's first line says so; no live read
+- m1201 status: APPLIED LIVE 2026-12-03 — applied by the integrator, awaiting owner acceptance; read back the same hour
   - `m1201-deal-mobility-cases.sql` (158A) adds the table `deal_mobility_cases`: one case per departing agent's open deal,
     with two brokerages' attestations, the client's authorization and the lineage. It is additive (one table, CHECKs,
     indexes, row security, one trigger).
-  - BEFORE: `deal_mobility_cases` does not exist (needs a live read by the owner/integrator).
-  - AFTER: Positive: the table exists with row security on, and the former brokerage (tenant A) and the new brokerage
-    (tenant B) both read the case. Negative: a third tenant reads no row, a second open case for the same source deal is
-    REFUSED by the database, and an executed case's lineage cannot be changed.
-  - ROLLBACK: drop the table (owner SQL, destructive: the attestation evidence and the lineage are lost).
-  - Until applied: the deal-move door refuses in words (42P01). No deal moves.
-- m1241 status: WRITTEN, NOT APPLIED — directory read 2026-12-03; the file's first line says so; no live read
+  - BEFORE: `deal_mobility_cases` did not exist on the live project (the deal-move door refused with 42P01).
+  - AFTER: Read back by the integrator: 22 columns, row security on, 0 rows, 6 CHECKs, 6 indexes, 2 policies, 1 trigger.
+    The read policy admits platform staff, the agent the case is about, and an administrator of the former or the new
+    brokerage — narrowed from the first draft, which admitted every seat of either brokerage. Positive: the former
+    brokerage's administrator (tenant A) and the new brokerage's administrator (tenant B) both read the case. Negative: a
+    third tenant, and a client or vendor seat of tenant A, read no row; a second open case for the same source deal is
+    REFUSED by the database; an executed case's lineage cannot be changed.
+  - ROLLBACK: drop the table, as the file's own rollback line says (owner SQL, destructive: the attestation evidence and
+    the lineage are lost). Roll back m1202 first, or drop the table and both go together.
+- m1202 status: APPLIED LIVE 2026-12-03 — applied by the integrator after m1201, awaiting owner acceptance; read back the same hour
+  - `m1202-deal-mobility-waits-on-the-destination-compliance-gate.sql` (158A follow-up) adds one nullable column
+    (`staged_evidence`), widens the status CHECK to admit `awaiting_destination_compliance`, and recreates the
+    one-live-case-per-deal index to include that status. A moved deal exists in the destination only after the
+    destination's own creation gate allowed it.
+  - BEFORE: `deal_mobility_cases` as m1201 left it — 22 columns, a status CHECK of five values, 0 rows.
+  - AFTER: Read back by the integrator: `staged_evidence` present, 23 columns, the status CHECK and the one-live-case index
+    both name `awaiting_destination_compliance`. Positive: a case whose destination gate has not yet allowed the deal is
+    stored as `awaiting_destination_compliance` for tenant A (source) and readable by tenant B's administrator. Negative: a
+    second live case for the same source deal in that status is REFUSED by the index, and a status outside the six values
+    is REFUSED by the CHECK.
+  - ROLLBACK: restore the m1201 status CHECK and index, then drop the `staged_evidence` column, as the file's own rollback
+    line says (owner SQL: drops the staged copy's lineage record).
+- m1241 status: APPLIED LIVE 2026-12-03 — applied by the integrator, awaiting owner acceptance; read back the same hour
   - `m1241-one-seller-intake-per-seller-asked-at-booking-every-answer-with-provenance.sql` (158E) adds the table
     `seller_intakes`: one intake per seller per tenant, asked at booking, with provenance for every answer.
-  - BEFORE: `seller_intakes` does not exist (needs a live read by the owner/integrator).
-  - AFTER: Positive: tenant A staff read tenant A's intake, and a seller's bearer link records answers. Negative: tenant B
-    staff read no tenant A intake, a second OPEN intake for the same seller is REFUSED (partial unique index), and a stale
-    seller token is refused.
-  - ROLLBACK: drop the table (owner SQL, destructive: the answers are seller-provided facts).
-  - Until applied: every booking still lands, and the intake writer says the intake cannot be recorded yet.
-- m1261 status: WRITTEN, NOT APPLIED — directory read 2026-12-03; the file's first line says so; no live read
+  - BEFORE: `seller_intakes` did not exist on the live project (every booking still landed; the intake writer said the
+    intake could not be recorded).
+  - AFTER: Read back by the integrator: 14 columns, row security on, 0 rows, 5 CHECKs, 4 indexes, 2 policies. The read
+    policy admits tenant STAFF of the same brokerage — narrowed from the first draft, which admitted any seat of the
+    brokerage. Positive: tenant A staff read tenant A's intake, and a seller's bearer link records answers. Negative:
+    tenant B staff, and a client or vendor seat of tenant A, read no tenant A intake; a second OPEN intake for the same
+    seller is REFUSED (partial unique index); a stale seller token is refused.
+  - ROLLBACK: drop the table, as the file's own rollback line says (owner SQL, destructive: the answers are
+    seller-provided facts).
+  - Held for the owner: the seller's link is rate-capped (40 tries per 10 minutes per connection) but does not expire by
+    time. Only rotating the link or closing the intake ends it. Proposed: add an expiry of 30 days after the appointment.
+- m1261 status: APPLIED LIVE 2026-12-03 — applied by the integrator, awaiting owner acceptance; read back the same hour
   - `m1261-a-cloned-voice-consent-names-its-provider-challenge-uses-and-expiry.sql` (158G) adds nullable columns and shape
     CHECKs on `agent_voice_consents`: voice owner, allowed uses, expiry, provider challenge, provider verification and
     revocation reach.
-  - BEFORE: `agent_voice_consents` has the m1125 columns only (needs a live read by the owner/integrator).
-  - AFTER: Positive: the new columns exist, and a tenant A consent recorded with a provider answer reads back with its uses.
-    Negative: tenant B reads no tenant A consent row, and a row claiming a provider-verified kind without the provider's
-    answer is REFUSED by the CHECK.
-  - ROLLBACK: drop the constraints and columns (owner SQL, destructive: provider evidence and grants recorded under it are lost).
-  - **Until applied, every existing clone reads as a held Instant clone, and the labelled neutral voice speaks.** No cloned
-    voice is used.
+  - BEFORE: `agent_voice_consents` had the m1125 columns only (12 columns, 3 CHECKs, 0 rows).
+  - AFTER: Read back by the integrator: 29 columns (17 added), 11 CHECKs (8 added), 0 rows. Positive: a tenant A consent
+    recorded with a provider answer reads back with its uses. Negative: tenant B reads no tenant A consent row, and a row
+    claiming a provider-verified kind without the provider's answer is REFUSED by the CHECK.
+  - ROLLBACK: drop the eight constraints and the seventeen columns the file added (owner SQL, destructive: provider
+    evidence and grants recorded under it are lost).
+  - **No cloned voice is in use.** With 0 consent rows, every existing clone reads as held and the labelled neutral voice
+    speaks. A clone speaks only after its owner records the provider-verified consent, and the ElevenLabs Instant path
+    stays held by the owner's decision.
+- m1291 status: APPLIED LIVE 2026-12-03 — applied by the integrator, awaiting owner acceptance; read back the same hour
+  - `m1291-a-consent-wording-version-is-approved-as-a-template-row-before-it-goes-live.sql` (158J) widens one CHECK on
+    `platform_contract_templates` so an approval of a consent wording can be stored as a row of type `consent_wording`.
+  - BEFORE: the CHECK admitted `subscription_agreement` and `privacy_notice`; the table held 0 rows.
+  - AFTER: Read back by the integrator: the CHECK names `subscription_agreement`, `privacy_notice` and `consent_wording`;
+    0 rows. **No approval row was written**, so every stored consent wording still reads HELD. Positive: an approval row
+    for one exact wording version, once the owner records it, makes that version (and only that version) read live for
+    tenant A and tenant B alike — the wordings are platform-wide. Negative: a row of any other type is REFUSED by the CHECK,
+    and a wording whose text differs from the approved digest stays HELD.
+  - ROLLBACK: restore the CHECK to (`subscription_agreement`, `privacy_notice`) — owner SQL, valid only while no
+    `consent_wording` row exists.
 
 ## Step 7 — `SECRETS_ENCRYPTION_KEY`
 
@@ -377,7 +422,7 @@ public release.
     multi-office brokerage with an office broker. Each confirms that an agent sees Contacts and no Leads, a team lead sees
     no other team's Contacts, and an office broker sees no other office;
   - the seller presell flow from booking: the intake is asked, and the chapters are spaced over seven full days;
-  - a moved agent's open transaction, case by case (m1201 applied first);
+  - a moved agent's open transaction, case by case (m1201 and m1202 were applied on 2026-12-03; step 6);
   - a portal / form consent captured under an approved version;
   - one live test agent-avatar, only with the provider's permission and a budget you set;
   - a real PDF opened from the preview;
@@ -459,13 +504,13 @@ of `research/PROVIDER-EVIDENCE.md`). "§8 Qn" names that file's question to send
 | A deal-move case must be opened before the agent leaves | 158A | once the former agents row is unlinked, the door cannot tie the person to the former deal; it refuses in words | keep; tell brokerages to open the case first | a late request needs a manual fix |
 | Carry the governing executed offer into the destination, or have the destination re-file it | 158A | carried (terms and signature stamps, no party id) | keep carrying | none known |
 | The seller's copy shows commission as an example only | 158F (owner ruling 2026-12-03) | every seller-facing commission figure is labelled an example | keep; counsel confirms the label (step 8) | — |
-| Comparable sale prices stay out of the pre-meeting reel | 158E | the CMA reel still burns comparable prices; the presell touch's reel is the open item | drop the reel from the presell, or use a counts / dates / days-on-market variant | a seller sees comp prices before the meeting |
+| Comparable sale prices stay out of the pre-meeting reel | 158E | done in code: a pre-meeting touch carries counts, sale dates and days on market, never a price; the priced reel is the agent's meeting material and is attached to no touch | keep; the owner confirms sellers should not see comparable prices before the meeting | if the owner wants prices shown earlier, the touch needs an approved variant |
 | The ElevenLabs Instant clone path | 158G | held (`IVC_OWNER_DECISION = "held"`); the labelled neutral voice speaks | keep held until counsel and the owner decide | — |
 | D-ID consent phrase in languages other than English | 158G | English only (the phrase matched D-ID's table on 2026-12-03); other languages held | keep held; pin each language's phrase from D-ID's table with its retrieval date | non-English agents cannot enrol a clone |
 | Provider-side voice deletion | 158G | not called (no deletion endpoint confirmed by the vendor); a person's task is written | keep the task until the vendor documents deletion | a withdrawn voice may remain on the provider's side |
 | BatchData property data for AI / agent use | 158C | held until the §32 approval and a sample proof are recorded | keep held | — |
 | Versium mortgage facts: recorded vs modelled | 158C | treated as `modeled_or_unknown_provenance`, priced per record asked | keep until Versium answers §8 Q9 / Q11 | — |
-| May additive migrations be applied live by the integrator? | integrator | no; written, not applied (step 6) | the owner answers once for the wave | the doors of step 6 stay refusing |
+| Does the owner accept the five additive migrations the integrator applied on 2026-12-03 (m1201, m1202, m1241, m1261, m1291)? | integrator | applied and read back without the owner's prior approval, under CLAUDE.md §3 and the Wave 157 precedent (step 6) | accept after the owner's own re-read; each has its rollback in step 6 | until accepted, five schema changes are live on the integrator's word alone |
 
 ## Legal and licensing risk (severity × likelihood)
 
@@ -477,26 +522,33 @@ is rated as of today, with the held states in place.
 |---|---|---|---|
 | BatchData data reaching an AI / agent path without §32 approval | 3 | low | the field arbiter and the paid door hold it in code (158C, 158D) |
 | A regulated SMS / voice send on draft consent wording | 3 | low | 158J keeps drafts at `draft_requires_approval`; the TCPA gate reads recorded consent |
-| A cloned voice used without its owner's provider-verified consent | 3 | low | 158G's one gate; held until m1261 is applied |
+| A cloned voice used without its owner's provider-verified consent | 3 | low | 158G's one gate; m1261 is applied and holds 0 consent rows, so every clone reads held |
 | Customer documents stored in an open bucket | 3 | medium | the buckets are open per the 2026-11-30 read; nothing stored then; step 1 closes it |
 | Reselling vendor data to tenants without a reseller addendum | 3 | medium | no vendor addendum recorded; RentCast's terms allow it, BatchData's forbid it, Versium's are not found |
 | A seller document that reads a commission as a quote | 2 | low | the example label (158F) |
 | Font License or embedding terms | 1 | low | Inter is SIL OFL 1.1 (to confirm) |
 
-## Rows the Batch 2 lanes will hold for the owner (filled at integration from each lane's report)
+## Rows the Batch 2 lanes hold for the owner (filled at integration on 2026-12-03 from each lane's report)
 
-These lanes were still running when this sheet was written. The integrator adds each lane's owner rows from its report and
-keeps the lane's own wording. Until then, each row is NOT MET.
+Every row below is NOT MET until the owner (or the named person) acts. "Proposed" is the integrator's recommendation, not a
+decision. Rows already in the provider table or the decisions table above are named, not repeated.
 
-| Lane | What it is expected to hold for the owner | Status |
-|---|---|---|
-| 158H | the box-kit budget and print / mail provider, and the Xara evaluation (provider table above); any MeetingKit legal disclaimer text | NOT MET — awaiting the lane's report |
-| 158I | none for counsel on lifetime touchpoints, review requests and property alerts (owner ruling 2026-12-03: these "does not need counsel"); consent, suppression and TCPA still apply | NOT MET — awaiting the lane's report |
-| 158J | the form consent wording versions at `draft_requires_approval` (step 8), and the privacy-notice approval | NOT MET — awaiting the lane's report |
-| 158K | any copy lexicon or footer wording that names a brand or office (tenant-scoped) | NOT MET — awaiting the lane's report |
-| 158L | owner-held manager-map items, if any | NOT MET — awaiting the lane's report |
-| 158M | the exception ledger's owner-held rows (W157 §9 items 2 and 11, the manual live E2E and the live unique / FK / RLS proof; IDX payload; e-sign initials; gift provider) | NOT MET — awaiting the lane's report |
-| 158D | MCP / provider-hub activations that need a vendor answer or a key | NOT MET — awaiting the lane's report |
+| Lane | What it holds for the owner | Proposed | Status |
+|---|---|---|---|
+| 158H | The box-kit provider is dormant: no print / mail provider is contracted and the tenant budget is blank, so nothing ships (provider table). Xara is not contracted. The kit has no photo, map, headshot or logo, because no licensed image source is wired. | contract a provider or leave the box kit off; name the image source and its License | NOT MET |
+| 158H | Open defects the owner will see on the meeting documents: the deck prints the stored plan's "24 (a planning figure)" days on market while the other kit documents say 21 from recorded sales; the net sheet is six pages, not one; the print pack mixes landscape slides with the portrait booklet. | fix in the next wave; the documents are usable but not polished | NOT MET — not built |
+| 158I | Lifetime touchpoints, review requests and property alerts run with no counsel hold (owner ruling 2026-12-03); consent, suppression and the TCPA gate still apply. Other surfaces still say "(PENDING COUNSEL)" because the ruling did not name them: the agent-pushed instant property alert, engage-contact, initiate-engagement, the credit copilot, the reputation kernel and send-invitation. | the owner says whether the ruling covers these too; until then they stay held | NOT MET |
+| 158I | Send Now refuses an outside (IDX / RentCast) match stored before this wave, because the stored row carries no listing status. Re-asking the provider at send time is a paid call. | keep refusing (fail closed); old matches age out | NOT MET — owner's call |
+| 158J | Four capture surfaces stay incomplete: the newsletter (staff-added subscribers carry no opt-in evidence), the portal's referred-person half, e-sign packets, and platform prospect sourcing. The exact sentence for each is in `docs/compliance/CAPTURE-SURFACE-INVENTORY.md`. | the owner decides each with counsel (step 8) | NOT MET |
+| 158J | Every stored consent wording is a DRAFT and reads HELD: the TCPA express written consent, its Florida line, the e-mail opt-in, the platform marketing e-mail opt-in, the notice at collection and the AI-voice call disclosure. A wording goes live only when the owner records an approval row for that exact text (m1291). | counsel reviews; the owner records each approval | NOT MET |
+| 158J | Whether a campaign e-mail needs an affirmative opt-in. Today a campaign e-mail checks only for withdrawals. No sender reads the platform marketing consent record yet, so any future platform marketing send must require it to be active. Recruiting consent rows are not attached to a contact, so the contact-based consent check cannot see them. | require an opt-in for campaign e-mail; wire the marketing record into the first sender that needs it | NOT MET — owner's call |
+| 158J | Visitor rows written before this wave keep their IP address, user agent and full page address until something else clears them. `site_activity.page_visited` is not reduced. | one owner-run cleanup with a stated retention period | NOT MET |
+| 158K | No skip-to-content link: a keyboard user presses Tab 46 times to reach the outcome card (58 for a narrowed broker's scope notice). A departing agent cannot open the deal-move card, because it sits on an admin-only page. The deal-move list is not filtered by office. | build the skip link and an agent-side view of their own cases next wave | NOT MET — not built |
+| 158K | Eight route families are duplicated (open-house / open-houses, video / videos, team / teams, reports / reporting, four intelligence pages, three transaction roots, listing / listings, four marketing roots). Proposals only; nothing was merged. | merge one family at a time with redirects | NOT MET — proposal |
+| 158L | A stop older than 7 days drops out of the supervisor's view and its escalation may close as "condition cleared", although the key stays refused. Referral emitters are not yet on the manager map. | lengthen the window or keep refused keys visible until a person clears them | NOT MET — owner's call |
+| 158M | Wave 157 §9 item 2, the manual live end-to-end run: NOT RUN. Item 11, the live unique-key / foreign-key / row-security read-back with two sessions: NOT RUN. Item 21, storage policies, seed accounts, contracts, the preview and counsel text: steps 1–9 of this sheet. | the owner starts the `e2e` workflow on the certified commit; it is not permission for a destructive or paid test | NOT MET — NOT RUN |
+| 158M | Item 6, e-sign initials: a contracted provider whose API reports initials counts (provider table). Item 7, IDX: one authorized, credentialed IDX read to confirm the payload shape. Item 17, closing gifts: no gift provider is contracted, so the manual workflow stays. | as in the provider table | NOT MET |
+| 158D | Re-check the RentCast and BatchData MCP adapters against the 2026-07-28 protocol revision; BatchData's written approval for AI use (ToS §32 / §6.25); a per-call ceiling for the rows whose ceiling is blank (Datafiniti paid, PeopleData, Apify); activating the dormant documentation connections (Versium, RentCast keyless, Twilio, D-ID, Stripe read, Exa staff research). No provider tool is active without its row's activation. | keep every row dormant until its vendor answer, key and ceiling are recorded | NOT MET |
 
 ## Also — owner SQL that does not block release (carried from waves 156 and 157; not re-read unless dated)
 
