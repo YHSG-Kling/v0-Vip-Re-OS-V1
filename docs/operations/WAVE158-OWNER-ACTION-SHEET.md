@@ -28,11 +28,11 @@ public release.
 <!-- release-states:start -->
 | State | Status | Date | Origin | Reader | Evidence |
 |---|---|---|---|---|---|
-| CODE GREEN | NOT MET | 2026-12-03 | ci | integrator | pending: the Wave 158 lanes are still landing, so no Wave 158 commit is certified. The integrator writes this row MET in a sheet-only commit, after the full chain prints its green exit line and CI's guards and build runs finish green on that same commit. |
+| CODE GREEN | MET | 2026-12-03 | ci | integrator | head 250763069d73a6168cb02d70d3b57bfaa5e7a207: guards run 47193390854 green, both halves; build run 47193390773 green; chain log final line GUARD_EXIT=0 |
 | SECURITY READBACK GREEN | NOT MET | 2026-11-30 | live_read | Wave 157 integrator | read 2026-11-30 22:00:17 UTC on hrvaqgvukzxfskkcrwbt: five private buckets open, listing-media 0 RESTRICTIVE, §R.6 not applied, 4 seed seats unlinked. Not re-read in Wave 158 (needs a live read by the owner/integrator). |
 | LEGAL/LICENSING READY | NOT MET | — | — | — | no counsel sign-off and no provider license or contract recorded |
 | PREVIEW LIVE VERIFIED | NOT MET | — | — | — | no deployment exists; the owner-approved manual E2E has not run |
-| PUBLIC RELEASE AUTHORIZED | NOT MET | — | — | — | the owner has not said go; every other state is NOT MET and blockers are open |
+| PUBLIC RELEASE AUTHORIZED | NOT MET | — | — | — | the owner has not said go; three of the other four states are NOT MET and blockers are open |
 <!-- release-states:end -->
 
 ### How CODE GREEN is written MET, and what may change after it
@@ -52,6 +52,34 @@ public release.
 - **A shallow checkout refuses.** When a checkout does not hold the certified commit, the rule cannot compare it with the
   tree. The row then reads NOT MET (unknown means refused), even though the sheet says MET. CI's chain halves check out full
   history for this reason (CLAUDE.md §8).
+
+### What was run on the certified commit
+
+The final report (`WAVE158-FINAL-REPORT.md`, section 3) could not quote these, because it is part of the commit they judge.
+They are recorded here by the integrator on 2026-12-03. Everything below is SIMULATED proof (guards in memory, counted
+provider stubs) except the CI runs, which are GitHub's own.
+
+- **Certified commit:** `250763069d73a6168cb02d70d3b57bfaa5e7a207`. It is the commit that carries the final report.
+- **It is the third head pushed for this wave.** The first, `258cc75ba`, and the second, `6a758f2e7`, each ended the full
+  chain at `GUARD_EXIT=0` and were green in CI. The pull request's automated review then found three real defects in the
+  first, one of them a security defect, and two more in the second (final report, section 5, rows 37–39 and 41–42). All
+  five are fixed in the certified commit. **A green chain and a green CI did not find them.** The automated review ran a
+  third time, on the certified commit, on 2026-12-03 at 20:14 UTC and made no suggestion. That is one automated reader's
+  pass. It is not a security review, and it does not close the audit's findings below.
+- **Every chain step once, before the chain** (1,065 steps; the type-check is the one left out): **0 red, 0 unreached** at
+  `0694970ce`, the commit that fixed the second review's two defects, 19.7 minutes. The certified commit adds the final
+  report and three rows on this sheet to `0694970ce`, and no code.
+- **The full chain, alone, on a clean tree:** `NODE_OPTIONS="--max-old-space-size=14336" npm run guard`, all 1,066 steps in
+  chain order, started 2026-12-03 19:14:07 UTC, finished 20:11:57 UTC. The working tree was clean afterwards. The log's last
+  line: `GUARD_EXIT=0`. Lowest free memory during the run: 3,780 MB.
+- **Both type-check programs** (the chain's first step): 0 errors in each.
+- **CI on that commit:** on 2026-12-03 the guards workflow finished green twice, both halves each time (run 47193374200 for
+  the push, 20:40 UTC; run 47193390854 for the pull request, 20:43 UTC), and the build workflow finished green (run
+  47193390773, 20:30 UTC: both build halves; the full build is skipped by design).
+- **Not run:** the manual live `e2e` workflow (step 12), any two-session live read-back, any paid provider call. A green CI
+  sets CODE GREEN and no other state.
+- **Not fixed:** what the reach audit found (step 10's three security rows; final report, questions 32 and 33). CODE GREEN
+  says the guards pass on this commit. It does not say those doors are safe.
 
 ## Step 1 — the five private document buckets (OWNER-SQL §F, then §G, then §J)
 
@@ -465,7 +493,7 @@ public release.
 ## Step 14 — the public release decision
 
 - **Category:** public release decision
-- **Live today:** NOT MET. Every state above is NOT MET, and nothing is deployed.
+- **Live today:** NOT MET. Of the states above only CODE GREEN reads MET (written 2026-12-03), and nothing is deployed.
 - **Who:** the owner only. A green CI, a green chain or an optimistic provider status never writes this row.
 - **Before:** `test:release-blockers` prints 0 owner obligations open and the four other states MET.
 - **Do:** write the PUBLIC RELEASE AUTHORIZED row MET, origin `owner`, in your own words.
@@ -492,7 +520,7 @@ public release.
 | D7 | Preview behind access, a real render worker, Vercel env, a memory-sized build runner | 11 | NOT MET — M1 / M2 NOT OBSERVED; O3 / O4 open | ACTIVATION-CHECKLIST §6.7 |
 | D8 | Manual E2E against the newly certified commit, serial live halves, provider budget zero | 12 | NOT RUN — MANUAL-E2E line NOT RUN; no certified Wave 158 commit | this sheet's MANUAL-E2E line |
 | D9 | Four tenant shapes, presell, moved agent, consent, avatar, PDF, receipt and rollback in preview | 13 | NOT MET — no deployment; every lane proof is SIMULATED | lane reports 158A–158G |
-| D10 | Five release states, judged separately; the owner alone authorizes | table above | NOT MET ×5 | the release-state table |
+| D10 | Five release states, judged separately; the owner alone authorizes | table above | CODE GREEN MET (written 2026-12-03); the other four NOT MET | the release-state table |
 
 ## Provider and contract table (every row PENDING OWNER / COMMERCIAL APPROVAL)
 
