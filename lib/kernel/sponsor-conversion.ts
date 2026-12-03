@@ -75,9 +75,12 @@ export const OPEN_SPONSOR_OFFER_STATUSES: readonly SponsorOfferStatus[] = ["offe
 /** Every human touchpoint → the REGISTERED manager that owns it (real registry keys only). */
 export type SponsorConversionTouch =
   | "offer_issued" | "payer_summary" | "offer_decided" | "custody_plan" | "pending_deal_decision" | "pending_contract_review"
-  | "queued_marketing_recheck" | "window_expiry" | "converted" | "reinstated"
+  | "queued_marketing_recheck" | "window_expiry" | "converted" | "reinstated" | "seat_reconcile"
+/** wave 158 (lane 158A, W157 §9 #14): the named state an offer carries when a failed conversion could not put the seat back. */
+export const SPONSOR_SEAT_RECONCILE_STATE = "seat_unplaced_reconcile_required"
 export const SPONSOR_CONVERSION_ROUTES: Readonly<Record<SponsorConversionTouch, ManagerKey>> = Object.freeze({
   offer_issued: "finance_manager",
+  seat_reconcile: "finance_manager",
   payer_summary: "finance_manager",
   offer_decided: "finance_manager",
   converted: "finance_manager",
@@ -261,6 +264,8 @@ export interface SponsorConversionDeps {
   now?: () => Date
   /** In-app bell to the payer's admins (default lib/notifications/brokerage-admins.ts notifyBrokerageAdmins). */
   notifyAdmins?: (svc: Svc, brokerageId: string, n: { type: string; title: string; body: string; entityType?: string | null; entityId?: string | null; priority?: "low" | "medium" | "high" }) => Promise<number>
+  /** Platform support's bell for an unplaced seat (default lib/notifications/platform-staff.ts notifyPlatformStaff) — wave 158. */
+  notifyStaff?: (svc: Svc, n: Record<string, unknown>) => Promise<number>
   /** Email through the ONE governed egress (default lib/providers/dispatch.ts dispatchEmail, systemSource billing_lifecycle). */
   sendEmail?: (p: Record<string, unknown>) => Promise<{ success: boolean; error?: string }>
   /** THE NEW TENANT + ITS ONE BILLING RELATIONSHIP (default lib/kernel/tenant-creation.ts createTenantCore). */
@@ -916,10 +921,26 @@ export async function activateSponsorConversion(svc: Svc, input: ActivateSponsor
       }
       return problems.length ? `${problems.join("; ")} — nothing was charged, but your seat is not in any account right now: contact support with offer ${offer.id} to restore it` : null
     }
-    const undone = (msg: string, back: string | null): string => (back ? `${msg}. ALSO: ${back}` : msg)
+    // W157 §9 #14 (wave 158, lane 158A): when the seat could NOT be put back the person sits in no account. That is never left
+    // silent: the offer carries the NAMED reconcile state (holds.reconcile.state = "seat_unplaced_reconcile_required", with what
+    // failed), the former brokerage's admins (finance_manager touch) and platform support are told, and the words say so.
+    const undone = async (msg: string, back: string | null): Promise<string> => {
+      if (!back) return msg
+      const { data: marked, error: markErr } = await svc.from("sponsor_conversion_offers")
+        .update({ holds: { ...(offer.holds ?? {}), reconcile: { state: SPONSOR_SEAT_RECONCILE_STATE, at: iso(now), failure: msg.slice(0, 300), problems: back.slice(0, 600) } }, updated_at: iso(now) })
+        .eq("id", offer.id).select("id")
+      const recorded = !markErr && (marked ?? []).length === 1
+      const told = await notifyPayer(svc, deps, offer.brokerage_id, "seat_reconcile", `A person's conversion failed and their seat could not be put back — they are in no account until it is restored (offer ${offer.id}). ${back}`, offer.id)
+      let staffTold = 0
+      try {
+        const notify = deps.notifyStaff ?? (async (client: Svc, n: Record<string, unknown>) => (await import("@/lib/notifications/platform-staff")).notifyPlatformStaff(client as never, n as never))
+        staffTold = await notify(svc, { type: "sponsor_conversion_seat_reconcile", title: "Seat unplaced — reconcile required", body: `Offer ${offer.id}: ${back}`, entityType: "sponsor_conversion_offer", entityId: offer.id, priority: "high" })
+      } catch (e) { console.warn("[sponsor-conversion] platform staff not told of the unplaced seat:", (e as Error)?.message) }
+      return `${msg}. ALSO: ${back}${recorded ? ` — recorded as "seat unplaced, reconcile required"; ${told} former-brokerage admin(s) and ${staffTold} platform support member(s) were told` : ` — the reconcile state could not be recorded (${markErr?.message ?? "matched no row"})`}`
+    }
     const { data: oldA, error: oaErr } = await svc.from("agents").select("id, team_id, license_number, license_state, license_expiry, bio, languages, specializations, years_experience, phone_mobile, photo_url")
       .eq("user_id", offer.subject_user_id).eq("brokerage_id", offer.brokerage_id).limit(1)
-    if (oaErr) return { ok: false, code: "membership_refused", error: undone(`the former brokerage's agent record could not be read: ${oaErr.message}`, await putSeatBack(null)), billingRelationships: 0 }
+    if (oaErr) return { ok: false, code: "membership_refused", error: await undone(`the former brokerage's agent record could not be read: ${oaErr.message}`, await putSeatBack(null)), billingRelationships: 0 }
     const oldAgent = ((oldA ?? []) as Array<Record<string, any>>)[0] ?? null
     const { data: whoNow } = await svc.from("users").select("email, first_name, last_name").eq("id", offer.subject_user_id).maybeSingle()
     const wn = (whoNow ?? {}) as { email?: string | null; first_name?: string | null; last_name?: string | null }
@@ -931,7 +952,7 @@ export async function activateSponsorConversion(svc: Svc, input: ActivateSponsor
       const { data: un, error: unErr } = await svc.from("agents").update({ user_id: null, is_active: false })
         .eq("id", oldAgent.id).eq("brokerage_id", offer.brokerage_id).eq("user_id", offer.subject_user_id).select("id")
       if (unErr || (un ?? []).length !== 1) {
-        return { ok: false, code: "membership_refused", error: undone(`the former brokerage's agent record could not be kept in place: ${unErr?.message ?? "matched no row"}`, await putSeatBack(null)), billingRelationships: 0 }
+        return { ok: false, code: "membership_refused", error: await undone(`the former brokerage's agent record could not be kept in place: ${unErr?.message ?? "matched no row"}`, await putSeatBack(null)), billingRelationships: 0 }
       }
     }
     const restore = async (): Promise<string | null> => putSeatBack(oldAgent?.id ?? null)
@@ -961,7 +982,7 @@ export async function activateSponsorConversion(svc: Svc, input: ActivateSponsor
     if (join) {
       const move = deps.assignUserToBrokerage ?? (async (p: { userId: string; brokerageId: string; callerUserId: string }) => (await import("@/lib/kernel/users")).assignUserToBrokerage(p))
       const m = await move({ userId: offer.subject_user_id, brokerageId: join.brokerageId, callerUserId: input.actor.userId })
-      if (!m.success) return { ok: false, code: "membership_refused", error: undone(m.error ?? "the seat could not join the team's account", await restore()), billingRelationships: 0 }
+      if (!m.success) return { ok: false, code: "membership_refused", error: await undone(m.error ?? "the seat could not join the team's account", await restore()), billingRelationships: 0 }
       // A NEW agents row in the joined tenant (the former brokerage's row stayed with its history).
       const { data: tb } = await svc.from("brokerages").select("plan_tier").eq("id", join.brokerageId).maybeSingle()
       const { data: ut } = await svc.from("users").select("user_type").eq("id", offer.subject_user_id).maybeSingle()
@@ -1004,7 +1025,7 @@ export async function activateSponsorConversion(svc: Svc, input: ActivateSponsor
     })
     if (!created.ok || !created.brokerageId) {
       // Put the seat back where it was — the person keeps the sponsor's (now ended) seat and can retry; nothing was charged.
-      return { ok: false, code: "tenant_refused", error: undone(created.error ?? "your new account could not be created", await restore()), billingRelationships: 0 }
+      return { ok: false, code: "tenant_refused", error: await undone(created.error ?? "your new account could not be created", await restore()), billingRelationships: 0 }
     }
     // The person's NEW agent row (createTenantCore's domain records) carries their own profile facts and is active.
     await carryProfile(created.brokerageId)
