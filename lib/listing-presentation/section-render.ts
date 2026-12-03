@@ -17,7 +17,7 @@
  */
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createServiceClient } from "@/lib/supabase/service"
-import { enqueueCmaReelRender } from "@/lib/video/cma-reel-orchestrator"
+import { enqueueCmaReelRender, CMA_REEL_COMPOSITION_ID } from "@/lib/video/cma-reel-orchestrator"
 import {
   generateSectionNarration,
   sectionNarrationBudget,
@@ -30,9 +30,17 @@ import { companionCard, seoHintFromNarration, VIDEO_COVER_THUMB } from "@/lib/ge
 import type { CmaComp } from "@/lib/charts/cma-reel-data"
 import { listingAttributionLine, type ListingAttributionSource } from "@/lib/listings/attribution"
 
-type SectionRenderResult =
-  | { ok: true; renderId: string }
+/**
+ * The meeting reel's receipt (wave 158, lane 158E follow-up). `reused: true` means a reel for this presentation was already
+ * queued, rendering or finished at this tenant, so NO second reel was enqueued (one priced CMAReel per presentation — the
+ * wave-157 spend profile). `skipped` is the reason in words; nothing was enqueued.
+ */
+export type MeetingReelResult =
+  | { ok: true; renderId: string; reused: boolean }
   | { ok: false; skipped: string }
+
+/** The render states that mean "a meeting reel already exists or is on its way" — remotion_composition_renders.render_status. */
+const MEETING_REEL_LIVE_STATUSES = ["queued", "rendering", "succeeded"] as const
 
 /**
  * THE PRICED CMA REEL — FOR THE MEETING ONLY (wave 158, lane 158E; integrator ruling 2026-12-03: "do NOT drop the reel").
@@ -45,7 +53,7 @@ type SectionRenderResult =
 export async function renderMeetingCmaReelForPresentation(
   presentationId: string,
   client?: ReturnType<typeof createServiceClient>,
-): Promise<SectionRenderResult> {
+): Promise<MeetingReelResult> {
   const supabase = client ?? createServiceClient()
 
   const { data: pres, error: presErr } = await supabase
@@ -56,6 +64,25 @@ export async function renderMeetingCmaReelForPresentation(
   if (presErr) return { ok: false, skipped: `presentation unreadable: ${presErr.message}` }
   if (!pres || !pres.brokerage_id) return { ok: false, skipped: "presentation not found" }
   if (!pres.contact_id) return { ok: false, skipped: "presentation has no contact" }
+
+  // AT MOST ONE MEETING REEL PER PRESENTATION. enqueueCmaReelRender inserts a fresh row on every call (no idempotency key on
+  // remotion_composition_renders), so the de-duplication is this read: a reel for THIS presentation at THIS tenant (the row's
+  // own brokerage_id) that is queued, rendering or finished is the reel — reused, never paid for twice. A failed or cancelled
+  // reel does not block a new one. A refused read FAILS CLOSED: nothing is enqueued, because "could not check" must never
+  // become a second paid render.
+  const { data: prior, error: priorErr } = await supabase
+    .from("remotion_composition_renders")
+    .select("id, render_status")
+    .eq("brokerage_id", pres.brokerage_id)
+    .eq("entity_type", "listing_presentation")
+    .eq("entity_id", presentationId)
+    .eq("composition_id", CMA_REEL_COMPOSITION_ID)
+    .in("render_status", [...MEETING_REEL_LIVE_STATUSES])
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle()
+  if (priorErr) return { ok: false, skipped: `could not check for an existing meeting reel (${priorErr.message}), so none was queued` }
+  if (prior?.id) return { ok: true, renderId: String(prior.id), reused: true }
 
   // Latest CMA report for this seller → its comparables. TENANT-PINNED (wave 157, lane 157M.3 — found by 157M.2): this read
   // used to match contact_id ALONE, so a CMA another tenant held under the same contact id-shaped key could put THAT tenant's
@@ -130,7 +157,7 @@ export async function renderMeetingCmaReelForPresentation(
   )
   if (!enq.ok) return { ok: false, skipped: enq.error }
   // NOT attached to any presentation_sections row (wave 158): the drip never carries the priced reel.
-  return { ok: true, renderId: enq.renderId }
+  return { ok: true, renderId: enq.renderId, reused: false }
 }
 
 /** The pre-meeting market facts: counts, sale dates and days on market — NO price of any kind is even read. */

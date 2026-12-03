@@ -36,7 +36,7 @@ import type { PlayableVideo } from "@/lib/video/playable-video"
 // The two receipts materialize used to compute and DISCARD (§1.2 — the reader
 // half is built below). Type-only, for the same module-graph reason: the
 // implementations are still reached by dynamic import inside materialize.
-import type { RenderSectionsResult } from "./section-render"
+import type { RenderSectionsResult, MeetingReelResult } from "./section-render"
 import type { NarrateResult } from "./section-narration-orchestrator"
 import { arbitrateSectionDelivery } from "@/lib/ai-isa/followup-arbiter"
 // The delivery arbiter lives beside this file; re-exported so its proof keeps one import root.
@@ -720,6 +720,12 @@ export interface MaterializeResult {
   render?: RenderSectionsResult
   narration?: NarrateResult
   /**
+   * The agent's MEETING reel (wave 158): the priced, seller-safe CMAReel keyed to the presentation, enqueued at most once per
+   * presentation (`reused: true` = one already existed, none was added) or the skip reason in words. It is the agent's meeting
+   * material, read by the Meeting Kit — never attached to a section, never sent to the seller by this drip.
+   */
+  meetingReel?: MeetingReelResult
+  /**
    * Why the production pass stopped, when it threw. The rows are still inserted
    * and `ok` is still true — a render failure must not fail materialization —
    * but "best-effort" is no longer a `catch {}` that erases what went wrong.
@@ -840,8 +846,9 @@ export async function materializePresentationSections(
 
   // Best-effort: render EVERY section as an animated video. Which producer
   // depends on the deck (see MaterializeOpts) — buyer decks render each section
-  // as a BuyerConsultationSlide; listing decks keep the CMA section as a
-  // seller-safe CMAReel and the rest as branded ListingSectionReel slides. A
+  // as a BuyerConsultationSlide; listing decks render every section as a
+  // branded ListingSectionReel slide (wave 158: the priced CMAReel is queued
+  // separately as the agent's meeting reel, attached to no section). A
   // render failure must not fail section materialization — the section still
   // drips (as a card until rendered).
   //
@@ -850,6 +857,7 @@ export async function materializePresentationSections(
   // named rather than swallowed — the sections still drip either way.
   let render: RenderSectionsResult | undefined
   let narration: NarrateResult | undefined
+  let meetingReel: MeetingReelResult | undefined
   let productionError: string | undefined
   try {
     if (opts.presentationType === "buyer_consultation") {
@@ -859,8 +867,22 @@ export async function materializePresentationSections(
       const { renderBuyerConsultationSlides } = await import("@/lib/buyer-consultation/consultation-render")
       await renderBuyerConsultationSlides(presentationId, supabase)
     } else {
-      const { renderSectionsForPresentation } = await import("./section-render")
+      const { renderSectionsForPresentation, renderMeetingCmaReelForPresentation } = await import("./section-render")
       render = await renderSectionsForPresentation(presentationId, supabase)
+      // THE MEETING REEL (wave 158): the priced CMAReel is the agent's meeting material, so it is queued here — once per
+      // presentation (the producer reuses a queued / rendering / finished one) — and read back by the Meeting Kit. It is NOT
+      // attached to a section and this drip never sends it. Its own catch: a throw is a skip on the receipt, never a lost
+      // narration pass or a failed enrollment.
+      try {
+        meetingReel = await renderMeetingCmaReelForPresentation(presentationId, supabase)
+      } catch (e) {
+        meetingReel = { ok: false, skipped: `meeting reel threw: ${e instanceof Error ? e.message : String(e)}` }
+      }
+      if (meetingReel.ok) {
+        console.log(`[section-drip] presentation ${presentationId} meeting reel — ${meetingReel.reused ? "already queued or ready, no second reel" : "queued"} (render ${meetingReel.renderId})`)
+      } else {
+        console.warn(`[section-drip] presentation ${presentationId} meeting reel — not queued: ${meetingReel.skipped}`)
+      }
       // Then narrate: the agent's cloned voice (+ avatar when available) over each
       // section. Degrades gracefully — no clone → on-screen copy only; the video
       // still renders. Best-effort; never blocks materialization.
@@ -891,6 +913,7 @@ export async function materializePresentationSections(
     inserted: inserted?.length ?? 0,
     ...(render ? { render } : {}),
     ...(narration ? { narration } : {}),
+    ...(meetingReel ? { meetingReel } : {}),
     ...(productionError ? { productionError } : {}),
   }
 }

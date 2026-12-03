@@ -33,7 +33,7 @@ export interface MeetingKitPieceView {
 }
 
 /** The appointment desk's print view: what is ready, what is missing and why, the checkpoint — read from the stored files. */
-export async function getMeetingKitAction(runId: string): Promise<{ success: boolean; error?: string; address?: string; contactName?: string | null; checkpoint?: { at: string; localDate: string } | null; checkpointPassed?: boolean; zone?: string; zoneSource?: string; complete?: boolean; pieces?: MeetingKitPieceView[]; printPack?: { documentId: string; openHref: string | null; pageCount: number; printReady: boolean; note: string } | null; printPackNote?: string }> {
+export async function getMeetingKitAction(runId: string): Promise<{ success: boolean; error?: string; address?: string; contactName?: string | null; checkpoint?: { at: string; localDate: string } | null; checkpointPassed?: boolean; zone?: string; zoneSource?: string; complete?: boolean; pieces?: MeetingKitPieceView[]; printPack?: { documentId: string; openHref: string | null; pageCount: number; printReady: boolean; note: string } | null; printPackNote?: string; meetingReel?: { state: string; openHref: string | null; reason: string | null } }> {
   const ctx = await getAgentContext()
   if (!ctx.isAuthenticated || !ctx.userId || !ctx.brokerageId) return { success: false, error: "Sign in to open the meeting kit." }
   if (!UUID.test(String(runId ?? ""))) return { success: false, error: "Choose an appointment first." }
@@ -54,6 +54,8 @@ export async function getMeetingKitAction(runId: string): Promise<{ success: boo
       preparedKind: !p.preparedBy ? null : p.preparedBy === r.facts.principalUserId ? "agent" : p.preparedBy.startsWith("manager:") ? "manager" : "delegate",
     })),
     printPack: newestPack ? { documentId: newestPack.id, openHref: documentOpenHref(String(newestPack.row.blob_url ?? "")), pageCount: newestPack.record.page_count, printReady: newestPack.record.print_ready, note: PRINT_PACK_NOTE } : null, printPackNote: PRINT_PACK_NOTE,
+    // The agent's meeting reel (read tenant-pinned inside readMeetingKit, behind the same gate). A link only when it is ready.
+    meetingReel: { state: r.meetingReel.state, openHref: r.meetingReel.state === "ready" ? documentOpenHref(r.meetingReel.url) : null, reason: r.meetingReel.reason },
   }
 }
 

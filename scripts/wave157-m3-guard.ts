@@ -131,7 +131,7 @@ const BY_SPEC: Record<string, string> = {
   "@/lib/ads/ad-manager": "export async function executeAdManagerAction(){ return { status: 'skipped' } }",
   "@/lib/kernel/approval-sources": "export async function approveContentSource(){ return { ok: false } }; export async function rejectContentSource(){ return { ok: false } }",
   // The CMA reel's enqueue, CAPTURED: which comparables would be burned into the seller's reel.
-  "@/lib/video/cma-reel-orchestrator": "export async function enqueueCmaReelRender(i){ globalThis.__M3.reelComps.push(...(i.comparables || [])); return { ok: false, error: 'stub' } }",
+  "@/lib/video/cma-reel-orchestrator": "export const CMA_REEL_COMPOSITION_ID = 'CMAReel'; export async function enqueueCmaReelRender(i){ globalThis.__M3.reelComps.push(...(i.comparables || [])); return { ok: false, error: 'stub' } }",
 }
 const RELATIVE_STUBS: Record<string, string> = {
   "./section-render": "export async function renderSectionsForPresentation(){ return { rendered: 0, skipped: 0, refused: 0, refusals: [] } }",

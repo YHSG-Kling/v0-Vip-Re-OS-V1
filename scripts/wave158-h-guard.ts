@@ -587,9 +587,62 @@ async function sectionMail() {
   check("WIRED · the kit step stores the letter's exact HTML in copy_text and the artifact + delivery record in template_provenance, hashing the bytes", /copy_text:\s*result\.mailed\?\.kind === "rendered_html"/.test(step) && /template_provenance:\s*mailedRecord/.test(step) && /createHash\("sha256"\)/.test(chain))
 }
 
+// ═══ MEETING REEL — the kit READS the priced reel the drip queued (the agent's meeting material), tenant-pinned ═══════════════
+async function sectionMeetingReel() {
+  section("MEETING REEL · the kit shows the agent's comparable-sales reel for THIS tenant only; a refused read says so, never 'none'")
+  const kit = await load("lib/listing-presentation/meeting-kit.ts")
+  const B2 = u("b", 2)
+  const reelRow = (id: string, brokerageId: string, url: string, created: string, status = "succeeded") =>
+    ({ id, brokerage_id: brokerageId, composition_id: "CMAReel", entity_type: "listing_presentation", entity_id: PRES1, render_status: status, output_url: status === "succeeded" ? url : null, error_message: null, created_at: created })
+  const read = (m: MemClient) => quiet(() => kit.readMeetingKit({ brokerageId: B1, actorUserId: U_A1, actorUserType: "agent", runId: RUN1 }, { client: m, now: NOW }))
+  const FOREIGN = "https://public.example.test/video-assets/compositions/OTHER-TENANT-reel.mp4"
+  const OURS = "https://public.example.test/video-assets/compositions/OUR-reel.mp4"
+
+  // Another tenant's FINISHED reel under the same presentation id (the newest row in the table) — and nothing of ours.
+  const m1 = world({ answers: RICH })
+  m1.tables.remotion_composition_renders = [reelRow(u("9", 2), B2, FOREIGN, "2027-03-02T12:00:00.000Z")]
+  const r1 = await read(m1)
+  check("MEETING REEL NEGATIVE (tenant predicate) — another tenant's reel for the SAME presentation id is NOT returned: the state is 'none' and its address appears nowhere in the read",
+    r1.ok === true && r1.meetingReel?.state === "none" && r1.meetingReel?.url === null && !JSON.stringify(r1).includes("OTHER-TENANT"), r1.ok ? r1.meetingReel : r1)
+  // Ours added (OLDER than the foreign row) → ready with OUR address, never the newer foreign one.
+  m1.tables.remotion_composition_renders.push(reelRow(u("9", 1), B1, OURS, "2027-03-01T16:00:00.000Z"))
+  const r2 = await read(m1)
+  check("MEETING REEL POSITIVE — the kit read returns 'ready' with THIS tenant's reel address (the read can say yes: the same fixture plus our row)",
+    r2.ok === true && r2.meetingReel?.state === "ready" && r2.meetingReel?.url === OURS && r2.meetingReel?.renderId === u("9", 1) && !JSON.stringify(r2).includes("OTHER-TENANT"), r2.ok ? r2.meetingReel : r2)
+  // Still rendering → in_progress (the playable-video vocabulary), no address.
+  const m3 = world({ answers: RICH })
+  m3.tables.remotion_composition_renders = [reelRow(u("9", 3), B1, OURS, "2027-03-01T16:00:00.000Z", "queued")]
+  const r3 = await read(m3)
+  check("MEETING REEL — a reel still being made reads 'in_progress' with no link", r3.ok === true && r3.meetingReel?.state === "in_progress" && r3.meetingReel?.url === null, r3.ok ? r3.meetingReel : r3)
+  // The read REFUSED (RLS-shaped error on remotion_composition_renders only): unreadable, with the reason — never 'none'.
+  const m4 = world({ answers: RICH })
+  m4.tables.remotion_composition_renders = [reelRow(u("9", 1), B1, OURS, "2027-03-01T16:00:00.000Z")]
+  const refusing = new Proxy(m4, { get(t: any, p) {
+    if (p !== "from") return t[p]
+    return (tbl: string) => {
+      if (tbl !== "remotion_composition_renders") return t.from(tbl)
+      const b: any = new Proxy({}, { get(_o, k) { return k === "then" ? (res: any) => res({ data: null, error: { message: "permission denied for table remotion_composition_renders", code: "42501" } }) : () => b } })
+      return b
+    }
+  } }) as MemClient
+  const r4 = await read(refusing)
+  check("MEETING REEL NEGATIVE — a REFUSED read returns 'unreadable' with the refusal in the reason, never 'none' and never a link",
+    r4.ok === true && r4.meetingReel?.state === "unreadable" && /permission denied/.test(String(r4.meetingReel?.reason)) && r4.meetingReel?.url === null, r4.ok ? r4.meetingReel : r4)
+  const r5 = await read(m4)
+  check("[control] the SAME world read through a client that answers returns 'ready' — the refusal, not the fixture, made it unreadable", r5.ok === true && r5.meetingReel?.state === "ready" && r5.meetingReel?.url === OURS, r5.ok ? r5.meetingReel : r5)
+  // The door and the card (stripped source; the strings are the card's words).
+  const action = codeKeepStrings("app/actions/meeting-kit-actions.ts")
+  const getter = action.slice(action.indexOf("export async function getMeetingKitAction"), action.indexOf("export async function assembleMeetingKitAction"))
+  check("WIRED · getMeetingKitAction (the one session-gated kit door) carries the reel, with a link ONLY when it is ready (signed through documentOpenHref)",
+    /meetingReel:\s*\{\s*state:\s*r\.meetingReel\.state,\s*openHref:\s*r\.meetingReel\.state === "ready" \? documentOpenHref\(r\.meetingReel\.url\) : null/.test(getter) && getter.indexOf("getAgentContext()") >= 0 && getter.indexOf("getAgentContext()") < getter.indexOf("readMeetingKit("))
+  const panel = codeKeepStrings("app/components/features/listing-appointment/listing-appt-copilot-panel.tsx")
+  check("WIRED · the kit card shows ONE row 'Comparable-sales reel (for the meeting)', says it shows comparable sale prices and is not sent to the seller before the meeting, and offers 'Open' only when ready",
+    (panel.match(/Comparable-sales reel \(for the meeting\)/g) ?? []).length === 1 && /comparable homes[\s\S]{0,120}not sent to the seller before the meeting/.test(panel) && /kit\.meetingReel\.state === "ready" && kit\.meetingReel\.openHref/.test(panel))
+}
+
 async function main() {
   console.log(`WAVE 158H — the meeting kit about THIS seller, the box kit, the stored letter, Xara dormant (root: ${ROOT === process.cwd() ? "worktree" : ROOT})`)
-  for (const [name, fn] of [["T58", sectionT58], ["KIT", sectionKit], ["T21/T07/T22", sectionAnswers], ["T18", sectionT18], ["CONSISTENCY", sectionConsistency], ["PRINT", sectionPrint], ["FAIR HOUSING", sectionFairHousing], ["T23", sectionT23], ["T23 END TO END", sectionT23Ship], ["T24", sectionT24], ["#5", sectionMail]] as const) {
+  for (const [name, fn] of [["T58", sectionT58], ["KIT", sectionKit], ["T21/T07/T22", sectionAnswers], ["T18", sectionT18], ["CONSISTENCY", sectionConsistency], ["PRINT", sectionPrint], ["FAIR HOUSING", sectionFairHousing], ["T23", sectionT23], ["T23 END TO END", sectionT23Ship], ["T24", sectionT24], ["#5", sectionMail], ["MEETING REEL", sectionMeetingReel]] as const) {
     try { await fn() } catch (e) { check(`§${name} could not run: ${(e as Error)?.message ?? e}`, false) }
   }
   console.log(`\n${passed} passed, ${failed} failed`)
@@ -600,6 +653,7 @@ async function main() {
   console.log("  - T23 END TO END drives the chain's door planBoxKitForChain (not the whole booking chain step): the address resolver and the Lob letter leg are not run around it; the carrier receipt is what the fixture returns, and no later carrier event (a receipt arriving after the order, a delivery scan) is driven.")
   console.log("  - Personalisation is judged on the booklet (the document the gate composes); the deck is 157D's and prints no seller words — it is checked for the fair-housing negative only.")
   console.log("  - Page text is read with pdf.js; layout quality (whitespace, imagery) is judged by eye on the contact sheets, not here.")
+  console.log("  - MEETING REEL: readMeetingKit is driven with the reel rows planted (no render runs); the action and the card are judged by stripped source, not by a signed-in session or a rendered page. The 'Open' link of a public-bucket reel is the stored address itself (documentOpenHref passes a non-docref value through).")
   process.exit(failed === 0 ? 0 : 1)
 }
 main()
