@@ -52,7 +52,9 @@ export const SECTION_SEQUENCE: SectionSpec[] = [
   { key: "credibility", title: "Why Sellers Choose Us",    body: { kind: "credibility" } },
   { key: "marketing",   title: "How We Sell Your Home",    body: { kind: "marketing" } },
   { key: "process",     title: "What To Expect",           body: { kind: "process" } },
-  { key: "cma",         title: "Your Home's Analysis",     body: { kind: "cma", market_only: true, note: "Your home's value will be presented at our meeting." } },
+  // WAVE 158 (158E): this touch is the SELLER-PREP chapter — built on the seller's own answers (their updates, systems, repairs),
+  // with the market context beside it. Still price-withheld: the home's value is covered in person, never here.
+  { key: "cma",         title: "Getting Your Home Ready",  body: { kind: "cma", market_only: true, chapter: "seller_prep", note: "Your home's value will be presented at our meeting." } },
   { key: "closing",     title: "Let's Talk Strategy",      body: { kind: "closing" } },
 ]
 
@@ -84,6 +86,9 @@ export interface PlanInput {
   channel?:       "email" | "portal" | "both"
   /** Market narrative (price-free) merged into the CMA section. */
   marketNarrative?: string | null
+  /** WAVE 158 (158E): the seller-prep plan built on the seller's own answers (lib/cma/seller-upgrades.ts sellerPrepRecommendations),
+   *  merged into the `cma` (seller-prep) touch. Every string is run through the price redactor. */
+  sellerPrep?: { basis: string; items: Array<{ title: string; why: string; basis: string }> } | null
 }
 
 export interface PlannedSection {
@@ -201,8 +206,11 @@ export function planPresentationSections(input: PlanInput): PlannedSection[] {
     // number inside it, so it goes through the text redactor first (wired
     // 2026-09-03; it used to land verbatim).
     const narrative = input.marketNarrative ? redactPriceAmounts(input.marketNarrative) : null
-    const merged = s.key === "cma" && narrative
-      ? { ...s.body, market_narrative: narrative }
+    const prep = s.key === "cma" && input.sellerPrep
+      ? { basis: input.sellerPrep.basis, items: input.sellerPrep.items.slice(0, 8).map((it) => ({ title: redactPriceAmounts(it.title), why: redactPriceAmounts(it.why), basis: redactPriceAmounts(it.basis) })) }
+      : null
+    const merged = s.key === "cma" && (narrative || prep)
+      ? { ...s.body, ...(narrative ? { market_narrative: narrative } : {}), ...(prep ? { seller_prep: prep } : {}) }
       : s.body
     // A condensed or withheld plan SAYS so on the row (the full plan's bodies are unchanged).
     const rawBody = runway.mode === "condensed" || runway.mode === "appointment_passed"
@@ -391,20 +399,29 @@ export interface ChapterReelAssignment {
 /**
  * The chapter focuses lib/workflow-orchestrator/chains/listing-appt-prep
  * DEFAULT_CHAPTERS emits, mapped onto the canonical seller-facing sections they
- * are the on-camera version of. 'pricing_strategy' lands on the CMA section —
- * that section is market-only and defers the home's number to the meeting, and
- * so is the chapter script (steered + postchecked by lib/video/script-compliance).
+ * are the on-camera version of.
+ *
+ * WAVE 158 (lane 158E — owner ruling 2026-12-03: price rationale stays OUT of the drip, in the agent's meeting materials):
+ * the 'pricing_strategy' / 'pricing' chapter ("How I'll Price Your Home") no longer exists in the presell — the chain no
+ * longer generates it (isPresellChapterFocusAllowed below) and it has no section here. Its slot, the market-only `cma`
+ * touch, now carries the SELLER-PREP chapter built on what the seller told us (their updates, systems, repairs).
  */
 const CHAPTER_FOCUS_TO_SECTION_KEY: Record<string, string> = {
   intro:            "intro",
   credibility:      "credibility",
-  pricing_strategy: "cma",
-  pricing:          "cma",
+  seller_prep:      "cma",
   market:           "market",
   marketing:        "marketing",
   expectations:     "process",
   process:          "process",
   closing:          "closing",
+}
+
+/** PURE — may a chapter with this focus/title ride the pre-meeting presell? Price rationale never does (owner ruling 2026-12-03). */
+export function isPresellChapterFocusAllowed(ch: { focus?: string | null; title?: string | null }): boolean {
+  const f = String(ch.focus ?? "").toLowerCase()
+  if (f === "pricing_strategy" || f === "pricing" || f === "price" || f === "valuation") return false
+  return !/\bpric(e|ing)\b|\bvalu(e|ation)\b|\bworth\b/i.test(String(ch.title ?? ""))
 }
 
 /**
@@ -489,6 +506,18 @@ export interface SectionEmailInput {
    * the seller copy, unchanged.
    */
   presentationType?: string | null
+  /** WAVE 158 (158E): the seller-prep items built on THIS seller's answers (body.seller_prep) — rendered as "built on what you
+   *  told us". Absent on every other touch. */
+  sellerPrep?: { basis: string; items: Array<{ title: string; why: string }> } | null
+}
+
+/** The seller-prep plan carried on a section body (planPresentationSections), or null. */
+function readSellerPrepBody(body: Record<string, unknown> | null | undefined): SectionEmailInput["sellerPrep"] {
+  const sp = body && typeof body === "object" ? (body as Record<string, unknown>).seller_prep : null
+  if (!sp || typeof sp !== "object") return null
+  const items = Array.isArray((sp as Record<string, unknown>).items) ? ((sp as Record<string, unknown>).items as Array<Record<string, unknown>>) : []
+  const clean = items.filter((i) => typeof i?.title === "string" && typeof i?.why === "string").map((i) => ({ title: String(i.title), why: String(i.why) }))
+  return clean.length ? { basis: String((sp as Record<string, unknown>).basis ?? ""), items: clean } : null
 }
 
 /**
@@ -511,6 +540,10 @@ export function composeSectionEmail(input: SectionEmailInput): ComposedSectionEm
   const title = redactPriceAmounts(input.sectionTitle || fallbackTitle).trim() || fallbackTitle
   const note = input.note ? redactPriceAmounts(input.note) : null
   const meeting = buyer ? "our consultation" : "our listing appointment"
+  const prep = !buyer && input.sellerPrep?.items.length ? input.sellerPrep.items.slice(0, 6).map((i) => ({ title: redactPriceAmounts(i.title), why: redactPriceAmounts(i.why) })) : []
+  const prepHeading = input.sellerPrep?.basis === "not_answered" ? "One question that would shape your plan:" : "Built on what you told us:"
+  const prepHtml = prep.length ? `<p style="margin:16px 0 4px;font-weight:600">${prepHeading}</p><ul style="margin:0 0 16px;padding-left:20px">${prep.map((i) => `<li style="margin:6px 0"><strong>${escapeHtml(i.title)}</strong><br/>${escapeHtml(i.why)}</li>`).join("")}</ul>` : ""
+  const prepText = prep.length ? `\n${prepHeading}\n${prep.map((i) => `- ${i.title}: ${i.why}`).join("\n")}\n` : ""
 
   const subject = buyer ? `${title} — your home-buying plan` : `${title} — ${addr}`
   const previewText = input.reel
@@ -546,7 +579,7 @@ export function composeSectionEmail(input: SectionEmailInput): ComposedSectionEm
   const html = `<!doctype html><html><body style="font-family:Helvetica,Arial,sans-serif;color:#0F172A;line-height:1.5">
   <p style="color:#64748B;font-size:13px;margin:0 0 12px">Part ${input.step} of ${input.totalSteps} · before ${meeting}</p>
   <p>Hi,</p>
-  <p>${lede}</p>${embed}
+  <p>${lede}</p>${embed}${prepHtml}
   ${note ? `<p style="background:#F8FAFC;border-left:3px solid #F59E0B;padding:10px 14px;margin:16px 0">${escapeHtml(note)}</p>` : ""}
   <p><a href="${escapeAttr(input.portalUrl)}" style="display:inline-block;background:#F59E0B;color:#0F172A;padding:10px 18px;border-radius:6px;text-decoration:none;font-weight:600">${buyer ? "See your plan" : "See the full plan"}</a></p>
   <p>More on the way before we meet.</p>
@@ -559,6 +592,7 @@ export function composeSectionEmail(input: SectionEmailInput): ComposedSectionEm
     (input.reel
       ? `I recorded a short video on ${title.toLowerCase()} so you can see how I'll approach ${approach} before we ever sit down together.\n\nWatch it: ${input.reel.videoUrl}\n`
       : `Here's the next piece of ${buyer ? "your plan" : `the plan for ${addr}`}: ${title.toLowerCase()}.\n`) +
+    prepText +
     (note ? `\n${note}\n` : "") +
     `\n${buyer ? "See your plan" : "See the full plan"}: ${input.portalUrl}\n\nMore on the way before we meet.\n\n— ${input.agentName}\n${input.brokerageName}`
 
@@ -698,7 +732,16 @@ export async function materializePresentationSections(
   // No appointment on file → no invented window: null is the planner's 'arbiter' mode (every section due now, spaced by the
   // arbiter at delivery). A booked appointment is the real horizon, and a short one is condensed, never blasted.
   const appointmentAt = pres.appointment_at ?? null
+  // WAVE 158 (158E): the seller-prep touch is built on what THIS seller told us — the ONE read of their facts (listing deck only).
+  let sellerPrep: PlanInput["sellerPrep"] = null
+  if (opts.presentationType !== "buyer_consultation" && pres.contact_id) {
+    const { readSellerIntakeFacts, sellerPrepRecommendations } = await import("@/lib/cma/seller-upgrades")
+    const facts = await readSellerIntakeFacts({ brokerageId, contactId: pres.contact_id as string }, supabase)
+    for (const u of facts.unreadable) console.error(`[section-drip] seller facts for ${presentationId} unreadable: ${u}`)
+    sellerPrep = sellerPrepRecommendations(facts)
+  }
   const planned = planPresentationSections({
+    sellerPrep,
     presentationId,
     brokerageId,
     contactId:       pres.contact_id ?? null,
@@ -798,12 +841,16 @@ export interface AttachChapterReelsResult {
  */
 export async function attachChapterReelsToSections(
   presentationId: string,
-  reels: ChapterReelInput[],
+  allReels: ChapterReelInput[],
   client?: ReturnType<typeof createServiceClient>,
 ): Promise<AttachChapterReelsResult> {
   const supabase = client ?? createServiceClient()
   const empty: AttachChapterReelsResult = { ok: true, attached: 0, newSections: 0, unattached: [] }
-  if (reels.length === 0) return empty
+  // WAVE 158 (158E): a price-rationale reel (legacy or caller-supplied) never rides the presell — it stays unattached, said.
+  const reels = allReels.filter((r) => isPresellChapterFocusAllowed(r))
+  const priceReels = allReels.filter((r) => !isPresellChapterFocusAllowed(r))
+  const priceUnattached = priceReels.map((r) => ({ videoId: r.videoId, reason: "price rationale stays in the meeting materials, never the pre-meeting presell" }))
+  if (reels.length === 0) return { ...empty, unattached: priceUnattached }
 
   const { data: pres, error: presErr } = await supabase
     .from("listing_presentations")
@@ -835,7 +882,7 @@ export async function attachChapterReelsToSections(
 
   let attached = 0
   let newSections = 0
-  const unattached: Array<{ videoId: string; reason: string }> = []
+  const unattached: Array<{ videoId: string; reason: string }> = [...priceUnattached]
 
   // Overflow reels (more chapters than canonical sections) get their own
   // sections — planned by planPresentationSections, the SAME scheduler, across
@@ -1714,6 +1761,7 @@ async function sendSectionEmail(
         : null,
       note:            bodyNote,
       presentationType: ctx.presentationType,
+      sellerPrep:      readSellerPrepBody(s.body),
     })
   } catch (e) {
     // The composer REFUSED (a price amount survived redaction). Recorded on the

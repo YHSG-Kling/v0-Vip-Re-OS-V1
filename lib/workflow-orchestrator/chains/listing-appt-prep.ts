@@ -292,7 +292,12 @@ export const listingApptPrepChain: WorkflowChain = {
         // the subject was valued as a 0-sqft home. It never failed loudly — it
         // returned a CMA built on nothing. `listingType` was missing too, which
         // the pricing strategy branches on.
+        // THE SELLER'S STATED UPGRADES (wave 158, lane 158E) — the ONE read of both upgrade stores, so the CMA narrative names
+        // what the seller told us at booking. Narrative context only: runAiCma refuses to turn them into a dollar line.
+        const { readSellerIntakeFacts } = await import("@/lib/cma/seller-upgrades")
+        const sellerFacts = await readSellerIntakeFacts({ brokerageId: ctx.brokerageId, listingId: typeof ctx.metadata.listing_id === "string" ? ctx.metadata.listing_id : null, contactId: ctx.contactId ?? null })
         const cma = await activeExecutors.generateCMA({
+          features: sellerFacts.upgrades.map((u) => u.description),
           // The verified tenant + the users.id the core proves owns agent.id there.
           brokerageId: ctx.brokerageId,
           agentUserId: ctx.agentUserId,
@@ -476,9 +481,12 @@ export const listingApptPrepChain: WorkflowChain = {
           return { success: false, error: "No presentation in previous step output" }
         }
 
-        const chapters = presentation.chapters?.length
-          ? presentation.chapters
-          : DEFAULT_CHAPTERS
+        // WAVE 158 (158E): a price-rationale chapter is never rendered for the presell (no render spend, no leak).
+        const { isPresellChapterFocusAllowed } = await import("@/lib/listing-presentation/section-drip")
+        const offered = presentation.chapters?.length
+          ? (presentation.chapters as Array<{ title?: string | null; focus?: string | null }>).filter((c) => isPresellChapterFocusAllowed(c))
+          : []
+        const chapters = offered.length ? offered : DEFAULT_CHAPTERS
 
         const result = await activeExecutors.generateChapterVideos({
           brokerageId: ctx.brokerageId,
@@ -1054,9 +1062,12 @@ async function resolveDripPresentation(
   return row.id
 }
 
+// WAVE 158 (lane 158E — owner ruling 2026-12-03): "How I'll Price Your Home" (pricing_strategy) is gone from the presell —
+// price rationale stays in the agent's meeting materials. Its place is the seller-prep chapter, built on what the seller told
+// us at booking (lib/cma/seller-upgrades.ts sellerPrepRecommendations).
 const DEFAULT_CHAPTERS = [
   { title: "Why I'm the Right Agent for You", focus: "credibility" },
-  { title: "How I'll Price Your Home", focus: "pricing_strategy" },
+  { title: "Getting Your Home Ready", focus: "seller_prep" },
   { title: "My Marketing Plan", focus: "marketing" },
   { title: "What to Expect at Our Appointment", focus: "expectations" },
 ]
