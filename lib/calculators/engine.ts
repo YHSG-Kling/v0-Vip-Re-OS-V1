@@ -426,7 +426,7 @@ function assumptionsFor(spec: CalculatorSpec, values: Values, ctx: CalculatorCon
       const display = typeof v === "string" ? v : f.kind === "money" ? usd(v) : f.kind === "percent" ? `${v}%` : `${v} ${f.kind === "years" ? "years" : f.kind === "months" ? "months" : ""}`.trim()
       const from = ctx.inputSources?.[f.key]
       if (from) out.push({ key: f.key, label: f.label, display, basis: from.basis, source: { citation: from.citation, url: from.url ?? "", retrievedOn: from.retrievedOn ?? "", caveats: "From the property's public record; taxes can be reassessed after a sale." } })
-      else if (scen.has(f.key)) out.push({ key: f.key, label: f.label, display: `${display} — scenario input, not a contractual term`, basis: "scenario_input" }); else out.push({ key: f.key, label: f.label, display, basis: est.has(f.key) ? "you_entered_estimate" : "you_entered" })
+      else if (scen.has(f.key)) out.push({ key: f.key, label: f.label, display: `${display} — an example you entered, not an agreed rate`, basis: "scenario_input" }); else out.push({ key: f.key, label: f.label, display, basis: est.has(f.key) ? "you_entered_estimate" : "you_entered" })
     } else if (f.required !== true) {
       out.push({ key: f.key, label: f.label, display: "not included", basis: "not_included" })
     }

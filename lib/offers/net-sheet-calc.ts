@@ -750,11 +750,11 @@ export function resolveSellerCommissionTerm(args: {
     let contradiction: string | null = null
     if (okPct(args.enteredPct) && signedPct != null && signedFlat == null && Math.abs(args.enteredPct - signedPct) > 1e-9) contradiction = `An example of ${pctText(args.enteredPct)}% was entered, but the signed agreement says ${pctText(signedPct)}% — the signed agreement is used.`
     else if (okPct(args.enteredPct) && signedFlat != null) contradiction = `An example of ${pctText(args.enteredPct)}% was entered, but the signed agreement sets a flat fee of ${fmtUsd(signedFlat)} — the signed agreement is used.`
-    else if (okAmt(args.enteredAmount) && signedFlat != null && Math.abs(args.enteredAmount - signedFlat) > 0.005) contradiction = `An example of ${fmtUsd(args.enteredAmount)} was entered, but the signed agreement says ${fmtUsd(signedFlat)} — the signed agreement is used.`
+    else if (okAmt(args.enteredAmount) && signedFlat != null && Math.round(args.enteredAmount * 100) !== Math.round(signedFlat * 100)) contradiction = `An example of ${fmtUsd(args.enteredAmount)} was entered, but the signed agreement says ${fmtUsd(signedFlat)} — the signed agreement is used.`
     else if (okAmt(args.enteredAmount) && signedFlat == null && signedPct != null) contradiction = `An example of ${fmtUsd(args.enteredAmount)} was entered, but the signed agreement says ${pctText(signedPct)}% — the signed agreement is used.`
     return { basis: "signed_agreement", ratePct: signedFlat != null ? null : signedPct, flatAmount: signedFlat, label: sg.label, contradiction }
   }
-  const by = args.enteredBy?.trim() || null
+  const by = (typeof args.enteredBy === "string" ? args.enteredBy.trim() : "") || null
   if (args.enteredAmount != null) {
     if (!okAmt(args.enteredAmount)) return { basis: "not_provided", label: SELLER_COMMISSION_LABEL.notProvided, refusal: "The example commission amount entered is not a usable dollar figure — enter 0 or more." }
     return { basis: "scenario_not_agreed", ratePct: null, flatAmount: args.enteredAmount, label: SELLER_COMMISSION_LABEL.scenarioFlat(args.enteredAmount, by), enteredBy: by }

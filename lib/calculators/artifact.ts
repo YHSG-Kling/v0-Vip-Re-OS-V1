@@ -326,7 +326,12 @@ export async function computeInternalSellerNet(
   } else if (!TENANT_ADMIN_USER_TYPES.has(seat) && !(INTERNAL_NET_SHEET_EXTRA_SEATS as readonly string[]).includes(seat)) {
     return { success: false, error: "Your seat cannot price a net sheet with the brokerage's commission terms — use the public estimate." }
   }
-  const load = deps.loadAgreedCommission ?? ((b: string) => agreedCommissionOnFile(b))
+  // WAVE 158 (lane 158F, owner ruling "commission rate should only be for an example"). TOMBSTONE: the default loader here was
+  // agreedCommissionOnFile(brokerageId), the BROKERAGE's default commission structure, priced as if it were this seller's agreed term.
+  // A house default is not a contract with a seller. SURVIVOR: a caller that names a deal passes a loader reading that deal's EXECUTED
+  // listing agreement (app/actions/calculators.ts, through lib/offers/net-sheet-calc.ts signedCommissionFromAgreement); with no
+  // loader, nothing is on file and an entered figure is labelled an example below.
+  const load = deps.loadAgreedCommission ?? (async (_b: string): Promise<AgreedCommission | null> => null)
   let agreed: AgreedCommission | null = null
   try { agreed = await load(session.brokerageId) } catch (e) { return { success: false, error: `The brokerage's commission terms could not be read: ${(e as Error)?.message ?? String(e)}` } }
   const jurisdiction = input.jurisdiction == null || input.jurisdiction === "" ? null : String(input.jurisdiction).toUpperCase()
@@ -334,17 +339,17 @@ export async function computeInternalSellerNet(
   if (agreed) {
     const outcome = runCalculator("seller_net_sheet", inputs, { audience: "internal", jurisdiction, agreedCommission: agreed, estimateKeys: input.estimateKeys ?? [] })
     const entered = LISTING_COMMISSION_INPUTS.some((k) => inputs[k] !== undefined && inputs[k] !== null && inputs[k] !== "")
-    if (outcome.ok && entered) outcome.notes.push("The brokerage's commission term on file was used; the listing commission you entered was not.")
+    if (outcome.ok && entered) outcome.notes.push("The signed listing agreement's commission was used; the listing commission you entered was not, because the signed term wins.")
     return { success: true, outcome }
   }
   // NO TERM ON FILE (D02): the entered figure is a LABELLED scenario input; nothing entered → the engine asks, never guesses.
   const scenarioKeys = LISTING_COMMISSION_INPUTS.filter((k) => inputs[k] !== undefined && inputs[k] !== null && inputs[k] !== "")
   const outcome = runCalculator("seller_net_sheet", inputs, { audience: "internal", jurisdiction, agreedCommission: null, estimateKeys: input.estimateKeys ?? [], scenarioKeys })
   if (!outcome.ok) {
-    for (const m of outcome.missing) if (m.key === "listing_commission") m.message = "No commission term is on file for this brokerage — enter the listing commission as a scenario input (a % or a $ amount). It will be labelled a scenario, not a contractual term."
+    for (const m of outcome.missing) if (m.key === "listing_commission") m.message = "No signed listing agreement is on file for this deal. Enter a listing commission as an example (a % or a $ amount). It will be labelled an example you entered, not an agreed rate."
     return { success: true, outcome }
   }
-  outcome.notes.push("No commission term is on file for this brokerage: the listing commission is the scenario input you entered, not a contractual term.")
+  outcome.notes.push("No signed listing agreement is on file: the listing commission is an example you entered, not an agreed rate.")
   return { success: true, outcome }
 }
 

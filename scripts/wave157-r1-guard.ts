@@ -235,14 +235,18 @@ async function sectionA() {
   const scen = await A.computeInternalSellerNet({ inputs: { ...NET, listingCommissionPct: 5 } }, S("agent"), { loadAgreedCommission: none })
   const sa = scen.outcome?.assumptions?.find((a: any) => a.key === "listingCommissionPct")
   check("W157-D02 POS (red at base): NO term on file + an entered 5% → priced as a LABELLED scenario input ($25,000; basis scenario_input; the note says it is not a contractual term)",
-    scen.success && scen.outcome.ok && lineOf(scen.outcome, "listingCommission") === 25000 && sa?.basis === "scenario_input" && /scenario/i.test(sa?.display ?? "") && scen.outcome.notes.some((n: string) => /not a contractual term/.test(n)), scen)
+    // WAVE 158 (158F, owner ruling "commission rate should only be for an example"): the wording moved from "scenario input, not a
+    // contractual term" to "an example you entered, not an agreed rate". The RULE (labelled, priced only as entered) is unchanged.
+    scen.success && scen.outcome.ok && lineOf(scen.outcome, "listingCommission") === 25000 && sa?.basis === "scenario_input" && /an example you entered/i.test(sa?.display ?? "") && scen.outcome.notes.some((n: string) => /not an agreed rate/.test(n)), scen)
   const blank = await A.computeInternalSellerNet({ inputs: NET }, S("agent"), { loadAgreedCommission: none })
   const blob = JSON.stringify(blank)
   check("W157-D02 NEG (red at base): NO term on file and NOTHING entered → the engine asks ('No commission term is on file — enter … as a scenario input'); no amount, no 6% ($30,000) anywhere",
-    blank.success === true && blank.outcome?.ok === false && blank.outcome.missing.some((m: any) => m.key === "listing_commission" && /No commission term is on file/.test(m.message)) && !/30000/.test(blob), blank)
+    // WAVE 158 (158F): wording "No commission term is on file" → "No signed listing agreement is on file" (the brokerage default is no longer a term).
+    blank.success === true && blank.outcome?.ok === false && blank.outcome.missing.some((m: any) => m.key === "listing_commission" && /No signed listing agreement is on file/.test(m.message)) && !/30000/.test(blob), blank)
   const ignored = await A.computeInternalSellerNet({ inputs: { ...NET, listingCommissionPct: 6 } }, S("agent"), { loadAgreedCommission: onFile })
   check("W157-D02 NEG: with a term ON FILE an entered figure never displaces it (2.75% → $13,750, not 6% → $30,000), and the sheet says so",
-    ignored.success && lineOf(ignored.outcome, "listingCommission") === 13750 && ignored.outcome.notes.some((n: string) => /term on file was used/.test(n)), ignored)
+    // WAVE 158 (158F): the injected term now stands for the deal's SIGNED agreement, and the note names it so.
+    ignored.success && lineOf(ignored.outcome, "listingCommission") === 13750 && ignored.outcome.notes.some((n: string) => /signed listing agreement's commission was used/.test(n)), ignored)
   const broken = await A.computeInternalSellerNet({ inputs: { ...NET, listingCommissionPct: 5 } }, S("agent"), { loadAgreedCommission: async () => { throw new Error("connection reset by peer") } })
   check("W157-D02 NEG: a term that could not be READ (not 'none on file') refuses — fail closed, the scenario figure is NOT used", broken.success === false && /could not be read/.test(broken.error), broken)
   if (typeof A.agreedCommissionOnFile === "function") {
@@ -273,26 +277,29 @@ async function sectionA() {
     /<DealNetSheetCard[^>]*transactionId=\{transaction\.id\}/.test(dealClient) && /calculateSellerNet\(\{[\s\S]{0,400}transactionId: props\.transactionId/.test(card))
   const art = raw("lib/calculators/artifact.ts"), eng = raw("lib/calculators/engine.ts")
   check("D02 LABEL STABLE (cross-lane 157M.2 prints it): the exact scenario wording is unchanged",
-    art.includes("No commission term is on file for this brokerage: the listing commission is the scenario input you entered, not a contractual term.") && eng.includes("— scenario input, not a contractual term"))
+    // WAVE 158 (158F, owner ruling): the wording is now the example wording; 158H prints it. Pinned to the new text.
+    art.includes("No signed listing agreement is on file: the listing commission is an example you entered, not an agreed rate.") && eng.includes("— an example you entered, not an agreed rate"))
 
   // ROUND 3 (integrator, from lane 157M.2): THE LISTING PRESENTATION'S NET SHEET — no product-supplied 6%.
   const LPB = await tryLoad("lib/workflow/intelligence/listing-presentation-builder.ts")
   if (typeof LPB.resolveNetSheetCommission === "function" && typeof LPB.computeNetSheet === "function") {
-    const onFileT = await LPB.resolveNetSheetCommission(B1, 6, async () => ({ listingRatePct: 2.75, flatAmount: null, label: "2.75% — the brokerage's default commission structure" }))
-    const scen = await LPB.resolveNetSheetCommission(B1, 5, async () => null)
-    const none = await LPB.resolveNetSheetCommission(B1, null, async () => null)
-    const bad = await quiet(() => LPB.resolveNetSheetCommission(B1, 5, async () => { throw new Error("connection reset") }))
-    const rows = (t: any) => LPB.computeNetSheet(500000, "TX", t)
+    // WAVE 158 (lane 158F, owner ruling "commission rate should only be for an example"). These asserts pinned the BROKERAGE's
+    // default structure as the presentation's "term on file" (2.75% → $13,750, basis brokerage_agreement) and the old scenario
+    // wording. A house default is not a seller's agreement: the builder no longer reads it. The RULE kept: no product-supplied
+    // rate; an entered figure is priced only as a labelled example of the named person; none entered → not priced and the
+    // proceeds say BEFORE commission. Prices are the CMA's own low / mid / high (lane 158F, scripts/wave158-f-guard.ts holds more).
+    const scen = LPB.resolveNetSheetCommission(5, "Dana Agent")
+    const none = LPB.resolveNetSheetCommission(null, "Dana Agent")
+    const rows = (t: any) => LPB.computeNetSheet({ low: 480000, mid: 500000, high: 520000 }, "TX", t)
     const tgt = (t: any) => rows(t).find((r: any) => r.pricePoint === "target")
-    check("W157-D02 LPB POS: a term ON FILE wins over an entered figure (2.75% of $500,000 = $13,750, basis brokerage_agreement)", onFileT.basis === "brokerage_agreement" && tgt(onFileT).estimatedCommission === 13750 && tgt(onFileT).commissionBasis === "brokerage_agreement", tgt(onFileT))
-    check("W157-D02 LPB POS: none on file + a PERSON-entered 5% → priced and LABELLED scenario_input with the published wording", scen.basis === "scenario_input" && tgt(scen).estimatedCommission === 25000 && tgt(scen).commissionLabel === "5% — scenario input entered by the agent, not a contractual term", tgt(scen))
+    check("W157-D02 LPB POS: none signed + a PERSON-entered 5% → priced and LABELLED an example that named person entered (5% of $500,000 = $25,000)", scen.basis === "scenario_not_agreed" && tgt(scen).estimatedCommission === 25000 && tgt(scen).commissionLabel === "5% — an example Dana Agent entered, not an agreed rate", tgt(scen))
     const n = tgt(none)
-    check("W157-D02 LPB NEG (red at base): none on file and nothing entered → NO commission priced (0, not $30,000 at 6%), basis not_on_file, the totals SAY they exclude it",
-      none.basis === "not_on_file" && n.estimatedCommission === 0 && n.totalsExcludeCommission === true && n.commissionLabel === "Commission not on file — the totals below exclude commission" && n.estimatedSellerProceeds === 500000 - n.estimatedClosingCosts, n)
-    check("W157-D02 LPB NEG: an UNREADABLE term refuses to price (basis unreadable, never treated as none, the entered 5% not used)", bad.basis === "unreadable" && tgt(bad).estimatedCommission === 0 && tgt(bad).totalsExcludeCommission === true, tgt(bad))
+    check("W157-D02 LPB NEG (red at base): nothing entered → NO commission priced (null, not $30,000 at 6%), the totals SAY they exclude it and the proceeds are BEFORE commission",
+      none.basis === "not_provided" && n.estimatedCommission === null && n.totalsExcludeCommission === true && /BEFORE[^—]*commission/.test(n.proceedsLabel ?? ""), n)
+    check("W157-D02 LPB NEG: the builder takes no brokerage-terms loader (a house default cannot reach it)", LPB.resolveNetSheetCommission.length <= 2 && !/agreedCommissionOnFile|getDefaultCommissionStructure/.test(stripComments(raw("lib/workflow/intelligence/listing-presentation-builder.ts"))))
   } else check("W157-D02 LPB the presentation's commission rule exists (absent at base — the builder priced a hard-coded 6%)", false)
   const lpbSrc = stripComments(raw("lib/workflow/intelligence/listing-presentation-builder.ts"))
-  check("W157-D02 LPB (red at base): the builder no longer carries `const commission = 0.06` and prices through resolveNetSheetCommission", !/const commission = 0\.06/.test(lpbSrc) && /computeNetSheet\(cma\.estimatedValueMid, input\.state, await resolveNetSheetCommission\(/.test(lpbSrc))
+  check("W157-D02 LPB (red at base): the builder no longer carries `const commission = 0.06` and prices through resolveNetSheetCommission", !/const commission = 0\.06/.test(lpbSrc) && /computeNetSheet\(\s*\{\s*low: cma\.estimatedValueLow, mid: cma\.estimatedValueMid, high: cma\.estimatedValueHigh \}, input\.state, resolveNetSheetCommission\(/.test(lpbSrc)) // WAVE 158 (158F): the call now passes the CMA's range, not mid × multipliers
 
   // ROUND 3: THE LITERAL-COMMISSION-DEFAULT FINDER (comment-stripped source of app/ + lib/).
   const lit = commissionLiteralSites()
@@ -312,13 +319,24 @@ async function sectionA() {
       d1.r?.success === true && JSON.stringify(d1.r).includes("25000") && (d1.r.assumptions ?? []).some((a: any) => a.basis === "scenario_input"), d1)
     fresh(U_AG_A); G.__R.terms = "none"
     const d2 = await drive(() => calc.calculateSellerNet(base))
-    check("W157-D02 DOOR NEG: …with nothing entered it refuses and ASKS for the figure — no guessed commission", d2.r?.success === false && /No commission term is on file/.test(d2.r?.error ?? "") && !/30000/.test(JSON.stringify(d2.r)), d2)
+    // WAVE 158 (158F): wording "No commission term is on file" → "No signed listing agreement is on file".
+    check("W157-D02 DOOR NEG: …with nothing entered it refuses and ASKS for the figure — no guessed commission", d2.r?.success === false && /No signed listing agreement is on file/.test(d2.r?.error ?? "") && !/30000/.test(JSON.stringify(d2.r)), d2)
+    // WAVE 158 (lane 158F, owner ruling "commission rate should only be for an example"): these two asserts pinned the BROKERAGE's
+    // default structure as the door's "term on file" (2.75% → $13,750, one terms read). A house default is not a seller's agreement.
+    // The rule they held is kept on the survivor: the deal's EXECUTED listing agreement prices the sheet, and an entered figure never
+    // displaces it; with no agreement, an entered 6% is priced only as a labelled example and the house default is never read.
+    const L1 = u("e", 1)
+    const signedWorld = { transactions: [{ id: TX1, brokerage_id: B1, agent_id: AG_A, coordinator_id: null, status: "active", stage: "UNDER_CONTRACT", property_state: "TX", contact_id: null, buyer_contact_id: null, seller_contact_id: null, listing_id: L1, purchase_price: 500000 }],
+      listing_agreements: [{ id: u("e", 2), brokerage_id: B1, listing_id: L1, listing_commission_rate: 2.75, buyer_commission_rate: null, total_commission_rate: null, commission_is_flat_fee: false, commission_flat_amount: null, fully_executed_at: "2026-01-05T00:00:00Z" }] }
+    fresh(U_AG_A, signedWorld)
+    const d3 = await drive(() => calc.calculateSellerNet({ ...base, listingCommissionPct: 6, transactionId: TX1 }))
+    check("D02 DOOR POS (control): with the deal's EXECUTED agreement the door prices 2.75% → $13,750 from it (the entered 6% does not displace it), and the brokerage default is never read", d3.r?.success === true && JSON.stringify(d3.r).includes("13750") && !JSON.stringify(d3.r).includes("30000") && G.__R.terms_read === 0, d3)
     fresh(U_AG_A)
-    const d3 = await drive(() => calc.calculateSellerNet({ ...base, listingCommissionPct: 6 }))
-    check("D02 DOOR POS (control): with the structure on file the door prices 2.75% → $13,750 from the term, one terms read", d3.r?.success === true && JSON.stringify(d3.r).includes("13750") && G.__R.terms_read === 1, d3)
-    fresh(U_TC)
+    const d3b = await drive(() => calc.calculateSellerNet({ ...base, listingCommissionPct: 6 }))
+    check("W158-F DOOR NEG: with the brokerage structure configured but NO signed agreement, an entered 6% is priced only as a labelled example ($30,000, basis scenario_input) and the structure is never read", d3b.r?.success === true && JSON.stringify(d3b.r).includes("30000") && (d3b.r.assumptions ?? []).some((a: any) => a.basis === "scenario_input") && G.__R.terms_read === 0, d3b)
+    fresh(U_TC, signedWorld)
     const d4 = await drive(() => calc.calculateSellerNet({ ...base, transactionId: TX1 }))
-    fresh(U_TC2)
+    fresh(U_TC2, signedWorld)
     const d5 = await drive(() => calc.calculateSellerNet({ ...base, transactionId: TX1 }))
     check("W157-D02 DOOR (red at base): the ASSIGNED TC prices TX1 through the real assignment reader; the TC NOT assigned to TX1 is refused with 0 terms reads",
       d4.r?.success === true && d5.r?.success === false && /not assigned/i.test(d5.r?.error ?? "") && G.__R.terms_read === 0, { d4: d4.r?.success ?? d4.threw, d5: d5.r ?? d5.threw })
