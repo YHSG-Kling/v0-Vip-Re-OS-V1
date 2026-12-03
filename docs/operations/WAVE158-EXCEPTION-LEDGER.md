@@ -10,7 +10,9 @@ Lane 158M, 2026-12-03. This answers the owner's ruling "finish all blindspots an
 - **owner-held** names the exact owner action.
 - **intentional no-action** names the policy.
 - **NOT RUN** means a live step nobody ran. It is never counted as passed.
-- **partly closed — follow-up in progress** is used where the coordinator recorded that a follow-up is under way.
+- **partly closed — follow-up in progress** is used where the coordinator recorded that a follow-up is under way. No row
+  carries it now: #4 and #16 were closed when 158F's follow-up (`dd0715ab6`) landed, and the guard derives which word is
+  true from the tree, so a row cannot say "closed" while a surface is still off the calculator.
 
 Every proof below is **simulated** (the in-memory client, stubbed providers). No live database, paid provider, real send or
 real gift order was used.
@@ -30,7 +32,7 @@ Lane 158M's code SHAs:
 | #1 | P0 | closed (at the transfer door) | 158A `57ad7e4ac` | test:wave158-a §H |
 | #2 | P0 | NOT RUN — owner-held | owner | none; a manual live E2E was not run |
 | #3 | P0 | closed for the gate; provider deletion owner-held | 158G `4a1351edd` | test:wave158-g §A/§B |
-| #4 | P1 | partly closed — follow-up in progress | 158F `884706b15` | test:wave158-f |
+| #4 | P1 | closed | 158F `884706b15`, follow-up `dd0715ab6` | test:wave158-f §E (FU1–FU7) |
 | #5 | P1 | closed | 158H `03f00a9c2` | 158H guard (`efdbaa74c`) |
 | #6 | P0 | owner-held (interim hold proven) | owner + 158M | guard §T47/T48; test:wave157-o1 §L |
 | #7 | P1 | owner-held (contract test in place) | owner + 158M | guard §#7 |
@@ -42,7 +44,7 @@ Lane 158M's code SHAs:
 | #13 | P1 | closed | 158M `a4b627428` | guard §T51/#13 |
 | #14 | P1 | closed | 158A `57ad7e4ac` | test:wave157-e §157X1 |
 | #15 | P1 | closed | 158G `4a1351edd` | test:wave158-g §B |
-| #16 | P2 | partly closed — follow-up in progress | 158F `35be6d873` | test:wave158-f §C |
+| #16 | P2 | closed | 158F `35be6d873`, follow-up `dd0715ab6` | test:wave158-f §C |
 | #17 | P2 | owner-held (manual workflow stays) | owner | guard §T50 |
 | #18 | P2 | closed | 158M `58a4d8133` | guard §#18; scripts/guard-chain-resume-guard.ts |
 | #19 | P1 | closed (re-proven by the guards that own the rows) | 157E / 157J / 157N `37d3bb83f` | test:wave157-e, -j, -n |
@@ -103,17 +105,25 @@ Lane 158M's code SHAs:
 
 ### #4 Arbitrary closing-cost defaults / model-authored deductions
 
-**P1 · partly closed — follow-up in progress · 158F**
+**P1 · closed · 158F**
 
 - **Root cause:** Several net-sheet surfaces filled unknown costs with hardcoded rates and a payoff of 0.
 - **User consequence:** A seller could read an estimate as their net.
-- **What changed:** The pre-listing, offer, calculator and equity surfaces moved onto `buildSellerNetOptions` in `884706b15`.
-  A blank payoff is `not_provided`.
-- **Still open:** Three surfaces are not yet on the new calculator, and the follow-up is in progress:
-  - the CMA net-sheet tab;
-  - `app/actions/seller-cma.ts`;
-  - the portal calculator (`NetSheetCalculator`).
-- **Owner decision needed:** None. The code follow-up belongs to 158F's follow-up lane.
+- **Code:** `lib/offers/net-sheet-calc.ts:903` `buildSellerNetOptions` is the one producer of a seller's net figure. The
+  pre-listing, offer, calculator and equity surfaces moved onto it in `884706b15`. The three surfaces that were still open
+  moved in the follow-up: the CMA net-sheet tab (`app/dashboard/listings/[id]/cma/tabs/net-sheet-tab.tsx`),
+  `app/actions/seller-cma.ts:684` and the portal calculator (`app/components/portal/NetSheetCalculator.tsx:72`).
+- **SHA:** `884706b15`, follow-up `dd0715ab6`.
+- **Positive proof:** test:wave158-f §E: a payoff typed as 0 is honoured, and the executed agreement's rate prices the deal
+  once.
+- **Adversarial proof:** test:wave158-f §E: a blank payoff is `not_provided` and the headline says the figure is BEFORE the
+  payoff; no surface keeps a band midpoint, a default closing-cost percent or `mortgagePayoff ?? 0` (stripped source, with
+  a positive control).
+- **Tenant / role:** The deal's own tenant; the seller reads their own figures, the agent their own deal's.
+- **Receipt:** The saved net sheet stores the person's quote or null, never a filled-in default.
+- **External dependency:** None. Three offer-comparison calculators outside these surfaces (`computeNetProceeds`,
+  `lib/kernel/offer-net-sheet.ts`, `calcNetToSeller`) are still separate; they are named in the 158F report as not done.
+- **Owner decision needed:** None.
 
 ### #5 Postal pre-listing letter has no stored artifact
 
@@ -123,8 +133,7 @@ Lane 158M's code SHAs:
 - **User consequence:** No one could prove what a homeowner received.
 - **Code:** `03f00a9c2:lib/listing-presentation/presell-policy.ts:364`. The delivery status is `accepted_by_provider` or
   `refused`, with `delivered: false`. Delivery is recorded only from a carrier scan.
-- **SHA:** `03f00a9c2`. This commit is not merged into this branch at `85200c617`, so it is verified from the commit object
-  and the 158H report.
+- **SHA:** `03f00a9c2`, merged into this branch at `0fcae68a6`; the cited line was re-read on the merged tree.
 - **Positive proof:** 158H guard (`efdbaa74c`): the record stores the exact bytes' sha256, size, version, releaser and basis.
 - **Adversarial proof:** 158H guard: a refused order reads `refused`, never "delivered".
 - **Tenant / role:** The listing's tenant, and the agent who released the letter.
@@ -318,14 +327,20 @@ Lane 158M's code SHAs:
 
 ### #16 Closing statement document types spelled in three places
 
-**P2 · partly closed — follow-up in progress · 158F**
+**P2 · closed · 158F**
 
 - **Root cause:** Three spellings of the final-statement types existed, so readers missed `final_closing_disclosure`.
 - **User consequence:** A closing statement could go unrecognised.
-- **What changed:** `lib/transactions/cda-closing-policy.ts:411` `FINAL_STATEMENT_DOC_TYPES` and `:413`
-  `CLOSING_STATEMENT_DOC_TYPES` are now the one vocabulary. Four readers derive from them (`35be6d873`).
-- **Still open:** The follow-up for #4 also covers the net-sheet / CMA surfaces: the CMA net-sheet tab, `seller-cma.ts` and the
-  portal calculator are not on the new calculator.
+- **Code:** `lib/transactions/cda-closing-policy.ts:411` `FINAL_STATEMENT_DOC_TYPES` and `:413`
+  `CLOSING_STATEMENT_DOC_TYPES` are the one vocabulary. Four readers derive from them.
+- **SHA:** `35be6d873`. The net-sheet follow-up this row waited on is #4's, `dd0715ab6`: the CMA net-sheet tab,
+  `seller-cma.ts` and the portal calculator are on the one calculator.
+- **Positive proof:** test:wave158-f §C: the one vocabulary's final family includes the `final_closing_disclosure` the CDA
+  and title portals write.
+- **Adversarial proof:** test:wave158-f §C: no reader keeps its own list of the types (stripped source).
+- **Tenant / role:** The deal's tenant; the coordinator and finance desk who read the statement.
+- **Receipt:** The document row's own type, read through the one vocabulary.
+- **External dependency:** None.
 - **Owner decision needed:** None.
 
 ### #17 The gift-provider webhook has no route

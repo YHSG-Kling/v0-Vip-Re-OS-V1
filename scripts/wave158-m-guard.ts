@@ -438,7 +438,18 @@ async function sectionT59() {
   const closedNoSha = [...rows].filter(([, l]) => /\|\s*closed\b/.test(l) && !/\b[0-9a-f]{9}\b/.test(l)).map(([n]) => n)
   check("T59 · every `closed` row names an exact code SHA", closedNoSha.length === 0, closedNoSha)
   check("T59 · items 3 / 15 carry the owner-held provider-deletion sentence verbatim", doc.includes("provider-side deletion of a revoked voice is NOT implemented (no endpoint verified); revocation writes a task for a person"))
-  check("T59 · items 4 / 16 are recorded 'partly closed — follow-up in progress' with the three surfaces named", /partly closed — follow-up in progress/.test(rows.get(4) ?? "") && /partly closed — follow-up in progress/.test(rows.get(16) ?? "") && /seller-cma\.ts/.test(doc) && /net-sheet/i.test(doc) && /portal calculator/i.test(doc))
+  // The RULE, not a waypoint (CLAUDE.md §2): which word rows 4 and 16 may carry is DERIVED from the tree. While any of the three
+  // net-sheet surfaces is off the one calculator the rows must say "partly closed"; once all three call it they must say "closed".
+  // (This check first pinned the literal "partly closed — follow-up in progress", so it could only pass while the follow-up was unfinished.)
+  const NET_SURFACES = ["app/dashboard/listings/[id]/cma/tabs/net-sheet-tab.tsx", "app/actions/seller-cma.ts", "app/components/portal/NetSheetCalculator.tsx"]
+  const callsProducer = (src: string) => /\bbuildSellerNetOptions\s*\(/.test(blankStrings(stripComments(src)))
+  check("T59 POSITIVE CONTROL · the surface finder sees a call to the one calculator and not a comment or a string naming it",
+    callsProducer("const s = buildSellerNetOptions({ prices })") && !callsProducer("// buildSellerNetOptions({})\nconst t = \"buildSellerNetOptions(\"") )
+  const offCalculator = NET_SURFACES.filter((f) => !callsProducer(raw(f)))
+  const word = (n: number) => (/\|\s*closed\b/.test(rows.get(n) ?? "") ? "closed" : /partly closed — follow-up in progress/.test(rows.get(n) ?? "") ? "partly" : "other")
+  const want = offCalculator.length === 0 ? "closed" : "partly"
+  check(`T59 · items 4 / 16 say "${want === "closed" ? "closed" : "partly closed — follow-up in progress"}" because ${offCalculator.length === 0 ? "all three net-sheet surfaces call the one calculator" : `${offCalculator.length} net-sheet surface(s) are still off the one calculator`}, and the three surfaces are named`,
+    word(4) === want && word(16) === want && /seller-cma\.ts/.test(doc) && /net-sheet/i.test(doc) && /portal calculator/i.test(doc), { offCalculator, row4: word(4), row16: word(16) })
   const blocks = [...doc.matchAll(/^### #(\d{1,2})\b[\s\S]*?(?=^### #|$(?![\s\S]))/gm)].map((m) => [Number(m[1]), m[0]] as [number, string])
   const noDecision = blocks.filter(([, b]) => !/Owner decision needed:/i.test(b) || !/Root cause:/i.test(b) || !/User consequence:/i.test(b)).map(([n]) => n)
   check("T59 · every item block states root cause, user consequence and the owner decision needed", blocks.length >= 22 && noDecision.length === 0, { blocks: blocks.length, noDecision })

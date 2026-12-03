@@ -70,6 +70,7 @@
  */
 
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
+import { secretsEqual } from "@/lib/security/constant-time"
 import "server-only"
 import { NextResponse, type NextRequest } from "next/server"
 import { createServiceClient } from "@/lib/supabase/service"
@@ -105,13 +106,14 @@ function checkAuth(request: NextRequest): boolean {
       const decoded = Buffer.from(header.slice(6), "base64").toString("utf-8")
       // Accept either "<key>" or "<key>:" or "user:<key>"
       const candidate = decoded.includes(":") ? decoded.split(":").pop() : decoded
-      return candidate === expected
+      // Constant time (wave 158): `===` on a shared key returns at the first differing byte. SURVIVOR: lib/security/constant-time.ts:22 secretsEqual.
+      return secretsEqual(candidate, expected)
     } catch {
       return false
     }
   }
   if (header.startsWith("Bearer ")) {
-    return header.slice(7) === expected
+    return secretsEqual(header.slice(7), expected)
   }
   return false
 }
