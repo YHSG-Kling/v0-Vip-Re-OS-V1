@@ -1554,7 +1554,10 @@ export async function movementSignalsForArbiter(
       autonomy: a.autonomy ?? "unknown", paidResearchAffordable: a.paidResearchAffordable ?? null,
       priorResearch: priorResearchOf(ev.rows),
     })
-    const t = raised && dom && combo.band !== "none" && grounded.length > 0 ? lifeChangeTypeFor({ relevance: dom, side: grounded[0]?.side, intents: grounded[0]?.intents as IntentKind[], verified: grounded.some((r) => r.confidence === "verified") }) : null
+    // WAVE 158 (158B): the life change is NAMED by the evidence that raised the decision — never by whichever grounded row came first
+    // (a permit on the same person reads "renovated", property_engagement, and must not rename a raised sell decision).
+    const namer = grounded.find((r) => primaryIds.has(r.id)) ?? grounded[0]
+    const t = raised && dom && combo.band !== "none" && grounded.length > 0 ? lifeChangeTypeFor({ relevance: dom, side: namer?.side, intents: namer?.intents as IntentKind[], verified: grounded.some((r) => r.confidence === "verified") }) : null
     const newest = grounded.reduce((m, r) => Math.max(m, Date.parse(r.observed_at) || 0), 0)
     // WAVE 148 (148F, ruling 17): the signal says HOW GOOD its evidence is — the arbiter's life-event branch offers automated, event-
     // agnostic help only on grounded evidence with a confirmed identity (never a name-only match), and names the canonical event so
