@@ -421,6 +421,48 @@ export function batchDataPropertyEnrichmentToContactColumns(
   return out
 }
 
+/** The Versium mortgage facts the field-level lien-status leg returns (lib/external/versium-client.ts VersiumMortgageFacts —
+ *  restated structurally so this pure mapper adds no import). */
+export interface VersiumMortgageFactsLike {
+  mortgageOriginalAmount: { text: string; usd: number | null } | null
+  mortgageOriginationDate: string | null
+  mortgageLoanType: string | null
+  loanToValue: { text: string; percent: number | null } | null
+  refinanceDate: string | null
+  refinanceAmount: { text: string; usd: number | null } | null
+}
+
+/**
+ * Pure (wave 158, lane 158C): Versium `financial` mortgage facts → the SAME jsonb homes the BatchData property facts use —
+ * leads: enrichment_profile.versium_mortgage; contacts: property_records.versium_mortgage (both columns in
+ * scripts/schema-snapshot.ts). Never written into the BatchData keys and never into a current-balance / equity column: Versium's
+ * purchase-mortgage amount is an ORIGINATION figure of unknown provenance (recorded or modeled — the docs do not say), carried
+ * with `provenance: "unknown"` and the match level, so no reader takes it for parity with a recorded lien balance.
+ */
+export function versiumMortgageFactsToColumns(
+  entityType: 'lead' | 'contact',
+  facts: VersiumMortgageFactsLike | null | undefined,
+  matchLevel: 'individual' | 'household' | null,
+  prior: { profile?: Record<string, unknown> | null; propertyRecords?: Record<string, unknown> | null },
+  capturedAt: string,
+): Record<string, unknown> {
+  if (!facts) return {}
+  const block = {
+    captured_at: capturedAt,
+    match_level: matchLevel,
+    provenance: 'unknown',
+    mortgage_original_amount: facts.mortgageOriginalAmount?.usd ?? facts.mortgageOriginalAmount?.text ?? null,
+    mortgage_origination_date: facts.mortgageOriginationDate,
+    mortgage_loan_type: facts.mortgageLoanType,
+    loan_to_value: facts.loanToValue?.percent ?? facts.loanToValue?.text ?? null,
+    refinance_date: facts.refinanceDate,
+    refinance_amount: facts.refinanceAmount?.usd ?? facts.refinanceAmount?.text ?? null,
+  }
+  return entityType === 'lead'
+    ? { enrichment_profile: { ...(prior.profile ?? {}), versium_mortgage: block } }
+    : { property_records: { ...(prior.propertyRecords ?? {}), versium_mortgage: block } }
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // HOUSEHOLD FINANCIALS — marital status, household income, net worth, modeled credit band
 // (lane 85C, wave 85; owner verbatim: "add marital status,household income, net worth or credit on

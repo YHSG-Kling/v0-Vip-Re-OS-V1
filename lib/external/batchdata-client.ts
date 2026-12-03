@@ -1774,7 +1774,9 @@ function batchDataOwnerNames(owner: Record<string, any> | null | undefined): str
   return [...new Set(out)]
 }
 
-export async function enrichPropertyDatasetsBatchData(address: string): Promise<BatchDataPropertyEnrichment> {
+/** Wave 158 (158C): `datasets` lets the field-level lien leg (lib/ai-isa/property-lookup-rail.ts runPropertyLienStatusLeg) ask for
+ *  the INCLUDED datasets only — an add-on (deed / valuation / demographic) is never requested silently. Omitted = the original list. */
+export async function enrichPropertyDatasetsBatchData(address: string, datasets?: readonly string[]): Promise<BatchDataPropertyEnrichment> {
   const empty = { equityPercent: null, estimatedValue: null, mortgageBalance: null, foreclosureStatus: null, lastDeedType: null, ownerOccupied: null }
   if (!process.env.BATCHDATA_API_KEY) {
     return { ok: false, ...empty, cost: 0, error: "BATCHDATA_API_KEY not configured" }
@@ -1790,11 +1792,11 @@ export async function enrichPropertyDatasetsBatchData(address: string): Promise<
         // Lane 85C — "demographic" rides the SAME lookup: BatchData bills the returned record, not the
         // dataset list, so marital status / household income / net worth arrive at no extra record
         // cost (the seller-signal probe has asked for it since #297). Mapped by the ONE mapper.
-        dataset: ["core", "valuation", "mortgage-liens", "foreclosure", "deed", "owner", "demographic"],
+        dataset: datasets && datasets.length > 0 ? [...datasets] : ["core", "valuation", "mortgage-liens", "foreclosure", "deed", "owner", "demographic"],
       },
       "BatchData property enrichment error",
       undefined,
-      "property_lien_status", // wave 157 (157K): mortgage / foreclosure / deed facts — UNIQUE (no active provider sells them)
+      "property_lien_status", // wave 157 (157K) / 158 (158C): decided PER FIELD — Versium covers the mortgage / LTV fields; BatchData is unique for pre-foreclosure
     )
     const prop = (data?.results?.properties ?? data?.results ?? [])[0]
     if (!prop) return { ok: false, ...empty, cost: 0, error: "no property matched this address" }
