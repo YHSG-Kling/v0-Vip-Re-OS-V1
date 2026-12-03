@@ -81,8 +81,36 @@ export async function GET() {
         vendor_pending_jobs: 0,
         lender_pipeline_count: 0,
         title_open_orders: 0,
+        nav_scope: null,
       })
     }
+
+    // THE OFFICE SCOPE the shell narrows the one navigation by (wave 158, lane 158K — owner: "owners should be tenant wide
+    // and brokers should be per location"). Only a tenant roster admin has anything to narrow; their scope is the C34
+    // hierarchy (lib/kernel/resolve-user-office.ts resolveViewerHierarchy) from the SESSION's ids — never a parameter.
+    // A refused read is `unknown` (the all-office items stay hidden, and the shell says why), never "tenant".
+    const navScopePromise = (async () => {
+      const [{ TENANT_ADMIN_USER_TYPES }, { navScopeFromHierarchy }] = await Promise.all([
+        import("@/lib/auth/resolve-user-role"),
+        import("@/app/config/navigation-config"),
+      ])
+      // The roster the record gates narrow (lane 158A): TENANT_ADMIN_USER_TYPES minus team_lead (a team lead's scope IS their
+      // team) minus compliance_officer (tenant-wide reviewer, the documented exception) — named subtraction, never a copy.
+      const narrowable = new Set([...TENANT_ADMIN_USER_TYPES].filter((t) => t !== "team_lead" && t !== "compliance_officer"))
+      if (!narrowable.has(userType)) return null
+      try {
+        const [{ resolveViewerHierarchy }, { createServiceClient }] = await Promise.all([
+          import("@/lib/kernel/resolve-user-office"),
+          import("@/lib/supabase/service"),
+        ])
+        const h = await resolveViewerHierarchy(createServiceClient() as never, { userId: user.id, brokerageId })
+        if (!h.ok) console.error("[badge-counts] office scope refused:", h.error)
+        return navScopeFromHierarchy(h.ok ? { ok: true, scope: h.scope } : { ok: false })
+      } catch (e) {
+        console.error("[badge-counts] office scope unreadable:", e instanceof Error ? e.message : e)
+        return navScopeFromHierarchy({ ok: false })
+      }
+    })()
 
     // Run all count queries in parallel
     const [
@@ -192,6 +220,7 @@ export async function GET() {
       lender_pipeline_count: lenderPipelineResult.count ?? 0,
       title_open_orders: titleOrdersResult.count ?? 0,
       isa_queue_count: isaQueueResult.count ?? 0,
+      nav_scope: await navScopePromise,
     })
   } catch (error) {
     console.error("[badge-counts] Error:", error)
@@ -205,6 +234,8 @@ export async function GET() {
         vendor_pending_jobs: 0,
         lender_pipeline_count: 0,
         title_open_orders: 0,
+        // Fail closed for the all-office nav items without a sentence the reader cannot act on.
+        nav_scope: { kind: "unknown", narrowed: true, silent: true },
       },
       { status: 200 } // Return zeros on error — never fail navigation
     )

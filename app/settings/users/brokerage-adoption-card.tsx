@@ -17,8 +17,10 @@ import { Label } from "@/components/ui/label"
 import { Loader2, UserPlus, RefreshCw, XCircle } from "lucide-react"
 import {
   getBrokerageAdoptionPanelAction, requestBrokerageAdoptionAction, cancelBrokerageAdoptionAction, retryBrokerageAdoptionAction,
+  listDealMobilityCasesAction, openDealMobilityCaseAction, attestDealMobilityAction, recordDealMobilityClientAuthorizationAction, reevaluateDealMobilityCaseAction,
   type AdoptionPanel, type TransferRequestView,
 } from "@/app/actions/brokerage-transfer"
+import { SurfaceState } from "@/app/components/shared/role-gate-notice"
 
 const STATUS_CLS: Record<string, string> = {
   requested: "bg-amber-50 text-amber-700 border-amber-200",
@@ -133,6 +135,127 @@ export function BrokerageAdoptionCard() {
             ))}
           </ul>
         )}
+      </CardContent>
+    </Card>
+  )
+}
+
+// ─── A DEPARTING AGENT'S OPEN DEALS, ONE CASE PER DEAL (wave 158, lane 158K on lane 158A's doors — Appendix F C19) ──────
+//
+// Owner: "there are times where the agent can leave with their open deal to their new brokerage and/or team." Lane 158A
+// built the four doors (app/actions/brokerage-transfer.ts — open / attest / client authorization / list; the kernel is
+// lib/kernel/brokerage-transfer.ts §6) and no surface. This is the smallest honest one, on the existing transfer surface
+// (Settings → Users), in this module so no new file joins the app graph. Every decision is the KERNEL's: this card only
+// shows the case's decision, the facts still missing (the case's own `reasons`, in words), and the two human acts a
+// person must perform — a supervising broker's attestation and the client's authorization (with its evidence reference).
+// The list door shows a tenant admin the tenant's cases and the departing agent their own; each act is re-checked by
+// office scope inside the door, so a button here never widens anyone.
+const MOBILITY_DECISION_WORDS: Record<string, string> = {
+  transfer_as_active: "The deal moves to the new brokerage as an active case.",
+  split_archived_copy_and_new_active_case: "The former brokerage keeps an archived copy; the new brokerage opens a new active case.",
+  retain_at_former_brokerage: "The deal stays with the former brokerage.",
+  held_for_approval: "Held — the facts below are still missing before anything can move.",
+}
+const MOBILITY_STATUS_WORDS: Record<string, string> = {
+  open: "Open", held: "Held — waiting on the facts below", awaiting_destination_compliance: "Waiting on the new brokerage's own compliance review of the contract", executed: "Moved", retained: "Stays with the former brokerage", reconcile_required: "Needs reconciling — the move did not finish cleanly",
+}
+type MobilityCase = { id: string; status: string; decision: string; side: "former" | "new"; sourceTransactionId: string | null; targetTransactionId: string | null; reasons: string[] }
+
+export function DealMobilityCard() {
+  const [cases, setCases] = useState<MobilityCase[] | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [dealId, setDealId] = useState("")
+  const [targetId, setTargetId] = useState("")
+  const [statement, setStatement] = useState<Record<string, string>>({})
+  const [permits, setPermits] = useState<Record<string, "yes" | "no" | "unknown">>({})
+  const [released, setReleased] = useState<Record<string, boolean>>({})
+  const [acknowledged, setAcknowledged] = useState<Record<string, boolean>>({})
+  const [evidence, setEvidence] = useState<Record<string, string>>({})
+  const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [pending, startTransition] = useTransition()
+
+  const reload = () => listDealMobilityCasesAction().then((r) => { if (r.ok) { setCases(r.cases); setLoadError(null) } else setLoadError(r.error) }).catch((e) => setLoadError((e as Error).message))
+  useEffect(() => { void reload() }, [])
+
+  const after = (r: { ok: true; status: string; decision: string; reasons: string[] } | { ok: false; error: string }, done: string) => {
+    if (!r.ok) { setError(r.error); return }
+    setNotice(`${done} ${MOBILITY_DECISION_WORDS[r.decision] ?? ""}${r.reasons.length ? ` Still missing: ${r.reasons.join("; ")}.` : ""}`)
+  }
+  const openCase = () => { setError(null); setNotice(null); startTransition(async () => { after(await openDealMobilityCaseAction({ transactionId: dealId.trim(), destinationBrokerageId: targetId.trim() }), "Case opened."); setDealId(""); setTargetId(""); await reload() }) }
+  const attest = (c: MobilityCase) => { setError(null); setNotice(null); startTransition(async () => { after(await attestDealMobilityAction({ caseId: c.id, contractPermitsTransfer: permits[c.id] ?? "unknown", supervisionReleased: released[c.id] === true, obligationsAcknowledged: acknowledged[c.id] === true, statement: statement[c.id] ?? "" }), "Attestation recorded."); await reload() }) }
+  // The case re-reads its own facts (the destination's review, the documents) — nothing is approved by pressing this.
+  const recheck = (c: MobilityCase) => { setError(null); setNotice(null); startTransition(async () => { after(await reevaluateDealMobilityCaseAction({ caseId: c.id }), "Checked again."); await reload() }) }
+  const authorize = (c: MobilityCase) => { setError(null); setNotice(null); startTransition(async () => { after(await recordDealMobilityClientAuthorizationAction({ caseId: c.id, evidenceRef: evidence[c.id] ?? "" }), "Client authorization recorded."); await reload() }) }
+
+  return (
+    <Card data-testid="deal-mobility-card">
+      <CardHeader>
+        <CardTitle className="text-base">A departing agent&apos;s open deals</CardTitle>
+        <CardDescription>
+          An agent who leaves can take an eligible open deal only when both brokerages, the client and the contract allow it —
+          deal by deal, never all at once. Each case below shows what has been decided, what is still missing, and what you
+          can do next. Earned commission and the former brokerage&apos;s records always stay where they are.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {loadError ? <SurfaceState kind="unknown" title="The cases could not be read, so none are shown." detail={loadError} next={{ label: "Reload Settings → Users", href: "/settings/users" }} /> : null}
+        {!loadError && cases === null ? <SurfaceState kind="loading" /> : null}
+        {!loadError && cases?.length === 0 ? (
+          <SurfaceState kind="empty" title="No open-deal cases yet." detail="Open one below when a departing agent asks to take a specific deal." next={{ label: "Open a case below", href: "#deal-mobility-open" }} />
+        ) : null}
+        {(cases ?? []).map((c) => (
+          <div key={c.id} className="space-y-2 rounded-md border p-3" data-mobility-case={c.status}>
+            <p className="text-sm font-medium">{MOBILITY_STATUS_WORDS[c.status] ?? c.status} <span className="text-muted-foreground">· {c.side === "former" ? "you are the former brokerage" : "you are the new brokerage"}</span></p>
+            <p className="text-sm">{MOBILITY_DECISION_WORDS[c.decision] ?? c.decision}</p>
+            {c.reasons.length > 0 ? (
+              <ul className="list-disc space-y-0.5 pl-5 text-sm text-held">
+                {c.reasons.map((r, i) => <li key={i}>{r}</li>)}
+              </ul>
+            ) : null}
+            {c.status === "open" || c.status === "held" ? (
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-2">
+                  <p className="text-xs font-medium">Supervising broker&apos;s attestation (your own statement is recorded)</p>
+                  {c.side === "former" ? (
+                    <>
+                      <Label htmlFor={`permits-${c.id}`}>Does the contract permit the transfer?</Label>
+                      <select id={`permits-${c.id}`} value={permits[c.id] ?? "unknown"} onChange={(e) => setPermits({ ...permits, [c.id]: e.target.value as "yes" | "no" | "unknown" })} className="min-h-touch w-full rounded-md border border-input bg-background px-3 text-sm">
+                        <option value="unknown">Not yet known</option><option value="yes">Yes</option><option value="no">No</option>
+                      </select>
+                      <label className="flex min-h-touch items-center gap-2 text-sm"><input type="checkbox" checked={released[c.id] === true} onChange={(e) => setReleased({ ...released, [c.id]: e.target.checked })} /> We release supervision of this deal</label>
+                    </>
+                  ) : (
+                    <label className="flex min-h-touch items-center gap-2 text-sm"><input type="checkbox" checked={acknowledged[c.id] === true} onChange={(e) => setAcknowledged({ ...acknowledged, [c.id]: e.target.checked })} /> We accept supervision and the deal&apos;s obligations</label>
+                  )}
+                  <Input aria-label="Your attestation statement" value={statement[c.id] ?? ""} onChange={(e) => setStatement({ ...statement, [c.id]: e.target.value })} placeholder="In my own words: what I checked and what I attest." maxLength={1000} />
+                  <Button size="sm" className="min-h-touch" onClick={() => attest(c)} disabled={pending || (statement[c.id] ?? "").trim().length < 8}>Record my attestation</Button>
+                </div>
+                <div className="space-y-2">
+                  <p className="text-xs font-medium">The client&apos;s authorization</p>
+                  <Input aria-label="Where the client's authorization is recorded" value={evidence[c.id] ?? ""} onChange={(e) => setEvidence({ ...evidence, [c.id]: e.target.value })} placeholder="Where it is on file (signed form, document ID)" maxLength={500} />
+                  <Button size="sm" variant="outline" className="min-h-touch" onClick={() => authorize(c)} disabled={pending || !(evidence[c.id] ?? "").trim()}>Record the client&apos;s authorization</Button>
+                </div>
+              </div>
+            ) : null}
+            {c.status === "awaiting_destination_compliance" || c.status === "held" ? (
+              <div className="space-y-1">
+                {c.status === "awaiting_destination_compliance" ? <p className="text-sm text-muted-foreground">The signed contract was copied to the new brokerage. Nothing moves until that brokerage&apos;s own compliance review passes it — the former deal is untouched until then.</p> : null}
+                <Button size="sm" variant="outline" className="min-h-touch" onClick={() => recheck(c)} disabled={pending}>Check again</Button>
+              </div>
+            ) : null}
+          </div>
+        ))}
+        <div id="deal-mobility-open" className="space-y-2 border-t pt-3">
+          <p className="text-sm font-medium">Open a case for one deal</p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1"><Label htmlFor="mob-deal">Deal ID (from the deal&apos;s page)</Label><Input id="mob-deal" value={dealId} onChange={(e) => setDealId(e.target.value)} /></div>
+            <div className="space-y-1"><Label htmlFor="mob-target">The new brokerage&apos;s account ID</Label><Input id="mob-target" value={targetId} onChange={(e) => setTargetId(e.target.value)} /></div>
+          </div>
+          <Button className="min-h-touch" onClick={openCase} disabled={pending || !dealId.trim() || !targetId.trim()}>{pending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}Open the case</Button>
+        </div>
+        {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
+        {notice ? <p role="status" className="text-sm text-success">{notice}</p> : null}
       </CardContent>
     </Card>
   )

@@ -84,10 +84,10 @@ export interface ArtifactImage {
 export function imageRightsProblem(img: Pick<ArtifactImage, "rights" | "caption">): string | null {
   const name = img.caption ? `"${img.caption.slice(0, 60)}"` : "an image"
   const r = img.rights
-  if (!r) return `${name} has no recorded right to use it — upload it with its licence, or leave it out`
+  if (!r) return `${name} has no recorded right to use it — upload it with its license, or leave it out`
   if (!(IMAGE_RIGHTS_BASES as readonly string[]).includes(String(r.basis))) return `${name} has an unrecognised rights basis '${String(r.basis)}' — only ${IMAGE_RIGHTS_BASES.join(", ")} may be printed`
   if (!String(r.holder ?? "").trim()) return `${name} names no rights holder`
-  if (r.basis === "licensed" && !String(r.licenseRef ?? "").trim()) return `${name} is marked licensed but carries no licence reference`
+  if (r.basis === "licensed" && !String(r.licenseRef ?? "").trim()) return `${name} is marked licensed but carries no license reference`
   return null
 }
 

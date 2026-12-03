@@ -233,8 +233,10 @@ async function main() {
     check("renders: the capture form with first/last/email/phone, the consent checkbox and the submit button",
       /name="first_name"/.test(html) && /name="last_name"/.test(html) && /type="email"/.test(html) && /type="tel"/.test(html)
       && (/name="tcpa_checked"/.test(html) || (/data-consent-component="c15:/.test(html) && /id="qr-consent-service"[^>]*type="checkbox"|type="checkbox"[^>]*id="qr-consent-service"/.test(html))) && /Get in Touch/.test(html))
-    check("every input is 16 px (text-base — no iOS focus zoom) with a 44 px minimum height; the submit is ≥ 44 px",
-      (html.match(/<input[^>]*type="(text|email|tel)"[^>]*>/g) ?? []).every((tag) => /text-base/.test(tag) && /min-h-\[44px\]/.test(tag)) && /<button[^>]*min-h-\[44px\][^>]*type="submit"|<button[^>]*type="submit"[^>]*min-h-\[44px\]/.test(html))
+    // wave 158 (lane 158K): the 44 px minimum is now the design token `min-h-touch` (--spacing-touch: var(--touch-target) = 44px,
+    // app/globals.css — its value is measured by scripts/wave158-k-guard.ts §D); a hard-coded [44px] is the defect that guard refuses.
+    check("every input is 16 px (text-base — no iOS focus zoom) with a 44 px minimum height (min-h-touch); the submit is ≥ 44 px",
+      (html.match(/<input[^>]*type="(text|email|tel)"[^>]*>/g) ?? []).every((tag) => /text-base/.test(tag) && /min-h-touch/.test(tag)) && /<button[^>]*min-h-touch[^>]*type="submit"|<button[^>]*type="submit"[^>]*min-h-touch/.test(html))
     const ext = renderToStaticMarkup(React.createElement(Landing, { ...base, continueTo: { href: "https://video.example/tour", label: "Watch the video tour (video.example)", external: true } }))
     check("an external https offer renders as a tap-through link with rel=\"noopener noreferrer\", never auto-followed", /<a href="https:\/\/video\.example\/tour"[^>]*target="_blank"[^>]*rel="noopener noreferrer"|<a href="https:\/\/video\.example\/tour"[^>]*rel="noopener noreferrer"[^>]*target="_blank"/.test(ext) && !/http-equiv="refresh"|window\.location/.test(ext))
     const inApp = renderToStaticMarkup(React.createElement(Landing, { ...base, continueTo: { href: "/listings/L1?qr=s-1", label: "View the listing", external: false } }))

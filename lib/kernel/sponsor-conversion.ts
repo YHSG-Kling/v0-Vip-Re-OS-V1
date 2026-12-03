@@ -138,7 +138,7 @@ export const SPONSOR_CUSTODY_MATRIX: readonly SponsorCustodyItem[] = Object.free
     movesWhen: "they follow the client / deal (reassigned to the successor with the book)", retained: false, retention: null, moved_by_this_module: false },
   { key: "personal_calendar", item: "Calendar: the agent's own entries with no client, listing or deal attached", tables: ["calendar_events"], custodian: "agent", cls: "follows_parent",
     movesWhen: "the person's own — downloadable by them during the window (title, time, place; never attendees)", retained: false, retention: null, moved_by_this_module: false },
-  { key: "own_profile", item: "The agent's own profile (name, contact details, licence on record, bio)", tables: ["users", "agents"], custodian: "agent", cls: "follows_parent",
+  { key: "own_profile", item: "The agent's own profile (name, contact details, license on record, bio)", tables: ["users", "agents"], custodian: "agent", cls: "follows_parent",
     movesWhen: "the person's own — downloadable by them during the window; it follows them to their new account", retained: false, retention: null, moved_by_this_module: false },
   { key: "connected_calendar", item: "Calendar: the agent's own connected calendar account", tables: ["platform_credentials"], custodian: "agent", cls: "not_transferable",
     movesWhen: "the account is the agent's; the old tenant's token is never re-scoped or exported — the download lists which accounts to reconnect fresh", retained: false, retention: null, moved_by_this_module: false },
@@ -472,11 +472,11 @@ function tierForDependent(kind: SponsorOfferKind, seats: number, catalog: TierRo
 /** PURE: the licence sentence comes FROM THE RECORD (agents.license_number / license_state / license_expiry). The product records no
  *  supervising-broker affiliation for a person outside a brokerage, so that half is said plainly as NOT checked here. */
 function licenceNoteFromRecord(lic: SponsorDependent["licence"], formerName: string | null, now: string | null): string {
-  if (!lic) return "Your licence affiliation is not recorded here — confirm it with your broker before you practise under your own account."
+  if (!lic) return "Your license affiliation is not recorded here — confirm it with your broker before you practice under your own account."
   const id = [lic.state, lic.number].filter(Boolean).join(" ")
   const expired = lic.expiry && now && Date.parse(lic.expiry) < Date.parse(now)
-  const exp = lic.expiry ? (expired ? ` — it is recorded as EXPIRED on ${fmtDate(lic.expiry)}; renew it before you practise` : ` (recorded expiry ${fmtDate(lic.expiry)})`) : ""
-  return `Licence on record: ${id || "number not recorded"}${exp}. It was recorded while you were with ${formerName ?? "your brokerage"}; this account does not record or check which supervising broker holds it — confirm that with your broker.`
+  const exp = lic.expiry ? (expired ? ` — it is recorded as EXPIRED on ${fmtDate(lic.expiry)}; renew it before you practice` : ` (recorded expiry ${fmtDate(lic.expiry)})`) : ""
+  return `License on record: ${id || "number not recorded"}${exp}. It was recorded while you were with ${formerName ?? "your brokerage"}; this account does not record or check which supervising broker holds it — confirm that with your broker.`
 }
 
 function buildSponsorOfferTerms(p: { payer: SponsorPayer; dependent: SponsorDependent; catalog: TierRow[]; paidThroughAt: string; now?: string | null }): SponsorOfferTerms | null {
