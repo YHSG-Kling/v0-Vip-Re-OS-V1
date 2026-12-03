@@ -100,7 +100,7 @@ const OVERRIDE: Record<string, string> = {
   "lib/cma/comp-supplement-cache.ts": "export async function getCachedProviderPayload(k){ return globalThis.__G.cache.get(k) ?? null }; export async function setCachedProviderPayload(k, p){ globalThis.__G.cache.set(k, p) }",
   "lib/connections/resolve-scoped.ts": "export async function resolveScopedConnectionResult(){ return { status: 'not_connected' } }",
   "lib/vendor-governance/budget-gate.ts": "export async function checkVendorBudget(){ return { allowed: true, degraded: false } }",
-  "lib/external/rentcast-mcp.ts": "export async function listRentcastMcpTools(){ return { ok: true, tools: [{ name: 'property_lookup', description: 'fixture', inputSchema: { type: 'object', properties: {} } }] } }; export async function callRentcastMcp(name, args){ globalThis.__G.mcp.push({ name, args }); return globalThis.__G.mcpOk ? { ok: true, data: { fixture: true } } : { ok: false, error: 'fixture 500' } }",
+  "lib/external/rentcast-mcp.ts": "export async function listRentcastMcpTools(){ return { ok: true, tools: [{ name: 'execute-request', description: 'fixture', inputSchema: { type: 'object', properties: {} } }] } }; export async function callRentcastMcp(name, args){ globalThis.__G.mcp.push({ name, args }); return globalThis.__G.mcpOk ? { ok: true, data: { fixture: true } } : { ok: false, error: 'fixture 500' } }",
   "lib/identity/get-agent-context.ts": "export async function getAgentContext(){ return { brokerageId: globalThis.__G.brokerageId ?? null, userId: null, agentId: null } }",
   "lib/kernel/api-auth.ts": "export async function requireSuperadminAuth(){ return { ok: true, userId: 'staff' } }",
 }
@@ -138,6 +138,7 @@ async function world(opts: { used?: number; setting?: unknown; refuseLedger?: bo
   G.__G.mem = memSupabase({
     platform_settings: [{ id: true, ...(opts.settingsColumnMissing ? {} : { provider_request_caps: opts.setting ?? null }) }],
     vendor_usage_tracking: ledgerRows(opts.used ?? 0),
+    agent_action_ledger: [], // wave 158: the governed MCP door leaves a receipt
   }, { ...(opts.refuseLedger ? { refuse: { vendor_usage_tracking: "permission denied (fixture)" } } : {}), ...(opts.settingsColumnMissing ? { missingColumns: { platform_settings: ["provider_request_caps"] } } : {}) })
   G.__G.gateway = []; G.__G.usage = []; G.__G.meter = []; G.__G.mcp = []; G.__G.mcpOk = true
   G.__G.gatewayAnswer = () => ({ ok: true, status: 200, data: [{ id: "p1", formattedAddress: "x", bedrooms: 3 }], error: null })
@@ -198,16 +199,26 @@ async function main() {
   await world({ settingsColumnMissing: true })
   const v = await el.reserveRentcastPlatformRequest?.().catch(() => null)
   check("before m1019 is applied (column absent) the plan-included ceiling applies, said in capSource", v?.allowed === true && v?.verdict?.capSource === "plan_included_requests" && v?.verdict?.cap === included, v?.verdict)
-  // The MCP tool door.
+  // The MCP tool door. Wave 158 (lane 158D): the surface is built only while its registry row (rentcast:copilot_adhoc,
+  // lib/agentic-os/connector-registry.ts) derives `activated`; TODAY it is proposed (the adapter speaks MCP 2025-11-25, the
+  // specification is 2026-07-28), so the production surface is {} with zero MCP calls. The three billing rules below are still
+  // proved on the REAL surface, through its proof seam: a fixture row re-checked at the current revision, every call walking
+  // the governed door (lib/ai-isa/property-lookup-rail.ts governProviderToolCall → runPaidEgress → meterVendorSpend).
   const tools = await load("lib/external/rentcast-ai-tools.ts")
+  const registry = await load("lib/agentic-os/connector-registry.ts").catch(() => ({} as any))
+  const rcOp = (registry.PROVIDER_OPERATIONS ?? []).find((o: any) => o.id === "rentcast:copilot_adhoc")
+  const rcProof = rcOp ? { operations: [{ ...rcOp, specRevision: registry.MCP_SPEC_LATEST }] } : undefined
+  await world()
+  const prodReg = await tools.rentCastMcpTools({ brokerageId: B1, userId: U1 })
+  check("wave 158: the production MCP tool surface is EMPTY while its registry row is proposed — zero MCP calls, nothing metered", !!rcOp && Object.keys(prodReg).length === 0 && G.__G.mcp.length === 0 && G.__G.meter.length === 0, { tools: Object.keys(prodReg), mcp: G.__G.mcp.length })
   await world({ used: included })
-  const reg = await tools.rentCastMcpTools({ brokerageId: B1, userId: U1 })
+  const reg = await tools.rentCastMcpTools({ brokerageId: B1, userId: U1 }, rcProof)
   const t = Object.values(reg)[0] as any
   const capped = t ? await t.execute({}, { toolCallId: "x", messages: [] }) : null
   check("the MCP tool door is refused at the ceiling — no MCP call, nothing metered", !!t && capped?.success === false && G.__G.mcp.length === 0 && G.__G.meter.length === 0, { capped, mcp: G.__G.mcp.length, meter: G.__G.meter.length })
   await world()
   G.__G.mcpOk = false
-  const reg2 = await tools.rentCastMcpTools({ brokerageId: B1, userId: U1 })
+  const reg2 = await tools.rentCastMcpTools({ brokerageId: B1, userId: U1 }, rcProof)
   const t2 = Object.values(reg2)[0] as any
   await t2?.execute({}, { toolCallId: "y", messages: [] })
   check("a FAILED MCP call books nothing (RentCast bills successful requests only)", G.__G.mcp.length === 1 && G.__G.meter.length === 0, { mcp: G.__G.mcp.length, meter: G.__G.meter })

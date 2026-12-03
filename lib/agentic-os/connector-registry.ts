@@ -497,6 +497,9 @@ export interface ProviderOperation {
 /** A recorded human activation decision. decidedBy is a ROLE (never a person's name in code). */
 export interface ConnectionActivation { decidedBy: "owner" | "platform_staff"; decidedOn: string; basis: string }
 
+/** PROOF SEAM for the copilot tool surfaces and the governed call — a guard passes fixtures; production passes nothing. */
+export interface CopilotRegistryProof { operations?: readonly ProviderOperation[]; activations?: Readonly<Record<string, ConnectionActivation>> }
+
 const D158 = "2026-12-03"
 const MEASURES_REST: ProviderOperation["decision"] = { latency: "rest", breadth: "tie", costPredictability: "rest", reliabilitySecretIsolation: "rest", auditOutputSchema: "rest", reason: "" }
 const why = (reason: string, over: Partial<ProviderOperation["decision"]> = {}): ProviderOperation["decision"] => ({ ...MEASURES_REST, ...over, reason })
