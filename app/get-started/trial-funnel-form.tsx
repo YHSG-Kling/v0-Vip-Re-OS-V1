@@ -494,6 +494,8 @@ export function TrialFunnelForm({ tiers = [], funnelSnapshots = {}, initialTier 
           ? "You'll complete payment on the next screen (we email the checkout too). Cancel any time from your billing page."
           : "No charge for 14 days. Cancel any time from your billing page."}
       </p>
+      {/* WAVE 158 (158J): the notice at collection, beside the terms acceptance. */}
+      <p className="text-xs text-muted-foreground text-center"><a href="/privacy/request#notice" className="underline underline-offset-2" data-privacy-notice-link="brokerage_signup">Privacy notice and requests</a></p>
     </form>
   )
 }
