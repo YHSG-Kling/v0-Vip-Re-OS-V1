@@ -775,7 +775,7 @@ async function main() {
   if (fails.length) console.log(`FAILED:\n  - ${fails.join("\n  - ")}`)
   console.log(`
 BLIND SPOTS
-  · The database is in memory; RLS on seller_intakes (m1241, WRITTEN, NOT APPLIED) and the partial unique index are not exercised.
+  · The database is in memory; RLS on seller_intakes and the partial unique index are not exercised here (the integrator applied the migration and read both back from the live database; no signed-in seat drove them).
   · §I drives the voice door with the session, the stage machine and the TRIGGER stubbed (the trigger is captured, not run):
     it proves the door hands the one trigger a real booking row with origin voice_command; the trigger's own work from that
     row (event, run, intake) is proven by driving the trigger's intake step directly and by test:wave157-m1. No portal door that

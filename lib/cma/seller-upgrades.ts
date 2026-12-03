@@ -313,14 +313,17 @@ export type IntakeTarget = { sellerToken: string } | { brokerageId: string; inta
 
 async function resolveIntakeTarget(svc: IntakeDb, t: IntakeTarget): Promise<{ ok: true; row: SellerIntakeRow } | { ok: false; reason: string }> {
   const q = svc.from("seller_intakes").select(INTAKE_COLS)
-  const { data, error } = "sellerToken" in t
+  // Named `intakeRows` / `intake`, not `data` / `row`: this file also reads property_upgrades into a `data` and loops it as `row`,
+  // and the vocabulary guard follows row variables BY NAME — a shared name made it judge this seller_intakes status against
+  // property_upgrades' CHECK, which has no "closed".
+  const { data: intakeRows, error } = "sellerToken" in t
     ? await q.eq("seller_token_hash", sha256(String(t.sellerToken ?? ""))).limit(1)
     : await q.eq("id", t.intakeId).eq("brokerage_id", t.brokerageId).limit(1)
   if (error) return { ok: false, reason: `This form can't be opened right now (${error.message}). Please try again later.` }
-  const row = ((data ?? []) as SellerIntakeRow[])[0] ?? null
+  const intake = ((intakeRows ?? []) as SellerIntakeRow[])[0] ?? null
   // One neutral refusal for a wrong token, another tenant's id and a closed intake — no existence oracle.
-  if (!row || row.status === "closed") return { ok: false, reason: "This link is no longer active. Please contact your agent." }
-  return { ok: true, row }
+  if (!intake || intake.status === "closed") return { ok: false, reason: "This link is no longer active. Please contact your agent." }
+  return { ok: true, row: intake }
 }
 
 /** The seller's form for a bearer token: the questions and which ones are already answered (never another seller's answers). */
