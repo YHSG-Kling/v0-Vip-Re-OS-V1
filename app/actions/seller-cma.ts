@@ -112,13 +112,34 @@ interface CompRiskFlag {
   is_resolved: boolean
 }
 
+/**
+ * WAVE 158 (158E follow-up 3): what the seller did to the home, as THE ONE READ returns it (lib/cma/seller-upgrades.ts
+ * readSellerIntakeFacts — the listing's recorded upgrades AND the seller's intake answers, de-duplicated, tenant-pinned), so this
+ * tab, the deck, the CMA, the chapters and the printed kit cannot disagree. `source` says who said it, through which door and
+ * when. TOMBSTONE: `roi_estimate` / `status` / `listing_id` are gone from this view — the one read carries no "% ROI" (an update
+ * is valued only with appraiser-supported evidence, CLAUDE.md §5), and only completed / approved upgrades are facts.
+ */
 interface PropertyUpgrade {
   id: string
-  listing_id: string | null
   upgrade_description: string
   estimated_cost: number | null
-  roi_estimate: number | null
-  status: string
+  completed_on: string | null
+  source: string | null
+}
+
+/** The one read's upgrades in this view's shape. Not exported (a "use server" file's exports are endpoints). */
+async function readUpgradesThroughTheOneRead(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  p: { brokerageId: string; listingId: string | null; contactId: string | null },
+): Promise<{ upgrades: PropertyUpgrade[]; unreadable: string[] }> {
+  if (!p.listingId && !p.contactId) return { upgrades: [], unreadable: [] }
+  const { readSellerIntakeFacts } = await import("@/lib/cma/seller-upgrades")
+  // The SESSION client (RLS applies) — the one read pins brokerage_id itself on every store.
+  const facts = await readSellerIntakeFacts(p, supabase as unknown as Parameters<typeof readSellerIntakeFacts>[1])
+  return {
+    upgrades: facts.upgrades.map((u, i) => ({ id: `${i}:${u.description}`, upgrade_description: u.description, estimated_cost: u.estimatedCost ?? null, completed_on: u.completedOn ?? null, source: u.source ?? null })),
+    unreadable: facts.unreadable,
+  }
 }
 
 interface ListingAgreement {
@@ -201,7 +222,7 @@ interface NetSheetCalc {
 export async function loadCMAPageData(listingId: string): Promise<CMAPageData> {
   const supabase = await createClient()
 
-  const [cmaRes, upgradesRes, agreementRes] = await Promise.all([
+  const [cmaRes, agreementRes] = await Promise.all([
     supabase
       .from("cma_reports")
       .select("*")
@@ -209,11 +230,6 @@ export async function loadCMAPageData(listingId: string): Promise<CMAPageData> {
       .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle(),
-    supabase
-      .from("property_upgrades")
-      .select("*")
-      .eq("listing_id", listingId)
-      .order("created_at", { ascending: false }),
     supabase
       .from("listing_agreements")
       .select(
@@ -226,6 +242,14 @@ export async function loadCMAPageData(listingId: string): Promise<CMAPageData> {
   ])
 
   const cmaRow = cmaRes.data
+  // THE ONE READ of the seller's facts (wave 158, 158E follow-up 3), tenant from the SESSION.
+  let propertyUpgrades: PropertyUpgrade[] = []
+  const auth = await requireAuth(supabase)
+  if (auth.ok) {
+    const read = await readUpgradesThroughTheOneRead(supabase, { brokerageId: auth.brokerageId, listingId, contactId: (cmaRow?.contact_id as string | null | undefined) ?? null })
+    for (const u of read.unreadable) console.error(`[loadCMAPageData] seller facts for listing ${listingId} unreadable: ${u}`)
+    propertyUpgrades = read.upgrades
+  }
   let comparables: CMAComparable[] = []
   let compScores: Record<string, AICompScore> = {}
   let riskFlags: CompRiskFlag[] = []
@@ -276,7 +300,7 @@ export async function loadCMAPageData(listingId: string): Promise<CMAPageData> {
     comparables,
     compScores,
     riskFlags,
-    propertyUpgrades: upgradesRes.data ?? [],
+    propertyUpgrades,
     agreement: agreementRes.data ?? null,
   }
 }
@@ -341,7 +365,7 @@ export async function loadCMAReportById(cmaId: string): Promise<
   // parent's id. propertyUpgrades and listing_agreements are keyed by listing_id
   // and a prep CMA has none; those two are simply absent then, not guessed.
   const listingId: string | null = report.listing_id ?? null
-  const [compsRes, scoresRes, flagsRes, upgradesRes, agreementRes] = await Promise.all([
+  const [compsRes, scoresRes, flagsRes, upgradesRead, agreementRes] = await Promise.all([
     supabase
       .from("cma_comparables")
       .select("*")
@@ -356,13 +380,9 @@ export async function loadCMAReportById(cmaId: string): Promise<
       .select("*")
       .eq("cma_id", report.id)
       .eq("is_resolved", false),
-    listingId
-      ? supabase
-          .from("property_upgrades")
-          .select("*")
-          .eq("listing_id", listingId)
-          .order("created_at", { ascending: false })
-      : Promise.resolve({ data: [] as PropertyUpgrade[], error: null }),
+    // THE ONE READ (wave 158, 158E follow-up 3): the listing's recorded upgrades AND the seller's intake, keyed by the GATED
+    // parent's listing / contact, tenant = the session's.
+    readUpgradesThroughTheOneRead(supabase, { brokerageId: auth.brokerageId, listingId, contactId: (report.contact_id as string | null | undefined) ?? null }),
     listingId
       ? supabase
           .from("listing_agreements")
@@ -379,7 +399,11 @@ export async function loadCMAReportById(cmaId: string): Promise<
   if (compsRes.error) throw new Error(`cma_comparables read refused: ${compsRes.error.message}`)
   if (scoresRes.error) throw new Error(`ai_comp_scores read refused: ${scoresRes.error.message}`)
   if (flagsRes.error) throw new Error(`comp_risk_flags read refused: ${flagsRes.error.message}`)
-  if (upgradesRes.error) throw new Error(`property_upgrades read refused: ${upgradesRes.error.message}`)
+  // A refused RECORDED-upgrades read still throws, as before; an unreadable intake (seller_intakes, m1241 — written, applied by
+  // the integrator) is logged, so this page does not go dark before the migration lands.
+  const recordedRefused = upgradesRead.unreadable.find((u) => u.startsWith("recorded upgrades:"))
+  if (recordedRefused) throw new Error(`property_upgrades read refused: ${recordedRefused}`)
+  for (const u of upgradesRead.unreadable) if (u !== recordedRefused) console.error(`[loadCMAReportById] ${u}`)
   if (agreementRes.error) throw new Error(`listing_agreements read refused: ${agreementRes.error.message}`)
 
   const comparables: CMAComparable[] = compsRes.data ?? []
@@ -409,7 +433,7 @@ export async function loadCMAReportById(cmaId: string): Promise<
       comparables,
       compScores,
       riskFlags,
-      propertyUpgrades: upgradesRes.data ?? [],
+      propertyUpgrades: upgradesRead.upgrades,
       agreement: agreementRes.data ?? null,
       cmaId: report.id as string,
       listingId,

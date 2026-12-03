@@ -307,8 +307,12 @@ export async function narratePresentationSections(
         // captions word-accurate. Same move render-just-listed and
         // render-newsletter-video made in lane 76D.
         const { prepareReelVoiceover } = await import("@/lib/video/reel-voiceover")
+        // WAVE 158 (integration of lanes 158E × 158G): these are PRESENTATION CLIPS — the seller-prep chapters the
+        // agent's avatar narrates (owner, 2026-12-03). Naming the use makes the cloned-voice gate ask for exactly the
+        // consent the voice's owner gave for it; unnamed, the door asks for presentation clips AND marketing reels,
+        // so an agent who consented to presentation clips only was narrated by the neutral voice on their own listing.
         const voiceover = await prepareReelVoiceover({
-          brokerageId: pres.brokerage_id, narration: script, voiceId, renderKey: r.id,
+          brokerageId: pres.brokerage_id, narration: script, voiceId, renderKey: r.id, voiceUse: "presentation_clips",
         })
         if (voiceover) {
           voiceoverUrl = voiceover.url
