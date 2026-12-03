@@ -1925,6 +1925,7 @@ async function dispatchVideoViaDID({
   // (lib/providers/elevenlabs/client.ts) — one TTS egress, same price.
   const ttsRes = await (await import("@/lib/voice/elevenlabs-tts")).synthesizeSpeech({ // wave 156 (156S): THE paid TTS door
     voiceId: didProfile.elevenlabs_voice_id,
+    voiceUse: "video_narration", // wave 158 (158G): the cloned-voice gate's use
     text: pacedScript,
     modelId: avatarTtsModel,
     voiceSettings: ELEVENLABS_REALISM_VOICE_SETTINGS,

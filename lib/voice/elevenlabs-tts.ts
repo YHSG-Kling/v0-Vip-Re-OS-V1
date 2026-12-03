@@ -180,13 +180,20 @@ async function gateTtsVoice(input: SynthesizeSpeechInput, voiceId: string): Prom
   | { ok: true; voiceId: string; gate: TtsVoiceGate }
   | { ok: false; result: SynthesizeSpeechResult }
 > {
-  const { gateClonedVoice } = await import("@/lib/did/speech-route")
-  const { createServiceClient } = await import("@/lib/supabase/service")
-  const { CLONED_VOICE_USES } = await import("@/lib/did/contract")
-  const d = await gateClonedVoice(createServiceClient(), {
-    voiceId, tenantId: input.brokerageId ?? null, speakerUserId: input.speakerUserId ?? null,
-    use: input.voiceUse ?? CLONED_VOICE_USES, direct: true,
-  })
+  let d: import("@/lib/did/speech-route").ClonedVoiceGateDecision
+  try {
+    const { gateClonedVoice } = await import("@/lib/did/speech-route")
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const { CLONED_VOICE_USES } = await import("@/lib/did/contract")
+    d = await gateClonedVoice(createServiceClient(), {
+      voiceId, tenantId: input.brokerageId ?? null, speakerUserId: input.speakerUserId ?? null,
+      use: input.voiceUse ?? CLONED_VOICE_USES, direct: true,
+    })
+  } catch (e) {
+    // FAIL CLOSED (CLAUDE.md §4): a gate that cannot run refuses — and this door "throws never", so it says so as a result.
+    const tenantMessage = `We couldn't check the voice owner's consent (${e instanceof Error ? e.message : String(e)}), so no audio was generated or charged.`
+    return { ok: false, result: { success: false, errorCode: "voice_consent_refused", error: tenantMessage, voiceGate: { decision: "refused", code: "voice_consent_unverifiable", label: "", tenantMessage } } }
+  }
   if (d.allowed) return { ok: true, voiceId: d.voiceId ?? FALLBACK_VOICE_ID, gate: { decision: d.kind === "clone" ? "clone_permitted" : "stock" } }
   if (input.onCloneRefused === "neutral") {
     return { ok: true, voiceId: d.neutralVoiceId, gate: { decision: "neutral_substituted", code: d.code, label: d.neutralVoiceLabel, tenantMessage: d.tenantMessage } }

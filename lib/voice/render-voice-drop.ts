@@ -49,10 +49,14 @@ export interface RenderVoiceDropInput {
   /** Namespacing hint for the storage key (a CallSid, a preset id, …) — pure
    *  cosmetics, collision-avoidance only. Falls back to a timestamp. */
   storageKeyHint?: string | null
+  /** Wave 158 (158G): what the drop is FOR, for the cloned-voice gate. Default `ai_isa_phone` (the AMD voicemail on an AI-ISA
+   *  call — this primitive's reason to exist); the ringless-drop rail passes the same. */
+  voiceUse?: import("@/lib/did/contract").ClonedVoiceUse
 }
 
 export type RenderVoiceDropResult =
-  | { ok: true; audioUrl: string }
+  /** `neutralVoiceLabel` (wave 158): the clone was refused by the consent gate and the drop speaks in the neutral stock voice. */
+  | { ok: true; audioUrl: string; neutralVoiceLabel?: string }
   | { ok: false; error: string }
 
 /**
@@ -76,7 +80,12 @@ export async function renderVoiceDrop(input: RenderVoiceDropInput): Promise<Rend
     voiceId: (input.voiceId ?? "").trim() || FALLBACK_VOICE_ID,
     modelId,
     brokerageId: input.brokerageId,
+    // Wave 158 (158G): the clone speaks only under its owner's live consent for the phone; otherwise the neutral stock voice
+    // leaves the message, and the result carries the label — a voicemail is never passed off as the agent's own voice.
+    voiceUse: input.voiceUse ?? "ai_isa_phone",
+    onCloneRefused: "neutral",
   })
+  const neutralVoiceLabel = result.voiceGate && result.voiceGate.decision === "neutral_substituted" ? result.voiceGate.label : undefined
   if (!result.success || !result.audioBuffer) {
     return { ok: false, error: result.error ?? `renderVoiceDrop synthesis failed (${result.errorCode ?? "unknown"})` }
   }
@@ -86,7 +95,7 @@ export async function renderVoiceDrop(input: RenderVoiceDropInput): Promise<Rend
     const { createServiceClient } = await import("@/lib/supabase/service")
     const key = `voice-drops/${input.brokerageId}/${(input.storageKeyHint ?? "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 60) || Date.now()}.mp3`
     const audioUrl = await hostRenderedMedia(createServiceClient(), key, result.audioBuffer, "audio/mpeg", "media")
-    return { ok: true, audioUrl }
+    return { ok: true, audioUrl, ...(neutralVoiceLabel ? { neutralVoiceLabel } : {}) }
   } catch (e: any) {
     return { ok: false, error: `renderVoiceDrop storage upload failed: ${e?.message ?? "unknown"}` }
   }

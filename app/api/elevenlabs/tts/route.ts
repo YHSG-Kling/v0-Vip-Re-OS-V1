@@ -37,6 +37,38 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Missing required fields: text, voice_id" }, { status: 400 })
     }
 
+    // ─── THE CLONED-VOICE GATE: which use, and who is speaking (wave 158, lane 158G) ───────────────────────────────────
+    // At base this route synthesized ANY voice id a signed-in caller named — another agent's clone, another TENANT's clone
+    // (every tenant's clones live in our one ElevenLabs account) — with no ownership or consent check. The paid door now
+    // gates every synthesis (lib/voice/elevenlabs-tts.ts gateTtsVoice → lib/did/speech-route.ts gateClonedVoice); this
+    // route tells it WHAT the audio is for (`voice_use`, from a fixed list — anything else means "every use", the strictest
+    // reading) and WHO speaks: the session seat, or — for office staff rendering FOR an agent (wave 157B) — the agent,
+    // re-authorized HERE through the same authorizeDelegatedRender the D-ID route ran (never trusted from the body alone).
+    // A refused clone is HELD (422), never swapped silently: this route's audio is muxed into someone's video.
+    const { CLONED_VOICE_USES } = await import("@/lib/did/contract")
+    const askedUses = (Array.isArray(body.voice_use) ? body.voice_use : [body.voice_use])
+      .filter((u: unknown): u is (typeof CLONED_VOICE_USES)[number] => typeof u === "string" && (CLONED_VOICE_USES as readonly string[]).includes(u))
+    const voiceUse = askedUses.length > 0 ? askedUses : CLONED_VOICE_USES
+    let speakerUserId: string | null = auth.userId ?? null
+    const forAgent = typeof body.for_agent_user_id === "string" ? body.for_agent_user_id.trim() : ""
+    if (forAgent && forAgent !== auth.userId) {
+      const approvedScript = typeof body.delegated_script === "string" ? body.delegated_script : ""
+      // The spoken text must BE the agent-approved script (plus only the brokerage's verbal disclosure, which
+      // lib/video/verbal-disclosure.ts appends after trimming the script's closing punctuation).
+      const approvedHead = approvedScript.replace(/[.!?\s]+$/, "").trim()
+      if (!approvedHead || !String(text).trim().startsWith(approvedHead)) {
+        return NextResponse.json({ error: "The narration differs from the script the agent approved — nothing was generated or charged.", refused: "delegated_render_not_authorized" }, { status: 409 })
+      }
+      const { createServiceClient: svcFor } = await import("@/lib/supabase/service")
+      const { authorizeDelegatedRender } = await import("@/lib/marketing/agent-delegated-work")
+      const delegated = await authorizeDelegatedRender(svcFor() as never, {
+        brokerageId: auth.brokerageId ?? "", staffUserId: auth.userId ?? "", principalUserId: forAgent,
+        assetId: String(body.delegated_asset_id ?? ""), videoProjectId: String(body.video_project_id ?? ""), script: approvedScript,
+      })
+      if (!delegated.ok) return NextResponse.json({ error: delegated.error, refused: "delegated_render_not_authorized" }, { status: delegated.status })
+      speakerUserId = delegated.speakerUserId
+    }
+
     // ─── Usage cap on TTS characters ────────────────────────────────────────
     const charCount = text.length
     const cap = await checkUsageCap({
@@ -65,7 +97,13 @@ export async function POST(request: NextRequest) {
       // Wave 156 (156S round 4): a caller's unit of "once" (the D-ID route's render attempt) — PREFIXED with the SESSION
       // tenant, so a body-supplied key can never reach another tenant's receipt; a repeat returns the same audio, uncharged.
       idempotencyKey: typeof idempotency_key === "string" && idempotency_key.trim() ? `tts_route:${auth.brokerageId}:${idempotency_key.trim().slice(0, 200)}` : null,
+      voiceUse, speakerUserId, onCloneRefused: "hold", // wave 158 (158G) — see the gate block above
     })
+
+    // A refused clone (wave 158): said as THAT, with the gate's own tenant-facing reason — not as a generic TTS failure.
+    if (tts.errorCode === "voice_consent_refused") {
+      return NextResponse.json({ error: tts.error ?? "That cloned voice can't be used for this.", errorCode: "voice_consent_refused", voiceGate: tts.voiceGate ?? null }, { status: 422 })
+    }
 
     if (!tts.success || !tts.audioBuffer) {
       console.error("[ElevenLabs] TTS error:", tts.error)
