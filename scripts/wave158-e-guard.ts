@@ -23,6 +23,8 @@
  *   SECOND FOLLOW-UP: §D adds T10 POSITIVE/NEGATIVE (a sent touch is never re-sent; a cancelled booking's / opted-out seller's
  *   touches are not re-planned), §G2 T13 POSITIVE/NEGATIVE (pending / failed / unreachable renders driven to the receipt), §L the
  *   agent's seller-intake desk (issueSellerIntakeLink, the card's wiring and labels) and the seller's token door's ledger receipts.
+ *   §M  THE MEETING REEL'S CALLER — drip enrollment queues exactly ONE priced reel per presentation (keyed to it, attached to no
+ *       section, never on a send path); a re-run reuses it; no CMA → the skip in words and enrollment still succeeds.
  *
  * TIME: every date derives from the run (an hour-floored now). RED AT BASE: W158E_ROOT=<pre-wave tree>.
  */
@@ -60,6 +62,8 @@ const E_T10C = u("d", 9), E_T10O = u("d", 10), E_PEND = u("d", 11), E_FAIL = u("
 const P_T10C = u("f", 9), P_T10O = u("f", 10), P_T10S = u("f", 11), P_PEND = u("f", 12), P_FAIL = u("f", 13), P_UNR = u("f", 14), P_UNR2 = u("f", 15)
 const V_PEND = u("9", 3), V_FAIL = u("9", 4), V_UNR = u("9", 5), V_UNR2 = u("9", 6)
 const CMA_A = u("3", 1), CMA_B = u("3", 2), SEC_CMA = u("4", 1)
+// §M — the meeting reel's caller: a seller WITH this tenant's CMA (C1) and one with none (C6).
+const P_REEL = u("f", 16), P_NOCMA = u("f", 17), P_REFUSE = u("f", 18)
 const VOICE = "el_voice_158e"
 
 // ── seams ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -115,7 +119,8 @@ const BY_SPEC: Record<string, string> = {
   "@/lib/kernel/brand-voice": `export * from ${JSON.stringify(pathToFileURL(join(ROOT, "lib/kernel/brand-voice.ts")).href)}; export async function loadSenderVoiceBrief(){ return { version: 'v1', tagline: 'Calm plans.' } }`,
   "next/cache": "export function revalidatePath(){}; export function revalidateTag(){}",
   // The PRICED reel's enqueue, CAPTURED (which comparables, with which prices, would be burned into a reel) — never rendered.
-  "@/lib/video/cma-reel-orchestrator": "export async function enqueueCmaReelRender(i){ globalThis.__W158E.reelCalls.push(i); return { ok: true, renderId: 'reel-' + globalThis.__W158E.reelCalls.length } }",
+  // It writes the row the real enqueue writes (remotion_composition_renders, status queued) so a re-run can SEE it (§M).
+  "@/lib/video/cma-reel-orchestrator": "export const CMA_REEL_COMPOSITION_ID = 'CMAReel'; export async function enqueueCmaReelRender(i){ const M = globalThis.__W158E; M.reelCalls.push(i); const id = 'reel-' + M.reelCalls.length; (M.mem.tables.remotion_composition_renders ??= []).push({ id, brokerage_id: i.brokerageId, composition_id: 'CMAReel', agent_user_id: i.agentUserId ?? null, entity_type: i.entityType ?? null, entity_id: i.entityId ?? null, render_status: 'queued', output_url: null, input_props: { comps: i.comparables }, requested_via: i.requestedVia ?? 'api', created_at: new Date().toISOString() }); return { ok: true, renderId: id } }",
   // No model is ever called from this guard: the narration falls back to its deterministic script.
   "@/lib/ai/generate": "export async function generateAIText(){ throw new Error('no model in the wave158-e guard') }",
   "@/lib/video/reel-brand": "export async function resolveReelBrand(){ return { primaryColor: '#1f3a5f', accentColor: '#c8a24a', brokerageName: 'Harbour & Co.', logoUrl: null } }",
@@ -124,8 +129,12 @@ const BY_SPEC: Record<string, string> = {
   "@/lib/video/reel-voiceover": "export async function prepareReelVoiceover(){ globalThis.__W158E.voiceovers++; return null }",
   "@/lib/video/video-metering": "export async function gateVideoCreation(){ return { allowed: false, reason: 'stub' } }; export async function meterVideoCreation(){}",
 }
+// The section renders stay stubbed for the drip; the MEETING REEL is the REAL producer (its enqueue is the counted stub above),
+// re-exported only where the tree has it — at base the drip never asks for it.
+const HAS_MEETING_REEL = /export async function renderMeetingCmaReelForPresentation\b/.test(stripComments(existsSync(join(ROOT, "lib/listing-presentation/section-render.ts")) ? readFileSync(join(ROOT, "lib/listing-presentation/section-render.ts"), "utf8") : ""))
 const RELATIVE_STUBS: Record<string, string> = {
-  "./section-render": "export async function renderSectionsForPresentation(){ return { rendered: 0, skipped: 0, refused: 0, refusals: [] } }",
+  "./section-render": "export async function renderSectionsForPresentation(){ return { rendered: 0, skipped: 0, refused: 0, refusals: [] } }"
+    + (HAS_MEETING_REEL ? `; export { renderMeetingCmaReelForPresentation } from ${JSON.stringify(pathToFileURL(join(ROOT, "lib/listing-presentation/section-render.ts")).href)}` : ""),
   "./section-narration-orchestrator": "export async function narratePresentationSections(){ return { sections: 0, avatarNarrated: 0, voiceOnly: 0, onScreenOnly: 0, hasVoiceClone: false, hasAvatarSource: false, avatarSubmitted: 0, avatarSkipped: [], refusals: [] } }",
 }
 // Stubbed ONLY for the voice-command door's module (execution-engine.ts): the session, the stage machine and the trigger (CAPTURED —
@@ -209,6 +218,7 @@ function world(): MemClient {
       pres(P_RES, C1, E1, 192), pres(P_SHORT, C6, E_SHORT, 48), pres(P_ACK, C6, E_ACK, 48), pres(P_NARR, C1, null, 192),
       pres(P_T10C, C7, E_T10C, 192), pres(P_T10O, C8, E_T10O, 192), pres(P_T10S, C1, E1, 192),
       pres(P_PEND, C9, E_PEND, 192), pres(P_FAIL, C10, E_FAIL, 192), pres(P_UNR, C11, E_UNR, 192), pres(P_UNR2, C12, E_UNR2, 192),
+      pres(P_REEL, C1, null, 192), pres(P_NOCMA, C6, null, 192), pres(P_REFUSE, C1, null, 192),
     ],
     ai_video_projects: [
       { id: V_OK, brokerage_id: B1, agent_id: A1, status: "completed", video_url: "https://bucket.test/approved-revision.mp4", thumbnail_url: "https://bucket.test/approved.jpg", compliance_status: "passed", approval_status: "approved", approved_at: iso(-5), completed_at: iso(-6), video_provider: "did", provider_voice_id: VOICE, provider_metadata: {} },
@@ -770,6 +780,72 @@ async function main() {
     } catch (e) { check("§L ran to the end without throwing", false, (e as Error).message) }
   }
 
+  // ═══ §M — THE MEETING REEL'S CALLER: drip enrollment queues ONE priced reel per presentation, for the meeting only ══════════
+  section("§M · MEETING REEL — enrollment queues exactly ONE priced reel keyed to the presentation, attached to no section, never sent; a re-run reuses it; no CMA → the skip in words")
+  if (!drip) check("§M — section-drip loads", false)
+  else {
+    try {
+    const reelRows = (p: string) => T("remotion_composition_renders").filter((x) => x.entity_type === "listing_presentation" && x.entity_id === p && x.composition_id === "CMAReel")
+    const callsFor = (p: string) => (G.__W158E.reelCalls as Row[]).filter((c) => c.entityId === p)
+    const m1 = await drive(() => drip.materializePresentationSections(P_REEL, svc()))
+    const rid = m1.r?.meetingReel?.renderId
+    const secs = T("presentation_sections").filter((x) => x.presentation_id === P_REEL)
+    check("MEETING REEL POSITIVE (red at base) — enrollment of a listing presentation with a CMA and comparables queues exactly ONE priced reel keyed to the presentation (entity listing_presentation), says so on the receipt, and enrollment succeeds",
+      m1.r?.ok === true && m1.r?.inserted > 0 && m1.r?.meetingReel?.ok === true && m1.r?.meetingReel?.reused === false && callsFor(P_REEL).length === 1 && callsFor(P_REEL)[0].entityType === "listing_presentation"
+        && reelRows(P_REEL).length === 1 && reelRows(P_REEL)[0].id === rid && reelRows(P_REEL)[0].brokerage_id === B1,
+      { r: m1.r?.meetingReel ?? m1.threw, inserted: m1.r?.inserted, calls: callsFor(P_REEL).length, rows: reelRows(P_REEL).length })
+    const comps: Row[] = callsFor(P_REEL)[0]?.comparables ?? []
+    check("MEETING REEL POSITIVE — it is the PRICED reel (the figure finder sees a comparable sale price in what is queued) from THIS tenant's CMA only",
+      comps.length === 3 && mentionsFigure(JSON.stringify(comps), /612,?345/) && comps.every((c) => /Alpha/.test(String(c.address))), comps)
+    check("MEETING REEL NEGATIVE — the reel is attached to NO section row of the presentation (no render_id, no body field names it)",
+      secs.length > 0 && !!rid && secs.every((s) => s.render_id !== rid && !JSON.stringify(s.body ?? {}).includes(String(rid))), secs.map((s) => [s.section_key, s.render_id]))
+    const m2 = await drive(() => drip.materializePresentationSections(P_REEL, svc()))
+    check("MEETING REEL NEGATIVE — a second enrollment / re-run does NOT queue a second reel: the receipt says it reused the one already queued",
+      m2.r?.ok === true && m2.r?.meetingReel?.ok === true && m2.r?.meetingReel?.reused === true && m2.r?.meetingReel?.renderId === rid && callsFor(P_REEL).length === 1 && reelRows(P_REEL).length === 1,
+      { r: m2.r?.meetingReel ?? m2.threw, calls: callsFor(P_REEL).length, rows: reelRows(P_REEL).length })
+    // [control] the de-duplication is a rule, not "never queue": once the reel FAILED, the next enrollment queues a fresh one.
+    reelRows(P_REEL)[0].render_status = "failed"
+    const m3 = await drive(() => drip.materializePresentationSections(P_REEL, svc()))
+    check("[control] a FAILED reel does not block a new one — the next enrollment queues exactly one more (the reuse rule can say no)",
+      m3.r?.meetingReel?.ok === true && m3.r?.meetingReel?.reused === false && callsFor(P_REEL).length === 2 && reelRows(P_REEL).length === 2, { r: m3.r?.meetingReel ?? m3.threw })
+    const n1 = await drive(() => drip.materializePresentationSections(P_NOCMA, svc()))
+    check("MEETING REEL NEGATIVE — a presentation with NO CMA at this tenant: no reel is queued, the receipt says why in words, and enrollment still succeeds",
+      n1.r?.ok === true && n1.r?.inserted > 0 && n1.r?.meetingReel?.ok === false && /no CMA report/.test(String(n1.r?.meetingReel?.skipped)) && callsFor(P_NOCMA).length === 0 && reelRows(P_NOCMA).length === 0,
+      { r: n1.r?.meetingReel ?? n1.threw, inserted: n1.r?.inserted })
+    // A refused existence check FAILS CLOSED: "could not check" never becomes a second paid reel.
+    const render2 = await tryLoad("lib/listing-presentation/section-render.ts")
+    const refusing = new Proxy(svc(), { get(t: any, p) {
+      if (p !== "from") return t[p]
+      return (tbl: string) => {
+        if (tbl !== "remotion_composition_renders") return t.from(tbl)
+        const b: any = new Proxy({}, { get(_o, k) { return k === "then" ? (res: any) => res({ data: null, error: { message: "permission denied for table remotion_composition_renders", code: "42501" } }) : () => b } })
+        return b
+      }
+    } })
+    const f1 = await drive(() => render2.renderMeetingCmaReelForPresentation(P_REFUSE, refusing))
+    check("MEETING REEL NEGATIVE — when the check for an existing reel is REFUSED, nothing is queued and the skip names the refusal (fail closed)",
+      f1.r?.ok === false && /could not check for an existing meeting reel/.test(String(f1.r?.skipped)) && callsFor(P_REFUSE).length === 0, f1.r ?? f1.threw)
+    const f2 = await drive(() => render2.renderMeetingCmaReelForPresentation(P_REFUSE, svc()))
+    check("[control] the same presentation with a readable table DOES queue its reel (the refusal, not the fixture, stopped it)", f2.r?.ok === true && callsFor(P_REFUSE).length === 1, f2.r ?? f2.threw)
+    // Stripped source: no seller-facing send path in section-drip.ts names the meeting reel.
+    const dripSrc = src("lib/listing-presentation/section-drip.ts")
+    const bodyOf = (name: string): string => {
+      const i = dripSrc.search(new RegExp(`(?:export )?(?:async )?function ${name}\\b`))
+      if (i < 0) return ""
+      const rest = dripSrc.slice(i + 1)
+      const j = rest.search(/\n(?:export )?(?:async )?function |\nexport (?:interface|type|const) /)
+      return dripSrc.slice(i, j < 0 ? undefined : i + 1 + j)
+    }
+    const REEL_TOKEN = /renderMeetingCmaReelForPresentation|meetingReel|\bCMAReel\b/
+    const SEND_PATHS = ["deliverDueSections", "sendSectionEmail", "composeSectionEmail", "chooseTouchVideo", "attachChapterReelsToSections", "loadPresentationContext"]
+    const bodies = SEND_PATHS.map((n) => [n, bodyOf(n)] as const)
+    check("MEETING REEL NEGATIVE — no seller-facing send path in section-drip.ts (deliver / send / compose / choose-video / attach) names the meeting reel (stripped source)",
+      bodies.every(([, b]) => b.length > 0) && bodies.every(([, b]) => !REEL_TOKEN.test(b)), bodies.map(([n, b]) => [n, b.length, REEL_TOKEN.test(b)]))
+    check("[control] the same finder SEES the meeting reel in the enrollment path (materializePresentationSections) — it is not blind",
+      REEL_TOKEN.test(bodyOf("materializePresentationSections")) && /renderMeetingCmaReelForPresentation\(presentationId, supabase\)/.test(bodyOf("materializePresentationSections")))
+    } catch (e) { check("§M ran to the end without throwing", false, (e as Error).message) }
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`)
   console.log(failed === 0 ? "WAVE158_E_PASS" : "WAVE158_E_FAIL")
   if (fails.length) console.log(`FAILED:\n  - ${fails.join("\n  - ")}`)
@@ -802,6 +878,10 @@ BLIND SPOTS
     booking / capture / e-mail imports stubbed (only the intake path runs). The in-memory ledger does not stamp created_at (the
     live column defaults it); the receipt's "when" is read from the settle stamp here. The card itself is judged by stripped
     source, not rendered.
+  · §M drives the REAL meeting-reel producer from the REAL enrollment, with the enqueue a counted stub that writes the row the
+    real enqueue writes (status queued); no render runs. The one-per-presentation rule is a read-then-insert with no unique
+    index behind it, so two enrollments racing in the same instant could each queue one (not driven here). The send-path
+    absence is a stripped-source scan of section-drip.ts's named send functions, not a run of every sender in the tree.
 `)
   process.exit(failed === 0 ? 0 : 1)
 }

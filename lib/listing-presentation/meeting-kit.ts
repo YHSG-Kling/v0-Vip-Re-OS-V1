@@ -60,6 +60,7 @@ import {
 } from "@/lib/documents/artifact-producer"
 import { commissionOf, commissionBasisOf, netSheetCommissionLabel, marketingChannelTruth, platformName } from "@/lib/documents/presentation-deck"
 import type { ClientPdfBrand } from "@/lib/documents/client-pdf"
+import type { PlayableVideo } from "@/lib/video/playable-video"
 import { detectFairHousingViolations } from "@/lib/compliance-rules/fair-housing-patterns"
 
 type Db = { from: (t: string) => any; storage?: any }
@@ -1474,8 +1475,43 @@ function deckStale(rec: ArtifactRecord, f: MeetingKitFacts): string | null {
   return same ? null : "The presentation's value range changed after this deck was printed — print it again."
 }
 
+// ─── The meeting reel (the priced comparable-sales video — the agent's, for the meeting) ─────────────────────────────────────
+
+/**
+ * The agent's meeting reel, as the kit shows it. States reuse the playable-video vocabulary (lib/video/playable-video.ts
+ * PlayableVideo: ready / in_progress / none) plus `failed` (the render failed or was cancelled) and `unreadable` (the read was
+ * refused — never reported as `none`, because "could not look" is not "there is no reel").
+ */
+export interface MeetingReelView { state: PlayableVideo["state"] | "failed" | "unreadable"; url: string | null; renderId: string | null; reason: string | null }
+
+/**
+ * WAVE 158: the reader of the reel lib/listing-presentation/section-render.ts renderMeetingCmaReelForPresentation queues at drip
+ * enrollment (remotion_composition_renders, composition CMAReel, entity listing_presentation / the presentation id). TENANT-PINNED
+ * on the row's own brokerage_id — the caller's session tenant, resolved before this is called. A finished reel wins over a
+ * newer failed one; a reel still rendering wins over an older failure.
+ */
+async function readMeetingReel(svc: Db, scope: { brokerageId: string; presentationId: string }): Promise<MeetingReelView> {
+  const { data, error } = await svc.from("remotion_composition_renders")
+    .select("id, render_status, output_url, error_message, created_at")
+    .eq("brokerage_id", scope.brokerageId)
+    .eq("entity_type", "listing_presentation")
+    .eq("entity_id", scope.presentationId)
+    .eq("composition_id", "CMAReel") // lib/video/cma-reel-orchestrator.ts CMA_REEL_COMPOSITION_ID (not imported: the app import budget)
+    .order("created_at", { ascending: false })
+    .limit(10)
+  if (error) return { state: "unreadable", url: null, renderId: null, reason: `The meeting reel could not be read (${String(error.message ?? "refused")}).` }
+  const rows = (Array.isArray(data) ? data : []) as Array<{ id: string; render_status: string | null; output_url: string | null; error_message: string | null }>
+  const done = rows.find((r) => r.render_status === "succeeded" && !!r.output_url)
+  if (done) return { state: "ready", url: String(done.output_url), renderId: done.id, reason: null }
+  const going = rows.find((r) => r.render_status === "queued" || r.render_status === "rendering")
+  if (going) return { state: "in_progress", url: null, renderId: going.id, reason: "The reel is being made. It usually takes a few minutes." }
+  const bad = rows[0]
+  if (bad) return { state: "failed", url: null, renderId: bad.id, reason: bad.render_status === "succeeded" ? "The reel finished but no video file was saved." : `The reel could not be made${bad.error_message ? `: ${bad.error_message}` : "."}` }
+  return { state: "none", url: null, renderId: null, reason: "No reel yet. It is made from the comparable sales once a CMA is on file and the pre-meeting messages start." }
+}
+
 /** The appointment desk's read: authorize first, then facts, then readiness. */
-export async function readMeetingKit(input: { brokerageId: string; actorUserId: string; actorUserType: string | null; runId?: string | null; presentationId?: string | null }, deps: MeetingKitDeps = {}): Promise<{ ok: true; readiness: MeetingKitReadiness; facts: { contactName: string | null; address: string; principalUserId: string } } | { ok: false; error: string }> {
+export async function readMeetingKit(input: { brokerageId: string; actorUserId: string; actorUserType: string | null; runId?: string | null; presentationId?: string | null }, deps: MeetingKitDeps = {}): Promise<{ ok: true; readiness: MeetingKitReadiness; facts: { contactName: string | null; address: string; principalUserId: string }; meetingReel: MeetingReelView } | { ok: false; error: string }> {
   try {
     const svc = await db(deps.client)
     const subj = await resolveKitSubject(svc, input)
@@ -1487,7 +1523,8 @@ export async function readMeetingKit(input: { brokerageId: string; actorUserId: 
     const rawBrand = await (deps.brandResolver ?? defaultBrand)(svc, input.brokerageId, subj.principalUserId)
     const brand: ClientPdfBrand = { ...rawBrand, licenseLine: kitLicenseLine(rawBrand.licenseLine) }
     const readiness = await meetingKitReadinessFromFacts(svc, loaded.facts, { now: deps.now, brand })
-    return { ok: true, readiness, facts: { contactName: loaded.facts.contactName, address: addr(loaded.facts), principalUserId: subj.principalUserId } }
+    const meetingReel = await readMeetingReel(svc, { brokerageId: input.brokerageId, presentationId: readiness.presentationId })
+    return { ok: true, readiness, facts: { contactName: loaded.facts.contactName, address: addr(loaded.facts), principalUserId: subj.principalUserId }, meetingReel }
   } catch (e) {
     return { ok: false, error: (e as Error)?.message ?? String(e) }
   }

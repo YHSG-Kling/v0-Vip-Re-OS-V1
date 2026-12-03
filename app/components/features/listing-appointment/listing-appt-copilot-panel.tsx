@@ -432,6 +432,9 @@ const STATUS_STYLE: Record<string, string> = {
   ready: "text-emerald-700", approved: "text-emerald-800 font-semibold", delivered: "text-emerald-900 font-semibold", stale: "text-amber-700", missing: "text-red-700", cannot_prepare: "text-red-700",
 }
 const STATUS_LABEL: Record<string, string> = { ready: "Ready to review", approved: "Approved", delivered: "Approved · handed over", stale: "Out of date", missing: "Missing", cannot_prepare: "Cannot prepare" }
+// The meeting reel's states (lib/listing-presentation/meeting-kit.ts MeetingReelView), in plain words. No new colours.
+const REEL_LABEL: Record<string, string> = { ready: "Ready to watch", in_progress: "Being made", failed: "Could not be made", none: "Not made yet", unreadable: "Could not be checked" }
+const REEL_STYLE: Record<string, string> = { ready: "text-emerald-700", in_progress: "text-amber-700", failed: "text-red-700", none: "text-muted-foreground", unreadable: "text-red-700" }
 const PREPARED_LABEL: Record<string, string> = {
   manager: "prepared automatically by the listing concierge — your approval is still needed",
   delegate: "prepared by office staff on your behalf — you approve it",
@@ -517,6 +520,21 @@ function MeetingKitCard({ runId }: { runId: string }) {
             )}
           </li>
         ))}
+        {kit.meetingReel && (
+          <li className="border border-input rounded-md p-2 text-[11px] space-y-0.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-medium">Comparable-sales reel (for the meeting)</span>
+              <span className={REEL_STYLE[kit.meetingReel.state] ?? ""}>{REEL_LABEL[kit.meetingReel.state] ?? kit.meetingReel.state}</span>
+            </div>
+            <p className="text-muted-foreground">It shows the sale prices of comparable homes. It is your material for the meeting and is not sent to the seller before the meeting.</p>
+            {kit.meetingReel.reason && <p className="text-muted-foreground">{kit.meetingReel.reason}</p>}
+            {kit.meetingReel.state === "ready" && kit.meetingReel.openHref && (
+              <div className="flex gap-3 pt-0.5">
+                <a href={kit.meetingReel.openHref} target="_blank" rel="noreferrer" className="text-indigo-700 hover:underline flex items-center gap-1"><Download className="h-3 w-3" /> Open</a>
+              </div>
+            )}
+          </li>
+        )}
       </ul>
       {kit.printPack && kit.printPack.openHref && (
         <p className="text-[11px]"><a href={kit.printPack.openHref} target="_blank" rel="noreferrer" className="text-indigo-700 hover:underline">Open the merged print pack ({kit.printPack.pageCount} pages{kit.printPack.printReady ? "" : ", screen edition"})</a> — the separate files above stay available.</p>
