@@ -94,6 +94,12 @@ export async function generateSellerNetSheet(params: {
 }) {
   const auth = await requireCaller()
   if (!auth.ok) return { success: false as const, error: auth.error }
+  // WAVE 158 (158F, CLAUDE.md §5 "contacts, lenders and vendors see no financials"): requireCaller admits ANY seat with a tenant,
+  // and this door reads a listing's signed commission. The seats that prepare a seller's net sheet are the same as the internal
+  // calculator's (lib/calculators/artifact.ts computeInternalSellerNet): a licensed agent and the tenant roster. Fails closed.
+  const { TENANT_ADMIN_USER_TYPES } = await import("@/lib/auth/resolve-user-role")
+  const seat = String(auth.userType ?? "").toLowerCase()
+  if (seat !== "agent" && !TENANT_ADMIN_USER_TYPES.has(seat)) return { success: false as const, error: "Your seat cannot prepare a seller's net sheet." }
   if (!(typeof params.salePrice === "number" && Number.isFinite(params.salePrice) && params.salePrice > 0)) return { success: false as const, error: "Enter the offer price to prepare a net sheet." }
   try {
     const { buildSellerNetOptions, resolveSellerCommissionTerm, signedCommissionFromAgreement, EXECUTED_AGREEMENT_COLUMNS } = await import("@/lib/offers/net-sheet-calc")

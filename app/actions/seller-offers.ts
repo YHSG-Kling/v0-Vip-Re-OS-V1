@@ -1140,6 +1140,12 @@ export async function calculateNetSheet(params: {
   const { getAgentContext } = await import("@/lib/identity/get-agent-context")
   const ctx = await getAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) return { success: false as const, error: "Sign in to prepare a net sheet." }
+  // WAVE 158 (158F, CLAUDE.md §5 "contacts, lenders and vendors see no financials"): this door reads a listing's signed commission
+  // under the session tenant. Only a licensed agent and the tenant roster prepare a seller's net sheet (the same seats as
+  // lib/calculators/artifact.ts computeInternalSellerNet). Fails closed.
+  const { TENANT_ADMIN_USER_TYPES } = await import("@/lib/auth/resolve-user-role")
+  const seat = String(ctx.role ?? ctx.userType ?? "").toLowerCase()
+  if (seat !== "agent" && !TENANT_ADMIN_USER_TYPES.has(seat)) return { success: false as const, error: "Your seat cannot prepare a seller's net sheet." }
   const { buildSellerNetOptions, resolveSellerCommissionTerm, signedCommissionFromAgreement, EXECUTED_AGREEMENT_COLUMNS } = await import("@/lib/offers/net-sheet-calc")
   const price = Number(params.purchase_price)
   if (!(Number.isFinite(price) && price > 0)) return { success: false as const, error: "This offer has no price, so there is nothing to calculate." }
