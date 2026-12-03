@@ -569,7 +569,9 @@ async function recordGiftOrdered(svc: Svc, a: {
   })
   if (!recorded) problems.push(`the gift record could not be updated with provider order ${a.providerRef ?? "(no reference)"} — the next attempt reconciles it with the provider (no second order)`)
   const booked = await bookGiftExpense(svc, { B: a.B, giftId: a.giftId, deal: a.deal, payor: a.policy.payor, amount: actual, description: `Closing gift — ${a.vendorName ?? "vendor"} order ${a.providerRef ?? "?"} (gift ${a.giftId}, deal ${a.T}, ${a.policyRef})`, key: `closing-gift-expense:${a.giftId}` })
-  if (actual > 0 && !booked) problems.push(`the $${actual.toFixed(2)} expense line was not booked — book it on the account's expenses by hand`)
+  // WAVE 158 (158M, W157 §9 #13): the line is RE-BOOKED by the deterministic sweep under the SAME key (never by hand — a hand-booked
+  // line plus the re-book would be counted twice). See reconcileClosingGiftExpense.
+  if (actual > 0 && !booked) problems.push(`the $${actual.toFixed(2)} expense line was not booked on the first attempt — NOT YET BOOKED: the platform re-books it automatically under the same key (do not book it by hand)`)
   await a.task(`Closing gift for ${a.deal.clientName} — ordered`, `Ordered from ${a.vendorName ?? "the vendor"}: provider order ${a.providerRef ?? "(no reference)"}, $${actual.toFixed(2)} charged${a.estimatedDelivery ? `, delivery expected ${a.estimatedDelivery}` : ""}. This task completes when the provider reports delivery.${problems.length ? ` NOT RECORDED: ${problems.join("; ")}.` : ""}`, "in_progress", "closing gift ordered")
   return { actual, recordError: problems.length ? `Ordered, but ${problems.join("; ")}.` : null }
 }
@@ -598,6 +600,91 @@ async function bookGiftExpense(svc: Svc, a: { B: string; giftId: string; deal: G
     { client: svc as never },
   ).catch((e: unknown) => { console.error(`[closing-gift] expense NOT booked for ${a.giftId}: ${(e as Error)?.message ?? e}`); return { booked: false } })
   return r.booked
+}
+
+// ── THE DETERMINISTIC RE-BOOK (wave 158, lane 158M — W157 §9 #13) ───────────────────────────────────────────────────
+// Before: a gift expense line refused on its first attempt was REPORTED ("book it by hand") and never re-booked, so the books
+// could miss a gift's cost — or, when a person did book it by hand and something later retried, count it twice. Now:
+//   · the SAME idempotency key `closing-gift-expense:<gift>` is re-tried (the action ledger re-claims a FAILED key; an EXECUTED key
+//     replays and inserts nothing) — so one gift is one line, however many times this runs;
+//   · an earlier attempt whose outcome is UNKNOWN / still in flight, a key the ledger stopped after repeated failures, or a
+//     client-gift line of the same amount that names no gift (a hand-booked line, the old instruction) → NOTHING is booked; ONE
+//     review task on the deal asks a person to confirm (deduplicated by its own ledger key);
+//   · a gift that commits no money (not ordered / not attested, or no cost) → not bookable, nothing written.
+// Accountable: finance_manager (the books); the review task rides the deal desk (deal_coordinator's task list).
+
+const BOOKABLE_GIFT_STATUSES = ["ordered", "confirmed", "shipped", "delivered", "purchased_attested"]
+
+export type GiftExpenseReconcileOutcome =
+  | { outcome: "already_booked" | "rebooked"; giftId: string; amountUsd: number; via: "ledger" | "named_line" | "rebook" }
+  | { outcome: "held_for_review"; giftId: string; amountUsd: number; reason: string; reviewTaskOpened: boolean }
+  | { outcome: "not_bookable"; giftId: string; reason: string }
+  | { outcome: "failed"; giftId: string; reason: string }
+
+export async function reconcileClosingGiftExpense(svc: Svc, a: { brokerageId: string; giftId: string }): Promise<GiftExpenseReconcileOutcome> {
+  const B = a.brokerageId, giftId = a.giftId
+  const { data: g, error } = await svc.from("client_gifts").select("id, status, transaction_id, actual_cost, sent_at, created_at").eq("id", giftId).eq("brokerage_id", B).eq("source", CLOSING_GIFT_SOURCE).maybeSingle()
+  if (error) return { outcome: "failed", giftId, reason: `the gift could not be read (${error.message})` }
+  const gift = g as { id: string; status: string | null; transaction_id: string | null; actual_cost: number | null; sent_at: string | null; created_at: string | null } | null
+  if (!gift) return { outcome: "not_bookable", giftId, reason: "no closing gift in this account has that id" }
+  const amount = Math.round(Number(gift.actual_cost ?? 0) * 100) / 100
+  if (!BOOKABLE_GIFT_STATUSES.includes(String(gift.status)) || !(amount > 0) || !gift.transaction_id) return { outcome: "not_bookable", giftId, reason: `the gift is ${String(gift.status ?? "unknown").replace(/_/g, " ")} with no committed cost — nothing to book` }
+  const key = `closing-gift-expense:${giftId}`
+  const { data: led, error: ledErr } = await svc.from("agent_action_ledger").select("status, attempts").eq("idempotency_key", key).eq("brokerage_id", B).maybeSingle()
+  if (ledErr) return { outcome: "failed", giftId, reason: `the booking ledger could not be read (${ledErr.message}) — nothing was booked` }
+  const ledger = led as { status?: string | null; attempts?: number | null } | null
+  if (ledger?.status === "executed") return { outcome: "already_booked", giftId, amountUsd: amount, via: "ledger" }
+  const review = (reason: string) => openGiftExpenseReview(svc, { B, T: gift.transaction_id as string, giftId, amount, reason })
+  if (ledger?.status === "unknown" || ledger?.status === "proposed") return review(`an earlier booking attempt for this gift has no known outcome (${ledger.status}) — confirm on the account's expenses whether a $${amount.toFixed(2)} line for gift ${giftId} exists`)
+  if (ledger?.status === "failed" && Number(ledger.attempts ?? 0) >= 3) return review(`booking this gift's $${amount.toFixed(2)} expense line failed ${ledger.attempts} times — the platform stopped retrying; book it once and record it`)
+  const { data: lines, error: lErr } = await svc.from("business_expenses").select("id, description, amount, expense_date").eq("brokerage_id", B).eq("category", "client_gifts").eq("amount", amount)
+  if (lErr) return { outcome: "failed", giftId, reason: `the account's expenses could not be read (${lErr.message}) — nothing was booked` }
+  const rows = (lines ?? []) as Array<{ id: string; description: string | null; expense_date: string | null }>
+  if (rows.some((r) => String(r.description ?? "").includes(`gift ${giftId}`))) return { outcome: "already_booked", giftId, amountUsd: amount, via: "named_line" }
+  const orderDay = ymd(gift.sent_at) ?? ymd(gift.created_at)
+  const hand = rows.find((r) => !/\(gift [^\s,)]+/i.test(String(r.description ?? "")) && (!orderDay || String(r.expense_date ?? "") >= orderDay))
+  if (hand) return review(`a $${amount.toFixed(2)} client-gift expense line (${hand.id}, ${hand.expense_date ?? "undated"}) that names no gift may already be this gift's, booked by hand — confirm it; nothing was booked again`)
+  const loaded = await loadClosingGiftPolicy(svc, B)
+  if (!loaded.ok) return { outcome: "failed", giftId, reason: loaded.error }
+  const d = await loadGiftDeal(svc, B, gift.transaction_id)
+  if (!d.ok) return { outcome: "failed", giftId, reason: d.error }
+  if (!d.deal) return { outcome: "not_bookable", giftId, reason: "the gift's deal is not in this account" }
+  const policy = effectiveClosingGiftPolicy(loaded.policy, d.deal.officeId, d.deal.teamId)
+  const booked = await bookGiftExpense(svc, { B, giftId, deal: d.deal, payor: policy.payor, amount, description: `Closing gift — re-booked after a refused first attempt (gift ${giftId}, deal ${gift.transaction_id})`, key })
+  return booked ? { outcome: "rebooked", giftId, amountUsd: amount, via: "rebook" } : { outcome: "failed", giftId, reason: "the re-booking was refused again — the next sweep retries (the ledger stops after repeated failures and asks a person)" }
+}
+
+async function openGiftExpenseReview(svc: Svc, a: { B: string; T: string; giftId: string; amount: number; reason: string }): Promise<GiftExpenseReconcileOutcome> {
+  const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+  const r = await withActionLedger<{ opened: boolean }>(
+    { brokerageId: a.B, action: "finance.closing_gift_expense.review", actor: { type: "manager", managerKey: "finance_manager" }, reasonCode: "TRANSACTION_MILESTONE", reasonDetail: a.reason.slice(0, 500), subject: { type: "client_gift", id: a.giftId }, idempotencyKey: `closing-gift-expense-review:${a.giftId}`, riskClass: "LOW_RISK_WRITE", systemSource: "closing_gift_handoff", detail: { amount: a.amount, transaction_id: a.T } },
+    async () => {
+      const { data, error } = await svc.from("transaction_tasks").insert({
+        transaction_id: a.T, brokerage_id: a.B, category: "closing_gift_expense_review", priority: "high", status: "pending", ai_generated: true,
+        title: `Confirm the closing gift's $${a.amount.toFixed(2)} expense line`, description: `${a.reason}. Gift ${a.giftId}. Nothing was booked automatically, so the account's expenses cannot count it twice.`,
+      }).select("id")
+      if (error) throw new Error(`the review task was not written: ${error.message}`)
+      return { opened: (data ?? []).length === 1 }
+    },
+    { settle: (x) => (x.opened ? { status: "executed", outcome: "review_opened" } : { status: "skipped", outcome: "no_row" }), replay: () => ({ opened: false }) },
+    { client: svc as never },
+  ).catch((e: unknown) => { console.error(`[closing-gift] expense review not opened for ${a.giftId}: ${(e as Error)?.message ?? e}`); return { opened: false } })
+  return { outcome: "held_for_review", giftId: a.giftId, amountUsd: a.amount, reason: a.reason, reviewTaskOpened: r.opened }
+}
+
+/** The sweep (closing-orchestration cron): every closing gift that committed money in the window and whose booking key is not executed. */
+export async function sweepUnbookedClosingGiftExpenses(svc: Svc, opts: { limit?: number; sinceDays?: number; now?: Date } = {}): Promise<{ scanned: number; results: GiftExpenseReconcileOutcome[]; readRefused: string | null }> {
+  const since = new Date((opts.now ?? new Date()).getTime() - (opts.sinceDays ?? 60) * 86_400_000).toISOString()
+  const { data, error } = await svc.from("client_gifts").select("id, brokerage_id, actual_cost").eq("source", CLOSING_GIFT_SOURCE).in("status", BOOKABLE_GIFT_STATUSES).gte("updated_at", since).limit(opts.limit ?? 200)
+  if (error) return { scanned: 0, results: [], readRefused: error.message }
+  const gifts = ((data ?? []) as Array<{ id: string; brokerage_id: string; actual_cost: number | null }>).filter((x) => Number(x.actual_cost ?? 0) > 0)
+  if (gifts.length === 0) return { scanned: 0, results: [], readRefused: null }
+  const { data: done, error: dErr } = await svc.from("agent_action_ledger").select("idempotency_key").in("idempotency_key", gifts.map((x) => `closing-gift-expense:${x.id}`)).eq("status", "executed")
+  if (dErr) return { scanned: gifts.length, results: [], readRefused: dErr.message }
+  const booked = new Set(((done ?? []) as Array<{ idempotency_key: string }>).map((r) => r.idempotency_key))
+  const results: GiftExpenseReconcileOutcome[] = []
+  for (const x of gifts) if (!booked.has(`closing-gift-expense:${x.id}`)) results.push(await reconcileClosingGiftExpense(svc, { brokerageId: x.brokerage_id, giftId: x.id }))
+  return { scanned: gifts.length, results, readRefused: null }
 }
 
 // ── PROVIDER EVENTS (delivery receipt, cancellation, return) ────────────────────────────────────────────────────────
@@ -629,7 +716,7 @@ export async function recordGiftProviderEvent(svc: Svc, a: { brokerageId: string
         const d = await loadGiftDeal(svc, B, g.transaction_id)
         if (d.ok && d.deal) {
           if ((a.status === "cancelled" || a.status === "returned") && (a.refundedUsd ?? 0) > 0) {
-            await bookGiftExpense(svc, { B, giftId: g.id, deal: d.deal, payor: null, amount: -Math.abs(a.refundedUsd as number), description: `Closing gift refund — provider order ${a.orderRef} ${a.status} (gift ${g.id})`, key: `closing-gift-refund:${g.id}:${a.eventId}` })
+            await bookGiftExpense(svc, { B, giftId: g.id, deal: d.deal, payor: null, amount: -Math.abs(a.refundedUsd as number), description: `Closing gift refund — provider order ${a.orderRef} ${a.status} (gift ${g.id})`, key: `closing-gift-refund:${g.id}` }) // ONE refund line per gift (158M, T51): a webhook cancel after the deal-cancel refund replays it
           }
           await upsertClosingGiftTask(svc, {
             brokerageId: B, transactionId: g.transaction_id, dueDate: null, assignedUserId: await dealAssignee(svc, B, g.transaction_id),
@@ -676,7 +763,7 @@ export async function holdClosingGiftForCancelledDeal(svc: Svc, a: { brokerageId
       // The provider order IS cancelled; the record and the refund line are its evidence — each one that could not be written is said.
       const markedCancelled = await writeGiftRow(svc, B, g.id, { status: "cancelled", ai_reasoning: `Deal cancelled (${a.reason}); provider order ${g.tracking_number} cancelled.`, updated_at: new Date().toISOString() })
       const d = await loadGiftDeal(svc, B, T)
-      const refundBooked = d.ok && d.deal && (r.refundedUsd ?? 0) > 0 ? await bookGiftExpense(svc, { B, giftId: g.id, deal: d.deal, payor: null, amount: -Math.abs(r.refundedUsd as number), description: `Closing gift refund — deal cancelled, provider order ${g.tracking_number} (gift ${g.id})`, key: `closing-gift-refund:${g.id}:deal-cancelled` }) : true
+      const refundBooked = d.ok && d.deal && (r.refundedUsd ?? 0) > 0 ? await bookGiftExpense(svc, { B, giftId: g.id, deal: d.deal, payor: null, amount: -Math.abs(r.refundedUsd as number), description: `Closing gift refund — deal cancelled, provider order ${g.tracking_number} (gift ${g.id})`, key: `closing-gift-refund:${g.id}` }) : true
       if (!markedCancelled || !refundBooked) {
         needsHuman++
         notes.push(`Gift ${g.id}: provider order ${g.tracking_number} was cancelled${r.refundedUsd ? ` ($${Number(r.refundedUsd).toFixed(2)} refunded)` : ""}, but ${[!markedCancelled ? "the gift record could not be marked cancelled" : null, !refundBooked ? "the refund line was not booked" : null].filter(Boolean).join(" and ")} — correct it by hand.`)
@@ -776,9 +863,11 @@ export async function recordAttestedGiftPurchase(svc: Svc, a: {
 }
 
 async function bookAttested(svc: Svc, a: { B: string; T: string; deal: GiftDeal; policy: ClosingGiftPolicyBody; giftId: string; amount: number; evidence: string; assignee: string | null }) {
-  await bookGiftExpense(svc, { B: a.B, giftId: a.giftId, deal: a.deal, payor: a.policy.payor, amount: a.amount, description: `Closing gift — ${a.evidence} (gift ${a.giftId}, deal ${a.T})`, key: `closing-gift-expense:${a.giftId}` })
+  const booked = await bookGiftExpense(svc, { B: a.B, giftId: a.giftId, deal: a.deal, payor: a.policy.payor, amount: a.amount, description: `Closing gift — ${a.evidence} (gift ${a.giftId}, deal ${a.T})`, key: `closing-gift-expense:${a.giftId}` })
+  // WAVE 158 (158M, W157 §9 #13): a refused first booking was silent here. It is said on the task, and the sweep re-books it.
   await upsertClosingGiftTask(svc, { brokerageId: a.B, transactionId: a.T, dueDate: null, assignedUserId: a.assignee, status: "completed", why: "attested purchase recorded",
-    title: `Closing gift for ${a.deal.clientName} — bought ($${a.amount.toFixed(2)})`, description: a.evidence })
+    title: `Closing gift for ${a.deal.clientName} — bought ($${a.amount.toFixed(2)})`,
+    description: booked ? a.evidence : `${a.evidence}\nNOT YET BOOKED: the $${a.amount.toFixed(2)} expense line was refused on the first attempt — the platform re-books it automatically under the same key (do not book it by hand).` })
 }
 
 /** The policy's approver (or the principal) approves an attested purchase that went over a cap — at its exact amount. */

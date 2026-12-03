@@ -184,7 +184,7 @@ export async function readOpenBuyerAgreementCancelRequest(svc: Svc, p: { brokera
 }
 
 /** Record a buyer's cancellation REQUEST on their OWN agreement and notify its agent + oversight. Idempotent per agreement. */
-export async function recordBuyerAgreementCancelRequest(svc: Svc, p: { brokerageId: string; contactId: string; requesterUserId: string; agreementId: string; reason: string; now?: Date }): Promise<{ ok: true; requestId: string; existing: boolean; notified: number } | { ok: false; error: string }> {
+export async function recordBuyerAgreementCancelRequest(svc: Svc, p: { brokerageId: string; contactId: string; requesterUserId: string; agreementId: string; reason: string; now?: Date }, deps: BuyerCancelRequestDeps = {}): Promise<{ ok: true; requestId: string; existing: boolean; notified: number; consumerNotice?: BuyerCancelRequestNotice } | { ok: false; error: string }> {
   const reason = String(p.reason ?? "").trim()
   if (reason.length < 5) return { ok: false, error: "Tell your agent briefly why you want to cancel (at least 5 characters)." }
   // THEIR OWN agreement only: pinned to the session's tenant AND to the contacts.id (buyer_broker_agreements.buyer_contact_id holds contacts.id, the PK — not contacts.contact_id).
@@ -231,7 +231,77 @@ export async function recordBuyerAgreementCancelRequest(svc: Svc, p: { brokerage
     if (nErr) console.error(`[bba-cancel-request] notifications refused (the request itself stands on the timeline): ${nErr.message}`)
     notified = (n ?? []).length
   }
-  return { ok: true, requestId, existing: false, notified }
+  const consumerNotice = await acknowledgeBuyerAgreementCancelRequest(svc, { brokerageId: p.brokerageId, contactId: p.contactId, agreementId: p.agreementId, requestId, reason, at: nowIso }, deps)
+  return { ok: true, requestId, existing: false, notified, consumerNotice }
+}
+
+// ═══ THE BUYER IS TOLD, BY E-MAIL, THAT THE REQUEST ARRIVED (wave 158, lane 158M — W157 §9 #9) ═════════════════════════════
+// Before: the request reached the agent and oversight in-app only, and the buyer's only evidence was the portal card. Now the
+// buyer gets ONE transactional acknowledgement — a reply to their own request, not marketing — through THE governed egress
+// (lib/providers/dispatch.ts dispatchEmail: suppression, consent, autonomy and the action ledger, at most once per request by
+// its ledger cycle). It CANCELS NOTHING and promises nothing: the agreement ends only through cancelBBAAction under its terms.
+// Every outcome is recorded on the request's own timeline row (metadata.consumer_notice) — "sent", or "not_sent" with the
+// reason (no e-mail on file, the address is suppressed, the gate refused, the sender could not be reached) — so "nobody was
+// told" never reads as "told". A refused write of that receipt is said in the return value, never swallowed.
+
+export type BuyerCancelRequestNotice =
+  | { status: "sent"; channel: "email"; messageId: string | null; ledgerCycle: string; receiptRecorded: boolean }
+  | { status: "not_sent"; channel: "email"; reason: string; ledgerCycle: string; receiptRecorded: boolean }
+
+export interface BuyerCancelRequestDeps {
+  /** THE governed e-mail egress; defaults to lib/providers/dispatch.ts dispatchEmail (a test hands a counted stand-in). */
+  sendEmail?: (params: Record<string, unknown>) => Promise<{ success: boolean; messageId?: string; error?: string; providerKey?: string }>
+}
+
+const BBA_CANCEL_ACK_SOURCE = "buyer_agreement_cancel_request_ack"
+
+export async function acknowledgeBuyerAgreementCancelRequest(svc: Svc, p: { brokerageId: string; contactId: string; agreementId: string; requestId: string; reason: string; at: string }, deps: BuyerCancelRequestDeps = {}): Promise<BuyerCancelRequestNotice> {
+  const ledgerCycle = `bba_cancel_request_ack:${p.requestId}`
+  const decided = await (async (): Promise<Omit<BuyerCancelRequestNotice, "receiptRecorded">> => {
+    // The buyer's own address, from THEIR contact row in THIS tenant (contacts.id — the PK).
+    const { data: c, error: cErr } = await svc.from("contacts").select("id, email, first_name, preferred_name").eq("id", p.contactId).eq("brokerage_id", p.brokerageId).maybeSingle()
+    if (cErr) return { status: "not_sent", channel: "email", reason: `your contact record could not be read (${cErr.message})`, ledgerCycle }
+    const contact = (c ?? null) as { email?: string | null; first_name?: string | null; preferred_name?: string | null } | null
+    const to = String(contact?.email ?? "").trim()
+    if (!to) return { status: "not_sent", channel: "email", reason: "no e-mail address is on file for the buyer — the portal shows the request", ledgerCycle }
+    const name = String(contact?.preferred_name ?? contact?.first_name ?? "").trim()
+    const lines = [
+      `${name ? `Hi ${name}, w` : "W"}e received your request to cancel your buyer agreement on ${p.at.slice(0, 10)}.`,
+      "Your agent and the brokerage have it. Your agreement has NOT changed yet: it ends only when your agent or the brokerage records the cancellation under the agreement's own terms, and they will contact you about that.",
+      `The reason you gave: "${p.reason.slice(0, 500)}"`,
+      "You can see where the request stands in your client portal.",
+    ]
+    let send = deps.sendEmail
+    if (!send) {
+      try { send = (await import("@/lib/providers/dispatch")).dispatchEmail as unknown as BuyerCancelRequestDeps["sendEmail"] }
+      catch (e) { return { status: "not_sent", channel: "email", reason: `the e-mail sender could not be loaded (${(e as Error)?.message ?? e})`, ledgerCycle } }
+    }
+    if (typeof send !== "function") return { status: "not_sent", channel: "email", reason: "the e-mail sender is not available", ledgerCycle }
+    try {
+      const r = await send({
+        brokerageId: p.brokerageId, contactId: p.contactId, to,
+        subject: "We received your request to cancel your buyer agreement",
+        text: lines.join("\n\n"), html: lines.map((l) => `<p>${l.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</p>`).join(""),
+        channelPurpose: "transactional", systemSource: BBA_CANCEL_ACK_SOURCE,
+        metadata: { buyer_broker_agreement_id: p.agreementId, cancel_request_activity_id: p.requestId },
+        ledger: { reasonCode: "HUMAN_REQUESTED", reasonDetail: "acknowledging the buyer's own cancellation request", subject: { type: "contact", id: p.contactId }, cycle: ledgerCycle },
+      })
+      return r?.success ? { status: "sent", channel: "email", messageId: r.messageId ?? null, ledgerCycle } : { status: "not_sent", channel: "email", reason: r?.error ?? "the e-mail gate refused it", ledgerCycle }
+    } catch (e) {
+      return { status: "not_sent", channel: "email", reason: `the e-mail could not be sent (${(e as Error)?.message ?? e})`, ledgerCycle }
+    }
+  })()
+  // The receipt, on the request's own row (read-modify-write of metadata, pinned to the tenant and the row; rows COUNTED).
+  const { data: row, error: readErr } = await svc.from("activities").select("id, metadata").eq("id", p.requestId).eq("brokerage_id", p.brokerageId).maybeSingle()
+  let receiptRecorded = false
+  if (readErr) console.error(`[bba-cancel-request] the buyer-notice receipt could not be read back: ${readErr.message}`)
+  else if (row) {
+    const meta = ((row as { metadata?: Record<string, unknown> | null }).metadata ?? {}) as Record<string, unknown>
+    const { data: upd, error: updErr } = await svc.from("activities").update({ metadata: { ...meta, consumer_notice: { ...decided, at: new Date().toISOString() } } }).eq("id", p.requestId).eq("brokerage_id", p.brokerageId).select("id")
+    if (updErr) console.error(`[bba-cancel-request] the buyer-notice receipt was not recorded: ${updErr.message}`)
+    receiptRecorded = !updErr && (upd ?? []).length === 1
+  }
+  return { ...decided, receiptRecorded } as BuyerCancelRequestNotice
 }
 
 /** The existing termination flow closes the request it answers (cancelBBAAction, after a successful cancel). */
