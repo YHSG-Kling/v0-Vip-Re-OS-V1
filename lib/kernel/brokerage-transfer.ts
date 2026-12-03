@@ -249,6 +249,10 @@ const CHILD_CLASS_GROUPS: ReadonlyArray<{ cls: ChildTransferClass; rule: string;
     "website_visitors", "calculator_history", "google_search_activity", "nextdoor_activity", "listing_page_analytics", "ai_search_citation_observations",
     "intelligence_signals_log", "manager_signals", "open_house_attendees", "open_house_feedback", "social_publish_log", "listing_syndication_tracking"] },
   { cls: "historical_immutable", rule: "AUDIT, EVIDENCE AND PROVENANCE — policy decisions, compliance and fair-housing logs, privacy acceptances, e-sign envelopes, extraction / field audits, dedup / assignment / distribution logs, support tickets", tables: [
+    // wave 158 (m1201): the former brokerage's own record of what was decided about a departing agent's deal — the two brokers'
+    // attestations, the client's authorization and the lineage. It is evidence the former brokerage keeps (its trigger makes the
+    // lineage immutable), so it stays with the archived source even when the deal it names is moved.
+    "deal_mobility_cases",
     "communication_audit_log", "outbound_message_compliance_log", "transaction_compliance_log", "policy_decisions", "fair_housing_logs", "privacy_acceptances",
     "document_field_audit", "document_extraction_log", "signature_requests", "deconflict_suppression_log", "assignment_log", "lead_deduplication_log", "data_health_logs",
     "automation_errors", "outcome_reconciliations", "platform_lead_distributions", "lead_sla_tracking", "seo_optimization_log", "support_tickets", "business_card_scans",
@@ -287,6 +291,10 @@ const CHILD_CLASS_GROUPS: ReadonlyArray<{ cls: ChildTransferClass; rule: string;
     "listing_presentations", "presentation_sections", "listing_promo_videos", "open_house_events", "property_upgrades", "cma_reports", "showing_requests",
     "showing_feedback", "tour_stops", "tours", "appointments", "neighbor_notification_campaigns"] },
   { cls: "follows_parent", rule: "THE CLIENT RECORD — the client's stated preferences, saved homes, journey state, opt-outs, qualification and the agent's notes / reviews / intro videos", tables: [
+    // wave 158 (m1241): what the seller told the agent about their own home and plans (upgrades, timing, their worry, video or
+    // print), each answer with who said it and through which door. It is the client's stated record and follows the client; like
+    // every follows_parent child it moves only once the owner authorizes the table (TRANSFER_AUTHORIZED_FOLLOWING_CHILDREN is empty).
+    "seller_intakes",
     "contact_portal_modules", "contact_portal_preferences", "contact_suppression_list", "property_interests", "property_preferences", "property_feedback",
     "saved_properties", "collaborative_searches", "collaborative_search_properties", "offer_intents", "valuation_requests", "journey_states",
     "journey_stage_progress", "journey_task_completions", "ai_isa_qualifications", "ai_assistant_notes", "drip_campaigns", "agent_reviews", "agent_intro_videos"] },

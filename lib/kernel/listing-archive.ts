@@ -236,7 +236,7 @@ export const LISTING_CHILD_RULES: readonly ChildRule[] = [
   { table: "social_posts", column: "listing_id", disposition: "block", why: "published content on a social account" },
   { table: "ai_message_drafts", column: "listing_id", disposition: "block", why: "belongs to a conversation / message thread" },
 
-  // ── detach (16): a hard delete kept the row and NULLED its pointer. ───────
+  // ── detach (17): a hard delete kept the row and NULLED its pointer. ───────
   // Archive keeps the row AND the pointer. This is the sharpest single argument
   // for archive over delete: `transactions.listing_id` is how a closed deal
   // finds the property it closed on, and a delete cleared it.
@@ -286,6 +286,9 @@ export const LISTING_CHILD_RULES: readonly ChildRule[] = [
   { table: "agent_assistant_sessions", column: "context_listing_id", disposition: "detach", why: "an optional CONTEXT pointer, named as one" },
   { table: "income_gap_recommended_actions", column: "listing_id", disposition: "detach", why: "owned by a gap analysis" },
   { table: "listing_landing_pages", column: "listing_id", disposition: "detach", why: "app/listing/[slug]/page.tsx renders the null case" },
+  // wave 158 (m1241, applied 2026-12-03): the seller's intake belongs to the seller's contact and the appointment. A prospect who
+  // booked before any listing exists has no listing row, so the pointer is optional and the live rule is ON DELETE SET NULL.
+  { table: "seller_intakes", column: "listing_id", disposition: "detach", why: "owned by the seller's contact and the appointment; the listing pointer is optional (a prospect has no listing yet)" },
   // TOMBSTONE — `{ table: "open_houses", column: "property_id" }` was the 16th
   // detach entry and is GONE. m542 dropped that column and its foreign key from
   // the live database (APPLIED 2026-08-23 hrvaqgvukzxfskkcrwbt): under the ruling

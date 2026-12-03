@@ -199,13 +199,13 @@ The closure report names each table and its count. For each one, the Data Stewar
 ## Generated classification (do not edit by hand — `tsx --conditions=react-server scripts/transfer-classification-guard.ts --write`)
 
 <!-- BEGIN GENERATED: fk-child-classification (scripts/transfer-classification-guard.ts --write) -->
-Census: 444 FKs from 312 child tables into the 41 moved families (286 tables carry brokerage_id; 26 have no tenant column and follow their parent's tenancy implicitly). 75 further FKs run between families (follows_parent by construction).
+Census: 449 FKs from 314 child tables into the 41 moved families (287 tables carry brokerage_id; 27 have no tenant column and follow their parent's tenancy implicitly). 75 further FKs run between families (follows_parent by construction).
 
 | Class | Tables | FKs |
 |---|---|---|
-| `follows_parent` | 72 | 108 |
+| `follows_parent` | 73 | 111 |
 | `shared_remains` | 13 | 19 |
-| `historical_immutable` | 103 | 157 |
+| `historical_immutable` | 104 | 159 |
 | `explicit_transfer` | 12 | 19 |
 | `not_transferable` | 29 | 40 |
 | `derived_readonly` | 83 | 101 |
@@ -257,6 +257,7 @@ Census: 444 FKs from 312 child tables into the 41 moved families (286 tables car
 
 **THE CLIENT RECORD — the client's stated preferences, saved homes, journey state, opt-outs, qualification and the agent's notes / reviews / intro videos**
 
+- `seller_intakes` — calendar_event_id → calendar_events, contact_id → contacts, listing_id → listings · listing_concierge
 - `contact_portal_modules` — contact_id → contacts · data_steward
 - `contact_portal_preferences` — contact_id → contacts · data_steward
 - `contact_suppression_list` — contact_id → contacts · data_steward
@@ -411,6 +412,7 @@ Census: 444 FKs from 312 child tables into the 41 moved families (286 tables car
 
 **AUDIT, EVIDENCE AND PROVENANCE — policy decisions, compliance and fair-housing logs, privacy acceptances, e-sign envelopes, extraction / field audits, dedup / assignment / distribution logs, support tickets**
 
+- `deal_mobility_cases` — source_transaction_id → transactions, target_transaction_id → transactions · no tenant column · deal_coordinator
 - `communication_audit_log` — contact_id → contacts, lead_id → leads · data_steward
 - `outbound_message_compliance_log` — contact_id → contacts · deal_coordinator
 - `transaction_compliance_log` — transaction_id → transactions · deal_coordinator

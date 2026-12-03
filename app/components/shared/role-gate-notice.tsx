@@ -67,7 +67,7 @@ export const SURFACE_STATE_LABEL: Record<SurfaceStateKind, string> = {
 }
 
 /** The semantic token each kind is drawn with (app/globals.css). */
-export const SURFACE_STATE_TOKEN: Record<SurfaceStateKind, string> = {
+export const SURFACE_STATE_TONE_CLASS: Record<SurfaceStateKind, string> = {
   empty: "text-muted-foreground",
   loading: "text-muted-foreground",
   error: "text-destructive",
@@ -90,7 +90,7 @@ export function SurfaceState(props: SurfaceStateProps) {
       data-surface-state={kind}
       className="mx-auto max-w-lg space-y-2 rounded-lg border border-border p-6 text-center"
     >
-      <p className={`text-caption font-medium uppercase tracking-wide ${SURFACE_STATE_TOKEN[kind]}`}>{SURFACE_STATE_LABEL[kind]}</p>
+      <p className={`text-caption font-medium uppercase tracking-wide ${SURFACE_STATE_TONE_CLASS[kind]}`}>{SURFACE_STATE_LABEL[kind]}</p>
       {kind === "loading" && !props.title ? null : <p className="text-body font-medium text-foreground">{title}</p>}
       {props.detail ? <p className="text-sm text-muted-foreground">{props.detail}</p> : null}
       {props.next ? (

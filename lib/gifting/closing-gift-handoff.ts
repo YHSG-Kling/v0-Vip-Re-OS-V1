@@ -617,7 +617,7 @@ const BOOKABLE_GIFT_STATUSES = ["ordered", "confirmed", "shipped", "delivered", 
 
 export type GiftExpenseReconcileOutcome =
   | { outcome: "already_booked" | "rebooked"; giftId: string; amountUsd: number; via: "ledger" | "named_line" | "rebook" }
-  | { outcome: "held_for_review"; giftId: string; amountUsd: number; reason: string; reviewTaskOpened: boolean }
+  | { outcome: "held_for_review"; giftId: string; amountUsd: number; reason: string; reviewTaskOpened: boolean; /** Set when the action ledger refused to open the review: nothing was written and a person was NOT told. */ reviewRefused?: string }
   | { outcome: "not_bookable"; giftId: string; reason: string }
   | { outcome: "failed"; giftId: string; reason: string }
 
@@ -657,7 +657,7 @@ export async function reconcileClosingGiftExpense(svc: Svc, a: { brokerageId: st
 
 async function openGiftExpenseReview(svc: Svc, a: { B: string; T: string; giftId: string; amount: number; reason: string }): Promise<GiftExpenseReconcileOutcome> {
   const { withActionLedger } = await import("@/lib/kernel/action-ledger")
-  const r = await withActionLedger<{ opened: boolean }>(
+  const r = await withActionLedger<{ opened: boolean; refused?: string }>(
     { brokerageId: a.B, action: "finance.closing_gift_expense.review", actor: { type: "manager", managerKey: "finance_manager" }, reasonCode: "TRANSACTION_MILESTONE", reasonDetail: a.reason.slice(0, 500), subject: { type: "client_gift", id: a.giftId }, idempotencyKey: `closing-gift-expense-review:${a.giftId}`, riskClass: "LOW_RISK_WRITE", systemSource: "closing_gift_handoff", detail: { amount: a.amount, transaction_id: a.T } },
     async () => {
       const { data, error } = await svc.from("transaction_tasks").insert({
@@ -667,10 +667,15 @@ async function openGiftExpenseReview(svc: Svc, a: { B: string; T: string; giftId
       if (error) throw new Error(`the review task was not written: ${error.message}`)
       return { opened: (data ?? []).length === 1 }
     },
-    { settle: (x) => (x.opened ? { status: "executed", outcome: "review_opened" } : { status: "skipped", outcome: "no_row" }), replay: () => ({ opened: false }) },
+    { settle: (x) => (x.opened ? { status: "executed", outcome: "review_opened" } : { status: "skipped", outcome: "no_row" }), 
+      // A REFUSED claim is not a replay (wave 158, integration; action-evidence census II.2). A replay means an earlier run of
+      // this gift's review key already settled — the task is open if that run executed. A refusal means the ledger could not
+      // take the claim at all: no task exists and nobody was told, and the outcome says so instead of reading like "already done".
+      replay: (claim) => (claim.kind === "refused" ? { opened: false, refused: claim.error } : { opened: claim.kind === "replay" && claim.entry.status === "executed" }) },
     { client: svc as never },
   ).catch((e: unknown) => { console.error(`[closing-gift] expense review not opened for ${a.giftId}: ${(e as Error)?.message ?? e}`); return { opened: false } })
-  return { outcome: "held_for_review", giftId: a.giftId, amountUsd: a.amount, reason: a.reason, reviewTaskOpened: r.opened }
+  if ("refused" in r && r.refused) console.error(`[closing-gift] expense review REFUSED by the action ledger for ${a.giftId}: ${r.refused}`)
+  return { outcome: "held_for_review", giftId: a.giftId, amountUsd: a.amount, reason: a.reason, reviewTaskOpened: r.opened, ...("refused" in r && r.refused ? { reviewRefused: r.refused } : {}) }
 }
 
 /** The sweep (closing-orchestration cron): every closing gift that committed money in the window and whose booking key is not executed. */
