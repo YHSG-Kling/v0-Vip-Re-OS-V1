@@ -19,6 +19,7 @@ function samePhoneLine(a: string | null | undefined, b: string | null | undefine
 import {
   peopleDataProfileToContactColumns, peopleDataProfileToLeadColumns, buildPeopleDataProfile,
   batchDataPropertyEnrichmentToLeadColumns, batchDataPropertyEnrichmentToContactColumns,
+  versiumMortgageFactsToColumns,
   carryForwardHouseholdFinancials,
   stampFieldProvenance, withFieldProvenance, fieldProvenanceOf, peopleDataContactPointProvenance,
 } from '@/lib/lead-pipeline/enrichment-column-map'
@@ -1261,73 +1262,83 @@ export async function processEnrichmentQueue(
           }
         }
 
-        // ── Step 6f: BATCHDATA PROPERTY-ENRICHMENT (additive, BatchData-origin only) ──
-        // Task 4 (wave 65): valuation/mortgage-liens/foreclosure/deed/owner datasets,
-        // mapped onto EXISTING leads/contacts columns by enrichment-column-map.ts.
-        // Gated to BatchData-origin rows (isBatchDataOrigin) so this never spends on the
-        // huge non-BatchData majority of the enrichment queue — PeopleData above already
-        // answered the PERSON question for every row; this answers the PROPERTY question
-        // only where BatchData's own property facts are what the row is about. Runs
-        // AFTER a successful person-match so a failed/no-match row (which retries or
-        // terminates below) is never charged for a property lookup it may not need.
-        // Best-effort: never overturns the person-enrichment result above.
-        // THE ONE BATCHDATA GATE (wave 80 lane B): a billed per-tenant property pull is
-        // purpose "acquisition" — lib/ai-isa/property-lookup-rail.ts::resolveBatchDataAccess
-        // (tier ≠ off AND the platform-staff opt-in). Refused → this step is skipped with
-        // the reason logged; the person-enrichment result above stands.
-        const propertyAccess = isBatchDataOrigin(entity) && process.env.BATCHDATA_API_KEY
-          ? await resolveBatchDataAccess({ brokerageId, purpose: 'acquisition', capability: 'property_lien_status' }) // wave 157 (157K, D04): mortgage / foreclosure / deed — a UNIQUE capability
-          : null
-        if (propertyAccess && !propertyAccess.allowed) {
-          console.info('[enrichment-orchestrator] batchdata property-enrichment skipped:', propertyAccess.reason)
-        }
-        if (propertyAccess?.allowed) {
+        // ── Step 6f: PROPERTY LIEN-STATUS FACTS, decided PER FIELD (wave 158, lane 158C) ──
+        // Was (wave 65 → 157K): "BatchData by default" — every BatchData-origin row bought one BatchData property record with the
+        // valuation / deed / demographic ADD-ON datasets. Owner, 2026-12-03: "the capability that batchdata had should be using
+        // versium or datafiniti … the providers should be ranked on capability and cost". Now the row's MISSING lien-status fields
+        // each go through lib/ai-isa/property-lookup-rail.ts::decideFieldProvider (catalog × license × activation × cost per
+        // usable record) inside runPropertyLienStatusLeg: Versium buys the mortgage / LTV fields it documents; BatchData is asked
+        // ONLY for a field no active provider documents, ONLY once its license and a sample proof are on record, ONLY with the
+        // INCLUDED datasets, and never twice for one subject in 30 days. Same population as before (BatchData-origin rows) — no
+        // spend is widened. Best-effort: never overturns the person-enrichment result above.
+        // THE ONE BATCHDATA GATE (wave 80 lane B) still runs first, verbatim, and its verdict is one input to the arbiter: a
+        // refusal removes BatchData from every field's candidates; it no longer skips the step.
+        if (isBatchDataOrigin(entity)) {
+          const propertyAccess = process.env.BATCHDATA_API_KEY
+            ? await resolveBatchDataAccess({ brokerageId, purpose: 'acquisition', capability: 'property_lien_status' }) // wave 157 (157K, D04) — judged per field since 158C
+            : { allowed: false, reason: 'BATCHDATA_API_KEY is not configured' }
           try {
             const propertyAddress = (entity.address as string | null) ?? (entity.mailing_address as string | null) ?? null
-            if (propertyAddress) {
+            const { runPropertyLienStatusLeg, lienStatusFieldsMissing } = await import('@/lib/ai-isa/property-lookup-rail')
+            const missingFields = lienStatusFieldsMissing(entityType, entity as Record<string, unknown>)
+            if (propertyAddress && missingFields.length > 0) {
               const { enrichPropertyDatasetsBatchData } = await import('@/lib/external/batchdata-client')
-              const propEnrichment = await enrichPropertyDatasetsBatchData(propertyAddress)
-              if (propEnrichment.ok) {
-                const patch = entityType === 'lead'
+              const leg = await runPropertyLienStatusLeg({
+                brokerageId, subjectTenantId: brokerageId,
+                entity: { type: entityType, id: entityId },
+                address: { line: propertyAddress, address: propertyAddress, city: (entity.city as string | null) ?? null, state: (entity.state as string | null) ?? null, zip: (entity.zip as string | null) ?? (entity.zip_code as string | null) ?? null },
+                owner: { first: (entity.first_name as string | null) ?? null, last: (entity.last_name as string | null) ?? null },
+                missingFields, batchDataGate: propertyAccess, systemSource: 'property_enrichment',
+              }, { batchDataEnrich: (address, datasets) => enrichPropertyDatasetsBatchData(address, datasets) })
+              const propEnrichment = (leg.batchdata?.enrichment ?? null) as Parameters<typeof batchDataPropertyEnrichmentToContactColumns>[0] | null
+              let patch: Record<string, unknown> = {}
+              if (propEnrichment?.ok) {
+                patch = entityType === 'lead'
                   ? batchDataPropertyEnrichmentToLeadColumns(propEnrichment, profile)
                   // Wave 100 (lane 100C): `profile` (just written) comes back with the BatchData
                   // provenance stamped — contacts keep the property facts in property_records.
                   : batchDataPropertyEnrichmentToContactColumns(propEnrichment, (entity.property_records as Record<string, unknown> | null) ?? null, profile)
-                if (Object.keys(patch).length > 0) {
-                  const { error: propWriteError } = await supabase.from(table).update(patch).eq('id', entityId)
-                  if (propWriteError) {
-                    console.warn('[enrichment-orchestrator] batchdata property-enrichment write failed:', propWriteError.message)
-                  } else {
-                    // RELATIONSHIP GRAPH (wave 102.1, lane 102F): the owner block's SECOND name is a
-                    // co_owner when it is a contact of this tenant in the same zip
-                    // (lib/kernel/relationship-graph.ts deriveCoOwnerEdges). Contacts only — a lead has
-                    // no property_records and belongs to the person layer. Additive; a lost edge is logged.
-                    if (entityType === 'contact' && Array.isArray(propEnrichment.ownerNames) && propEnrichment.ownerNames.length > 1) {
-                      try {
-                        const { deriveCoOwnerEdges } = await import('@/lib/kernel/relationship-graph')
-                        const co = await deriveCoOwnerEdges(supabase, { brokerageId, contactId: entityId, ownerNames: propEnrichment.ownerNames })
-                        if (co.errors.length > 0 && !co.degraded) console.warn(`[enrichment-orchestrator] co_owner edges for ${entityId}: ${co.errors.join('; ')}`)
-                      } catch (e) {
-                        console.warn('[enrichment-orchestrator] co_owner edge derivation failed (non-blocking):', e)
-                      }
-                    }
-                    // PLATFORM LEDGER at the client's reported cost (lane 81B — was a
-                    // unitCount:1 priced at the $0.50 motivated-seller rate).
-                    await meterVendorSpend({
-                      vendorName: 'batchdata',
-                      usageType: 'property_enrichment',
-                      cost: propEnrichment.cost,
-                      brokerageId,
-                      systemSource: 'property_enrichment',
-                      metadata: { entityType, entityId, queueEntryId: entry.id, cost: propEnrichment.cost },
-                      attribution: personAttribution(entityType, entityId),
-                    })
+              }
+              if (leg.versium?.facts) {
+                Object.assign(patch, versiumMortgageFactsToColumns(entityType, leg.versium.facts, leg.versium.matchLevel, {
+                  profile: (patch.enrichment_profile as Record<string, unknown> | undefined) ?? profile,
+                  propertyRecords: (patch.property_records as Record<string, unknown> | undefined) ?? (entity.property_records as Record<string, unknown> | null) ?? null,
+                }, new Date().toISOString()))
+              }
+              if (leg.outcomeUnknown.length > 0) console.warn(`[enrichment-orchestrator] lien-status call outcome unknown for ${entityId} — reconcile before any retry: ${leg.outcomeUnknown.join('; ')}`)
+              if (Object.keys(patch).length > 0) {
+                // Tenant predicate on the write, and COUNT what came back (CLAUDE.md §3: an unmatched update also resolves).
+                const { data: propWritten, error: propWriteError } = await supabase.from(table).update(patch).eq('id', entityId).eq('brokerage_id', brokerageId).select('id')
+                if (propWriteError || (propWritten ?? []).length !== 1) {
+                  console.warn('[enrichment-orchestrator] lien-status facts write failed:', propWriteError?.message ?? `matched ${(propWritten ?? []).length} rows`)
+                } else if (entityType === 'contact' && propEnrichment && Array.isArray(propEnrichment.ownerNames) && propEnrichment.ownerNames.length > 1) {
+                  // RELATIONSHIP GRAPH (wave 102.1, lane 102F): the owner block's SECOND name is a
+                  // co_owner when it is a contact of this tenant in the same zip
+                  // (lib/kernel/relationship-graph.ts deriveCoOwnerEdges). Contacts only. Additive; a lost edge is logged.
+                  try {
+                    const { deriveCoOwnerEdges } = await import('@/lib/kernel/relationship-graph')
+                    const co = await deriveCoOwnerEdges(supabase, { brokerageId, contactId: entityId, ownerNames: propEnrichment.ownerNames })
+                    if (co.errors.length > 0 && !co.degraded) console.warn(`[enrichment-orchestrator] co_owner edges for ${entityId}: ${co.errors.join('; ')}`)
+                  } catch (e) {
+                    console.warn('[enrichment-orchestrator] co_owner edge derivation failed (non-blocking):', e)
                   }
                 }
               }
+              // PLATFORM LEDGER: the leg books every paid call itself (meterVendorSpend with the arbitration block — candidate
+              // price + version, actual charge, per-usable cost, license basis, provenance, fallbacks) under its idempotency key.
+              // The meterVendorSpend this step used to make (lane 81B) is retired: survivor runPropertyLienStatusLeg in
+              // lib/ai-isa/property-lookup-rail.ts (its BatchData meterFn call) — one booking per paid call, never two.
+              // The tenant-safe decision summary joins the queue row's enrichment_results (never a provider, price or license).
+              const { data: qRow, error: qReadErr } = await supabase.from('lead_enrichment_queue').select('enrichment_results').eq('id', entry.id).eq('brokerage_id', brokerageId).maybeSingle()
+              if (qReadErr || !qRow) console.warn('[enrichment-orchestrator] lien-status decision summary not stored:', qReadErr?.message ?? 'queue row not found for this tenant')
+              else {
+                const prior = ((qRow as { enrichment_results?: Record<string, unknown> | null }).enrichment_results ?? {}) as Record<string, unknown>
+                const { error: sumErr } = await supabase.from('lead_enrichment_queue').update({ enrichment_results: { ...prior, lien_status_decisions: leg.tenantSummary } }).eq('id', entry.id).eq('brokerage_id', brokerageId)
+                if (sumErr) console.warn('[enrichment-orchestrator] lien-status decision summary not stored:', sumErr.message)
+              }
             }
           } catch (e) {
-            console.warn('[enrichment-orchestrator] batchdata property-enrichment step failed (non-blocking):', e)
+            console.warn('[enrichment-orchestrator] lien-status facts step failed (non-blocking):', e)
           }
         }
 

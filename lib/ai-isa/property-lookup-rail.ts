@@ -385,12 +385,16 @@ export const CONTACT_PROVIDER_ROUTES: Readonly<Record<ProviderCapability, readon
   motivated_seller_list: [
     { provider: "batchdata", unitCostUsd: BATCHDATA_PROPERTY_SEARCH_RECORD_COST_USD, keyedBy: "geography" },
   ],
-  // Wave 157 (lane 157K, D04 classification): the drain's PROPERTY-DATASET step (lib/external/batchdata-client.ts
-  // enrichPropertyDatasetsBatchData) buys mortgage balance / equity / foreclosure status / last deed type for an address — one
-  // Property Search record at the same constant. No active provider in the stack sells mortgage or foreclosure facts (RentCast's
-  // record has tax, owner and sale history; Versium's property append is year built / dwelling type / purchase date), so this is a
-  // UNIQUE capability, named here so the chooser can say so instead of hiding it under "acquisition".
+  // Wave 157 (lane 157K, D04 classification): the drain's PROPERTY-DATASET step buys mortgage / equity / foreclosure / deed facts
+  // for an address. WAVE 158 (lane 158C, owner 2026-12-03 "the capability that batchdata had should be using versium … the
+  // providers should be ranked on capability and cost"): the 157K premise "no active provider sells mortgage facts" was FALSE —
+  // Versium's `financial` output documents Mortgage Purchase Amount / Date and Loan to Value (read 2026-12-03). The capability is
+  // now decided PER FIELD by decideFieldProvider over PROVIDER_FIELD_CATALOG (below): Versium for the mortgage / LTV fields it
+  // verifiably covers, BatchData only for the fields it alone verifiably covers (pre-foreclosure status) — never "BatchData by
+  // default". This row lists both at their booked constants (equal; table order breaks the tie); the D04 account rule reads the
+  // catalog per field (decidePlatformProviderUse → CAPABILITY_CATALOG_FIELDS → documentedFieldsOf), so BatchData stays UNIQUE for foreclosure only.
   property_lien_status: [
+    { provider: "versium", unitCostUsd: VERSIUM_MATCH_CREDIT_USD, keyedBy: "property_address" },
     { provider: "batchdata", unitCostUsd: BATCHDATA_PROPERTY_SEARCH_RECORD_COST_USD, keyedBy: "property_address" },
   ],
   // Wave 99 (lane 99C): THE AVM CHAIN AS A CAPABILITY. Ordered by OWNER RULING, not by price (see
@@ -1593,7 +1597,7 @@ export function decideBatchDataAccess(
  * decideBatchDataAccess. `deps.policy` lets a proof inject the policy.
  */
 export async function resolveBatchDataAccess(
-  req: { brokerageId?: string | null; purpose: PropertyLookupPurpose; afterRentcastMiss?: RentcastMissReason | null; /** wave 157 (157K): the capability this call buys when the purpose alone does not say (the drain's property-dataset step: property_lien_status). */ capability?: ProviderCapability },
+  req: { brokerageId?: string | null; purpose: PropertyLookupPurpose; afterRentcastMiss?: RentcastMissReason | null; /** wave 157 (157K): the capability this call buys when the purpose alone does not say (the drain's property-dataset step: property_lien_status). */ capability?: ProviderCapability; /** wave 158 (158C): the exact fields asked of a field-level capability. */ fields?: readonly CatalogField[] },
   deps: { policy?: PropertyLookupPolicy; /** wave 157 (157K) @proofSeam — defaults to PROVIDER_ACTIVATION (a reviewed declaration). */ activation?: Partial<Record<string, { state: string }>> } = {},
 ): Promise<BatchDataAccess> {
   // Wave 93 (lane 93B): a valuation FALLBACK with an accepted miss reads the tier like any billed reach.
@@ -1609,7 +1613,7 @@ export async function resolveBatchDataAccess(
   // active licensed provider serves (skip trace → Versium, valuation → RentCast) — never reaches the dormant account. A UNIQUE purpose
   // (list pulls, the property-dataset step, DNC) works as before while the owner's license confirmation is pending, and is refused once
   // the owner sets survivorDoors "closed". A tenant's OWN BatchData account is a separate door and is untouched.
-  const use = decidePlatformProviderUse("batchdata", req.capability ?? BATCHDATA_PURPOSE_CAPABILITY[req.purpose] ?? "property_facts", deps.activation)
+  const use = decidePlatformProviderUse("batchdata", req.capability ?? BATCHDATA_PURPOSE_CAPABILITY[req.purpose] ?? "property_facts", deps.activation, req.fields)
   if (!use.allowed) return { allowed: false, purpose: req.purpose, reason: use.customerMessage, detail: use.reason }
   return use.classification === "unique_pending_owner" ? { ...decided, reason: `${decided.reason}; ${use.reason}` } : decided
 }
@@ -1641,10 +1645,17 @@ export interface PlatformProviderUse {
  * before while its survivorDoors are "owner_confirmation_pending" (reported as such), and is refused once the owner sets "closed".
  * A provider dormant PENDING RIGHTS is never live. A tenant's own connected account is not judged here (its terms, its bill).
  */
-export function decidePlatformProviderUse(provider: string, capability: ProviderCapability, activation?: Partial<Record<string, { state: string; survivorDoors?: string }>>): PlatformProviderUse {
+export function decidePlatformProviderUse(provider: string, capability: ProviderCapability, activation?: Partial<Record<string, { state: string; survivorDoors?: string }>>, /** Wave 158 (158C): the exact fields asked (a field-level capability); omitted = every catalog field of the capability. */ fields?: readonly CatalogField[]): PlatformProviderUse {
   const act = (activation ?? (PROVIDER_ACTIVATION as unknown as Record<string, { state: string; survivorDoors?: string }>)) as Partial<Record<string, { state: string; survivorDoors?: string }>>
   const a = act[provider]
+  // WAVE 158 (158C): for a capability judged PER FIELD, another active provider makes this one redundant only when it verifiably
+  // covers EVERY field this provider verifiably covers among those asked — Versium's mortgage fields never make BatchData's
+  // pre-foreclosure leg redundant (and vice versa). A provider with no verified field among them falls back to the route rule.
+  const catFields = CAPABILITY_CATALOG_FIELDS[capability]
+  const askFields = catFields ? (fields && fields.length > 0 ? fields.filter((f) => catFields.includes(f)) : catFields) : null
+  const mine = askFields ? documentedFieldsOf(provider, askFields) : []
   const servedBy = (CONTACT_PROVIDER_ROUTES[capability] ?? []).map((e) => e.provider).filter((p) => p !== provider && isPlatformProviderLicensed(p, act as Record<string, { state: string }>))
+    .filter((p) => !askFields || mine.length === 0 || mine.every((f) => documentedFieldsOf(p, [f]).length === 1))
   if (!a || a.state === "active") return { allowed: true, classification: "active", reason: `${provider} is licensed for ${capability}`, customerMessage: "", servedBy }
   if (servedBy.length > 0) return { allowed: false, classification: "redundant", reason: `${capability} is served by the active ${servedBy.join(", ")}; the platform ${provider} account (${a.state}) is never asked for it — no dormant failover (D04)`, customerMessage: "This information comes from our current data provider; this separate lookup is not used.", servedBy }
   if (a.state !== "dormant_survivor") return { allowed: false, classification: "pending_rights", reason: `${provider} is ${a.state} — never live until the owner records the licensing decision`, customerMessage: "This lookup isn't available right now.", servedBy }
@@ -1895,6 +1906,675 @@ export const PROVIDER_ACTIVATION: Readonly<Record<ScorecardProvider, ProviderAct
     activationEvidence: { contract: null, incrementalCoverage: null, unitEconomics: "published plans 100/$19 · 1K/$99 · 5K/$499 · 10k/$749 · 50k/$3,499 per month (datafiniti.co/data/people-data, read 2026-11-16) — a public indicative plan, not a negotiated platform quote" },
   },
 })
+
+// ═════════════════════════════════════════════════════════════════════════════
+// THE FIELD-LEVEL PROVIDER CATALOG + THE FIELD ARBITER (wave 158, lane 158C — directive §4.1 / 158C). Owner, 2026-12-03:
+// "the capability that batchdata had should be using versium or datafiniti … there should be a waterfall and arbitor should be
+// involved … the providers should be ranked on capability and cost"; the reviewer's caution the owner forwarded: "test those
+// fields individually, not assume complete parity". Both are met by ONE thing — a decision per FIELD, not a vendor ranking.
+//
+// Placed beside the route table and PROVIDER_ACTIVATION on purpose (one declaration of who may be called; zero new modules on
+// the app import graph — test:proxy-graph-budget). It EXTENDS the router (routeCapability stays the capability-level order) and
+// the pre-pull waterfall (decidePrePull stays the per-subject check order for the contact legs): what neither carried is the
+// FIELD — which provider operation documents this exact field, at what quality, under which license, at what versioned price,
+// and what it costs per USABLE record. Every row below is seeded from the research file of 2026-12-03 (wave158/research/
+// PROVIDER-EVIDENCE.md), read from the providers' own pages that day; a row the file did not mark VERIFIED is `unverified` and
+// can never be chosen for a paid call. A price nobody published is null (UNKNOWN), never 0 and never a guess.
+// ═════════════════════════════════════════════════════════════════════════════
+
+/** The fields a property / owner question can ask for — named by the QUESTION, one spelling each (CLAUDE.md §6). */
+export type CatalogField =
+  | "mortgage_original_amount"   // the origination amount of the purchase mortgage (historical) — never a current balance
+  | "mortgage_origination_date"
+  | "mortgage_lender_name"
+  | "length_of_residence"
+  | "loan_to_value"              // a modeled or computed LTV
+  | "open_mortgage_balance"      // the CURRENT open lien balance
+  | "equity_estimate"
+  | "foreclosure_status"         // pre-foreclosure stage (NOD / lis pendens / notice of sale / auction)
+  | "deed_transfer"              // a recorded deed / transfer document (type, date)
+  | "involuntary_lien"
+  | "building_permit"
+  | "home_value"                 // what is this home worth
+  | "sale_comps"
+  | "market_statistics"
+  | "property_attributes"
+  | "owner_phone"
+  | "owner_email"
+  | "dnc_flag"
+  | "record_count"               // HOW MANY records match — a count, never a record
+  | "dataset_schema"
+
+/** How the field's value is made — the purpose decides which qualities answer it (this is how a specialty wins, not a rank). */
+export type FieldQuality = "recorded_document" | "provider_record" | "point_estimate" | "modeled" | "range_or_bucket" | "flag" | "count"
+
+export type LicenseFlag = "permitted" | "prohibited" | "unknown"
+export interface ProviderLicenseFlags {
+  /** Sell / sublicense / redistribute the data to third parties. */
+  resale: LicenseFlag
+  /** Show the data to TENANTS inside this multi-tenant SaaS and store it on their records. */
+  embeddedSaas: LicenseFlag
+  caching: LicenseFlag
+  /** Serve one tenant's purchase to another tenant from cache. Default no — permitted only where the terms say so. */
+  crossTenantCache: LicenseFlag
+  retentionAfterTermination: LicenseFlag
+  marketingUse: LicenseFlag
+  /** Pass the data to a hosted AI / agentic system. */
+  aiProcessing: LicenseFlag
+  source: string
+}
+
+export interface ProviderFieldCatalogRecord {
+  /** provider:operation:field — the id the decision and the ledger name. */
+  id: string
+  provider: ScorecardProvider
+  operation: string
+  field: CatalogField
+  /** The provider's own name for the field, exactly as documented (prose name when the JSON key is not public — said so). */
+  documentedFieldName: string
+  quality: FieldQuality
+  /** WHERE the value comes from, as documented: a recorded document, a model, or UNKNOWN (the docs do not say — carried as a
+   *  confidence flag on every decision and booking, never read as parity with a recorded source). */
+  provenance: "recorded" | "modeled" | "unknown" | "n/a"
+  /** verified = exact field documented on the provider's own page; partial = only a dataset / quick-list / prose name (the exact
+   *  key is not public) — routable ONLY after a sample test proves it (PROVIDER_FIELD_SAMPLE_PROOF / measured yield); unverified =
+   *  not documented — never routed. */
+  evidence: { status: "verified" | "partial" | "unverified"; url: string | null; retrieved: string | null; note: string }
+  price: {
+    /** What ONE unit is (never compared across semantics without saying so). */
+    unit: "match_credit" | "property_record" | "api_request" | "matched_record" | "credit_record" | "free"
+    unitsPerRecord: number
+    /** USD per unit at the effective price version; null = UNKNOWN. */
+    amountUsd: number | null
+    /** What a unit is charged ON: a match only, every request that succeeds, or every record asked. */
+    chargedOn: "match" | "successful_request" | "record_requested" | "never"
+    priceVersion: string
+    effectiveDate: string | null
+    status: "verified" | "unverified"
+    /** A monthly plan commitment the platform would carry (allocated per record only when a volume is supplied). */
+    commitmentUsdPerMonth: number | null
+    /** A separately billed add-on — never bought silently (held unless the account holds it). */
+    addOn: { name: string; monthlyUsd: number | null } | null
+  }
+  matchKeys: readonly string[]
+  freshness: string
+  /** The connection the product's adapter uses TODAY (lane 158D governs activation of the others). */
+  connection: "official_mcp" | "rest" | "webhook" | "bulk" | "sdk"
+  adapter: "wired" | "dormant" | "absent"
+}
+
+const EV = "2026-12-03"
+const V_PRICE = { priceVersion: "versium.com/pricing@2026-12-03 prepaid 5k $250 / 10k $450 / 25k $1,000 / 60k $2,000 / 100k $3,000 / 200k $5,000 / 500k $10,000 (ceiling $0.05/credit; $0.02 at 500k or annual 250k $5,000); no-match charging NOT confirmed on the pricing page — priced per record asked (upper bound) until it is", effectiveDate: EV, status: "verified" as const, commitmentUsdPerMonth: null, addOn: null }
+const BD_PROP_PRICE = { unit: "property_record" as const, unitsPerRecord: 1, amountUsd: 0.01, chargedOn: "record_requested" as const, priceVersion: "batchdata.io/pricing@2026-12-03 Property Data Growth $1,000 / 100,000 records / month (ceiling at full use)", effectiveDate: EV, status: "verified" as const, commitmentUsdPerMonth: 1000 }
+const RC_PRICE = { unit: "api_request" as const, unitsPerRecord: 1, amountUsd: 0.074, chargedOn: "successful_request" as const, priceVersion: "rentcast.io/api@2026-12-03 Foundation $74 / 1,000 requests (overage $0.06)", effectiveDate: EV, status: "verified" as const, commitmentUsdPerMonth: null, addOn: null }
+const DF_PAID_PRICE = { unit: "credit_record" as const, unitsPerRecord: 1, amountUsd: null, chargedOn: "record_requested" as const, priceVersion: "datafiniti.co/pricing — HTTP 404 on 2026-12-03; only a third-party aggregator lists plans (NOT seeded)", effectiveDate: null, status: "unverified" as const, commitmentUsdPerMonth: null, addOn: null }
+const DF_FREE_PRICE = { unit: "free" as const, unitsPerRecord: 0, amountUsd: 0, chargedOn: "never" as const, priceVersion: "docs.datafiniti.co/mcp-server + how-credits-work-api@2026-12-03 (df_count / df_get_schema credit-free)", effectiveDate: EV, status: "verified" as const, commitmentUsdPerMonth: null, addOn: null }
+const ev = (url: string, note: string) => ({ status: "verified" as const, url, retrieved: EV, note })
+const unv = (url: string | null, note: string) => ({ status: "unverified" as const, url, retrieved: url ? EV : null, note })
+const part = (url: string, note: string) => ({ status: "partial" as const, url, retrieved: EV, note })
+
+/** The license flags each provider's PUBLIC terms state (2026-12-03). Unknown is unknown — the arbiter fails closed on it. */
+export const PROVIDER_PUBLIC_LICENSE: Readonly<Record<ScorecardProvider, ProviderLicenseFlags>> = Object.freeze({
+  versium: { resale: "prohibited", embeddedSaas: "unknown", caching: "unknown", crossTenantCache: "unknown", retentionAfterTermination: "prohibited", marketingUse: "unknown", aiProcessing: "unknown", source: "versium.com/pricing (2026-12-03): reseller / \"build Versium data into your own products\" is a custom tier for registered data brokers; licensing rights END with the subscription; SaaS embedding, caching and AI use not stated; REACH terms not found" },
+  batchdata: { resale: "prohibited", embeddedSaas: "prohibited", caching: "permitted", crossTenantCache: "unknown", retentionAfterTermination: "prohibited", marketingUse: "unknown", aiProcessing: "prohibited", source: "batchdata.io/terms-of-service (last updated 2026-11-06): §2.1 internal business use only; §6.25 no resale / sublicense / redistribution without a Reseller Addendum; §6.20(c) refresh caches every 30 days; §9.6 delete on termination; §32 no third-party AI / agentic processing without prior written approval; §6.12 data is not consent" },
+  rentcast: { resale: "permitted", embeddedSaas: "permitted", caching: "permitted", crossTenantCache: "permitted", retentionAfterTermination: "permitted", marketingUse: "unknown", aiProcessing: "permitted", source: "rentcast.io/terms-api (read 2026-12-03): §1(iv) sublicense / display / resell; §1(vi) store; §1(v) AI and agents; §7 retain lawfully obtained data; §2(ii) no consumer-reporting use" },
+  datafiniti: { resale: "unknown", embeddedSaas: "unknown", caching: "unknown", crossTenantCache: "unknown", retentionAfterTermination: "unknown", marketingUse: "unknown", aiProcessing: "unknown", source: "no Datafiniti terms / data License page found on 2026-12-03" },
+  peopledata: { resale: "unknown", embeddedSaas: "unknown", caching: "permitted", crossTenantCache: "prohibited", retentionAfterTermination: "prohibited", marketingUse: "unknown", aiProcessing: "unknown", source: "PROVIDER_ACTIVATION.peopledata.rights (comparison §4 — secondary source; not re-read 2026-12-03)" },
+  tracerfy: { resale: "unknown", embeddedSaas: "unknown", caching: "unknown", crossTenantCache: "unknown", retentionAfterTermination: "unknown", marketingUse: "unknown", aiProcessing: "unknown", source: "not re-read 2026-12-03" },
+  datazapp: { resale: "unknown", embeddedSaas: "unknown", caching: "unknown", crossTenantCache: "unknown", retentionAfterTermination: "unknown", marketingUse: "unknown", aiProcessing: "unknown", source: "not re-read 2026-12-03" },
+  propertyradar: { resale: "unknown", embeddedSaas: "unknown", caching: "unknown", crossTenantCache: "unknown", retentionAfterTermination: "unknown", marketingUse: "unknown", aiProcessing: "unknown", source: "not re-read 2026-12-03" },
+  data_axle: { resale: "unknown", embeddedSaas: "unknown", caching: "unknown", crossTenantCache: "unknown", retentionAfterTermination: "unknown", marketingUse: "unknown", aiProcessing: "unknown", source: "not re-read 2026-12-03" },
+})
+
+/**
+ * What the OWNER has signed beyond the public terms (a Reseller Addendum, a SaaS / embedded license, a written AI approval). A
+ * reviewed declaration like PROVIDER_ACTIVATION — never a runtime flag a manager or a model can set (constitution law 4). EMPTY
+ * on 2026-12-03: nothing beyond the public terms is on record, so every flag the public terms leave unknown stays unknown and
+ * the arbiter holds. Filling a row is the owner's action (see the lane report's owner-held list).
+ */
+export const PROVIDER_CONTRACTED_RIGHTS: Readonly<Partial<Record<ScorecardProvider, Partial<ProviderLicenseFlags>>>> = Object.freeze({})
+
+/**
+ * A `partial` catalog row (a field documented only as a dataset / quick-list / prose name) is routable only once a SAMPLE TEST
+ * proved the exact field on real responses (evidence §1 rule: "P cells … must pass a sample test before routing"). Keyed by the
+ * catalog record id. A reviewed declaration the owner's pilot fills (EMPTY 2026-12-03 — no sample has been run: no paid call is
+ * made from a lane). The ledger's own measured yield (≥ MIN_MEASURED_ATTEMPTS attempts with a usable hit) proves it too.
+ * This is the owner-liftable POLICY ROW that holds BatchData's dataset-level foreclosure / lien / deed claims — a hold, not a deletion.
+ */
+export const PROVIDER_FIELD_SAMPLE_PROOF: Readonly<Record<string, { attempts: number; usable: number; provenOn: string; source: string }>> = Object.freeze({})
+
+/**
+ * THE CATALOG — one record per provider OPERATION × FIELD. Seeded ONLY from rows the 2026-12-03 evidence marks VERIFIED; the rest
+ * are recorded `unverified` (kept, so the decision can say WHY a provider lost — "coverage not verified" is an answer).
+ */
+export const PROVIDER_FIELD_CATALOG: readonly ProviderFieldCatalogRecord[] = Object.freeze([
+  // ── Versium REACH — Demographic Append `financial` (1 credit) / `full_demographic` (3 credits); Contact Append (1 credit). ──
+  { id: "versium:demographic.financial:mortgage_original_amount", provider: "versium", operation: "GET /v2/demographic?output[]=financial", field: "mortgage_original_amount", documentedFieldName: "Mortgage Purchase Amount", quality: "provider_record", provenance: "unknown", evidence: ev("https://api-documentation.versium.com/reference/demographic-output-sample.md", "listed in the `financial` output sample; historical origination amount (may be modeled), not a current balance"), price: { ...V_PRICE, unit: "match_credit", unitsPerRecord: 1, amountUsd: 0.05, chargedOn: "record_requested" }, matchKeys: ["address+city/state or zip", "first+last+city+state", "first+last+zip", "phone", "email"], freshness: "vendor refresh cadence unpublished; retrieved_at stamped per field", connection: "rest", adapter: "wired" },
+  { id: "versium:demographic.financial:mortgage_origination_date", provider: "versium", operation: "GET /v2/demographic?output[]=financial", field: "mortgage_origination_date", documentedFieldName: "Mortgage Purchase Date", quality: "provider_record", provenance: "unknown", evidence: ev("https://api-documentation.versium.com/reference/demographic-output-sample.md", "listed in the `financial` output sample"), price: { ...V_PRICE, unit: "match_credit", unitsPerRecord: 1, amountUsd: 0.05, chargedOn: "record_requested" }, matchKeys: ["address+city/state or zip", "first+last+zip"], freshness: "unpublished", connection: "rest", adapter: "wired" },
+  { id: "versium:demographic.financial:loan_to_value", provider: "versium", operation: "GET /v2/demographic?output[]=financial", field: "loan_to_value", documentedFieldName: "Loan to Value", quality: "modeled", provenance: "modeled", evidence: ev("https://api-documentation.versium.com/reference/demographic-output-sample.md", "listed in the `financial` output sample; Versium's modeled figure"), price: { ...V_PRICE, unit: "match_credit", unitsPerRecord: 1, amountUsd: 0.05, chargedOn: "record_requested" }, matchKeys: ["address+city/state or zip", "first+last+zip"], freshness: "unpublished", connection: "rest", adapter: "wired" },
+  { id: "versium:demographic.financial:home_value", provider: "versium", operation: "GET /v2/demographic?output[]=financial", field: "home_value", documentedFieldName: "Home Market Value", quality: "modeled", provenance: "modeled", evidence: ev("https://api-documentation.versium.com/reference/demographic-output-sample.md", "a modeled estimate (value fields arrive as RANGES); never a point AVM"), price: { ...V_PRICE, unit: "match_credit", unitsPerRecord: 1, amountUsd: 0.05, chargedOn: "record_requested" }, matchKeys: ["address+city/state or zip"], freshness: "unpublished", connection: "rest", adapter: "wired" },
+  { id: "versium:contact:owner_phone", provider: "versium", operation: "GET /v2/contact?output[]=phone", field: "owner_phone", documentedFieldName: "Phone, Line Type", quality: "provider_record", provenance: "unknown", evidence: ev("https://api-documentation.versium.com/reference/contact-append-api.md", "line type up to 10% inaccurate (doc note); NO DNC field documented"), price: { ...V_PRICE, unit: "match_credit", unitsPerRecord: 1, amountUsd: 0.05, chargedOn: "record_requested" }, matchKeys: ["first+last+address", "email", "phone"], freshness: "unpublished", connection: "rest", adapter: "wired" },
+  { id: "versium:contact:owner_email", provider: "versium", operation: "GET /v2/contact?output[]=email", field: "owner_email", documentedFieldName: "Email Address", quality: "provider_record", provenance: "unknown", evidence: ev("https://api-documentation.versium.com/reference/contact-append-api.md", "contact-append output sample"), price: { ...V_PRICE, unit: "match_credit", unitsPerRecord: 1, amountUsd: 0.05, chargedOn: "record_requested" }, matchKeys: ["first+last+address", "phone"], freshness: "unpublished", connection: "rest", adapter: "wired" },
+  { id: "versium:demographic.financial:length_of_residence", provider: "versium", operation: "GET /v2/demographic?output[]=financial", field: "length_of_residence", documentedFieldName: "Length of Residence", quality: "provider_record", provenance: "unknown", evidence: ev("https://api-documentation.versium.com/reference/demographic-output-sample.md", "listed in the `financial` output sample; no other provider documents it"), price: { ...V_PRICE, unit: "match_credit", unitsPerRecord: 1, amountUsd: 0.05, chargedOn: "record_requested" }, matchKeys: ["address+city/state or zip"], freshness: "unpublished", connection: "rest", adapter: "wired" },
+  { id: "versium:demographic.full:mortgage_lender_name", provider: "versium", operation: "GET /v2/demographic?output[]=full_demographic", field: "mortgage_lender_name", documentedFieldName: "Mortgage Purchase Lender / Mortgage Most Recent Lender Name", quality: "provider_record", provenance: "unknown", evidence: ev("https://api-documentation.versium.com/reference/full-demographic-insights", "Full Demographic Insights only (3 credits) — not in the 1-credit `financial` output"), price: { ...V_PRICE, unit: "match_credit", unitsPerRecord: 3, amountUsd: 0.05, chargedOn: "record_requested" }, matchKeys: ["address+city/state or zip"], freshness: "unpublished", connection: "rest", adapter: "absent" },
+  // Versium fields the reviewer asked to test individually — ABSENT from the documented outputs (recorded so the loss is explicit).
+  { id: "versium:demographic.full:foreclosure_status", provider: "versium", operation: "GET /v2/demographic?output[]=full_demographic", field: "foreclosure_status", documentedFieldName: "(none — not in full-demographic-insights or the financial sample)", quality: "flag", provenance: "n/a", evidence: unv("https://api-documentation.versium.com/reference/full-demographic-insights", "NOT documented: no pre-foreclosure / NOD / lis pendens / auction / REO field"), price: { ...V_PRICE, unit: "match_credit", unitsPerRecord: 3, amountUsd: 0.05, chargedOn: "record_requested" }, matchKeys: [], freshness: "n/a", connection: "rest", adapter: "absent" },
+  { id: "versium:demographic.full:deed_transfer", provider: "versium", operation: "GET /v2/demographic?output[]=full_demographic", field: "deed_transfer", documentedFieldName: "(none — `Home Sales Transaction` is undefined on the page)", quality: "recorded_document", provenance: "n/a", evidence: unv("https://api-documentation.versium.com/reference/full-demographic-insights", "NOT documented: no deed / transfer / recording date or document type"), price: { ...V_PRICE, unit: "match_credit", unitsPerRecord: 3, amountUsd: 0.05, chargedOn: "record_requested" }, matchKeys: [], freshness: "n/a", connection: "rest", adapter: "absent" },
+  { id: "versium:demographic.full:open_mortgage_balance", provider: "versium", operation: "GET /v2/demographic?output[]=full_demographic", field: "open_mortgage_balance", documentedFieldName: "(none — `Mortgage Most Recent Amount Range` is a range of the most recent loan, not an open balance)", quality: "range_or_bucket", provenance: "n/a", evidence: unv("https://api-documentation.versium.com/reference/full-demographic-insights", "NOT documented as a current open-lien balance"), price: { ...V_PRICE, unit: "match_credit", unitsPerRecord: 3, amountUsd: 0.05, chargedOn: "record_requested" }, matchKeys: [], freshness: "n/a", connection: "rest", adapter: "absent" },
+  { id: "versium:demographic.full:equity_estimate", provider: "versium", operation: "GET /v2/demographic?output[]=full_demographic", field: "equity_estimate", documentedFieldName: "(none — no equity amount documented)", quality: "modeled", provenance: "n/a", evidence: unv("https://api-documentation.versium.com/reference/full-demographic-insights", "NOT documented"), price: { ...V_PRICE, unit: "match_credit", unitsPerRecord: 3, amountUsd: 0.05, chargedOn: "record_requested" }, matchKeys: [], freshness: "n/a", connection: "rest", adapter: "absent" },
+  // ── BatchData — Property Data (core + mortgage & open liens + pre-foreclosure included in every tier) / skip trace / add-ons. ──
+  { id: "batchdata:property.search:foreclosure_status", provider: "batchdata", operation: "POST /api/v1/property/search (dataset foreclosure)", field: "foreclosure_status", documentedFieldName: "pre-foreclosure \"status (NOD, lis pendens, notice of sale)\" — prose name; JSON key not public (developer.batchdata.com unreadable)", quality: "recorded_document", provenance: "recorded", evidence: part("https://batchdata.io/pre-foreclosure-data", "pre-foreclosure fields documented in prose (recording / filing date, record type, status, auction date …); included in every Property Data tier (batchdata.io/pricing)"), price: { ...BD_PROP_PRICE, addOn: null }, matchKeys: ["property address"], freshness: "county recorded documents; refresh cadence unpublished; terms require cache refresh ≤ 30 days", connection: "rest", adapter: "dormant" },
+  { id: "batchdata:property.search:open_mortgage_balance", provider: "batchdata", operation: "POST /api/v1/property/search (dataset mortgage-liens)", field: "open_mortgage_balance", documentedFieldName: "\"mortgage and open liens (140+ points)\" — dataset only; no public field list", quality: "provider_record", provenance: "unknown", evidence: part("https://batchdata.io/pricing", "dataset documented; the open-balance FIELD is not in any page readable on 2026-12-03 (developer.batchdata.com renders client-side) — not assumed"), price: { ...BD_PROP_PRICE, addOn: null }, matchKeys: ["property address"], freshness: "unpublished", connection: "rest", adapter: "dormant" },
+  { id: "batchdata:property.search:mortgage_original_amount", provider: "batchdata", operation: "POST /api/v1/property/search (dataset mortgage-liens)", field: "mortgage_original_amount", documentedFieldName: "\"mortgage and open liens\" — dataset only", quality: "recorded_document", provenance: "recorded", evidence: part("https://batchdata.io/pricing", "field not in a readable public list — not assumed"), price: { ...BD_PROP_PRICE, addOn: null }, matchKeys: ["property address"], freshness: "unpublished", connection: "rest", adapter: "dormant" },
+  { id: "batchdata:property.search:equity_estimate", provider: "batchdata", operation: "POST /api/v1/property/search (quick lists)", field: "equity_estimate", documentedFieldName: "quick lists \"High / low / unknown equity\", \"Free and clear\" — a list FILTER, not a documented record field", quality: "range_or_bucket", provenance: "modeled", evidence: part("https://batchdata.io/quick-lists", "documented as a list filter only"), price: { ...BD_PROP_PRICE, addOn: null }, matchKeys: ["geography"], freshness: "unpublished", connection: "rest", adapter: "dormant" },
+  { id: "batchdata:property.search:deed_transfer", provider: "batchdata", operation: "POST /api/v1/property/search (dataset deed)", field: "deed_transfer", documentedFieldName: "History (Deed) dataset", quality: "recorded_document", provenance: "recorded", evidence: part("https://batchdata.io/pricing", "\"History (Deed)\" listed as a property ADD-ON; \"380M+ deed and sale records\" (batchdata.io/faq)"), price: { ...BD_PROP_PRICE, addOn: { name: "History (Deed)", monthlyUsd: 500 } }, matchKeys: ["property address"], freshness: "unpublished", connection: "rest", adapter: "dormant" },
+  { id: "batchdata:property.search:building_permit", provider: "batchdata", operation: "POST /api/v1/property/search (dataset permit)", field: "building_permit", documentedFieldName: "Permit Summary", quality: "recorded_document", provenance: "recorded", evidence: part("https://batchdata.io/pricing", "\"Permit Summary\" listed as a property ADD-ON"), price: { ...BD_PROP_PRICE, addOn: { name: "Permit Summary", monthlyUsd: 1250 } }, matchKeys: ["property address"], freshness: "unpublished", connection: "rest", adapter: "dormant" },
+  { id: "batchdata:property.search:involuntary_lien", provider: "batchdata", operation: "POST /api/v1/property/search (quick list involuntary lien)", field: "involuntary_lien", documentedFieldName: "quick list \"Involuntary lien\"", quality: "flag", provenance: "unknown", evidence: part("https://batchdata.io/quick-lists", "documented quick list (display name)"), price: { ...BD_PROP_PRICE, addOn: null }, matchKeys: ["geography", "property address"], freshness: "unpublished", connection: "rest", adapter: "dormant" },
+  { id: "batchdata:skip_trace:owner_phone", provider: "batchdata", operation: "POST /api/v3/property/skip-trace", field: "owner_phone", documentedFieldName: "phones (each with a DNC flag and a TCPA flag)", quality: "provider_record", provenance: "unknown", evidence: part("https://batchdata.io/faq", "skip trace: \"Each phone carries a Do Not Call flag and a TCPA flag\"; billed per result"), price: { unit: "matched_record", unitsPerRecord: 1, amountUsd: 0.02, chargedOn: "match", priceVersion: "batchdata.io/pricing@2026-12-03 Skip Tracing Growth $2,000 / 100,000 / month (ceiling at full use)", effectiveDate: EV, status: "verified", commitmentUsdPerMonth: 2000, addOn: null }, matchKeys: ["property address (+ owner name)"], freshness: "unpublished", connection: "rest", adapter: "dormant" },
+  { id: "batchdata:skip_trace:dnc_flag", provider: "batchdata", operation: "POST /api/v3/property/skip-trace", field: "dnc_flag", documentedFieldName: "Do Not Call flag", quality: "flag", provenance: "unknown", evidence: part("https://batchdata.io/faq", "inline with every skip-traced phone; a DNC Check API is also listed (batchdata.io/llms.txt)"), price: { unit: "matched_record", unitsPerRecord: 1, amountUsd: 0.02, chargedOn: "match", priceVersion: "batchdata.io/pricing@2026-12-03 Skip Tracing Growth", effectiveDate: EV, status: "verified", commitmentUsdPerMonth: 2000, addOn: null }, matchKeys: ["property address", "phone"], freshness: "at check", connection: "rest", adapter: "dormant" },
+  // ── RentCast — property record / AVM (+ comparables) / market statistics. ──
+  { id: "rentcast:avm.value:home_value", provider: "rentcast", operation: "GET /v1/avm/value", field: "home_value", documentedFieldName: "price, priceRangeLow, priceRangeHigh", quality: "point_estimate", provenance: "modeled", evidence: ev("https://developers.rentcast.io/llms.txt", "value estimate (AVM) endpoint; one call = one request and returns comparables"), price: RC_PRICE, matchKeys: ["full address"], freshness: "estimated at request time; platform cache 14 d", connection: "rest", adapter: "wired" },
+  { id: "rentcast:avm.value:sale_comps", provider: "rentcast", operation: "GET /v1/avm/value", field: "sale_comps", documentedFieldName: "comparables[]", quality: "provider_record", provenance: "unknown", evidence: ev("https://developers.rentcast.io/llms.txt", "AVM response carries comparables"), price: RC_PRICE, matchKeys: ["full address"], freshness: "at request; cache 14 d", connection: "rest", adapter: "wired" },
+  { id: "rentcast:markets:market_statistics", provider: "rentcast", operation: "GET /v1/markets", field: "market_statistics", documentedFieldName: "saleData / rentalData (by zip)", quality: "provider_record", provenance: "unknown", evidence: ev("https://developers.rentcast.io/llms.txt", "market statistics endpoint (zip)"), price: RC_PRICE, matchKeys: ["zip code"], freshness: "RentCast lastUpdatedDate per zip; cache 7 d", connection: "rest", adapter: "wired" },
+  { id: "rentcast:properties:property_attributes", provider: "rentcast", operation: "GET /v1/properties", field: "property_attributes", documentedFieldName: "bedrooms, bathrooms, squareFootage, yearBuilt, lotSize, owner, taxAssessments, history", quality: "provider_record", provenance: "unknown", evidence: ev("https://developers.rentcast.io/reference/property-data-schema.md", "property record schema"), price: RC_PRICE, matchKeys: ["full address"], freshness: "record as of RentCast's refresh; cache 30 d", connection: "rest", adapter: "wired" },
+  { id: "rentcast:properties:deed_transfer", provider: "rentcast", operation: "GET /v1/properties", field: "deed_transfer", documentedFieldName: "lastSaleDate, history[date].event / date / price", quality: "provider_record", provenance: "unknown", evidence: ev("https://developers.rentcast.io/reference/property-data-schema.md", "sale history per date in the property record schema (a transfer date and price; no document type)"), price: RC_PRICE, matchKeys: ["full address"], freshness: "record as of RentCast's refresh; cache 30 d", connection: "rest", adapter: "wired" },
+  { id: "rentcast:properties:foreclosure_status", provider: "rentcast", operation: "GET /v1/properties", field: "foreclosure_status", documentedFieldName: "(none)", quality: "flag", provenance: "n/a", evidence: unv("https://developers.rentcast.io/reference/property-data-schema.md", "NOT in the schema: no mortgage, lien, foreclosure, equity field"), price: RC_PRICE, matchKeys: [], freshness: "n/a", connection: "rest", adapter: "absent" },
+  // ── Datafiniti — property / people data; dormant pending rights; paid prices UNVERIFIED (pricing page 404). ──
+  { id: "datafiniti:property.search:mortgage_original_amount", provider: "datafiniti", operation: "POST /v4/properties/search", field: "mortgage_original_amount", documentedFieldName: "transactions[].loanAmount", quality: "recorded_document", provenance: "recorded", evidence: ev("https://docs.datafiniti.co/docs/property-data-schema.md", "exact key documented"), price: DF_PAID_PRICE, matchKeys: ["address", "property key"], freshness: "dateUpdated per record", connection: "rest", adapter: "absent" },
+  { id: "datafiniti:property.search:mortgage_lender_name", provider: "datafiniti", operation: "POST /v4/properties/search", field: "mortgage_lender_name", documentedFieldName: "transactions[].lenderName", quality: "recorded_document", provenance: "recorded", evidence: ev("https://docs.datafiniti.co/docs/property-data-schema.md", "exact key documented"), price: DF_PAID_PRICE, matchKeys: ["address"], freshness: "dateUpdated per record", connection: "rest", adapter: "absent" },
+  { id: "datafiniti:property.search:mortgage_origination_date", provider: "datafiniti", operation: "POST /v4/properties/search", field: "mortgage_origination_date", documentedFieldName: "transactions[].saleDate (per transaction; no separate loan-date key)", quality: "recorded_document", provenance: "recorded", evidence: part("https://docs.datafiniti.co/docs/property-data-schema.md", "a sale date per transaction — no separate loan-date key"), price: DF_PAID_PRICE, matchKeys: ["address"], freshness: "dateUpdated per record", connection: "rest", adapter: "absent" },
+  { id: "datafiniti:property.search:deed_transfer", provider: "datafiniti", operation: "POST /v4/properties/search", field: "deed_transfer", documentedFieldName: "transactions[].documentType / saleDate", quality: "recorded_document", provenance: "recorded", evidence: ev("https://docs.datafiniti.co/docs/property-data-schema.md", "exact keys documented"), price: DF_PAID_PRICE, matchKeys: ["address"], freshness: "dateUpdated per record", connection: "rest", adapter: "absent" },
+  { id: "datafiniti:property.search:equity_estimate", provider: "datafiniti", operation: "POST /v4/properties/search", field: "equity_estimate", documentedFieldName: "people[].equity / equityPercent", quality: "modeled", provenance: "modeled", evidence: ev("https://docs.datafiniti.co/docs/property-data-schema.md", "exact keys documented"), price: DF_PAID_PRICE, matchKeys: ["address"], freshness: "dateUpdated per record", connection: "rest", adapter: "absent" },
+  { id: "datafiniti:property.search:involuntary_lien", provider: "datafiniti", operation: "POST /v4/properties/search", field: "involuntary_lien", documentedFieldName: "involuntaryLienJudgement / mostRecentInvoluntaryLien", quality: "recorded_document", provenance: "recorded", evidence: ev("https://docs.datafiniti.co/docs/property-data-schema.md", "exact keys documented (lien kind not labelled)"), price: DF_PAID_PRICE, matchKeys: ["address"], freshness: "firstDateSeen / lastDateSeen", connection: "rest", adapter: "absent" },
+  { id: "datafiniti:property.search:building_permit", provider: "datafiniti", operation: "POST /v4/properties/search", field: "building_permit", documentedFieldName: "permits / permitDetails", quality: "recorded_document", provenance: "recorded", evidence: ev("https://docs.datafiniti.co/docs/property-data-schema.md", "exact keys documented"), price: DF_PAID_PRICE, matchKeys: ["address"], freshness: "per record", connection: "rest", adapter: "absent" },
+  { id: "datafiniti:property.search:foreclosure_status", provider: "datafiniti", operation: "POST /v4/properties/search", field: "foreclosure_status", documentedFieldName: "(none)", quality: "flag", provenance: "n/a", evidence: unv("https://docs.datafiniti.co/docs/property-data-schema.md", "NOT in the schema: no foreclosure / pre-foreclosure / NOD / auction field"), price: DF_PAID_PRICE, matchKeys: [], freshness: "n/a", connection: "rest", adapter: "absent" },
+  { id: "datafiniti:people.search:owner_phone", provider: "datafiniti", operation: "POST /v4/people/search", field: "owner_phone", documentedFieldName: "phoneNumbers[].number (+ tcpa)", quality: "provider_record", provenance: "unknown", evidence: ev("https://docs.datafiniti.co/docs/people-data-schema.md", "exact keys documented; NO DNC field"), price: DF_PAID_PRICE, matchKeys: ["first+last+email", "work city / zip"], freshness: "dateUpdated per record", connection: "rest", adapter: "dormant" },
+  { id: "datafiniti:mcp.df_count:record_count", provider: "datafiniti", operation: "MCP df_count / REST num_records: 0", field: "record_count", documentedFieldName: "num_found", quality: "count", provenance: "n/a", evidence: ev("https://docs.datafiniti.co/mcp-server", "df_count is credit-free; a search finding 0 records charges nothing (how-credits-work-api)"), price: DF_FREE_PRICE, matchKeys: ["the same typed query a paid pull would send"], freshness: "at query", connection: "rest", adapter: "dormant" },
+  { id: "datafiniti:mcp.df_get_schema:dataset_schema", provider: "datafiniti", operation: "MCP df_get_schema", field: "dataset_schema", documentedFieldName: "schema", quality: "count", provenance: "n/a", evidence: ev("https://docs.datafiniti.co/mcp-server", "df_get_schema is credit-free"), price: DF_FREE_PRICE, matchKeys: ["data_type"], freshness: "at query", connection: "official_mcp", adapter: "absent" },
+] satisfies ProviderFieldCatalogRecord[])
+
+/** The fields the drain's property-dataset step (the "capability BatchData had") asks about. */
+export const LIEN_STATUS_FIELDS: readonly CatalogField[] = ["mortgage_original_amount", "mortgage_origination_date", "loan_to_value", "open_mortgage_balance", "equity_estimate", "foreclosure_status", "deed_transfer"]
+
+/** Why a value is being asked for — each purpose needs the license flags below, and some purposes accept only some qualities. */
+export type FieldPurpose = "tenant_record_enrichment" | "agent_display" | "ai_processing" | "marketing_outreach" | "valuation" | "acquisition_research" | "compliance_scrub"
+
+const PURPOSE_LICENSE: Readonly<Record<FieldPurpose, ReadonlyArray<keyof Omit<ProviderLicenseFlags, "source">>>> = {
+  tenant_record_enrichment: ["embeddedSaas"],
+  agent_display: ["embeddedSaas"],
+  ai_processing: ["embeddedSaas", "aiProcessing"],
+  marketing_outreach: ["embeddedSaas", "marketingUse"],
+  valuation: ["embeddedSaas"],
+  acquisition_research: ["embeddedSaas"],
+  compliance_scrub: ["embeddedSaas"],
+}
+
+/** The qualities that ANSWER a field for a purpose. A valuation needs a point estimate — this is how RentCast's AVM wins
+ *  "what is this home worth" on SPECIALTY: a modeled range is not an answer to that question, whatever it costs. */
+const FIELD_QUALITY_FOR_PURPOSE: Partial<Record<CatalogField, Partial<Record<FieldPurpose | "default", readonly FieldQuality[]>>>> = {
+  home_value: { valuation: ["point_estimate"], default: ["point_estimate", "modeled"] },
+  foreclosure_status: { default: ["recorded_document", "provider_record"] },
+  deed_transfer: { default: ["recorded_document", "provider_record"] },
+}
+function acceptableQualities(field: CatalogField, purpose: FieldPurpose): readonly FieldQuality[] | null {
+  const q = FIELD_QUALITY_FOR_PURPOSE[field]
+  return q?.[purpose] ?? q?.default ?? null
+}
+
+export type FieldArbitrationOutcome = "reuse_cache" | "first_party" | "free_call" | "buy" | "unknown" | "held_budget" | "held_license" | "no_provider" | "refused"
+
+export interface FieldArbitrationCandidate {
+  provider: ScorecardProvider
+  recordId: string
+  verdict: "chosen" | "lost" | "fallback"
+  lostBecause: string | null
+  unitPriceUsd: number | null
+  /** USD per USABLE record at this candidate's price and yield; null when the price is unknown. */
+  effectiveCostPerUsableUsd: number | null
+  /** measured = the ledger's own attempts / usable for this provider × field; documented = the published price at yield 1 (a LOWER bound). */
+  costBasis: "measured" | "documented" | null
+  priceVersion: string
+}
+
+export interface FieldArbitration {
+  field: CatalogField
+  purpose: FieldPurpose
+  outcome: FieldArbitrationOutcome
+  chosen: (FieldArbitrationCandidate & { connection: ProviderFieldCatalogRecord["connection"]; quality: FieldQuality; provenance: ProviderFieldCatalogRecord["provenance"]; license: ProviderLicenseFlags; licenseBasis: string }) | null
+  /** EVERY candidate considered and why each lost. */
+  candidates: FieldArbitrationCandidate[]
+  /** The next-best fitting providers, in order, should the chosen one miss (never asked automatically past a license / budget hold). */
+  fallbacks: ScorecardProvider[]
+  /** The directive's 8 steps, each with its verdict — the receipt of what was asked before any spend. */
+  ladder: Array<{ step: number; name: string; verdict: "pass" | "stop" | "not_reached" }>
+  reasons: string[]
+  /** The sentence a tenant may see — never a provider name, a price or a license detail. */
+  customerMessage: string
+  /** Planned spend for this decision (estimatedRecords × chosen unit × units) — 0 unless outcome is `buy`. */
+  plannedUsd: number
+}
+
+export interface FieldArbitrationRequest {
+  field: CatalogField
+  purpose: FieldPurpose
+  /** The SESSION's tenant (never a body value). null = tenant-less → refused. */
+  requestTenantId: string | null
+  /** The tenant the subject belongs to. A different tenant → refused. */
+  subjectTenantId?: string | null
+  /** Step 1 — what is already held for this subject (our verified record or a licensed cached purchase). */
+  cache?: { verified: boolean; ageDays: number | null; maxAgeDays: number; ownerTenantId: string | null; provider?: ScorecardProvider | null } | null
+  /** Step 2 — a free authorized public record / tenant IDX fact that carries this exact field. */
+  firstParty?: { available: boolean; source: string } | null
+  /** Step 3 — marketing consent for a marketing purpose (null = unknown → held). */
+  marketingConsent?: boolean | null
+  /** Measured yield per provider for THIS field (the ledger's attempts / matched / usable). Below MIN_MEASURED_ATTEMPTS = documented. */
+  measured?: Partial<Record<ScorecardProvider, { attempts: number; matched: number; usable: number }>>
+  /** Spreads a provider's monthly commitment per record when supplied (otherwise the commitment is named, not allocated). */
+  plannedMonthlyVolume?: number | null
+  estimatedRecords?: number
+  /** Restrict the candidates (a leg that may only use some providers, or a gate that refused one). */
+  providers?: readonly ScorecardProvider[]
+  /** Providers a gate refused, with its reason (the BatchData purpose gate, a tier off). */
+  refusedBy?: Partial<Record<ScorecardProvider, string>>
+  health?: Partial<Record<string, CapabilityProviderHealth | null>>
+  /** @proofSeam — default PROVIDER_ACTIVATION / PROVIDER_CONTRACTED_RIGHTS / PROVIDER_FIELD_CATALOG / held add-ons none. */
+  activation?: Partial<Record<string, { state: string; survivorDoors?: string }>>
+  contractedRights?: Partial<Record<ScorecardProvider, Partial<ProviderLicenseFlags>>>
+  /** @proofSeam — default PROVIDER_FIELD_SAMPLE_PROOF. */
+  sampleProof?: Readonly<Record<string, { attempts: number; usable: number; provenOn: string; source: string }>>
+  catalog?: readonly ProviderFieldCatalogRecord[]
+  heldAddOns?: Partial<Record<ScorecardProvider, readonly string[]>>
+  /** Step 6 — the budget verdict for the planned spend (undefined = the paid door's own budget gate runs after; null = unreadable → held). */
+  budgetAllowed?: boolean | null
+  /** Step 6 — an expensive query needs a recorded approval: planned spend above thresholdUsd without `approved` → held. */
+  approval?: { thresholdUsd: number; approved: boolean } | null
+}
+
+/** Below this many attempts a measured yield is noise — the documented price is used and labelled so. */
+export const MIN_MEASURED_ATTEMPTS = 30
+const r6 = (n: number) => Math.round(n * 1e6) / 1e6
+
+/** PURE — the effective cost per USABLE record of one catalog row (directive §4.1: fixed allocation + API + credits + retries ÷
+ *  verified usable distinct entities). Unit semantics are honoured: a per-MATCH charge is paid only on a hit; a per-RECORD charge on
+ *  every record asked. Measured yield when the ledger has ≥ MIN_MEASURED_ATTEMPTS, else yield 1 and labelled `documented`. */
+export function effectiveCostPerUsableRecord(row: ProviderFieldCatalogRecord, opts: { measured?: { attempts: number; matched: number; usable: number } | null; plannedMonthlyVolume?: number | null } = {}): { usd: number | null; basis: "measured" | "documented"; note: string } {
+  const p = row.price
+  const m = opts.measured && opts.measured.attempts >= MIN_MEASURED_ATTEMPTS ? opts.measured : null
+  const basis: "measured" | "documented" = m ? "measured" : "documented"
+  if (p.amountUsd === null) return { usd: null, basis, note: "price unknown (unpublished or unverified)" }
+  if (p.chargedOn === "never" || p.amountUsd === 0) return { usd: 0, basis, note: "documented free" }
+  const hit = m ? m.matched / m.attempts : 1
+  const usableShare = m ? (m.matched > 0 ? m.usable / m.matched : 0) : 1
+  const perAttempt = p.amountUsd * p.unitsPerRecord * (p.chargedOn === "match" ? hit : 1)
+  const fixed = p.commitmentUsdPerMonth && opts.plannedMonthlyVolume && opts.plannedMonthlyVolume > 0 ? p.commitmentUsdPerMonth / opts.plannedMonthlyVolume : 0
+  const yieldPerAttempt = hit * usableShare
+  if (yieldPerAttempt <= 0) return { usd: null, basis, note: "measured yield is zero — no usable record per attempt (never a divide-by-zero zero)" }
+  const note = `${basis === "measured" ? `measured hit ${r6(hit)} × usable ${r6(usableShare)} over ${m!.attempts} attempts` : "documented price at yield 1 (a LOWER bound until measured)"}${p.commitmentUsdPerMonth ? (fixed > 0 ? `; $${p.commitmentUsdPerMonth}/month commitment allocated over ${opts.plannedMonthlyVolume} records` : `; a $${p.commitmentUsdPerMonth}/month commitment is NOT allocated (no volume supplied)`) : ""}`
+  return { usd: r6((perAttempt + fixed) / yieldPerAttempt), basis, note }
+}
+
+const FIELD_CUSTOMER_MESSAGE: Record<FieldArbitrationOutcome, string> = {
+  reuse_cache: "We already have this information on file.",
+  first_party: "This comes from public records we already hold.",
+  free_call: "Looked up at no charge.",
+  buy: "Looked up from a licensed data source.",
+  unknown: "This detail isn't available from a verified source yet — it is left blank rather than guessed.",
+  held_budget: "This lookup is waiting for budget approval.",
+  held_license: "This lookup is paused until the data License for this use is confirmed.",
+  no_provider: "No data source we use provides this detail.",
+  refused: "This lookup isn't available for this record.",
+}
+
+/**
+ * PURE — THE FIELD ARBITER (wave 158, lane 158C). For ONE requested field and purpose, BEFORE any paid query, the directive's
+ * decision procedure (§4.1 — a procedure, not a hierarchy):
+ *   1 cache / own verified fact (cross-tenant only where the cached provider's license permits it — default no)
+ *   2 free authorized first-party / public / tenant-IDX fact
+ *   3 tenant identity + permitted-use + consent
+ *   4 candidates that VERIFIABLY cover the exact field at a quality that answers the purpose, licensed for it, activated, healthy,
+ *     priced (an unverified price or an add-on the account does not hold is never bought)
+ *   5 rank by effective cost per usable record (measured yield where the ledger has it, documented price otherwise — said which)
+ *   6 budget + approval ceiling
+ *   7 choose — and record every candidate and why it lost
+ *   8 or return unknown / held_budget / held_license / no_provider with the reason — never a manufactured value.
+ * No vendor is preferred by name anywhere in this function: Versium, BatchData, RentCast and Datafiniti win or lose on the catalog.
+ */
+export function decideFieldProvider(req: FieldArbitrationRequest): FieldArbitration {
+  const catalog = req.catalog ?? PROVIDER_FIELD_CATALOG
+  const activation = (req.activation ?? (PROVIDER_ACTIVATION as unknown as Record<string, { state: string; survivorDoors?: string }>)) as Partial<Record<string, { state: string; survivorDoors?: string }>>
+  const rights = req.contractedRights ?? PROVIDER_CONTRACTED_RIGHTS
+  const names = ["cache or own verified fact", "free first-party / public record", "tenant, permitted use and consent", "candidates that verifiably cover the field", "rank by effective cost per usable record", "budget and approval ceiling", "choose", "unknown / held / no provider"]
+  const ladder: FieldArbitration["ladder"] = names.map((name, i) => ({ step: i + 1, name, verdict: "not_reached" as const }))
+  const at = (step: number, v: "pass" | "stop") => { ladder[step - 1].verdict = v }
+  const candidates: FieldArbitrationCandidate[] = []
+  const done = (outcome: FieldArbitrationOutcome, reasons: string[], chosen: FieldArbitration["chosen"] = null, fallbacks: ScorecardProvider[] = [], plannedUsd = 0): FieldArbitration =>
+    ({ field: req.field, purpose: req.purpose, outcome, chosen, candidates, fallbacks, ladder, reasons, customerMessage: FIELD_CUSTOMER_MESSAGE[outcome], plannedUsd })
+  const licenseOf = (p: ScorecardProvider): ProviderLicenseFlags => ({ ...PROVIDER_PUBLIC_LICENSE[p], ...(rights[p] ?? {}) })
+
+  // 1 · cache / our own verified fact
+  const c = req.cache
+  if (c && c.verified && c.ageDays !== null && c.ageDays <= c.maxAgeDays) {
+    const sameTenant = !!req.requestTenantId && c.ownerTenantId === req.requestTenantId
+    const crossOk = !sameTenant && !!c.provider && licenseOf(c.provider).crossTenantCache === "permitted"
+    if (sameTenant || crossOk) { at(1, "stop"); return done("reuse_cache", [`a verified ${req.field} is already held (${c.ageDays} of ${c.maxAgeDays} days)${crossOk ? ` — another tenant's cached ${c.provider} purchase, reused because that provider's License permits cross-tenant caching` : ""} — $0 now`]) }
+  }
+  const crossNote = c && c.verified && !!req.requestTenantId && c.ownerTenantId !== req.requestTenantId ? [`a cached ${req.field} exists for another tenant but its License does not permit cross-tenant reuse (default no) — not served`] : []
+  at(1, "pass")
+  // 2 · free authorized first-party / public record
+  if (req.firstParty?.available) { at(2, "stop"); return done("first_party", [...crossNote, `${req.firstParty.source} carries ${req.field} — $0, provenance retained`]) }
+  at(2, "pass")
+  // 3 · tenant identity, permitted use, consent
+  if (!req.requestTenantId) { at(3, "stop"); return done("refused", [...crossNote, "no tenant on the request — a lookup is never made unattributed"]) }
+  if (req.subjectTenantId !== undefined && req.subjectTenantId !== req.requestTenantId) { at(3, "stop"); return done("refused", [...crossNote, "the subject belongs to another tenant — never looked up across tenants"]) }
+  if (req.purpose === "marketing_outreach" && req.marketingConsent !== true) { at(3, "stop"); return done("held_license", [...crossNote, req.marketingConsent === false ? "the person has not consented to marketing — nothing is bought for outreach" : "marketing consent is unknown — held until it is recorded"]) }
+  at(3, "pass")
+  // 4 · candidates that VERIFIABLY cover the exact field
+  const rows = catalog.filter((r) => r.field === req.field)
+  if (rows.length === 0) { at(4, "stop"); at(8, "stop"); return done("no_provider", [...crossNote, `no provider operation in the catalog documents ${req.field} — unknown, never manufactured`]) }
+  const okQ = acceptableQualities(req.field, req.purpose)
+  const needs = PURPOSE_LICENSE[req.purpose]
+  const only = req.providers ? new Set<string>(req.providers) : null
+  type Fit = { row: ProviderFieldCatalogRecord; cost: ReturnType<typeof effectiveCostPerUsableRecord>; licenseBasis: string }
+  const fits: Fit[] = []
+  const licenseLosers: string[] = []
+  const lose = (row: ProviderFieldCatalogRecord, why: string, cost: ReturnType<typeof effectiveCostPerUsableRecord> | null = null) =>
+    candidates.push({ provider: row.provider, recordId: row.id, verdict: "lost", lostBecause: why, unitPriceUsd: row.price.amountUsd, effectiveCostPerUsableUsd: cost?.usd ?? null, costBasis: cost?.basis ?? null, priceVersion: row.price.priceVersion })
+  for (const row of rows) {
+    const p = row.provider
+    const cost = effectiveCostPerUsableRecord(row, { measured: req.measured?.[p] ?? null, plannedMonthlyVolume: req.plannedMonthlyVolume })
+    if (only && !only.has(p)) { lose(row, "outside the providers this door may use"); continue }
+    if (row.evidence.status === "unverified") { lose(row, `coverage of ${req.field} not documented on the provider's own pages (${row.evidence.note}) — not assumed`, cost); continue }
+    if (row.evidence.status === "partial") {
+      const proof = (req.sampleProof ?? PROVIDER_FIELD_SAMPLE_PROOF)[row.id]
+      const m = req.measured?.[p]
+      const proven = (proof && proof.usable > 0) || (m && m.attempts >= MIN_MEASURED_ATTEMPTS && m.usable > 0)
+      if (!proven) { lose(row, `${req.field} is documented only at dataset / quick-list level (${row.documentedFieldName}) — the exact field must pass a sample test before routing; none is on record`, cost); continue }
+    }
+    if (okQ && !okQ.includes(row.quality)) { lose(row, `its ${row.documentedFieldName} is ${row.quality.replace(/_/g, " ")}; ${req.purpose.replace(/_/g, " ")} needs ${okQ.join(" / ").replace(/_/g, " ")}`, cost); continue }
+    if (row.adapter === "absent") { lose(row, `the product has no adapter for ${row.operation} — a documented source, not a callable one (activation is a reviewed change)`, cost); continue }
+    if (req.refusedBy?.[p]) { lose(row, `refused by its gate: ${req.refusedBy[p]}`, cost); continue }
+    const a = activation[p]
+    if (a && a.state === "dormant_pending_rights") { lose(row, `${p} is dormant pending rights — never live until the owner records the licensing decision`, cost); continue }
+    if (a && a.state === "dormant_survivor" && (a.survivorDoors ?? (PROVIDER_ACTIVATION as unknown as Record<string, { survivorDoors?: string }>)[p]?.survivorDoors) === "closed") { lose(row, `the owner closed the platform ${p} account's doors`, cost); continue }
+    const h = req.health?.[p]
+    if (h?.routeAround) { lose(row, `provider failing (${h.state}): ${h.reason}`, cost); continue }
+    const lic = licenseOf(p)
+    // The owner's ACTIVATION of a provider (PROVIDER_ACTIVATION state "active" — the existing contracted account whose data the
+    // product already stores on tenant records) answers an UNKNOWN embedding flag for the tenant's OWN record use, and nothing
+    // more: a PROHIBITED flag is never overridden, and AI processing / marketing / cross-tenant reuse still need their own flag.
+    const actState = activation[p]?.state ?? "active"
+    const ownerActivated = actState === "active" && lic.embeddedSaas === "unknown"
+    const blocked = needs.filter((k) => lic[k] !== "permitted" && !(k === "embeddedSaas" && ownerActivated))
+    const licenseBasis = needs.length === 0 ? "no License flag needed" : needs.map((k) => `${k} ${lic[k] === "permitted" ? "permitted" : k === "embeddedSaas" && ownerActivated ? "unknown in the public terms — covered by the owner's activation of the existing contracted account (first-party tenant use only)" : lic[k]}`).join("; ")
+    if (blocked.length > 0) { const why = `License for ${req.purpose.replace(/_/g, " ")}: ${blocked.map((k) => `${k} ${lic[k]}`).join(", ")} (${lic.source.split(":")[0]})`; licenseLosers.push(`${p} — ${why}`); lose(row, why, cost); continue }
+    if (row.price.addOn && !(req.heldAddOns?.[p] ?? []).includes(row.price.addOn.name)) { lose(row, `needs the separately billed add-on "${row.price.addOn.name}"${row.price.addOn.monthlyUsd ? ` ($${row.price.addOn.monthlyUsd}/month)` : ""}, which the account does not hold — never bought silently`, cost); continue }
+    if (row.price.status !== "verified" || row.price.amountUsd === null) { lose(row, `price not verified (${row.price.priceVersion}) — cannot be chosen for a paid call`, cost); continue }
+    fits.push({ row, cost, licenseBasis })
+  }
+  // A dormant SURVIVOR is live only for a field no ACTIVE fitting provider serves (no dormant failover — D04, per field now).
+  const activeFit = fits.filter((f) => (activation[f.row.provider]?.state ?? "active") === "active")
+  const usable = fits.filter((f) => {
+    const st = activation[f.row.provider]?.state ?? "active"
+    if (st === "active") return true
+    if (activeFit.length > 0) { lose(f.row, `redundant for ${req.field}: the active ${activeFit.map((x) => x.row.provider).join(", ")} verifiably covers it — the dormant ${f.row.provider} is never asked (D04)`, f.cost); return false }
+    return true
+  })
+  if (usable.length === 0) {
+    at(4, "stop"); at(8, "stop")
+    if (licenseLosers.length > 0) return done("held_license", [...crossNote, `the providers that verifiably cover ${req.field} are not licensed for ${req.purpose.replace(/_/g, " ")}: ${licenseLosers.join("; ")}`])
+    return done("unknown", [...crossNote, `no provider verifiably covers ${req.field} at a usable quality, licensed, priced and live — returned unknown with the reasons, never manufactured`])
+  }
+  at(4, "pass")
+  // 5 · rank by effective cost per usable record (free first; unknown cost cannot be here — it lost at step 4)
+  usable.sort((x, y) => (x.cost.usd ?? Infinity) - (y.cost.usd ?? Infinity) || x.row.id.localeCompare(y.row.id))
+  at(5, "pass")
+  const best = usable[0]
+  const records = Math.max(1, Math.floor(req.estimatedRecords ?? 1))
+  const perAttempt = (best.row.price.amountUsd ?? 0) * best.row.price.unitsPerRecord
+  const plannedUsd = r6(perAttempt * records)
+  // 6 · budget + approval ceiling (a free call needs neither)
+  if (plannedUsd > 0) {
+    if (req.budgetAllowed === null) { at(6, "stop"); return done("held_budget", [...crossNote, "the budget could not be read — held (fail closed), nothing is bought"]) }
+    if (req.budgetAllowed === false) { at(6, "stop"); return done("held_budget", [...crossNote, `over budget — the planned $${plannedUsd} is held, nothing is bought`]) }
+    if (req.approval && plannedUsd > req.approval.thresholdUsd && !req.approval.approved) { at(6, "stop"); return done("held_budget", [...crossNote, `the planned $${plannedUsd} is above the $${req.approval.thresholdUsd} approval threshold and no approval is recorded — held, nothing is bought`]) }
+  }
+  at(6, "pass")
+  // 7 · choose — every other fitting provider is a fallback, in rank order, with why it lost the rank
+  for (const f of usable.slice(1)) candidates.push({ provider: f.row.provider, recordId: f.row.id, verdict: "fallback", lostBecause: `costlier per usable record ($${f.cost.usd} vs $${best.cost.usd}, ${f.cost.basis})`, unitPriceUsd: f.row.price.amountUsd, effectiveCostPerUsableUsd: f.cost.usd, costBasis: f.cost.basis, priceVersion: f.row.price.priceVersion })
+  const chosenCand: FieldArbitrationCandidate = { provider: best.row.provider, recordId: best.row.id, verdict: "chosen", lostBecause: null, unitPriceUsd: best.row.price.amountUsd, effectiveCostPerUsableUsd: best.cost.usd, costBasis: best.cost.basis, priceVersion: best.row.price.priceVersion }
+  candidates.unshift(chosenCand)
+  at(7, "pass")
+  const outcome: FieldArbitrationOutcome = plannedUsd === 0 ? "free_call" : "buy"
+  return done(outcome, [...crossNote, `${best.row.provider} (${best.row.operation}: ${best.row.documentedFieldName}) — $${best.cost.usd} per usable record, ${best.cost.note}; provenance ${best.row.provenance}${best.row.provenance === "unknown" ? " (the provider does not say whether it is recorded or modeled — a confidence flag, not parity)" : ""}; License: ${best.licenseBasis}`],
+    { ...chosenCand, connection: best.row.connection, quality: best.row.quality, provenance: best.row.provenance, license: licenseOf(best.row.provider), licenseBasis: best.licenseBasis }, usable.slice(1).map((f) => f.row.provider), plannedUsd)
+}
+
+/** PURE — the tenant-safe summary of a set of decisions: counts by outcome and the plain sentences, never a provider, price,
+ *  license detail or another tenant's figure. */
+export function tenantSafeArbitrationSummary(decisions: readonly Pick<FieldArbitration, "field" | "outcome">[]): { byOutcome: Partial<Record<FieldArbitrationOutcome, number>>; lines: string[] } {
+  const byOutcome: Partial<Record<FieldArbitrationOutcome, number>> = {}
+  for (const d of decisions) byOutcome[d.outcome] = (byOutcome[d.outcome] ?? 0) + 1
+  const lines = decisions.map((d) => `${d.field.replace(/_/g, " ")}: ${FIELD_CUSTOMER_MESSAGE[d.outcome]}`)
+  return { byOutcome, lines }
+}
+
+/** PURE — measured yield per provider × field from vendor-ledger rows the field legs booked (metadata.arbitration). A row with
+ *  no arbitration block is not counted (it predates the arbiter or was booked by another door). */
+export function measuredFieldYield(rows: ReadonlyArray<{ vendor_name?: string | null; request_metadata?: Record<string, unknown> | null; metadata?: Record<string, unknown> | null }>): Partial<Record<CatalogField, Partial<Record<ScorecardProvider, { attempts: number; matched: number; usable: number }>>>> {
+  const out: Partial<Record<CatalogField, Partial<Record<ScorecardProvider, { attempts: number; matched: number; usable: number }>>>> = {}
+  for (const r of rows) {
+    const m = (r.request_metadata ?? r.metadata ?? {}) as Record<string, unknown>
+    const a = m.arbitration as { fields?: unknown; provider?: unknown; matched?: unknown; usableFields?: unknown } | undefined
+    if (!a || !Array.isArray(a.fields) || typeof a.provider !== "string") continue
+    for (const f of a.fields as string[]) {
+      const byP = (out[f as CatalogField] ??= {})
+      const cell = (byP[a.provider as ScorecardProvider] ??= { attempts: 0, matched: 0, usable: 0 })
+      cell.attempts++
+      if (a.matched === true) cell.matched++
+      if (Array.isArray(a.usableFields) && (a.usableFields as string[]).includes(f)) cell.usable++
+    }
+  }
+  return out
+}
+
+/** Wave 158 (158C): the capabilities whose provider use is judged PER FIELD from the catalog (D04 per field, not per capability). */
+const CAPABILITY_CATALOG_FIELDS: Partial<Record<ProviderCapability, readonly CatalogField[]>> = { property_lien_status: LIEN_STATUS_FIELDS }
+
+/** PURE — the fields a provider DOCUMENTS among `fields` at all (verified OR partial, adapter present): what D04 asks — does
+ *  another active provider claim the same field? A dataset-level claim is still a claim for redundancy; routing needs more. */
+export function documentedFieldsOf(provider: string, fields: readonly CatalogField[], catalog: readonly ProviderFieldCatalogRecord[] = PROVIDER_FIELD_CATALOG): CatalogField[] {
+  return fields.filter((f) => catalog.some((r) => r.provider === provider && r.field === f && r.evidence.status !== "unverified" && r.adapter !== "absent"))
+}
+
+/** PURE — the fields a provider VERIFIABLY covers among `fields` (catalog rows with verified evidence and a live adapter). */
+export function verifiedFieldsOf(provider: string, fields: readonly CatalogField[], catalog: readonly ProviderFieldCatalogRecord[] = PROVIDER_FIELD_CATALOG): CatalogField[] {
+  return fields.filter((f) => catalog.some((r) => r.provider === provider && r.field === f && r.evidence.status === "verified" && r.adapter !== "absent"))
+}
+
+/** PURE — the lien-status fields a lead / contact row still lacks (what the drain's property step would ask about). */
+export function lienStatusFieldsMissing(entityType: "lead" | "contact", entity: Record<string, unknown>): CatalogField[] {
+  const prof = (entity.enrichment_profile ?? {}) as Record<string, any>
+  const recs = (entity.property_records ?? {}) as Record<string, any>
+  const bd = entityType === "lead" ? (prof.batchdata_property ?? {}) : (recs.batchdata ?? {})
+  const vm = entityType === "lead" ? (prof.versium_mortgage ?? {}) : (recs.versium_mortgage ?? {})
+  const has = (v: unknown) => v !== null && v !== undefined && v !== ""
+  return LIEN_STATUS_FIELDS.filter((f) => {
+    switch (f) {
+      case "foreclosure_status": return !has(entity.lender_status) && !has(bd.foreclosure_status)
+      case "equity_estimate": return !has(entity.equity_estimate) && !has(bd.equity_percent)
+      case "open_mortgage_balance": return !has(bd.mortgage_balance)
+      case "deed_transfer": return !has(bd.last_deed_type)
+      case "mortgage_original_amount": return !has(vm.mortgage_original_amount)
+      case "loan_to_value": return !has(vm.loan_to_value)
+      case "mortgage_origination_date": return !has(vm.mortgage_origination_date)
+      default: return true
+    }
+  })
+}
+
+/** The shape the BatchData property transport returns (lib/external/batchdata-client.ts enrichPropertyDatasetsBatchData). */
+type LienTransportResult = { ok: boolean; equityPercent: number | null; estimatedValue: number | null; mortgageBalance: number | null; foreclosureStatus: string | null; lastDeedType: string | null; ownerOccupied: boolean | null; householdFinancials?: unknown; ownerNames?: string[]; cost: number; error?: string }
+
+/** The INCLUDED BatchData datasets (every Property Data tier: core, mortgage & open liens, pre-foreclosure; owner names ride core) —
+ *  the add-on datasets (deed, valuation, demographic) are never requested by this leg: an add-on is never bought silently. */
+export const BATCHDATA_INCLUDED_LIEN_DATASETS: readonly string[] = ["core", "mortgage-liens", "foreclosure", "owner"]
+
+/**
+ * The separately billed add-ons the OWNER has recorded the platform account holds, per provider (a reviewed declaration — EMPTY
+ * 2026-12-03: no add-on subscription is on record). Before 158C the drain's property step requested the valuation, deed and
+ * demographic add-on datasets on every call; it now requests an add-on dataset ONLY when it is listed here, so the household
+ * financials that rode the `demographic` dataset (lane 85C) are HELD — not deleted — until the owner records "Demographics".
+ */
+export const PROVIDER_HELD_ADD_ONS: Readonly<Partial<Record<ScorecardProvider, readonly string[]>>> = Object.freeze({})
+/** BatchData add-on name (batchdata.io/pricing) → the dataset the property transport names for it. */
+const BATCHDATA_ADD_ON_DATASET: Readonly<Record<string, string>> = { "History (Deed)": "deed", "Valuation": "valuation", "Demographics": "demographic" }
+
+/** The providers the lien-status leg can call (its two transports). */
+export const LIEN_LEG_PROVIDERS: readonly ScorecardProvider[] = ["versium", "batchdata"]
+
+export interface PropertyLienStatusLegResult {
+  decisions: FieldArbitration[]
+  versium: { facts: import("@/lib/external/versium-client").VersiumMortgageFacts | null; matchLevel: "individual" | "household" | null; fields: CatalogField[]; cost: number; skipped: string | null } | null
+  batchdata: { enrichment: LienTransportResult | null; fields: CatalogField[]; cost: number; skipped: string | null } | null
+  /** One line per paid call made: the candidate (catalog) price + version beside the actual charge the transport reported. */
+  charges: Array<{ provider: ScorecardProvider; fields: CatalogField[]; candidateUnitUsd: number | null; priceVersion: string; actualChargeUsd: number; idempotencyKey: string }>
+  /** A call whose outcome is unknown (a timeout) — reconciled with the provider before any retry, never re-sent blind. */
+  outcomeUnknown: string[]
+  tenantSummary: ReturnType<typeof tenantSafeArbitrationSummary>
+}
+
+/**
+ * THE FIELD-LEVEL LIEN-STATUS LEG (wave 158, lane 158C) — "the capability BatchData had", now decided per field. The drain's
+ * property-dataset step (lib/lead-pipeline/enrichment-orchestrator.ts Step 6f) calls it with the fields the row still lacks:
+ *   · each field → decideFieldProvider (catalog, license, activation, the ONE BatchData gate's verdict, health, cost per usable);
+ *   · the fields Versium wins → ONE Versium `financial` append (appendVersiumMortgageFacts) through runPaidEgress under a
+ *     deterministic key (tenant + provider + purpose + normalised subject + 30-day window) — bought at most once per window;
+ *   · the fields BatchData wins → ONE property record through runPaidEgress under its own key, INCLUDED datasets only;
+ *   · a timeout is thrown into the paid-egress door, which settles it `unknown`: the next ask finds it and is NOT re-sent until
+ *     reconciled (never blind-repeated). A refused / in-flight / replayed claim buys nothing.
+ * Every booking carries the arbitration block (fields, candidate price + version, actual charge, per-usable cost, license, the
+ * fallbacks) on the EXISTING vendor ledger. Never throws.
+ */
+export async function runPropertyLienStatusLeg(
+  req: {
+    brokerageId: string | null
+    subjectTenantId?: string | null
+    entity: { type: "lead" | "contact"; id: string }
+    address: { line: string | null; address: string | null; city: string | null; state: string | null; zip: string | null }
+    owner?: { first?: string | null; last?: string | null } | null
+    missingFields: readonly CatalogField[]
+    purpose?: FieldPurpose
+    /** The ONE BatchData gate's verdict (resolveBatchDataAccess) — a refusal removes BatchData from every field's candidates. */
+    batchDataGate?: { allowed: boolean; reason: string } | null
+    systemSource: string
+    now?: Date
+  },
+  deps: {
+    versiumCall?: import("@/lib/external/versium-client").VersiumDemographicCall
+    batchDataEnrich?: (address: string, datasets: readonly string[]) => Promise<LienTransportResult>
+    egress?: typeof import("@/lib/vendor-governance/paid-egress").runPaidEgress
+    meter?: (m: import("@/lib/vendor-governance/meter-vendor").MeterVendorInput) => Promise<unknown>
+    contractedRights?: FieldArbitrationRequest["contractedRights"]
+    sampleProof?: FieldArbitrationRequest["sampleProof"]
+    heldAddOns?: FieldArbitrationRequest["heldAddOns"]
+    activation?: FieldArbitrationRequest["activation"]
+    health?: FieldArbitrationRequest["health"]
+    measured?: Partial<Record<CatalogField, FieldArbitrationRequest["measured"]>>
+    budgetAllowed?: boolean | null
+  } = {},
+): Promise<PropertyLienStatusLegResult> {
+  const purpose = req.purpose ?? "tenant_record_enrichment"
+  const refusedBy = req.batchDataGate && !req.batchDataGate.allowed ? { batchdata: req.batchDataGate.reason } : undefined
+  // This door can call Versium and BatchData only; a field another provider wins (RentCast's sale history for a transfer date) is
+  // answered by that provider's own door (lib/avm/provider-chain.ts requestPropertyFacts), so here it reads as outside the door.
+  const decisions = [...new Set(req.missingFields)].map((field) => decideFieldProvider({
+    field, purpose, requestTenantId: req.brokerageId, subjectTenantId: req.subjectTenantId, refusedBy, providers: LIEN_LEG_PROVIDERS,
+    contractedRights: deps.contractedRights, sampleProof: deps.sampleProof, heldAddOns: deps.heldAddOns ?? PROVIDER_HELD_ADD_ONS, activation: deps.activation, health: deps.health, measured: deps.measured?.[field], budgetAllowed: deps.budgetAllowed,
+  }))
+  const out: PropertyLienStatusLegResult = { decisions, versium: null, batchdata: null, charges: [], outcomeUnknown: [], tenantSummary: tenantSafeArbitrationSummary(decisions) }
+  const won = (p: ScorecardProvider) => decisions.filter((d) => d.outcome === "buy" && d.chosen?.provider === p)
+  if (!req.brokerageId) return out
+  const egress = deps.egress ?? (await import("@/lib/vendor-governance/paid-egress")).runPaidEgress
+  const meterFn = deps.meter ?? ((m: import("@/lib/vendor-governance/meter-vendor").MeterVendorInput) => import("@/lib/vendor-governance/meter-vendor").then((v) => v.meterVendorSpend(m)))
+  const { isTimeoutLike } = await import("@/lib/kernel/action-ledger")
+  const arbitrationOf = (ds: FieldArbitration[], extra: Record<string, unknown>) => ({
+    fields: ds.map((d) => d.field), provider: ds[0]?.chosen?.provider ?? null, purpose,
+    candidate_unit_usd: ds[0]?.chosen?.unitPriceUsd ?? null, price_version: ds[0]?.chosen?.priceVersion ?? null,
+    effective_cost_per_usable_usd: ds[0]?.chosen?.effectiveCostPerUsableUsd ?? null, cost_basis: ds[0]?.chosen?.costBasis ?? null,
+    license: ds[0]?.chosen?.license ?? null, license_basis: ds[0]?.chosen?.licenseBasis ?? null, provenance: ds[0]?.chosen?.provenance ?? null, fallbacks: [...new Set(ds.flatMap((d) => d.fallbacks))], ...extra,
+  })
+  const subject = { address: req.address.address ?? req.address.line ?? "", city: req.address.city ?? "", state: req.address.state ?? "", zip: req.address.zip ?? "" }
+  const settleNotRan = (provider: string, r: { reason: string; detail: string }): string => r.reason === "replay" ? "already_bought: this subject was bought inside its 30-day window — nothing charged twice"
+    : r.reason === "in_flight" ? (/unknown outcome/.test(r.detail) ? `outcome_unknown: an earlier ${provider} call for this subject timed out — reconcile it with the provider before any retry (never re-sent blind)` : "in_flight_elsewhere: another instance is buying this subject right now — nothing charged twice")
+    : r.reason === "budget_refused" ? `budget: ${r.detail}` : `ledger_refused: ${r.detail} — a paid call that cannot leave its receipt is not made`
+
+  // ── Versium: the mortgage / LTV fields it won ──
+  const vWon = won("versium")
+  if (vWon.length > 0) {
+    const key = paidLookupKey({ brokerageId: req.brokerageId, provider: "versium", purpose: "mortgage_facts", subject: { ...subject, first: req.owner?.first ?? "", last: req.owner?.last ?? "" }, windowDays: 30, now: req.now })
+    const estimate = Math.round((vWon[0].chosen?.unitPriceUsd ?? 0) * 100) / 100
+    try {
+      const flight = await chargedSingleFlight(key, () => egress({ brokerageId: req.brokerageId, vendor: "versium", usageType: "mortgage_facts", action: "enrichment.versium.mortgage_facts", estimatedCostUsd: estimate, idempotencyKey: key, book: "caller", subject: { type: req.entity.type, id: req.entity.id }, systemSource: req.systemSource, metadata: { arbitration: arbitrationOf(vWon, {}) } },
+        async () => await (await import("@/lib/external/versium-client")).appendVersiumMortgageFacts({ first: req.owner?.first ?? null, last: req.owner?.last ?? null, address: subject.address || null, city: req.address.city, state: req.address.state, zip: req.address.zip }, { call: deps.versiumCall }).then((x) => { if (x.error && isTimeoutLike(x.error)) throw new Error(x.error); return x }),
+        (x) => ({ ok: !x.skipped && !x.error, costUsd: x.cost })))
+      if (!flight.value.ran) { const why = settleNotRan("Versium", flight.value); if (why.startsWith("outcome_unknown")) out.outcomeUnknown.push(why); out.versium = { facts: null, matchLevel: null, fields: vWon.map((d) => d.field), cost: 0, skipped: why } }
+      else {
+        const r = flight.value.result
+        const usableFields = r.facts && r.matchLevel === "individual" ? vWon.map((d) => d.field).filter((f) => (f === "mortgage_original_amount" && r.facts!.mortgageOriginalAmount) || (f === "loan_to_value" && r.facts!.loanToValue) || (f === "mortgage_origination_date" && r.facts!.mortgageOriginationDate)) : []
+        const cost = flight.joined ? 0 : r.cost
+        if (cost > 0) {
+          await meterFn({ vendorName: "versium", usageType: "mortgage_facts", cost, brokerageId: req.brokerageId, idempotencyKey: key, systemSource: req.systemSource,
+            metadata: { capability: "property.enrich_facts", answered_by: r.facts ? "versium" : null, credits: r.credits, arbitration: arbitrationOf(vWon, { actual_charge_usd: cost, matched: !!r.facts, match_level: r.matchLevel, usableFields }) },
+            attribution: req.entity.type === "lead" ? { leadId: req.entity.id } : { contactId: req.entity.id } })
+          out.charges.push({ provider: "versium", fields: vWon.map((d) => d.field), candidateUnitUsd: vWon[0].chosen?.unitPriceUsd ?? null, priceVersion: vWon[0].chosen?.priceVersion ?? "", actualChargeUsd: cost, idempotencyKey: key })
+        }
+        out.versium = { facts: r.facts, matchLevel: r.matchLevel, fields: vWon.map((d) => d.field), cost, skipped: r.skipped ?? (r.error ? `error: ${r.error}` : flight.joined ? "joined_in_flight" : null) }
+      }
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      const why = isTimeoutLike(msg) ? `outcome_unknown: the Versium call timed out (${msg}) — settled unknown on the action ledger; reconcile before any retry` : `error: ${msg}`
+      if (why.startsWith("outcome_unknown")) out.outcomeUnknown.push(why)
+      out.versium = { facts: null, matchLevel: null, fields: vWon.map((d) => d.field), cost: 0, skipped: why }
+    }
+  }
+
+  // ── BatchData: the fields it won (a unique verified source, licensed for this use) — one record, included datasets only ──
+  const bWon = won("batchdata")
+  if (bWon.length > 0) {
+    const line = req.address.line ?? [req.address.address, req.address.city, req.address.state, req.address.zip].filter(Boolean).join(", ")
+    const key = paidLookupKey({ brokerageId: req.brokerageId, provider: "batchdata", purpose: "property_lien_status", subject, windowDays: 30, now: req.now })
+    const datasets = [...BATCHDATA_INCLUDED_LIEN_DATASETS, ...((deps.heldAddOns ?? PROVIDER_HELD_ADD_ONS).batchdata ?? []).map((n) => BATCHDATA_ADD_ON_DATASET[n]).filter((d): d is string => !!d)]
+    const enrich = deps.batchDataEnrich ?? (async (a: string, ds: readonly string[]) => (await import("@/lib/external/batchdata-client")).enrichPropertyDatasetsBatchData(a, ds))
+    try {
+      const already = !deps.egress && await priorWindowReceiptCurrent(key, 30)
+      if (already) out.batchdata = { enrichment: null, fields: bWon.map((d) => d.field), cost: 0, skipped: "already_bought: bought in the previous key window and still inside 30 days — nothing charged twice" }
+      else {
+        const flight = await chargedSingleFlight(key, () => egress({ brokerageId: req.brokerageId, vendor: "batchdata", usageType: "property_enrichment", action: "enrichment.batchdata.property_lien_status", estimatedCostUsd: BATCHDATA_PROPERTY_SEARCH_RECORD_COST_USD, idempotencyKey: key, book: "caller", subject: { type: req.entity.type, id: req.entity.id }, systemSource: req.systemSource, metadata: { arbitration: arbitrationOf(bWon, { datasets }) } },
+          async () => { const r = await enrich(line, datasets); if (!r.ok && isTimeoutLike(r.error)) throw new Error(r.error ?? "timeout"); return r },
+          (x) => ({ ok: x.ok, costUsd: x.cost, error: x.error ?? null })))
+        if (!flight.value.ran) { const why = settleNotRan("BatchData", flight.value); if (why.startsWith("outcome_unknown")) out.outcomeUnknown.push(why); out.batchdata = { enrichment: null, fields: bWon.map((d) => d.field), cost: 0, skipped: why } }
+        else {
+          const r = flight.value.result
+          const cost = flight.joined || !r.ok ? 0 : r.cost
+          const usableFields = r.ok ? bWon.map((d) => d.field).filter((f) => (f === "foreclosure_status" && r.foreclosureStatus) || (f === "open_mortgage_balance" && r.mortgageBalance !== null) || (f === "equity_estimate" && r.equityPercent !== null)) : []
+          if (cost > 0) {
+            await meterFn({ vendorName: "batchdata", usageType: "property_enrichment", cost, brokerageId: req.brokerageId, idempotencyKey: key, systemSource: "property_enrichment",
+              metadata: { entityType: req.entity.type, entityId: req.entity.id, cost, arbitration: arbitrationOf(bWon, { actual_charge_usd: cost, matched: r.ok, usableFields, datasets }) },
+              attribution: req.entity.type === "lead" ? { leadId: req.entity.id } : { contactId: req.entity.id } })
+            out.charges.push({ provider: "batchdata", fields: bWon.map((d) => d.field), candidateUnitUsd: bWon[0].chosen?.unitPriceUsd ?? null, priceVersion: bWon[0].chosen?.priceVersion ?? "", actualChargeUsd: cost, idempotencyKey: key })
+          }
+          out.batchdata = { enrichment: r.ok ? r : null, fields: bWon.map((d) => d.field), cost, skipped: r.ok ? (flight.joined ? "joined_in_flight" : null) : `error: ${r.error ?? "no record"}` }
+        }
+      }
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      const why = isTimeoutLike(msg) ? `outcome_unknown: the BatchData call timed out (${msg}) — settled unknown on the action ledger; reconcile before any retry` : `error: ${msg}`
+      if (why.startsWith("outcome_unknown")) out.outcomeUnknown.push(why)
+      out.batchdata = { enrichment: null, fields: bWon.map((d) => d.field), cost: 0, skipped: why }
+    }
+  }
+  return out
+}
 
 // ═════════════════════════════════════════════════════════════════════════════
 // THE PRE-PULL WATERFALL (wave 156, lane 156G — directive 156G "Explicit pre-pull waterfall"). ONE pure decision over the ONE
