@@ -103,8 +103,11 @@ function twilioElevenLabsModelSuffix(modelId: string): string {
  * never a second literal) when an ElevenLabs API key is configured; Twilio-
  * native Google otherwise — the ONE runtime fallback, gated on reachability,
  * never a vendor preference.
+ *
+ * NOT EXPORTED (wave 158, integration): both call routes reach this through gatedPhoneVoiceAttrs below, which reads the voice
+ * owner's live consent first. An exported copy would let a route hand it a raw clone id and skip that gate.
  */
-export function conversationRelayTtsAttrs(
+function conversationRelayTtsAttrs(
   elevenlabsVoiceId: string | null | undefined,
   env: { ELEVENLABS_API_KEY?: string } = process.env as any,
 ): ConversationRelayTtsAttrs {

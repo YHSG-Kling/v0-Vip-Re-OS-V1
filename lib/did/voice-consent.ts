@@ -376,8 +376,11 @@ export function verifyProviderChallenge(e: ProviderChallengeEvidence, voiceId: s
   }
 }
 
-/** Withdraw every live consent for this voice. Counts what it changed: 0 rows means there was nothing live to withdraw. */
-export async function withdrawVoiceConsent(svc: Svc, a: { brokerageId: string; voiceId: string; revokedByUserId: string }): Promise<{ ok: true; withdrawn: number; ids?: string[] } | { ok: false; error: string }> {
+/** Withdraw every live consent for this voice. Counts what it changed: 0 rows means there was nothing live to withdraw.
+ *  NOT EXPORTED (wave 158, integration): the product's one withdrawal door is revokeClonedVoiceEverywhere below, which calls this
+ *  and then reaches the provider clone and every queued use. Until 158G the server action called this directly; an exported copy
+ *  would be a second door that withdraws the row and leaves the clone speaking. */
+async function withdrawVoiceConsent(svc: Svc, a: { brokerageId: string; voiceId: string; revokedByUserId: string }): Promise<{ ok: true; withdrawn: number; ids?: string[] } | { ok: false; error: string }> {
   const { data, error } = await svc
     .from("agent_voice_consents")
     .update({ revoked_at: new Date().toISOString(), revoked_by_user_id: a.revokedByUserId })
