@@ -488,13 +488,22 @@ export const listingApptPrepChain: WorkflowChain = {
           : []
         const chapters = offered.length ? offered : DEFAULT_CHAPTERS
 
+        // WAVE 158 (158E): THEM FIRST — the chapter writer is handed what THIS seller told us (seller-stated, no dollar figures).
+        let presentationContent = presentation.content
+        try {
+          const { readSellerIntakeFacts, sellerStatedFactLines } = await import("@/lib/cma/seller-upgrades")
+          const facts = await readSellerIntakeFacts({ brokerageId: ctx.brokerageId, contactId: ctx.contactId ?? null, listingId: typeof ctx.metadata.listing_id === "string" ? ctx.metadata.listing_id : null })
+          const lines = sellerStatedFactLines(facts)
+          if (lines.length && typeof presentationContent === "string") presentationContent = `${presentationContent}\n\nWhat the seller told us (open each chapter with one of these where it fits; never put a dollar figure on an upgrade):\n${lines.map((l) => `• ${l}`).join("\n")}`
+        } catch (e) { console.error(`[listing-appt-prep] seller facts for chapter scripts unreadable: ${(e as Error).message}`) }
+
         const result = await activeExecutors.generateChapterVideos({
           brokerageId: ctx.brokerageId,
           agentUserId: ctx.agentUserId ?? null,
           contactId: ctx.contactId ?? null,
           presentationId: presentation.presentationId,
           chapters,
-          presentationContent: presentation.content,
+          presentationContent,
           propertyData: ctx.metadata.property_data,
         })
 

@@ -168,10 +168,19 @@ export async function renderSectionsForPresentation(
 
   const { data: pres } = await supabase
     .from("listing_presentations")
-    .select("brokerage_id, agent_user_id, property_address")
+    .select("brokerage_id, agent_user_id, property_address, contact_id")
     .eq("id", presentationId)
     .maybeSingle()
   if (!pres?.brokerage_id) return { rendered, skipped, refused, refusals }
+
+  // WAVE 158 (158E): THEM FIRST — the chapters open with what THIS seller told us at intake (the ONE read of their facts).
+  let seller: import("./section-narration").NarrationSellerFacts | null = null
+  if ((pres as { contact_id?: string | null }).contact_id) {
+    const { readSellerIntakeFacts, sellerChapterFacts } = await import("@/lib/cma/seller-upgrades")
+    const facts = await readSellerIntakeFacts({ brokerageId: pres.brokerage_id as string, contactId: (pres as { contact_id: string }).contact_id }, supabase)
+    for (const u of facts.unreadable) console.error(`[section-render] seller facts for ${presentationId} unreadable: ${u}`)
+    seller = sellerChapterFacts(facts)
+  }
 
   // Resolve the agent's display name + their own "take" (for the narration).
   let agentName = "Your Agent"
@@ -252,6 +261,7 @@ export async function renderSectionsForPresentation(
       agentName,
       areaName,
       agentTake,
+      seller,
       marketingSystem: marketing.text,
       // ── WHO IS ON THE HOOK, AND WHAT THE ESCALATION FILES UNDER ───────────
       // §5's other half. A HARD fair-housing hit in a script destined for the

@@ -541,7 +541,8 @@ export function sellerPrepRecommendations(facts: Pick<SellerIntakeFacts, "answer
  */
 export function sellerChapterFacts(facts: Pick<SellerIntakeFacts, "answers" | "upgrades" | "upgradesBasis">): {
   strengths: string | null; worry: string | null; goal: string | null; timing: string | null; nextHome: string | null
-  upgrades: string[]; prefersPrint: boolean
+  /** Seller-stated upgrades; [] ONLY when they told us they made none; null when they have not answered. */
+  upgrades: string[] | null; prefersPrint: boolean
 } {
   const a = facts.answers ?? {}
   const t = (k: SellerIntakeQuestionKey) => (typeof a[k]?.value === "string" ? String(a[k]!.value) : null)
@@ -549,6 +550,6 @@ export function sellerChapterFacts(facts: Pick<SellerIntakeFacts, "answers" | "u
   return {
     strengths: t("home_strengths"), worry: t("biggest_worry"), goal: t("sale_goals"),
     timing: t("preferred_timing"), nextHome: t("next_home_secured"),
-    upgrades: facts.upgrades.map((u) => u.description), prefersPrint: d?.format === "print",
+    upgrades: facts.upgradesBasis === "not_answered" ? null : facts.upgrades.map((u) => u.description), prefersPrint: d?.format === "print",
   }
 }
