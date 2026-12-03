@@ -405,6 +405,8 @@ export function RecruitingLandingClient({ brokerage, referringAgent }: Props) {
                   <p className="text-[10px] text-muted-foreground text-center">
                     Your information is only shared with {brokerage.name}. We never share recruit data with third parties.
                   </p>
+                  {/* WAVE 158 (158J): the notice at collection. */}
+                  <p className="text-[10px] text-muted-foreground text-center"><a href="/privacy/request#notice" className="underline underline-offset-2" data-privacy-notice-link="recruiting">Privacy notice and requests</a></p>
                 </form>
               </CardContent>
             </Card>

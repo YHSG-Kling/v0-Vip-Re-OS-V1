@@ -20,6 +20,13 @@
 
 import { createHash } from 'node:crypto'
 import { createServiceClient } from '@/lib/supabase/service'
+import {
+  CONSENT_WORDING_HELD_LABEL,
+  consentWordingActivation,
+  consentWordingEntry,
+  type ConsentWordingActivation,
+  type ConsentWordingApprovalRow,
+} from '@/lib/kernel/compliance/consent-component'
 
 // ─── THE SCOPE VOCABULARY (one spelling each, CLAUDE.md §6; m889 CHECKs hold the database to the same lists) ─────────────
 
@@ -368,6 +375,10 @@ export interface ConsentScopeRow {
   channels?: string[] | null
   created_at: string | null
   consent_source?: string | null
+  /** Wave 158 (158J) readback: the wording the person saw, its version label (`c15:…:<door>`) and its hash. */
+  consent_text?: string | null
+  consent_text_version?: string | null
+  consent_text_hash?: string | null
 }
 
 export interface ConsentScope {
@@ -426,7 +437,16 @@ export function answerConsentQuestion(scope: ConsentScope, question: { channel: 
 }
 
 /** The contact columns that withdraw a channel whatever a consent row says (live columns, scripts/schema-snapshot.ts). */
-const OPT_OUT_COLUMNS = 'sms_opt_out, sms_unsubscribed, phone_opt_out, call_stop_flag, dnc_status, email_opt_out, email_unsubscribed, direct_mail_opt_out'
+const OPT_OUT_COLUMNS = 'sms_opt_out, sms_unsubscribed, phone_opt_out, call_stop_flag, dnc_status, email_opt_out, email_unsubscribed, direct_mail_opt_out, opt_out_channels'
+
+/**
+ * Wave 158 (158J): contacts.opt_out_channels — the list lib/lead-intent/lead-opt-out.ts writes (and carries from a lead onto its
+ * contact) — withdraws the channels it names, and `all` (the global opt-out the visitor resolver already honours) withdraws every
+ * channel at once. One reading of the column, here; the flags above keep their own meaning.
+ */
+const OPT_OUT_CHANNEL_SPELLINGS: Readonly<Record<string, readonly ConsentChannel[]>> = {
+  all: CONSENT_CHANNELS, email: ['email'], sms: ['sms'], text: ['sms'], phone: ['voice'], voice: ['voice'], call: ['voice'], direct_mail: ['direct_mail'], mail: ['direct_mail'],
+}
 
 /** Read one contact's consent scope in its tenant. Never throws; a refused core read is `error`, never an empty scope. */
 export async function consentScopeFor(svc: ConsentClient, target: { brokerageId: string; contactId: string }): Promise<ConsentScope> {
@@ -442,6 +462,11 @@ export async function consentScopeFor(svc: ConsentClient, target: { brokerageId:
     if (row.phone_opt_out === true || row.call_stop_flag === true || row.dnc_status === true) optedOut.push('voice')
     if (row.email_opt_out === true || row.email_unsubscribed === true) optedOut.push('email')
     if (row.direct_mail_opt_out === true) optedOut.push('direct_mail')
+    if (Array.isArray(row.opt_out_channels)) {
+      for (const spelling of row.opt_out_channels as unknown[]) {
+        for (const ch of OPT_OUT_CHANNEL_SPELLINGS[String(spelling ?? '').trim().toLowerCase()] ?? []) if (!optedOut.includes(ch)) optedOut.push(ch)
+      }
+    }
 
     // `*`, not a column list: before m889 is applied the scope columns are simply absent from the row (scopeReadable false) —
     // a named phantom column would be refused outright (42703) and read as "unreadable".
@@ -454,4 +479,142 @@ export async function consentScopeFor(svc: ConsentClient, target: { brokerageId:
   } catch (e) {
     return { ...empty, error: `threw: ${e instanceof Error ? e.message : String(e)}` }
   }
+}
+
+// ─── WAVE 158 (lane 158J) — THE PROMOTIONAL-CONTACT DECISION: THE RECORD AND THE PRIVACY ACCEPTANCE, READ TOGETHER ────────────
+//
+// Wave 157 open item #8: "no outbound gate reads privacy_acceptances". This is the ONE decision every automated promotional
+// text, call and email asks before it goes (lib/communication/tcpa-gate.ts for texts and calls, lib/providers/dispatch.ts for the
+// campaign text and campaign email), built on the scope reader above and the privacy reader
+// (lib/privacy/privacy-notice-evidence.ts privacyConsentState) — never a sibling of either.
+//
+// TWO HALVES, because a revocation and a missing grant are different facts:
+//   REVOCATION — applies to EVERY non-transactional text or call, whatever its purpose. The person told us to stop:
+//     · privacy `tcpa_consent` REVOKED (a withdrawal on privacy_acceptances) stops automated texts AND calls at once;
+//     · `opt_out_channels` containing `all` (the global opt-out) stops every channel at once, email included;
+//     · the newest consent row for the channel is a withdrawal, or a channel opt-out flag is set;
+//     · a store that cannot be read stops it (fail closed: nobody checked never reads as checked and fine).
+//   PURPOSE — applies to a send that SAYS it is promotional (purpose 'campaign'): a recorded consent naming the channel must
+//     cover the marketing purpose. A service-delivery box ("contact me about my request") never covers a campaign, and a
+//     representation agreement is never read as one (lib/kernel/compliance/active-representation.ts). A pre-scope (legacy) row or
+//     no row DEFERS to the express-written-consent flag the TCPA gate already requires — the record says nothing it did not record.
+//   ARTIFICIAL VOICE — a call in an AI or cloned voice is an "artificial voice" call (FCC 24-17). When the governing consent row
+//     for voice is a scoped row whose wording does not name an artificial or prerecorded voice, the AI call is refused: consent to
+//     a person's call is not consent to an AI's. (Whether "prerecorded" alone covers an AI voice is a counsel question — it is
+//     accepted here because the TCPA names the two together; the held draft `tcpa_express_written_consent` names both.)
+//
+// THE READBACK. Every decision carries the consent row it rested on, that row's wording VERSION and hash, and the privacy
+// acceptance's notice version (or `none` while nothing stands) — what the compliance log stores beside the send.
+
+export type PromotionalDecisionBasis =
+  | 'consent_record' | 'deferred_to_tcpa_flag' | 'privacy_consent_revoked' | 'all_channels_opted_out' | 'withdrawn' | 'channel_opt_out'
+  | 'purpose_not_covered' | 'artificial_voice_not_consented' | 'unreadable' | 'not_promotional'
+
+/** What the privacy store said, in the shape the decision needs (privacy-notice-evidence.ts PrivacyConsentState, narrowed). */
+export type PrivacyStanding =
+  | { state: 'consented'; consentId: string; version: string }
+  | { state: 'revoked'; consentId: string; revokedAt: string | null }
+  | { state: 'none' }
+  | { state: 'unreadable'; error: string }
+
+export interface PromotionalContactDecision {
+  allowed: boolean
+  basis: PromotionalDecisionBasis
+  reason: string
+  /** The consent row the decision rested on, and the wording version / hash that row recorded. */
+  consentEventId: string | null
+  consentTextVersion: string | null
+  consentTextHash: string | null
+  /** The privacy acceptance's standing for texts and calls (`tcpa_consent`) and its notice version when one stands. */
+  privacy: { state: PrivacyStanding['state']; version: string | null; consentId: string | null }
+}
+
+const ARTIFICIAL_VOICE_NAMED = /\bartificial\b|\bprerecorded\b|\bpre-recorded\b|\bai[- ]generated\b|\bai voice\b|\bcloned voice\b/i
+
+/** PURE — the decision over what was read. `promotional` false = only the REVOCATION half (and the artificial-voice rule) runs. */
+export function decidePromotionalContact(input: {
+  channel: ConsentChannel
+  purpose?: ConsentPurpose
+  promotional: boolean
+  artificialVoice?: boolean
+  scope: ConsentScope
+  privacy: PrivacyStanding
+}): PromotionalContactDecision {
+  const privacy = {
+    state: input.privacy.state,
+    version: input.privacy.state === 'consented' ? input.privacy.version : null,
+    consentId: input.privacy.state === 'consented' || input.privacy.state === 'revoked' ? input.privacy.consentId : null,
+  }
+  const out = (allowed: boolean, basis: PromotionalDecisionBasis, reason: string, row?: ConsentScopeRow | null): PromotionalContactDecision => ({
+    allowed, basis, reason, privacy,
+    consentEventId: row?.id ?? null, consentTextVersion: row?.consent_text_version ?? null, consentTextHash: row?.consent_text_hash ?? null,
+  })
+  const phoneChannel = input.channel === 'sms' || input.channel === 'voice'
+
+  // ── REVOCATION ──
+  if (input.scope.error) return out(false, 'unreadable', `the consent record could not be read (${input.scope.error}) — nothing is sent on an unread record`)
+  if (input.privacy.state === 'unreadable') return out(false, 'unreadable', `the privacy acceptance could not be read (${input.privacy.error}) — nothing is sent on an unread record`)
+  if (phoneChannel && input.privacy.state === 'revoked') return out(false, 'privacy_consent_revoked', `the person withdrew consent to texts and calls${input.privacy.revokedAt ? ` (${input.privacy.revokedAt})` : ''} — automated texts and calls stop on every line`)
+  if (CONSENT_CHANNELS.every((c) => input.scope.optedOut.includes(c))) return out(false, 'all_channels_opted_out', 'the person opted out of every channel')
+  if (input.scope.optedOut.includes(input.channel)) return out(false, 'channel_opt_out', `the person opted out of ${input.channel}`)
+  const answer = answerConsentQuestion(input.scope, { channel: input.channel, purpose: input.purpose ?? 'real_estate_services' })
+  const row = answer.consentEventId ? input.scope.rows.find((r) => r.id === answer.consentEventId) ?? null : null
+  if (answer.basis === 'withdrawn') return out(false, 'withdrawn', answer.reason, row)
+  if (answer.basis === 'unreadable') return out(false, 'unreadable', answer.reason)
+
+  // ── ARTIFICIAL VOICE (calls only) ──
+  if (input.artificialVoice === true && input.channel === 'voice') {
+    const governing = input.scope.rows.find((r) => r.consented !== false && canonicalConsentChannels(r.channels ?? []).includes('voice')) ?? null
+    if (governing && !ARTIFICIAL_VOICE_NAMED.test(String(governing.consent_text ?? ''))) {
+      return out(false, 'artificial_voice_not_consented', `consent ${governing.id} covers a call from a person; it does not name an artificial or AI voice, so an AI call is not covered — a person may call instead`, governing)
+    }
+  }
+
+  if (!input.promotional) return out(true, 'not_promotional', 'no withdrawal on record; this send is not promotional, so its purpose is not judged here', row)
+
+  // ── PURPOSE (promotional sends) ──
+  if (answer.basis === 'purpose_not_covered') return out(false, 'purpose_not_covered', answer.reason, row)
+  if (answer.allowed) return out(true, 'consent_record', answer.reason, row)
+  return out(true, 'deferred_to_tcpa_flag', `${answer.reason} — the express-written-consent flag decides`, row)
+}
+
+type PrivacyReader = (svc: ConsentClient, subject: { contactId: string; brokerageId: string }, policyType: string) => Promise<{ state: string; consentId?: string; version?: string; revokedAt?: string | null; error?: string }>
+
+/**
+ * THE READ + DECIDE, for one contact in one tenant. The tenant is the caller's verified one (the session's, or the contact row's
+ * own when the caller named the contact); this function never takes a tenant from a body. Never throws.
+ */
+export async function readPromotionalContactDecision(
+  svc: ConsentClient,
+  input: { brokerageId: string; contactId: string; channel: ConsentChannel; purpose?: ConsentPurpose; promotional: boolean; artificialVoice?: boolean },
+): Promise<PromotionalContactDecision> {
+  const scope = await consentScopeFor(svc, { brokerageId: input.brokerageId, contactId: input.contactId })
+  let privacy: PrivacyStanding
+  try {
+    const { privacyConsentState } = await import('@/lib/privacy/privacy-notice-evidence')
+    const p = await privacyConsentState(svc, { contactId: input.contactId, brokerageId: input.brokerageId }, 'tcpa_consent')
+    privacy = p.state === 'consented' ? { state: 'consented', consentId: p.consentId, version: p.version }
+      : p.state === 'revoked' ? { state: 'revoked', consentId: p.consentId, revokedAt: p.revokedAt }
+      : p.state === 'none' ? { state: 'none' }
+      : { state: 'unreadable', error: p.error }
+  } catch (e) {
+    privacy = { state: 'unreadable', error: e instanceof Error ? e.message : String(e) }
+  }
+  return decidePromotionalContact({ ...input, scope, privacy })
+}
+
+/**
+ * Wave 158 (158J): is THIS version of a stored consent wording active? Reads the owner's recorded approvals
+ * (platform_contract_templates, contract_type 'consent_wording', m1291) and asks the pure rule
+ * (consent-component.ts consentWordingActivation) with the server's sha-256. A refused read is HELD, never active.
+ */
+export async function resolveConsentWordingActivation(svc: ConsentClient, key: string): Promise<ConsentWordingActivation> {
+  const entry = consentWordingEntry(key)
+  const sha = (t: string) => createHash('sha256').update(t).digest('hex')
+  if (!entry || entry.template === null) return consentWordingActivation(entry, [], sha)
+  const { data, error } = await svc.from('platform_contract_templates')
+    .select('name, version_label, content_sha256, approval_status, is_active, approved_by, approved_at')
+    .eq('contract_type', 'consent_wording').eq('name', key)
+  if (error) return { state: 'held', key, version: entry.version, label: CONSENT_WORDING_HELD_LABEL, reason: `The approval record could not be read (${error.message}) — held.` }
+  return consentWordingActivation(entry, (data ?? []) as ConsentWordingApprovalRow[], sha)
 }

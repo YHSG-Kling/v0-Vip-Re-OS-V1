@@ -914,6 +914,19 @@ export async function dispatchEmail(params: DispatchEmailParams): Promise<Dispat
       }
     }
 
+    // ── WAVE 158 (158J) — A CAMPAIGN EMAIL READS THE RECORD'S WITHDRAWALS ───────────────────────────────────────────────
+    // The ONE promotional-contact decision (require-contact-consent.ts decidePromotionalContact), revocation half: a global
+    // opt-out (`opt_out_channels` 'all'), a withdrawn email consent, or an unreadable record stops a campaign email. Whether an
+    // email campaign also needs an affirmative opt-in is the owner's question (CAN-SPAM is an opt-out regime) — not decided here.
+    if (params.contactId && channelPurposeFor(params) === "campaign") {
+      const { readPromotionalContactDecision } = await import("@/lib/kernel/compliance/require-contact-consent")
+      const emailDecision = await readPromotionalContactDecision(supabase, { brokerageId: params.brokerageId, contactId: params.contactId, channel: "email", promotional: false })
+      if (!emailDecision.allowed) {
+        console.warn(`[Dispatch] campaign email blocked for ${recipientId}: ${emailDecision.basis}`)
+        return { success: false, providerKey: "consent_purpose_gate", error: `Outbound blocked: ${emailDecision.reason}` }
+      }
+    }
+
     // ── De-Conflict gate (over-touch suppression) ────────────────────────────
     const deferred = await deconflictGate({
       brokerageId:    params.brokerageId,

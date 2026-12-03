@@ -140,6 +140,8 @@ export function PublicInfoForm({ listingId }: Props) {
           "Send Message"
         )}
       </Button>
+      {/* WAVE 158 (158J): the notice at collection. This form still records NO consent — see docs/compliance/CAPTURE-SURFACE-INVENTORY.md. */}
+      <p className="text-xs text-muted-foreground"><a href="/privacy/request#notice" className="underline underline-offset-2" data-privacy-notice-link="listing_info_request">Privacy notice and requests</a></p>
     </form>
   )
 }
