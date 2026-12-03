@@ -6,7 +6,9 @@ import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { generateTextRouted as generateText } from "@/lib/ai/models"
 import { isValidUUID } from "@/lib/validations"
-import { sendVendorBookingConfirmation } from "@/lib/communications"
+// TOMBSTONE (wave 158, lane 158P): the lib/communications/index.ts barrel is deleted — this was its only importer, and it
+// pulled one name. The survivor is the defining module, lib/communications/vendor-communications.tsx.
+import { sendVendorBookingConfirmation } from "@/lib/communications/vendor-communications"
 // The full syndication lifecycle, not just the first push: publish, reconcile
 // changes, and WITHDRAW when the home is no longer being marketed.
 import { syncToPlatform, updatePlatformListing, removePlatformListing } from "@/lib/platform-sync"
