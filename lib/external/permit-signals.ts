@@ -542,6 +542,9 @@ export interface MatchOutcome {
   /** WAVE 156 (156I): permits whose own published status says the work will not happen (withdrawn / void / cancelled /
    *  revoked / denied / expired) — a superseded record is history, never a current signal. */
   skippedSuperseded: number
+  /** WAVE 158 (158B follow-up): the record ids of those superseded permits at a held address — the issuing authority REVOKED
+   *  the source, so whatever an earlier run derived from it is withdrawn (the permit cron → withdrawEvidenceDerivedSignals). */
+  supersededPermitIds: string[]
 }
 
 /**
@@ -608,6 +611,7 @@ export function matchPermitsToLeads(
   let skippedOutsideWindow = 0
   let skippedNoEventDate = 0
   let skippedSuperseded = 0
+  const supersededPermitIds: string[] = []
 
   for (const row of permits ?? []) {
     if (window) {
@@ -627,7 +631,7 @@ export function matchPermitsToLeads(
     // WAVE 156 (156I): a superseded permit (withdrawn / void / cancelled / revoked / denied / expired) is a contradicted fact —
     // it never reaches a lead or a contact, and it is counted, not silently dropped.
     const permitStatus = shape?.kind === "code_violations" ? null : readPermitStatus(row)
-    if (permitSupersededReason(permitStatus)) { skippedSuperseded++; continue }
+    if (permitSupersededReason(permitStatus)) { skippedSuperseded++; const sid = readPermitId(row); if (sid) supersededPermitIds.push(sid); continue }
     const description = readPermitDescription(row)
     const valuation = readPermitValuation(row)
     const status = shape?.kind === "code_violations" ? readViolationStatus(row) : null
@@ -655,7 +659,7 @@ export function matchPermitsToLeads(
       })
     }
   }
-  return { matches, skippedNoAddress, skippedNoLeadMatch, skippedOutsideWindow, skippedNoEventDate, skippedSuperseded }
+  return { matches, skippedNoAddress, skippedNoLeadMatch, skippedOutsideWindow, skippedNoEventDate, skippedSuperseded, supersededPermitIds }
 }
 
 /** The canonical signal_type this lane writes for a building permit. */
@@ -897,6 +901,8 @@ export interface PermitIngestResult {
   skippedNoEventDate: number
   /** WAVE 156 (156I): fetched permits whose own status says they were withdrawn / void / cancelled / revoked / denied / expired. */
   skippedSuperseded: number
+  /** WAVE 158 (158B follow-up): their record ids at a held address (capped at 200) — the caller withdraws what was derived. */
+  supersededPermitIds: string[]
   /** WAVE 156 (156I): queryable datasets NEVER queried because nobody recorded their license (zero provider calls). */
   datasetsSkippedRightsUnknown: number
   /** The rights refusals, by dataset, verbatim. */
@@ -986,6 +992,7 @@ export async function ingestPermitSignals(params: {
     skippedOutsideWindow: 0,
     skippedNoEventDate: 0,
     skippedSuperseded: 0,
+    supersededPermitIds: [],
     datasetsSkippedRightsUnknown: 0,
     rightsUnknownReasons: [],
     leadsMatchable: 0,
@@ -1230,6 +1237,7 @@ export async function ingestPermitSignals(params: {
     result.skippedOutsideWindow += outcome.skippedOutsideWindow
     result.skippedNoEventDate += outcome.skippedNoEventDate
     result.skippedSuperseded += outcome.skippedSuperseded
+    for (const id of outcome.supersededPermitIds) if (result.supersededPermitIds.length < 200 && !result.supersededPermitIds.includes(id)) result.supersededPermitIds.push(id)
     probe.matched = outcome.matches.length
 
     for (const match of outcome.matches) {
