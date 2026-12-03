@@ -510,6 +510,8 @@ of `research/PROVIDER-EVIDENCE.md`). "§8 Qn" names that file's question to send
 | Provider-side voice deletion | 158G | not called (no deletion endpoint confirmed by the vendor); a person's task is written | keep the task until the vendor documents deletion | a withdrawn voice may remain on the provider's side |
 | BatchData property data for AI / agent use | 158C | held until the §32 approval and a sample proof are recorded | keep held | — |
 | Versium mortgage facts: recorded vs modelled | 158C | treated as `modeled_or_unknown_provenance`, priced per record asked | keep until Versium answers §8 Q9 / Q11 | — |
+| The meeting's comparable-sales reel is stored in the public `video-assets` bucket | integration | the Meeting Kit's Open link is a public address of a video that shows comparable sale prices; this was already so before the wave | move presentation renders to a private bucket with signed links (a bucket policy for the owner, then a code change) | anyone holding the link can watch the reel |
+| Two enrollments of one presentation at the same instant could each queue a meeting reel | integration | the one-reel rule is a read before the insert, with no unique index behind it | add a partial unique index on the render table (owner accepts the migration) | one extra render, rarely |
 | Does the owner accept the five additive migrations the integrator applied on 2026-12-03 (m1201, m1202, m1241, m1261, m1291)? | integrator | applied and read back without the owner's prior approval, under CLAUDE.md §3 and the Wave 157 precedent (step 6) | accept after the owner's own re-read; each has its rollback in step 6 | until accepted, five schema changes are live on the integrator's word alone |
 
 ## Legal and licensing risk (severity × likelihood)
