@@ -221,7 +221,7 @@ function CardConfirmForm({ target, onDone, onCancel }: { target: ConfirmTarget; 
             id="confirm-subject-type"
             value={typePick}
             onChange={(e) => setTypePick(e.target.value as CardSubjectType | "")}
-            className="w-full min-h-[44px] rounded-md border border-border bg-background px-3 py-2 text-base focus:outline-none focus:ring-1 focus:ring-ring"
+            className="w-full min-h-touch rounded-md border border-border bg-background px-3 py-2 text-base focus:outline-none focus:ring-1 focus:ring-ring"
           >
             <option value="" disabled>Choose who this is…</option>
             {CONFIRM_TYPE_CHOICES.map((opt) => (
@@ -250,7 +250,7 @@ function CardConfirmForm({ target, onDone, onCancel }: { target: ConfirmTarget; 
                 value={values[f]}
                 onChange={(e) => setValues((p) => ({ ...p, [f]: e.target.value }))}
                 inputMode={f === "email" ? "email" : f === "phone" ? "tel" : f === "website" ? "url" : "text"}
-                className={`w-full min-h-[44px] rounded-md border bg-background px-3 py-2 text-base focus:outline-none focus:ring-1 focus:ring-ring ${low ? "border-amber-400" : "border-border"}`}
+                className={`w-full min-h-touch rounded-md border bg-background px-3 py-2 text-base focus:outline-none focus:ring-1 focus:ring-ring ${low ? "border-amber-400" : "border-border"}`}
               />
             </div>
           )
@@ -258,10 +258,10 @@ function CardConfirmForm({ target, onDone, onCancel }: { target: ConfirmTarget; 
       </div>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       <div className="flex flex-col sm:flex-row gap-2">
-        <button type="button" onClick={onCancel} disabled={submitting} className="min-h-[44px] flex-1 rounded-lg border border-border py-2 text-sm text-muted-foreground hover:bg-muted transition-colors disabled:opacity-60">
+        <button type="button" onClick={onCancel} disabled={submitting} className="min-h-touch flex-1 rounded-lg border border-border py-2 text-sm text-muted-foreground hover:bg-muted transition-colors disabled:opacity-60">
           Not now
         </button>
-        <button type="button" onClick={submit} disabled={submitting} className="min-h-[44px] flex-1 rounded-lg bg-foreground py-2 text-sm font-medium text-background hover:opacity-90 disabled:opacity-60 transition-opacity">
+        <button type="button" onClick={submit} disabled={submitting} className="min-h-touch flex-1 rounded-lg bg-foreground py-2 text-sm font-medium text-background hover:opacity-90 disabled:opacity-60 transition-opacity">
           {submitting ? "Saving…" : target.contactId ? "Apply correction" : "Confirm and file"}
         </button>
       </div>
@@ -566,7 +566,7 @@ export default function BusinessCardsPage() {
             id="card-subject-type"
             value={cardSubjectPick}
             onChange={(e) => setCardSubjectPick(e.target.value as PreScanChoice | "")}
-            className="w-full min-h-[44px] rounded-md border border-border bg-background px-3 py-2 text-base focus:outline-none focus:ring-1 focus:ring-ring"
+            className="w-full min-h-touch rounded-md border border-border bg-background px-3 py-2 text-base focus:outline-none focus:ring-1 focus:ring-ring"
             required
           >
             {PRE_SCAN_CHOICES.map((opt) => (
@@ -696,7 +696,7 @@ export default function BusinessCardsPage() {
                   is kept and noted). */}
               <button
                 type="button"
-                className="min-h-[44px] text-xs text-muted-foreground underline underline-offset-2"
+                className="min-h-touch text-xs text-muted-foreground underline underline-offset-2"
                 onClick={() => setConfirmTarget({ scanId: result.scanId, fields: result.extracted, fieldConfidence: result.fieldConfidence ?? {}, contactId: result.contactId, needsSubjectType: !!result.needsTypeConfirmation, suggestedSubjectType: result.suggestedSubjectType ?? null })}
               >
                 {result.needsConfirmation ? (result.needsTypeConfirmation ? "Pick the type and confirm" : "Confirm the fields") : "Report extraction error"}
@@ -773,7 +773,7 @@ export default function BusinessCardsPage() {
                           <button
                             type="button"
                             onClick={() => setConfirmTarget({ scanId: s.id, fields: s.extracted_data as Partial<Record<CardField, string>>, fieldConfidence: s.fieldConfidence, contactId: s.contact_id, needsSubjectType: s.needsTypeConfirmation, suggestedSubjectType: s.suggestedSubjectType })}
-                            className="min-h-[44px] text-xs bg-amber-100 text-amber-800 px-2 py-0.5 rounded font-medium underline underline-offset-2"
+                            className="min-h-touch text-xs bg-amber-100 text-amber-800 px-2 py-0.5 rounded font-medium underline underline-offset-2"
                           >
                             {s.needsTypeConfirmation ? "Needs its type — pick and confirm" : "Needs your confirmation — confirm"}
                           </button>

@@ -38,12 +38,12 @@ interface FormState {
 // a zoomed form is the single most common "the QR page is broken" report), and
 // 44 px minimum touch targets on every control.
 const INPUT_CLASS =
-  'w-full min-h-[44px] rounded-md border border-input bg-background px-3 py-2 text-base text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring'
+  'w-full min-h-touch rounded-md border border-input bg-background px-3 py-2 text-base text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring'
 
 function ContinueLink({ to, prominent }: { to: { href: string; label: string; external: boolean }; prominent: boolean }) {
   const cls = prominent
-    ? 'inline-flex min-h-[44px] w-full items-center justify-center rounded-md bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground hover:opacity-90 transition-opacity'
-    : 'inline-flex min-h-[44px] items-center text-sm font-medium text-primary underline underline-offset-4'
+    ? 'inline-flex min-h-touch w-full items-center justify-center rounded-md bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground hover:opacity-90 transition-opacity'
+    : 'inline-flex min-h-touch items-center text-sm font-medium text-primary underline underline-offset-4'
   return to.external ? (
     <a href={to.href} className={cls} target="_blank" rel="noopener noreferrer">
       {to.label}
@@ -277,7 +277,7 @@ export default function QRLandingClient({
           <button
             type="submit"
             disabled={isPending}
-            className="w-full min-h-[44px] rounded-md bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50 transition-opacity"
+            className="w-full min-h-touch rounded-md bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50 transition-opacity"
           >
             {isPending ? 'Submitting...' : 'Get in Touch'}
           </button>
