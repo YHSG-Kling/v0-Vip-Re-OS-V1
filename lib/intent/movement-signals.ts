@@ -174,6 +174,9 @@ export interface MovementSignalRecord extends Required<Pick<MovementSignalInput,
   knownDeadline: { kind: KnownDeadlineKind; at: string } | null
   statedTimeline: string | null
   idempotencyKey: string
+  /** WAVE 158 (158B): set only when the C19 ceiling capped the evidence to `unknown` — the reference it came from, kept for the
+   *  envelope's provenance (never for confidence: a capped record still reads `unknown`). */
+  provenanceReference?: { kind: string; id: string; url: string | null; retrievedAt: string } | null
   /** Chosen by the manager / arbiter (decideMovementNextAction) — never by the source. */
   nextAction: null
   outcome: null
@@ -1020,6 +1023,9 @@ export async function recordMovementSignal(svc: Svc, input: MovementSignalInput 
     // An unreadable m918 log keeps the dated CODE contract (it never upgrades anything) — and the record's ledger row SAYS so, so an
     // unread drift overlay never renders as "checked and fine".
     let datasetCeilingNote: { dataset_key: string | null; status: string; blind_spot: string } | null = null
+    // WAVE 158 (158B): a capped record loses its CONFIDENCE, never its PROVENANCE — the envelope keeps where it came from, so a
+    // dispute / correction / revoked source can still find and withdraw it (withdrawEvidenceDerivedSignals).
+    let cappedReference: MovementSignalRecord["provenanceReference"] = null
     if (DATASET_BACKED_SOURCES.has(built.record.sourceKey) && (built.record.confidence === "verified" || built.record.confidence === "reported")) {
       const { datasetCeilingWithObservations } = await import("@/lib/intent/dataset-verification")
       const ceiling = await datasetCeilingWithObservations(svc, built.record.datasetKey, nowAt)
@@ -1027,11 +1033,13 @@ export async function recordMovementSignal(svc: Svc, input: MovementSignalInput 
       if (ceiling.ceiling !== "verified") {
         if (INTIMATE_RELEVANCE.has(built.record.eventRelevance)) return { status: "refused", code: "dataset_unverified", reason: `${built.record.datasetKey ?? "no dataset named"} is ${ceiling.status} in the market registry — an intimate topic is never stored on unverified evidence (${ceiling.reason})` }
         const ev = built.record.evidence
+        if (ev.confidence === "verified" || ev.confidence === "reported") cappedReference = { kind: ev.reference.kind, id: ev.reference.id, url: ev.reference.url ?? null, retrievedAt: ev.reference.retrievedAt }
         built = buildMovementSignal({ ...fields, evidence: { confidence: "unknown", reason: `capped at unknown: dataset ${built.record.datasetKey ?? "(none named)"} is ${ceiling.status} in the market registry (C19) — ${ceiling.reason}`.slice(0, 600), summary: ev.summary, ...(ev.fields ? { fields: ev.fields } : {}) } })
         if (!built.ok) return { status: "refused", code: built.code, reason: built.reason }
       }
     }
-    const r: MovementSignalRecord = "idempotencyKey" in input ? { ...built.record, idempotencyKey: input.idempotencyKey } : built.record
+    const keyed: MovementSignalRecord = "idempotencyKey" in input ? { ...built.record, idempotencyKey: input.idempotencyKey } : built.record
+    const r: MovementSignalRecord = cappedReference ? { ...keyed, provenanceReference: cappedReference } : keyed
     // ── C20: THE CHRONOLOGY (m919). A life-event record takes its place in the subject's life-event history: the same event observed
     //    again keeps its sequence (another observation, never a second event); a new event continues the sequence and SUPERSEDES the
     //    latest earlier row of the same event or of an event its vocabulary entry supersedes. An unreadable history refuses (the next
@@ -1808,7 +1816,7 @@ const isoPlusDays = (iso: string, days: number): string => new Date((Date.parse(
  *  only what the outreach posture requires; the send path's own consent gate decides. */
 export function signalEnvelopeFor(r: MovementSignalRecord): SignalEnvelope {
   const scope = signalScopeOfSubject(r.subject.type)
-  const ref = r.evidence.confidence === "verified" || r.evidence.confidence === "reported" ? r.evidence.reference : null
+  const ref = r.evidence.confidence === "verified" || r.evidence.confidence === "reported" ? r.evidence.reference : (r.provenanceReference ?? null)
   const statement = r.sourceKind === "public_post" || (r.evidence.confidence === "reported" && r.evidence.reportedBy === "self")
   const freshDays = statement ? SIGNAL_FRESHNESS_DAYS.first_person_statement : r.sourceKind === "property_public_record" ? SIGNAL_FRESHNESS_DAYS.permit_record : SIGNAL_FRESHNESS_DAYS.market_data
   return {
@@ -2119,11 +2127,13 @@ export async function withdrawEvidenceDerivedSignals(
   const people = new Map<string, { type: "contact" | "lead"; id: string }>()
   try {
     // 1 · the movement records derived from the evidence (person subjects only; the property record stays).
-    const { data: mrows, error: mErr } = await svc.from("movement_signals").select("id, subject_type, contact_id, lead_id, evidence, outcome").eq("brokerage_id", a.brokerageId).is("outcome", null).limit(2000)
+    const { data: mrows, error: mErr } = await svc.from("movement_signals").select("id, subject_type, contact_id, lead_id, evidence, data_rights, outcome").eq("brokerage_id", a.brokerageId).is("outcome", null).limit(2000)
     if (mErr) out.errors.push(`movement records unreadable: ${mErr.message}`)
-    for (const row of (mrows ?? []) as Array<{ id: string; subject_type: string; contact_id: string | null; lead_id: string | null; evidence: { reference?: { id?: string } } | null }>) {
+    for (const row of (mrows ?? []) as Array<{ id: string; subject_type: string; contact_id: string | null; lead_id: string | null; evidence: { reference?: { id?: string } } | null; data_rights: { envelope?: { provenance?: { reference?: string | null } } } | null }>) {
       if (row.subject_type !== "contact" && row.subject_type !== "lead") continue
-      if (String(row.evidence?.reference?.id ?? "") !== ref) continue
+      // The evidence's own reference, or — for a record the C19 ceiling capped to unknown — the envelope's provenance ("kind:id").
+      const provenance = String(row.data_rights?.envelope?.provenance?.reference ?? "")
+      if (String(row.evidence?.reference?.id ?? "") !== ref && !provenance.endsWith(`:${ref}`)) continue
       const outcome: MovementOutcome = a.control === "revoke_source" ? "opted_out" : "false_positive"
       const r = await recordMovementOutcome(svc, { brokerageId: a.brokerageId, signalId: row.id, outcome, evidence: { withdrawn: true, control: a.control, reason: a.reason.trim().slice(0, 300), evidence_ref: ref }, actor: a.actor, now }, deps)
       if (r.status === "recorded") { out.movementWithdrawn++; evidenceIds.add(row.id) } else out.errors.push(`${row.id}: ${r.reason}`)
