@@ -1137,6 +1137,7 @@ async function enrichWithPeopleData(fields: {
   const enrichmentResult = skipPeopleData || versiumAnswered || pdlUnlicensed
     ? { data: null }
     : await skipTraceWithPeopleData({
+        capability: 'owner_contact', // wave 157 (157K, D04): the contact-point failover — redundant (Versium)
         name:  [fields.first_name, fields.last_name].filter(Boolean).join(' ') || undefined,
         phone: fields.phone   || undefined,
         email: fields.email   || undefined,

@@ -330,17 +330,26 @@ export async function reassignContactAction(input: {
   // one extra job is proving the target agent is in the caller's tenant, and
   // this action already proved exactly that above ("Target agent not found in
   // this brokerage" / "Target agent is not active") before moving anything.
+  // WAVE 157 (lane 157R.2, owner ruling D23 — "evidence-backed lifecycle awards governed by a deterministic, replay-safe rule"):
+  // the award was the ADDITIVE awardAgentPoints, so moving one contact A → B → A → B paid B twice for the same client, and any
+  // re-move farmed points. It is now ONCE per (receiving agent, contact) for life — awardAgentPointsOnce keyed on the contact
+  // (public.award_agent_points_once, m968): the first time an agent receives a client earns; a re-move of the same client to the
+  // same agent earns nothing new. A wrong award is reversed only through the authorized correction door (app/actions/gamification.ts
+  // correctAgentPoints, `reversesAwardId`).
   try {
-    const { awardAgentPoints, POINT_VALUES } = await import("@/lib/gamification/award-points")
-    const awarded = await awardAgentPoints(svc, {
+    const { awardAgentPointsOnce, POINT_VALUES } = await import("@/lib/gamification/award-points")
+    const awarded = await awardAgentPointsOnce(svc, {
       agentId:       input.toAgentId,
       points:        POINT_VALUES.CONTACT_ASSIGNED,
       reason:        "CONTACT_ASSIGNED",
       referenceType: "contact",
       referenceId:   input.contactId,
+      once:          { referenceId: input.contactId },
     })
     if (!awarded.ok) {
       console.error("[reassignContact] CONTACT_ASSIGNED points award refused — the contact DID move; only the award is missing:", awarded.error)
+    } else if ("alreadyAwarded" in awarded) {
+      // This agent already received this client once — the re-move is recorded above; it earns nothing new.
     } else {
       // Badges are threshold-awarded against the total the database now holds,
       // never against locally-recomputed arithmetic.

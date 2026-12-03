@@ -59,6 +59,9 @@ export interface BrandContext {
    *  null when the sender is brokerage-direct. */
   teamId?:       string | null
   teamName?:     string | null
+  /** The office the piece speaks for (lane 158K): its id and DBA / legal name, read under this tenant only. */
+  officeId?:     string | null
+  officeName?:   string | null
   /** Agent identity for the per-piece signature/license line. */
   agentUserId?:  string | null
   agentName?:    string | null
@@ -96,9 +99,9 @@ export interface BrandContext {
    *  admin "why does this piece look like this?" diagnostic. */
   source: {
     logo:    "agent" | "team" | "brokerage" | "default"
-    color:   "team" | "brokerage" | "default"
-    tagline: "agent" | "team" | "brokerage" | "none"
-    license: "agent" | "brokerage" | "none"
+    color:   "team" | "office" | "brokerage" | "default"
+    tagline: "agent" | "team" | "office" | "brokerage" | "none"
+    license: "agent" | "office" | "brokerage" | "none"
   }
 }
 
@@ -119,7 +122,32 @@ export interface ResolveBrandArgs {
   /** Set when an agent is signing the piece. Pulls license + photo +
    *  personal phone for the signature/footer. */
   agentUserId?: string | null
+  /** The OFFICE the piece speaks for (locations.id). Omitted → the signing agent's own office (users.location_id, then
+   *  agents.location_id — pickUserOffice's precedence). Always read under `brokerageId`: another tenant's office is never used. */
+  locationId?: string | null
 }
+
+/**
+ * WAVE 158 · LANE 158K (T57 — owner, 2026-12-03: "owners should be tenant wide and brokers should be per location").
+ *
+ * THE OFFICE TIER. A multi-office tenant's offices each carry their own legal identity (locations.legal_name / dba,
+ * license_number / license_state, brand_overrides — m957, C34). Before this, the one brand cascade skipped the office
+ * entirely, so every office of a tenant printed the TENANT's License # and name in shared chrome, e-mail footers and
+ * PDFs — the only office-aware copy was a private overlay inside lib/market-reports/producer.ts (applyOfficeBrand). The
+ * office now sits between the team and the brokerage:
+ *   displayName   team > office DBA > office legal name > brokerage
+ *   licenseLine   agent's License # (the responsible licensee) — else the OFFICE's — else the brokerage's
+ *   primaryColor  team > office brand_overrides.primary_color > brokerage
+ *   tagline       agent motto > team > office brand_overrides.tagline > brokerage
+ * brokerageName stays the tenant of record (Fair Housing names it).
+ *
+ * TENANT PINS. The team, agent, voice-profile and office reads all carry `brokerage_id = args.brokerageId`. Before this the
+ * team and agent reads were keyed on their id alone, so a team id or agent user id from ANOTHER tenant (a stale row, a
+ * mis-stamped job) put that tenant's logo, colour and License # on this tenant's piece. A row outside the tenant now reads
+ * as absent and the cascade falls through to this tenant's own brand.
+ */
+const OFFICE_BRAND_COLUMNS = "id, name, legal_name, dba, license_number, license_state, brand_overrides, status"
+const brandStr = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null)
 
 // TOMBSTONE (orphan doctrine §1.1, 2026-09-03, wave 26 lane L3):
 // `lib/branding/resolve-brokerage-brand.ts` — `resolveBrokerageBrandContext(brokerageId)`
@@ -154,12 +182,14 @@ export async function resolveBrandContext(args: ResolveBrandArgs): Promise<Brand
       ? svc.from("teams")
           .select("name, logo_url, primary_color, accent_color, website, phone, tagline")
           .eq("id", args.teamId)
+          .eq("brokerage_id", args.brokerageId)
           .maybeSingle()
       : Promise.resolve({ data: null }),
     args.agentUserId
       ? svc.from("agents")
-          .select("id, phone_office, phone_mobile, photo_url, license_number, license_state, users(first_name, last_name)")
+          .select("id, phone_office, phone_mobile, photo_url, license_number, license_state, location_id, users(first_name, last_name, location_id)")
           .eq("user_id", args.agentUserId)
+          .eq("brokerage_id", args.brokerageId)
           .maybeSingle()
       : Promise.resolve({ data: null }),
   ])
@@ -179,6 +209,19 @@ export async function resolveBrandContext(args: ResolveBrandArgs): Promise<Brand
     const { data: vp, error: vpErr } = await svc.from("brand_voice_profile").select("tagline").eq("agent_id", agentId).eq("brokerage_id", args.brokerageId).maybeSingle()
     if (vpErr) readErrors.push(`brand_voice_profile: ${vpErr.message}`)
     agentMotto = ((vp as { tagline?: string | null } | null)?.tagline ?? "").trim() || null
+  }
+  // The office: named by the caller, else the signing agent's own (the person's office first, then the agent row's).
+  const agentOffice = agentR.data as { location_id?: string | null; users?: { location_id?: string | null } | null } | null
+  const officeId = brandStr(args.locationId) ?? brandStr(agentOffice?.users?.location_id) ?? brandStr(agentOffice?.location_id)
+  // A NAMED row type (wave 158 integration): the cast below used `typeof office`, which right after `= null` is the narrowed
+  // type `null` — so the type-checker saw every office read below as a read of `never`.
+  type OfficeBrandRow = { name?: string | null; legal_name?: string | null; dba?: string | null; license_number?: string | null; license_state?: string | null; brand_overrides?: Record<string, unknown> | null; status?: string | null }
+  let office: OfficeBrandRow | null = null
+  if (officeId) {
+    const { data: o, error: oErr } = await svc.from("locations").select(OFFICE_BRAND_COLUMNS).eq("id", officeId).eq("brokerage_id", args.brokerageId).maybeSingle()
+    if (oErr) readErrors.push(`locations: ${oErr.message}`)
+    office = (o as OfficeBrandRow | null) ?? null
+    if (office && (office.status ?? "active") !== "active") office = null
   }
   if (readErrors.length) console.error(`[brand-context] ${args.brokerageId}: brand read(s) refused — tiers fell through: ${readErrors.join("; ")}`)
 
@@ -232,17 +275,21 @@ export async function resolveBrandContext(args: ResolveBrandArgs): Promise<Brand
   const logoUrl   = team?.logo_url?.trim() || brokerageLogo || null
   const logoSrc   = (team?.logo_url ? "team" : (brokerageLogo ? "brokerage" : "default")) as BrandContext["source"]["logo"]
 
-  const primaryColor   = team?.primary_color?.trim() || brokeragePrimary || DEFAULT_PRIMARY_COLOR
+  const officeOverrides = (office?.brand_overrides ?? {}) as Record<string, unknown>
+  const officePrimary  = brandStr(officeOverrides.primary_color) ?? brandStr(officeOverrides.primaryColor)
+  const officeTagline  = brandStr(officeOverrides.tagline)
+  const officeName     = office ? (brandStr(office.dba) ?? brandStr(office.legal_name)) : null
+  const primaryColor   = team?.primary_color?.trim() || officePrimary || brokeragePrimary || DEFAULT_PRIMARY_COLOR
   const secondaryColor = gs.secondary_color?.trim() || DEFAULT_SECONDARY_COLOR
   const accentColor    = team?.accent_color?.trim()  || bs.accent_color?.trim()  || DEFAULT_ACCENT_COLOR
   const fontFamily     = gs.font_family?.trim() || null
-  const colorSrc       = (team?.primary_color ? "team" : (brokeragePrimary ? "brokerage" : "default")) as BrandContext["source"]["color"]
+  const colorSrc       = (team?.primary_color ? "team" : officePrimary ? "office" : (brokeragePrimary ? "brokerage" : "default")) as BrandContext["source"]["color"]
 
   const websiteWordmark = stripScheme(team?.website ?? bs.website_url ?? b.website ?? null)
   const phone           = (agent?.phone_office ?? team?.phone ?? b.phone ?? "").trim() || null
   // Tagline/motto: the agent's personal motto wins (solo), then team, then brokerage.
-  const tagline         = agentMotto ?? team?.tagline?.trim() ?? bs.tagline?.trim() ?? null
-  const taglineSrc      = (agentMotto ? "agent" : (team?.tagline ? "team" : (bs.tagline ? "brokerage" : "none"))) as BrandContext["source"]["tagline"]
+  const tagline         = agentMotto ?? (team?.tagline?.trim() || null) ?? officeTagline ?? bs.tagline?.trim() ?? null
+  const taglineSrc      = (agentMotto ? "agent" : (team?.tagline?.trim() ? "team" : officeTagline ? "office" : (bs.tagline ? "brokerage" : "none"))) as BrandContext["source"]["tagline"]
 
   // License: AGENT's license is what state law requires on direct
   // mail (the agent is the responsible licensee). Falls back to the
@@ -253,18 +300,23 @@ export async function resolveBrandContext(args: ResolveBrandArgs): Promise<Brand
   if (agent?.license_number && agent?.license_state) {
     licenseLine = `${agent.license_state.toUpperCase()} License # ${agent.license_number}`
     licenseSrc  = "agent"
+  } else if (brandStr(office?.license_number) && brandStr(office?.license_state)) {
+    licenseLine = `${String(office!.license_state).trim().toUpperCase()} License # ${String(office!.license_number).trim()}`
+    licenseSrc  = "office"
   } else if (b.license_number && b.license_state) {
     licenseLine = `${b.license_state.toUpperCase()} License # ${b.license_number}`
     licenseSrc  = "brokerage"
   }
 
-  const displayName = teamName ?? brokerageName
+  const displayName = teamName ?? officeName ?? brokerageName
 
   return {
     brokerageId:   args.brokerageId,
     brokerageName,
     teamId:        args.teamId ?? null,
     teamName,
+    officeId:      office ? officeId : null,
+    officeName,
     agentUserId:   args.agentUserId ?? null,
     agentName,
     agentTitle:    null,  // future: agents.title column or per-piece override

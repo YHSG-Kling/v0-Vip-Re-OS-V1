@@ -592,6 +592,13 @@ async function round6Driven(): Promise<void> {
     const ghost = await safe(() => asst.completeSuggestion(randomUUID()))
     check("NEGATIVE completeSuggestion: an id that matches no row is NOT a success (the count is read) and its receipt settles failed",
       (ghost.v as any)?.success === false && ledger().length === 1 && ledger()[0].status === "failed")
+    // The ghost id above is minted per run. While the ledger's timeout rule matched a bare `504`, an id containing those digits made
+    // the refusal ("No suggestion <id> is visible…") read as a provider timeout and the receipt settle `unknown`: this check was red
+    // about one run in 185. The same door, with an id that DOES contain the digits, pinned:
+    fresh(seed())
+    const ghost504 = await safe(() => asst.completeSuggestion("3f504a12-7c1e-4b2a-9d3e-0a1b2c3d4e5f"))
+    check("NEGATIVE completeSuggestion: a missing id that merely CONTAINS the digits 504 settles FAILED — a quoted id is not a provider timeout",
+      (ghost504.v as any)?.success === false && ledger().length === 1 && ledger()[0].status === "failed", JSON.stringify(ledger().map((x) => [x.action, x.status, x.outcome])))
   }
   // ── row 3: the A/B reader ──
   const acg = await load(`${A}ai-content-generation.tsx`).catch((e) => { check("ai-content-generation loads under the harness", false, (e as Error).message.slice(0, 200)); return null })

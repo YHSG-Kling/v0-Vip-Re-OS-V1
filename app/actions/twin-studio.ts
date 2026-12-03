@@ -60,6 +60,12 @@ export interface Twin {
   isDefault: boolean
   createdAt: string
   errorMessage: string | null
+  /** Wave 157 (157G): the RECORDED consent behind a cloned voice (m1125). "not_needed" = a stock voice or none; "unknown" =
+   *  the consent read was refused (the card says so — never shown as consented). Set by listMyTwins only. */
+  voiceConsent?: "live" | "revoked" | "missing" | "expired" | "not_needed" | "unknown" // "expired" — wave 158 (158G): past its end date
+  /** Wave 157 (157X3): the record behind voiceConsent — when / by whom / which door / wording approved / who withdrew.
+   *  Set by listMyTwins for a cloned voice whose consent read succeeded. */
+  voiceConsentRecord?: import("@/lib/did/voice-consent").VoiceConsentRecord
 }
 
 function rowToTwin(row: any): Twin {
@@ -104,7 +110,25 @@ export async function listMyTwins(): Promise<{ twins: Twin[]; error?: string }> 
     .order("created_at", { ascending: false })
 
   if (error) return { twins: [], error: error.message }
-  return { twins: (data ?? []).map(rowToTwin) }
+  const twins = (data ?? []).map(rowToTwin)
+  // The consent state per CLONED voice (a stock voice needs none) — one read, through the ONE reader's table.
+  const { liveAgentSpeaksThroughOurKey } = await import("@/lib/did/speech-route")
+  const cloneIds = [...new Set(twins.map((t) => t.voiceId).filter((v): v is string => liveAgentSpeaksThroughOurKey(v)))]
+  // Wave 157 (157X3): through the ONE module's status reader, tenant-pinned, which also returns the record behind the state —
+  // when, by whom, from which door, whether the wording is the approved one, and who withdrew it.
+  const { readVoiceConsentRecords } = await import("@/lib/did/voice-consent")
+  // No session tenant → no read, and every clone shows "can't be read right now" (fail closed, never "consented").
+  const records = ctx.brokerageId
+    ? await readVoiceConsentRecords(supabase, { brokerageId: ctx.brokerageId, voiceIds: cloneIds, viewerUserId: ctx.userId, viewerAgentId: ctx.agentId })
+    : null
+  for (const t of twins) {
+    if (!liveAgentSpeaksThroughOurKey(t.voiceId)) { t.voiceConsent = "not_needed"; continue }
+    const rec = records?.get(t.voiceId as string)
+    if (!records || !rec) { t.voiceConsent = "unknown"; continue }
+    t.voiceConsent = rec.state
+    t.voiceConsentRecord = rec
+  }
+  return { twins }
 }
 
 /** Pending-approval twins for the brokerage (broker / superadmin only). */
@@ -570,6 +594,73 @@ export async function setTwinStockVoice(params: {
     .eq("id", params.twinId)
   if (updateError) return { ok: false, error: updateError.message }
 
+  revalidatePath("/dashboard/settings/twin-studio")
+  return { ok: true }
+  }).then((r) => ("success" in r ? { ok: false as const, error: r.error ?? "Not recorded" } : r))
+}
+
+/**
+ * THE ONE-STEP VOICE CONSENT (wave 157, lane 157G round 2 — m1125, lib/did/voice-consent.ts). A cloned voice speaks only
+ * under a recorded, un-withdrawn consent; a clone enrolled before consent was recorded is not grandfathered, and this is
+ * its fix — one click (Twin Studio's twin card, or the voice page's "Your voice" list), recording the wording VERSION shown.
+ * Only the voice's OWNER can give or withdraw it: the voice must be a clone owned by THIS session agent (the same
+ * ownership resolver every render uses), and a support session acting as the agent (actorUserId ≠ userId) is refused —
+ * consent cannot be given on someone's behalf.
+ */
+async function ownVoiceForConsent(voiceId: string): Promise<{ ok: true; ctx: { brokerageId: string; agentId: string; userId: string; actorUserId: string } } | { ok: false; error: string }> {
+  const ctx = await resolveWriteContextForTenant()
+  if (!ctx.ok || !ctx.agentId) return { ok: false, error: "Unauthorized" }
+  if (ctx.actorUserId !== ctx.userId) return { ok: false, error: "Only the owner of this voice can give or withdraw consent — it can't be done on their behalf." }
+  const id = String(voiceId ?? "").trim()
+  if (!id) return { ok: false, error: "No voice was named" }
+  const { resolveVoiceOwnership } = await import("@/lib/did/speech-route")
+  const owned = await resolveVoiceOwnership(createServiceClient(), { voiceId: id, speakerUserId: ctx.userId, tenantId: ctx.brokerageId })
+  if (owned.kind === "unreadable") return { ok: false, error: "We couldn't confirm that voice is yours right now — nothing was changed." }
+  if (owned.kind !== "clone") return { ok: false, error: "That's a stock voice — it needs no consent." }
+  if (!owned.ownerTenantIds.every((t) => t === ctx.brokerageId) || !owned.ownerUserIds.includes(ctx.userId)) return { ok: false, error: "That voice isn't yours." }
+  return { ok: true, ctx: { brokerageId: ctx.brokerageId, agentId: ctx.agentId, userId: ctx.userId, actorUserId: ctx.actorUserId } }
+}
+
+/**
+ * Wave 158 (158G): `uses` — the separately granted uses the owner ticked (lib/did/contract.ts CLONED_VOICE_USES); omitted =
+ * the legacy reading. `expiresAt` — optional end date. The voice owner IS the session user (ownVoiceForConsent proved it),
+ * recorded as voice_owner_user_id. No provider challenge rides this one-click path: that evidence is captured at enrollment.
+ */
+export async function confirmMyVoiceConsent(params: { voiceId: string; version: string; uses?: string[]; expiresAt?: string | null }): Promise<{ ok: boolean; error?: string }> {
+  const gate = await ownVoiceForConsent(params.voiceId)
+  if (!gate.ok) return { ok: false, error: gate.error }
+  const ctx = gate.ctx
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  return ledgerSessionAction<Awaited<ReturnType<typeof confirmMyVoiceConsent>>>({ brokerageId: ctx.brokerageId, action: "avatar.voice_consent.confirm", actor: { type: "user", userId: ctx.actorUserId, agentId: ctx.agentId }, subject: { type: "voice_clone", id: null, ref: params.voiceId }, riskClass: "LEGAL", reasonCode: "HUMAN_REQUESTED" }, async () => {
+  const { recordVoiceConsent } = await import("@/lib/did/voice-consent")
+  const r = await recordVoiceConsent(createServiceClient(), {
+    brokerageId: ctx.brokerageId, agentId: ctx.agentId, voiceId: params.voiceId.trim(), consentedByUserId: ctx.userId, version: params.version, source: "confirmation",
+    voiceOwnerUserId: ctx.userId,
+    ...(Array.isArray(params.uses) ? { allowedUses: params.uses as import("@/lib/did/contract").ClonedVoiceUse[] } : {}),
+    ...(params.expiresAt ? { expiresAt: params.expiresAt } : {}),
+  })
+  if (!r.ok) return { ok: false, error: r.error }
+  revalidatePath("/dashboard/settings/twin-studio")
+  return { ok: true }
+  }).then((r) => ("success" in r ? { ok: false as const, error: r.error ?? "Not recorded" } : r))
+}
+
+/**
+ * Withdraw consent for one of MY cloned voices. Wave 158 (158G): revocation REACHES — the consent row is withdrawn (every
+ * future send and every queued job asks the gate at send time, so both refuse), the cached narration in this voice is
+ * purged, and the provider-side voice deletion is a human task on the brokerage's board (no verified deletion call is wired
+ * — see lib/did/voice-consent.ts revokeClonedVoiceEverywhere). The reach is stamped on the consent row.
+ */
+export async function withdrawMyVoiceConsent(params: { voiceId: string }): Promise<{ ok: boolean; error?: string }> {
+  const gate = await ownVoiceForConsent(params.voiceId)
+  if (!gate.ok) return { ok: false, error: gate.error }
+  const ctx = gate.ctx
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  return ledgerSessionAction<Awaited<ReturnType<typeof withdrawMyVoiceConsent>>>({ brokerageId: ctx.brokerageId, action: "avatar.voice_consent.withdraw", actor: { type: "user", userId: ctx.actorUserId, agentId: ctx.agentId }, subject: { type: "voice_clone", id: null, ref: params.voiceId }, riskClass: "LEGAL", reasonCode: "HUMAN_REQUESTED" }, async () => {
+  const { revokeClonedVoiceEverywhere } = await import("@/lib/did/voice-consent")
+  const r = await revokeClonedVoiceEverywhere(createServiceClient(), { brokerageId: ctx.brokerageId, voiceId: params.voiceId.trim(), revokedByUserId: ctx.userId })
+  if (!r.ok) return { ok: false, error: r.error }
+  if (r.reach.consentRowsWithdrawn === 0) return { ok: false, error: "There was no active consent to withdraw." }
   revalidatePath("/dashboard/settings/twin-studio")
   return { ok: true }
   }).then((r) => ("success" in r ? { ok: false as const, error: r.error ?? "Not recorded" } : r))

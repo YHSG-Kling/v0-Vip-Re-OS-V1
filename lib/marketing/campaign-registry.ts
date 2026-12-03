@@ -414,8 +414,24 @@ async function delegationDoor(input: { memberUserId: string; actsFor: "brokerage
   return { ok: true as const, svc, userId, brokerageId, teamId, membership: m }
 }
 
-export async function grantMarketingDelegation(input: { memberUserId: string; actsFor: "brokerage" | "team"; teamId?: string | null; may?: Array<"prepare" | "approve"> }) {
-  const door = await delegationDoor(input)
+/** WAVE 157 (157B): the session actor for an AGENT grant (the kernel re-checks authority over the agent itself). */
+async function agentGrantActor() {
+  const ctx = await getAgentContext()
+  if (!ctx.isAuthenticated || !ctx.userId || !ctx.brokerageId) return null
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  return { svc: createServiceClient() as never, actor: { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType ?? null } }
+}
+
+export async function grantMarketingDelegation(input: { memberUserId: string; actsFor: "brokerage" | "team" | "agent"; teamId?: string | null; may?: Array<"prepare" | "approve">; principalUserId?: string; ops?: string[]; kinds?: string[]; effectiveFrom?: string | null; expiresAt?: string | null; connectedAccountIds?: string[] }) {
+  // WAVE 157 (157B): DELEGATED AUTHORING FOR ONE AGENT rides this same door (lib/marketing/agent-delegated-work.ts
+  // grantAgentDelegation — the grant is written on the staff member's membership, beside the brokerage / team delegation).
+  if (input.actsFor === "agent") {
+    const s = await agentGrantActor()
+    if (!s) return { success: false, error: "Your workspace couldn't be confirmed. Sign in again." }
+    const { grantAgentDelegation } = await import("@/lib/marketing/agent-delegated-work")
+    return grantAgentDelegation(s.svc, s.actor, { staffUserId: input.memberUserId, principalUserId: input.principalUserId ?? "", ops: input.ops, kinds: input.kinds, effectiveFrom: input.effectiveFrom ?? null, expiresAt: input.expiresAt ?? null, connectedAccountIds: input.connectedAccountIds })
+  }
+  const door = await delegationDoor({ memberUserId: input.memberUserId, actsFor: input.actsFor, teamId: input.teamId })
   if (!door.ok) return { success: false, error: door.error }
   const { MARKETING_DELEGATION_KEY, MARKETING_DELEGATION_ACTIONS } = await import("@/lib/kernel/approval-authority")
   const may = [...new Set((input.may?.length ? input.may : ["prepare", "approve"]).filter((x) => (MARKETING_DELEGATION_ACTIONS as readonly string[]).includes(x)))]
@@ -447,8 +463,15 @@ export async function grantMarketingDelegation(input: { memberUserId: string; ac
   return r.n === 1 ? { success: true, membershipId: membership.id, may } : { success: false, error: r.error ?? "The grant was not saved." }
 }
 
-export async function revokeMarketingDelegation(input: { memberUserId: string; actsFor: "brokerage" | "team"; teamId?: string | null }) {
-  const door = await delegationDoor(input)
+export async function revokeMarketingDelegation(input: { memberUserId: string; actsFor: "brokerage" | "team" | "agent"; teamId?: string | null; grantId?: string; reason?: string | null }) {
+  if (input.actsFor === "agent") {
+    const s = await agentGrantActor()
+    if (!s) return { success: false, error: "Your workspace couldn't be confirmed. Sign in again." }
+    if (!input.grantId) return { success: false, error: "Choose the grant to revoke." }
+    const { revokeAgentDelegation } = await import("@/lib/marketing/agent-delegated-work")
+    return revokeAgentDelegation(s.svc, s.actor, { staffUserId: input.memberUserId, grantId: input.grantId, reason: input.reason ?? null })
+  }
+  const door = await delegationDoor({ memberUserId: input.memberUserId, actsFor: input.actsFor, teamId: input.teamId })
   if (!door.ok) return { success: false, error: door.error }
   const { MARKETING_DELEGATION_KEY } = await import("@/lib/kernel/approval-authority")
   const { svc, userId, brokerageId, membership } = door
@@ -515,6 +538,78 @@ export async function getMarketingDelegations(): Promise<{
     people: ((people.data ?? []) as Array<{ id: string; user_type: string | null }>).map((p) => ({ id: p.id, name: name.get(p.id) ?? "Unnamed seat", userType: p.user_type ?? "unknown" })),
     current,
   }
+}
+
+/** WAVE 157 (157B): the AGENT delegation board — which agents this seat may grant for (itself when it is an active agent;
+ *  otherwise the agents its C34 hierarchy covers), the workspace's staff seats, the agent grants in force or on record for
+ *  those agents (revoked ones kept as evidence), the tenant's delegated review policy, and — when there is no staff seat to
+ *  grant — the REAL plan seat constraint from the one seat gate (D06). */
+export async function getAgentMarketingDelegations(): Promise<{
+  success: boolean; error?: string
+  principals: Array<{ userId: string; name: string }>; staff: Array<{ userId: string; name: string; userType: string }>
+  grants: Array<{ grantId: string; staffUserId: string; staffName: string; principalUserId: string; principalName: string; ops: string[]; kinds: string[]; effectiveFrom: string | null; expiresAt: string | null; revokedAt: string | null; revokeReason: string | null; scope: string; grantedBy: string | null; confirmedByAgent: boolean; publishAccountIds: string[] }>
+  /** The VIEWER's OWN active connected accounts — what they may name on a grant that lets staff queue posts in their name (D16:
+   *  only the agent adds publish, and staff publish only to an account the grant names). Never anyone else's accounts. */
+  myPublishAccounts: Array<{ id: string; platform: string; name: string }>
+  seatConstraint: { staffSeat: { allowed: boolean; message: string }; producerSeat: { allowed: boolean; message: string } } | null
+  delegatedReview: string[]; canSetReview: boolean
+}> {
+  const empty = { principals: [], staff: [], grants: [], myPublishAccounts: [], seatConstraint: null, delegatedReview: [], canSetReview: false }
+  const s = await agentGrantActor()
+  if (!s) return { success: false, ...empty, error: "Sign in to manage delegated marketing." }
+  const svc = s.svc as any, B = s.actor.brokerageId, me = s.actor.userId
+  const { resolveViewerHierarchy } = await import("@/lib/kernel/resolve-user-office")
+  const h = await resolveViewerHierarchy(svc, { userId: me, brokerageId: B })
+  if (!h.ok) return { success: false, ...empty, error: `Your access could not be checked (${h.error}).` }
+  const { WORKSPACE_STAFF_ROLES } = await import("@/lib/kernel/tier-role-matrix")
+  const [agents, users, mem, tm, mine] = await Promise.all([
+    svc.from("agents").select("id, user_id, is_active").eq("brokerage_id", B).not("user_id", "is", null),
+    svc.from("users").select("id, first_name, last_name, user_type, status, deleted_at, location_id").eq("brokerage_id", B).limit(500),
+    svc.from("organization_members").select("id, user_id, scope_kind, location_id, team_id, permissions").eq("brokerage_id", B).is("revoked_at", null),
+    svc.from("team_members").select("agent_id, team_id").eq("brokerage_id", B).eq("is_active", true),
+    svc.from("social_media_accounts").select("id, platform, account_name").eq("brokerage_id", B).eq("user_id", me).eq("is_active", true),
+  ])
+  const err = agents.error ?? users.error ?? mem.error ?? tm.error ?? mine.error
+  if (err) return { success: false, ...empty, error: `The delegation board could not be read (${err.message}).` }
+  const userRows = (users.data ?? []) as Array<{ id: string; first_name: string | null; last_name: string | null; user_type: string | null; status: string | null; deleted_at: string | null; location_id: string | null }>
+  const byId = new Map(userRows.map((u) => [u.id, u]))
+  const nm = (id: string) => { const u = byId.get(id); return [u?.first_name, u?.last_name].filter(Boolean).join(" ") || "Unnamed seat" }
+  const active = (u: (typeof userRows)[number] | undefined) => !!u && !u.deleted_at && (u.status == null || u.status === "active")
+  const teamsOf = new Map<string, string[]>()
+  for (const r of (tm.data ?? []) as Array<{ agent_id: string; team_id: string }>) teamsOf.set(r.agent_id, [...(teamsOf.get(r.agent_id) ?? []), r.team_id])
+  const principals = ((agents.data ?? []) as Array<{ id: string; user_id: string; is_active: boolean | null }>)
+    .filter((a) => a.is_active !== false && active(byId.get(a.user_id)))
+    .filter((a) => a.user_id === me || h.scope.aggregate || (!!byId.get(a.user_id)?.location_id && h.scope.locationIds.includes(byId.get(a.user_id)!.location_id!)) || (teamsOf.get(a.id) ?? []).some((t) => h.scope.teamIds.includes(t)))
+    .map((a) => ({ userId: a.user_id, name: nm(a.user_id) }))
+  const pset = new Set(principals.map((p) => p.userId))
+  const staff = userRows.filter((u) => active(u) && !!u.user_type && (WORKSPACE_STAFF_ROLES as readonly string[]).includes(u.user_type)).map((u) => ({ userId: u.id, name: nm(u.id), userType: u.user_type! }))
+  const { parseAgentMarketingGrants } = await import("@/lib/kernel/approval-authority")
+  const grants = ((mem.data ?? []) as any[]).flatMap(parseAgentMarketingGrants).filter((g) => pset.has(g.principalUserId)).map((g) => ({
+    grantId: g.grantId, staffUserId: g.staffUserId, staffName: nm(g.staffUserId), principalUserId: g.principalUserId, principalName: nm(g.principalUserId),
+    ops: g.ops, kinds: g.kinds, effectiveFrom: g.effectiveFrom, expiresAt: g.expiresAt, revokedAt: g.revokedAt, revokeReason: g.revokeReason, scope: g.scopeKind, grantedBy: g.grantedBy, confirmedByAgent: !!g.confirmedByPrincipalAt || g.grantedBy === g.principalUserId,
+    publishAccountIds: g.connectedAccountIds ?? [],
+  }))
+  const myPublishAccounts = ((mine.data ?? []) as Array<{ id: string; platform: string | null; account_name: string | null }>).map((a) => ({ id: a.id, platform: a.platform ?? "", name: a.account_name ?? "Unnamed account" }))
+  const { readDelegatedReviewPolicy, delegationSeatConstraint } = await import("@/lib/marketing/agent-delegated-work")
+  const policy = await readDelegatedReviewPolicy(svc, B)
+  const otherStaff = staff.filter((x) => x.userId !== me)
+  return { success: true, principals, staff: otherStaff, grants, myPublishAccounts, seatConstraint: otherStaff.length ? null : await delegationSeatConstraint(svc, B), delegatedReview: policy.require, canSetReview: h.scope.aggregate }
+}
+
+/** WAVE 157 (157B): the AGENT confirms a grant their team lead / broker issued, so it no longer rests on that grantor. */
+export async function confirmAgentMarketingDelegation(input: { staffUserId: string; grantId: string }) {
+  const s = await agentGrantActor()
+  if (!s) return { success: false, error: "Sign in to confirm a grant." }
+  const { confirmAgentDelegation } = await import("@/lib/marketing/agent-delegated-work")
+  return confirmAgentDelegation(s.svc, s.actor, input)
+}
+
+/** WAVE 157 (157B, D20): the review a delegated, personally attributed piece needs on top of the agent's own approval. */
+export async function setDelegatedMarketingReview(require: string[]) {
+  const s = await agentGrantActor()
+  if (!s) return { success: false, error: "Sign in to change the review policy." }
+  const { setDelegatedReviewPolicy } = await import("@/lib/marketing/agent-delegated-work")
+  return setDelegatedReviewPolicy(s.svc, s.actor, Array.isArray(require) ? require : [])
 }
 
 // The ACTION door is NOT here: app/api/marketing/content-command/route.ts (POST) — the writers' graphs would otherwise land

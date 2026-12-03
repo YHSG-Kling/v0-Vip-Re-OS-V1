@@ -174,7 +174,8 @@ const CONNECTOR_ALLOWLIST: Record<string, string> = {
   "lib/onboarding/integration-tester.ts":  "onboarding self-test send (the agent tests their OWN integration, not a consumer)",
   "app/actions/phone-provisioning.ts":     "Twilio number provisioning (admin API, not a message)",
   "lib/voice/twilio-tenancy.ts":           "Twilio SUBACCOUNT administration (creates per-tenant subaccounts; admin API, not a message)",
-  "lib/voice/twilio-voice.ts":              "Twilio number VoiceUrl binding for the AI reception lane (admin API config write, not a message)",
+  // bindNumberToTwilioLane moved verbatim from lib/voice/twilio-voice.ts (wave 157, lane 157P); the review moves with the call.
+  "lib/voice/inbound-number-binding.ts":    "Twilio number VoiceUrl binding for the AI reception lane (admin API config write, not a message)",
   "app/actions/superadmin/platform-reception.ts": "PLATFORM line VoiceUrl binding (master-account admin API config write, not a message)",
   "lib/voice/twilio-outbound.ts":           "outbound AI voice dial — the ONE pre-dial gate stack (lib/voice/outbound-call-gates.ts: autonomy → suppression incl. contact_suppression_list → TCPA chokepoint → de-conflict → vendor budget) runs to completion BEFORE the Twilio request; a refusal short-circuits and never dials",
   "app/api/voice/relay/plan/route.ts":      "live-call transfer redirect (call-control REST on an ALREADY-GATED in-progress call; secret-gated endpoint, not a message)",

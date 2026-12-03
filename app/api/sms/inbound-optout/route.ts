@@ -18,7 +18,7 @@ import { processOptOutFromVerifiedInbound } from '@/lib/ai-isa/opt-out-writer'
  * ── NOT THE CANONICAL INBOUND SMS INGRESS — KEPT, ADJUDICATED UNRESOLVED ────
  * (Webhook-currency adjudication 2026-08-27, provider console unreachable.)
  * The SmsUrl this platform actually binds on every provisioned tenant number is
- * /api/providers/inbound (set at lib/voice/twilio-voice.ts:151, described as the
+ * /api/providers/inbound (set at lib/voice/inbound-number-binding.ts:96, described as the
  * one messaging rail in lib/kernel/manager-registry.ts). That route PROVABLY
  * handles STOP end-to-end: it verifies the Twilio signature against the OWNING
  * SUBACCOUNT's token, resolves the tenant from the CALLED number, captures an

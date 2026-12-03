@@ -51,6 +51,7 @@ import { assembleEmail } from "@/lib/kernel/communications/assemble-email"
 import { evaluateOutboundCompliance } from "@/lib/kernel/communication-compliance"
 import { checkSuppression } from "@/lib/kernel/compliance/check-suppression"
 import type { ConsentPurpose } from "@/lib/kernel/compliance/require-contact-consent"
+import { CAMPAIGN_PURPOSE_RULES, campaignPurposeFor, type CampaignPurpose } from "./campaign-purpose"
 import { evaluateDeconflict, type DeconflictChannel } from "@/lib/kernel/deconflict"
 import { DECONFLICT_GATE_KEY } from "@/lib/campaign-sequences/deferral-policy"
 import { createServiceClient } from "@/lib/supabase/service"
@@ -58,6 +59,7 @@ import { resolveUserIdForAgentRecord } from "@/lib/kernel/agent-identity"
 import { needsCassCheck, interpretLobForGate, decideSenderAddress, type MailingGateLead, type SenderAddress } from "@/lib/providers/mailing-cass-gate"
 import { resolveManagerAutonomy, resolveAgentAuthorityLevel, autonomyDecision, managerForDispatch, HUMAN_APPROVED_SYSTEM_SOURCE } from "@/lib/managers/autonomy-gate"
 import { managerPolicyKey } from "@/lib/kernel/tenant-policy"
+import { loadHeldSendExpiryPolicy, heldSendExpiryState, isRepairableHeldSendClosure, walkHeldSendHolds, classifyHeldSends, HELD_SEND_SWEEP_LIMIT, HELD_SEND_EXPIRY_POLICY_KEY, HELD_SEND_EXPIRED_UNREVIEWED } from "@/lib/kernel/held-send-expiry"
 import { contentSafetyBackstop } from "@/lib/providers/content-safety"
 import { channelRefusalForRecipient } from "@/lib/ai-isa/lead-channel-policy"
 import type { ManagerKey } from "@/lib/kernel/manager-registry"
@@ -135,6 +137,12 @@ interface DispatchActorContext {
   managerKey?: ManagerKey
   /** A human approved this send (approval queue). Bypasses the autonomy gate. */
   humanApproved?: boolean
+  /**
+   * WAVE 158 (lane 158I, owner ruling W158-11): WHICH CAMPAIGN PURPOSE this send serves (CAMPAIGN_PURPOSES, below). It refines the
+   * channel purpose `campaign` — it never loosens a gate: the consent purpose the campaign-text gate asks about comes from the
+   * purpose's rule, and the send's ledger row names the purpose so analytics can tell a review ask from a lifetime touch.
+   */
+  campaignPurpose?: CampaignPurpose
   /**
    * WAVE 155 (lane 155R8, D 152 / eval SCOPE-001): who PROPOSED this send when it is not the caller's own deterministic code — a
    * model / inbound proposal states `trustClass` (and any recorded verification). The pure sink rule decides FIRST (dispatchEmail /
@@ -231,7 +239,8 @@ function sendDecisionFacts(params: DispatchActorContext, actor: ActionContext["a
     objective: action, policyConstraints: ["sink rule (D 152): outbound send", "autonomyGate", "checkSuppression", "evaluateOutboundCompliance", "deconflictGate", "contentSafetyBackstop", "vendorBudgetPreflight"],
     rationale: `outbound send at the sink; rests on ${trustClass}`, trustClass, approvalBasis,
   })
-  return { trustClass, approvalBasis, dependencies: [{ type: subject.type, id: subject.id ?? null, version: null }], detail: { ...(params.ledger?.detail ?? {}), governance } }
+  const campaignPurpose = campaignPurposeFor(params)
+  return { trustClass, approvalBasis, dependencies: [{ type: subject.type, id: subject.id ?? null, version: null }], detail: { ...(params.ledger?.detail ?? {}), ...(campaignPurpose ? { campaign_purpose: campaignPurpose } : {}), governance } }
 }
 
 /** The ledger context each in-flight send was claimed with, keyed by its params object (read once by its own settle). */
@@ -667,13 +676,32 @@ async function deconflictGate(args: {
 export type ChannelPurpose = 'conversation' | 'campaign' | 'update' | 'transactional'
 
 /** PURE. The caller's explicit purpose, else the systemSource inference the email path always used. */
-export function channelPurposeFor(p: { channelPurpose?: ChannelPurpose; systemSource?: string }): ChannelPurpose {
+export function channelPurposeFor(p: { channelPurpose?: ChannelPurpose; systemSource?: string; campaignPurpose?: CampaignPurpose }): ChannelPurpose {
   return p.channelPurpose ??
-    (p.systemSource?.includes("campaign")        ? "campaign"
+    (campaignPurposeFor({ campaignPurpose: p.campaignPurpose }) ? "campaign"
+    : p.systemSource?.includes("campaign")        ? "campaign"
     : p.systemSource?.includes("nurture")        ? "update"
     : p.systemSource?.includes("transactional")  ? "transactional"
     : "conversation")
 }
+
+/**
+ * PURE. WAVE 157 (lane 157R.1, owner ruling D11 + integrator round 2): the purpose a TEXT is judged under. The caller's stated
+ * purpose, else "campaign" — an UNSTATED purpose is NEVER the permissive one (it needs the consent a promotional send needs; a
+ * signed representation agreement does not stand in for it). The systemSource inference above stays the EMAIL assembler's
+ * (footer / unsubscribe), not a consent decision. Every production SMS caller states its purpose (scripts/wave157-r1-guard.ts
+ * enumerates them); a new caller that forgets is treated as promotional, never as a conversation.
+ */
+export function smsChannelPurpose(p: { channelPurpose?: ChannelPurpose }): ChannelPurpose {
+  return p.channelPurpose ?? "campaign"
+}
+
+// ─── CAMPAIGN PURPOSE — the typed refinement of `campaign` (WAVE 158, lane 158I) ─────────────────────────────────────────────
+// The rule set lives in lib/providers/campaign-purpose.ts (PURE — no server-only import), moved there in the 158I follow-up so
+// the review engine (lib/reputation/review-ask.ts) can consult the ONE reply hold outside the server runtime. Re-exported here, the
+// same objects, for every importer of this gate.
+export { CAMPAIGN_PURPOSES, CAMPAIGN_PURPOSE_RULES, campaignPurposeFor, campaignPurposeReplyHold, readLastInboundReply } from "./campaign-purpose"
+export type { CampaignPurpose, CampaignPurposeRule } from "./campaign-purpose"
 
 // ─── EMAIL ────────────────────────────────────────────────────────────────────
 
@@ -787,6 +815,19 @@ export async function dispatchEmail(params: DispatchEmailParams): Promise<Dispat
           providerKey: "compliance_gate",
           error: `Outbound blocked: ${complianceResult.primaryReason}`,
         }
+      }
+    }
+
+    // ── WAVE 158 (158J) — A CAMPAIGN EMAIL READS THE RECORD'S WITHDRAWALS ───────────────────────────────────────────────
+    // The ONE promotional-contact decision (require-contact-consent.ts decidePromotionalContact), revocation half: a global
+    // opt-out (`opt_out_channels` 'all'), a withdrawn email consent, or an unreadable record stops a campaign email. Whether an
+    // email campaign also needs an affirmative opt-in is the owner's question (CAN-SPAM is an opt-out regime) — not decided here.
+    if (params.contactId && channelPurposeFor(params) === "campaign") {
+      const { readPromotionalContactDecision } = await import("@/lib/kernel/compliance/require-contact-consent")
+      const emailDecision = await readPromotionalContactDecision(supabase, { brokerageId: params.brokerageId, contactId: params.contactId, channel: "email", promotional: false })
+      if (!emailDecision.allowed) {
+        console.warn(`[Dispatch] campaign email blocked for ${recipientId}: ${emailDecision.basis}`)
+        return { success: false, providerKey: "consent_purpose_gate", error: `Outbound blocked: ${emailDecision.reason}` }
       }
     }
 
@@ -1061,7 +1102,7 @@ export async function dispatchSms(params: DispatchSmsParams): Promise<DispatchRe
       const complianceResult = await evaluateOutboundCompliance({
         contact: recipient,
         channel: "sms",
-        content: params.message, channelPurpose: channelPurposeFor(params), // 156N via 156M: a campaign text never rides a representation as consent
+        content: params.message, channelPurpose: smsChannelPurpose(params), // 156N via 156M: a campaign text never rides a representation as consent; 157R.1: unstated → campaign
         actorContext: {
           brokerageId: params.brokerageId,
           // ONE ISA predicate (lib/kernel/action-ledger.ts isAiIsaSystemSource — ghost_recovery and
@@ -1094,10 +1135,12 @@ export async function dispatchSms(params: DispatchSmsParams): Promise<DispatchRe
     // service-delivery box included). A CAMPAIGN text asks more: does a recorded consent naming SMS cover a MARKETING
     // purpose? Answered by the ONE consent-scope reader (consentScopeFor → answerConsentQuestion, the reader the arbiter
     // already uses), never a sibling. A transactional send is outside this gate (recipient-initiated, its own contract).
-    if (params.contactId && params.transactional !== true && channelPurposeFor(params) === "campaign") {
+    if (params.contactId && params.transactional !== true && smsChannelPurpose(params) === "campaign") {
       const { consentScopeFor, answerConsentQuestion } = await import("@/lib/kernel/compliance/require-contact-consent")
       const scope = await consentScopeFor(supabase, { brokerageId: params.brokerageId, contactId: params.contactId })
-      const answer = answerConsentQuestion(scope, { channel: "sms", purpose: params.consentPurpose ?? "real_estate_services" })
+      // WAVE 158 (158I): a stated campaign purpose names the consent purpose it needs (a property alert asks listing_alerts).
+      const purposeRule = campaignPurposeFor(params)
+      const answer = answerConsentQuestion(scope, { channel: "sms", purpose: params.consentPurpose ?? (purposeRule ? CAMPAIGN_PURPOSE_RULES[purposeRule].consentPurpose : "real_estate_services") })
       if (CAMPAIGN_SMS_REFUSING_BASES.has(answer.basis)) {
         console.warn(`[Dispatch] campaign SMS blocked for ${recipientId}: ${answer.basis}`)
         return { success: false, providerKey: "consent_purpose_gate", error: `Outbound blocked: ${answer.reason}` }
@@ -1913,6 +1956,7 @@ async function dispatchVideoViaDID({
   // (lib/providers/elevenlabs/client.ts) — one TTS egress, same price.
   const ttsRes = await (await import("@/lib/voice/elevenlabs-tts")).synthesizeSpeech({ // wave 156 (156S): THE paid TTS door
     voiceId: didProfile.elevenlabs_voice_id,
+    voiceUse: "video_narration", // wave 158 (158G): the cloned-voice gate's use
     text: pacedScript,
     modelId: avatarTtsModel,
     voiceSettings: ELEVENLABS_REALISM_VOICE_SETTINGS,
@@ -2209,6 +2253,13 @@ export async function approveHeldSend(
   const closed = await heldSendClosure(svc, a.brokerageId, h.id)
   if (closed) return { ok: false, error: `hold_closed: this held send was already ${closed} — it is not sent` }
   const now = a.now ?? new Date()
+  // WAVE 157 (157R.2, D08): a hold past the tenant's review window is never approved into a send — it EXPIRES (durably, here, on
+  // the approver's attempt) and the queue offers the repair path (repairExpiredHeldSend) against the conversation as it stands now.
+  const policy = await loadHeldSendExpiryPolicy(svc, a.brokerageId)
+  if (heldSendExpiryState(h.created_at ?? null, now, policy.days).expired) {
+    const ex = await expireHeldSend(svc, { brokerageId: a.brokerageId, holdId: h.id, now, policyDays: policy.days, trigger: "approval attempt", attemptedByUserId: a.approverUserId })
+    return { ok: false, error: ex.ok ? `hold_expired: this held send passed its ${policy.days}-day review window unreviewed — it was not sent; re-draft it against the current conversation` : `hold_expired: ${ex.error}` }
+  }
   const contactId = h.subject_type === "contact" ? h.subject_id : null
   const head = await threadHeadFact(svc, a.brokerageId, contactId, h.created_at ?? null)
   if (!head) return { ok: false, error: "thread_unreadable: the conversation could not be read — nothing approved (fail closed)" }
@@ -2305,4 +2356,172 @@ export async function declineHeldSend(
     }) },
   }, { client: svc })
   return r.recorded ? { ok: true, declined: reason } : { ok: false, error: `decline_not_recorded: ${r.error ?? "unknown"}` }
+}
+
+// ─── WAVE 157 (lane 157R.2, owner ruling D08 / W157-32) — A HELD SEND NEVER VANISHES AND NEVER AUTO-SENDS ─────────────────────
+// Before: the approval queue read only holds younger than 30 days (lib/kernel/command-center.ts loadHeldSendActions `since`), so an
+// unreviewed hold silently left the queue on day 30 and stayed open forever — never sent, never closed, never seen again.
+// Now:
+//   1. THE POLICY — `held_send_expiry` { days } in brokerage_settings.settings (a registered, versioned tenant policy key,
+//      lib/kernel/tenant-policy.ts). 30 days is the owner's initial default; a tenant value is clamped to [7, 90] (the restriction);
+//      an unreadable setting reads as the default and says so.
+//   2. EXPIRY IS DURABLE — at the policy age the hold is CLOSED by ONE terminal decision row on the SAME key a decline uses
+//      (`<tenant>:held_send_decline:<hold>`, decline_reason `expired_unreviewed`): who (the deterministic rule, actor system), when,
+//      why (policy days, the hold's age, what triggered the check). It is never sent: approveHeldSend refuses a hold past the policy
+//      age and records the expiry itself; the approval-push cron (app/api/cron/approval-push) records it for every tenant.
+//   3. EXPIRED STAYS VISIBLE AND REPAIRABLE — the approval queue lists an expired hold (status `expired`) until a person repairs it
+//      (repairExpiredHeldSend: a NEW hold carrying the envelope — optionally re-drafted — bound to the conversation as it stands
+//      NOW, which then goes through the normal approve → release path and every gate again) or dismisses it
+//      (dismissExpiredHeldSend). Nothing ages out of the approver's view without a recorded act.
+// The window itself (policy key, default, restriction, the pure expiry rule) is lib/kernel/held-send-expiry.ts.
+
+/**
+ * Record ONE hold's expiry — the terminal row on the decline key (so approve / decline / the queue all read it as closed), never a
+ * send. Refused when the hold is not this tenant's held send, is not yet past the policy age, or was already approved (it went out).
+ * Idempotent: a second expiry of the same hold is the 23505 replay and reports `already`.
+ */
+export async function expireHeldSend(
+  svc: { from: (t: string) => any },
+  a: { brokerageId: string; holdId: string; now: Date; policyDays: number; trigger: string; attemptedByUserId?: string | null },
+): Promise<{ ok: true; expired: true; already: boolean } | { ok: false; error: string }> {
+  const { data: hold, error } = await svc.from("agent_action_ledger").select("id, action, status, subject_type, subject_id, detail, created_at").eq("id", a.holdId).eq("brokerage_id", a.brokerageId).maybeSingle()
+  if (error) return { ok: false, error: `hold_read_refused: ${error.message}` }
+  const h = hold as { id: string; action: string; status: string; subject_type: string; subject_id: string | null; detail: Record<string, any> | null; created_at?: string | null } | null
+  if (!h || h.action !== "comms.decision.wait" || !h.detail?.held_send) return { ok: false, error: "hold_not_found: no held send with that id in this tenant" }
+  const st = heldSendExpiryState(h.created_at ?? null, a.now, a.policyDays)
+  if (!st.expired) return { ok: false, error: "not_expired: this held send is still inside its review window" }
+  const closed = await heldSendClosure(svc, a.brokerageId, h.id)
+  if (closed) return closed === HELD_SEND_EXPIRED_UNREVIEWED ? { ok: true, expired: true, already: true } : { ok: false, error: `hold_closed: this held send was already ${closed}` }
+  // Round 2: an approval whose release never went out (a later gate refused, the provider failed) did NOT send — such a hold stays
+  // in the queue and must be able to expire too, or the sweep would count it as remaining forever. Only a RELEASED send is refused.
+  const cls = await classifyHeldSends(svc, a.brokerageId, [h.id])
+  if (!cls.ok) return { ok: false, error: `hold_state_unreadable: ${cls.error}` }
+  if (cls.states.get(h.id)?.released) return { ok: false, error: "already_released: this held send was approved and went out — it is not expired" }
+  const why = `held ${String(h.detail.proposed_action ?? "send")} expired unreviewed after ${a.policyDays} days (policy ${HELD_SEND_EXPIRY_POLICY_KEY}; held ${st.ageDays} days; checked by ${a.trigger}) — never sent`
+  const r = await recordNonAction({
+    brokerageId: a.brokerageId, domain: "comms", decision: "do_nothing", actor: { type: "system", userId: null }, subject: { type: h.subject_type, id: h.subject_id },
+    reasonCode: "NO_ACTION_NEEDED", reasonDetail: why, idempotencyKey: `${a.brokerageId}:held_send_decline:${h.id}`, policyKey: HELD_SEND_EXPIRY_POLICY_KEY,
+    detail: { declines: h.id, decline_reason: HELD_SEND_EXPIRED_UNREVIEWED, expiry: { policy_key: HELD_SEND_EXPIRY_POLICY_KEY, policy_days: a.policyDays, held_at: h.created_at ?? null, expired_at: st.expiresAt, recorded_at: a.now.toISOString(), age_days: st.ageDays, trigger: a.trigger, attempted_by: a.attemptedByUserId ?? null }, governance: governanceRecord({
+      plane: "approval", verdict: "expired", scope: { brokerageId: a.brokerageId }, actor: { type: "system", id: null },
+      entity: { type: h.subject_type, id: h.subject_id, version: null }, objective: String(h.detail.proposed_action ?? "comms.send"),
+      rationale: why, trustClass: "tenant_policy", approvalBasis: "policy_permitted", policyConstraints: [HELD_SEND_EXPIRY_POLICY_KEY],
+      verification: { kind: "deterministic", check: `held_send_expiry: age >= ${a.policyDays} days` },
+      nextTrigger: { kind: "human", detail: "repair (re-draft against the current conversation) or dismiss in the approval queue" },
+    }) },
+  }, { client: svc })
+  if (!r.recorded) return { ok: false, error: `expiry_not_recorded: ${r.error ?? "unknown"}` }
+  return { ok: true, expired: true, already: !r.id }
+}
+
+/**
+ * The sweep (approval-push cron). Round 2 (integrator item 1): walks EVERY held send of the tenant at least the window old (keyset
+ * pages, no time floor), classifies them by their own keys, and expires up to HELD_SEND_SWEEP_LIMIT open ones per run, oldest first.
+ * The rest are COUNTED and returned as `remaining` — the next run carries on; a run that hit its limit never reports done. Never sends.
+ */
+export async function expireAgedHeldSends(svc: { from: (t: string) => any }, a: { brokerageId: string; now: Date; trigger?: string; limit?: number }): Promise<{ expired: number; remaining: number; done: boolean; policyDays: number; scanned: number; errors: string[] }> {
+  const policy = await loadHeldSendExpiryPolicy(svc, a.brokerageId)
+  const cutoff = new Date(a.now.getTime() - policy.days * 86_400_000).toISOString()
+  const due: Array<{ id: string; created_at: string }> = []
+  const errors: string[] = []
+  const walked = await walkHeldSendHolds(svc, a.brokerageId, "id, detail, created_at", async (rows) => {
+    if (rows.length === 0) return
+    const cls = await classifyHeldSends(svc, a.brokerageId, rows.map((r) => r.id))
+    if (!cls.ok) { errors.push(`held-send sweep state read refused: ${cls.error}`); return }
+    for (const r of rows) { const st = cls.states.get(r.id); if (st && st.closure === null && !st.released) due.push({ id: r.id, created_at: String(r.created_at ?? "") }) }
+  }, { createdAtOrBefore: cutoff })
+  if (!walked.ok) errors.push(`held-send sweep read refused: ${walked.error}`)
+  due.sort((x, y) => x.created_at.localeCompare(y.created_at) || x.id.localeCompare(y.id))
+  const limit = Math.max(1, a.limit ?? HELD_SEND_SWEEP_LIMIT)
+  let expired = 0, failed = 0
+  for (const row of due.slice(0, limit)) {
+    const r = await expireHeldSend(svc, { brokerageId: a.brokerageId, holdId: row.id, now: a.now, policyDays: policy.days, trigger: a.trigger ?? "approval-push cron" })
+    if (r.ok) { if (!r.already) expired++ } else if (!/^(hold_closed|already_released)/.test(r.error)) { failed++; errors.push(`${row.id}: ${r.error}`) }
+  }
+  const remaining = Math.max(0, due.length - limit) + failed
+  return { expired, remaining, done: remaining === 0 && errors.length === 0, policyDays: policy.days, scanned: walked.scanned, errors }
+}
+
+/** Has this expired hold been resolved by a person (repaired into a new hold, or dismissed)? */
+async function heldSendResolution(svc: { from: (t: string) => any }, brokerageId: string, holdId: string): Promise<"repaired" | "dismissed" | null> {
+  const { data } = await svc.from("agent_action_ledger").select("idempotency_key").eq("brokerage_id", brokerageId).in("idempotency_key", [`${brokerageId}:held_send_repair:${holdId}`, `${brokerageId}:held_send_dismiss:${holdId}`])
+  const keys = ((data ?? []) as Array<{ idempotency_key?: string | null }>).map((r) => String(r.idempotency_key ?? ""))
+  return keys.some((k) => k.endsWith(`:held_send_repair:${holdId}`)) ? "repaired" : keys.some((k) => k.endsWith(`:held_send_dismiss:${holdId}`)) ? "dismissed" : null
+}
+
+/**
+ * Where ONE hold stands for the approval queue's two doors (approve / decline): its closure (null = open), whether a person already
+ * repaired or dismissed it, and whether it is past its window. Tenant-pinned; reads only.
+ */
+export async function heldSendQueueState(svc: { from: (t: string) => any }, a: { brokerageId: string; holdId: string; now: Date }): Promise<{ found: boolean; closure: string | null; resolution: "repaired" | "dismissed" | null; expiredByPolicy: boolean; policyDays: number }> {
+  const policy = await loadHeldSendExpiryPolicy(svc, a.brokerageId)
+  const { data: hold, error } = await svc.from("agent_action_ledger").select("id, action, detail, created_at").eq("id", a.holdId).eq("brokerage_id", a.brokerageId).maybeSingle()
+  const h = hold as { id: string; action: string; detail: Record<string, any> | null; created_at?: string | null } | null
+  if (error || !h || h.action !== "comms.decision.wait" || !h.detail?.held_send) return { found: false, closure: null, resolution: null, expiredByPolicy: false, policyDays: policy.days }
+  return {
+    found: true, closure: await heldSendClosure(svc, a.brokerageId, h.id), resolution: await heldSendResolution(svc, a.brokerageId, h.id),
+    expiredByPolicy: heldSendExpiryState(h.created_at ?? null, a.now, policy.days).expired, policyDays: policy.days,
+  }
+}
+
+/**
+ * REPAIR an expired hold: a person re-drafts (optionally edits the body) and re-queues it as a NEW hold, bound to the conversation
+ * as it stands NOW (the new hold's own time is the thread head an approval will bind to). It does NOT send: the new hold goes
+ * through approveHeldSend → releaseApprovedSend and every gate of the dispatcher again. Once per expired hold.
+ */
+export async function repairExpiredHeldSend(
+  svc: { from: (t: string) => any },
+  a: { brokerageId: string; holdId: string; userId: string; editedBody?: string | null },
+): Promise<{ ok: true; newHoldId: string } | { ok: false; error: string }> {
+  if (!a.brokerageId || !a.holdId || !a.userId) return { ok: false, error: "repair_incomplete: tenant, hold and person are required" }
+  const { data: hold, error } = await svc.from("agent_action_ledger").select("id, action, subject_type, subject_id, actor_manager_key, system_source, detail").eq("id", a.holdId).eq("brokerage_id", a.brokerageId).maybeSingle()
+  if (error) return { ok: false, error: `hold_read_refused: ${error.message}` }
+  const h = hold as { id: string; action: string; subject_type: string; subject_id: string | null; actor_manager_key?: string | null; system_source?: string | null; detail: Record<string, any> | null } | null
+  if (!h || h.action !== "comms.decision.wait" || !h.detail?.held_send) return { ok: false, error: "hold_not_found: no held send with that id in this tenant" }
+  const closed = await heldSendClosure(svc, a.brokerageId, h.id)
+  if (!closed) return { ok: false, error: "hold_open: this held send has not expired — approve or decline it instead" }
+  if (!isRepairableHeldSendClosure(closed)) return { ok: false, error: `hold_closed: this held send was ${closed} by a person — draft a new message instead` }
+  if (await heldSendResolution(svc, a.brokerageId, h.id)) return { ok: false, error: "already_resolved: this expired message was already repaired or dismissed" }
+  const env = h.detail.held_send as { kind: "email" | "sms"; params: Record<string, unknown> }
+  const body = typeof a.editedBody === "string" && a.editedBody.trim() ? a.editedBody.trim() : null
+  const escaped = body ? body.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "<br>") : ""
+  const params = { ...env.params, ...(body ? (env.kind === "sms" ? { message: body } : { text: body, html: escaped }) : {}) }
+  const r = await recordNonAction({
+    brokerageId: a.brokerageId, domain: "comms", decision: "wait", actor: { type: "user", userId: a.userId }, subject: { type: h.subject_type, id: h.subject_id },
+    reasonCode: "HUMAN_REQUESTED", reasonDetail: `re-drafted the expired held ${String(h.detail.proposed_action ?? "send")} (hold ${h.id}) against the current conversation — awaiting approval`,
+    idempotencyKey: `${a.brokerageId}:held_send_repair:${h.id}`,
+    detail: { ...h.detail, held_send: { kind: env.kind, params: JSON.parse(JSON.stringify(params)) }, repairs: h.id, edited_by_person: !!body, governance: governanceRecord({
+      plane: "approval", verdict: "pending", scope: { brokerageId: a.brokerageId, userId: a.userId }, actor: { type: "user", id: a.userId },
+      entity: { type: h.subject_type, id: h.subject_id, version: null }, objective: String(h.detail.proposed_action ?? "comms.send"),
+      rationale: `an authorized person re-queued an expired held send${body ? " with an edited body" : ""}; it is approved against the conversation as it stands now`,
+      trustClass: body ? "authorized_human" : (h.detail.governance?.trust_class as string | null) ?? null,
+      approver: { required: true }, nextTrigger: { kind: "human", detail: "approve or decline in the approval queue" },
+    }) },
+  }, { client: svc })
+  if (r.id) return { ok: true, newHoldId: r.id }
+  return { ok: false, error: r.recorded ? "already_resolved: this expired message was already repaired" : `repair_not_recorded: ${r.error ?? "unknown"}` }
+}
+
+/** DISMISS an expired hold: a person acknowledges it will not be sent. One terminal row; it leaves the queue with a record. */
+export async function dismissExpiredHeldSend(
+  svc: { from: (t: string) => any },
+  a: { brokerageId: string; holdId: string; userId: string },
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const { data: hold, error } = await svc.from("agent_action_ledger").select("id, action, subject_type, subject_id, detail").eq("id", a.holdId).eq("brokerage_id", a.brokerageId).maybeSingle()
+  if (error) return { ok: false, error: `hold_read_refused: ${error.message}` }
+  const h = hold as { id: string; action: string; subject_type: string; subject_id: string | null; detail: Record<string, any> | null } | null
+  if (!h || h.action !== "comms.decision.wait" || !h.detail?.held_send) return { ok: false, error: "hold_not_found: no held send with that id in this tenant" }
+  const closed = await heldSendClosure(svc, a.brokerageId, h.id)
+  if (!closed || !isRepairableHeldSendClosure(closed)) return { ok: false, error: closed ? `hold_closed: this held send was already ${closed}` : "hold_open: this held send has not expired — decline it instead" }
+  if (await heldSendResolution(svc, a.brokerageId, h.id)) return { ok: false, error: "already_resolved: this expired message was already repaired or dismissed" }
+  const r = await recordNonAction({
+    brokerageId: a.brokerageId, domain: "comms", decision: "do_nothing", actor: { type: "user", userId: a.userId }, subject: { type: h.subject_type, id: h.subject_id },
+    reasonCode: "HUMAN_REQUESTED", reasonDetail: `dismissed the expired held ${String(h.detail.proposed_action ?? "send")} (hold ${h.id}) — not sent`,
+    idempotencyKey: `${a.brokerageId}:held_send_dismiss:${h.id}`,
+    detail: { resolves: h.id, resolution: "dismissed", governance: governanceRecord({
+      plane: "approval", verdict: "rejected", scope: { brokerageId: a.brokerageId, userId: a.userId }, actor: { type: "user", id: a.userId },
+      entity: { type: h.subject_type, id: h.subject_id, version: null }, objective: String(h.detail.proposed_action ?? "comms.send"),
+      rationale: "an authorized person dismissed the expired held send", trustClass: "authorized_human", approvalBasis: "human_approval", nextTrigger: { kind: "none" },
+    }) },
+  }, { client: svc })
+  return r.recorded ? { ok: true } : { ok: false, error: `dismiss_not_recorded: ${r.error ?? "unknown"}` }
 }

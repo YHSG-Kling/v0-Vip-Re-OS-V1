@@ -138,6 +138,8 @@ export function OutsideAgentShowingForm({ listingId }: Props) {
               ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Sending…</>
               : "Send showing request"}
           </Button>
+          {/* WAVE 158 (158J): the notice at collection — the same page every consent component links. */}
+          <p className="text-xs text-muted-foreground"><a href="/privacy/request#notice" className="underline underline-offset-2" data-privacy-notice-link="outside_agent_showing">Privacy notice and requests</a></p>
         </form>
       )}
     </div>

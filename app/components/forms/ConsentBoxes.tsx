@@ -21,6 +21,7 @@ import {
   CONSENT_COMPONENT_CHANNELS,
   DEFAULT_OFFERED_CHANNELS,
   EMPTY_CONSENT_VALUE,
+  PRIVACY_NOTICE_HREF,
   consentComponentWording,
   consentSubmissionFor,
   type ConsentComponentChannel,
@@ -86,6 +87,13 @@ export function ConsentBoxes({ door, brandName, value, onChange, offered = DEFAU
         </fieldset>
       )}
       <p>{wording.footer}</p>
+      {/* WAVE 158 (158J): every form that renders the ONE component links the privacy notice — the server page shows the approved
+          notice version, or says plainly that it is still pending approval. The link carries no wording of its own. */}
+      <p>
+        <a href={PRIVACY_NOTICE_HREF} className="underline underline-offset-2 hover:text-foreground" data-privacy-notice-link={door}>
+          Privacy notice and requests
+        </a>
+      </p>
     </div>
   )
 }

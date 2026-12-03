@@ -650,6 +650,8 @@ export function PropertyDetailIntelligenceClient({
                   })}
                 </div>
                 <p className="text-[11px] text-muted-foreground">Or request a different time below.</p>
+                {/* WAVE 158 (158J): the notice at collection on the self-book path (a booking records the slot against this contact). */}
+                <p className="text-[11px] text-muted-foreground"><a href="/privacy/request#notice" className="underline underline-offset-2" data-privacy-notice-link="self_book">Privacy notice and requests</a></p>
               </div>
             )}
             {liveSlots && liveSlots.length === 0 && liveSlotsReason && (

@@ -569,6 +569,97 @@ export async function appendVersiumPropertyFacts(
   }
 }
 
+// ─── WAVE 158 (lane 158C): THE MORTGAGE / LOAN-TO-VALUE FIELDS OF THE SAME `financial` OUTPUT ─────────────────────────────
+// Owner, 2026-12-03: "the capability that batchdata had should be using versium … versium provides Mortgage, equity, foreclosure
+// and deed detail and is cheaper". Read field by field on 2026-12-03 (api-documentation.versium.com/reference/demographic-output-
+// sample — the `financial` block): `Mortgage Purchase Amount`, `Mortgage Purchase Date`, `Mortgage Purchase Loan Type`,
+// `Loan to Value`, `Refinance Date`, `Refinance Amount` ARE documented. NOT documented on that page or on full-demographic-
+// insights: a current open-lien BALANCE, an equity amount, any recorded deed / transfer document, any foreclosure stage or lien.
+// So this leg maps exactly the six documented fields and nothing it was not shown (the field-level catalog in
+// lib/ai-isa/property-lookup-rail.ts PROVIDER_FIELD_CATALOG records the absent ones as absent — BatchData keeps those legs).
+// A "Mortgage Purchase Amount" is the ORIGINATION amount (historical), never a current balance; `Loan to Value` is Versium's
+// modeled figure. Same request, auth, billing unit and fail-closed rules as appendVersiumPropertyFacts above (one match credit
+// per matched `financial` output; the response's own match_counts.financial is what is booked).
+
+/** The mortgage facts Versium documents on the `financial` output — OUR shape. A value that arrives as a RANGE keeps its text
+ *  and a null number (a range is not a figure). */
+export interface VersiumMortgageFacts {
+  mortgageOriginalAmount: { text: string; usd: number | null } | null
+  /** ISO YYYY-MM-DD from a full 8-digit date only. */
+  mortgageOriginationDate: string | null
+  mortgageLoanType: string | null
+  loanToValue: { text: string; percent: number | null } | null
+  refinanceDate: string | null
+  refinanceAmount: { text: string; usd: number | null } | null
+}
+
+/** PURE — one Versium `financial` result row → the mortgage facts it carries (null when absent). In-file: the leg below is the
+ *  one reader; scripts/wave158-c-guard.ts drives it through appendVersiumMortgageFacts with an injected call. */
+function versiumMortgageFactsFrom(row: unknown): VersiumMortgageFacts {
+  const r = row && typeof row === "object" ? (row as Record<string, unknown>) : {}
+  const text = (k: string) => (typeof r[k] === "string" || typeof r[k] === "number" ? String(r[k]).trim() : "")
+  const money = (k: string) => { const t = text(k); if (!t) return null; const exact = /^\$?\s*[\d,]+(\.\d+)?$/.test(t); return { text: t, usd: exact ? Number(t.replace(/[$,\s]/g, "")) : null } }
+  const date = (k: string) => { const d = text(k).replace(/-/g, ""); return /^\d{8}$/.test(d) && Number(d.slice(4, 6)) >= 1 && Number(d.slice(4, 6)) <= 12 && Number(d.slice(6, 8)) >= 1 && Number(d.slice(6, 8)) <= 31 ? `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}` : null }
+  const ltvText = text("Loan to Value")
+  const ltvNum = /^\d{1,3}(\.\d+)?%?$/.test(ltvText) ? Number(ltvText.replace("%", "")) : NaN
+  return {
+    mortgageOriginalAmount: money("Mortgage Purchase Amount"),
+    mortgageOriginationDate: date("Mortgage Purchase Date"),
+    mortgageLoanType: text("Mortgage Purchase Loan Type") || null,
+    loanToValue: ltvText ? { text: ltvText, percent: Number.isFinite(ltvNum) && ltvNum >= 0 && ltvNum <= 200 ? ltvNum : null } : null,
+    refinanceDate: date("Refinance Date"),
+    refinanceAmount: money("Refinance Amount"),
+  }
+}
+
+export interface VersiumMortgageFactsResult {
+  /** null on a no-match or when the match carried none of the six fields. */
+  facts: VersiumMortgageFacts | null
+  /** "individual" when Versium matched the named person, "household" when only the household at the address. Null on a miss. */
+  matchLevel: "individual" | "household" | null
+  credits: number
+  cost: number
+  provenance: VersiumProvenance | null
+  skipped?: "unconfigured" | "no_address"
+  error?: string
+}
+
+/** Versium mortgage facts for ONE postal address (+ the owner's name when held — a stronger key). Throws only when the transport throws (a timeout the caller's paid-egress door settles `unknown`); every other problem is returned. */
+export async function appendVersiumMortgageFacts(
+  id: { first?: string | null; last?: string | null; address: string | null; city: string | null; state: string | null; zip: string | null },
+  deps: { call?: VersiumDemographicCall } = {},
+): Promise<VersiumMortgageFactsResult> {
+  const none: VersiumMortgageFactsResult = { facts: null, matchLevel: null, credits: 0, cost: 0, provenance: null }
+  const apiKey = process.env.VERSIUM_API_KEY
+  if (!apiKey && !deps.call) return { ...none, skipped: "unconfigured" }
+  const query = versiumQueryFor({ firstName: id.first ?? null, lastName: id.last ?? null, address: id.address, city: id.city, state: id.state, zip: id.zip })
+  if (!query || !query.address) return { ...none, skipped: "no_address" }
+  const call: VersiumDemographicCall = deps.call ?? (async (output, q) => {
+    const { callConnector } = await import("@/lib/agentic-os/connector-gateway")
+    return callConnector<any>({
+      connector: "versium", baseUrl: VERSIUM_API_BASE, path: "demographic", method: "GET",
+      query: { ...q, "output[]": output, cfg_maxrecs: "1", rcfg_max_time: VERSIUM_MAX_TIME_SECONDS },
+      auth: { style: "header", name: "x-versium-api-key", value: apiKey as string }, timeoutMs: 15_000,
+    })
+  })
+  // A thrown call (a timeout) propagates to the caller's paid-egress door, which settles it `unknown` — never re-sent blind.
+  const res = await call("financial", query)
+  if (!res.ok) return { ...none, error: `${versiumStatusProblem(res.status)}${res.error ? ` — ${res.error}` : ""}` }
+  const v = (res.data && typeof res.data === "object" ? (res.data as Record<string, any>).versium : null) ?? {}
+  const first = Array.isArray(v.results) ? v.results.find((x: unknown) => !!x && typeof x === "object") : null
+  if (!first) return none
+  const counted = Number(v.match_counts?.financial)
+  const credits = Number.isFinite(counted) && counted >= 0 ? counted : 1
+  const f = versiumMortgageFactsFrom(first)
+  const any = Object.values(f).some((x) => x !== null)
+  return {
+    facts: any ? f : null,
+    matchLevel: matchConfidenceOf(first) === "individual" ? "individual" : "household",
+    credits, cost: versiumCreditsUsd(credits),
+    provenance: any ? provenance("property.enrich_facts", new Date().toISOString(), first) : null,
+  }
+}
+
 // ═══════════════════════════════════════════════════════════════════════════════
 // WAVE 142 (lane 142D) — THE VERSIUM PRODUCT AUDIT (owner: "audit real products — contact/business
 // append, B2B2C identity matching, 'Online Presence Indicator - Real Estate' and other real-estate
@@ -1395,9 +1486,9 @@ export const VERSIUM_PRODUCT_MATRIX: readonly VersiumProduct[] = Object.freeze([
     docs: `${VERSIUM_DOCS}/demographic-append-api`,
     outputs: ["Home Year Built", "Dwelling Type", "Home Purchase Date"],
     creditKeys: ["financial"],
-    capability: "property_facts", status: "WIRED", contract: "VERIFIED",
+    capability: "property_facts", alsoCapabilities: ["property_lien_status"], status: "WIRED", contract: "VERIFIED",
     caller: { file: "lib/avm/provider-chain.ts", symbol: "appendVersiumPropertyFacts" },
-    note: "Gap-only, behind RentCast and BatchData. Never a valuation (property_valuation stays RentCast then BatchData).",
+    note: "Gap-only, behind RentCast and BatchData. Never a valuation (property_valuation stays RentCast then BatchData). Wave 158 (158C): the SAME address-keyed `financial` output also answers the mortgage / LTV fields of property_lien_status (Mortgage Purchase Amount / Date, Loan to Value) — bought per field by the arbiter through appendVersiumMortgageFacts in lib/ai-isa/property-lookup-rail.ts runPropertyLienStatusLeg.",
   },
   {
     id: "full_demographic", name: "Full Demographic Insights — Online Presence Indicator (Real Estate) and online behaviour", interface: "rest", endpoint: "GET /v2/demographic?output[]=full_demographic",

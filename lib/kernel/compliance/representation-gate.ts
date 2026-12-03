@@ -85,6 +85,7 @@ export type ReasonCode =
   | "form_license"
   | "form_not_in_directory"
   | "form_directory_unread"
+  | "addendum_held"
 
 /**
  * EVERY HOLD HAS A REPAIR THAT TERMINATES (wave 156 round 2). Typed as a total Record, so a new reason code that forgets its repair
@@ -113,6 +114,7 @@ export const REPAIR_PATHS: Readonly<Record<ReasonCode, { path: string; terminate
   form_license:              { path: "re-execute the packet on the form's current revision (the replacement named in the reason) or renew / replace the expired license in the forms directory (/dashboard/forms#add-forms), then upload the executed copy", terminatesWhen: "the directory reads the executed form as licensed and current" },
   form_not_in_directory:     { path: "the reviewer confirms the brokerage may use this form, or adds it to the forms directory (/dashboard/forms#add-forms) — informational, never a hold", terminatesWhen: "a reviewer approves this evidence, or the directory knows the form" },
   form_directory_unread:     { path: "retry: re-open the review (or re-run the scan) once the forms directory can be read — the standing is re-read on every run", terminatesWhen: "the forms directory is read and the form's standing is known" },
+  addendum_held:             { path: "a person resolves the held addendum on the deal (the deal's assigned agent approves that exact revision and it is re-sent, or it is voided) — until then it changes no term", terminatesWhen: "no signed addendum on this contract is held for review" },
 })
 
 /** The terms a reviewer may attest per record — exactly the keys the comparator reads (no free-form fields). */
@@ -179,6 +181,14 @@ export interface RepresentationDecision {
   reviewerAuthority: ReviewerAuthority
   /** Who approved this exact evidence, when they did. */
   approval: { userId: string; at: string } | null
+  /**
+   * wave 157 (lane 157O.2, owner: "packets auto pass when everything matches"): the DETERMINISTIC decision that passed this packet with
+   * no person — which terms were compared, under which policy version, on which evidence. null when a person approved it or it did
+   * not pass. A model's opinion is never an input: only the comparison above.
+   */
+  autoPass?: { policyRef: string; comparedTerms: string[]; evidenceHash: string; documentIds: string[] } | null
+  /** wave 157: why the packet did NOT auto-pass (empty when it did, or when auto-pass was not asked). Shown to the reviewer. */
+  autoPassBlockers?: string[]
   /** (tenant, record, version) — the unit of once for the downstream creation. */
   idempotencyKey: string
   checkedAt: string
@@ -318,7 +328,80 @@ export function formStandingFinding(doc: EvidenceDocument): BlockingReason | nul
     message: `This form${st.ref ? ` ("${st.ref}")` : ""} is not in your directory${st.reason ? ` (${st.reason})` : ""}. Confirm the brokerage may use it before approving — or add it to your forms directory.` }
 }
 
+// ─── wave 157 (lane 157O.2) — PACKET AUTO-PASS (owner, 2026-11-30: "packets auto pass when everything matches") ─────────────
+//
+// When EVERY term the policy covers was compared and agrees — nothing missing, nothing unreadable, nothing low-confidence, nothing
+// attested in place of the scan, no hold or review line of any kind, the presence / signature / initial gate passed — the packet passes
+// on a RECORDED DETERMINISTIC DECISION (the compared terms, the policy version, the evidence hash) with no person in the loop. Anything
+// else — a mismatch, a missing or unreadable term, a missing signature, an unsigned addendum on the file, or ANY term the document states
+// that this comparison does not cover — is held for a person exactly as before. The tenant may turn it off (default ON per the owner's
+// ruling); an UNREADABLE setting is OFF (a person reviews — fail closed). A model's opinion is never an input: an extracted key such as
+// "all_terms_match" is just a term this comparison does not cover, so it HOLDS the packet.
+
+/** brokerage_settings.settings key (registered in lib/kernel/tenant-policy.ts TENANT_POLICY_SETTINGS_KEYS). */
+export const PACKET_AUTO_PASS_POLICY_KEY = "packet_auto_pass"
+/** The rule's own version (bump when the covered terms change). The tenant's setting version rides beside it. */
+const PACKET_AUTO_PASS_RULE_VERSION = 1
+/** The owner's default (2026-11-30): ON. scripts/wave157-o2-guard.ts §D asserts it through readPacketAutoPassPolicy. */
+const DEFAULT_PACKET_AUTO_PASS = { enabled: true } as const
+
+/** The terms each comparison COVERS — every one must have been compared and agree. */
+const AUTO_PASS_REQUIRED_TERMS: Readonly<Record<RepresentationRecord, readonly string[]>> = Object.freeze({
+  listing_agreement: ["property_address", "zip", "list_price", "expiration_date", "effective_date", "commission_rate", "legal_description", "seller_identity"],
+  purchase_offer: ["price", "earnest_money", "closing_date", "property_address"],
+})
+/** Extracted keys the comparison READS (each feeds a covered term) and keys that are signature / identity metadata, not terms. Any OTHER
+ *  key with a value is a term the comparison does not cover → held for a person. */
+const AUTO_PASS_KNOWN_KEYS: Readonly<Record<RepresentationRecord, ReadonlySet<string>>> = Object.freeze({
+  listing_agreement: new Set(["property_address", "zip_code", "list_price", "expiration_date", "expires_at", "list_date", "effective_date", "commission_rate", "legal_description", "seller_name", "state",
+    "city", "listing_agent_name", "brokerage_name"]),
+  purchase_offer: new Set(["property_address", "price", "counter_price", "earnest_money_amount", "closing_date",
+    "parties_signed", "signed_parties", "signed_dates", "seller_signed_at", "round_label", "addendum_type"]),
+})
+
+export interface PacketAutoPassPolicy { enabled: boolean; policyRef: string }
+
+/**
+ * Read the tenant's switch and its version. Absent = the default (ON). A refused read = OFF with the reason (the packet goes to a
+ * person, exactly as before). The policy ref names the rule version AND the tenant setting's version.
+ */
+export async function readPacketAutoPassPolicy(db: Db, brokerageId: string): Promise<PacketAutoPassPolicy & { readable: boolean; reason: string | null }> {
+  const { data, error } = await db.from("brokerage_settings").select("settings").eq("brokerage_id", brokerageId).maybeSingle()
+  if (error) return { enabled: false, readable: false, reason: `brokerage_settings read refused: ${error.message}`, policyRef: `${PACKET_AUTO_PASS_POLICY_KEY}@unknown` }
+  const v = (((data as { settings?: Record<string, unknown> } | null)?.settings ?? {}) as Record<string, unknown>)[PACKET_AUTO_PASS_POLICY_KEY]
+  const enabled = v && typeof v === "object" && typeof (v as { enabled?: unknown }).enabled === "boolean" ? (v as { enabled: boolean }).enabled : DEFAULT_PACKET_AUTO_PASS.enabled
+  const { currentPolicyVersion } = await import("@/lib/kernel/tenant-policy")
+  const ver = await currentPolicyVersion(db, brokerageId, PACKET_AUTO_PASS_POLICY_KEY)
+  return { enabled, readable: true, reason: null, policyRef: `${PACKET_AUTO_PASS_POLICY_KEY}@${ver.ok ? ver.version : "unknown"}+rule@${PACKET_AUTO_PASS_RULE_VERSION}` }
+}
+
+/**
+ * PURE. Why this packet may NOT pass on its own (empty = it may). Reads only the comparison's own facts — never a model's verdict.
+ */
+function autoPassBlockers(record: RepresentationRecord, reasons: BlockingReason[], compared: ComparedFact[], gateSummary: string, docs: EvidenceDocument[], extra: string[]): string[] {
+  const out = [...extra]
+  if (gateSummary !== "passed") out.push(`the presence / signature / initial gate did not pass (${gateSummary})`)
+  for (const r of reasons) out.push(`${r.severity} line: ${r.code}${r.field ? ` (${r.field})` : ""}`)
+  if (docs.length === 0) out.push("no executed document was read")
+  for (const d of docs) if (d.attested) out.push(`document ${d.id} was read by a person, not the scan — the reviewer approves it`)
+  const required = AUTO_PASS_REQUIRED_TERMS[record]
+  for (const term of required) {
+    const f = compared.find((c) => c.field === term)
+    if (!f) out.push(`${term} was not compared`)
+    else if (f.agrees === null) out.push(`${term} is missing on the document or the record`)
+    else if (f.agrees !== true) out.push(`${term} does not agree`)
+  }
+  for (const c of compared) if (!required.includes(c.field)) out.push(`${c.field} is not a term this rule covers`)
+  const known = AUTO_PASS_KNOWN_KEYS[record]
+  for (const d of docs) for (const [k, v] of Object.entries(objectOf(d.extracted_fields))) {
+    if (!known.has(k) && present(v) && !(Array.isArray(v) && v.length === 0)) out.push(`document ${d.id} states "${k}", a term this comparison does not cover`)
+  }
+  return [...new Set(out)]
+}
+
 export interface ListingRepresentationInput {
+  /** wave 157 (157O.2): the tenant's auto-pass policy (the loaders read it). Absent = not asked — a person decides, as before. */
+  autoPass?: PacketAutoPassPolicy | null
   brokerageId: string
   listing: {
     id: string; brokerage_id: string; address: string | null; city: string | null; state: string | null; zip: string | null
@@ -343,6 +426,8 @@ export interface ListingRepresentationInput {
 }
 
 export interface OfferRepresentationInput {
+  /** wave 157 (157O.2): the tenant's auto-pass policy (the loaders read it). Absent = not asked — a person decides, as before. */
+  autoPass?: PacketAutoPassPolicy | null
   brokerageId: string
   offer: {
     id: string; brokerage_id: string; offer_price: number | null; earnest_money: number | null; closing_date: string | null
@@ -357,6 +442,9 @@ export interface OfferRepresentationInput {
   /** The creation-side checks already made on this offer (presence / signatures / initials). */
   gate: { allowed: boolean; refusals: GateRefusal[] }
   approval: { userId: string; at: string; evidenceHash: string; decision: string } | null
+  /** wave 157 (157O.2 round 2): signed addenda on this contract that lane 157O.1's completion HELD (e.g. a coordinator sent them with no
+   *  valid agent approval) — each is a review line, so the packet waits for a person and auto-pass never passes it. */
+  heldAddendumRequests?: Array<{ requestId: string; why: string }>
   attestations?: Record<string, TermAttestation>
   checkedAt?: string
 }
@@ -444,6 +532,7 @@ function finish(
   compared: ComparedFact[], documentIds: string[], gateSummary: string,
   approval: { userId: string; at: string; evidenceHash: string; decision: string } | null, checkedAt: string,
   docs: EvidenceDocument[] = [],
+  auto: { policy: PacketAutoPassPolicy | null | undefined; extra: string[] } = { policy: null, extra: [] },
 ): RepresentationDecision {
   // Where each compared value came from (scan vs a named reviewer's attestation) is part of the evidence an approval binds to.
   const attestedIds = new Set(docs.filter((d) => d.attested).map((d) => d.id))
@@ -455,6 +544,21 @@ function finish(
   const forms = docs.filter((d) => d.form_standing).map((d) => [d.id, d.form_standing!.standing, d.form_standing!.ref, d.form_standing!.packetId ?? null, d.form_standing!.replacementPacketId ?? null, d.form_standing!.expiredOn ?? null])
   const evidenceHash = evidenceHashOf({ record, subjectId, version, gate: gateSummary, compared, reasons: reasons.map((r) => [r.code, r.documentId, r.field]), ...(forms.length ? { forms } : {}) })
   const approvalMatches = !!approval && approval.decision === "approve" && approval.evidenceHash === evidenceHash
+  // wave 157 (157O.2): the deterministic auto-pass — asked only when the tenant's policy is on and no person already approved this hash.
+  const blockers = auto.policy?.enabled && !approvalMatches ? autoPassBlockers(record, reasons, compared, gateSummary, docs, auto.extra) : []
+  const autoPassed = !!auto.policy?.enabled && !approvalMatches && blockers.length === 0
+  if (autoPassed) {
+    return {
+      record, subjectId, version, verdict: "allow", blockingReasons: [], evidenceHash,
+      evidence: {
+        documentIds, compared, gate: gateSummary,
+        documents: docs.map((d) => ({ id: d.id, classification: d.classification, storageUrl: d.storage_url ?? null, stateFormId: d.state_form_id ?? null, attestedBy: null, formStanding: d.form_standing ?? null })),
+      },
+      reviewerAuthority: REPRESENTATION_REVIEWER_AUTHORITY, approval: null,
+      autoPass: { policyRef: auto.policy!.policyRef, comparedTerms: compared.map((c) => c.field), evidenceHash, documentIds }, autoPassBlockers: [],
+      idempotencyKey: `${brokerageId}:${record}:${version}`, checkedAt,
+    }
+  }
   const all = [...reasons]
   if (!approvalMatches && !all.some((r) => r.severity !== "review")) {
     all.push({ code: "awaiting_reviewer", severity: "review", documentId: documentIds[0] ?? null, field: null,
@@ -471,6 +575,7 @@ function finish(
     },
     reviewerAuthority: REPRESENTATION_REVIEWER_AUTHORITY,
     approval: approvalMatches && approval ? { userId: approval.userId, at: approval.at } : null,
+    autoPass: null, autoPassBlockers: blockers,
     idempotencyKey: `${brokerageId}:${record}:${version}`, checkedAt,
   }
 }
@@ -561,7 +666,8 @@ export function decideListingRepresentation(input: ListingRepresentationInput): 
 
   const gateSummary = input.gate.allowed ? "passed" : input.gate.refusals.map((r) => r.requirement).sort().join("+")
   const docIds = [...current.map((d) => d.id), ...listingAddenda.map((d) => d.id)]
-  return finish("listing_agreement", input.brokerageId, L.id, version, reasons, compared, docIds, gateSummary, input.approval, checkedAt, [...current, ...listingAddenda])
+  return finish("listing_agreement", input.brokerageId, L.id, version, reasons, compared, docIds, gateSummary, input.approval, checkedAt, [...current, ...listingAddenda],
+    { policy: input.autoPass, extra: input.agreement ? [] : ["no listing-agreement record carries the signature times"] })
 }
 
 // ─── THE OFFER DECISION ─────────────────────────────────────────────────────
@@ -595,6 +701,8 @@ export function decideOfferRepresentation(input: OfferRepresentationInput): Repr
       message: `This executed contract already became transaction ${[...input.packet.transactionIds, O.transaction_id].filter(Boolean)[0]}. One executed contract creates one transaction.` })
   }
   reasons.push(...gateReasons(input.gate))
+  for (const h of input.heldAddendumRequests ?? []) reasons.push({ code: "addendum_held", severity: "review", documentId: null, field: "addendum",
+    message: `A signed addendum on this contract is HELD for review (signature request ${h.requestId}): ${h.why}. It changes no term until a person resolves it, so this packet waits for a reviewer.` })
 
   const current = applyAttestations(input.contractDocuments.filter((d) => !isSupersededDocument(d.metadata)), input.attestations)
   const offerAddenda = applyAttestations(input.addenda, input.attestations)
@@ -623,8 +731,13 @@ export function decideOfferRepresentation(input: OfferRepresentationInput): Repr
     // runs before the stamp, so it must not accept a packet the gate would later refuse.
     for (const paper of [...current, ...executedAddenda]) {
       const ex = evaluateExecution(paper.signature_completeness, ["buyer", "seller"])
+      // WAVE 157 (157O.1 round 3, cross-lane): an e-signed copy whose provider attested signatures but not initials says so — the
+      // reviewer is asked to confirm the initials, not told the parties failed to initial (the note is written by the addendum completion).
+      const initialsNote = typeof objectOf(paper.signature_completeness).initials_note === "string" && !ex.missing.some((m) => m.endsWith("signature")) ? String(objectOf(paper.signature_completeness).initials_note) : null
       if (!ex.executed) reasons.push({ code: ex.missing.some((m) => m.endsWith("initials")) && !ex.missing.some((m) => m.endsWith("signature")) ? "initials_missing" : "gate_refused", severity: "hold", documentId: paper.id, field: "signatures",
-        message: `${paper.id === head.id ? label : paper.classification === "counter_offer" ? "A counter-offer paper" : paper.classification === "addendum" ? "An executed addendum" : "The original purchase contract"} (${String(paper.classification ?? "document").replace(/_/g, " ")}) is missing the ${ex.missing.join(", ")}. Obtain them and upload the executed paper.` })
+        message: initialsNote
+          ? `${paper.classification === "addendum" ? "An executed addendum" : label} (${String(paper.classification ?? "document").replace(/_/g, " ")}): ${initialsNote}.`
+          : `${paper.id === head.id ? label : paper.classification === "counter_offer" ? "A counter-offer paper" : paper.classification === "addendum" ? "An executed addendum" : "The original purchase contract"} (${String(paper.classification ?? "document").replace(/_/g, " ")}) is missing the ${ex.missing.join(", ")}. Obtain them and upload the executed paper.` })
     }
 
     for (const t of CONTRACT_TERMS) {
@@ -656,7 +769,8 @@ export function decideOfferRepresentation(input: OfferRepresentationInput): Repr
 
   const gateSummary = input.gate.allowed ? "passed" : input.gate.refusals.map((r) => r.requirement).sort().join("+")
   const docIds = [...current.map((d) => d.id), ...offerAddenda.map((d) => d.id)]
-  return finish("purchase_offer", input.brokerageId, O.id, version, reasons, compared, docIds, gateSummary, input.approval, checkedAt, [...current, ...offerAddenda])
+  return finish("purchase_offer", input.brokerageId, O.id, version, reasons, compared, docIds, gateSummary, input.approval, checkedAt, [...current, ...offerAddenda],
+    { policy: input.autoPass, extra: unsignedAddenda.length ? [`${unsignedAddenda.length} addendum document(s) on the file are not part of the executed contract`] : [] })
 }
 
 // ─── Authority ──────────────────────────────────────────────────────────────
@@ -795,7 +909,9 @@ export async function loadAndDecideListingRepresentation(db: Db, p: { brokerageI
   const ap = await readRepresentationApproval(db, { brokerageId: p.brokerageId, record: "listing_agreement", subjectId: p.listingId })
   if (!ap.ok) return { ok: false, error: ap.error }
   const rows = await attachFormStandings(db, p.brokerageId, (listing as any).state ?? null, (docs ?? []) as EvidenceDocument[])
+  const autoPass = await readPacketAutoPassPolicy(db, p.brokerageId)
   return { ok: true, decision: decideListingRepresentation({
+    autoPass,
     brokerageId: p.brokerageId, listing: listing as any, agreement: ((agreements ?? [])[0] as any) ?? null,
     agreementDocuments: rows.filter((d) => LISTING_AGREEMENT_CLASSES.includes(String(d.classification))),
     addenda: rows.filter((d) => d.classification === "addendum"), sellerNames, gate: p.gate, approval: ap.approval, attestations: ap.attestations,
@@ -829,17 +945,42 @@ export async function loadAndDecideOfferRepresentation(db: Db, p: {
   const ap = await readRepresentationApproval(db, { brokerageId: p.brokerageId, record: "purchase_offer", subjectId: p.offerId })
   if (!ap.ok) return { ok: false, error: ap.error }
   const withStanding = await attachFormStandings(db, p.brokerageId, null, rows)
+  const heldAddendumRequests = await readHeldAddendumRequests(db, p.brokerageId, p.packet)
   rows.splice(0, rows.length, ...withStanding)
   // wave 156 (156R): `asReviewed` — the deal page asks for the packet AS IT WAS REVIEWED (before it became this deal), so the
   // already-a-transaction refusal does not stand in for the packet's own standing.
   const offerRow = p.asReviewed ? { ...(offer as any), transaction_id: null } : (offer as any)
   const packet = p.asReviewed ? { ...p.packet, transactionIds: [] } : p.packet
+  const autoPass = await readPacketAutoPassPolicy(db, p.brokerageId)
   return { ok: true, decision: decideOfferRepresentation({
+    autoPass, heldAddendumRequests,
     brokerageId: p.brokerageId, offer: offerRow, packet,
     contractDocuments: rows.filter((d) => d.classification === "signed_contract" || d.classification === "counter_offer"),
     addenda: rows.filter((d) => d.classification === "addendum" || p.packet.addendumDocumentIds.includes(d.id)),
     gate: p.gate, approval: ap.approval, attestations: ap.attestations,
   }) }
+}
+
+/**
+ * wave 157 (157O.2 round 2, D01 — "no unapproved packet can modify controlling transaction terms"): the signed addenda on this contract
+ * that lane 157O.1's completion HELD instead of recording (lib/esign/addendum-signature-request.ts executeSignedAddendum `hold` —
+ * evidence.record_refused, no executed_version_id). Read for the accepted sequence's offers and the deal(s) it became. A refused read is
+ * itself a held line ("could not be read") — the packet goes to a person, never to the auto-pass (fail closed).
+ */
+async function readHeldAddendumRequests(db: Db, brokerageId: string, packet: { sequence: string[]; transactionIds: string[] }): Promise<Array<{ requestId: string; why: string }>> {
+  const out = new Map<string, string>()
+  const take = (rows: Array<Record<string, any>> | null) => { for (const r of rows ?? []) { const ev = (r.evidence ?? {}) as Record<string, any>; if (ev.record_refused && !ev.executed_version_id) out.set(String(r.id), String(ev.record_refused).slice(0, 300)) } }
+  if (packet.sequence.length) {
+    const { data, error } = await db.from("signature_requests").select("id, evidence").eq("brokerage_id", brokerageId).not("contract_term_version_id", "is", null).in("evidence->>root_offer_id", packet.sequence)
+    if (error) return [{ requestId: "unread", why: `the contract's addendum signature requests could not be read (${error.message})` }]
+    take(data as Array<Record<string, any>>)
+  }
+  if (packet.transactionIds.length) {
+    const { data, error } = await db.from("signature_requests").select("id, evidence").eq("brokerage_id", brokerageId).not("contract_term_version_id", "is", null).in("transaction_id", packet.transactionIds)
+    if (error) return [{ requestId: "unread", why: `the deal's addendum signature requests could not be read (${error.message})` }]
+    take(data as Array<Record<string, any>>)
+  }
+  return [...out.entries()].map(([requestId, why]) => ({ requestId, why }))
 }
 
 /**
@@ -854,7 +995,11 @@ export async function recordRepresentationDecision(db: Db, d: RepresentationDeci
     severity: d.verdict === "refuse" || d.verdict === "hold" ? "high" : "info", actor_user_id: actorUserId, actor_role: actorUserId ? "user" : "system",
     violations: d.blockingReasons.filter((r) => r.severity !== "review").map((r) => ({ code: r.code, document_id: r.documentId, field: r.field })),
     details: { kind: "decision", verdict: d.verdict, version: d.version, evidence_hash: d.evidenceHash, idempotency_key: d.idempotencyKey,
-      reviewer_authority: d.reviewerAuthority.roles, reasons: d.blockingReasons, compared: d.evidence.compared },
+      reviewer_authority: d.reviewerAuthority.roles, reasons: d.blockingReasons, compared: d.evidence.compared,
+      // wave 157 (157O.2): WHO decided — the deterministic auto-pass (its policy version and the compared terms) or a person / nobody yet.
+      decided_by: d.autoPass ? "deterministic_auto_pass" : d.approval ? "reviewer" : "pending",
+      ...(d.autoPass ? { auto_pass: { policy_ref: d.autoPass.policyRef, compared_terms: d.autoPass.comparedTerms, document_ids: d.autoPass.documentIds } } : {}),
+      ...(d.autoPassBlockers?.length ? { auto_pass_blockers: d.autoPassBlockers.slice(0, 30) } : {}) },
   }).select("id")
   if (error) return { ok: false, error: error.message }
   if (!data || (data as unknown[]).length === 0) return { ok: false, error: "the decision receipt matched no row" }

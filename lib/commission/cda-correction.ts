@@ -139,3 +139,152 @@ export async function reopenCdaForCorrection(
   await notify(resendToTitle ? "Corrected CDA required — re-send to the closing agent" : "CDA re-opened for correction", notes)
   return { ok: true, result: { outcome: "reopened", cdaId: cda.id, resendToTitle, detail: notes } }
 }
+
+// ─── WAVE 157 (lane 157J — conflict (d)): A NEWER SETTLEMENT STATEMENT AFTER THE CDA WAS APPROVED ──────────────────────────────
+// The directive: a closing attorney / title updates the settlement document after a payout is queued → the payout is RE-CHECKED
+// against the changed document before any money state moves. Never an automatic rewrite of money. The statement the CDA was approved
+// against is the one on its own row (final_cd_document_id, else preliminary_cd_document_id); every upload is a NEW document row, so a
+// different document id IS a new version. When one arrives for an APPROVED, not-closed CDA, the CDA is MARKED as needing
+// re-verification (closing_disclosure_agreement.field_values.statement_reverification — no new column), which the payout release gate
+// (lib/kernel/financial.ts payoutReleaseGate, behind every payout door and the settlement ledger's brokerage legs) reads as a HOLD;
+// ONE task on the deal goes to the people who can re-confirm (finance admins / compliance), and they are told. Re-confirmation against
+// the new document (reconfirmCdaAgainstStatement) clears the marker once. Idempotent per CDA + document (a replayed upload / webhook
+// holds once); the tenant and the deal come from the document row's own columns, never from a caller.
+
+/** The settlement-statement family (one artifact, several spellings — read as ONE family, CLAUDE.md §6).
+ *  WAVE 158 (158F, W157 §9 #16) TOMBSTONE: a local list of four spellings stood here (it lacked `final_settlement_statement`).
+ *  SURVIVOR: lib/transactions/cda-closing-policy.ts CLOSING_STATEMENT_DOC_TYPES, the one vocabulary, read lazily in
+ *  holdCdaForChangedStatement (this module keeps no static imports). */
+export const CDA_REVERIFICATION_TASK_CATEGORY = "cda_statement_reverification"
+
+export type StatementHoldOutcome = "held" | "already_held" | "not_a_statement" | "no_approved_cda" | "same_document" | "cda_closed"
+
+async function holdCdaForChangedStatement(
+  db: Db,
+  input: { brokerageId: string; transactionId: string; documentId: string; docType: string | null; source: string; actedBy: string | null },
+): Promise<{ ok: true; outcome: StatementHoldOutcome; cdaId: string | null; taskId?: string | null } | { ok: false; error: string }> {
+  if (!input.brokerageId || !input.transactionId || !input.documentId) return { ok: false, error: "statement_hold_unaddressed: tenant, deal and document are required" }
+  const { CLOSING_STATEMENT_DOC_TYPES } = await import("@/lib/transactions/cda-closing-policy")
+  if (!(CLOSING_STATEMENT_DOC_TYPES as readonly string[]).includes(String(input.docType ?? ""))) return { ok: true, outcome: "not_a_statement", cdaId: null }
+  const { data, error } = await db.from("closing_disclosure_agreement")
+    .select("id, status, closed_at, field_values, final_cd_document_id, preliminary_cd_document_id, revision_number")
+    .eq("brokerage_id", input.brokerageId).eq("transaction_id", input.transactionId).order("updated_at", { ascending: false }).limit(1)
+  if (error) return { ok: false, error: `cda_read_refused: ${error.message}` }
+  const cda = ((data ?? [])[0] ?? null) as { id: string; status: string; closed_at: string | null; field_values: Record<string, unknown> | null; final_cd_document_id: string | null; preliminary_cd_document_id: string | null; revision_number: number | null } | null
+  if (!cda || cda.status !== "approved") return { ok: true, outcome: "no_approved_cda", cdaId: cda?.id ?? null }
+  if (cda.closed_at) return { ok: true, outcome: "cda_closed", cdaId: cda.id }
+  const approvedAgainst = cda.final_cd_document_id ?? cda.preliminary_cd_document_id ?? null
+  if (approvedAgainst && approvedAgainst === input.documentId) return { ok: true, outcome: "same_document", cdaId: cda.id }
+  const fv = (cda.field_values && typeof cda.field_values === "object" ? cda.field_values : {}) as Record<string, unknown>
+  const open = fv.statement_reverification as { required?: boolean; document_id?: string } | undefined
+  if (open?.required === true && open.document_id === input.documentId) return { ok: true, outcome: "already_held", cdaId: cda.id }
+  const now = new Date().toISOString()
+  const marker = { required: true, document_id: input.documentId, doc_type: input.docType, approved_against_document_id: approvedAgainst, revision_number: cda.revision_number ?? 1, recorded_at: now, source: input.source.slice(0, 80), recorded_by: input.actedBy }
+  const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+  let taskId: string | null = null
+  const res = await withActionLedger<{ ok: boolean; error?: string }>(
+    {
+      brokerageId: input.brokerageId, action: "finance.cda.statement_reverification_required",
+      actor: { type: "manager", managerKey: "finance_manager" }, subject: { type: "closing_disclosure_agreement", id: cda.id, ref: input.transactionId },
+      reasonCode: "TRANSACTION_MILESTONE", reasonDetail: `a newer settlement statement (${input.docType}, document ${input.documentId}) arrived after the CDA was approved against ${approvedAgainst ?? "no recorded statement"} — payout held until re-confirmed`.slice(0, 500),
+      riskClass: "FINANCIAL", systemSource: "cda_statement_change", idempotencyKey: `cda.statement_reverify:${cda.id}:${input.documentId}`,
+      dependencies: [{ type: "closing_disclosure_agreement", id: cda.id, version: cda.revision_number ?? 1 }, { type: "settlement_statement", id: input.documentId, version: null }],
+      detail: { cda_id: cda.id, document_id: input.documentId, doc_type: input.docType, approved_against_document_id: approvedAgainst, source: input.source },
+    },
+    async () => {
+      const { data: upd, error: uErr } = await db.from("closing_disclosure_agreement").update({ field_values: { ...fv, statement_reverification: marker }, updated_at: now })
+        .eq("id", cda.id).eq("brokerage_id", input.brokerageId).eq("status", "approved").select("id")
+      if (uErr) return { ok: false, error: `cda_hold_refused: ${uErr.message}` }
+      if (((upd ?? []) as unknown[]).length !== 1) return { ok: false, error: "cda_changed: the CDA moved under the hold — re-read it" }
+      // ONE open task on the deal for the people who can re-confirm.
+      const { data: have, error: hErr } = await db.from("transaction_tasks").select("id").eq("brokerage_id", input.brokerageId).eq("transaction_id", input.transactionId)
+        .eq("category", CDA_REVERIFICATION_TASK_CATEGORY).in("status", ["pending", "in_progress"]).limit(1)
+      if (hErr) return { ok: false, error: `task_read_refused: ${hErr.message}` }
+      taskId = ((have ?? []) as Array<{ id: string }>)[0]?.id ?? null
+      if (!taskId) {
+        const { data: ins, error: tErr } = await db.from("transaction_tasks").insert({
+          transaction_id: input.transactionId, brokerage_id: input.brokerageId, category: CDA_REVERIFICATION_TASK_CATEGORY, status: "pending", priority: "high", ai_generated: false,
+          title: "Re-confirm the CDA against the new settlement statement",
+          description: `A newer settlement statement arrived after the CDA was approved. Every payout on this deal is held until a finance admin or compliance compares the CDA with the new statement (document ${input.documentId}) and re-confirms it — or corrects it. Nothing was paid on the old numbers.`,
+        }).select("id")
+        if (tErr) return { ok: false, error: `task_not_written: ${tErr.message}` }
+        taskId = ((ins ?? []) as Array<{ id: string }>)[0]?.id ?? null
+      }
+      return { ok: true }
+    },
+    {
+      settle: (r) => (r.ok ? { status: "executed", outcome: "payout_held_for_reverification" } : { status: "failed", outcome: "refused", error: r.error ?? null }),
+      replay: (c) => (c.kind === "replay" ? { ok: true } : { ok: false, error: c.kind === "refused" ? `the hold could not be recorded (${c.error})` : `hold_${c.kind}` }),
+    },
+    { client: db as never },
+  )
+  if (!res.ok) return { ok: false, error: res.error ?? "cda_hold_refused" }
+  try {
+    const { notifyBrokerageAdmins } = await import("@/lib/notifications/brokerage-admins")
+    await notifyBrokerageAdmins(db as never, input.brokerageId, { type: "cda_statement_reverification", title: "A new settlement statement holds this deal's payout", body: "A newer settlement statement arrived after the CDA was approved. Re-confirm the CDA against it (or correct the CDA) — payouts on this deal are held until you do.", entityType: "transaction", entityId: input.transactionId, priority: "high" })
+  } catch (e) { console.error("[cda-correction] re-verification notice failed:", (e as Error)?.message ?? String(e)) }
+  return { ok: true, outcome: "held", cdaId: cda.id, taskId }
+}
+
+/**
+ * THE DOCUMENT HOOK: every door that files a settlement document on a deal (the title portal upload, the CDA desk's final-statement
+ * attach) calls this with the document ROW's id. The tenant, the deal and the document type are read from that row — never from the
+ * caller — so another tenant's upload can only ever reach that tenant's own CDA, and an unrelated document type holds nothing.
+ */
+export async function holdCdaForStatementDocument(db: Db, input: { documentId: string; source: string; actedBy: string | null }): Promise<{ ok: true; outcome: StatementHoldOutcome | "no_document"; cdaId: string | null } | { ok: false; error: string }> {
+  const { data, error } = await db.from("transaction_documents").select("id, brokerage_id, transaction_id, doc_type").eq("id", input.documentId).maybeSingle()
+  if (error) return { ok: false, error: `document_read_refused: ${error.message}` }
+  const d = data as { id: string; brokerage_id: string | null; transaction_id: string | null; doc_type: string | null } | null
+  if (!d?.brokerage_id || !d.transaction_id) return { ok: true, outcome: "no_document", cdaId: null }
+  return holdCdaForChangedStatement(db, { brokerageId: d.brokerage_id, transactionId: d.transaction_id, documentId: d.id, docType: d.doc_type, source: input.source, actedBy: input.actedBy })
+}
+
+/**
+ * A finance admin or compliance RE-CONFIRMS the CDA against the new statement: the marker clears once (the payout gate releases), the
+ * task completes, the decision is ledgered. The actor's authority is read from their seat in THIS tenant (never from a body).
+ */
+export async function reconfirmCdaAgainstStatement(
+  db: Db,
+  input: { brokerageId: string; transactionId: string; documentId: string; actorUserId: string; note?: string | null },
+): Promise<{ ok: true; released: boolean } | { ok: false; error: string }> {
+  const { data: seat, error: sErr } = await db.from("users").select("user_type").eq("id", input.actorUserId).eq("brokerage_id", input.brokerageId).maybeSingle()
+  if (sErr) return { ok: false, error: `seat_read_refused: ${sErr.message}` }
+  const ut = String((seat as { user_type?: string | null } | null)?.user_type ?? "")
+  const { BROKERAGE_FINANCE_ADMIN_USER_TYPES } = await import("@/lib/auth/resolve-user-role")
+  if (!seat || !(BROKERAGE_FINANCE_ADMIN_USER_TYPES.has(ut) || ut === "compliance_officer")) return { ok: false, error: "forbidden: only the brokerage's finance admins or compliance re-confirm a CDA against a new statement" }
+  const { data, error } = await db.from("closing_disclosure_agreement").select("id, status, field_values").eq("brokerage_id", input.brokerageId).eq("transaction_id", input.transactionId).order("updated_at", { ascending: false }).limit(1)
+  if (error) return { ok: false, error: `cda_read_refused: ${error.message}` }
+  const cda = ((data ?? [])[0] ?? null) as { id: string; status: string; field_values: Record<string, unknown> | null } | null
+  if (!cda) return { ok: false, error: "not_found: no CDA on this deal in your workspace" }
+  const fv = (cda.field_values && typeof cda.field_values === "object" ? cda.field_values : {}) as Record<string, unknown>
+  const open = fv.statement_reverification as { required?: boolean; document_id?: string } | undefined
+  if (!open?.required) return { ok: true, released: false }
+  if (open.document_id !== input.documentId) return { ok: false, error: "stale_document: a newer statement is the one to re-confirm against — open the latest" }
+  const now = new Date().toISOString()
+  const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+  const res = await withActionLedger<{ ok: boolean; error?: string }>(
+    {
+      brokerageId: input.brokerageId, action: "finance.cda.statement_reconfirmed", actor: { type: "user", userId: input.actorUserId },
+      subject: { type: "closing_disclosure_agreement", id: cda.id, ref: input.transactionId }, reasonCode: "HUMAN_REQUESTED", riskClass: "FINANCIAL",
+      reasonDetail: `CDA re-confirmed against settlement statement ${input.documentId}${input.note ? `: ${input.note}` : ""}`.slice(0, 500),
+      systemSource: "cda_statement_change", idempotencyKey: `cda.statement_reconfirm:${cda.id}:${input.documentId}`,
+      detail: { cda_id: cda.id, document_id: input.documentId, role: ut },
+    },
+    async () => {
+      const { data: upd, error: uErr } = await db.from("closing_disclosure_agreement").update({ field_values: { ...fv, statement_reverification: { ...open, required: false, confirmed_by: input.actorUserId, confirmed_at: now } }, updated_at: now })
+        .eq("id", cda.id).eq("brokerage_id", input.brokerageId).select("id")
+      if (uErr) return { ok: false, error: `reconfirm_refused: ${uErr.message}` }
+      if (((upd ?? []) as unknown[]).length !== 1) return { ok: false, error: "cda_changed: re-read it" }
+      const { error: tErr } = await db.from("transaction_tasks").update({ status: "completed", completed_at: now }).eq("brokerage_id", input.brokerageId).eq("transaction_id", input.transactionId)
+        .eq("category", CDA_REVERIFICATION_TASK_CATEGORY).in("status", ["pending", "in_progress"]).select("id")
+      if (tErr) console.error("[cda-correction] re-verification task not closed:", tErr.message)
+      return { ok: true }
+    },
+    {
+      settle: (r) => (r.ok ? { status: "executed", outcome: "cda_reconfirmed" } : { status: "failed", outcome: "refused", error: r.error ?? null }),
+      replay: (c) => (c.kind === "replay" ? { ok: true } : { ok: false, error: `reconfirm_${c.kind}` }),
+    },
+    { client: db as never },
+  )
+  return res.ok ? { ok: true, released: true } : { ok: false, error: res.error ?? "reconfirm_refused" }
+}

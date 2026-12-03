@@ -49,9 +49,23 @@ function testPlan() {
   })())
   check("NO section leaks a suggested price (compliance)", plan.every((s) => findSuggestedPriceLeaks(s.body).length === 0))
 
-  // Appointment too soon → immediate drip (no negative scheduling).
+  // WAVE 157 (lane 157M.1) — THE RULE, NOT THE OLD WAYPOINT. This check used to read "appt within buffer → all sections
+  // drip immediately" and asserted that seven sections landing on `now` was EXPECTED — the confirmed defect the owner
+  // ruled out ("never auto-send every section on the booking timestamp"). The rule now asserted: the scheduled touches
+  // fit the runway at the minimum spacing, at most ONE lands on the booking instant, the rest are kept 'pending' (never
+  // sent), and NO appointment still means every part due now for the delivery arbiter (the wave-150 survivor).
+  const dueNow = (p: ReturnType<typeof planPresentationSections>) => p.filter((s) => s.status === "scheduled" && Math.abs(new Date(s.scheduled_for).getTime() - now.getTime()) < 1000).length
   const soon = planPresentationSections({ presentationId: "p2", brokerageId: "b1", appointmentAt: new Date(now.getTime() + 2 * 3_600_000), now })
-  check("appt within buffer → all sections drip immediately", soon.every((s) => Math.abs(new Date(s.scheduled_for).getTime() - now.getTime()) < 1000))
+  check("appt within buffer → at most ONE touch on the booking instant (never all seven)", dueNow(soon) <= 1, `${dueNow(soon)} due now`)
+  check("appt within buffer → the touches the runway cannot carry are kept 'pending', not sent", soon.filter((s) => s.status === "pending").length === SECTION_SEQUENCE.length - 1)
+  const threeDays = planPresentationSections({ presentationId: "p3", brokerageId: "b1", contactId: "c1", appointmentAt: new Date(now.getTime() + 3 * 86_400_000), now })
+  const sched3 = threeDays.filter((s) => s.status === "scheduled").map((s) => new Date(s.scheduled_for).getTime()).sort((a, b) => a - b)
+  check("3-day appointment → a condensed subset (fewer than seven scheduled)", sched3.length > 0 && sched3.length < SECTION_SEQUENCE.length, `${sched3.length} scheduled`)
+  check("3-day appointment → scheduled touches are ≥ 12 h apart and none at the booking instant", sched3.every((t, i) => (i === 0 ? t - now.getTime() : t - sched3[i - 1]) >= 12 * 3_600_000 - 1000))
+  check("3-day appointment → every scheduled touch lands before appt minus buffer", sched3.every((t) => t <= now.getTime() + 3 * 86_400_000 - 12 * 3_600_000 + 1000))
+  check("3-day appointment → a held section says why on the row", threeDays.filter((s) => s.status === "pending").every((s) => (s.body as any)?.plan?.state === "not_in_runway"))
+  const noAppt = planPresentationSections({ presentationId: "p4", brokerageId: "b1", appointmentAt: null, now })
+  check("NO appointment → every section due now for the delivery arbiter (no invented 7-day cadence)", noAppt.every((s) => s.status === "scheduled" && Math.abs(new Date(s.scheduled_for).getTime() - now.getTime()) < 1000))
 
   // Every section carries a channel, and the drip's whole point is that the
   // channel is HONORED — a row that says 'email'/'both' must produce an email.
@@ -67,7 +81,7 @@ function testChapterReelPlan() {
   // The chapters listing-appt-prep actually emits (DEFAULT_CHAPTERS).
   const reels = [
     { videoId: "v-cred", title: "Why I'm the Right Agent for You", focus: "credibility",      chapterIndex: 0 },
-    { videoId: "v-price", title: "How I'll Price Your Home",       focus: "pricing_strategy", chapterIndex: 1 },
+    { videoId: "v-prep", title: "Getting Your Home Ready",        focus: "seller_prep",      chapterIndex: 1 }, // WAVE 158 (158E): price rationale left the presell
     { videoId: "v-mktg", title: "My Marketing Plan",               focus: "marketing",        chapterIndex: 2 },
     { videoId: "v-exp",  title: "What to Expect at Our Appointment", focus: "expectations",   chapterIndex: 3 },
   ]

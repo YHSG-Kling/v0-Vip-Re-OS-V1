@@ -696,6 +696,7 @@ async function dispatchToChannel(
       // Wave 100A: name the AI ISA as the sender (the ledger's system actor + NURTURE_TOUCH); the
       // recipient is the contact, and ai_isa_contact does not arm the autonomy gate (unchanged policy).
       systemSource: 'ai_isa_contact',
+      channelPurpose: 'campaign', // D11 (157R.1): AI ISA outreach the person did not start (PENDING COUNSEL)
       metadata: { leadId, source: 'ai_isa', channel: 'sms' },
     })
 

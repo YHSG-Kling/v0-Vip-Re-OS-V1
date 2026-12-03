@@ -622,12 +622,12 @@ export function paidPullApproval(
 // that only fed it (datafinitiLadderCandidates, spendableDatafinitiRows, licensedDatasetCandidate, PRODUCTION_DATAFINITI_DATASET_SEAM,
 // with their @ownerRuled tags). It was a FIFTH chooser with a proof over it and nothing running it; every rule it held is
 // enforced where the decision is really made:
-//   · cheapest truthful source first ... lead-scraping cron free rungs first (app/api/cron/lead-scraping/route.ts:384); MERGED
+//   · cheapest truthful source first ... lead-scraping cron free rungs first (app/api/cron/lead-scraping/route.ts:385); MERGED
 //     here: "a verified record already held — no call" → local-intel skips a paid search (lib/content-intel/local-intel.ts:796)
 //   · ideas-only never a Raw Lead ...... IDEAS_ONLY_SOURCES (this file :145), resolveSourceDoor (:514), planner status (:324)
 //   · class → outcome / an anonymous trend is never a person ... topic kinds → idea / market evidence
-//     (lib/content-intel/topic-intelligence.ts:347), evidence-only subject kinds (:193), personal data refused (topic-intake.ts:410)
-//   · rights unknown / stale / already expired ... lib/content-intel/topic-intake.ts:412 / :417 / :421; local-intel stale news (:406)
+//     (lib/content-intel/topic-intelligence.ts:347), evidence-only subject kinds (:193), personal data refused (topic-intake.ts:416)
+//   · rights unknown / stale / already expired ... lib/content-intel/topic-intake.ts:418 / :423 / :427; local-intel stale news (:406)
 //   · competitor content is never copied ... rewordedNearCopyProblem (lib/content-intel/topic-intake.ts:204)
 //   · private group / sign-in page never read ... lib/providers/scrape-checkpoint.ts:171, lib/content-intel/public-chatter-topics.ts:250
 //   · a person's need is current only with a date ... evaluateFreshness (lib/lead-pipeline/freshness.ts:209) at the RawData

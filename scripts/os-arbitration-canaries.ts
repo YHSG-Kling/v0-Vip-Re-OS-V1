@@ -237,13 +237,18 @@ async function main() {
     const { checkVendorBudget } = await import("../lib/vendor-governance/budget-gate")
     const { vendorBudgetForTier } = await import("../lib/vendor-governance/budget-eval")
     const ceiling = vendorBudgetForTier("solo_agent")
+    // THE CHARGES ARE DATED AT THE RUN, not "an hour ago". checkVendorBudget sums the calendar month to date — from the 1st
+    // at 00:00 UTC, on the real clock (it has no clock seam). Dated an hour, thirty and ten minutes back, the charges
+    // belonged to LAST month whenever this ran in the first hour of a month, and the sum came up short (measured with a
+    // shifted clock at 2027-01-01T00:30Z: 25 of 50 where 45 was expected — the hour-old charge was December's). A charge
+    // made now is in the month that contains now, whatever the calendar says; the month rule itself is asserted below.
     world({
       brokerages: [{ id: B1, plan_tier: "solo_agent" }, { id: B2, plan_tier: "team" }],
       vendor_usage_tracking: [
-        { id: "u1", brokerage_id: B1, total_cost: ceiling * 0.4, request_metadata: { vendor: "batchdata", lane: "acquisition" }, created_at: iso(-3_600_000) },
-        { id: "u2", brokerage_id: B1, total_cost: ceiling * 0.5, request_metadata: { vendor: "d-id", lane: "video" }, created_at: iso(-1_800_000) },
-        { id: "u3", brokerage_id: B1, total_cost: ceiling * 2, request_metadata: { vendor: "apify", platform_paid: true }, created_at: iso(-600_000) },
-        { id: "u4", brokerage_id: B2, total_cost: ceiling * 9, request_metadata: { vendor: "batchdata" }, created_at: iso(-600_000) },
+        { id: "u1", brokerage_id: B1, total_cost: ceiling * 0.4, request_metadata: { vendor: "batchdata", lane: "acquisition" }, created_at: iso() },
+        { id: "u2", brokerage_id: B1, total_cost: ceiling * 0.5, request_metadata: { vendor: "d-id", lane: "video" }, created_at: iso() },
+        { id: "u3", brokerage_id: B1, total_cost: ceiling * 2, request_metadata: { vendor: "apify", platform_paid: true }, created_at: iso() },
+        { id: "u4", brokerage_id: B2, total_cost: ceiling * 9, request_metadata: { vendor: "batchdata" }, created_at: iso() },
       ],
     })
     const before = await checkVendorBudget({ brokerageId: B1 })
@@ -254,6 +259,20 @@ async function main() {
     check("C6 NEGATIVE · a spend that fits under the same ceiling is allowed (the gate refuses only what crosses it)", small.allowed === true)
     const other = await checkVendorBudget({ brokerageId: B2, addCost: 1 })
     check("C6 · the other tenant is measured on ITS OWN spend and ITS OWN tier ceiling (no misattributed tenant charge either way)", Math.abs(other.spent - ceiling * 9) < 1e-9 && other.budget === vendorBudgetForTier("team"))
+    // THE RULE THE RELATIVE DATES RAN INTO, as a rule: the ceiling is per CALENDAR MONTH (UTC). The same two charges dated
+    // in the last millisecond of the previous month are not this month's spend; dated at the run they are.
+    const run = new Date()
+    const lastMonthEnd = new Date(Date.UTC(run.getUTCFullYear(), run.getUTCMonth(), 1) - 1).toISOString()
+    const charges = (at: string) => world({ brokerages: [{ id: B1, plan_tier: "solo_agent" }], vendor_usage_tracking: [
+      { id: "p1", brokerage_id: B1, total_cost: ceiling * 0.4, request_metadata: { vendor: "batchdata", lane: "acquisition" }, created_at: at },
+      { id: "p2", brokerage_id: B1, total_cost: ceiling * 0.5, request_metadata: { vendor: "d-id", lane: "video" }, created_at: at },
+    ] })
+    charges(lastMonthEnd)
+    const lastMonth = await checkVendorBudget({ brokerageId: B1, addCost: ceiling * 0.15 })
+    check("C6 · THE MONTH RULE: charges dated in the last millisecond of the PREVIOUS month are not this month's spend — 0 spent, and the ad that crossed the ceiling above is allowed", lastMonth.spent === 0 && lastMonth.allowed === true && !lastMonth.degraded, JSON.stringify(lastMonth))
+    charges(iso())
+    const thisMonth = await checkVendorBudget({ brokerageId: B1, addCost: ceiling * 0.15 })
+    check("C6 POSITIVE CONTROL · the same two charges dated at the run ARE this month's spend, and the same ad is blocked (the gate reads the month, it does not ignore the ledger)", Math.abs(thisMonth.spent - ceiling * 0.9) < 1e-9 && thisMonth.allowed === false, JSON.stringify(thisMonth))
   }
 
   // ══ C7 ══

@@ -129,9 +129,10 @@ export async function createTransaction(transactionData: {
 }
 
 /**
- * @uncalledDoor case 3 (wave 155, lane 155R28) — owner question: wire "correct deal details" (property address, client name) on
- * the deal page header, or retire this door? Status, closing date, commission, contract date and the agent each have their own
- * governed door and are refused here.
+ * THE DEAL DETAIL EDITOR's door (wave 157, lane 157O.3 — owner D26: WIRED). Called by the deal page header
+ * (DealDetailsEditor, app/dashboard/transactions/[id]/transaction-detail-client.tsx — merged there from deal-details-editor.tsx, wave 157 lane 157P) to correct the deal's own descriptive details (property address,
+ * client name). Status, closing date, commission, contract date and the agent each have their own governed door and are refused
+ * here. Gate → receipt → timeline entry → the page re-reads the deal (the reader).
  */
 export async function updateTransaction(
   transactionId: string,
@@ -179,6 +180,24 @@ export async function updateTransaction(
   // change them; the write is counted (the service's `.single()` refuses zero rows) and leaves one receipt.
   const refusedFields = Object.keys(updates ?? {}).filter((k) => !DEAL_DETAIL_FIELDS.has(k))
   if (refusedFields.length > 0) return { success: false, error: `Only the deal's property address and client name are corrected here — not ${refusedFields.join(", ")}.` }
+  // NO BLANK PROPERTY FIELD (wave 157, lane 157O.3). The address was protected only on the page; a blank city, state or zip went
+  // straight through. The property's STATE decides the forms and the settlement roles (owner D03), so a blank or unrecognisable
+  // state is refused, and a recognised one is stored as its canonical two-letter code (lib/offers/regional-closing-costs.ts
+  // normalizeStateCode — the existing 50-state + DC reader; lane 157R.1's canonical-state reader was not on the integration
+  // branch at this merge). A zip must be a US ZIP or ZIP+4.
+  {
+    const u = updates as Record<string, unknown>
+    for (const [k, label] of [["property_address", "property address"], ["property_city", "city"], ["property_state", "state"], ["property_zip", "ZIP code"]] as const) {
+      if (k in u && (typeof u[k] !== "string" || !(u[k] as string).trim())) return { success: false, error: `The ${label} cannot be blank.` }
+    }
+    if ("property_state" in u) {
+      const { normalizeStateCode } = await import("@/lib/offers/regional-closing-costs")
+      const code = normalizeStateCode(u.property_state as string)
+      if (!code) return { success: false, error: `"${String(u.property_state).trim()}" is not a US state — enter its two-letter code (for example FL) or its name.` }
+      updates = { ...updates, property_state: code }
+    }
+    if ("property_zip" in u && !/^\d{5}(-\d{4})?$/.test((u.property_zip as string).trim())) return { success: false, error: "The ZIP code must be five digits (or ZIP+4)." }
+  }
   const gate = await requireTransactionActor(transactionId)
   if (!gate.ok) return { success: false, error: gate.error }
   const { ledgerSessionAction, resultFamily } = await import("@/lib/kernel/action-ledger")
@@ -199,8 +218,9 @@ const DEAL_DETAIL_FIELDS: ReadonlySet<string> = new Set(["property_address", "pr
 // was retired below with a tombstone naming the survivor the product calls TODAY (case 1: a duplicate, merged onto first; case 2:
 // the functionality lives elsewhere). Seven with no survivor were KEPT and gated (marked "@uncalledDoor"); lane 155R30 then BUILT
 // the missing UI half (§1 case 2 "build") for five of them on the deal page — addTitleEscrow, updateTitleEscrow,
-// updateParticipant, removeParticipant, updateDeadline — whose marks are gone because they are called now. Two stay marked:
-// updateTransaction (the deal header has no edit affordance) and generateCostBreakdown (model-authored money). The format of
+// updateParticipant, removeParticipant, updateDeadline — whose marks are gone because they are called now. The last two marked
+// doors were settled by the owner's wave-157 rulings (lane 157O.3): updateTransaction is WIRED to the deal header (D26), and the
+// model-authored generateCostBreakdown is RETIRED onto the deterministic estimate (D25 — tombstone below). The format of
 // every line below is held by scripts/wave155-uncalled-deal-doors-guard.ts (the survivor file must still carry the symbol it names).
 //
 // TOMBSTONE (wave 155, lane 155R28 — §1 case 2) RETIRED generateMilestones → SURVIVOR lib/application/transactions.ts:354 generateMilestones · CALLED BY lib/application/transactions.ts:262 generateMilestones
@@ -911,26 +931,17 @@ export async function respondToRepairRequest(
 //   A deal's milestones come from the ONE catalog, seeded at creation. This door had a model invent milestones and target dates and
 //   wrote them as client-visible rows (CLAUDE.md §1 LAW 4: AI does not bypass the business rules).
 
-/**
- * @uncalledDoor case 3 (wave 155, lane 155R28) — owner question: wire "estimate closing costs" on the deal page (its reader, the
- * "Closing Cost Estimate" card, and ClosingCostActualInput already stand on cost_breakdown_tracking, and this is the ONLY writer of
- * those rows) or retire it? Note for the decision: the estimate is MODEL-AUTHORED money; a deterministic estimator would be the
- * honest survivor. Its prompt no longer names an invented "6%" commission (lane 155R30): the model is handed the deal's recorded
- * rate (transactions.commission_percentage) or told it is not on file (lib/application/transactions.ts generateCostBreakdown).
- * Made safe: the session gate on the deal (requireTransactionActor) runs BEFORE the model is reached; the lines that actually
- * landed are COUNTED (zero saved is a refusal, not "done"); one receipt.
- */
-export async function generateCostBreakdown(transactionId: string) {
-  if (!isValidUUID(transactionId)) return { success: false }
-  const gate = await requireTransactionActor(transactionId)
-  if (!gate.ok) return { success: false, error: gate.error }
-  const { ledgerSessionAction, resultFamily } = await import("@/lib/kernel/action-ledger")
-  return resultFamily(await ledgerSessionAction({ brokerageId: gate.brokerageId, action: "transaction.cost_breakdown.generate", actor: { type: "user", userId: gate.userId }, subject: { type: "transaction", id: transactionId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async () => {
-  const r = await TransactionService.generateCostBreakdown(transactionId)
-  if (r.success && "written" in r && r.written === 0) return { success: false, error: "No closing-cost estimate line was saved." }
-  return r
-  }))
-}
+// TOMBSTONE (wave 157, lane 157O.3 — CLAUDE.md §1 case 1, owner D25 merge-before-retire; D02 "never fabricate rates"):
+// generateCostBreakdown(transactionId) lived here — the uncalled, MODEL-AUTHORED closing-cost estimate (a prompt returning JSON
+// amounts) and the only writer of cost_breakdown_tracking. SURVIVOR: app/actions/transactions/closing-cost-estimate.ts:41
+// saveClosingCostEstimateAction — the same rows (cost_category <side>_closing, party, status 'estimated') computed by the ONE
+// deterministic engine (lib/calculators/engine.ts runCalculator "closing_cost_estimate") from the deal's recorded price or a
+// labeled scenario price and the person's own quoted figures; CALLED BY ClosingCostEstimateForm in app/dashboard/transactions/[id]/transaction-detail-client.tsx
+// (on the deal page's "Closing Cost Estimate" card, whose reader and actual-entry door are unchanged). MERGED FIRST: the deal-desk
+// gate before any write, the tenant on every row, counted lines (zero saved is a refusal), one receipt
+// (transaction.closing_cost_estimate.save). NOT merged, deliberately: the model call and every amount it invented; the seller-side
+// commission line (the commission is the governed term — lib/commission/commission-term-change.ts — and the seller net sheet,
+// app/actions/cma-presentation/net-sheet-calculator.ts, already prices it deterministically from the listing agreement).
 
 // TOMBSTONE (wave 155, lane 155R28 — §1 case 2) RETIRED generateStatusUpdate → SURVIVOR app/actions/ai-transaction-coordinator.ts:640 draftTransactionCommunication · CALLED BY app/dashboard/transactions/[id]/ai-coordinator-panel.tsx:231 draftTransactionCommunication
 //   A drafted client update is a DRAFT the agent reviews (there); sending one is emitClientFriendlyUpdate above (consent, channel,

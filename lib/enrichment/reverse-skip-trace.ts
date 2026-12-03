@@ -72,7 +72,7 @@ export interface ReverseSkipTraceDeps {
   access?: BatchDataAccess
   reverse?: (inputs: readonly BatchDataReverseSkipTraceInput[]) => Promise<{ matches: BatchDataReverseMatch[]; cost: number }>
   /** PeopleData fallback. `null` = the caller runs its own fallback step (no PDL call here). */
-  peopleData?: ((p: { name?: string; phone?: string; email?: string }) => Promise<{ data: PeopleDataEnrichment | null; cost: number }>) | null
+  peopleData?: ((p: { name?: string; phone?: string; email?: string; capability: "reverse_contact" }) => Promise<{ data: PeopleDataEnrichment | null; cost: number }>) | null
   meter?: MeterFn
   systemSource?: string
   metadata?: Record<string, unknown>
@@ -179,7 +179,7 @@ export async function reverseSkipTracePerson(
   try {
     const pdl = deps.peopleData ?? (await import("@/lib/external/peopledata-client")).skipTraceWithPeopleData
     const name = [input.firstName, input.lastName].filter((v) => v && v.trim()).join(" ") || undefined
-    const { data, cost } = await pdl({ name, phone: input.phone ?? undefined, email: input.email ?? undefined })
+    const { data, cost } = await pdl({ name, phone: input.phone ?? undefined, email: input.email ?? undefined, capability: "reverse_contact" }) // wave 157 (157K, D04): redundant (Versium) — the transport never asks a dormant account
     costUsd += cost
     if (cost > 0) {
       await meter({

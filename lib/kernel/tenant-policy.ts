@@ -93,6 +93,9 @@ export const TENANT_POLICY_SETTINGS_KEYS: Record<string, TenantPolicyDefinition>
   // recruiting-need rule are judged against — read by lib/kernel/brokerage-twin.ts
   // resolveWorkforceThresholds (DEFAULT_WORKFORCE_THRESHOLDS when absent), written only through
   // the policy-proposal promotion path (improvement_proposals → appendTenantPolicyVersion → mergeBrokerageSettings).
+  // Wave 157 (157F, D15): WHO SENDS the commission money — { schedule: [{ topology, effective_from }], team_overrides: [...] } read by
+  // lib/commission/settlement-ledger.ts loadPaymentTopologySetting; written only by its setPaymentTopology (mergeBrokerageSettings, policy named).
+  commission_payment_topology:    { label: "Commission payment topology (every agent paid directly vs a team paying its own agents)", store: "brokerage_settings.settings", defaultNote: "each team and each agent is paid directly" },
   // Wave 107 (107B, marketplace procurement): { enabled, max_auto_approve_usd, allowed_service_categories } read by
   // lib/kernel/procurement.ts loadProcurementAutonomy — DEFAULT OFF (recommendation only, agent approval required).
   procurement_autonomy:    { label: "Procurement autonomy (auto-approve cap + allowed vendor categories)", store: "brokerage_settings.settings", defaultNote: "off — every vendor purchase waits for agent approval" },
@@ -106,6 +109,9 @@ export const TENANT_POLICY_SETTINGS_KEYS: Record<string, TenantPolicyDefinition>
   // read by lib/intelligence/network-benchmarks.ts readNetworkOptIn (absent / unreadable = NOT contributing);
   // written by app/actions/network-intelligence.ts setNetworkBenchmarksOptIn (tenant admin, session actor).
   network_benchmarks_opt_in: { label: "Network benchmarks — contribute anonymized aggregates", store: "brokerage_settings.settings", defaultNote: "opted OUT (no owner ruling yet — contribution is opt-in)" },
+  // Wave 157 (157C, owner D17 "Post to All"): { enabled, office_ids, team_ids, destinations: { [social_media_accounts.id]: owner grant } }
+  // read by lib/social/coordinated-posting.ts (planner + the publish cron's send-time check); written ONLY by its two session-gated writers.
+  coordinated_posting:     { label: "Coordinated posting across authorized agent channels (Post to All)", store: "brokerage_settings.settings", defaultNote: "OFF — no reach level enabled, no destination opted in" },
   // Wave 108 (108G, SELF-OPTIMIZING MANAGER TEAMS — lib/kernel/self-optimization.ts): what the manager team's ALLOWED
   // classes promote — { experience_bias: { education?, properties? } (±15, read by lib/ai-isa/lead-action-plan.ts
   // planNextBestExperience), provider_skip: { property_valuation?: [backup providers] } (read by lib/avm/provider-chain.ts
@@ -172,7 +178,26 @@ export const TENANT_POLICY_SETTINGS_KEYS: Record<string, TenantPolicyDefinition>
   // loadComingSoonPolicy → evaluateComingSoonReadiness (an entry is effective only once a compliance approver attests it; absent /
   // unattested / unreadable = UNKNOWN = coming soon stays closed). Written ONLY by the `policy` proposal promotion path
   // (lib/compliance/vocabulary-healing.ts reportComingSoonPolicy → approveVocabularyProposal, compliance approver) and the attestation.
+  // Wave 157 (157R.2, owner ruling D08): THE HELD-SEND REVIEW WINDOW — { days } (whole days, held to [7, 90]) read ONLY through
+  // lib/kernel/held-send-expiry.ts loadHeldSendExpiryPolicy (approveHeldSend, the expiry sweep, the approval queue). Written ONLY by
+  // app/actions/command-center.ts setHeldSendExpiryDaysAction (an approver seat, session actor) through mergeBrokerageSettings.
+  held_send_expiry:        { label: "Held message review window (days before an unreviewed held message expires — never sent)", store: "brokerage_settings.settings", defaultNote: "30 days (owner default); a tenant value is held to 7–90 days" },
+  // Wave 157 (157O.2; owner: "packets auto pass when everything matches"): { enabled: boolean, set_by, set_at } — whether an executed
+  // packet whose EVERY covered term was compared and agrees passes on the recorded deterministic decision with no person. Read ONLY
+  // through lib/kernel/compliance/representation-gate.ts readPacketAutoPassPolicy (absent = ON; unreadable = OFF, a person reviews);
+  // written ONLY by app/actions/compliance/representation-review.ts setPacketAutoPassAction (tenant admin, session actor).
+  packet_auto_pass:        { label: "Executed-packet auto-pass (every compared term agrees → passes without a reviewer)", store: "brokerage_settings.settings", defaultNote: "on — a packet whose every covered term agrees passes on the deterministic decision; any mismatch, missing or uncovered term is held for a person" },
   coming_soon_policy:      { label: "MLS coming-soon rules (permitted, max days, showings, MLS submission window — cited, compliance-attested)", store: "brokerage_settings.settings", defaultNote: "unknown — coming soon stays closed until a compliance approver records the MLS's published rule" },
+  // Wave 157 (157N, owner D30): THE CLOSING-GIFT POLICY — { mode: budgeted_provider | manual, provider_vendor_id, payment_source,
+  // per_gift_usd, period, period_cap_usd, approval_mode, approver_user_id, eligible_occasions, payor, lead_time_days,
+  // delegate_to_offices, offices{} }. Read ONLY through lib/gifting/closing-gift-policy.ts loadClosingGiftPolicy; written ONLY by
+  // app/actions/closing-gift-policy.ts saveClosingGiftPolicyAction (the principal; an office manager for its own delegated office).
+  closing_gift_policy:     { label: "Closing-gift policy (budgeted provider or manual reminder at the final walkthrough)", store: "brokerage_settings.settings", defaultNote: "not configured — no gift is bought and no reminder is created until the principal chooses" },
+  // Wave 157 (157M.3, owner rulings 5 + 7): THE PRE-LISTING PRESELL RELEASE MODE — { base_programme: human_release | autonomous,
+  // likeness: human_release | autonomous_with_consent, unapproved_artifact: send_alternate | hold_touch, postal_kit { enabled,
+  // max_usd_per_kit } }. Read ONLY through lib/listing-presentation/presell-policy.ts loadPresellPolicy (the release proposer, the
+  // drip, the postal-kit step); written ONLY by app/actions/command-center.ts setPrelistingPresellPolicyAction (an approver seat).
+  prelisting_presell:      { label: "Pre-listing presell release (base programme, cloned-likeness videos, unapproved video, postal kit spend)", store: "brokerage_settings.settings", defaultNote: "a person releases the programme and each likeness video; an unapproved video is replaced by a branded card or text; no postal kit is bought" },
 }
 
 /** Real columns that are tenant operating policy. */

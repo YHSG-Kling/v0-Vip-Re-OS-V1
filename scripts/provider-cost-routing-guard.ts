@@ -48,6 +48,11 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
 import { join } from "node:path"
 import { stripComments, blankStrings } from "./strip-comments"
 
+// Wave 157 (157K round 2): the Versium leg now claims its charge on the action ledger through runPaidEgress (cross-process, one charge per
+// subject and window — proven in scripts/wave157-k-guard.ts §B). This guard proves the leg's OWN rules, so the egress is a pass-through.
+const passEgress = async (_door: unknown, call: () => Promise<any>, judge: (r: any) => { ok: boolean; costUsd?: number }) => { const result = await call(); const j = judge(result); return { ran: true as const, result, ok: j.ok, costUsd: j.costUsd ?? 0, booked: false } }
+
+
 let passed = 0, failed = 0
 const failures: string[] = []
 function check(name: string, cond: boolean, detail?: string) {
@@ -102,8 +107,9 @@ const caps = Object.keys(CONTACT_PROVIDER_ROUTES) as Capability[]
 // Wave 148 (lane 148H — C22, owner ruling 20): + virtual_event_hosting (Zoom) + live_broadcast (YouTube) — the EVENT hosts, one
 // provider each, documented-free rows (the tenant's own connected account; FREE_CAPABILITIES carries each vendor statement).
 // (Integrator: both lanes extended this assertion; the list below is their union.)
-check(`${caps.length} capabilities are routed (owner_contact, reverse_contact, person_profile, dnc_tcpa, email_validation, property_facts, motivated_seller_list, property_valuation, map_render, travel_time, business_identity, online_presence, audience_estimate, online_audience_match, virtual_event_hosting, live_broadcast)`,
-  caps.sort().join(",") === "audience_estimate,business_identity,dnc_tcpa,email_validation,live_broadcast,map_render,motivated_seller_list,online_audience_match,online_presence,owner_contact,person_profile,property_facts,property_valuation,reverse_contact,travel_time,virtual_event_hosting")
+// Wave 157 (lane 157K, D04): + property_lien_status (BatchData only — the drain's property-dataset step, named so the chooser can say it is UNIQUE). ANNOUNCED here.
+check(`${caps.length} capabilities are routed (owner_contact, reverse_contact, person_profile, dnc_tcpa, email_validation, property_facts, motivated_seller_list, property_lien_status, property_valuation, map_render, travel_time, business_identity, online_presence, audience_estimate, online_audience_match, virtual_event_hosting, live_broadcast)`,
+  caps.sort().join(",") === "audience_estimate,business_identity,dnc_tcpa,email_validation,live_broadcast,map_render,motivated_seller_list,online_audience_match,online_presence,owner_contact,person_profile,property_facts,property_lien_status,property_valuation,reverse_contact,travel_time,virtual_event_hosting")
 check("virtual_event_hosting is Zoom-only and live_broadcast YouTube-only — each a documented-free row (the tenant's own account), never a platform-paid vendor",
   CONTACT_PROVIDER_ROUTES.virtual_event_hosting.length === 1 && CONTACT_PROVIDER_ROUTES.virtual_event_hosting[0].provider === "zoom"
   && CONTACT_PROVIDER_ROUTES.live_broadcast.length === 1 && CONTACT_PROVIDER_ROUTES.live_broadcast[0].provider === "youtube"
@@ -138,8 +144,8 @@ for (const cap of caps) {
     [...FREE_CAPABILITIES.keys()].every((c) => caps.includes(c as Capability))
     && caps.filter((c) => !FREE_CAPABILITIES.has(c)).every((c) => CONTACT_PROVIDER_ROUTES[c].every((e) => e.unitCostUsd > 0)))
 }
-check("the cheapest-first exemption is NARROW: only property_valuation is owner-ordered (every other capability stays cost-sorted)",
-  [...OWNER_ORDERED_CAPABILITIES.keys()].join(",") === "property_valuation")
+check("the cheapest-first exemption is NARROW: only property_valuation and property_facts (RentCast first, owner rulings) are owner-ordered (every other capability stays cost-sorted)",
+  [...OWNER_ORDERED_CAPABILITIES.keys()].join(",") === "property_valuation,property_facts") // wave 157 (157K): + property_facts (RentCast record first)
 const oc = CONTACT_PROVIDER_ROUTES.owner_contact
 check("owner_contact is THE overlap: three providers, VERSIUM FIRST ($0.05/matched output) < BatchData $0.07/match < PeopleData $0.25/match",
   oc.length === 3 && oc[0].provider === "versium" && oc[1].provider === "batchdata" && oc[2].provider === "peopledata"
@@ -148,7 +154,7 @@ check("owner_contact costs ARE the transport constants (VERSIUM_MATCH_CREDIT_USD
   oc[0].unitCostUsd === vs.VERSIUM_MATCH_CREDIT_USD && oc[1].unitCostUsd === bd.BATCHDATA_SKIP_TRACE_COST_USD && oc[2].unitCostUsd === pdl.PEOPLEDATA_MATCH_COST_USD)
 check("dnc_tcpa / property_facts book MCP_TOOL_CALL_COST_USD; email_validation books PEOPLEDATA_EMAIL_VALIDATE_COST_USD; motivated_seller_list books BATCHDATA_PROPERTY_SEARCH_RECORD_COST_USD",
   CONTACT_PROVIDER_ROUTES.dnc_tcpa[0].unitCostUsd === aiTools.MCP_TOOL_CALL_COST_USD
-  && CONTACT_PROVIDER_ROUTES.property_facts[0].unitCostUsd === aiTools.MCP_TOOL_CALL_COST_USD
+  && CONTACT_PROVIDER_ROUTES.property_facts.find((e) => e.provider === "batchdata")?.unitCostUsd === aiTools.MCP_TOOL_CALL_COST_USD // wave 157: RentCast heads the route (owner order)
   && CONTACT_PROVIDER_ROUTES.email_validation[0].unitCostUsd === pdl.PEOPLEDATA_EMAIL_VALIDATE_COST_USD
   && CONTACT_PROVIDER_ROUTES.motivated_seller_list[0].unitCostUsd === bd.BATCHDATA_PROPERTY_SEARCH_RECORD_COST_USD)
 for (const cap of ["person_profile", "dnc_tcpa", "email_validation", "motivated_seller_list"] as const) {
@@ -157,12 +163,14 @@ for (const cap of ["person_profile", "dnc_tcpa", "email_validation", "motivated_
 // Wave 138 (lane 138A): Versium is ALSO a property-data provider (owner) — property_facts gains it
 // BEHIND BatchData at its own transport constant; property_valuation's owner order is untouched.
 const pf = CONTACT_PROVIDER_ROUTES.property_facts
-check("property_facts: BatchData first, Versium BEHIND it at VERSIUM_MATCH_CREDIT_USD (not ahead — the owner's RentCast → BatchData order stands); property_valuation carries no Versium",
-  pf.length === 2 && pf[0].provider === "batchdata" && pf[1].provider === "versium" && pf[1].unitCostUsd === vs.VERSIUM_MATCH_CREDIT_USD
+// Wave 157 (157K round 3): RentCast's property record heads property_facts by owner order (OWNER_ORDERED_CAPABILITIES), at the SAME
+// request constant the valuation route books; BatchData and Versium follow in their old order.
+check("property_facts: RentCast first (owner order, its request constant), then BatchData, Versium BEHIND it at VERSIUM_MATCH_CREDIT_USD; property_valuation carries no Versium",
+  pf.length === 3 && pf[0].provider === "rentcast" && pf[0].unitCostUsd === CONTACT_PROVIDER_ROUTES.property_valuation[0].unitCostUsd && pf[1].provider === "batchdata" && pf[2].provider === "versium" && pf[2].unitCostUsd === vs.VERSIUM_MATCH_CREDIT_USD
   && !CONTACT_PROVIDER_ROUTES.property_valuation.some((e) => e.provider === "versium"))
-check("person_profile / email_validation are PeopleData-only; dnc_tcpa / property_facts / motivated_seller_list are BatchData-only",
+check("person_profile / email_validation are PeopleData-only; dnc_tcpa / motivated_seller_list are BatchData-only; property_facts' BatchData row sits behind RentCast",
   CONTACT_PROVIDER_ROUTES.person_profile[0].provider === "peopledata" && CONTACT_PROVIDER_ROUTES.email_validation[0].provider === "peopledata"
-  && CONTACT_PROVIDER_ROUTES.dnc_tcpa[0].provider === "batchdata" && CONTACT_PROVIDER_ROUTES.property_facts[0].provider === "batchdata" && CONTACT_PROVIDER_ROUTES.motivated_seller_list[0].provider === "batchdata")
+  && CONTACT_PROVIDER_ROUTES.dnc_tcpa[0].provider === "batchdata" && CONTACT_PROVIDER_ROUTES.property_facts[1].provider === "batchdata" && CONTACT_PROVIDER_ROUTES.motivated_seller_list[0].provider === "batchdata")
 check("BatchData skip trace is priced at the published pay-per-match floor ($0.07, batchdata.io 2026-04) — never below it",
   bd.BATCHDATA_SKIP_TRACE_COST_USD >= 0.07)
 check("PeopleData: a no-match books $0 (PDL charges per successful match) and VENDOR_PRICING.peopledata equals the client's matched price",
@@ -200,22 +208,22 @@ console.log("\n[Layer 2b · VERSIUM FIRST — executed; PeopleData only after a 
   // executions never reach the live ledger (the gate's own refusals are proved below).
   const allowBudget = async () => ({ allowed: true })
   const id = { firstName: "Ana", lastName: "Owner", address: "1 Main St", city: "Austin", state: "TX", zip: "78701" }
-  const leadHit = await runVersiumContactLeg({ brokerageId: "b-1", stage: "lead", identity: id, hasEmail: false, hasPhone: false, systemSource: "proof" }, { call: hit as any, meter, checkBudget: allowBudget })
+  const leadHit = await runVersiumContactLeg({ brokerageId: "b-1", stage: "lead", identity: id, hasEmail: false, hasPhone: false, systemSource: "proof" }, { egress: passEgress as any, call: hit as any, meter, checkBudget: allowBudget })
   check("EXECUTED: a LEAD asks Versium for the EMAIL only (leads get email + direct mail — a phone is never bought for a lead)",
     leadHit.answered && asked.join(",") === "email" && leadHit.emails[0] === "owner@example.com" && leadHit.phones.length === 0)
   check("EXECUTED: the hit is booked as vendor versium, usage contact_append, answered_by versium, at the transport's credit price",
     booked.length === 1 && booked[0].vendorName === "versium" && booked[0].usageType === "contact_append" && booked[0].metadata.answered_by === "versium" && booked[0].cost === vs.VERSIUM_MATCH_CREDIT_USD)
   asked.length = 0; booked.length = 0
-  const contactHit = await runVersiumContactLeg({ brokerageId: "b-1", stage: "contact", identity: id, hasEmail: false, hasPhone: false, systemSource: "proof" }, { call: hit as any, meter, checkBudget: allowBudget })
+  const contactHit = await runVersiumContactLeg({ brokerageId: "b-1", stage: "contact", identity: id, hasEmail: false, hasPhone: false, systemSource: "proof" }, { egress: passEgress as any, call: hit as any, meter, checkBudget: allowBudget })
   check("EXECUTED: a CONTACT asks email, then phone (two matched outputs, two credits)", contactHit.answered && asked.join(",") === "email,phone" && contactHit.cost === 2 * vs.VERSIUM_MATCH_CREDIT_USD)
   asked.length = 0; booked.length = 0
-  const missed = await runVersiumContactLeg({ brokerageId: "b-1", stage: "lead", identity: id, hasEmail: false, hasPhone: false, systemSource: "proof" }, { call: miss as any, meter, checkBudget: allowBudget })
+  const missed = await runVersiumContactLeg({ brokerageId: "b-1", stage: "lead", identity: id, hasEmail: false, hasPhone: false, systemSource: "proof" }, { egress: passEgress as any, call: miss as any, meter, checkBudget: allowBudget })
   check("EXECUTED: a Versium MISS is free — not answered, $0, nothing booked (the chain continues)", !missed.answered && missed.cost === 0 && booked.length === 0)
-  const nothing = await runVersiumContactLeg({ brokerageId: "b-1", stage: "lead", identity: id, hasEmail: true, hasPhone: false, systemSource: "proof" }, { call: hit as any, meter, checkBudget: allowBudget })
+  const nothing = await runVersiumContactLeg({ brokerageId: "b-1", stage: "lead", identity: id, hasEmail: true, hasPhone: false, systemSource: "proof" }, { egress: passEgress as any, call: hit as any, meter, checkBudget: allowBudget })
   check("EXECUTED: a lead that already HAS an email asks Versium nothing ($0)", nothing.skipped === "nothing_to_append" && nothing.cost === 0)
   const prevKey = process.env.VERSIUM_API_KEY
   delete process.env.VERSIUM_API_KEY
-  const unconfigured = await runVersiumContactLeg({ brokerageId: "b-1", stage: "lead", identity: id, hasEmail: false, hasPhone: false, systemSource: "proof" }, { meter, checkBudget: allowBudget })
+  const unconfigured = await runVersiumContactLeg({ brokerageId: "b-1", stage: "lead", identity: id, hasEmail: false, hasPhone: false, systemSource: "proof" }, { egress: passEgress as any, meter, checkBudget: allowBudget })
   if (prevKey !== undefined) process.env.VERSIUM_API_KEY = prevKey
   check("EXECUTED: Versium UNCONFIGURED → skipped 'unconfigured', no request, and the chain runs as today", unconfigured.skipped === "unconfigured" && !unconfigured.answered)
 
@@ -225,15 +233,15 @@ console.log("\n[Layer 2b · VERSIUM FIRST — executed; PeopleData only after a 
   const budgetAsks: any[] = []
   const deny = async (p: any) => { budgetAsks.push(p); return { allowed: false } }
   const allowB = async (p: any) => { budgetAsks.push(p); return { allowed: true } }
-  const overBudget = await runVersiumContactLeg({ brokerageId: "b-1", stage: "contact", identity: id, hasEmail: false, hasPhone: false, systemSource: "proof" }, { call: hit as any, meter, checkBudget: deny })
+  const overBudget = await runVersiumContactLeg({ brokerageId: "b-1", stage: "contact", identity: id, hasEmail: false, hasPhone: false, systemSource: "proof" }, { egress: passEgress as any, call: hit as any, meter, checkBudget: deny })
   check("EXECUTED: an over-budget tenant → skipped 'budget', Versium NOT asked, nothing booked, and the gate was asked for the worst case (2 outputs × one credit)",
     overBudget.skipped === "budget" && asked.length === 0 && booked.length === 0 && budgetAsks[0]?.brokerageId === "b-1" && budgetAsks[0]?.addCost === 2 * vs.VERSIUM_MATCH_CREDIT_USD)
-  const noTenant = await runVersiumContactLeg({ brokerageId: null, stage: "lead", identity: id, hasEmail: false, hasPhone: false, systemSource: "proof" }, { call: hit as any, meter, checkBudget: allowB })
+  const noTenant = await runVersiumContactLeg({ brokerageId: null, stage: "lead", identity: id, hasEmail: false, hasPhone: false, systemSource: "proof" }, { egress: passEgress as any, call: hit as any, meter, checkBudget: allowB })
   check("EXECUTED: a null tenant → skipped 'no_brokerage' (no budget to check, no ledger row to book — fail closed), Versium NOT asked",
     noTenant.skipped === "no_brokerage" && asked.length === 0)
-  const throwing = await runVersiumContactLeg({ brokerageId: "b-1", stage: "lead", identity: id, hasEmail: false, hasPhone: false, systemSource: "proof" }, { call: hit as any, meter, checkBudget: async () => { throw new Error("gate down") } })
+  const throwing = await runVersiumContactLeg({ brokerageId: "b-1", stage: "lead", identity: id, hasEmail: false, hasPhone: false, systemSource: "proof" }, { egress: passEgress as any, call: hit as any, meter, checkBudget: async () => { throw new Error("gate down") } })
   check("EXECUTED: a budget gate that cannot run REFUSES (budget_unavailable), Versium NOT asked", /^budget_unavailable/.test(throwing.skipped ?? "") && asked.length === 0)
-  const allowedLeg = await runVersiumContactLeg({ brokerageId: "b-1", stage: "lead", identity: id, hasEmail: false, hasPhone: false, systemSource: "proof" }, { call: hit as any, meter, checkBudget: allowB })
+  const allowedLeg = await runVersiumContactLeg({ brokerageId: "b-1", stage: "lead", identity: id, hasEmail: false, hasPhone: false, systemSource: "proof" }, { egress: passEgress as any, call: hit as any, meter, checkBudget: allowB })
   check("POSITIVE CONTROL: the same call with the gate ALLOWING asks Versium and answers (the gate discriminates, it does not strip)",
     allowedLeg.answered && asked.join(",") === "email")
   const railSrc = stripped("lib/ai-isa/property-lookup-rail.ts"), hfSrc = stripped("lib/enrichment/household-financials.ts")
@@ -304,7 +312,7 @@ console.log("\n[Layer 2c · VERSIUM CONTRACT — normalized results, provenance,
   console.warn = (...a: unknown[]) => { warned.push(a.map(String).join(" ")) }
   const leg = await rail.runVersiumContactLeg(
     { brokerageId: "b-1", stage: "lead", identity: { firstName: "Ana", lastName: "Owner", zip: "78701" }, hasEmail: false, hasPhone: false, systemSource: "proof" },
-    { call: contactCall as any, demographicCall: demoCall as any, meter: async (m: any) => { booked2.push(m); return false }, checkBudget: async () => ({ allowed: true }) },
+    { egress: passEgress as any, call: contactCall as any, demographicCall: demoCall as any, meter: async (m: any) => { booked2.push(m); return false }, checkBudget: async () => ({ allowed: true }) },
   )
   console.warn = origWarn
   check("EXECUTED: the leg returns fieldProvenance (email + demographics) and writes it INTO the profile as field_provenance; no raw key leaks",
@@ -355,7 +363,11 @@ check("the BatchData leg runs only when no earlier leg answered and the route na
 const meterPdl = (orchStr.match(/vendorName: 'peopledata'/g) ?? []).length, meterBd = (orchStr.match(/vendorName: 'batchdata'/g) ?? []).length
 const trackCalls = (orch.match(/trackVendorUsageService\(\{/g) ?? []).length
 check(`both providers book through meterVendorSpend at the REPORTED cost (peopledata ×${meterPdl}, batchdata ×${meterBd}); the only trackVendorUsageService left is the $0 osint_free lane (×${trackCalls})`,
-  meterPdl === 2 && meterBd === 2 && trackCalls === 1 && /vendor: 'osint_free'/.test(orchStr) && !/vendor: 'peopledata'|vendor: 'batchdata'/.test(orchStr))
+  // Wave 158 (158C): batchdata ×2 → ×1 in the orchestrator — the property step's booking MOVED to its survivor, the field leg
+  // (lib/ai-isa/property-lookup-rail.ts runPropertyLienStatusLeg), which books BatchData once under its idempotency key; that
+  // booking is asserted here so the count moving down is a move, not a loss.
+  meterPdl === 2 && meterBd === 1 && trackCalls === 1 && /vendor: 'osint_free'/.test(orchStr) && !/vendor: 'peopledata'|vendor: 'batchdata'/.test(orchStr)
+  && /meterFn\(\{ vendorName: "batchdata", usageType: "property_enrichment"/.test(stripped("lib/ai-isa/property-lookup-rail.ts")))
 check("the old label 'batchdata_skip_trace_fallback' is gone (BatchData is first, not a fallback) and nothing under app/ lib/ reads it",
   !CORPUS.some((p) => /batchdata_skip_trace_fallback/.test(stripped(p))))
 check("POSITIVE CONTROL: the order predicate DOES flag the pre-81B shape (PeopleData before BatchData)",
@@ -392,7 +404,7 @@ const FORMER_BLIND_SPOTS: Array<{ file: string; expect: "gated" | "no_reach"; pu
   { file: "lib/agentic-os/deal-investigator.ts", expect: "no_reach" },
   { file: "lib/offers/public-record-preload.ts", expect: "no_reach" },
   { file: "app/actions/investor-buybox-preview.ts", expect: "gated", purpose: "acquisition" },
-  { file: "app/actions/lead-intelligence.ts", expect: "gated", purpose: "acquisition" },
+  { file: "app/actions/lead-intelligence.ts", expect: "no_reach" }, // wave 157 (157K round 3, D04): its address lookups read RentCast through requestPropertyFacts
   { file: "app/actions/calculators.ts", expect: "no_reach" },   // repointed to the rail (customer audience)
   { file: "app/actions/ai-predictions.ts", expect: "no_reach" }, // dead `new BatchDataClient()` deleted
 ]
@@ -451,6 +463,9 @@ check("lib/vendor-tracking.ts is retired: the file is gone and nothing imports i
 check(`no second writer of vendor_usage_tracking under app/ lib/ (${secondWriters.length} found)`, secondWriters.length === 0, secondWriters.join(", "))
 check("POSITIVE CONTROL: the finder sees a caller-priced insert into vendor_usage_tracking", SECOND_LEDGER_WRITER.test(`await supabase.from('vendor_usage_tracking').insert({ vendor_name: 'apify', total_cost: 1 })`))
 check("the social scrape books the whole run: a share per banked post AND the remainder, both through meterVendorSpend",
+  // WAVE 158 (158B follow-up): `>= 3` again — the definition + the Facebook-group loop (RESTORED behind the source-rights gate,
+  // books its share and remainder like every live run) + Reddit. 158B's first pass had moved it DOWN to 2 when it deleted the loop;
+  // the integrator ruled the deletion a brief error, so the loop and its booking returned and the count moved back UP.
   /\bbookScrapeShare\(/.test(code("app/actions/scrape-social-media.ts")) && (code("app/actions/scrape-social-media.ts").match(/\bbookScrapeRemainder\(/g) ?? []).length >= 3 && (code("app/actions/scrape-social-media.ts").match(/\bmeterVendorSpend\(/g) ?? []).length === 2)
 const metering = stripped("lib/finance/usage-metering.ts")
 check("the tenant usage rollup (lib/finance/usage-metering.ts) folds usage_events + usage_logs + ai_tool_usage into meter_readings and NEVER reads vendor_usage_tracking",

@@ -51,6 +51,8 @@ import { join, relative, dirname } from "node:path"
 import { fileURLToPath } from "node:url"
 import { CHECK_VOCABULARIES } from "./check-vocabularies"
 import { stripComments } from "./strip-comments"
+import { classifyError } from "../lib/errors/error-classifier"
+import { randomUUID } from "node:crypto"
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..")
 const BASELINE_PATH = join(root, "scripts", "automation-error-baseline.json")
@@ -202,6 +204,28 @@ console.log("\n[repo — the hand-rolled insert population is frozen]")
     !found.includes("app/actions/ai-isa/initiate-engagement.ts") &&
     !found.includes("app/actions/ai-isa/initiate-contact-engagement.ts") &&
     !found.includes("lib/ai-isa/email-generator.ts"))
+}
+
+// ═══ Wave 157: the classifier names a status code only when its digits stand alone ═══
+console.log("\n[classifyError — 401 / 403 / 5xx are status codes, not digits anywhere in the message]")
+{
+  // Retryability was decided with `includes("401") || includes("403")` (never retried) and `includes("500") || … || includes("504")`
+  // (retried). A message that merely QUOTED an id containing those digits was classified by them.
+  const retry = (m: string) => classifyError(m, "video_render").isRetryable
+  const A = "video asset 3f403a12-7c1e-4b2a-9d3e-0a1b2c3d4e5f could not be saved"        // a plain failure quoting an id with "403"
+  const S = "supabase storage upload failed for object e7d2b503-11aa-4c55-8f00-9d3e0a1b2c3d"  // a critical failure quoting an id with "503"
+  check("POSITIVE: a named 401 / 403 is never retried; a named 500 / 502 / 503 / 504 on a critical failure is",
+    !retry("video upload refused: HTTP 403") && !retry("provider answered (401)") && retry("supabase storage upload failed: HTTP 503") && retry("supabase write failed: status=502") && retry("supabase write failed (500)") && retry("supabase write failed: 504 gateway"))
+  check("NEGATIVE: a failure that merely QUOTES an id containing 403 is still retried (it was classified an auth failure and dropped)", retry(A) === true, String(retry(A)))
+  check("NEGATIVE: a critical failure that merely QUOTES an id containing 503 is NOT called a server error (critical, not network-related → not retried)", retry(S) === false && retry("supabase row 1500 of 5020 rejected") === false, String(retry(S)))
+  const oldAuth = (m: string) => m.toLowerCase().includes("401") || m.toLowerCase().includes("403")
+  const old5xx = (m: string) => ["500", "502", "503", "504"].some((c) => m.toLowerCase().includes(c))
+  let oldDropped = 0, nowDropped = 0
+  for (let i = 0; i < 20_000; i++) { const m = `video asset ${randomUUID()} could not be saved`; if (oldAuth(m)) oldDropped++; if (!retry(m)) nowDropped++ }
+  check(`POSITIVE CONTROL: the substring test reads both quoted-id messages by their digits, and of 20,000 plain failures carrying one random id it would have dropped ${oldDropped} as auth failures; the classifier now drops ${nowDropped}`,
+    oldAuth(A) && old5xx(S) && oldDropped > 0 && nowDropped === 0, `old ${oldDropped} · now ${nowDropped}`)
+  const cls = src("lib/errors/error-classifier.ts")
+  check("the classifier no longer tests a status code as a bare substring (no includes(\"4xx\" / \"5xx\") left)", !/\.includes\("(?:4|5)\d\d"\)/.test(cls) && /namesStatus\(msgLower, \[401, 403\]\)/.test(cls) && /namesStatus\(msgLower, \[500, 502, 503, 504\]\)/.test(cls))
 }
 
 console.log("\n──────────────────────────────────────────────────")

@@ -38,8 +38,7 @@ import { writeSmartSuggestion, type SuggestionPriority } from "@/lib/assistant/s
 import {
   appointmentBookedTasks,
   agreementSignedTasks,
-  contingencyClearedTasks,
-  scheduleClosingGiftForListing,
+  // (wave 157, lane 157N) scheduleClosingGiftForListing — retired; see the transaction.closing_soon tombstone below.
 } from "@/lib/listing-lifecycle/lifecycle-event-tasks"
 import {
   reactToJourneyTaskCompleted,
@@ -175,7 +174,7 @@ interface ProcessingResult {
 //     instructions missing), and lib/kernel/calendar-deadline-watcher.ts:40 KernelEvent.CD_DUE (bell notification-engine.ts:531)
 //     — the three task titles the retired body seeded, already raised on the real deadline.
 //   · video.published → lib/geo/publish-video-landing.ts:164 publishVideoProjectLanding (the ONE fenced is_published stamp of
-//     ai_video_projects) and KernelEvent.SOCIAL_POST_PUBLISHED (event-reactor.ts:3760) for the social channels.
+//     ai_video_projects) and KernelEvent.SOCIAL_POST_PUBLISHED (event-reactor.ts:3781) for the social channels.
 //   · video.high_engagement → KernelEvent.VIDEO_HIGH_PERFORMER_DETECTED (app/api/video/engagement/route.ts thresholds;
 //     event-reactor.ts:1015 → Campaign Orchestrator). The retired "respond to comments" task keyed on a comment count no
 //     producer records.
@@ -266,14 +265,28 @@ const EVENT_HANDLERS: Record<string, EventHandlerInvoker> = {
   // spelling, KernelEvent.MILESTONE_OVERDUE ('milestone_overdue'), which lib/events/event-helpers.ts logMilestoneOverdue (called
   // by app/actions/copilot.ts) actually writes. SURVIVOR: the `case KernelEvent.MILESTONE_OVERDUE:` in orchestrateEvent below →
   // handleMilestoneOverdue (the urgent suggestion + the agent notification), which the dotted case label never let it reach.
-  // OWNER-HELD, DORMANT (wave 155, lane 155R24 — case 3): no producer of the moment exists; kept, unrun, pending the owner.
-  "transaction.contingency_cleared": async (e) => mustSucceed("contingency task", contingencyClearedTasks(createServiceClient(), e.brokerage_id, e.payload ?? {})),
+  // TOMBSTONE (wave 157, lane 157O.3 — CLAUDE.md §1 case 2, owner D25 merge-before-retire): "transaction.contingency_cleared" →
+  // contingencyClearedTasks (one "contingency cleared — update transaction status" task) lived here, OWNER-HELD and DORMANT since
+  // 155R24: nothing ever emitted the event (no writer of transactions.*_contingency_removed_at, no trigger, no catalog moment), so
+  // the task never ran once. The capability the owner named — CONTINGENCY DEADLINES — lives in the survivor that watches them:
+  // SURVIVOR lib/transactions/deadline-monitor.ts:10 ("inspection_deadline" with appraisal / financing in CRITICAL_MILESTONES, the
+  // 24 h / 48 h warning thresholds beside them) and lib/transactions/deadline-monitor.ts:126 raiseMilestoneOverdue (the one overdue
+  // raise, once per milestone per day, CRITICAL for a contingency). A contingency the TC clears completes its milestone, and the
+  // monitor stops watching it — no stale task. The status move itself is the stage machine's (advanceTransactionStage). Nothing to
+  // merge: the retired body ran zero times. Proof: scripts/wave157-o3-guard.ts §CONTINGENCY drives raiseMilestoneOverdue.
   // TOMBSTONE (wave 155, lane 155R24): "transaction.close_approaching" → closingApproachingTasks (walkthrough / closing disclosure /
   // wire-instruction tasks) lived here; nothing emits it. SURVIVORS: lib/transactions/closing-orchestration.ts:265 and :283, and
   // KernelEvent.CD_DUE from lib/kernel/calendar-deadline-watcher.ts:40.
-  // OWNER-HELD, DORMANT (wave 155, lane 155R24 — case 3: a closing gift is spend). The closing gift takes a listings.id, not a payload — see the header.
-  "transaction.closing_soon": async (e) =>
-    mustSucceed("closing gift", scheduleClosingGiftForListing(createServiceClient(), e.brokerage_id, (e.payload as Record<string, any>)?.listing_id ?? null)),
+  // TOMBSTONE (wave 157, lane 157N — CLAUDE.md §1 case 2, owner D25 merge-before-retire, D30): "transaction.closing_soon" →
+  // scheduleClosingGiftForListing lived here, OWNER-HELD and DORMANT since 155R24: nothing ever emitted the event, so it never ran.
+  // What it did, field by field: read the listing (estimated close, seller contact, agent) and INSERTED a closing_gifts row — a
+  // hard-coded "Closing gift basket" at a fabricated $75, order date close − 7 days, status 'scheduled' — with no policy, no
+  // vendor, no approval, no task and no receipt. Owner D30 rules the trigger is the FINAL WALKTHROUGH and the spend the tenant's
+  // policy. SURVIVOR: lib/gifting/closing-gift-handoff.ts:244 onFinalWalkthroughScheduled (called by the walkthrough door and by
+  // completeMilestone) → lib/gifting/closing-gift-handoff.ts:343 requestPolicyGiftOrder (policy, vendor right, caps, approval, then
+  // the one paid door). MERGED FIRST: the seller-side recipient (the deal's represented client), a delivery date planned around
+  // the vendor's lead time, and the record (client_gifts, transaction_id) — the old row's one reader, the Closing Gift card on
+  // app/transactions/[transactionId]/page.tsx, now reads client_gifts for the deal. NOT carried: the $75 (a fabricated price).
   // TOMBSTONE (wave 155, lane 155B2): "transaction.closed" → scheduleReviewRequests (three `scheduled` review_requests rows per
   // client) lived here. SURVIVOR: lib/reputation/review-ask.ts — the ONE path from a verified closing to a sent ask.
 
@@ -290,7 +303,7 @@ const EVENT_HANDLERS: Record<string, EventHandlerInvoker> = {
   "video.script_approved": async (e) => mustSucceed("video script approved", reactToVideoScriptApproved(createServiceClient(), e.brokerage_id, e.payload ?? {}, e.user_id)),
   // TOMBSTONE (wave 155, lane 155R24): "video.published" → reactToVideoPublished and "video.high_engagement" →
   // reactToVideoHighEngagement lived here; nothing emits either. SURVIVORS: lib/geo/publish-video-landing.ts:164 (the one
-  // is_published stamp) with KernelEvent.SOCIAL_POST_PUBLISHED (lib/kernel/event-reactor.ts:3760), and
+  // is_published stamp) with KernelEvent.SOCIAL_POST_PUBLISHED (lib/kernel/event-reactor.ts:3781), and
   // KernelEvent.VIDEO_HIGH_PERFORMER_DETECTED (lib/kernel/event-reactor.ts:1015).
 
   // Journey/Portal events — EVENT_TYPES.JOURNEY_* since lane 86F; routed below.
@@ -450,8 +463,10 @@ export async function orchestrateEvent(event: Event): Promise<void> {
       // here. SURVIVORS (header, WAVE 155 block): handlePriceReduction, lib/reputation/review-ask.ts, referToCreditPartner.
       // TOMBSTONE (wave 155, lane 155R24): LISTING_OFFER_RECEIVED, TRANSACTION_CLOSE_APPROACHING, CREDIT_TARGET_REACHED,
       // VIDEO_PUBLISHED and VIDEO_HIGH_ENGAGEMENT were routed here. SURVIVORS: the registry tombstones above (header, 155R24 block).
-      case EVENT_TYPES.TRANSACTION_CONTINGENCY_CLEARED:
-      case EVENT_TYPES.TRANSACTION_CLOSING_SOON:
+      // TOMBSTONE (wave 157, lane 157O.3): TRANSACTION_CONTINGENCY_CLEARED was routed here. SURVIVOR: the registry tombstone above
+      // (lib/transactions/deadline-monitor.ts — the contingency deadlines).
+      // TOMBSTONE (wave 157, lane 157N): EVENT_TYPES.TRANSACTION_CLOSING_SOON was routed here. SURVIVOR: the registry tombstone
+      // above — lib/gifting/closing-gift-handoff.ts:244 onFinalWalkthroughScheduled → :343 requestPolicyGiftOrder.
       case EVENT_TYPES.VIDEO_SCRIPT_APPROVED:
       case EVENT_TYPES.JOURNEY_TASK_COMPLETED:
       case EVENT_TYPES.JOURNEY_STAGE_COMPLETED:

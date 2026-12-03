@@ -180,6 +180,7 @@ export async function sendFirstLookText(input: {
     userId: auth.userId,
     contactId: contact.id,
     systemSource: "property_alert",
+    channelPurpose: "campaign", // D11 (157R.1): a listing pushed by the agent, not one the person's saved search asked for (PENDING COUNSEL)
     metadata: { source: "first_look_text", listingId: input.listingId ?? null },
   })
 

@@ -240,6 +240,9 @@ export async function generateAiListingPresentation(
     const { data: marketData, error: marketErr } = await svc
       .from("market_data")
       .select("*")
+      // tenant anchor (wave 157, 157M.3 sweep): market_data rows are a brokerage's own licensed feed readings
+      // (lib/market-reports/research.ts reads them the same way) — never another tenant's.
+      .eq("brokerage_id", input.brokerageId)
       .eq("zip_code", input.propertyData.zipCode)
       .order("data_date", { ascending: false })
       .limit(5)

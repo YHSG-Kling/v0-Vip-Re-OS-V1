@@ -348,6 +348,8 @@ export default function FeedbackForm({
         <p className="pb-6 text-center text-xs text-muted-foreground">
           Your feedback is shared only with the listing agent.
         </p>
+        {/* WAVE 158 (158J): the notice at collection. */}
+        <p className="pb-6 text-center text-xs text-muted-foreground"><a href="/privacy/request#notice" className="underline underline-offset-2" data-privacy-notice-link="showing_feedback">Privacy notice and requests</a></p>
       </div>
     </div>
   )

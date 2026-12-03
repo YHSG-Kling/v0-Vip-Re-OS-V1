@@ -5,7 +5,7 @@ import { ScopeSwitcher } from "./scope-switcher"
 import { Card } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { approveAgentAction, rejectAgentAction } from "@/app/actions/command-center"
+import { approveAgentAction, rejectAgentAction, listHeldSendPageAction } from "@/app/actions/command-center"
 import { generateStandupAudio } from "@/app/actions/standup-audio"
 import { getManagerSessionDetail } from "@/app/actions/admin/manager-evals"
 import type { CommandCenterData, CommandCenterAction, CommandCenterSession, ManagerSessionDetail } from "@/lib/kernel/command-center"
@@ -761,6 +761,10 @@ export function CommandCenterClient({
       {/* Approval queue */}
       <section id="approval-queue" className="space-y-3">
         <h2 className="text-lg font-semibold">Approval queue</h2>
+        {/* WAVE 157 (157R.2 round 2, D08): the held-message queue is state-defined — every held message is listed until it is
+            resolved, however old. The totals are the whole queue; this page shows the first page and loads the rest on request. */}
+        <HeldSendTotalsLine totals={data.heldSendTotals ?? null} shown={actions.filter((a) => a.queue === "held_send").length}
+          onMore={(more) => setActions((cur) => [...cur, ...more.filter((m) => !cur.some((c) => c.id === m.id))])} />
         {actions.length === 0 ? (
           <Card className="p-6 text-sm text-muted-foreground">No actions awaiting approval.</Card>
         ) : (
@@ -1228,7 +1232,9 @@ function ActionRow({ action, onResolved }: { action: CommandCenterAction; onReso
   const [pending, startTransition] = useTransition()
   const [error, setError] = useState<string | null>(null)
   const isClientMsg = action.queue === "client_message"
-  const [editedBody, setEditedBody] = useState<string>(isClientMsg ? String(action.actionInput.body ?? "") : "")
+  // WAVE 157 (157R.2, D08): an EXPIRED held message is never sent — its two buttons re-draft (optionally edited) or dismiss it.
+  const isExpiredHold = action.queue === "held_send" && (action.status === "expired" || action.status === "due_to_expire")
+  const [editedBody, setEditedBody] = useState<string>(isClientMsg || isExpiredHold ? String(action.actionInput.body ?? "") : "")
 
   // The session that PROPOSED this action — an approver can open the reasoning
   // transcript behind the proposal instead of approving a rationale blind.
@@ -1269,7 +1275,7 @@ function ActionRow({ action, onResolved }: { action: CommandCenterAction; onReso
     setError(null)
     startTransition(async () => {
       const res = kind === "approve"
-        ? await approveAgentAction({ queue: action.queue, actionId: action.id, ...(isClientMsg ? { editedBody } : {}) })
+        ? await approveAgentAction({ queue: action.queue, actionId: action.id, ...(isClientMsg || isExpiredHold ? { editedBody } : {}) })
         : await rejectAgentAction({ queue: action.queue, actionId: action.id })
       if (res.ok) onResolved(action.id)
       else setError(res.error ?? "Action failed")
@@ -1355,7 +1361,7 @@ function ActionRow({ action, onResolved }: { action: CommandCenterAction; onReso
           {action.queue === "transaction_smart_task" && <SmartTaskPreview input={action.actionInput} />}
           {action.queue === "agent_followup" && <FollowupPreview input={action.actionInput} />}
           {action.queue === "blog" && <BlogPreview input={action.actionInput} />}
-          {action.queue === "podcast" && <PodcastPreview input={action.actionInput} />}{action.queue === "held_send" && <HeldSendPreview input={action.actionInput} />}
+          {action.queue === "podcast" && <PodcastPreview input={action.actionInput} />}{action.queue === "held_send" && <HeldSendPreview input={action.actionInput} expired={isExpiredHold} editedBody={editedBody} onEdit={setEditedBody} />}
           {isClientMsg && (
             <div className="mt-3 rounded-md border bg-muted/30 p-3 space-y-2">
               <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
@@ -1372,8 +1378,8 @@ function ActionRow({ action, onResolved }: { action: CommandCenterAction; onReso
           {error && <p className="text-xs text-red-600 mt-1">{error}</p>}
         </div>
         <div className="flex gap-2 shrink-0">
-          <Button size="sm" variant="outline" disabled={pending} onClick={() => run("reject")}>{action.queue === "transaction_task" ? "Dismiss" : action.queue === "transaction_smart_task" ? "Cancel" : action.queue === "agent_followup" ? "Skip" : "Reject"}</Button>
-          <Button size="sm" disabled={pending || action.compliance?.status === "blocked"} title={action.compliance?.status === "blocked" ? "Compliance Officer blocked this — the recipient withdrew or revoked this channel" : undefined} onClick={() => run("approve")}>{pending ? "…" : action.compliance?.status === "blocked" ? "Blocked" : action.actionType === "approve_prelisting_delivery" ? "Release" : isClientMsg ? "Approve & Send" : action.queue === "transaction_task" ? "Resolve" : action.queue === "transaction_smart_task" ? "Done" : action.queue === "agent_followup" ? "Done" : action.queue === "predictive_listing" ? "Approve & Queue" : action.queue === "blog" ? "Approve & Publish" : action.queue === "podcast" ? "Approve & Distribute" : "Approve"}</Button>
+          <Button size="sm" variant="outline" disabled={pending} onClick={() => run("reject")}>{isExpiredHold ? "Dismiss" : action.queue === "transaction_task" ? "Dismiss" : action.queue === "transaction_smart_task" ? "Cancel" : action.queue === "agent_followup" ? "Skip" : "Reject"}</Button>
+          <Button size="sm" disabled={pending || action.compliance?.status === "blocked"} title={action.compliance?.status === "blocked" ? "Compliance Officer blocked this — the recipient withdrew or revoked this channel" : undefined} onClick={() => run("approve")}>{pending ? "…" : action.compliance?.status === "blocked" ? "Blocked" : isExpiredHold ? "Re-draft & re-queue" : action.actionType === "approve_prelisting_delivery" ? "Release" : isClientMsg ? "Approve & Send" : action.queue === "transaction_task" ? "Resolve" : action.queue === "transaction_smart_task" ? "Done" : action.queue === "agent_followup" ? "Done" : action.queue === "predictive_listing" ? "Approve & Queue" : action.queue === "blog" ? "Approve & Publish" : action.queue === "podcast" ? "Approve & Distribute" : "Approve"}</Button>
         </div>
       </div>
     </Card>
@@ -1426,17 +1432,46 @@ function StandupAudioButton() {
 
 // WAVE 156 (lane 156M, round 3) — a send the send gate HELD for a person (lib/kernel/command-center.ts loadHeldSendActions). Approve
 // releases it carrying this approval; if the conversation moved on or the approval lapsed, the door's refusal sentence shows in the row.
-function HeldSendPreview({ input }: { input: Record<string, unknown> }) {
+// WAVE 157 (157R.2, D08 / W157-32): every held message shows its review window; an EXPIRED one says it was not sent and offers the
+// repair path — re-draft (edit below) and re-queue it for approval against the conversation as it stands now, or dismiss it.
+function HeldSendPreview({ input, expired, editedBody, onEdit }: { input: Record<string, unknown>; expired: boolean; editedBody: string; onEdit: (v: string) => void }) {
+  const expiresAt = typeof input.expires_at === "string" ? input.expires_at : null
+  const windowDays = typeof input.review_window_days === "number" ? input.review_window_days : null
   return (
-    <div className="mt-3 rounded-md border bg-muted/30 p-3 space-y-2">
-      <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-        <span>Held before sending — approve to send it as written</span>
+    <div className={`mt-3 rounded-md border p-3 space-y-2 ${expired ? "border-amber-300 bg-amber-50" : "bg-muted/30"}`}>
+      <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground flex-wrap">
+        <span>{expired ? "Expired unreviewed — NOT sent. Re-draft it against the current conversation, or dismiss it" : "Held before sending — approve to send it as written"}</span>
         <Badge className="bg-slate-100 text-slate-700">via {String(input.channel ?? "message")}</Badge>
         {!!input.to && <Badge className="bg-slate-100 text-slate-700">to {String(input.to)}</Badge>}
+        {expiresAt && <Badge className={expired ? "bg-amber-100 text-amber-900" : "bg-slate-100 text-slate-700"}>{expired ? "expired" : "expires"} {expiresAt.slice(0, 10)}{windowDays ? ` · ${windowDays}-day window` : ""}</Badge>}
       </div>
       {!!input.subject && <div className="text-sm font-medium">{String(input.subject)}</div>}
-      <p className="text-sm whitespace-pre-wrap">{String(input.body ?? "")}</p>
-      <div className="text-[11px] text-muted-foreground">Proposed by: {String(input.proposed_by ?? "unknown origin").replace(/_/g, " ")}</div>
+      {expired
+        ? <textarea className="w-full text-sm rounded border p-2 min-h-[100px] bg-white" value={editedBody} onChange={(e) => onEdit(e.target.value)} aria-label="Re-draft the message before re-queuing it" />
+        : <p className="text-sm whitespace-pre-wrap">{String(input.body ?? "")}</p>}
+      <div className="text-[11px] text-muted-foreground">Proposed by: {String(input.proposed_by ?? "unknown origin").replace(/_/g, " ")}{input.repairs ? " · re-drafted from an expired message" : ""}</div>
+    </div>
+  )
+}
+
+// WAVE 157 (157R.2 round 2, D08): the whole held-message queue's totals, and "load more" for the pages after the first.
+function HeldSendTotalsLine({ totals, shown, onMore }: { totals: CommandCenterData["heldSendTotals"] | null; shown: number; onMore: (items: CommandCenterAction[]) => void }) {
+  const [pending, startTransition] = useTransition()
+  const [err, setErr] = useState<string | null>(null)
+  if (!totals) return null
+  if ("unreadable" in totals) return <p className="text-sm text-red-700">Held messages could not be read right now — none are hidden; reload to try again.</p>
+  if (totals.listed === 0) return null
+  return (
+    <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
+      <span>Held messages: {totals.listed} ({totals.held} awaiting approval · {totals.dueToExpire} past their review window, awaiting expiry · {totals.expired} expired, awaiting re-draft or dismissal) — showing {shown}.</span>
+      {shown < totals.listed && (
+        <Button size="sm" variant="outline" disabled={pending} onClick={() => startTransition(async () => {
+          setErr(null)
+          const r = await listHeldSendPageAction({ offset: shown, limit: 50 })
+          if (r.ok) onMore(r.items as CommandCenterAction[]); else setErr(r.error)
+        })}>{pending ? "…" : "Load more held messages"}</Button>
+      )}
+      {err && <span className="text-red-600">{err}</span>}
     </div>
   )
 }

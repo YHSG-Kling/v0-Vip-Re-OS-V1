@@ -384,6 +384,8 @@ function LoginContent() {
             </form>
           </TabsContent>
         </Tabs>
+        {/* WAVE 158 (158J): the notice at collection on the staff sign-in (both tabs collect an email). */}
+        <p className="mt-4 text-center text-xs text-muted-foreground"><a href="/privacy/request#notice" className="underline underline-offset-2" data-privacy-notice-link="account_login">Privacy notice and requests</a></p>
       </CardContent>
     </Card>
   )

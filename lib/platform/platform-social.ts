@@ -373,7 +373,8 @@ export async function completePlatformChannelConnect(
 // token + instagram_business_account id. A Page with no linked IG business
 // account is an honest connect failure for the instagram channel.
 
-interface MetaPage {
+/** Exported (wave 157, lane 157C): the tenant connect (lib/social/tenant-connection.ts) reuses this ONE Meta Page leg. */
+export interface MetaPage {
   id: string
   name: string
   access_token?: string
@@ -387,7 +388,7 @@ const META_PAGE_FIELDS = "id,name,access_token,instagram_business_account{id,use
  *  cannot express the call that MINTS a token (FacebookAdsApi always requires
  *  an access token to construct), so the OAuth exchange stays on the
  *  connector gateway. */
-async function exchangeMetaLongLivedToken(
+export async function exchangeMetaLongLivedToken(
   userToken: string,
 ): Promise<{ ok: true; token: string; expiresInSeconds: number | null } | { ok: false }> {
   const cfg = SOCIAL_OAUTH_CONFIGS.meta
@@ -406,7 +407,7 @@ async function exchangeMetaLongLivedToken(
 /** The Pages this user token manages (each with its Page token + linked IG).
  *  Wave 71A: routes through the official `facebook-nodejs-business-sdk`
  *  adapter instead of the connector gateway. */
-async function listMetaPages(userToken: string): Promise<{ ok: true; pages: MetaPage[] } | { ok: false; error: string }> {
+export async function listMetaPages(userToken: string): Promise<{ ok: true; pages: MetaPage[] } | { ok: false; error: string }> {
   const res = await graphGet<{ data?: MetaPage[]; error?: { message?: string } }>(userToken, ["me", "accounts"], { fields: META_PAGE_FIELDS, limit: 100 })
   if (!res.ok) return { ok: false, error: res.data?.error?.message || res.error || "Meta rejected the Pages request" }
   return { ok: true, pages: ((res.data?.data ?? []) as MetaPage[]).filter((p) => p?.id) }
@@ -415,7 +416,7 @@ async function listMetaPages(userToken: string): Promise<{ ok: true; pages: Meta
 /** One Page (fresh Page token + IG link) via the stored long-lived user token.
  *  Wave 71A: routes through the official `facebook-nodejs-business-sdk`
  *  adapter instead of the connector gateway. */
-async function fetchMetaPage(pageId: string, userToken: string): Promise<{ ok: true; page: MetaPage } | { ok: false; error: string }> {
+export async function fetchMetaPage(pageId: string, userToken: string): Promise<{ ok: true; page: MetaPage } | { ok: false; error: string }> {
   const res = await graphGet<MetaPage & { error?: { message?: string } }>(userToken, [pageId], { fields: META_PAGE_FIELDS })
   if (!res.ok || !res.data?.id) return { ok: false, error: (res.data as any)?.error?.message || res.error || "Meta rejected the Page lookup" }
   return { ok: true, page: res.data }

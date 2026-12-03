@@ -316,7 +316,11 @@ async function main() {
   }
   check("[control] the finder reports a path that names the trigger only in a comment",
     !stripComments(`// ${TRIGGER} is named only in a comment\nawait triggerChainsForEvent({ eventType: "listing.appointment_set" })`).includes(TRIGGER))
-  check("listing-lifecycle fires it on BOTH its booking paths (consult + stage)", (code("app/actions/listing-lifecycle.ts").split(TRIGGER).length - 1) === 2)
+  // Wave 157 (lane 157O.3, W157-40): the consult booking path of listing-lifecycle.ts (scheduleListingAppointment) is RETIRED onto
+  // the agent calendar door (createAppointment), which fires the trigger itself; the stage path stays here. The RULE, not a count:
+  // the stage path fires it, and the consult booking reaches it through the survivor.
+  check("listing-lifecycle's stage path fires it, and the consult booking fires it through the survivor (createAppointment)",
+    code("app/actions/listing-lifecycle.ts").includes(TRIGGER) && code("app/actions/ai-calendar-management.ts").includes(TRIGGER) && !/export async function scheduleListingAppointment\b/.test(code("app/actions/listing-lifecycle.ts")))
 
   const OLD_START = /triggerChainsForEvent\(\{[\s\S]{0,120}listing\.appointment_set|chainKey:\s*"listing-appt-prep"|startRun\(\{[\s\S]{0,200}triggerEventId:\s*(?:ctx\.)?calendarEventId/
   const starters = [...PATHS.map(([rel]) => rel), "lib/workflow-orchestrator/chains/listing-appt-prep.ts"]

@@ -476,7 +476,7 @@ Industry benchmarks:
 - Direct mail response rate: 0.5-2%
 - Lead to appointment: 20-30%
 - Appointment to close: 10-20%
-- Avg commission: 2.5-3%
+- Commission: NOT SUPPLIED — do not assume a commission rate; express revenue per closing as "your commission on a $${params.avgHomeValue.toLocaleString()} sale" (wave 157, D02)
 
 Calculate expected outcomes and ROI.`,
     })

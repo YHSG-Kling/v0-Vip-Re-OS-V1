@@ -231,11 +231,15 @@ async function main() {
   check("(2) the feeder's own read is tenant-bound and customer-question sessions only — website widget + portal assistant (unconditional predicates)", /\.eq\(\s*["']chat_sessions\.brokerage_id["'],\s*a\.brokerageId\s*\)/.test(feeder) && /\.in\(\s*["']chat_sessions\.session_type["'],\s*\[\.\.\.CUSTOMER_QUESTION_SESSION_TYPES\]\s*\)/.test(feeder) && /CUSTOMER_QUESTION_SESSION_TYPES\s*=\s*\[\s*["']website_widget["'],\s*["']portal_widget["']\s*\]\s*as const/.test(feeder))
 
   // (3) A current seller asks about closing costs and insurance → a comparison from SUPPLIED facts; title / lender → those vendors.
-  const { sellerNetScenario } = await import("../lib/calculators/engine") // 156H r4: lib/cma/net-sheet-math.ts retired onto the engine
+  // WAVE 158 (integration): lib/calculators/engine.ts sellerNetScenario is retired onto THE ONE producer (buildSellerNetOptions).
+  const { buildSellerNetOptions, resolveSellerCommissionTerm } = await import("../lib/offers/net-sheet-calc")
   const supplied = { salePrice: 400000, closingCosts: 8000, mortgagePayoffAmount: 200000 }
-  const sA = sellerNetScenario("As listed", { salePrice: supplied.salePrice, listingCommissionPct: 2.5, buyerBrokerCompPct: 2.5, closingCosts: supplied.closingCosts, mortgagePayoff: supplied.mortgagePayoffAmount }, { audience: "internal" })
-  const sB = sellerNetScenario("With a 1% concession", { salePrice: supplied.salePrice, listingCommissionPct: 2.5, buyerBrokerCompPct: 2.5, closingCosts: supplied.closingCosts, mortgagePayoff: supplied.mortgagePayoffAmount, sellerConcessions: 4000 }, { audience: "internal" })
-  check("SIMULATED (3): the comparison is arithmetic on the facts SUPPLIED (price, payoff, closing costs) — 172,000 vs 168,000, nothing invented", sA.netProceeds === 172000 && sB.netProceeds === 168000 && sA.breakdown.propertyTaxes === 0 && sA.breakdown.hoaFees === 0, JSON.stringify([sA.netProceeds, sB.netProceeds]))
+  const you = (amount: number, name: string) => ({ amount, source: { kind: "user_entered" as const, name } })
+  const net = (concession: number | null) => buildSellerNetOptions({ prices: [{ pricePoint: "target", price: supplied.salePrice, source: "the price supplied" }], state: null, commission: resolveSellerCommissionTerm({ enteredPct: 2.5 }),
+    known: { buyerBrokerComp: you(10000, "buyer-broker 2.5%"), closingCosts: you(supplied.closingCosts, "closing costs supplied"), mortgagePayoff: you(supplied.mortgagePayoffAmount, "payoff supplied"), ...(concession == null ? {} : { sellerCredits: you(concession, "a 1% concession") }) } }).options[0]
+  const sA = net(null), sB = net(4000)
+  const noAmount = (o: typeof sA, k: string) => { const f = o.lines.find((l) => l.key === k)?.figure; return !!f && f.status === "not_provided" && !("amount" in f) }
+  check("SIMULATED (3): the comparison is arithmetic on the facts SUPPLIED (price, payoff, closing costs) — 172,000 vs 168,000, nothing invented (property tax, HOA and transfer tax carry NO amount — not provided, and the total says it is before them)", sA.proceedsBeforeMissing === 172000 && sB.proceedsBeforeMissing === 168000 && noAmount(sA, "propertyTaxes") && noAmount(sA, "hoa") && noAmount(sA, "transferTax") && /BEFORE/.test(sA.proceedsLabel), JSON.stringify([sA.proceedsBeforeMissing, sB.proceedsBeforeMissing]))
   const { classifyHomeFollowUp, vendorCategoryFor } = await import("../lib/portal/home-assistant")
   const { isVendorCategory } = await import("../lib/kernel/vendor-categories")
   const titleQ = "What will my closing costs be, and who handles the title insurance on my sale?"

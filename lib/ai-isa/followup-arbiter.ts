@@ -2219,7 +2219,7 @@ async function loadChannelReadiness(
   svc: { from: (t: string) => any },
   a: { brokerageId: string; contactId: string; tenantAllowed: readonly string[] },
   deps: {
-    providers?: (svc: unknown, brokerageId: string) => Promise<{ rows: Array<{ provider: string; category: string; ready: boolean }> }>
+    providers?: (svc: unknown, brokerageId: string) => Promise<{ rows: Array<{ provider: string; category: string; ready: boolean; state?: string }> }>
     budget?: (brokerageId: string) => Promise<{ allowed?: boolean; reason?: string; remainingBudget: number | null }>
     prices?: () => Promise<Partial<Record<ArbiterChannel, number | null>>>
   } = {},
@@ -2261,7 +2261,17 @@ async function loadChannelReadiness(
       for (const [ch, rule] of Object.entries(CHANNEL_PROVIDER_MATRIX) as Array<[ArbiterChannel, ChannelProviderRule]>) {
         if (!(rule.categories?.length || rule.providers?.length)) continue
         const rows = r.rows.filter((row) => (rule.categories ?? []).includes(row.category) || (rule.providers ?? []).includes(row.provider))
-        providers[ch] = rows.some((row) => row.ready) ? "ready" : "not_ready"
+        // WAVE 157 (integration of lane 157L) — DISPLAY TRUTH IS NOT A SEND VERDICT. A credential the tenant SAVED that no
+        // provider check has confirmed reads `saved_unverified` on every screen ("Waiting for confirmation", never Connected)
+        // and its readiness row is not ready. That is not evidence the lane is down: integration_credentials has no
+        // verification column, so such a row can never be confirmed, and before wave 157 it carried the send. Dropping the
+        // channel here would silently turn every automated follow-up for that tenant into a wait. The channel stays
+        // ATTEMPTABLE — this is a pre-check, the dispatcher's provider gate decides and the provider's answer to the real
+        // send is the confirmation — and the fact is published as a blind spot, never as "ready".
+        const confirmed = rows.some((row) => row.ready)
+        const savedOnly = !confirmed && rows.some((row) => row.state === "saved_unverified")
+        providers[ch] = confirmed || savedOnly ? "ready" : "not_ready"
+        if (savedOnly) tenantSpots.push(`provider: ${ch} rides a credential that is saved but not yet confirmed by its provider — the dispatcher's provider gate decides`)
       }
     } catch (e) {
       tenantSpots.push(`provider: the readiness scan could not run (${e instanceof Error ? e.message : String(e)}) — the dispatcher's provider gate decides`)
@@ -3427,15 +3437,22 @@ export async function persistNextActionFollowOn(svc: { from: (t: string) => any 
  */
 export async function supersedeFollowOnsForPerson(
   svc: { from: (t: string) => any },
-  a: { brokerageId: string; subject: { type: "contact" | "lead"; id: string }; reason: "recipient_replied" | "opt_out_all" | "opt_out_channel"; channel?: string | null; now: Date; eventRef?: string | null },
+  a: { brokerageId: string; subject: { type: "contact" | "lead"; id: string }; reason: "recipient_replied" | "opt_out_all" | "opt_out_channel" | "evidence_withdrawn"; channel?: string | null; now: Date; eventRef?: string | null
+    /** WAVE 158 (158B): with reason `evidence_withdrawn` — the evidence / signal ids a dispute, correction or source revocation
+     *  withdrew (lib/intent/movement-signals.ts withdrawEvidenceDerivedSignals). Only a pending touch whose source event names one
+     *  of them is cancelled; an unrelated touch for the same person is left alone. */
+    evidenceIds?: readonly string[] },
   deps: { routeToAgent?: typeof routeToAgent } = {},
 ): Promise<{ consumed: number; cancelled: number; notified: number; errors: string[] }> {
   const out = { consumed: 0, cancelled: 0, notified: 0, errors: [] as string[] }
   try {
+    // WAVE 158 (158B): a withdrawal with no evidence named cancels nothing (fail closed — never "every touch for this person").
+    const withdrawn = new Set((a.evidenceIds ?? []).filter((x) => typeof x === "string" && x))
+    if (a.reason === "evidence_withdrawn" && withdrawn.size === 0) { out.errors.push("evidence_withdrawn names no evidence — nothing cancelled"); return out }
     // THE DECISION for an opt-out: the canonical suppression check confirms it on the person's own flags and the platform list
     // before anything is cancelled (an event that was reversed, or that names nobody suppressed, cancels nothing). A reply needs
     // no gate: the inbound message IS the evidence. A refused check cancels nothing here — every send still meets the same gate.
-    if (a.reason !== "recipient_replied" && a.subject.type === "contact") {
+    if (a.reason !== "recipient_replied" && a.reason !== "evidence_withdrawn" && a.subject.type === "contact") {
       const { checkSuppression } = await import("@/lib/kernel/compliance/check-suppression")
       const ch = a.reason === "opt_out_all" ? "email" : canonicalArbiterChannel(a.channel ?? "")
       const supChannel = ch === "email" || ch === "sms" || ch === "phone" ? ch : ch === "direct_mail" ? "mail" : null
@@ -3463,6 +3480,9 @@ export async function supersedeFollowOnsForPerson(
         else { status = "cancelled"; why = "superseded: the recipient replied — the live conversation owns the next step and this stale scheduled item is cancelled" }
       } else if (a.reason === "opt_out_all") {
         status = "cancelled"; why = "superseded: the recipient opted out of every channel — every schedule ends"
+      } else if (a.reason === "evidence_withdrawn") {
+        const refs = [p.source_event?.id, p.source_event?.causal_parent, p.evidence_ref, p.signal_id].filter((x): x is string => typeof x === "string")
+        if (refs.some((x) => withdrawn.has(x))) { status = "cancelled"; why = "superseded: the evidence this touch rested on was disputed, corrected or its source revoked — the derived signal is withdrawn" }
       } else if (isNext && channel && Array.isArray(p.eligibility?.channels) && (p.eligibility.channels as string[]).includes(channel)) {
         status = "cancelled"; why = `superseded: the recipient opted out of ${channel}`
       }

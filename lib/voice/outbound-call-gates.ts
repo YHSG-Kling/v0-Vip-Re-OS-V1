@@ -245,6 +245,9 @@ async function runTcpaGate(ctx: OutboundCallGateContext): Promise<OutboundCallRe
     systemSource: ctx.systemSource ?? null,
     humanApproved: ctx.humanApproved === true,
     transactional: ctx.transactional ?? false,
+    // WAVE 158 (158J): this stack dials the AI ISA — its voice is an AI (or the agent's cloned) voice, an "artificial voice"
+    // under FCC 24-17. The TCPA gate refuses when the contact's governing voice consent names only a person's call.
+    artificialVoice: true,
   })
   if (gate.allowed) return null
   return {

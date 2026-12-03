@@ -165,7 +165,9 @@ const LEADS: Record<string, string[]> = { [U_LEAD]: [AG_A], [U_LEAD2]: [AG_B] }
 
 function world(): MemClient {
   const w = memSupabase({
-    brokerages: [{ id: B1 }, { id: B2 }],
+    // WAVE 157 (157R.1, ruling D03): the contract-review doors read the deal's jurisdiction SERVER-side (property state, else the
+    // brokerage's canonical state) and refuse when neither is on file — the body's `state` is only a claim. B1 carries its state.
+    brokerages: [{ id: B1, state: "TX" }, { id: B2 }],
     users: [
       { id: U_BROKER, brokerage_id: B1, user_type: "broker" }, { id: U_TC, brokerage_id: B1, user_type: "tc" },
       { id: U_CO, brokerage_id: B1, user_type: "compliance_officer" }, { id: U_AGENT, brokerage_id: B1, user_type: "agent" },
@@ -263,6 +265,9 @@ const REPLACE: Record<string, string> = {
   "lib/transactions/milestone-service.ts": "const c = () => globalThis.__DD.calls; export async function completeMilestone(p){ c().milestones.push({ fn: 'completeMilestone', ...p }) }; export async function setMilestoneDate(...a){ c().milestones.push({ fn: 'setMilestoneDate', args: a }) }; export async function overrideMilestone(p){ c().milestones.push({ fn: 'overrideMilestone', ...p }) }",
   "lib/kernel/transactions.ts": "const c = () => globalThis.__DD.calls; export async function emitTransactionEvent(p){ c().events.push(p); return { inserted: true } }; export async function updateLenderState(p){ c().lender.push(p) }",
   "lib/kernel/deal-save-huddle.ts": "export async function runDealSaveHuddle(){ globalThis.__DD.calls.other++; return { convened: false } }",
+  // §H round 2, the same counted vendor-confirmation seam as the lib/communications/index.ts OVERRIDE above: since wave 158
+  // (lane 158P) the marketing door imports the DEFINING module (the barrel is deleted), so the seam sits on that module.
+  "lib/communications/vendor-communications.tsx": "export async function sendVendorBookingConfirmation(){ globalThis.__DD.calls.other++; return { success: false } }",
   "lib/kernel/appraisal-negotiation.ts": "export async function runAppraisalNegotiationCopilot(){ globalThis.__DD.calls.other++; return { ok: true } }",
   "lib/managers/cross-referral.ts": "export async function raiseReferralDeduped(){ globalThis.__DD.calls.other++; return { raised: false } }",
   "lib/kernel/appraiser-packet.ts": "export async function runAppraiserPacketCoaching(){ globalThis.__DD.calls.other++; return { fired: false, reason: 'fixture', pdfUrl: null, taskId: null } }",

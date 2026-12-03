@@ -93,7 +93,9 @@ export function EquityEstimateCard({
         {/* Breakdown */}
         <div className="space-y-1.5 text-sm">
           <Row label="Estimated value" value={usd(est.estimatedValue)} />
-          <Row label={`Selling costs (commission, taxes, fees)`} value={`− ${usd(est.sellingCosts)}`} muted />
+          {/* WAVE 158 (158F): taxes and fees are no longer priced at an invented 0.5% / 1%. What is not provided says so, never "$0". */}
+          <Row label="Commission" value={est.commissionIncluded ? `− ${usd(est.breakdown.commission)}` : "not provided"} muted />
+          <Row label="Closing costs & transfer taxes" value={est.closingCostsIncluded ? `− ${usd(est.breakdown.taxes + est.breakdown.other)}` : "not provided"} muted />
           {/* Mortgage balance — editable */}
           <div className="flex items-center justify-between gap-2">
             <span className="text-muted-foreground">Mortgage payoff</span>
@@ -131,6 +133,10 @@ export function EquityEstimateCard({
         {est.mortgageKnown && scenarios.some((s) => s.netProceeds !== null) && (
           <div>
             <p className="text-xs font-medium text-muted-foreground mb-1.5">What if you…</p>
+            {/* D02: no commission rate is invented — when none is on file every net below excludes commission, and says so. */}
+            {scenarios.some((s) => !s.commissionIncluded) && (
+              <p className="text-[10px] text-muted-foreground mb-1.5">Commission not included — no rate is on file yet.</p>
+            )}
             <div className="space-y-1">
               {scenarios.filter((s) => s.netProceeds !== null).map((s) => {
                 // WHICH ONE ACTUALLY NETS MOST (wave 26). The list rendered flat,
@@ -172,7 +178,7 @@ export function EquityEstimateCard({
         <Button asChild variant="outline" size="sm" className="w-full">
           <Link href={`/portal/${contactId}/messages`}>Talk through my numbers with my agent</Link>
         </Button>
-        <p className="text-[10px] text-muted-foreground text-center">Estimate only — your agent confirms every figure. Assumes a 6% commission; ask about your actual rate.</p>
+        <p className="text-[10px] text-muted-foreground text-center">Estimate only — your agent confirms every figure. {est.commissionIncluded ? "Includes the commission rate on your agreement." : "Commission is not included — your agent will confirm it from your listing agreement."}</p>
       </CardContent>
     </Card>
   )

@@ -43,6 +43,7 @@ import { statedHardConstraints, answerStatedConstraints, type ConstraintCandidat
 import { licensedResultPhotoUrl } from "../lib/buyer-search/explanation-evidence"
 import * as homes from "../lib/portal/saved-homes"
 import * as share from "../lib/portal/collaborative-share"
+import { mentionsFigure, figureFinderControl } from "./figure-absence"
 
 const root = process.cwd()
 const code = (rel: string) => stripComments(readFileSync(join(root, rel), "utf8"))
@@ -190,7 +191,8 @@ async function main() {
   check("the link save creates ONE row in the buyer's tenant, origin buyer_url, with the link as source_url", r1.ok && r1.created && mine.length === 1 && mine[0].source === "buyer_url" && /^https:\/\/www\.zillow\.com\/homedetails\//.test(mine[0].source_url) && mine[0].contact_id === BUYER && mine[0].user_id === AGENT_USER, JSON.stringify(mine))
   check("the facts came through the rail as a CUSTOMER lookup for the address read from the link", calls.length === 1 && calls[0].audience === "customer" && calls[0].purpose === "conversation" && calls[0].brokerageId === BRK && (calls[0].address as any)?.street === "1234 Oak Hill Dr")
   check("public listing facts are stored (address, beds, baths, sqft, MLS number, the ACTIVE asking price)", mine[0].bedrooms === 4 && mine[0].sqft === 2400 && mine[0].mls_number === "MLS-778" && mine[0].list_price === 489000 && mine[0].property_address === "1234 Oak Hill Dr")
-  check("NO valuation, tax basis or photo is stored for the portal contact (no financials but their own)", !JSON.stringify(mine[0]).includes("999999") && !("estimated_value" in mine[0]) && mine[0].primary_photo_url === null)
+  check("NO valuation, tax basis or photo is stored for the portal contact (no financials but their own)", !mentionsFigure(JSON.stringify(mine[0]), "999999") && !("estimated_value" in mine[0]) && mine[0].primary_photo_url === null)
+  check("CONTROL (figure finder): it sees a figure that is in the data, and not the same digits inside a run-minted id or timestamp — where a plain substring search is fooled", figureFinderControl())
   const r2 = await homes.saveHomeFromLink(db as never, ctx, "https://www.zillow.com/homedetails/1234-Oak-Hill-Dr-Killeen-TX-76542/29384_zpid/?utm_campaign=x", { lookup, now: NOW })
   check("saving the same link again refreshes the one row (idempotent)", r2.ok && !r2.created && db.tables.saved_properties.filter((r) => r.brokerage_id === BRK).length === 1)
   check("another tenant's row with the same link is never touched", db.tables.saved_properties.find((r) => r.id === "other-tenant")?.source_url === "https://x")
@@ -316,7 +318,14 @@ async function shoppingAgentInternalListings(): Promise<void> {
   const BUYER3 = id(250)
   const listing = (lid: string, over: Record<string, unknown>) => ({ id: lid, brokerage_id: BRK, address: null, city: "Austin", state: "TX", zip: "78701", list_price: 450000, bedrooms: 3, bathrooms: 2, sqft: 1800, property_type: "single_family", primary_photo_url: null, mls_number: null, deleted_at: null, created_at: "2026-11-01T00:00:00Z", updated_at: "2026-11-10T00:00:00Z", sold_date: null, ...over })
   const policyEntry = (attested: boolean) => ({ coming_soon_policy: { mls: { abor: { mls_slug: "abor", mls_name: "ABoR MLS", state_codes: ["TX"], permitted: true, max_days: 21, showings_permitted: false, mls_submission_within_business_days: 1, street_address_disclosure_permitted: false, source: { url: "https://www.abor.example/rules", rule_ref: "Sec 18.1", title: null, verified_on: null }, attestation: attested ? { user_id: "u-comp", user_type: "compliance_officer", at: "2026-11-01" } : null } } } })
-  const world = (settings: Record<string, unknown> | null) => memSupabase({
+  // THE SALE IS DATED FROM THE RUN, NOT ON A CALENDAR DAY. The engine keeps a sold listing's outside copy suppressed for a
+  // window after the sale (SOLD_OUTRANKS_OUTSIDE_COPY_DAYS) and measures that from the real now — it has no clock seam.
+  // The fixture's sale was "2026-11-05", so both suppression counts below were right until that window closed: measured
+  // with a shifted clock, the two checks went red on 2027-03-05 (day 120) and would have stayed red. A calendar date in a
+  // window fixture is a waypoint (CLAUDE.md §2). Yesterday is inside the window on any day; the window is asserted as a
+  // rule, with its control, after the first search.
+  const soldOn = (daysAgo: number) => new Date(Date.now() - daysAgo * 86_400_000).toISOString().slice(0, 10)
+  const world = (settings: Record<string, unknown> | null, soldDate: string = soldOn(1)) => memSupabase({
     contacts: [{ id: BUYER3, brokerage_id: BRK, agent_id: null, first_name: "Bea", last_name: "Buyer", notes: null, created_at: "2026-11-01T00:00:00Z" }],
     conversation_insights: [], brokerages: [{ id: BRK, name: "Alder Realty", dba: null, state: "TX" }, { id: OTHER_BRK, name: "Other Realty", dba: null, state: "TX" }],
     brokerage_settings: settings ? [{ brokerage_id: BRK, settings }] : [],
@@ -327,7 +336,7 @@ async function shoppingAgentInternalListings(): Promise<void> {
       listing(L_DRAFT, { address: "300 Draft Ln", status: "draft" }),
       listing(L_SIGNED, { address: "310 Signed Ln", status: "listing_signed" }),
       listing(L_WITHDRAWN, { address: "400 Gone Rd", status: "withdrawn" }),
-      listing(L_SOLD, { address: "500 Sold Ave", status: "sold", sold_date: "2026-11-05" }),
+      listing(L_SOLD, { address: "500 Sold Ave", status: "sold", sold_date: soldDate }),
       listing(L_EXPIRED, { address: "600 Old Ct", status: "expired" }),
       listing(L_ARCHIVED, { address: "700 Hidden Way", status: "active", deleted_at: "2026-11-02T00:00:00Z" }),
       listing(L_CS, { address: "800 Soon Blvd", status: "coming_soon" }),
@@ -387,6 +396,18 @@ async function shoppingAgentInternalListings(): Promise<void> {
   const pine = results.find((x) => x.external_id === "idx-pine")
   check("OUTSIDE INVENTORY still searched beside it: a home the tenant does not list is shown with its own source (the MLS feed) and freshness basis", !!pine && pine.source === "idx" && pine.source_label?.kind === "idx" && pine.freshness?.basis === "mls_feed")
   check("NO STALE ACTIVE: the tenant SOLD 500 Sold Ave — the feed copy still calling it active is suppressed and counted", !results.some((x) => x.external_id === "idx-sold") && r1?.metadata?.stale_outside_copies_suppressed === 1)
+  {
+    // The rule the calendar date ran into, as a rule. The window's length is the engine's own constant, READ from its
+    // source (it is not exported), never restated here.
+    const windowDays = Number(/const SOLD_OUTRANKS_OUTSIDE_COPY_DAYS = (\d+)\b/.exec(code("lib/buyer-search/search-engine.ts"))?.[1] ?? NaN)
+    check("the suppression window is a positive number of days declared once in the engine", Number.isInteger(windowDays) && windowDays > 0, String(windowDays))
+    const long = await search(world(policyEntry(true), soldOn(windowDays + 1)), { source: "idx", listings: idxRows })
+    check("THE WINDOW RULE: a sale one day PAST the window no longer outranks the feed — the outside copy of 500 Sold Ave is shown on its own label, nothing suppressed, and the sold listing itself is still not a result",
+      (long?.results ?? []).some((x: any) => x.external_id === "idx-sold" && x.source === "idx") && long?.metadata?.stale_outside_copies_suppressed === 0 && !(long?.results ?? []).some((x: any) => x.listing_id === L_SOLD), JSON.stringify(long?.metadata))
+    const recent = await search(world(policyEntry(true), soldOn(windowDays - 1)), { source: "idx", listings: idxRows })
+    check("POSITIVE CONTROL: the same sale one day INSIDE the window is suppressed and counted (the engine drops a recent sale's copy, not every copy)",
+      !(recent?.results ?? []).some((x: any) => x.external_id === "idx-sold") && recent?.metadata?.stale_outside_copies_suppressed === 1, JSON.stringify(recent?.metadata))
+  }
   const cs = byId(L_CS)
   check("COMING SOON UNDER POLICY: with the compliance-attested MLS rule permitting it, the Coming Soon listing is shown — labelled Coming Soon, never 'verified active', its street address WITHHELD (no seller authorization on file) in favor of City, ST",
     !!cs && cs.listing_status === "coming_soon" && cs.address === null && cs.source_label?.verified_active_listing === false && /Coming Soon/.test(cs.source_label?.label ?? "") && !JSON.stringify(cs).includes("800 Soon") && r1?.metadata?.coming_soon_shown === 1)

@@ -63,6 +63,21 @@ export async function deactivateAgent(input: {
   if (!auth.ok) return { ok: false, reason: auth.reason }
   const svc = createServiceClient()
   const userId = await resolveAgentUserId(svc, auth.brokerageId, input.agentId)
+  // WAVE 157 (lane 157E, ruling 2 — "deliberate removal of an included team/agent"): removing a seat the brokerage paid for is
+  // the brokerage ending that sponsorship, so the departing agent is OFFERED their own plan first (nothing charged). Issued BEFORE
+  // the removal and FAIL CLOSED: a removal can never skip the offer. A tenant whose paid-through date is unknown, or a seat that is
+  // not a sponsored producer, issues nothing and is not blocked.
+  if (userId) {
+    try {
+      const { issueSponsorConversionOffers } = await import('@/lib/kernel/sponsor-conversion')
+      const offer = await issueSponsorConversionOffers(svc, { payerBrokerageId: auth.brokerageId, trigger: 'sponsorship_removed', scope: { kind: 'agent', userId }, actorUserId: auth.actorUserId })
+      if (!offer.ok && offer.code !== 'paid_through_unknown' && offer.code !== 'payer_unreadable') {
+        return { ok: false, reason: `The departing agent's own-plan offer could not be issued (${offer.code}) — nothing was removed. Try again shortly.` }
+      }
+    } catch (err) {
+      return { ok: false, reason: `The departing agent's own-plan offer could not be issued (${(err as Error)?.message ?? 'error'}) — nothing was removed.` }
+    }
+  }
   const result = await executeAgentDeactivation(svc, {
     brokerageId: auth.brokerageId,
     agentId: input.agentId,

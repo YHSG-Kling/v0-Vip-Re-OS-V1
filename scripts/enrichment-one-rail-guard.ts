@@ -247,7 +247,8 @@ const GATED = [
   // at all (property reads moved to RentCast; "valuation" left BATCHDATA_ELIGIBLE_PURPOSES), and a
   // gate claim on a file that no longer reaches BatchData would be stale (the check below).
   "app/actions/investor-buybox-preview.ts",
-  "app/actions/lead-intelligence.ts",
+  // Wave 157 (lane 157K round 3, D04): app/actions/lead-intelligence.ts STRUCK — its address / ownership / behaviour lookups are
+  // property facts, served by RentCast's record through lib/avm/provider-chain.ts requestPropertyFacts; it no longer reaches BatchData.
   // Wave 82 lane A — the reverse skip trace wrapper (person-keyed, purpose "skip_trace").
   "lib/enrichment/reverse-skip-trace.ts",
   // Wave 93 (lane 93B, owner: "use batchdata as a backup") — the provider chain's ONE BatchData
@@ -263,6 +264,7 @@ const TRANSPORT = new Set([
   // (wave 151: lib/batchdata-client.ts — the 3-line backward-compat shim — DELETED; survivor lib/external/batchdata-client.ts)
   "lib/ai-isa/batchdata-isa-tools.ts", // persona DNC registry, tier-gated by its own registry (test:batchdata-isa-tools)
   "lib/platform/go-live-readiness.ts", // connectivity probe
+  "app/api/admin/system/providers/test/route.ts", // wave 157 (157K): the admin credential test — a free account read, key from platformBatchDataKey
   "app/api/internal/ai-chat/route.ts", // mounts the tier-gated registry, no direct reach
   // (wave 92: lib/cma/comp-supplement-cache.ts left — its payload is RentcastComp now, no import)
 ])
@@ -305,6 +307,14 @@ const SCRAPER_LANE = new Set([
 // (a customer conversation) and app/actions/ai-predictions.ts's dead `new BatchDataClient()` was
 // deleted, so neither imports BatchData any more (scripts/provider-cost-routing-guard.ts holds each).
 const BLIND_SPOTS = new Set<string>([])
+// (f) Wave 157 (lane 157K round 3) — KEY-RELEASED, NOT ENRICHMENT: app/actions/lead-intelligence.ts no longer makes any address lookup
+// on BatchData (those are property facts — RentCast's record through requestPropertyFacts). What it still imports is the lead-desk
+// SELLER-SIGNAL PROBE (lib/external/batchdata-seller-signals.ts realBatchDataPropertyLookup), whose platform key is released only by the
+// D04 rule (lib/external/batchdata-tokens.ts platformBatchDataKey, motivated_seller_list — UNIQUE). Held by rule below: a file in this
+// set that gains a BD_REACH token goes red.
+const KEY_RELEASED = new Set<string>(["app/actions/lead-intelligence.ts"])
+const keyReleasedReaching = [...KEY_RELEASED].filter((p) => BD_REACH.test(blankStrings(stripped(p))))
+check(`every KEY-RELEASED importer (${KEY_RELEASED.size}) makes NO direct BatchData reach (only the seller-signal probe, whose key the one rule releases)`, keyReleasedReaching.length === 0 && /platformBatchDataKey\("search", "motivated_seller_list"\)/.test(stripped("lib/external/batchdata-seller-signals.ts")), keyReleasedReaching.join(", "))
 // (e) Lane 88G — VOCABULARY-ONLY importers: they import a PURE constant/function from the BatchData
 // client (the trigger list for the admin "Motivated signals" picker; the quickList→trigger inverse
 // map the record normalizer stamps) and must NEVER reach the provider. Held by rule below: a file
@@ -320,7 +330,7 @@ check(`every VOCABULARY-ONLY importer (${VOCABULARY_ONLY.size}) still reaches NO
 check("POSITIVE CONTROL: the same reach finder flags a vocabulary importer that starts calling the provider",
   BD_REACH.test(blankStrings(`import { BATCHDATA_MOTIVATION_TYPES } from "@/lib/external/batchdata-client"\nawait fetchMotivatedSellers({ state: "TX" })`)))
 for (const p of importers) {
-  if (TRANSPORT.has(p) || SCRAPER_LANE.has(p) || BLIND_SPOTS.has(p) || VOCABULARY_ONLY.has(p) || ACCOUNT_READ_ONLY.has(p)) continue
+  if (TRANSPORT.has(p) || SCRAPER_LANE.has(p) || BLIND_SPOTS.has(p) || VOCABULARY_ONLY.has(p) || ACCOUNT_READ_ONLY.has(p) || KEY_RELEASED.has(p)) continue
   if (GATED.includes(p)) {
     const src = blankStrings(stripped(p))
     // The rail DEFINES its BatchData rung as a function above the ladder loop and INVOKES it only
@@ -505,8 +515,14 @@ check("acquisition pull: normalizeBatchDataProperty KEEPS the demographic datase
   normalized.householdFinancials?.marital_status === "married" && normalized.householdFinancials?.net_worth === "$250,000 - $499,999")
 const bdcSrc = stripped("lib/external/batchdata-client.ts")
 const enrichFn = bdcSrc.slice(bdcSrc.indexOf("export async function enrichPropertyDatasetsBatchData"), bdcSrc.indexOf("export interface BatchDataLookupResult"))
-check("the drain's Step 6f lookup names \"demographic\" in the SAME request and maps it through the ONE mapper",
-  /dataset: \[[^\]]*"demographic"[^\]]*\]/.test(enrichFn) && /householdFinancialsFromBatchData\(prop\)/.test(enrichFn))
+// Wave 158 (158C): the drain's Step 6f now asks the field leg (runPropertyLienStatusLeg), which names the INCLUDED datasets plus
+// only the add-ons the owner recorded as held (PROVIDER_HELD_ADD_ONS) — `demographic` is the "Demographics" add-on, so it rides
+// the SAME request exactly when that add-on is on record (held, not deleted, until then). The transport still maps it through
+// the ONE mapper, and its no-argument default still names it.
+const railSrc158 = stripped("lib/ai-isa/property-lookup-rail.ts")
+check("the drain's Step 6f lookup names \"demographic\" in the SAME request once the Demographics add-on is held, and maps it through the ONE mapper",
+  /dataset: [^\n]*\[[^\]]*"demographic"[^\]]*\]/.test(enrichFn) && /householdFinancialsFromBatchData\(prop\)/.test(enrichFn)
+  && /"Demographics": "demographic"/.test(railSrc158) && /enrich\(line, datasets\)/.test(railSrc158))
 const ppSrc = stripped("lib/lead-pipeline/pipeline-processor.ts")
 check("raw path: pipeline-processor merges raw_data's household financials onto the demographic profile BEFORE the raw-row write and the lead insert",
   /householdFinancialsFromBatchData\(rec\.raw_data\)/.test(ppSrc) && ppSrc.indexOf("householdFinancialsFromBatchData(rec.raw_data)") < ppSrc.indexOf("demographics: demographicsFromProfile(enriched.peopleDataProfile)")

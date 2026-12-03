@@ -36,7 +36,7 @@ import type { PlayableVideo } from "@/lib/video/playable-video"
 // The two receipts materialize used to compute and DISCARD (§1.2 — the reader
 // half is built below). Type-only, for the same module-graph reason: the
 // implementations are still reached by dynamic import inside materialize.
-import type { RenderSectionsResult } from "./section-render"
+import type { RenderSectionsResult, MeetingReelResult } from "./section-render"
 import type { NarrateResult } from "./section-narration-orchestrator"
 import { arbitrateSectionDelivery } from "@/lib/ai-isa/followup-arbiter"
 // The delivery arbiter lives beside this file; re-exported so its proof keeps one import root.
@@ -52,7 +52,9 @@ export const SECTION_SEQUENCE: SectionSpec[] = [
   { key: "credibility", title: "Why Sellers Choose Us",    body: { kind: "credibility" } },
   { key: "marketing",   title: "How We Sell Your Home",    body: { kind: "marketing" } },
   { key: "process",     title: "What To Expect",           body: { kind: "process" } },
-  { key: "cma",         title: "Your Home's Analysis",     body: { kind: "cma", market_only: true, note: "Your home's value will be presented at our meeting." } },
+  // WAVE 158 (158E): this touch is the SELLER-PREP chapter — built on the seller's own answers (their updates, systems, repairs),
+  // with the market context beside it. Still price-withheld: the home's value is covered in person, never here.
+  { key: "cma",         title: "Getting Your Home Ready",  body: { kind: "cma", market_only: true, chapter: "seller_prep", note: "Your home's value will be presented at our meeting." } },
   { key: "closing",     title: "Let's Talk Strategy",      body: { kind: "closing" } },
 ]
 
@@ -62,18 +64,49 @@ export const SECTION_SEQUENCE: SectionSpec[] = [
 // appointmentAt = now), and each section after the first asks the ONE arbiter at delivery whether to send it now or
 // hold it a bounded time — deliverDueSections → arbitrateSectionDelivery (below), arbitrateFollowUp in
 // lib/ai-isa/followup-arbiter.ts. A known appointment still bounds the plan (the seller's own date is a service date).
+// WAVE 157 (lane 157M.1): that no-appointment mode is now SAID rather than smuggled — a caller with no appointment passes
+// `appointmentAt: null` (materializePresentationSections / attachChapterReelsToSections below), and the planner returns
+// exactly what it returned before for "appointmentAt = now": every section due now, the arbiter spacing them at delivery.
 
 export interface PlanInput {
   presentationId: string
   brokerageId:    string
   contactId?:     string | null
-  appointmentAt:  string | Date
+  /** The BOOKED appointment — the real horizon. null = no appointment on file → the follow-up arbiter spaces the parts. */
+  appointmentAt:  string | Date | null
   now?:           Date
   sections?:      SectionSpec[]
   bufferHoursBeforeAppt?: number
+  /**
+   * The least time between two planned touches. Default 12 h — the platform fatigue floor the delivery arbiter already
+   * enforces on its fallback (lib/ai-isa/followup-policy.ts guardrails.minHoursBetweenTouches), so the plan never asks it
+   * for something it would then refuse.
+   */
+  minSpacingHours?: number
   channel?:       "email" | "portal" | "both"
   /** Market narrative (price-free) merged into the CMA section. */
   marketNarrative?: string | null
+  /** WAVE 158 (158E): the seller-prep plan built on the seller's own answers (lib/cma/seller-upgrades.ts sellerPrepRecommendations),
+   *  merged into the `cma` (seller-prep) touch. Every string is run through the price redactor. */
+  sellerPrep?: { basis: string; items: Array<{ title: string; why: string; basis: string }> } | null
+  /** WAVE 158 (158E, T11): did the agent RECORD the short-notice acknowledgement for this booking (lead_time_policy.short_notice)?
+   *  false → a runway too short for the full programme gets NO compressed substitute yet: every touch waits, said on the row, until
+   *  the acknowledgement exists. undefined → not asked (a caller with no booking record). */
+  shortNoticeAcknowledged?: boolean
+}
+
+/** WAVE 158 (158E, T11): the plan state a touch waits in until the agent acknowledges a short-notice booking (§6: one spelling). */
+export const AWAITING_SHORT_NOTICE_ACK = "awaiting_short_notice_acknowledgement"
+
+/** WAVE 158 (158E, T11) — PURE: did the booking's door record the agent's short-notice acknowledgement? A standard booking needs
+ *  none (true); a short-notice stamp with short_notice.acknowledged_by_user_id is acknowledged; anything else is not (false).
+ * @proofSeam scripts/wave158-e-guard.ts calls shortNoticeAcknowledgedFromPolicy directly on fixture inputs; production caller in this file: readShortNoticeAcknowledged. */
+export function shortNoticeAcknowledgedFromPolicy(leadTimePolicy: unknown): boolean {
+  if (!leadTimePolicy || typeof leadTimePolicy !== "object") return false
+  const p = leadTimePolicy as Record<string, unknown>
+  if (p.mode === "standard" && p.full_programme_available === true) return true
+  const sn = p.short_notice
+  return !!sn && typeof sn === "object" && typeof (sn as Record<string, unknown>).acknowledged_by_user_id === "string" && !!(sn as Record<string, unknown>).acknowledged_by_user_id
 }
 
 export interface PlannedSection {
@@ -86,38 +119,130 @@ export interface PlannedSection {
   body:            Record<string, unknown>
   channel:         "email" | "portal" | "both"
   price_withheld:  true
-  status:          "scheduled"
+  /** 'scheduled' = a planned touch the drip delivers; 'pending' = kept on the plan but NOT sent (no runway for it). */
+  status:          "scheduled" | "pending"
   scheduled_for:   string
 }
 
 /**
- * Pure: plan the seller-safe sections + their drip schedule. Sections are
- * spread evenly between `now` and `appointmentAt - buffer` so the last lands
- * comfortably before the meeting. If the appointment is too soon (or past),
- * everything is scheduled immediately. Every body is scrubbed of price keys.
+ * Which canonical sections matter most when the runway is SHORT (a short-notice exception, or a late confirmation): who
+ * the agent is, what the meeting will be like, how the home will be marketed, the local market — before the case studies,
+ * the strategy talk and the (market-only) CMA, which the agent covers in person anyway. A section not named here (an
+ * overflow chapter reel) ranks after all of them. The CHOICE of how many is the runway's; the TIMING of each chosen touch
+ * is still the delivery arbiter's (deliverDueSections → arbitrateSectionDelivery), which may hold or space it further.
+ */
+const SHORT_RUNWAY_SECTION_PRIORITY: readonly string[] = ["intro", "process", "marketing", "market", "credibility", "closing", "cma"]
+
+export type SectionRunwayMode = "full" | "condensed" | "arbiter" | "appointment_passed"
+
+export interface SectionRunway {
+  mode: SectionRunwayMode
+  /** Hours between now and (appointment − buffer); null with no appointment. */
+  runwayHours: number | null
+  /** How many touches the runway carries at the minimum spacing (all of them in arbiter / full mode). */
+  capacity: number
+  /** section_keys planned as 'scheduled', in drip order. */
+  scheduledKeys: string[]
+  /** section_keys kept on the plan as 'pending' — not sent, because there is no runway for them. */
+  withheldKeys: string[]
+  /** True only when every section is scheduled across a real booked runway. Never true for a condensed plan. */
+  fullProgramme: boolean
+}
+
+/**
+ * PURE — how a plan fits the REAL runway. THE RULE (wave 157 owner ruling 4 + the confirmed defect): touches are spaced
+ * across booking → (appointment − buffer); never more of them than the runway carries at the minimum spacing; never every
+ * section on the booking timestamp. Measured at base 968ce599: an appointment inside the buffer made ALL seven sections
+ * due at `now` (the "immediate drip" a simulator asserted as expected) — seven emails in one tick.
+ *   · no appointment (null)          → 'arbiter': every section due now, spaced by the delivery arbiter (wave-150 ruling);
+ *   · appointment already passed     → nothing scheduled;
+ *   · runway ≥ N × spacing           → 'full': all N, evenly spread (byte-identical to the pre-wave plan);
+ *   · shorter                        → 'condensed': floor(runway / spacing) of them (at least ONE while the meeting is
+ *                                      still ahead), chosen by SHORT_RUNWAY_SECTION_PRIORITY; the rest 'pending'.
+ */
+export function describeSectionRunway(input: Pick<PlanInput, "appointmentAt" | "now" | "sections" | "bufferHoursBeforeAppt" | "minSpacingHours">): SectionRunway {
+  const sections = input.sections ?? SECTION_SEQUENCE
+  const keys = sections.map((s) => s.key)
+  const N = sections.length
+  if (input.appointmentAt === null || input.appointmentAt === undefined) {
+    return { mode: "arbiter", runwayHours: null, capacity: N, scheduledKeys: keys, withheldKeys: [], fullProgramme: false }
+  }
+  const now = input.now ?? new Date()
+  const apptMs = new Date(input.appointmentAt).getTime()
+  if (!Number.isFinite(apptMs)) {
+    // An unreadable date is not an appointment — the arbiter mode, said.
+    return { mode: "arbiter", runwayHours: null, capacity: N, scheduledKeys: keys, withheldKeys: [], fullProgramme: false }
+  }
+  if (apptMs <= now.getTime()) {
+    return { mode: "appointment_passed", runwayHours: 0, capacity: 0, scheduledKeys: [], withheldKeys: keys, fullProgramme: false }
+  }
+  const bufferMs = (input.bufferHoursBeforeAppt ?? 12) * 3_600_000
+  const spacingMs = Math.max(1, (input.minSpacingHours ?? 12)) * 3_600_000
+  const windowMs = apptMs - bufferMs - now.getTime()
+  const runwayHours = Math.max(0, Math.round((windowMs / 3_600_000) * 10) / 10)
+  const capacity = windowMs <= 0 ? 1 : Math.max(1, Math.min(N, Math.floor(windowMs / spacingMs)))
+  if (capacity >= N) return { mode: "full", runwayHours, capacity: N, scheduledKeys: keys, withheldKeys: [], fullProgramme: true }
+  const rank = (k: string) => { const r = SHORT_RUNWAY_SECTION_PRIORITY.indexOf(k); return r < 0 ? SHORT_RUNWAY_SECTION_PRIORITY.length : r }
+  const chosen = new Set(keys.map((k, i) => ({ k, i })).sort((a, b) => rank(a.k) - rank(b.k) || a.i - b.i).slice(0, capacity).map((x) => x.k))
+  return {
+    mode: "condensed", runwayHours, capacity,
+    scheduledKeys: keys.filter((k) => chosen.has(k)),
+    withheldKeys: keys.filter((k) => !chosen.has(k)),
+    fullProgramme: false,
+  }
+}
+
+/**
+ * Pure: plan the seller-safe sections + their drip schedule across the REAL runway (describeSectionRunway is the rule).
+ * The scheduled touches are spread evenly between `now` and `appointmentAt - buffer` so the last lands comfortably before
+ * the meeting; a touch the runway cannot carry is kept as a 'pending' row naming why, never sent and never crammed onto
+ * the booking timestamp. With no appointment every section is due now and the delivery arbiter spaces them. Every body
+ * is scrubbed of price keys.
  */
 export function planPresentationSections(input: PlanInput): PlannedSection[] {
   const sections = input.sections ?? SECTION_SEQUENCE
   const now = input.now ?? new Date()
-  const appt = new Date(input.appointmentAt)
-  const bufferMs = (input.bufferHoursBeforeAppt ?? 12) * 3_600_000
   const channel = input.channel ?? "both"
-  const N = sections.length
+  const runway = describeSectionRunway({ ...input, now, sections })
+  const bufferMs = (input.bufferHoursBeforeAppt ?? 12) * 3_600_000
+  const apptMs = input.appointmentAt === null || input.appointmentAt === undefined ? NaN : new Date(input.appointmentAt).getTime()
+  const windowMs = Number.isFinite(apptMs) ? apptMs - bufferMs - now.getTime() : 0
+  const k = runway.scheduledKeys.length
+  // The withheld rows carry the moment they would have been needed by — the meeting's buffer edge (or now, if passed).
+  const withheldAt = Number.isFinite(apptMs) ? Math.max(now.getTime(), apptMs - bufferMs) : now.getTime()
 
-  const endMs = (Number.isFinite(appt.getTime()) ? appt.getTime() : now.getTime()) - bufferMs
-  const windowMs = endMs - now.getTime()
-
+  // T11: a compressed substitute only after the agent's recorded acknowledgement.
+  const awaitingAck = runway.mode === "condensed" && input.shortNoticeAcknowledged === false
   return sections.map((s, i) => {
-    const fraction = (i + 1) / N
-    const at = windowMs > 0 ? now.getTime() + fraction * windowMs : now.getTime()
+    const slot = awaitingAck ? -1 : runway.scheduledKeys.indexOf(s.key)
+    const scheduled = slot >= 0
+    const at = !scheduled
+      ? withheldAt
+      : runway.mode === "arbiter" || windowMs <= 0
+        ? now.getTime()
+        : now.getTime() + ((slot + 1) / k) * windowMs
     // Merge the market narrative into the CMA section, then scrub any price keys.
     // The narrative is FREE TEXT (often AI-written) — the key scrub cannot see a
     // number inside it, so it goes through the text redactor first (wired
     // 2026-09-03; it used to land verbatim).
     const narrative = input.marketNarrative ? redactPriceAmounts(input.marketNarrative) : null
-    const rawBody = s.key === "cma" && narrative
-      ? { ...s.body, market_narrative: narrative }
+    const prep = s.key === "cma" && input.sellerPrep
+      ? { basis: input.sellerPrep.basis, items: input.sellerPrep.items.slice(0, 8).map((it) => ({ title: redactPriceAmounts(it.title), why: redactPriceAmounts(it.why), basis: redactPriceAmounts(it.basis) })) }
+      : null
+    const merged = s.key === "cma" && (narrative || prep)
+      ? { ...s.body, ...(narrative ? { market_narrative: narrative } : {}), ...(prep ? { seller_prep: prep } : {}) }
       : s.body
+    // A condensed or withheld plan SAYS so on the row (the full plan's bodies are unchanged).
+    const rawBody = runway.mode === "condensed" || runway.mode === "appointment_passed"
+      ? {
+          ...merged,
+          plan: scheduled
+            ? { state: "scheduled", programme: runway.mode, runway_hours: runway.runwayHours }
+            : awaitingAck
+              ? { state: AWAITING_SHORT_NOTICE_ACK, programme: runway.mode, runway_hours: runway.runwayHours, reason: "a short-notice booking gets a compressed series only after the agent records the short-notice acknowledgement" }
+              : { state: "not_in_runway", programme: runway.mode, runway_hours: runway.runwayHours, reason: runway.mode === "appointment_passed" ? "the appointment has already passed" : `only ${runway.capacity} touch(es) fit the ${runway.runwayHours}h before the meeting` },
+        }
+      : merged
     return {
       presentation_id: input.presentationId,
       brokerage_id:    input.brokerageId,
@@ -128,10 +253,193 @@ export function planPresentationSections(input: PlanInput): PlannedSection[] {
       body:            scrubSuggestedPriceKeys(rawBody) as Record<string, unknown>,
       channel,
       price_withheld:  true as const,
-      status:          "scheduled" as const,
+      status:          scheduled ? ("scheduled" as const) : ("pending" as const),
       scheduled_for:   new Date(at).toISOString(),
     }
   })
+}
+
+/** The plan-state a section row carries on body.plan: "scheduled" | "not_in_runway" | "withdrawn_cancelled" (one vocabulary, §6). */
+function sectionPlanState(body: Record<string, unknown> | null | undefined): string | null {
+  const p = body && typeof body === "object" ? (body as Record<string, unknown>).plan : null
+  return p && typeof p === "object" ? String((p as Record<string, unknown>).state ?? "") || null : null
+}
+
+export interface ReplanResult {
+  ok: boolean
+  /** Outstanding rows re-planned onto the new runway. */
+  replanned: number
+  /** Rows already sent (delivered / viewed / failed) — receipts kept exactly as they were. */
+  preserved: number
+  /** Of the replanned rows, how many the new runway could not carry ('pending'). */
+  withheld: number
+  runway: SectionRunway | null
+  error?: string
+  /** WAVE 158 (158E second follow-up, T10): why NOTHING was re-planned — the booking was cancelled or the seller opted out. */
+  stopped?: string
+  /** Outstanding rows withdrawn (with the stop reason) instead of being re-planned. */
+  withdrawn?: number
+}
+
+/** WAVE 158 (158E second follow-up, T10) — PURE: a row that carries ANY trace of a send (delivered_at, or an e-mail attempt on its
+ *  receipt) was sent, whatever its status says. It is never re-planned, so it can never be sent a second time. */
+function sectionWasSent(row: { delivered_at?: string | null; body?: Record<string, unknown> | null }): boolean {
+  if (row.delivered_at) return true
+  const d = row.body && typeof row.body === "object" ? (row.body as Record<string, unknown>).email_delivery : null
+  return !!d && typeof d === "object" && (((d as Record<string, unknown>).ok === true) || !!(d as Record<string, unknown>).message_id || !!(d as Record<string, unknown>).attempted_at)
+}
+
+/**
+ * WAVE 158 (158E second follow-up, T10): may this presentation's programme be RE-PLANNED at all? No when the booking it exists for
+ * was cancelled or the seller opted out of marketing (or is deleted / on the do-not-contact list) — the same facts the send side
+ * stops on (readPresellStop), read fresh and tenant-pinned. Only POSITIVE evidence stops a re-plan here (a missing row is left to
+ * the send side, which stops on it); a refused read refuses the re-plan (fail closed).
+ */
+async function readReplanStop(supabase: ReturnType<typeof createServiceClient>, pres: { brokerage_id: string; contact_id?: string | null; appointment_id?: string | null }): Promise<{ kind: "go" } | { kind: "stop"; reason: string } | { kind: "unreadable"; reason: string }> {
+  if (pres.contact_id) {
+    const { data: c, error } = await supabase.from("contacts").select("id, email_opt_out, email_unsubscribed, opted_out_at, deleted_at, dnc_status").eq("id", pres.contact_id).eq("brokerage_id", pres.brokerage_id).maybeSingle()
+    if (error) return { kind: "unreadable", reason: `contact consent unreadable: ${error.message}` }
+    const r = c as { email_opt_out?: boolean | null; email_unsubscribed?: boolean | null; opted_out_at?: string | null; deleted_at?: string | null; dnc_status?: boolean | null } | null
+    if (r && (r.email_opt_out === true || r.email_unsubscribed === true || !!r.opted_out_at)) return { kind: "stop", reason: "contact_opted_out" }
+    if (r?.deleted_at) return { kind: "stop", reason: "contact_deleted" }
+    if (r?.dnc_status === true) return { kind: "stop", reason: "contact_do_not_contact" }
+  }
+  if (pres.appointment_id) {
+    const { data: b, error } = await supabase.from("calendar_events").select("id, status, metadata").eq("id", pres.appointment_id).eq("brokerage_id", pres.brokerage_id).maybeSingle()
+    if (error) return { kind: "unreadable", reason: `appointment unreadable: ${error.message}` }
+    const ev = b as { status?: string | null; metadata?: Record<string, unknown> | null } | null
+    if (ev && (ev.status === "cancelled" || (ev.metadata ?? {}).cancelled === true)) return { kind: "stop", reason: "appointment_cancelled" }
+  }
+  return { kind: "go" }
+}
+
+/**
+ * RESCHEDULE (wave 157 owner ruling 6, F5 / W157-50): re-plan ONLY the outstanding sections of a presentation onto the
+ * new appointment. A section already sent keeps its row, its delivered_at and its email receipt untouched; a section
+ * withdrawn by a cancellation stays withdrawn; everything still waiting ('scheduled', or 'pending' for want of runway) is
+ * planned again by THE planner across the new runway. Nothing is generated, bought or sent here — no CMA, no email, no
+ * postal order. Also moves listing_presentations.appointment_at so the delivery arbiter reads the new date.
+ */
+export async function replanOutstandingSections(
+  presentationId: string,
+  appointmentAt: string,
+  client?: ReturnType<typeof createServiceClient>,
+  opts: { now?: Date } = {},
+): Promise<ReplanResult> {
+  const supabase = client ?? createServiceClient()
+  const now = opts.now ?? new Date()
+  const { data: pres, error: presErr } = await supabase
+    .from("listing_presentations").select("id, brokerage_id, contact_id, appointment_id").eq("id", presentationId).maybeSingle()
+  if (presErr) return { ok: false, replanned: 0, preserved: 0, withheld: 0, runway: null, error: presErr.message }
+  if (!pres?.brokerage_id) return { ok: false, replanned: 0, preserved: 0, withheld: 0, runway: null, error: "presentation not found" }
+
+  const { data: rows, error: rowErr } = await supabase
+    .from("presentation_sections")
+    .select("id, section_key, section_order, title, body, status, channel, delivered_at")
+    .eq("presentation_id", presentationId)
+    .order("section_order")
+  if (rowErr) return { ok: false, replanned: 0, preserved: 0, withheld: 0, runway: null, error: rowErr.message }
+  type Row = { id: string; section_key: string; section_order: number; title: string | null; body: Record<string, unknown> | null; status: string; channel: string | null; delivered_at?: string | null }
+  const all = (rows ?? []) as Row[]
+  // WAVE 157 (157M.3): a touch HELD FOR THE AGENT (the seller replied, or the agent took over) is the agent's to resume — not re-planned here.
+  // WAVE 158 (158E second follow-up, T10): a touch with ANY trace of a send is never re-planned, whatever its status reads.
+  const outstanding = all.filter((r) => (r.status === "scheduled" || r.status === "pending") && sectionPlanState(r.body) !== "withdrawn_cancelled" && !isHeldForAgentSection(r.body) && !sectionWasSent(r))
+  const preserved = all.length - outstanding.length
+
+  // WAVE 158 (158E second follow-up, T10): a cancelled booking's or an opted-out seller's touches are NOT re-planned — they are
+  // withdrawn with the reason (the same one withdraw the send side uses), and the appointment date is not moved.
+  const stop = await readReplanStop(supabase, pres as { brokerage_id: string; contact_id?: string | null; appointment_id?: string | null })
+  if (stop.kind === "unreadable") return { ok: false, replanned: 0, preserved, withheld: 0, runway: null, error: `not re-planned: ${stop.reason}` }
+  if (stop.kind === "stop") {
+    const w = await withdrawOutstandingSections(presentationId, stop.reason, supabase, { now })
+    if (!w.ok) return { ok: false, replanned: 0, preserved, withheld: 0, runway: null, stopped: stop.reason, error: `not re-planned (${stop.reason}), but the withdraw failed: ${w.error}` }
+    return { ok: true, replanned: 0, preserved, withheld: 0, runway: null, stopped: stop.reason, withdrawn: w.withdrawn }
+  }
+
+  const { error: apptErr } = await supabase.from("listing_presentations").update({ appointment_at: new Date(appointmentAt).toISOString() }).eq("id", presentationId)
+  if (apptErr) return { ok: false, replanned: 0, preserved, withheld: 0, runway: null, error: `appointment date not moved: ${apptErr.message}` }
+  if (outstanding.length === 0) return { ok: true, replanned: 0, preserved, withheld: 0, runway: null }
+
+  const specs: SectionSpec[] = outstanding.map((r) => {
+    const { plan: _drop, ...body } = (r.body ?? {}) as Record<string, unknown>
+    return { key: r.section_key, title: r.title ?? r.section_key, body }
+  })
+  const runway = describeSectionRunway({ appointmentAt, now, sections: specs })
+  // WAVE 158 (158E, T11): a reschedule onto a short runway is compressed only under the agent's recorded acknowledgement.
+  const shortNoticeAcknowledged = await readShortNoticeAcknowledged(supabase, pres.brokerage_id, (pres as { appointment_id?: string | null }).appointment_id ?? null)
+  const planned = planPresentationSections({ presentationId, brokerageId: pres.brokerage_id, contactId: pres.contact_id ?? null, appointmentAt, now, sections: specs, shortNoticeAcknowledged })
+
+  let replanned = 0
+  let withheld = 0
+  for (let i = 0; i < outstanding.length; i++) {
+    const r = outstanding[i]
+    const p = planned[i]
+    const { data: upd, error: updErr } = await supabase
+      .from("presentation_sections")
+      .update({ status: p.status, scheduled_for: p.scheduled_for, body: p.body })
+      .eq("id", r.id)
+      .in("status", ["scheduled", "pending"])
+      .select("id")
+    if (updErr) return { ok: false, replanned, preserved, withheld, runway, error: `section ${r.id} not re-planned: ${updErr.message}` }
+    // A row that left 'scheduled'/'pending' between the read and this write was SENT in between — it is preserved, not counted.
+    if (Array.isArray(upd) && upd.length === 1) { replanned++; if (p.status === "pending") withheld++ }
+  }
+  return { ok: true, replanned, preserved, withheld, runway }
+}
+
+/** WAVE 158 (158E, T11): read the booking's recorded short-notice acknowledgement (calendar_events.metadata.lead_time_policy).
+ *  No booking on the presentation → undefined (not asked). A refused read → false (fail closed: no compressed substitute). */
+async function readShortNoticeAcknowledged(supabase: ReturnType<typeof createServiceClient>, brokerageId: string, appointmentId: string | null): Promise<boolean | undefined> {
+  if (!appointmentId) return undefined
+  const { data, error } = await supabase.from("calendar_events").select("id, metadata").eq("id", appointmentId).eq("brokerage_id", brokerageId).maybeSingle()
+  if (error) { console.error(`[section-drip] short-notice acknowledgement unreadable for booking ${appointmentId}: ${error.message} — no compressed series`); return false }
+  return shortNoticeAcknowledgedFromPolicy((data as { metadata?: Record<string, unknown> | null } | null)?.metadata?.lead_time_policy)
+}
+
+export interface WithdrawResult { ok: boolean; withdrawn: number; preserved: number; error?: string }
+
+/**
+ * CANCEL (wave 157 owner ruling 6, F6 / W157-50): every outstanding section of the presentation leaves the drip — it
+ * becomes 'pending' with body.plan.state = 'withdrawn_cancelled' and the reason, so deliverDueSections (which reads only
+ * 'scheduled') never sends it, the row still exists for the record, and a later reschedule does not resurrect it. Already
+ * sent sections are untouched. Counted with .select() — a cancellation that matched nothing is said, not assumed.
+ */
+export async function withdrawOutstandingSections(
+  presentationId: string,
+  reason: string,
+  client?: ReturnType<typeof createServiceClient>,
+  opts: { now?: Date; state?: "withdrawn_cancelled" | "withdrawn_superseded" } = {},
+): Promise<WithdrawResult> {
+  const supabase = client ?? createServiceClient()
+  const now = opts.now ?? new Date()
+  // 'withdrawn_superseded' (wave 157 round 2): the booking was REPLACED by a rebook — the parts stop NOW and are revived by
+  // replanOutstandingSections when the new booking takes the prep over. 'withdrawn_cancelled' is final; a cancel overrides
+  // an earlier supersede, never the reverse.
+  const state = opts.state ?? "withdrawn_cancelled"
+  const { data: rows, error } = await supabase
+    .from("presentation_sections")
+    .select("id, body, status")
+    .eq("presentation_id", presentationId)
+  if (error) return { ok: false, withdrawn: 0, preserved: 0, error: error.message }
+  type Row = { id: string; body: Record<string, unknown> | null; status: string }
+  const all = (rows ?? []) as Row[]
+  let withdrawn = 0
+  let preserved = 0
+  for (const r of all) {
+    const cur = sectionPlanState(r.body)
+    if (!(r.status === "scheduled" || r.status === "pending") || cur === "withdrawn_cancelled" || cur === state) { preserved++; continue }
+    const body = { ...(r.body ?? {}), plan: { state, reason, withdrawn_at: now.toISOString() } }
+    const { data: upd, error: updErr } = await supabase
+      .from("presentation_sections")
+      .update({ status: "pending", body })
+      .eq("id", r.id)
+      .in("status", ["scheduled", "pending"])
+      .select("id")
+    if (updErr) return { ok: false, withdrawn, preserved, error: `section ${r.id} not withdrawn: ${updErr.message}` }
+    if (Array.isArray(upd) && upd.length === 1) withdrawn++
+    else preserved++
+  }
+  return { ok: true, withdrawn, preserved }
 }
 
 // ── Chapter reels ↔ sections (pure) ─────────────────────────────────────────
@@ -171,20 +479,29 @@ export interface ChapterReelAssignment {
 /**
  * The chapter focuses lib/workflow-orchestrator/chains/listing-appt-prep
  * DEFAULT_CHAPTERS emits, mapped onto the canonical seller-facing sections they
- * are the on-camera version of. 'pricing_strategy' lands on the CMA section —
- * that section is market-only and defers the home's number to the meeting, and
- * so is the chapter script (steered + postchecked by lib/video/script-compliance).
+ * are the on-camera version of.
+ *
+ * WAVE 158 (lane 158E — owner ruling 2026-12-03: price rationale stays OUT of the drip, in the agent's meeting materials):
+ * the 'pricing_strategy' / 'pricing' chapter ("How I'll Price Your Home") no longer exists in the presell — the chain no
+ * longer generates it (isPresellChapterFocusAllowed below) and it has no section here. Its slot, the market-only `cma`
+ * touch, now carries the SELLER-PREP chapter built on what the seller told us (their updates, systems, repairs).
  */
 const CHAPTER_FOCUS_TO_SECTION_KEY: Record<string, string> = {
   intro:            "intro",
   credibility:      "credibility",
-  pricing_strategy: "cma",
-  pricing:          "cma",
+  seller_prep:      "cma",
   market:           "market",
   marketing:        "marketing",
   expectations:     "process",
   process:          "process",
   closing:          "closing",
+}
+
+/** PURE — may a chapter with this focus/title ride the pre-meeting presell? Price rationale never does (owner ruling 2026-12-03). */
+export function isPresellChapterFocusAllowed(ch: { focus?: string | null; title?: string | null }): boolean {
+  const f = String(ch.focus ?? "").toLowerCase()
+  if (f === "pricing_strategy" || f === "pricing" || f === "price" || f === "valuation") return false
+  return !/\bpric(e|ing)\b|\bvalu(e|ation)\b|\bworth\b/i.test(String(ch.title ?? ""))
 }
 
 /**
@@ -269,6 +586,18 @@ export interface SectionEmailInput {
    * the seller copy, unchanged.
    */
   presentationType?: string | null
+  /** WAVE 158 (158E): the seller-prep items built on THIS seller's answers (body.seller_prep) — rendered as "built on what you
+   *  told us". Absent on every other touch. */
+  sellerPrep?: { basis: string; items: Array<{ title: string; why: string }> } | null
+}
+
+/** The seller-prep plan carried on a section body (planPresentationSections), or null. */
+function readSellerPrepBody(body: Record<string, unknown> | null | undefined): SectionEmailInput["sellerPrep"] {
+  const sp = body && typeof body === "object" ? (body as Record<string, unknown>).seller_prep : null
+  if (!sp || typeof sp !== "object") return null
+  const items = Array.isArray((sp as Record<string, unknown>).items) ? ((sp as Record<string, unknown>).items as Array<Record<string, unknown>>) : []
+  const clean = items.filter((i) => typeof i?.title === "string" && typeof i?.why === "string").map((i) => ({ title: String(i.title), why: String(i.why) }))
+  return clean.length ? { basis: String((sp as Record<string, unknown>).basis ?? ""), items: clean } : null
 }
 
 /**
@@ -291,6 +620,10 @@ export function composeSectionEmail(input: SectionEmailInput): ComposedSectionEm
   const title = redactPriceAmounts(input.sectionTitle || fallbackTitle).trim() || fallbackTitle
   const note = input.note ? redactPriceAmounts(input.note) : null
   const meeting = buyer ? "our consultation" : "our listing appointment"
+  const prep = !buyer && input.sellerPrep?.items.length ? input.sellerPrep.items.slice(0, 6).map((i) => ({ title: redactPriceAmounts(i.title), why: redactPriceAmounts(i.why) })) : []
+  const prepHeading = input.sellerPrep?.basis === "not_answered" ? "One question that would shape your plan:" : "Built on what you told us:"
+  const prepHtml = prep.length ? `<p style="margin:16px 0 4px;font-weight:600">${prepHeading}</p><ul style="margin:0 0 16px;padding-left:20px">${prep.map((i) => `<li style="margin:6px 0"><strong>${escapeHtml(i.title)}</strong><br/>${escapeHtml(i.why)}</li>`).join("")}</ul>` : ""
+  const prepText = prep.length ? `\n${prepHeading}\n${prep.map((i) => `- ${i.title}: ${i.why}`).join("\n")}\n` : ""
 
   const subject = buyer ? `${title} — your home-buying plan` : `${title} — ${addr}`
   const previewText = input.reel
@@ -326,7 +659,7 @@ export function composeSectionEmail(input: SectionEmailInput): ComposedSectionEm
   const html = `<!doctype html><html><body style="font-family:Helvetica,Arial,sans-serif;color:#0F172A;line-height:1.5">
   <p style="color:#64748B;font-size:13px;margin:0 0 12px">Part ${input.step} of ${input.totalSteps} · before ${meeting}</p>
   <p>Hi,</p>
-  <p>${lede}</p>${embed}
+  <p>${lede}</p>${embed}${prepHtml}
   ${note ? `<p style="background:#F8FAFC;border-left:3px solid #F59E0B;padding:10px 14px;margin:16px 0">${escapeHtml(note)}</p>` : ""}
   <p><a href="${escapeAttr(input.portalUrl)}" style="display:inline-block;background:#F59E0B;color:#0F172A;padding:10px 18px;border-radius:6px;text-decoration:none;font-weight:600">${buyer ? "See your plan" : "See the full plan"}</a></p>
   <p>More on the way before we meet.</p>
@@ -339,6 +672,7 @@ export function composeSectionEmail(input: SectionEmailInput): ComposedSectionEm
     (input.reel
       ? `I recorded a short video on ${title.toLowerCase()} so you can see how I'll approach ${approach} before we ever sit down together.\n\nWatch it: ${input.reel.videoUrl}\n`
       : `Here's the next piece of ${buyer ? "your plan" : `the plan for ${addr}`}: ${title.toLowerCase()}.\n`) +
+    prepText +
     (note ? `\n${note}\n` : "") +
     `\n${buyer ? "See your plan" : "See the full plan"}: ${input.portalUrl}\n\nMore on the way before we meet.\n\n— ${input.agentName}\n${input.brokerageName}`
 
@@ -385,6 +719,12 @@ export interface MaterializeResult {
    */
   render?: RenderSectionsResult
   narration?: NarrateResult
+  /**
+   * The agent's MEETING reel (wave 158): the priced, seller-safe CMAReel keyed to the presentation, enqueued at most once per
+   * presentation (`reused: true` = one already existed, none was added) or the skip reason in words. It is the agent's meeting
+   * material, read by the Meeting Kit — never attached to a section, never sent to the seller by this drip.
+   */
+  meetingReel?: MeetingReelResult
   /**
    * Why the production pass stopped, when it threw. The rows are still inserted
    * and `ok` is still true — a render failure must not fail materialization —
@@ -445,7 +785,9 @@ export interface MaterializeOpts {
 /**
  * Read a listing_presentations row, plan its sections, and insert them.
  * Idempotent on (presentation_id, section_key). Schedules against the
- * presentation's appointment_at (falls back to a 5-day window from now).
+ * presentation's appointment_at — the real runway. With no appointment_at there is no invented window: the planner's
+ * 'arbiter' mode makes every section due now and the delivery arbiter spaces them (wave 157: the stale "5-day window"
+ * note this line carried described a fallback retired in wave 150).
  */
 export async function materializePresentationSections(
   presentationId: string,
@@ -456,7 +798,7 @@ export async function materializePresentationSections(
 
   const { data: presRow, error } = await supabase
     .from("listing_presentations")
-    .select("id, brokerage_id, contact_id, appointment_at, cma_narrative, cma_low_value, cma_mid_value, cma_high_value, slide_deck")
+    .select("id, brokerage_id, contact_id, appointment_at, appointment_id, cma_narrative, cma_low_value, cma_mid_value, cma_high_value, slide_deck")
     .eq("id", presentationId)
     .maybeSingle()
   if (error || !presRow) return { ok: false, inserted: 0, error: error?.message ?? "presentation not found" }
@@ -473,9 +815,21 @@ export async function materializePresentationSections(
 
   const brokerageId = presRow.brokerage_id as string
 
-  // No appointment on file → no invented window: every section is due now and the arbiter spaces them at delivery.
-  const appointmentAt = pres.appointment_at ?? new Date().toISOString()
+  // No appointment on file → no invented window: null is the planner's 'arbiter' mode (every section due now, spaced by the
+  // arbiter at delivery). A booked appointment is the real horizon, and a short one is condensed, never blasted.
+  const appointmentAt = pres.appointment_at ?? null
+  // WAVE 158 (158E): the seller-prep touch is built on what THIS seller told us — the ONE read of their facts (listing deck only).
+  let sellerPrep: PlanInput["sellerPrep"] = null
+  if (opts.presentationType !== "buyer_consultation" && pres.contact_id) {
+    const { readSellerIntakeFacts, sellerPrepRecommendations } = await import("@/lib/cma/seller-upgrades")
+    const facts = await readSellerIntakeFacts({ brokerageId, contactId: pres.contact_id as string }, supabase)
+    for (const u of facts.unreadable) console.error(`[section-drip] seller facts for ${presentationId} unreadable: ${u}`)
+    sellerPrep = sellerPrepRecommendations(facts)
+  }
+  const shortNoticeAcknowledged = await readShortNoticeAcknowledged(supabase, brokerageId, (presRow as { appointment_id?: string | null }).appointment_id ?? null)
   const planned = planPresentationSections({
+    sellerPrep,
+    shortNoticeAcknowledged,
     presentationId,
     brokerageId,
     contactId:       pres.contact_id ?? null,
@@ -492,8 +846,9 @@ export async function materializePresentationSections(
 
   // Best-effort: render EVERY section as an animated video. Which producer
   // depends on the deck (see MaterializeOpts) — buyer decks render each section
-  // as a BuyerConsultationSlide; listing decks keep the CMA section as a
-  // seller-safe CMAReel and the rest as branded ListingSectionReel slides. A
+  // as a BuyerConsultationSlide; listing decks render every section as a
+  // branded ListingSectionReel slide (wave 158: the priced CMAReel is queued
+  // separately as the agent's meeting reel, attached to no section). A
   // render failure must not fail section materialization — the section still
   // drips (as a card until rendered).
   //
@@ -502,6 +857,7 @@ export async function materializePresentationSections(
   // named rather than swallowed — the sections still drip either way.
   let render: RenderSectionsResult | undefined
   let narration: NarrateResult | undefined
+  let meetingReel: MeetingReelResult | undefined
   let productionError: string | undefined
   try {
     if (opts.presentationType === "buyer_consultation") {
@@ -511,8 +867,22 @@ export async function materializePresentationSections(
       const { renderBuyerConsultationSlides } = await import("@/lib/buyer-consultation/consultation-render")
       await renderBuyerConsultationSlides(presentationId, supabase)
     } else {
-      const { renderSectionsForPresentation } = await import("./section-render")
+      const { renderSectionsForPresentation, renderMeetingCmaReelForPresentation } = await import("./section-render")
       render = await renderSectionsForPresentation(presentationId, supabase)
+      // THE MEETING REEL (wave 158): the priced CMAReel is the agent's meeting material, so it is queued here — once per
+      // presentation (the producer reuses a queued / rendering / finished one) — and read back by the Meeting Kit. It is NOT
+      // attached to a section and this drip never sends it. Its own catch: a throw is a skip on the receipt, never a lost
+      // narration pass or a failed enrollment.
+      try {
+        meetingReel = await renderMeetingCmaReelForPresentation(presentationId, supabase)
+      } catch (e) {
+        meetingReel = { ok: false, skipped: `meeting reel threw: ${e instanceof Error ? e.message : String(e)}` }
+      }
+      if (meetingReel.ok) {
+        console.log(`[section-drip] presentation ${presentationId} meeting reel — ${meetingReel.reused ? "already queued or ready, no second reel" : "queued"} (render ${meetingReel.renderId})`)
+      } else {
+        console.warn(`[section-drip] presentation ${presentationId} meeting reel — not queued: ${meetingReel.skipped}`)
+      }
       // Then narrate: the agent's cloned voice (+ avatar when available) over each
       // section. Degrades gracefully — no clone → on-screen copy only; the video
       // still renders. Best-effort; never blocks materialization.
@@ -543,6 +913,7 @@ export async function materializePresentationSections(
     inserted: inserted?.length ?? 0,
     ...(render ? { render } : {}),
     ...(narration ? { narration } : {}),
+    ...(meetingReel ? { meetingReel } : {}),
     ...(productionError ? { productionError } : {}),
   }
 }
@@ -575,12 +946,16 @@ export interface AttachChapterReelsResult {
  */
 export async function attachChapterReelsToSections(
   presentationId: string,
-  reels: ChapterReelInput[],
+  allReels: ChapterReelInput[],
   client?: ReturnType<typeof createServiceClient>,
 ): Promise<AttachChapterReelsResult> {
   const supabase = client ?? createServiceClient()
   const empty: AttachChapterReelsResult = { ok: true, attached: 0, newSections: 0, unattached: [] }
-  if (reels.length === 0) return empty
+  // WAVE 158 (158E): a price-rationale reel (legacy or caller-supplied) never rides the presell — it stays unattached, said.
+  const reels = allReels.filter((r) => isPresellChapterFocusAllowed(r))
+  const priceReels = allReels.filter((r) => !isPresellChapterFocusAllowed(r))
+  const priceUnattached = priceReels.map((r) => ({ videoId: r.videoId, reason: "price rationale stays in the meeting materials, never the pre-meeting presell" }))
+  if (reels.length === 0) return { ...empty, unattached: priceUnattached }
 
   const { data: pres, error: presErr } = await supabase
     .from("listing_presentations")
@@ -612,14 +987,14 @@ export async function attachChapterReelsToSections(
 
   let attached = 0
   let newSections = 0
-  const unattached: Array<{ videoId: string; reason: string }> = []
+  const unattached: Array<{ videoId: string; reason: string }> = [...priceUnattached]
 
   // Overflow reels (more chapters than canonical sections) get their own
   // sections — planned by planPresentationSections, the SAME scheduler, across
   // the SAME now→appointment window. One timetable, no second scheduler.
   const overflow = plan.filter((a) => a.isNewSection)
   if (overflow.length) {
-    const appointmentAt = pres.appointment_at ?? new Date().toISOString()
+    const appointmentAt = pres.appointment_at ?? null
     const planned = planPresentationSections({
       presentationId,
       brokerageId: pres.brokerage_id,
@@ -711,30 +1086,39 @@ function readChapterVideoLink(body: unknown): ChapterVideoLink | null {
 export type SectionReel = PlayableVideo
 
 /**
- * Resolve the reel a section's email should embed. A section can carry BOTH a
- * D-ID chapter reel (on body.chapter_video — the agent on camera) and its own
- * Remotion slide/CMA render (render_id). Both are handed to the shared
- * resolver, which returns the first READY one: the point is to deliver a video,
- * so a finished Remotion section reel goes out rather than stalling behind a
- * D-ID avatar that is still rendering.
- *
- * Returns the honest state, never a fabricated URL: when nothing is ready but
- * something is genuinely still coming the state is 'in_progress' so the caller
- * can wait rather than send an email whose whole point is missing.
+ * WAVE 158 (158E second follow-up, T13) — PURE. Why a video the resolver calls READY could still not be opened by the seller it
+ * is e-mailed to, or null. The resolver judges the RENDER (finished, with an output); this judges the ADDRESS that would ride the
+ * touch: a private stored reference (docref://, granted a door at send) or a public http(s) address. An empty address, a
+ * non-web scheme (file:, s3:, a bare storage path), loopback / private / link-local hosts and single-label host names are
+ * unreachable from an inbox — such a video is NOT ready for this touch, the touch goes with its alternate, and the receipt
+ * claims no video. NOT a network probe: an address that is public in shape but returns 404 is not seen here (said in the guard).
+ * @proofSeam scripts/wave158-e-guard.ts calls touchVideoUnreachableReason directly on fixture inputs; production caller in this file: reachableForTouch.
  */
-async function resolveSectionReel(
-  section: { render_id: string | null; body: Record<string, unknown> | null },
-  client?: ReturnType<typeof createServiceClient>,
-): Promise<SectionReel> {
-  const { resolvePlayableVideo } = await import("@/lib/video/playable-video")
-  return resolvePlayableVideo(
-    {
-      videoProjectId: readChapterVideoLink(section.body)?.ai_video_project_id ?? null,
-      renderId:       section.render_id,
-    },
-    client ?? createServiceClient(),
-  )
+export function touchVideoUnreachableReason(url: unknown, isPrivateRef?: (v: string) => boolean): string | null {
+  const v = typeof url === "string" ? url.trim() : ""
+  if (!v) return "the video has no address"
+  if (isPrivateRef && isPrivateRef(v)) return null
+  let u: URL
+  try { u = new URL(v) } catch { return "the video's address is not a web address" }
+  if (u.protocol !== "https:" && u.protocol !== "http:") return `a ${u.protocol} address cannot be opened from an e-mail`
+  const h = u.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "")
+  if (!h || h === "localhost" || /\.(localhost|local|internal)$/.test(h)) return `${h || "an empty host"} is not reachable from the seller's inbox`
+  if (/^(127|10|0)\./.test(h) || /^169\.254\./.test(h) || /^192\.168\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h) || h === "::1" || /^f[cd][0-9a-f]{0,2}:/.test(h) || /^fe80:/.test(h)) return `${h} is a private address, not reachable from the seller's inbox`
+  if (!h.includes(".") && !h.includes(":")) return `${h} is not a public host name`
+  return null
 }
+
+/** A READY video whose address the seller cannot open is not ready for this touch (T13): it becomes `none`, with the reason. */
+function reachableForTouch(reel: SectionReel, isPrivateRef: (v: string) => boolean): SectionReel {
+  if (reel.state !== "ready") return reel
+  const why = touchVideoUnreachableReason(reel.videoUrl, isPrivateRef)
+  return why ? { state: "none", reason: `the video cannot be opened by the seller (${why})` } : reel
+}
+
+// TOMBSTONE (wave 157, lane 157M.3): resolveSectionReel (one resolvePlayableVideo call over BOTH references, first READY wins)
+// lived here. Its survivor is chooseTouchVideo (below, after deliverDueSections): the same resolver, called per candidate so that
+// each video is also checked to be THIS agent's and tenant's and released under the tenant's recorded mode — with the same
+// "ready beats pending" precedence (a ready branded card goes rather than stalling behind a rendering chapter reel).
 
 // ── Delivery ────────────────────────────────────────────────────────────────
 
@@ -762,6 +1146,23 @@ export interface DeliverResult {
   lastDeliveredAt: string | null
   /** Presentations with an OVERDUE section whose last delivery is > 3 days old. */
   stalledPresentations: number
+  /**
+   * WAVE 157 (157M.3, owner rulings 4–6). What the send side decided, each counted — never folded into "delivered":
+   *   heldForApproval — due touches holding (bounded) for a likeness approval the tenant chose to wait for;
+   *   alternates      — touches that went with an AUTHORIZED alternate (branded card / text) because the video could not go;
+   *   withdrawn       — outstanding touches withdrawn because the Contact opted out or the appointment was cancelled;
+   *   heldForAgent    — due touches held for the agent because the seller replied or the agent took over (not consumed);
+   *   notReleasable   — due rows carrying a plan state this drip does not release (e.g. held_sender_departed);
+   *   entitlementRefused — due rows the send entitlement refused BEFORE any claim (the reason is on the row);
+   *   stopUnreadable  — presentations whose opt-out / cancellation could not be read: NOTHING was sent for them (fail closed).
+   */
+  heldForApproval: number
+  alternates:      number
+  withdrawn:       number
+  heldForAgent:    number
+  notReleasable:   number
+  entitlementRefused: number
+  stopUnreadable:  number
   error?:        string
 }
 
@@ -797,6 +1198,9 @@ interface PresentationContext {
   /** listing_presentations.presentation_type — 'buyer_consultation' switches
    *  the email framing + portal link to the buyer's journey. */
   presentationType: string | null
+  /** WAVE 157 (157M.3): the presentation's agent (agents.id and users.id) — a reel must be THIS agent's; the alternate notice goes to them. */
+  agentId:         string | null
+  agentUserId:     string | null
 }
 
 /**
@@ -840,6 +1244,7 @@ export async function deliverDueSections(
   const result: DeliverResult = {
     delivered: 0, considered: 0, portalPosted: 0, emailsSent: 0, emailsFailed: 0,
     waitingOnReel: 0, heldByArbiter: 0, lastDeliveredAt: null, stalledPresentations: 0,
+    heldForApproval: 0, alternates: 0, withdrawn: 0, heldForAgent: 0, notReleasable: 0, entitlementRefused: 0, stopUnreadable: 0,
   }
 
   // GATE 2: a section is delivered only after a human RELEASED its presentation
@@ -847,7 +1252,7 @@ export async function deliverDueSections(
   // keeps held (un-reviewed) presentations out of the drip entirely.
   const { data: due, error: dueErr } = await supabase
     .from("presentation_sections")
-    .select("id, presentation_id, brokerage_id, contact_id, title, section_key, section_order, channel, render_id, body, scheduled_for, listing_presentations!inner(delivery_approved_at, appointment_at)")
+    .select("id, presentation_id, brokerage_id, contact_id, title, section_key, section_order, channel, render_id, body, scheduled_for, listing_presentations!inner(delivery_approved_at, appointment_at, appointment_id)")
     .eq("status", "scheduled")
     .lte("scheduled_for", nowIso)
     .not("listing_presentations.delivery_approved_at", "is", null)
@@ -879,30 +1284,110 @@ export async function deliverDueSections(
   }
   const arbiterBudget = { remaining: (await import("@/lib/ai-isa/followup-policy")).platformFollowupPolicy().arbiter.maxDecisionsPerRun }
 
+  // WAVE 157 (157M.3) — per-presentation facts the send side reads once per tick: the tenant's recorded release mode, whether the
+  // seller may still be marketed to (opt-out / cancelled appointment), and which likeness renders a person reviewed at release.
+  const { loadPresellPolicy } = await import("./presell-policy")
+  const policyByBrokerage = new Map<string, Awaited<ReturnType<typeof loadPresellPolicy>>["policy"]>()
+  const stopByPresentation = new Map<string, PresellStop>()
+  const reviewedByPresentation = new Map<string, Map<string, string | null>>()
+  const entitlementByBrokerage = new Map<string, { allowed: boolean; reason: string }>()
+
   for (const s of rows) {
     const channel = s.channel ?? "both"
     const wantsEmail = channel === "email" || channel === "both"
     const wantsPortal = channel === "portal" || channel === "both"
+    const presJoin = (s as unknown as { listing_presentations?: PresJoin | PresJoin[] }).listing_presentations
+    const pj = (Array.isArray(presJoin) ? presJoin[0] : presJoin) ?? null
+    const appointmentAt = pj?.appointment_at ?? null
 
-    // Resolve the reel BEFORE claiming: a section still rendering is not ready
-    // to send, and a claim we then abandon would burn the row.
-    let reel: SectionReel = { state: "none", reason: "email channel not requested" }
-    if (wantsEmail) {
-      reel = await resolveSectionReel({ render_id: s.render_id, body: s.body }, supabase)
-      if (reel.state === "in_progress") {
-        const dueSinceMs = s.scheduled_for ? now.getTime() - new Date(s.scheduled_for).getTime() : 0
-        if (dueSinceMs < REEL_WAIT_HOURS * 3_600_000) { result.waitingOnReel++; continue }
-        // Past the wait budget the render is stalled (the video reaper's own
-        // threshold). Send the section rather than strand the seller's touch.
-        console.warn(`[section-drip] section ${s.id} reel still rendering after ${REEL_WAIT_HOURS}h — delivering without the embed`)
-        reel = { state: "none", reason: `reel still rendering after ${REEL_WAIT_HOURS}h` }
+    // WAVE 158 (158E second follow-up, T10): a row carrying a trace of a send is NEVER sent again, whatever its status reads (a
+    // status write that did not land, a re-plan that predates this rule). Counted as not releasable and said.
+    if (sectionWasSent(s as unknown as { body?: Record<string, unknown> | null })) {
+      console.error(`[section-drip] section ${s.id} reads 'scheduled' but its receipt says it was already sent — not sent again`)
+      result.notReleasable++
+      continue
+    }
+
+    // ── F6 / W157-50: AFTER AN OPT-OUT OR A CANCELLATION, ZERO NEW MARKETING TOUCHES ──────────────────────────────────────
+    // Read fresh, tenant-pinned, BEFORE anything leaves: the Contact's marketing consent and the booking itself. A stop
+    // withdraws EVERY outstanding section through the one withdraw function (157M.1), with the reason, once per presentation.
+    // A read that is refused sends nothing (fail closed) and is counted.
+    if (!stopByPresentation.has(s.presentation_id)) stopByPresentation.set(s.presentation_id, await readPresellStop(supabase, s, pj?.appointment_id ?? null))
+    const stop = stopByPresentation.get(s.presentation_id)!
+    if (stop.kind === "unreadable") { result.stopUnreadable++; continue }
+    if (stop.kind === "stop") {
+      if (!stop.withdrawn) {
+        stop.withdrawn = true
+        const w = await withdrawOutstandingSections(s.presentation_id, stop.reason, supabase, { now })
+        if (!w.ok) console.error(`[section-drip] presentation ${s.presentation_id} — ${stop.reason}, but the withdraw failed: ${w.error}`)
+        result.withdrawn += w.withdrawn
       }
+      continue
+    }
+
+    // A PLAN STATE THIS DRIP DOES NOT KNOW IS NOT RELEASABLE (157J's held_sender_departed, and any later one): only an unplanned
+    // row or plan.state 'scheduled' may go. Two lanes can never disagree into a send.
+    const planState = sectionPlanState(s.body)
+    if (planState !== null && planState !== "scheduled") { result.notReleasable++; continue }
+
+    if (!presCache.has(s.presentation_id)) presCache.set(s.presentation_id, await loadPresentationContext(s.presentation_id, supabase))
+    const ctx0 = presCache.get(s.presentation_id) ?? null
+
+    // ENTITLEMENT BEFORE THE CLAIM (157J): the ONE send gate dispatchEmail asks (mayUseAndAfford 'comms.send') is asked HERE, before
+    // a part is claimed or a portal card posted, so a lapsed sponsorship never uses a part up. A refused part stays unclaimed and
+    // says why on the row. A gate that cannot be asked refuses (fail closed).
+    if (!entitlementByBrokerage.has(s.brokerage_id)) {
+      let verdict: { allowed: boolean; reason: string }
+      try {
+        const { mayUseAndAfford } = await import("@/lib/billing/billing-access")
+        const v = await mayUseAndAfford({ brokerageId: s.brokerage_id, capability: "comms.send", estCostUsd: 0 })
+        verdict = { allowed: v.allowed, reason: v.reason }
+      } catch (e) { verdict = { allowed: false, reason: `the send entitlement could not be checked (${(e as Error).message})` } }
+      entitlementByBrokerage.set(s.brokerage_id, verdict)
+    }
+    const ent = entitlementByBrokerage.get(s.brokerage_id)!
+    if (!ent.allowed) {
+      result.entitlementRefused++
+      if ((s.body as Record<string, any> | null)?.send_gate?.reason !== ent.reason) {
+        const { error: gErr } = await supabase.from("presentation_sections").update({ body: { ...(s.body ?? {}), send_gate: { refused_at: now.toISOString(), reason: ent.reason } } }).eq("id", s.id).eq("status", "scheduled")
+        if (gErr) console.error(`[section-drip] the entitlement refusal could not be recorded on section ${s.id}: ${gErr.message}`)
+      }
+      continue
+    }
+
+    // A PERSON'S REPLY OR AN AGENT'S TAKEOVER STOPS THE NEXT AUTOMATED PART (157J; owner rule 4). Read from what the product keeps:
+    // the thread (messages — inbound since the previous part; a person's own outbound) and the human-ownership marker
+    // (loadConversationOwnership). The part is HELD for the agent (pending, the reason on the row — not consumed), the agent is
+    // told once, and resumePresellForAgent puts it back on the plan. An unreadable thread holds (fail closed).
+    if (s.contact_id) {
+      const held = await holdForHumanIfNeeded(supabase, s, ctx0, lastDeliveryByPresentation.get(s.presentation_id) ?? null, now)
+      if (held === "unreadable") { result.stopUnreadable++; continue }
+      if (held) { result.heldForAgent++; continue }
+    }
+
+    if (!policyByBrokerage.has(s.brokerage_id)) policyByBrokerage.set(s.brokerage_id, (await loadPresellPolicy(supabase, s.brokerage_id)).policy)
+    const policy = policyByBrokerage.get(s.brokerage_id)!
+    if (!reviewedByPresentation.has(s.presentation_id)) reviewedByPresentation.set(s.presentation_id, await readReviewedLikenessRenders(supabase, s))
+
+    // ── WHAT RIDES THIS TOUCH (W157-46 / W157-53 / F7 / F8) ────────────────────────────────────────────────────────────────
+    // Each candidate video (the chapter reel, the section's own card) is resolved by THE resolver (resolvePlayableVideo — sent
+    // only on 'ready'), checked to be THIS agent's and THIS tenant's, and judged releasable under the recorded mode. A video
+    // that cannot go is suppressed and the touch goes with an AUTHORIZED alternate, said on the row and to the agent.
+    let reel: SectionReel = { state: "none", reason: "email channel not requested" }
+    let video: TouchVideoRecord | null = null
+    if (wantsEmail) {
+      const chosen = await chooseTouchVideo(supabase, s, ctx0, policy, reviewedByPresentation.get(s.presentation_id)!, { now, appointmentAt })
+      if (chosen.decision.action === "hold") {
+        if (chosen.decision.artifactState === "held_for_approval") result.heldForApproval++
+        else result.waitingOnReel++
+        continue
+      }
+      reel = chosen.reel
+      video = { decision: chosen.decision, source: reel.state === "ready" ? reel.source : null }
     }
 
     // THE ARBITER decides whether this part goes now or waits a bounded time (the plan's date is only its proposal).
     // A hold RESCHEDULES the row (still 'scheduled'), counted and read back — never a silent skip.
-    const presJoin = (s as unknown as { listing_presentations?: { appointment_at?: string | null } | Array<{ appointment_at?: string | null }> }).listing_presentations
-    const appointmentAt = (Array.isArray(presJoin) ? presJoin[0]?.appointment_at : presJoin?.appointment_at) ?? null
     const timing = await arbitrateSectionDelivery(supabase, s, { now, appointmentAt, lastDeliveredAt: lastDeliveryByPresentation.get(s.presentation_id) ?? null, sectionCount: null }, { decide: opts.decide, budget: arbiterBudget })
     if (!timing.deliver && timing.holdUntil) {
       const { data: held, error: holdErr } = await supabase.from("presentation_sections").update({ scheduled_for: timing.holdUntil }).eq("id", s.id).eq("status", "scheduled").select("id")
@@ -952,12 +1437,8 @@ export async function deliverDueSections(
     if (!s.contact_id) {
       outcome = { ok: false, error: "section has no contact_id — nobody to email" }
     } else {
-      if (!presCache.has(s.presentation_id)) {
-        presCache.set(s.presentation_id, await loadPresentationContext(s.presentation_id, supabase))
-      }
-      const ctx = presCache.get(s.presentation_id) ?? null
-      outcome = ctx
-        ? await sendSectionEmail(s, ctx, reel, supabase)
+      outcome = ctx0
+        ? await sendSectionEmail(s, ctx0, reel, supabase)
         : { ok: false, error: "presentation context unresolvable — no send" }
     }
 
@@ -966,30 +1447,345 @@ export async function deliverDueSections(
       result.emailsFailed++
       console.error(`[section-drip] section ${s.id} (${s.section_key}) email NOT sent: ${outcome.error ?? "unknown"}`)
     }
+    const wentWithAlternate = video?.decision.action === "send_alternate"
+    if (outcome.ok && wentWithAlternate) result.alternates++
 
     // Record the outcome ON THE ROW. The row is already 'delivered' (see the
     // header) — without this, a failed touch would be indistinguishable from a
-    // successful one forever.
+    // successful one forever. The `video` block says what rode the touch, and a
+    // touch that did not send claims no video at all.
     const { error: stampErr } = await supabase
       .from("presentation_sections")
       .update({
         body: {
           ...(s.body ?? {}),
           email_delivery: {
-            attempted_at: new Date().toISOString(),
+            attempted_at: now.toISOString(),
             ok:           outcome.ok,
             to:           outcome.to ?? null,
             message_id:   outcome.messageId ?? null,
             error:        outcome.ok ? null : (outcome.error ?? "unknown"),
             reel:         outcome.reel ?? (reel.state === "ready" ? reel.source : "none"),
+            video: video ? {
+              state:          !outcome.ok ? "not_sent" : video.decision.action === "send_reel" ? "reel_sent" : "alternate_sent",
+              alternate:      outcome.ok ? video.decision.alternate : null,
+              artifact_state: video.decision.artifactState,
+              reason:         video.decision.reason,
+              // WAVE 158 (158E): THE RECEIPT — the exact URL that rode the touch, and that the resolver verified it playable.
+              url:               outcome.ok && reel.state === "ready" ? reel.videoUrl : null,
+              verified_playable: outcome.ok && reel.state === "ready",
+            } : null,
           },
         },
       })
       .eq("id", s.id)
     if (stampErr) console.error(`[section-drip] could not record email outcome on section ${s.id}: ${stampErr.message}`)
+
+    // TELL THE AGENT which alternate went and why (F7: the owner of the failed artifact is notified; the funnel keeps going).
+    if (outcome.ok && wentWithAlternate && video && ctx0?.agentUserId) {
+      const alt = video.decision.alternate === "branded_card" ? "with the branded section card" : "as a text email"
+      const { error: nErr } = await supabase.from("notifications").insert({
+        brokerage_id: s.brokerage_id, user_id: ctx0.agentUserId, contact_id: s.contact_id,
+        type: PRESELL_ALTERNATE_NOTIFICATION_TYPE,
+        title: `"${s.title ?? s.section_key}" went ${alt}`,
+        body: `${video.decision.reason}. The seller's pre-listing programme continues; no video was claimed for this touch.`,
+        entity_type: "listing_presentation", entity_id: s.presentation_id, priority: "medium", channel: "in_app",
+      })
+      if (nErr) console.error(`[section-drip] the agent was not told about the alternate on section ${s.id}: ${nErr.message}`)
+    }
   }
 
   return result
+}
+
+
+// ── WAVE 157 (lane 157M.3) — the send side's reads, each tenant-pinned and fail-closed ───────────────────────────────────
+
+/** The one vocabulary of a touch HELD FOR THE AGENT on presentation_sections.body.delivery_decision.state (§6). */
+const SECTION_HELD_FOR_AGENT_STATES = ["held_seller_replied", "paused_agent_takeover"] as const
+/** The notification an agent gets when a touch went with an authorized alternate instead of its video. */
+export const PRESELL_ALTERNATE_NOTIFICATION_TYPE = "prelisting_presell_alternate"
+/** The notification an agent gets when the seller replied / the agent took over and the next automated part is held for them. */
+const PRESELL_HELD_FOR_AGENT_NOTIFICATION_TYPE = "prelisting_presell_held_for_agent"
+
+/** True when the touch is held for the agent's decision — it is not sent and not re-planned until the agent resumes it. */
+function isHeldForAgentSection(body: Record<string, unknown> | null | undefined): boolean {
+  const d = body && typeof body === "object" ? (body as Record<string, unknown>).delivery_decision : null
+  return !!d && typeof d === "object" && (SECTION_HELD_FOR_AGENT_STATES as readonly string[]).includes(String((d as Record<string, unknown>).state))
+}
+
+/**
+ * 157J / owner rule 4 — has a PERSON entered the conversation since the previous automated part? (a) the seller replied (an inbound
+ * message after the previous part), or (b) the agent took over (a person's own outbound in the live window, or the human-ownership
+ * marker the inbound responder records) — both read by the arbiter's own reader, loadConversationOwnership. If so the due part is
+ * HELD for the agent: pending, the reason on the row (not consumed), the agent told ONCE per reply / takeover.
+ */
+async function holdForHumanIfNeeded(supabase: ReturnType<typeof createServiceClient>, s: DueSectionRow, ctx: PresentationContext | null, lastDeliveredAt: string | null, now: Date): Promise<boolean | "unreadable"> {
+  const { loadConversationOwnership } = await import("@/lib/ai-isa/followup-arbiter")
+  const own = await loadConversationOwnership(supabase, { brokerageId: s.brokerage_id, contactId: s.contact_id, conversationId: null, now })
+  if (!own.ok) { console.error(`[section-drip] conversation unreadable for section ${s.id} (${own.reason}) — held`); return "unreadable" }
+  const o = own.ownership
+  // The previous part: this tick's / the table's last delivery of the presentation (an inbound before it was answered by it).
+  const since = lastDeliveredAt
+  const replied = !!since && !!o.lastInboundAt && o.lastInboundAt > since
+  const tookOver = (!!o.humanOwnedUntil && Date.parse(o.humanOwnedUntil) > now.getTime()) || (!!o.humanEngagedAt && (!since || o.humanEngagedAt > since))
+  if (!replied && !tookOver) return false
+  const state = tookOver ? "paused_agent_takeover" : "held_seller_replied"
+  const reason = tookOver ? (o.ownedReason ?? "a person on the team is in the conversation — the automated parts pause until the agent resumes them") : "the seller wrote back since the previous part — the agent answers before any automated part goes"
+  const { data: h, error: hErr } = await supabase.from("presentation_sections")
+    .update({ status: "pending", body: { ...(s.body ?? {}), delivery_decision: { state, reason, at: now.toISOString(), reply_at: o.lastInboundAt ?? null } } })
+    .eq("id", s.id).eq("status", "scheduled").select("id")
+  if (hErr || !Array.isArray(h) || h.length !== 1) { console.error(`[section-drip] section ${s.id} could not be held for the agent (${hErr?.message ?? "matched no row"}) — not sent`); return true }
+  if (ctx?.agentUserId) {
+    // Once per reply / takeover: a notice already raised for this presentation since that moment is not repeated.
+    const mark = (tookOver ? o.humanEngagedAt ?? o.humanOwnedUntil : o.lastInboundAt) ?? now.toISOString()
+    const { data: prior, error: pErr } = await supabase.from("notifications").select("id").eq("brokerage_id", s.brokerage_id).eq("user_id", ctx.agentUserId).eq("type", PRESELL_HELD_FOR_AGENT_NOTIFICATION_TYPE).eq("entity_id", s.presentation_id).gte("created_at", mark).limit(1)
+    if (!pErr && (prior ?? []).length === 0) {
+      const { error: nErr } = await supabase.from("notifications").insert({
+        brokerage_id: s.brokerage_id, user_id: ctx.agentUserId, contact_id: s.contact_id, type: PRESELL_HELD_FOR_AGENT_NOTIFICATION_TYPE,
+        title: tookOver ? "Pre-listing touches paused — you're in the conversation" : "Your seller replied — the next pre-listing part is waiting for you",
+        body: `${reason}. "${s.title ?? s.section_key}" was not sent. Resume the programme from the appointment desk when you're ready.`,
+        entity_type: "listing_presentation", entity_id: s.presentation_id, priority: "high", channel: "in_app", created_at: now.toISOString(),
+      })
+      if (nErr) console.error(`[section-drip] the agent was not told about the held part on section ${s.id}: ${nErr.message}`)
+    }
+  }
+  return true
+}
+
+/**
+ * The AGENT resumes the parts held for them: the hold is cleared (who and when stays on the row) and THE re-planner places them
+ * on the remaining runway — never all at once. The caller gated the session (the presentation's agent or a tenant admin) and
+ * passes the session tenant. Counted.
+ */
+export async function resumePresellForAgent(
+  client: ReturnType<typeof createServiceClient>,
+  a: { brokerageId: string; presentationId: string; actorUserId: string; now: Date },
+): Promise<{ ok: boolean; resumed: number; replan?: ReplanResult; error?: string }> {
+  const { data: pres, error } = await client.from("listing_presentations").select("id, appointment_at").eq("id", a.presentationId).eq("brokerage_id", a.brokerageId).maybeSingle()
+  if (error) return { ok: false, resumed: 0, error: `presentation unreadable: ${error.message}` }
+  if (!pres) return { ok: false, resumed: 0, error: "That presentation is not in your brokerage." }
+  const { data: rows, error: rErr } = await client.from("presentation_sections").select("id, body, status").eq("presentation_id", a.presentationId).eq("status", "pending")
+  if (rErr) return { ok: false, resumed: 0, error: rErr.message }
+  let resumed = 0
+  for (const r of (rows ?? []) as Array<{ id: string; body: Record<string, unknown> | null }>) {
+    if (!isHeldForAgentSection(r.body)) continue
+    const { delivery_decision: d, ...rest } = (r.body ?? {}) as Record<string, unknown>
+    const { data: u, error: uErr } = await client.from("presentation_sections").update({ body: { ...rest, resumed: { by: a.actorUserId, at: a.now.toISOString(), held: d } } }).eq("id", r.id).eq("status", "pending").select("id")
+    if (uErr) return { ok: false, resumed, error: uErr.message }
+    if (Array.isArray(u) && u.length === 1) resumed++
+  }
+  if (!pres.appointment_at) return { ok: true, resumed }
+  const replan = await replanOutstandingSections(a.presentationId, pres.appointment_at, client, { now: a.now })
+  return { ok: replan.ok, resumed, replan, error: replan.error }
+}
+
+interface PresJoin { delivery_approved_at?: string | null; appointment_at?: string | null; appointment_id?: string | null }
+type PresellStop = { kind: "go" } | { kind: "unreadable"; reason: string } | { kind: "stop"; reason: string; withdrawn: boolean }
+
+/**
+ * F6 / W157-50 — may this seller still receive MARKETING touches? No when the Contact opted out of email (or is deleted / on the
+ * do-not-contact list) or the booking the programme exists for was cancelled. Both read fresh and tenant-pinned; a refused read
+ * is `unreadable` (nothing is sent). Transactional servicing (an appointment confirmation, a reply to the seller) never comes
+ * through this drip, so it is untouched by a stop here.
+ */
+async function readPresellStop(supabase: ReturnType<typeof createServiceClient>, s: DueSectionRow, appointmentId: string | null): Promise<PresellStop> {
+  if (s.contact_id) {
+    const { data: c, error } = await supabase.from("contacts").select("id, email_opt_out, email_unsubscribed, opted_out_at, deleted_at, dnc_status").eq("id", s.contact_id).eq("brokerage_id", s.brokerage_id).maybeSingle()
+    if (error) return { kind: "unreadable", reason: `contact consent unreadable: ${error.message}` }
+    const r = c as { email_opt_out?: boolean | null; email_unsubscribed?: boolean | null; opted_out_at?: string | null; deleted_at?: string | null; dnc_status?: boolean | null } | null
+    if (!r) return { kind: "stop", reason: "contact_not_found_in_tenant", withdrawn: false }
+    if (r.email_opt_out === true || r.email_unsubscribed === true || !!r.opted_out_at) return { kind: "stop", reason: "contact_opted_out", withdrawn: false }
+    if (r.deleted_at) return { kind: "stop", reason: "contact_deleted", withdrawn: false }
+    if (r.dnc_status === true) return { kind: "stop", reason: "contact_do_not_contact", withdrawn: false }
+  }
+  if (appointmentId) {
+    const { data: b, error } = await supabase.from("calendar_events").select("id, status, metadata, entity_type, entity_id").eq("id", appointmentId).eq("brokerage_id", s.brokerage_id).maybeSingle()
+    if (error) return { kind: "unreadable", reason: `appointment unreadable: ${error.message}` }
+    const ev = b as { status?: string | null; metadata?: Record<string, unknown> | null; entity_type?: string | null; entity_id?: string | null } | null
+    if (!ev || ev.status === "cancelled" || (ev.metadata ?? {}).cancelled === true) return { kind: "stop", reason: "appointment_cancelled", withdrawn: false }
+    // WAVE 158 (158E, T12) — THE MEETING ALREADY DECIDED SOMETHING: a recorded outcome (signed, chose another agent, not selling,
+    // needs more time …) means the meeting this pre-meeting series exists for has happened. Nothing more of it is sent.
+    const outcome = presellMeetingOutcome(ev.metadata)
+    if (outcome) return { kind: "stop", reason: outcome === "listing_agreement_signed" ? "listing_agreement_signed" : outcome === "chose_another_agent" || outcome === "not_selling" ? "seller_declined" : "meeting_already_held", withdrawn: false }
+    // THE LISTING MOVED ON: signed, live, closed or cancelled. The listing is the booking's entity, else metadata.listing_id, else
+    // the listing whose appointment_event_id is this booking. A refused read sends nothing (fail closed).
+    let listingId = ev.entity_type === "listing" && ev.entity_id ? ev.entity_id : typeof ev.metadata?.listing_id === "string" ? (ev.metadata.listing_id as string) : null
+    let status: string | null = null
+    if (listingId) {
+      const { data: l, error: lErr } = await supabase.from("listings").select("id, status").eq("id", listingId).eq("brokerage_id", s.brokerage_id).maybeSingle()
+      if (lErr) return { kind: "unreadable", reason: `listing unreadable: ${lErr.message}` }
+      status = (l as { status?: string | null } | null)?.status ?? null
+    } else {
+      const { data: ls, error: lErr } = await supabase.from("listings").select("id, status").eq("appointment_event_id", appointmentId).eq("brokerage_id", s.brokerage_id).limit(1)
+      if (lErr) return { kind: "unreadable", reason: `listing unreadable: ${lErr.message}` }
+      const l = ((ls ?? []) as Array<{ id: string; status?: string | null }>)[0]
+      if (l) { listingId = l.id; status = l.status ?? null }
+    }
+    const listingStop = presellListingStop(status)
+    if (listingStop) return { kind: "stop", reason: listingStop, withdrawn: false }
+  }
+  return { kind: "go" }
+}
+
+/** WAVE 158 (158E): the meeting decision recorded on the booking (calendar_events.metadata.meeting_outcome), or null.
+ * @proofSeam scripts/wave158-e-guard.ts calls presellMeetingOutcome directly on fixture inputs; production caller in this file: readPresellStop. */
+export function presellMeetingOutcome(metadata: Record<string, unknown> | null | undefined): string | null {
+  const m = (metadata ?? {}).meeting_outcome
+  if (typeof m === "string" && m.trim()) return m.trim()
+  if (m && typeof m === "object" && typeof (m as Record<string, unknown>).decision === "string") return String((m as Record<string, unknown>).decision)
+  return null
+}
+
+/** WAVE 158 (158E, T12): why a listing's status ends the pre-meeting series, or null while it is still pre-agreement (draft / no
+ *  listing yet). listing_signed → signed; active, coming_soon, pending → already marketed; sold, cancelled, withdrawn, expired,
+ *  off_market → closed or cancelled. An unknown status stops too (fail closed — a status this drip does not know is not "go").
+ * @proofSeam scripts/wave158-e-guard.ts calls presellListingStop directly on fixture inputs; production caller in this file: readPresellStop. */
+export function presellListingStop(status: string | null | undefined): string | null {
+  if (status === null || status === undefined || status === "draft") return null
+  if (status === "listing_signed") return "listing_agreement_signed"
+  if (status === "active" || status === "coming_soon" || status === "pending") return "listing_already_live"
+  if (status === "sold" || status === "cancelled" || status === "withdrawn" || status === "expired" || status === "off_market") return "listing_closed_or_cancelled"
+  return `listing_status_unknown:${status}`
+}
+
+/** The Remotion renders a PERSON was shown when releasing the programme (action_input.video_renders) — a likeness card in it is released. */
+async function readReviewedLikenessRenders(supabase: ReturnType<typeof createServiceClient>, s: DueSectionRow): Promise<Map<string, string | null>> {
+  const { data, error } = await supabase.from("marketing_agent_actions").select("action_input, approved_by, result")
+    .eq("brokerage_id", s.brokerage_id).eq("action_type", "approve_prelisting_delivery").contains("action_input", { presentation_id: s.presentation_id }).eq("status", "succeeded").limit(1)
+  if (error) { console.error(`[section-drip] release review unreadable for ${s.presentation_id}: ${error.message} — no likeness render counts as reviewed`); return new Map() }
+  const row = ((data ?? []) as Array<{ action_input: Record<string, unknown> | null; approved_by: string | null; result: Record<string, unknown> | null }>)[0]
+  // Released by the recorded autonomous mode → nobody was SHOWN anything; only a person's release counts as a review.
+  if (!row || !row.approved_by) return new Map()
+  // WAVE 158 (158E): the review binds the EXACT revision the person was shown — render id AND the output URL it played then.
+  const vids = Array.isArray(row.action_input?.video_renders) ? (row.action_input!.video_renders as Array<{ render_id?: string | null; output_url?: string | null }>) : []
+  return new Map(vids.filter((v) => typeof v.render_id === "string").map((v) => [v.render_id as string, typeof v.output_url === "string" ? v.output_url : null] as const))
+}
+
+/** WAVE 158 (158E): the agent's voice consent read AT SEND — presell-policy's readLikenessConsentAtSend asks the ONE gate. */
+async function consentAtSendFor(supabase: ReturnType<typeof createServiceClient>, voiceId: string | null): ReturnType<typeof import("./presell-policy").readLikenessConsentAtSend> {
+  const { readLikenessConsentAtSend } = await import("./presell-policy")
+  return readLikenessConsentAtSend(supabase, voiceId)
+}
+
+interface TouchVideoRecord { decision: import("./presell-policy").TouchVideoDecision; source: string | null }
+
+interface CandidateEval {
+  kind: "chapter" | "card"
+  state: "ready" | "in_progress" | "none"
+  releasable: boolean
+  reason: string
+  artifactState: import("./presell-policy").TouchArtifactState
+  reel: SectionReel
+  likenessRef: string | null
+}
+
+/**
+ * THE TOUCH'S VIDEO, decided (W157-46 / W157-53 / F7 / F8). Every candidate goes through THE resolver (resolvePlayableVideo) — a
+ * script, a queued or a failed render is never 'ready' — and is checked to be this presentation's tenant and agent (a wrong-agent
+ * or wrong-tenant reel is suppressed, never sent). A likeness the recorded mode has not released raises its assigned approval and
+ * is suppressed; the touch then goes with the authorized alternate (presell-policy decideTouchVideo). Ready wins over pending.
+ */
+async function chooseTouchVideo(
+  supabase: ReturnType<typeof createServiceClient>,
+  s: DueSectionRow,
+  ctx: PresentationContext | null,
+  policy: import("./presell-policy").PresellPolicy,
+  reviewedRenders: Map<string, string | null>,
+  t: { now: Date; appointmentAt: string | null },
+): Promise<{ reel: SectionReel; decision: import("./presell-policy").TouchVideoDecision }> {
+  const P = await import("./presell-policy")
+  const { resolvePlayableVideo } = await import("@/lib/video/playable-video")
+  const { parseDocumentRef } = await import("@/lib/storage/signed-doc-url")
+  const isPrivateRef = (v: string) => parseDocumentRef(v) !== null
+  const evals: CandidateEval[] = []
+  const chapterId = readChapterVideoLink(s.body)?.ai_video_project_id ?? null
+
+  if (chapterId) {
+    const { data: v, error } = await supabase.from("ai_video_projects").select("id, brokerage_id, agent_id, approval_status, approved_at, completed_at, video_provider, provider_avatar_id, provider_voice_id").eq("id", chapterId).maybeSingle()
+    const row = v as { brokerage_id?: string | null; agent_id?: string | null; approval_status?: string | null; approved_at?: string | null; completed_at?: string | null; video_provider?: string | null; provider_avatar_id?: string | null; provider_voice_id?: string | null } | null
+    if (error || !row) evals.push({ kind: "chapter", state: "none", releasable: false, reason: `the chapter video is unreadable (${error?.message ?? "no row"})`, artifactState: "failed", reel: { state: "none", reason: "unreadable" }, likenessRef: null })
+    else if (row.brokerage_id !== s.brokerage_id || (ctx?.agentId && row.agent_id && row.agent_id !== ctx.agentId)) {
+      evals.push({ kind: "chapter", state: "none", releasable: false, reason: "the chapter video belongs to another agent or tenant — it is never sent", artifactState: "wrong_attribution", reel: { state: "none", reason: "wrong attribution" }, likenessRef: null })
+    } else {
+      const reel = reachableForTouch(await resolvePlayableVideo({ videoProjectId: chapterId }, supabase), isPrivateRef)
+      const likeness = P.artifactCarriesLikeness({ source: "ai_video_project", videoProvider: row.video_provider, providerAvatarId: row.provider_avatar_id, providerVoiceId: row.provider_voice_id })
+      // WAVE 158 (158E): the approval binds the revision it saw — a render that completed AFTER the approval is a new revision.
+      const revisionCurrent = !(row.approved_at && row.completed_at && Date.parse(row.completed_at) > Date.parse(row.approved_at))
+      const consentAtSend = likeness && policy.likeness === "autonomous_with_consent" ? await consentAtSendFor(supabase, row.provider_voice_id ?? null) : null
+      const verdict = P.decideArtifactRelease({ likeness, approvalStatus: row.approval_status, revisionCurrent, consentAtSend, reviewPending: reel.state === "ready" && reel.reviewPending === true, policy })
+      evals.push({
+        kind: "chapter", state: reel.state, releasable: reel.state === "ready" && verdict.approved,
+        reason: reel.state === "none" ? `the chapter video is not playable (${reel.reason})` : verdict.approved ? verdict.reason : verdict.reason,
+        artifactState: reel.state === "none" ? "failed" : row.approval_status === "rejected" ? "rejected" : !verdict.approved ? "held_for_approval" : "ready",
+        reel, likenessRef: likeness && !verdict.approved && row.approval_status !== "rejected" ? chapterId : null,
+      })
+    }
+  }
+  if (s.render_id) {
+    const { data: r, error } = await supabase.from("remotion_composition_renders").select("id, brokerage_id, agent_user_id, used_did_avatar, used_voiceover, input_props").eq("id", s.render_id).maybeSingle()
+    const row = r as { brokerage_id?: string | null; agent_user_id?: string | null; used_did_avatar?: boolean | null; used_voiceover?: boolean | null; input_props?: Record<string, unknown> | null } | null
+    if (error || !row) evals.push({ kind: "card", state: "none", releasable: false, reason: `the section card is unreadable (${error?.message ?? "no row"})`, artifactState: "failed", reel: { state: "none", reason: "unreadable" }, likenessRef: null })
+    else if (row.brokerage_id !== s.brokerage_id || (ctx?.agentUserId && row.agent_user_id && row.agent_user_id !== ctx.agentUserId)) {
+      evals.push({ kind: "card", state: "none", releasable: false, reason: "the section card belongs to another agent or tenant — it is never sent", artifactState: "wrong_attribution", reel: { state: "none", reason: "wrong attribution" }, likenessRef: null })
+    } else {
+      const reel = reachableForTouch(await resolvePlayableVideo({ renderId: s.render_id }, supabase), isPrivateRef)
+      const likeness = P.artifactCarriesLikeness({ source: "remotion_render", usedDidAvatar: row.used_did_avatar, usedVoiceover: row.used_voiceover, voiceoverUrl: typeof row.input_props?.voiceoverUrl === "string" ? (row.input_props.voiceoverUrl as string) : null })
+      // WAVE 158 (158E): reviewed means THIS revision — the output URL the person was shown is the one that would be sent.
+      const reviewedUrl = reviewedRenders.get(s.render_id)
+      const revisionCurrent = typeof reviewedUrl === "string" && reel.state === "ready" ? reviewedUrl === reel.videoUrl : undefined
+      const voiceId = typeof row.input_props?.narrationVoiceId === "string" ? (row.input_props.narrationVoiceId as string) : null
+      const consentAtSend = likeness && policy.likeness === "autonomous_with_consent" ? await consentAtSendFor(supabase, voiceId) : null
+      const verdict = P.decideArtifactRelease({ likeness, reviewedInRelease: reviewedRenders.has(s.render_id), revisionCurrent, consentAtSend, reviewPending: reel.state === "ready" && reel.reviewPending === true, policy })
+      evals.push({ kind: "card", state: reel.state, releasable: reel.state === "ready" && verdict.approved, reason: reel.state === "none" ? `the section card is not playable (${reel.reason})` : verdict.reason, artifactState: reel.state === "none" ? "failed" : !verdict.approved ? "held_for_approval" : "ready", reel, likenessRef: null })
+    }
+  }
+
+  const chapter = evals.find((e) => e.kind === "chapter") ?? null
+  const card = evals.find((e) => e.kind === "card") ?? null
+  const cardSendable = !!card && card.releasable
+  let primary: CandidateEval | null = null
+  if (chapter && chapter.releasable) primary = chapter
+  else if (chapter) primary = chapter
+  else primary = card
+  // The chapter reel is the touch's video; the section's own card is its authorized alternate (and the video when no chapter exists).
+  const decision = !primary
+    ? P.decideTouchVideo({ primary: { state: "none", releasable: false, reason: "no video was produced for this touch (no avatar or voice configured, or no render queued)", artifactState: "not_configured" }, brandedCardReady: false, policy, now: t.now, dueAt: s.scheduled_for, appointmentAt: t.appointmentAt, waitHours: REEL_WAIT_HOURS })
+    : P.decideTouchVideo({ primary: { state: primary.state, releasable: primary.releasable, reason: primary.reason, artifactState: primary.artifactState }, brandedCardReady: primary.kind === "chapter" && cardSendable, policy, now: t.now, dueAt: s.scheduled_for, appointmentAt: t.appointmentAt, waitHours: REEL_WAIT_HOURS })
+
+  // A likeness the recorded mode has not released: a person is TOLD (assigned task, racing this touch), or — once the touch has
+  // gone with its alternate — the approval closes on the record (one reel per touch; the video is never sent late).
+  if (chapter?.likenessRef && ctx) {
+    const A = await import("./presell-approvals")
+    if (decision.action === "hold") {
+      await A.ensurePresellApprovalTask(supabase, {
+        brokerageId: s.brokerage_id, presentationId: s.presentation_id, contactId: s.contact_id, agentId: ctx.agentId, agentUserId: ctx.agentUserId,
+        kind: "likeness_release", ref: chapter.likenessRef, deadlineIso: decision.holdUntil, proposedAt: s.scheduled_for, now: t.now,
+        title: `Approve the "${s.title ?? s.section_key}" video for ${ctx.propertyAddress}`,
+        detail: "This pre-listing video uses your cloned face or voice, and your brokerage's mode needs a person to release it. The touch is waiting for it; if it is not approved in time the touch goes with a branded card or as text.",
+      })
+    } else {
+      await A.closePresellApprovalTask(supabase, { brokerageId: s.brokerage_id, kind: "likeness_release", ref: chapter.likenessRef, outcome: "cancelled", note: "the touch went with its alternate", now: t.now })
+    }
+  }
+
+  const reel: SectionReel = decision.action === "send_reel" && primary ? primary.reel
+    : decision.action === "send_alternate" && decision.alternate === "branded_card" && card ? card.reel
+    : { state: "none", reason: decision.reason }
+  return { reel, decision }
+}
+
+/** The real signals the arbiter may skip a touch on: the seller WROTE BACK since the previous part (a person answers that, not the
+ *  next automated part), and how many parts the seller opened in the portal. Refused reads are said and read as "unknown". */
+async function readSectionSignals(supabase: ReturnType<typeof createServiceClient>, s: DueSectionRow, lastDeliveredAt: string | null): Promise<{ sellerRepliedSinceLastPart: boolean | null; portalViews: number | null }> {
+  let replied: boolean | null = false
+  if (s.contact_id && lastDeliveredAt) {
+    const { data, error } = await supabase.from("messages").select("id").eq("brokerage_id", s.brokerage_id).eq("contact_id", s.contact_id).eq("direction", "inbound").gte("created_at", lastDeliveredAt).limit(1)
+    if (error) { console.error(`[section-drip] reply signal unreadable for section ${s.id}: ${error.message}`); replied = null }
+    else replied = (data ?? []).length > 0
+  }
+  const { data: v, error: vErr } = await supabase.from("presentation_sections").select("id").eq("presentation_id", s.presentation_id).not("viewed_at", "is", null)
+  return { sellerRepliedSinceLastPart: replied, portalViews: vErr ? null : (v ?? []).length }
 }
 
 /**
@@ -1066,7 +1862,7 @@ async function loadPresentationContext(
 ): Promise<PresentationContext | null> {
   const { data: pres, error } = await supabase
     .from("listing_presentations")
-    .select("id, brokerage_id, agent_user_id, property_address, presentation_type")
+    .select("id, brokerage_id, agent_id, agent_user_id, property_address, presentation_type")
     .eq("id", presentationId)
     .maybeSingle()
   if (error) { console.error(`[section-drip] presentation ${presentationId} unreadable: ${error.message}`); return null }
@@ -1103,6 +1899,8 @@ async function loadPresentationContext(
     brokerageName:   (brk as { name?: string | null } | null)?.name ?? "Your Brokerage",
     sectionCount:    count ?? 0,
     presentationType: (pres as { presentation_type?: string | null }).presentation_type ?? null,
+    agentId:         (pres as { agent_id?: string | null }).agent_id ?? null,
+    agentUserId:     pres.agent_user_id ?? null,
   }
 }
 
@@ -1132,7 +1930,26 @@ async function sendSectionEmail(
     ? `${appUrl.replace(/\/$/, "")}/portal/${s.contact_id}/journey`
     : `${appUrl.replace(/\/$/, "")}/portal/listing-plan/${s.presentation_id}`
 
-  const bodyNote = typeof (s.body ?? {})["note"] === "string" ? String((s.body as Record<string, unknown>).note) : null
+  let bodyNote = typeof (s.body ?? {})["note"] === "string" ? String((s.body as Record<string, unknown>).note) : null
+  // F14 (wave 157, lanes 157M.2 + 157M.3): the seller's MARKET touch states the SAME verified local facts in the SAME brand voice
+  // as the printed leave-behind — read through the one seller-facing source (meeting-kit readSellerFacingSources), tenant-pinned
+  // by the presentation's own brokerage. Price-free by construction; the composer's price guard still runs. An unreadable source
+  // falls back to the section's own note (never an invented fact).
+  if (s.section_key === "market" && !isBuyerDeck) {
+    try {
+      const kit = await import("./meeting-kit")
+      const subj = await kit.resolveKitSubject(supabase as never, { brokerageId: s.brokerage_id, presentationId: s.presentation_id })
+      if (subj.ok) {
+        const f = await kit.loadMeetingKitFacts(supabase as never, { brokerageId: s.brokerage_id, run: subj.run, presentation: subj.presentation, principalUserId: subj.principalUserId })
+        if (f.ok) {
+          const note = kit.sellerSectionMarketNote(await kit.readSellerFacingSources(supabase as never, f.facts))
+          if (note) bodyNote = bodyNote ? `${note} ${bodyNote}` : note
+        }
+      }
+    } catch (e) {
+      console.error(`[section-drip] the seller-facing market facts were unreadable for section ${s.id} — the section's own note is used: ${(e as Error).message}`)
+    }
+  }
   let email: ComposedSectionEmail
   try {
     email = composeSectionEmail({
@@ -1148,6 +1965,7 @@ async function sendSectionEmail(
         : null,
       note:            bodyNote,
       presentationType: ctx.presentationType,
+      sellerPrep:      readSellerPrepBody(s.body),
     })
   } catch (e) {
     // The composer REFUSED (a price amount survived redaction). Recorded on the
@@ -1186,6 +2004,17 @@ async function sendSectionEmail(
         reel_source:     reel.state === "ready" ? reel.source : null,
       },
     })
+    // W157-35 (lane 157D): A DELIVERY IS RECORDED BY THE DOOR THAT DELIVERS — once the provider ACCEPTED, every stored artifact
+    // the granted body links is recorded as delivered to this contact (idempotent per version + recipient + channel).
+    if (res.success && res.messageId) {
+      try {
+        const { recordArtifactDeliveriesInSentBody } = await import("@/lib/documents/artifact-producer")
+        const rec = await recordArtifactDeliveriesInSentBody(supabase as never, { brokerageId: s.brokerage_id, body: `${sharedHtml.text}\n${sharedText.text}`, channel: "email", recipient: `contact:${s.contact_id}`, providerMessageId: res.messageId, actorUserId: null, actorUserType: null, door: "email:section_drip" })
+        if (rec.skipped.length) console.error(`[section-drip] artifact delivery not recorded for section ${s.id}: ${rec.skipped.join("; ")}`)
+      } catch (e) {
+        console.error(`[section-drip] artifact delivery recorder unavailable for section ${s.id}: ${(e as Error).message}`)
+      }
+    }
     return {
       ok:        !!res.success,
       to,

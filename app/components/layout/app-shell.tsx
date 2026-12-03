@@ -8,7 +8,7 @@ import { logUserActivity } from '@/app/actions/workflows'
 import { Sidebar } from './sidebar'
 import { Header } from './header'
 import { MobileBottomNav } from './mobile-bottom-nav'
-import { getNavigationForRole, resolvePrimaryRole } from '@/app/config/navigation-config'
+import { getNavigationForRole, resolvePrimaryRole, scopeNavigation, OFFICE_ACCESS_HREF, type NavScope } from '@/app/config/navigation-config'
 import { Loader2, X } from 'lucide-react'
 import { PageContextAssistant } from '@/app/components/shared/page-context-assistant'
 import { CommandPalette } from '@/app/components/command-palette'
@@ -60,7 +60,7 @@ export function AppShell({ children }: AppShellProps) {
 
   // Fetch live badge counts — only after auth resolves and user has a session.
   // Refreshes on each navigation (revalidateOnFocus) and every 60 seconds.
-  const { data: badgeCounts } = useSWR<Partial<BadgeCounts>>(
+  const { data: badgeCounts } = useSWR<Partial<BadgeCounts> & { nav_scope?: NavScope | null }>(
     user ? '/api/dashboard/badge-counts' : null,
     badgeFetcher,
     { refreshInterval: 60_000, revalidateOnFocus: true }
@@ -184,7 +184,13 @@ export function AppShell({ children }: AppShellProps) {
   // getNavigationForRole now merges them in a fixed precedence.
   const heldRoles: UserContext['roles'] =
     userContext?.roles?.length ? userContext.roles : (['agent'] as UserContext['roles'])
-  const navigation = getNavigationForRole(heldRoles)
+  // ONE navigation definition, narrowed to the RECORDED office scope (wave 158, lane 158K — owner: "owners should be tenant
+  // wide and brokers should be per location"). Until the server has answered, the all-office items stay hidden (fail
+  // closed); a narrowed roster admin reads WHY (scopeNotice) and where the tenant owner grants all-office access.
+  const { navigation, notice: scopeNotice } = scopeNavigation(
+    getNavigationForRole(heldRoles),
+    badgeCounts ? (badgeCounts.nav_scope ?? null) : { kind: 'unknown', narrowed: true, silent: true },
+  )
   // Where a surface genuinely needs ONE role name, it comes from the shared
   // precedence — never from heldRoles[0], which is unordered.
   const primaryRole = resolvePrimaryRole(heldRoles)
@@ -220,6 +226,14 @@ export function AppShell({ children }: AppShellProps) {
           {/* ToS re-acceptance gate — visible only when the signed-in user's
               acceptance is behind the current platform_settings.tos_version. */}
           <TosReacceptanceBanner />
+          {scopeNotice && (
+            <p role="status" data-testid="office-scope-notice" className="border-b border-border bg-muted px-4 py-2 text-sm text-foreground">
+              {scopeNotice}{' '}
+              <a href={OFFICE_ACCESS_HREF} className="inline-flex min-h-touch items-center font-medium text-primary underline underline-offset-2">
+                Offices and access
+              </a>
+            </p>
+          )}
 
           <main className="flex-1 overflow-auto pb-20 lg:pb-0 bg-white">
             <div className="h-full">{children}</div>

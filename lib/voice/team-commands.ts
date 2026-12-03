@@ -418,7 +418,7 @@ async function routeTeamCommand(
       if (!resolved.contactId) return { ok: false, spoken: resolved.spoken ?? "Who's the search for? Give me the buyer's name." }
       const query = String(params.query ?? params.search ?? params.criteria ?? params.naturalLanguageQuery ?? "").trim()
       if (query.length < 5) return { ok: false, spoken: "What are they looking for? Tell me beds, baths, price range, and the area." }
-      const { searchPropertiesCore } = await import("@/lib/buyer-search")
+      const { searchPropertiesCore } = await import("@/lib/buyer-search/search-engine")
       const r: any = await searchPropertiesCore({ contactId: resolved.contactId, naturalLanguageQuery: query, options: { limit: 5, logSignals: true } })
       if (!r.success) return { ok: false, spoken: "I couldn't run that search — try rephrasing the criteria." }
       const results: any[] = r.results ?? []

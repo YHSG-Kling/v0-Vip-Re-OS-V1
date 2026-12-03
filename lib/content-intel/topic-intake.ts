@@ -256,6 +256,8 @@ const KIND_WINDOWS: Readonly<Record<string, { expiresDays: number; maxSourceAgeD
   apify_social: { expiresDays: 14, maxSourceAgeDays: 90 },
   manual_link: { expiresDays: 30, maxSourceAgeDays: 365 },
   own_observation: { expiresDays: 30, maxSourceAgeDays: 365 },
+  // wave 157 (157K): a measured own winner is refreshed while the idea is still warm — the baseline window is 28 days.
+  own_content_winner: { expiresDays: 14, maxSourceAgeDays: 45 },
   // wave 154 (154G1) — the producers routed onto the intake keep the TTL they already wrote (cited at each caller).
   news_article: { expiresDays: 21, maxSourceAgeDays: 120 },          // content-intel-rss (21 d)
   web_research: { expiresDays: 14, maxSourceAgeDays: 120 },          // content-intel-exa (14 d)
@@ -279,15 +281,18 @@ const DEFAULT_WINDOW = { expiresDays: 21, maxSourceAgeDays: 365 }
  * start a Refurbish (local facts, look-alike briefs, citations, manual notes, internal theme intelligence).
  * "competitor_watch" still needs the trigger's own watchlist authorization — the mapping grants nothing.
  */
-const REFURBISH_TRIGGER_BY_TOPIC_SOURCE: Readonly<Record<string, "google_trend" | "public_chatter" | "competitor_watch" | "own_underperformer" | "first_party_question">> = Object.freeze({
+const REFURBISH_TRIGGER_BY_TOPIC_SOURCE: Readonly<Record<string, "google_trend" | "public_chatter" | "competitor_watch" | "own_underperformer" | "first_party_question" | "own_winner">> = Object.freeze({
   google_trends: "google_trend", search_demand_search_console: "google_trend", search_demand_first_party: "google_trend", search_demand_keyword_intel: "google_trend",
   community_post: "public_chatter", facebook_group_question: "public_chatter", reddit_thread: "public_chatter", apify_social: "public_chatter", brand_listening: "public_chatter",
   meta_ad_creative: "competitor_watch", competitor_ad: "competitor_watch", competitor_post: "competitor_watch", refurbish_competitor_post: "competitor_watch",
   own_content_outcome: "own_underperformer",
+  // WAVE 157 (lane 157K, ratified D05): a MEASURED winner of the tenant's own content (lib/repurpose/refurbish-run.ts
+  // produceOwnContentWinnerTopics) starts an ORIGINAL refresh — the verdict re-checks the measurement (refurbishTriggerVerdict).
+  own_content_winner: "own_winner",
   // A repeated first-party question (the website / portal question loop) starts content from the tenant's OWN evidence (wave 155, lane 155K).
   website_question: "first_party_question",
 })
-export function refurbishTriggerKindForTopicSource(kind: string | null | undefined): "google_trend" | "public_chatter" | "competitor_watch" | "own_underperformer" | "first_party_question" | null {
+export function refurbishTriggerKindForTopicSource(kind: string | null | undefined): "google_trend" | "public_chatter" | "competitor_watch" | "own_underperformer" | "first_party_question" | "own_winner" | null {
   return kind && Object.prototype.hasOwnProperty.call(REFURBISH_TRIGGER_BY_TOPIC_SOURCE, kind) ? REFURBISH_TRIGGER_BY_TOPIC_SOURCE[kind] : null
 }
 function topicWindowFor(kind: string): { expiresDays: number; maxSourceAgeDays: number } { return KIND_WINDOWS[kind] ?? DEFAULT_WINDOW }
@@ -356,8 +361,9 @@ const INSTRUCTION_RE = /\b(?:ignore (?:all |any |your |the )?(?:previous |prior 
 /** A POPULARITY claim (not a market fact: "premiums are rising" is a fact to verify, "everyone is asking" is popularity). */
 const POPULARITY_CLAIM_RE = /\b(?:trending|going viral|viral|everyone(?:'s| is) (?:asking|talking)|hot(?:test)? topic|rising trend|(?:interest|searches|search interest|search demand|questions|buzz|chatter|popularity|attention)\s+(?:is |are |has |have )?(?:been )?(?:rising|surging|spiking|soaring|exploding|growing fast|up \d+%?))/i
 const BREAKING_RE = /\b(?:breaking(?: news)?|just in|just announced|happening now|developing story)\b/i
-/** How old a source may be and still be called breaking (a policy line: two days). */
-const BREAKING_MAX_AGE_MS = 2 * DAY_MS
+/** How old a source may be and still be called breaking (a policy line: two days). Exported (wave 157, 157H) so the external-activity
+ *  freshness label (lib/intent/external-activity.ts) reads the SAME line — one policy, never a second number. */
+export const BREAKING_MAX_AGE_MS = 2 * DAY_MS
 
 /** PURE — the H2 screen beyond the R9 gate: null = passes, else the refusal. */
 function trendIntegrityProblem(idea: TopicIdea, title: string, nowMs: number): TopicIntakeRefusal | null {

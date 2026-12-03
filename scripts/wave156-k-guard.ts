@@ -201,7 +201,10 @@ async function sectionB() {
   section("§B recruiting intake — a suspended seat is never re-filed as a prospect")
   let act: any
   try { act = await load("app/recruiting/[brokerageSlug]/actions.ts") } catch (e) { check("the public recruiting action loads", false, (e as Error).message); return }
-  const submit = (email: string, first = "Pat", last = "Doe") => drive(() => act.submitRecruitInquiry({ brokerageSlug: "alpha", firstName: first, lastName: last, email }))
+  // Wave 158 (158J second follow-up): the recruiting door requires the applicant's ticked follow-up box (the ONE consent component,
+  // door web_form). Every applicant here ticks it, so these checks still judge only the intake verdict they were written for.
+  const consent = { c15: true, version: "c15:2026-11-01", door: "web_form", rendered_brand: "Alpha", service_delivery: true, marketing: { email: false, sms: false, voice: false, direct_mail: false }, offered: [] }
+  const submit = (email: string, first = "Pat", last = "Doe") => drive(() => act.submitRecruitInquiry({ brokerageSlug: "alpha", firstName: first, lastName: last, email, consent }))
   const rowsFor = (m: MemClient, email: string) => T(m, "recruits").filter((r) => String(r.email).toLowerCase() === email.toLowerCase())
 
   let m = intakeWorld()

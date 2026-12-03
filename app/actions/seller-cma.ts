@@ -4,9 +4,7 @@ import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { scoreAllComps } from "@/lib/cma/ai-cma-engine"
 import { generatePricePrediction } from "@/lib/pricing/predictive-pricing"
-import { resolveAgreedCommission } from "@/lib/offers/net-sheet-calc"
-import { deriveNetSheetClosingCostSection } from "@/lib/offers/seller-closing-costs"
-import { sellerNetScenario, scenarioPrice } from "@/lib/calculators/engine"
+import { buildSellerNetOptions, resolveSellerCommissionTerm, signedCommissionFromAgreement, sellerNetPricePoints, EXECUTED_AGREEMENT_COLUMNS, type SettlementKnownInput, type SellerNetLineKey } from "@/lib/offers/net-sheet-calc"
 import { resolveAgentId } from "@/lib/kernel/agent-identity"
 import { requireAuth } from "@/lib/kernel/api-auth"
 import { isValidUUID } from "@/lib/validations"
@@ -32,6 +30,8 @@ export interface NetSheetPageData {
   latestNetSheet: NetSheetCalc | null
   agreement: ListingAgreement | null
   recommendedPrice: number | null
+  /** WAVE 158 (158F follow-up): the latest CMA's own low / recommended / high — the price points when present (sellerNetPricePoints). */
+  cmaRange: { low: number | null; mid: number | null; high: number | null } | null
 }
 
 interface CMAReport {
@@ -112,13 +112,34 @@ interface CompRiskFlag {
   is_resolved: boolean
 }
 
+/**
+ * WAVE 158 (158E follow-up 3): what the seller did to the home, as THE ONE READ returns it (lib/cma/seller-upgrades.ts
+ * readSellerIntakeFacts — the listing's recorded upgrades AND the seller's intake answers, de-duplicated, tenant-pinned), so this
+ * tab, the deck, the CMA, the chapters and the printed kit cannot disagree. `source` says who said it, through which door and
+ * when. TOMBSTONE: `roi_estimate` / `status` / `listing_id` are gone from this view — the one read carries no "% ROI" (an update
+ * is valued only with appraiser-supported evidence, CLAUDE.md §5), and only completed / approved upgrades are facts.
+ */
 interface PropertyUpgrade {
   id: string
-  listing_id: string | null
   upgrade_description: string
   estimated_cost: number | null
-  roi_estimate: number | null
-  status: string
+  completed_on: string | null
+  source: string | null
+}
+
+/** The one read's upgrades in this view's shape. Not exported (a "use server" file's exports are endpoints). */
+async function readUpgradesThroughTheOneRead(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  p: { brokerageId: string; listingId: string | null; contactId: string | null },
+): Promise<{ upgrades: PropertyUpgrade[]; unreadable: string[] }> {
+  if (!p.listingId && !p.contactId) return { upgrades: [], unreadable: [] }
+  const { readSellerIntakeFacts } = await import("@/lib/cma/seller-upgrades")
+  // The SESSION client (RLS applies) — the one read pins brokerage_id itself on every store.
+  const facts = await readSellerIntakeFacts(p, supabase as unknown as Parameters<typeof readSellerIntakeFacts>[1])
+  return {
+    upgrades: facts.upgrades.map((u, i) => ({ id: `${i}:${u.description}`, upgrade_description: u.description, estimated_cost: u.estimatedCost ?? null, completed_on: u.completedOn ?? null, source: u.source ?? null })),
+    unreadable: facts.unreadable,
+  }
 }
 
 interface ListingAgreement {
@@ -132,6 +153,8 @@ interface ListingAgreement {
   has_commission_adjustment: boolean | null
   adjustment_type: string | null
   adjustment_value: number | null
+  /** The UNIT of adjustment_value ('percent' | 'flat'). Read with the value everywhere: a concession whose unit was not selected cannot be priced, and the net-sheet tab would print the full commission beside its own "Adjustment applies" badge (PR #52 review, 2026-12-03). */
+  adjustment_value_type: string | null
   adjustment_notes: string | null
   esign_status: string | null
   fully_executed_at: string | null
@@ -201,7 +224,7 @@ interface NetSheetCalc {
 export async function loadCMAPageData(listingId: string): Promise<CMAPageData> {
   const supabase = await createClient()
 
-  const [cmaRes, upgradesRes, agreementRes] = await Promise.all([
+  const [cmaRes, agreementRes] = await Promise.all([
     supabase
       .from("cma_reports")
       .select("*")
@@ -210,14 +233,9 @@ export async function loadCMAPageData(listingId: string): Promise<CMAPageData> {
       .limit(1)
       .maybeSingle(),
     supabase
-      .from("property_upgrades")
-      .select("*")
-      .eq("listing_id", listingId)
-      .order("created_at", { ascending: false }),
-    supabase
       .from("listing_agreements")
       .select(
-        "id, listing_commission_rate, buyer_commission_rate, total_commission_rate, commission_is_flat_fee, commission_flat_amount, seller_transaction_fee, has_commission_adjustment, adjustment_type, adjustment_value, adjustment_notes, esign_status, fully_executed_at"
+        "id, listing_commission_rate, buyer_commission_rate, total_commission_rate, commission_is_flat_fee, commission_flat_amount, seller_transaction_fee, has_commission_adjustment, adjustment_type, adjustment_value, adjustment_value_type, adjustment_notes, esign_status, fully_executed_at"
       )
       .eq("listing_id", listingId)
       .order("created_at", { ascending: false })
@@ -226,6 +244,14 @@ export async function loadCMAPageData(listingId: string): Promise<CMAPageData> {
   ])
 
   const cmaRow = cmaRes.data
+  // THE ONE READ of the seller's facts (wave 158, 158E follow-up 3), tenant from the SESSION.
+  let propertyUpgrades: PropertyUpgrade[] = []
+  const auth = await requireAuth(supabase)
+  if (auth.ok) {
+    const read = await readUpgradesThroughTheOneRead(supabase, { brokerageId: auth.brokerageId, listingId, contactId: (cmaRow?.contact_id as string | null | undefined) ?? null })
+    for (const u of read.unreadable) console.error(`[loadCMAPageData] seller facts for listing ${listingId} unreadable: ${u}`)
+    propertyUpgrades = read.upgrades
+  }
   let comparables: CMAComparable[] = []
   let compScores: Record<string, AICompScore> = {}
   let riskFlags: CompRiskFlag[] = []
@@ -276,7 +302,7 @@ export async function loadCMAPageData(listingId: string): Promise<CMAPageData> {
     comparables,
     compScores,
     riskFlags,
-    propertyUpgrades: upgradesRes.data ?? [],
+    propertyUpgrades,
     agreement: agreementRes.data ?? null,
   }
 }
@@ -341,7 +367,7 @@ export async function loadCMAReportById(cmaId: string): Promise<
   // parent's id. propertyUpgrades and listing_agreements are keyed by listing_id
   // and a prep CMA has none; those two are simply absent then, not guessed.
   const listingId: string | null = report.listing_id ?? null
-  const [compsRes, scoresRes, flagsRes, upgradesRes, agreementRes] = await Promise.all([
+  const [compsRes, scoresRes, flagsRes, upgradesRead, agreementRes] = await Promise.all([
     supabase
       .from("cma_comparables")
       .select("*")
@@ -356,18 +382,14 @@ export async function loadCMAReportById(cmaId: string): Promise<
       .select("*")
       .eq("cma_id", report.id)
       .eq("is_resolved", false),
-    listingId
-      ? supabase
-          .from("property_upgrades")
-          .select("*")
-          .eq("listing_id", listingId)
-          .order("created_at", { ascending: false })
-      : Promise.resolve({ data: [] as PropertyUpgrade[], error: null }),
+    // THE ONE READ (wave 158, 158E follow-up 3): the listing's recorded upgrades AND the seller's intake, keyed by the GATED
+    // parent's listing / contact, tenant = the session's.
+    readUpgradesThroughTheOneRead(supabase, { brokerageId: auth.brokerageId, listingId, contactId: (report.contact_id as string | null | undefined) ?? null }),
     listingId
       ? supabase
           .from("listing_agreements")
           .select(
-            "id, listing_commission_rate, buyer_commission_rate, total_commission_rate, commission_is_flat_fee, commission_flat_amount, seller_transaction_fee, has_commission_adjustment, adjustment_type, adjustment_value, adjustment_notes, esign_status, fully_executed_at"
+            "id, listing_commission_rate, buyer_commission_rate, total_commission_rate, commission_is_flat_fee, commission_flat_amount, seller_transaction_fee, has_commission_adjustment, adjustment_type, adjustment_value, adjustment_value_type, adjustment_notes, esign_status, fully_executed_at"
           )
           .eq("listing_id", listingId)
           .order("created_at", { ascending: false })
@@ -379,7 +401,11 @@ export async function loadCMAReportById(cmaId: string): Promise<
   if (compsRes.error) throw new Error(`cma_comparables read refused: ${compsRes.error.message}`)
   if (scoresRes.error) throw new Error(`ai_comp_scores read refused: ${scoresRes.error.message}`)
   if (flagsRes.error) throw new Error(`comp_risk_flags read refused: ${flagsRes.error.message}`)
-  if (upgradesRes.error) throw new Error(`property_upgrades read refused: ${upgradesRes.error.message}`)
+  // A refused RECORDED-upgrades read still throws, as before; an unreadable intake (seller_intakes, m1241 — written, applied by
+  // the integrator) is logged, so this page does not go dark before the migration lands.
+  const recordedRefused = upgradesRead.unreadable.find((u) => u.startsWith("recorded upgrades:"))
+  if (recordedRefused) throw new Error(`property_upgrades read refused: ${recordedRefused}`)
+  for (const u of upgradesRead.unreadable) if (u !== recordedRefused) console.error(`[loadCMAReportById] ${u}`)
   if (agreementRes.error) throw new Error(`listing_agreements read refused: ${agreementRes.error.message}`)
 
   const comparables: CMAComparable[] = compsRes.data ?? []
@@ -409,7 +435,7 @@ export async function loadCMAReportById(cmaId: string): Promise<
       comparables,
       compScores,
       riskFlags,
-      propertyUpgrades: upgradesRes.data ?? [],
+      propertyUpgrades: upgradesRead.upgrades,
       agreement: agreementRes.data ?? null,
       cmaId: report.id as string,
       listingId,
@@ -431,7 +457,7 @@ export async function loadNetSheetPageData(listingId: string): Promise<NetSheetP
       .maybeSingle(),
     supabase
       .from("cma_reports")
-      .select("recommended_price")
+      .select("recommended_price, price_range_low, price_range_high")
       .eq("listing_id", listingId)
       .order("created_at", { ascending: false })
       .limit(1)
@@ -439,7 +465,7 @@ export async function loadNetSheetPageData(listingId: string): Promise<NetSheetP
     supabase
       .from("listing_agreements")
       .select(
-        "id, listing_commission_rate, buyer_commission_rate, total_commission_rate, commission_is_flat_fee, commission_flat_amount, seller_transaction_fee, has_commission_adjustment, adjustment_type, adjustment_value, adjustment_notes, esign_status, fully_executed_at"
+        "id, listing_commission_rate, buyer_commission_rate, total_commission_rate, commission_is_flat_fee, commission_flat_amount, seller_transaction_fee, has_commission_adjustment, adjustment_type, adjustment_value, adjustment_value_type, adjustment_notes, esign_status, fully_executed_at"
       )
       .eq("listing_id", listingId)
       .order("created_at", { ascending: false })
@@ -451,6 +477,7 @@ export async function loadNetSheetPageData(listingId: string): Promise<NetSheetP
     latestNetSheet: netSheetRes.data ?? null,
     agreement: agreementRes.data ?? null,
     recommendedPrice: cmaRes.data?.recommended_price ?? null,
+    cmaRange: cmaRes.data ? { low: (cmaRes.data as { price_range_low?: number | null }).price_range_low ?? null, mid: cmaRes.data.recommended_price ?? null, high: (cmaRes.data as { price_range_high?: number | null }).price_range_high ?? null } : null,
   }
 }
 
@@ -610,77 +637,68 @@ export async function saveNetSheet(params: {
   //   1. FLAT FEE ERASED. The tab charges a flat agreement fee as-is (buyer side
   //      zero). There was no field to send it, so a $4,995 flat fee reloaded as
   //      3% + 3% of the sale price. m289 adds the columns; the params carry it.
-  //   2. REGIONAL CLOSING COSTS DISCARDED. The tab defaults the closing-cost line
-  //      to deriveNetSheetClosingCostSection — itemized title fees and doc stamps
-  //      for the listing's state. It sends `undefined` when the agent hasn't typed
-  //      an override, and the flat 2% silently replaced the county-customary math.
-  //      Now derived here with the SAME helper, from the listing's own state.
-  //   3. COMMISSION GUESSED AT 3+3. When rates are absent the agreed commission is
-  //      resolved from the listing agreement through resolveAgreedCommission —
-  //      the same resolver the offers page and the cron runner already use —
-  //      instead of a house number that matches no agreement.
-  const { data: listingRow } = await svc
+  //   2. CLOSING COSTS. The flat 2% is gone; (158F follow-up) so is the regional band
+  //      midpoint that replaced it — a band is a reference range, never a cost line.
+  //   3. COMMISSION GUESSED AT 3+3. Gone; (158F follow-up) only an EXECUTED agreement
+  //      is a signed term — anything else the agent types is labelled an example.
+  // WAVE 158 (158F follow-up) — ONE PRODUCER. TOMBSTONE: sellerNetScenario at a "Quick Sale (−5%)" / "Premium (+5%)" multiplier,
+  // with the listing record's rate and an UNEXECUTED agreement read as the agreed commission, a regional band MIDPOINT priced as the
+  // closing cost, and `?? 0` for a payoff nobody gave. SURVIVOR: lib/offers/net-sheet-calc.ts:869 buildSellerNetOptions — the EXECUTED
+  // agreement on this listing, else the rate the agent typed LABELLED an example; closing costs only as the agent's quote (the band
+  // is a reference range, never added); a blank payoff stays NOT PROVIDED and the total says BEFORE it; the price points are the
+  // CMA's own low / recommended / high, else labelled illustrations of the typed price (sellerNetPricePoints).
+  const { data: listingRow, error: listingError } = await svc
     .from("listings")
-    .select("id, state, commission_rate")
+    .select("id, state")
     .eq("id", params.listingId)
     .eq("brokerage_id", profile.brokerage_id)
     .maybeSingle()
+  if (listingError) return { success: false, error: `The listing could not be read: ${listingError.message}` }
+  if (!listingRow) return { success: false, error: "That listing is not in your brokerage." }
 
-  const { data: agreement } = await svc
-    .from("listing_agreements")
-    .select("listing_commission_rate, buyer_commission_rate, total_commission_rate, commission_is_flat_fee, commission_flat_amount, has_commission_adjustment, adjustment_type, adjustment_value, adjustment_value_type")
-    .eq("listing_id", params.listingId)
-    .eq("brokerage_id", profile.brokerage_id)
-    .maybeSingle()
+  const [{ data: agreement, error: agreementError }, { data: cmaRow, error: cmaError }] = await Promise.all([
+    svc.from("listing_agreements").select(EXECUTED_AGREEMENT_COLUMNS)
+      .eq("listing_id", params.listingId).eq("brokerage_id", profile.brokerage_id)
+      .not("fully_executed_at", "is", null).order("fully_executed_at", { ascending: false }).limit(1).maybeSingle(),
+    svc.from("cma_reports").select("recommended_price, price_range_low, price_range_high")
+      .eq("listing_id", params.listingId).eq("brokerage_id", profile.brokerage_id).order("created_at", { ascending: false }).limit(1).maybeSingle(),
+  ])
+  if (agreementError) return { success: false, error: `The listing agreement could not be read: ${agreementError.message}` }
+  if (cmaError) return { success: false, error: `The CMA could not be read: ${cmaError.message}` }
 
-  // Commission: explicit caller values win (the agent may have edited them on the
-  // sheet); otherwise fall back to the agreement via the canonical resolver.
-  const agreed = resolveAgreedCommission({
-    agreement: agreement ?? null,
-    listingCommissionRatePercent: (listingRow?.commission_rate as number | null) ?? null,
-    referencePrice: params.salePrice,
+  const signed = signedCommissionFromAgreement(agreement as never, params.salePrice)
+  const exampleFlat = !signed && params.commissionIsFlatFee && params.commissionFlatAmount != null ? params.commissionFlatAmount : null
+  const commission = resolveSellerCommissionTerm({ signed, enteredPct: signed || exampleFlat != null ? null : params.listingCommissionRate ?? null, enteredAmount: exampleFlat })
+  const you = (name: string): SettlementKnownInput["source"] => ({ kind: "user_entered", name })
+  const known: Partial<Record<Exclude<SellerNetLineKey, "commission">, SettlementKnownInput>> = {}
+  const put = (k: Exclude<SellerNetLineKey, "commission">, v: number | undefined | null, name: string) => { if (typeof v === "number" && Number.isFinite(v)) known[k] = { amount: v, source: you(name) } }
+  put("closingCosts", params.closingCosts, "Title / settlement quote the agent entered")
+  put("mortgagePayoff", params.mortgagePayoffAmount ?? params.mortgageBalance, "Mortgage payoff the agent entered")
+  put("propertyTaxes", params.propertyTaxes, "Property-tax proration the agent entered")
+  put("hoa", params.hoaFees, "HOA dues the agent entered")
+  put("sellerCredits", params.sellerConcessions, "Seller concessions the agent entered")
+  put("repairCredits", params.repairCredits, "Repair credits the agent entered")
+  put("transactionFee", params.transactionFee, "Brokerage transaction fee")
+  if (!signed && typeof params.buyerCommissionRate === "number" && params.buyerCommissionRate > 0) put("buyerBrokerComp", Math.round(params.salePrice * params.buyerCommissionRate) / 100, `Buyer-broker compensation — ${params.buyerCommissionRate}%, an example the agent entered, not an agreed rate`)
+  const cma = cmaRow ? { low: (cmaRow as { price_range_low?: number | null }).price_range_low ?? null, mid: (cmaRow as { recommended_price?: number | null }).recommended_price ?? null, high: (cmaRow as { price_range_high?: number | null }).price_range_high ?? null } : null
+  const points = sellerNetPricePoints({ cma, typedPrice: params.salePrice })
+  const entered = { pricePoint: "target" as const, price: params.salePrice, source: "the price you entered", label: "The price you entered" }
+  const sheet = buildSellerNetOptions({
+    prices: [entered, ...points.filter((pt) => !(pt.basis === "typed_illustration" && pt.pricePoint === "target"))],
+    state: (listingRow.state as string | null) ?? null, commission, known,
   })
-
-  const isFlatFee = params.commissionIsFlatFee ?? agreed.isFlatFee
-  const flatAmount = params.commissionFlatAmount ?? agreed.flatAmount ?? null
-
-  // WAVE 156 (lane 156H, round 4) — ONE ENGINE. The totals below were a fourth seller-net calculation with its own fallbacks:
-  // a 2% closing cost when the state was unknown, and an explicit closing figure SCALED by the scenario factor ("a % of price
-  // in practice" — nobody's figure). TOMBSTONE — that arithmetic is removed; SURVIVOR: lib/calculators/engine.ts
-  // sellerNetScenario → runCalculator("seller_net_sheet"), the same engine the tab that shows this sheet now renders. The
-  // commission is the agent's figure, else the agreement / listing record via the resolver, else ASKED for (the resolver
-  // assumes no rate); closing costs are the agent's quote, else the reviewed regional convention for the listing's state,
-  // else ASKED for. An entered closing figure is fixed dollars at every scenario price.
-  const listingRate: number | null = isFlatFee ? 0 : params.listingCommissionRate ?? (agreed.missing ? null : agreed.rate * 100)
-  const buyerRate = isFlatFee ? 0 : params.buyerCommissionRate ?? 0
-  const listingState = (listingRow?.state as string | null) ?? null
-  const sheetAt = (name: string, price: number) => sellerNetScenario(name, {
-    salePrice: price,
-    listingCommissionPct: isFlatFee ? null : listingRate,
-    listingCommissionAmount: isFlatFee ? Number(flatAmount ?? 0) : null,
-    buyerBrokerCompPct: buyerRate || null,
-    closingCosts: params.closingCosts ?? deriveNetSheetClosingCostSection(price, listingState)?.midpoint ?? null,
-    mortgagePayoff: params.mortgagePayoffAmount ?? params.mortgageBalance ?? 0,
-    propertyTaxes: params.propertyTaxes, hoaFees: params.hoaFees, repairCredits: params.repairCredits,
-    sellerConcessions: params.sellerConcessions, transactionFee: params.transactionFee,
-  }, { audience: "internal", closingCostsEstimate: params.closingCosts == null })
-
-  const primary = sheetAt("Recommended", params.salePrice)
-  if (primary.netProceeds == null || primary.totalCosts == null) {
-    return { success: false, error: primary.missing.join("; ") || "The net sheet is missing a figure." }
-  }
-  const closingCosts = primary.breakdown.closingCosts
-  const totalCosts = primary.totalCosts
-  const netProceeds = primary.netProceeds
-  const SCENARIO_OFFSET_PCT = 5
-  const scenarios = [
-    { name: "Recommended", salePrice: params.salePrice, netProceeds },
-    ...([["Quick Sale", -SCENARIO_OFFSET_PCT], ["Premium", SCENARIO_OFFSET_PCT]] as const).map(([label, pct]) => {
-      const price = scenarioPrice(params.salePrice, pct)
-      const sc = sheetAt(label, price)
-      return { name: `${label} (${pct > 0 ? "+" : ""}${pct}%)`, salePrice: price, netProceeds: sc.netProceeds == null ? null : Math.round(sc.netProceeds) }
-    }),
-  ]
+  const primary = sheet.options[0]
+  if (!primary) return { success: false, error: "Enter a sale price above $0." }
+  const isFlatFee = commission.basis !== "not_provided" && commission.flatAmount != null
+  const flatAmount = isFlatFee ? (commission as { flatAmount: number | null }).flatAmount : null
+  const listingRate: number | null = commission.basis !== "not_provided" ? commission.ratePct : null
+  const buyerRate: number | null = !signed && typeof params.buyerCommissionRate === "number" ? params.buyerCommissionRate : null
+  const closingCosts = primary.lines.find((l) => l.key === "closingCosts")
+  const totalCosts = primary.providedDeductions
+  const netProceeds = primary.proceedsBeforeMissing
+  const scenarios = sheet.options.map((o) => ({ name: o.priceLabel, salePrice: o.price, netProceeds: o.proceedsBeforeMissing, proceedsLabel: o.proceedsLabel, notProvided: o.missing, priceSource: o.priceSource }))
+  const payoffFigure = primary.lines.find((l) => l.key === "mortgagePayoff")?.figure
+  const amountOf = (k: SellerNetLineKey) => { const f = primary.lines.find((l) => l.key === k)?.figure; return f && f.status === "provided" ? f.amount : null }
 
   const expires = new Date()
   expires.setDate(expires.getDate() + 90)
@@ -695,18 +713,19 @@ export async function saveNetSheet(params: {
       contact_id: params.contactId,
       agent_id: agentId,
       sale_price: params.salePrice,
-      listing_commission_rate: listingRate ?? 0,
+      // WAVE 158 (158F follow-up): a figure nobody provided is stored as NULL, never as 0 (a stored 0 reads back as "none").
+      listing_commission_rate: listingRate,
       buyer_commission_rate: buyerRate,
       commission_is_flat_fee: isFlatFee,
-      commission_flat_amount: isFlatFee ? flatAmount : null,
-      closing_costs: closingCosts,
-      transaction_fee: params.transactionFee ?? 0,
-      mortgage_balance: params.mortgageBalance ?? 0,
-      mortgage_payoff_amount: params.mortgagePayoffAmount ?? params.mortgageBalance ?? 0,
-      property_taxes: params.propertyTaxes ?? 0,
-      hoa_fees: params.hoaFees ?? 0,
-      repair_credits: params.repairCredits ?? 0,
-      seller_concessions: params.sellerConcessions ?? 0,
+      commission_flat_amount: flatAmount,
+      closing_costs: closingCosts && closingCosts.figure.status === "provided" ? closingCosts.figure.amount : null,
+      transaction_fee: amountOf("transactionFee"),
+      mortgage_balance: params.mortgageBalance ?? null,
+      mortgage_payoff_amount: payoffFigure && payoffFigure.status === "provided" ? payoffFigure.amount : null,
+      property_taxes: amountOf("propertyTaxes"),
+      hoa_fees: amountOf("hoa"),
+      repair_credits: amountOf("repairCredits"),
+      seller_concessions: amountOf("sellerCredits"),
       gross_proceeds: params.salePrice,
       total_costs: totalCosts,
       net_proceeds: netProceeds,

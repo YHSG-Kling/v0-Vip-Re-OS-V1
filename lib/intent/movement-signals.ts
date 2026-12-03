@@ -49,12 +49,18 @@ import type { IntentKind } from "@/lib/enrichment/intent-signal-sources"
 import type { ObservedIntentSignal } from "@/lib/enrichment/intent-signal-sources"
 import type { LifeChangeKind, LifeChangeSignal } from "@/lib/ai-isa/followup-arbiter"
 import { canonicalPartyFor } from "@/lib/contact-promotion/lead-domain-boundary"
-import { protectedClassReasonFor } from "@/lib/lead-governance/protected-class-signals"
+import { protectedClassReasonFor, protectedClassSegmentationIn } from "@/lib/lead-governance/protected-class-signals"
+// WAVE 158 (158B): THE one public-statement reader (pure; its only import is a type) — the evidence classifier reads every
+// statement through it, never a second reader.
+import { readPublicStatement, type PublicStatement } from "@/lib/acquisition-plays/public-statement"
+import type { PermitPropertySignal } from "@/lib/external/permit-signals"
+import type { TopicIdea, intakeTopicIdeas } from "@/lib/content-intel/topic-intake"
 import { LEAD_DESK_USER_TYPES } from "@/lib/auth/lead-visibility"
 import { canonicalLifeEventType, normalizeLifeEvent, LIFE_EVENT_TYPES, LIFE_EVENT_VOCAB, type LifeEventType } from "@/lib/enrichment/life-event-vocabulary"
 import {
   CONTEXT_RELEVANCE, COST_CLASSES, EPISTEMIC_RANK, INTIMATE_RELEVANCE, MOVEMENT_RELEVANCE, NEIGHBOURLY_HELPERS, RESEARCH_STRATEGIES,
-  movementSource, movementSourceKeyForIntentSource,
+  movementSource, movementSourceKeyForIntentSource, sourceAuthorizationProblem, sourceNeverAuthorizable, sourceVisibilityAtCapture, SOURCE_AUTHORIZATION_REQUIRED,
+  type SourceAuthorization, type SourceAuthorizationActor,
   type EpistemicClass, type MovementRelevance, type MovementSourceKind, type NeighbourlyHelper, type ResearchStrategy,
 } from "@/lib/intent/movement-source-registry"
 
@@ -169,6 +175,9 @@ export interface MovementSignalRecord extends Required<Pick<MovementSignalInput,
   knownDeadline: { kind: KnownDeadlineKind; at: string } | null
   statedTimeline: string | null
   idempotencyKey: string
+  /** WAVE 158 (158B): set only when the C19 ceiling capped the evidence to `unknown` — the reference it came from, kept for the
+   *  envelope's provenance (never for confidence: a capped record still reads `unknown`). */
+  provenanceReference?: { kind: string; id: string; url: string | null; retrievedAt: string } | null
   /** Chosen by the manager / arbiter (decideMovementNextAction) — never by the source. */
   nextAction: null
   outcome: null
@@ -456,6 +465,15 @@ export function movementSignalFromSellerSignalRow(brokerageId: string, row: { id
   // C19: the issuer's dataset rides the record (the permit sweep stamps dataset_host / dataset_id on every row it files since 2026-08)
   // so the persistence chokepoint can cap it by the dataset's verification; a row that names no dataset is never verified.
   const datasetKey = issuer && typeof details.dataset_host === "string" && typeof details.dataset_id === "string" ? `${details.dataset_host}/${details.dataset_id}` : null
+  // WAVE 158 (158B, W158-03): a PERMIT on a person is the renovation reading ("renovated — send the property-prep guide"), NEVER
+  // "you are moving / selling": side unknown, intent the registry's own (no home_sale), and the identity is a verified match ONLY
+  // when the row's stated person link meets the threshold (lib/external/permit-signals.ts personPropertyLinkFor) — a row that
+  // states none (filed before wave 158) or one below it is identity `none`, which never rides automated outreach.
+  if (issuer && sourceKey === "pr_permit_activity") {
+    const link = details.person_link as { confidence?: unknown; threshold?: unknown } | undefined
+    const linked = !!link && typeof link.confidence === "number" && typeof link.threshold === "number" && link.confidence >= link.threshold
+    return buildMovementSignal({ brokerageId, subject, sourceKey, eventRelevance: "property_event", identity: linked ? "verified_match" : "none", capturedBy: "automation", observedAt: at, evidence, intents: ["property_engagement"], side: "unknown", propertyAddress: address, datasetKey })
+  }
   return buildMovementSignal({ brokerageId, subject, sourceKey, eventRelevance: relevance, identity: "verified_match", capturedBy: "automation", observedAt: at, evidence, intents: ["home_sale"], side: "seller", propertyAddress: address, datasetKey })
 }
 
@@ -899,7 +917,9 @@ function movementRowFor(r: MovementSignalRecord): Record<string, unknown> {
     property_address_key: s.type === "property" ? s.addressKey : null, property_address: r.propertyAddress, territory_key: s.type === "territory" ? s.territoryKey : null,
     source_key: r.sourceKey, source_kind: r.sourceKind, confidence: r.confidence, identity_match: r.identity, event_relevance: r.eventRelevance,
     intents: [...r.intents], side: r.side, evidence: r.evidence, observed_at: r.observedAt, captured_by: r.capturedBy, sensitivity: r.sensitivity,
-    protected_proxy: r.protectedProxy, targeting_prohibited: r.targetingProhibited, data_rights: r.dataRights, outreach: r.outreach, idempotency_key: r.idempotencyKey,
+    // WAVE 158 (158B): the typed envelope (scope, identity confidence, capture, permitted use, consent, geography, freshness,
+    // false-match risk, provenance, corrective controls) rides the record's own data_rights jsonb — no new column.
+    protected_proxy: r.protectedProxy, targeting_prohibited: r.targetingProhibited, data_rights: { ...r.dataRights, signal_scope: signalScopeOfSubject(s.type), envelope: signalEnvelopeFor(r) }, outreach: r.outreach, idempotency_key: r.idempotencyKey,
     // C20 (m919): the chronology columns ride LIFE-EVENT rows only (sequence / supersedes are set at persistence, from the
     // subject's earlier rows) — a non-life row names no m919 column at all.
     ...(r.lifeEvent ? { life_event: r.lifeEvent, event_at: r.eventAt } : {}),
@@ -1004,6 +1024,9 @@ export async function recordMovementSignal(svc: Svc, input: MovementSignalInput 
     // An unreadable m918 log keeps the dated CODE contract (it never upgrades anything) — and the record's ledger row SAYS so, so an
     // unread drift overlay never renders as "checked and fine".
     let datasetCeilingNote: { dataset_key: string | null; status: string; blind_spot: string } | null = null
+    // WAVE 158 (158B): a capped record loses its CONFIDENCE, never its PROVENANCE — the envelope keeps where it came from, so a
+    // dispute / correction / revoked source can still find and withdraw it (withdrawEvidenceDerivedSignals).
+    let cappedReference: MovementSignalRecord["provenanceReference"] = null
     if (DATASET_BACKED_SOURCES.has(built.record.sourceKey) && (built.record.confidence === "verified" || built.record.confidence === "reported")) {
       const { datasetCeilingWithObservations } = await import("@/lib/intent/dataset-verification")
       const ceiling = await datasetCeilingWithObservations(svc, built.record.datasetKey, nowAt)
@@ -1011,11 +1034,13 @@ export async function recordMovementSignal(svc: Svc, input: MovementSignalInput 
       if (ceiling.ceiling !== "verified") {
         if (INTIMATE_RELEVANCE.has(built.record.eventRelevance)) return { status: "refused", code: "dataset_unverified", reason: `${built.record.datasetKey ?? "no dataset named"} is ${ceiling.status} in the market registry — an intimate topic is never stored on unverified evidence (${ceiling.reason})` }
         const ev = built.record.evidence
+        if (ev.confidence === "verified" || ev.confidence === "reported") cappedReference = { kind: ev.reference.kind, id: ev.reference.id, url: ev.reference.url ?? null, retrievedAt: ev.reference.retrievedAt }
         built = buildMovementSignal({ ...fields, evidence: { confidence: "unknown", reason: `capped at unknown: dataset ${built.record.datasetKey ?? "(none named)"} is ${ceiling.status} in the market registry (C19) — ${ceiling.reason}`.slice(0, 600), summary: ev.summary, ...(ev.fields ? { fields: ev.fields } : {}) } })
         if (!built.ok) return { status: "refused", code: built.code, reason: built.reason }
       }
     }
-    const r: MovementSignalRecord = "idempotencyKey" in input ? { ...built.record, idempotencyKey: input.idempotencyKey } : built.record
+    const keyed: MovementSignalRecord = "idempotencyKey" in input ? { ...built.record, idempotencyKey: input.idempotencyKey } : built.record
+    const r: MovementSignalRecord = cappedReference ? { ...keyed, provenanceReference: cappedReference } : keyed
     // ── C20: THE CHRONOLOGY (m919). A life-event record takes its place in the subject's life-event history: the same event observed
     //    again keeps its sequence (another observation, never a second event); a new event continues the sequence and SUPERSEDES the
     //    latest earlier row of the same event or of an event its vocabulary entry supersedes. An unreadable history refuses (the next
@@ -1530,7 +1555,10 @@ export async function movementSignalsForArbiter(
       autonomy: a.autonomy ?? "unknown", paidResearchAffordable: a.paidResearchAffordable ?? null,
       priorResearch: priorResearchOf(ev.rows),
     })
-    const t = raised && dom && combo.band !== "none" && grounded.length > 0 ? lifeChangeTypeFor({ relevance: dom, side: grounded[0]?.side, intents: grounded[0]?.intents as IntentKind[], verified: grounded.some((r) => r.confidence === "verified") }) : null
+    // WAVE 158 (158B): the life change is NAMED by the evidence that raised the decision — never by whichever grounded row came first
+    // (a permit on the same person reads "renovated", property_engagement, and must not rename a raised sell decision).
+    const namer = grounded.find((r) => primaryIds.has(r.id)) ?? grounded[0]
+    const t = raised && dom && combo.band !== "none" && grounded.length > 0 ? lifeChangeTypeFor({ relevance: dom, side: namer?.side, intents: namer?.intents as IntentKind[], verified: grounded.some((r) => r.confidence === "verified") }) : null
     const newest = grounded.reduce((m, r) => Math.max(m, Date.parse(r.observed_at) || 0), 0)
     // WAVE 148 (148F, ruling 17): the signal says HOW GOOD its evidence is — the arbiter's life-event branch offers automated, event-
     // agnostic help only on grounded evidence with a confirmed identity (never a name-only match), and names the canonical event so
@@ -1734,4 +1762,592 @@ function agentFacingMovementSummary(r: { eventRelevance: MovementRelevance; evid
   if (r.eventRelevance === "life_stage") return "A life change may be under way for this person (their own disclosure or a public profile). Reach out personally about something useful — never about the change itself."
   const what = r.eventRelevance.replace(/_/g, " ")
   return `Early ${what} signs: ${r.evidence.summary}. ${movementEvidenceLabel(r.evidence)}.`
+}
+
+// ═══ WAVE 158 (lane 158B — decision W158-03) — PERMITS, PCS BULLETINS AND PUBLIC STATEMENTS AS TYPED EVIDENCE ════════════════════
+// Owner ruling, verbatim: "permits and pcs bulletins should be a persons signals." Executed as THREE typed kinds of evidence:
+//   market_or_topic_signal — no person; feeds the topic pool (campaign_orchestrator, through THE one topic intake);
+//   property_signal        — address / parcel evidence with provenance, on the property record (data_steward);
+//   person_signal          — ONLY (a) a property signal linked to a person the tenant already lawfully holds, by a stated match
+//                            method at or above a justified threshold (lib/external/permit-signals.ts PERSON_PROPERTY_LINK_*), or
+//                            (b) a first-person statement with exact attribution, source and timestamp.
+// A permit person signal means "renovated — send the property-prep guide", never "you are moving". A PCS person signal comes only
+// from the person's OWN disclosure — never from a base bulletin, a job, a rank or household demographics; private orders are never
+// sought, stored or inferred. "Unknown" is a valid answer and carries its reason. This module CLASSIFIES and REFERS: every behaviour
+// below is a typed referral to the manager that owns the send (`sends: false` on every referral) — nothing here sends.
+// The scope is not a second vocabulary: it is DERIVED from the C9 subject (territory → topic, property → property, a person → person).
+
+export const SIGNAL_SCOPES = Object.freeze(["market_or_topic_signal", "property_signal", "person_signal"] as const)
+export type SignalScope = (typeof SIGNAL_SCOPES)[number]
+
+/** PURE. The scope a C9 subject IS (the subject type already carries it — CLAUDE.md §6, one vocabulary).
+ * @proofSeam scripts/wave158-b-guard.ts calls signalScopeOfSubject directly on fixture inputs; production caller in this file: movementRowFor, signalEnvelopeFor. */
+export function signalScopeOfSubject(t: MovementSubject["type"]): SignalScope {
+  return t === "territory" ? "market_or_topic_signal" : t === "property" ? "property_signal" : "person_signal"
+}
+
+export type MarketingConsent = "granted" | "not_granted" | "unknown" | "not_applicable"
+export type GeoAccuracy = "unit" | "street_address" | "street" | "zip" | "city_or_area" | "unknown"
+export type FalseMatchRisk = "low" | "medium" | "high" | "not_applicable"
+
+/** The corrective controls every signal carries, and what each does (withdrawEvidenceDerivedSignals below). */
+export const SIGNAL_CORRECTIVE_CONTROLS = Object.freeze(["dispute", "correct", "revoke_source"] as const)
+export type SignalCorrectiveControl = (typeof SIGNAL_CORRECTIVE_CONTROLS)[number]
+
+/** How long each kind of evidence stays current (days). A statement's 90 is lib/acquisition-plays/contract.ts's own window. */
+export const SIGNAL_FRESHNESS_DAYS = Object.freeze({ first_person_statement: 90, permit_record: 180, paper_record: 365, base_bulletin: 60, market_data: 45 } as const)
+
+/** THE TYPED RECORD every signal carries (stored in movement_signals.data_rights.envelope; returned by the classifier). */
+export interface SignalEnvelope {
+  signal_scope: SignalScope
+  identity_confidence: { match: IdentityMatch; method: string; confidence: number | null; threshold: number | null }
+  capture_method: { by: "automation" | "staff" | "person"; channel: string }
+  permitted_use: string
+  marketing_consent: MarketingConsent
+  geographic_accuracy: GeoAccuracy
+  observed_at: string
+  fresh_until: string
+  false_match_risk: FalseMatchRisk
+  provenance: { source_key: string; reference: string | null; url: string | null; quote: string | null; retrieved_at: string | null; rights: string }
+  corrective_controls: readonly SignalCorrectiveControl[]
+  corrective_effect: string
+}
+
+const CORRECTIVE_EFFECT = "dispute / correct / revoke the source → every person signal derived from it is withdrawn (outcome false_positive, or opted_out for a revoked source), its person attachment is removed, and any pending touch it caused is cancelled"
+
+const isoPlusDays = (iso: string, days: number): string => new Date((Date.parse(iso) || 0) + days * DAY_MS).toISOString()
+
+/** PURE. The envelope of a built C9 record (movementRowFor stamps it). Consent is never asserted here — a person record says
+ *  only what the outreach posture requires; the send path's own consent gate decides. */
+function signalEnvelopeFor(r: MovementSignalRecord): SignalEnvelope {
+  const scope = signalScopeOfSubject(r.subject.type)
+  const ref = r.evidence.confidence === "verified" || r.evidence.confidence === "reported" ? r.evidence.reference : (r.provenanceReference ?? null)
+  const statement = r.sourceKind === "public_post" || (r.evidence.confidence === "reported" && r.evidence.reportedBy === "self")
+  const freshDays = statement ? SIGNAL_FRESHNESS_DAYS.first_person_statement : r.sourceKind === "property_public_record" ? SIGNAL_FRESHNESS_DAYS.permit_record : SIGNAL_FRESHNESS_DAYS.market_data
+  return {
+    signal_scope: scope,
+    identity_confidence: { match: r.identity, method: r.identity === "record_key" ? "the person's own action on our surfaces" : r.identity === "verified_match" ? "a stated link at or above its threshold" : r.identity === "name_only" ? "name only — never automated outreach" : "no person link", confidence: null, threshold: null },
+    capture_method: { by: r.capturedBy, channel: r.sourceKey },
+    permitted_use: scope === "person_signal" ? (r.outreach === "none" ? "research only — no outreach" : `outreach ${r.outreach.replace(/_/g, " ")}`) : scope === "property_signal" ? "the property record only — never a person" : "topic pool only — never a person",
+    marketing_consent: scope === "person_signal" ? (r.outreach === "consent_gated" ? "unknown" : r.outreach === "none" ? "not_applicable" : "unknown") : "not_applicable",
+    geographic_accuracy: r.subject.type === "property" ? "street_address" : r.subject.type === "territory" ? (r.subject.territoryKey.startsWith("zip:") ? "zip" : "city_or_area") : r.propertyAddress ? "street_address" : "unknown",
+    observed_at: r.observedAt,
+    fresh_until: isoPlusDays(r.observedAt, freshDays),
+    false_match_risk: scope !== "person_signal" ? "not_applicable" : r.identity === "record_key" || r.identity === "verified_match" ? "low" : r.identity === "name_only" ? "high" : "high",
+    provenance: { source_key: r.sourceKey, reference: ref ? `${ref.kind}:${ref.id}` : null, url: ref?.url ?? null, quote: ref && "quote" in ref ? (ref.quote ?? null) : null, retrieved_at: ref?.retrievedAt ?? null, rights: r.dataRights.collection },
+    corrective_controls: SIGNAL_CORRECTIVE_CONTROLS,
+    corrective_effect: CORRECTIVE_EFFECT,
+  }
+}
+
+// ── THE ONE CLASSIFIER and THE ONE PROMOTION RULE ───────────────────────────────────────────────────────────────────────────
+
+export type EvidenceSourceKind = "permit_record" | "paper_record" | "base_bulletin" | "market_data" | "public_post" | "portal_message" | "form_submission" | "inbound_message" | "group_post"
+
+export interface EvidenceObservation {
+  brokerageId: string
+  sourceKind: EvidenceSourceKind
+  /** The registry row the evidence came through (provenance), when there is one. */
+  sourceKey?: string | null
+  /** The record id / message id / URL — what a dispute or a revocation names. */
+  reference: string
+  sourceUrl?: string | null
+  /** login_gated / closed_group content is REFUSED (owner ruling: closed groups are never a source, in code). */
+  sourceAccess: "public" | "first_party" | "login_gated" | "closed_group"
+  rights: "public_record" | "licensed" | "public_read" | "first_party" | "unknown"
+  text?: string | null
+  observedAt: string
+  publishedAt?: string | null
+  address?: string | null
+  addressKey?: string | null
+  territoryKey?: string | null
+  area?: string | null
+  geo?: GeoAccuracy
+  /** A link to a person the tenant ALREADY holds (permit: personPropertyLinkFor; first-party channel: the person's own record). */
+  personLink?: { subject: { type: "contact" | "lead"; id: string }; method: string; confidence: number; threshold: number } | null
+  author?: { handle?: string | null; displayName?: string | null } | null
+  marketingConsent: MarketingConsent
+  sourceRevoked?: boolean
+  /** Any audience selection riding the observation — run through THE protected-class classifier (never weakened here). */
+  audience?: unknown
+  capturedBy: "automation" | "staff" | "person"
+  /** Micro-neighbourhood permit trend (market_data): counts in two equal windows, and the window length. */
+  trend?: { count: number; priorCount: number; windowDays: number; datasetKey: string } | null
+}
+
+export type EvidenceDisposition = "topic_pool" | "property_record" | "person_existing" | "promotion_path" | "raw_data_hold" | "refused" | "unknown"
+export type EvidenceBehaviour = "property_prep_guide" | "relocation_explainer" | "permit_trend_topic" | "qualified_person_review"
+
+/** A typed referral to the manager that OWNS the send. Never a send. */
+export interface EvidenceReferral {
+  behaviour: EvidenceBehaviour
+  manager: "listing_concierge" | "ai_isa" | "campaign_orchestrator"
+  via: "cross_manager_referral" | "topic_intake" | "promotion_path"
+  /** The MANAGER_COLLABORATIONS domain a cross_manager_referral rides (lib/kernel/manager-registry.ts). */
+  collabDomain: string | null
+  framing: string
+  consentRequired: boolean
+  sends: false
+}
+
+export interface EvidenceClassification {
+  scope: SignalScope | null
+  disposition: EvidenceDisposition
+  reasonCode: string
+  reason: string
+  envelope: SignalEnvelope | null
+  referral: EvidenceReferral | null
+  statement: PublicStatement | null
+}
+
+/** A micro-neighbourhood trend is a topic only with at least this many permits in the window AND more than the prior window. */
+export const PERMIT_TREND_MIN_COUNT = 5
+
+const PCS_TOPIC_RE = /\b(pcs\w*|permanent change of station|military (?:move|relocation)|base housing|on[- ]base|off[- ]base|bah\b|duty station)\b/i
+
+/**
+ * PURE. ONE classifier for every piece of evidence this lane sees. The ORDER is the rule: a refusal first (closed group, protected
+ * audience, revoked source), then unknown (rights / time unreadable), then the scope. An unverified candidate stays RawData; property
+ * and topic evidence stay in their own lanes; only a qualified first-person housing opportunity enters the promotion path
+ * (RawData → Raw Lead → dedup / enrich → AI ISA → Contact — lib/acquisition-plays/public-request.ts runPublicRequestPlay).
+ */
+export function classifyEvidenceSignal(obs: EvidenceObservation, now: Date): EvidenceClassification {
+  const out = (scope: SignalScope | null, disposition: EvidenceDisposition, reasonCode: string, reason: string, referral: EvidenceReferral | null = null, statement: PublicStatement | null = null, link: EvidenceObservation["personLink"] = null): EvidenceClassification => ({
+    scope, disposition, reasonCode, reason, referral, statement,
+    envelope: scope ? envelopeOfObservation(obs, scope, disposition === "person_existing" || disposition === "promotion_path" ? link : null, statement, referral) : null,
+  })
+  if (!obs || !obs.brokerageId) return out(null, "refused", "missing_tenant", "no verified tenant (the tenant comes from the session)")
+  if (obs.sourceAccess === "closed_group" || obs.sourceAccess === "login_gated") return out(null, "refused", "closed_or_login_gated_group", "a closed or login-gated group (a Facebook group, Nextdoor) is never a source — not as a person, not as a topic, not by automation")
+  const hits = obs.audience === undefined || obs.audience === null ? [] : protectedClassSegmentationIn(obs.audience)
+  if (hits.length > 0) return out(null, "refused", "protected_class_audience", `the audience selects people by a protected class or its proxy (${hits.join(", ")}) — refused, never weakened`)
+  if (obs.sourceRevoked) return out(null, "refused", "source_revoked", "the source was revoked — nothing derived from it is classified or kept")
+  if (obs.rights === "unknown") return out(null, "unknown", "rights_unknown", "the source's usage rights are not recorded — unknown is the answer until they are")
+  const observed = Date.parse(obs.observedAt)
+  if (!Number.isFinite(observed) || observed > now.getTime() + DAY_MS) return out(null, "unknown", "bad_observed_at", "the observation time is unreadable or in the future")
+  const dated = Date.parse(obs.publishedAt ?? "") || observed
+  const ageDays = (now.getTime() - dated) / DAY_MS
+
+  if (obs.sourceKind === "permit_record" || obs.sourceKind === "paper_record") {
+    if (!obs.addressKey) return out(null, "unknown", "no_address_no_identity", "a record with no readable address and no identity is about nobody we can name — unknown, with this reason")
+    const window = obs.sourceKind === "paper_record" ? SIGNAL_FRESHNESS_DAYS.paper_record : SIGNAL_FRESHNESS_DAYS.permit_record
+    const l = obs.personLink
+    if (!l) return out("property_signal", "property_record", "no_person_link", "an address fact with no person the tenant holds — the property record only")
+    if (!(l.confidence >= l.threshold)) return out("property_signal", "property_record", "link_below_threshold", `the person link (${l.method}, ${l.confidence}) is below its threshold ${l.threshold} — a false-match risk; the property record only`)
+    if (ageDays > window) return out("property_signal", "property_record", "stale_for_person", `the record is ${Math.round(ageDays)} days old (person window ${window}) — the property record keeps it; no person signal`)
+    if (obs.marketingConsent !== "granted") return out("person_signal", "person_existing", "person_signal_no_consent", "a person signal on a record the tenant holds — stored for the person, and NO touch: marketing consent is not granted", null, null, l)
+    const referral: EvidenceReferral = {
+      behaviour: "property_prep_guide", manager: l.subject.type === "contact" ? "listing_concierge" : "ai_isa", via: "cross_manager_referral", collabDomain: "seller_signal_education_routing",
+      framing: "Recent work was permitted at the home — offer the property-prep guide (protect the value of the renovation). Never say or imply that they are moving or selling.", consentRequired: true, sends: false,
+    }
+    return out("person_signal", "person_existing", "renovated_property_prep", "a permit linked to a person the tenant holds at or above the threshold, with marketing consent — the property-prep guide is referred to the manager that owns the send", referral, null, l)
+  }
+
+  if (obs.sourceKind === "base_bulletin") {
+    if (ageDays > SIGNAL_FRESHNESS_DAYS.base_bulletin) return out(null, "unknown", "stale_bulletin", `the bulletin is ${Math.round(ageDays)} days old (window ${SIGNAL_FRESHNESS_DAYS.base_bulletin}) — not a current topic`)
+    const referral: EvidenceReferral = { behaviour: "relocation_explainer", manager: "campaign_orchestrator", via: "topic_intake", collabDomain: null, framing: "A public bulletin about relocation season — a local relocation explainer for anyone moving here (neighbourhoods, commute, timeline). It names no one and selects no audience.", consentRequired: false, sends: false }
+    return out("market_or_topic_signal", "topic_pool", obs.personLink ? "bulletin_never_a_person" : "public_bulletin_topic", obs.personLink ? "a base bulletin never names a person's move — the offered person link is ignored; topic pool only" : "a public bulletin is a topic — never a person", referral)
+  }
+
+  if (obs.sourceKind === "market_data") {
+    const t = obs.trend
+    if (!t || !(t.count >= PERMIT_TREND_MIN_COUNT) || !(t.count > t.priorCount)) return out("market_or_topic_signal", "unknown", "no_measured_trend", `no measured rise (${t ? `${t.count} vs ${t.priorCount}` : "no counts"}; minimum ${PERMIT_TREND_MIN_COUNT}) — never a trend claim without a figure`)
+    if (ageDays > SIGNAL_FRESHNESS_DAYS.market_data) return out("market_or_topic_signal", "unknown", "stale_trend", "the trend window ended too long ago to be current")
+    const referral: EvidenceReferral = { behaviour: "permit_trend_topic", manager: "campaign_orchestrator", via: "topic_intake", collabDomain: null, framing: "A measured micro-neighbourhood permit trend — a newsletter topic and a local-market video topic. Counts only; no address, no owner.", consentRequired: false, sends: false }
+    return out("market_or_topic_signal", "topic_pool", "permit_trend_topic", `${t.count} permits in ${t.windowDays} days against ${t.priorCount} before — a measured local topic`, referral)
+  }
+
+  // ── statements: public posts, the person's own portal / form / inbound words, and a PUBLIC group post ──
+  const text = String(obs.text ?? "").trim()
+  if (text.length < 5) return out(null, "unknown", "no_text", "no statement text to read")
+  const st = readPublicStatement(text)
+  if (st.minorAuthor) return out(null, "refused", "minor_author", "the author says they are under 18 — never a person signal, never an outreach target", null, st)
+  const pcsTopic = PCS_TOPIC_RE.test(text)
+  const qualified = st.firstPerson && st.statesHousingNeed && !st.thirdParty && !st.institutionalVoice
+  if (!qualified) {
+    if (st.institutionalVoice || (pcsTopic && st.isQuestion)) {
+      const referral: EvidenceReferral = { behaviour: "relocation_explainer", manager: "campaign_orchestrator", via: "topic_intake", collabDomain: null, framing: "A public relocation question — answer it for everyone with a local relocation explainer. The asker is not a lead; no one is contacted.", consentRequired: false, sends: false }
+      return out("market_or_topic_signal", "topic_pool", st.institutionalVoice ? "institutional_statement_topic" : "public_relocation_question", st.institutionalVoice ? "an institution's statement (its 'we' is an office's) — a topic, never a person" : "a public relocation question that states no first-person housing need — a topic", referral, st)
+    }
+    return out(null, "raw_data_hold", "not_a_first_person_opportunity", "not a first-person housing opportunity (no own need in the author's own words) — an unverified candidate stays RawData", null, st)
+  }
+  // Exact attribution: the verbatim quote, a source and a timestamp — and an identity the statement itself carries.
+  const quote = st.quote && text.replace(/\s+/g, " ").includes(st.quote) ? st.quote : null
+  const firstParty = obs.sourceKind === "portal_message" || obs.sourceKind === "form_submission" || obs.sourceKind === "inbound_message"
+  const attributed = !!quote && !!obs.reference && Number.isFinite(dated) && (firstParty ? !!obs.personLink : !!(obs.author?.handle && obs.sourceUrl && obs.publishedAt))
+  if (!attributed) return out(null, "raw_data_hold", "attribution_incomplete", "a first-person statement without exact attribution (verbatim quote, source, timestamp and the author's own identity) stays RawData", null, st)
+  if (ageDays > SIGNAL_FRESHNESS_DAYS.first_person_statement) return out(null, "raw_data_hold", "stale_statement", `the statement is ${Math.round(ageDays)} days old (window ${SIGNAL_FRESHNESS_DAYS.first_person_statement}) — RawData, never a current person signal`, null, st)
+  if (obs.personLink) {
+    const referral: EvidenceReferral = { behaviour: "qualified_person_review", manager: "ai_isa", via: "cross_manager_referral", collabDomain: "public_records_seller_signals", framing: `They said it themselves: "${quote}" — the AI ISA decides whether and how to help, under consent.`, consentRequired: true, sends: false }
+    return out("person_signal", "person_existing", "first_person_existing", "a first-person statement by a person the tenant already holds — the AI ISA owns what follows", referral, st, obs.personLink)
+  }
+  const referral: EvidenceReferral = { behaviour: "qualified_person_review", manager: "ai_isa", via: "promotion_path", collabDomain: null, framing: `A qualified first-person housing opportunity in their own words ("${quote}") — RawData → Raw Lead → dedup / enrich → AI ISA → Contact.`, consentRequired: true, sends: false }
+  return out("person_signal", "promotion_path", "first_person_qualified", "a qualified first-person housing opportunity with exact attribution — enters the existing promotion path (never straight to a contact)", referral, st)
+}
+
+/** PURE. The envelope of an observation the classifier placed. */
+function envelopeOfObservation(obs: EvidenceObservation, scope: SignalScope, link: EvidenceObservation["personLink"], st: PublicStatement | null, referral: EvidenceReferral | null): SignalEnvelope {
+  const kindWindow = obs.sourceKind === "permit_record" ? SIGNAL_FRESHNESS_DAYS.permit_record : obs.sourceKind === "paper_record" ? SIGNAL_FRESHNESS_DAYS.paper_record
+    : obs.sourceKind === "base_bulletin" ? SIGNAL_FRESHNESS_DAYS.base_bulletin : obs.sourceKind === "market_data" ? SIGNAL_FRESHNESS_DAYS.market_data : SIGNAL_FRESHNESS_DAYS.first_person_statement
+  const at = new Date(Date.parse(obs.publishedAt ?? "") || Date.parse(obs.observedAt)).toISOString()
+  const person = scope === "person_signal"
+  return {
+    signal_scope: scope,
+    identity_confidence: link ? { match: "verified_match", method: link.method, confidence: link.confidence, threshold: link.threshold } : person && st ? { match: "record_key", method: "the author's own statement", confidence: null, threshold: null } : { match: "none", method: "no person", confidence: null, threshold: null },
+    capture_method: { by: obs.capturedBy, channel: obs.sourceKind },
+    permitted_use: referral ? `${referral.behaviour.replace(/_/g, " ")} via ${referral.manager} (${referral.via.replace(/_/g, " ")}) — a referral, never a send` : person ? "the person's record only — no touch" : scope === "property_signal" ? "the property record only — never a person" : "topic pool only — never a person",
+    marketing_consent: person ? obs.marketingConsent : "not_applicable",
+    geographic_accuracy: obs.geo ?? (obs.addressKey ? "street_address" : obs.territoryKey?.startsWith("zip:") ? "zip" : obs.territoryKey || obs.area ? "city_or_area" : "unknown"),
+    observed_at: at,
+    fresh_until: isoPlusDays(at, kindWindow),
+    false_match_risk: !person ? "not_applicable" : link ? (link.confidence >= link.threshold ? "low" : "high") : "low",
+    provenance: { source_key: obs.sourceKey ?? obs.sourceKind, reference: obs.reference, url: obs.sourceUrl ?? null, quote: st?.quote ?? null, retrieved_at: new Date(Date.parse(obs.observedAt)).toISOString(), rights: obs.rights },
+    corrective_controls: SIGNAL_CORRECTIVE_CONTROLS,
+    corrective_effect: CORRECTIVE_EFFECT,
+  }
+}
+
+/** PURE. The TopicIdea a topic referral files (THE one topic intake — lib/content-intel/topic-intake.ts intakeTopicIdeas). */
+function evidenceTopicIdea(obs: EvidenceObservation, c: EvidenceClassification, opts: { sourceId?: string | null } = {}): TopicIdea | null {
+  if (!c.referral || c.referral.via !== "topic_intake") return null
+  const area = obs.area ?? (obs.territoryKey ? obs.territoryKey.replace(/^[a-z]+:/, "") : "our area")
+  const geo = obs.territoryKey?.startsWith("zip:") ? { zip: obs.territoryKey.slice(4), label: area } : { label: area }
+  const base = { observedAt: obs.observedAt, publishedAt: obs.publishedAt ?? null, sourceUrl: obs.sourceUrl ?? null, geo, ...(opts.sourceId ? { sourceId: opts.sourceId } : {}) }
+  if (c.referral.behaviour === "permit_trend_topic" && obs.trend) {
+    return { ...base, sourceKind: "local_permit_trend", title: `Home renovation permits in ${area}: what the recent activity means for homeowners`, angle: "Counts of issued permits in two equal windows — no address, no owner.",
+      categories: ["market_update", "home_improvement"], evidence: { kind: "measured", metric: "issued_permits", value: obs.trend.count, unit: `permits_per_${obs.trend.windowDays}_days`, note: `prior window ${obs.trend.priorCount} (${obs.trend.datasetKey})` },
+      rights: obs.rights === "public_record" || obs.rights === "licensed" ? "public_citation" : obs.rights === "first_party" ? "first_party" : "public_read_reworded",
+      brief: { formats: ["newsletter", "local_market_video"] }, dedupKey: `permit_trend:${obs.territoryKey ?? area}:${obs.trend.windowDays}:${obs.observedAt.slice(0, 10)}` }
+  }
+  return { ...base, sourceKind: "local_relocation_question", title: `Moving to ${area}: neighborhoods, commute and a realistic housing timeline`, angle: "A local relocation explainer for anyone arriving — written for everyone, naming no one.",
+    categories: ["relocation", "neighborhood_guide"], evidence: { kind: "unknown", note: "a public question or bulletin — the topic, never its author" },
+    rights: obs.rights === "first_party" ? "first_party" : "public_read_reworded", brief: { formats: ["newsletter", "local_market_video"] }, dedupKey: `relocation_explainer:${area.toLowerCase()}` }
+}
+
+export interface EvidenceReferralDeps {
+  /** The canonical raise (lib/managers/cross-referral.ts raiseReferralDeduped) — injectable for a proof only. */
+  raise?: typeof import("@/lib/managers/cross-referral").raiseReferralDeduped
+  /** THE topic intake (lib/content-intel/topic-intake.ts intakeTopicIdeas), PASSED IN by the caller — never imported here: that
+   *  module's graph (themes, system source) would ride every page that reaches this one (the app import budget is full). */
+  intakeTopics?: typeof intakeTopicIdeas
+  /** The tenant's topic source row for these ideas (absent → the intake resolves the tenant's system source). */
+  topicSourceId?: string | null
+  now?: Date
+}
+
+/**
+ * A classification's referral, handed to the manager that owns the send — a cross_manager_referral on a DECLARED collaboration
+ * edge, or one idea through THE topic intake. The promotion path is the existing public-request play's (returned, never re-built
+ * here). Never sends; never throws.
+ */
+export async function referEvidenceSignal(svc: Svc, obs: EvidenceObservation, c: EvidenceClassification, deps: EvidenceReferralDeps = {}): Promise<{ status: "referred" | "topic_filed" | "promotion_path" | "nothing_to_refer" | "refused"; detail: string; signalId?: string | null }> {
+  try {
+    const r = c.referral
+    if (!r) return { status: "nothing_to_refer", detail: `${c.disposition}: ${c.reasonCode}` }
+    if (r.via === "promotion_path") return { status: "promotion_path", detail: "lib/acquisition-plays/public-request.ts runPublicRequestPlay owns the promotion (RawData → Raw Lead → dedup / enrich → AI ISA → Contact)" }
+    if (r.via === "topic_intake") {
+      const idea = evidenceTopicIdea(obs, c, { sourceId: deps.topicSourceId ?? null })
+      if (!idea) return { status: "refused", detail: "no topic idea could be built" }
+      const intake = deps.intakeTopics
+      if (!intake) return { status: "refused", detail: "no topic intake was passed — the caller wires lib/content-intel/topic-intake.ts intakeTopicIdeas (fail closed: nothing filed)" }
+      const res = await intake(svc, { brokerageId: obs.brokerageId, ideas: [idea], now: deps.now })
+      if (res.refused) return { status: "refused", detail: res.refused }
+      if (res.inserted + res.merged === 0) return { status: "refused", detail: res.excluded.map((x) => x.reason).join(", ") || res.errors.join("; ") || "not stored" }
+      return { status: "topic_filed", detail: `${res.inserted} new, ${res.merged} merged`, signalId: res.rows[0]?.id ?? null }
+    }
+    const link = obs.personLink
+    if (!link) return { status: "refused", detail: "a person referral without the person the tenant holds" }
+    // THE CANONICAL RAISE (lib/managers/cross-referral.ts raiseReferralDeduped — the hook emitters' idiom): validated against the
+    // declared collaboration, deduped over the bus ledger itself (the same evidence → the same manager → the same person, once per
+    // renag window), published by raiseCrossManagerReferral → publishManagerSignal. REFERRAL_EMITTERS hook entries (integrator's):
+    // markers collabDomain: "seller_signal_education_routing" / collabDomain: "public_records_seller_signals" in classifyEvidenceSignal.
+    const raise = deps.raise ?? (await import("@/lib/managers/cross-referral")).raiseReferralDeduped
+    const p = await raise({
+      brokerageId: obs.brokerageId, fromManager: "data_steward", toManager: r.manager, collabDomain: r.collabDomain,
+      ask: r.framing.slice(0, 400), entityType: link.subject.type, entityId: link.subject.id,
+      payload: { behaviour: r.behaviour, signal_scope: c.scope, envelope: c.envelope, consent_required: r.consentRequired, sends: false, contact_id: link.subject.type === "contact" ? link.subject.id : null },
+      dedupe: { evidence_ref: obs.reference, behaviour: r.behaviour, subject_id: link.subject.id },
+    } as never, svc as never)
+    if (!p.ok) return { status: "refused", detail: p.reason ?? "the referral was refused" }
+    if (p.skippedRecent) return { status: "nothing_to_refer", detail: `already referred within the renag window (${r.behaviour} → ${r.manager}, deduped over the bus ledger)` }
+    return { status: "referred", detail: `${r.behaviour} → ${r.manager} (${r.collabDomain})`, signalId: p.signalId ?? null }
+  } catch (e) {
+    return { status: "refused", detail: e instanceof Error ? e.message : String(e) }
+  }
+}
+
+/** PURE. The micro-neighbourhood permit trend for ONE area from the run's property signals (counts only — no address leaves). */
+export function permitTrendObservation(a: { brokerageId: string; territoryKey: string; area: string; signals: ReadonlyArray<Pick<PermitPropertySignal, "eventDate" | "kind" | "dataset">>; now: Date; windowDays?: number }): EvidenceObservation {
+  const w = a.windowDays ?? 30
+  const nowMs = a.now.getTime()
+  const permits = a.signals.filter((s) => s.kind === "permits" && s.eventDate)
+  const at = (s: { eventDate: string | null }) => Date.parse(String(s.eventDate))
+  const count = permits.filter((s) => nowMs - at(s) <= w * DAY_MS && at(s) <= nowMs).length
+  const priorCount = permits.filter((s) => nowMs - at(s) > w * DAY_MS && nowMs - at(s) <= 2 * w * DAY_MS).length
+  const dataset = permits[0]?.dataset
+  return {
+    brokerageId: a.brokerageId, sourceKind: "market_data", sourceKey: "pr_permit_activity", reference: `permit_trend:${a.territoryKey}:${a.now.toISOString().slice(0, 10)}`, sourceAccess: "public",
+    rights: dataset?.licenceClass ? "public_record" : "unknown", observedAt: a.now.toISOString(), territoryKey: a.territoryKey, area: a.area, marketingConsent: "not_applicable", capturedBy: "automation",
+    trend: { count, priorCount, windowDays: w, datasetKey: dataset?.key ?? "unknown" },
+  }
+}
+
+/** A permit as a PROPERTY signal on the C9 store (subject `property`, identity none, outreach none) — data_steward's record. */
+export async function recordPermitPropertySignals(svc: Svc, brokerageId: string, signals: readonly PermitPropertySignal[], deps: MovementDeps = {}): Promise<{ recorded: number; errors: string[] }> {
+  const out = { recorded: 0, errors: [] as string[] }
+  for (const s of signals) {
+    const at = s.eventDate && Number.isFinite(Date.parse(s.eventDate)) ? new Date(Date.parse(s.eventDate)).toISOString() : (deps.now ?? new Date()).toISOString()
+    const r = await recordMovementSignal(svc, {
+      brokerageId, subject: { type: "property", addressKey: s.addressKey, address: s.address }, sourceKey: s.kind === "code_violations" ? "pr_code_violation" : "pr_permit_activity",
+      eventRelevance: "property_event", identity: "none", capturedBy: "automation", observedAt: at, intents: ["property_engagement"], side: "unknown", datasetKey: s.dataset.key,
+      evidence: { confidence: "verified", reference: { kind: "permit_record", id: s.permitId ?? s.dedupeKey, retrievedAt: at }, summary: `${s.kind === "code_violations" ? "a code violation" : "a building permit"} recorded at the address (${s.dataset.label}) — an address fact, never a person` },
+    }, { ...deps, route: false })
+    if (r.status === "recorded" || r.status === "replayed") out.recorded += r.status === "recorded" ? 1 : 0
+    else out.errors.push(`${s.dedupeKey}: ${r.code} — ${r.reason}`.slice(0, 300))
+  }
+  return out
+}
+
+// ── CORRECTIVE CONTROLS: dispute / correct / revoke the source → withdraw what was derived, cancel what it caused ─────────────
+
+export interface EvidenceWithdrawal {
+  movementWithdrawn: number
+  sellerSignalsRemoved: number
+  touchesCancelled: number
+  /** Follow-up (158B): RawData rows a revoked source authorization produced, removed (counted). */
+  rawDataRemoved?: number
+  /** …and the ones already promoted to a Lead — kept (the Lead is the brokerage's), named here, never silently. */
+  promotedNotWithdrawn?: number
+  people: Array<{ type: "contact" | "lead"; id: string }>
+  errors: string[]
+}
+
+/**
+ * A person disputes a signal, staff corrects it, or the source is revoked: EVERY person signal derived from that evidence (the
+ * movement records whose evidence names it, the motivated_seller_signals person attachment that carries it) is withdrawn, and
+ * every pending touch it caused is cancelled (lib/ai-isa/followup-arbiter.ts supersedeFollowOnsForPerson, reason
+ * `evidence_withdrawn`). The property record is untouched — an address fact is not withdrawn because a person link was wrong.
+ * Tenant-pinned; every write counted; every refusal named; never throws.
+ */
+export async function withdrawEvidenceDerivedSignals(
+  svc: Svc,
+  a: { brokerageId: string; evidenceRef: string; control: SignalCorrectiveControl; reason: string; actor: { type: "user"; userId: string } | { type: "manager"; managerKey: string }; now?: Date },
+  deps: Pick<MovementDeps, "ledger"> & { supersede?: typeof import("@/lib/ai-isa/followup-arbiter").supersedeFollowOnsForPerson } = {},
+): Promise<EvidenceWithdrawal> {
+  const out: EvidenceWithdrawal = { movementWithdrawn: 0, sellerSignalsRemoved: 0, touchesCancelled: 0, people: [], errors: [] }
+  if (!a.brokerageId || !a.evidenceRef) { out.errors.push("missing tenant or evidence reference"); return out }
+  if (!(SIGNAL_CORRECTIVE_CONTROLS as readonly string[]).includes(a.control)) { out.errors.push(`"${a.control}" is not a corrective control`); return out }
+  if (!a.reason || a.reason.trim().length < 5) { out.errors.push("a correction names its reason"); return out }
+  const now = a.now ?? new Date()
+  const ref = a.evidenceRef
+  const evidenceIds = new Set<string>([ref])
+  const people = new Map<string, { type: "contact" | "lead"; id: string }>()
+  try {
+    // 1 · the movement records derived from the evidence (person subjects only; the property record stays).
+    const { data: mrows, error: mErr } = await svc.from("movement_signals").select("id, subject_type, contact_id, lead_id, evidence, data_rights, outcome").eq("brokerage_id", a.brokerageId).is("outcome", null).limit(2000)
+    if (mErr) out.errors.push(`movement records unreadable: ${mErr.message}`)
+    for (const row of (mrows ?? []) as Array<{ id: string; subject_type: string; contact_id: string | null; lead_id: string | null; evidence: { reference?: { id?: string } } | null; data_rights: { envelope?: { provenance?: { reference?: string | null } } } | null }>) {
+      if (row.subject_type !== "contact" && row.subject_type !== "lead") continue
+      // The evidence's own reference, or — for a record the C19 ceiling capped to unknown — the envelope's provenance ("kind:id").
+      const provenance = String(row.data_rights?.envelope?.provenance?.reference ?? "")
+      if (String(row.evidence?.reference?.id ?? "") !== ref && !provenance.endsWith(`:${ref}`)) continue
+      const outcome: MovementOutcome = a.control === "revoke_source" ? "opted_out" : "false_positive"
+      const r = await recordMovementOutcome(svc, { brokerageId: a.brokerageId, signalId: row.id, outcome, evidence: { withdrawn: true, control: a.control, reason: a.reason.trim().slice(0, 300), evidence_ref: ref }, actor: a.actor, now }, deps)
+      if (r.status === "recorded") { out.movementWithdrawn++; evidenceIds.add(row.id) } else out.errors.push(`${row.id}: ${r.reason}`)
+      const p = row.contact_id ? { type: "contact" as const, id: row.contact_id } : row.lead_id ? { type: "lead" as const, id: row.lead_id } : null
+      if (p) people.set(`${p.type}:${p.id}`, p)
+    }
+    // 2 · the person attachment in motivated_seller_signals (the permit sweep's row names the record in signal_details).
+    const { data: srows, error: sErr } = await svc.from("motivated_seller_signals").select("id, lead_id, contact_id, signal_details").eq("brokerage_id", a.brokerageId).limit(2000)
+    if (sErr) out.errors.push(`seller-signal rows unreadable: ${sErr.message}`)
+    const attached = ((srows ?? []) as Array<{ id: string; lead_id: string | null; contact_id: string | null; signal_details: Record<string, unknown> | null }>)
+      .filter((s) => { const d = s.signal_details ?? {}; return d.permit_id === ref || d.dedupe_key === ref || (typeof d.dedupe_key === "string" && d.dedupe_key.includes(`|p:${ref}|`)) })
+    if (attached.length > 0) {
+      const ids = attached.map((s) => s.id)
+      const { data: gone, error: dErr } = await svc.from("motivated_seller_signals").delete().eq("brokerage_id", a.brokerageId).in("id", ids).select("id")
+      // A DELETE that matches nothing RESOLVES (CLAUDE.md §3) — counted, never assumed.
+      if (dErr) out.errors.push(`seller-signal removal refused: ${dErr.message}`)
+      else out.sellerSignalsRemoved = (gone ?? []).length
+      for (const s of attached) {
+        evidenceIds.add(s.id)
+        const p = s.contact_id ? { type: "contact" as const, id: s.contact_id } : s.lead_id ? { type: "lead" as const, id: s.lead_id } : null
+        if (p) people.set(`${p.type}:${p.id}`, p)
+      }
+    }
+    // 2b · (158B follow-up) a REVOKED SOURCE AUTHORIZATION withdraws the RawData it produced: every raw_scraped_leads row the gated
+    // sourcer stamped with that authorization (raw_data.source_authorization_id). A row already promoted to a Lead is counted, not
+    // deleted — the Lead is the brokerage's and leaves only through its own door.
+    if (ref.startsWith("source_authorization:")) {
+      const authId = ref.slice("source_authorization:".length)
+      // TENANT-PINNED on the read AND the delete (second follow-up): another tenant's withdrawal can never reach this tenant's rows,
+      // even if an authorization id were reused. The delete .select()s what it removed and COUNTS it (CLAUDE.md §3).
+      // ZERO IS NOT A FAILURE when zero was expected (the source produced nothing, or everything it produced is already a Lead);
+      // FEWER removed than were read unpromoted IS reported (a row was promoted or removed between the read and the delete).
+      const { data: raws, error: rErr } = await svc.from("raw_scraped_leads").select("id, lead_id").eq("brokerage_id", a.brokerageId).eq("raw_data->>source_authorization_id", authId).limit(5000)
+      if (rErr) out.errors.push(`RawData rows unreadable: ${rErr.message}`)
+      const rawRows = (raws ?? []) as Array<{ id: string; lead_id: string | null }>
+      const unpromoted = rawRows.filter((r) => !r.lead_id).map((r) => r.id)
+      out.promotedNotWithdrawn = rawRows.length - unpromoted.length
+      out.rawDataRemoved = 0
+      if (unpromoted.length > 0) {
+        const { data: gone, error: dErr } = await svc.from("raw_scraped_leads").delete().eq("brokerage_id", a.brokerageId).in("id", unpromoted).is("lead_id", null).select("id")
+        if (dErr) out.errors.push(`RawData removal refused: ${dErr.message}`)
+        else {
+          // The rows come off an untyped client (`any`); assigning `any` to an optional number does not narrow it, so the
+          // comparison below was a type error. The cast states what .select("id") returns (wave 158 integration).
+          out.rawDataRemoved = ((gone ?? []) as Array<{ id: string }>).length
+          if (out.rawDataRemoved < unpromoted.length) out.errors.push(`RawData removal matched ${out.rawDataRemoved} of ${unpromoted.length} unpromoted rows — the rest were promoted or removed meanwhile`)
+        }
+      }
+    }
+    // 3 · every pending touch the withdrawn evidence caused — cancelled through the ONE supersede door.
+    const supersede = deps.supersede ?? (await import("@/lib/ai-isa/followup-arbiter")).supersedeFollowOnsForPerson
+    for (const p of people.values()) {
+      const r = await supersede(svc, { brokerageId: a.brokerageId, subject: p, reason: "evidence_withdrawn", evidenceIds: [...evidenceIds], now, eventRef: `evidence_withdrawn:${a.control}:${ref}` })
+      out.touchesCancelled += r.cancelled
+      for (const e of r.errors) out.errors.push(`${p.type}:${p.id}: ${e}`)
+    }
+    out.people = [...people.values()]
+    // 4 · THE EVIDENCE (LAW 5) — one ledger row for the correction itself, beside each record's own outcome row.
+    const ledger = deps.ledger ?? (await import("@/lib/kernel/action-ledger")).withActionLedger
+    await ledger<string>(
+      { brokerageId: a.brokerageId, action: "intent.movement_signal.withdraw", actor: a.actor.type === "user" ? { type: "user", userId: a.actor.userId } : { type: "manager", managerKey: a.actor.managerKey },
+        subject: { type: "evidence", ref }, idempotencyKey: `movement_withdraw:${a.brokerageId}:${a.control}:${ref}`, reasonCode: "NO_ACTION_NEEDED", systemSource: "movement_signals",
+        reasonDetail: `${a.control}: ${a.reason.trim()}`.slice(0, 500), detail: { control: a.control, evidence_ref: ref, movement_withdrawn: out.movementWithdrawn, seller_signals_removed: out.sellerSignalsRemoved, raw_data_removed: out.rawDataRemoved ?? 0, promoted_not_withdrawn: out.promotedNotWithdrawn ?? 0, touches_cancelled: out.touchesCancelled, people: out.people.length } } as never,
+      async () => "withdrawn",
+      { settle: () => ({ status: out.errors.length ? "failed" : "executed", outcome: "withdrawn", error: out.errors.length ? out.errors.join("; ").slice(0, 500) : null }) } as never,
+      { client: svc as never },
+    )
+  } catch (e) {
+    out.errors.push(e instanceof Error ? e.message : String(e))
+  }
+  return out
+}
+
+// ── AGENT OVERRIDE: adjusts SOURCE-QUALITY scoring only, never a person profile ─────────────────────────────────────────────
+
+/** PURE. Why an agent's override may not be recorded (null = it may). The reason is required: it is the only evidence the
+ *  source-quality learning (movementSourceWeights, keyed by source_key alone) ever sees from a person. */
+export function sourceQualityOverrideProblem(reason: string | null | undefined): string | null {
+  const r = String(reason ?? "").trim()
+  if (r.length < 5) return "an override names its reason (at least a few words) — it tunes the source's quality score"
+  return null
+}
+
+/** PURE. The outcome evidence of one agent override (app/actions/movement-signals.ts markMovementSignalOutcomeAction passes it
+ *  to recordMovementOutcome): the outcome lands on THAT record (movement_signals.outcome — which movementSourceWeights reads per
+ *  source_key) and nowhere else: no contacts / leads write, no person profile field. */
+export function sourceQualityOverrideEvidence(a: { reason: string; seat?: string | null }): Record<string, unknown> {
+  return { by: "lead_desk", ...(a.seat ? { user_type: a.seat } : {}), override: "source_quality", affects: "movementSourceWeights(source_key) only — never a person profile", reason: String(a.reason ?? "").trim().slice(0, 300) }
+}
+
+// ── WAVE 158 (158B follow-up): THE SOURCE-AUTHORIZATION RECORD — the RULE is the registry's (sourceRightsDecision /
+//    sourceAuthorizationProblem); the RECORD is the tenant's settings bag, written only through the ONE writer. ─────────────────────
+
+/** brokerage_settings.settings.<this key> — an array of SourceAuthorization (recorded, revoked in place, never deleted). */
+export const SOURCE_AUTHORIZATIONS_SETTINGS_KEY = "source_authorizations" as const
+
+type MergeSettings = typeof import("@/lib/settings/brokerage-settings-merge").mergeBrokerageSettings
+
+const asAuthorizations = (v: unknown): SourceAuthorization[] =>
+  Array.isArray(v) ? (v.filter((x) => x && typeof x === "object" && typeof (x as SourceAuthorization).id === "string" && typeof (x as SourceAuthorization).sourceKey === "string") as SourceAuthorization[]) : []
+
+/** This tenant's recorded source authorizations. A refused read returns none AND says so — every gate then refuses (fail closed). */
+export async function loadSourceAuthorizations(svc: Svc, brokerageId: string): Promise<{ authorizations: SourceAuthorization[]; error: string | null }> {
+  if (!brokerageId) return { authorizations: [], error: "no tenant" }
+  try {
+    const { data, error } = await svc.from("brokerage_settings").select("settings").eq("brokerage_id", brokerageId).maybeSingle()
+    if (error) return { authorizations: [], error: `source authorizations unreadable: ${error.message}` }
+    return { authorizations: asAuthorizations((data as { settings?: Record<string, unknown> } | null)?.settings?.[SOURCE_AUTHORIZATIONS_SETTINGS_KEY]), error: null }
+  } catch (e) {
+    return { authorizations: [], error: e instanceof Error ? e.message : String(e) }
+  }
+}
+
+/**
+ * A tenant admin or platform staff member records ONE source authorization from their SESSION (the caller resolved the actor from
+ * the session; this re-checks the rule). Ledgered (intent.source_authorization.record). Never an AI, a cron, a manager or an agent.
+ */
+export async function recordSourceAuthorization(
+  svc: Svc,
+  a: { brokerageId: string; actor: SourceAuthorizationActor; input: Omit<SourceAuthorization, "id" | "recordedBy" | "recordedAt" | "revokedAt" | "revokedBy" | "revokeReason">; now?: Date },
+  deps: Pick<MovementDeps, "ledger"> & { merge?: MergeSettings } = {},
+): Promise<{ status: "recorded"; authorization: SourceAuthorization } | { status: "refused"; reason: string }> {
+  const now = a.now ?? new Date()
+  if (!a.brokerageId) return { status: "refused", reason: "no verified tenant" }
+  const problem = sourceAuthorizationProblem(a.input, a.actor, now)
+  if (problem || a.actor.kind !== "session_user") return { status: "refused", reason: problem ?? "not a session user" }
+  const actor = a.actor
+  const auth: SourceAuthorization = {
+    id: (globalThis.crypto as Crypto).randomUUID(), sourceKey: a.input.sourceKey, scope: a.input.scope, basis: a.input.basis, reference: String(a.input.reference).trim().slice(0, 300),
+    visibility: a.input.visibility, visibilityCheckedAt: a.input.visibilityCheckedAt, audienceLabel: a.input.audienceLabel ?? null,
+    recordedBy: { userId: actor.userId, seat: actor.platformStaff ? `platform_staff:${actor.seat}` : actor.seat, via: "session" }, recordedAt: now.toISOString(),
+    revokedAt: null, revokedBy: null, revokeReason: null,
+  }
+  try {
+    const merge = deps.merge ?? (await import("@/lib/settings/brokerage-settings-merge")).mergeBrokerageSettings
+    const ledger = deps.ledger ?? (await import("@/lib/kernel/action-ledger")).withActionLedger
+    let refused: string | null = null
+    await ledger<string>(
+      { brokerageId: a.brokerageId, action: "intent.source_authorization.record", actor: { type: "user", userId: actor.userId }, subject: { type: "source_authorization", ref: auth.id },
+        idempotencyKey: `source_authorization:${a.brokerageId}:${auth.id}`, reasonCode: "NO_ACTION_NEEDED", systemSource: "movement_signals",
+        reasonDetail: `${auth.sourceKey} ${auth.scope} — ${auth.basis} ${auth.reference}`.slice(0, 500), detail: { source_key: auth.sourceKey, scope: auth.scope, basis: auth.basis, visibility: auth.visibility, seat: auth.recordedBy.seat } } as never,
+      async () => {
+        const r = await merge(svc as never, a.brokerageId, (cur) => ({ [SOURCE_AUTHORIZATIONS_SETTINGS_KEY]: [...asAuthorizations(cur[SOURCE_AUTHORIZATIONS_SETTINGS_KEY]), auth] }))
+        if (!r.ok) { refused = r.error; return "refused" }
+        return "recorded"
+      },
+      { settle: (r: string) => ({ status: r === "recorded" ? "executed" : "failed", outcome: r, error: r === "recorded" ? null : refused }) } as never,
+      { client: svc as never },
+    )
+    if (refused) return { status: "refused", reason: refused }
+    return { status: "recorded", authorization: auth }
+  } catch (e) {
+    return { status: "refused", reason: e instanceof Error ? e.message : String(e) }
+  }
+}
+
+/**
+ * Revoke ONE authorization (marked in place — the record of what was once permitted stays) and WITHDRAW what the source produced
+ * through the existing corrective control (withdrawEvidenceDerivedSignals, control revoke_source, evidence `source_authorization:<id>`).
+ */
+export async function revokeSourceAuthorization(
+  svc: Svc,
+  a: { brokerageId: string; actor: SourceAuthorizationActor; authorizationId: string; reason: string; now?: Date },
+  deps: Pick<MovementDeps, "ledger"> & { merge?: MergeSettings; supersede?: typeof import("@/lib/ai-isa/followup-arbiter").supersedeFollowOnsForPerson } = {},
+): Promise<{ status: "revoked"; withdrawal: EvidenceWithdrawal } | { status: "refused"; reason: string }> {
+  const now = a.now ?? new Date()
+  if (!a.brokerageId || !a.authorizationId) return { status: "refused", reason: "missing tenant or authorization" }
+  if (!a.actor || a.actor.kind !== "session_user" || (!a.actor.tenantAdmin && !a.actor.platformStaff)) return { status: "refused", reason: "a source authorization is revoked by a tenant admin or platform staff member from their own session" }
+  if (!a.reason || a.reason.trim().length < 5) return { status: "refused", reason: "a revocation names its reason" }
+  const actor = a.actor
+  try {
+    const merge = deps.merge ?? (await import("@/lib/settings/brokerage-settings-merge")).mergeBrokerageSettings
+    let found = false
+    const r = await merge(svc as never, a.brokerageId, (cur) => ({
+      [SOURCE_AUTHORIZATIONS_SETTINGS_KEY]: asAuthorizations(cur[SOURCE_AUTHORIZATIONS_SETTINGS_KEY]).map((x) => {
+        if (x.id !== a.authorizationId || x.revokedAt) return x
+        found = true
+        return { ...x, revokedAt: now.toISOString(), revokedBy: { userId: actor.userId, seat: actor.seat }, revokeReason: a.reason.trim().slice(0, 300) }
+      }),
+    }))
+    if (!r.ok) return { status: "refused", reason: r.error }
+    if (!found) return { status: "refused", reason: "no live authorization with that id in this brokerage" }
+    const withdrawal = await withdrawEvidenceDerivedSignals(svc, { brokerageId: a.brokerageId, evidenceRef: `source_authorization:${a.authorizationId}`, control: "revoke_source", reason: a.reason, actor: { type: "user", userId: actor.userId }, now }, deps)
+    return { status: "revoked", withdrawal }
+  } catch (e) {
+    return { status: "refused", reason: e instanceof Error ? e.message : String(e) }
+  }
+}
+
+/** PURE. The desk's view: every source that takes an authorization, and its state — PENDING OWNER until a usable one is on file. */
+export function sourceAuthorizationStates(authorizations: readonly SourceAuthorization[], now: Date): Array<{ sourceKey: string; what: string; state: "PENDING OWNER" | "AUTHORIZED" | "REVOKED" | "NOT AUTHORIZABLE"; neverReason: string | null; live: Array<{ id: string; scope: string; basis: string; visibility: string; recordedBy: string; recordedAt: string }> }> {
+  return Object.entries(SOURCE_AUTHORIZATION_REQUIRED).map(([sourceKey, r]) => {
+    const mine = authorizations.filter((x) => x.sourceKey === sourceKey)
+    const live = mine.filter((x) => !x.revokedAt)
+    const usable = live.filter((x) => sourceVisibilityAtCapture(x, now) === "public_logged_out")
+    // Second follow-up: a source whose terms allow manual collection only is never PENDING an owner — nothing the owner records opens it.
+    const neverReason = sourceNeverAuthorizable(sourceKey)
+    const state: "PENDING OWNER" | "AUTHORIZED" | "REVOKED" | "NOT AUTHORIZABLE" = neverReason ? "NOT AUTHORIZABLE" : usable.length > 0 ? "AUTHORIZED" : mine.length > 0 && live.length === 0 ? "REVOKED" : "PENDING OWNER"
+    return { sourceKey, what: r.what, state, neverReason, live: live.map((x) => ({ id: x.id, scope: x.scope, basis: x.basis, visibility: sourceVisibilityAtCapture(x, now), recordedBy: x.recordedBy.seat, recordedAt: x.recordedAt })) }
+  })
 }

@@ -2,14 +2,16 @@
 
 // Public demo-request capture → platform growth funnel (source 'demo_request').
 // Honest confirmation: a human follows up to schedule — nothing is auto-booked.
-import { useState, useTransition } from 'react'
+import { useEffect, useState, useTransition } from 'react'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { CheckCircle2, Loader2 } from 'lucide-react'
-import { requestPlatformDemoAction } from '@/app/actions/superadmin/platform-growth'
+import { requestPlatformDemoAction, getPlatformMarketingConsent } from '@/app/actions/superadmin/platform-growth'
+
+type PlatformMarketingConsent = Awaited<ReturnType<typeof getPlatformMarketingConsent>>
 
 const ROLES = [
   { v: 'solo_agent', l: 'Solo agent' }, { v: 'team', l: 'Team' },
@@ -25,11 +27,16 @@ export function DemoRequestForm() {
   const [done, setDone] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const [pending, startTransition] = useTransition()
+  // WAVE 158 (158J): the OPTIONAL marketing-email box (see app/get-started/get-started-form.tsx) — server-worded, never pre-checked,
+  // shown with its held label while the wording is held.
+  const [mkt, setMkt] = useState<PlatformMarketingConsent>(null)
+  const [mktGiven, setMktGiven] = useState(false)
+  useEffect(() => { getPlatformMarketingConsent().then(setMkt).catch(() => null) }, [])
 
   function submit() {
     setErr(null)
     startTransition(async () => {
-      const r = await requestPlatformDemoAction({ name, email, company, roleInterest: role, preferredTimes: times })
+      const r = await requestPlatformDemoAction({ name, email, company, roleInterest: role, preferredTimes: times, marketingConsent: mkt ? { given: mktGiven, version: mkt.version } : null })
       if (r.ok) setDone(true)
       else setErr(r.error)
     })
@@ -66,11 +73,19 @@ export function DemoRequestForm() {
           <Textarea rows={3} value={times} onChange={(e) => setTimes(e.target.value)}
             placeholder="e.g. weekday mornings ET, or Tue/Thu after 3pm" />
         </div>
+        {mkt && (
+          <label htmlFor="demo-marketing-consent" className="flex items-start gap-2 text-[11px] text-muted-foreground" data-consent-wording={mkt.key} data-consent-version={mkt.version}>
+            <input id="demo-marketing-consent" type="checkbox" className="mt-0.5 h-4 w-4 shrink-0" checked={mktGiven} onChange={(e) => setMktGiven(e.target.checked)} />
+            <span>Optional. {mkt.text}{mkt.heldLabel ? <span className="block font-medium">{mkt.heldLabel}</span> : null}</span>
+          </label>
+        )}
         {err && <p className="text-xs text-red-600">{err}</p>}
         <Button disabled={pending || !email} onClick={submit} className="w-full">
           {pending ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : null}Request the demo
         </Button>
         <p className="text-[11px] text-muted-foreground text-center">A human follows up to schedule — no auto-booking, no credit card.</p>
+        {/* WAVE 158 (158J): the notice at collection. */}
+        <p className="text-[11px] text-muted-foreground text-center"><a href="/privacy/request#notice" className="underline underline-offset-2" data-privacy-notice-link="platform_prospect">Privacy notice and requests</a></p>
       </CardContent>
     </Card>
   )

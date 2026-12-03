@@ -22,6 +22,7 @@
  * unauthenticated URL is never correct for one.
  */
 import { PDFDocument, PDFFont, PDFPage, StandardFonts, rgb, type RGB } from "pdf-lib"
+import { SETTLEMENT_NOT_PROVIDED, sellerProceedsLabel } from "@/lib/offers/net-sheet-calc"
 
 // US Letter
 const PAGE_W = 612
@@ -434,6 +435,9 @@ export interface CmaPdfData {
   narrative?: string | null
   marketingPlanHighlights?: string[]
   netSheetRows?: Array<{ label: string; listPrice: number; proceeds: number }>
+  /** WAVE 158 (158F): the qualifier the proceeds figures must carry ("Estimated proceeds BEFORE … not yet provided"). Absent → the
+   *  column says the proceeds are before payoff, taxes and any input not yet provided — never an unqualified net. */
+  netSheetCaption?: string | null
 }
 
 export function cmaPdfSpec(data: CmaPdfData, brand: ClientPdfBrand, dateLabel: string): ClientPdfSpec {
@@ -455,9 +459,10 @@ export function cmaPdfSpec(data: CmaPdfData, brand: ClientPdfBrand, dateLabel: s
     sections.push({
       heading: "What you'd walk away with",
       table: {
-        header: ["Scenario", "List price", "Est. net proceeds"],
+        header: ["Scenario", "List price", "Est. proceeds before missing inputs"],
         rows: data.netSheetRows.map((r) => [r.label, money(r.listPrice), money(r.proceeds)]),
       },
+      paragraphs: [data.netSheetCaption?.trim() || "Estimated proceeds BEFORE mortgage payoff, property taxes, HOA dues, negotiated credits and any input not yet provided — a partial figure, not your net."],
     })
   }
   if (data.marketingPlanHighlights?.length) {
@@ -479,12 +484,20 @@ export interface NetSheetPdfData {
   scenarios: Array<{
     label: string
     salePrice: number
-    commission: number
-    closingCosts: number
+    /** WAVE 158 (158F follow-up): null = NOT PROVIDED — printed "not provided", never "$0" and never silently dropped. */
+    commission: number | null
+    closingCosts: number | null
     mortgagePayoff?: number | null
     other?: number | null
     netProceeds: number
+    /** The producer's qualifier (lib/offers/net-sheet-calc.ts sellerProceedsLabel). Absent → derived from the null lines. */
+    proceedsLabel?: string | null
   }>
+}
+
+/** The core lines a net-sheet PDF scenario lacks (null) — the total is BEFORE them. */
+function netSheetMissing(s: NetSheetPdfData["scenarios"][number]): string[] {
+  return [s.commission == null ? "commission" : null, s.closingCosts == null ? "closing costs" : null, s.mortgagePayoff == null ? "mortgage payoff" : null].filter((x): x is string => !!x)
 }
 
 export function netSheetPdfSpec(data: NetSheetPdfData, brand: ClientPdfBrand, dateLabel: string): ClientPdfSpec {
@@ -493,7 +506,7 @@ export function netSheetPdfSpec(data: NetSheetPdfData, brand: ClientPdfBrand, da
       heading: "Sale scenarios",
       table: {
         header: ["Scenario", "Sale price", "Est. net proceeds"],
-        rows: data.scenarios.map((s) => [s.label, money(s.salePrice), money(s.netProceeds)]),
+        rows: data.scenarios.map((s) => [s.label, money(s.salePrice), `${money(s.netProceeds)}${netSheetMissing(s).length ? ` (before ${netSheetMissing(s).join(", ")})` : ""}`]),
       },
     },
     ...data.scenarios.map((s) => ({
@@ -501,11 +514,11 @@ export function netSheetPdfSpec(data: NetSheetPdfData, brand: ClientPdfBrand, da
       table: {
         rows: [
           ["Sale price", money(s.salePrice)],
-          ["Less: commission", `-${money(s.commission)}`],
-          ["Less: closing costs", `-${money(s.closingCosts)}`],
-          ...(s.mortgagePayoff != null ? [["Less: mortgage payoff", `-${money(s.mortgagePayoff)}`]] : []),
-          ...(s.other ? [["Less: other (liens/HOA/prorations)", `-${money(s.other)}`]] : []),
-          ["Estimated net proceeds", money(s.netProceeds)],
+          ["Less: commission", s.commission != null ? `-${money(s.commission)}` : SETTLEMENT_NOT_PROVIDED],
+          ["Less: closing costs", s.closingCosts != null ? `-${money(s.closingCosts)}` : SETTLEMENT_NOT_PROVIDED],
+          ["Less: mortgage payoff", s.mortgagePayoff != null ? `-${money(s.mortgagePayoff)}` : SETTLEMENT_NOT_PROVIDED],
+          ...(s.other ? [[s.other < 0 ? "Plus: net credits (prorations)" : "Less: other (liens/HOA/prorations/transfer tax)", s.other < 0 ? `+${money(-s.other)}` : `-${money(s.other)}`]] : []),
+          [s.proceedsLabel?.trim() || sellerProceedsLabel(netSheetMissing(s)), money(s.netProceeds)],
         ],
         emphasizeLastRow: true,
       } as ClientPdfTable,

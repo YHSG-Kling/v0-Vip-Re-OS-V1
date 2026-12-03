@@ -300,6 +300,18 @@ export async function uploadTitleDocument(data: {
 
   if (error) throw error
 
+  // WAVE 157 (157J — conflict (d)): a NEWER statement after the CDA was approved holds every payout on the deal until a finance admin
+  // or compliance re-confirms the CDA against it (lib/commission/cda-correction.ts). Tenant + deal come from the document row; the
+  // service client runs only after the title vendor gate above. Read, never swallowed silently.
+  if (data.documentType === "settlement_statement" || data.documentType === "final_closing_disclosure") {
+    try {
+      const { createServiceClient } = await import("@/lib/supabase/service")
+      const { holdCdaForStatementDocument } = await import("@/lib/commission/cda-correction")
+      const held = await holdCdaForStatementDocument(createServiceClient() as never, { documentId: (document as { id: string }).id, source: "title_portal_upload", actedBy: actor.userId })
+      if (!held.ok) console.error(`[title-portal] the CDA re-verification hold for ${data.transactionId} did not run: ${held.error}`)
+    } catch (e) { console.error("[title-portal] CDA re-verification hook threw:", e instanceof Error ? e.message : String(e)) }
+  }
+
   // ── THE TITLE COMPANY SUPPLIES THE PRELIMINARY / FINAL STATEMENT (wave 142, lane 142C) ──
   // Owner: "the TITLE COMPANY supplies it … upload through the authorized title portal → notify
   // agent + TC immediately → attach to the transaction (document version + closing event)". The CDA

@@ -635,7 +635,7 @@ export async function runAgentCoaching(
  * shape so the UI re-renders immediately. Returns null when the agent is unknown.
  */
 export async function runAgentCoachingForAgent(
-  agentId: string, brokerageId: string, opts: { now?: Date } = {}, client?: Svc,
+  agentId: string, brokerageId: string, opts: { now?: Date; actorUserId?: string | null } = {}, client?: Svc,
 ): Promise<(WeeklyCoachingReport & { id: string; created_at: string }) | null> {
   if (!agentId || !brokerageId) return null
   const supabase = client ?? createServiceClient()
@@ -649,19 +649,43 @@ export async function runAgentCoachingForAgent(
   const brief = composeCoachingBrief(stats)
 
   // Idempotency — one coaching brief per agent per ISO week (mirrors runAgentCoaching's key).
-  const { data: already } = await supabase.from("agent_client_messages").select("id")
+  const { data: already, error: alreadyErr } = await supabase.from("agent_client_messages").select("id")
     .eq("brokerage_id", brokerageId).eq("agent_kind", "recruiting_manager").eq("entity_type", "agent")
     .ilike("rationale", `AGENT COACHING ${weekTag}%agent:${agentId}%`).limit(1).maybeSingle()
+  // "Could not check" is never "none this week": an unreadable read proposes nothing (a second brief in one week is the harm).
+  if (alreadyErr) console.error(`[agent-coaching] this week's brief for agent ${agentId} could not be checked (${alreadyErr.message}) — none proposed`)
 
-  if (!already) {
+  if (!already && !alreadyErr) {
     const { proposeClientMessage } = await import("@/lib/agents/agent-client-messages")
     const { subject, body } = renderCoachingMessage(stats, brief)
-    await proposeClientMessage({
-      brokerageId, agentKind: "recruiting_manager", entityType: "agent", entityId: agentId,
-      audience: "agent", subject, body,
-      rationale: `AGENT COACHING ${weekTag} — agent:${agentId} — strengths ${brief.strengths.length}, leaks ${brief.leaks.length}${brief.notEnoughData ? ", not-enough-data" : ""}; gated manager-facing coaching brief.`,
-      channel: "portal",
-    }, supabase)
+    // THE RECEIPT (Law 5). Proposing a coaching brief puts a gated message in the approval queue in an agent's name: who asked,
+    // for whom, which week, and whether it was saved. This door had never been asked for one — the coverage census could not see
+    // this function's body (its return type closes an object type against a `)`, which the census's parser took for the body;
+    // fixed in wave 157, scripts/os-coverage-ledger.ts topLevelFns). No replay key: at-most-once is the weekly read above.
+    const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+    const proposed = await withActionLedger<{ ok: boolean; id?: string; error?: string }>(
+      {
+        brokerageId, action: "coaching.weekly_brief.propose",
+        actor: opts.actorUserId ? { type: "user", userId: opts.actorUserId } : { type: "system", userId: null },
+        subject: { type: "agent", id: agentId }, reasonCode: opts.actorUserId ? "HUMAN_REQUESTED" : null,
+        riskClass: "LOW_RISK_WRITE", systemSource: "agent_coaching",
+        detail: { week: weekTag, strengths: brief.strengths.length, leaks: brief.leaks.length, not_enough_data: !!brief.notEnoughData, gated: true },
+      },
+      () => proposeClientMessage({
+        brokerageId, agentKind: "recruiting_manager", entityType: "agent", entityId: agentId,
+        audience: "agent", subject, body,
+        rationale: `AGENT COACHING ${weekTag} — agent:${agentId} — strengths ${brief.strengths.length}, leaks ${brief.leaks.length}${brief.notEnoughData ? ", not-enough-data" : ""}; gated manager-facing coaching brief.`,
+        channel: "portal",
+      }, supabase),
+      {
+        settle: (r) => r.ok ? { status: "executed", outcome: "brief_proposed", providerRef: r.id ?? null } : { status: "failed", outcome: "not_saved", error: r.error ?? "the brief was not saved" },
+        // A refused claim recorded nothing and proposed nothing; any other non-acting claim means an attempt is already on record.
+        replay: (claim) => ({ ok: false, error: claim.kind === "refused" ? `the action ledger refused it (${claim.error}) — no brief was proposed` : `an earlier attempt is on record (${claim.kind}) — no second brief was proposed` }),
+      },
+      { client: supabase as never },
+    )
+    // The report below is computed either way; a brief that was not saved must not pass silently.
+    if (!proposed.ok) console.error(`[agent-coaching] weekly brief for agent ${agentId} was NOT proposed: ${proposed.error ?? "unknown"}`)
   }
 
   return {

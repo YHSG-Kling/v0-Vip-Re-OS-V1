@@ -108,10 +108,19 @@ const raw = (rel: string) => readFileSync(join(root, rel), "utf8")
      "AI tools: imports tool + jsonSchema from the installed `ai` package")
   ok(/listRentcastMcpTools/.test(src) && /callRentcastMcp/.test(src),
      "AI tools: wraps the official client's discovery (listTools) + call (callTool) via rentcast-mcp.ts")
-  ok(/meterVendorSpend/.test(src),
-     "AI tools: meters every tool call into the vendor cost ledger")
-  ok(/import \{ RENTCAST_USD_PER_REQUEST \} from "@\/lib\/property\/rentcast"/.test(src) && /cost: RENTCAST_USD_PER_REQUEST/.test(src),
-     "AI tools: meters at RENTCAST_USD_PER_REQUEST — the SAME constant the REST client uses (one vocabulary, §6), never a second invented price")
+  // Wave 158 (lane 158D): the surface's own fire-and-forget meterVendorSpend moved INTO the governed door — every call walks
+  // runGovernedCopilotTool → governProviderToolCall → runPaidEgress, which books vendor_usage_tracking on success. The two checks
+  // below follow the booking to where it lives now (stripped source); the executed proof is scripts/wave156-g (three billing
+  // rules) and scripts/wave158-d-guard.ts.
+  const rail = read("lib/ai-isa/property-lookup-rail.ts")
+  ok(/runGovernedCopilotTool\(\{/.test(src) && /runPaidEgress<GovernedProviderTransportResult>\(/.test(rail) && /from "\.\/meter-vendor"|meterVendorSpend/.test(read("lib/vendor-governance/paid-egress.ts")),
+     "AI tools: every tool call walks the governed door, which books the vendor cost ledger through the paid-egress door")
+  ok(/import \{ RENTCAST_USD_PER_REQUEST \} from "@\/lib\/property\/rentcast"/.test(src) && /unitUsd: RENTCAST_USD_PER_REQUEST/.test(src),
+     "AI tools: prices each call at RENTCAST_USD_PER_REQUEST — the SAME constant the REST client uses (one vocabulary, §6), never a second invented price")
+  ok(!/meterVendorSpend\(/.test(src),
+     "AI tools: no second, direct spend booking beside the governed door (one booking per call)")
+  ok(/meterVendorSpend\(/.test("void meterVendorSpend({ vendorName: 'rentcast' })"),
+     "positive control: the direct-booking finder still matches the old shape")
   ok(!/@ai-sdk\/mcp/.test(src),
      "AI tools: does NOT import the version-mismatched @ai-sdk/mcp (ai@6 has no MCP export; not installed)")
 

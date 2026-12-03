@@ -390,7 +390,8 @@ export default async function AcquisitionPage() {
         )}
       </div>
 
-      {isAdminOrBroker && recruitMoneyWords && (
+      {/* WAVE 157 (157R.2, D09): a seat that may not read the books sees nothing here — omitted, not a locked heading. */}
+      {isAdminOrBroker && recruitMoneyWords && recruitSummaryFigure?.state !== "not_permitted" && (
         <div className="space-y-1">
           <h2 className="text-lg font-semibold">Recruiting ROI — {recruitMoneyWords}</h2>
           {recruitMoneyReason ? <p className="text-sm text-muted-foreground">{recruitMoneyReason}</p> : null}
@@ -423,7 +424,7 @@ export default async function AcquisitionPage() {
           </div>
 
           {/* Per-recruit table */}
-          {recruitByRecruitFigure && recruitByRecruitFigure.state !== "ok" && (
+          {recruitByRecruitFigure && recruitByRecruitFigure.state === "unknown" && (
             <p className="text-sm text-muted-foreground">Per-recruit ROI — {recruitingFigureWords(recruitByRecruitFigure)}: {recruitByRecruitFigure.reason}</p>
           )}
           {(recruitROIByRecruit as any[]).length > 0 && (

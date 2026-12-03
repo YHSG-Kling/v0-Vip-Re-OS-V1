@@ -66,12 +66,19 @@ export interface AgentNarrationAssets {
 export async function resolveAgentNarrationAssets(
   supabase: ReturnType<typeof createServiceClient>,
   agentUserId: string | null | undefined,
+  /** WAVE 157 (157M.3): the tenant the narration is FOR (the presentation's / caller's own brokerage) — the seat is pinned to it.
+   *  REQUIRED: every caller holds a presentation row and so knows its tenant. A missing tenant resolves NO assets (the written
+   *  part goes instead) — it never decays into "this user's seat in any tenant" (test:conditional-tenant-predicate). */
+  brokerageId: string | null | undefined,
 ): Promise<AgentNarrationAssets> {
   const none: AgentNarrationAssets = { voiceId: null, avatarSource: null, agentRecordId: null }
   if (!agentUserId) return none
+  if (!brokerageId) {
+    console.warn(`[section-narration] narration assets for user ${agentUserId} were asked for without a tenant — none resolved`)
+    return none
+  }
 
-  const { data: agentRow, error: agentError } = await supabase
-    .from("agents").select("id").eq("user_id", agentUserId).maybeSingle()
+  const { data: agentRow, error: agentError } = await supabase.from("agents").select("id").eq("user_id", agentUserId).eq("brokerage_id", brokerageId).maybeSingle()
   // §3 — supabase-js RESOLVES refusals. A refused read is NOT "no such agent";
   // reporting it as absent assets is the honest degrade, but it must be visible.
   if (agentError) {
@@ -153,6 +160,7 @@ export type NarrationRefusalStep =
   | "voiceover_synthesis"
   | "voiceover_write_back"
   | "trimmed_script_write_back"
+  | "voice_consent"
 
 /**
  * Synthesize voice (and request avatar) for every queued section render of a
@@ -185,12 +193,26 @@ export async function narratePresentationSections(
   // from the USERS class to agents.id, and the reason it is mandatory, live in
   // resolveAgentNarrationAssets above — ONE spelling, shared with the
   // marketing-system resolver (§6).
-  const { voiceId, avatarSource, agentRecordId } = await resolveAgentNarrationAssets(supabase, pres.agent_user_id)
+  const assets = await resolveAgentNarrationAssets(supabase, pres.agent_user_id, pres.brokerage_id)
+  const { agentRecordId } = assets
+  // WAVE 158 (158E) — THE AGENT'S AVATAR NARRATES ONLY UNDER THE RECORDED CONSENT. The ONE gate (lib/did/voice-consent.ts
+  // readVoiceConsent) is asked before any voice is synthesized or any avatar submitted: anything but `live` (revoked, missing,
+  // or a refused read) narrates nothing in the agent's likeness — the section ships on-screen only and the refusal is said.
+  let voiceId: string | null = assets.voiceId
+  let avatarSource: string | null = assets.avatarSource
+  let consentRefusal: string | null = null
+  if (voiceId) {
+    const { readVoiceConsent } = await import("@/lib/did/voice-consent")
+    const consent = await readVoiceConsent(supabase as never, voiceId)
+    if (consent.state !== "live") consentRefusal = `the agent's voice consent is ${consent.state}${consent.detail ? ` (${consent.detail})` : ""} — no cloned voice or avatar narrates this presentation`
+  } else if (avatarSource) consentRefusal = "the agent has an avatar but no consented cloned voice — the avatar does not narrate"
+  if (consentRefusal) { console.warn(`[section-narration-orchestrator] presentation ${presentationId} — ${consentRefusal}`); voiceId = null; avatarSource = null }
 
   // Queued section renders carry the narration script in input_props.
   const { data: renders, error: rendersError } = await supabase
     .from("remotion_composition_renders")
     .select("id, composition_id, agent_user_id, input_props")
+    .eq("brokerage_id", pres.brokerage_id)
     .eq("entity_type", "listing_presentation")
     .eq("entity_id", presentationId)
     .eq("render_status", "queued")
@@ -210,7 +232,7 @@ export async function narratePresentationSections(
 
   // `refusals` is a fresh array, not `empty`'s — the pushes below must not
   // reach back into the sentinel.
-  const result: NarrateResult = { ...empty, sections: list.length, hasVoiceClone: !!voiceId, hasAvatarSource: !!avatarSource, refusals: [] }
+  const result: NarrateResult = { ...empty, sections: list.length, hasVoiceClone: !!voiceId, hasAvatarSource: !!avatarSource, refusals: consentRefusal ? [{ renderId: null, step: "voice_consent", reason: consentRefusal }] : [] }
 
   // THE VIDEO METER (lane 88D). Each avatar-narrated section is a paid D-ID render
   // submitted with no one clicking (the listing booking started it), and none was
@@ -285,8 +307,12 @@ export async function narratePresentationSections(
         // captions word-accurate. Same move render-just-listed and
         // render-newsletter-video made in lane 76D.
         const { prepareReelVoiceover } = await import("@/lib/video/reel-voiceover")
+        // WAVE 158 (integration of lanes 158E × 158G): these are PRESENTATION CLIPS — the seller-prep chapters the
+        // agent's avatar narrates (owner, 2026-12-03). Naming the use makes the cloned-voice gate ask for exactly the
+        // consent the voice's owner gave for it; unnamed, the door asks for presentation clips AND marketing reels,
+        // so an agent who consented to presentation clips only was narrated by the neutral voice on their own listing.
         const voiceover = await prepareReelVoiceover({
-          brokerageId: pres.brokerage_id, narration: script, voiceId, renderKey: r.id,
+          brokerageId: pres.brokerage_id, narration: script, voiceId, renderKey: r.id, voiceUse: "presentation_clips",
         })
         if (voiceover) {
           voiceoverUrl = voiceover.url
@@ -321,7 +347,7 @@ export async function narratePresentationSections(
           // anywhere saying so. The error is read and surfaced on the result.
           const { error: writeBackError } = await supabase.from("remotion_composition_renders")
             .update({
-              input_props: { ...props, narrationScript: script, voiceoverUrl, ...spoken, ...(cues.length > 0 ? { captionsCues: cues } : {}) },
+              input_props: { ...props, narrationScript: script, voiceoverUrl, narrationVoiceId: voiceId, ...spoken, ...(cues.length > 0 ? { captionsCues: cues } : {}) },
               used_voiceover: true,
             })
             .eq("id", r.id)

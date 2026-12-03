@@ -38,6 +38,7 @@ export class PeopleDataClient {
     city?: string | null; state?: string | null; postalCode?: string | null
   }) {
     return skipTraceWithPeopleData({
+      capability: "person_profile", // wave 157 (157K): this wrapper's callers (lead intelligence, contact enrichment) buy the person profile
       name: data.firstName && data.lastName ? `${data.firstName} ${data.lastName}` : undefined,
       phone: data.phone,
       email: data.email,
@@ -153,6 +154,10 @@ export async function skipTraceWithPeopleData(params: {
   profileUrl?: string
   /** Lane 85C — PDL `postal_code` (a location qualifier beside a name; see PeopleDataClient.enrich). */
   postalCode?: string
+  /** WAVE 157 (157K, D04): WHAT the door is buying — "person_profile" (employment / demographics / life events: UNIQUE to PeopleData)
+   *  or "owner_contact" / "reverse_contact" (contact points: REDUNDANT — the active Versium serves them, so the dormant account is never
+   *  asked). Required, so every door states its purpose and the one rule (decidePlatformProviderUse) decides it. */
+  capability: "person_profile" | "owner_contact" | "reverse_contact"
 }): Promise<{
   data: PeopleDataEnrichment | null
   cost: number
@@ -160,6 +165,13 @@ export async function skipTraceWithPeopleData(params: {
   if (!params.name && !params.phone && !params.email && !params.profileUrl) {
     throw new Error('At least one of name, phone, email, or profileUrl required for skip trace')
   }
+  // WAVE 157 (157K, ratified D04 "keep proven unique capabilities, no dormant failover"): EVERY PeopleData door ends HERE, so the
+  // chooser decides HERE, before the platform key is used, by what the door is buying. A REDUNDANT purpose (contact points — Versium
+  // serves them) makes zero requests and the door gets a plain sentence (never a fabricated "no match", never a provider name). A
+  // UNIQUE purpose (the person / employment profile) works exactly as before while the owner's licence confirmation is pending, and is
+  // refused once the owner sets survivorDoors "closed".
+  const hold = await peopleDataHold(params.capability)
+  if (hold) { console.info(`[peopledata] not asked (${params.capability}): ${hold.reason}`); throw Object.assign(new Error(hold.customerMessage), { code: "PROVIDER_HELD", detail: hold.reason }) }
 
   // Official SDK adapter (wave 71A) — see lib/providers/peopledata/client.ts.
   // Preserves the throw-on-error contract this enrichment caller expects.
@@ -193,6 +205,16 @@ export async function skipTraceWithPeopleData(params: {
     data: mapPeopleDataPerson(data.data, { name: params.name, likelihood: (data as any).likelihood }),
     cost: PEOPLEDATA_MATCH_COST_USD,
   }
+}
+
+/** WAVE 157 (157K) — the chooser's account step for the platform PeopleData key (lib/ai-isa/property-lookup-rail.ts decidePrePull,
+ *  the ONE chooser — no second license table). null = licensed; otherwise the reason nothing may be bought. */
+async function peopleDataHold(capability: "person_profile" | "owner_contact" | "reverse_contact" | "email_validation"): Promise<{ reason: string; customerMessage: string } | null> {
+  const { decidePrePull, decidePlatformProviderUse } = await import("@/lib/ai-isa/property-lookup-rail")
+  const plan = decidePrePull({ capability, materialFields: [capability], providers: ["peopledata"] })
+  if (plan.stage !== "held") return null
+  const use = decidePlatformProviderUse("peopledata", capability)
+  return { reason: plan.reasons.join("; "), customerMessage: use.customerMessage || "This lookup isn't available right now." }
 }
 
 /** PURE — the `location` qualifier PDL pairs with a name: "City, ST" from whatever parts exist
@@ -352,10 +374,15 @@ export interface EmailValidationResult {
 export async function validateEmailViaPeopleData(email: string): Promise<{
   data: EmailValidationResult | null
   cost: number
+  /** wave 157 (157K): why nothing was asked — the platform account is held by the chooser (D04). */
+  held?: string
 }> {
   if (!email || !email.includes("@")) {
     return { data: null, cost: 0 }
   }
+  // WAVE 157 (157K, D04): the same account step as skipTraceWithPeopleData — a dormant account validates nothing and books nothing.
+  const hold = await peopleDataHold("email_validation")
+  if (hold) { console.info(`[peopledata] email validation not asked: ${hold.reason}`); return { data: null, cost: 0, held: hold.customerMessage } }
   // KEPT ON REST (wave 71A): `peopledatalabs@14.6.0` exposes no `email`
   // namespace at all (person/company/school/location/autocomplete/jobTitle/
   // jobPosting/ip only — confirmed by reading the SDK's bundled dist/index.cjs,

@@ -20,6 +20,8 @@
 
 import { planProviderWaterfall, activationVerdict, labelSellerSignal, compareSellerSignals, PROVIDER_FIELD_SCORECARD, PROVIDER_RECOMMENDATION, PROVIDER_SELECTION_STATUS, RECOMMENDATION_TIERS, formatUnitUsd, type ScoreField, type ScorecardProvider, type SellerSignalName } from "@/lib/providers/provider-scorecard"
 import { mapDormantProviderResponse, type DormantProduct } from "@/lib/providers/dormant-adapters"
+// Wave 158 (158C): the field arbiter — already on this graph through provider-scorecard.ts (no new module).
+import { decideFieldProvider, PROVIDER_FIELD_CATALOG, LIEN_STATUS_FIELDS, type CatalogField, type FieldArbitration, type FieldArbitrationOutcome, type FieldArbitrationRequest, type FieldPurpose } from "@/lib/ai-isa/property-lookup-rail"
 
 // ═════════════════════════════════════════════════════════════════════════════
 // THE ONE BOUNDED MATCHED-COHORT EVALUATION DESIGN (wave 151, lane 151G — directive 151G "Tracerfy / DataZapp / BatchData /
@@ -458,3 +460,158 @@ export async function simulateProviderPilot(
     design: MATCHED_COHORT_DESIGN.id,
   }
 }
+
+// ═════════════════════════════════════════════════════════════════════════════
+// THE 50,000-CONTACT FIELD-ARBITRATION SIMULATION + THE BOUNDED FIELD PILOT (wave 158, lane 158C — T30). EXTENDS the
+// pilot above (LAW 1): the cohort design and the monthly waterfall projection stay; what neither measured is COST PER USABLE
+// MATCH when every field is decided by the ONE arbiter (lib/ai-isa/property-lookup-rail.ts decideFieldProvider). Deterministic
+// (a seeded generator — the same seed gives the same numbers, byte for byte), no network (there is no transport in this file;
+// the result says `networkCalls: 0` because none can happen), no clock. Every hit / usable rate below is a SIMULATED
+// ASSUMPTION, labelled, owner-editable — never a measurement. Prices are read from PROVIDER_FIELD_CATALOG (a null price stays
+// null and is never bought).
+// ═════════════════════════════════════════════════════════════════════════════
+
+
+/** mulberry32 — a tiny deterministic PRNG (the seed is the whole state). */
+function seeded(seed: number): () => number {
+  let a = seed >>> 0
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0
+    let t = a
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+/** SIMULATED ASSUMPTIONS (not measurements) — per provider × field: share of asks that MATCH, and share of matches whose value is
+ *  USABLE (individual-level / exact, not a range or a household guess). Edit here; the guard pins only the method, not these. */
+export const FIELD_SIMULATION_ASSUMPTIONS = Object.freeze({
+  label: "SIMULATED — assumed rates for a method check; replace with the pilot's measured yield (measuredFieldYield) before any decision",
+  rates: {
+    versium: { mortgage_original_amount: { match: 0.62, usable: 0.7 }, mortgage_origination_date: { match: 0.62, usable: 0.75 }, loan_to_value: { match: 0.55, usable: 0.6 } },
+    batchdata: { foreclosure_status: { match: 0.97, usable: 0.04 }, open_mortgage_balance: { match: 0.97, usable: 0.55 }, equity_estimate: { match: 0.97, usable: 0.5 }, mortgage_original_amount: { match: 0.97, usable: 0.7 } },
+    rentcast: { home_value: { match: 0.9, usable: 0.95 }, deed_transfer: { match: 0.9, usable: 0.8 } },
+  } as Partial<Record<string, Partial<Record<CatalogField, { match: number; usable: number }>>>>,
+  /** Share of contacts already holding a fresh verified value for a field (step 1) / a free public-record fact (step 2). */
+  cacheShare: 0.1,
+  firstPartyShare: { deed_transfer: 0.15 } as Partial<Record<CatalogField, number>>,
+})
+
+export interface FieldSimulationScenario {
+  name: string
+  /** Simulated owner records (rights / sample proof / add-ons) — empty = today's public terms. */
+  overrides?: Pick<FieldArbitrationRequest, "contractedRights" | "sampleProof" | "heldAddOns" | "activation">
+}
+
+export interface FieldSimulationResult {
+  label: string
+  seed: number
+  contacts: number
+  networkCalls: 0
+  scenarios: Array<{
+    name: string
+    decisions: Partial<Record<FieldArbitrationOutcome, number>>
+    providerCalls: Record<string, number>
+    spendUsd: number
+    usableMatches: number
+    costPerUsableMatchUsd: number | null
+    byField: Partial<Record<CatalogField, { outcome: FieldArbitrationOutcome; provider: string | null; asked: number; usable: number; spendUsd: number }>>
+  }>
+  blindSpots: string[]
+}
+
+const r4 = (n: number) => Math.round(n * 1e4) / 1e4
+
+/**
+ * PURE + DETERMINISTIC — simulate `contacts` contacts each asking every lien-status field (+ a home value for valuation) through
+ * decideFieldProvider. One paid call per contact per provider covers every field that provider won (the leg buys one append /
+ * one record, never one per field). Charges follow each catalog row's `chargedOn` (a per-record price is paid on a miss too).
+ */
+export function simulateFieldArbitration(opts: { seed?: number; contacts?: number; scenarios?: FieldSimulationScenario[] } = {}): FieldSimulationResult {
+  const seed = opts.seed ?? 158030
+  const contacts = Math.max(1, Math.floor(opts.contacts ?? SIMULATED_MONTHLY_RECORDS))
+  const asks: Array<{ field: CatalogField; purpose: FieldPurpose }> = [...LIEN_STATUS_FIELDS.map((field) => ({ field, purpose: "tenant_record_enrichment" as FieldPurpose })), { field: "home_value", purpose: "valuation" }]
+  const scenarios = opts.scenarios ?? [{ name: "public terms (today)" }]
+  const A = FIELD_SIMULATION_ASSUMPTIONS
+  const out: FieldSimulationResult = { label: A.label, seed, contacts, networkCalls: 0, scenarios: [], blindSpots: [
+    "every match / usable rate is an ASSUMPTION — the method is exercised, the economics are not measured",
+    "a commitment (BatchData's monthly plan) is not allocated per record — no planned volume is supplied, so a per-record price is a LOWER bound",
+    "Versium is priced per record ASKED (no-match charging is unconfirmed on its pricing page) — an UPPER bound on Versium spend",
+    "no retries, rate limits or partial outages are simulated",
+  ] }
+  for (const sc of scenarios) {
+    const rnd = seeded(seed)
+    const memo = new Map<string, FieldArbitration>()
+    const decide = (field: CatalogField, purpose: FieldPurpose, cached: boolean, firstParty: boolean) => {
+      const k = `${field}|${purpose}|${cached ? 1 : 0}|${firstParty ? 1 : 0}`
+      let d = memo.get(k)
+      if (!d) {
+        d = decideFieldProvider({ field, purpose, requestTenantId: "sim-tenant", subjectTenantId: "sim-tenant", budgetAllowed: true, estimatedRecords: 1,
+          cache: cached ? { verified: true, ageDays: 1, maxAgeDays: 30, ownerTenantId: "sim-tenant" } : null,
+          firstParty: firstParty ? { available: true, source: "simulated county record" } : null, ...(sc.overrides ?? {}) })
+        memo.set(k, d)
+      }
+      return d
+    }
+    const res: FieldSimulationResult["scenarios"][number] = { name: sc.name, decisions: {}, providerCalls: {}, spendUsd: 0, usableMatches: 0, costPerUsableMatchUsd: null, byField: {} }
+    let spend = 0
+    for (let i = 0; i < contacts; i++) {
+      const won: Record<string, CatalogField[]> = {}
+      for (const { field, purpose } of asks) {
+        const cached = rnd() < A.cacheShare
+        const fp = rnd() < (A.firstPartyShare[field] ?? 0)
+        const d = decide(field, purpose, cached, fp)
+        res.decisions[d.outcome] = (res.decisions[d.outcome] ?? 0) + 1
+        const cell = (res.byField[field] ??= { outcome: d.outcome, provider: d.chosen?.provider ?? null, asked: 0, usable: 0, spendUsd: 0 })
+        cell.asked++
+        if (d.outcome === "buy" && d.chosen) (won[d.chosen.provider] ??= []).push(field)
+      }
+      for (const [provider, fields] of Object.entries(won)) {
+        res.providerCalls[provider] = (res.providerCalls[provider] ?? 0) + 1
+        const row = PROVIDER_FIELD_CATALOG.find((r) => r.provider === provider && r.field === fields[0])!
+        const matched = rnd() < Math.max(...fields.map((f) => A.rates[provider]?.[f]?.match ?? 0))
+        const charge = (row.price.amountUsd ?? 0) * Math.max(...fields.map((f) => PROVIDER_FIELD_CATALOG.find((r) => r.provider === provider && r.field === f)?.price.unitsPerRecord ?? 1))
+        const paid = row.price.chargedOn === "match" ? (matched ? charge : 0) : charge
+        spend += paid
+        for (const f of fields) {
+          const cell = res.byField[f]!
+          cell.spendUsd += paid / fields.length
+          if (matched && rnd() < (A.rates[provider]?.[f]?.usable ?? 0)) { cell.usable++; res.usableMatches++ }
+        }
+      }
+    }
+    res.spendUsd = r4(spend)
+    res.costPerUsableMatchUsd = res.usableMatches > 0 ? r4(spend / res.usableMatches) : null
+    for (const c of Object.values(res.byField)) if (c) c.spendUsd = r4(c.spendUsd)
+    out.scenarios.push(res)
+  }
+  return out
+}
+
+/**
+ * THE BOUNDED FIELD PILOT — an OWNER-HELD action (directive T30: "the bounded pilot design as an owner-held action with a blank
+ * dollar cap"). Nothing here runs: `dollarCapUsd` is BLANK (null) and only the owner fills it; `approved` is false. A pilot run
+ * books through the ONE paid door (runPaidEgress via runPropertyLienStatusLeg) and its result lands in PROVIDER_FIELD_SAMPLE_PROOF
+ * and the ledger's measured yield — the two things that turn a `partial` catalog row routable and a documented price measured.
+ */
+export const FIELD_PILOT_DESIGN = Object.freeze({
+  id: "wave158-158C-field-pilot-v1",
+  status: "OWNER-HELD — not run; no vendor called, no record bought" as const,
+  approved: false as const,
+  /** BLANK — the owner writes the dollar cap. The pilot cannot start while this is null. */
+  dollarCapUsd: null as number | null,
+  ownerActionsBefore: [
+    "record the Versium REACH contract terms for SaaS display / storage / AI use (versium terms were not found publicly)",
+    "for any BatchData arm: a Reseller Addendum (ToS §6.25) AND the §32 written AI-use approval — without both, BatchData is held_license",
+    "Datafiniti: a verified price list and terms — until then its paid rows have no price and are never bought",
+    "write the dollar cap above",
+  ],
+  sample: { perProviderPerField: 200, source: "platform-held subjects in the tenant's own records, deduplicated by subject identity; one tenant at a time", basis: "evidence §8 Q7 — a no-cost sample of ≥200 records with field-level provenance where the vendor offers one" },
+  arms: [
+    { provider: "versium", operation: "GET /v2/demographic?output[]=financial", fields: ["mortgage_original_amount", "mortgage_origination_date", "loan_to_value"] as CatalogField[], heldUntil: "Versium contract terms recorded" },
+    { provider: "batchdata", operation: "POST /api/v1/property/search (included datasets only)", fields: ["foreclosure_status", "open_mortgage_balance", "equity_estimate", "mortgage_original_amount"] as CatalogField[], heldUntil: "Reseller Addendum + §32 approval recorded" },
+  ],
+  measures: ["match rate", "usable rate (individual-level, exact value)", "provenance (recorded vs modeled) per field from the vendor's answer", "actual charge vs candidate price per call", "cost per USABLE match", "agreement between arms on mortgage_original_amount where both answer"],
+  stopRules: ["spend reaches the owner's dollar cap", "an outcome_unknown call is unreconciled", "any license hold appears mid-run"],
+})

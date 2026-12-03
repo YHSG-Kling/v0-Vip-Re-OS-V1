@@ -5,7 +5,7 @@
 import { fromZonedTime } from 'date-fns-tz'
 import { emitCalendarEvent } from './calendar-engine'
 import { CalendarEventType, KernelCalendarEvent } from './calendar-types'
-import { getBrokerageSettings } from '@/lib/brokerage/get-brokerage-settings'
+import { getBrokerageSettings, readCanonicalBrokerageState } from '@/lib/brokerage/get-brokerage-settings'
 import { resolveTenantTimeZone } from '@/lib/transactions/cda-closing-policy'
 import { createServiceClient } from '@/lib/supabase/service'
 
@@ -19,13 +19,15 @@ async function milestoneTimeZone(
   const svc = createServiceClient()
   const { data: gs, error: gsErr } = await svc.from('global_settings').select('timezone').eq('brokerage_id', brokerageId).maybeSingle()
   if (gsErr) console.error(`[milestone-calendar-bridge] global_settings.timezone read refused for ${brokerageId} (falls through to the state): ${gsErr.message}`)
-  const { data: b, error: bErr } = await svc.from('brokerages').select('state').eq('id', brokerageId).maybeSingle()
-  if (bErr) console.error(`[milestone-calendar-bridge] brokerages.state read refused for ${brokerageId}: ${bErr.message}`)
+  // WAVE 157 (lane 157R.1, ruling D03): the state comes from the ONE canonical reader. This used to be
+  // `brokerages.state ?? settings.primary_state` — a silent pick between two sources that disagree for most live tenants.
+  const canonical = await readCanonicalBrokerageState(brokerageId, { client: svc })
+  if (canonical.flag) console.error(`[milestone-calendar-bridge] ${brokerageId}: ${canonical.flag}`)
   const columnZone = gsErr ? null : ((gs as { timezone?: string | null } | null)?.timezone ?? null)
   // additional_settings.primary_timezone is DEFAULTED to 'UTC' by the settings resolver — that default is not a choice.
   const jsonZone = settings.primary_timezone && settings.primary_timezone !== 'UTC' ? settings.primary_timezone : null
   return resolveTenantTimeZone({
-    state: (bErr ? null : ((b as { state?: string | null } | null)?.state ?? null)) ?? settings.primary_state,
+    state: canonical.state,
     explicitZone: columnZone ?? jsonZone,
   })
 }

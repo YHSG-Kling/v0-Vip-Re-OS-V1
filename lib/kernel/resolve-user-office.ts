@@ -207,6 +207,73 @@ export async function resolveViewerHierarchy(svc: HierarchySvc, viewer: { userId
   return { ok: true, scope, tier }
 }
 
+// ═════════════════════════════════════════════════════════════════════════════
+// THE RECORD GATES' SCOPE (wave 158, lane 158A — owner, 2026-12-03, verbatim: "owners should be tenant wide and brokers
+// should be per location."). The rule above (resolveHierarchyScope) already says it: a tenant LEADERSHIP grant is the
+// tenant-wide owner; an office broker / broker admin / admin sees the offices a recorded grant (office leadership,
+// managing broker, the office UI's pin) names; a team lead their team; everyone else their own work. The record gates
+// (lib/auth/contact-access.ts assertCanActOnContact, lib/auth/deal-work-ownership.ts loadDealWorkAccess) never asked it —
+// they admitted a broker brokerage-wide by user_type and refused admin / broker_admin outright (W157 §9 #10). They now
+// ask THIS, which is the rule above plus one stated precondition: a tenant with fewer than two ACTIVE offices has nothing
+// to narrow, so its roster admins keep today's tenant-wide reach (no existing single-office tenant is locked out — a
+// multi_location TIER with one office included, which is the one place this differs from the hierarchy view). "Owner"
+// is authority to oversee, not title to an agent's records: the scope only says WHICH records an admin may oversee.
+// Fail closed: any refused read refuses the scope, in words, at the gate.
+// ═════════════════════════════════════════════════════════════════════════════
+
+export type RecordGateScope = { ok: true; scope: HierarchyScope; narrowed: boolean } | { ok: false; error: string }
+
+/** The scope a roster admin's RECORD gate applies, from the SESSION's ids. Every read's error is read; a refusal refuses. */
+export async function resolveRecordGateScope(svc: HierarchySvc, viewer: { userId: string; brokerageId: string }): Promise<RecordGateScope> {
+  if (!viewer.userId || !viewer.brokerageId) return { ok: false, error: "no session tenant" }
+  const { data, error } = await svc.from("locations").select("id, status").eq("brokerage_id", viewer.brokerageId)
+  if (error) return { ok: false, error: `offices read refused (${error.message})` }
+  const active = ((data ?? []) as Array<{ id: string; status: string | null }>).filter((o) => (o.status ?? "active") === "active")
+  if (active.length < 2) {
+    return { ok: true, narrowed: false, scope: { kind: "tenant", aggregate: true, locationIds: active.map((o) => o.id), teamIds: [], basis: [`${active.length === 0 ? "no office" : "one office"} — nothing to narrow`] } }
+  }
+  const v = await resolveViewerHierarchy(svc, viewer)
+  if (!v.ok) return v
+  return { ok: true, narrowed: v.scope.kind !== "tenant", scope: v.scope }
+}
+
+/** The office a RECORD belongs to: its own office, else its team's office, else its owning agent's office (pickUserOffice's
+ *  precedence — the person's office, then the agent row's). Tenant-pinned; a refused read refuses (never "no office"). */
+export async function resolveRecordOffice(svc: HierarchySvc, brokerageId: string, rec: { locationId?: string | null; teamId?: string | null; agentId?: string | null }): Promise<{ ok: true; locationId: string | null; teamId: string | null } | { ok: false; error: string }> {
+  let teamId = rec.teamId ?? null
+  if (rec.locationId) return { ok: true, locationId: rec.locationId, teamId }
+  if (teamId) {
+    const { data, error } = await svc.from("teams").select("location_id").eq("id", teamId).eq("brokerage_id", brokerageId).maybeSingle()
+    if (error) return { ok: false, error: `team read refused (${error.message})` }
+    const loc = (data as { location_id?: string | null } | null)?.location_id ?? null
+    if (loc) return { ok: true, locationId: loc, teamId }
+  }
+  if (rec.agentId) {
+    const { data, error } = await svc.from("agents").select("location_id, team_id, user_id").eq("id", rec.agentId).eq("brokerage_id", brokerageId).maybeSingle()
+    if (error) return { ok: false, error: `agent read refused (${error.message})` }
+    const a = data as { location_id?: string | null; team_id?: string | null; user_id?: string | null } | null
+    teamId = teamId ?? a?.team_id ?? null
+    let userLoc: string | null = null
+    if (a?.user_id) {
+      const { data: u, error: uErr } = await svc.from("users").select("location_id").eq("id", a.user_id).eq("brokerage_id", brokerageId).maybeSingle()
+      if (uErr) return { ok: false, error: `agent's user read refused (${uErr.message})` }
+      userLoc = (u as { location_id?: string | null } | null)?.location_id ?? null
+    }
+    return { ok: true, locationId: pickUserOffice(userLoc, a?.location_id ?? null).locationId, teamId }
+  }
+  return { ok: true, locationId: null, teamId }
+}
+
+/** PURE: does a record-gate scope admit a record? Tenant = all; otherwise the record's office or team must be named by the
+ *  scope, or the record is the viewer's own work. */
+export function recordInScope(scope: Pick<HierarchyScope, "kind" | "locationIds" | "teamIds">, rec: { locationId: string | null; teamId: string | null; ownWork: boolean }): boolean {
+  if (scope.kind === "tenant") return true
+  if (rec.ownWork) return true
+  if (rec.locationId && scope.locationIds.includes(rec.locationId)) return true
+  if (rec.teamId && scope.teamIds.includes(rec.teamId)) return true
+  return false
+}
+
 /** One ACTIVE placement in an office (or one of its teams) — the membership row's audit fields, read back as written. */
 interface OfficePlacement {
   /** organization_members.id — the row a revocation names (revokeOfficeMembershipAction). */

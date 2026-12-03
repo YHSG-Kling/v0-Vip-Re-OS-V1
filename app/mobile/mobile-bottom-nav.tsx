@@ -53,7 +53,7 @@ export function MobileBottomNav() {
               aria-current={isActive ? "page" : undefined}
               className={`
                 flex flex-col items-center justify-center gap-1
-                min-w-[64px] min-h-[44px] px-3 py-2
+                min-w-[64px] min-h-touch px-3 py-2
                 rounded-lg transition-colors
                 ${isActive ? "text-primary" : "text-muted-foreground"}
               `}

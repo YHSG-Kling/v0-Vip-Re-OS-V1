@@ -22,6 +22,7 @@ import PortalNav from "@/app/components/features/portal/base/PortalNav"
 import PortalUserMenu from "@/app/components/features/portal/base/PortalUserMenu"
 import PortalChatLauncher from "@/app/components/features/portal/ai/PortalChatLauncher"
 import { PortalNotificationBell } from "./components/PortalNotificationBell"
+import { VisitWebsiteButton } from "./components/VisitWebsiteButton"
 import { Badge } from "@/components/ui/badge"
 import { Skeleton } from "@/components/ui/skeleton"
 import { portalDisplayFor, readAccessibilityPreferences } from "@/lib/contacts/accessibility-preferences"
@@ -305,9 +306,11 @@ export default async function PortalLayout({
   // THE TENANT'S BRAND on its contact portal (wave 146, lane 146Z on lane 146H's Outside-lane 9 — ruling 16 "consistent
   // portal branding"): THE one brand cascade (lib/branding/resolve-brand-context.ts resolveBrandContext — brokerage name +
   // logo the brand wizard wrote), read only AFTER the access gate above, for the contact's OWN brokerage. A brand read that
-  // fails renders the portal unbranded (the palette defaults), never another tenant's mark.
+  // fails renders the portal unbranded (the palette defaults), never another tenant's mark. Wave 158 (lane 158K, T57): the
+  // contact's own agent is passed so the agent's OFFICE identity heads the portal in a multi-office tenant; the cascade reads
+  // that agent and office under the contact's brokerage only.
   const brand = contact.brokerage_id
-    ? await (await import("@/lib/branding/resolve-brand-context")).resolveBrandContext({ brokerageId: contact.brokerage_id as string }).catch(() => null)
+    ? await (await import("@/lib/branding/resolve-brand-context")).resolveBrandContext({ brokerageId: contact.brokerage_id as string, agentUserId: agentData?.user_id ?? null }).catch(() => null)
     : null
 
   return (
@@ -337,6 +340,7 @@ export default async function PortalLayout({
             </p>
           </div>
           <div className="flex items-center gap-2">
+            <VisitWebsiteButton contactId={contactId} />
             <PortalNotificationBell
               contactId={contactId}
               initialUnread={unreadNotifications ?? 0}

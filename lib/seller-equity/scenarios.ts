@@ -28,24 +28,32 @@ export interface Scenario {
   netProceeds: number | null
   /** Net delta vs the base "at estimated value" scenario (null until balances known). */
   deltaVsBase: number | null
+  /**
+   * false when no commission rate was supplied (owner ruling D02, wave 157): the net then EXCLUDES commission — no rate is
+   * invented — and every surface showing this net must say so. Carried from estimateSellerNetProceeds, the one net math.
+   */
+  commissionIncluded: boolean
   note?: string
 }
 
 /** PURE. Build the seller's what-if scenario set. Base is always present; others depend on inputs. */
 export function buildPricingScenarios(input: ScenarioInput): Scenario[] {
   const base = input.estimatedValue
-  const netAt = (value: number) =>
+  const estimateAt = (value: number) =>
     estimateSellerNetProceeds({
       estimatedValue: value, mortgageBalance: input.mortgageBalance,
       commissionRate: input.commissionRate, hoaDuesMonthly: input.hoaDuesMonthly,
-    }).netProceeds
+    })
+  const netAt = (value: number) => estimateAt(value).netProceeds
+  // The same answer at every value (it depends only on whether a rate was supplied), so it is read once.
+  const commissionIncluded = estimateAt(base).commissionIncluded
 
   const baseNet = netAt(base)
   const mk = (key: string, label: string, value: number, note?: string): Scenario => {
     const net = netAt(Math.round(value))
     return {
       key, label, value: Math.round(value), netProceeds: net,
-      deltaVsBase: net !== null && baseNet !== null ? net - baseNet : null, note,
+      deltaVsBase: net !== null && baseNet !== null ? net - baseNet : null, commissionIncluded, note,
     }
   }
 
@@ -71,6 +79,7 @@ export function buildPricingScenarios(input: ScenarioInput): Scenario[] {
       key: "after_repairs", label: `After: ${imp.label}`, value: Math.round(base + imp.valueUplift),
       netProceeds: net,
       deltaVsBase: net !== null && baseNet !== null ? net - baseNet : null,
+      commissionIncluded,
       note: `Adds ~$${imp.valueUplift.toLocaleString()} value for ~$${imp.cost.toLocaleString()} — net of cost`,
     })
   }

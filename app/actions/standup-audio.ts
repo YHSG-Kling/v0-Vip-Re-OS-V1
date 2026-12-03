@@ -63,6 +63,7 @@ export async function generateStandupAudio(opts: { regenerate?: boolean } = {}):
     voiceSettings: { stability: 0.55, similarity_boost: 0.8, style: 0.15, use_speaker_boost: true },
     brokerageId,
     idempotencyKey: scriptKey,
+    voiceUse: "standalone_tts", speakerUserId: userId, // wave 158 (158G): the cloned-voice gate's use + speaker
   })
 
   if (result.errorCode === "replay_unavailable") {

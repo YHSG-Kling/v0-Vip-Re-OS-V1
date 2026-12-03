@@ -195,6 +195,7 @@ export async function runStaffTextCommand(
       to:            input.fromPhone,
       message:       spoken.slice(0, 1500),
       transactional: true,
+      channelPurpose: "conversation", // D11 (157R.1): the answer to the text the staff member just sent
       metadata:      { intent, message_sid: input.messageSid },
     })
     if (!r.success) console.error(`[text-command] reply to ${last10(input.fromPhone)} not sent (${r.providerKey}): ${r.error ?? "no reason"}`)

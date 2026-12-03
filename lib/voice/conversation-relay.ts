@@ -103,8 +103,11 @@ function twilioElevenLabsModelSuffix(modelId: string): string {
  * never a second literal) when an ElevenLabs API key is configured; Twilio-
  * native Google otherwise — the ONE runtime fallback, gated on reachability,
  * never a vendor preference.
+ *
+ * NOT EXPORTED (wave 158, integration): both call routes reach this through gatedPhoneVoiceAttrs below, which reads the voice
+ * owner's live consent first. An exported copy would let a route hand it a raw clone id and skip that gate.
  */
-export function conversationRelayTtsAttrs(
+function conversationRelayTtsAttrs(
   elevenlabsVoiceId: string | null | undefined,
   env: { ELEVENLABS_API_KEY?: string } = process.env as any,
 ): ConversationRelayTtsAttrs {
@@ -118,6 +121,40 @@ export function conversationRelayTtsAttrs(
     ttsProvider: "ElevenLabs",
     voice: `${voiceId}-${model}-${CONVERSATION_RELAY_ELEVENLABS_SPEED}_${stability}_${similarity}`,
     elevenlabsTextNormalization: "on",
+  }
+}
+
+/**
+ * THE PHONE VOICE, GATED (wave 158, lane 158G — Wave 157 §9 #3: "the AI ISA phone voice is not gated by the recorded
+ * consent"). Both Twilio answer routes (inbound answerTwiml, outbound answerOutboundTwiml) call THIS instead of handing
+ * conversationRelayTtsAttrs a raw id: a clone speaks on a call only when its owner's live consent grants `ai_isa_phone`,
+ * in this tenant (lib/did/speech-route.ts gateClonedVoice — the one rule). Otherwise the neutral stock voice answers and
+ * `neutralVoiceLabel` says so; a gate that cannot run also falls back to the neutral voice (fail closed — never the clone).
+ *
+ * This is the CLONE OWNER's consent only. The CONTACT's TCPA consent for an artificial-voice call (FCC 24-17) is a
+ * different consent, checked before ANY dial (lib/voice/outbound-call-gates.ts OUTBOUND_CALL_GATES step 3, the TCPA
+ * chokepoint, run by lib/voice/twilio-outbound.ts placeOutboundAiCall) — so the clone speaks only when BOTH hold; without
+ * the contact's consent there is no call, and without the owner's there is a call in the neutral voice.
+ * The two consents are read by two gates from two stores (lib/did/contract.ts CONSENT_KINDS) — neither stands in for the other.
+ *
+ * Imports are dynamic so the pure exports above stay loadable by plain-tsx simulators.
+ */
+export async function gatedPhoneVoiceAttrs(
+  svc: unknown,
+  a: { voiceId: string | null | undefined; tenantId: string | null },
+  env: { ELEVENLABS_API_KEY?: string } = process.env as any,
+): Promise<{ attrs: ConversationRelayTtsAttrs; neutralVoiceLabel?: string; refusedCode?: string }> {
+  const asked = (a.voiceId ?? "").trim()
+  if (!asked) return { attrs: conversationRelayTtsAttrs(null, env) }
+  try {
+    const { gateClonedVoice } = await import("@/lib/did/speech-route")
+    // direct: Twilio speaks the id through OUR ElevenLabs credential, where an unrecorded id could be any tenant's clone.
+    const d = await gateClonedVoice(svc as never, { voiceId: asked, tenantId: a.tenantId, use: "ai_isa_phone", direct: true })
+    if (d.allowed) return { attrs: conversationRelayTtsAttrs(d.voiceId, env) }
+    return { attrs: conversationRelayTtsAttrs(d.neutralVoiceId, env), neutralVoiceLabel: d.neutralVoiceLabel, refusedCode: d.code }
+  } catch {
+    const { NEUTRAL_STOCK_VOICE_LABEL } = await import("@/lib/did/speech-route").catch(() => ({ NEUTRAL_STOCK_VOICE_LABEL: "a standard AI voice (not the agent's own voice)" }))
+    return { attrs: conversationRelayTtsAttrs(FALLBACK_VOICE_ID, env), neutralVoiceLabel: NEUTRAL_STOCK_VOICE_LABEL, refusedCode: "voice_consent_unverifiable" }
   }
 }
 

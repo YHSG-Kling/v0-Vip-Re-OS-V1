@@ -22,7 +22,7 @@
 
 import { withAiCallDisclosures } from "@/lib/communication/call-disclosures"
 import type { ManagerKey } from "@/lib/kernel/manager-registry"
-import { withActionLedger, isAiIsaSystemSource, type ActionReasonCode, type LedgerClient } from "@/lib/kernel/action-ledger"
+import { withActionLedger, isAiIsaSystemSource, isTimeoutLike, type ActionReasonCode, type LedgerClient } from "@/lib/kernel/action-ledger"
 
 export interface OutboundCallBrief {
   engine: "twilio"
@@ -195,7 +195,8 @@ export function ledgerVoiceDial(
       ? { status: "executed", outcome: "dialed", provider: "twilio", providerRef: r.callSid, costUsd: VOICE_DIAL_COST_USD }
       : r.blocked
         ? { status: "skipped", outcome: r.blockReason ?? "gate", error: r.error }
-        : { status: /timed?[\s-]?out|ETIMEDOUT|ECONNRESET|504/i.test(r.error) ? "unknown" : "failed", outcome: "dial_failed", provider: "twilio", error: r.error },
+        // "Did the provider answer?" is the ledger's ONE rule (isTimeoutLike) — an inline copy stood here and matched a bare `504`.
+        : { status: isTimeoutLike(r.error) ? "unknown" : "failed", outcome: "dial_failed", provider: "twilio", error: r.error },
     replay: (claim) => claim.kind === "replay"
       ? { ok: true, callSid: claim.entry.provider_ref ?? "", voiceCallId: null, fromNumber: "" }
       : { ok: false, blocked: true, blockReason: "action_ledger_gate", error: claim.kind === "unknown" ? "An earlier dial's outcome is unknown — not redialed; reconcile it first" : claim.kind === "in_flight" ? "An identical dial is already in flight" : claim.error },

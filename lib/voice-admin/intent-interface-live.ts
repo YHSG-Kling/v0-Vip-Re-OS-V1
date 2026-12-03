@@ -363,7 +363,7 @@ export async function executeIntent(i: IntentInterpretation, ctx: ExecuteIntentC
         if (!buyer.contactId) return out("needs_info", buyer.ask ?? "Which buyer is this search for?")
         const { loadBuyerCriteria } = await import("@/lib/buyer-search/buyer-criteria")
         const stored = await loadBuyerCriteria(svc, buyer.contactId, { brokerageId: ctx.tenant.brokerageId })
-        const { searchPropertiesCore } = await import("@/lib/buyer-search")
+        const { searchPropertiesCore } = await import("@/lib/buyer-search/search-engine")
         const r = (await searchPropertiesCore({ contactId: buyer.contactId, naturalLanguageQuery: i.utterance, options: { limit: 8, logSignals: true, criteria: stored } }).catch((e: unknown) => ({ success: false, error: e instanceof Error ? e.message : String(e) }))) as { success: boolean; error?: string; results?: Array<Record<string, unknown>> }
         if (!r.success) return out("failed", `That search didn't run (${r.error ?? "unknown"}).`, { error: r.error ?? "search failed" })
         const homes = (r.results ?? []).slice(0, 8)

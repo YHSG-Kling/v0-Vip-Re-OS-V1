@@ -27,6 +27,7 @@
 
 import { INTENT_SIGNAL_SOURCES, type IntentKind } from "@/lib/enrichment/intent-signal-sources"
 import type { SourceKey } from "@/lib/lead-pipeline/source-intent-map"
+import { protectedClassSegmentationIn } from "@/lib/lead-governance/protected-class-signals"
 
 // ── vocabularies (contract C9 — one spelling each, CLAUDE.md §6) ─────────────────────────────────────────────────────────────
 
@@ -190,7 +191,7 @@ const PUBLIC_RECORD: readonly MovementSignalSource[] = [
 const PUBLIC_POSTS: readonly MovementSignalSource[] = [
   { key: "pp_agent_seeking_phrase", kind: "public_post", survivor: { kind: "acquisition_source", key: "agent_seeking_phrase_intent" }, relevance: ["seeking_agent"], intents: ["home_purchase", "home_sale"], maxConfidence: "reported", protectedProxy: false, delivery: "poll", cadenceMinutes: 1440, providerLatencyMinutes: null, freshness: "the acquisition sweep's cadence; the post's own date bounds it (SOURCE_RECENCY)", halfLifeDays: 21, strength: "strong", costClass: "platform_paid", licence: { collection: "public_web_search", terms: "a search-engine query over PUBLIC pages for 'looking for a realtor / agent in <territory>' (Apify Google search today); we read the result, a person replies on the platform as themselves", storage: "platform_terms", outreach: "per_consent" }, consent: "the author published it publicly; a raw lead under the raw-lead gates until identity + consent", howObtained: "\"Can anyone recommend a realtor in <town>?\" — the person announced it themselves; `reported` (self) once the AI classifier confirms the author is asking for themselves with a verbatim quote", status: "live" },
   { key: "pp_reddit_relocation", kind: "public_post", survivor: { kind: "acquisition_source", key: "reddit_relocation" }, relevance: ["relocation", "seeking_agent"], intents: ["moving", "home_purchase"], maxConfidence: "reported", protectedProxy: false, delivery: "poll", cadenceMinutes: 1440, providerLatencyMinutes: null, freshness: "the acquisition sweep's cadence", halfLifeDays: 30, strength: "moderate", costClass: "platform_paid", licence: CONTESTED("Reddit", "the User Agreement and Data API Terms (2023) require Reddit's agreement for commercial data access; collection today is an Apify actor"), consent: "a raw lead under the raw-lead gates", howObtained: "\"Moving to <city> in the spring — which neighbourhoods?\" in a city subreddit", status: "live" },
-  { key: "pp_facebook_recommend_realtor", kind: "public_post", survivor: { kind: "acquisition_source", key: "facebook_recommend_realtor" }, relevance: ["seeking_agent"], intents: ["home_purchase", "home_sale"], maxConfidence: "reported", protectedProxy: false, delivery: "poll", cadenceMinutes: 1440, providerLatencyMinutes: null, freshness: "the acquisition sweep's cadence", halfLifeDays: 21, strength: "strong", costClass: "platform_paid", licence: CONTESTED("Facebook groups", "Meta's terms prohibit automated collection without permission; Meta v. Bright Data (N.D. Cal., Jan 2024) held Meta's terms did not bar LOGGED-OUT scraping of public data — a PRIVATE group is not public"), consent: "a raw lead under the raw-lead gates", howObtained: "a 'recommend a realtor' thread in a public community group; the permissible human path is the agent, a member of the group, answering in the thread", status: "live" },
+  { key: "pp_facebook_recommend_realtor", kind: "public_post", survivor: { kind: "acquisition_source", key: "facebook_recommend_realtor" }, relevance: ["seeking_agent"], intents: ["home_purchase", "home_sale"], maxConfidence: "reported", protectedProxy: false, delivery: "poll", cadenceMinutes: 1440, providerLatencyMinutes: null, freshness: "the acquisition sweep's cadence", halfLifeDays: 21, strength: "strong", costClass: "platform_paid", licence: CONTESTED("Facebook groups", "Meta's terms prohibit automated collection without permission; Meta v. Bright Data (N.D. Cal., Jan 2024) held Meta's terms did not bar LOGGED-OUT scraping of public data — a PRIVATE group is not public"), consent: "a raw lead under the raw-lead gates", howObtained: "a 'recommend a realtor' thread in a public community group; the permissible human path is the agent, a member of the group, answering in the thread; AUTOMATED collection runs only where sourceRightsDecision (below) allows it — a public group proven logged-out AND a source authorization recorded by a tenant admin or platform staff from their session (wave 158, 158B). Until one is recorded the gate refuses, so the row is configuration_only, never live", status: "configuration_only" },
   { key: "pp_linkedin_relocation", kind: "public_post", survivor: { kind: "acquisition_source", key: "linkedin_relocation" }, relevance: ["relocation", "life_stage"], intents: ["moving"], maxConfidence: "reported", protectedProxy: false, delivery: "poll", cadenceMinutes: 1440, providerLatencyMinutes: null, freshness: "the acquisition sweep's cadence", halfLifeDays: 45, strength: "moderate", costClass: "platform_paid", licence: CONTESTED("LinkedIn", "the User Agreement prohibits scraping; hiQ v. LinkedIn (9th Cir. 2022) found public-data scraping likely not a CFAA violation, but on remand (N.D. Cal., Nov 2022) hiQ was held to have breached the User Agreement"), consent: "a raw lead under the raw-lead gates", howObtained: "\"Excited to start my new role in <city>\" — a self-announced job move; the licensed equivalent is PeopleData's job_change field", status: "live" },
   { key: "pp_nextdoor", kind: "public_post", survivor: { kind: "acquisition_source", key: "nextdoor_intent" }, relevance: ["seeking_agent", "relocation"], intents: ["home_sale", "home_purchase"], maxConfidence: "reported", protectedProxy: false, delivery: "manual", cadenceMinutes: null, providerLatencyMinutes: null, freshness: "when a person records it", halfLifeDays: 21, strength: "strong", costClass: "free_public", licence: { collection: "manual_only", terms: "Nextdoor content is shown to signed-in, address-verified neighbours; automated capture behind a login is not permitted — an agent who is a verified neighbour may record a post they saw", storage: "platform_terms", outreach: "none_automated" }, consent: "a person records it; no automated outreach", howObtained: "the 'who do you recommend to sell our house?' neighbourhood post — read by an agent who lives there", status: "manual_only" },
   { key: "pp_tenant_own_pages", kind: "public_post", survivor: { kind: "acquisition_source", key: "review_acquisition_intent" }, relevance: ["seeking_agent"], intents: ["home_purchase", "home_sale"], maxConfidence: "reported", protectedProxy: false, delivery: "poll", cadenceMinutes: 1440, providerLatencyMinutes: null, freshness: "the review sweep's cadence", halfLifeDays: 30, strength: "strong", costClass: "platform_paid", licence: { collection: "public_web_search", terms: "comments on the TENANT'S OWN public Google Business / Zillow / Facebook pages", storage: "platform_terms", outreach: "per_consent" }, consent: "the person wrote on the tenant's own page; a name-matched contact is routed, an unmatched writer is a raw lead", howObtained: "a real-estate question left on the brokerage's own page", status: "live" },
@@ -365,3 +366,169 @@ export const NEIGHBOURLY_HELPERS: readonly NeighbourlyHelper[] = Object.freeze([
   { key: "matching_homes_for_a_buyer", title: "Homes that fit what they told us", offer: "\"Two homes just came up that match what you mentioned — want me to send them?\"", requires: { relevance: ["property_event", "relocation", "seeking_agent"], minConfidence: "reported", personIdentified: true }, experience: "properties", never: ["inventing a listing fact", "steering by neighbourhood demographics"] },
   { key: "lender_introduction_on_request", title: "An introduction to a lender the client chooses", offer: "Only when the client asks about financing: the agent offers two or three licensed lenders from the bench; the client chooses (RESPA §8 — no fee, never automated).", requires: { relevance: ["property_event"], minConfidence: "reported", personIdentified: true, requestedByPerson: true }, experience: "professional_referral", never: ["an automated referral", "a paid steer"] },
 ])
+
+// ── WAVE 158 (lane 158B follow-up — decision W158-03): SOURCE RIGHTS, NOT PLATFORM NAMES ─────────────────────────────────────────
+// The directive names "Nextdoor … and Facebook groups, osint" as sources to USE, and forbids "scraping closed groups" and
+// "unauthorized FB / Nextdoor collection" ("Actor existence is not source authorization"). So the rule is RIGHTS: a community source
+// may be collected only when (1) its visibility, as PROVEN, is public to a logged-out visitor, and (2) a source authorization is
+// RECORDED for exactly that target — who recorded it, when, on what basis. Anything else is a typed refusal naming the condition that
+// failed, and the caller makes ZERO provider calls. No platform is special-cased by name: Nextdoor, a Facebook group and any other
+// community target pass the same two conditions. An authorization never opens a closed or login-gated target.
+//
+// THE ONE GATE: sourceRightsDecision (PURE, below). THE RECORD lives in the tenant's settings bag (brokerage_settings.settings
+// .source_authorizations, written only through lib/settings/brokerage-settings-merge.ts) by lib/intent/movement-signals.ts
+// recordSourceAuthorization — this registry is pure data and cannot hold a session-recorded, per-tenant record, so it holds the
+// RULE (which sources need one, the accepted bases, the proof window) and the settings bag holds the RECORD. No new table.
+// The default is therefore "nothing is collected" until a tenant admin or platform staff member records an authorization from
+// their SESSION (CLAUDE.md §4) — never an AI, a cron, a manager or an agent seat (sourceAuthorizationProblem).
+
+export const SOURCE_VISIBILITIES = Object.freeze(["public_logged_out", "login_gated", "closed_or_private", "unknown"] as const)
+export type SourceVisibility = (typeof SOURCE_VISIBILITIES)[number]
+
+/** What a recorded authorization may rest on. One spelling each (CLAUDE.md §6). */
+export const SOURCE_AUTHORIZATION_BASES = Object.freeze(["reviewed_platform_terms", "official_api_contract", "group_admin_written_permission"] as const)
+export type SourceAuthorizationBasis = (typeof SOURCE_AUTHORIZATION_BASES)[number]
+
+/** A logged-out visibility check is proof for this long; older → `unknown` (a public group can be made private). */
+export const SOURCE_VISIBILITY_PROOF_DAYS = 30
+
+/** The sources whose automated collection needs a recorded authorization (acquisition keys + their registry rows). DERIVED
+ *  consumers: the lead-scraping cron, the social sourcer, the admin scrape action, and the registry status invariant. */
+export const SOURCE_AUTHORIZATION_REQUIRED: Readonly<Record<string, { registryKey: string | null; what: string }>> = Object.freeze({
+  facebook_group: { registryKey: null, what: "a Facebook group's posts (configured-keyword monitoring)" },
+  facebook_recommend_realtor: { registryKey: "pp_facebook_recommend_realtor", what: "\"recommend a realtor\" threads in a Facebook group" },
+  nextdoor_intent: { registryKey: "pp_nextdoor", what: "Nextdoor posts" },
+})
+
+export interface SourceAuthorization {
+  id: string
+  /** The acquisition source it covers (a SOURCE_AUTHORIZATION_REQUIRED key). */
+  sourceKey: string
+  /** Exactly what it covers: a target URL prefix (a group's address) or a bare host. */
+  scope: string
+  basis: SourceAuthorizationBasis
+  /** The document, contract or message that carries the permission. */
+  reference: string
+  /** Visibility as the recorder PROVED it, logged out, and when. */
+  visibility: SourceVisibility
+  visibilityCheckedAt: string
+  /** The community's own name (checked by THE protected-class classifier — a "{city} Moms" group is never an audience). */
+  audienceLabel?: string | null
+  recordedBy: { userId: string; seat: string; via: "session" }
+  recordedAt: string
+  revokedAt?: string | null
+  revokedBy?: { userId: string; seat: string } | null
+  revokeReason?: string | null
+}
+
+export type SourceRightsRefusalCode =
+  | "bad_target" | "visibility_login_gated" | "visibility_closed_or_private" | "visibility_unknown"
+  | "no_authorization_recorded" | "authorization_revoked" | "protected_class_audience"
+
+export type SourceRightsDecision =
+  | { allowed: true; authorization: SourceAuthorization; visibility: "public_logged_out"; reason: string }
+  | { allowed: false; code: SourceRightsRefusalCode; reason: string; ownerMustRecord: string | null; authorizationId: string | null }
+
+const sourceDayMs = 86_400_000
+
+/** PURE. A target as a comparable scope: lowercase host (no www) + path without a trailing slash; null when unreadable. */
+function normalizeSourceScope(target: string | null | undefined): string | null {
+  const raw = String(target ?? "").trim()
+  if (!raw) return null
+  try {
+    const u = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`)
+    const host = u.hostname.toLowerCase().replace(/^(www|m)\./, "")
+    const path = u.pathname.replace(/\/+$/, "").toLowerCase()
+    return `${host}${path}`
+  } catch { return null }
+}
+
+/** PURE. The visibility an authorization's proof still supports at `now` (a stale proof is `unknown`). */
+export function sourceVisibilityAtCapture(a: Pick<SourceAuthorization, "visibility" | "visibilityCheckedAt">, now: Date): SourceVisibility {
+  const at = Date.parse(String(a.visibilityCheckedAt ?? ""))
+  if (!Number.isFinite(at) || at > now.getTime() + 60_000) return "unknown"
+  if (now.getTime() - at > SOURCE_VISIBILITY_PROOF_DAYS * sourceDayMs) return "unknown"
+  return (SOURCE_VISIBILITIES as readonly string[]).includes(a.visibility) ? a.visibility : "unknown"
+}
+
+const covers = (scope: string, target: string): boolean => target === scope || target.startsWith(`${scope}/`)
+
+/** PURE. What the owner would have to record for this target (said in every refusal). */
+function ownerMustRecordFor(sourceKey: string, target: string): string {
+  const what = SOURCE_AUTHORIZATION_REQUIRED[sourceKey]?.what ?? sourceKey
+  return `PENDING OWNER — a tenant admin or platform staff member records, from their own session, a source authorization for ${target} (${what}): the basis (${SOURCE_AUTHORIZATION_BASES.join(" / ")}), its reference, and a logged-out check within ${SOURCE_VISIBILITY_PROOF_DAYS} days showing the posts are public. A closed or login-gated community cannot be authorized.`
+}
+
+/**
+ * PURE — THE ONE SOURCE-RIGHTS GATE. May this target be collected now? `visibility` is what the CAPTURE proved (a sign-in wall
+ * the transport saw, say); absent, it is the matching authorization's proof (stale → unknown). Order: target readable → a closed or
+ * login-gated visibility refuses whatever is on file → a live (unrevoked) authorization covering the target → its proof is public
+ * and fresh → the community is not a protected-class audience. Never throws.
+ */
+export function sourceRightsDecision(a: { sourceKey: string; target: string; visibility?: SourceVisibility | null; authorizations: readonly SourceAuthorization[]; now: Date }): SourceRightsDecision {
+  const target = normalizeSourceScope(a.target)
+  const no = (code: SourceRightsRefusalCode, reason: string, authorizationId: string | null = null): SourceRightsDecision => ({ allowed: false, code, reason, ownerMustRecord: code === "visibility_closed_or_private" || code === "visibility_login_gated" || code === "protected_class_audience" || code === "bad_target" ? null : ownerMustRecordFor(a.sourceKey, target ?? String(a.target)), authorizationId })
+  if (!target) return no("bad_target", `the target "${String(a.target ?? "").slice(0, 120)}" could not be read — refused (fail closed)`)
+  if (a.visibility === "closed_or_private") return no("visibility_closed_or_private", `${target} is closed / private — never collected, whatever authorization is on file`)
+  if (a.visibility === "login_gated") return no("visibility_login_gated", `${target} is behind a login — never collected, whatever authorization is on file`)
+  const matching = (a.authorizations ?? []).filter((x) => x && x.sourceKey === a.sourceKey && typeof x.scope === "string" && covers(normalizeSourceScope(x.scope) ?? "\u0000", target))
+  const live = matching.filter((x) => !x.revokedAt)
+  if (live.length === 0) {
+    const revoked = matching.find((x) => x.revokedAt)
+    return revoked ? no("authorization_revoked", `the authorization for ${target} was revoked ${revoked.revokedAt} (${revoked.revokeReason ?? "no reason recorded"})`, revoked.id) : no("no_authorization_recorded", `no source authorization is recorded for ${target} (${a.sourceKey})`)
+  }
+  const auth = live[0]
+  const proven = a.visibility ?? sourceVisibilityAtCapture(auth, a.now)
+  if (proven === "closed_or_private") return no("visibility_closed_or_private", `${target} is closed / private — an authorization cannot open a closed community`, auth.id)
+  if (proven === "login_gated") return no("visibility_login_gated", `${target} is behind a login — an authorization cannot open a login-gated community`, auth.id)
+  if (proven !== "public_logged_out") return no("visibility_unknown", `${target}'s visibility is not proven public (no logged-out check within ${SOURCE_VISIBILITY_PROOF_DAYS} days)`, auth.id)
+  const protectedHits = protectedClassSegmentationIn({ groups: [auth.audienceLabel ?? "", target] })
+  if (protectedHits.length > 0) return no("protected_class_audience", `the community is selected by a protected class (${protectedHits.slice(0, 2).join("; ")}) — never an audience`, auth.id)
+  return { allowed: true, authorization: auth, visibility: "public_logged_out", reason: `public (checked logged-out ${auth.visibilityCheckedAt}) and authorized: ${auth.basis} ${auth.reference}, recorded by ${auth.recordedBy.seat} ${auth.recordedAt}` }
+}
+
+/**
+ * PURE (second follow-up). Why this source can NEVER take an authorization (null = it can). Derived from the registry row's own
+ * licence, never from a platform name: a source whose terms allow MANUAL collection only (a person records what they saw — e.g. a
+ * login-only neighbourhood network) cannot be authorized for automated collection, whatever basis is offered. A closed or
+ * login-gated COMMUNITY is refused separately, by its visibility.
+ */
+export function sourceNeverAuthorizable(sourceKey: string): string | null {
+  const req = SOURCE_AUTHORIZATION_REQUIRED[sourceKey]
+  if (!req) return `"${sourceKey}" is not a source that takes an authorization`
+  const row = req.registryKey ? movementSource(req.registryKey) : undefined
+  if (row && (row.licence.collection === "manual_only" || row.status === "manual_only")) return `${req.what}: its terms allow manual collection only (${row.licence.terms.slice(0, 160)}) — it cannot be authorized for automated collection`
+  return null
+}
+
+/** PURE. The sources the desk may offer for an authorization (every SOURCE_AUTHORIZATION_REQUIRED key not ruled out above). */
+export function authorizableSources(): Array<{ sourceKey: string; what: string }> {
+  return Object.entries(SOURCE_AUTHORIZATION_REQUIRED).filter(([k]) => sourceNeverAuthorizable(k) === null).map(([sourceKey, r]) => ({ sourceKey, what: r.what }))
+}
+
+/** Who is asking to record. Only a SESSION person may; the caller resolves tenantAdmin / platformStaff from the session. */
+export type SourceAuthorizationActor =
+  | { kind: "session_user"; userId: string; seat: string; tenantAdmin: boolean; platformStaff: boolean }
+  | { kind: "agent_seat" | "model" | "cron" | "manager"; id?: string | null }
+
+/** PURE. Why this authorization may not be recorded by this actor (null = it may). */
+export function sourceAuthorizationProblem(input: Partial<SourceAuthorization> | null | undefined, actor: SourceAuthorizationActor | null | undefined, now: Date): string | null {
+  if (!actor || actor.kind !== "session_user") return `a source authorization is recorded by a person from their own session — never by ${actor?.kind ?? "an unknown actor"} (an AI, a cron, a manager or an agent seat cannot authorize a source)`
+  if (!actor.userId) return "no session user"
+  if (!actor.tenantAdmin && !actor.platformStaff) return `the ${actor.seat || "unresolved"} seat may not authorize a source — the tenant roster (broker / admin / owner seats) or platform staff only`
+  if (!input) return "nothing to record"
+  if (!input.sourceKey || !SOURCE_AUTHORIZATION_REQUIRED[input.sourceKey]) return `"${String(input.sourceKey)}" is not a source that takes an authorization (${Object.keys(SOURCE_AUTHORIZATION_REQUIRED).join(", ")})`
+  const never = sourceNeverAuthorizable(input.sourceKey)
+  if (never) return never
+  if (!normalizeSourceScope(input.scope)) return "the authorization names exactly what it covers (a group address or a host)"
+  if (!input.basis || !(SOURCE_AUTHORIZATION_BASES as readonly string[]).includes(input.basis)) return `the basis is one of ${SOURCE_AUTHORIZATION_BASES.join(", ")}`
+  if (!input.reference || String(input.reference).trim().length < 4) return "the authorization names its reference (the document, contract or message)"
+  if (!input.visibility || !(SOURCE_VISIBILITIES as readonly string[]).includes(input.visibility)) return `the visibility is one of ${SOURCE_VISIBILITIES.join(", ")}`
+  if (input.visibility === "closed_or_private" || input.visibility === "login_gated") return "a closed or login-gated community cannot be authorized for collection"
+  const checked = Date.parse(String(input.visibilityCheckedAt ?? ""))
+  if (!Number.isFinite(checked) || checked > now.getTime() + 60_000) return "the logged-out visibility check names when it was done"
+  // THE protected-class classifier reads words: a concatenated address slug ("…/groups/pensacolamoms") is unreadable to it, so the
+  // community's own title is part of the record, and the decision checks it beside the address.
+  if (!input.audienceLabel || String(input.audienceLabel).trim().length < 3) return "the authorization names the community as it is titled (the audience label) — the protected-class check reads that name, not only the address"
+  return null
+}

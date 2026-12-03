@@ -15,6 +15,14 @@
  * human reviews it. Deadline behavior: escalate louder as the appointment nears,
  * but always HOLD — never auto-publish unreviewed creative.
  *
+ * WAVE 157 (157M.3, owner ruling 5): that control now follows the tenant's RECORDED
+ * mode (presell-policy.ts) and is split the way the owner split it — the BASE
+ * programme (price-withheld copy, non-likeness branded cards) is released once,
+ * by a person or by the recorded autonomous mode; every video carrying the agent's
+ * cloned face or voice is released ON ITS OWN. A pending or unapproved video never
+ * blocks the rest of the programme, an approval is an assigned task that gets
+ * louder as time runs out, and a release nobody decides closes on the record.
+ *
  * The compose + readiness logic is pure (unit-tested); the proposer/sweep use
  * the service client. Not server-only.
  */
@@ -125,62 +133,124 @@ function escapeHtml(s: string): string {
 }
 function escapeAttr(s: string): string { return escapeHtml(s) }
 
-// ── Proposer: surface the finished product for human release ────────────────
+// ── Proposer: surface the finished product for release ───────────────────────
 
-export interface ProposeDeliveryResult { proposed: boolean; ready?: boolean; actionId?: string; reason?: string }
+export interface ProposeDeliveryResult {
+  proposed: boolean
+  ready?: boolean
+  actionId?: string
+  reason?: string
+  /** WAVE 157 (157M.3): released by the tenant's recorded mode (base_programme 'autonomous'), with the policy on the receipt. */
+  released?: boolean
+  /** The release window closed with no decision (157R.2's expiry rule) — closed on the record, outstanding touches withdrawn. */
+  expired?: boolean
+  /** The assigned approval task (presell-approvals) this proposal is carried by, and how loud it is. */
+  taskId?: string | null
+  escalation?: string
+}
 
 /**
- * If the presentation's renders have settled and at least one succeeded, propose
- * the RELEASE into the Command Center — carrying the real video URLs + the
- * composed email so the human reviews the actual product. Idempotent: one open
- * release proposal per presentation; never re-proposes once released.
+ * THE BASE-PROGRAMME RELEASE (gate 2), decided by the tenant's RECORDED mode (lib/listing-presentation/presell-policy.ts).
+ *
+ * WAVE 157 (157M.3, owner ruling 5 / F8 / W157-52). At 968ce599 this proposed only once EVERY section render had settled and at
+ * least one had succeeded — so one render stuck in 'rendering' meant the programme was never offered for release and the
+ * seller's seven-day runway evaporated behind a video. And the reviewed list held the Remotion cards only, while the drip later
+ * sent the D-ID chapter reels nobody was shown. Now:
+ *   · the BASE programme (price-withheld copy + non-likeness branded cards) is offered as soon as its sections exist — a pending
+ *     render no longer blocks it, and each video is released on its own (decideArtifactRelease at send time);
+ *   · base_programme 'autonomous' → released here by the deterministic gates, the policy named on a receipt row; 'human_release'
+ *     → a Command Center proposal PLUS a real assigned task, louder as the first touch / the meeting nears;
+ *   · a proposal nobody decides is CLOSED ON THE RECORD when its window ends — the meeting, or lane 157R.2's held-message window
+ *     (lib/kernel/held-send-expiry.ts), whichever is first — with the outstanding touches withdrawn: never sent late, never
+ *     silently left open. Idempotent: one open release proposal per presentation.
  */
 export async function proposePrelistingDeliveryWhenReady(
   presentationId: string,
   client?: ReturnType<typeof createServiceClient>,
+  opts: { now?: Date } = {},
 ): Promise<ProposeDeliveryResult> {
   const supabase = client ?? createServiceClient()
+  const now = opts.now ?? new Date()
 
-  const { data: pres } = await supabase
+  const { data: pres, error: presErr } = await supabase
     .from("listing_presentations")
-    .select("id, brokerage_id, contact_id, agent_user_id, property_address, appointment_at, delivery_approved_at, presentation_type")
+    .select("id, brokerage_id, contact_id, agent_id, agent_user_id, property_address, appointment_at, delivery_approved_at, presentation_type")
     .eq("id", presentationId)
     .maybeSingle()
+  if (presErr) return { proposed: false, reason: `presentation unreadable: ${presErr.message}` }
   if (!pres?.brokerage_id) return { proposed: false, reason: "presentation not found" }
   if (pres.delivery_approved_at) return { proposed: false, reason: "already released" }
-  // Buyer-consultation decks ride the SAME gate: produce autonomously, release
-  // by a human. Only the reviewed copy differs.
+  // Buyer-consultation decks ride the SAME gate: produce autonomously, release by the recorded mode. Only the reviewed copy differs.
   const buyerDeck = (pres as { presentation_type?: string | null }).presentation_type === "buyer_consultation"
+  const brokerageId = pres.brokerage_id as string
 
-  // Idempotent — don't re-propose if a release for this presentation is open/done.
-  const { data: existing } = await supabase
+  const { data: sections, error: secErr } = await supabase
+    .from("presentation_sections")
+    .select("section_key, title, render_id, status, scheduled_for")
+    .eq("presentation_id", presentationId)
+    .order("section_order")
+  if (secErr) return { proposed: false, reason: `sections unreadable: ${secErr.message}` }
+  const secList = (sections ?? []) as Array<{ section_key: string; title: string | null; render_id: string | null; status: string; scheduled_for: string | null }>
+  if (secList.length === 0) return { proposed: false, reason: "no sections" }
+  const firstDue = secList.filter((s) => s.status === "scheduled" && s.scheduled_for).map((s) => s.scheduled_for as string).sort()[0] ?? null
+
+  const { approvalDeadline, loadPresellPolicy, artifactCarriesLikeness } = await import("./presell-policy")
+  const { ensurePresellApprovalTask, closePresellApprovalTask } = await import("./presell-approvals")
+  const deadlineIso = approvalDeadline(firstDue, pres.appointment_at ?? null)
+
+  // Idempotent — an open/done release for this presentation is escalated (or expired), never re-proposed.
+  const { data: existing, error: exErr } = await supabase
     .from("marketing_agent_actions")
-    .select("id")
-    .eq("brokerage_id", pres.brokerage_id)
+    .select("id, status, proposed_at, action_input")
+    .eq("brokerage_id", brokerageId)
     .eq("action_type", "approve_prelisting_delivery")
     .contains("action_input", { presentation_id: presentationId })
     .in("status", ["proposed", "approved", "executing", "succeeded"])
-    .maybeSingle()
-  if (existing) return { proposed: false, ready: true, actionId: (existing as { id: string }).id, reason: "already proposed" }
+    .limit(1)
+  if (exErr) return { proposed: false, reason: `release proposals unreadable: ${exErr.message}` }
+  const open = ((existing ?? []) as Array<{ id: string; status: string; proposed_at: string | null; action_input: Record<string, unknown> | null }>)[0] ?? null
+  const apptMs = pres.appointment_at ? Date.parse(pres.appointment_at) : NaN
 
-  // Join sections → their renders to evaluate readiness + collect finished videos.
-  const { data: sections } = await supabase
-    .from("presentation_sections")
-    .select("section_key, title, render_id")
-    .eq("presentation_id", presentationId)
-    .order("section_order")
-  const secList = (sections ?? []) as Array<{ section_key: string; title: string | null; render_id: string | null }>
-  if (secList.length === 0) return { proposed: false, reason: "no sections" }
+  if (open) {
+    if (open.status !== "proposed") return { proposed: false, ready: true, actionId: open.id, reason: "already proposed" }
+    // THE WINDOW (157R.2's held-message rule, bounded by the meeting): a proposal nobody decided closes on the record.
+    const { loadHeldSendExpiryPolicy, heldSendExpiryState, HELD_SEND_EXPIRED_UNREVIEWED } = await import("@/lib/kernel/held-send-expiry")
+    const win = await loadHeldSendExpiryPolicy(supabase, brokerageId)
+    const aged = heldSendExpiryState(open.proposed_at, now, win.days)
+    const meetingPassed = Number.isFinite(apptMs) && apptMs <= now.getTime()
+    if (aged.expired || meetingPassed) {
+      const why = meetingPassed ? "the listing appointment has passed" : `the release waited ${aged.ageDays} days, past the ${win.days}-day review window`
+      const { data: closed, error: clErr } = await supabase.from("marketing_agent_actions")
+        .update({ status: "skipped", result: { closure: HELD_SEND_EXPIRED_UNREVIEWED, reason: why, closed_at: now.toISOString(), closed_by: "deterministic_rule", policy_days: win.days, policy_source: win.source } })
+        .eq("id", open.id).eq("status", "proposed").select("id")
+      if (clErr) return { proposed: false, actionId: open.id, reason: `expired release not closed: ${clErr.message}` }
+      const { withdrawOutstandingSections } = await import("./section-drip")
+      const w = await withdrawOutstandingSections(presentationId, `release_expired_unreviewed: ${why}`, supabase, { now })
+      await closePresellApprovalTask(supabase, { brokerageId, kind: "programme_release", ref: presentationId, outcome: "cancelled", note: why, now })
+      return { proposed: false, expired: Array.isArray(closed) && closed.length === 1, actionId: open.id, reason: `release expired unreviewed — ${why}; ${w.withdrawn} outstanding touch(es) withdrawn, nothing sent` }
+    }
+    const task = await ensurePresellApprovalTask(supabase, {
+      brokerageId, presentationId, contactId: pres.contact_id ?? null, agentId: (pres as { agent_id?: string | null }).agent_id ?? null, agentUserId: pres.agent_user_id ?? null,
+      kind: "programme_release", ref: presentationId, deadlineIso: (open.action_input?.release_deadline_at as string | null | undefined) ?? deadlineIso, proposedAt: open.proposed_at, now,
+      title: `Release the pre-listing programme for ${pres.property_address ?? "your seller"}`,
+      detail: "The seller's pre-listing touches are waiting for your release in the Command Center. Nothing reaches the seller until it is released.",
+    })
+    return { proposed: false, ready: true, actionId: open.id, reason: "already proposed", taskId: task.taskId, escalation: task.escalation.level }
+  }
+  // Nothing is proposed for a meeting that has already happened.
+  if (Number.isFinite(apptMs) && apptMs <= now.getTime()) return { proposed: false, reason: "the listing appointment has passed — nothing is proposed" }
 
+  // What will go, with each video's state and whether it carries the agent's likeness (each such video is released on its own).
   const renderIds = secList.map((s) => s.render_id).filter((x): x is string => !!x)
-  const renderById = new Map<string, { render_status: string | null; output_url: string | null; thumbnail_url: string | null }>()
+  const renderById = new Map<string, { render_status: string | null; output_url: string | null; thumbnail_url: string | null; likeness: boolean }>()
   if (renderIds.length) {
-    const { data: renders } = await supabase
+    const { data: renders, error: rErr } = await supabase
       .from("remotion_composition_renders")
-      .select("id, render_status, output_url, thumbnail_url")
+      .select("id, render_status, output_url, thumbnail_url, used_did_avatar, used_voiceover, input_props")
       .in("id", renderIds)
-    for (const r of (renders ?? []) as Array<{ id: string; render_status: string | null; output_url: string | null; thumbnail_url: string | null }>) {
-      renderById.set(r.id, { render_status: r.render_status, output_url: r.output_url, thumbnail_url: r.thumbnail_url })
+    if (rErr) return { proposed: false, reason: `renders unreadable: ${rErr.message}` }
+    for (const r of (renders ?? []) as Array<{ id: string; render_status: string | null; output_url: string | null; thumbnail_url: string | null; used_did_avatar: boolean | null; used_voiceover: boolean | null; input_props: Record<string, unknown> | null }>) {
+      renderById.set(r.id, { render_status: r.render_status, output_url: r.output_url, thumbnail_url: r.thumbnail_url, likeness: artifactCarriesLikeness({ source: "remotion_render", usedDidAvatar: r.used_did_avatar, usedVoiceover: r.used_voiceover, voiceoverUrl: typeof r.input_props?.voiceoverUrl === "string" ? (r.input_props.voiceoverUrl as string) : null }) })
     }
   }
   const rows: SectionRenderRow[] = secList.map((s) => {
@@ -188,7 +258,30 @@ export async function proposePrelistingDeliveryWhenReady(
     return { section_key: s.section_key, title: s.title, render_status: r?.render_status ?? null, output_url: r?.output_url ?? null, thumbnail_url: r?.thumbnail_url ?? null }
   })
   const readiness = evaluateRenderReadiness(rows)
-  if (!readiness.ready) return { proposed: false, ready: false, reason: `renders not ready (${readiness.pending} pending, ${readiness.succeeded} done)` }
+  const videoRenders = secList.flatMap((s) => {
+    const r = s.render_id ? renderById.get(s.render_id) : undefined
+    return r && r.render_status === "succeeded" && r.output_url ? [{ section_key: s.section_key, title: s.title ?? s.section_key, render_id: s.render_id, output_url: r.output_url, thumbnail_url: r.thumbnail_url, likeness: r.likeness }] : []
+  })
+
+  const { policy, source: policySource } = await loadPresellPolicy(supabase, brokerageId)
+  if (policy.baseProgramme === "autonomous") {
+    // RELEASED BY THE RECORDED MODE — the deterministic gates (consent, the price guard, fair housing) still run at the one send
+    // door on every touch, and each likeness video still needs its own authority. The receipt names the policy, never a person.
+    const { data: rel, error: relErr } = await supabase.from("listing_presentations")
+      .update({ delivery_approved_at: now.toISOString(), delivery_approved_by: null })
+      .eq("id", presentationId).is("delivery_approved_at", null).select("id")
+    if (relErr) return { proposed: false, reason: `release not recorded: ${relErr.message}` }
+    if (!Array.isArray(rel) || rel.length !== 1) return { proposed: false, reason: "already released" }
+    const { data: receipt, error: rcErr } = await supabase.from("marketing_agent_actions").insert({
+      brokerage_id: brokerageId, action_type: "approve_prelisting_delivery", status: "succeeded",
+      action_input: { presentation_id: presentationId, appointment_at: pres.appointment_at ?? null, release_deadline_at: deadlineIso, video_renders: videoRenders, pending_renders: readiness.pending, audience: buyerDeck ? "buyer" : "seller" },
+      rationale: "Released by the brokerage's recorded pre-listing release mode (base programme: autonomous). Each video with the agent's cloned face or voice is released on its own.",
+      result: { released: true, released_by: "tenant_policy", policy_key: "prelisting_presell", policy_source: policySource, released_at: now.toISOString() },
+      approved_at: now.toISOString(), executed_at: now.toISOString(),
+    }).select("id").single()
+    if (rcErr) console.error(`[prelisting-delivery] presentation ${presentationId} released by policy but the receipt row was refused: ${rcErr.message}`)
+    return { proposed: false, released: true, ready: true, actionId: (receipt as { id?: string } | null)?.id, reason: "released by the tenant's recorded mode (base programme autonomous)" }
+  }
 
   // Compose the announcement email the human will review.
   let agentName = "Your Agent", brokerageName = "Your Brokerage"
@@ -197,7 +290,7 @@ export async function proposePrelistingDeliveryWhenReady(
     const full = [(u as { first_name?: string } | null)?.first_name, (u as { last_name?: string } | null)?.last_name].filter(Boolean).join(" ").trim()
     if (full) agentName = full
   }
-  const { data: brk } = await supabase.from("brokerages").select("name").eq("id", pres.brokerage_id).maybeSingle()
+  const { data: brk } = await supabase.from("brokerages").select("name").eq("id", brokerageId).maybeSingle()
   brokerageName = (brk as { name?: string } | null)?.name ?? brokerageName
   const appBase = (process.env.NEXT_PUBLIC_APP_URL ?? "https://app.example.com").replace(/\/$/, "")
   const portalUrl = buyerDeck && pres.contact_id
@@ -211,32 +304,44 @@ export async function proposePrelistingDeliveryWhenReady(
     audience:        buyerDeck ? "buyer" : "seller",
   })
 
+  const pendingNote = readiness.pending > 0 ? ` ${readiness.pending} video${readiness.pending === 1 ? " is" : "s are"} still rendering — releasing now does not wait for them; each video with your cloned face or voice is released on its own when it is ready.` : ""
   const { data: action, error } = await supabase
     .from("marketing_agent_actions")
     .insert({
-      brokerage_id: pres.brokerage_id,
+      brokerage_id: brokerageId,
       action_type:  "approve_prelisting_delivery",
       action_input: {
         presentation_id: presentationId,
         appointment_at:  pres.appointment_at ?? null,
+        // The deadline the Command Center escalates against: the first touch, or the meeting, whichever comes first.
+        release_deadline_at: deadlineIso,
         property_address: pres.property_address ?? null,
         // Same key the email composer takes ("audience", not presentation_type) —
         // the Command Center reads it to label a buyer-consultation release as
         // such instead of showing seller wording for both deck types.
         audience:        buyerDeck ? "buyer" : "seller",
-        video_renders:   readiness.videos,
+        video_renders:   videoRenders,
+        pending_renders: readiness.pending,
         email:           { subject: email.subject, preview_text: email.previewText, preview_html: email.html },
       },
       rationale: buyerDeck
-        ? `The finished buyer-consultation deck for this buyer is rendered (${readiness.succeeded} video${readiness.succeeded === 1 ? "" : "s"}) and the announcement email is drafted. Review the actual videos + email below, then RELEASE — the buyer sees nothing until you do.`
-        : `The finished pre-listing presentation for ${pres.property_address ?? "this seller"} is rendered (${readiness.succeeded} video${readiness.succeeded === 1 ? "" : "s"}) and the announcement email is drafted. Review the actual videos + email below, then RELEASE — the seller sees nothing until you do.`,
+        ? `The buyer-consultation deck for this buyer is ready to release (${readiness.succeeded} video${readiness.succeeded === 1 ? "" : "s"} finished) and the announcement email is drafted. Review it below, then RELEASE — the buyer sees nothing until you do.${pendingNote}`
+        : `The pre-listing programme for ${pres.property_address ?? "this seller"} is ready to release (${readiness.succeeded} video${readiness.succeeded === 1 ? "" : "s"} finished) and the announcement email is drafted. Review it below, then RELEASE — the seller sees nothing until you do.${pendingNote}`,
       status: "proposed",
+      proposed_at: now.toISOString(),
     })
     .select("id")
     .single()
   if (error || !action) return { proposed: false, ready: true, reason: error?.message ?? "insert failed" }
-  return { proposed: true, ready: true, actionId: (action as { id: string }).id }
+  const task = await ensurePresellApprovalTask(supabase, {
+    brokerageId, presentationId, contactId: pres.contact_id ?? null, agentId: (pres as { agent_id?: string | null }).agent_id ?? null, agentUserId: pres.agent_user_id ?? null,
+    kind: "programme_release", ref: presentationId, deadlineIso, proposedAt: now.toISOString(), now,
+    title: `Release the pre-listing programme for ${pres.property_address ?? "your seller"}`,
+    detail: "The seller's pre-listing touches are waiting for your release in the Command Center. Nothing reaches the seller until it is released.",
+  })
+  return { proposed: true, ready: readiness.ready, actionId: (action as { id: string }).id, taskId: task.taskId, escalation: task.escalation.level }
 }
+
 
 export interface SendEmailResult { sent: boolean; reason?: string }
 
@@ -309,38 +414,103 @@ export async function sendPrelistingAnnouncementEmail(
   }
 }
 
-export interface SweepResult { scanned: number; proposed: number; waiting: number }
+export interface SweepResult {
+  scanned: number
+  proposed: number
+  waiting: number
+  /** WAVE 157 (157M.3): released by the tenant's recorded mode this tick. */
+  released: number
+  /** Release proposals closed on the record because their window ended (never sent late). */
+  expired: number
+  /** Likeness videos found ready-and-unreleased ahead of their touch, with a person told (assigned task + notification). */
+  likenessApprovalsRaised: number
+}
 
 /**
- * Drip-cron sweep: for every held presentation (delivery_approved_at IS NULL)
- * that has materialized sections, try to raise the gate-2 release proposal once
- * its renders settle. Idempotent across ticks (the proposer's open-proposal
- * guard). Best-effort per presentation — one failure never blocks the rest.
+ * Drip-cron sweep: for every held presentation (delivery_approved_at IS NULL) that has materialized sections, raise the release
+ * (or release it, under an autonomous recorded mode), escalate an open one by the time left, or close it when its window ended.
+ * THEN, for released presentations, look AHEAD: a chapter video carrying the agent's cloned face or voice that has finished
+ * rendering and is not released gets its approval NOW (into the existing video approval queue, plus an assigned task) — when the
+ * artifact is ready, not when its touch is already due. Idempotent across ticks. Best-effort per presentation.
  */
 export async function sweepPrelistingDeliveryGate(
-  opts: { limit?: number } = {},
+  opts: { limit?: number; now?: Date } = {},
   client?: ReturnType<typeof createServiceClient>,
 ): Promise<SweepResult> {
   const supabase = client ?? createServiceClient()
-  // Held presentations that have at least one scheduled section.
-  const { data: held } = await supabase
+  const now = opts.now ?? new Date()
+  const out: SweepResult = { scanned: 0, proposed: 0, waiting: 0, released: 0, expired: 0, likenessApprovalsRaised: 0 }
+  // Presentations that have at least one outstanding scheduled section.
+  const { data: held, error: heldErr } = await supabase
     .from("presentation_sections")
     .select("presentation_id")
     .eq("status", "scheduled")
     .limit(500)
+  if (heldErr) { console.error(`[prelisting-delivery] sweep read refused: ${heldErr.message}`); return out }
   const ids = Array.from(new Set((held ?? []).map((r: { presentation_id: string }) => r.presentation_id)))
 
-  let proposed = 0, waiting = 0, scanned = 0
   for (const pid of ids.slice(0, opts.limit ?? 50)) {
-    // Skip already-released presentations cheaply.
-    const { data: p } = await supabase.from("listing_presentations").select("delivery_approved_at").eq("id", pid).maybeSingle()
-    if ((p as { delivery_approved_at?: string | null } | null)?.delivery_approved_at) continue
-    scanned++
+    const { data: p, error: pErr } = await supabase.from("listing_presentations").select("delivery_approved_at").eq("id", pid).maybeSingle()
+    if (pErr) { console.error(`[prelisting-delivery] presentation ${pid} unreadable: ${pErr.message}`); continue }
     try {
-      const res = await proposePrelistingDeliveryWhenReady(pid, supabase)
-      if (res.proposed) proposed++
-      else if (res.ready === false) waiting++
-    } catch { /* per-presentation best-effort */ }
+      if ((p as { delivery_approved_at?: string | null } | null)?.delivery_approved_at) {
+        out.likenessApprovalsRaised += await raiseLikenessApprovalsAhead(pid, supabase, now)
+        continue
+      }
+      out.scanned++
+      const res = await proposePrelistingDeliveryWhenReady(pid, supabase, { now })
+      if (res.proposed) out.proposed++
+      else if (res.released) out.released++
+      else if (res.expired) out.expired++
+      else if (res.ready === false) out.waiting++
+    } catch (e) {
+      console.error(`[prelisting-delivery] presentation ${pid} sweep failed: ${(e as Error).message}`)
+    }
   }
-  return { scanned, proposed, waiting }
+  return out
+}
+
+/**
+ * For one RELEASED presentation: every scheduled section whose chapter video has FINISHED, carries the agent's likeness and is not
+ * released under the tenant's recorded mode → the video enters the existing approval queue (approval_status 'pending_review', so
+ * app/actions/marketing-ai-approvals.ts shows it and approveMarketingAssetAction releases it) and an assigned task races the touch.
+ * A video already approved closes its task. Returns how many approvals were raised or escalated this tick.
+ */
+async function raiseLikenessApprovalsAhead(presentationId: string, supabase: ReturnType<typeof createServiceClient>, now: Date): Promise<number> {
+  const { loadPresellPolicy, artifactCarriesLikeness, decideArtifactRelease, approvalDeadline } = await import("./presell-policy")
+  const { ensurePresellApprovalTask, closePresellApprovalTask } = await import("./presell-approvals")
+  const { data: pres, error } = await supabase.from("listing_presentations").select("id, brokerage_id, contact_id, agent_id, agent_user_id, appointment_at, property_address").eq("id", presentationId).maybeSingle()
+  if (error || !pres?.brokerage_id) return 0
+  const { policy } = await loadPresellPolicy(supabase, pres.brokerage_id)
+  if (policy.likeness !== "human_release") return 0
+  const { data: secs, error: sErr } = await supabase.from("presentation_sections").select("id, section_key, title, scheduled_for, body").eq("presentation_id", presentationId).eq("status", "scheduled")
+  if (sErr) return 0
+  let raised = 0
+  for (const s of (secs ?? []) as Array<{ id: string; section_key: string; title: string | null; scheduled_for: string | null; body: Record<string, unknown> | null }>) {
+    const cv = (s.body?.chapter_video ?? null) as { ai_video_project_id?: string } | null
+    const vid = cv?.ai_video_project_id
+    if (!vid) continue
+    const { data: v, error: vErr } = await supabase.from("ai_video_projects").select("id, brokerage_id, status, video_url, approval_status, video_provider, provider_avatar_id, provider_voice_id").eq("id", vid).maybeSingle()
+    if (vErr || !v || (v as { brokerage_id?: string }).brokerage_id !== pres.brokerage_id) continue
+    const row = v as { id: string; status: string | null; video_url: string | null; approval_status: string | null; video_provider: string | null; provider_avatar_id: string | null; provider_voice_id: string | null }
+    const likeness = artifactCarriesLikeness({ source: "ai_video_project", videoProvider: row.video_provider, providerAvatarId: row.provider_avatar_id, providerVoiceId: row.provider_voice_id })
+    const verdict = decideArtifactRelease({ likeness, approvalStatus: row.approval_status, policy })
+    if (verdict.approved) {
+      await closePresellApprovalTask(supabase, { brokerageId: pres.brokerage_id, kind: "likeness_release", ref: row.id, outcome: "completed", note: verdict.reason, now })
+      continue
+    }
+    if (row.approval_status === "rejected" || !row.video_url || !["completed", "published"].includes(row.status ?? "")) continue
+    if (row.approval_status !== "pending_review") {
+      const { error: qErr } = await supabase.from("ai_video_projects").update({ approval_status: "pending_review" }).eq("id", row.id).eq("brokerage_id", pres.brokerage_id)
+      if (qErr) console.error(`[prelisting-delivery] video ${row.id} not queued for approval: ${qErr.message}`)
+    }
+    const t = await ensurePresellApprovalTask(supabase, {
+      brokerageId: pres.brokerage_id, presentationId, contactId: pres.contact_id ?? null, agentId: pres.agent_id ?? null, agentUserId: pres.agent_user_id ?? null,
+      kind: "likeness_release", ref: row.id, deadlineIso: approvalDeadline(s.scheduled_for, pres.appointment_at ?? null), proposedAt: now.toISOString(), now,
+      title: `Approve the "${s.title ?? s.section_key}" video for ${pres.property_address ?? "your seller"}`,
+      detail: "This pre-listing video uses your cloned face or voice, and your brokerage's mode needs a person to release it. Approve it in Marketing approvals; until then the touch goes with a branded card or as text — the video is never sent unapproved.",
+    })
+    if (t.created || t.escalated) raised++
+  }
+  return raised
 }

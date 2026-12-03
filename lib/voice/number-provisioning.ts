@@ -325,7 +325,7 @@ export async function provisionNumber(svc: any, params: ProvisionNumberParams): 
   let bound = false
   let bindNote: string | undefined
   if (params.bindToVoiceLane && numberRowId) {
-    const { bindNumberToTwilioLane } = await import("@/lib/voice/twilio-voice")
+    const { bindNumberToTwilioLane } = await import("@/lib/voice/inbound-number-binding")
     const bind = await bindNumberToTwilioLane(svc, numberRowId).catch((err: any) => ({ ok: false as const, error: String(err?.message ?? err) }))
     bound = bind.ok
     if (!bind.ok) bindNote = `Purchased + saved, but webhook binding failed: ${bind.error}`
@@ -466,7 +466,7 @@ export async function attachOwnedNumber(
   let bindNote: string | undefined
   const numberRowId = (inserted as { id?: string } | null)?.id ?? null
   if (numberRowId) {
-    const { bindNumberToTwilioLane } = await import("@/lib/voice/twilio-voice")
+    const { bindNumberToTwilioLane } = await import("@/lib/voice/inbound-number-binding")
     const bind = await bindNumberToTwilioLane(svc, numberRowId).catch((err: any) => ({ ok: false as const, error: String(err?.message ?? err) }))
     bound = bind.ok
     if (!bind.ok) bindNote = `Number saved, but pointing it at the AI lane failed: ${bind.error}`

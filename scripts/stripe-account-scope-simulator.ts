@@ -729,10 +729,23 @@ console.log("\n═══ C9 · the two repointed sites resolve the TENANT from t
     refusedTransfer !== null && /\.update\(\{\s*status:\s*"failed"\s*\}\)/.test(refusedTransfer) && /releaseEarningsOfFailedPayout\(/.test(refusedTransfer) && !/createTransfer\(|transfers\.create/.test(refusedTransfer))
   check("POSITIVE CONTROL: a refusal branch that leaves the payout row untouched is not accepted",
     !/\.update\(\{\s*status:\s*"failed"\s*\}\)/.test(`console.error(transfer.error)`))
+  // Wave 157 (lane 157L): a refusal now leaves through THE tenant-facing presenter (lib/errors handleError) — the resolver's own
+  // plain sentence still reaches the operator, a provider's raw body does not. The rule is unchanged (a refusal is RETURNED as
+  // words, never a redirect, never read past); the shape it is written in is either form, and the presenter is driven below.
   check("a refused checkout returns the resolver's sentence rather than a redirect",
-    /if \(!checkout\.success \|\| !checkout\.url\) \{[\s\S]{0,200}?return \{ success: false, error: checkout\.error/.test(pay))
+    /if \(!checkout\.success \|\| !checkout\.url\) \{[\s\S]{0,200}?return \{ success: false, error: (?:handleError\()?checkout\.error/.test(pay))
   check("a refused session read is reported, not read past (an unreadable session must not settle an invoice)",
-    /if \(!session\.success\) \{[\s\S]{0,200}?return \{ success: false, error: session\.error/.test(pay))
+    /if \(!session\.success\) \{[\s\S]{0,200}?return \{ success: false, error: (?:handleError\()?session\.error/.test(pay))
+  {
+    const { handleError } = await import("../lib/errors")
+    const sentence = "This account has not finished connecting its payout account, so the payment could not be started."
+    const rawBody = 'new row violates row-level security policy for table "vendor_invoices"'
+    const quiet = <T,>(fn: () => T): T => { const e = console.error, w = console.warn; console.error = () => {}; console.warn = () => {}; try { return fn() } finally { console.error = e; console.warn = w } }
+    const relayed = quiet(() => handleError(sentence, "stripe-account-scope.proof").error)
+    const hidden = quiet(() => handleError(rawBody, "stripe-account-scope.proof").error)
+    check("DRIVEN: the presenter passes the resolver's plain sentence to the operator unchanged", relayed === sentence, relayed)
+    check("DRIVEN NEGATIVE: a database / provider raw refusal does not reach the operator verbatim (control for the line above)", hidden !== rawBody && !/row-level security|vendor_invoices/.test(hidden), hidden)
+  }
   for (const [label, rel, needle] of [
     ["payout button", "app/vendor/earnings/payout-button.tsx", /res\.error/],
     ["portal pay button", "app/portal/[contactId]/invoices/pay-invoice-button.tsx", /res\.error/],

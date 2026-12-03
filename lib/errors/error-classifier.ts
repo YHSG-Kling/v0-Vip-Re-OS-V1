@@ -68,6 +68,20 @@ export function getRetryDelay(attemptNumber: number): number {
  * carrying all three, so every classified error would have escalated to
  * critical and non-retryable on the strength of its own file paths.
  */
+/**
+ * PURE — does the (lower-cased) message NAME one of these HTTP status codes? The digits must STAND ALONE — "http 503", "(401)",
+ * "status=502" — never sit inside a longer run of letters or digits.
+ *
+ * Wave 157: retryability was decided with `includes("500") || includes("502") || …` and `includes("401") || includes("403")`. Any
+ * message that merely QUOTED an id, an amount or a postal code containing those digits was classified by them: "contact
+ * 3f403a12-… could not be saved" read as an auth failure and was NEVER retried; "listing e7d2b500-… not found" read as a server
+ * error. One random UUID in a message matched one of the six codes about 3% of the time. Same rule as the action ledger's
+ * isTimeoutLike (lib/kernel/action-ledger.ts). Controls: scripts/automation-error-collection-simulator.ts.
+ */
+function namesStatus(messageLower: string, codes: readonly number[]): boolean {
+  return new RegExp(`(?<![0-9a-z])(?:${codes.join("|")})(?![0-9a-z])`).test(messageLower)
+}
+
 export function classifyError(
   errorMessage: string,
   workflowName: string
@@ -159,8 +173,7 @@ export function classifyError(
     msgLower.includes("permission") ||
     msgLower.includes("forbidden") ||
     msgLower.includes("unauthorized") ||
-    msgLower.includes("401") ||
-    msgLower.includes("403")
+    namesStatus(msgLower, [401, 403])
   ) {
     isRetryable = false
   }
@@ -180,7 +193,7 @@ export function classifyError(
     msgLower.includes("rate limit") ||
     msgLower.includes("network") ||
     msgLower.includes("unavailable") ||
-    msgLower.includes("5") && (msgLower.includes("500") || msgLower.includes("502") || msgLower.includes("503") || msgLower.includes("504"))
+    namesStatus(msgLower, [500, 502, 503, 504])
   ) {
     isRetryable = true
   }

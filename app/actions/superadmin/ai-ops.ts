@@ -86,7 +86,15 @@ export async function runCredentialRefreshAction(): Promise<{ ok: boolean; attem
   const auth = await requireStaff()
   if (!auth.ok) return auth
   const svc = createServiceClient()
-  const r = await runCredentialRefresh(svc)
+  // D22 (wave 157, lane 157O.2): POLICY_AUTOMATABLE — the same sweep the credential-refresh cron runs under its registered policy;
+  // a staff click is the same act, decided and receipted (lib/kernel/approval-tiers.ts).
+  const { governPlatformSessionAct } = await import("@/lib/platform/approval-tiers-platform")
+  const governed = await governPlatformSessionAct(
+    "server_action:app/actions/superadmin/ai-ops.ts#runCredentialRefreshAction", { type: "platform_credentials", id: null },
+    () => runCredentialRefresh(svc), { client: svc, summarize: (x) => ({ attempted: x.attempted, refreshed: x.refreshed, skipped: x.skipped, failed: x.failed }) },
+  )
+  if (!governed.ok) return { ok: false, error: governed.error }
+  const r = governed.result
   await audit(auth.userId, auth.email, "credential.refresh_sweep", "platform", "credentials", { attempted: r.attempted, refreshed: r.refreshed, skipped: r.skipped, failed: r.failed })
   return { ok: true, attempted: r.attempted, refreshed: r.refreshed, skipped: r.skipped, failed: r.failed }
 }
@@ -101,23 +109,42 @@ export async function replaySignalAction(signalId: string): Promise<{ ok: boolea
     .eq("id", signalId).maybeSingle()
   if (!sig) return { ok: false, error: "Signal not found" }
   if ((sig as any).status !== "open") return { ok: false, error: "Only an open (stuck) signal can be replayed" }
-
-  // Expire the stuck one so the re-publish isn't deduped, then re-publish → the handler runs again.
-  const { error: expireErr } = await svc.from("manager_signals").update({ status: "expired" }).eq("id", signalId)
-  if (expireErr) return { ok: false, error: `Could not expire the stuck signal (replay would be deduped): ${expireErr.message}` }
-  const { publishManagerSignal } = await import("@/lib/kernel/manager-signals")
+  // D22 (wave 157, lane 157O.2): POLICY_AUTOMATABLE — a bounded retry of ONE open signal; decided for this staff member (ai_ops, write)
+  // and re-read at execution; no policy lets a model start it (lib/kernel/approval-tiers.ts).
   const s = sig as any
-  const r = await publishManagerSignal({
-    brokerageId: s.brokerage_id, fromManager: s.from_manager, toManager: s.to_manager, signalType: s.signal_type,
-    message: s.message ?? "", entityType: s.entity_type, entityId: s.entity_id, contactId: s.contact_id, payload: s.payload ?? {},
-    dedupe: false,
-  } as any, svc as any)
-  if (!r.ok) return { ok: false, error: r.reason ?? "replay failed" }
-
-  await audit(auth.userId, auth.email, "ai_ops.signal_replayed", "manager_signals", signalId, { to_manager: s.to_manager, signal_type: s.signal_type, new_signal_id: r.signalId })
+  // The act runs INSIDE the governed door (decision + re-check + receipt, superadmin_audit_log through the platform evidence door):
+  // its writes are lexically in this callback, never in a helper the door only reaches by reference (157X1 — the action-evidence
+  // census reads evidence per function, and a callee-only helper read as an unreceipted write).
+  const { governPlatformSessionAct } = await import("@/lib/platform/approval-tiers-platform")
+  const governed = await governPlatformSessionAct(
+    "server_action:app/actions/superadmin/ai-ops.ts#replaySignalAction", { type: "manager_signal", id: signalId },
+    async (): Promise<{ ok: true; newSignalId: string | null } | { ok: false; error: string }> => {
+      // Expire the stuck one so the re-publish isn't deduped, then re-publish → the handler runs again. The expiry is PINNED to
+      // status 'open' and COUNTED: it is this replay's claim on the signal, so a second replay (or the manager settling it in the
+      // meantime) matches nothing and re-publishes nothing — an UPDATE that matches no row resolves without an error (§3).
+      const { data: expired, error: expireErr } = await svc.from("manager_signals").update({ status: "expired" }).eq("id", signalId).eq("status", "open").select("id")
+      if (expireErr) return { ok: false, error: `Could not expire the stuck signal (replay would be deduped): ${expireErr.message}` }
+      if ((expired ?? []).length !== 1) return { ok: false, error: "This signal is no longer open (it was replayed or settled meanwhile) — nothing was re-published." }
+      const { publishManagerSignal } = await import("@/lib/kernel/manager-signals")
+      const r = await publishManagerSignal({
+        brokerageId: s.brokerage_id, fromManager: s.from_manager, toManager: s.to_manager, signalType: s.signal_type,
+        message: s.message ?? "", entityType: s.entity_type, entityId: s.entity_id, contactId: s.contact_id, payload: s.payload ?? {},
+        dedupe: false,
+      } as any, svc as any)
+      if (!r.ok) return { ok: false, error: r.reason ?? "replay failed" }
+      return { ok: true, newSignalId: r.signalId ?? null }
+    },
+    { client: svc, succeeded: (r) => r.ok, summarize: (r) => ({ ok: r.ok, new_signal_id: r.ok ? r.newSignalId : null }) },
+  )
+  if (!governed.ok) return { ok: false, error: governed.error }
+  if (!governed.result.ok) return { ok: false, error: governed.result.error }
+  await audit(auth.userId, auth.email, "ai_ops.signal_replayed", "manager_signals", signalId, { to_manager: s.to_manager, signal_type: s.signal_type, new_signal_id: governed.result.newSignalId })
   revalidatePath("/dashboard/superadmin/ai-ops")
   return { ok: true }
 }
+
+// TOMBSTONE (157X1): replayOpenSignal(svc, signalId, s) — the helper the governed door called by reference — was folded into that
+// door's callback above (app/actions/superadmin/ai-ops.ts replaySignalAction), now with the expiry pinned to status 'open'.
 
 /** Acknowledge / resolve an automation error from the console. */
 export async function resolveAutomationErrorAction(errorId: string): Promise<{ ok: boolean; error?: string }> {

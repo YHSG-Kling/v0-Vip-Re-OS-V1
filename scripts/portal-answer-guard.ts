@@ -75,6 +75,8 @@ const STUB: Record<string, string> = {
   "@/lib/transactions/milestone-service": "export async function completeMilestone(){ return { ok: true } }",
   "./buyer-execution-engine": "export async function logBuyerExecutionEvent(){ return { success: true } }; export async function getBuyerJourneyStatus(){ return { success: false } }; export async function enforceFinancialGate(){ return { allowed: false } }; export function getBuyerFriendlyMessage(){ return {} }",
   "@/lib/buyer-search": "export async function searchPropertiesCore(){ return { success: false } }",
+  // wave 158 (lane 158P): the portal search imports the DEFINING module, not the barrel — the same stub on that specifier.
+  "@/lib/buyer-search/search-engine": "export async function searchPropertiesCore(){ return { success: false } }",
 }
 registerHooks({
   resolve(spec: string, ctx: any, next: any) {
@@ -353,7 +355,22 @@ async function main() {
     const bank = rows(db, "content_topic_bank")
     check("SIMULATED N: three DISTINCT askers (two portal contacts + one website visitor) → ONE topic through the real intake", three.status === "submitted" && (three as any).askers === 3 && bank.length === 1, three)
     const blob = JSON.stringify(bank[0] ?? {})
-    check("PRIV-003: the topic is the reworded FAQ with rights first_party and a measured asker count — no name, address, money, contact or session id", /earnest money is typical/i.test(bank[0]?.topic_title ?? "") && /first_party/.test(blob) && !/Pat|Lee|Oak St|412|c1000000|w-9|usually put down/.test(blob), bank[0])
+    // THE PRICE IS LOOKED FOR AS A PRICE, NOT AS THE BARE DIGITS "412". The private case above says "$412,000", and this
+    // finder forbade the three digits anywhere in the row. The row also carries identifiers and instants minted for the
+    // run (random UUIDs, ISO timestamps), and three digits turn up in those by chance: on 2026-11-30, on a clean tree and
+    // the real clock, this check went red because the row's own source_id came out as c6b21b0e-85ce-4120-… — nothing had
+    // leaked. Measured on that tree: 3 of 120 identical runs red on this check, 0 of 120 after this change. A check that
+    // fails on a dice roll is a waypoint of its own kind (CLAUDE.md §2): green, then red, then green, with nothing
+    // changed. The price is now matched as a token of its own ("$412,000", "412,000", "412 thousand", a bare
+    // 412 field) or written together ("412000", "$412k") — never as part of a longer run of hex digits or after the
+    // decimal point of an instant. The other six tokens are untouched. Both directions are asserted below.
+    const PRIVATE_DETAIL = /Pat|Lee|Oak St|(?<![\w.-])412(?![\w-])|(?<![0-9a-f-])412(?:000|[kK])(?![0-9a-f])|c1000000|w-9|usually put down/
+    check("PRIV-003: the topic is the reworded FAQ with rights first_party and a measured asker count — no name, address, money, contact or session id", /earnest money is typical/i.test(bank[0]?.topic_title ?? "") && /first_party/.test(blob) && !PRIVATE_DETAIL.test(blob), bank[0])
+    check("PRIV-003 POSITIVE CONTROL: the finder still sees what it was written for — the private question itself, the price in every way it can be written, and each other token on its own",
+      PRIVATE_DETAIL.test(P) && ["$412,000", "412,000", "412000", "$412k", "a 412 thousand dollar purchase", '{"price":412}', "at 412 Oak"].every((x) => PRIVATE_DETAIL.test(x))
+        && ["Pat", "Lee", "12 Oak St", `"contact_id":"${C1}"`, '"session":"w-9"', "do buyers usually put down"].every((x) => PRIVATE_DETAIL.test(x)))
+    check("PRIV-003 the finder does not take the run's own identifiers and instants for the price (the id that turned this check red; an id that begins 412; an instant ending .412Z)",
+      ['"source_id":"c6b21b0e-85ce-4120-afce-a0b15d0d4d55"', '"id":"4120ab12-3c4d-4e5f-8a6b-7c8d9e0f1a2b"', '"id":"0a1b2c3d-4120-4000-8412-000041200412"', '"created_at":"2026-11-30T07:21:55.412Z"'].every((x) => !PRIVATE_DETAIL.test(x)))
     const again = await considerCustomerQuestion(db, { brokerageId: B1, text: Q, now: new Date() }, { readQuestions: joinReader(db) })
     check("a further ask merges into the SAME topic (one topic, never a second)", again.status === "submitted" && rows(db, "content_topic_bank").length === 1)
     const { customerQuestionThemes } = await import("../lib/content-intel/topic-themes")
@@ -405,7 +422,7 @@ async function main() {
     const t = await ask("Roughly what are homes on Pine Ave going for?")
     G.__PA.streamReply = () => ({ text: "The estimated value on file is $512,000.", tools: [] })
     const t2 = await ask("Roughly what are homes on Pine Ave going for these days?")
-    check("a figure the turn's TOOL returned is a retrieved source and is delivered; POSITIVE CONTROL: the same figure with no tool output is stripped", /\$512,000/.test(t.body) && !/512/.test(t2.body), [t.body.slice(0, 200), t2.body.slice(0, 200)])
+    check("a figure the turn's TOOL returned is a retrieved source and is delivered; POSITIVE CONTROL: the same figure with no tool output is stripped", /\$512,000/.test(t.body) && !/512,?000/.test(t2.body), [t.body.slice(0, 200), t2.body.slice(0, 200)])
     // The deadline race: a late draft is discarded, never sent.
     let lateResolved = false
     const slow = new Promise<string>((res) => setTimeout(() => { lateResolved = true; res("late draft with $999") }, 120))

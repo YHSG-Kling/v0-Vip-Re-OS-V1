@@ -69,6 +69,70 @@ export interface NarrationInput {
   agentName:     string
   areaName?:     string | null
   teamName?:     string | null
+  /** WAVE 158 (158E): what THIS seller told us at intake (lib/cma/seller-upgrades.ts sellerChapterFacts). Each chapter opens with
+   *  one of these, them first; a chapter with nothing of theirs to use says less. Seller words never carry a dollar figure here
+   *  and any that trips the fair-housing patterns is dropped, not spoken. */
+  seller?:       NarrationSellerFacts | null
+}
+
+export interface NarrationSellerFacts {
+  strengths?: string | null
+  worry?:     string | null
+  goal?:      string | null
+  timing?:    string | null
+  nextHome?:  string | null
+  /** Seller-stated upgrades ("what" only). An EMPTY array means they told us they made none. */
+  upgrades?:  string[] | null
+}
+
+const TIMING_WORDS: Record<string, string> = {
+  immediate: "as soon as you can", "1-3_months": "in the next one to three months", "3-6_months": "in three to six months",
+  "6-12_months": "in six months to a year", "12+_months": "in more than a year", researching: "when the time is right",
+}
+
+/** PURE: one seller phrase made safe to speak — trimmed, short, no money or figures, nothing fair-housing flags. Null to drop. */
+function speakableSellerText(raw: string | null | undefined, max = 90): string | null {
+  if (typeof raw !== "string") return null
+  const t = raw.replace(/\$\s?[\d,.]+\s?[kKmM]?/g, "").replace(/\b\d[\d,.]*\s?(?:k|K|thousand|dollars?)\b/g, "").replace(/\s+/g, " ").trim().replace(/[.!?]+$/, "")
+  if (t.length < 3) return null
+  if (detectFairHousingViolations(t).length > 0) return null
+  return t.length > max ? `${t.slice(0, max).replace(/\s+\S*$/, "")}…` : t
+}
+
+/** PURE — the them-first chapter, opened with something THIS seller told us; null when there is nothing of theirs for this key. */
+function sellerFirstNarration(key: string, f: NarrationSellerFacts, agent: string, us: string, where: string): SectionNarration | null {
+  const timing = f.timing ? TIMING_WORDS[f.timing] ?? null : null
+  const strengths = speakableSellerText(f.strengths)
+  const worry = speakableSellerText(f.worry)
+  const goal = speakableSellerText(f.goal)
+  const ups = (f.upgrades ?? []).map((u) => speakableSellerText(u, 50)).filter((u): u is string => !!u).slice(0, 3)
+  switch (key) {
+    case "intro":
+      if (goal) return { sectionKey: key, script: `You told us what matters most to you: ${goal}. I'm ${agent} with ${us}, and everything in this short series is built around that.`, bullets: [`What matters to you: ${goal}.`, "Everything here is built around it."] }
+      if (timing) return { sectionKey: key, script: `You're thinking about selling ${timing}. I'm ${agent} with ${us}, and this short series is planned around your timing.`, bullets: [`Your timing: ${timing}.`, "This series is planned around it."] }
+      return null
+    case "credibility":
+      if (worry) return { sectionKey: key, script: `You mentioned a concern: ${worry}. That's exactly what our team will handle for you, and we'll talk it through together when we meet.`, bullets: [`Your concern: ${worry}.`, "Our team handles it with you."] }
+      return null
+    case "marketing":
+      if (strengths) return { sectionKey: key, script: `You told us what you think buyers will love: ${strengths}. That's what your marketing leads with, so the right buyers see it first.`, bullets: [`What buyers will love: ${strengths}.`, "Your marketing leads with it."] }
+      return null
+    case "market":
+      if (timing) return { sectionKey: key, script: `Since you're thinking about ${timing}, here's how quickly homes are moving in ${where} right now. We'll go through your home specifically when we meet.`, bullets: [`Your timing: ${timing}.`, `How fast homes move in ${where}.`] }
+      return null
+    case "cma":
+      if (ups.length) return { sectionKey: key, script: `You told us about the work you've put into your home: ${ups.join(", ")}. We'll plan your prep around those, and bring the details to our meeting.`, bullets: ups.map((u) => `You told us: ${u}.`).slice(0, 3) }
+      if (Array.isArray(f.upgrades) && f.upgrades.length === 0) return { sectionKey: key, script: `You told us you haven't made major updates, so your plan focuses on simple, low-cost prep that helps your home show its best. We'll walk through it together.`, bullets: ["No major updates — that's fine.", "Simple, low-cost prep first."] }
+      return null
+    case "process":
+      if (f.nextHome === "not_yet") return { sectionKey: key, script: `You told us you haven't secured your next home yet, so we'll plan the timing of your sale around your move — step by step, with no surprises.`, bullets: ["Your sale timed around your move.", "Step by step, no surprises."] }
+      if (f.nextHome === "yes") return { sectionKey: key, script: `You've already found your next home, so we'll keep your sale moving on your schedule — step by step, with no surprises.`, bullets: ["Your sale on your schedule.", "Step by step, no surprises."] }
+      return null
+    case "closing":
+      if (worry || goal) return { sectionKey: key, script: `When we meet, we'll start with what you told us${goal ? ` matters most: ${goal}` : `: ${worry}`}. Bring your questions, and we'll bring the plan.`, bullets: ["We start with what you told us.", "Bring your questions — we'll bring the plan."] }
+      return null
+  }
+  return null
 }
 
 export interface SectionNarration {
@@ -144,7 +208,9 @@ export function buildSectionNarrationScript(input: NarrationInput): SectionNarra
     },
   }
 
-  const out = S[input.sectionKey] ?? {
+  // WAVE 158 (158E): THEM FIRST. When the seller told us something this chapter can use, the chapter opens with it.
+  const theirs = input.seller ? sellerFirstNarration(input.sectionKey, input.seller, agent, us, where) : null
+  const out = theirs ?? S[input.sectionKey] ?? {
     sectionKey: input.sectionKey,
     script: `${us} is ready to sell your home with a marketing system built for today's market. Let's talk strategy when we meet.`,
     bullets: [`${us} — a marketing system built for today's market.`],
@@ -428,6 +494,12 @@ export async function generateSectionNarration(input: AINarrationInput): Promise
   // exported for the proof and consulted by nothing at runtime).
   if (!(NARRATABLE_SECTION_KEYS as readonly string[]).includes(input.sectionKey)) {
     notes.push(`[section-narration] ${input.sectionKey} — not a narratable section (${NARRATABLE_SECTION_KEYS.join(", ")}); speaking the deterministic script`)
+    return { ...fallback, notes: [...notes] }
+  }
+  // WAVE 158 (158E): a chapter built on what THIS seller told us is spoken as written (them first, deterministic, already
+  // fair-housing and figure screened) — a model draft cannot be relied on to keep their words, so it is not asked.
+  if (input.seller && sellerFirstNarration(input.sectionKey, input.seller, (input.agentName || "your agent").trim(), "us", "your area")) {
+    notes.push(`[section-narration] ${input.sectionKey} — built on what the seller told us; speaking the them-first script`)
     return { ...fallback, notes: [...notes] }
   }
   const brief = SECTION_BRIEF[input.sectionKey]

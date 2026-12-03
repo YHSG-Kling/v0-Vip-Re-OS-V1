@@ -1,5 +1,6 @@
 "use server"
 
+import { handleError } from "@/lib/errors"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createServiceClient } from "@/lib/supabase/service"
 import { createClient } from "@/lib/supabase/server"
@@ -307,30 +308,105 @@ export async function submitVendorInvoice(invoiceId: string): Promise<InvoiceRes
   const verify = await verifyInvoiceInCallerBrokerage(invoiceId, ctx.brokerageId)
   if (!verify.ok) return { success: false, error: "Forbidden" }
 
-  // WAVE 155 (lane 155R29, orphan doctrine §1 case 3): KEPT. Nothing calls this door and nothing in the product produces the
-  // draft invoices it moves (createVendorInvoice above has no importer either; the live vendor-billing lane is
-  // app/actions/multi-persona.ts submitVendorInvoice, which creates invoices already 'submitted' from a booking — a different money
-  // operation, the earlier "kept: money_legal" ruling in scripts/manager-duplicate-proof-guard.ts still holds). It was already gated,
-  // tenant-pinned and counted; what it lacked was the receipt a money state change owes (LAW 5). Owner question in the lane notes.
+  // WAVE 157 (lane 157O.3, owner D26 — "finish vendor invoice submit as a real product door"): WIRED. The vendor panels
+  // (app/dashboard/vendors/vendor-charges-panel.tsx, vendor-bills-panel.tsx) show a DRAFT with a Submit control; the draft is what
+  // createVendorInvoice writes and what issueVendorCharge leaves behind when its issue step is refused ("still a draft, and the
+  // vendor has not been notified") — so this door is that charge's RECOVERY. What it lacked and now has:
+  //   · a state rule: only a DRAFT is submitted (`.eq("status","draft")` on the write) — it used to move ANY status, so a paid or
+  //     cancelled invoice could be pushed back to 'submitted' and reappear as owed;
+  //   · an authority rule (D16 — submit is its own act): brokerage leadership (VENDOR_CHARGE_ADMIN_ROLES) for any draft; an agent
+  //     only for a vendor charge they raised (the charge_attribution line, canManageVendorCharge — the rule markVendorChargePaid uses);
+  //   · ONE transition writer: issueVendorCharge's inline draft → submitted now calls the same issueDraftVendorInvoice below;
+  //   · the vendor is told, as issueVendorCharge tells them, when a vendor CHARGE (billed_to='vendor') is issued;
+  //   · at most once: the transition itself is the lock — the write is pinned to status='draft', so a second submit changes
+  //     nothing and says so. The receipt (vendor.invoice.submit) carries NO idempotency key: it is a person's request, and a
+  //     key would replay the first attempt's refusal to a second, legitimate one (test:ledger-receipts-platform1).
+  if (verify.status !== "draft") return { success: false, error: verify.status === "submitted" ? "That invoice has already been submitted." : `Only a draft can be submitted — this invoice is ${verify.status}.` }
+  if (!VENDOR_CHARGE_ADMIN_ROLES.has(ctx.userType)) {
+    let allowed = false
+    if (verify.billed_to === "vendor") {
+      const { data: invRow, error: invErr } = await createServiceClient()
+        .from("vendor_invoices").select("line_items").eq("id", invoiceId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+      if (invErr) return { success: false, error: `Could not verify who raised this charge: ${invErr.message}` }
+      allowed = canManageVendorCharge({ userType: ctx.userType, callerUserId: ctx.userId, attribution: findChargeAttribution(invRow?.line_items) })
+    }
+    if (!allowed) return { success: false, error: "Forbidden: only brokerage leadership, or the agent who raised this charge, can submit it" }
+  }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
-  return ledgerSessionAction({ brokerageId: ctx.brokerageId, action: "vendor.invoice.submit", actor: { type: "user", userId: ctx.actorUserId }, subject: { type: "vendor_invoice", id: invoiceId }, riskClass: "FINANCIAL", reasonCode: "HUMAN_REQUESTED" }, async (): Promise<InvoiceResult> => {
+  return ledgerSessionAction({ brokerageId: ctx.brokerageId, action: "vendor.invoice.submit", actor: { type: "user", userId: ctx.actorUserId }, subject: { type: "vendor_invoice", id: invoiceId }, riskClass: "FINANCIAL", reasonCode: "HUMAN_REQUESTED", detail: { billed_to: verify.billed_to } }, async (): Promise<InvoiceResult> => {
   const svc = createServiceClient()
-  // `.select("id")` — same rule as markInvoicePaid below: a zero-row UPDATE resolves
-  // with no error, so without counting the rows this returned success for an invoice
-  // that is still a draft (moved tenant, or cancelled, between the verify and here).
-  const { data: submitted, error } = await svc
-    .from("vendor_invoices")
-    .update({ status: "submitted" })
-    .eq("id", invoiceId)
-    .eq("brokerage_id", ctx.brokerageId)
-    .select("id")
-
-  if (error) return { success: false, error: error.message }
-  if (!submitted || submitted.length === 0) {
-    const { tenantPayerWords, resolveTenantPayer } = await import("@/lib/errors"); return { success: false, error: `Nothing was submitted — that invoice is no longer one of ${tenantPayerWords(await resolveTenantPayer(svc, ctx.brokerageId)).payerPossessive} invoices.` } // wave 156 (156Q → 156N): the owner noun follows the tenant (a solo agent never reads "your brokerage")
+  const issued = await issueDraftVendorInvoice(svc, { invoiceId, brokerageId: ctx.brokerageId! })
+  if (!issued.ok) {
+    if (issued.error) return { success: false, error: issued.error }
+    const { tenantPayerWords, resolveTenantPayer } = await import("@/lib/errors"); return { success: false, error: `Nothing was submitted — that invoice is no longer a draft of ${tenantPayerWords(await resolveTenantPayer(svc, ctx.brokerageId!)).payerPossessive} invoices.` } // wave 156 (156Q → 156N): the owner noun follows the tenant (a solo agent never reads "your brokerage")
+  }
+  if (verify.billed_to === "vendor") {
+    const { data: inv } = await svc.from("vendor_invoices").select("invoice_number, total_amount, due_date, notes").eq("id", invoiceId).eq("brokerage_id", ctx.brokerageId!).maybeSingle()
+    await notifyVendorOfIssuedCharge(svc, {
+      brokerageId: ctx.brokerageId!, userId: ctx.userId, vendorId: verify.vendor_id, invoiceId,
+      invoiceNumber: (inv?.invoice_number as string | null) ?? invoiceId.slice(0, 8), total: Number(inv?.total_amount ?? verify.total_amount ?? 0),
+      dueDate: (inv?.due_date as string | null) ?? null, notes: (inv?.notes as string | null) ?? null,
+    })
   }
   return { success: true, invoiceId }
   })
+}
+
+/**
+ * THE ONE draft → submitted transition (wave 157, lane 157O.3). Not exported ("use server": every export is an endpoint).
+ * Counted, tenant-pinned and state-pinned: a zero-row match (already submitted, paid, cancelled, moved tenant) is `ok: false`
+ * with no error — the caller words it; a refusal carries the database's message.
+ */
+async function issueDraftVendorInvoice(svc: ReturnType<typeof createServiceClient>, input: { invoiceId: string; brokerageId: string }): Promise<{ ok: true } | { ok: false; error: string | null }> {
+  const { data, error } = await svc
+    .from("vendor_invoices")
+    .update({ status: "submitted" })
+    .eq("id", input.invoiceId)
+    .eq("brokerage_id", input.brokerageId)
+    .eq("status", "draft")
+    .select("id")
+  if (error) return { ok: false, error: error.message }
+  if (!data || data.length === 0) return { ok: false, error: null }
+  return { ok: true }
+}
+
+/** The vendor's "new invoice" notice for an issued vendor CHARGE (billed_to='vendor') — one body for issueVendorCharge and
+ *  submitVendorInvoice. Best-effort: the charge is issued whether or not the vendor has an email; a send failure is logged. */
+async function notifyVendorOfIssuedCharge(
+  svc: ReturnType<typeof createServiceClient>,
+  p: { brokerageId: string; userId: string; vendorId: string; invoiceId: string; invoiceNumber: string; total: number; dueDate: string | null; notes: string | null },
+): Promise<void> {
+  try {
+    const { data: vendorRow } = await svc
+      .from("vendors").select("name, email").eq("id", p.vendorId).maybeSingle()
+    if (!vendorRow?.email) return
+    const { dispatchEmail } = await import("@/lib/providers/dispatch")
+    const { DEFAULT_PRODUCT_BRAND } = await import("@/lib/platform/product-brand")
+    const esc = (s: string) => s.replace(/</g, "&lt;")
+    const fromEmail = process.env.SENDGRID_FROM_EMAIL ?? "noreply@vip-re.com"
+    await dispatchEmail({
+      brokerageId: p.brokerageId,
+      userId: p.userId,
+      systemSource: "vendor_charge",
+      channelPurpose: "transactional",
+      from: `${DEFAULT_PRODUCT_BRAND.name} <${fromEmail}>`,
+      to: vendorRow.email,
+      subject: `Invoice ${p.invoiceNumber} from your brokerage partner — $${p.total.toFixed(2)}`,
+      html: `<!DOCTYPE html><html><body style="font-family:system-ui,sans-serif;background:#f9fafb;padding:32px 0">
+          <table width="560" style="margin:0 auto;background:#fff;border-radius:8px;overflow:hidden">
+            <tr><td style="padding:20px;background:#1f2937;color:#fff"><h2 style="margin:0">New invoice</h2></td></tr>
+            <tr><td style="padding:20px;font-size:14px">
+              <p style="margin:0 0 12px">Hi ${esc(vendorRow.name ?? "there")},</p>
+              <p style="margin:0 0 12px">Your brokerage partner issued invoice <strong>${esc(p.invoiceNumber)}</strong> for <strong>$${p.total.toFixed(2)}</strong>${p.dueDate ? `, due ${esc(p.dueDate)}` : ""}.</p>
+              ${p.notes ? `<p style="margin:0 0 12px;color:#6b7280">${esc(p.notes)}</p>` : ""}
+              <p style="margin:0">You can view your invoices in your vendor portal under Invoices.</p>
+            </td></tr>
+          </table></body></html>`,
+      metadata: { vendor_invoice_id: p.invoiceId, vendor_id: p.vendorId },
+    })
+  } catch (err) {
+    console.error("[vendor-charge] vendor notification failed (non-blocking):", err)
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1646,7 +1722,7 @@ export async function startVendorInvoiceCheckout(params: {
     { side: "tenant", brokerageId: sessionBrokerageId },
   )
   if (!checkout.success || !checkout.url) {
-    return { success: false, error: checkout.error ?? "Could not start checkout" }
+    return { success: false, error: handleError(checkout.error ?? "Could not start checkout", "vendor-payments.checkout").error }
   }
   return { success: true, url: checkout.url }
 }
@@ -1688,7 +1764,7 @@ export async function confirmVendorInvoiceCheckout(params: {
     brokerageId: sessionBrokerageId,
   })
   if (!session.success) {
-    return { success: false, error: session.error ?? "The payment could not be verified with Stripe." }
+    return { success: false, error: handleError(session.error ?? "The payment could not be verified with Stripe.", "vendor-payments.verify").error }
   }
   if (session.metadata?.vendor_invoice_id !== params.invoiceId) {
     return { success: false, error: "Checkout session does not match this invoice" }
@@ -1852,59 +1928,24 @@ export async function issueVendorCharge(params: {
   })
   if (!created.success || !created.invoiceId) return { success: false, error: created.error }
 
-  // createVendorInvoice writes 'draft' — issue it (same transition submitVendorInvoice makes).
+  // createVendorInvoice writes 'draft' — issue it through the ONE draft → submitted transition (issueDraftVendorInvoice — wave 157,
+  // lane 157O.3: the same writer submitVendorInvoice uses; it was an inline copy here).
   //
-  // `.select("id")` and the zero-row check are load-bearing: a supabase-js UPDATE
-  // that matches nothing resolves with `error` null (CLAUDE.md §3), so without them
-  // this reported {success:true} AND SENT THE VENDOR AN EMAIL saying an invoice had
-  // been issued, while the row sat at 'draft' — a bill announced to the payer that
-  // the ledger says was never raised. Charging nobody, loudly.
+  // The counted, state-pinned update is load-bearing: a supabase-js UPDATE that matches nothing resolves with `error` null
+  // (CLAUDE.md §3), so without the count this reported {success:true} AND SENT THE VENDOR AN EMAIL saying an invoice had been
+  // issued, while the row sat at 'draft' — a bill announced to the payer that the ledger says was never raised.
   const svc = createServiceClient()
-  const { data: issued, error: issueErr } = await svc
-    .from("vendor_invoices")
-    .update({ status: "submitted" })
-    .eq("id", created.invoiceId)
-    .eq("brokerage_id", ctx.brokerageId)
-    .select("id")
-  if (issueErr) return { success: false, error: issueErr.message }
-  if (!issued || issued.length === 0) {
-    return { success: false, error: "The charge was drafted but could not be issued — it is still a draft, and the vendor has not been notified." }
+  const issued = await issueDraftVendorInvoice(svc, { invoiceId: created.invoiceId, brokerageId: ctx.brokerageId })
+  if (!issued.ok) {
+    // RECOVERY: the draft stays; the Vendor Charges panel shows it with a Submit control (submitVendorInvoice).
+    return { success: false, error: issued.error ?? "The charge was drafted but could not be issued — it is still a draft, and the vendor has not been notified. Submit it from Vendor Charges." }
   }
 
-  // Best-effort B2B transactional notification to the vendor.
-  try {
-    const { data: vendorRow } = await svc
-      .from("vendors").select("name, email").eq("id", params.vendorId).maybeSingle()
-    if (vendorRow?.email) {
-      const { dispatchEmail } = await import("@/lib/providers/dispatch")
-      const { DEFAULT_PRODUCT_BRAND } = await import("@/lib/platform/product-brand")
-      const total = params.lineItems.reduce((s, l) => s + l.amount, 0)
-      const esc = (s: string) => s.replace(/</g, "&lt;")
-      const fromEmail = process.env.SENDGRID_FROM_EMAIL ?? "noreply@vip-re.com"
-      await dispatchEmail({
-        brokerageId: ctx.brokerageId,
-        userId: ctx.userId,
-        systemSource: "vendor_charge",
-        channelPurpose: "transactional",
-        from: `${DEFAULT_PRODUCT_BRAND.name} <${fromEmail}>`,
-        to: vendorRow.email,
-        subject: `Invoice ${invoiceNumber} from your brokerage partner — $${total.toFixed(2)}`,
-        html: `<!DOCTYPE html><html><body style="font-family:system-ui,sans-serif;background:#f9fafb;padding:32px 0">
-          <table width="560" style="margin:0 auto;background:#fff;border-radius:8px;overflow:hidden">
-            <tr><td style="padding:20px;background:#1f2937;color:#fff"><h2 style="margin:0">New invoice</h2></td></tr>
-            <tr><td style="padding:20px;font-size:14px">
-              <p style="margin:0 0 12px">Hi ${esc(vendorRow.name ?? "there")},</p>
-              <p style="margin:0 0 12px">Your brokerage partner issued invoice <strong>${esc(invoiceNumber)}</strong> for <strong>$${total.toFixed(2)}</strong>${params.dueDate ? `, due ${esc(params.dueDate)}` : ""}.</p>
-              ${params.notes ? `<p style="margin:0 0 12px;color:#6b7280">${esc(params.notes)}</p>` : ""}
-              <p style="margin:0">You can view your invoices in your vendor portal under Invoices.</p>
-            </td></tr>
-          </table></body></html>`,
-        metadata: { vendor_invoice_id: created.invoiceId, vendor_id: params.vendorId },
-      })
-    }
-  } catch (err) {
-    console.error("[issueVendorCharge] vendor notification failed (non-blocking):", err)
-  }
+  // Best-effort B2B transactional notification to the vendor (one body: notifyVendorOfIssuedCharge).
+  await notifyVendorOfIssuedCharge(svc, {
+    brokerageId: ctx.brokerageId, userId: ctx.userId, vendorId: params.vendorId, invoiceId: created.invoiceId, invoiceNumber,
+    total: params.lineItems.reduce((s, l) => s + l.amount, 0), dueDate: params.dueDate ?? null, notes: params.notes ?? null,
+  })
 
   return { success: true, invoiceId: created.invoiceId, invoiceNumber }
 }

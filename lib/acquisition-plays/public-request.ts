@@ -223,13 +223,16 @@ const defaultFindContact: NonNullable<PublicRequestDeps["findContact"]> = async 
 /** The play. A monitor's `results` skip the hunt; a null client hunts nothing (provider_unconfigured, zero rows). */
 export async function runPublicRequestPlay(
   svc: Svc,
-  a: { market: PlayMarket; hunt: ExaHuntClient | null; results?: ExaHuntResult[] | null; now?: Date },
+  a: { market: PlayMarket; hunt: ExaHuntClient | null; results?: ExaHuntResult[] | null; now?: Date
+    /** Wave 157 (157H): the hunt cost already paid for these results by the caller that hunted them (the external-activity entry
+     *  hunts once and hands the play one post at a time) — so cost_per_record keeps its share. Ignored when the play hunts itself. */
+    costUsd?: number | null },
   deps: PublicRequestDeps = {},
 ): Promise<PlayResult> {
   const now = a.now ?? new Date()
   const blind: string[] = ["a forum member's request is answered through our own inbound resources (platform terms); an unclassified host permits no contact point"]
   let results: ExaHuntResult[]
-  let costUsd = 0
+  let costUsd = a.results && typeof a.costUsd === "number" && Number.isFinite(a.costUsd) && a.costUsd > 0 ? a.costUsd : 0
   if (a.results) results = a.results
   else {
     const hunt = await huntTerritory(a.hunt, publicRequestSearches(a.market), now)

@@ -42,6 +42,7 @@ const STATE_META: Record<BrokerageReadinessState, {
   live_connected:   { label: 'Connected', icon: CheckCircle, className: 'text-emerald-700' },
   live_platform:    { label: 'Included',  icon: CheckCircle, className: 'text-blue-600' },
   keyless:          { label: 'Included',  icon: Gift,        className: 'text-blue-600' },
+  saved_unverified: { label: 'Waiting for confirmation', icon: PlugZap, className: 'text-amber-700' },
   needs_connection: { label: 'Connect',   icon: PlugZap,     className: 'text-amber-700' },
   platform_dark:    { label: 'Not lit',   icon: MoonStar,    className: 'text-muted-foreground' },
 }
@@ -128,7 +129,7 @@ export async function ProviderHealthPanel({ brokerageId }: ProviderHealthPanelPr
                   <p className="text-xs text-muted-foreground">{row.note}</p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0 ml-3">
-                  <span className={`text-xs ${meta.className}`}>{meta.label}</span>
+                  <span className={`text-xs ${meta.className}`}>{meta.label}{row.platformHealth === "failing" ? " · not working right now" : ""}</span>
                   <Icon className={`h-4 w-4 ${meta.className}`} />
                 </div>
               </div>

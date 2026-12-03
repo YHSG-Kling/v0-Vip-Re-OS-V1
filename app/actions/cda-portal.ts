@@ -2050,6 +2050,15 @@ export async function uploadFinalCdAction(input: {
   const auth = await requireAuth(supabase)
   if (!auth.ok) return { success: false as const, error: "unauthenticated" }; const cdaDesk = await cdaDeskGate(auth, { cdaId: input?.cdaId }); if (!cdaDesk.ok) return { success: false as const, error: "not_on_deal_desk: only the deal's team, its coordinator, compliance and the broker can act on this CDA" } // wave 156 (156D): the deal desk for THIS deal, fail closed
 
+  // WAVE 157 (157J — conflict (d)): a different final statement on an APPROVED CDA holds its payouts until re-confirmed — judged
+  // BEFORE this attach overwrites which statement the CDA reads (tenant + deal from the document row; after the desk gate).
+  {
+    const { holdCdaForStatementDocument } = await import("@/lib/commission/cda-correction")
+    const { createServiceClient: svcFor } = await import("@/lib/supabase/service")
+    const held = await holdCdaForStatementDocument(svcFor() as never, { documentId: input.documentId, source: "cda_final_statement_attach", actedBy: auth.userId })
+    if (!held.ok) return { success: false as const, error: `statement_hold_unverified: ${held.error} — nothing was attached` }
+  }
+
   const { data: cdaRow, error: finalErr } = await supabase
     .from("closing_disclosure_agreement")
     .update({
@@ -2605,4 +2614,19 @@ async function cdaDeskGate(auth: { userId: string; userType: string; brokerageId
   } catch {
     return { ok: false }
   }
+}
+
+/**
+ * WAVE 157 (157J — conflict (d)): the finance admin / compliance RE-CONFIRMS the CDA against the newer settlement statement that held
+ * the deal's payouts. Tenant and actor from the SESSION; the authority (finance roster or compliance) is re-read from the seat inside
+ * reconfirmCdaAgainstStatement; nothing in the body sets tenant, amount or payee.
+ */
+export async function reconfirmCdaAgainstStatementAction(input: { transactionId: string; documentId: string; note?: string | null }): Promise<{ success: boolean; error?: string; released?: boolean }> {
+  const supabase = await createClient()
+  const auth = await requireAuth(supabase)
+  if (!auth.ok) return { success: false, error: "unauthenticated" }; const cdaDesk = await cdaDeskGate(auth, { transactionId: input?.transactionId }); if (!cdaDesk.ok) return { success: false, error: "not_on_deal_desk: only the deal's team, its coordinator, compliance and the broker can act on this CDA" } // wave 156 (156D): the deal desk for THIS deal, fail closed
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const { reconfirmCdaAgainstStatement } = await import("@/lib/commission/cda-correction")
+  const r = await reconfirmCdaAgainstStatement(createServiceClient() as never, { brokerageId: auth.brokerageId, transactionId: cdaDesk.transactionId, documentId: String(input?.documentId ?? ""), actorUserId: auth.userId, note: input?.note ?? null })
+  return r.ok ? { success: true, released: r.released } : { success: false, error: r.error }
 }

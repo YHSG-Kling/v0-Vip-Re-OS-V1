@@ -276,10 +276,21 @@ export async function runGoLiveReadiness(svc: any): Promise<GoLiveReadiness> {
       // resolves through the Vercel AI Gateway on AI_GATEWAY_API_KEY — so a
       // deployment holding only a provider key would have reported "ready" and
       // then thrown "AI_GATEWAY_API_KEY is not configured" on every AI feature.
-      if (!process.env.AI_GATEWAY_API_KEY) {
+      const key = process.env.AI_GATEWAY_API_KEY
+      if (!key) {
         return r("not_configured", "AI_GATEWAY_API_KEY unset — every AI manager routes through the Vercel AI Gateway; a bare provider key no longer reaches a model")
       }
-      return r("ready", "Gateway key present (routing table selects the model per feature)")
+      // WAVE 157 (lane 157L) — PROVIDER TRUTH: a key that is merely PRESENT is a configured string, not a working gateway.
+      // This row said "ready" on presence alone — the one probe on this board with no live check, the exact lie its header
+      // forbids. It now asks the gateway itself with a read-only GET (the account's credit balance, no model call, no
+      // charge); a refused or unreachable key is "broken" with the HTTP status only, never the gateway's body.
+      const res = await callConnector({
+        connector: "vercel-ai-gateway", baseUrl: "https://ai-gateway.vercel.sh",
+        path: "/v1/credits", method: "GET", auth: { style: "bearer", token: key },
+      })
+      return res.ok
+        ? r("ready", "Gateway key accepted (live read-only check; the routing table selects the model per feature)")
+        : r("broken", `The AI Gateway rejected the key or did not answer (${res.status ?? "—"})`)
     },
 
     // ── Records / enrichment providers (PLATFORM setup — owner rule: BatchData,
@@ -342,7 +353,7 @@ export async function runGoLiveReadiness(svc: any): Promise<GoLiveReadiness> {
 //   PUBLIC RELEASE AUTHORIZED  the owner says go, after every other state is met and every blocker is cleared
 //
 // Readers: this board (configNote), scripts/release-rules.ts (re-exports these for test:release-blockers §H), and
-// docs/operations/WAVE156-OWNER-ACTION-SHEET.md, whose release-state table parseReleaseStateTable reads. Pure; no I/O.
+// docs/operations/WAVE158-OWNER-ACTION-SHEET.md (the current sheet; WAVE157-… and WAVE156-… are the dated records of their waves), whose release-state table parseReleaseStateTable reads. Pure; no I/O.
 // ═════════════════════════════════════════════════════════════════════════════
 
 export type ReleaseStateKey = "CODE GREEN" | "SECURITY READBACK GREEN" | "LEGAL/LICENSING READY" | "PREVIEW LIVE VERIFIED" | "PUBLIC RELEASE AUTHORIZED"
@@ -350,7 +361,7 @@ export type ReleaseStateKey = "CODE GREEN" | "SECURITY READBACK GREEN" | "LEGAL/
  *  PostgreSQL) are named ONLY so that they can be refused by name — no live state accepts either. */
 export type EvidenceOrigin = "ci" | "local_chain" | "live_read" | "counsel" | "owner" | "deployment" | "simulated" | "local_db"
 
-export interface ReleaseStateSpec {
+interface ReleaseStateSpec {
   key: ReleaseStateKey
   means: string
   /** true = the evidence must come from the real world (the live project, counsel, the owner, a deployment). */
@@ -362,31 +373,58 @@ export interface ReleaseStateSpec {
   blockedBy: readonly string[]
   /** a well-formed evidence row — the guard's positive control proves the shape still accepts what it was written for. */
   specimen: { origin: EvidenceOrigin; reader: string; evidence: string }
+  /** wave 157 (lane 157L): true = the state must be READ from the world by a person; evidence that cites a static artifact
+   *  (a .sql / migration file, a test or guard run, a fixture, a dry run) is refused by STATIC_EVIDENCE_MARKERS. */
+  refuseStatic?: boolean
 }
 
 const LIVE_PROJECT_REF = "hrvaqgvukzxfskkcrwbt"
 /** Words that mark a result as not live; a live state refuses evidence carrying any of them. */
-export const NOT_LIVE_MARKERS = /\b(simulat\w*|in-memory|stub\w*|mock\w*|scratch|local|localhost|postgresql\s*1\d(?:\.\d+)?|canar(?:y|ies))\b/i
+// Wave 157 (lane 157L): + dry run, fixture, fake, synthetic, emulated — the other words a non-live result is written in.
+export const NOT_LIVE_MARKERS = /\b(simulat\w*|in-memory|stub\w*|mock\w*|scratch|local|localhost|postgresql\s*1\d(?:\.\d+)?|canar(?:y|ies)|dry[- ]?run|fixtures?|fake\w*|synthetic|emulat\w*)\b/i
+/**
+ * WAVE 157 (lane 157L, W157-29) — words that mark evidence as a STATIC ARTIFACT rather than a read of the world. A file of
+ * SQL that exists has not been applied (CLAUDE.md §3: "files are not the database"); a test or guard that passes proves the
+ * code, never the live project, counsel or the owner. A state with `refuseStatic` refuses evidence carrying any of these,
+ * whatever its origin column says — so "SECURITY READBACK GREEN — m855.sql + test:storage-policies green" can never be MET.
+ */
+export const STATIC_EVIDENCE_MARKERS = /(\.sql\b|\bsupabase\/migrations\b|\bmigration file\b|\bnpm run\b|\btest:[a-z0-9][\w-]*|\bguards?\b|\bGUARD_(?:SHARD_)?EXIT\b|\btsc\b|\btype-check\b|\bunit tests?\b|\bfixtures?\b|\bdry[- ]?run\b|\bfake\w*|\bsynthetic\b|\bemulat\w*|\bhypothetical\b|\bplaceholder\b)/i
+
+/** Freshness of a commit against the tree being judged (the same three answers as scripts/release-rules.ts Freshness). */
+export type ShaFreshness = "fresh" | "stale" | "unknown"
+/**
+ * WAVE 157 (lane 157L, W157-30) — the commit a CODE GREEN row certifies, as written in its evidence ("head <sha>",
+ * "at <sha>", "sha <sha>", "commit <sha>"). null = the row names no commit, and a row that names no commit certifies no tree.
+ */
+export function codeGreenSha(evidence: string): string | null {
+  return /\b(?:head|at|sha|commit)\s+`?([0-9a-f]{7,40})\b/i.exec(evidence)?.[1]?.toLowerCase() ?? null
+}
 
 export const RELEASE_STATES: readonly ReleaseStateSpec[] = Object.freeze([
-  { key: "CODE GREEN", means: "static / guard / CI proofs pass", live: false, origins: ["ci", "local_chain"],
-    shape: [/\bGUARD_EXIT=0\b|\brun \d{9,}\b/], blockedBy: [],
-    specimen: { origin: "ci", reader: "integrator", evidence: "guards run 43986529213 green; chain log final line GUARD_EXIT=0" } },
-  { key: "SECURITY READBACK GREEN", means: "live row-security and storage policies verified on the live project", live: true, origins: ["live_read"],
+  // WAVE 157 (lane 157L, W157-30): CODE GREEN certifies ONE EXACT COMMIT. Its evidence must name the commit, the chain's own
+  // exit line AND a CI run id, and the verdict refuses the row unless the caller hands it a freshness reader that finds that
+  // commit to BE the tree being judged — an older SHA's green is never "the latest green".
+  { key: "CODE GREEN", means: "static / guard / CI proofs pass on the exact pushed commit", live: false, origins: ["ci", "local_chain"],
+    shape: [/\b(?:head|at|sha|commit)\s+`?[0-9a-f]{7,40}\b/i, /\bGUARD_EXIT=0\b/, /\brun \d{9,}\b/], blockedBy: [],
+    specimen: { origin: "ci", reader: "integrator", evidence: "head 968ce599: guards run 46426984167 green, both halves; build run 46426984181 green; chain log final line GUARD_EXIT=0" } },
+  { key: "SECURITY READBACK GREEN", means: "live row-security and storage policies verified on the live project", live: true, origins: ["live_read"], refuseStatic: true,
     shape: [new RegExp(`\\b${LIVE_PROJECT_REF}\\b`), /\bpg_policies\b/, /storage_bucket_policy_readiness\(\)/],
     blockedBy: ["O1", "O1-LM", "O2", "R6"],
     specimen: { origin: "live_read", reader: "owner (SQL editor)", evidence: `${LIVE_PROJECT_REF}: storage_bucket_policy_readiness() every bucket owner_scoped or service_only; pg_policies R.6 ten rows naming the deal; two-tenant script five REFUSED then ROLLBACK` } },
-  { key: "LEGAL/LICENSING READY", means: "counsel-approved agreements and provider licenses / terms actually held", live: true, origins: ["counsel", "owner"],
+  { key: "LEGAL/LICENSING READY", means: "counsel-approved agreements and provider licenses / terms actually held", live: true, origins: ["counsel", "owner"], refuseStatic: true,
     shape: [/\b(counsel|attorney)\b/i, /\blicen[cs]e/i, /\bversion\b/i],
     blockedBy: ["LEGAL", "LICENSES"],
     specimen: { origin: "counsel", reader: "owner with counsel", evidence: "counsel sign-off ref LR-1, agreement version 1.0.0 published with its sha256; RentCast license recorded, ceiling set" } },
   { key: "PREVIEW LIVE VERIFIED", means: "deployed route / secret / provider / cron / e-sign / buyer / seller / deal / finance smoke evidence", live: true, origins: ["deployment"],
     shape: [/\bdpl_[A-Za-z0-9]{10,}\b/, /\/api\/cron\/dispatch\b/, /\bsigned in\b/i, /\b302\b/],
-    blockedBy: ["O3", "O4", "SEK", "LIVE-PROBES"],
+    // MANUAL-E2E (wave 157, lane 157L, W157-31): the owner-approved manual run of the e2e workflow — flows, then both
+    // credentialed halves one at a time, then the verdict — recorded from its real GitHub run id. A pending or absent run
+    // keeps it open (scripts/release-rules.ts manualE2ERecorded reads the owner sheet's status line).
+    blockedBy: ["O3", "O4", "SEK", "LIVE-PROBES", "MANUAL-E2E"],
     specimen: { origin: "deployment", reader: "owner", evidence: "dpl_AbCdEf123456 preview: signed in as broker_owner; /api/cron/dispatch ok; share link 302, tampered 404; buyer, seller and deal journeys walked" } },
-  { key: "PUBLIC RELEASE AUTHORIZED", means: "the owner says go after every blocker is cleared", live: true, origins: ["owner"],
+  { key: "PUBLIC RELEASE AUTHORIZED", means: "the owner says go after every blocker is cleared", live: true, origins: ["owner"], refuseStatic: true,
     shape: [/\bowner\b/i, /\bgo\b/i],
-    blockedBy: ["O1", "O1-LM", "O2", "R6", "O3", "O4", "SEK", "LEGAL", "LICENSES", "LIVE-PROBES"],
+    blockedBy: ["O1", "O1-LM", "O2", "R6", "O3", "O4", "SEK", "LEGAL", "LICENSES", "LIVE-PROBES", "MANUAL-E2E"],
     specimen: { origin: "owner", reader: "owner", evidence: "owner: go for public release, all four states met" } },
 ])
 
@@ -396,7 +434,18 @@ export interface ReleaseStateVerdict { key: ReleaseStateKey; met: boolean; why: 
 /** PURE — one state's verdict. MET needs: the status word MET, an ISO date, an origin the state admits (never simulated /
  *  local_db for a live state), a named reader for a live state, evidence matching every shape pattern and — for a live
  *  state — no not-live marker, every blocker discharged, and (PUBLIC RELEASE AUTHORIZED) every other state met. */
-export function releaseStateVerdict(key: ReleaseStateKey, row: ReleaseStateRow | undefined, ctx: { openBlockers: readonly string[]; otherStatesMet?: boolean }): ReleaseStateVerdict {
+export interface ReleaseStateContext {
+  openBlockers: readonly string[]
+  otherStatesMet?: boolean
+  /**
+   * WAVE 157 (lane 157L, W157-30) — the freshness of a commit against the tree being judged (scripts/release-rules.ts
+   * codeShaFreshness reads git). CODE GREEN is refused WITHOUT it: a verdict that cannot compare the row's commit with the
+   * pushed tree cannot tell the latest green from an old one (fail closed, CLAUDE.md §4).
+   */
+  codeShaFresh?: (sha: string) => ShaFreshness
+}
+
+export function releaseStateVerdict(key: ReleaseStateKey, row: ReleaseStateRow | undefined, ctx: ReleaseStateContext): ReleaseStateVerdict {
   const spec = RELEASE_STATES.find((s) => s.key === key)
   const no = (why: string): ReleaseStateVerdict => ({ key, met: false, why })
   if (!spec) return no("unknown state")
@@ -405,9 +454,17 @@ export function releaseStateVerdict(key: ReleaseStateKey, row: ReleaseStateRow |
   if (!/^\d{4}-\d{2}-\d{2}$/.test(row.date)) return no("no ISO date")
   if (!spec.origins.includes(row.origin as EvidenceOrigin)) return no(`origin ${row.origin || "blank"} cannot satisfy ${key}${row.origin === "simulated" || row.origin === "local_db" ? " (a simulated or local result is never live)" : ""}`)
   if (spec.live && NOT_LIVE_MARKERS.test(row.evidence)) return no("the evidence describes a simulated or local result")
+  if (spec.refuseStatic && STATIC_EVIDENCE_MARKERS.test(row.evidence)) return no(`the evidence cites a static artifact ("${STATIC_EVIDENCE_MARKERS.exec(row.evidence)?.[0]}") — a file or a test is never a live read`)
   if (spec.live && !/[A-Za-z]{2,}/.test(row.reader.replace(/\b(lane\s*\w*|ci|guard|script|n\/a|none|unknown)\b/gi, ""))) return no("no named reader")
   const missing = spec.shape.filter((re) => !re.test(row.evidence))
   if (missing.length) return no(`evidence lacks ${missing.length} of ${spec.shape.length} required facts`)
+  if (key === "CODE GREEN") {
+    const sha = codeGreenSha(row.evidence)
+    if (!sha) return no("the evidence names no commit")
+    if (!ctx.codeShaFresh) return no(`no reader compared ${sha.slice(0, 8)} with the pushed tree — an exact SHA cannot be certified`)
+    const f = ctx.codeShaFresh(sha)
+    if (f !== "fresh") return no(f === "stale" ? `certifies ${sha.slice(0, 8)}, an OLDER tree — an old SHA's green is not the latest green` : `commit ${sha.slice(0, 8)} is not in this checkout (cannot be checked)`)
+  }
   const open = spec.blockedBy.filter((b) => ctx.openBlockers.includes(b))
   if (open.length) return no(`blocked by ${open.join(", ")}`)
   if (key === "PUBLIC RELEASE AUTHORIZED" && !ctx.otherStatesMet) return no("the other four states are not all met")
@@ -415,9 +472,9 @@ export function releaseStateVerdict(key: ReleaseStateKey, row: ReleaseStateRow |
 }
 
 /** PURE — all five verdicts; PUBLIC RELEASE AUTHORIZED is judged after the other four. */
-export function releaseStateVerdicts(rows: ReadonlyMap<string, ReleaseStateRow>, openBlockers: readonly string[]): ReleaseStateVerdict[] {
-  const firstFour = RELEASE_STATES.filter((s) => s.key !== "PUBLIC RELEASE AUTHORIZED").map((s) => releaseStateVerdict(s.key, rows.get(s.key), { openBlockers }))
-  const pub = releaseStateVerdict("PUBLIC RELEASE AUTHORIZED", rows.get("PUBLIC RELEASE AUTHORIZED"), { openBlockers, otherStatesMet: firstFour.every((v) => v.met) })
+export function releaseStateVerdicts(rows: ReadonlyMap<string, ReleaseStateRow>, openBlockers: readonly string[], codeShaFresh?: (sha: string) => ShaFreshness): ReleaseStateVerdict[] {
+  const firstFour = RELEASE_STATES.filter((s) => s.key !== "PUBLIC RELEASE AUTHORIZED").map((s) => releaseStateVerdict(s.key, rows.get(s.key), { openBlockers, codeShaFresh }))
+  const pub = releaseStateVerdict("PUBLIC RELEASE AUTHORIZED", rows.get("PUBLIC RELEASE AUTHORIZED"), { openBlockers, otherStatesMet: firstFour.every((v) => v.met), codeShaFresh })
   return [...firstFour, pub]
 }
 
@@ -448,5 +505,5 @@ export function releaseClaimAllowed(text: string, publicReleaseAuthorized: boole
 /** PURE — the go-live board's one-line summary. Configuration only: it names the release states it is NOT. */
 export function configurationNote(ready: number, total: number): string {
   const all = total > 0 && ready === total
-  return `${ready}/${total} required configuration domains answer${all ? "" : " (gaps listed below)"}. Configuration is not a release state: ${RELEASE_STATES.map((s) => s.key).join(" · ")} are judged separately (test:release-blockers §H; docs/operations/WAVE156-OWNER-ACTION-SHEET.md).`
+  return `${ready}/${total} required configuration domains answer${all ? "" : " (gaps listed below)"}. Configuration is not a release state: ${RELEASE_STATES.map((s) => s.key).join(" · ")} are judged separately (test:release-blockers §H; docs/operations/WAVE158-OWNER-ACTION-SHEET.md).`
 }

@@ -11,6 +11,7 @@
 
 import {
   scrapeRedditPosts,
+  // WAVE 158 (158B follow-up): restored behind THE source-rights gate (sourceRightsDecision, lib/intent/movement-source-registry.ts).
   scrapeFacebookGroupPosts,
   scrapeInstagramPosts,
   scrapeCraigslistPosts,
@@ -26,6 +27,7 @@ import { parseCraigslistHtml, buildRealtySiteChatterUrl, parseContactAgentChatte
 // coverage registry claims is one the classifier actually produces.
 import { intentSignalsFromText, distressSignalsFromText, intentTypeFromText, matchResolvedKeyword, type ResolvedKeywords } from "./scrape-keywords"
 import { buildAgentSeekingPhrases, buildNewConstructionPhrases } from "./source-intent-map"
+import { sourceRightsDecision, type SourceAuthorization, type SourceRightsRefusalCode, type SourceVisibility } from "@/lib/intent/movement-source-registry"
 
 export interface SocialMarket {
   city: string | null
@@ -195,9 +197,30 @@ export async function sourceReddit(subreddits: string[], keywords: string[], mar
   return { records: (r.posts ?? []).map((p) => normalizeRedditPost(p, market)).filter(isViableRecord), cost: r.cost ?? 0 }
 }
 
-export async function sourceFacebook(groupUrl: string, keywords: string[], market: SocialMarket): Promise<{ records: NormalizedScrapedRecord[]; cost: number }> {
+// ── WAVE 158 (lane 158B follow-up — decision W158-03): SOURCE RIGHTS, NOT PLATFORM NAMES ───────────────────────────────────────
+// TOMBSTONE: `closedGroupSourceRefusal` (a blanket refusal of every Facebook group and every Nextdoor URL by HOST NAME) is deleted.
+// It read the brief's "closed or login-gated groups (Facebook groups, Nextdoor)" as "every Facebook group", which the directive does
+// not say (it names Facebook groups and Nextdoor as sources to use, and forbids CLOSED groups and UNAUTHORIZED collection).
+// SURVIVOR: lib/intent/movement-source-registry.ts sourceRightsDecision — THE ONE GATE: a target is collected only when its
+// visibility is proven public (logged out) AND a source authorization for exactly that target is recorded by a tenant admin or
+// platform staff member from their session. Anything else is a typed refusal naming the failed condition, with ZERO provider calls.
+
+/** What the caller hands a gated sourcer: the tenant's recorded authorizations (lib/intent/movement-signals.ts
+ *  loadSourceAuthorizations) and, when the capture itself proved it (a sign-in wall seen), the visibility. Absent → refused. */
+export interface SourceRightsInput { authorizations: readonly SourceAuthorization[]; now?: Date; visibility?: SourceVisibility | null }
+
+/** A gated sourcer's refusal (records empty, cost zero — nothing was called), naming the condition and what the owner must record. */
+export interface SourceRefused { records: NormalizedScrapedRecord[]; cost: number; refused: SourceRightsRefusalCode; reason: string; ownerMustRecord: string | null }
+
+/** Stamp each record with the authorization it was collected under — a revocation withdraws exactly these (raw_data). */
+const stampAuthorization = (r: NormalizedScrapedRecord, authorizationId: string): NormalizedScrapedRecord =>
+  ({ ...r, rawPayload: { ...((r.rawPayload as Record<string, unknown> | null) ?? {}), source_authorization_id: authorizationId } }) as NormalizedScrapedRecord
+
+export async function sourceFacebook(groupUrl: string, keywords: string[], market: SocialMarket, rights?: SourceRightsInput): Promise<{ records: NormalizedScrapedRecord[]; cost: number; authorizationId?: string; refused?: undefined } | SourceRefused> {
+  const d = sourceRightsDecision({ sourceKey: "facebook_group", target: groupUrl, visibility: rights?.visibility ?? null, authorizations: rights?.authorizations ?? [], now: rights?.now ?? new Date() })
+  if (!d.allowed) return { records: [], cost: 0, refused: d.code, reason: d.reason, ownerMustRecord: d.ownerMustRecord }
   const r = await scrapeFacebookGroupPosts({ groupUrl, keywords, limit: 100 }).catch(() => ({ posts: [], cost: 0 }))
-  return { records: (r.posts ?? []).map((p) => normalizeFacebookPost(p, market)).filter(isViableRecord), cost: r.cost ?? 0 }
+  return { records: (r.posts ?? []).map((p) => normalizeFacebookPost(p, market)).filter(isViableRecord).map((x) => stampAuthorization(x, d.authorization.id)), cost: r.cost ?? 0, authorizationId: d.authorization.id }
 }
 
 export async function sourceInstagram(hashtags: string[], market: SocialMarket): Promise<{ records: NormalizedScrapedRecord[]; cost: number }> {
@@ -573,20 +596,24 @@ export function normalizeFacebookRecommendRealtorPost(post: Record<string, any>,
   }
 }
 
-/** Territory-centric "recommend a realtor" query against the market's local FB groups. */
+/** Territory-centric "recommend a realtor" query against the market's local FB groups — each group passes THE source-rights gate
+ *  (sourceRightsDecision) first; a refused group makes no call and is named in `refused`. */
 export async function sourceFacebookRecommendRealtor(
-  groupUrls: string[], market: SocialMarket,
-): Promise<{ records: NormalizedScrapedRecord[]; cost: number }> {
-  if (groupUrls.length === 0) return { records: [], cost: 0 }
+  groupUrls: string[], market: SocialMarket, rights?: SourceRightsInput,
+): Promise<{ records: NormalizedScrapedRecord[]; cost: number; refused: Array<{ target: string; code: SourceRightsRefusalCode; reason: string; ownerMustRecord: string | null }> }> {
+  const refused: Array<{ target: string; code: SourceRightsRefusalCode; reason: string; ownerMustRecord: string | null }> = []
+  if (groupUrls.length === 0) return { records: [], cost: 0, refused }
   const keywords = ["recommend a realtor", "need an agent", "looking for a realtor", "recommend a real estate agent"]
   const all: NormalizedScrapedRecord[] = []
   let cost = 0
   for (const groupUrl of groupUrls) {
+    const g = sourceRightsDecision({ sourceKey: "facebook_recommend_realtor", target: groupUrl, visibility: rights?.visibility ?? null, authorizations: rights?.authorizations ?? [], now: rights?.now ?? new Date() })
+    if (!g.allowed) { refused.push({ target: groupUrl, code: g.code, reason: g.reason, ownerMustRecord: g.ownerMustRecord }); continue }
     const r = await scrapeFacebookGroupPosts({ groupUrl, keywords, limit: 50 }).catch(() => ({ posts: [], cost: 0 }))
     cost += r.cost ?? 0
-    all.push(...(r.posts ?? []).map((p) => normalizeFacebookRecommendRealtorPost(p, market)).filter(isViableRecord))
+    all.push(...(r.posts ?? []).map((p) => normalizeFacebookRecommendRealtorPost(p, market)).filter(isViableRecord).map((x) => stampAuthorization(x, g.authorization.id)))
   }
-  return { records: all, cost }
+  return { records: all, cost, refused }
 }
 
 // ── Agent-seeking phrase intent — cross-source (Google/Apify today) ──────────────────────────

@@ -51,8 +51,8 @@ export async function run() {
   const r1 = await resolveScopedConnectionResult("batchdata", { brokerageId: T1 })
   const r2 = await resolveScopedConnectionResult("batchdata", { brokerageId: T2 })
   const r3 = await resolveScopedConnectionResult("batchdata", { brokerageId: T3 })
-  c.step("tenant 1 resolves ITS token through the ownership cascade", r1.status === "connected" && r1.connection.apiKey === K1 && r1.connection.ownerId === T1, r1.status)
-  c.step("tenant 2 resolves ITS token — never tenant 1's", r2.status === "connected" && r2.connection.apiKey === K2 && r2.connection.ownerId === T2, r2.status)
+  c.step("tenant 1 resolves ITS token through the ownership cascade", r1.status === "credential_found" && r1.connection.apiKey === K1 && r1.connection.ownerId === T1, r1.status)
+  c.step("tenant 2 resolves ITS token — never tenant 1's", r2.status === "credential_found" && r2.connection.apiKey === K2 && r2.connection.ownerId === T2, r2.status)
   c.step("a third tenant resolves NOTHING (not_connected, no platform key substituted)", r3.status === "not_connected", r3.status)
 
   // ── step 11: honest states ───────────────────────────────────────────────────────────────────────────────────────

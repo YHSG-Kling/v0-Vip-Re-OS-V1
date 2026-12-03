@@ -603,7 +603,9 @@ function reelProducersSection() {
   check("prepareReelVoiceover resolves its model via elevenLabsModelForLane(\"reel_narration\", …) — the ONE selector (§6), not a hand-rolled MULTILINGUAL_TTS_MODEL ternary",
     /const model = elevenLabsModelForLane\("reel_narration", p\.languageCode\)/.test(reelVoiceover))
   check("both TTS calls (with-timestamps AND the plain fallback) receive modelId: model — a fallback that dropped it would silently revert to elevenlabs-tts.ts's own default model",
-    (reelVoiceover.match(/,\s*languageCode,\s*modelId:\s*model\s*\}\)/g) ?? []).length === 2)
+    // Wave 158 (158G): the calls gained the consent-gate fields after modelId — the RULE is "each of the two synthesis
+    // calls names modelId: model", not "modelId is the last key" (CLAUDE.md §2: assert the rule, not a waypoint).
+    (reelVoiceover.match(/await synthesizeSpeech(?:WithTimestamps)?\(\{[^}]*\blanguageCode,\s*modelId:\s*model\b/g) ?? []).length === 2)
 
   const contactFacing: Array<[string, string]> = [
     ["listing-pitch-reel.ts (seller-facing pitch video)", listingPitch],
@@ -1274,11 +1276,14 @@ function v3Section() {
     /elevenlabsTextNormalization: "on"/.test(conversationRelay))
 
   const inboundRoute = readStripped("app/api/voice/twilio/inbound/route.ts")
-  check("the inbound webhook actually calls conversationRelayTtsAttrs and threads its output into twimlConnectRelay (wired, not just defined)",
-    /conversationRelayTtsAttrs\(elevenlabsVoiceId\)/.test(inboundRoute) &&
+  // Wave 158 (158G): the route now reaches conversationRelayTtsAttrs THROUGH gatedPhoneVoiceAttrs (the cloned-voice consent
+  // gate, Wave 157 §9 #3) — the rule asserted is unchanged: the resolved voice id is wired into twimlConnectRelay.
+  check("the inbound webhook actually calls conversationRelayTtsAttrs (through the wave-158 consent gate gatedPhoneVoiceAttrs) and threads its output into twimlConnectRelay (wired, not just defined)",
+    /gatedPhoneVoiceAttrs\(svc, \{ voiceId: elevenlabsVoiceId, tenantId \}\)/.test(inboundRoute) &&
+    /return \{ attrs: conversationRelayTtsAttrs\(d\.voiceId, env\) \}/.test(conversationRelay) &&
     /tts\.ttsProvider,\s*\n?\s*tts\.elevenlabsTextNormalization,/.test(inboundRoute))
   check("the tenant-scope call site passes ctx.identity.elevenlabsVoiceId — the value resolveInboundContext ALREADY resolved and previously discarded",
-    /answerTwiml\(firstMessage, turnUrl, ctx\.identity\.elevenlabsVoiceId\)/.test(inboundRoute))
+    /answerTwiml\(svc, ctx\.brokerageId, firstMessage, turnUrl, ctx\.identity\.elevenlabsVoiceId\)/.test(inboundRoute))
 
   // ── D-ID V4 Expressive: reachable via the ALREADY-WIRED /expressives path,
   //    not as an addition to DID_TALK_REALISM_CONFIG (structurally incompatible

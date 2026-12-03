@@ -78,7 +78,7 @@ function SectionHeader({ title, count }: { title: string; count?: number }) {
 
 function TableContainer({ children }: { children: React.ReactNode }) {
   return (
-    <div className="overflow-hidden rounded-lg border border-zinc-800 bg-[#111]">
+    <div className="overflow-hidden rounded-lg border border-zinc-800 bg-neutral-900">
       <div className="overflow-x-auto">{children}</div>
     </div>
   )
@@ -208,9 +208,9 @@ export function ScrapeDiagnosticsClient({
   }
 
   return (
-    <div className="min-h-screen bg-[#0a0a0a] text-[#ededed] font-sans">
+    <div className="min-h-screen bg-neutral-950 text-neutral-100 font-sans">
       {/* Header */}
-      <div className="border-b border-zinc-800 bg-[#0a0a0a] px-8 py-5">
+      <div className="border-b border-zinc-800 bg-neutral-950 px-8 py-5">
         <div className="flex items-center justify-between">
           <div>
             <p className="text-xs font-mono uppercase tracking-widest text-zinc-500">Kernel OS Admin</p>
@@ -261,7 +261,7 @@ export function ScrapeDiagnosticsClient({
             { label: "Promoted Leads",      value: totalPromoted.toLocaleString(), sub: "to leads table" },
             { label: "Failed / Gated",      value: (totalFailed + data.gatingDecisions.length).toLocaleString(), sub: `${data.failedBatches.length} failed batches` },
           ].map(card => (
-            <div key={card.label} className="rounded-lg border border-zinc-800 bg-[#111] p-5">
+            <div key={card.label} className="rounded-lg border border-zinc-800 bg-neutral-900 p-5">
               <p className="text-xs font-mono uppercase tracking-wide text-zinc-500">{card.label}</p>
               <p className="mt-2 text-3xl font-semibold tabular-nums text-white">{card.value}</p>
               <p className="mt-1 text-xs text-zinc-600">{card.sub}</p>
@@ -682,7 +682,7 @@ export function ScrapeDiagnosticsClient({
         {activeTab === "dryrun" && (
           <section>
             <SectionHeader title="Dry-Run Preview" />
-            <div className="rounded-lg border border-zinc-800 bg-[#111] p-5">
+            <div className="rounded-lg border border-zinc-800 bg-neutral-900 p-5">
               <div className="flex flex-wrap items-end gap-4">
                 <div className="flex flex-col gap-1.5">
                   <label className="text-xs font-mono text-zinc-500">Territory</label>

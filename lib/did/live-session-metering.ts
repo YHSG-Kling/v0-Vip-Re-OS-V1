@@ -376,3 +376,61 @@ export async function listLiveAgentSessionsForBrokerage(params: {
     },
   }
 }
+
+// ─── THE SPOKEN REPLY (wave 157, lane 157G round 2) ──────────────────────────────────────────────────────────────────
+//
+// A live D-ID Agent configured with a CLONE speaks every reply through OUR ElevenLabs key (lib/did/agents.ts hands it over
+// at create / update exactly when lib/did/speech-route.ts liveAgentSpeaksThroughOurKey is true). The session minutes above
+// are D-ID's bill; the CHARACTERS are ElevenLabs' — a second billed account no row recorded. They are booked here, per
+// reply, on the same rails as the render's external-key leg (vendor_usage_tracking elevenlabs / voice_tts_via_did, through
+// lib/vendor-governance/paid-egress.ts runPaidEgress): a budget verdict asked BEFORE the reply is generated (the reply's
+// length is unknown then, so the pre-flight asks for LIVE_REPLY_PREFLIGHT_CHARS), one row for the text we actually
+// returned to D-ID, and one receipt per idempotency key — a retried turn (the same conversation) books once.
+// The characters are DERIVED from the text we returned; D-ID's own consumption and the invoice are not read
+// (`invoice_verified: false`). A voice D-ID speaks from its own catalogue books nothing here.
+
+/** The characters the budget pre-flight reserves for one spoken reply (a reply's length is unknown until it is written). */
+export const LIVE_REPLY_PREFLIGHT_CHARS = 1200
+
+export async function preflightLiveAgentSpeech(brokerageId: string): Promise<import("@/lib/vendor-governance/budget-gate").VendorBudgetResult> {
+  const { checkVendorBudget } = await import("@/lib/vendor-governance/budget-gate")
+  const { estimatePlatformVendorCost } = await import("@/lib/vendor-governance/meter-vendor")
+  return checkVendorBudget({ brokerageId, addCost: estimatePlatformVendorCost("elevenlabs", LIVE_REPLY_PREFLIGHT_CHARS) })
+}
+
+/**
+ * Book the ElevenLabs characters of ONE reply a live D-ID Agent spoke through our key. `brokerageId` null = the platform's
+ * own live agent (platform-paid, no tenant ceiling). Never throws; returns whether a row was booked.
+ */
+export async function bookLiveAgentSpokenReply(a: {
+  brokerageId: string | null
+  text: string
+  voiceId: string | null
+  idempotencyKey: string
+  surface: "tenant" | "platform"
+  preflight?: import("@/lib/vendor-governance/budget-gate").VendorBudgetResult
+}): Promise<{ booked: boolean; reason: string }> {
+  const chars = a.text.length
+  if (chars <= 0) return { booked: false, reason: "nothing was spoken" }
+  try {
+    const { runPaidEgress } = await import("@/lib/vendor-governance/paid-egress")
+    const { estimatePlatformVendorCost } = await import("@/lib/vendor-governance/meter-vendor")
+    const cost = estimatePlatformVendorCost("elevenlabs", chars)
+    const paid = await runPaidEgress<string>({
+      brokerageId: a.brokerageId, vendor: "elevenlabs", usageType: "voice_tts_via_did", action: "voice.live_agent.speak",
+      estimatedCostUsd: cost, units: chars,
+      subject: { type: "live_agent_turn", id: null, ref: a.surface },
+      actor: { type: "system" }, idempotencyKey: a.idempotencyKey, systemSource: "did_live_agent",
+      ...(a.preflight ? { preflight: a.preflight } : {}),
+      metadata: {
+        via: "did_x_api_key_external", surface: a.surface, voice_id: a.voiceId,
+        derived_from: "reply_text_returned_to_did", invoice_verified: false,
+      },
+    }, async () => a.text, (t) => ({ ok: t.length > 0, costUsd: cost, units: chars }))
+    if (paid.ran) return { booked: paid.booked, reason: paid.booked ? "booked" : "not booked" }
+    return { booked: false, reason: paid.reason }
+  } catch (e) {
+    console.error("[live-agent] spoken reply not booked:", e instanceof Error ? e.message : e)
+    return { booked: false, reason: "error" }
+  }
+}

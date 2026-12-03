@@ -117,8 +117,11 @@ async function main() {
   // (the owner's second-seat ruling: one user wears several hats, so nav is the
   // union). That is a strictly better call, and a probe pinned to a variable NAME
   // could not tell an improvement from a regression.
+  // Wave 158 (lane 158K): the derived navigation is now narrowed to the recorded office scope by the one filter over
+  // the same definition — `const { navigation, … } = scopeNavigation(getNavigationForRole(…), scope)`. Still derived
+  // from the resolver; the probe accepts that wrapper and nothing else (a hand-built object still fails it).
   check("shell derives nav via getNavigationForRole",
-    /const\s+navigation\s*=\s*getNavigationForRole\s*\(/.test(shell))
+    /const\s+(?:navigation|\{\s*navigation\b[^}]*\})\s*=\s*(?:scopeNavigation\s*\(\s*)?getNavigationForRole\s*\(/.test(shell))
   // …and does not reach around it. Bypassing the resolver for the raw table is
   // the actual regression this section exists to catch, and the old spelling-pin
   // would have stayed GREEN through it as long as the call sat somewhere in the

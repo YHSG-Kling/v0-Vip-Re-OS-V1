@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache"
 import { milestoneJourneyFor } from "@/lib/transactions/milestone-catalog"
 import { MILESTONE_STATUS } from "@/lib/transactions/transaction-stages"
 import { DOCUMENT_OPEN_STATUSES } from "@/lib/transactions/coordination-status"
-import { getDefaultCommissionStructure } from "@/lib/brokerage"
+import { getDefaultCommissionStructure } from "@/lib/brokerage/get-default-commission-structure"
 import { runPipelineSimple } from "@/lib/ai"
 import { transitionLifecycle } from "@/lib/kernel/lifecycle"
 import { syncStampToAgentLedger } from "@/lib/commission/ledger-sync"
@@ -329,10 +329,14 @@ export async function updateTransaction(
     updatePayload.property_zip = normalizeZip(updates.property_zip)
   }
 
+  // TENANT-PINNED (wave 157, lane 157O.3 — the deal detail editor is now a live door, D26): the caller's deal-desk gate already
+  // proved the deal is in the session tenant; the write carries the same predicate so a service-role seam can never edit another
+  // tenant's deal by id. `.single()` refuses a zero-row match (§3).
   const { data, error } = await supabase
     .from("transactions")
     .update(updatePayload)
     .eq("id", transactionId)
+    .eq("brokerage_id", gate.brokerageId)
     .select()
     .single()
 
@@ -1758,98 +1762,11 @@ Return JSON array of milestones.`
   return { success: true, milestones: timeline.data?.milestones || [] }
 }
 
-export async function generateCostBreakdown(transactionId: string) {
-  const gate = await actingWriteContext()
-  if (!gate.ok) return { success: false, error: gate.error }
-  const supabase = gate.db
-  const { data: transaction } = await supabase.from("transactions").select("*").eq("id", transactionId).single()
-  if (!transaction) return { success: false }
-
-  const isSeller = transaction.deal_type === "seller"
-
-  // NO INVENTED NUMBERS (wave 155, lane 155R30 — owner charter: "No invented … prices or constants — unmeasured = unknown").
-  // This prompt named a "6%" commission nobody recorded and a `contract_price` that is not a column of transactions (so the
-  // sale price always read "$0"). The model is now handed ONLY what the deal records: the price is transactions.purchase_price,
-  // and the commission rate is transactions.commission_percentage — the governing term the commission-term door writes and every
-  // reader prices from (lib/commission/commission-term-change.ts, header "the GOVERNING TERMS"). Absent → "not on file", and the
-  // model is told not to supply one.
-  const recorded = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : typeof v === "string" && v.trim() !== "" && Number.isFinite(Number(v)) ? Number(v) : null)
-  const salePrice = recorded(transaction.purchase_price)
-  const downPayment = recorded(transaction.down_payment_amount)
-  const commissionRate = recorded(transaction.commission_percentage)
-  const commissionLine = commissionRate !== null
-    ? `- Commission at the deal's recorded rate of ${commissionRate}% (be transparent about who earns what)`
-    : "- Commission: NOT ON FILE for this deal — do not assume or supply a rate; list it as \"not on file\" with no amount"
-
-  const costPrompt = `Generate transparent cost breakdown for ${isSeller ? "SELLER" : "BUYER"}:
-
-Sale Price: ${salePrice !== null ? `$${salePrice}` : "not on file"}
-${isSeller ? "" : `Down Payment: ${downPayment !== null ? `$${downPayment}` : "not on file"}`}
-
-Use only the figures above as recorded facts. Where a figure is "not on file", do not invent it.
-
-Calculate ALL costs:
-${
-  isSeller
-    ? `
-${commissionLine}
-- Title insurance
-- Escrow fees
-- Transfer tax
-- Pro-rated property taxes
-- HOA fees
-- Repairs/concessions
-
-Calculate NET PROCEEDS.
-`
-    : `
-- Down payment
-- Earnest money
-- Lender fees
-- Appraisal
-- Inspection
-- Title insurance
-- Escrow fees
-- Homeowners insurance
-- Prepaid interest
-- HOA transfer
-
-Calculate CASH NEEDED AT CLOSING.
-`
-}
-
-Be fully transparent. Explain each cost.
-
-Return JSON with detailed breakdown.`
-
-    const costs = JSON.parse(await runPipelineSimple(costPrompt, { feature: "transaction_costs" }))
-
-  // COUNTED (wave 155, lane 155R28): how many estimate lines actually landed, so the door can refuse "saved" on zero.
-  let written = 0
-  if (costs.data) {
-    for (const [costType, costData] of Object.entries(costs.data.costs || {})) {
-      const cost: any = costData
-      const line = await bestEffort(supabase.from("cost_breakdown_tracking").insert({
-        // TENANT ANCHOR (§4) — brokerage_id is a live column
-        // (schema-snapshot.ts:260) this insert never stamped, so every row
-        // written here was untenanted until the new reader
-        // (transaction-detail-client.tsx "Closing Cost Estimate") had to
-        // work around it by scoping on transaction_id alone. `transaction`
-        // is already in scope from the fetch above — no extra read.
-        brokerage_id: transaction.brokerage_id ?? null,
-        transaction_id: transactionId,
-        cost_category: isSeller ? "seller_closing" : "buyer_closing",
-        item_name: costType,
-        estimated_amount: cost.amount || cost.total || cost,
-        party: isSeller ? "seller" : "buyer", // CHECK: buyer|seller
-        status: "estimated",
-      }), "AI-generated estimate lines for display; the transaction is unaffected")
-      if (line.ok) written++
-    }
-  }
-
-  return { success: true, breakdown: costs.data, written }
-}
+// TOMBSTONE (wave 157, lane 157O.3 — CLAUDE.md §1 case 1, owner D25): generateCostBreakdown(transactionId) lived here — the
+// model-authored closing-cost estimate (runPipelineSimple → JSON amounts → cost_breakdown_tracking). SURVIVOR:
+// app/actions/transactions/closing-cost-estimate.ts:41 saveClosingCostEstimateAction — the deterministic engine
+// (lib/calculators/engine.ts runCalculator "closing_cost_estimate") over the deal's recorded price or a labeled scenario price and
+// the person's own figures. See the tombstone in app/actions/transactions.ts for what was merged and what was not.
 
 export async function generateStatusUpdate(transactionId: string) {
   const gate = await actingWriteContext()

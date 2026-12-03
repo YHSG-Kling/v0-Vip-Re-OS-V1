@@ -336,7 +336,7 @@ const LEDGER_TO_OUTCOME_CHANNEL: Readonly<Record<string, OutcomeChannel>> = Obje
 export const UNKNOWN_MATCH_WINDOW_MIN = 15
 export const UNKNOWN_ABANDON_HOURS = 72
 
-export interface UnknownActionRow { id: string; channel: string | null; subject_type: string; subject_id: string | null; provider_ref: string | null; created_at: string; detail?: Record<string, unknown> | null }
+export interface UnknownActionRow { id: string; channel: string | null; subject_type: string; subject_id: string | null; provider_ref: string | null; created_at: string; detail?: Record<string, unknown> | null; /** wave 157 (157C): the ledger action — a social publish is never abandoned to failed. */ action?: string | null }
 export interface ClaimRow { id: string; channel: string; provider_ref: string | null; contact_id: string | null; lead_id: string | null; claimed_at: string; verdict: ReconciliationVerdict }
 export interface UnknownSettlement { status: "executed" | "failed"; outcome: string; providerRef: string | null; error: string | null }
 
@@ -364,6 +364,10 @@ export function settleUnknownAction(row: UnknownActionRow, claims: readonly Clai
   // or held as a visible exception there, and never abandoned to 'failed' here (owner B10: outcome unknown is neither failed
   // nor delivered, and "a later cycle may act again" is exactly the silent second solicitation the ruling forbids).
   if (isSendRecoveryHeld(row.detail)) return null
+  // WAVE 157 (lane 157C round 2, owner D17 ruling 4): a SOCIAL PUBLISH whose outcome is unknown is never relabelled 'failed' after
+  // the abandon window — that let a person's later reschedule post it a second time. It stays 'unknown' ("check the destination")
+  // until lib/social/coordinated-posting.ts reconciles it against the provider (the publish cron, or the retry door).
+  if (row.action === "marketing.social.publish") return null
   if (Number.isFinite(startedAt) && now.getTime() - startedAt >= UNKNOWN_ABANDON_HOURS * 3_600_000) {
     return { status: "failed", outcome: "reconcile_no_evidence", providerRef: row.provider_ref, error: `no provider record within ${UNKNOWN_ABANDON_HOURS}h proves this left — settled failed; a later cycle may act again` }
   }

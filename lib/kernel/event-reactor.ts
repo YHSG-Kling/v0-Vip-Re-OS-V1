@@ -1087,6 +1087,18 @@ export async function dispatchKernelEvent(params: DispatchKernelEventParams): Pr
       } catch (err) {
         console.error(`[event-reactor] subscription authority recheck failed for ${params.brokerageId} (the egress billing gate still refuses sends):`, err)
       }
+      // WAVE 157 (lane 157E, D13): the payer asked to cancel → every team / agent it paid for is offered its OWN plan (nothing is
+      // charged; the seat stays until the paid-through date). A billing HANDOFF (a solo tenant adopted by a brokerage) has no
+      // dependents to offer, so it is skipped. Idempotent per cycle; the daily billing sweep re-issues anything missed here.
+      if ((params.metadata as Record<string, unknown> | undefined)?.reason !== "brokerage_handoff") {
+        try {
+          const { issueSponsorConversionOffers } = await import("@/lib/kernel/sponsor-conversion")
+          const r = await issueSponsorConversionOffers(svc, { payerBrokerageId: params.brokerageId, trigger: "cancel_requested", actorUserId: ((params.metadata as Record<string, unknown> | undefined)?.cancelled_by as string | undefined) ?? null })
+          if (!r.ok && r.code !== "payer_reinstated") console.warn(`[event-reactor] sponsor conversion offers for ${params.brokerageId} not issued: ${r.code} ${r.error ?? ""}`)
+        } catch (err) {
+          console.error(`[event-reactor] sponsor conversion offers failed for ${params.brokerageId} (the daily billing sweep retries):`, err)
+        }
+      }
     }
 
     // 10b — subscription authority CHANGED (wave 154, lane 154A3; coverage-ledger gap row 1). These five were emitted by the
@@ -1102,6 +1114,15 @@ export async function dispatchKernelEvent(params: DispatchKernelEventParams): Pr
         if (!r.recorded || r.truncated) console.warn(`[event-reactor] subscription authority (${params.event}) for ${params.brokerageId}: ${r.decision}, paused ${r.paused}, resumed ${r.resumed}${r.recorded ? "" : ` — not recorded (${r.claim})`}`)
       } catch (err) {
         console.error(`[event-reactor] subscription authority recheck failed for ${params.brokerageId} (the egress billing gate still refuses sends):`, err)
+      }
+      // WAVE 157 (lane 157E, W157-33): a payer whose plan is live again closes its open conversion offers ONCE (nothing was charged;
+      // no seat left, so no membership is re-added). It acts only when the payer's own row reads live — never on the event's word.
+      try {
+        const { reconcileSponsorReinstatement } = await import("@/lib/kernel/sponsor-conversion")
+        const r = await reconcileSponsorReinstatement(svc, { payerBrokerageId: params.brokerageId })
+        if (!r.ok) console.warn(`[event-reactor] sponsor reinstatement reconcile for ${params.brokerageId}: ${r.error}`)
+      } catch (err) {
+        console.error(`[event-reactor] sponsor reinstatement reconcile failed for ${params.brokerageId} (the daily billing sweep retries):`, err)
       }
     }
 

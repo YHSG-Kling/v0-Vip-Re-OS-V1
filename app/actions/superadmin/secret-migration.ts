@@ -18,7 +18,17 @@ export async function resealLegacyPlaintextSecretsAction(
   const gate = await gateStaffAction("sentinel")
   if (!gate.ok) return { ok: false, error: gate.error }
   const svc = createServiceClient()
-  const report = await migrateLegacyPlaintextSecrets(svc, { dryRun: input.dryRun === true })
+  // D22 (wave 157, lane 157O.2): resealing secrets is PRIVILEGED_HUMAN_CONTROLLED — the decision needs this person's own session
+  // holding 'sentinel' with WRITE access (re-read at execution); a model, a manager key or a policy never runs it. Decision and
+  // receipt are superadmin_audit_log rows (lib/kernel/approval-tiers.ts).
+  const { governPlatformSessionAct } = await import("@/lib/platform/approval-tiers-platform")
+  const governed = await governPlatformSessionAct(
+    "server_action:app/actions/superadmin/secret-migration.ts#resealLegacyPlaintextSecretsAction", { type: "platform_secrets", id: null },
+    () => migrateLegacyPlaintextSecrets(svc, { dryRun: input.dryRun === true }),
+    { client: svc, succeeded: (r) => r.refused !== "secrets_key_missing", summarize: (r) => ({ dryRun: r.dryRun, totals: r.totals, refused: r.refused ?? null }) },
+  )
+  if (!governed.ok) return { ok: false, error: governed.error }
+  const report = governed.result
   if (report.refused === "secrets_key_missing") {
     return { ok: false, error: "Refused: SECRETS_ENCRYPTION_KEY is not configured on this deployment, so nothing can be re-sealed (and nothing was touched)." }
   }

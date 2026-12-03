@@ -25,6 +25,7 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { revalidatePath } from "next/cache"
 import { headers } from "next/headers"
 import { resolveESignProviderForActor } from "@/lib/integrations/resolve-esign-provider"
+import { decideBuyerAgreementCancelAuthority, recordBuyerAgreementCancelRequest, readOpenBuyerAgreementCancelRequest, closeBuyerAgreementCancelRequests } from "@/lib/buyer-broker/gate"
 
 // SCOPE LADDER (kept inline — admits agent/team_lead): 'superadmin' removed —
 // dead as users.user_type (0 live rows); broker_owner added — storable seat
@@ -402,6 +403,14 @@ export async function cancelBBAAction(params: {
     return { ok: false, error: "Cancellation reason required (5+ chars)" }
   }
   const svc = createServiceClient()
+  // WAVE 157 (lane 157R.1, owner ruling D10): "One agent cannot cancel another agent's buyer agreement; legally authorized
+  // agent/parties/oversight only." The seat roster above admits EVERY agent and team lead of the tenant, and the update below
+  // pinned only the tenant — so any agent could cancel any colleague's buyer's agreement. Decided BEFORE the ledger claim and
+  // the write, from the agreement row itself (tenant-pinned, error read): the agreement's own agent, the brokerage's oversight
+  // (broker / broker_owner / broker_admin / admin), or the lead of the TEAM that agent is on (teams.team_lead_id — the fact,
+  // never a seat label). A refusal writes nothing and settles no LEGAL receipt.
+  const authority = await decideBuyerAgreementCancelAuthority(svc, { agreementId: params.agreementId, brokerageId: auth.brokerageId, userId: auth.userId, userType: auth.userType, agentId: auth.agentId })
+  if (!authority.ok) return { ok: false, error: authority.error }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger"); return bbaReceipt(await ledgerSessionAction({ brokerageId: auth.brokerageId, action: "transaction.buyer_agreement.cancel", actor: { type: "user", userId: auth.userId, agentId: auth.agentId }, subject: { type: "buyer_broker_agreement", id: params.agreementId }, riskClass: "LEGAL", reasonCode: "HUMAN_REQUESTED" }, async (): Promise<{ ok: true } | { ok: false; error: string }> => {
   // WAVE 155 (lane 155S3 — CLAUDE.md §3): COUNT what the update changed. A zero-match update resolves like one that worked, so a
   // wrong id, another tenant's agreement or an EXECUTED / expired one reported "cancelled" and the LEGAL receipt settled
@@ -433,8 +442,38 @@ export async function cancelBBAAction(params: {
     const status = (current as { status?: string | null }).status ?? "unknown"
     if (status !== "cancelled") return { ok: false, error: `This agreement cannot be cancelled (status: ${status})` }
   }
+  // WAVE 157 (D10 round 2): a buyer's pending cancellation REQUEST is answered by this cancellation — close it on the timeline.
+  await closeBuyerAgreementCancelRequests(svc, { brokerageId: auth.brokerageId, agreementId: params.agreementId, outcome: "cancelled" })
   return { ok: true }
   }))
+}
+
+// ── THE BUYER ASKS TO CANCEL (a party's REQUEST — wave 157, lane 157R.1, ruling D10 round 2) ────────────────────────────────
+// The person and the tenant come from the PORTAL SESSION (requireContactAccess) and must be the contact THEMSELVES — staff of
+// the tenant (an agent "acting as" the buyer) is refused. Records the request and notifies the agent + oversight; the agreement
+// changes only through cancelBBAAction. See lib/buyer-broker/gate.ts recordBuyerAgreementCancelRequest.
+
+export async function requestBuyerAgreementCancellationAction(params: { contactId: string; agreementId: string; reason: string }): Promise<{ ok: true; existing: boolean } | { ok: false; error: string }> {
+  const { requireContactAccess } = await import("@/lib/portal/require-contact-access")
+  const access = await requireContactAccess(params.contactId)
+  if (!access.ok) return { ok: false, error: access.error === "Access check failed" ? "Your access could not be confirmed. Try again in a moment." : "You can only ask to cancel your own agreement." }
+  if (!access.isContactSelf) return { ok: false, error: "Only the buyer named on this agreement can ask to cancel it." }
+  const svc = createServiceClient()
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  const r = await ledgerSessionAction({ brokerageId: access.brokerageId, action: "transaction.buyer_agreement.cancel_request", actor: { type: "user", userId: access.userId }, subject: { type: "buyer_broker_agreement", id: params.agreementId }, riskClass: "LEGAL", reasonCode: "HUMAN_REQUESTED", detail: { contact_id: params.contactId } }, async () => {
+    const out = await recordBuyerAgreementCancelRequest(svc, { brokerageId: access.brokerageId, contactId: params.contactId, requesterUserId: access.userId, agreementId: params.agreementId, reason: params.reason })
+    return out.ok ? { ok: true as const, existing: out.existing } : out
+  })
+  return "ok" in r ? r : { ok: false, error: r.error ?? "Your request was not recorded, so nothing was sent." }
+}
+
+/** The buyer's own pending request on their agreement (so it is never invisible to them). Contact themselves only. */
+export async function getMyBuyerAgreementCancellationRequestAction(params: { contactId: string; agreementId: string }): Promise<{ ok: true; request: { requestedAt: string; reason: string } | null } | { ok: false; error: string }> {
+  const { requireContactAccess } = await import("@/lib/portal/require-contact-access")
+  const access = await requireContactAccess(params.contactId)
+  if (!access.ok || !access.isContactSelf) return { ok: false, error: "Not available." }
+  const r = await readOpenBuyerAgreementCancelRequest(createServiceClient(), { brokerageId: access.brokerageId, contactId: params.contactId, agreementId: params.agreementId })
+  return r.ok ? { ok: true, request: r.request ? { requestedAt: r.request.requestedAt, reason: r.request.reason } : null } : r
 }
 
 // ── READ ─────────────────────────────────────────────────────────────────────

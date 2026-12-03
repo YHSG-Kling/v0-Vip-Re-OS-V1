@@ -15,6 +15,7 @@ import Link from "next/link"
 import { listMyTwins, listPendingApprovals } from "@/app/actions/twin-studio"
 import { resolveActingContext } from "@/lib/platform/acting-context"
 import { TwinStudioClient } from "./twin-studio-client"
+import { VOICE_CONSENT_WORDING } from "@/lib/did/contract"
 import { LiveFaceBackupCard } from "./live-face-backup-card"
 import { getLiveFaceProviderSettingAction } from "@/app/actions/settings/brokerage-column-settings"
 import { Skeleton } from "@/app/components/ui/skeleton"
@@ -75,6 +76,7 @@ export default async function TwinStudioPage() {
           twins={data.twins}
           pending={data.pending}
           canApprove={data.canApprove}
+          consentWording={VOICE_CONSENT_WORDING}
         />
       </Suspense>
 

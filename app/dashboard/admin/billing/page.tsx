@@ -26,6 +26,8 @@ import { getReferralEarningsAction } from "@/app/actions/admin/referral-earnings
 import type { ReferralEarningRow } from "@/lib/platform/referral-payouts"
 import { isPlatformSuperadminIdentity } from "@/lib/platform/platform-staff-roster"
 import { RoleGateNotice } from "@/app/components/shared/role-gate-notice"
+import { getMySponsorConversionOffersAction, getPayerSponsorConversionViewAction } from "@/app/actions/sponsor-conversion"
+import { SponsorConversionOfferCard, SponsorConversionPayerCard } from "./sponsor-conversion-card"
 
 /**
  * Billing & Tiering Admin Workspace
@@ -72,7 +74,14 @@ export default async function BillingAdminPage({
   const isSuper = isPlatformSuperadminIdentity(userProfile?.user_type, (userProfile as any)?.platform_role)
   const isTenantBillingAdmin = isBrokerageFinanceAdmin({ user_type: userProfile?.user_type ?? "" })
   if (!userProfile) redirect("/dashboard/onboarding")
+  // WAVE 157 (lane 157E, D13): a seat whose payer cancelled lands HERE (the paywall's exempt page) — its own conversion offer is
+  // its billing surface. The SESSION's own offers only (the action reads auth, never a parameter).
+  const mySponsorOffers = await getMySponsorConversionOffersAction()
+  const sponsorOfferCard = mySponsorOffers.ok && mySponsorOffers.offers.length > 0
+    ? <SponsorConversionOfferCard view={mySponsorOffers} />
+    : null
   if (!isSuper && !isTenantBillingAdmin) {
+    if (sponsorOfferCard) return <div className="max-w-3xl mx-auto px-4 py-8">{sponsorOfferCard}</div>
     return <RoleGateNotice surface="Billing" audience="your broker, broker owner and brokerage admins" />
   }
 
@@ -104,6 +113,9 @@ export default async function BillingAdminPage({
   // another tenant sees their OWN earnings or nothing, never someone else's
   // acknowledgment buttons. Pre-m573 the ledger is absent and this renders
   // nothing (the action reports `unavailable`, the card returns null on empty).
+  // The PAYER's view of the conversion offers its cancellation produced — status only (lib/kernel/sponsor-conversion.ts).
+  const payerSponsorView = isTenantBillingAdmin && (userProfile as any).brokerage_id ? await getPayerSponsorConversionViewAction() : null
+
   let referralEarnings: ReferralEarningRow[] = []
   if (isTenantBillingAdmin && (userProfile as any).brokerage_id) {
     const earningsRes = await getReferralEarningsAction()
@@ -196,6 +208,8 @@ export default async function BillingAdminPage({
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Left Column - Subscription & Features */}
           <div className="lg:col-span-2 space-y-6">
+            {sponsorOfferCard}
+            {payerSponsorView?.ok && <SponsorConversionPayerCard view={payerSponsorView} />}
             <SeatDoorCard />
             {agreementView && <SubscriptionAgreementCard initialView={agreementView} />}
             {referralEarnings.length > 0 && <ReferralEarningsCard initialRows={referralEarnings} />}

@@ -16,10 +16,11 @@ import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Loader2, Search, ExternalLink, Lock } from "lucide-react"
+import AgentDelegationPanel from "./agent-delegation-panel" // wave 157B: prepare marketing FOR one agent
 
-type View = "campaign" | "topic" | "channel" | "artifact" | "recipient" | "creator" | "status" | "result"
+type View = "campaign" | "purpose" | "topic" | "channel" | "artifact" | "recipient" | "creator" | "status" | "result"
 const VIEWS: Array<{ value: View; label: string }> = [
-  { value: "topic", label: "By topic" }, { value: "campaign", label: "By campaign" }, { value: "channel", label: "By channel" },
+  { value: "topic", label: "By topic" }, { value: "campaign", label: "By campaign" }, { value: "purpose", label: "By purpose" }, { value: "channel", label: "By channel" },
   { value: "artifact", label: "By artifact" }, { value: "recipient", label: "By recipient / journey" }, { value: "creator", label: "By creator" },
   { value: "status", label: "By status" }, { value: "result", label: "By result" },
 ]
@@ -42,6 +43,7 @@ const unknown = (v: unknown): string => (v === null || v === undefined || v === 
 function groupKey(r: CatalogRow, view: View): string {
   switch (view) {
     case "campaign": return r.campaign ? r.campaign.name ?? r.campaign.id : "No campaign"
+    case "purpose": return r.campaignPurpose ? r.campaignPurpose.replace(/_/g, " ") : "No stated purpose"
     case "topic": return r.topics.length ? r.topics.map((t) => t.title ?? t.id).join(" · ") : "No topic"
     case "channel": return r.channels.length ? r.channels.map((c) => c.replace(/_/g, " ")).join(", ") : "No delivery channel"
     case "artifact": return r.artifact.replace(/_/g, " ")
@@ -50,6 +52,17 @@ function groupKey(r: CatalogRow, view: View): string {
     case "status": return r.statusLabel
     case "result": return r.engagement || r.attributedResults ? "Has measured results" : "No measured result yet"
   }
+}
+
+/** WAVE 158 (158I): the whole chain on one line — topic → asset → channel → receipt → engagement → next trigger — from the fields
+ *  the record carries; a link the record does not carry reads "none" / "unknown", never a default. */
+function chainLine(r: CatalogRow): string {
+  const topic = r.topics.length ? r.topics.map((t) => t.title ?? t.id).join(" · ") : "no topic"
+  const channel = r.channels.length ? r.channels.map((c) => c.replace(/_/g, " ")).join(", ") : "no channel"
+  const receipt = r.receipts.length ? r.receipts.map((x) => x.kind).join(", ") : "no receipt"
+  const engagement = r.engagement ? Object.entries(r.engagement).map(([k, v]) => `${k} ${v}`).join(", ") : "engagement unknown"
+  const next = r.nextAction ? `${r.nextAction.trigger ?? r.nextAction.action}${r.nextAction.dueAt ? ` (${r.nextAction.dueAt.slice(0, 10)})` : ""}` : "no next trigger"
+  return `${topic} → ${r.artifact.replace(/_/g, " ")} → ${channel} → ${receipt} → ${engagement} → ${next}`
 }
 
 export default function ContentCommandCenter() {
@@ -179,6 +192,8 @@ export default function ContentCommandCenter() {
               <dt className="text-muted-foreground">Version / expires</dt><dd>{unknown(selected.version)} · {unknown(selected.expiresAt)}</dd>
               <dt className="text-muted-foreground">Topic</dt><dd>{selected.topics.map((t) => t.title ?? t.id).join(" · ") || "none linked"}</dd>
               <dt className="text-muted-foreground">Campaign</dt><dd>{selected.campaign ? unknown(selected.campaign.name) : "none"}</dd>
+              <dt className="text-muted-foreground">Purpose</dt><dd data-testid="ccc-campaign-purpose">{selected.campaignPurpose ? selected.campaignPurpose.replace(/_/g, " ") : "not stated"}</dd>
+              <dt className="text-muted-foreground">Chain</dt><dd data-testid="ccc-chain">{chainLine(selected)}</dd>
               <dt className="text-muted-foreground">Audience</dt><dd>{unknown(selected.audience)}</dd>
               <dt className="text-muted-foreground">Brand voice</dt><dd>{unknown(selected.brandVoice)}</dd>
               <dt className="text-muted-foreground">Rights</dt><dd>{selected.rightsVerdict ?? (selected.rights ? "recorded" : "unknown")}</dd>
@@ -232,6 +247,7 @@ export default function ContentCommandCenter() {
         )}
       </Card>
       <div className="lg:col-span-2"><DelegatedMarketingCard /></div>
+      <div className="lg:col-span-2"><AgentDelegationPanel /></div>
     </div>
   )
 }
