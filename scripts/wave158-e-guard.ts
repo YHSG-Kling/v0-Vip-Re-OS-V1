@@ -847,6 +847,51 @@ async function main() {
     const editRow = T("agent_action_ledger").slice(l0).find((x) => x.action === "listing.seller_intake.edit")
     check("DOORS POSITIVE — the appointment's own office broker, its team's lead and the tenant owner read the answers; the office broker's correction is stored as the AGENT-side speaker's and ledgered to that broker",
       okBrN.r?.success === true && !!okBrN.r?.intake && okLeadN.r?.success === true && okOwner.r?.success === true && editBrN.r?.success === true && intake()?.answers?.biggest_worry?.said_by === "agent" && editRow?.actor_user_id === BR_N && editRow?.brokerage_id === B1, { okBrN: okBrN.r?.success, okLeadN: okLeadN.r ?? okLeadN.threw, okOwner: okOwner.r ?? okOwner.threw, editBrN: editBrN.r ?? editBrN.threw, editRow })
+    // ── WHOSE APPOINTMENT IS IT? (PR #52 second review, 2026-12-03) ─────────────────────────────────────────────────────────────
+    // A listing appointment booked WITHOUT a listing (the CRM's consultation scheduler; the seller's own booking) has no
+    // agent_user_id column: the booking records its agent in metadata. The desk compared the column alone, so the appointment's OWN
+    // agent was refused. Every appointment above carried the column, so no check could see it. Driven through the real doors.
+    {
+      const E_CRM = u("d", 41), E_UID = u("d", 42), E_NONE = u("d", 43), E_FOREIGN = u("d", 44), A_FOREIGN = u("e", 44)
+      const evs = T("calendar_events"), evLen = evs.length, agLen = T("agents").length
+      const noCol = (id: string, metadata: Row): Row => ({ id, brokerage_id: B1, status: "scheduled", event_type: "listing_appointment", entity_type: "contact", entity_id: C1, agent_user_id: null, start_at: iso(200), metadata: { lead_time_policy: { mode: "standard", full_programme_available: true }, ...metadata } })
+      // An agents row of ANOTHER brokerage that (impossibly) points at this agent's user: only the tenant predicate keeps it out.
+      T("agents").push({ id: A_FOREIGN, user_id: U_AGENT, brokerage_id: B2, team_id: null, location_id: null })
+      evs.push(noCol(E_CRM, { agentId: A1 }), noCol(E_UID, { agent_id: U_AGENT }), noCol(E_NONE, {}), noCol(E_FOREIGN, { agentId: A_FOREIGN }))
+      try {
+        const read = (userId: string, appointmentId: string) => as(userId, () => cp2.getSellerIntakeForAppointment({ appointmentId }))
+        const own = { byAgentsId: await read(U_AGENT, E_CRM), byUsersId: await read(U_AGENT, E_UID) }
+        const l1 = T("agent_action_ledger").length
+        const ownOutcome = await as(U_AGENT, () => cp2.recordListingMeetingOutcome({ appointmentId: E_CRM, outcome: { decision: "thinking_it_over" } as never }))
+        check("WHOSE APPOINTMENT POSITIVE (the finding) — a booking with NO agent_user_id column opens to its own agent: named in metadata as an agents.id (the CRM scheduler) and as a users.id; the same agent passes the meeting-outcome gate",
+          own.byAgentsId.r?.success === true && own.byUsersId.r?.success === true && !/Only the appointment's agent|another team|outside your assignment|not assigned to any office/.test(String(ownOutcome.r?.error ?? "")), { byAgentsId: own.byAgentsId.r ?? own.byAgentsId.threw, byUsersId: own.byUsersId.r ?? own.byUsersId.threw, outcome: ownOutcome.r ?? ownOutcome.threw, ledgered: T("agent_action_ledger").length - l1 })
+        const other = { ag2: await read(AG2, E_CRM), brS: await read(BR_S, E_CRM), leadS: await read(LEAD_S, E_CRM), brN: await read(BR_N, E_CRM), leadN: await read(LEAD_N, E_CRM) }
+        check("WHOSE APPOINTMENT NEGATIVE — the resolved agent is the one the REACH rule is asked about: another agent, the other office's broker and the other team's lead are refused on that booking, each in its own words; its own office's broker and its own team's lead are admitted",
+          other.ag2.r?.success === false && /Only the appointment's agent/.test(String(other.ag2.r?.error)) && other.brS.r?.success === false && /outside your assignment/.test(String(other.brS.r?.error)) && other.leadS.r?.success === false && /another team/.test(String(other.leadS.r?.error)) && other.brN.r?.success === true && other.leadN.r?.success === true,
+          { ag2: other.ag2.r?.error, brS: other.brS.r?.error, leadS: other.leadS.r?.error, brN: other.brN.r?.success, leadN: other.leadN.r?.success })
+        const nobody = { agent: await read(U_AGENT, E_NONE), brN: await read(BR_N, E_NONE), leadN: await read(LEAD_N, E_NONE), owner: await read(OWNER, E_NONE) }
+        check("WHOSE APPOINTMENT NEGATIVE (fail closed) — a booking that names NO agent anywhere is nobody's: an agent, an office broker and a team lead are refused; only the tenant-wide owner opens it",
+          nobody.agent.r?.success === false && nobody.brN.r?.success === false && nobody.leadN.r?.success === false && nobody.owner.r?.success === true, { agent: nobody.agent.r?.error, brN: nobody.brN.r?.error, leadN: nobody.leadN.r?.error, owner: nobody.owner.r?.success })
+        const foreign = await read(U_AGENT, E_FOREIGN)
+        check("WHOSE APPOINTMENT NEGATIVE (tenant proof) — an agent id recorded on the booking that belongs to ANOTHER brokerage resolves to nobody, even when that foreign row points at this very user",
+          foreign.r?.success === false && /Only the appointment's agent/.test(String(foreign.r?.error)), foreign.r ?? foreign.threw)
+        const realService = G.__W158E.service
+        const blindAgents = (): any => new Proxy(realService() as any, { get(t, p) { return p === "from" ? (tb: string) => tb === "agents" ? new Proxy({}, { get(_x, k) { return k === "then" ? (res: (v: unknown) => unknown) => res({ data: null, error: { message: "permission denied" } }) : () => blindAgents().from("agents") } }) : t.from(tb) : t[p] } })
+        G.__W158E.service = blindAgents
+        let refusedAgents: { r: any; threw: string | null }
+        try { refusedAgents = await read(U_AGENT, E_CRM) } finally { G.__W158E.service = realService }
+        check("WHOSE APPOINTMENT NEGATIVE (fail closed) — when the agents table cannot be READ, the recorded agents.id resolves to nobody and the door stays shut (a refused read is never 'this is the agent')",
+          refusedAgents.r?.success === false, refusedAgents.r ?? refusedAgents.threw)
+      } finally { evs.length = evLen; T("agents").length = agLen }
+      const chainSrc = stripComments(src("lib/workflow-orchestrator/chains/listing-appt-prep.ts")), ovSrc = stripComments(src("lib/auth/agent-work-oversight.ts")), deskSrc = stripComments(src("app/actions/listing-appointment-copilot.ts"))
+      const deskAsks = (deskSrc.match(/await appointmentAgentUserId\(svc, me\.brokerage_id/g) ?? []).length
+      const columnAlone = (deskSrc.match(/\.agent_user_id !== user\.id/g) ?? []).length
+      check(`ONE RESOLVER — the chain no longer defines its own (it imports the one in lib/auth/agent-work-oversight.ts); both appointment doors of the desk ask it (${deskAsks}); the only door still comparing a column alone is the PRESENTATION's (${columnAlone}), whose column the chain always fills; the desk helper is not exported (stripped source)`,
+        !/function\s+resolveBookingAgentUserId\s*\(/.test(chainSrc) && /import\s*\{\s*resolveBookingAgentUserId\s*\}\s*from\s*"@\/lib\/auth\/agent-work-oversight"/.test(chainSrc) && /export\s+async\s+function\s+resolveBookingAgentUserId\s*\(/.test(ovSrc)
+        && deskAsks === 2 && columnAlone === 1 && /\nasync function appointmentAgentUserId\(/.test(deskSrc) && !/export\s+async\s+function\s+appointmentAgentUserId/.test(deskSrc), { deskAsks, columnAlone })
+      check("…POSITIVE CONTROL: the same patterns see a door that compares the column alone, and a second private resolver in the chain; a mention in a comment is not counted",
+        ("if ((ev as X).agent_user_id !== user.id && !R.has(t)) return no".match(/\.agent_user_id !== user\.id/g) ?? []).length === 1 && /function\s+resolveBookingAgentUserId\s*\(/.test("async function resolveBookingAgentUserId(svc) {}") && !/function\s+resolveBookingAgentUserId\s*\(/.test(stripComments("// async function resolveBookingAgentUserId(svc) {}")))
+    }
     const copilotSrc = stripComments(src("app/actions/listing-appointment-copilot.ts"))
     const rosterGates = (copilotSrc.match(/!TENANT_ADMIN_USER_TYPES\.has\(/g) ?? []).length, reachCalls = (copilotSrc.match(/await outOfReach\(svc, user\.id, me,/g) ?? []).length
     check(`REACH WIRING — every door of the desk file that admits the roster (${rosterGates}) also asks the reach rule (${reachCalls}); the helper is not exported (an export of a "use server" file is a public endpoint) (stripped source)`,

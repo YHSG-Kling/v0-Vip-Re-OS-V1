@@ -556,6 +556,23 @@ async function outOfReach(svc: any, userId: string, me: { brokerage_id: string; 
   return o.ok ? null : o.error
 }
 
+// ─── WHOSE APPOINTMENT IS IT? (PR #52 second review, 2026-12-03) ─────────────────────────────────────────────────────────────
+// The two appointment doors below compared calendar_events.agent_user_id ALONE. A listing appointment booked without a listing
+// (the CRM's consultation scheduler; the seller's own booking) leaves that column empty — the booking records its agent in the
+// row's metadata — so the appointment's OWN agent was refused here, while the prep chain had already named that same agent on
+// the presentation. The desk now asks the one resolver the chain asks (lib/auth/agent-work-oversight.ts resolveBookingAgentUserId):
+// the column, else the booking's recorded agent id PROVEN inside the session's tenant (a users.id, or an agents.id crossed to its
+// user — the two id spaces are disjoint, CLAUDE.md §3). An id that is not this tenant's resolves to nobody, and nobody's
+// appointment opens only to a tenant-wide seat. Not exported: in a "use server" file an export is a public endpoint.
+async function appointmentAgentUserId(svc: any, brokerageId: string, ev: { agent_user_id?: string | null; metadata?: Record<string, unknown> | null }): Promise<string | null> {
+  if (ev.agent_user_id) return ev.agent_user_id
+  const meta = (ev.metadata ?? {}) as Record<string, unknown>
+  const named = [meta.agent_id, meta.agentId].find((v): v is string => typeof v === "string" && v.trim().length > 0)?.trim() ?? null
+  if (!named) return null
+  const { resolveBookingAgentUserId } = await import("@/lib/auth/agent-work-oversight")
+  return resolveBookingAgentUserId(svc, { brokerageId, agentUserIdColumn: null, metadataAgentId: named })
+}
+
 // ─── Action: resume the pre-listing parts held for the agent (WAVE 157, 157M.3 — 157J / owner rule 4) ──
 // A seller reply or the agent's own takeover HOLDS the next automated part for the agent; the agent resumes it here. Gate first (the
 // presentation's agent or a tenant admin; tenant from the session), then the service client; ledgered.
@@ -607,14 +624,15 @@ export async function recordListingMeetingOutcome(params: {
   const svc = createServiceClient()
   const { data: me, error: meErr } = await svc.from("users").select("brokerage_id, user_type").eq("id", user.id).maybeSingle()
   if (meErr || !me?.brokerage_id) return { success: false, error: "Your seat could not be confirmed — nothing was recorded." }
-  const { data: ev, error: evErr } = await svc.from("calendar_events").select("id, brokerage_id, agent_user_id").eq("id", params.appointmentId).eq("brokerage_id", me.brokerage_id).maybeSingle()
+  const { data: ev, error: evErr } = await svc.from("calendar_events").select("id, brokerage_id, agent_user_id, metadata").eq("id", params.appointmentId).eq("brokerage_id", me.brokerage_id).maybeSingle()
   if (evErr) return { success: false, error: "The appointment could not be read — nothing was recorded." }
   if (!ev) return { success: false, error: "That appointment is not in your brokerage." }
   const { TENANT_ADMIN_USER_TYPES } = await import("@/lib/auth/resolve-user-role")
-  if ((ev as { agent_user_id?: string | null }).agent_user_id !== user.id && !TENANT_ADMIN_USER_TYPES.has(String(me.user_type ?? ""))) {
+  const outcomeAgent = await appointmentAgentUserId(svc, me.brokerage_id as string, ev as { agent_user_id?: string | null; metadata?: Record<string, unknown> | null })
+  if (outcomeAgent !== user.id && !TENANT_ADMIN_USER_TYPES.has(String(me.user_type ?? ""))) {
     return { success: false, error: "Only the appointment's agent or a brokerage admin can record its outcome." }
   }
-  const outcomeReach = await outOfReach(svc, user.id, me, (ev as { agent_user_id?: string | null }).agent_user_id, "appointment")
+  const outcomeReach = await outOfReach(svc, user.id, me, outcomeAgent, "appointment")
   if (outcomeReach) return { success: false, error: outcomeReach }
   const { validateMeetingOutcome, recordMeetingOutcome } = await import("@/lib/listing-presentation/meeting-outcome")
   const v = validateMeetingOutcome(params.outcome)
@@ -649,10 +667,11 @@ async function gateIntakeDesk(appointmentId: string): Promise<{ ok: true; svc: a
   if (evErr) return { ok: false, error: "The appointment could not be read." }
   if (!ev) return { ok: false, error: "That appointment is not in your brokerage." }
   const { TENANT_ADMIN_USER_TYPES } = await import("@/lib/auth/resolve-user-role")
-  if ((ev as { agent_user_id?: string | null }).agent_user_id !== user.id && !TENANT_ADMIN_USER_TYPES.has(String(me.user_type ?? ""))) {
+  const deskAgent = await appointmentAgentUserId(svc, me.brokerage_id as string, ev as { agent_user_id?: string | null; metadata?: Record<string, unknown> | null })
+  if (deskAgent !== user.id && !TENANT_ADMIN_USER_TYPES.has(String(me.user_type ?? ""))) {
     return { ok: false, error: "Only the appointment's agent or a brokerage admin can see or edit the seller's answers." }
   }
-  const deskReach = await outOfReach(svc, user.id, me, (ev as { agent_user_id?: string | null }).agent_user_id, "appointment")
+  const deskReach = await outOfReach(svc, user.id, me, deskAgent, "appointment")
   if (deskReach) return { ok: false, error: deskReach }
   const e = ev as { entity_type?: string | null; entity_id?: string | null; metadata?: Record<string, unknown> | null }
   const contactId = e.entity_type === "contact" ? e.entity_id ?? null : typeof e.metadata?.contact_id === "string" ? (e.metadata.contact_id as string) : null

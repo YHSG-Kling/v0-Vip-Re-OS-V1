@@ -93,3 +93,34 @@ export async function assertOverseesAgentWork(
   // The compliance officer: tenant-wide oversight, as on the contact gate.
   return { ok: true, basis: "compliance officer — tenant-wide oversight" }
 }
+
+/**
+ * WHOSE BOOKING IS IT? The booking's agent as a USERS id, proven inside the tenant. `agent_user_id` is the column most writers
+ * fill with one; `metadata.agent_id` / `metadata.agentId` is a users.id on some paths and an AGENTS id on others (home-value,
+ * the calendar scheduler), so it is tested as each — never substituted (listing_presentations.agent_user_id FKs users).
+ *
+ * THE ONE RESOLVER (moved here from lib/workflow-orchestrator/chains/listing-appt-prep.ts, PR #52 second review, 2026-12-03).
+ * The prep chain asks it when a booking starts the presentation; the appointment desk asks it at its gate
+ * (app/actions/listing-appointment-copilot.ts). The finding: a listing appointment booked without a listing (the CRM's
+ * consultation scheduler, the seller's own booking) carries no agent_user_id column, so the desk — which compared the column
+ * alone — refused the appointment's own agent while the chain had already named that agent on the presentation.
+ * A refused read yields null (unknown owner): the desk then refuses the agent and admits only a tenant-wide seat — fail closed.
+ */
+export async function resolveBookingAgentUserId(
+  svc: Svc,
+  args: { brokerageId: string; agentUserIdColumn: string | null; metadataAgentId: string | null },
+): Promise<string | null> {
+  for (const candidate of [args.agentUserIdColumn, args.metadataAgentId]) {
+    if (!candidate) continue
+    const { data: user, error: userErr } = await svc
+      .from("users").select("id").eq("id", candidate).eq("brokerage_id", args.brokerageId).maybeSingle()
+    if (userErr) { console.error(`[booking-agent] users check for ${candidate} refused: ${userErr.message}`); continue }
+    if (user) return candidate
+    const { data: agent, error: agentErr } = await svc
+      .from("agents").select("user_id").eq("id", candidate).eq("brokerage_id", args.brokerageId).maybeSingle()
+    if (agentErr) { console.error(`[booking-agent] agents check for ${candidate} refused: ${agentErr.message}`); continue }
+    const uid = (agent as { user_id?: string | null } | null)?.user_id ?? null
+    if (uid) return uid
+  }
+  return null
+}

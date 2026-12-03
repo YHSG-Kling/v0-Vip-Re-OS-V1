@@ -484,6 +484,29 @@ async function roundTwo() {
     check("R2-1 — Instagram: a Page with no linked business account is refused (said); the Page's business account becomes the publish target", !igNo.ok && /no linked Instagram/.test(igNo.error) && igOk.ok && svc.tables.social_media_accounts.find((a) => a.id === IG)!.account_id === "ig-1001")
     const cb = stripComments(raw("app/api/social/oauth/[platform]/route.ts"))
     check("R2-1 (source, stripped) — the OAuth callback's one write stores the RESOLVED identity, never the user id placeholder", /resolveTenantConnectionIdentity\(/.test(cb) && /account_id:\s*identity\.accountId/.test(cb) && !/account_id:\s*stateData\.userId/.test(cb))
+    // CONNECTING AGAIN AFTER THE LOGIN EXPIRED (PR #52 second review, 2026-12-03). A reconnect lands on a NEW pending row; choosing
+    // the Page the person already had refreshes the EARLIER row's token. It kept that row's expired timestamp, so the publish gate
+    // went on refusing a connection that had just reported a successful reconnect. Driven through the real action.
+    const RECON = randomUUID(), freshExpiry = future()
+    row.token_expires_at = past(5)
+    const expiredGate = lib.classifyDestination(row, new Date())
+    check("R2-1 CONTROL — a Page row whose login has expired is refused by the publish gate (token_expired) — the state a person reconnects from", expiredGate.route === "refused" && expiredGate.code === "token_expired", expiredGate)
+    svc.tables.social_media_accounts.push(acct(RECON, U.a4, AG.a4, { account_id: `pending:${U.a4}`, access_token: "usertok-a4", account_name: "Choose a Page", token_expires_at: freshExpiry }))
+    as(U.a4); const again = await actions.chooseMyFacebookPage({ accountId: RECON, pageId: "1001" })
+    const pendingRow = svc.tables.social_media_accounts.find((a) => a.id === RECON)!
+    check("R2-1 POSITIVE (second review) — choosing the SAME Page after connecting again refreshes the earlier row's token AND carries the new login's expiry: the publish gate admits the row, and the pending row is retired",
+      again.ok && row.token_expires_at === freshExpiry && decryptSecret(row.access_token) === "pagetok-1001" && lib.classifyDestination(row, new Date()).route === "publish" && pendingRow.is_active === false && row.is_active === true, { again, expiry: row.token_expires_at, gate: lib.classifyDestination(row, new Date()), pending: pendingRow.is_active })
+    // A new login that carries NO expiry clears the old one (the gate reads null as "no expiry recorded"), never keeps a stale date.
+    const RECON2 = randomUUID()
+    row.token_expires_at = past(5)
+    svc.tables.social_media_accounts.push(acct(RECON2, U.a4, AG.a4, { account_id: `pending:${U.a4}`, access_token: "usertok-a4", account_name: "Choose a Page", token_expires_at: null }))
+    const again2 = await actions.chooseMyFacebookPage({ accountId: RECON2, pageId: "1001" })
+    check("R2-1 — a new login with no recorded expiry clears the earlier row's expired date rather than keeping it", again2.ok && row.token_expires_at === null && lib.classifyDestination(row, new Date()).route === "publish", { again2, expiry: row.token_expires_at })
+    // NEGATIVE: an EXPIRED pending row is still refused before any write — a stale login never refreshes anything.
+    const RECON3 = randomUUID(), tokenBefore = row.access_token
+    svc.tables.social_media_accounts.push(acct(RECON3, U.a4, AG.a4, { account_id: `pending:${U.a4}`, access_token: "usertok-a4", account_name: "Choose a Page", token_expires_at: past(1) }))
+    const stale = await actions.chooseMyFacebookPage({ accountId: RECON3, pageId: "1001" })
+    check("R2-1 NEGATIVE — a pending row whose own login has expired is refused in words and changes nothing on the earlier row", !stale.ok && /has expired/.test(String(stale.error)) && row.access_token === tokenBefore && row.token_expires_at === null, stale)
   }
 
   section("R2-2 · an unknown outcome is never re-sent blind — not by the reaper, not by a person")

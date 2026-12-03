@@ -52,6 +52,7 @@ import { CalendarEventType } from "@/lib/kernel/calendar-types"
 import type { ManagerKey } from "@/lib/kernel/manager-registry"
 // THE ONE lead-time policy (wave 157, lane 157M.1) — pure, no server graph.
 import { decideListingAppointmentBooking } from "@/lib/home-value/listing-appointment"
+import { resolveBookingAgentUserId } from "@/lib/auth/agent-work-oversight"
 
 // ---------------------------------------------------------------------------
 // Injection seam for the three MONEY-SPENDING leaves of this chain.
@@ -1610,30 +1611,11 @@ function pickSellerProperty(args: {
   return { ...NO_PROPERTY, listingId }
 }
 
-/**
- * The booking's agent as a USERS id, proven inside the tenant. agent_user_id is
- * the column most writers fill with one; metadata.agent_id is a users.id on some
- * paths and an AGENTS id on others (home-value, the calendar scheduler), so it is
- * tested as each — never substituted (listing_presentations.agent_user_id FKs users).
- */
-async function resolveBookingAgentUserId(
-  svc: Svc,
-  args: { brokerageId: string; agentUserIdColumn: string | null; metadataAgentId: string | null },
-): Promise<string | null> {
-  for (const candidate of [args.agentUserIdColumn, args.metadataAgentId]) {
-    if (!candidate) continue
-    const { data: user, error: userErr } = await svc
-      .from("users").select("id").eq("id", candidate).eq("brokerage_id", args.brokerageId).maybeSingle()
-    if (userErr) { console.error(`[listing-appt-prep] users check for ${candidate} refused: ${userErr.message}`); continue }
-    if (user) return candidate
-    const { data: agent, error: agentErr } = await svc
-      .from("agents").select("user_id").eq("id", candidate).eq("brokerage_id", args.brokerageId).maybeSingle()
-    if (agentErr) { console.error(`[listing-appt-prep] agents check for ${candidate} refused: ${agentErr.message}`); continue }
-    const uid = (agent as { user_id?: string | null } | null)?.user_id ?? null
-    if (uid) return uid
-  }
-  return null
-}
+// TOMBSTONE (PR #52 second review, 2026-12-03; CLAUDE.md §1): resolveBookingAgentUserId — "the booking's agent as a USERS id,
+// proven inside the tenant" — lived here as a private function. The appointment desk's gate has to answer the same question
+// about the same row (a booking with no agent_user_id column but a recorded agent id), and two answers would disagree. It is
+// now the ONE exported resolver at lib/auth/agent-work-oversight.ts (resolveBookingAgentUserId), imported above; the body is
+// unchanged but for its log prefix.
 
 export type ListingAppointmentSetResult = (
   | { status: "started" | "deduped"; eventId: string; runId: string | null; runStatus: string | null; context: BookingPrepContext }

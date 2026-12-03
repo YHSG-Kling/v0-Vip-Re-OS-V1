@@ -182,7 +182,12 @@ async function commitMetaPageChoice(svc: Svc, actor: { userId: string; brokerage
   if (clash && (clash as { user_id?: string }).user_id !== actor.userId) return { ok: false, error: "That Page is already connected by someone else in your workspace — they keep it." }
   if (clash) {
     // My own earlier connection of the same Page: refresh its token there, retire this pending row.
-    const { data: upd, error: updErr } = await svc.from("social_media_accounts").update({ access_token: encryptSecret(page.access_token), account_name: accountName, is_active: true, updated_at: nowIso })
+    // THE EXPIRY TRAVELS WITH THE TOKEN (PR #52 second review, 2026-12-03). The earlier row carries the expiry of the login that
+    // made it; a person connects again BECAUSE that login expired. Refreshing the token and keeping the old timestamp left the row
+    // refused as token_expired by the publish gate (lib/social/coordinated-posting.ts classifyDestination) straight after a
+    // reconnect that reported success. The pending row holds the NEW login's expiry (the callback's one write) — null when the
+    // provider gave none, which the gate reads as "no expiry recorded", exactly as it does for a first connection.
+    const { data: upd, error: updErr } = await svc.from("social_media_accounts").update({ access_token: encryptSecret(page.access_token), account_name: accountName, is_active: true, token_expires_at: r.row.token_expires_at ?? null, updated_at: nowIso })
       .eq("id", (clash as { id: string }).id).eq("brokerage_id", actor.brokerageId).select("id")
     if (updErr || !Array.isArray(upd) || upd.length !== 1) return { ok: false, error: "The Page could not be saved — try again." }
     const { error: offErr } = await svc.from("social_media_accounts").update({ is_active: false, updated_at: nowIso }).eq("id", r.row.id).eq("brokerage_id", actor.brokerageId)
