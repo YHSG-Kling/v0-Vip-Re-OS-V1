@@ -64,8 +64,11 @@ export function MovementSignalsClient({ records, sources, freshnessNote, verific
   const [dateForm, setDateForm] = useState<{ kind: string; date: string; quote: string }>({ kind: deadlineKinds[0] ?? "lease_end", date: "", quote: "" })
 
   const close = (id: string, outcome: "false_positive" | "declined") => {
+    // WAVE 158 (158B): an override names its reason — it tunes this SOURCE's quality score, never the person's profile.
+    const reason = typeof window !== "undefined" ? window.prompt("Why? (required — this tunes the source's quality score, never the person's profile)") : null
+    if (!reason || !reason.trim()) { setNote("Nothing recorded — an override needs a reason."); return }
     startTransition(async () => {
-      const r = await markMovementSignalOutcomeAction(id, outcome)
+      const r = await markMovementSignalOutcomeAction(id, outcome, reason)
       if (!r.success) { setNote(r.error); return }
       setRows((prev) => prev.map((x) => (x.id === id ? { ...x, outcome } : x)))
       setNote(outcome === "false_positive" ? "Marked as a false positive — the source's weight learns from it." : "Marked as declined — no one will reach out about it.")

@@ -74,11 +74,15 @@ export async function markMovementSignalOutcomeAction(signalId: string, outcome:
     if (!(PERSON_OUTCOMES as readonly string[]).includes(outcome)) return { success: false as const, error: `A person may record only ${PERSON_OUTCOMES.join(" or ")}` }
     const seat = await leadDeskSeat()
     if (!seat.ok) return { success: false as const, error: seat.error }
+    // WAVE 158 (158B): an override names its REASON and tunes the SOURCE's quality score only (movementSourceWeights reads the
+    // record's outcome per source_key) — never a person profile. The reason rule is the lib's (sourceQualityOverrideProblem).
     const { createServiceClient } = await import("@/lib/supabase/service")
-    const { recordMovementOutcome } = await import("@/lib/intent/movement-signals")
+    const { recordMovementOutcome, sourceQualityOverrideProblem, sourceQualityOverrideEvidence } = await import("@/lib/intent/movement-signals")
+    const problem = sourceQualityOverrideProblem(note)
+    if (problem) return { success: false as const, error: problem }
     const r = await recordMovementOutcome(createServiceClient() as never, {
       brokerageId: seat.brokerageId, signalId, outcome: outcome as PersonOutcome,
-      evidence: { by: "lead_desk", user_type: seat.role, ...(note && note.trim() ? { note: note.trim().slice(0, 300) } : {}) },
+      evidence: sourceQualityOverrideEvidence({ reason: String(note ?? ""), seat: seat.role }),
       actor: { type: "user", userId: seat.userId },
     })
     if (r.status !== "recorded") return { success: false as const, error: r.reason }

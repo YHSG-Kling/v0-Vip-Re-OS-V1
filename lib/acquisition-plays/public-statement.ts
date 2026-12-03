@@ -10,7 +10,10 @@
 
 import type { StatedNeedKind } from "./public-request"
 
-export interface PublicStatement { firstPerson: boolean; thirdParty: boolean; requestsAgentContact: boolean; statesHousingNeed: boolean; needKinds: StatedNeedKind[]; isQuestion: boolean; relocating: boolean; quote: string | null; /** wave 156 (156I) — the author says they are under 18 (authorStatesMinor, foot) */ minorAuthor: boolean }
+export interface PublicStatement { firstPerson: boolean; thirdParty: boolean; requestsAgentContact: boolean; statesHousingNeed: boolean; needKinds: StatedNeedKind[]; isQuestion: boolean; relocating: boolean; quote: string | null; /** wave 156 (156I) — the author says they are under 18 (authorStatesMinor, foot) */ minorAuthor: boolean
+  /** wave 158 (158B) — the text speaks for an INSTITUTION (a base / housing office / public-affairs bulletin), so its "we" and
+   *  "our" are the office's, never a person's own move (institutionalVoiceIn, foot). Optional so older fixtures still type. */
+  institutionalVoice?: boolean }
 
 const REQUEST_RE = /\b(looking for|need|seeking|searching for|hire|find|recommend(?:ation)?s?\s+(?:for|of)?|who should (?:I|we) (?:use|call|talk to))\b[^.?!]{0,60}\b(real ?estate agent|realtor|buyer'?s agent|listing agent|agent)\b|\bcan anyone recommend\b[^.?!]{0,60}\b(agent|realtor)\b/i
 const FIRST_PERSON_RE = /\b(I|I'm|I am|I've|we|we're|we are|we've|my|our|me|us)\b/
@@ -25,7 +28,11 @@ const NEED_PATTERNS: ReadonlyArray<{ kind: StatedNeedKind; re: RegExp }> = [
   { kind: "fsbo_selling", re: /\b(for sale by owner|fsbo|selling (?:it |the house |our house |my house )?(?:myself|ourselves|by owner)|by[- ]owner sale)\b/i },
   { kind: "selling", re: /\b(selling (?:my|our) (?:home|house|condo|townhouse|property)|(?:need|want|plan(?:ning)?|have) to sell (?:my|our|the)? ?(?:home|house|condo|place)?|list(?:ing)? (?:my|our) (?:home|house))\b/i },
   { kind: "buying", re: /\b(looking to buy|want(?:ing)? to buy|plan(?:ning)? to buy|buy(?:ing)? (?:a|our first|my first) (?:home|house|condo)|house[- ]hunting|searching for a (?:home|house))\b/i },
-  { kind: "military_move", re: /\b(pcs(?:'?ing|'?d)?|permanent change of station|getting stationed|stationed (?:at|in|to)|military (?:move|family|relocation)|(?:my|our) (?:husband|wife|spouse) (?:is )?(?:in the )?(?:army|navy|air force|marines|coast guard|military))\b/i },
+  // WAVE 158 (158B, W158-03): a MOVE phrase only. Removed — and never to return — "military family", "my husband / wife / spouse is
+  // in the army…" and a bare "stationed at / in": each describes who is in a HOUSEHOLD or where it already lives (household
+  // demographics, a protected proxy), never a move the author says they are making. A service member's own move still reads
+  // ("we PCS to …", "PCSing to …", "getting stationed at …", "stationed to …", "permanent change of station", "military move").
+  { kind: "military_move", re: /\b(pcs(?:'?ing|'?d)?|permanent change of station|getting stationed|stationed to|military (?:move|relocation))\b/i },
   { kind: "relocating", re: RELOCATING_RE },
 ]
 
@@ -46,18 +53,36 @@ export function readPublicStatement(text: string): PublicStatement {
   const bestNeed = [...needSentences].sort((x, y) => y.length - x.length)[0]
   const quoteSrc = requestSentence ?? bestNeed ?? questionSentence
   const thirdParty = !!requestSentence && THIRD_PARTY_RE.test(requestSentence)
-  const requests = !!requestSentence && FIRST_PERSON_RE.test(requestSentence) && !thirdParty
+  // WAVE 158 (158B): an institution's "we" is never a person's own need — a bulletin is a TOPIC, whatever pronoun it uses.
+  const institutional = institutionalVoiceIn(text)
+  const requests = !institutional && !!requestSentence && FIRST_PERSON_RE.test(requestSentence) && !thirdParty
+  const ownNeed = !institutional && needSentences.length > 0
   return {
-    firstPerson: requests || needSentences.length > 0,
+    firstPerson: requests || ownNeed,
     thirdParty: thirdParty && needSentences.length === 0,
     requestsAgentContact: requests,
-    statesHousingNeed: needSentences.length > 0,
+    statesHousingNeed: ownNeed,
     needKinds,
     isQuestion: !!questionSentence || /\?/.test(text),
     relocating: RELOCATING_RE.test(text) || needKinds.includes("military_move"),
     quote: quoteSrc ? quoteSrc.slice(0, 200) : null,
     minorAuthor: authorStatesMinor(text),
+    institutionalVoice: institutional,
   }
+}
+
+// ── WAVE 158 (lane 158B — decision W158-03) ─────────────────────────────────────────────────────────────────────────────
+// A base bulletin ("Our PCS season is here — all incoming personnel should contact the installation housing office") is written
+// in the first-person PLURAL of an office. Read as a person it became a military_move NEED, and a bulletin addressed to every
+// service member became a person signal about each of them. The voice below is the institution's, by phrases an office writes
+// and a household does not; the reader then reports no first person and no need, and the caller files a topic. A person who
+// merely MENTIONS a housing office ("we called the housing office, we PCS to Pensacola in June") keeps their voice: the
+// institutional phrases are addressed to a population ("all incoming personnel", "service members and their families").
+const INSTITUTIONAL_VOICE_RE = /\b(?:pcs season|all (?:incoming |inbound )?(?:service ?members|personnel|soldiers|sailors|airmen|marines|families|residents)|(?:incoming|inbound|newly assigned) (?:personnel|service ?members|families|soldiers|sailors|airmen)|service ?members and (?:their )?families|public affairs (?:office|officer)|installation housing (?:office|services)|military housing office|housing (?:services )?office (?:reminds|announces|advises|encourages)|base[- ]wide|garrison (?:command|commander|housing)|newcomers?(?:'s)? (?:brief|orientation)|(?:this|the) (?:installation|garrison|command) (?:will|is|reminds|announces))\b/i
+
+/** PURE — does the text speak for an institution (a base / housing office / public-affairs bulletin) rather than a person? */
+export function institutionalVoiceIn(text: string): boolean {
+  return INSTITUTIONAL_VOICE_RE.test(String(text ?? "").replace(/\s+/g, " "))
 }
 
 // ── WAVE 156 (lane 156I — directive 156I row 5: "identity & AGE check → Raw Lead Gate") ─────────────────────────────────

@@ -11,7 +11,8 @@
 
 import {
   scrapeRedditPosts,
-  scrapeFacebookGroupPosts,
+  // TOMBSTONE (wave 158, lane 158B): scrapeFacebookGroupPosts is no longer imported here — closed / login-gated groups are a
+  // typed refusal (closedGroupSourceRefusal, below sourceFacebook). The client stays in lib/external/apify-client.ts (lane 158C's).
   scrapeInstagramPosts,
   scrapeCraigslistPosts,
   scrapeGoogleSearchResults,
@@ -195,9 +196,37 @@ export async function sourceReddit(subreddits: string[], keywords: string[], mar
   return { records: (r.posts ?? []).map((p) => normalizeRedditPost(p, market)).filter(isViableRecord), cost: r.cost ?? 0 }
 }
 
-export async function sourceFacebook(groupUrl: string, keywords: string[], market: SocialMarket): Promise<{ records: NormalizedScrapedRecord[]; cost: number }> {
-  const r = await scrapeFacebookGroupPosts({ groupUrl, keywords, limit: 100 }).catch(() => ({ posts: [], cost: 0 }))
-  return { records: (r.posts ?? []).map((p) => normalizeFacebookPost(p, market)).filter(isViableRecord), cost: r.cost ?? 0 }
+// ── WAVE 158 (lane 158B — decision W158-03): CLOSED / LOGIN-GATED GROUPS ARE A TYPED REFUSAL, IN CODE ─────────────────────────
+// A Facebook group (and Nextdoor) is a closed or login-gated community: its members posted to that community, not to the public,
+// and automated capture of it is forbidden by the platforms' terms. It is never a source — not as a person (a Raw Lead with the
+// author's name), not as a topic. The rule existed only as prose (lib/intent/movement-source-registry.ts
+// NOT_PERMITTED_MOVEMENT_SOURCES "closed-group or behind-login content captured by automation"); it is now this refusal, and the
+// two sourcers below return it WITHOUT a provider call (zero Apify calls, zero cost). Public discussion survives on the topic path
+// (lib/content-intel/public-chatter-topics.ts — ideas only, never a person). An unwired scraper is a dormant contract: the Apify
+// client stays where it is (lib/external/apify-client.ts, lane 158C's), owner-held, called by nothing here.
+
+export const CLOSED_GROUP_REFUSAL = "closed_or_login_gated_group" as const
+
+const CLOSED_GROUP_HOST_RE = /(^|\.)(facebook\.com|fb\.com|m\.facebook\.com|nextdoor\.com|nextdoor\.co\.uk)$/i
+
+/** PURE. Why a group URL may not be sourced (null = not a closed / login-gated group). Unparseable → refused (fail closed). */
+export function closedGroupSourceRefusal(url: string | null | undefined): string | null {
+  const raw = String(url ?? "").trim()
+  if (!raw) return null
+  let host = ""
+  let path = ""
+  try { const u = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`); host = u.hostname.toLowerCase(); path = u.pathname.toLowerCase() } catch { return `${CLOSED_GROUP_REFUSAL}: the group address could not be read — refused (fail closed)` }
+  if (/nextdoor\./.test(host) && CLOSED_GROUP_HOST_RE.test(host)) return `${CLOSED_GROUP_REFUSAL}: Nextdoor is a login-gated neighbourhood network — never a source`
+  if (CLOSED_GROUP_HOST_RE.test(host) && /^\/groups\//.test(path)) return `${CLOSED_GROUP_REFUSAL}: a Facebook group is a closed community — never a source (not a person, not a topic)`
+  return null
+}
+
+/** A sourcer's refusal shape (records empty, cost zero — nothing was called). */
+export interface ClosedGroupRefused { records: NormalizedScrapedRecord[]; cost: number; refused: typeof CLOSED_GROUP_REFUSAL; reason: string }
+
+export async function sourceFacebook(groupUrl: string, _keywords: string[], _market: SocialMarket): Promise<ClosedGroupRefused> {
+  // Every Facebook "group" address is a closed community; a non-group URL handed to a GROUP sourcer is refused too (fail closed).
+  return { records: [], cost: 0, refused: CLOSED_GROUP_REFUSAL, reason: closedGroupSourceRefusal(groupUrl) ?? `${CLOSED_GROUP_REFUSAL}: a group sourcer reads only groups, and groups are closed communities` }
 }
 
 export async function sourceInstagram(hashtags: string[], market: SocialMarket): Promise<{ records: NormalizedScrapedRecord[]; cost: number }> {
@@ -573,20 +602,14 @@ export function normalizeFacebookRecommendRealtorPost(post: Record<string, any>,
   }
 }
 
-/** Territory-centric "recommend a realtor" query against the market's local FB groups. */
+/** Territory-centric "recommend a realtor" query against the market's local FB groups — WAVE 158 (158B): REFUSED, zero calls.
+ *  A local Facebook group is a closed community (closedGroupSourceRefusal above). The normalizer above stays for the
+ *  manual / licensed path the registry row names; the automated group read is gone. */
 export async function sourceFacebookRecommendRealtor(
-  groupUrls: string[], market: SocialMarket,
-): Promise<{ records: NormalizedScrapedRecord[]; cost: number }> {
+  groupUrls: string[], _market: SocialMarket,
+): Promise<{ records: NormalizedScrapedRecord[]; cost: number; refused?: typeof CLOSED_GROUP_REFUSAL; reason?: string }> {
   if (groupUrls.length === 0) return { records: [], cost: 0 }
-  const keywords = ["recommend a realtor", "need an agent", "looking for a realtor", "recommend a real estate agent"]
-  const all: NormalizedScrapedRecord[] = []
-  let cost = 0
-  for (const groupUrl of groupUrls) {
-    const r = await scrapeFacebookGroupPosts({ groupUrl, keywords, limit: 50 }).catch(() => ({ posts: [], cost: 0 }))
-    cost += r.cost ?? 0
-    all.push(...(r.posts ?? []).map((p) => normalizeFacebookRecommendRealtorPost(p, market)).filter(isViableRecord))
-  }
-  return { records: all, cost }
+  return { records: [], cost: 0, refused: CLOSED_GROUP_REFUSAL, reason: closedGroupSourceRefusal(groupUrls[0]) ?? `${CLOSED_GROUP_REFUSAL}: local Facebook groups are closed communities` }
 }
 
 // ── Agent-seeking phrase intent — cross-source (Google/Apify today) ──────────────────────────
