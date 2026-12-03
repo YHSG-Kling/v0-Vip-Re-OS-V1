@@ -658,10 +658,12 @@ export function mayActivate(o: ProviderOperation): { ok: boolean; reason: string
   return { ok: true, reason: "official, on the current protocol revision, no hold" }
 }
 
-/** PURE — the registered operation that covers a discovered MCP tool (its deterministic allowlist), or null. */
-export function operationForMcpTool(provider: string, tool: string, ops: readonly ProviderOperation[] = PROVIDER_OPERATIONS): ProviderOperation | null {
-  return ops.find((o) => o.provider === provider && o.chosen === "official_mcp" && (o.mcpTools ?? []).includes(tool)) ?? null
-}
+// TOMBSTONE (wave 158 158D second follow-up): `operationForMcpTool` (referenced nowhere) is retired. Survivor: the governed door's
+// allowlist check, preflightGovernedProviderCall at lib/ai-isa/property-lookup-rail.ts:3033. That check runs a tool only if it is on
+// the operation the CALLER names, and returns a proposal otherwise. The duplicate resolved by provider and took the first row, but
+// rows share tools (check_dnc_status is on batchdata:copilot_tools AND batchdata:persona_dnc_tools), so it would have borrowed
+// the wrong row's price, ceiling and manager. The surfaces filter discovery against their own row: lib/external/rentcast-ai-tools.ts:93,
+// lib/external/batchdata-ai-tools.ts:123.
 
 /** A tool discovered at runtime (listTools) that no registered operation covers — a PROPOSAL, never a callable tool. */
 export interface DiscoveredToolProposal { kind: "new_tool"; provider: string; tool: string; state: "proposed"; activatable: boolean; reason: string; nextStep: string }

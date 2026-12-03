@@ -2391,10 +2391,10 @@ export function documentedFieldsOf(provider: string, fields: readonly CatalogFie
   return fields.filter((f) => catalog.some((r) => r.provider === provider && r.field === f && r.evidence.status !== "unverified" && r.adapter !== "absent"))
 }
 
-/** PURE — the fields a provider VERIFIABLY covers among `fields` (catalog rows with verified evidence and a live adapter). */
-export function verifiedFieldsOf(provider: string, fields: readonly CatalogField[], catalog: readonly ProviderFieldCatalogRecord[] = PROVIDER_FIELD_CATALOG): CatalogField[] {
-  return fields.filter((f) => catalog.some((r) => r.provider === provider && r.field === f && r.evidence.status === "verified" && r.adapter !== "absent"))
-}
+// TOMBSTONE (wave 158 158D second follow-up): `verifiedFieldsOf` (referenced nowhere) is retired. Survivor: decideFieldProvider step 4,
+// lib/ai-isa/property-lookup-rail.ts:2291-2296. It tests each field individually — deed, lien, foreclosure — against its own
+// catalog row, and admits a dataset-level ("partial") row only after a sample test proves that exact field. The duplicate ignored
+// that proof and would have disagreed with the router. Per-field reader: the lien drain, lib/ai-isa/property-lookup-rail.ts:2495.
 
 /** PURE — the lien-status fields a lead / contact row still lacks (what the drain's property step would ask about). */
 export function lienStatusFieldsMissing(entityType: "lead" | "contact", entity: Record<string, unknown>): CatalogField[] {
