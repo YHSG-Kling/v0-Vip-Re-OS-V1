@@ -434,6 +434,9 @@ export interface CmaPdfData {
   narrative?: string | null
   marketingPlanHighlights?: string[]
   netSheetRows?: Array<{ label: string; listPrice: number; proceeds: number }>
+  /** WAVE 158 (158F): the qualifier the proceeds figures must carry ("Estimated proceeds BEFORE … not yet provided"). Absent → the
+   *  column says the proceeds are before payoff, taxes and any input not yet provided — never an unqualified net. */
+  netSheetCaption?: string | null
 }
 
 export function cmaPdfSpec(data: CmaPdfData, brand: ClientPdfBrand, dateLabel: string): ClientPdfSpec {
@@ -455,9 +458,10 @@ export function cmaPdfSpec(data: CmaPdfData, brand: ClientPdfBrand, dateLabel: s
     sections.push({
       heading: "What you'd walk away with",
       table: {
-        header: ["Scenario", "List price", "Est. net proceeds"],
+        header: ["Scenario", "List price", "Est. proceeds before missing inputs"],
         rows: data.netSheetRows.map((r) => [r.label, money(r.listPrice), money(r.proceeds)]),
       },
+      paragraphs: [data.netSheetCaption?.trim() || "Estimated proceeds BEFORE mortgage payoff, property taxes, HOA dues, negotiated credits and any input not yet provided — a partial figure, not your net."],
     })
   }
   if (data.marketingPlanHighlights?.length) {

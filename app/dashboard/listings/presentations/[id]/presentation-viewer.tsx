@@ -33,9 +33,12 @@ export interface Presentation {
   netSheet: Array<{
     pricePoint:               "conservative" | "target" | "aspirational"
     listPrice:                number
-    estimatedCommission:      number
-    estimatedClosingCosts:    number
+    /** WAVE 158 (158F): null = not provided — never printed as $0. */
+    estimatedCommission:      number | null
+    estimatedClosingCosts:    number | null
     estimatedSellerProceeds:  number
+    /** WAVE 158 (158F): "Estimated proceeds BEFORE … not yet provided" — travels with the proceeds figure. */
+    proceedsLabel?: string
     breakdown?: Record<string, number | undefined>
     /** WAVE 157 (D02): where the commission came from, and whether the totals exclude it. */
     commissionBasis?: string
@@ -241,7 +244,7 @@ function SlideContent({
                 <th className="text-right py-3">List price</th>
                 <th className="text-right py-3">Commission</th>
                 <th className="text-right py-3">Closing costs</th>
-                <th className={`text-right py-3 font-semibold ${presentMode ? "text-emerald-400" : "text-emerald-600"}`}>Net to you</th>
+                <th className={`text-right py-3 font-semibold ${presentMode ? "text-emerald-400" : "text-emerald-600"}`}>{(c.rows ?? presentation.netSheet).some((r) => r.proceedsLabel) ? "Proceeds before missing inputs*" : "Net to you"}</th>
               </tr>
             </thead>
             <tbody>
@@ -249,8 +252,8 @@ function SlideContent({
                 <tr key={row.pricePoint} className={`border-b ${presentMode ? "border-slate-700" : ""}`}>
                   <td className="py-3 font-medium capitalize">{row.pricePoint}</td>
                   <td className="text-right">${row.listPrice.toLocaleString()}</td>
-                  <td className={`text-right ${muted}`} title={row.commissionLabel}>{row.totalsExcludeCommission ? "not on file" : `-$${row.estimatedCommission.toLocaleString()}`}</td>
-                  <td className={`text-right ${muted}`}>-${row.estimatedClosingCosts.toLocaleString()}</td>
+                  <td className={`text-right ${muted}`} title={row.commissionLabel}>{row.totalsExcludeCommission || row.estimatedCommission == null ? "not provided" : `-$${row.estimatedCommission.toLocaleString()}`}</td>
+                  <td className={`text-right ${muted}`}>{row.estimatedClosingCosts == null ? "not provided" : `-$${row.estimatedClosingCosts.toLocaleString()}`}</td>
                   <td className={`text-right font-semibold ${presentMode ? "text-emerald-400" : "text-emerald-600"}`}>
                     ${row.estimatedSellerProceeds.toLocaleString()}
                   </td>
@@ -261,6 +264,9 @@ function SlideContent({
           {/* WAVE 157 (D02): the commission's source, said once under the table (never a default rate). */}
           {(c.rows ?? presentation.netSheet)[0]?.commissionLabel && (
             <p className={`mt-2 text-xs ${muted}`}>Commission: {(c.rows ?? presentation.netSheet)[0]?.commissionLabel}</p>
+          )}
+          {(c.rows ?? presentation.netSheet)[0]?.proceedsLabel && (
+            <p className={`mt-1 text-xs ${muted}`}>* {(c.rows ?? presentation.netSheet)[0]?.proceedsLabel}</p>
           )}
         </div>
       )

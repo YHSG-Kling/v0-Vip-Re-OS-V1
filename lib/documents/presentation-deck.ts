@@ -64,6 +64,11 @@ export function netSheetCommissionLabel(row: Record<string, any>): { label: stri
   const basis = row?.commissionBasis ?? row?.commission_basis ?? row?.commissionSource ?? row?.commission_source ?? row?.basis ?? null
   // Lane 157R.1's calculator vocabulary (lib/calculators/engine.ts AssumptionBasis): `scenario_input` is a figure ENTERED as a
   // labelled scenario because no term is on file; `brokerage_agreement` is the term on file. Printed in its own words.
+  // WAVE 158 (lane 158F, owner ruling "commission rate should only be for an example"): lib/offers/net-sheet-calc.ts's vocabulary.
+  // scenario_not_agreed prints the row's OWN label — the rate and who typed it ("5% — an example Dana Reyes entered, not an agreed
+  // rate") — never the generic placeholder; signed_agreement is the only basis that reads as on file.
+  if (basis === "scenario_not_agreed") return { label: str(row?.commissionLabel) ?? "an example entered by the preparer, not an agreed rate", onFile: false, ratePct: null }
+  if (basis === "signed_agreement") return { label: str(row?.commissionLabel) ?? "signed listing agreement on file", onFile: true, ratePct: null }
   if (basis === "scenario_input") return { label: "scenario input, not a contractual term", onFile: false, ratePct: null }
   if (basis === "brokerage_agreement") { const rate = num(row?.commissionRate ?? row?.commission_rate); return { label: "on file: brokerage agreement", onFile: true, ratePct: rate == null ? null : rate <= 1 ? rate * 100 : rate } }
   if (typeof basis === "string" && basis.trim()) {
@@ -188,8 +193,10 @@ export function presentationFromListingPresentation(
         if (rows.length === 0 || rows.length !== recorded.length || rows.some((r: any, j: number) => key(r) !== key(recorded[j]))) {
           return { ok: false, error: `The stored deck's net sheet does not match the presentation's recorded net sheet — rebuild the presentation; nothing was printed.` }
         }
-        if (rows.some((r: any) => [r.listPrice, r.estimatedClosingCosts, r.estimatedSellerProceeds].some((v) => num(v) == null))) return { ok: false, error: `Slide ${i + 1} (${title}) has a net-sheet row with a missing figure.` }
-        slides.push({ layout: "net-sheet", title, rows: rows.map((r: any) => ({ label: LABEL[String(r.pricePoint)] ?? String(r.pricePoint), listPrice: num(r.listPrice)!, commission: commissionOf(r), commissionBasis: commissionOf(r) == null ? commissionBasisOf(r) : netSheetCommissionLabel(r).label, closingCosts: num(r.estimatedClosingCosts)!, proceeds: num(r.estimatedSellerProceeds)! })) })
+        // WAVE 158 (158F): closing costs may be NOT PROVIDED (a stored null, printed "not provided"); a stored row without the 158F
+        // qualifier is a legacy row and still needs every figure. The price and the proceeds are always required.
+        if (rows.some((r: any) => [r.listPrice, r.estimatedSellerProceeds].some((v) => num(v) == null) || (num(r.estimatedClosingCosts) == null && !str(r.proceedsLabel)))) return { ok: false, error: `Slide ${i + 1} (${title}) has a net-sheet row with a missing figure.` }
+        slides.push({ layout: "net-sheet", title: rows.some((r: any) => r.proceedsPartial) ? "Estimated proceeds BEFORE inputs not yet provided" : title, rows: rows.map((r: any) => ({ label: LABEL[String(r.pricePoint)] ?? String(r.pricePoint), listPrice: num(r.listPrice)!, commission: commissionOf(r), commissionBasis: commissionOf(r) == null ? commissionBasisOf(r) : netSheetCommissionLabel(r).label, closingCosts: num(r.estimatedClosingCosts), proceeds: num(r.estimatedSellerProceeds)!, proceedsLabel: str(r.proceedsLabel) })) })
         break
       }
       case "comps": {
