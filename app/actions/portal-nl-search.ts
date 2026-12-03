@@ -128,7 +128,7 @@ export async function portalNaturalSearchAction(input: {
 
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const searched = await ledgerSessionAction({ brokerageId: access.brokerageId, action: "portal.property_search.run", actor: { type: "user", userId: access.userId }, subject: { type: "contact", id: input.contactId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { contact_self: access.isContactSelf } }, async (): Promise<PortalSearchOutcome> => {
-  const { searchPropertiesCore } = await import("@/lib/buyer-search")
+  const { searchPropertiesCore } = await import("@/lib/buyer-search/search-engine")
   const r: any = await searchPropertiesCore({
     contactId: input.contactId,
     naturalLanguageQuery: query,

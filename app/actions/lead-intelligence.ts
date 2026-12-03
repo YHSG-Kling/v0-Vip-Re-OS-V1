@@ -2598,7 +2598,9 @@ export async function scrapeExternalBehavior(
   }
 
   const supabase = createServiceClient()
-  const { ApifyClient } = await import("@/lib/apify-client")
+  // TOMBSTONE (wave 158, lane 158P): the re-export shim lib/apify-client.ts (`export *` of the canonical client) is deleted;
+  // its one importer is this line, now pointed at the survivor lib/external/apify-client.ts:6 (class ApifyClient).
+  const { ApifyClient } = await import("@/lib/external/apify-client")
   const apify = new ApifyClient()
 
   try {

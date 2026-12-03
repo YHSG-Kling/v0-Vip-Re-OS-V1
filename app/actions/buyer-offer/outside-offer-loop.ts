@@ -180,7 +180,7 @@ export async function sendOutsideOffer(params: {
     const { OFFER_EVENT } = await import("@/lib/buyer-offer/offer-lifecycle")
     const { error: actErr } = await svc.from("activities").insert({ brokerage_id: caller.brokerageId, agent_id: chain.root.agent_id, contact_id: chain.root.contact_id, activity_type: OFFER_EVENT.SENT_TO_LISTING, title: kind === "counter_back" ? "Counter-offer sent to the listing agent" : "Offer sent to the listing agent", description: `Emailed to ${recipient} (verified: ${verifiedBy})`, metadata: { offer_id: row.id, message_id: messageId ?? null }, status: "completed", entity_type: "offer", entity_id: row.id })
     if (actErr) warnings.push(`the offer's lifecycle event was not written: ${actErr.message}`)
-    else { const { syncOfferStatus } = await import("@/lib/buyer-offer"); await syncOfferStatus(row.id, caller.brokerageId).catch(() => undefined) }
+    else { const { syncOfferStatus } = await import("@/lib/buyer-offer/status-sync"); await syncOfferStatus(row.id, caller.brokerageId).catch(() => undefined) }
   } catch (err) {
     warnings.push(`evidence step failed: ${(err as Error)?.message ?? err}`)
   }

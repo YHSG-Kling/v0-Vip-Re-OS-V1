@@ -794,7 +794,7 @@ export async function seedDealRoomDemo(): Promise<DealRoomSeedReport> {
       const { error: rErr } = await svc.from("raw_scraped_leads").insert(plan.raw as never)
       if (rErr) throw new Error(`raw record insert failed: ${rErr.message}`)
 
-      const { processRawRecord } = await import("@/lib/lead-pipeline")
+      const { processRawRecord } = await import("@/lib/lead-pipeline/pipeline-processor")
       const promo = await processRawRecord(DEAL_ROOM_IDS.raw, brokerageId)
       if (!promo.success || promo.action !== "created" || !promo.leadId) {
         throw new Error(`REAL pipeline did not promote: ${JSON.stringify(promo)}`)

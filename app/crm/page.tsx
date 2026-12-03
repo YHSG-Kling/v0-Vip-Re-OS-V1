@@ -35,7 +35,7 @@ import { getUnifiedLeadProfiles, getSocialIntelligence, createUnifiedLeadProfile
 import { listCampaignSequences, enrollContactInSequence } from "@/app/actions/campaign-sequences"
 import { aiOptimizeReferralAsk } from "@/app/actions/ai-sphere-management"
 import { generateAIDraft, shareSocialPostWithSeller } from "@/app/actions/portal-messages"
-import { generateCopilotPlan } from "@/app/actions/workflows"
+import { generateCopilotPlan } from "@/app/actions/copilot"
 import { GratitudeGiftingPanel } from "@/app/dashboard/referrals/components/os/gratitude-gifting-panel"
 import { getBuyerInsights } from "@/app/actions/buyer-insights"
 import { getBuyerFatigueScore } from "@/app/actions/buyer-fatigue"

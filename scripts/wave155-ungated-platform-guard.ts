@@ -90,7 +90,7 @@ const agentCtx = () => SESSION.userId
   nodeModule._load = function (request: string, ...rest: unknown[]) {
     if (request === "server-only" || /[\\/]node_modules[\\/]server-only[\\/]/.test(request)) return {}
     if (is(request, "lib/supabase/service")) return { createServiceClient: () => MEM }
-    if (is(request, "lib/supabase/server")) return { createClient: async () => MEM }
+    if (is(request, "lib/supabase/server")) return { createClient: async () => MEM, createServerClient: async () => MEM } // createServerClient: app/actions/copilot.ts (generateCopilotPlan's home since wave 158 lane 158P) imports it
     if (request === "next/cache") return { revalidatePath: () => {}, revalidateTag: () => {}, unstable_cache: (f: unknown) => f }
     if (request === "next/headers") return { headers: G.__S3__.headers, cookies: G.__S3__.cookies }
     if (is(request, "lib/identity/get-agent-context")) return { ...realLoad.call(this, request, ...rest), getAgentContext: G.__S3__.getAgentContext }
@@ -98,7 +98,7 @@ const agentCtx = () => SESSION.userId
   }
   const SHIMS: Record<string, string> = {
     "lib/supabase/service": "export const createServiceClient = (...a) => globalThis.__S3__.createServiceClient(...a)",
-    "lib/supabase/server": "export const createClient = (...a) => globalThis.__S3__.createClient(...a)",
+    "lib/supabase/server": "export const createClient = (...a) => globalThis.__S3__.createClient(...a); export const createServerClient = (...a) => globalThis.__S3__.createClient(...a)",
     "next/cache": "export const revalidatePath = () => {}; export const revalidateTag = () => {}; export const unstable_cache = (f) => f; export const unstable_noStore = () => {}",
     "next/headers": "export const headers = (...a) => globalThis.__S3__.headers(...a); export const cookies = (...a) => globalThis.__S3__.cookies(...a); export const draftMode = async () => ({ isEnabled: false })",
     "server-only": "export {}",
@@ -267,8 +267,9 @@ async function driven() {
   }
 
   // 8. workflows generateCopilotPlan ─────────────────────────────────────────────────────────────────────────────
+  // (wave 158 lane 158P: the function MOVED VERBATIM to app/actions/copilot.ts — the same door, driven where it lives now)
   {
-    const m = await mod("app/actions/workflows")
+    const m = await mod("app/actions/copilot")
     const seed = () => ({ contacts: [{ id: C, brokerage_id: A, first_name: "Ann", last_name: "Lee" }], copilot_plans: [{ id: X, contact_id: C, brokerage_id: A, status: "active" }] })
     fresh(seed(), { missingColumns: { copilot_plans: ["plan_data"] } })
     const r = await as(AS_AGENT, () => m.generateCopilotPlan(C))
