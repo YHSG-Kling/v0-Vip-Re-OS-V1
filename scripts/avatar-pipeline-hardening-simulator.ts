@@ -603,7 +603,9 @@ function reelProducersSection() {
   check("prepareReelVoiceover resolves its model via elevenLabsModelForLane(\"reel_narration\", …) — the ONE selector (§6), not a hand-rolled MULTILINGUAL_TTS_MODEL ternary",
     /const model = elevenLabsModelForLane\("reel_narration", p\.languageCode\)/.test(reelVoiceover))
   check("both TTS calls (with-timestamps AND the plain fallback) receive modelId: model — a fallback that dropped it would silently revert to elevenlabs-tts.ts's own default model",
-    (reelVoiceover.match(/,\s*languageCode,\s*modelId:\s*model\s*\}\)/g) ?? []).length === 2)
+    // Wave 158 (158G): the calls gained the consent-gate fields after modelId — the RULE is "each of the two synthesis
+    // calls names modelId: model", not "modelId is the last key" (CLAUDE.md §2: assert the rule, not a waypoint).
+    (reelVoiceover.match(/await synthesizeSpeech(?:WithTimestamps)?\(\{[^}]*\blanguageCode,\s*modelId:\s*model\b/g) ?? []).length === 2)
 
   const contactFacing: Array<[string, string]> = [
     ["listing-pitch-reel.ts (seller-facing pitch video)", listingPitch],

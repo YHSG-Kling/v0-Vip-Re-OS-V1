@@ -1,14 +1,18 @@
 // lib/did/voice-consent.ts — THE RECORDED, REVOCABLE CONSENT BEHIND A CLONED VOICE (wave 157, lane 157G; table m1125).
 //
 // The ONE reader and writer of agent_voice_consents. Callers gate first (the session) and hand in the service client.
-//   readVoiceConsent      ← lib/did/speech-route.ts resolveVoiceOwnership (every D-ID render / live-agent turn)
+//   readVoiceConsent      ← lib/did/speech-route.ts resolveVoiceOwnership (every D-ID render / live-agent turn) and, wave 158,
+//                           gateClonedVoice (the ElevenLabs paid voice door, the phone answer routes, cached narration)
 //   readVoiceConsentRecords ← app/actions/twin-studio.ts listMyTwins (the twin card's consent status: when, by whom, door,
-//                           wording approval, who withdrew)
+//                           wording approval, who withdrew) and, wave 158, app/actions/phone-provisioning.ts
+//                           getIsaVoiceConsentStatus (the phone-settings consent card) — the gate's scope rule, consentRowInScope
 //   recordVoiceConsent    ← app/api/elevenlabs/voice-clone/route.ts (enrollment), confirmMyVoiceConsent (one-step confirm)
-//   withdrawVoiceConsent  ← withdrawMyVoiceConsent (revocation — honoured by the very next render / turn, which reads again)
+//   withdrawVoiceConsent  ← revokeClonedVoiceEverywhere (wave 158) ← withdrawMyVoiceConsent: the consent row, the narration
+//                           cache, the provider-side voice (a task when no verified deletion call is wired), stamped as reach
 //
 // FAIL CLOSED: a refused read is `unreadable`, and the speech route refuses on it — "nobody could check" never renders as
-// "consented" (CLAUDE.md §4). Columns per supabase/migrations/m1125 (applied live 2026-11-30).
+// "consented" (CLAUDE.md §4). Columns per supabase/migrations/m1125 (applied live 2026-11-30) and, wave 158, m1261 (WRITTEN,
+// not applied — readConsentRows reads its columns by name and treats only "undefined column" as "not applied yet").
 
 import type { SupabaseClient } from "@supabase/supabase-js"
 import {
@@ -22,7 +26,7 @@ type Svc = SupabaseClient<any, any, any>
 export type VoiceConsentState = "live" | "revoked" | "missing" | "unreadable" | "expired"
 
 /**
- * THE FACTS ON THE LIVE CONSENT the gate judges (wave 158, lane 158G; columns m1261). Read with `select("*")`, so a row
+ * THE FACTS ON THE LIVE CONSENT the gate judges (wave 158, lane 158G; columns m1261). Read by name (readConsentRows), so a row
  * written before m1261 (no provider columns) still reads — its uses are the legacy reading (contract.ts LEGACY_CONSENT_USES)
  * and its provider attestation is the IVC attestation it stated (contract.ts VOICE_CLONE_PROVIDER_REQUIREMENTS, product ivc).
  */
@@ -74,6 +78,37 @@ function factsOf(r: Record<string, any>): VoiceConsentFacts {
 }
 
 /**
+ * THE ONE READ of agent_voice_consents (wave 158). Every column is NAMED (CLAUDE.md §2: a status read by name, never `*`).
+ * Two named reads, because m1261 is WRITTEN, not applied: the m1125 columns must read (a refusal → the caller fails closed),
+ * and the m1261 columns are merged on when they exist. ONLY Postgres' "undefined column" refusal (42703 — the migration is
+ * not applied yet) is read as "no wave-158 facts", which makes every row legacy; any other refusal of that second read is
+ * returned as the error, so "unreadable" can never pass as "legacy".
+ */
+async function readConsentRows(
+  svc: Svc, by: { voiceId: string } | { brokerageId: string; voiceIds: string[] },
+): Promise<{ rows: Array<Record<string, any>>; error: string | null }> {
+  const base = svc.from("agent_voice_consents")
+    .select("id, brokerage_id, agent_id, elevenlabs_voice_id, consent_version, wording_status, consented_by_user_id, consented_at, source, revoked_at, revoked_by_user_id")
+  const { data, error } = "voiceId" in by
+    ? await base.eq("elevenlabs_voice_id", by.voiceId)
+    : await base.eq("brokerage_id", by.brokerageId).in("elevenlabs_voice_id", by.voiceIds)
+  if (error) return { rows: [], error: error.message }
+  const rows = ((data ?? []) as Array<Record<string, any>>).map((r) => ({ ...r }))
+  const ids = rows.map((r) => r.id).filter((x) => typeof x === "string")
+  if (!ids.length) return { rows, error: null }
+  const extra = await svc.from("agent_voice_consents")
+    .select("id, voice_owner_user_id, allowed_uses, expires_at, provider, provider_product, challenge_kind, challenge_version, provider_verification_status, provider_verified_voice_id, clone_account")
+    .in("id", ids)
+  if (extra.error) {
+    const e = extra.error as { code?: string; message?: string }
+    if (e.code === "42703" || /column .* does not exist/i.test(e.message ?? "")) return { rows, error: null }
+    return { rows: [], error: e.message ?? "consent facts unreadable" }
+  }
+  const byId = new Map(((extra.data ?? []) as Array<Record<string, any>>).map((r) => [r.id, r]))
+  return { rows: rows.map((r) => ({ ...r, ...(byId.get(r.id) ?? {}) })), error: null }
+}
+
+/**
  * May this voice speak — the recorded consent. `scope.brokerageId` (wave 158): the tenant the speech is FOR (the session's,
  * or the job row's — never a body); when given, only that tenant's rows count (consentRowInScope). A caller that omits the
  * scope keeps the pre-158 voice-only read. `scope.now` is the instant expiry is judged at (defaults to the real clock).
@@ -81,12 +116,9 @@ function factsOf(r: Record<string, any>): VoiceConsentFacts {
 export async function readVoiceConsent(
   svc: Svc, voiceId: string, scope?: { brokerageId?: string | null; now?: Date },
 ): Promise<{ state: VoiceConsentState; version?: string; detail?: string; facts?: VoiceConsentFacts }> {
-  const { data, error } = await svc
-    .from("agent_voice_consents")
-    .select("*")
-    .eq("elevenlabs_voice_id", voiceId)
-  if (error) return { state: "unreadable", detail: error.message }
-  let rows = (data ?? []) as Array<Record<string, any>>
+  const read = await readConsentRows(svc, { voiceId })
+  if (read.error) return { state: "unreadable", detail: read.error }
+  let rows = read.rows
   if (scope && "brokerageId" in scope) rows = rows.filter((r) => consentRowInScope(r, scope.brokerageId))
   const live = rows.find((r) => !r.revoked_at)
   if (live) {
@@ -168,14 +200,10 @@ function describeVoiceConsent(rows: ConsentRow[], viewer: { userId: string; agen
 export async function readVoiceConsentRecords(svc: Svc, a: { brokerageId: string; voiceIds: string[]; viewerUserId: string; viewerAgentId: string | null }): Promise<Map<string, VoiceConsentRecord> | null> {
   const out = new Map<string, VoiceConsentRecord>()
   if (!a.voiceIds.length) return out
-  const { data, error } = await svc
-    .from("agent_voice_consents")
-    .select("*")
-    .eq("brokerage_id", a.brokerageId)
-    .in("elevenlabs_voice_id", a.voiceIds)
-  if (error) return null
+  const read = await readConsentRows(svc, { brokerageId: a.brokerageId, voiceIds: a.voiceIds })
+  if (read.error) return null
   // THE ONE SCOPE RULE (consentRowInScope) — the same predicate the gate applies.
-  const rows = ((data ?? []) as ConsentRow[]).filter((r) => consentRowInScope(r, a.brokerageId))
+  const rows = (read.rows as ConsentRow[]).filter((r) => consentRowInScope(r, a.brokerageId))
   for (const v of a.voiceIds) {
     out.set(v, describeVoiceConsent(rows.filter((r) => r.elevenlabs_voice_id === v), { userId: a.viewerUserId, agentId: a.viewerAgentId }))
   }
@@ -226,10 +254,32 @@ export async function recordVoiceConsent(svc: Svc, a: {
   }
   const existing = await readVoiceConsent(svc, a.voiceId, { brokerageId: a.brokerageId })
   if (existing.state === "unreadable") return { ok: false, error: "Voice consent can't be recorded right now — please try again shortly." }
-  const extended = a.allowedUses !== undefined || a.expiresAt !== undefined || a.voiceOwnerUserId !== undefined || !!a.providerChallenge
+  // CARRY-FORWARD of the PROVIDER's verification (never of the owner's will): a re-confirmation after a withdrawal, or a
+  // wider grant, has no new provider evidence — but the provider already verified THIS voice for THIS owner in THIS tenant.
+  // Those facts are copied from the latest such row, and provider_response names the row they came from (never invented).
+  if (!a.providerChallenge) {
+    const prior = await readConsentRows(svc, { voiceId: a.voiceId })
+    if (prior.error) return { ok: false, error: "Voice consent can't be recorded right now — please try again shortly." }
+    const carried = prior.rows
+      .filter((r) => consentRowInScope(r, a.brokerageId) && r.provider && r.voice_owner_user_id === owner && r.provider_verified_voice_id === a.voiceId)
+      .sort((x, y) => String(y.consented_at ?? "").localeCompare(String(x.consented_at ?? "")))[0]
+    if (carried) {
+      providerCols = {
+        provider: carried.provider, provider_product: carried.provider_product, challenge_kind: carried.challenge_kind,
+        challenge_version: carried.challenge_version, provider_verification_status: carried.provider_verification_status,
+        provider_verified_voice_id: carried.provider_verified_voice_id, clone_account: carried.clone_account,
+        provider_response: { carried_forward_from_consent_id: carried.id },
+      }
+    }
+  }
+  // "Extended" = this row carries a wave-158 FACT the m1125 shape cannot hold. voiceOwnerUserId alone is not one (it must
+  // equal the consenter, checked above), so a pre-158 confirm keeps writing the m1125 shape — which still inserts while m1261
+  // is unapplied (an INSERT naming an absent column is refused ENTIRELY — PGRST204, CLAUDE.md §3).
+  const extended = a.allowedUses !== undefined || a.expiresAt !== undefined || Object.keys(providerCols).length > 0
   if (existing.state === "live") {
     const covers = uses.every((u) => existing.facts?.allowedUses.includes(u))
-    if (!extended || (covers && !a.providerChallenge && a.expiresAt === undefined)) return { ok: true, alreadyLive: true }
+    const asksNew = a.allowedUses !== undefined || a.expiresAt !== undefined || !!a.providerChallenge
+    if (!asksNew || (covers && !a.providerChallenge && a.expiresAt === undefined)) return { ok: true, alreadyLive: true }
     // A NEW grant (more uses, a provider attestation, an end date) SUPERSEDES the live row: it is withdrawn by the same
     // person and the new one recorded — one live row per voice (m1125 index), the old one kept as history.
     const w = await withdrawVoiceConsent(svc, { brokerageId: a.brokerageId, voiceId: a.voiceId, revokedByUserId: a.consentedByUserId })
@@ -246,7 +296,11 @@ export async function recordVoiceConsent(svc: Svc, a: {
     // m1261 columns — written only when the caller supplied wave-158 facts (a pre-158 caller writes the m1125 shape).
     ...(extended ? { allowed_uses: uses, expires_at: a.expiresAt ?? null, voice_owner_user_id: owner, ...providerCols } : {}),
   }).select("id")
-  if (error) return { ok: false, error: "Voice consent can't be recorded right now — please try again shortly." }
+  if (error) {
+    // Never retried in the m1125 shape: that would widen the uses the owner ticked to the legacy reading. Said as it is.
+    if ((error as { code?: string }).code === "PGRST204") return { ok: false, error: "Choosing separate uses for a cloned voice isn't switched on yet (a platform update is pending). Nothing was recorded — please try again after the update." }
+    return { ok: false, error: "Voice consent can't be recorded right now — please try again shortly." }
+  }
   if (!data?.length) return { ok: false, error: "Voice consent was not recorded." }
   return { ok: true, alreadyLive: false }
 }

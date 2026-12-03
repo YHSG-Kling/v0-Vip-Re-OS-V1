@@ -570,7 +570,12 @@ async function main() {
     // recorded it, the staff-prepared render is refused by lane G's check, with the agent as the speaker.
     const beforeConsent = await route("vSAMclone00000000001", U_SOLO)
     check("NEG · the agent's clone with NO recorded voice consent is refused even with the agent as speaker — a marketing grant is not a voice consent", beforeConsent?.ok === false, beforeConsent)
-    G.__B.mem.tables.agent_voice_consents.push({ id: u("8", 21), brokerage_id: B1, agent_id: AG_SOLO, elevenlabs_voice_id: "vSAMclone00000000001", consent_version: "fixture", wording_status: "pending_owner_counsel_approval", consented_by_user_id: U_SOLO, consented_at: new Date().toISOString(), source: "confirmation", revoked_at: null, revoked_by_user_id: null })
+    // Wave 158 (158G, owner ruling — PROVIDER-EVIDENCE §6): a consent with no provider facts is judged as the HELD instant-clone
+    // attestation, so the clone that speaks carries the permitted path: an ElevenLabs PVC the owner verified in their own
+    // account (version DERIVED from the registry; at a base without it nothing is added and the m1125 shape is unchanged).
+    const pvcVersion = /product: "pvc", version: "([^"]+)"/.exec(raw("lib/did/contract.ts"))?.[1] ?? ""
+    const pvc = pvcVersion ? { voice_owner_user_id: U_SOLO, allowed_uses: ["video_narration", "presentation_clips", "marketing_reels", "live_avatar_agent"], expires_at: null, provider: "elevenlabs", provider_product: "pvc", challenge_kind: "provider_generated_challenge", challenge_version: pvcVersion, provider_verification_status: "verified", provider_verified_voice_id: "vSAMclone00000000001", clone_account: "voice_owner_own_account", provider_response: { simulated: "SIMULATED provider verification stub" } } : {}
+    G.__B.mem.tables.agent_voice_consents.push({ id: u("8", 21), brokerage_id: B1, agent_id: AG_SOLO, elevenlabs_voice_id: "vSAMclone00000000001", consent_version: "fixture", wording_status: "pending_owner_counsel_approval", consented_by_user_id: U_SOLO, consented_at: new Date().toISOString(), source: "confirmation", revoked_at: null, revoked_by_user_id: null, ...pvc })
     const asAgent = await route("vSAMclone00000000001", U_SOLO)
     const asStaff = await route("vSAMclone00000000001", U_HELP)
     const otherVoice = await route("vBOclone000000000002", U_SOLO)

@@ -90,7 +90,9 @@ const OVERRIDE: Record<string, string> = {
   // generateStandupAudio's non-paid collaborators (the session's write context, the standup lines, the broker's voice).
   "lib/platform/acting-context.ts": "export async function resolveWriteContextForTenant(){ const a = globalThis.__S.auth; return a ? { ok: true, userId: a.userId, actorUserId: a.userId, brokerageId: a.brokerageId } : { ok: false } }",
   "lib/intelligence/manager-standup.ts": "export async function generateManagerStandup(){ return [{ managerKey: 'asset_manager', label: 'Asset Manager', did: ['rendered two reels'], needs: [], touches: { count: 2 } }] }",
-  "lib/voice/voice-resolver.ts": "export async function resolveSelfVoice(){ return { voiceId: 'v-broker', source: 'agent_clone' } }",
+  // Wave 158 (158G): a STANDARD (premade) voice — the paid voice door now refuses an id recorded nowhere (it could be any
+  // tenant's clone in the platform account); these scenarios prove metering, and a premade voice passes the gate as nobody's.
+  "lib/voice/voice-resolver.ts": "export async function resolveSelfVoice(){ return { voiceId: 'EXAVITQu4vr4xnSDxMaL', source: 'generic' } }",
 }
 const REPLACE: Record<string, string> = {
   "lib/providers/elevenlabs/client.ts": `const n = () => { const S = globalThis.__S; S.calls.elevenlabs++; return (S.fail === true || S.fail === 'elevenlabs') ? { ok: false, status: 500, data: null, error: 'fixture: provider down' } : null }
@@ -632,7 +634,8 @@ async function main() {
     // its narration leg is the paid voice door (synthesizeSpeech), its D-ID submit runPaidEgress under the send's key.
     const dispatch = await load("lib/providers/dispatch.ts")
     const seedVoice = (db: MemClient) => {
-      db.tables.agent_voice_profiles = [{ agent_id: AGENT, elevenlabs_voice_id: "v-1", did_photo_url: "https://bucket.example.test/agent.jpg", did_video_url: null, did_avatar_id: null, default_expression: "happy", expression_intensity: 0.7 }]
+      // Wave 158 (158G): a premade voice — see the resolveSelfVoice override's note (metering, not voice identity, is proven here).
+      db.tables.agent_voice_profiles = [{ agent_id: AGENT, elevenlabs_voice_id: "EXAVITQu4vr4xnSDxMaL", did_photo_url: "https://bucket.example.test/agent.jpg", did_video_url: null, did_avatar_id: null, default_expression: "happy", expression_intensity: 0.7 }]
       const prev = (db as any).storage
       ;(db as any).storage = { from: (bucket: string) => ({ ...(prev?.from?.(bucket) ?? {}), upload: async () => ({ error: null }), getPublicUrl: (p: string) => ({ data: { publicUrl: `https://public.example.test/media/${p}` } }) }) }
     }
