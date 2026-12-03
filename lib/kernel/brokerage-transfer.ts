@@ -1279,7 +1279,8 @@ export interface DealMobilityFacts {
   heldDeposits: number | null
   openEnvelopes: number | null
   documentsAtSource: number | null
-  /** The destination's invitation (the case's transfer request) is still open. false = withdrawn / expired / unreadable. */
+  /** The destination's invitation is still proof: the case's transfer request is open, or (when the case opened on a user invitation)
+   *  that invitation is still pending and unexpired, or accepted. false = withdrawn / revoked / expired / unreadable. */
   invitationOpen: boolean
   settlementPartyOnFile: boolean
   formerAttestation: DealMobilityAttestation | null
@@ -1325,7 +1326,7 @@ export function decideOpenDealMobility(f: DealMobilityFacts): DealMobilityDecisi
     held.push("Missing: the client's authorization, with its evidence, for a deal under an executed agreement or contract.")
     referrals.push({ to: "compliance_officer", why: "client authorization required" })
   }
-  if (!f.invitationOpen) held.push("Missing: the destination brokerage's invitation (its transfer request for this agent) is no longer open — nothing moves without it.")
+  if (!f.invitationOpen) held.push("Missing: the destination brokerage's invitation (its transfer request or its invitation to join, for this agent) is no longer open — nothing moves without it.")
   if (!f.destinationSeat) held.push("Missing: the agent has no seat in the destination brokerage yet — nothing moves until they do.")
   if ((f.openEnvelopes ?? 0) > 0) held.push(`${f.openEnvelopes} e-sign envelope(s) are still out for signature at the former brokerage — complete or void them there first.`)
   const money = (f.unpaidCommissionLines ?? 0) + (f.openReferrals ?? 0) + (f.heldDeposits ?? 0)
@@ -1418,7 +1419,24 @@ async function mobilityBrokerOf(svc: any, actor: DealMobilityActor, brokerageId:
 }
 
 /** Every fact the decision reads, re-read from the database on every evaluation (never cached from the opener). */
-async function gatherMobilityFacts(svc: any, c: DealMobilityCaseRow): Promise<{ ok: true; facts: DealMobilityFacts; deal: Record<string, any> | null; targetAgentId: string | null } | { ok: false; error: string }> {
+/** The user_invitations statuses that can be PROOF the destination invited the agent (the live CHECK is accepted | expired | failed |
+ *  pending | revoked — revoked, expired and failed are never proof). Pending must also be unexpired; accepted must name its user. */
+export const DESTINATION_INVITATION_PROOF_STATUSES = ["pending", "accepted"] as const
+type UserInvitationRow = { id: string; brokerage_id: string; email: string | null; status: string; expires_at: string | null; accepted_user_id: string | null }
+const UI_COLS = "id, brokerage_id, email, status, expires_at, accepted_user_id"
+/** PURE. Is this user_invitations row proof, at `nowMs`? */
+export function isDestinationInvitationProof(row: Pick<UserInvitationRow, "status" | "expires_at" | "accepted_user_id">, nowMs: number): boolean {
+  if (row.status === "pending") return !row.expires_at || Date.parse(row.expires_at) > nowMs
+  if (row.status === "accepted") return !!row.accepted_user_id
+  return false
+}
+/** The case's recorded user-invitation proof (facts.destination_invitation), when it opened on one. */
+function recordedUserInvitation(c: DealMobilityCaseRow): { kind: "user_invitation"; id: string } | null {
+  const di = (c.facts as Record<string, any> | null)?.destination_invitation
+  return di && di.kind === "user_invitation" && typeof di.id === "string" ? { kind: "user_invitation", id: di.id } : null
+}
+
+async function gatherMobilityFacts(svc: any, c: DealMobilityCaseRow, nowMs: number = Date.now()): Promise<{ ok: true; facts: DealMobilityFacts; deal: Record<string, any> | null; targetAgentId: string | null } | { ok: false; error: string }> {
   const src = c.source_brokerage_id
   const { data: deal, error: dErr } = await svc.from("transactions").select("*").eq("id", c.source_transaction_id).eq("brokerage_id", src).maybeSingle()
   if (dErr) return { ok: false, error: `the deal could not be read: ${dErr.message}` }
@@ -1437,7 +1455,12 @@ async function gatherMobilityFacts(svc: any, c: DealMobilityCaseRow): Promise<{ 
     d?.buyer_contact_id ? count(svc.from("buyer_broker_agreements").select("id").eq("brokerage_id", src).eq("buyer_contact_id", d.buyer_contact_id).not("signed_at", "is", null)) : Promise.resolve(0),
     svc.from("agents").select("id").eq("brokerage_id", c.target_brokerage_id).eq("user_id", c.subject_user_id).limit(1),
     count(svc.from("sponsor_conversion_offers").select("id").eq("brokerage_id", src).eq("subject_user_id", c.subject_user_id).in("status", ["offered", "accepted"])),
-    c.transfer_request_id ? count(svc.from("brokerage_transfer_requests").select("id").eq("id", c.transfer_request_id).eq("target_brokerage_id", c.target_brokerage_id).eq("source_brokerage_id", src).eq("subject_user_id", c.subject_user_id).in("status", [...OPEN_TRANSFER_STATUSES])) : Promise.resolve(0),
+    c.transfer_request_id ? count(svc.from("brokerage_transfer_requests").select("id").eq("id", c.transfer_request_id).eq("target_brokerage_id", c.target_brokerage_id).eq("source_brokerage_id", src).eq("subject_user_id", c.subject_user_id).in("status", [...OPEN_TRANSFER_STATUSES]))
+      : recordedUserInvitation(c) ? (async () => {
+        // the user invitation the case opened on, re-read in the DESTINATION: still proof now? (a refused read is null → not open)
+        const { data, error } = await svc.from("user_invitations").select(UI_COLS).eq("id", recordedUserInvitation(c)!.id).eq("brokerage_id", c.target_brokerage_id).maybeSingle()
+        return error ? null : data && isDestinationInvitationProof(data as UserInvitationRow, nowMs) ? 1 : 0
+      })() : Promise.resolve(0),
   ])
   if (seat.error) return { ok: false, error: `the destination seat could not be read: ${seat.error.message}` }
   if (la === null || bba === null || escrow === null || sponsor === null) return { ok: false, error: "the deal's agreements, settlement party or sponsorship could not be read" }
@@ -1519,7 +1542,26 @@ export async function openDealMobilityCase(svc: any, input: { actor: DealMobilit
   const { data: inv, error: invErr } = await svc.from("brokerage_transfer_requests").select("id").eq("target_brokerage_id", target.row.id).eq("source_brokerage_id", src).eq("subject_user_id", subjectUserId).in("status", [...OPEN_TRANSFER_STATUSES]).limit(1)
   if (invErr) return { ok: false, error: `Could not check for the destination's invitation: ${invErr.message}` }
   const invitationId = ((inv ?? []) as Array<{ id: string }>)[0]?.id ?? null
-  if (!invitationId) return { ok: false, error: `${target.row.name ?? "That brokerage"} has not invited this agent: a deal can only follow an agent to a brokerage that has an open transfer request for them. Nothing was recorded and that brokerage was not contacted.` }
+  // PROOF (b) (integrator's ruling, third follow-up): the destination's ordinary USER INVITATION of this person — a user_invitations
+  // row in the destination for the departing agent's OWN email on file (read from their users row in THIS tenant, never from the
+  // caller's input; trimmed, case-insensitive), pending and unexpired or accepted with its user. Revoked / expired / failed, another
+  // brokerage's or another email's invitation is not proof. A refused read refuses (fail closed) and says so.
+  let userInvitation: { kind: "user_invitation"; id: string; status: string; read_at: string } | null = null
+  if (!invitationId) {
+    const { data: who, error: whoErr } = await svc.from("users").select("email").eq("id", subjectUserId).eq("brokerage_id", src).maybeSingle()
+    if (whoErr) return { ok: false, error: `Could not read the departing agent's email on file (${whoErr.message}) — the case was not opened and that brokerage was not contacted.` }
+    const onFile = String((who as { email?: string | null } | null)?.email ?? "").trim().toLowerCase()
+    if (onFile) {
+      const { data: invs, error: uiErr } = await svc.from("user_invitations").select(UI_COLS).eq("brokerage_id", target.row.id).ilike("email", `%${onFile}%`).in("status", [...DESTINATION_INVITATION_PROOF_STATUSES])
+      if (uiErr) return { ok: false, error: `Could not read the destination's invitations (${uiErr.message}) — nothing was recorded and that brokerage was not contacted.` }
+      const nowMs = Date.parse(nowIso(deps))
+      // the ilike above only NARROWS (a padded or differently-cased stored email still matches; _ and % are wildcards to it):
+      // the exact (trimmed, lower-cased) comparison is made here
+      const hit = ((invs ?? []) as UserInvitationRow[]).find((r) => r.brokerage_id === target.row!.id && String(r.email ?? "").trim().toLowerCase() === onFile && isDestinationInvitationProof(r, nowMs))
+      if (hit) userInvitation = { kind: "user_invitation", id: hit.id, status: hit.status, read_at: nowIso(deps) }
+    }
+  }
+  if (!invitationId && !userInvitation) return { ok: false, error: `${target.row.name ?? "That brokerage"} has not invited this agent: a deal can only follow an agent to a brokerage that has an open transfer request for them or has invited them to join. Nothing was recorded and that brokerage was not contacted.` }
   const { data: existing, error: exErr } = await svc.from(MOBILITY_TABLE).select("id, status").eq("source_transaction_id", d.id).in("status", [...MOBILITY_OPEN]).limit(1)
   if (exErr) return { ok: false, error: `Could not check for an open case: ${exErr.message}` }
   if ((existing ?? []).length) return { ok: false, error: `This deal already has a ${(existing as Array<{ status: string }>)[0].status} mobility case — one case per deal.` }
@@ -1532,7 +1574,7 @@ export async function openDealMobilityCase(svc: any, input: { actor: DealMobilit
     const { data: ins, error: insErr } = await svc.from(MOBILITY_TABLE).insert({
       brokerage_id: src, source_brokerage_id: src, target_brokerage_id: targetRow.id, subject_user_id: subjectUserId,
       source_transaction_id: d.id, source_agent_id: subjectAgent.id, target_transaction_id: null, transfer_request_id: invitationId,
-      status: "open", decision: "held_for_approval", facts: null, attestations: {}, client_authorization: null, reasons: [], referrals: [], lineage: null, notices: null,
+      status: "open", decision: "held_for_approval", facts: userInvitation ? { destination_invitation: userInvitation } : null, attestations: {}, client_authorization: null, reasons: [], referrals: [], lineage: null, notices: null,
       created_by_user_id: input.actor.userId, created_at: at, updated_at: at, executed_at: null,
     }).select("*").single()
     if (insErr || !ins) return { ok: false as const, error: `The case was not recorded: ${insErr?.message ?? "no row"}` }
@@ -1604,7 +1646,7 @@ export async function evaluateDealMobility(svc: any, c: DealMobilityCaseRow, act
   if (actor.brokerageId !== c.source_brokerage_id && actor.brokerageId !== c.target_brokerage_id) return { ok: false, error: "That case belongs to other brokerages." }
   if (c.status === "executed" || c.status === "retained") return { ok: true, case: c, decision: { decision: c.decision, reasons: c.reasons ?? [], owner: "deal_coordinator", referrals: c.referrals ?? [] } }
   if (c.status === "reconcile_required") return { ok: false, error: "This case needs reconciling by support before anything else happens to it." }
-  const g = await gatherMobilityFacts(svc, c)
+  const g = await gatherMobilityFacts(svc, c, Date.parse(nowIso(deps)))
   if (!g.ok) return { ok: false, error: `The case is held: ${g.error}.` }
   const dec = decideOpenDealMobility(g.facts)
   const at = nowIso(deps)
@@ -1618,8 +1660,10 @@ export async function evaluateDealMobility(svc: any, c: DealMobilityCaseRow, act
       if (!w.ok) return { ok: false, error: `The case was not retained: the destination's copy of the contract could not be withdrawn (${w.error}).` }
       staged_evidence = { ...staged_evidence, withdrawn_at: at, withdrawn: w.removed }
     }
-    const holds = (c.facts as Record<string, unknown> | null)?.gate_holds   // the execution key's hold epoch survives a re-decided hold
-    const { data: up, error } = await svc.from(MOBILITY_TABLE).update({ status, decision: dec.decision, reasons: dec.reasons, referrals: dec.referrals, facts: holds !== undefined ? { ...factSnapshot, gate_holds: holds } : factSnapshot, staged_evidence, updated_at: at }).eq("id", c.id).in("status", [...MOBILITY_UNDECIDED]).select("*")
+    // the case's OWN recorded keys survive a re-decided hold: the execution key's hold epoch and the invitation proof it opened on
+    const prior = (c.facts ?? {}) as Record<string, unknown>
+    const kept = Object.fromEntries((["gate_holds", "destination_invitation"] as const).filter((k) => prior[k] !== undefined).map((k) => [k, prior[k]]))
+    const { data: up, error } = await svc.from(MOBILITY_TABLE).update({ status, decision: dec.decision, reasons: dec.reasons, referrals: dec.referrals, facts: { ...factSnapshot, ...kept }, staged_evidence, updated_at: at }).eq("id", c.id).in("status", [...MOBILITY_UNDECIDED]).select("*")
     if (error) return { ok: false, error: `The decision was not recorded: ${error.message}` }
     if ((up ?? []).length !== 1) return { ok: false, error: "The case changed underneath you." }
     return { ok: true, case: (up as DealMobilityCaseRow[])[0], decision: dec }
