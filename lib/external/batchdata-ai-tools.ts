@@ -26,11 +26,19 @@
  * this into its tool registry gets nothing extra when BatchData is unconfigured,
  * never a tool that errors on every call.
  *
- * METERING: every tool call is recorded into the vendor cost ledger
- * (lib/vendor-governance/meter-vendor.ts::meterVendorSpend), usageType
- * `mcp_<tool name>` per tool — mirrors the existing batchdata usageType conventions
- * (property_lookup_hydrate, active_listing_discovery, investor_buybox_match, …) in
- * lib/kernel/listings-batchdata-feed.ts / app/api/webhooks/batchdata-smart-search.
+ * WAVE 158 (lane 158D) — REGISTRY-GATED. The surface is built only while the registry row
+ * `batchdata:copilot_tools` (lib/agentic-os/connector-registry.ts) derives `activated`. It does
+ * NOT today: the row is SUSPENDED by the License (BatchData ToS §32 / §6.25 forbid feeding its data
+ * to a hosted AI or agent without written approval), so this returns `{}` BEFORE discovery — zero
+ * calls, zero tools. When the owner records the written approval (PROVIDER_CONTRACTED_RIGHTS) and
+ * the hold is lifted, only tools on the row's allowlist are built; any other discovered tool is a
+ * PROPOSAL (proposeDiscoveredTool), never a callable tool.
+ *
+ * METERING: every call walks governProviderToolCall — grant (the session tenant + the row's scopes),
+ * the row's per-call ceiling refused BEFORE the call, an idempotency key per tool call, an
+ * action-ledger receipt with cost, the spend booked on vendor_usage_tracking on success (usageType
+ * `mcp_<tool name>`), a timeout settled outcome_unknown and never re-sent, and the result handed
+ * back as untrusted data with every key redacted.
  * TENANT: brokerageId/userId come from the CALLER's already-resolved session context
  * (CLAUDE.md §4 — never a request body), passed in as `ctx`.
  */
@@ -39,7 +47,11 @@ import { isBatchDataPropertyLookupTool } from "@/lib/ai-isa/persona-tool-policy"
 import { tool, jsonSchema, type Tool } from "ai"
 import { listBatchDataMcpTools, callBatchDataMcp } from "@/lib/external/batchdata-mcp"
 import { batchDataTokenConfigured } from "@/lib/external/batchdata-tokens"
-import { meterVendorSpend } from "@/lib/vendor-governance/meter-vendor"
+// Wave 158 (lane 158D): the registry row decides whether this surface exists at all, and every call walks the ONE governed door
+// (lib/ai-isa/property-lookup-rail.ts governProviderToolCall — loaded on call, the rail imports this file's price constant).
+// The direct fire-and-forget spend booking that stood here moved INTO that door: it books through the paid-egress door
+// (budget → action-ledger receipt → call → spend on success, one idempotency key) — survivor lib/vendor-governance/paid-egress.ts.
+import { providerOperation, connectionState, type CopilotRegistryProof } from "@/lib/agentic-os/connector-registry"
 
 export interface BatchDataAiToolsContext {
   brokerageId: string
@@ -88,10 +100,18 @@ async function discoverTools() {
  * Returns `{}` when BatchData's MCP is not configured for this deployment, or when
  * the account's server currently exposes no tools (discovery failure with no cached
  * catalogue). Every returned tool is keyed `batchdata_<mcp tool name>` so it never
- * collides with an existing agent-tool name, and its `execute` meters its own spend
- * before returning — the caller's tool registry needs no BatchData-specific glue.
+ * collides with an existing agent-tool name, and its `execute` walks the governed call
+ * — the caller's tool registry needs no BatchData-specific glue.
+ *
+ * Wave 158: returns `{}` BEFORE any discovery unless the registry row is `activated` (today it is
+ * SUSPENDED — see the header), and builds only the row's allowlisted tools.
  */
-export async function batchDataMcpTools(ctx: BatchDataAiToolsContext): Promise<Record<string, Tool>> {
+const BATCHDATA_COPILOT_OPERATION = "batchdata:copilot_tools"
+
+export async function batchDataMcpTools(ctx: BatchDataAiToolsContext, proof?: CopilotRegistryProof): Promise<Record<string, Tool>> {
+  // `proof` is a guard's seam (fixture rows / activations); every production caller passes nothing.
+  const op = providerOperation(BATCHDATA_COPILOT_OPERATION, proof?.operations)
+  if (!op || connectionState(op, proof?.activations).state !== "activated") return {} // suspended / proposed / verified: zero calls, zero tools
   if (!batchDataTokenConfigured("mcp")) return {} // presence only; each tool call asks the one rule (callBatchDataMcp)
   if (!ctx.brokerageId) return {} // §4: never build a tenant-less tool surface
 
@@ -100,6 +120,7 @@ export async function batchDataMcpTools(ctx: BatchDataAiToolsContext): Promise<R
 
   const registry: Record<string, Tool> = {}
   for (const t of catalogue) {
+    if (!(op.mcpTools ?? []).includes(t.name)) continue // not on the row's allowlist — a proposal, never a tool
     // Wave 92 (lane 92B2): a BatchData PROPERTY-LOOKUP tool (lookup_property, comparable_property_*,
     // verify_address, geocode_*) is never built for an agent — the survivor is the ONE RentCast
     // client through lib/ai-isa/property-lookup-tools.ts::buildLookupPropertyFactsTool (the staff
@@ -109,21 +130,13 @@ export async function batchDataMcpTools(ctx: BatchDataAiToolsContext): Promise<R
     registry[`batchdata_${t.name}`] = tool({
       description: t.description || `BatchData MCP tool: ${t.name}`,
       inputSchema: jsonSchema(t.inputSchema as any),
-      execute: async (args: Record<string, unknown>) => {
-        const result = await callBatchDataMcp(t.name, args ?? {})
-        // Never let metering failure mask the tool's own result — fire-and-forget,
-        // same posture as every other meterVendorSpend call site in this repo.
-        void meterVendorSpend({
-          vendorName: "batchdata",
-          usageType: `mcp_${t.name}`,
-          cost: MCP_TOOL_CALL_COST_USD,
-          brokerageId: ctx.brokerageId,
-          systemSource: "ai_agent_tool",
-          metadata: { userId: ctx.userId ?? null, mcpTool: t.name },
-        }).catch(() => null)
-
-        if (!result.ok) return { success: false, error: result.error ?? "BatchData MCP call failed" }
-        return { success: true, data: result.data }
+      execute: async (args: Record<string, unknown>, options?: { toolCallId?: string }) => {
+        const { runGovernedCopilotTool } = await import("@/lib/ai-isa/property-lookup-rail")
+        return runGovernedCopilotTool({
+          operationId: BATCHDATA_COPILOT_OPERATION, brokerageId: ctx.brokerageId, userId: ctx.userId ?? null,
+          tool: t.name, args, toolCallId: options?.toolCallId ?? null, unitUsd: MCP_TOOL_CALL_COST_USD, proof,
+          transport: (name, a) => callBatchDataMcp(name, a),
+        })
       },
     })
   }
