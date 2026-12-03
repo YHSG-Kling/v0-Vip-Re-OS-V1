@@ -61,7 +61,11 @@ export async function listMovementSignalsAction(opts: { openOnly?: boolean } = {
     const { EXISTING_CONTACT_CHANGE_DOORS } = await import("@/lib/intent/movement-signals")
     const { KNOWN_DEADLINE_KINDS } = await import("@/lib/intent/moving-moments")
     const changeDoors = Object.entries(EXISTING_CONTACT_CHANGE_DOORS).map(([kind, d]) => ({ kind, sourceKey: d.sourceKey, what: d.what }))
-    return { success: true as const, records: recs.records, sources: fresh.sources, freshnessNote: fresh.error, verifications, verificationNote: datasets.error, verificationPolicy, changeDoors, deadlineKinds: [...KNOWN_DEADLINE_KINDS] }
+    // 158B follow-up: the community sources that need a recorded authorization, and their state (PENDING OWNER until one is on file).
+    const { loadSourceAuthorizations, sourceAuthorizationStates } = await import("@/lib/intent/movement-signals")
+    const rights = await loadSourceAuthorizations(svc as never, seat.brokerageId)
+    const sourceRights = sourceAuthorizationStates(rights.authorizations, new Date())
+    return { success: true as const, records: recs.records, sources: fresh.sources, freshnessNote: fresh.error, verifications, verificationNote: datasets.error, verificationPolicy, changeDoors, deadlineKinds: [...KNOWN_DEADLINE_KINDS], sourceRights, sourceRightsNote: rights.error }
   } catch (err) {
     return { success: false as const, error: err instanceof Error ? err.message : "Failed to load movement signals" }
   }
@@ -124,5 +128,72 @@ export async function recordStatedDateAction(input: { contactId: string; kind: s
     return { success: true as const, status: r.status, window: r.evaluation?.status === "decided" ? (r.evaluation.decision?.action ?? null) : null, reason: r.reason }
   } catch (err) {
     return { success: false as const, error: err instanceof Error ? err.message : "Failed to record the date" }
+  }
+}
+
+// ── WAVE 158 (158B follow-up): THE SOURCE-AUTHORIZATION DOORS ───────────────────────────────────────────────────────────────────
+// Only a person recording from their own SESSION: the tenant roster (resolveTenantAdmin — lib/auth/resolve-user-role.ts) or
+// platform staff (users.platform_role, lib/platform/platform-staff-roster.ts). Never an AI, a cron, a manager or an agent seat. A
+// read-only impersonation records nothing; a full impersonation is attributed to the REAL staff actor behind it.
+
+async function sourceRightsActor(): Promise<{ ok: true; brokerageId: string; actor: { kind: "session_user"; userId: string; seat: string; tenantAdmin: boolean; platformStaff: boolean } } | { ok: false; error: string }> {
+  const { getAgentContext } = await import("@/lib/identity/get-agent-context")
+  const ctx = await getAgentContext()
+  if (!ctx.isAuthenticated || !ctx.brokerageId || !ctx.userId) return { ok: false, error: "Not authenticated" }
+  if (ctx.isImpersonating && ctx.impersonationMode !== "full") return { ok: false, error: "A read-only impersonation records nothing." }
+  const realUserId = ctx.isImpersonating ? (ctx.impersonatorUserId ?? null) : ctx.userId
+  if (!realUserId) return { ok: false, error: "The acting person could not be resolved — nothing recorded (fail closed)." }
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const { isPlatformStaffRole } = await import("@/lib/platform/platform-staff-roster")
+  const { data: me, error } = await createServiceClient().from("users").select("platform_role").eq("id", realUserId).maybeSingle()
+  if (error) return { ok: false, error: `Your seat could not be read (${error.message}) — nothing recorded.` }
+  const platformStaff = isPlatformStaffRole((me as { platform_role?: string | null } | null)?.platform_role ?? null)
+  let tenantAdmin = false
+  if (!ctx.isImpersonating) {
+    const { createClient } = await import("@/lib/supabase/server")
+    const { resolveTenantAdmin } = await import("@/lib/auth/resolve-user-role")
+    const r = await resolveTenantAdmin(await createClient(), ctx.userId, { user_type: ctx.userType, brokerage_id: ctx.brokerageId })
+    tenantAdmin = r.ok && r.isTenantAdmin
+  }
+  if (!tenantAdmin && !platformStaff) return { ok: false, error: "Source authorizations are recorded by the brokerage's admins or platform staff." }
+  return { ok: true, brokerageId: ctx.brokerageId, actor: { kind: "session_user", userId: realUserId, seat: platformStaff ? "platform_staff" : String(ctx.userType), tenantAdmin, platformStaff } }
+}
+
+/** A tenant admin / platform staff member records ONE source authorization (public visibility proven logged out, a basis, a reference). */
+export async function recordSourceAuthorizationAction(input: { sourceKey: string; scope: string; basis: string; reference: string; visibility: string; visibilityCheckedAt: string; audienceLabel?: string | null }) {
+  try {
+    // The lead-desk door first (this file's ONE seat gate), then the narrower rule: the roster or platform staff, from the session.
+    const seat = await leadDeskSeat()
+    if (!seat.ok) return { success: false as const, error: seat.error }
+    const who = await sourceRightsActor()
+    if (!who.ok) return { success: false as const, error: who.error }
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const { recordSourceAuthorization } = await import("@/lib/intent/movement-signals")
+    const r = await recordSourceAuthorization(createServiceClient() as never, { brokerageId: who.brokerageId, actor: who.actor, input: input as never })
+    if (r.status !== "recorded") return { success: false as const, error: r.reason }
+    revalidatePath("/dashboard/intelligence/movement-signals")
+    return { success: true as const, id: r.authorization.id }
+  } catch (err) {
+    return { success: false as const, error: err instanceof Error ? err.message : "Failed to record the authorization" }
+  }
+}
+
+/** Revoke ONE authorization (with its reason) — what the source produced is withdrawn through the corrective control. */
+export async function revokeSourceAuthorizationAction(authorizationId: string, reason: string) {
+  try {
+    if (!UUID.test(String(authorizationId ?? ""))) return { success: false as const, error: "Invalid authorization id" }
+    // The lead-desk door first (this file's ONE seat gate), then the narrower rule: the roster or platform staff, from the session.
+    const seat = await leadDeskSeat()
+    if (!seat.ok) return { success: false as const, error: seat.error }
+    const who = await sourceRightsActor()
+    if (!who.ok) return { success: false as const, error: who.error }
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const { revokeSourceAuthorization } = await import("@/lib/intent/movement-signals")
+    const r = await revokeSourceAuthorization(createServiceClient() as never, { brokerageId: who.brokerageId, actor: who.actor, authorizationId, reason })
+    if (r.status !== "revoked") return { success: false as const, error: r.reason }
+    revalidatePath("/dashboard/intelligence/movement-signals")
+    return { success: true as const, rawDataRemoved: r.withdrawal.rawDataRemoved ?? 0, promotedNotWithdrawn: r.withdrawal.promotedNotWithdrawn ?? 0, errors: r.withdrawal.errors }
+  } catch (err) {
+    return { success: false as const, error: err instanceof Error ? err.message : "Failed to revoke the authorization" }
   }
 }

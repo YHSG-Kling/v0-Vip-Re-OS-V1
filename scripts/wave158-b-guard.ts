@@ -10,8 +10,13 @@
  *        (lib/acquisition-plays/public-request.ts runPublicRequestPlay, the promotion path's entry).
  *   T33  a PCS person signal comes only from the person's own disclosure — never household demographics, a job or a rank; private
  *        orders are never claimed; a protected audience is refused by THE classifier (lib/lead-governance/protected-class-signals.ts).
- *   T34  closed / login-gated groups are a typed refusal in code with ZERO provider calls (negative canary), and the agent override
- *        tunes source quality only.
+ *   T34  (158B follow-up) THE SOURCE-RIGHTS GATE — the rule is RIGHTS, not a platform name: lib/intent/movement-source-registry.ts
+ *        sourceRightsDecision over a recorded authorization (who, when, basis) and the visibility proven logged out. Public + authorized
+ *        → collected and booked; public + unauthorized / closed (even with an authorization on file) / login-gated / unknown → a typed
+ *        refusal with ZERO provider calls; an agent seat or a model can never record one; a protected audience is refused by THE
+ *        classifier; a revoked authorization withdraws what it produced. The agent override tunes source quality only.
+ *   T35  (158B follow-up) the permit cron drives the three seams: recordPropertySignals, the withdrawal of a superseded (revoked)
+ *        permit's derived signals, and the scheduled permit-trend topic.
  *   Extra canaries: false parcel match, duplicate person, stale bulletin, paper record with no identity, no marketing consent,
  *   source revoked.
  *
@@ -135,6 +140,12 @@ async function t31() {
   const matched = ps.matchPermitsToLeads([{ original_address1: "1234 north lamar boulevard apt 2", permit_number: "P-1", description: "Kitchen remodel" }], [{ id: "lead-a", address: "1234 N Lamar Blvd" }, { id: "lead-b", address: "1234 N Lamar Blvd" }])
   check("T31 the address join is unchanged (2 matches — scripts/external-signal-lanes-simulator.ts's contract) and each match states its link", matched.matches.length === 2 && matched.matches.every((m: any) => m.link?.method === "unit_permit_person_without_unit" && m.link.confidence < ps.PERSON_PROPERTY_LINK_THRESHOLD), matched.matches.map((m: any) => m.link))
 
+  // (follow-up) A permit the issuing authority now publishes as withdrawn at a HELD address surfaces its id for the withdrawal.
+  G.__B.permitRows = [{ permit_number: "P-158-001", issue_date: issued(5), original_address1: "100 MAIN ST", description: "Kitchen remodel", status_current: "Permit Withdrawn" }]
+  const rw = await quiet(() => ps.ingestPermitSignals({ supabase: permitDb([{ id: C_HOME, address: "100 Main St" }]), brokerageId: B1, territories, sinceIso, coverage: covered }))
+  check("T31 NEGATIVE (follow-up) a withdrawn permit at a held address is never a match AND its id is surfaced for the withdrawal (supersededPermitIds)", rw.signalsWritten === 0 && rw.skippedSuperseded === 1 && Array.isArray(rw.supersededPermitIds) && rw.supersededPermitIds.includes("P-158-001"), { written: rw.signalsWritten, ids: rw.supersededPermitIds })
+  check("T31 POSITIVE CONTROL an Issued permit surfaces NO superseded id", Array.isArray(r1.supersededPermitIds) && r1.supersededPermitIds.length === 0, r1.supersededPermitIds)
+
   // CANARY · duplicate person — two records of one household at one address: the person lane files each once, the property lane once.
   G.__B.permitRows = [{ permit_number: "P-158-003", issue_date: issued(4), original_address1: "77 ELM ST", description: "Deck addition", status_current: "Issued" }]
   const db3 = permitDb([{ id: C_HOME, address: "77 Elm St" }, { id: C_DUP, address: "77 Elm St" }])
@@ -158,7 +169,7 @@ async function t31() {
   check("T31 the ONE classifier exists (classifyEvidenceSignal)", fn(mv, "classifyEvidenceSignal"))
   if (!fn(mv, "classifyEvidenceSignal")) return
   const link = { subject: { type: "contact", id: C_HOME }, method: "exact_address_single_structure", confidence: 0.85, threshold: 0.85 }
-  const permitObs = (o: Record<string, unknown> = {}) => ({ brokerageId: B1, sourceKind: "permit_record", sourceKey: "pr_permit_activity", reference: "P-158-001", access: "public", rights: "public_record", observedAt: iso(3), address: "100 Main St", addressKey: "100 MAIN ST", personLink: link, marketingConsent: "granted", capturedBy: "automation", ...o })
+  const permitObs = (o: Record<string, unknown> = {}) => ({ brokerageId: B1, sourceKind: "permit_record", sourceKey: "pr_permit_activity", reference: "P-158-001", sourceAccess: "public", rights: "public_record", observedAt: iso(3), address: "100 Main St", addressKey: "100 MAIN ST", personLink: link, marketingConsent: "granted", capturedBy: "automation", ...o })
   const c1 = mv.classifyEvidenceSignal(permitObs(), NOW)
   check("T31 POSITIVE a linked permit with consent → person_signal, referred as the PROPERTY-PREP GUIDE to listing_concierge on seller_signal_education_routing, sends:false", c1.scope === "person_signal" && c1.referral?.behaviour === "property_prep_guide" && c1.referral?.manager === "listing_concierge" && c1.referral?.collabDomain === "seller_signal_education_routing" && c1.referral?.sends === false, c1)
   const MOVE_CLAIM = /\byou(?:'re| are) (?:moving|selling|relocating)\b|\bmoving soon\b|\bready to sell\b|\blist(?:ing)? your home\b/i
@@ -186,6 +197,14 @@ async function t31() {
   check("T31 POSITIVE the real publishManagerSignal files ONE cross_manager_referral data_steward → listing_concierge with the collab domain and sends:false", ref.status === "referred" && sig?.signal_type === "cross_manager_referral" && sig?.from_manager === "data_steward" && sig?.to_manager === "listing_concierge" && sig?.payload?.collab_domain === "seller_signal_education_routing" && sig?.payload?.sends === false, { ref, sig })
   const none = await quiet(() => mv.referEvidenceSignal(sigDb, permitObs({ marketingConsent: "not_granted" }), c2, {}))
   check("T31 NEGATIVE no consent → nothing referred (no second manager_signals row)", none.status === "nothing_to_refer" && (sigDb.tables.manager_signals ?? []).length === 1, none)
+  for (const r of sigDb.tables.manager_signals ?? []) r.created_at = r.created_at ?? NOW.toISOString()
+  const again = await quiet(() => mv.referEvidenceSignal(sigDb, permitObs(), c1, {}))
+  check("T31 NEGATIVE (follow-up) the SAME evidence → the same manager → the same person a second time is DEDUPED by raiseReferralDeduped (no second row)", again.status === "nothing_to_refer" && /renag window/.test(again.detail) && (sigDb.tables.manager_signals ?? []).length === 1, again)
+  const other = await quiet(() => mv.referEvidenceSignal(sigDb, permitObs({ reference: "P-158-009" }), mv.classifyEvidenceSignal(permitObs({ reference: "P-158-009" }), NOW), {}))
+  check("T31 POSITIVE CONTROL a DIFFERENT permit for the same person is not swallowed by the dedupe (a second row)", other.status === "referred" && (sigDb.tables.manager_signals ?? []).length === 2, other)
+  const mvSrc = code("lib/intent/movement-signals.ts")
+  const referBody = mvSrc.slice(mvSrc.indexOf("export async function referEvidenceSignal("), mvSrc.indexOf("export function permitTrendObservation("))
+  check("T31 the referral goes through THE canonical raise (raiseReferralDeduped), never a bare publishManagerSignal", /raiseReferralDeduped/.test(referBody) && !/publishManagerSignal\s*\(/.test(referBody), referBody.slice(0, 120))
 
   // The property record on the C9 store, and the corrective controls.
   const store = memSupabase({ movement_signals: [], motivated_seller_signals: [], orchestrator_tasks: [], agent_action_ledger: [] } as never, { uuidIds: true } as never)
@@ -231,7 +250,7 @@ async function t32() {
   const p = st.readPublicStatement(MIL_POST)
   check("T32 POSITIVE CONTROL a service member's own words ('We PCS to Pensacola in June…') still read as a first-person military move", p.firstPerson === true && p.statesHousingNeed === true && p.needKinds.includes("military_move"), p.needKinds)
   if (!fn(mv, "classifyEvidenceSignal")) { check("T32 the ONE classifier exists (classifyEvidenceSignal)", false); return }
-  const bObs = (o: Record<string, unknown> = {}) => ({ brokerageId: B1, sourceKind: "base_bulletin", reference: "https://www.example.mil/news/pcs-season", sourceUrl: "https://www.example.mil/news/pcs-season", access: "public", rights: "public_read", text: BULLETIN, observedAt: iso(2), publishedAt: iso(3), area: "Pensacola", territoryKey: "city:pensacola", marketingConsent: "not_applicable", capturedBy: "automation", ...o })
+  const bObs = (o: Record<string, unknown> = {}) => ({ brokerageId: B1, sourceKind: "base_bulletin", reference: "https://www.example.mil/news/pcs-season", sourceUrl: "https://www.example.mil/news/pcs-season", sourceAccess: "public", rights: "public_read", text: BULLETIN, observedAt: iso(2), publishedAt: iso(3), area: "Pensacola", territoryKey: "city:pensacola", marketingConsent: "not_applicable", capturedBy: "automation", ...o })
   const c = mv.classifyEvidenceSignal(bObs(), NOW)
   check("T32 POSITIVE a bulletin → market_or_topic_signal, topic pool, a local relocation explainer referred to campaign_orchestrator through the topic intake", c.scope === "market_or_topic_signal" && c.disposition === "topic_pool" && c.referral?.behaviour === "relocation_explainer" && c.referral?.manager === "campaign_orchestrator" && c.referral?.via === "topic_intake", c)
   const cl = mv.classifyEvidenceSignal(bObs({ personLink: { subject: { type: "contact", id: C_HOME }, method: "household_military_flag", confidence: 0.99, threshold: 0.85 } }), NOW)
@@ -292,7 +311,7 @@ async function t33() {
   const own = ["We PCS to Pensacola in June and are looking to buy a house near the base.", "I'm getting stationed at Eglin next spring and need to sell my house in Norfolk.", "We are PCSing to Pensacola this summer."]
   for (const t of own) check(`T33 POSITIVE CONTROL the person's own move still reads: "${t.slice(0, 48)}…"`, st.readPublicStatement(t).needKinds.includes("military_move"))
   if (!fn(mv, "classifyEvidenceSignal")) { check("T33 the ONE classifier exists (classifyEvidenceSignal)", false); return }
-  const post = (o: Record<string, unknown> = {}) => ({ brokerageId: B1, sourceKind: "public_post", reference: "https://www.reddit.com/r/navy/comments/m1/pcs/", sourceUrl: "https://www.reddit.com/r/navy/comments/m1/pcs/", access: "public", rights: "public_read", text: own[0], observedAt: iso(1), publishedAt: iso(2), author: { handle: "u/navyfam" }, marketingConsent: "unknown", capturedBy: "automation", ...o })
+  const post = (o: Record<string, unknown> = {}) => ({ brokerageId: B1, sourceKind: "public_post", reference: "https://www.reddit.com/r/navy/comments/m1/pcs/", sourceUrl: "https://www.reddit.com/r/navy/comments/m1/pcs/", sourceAccess: "public", rights: "public_read", text: own[0], observedAt: iso(1), publishedAt: iso(2), author: { handle: "u/navyfam" }, marketingConsent: "unknown", capturedBy: "automation", ...o })
   const q = mv.classifyEvidenceSignal(post(), NOW)
   check("T33 POSITIVE a first-person statement with exact attribution (quote, source, timestamp, author) → person_signal on the PROMOTION PATH (never straight to a contact)", q.scope === "person_signal" && q.disposition === "promotion_path" && q.referral?.via === "promotion_path" && q.referral?.manager === "ai_isa" && !!q.envelope?.provenance?.quote, q)
   const d = mv.classifyEvidenceSignal(post({ text: demo[0] }), NOW)
@@ -301,7 +320,7 @@ async function t33() {
   check("T33 NEGATIVE the same words without the author's identity → RawData (attribution incomplete)", na.disposition === "raw_data_hold" && na.reasonCode === "attribution_incomplete", na.reasonCode)
   const old = mv.classifyEvidenceSignal(post({ observedAt: iso(140), publishedAt: iso(140) }), NOW)
   check("T33 NEGATIVE a 140-day-old statement → RawData (stale)", old.disposition === "raw_data_hold" && old.reasonCode === "stale_statement", old.reasonCode)
-  const portal = mv.classifyEvidenceSignal(post({ sourceKind: "portal_message", access: "first_party", rights: "first_party", author: null, sourceUrl: null, personLink: { subject: { type: "contact", id: C_HOME }, method: "the person's own portal session", confidence: 1, threshold: 0.85 } }), NOW)
+  const portal = mv.classifyEvidenceSignal(post({ sourceKind: "portal_message", sourceAccess: "first_party", rights: "first_party", author: null, sourceUrl: null, personLink: { subject: { type: "contact", id: C_HOME }, method: "the person's own portal session", confidence: 1, threshold: 0.85 } }), NOW)
   check("T33 POSITIVE the person's own portal words (a contact the tenant holds) → person_existing, referred to ai_isa on a declared edge", portal.disposition === "person_existing" && portal.referral?.manager === "ai_isa" && portal.referral?.collabDomain === "public_records_seller_signals", portal)
   const q2 = mv.classifyEvidenceSignal(post({ text: "Anyone know which neighborhoods are good for a PCS move near NAS Pensacola?", author: null }), NOW)
   check("T33 POSITIVE a public PCS question with no first-person need → the local relocation explainer (topic), never a lead", q2.scope === "market_or_topic_signal" && q2.referral?.behaviour === "relocation_explainer", q2.reasonCode)
@@ -314,38 +333,134 @@ async function t33() {
   check("T33 POSITIVE CONTROL a neutral audience ('first-time-buyers') is not refused — THE classifier is unchanged, not widened into a blanket", pc.protectedClassSegmentationIn({ tags: ["first-time-buyers"] }).length === 0 && pc.protectedClassSegmentationIn({ tags: ["military-families"] }).length > 0)
 }
 
-// ══ T34 — CLOSED GROUPS: TYPED REFUSAL, ZERO CALLS · THE AGENT OVERRIDE ═══════════════════════════════════════════════════
+// ══ T34 — THE SOURCE-RIGHTS GATE (158B follow-up) · THE AGENT OVERRIDE ═══════════════════════════════════════════════════
+const AUTH_ID = "00000000-0000-4000-8000-0000000a0001"
+const GROUP = "https://www.facebook.com/groups/pensacolahomes"
+const authFor = (o: Record<string, unknown> = {}) => ({ id: AUTH_ID, sourceKey: "facebook_group", scope: "facebook.com/groups/pensacolahomes", basis: "group_admin_written_permission", reference: "admin email of 2026-11-30, filed", visibility: "public_logged_out", visibilityCheckedAt: iso(2), audienceLabel: "Pensacola Homes For Sale", recordedBy: { userId: "u-admin", seat: "broker", via: "session" }, recordedAt: iso(2), revokedAt: null, ...o })
 async function t34() {
-  section("T34 closed / login-gated groups are a typed refusal in code (negative canary, zero provider calls)")
+  section("T34 the source-rights gate: RIGHTS, not a platform name (zero provider calls on every refusal)")
+  const rg = await load("lib/intent/movement-source-registry.ts")
   const ss = await load("lib/lead-pipeline/social-sourcer.ts")
+  const mv = await load("lib/intent/movement-signals.ts")
   const market = { city: "Pensacola", state: "FL" }
+  check("T34 the ONE typed decision exists (sourceRightsDecision / sourceAuthorizationProblem / SOURCE_AUTHORIZATION_REQUIRED)", fn(rg, "sourceRightsDecision") && fn(rg, "sourceAuthorizationProblem") && !!rg.SOURCE_AUTHORIZATION_REQUIRED)
+  // No early return: at a tree without the gate every control below runs against what IS there (and goes red on its own terms).
+  const dec = (x: any): any => fn(rg, "sourceRightsDecision") ? rg.sourceRightsDecision(x) : { allowed: undefined, code: "ABSENT" }
+  const prob = (i: any, actor: any, now: Date): any => fn(rg, "sourceAuthorizationProblem") ? rg.sourceAuthorizationProblem(i, actor, now) : undefined
+  const PROOF_DAYS = typeof rg.SOURCE_VISIBILITY_PROOF_DAYS === "number" ? rg.SOURCE_VISIBILITY_PROOF_DAYS : 30
+  const fbRun = async (rights: any) => { G.__B.apify = 0; const r = await quiet(() => ss.sourceFacebook(GROUP, ["moving"], market, rights)); return { r, calls: G.__B.apify } }
+
+  // 1 · public + authorized → collected (one provider call), stamped, costed for the caller to book.
+  const ok = await fbRun({ authorizations: [authFor()], now: NOW })
+  check("T34 POSITIVE public (proven logged out) + authorized → collected: ONE provider call, records stamped with the authorization, a cost to book", ok.calls === 1 && !ok.r?.refused && ok.r?.records?.length > 0 && ok.r.records.every((x: any) => x.rawPayload?.source_authorization_id === AUTH_ID) && ok.r.cost > 0 && ok.r.authorizationId === AUTH_ID, { calls: ok.calls, refused: ok.r?.refused, n: ok.r?.records?.length, cost: ok.r?.cost })
+  const action = code("app/actions/scrape-social-media.ts")
+  const fbLoop = action.slice(action.indexOf("sourceFacebook("), action.indexOf("sourceFacebook(") + 6000)
+  check("T34 POSITIVE …and the admin action BOOKS the allowed read (bookScrapeRemainder, usage 'facebook_group_scrape') after the gate", action.includes("sourceFacebook(") && /bookScrapeRemainder\(/.test(fbLoop) && /facebook_group_scrape/.test(fbLoop))
+  // 2 · public + NOT authorized → refused, zero calls.
+  const none = await fbRun({ authorizations: [], now: NOW })
+  check("T34 NEGATIVE public + NO authorization → refused no_authorization_recorded, 0 records, 0 cost, ZERO provider calls, PENDING OWNER said", none.r?.refused === "no_authorization_recorded" && none.r.records.length === 0 && none.r.cost === 0 && none.calls === 0 && /^PENDING OWNER/.test(String(none.r.ownerMustRecord)), { refused: none.r?.refused, calls: none.calls })
+  const noRights = await fbRun(undefined)
+  check("T34 NEGATIVE a caller that passes NO rights at all is refused the same way (fail closed), ZERO calls", noRights.r?.refused === "no_authorization_recorded" && noRights.calls === 0, { refused: noRights.r?.refused, calls: noRights.calls })
+  // 3 · closed with an authorization on file → STILL refused.
+  const closed = await fbRun({ authorizations: [authFor({ visibility: "closed_or_private" })], now: NOW })
+  check("T34 NEGATIVE a CLOSED group with an authorization on file is STILL refused (visibility_closed_or_private), ZERO calls", closed.r?.refused === "visibility_closed_or_private" && closed.calls === 0, { refused: closed.r?.refused, calls: closed.calls })
+  const capturedClosed = await fbRun({ authorizations: [authFor()], visibility: "closed_or_private", now: NOW })
+  check("T34 NEGATIVE …and a capture that PROVES the group closed overrides a public record on file (refused, ZERO calls)", capturedClosed.r?.refused === "visibility_closed_or_private" && capturedClosed.calls === 0, capturedClosed.r?.refused)
+  // 4 · login-gated → refused.
+  const gated = await fbRun({ authorizations: [authFor({ visibility: "login_gated" })], now: NOW })
+  check("T34 NEGATIVE login-gated → refused visibility_login_gated, ZERO calls", gated.r?.refused === "visibility_login_gated" && gated.calls === 0, { refused: gated.r?.refused, calls: gated.calls })
+  // 5 · unknown visibility (a stale proof) → refused.
+  const stale = await fbRun({ authorizations: [authFor({ visibilityCheckedAt: iso(PROOF_DAYS + 15) })], now: NOW })
+  check("T34 NEGATIVE unknown visibility (the logged-out proof is older than the proof window) → refused visibility_unknown, ZERO calls", stale.r?.refused === "visibility_unknown" && stale.calls === 0, { refused: stale.r?.refused, calls: stale.calls })
+  const unk = dec({ sourceKey: "facebook_group", target: GROUP, authorizations: [authFor({ visibility: "unknown" })], now: NOW })
+  check("T34 NEGATIVE an authorization recorded with visibility unknown → refused visibility_unknown", unk.allowed === false && unk.code === "visibility_unknown", unk)
+  // 7 · a protected-class audience → refused by THE classifier.
+  const prot = await fbRun({ authorizations: [authFor({ audienceLabel: "Pensacola Moms" })], now: NOW })
+  check("T34 NEGATIVE a protected-class audience ('Pensacola Moms') → refused protected_class_audience by THE classifier, ZERO calls", prot.r?.refused === "protected_class_audience" && prot.calls === 0, { refused: prot.r?.refused, calls: prot.calls })
+  const protUrl = dec({ sourceKey: "facebook_group", target: "https://www.facebook.com/groups/pensacola-moms", authorizations: [authFor({ scope: "facebook.com/groups/pensacola-moms" })], now: NOW })
+  check("T34 NEGATIVE …and a group whose ADDRESS selects a familial-status audience is refused the same way (the decision reads the address too)", protUrl.allowed === false && protUrl.code === "protected_class_audience", protUrl)
+  // An authorization covers ITS group only.
+  const otherGroup = dec({ sourceKey: "facebook_group", target: "https://www.facebook.com/groups/someothergroup", authorizations: [authFor()], now: NOW })
+  check("T34 NEGATIVE an authorization for one group does not cover another (no_authorization_recorded)", otherGroup.allowed === false && otherGroup.code === "no_authorization_recorded", otherGroup)
+  // The recommend-realtor lane passes the same gate, per group.
   G.__B.apify = 0
-  const fb = await quiet(() => ss.sourceFacebook("https://www.facebook.com/groups/pensacolamoms", ["moving"], market))
-  check("T34 NEGATIVE (canary) a Facebook group read → typed refusal closed_or_login_gated_group, 0 records, 0 cost", fb?.refused === "closed_or_login_gated_group" && fb.records.length === 0 && fb.cost === 0, { refused: fb?.refused, records: fb?.records?.length, cost: fb?.cost })
-  const rr = await quiet(() => ss.sourceFacebookRecommendRealtor(["https://www.facebook.com/groups/pensacolabuysell"], market))
-  check("T34 NEGATIVE (canary) the 'recommend a realtor' group lane → the same refusal, 0 records", rr?.refused === "closed_or_login_gated_group" && rr.records.length === 0 && rr.cost === 0, { refused: rr?.refused, records: rr?.records?.length })
-  check("T34 NEGATIVE …and the Apify client was called ZERO times (counted stub)", G.__B.apify === 0, G.__B.apify)
+  const rr = await quiet(() => ss.sourceFacebookRecommendRealtor(["https://www.facebook.com/groups/pensacolabuysell"], market, { authorizations: [], now: NOW }))
+  check("T34 NEGATIVE the 'recommend a realtor' lane, unauthorized → refused per group, 0 records, ZERO calls", Array.isArray(rr?.refused) && rr.refused[0]?.code === "no_authorization_recorded" && rr.records.length === 0 && G.__B.apify === 0, { refused: rr?.refused, calls: G.__B.apify })
   const empty = await quiet(() => ss.sourceFacebookRecommendRealtor([], market))
   check("T34 POSITIVE CONTROL no groups → 0 records, 0 cost (scripts/scraper-simulator.ts's contract holds)", empty.records.length === 0 && empty.cost === 0)
-  check("T34 the typed gate exists (closedGroupSourceRefusal)", fn(ss, "closedGroupSourceRefusal"))
-  if (fn(ss, "closedGroupSourceRefusal")) {
-    check("T34 NEGATIVE Nextdoor is refused by the same gate", /closed_or_login_gated_group/.test(String(ss.closedGroupSourceRefusal("https://nextdoor.com/neighborhood/eastpensacola/"))))
-    check("T34 POSITIVE CONTROL a public forum (reddit) is not a closed group", ss.closedGroupSourceRefusal("https://www.reddit.com/r/Pensacola/") === null)
-  }
+  // Nextdoor: the SAME rule, not special-cased by name.
+  const ND = "https://nextdoor.com/neighborhood/eastpensacola/"
+  const nd0 = dec({ sourceKey: "nextdoor_intent", target: ND, authorizations: [], now: NOW })
+  const nd1 = dec({ sourceKey: "nextdoor_intent", target: ND, authorizations: [authFor({ sourceKey: "nextdoor_intent", scope: "nextdoor.com/neighborhood/eastpensacola" })], now: NOW })
+  const ndG = dec({ sourceKey: "nextdoor_intent", target: ND, authorizations: [authFor({ sourceKey: "nextdoor_intent", scope: "nextdoor.com/neighborhood/eastpensacola", visibility: "login_gated" })], now: NOW })
+  check("T34 Nextdoor follows the SAME rule: unauthorized → refused; a public, authorized scope → allowed by the gate; login-gated → refused (no name special case)", nd0.allowed === false && nd0.code === "no_authorization_recorded" && nd1.allowed === true && ndG.allowed === false && ndG.code === "visibility_login_gated", { nd0: nd0.code, nd1: nd1.allowed, ndG: ndG.code })
+  const regSrc = code("lib/intent/movement-source-registry.ts")
+  const decisionBody = regSrc.slice(regSrc.indexOf("export function sourceRightsDecision("), regSrc.indexOf("export function sourceAuthorizationProblem("))
+  check("T34 NEGATIVE the decision holds no platform-name refusal (no 'nextdoor' / 'facebook' literal in its body)", decisionBody.length > 100 && !/nextdoor|facebook/i.test(decisionBody), decisionBody.length)
   const sp = await load("lib/providers/scrape-checkpoint.ts")
   const agreements = sp.SCRAPE_TARGET_AGREEMENTS ?? {}
-  check("T34 NEGATIVE Nextdoor stays license-required at the scrape checkpoint (no agreement recorded — zero fetches)", !("nextdoor.com" in agreements), Object.keys(agreements))
-  const mv = await load("lib/intent/movement-signals.ts")
+  check("T34 …the scrape checkpoint's transport terms still apply AFTER the gate (no Nextdoor agreement recorded — zero fetches there)", !("nextdoor.com" in agreements), Object.keys(agreements))
+  const cron = code("app/api/cron/lead-scraping/route.ts")
+  const ndAt = cron.indexOf('sourceKey: "nextdoor_intent"'), ndCall = cron.indexOf("ndRights.allowed) {")
+  check("T34 the lead-scraping cron gates Nextdoor through the decision before its call, and builds no GUESSED Facebook group URL", ndAt > 0 && ndCall > ndAt && !/groups\/\$\{market\.city/.test(cron) && /sourceFacebook\([^)]*authorizations/.test(cron) && /sourceFacebookRecommendRealtor\([^)]*authorizations/.test(cron), { ndAt, ndCall })
+  // The registry row's status is what the gate decides with nothing on file.
+  const rows = (rg.MOVEMENT_SIGNAL_SOURCES ?? []) as any[]
+  const gatedRows = Object.values(rg.SOURCE_AUTHORIZATION_REQUIRED ?? {}).map((r: any) => r.registryKey).filter(Boolean)
+  check("T34 CONSISTENCY every registry row behind the gate is NOT 'live' (with no authorization on file the gate refuses, so 'live' would lie)", gatedRows.length >= 2 && gatedRows.every((k: string) => { const row = rows.find((x) => x.key === k); return !!row && row.status !== "live" }), gatedRows.map((k: string) => [k, rows.find((x) => x.key === k)?.status]))
+  // Sourcer: every provider call sits behind the decision in the same function.
+  const sourcer = code("lib/lead-pipeline/social-sourcer.ts")
+  const CALL = /\bscrapeFacebookGroupPosts\s*\(/g
+  const callIdx = [...sourcer.matchAll(CALL)].map((m) => m.index ?? 0)
+  const gatedCall = (i: number) => { const fnStart = sourcer.lastIndexOf("export async function", i); const dec = sourcer.lastIndexOf("sourceRightsDecision(", i); return dec > fnStart }
+  check("T34 every Facebook-group provider call in the sourcer sits AFTER sourceRightsDecision in its own function", callIdx.length >= 2 && callIdx.every(gatedCall), callIdx.length)
+  check("T34 POSITIVE CONTROL the call finder sees a planted call (and ignores the same words in a comment)", /\bscrapeFacebookGroupPosts\s*\(/.test("await scrapeFacebookGroupPosts({ groupUrl })") && !/\bscrapeFacebookGroupPosts\s*\(/.test(stripComments("// scrapeFacebookGroupPosts({ groupUrl })\nconst x = 1")))
+  check("T34 NEGATIVE the admin action calls no provider directly and holds no '{city} Moms' template", !/\bscrapeFacebookGroupPosts\s*\(/.test(action) && !/\{city\}\s*Moms/.test(action))
   if (fn(mv, "classifyEvidenceSignal")) {
-    const g = mv.classifyEvidenceSignal({ brokerageId: B1, sourceKind: "group_post", reference: "https://www.facebook.com/groups/x/posts/1", access: "closed_group", rights: "public_read", text: "We are selling our house next month, recommend a realtor?", observedAt: iso(1), marketingConsent: "unknown", capturedBy: "automation" }, NOW)
-    check("T34 NEGATIVE the classifier refuses closed-group content before reading a word of it (even a first-person need)", g.disposition === "refused" && g.reasonCode === "closed_or_login_gated_group" && g.statement === null, g.reasonCode)
+    const g = mv.classifyEvidenceSignal({ brokerageId: B1, sourceKind: "group_post", reference: "https://www.facebook.com/groups/x/posts/1", sourceAccess: "closed_group", rights: "public_read", text: "We are selling our house next month, recommend a realtor?", observedAt: iso(1), marketingConsent: "unknown", capturedBy: "automation" }, NOW)
+    check("T34 NEGATIVE the classifier still refuses closed-group content before reading a word of it (even a first-person need)", g.disposition === "refused" && g.reasonCode === "closed_or_login_gated_group" && g.statement === null, g.reasonCode)
   } else check("T34 the ONE classifier exists (classifyEvidenceSignal)", false)
-  // Source scans — comment-stripped (a tombstone naming the deleted loop is not a call site).
-  const action = code("app/actions/scrape-social-media.ts"), sourcer = code("lib/lead-pipeline/social-sourcer.ts")
-  const CALL = /\bscrapeFacebookGroupPosts\s*\(/
-  check("T34 NEGATIVE the admin scrape action calls no Facebook-group scraper and holds no '{city} Moms' template", !CALL.test(action) && !/\{city\}\s*Moms/.test(action))
-  check("T34 NEGATIVE the social sourcer calls no Facebook-group scraper", !CALL.test(sourcer))
-  check("T34 POSITIVE CONTROL the call finder sees a planted call (and ignores the same words in a comment)", CALL.test("await scrapeFacebookGroupPosts({ groupUrl })") && !CALL.test(stripComments("// scrapeFacebookGroupPosts({ groupUrl })\nconst x = 1")))
+
+  section("T34 who may record an authorization: the tenant roster or platform staff, from the SESSION — never an agent seat or a model")
+  const input = { sourceKey: "facebook_group", scope: "facebook.com/groups/pensacolahomes", basis: "group_admin_written_permission", reference: "admin email of 2026-11-30", visibility: "public_logged_out", visibilityCheckedAt: iso(1), audienceLabel: "Pensacola Homes For Sale" }
+  const admin = { kind: "session_user", userId: "u-admin", seat: "broker", tenantAdmin: true, platformStaff: false }
+  check("T34 POSITIVE CONTROL a tenant admin from the session may record a complete authorization", prob(input, admin, NOW) === null, prob(input, admin, NOW))
+  check("T34 POSITIVE CONTROL platform staff from the session may record one", prob(input, { ...admin, seat: "agent", tenantAdmin: false, platformStaff: true }, NOW) === null)
+  const rejected = ["agent_seat", "model", "cron", "manager"].map((k) => [k, prob(input, { kind: k }, NOW)])
+  check("T34 NEGATIVE an agent seat, a model, a cron and a manager are each REJECTED as recorders", rejected.every(([, p]) => typeof p === "string" && (p as string).length > 5), rejected)
+  check("T34 NEGATIVE a session user who is an AGENT (not the roster, not staff) is rejected", typeof prob(input, { ...admin, seat: "agent", tenantAdmin: false }, NOW) === "string")
+  check("T34 NEGATIVE an authorization recorded for a CLOSED group is refused at the door", typeof prob({ ...input, visibility: "closed_or_private" }, admin, NOW) === "string")
+  check("T34 NEGATIVE an authorization without the community's TITLE is refused (a slug like 'pensacolamoms' is unreadable to the classifier, so the name is part of the record)", typeof prob({ ...input, audienceLabel: null }, admin, NOW) === "string")
+  check("T34 NEGATIVE an authorization without a basis or reference is refused", typeof prob({ ...input, basis: "" }, admin, NOW) === "string" && typeof prob({ ...input, reference: "" }, admin, NOW) === "string")
+  if (fn(mv, "recordSourceAuthorization")) {
+    let merged = 0
+    const merge = async (_svc: any, _b: string, patch: any) => { merged++; patch({}); return { ok: true } }
+    const byModel = await quiet(() => mv.recordSourceAuthorization({} as never, { brokerageId: B1, actor: { kind: "model" }, input, now: NOW }, { ledger, merge }))
+    check("T34 NEGATIVE recordSourceAuthorization with a MODEL actor → refused and NOTHING written (0 merges)", byModel.status === "refused" && merged === 0, byModel)
+    const byAdmin = await quiet(() => mv.recordSourceAuthorization({} as never, { brokerageId: B1, actor: admin, input, now: NOW }, { ledger, merge }))
+    check("T34 POSITIVE …and with the tenant admin → recorded through the ONE settings writer (1 merge) and ledgered", byAdmin.status === "recorded" && merged === 1 && byAdmin.authorization?.recordedBy?.via === "session" && ledgerCalls.includes("intent.source_authorization.record"), byAdmin)
+  } else check("T34 the recorder exists (recordSourceAuthorization)", false)
+  if (fn(mv, "sourceAuthorizationStates")) {
+    const st0 = mv.sourceAuthorizationStates([], NOW)
+    const st1 = mv.sourceAuthorizationStates([authFor()], NOW)
+    check("T34 the desk prints PENDING OWNER for every gated source until an authorization is recorded, then AUTHORIZED", st0.length >= 3 && st0.every((x: any) => x.state === "PENDING OWNER") && st1.find((x: any) => x.sourceKey === "facebook_group")?.state === "AUTHORIZED", st0.map((x: any) => x.state))
+  } else check("T34 the desk states exist (sourceAuthorizationStates)", false)
+
+  section("T34 a REVOKED authorization withdraws what the source produced (the existing withdrawal path)")
+  if (fn(mv, "revokeSourceAuthorization")) {
+    let settings: any = { source_authorizations: [authFor()] }
+    const merge = async (_svc: any, _b: string, patch: any) => { settings = { ...settings, ...patch(settings) }; return { ok: true } }
+    const rdb = memSupabase({ raw_scraped_leads: [
+      { id: "00000000-0000-4000-8000-0000000ra001", brokerage_id: B1, lead_id: null, raw_data: { source_authorization_id: AUTH_ID } },
+      { id: "00000000-0000-4000-8000-0000000ra002", brokerage_id: B1, lead_id: "00000000-0000-4000-8000-0000000le001", raw_data: { source_authorization_id: AUTH_ID } },
+      { id: "00000000-0000-4000-8000-0000000ra003", brokerage_id: B1, lead_id: null, raw_data: { source_authorization_id: "someone-else" } },
+    ], movement_signals: [], motivated_seller_signals: [], orchestrator_tasks: [] } as never, { uuidIds: true } as never)
+    const byAgent = await quiet(() => mv.revokeSourceAuthorization(rdb, { brokerageId: B1, actor: { kind: "agent_seat" }, authorizationId: AUTH_ID, reason: "admin withdrew permission" }, { ledger, merge }))
+    check("T34 NEGATIVE an agent seat cannot revoke (refused, nothing removed)", byAgent.status === "refused" && rdb.tables.raw_scraped_leads.length === 3, byAgent)
+    const rv = await quiet(() => mv.revokeSourceAuthorization(rdb, { brokerageId: B1, actor: admin, authorizationId: AUTH_ID, reason: "the group admin withdrew permission", now: NOW }, { ledger, merge }))
+    const ids = rdb.tables.raw_scraped_leads.map((r: any) => r.id.slice(-4))
+    check("T34 NEGATIVE revoked → the UNPROMOTED RawData it produced is removed (counted), the promoted one is counted not deleted, another source's row stays", rv.status === "revoked" && rv.withdrawal.rawDataRemoved === 1 && rv.withdrawal.promotedNotWithdrawn === 1 && ids.join() === "a002,a003", { rv, ids })
+    check("T34 POSITIVE …the authorization is marked revoked IN PLACE (the record of what was permitted stays) and the gate now refuses authorization_revoked", settings.source_authorizations.length === 1 && !!settings.source_authorizations[0].revokedAt && dec({ sourceKey: "facebook_group", target: GROUP, authorizations: settings.source_authorizations, now: NOW }).code === "authorization_revoked", settings.source_authorizations[0])
+  } else check("T34 the revocation exists (revokeSourceAuthorization)", false)
 
   section("T34 the agent override adjusts SOURCE-QUALITY scoring only — never a person profile")
   check("T34 the override rule exists (sourceQualityOverrideProblem / sourceQualityOverrideEvidence)", fn(mv, "sourceQualityOverrideProblem") && fn(mv, "sourceQualityOverrideEvidence"))
@@ -363,6 +478,22 @@ async function t34() {
   const act = code("app/actions/movement-signals.ts")
   const body = act.slice(act.indexOf("function markMovementSignalOutcomeAction("), act.indexOf("\nexport ", act.indexOf("function markMovementSignalOutcomeAction(") + 5))
   check("T34 POSITIVE the lead-desk door requires the reason BEFORE the outcome writer, tenant from the session", body.search(/sourceQualityOverrideProblem\(/) > 0 && body.search(/sourceQualityOverrideProblem\(/) < body.search(/recordMovementOutcome\(/) && /await leadDeskSeat\(\)/.test(body), body.slice(0, 120))
+}
+
+// ══ T35 — THE PERMIT CRON DRIVES THE THREE SEAMS (158B follow-up) ═══════════════════════════════════════════════════════════
+async function t35() {
+  section("T35 the permit cron drives recordPropertySignals, the superseded-permit withdrawal and the scheduled permit-trend topic")
+  const cron = code("app/api/cron/permit-signal-scan/route.ts")
+  check("T35 the cron passes recordPropertySignals → recordPermitPropertySignals (the property lane is persisted)", /recordPropertySignals:\s*\(signals\)\s*=>\s*ms\.recordPermitPropertySignals\(/.test(cron))
+  const wAt = cron.indexOf("ms.withdrawEvidenceDerivedSignals(")
+  check("T35 the cron withdraws what a superseded (revoked) permit produced — withdrawEvidenceDerivedSignals over supersededPermitIds, control revoke_source", wAt > 0 && /for \(const permitId of r\.supersededPermitIds/.test(cron) && /control:\s*"revoke_source"/.test(cron.slice(wAt, wAt + 400)))
+  const tAt = cron.indexOf("ms.permitTrendObservation(")
+  check("T35 the cron produces the permit-trend topic: permitTrendObservation → classifyEvidenceSignal → referEvidenceSignal with THE topic intake passed in", tAt > 0 && cron.indexOf("ms.classifyEvidenceSignal(", tAt) > tAt && /referEvidenceSignal\([^)]*intakeTopics:\s*intakeTopicIdeas/.test(cron))
+  const mv = await load("lib/intent/movement-signals.ts")
+  if (!fn(mv, "permitTrendObservation")) { check("T35 the trend observation exists (permitTrendObservation)", false); return }
+  const sig = (d: number) => ({ eventDate: iso(d).slice(0, 10), kind: "permits", dataset: { key: "data.austintexas.gov/x", label: "Austin", licenceClass: "open" } })
+  const rising = mv.permitTrendObservation({ brokerageId: B1, territoryKey: "t", area: "Austin, TX", signals: [sig(0), sig(1), sig(1), sig(2), sig(2), sig(0), sig(5)], now: NOW, windowDays: 3 })
+  check("T35 the cron's 3-day windows both sit inside its 7-day fetch (a measured prior, never an unread one)", rising.trend.windowDays * 2 <= 7 && /windowDays:\s*3\b/.test(cron), rising.trend)
 }
 
 // ══ cross-checks ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -383,6 +514,7 @@ async function main() {
   await guarded("T32", t32)
   await guarded("T33", t33)
   await guarded("T34", t34)
+  await guarded("T35", t35)
   await guarded("cross-checks", crossChecks)
   console.log("\n──────────────────────────────────────────────────")
   if (fails.length) { console.log("FAILURES:"); fails.forEach((f) => console.log("  - " + f)) }
@@ -398,8 +530,10 @@ async function main() {
   · The property-prep guide and the relocation explainer are REFERRALS: the owning managers' send / content paths are not driven here.
   · The agent-override proof shows the outcome write and the per-source_key learning; recordMovementOutcome's forecast grading
     (ai_predictions) is the existing outcome path and is not a person-profile write — it is named, not changed.
-  · The permit cron (app/api/cron/permit-signal-scan/route.ts) does not yet pass recordPropertySignals — the seam is driven here, the
-    production wiring is listed for the integrator (import budget).`)
+  · T35 reads the permit cron's comment-stripped source (the route is not executed here — it needs cron auth and a live client).
+  · The permit-trend count is of permits at addresses the tenant holds (the ingest's matches), so its figure is a FLOOR for the area.
+  · The visibility proof is the recorder's logged-out check (30-day window), not a fetch at capture; a revocation's RawData delete is
+    keyed by the authorization's uuid (unique per tenant), and a promoted Lead is counted, never withdrawn.`)
   if (failed > 0) process.exit(1)
 }
 main().catch((e) => { console.error(e); process.exit(1) })

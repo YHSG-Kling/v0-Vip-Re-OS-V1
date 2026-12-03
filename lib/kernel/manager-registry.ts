@@ -333,10 +333,11 @@ export const MANAGER_COLLABORATIONS: Record<string, CollaborationDomain> = {
     // DELIBERATELY NOT deliberative. The file's own rule: set `deliberate` only where
     // the overlap is a genuine tradeoff two managers can reasonably argue, and a plain
     // handoff stays non-deliberative because there is nothing to argue. A permit signal
-    // landing in the scorer is a handoff. There is also no registered emitter for this
-    // domain in REFERRAL_EMITTERS, and a deliberative domain without a live raiser is
-    // exactly the aspirational edge the header forbids — so marking it deliberative
-    // would be a claim the machinery cannot honour.
+    // landing in the scorer is a handoff. Wave 158 (lane 158B) gave this domain its first
+    // registered emitter (REFERRAL_EMITTERS.evidence_first_person_review_hook, lib/managers/
+    // cross-referral.ts: a person's own first-party words referred to ai_isa for review), so
+    // the edge is no longer implicit — and it is STILL a handoff, with nothing for two
+    // managers to argue, so it stays non-deliberative.
   },
   seller_signal_education_routing: {
     key: "seller_signal_education_routing",
@@ -347,9 +348,10 @@ export const MANAGER_COLLABORATIONS: Record<string, CollaborationDomain> = {
     // NOT deliberative, by the file's own rule. A seller signal landing in the
     // education selector is a HANDOFF: there is no tradeoff for two managers to
     // argue, because the band does not compete with anything — it narrows a
-    // lesson choice that has a sensible default without it. And there is no
-    // registered emitter for this domain in REFERRAL_EMITTERS, so marking it
-    // deliberative would be an aspirational edge the machinery cannot honour.
+    // lesson choice that has a sensible default without it. Wave 158 (lane 158B) gave
+    // it a registered emitter (REFERRAL_EMITTERS.evidence_property_prep_hook: a permit
+    // linked to a held person refers the property-prep guide to listing_concierge); a
+    // referred guide is still a handoff, so the domain stays non-deliberative.
   },
   referral_fee_economics: {
     key: "referral_fee_economics",

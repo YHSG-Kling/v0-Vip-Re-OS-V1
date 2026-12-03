@@ -43,6 +43,7 @@ import {
   sourceFsboSiteListings,
   normalizeNextdoorPost,
 } from "@/lib/lead-pipeline/social-sourcer"
+import { sourceRightsDecision } from "@/lib/intent/movement-source-registry"
 // Lane 83A — the ONE keyword resolver: code defaults per population per territory + the market's own
 // brokerage's lead_scraping_keywords rows (scrape-keywords.ts).
 import { resolveSourceKeywords, renderKeywordQuery, type ScrapeKeywordRow } from "@/lib/lead-pipeline/scrape-keywords"
@@ -1070,12 +1071,22 @@ export async function GET(request: Request) {
 
           // motivatedParams carries facebook_group_urls and reddit_subreddits from DB
           const motivatedParams = market.lead_scraping_motivated_params?.[0]
+          // WAVE 158 (158B follow-up): THE SOURCE-RIGHTS GATE (lib/intent/movement-source-registry.ts sourceRightsDecision) for every
+          // community source below — read once per market from the tenant's recorded authorizations. A refused read is no
+          // authorization (every gated source then refuses — fail closed) and is said.
+          const sourceRights = (enabledSources.has("nextdoor") || enabledSources.has("facebook") || enabledSources.has("facebook_recommend_realtor"))
+            ? await (await import("@/lib/intent/movement-signals")).loadSourceAuthorizations(supabase as never, String(market.brokerage_id ?? ""))
+            : { authorizations: [], error: null }
+          if (sourceRights.error) results.errors.push(`Source authorizations for ${market.name}: ${sourceRights.error} — community sources refused`)
 
           // STEP 4 gate + STEP 7 geography from market record
-          if (enabledSources.has("nextdoor") && kw.nextdoor.terms.length > 0) {
-            const nextdoorUrl = `https://nextdoor.com/search/?query=${encodeURIComponent(
-              renderKeywordQuery("nextdoor_intent", kw.nextdoor.terms),
-            )}&location=${encodeURIComponent(`${market.city}, ${market.state}`)}`
+          const nextdoorUrl = `https://nextdoor.com/search/?query=${encodeURIComponent(
+            renderKeywordQuery("nextdoor_intent", kw.nextdoor.terms),
+          )}&location=${encodeURIComponent(`${market.city}, ${market.state}`)}`
+          // Nextdoor is NOT special-cased by name: it passes the same gate as any community source, and only then the transport.
+          const ndRights = sourceRightsDecision({ sourceKey: "nextdoor_intent", target: nextdoorUrl, authorizations: sourceRights.authorizations, now: new Date() })
+          if (enabledSources.has("nextdoor") && kw.nextdoor.terms.length > 0 && !ndRights.allowed) results.errors.push(`Nextdoor for ${market.name}: refused ${ndRights.code} — ${ndRights.reason}${ndRights.ownerMustRecord ? ` · ${ndRights.ownerMustRecord}` : ""}`)
+          if (enabledSources.has("nextdoor") && kw.nextdoor.terms.length > 0 && ndRights.allowed) {
 
             // Wave 153 (lane 153N — owner ruling B2): Nextdoor goes THROUGH the Zyte / ZenRows transport — the snapshot
             // checkpoint (robots, terms, this territory's budget, the run's page-fetch budget, the digest) under the purpose
@@ -1130,13 +1141,17 @@ export async function GET(request: Request) {
 
           // ── Facebook groups (Apify) ──────────────────────────────────────────
           if (enabledSources.has("facebook") && kw.facebook.terms.length > 0) {
+            // 158B follow-up: no GUESSED group URL — the market's configured groups, else the groups the tenant authorized; each
+            // passes the gate inside sourceFacebook (a refusal makes no call and is said).
             const groupUrls: string[] = motivatedParams?.facebook_group_urls?.length
               ? motivatedParams.facebook_group_urls
-              : [`https://www.facebook.com/groups/${market.city.toLowerCase().replace(/\s+/g, "")}realestate`]
+              : sourceRights.authorizations.filter((a) => a.sourceKey === "facebook_group" && !a.revokedAt).map((a) => a.scope)
+            if (groupUrls.length === 0) results.errors.push(`Facebook groups for ${market.name}: no_authorization_recorded — PENDING OWNER`)
             for (const groupUrl of groupUrls) {
-              const { records, cost } = await sourceFacebook(groupUrl, kw.facebook.terms, socialMarket)
-              sourceCostUsd += cost
-              await insertSocial(records, "facebook", "social_intent", cost)
+              const fb = await sourceFacebook(groupUrl, kw.facebook.terms, socialMarket, { authorizations: sourceRights.authorizations })
+              if (fb.refused) { results.errors.push(`Facebook group ${groupUrl}: refused ${fb.refused} — ${fb.reason}`); continue }
+              sourceCostUsd += fb.cost
+              await insertSocial(fb.records, "facebook", "social_intent", fb.cost)
             }
           }
 
@@ -1278,8 +1293,10 @@ export async function GET(request: Request) {
           if (enabledSources.has("facebook_recommend_realtor")) {
             const groupUrls: string[] = motivatedParams?.facebook_group_urls?.length
               ? motivatedParams.facebook_group_urls
-              : market.city ? [`https://www.facebook.com/groups/${market.city.toLowerCase().replace(/\s+/g, "")}buysell`] : []
-            const { records, cost } = await sourceFacebookRecommendRealtor(groupUrls, socialMarket)
+              : sourceRights.authorizations.filter((a) => a.sourceKey === "facebook_recommend_realtor" && !a.revokedAt).map((a) => a.scope)
+            const { records, cost, refused } = await sourceFacebookRecommendRealtor(groupUrls, socialMarket, { authorizations: sourceRights.authorizations })
+            for (const r of refused) results.errors.push(`Facebook recommend-realtor ${r.target}: refused ${r.code} — ${r.reason}`)
+            if (groupUrls.length === 0) results.errors.push(`Facebook recommend-realtor for ${market.name}: no_authorization_recorded — PENDING OWNER`)
             sourceCostUsd += cost
             await insertSocial(records, "facebook_recommend_realtor", "social_intent", cost)
           }
