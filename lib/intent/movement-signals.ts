@@ -59,7 +59,7 @@ import { LEAD_DESK_USER_TYPES } from "@/lib/auth/lead-visibility"
 import { canonicalLifeEventType, normalizeLifeEvent, LIFE_EVENT_TYPES, LIFE_EVENT_VOCAB, type LifeEventType } from "@/lib/enrichment/life-event-vocabulary"
 import {
   CONTEXT_RELEVANCE, COST_CLASSES, EPISTEMIC_RANK, INTIMATE_RELEVANCE, MOVEMENT_RELEVANCE, NEIGHBOURLY_HELPERS, RESEARCH_STRATEGIES,
-  movementSource, movementSourceKeyForIntentSource, sourceAuthorizationProblem, sourceVisibilityAtCapture, SOURCE_AUTHORIZATION_REQUIRED,
+  movementSource, movementSourceKeyForIntentSource, sourceAuthorizationProblem, sourceNeverAuthorizable, sourceVisibilityAtCapture, SOURCE_AUTHORIZATION_REQUIRED,
   type SourceAuthorization, type SourceAuthorizationActor,
   type EpistemicClass, type MovementRelevance, type MovementSourceKind, type NeighbourlyHelper, type ResearchStrategy,
 } from "@/lib/intent/movement-source-registry"
@@ -2177,16 +2177,23 @@ export async function withdrawEvidenceDerivedSignals(
     // deleted — the Lead is the brokerage's and leaves only through its own door.
     if (ref.startsWith("source_authorization:")) {
       const authId = ref.slice("source_authorization:".length)
-      const { data: raws, error: rErr } = await svc.from("raw_scraped_leads").select("id, lead_id").eq("raw_data->>source_authorization_id", authId).limit(5000)
+      // TENANT-PINNED on the read AND the delete (second follow-up): another tenant's withdrawal can never reach this tenant's rows,
+      // even if an authorization id were reused. The delete .select()s what it removed and COUNTS it (CLAUDE.md §3).
+      // ZERO IS NOT A FAILURE when zero was expected (the source produced nothing, or everything it produced is already a Lead);
+      // FEWER removed than were read unpromoted IS reported (a row was promoted or removed between the read and the delete).
+      const { data: raws, error: rErr } = await svc.from("raw_scraped_leads").select("id, lead_id").eq("brokerage_id", a.brokerageId).eq("raw_data->>source_authorization_id", authId).limit(5000)
       if (rErr) out.errors.push(`RawData rows unreadable: ${rErr.message}`)
       const rawRows = (raws ?? []) as Array<{ id: string; lead_id: string | null }>
       const unpromoted = rawRows.filter((r) => !r.lead_id).map((r) => r.id)
       out.promotedNotWithdrawn = rawRows.length - unpromoted.length
       out.rawDataRemoved = 0
       if (unpromoted.length > 0) {
-        const { data: gone, error: dErr } = await svc.from("raw_scraped_leads").delete().in("id", unpromoted).is("lead_id", null).select("id")
+        const { data: gone, error: dErr } = await svc.from("raw_scraped_leads").delete().eq("brokerage_id", a.brokerageId).in("id", unpromoted).is("lead_id", null).select("id")
         if (dErr) out.errors.push(`RawData removal refused: ${dErr.message}`)
-        else out.rawDataRemoved = (gone ?? []).length
+        else {
+          out.rawDataRemoved = (gone ?? []).length
+          if (out.rawDataRemoved < unpromoted.length) out.errors.push(`RawData removal matched ${out.rawDataRemoved} of ${unpromoted.length} unpromoted rows — the rest were promoted or removed meanwhile`)
+        }
       }
     }
     // 3 · every pending touch the withdrawn evidence caused — cancelled through the ONE supersede door.
@@ -2330,12 +2337,14 @@ export async function revokeSourceAuthorization(
 }
 
 /** PURE. The desk's view: every source that takes an authorization, and its state — PENDING OWNER until a usable one is on file. */
-export function sourceAuthorizationStates(authorizations: readonly SourceAuthorization[], now: Date): Array<{ sourceKey: string; what: string; state: "PENDING OWNER" | "AUTHORIZED" | "REVOKED"; live: Array<{ id: string; scope: string; basis: string; visibility: string; recordedBy: string; recordedAt: string }> }> {
+export function sourceAuthorizationStates(authorizations: readonly SourceAuthorization[], now: Date): Array<{ sourceKey: string; what: string; state: "PENDING OWNER" | "AUTHORIZED" | "REVOKED" | "NOT AUTHORIZABLE"; neverReason: string | null; live: Array<{ id: string; scope: string; basis: string; visibility: string; recordedBy: string; recordedAt: string }> }> {
   return Object.entries(SOURCE_AUTHORIZATION_REQUIRED).map(([sourceKey, r]) => {
     const mine = authorizations.filter((x) => x.sourceKey === sourceKey)
     const live = mine.filter((x) => !x.revokedAt)
     const usable = live.filter((x) => sourceVisibilityAtCapture(x, now) === "public_logged_out")
-    const state: "PENDING OWNER" | "AUTHORIZED" | "REVOKED" = usable.length > 0 ? "AUTHORIZED" : mine.length > 0 && live.length === 0 ? "REVOKED" : "PENDING OWNER"
-    return { sourceKey, what: r.what, state, live: live.map((x) => ({ id: x.id, scope: x.scope, basis: x.basis, visibility: sourceVisibilityAtCapture(x, now), recordedBy: x.recordedBy.seat, recordedAt: x.recordedAt })) }
+    // Second follow-up: a source whose terms allow manual collection only is never PENDING an owner — nothing the owner records opens it.
+    const neverReason = sourceNeverAuthorizable(sourceKey)
+    const state: "PENDING OWNER" | "AUTHORIZED" | "REVOKED" | "NOT AUTHORIZABLE" = neverReason ? "NOT AUTHORIZABLE" : usable.length > 0 ? "AUTHORIZED" : mine.length > 0 && live.length === 0 ? "REVOKED" : "PENDING OWNER"
+    return { sourceKey, what: r.what, state, neverReason, live: live.map((x) => ({ id: x.id, scope: x.scope, basis: x.basis, visibility: sourceVisibilityAtCapture(x, now), recordedBy: x.recordedBy.seat, recordedAt: x.recordedAt })) }
   })
 }

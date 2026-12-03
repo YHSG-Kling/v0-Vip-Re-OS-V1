@@ -15,7 +15,11 @@
  *        → collected and booked; public + unauthorized / closed (even with an authorization on file) / login-gated / unknown → a typed
  *        refusal with ZERO provider calls; an agent seat or a model can never record one; a protected audience is refused by THE
  *        classifier; a revoked authorization withdraws what it produced. The agent override tunes source quality only.
- *   T35  (158B follow-up) the permit cron drives the three seams: recordPropertySignals, the withdrawal of a superseded (revoked)
+ *   DESK (158B second follow-up) the tenant-admin desk that records / withdraws a source authorization
+ *        (app/dashboard/settings/integrations/lead-sources/source-authorizations-panel.tsx) — the three doors DRIVEN with the session
+ *        stubbed (an admin reads only its own tenant; an agent / ISA seat is refused; a never-authorizable source is refused), and the
+ *        withdrawal's raw-evidence delete is tenant-pinned and counted (another tenant's withdrawal removes nothing of this one's).
+ *   PC   (158B follow-up) the permit cron drives the three seams: recordPropertySignals, the withdrawal of a superseded (revoked)
  *        permit's derived signals, and the scheduled permit-trend topic.
  *   Extra canaries: false parcel match, duplicate person, stale bulletin, paper record with no identity, no marketing consent,
  *   source revoked.
@@ -52,6 +56,13 @@ const OVERRIDE: Record<string, string> = {
   "lib/external/arcgis-permits.ts": "export async function recentArcgisPermits(){ globalThis.__B.arcgis++; return { ok: true, status: 200, data: [], error: null } }",
   "lib/external/apify-client.ts": "export async function scrapeFacebookGroupPosts(){ globalThis.__B.apify++; return { posts: [{ id: 'p1', authorName: 'Jane Doe', text: 'can anyone recommend a realtor', url: 'https://www.facebook.com/groups/x/posts/1' }], cost: 0.5 } }",
 }
+// The SESSION and the clients the server actions resolve — REPLACED (not re-exported) so a door can be driven: globalThis.__B.ctx is
+// the session, globalThis.__B.svc the database. Nothing else in this guard reaches them (every other proof passes its client in).
+const REPLACE: Record<string, string> = {
+  "lib/identity/get-agent-context.ts": "export async function getAgentContext(){ return globalThis.__B.ctx }; export async function requireSessionAgentId(){ return { ok: false, error: 'stub' } }",
+  "lib/supabase/service.ts": "export function createServiceClient(){ if (!globalThis.__B.svc) throw new Error('no stub client'); return globalThis.__B.svc }",
+  "lib/supabase/server.ts": "export async function createClient(){ if (!globalThis.__B.svc) throw new Error('no stub client'); return globalThis.__B.svc }; export { createClient as createServerClient }",
+}
 const BY_SPEC: Record<string, string> = {
   "server-only": "export {}",
   "next/cache": "export function revalidatePath(){}; export function revalidateTag(){}; export function unstable_noStore(){}; export function unstable_cache(f){ return f }",
@@ -72,6 +83,8 @@ registerHooks({
     const r = aliased ? { url: pathToFileURL(aliased).href, shortCircuit: true } : next(spec, ctx)
     if (String(ctx?.parentURL ?? "").startsWith("data:")) return r
     const path = String(r.url ?? "").split("?")[0]
+    const rp = Object.keys(REPLACE).find((k) => path === realUrl(k))
+    if (rp) return { url: dataUrl(REPLACE[rp]), shortCircuit: true }
     const ov = Object.keys(OVERRIDE).find((k) => path === realUrl(k))
     if (ov) return { url: dataUrl(`export * from ${JSON.stringify(realUrl(ov))}; ${OVERRIDE[ov]}`), shortCircuit: true }
     return r
@@ -442,7 +455,7 @@ async function t34() {
   if (fn(mv, "sourceAuthorizationStates")) {
     const st0 = mv.sourceAuthorizationStates([], NOW)
     const st1 = mv.sourceAuthorizationStates([authFor()], NOW)
-    check("T34 the desk prints PENDING OWNER for every gated source until an authorization is recorded, then AUTHORIZED", st0.length >= 3 && st0.every((x: any) => x.state === "PENDING OWNER") && st1.find((x: any) => x.sourceKey === "facebook_group")?.state === "AUTHORIZED", st0.map((x: any) => x.state))
+    check("T34 the desk prints PENDING OWNER for every authorizable source until one is recorded (then AUTHORIZED), and NOT AUTHORIZABLE for a manual-only one (second follow-up)", st0.length >= 3 && st0.every((x: any) => x.state === "PENDING OWNER" || (x.state === "NOT AUTHORIZABLE" && !!x.neverReason)) && st0.some((x: any) => x.state === "PENDING OWNER") && st0.find((x: any) => x.sourceKey === "nextdoor_intent")?.state === "NOT AUTHORIZABLE" && st1.find((x: any) => x.sourceKey === "facebook_group")?.state === "AUTHORIZED", st0.map((x: any) => [x.sourceKey, x.state]))
   } else check("T34 the desk states exist (sourceAuthorizationStates)", false)
 
   section("T34 a REVOKED authorization withdraws what the source produced (the existing withdrawal path)")
@@ -480,20 +493,119 @@ async function t34() {
   check("T34 POSITIVE the lead-desk door requires the reason BEFORE the outcome writer, tenant from the session", body.search(/sourceQualityOverrideProblem\(/) > 0 && body.search(/sourceQualityOverrideProblem\(/) < body.search(/recordMovementOutcome\(/) && /await leadDeskSeat\(\)/.test(body), body.slice(0, 120))
 }
 
-// ══ T35 — THE PERMIT CRON DRIVES THE THREE SEAMS (158B follow-up) ═══════════════════════════════════════════════════════════
-async function t35() {
-  section("T35 the permit cron drives recordPropertySignals, the superseded-permit withdrawal and the scheduled permit-trend topic")
-  const cron = code("app/api/cron/permit-signal-scan/route.ts")
-  check("T35 the cron passes recordPropertySignals → recordPermitPropertySignals (the property lane is persisted)", /recordPropertySignals:\s*\(signals\)\s*=>\s*ms\.recordPermitPropertySignals\(/.test(cron))
-  const wAt = cron.indexOf("ms.withdrawEvidenceDerivedSignals(")
-  check("T35 the cron withdraws what a superseded (revoked) permit produced — withdrawEvidenceDerivedSignals over supersededPermitIds, control revoke_source", wAt > 0 && /for \(const permitId of r\.supersededPermitIds/.test(cron) && /control:\s*"revoke_source"/.test(cron.slice(wAt, wAt + 400)))
-  const tAt = cron.indexOf("ms.permitTrendObservation(")
-  check("T35 the cron produces the permit-trend topic: permitTrendObservation → classifyEvidenceSignal → referEvidenceSignal with THE topic intake passed in", tAt > 0 && cron.indexOf("ms.classifyEvidenceSignal(", tAt) > tAt && /referEvidenceSignal\([^)]*intakeTopics:\s*intakeTopicIdeas/.test(cron))
+// ══ DESK — THE TENANT-ADMIN DESK AND THE TENANT-PINNED WITHDRAWAL (158B second follow-up) ═════════════════════════════════════
+const B2 = "00000000-0000-4000-8000-0000000000b2"
+const U_ADMIN = "00000000-0000-4000-8000-00000000ad01", U_ISA = "00000000-0000-4000-8000-00000000ad02", U_AGENT = "00000000-0000-4000-8000-00000000ad03", U_ADMIN2 = "00000000-0000-4000-8000-00000000ad04"
+const sessionAs = (userId: string, role: string, brokerageId: string) => ({ isAuthenticated: true, userId, brokerageId, role, userType: role, isImpersonating: false, impersonationMode: null, impersonatorUserId: null })
+async function desk() {
+  section("DESK the tenant-admin desk: wired to the settings survivor, admin roster only, rights basis stated, never-authorizable sources not offered")
+  const page = code("app/dashboard/settings/integrations/lead-sources/page.tsx")
+  const panel = code("app/dashboard/settings/integrations/lead-sources/source-authorizations-panel.tsx")
+  check("DESK the lead-sources settings page (the existing data-source survivor) mounts the panel, only behind resolveTenantAdmin", /<SourceAuthorizationsPanel\s*\/>/.test(page) && /resolveTenantAdmin\(/.test(page) && page.indexOf("resolveTenantAdmin(") < page.indexOf("<SourceAuthorizationsPanel") && /showSourceRights\s*\?/.test(page), { mounted: /<SourceAuthorizationsPanel/.test(page) })
+  check("DESK the panel calls all three doors (list / record / withdraw) — no orphan server action", ["listSourceAuthorizationsAction(", "recordSourceAuthorizationAction(", "revokeSourceAuthorizationAction("].every((n) => panel.includes(n)))
+  check("DESK the form makes the person STATE the rights basis (required before submit) and offers only the server's public visibility — no closed / login-gated option", /!!basis/.test(panel) && /visibility:\s*desk\.offer\.visibility/.test(panel) && !/closed_or_private|login_gated/.test(panel))
+  check("DESK the withdrawal asks for confirmation that says in plain words what it removes, and needs a reason", /permanently deletes every post collected from\s+it that has not become a lead yet/.test(raw("app/dashboard/settings/integrations/lead-sources/source-authorizations-panel.tsx")) && /Withdraw and delete/.test(panel) && /reason\.trim\(\)\.length < 5/.test(panel))
+  check("DESK loading, refused and empty states each say what happened", /Loading your recorded source authorizations/.test(panel) && /Not shown: /.test(panel) && /No source authorization has been recorded/.test(panel))
+  check("DESK POSITIVE CONTROL the closed-option finder sees a planted option", /closed_or_private|login_gated/.test(`<option value="login_gated">`))
+  const rg = await load("lib/intent/movement-source-registry.ts")
+  const offered = fn(rg, "authorizableSources") ? rg.authorizableSources().map((x: any) => x.sourceKey) : null
+  check("DESK the offer is DERIVED from the registry licence: a manual-only source (nextdoor_intent) is not offered; facebook_group is", Array.isArray(offered) && offered.includes("facebook_group") && !offered.includes("nextdoor_intent"), offered)
+  const admin = { kind: "session_user", userId: U_ADMIN, seat: "broker", tenantAdmin: true, platformStaff: false }
+  const ndInput = { sourceKey: "nextdoor_intent", scope: "nextdoor.com/neighborhood/eastpensacola", basis: "reviewed_platform_terms", reference: "terms read 2026-12-01", visibility: "public_logged_out", visibilityCheckedAt: iso(1), audienceLabel: "East Pensacola" }
+  const ndProblem = fn(rg, "sourceAuthorizationProblem") ? rg.sourceAuthorizationProblem(ndInput, admin, NOW) : undefined
+  check("DESK NEGATIVE the record door refuses a never-authorizable source even with a basis and a public check (server-side, not only the form)", typeof ndProblem === "string" && /manual collection only/.test(ndProblem), ndProblem)
+
+  section("DESK the withdrawal's raw-evidence delete, driven directly: tenant-pinned and counted")
+  const mvd = await load("lib/intent/movement-signals.ts")
+  if (fn(mvd, "withdrawEvidenceDerivedSignals")) {
+    const AX = "00000000-0000-4000-8000-0000000a0bff"
+    const tdb = memSupabase({ raw_scraped_leads: [
+      { id: "00000000-0000-4000-8000-0000000rc101", brokerage_id: B1, lead_id: null, raw_data: { source_authorization_id: AX } },
+      { id: "00000000-0000-4000-8000-0000000rc201", brokerage_id: B2, lead_id: null, raw_data: { source_authorization_id: AX } },
+    ], movement_signals: [], motivated_seller_signals: [], orchestrator_tasks: [] } as never, { uuidIds: true } as never)
+    const wx = await quiet(() => mvd.withdrawEvidenceDerivedSignals(tdb, { brokerageId: B2, evidenceRef: `source_authorization:${AX}`, control: "revoke_source", reason: "B2 withdraws its own source", actor: { type: "user", userId: U_ADMIN2 }, now: NOW }, { ledger }))
+    check("DESK NEGATIVE (tenant, direct) tenant B2's withdrawal under an id B1's rows also carry removes ONLY B2's row (counted 1) — B1's stays", wx.rawDataRemoved === 1 && tdb.tables.raw_scraped_leads.length === 1 && tdb.tables.raw_scraped_leads[0].brokerage_id === B1, { wx, rows: tdb.tables.raw_scraped_leads.map((r: any) => r.brokerage_id) })
+  } else check("DESK the withdrawal exists (withdrawEvidenceDerivedSignals)", false)
+
+  section("DESK the three doors DRIVEN (session stubbed): tenant from the session, admin roster only")
+  const act = await load("app/actions/movement-signals.ts")
+  check("DESK the read door exists (listSourceAuthorizationsAction, async, in the same \"use server\" file)", fn(act, "listSourceAuthorizationsAction") && /export async function listSourceAuthorizationsAction\(/.test(code("app/actions/movement-signals.ts")))
+  if (!fn(act, "listSourceAuthorizationsAction")) return
+  const A1 = "00000000-0000-4000-8000-0000000a0b01", A2 = "00000000-0000-4000-8000-0000000a0b02"
+  const db = memSupabase({
+    users: [
+      { id: U_ADMIN, brokerage_id: B1, user_type: "broker", platform_role: null },
+      { id: U_ISA, brokerage_id: B1, user_type: "isa", platform_role: null },
+      { id: U_AGENT, brokerage_id: B1, user_type: "agent", platform_role: null },
+      { id: U_ADMIN2, brokerage_id: B2, user_type: "broker", platform_role: null },
+    ],
+    user_role_assignments: [],
+    brokerage_settings: [
+      { id: "00000000-0000-4000-8000-0000000b5e01", brokerage_id: B1, settings: { source_authorizations: [authFor({ id: A1 })] }, updated_at: iso(3) },
+      { id: "00000000-0000-4000-8000-0000000b5e02", brokerage_id: B2, settings: { source_authorizations: [authFor({ id: A2, scope: "facebook.com/groups/othertown", audienceLabel: "Othertown Homes" })] }, updated_at: iso(3) },
+    ],
+    raw_scraped_leads: [
+      { id: "00000000-0000-4000-8000-0000000rb101", brokerage_id: B1, lead_id: null, raw_data: { source_authorization_id: A1 } },
+      { id: "00000000-0000-4000-8000-0000000rb102", brokerage_id: B1, lead_id: "00000000-0000-4000-8000-0000000le101", raw_data: { source_authorization_id: A1 } },
+      { id: "00000000-0000-4000-8000-0000000rb201", brokerage_id: B2, lead_id: null, raw_data: { source_authorization_id: A1 } },
+    ],
+    movement_signals: [], motivated_seller_signals: [], orchestrator_tasks: [], agent_action_ledger: [],
+  } as never, { uuidIds: true } as never)
+  G.__B.svc = db
+  G.__B.ctx = sessionAs(U_ADMIN, "broker", B1)
+  const l1 = await quiet(() => act.listSourceAuthorizationsAction())
+  check("DESK POSITIVE the tenant admin lists ITS OWN authorizations (source, basis, who, when, live/withdrawn) and the offer", l1?.success === true && l1.authorizations.length === 1 && l1.authorizations[0].id === A1 && l1.authorizations[0].basis === "group_admin_written_permission" && l1.authorizations[0].recordedBySeat === "broker" && l1.authorizations[0].revokedAt === null && l1.offer.visibility === "public_logged_out" && !l1.offer.sources.some((x: any) => x.sourceKey === "nextdoor_intent"), l1)
+  check("DESK NEGATIVE (tenant) the other tenant's authorization is never listed", l1?.success === true && !l1.authorizations.some((a: any) => a.id === A2))
+  for (const [u, r] of [[U_ISA, "isa"], [U_AGENT, "agent"]] as const) {
+    G.__B.ctx = sessionAs(u, r, B1)
+    const lr = await quiet(() => act.listSourceAuthorizationsAction())
+    const rr = await quiet(() => act.recordSourceAuthorizationAction({ sourceKey: "facebook_group", scope: "https://www.facebook.com/groups/newtown", basis: "group_admin_written_permission", reference: "admin email", visibility: "public_logged_out", visibilityCheckedAt: iso(1), audienceLabel: "Newtown Homes" }))
+    check(`DESK NEGATIVE a ${r} seat (not the tenant admin roster) can neither see nor record`, lr?.success === false && rr?.success === false && db.tables.brokerage_settings[0].settings.source_authorizations.length === 1, { list: lr?.error, record: rr?.error })
+  }
+  G.__B.ctx = sessionAs(U_ADMIN, "broker", B1)
+  const recNd = await quiet(() => act.recordSourceAuthorizationAction({ ...ndInput, scope: "https://nextdoor.com/neighborhood/eastpensacola/" }))
+  check("DESK NEGATIVE the admin cannot record a never-authorizable source through the door", recNd?.success === false && /manual collection only/.test(String(recNd?.error)), recNd)
+  const recOk = await quiet(() => act.recordSourceAuthorizationAction({ sourceKey: "facebook_group", scope: "https://www.facebook.com/groups/newtown", basis: "group_admin_written_permission", reference: "admin email of 2026-12-01", visibility: "public_logged_out", visibilityCheckedAt: iso(1), audienceLabel: "Newtown Homes" }))
+  const b1auths = db.tables.brokerage_settings.find((r: any) => r.brokerage_id === B1)?.settings?.source_authorizations ?? []
+  const b2auths = db.tables.brokerage_settings.find((r: any) => r.brokerage_id === B2)?.settings?.source_authorizations ?? []
+  check("DESK POSITIVE the admin records one through the door: it lands on ITS tenant's settings (2 now), the other tenant's stay 1", recOk?.success === true && b1auths.length === 2 && b2auths.length === 1, { recOk, b1: b1auths.length, b2: b2auths.length })
+
+  section("DESK the withdrawal's raw-evidence delete: tenant-pinned, .select()ed and COUNTED")
+  G.__B.ctx = sessionAs(U_ADMIN2, "broker", B2)
+  const cross = await quiet(() => act.revokeSourceAuthorizationAction(A1, "trying to withdraw another tenant's source"))
+  check("DESK NEGATIVE (tenant) another tenant's admin cannot withdraw this tenant's authorization (refused; this tenant's rows and record intact)", cross?.success === false && db.tables.raw_scraped_leads.length === 3 && !b1auths.find((a: any) => a.id === A1)?.revokedAt, cross)
   const mv = await load("lib/intent/movement-signals.ts")
-  if (!fn(mv, "permitTrendObservation")) { check("T35 the trend observation exists (permitTrendObservation)", false); return }
+  const w2 = await quiet(() => mv.withdrawEvidenceDerivedSignals(db, { brokerageId: B2, evidenceRef: `source_authorization:${A1}`, control: "revoke_source", reason: "B2 withdraws a reused id", actor: { type: "user", userId: U_ADMIN2 }, now: NOW }, { ledger }))
+  check("DESK NEGATIVE (tenant) a withdrawal run for tenant B2 under the same authorization id removes ONLY B2's row — nothing of B1's", w2.rawDataRemoved === 1 && db.tables.raw_scraped_leads.filter((r: any) => r.brokerage_id === B1).length === 2 && !db.tables.raw_scraped_leads.some((r: any) => r.brokerage_id === B2), { w2, rows: db.tables.raw_scraped_leads.map((r: any) => r.brokerage_id) })
+  G.__B.ctx = sessionAs(U_ADMIN, "broker", B1)
+  const own = await quiet(() => act.revokeSourceAuthorizationAction(A1, "the group admin withdrew permission"))
+  check("DESK POSITIVE the admin withdraws its own: 1 unpromoted row deleted (counted), 1 promoted kept and counted, the record marked withdrawn in place", own?.success === true && own.rawDataRemoved === 1 && own.promotedNotWithdrawn === 1 && db.tables.raw_scraped_leads.length === 1 && !!(db.tables.brokerage_settings.find((r: any) => r.brokerage_id === B1)?.settings?.source_authorizations ?? []).find((a: any) => a.id === A1)?.revokedAt, own)
+  const l2 = await quiet(() => act.listSourceAuthorizationsAction())
+  check("DESK POSITIVE …and the list now shows it WITHDRAWN with who and when", l2?.success === true && !!l2.authorizations.find((a: any) => a.id === A1)?.revokedAt && l2.authorizations.find((a: any) => a.id === A1)?.revokedBySeat === "broker", l2?.success ? l2.authorizations.map((a: any) => [a.id.slice(-4), a.revokedAt]) : l2)
+  const newId = recOk?.success ? recOk.id : ""
+  const zero = await quiet(() => act.revokeSourceAuthorizationAction(newId, "recorded by mistake"))
+  check("DESK ZERO IS NOT A FAILURE: withdrawing a source that produced nothing removes 0 rows and reports no error (zero was expected)", zero?.success === true && zero.rawDataRemoved === 0 && zero.errors.length === 0, zero)
+  const msSrc = code("lib/intent/movement-signals.ts")
+  const del = msSrc.slice(msSrc.indexOf('ref.startsWith("source_authorization:")'), msSrc.indexOf("// 3 · every pending touch"))
+  check("DESK the delete carries the tenant predicate and .select()s what it removed; a short count is reported", /from\("raw_scraped_leads"\)\.delete\(\)\.eq\("brokerage_id", a\.brokerageId\)/.test(del) && /\.select\("id"\)/.test(del) && /matched \$\{out\.rawDataRemoved\} of/.test(del))
+  G.__B.svc = undefined
+  G.__B.ctx = undefined
+}
+
+// ══ PC — THE PERMIT CRON DRIVES THE THREE SEAMS (158B follow-up) ═══════════════════════════════════════════════════════════
+async function permitCronSeams() {
+  section("PC the permit cron drives recordPropertySignals, the superseded-permit withdrawal and the scheduled permit-trend topic")
+  const cron = code("app/api/cron/permit-signal-scan/route.ts")
+  check("PC the cron passes recordPropertySignals → recordPermitPropertySignals (the property lane is persisted)", /recordPropertySignals:\s*\(signals\)\s*=>\s*ms\.recordPermitPropertySignals\(/.test(cron))
+  const wAt = cron.indexOf("ms.withdrawEvidenceDerivedSignals(")
+  check("PC the cron withdraws what a superseded (revoked) permit produced — withdrawEvidenceDerivedSignals over supersededPermitIds, control revoke_source", wAt > 0 && /for \(const permitId of r\.supersededPermitIds/.test(cron) && /control:\s*"revoke_source"/.test(cron.slice(wAt, wAt + 400)))
+  const tAt = cron.indexOf("ms.permitTrendObservation(")
+  check("PC the cron produces the permit-trend topic: permitTrendObservation → classifyEvidenceSignal → referEvidenceSignal with THE topic intake passed in", tAt > 0 && cron.indexOf("ms.classifyEvidenceSignal(", tAt) > tAt && /referEvidenceSignal\([^)]*intakeTopics:\s*intakeTopicIdeas/.test(cron))
+  const mv = await load("lib/intent/movement-signals.ts")
+  if (!fn(mv, "permitTrendObservation")) { check("PC the trend observation exists (permitTrendObservation)", false); return }
   const sig = (d: number) => ({ eventDate: iso(d).slice(0, 10), kind: "permits", dataset: { key: "data.austintexas.gov/x", label: "Austin", licenceClass: "open" } })
   const rising = mv.permitTrendObservation({ brokerageId: B1, territoryKey: "t", area: "Austin, TX", signals: [sig(0), sig(1), sig(1), sig(2), sig(2), sig(0), sig(5)], now: NOW, windowDays: 3 })
-  check("T35 the cron's 3-day windows both sit inside its 7-day fetch (a measured prior, never an unread one)", rising.trend.windowDays * 2 <= 7 && /windowDays:\s*3\b/.test(cron), rising.trend)
+  check("PC the cron's 3-day windows both sit inside its 7-day fetch (a measured prior, never an unread one)", rising.trend.windowDays * 2 <= 7 && /windowDays:\s*3\b/.test(cron), rising.trend)
 }
 
 // ══ cross-checks ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -514,7 +626,8 @@ async function main() {
   await guarded("T32", t32)
   await guarded("T33", t33)
   await guarded("T34", t34)
-  await guarded("T35", t35)
+  await guarded("DESK", desk)
+  await guarded("PC", permitCronSeams)
   await guarded("cross-checks", crossChecks)
   console.log("\n──────────────────────────────────────────────────")
   if (fails.length) { console.log("FAILURES:"); fails.forEach((f) => console.log("  - " + f)) }
@@ -530,7 +643,7 @@ async function main() {
   · The property-prep guide and the relocation explainer are REFERRALS: the owning managers' send / content paths are not driven here.
   · The agent-override proof shows the outcome write and the per-source_key learning; recordMovementOutcome's forecast grading
     (ai_predictions) is the existing outcome path and is not a person-profile write — it is named, not changed.
-  · T35 reads the permit cron's comment-stripped source (the route is not executed here — it needs cron auth and a live client).
+  · PC reads the permit cron's comment-stripped source (the route is not executed here — it needs cron auth and a live client).
   · The permit-trend count is of permits at addresses the tenant holds (the ingest's matches), so its figure is a FLOOR for the area.
   · The visibility proof is the recorder's logged-out check (30-day window), not a fetch at capture; a revocation's RawData delete is
     keyed by the authorization's uuid (unique per tenant), and a promoted Lead is counted, never withdrawn.`)
