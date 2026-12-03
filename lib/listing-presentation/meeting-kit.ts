@@ -748,7 +748,7 @@ function kitEvidenceRequests(f: MeetingKitFacts, facts: KitFact[]): string[] {
   return asks
 }
 
-export interface KitConsistency { ok: boolean; problems: Array<{ field: string; detail: string }>; checked: string[] }
+interface KitConsistency { ok: boolean; problems: Array<{ field: string; detail: string }>; checked: string[] }
 
 /**
  * PURE — THE CONSISTENCY CHECK BEFORE ANY RENDER (digest idea 1): the same prices, subject description and facts on every page of
@@ -1194,7 +1194,8 @@ export function kitLicenseLine(line: string | null | undefined): string | null {
   if (!line) return line ?? null
   return line.replace(/\bLicen[cs]e\s*#\s*/gi, "License #").replace(/\bLic\.?\s*#\s*/gi, "License #").replace(/\bLicence\b/gi, "License")
 }
-export const KIT_EVIDENCE_TASK_SOURCE = "meeting_kit_evidence_request"
+/** The `tasks.source` of the kit's one open "we need this evidence" task. Private: syncEvidenceTask below is its only reader and writer. */
+const KIT_EVIDENCE_TASK_SOURCE = "meeting_kit_evidence_request"
 /** The kit's PDF producer — the only one (T24).
  *  TOMBSTONE (wave 158, integration): `lib/documents/xara-adapter.ts` (158H) was a typed seam for an optional Xara editor that
  *  nothing in the product imported; it answered every request "not contracted" and made no call. A module nothing reaches is

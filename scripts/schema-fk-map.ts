@@ -45,7 +45,7 @@
  * separator: every relname in this schema matches /^[a-z0-9_]+$/.
  *
  * ONLY PAIRS ABOVE ONE ARE STORED. A pair with exactly one FK is unambiguous and is the
- * overwhelming majority (2011 of 2103 pairs) — storing them would be
+ * overwhelming majority (2012 of 2104 pairs) — storing them would be
  * many times the bytes to encode "nothing to see here". An absent key therefore means "one FK or
  * none", i.e. NOT ambiguous. A self-referential pair (a === b) is stored under "t|t" and is
  * included: two self-FKs on one table are ambiguous exactly like two FKs between different
@@ -75,8 +75,8 @@
  * nothing, which the SAFETY PROPERTY above turns into a skipped embed rather than a wrong answer.
  * 3 columns are in that state.
  *
- * MEASURED AT GENERATION: 2223 edges across 775 source tables — one target per
- * (table, column), every ambiguous column excluded and listed separately. 2103 unordered
+ * MEASURED AT GENERATION: 2224 edges across 776 source tables — one target per
+ * (table, column), every ambiguous column excluded and listed separately. 2104 unordered
  * table pairs carry at least one FK; 92
  * carry more than one and are listed below. 25 of the constraints are self-referential.
  * THE PAIR COUNT COUNTS CONSTRAINTS, NOT COLUMNS: a composite FK is ONE relationship to PostgREST
@@ -86,7 +86,7 @@
  * ── PROVENANCE — this file is MACHINE-WRITTEN. Do not hand-edit it. ──────────
  * generated: 2026-12-03
  * source: public.live_foreign_keys_json()
- * body-sha256: 137890fcc27937cbb9a955e96dfbc5219c0ace743e344d51687bd96e42554cba
+ * body-sha256: fa60782143f81f8e38eaba172e822536785d3e33b41969885d9cb7ede7355066
  *
  * scripts/schema-cache-drift-guard.ts recomputes body-sha256 from the bytes below and compares
  * this file against the LIVE database. A hand-edit fails the first check even with no credentials;
@@ -628,6 +628,7 @@ export const SCHEMA_FK_MAP: Record<string, Record<string, string>> = {
   "platform_social_accounts": { "connected_by": "users" },
   "platform_social_drafts": { "created_by": "users" },
   "platform_staff_profiles": { "created_by": "users", "user_id": "users" },
+  "platform_suppression_list": { "source_brokerage_id": "brokerages" },
   "podcast_analytics_events": { "brokerage_id": "brokerages", "episode_id": "podcast_episodes", "listener_contact_id": "contacts" },
   "podcast_auto_runs": { "agent_id": "agents", "brokerage_id": "brokerages", "podcast_episode_id": "podcast_episodes" },
   "podcast_distribution_channels": { "brokerage_id": "brokerages", "team_id": "teams" },

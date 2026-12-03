@@ -123,7 +123,19 @@ export async function addToSuppressionList(params: {
   }
 
   for (const row of inserts) {
-    const { error: suppressErr } = await supabase.from("platform_suppression_list").insert(row).select().single()
+    let { error: suppressErr } = await supabase.from("platform_suppression_list").insert(row).select().single()
+    // A DO-NOT-CONTACT IS NEVER LOST TO ITS PROVENANCE (wave 158, m1292). source_brokerage_id is a foreign key to brokerages
+    // once m1292 is applied, so the database refuses a pointer to a brokerage that is not on file (23503). The person's opt-out
+    // is the fact that matters: it is recorded again WITHOUT the pointer, and the id that could not be verified is kept in
+    // the note — said, never silently dropped.
+    if (suppressErr && (suppressErr as { code?: string }).code === "23503" && row.source_brokerage_id) {
+      const unverified = String(row.source_brokerage_id)
+      const note = [row.notes, `source brokerage ${unverified} was not on file when this was recorded`].filter(Boolean).join(" · ")
+      console.error(`[suppression-list] source brokerage ${unverified} is not on file — the suppression is recorded without it`)
+      row.source_brokerage_id = null
+      row.notes = note
+      ;({ error: suppressErr } = await supabase.from("platform_suppression_list").insert(row).select().single())
+    }
     // A unique violation means already on the list = success. Anything else is a
     // DNC that did NOT take — never report it as suppressed.
     if (suppressErr && (suppressErr as { code?: string }).code !== "23505") {

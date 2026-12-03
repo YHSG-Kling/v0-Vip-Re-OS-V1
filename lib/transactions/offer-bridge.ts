@@ -757,3 +757,35 @@ async function readWinningTransaction(
   if (error || !winner) throw new Error(`[offer-bridge] Failed to create transaction: a concurrent creation won and could not be read back (${error?.message ?? "no row"})`)
   return { success: true, transactionId: String((winner as { id: string }).id), partiesNotified: false, replay: true }
 }
+
+/**
+ * THE BACK-POINTER'S DOOR FOR A DEAL THAT WAS NOT MADE FROM THE OFFER'S TERMS (wave 158, integration).
+ *
+ * `transactions.offer_id` and `offers.transaction_id` are two stores of ONE edge, and this file is their one writer
+ * (scripts/parent-child-graph-guard.ts, arrow deal.offer>transaction). A deal that arrives by a departing agent's move
+ * (lib/kernel/brokerage-transfer.ts executeDealMobility) carries the source deal AS WRITTEN, so it cannot be made by
+ * createTransactionFromOffer above — and it used to write `offers.transaction_id` itself: a second writer of a two-way pointer,
+ * which is how the two stores come to disagree. It sets and clears the pointer through these two doors instead.
+ *
+ * Both are compare-and-set inside ONE tenant and both RETURN the rows they changed: the caller counts them (a write that
+ * matches nothing resolves without an error — CLAUDE.md §3). Neither creates, deletes or re-terms anything.
+ */
+export async function setOfferTransactionPointer(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  svc: any, a: { brokerageId: string; offerId: string; transactionId: string; at: string },
+): Promise<{ data: Array<{ id: string }> | null; error: { message: string } | null }> {
+  // Links only an offer of THIS tenant that points at no deal yet.
+  const { data, error } = await svc.from("offers").update({ transaction_id: a.transactionId, updated_at: a.at })
+    .eq("id", a.offerId).eq("brokerage_id", a.brokerageId).is("transaction_id", null).select("id")
+  return { data: (data ?? null) as Array<{ id: string }> | null, error: error ? { message: String(error.message ?? error) } : null }
+}
+
+/** The undo of setOfferTransactionPointer, for a rollback: clears the pointer only while it still names THAT deal. */
+export async function clearOfferTransactionPointer(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  svc: any, a: { brokerageId: string; offerId: string; transactionId: string },
+): Promise<{ data: Array<{ id: string }> | null; error: { message: string } | null }> {
+  const { data, error } = await svc.from("offers").update({ transaction_id: null })
+    .eq("id", a.offerId).eq("brokerage_id", a.brokerageId).eq("transaction_id", a.transactionId).select("id")
+  return { data: (data ?? null) as Array<{ id: string }> | null, error: error ? { message: String(error.message ?? error) } : null }
+}

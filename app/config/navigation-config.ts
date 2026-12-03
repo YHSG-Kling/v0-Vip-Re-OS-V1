@@ -1367,8 +1367,8 @@ export function getNavigationForRole(role: string | string[]): NavigationConfig 
 // When a roster admin is narrowed, the shell SAYS so and names where the tenant owner grants all-office access —
 // "nobody granted it" must never read as "there is nothing here".
 
-/** Items that need the all-office (tenant) view: their page refuses everyone else. */
-export const TENANT_WIDE_NAV_ITEM_IDS: ReadonlySet<string> = new Set(['locations'])
+/** Items that need the all-office (tenant) view: their page refuses everyone else. Read only by the filter below. */
+const TENANT_WIDE_NAV_ITEM_IDS: ReadonlySet<string> = new Set(['locations'])
 
 export type NavScopeKind = 'tenant' | 'offices' | 'teams' | 'own' | 'unknown'
 export interface NavScope {

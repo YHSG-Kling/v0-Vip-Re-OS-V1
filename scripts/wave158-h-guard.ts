@@ -259,7 +259,9 @@ const PIECES = ["presentation_deck", "cma_report", "net_sheet", "marketing_plan"
 async function sectionKit() {
   section("KIT · assembled for a seller who answered (rich) and one who has not (thin) — the threshold, the honest short booklet, the evidence task")
   const kit = await load("lib/listing-presentation/meeting-kit.ts")
-  need(kit, "KIT_EVIDENCE_TASK_SOURCE")
+  // The `tasks.source` the kit stores on its one evidence-request task. Stated here as the stored VALUE (the fixture store is
+  // read the way the database would be), so the product keeps the constant private — nothing outside the kit files tasks under it.
+  const KIT_TASK_SOURCE = "meeting_kit_evidence_request"
   // THIN — no intake answers at all.
   const m = world({ answers: null })
   const r = await assemble(kit, m)
@@ -270,16 +272,16 @@ async function sectionKit() {
   const tp = await piecePages(m, "leave_behind_booklet")
   const tt = flat(tp.join("\n"))
   check("THIN · the booklet says honestly what is still to come — and prints NONE of the W157 generic chapters", /Still to come/.test(tt) && /Nothing has been filled in to make up for it/.test(tt) && W157_BOOKLET.every((s) => !tt.includes(s.slice(0, 40))), tt.slice(0, 600))
-  const tasks = (m.tables.tasks ?? []).filter((t) => t.source === kit.KIT_EVIDENCE_TASK_SOURCE)
+  const tasks = (m.tables.tasks ?? []).filter((t) => t.source === KIT_TASK_SOURCE)
   check("THIN · ONE evidence-request task for the agent names the missing inputs (the seller's goal, timing, updates)", tasks.length === 1 && tasks[0].assigned_to_agent_id === AG_A1 && tasks[0].brokerage_id === B1 && /goal or biggest worry/.test(tasks[0].description) && /updates the seller has made/.test(tasks[0].description) && tasks[0].status === "pending", tasks)
   check("THIN · the record names the task it opened", pz?.evidence_task?.action === "created" && pz.evidence_task.taskId === tasks[0]?.id, pz?.evidence_task)
   await assemble(kit, m, ["leave_behind_booklet"])
-  check("THIN · a second assembly does NOT open a second task (one open task per presentation)", (m.tables.tasks ?? []).filter((t) => t.source === kit.KIT_EVIDENCE_TASK_SOURCE).length === 1)
+  check("THIN · a second assembly does NOT open a second task (one open task per presentation)", (m.tables.tasks ?? []).filter((t) => t.source === KIT_TASK_SOURCE).length === 1)
   // The seller answers → the next assembly meets the threshold and closes the task.
   m.tables.seller_intakes.push({ id: u("4", 9), brokerage_id: B1, contact_id: C1, calendar_event_id: EV1, listing_id: null, agent_user_id: U_A1, status: "answered", opened_door: "seller_self_booking", answers: RICH, requests: [], deferred_at: null })
   const r2 = await assemble(kit, m, ["leave_behind_booklet"])
   const pz2 = docOf(m, "leave_behind_booklet")?.metadata?.artifact?.detail?.personalisation
-  const t2 = (m.tables.tasks ?? []).find((t) => t.source === kit.KIT_EVIDENCE_TASK_SOURCE)
+  const t2 = (m.tables.tasks ?? []).find((t) => t.source === KIT_TASK_SOURCE)
   check("RICH · once the seller answers, the booklet MEETS the threshold (≥3 facts, ≥2 recommendations, 1 next step) and the evidence task is closed", r2.ok && pz2?.met === true && pz2.facts >= 3 && pz2.recommendations >= 2 && pz2.next_steps === 1 && t2?.status === "completed", { pz2, task: t2?.status })
 }
 

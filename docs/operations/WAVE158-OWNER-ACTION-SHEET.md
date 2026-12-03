@@ -158,15 +158,18 @@ public release.
 
 - **Category:** this wave's migrations
 - **Live today:** the list of files comes from **reading the directory** `supabase/migrations/` (files `m12NN` / `m13NN`):
-  five files — m1201, m1202, m1241, m1261, m1291. A directory read **says nothing about the database**. What says something
-  about the database is the read-back recorded under each file below: the integrator applied all five to project
+  six files — m1201, m1202, m1241, m1261, m1291, m1346. A directory read **says nothing about the database**. What says
+  something about the database is the read-back recorded under each file below: the integrator applied all six to project
   `hrvaqgvukzxfskkcrwbt` on 2026-12-03 and read each one back the same hour. **The owner did not approve these applies
   beforehand.** The integrator applied them under the repository's standing rule (CLAUDE.md §3: lanes write migrations, only
-  the integrator applies them) and the Wave 157 precedent (m1180, m1190: integrator-applied, then put to the owner). All five
+  the integrator applies them) and the Wave 157 precedent (m1180, m1190: integrator-applied, then put to the owner). All six
   are additive, none needs the owner's privileged role, and every table they touch held 0 rows. Two read policies were
   NARROWED by the integrator before applying (m1201, m1241), and each file says so beside the policy. No other lane's range
   (158D m1231–m1240, 158H m1271–m1280, 158I m1281–m1290, 158K m1301–m1310, 158L m1311–m1320, 158M m1321–m1335, 158N
-  m1336–m1345) produced a file. `test:wave158-n` fails unless every `m12NN` / `m13NN` file has its status line here and the
+  m1336–m1345) produced a file. **m1346 is different in kind from the other five** and the owner should read it first: it is
+  the integrator's own file (after the lane ranges), it touches a table that is OLDER than this wave — the cross-tenant
+  do-not-contact list — and it was written to close a finding a guard raised during verification, not to carry a feature.
+  `test:wave158-n` fails unless every `m12NN` / `m13NN` file has its status line here and the
   line's state matches the file's own first line.
 - **Who:** the owner (or an authorized platform administrator) accepts or rolls back each one. Acceptance is the owner's own
   re-read of the live database, not this sheet.
@@ -251,6 +254,29 @@ public release.
     and a wording whose text differs from the approved digest stays HELD.
   - ROLLBACK: restore the CHECK to (`subscription_agreement`, `privacy_notice`) — owner SQL, valid only while no
     `consent_wording` row exists.
+- m1346 status: APPLIED LIVE 2026-12-03 — applied by the integrator, awaiting owner acceptance; read back 13:42 UTC the same day
+  - `m1346-the-do-not-contact-list-names-a-real-brokerage-or-none.sql` (integration) gives
+    `platform_suppression_list.source_brokerage_id` a foreign key to `brokerages` with `ON DELETE SET NULL`, and one partial
+    index on that column. The column records which brokerage an opt-out came through. It had no foreign key since the table
+    was created, so a value naming a brokerage that is not on file could not be refused. The orphaned-child census could
+    not see the gap until this wave: it accuses a column name once three tables key it the same way, and m1201's table was
+    the third.
+  - WHY `SET NULL`, and what the owner may choose instead: an opt-out binds every tenant and must outlive the brokerage it
+    came through. `CASCADE` would delete the opt-out with the brokerage. `RESTRICT` would stop a brokerage from being removed
+    once one opt-out came through it. `SET NULL` keeps the opt-out and forgets only where it came from. If the owner wants
+    the origin kept as evidence even after a brokerage is removed, the answer is no foreign key at all — run the ROLLBACK
+    and tell the integrator, who then has to record that decision in the census instead.
+  - The writer was changed in the same commit (`lib/platform/suppression-list.ts` `addToSuppressionList`): when the database
+    refuses the pointer, the opt-out is recorded again WITHOUT it and the unverified id is kept in the note. That fallback
+    is **SIMULATED** — read in source; nobody has driven a refused pointer against the live database.
+  - BEFORE: 0 rows; 0 foreign keys on the table; 0 non-null `source_brokerage_id`; 0 values naming a missing brokerage.
+  - AFTER: Read back by the integrator: `FOREIGN KEY (source_brokerage_id) REFERENCES brokerages(id) ON DELETE SET NULL`,
+    validated; the partial index present; 0 rows. The live list of foreign keys differs from the morning's reading by
+    exactly this one (2,231 → 2,232 rows, none removed). Positive: an opt-out recorded by tenant A with tenant A's own id
+    is stored with that id, and binds tenant B's sends too. Negative: an opt-out carrying an id that is no brokerage is
+    REFUSED by the key and then stored without the id — never lost.
+  - ROLLBACK: `DROP CONSTRAINT platform_suppression_list_source_brokerage_id_fkey` on `platform_suppression_list` — owner
+    SQL; it removes the key only, no row and no column.
 
 ## Step 7 — `SECRETS_ENCRYPTION_KEY`
 
@@ -513,7 +539,7 @@ of `research/PROVIDER-EVIDENCE.md`). "§8 Qn" names that file's question to send
 | The meeting's comparable-sales reel is stored in the public `video-assets` bucket | integration | the Meeting Kit's Open link is a public address of a video that shows comparable sale prices; this was already so before the wave | move presentation renders to a private bucket with signed links (a bucket policy for the owner, then a code change) | anyone holding the link can watch the reel |
 | "Permits and pcs bulletins should be a persons signals" (owner, 2026-12-03) — is the narrower build right? | 158B | a permit is a property signal first and becomes a person signal only when its address matches the address a person the tenant already holds gave, at a stated confidence of 0.85 or more; a PCS bulletin is a topic signal and never a person signal; a PCS person signal comes only from the person's own first-person statement | confirm the build. A base bulletin names no person, and tying one to a named contact would infer military status, which the directive forbids. If the permit match should be looser, the owner names the confidence. | none while held; a looser match writes a renovation note onto the wrong person |
 | Two enrollments of one presentation at the same instant could each queue a meeting reel | integration | the one-reel rule is a read before the insert, with no unique index behind it | add a partial unique index on the render table (owner accepts the migration) | one extra render, rarely |
-| Does the owner accept the five additive migrations the integrator applied on 2026-12-03 (m1201, m1202, m1241, m1261, m1291)? | integrator | applied and read back without the owner's prior approval, under CLAUDE.md §3 and the Wave 157 precedent (step 6) | accept after the owner's own re-read; each has its rollback in step 6 | until accepted, five schema changes are live on the integrator's word alone |
+| Does the owner accept the six additive migrations the integrator applied on 2026-12-03 (m1201, m1202, m1241, m1261, m1291, m1346)? | integrator | applied and read back without the owner's prior approval, under CLAUDE.md §3 and the Wave 157 precedent (step 6). m1346 is on a table older than this wave (the do-not-contact list) and carries a choice the owner may make differently: `ON DELETE SET NULL`, or no foreign key at all | accept after the owner's own re-read; each has its rollback in step 6 | until accepted, six schema changes are live on the integrator's word alone |
 
 ## Legal and licensing risk (severity × likelihood)
 

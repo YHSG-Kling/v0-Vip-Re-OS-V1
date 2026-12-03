@@ -1276,7 +1276,7 @@ export interface DealMobilityAttestation {
 }
 export interface DealMobilityClientAuthorization { recorded_by_user_id: string; at: string; method: string; origin?: string | null; evidence_ref: string }
 
-export interface DealMobilityFacts {
+interface DealMobilityFacts {
   path: AgentMovePath
   dealLive: boolean
   underContract: boolean
@@ -1905,8 +1905,12 @@ async function executeDealMobility(svc: any, c: DealMobilityCaseRow, g: { facts:
       const { data: ins, error: insErr } = await svc.from("transactions").insert(newRow).select("id")
       if (insErr || !(ins ?? []).length) return { ok: false as const, error: `The new case could not be created in the destination brokerage: ${insErr?.message ?? "no row"} — nothing moved.` }
       newId = String((ins as Array<{ id: string }>)[0].id)
-      // (2b) The destination's offer copy and its documents now belong to the new deal (compare-and-set; counted).
-      const r1 = await svc.from("offers").update({ transaction_id: newId, updated_at: at }).eq("id", stagedRef.offer_id).eq("brokerage_id", c.target_brokerage_id).is("transaction_id", null).select("id")
+      // (2b) The destination's offer copy and its documents now belong to the new deal (compare-and-set; counted). The offer's
+      //      back-pointer is set through its ONE writer's file (lib/transactions/offer-bridge.ts) — never written from here.
+      const { setOfferTransactionPointer } = await import("@/lib/transactions/offer-bridge")
+      const r1 = stagedRef.offer_id
+        ? await setOfferTransactionPointer(svc, { brokerageId: c.target_brokerage_id, offerId: stagedRef.offer_id, transactionId: newId, at })
+        : { data: [] as Array<{ id: string }>, error: { message: "the case holds no contract copy to attach" } }
       lo = r1.data; loErr = r1.error
       const r2 = stagedRef.document_ids.length ? await svc.from("documents").update({ transaction_id: newId, updated_at: at }).eq("brokerage_id", c.target_brokerage_id).in("id", stagedRef.document_ids).is("transaction_id", null).select("id") : { data: [], error: null }
       ld = r2.data; ldErr = r2.error
@@ -1919,7 +1923,10 @@ async function executeDealMobility(svc: any, c: DealMobilityCaseRow, g: { facts:
       if (adopted) return reconcile(`the destination's own deal ${newId} was adopted but the original could not be archived (${archErr?.message ?? "matched no row"})`, newId, "a deal move needs reconciling")
       // ROLLBACK WHOLE, every step counted: detach the copy (it stays staged — the destination's compliance review of it is kept),
       // then remove the new case.
-      const { data: uo, error: uoErr } = await svc.from("offers").update({ transaction_id: null }).eq("id", stagedRef.offer_id).eq("brokerage_id", c.target_brokerage_id).eq("transaction_id", newId).select("id")
+      const { clearOfferTransactionPointer } = await import("@/lib/transactions/offer-bridge")
+      const { data: uo, error: uoErr } = stagedRef.offer_id
+        ? await clearOfferTransactionPointer(svc, { brokerageId: c.target_brokerage_id, offerId: stagedRef.offer_id, transactionId: newId })
+        : { data: [] as Array<{ id: string }>, error: null }
       const { data: ud, error: udErr } = stagedRef.document_ids.length ? await svc.from("documents").update({ transaction_id: null }).eq("brokerage_id", c.target_brokerage_id).eq("transaction_id", newId).select("id") : { data: [], error: null }
       const { data: gone, error: delErr } = await svc.from("transactions").delete().eq("id", newId).eq("brokerage_id", c.target_brokerage_id).select("id")
       const detached = !uoErr && (uo ?? []).length === (lo ?? []).length && !udErr && (ud ?? []).length === (ld ?? []).length

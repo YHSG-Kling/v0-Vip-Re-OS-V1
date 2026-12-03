@@ -1005,9 +1005,32 @@ function hasTopLevelSpread(objText: string): boolean {
       const inner = close > j ? objText.slice(j + 1, close).trim() : ""
       const guardedLiteral = /^!?[\w.?!]+\s*&&\s*\{[\s\S]*\}$/.test(inner) || /^!?[\w.?!]+\s*\?\s*\{[\s\S]*\}\s*:\s*\{[\s\S]*\}$/.test(inner) || /^\{[\s\S]*\}$/.test(inner)
       if (!guardedLiteral) return true
+      // FIX E (2026-12-03): a guarded literal is knowable only as far as ITS OWN keys are.
+      // `...(extended ? { allowed_uses: uses, ...providerCols } : {})` passed as "a literal", and the
+      // identifier spread one level down was never looked at — so the seven provider columns that ride
+      // `providerCols` into agent_voice_consents (lib/did/voice-consent.ts recordVoiceConsent, every one
+      // read back by readConsentRows in the same file) were filed in 1b over a live writer. The literal
+      // inside the parentheses is judged by the same two rules as the object that holds it.
+      for (const lit of topLevelObjectLiterals(inner)) if (hasTopLevelSpread(lit) || hasTopLevelComputedKey(lit)) return true
     }
   }
   return false
+}
+/** Every `{ … }` that opens at depth 0 of `text` (each arm of `cond ? { … } : { … }`, the operand of `cond && { … }`). */
+function topLevelObjectLiterals(text: string): string[] {
+  const out: string[] = []
+  let depth = 0, q: string | null = null, start = -1
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]
+    if (q) { if (ch === q && text[i - 1] !== "\\") q = null; continue }
+    if (ch === '"' || ch === "'" || ch === "`") { q = ch; continue }
+    if (ch === "{" || ch === "(" || ch === "[") { if (ch === "{" && depth === 0) start = i; depth++; continue }
+    if (ch === "}" || ch === ")" || ch === "]") {
+      depth--
+      if (ch === "}" && depth === 0 && start >= 0) { out.push(text.slice(start, i + 1)); start = -1 }
+    }
+  }
+  return out
 }
 
 /**
@@ -1619,6 +1642,13 @@ stage("C1 columns")
     const guardedVar = probe(`const patch = { ...(flag && { phone }), status: input.to }\nawait supabase.from("contacts").update(patch).eq("id", id)`)
     control("C1 a `...(cond && { … })` spread in a variable write object stays KNOWABLE (FIX C does not widen)",
       !guardedVar.opaque && guardedVar.write.includes("status"), `${guardedVar.opaque} ${guardedVar.write.join(",")}`)
+    // FIX E — both arms. An identifier spread INSIDE a guarded literal hides keys exactly as one beside it does.
+    const nestedSpread = probe(`await supabase.from("contacts").insert({ status: s, ...(extended ? { phone: p, ...providerCols } : {}) })`)
+    control("C1 an identifier spread INSIDE a guarded literal (`...(c ? { k, ...rest } : {})`) marks the table opaque and keeps the keys it can read (FIX E)",
+      nestedSpread.opaque && nestedSpread.write.includes("status") && nestedSpread.write.includes("phone"), `${nestedSpread.opaque} ${nestedSpread.write.join(",")}`)
+    const nestedPlain = probe(`await supabase.from("contacts").insert({ status: s, ...(extended ? { phone: p, email: e } : {}) })`)
+    control("C1 a guarded literal with NO spread of its own stays KNOWABLE inline (FIX E does not widen)",
+      !nestedPlain.opaque && nestedPlain.write.includes("phone") && nestedPlain.write.includes("email"), `${nestedPlain.opaque} ${nestedPlain.write.join(",")}`)
     unresolvedWriteObjects = savedOpaqueSites
   }
   // ── EMBED JOIN COLUMNS (FIX A) — both arms, end-to-end through scanColumns ─

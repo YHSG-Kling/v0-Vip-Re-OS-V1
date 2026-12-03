@@ -23,6 +23,7 @@
  * PURE, CLIENT-SAFE: no node:crypto, no supabase, no next/*. The wording HASH is computed on the server only
  * (require-contact-consent.ts consentTextHash) — the browser never supplies a hash or a wording the server stores.
  */
+import type { ConsentKind } from '@/lib/did/contract'
 
 /** Bumped whenever a sentence below changes — the ledger row's consent_text_version. */
 export const CONSENT_COMPONENT_VERSION = 'c15:2026-11-01'
@@ -248,8 +249,13 @@ export const CONSENT_WORDING_HELD_LABEL = 'DRAFT — HELD FOR OWNER / COUNSEL AP
 export const CONSENT_WORDING_STATUSES = ['draft_requires_approval', 'live_predates_store', 'provider_verbatim', 'pointer_pending_approval'] as const
 export type ConsentWordingStatus = (typeof CONSENT_WORDING_STATUSES)[number]
 
-/** The 158G consent kinds (lib/did/contract.ts CONSENT_KINDS) — named here as strings so this client-safe module imports nothing. */
-export type ConsentWordingKind = 'contact_opt_in' | 'marketing_call_tcpa' | 'site_privacy' | 'voice_clone_owner' | 'client_authorization'
+/**
+ * The 158G consent kinds ARE lib/did/contract.ts CONSENT_KINDS — taken by TYPE, never restated (CLAUDE.md §6: the four
+ * names were spelled a second time here, and only a guard held the two lists together). An `import type` is erased when the
+ * file is compiled, so this client-safe module still loads nothing. `client_authorization` is the fifth: a client's
+ * authorization for their open deal to follow a departing agent (158A), which is not a consent to be contacted or cloned.
+ */
+export type ConsentWordingKind = ConsentKind | 'client_authorization'
 
 export interface ConsentWordingEntry {
   key: string
