@@ -41,7 +41,10 @@ export interface PresellPolicy {
   likeness: LikenessMode
   unapprovedArtifact: UnapprovedArtifactMode
   postalKit: { enabled: boolean; maxUsdPerKit: number | null }
+  /** WAVE 158 (158H): the optional pre-listing BOX kit — off unless enabled with a ceiling AND a contracted provider reference. */
+  boxKit?: BoxKitPolicy
 }
+export interface BoxKitPolicy { enabled: boolean; maxUsdPerKit: number | null; providerContractRef: string | null }
 
 export type PresellPolicySource = "default" | "tenant" | "default_unreadable"
 
@@ -50,11 +53,12 @@ export const DEFAULT_PRESELL_POLICY: PresellPolicy = Object.freeze({
   likeness: "human_release",
   unapprovedArtifact: "send_alternate",
   postalKit: Object.freeze({ enabled: false, maxUsdPerKit: null }),
+  boxKit: Object.freeze({ enabled: false, maxUsdPerKit: null, providerContractRef: null }),
 }) as PresellPolicy
 
 /** PURE — a stored value held to the vocabulary. Anything outside it is the default for THAT field (never a guess). */
 export function resolvePresellPolicy(raw: unknown): { policy: PresellPolicy; source: "default" | "tenant" } {
-  if (!raw || typeof raw !== "object") return { policy: { ...DEFAULT_PRESELL_POLICY, postalKit: { ...DEFAULT_PRESELL_POLICY.postalKit } }, source: "default" }
+  if (!raw || typeof raw !== "object") return { policy: { ...DEFAULT_PRESELL_POLICY, postalKit: { ...DEFAULT_PRESELL_POLICY.postalKit }, boxKit: { enabled: false, maxUsdPerKit: null, providerContractRef: null } }, source: "default" }
   const r = raw as Record<string, unknown>
   const kit = (r.postal_kit && typeof r.postal_kit === "object" ? r.postal_kit : {}) as Record<string, unknown>
   const cap = typeof kit.max_usd_per_kit === "number" && Number.isFinite(kit.max_usd_per_kit) && kit.max_usd_per_kit > 0 ? kit.max_usd_per_kit : null
@@ -65,6 +69,7 @@ export function resolvePresellPolicy(raw: unknown): { policy: PresellPolicy; sou
       unapprovedArtifact: r.unapproved_artifact === "hold_touch" ? "hold_touch" : "send_alternate",
       // A kit is bought only when it is switched on AND carries a real ceiling — "enabled" with no number spends nothing.
       postalKit: { enabled: kit.enabled === true && cap !== null, maxUsdPerKit: cap },
+      boxKit: resolveBoxKitPolicy(r.box_kit),
     },
     source: "tenant",
   }
@@ -257,4 +262,105 @@ export function decideKitSpend(policy: PresellPolicy, costUsd: number): { ok: bo
   if (policy.postalKit.maxUsdPerKit === null) return { ok: false, reason: "tenant_postal_kit_no_ceiling" }
   if (costUsd > policy.postalKit.maxUsdPerKit) return { ok: false, reason: "tenant_postal_kit_ceiling_below_cost" }
   return { ok: true, reason: "within the tenant's per-kit ceiling" }
+}
+
+// ── WAVE 158 (lane 158H) — the OPTIONAL PRE-LISTING BOX KIT (T23) and the STORED MAILED PIECE (W157 §9 #5, appendix F C21) ──
+// The box extends the postal kit above (one shipment, more pieces) behind the SAME kind of tenant setting: off by default, on
+// only with a per-kit budget; it ships only with a signed provider contract on file. Trigger: the appointment booked (the
+// chain's send_pre_listing_kit step). It ships ONLY with a verified mailing address, an approved budget that covers it, a
+// contracted provider and — before anyone is told it shipped — a carrier receipt. Too short a runway, or any condition unmet →
+// the DIGITAL kit and one honest notice to the agent. Nothing ever says a box ARRIVED without a carrier delivery scan. No
+// provider is contracted in this wave: the provider leg is the dormant contract below, which makes ZERO calls (owner-held).
+
+/** PURE — the stored box-kit setting held to its vocabulary (brokerage_settings.settings.prelisting_presell.box_kit). */
+export function resolveBoxKitPolicy(raw: unknown): BoxKitPolicy {
+  const b = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>
+  const cap = typeof b.max_usd_per_kit === "number" && Number.isFinite(b.max_usd_per_kit) && b.max_usd_per_kit > 0 ? b.max_usd_per_kit : null
+  const ref = typeof b.provider_contract_ref === "string" && b.provider_contract_ref.trim() ? b.provider_contract_ref.trim() : null
+  return { enabled: b.enabled === true && cap !== null, maxUsdPerKit: cap, providerContractRef: ref }
+}
+
+/** The pieces of the box (an original bill of materials — no third-party template prose, no third-party claims). */
+export const BOX_KIT_PIECES = Object.freeze(["agent_letter", "home_story_sheet", "neighborhood_snapshot", "upgrade_questionnaire", "prep_card", "mini_booklet", "tracked_qr"] as const)
+/** Production (≈3 calendar days) + parcel transit (2–5) + a day of margin; the latest arrival must land 2 days before the meeting. */
+export const BOX_KIT_LEAD = Object.freeze({ productionDays: 3, transitMin: 2, transitMax: 5, marginDays: 1, arriveBeforeMeetingDays: 2 })
+
+/** THE PROVIDER CONTRACT (dormant). A real provider implements it only after the owner signs a contract; until then nothing calls out. */
+export interface BoxKitProvider {
+  key: string | null
+  contracted: boolean
+  /** The contracted per-kit price; null = no quote (the box cannot be budgeted, so it does not ship). */
+  quoteUsd?: number | null
+  /** Order the box. Returns the provider's order id and, once handed to a carrier, its receipt / tracking number. */
+  ship?: (order: { brokerageId: string; contactId: string; idempotencyKey: string; pieces: readonly string[]; maxUsd: number }) => Promise<{ ok: true; orderId: string; carrierReceipt: string | null; tracking: string | null } | { ok: false; reason: string; outcomeUnknown?: boolean }>
+}
+export const DORMANT_BOX_KIT_PROVIDER: BoxKitProvider = Object.freeze({ key: null, contracted: false })
+
+export interface BoxKitDecision { mode: "ship" | "digital"; reasons: string[]; latestArrival: string; agentNotice: string | null }
+
+const BOX_WHY: Record<string, string> = {
+  box_kit_not_enabled: "the box kit is not switched on for your workspace",
+  box_kit_no_budget: "no per-kit budget is set",
+  box_kit_budget_below_cost: "the per-kit budget is below the kit's cost",
+  box_kit_cost_unquoted: "no provider has quoted a price for the box",
+  box_kit_provider_not_contracted: "no print-and-ship provider is under contract",
+  no_verified_mailing_address: "the seller has no verified mailing address",
+  runway_too_short_for_postal_delivery: "the meeting is too soon for a box to arrive in time",
+}
+
+/** PURE — ship a box, or send the digital kit? Every unmet condition is named. `now` is the caller's clock. */
+export function decideBoxKit(a: { policy: PresellPolicy; verifiedAddress: boolean; appointmentAt: string; now: Date; costUsd: number | null; provider: Pick<BoxKitProvider, "contracted" | "key"> }): BoxKitDecision {
+  const box = a.policy.boxKit ?? { enabled: false, maxUsdPerKit: null, providerContractRef: null }
+  const days = BOX_KIT_LEAD.productionDays + BOX_KIT_LEAD.transitMax + BOX_KIT_LEAD.marginDays
+  const latest = new Date(a.now.getTime() + days * 86_400_000)
+  const reasons: string[] = []
+  if (!box.enabled) reasons.push("box_kit_not_enabled")
+  if (box.maxUsdPerKit === null) reasons.push("box_kit_no_budget")
+  else if (a.costUsd === null || !Number.isFinite(a.costUsd)) reasons.push("box_kit_cost_unquoted")
+  else if (a.costUsd > box.maxUsdPerKit) reasons.push("box_kit_budget_below_cost")
+  if (!box.providerContractRef || !a.provider.contracted) reasons.push("box_kit_provider_not_contracted")
+  if (!a.verifiedAddress) reasons.push("no_verified_mailing_address")
+  const at = Date.parse(a.appointmentAt)
+  if (!Number.isFinite(at) || latest.getTime() > at - BOX_KIT_LEAD.arriveBeforeMeetingDays * 86_400_000) reasons.push("runway_too_short_for_postal_delivery")
+  if (!reasons.length) return { mode: "ship", reasons: [], latestArrival: latest.toISOString(), agentNotice: null }
+  // A notice only when the tenant ASKED for boxes — a workspace that never enabled them is not told about a box every booking.
+  const notice = box.enabled ? `No box was sent for this appointment because ${reasons.map((r) => BOX_WHY[r] ?? r).join(", and ")}. The seller gets the digital kit instead; hand over the printed leave-behind at the meeting.` : null
+  return { mode: "digital", reasons, latestArrival: latest.toISOString(), agentNotice: notice }
+}
+
+/** PURE — what may be SAID about a box: shipped only with a carrier receipt, delivered only with a carrier delivery scan. */
+export function boxKitDeliveryClaim(s: { orderId: string | null; carrierReceipt: string | null; deliveryScanAt: string | null }): { state: "not_shipped" | "ordered_not_shipped" | "shipped" | "delivered"; text: string } {
+  if (!s.orderId) return { state: "not_shipped", text: "No box was ordered." }
+  if (!s.carrierReceipt) return { state: "ordered_not_shipped", text: "The box is ordered but no carrier receipt is on file yet — it is not shipped." }
+  if (!s.deliveryScanAt) return { state: "shipped", text: `Shipped (carrier receipt ${s.carrierReceipt}); delivery not confirmed.` }
+  return { state: "delivered", text: `Delivered per the carrier's scan at ${s.deliveryScanAt}.` }
+}
+
+export type BoxKitPlan = BoxKitDecision & { shipment: { orderId: string | null; carrierReceipt: string | null; tracking: string | null; outcomeUnknown: boolean; error: string | null }; claim: ReturnType<typeof boxKitDeliveryClaim> }
+
+/**
+ * The chain's door (send_pre_listing_kit): decide, and only on "ship" call the contracted provider ONCE under an idempotency
+ * key. An unknown outcome is NOT retried here (reconcile with the provider first). Returns what may be claimed.
+ */
+export async function planPrelistingBoxKit(a: { brokerageId: string; contactId: string; appointmentId: string | null; policy: PresellPolicy; verifiedAddress: boolean; appointmentAt: string; now: Date; costUsd?: number | null; provider?: BoxKitProvider }): Promise<BoxKitPlan> {
+  const provider = a.provider ?? DORMANT_BOX_KIT_PROVIDER
+  const d = decideBoxKit({ policy: a.policy, verifiedAddress: a.verifiedAddress, appointmentAt: a.appointmentAt, now: a.now, costUsd: a.costUsd ?? provider.quoteUsd ?? null, provider })
+  const none = { orderId: null, carrierReceipt: null, tracking: null, outcomeUnknown: false, error: null }
+  const notShipped = boxKitDeliveryClaim({ orderId: null, carrierReceipt: null, deliveryScanAt: null })
+  if (d.mode !== "ship" || !provider.ship) return { ...d, ...(d.mode === "ship" ? { mode: "digital" as const, reasons: ["box_kit_provider_not_contracted"], agentNotice: `No box was sent because ${BOX_WHY.box_kit_provider_not_contracted}. The seller gets the digital kit instead.` } : {}), shipment: none, claim: notShipped }
+  const r = await provider.ship({ brokerageId: a.brokerageId, contactId: a.contactId, idempotencyKey: `prelisting_box_kit:${a.brokerageId}:${a.appointmentId ?? a.contactId}`, pieces: BOX_KIT_PIECES, maxUsd: a.policy.boxKit!.maxUsdPerKit! })
+  if (!r.ok) return { ...d, mode: "digital", reasons: [r.outcomeUnknown ? "provider_outcome_unknown_reconcile_before_retry" : "provider_refused"], agentNotice: `The box could not be confirmed as ordered (${r.reason}). The seller gets the digital kit; nothing is re-ordered until the provider's record is checked.`, shipment: { ...none, outcomeUnknown: !!r.outcomeUnknown, error: r.reason }, claim: notShipped }
+  return { ...d, shipment: { orderId: r.orderId, carrierReceipt: r.carrierReceipt, tracking: r.tracking, outcomeUnknown: false, error: null }, claim: boxKitDeliveryClaim({ orderId: r.orderId, carrierReceipt: r.carrierReceipt, deliveryScanAt: null }) }
+}
+
+/**
+ * PURE — THE STORED MAILED PIECE (W157 §9 #5 / C21): what the provider was handed (a rendered letter's exact HTML, the rendered
+ * postcard sides' URLs, or the static template id it fell back to), its sha256 and size (the caller hashes the exact bytes), the
+ * version, who released it and the delivery record the provider returned. An accepted order is never a delivery.
+ */
+export function prelistingMailArtifact(a: { piece: string; mailed: { kind: "rendered_html" | "rendered_image_urls" | "provider_template"; content: string; sha256: string; byteSize: number } | null; version: number; releasedBy: string; releaseBasis: string; providerKey: string | null; orderId: string | null; success: boolean; estimatedArrival: { earliest: string; latest: string } | null }): { mailed_artifact: Record<string, unknown> | null; delivery: Record<string, unknown> } {
+  return {
+    mailed_artifact: a.mailed ? { piece: a.piece, kind: a.mailed.kind, sha256: a.mailed.sha256, byte_size: a.mailed.byteSize, version: a.version, released_by: a.releasedBy, release_basis: a.releaseBasis, stored_in: a.mailed.kind === "rendered_html" ? "direct_mail_campaigns.copy_text" : "direct_mail_campaigns.template_provenance.mailed_artifact.ref", ref: a.mailed.kind === "rendered_html" ? null : a.mailed.content } : null,
+    delivery: { provider: a.providerKey, order_id: a.orderId, status: a.success ? "accepted_by_provider" : "refused", delivered: false, estimated_arrival: a.estimatedArrival, note: "an accepted order is not a delivery; delivery is only a carrier scan" },
+  }
 }
