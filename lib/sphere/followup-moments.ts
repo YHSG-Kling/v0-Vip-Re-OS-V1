@@ -332,7 +332,7 @@ async function deliver(
   const contactId = a.row.contact_id as string
   const trigger = await lifetimeTrigger(svc, a.row, contactId)
   if (!trigger.ok) return { state: "no_trigger", detail: trigger.detail }
-  const { campaignPurposeReplyHold, readLastInboundReply } = await import("@/lib/providers/dispatch")
+  const { campaignPurposeReplyHold, readLastInboundReply } = await import("@/lib/providers/campaign-purpose")
   const { data: lastSent, error: lastSentError } = await svc.from("lifetime_customer_touchpoints").select("sent_date")
     .eq("brokerage_id", a.row.brokerage_id).eq("contact_id", contactId).eq("status", "sent").order("sent_date", { ascending: false }).limit(1)
   const seriesSince = lastSentError ? null : (((lastSent ?? []) as Array<{ sent_date?: string | null }>)[0]?.sent_date ?? trigger.closeDate)
