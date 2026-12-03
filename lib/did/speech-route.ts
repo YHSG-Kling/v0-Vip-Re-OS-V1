@@ -44,6 +44,8 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { ASSISTANT_VOICE_OPTIONS, ASSISTANT_EXPRESSIVE_AVATARS } from "@/lib/video/assistant-options"
+import { providerRequirementFor, DELEGATED_PVC_REFUSAL, type ClonedVoiceUse } from "./contract"
+import type { VoiceConsentFacts } from "./voice-consent"
 
 /** Cheapest first by separately billed operations (`billedOperations.length`): integrated = cached = 1 < external-key =
  *  standalone = 2 — the ONLY verified cost fact; prices are estimates. */
@@ -62,8 +64,11 @@ export type VoiceOwnership =
       licensed: boolean
       licenceEvidence: string | null
       resolvedFrom: "named" | "speaker_profile"
-      /** The RECORDED consent (m1125 agent_voice_consents, lib/did/voice-consent.ts) — the only thing that lets a clone speak. */
-      consent: "live" | "revoked" | "missing" | "unreadable"
+      /** The RECORDED consent (m1125 agent_voice_consents, lib/did/voice-consent.ts) — the only thing that lets a clone speak.
+       *  Read in the REQUESTING tenant only (wave 158: lib/did/voice-consent.ts consentRowInScope). */
+      consent: "live" | "revoked" | "missing" | "unreadable" | "expired"
+      /** Wave 158 (158G): the live consent's uses, expiry and provider attestation — what decideCloneEligibility judges. */
+      consentFacts?: VoiceConsentFacts | null
     }
   | { kind: "unreadable"; detail: string }
 
@@ -86,6 +91,13 @@ export type SpeechRefusalCode =
   | "voice_consent_missing"
   | "voice_consent_revoked"
   | "voice_consent_unverifiable"
+  // wave 158 (lane 158G)
+  | "voice_consent_expired"
+  | "voice_use_not_granted"
+  | "voice_provider_path_held"
+  | "voice_provider_attestation_stale"
+  | "voice_verification_mismatch"
+  | "voice_unrecorded_for_direct_synthesis"
 
 export type SpeechRouteDecision =
   | {
@@ -115,6 +127,81 @@ export interface SpeechRouteInput {
   cachedAudio?: boolean
   /** The requested effect needs an audio FILE we host (reused across retries / variants, an /clips audio script). */
   needsAudioFile?: boolean
+  /** Wave 158 (158G): what this speech is FOR — a clone speaks only for a use its owner granted. Omitted = a video render
+   *  (`video_narration`), which is what every render caller of this chooser is. */
+  use?: ClonedVoiceUse
+  /** The instant a consent's expiry is judged at (defaults to the real clock). */
+  now?: Date
+}
+
+/**
+ * What a caller asks a clone to speak FOR. A LIST means every one of those uses must be granted — the form a caller that cannot
+ * tell which of several uses its output serves (an unlabelled TTS call, a narration shared by presentation clips and reels)
+ * asks with, so an unlabelled call can never pass on a narrower grant than its output may reach.
+ */
+export type VoiceUseRequest = ClonedVoiceUse | readonly ClonedVoiceUse[] | "self_preview"
+
+/**
+ * PURE (wave 158, lane 158G). May THIS clone speak for THIS tenant, speaker and use — ownership, licence, the recorded consent,
+ * then (new) its expiry, the use granted, and the provider attestation it was recorded under. The ONE eligibility rule behind
+ * chooseSpeechRoute (D-ID) and gateClonedVoice (ElevenLabs direct, the phone, cached narration). null = eligible.
+ * `self_preview` is the owner hearing their own voice: any live consent, but only the owner (or, for a tenant voice, the tenant).
+ */
+export function decideCloneEligibility(
+  v: Extract<VoiceOwnership, { kind: "clone" }>,
+  a: { tenantId: string | null; speakerUserId?: string | null; use: VoiceUseRequest; now?: Date },
+): { code: SpeechRefusalCode; tenantMessage: string } | null {
+  const no = (code: SpeechRefusalCode, tenantMessage: string) => ({ code, tenantMessage })
+  const tenants = [...new Set(v.ownerTenantIds)]
+  if (!a.tenantId || tenants.length !== 1 || tenants[0] !== a.tenantId) {
+    return no("voice_not_yours", "That voice belongs to someone outside your account, so it can't be used. Choose your own cloned voice or a stock voice in Settings → Voice & Avatar.")
+  }
+  if (a.speakerUserId && v.ownerUserIds.length > 0 && !v.ownerUserIds.includes(a.speakerUserId)) {
+    return no("voice_not_yours", "That cloned voice belongs to another agent. A video can only speak in its own agent's voice — choose that agent's voice or a stock voice.")
+  }
+  if (a.use === "self_preview" && v.ownerUserIds.length > 0 && (!a.speakerUserId || !v.ownerUserIds.includes(a.speakerUserId))) {
+    return no("voice_not_yours", "Only the owner of this cloned voice can preview it.")
+  }
+  if (!v.licensed) {
+    return no("voice_licence_missing", "This cloned voice is no longer active (it was removed or never finished). Re-record it in Settings → Voice & Avatar, or choose a stock voice. Nothing was rendered or charged.")
+  }
+  if (v.consent === "unreadable") {
+    return no("voice_consent_unverifiable", "We couldn't confirm the voice owner's consent right now, so nothing was rendered or charged. Please try again shortly.")
+  }
+  if (v.consent === "revoked") {
+    return no("voice_consent_revoked", "The owner of this cloned voice has withdrawn their consent, so it can't be used. Choose a stock voice, or the owner can confirm consent again in Settings → Twin Studio. Nothing was rendered or charged.")
+  }
+  if (v.consent === "expired") {
+    return no("voice_consent_expired", "The voice owner's consent for this cloned voice has reached its end date, so it can't be used. The owner can confirm consent again in Settings → Twin Studio. Nothing was rendered or charged.")
+  }
+  if (v.consent !== "live") {
+    return no("voice_consent_missing", "Please confirm your voice consent before this cloned voice is used — one click (\"Confirm voice consent\") on your twin's card in Settings → Twin Studio. Nothing was rendered or charged.")
+  }
+  const f = v.consentFacts ?? null
+  if (!f) return null // a pre-158 caller that resolved ownership without facts: the m1125 rule (live) is all it can judge
+  if (a.use !== "self_preview" && !(Array.isArray(a.use) ? a.use : [a.use]).every((u) => f.allowedUses.includes(u))) {
+    return no("voice_use_not_granted", "The voice owner hasn't agreed to this cloned voice being used for this. They can add it in Settings → Twin Studio; until then a standard voice is used, or nothing is sent. Nothing was charged.")
+  }
+  {
+    // A consent recorded before wave 158 names no provider: every clone then was an ElevenLabs INSTANT clone made in the
+    // platform account (app/api/elevenlabs/voice-clone → /v1/voices/add), so it is judged as that class — which is HELD until
+    // the owner lifts it (contract.ts IVC_OWNER_DECISION).
+    const req = f.legacy ? providerRequirementFor("elevenlabs", "ivc") : providerRequirementFor(f.provider, f.providerProduct)
+    if (!req || !req.usableInPlatform) {
+      return no("voice_provider_path_held", `This cloned voice can't be used yet: ${req?.heldReason ?? "its provider's consent requirement isn't on record"}. A standard voice is used instead, or nothing is sent. Nothing was charged.`)
+    }
+    if (!req.delegatedCloneAllowed && f.cloneAccount !== "voice_owner_own_account") {
+      return no("voice_provider_path_held", `${DELEGATED_PVC_REFUSAL} (ElevenLabs) This clone must be created and verified by the voice owner in their own ElevenLabs account and shared by them. A standard voice is used instead. Nothing was charged.`)
+    }
+    if (!f.legacy && f.challengeVersion !== req.version) {
+      return no("voice_provider_attestation_stale", "The voice provider's consent wording has changed since this consent was recorded. The owner records it again in Settings → Twin Studio. Nothing was charged.")
+    }
+    if ((req.kind === "fixed_statement" || req.kind === "provider_generated_challenge")
+      && (f.providerVerificationStatus !== "verified" || f.providerVerifiedVoiceId !== v.voiceId)) {
+      return no("voice_verification_mismatch", "The provider's verification on file is for a different (or an older) voice than this one, so it can't be used. The owner records consent for this voice in Settings → Twin Studio. Nothing was charged.")
+    }
+  }
+  return null
 }
 
 const DID: BilledOperation = { vendor: "did", operation: "video_render", billedAccount: "platform_did", via: "direct", caller: "us" }
@@ -145,29 +232,12 @@ export function chooseSpeechRoute(input: SpeechRouteInput): SpeechRouteDecision 
         : "no voice named and the speaker has no clone — D-ID's default voice",
     }
   }
-  // A clone: ownership, then licence, then the key.
-  const tenants = [...new Set(v.ownerTenantIds)]
-  if (!input.tenantId || tenants.length !== 1 || tenants[0] !== input.tenantId) {
-    return refuse("voice_not_yours", "That voice belongs to someone outside your account, so it can't be used. Choose your own cloned voice or a stock voice in Settings → Voice & Avatar.")
-  }
-  if (input.speakerUserId && v.ownerUserIds.length > 0 && !v.ownerUserIds.includes(input.speakerUserId)) {
-    return refuse("voice_not_yours", "That cloned voice belongs to another agent. A video can only speak in its own agent's voice — choose that agent's voice or a stock voice.")
-  }
-  if (!v.licensed) {
-    return refuse("voice_licence_missing", "This cloned voice is no longer active (it was removed or never finished). Re-record it in Settings → Voice & Avatar, or choose a stock voice. Nothing was rendered or charged.")
-  }
-  // CONSENT IS A RECORDED FACT (wave 157 round 2, m1125). Checked before EVERY route a clone can take — the cached-audio
-  // route included, so a withdrawal is honoured by the very next render even when the narration was already bought. A
-  // clone enrolled before consent was recorded is NOT grandfathered: it gets the one-step confirm, not a silent pass.
-  if (v.consent === "unreadable") {
-    return refuse("voice_consent_unverifiable", "We couldn't confirm the voice owner's consent right now, so nothing was rendered or charged. Please try again shortly.")
-  }
-  if (v.consent === "revoked") {
-    return refuse("voice_consent_revoked", "The owner of this cloned voice has withdrawn their consent, so it can't be used. Choose a stock voice, or the owner can confirm consent again in Settings → Twin Studio. Nothing was rendered or charged.")
-  }
-  if (v.consent !== "live") {
-    return refuse("voice_consent_missing", "Please confirm your voice consent before this cloned voice is used — one click (\"Confirm voice consent\") on your twin's card in Settings → Twin Studio. Nothing was rendered or charged.")
-  }
+  // A clone: ownership, then licence, then the RECORDED consent (wave 157 round 2, m1125) — and, wave 158, its expiry, the use
+  // granted and the provider attestation — all in decideCloneEligibility, the one rule every route shares. Checked before
+  // EVERY route a clone can take — the cached-audio route included, so a withdrawal is honoured by the very next render even
+  // when the narration was already bought. A clone enrolled before consent was recorded is NOT grandfathered.
+  const ineligible = decideCloneEligibility(v, { tenantId: input.tenantId, speakerUserId: input.speakerUserId, use: input.use ?? "video_narration", now: input.now })
+  if (ineligible) return refuse(ineligible.code, ineligible.tenantMessage)
   if (input.cachedAudio) {
     return {
       ok: true, route: "cached_audio_then_did", voiceId: v.voiceId, sendExternalKey: false, callsElevenLabsDirectly: false,
@@ -219,7 +289,7 @@ type Read = { data: any[] | null; error: { message: string } | null }
  */
 export async function resolveVoiceOwnership(
   svc: SupabaseClient<any, any, any>,
-  a: { voiceId: string | null | undefined; speakerUserId?: string | null; tenantId?: string | null },
+  a: { voiceId: string | null | undefined; speakerUserId?: string | null; tenantId?: string | null; now?: Date },
 ): Promise<VoiceOwnership> {
   const voiceId = (a.voiceId ?? "").trim()
   if (!voiceId) {
@@ -233,7 +303,7 @@ export async function resolveVoiceOwnership(
     const ready = (prof.data ?? []).filter((p) => p.training_status === "ready" && typeof p.elevenlabs_voice_id === "string" && p.elevenlabs_voice_id.trim())
     const pick = ready.find((p) => p.is_default === true) ?? ready[0]
     if (!pick) return { kind: "none" }
-    const owned = await resolveVoiceOwnership(svc, { voiceId: pick.elevenlabs_voice_id, speakerUserId: a.speakerUserId, tenantId: a.tenantId })
+    const owned = await resolveVoiceOwnership(svc, { voiceId: pick.elevenlabs_voice_id, speakerUserId: a.speakerUserId, tenantId: a.tenantId, now: a.now })
     return owned.kind === "clone" ? { ...owned, resolvedFrom: "speaker_profile" } : owned
   }
   if (isPremadeVoice(voiceId)) return { kind: "stock", voiceId, catalog: "elevenlabs_premade" }
@@ -275,9 +345,11 @@ export async function resolveVoiceOwnership(
     : identities.length ? "ai_identity_profiles.elevenlabs_voice_id"
     : isaSettings.length ? "ai_isa_settings.elevenlabs_voice_id"
     : null
+  // THE ONE SCOPE RULE (wave 158, W157 §9 #15): the consent is read IN THE REQUESTING TENANT — the same predicate the status
+  // card applies (lib/did/voice-consent.ts consentRowInScope). A null tenant matches no row (fail closed).
   const { readVoiceConsent } = await import("./voice-consent")
-  const consent = await readVoiceConsent(svc, voiceId)
-  return { kind: "clone", voiceId, ownerTenantIds, ownerUserIds, licensed: evidence !== null, licenceEvidence: evidence, resolvedFrom: "named", consent: consent.state }
+  const consent = await readVoiceConsent(svc, voiceId, { brokerageId: a.tenantId ?? null, now: a.now })
+  return { kind: "clone", voiceId, ownerTenantIds, ownerUserIds, licensed: evidence !== null, licenceEvidence: evidence, resolvedFrom: "named", consent: consent.state, consentFacts: consent.facts ?? null }
 }
 
 // ─── Likeness (the face) never crosses tenants ───────────────────────────────────────────────────────────────────────
@@ -368,7 +440,51 @@ export async function decideLiveAgentSpeech(
   const d = chooseSpeechRoute({
     voice: owned, tenantId: a.tenantId, speakerUserId,
     elevenLabsKeyConfigured: !!(process.env.ELEVENLABS_API_KEY ?? "").trim(), didConfigured: true,
+    use: "live_avatar_agent",
   })
   if (!d.ok) return { ok: false, code: d.code, tenantMessage: d.tenantMessage }
   return { ok: true, voiceId: voiceId ?? null, speaksThroughOurKey }
+}
+
+// ─── THE CLONED-VOICE GATE at the provider boundary (wave 158, lane 158G) ────────────────────────────────────────────
+
+/** The permitted NEUTRAL voice: an ElevenLabs premade voice (Rachel, lib/video/assistant-options.ts) — nobody's clone. */
+export const NEUTRAL_STOCK_VOICE_ID = "21m00Tcm4TlvDq8ikWAM"
+/** How the neutral voice is described wherever it replaces a refused clone — never presented as the agent's own voice. */
+export const NEUTRAL_STOCK_VOICE_LABEL = "a standard AI voice (not the agent's own voice)"
+
+export type ClonedVoiceGateDecision =
+  | { allowed: true; voiceId: string | null; kind: "none" | "stock" | "clone" }
+  | { allowed: false; code: SpeechRefusalCode; tenantMessage: string; neutralVoiceId: string; neutralVoiceLabel: string }
+
+/**
+ * THE GATE every route that asks a provider to SPEAK in a voice reaches (wave 158, lane 158G) — the ElevenLabs paid voice door
+ * (lib/voice/elevenlabs-tts.ts: buffered, timestamped and streaming legs, so briefs, podcasts, reels, presentation clips, voice
+ * drops, mailers, the live assistant and previews), the phone (lib/voice/conversation-relay.ts gatedPhoneVoiceAttrs), and cached
+ * narration (lib/video/reel-voiceover.ts). D-ID renders reach the same rule through chooseSpeechRoute.
+ *
+ * `direct: true` — the caller will speak the id through OUR ElevenLabs key. Then an id recorded nowhere here is REFUSED: every
+ * tenant's clones live in that one account, so an unrecorded id could be anyone's clone (D-ID's integrated catalogue, by
+ * contrast, cannot find our clones without our key, which is why chooseSpeechRoute may let an unrecorded id through).
+ * A refusal names the permitted neutral voice; the caller either speaks THAT, labelled as such, or holds — never the clone.
+ */
+export async function gateClonedVoice(
+  svc: SupabaseClient<any, any, any>,
+  a: { voiceId: string | null | undefined; tenantId: string | null; speakerUserId?: string | null; use: VoiceUseRequest; direct?: boolean; now?: Date },
+): Promise<ClonedVoiceGateDecision> {
+  const voiceId = (a.voiceId ?? "").trim()
+  const refuse = (code: SpeechRefusalCode, tenantMessage: string): ClonedVoiceGateDecision =>
+    ({ allowed: false, code, tenantMessage, neutralVoiceId: NEUTRAL_STOCK_VOICE_ID, neutralVoiceLabel: NEUTRAL_STOCK_VOICE_LABEL })
+  if (!voiceId) return { allowed: true, voiceId: null, kind: "none" }
+  if (isPremadeVoice(voiceId)) return { allowed: true, voiceId, kind: "stock" }
+  const owned = await resolveVoiceOwnership(svc, { voiceId, speakerUserId: null, tenantId: a.tenantId, now: a.now })
+  if (owned.kind === "unreadable") return refuse("voice_ownership_unreadable", "We couldn't confirm who owns that voice, so it wasn't used. Please try again in a moment.")
+  if (owned.kind === "none") return { allowed: true, voiceId: null, kind: "none" }
+  if (owned.kind === "stock") {
+    if (a.direct) return refuse("voice_unrecorded_for_direct_synthesis", "That voice isn't one of the standard voices or a cloned voice recorded in your account, so it wasn't used.")
+    return { allowed: true, voiceId, kind: "stock" }
+  }
+  const ineligible = decideCloneEligibility(owned, { tenantId: a.tenantId, speakerUserId: a.speakerUserId ?? null, use: a.use, now: a.now })
+  if (ineligible) return refuse(ineligible.code, ineligible.tenantMessage)
+  return { allowed: true, voiceId, kind: "clone" }
 }

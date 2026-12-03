@@ -44,6 +44,7 @@
 
 import "server-only"
 import { convertSpeech, convertSpeechWithTimestamps } from "@/lib/providers/elevenlabs/client"
+import type { VoiceUseRequest } from "@/lib/did/speech-route"
 import {
   ELEVENLABS_REALISM_VOICE_SETTINGS,
   ELEVENLABS_TEXT_NORMALIZATION,
@@ -140,18 +141,57 @@ export interface SynthesizeSpeechInput {
   /** Wave 156 (156S): ONE charge per key — a repeat of the same synthesis replays its receipt and is not billed again
    *  (the replay returns no audio: the caller already holds the first result). Omit for an unkeyed call. */
   idempotencyKey?: string | null
+  /** Wave 158 (158G): what this audio is FOR. A cloned voice speaks only for a use its owner granted (lib/did/speech-route.ts
+   *  gateClonedVoice). OMITTED = an unlabelled call, which a clone serves only if EVERY use is granted. */
+  voiceUse?: VoiceUseRequest
+  /** users.id of the person the audio speaks AS, when the caller knows it (a clone owned by another agent is then refused). */
+  speakerUserId?: string | null
+  /** When the cloned voice is refused: "hold" (default — no audio, the refusal is returned) or "neutral" (the permitted neutral
+   *  voice speaks instead, and the result says so — `voiceGate.decision === "neutral_substituted"`). */
+  onCloneRefused?: "hold" | "neutral"
 }
+
+/** Wave 158 (158G): what the gate decided for this synthesis — callers that substitute must label the audio with `label`. */
+export type TtsVoiceGate =
+  | { decision: "stock" | "clone_permitted" }
+  | { decision: "neutral_substituted" | "refused"; code: string; label: string; tenantMessage: string }
 
 export interface SynthesizeSpeechResult {
   success: boolean
   audioBuffer?: Buffer
   error?: string
   /** Detail useful for fallback decisions (e.g. quota exceeded → retry with browser TTS) */
-  errorCode?: "no_api_key" | "rate_limit" | "quota" | "auth" | "voice_not_found" | "unknown" | "replay_unavailable"
+  errorCode?: "no_api_key" | "rate_limit" | "quota" | "auth" | "voice_not_found" | "unknown" | "replay_unavailable" | "voice_consent_refused"
   /** Wave 156 (156S): true when this is the SAME audio a keyed earlier call produced (no new provider call, no charge). */
   replayed?: boolean
   /** Wave 156 (156S round 6): the refusal was THIS month's vendor budget (the paid door refused before the provider). */
   budgetExceeded?: boolean
+  /** Wave 158 (158G): the cloned-voice gate's decision for this call. */
+  voiceGate?: TtsVoiceGate
+}
+
+/**
+ * THE CLONED-VOICE GATE ON THE PAID VOICE DOOR (wave 158, lane 158G). Every ElevenLabs synthesis leg below asks it FIRST —
+ * before the budget, before the replay copy, before the provider — so a clone with no live consent for this use, in this
+ * tenant, never speaks and is never charged, and a withdrawn voice's replayed audio is never served. `direct: true`: we speak
+ * through our own key, so an unrecorded non-stock id is refused (it could be any tenant's clone in the platform account).
+ */
+async function gateTtsVoice(input: SynthesizeSpeechInput, voiceId: string): Promise<
+  | { ok: true; voiceId: string; gate: TtsVoiceGate }
+  | { ok: false; result: SynthesizeSpeechResult }
+> {
+  const { gateClonedVoice } = await import("@/lib/did/speech-route")
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const { CLONED_VOICE_USES } = await import("@/lib/did/contract")
+  const d = await gateClonedVoice(createServiceClient(), {
+    voiceId, tenantId: input.brokerageId ?? null, speakerUserId: input.speakerUserId ?? null,
+    use: input.voiceUse ?? CLONED_VOICE_USES, direct: true,
+  })
+  if (d.allowed) return { ok: true, voiceId: d.voiceId ?? FALLBACK_VOICE_ID, gate: { decision: d.kind === "clone" ? "clone_permitted" : "stock" } }
+  if (input.onCloneRefused === "neutral") {
+    return { ok: true, voiceId: d.neutralVoiceId, gate: { decision: "neutral_substituted", code: d.code, label: d.neutralVoiceLabel, tenantMessage: d.tenantMessage } }
+  }
+  return { ok: false, result: { success: false, errorCode: "voice_consent_refused", error: d.tenantMessage, voiceGate: { decision: "refused", code: d.code, label: d.neutralVoiceLabel, tenantMessage: d.tenantMessage } } }
 }
 
 /**
@@ -168,7 +208,10 @@ export async function synthesizeSpeech(
     return { success: false, errorCode: "no_api_key", error: "ELEVENLABS_API_KEY not set" }
   }
 
-  const voiceId = input.voiceId || FALLBACK_VOICE_ID
+  const gated = await gateTtsVoice(input, input.voiceId || FALLBACK_VOICE_ID)
+  if (!gated.ok) return gated.result
+  const voiceId = gated.voiceId
+  const voiceGate = gated.gate
   const settings = { ...DEFAULT_VOICE_SETTINGS, ...(input.voiceSettings ?? {}) }
 
   try {
@@ -202,7 +245,7 @@ export async function synthesizeSpeech(
     if (!paid.ran && paid.reason === "replay") {
       const { loadReplayCopy } = await import("@/lib/vendor-governance/paid-egress")
       const first = await loadReplayCopy(paid.providerRef, input.brokerageId ?? null)
-      if (first) return { success: true, audioBuffer: first, replayed: true }
+      if (first) return { success: true, audioBuffer: first, replayed: true, voiceGate }
       return { success: false, errorCode: "replay_unavailable", error: "This audio was already generated and paid for, but its stored copy cannot be served again. Ask to generate it again — that is a new, budget-checked call." }
     }
     if (!paid.ran) return { success: false, errorCode: "quota", error: paid.reason === "budget_refused" ? "Vendor budget exceeded — TTS paused" : paid.detail, ...(paid.reason === "budget_refused" ? { budgetExceeded: true } : {}) }
@@ -229,7 +272,7 @@ export async function synthesizeSpeech(
 
     // The spend (ElevenLabs bills per character synthesized) was booked by the door above, on success only.
     const arrayBuffer = res.data
-    return { success: true, audioBuffer: Buffer.from(arrayBuffer) }
+    return { success: true, audioBuffer: Buffer.from(arrayBuffer), voiceGate }
   } catch (err: any) {
     return { success: false, errorCode: "unknown", error: err?.message ?? "Network error" }
   }
@@ -283,7 +326,10 @@ export async function synthesizeSpeechWithTimestamps(
     return { success: false, errorCode: "no_api_key", error: "ELEVENLABS_API_KEY not set" }
   }
 
-  const voiceId = input.voiceId || FALLBACK_VOICE_ID
+  const gated = await gateTtsVoice(input, input.voiceId || FALLBACK_VOICE_ID)
+  if (!gated.ok) return gated.result
+  const voiceId = gated.voiceId
+  const voiceGate = gated.gate
   const settings = { ...DEFAULT_VOICE_SETTINGS, ...(input.voiceSettings ?? {}) }
 
   try {
@@ -327,7 +373,7 @@ export async function synthesizeSpeechWithTimestamps(
     const alignment = (res.data.alignment ?? res.data.normalizedAlignment ?? undefined) as CharacterAlignment | undefined
 
     // The spend was booked by the door above, on success only.
-    return { success: true, audioBuffer, alignment: alignment ?? undefined }
+    return { success: true, audioBuffer, alignment: alignment ?? undefined, voiceGate }
   } catch (err: any) {
     return { success: false, errorCode: "unknown", error: err?.message ?? "Network error" }
   }
@@ -347,13 +393,16 @@ export async function synthesizeSpeechStream(input: SynthesizeSpeechInput): Prom
   error?: string
   errorCode?: SynthesizeSpeechResult["errorCode"]
   budgetExceeded?: boolean
+  voiceGate?: TtsVoiceGate
 }> {
   const apiKey = process.env.ELEVENLABS_API_KEY
   if (!apiKey) {
     return { success: false, errorCode: "no_api_key", error: "ELEVENLABS_API_KEY not set" }
   }
 
-  const voiceId = input.voiceId || FALLBACK_VOICE_ID
+  const gated = await gateTtsVoice(input, input.voiceId || FALLBACK_VOICE_ID)
+  if (!gated.ok) return { success: false, errorCode: gated.result.errorCode, error: gated.result.error, voiceGate: gated.result.voiceGate }
+  const voiceId = gated.voiceId
   const settings = { ...DEFAULT_VOICE_SETTINGS, ...(input.voiceSettings ?? {}) }
 
   try {
@@ -404,7 +453,7 @@ export async function synthesizeSpeechStream(input: SynthesizeSpeechInput): Prom
       }
     }
 
-    return { success: true, response }
+    return { success: true, response, voiceGate: gated.gate }
   } catch (err: any) {
     return { success: false, errorCode: "unknown", error: err?.message ?? "Network error" }
   }
