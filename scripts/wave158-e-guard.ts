@@ -516,6 +516,43 @@ async function main() {
     } catch (e) { check("§J ran to the end without throwing", false, (e as Error).message) }
   }
 
+  // ═══ §K — FOLLOW-UP 4: THE FAIR-HOUSING SCREEN ON SELLER WORDS ═══════════════════════════════════════════════════════
+  section("§K · FOLLOW-UP 4 — the ONE fair-housing screen knows every Fair Housing Act class; seller words are stored as said and never repeated when they trip it")
+  if (!fh || !fn(fh, "detectFairHousingViolations")) check("FOLLOW-UP 4 — the fair-housing screen loads", false)
+  else {
+    try {
+    const flags = (t: string) => fh.detectFairHousingViolations(t).length > 0
+    const CLASSES: Record<string, { pos: string[]; neg: string[] }> = {
+      race:              { pos: ["close to a white neighborhood", "the street is mostly black"], neg: ["a white kitchen with a family room", "black granite counters in every area"] },
+      color:             { pos: ["great for people of color", "light-skinned buyers love it"], neg: ["a colorful garden", "light-filled rooms all day"] },
+      religion:          { pos: ["walk to church on Sunday", "in a Jewish neighborhood"], neg: ["a converted church loft", "near the Catholic university library"] },
+      sex:               { pos: ["women only building", "ideal for a single man"], neg: ["his and hers closets", "ideal for a home office"] },
+      familial_status:   { pos: ["a young couple without kids", "perfect for young families", "a child-free building", "ideal for newlyweds"], neg: ["three bedrooms near the park", "a fenced yard with room to play"] },
+      national_origin:   { pos: ["an English-speaking neighborhood", "no immigrants please", "a Mexican neighborhood"], neg: ["a Mexican restaurant on the corner", "Italian marble floors throughout"] },
+      disability:        { pos: ["able-bodied tenants preferred", "not suitable for the disabled", "no wheelchairs"], neg: ["a wheelchair ramp at the front door", "an accessible primary suite"] },
+    }
+    for (const [cls, ex] of Object.entries(CLASSES)) {
+      const missed = ex.pos.filter((t) => !flags(t)), over = ex.neg.filter((t) => flags(t))
+      check(`FOLLOW-UP 4 — ${cls}: every positive example is flagged and no lawful near-miss is (${ex.pos.length} + ${ex.neg.length})`, missed.length === 0 && over.length === 0, { missed, over })
+    }
+    check("FOLLOW-UP 4 (red at base) — the phrase the lane found missing is caught: \"a young couple without kids\" (familial status)", flags("a young couple without kids"))
+    check("[control] the screen is still the ONE list (lib/compliance-rules/fair-housing-patterns.ts) — no second screen module beside it", !existsSync(join(ROOT, "lib/compliance-rules/protected-class-screen.ts")) && !existsSync(join(ROOT, "lib/listing-presentation/seller-words-screen.ts")) && src("lib/listing-presentation/section-narration.ts").includes("detectFairHousingViolations"))
+    check("FOLLOW-UP 4 — every new pattern is self-describing (its own phrase trips it), so the catalogue's probes stay honest",
+      (fh.FAIR_HOUSING_PATTERNS as Array<{ pattern: RegExp; phrase: string }>).every((p) => { p.pattern.lastIndex = 0; return p.phrase.match(p.pattern) !== null || !/without kids|young couple|newlyweds|white neighborhood|people of color|christian neighborhood|women only|english-speaking|able-bodied/.test(p.phrase) }))
+    if (SU && fn(SU, "openSellerIntakeForBooking") && narr && fn(narr, "buildSectionNarrationScript")) {
+      const said = "We're a young couple without kids and we love the morning light"
+      const op = await drive(() => SU.openSellerIntakeForBooking(svc(), { brokerageId: B1, contactId: C3, calendarEventId: null, listingId: null, agentUserId: U_AGENT, origin: "seller_self_booking", now: NOW }))
+      const rec = await drive(() => SU.recordSellerIntakeAnswers(svc(), { target: { sellerToken: op.r?.sellerToken }, speaker: "seller", speakerUserId: null, door: "seller_self_booking", answers: { home_strengths: said }, now: at(1) }))
+      const stored = T("seller_intakes").find((r) => r.brokerage_id === B1 && r.contact_id === C3)?.answers?.home_strengths
+      check("FOLLOW-UP 4 — the seller's own words are STORED as they said them (the screen does not edit the record)", rec.r?.ok === true && stored?.value === said && stored?.said_by === "seller", stored)
+      const sc = narr.buildSectionNarrationScript({ sectionKey: "marketing", brokerageName: "Harbour & Co.", agentName: "Dana Reyes", seller: { strengths: said } })
+      check("FOLLOW-UP 4 (negative, red at base) — our chapter never REPEATS them in the agent's voice once they trip the screen", !/young couple|without kids/i.test(sc.script), sc.script)
+      const ok = narr.buildSectionNarrationScript({ sectionKey: "marketing", brokerageName: "Harbour & Co.", agentName: "Dana Reyes", seller: { strengths: "the morning light in the kitchen" } })
+      check("[control] clean seller words ARE repeated (the screen is not a blanket mute)", /morning light/.test(ok.script), ok.script)
+    }
+    } catch (e) { check("§K ran to the end without throwing", false, (e as Error).message) }
+  }
+
   // ═══ §H — FOLLOW-UP 1: THE PRE-MEETING REEL ═══════════════════════════════════════════════════════════════════════════
   section("§H · FOLLOW-UP 1 — the pre-meeting touch shows counts, sale DATES and days on market only; the priced reel is the meeting's")
   const render = await tryLoad("lib/listing-presentation/section-render.ts")
@@ -575,7 +612,9 @@ BLIND SPOTS
   · D-ID revision binding compares approved_at with completed_at; a row with either missing is treated as current (the legacy
     approval door's rows). A Remotion review recorded without output_url is likewise treated as current.
   · The sponsor-seat stop is the existing entitlement gate (mayUseAndAfford) — it HOLDS the touch; it does not withdraw the series.
-  · Seller words in narration are screened by the fair-housing PATTERN list; a protected-class phrase the list does not know passes (measured: "a young couple without kids" is not flagged).
+  · The fair-housing screen is a PHRASE matcher (lib/compliance-rules/fair-housing-patterns.ts), not an intent classifier: §K proves
+    each Fair Housing Act class with positive and negative examples, but a paraphrase none of its patterns names still passes. Age
+    alone is not an FHA class; 55+ wording is judged by lib/compliance/fair-housing-older-persons.ts, not here.
 `)
   process.exit(failed === 0 ? 0 : 1)
 }
