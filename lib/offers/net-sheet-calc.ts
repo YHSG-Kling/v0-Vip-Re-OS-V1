@@ -589,93 +589,15 @@ export function resolveAgreedCommission(args: {
   }
 }
 
-// ── Closing-cost tiering (owner ruling, round 4) ─────────────────────────────
-
-export interface ResolvedClosingCosts {
-  amount: number
-  source: CostLineSource
-  /** Seller-readable provenance — never present an estimate as a fact. */
-  label: string
-  isEstimate: boolean
-  /** WAVE 156 (156H round 4): TRUE when no figure, no configured brokerage percent and no state convention exists — the amount is
-   *  then 0 and the line must be ASKED for. */
-  missing?: boolean
-}
-
-// TOMBSTONE (wave 156, lane 156H, round 4) — `FALLBACK_CLOSING_COST_PERCENT` (a 2% "house default") stood here. SURVIVOR: the last
-// branch of resolveClosingCosts below asks for the figure (amount 0, `missing: true`). The brokerage tier still refuses a percent
-// equal to the settings layer's own hardcoded default (BROKERAGE_SETTINGS_UNSET_CLOSING_PERCENT), so "unset" cannot pose as policy.
-/** The value lib/brokerage get-brokerage-settings hardcodes when a brokerage never configured closing_cost_percent — "unset", not policy. */
-const BROKERAGE_SETTINGS_UNSET_CLOSING_PERCENT = 2 / 100
-
-/**
- * PURE. Resolve the seller's closing-cost line, with provenance.
- *
- * Precedence (owner's ruling): a real, entered figure → the BROKERAGE's configured
- * percent → the county-customary regional band → the 2% house default.
- *
- * THE SUBTLETY THAT MAKES THIS HONEST. brokerage_settings.financial_defaults
- * .closing_cost_percent has a hardcoded fallback of 0.02 in get-brokerage-settings,
- * so a brokerage that never configured it reports exactly the same 0.02 as one that
- * deliberately chose it. Ranking that above the regional band would let the house
- * default masquerade as brokerage policy AND outrank real county title/doc-stamp
- * math — the precise dishonesty this provenance system exists to prevent.
- *
- * So the brokerage tier only applies when its percent DIFFERS from the house
- * fallback. At exactly 2% it is indistinguishable from "unset", and the regional
- * band — which is strictly better information — wins and is labelled as the
- * estimate it is.
- */
-export function resolveClosingCosts(args: {
-  /** An agent-entered or agreement figure, in dollars. */
-  explicitAmount: number | null | undefined
-  /** brokerage financial_defaults.closing_cost_percent, a FRACTION (0.02 = 2%). */
-  brokerageClosingCostPercent: number | null | undefined
-  /** deriveNetSheetClosingCostSection(...).midpoint, in dollars. */
-  regionalMidpoint: number | null | undefined
-  salePrice: number
-}): ResolvedClosingCosts {
-  const price = Number(args.salePrice) || 0
-
-  const explicit = args.explicitAmount
-  if (explicit != null && Number.isFinite(Number(explicit))) {
-    return {
-      amount: Number(explicit),
-      source: "confirmed",
-      label: "Closing costs as entered",
-      isEstimate: false,
-    }
-  }
-
-  const pct = Number(args.brokerageClosingCostPercent)
-  const brokerageConfigured =
-    Number.isFinite(pct) && pct > 0 && Math.abs(pct - BROKERAGE_SETTINGS_UNSET_CLOSING_PERCENT) > 1e-9
-  if (brokerageConfigured) {
-    return {
-      amount: price * pct,
-      source: "template",
-      label: `Brokerage default (${(pct * 100).toFixed(2).replace(/\.?0+$/, "")}%)`,
-      isEstimate: true,
-    }
-  }
-
-  const regional = Number(args.regionalMidpoint)
-  if (Number.isFinite(regional) && regional > 0) {
-    return {
-      amount: regional,
-      source: "regional_estimate",
-      label: "County-customary estimate for this state",
-      isEstimate: true,
-    }
-  }
-
-  return {
-    amount: 0,
-    source: "default",
-    label: "Not on file — enter the closing costs from a title / settlement quote (no percentage is assumed)",
-    isEstimate: true, missing: true,
-  }
-}
+// TOMBSTONE (wave 158, integration) — `resolveClosingCosts` (entered figure → the brokerage's configured percent → the regional
+// band midpoint → ask), its result type `ResolvedClosingCosts` and `BROKERAGE_SETTINGS_UNSET_CLOSING_PERCENT` stood here; after
+// lane 158F no product code called it (only a guard). SURVIVOR: lib/offers/net-sheet-calc.ts:825 buildSellerNetOptions — an
+// entered figure is `known.closingCosts` (finite, ≥ 0, a named source, a dated quote) and is printed with that source; with none,
+// owner's title / settlement / recording are each NOT PROVIDED with what to ask for, and every total is labelled BEFORE them. The
+// brokerage-percent and regional-band tiers are gone from the seller net sheet by the owner's wave-158 ruling (no invented closing
+// cost): the survivor takes no percent of any kind, so the settings layer's unset 2% cannot pose as policy, and the band is shown
+// only as a cited reference range (REGIONAL_BAND_REFERENCE_NOTE) that is never added in. The wave-156 tombstone for the 2% house
+// default (FALLBACK_CLOSING_COST_PERCENT) that stood here names the same survivor. `CostLineSource` stays (its other readers above).
 
 // ─── WAVE 158 (lane 158F) — THE THREE-OPTION SELLER NET: ONE typed result every renderer prints from ───────────────────────────
 //

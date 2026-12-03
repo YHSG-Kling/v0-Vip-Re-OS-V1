@@ -578,6 +578,47 @@ async function roundFour(all: string[]) {
   const surfaces = DEAL_SURFACES.slice(0, 4).map((f) => ({ f, c: stripComments(raw(f)) }))
   const off = surfaces.filter((s) => !/\bbuildSellerNetOptions\(/.test(s.c) || /\b(sellerNetScenario|scenarioPrice)\(/.test(s.c))
   check("the four seller net sheets (portal, CMA presentation, CMA tab, saved sheet) compute through THE ONE producer (buildSellerNetOptions — 158F follow-up), not the retired engine adapter", off.length === 0, off.map((s) => s.f))
+  // WAVE 158 (integration): POSITIVE CONTROL for that scan — it flags a surface that calls a retired name (or omits the producer),
+  // and does not flag a tombstone that only NAMES the retired adapter in a comment.
+  const flags = (src: string) => { const c = stripComments(src); return !/\bbuildSellerNetOptions\(/.test(c) || /\b(sellerNetScenario|scenarioPrice)\(/.test(c) }
+  check("POSITIVE CONTROL: the four-surfaces scan flags a planted sellerNetScenario( call and a surface with no producer call, and passes a surface whose retired name sits only in a tombstone comment",
+    flags(`const a = buildSellerNetOptions(x)\nconst b = sellerNetScenario("x", {}, {})`) && flags(`const a = 1`) && !flags(`// TOMBSTONE: sellerNetScenario("x") stood here\nconst a = buildSellerNetOptions(x)`))
+
+  // WAVE 158 (integration): RETIRED — lib/calculators/engine.ts sellerNetScenario and lib/offers/net-sheet-calc.ts resolveClosingCosts
+  // had no product caller after 158F. Each is absent from stripped source everywhere, and each tombstone names its survivor at a
+  // file:line DERIVED from the tombstone text that is verified to hold `export function buildSellerNetOptions(` (never a fixed number).
+  const RETIRED = [
+    { name: "sellerNetScenario", home: "lib/calculators/engine.ts" },
+    { name: "resolveClosingCosts", home: "lib/offers/net-sheet-calc.ts" },
+  ]
+  // Product code (app/, lib/, e2e/): ANY identifier use counts. scripts/: a call, a property read or a destructured import counts —
+  // a guard may still NAME a retired function inside a regex literal that forbids it, and that is not a use.
+  const product = [...all, ...walk("e2e")].filter((f) => /\.(ts|tsx)$/.test(f))
+  const scriptFiles = walk("scripts").filter((f) => /\.(ts|tsx)$/.test(f) && f !== "scripts/wave156-h-calculators-guard.ts")
+  const useShape = (name: string) => new RegExp(`\\b${name}\\s*\\??\\.?\\(|\\.${name}\\b|\\{[^}]*\\b${name}\\b[^}]*\\}\\s*=|\\bfunction\\s+${name}\\b`)
+  const liveRefs = (name: string) => [
+    ...product.filter((f) => new RegExp(`\\b${name}\\b`).test(blankStrings(stripComments(raw(f))))),
+    ...scriptFiles.filter((f) => useShape(name).test(blankStrings(stripComments(raw(f))))),
+  ]
+  const tombFor = (home: string, name: string) => {
+    const t = raw(home).split("\n").map((l, i) => ({ l, i })).filter(({ l }) => /TOMBSTONE \(wave 158, integration\)/.test(l) && new RegExp(`\\b${name}\\b`).test(l))[0]
+    if (!t) return null
+    const block = raw(home).split("\n").slice(t.i, t.i + 12).join("\n")
+    const m = block.match(/SURVIVOR: (lib\/[\w./-]+\.ts):(\d+) (\w+)/)
+    if (!m) return { cited: null }
+    const at = (raw(m[1]).split("\n")[Number(m[2]) - 1] ?? "")
+    return { cited: `${m[1]}:${m[2]}`, fn: m[3], holds: new RegExp(`^export function ${m[3]}\\(`).test(at) && m[3] === "buildSellerNetOptions" }
+  }
+  for (const r of RETIRED) {
+    const refs = liveRefs(r.name), tomb = tombFor(r.home, r.name)
+    check(`RETIRED (wave 158): ${r.name} is gone from stripped code everywhere (no definition, no call, no dynamic property read) and its tombstone in ${r.home} names the survivor at a file:line that IS export function buildSellerNetOptions(`,
+      refs.length === 0 && !!tomb && tomb.holds === true, { refs, tomb })
+  }
+  const bs = (s: string) => blankStrings(stripComments(s))
+  check("POSITIVE CONTROL: the retirement scan sees a live call, a dynamic property read, an optional call and a destructured import, and ignores the name in a comment or inside a forbidding regex literal",
+    useShape("sellerNetScenario").test(bs(`const s = E.sellerNetScenario("x", {}, {})`)) && useShape("resolveClosingCosts").test(bs(`N.resolveClosingCosts?.({})`))
+    && useShape("sellerNetScenario").test(bs(`const { sellerNetScenario } = await import("../lib/calculators/engine")`)) && useShape("resolveClosingCosts").test(bs(`resolveClosingCosts({ salePrice: 1 })`))
+    && !/\bsellerNetScenario\b/.test(bs(`// TOMBSTONE: sellerNetScenario stood here`)) && !useShape("resolveClosingCosts").test(bs(`const BAND = /regionalMidpoint|resolveClosingCosts\\(|x/`)))
   const cmaFn = (() => { const c = stripComments(cmaRaw), i = c.indexOf("function calculateScenario("); return i < 0 ? "" : c.slice(i, c.indexOf("\n}", i)) })()
   check("the CMA presentation no longer prices the seller's commission at the AGENT's split rate (agentListingSideRate / agentBuyerSideRate) and takes no closing-cost percent fallback",
     cmaFn.length > 0 && !/agent(Listing|Buyer)SideRate|closingCostPercent/.test(cmaFn) && !/agent(Listing|Buyer)SideRate/.test(stripComments(cmaRaw)))
@@ -594,11 +635,24 @@ async function roundFour(all: string[]) {
     credit?.ok && base?.ok && credit.outputs.estimatedNet === base.outputs.estimatedNet + 1250 && credit.outputs.totalCredits === 1250 && credit.lines.some((l: any) => l.key === "creditsToSeller" && l.kind === "credit" && l.amount === 1250), credit?.outputs)
   check("TABLE · ZERO commission computes (0 is an answer, not a blank) and the line reads $0", zero?.ok === true && zero.lines.find((l: any) => l.key === "listingCommission")?.amount === 0 && zero.outputs.estimatedNet === 500000 - 200000 - 3200, zero?.outputs)
   check("TABLE · MISSING title quote refuses with 'Enter a value' for the title / settlement line — no percentage stands in", noTitle?.ok === false && noTitle.missing.some((m: any) => m.key === "titleEscrowFees" && /^Enter a value/.test(m.message)), noTitle)
-  const S = E.sellerNetScenario
-  const sc = S?.("Primary", { salePrice: 500000, listingCommissionPct: 3, closingCosts: 4000, mortgagePayoff: 200000, propertyTaxes: 1800, creditsToSeller: 900, transactionFee: 395 }, { audience: "internal" })
-  const scMissing = S?.("Primary", { salePrice: 500000, mortgagePayoff: 0 }, { audience: "internal" })
-  check("sellerNetScenario (the merged CMA shape): the credit adds, the fee and prorated tax deduct; with no commission and no closing figure the net is NULL and both are asked for",
-    sc?.netProceeds === 500000 - 15000 - 4000 - 200000 - 1800 - 395 + 900 && sc?.breakdown?.creditsToSeller === 900 && scMissing?.netProceeds === null && scMissing.missing.some((m: string) => /commission/i.test(m)) && scMissing.missing.some((m: string) => /title, escrow/i.test(m)), { sc: sc?.netProceeds, missing: scMissing?.missing })
+  // WAVE 158 (integration): sellerNetScenario is retired onto buildSellerNetOptions — the SAME facts, the SAME expected dollars.
+  // (The adapter ran the engine with "no transfer tax"; the survivor is told the same thing as a figure the person entered.)
+  const NS = await load("lib/offers/net-sheet-calc.ts")
+  const youK = (amount: number, name: string) => ({ amount, source: { kind: "user_entered", name } })
+  const term3 = NS.resolveSellerCommissionTerm?.({ enteredPct: 3 })
+  const sv = NS.buildSellerNetOptions?.({ prices: [{ pricePoint: "target", price: 500000, source: "the sale price entered" }], state: null, commission: term3,
+    known: { transferTax: youK(0, "no transfer tax"), closingCosts: youK(4000, "title quote"), mortgagePayoff: youK(200000, "payoff"), propertyTaxes: youK(1800, "tax proration"), creditsToSeller: youK(900, "proration credit"), transactionFee: youK(395, "transaction fee") } })?.options?.[0]
+  const svLine = (k: string) => { const f = sv?.lines?.find((l: any) => l.key === k)?.figure; return f?.status === "provided" ? f.amount : null }
+  check("buildSellerNetOptions (THE ONE producer, restated from the retired sellerNetScenario): the credit adds, the fee and prorated tax deduct — 500,000 − 15,000 − 4,000 − 200,000 − 1,800 − 395 + 900 = 279,705",
+    sv?.proceedsBeforeMissing === 500000 - 15000 - 4000 - 200000 - 1800 - 395 + 900 && sv?.providedCredits === 900 && svLine("creditsToSeller") === 900 && sv.lines.find((l: any) => l.key === "creditsToSeller")?.credit === true
+    && svLine("transactionFee") === 395 && svLine("propertyTaxes") === 1800 && svLine("commission") === 15000, { net: sv?.proceedsBeforeMissing, credits: sv?.providedCredits })
+  const svMissing = NS.buildSellerNetOptions?.({ prices: [{ pricePoint: "target", price: 500000, source: "the sale price entered" }], state: null, commission: NS.resolveSellerCommissionTerm?.({}), known: { mortgagePayoff: youK(0, "owned free and clear") } })?.options?.[0]
+  const asked = (k: string) => { const l = svMissing?.lines?.find((x: any) => x.key === k); return l?.figure?.status === "not_provided" && !("amount" in l.figure) && String(l.figure.ask ?? "").length > 0 }
+  check("…with NO commission and NO closing figure the survivor computes no figure for either: commission and title / settlement / recording are NOT PROVIDED (no amount) with an ask each, the option is partial and its total is labelled BEFORE commission",
+    asked("commission") && asked("ownerTitle") && asked("settlementFee") && asked("recording") && svMissing.partial === true && /^Estimated proceeds BEFORE commission\b/.test(String(svMissing.proceedsLabel)), { label: svMissing?.proceedsLabel, missing: svMissing?.missing })
+  const frontDoor = E.runCalculator?.("seller_net_sheet", { salePrice: 500000, mortgagePayoff: 0 }, { audience: "internal" })
+  check("…and the engine's front door (runCalculator, the calculateSellerNet path) still refuses that same input with NO net and asks for both the commission and the title / escrow figure",
+    frontDoor?.ok === false && ((msgs: string[]) => msgs.some((m) => /commission/i.test(m)) && msgs.some((m) => /title, escrow/i.test(m)))([...frontDoor.missing.map((m: any) => m.message), ...frontDoor.refused.map((r: any) => `${r.label}: ${r.reason}`)]), frontDoor)
   // WAVE 158 (158F follow-up): scenarioPrice is retired onto sellerNetPricePoints — the CMA's own range where it exists, else the
   // ±5% offsets of the typed price, each LABELLED an illustration of it.
   const NP = await load("lib/offers/net-sheet-calc.ts")
@@ -611,9 +665,16 @@ async function roundFour(all: string[]) {
   const N = await load("lib/offers/net-sheet-calc.ts")
   const agreed = N.resolveAgreedCommission?.({ agreement: null, listingCommissionRatePercent: null, referencePrice: 500000 })
   check("resolveAgreedCommission with NO term on file: rate 0, `missing`, and a label that asks — the 6% house fallback is gone", agreed?.rate === 0 && agreed?.missing === true && /enter the commission/i.test(agreed?.label ?? ""), agreed)
-  const closing = N.resolveClosingCosts?.({ explicitAmount: null, brokerageClosingCostPercent: null, regionalMidpoint: null, salePrice: 500000 })
-  const unsetPct = N.resolveClosingCosts?.({ explicitAmount: null, brokerageClosingCostPercent: 2 / 100, regionalMidpoint: null, salePrice: 500000 })
-  check("resolveClosingCosts with NOTHING on file asks (amount 0, `missing`), and the settings layer's unset 2% is still not taken as brokerage policy", closing?.amount === 0 && closing?.missing === true && unsetPct?.missing === true, { closing, unsetPct })
+  // WAVE 158 (integration): resolveClosingCosts is retired onto buildSellerNetOptions. Same inputs: nothing on file, then the settings
+  // layer's unset 2% (and a regional midpoint) smuggled in beside it — the survivor has no percent or band input, so neither may land.
+  const closingLines = (extra: Record<string, unknown>) => N.buildSellerNetOptions?.({ prices: [{ pricePoint: "target", price: 500000, source: "the sale price entered" }], state: null, commission: N.resolveSellerCommissionTerm?.({ enteredPct: 3 }), known: {}, ...extra })?.options?.[0]
+  const closingAsked = (o: any) => ["ownerTitle", "settlementFee", "recording"].every((k) => { const l = o?.lines?.find((x: any) => x.key === k); return l?.figure?.status === "not_provided" && !("amount" in l.figure) && String(l.figure.ask ?? "").length > 0 }) && !o?.lines?.some((x: any) => x.key === "closingCosts") && o?.partial === true && /BEFORE[^.]*title insurance[^.]*settlement/.test(String(o?.proceedsLabel))
+  const closing = closingLines({}), unsetPct = closingLines({ brokerageClosingCostPercent: 2 / 100, closingCostPercent: 0.02, regionalMidpoint: 9000 })
+  check("buildSellerNetOptions (restated from the retired resolveClosingCosts) with NOTHING on file ASKS for the closing figures — title / settlement / recording NOT PROVIDED with no amount, total BEFORE them — and the settings layer's unset 2% (or a band midpoint) beside it is not taken as policy: same lines, same total",
+    closingAsked(closing) && closingAsked(unsetPct) && unsetPct.proceedsBeforeMissing === closing.proceedsBeforeMissing && unsetPct.providedDeductions === 15000, { closing: closing?.proceedsLabel, unsetPct: unsetPct?.providedDeductions })
+  const quoted = closingLines({ known: { closingCosts: { amount: 6500, source: { kind: "settlement_input", name: "Coastal Title quote", date: "2026-01-01" } } } })
+  check("…POSITIVE CONTROL: an entered, sourced, dated closing quote IS used — one combined line at its amount with its source named, and nothing asked for title / settlement / recording",
+    quoted?.lines?.find((x: any) => x.key === "closingCosts")?.figure?.amount === 6500 && /Coastal Title quote/.test(String(quoted.lines.find((x: any) => x.key === "closingCosts").figure.label)) && !quoted.lines.some((x: any) => ["ownerTitle", "settlementFee", "recording"].includes(x.key)), quoted?.lines)
   const dsc = N.defaultSellerCosts?.({ listPrice: 500000, commissionRateDecimal: 0, hoaDuesMonthly: null })
   check("defaultSellerCosts invents no taxes or fees (the 0.5%-of-price taxes and 1%-of-price 'other fees' are 0 until entered)", dsc?.countyCityTaxes === 0 && dsc?.otherProratedFees === 0 && dsc?.commissionRate === 0, dsc)
   const SC = await load("lib/offers/seller-closing-costs.ts"), BC = await load("lib/offers/buyer-closing-costs.ts")

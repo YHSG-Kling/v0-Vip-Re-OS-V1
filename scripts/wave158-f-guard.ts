@@ -372,6 +372,10 @@ async function main() {
     bandShown.length >= 3 && bandShown.every((f) => /REGIONAL_BAND_REFERENCE_NOTE/.test(stripComments(raw(f))) && /REGIONAL_CONVENTION_CITATION/.test(stripComments(raw(f)))), bandShown)
   check("FU2 POSITIVE CONTROL: the band scan sees `closingSection?.midpoint` in code and not in a comment",
     BAND_INTO.test(blankStrings(stripComments("const c = closingSection?.midpoint ?? null"))) && !BAND_INTO.test(blankStrings(stripComments("// closingSection?.midpoint"))))
+  // WAVE 158 (integration): resolveClosingCosts is retired (tombstone at lib/offers/net-sheet-calc.ts), so the live tree can no longer
+  // show the scan a call — this fixture keeps that alternative of BAND_INTO proven to fire, and proven silent on a tombstone.
+  check("FU2 POSITIVE CONTROL: the band scan sees a planted `resolveClosingCosts(` call (fixture, not the live file) and ignores the retired name in a tombstone comment",
+    BAND_INTO.test(blankStrings(stripComments("const cc = resolveClosingCosts({ explicitAmount: null, brokerageClosingCostPercent: 0.02, regionalMidpoint: 9000, salePrice: 500000 })"))) && !BAND_INTO.test(blankStrings(stripComments("// TOMBSTONE: resolveClosingCosts({...}) stood here"))))
 
   const PP = NS.sellerNetPricePoints ? attempt(() => NS.sellerNetPricePoints({ cma: CMA, typedPrice: 600000 })) as any : null
   const PT = NS.sellerNetPricePoints ? attempt(() => NS.sellerNetPricePoints({ typedPrice: 600000 })) as any : null
@@ -412,9 +416,12 @@ async function main() {
   const zeroPay = ENG.runCalculator ? attempt(() => ENG.runCalculator("seller_net_sheet", { salePrice: 500000, mortgagePayoff: 0, listingCommissionPct: 3, titleEscrowFees: 4000, includeTransferTax: "no", proratedPropertyTax: 0, hoaAtClosing: 0, sellerConcessions: 0 }, { audience: "public" })) as any : null
   check("FU6 …POSITIVE CONTROL: a payoff ENTERED as 0 (owned free and clear) is honoured — a $0 line and a complete label",
     zeroPay?.ok === true && zeroPay.lines.find((l: any) => l.key === "mortgagePayoff")?.amount === 0 && !/BEFORE/.test(String(zeroPay.headline?.label)), threw(zeroPay) ? zeroPay : zeroPay?.headline)
-  const adapter = ENG.sellerNetScenario ? attempt(() => ENG.sellerNetScenario("x", { salePrice: 500000, listingCommissionPct: 3, closingCosts: 4000 }, { audience: "internal" })) as any : null
-  check("FU6 …the engine adapter (sellerNetScenario) no longer fills a missing payoff with 0: breakdown payoff null, label BEFORE mortgage payoff",
-    adapter?.breakdown?.mortgagePayoff === null && /BEFORE[^.]*mortgage payoff/.test(String(adapter?.proceedsLabel)), threw(adapter) ? adapter : adapter?.breakdown)
+  // WAVE 158 (integration): the engine adapter sellerNetScenario is retired (no product caller); the same facts now go to its survivor,
+  // THE ONE producer — a payoff nobody gave is a NOT PROVIDED line with no amount, and the total is BEFORE mortgage payoff.
+  const viaOne = NS.buildSellerNetOptions ? attempt(() => NS.buildSellerNetOptions({ prices: [{ pricePoint: "target", price: 500000, source: "the sale price entered" }], state: null, commission: NS.resolveSellerCommissionTerm({ enteredPct: 3 }), known: { closingCosts: { amount: 4000, source: { kind: "user_entered", name: "closing quote" } } } })) as any : null
+  const payLine = viaOne?.options?.[0]?.lines?.find((l: any) => l.key === "mortgagePayoff")
+  check("FU6 …the one producer (survivor of the retired sellerNetScenario adapter) never fills a missing payoff with 0: the payoff line is not provided with no amount, label BEFORE mortgage payoff",
+    payLine?.figure?.status === "not_provided" && !("amount" in (payLine?.figure ?? { amount: 0 })) && /BEFORE[^.]*mortgage payoff/.test(String(viaOne?.options?.[0]?.proceedsLabel)), threw(viaOne) ? viaOne : payLine)
   const pdfSpec = await tryLoad("lib/documents/client-pdf.ts")
   const specText = pdfSpec.netSheetPdfSpec ? text(attempt(() => pdfSpec.netSheetPdfSpec({ propertyAddress: "1 Main", scenarios: [{ label: "Selected", salePrice: 500000, commission: 15000, closingCosts: null, mortgagePayoff: null, netProceeds: 485000 }] }, BRAND as never, "date not recorded"))) : ""
   check("FU6 PRINT — the net-sheet PDF prints a missing payoff and closing cost as \"not provided\" (not dropped, not $0) and the total says BEFORE them",
