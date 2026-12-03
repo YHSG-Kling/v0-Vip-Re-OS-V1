@@ -91,7 +91,9 @@ registerHooks({
   },
 })
 const load = (p: string) => import(pathToFileURL(join(ROOT, p)).href)
-const quiet = async <T,>(fn: () => Promise<T>): Promise<T> => { const w = console.warn, e = console.error, l = console.log; console.warn = () => {}; console.error = () => {}; console.log = () => {}; try { return await fn() } finally { console.warn = w; console.error = e; console.log = l } }
+// `T = any` (wave 158 integration): a module loaded by path is `any`, and without a default the type-checker infers `unknown`
+// for whatever a call into it returns — every read of a result below was then a type error the runner (tsx) never reports.
+const quiet = async <T = any,>(fn: () => Promise<T>): Promise<T> => { const w = console.warn, e = console.error, l = console.log; console.warn = () => {}; console.error = () => {}; console.log = () => {}; try { return await fn() } finally { console.warn = w; console.error = e; console.log = l } }
 const fn = (m: any, name: string): boolean => typeof m?.[name] === "function"
 async function guarded(label: string, body: () => Promise<void>) {
   try { await body() } catch (e) { check(`${label} — the section ran to completion (threw: ${(e as Error)?.message?.slice(0, 160)})`, false) }

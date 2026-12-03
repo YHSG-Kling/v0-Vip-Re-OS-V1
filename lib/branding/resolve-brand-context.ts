@@ -213,11 +213,14 @@ export async function resolveBrandContext(args: ResolveBrandArgs): Promise<Brand
   // The office: named by the caller, else the signing agent's own (the person's office first, then the agent row's).
   const agentOffice = agentR.data as { location_id?: string | null; users?: { location_id?: string | null } | null } | null
   const officeId = brandStr(args.locationId) ?? brandStr(agentOffice?.users?.location_id) ?? brandStr(agentOffice?.location_id)
-  let office: { name?: string | null; legal_name?: string | null; dba?: string | null; license_number?: string | null; license_state?: string | null; brand_overrides?: Record<string, unknown> | null; status?: string | null } | null = null
+  // A NAMED row type (wave 158 integration): the cast below used `typeof office`, which right after `= null` is the narrowed
+  // type `null` — so the type-checker saw every office read below as a read of `never`.
+  type OfficeBrandRow = { name?: string | null; legal_name?: string | null; dba?: string | null; license_number?: string | null; license_state?: string | null; brand_overrides?: Record<string, unknown> | null; status?: string | null }
+  let office: OfficeBrandRow | null = null
   if (officeId) {
     const { data: o, error: oErr } = await svc.from("locations").select(OFFICE_BRAND_COLUMNS).eq("id", officeId).eq("brokerage_id", args.brokerageId).maybeSingle()
     if (oErr) readErrors.push(`locations: ${oErr.message}`)
-    office = (o as typeof office) ?? null
+    office = (o as OfficeBrandRow | null) ?? null
     if (office && (office.status ?? "active") !== "active") office = null
   }
   if (readErrors.length) console.error(`[brand-context] ${args.brokerageId}: brand read(s) refused — tiers fell through: ${readErrors.join("; ")}`)

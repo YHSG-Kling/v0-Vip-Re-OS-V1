@@ -764,7 +764,7 @@ function kitConsistencyCheck(f: MeetingKitFacts): KitConsistency {
   const rows = Array.isArray(f.presentation.net_sheet) ? (f.presentation.net_sheet as Array<Record<string, any>>) : []
   if (haveRange && rows.length) {
     const allowed = new Set([low, mid, high])
-    const off = rows.filter((r) => num(r.listPrice) != null && num(r.listPrice)! > 0 && !allowed.has(num(r.listPrice)))
+    const off = rows.filter((r) => { const p = num(r.listPrice); return p != null && p > 0 && !allowed.has(p) })
     if (off.length) problems.push({ field: "net_sheet.list_prices", detail: `the net sheet prices ${off.map((r) => formatArtifactMoney(num(r.listPrice))).join(", ")}, which are not the CMA's range ${formatArtifactMoney(low)} / ${formatArtifactMoney(mid)} / ${formatArtifactMoney(high)} — rebuild the net sheet from the range` })
   }
   const vr = Array.isArray(f.presentation.slide_deck) ? (f.presentation.slide_deck as Array<Record<string, any>>).find((s) => s?.layout === "value-range") : null

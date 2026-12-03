@@ -29,6 +29,9 @@
  * Not server-only: the drip cron and the chain import it. No clock of its own: every caller passes the `now` it holds.
  */
 import { evaluateApprovalSla, type ApprovalSlaLevel } from "@/lib/kernel/approval-sla"
+// The gate's OWN list of states (type only — no module is loaded). This file used to spell four of them out again, and lane
+// 158G's fifth, `expired`, was missing from the copy (wave 158 integration; CLAUDE.md §6).
+import type { VoiceConsentState } from "@/lib/did/voice-consent"
 
 export const PRELISTING_PRESELL_POLICY_KEY = "prelisting_presell"
 
@@ -118,7 +121,7 @@ export interface ArtifactReleaseInput {
   revisionCurrent?: boolean
   /** WAVE 158 (158E): the agent's voice consent read AT SEND (lib/did/voice-consent.ts readVoiceConsent). The tenant's autonomous
    *  likeness mode releases only while it is `live`; null/undefined means nobody checked, which is not consent (fail closed). */
-  consentAtSend?: "live" | "revoked" | "missing" | "unreadable" | null
+  consentAtSend?: VoiceConsentState | null
   /** WAVE 158 (158E): the script postcheck came back needs_review. Nobody has seen a tenant-policy likeness, so a flagged one waits for a person. */
   reviewPending?: boolean
   policy: PresellPolicy
@@ -145,7 +148,7 @@ export function decideArtifactRelease(i: ArtifactReleaseInput): { approved: bool
  * imported, never restated). No voice id on the artifact → `missing`; a throw → `unreadable`. decideArtifactRelease releases a
  * tenant-policy likeness only on `live`.
  */
-export async function readLikenessConsentAtSend(svc: unknown, voiceId: string | null): Promise<"live" | "revoked" | "missing" | "unreadable"> {
+export async function readLikenessConsentAtSend(svc: unknown, voiceId: string | null): Promise<VoiceConsentState> {
   if (!voiceId) return "missing"
   try {
     const { readVoiceConsent } = await import("@/lib/did/voice-consent")

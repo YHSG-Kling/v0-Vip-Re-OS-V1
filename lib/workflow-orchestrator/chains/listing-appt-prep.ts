@@ -45,7 +45,7 @@
 
 import { createServiceClient } from "@/lib/supabase/service"
 import type { WorkflowChain } from "../types"
-import type { generatePropertyChapterVideos as realGeneratePropertyChapterVideos } from "@/lib/video/chapter-video-generator"
+import type { generatePropertyChapterVideos as realGeneratePropertyChapterVideos, PresentationChapter } from "@/lib/video/chapter-video-generator"
 import type { DirectMailCopyContext } from "@/lib/direct-mail/draft-copy"
 import { pushPortalValueCard } from "@/lib/kernel/portal-value"
 import { CalendarEventType } from "@/lib/kernel/calendar-types"
@@ -487,7 +487,7 @@ export const listingApptPrepChain: WorkflowChain = {
         // WAVE 158 (158E): a price-rationale chapter is never rendered for the presell (no render spend, no leak).
         const { isPresellChapterFocusAllowed } = await import("@/lib/listing-presentation/section-drip")
         const offered = presentation.chapters?.length
-          ? (presentation.chapters as Array<{ title?: string | null; focus?: string | null }>).filter((c) => isPresellChapterFocusAllowed(c))
+          ? (presentation.chapters as PresentationChapter[]).filter((c) => isPresellChapterFocusAllowed(c))
           : []
         const chapters = offered.length ? offered : DEFAULT_CHAPTERS
 

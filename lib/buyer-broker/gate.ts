@@ -257,7 +257,10 @@ const BBA_CANCEL_ACK_SOURCE = "buyer_agreement_cancel_request_ack"
 
 async function acknowledgeBuyerAgreementCancelRequest(svc: Svc, p: { brokerageId: string; contactId: string; agreementId: string; requestId: string; reason: string; at: string }, deps: BuyerCancelRequestDeps = {}): Promise<BuyerCancelRequestNotice> {
   const ledgerCycle = `bba_cancel_request_ack:${p.requestId}`
-  const decided = await (async (): Promise<Omit<BuyerCancelRequestNotice, "receiptRecorded">> => {
+  // Each member of the union minus its receipt flag (wave 158 integration). A plain Omit<> over a union keeps only the keys
+  // EVERY member has, which dropped `reason` and `messageId` from the type of the very thing this function decides.
+  type Decided = BuyerCancelRequestNotice extends infer N ? (N extends unknown ? Omit<N, "receiptRecorded"> : never) : never
+  const decided = await (async (): Promise<Decided> => {
     // The buyer's own address, from THEIR contact row in THIS tenant (contacts.id — the PK).
     const { data: c, error: cErr } = await svc.from("contacts").select("id, email, first_name, preferred_name").eq("id", p.contactId).eq("brokerage_id", p.brokerageId).maybeSingle()
     if (cErr) return { status: "not_sent", channel: "email", reason: `your contact record could not be read (${cErr.message})`, ledgerCycle }

@@ -520,8 +520,8 @@ async function main() {
     const d = policy.decideArtifactRelease
     check("T13 — release of the EXACT revision: an approval of an earlier render does not release a re-render; a current approval does",
       d({ likeness: true, approvalStatus: "approved", revisionCurrent: false, policy: P }).approved === false && d({ likeness: true, approvalStatus: "approved", revisionCurrent: true, policy: P }).approved === true && d({ likeness: true, reviewedInRelease: true, revisionCurrent: false, policy: P }).approved === false)
-    check("T13 / gate-2 re-examined (red at base) — the tenant's autonomous likeness mode releases ONLY under consent read live at send: revoked, missing, unreadable or unchecked → held",
-      ["revoked", "missing", "unreadable", undefined].every((c) => d({ likeness: true, consentAtSend: c as never, policy: PA }).approved === false) && d({ likeness: true, consentAtSend: "live", policy: PA }).by === "tenant_policy")
+    check("T13 / gate-2 re-examined (red at base) — the tenant's autonomous likeness mode releases ONLY under consent read live at send: revoked, expired, missing, unreadable or unchecked → held",
+      ["revoked", "expired", "missing", "unreadable", undefined].every((c) => d({ likeness: true, consentAtSend: c as never, policy: PA }).approved === false) && d({ likeness: true, consentAtSend: "live", policy: PA }).by === "tenant_policy")
     check("T13 — \"review pending — sends anyway\" re-examined: a flagged likeness nobody has seen is NOT released by tenant policy alone", d({ likeness: true, consentAtSend: "live", reviewPending: true, policy: PA }).approved === false)
     check("[control] a branded card with no cloned face or voice still rides the released programme", d({ likeness: false, policy: P }).approved === true)
     if (fn(policy, "readLikenessConsentAtSend")) {

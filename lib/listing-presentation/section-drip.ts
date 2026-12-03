@@ -1663,7 +1663,7 @@ async function readReviewedLikenessRenders(supabase: ReturnType<typeof createSer
 }
 
 /** WAVE 158 (158E): the agent's voice consent read AT SEND — presell-policy's readLikenessConsentAtSend asks the ONE gate. */
-async function consentAtSendFor(supabase: ReturnType<typeof createServiceClient>, voiceId: string | null): Promise<"live" | "revoked" | "missing" | "unreadable"> {
+async function consentAtSendFor(supabase: ReturnType<typeof createServiceClient>, voiceId: string | null): ReturnType<typeof import("./presell-policy").readLikenessConsentAtSend> {
   const { readLikenessConsentAtSend } = await import("./presell-policy")
   return readLikenessConsentAtSend(supabase, voiceId)
 }

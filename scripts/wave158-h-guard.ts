@@ -66,7 +66,9 @@ registerHooks({
   },
 })
 const load = async (p: string): Promise<any> => { if (!existsSync(join(ROOT, p))) throw new Error(`${p} does not exist in ${ROOT} (absent at base)`); return import(pathToFileURL(join(ROOT, p)).href) }
-const quiet = async <T,>(fn: () => Promise<T>): Promise<T> => {
+// `T = any` (wave 158 integration): a module loaded by path is `any`, and without a default the type-checker infers `unknown`
+// for whatever a call into it returns — every read of a result below was then a type error the runner (tsx) never reports.
+const quiet = async <T = any,>(fn: () => Promise<T>): Promise<T> => {
   const w = console.warn, e = console.error, l = console.log
   console.warn = () => {}; console.error = () => {}; console.log = () => {}
   try { return await fn() } finally { console.warn = w; console.error = e; console.log = l }
@@ -551,8 +553,12 @@ async function sectionContentTruth() {
   // ── 1. ONE DAYS-ON-MARKET FACT ──
   const m = world({ answers: RICH, yearBuilt: 2004 }); const a: any = await assemble(kit, m)
   const deckT = await textOf(m, "presentation_deck"), bookT = await textOf(m, "leave_behind_booklet"), planT = await textOf(m, "marketing_plan")
+  // The label in front of each figure, read off the RENDERED deck (wave 158 integration). This check used to end with a
+  // comparison of two string literals — always true, so "the two labels differ" was never tested.
+  const domRecordedLabel = /([A-Z][A-Za-z ]+): a middle of 21 days on the market/.exec(deckT)?.[1] ?? null
+  const domPlanningLabel = /([A-Z][A-Za-z ]+): 24 days on market/.exec(deckT)?.[1] ?? null
   check("DOM POSITIVE · the deck prints the snapshot's RECORDED figure with its source (a middle of 21 days, 3 recorded sales) and labels its stored 24 a 'Planning assumption'; the booklet and the plan print the same recorded 21 — the two labels differ",
-    a.ok && /Recorded sales near you: a middle of 21 days on the market \(the middle of 3 recorded sales, analysis dated February 28, 2027\)/.test(deckT) && /Planning assumption: 24 days on market — a figure set for planning, not a recorded sale/.test(deckT) && /middle of 21 days/.test(planT) && /21 days on the market/.test(bookT) && !/Days on market used for planning/.test(deckT) && "Planning assumption" !== "Recorded sales near you",
+    a.ok && /Recorded sales near you: a middle of 21 days on the market \(the middle of 3 recorded sales, analysis dated February 28, 2027\)/.test(deckT) && /Planning assumption: 24 days on market — a figure set for planning, not a recorded sale/.test(deckT) && /middle of 21 days/.test(planT) && /21 days on the market/.test(bookT) && !/Days on market used for planning/.test(deckT) && !!domRecordedLabel && !!domPlanningLabel && domRecordedLabel !== domPlanningLabel,
     deckT.slice(Math.max(0, deckT.indexOf("Days on market")), deckT.indexOf("Days on market") + 500))
   check("DOM NEGATIVE · a deck whose stored figure (24) disagrees with the snapshot (21) does NOT print it silently — the slide says the two differ", /The planning assumption \(24 days\) differs from the recorded middle \(21 days\)/.test(deckT), deckT.slice(Math.max(0, deckT.indexOf("Days on market")), deckT.indexOf("Days on market") + 500))
   const mSame = world({ answers: RICH, yearBuilt: 2004 }); setPlanDom(mSame, 21); await assemble(kit, mSame, ["presentation_deck"])

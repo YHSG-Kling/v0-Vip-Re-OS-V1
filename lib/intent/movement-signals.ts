@@ -2192,7 +2192,9 @@ export async function withdrawEvidenceDerivedSignals(
         const { data: gone, error: dErr } = await svc.from("raw_scraped_leads").delete().eq("brokerage_id", a.brokerageId).in("id", unpromoted).is("lead_id", null).select("id")
         if (dErr) out.errors.push(`RawData removal refused: ${dErr.message}`)
         else {
-          out.rawDataRemoved = (gone ?? []).length
+          // The rows come off an untyped client (`any`); assigning `any` to an optional number does not narrow it, so the
+          // comparison below was a type error. The cast states what .select("id") returns (wave 158 integration).
+          out.rawDataRemoved = ((gone ?? []) as Array<{ id: string }>).length
           if (out.rawDataRemoved < unpromoted.length) out.errors.push(`RawData removal matched ${out.rawDataRemoved} of ${unpromoted.length} unpromoted rows — the rest were promoted or removed meanwhile`)
         }
       }

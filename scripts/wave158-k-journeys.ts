@@ -178,7 +178,7 @@ async function main() {
         for (let i = 0; i < budget; i++) {
           await kpage.keyboard.press("Tab")
           const st = await kpage.evaluate(() => { const a = document.activeElement as HTMLElement | null; if (!a || a === document.body) return null; const cs = getComputedStyle(a); return { href: a.getAttribute("href"), outline: `${cs.outlineStyle} ${cs.outlineWidth}`, shadow: cs.boxShadow } })
-          if (st && st.href === j.href) { found = i + 1; indicator = (st.outline !== "none 0px" && !/^none/.test(st.outline)) || (st.shadow && st.shadow !== "none"); break }
+          if (st && st.href === j.href) { found = i + 1; indicator = (st.outline !== "none 0px" && !/^none/.test(st.outline)) || (!!st.shadow && st.shadow !== "none"); break }
         }
         if (found > 0) await kpage.screenshot({ path: join(OUT, `${p.key}-keyboard-${j.href.replace(/[^a-z0-9]+/gi, "-")}.png`) })
         check(`T55 KEYBOARD ${p.key} — "${j.name}" takes focus by Tab alone (${found > 0 ? `${found} presses` : `not within ${budget}`})`, found > 0)

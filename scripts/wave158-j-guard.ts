@@ -97,7 +97,9 @@ const load = async (p: string): Promise<any> => { if (!has(p)) throw new Error(`
 // (measured: the first draft of §E did exactly that and the guard exited with its verdict unprinted).
 const REAL = { warn: console.warn, error: console.error, log: console.log }
 let quietDepth = 0
-const quiet = async <T>(fn: () => Promise<T>): Promise<T> => {
+// `T = any` (wave 158 integration): a module loaded by path is `any`, and without a default the type-checker infers `unknown`
+// for whatever a call into it returns — every read of a result below was then a type error the runner (tsx) never reports.
+const quiet = async <T = any>(fn: () => Promise<T>): Promise<T> => {
   if (process.env.W158J_DEBUG) return fn()
   if (quietDepth++ === 0) { console.warn = () => {}; console.error = () => {}; console.log = () => {} }
   try { return await fn() } finally { if (--quietDepth === 0) { console.warn = REAL.warn; console.error = REAL.error; console.log = REAL.log } }
@@ -341,13 +343,16 @@ async function main() {
   check(`WORDING POSITIVE the regulated drafts exist as versioned data with status draft_requires_approval (${drafts.map((d) => `${d.key}@${d.version}`).join(", ") || "none"})`, wanted.every((k) => drafts.some((d) => d.key === k && /\.draft$/.test(d.version))))
   check("WORDING POSITIVE every draft carries its evidence and counsel's open questions, a jurisdiction and a locale, and names the tenant by placeholder", drafts.length > 0 && drafts.every((d) => d.evidence?.length > 0 && d.counselQuestions?.length > 0 && d.locale === "en-US" && /^US/.test(d.jurisdiction) && String(d.template).includes("{brand}")))
   const pewc = store.find((e) => e.key === "tcpa_express_written_consent")
-  check("WORDING POSITIVE the TCPA draft is separate from servicing, says consent is not a condition of purchase, names an artificial / AI voice, and states STOP", !!pewc && /not (required to agree as )?a condition of (buying|purchas)/i.test(pewc.template) && /artificial or prerecorded voice/i.test(pewc.template) && /STOP/.test(pewc.template) && !pewc.purposes.includes("requested_information"))
+  // A wording's text may be absent (`template: string | null`). An absent text is read as EMPTY, so every wording test below
+  // fails on it — the regexes used to be handed `null`, which a regex reads as the word "null" (wave 158 integration).
+  const pewcText = pewc?.template ?? ""
+  check("WORDING POSITIVE the TCPA draft is separate from servicing, says consent is not a condition of purchase, names an artificial / AI voice, and states STOP", !!pewc && /not (required to agree as )?a condition of (buying|purchas)/i.test(pewcText) && /artificial or prerecorded voice/i.test(pewcText) && /STOP/.test(pewcText) && !pewc.purposes.includes("requested_information"))
   check("WORDING NEGATIVE no draft is held as live: each reads HELD with no approval", drafts.length > 0 && drafts.every((d) => cc.consentWordingActivation(d, [], sha).state === "held"))
   if (pewc) {
-    const exact = { name: pewc.key, version_label: pewc.version, content_sha256: sha(pewc.template), approval_status: "approved", is_active: true, approved_by: id(), approved_at: iso(-1) }
+    const exact = { name: pewc.key, version_label: pewc.version, content_sha256: sha(pewcText), approval_status: "approved", is_active: true, approved_by: id(), approved_at: iso(-1) }
     check("WORDING POSITIVE CONTROL an approval of the EXACT version and text activates it", cc.consentWordingActivation(pewc, [exact], sha).state === "active")
     check("WORDING NEGATIVE an approval of another version, of other text, without an approver, or inactive, does NOT activate it", [
-      { ...exact, version_label: "tcpa-pewc-1999.draft" }, { ...exact, content_sha256: sha(pewc.template + " ") }, { ...exact, approved_by: null }, { ...exact, is_active: false }, { ...exact, approval_status: "pending" },
+      { ...exact, version_label: "tcpa-pewc-1999.draft" }, { ...exact, content_sha256: sha(pewcText + " ") }, { ...exact, approved_by: null }, { ...exact, is_active: false }, { ...exact, approval_status: "pending" },
     ].every((row) => cc.consentWordingActivation(pewc, [row], sha).state === "held"))
     mem.tables.platform_contract_templates = [{ ...exact, contract_type: "consent_wording" }]
     const live = typeof rcc.resolveConsentWordingActivation === "function" ? await quiet(() => rcc.resolveConsentWordingActivation(mem, pewc.key)) : null

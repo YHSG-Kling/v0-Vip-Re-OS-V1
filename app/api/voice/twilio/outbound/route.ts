@@ -112,9 +112,13 @@ export async function POST(request: NextRequest) {
           storageKeyHint: callSid,
           voiceUse: "ai_isa_phone", // wave 158 (158G): the cloned-voice gate inside renderVoiceDrop — neutral voice on refusal
         })
-        if (rendered.ok) playUrl = rendered.audioUrl
-        if (rendered.ok && rendered.neutralVoiceLabel) console.warn(`[voice/outbound] AMD voicemail for CallSid ${callSid} left in ${rendered.neutralVoiceLabel}`)
-        else console.error(`[voice/outbound] AMD voice-drop render failed for CallSid ${callSid}, falling back to <Say>: ${rendered.error}`)
+        // Three outcomes, each said once (wave 158 integration): rendered in the agent's voice (silent), rendered in the neutral
+        // voice (warned, labelled), or not rendered (error, <Say> speaks). The earlier `else` hung off the LABEL test, so a clean
+        // render in the agent's own voice was logged as a failure with `undefined` for its reason.
+        if (rendered.ok) {
+          playUrl = rendered.audioUrl
+          if (rendered.neutralVoiceLabel) console.warn(`[voice/outbound] AMD voicemail for CallSid ${callSid} left in ${rendered.neutralVoiceLabel}`)
+        } else console.error(`[voice/outbound] AMD voice-drop render failed for CallSid ${callSid}, falling back to <Say>: ${rendered.error}`)
       } catch (e: any) {
         console.error(`[voice/outbound] AMD voice-drop render threw for CallSid ${callSid}, falling back to <Say>:`, e?.message ?? e)
       }

@@ -154,7 +154,7 @@ function world(opts: MemOptions = {}): MemClient {
     brokerages: [{ id: T1, plan_tier: "brokerage", default_isa_voice_id: "clone-isa" }, { id: T2, plan_tier: "brokerage", default_isa_voice_id: "clone-isa2" }],
     users: [...T1_CLONES.map(([v]) => ({ id: userOf(v), brokerage_id: T1 })), { id: userOf("clone-cal"), brokerage_id: T2 }, { id: "u-broker", brokerage_id: T1 }],
     agents: [...T1_CLONES.map(([v]) => ({ id: agentOf(v), user_id: userOf(v), brokerage_id: T1, voice_id: v })), { id: agentOf("clone-cal"), user_id: userOf("clone-cal"), brokerage_id: T2, voice_id: "clone-cal" }],
-    agent_voice_profiles: [...T1_CLONES, ["clone-cal", {}] as [string, null]].map(([v]) => ({ id: `vp-${v}`, agent_id: agentOf(v), brokerage_id: v === "clone-cal" ? T2 : T1, elevenlabs_voice_id: v, training_status: "ready", is_default: true })),
+    agent_voice_profiles: [...T1_CLONES.map(([v]) => v), "clone-cal"].map((v) => ({ id: `vp-${v}`, agent_id: agentOf(v), brokerage_id: v === "clone-cal" ? T2 : T1, elevenlabs_voice_id: v, training_status: "ready", is_default: true })),
     agent_voice_consents: [
       ...T1_CLONES.map(([v, extra]) => consent(`vc-${v}`, T1, agentOf(v), v, userOf(v), extra)),
       consent("vc-clone-cal", T2, agentOf("clone-cal"), "clone-cal", userOf("clone-cal"), {}),
