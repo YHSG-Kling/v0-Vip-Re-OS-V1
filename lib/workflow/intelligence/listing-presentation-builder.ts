@@ -506,18 +506,14 @@ export async function buildListingPresentation(
     const effectiveSqft      = input.sqft      ?? propertyEnrichment?.sqft      ?? null
     const effectiveYearBuilt = input.yearBuilt ?? propertyEnrichment?.yearBuilt ?? null
 
-    // 0c. Seller-reported improvements since purchase — the last clause of the
-    //     CMA ruling. Already stored on property_upgrades; loaded here so the CMA
-    //     narrative and the appraiser packet describe the SAME upgrade list.
-    const sellerUpgrades = input.listingId
-      ? await (async () => {
-          const { loadSellerUpgradesForListing } = await import("@/lib/cma/seller-upgrades")
-          return loadSellerUpgradesForListing({
-            listingId: input.listingId as string,
-            brokerageId: input.brokerageId,
-          })
-        })()
-      : []
+    // 0c. THE SELLER'S OWN FACTS (wave 158, lane 158E). The ONE read of both upgrade stores — the listing's recorded upgrades
+    //     (property_upgrades) and the seller intake asked at booking (seller_intakes) — so the CMA, this deck, the chapters and
+    //     the printed kit describe the SAME list. Before: loaded only when a listing id existed, so a booked prospect's
+    //     upgrades never reached the CMA at all. Tenant-pinned inside readSellerIntakeFacts.
+    const { readSellerIntakeFacts, sellerStatedFactLines } = await import("@/lib/cma/seller-upgrades")
+    const sellerFacts = await readSellerIntakeFacts({ brokerageId: input.brokerageId, listingId: input.listingId ?? null, contactId: input.contactId ?? null })
+    for (const u of sellerFacts.unreadable) console.error("[listing-presentation-builder] seller facts read refused:", u)
+    const sellerUpgrades = sellerFacts.upgrades
 
     // 1. THE CMA. Reuse the caller's when it supplied one — see ListingPresentationInput.cma
     //    — otherwise run the engine here as before. `??` and not `||`: a caller
@@ -541,6 +537,13 @@ export async function buildListingPresentation(
         sellerUpgrades,
       } as any,
     })
+
+    // 1b. The seller's stated facts, CITED — appended deterministically to the model's narrative (never model-written), each
+    //     line naming who said it, through which door and when, and stating that no dollar value is assigned to it.
+    const statedLines = sellerStatedFactLines(sellerFacts)
+    const cmaNarrative = statedLines.length
+      ? `${cma.aiNarrative}\n\nWhat the seller told us (seller-stated, not independently verified):\n${statedLines.map((l) => `• ${l}`).join("\n")}`
+      : cma.aiNarrative
 
     // 2. Net sheet
     //    WAVE 157 (D02): the commission is the term on file, else a person-entered scenario figure, else NOT priced — never 6%.
@@ -633,7 +636,7 @@ export async function buildListingPresentation(
         low:  cma.estimatedValueLow,
         mid:  cma.estimatedValueMid,
         high: cma.estimatedValueHigh,
-        narrative: cma.aiNarrative,
+        narrative: cmaNarrative,
       },
       netSheet,
       marketingPlan,
@@ -705,7 +708,7 @@ export async function buildListingPresentation(
       cma_mid_value:   cma.estimatedValueMid,
       cma_high_value:  cma.estimatedValueHigh,
       cma_confidence:  cma.confidenceScore,
-      cma_narrative:   cma.aiNarrative,
+      cma_narrative:   cmaNarrative,
       net_sheet:       netSheet,
       marketing_plan:  marketingPlan,
       slide_deck:      slideDeck,
@@ -740,7 +743,7 @@ export async function buildListingPresentation(
         valueMid: cma.estimatedValueMid,
         valueHigh: cma.estimatedValueHigh,
         confidence: cma.confidenceScore,
-        narrative: cma.aiNarrative,
+        narrative: cmaNarrative,
         marketingPlanHighlights: [
           marketingPlan.comingSoonStrategy,
           marketingPlan.photographyPlan,
@@ -801,7 +804,7 @@ export async function buildListingPresentation(
           mid: cma.estimatedValueMid,
           high: cma.estimatedValueHigh,
           confidence: cma.confidenceScore,
-          narrative: cma.aiNarrative,
+          narrative: cmaNarrative,
         },
         netSheet,
         marketingPlan,

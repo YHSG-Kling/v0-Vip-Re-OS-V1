@@ -616,6 +616,67 @@ export async function recordListingMeetingOutcome(params: {
   return res as { success: boolean; error?: string; transition?: { stage: string }; followOn?: { optionId: string; rationale: string; basis: string[] } | null }
 }
 
+// ─── The seller intake on the agent's desk (WAVE 158, lane 158E) ────────────
+// The ONE seller intake (lib/cma/seller-upgrades.ts) for an appointment: read it, or record/correct an answer. Gate first (the
+// booking's agent or a tenant admin; the tenant is the SESSION's), then the service client. An agent's correction is stored as
+// the agent's, with the seller's earlier answer kept in history; the payload can never set tenant, speaker or provenance.
+async function gateIntakeDesk(appointmentId: string): Promise<{ ok: true; svc: any; brokerageId: string; userId: string; contactId: string | null } | { ok: false; error: string }> {
+  if (!isValidUUID(appointmentId)) return { ok: false, error: "Invalid appointment id" }
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { ok: false, error: "Unauthorized" }
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const svc = createServiceClient()
+  const { data: me, error: meErr } = await svc.from("users").select("brokerage_id, user_type").eq("id", user.id).maybeSingle()
+  if (meErr || !me?.brokerage_id) return { ok: false, error: "Your seat could not be confirmed." }
+  const { data: ev, error: evErr } = await svc.from("calendar_events").select("id, agent_user_id, entity_type, entity_id, metadata").eq("id", appointmentId).eq("brokerage_id", me.brokerage_id).maybeSingle()
+  if (evErr) return { ok: false, error: "The appointment could not be read." }
+  if (!ev) return { ok: false, error: "That appointment is not in your brokerage." }
+  const { TENANT_ADMIN_USER_TYPES } = await import("@/lib/auth/resolve-user-role")
+  if ((ev as { agent_user_id?: string | null }).agent_user_id !== user.id && !TENANT_ADMIN_USER_TYPES.has(String(me.user_type ?? ""))) {
+    return { ok: false, error: "Only the appointment's agent or a brokerage admin can see or edit the seller's answers." }
+  }
+  const e = ev as { entity_type?: string | null; entity_id?: string | null; metadata?: Record<string, unknown> | null }
+  const contactId = e.entity_type === "contact" ? e.entity_id ?? null : typeof e.metadata?.contact_id === "string" ? (e.metadata.contact_id as string) : null
+  return { ok: true, svc, brokerageId: me.brokerage_id as string, userId: user.id, contactId }
+}
+
+export async function getSellerIntakeForAppointment(params: { appointmentId: string }): Promise<{ success: boolean; error?: string; intake?: { id: string; status: string; answers: Record<string, unknown>; sources: Record<string, string> } | null; questions?: Array<{ key: string; ask: string; why: string; kind: string; choices?: readonly string[] }> }> {
+  const g = await gateIntakeDesk(params?.appointmentId)
+  if (!g.ok) return { success: false, error: g.error }
+  const I = await import("@/lib/cma/seller-upgrades")
+  const questions = I.SELLER_INTAKE_QUESTIONS.map((q) => ({ ...q }))
+  if (!g.contactId) return { success: true, intake: null, questions }
+  const r = await I.readSellerIntake(g.svc, { brokerageId: g.brokerageId, contactId: g.contactId })
+  if (!r.ok) return { success: false, error: "The seller's answers could not be read right now." }
+  if (!r.intake) return { success: true, intake: null, questions }
+  const answers = (r.intake.answers ?? {}) as Record<string, import("@/lib/cma/seller-upgrades").StoredAnswer>
+  const sources = Object.fromEntries(Object.entries(answers).map(([k, a]) => [k, I.describeAnswerSource(a)]))
+  return { success: true, intake: { id: r.intake.id, status: r.intake.status, answers, sources }, questions }
+}
+
+export async function editSellerIntakeAnswers(params: { appointmentId: string; answers: Record<string, unknown> }): Promise<{ success: boolean; error?: string; recorded?: string[]; dropped?: string[] }> {
+  const g = await gateIntakeDesk(params?.appointmentId)
+  if (!g.ok) return { success: false, error: g.error }
+  if (!g.contactId) return { success: false, error: "This appointment has no seller on file." }
+  const I = await import("@/lib/cma/seller-upgrades")
+  const r = await I.readSellerIntake(g.svc, { brokerageId: g.brokerageId, contactId: g.contactId })
+  if (!r.ok) return { success: false, error: "The seller's answers could not be read right now." }
+  if (!r.intake) return { success: false, error: "No intake has been opened for this seller yet." }
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  const now = new Date()
+  const intakeId = r.intake.id
+  const res = await ledgerSessionAction(
+    { brokerageId: g.brokerageId, action: "listing.seller_intake.edit", actor: { type: "user", userId: g.userId }, subject: { type: "seller_intake", id: intakeId }, cycle: now.toISOString(), riskClass: "LOW_RISK_WRITE", systemSource: "listing_appointment_desk" },
+    async () => {
+      const w = await I.recordSellerIntakeAnswers(g.svc, { target: { brokerageId: g.brokerageId, intakeId }, speaker: "agent", speakerUserId: g.userId, door: "agent_calendar", answers: params?.answers, now })
+      return w.ok ? { success: true, recorded: w.recorded, dropped: w.dropped } : { success: false, error: w.reason }
+    },
+  )
+  revalidatePath("/dashboard/listing-appointments/[runId]", "page")
+  return res as { success: boolean; error?: string; recorded?: string[]; dropped?: string[] }
+}
+
 // ─── Action: mark prep ready ────────────────────────────────────────────────
 // When all steps are done the agent flips the workflow_run to 'completed'
 // (acknowledging they've reviewed everything). Status update is the agent's

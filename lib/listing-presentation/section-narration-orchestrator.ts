@@ -160,6 +160,7 @@ export type NarrationRefusalStep =
   | "voiceover_synthesis"
   | "voiceover_write_back"
   | "trimmed_script_write_back"
+  | "voice_consent"
 
 /**
  * Synthesize voice (and request avatar) for every queued section render of a
@@ -192,7 +193,20 @@ export async function narratePresentationSections(
   // from the USERS class to agents.id, and the reason it is mandatory, live in
   // resolveAgentNarrationAssets above — ONE spelling, shared with the
   // marketing-system resolver (§6).
-  const { voiceId, avatarSource, agentRecordId } = await resolveAgentNarrationAssets(supabase, pres.agent_user_id, pres.brokerage_id)
+  const assets = await resolveAgentNarrationAssets(supabase, pres.agent_user_id, pres.brokerage_id)
+  const { agentRecordId } = assets
+  // WAVE 158 (158E) — THE AGENT'S AVATAR NARRATES ONLY UNDER THE RECORDED CONSENT. The ONE gate (lib/did/voice-consent.ts
+  // readVoiceConsent) is asked before any voice is synthesized or any avatar submitted: anything but `live` (revoked, missing,
+  // or a refused read) narrates nothing in the agent's likeness — the section ships on-screen only and the refusal is said.
+  let voiceId: string | null = assets.voiceId
+  let avatarSource: string | null = assets.avatarSource
+  let consentRefusal: string | null = null
+  if (voiceId) {
+    const { readVoiceConsent } = await import("@/lib/did/voice-consent")
+    const consent = await readVoiceConsent(supabase as never, voiceId)
+    if (consent.state !== "live") consentRefusal = `the agent's voice consent is ${consent.state}${consent.detail ? ` (${consent.detail})` : ""} — no cloned voice or avatar narrates this presentation`
+  } else if (avatarSource) consentRefusal = "the agent has an avatar but no consented cloned voice — the avatar does not narrate"
+  if (consentRefusal) { console.warn(`[section-narration-orchestrator] presentation ${presentationId} — ${consentRefusal}`); voiceId = null; avatarSource = null }
 
   // Queued section renders carry the narration script in input_props.
   const { data: renders, error: rendersError } = await supabase
@@ -218,7 +232,7 @@ export async function narratePresentationSections(
 
   // `refusals` is a fresh array, not `empty`'s — the pushes below must not
   // reach back into the sentinel.
-  const result: NarrateResult = { ...empty, sections: list.length, hasVoiceClone: !!voiceId, hasAvatarSource: !!avatarSource, refusals: [] }
+  const result: NarrateResult = { ...empty, sections: list.length, hasVoiceClone: !!voiceId, hasAvatarSource: !!avatarSource, refusals: consentRefusal ? [{ renderId: null, step: "voice_consent", reason: consentRefusal }] : [] }
 
   // THE VIDEO METER (lane 88D). Each avatar-narrated section is a paid D-ID render
   // submitted with no one clicking (the listing booking started it), and none was
@@ -329,7 +343,7 @@ export async function narratePresentationSections(
           // anywhere saying so. The error is read and surfaced on the result.
           const { error: writeBackError } = await supabase.from("remotion_composition_renders")
             .update({
-              input_props: { ...props, narrationScript: script, voiceoverUrl, ...spoken, ...(cues.length > 0 ? { captionsCues: cues } : {}) },
+              input_props: { ...props, narrationScript: script, voiceoverUrl, narrationVoiceId: voiceId, ...spoken, ...(cues.length > 0 ? { captionsCues: cues } : {}) },
               used_voiceover: true,
             })
             .eq("id", r.id)

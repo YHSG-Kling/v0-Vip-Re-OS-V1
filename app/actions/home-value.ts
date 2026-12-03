@@ -1450,7 +1450,7 @@ export async function scheduleSellerListingAppointment(args: {
   endAt: string // ISO
   propertyAddress: string
   contactName: string
-}): Promise<{ success: boolean; calendarEventId?: string; error?: string }> {
+}): Promise<{ success: boolean; calendarEventId?: string; error?: string; sellerIntakeToken?: string | null }> {
   const eventTitle = `Listing Appointment — ${args.propertyAddress}`
 
   // PUBLIC lane: the caller is an unauthenticated seller (result page) or a
@@ -1626,7 +1626,43 @@ export async function scheduleSellerListingAppointment(args: {
   })
   if (prep.status === "error") console.error("[home-value] listing prep did not start:", prep.reason)
 
-  return { success: true, calendarEventId: calEvent.id }
+  // WAVE 158 (158E): the ONE seller intake was opened by that trigger; the seller gets their bearer link token here, ONCE, so the
+  // booking card can ask the questions right after booking (null when the intake already existed — the agent can re-send a link).
+  const sellerIntakeToken = prep.intake && prep.intake.ok ? prep.intake.sellerToken : null
+  return { success: true, calendarEventId: calEvent.id, sellerIntakeToken }
+}
+
+// ============================================================================
+// THE SELLER INTAKE — the seller's half (WAVE 158, lane 158E)
+//
+// PUBLIC lane, like scheduleSellerListingAppointment above: the seller is not signed in. The token is an UNTRUSTED BEARER
+// capability minted at booking (lib/cma/seller-upgrades.ts openSellerIntakeForBooking; only its sha-256 is stored); the tenant,
+// the seller and the speaker all come from the intake row it resolves to, never from the request. A wrong, rotated or closed
+// token gets one neutral refusal. Every answer is optional; "I'll send this later" is a real answer.
+// ============================================================================
+
+const INTAKE_TOKEN_SHAPE = /^[A-Za-z0-9_-]{20,64}$/
+const INTAKE_LINK_INACTIVE = "This link is no longer active. Please contact your agent."
+
+export async function getSellerIntakeForm(token: string): Promise<{ success: boolean; error?: string; questions?: Array<{ key: string; ask: string; why: string; kind: string; choices?: readonly string[] }>; answered?: string[] }> {
+  if (typeof token !== "string" || !INTAKE_TOKEN_SHAPE.test(token)) return { success: false, error: INTAKE_LINK_INACTIVE }
+  const { sellerIntakeFormForToken } = await import("@/lib/cma/seller-upgrades")
+  const r = await sellerIntakeFormForToken(createServiceClient(), token)
+  return r.ok ? { success: true, questions: r.questions, answered: r.answered } : { success: false, error: r.reason }
+}
+
+export async function submitSellerIntakeAnswers(token: string, answers: Record<string, unknown>): Promise<{ success: boolean; error?: string; saved?: number }> {
+  if (typeof token !== "string" || !INTAKE_TOKEN_SHAPE.test(token)) return { success: false, error: INTAKE_LINK_INACTIVE }
+  const { recordSellerIntakeAnswers } = await import("@/lib/cma/seller-upgrades")
+  const r = await recordSellerIntakeAnswers(createServiceClient(), { target: { sellerToken: token }, speaker: "seller", speakerUserId: null, door: "seller_self_booking", answers })
+  return r.ok ? { success: true, saved: r.recorded.length } : { success: false, error: r.reason }
+}
+
+export async function deferSellerIntakeAnswers(token: string): Promise<{ success: boolean; error?: string }> {
+  if (typeof token !== "string" || !INTAKE_TOKEN_SHAPE.test(token)) return { success: false, error: INTAKE_LINK_INACTIVE }
+  const { deferSellerIntake } = await import("@/lib/cma/seller-upgrades")
+  const r = await deferSellerIntake(createServiceClient(), { target: { sellerToken: token } })
+  return r.ok ? { success: true } : { success: false, error: r.reason }
 }
 
 // ============================================================================

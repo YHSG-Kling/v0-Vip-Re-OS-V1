@@ -1,0 +1,451 @@
+#!/usr/bin/env tsx
+/**
+ * scripts/wave158-e-guard.ts — wave 158, lane 158E. THEM-FIRST SELLER BOOKING, THE UPGRADE INTERVIEW, AND THE AGENT-AVATAR
+ * PRESELL CHAPTERS — driven.
+ *
+ * Survivors extended (never re-created): lib/cma/seller-upgrades.ts (THE seller intake + THE one read of what the seller did to
+ * the home), lib/workflow-orchestrator/chains/listing-appt-prep.ts (the ONE booking trigger opens the intake for every door),
+ * lib/listing-presentation/section-drip.ts (planner, stops, short-notice acknowledgement, email), presell-policy.ts (release of
+ * the EXACT revision under live consent), section-narration(.ts|-orchestrator.ts) (them-first chapters, the consent gate),
+ * lib/workflow/intelligence/listing-presentation-builder.ts (seller-stated citations in the CMA narrative).
+ *
+ * SIMULATED: the database is scripts/in-memory-supabase.ts (with the drip's one inner join emulated); dispatchEmail, the portal
+ * fan-out, the entitlement gate, the voiceover synthesis and the renderers are COUNTED stubs installed with node:module
+ * registerHooks. No send, no provider, no render, no charge, no network.
+ *
+ *   §A  T07 — one intake from every door; provenance; agent edits attributed; nothing pre-filled; the CMA narrative cites it.
+ *   §B  T08 — no upgrades → a genuinely different plan.
+ *   §C  T09 — the seven-full-day series: spaced, price-withheld, them-first chapters, narrated only under live consent.
+ *   §D  T10 — reschedule re-plans only the unsent touches.
+ *   §E  T11 — short notice: a compressed series only after the agent's recorded acknowledgement.
+ *   §F  T12 — a decided meeting / signed, live, closed or cancelled listing receives no stale touch.
+ *   §G  T13 — no false "video sent"; the receipt names the verified URL; the approval binds the exact revision; consent at send.
+ *
+ * TIME: every date derives from the run (an hour-floored now). RED AT BASE: W158E_ROOT=<pre-wave tree>.
+ */
+import { existsSync, readFileSync, statSync } from "node:fs"
+import { join } from "node:path"
+import { pathToFileURL } from "node:url"
+import { registerHooks } from "node:module"
+import { stripComments } from "./strip-comments"
+import { memSupabase, type MemClient, type Row } from "./in-memory-supabase"
+import { mentionsFigure, figureFinderControl } from "./figure-absence"
+
+const ROOT = process.env.W158E_ROOT || process.cwd()
+process.env.NEXT_PUBLIC_APP_URL = "https://app.test"
+let passed = 0, failed = 0
+const fails: string[] = []
+function check(name: string, ok: boolean, detail?: unknown) {
+  if (ok) { passed++; console.log(`  ✓ ${name}`) } else { failed++; fails.push(name); console.log(`  ✗ ${name}${detail !== undefined ? `\n      ${JSON.stringify(detail)?.slice(0, 600)}` : ""}`) }
+}
+const section = (s: string) => console.log(`\n═══ ${s} ═══`)
+const src = (f: string) => { const p = join(ROOT, f); return existsSync(p) ? stripComments(readFileSync(p, "utf8")) : "" }
+
+// ── ids ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+const u = (p: string, n: number) => `${p}${String(n).padStart(7, "0")}-0000-4000-8000-000000001580`
+const B1 = u("b", 1), B2 = u("b", 2), B9 = u("b", 9)
+const U_AGENT = u("a", 1), A1 = u("e", 1)
+const C1 = u("c", 1), C2 = u("c", 2), C3 = u("c", 3), C4 = u("c", 4), C5 = u("c", 5), C6 = u("c", 6)
+const E1 = u("d", 1), E2 = u("d", 2), E_SOLD = u("d", 3), E_DEC = u("d", 4), E_OK = u("d", 5), E_STALE = u("d", 6), E_SHORT = u("d", 7), E_ACK = u("d", 8)
+const L1 = u("1", 1), L_SOLD = u("1", 2), L_OK = u("1", 3)
+const P_SOLD = u("f", 1), P_DEC = u("f", 2), P_OK = u("f", 3), P_STALE = u("f", 4), P_RES = u("f", 5), P_SHORT = u("f", 6), P_ACK = u("f", 7), P_NARR = u("f", 8)
+const V_OK = u("9", 1), V_STALE = u("9", 2)
+const VOICE = "el_voice_158e"
+
+// ── seams ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+const G = globalThis as any
+G.__W158E = { mem: null as MemClient | null, sends: [] as Row[], voiceovers: 0, lapsed: new Set<string>() }
+function joined(mem: MemClient): MemClient {
+  const wrapB = (b: any, st: { embed: boolean; notNull: string[]; limit?: number }): any => new Proxy(b, {
+    get(t, p) {
+      if (p === "then") return (res: any, rej: any) => t.then((r: any) => {
+        if (!st.embed || !r || r.error || !Array.isArray(r.data)) return res(r)
+        const pres = mem.tables.listing_presentations ?? []
+        const data = r.data.map((row: Row) => ({ ...row, listing_presentations: (() => { const p = pres.find((x) => x.id === row.presentation_id); return p ? { delivery_approved_at: p.delivery_approved_at ?? null, appointment_at: p.appointment_at ?? null, appointment_id: p.appointment_id ?? null } : null })() }))
+          .filter((row: Row) => row.listing_presentations && st.notNull.every((c) => row.listing_presentations[c] !== null && row.listing_presentations[c] !== undefined))
+          .slice(0, st.limit ?? Infinity)
+        return res({ ...r, data })
+      }, rej)
+      if (p === "select") return (cols?: string, o?: any) => {
+        if (typeof cols === "string" && cols.includes("listing_presentations!inner(")) { st.embed = true; cols = cols.replace(/,\s*listing_presentations!inner\([^)]*\)/, ",presentation_id") }
+        return wrapB(t.select(cols, o), st)
+      }
+      if (p === "limit") return (n: number) => st.embed ? (st.limit = n, wrapB(t, st)) : wrapB(t.limit(n), st)
+      if (p === "not") return (col: string, op: string, v: unknown) => col.startsWith("listing_presentations.") ? (st.notNull.push(col.slice("listing_presentations.".length)), wrapB(t, st)) : wrapB(t.not(col, op, v), st)
+      const f = t[p]
+      return typeof f === "function" ? (...a: any[]) => { const out = f.apply(t, a); return out === t ? wrapB(t, st) : out && typeof out.then === "function" && out !== t ? wrapB(out, st) : out } : f
+    },
+  })
+  return new Proxy(mem, { get(t, p) { if (p === "from") return (tbl: string) => tbl === "presentation_sections" ? wrapB((t as any).from(tbl), { embed: false, notNull: [] }) : (t as any).from(tbl); return (t as any)[p] } }) as MemClient
+}
+G.__W158E.service = () => joined(G.__W158E.mem)
+
+const BY_SPEC: Record<string, string> = {
+  "server-only": "export {}",
+  "@/lib/supabase/service": "export function createServiceClient(){ return globalThis.__W158E.service() }",
+  "@/lib/providers/dispatch": "export async function dispatchEmail(p){ const M = globalThis.__W158E; M.sends.push(p); return { success: true, messageId: 'sg' + M.sends.length + '.f', providerKey: 'sendgrid' } }",
+  "@/lib/storage/signed-doc-url": `export * from ${JSON.stringify(pathToFileURL(join(ROOT, "lib/storage/signed-doc-url.ts")).href)}; export async function grantDoorLinksInText(_s, t){ return { ok: true, text: t } }`,
+  "@/lib/security/secret-crypto": "export const encryptSecret = (x) => x; export const decryptSecret = (x) => x; export const isEncrypted = () => false",
+  "@/lib/platform/site-url": "export function siteUrl(){ return 'https://app.test' }",
+  "@/lib/kernel/event-fanout": "export async function writePortalUpdate(){}",
+  "@/lib/kernel/events": "export const KernelEvent = { PRESENTATION_SECTION_DELIVERED: 'presentation_section_delivered' }",
+  "@/lib/video/avatar-render-orchestrator": "export async function resolveAvatarCompositeState(){ return { state: 'not_declared' } }",
+  "@/lib/events/lifecycle-event-core": "export async function recordLifecycleEvent(){ return { ok: true, deduped: false, event: null, dispatched: false } }",
+  "@/lib/events/dispatcher-registry": "export function getRegisteredEventDispatcher(){ return async () => {} }",
+  "@/lib/orchestrator/internal": "export async function orchestrateEvent(){}",
+  "@/lib/workflow-orchestrator/engine": "export async function cancelRun(){ return { success: true } }",
+  "@/lib/kernel/agent-identity-resolver": "export async function resolveUserIdToAgentRecord(){ return null }; export async function resolveAgentRecordToUserId(){ return null }",
+  "@/lib/kernel/notification-engine": "export async function processKernelEvent(){ return {} }",
+  "@/lib/kernel/write-sentinel": "export async function sentinelWrite(_s, q){ const r = await q; return !r.error }; export async function recordBestEffortLoss(){}",
+  "@/lib/billing/billing-access": "export async function mayUseAndAfford(i){ return globalThis.__W158E.lapsed.has(i.brokerageId) ? { allowed: false, reason: 'sponsor_seat_expired', plan: null, remainingBudget: null } : { allowed: true, reason: 'ok', plan: null, remainingBudget: null } }; export const BILLING_NOTICE_SOURCES = new Set()",
+  "@/lib/documents/artifact-producer": existsSync(join(ROOT, "lib/documents/artifact-producer.ts"))
+    ? `export * from ${JSON.stringify(pathToFileURL(join(ROOT, "lib/documents/artifact-producer.ts")).href)}; import * as R from ${JSON.stringify(pathToFileURL(join(ROOT, "lib/documents/artifact-producer.ts")).href)}; export async function recordArtifactDeliveriesInSentBody(s, i){ return R.recordArtifactDeliveriesInSentBody(s, i) }`
+    : "export async function recordArtifactDeliveriesInSentBody(){ return { recorded: 0, skipped: [] } }",
+  "@/lib/kernel/brand-voice": "export async function loadSenderVoiceBrief(){ return { version: 'v1', tagline: 'Calm plans.' } }",
+  "next/cache": "export function revalidatePath(){}; export function revalidateTag(){}",
+  "@/lib/video/cma-reel-orchestrator": "export async function enqueueCmaReelRender(){ return { ok: false, error: 'stub' } }",
+  // THE VOICE IS NEVER SYNTHESIZED HERE — counted: the consent gate decides whether this is reached at all.
+  "@/lib/video/reel-voiceover": "export async function prepareReelVoiceover(){ globalThis.__W158E.voiceovers++; return null }",
+  "@/lib/video/video-metering": "export async function gateVideoCreation(){ return { allowed: false, reason: 'stub' } }; export async function meterVideoCreation(){}",
+}
+const RELATIVE_STUBS: Record<string, string> = {
+  "./section-render": "export async function renderSectionsForPresentation(){ return { rendered: 0, skipped: 0, refused: 0, refusals: [] } }",
+  "./section-narration-orchestrator": "export async function narratePresentationSections(){ return { sections: 0, avatarNarrated: 0, voiceOnly: 0, onScreenOnly: 0, hasVoiceClone: false, hasAvatarSource: false, avatarSubmitted: 0, avatarSkipped: [], refusals: [] } }",
+}
+const dataUrl = (code: string) => `data:text/javascript,${encodeURIComponent(code)}`
+function aliasPath(rel: string): string | null {
+  for (const c of [rel, `${rel}.ts`, `${rel}.tsx`, `${rel}/index.ts`]) { const p = join(ROOT, c); if (existsSync(p) && !statSync(p).isDirectory()) return p }
+  return null
+}
+registerHooks({
+  resolve(spec: string, ctx: any, next: any) {
+    if (BY_SPEC[spec] !== undefined) return { url: dataUrl(BY_SPEC[spec]), shortCircuit: true }
+    if (RELATIVE_STUBS[spec] !== undefined && String(ctx?.parentURL ?? "").includes("section-drip")) return { url: dataUrl(RELATIVE_STUBS[spec]), shortCircuit: true }
+    const aliased = spec.startsWith("@/") ? aliasPath(spec.slice(2)) : null
+    return aliased ? { url: pathToFileURL(aliased).href, shortCircuit: true } : next(spec, ctx)
+  },
+})
+const tryLoad = async (p: string): Promise<any> => {
+  if (!existsSync(join(ROOT, p))) { console.log(`  · ${p} does not exist in ${ROOT}`); return null }
+  try { return await import(pathToFileURL(join(ROOT, p)).href) } catch (e) { console.log(`  · ${p} not loadable here (${(e as Error).message.slice(0, 160)})`); return null }
+}
+const quiet = async (fn: () => Promise<any>): Promise<any> => {
+  const w = console.warn, e = console.error, l = console.log
+  console.warn = () => {}; console.error = () => {}; console.log = () => {}
+  try { return await fn() } finally { console.warn = w; console.error = e; console.log = l }
+}
+async function drive(fn: () => Promise<any>): Promise<{ r: any; threw: string | null }> {
+  try { return { r: await quiet(fn), threw: null } } catch (e) { return { r: undefined, threw: (e as Error)?.message ?? String(e) } }
+}
+
+// ── TIME: from the run ───────────────────────────────────────────────────────────────────────────────────────────────────
+const NOW = new Date(Math.floor(Date.now() / 3_600_000) * 3_600_000)
+const at = (h: number) => new Date(NOW.getTime() + h * 3_600_000)
+const iso = (h: number) => at(h).toISOString()
+const T = (t: string): Row[] => (G.__W158E.mem as MemClient).tables[t] ?? []
+const deliverAll = async () => ({ optionId: "deliver", channel: "email", format: null, waitHours: null, rationale: "the next part helps the seller now", evidence: ["history"], confidence: 0.9 })
+const fn = (m: any, k: string) => (m && typeof m[k] === "function" ? m[k] : null)
+
+function world(): MemClient {
+  const pres = (id: string, c: string, ev: string | null, apptH: number, over: Row = {}): Row => ({ id, brokerage_id: B1, contact_id: c, agent_id: A1, agent_user_id: U_AGENT, property_address: "742 Evergreen Ter, Austin TX", presentation_type: "listing", appointment_at: iso(apptH), appointment_id: ev, delivery_approved_at: null, delivery_approved_by: null, cma_low_value: 500000, cma_mid_value: 525000, cma_high_value: 550000, cma_narrative: "Low inventory and steady demand.", slide_deck: { slides: [] }, state: "TX", status: "ready", ...over })
+  const ev = (id: string, c: string, over: Row = {}): Row => ({ id, brokerage_id: B1, status: "scheduled", metadata: { lead_time_policy: { mode: "standard", full_programme_available: true } }, entity_type: "contact", entity_id: c, agent_user_id: U_AGENT, start_at: iso(200), ...over })
+  return memSupabase({
+    brokerages: [{ id: B1, name: "Harbour & Co." }, { id: B2, name: "Second Realty" }],
+    users: [{ id: U_AGENT, brokerage_id: B1, user_type: "agent", first_name: "Dana", last_name: "Reyes", email: "dana@harbour.test" }],
+    agents: [{ id: A1, user_id: U_AGENT, brokerage_id: B1 }],
+    contacts: [C1, C2, C3, C4, C5, C6].map((id, i) => ({ id, brokerage_id: B1, email: `seller${i + 1}@home.test`, email_opt_out: false, email_unsubscribed: false, opted_out_at: null, deleted_at: null, dnc_status: false, first_name: "Sam", last_name: "Seller" })),
+    calendar_events: [
+      ev(E1, C1), ev(E2, C1),
+      ev(E_SOLD, C2, { entity_type: "listing", entity_id: L_SOLD }),
+      ev(E_DEC, C3, { metadata: { lead_time_policy: { mode: "standard", full_programme_available: true }, meeting_outcome: { decision: "chose_another_agent", recorded_at: iso(-1) } } }),
+      ev(E_OK, C4, { entity_type: "listing", entity_id: L_OK }),
+      ev(E_STALE, C5),
+      ev(E_SHORT, C6, { metadata: {} }),
+      ev(E_ACK, C6, { metadata: { lead_time_policy: { mode: "short_notice", full_programme_available: false, short_notice: { acknowledged_by_user_id: U_AGENT, initiated_by: "seller", reason: "seller travels next week", acknowledged_at: iso(-1) } } } }),
+    ],
+    listings: [{ id: L1, brokerage_id: B1, status: "draft" }, { id: L_SOLD, brokerage_id: B1, status: "sold" }, { id: L_OK, brokerage_id: B1, status: "draft" }],
+    listing_presentations: [
+      pres(P_SOLD, C2, E_SOLD, 192), pres(P_DEC, C3, E_DEC, 192), pres(P_OK, C4, E_OK, 192), pres(P_STALE, C5, E_STALE, 192),
+      pres(P_RES, C1, E1, 192), pres(P_SHORT, C6, E_SHORT, 48), pres(P_ACK, C6, E_ACK, 48), pres(P_NARR, C1, null, 192),
+    ],
+    ai_video_projects: [
+      { id: V_OK, brokerage_id: B1, agent_id: A1, status: "completed", video_url: "https://bucket.test/approved-revision.mp4", thumbnail_url: "https://bucket.test/approved.jpg", compliance_status: "passed", approval_status: "approved", approved_at: iso(-5), completed_at: iso(-6), video_provider: "did", provider_voice_id: VOICE, provider_metadata: {} },
+      { id: V_STALE, brokerage_id: B1, agent_id: A1, status: "completed", video_url: "https://bucket.test/RE-RENDERED-after-approval.mp4", thumbnail_url: null, compliance_status: "passed", approval_status: "approved", approved_at: iso(-6), completed_at: iso(-2), video_provider: "did", provider_voice_id: VOICE, provider_metadata: {} },
+    ],
+    agent_voice_profiles: [{ agent_id: A1, elevenlabs_voice_id: VOICE }],
+    agent_voice_consents: [],
+    remotion_composition_renders: [{ id: u("8", 1), brokerage_id: B1, agent_user_id: U_AGENT, entity_type: "listing_presentation", entity_id: P_NARR, composition_id: "ListingSectionReel", render_status: "queued", input_props: { narrationScript: "You told us what matters most to you." } }],
+    seller_intakes: [], property_upgrades: [{ id: u("2", 1), brokerage_id: B1, listing_id: L1, upgrade_description: "New roof", estimated_cost: 18000, status: "completed", created_at: iso(-4000) }],
+    presentation_sections: [], marketing_agent_actions: [], tasks: [], notifications: [], messages: [], email_tracking: [], agent_action_ledger: [], brokerage_settings: [],
+  }, { uuidIds: true })
+}
+
+async function main() {
+  console.log(`wave158-e guard — ROOT=${ROOT}`)
+  G.__W158E.mem = world()
+  const svc = () => G.__W158E.service()
+  const SU = await tryLoad("lib/cma/seller-upgrades.ts")
+  const drip = await tryLoad("lib/listing-presentation/section-drip.ts")
+  const policy = await tryLoad("lib/listing-presentation/presell-policy.ts")
+  const narr = await tryLoad("lib/listing-presentation/section-narration.ts")
+  const orch = await tryLoad("lib/listing-presentation/section-narration-orchestrator.ts")
+  const fh = await tryLoad("lib/compliance-rules/fair-housing-patterns.ts")
+
+  // ═══ §A — T07 ═══════════════════════════════════════════════════════════════════════════════════════════════════════════
+  section("§A · T07 — ONE seller intake from every door, every answer with provenance, nothing pre-filled, cited in the CMA narrative")
+  const chain = src("lib/workflow-orchestrator/chains/listing-appt-prep.ts")
+  const DOORS: Array<[string, string]> = [
+    ["app/actions/home-value.ts", "seller_self_booking"], ["app/actions/ai-calendar-management.ts", "agent_calendar"],
+    ["app/actions/listing-lifecycle.ts", "listing_stage_pipeline"], ["lib/ai-isa/book-seller-appointment.ts", "ai_isa_seller_milestone"],
+    ["lib/ai-isa/listing-appointment.ts", "ai_isa_confirmed_booking"], ["app/api/cron/listing-presentation-prep/route.ts", "cron_safety_net"],
+  ]
+  const doorHits = DOORS.map(([f, o]) => ({ f, o, ok: src(f).includes("fireListingAppointmentSetForBooking") && src(f).includes(`"${o}"`) }))
+  check("T07 — every booking door found (seller self-booking, agent calendar, staff pipeline, AI ISA ×2, the cron safety net) calls THE one trigger with its origin (stripped source)", doorHits.every((d) => d.ok), doorHits.filter((d) => !d.ok))
+  check("[control] the door scan is not blind — a door file that does not call the trigger is seen as such", !src("lib/cma/comp-types.ts").includes("fireListingAppointmentSetForBooking"))
+  const core = chain.slice(chain.indexOf("async function fireListingAppointmentSetCore"))
+  check("T07 (red at base) — the trigger opens the ONE intake for every resolved booking, BEFORE the reschedule / no-property branches, and returns it on the result",
+    core.includes("openSellerIntakeForBooking(") && core.indexOf("openSellerIntakeForBooking(") < core.indexOf("notifyAgentPrepNeedsProperty") && /r\.intake\s*=/.test(chain), { at: core.indexOf("openSellerIntakeForBooking("), np: core.indexOf("notifyAgentPrepNeedsProperty") })
+  if (!SU || !fn(SU, "openSellerIntakeForBooking")) {
+    check("T07 — the seller intake exists (lib/cma/seller-upgrades.ts openSellerIntakeForBooking; absent at base)", false)
+  } else {
+    try {
+    const doorMap = ["seller_self_booking", "agent_calendar", "listing_stage_pipeline", "ai_isa_seller_milestone", "ai_isa_confirmed_booking", "cron_safety_net"].map((o) => SU.sellerIntakeDoorForOrigin(o))
+    check("T07 — each origin maps to its door in the one vocabulary (an unknown origin is staff, never guessed to be the seller)",
+      JSON.stringify(doorMap) === JSON.stringify(["seller_self_booking", "agent_calendar", "staff", "ai_isa", "ai_isa", "cron_safety_net"]) && SU.sellerIntakeDoorForOrigin("something_new") === "staff", doorMap)
+    const o1 = await drive(() => SU.openSellerIntakeForBooking(svc(), { brokerageId: B1, contactId: C1, calendarEventId: E1, listingId: L1, agentUserId: U_AGENT, origin: "seller_self_booking", now: NOW }))
+    const o2 = await drive(() => SU.openSellerIntakeForBooking(svc(), { brokerageId: B1, contactId: C1, calendarEventId: E2, listingId: L1, agentUserId: U_AGENT, origin: "ai_isa_confirmed_booking", now: at(1) }))
+    const mine = T("seller_intakes").filter((r) => r.brokerage_id === B1 && r.contact_id === C1)
+    check("T07 — two doors for the same seller → ONE intake (the second REUSES it and is recorded as a request; no second seller record, no second link)",
+      o1.r?.status === "opened" && typeof o1.r?.sellerToken === "string" && o2.r?.status === "reused" && o2.r?.sellerToken === null && mine.length === 1 && mine[0].requests.length === 2 && mine[0].requests[1].door === "ai_isa", { o1: o1.r, o2: o2.r, rows: mine.length })
+    check("T07 — NOTHING is pre-filled: the opened intake holds no answer, and only the token's hash is stored", JSON.stringify(mine[0]?.answers) === "{}" && mine[0]?.seller_token_hash !== o1.r?.sellerToken && /^[0-9a-f]{64}$/.test(String(mine[0]?.seller_token_hash)), mine[0])
+    const oOther = await drive(() => SU.openSellerIntakeForBooking(svc(), { brokerageId: B2, contactId: C1, calendarEventId: null, listingId: null, agentUserId: null, origin: "agent_calendar", now: NOW }))
+    check("T07 — tenant-pinned: the same contact id in another brokerage gets its own intake, never this one", oOther.r?.status === "opened" && T("seller_intakes").filter((r) => r.contact_id === C1).length === 2)
+    const v = SU.validateSellerIntakeAnswers({ brokerage_id: B2, payee: "x", upgrades: [{ what: "Kitchen counters", when: "2021", cost: 12000 }], preferred_timing: "3-6_months" }, { now: NOW })
+    check("T07 — a body cannot smuggle a tenant or payee: unknown keys are dropped and named", v.ok && v.dropped.includes("brokerage_id") && v.dropped.includes("payee") && !("brokerage_id" in v.answers) && Array.isArray(v.answers.upgrades), v)
+    const token = o1.r?.sellerToken as string
+    const w1 = await drive(() => SU.recordSellerIntakeAnswers(svc(), { target: { sellerToken: token }, speaker: "agent", speakerUserId: U_AGENT, door: "seller_self_booking", answers: { upgrades: [{ what: "Kitchen counters", when: "2021", cost: 40000 }, { what: "New roof", when: "2019" }], preferred_timing: "3-6_months", home_strengths: "The big back yard and morning light" }, now: at(2) }))
+    const row = () => T("seller_intakes").find((r) => r.id === mine[0].id)!
+    check("T07 — a write through the seller's link is ALWAYS the seller's, whatever the caller claims (provenance: who, door, when)",
+      w1.r?.ok === true && row().answers.upgrades.said_by === "seller" && row().answers.upgrades.said_by_user_id === null && row().answers.upgrades.door === "seller_self_booking" && row().answers.upgrades.at === iso(2), row().answers.upgrades)
+    const w2 = await drive(() => SU.recordSellerIntakeAnswers(svc(), { target: { brokerageId: B1, intakeId: mine[0].id }, speaker: "agent", speakerUserId: U_AGENT, door: "agent_calendar", answers: { preferred_timing: "1-3_months" }, now: at(3) }))
+    const pt = row().answers.preferred_timing
+    check("T07 — an agent's edit is ATTRIBUTED (agent + user id) and the seller's own answer survives on its history", w2.r?.ok === true && pt.said_by === "agent" && pt.said_by_user_id === U_AGENT && pt.history?.[0]?.said_by === "seller" && pt.history?.[0]?.value === "3-6_months" && /correcting the seller/.test(SU.describeAnswerSource(pt)), pt)
+    const w3 = await drive(() => SU.recordSellerIntakeAnswers(svc(), { target: { brokerageId: B1, intakeId: mine[0].id }, speaker: "seller", speakerUserId: U_AGENT, door: "staff", answers: { biggest_worry: "timing" }, now: at(3) }))
+    check("T07 — an id-addressed write can never claim to be the seller", w3.r?.ok === true && row().answers.biggest_worry.said_by === "staff", row().answers.biggest_worry)
+    const w4 = await drive(() => SU.recordSellerIntakeAnswers(svc(), { target: { brokerageId: B2, intakeId: mine[0].id }, speaker: "agent", speakerUserId: U_AGENT, door: "agent_calendar", answers: { biggest_worry: "x" } }))
+    check("T07 (negative) — another tenant cannot write this seller's intake by id", w4.r?.ok === false && row().answers.biggest_worry.value === "timing", w4.r)
+    const oC2 = await drive(() => SU.openSellerIntakeForBooking(svc(), { brokerageId: B1, contactId: C2, calendarEventId: E_SOLD, listingId: null, agentUserId: U_AGENT, origin: "agent_calendar", now: NOW }))
+    const d = await drive(() => SU.deferSellerIntake(svc(), { target: { sellerToken: oC2.r?.sellerToken }, now: NOW }))
+    check("T07 — \"I'll send this later\" is recorded as deferred (nothing assumed from the silence)", d.r?.ok === true && T("seller_intakes").find((r) => r.contact_id === C2)?.status === "deferred")
+    const facts = await drive(() => SU.readSellerIntakeFacts({ brokerageId: B1, listingId: L1, contactId: C1 }, svc()))
+    const f = facts.r
+    check("T07 (coordinator 1) — THE ONE READ merges both stores (the listing's recorded upgrades + the intake), de-duplicated, each with its source",
+      f?.upgrades?.length === 2 && f.upgrades.filter((x: Row) => /new roof/i.test(x.description)).length === 1 && f.upgrades.every((x: Row) => typeof x.source === "string" && x.source.length > 0) && f.upgradesBasis === "seller_upgrades", f?.upgrades)
+    const lines: string[] = f ? SU.sellerStatedFactLines(f) : []
+    const linesText = lines.join("\n")
+    check("T07 — the CMA citations name each update as SELLER-STATED with its source and say no value is assigned", lines.length >= 2 && lines.every((l) => /Seller-stated/.test(l)) && /Kitchen counters/.test(linesText) && /no dollar value/.test(linesText), lines)
+    check("T07 (negative) — no dollar figure: the seller's stated $40,000 and the listing's recorded 18,000 appear nowhere in the citations",
+      !mentionsFigure(linesText, /40,?000/) && !mentionsFigure(linesText, /18,?000/) && !/\$\s?\d/.test(linesText), linesText)
+    check("[control] the figure finder sees a figure in prose and is blind to minted ids", figureFinderControl() && mentionsFigure("kitchen $40,000", /40,?000/))
+    const builder = src("lib/workflow/intelligence/listing-presentation-builder.ts")
+    check("T07 — the presentation builder reads the ONE read and writes the seller-stated citations into the CMA narrative it stores (stripped source)",
+      builder.includes("readSellerIntakeFacts(") && builder.includes("sellerStatedFactLines(") && /cma_narrative:\s*cmaNarrative/.test(builder), null)
+    check("T07 — the chain's CMA is handed the seller's stated upgrades through the one read (stripped source)", /readSellerIntakeFacts\([\s\S]{0,400}features:\s*sellerFacts\.upgrades/.test(chain))
+    const meet = src("lib/listing-presentation/meeting-kit.ts")
+    console.log(`  · cross-lane (158H): meeting-kit.ts still reads property_upgrades directly: ${/from\("property_upgrades"\)/.test(meet) ? "YES — 158H should read readSellerIntakeFacts" : "no"}`)
+
+    // ═══ §B — T08 ═════════════════════════════════════════════════════════════════════════════════════════════════════════
+    section("§B · T08 — a seller with NO upgrades gets a genuinely different, useful plan (never the same text with a blank)")
+    const stored = (value: unknown) => ({ value, said_by: "seller", said_by_user_id: null, door: "seller_self_booking", at: iso(0) })
+    const withUps = SU.sellerPrepRecommendations(f, { now: NOW })
+    const none = SU.sellerPrepRecommendations({ answers: { upgrades: stored([]), roof_year: stored(NOW.getUTCFullYear() - 18), hvac_year: stored(NOW.getUTCFullYear() - 13), repairs_needed: stored("a dripping tub faucet") }, upgrades: [], upgradesBasis: "no_upgrades" }, { now: NOW })
+    const unasked = SU.sellerPrepRecommendations({ answers: null, upgrades: [], upgradesBasis: "not_answered" }, { now: NOW })
+    const titles = (p: any) => new Set(p.items.map((i: Row) => i.title))
+    const overlap = [...titles(withUps)].filter((t) => titles(none).has(t))
+    check("T08 — three plans: named updates / said none / not asked — different bases and NO shared item between the upgrades and no-upgrades plans",
+      withUps.basis === "seller_upgrades" && none.basis === "no_upgrades" && unasked.basis === "not_answered" && overlap.length === 0, { withUps: [...titles(withUps)], none: [...titles(none)] })
+    check("T08 — the no-upgrades plan is built on what they DID tell us (roof age, heating/air age, the repair they named)",
+      none.items.some((i: Row) => /roof is about 18 years/.test(i.title)) && none.items.some((i: Row) => /about 13 years/.test(i.title)) && none.items.some((i: Row) => /dripping tub faucet/.test(i.why)), none.items)
+    check("T08 — the upgrades plan cites each update and never values it", withUps.items.some((i: Row) => /kitchen counters/i.test(i.title)) && !withUps.items.some((i: Row) => /\$\s?\d|adds|increase/i.test(`${i.title} ${i.why}`)), withUps.items)
+    check("T08 — not asked yet → the one question that changes the plan, nothing assumed", unasked.items.length >= 1 && /Tell us about any updates/.test(unasked.items[0].title), unasked.items)
+    } catch (e) { check("§A/§B ran to the end without throwing", false, (e as Error).message) }
+  }
+
+  // ═══ §C — T09 ═══════════════════════════════════════════════════════════════════════════════════════════════════════════
+  section("§C · T09 — the seven-full-day series: spaced chapters, no invented value, them-first, narrated only under live consent")
+  if (!drip) check("T09 — section-drip loads", false)
+  else {
+    try {
+    const prep = { basis: "seller_upgrades", items: [{ title: "Gather the paperwork for your kitchen counters", why: "Your $40,000 kitchen, shown as you described it", basis: "your update" }] }
+    const plan = drip.planPresentationSections({ presentationId: P_OK, brokerageId: B1, contactId: C4, appointmentAt: iso(8 * 24), now: NOW, sellerPrep: prep })
+    const times = plan.map((s: Row) => Date.parse(s.scheduled_for))
+    check("T09 — 7 chapters, all scheduled, strictly spaced, every one before the meeting's buffer, every one price-withheld",
+      plan.length === 7 && plan.every((s: Row) => s.status === "scheduled" && s.price_withheld === true) && times.every((t: number, i: number) => i === 0 || t > times[i - 1]) && times.every((t: number) => t <= at(8 * 24 - 12).getTime()), plan.map((s: Row) => [s.section_key, s.status]))
+    const cma = plan.find((s: Row) => s.section_key === "cma")
+    check("T09 — the old CMA touch is the SELLER-PREP chapter (market-only, built on their answers) and its copy carries no figure",
+      cma?.title === "Getting Your Home Ready" && cma?.body?.chapter === "seller_prep" && cma?.body?.market_only === true && cma?.body?.seller_prep?.items?.length === 1 && !mentionsFigure(JSON.stringify(cma.body), /40,?000/), cma?.body)
+    check("T09 (coordinator 4) — a price-rationale chapter never rides the presell; seller prep does",
+      drip.isPresellChapterFocusAllowed({ focus: "pricing_strategy" }) === false && drip.isPresellChapterFocusAllowed({ title: "How I'll Price Your Home" }) === false && drip.isPresellChapterFocusAllowed({ focus: "seller_prep", title: "Getting Your Home Ready" }) === true)
+    const attachSrc = src("lib/listing-presentation/section-drip.ts")
+    check("T09 — a price reel produced anyway is NOT attached to any touch (stripped source: attach filters through the same rule)", /export async function attachChapterReelsToSections[\s\S]{0,1600}isPresellChapterFocusAllowed\(/.test(attachSrc))
+    const chainSrc = src("lib/workflow-orchestrator/chains/listing-appt-prep.ts")
+    check("T09 — the chain never RENDERS a price chapter (generation filters through the rule; default chapters carry seller_prep, not pricing_strategy)",
+      /generate_chapter_videos[\s\S]{0,1200}isPresellChapterFocusAllowed/.test(chainSrc) && /DEFAULT_CHAPTERS\s*=\s*\[[\s\S]{0,400}seller_prep/.test(chainSrc) && !/DEFAULT_CHAPTERS\s*=\s*\[[\s\S]{0,400}pricing_strategy/.test(chainSrc))
+    const email = drip.composeSectionEmail({ agentName: "Dana Reyes", brokerageName: "Harbour & Co.", propertyAddress: "742 Evergreen Ter", sectionTitle: "Getting Your Home Ready", step: 6, totalSteps: 7, portalUrl: "https://app.test/p", reel: null, sellerPrep: { basis: "seller_upgrades", items: prep.items } })
+    check("T09 — the seller-prep e-mail says it is built on what THEY told us, and carries no figure", /Built on what you told us/.test(email.html) && /kitchen counters/.test(email.text) && !mentionsFigure(email.html + email.text, /40,?000/), email.text.slice(0, 400))
+    const email0 = drip.composeSectionEmail({ agentName: "Dana Reyes", brokerageName: "Harbour & Co.", propertyAddress: "742 Evergreen Ter", sectionTitle: "Getting Your Home Ready", step: 6, totalSteps: 7, portalUrl: "https://app.test/p", reel: null })
+    check("[control] without seller prep the e-mail adds no such block (the block is the seller's, not boilerplate)", !/Built on what you told us/.test(email0.html))
+    } catch (e) { check("§C plan ran to the end without throwing", false, (e as Error).message) }
+  }
+  if (!narr || !fn(narr, "buildSectionNarrationScript")) check("T09 — section narration loads", false)
+  else {
+    try {
+    const seller = { strengths: "the big back yard and morning light", worry: "selling before we find the next place", goal: "a calm, quick sale", timing: "3-6_months", nextHome: "not_yet", upgrades: ["Kitchen counters ($40,000)", "New roof"] }
+    const keys = ["intro", "credibility", "marketing", "market", "cma", "process", "closing"]
+    const scripts = keys.map((k) => narr.buildSectionNarrationScript({ sectionKey: k, brokerageName: "Harbour & Co.", agentName: "Dana Reyes", areaName: "Austin", seller }))
+    const usesTheirs = scripts.map((s: Row) => /You told us|You mentioned|You're thinking|Since you're thinking|You've already|what you told us/.test(s.script))
+    check("T09 / coordinator 3 — EVERY chapter opens with something this seller told us (them first)", usesTheirs.every(Boolean), keys.filter((_, i) => !usesTheirs[i]))
+    check("T09 — the seller's own dollar figure is never spoken, and the seller-prep chapter names their upgrades", !scripts.some((s: Row) => mentionsFigure(s.script, /40,?000/)) && /Kitchen counters/.test(scripts[4].script), scripts[4].script)
+    const flagged = "a safe neighborhood, perfect for young families"
+    const fhSees = fh ? fh.detectFairHousingViolations(flagged).length > 0 : false
+    const mk = narr.buildSectionNarrationScript({ sectionKey: "marketing", brokerageName: "Harbour & Co.", agentName: "Dana Reyes", seller: { strengths: flagged } })
+    check("T09 (negative) — seller words that trip the fair-housing patterns are dropped, never spoken in the agent's voice", fhSees && !/safe neighborhood|young families/i.test(mk.script), { fhSees, script: mk.script })
+    const plain = narr.buildSectionNarrationScript({ sectionKey: "credibility", brokerageName: "Harbour & Co.", agentName: "Dana Reyes" })
+    check("[control] with nothing from the seller, the chapter falls back to the standing copy (it does not invent a seller fact)", !/You told us|You mentioned/.test(plain.script) && plain.script.length > 0)
+    } catch (e) { check("§C narration ran to the end without throwing", false, (e as Error).message) }
+  }
+  if (!orch || !fn(orch, "narratePresentationSections")) check("T09 — the narration orchestrator loads", false)
+  else {
+    try {
+    G.__W158E.voiceovers = 0
+    const n0 = await drive(() => orch.narratePresentationSections(P_NARR, svc()))
+    check("T09 (negative, red at base) — NO live voice consent → the agent's cloned voice is never synthesized and the refusal is said",
+      G.__W158E.voiceovers === 0 && n0.r?.hasVoiceClone === false && (n0.r?.refusals ?? []).some((x: Row) => x.step === "voice_consent"), n0.r ?? n0.threw)
+    T("agent_voice_consents").push({ id: u("7", 1), elevenlabs_voice_id: VOICE, consent_version: "v1", revoked_at: null })
+    const n1 = await drive(() => orch.narratePresentationSections(P_NARR, svc()))
+    check("T09 (positive control) — with live consent the same presentation is narrated in the agent's voice (the gate can say yes)", G.__W158E.voiceovers === 1 && n1.r?.hasVoiceClone === true, n1.r ?? n1.threw)
+    T("agent_voice_consents")[0].revoked_at = iso(-1)
+    G.__W158E.voiceovers = 0
+    await drive(() => orch.narratePresentationSections(P_NARR, svc()))
+    check("T09 — a WITHDRAWN consent is honoured by the very next narration", G.__W158E.voiceovers === 0)
+    } catch (e) { check("§C consent ran to the end without throwing", false, (e as Error).message) }
+  }
+
+  // ═══ §D — T10 ═══════════════════════════════════════════════════════════════════════════════════════════════════════════
+  section("§D · T10 — a reschedule re-plans ONLY the unsent touches")
+  if (drip) {
+    try {
+    await drive(() => drip.materializePresentationSections(P_RES, svc()))
+    const secs = () => T("presentation_sections").filter((s) => s.presentation_id === P_RES).sort((a, b) => a.section_order - b.section_order)
+    const first = secs()[0]
+    if (first) { first.status = "delivered"; first.delivered_at = iso(-1); first.body = { ...first.body, email_delivery: { ok: true, message_id: "sg-keep" } } }
+    const before = secs().map((s) => s.scheduled_for)
+    const rp = await drive(() => drip.replanOutstandingSections(P_RES, iso(10 * 24), svc(), { now: NOW }))
+    const after = secs()
+    check("T10 — the sent touch keeps its row, date and receipt exactly; the six unsent touches move onto the new runway",
+      rp.r?.ok === true && rp.r.replanned === 6 && after[0].status === "delivered" && after[0].scheduled_for === before[0] && after[0].body?.email_delivery?.message_id === "sg-keep" && after.slice(1).every((s, i) => s.scheduled_for !== before[i + 1]), rp.r ?? rp.threw)
+    } catch (e) { check("§D ran to the end without throwing", false, (e as Error).message) }
+  }
+
+  // ═══ §E — T11 ═══════════════════════════════════════════════════════════════════════════════════════════════════════════
+  section("§E · T11 — short notice: a compressed substitute ONLY after the agent's recorded acknowledgement")
+  if (drip && fn(drip, "shortNoticeAcknowledgedFromPolicy")) {
+    try {
+    const ack = drip.shortNoticeAcknowledgedFromPolicy
+    check("T11 — the acknowledgement is read from the door's stamp: standard → yes; short notice with the agent's acknowledgement → yes; without → no; none → no",
+      ack({ mode: "standard", full_programme_available: true }) === true && ack({ mode: "short_notice", short_notice: { acknowledged_by_user_id: U_AGENT } }) === true && ack({ mode: "short_notice" }) === false && ack({ mode: "short_notice_unacknowledged" }) === false && ack(null) === false)
+    const p0 = drip.planPresentationSections({ presentationId: P_SHORT, brokerageId: B1, appointmentAt: iso(48), now: NOW, shortNoticeAcknowledged: false })
+    const p1 = drip.planPresentationSections({ presentationId: P_SHORT, brokerageId: B1, appointmentAt: iso(48), now: NOW, shortNoticeAcknowledged: true })
+    check("T11 (negative, red at base) — unacknowledged short notice: NO touch is scheduled; every one waits, saying why", p0.every((s: Row) => s.status === "pending" && s.body?.plan?.state === drip.AWAITING_SHORT_NOTICE_ACK), p0.map((s: Row) => s.body?.plan?.state))
+    check("T11 (positive) — acknowledged: an honest compressed series (fewer touches, the rest not in runway, never a full programme)",
+      p1.some((s: Row) => s.status === "scheduled") && p1.some((s: Row) => s.status === "pending") && p1.every((s: Row) => s.body?.plan?.programme === "condensed"), p1.map((s: Row) => s.status))
+    await drive(() => drip.materializePresentationSections(P_SHORT, svc()))
+    await drive(() => drip.materializePresentationSections(P_ACK, svc()))
+    const sh = T("presentation_sections").filter((s) => s.presentation_id === P_SHORT), ak = T("presentation_sections").filter((s) => s.presentation_id === P_ACK)
+    check("T11 — driven: the booking with no recorded acknowledgement materializes nothing sendable; the acknowledged booking materializes its compressed series",
+      sh.length === 7 && sh.every((s) => s.status === "pending") && ak.some((s) => s.status === "scheduled"), { sh: sh.map((s) => s.status), ak: ak.map((s) => s.status) })
+    } catch (e) { check("§E ran to the end without throwing", false, (e as Error).message) }
+  } else check("T11 — the short-notice acknowledgement rule exists (absent at base)", false)
+
+  // ═══ §F — T12 ═══════════════════════════════════════════════════════════════════════════════════════════════════════════
+  section("§F · T12 — a decided meeting or a signed / live / closed / cancelled listing receives no stale presell touch")
+  if (drip && fn(drip, "presellListingStop")) {
+    const s = drip.presellListingStop
+    check("T12 — listing status → stop: sold / cancelled / withdrawn / expired / off_market close it; listing_signed is signed; active / coming_soon / pending are live; draft goes; an unknown status stops (fail closed)",
+      ["sold", "cancelled", "withdrawn", "expired", "off_market"].every((x) => s(x) === "listing_closed_or_cancelled") && s("listing_signed") === "listing_agreement_signed" && ["active", "coming_soon", "pending"].every((x) => s(x) === "listing_already_live") && s("draft") === null && s(null) === null && /unknown/.test(String(s("archived_new"))))
+    check("T12 — the recorded meeting decision is read in both shapes", drip.presellMeetingOutcome({ meeting_outcome: { decision: "not_selling" } }) === "not_selling" && drip.presellMeetingOutcome({ meeting_outcome: "listing_agreement_signed" }) === "listing_agreement_signed" && drip.presellMeetingOutcome({}) === null)
+  } else check("T12 — the listing/decision stop exists (absent at base)", false)
+  if (drip) {
+    try {
+    for (const p of [P_SOLD, P_DEC, P_OK, P_STALE]) await drive(() => drip.materializePresentationSections(p, svc()))
+    for (const p of T("listing_presentations")) if ([P_SOLD, P_DEC, P_OK, P_STALE].includes(p.id)) p.delivery_approved_at = iso(-1)
+    // Every row except the first touch of each is pushed out of this tick, so each presentation has exactly ONE due touch.
+    for (const sRow of T("presentation_sections")) if ([P_SOLD, P_DEC, P_OK, P_STALE].includes(sRow.presentation_id)) sRow.scheduled_for = sRow.section_order === 0 ? iso(-1) : iso(500)
+    const intro = (p: string) => T("presentation_sections").find((s) => s.presentation_id === p && s.section_order === 0)!
+    intro(P_OK).body = { ...intro(P_OK).body, chapter_video: { ai_video_project_id: V_OK, chapter_index: 0, chapter_title: "Meet Dana" } }
+    intro(P_STALE).body = { ...intro(P_STALE).body, chapter_video: { ai_video_project_id: V_STALE, chapter_index: 0, chapter_title: "Meet Dana" } }
+    G.__W158E.sends = []
+    const tick = await drive(() => drip.deliverDueSections({ now: NOW, decide: deliverAll }, svc()))
+    const to = (c: number) => G.__W158E.sends.filter((m: Row) => m.to === `seller${c}@home.test`)
+    check("T12 (negative, red at base) — the SOLD listing's seller receives nothing, and its outstanding touches are withdrawn with the reason",
+      to(2).length === 0 && T("presentation_sections").filter((x) => x.presentation_id === P_SOLD).every((x) => x.status !== "delivered") && T("presentation_sections").some((x) => x.presentation_id === P_SOLD && /listing_closed_or_cancelled/.test(JSON.stringify(x.body?.plan ?? {}))), { sends: to(2).length, tick: tick.r ?? tick.threw })
+    check("T12 (negative, red at base) — a seller who chose another agent receives nothing more", to(3).length === 0)
+    check("T12 (positive control) — the draft listing's seller DOES receive the due touch (the stop is not a blanket refusal)", to(4).length === 1, { sends: G.__W158E.sends.map((m: Row) => m.to), tick: tick.r ?? tick.threw })
+
+    // ═══ §G — T13 ═════════════════════════════════════════════════════════════════════════════════════════════════════════
+    section("§G · T13 — no false \"video sent\"; the receipt names the verified URL; approval binds the EXACT revision; consent at send")
+    const okRec = intro(P_OK).body?.email_delivery?.video
+    check("T13 (positive) — the approved revision rides the touch and the receipt names the exact URL the resolver verified playable",
+      okRec?.state === "reel_sent" && okRec?.verified_playable === true && okRec?.url === "https://bucket.test/approved-revision.mp4" && String(to(4)[0]?.html ?? "").includes("approved-revision.mp4"), okRec)
+    const staleRec = intro(P_STALE).body?.email_delivery?.video
+    check("T13 (negative, red at base) — a video RE-RENDERED after its approval is not sent on that approval; no video is claimed on the receipt",
+      !String(to(5)[0]?.html ?? "").includes("RE-RENDERED") && staleRec?.state !== "reel_sent" && staleRec?.verified_playable !== true && !staleRec?.url, { staleRec, html: String(to(5)[0]?.html ?? "").slice(0, 200) })
+    check("T13 — the agent is TOLD the touch went without its video", T("notifications").some((n) => n.user_id === U_AGENT && n.entity_id === P_STALE), T("notifications").map((n) => n.entity_id))
+    } catch (e) { check("§F/§G drive ran to the end without throwing", false, (e as Error).message) }
+  }
+  if (policy && fn(policy, "decideArtifactRelease")) {
+    try {
+    const P = { ...policy.DEFAULT_PRESELL_POLICY }, PA = { ...policy.DEFAULT_PRESELL_POLICY, likeness: "autonomous_with_consent" }
+    const d = policy.decideArtifactRelease
+    check("T13 — release of the EXACT revision: an approval of an earlier render does not release a re-render; a current approval does",
+      d({ likeness: true, approvalStatus: "approved", revisionCurrent: false, policy: P }).approved === false && d({ likeness: true, approvalStatus: "approved", revisionCurrent: true, policy: P }).approved === true && d({ likeness: true, reviewedInRelease: true, revisionCurrent: false, policy: P }).approved === false)
+    check("T13 / gate-2 re-examined (red at base) — the tenant's autonomous likeness mode releases ONLY under consent read live at send: revoked, missing, unreadable or unchecked → held",
+      ["revoked", "missing", "unreadable", undefined].every((c) => d({ likeness: true, consentAtSend: c as never, policy: PA }).approved === false) && d({ likeness: true, consentAtSend: "live", policy: PA }).by === "tenant_policy")
+    check("T13 — \"review pending — sends anyway\" re-examined: a flagged likeness nobody has seen is NOT released by tenant policy alone", d({ likeness: true, consentAtSend: "live", reviewPending: true, policy: PA }).approved === false)
+    check("[control] a branded card with no cloned face or voice still rides the released programme", d({ likeness: false, policy: P }).approved === true)
+    if (fn(policy, "readLikenessConsentAtSend")) {
+      const live = await policy.readLikenessConsentAtSend(memSupabase({ agent_voice_consents: [{ elevenlabs_voice_id: "v", consent_version: "v1", revoked_at: null }] }), "v")
+      const gone = await policy.readLikenessConsentAtSend(memSupabase({ agent_voice_consents: [{ elevenlabs_voice_id: "v", consent_version: "v1", revoked_at: iso(-1) }] }), "v")
+      const none = await policy.readLikenessConsentAtSend(memSupabase({}), null)
+      const refused = await quiet(() => policy.readLikenessConsentAtSend(memSupabase({}, { refuse: { agent_voice_consents: "permission denied" } }), "v"))
+      check("T13 — consent at send goes through THE gate (lib/did/voice-consent.ts): live / revoked / no voice → missing / a refused read → unreadable", live === "live" && gone === "revoked" && none === "missing" && refused === "unreadable", { live, gone, none, refused })
+    } else check("T13 — consent is read at send (absent at base)", false)
+    const dsrc = src("lib/listing-presentation/section-drip.ts")
+    check("T13 — the drip hands the release decision the revision and the consent for BOTH candidates (chapter reel and section card; stripped source)",
+      (dsrc.match(/decideArtifactRelease\(\{[^}]*revisionCurrent[^}]*consentAtSend/g) ?? []).length === 2 && !/from "@\/lib\/did|import\("@\/lib\/did/.test(dsrc))
+    } catch (e) { check("§G policy ran to the end without throwing", false, (e as Error).message) }
+  } else check("T13 — presell-policy loads", false)
+
+  console.log(`\n${passed} passed, ${failed} failed`)
+  console.log(failed === 0 ? "WAVE158_E_PASS" : "WAVE158_E_FAIL")
+  if (fails.length) console.log(`FAILED:\n  - ${fails.join("\n  - ")}`)
+  console.log(`
+BLIND SPOTS
+  · The database is in memory; RLS on seller_intakes (m1241, WRITTEN, NOT APPLIED) and the partial unique index are not exercised.
+  · The seventh booking door — the voice-command executor (app/actions/voice-assistant/helpers/command-executors.ts →
+    scheduleListingAppointment in app/actions/seller-listing/execution-engine.ts) — does NOT reach the trigger and so opens no
+    intake; it is reported, not fixed. No portal door that books a listing appointment was found (the 'portal' door value exists
+    for the intake's own answers only).
+  · Door reachability is proven by stripped-source scan + the trigger driven directly; the chain end-to-end from each door is
+    test:wave157-m1's job.
+  · The comp reel on the seller-prep touch (lib/listing-presentation/section-render.ts renderCmaSectionForPresentation, lines
+    64-127) still burns comparable SALE prices into the CMAReel; coordinator item 4 is OPEN (six guards depend on that reel).
+  · D-ID revision binding compares approved_at with completed_at; a row with either missing is treated as current (the legacy
+    approval door's rows). A Remotion review recorded without output_url is likewise treated as current.
+  · The sponsor-seat stop is the existing entitlement gate (mayUseAndAfford) — it HOLDS the touch; it does not withdraw the series.
+  · Seller words in narration are screened by the fair-housing PATTERN list; a protected-class phrase the list does not know passes (measured: "a young couple without kids" is not flagged).
+`)
+  process.exit(failed === 0 ? 0 : 1)
+}
+
+main().catch((e) => { console.error(e); console.log(`\n${passed} passed, ${failed + 1} failed\nWAVE158_E_FAIL`); process.exit(1) })

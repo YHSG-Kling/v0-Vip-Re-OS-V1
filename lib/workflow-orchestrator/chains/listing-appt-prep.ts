@@ -292,7 +292,12 @@ export const listingApptPrepChain: WorkflowChain = {
         // the subject was valued as a 0-sqft home. It never failed loudly — it
         // returned a CMA built on nothing. `listingType` was missing too, which
         // the pricing strategy branches on.
+        // THE SELLER'S STATED UPGRADES (wave 158, lane 158E) — the ONE read of both upgrade stores, so the CMA narrative names
+        // what the seller told us at booking. Narrative context only: runAiCma refuses to turn them into a dollar line.
+        const { readSellerIntakeFacts } = await import("@/lib/cma/seller-upgrades")
+        const sellerFacts = await readSellerIntakeFacts({ brokerageId: ctx.brokerageId, listingId: typeof ctx.metadata.listing_id === "string" ? ctx.metadata.listing_id : null, contactId: ctx.contactId ?? null })
         const cma = await activeExecutors.generateCMA({
+          features: sellerFacts.upgrades.map((u) => u.description),
           // The verified tenant + the users.id the core proves owns agent.id there.
           brokerageId: ctx.brokerageId,
           agentUserId: ctx.agentUserId,
@@ -476,9 +481,21 @@ export const listingApptPrepChain: WorkflowChain = {
           return { success: false, error: "No presentation in previous step output" }
         }
 
-        const chapters = presentation.chapters?.length
-          ? presentation.chapters
-          : DEFAULT_CHAPTERS
+        // WAVE 158 (158E): a price-rationale chapter is never rendered for the presell (no render spend, no leak).
+        const { isPresellChapterFocusAllowed } = await import("@/lib/listing-presentation/section-drip")
+        const offered = presentation.chapters?.length
+          ? (presentation.chapters as Array<{ title?: string | null; focus?: string | null }>).filter((c) => isPresellChapterFocusAllowed(c))
+          : []
+        const chapters = offered.length ? offered : DEFAULT_CHAPTERS
+
+        // WAVE 158 (158E): THEM FIRST — the chapter writer is handed what THIS seller told us (seller-stated, no dollar figures).
+        let presentationContent = presentation.content
+        try {
+          const { readSellerIntakeFacts, sellerStatedFactLines } = await import("@/lib/cma/seller-upgrades")
+          const facts = await readSellerIntakeFacts({ brokerageId: ctx.brokerageId, contactId: ctx.contactId ?? null, listingId: typeof ctx.metadata.listing_id === "string" ? ctx.metadata.listing_id : null })
+          const lines = sellerStatedFactLines(facts)
+          if (lines.length && typeof presentationContent === "string") presentationContent = `${presentationContent}\n\nWhat the seller told us (open each chapter with one of these where it fits; never put a dollar figure on an upgrade):\n${lines.map((l) => `• ${l}`).join("\n")}`
+        } catch (e) { console.error(`[listing-appt-prep] seller facts for chapter scripts unreadable: ${(e as Error).message}`) }
 
         const result = await activeExecutors.generateChapterVideos({
           brokerageId: ctx.brokerageId,
@@ -486,7 +503,7 @@ export const listingApptPrepChain: WorkflowChain = {
           contactId: ctx.contactId ?? null,
           presentationId: presentation.presentationId,
           chapters,
-          presentationContent: presentation.content,
+          presentationContent,
           propertyData: ctx.metadata.property_data,
         })
 
@@ -1054,9 +1071,12 @@ async function resolveDripPresentation(
   return row.id
 }
 
+// WAVE 158 (lane 158E — owner ruling 2026-12-03): "How I'll Price Your Home" (pricing_strategy) is gone from the presell —
+// price rationale stays in the agent's meeting materials. Its place is the seller-prep chapter, built on what the seller told
+// us at booking (lib/cma/seller-upgrades.ts sellerPrepRecommendations).
 const DEFAULT_CHAPTERS = [
   { title: "Why I'm the Right Agent for You", focus: "credibility" },
-  { title: "How I'll Price Your Home", focus: "pricing_strategy" },
+  { title: "Getting Your Home Ready", focus: "seller_prep" },
   { title: "My Marketing Plan", focus: "marketing" },
   { title: "What to Expect at Our Appointment", focus: "expectations" },
 ]
@@ -1546,11 +1566,17 @@ async function resolveBookingAgentUserId(
   return null
 }
 
-export type ListingAppointmentSetResult =
+export type ListingAppointmentSetResult = (
   | { status: "started" | "deduped"; eventId: string; runId: string | null; runStatus: string | null; context: BookingPrepContext }
   /** A supersede-and-rebook reschedule: the EXISTING presentation moved to this booking, outstanding parts re-planned — no new event, run or CMA. */
   | { status: "rescheduled"; presentationId: string | null; replanned: number; preserved: number; adoptedRuns: number; reason: string }
   | { status: "refused" | "deferred" | "skipped" | "error"; reason: string }
+) & {
+  /** WAVE 158 (lane 158E): THE ONE SELLER INTAKE for this booking — opened (or re-used) for every resolved seller booking,
+   *  whatever the door, before the reschedule / no-property branches (lib/cma/seller-upgrades.ts openSellerIntakeForBooking).
+   *  `sellerToken` is present once, when the intake was first opened; the self-booking door hands it to the seller. */
+  intake?: import("@/lib/cma/seller-upgrades").OpenSellerIntakeResult
+}
 
 /** The run this chain started from ONE event (the orchestrator keys it on the event id). */
 async function runForEvent(svc: Svc, brokerageId: string, eventId: string): Promise<{ id: string; status: string } | null> {
@@ -1581,7 +1607,9 @@ export async function fireListingAppointmentSetForBooking(
   svc: Svc,
   params: ResolveBookingPrepParams & { origin: string; delegate?: ListingPrepDelegate | null },
 ): Promise<ListingAppointmentSetResult> {
-  const r = await fireListingAppointmentSetCore(svc, params)
+  const sink: { intake?: import("@/lib/cma/seller-upgrades").OpenSellerIntakeResult } = {}
+  const r: ListingAppointmentSetResult = await fireListingAppointmentSetCore(svc, params, sink)
+  if (sink.intake) r.intake = sink.intake
   // The started / deduped variants are the ones that carry the resolved booking `context` (and a run).
   if (params.delegate && "context" in r) await issueListingPrepDelegation(svc, r, params.delegate)
   return r
@@ -1638,6 +1666,7 @@ async function issueListingPrepDelegation(svc: Svc, r: Extract<ListingAppointmen
 async function fireListingAppointmentSetCore(
   svc: Svc,
   params: ResolveBookingPrepParams & { origin: string },
+  sink: { intake?: import("@/lib/cma/seller-upgrades").OpenSellerIntakeResult } = {},
 ): Promise<ListingAppointmentSetResult> {
   try {
     const resolved = await resolveBookingPrepContext(svc, params)
@@ -1646,6 +1675,21 @@ async function fireListingAppointmentSetCore(
       return { status: resolved.outcome, reason: resolved.reason }
     }
     const ctx = resolved.context
+
+    // THE ONE SELLER INTAKE (wave 158, lane 158E — owner ruling 2026-12-03: ask the seller about their upgrades and anything
+    // that personalises the presentation and the CMA, at booking). Opened HERE because every booking door already calls this
+    // trigger: seller self-booking, the agent's calendar, the AI ISA / voice, staff and the cron safety net reach the SAME
+    // function with the SAME seller (the booking's own contact, resolved inside the booking's tenant — never a second seller
+    // record). Before the reschedule and no-property branches, so a rebooked seller keeps one intake and a seller with no
+    // property on file is still asked. Never undoes a booking: a refusal is carried on the result and logged.
+    {
+      const { openSellerIntakeForBooking } = await import("@/lib/cma/seller-upgrades")
+      sink.intake = await openSellerIntakeForBooking(svc, {
+        brokerageId: ctx.brokerageId, contactId: ctx.contactId, calendarEventId: ctx.calendarEventId,
+        listingId: ctx.property.listingId, agentUserId: ctx.agentUserId, origin: params.origin,
+      })
+      if (!sink.intake.ok) console.error(`[listing-appt-prep] seller intake for booking ${ctx.calendarEventId} not opened: ${sink.intake.reason}`)
+    }
 
     // RESCHEDULE WRITTEN AS SUPERSEDE-AND-REBOOK (wave 157, lane 157M.1 — F5 / W157-50). The AI-ISA / voice door cancels the
     // old hold and books a new row (lib/ai-isa/listing-appointment.ts bookAppointmentCore: metadata.superseded_appointment_id).
