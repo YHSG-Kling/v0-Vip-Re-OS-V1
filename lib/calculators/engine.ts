@@ -298,7 +298,9 @@ export type CalculatorOutcome = CalculatorResult | CalculatorRefusal
 export type CalculatorAudience = "public" | "internal"
 
 /** The brokerage's agreed listing commission — INTERNAL audience only, resolved from the session by the caller. */
-export interface AgreedCommission { listingRatePct: number | null; flatAmount: number | null; label: string; /** TRUE when the signed figure is the TOTAL rate (it already carries the buyer-broker share). */ includesBuyerBroker?: boolean }
+export interface AgreedCommission { listingRatePct: number | null; flatAmount: number | null; label: string; /** TRUE when the signed figure is the TOTAL rate (it already carries the buyer-broker share). */ includesBuyerBroker?: boolean
+  /** The signed agreement's DOLLAR concession and its unpriced-concession note, carried as signedCommissionFromAgreement returns them (lib/offers/net-sheet-calc.ts SignedCommission) so the one producer takes the dollars off at the price being computed. */
+  lessFlat?: { amount: number; ratePctBefore: number } | null; concessionNote?: string | null }
 
 export interface CalculatorContext {
   audience: CalculatorAudience
@@ -508,7 +510,7 @@ export function runCalculator(kind: string, inputs: Record<string, unknown>, ctx
       // buildSellerNetOptions — the engine validates the person's inputs and hands each one over as a user-entered figure; a
       // settlement line left blank stays NOT PROVIDED (no line, no $0) and the headline is that producer's sellerProceedsLabel.
       const term: SellerCommissionTerm = agreed
-        ? { basis: "signed_agreement", ratePct: typeof agreed.flatAmount === "number" ? null : agreed.listingRatePct, flatAmount: typeof agreed.flatAmount === "number" ? agreed.flatAmount : null, label: agreed.label, contradiction: null, includesBuyerBroker: agreed.includesBuyerBroker === true }
+        ? { basis: "signed_agreement", ratePct: typeof agreed.flatAmount === "number" ? null : agreed.listingRatePct, flatAmount: typeof agreed.flatAmount === "number" ? agreed.flatAmount : null, label: agreed.label, contradiction: null, includesBuyerBroker: agreed.includesBuyerBroker === true, lessFlat: typeof agreed.flatAmount === "number" ? null : agreed.lessFlat ?? null, concessionNote: agreed.concessionNote ?? null }
         : has(values, "listingCommissionAmount")
           ? { basis: "scenario_not_agreed", ratePct: null, flatAmount: num(values, "listingCommissionAmount"), label: "Listing commission", enteredBy: null }
           : { basis: "scenario_not_agreed", ratePct: num(values, "listingCommissionPct"), flatAmount: null, label: "Listing commission", enteredBy: null }

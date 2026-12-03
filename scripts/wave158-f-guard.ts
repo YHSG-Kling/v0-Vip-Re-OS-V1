@@ -32,6 +32,7 @@ import { randomUUID } from "node:crypto"
 import { stripComments, blankStrings } from "./strip-comments"
 import { mentionsFigure, figureFinderControl } from "./figure-absence"
 import { memSupabase, type MemClient, type Row } from "./in-memory-supabase"
+import { SCHEMA_SNAPSHOT } from "./schema-snapshot"
 
 const ROOT = process.env.W158F_ROOT || process.cwd()
 let passed = 0, failed = 0
@@ -218,6 +219,55 @@ async function main() {
     !threw(signed) && signed?.basis === "signed_agreement" && signed.ratePct === 2.75 && /6%/.test(String(signed.contradiction)) && /2\.75%/.test(String(signed.contradiction)), signed)
   const signedSame = R({ signed: { ratePct: 2.75, flatAmount: null, label: "Listing 2.75% per listing agreement" }, enteredPct: 2.75 }) as any
   check("…POSITIVE CONTROL: a typed figure that agrees with the signed split raises no contradiction", !threw(signedSame) && signedSame?.basis === "signed_agreement" && signedSame.contradiction === null, signedSame)
+
+  // ── THE SIGNED AGREEMENT'S NEGOTIATED CONCESSION (PR #52 review, 2026-12-03) ──────────────────────────────────────────────────
+  // The executed-agreement column list named the five rate / fee columns only, so every door that read through it priced the FULL
+  // commission on an agreement that grants a discount. These drive the real reader and the real producer on a row shaped like the
+  // live table, with and without the concession columns.
+  const EXEC = { listing_commission_rate: null, buyer_commission_rate: null, total_commission_rate: 5, commission_is_flat_fee: false, commission_flat_amount: null, fully_executed_at: "2026-11-20T15:00:00Z" }
+  const signedFrom = (row: unknown, price = 500000) => attempt(() => NS.signedCommissionFromAgreement(row, price)) as any
+  const commissionAt = (signedTerm: unknown, prices: number[]) => {
+    const sheet = attempt(() => NS.buildSellerNetOptions({ prices: prices.map((price, i) => ({ pricePoint: (["conservative", "target", "aspirational"] as const)[i] ?? "target", price, source: "a test price" })), state: "TX", commission: NS.resolveSellerCommissionTerm({ signed: signedTerm }) })) as any
+    return { amounts: (sheet?.options ?? []).map((o: any) => o.lines.find((l: any) => l.key === "commission")?.figure?.amount ?? null), refusals: (sheet?.refusals ?? []) as string[], sheet }
+  }
+  const cols = String(NS.EXECUTED_AGREEMENT_COLUMNS ?? "").split(",").map((c: string) => c.trim()).filter(Boolean)
+  const CONCESSION_COLS = ["has_commission_adjustment", "adjustment_type", "adjustment_value", "adjustment_value_type"]
+  const live = new Set(SCHEMA_SNAPSHOT.listing_agreements ?? [])
+  check("CONCESSION LIST — the one executed-agreement column list names all four concession columns, and every column it names exists on the live listing_agreements (an absent one refuses the whole read)",
+    CONCESSION_COLS.every((c) => cols.includes(c)) && cols.length >= 9 && live.size > 0 && cols.every((c: string) => live.has(c)), { cols, absent: cols.filter((c: string) => !live.has(c)) })
+  const pctOff = signedFrom({ ...EXEC, has_commission_adjustment: true, adjustment_type: "military", adjustment_value: 1, adjustment_value_type: "percent" })
+  const pctSheet = commissionAt(pctOff, [500000])
+  check("CONCESSION POSITIVE (percent) — 5% signed less a 1% military concession prices 4%: $20,000 on $500,000, the label says what came off, nothing is left to refuse",
+    !threw(pctOff) && pctOff?.ratePct === 4 && /less 1% military concession/.test(String(pctOff.label)) && pctOff.lessFlat === null && pctOff.concessionNote === null && pctSheet.amounts[0] === 20000 && pctSheet.refusals.length === 0, { pctOff, pctSheet: pctSheet.amounts })
+  const oldRead = signedFrom({ ...EXEC })
+  check("CONCESSION NEGATIVE CONTROL (the old read) — the same agreement read WITHOUT the concession columns prices the full 5% ($25,000): the $5,000 this list used to drop",
+    !threw(oldRead) && oldRead?.ratePct === 5 && commissionAt(oldRead, [500000]).amounts[0] === 25000, oldRead)
+  const flatOff = signedFrom({ ...EXEC, has_commission_adjustment: true, adjustment_type: "repeat_client", adjustment_value: 2000, adjustment_value_type: "flat" })
+  const flatSheet = commissionAt(flatOff, [450000, 500000, 550000])
+  check("CONCESSION POSITIVE (dollars) — $2,000 off comes off EXACTLY at each price (20,500 / 23,000 / 25,500), never as a rate worked out at one price and stretched (4.6% of 450,000 would be 20,700)",
+    !threw(flatOff) && flatOff?.ratePct === 4.6 && flatOff.lessFlat?.amount === 2000 && flatOff.lessFlat?.ratePctBefore === 5 && JSON.stringify(flatSheet.amounts) === JSON.stringify([20500, 23000, 25500]) && /less \$2,000 repeat client concession/.test(String(flatOff.label)), { flatOff, amounts: flatSheet.amounts })
+  const hugeOff = commissionAt(signedFrom({ ...EXEC, has_commission_adjustment: true, adjustment_value: 999999, adjustment_value_type: "flat" }), [500000])
+  check("CONCESSION NEGATIVE (floor) — a dollar concession larger than the commission zeroes it; it never pays the seller", hugeOff.amounts[0] === 0, hugeOff.amounts)
+  const noUnit = signedFrom({ ...EXEC, has_commission_adjustment: true, adjustment_type: "military", adjustment_value: 1, adjustment_value_type: null })
+  const noUnitSheet = commissionAt(noUnit, [500000])
+  check("CONCESSION NEGATIVE (no unit) — a recorded concession with no unit is NOT guessed and NOT silent: the full $25,000 is printed, its label says BEFORE a recorded concession, and the sheet's refusals say why",
+    !threw(noUnit) && noUnit?.ratePct === 5 && /BEFORE a recorded concession that could not be priced/.test(String(noUnit.label)) && typeof noUnit.concessionNote === "string" && /percent or dollars/.test(noUnit.concessionNote) && noUnitSheet.amounts[0] === 25000 && noUnitSheet.refusals.some((r) => /could not be priced/.test(r)), { noUnit, refusals: noUnitSheet.refusals })
+  const flatFeeOff = signedFrom({ ...EXEC, total_commission_rate: null, commission_is_flat_fee: true, commission_flat_amount: 9000, has_commission_adjustment: true, adjustment_value: 500, adjustment_value_type: "flat" })
+  check("CONCESSION NEGATIVE (flat-fee agreement) — a concession against a flat fee is not computed here: the $9,000 fee is printed and said to be BEFORE it",
+    !threw(flatFeeOff) && flatFeeOff?.flatAmount === 9000 && flatFeeOff.ratePct === null && /BEFORE a recorded concession/.test(String(flatFeeOff.label)) && /flat fee/.test(String(flatFeeOff.concessionNote)), flatFeeOff)
+  check("CONCESSION NEGATIVE (not executed) — a draft agreement is not a signed term, with or without a concession on it", signedFrom({ ...EXEC, fully_executed_at: null, has_commission_adjustment: true, adjustment_value: 1, adjustment_value_type: "percent" }) === null)
+  // A concession's amount is never read without its unit: any agreement select that names one names the other (stripped source).
+  const AG_READERS = ["app/actions/seller-cma.ts", "app/actions/portal-seller.ts", "lib/kernel/offer-net-sheet.ts", "lib/workflow/intelligence/multi-offer-matrix.ts", "lib/offers/net-sheet-calc.ts"]
+  const selectLiterals = (f: string) => [...stripComments(raw(f)).matchAll(/"([^"\n]*\badjustment_value\b[^"\n]*)"/g)].map((m) => m[1]).filter((lit) => /listing_commission_rate/.test(lit))
+  const lits = AG_READERS.flatMap((f) => selectLiterals(f).map((lit) => ({ f, lit })))
+  check(`CONCESSION WIRING — every agreement select that reads the concession's amount reads its unit too (${lits.length} column lists in ${AG_READERS.length} files; stripped source)`,
+    lits.length >= 5 && lits.every((x) => /\badjustment_value_type\b/.test(x.lit) && /\bhas_commission_adjustment\b/.test(x.lit)), lits.filter((x) => !/\badjustment_value_type\b/.test(x.lit)).map((x) => x.f))
+  check("…POSITIVE CONTROL: the same scan sees a column list that reads the amount without its unit, and ignores one in a comment",
+    [...stripComments('x.select("listing_commission_rate, adjustment_value, adjustment_notes")').matchAll(/"([^"\n]*\badjustment_value\b[^"\n]*)"/g)].some((m) => !/\badjustment_value_type\b/.test(m[1])) && [...stripComments('// x.select("listing_commission_rate, adjustment_value")').matchAll(/"([^"\n]*\badjustment_value\b[^"\n]*)"/g)].length === 0)
+  const DOORS7 = ["app/actions/ai-listing-presentation.ts", "app/actions/seller-offers.ts", "app/actions/seller-cma.ts", "app/actions/cma-presentation/net-sheet-calculator.ts", "lib/calculators/agreed-commission.ts", "app/crm/contacts/[contactId]/offers/[offerId]/page.tsx"]
+  check(`CONCESSION WIRING — the ${DOORS7.length} doors that read an executed agreement for a seller net all select through the ONE column list (stripped source), and the calculators door hands the dollar concession and the note on`,
+    DOORS7.every((f) => { const c = stripComments(raw(f)); return /signedCommissionFromAgreement\(/.test(c) && /\.select\(\s*`?\$?\{?EXECUTED_AGREEMENT_COLUMNS/.test(c) }) && /lessFlat: signed\.lessFlat, concessionNote: signed\.concessionNote/.test(stripComments(raw("lib/calculators/agreed-commission.ts"))),
+    DOORS7.filter((f) => !/\.select\(\s*`?\$?\{?EXECUTED_AGREEMENT_COLUMNS/.test(stripComments(raw(f)))))
 
   // The printed net sheet (meeting kit) — the coordinator's defect 2: the rate and who typed it survive to print, or nothing prints.
   const facts = (rows: unknown) => ({ brokerageId: B1, runId: null, presentation: { net_sheet: rows, cma_mid_value: CMA.mid, cma_low_value: CMA.low, cma_high_value: CMA.high, state: "FL", property_address: "12 Elm St" }, principalUserId: U_AGENT, contactName: "Pat Seller", appointment: { at: null, zone: "UTC", zoneSource: "fallback_utc", status: null, calendarEventId: null }, cma: { report: null, comps: [], notes: [], engineError: null }, packet: null, upgrades: [], channels: { social: [], idxConnected: false, publicSlug: null }, property: { beds: null, baths: null, sqft: null, yearBuilt: null, sourceNote: null, isEstimate: null, source: null } })

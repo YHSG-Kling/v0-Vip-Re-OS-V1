@@ -140,7 +140,7 @@ const RELATIVE_STUBS: Record<string, string> = {
 // Stubbed ONLY for the voice-command door's module (execution-engine.ts): the session, the stage machine and the trigger (CAPTURED —
 // which booking row, which origin, which tenant the door hands the one trigger). Everything else that module imports is real.
 const VOICE_DOOR_STUBS: Record<string, string> = {
-  "@/lib/supabase/server": `export async function createClient(){ const c = globalThis.__W158E.service(); return new Proxy(c, { get(t, p){ return p === "auth" ? { getUser: async () => ({ data: { user: { id: ${JSON.stringify(U_AGENT)} } }, error: null }) } : t[p] } }) }`,
+  "@/lib/supabase/server": `export async function createClient(){ const c = globalThis.__W158E.service(); return new Proxy(c, { get(t, p){ return p === "auth" ? { getUser: async () => ({ data: { user: { id: globalThis.__W158E.sessionUser ?? ${JSON.stringify(U_AGENT)} } }, error: null }) } : t[p] } }) }`,
   "@/lib/kernel/api-auth": `export async function requireAuth(){ return { ok: true, userId: ${JSON.stringify(U_AGENT)}, brokerageId: ${JSON.stringify(B1)} } }`,
   "@/lib/kernel/lifecycle": "export async function transitionLifecycle(){ globalThis.__W158E.transitions++; return { success: true } }",
   "@/lib/kernel/agent-identity": "export async function resolveAgentId(){ return null }",
@@ -778,6 +778,91 @@ async function main() {
         bad.r?.success === false && stale.r?.success === false && /no longer active/.test(String(bad.r?.error)) && ledger().length === l2, { bad: bad.r, stale: stale.r })
     }
     } catch (e) { check("§L ran to the end without throwing", false, (e as Error).message) }
+  }
+
+  // ═══ §L2 — THE ADMIN'S REACH OVER ANOTHER AGENT'S APPOINTMENT (PR #52 review, 2026-12-03) ═══════════════════════════════════
+  // The desk's doors admitted "the appointment's agent, or anyone on the tenant admin roster" — a team lead read and changed
+  // another TEAM's seller answers by appointment id, and an office broker another OFFICE's. Driven here: the one composed rule
+  // (lib/auth/agent-work-oversight.ts) on a two-office, two-team tenant, then the three desk doors and the two older doors of the
+  // same file through the real actions with the session seat switched.
+  section("§L2 · REACH — a team lead's and an office broker's reach over another agent's appointment is their team / their office, never the tenant by user type")
+  const OV = await tryLoad("lib/auth/agent-work-oversight.ts")
+  const cp2 = await tryLoad("app/actions/listing-appointment-copilot.ts")
+  if (!OV || !fn(OV, "assertOverseesAgentWork") || !cp2) check("§L2 — the reach rule and the desk actions load", false)
+  else {
+    const mem = G.__W158E.mem as MemClient
+    const keep: Record<string, number> = Object.fromEntries(["users", "agents"].map((t) => [t, T(t).length]))
+    const before = { agent: { ...T("agents").find((a) => a.id === A1) }, user: { ...T("users").find((x) => x.id === U_AGENT) }, tables: { locations: mem.tables.locations, teams: mem.tables.teams, organization_members: mem.tables.organization_members, team_members: mem.tables.team_members } }
+    try {
+    const OF_N = u("f", 1), OF_S = u("f", 2), TM_N = u("7", 1), TM_S = u("7", 2), A2 = u("e", 2)
+    const BR_N = u("a", 11), BR_S = u("a", 12), LEAD_N = u("a", 13), LEAD_S = u("a", 14), OWNER = u("a", 15), CO = u("a", 16), AG2 = u("a", 17), BR_X = u("a", 18)
+    mem.tables.locations = [{ id: OF_N, brokerage_id: B1, status: "active", managing_broker_user_id: null }, { id: OF_S, brokerage_id: B1, status: "active", managing_broker_user_id: null }]
+    mem.tables.teams = [{ id: TM_N, brokerage_id: B1, location_id: OF_N, team_lead_id: LEAD_N, deleted_at: null }, { id: TM_S, brokerage_id: B1, location_id: OF_S, team_lead_id: LEAD_S, deleted_at: null }]
+    mem.tables.organization_members = [{ id: u("9", 31), brokerage_id: B1, user_id: OWNER, scope_kind: "tenant", location_id: null, team_id: null, access_level: "leadership", revoked_at: null }]
+    mem.tables.team_members = []
+    Object.assign(T("agents").find((a) => a.id === A1) as Row, { team_id: TM_N, location_id: OF_N })
+    Object.assign(T("users").find((x) => x.id === U_AGENT) as Row, { location_id: OF_N, team_id: TM_N })
+    T("agents").push({ id: A2, user_id: AG2, brokerage_id: B1, team_id: TM_S, location_id: OF_S })
+    const seat = (id: string, user_type: string, location_id: string | null = null, brokerage_id = B1) => ({ id, brokerage_id, user_type, location_id, team_id: null, first_name: "Seat", last_name: user_type, email: `${user_type}-${id.slice(0, 8)}@harbour.test` })
+    T("users").push(seat(BR_N, "broker", OF_N), seat(BR_S, "broker", OF_S), seat(LEAD_N, "team_lead"), seat(LEAD_S, "team_lead"), seat(OWNER, "broker_owner"), seat(CO, "compliance_officer"), seat(AG2, "agent", OF_S), seat(BR_X, "broker", null, B2))
+    const reach = (userId: string, userType: string, owner: string | null = U_AGENT, brokerageId = B1, db: unknown = svc()) => OV.assertOverseesAgentWork(db, { userId, brokerageId, userType }, owner, "appointment") as Promise<{ ok: boolean; error?: string; basis?: string }>
+    const r = { own: await reach(U_AGENT, "agent"), brN: await reach(BR_N, "broker"), brS: await reach(BR_S, "broker"), leadN: await reach(LEAD_N, "team_lead"), leadS: await reach(LEAD_S, "team_lead"), owner: await reach(OWNER, "broker_owner"), co: await reach(CO, "compliance_officer"), ag2: await reach(AG2, "agent") }
+    check("REACH POSITIVE — the appointment's own agent, the broker of ITS office, the lead of ITS team, the tenant owner (a recorded tenant-wide grant) and the compliance officer may open it",
+      r.own.ok && r.brN.ok && r.leadN.ok && r.owner.ok && r.co.ok, r)
+    check("REACH NEGATIVE (the finding) — the broker of ANOTHER office and the lead of ANOTHER team are refused, each in words that say why",
+      !r.brS.ok && /office outside your assignment/.test(String(r.brS.error)) && !r.leadS.ok && /another team/.test(String(r.leadS.error)), { brS: r.brS, leadS: r.leadS })
+    check("REACH NEGATIVE — another agent of the same brokerage is not an admin at all", !r.ag2.ok && /Only the appointment's agent or a brokerage admin/.test(String(r.ag2.error)), r.ag2)
+    const refusing = (table: string) => new Proxy(svc() as any, { get(t, p) { return p === "from" ? (tb: string) => tb === table ? new Proxy({}, { get(_x, k) { return k === "then" ? (res: (v: unknown) => unknown) => res({ data: null, error: { message: "permission denied" } }) : () => refusing(table).from(table) } }) : t.from(tb) : t[p] } })
+    const blindOffice = await reach(BR_N, "broker", U_AGENT, B1, refusing("locations")), blindTeam = await reach(LEAD_N, "team_lead", U_AGENT, B1, refusing("teams")), blindOwner = await reach(BR_N, "broker", U_AGENT, B1, refusing("agents"))
+    check("REACH NEGATIVE (fail closed) — offices, teams or the owning agent that cannot be READ refuse the door, even for the seats the rule would admit (a refused read is never 'no office' or 'tenant-wide')",
+      !blindOffice.ok && /held until it can/.test(String(blindOffice.error)) && !blindTeam.ok && /held until it can/.test(String(blindTeam.error)) && !blindOwner.ok && /could not be read/.test(String(blindOwner.error)), { blindOffice, blindTeam, blindOwner })
+    // One office only → nothing to narrow for a broker (no single-office tenant is locked out); a team lead is still their team.
+    ;(mem.tables.locations as Row[])[1].status = "inactive"
+    const oneOffice = { brS: await reach(BR_S, "broker"), leadS: await reach(LEAD_S, "team_lead") }
+    ;(mem.tables.locations as Row[])[1].status = "active"
+    check("REACH CONTROL — with ONE active office a broker's reach is the tenant (nothing to narrow: no single-office tenant is locked out), and the other team's lead is STILL refused",
+      oneOffice.brS.ok && !oneOffice.leadS.ok, oneOffice)
+
+    // The doors themselves, with the session seat switched (the tenant and the seat come from the session; nothing from the request).
+    const as = async <R,>(userId: string, f: () => Promise<R>): Promise<{ r: any; threw: string | null }> => { G.__W158E.sessionUser = userId; try { return await drive(f as () => Promise<any>) } finally { G.__W158E.sessionUser = undefined } }
+    const intake = () => T("seller_intakes").find((x) => x.brokerage_id === B1 && x.contact_id === C1)
+    const snap = () => JSON.stringify({ answers: intake()?.answers ?? null, hash: intake()?.seller_token_hash ?? null, ledger: T("agent_action_ledger").length, ev: T("calendar_events").find((e) => e.id === E1)?.metadata ?? null })
+    const s0 = snap()
+    const refusedAll = async (userId: string) => {
+      const a = await as(userId, () => cp2.getSellerIntakeForAppointment({ appointmentId: E1 }))
+      const b = await as(userId, () => cp2.editSellerIntakeAnswers({ appointmentId: E1, answers: { biggest_worry: "written by a seat with no reach" } }))
+      const c = await as(userId, () => cp2.issueSellerIntakeLink({ appointmentId: E1 }))
+      const d = await as(userId, () => cp2.recordListingMeetingOutcome({ appointmentId: E1, outcome: { decision: "thinking_it_over" } as never }))
+      const e = await as(userId, () => cp2.resumeListingPresellDrip({ presentationId: P_RES }))
+      return { all: [a, b, c, d, e].every((x) => x.r?.success === false), read: a.r, errors: [a, b, c, d, e].map((x) => String(x.r?.error ?? x.threw)) }
+    }
+    const xBrS = await refusedAll(BR_S), xLeadS = await refusedAll(LEAD_S), xAg2 = await refusedAll(AG2), xOther = await refusedAll(BR_X)
+    check("DOORS NEGATIVE (the finding) — the other office's broker and the other team's lead are refused at all five doors (read the answers, change them, rotate the seller's link, record the outcome, resume the held parts); no answer is returned",
+      xBrS.all && xLeadS.all && !("intake" in (xBrS.read ?? {})) && !("intake" in (xLeadS.read ?? {})) && xBrS.errors.every((e) => /outside your assignment/.test(e)) && xLeadS.errors.every((e) => /another team/.test(e)), { xBrS: xBrS.errors, xLeadS: xLeadS.errors })
+    check("DOORS NEGATIVE — another agent, and a broker of ANOTHER brokerage, are refused at all five doors", xAg2.all && xOther.all && xOther.errors.every((e) => /not in your brokerage/.test(e)), { xAg2: xAg2.errors, xOther: xOther.errors })
+    check("DOORS NEGATIVE — after those twenty refusals nothing changed: the seller's answers, the link's hash, the action ledger and the appointment are byte-identical", snap() === s0, { before: s0.slice(0, 200), after: snap().slice(0, 200) })
+    const okBrN = await as(BR_N, () => cp2.getSellerIntakeForAppointment({ appointmentId: E1 })), okLeadN = await as(LEAD_N, () => cp2.getSellerIntakeForAppointment({ appointmentId: E1 })), okOwner = await as(OWNER, () => cp2.getSellerIntakeForAppointment({ appointmentId: E1 }))
+    const l0 = T("agent_action_ledger").length
+    const editBrN = await as(BR_N, () => cp2.editSellerIntakeAnswers({ appointmentId: E1, answers: { biggest_worry: "the survey, per the office broker" } }))
+    const editRow = T("agent_action_ledger").slice(l0).find((x) => x.action === "listing.seller_intake.edit")
+    check("DOORS POSITIVE — the appointment's own office broker, its team's lead and the tenant owner read the answers; the office broker's correction is stored as the AGENT-side speaker's and ledgered to that broker",
+      okBrN.r?.success === true && !!okBrN.r?.intake && okLeadN.r?.success === true && okOwner.r?.success === true && editBrN.r?.success === true && intake()?.answers?.biggest_worry?.said_by === "agent" && editRow?.actor_user_id === BR_N && editRow?.brokerage_id === B1, { okBrN: okBrN.r?.success, okLeadN: okLeadN.r ?? okLeadN.threw, okOwner: okOwner.r ?? okOwner.threw, editBrN: editBrN.r ?? editBrN.threw, editRow })
+    const copilotSrc = stripComments(src("app/actions/listing-appointment-copilot.ts"))
+    const rosterGates = (copilotSrc.match(/!TENANT_ADMIN_USER_TYPES\.has\(/g) ?? []).length, reachCalls = (copilotSrc.match(/await outOfReach\(svc, user\.id, me,/g) ?? []).length
+    check(`REACH WIRING — every door of the desk file that admits the roster (${rosterGates}) also asks the reach rule (${reachCalls}); the helper is not exported (an export of a "use server" file is a public endpoint) (stripped source)`,
+      rosterGates >= 3 && reachCalls === rosterGates && /\nasync function outOfReach\(/.test(copilotSrc) && !/export\s+async\s+function\s+outOfReach/.test(copilotSrc), { rosterGates, reachCalls })
+    check("…POSITIVE CONTROL: the same count sees a roster gate with no reach call beside it, and ignores one in a comment",
+      (stripComments("if (x !== user.id && !TENANT_ADMIN_USER_TYPES.has(t)) return no").match(/!TENANT_ADMIN_USER_TYPES\.has\(/g) ?? []).length === 1 && (stripComments("// await outOfReach(svc, user.id, me, x)").match(/await outOfReach\(svc, user\.id, me,/g) ?? []).length === 0)
+    } catch (e) { check("§L2 ran to the end without throwing", false, (e as Error).stack ?? (e as Error).message) }
+    finally {
+      // Put the world back exactly: later sections were written against one agent seat and no offices.
+      G.__W158E.sessionUser = undefined
+      for (const t of Object.keys(keep)) T(t).length = keep[t]
+      const a = T("agents").find((x) => x.id === A1) as Row, usr = T("users").find((x) => x.id === U_AGENT) as Row
+      for (const k of Object.keys(a)) if (!(k in before.agent)) delete a[k]
+      for (const k of Object.keys(usr)) if (!(k in before.user)) delete usr[k]
+      for (const [t, v] of Object.entries(before.tables)) { if (v === undefined) delete (mem.tables as Record<string, unknown>)[t]; else (mem.tables as Record<string, unknown>)[t] = v }
+    }
   }
 
   // ═══ §M — THE MEETING REEL'S CALLER: drip enrollment queues ONE priced reel per presentation, for the meeting only ══════════

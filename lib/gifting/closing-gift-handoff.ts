@@ -678,19 +678,45 @@ async function openGiftExpenseReview(svc: Svc, a: { B: string; T: string; giftId
   return { outcome: "held_for_review", giftId: a.giftId, amountUsd: a.amount, reason: a.reason, reviewTaskOpened: r.opened, ...("refused" in r && r.refused ? { reviewRefused: r.refused } : {}) }
 }
 
-/** The sweep (closing-orchestration cron): every closing gift that committed money in the window and whose booking key is not executed. */
-export async function sweepUnbookedClosingGiftExpenses(svc: Svc, opts: { limit?: number; sinceDays?: number; now?: Date } = {}): Promise<{ scanned: number; results: GiftExpenseReconcileOutcome[]; readRefused: string | null }> {
+/**
+ * The sweep (closing-orchestration cron): every closing gift that committed money in the window and whose booking key is not executed.
+ *
+ * THE WHOLE WINDOW IS WALKED, A PAGE AT A TIME (PR #52 review, 2026-12-03). Before: ONE unordered read of `limit` rows, and the
+ * gifts already booked were set aside only afterwards — so once `limit` booked gifts filled that one page, an unbooked gift outside
+ * it was never reached, on any run. Now the window is read in id order, each page starting after the last id of the one before (a
+ * cursor, not an offset: a row touched mid-scan cannot push another out of view). A booked gift costs a place on a page and nothing
+ * else. One run is bounded twice — pages read (`maxPages`) and re-books attempted (`maxAttempts`) — and a scan a bound ended early
+ * SAYS so in `truncated`: "we stopped looking" is not "nothing was left". A refused read keeps the work already done and is reported.
+ */
+export async function sweepUnbookedClosingGiftExpenses(svc: Svc, opts: { limit?: number; sinceDays?: number; now?: Date; maxPages?: number; maxAttempts?: number } = {}): Promise<{ scanned: number; results: GiftExpenseReconcileOutcome[]; readRefused: string | null; truncated: string | null }> {
   const since = new Date((opts.now ?? new Date()).getTime() - (opts.sinceDays ?? 60) * 86_400_000).toISOString()
-  const { data, error } = await svc.from("client_gifts").select("id, brokerage_id, actual_cost").eq("source", CLOSING_GIFT_SOURCE).in("status", BOOKABLE_GIFT_STATUSES).gte("updated_at", since).limit(opts.limit ?? 200)
-  if (error) return { scanned: 0, results: [], readRefused: error.message }
-  const gifts = ((data ?? []) as Array<{ id: string; brokerage_id: string; actual_cost: number | null }>).filter((x) => Number(x.actual_cost ?? 0) > 0)
-  if (gifts.length === 0) return { scanned: 0, results: [], readRefused: null }
-  const { data: done, error: dErr } = await svc.from("agent_action_ledger").select("idempotency_key").in("idempotency_key", gifts.map((x) => `closing-gift-expense:${x.id}`)).eq("status", "executed")
-  if (dErr) return { scanned: gifts.length, results: [], readRefused: dErr.message }
-  const booked = new Set(((done ?? []) as Array<{ idempotency_key: string }>).map((r) => r.idempotency_key))
+  const pageSize = Math.max(1, Math.floor(opts.limit ?? 200)), maxPages = Math.max(1, Math.floor(opts.maxPages ?? 25)), maxAttempts = Math.max(1, Math.floor(opts.maxAttempts ?? 200))
   const results: GiftExpenseReconcileOutcome[] = []
-  for (const x of gifts) if (!booked.has(`closing-gift-expense:${x.id}`)) results.push(await reconcileClosingGiftExpense(svc, { brokerageId: x.brokerage_id, giftId: x.id }))
-  return { scanned: gifts.length, results, readRefused: null }
+  let scanned = 0
+  let after: string | null = null
+  for (let page = 0; ; page++) {
+    if (page >= maxPages) return { scanned, results, readRefused: null, truncated: `the scan stopped after ${maxPages} page(s) of ${pageSize} — any closing gift later in the window was not looked at this run` }
+    const window = svc.from("client_gifts").select("id, brokerage_id, actual_cost").eq("source", CLOSING_GIFT_SOURCE).in("status", BOOKABLE_GIFT_STATUSES).gte("updated_at", since)
+    const { data, error } = await (after ? window.gt("id", after) : window).order("id", { ascending: true }).limit(pageSize)
+    if (error) return { scanned, results, readRefused: error.message, truncated: null }
+    const rows = (data ?? []) as Array<{ id: string; brokerage_id: string; actual_cost: number | null }>
+    if (rows.length === 0) break
+    after = rows[rows.length - 1].id
+    const gifts = rows.filter((x) => Number(x.actual_cost ?? 0) > 0)
+    scanned += gifts.length
+    if (gifts.length > 0) {
+      const { data: done, error: dErr } = await svc.from("agent_action_ledger").select("idempotency_key").in("idempotency_key", gifts.map((x) => `closing-gift-expense:${x.id}`)).eq("status", "executed")
+      if (dErr) return { scanned, results, readRefused: dErr.message, truncated: null }
+      const booked = new Set(((done ?? []) as Array<{ idempotency_key: string }>).map((r) => r.idempotency_key))
+      for (const x of gifts) {
+        if (booked.has(`closing-gift-expense:${x.id}`)) continue
+        if (results.length >= maxAttempts) return { scanned, results, readRefused: null, truncated: `${maxAttempts} unbooked closing gift(s) were worked this run and at least one more is waiting — the next run continues` }
+        results.push(await reconcileClosingGiftExpense(svc, { brokerageId: x.brokerage_id, giftId: x.id }))
+      }
+    }
+    if (rows.length < pageSize) break
+  }
+  return { scanned, results, readRefused: null, truncated: null }
 }
 
 // ── PROVIDER EVENTS (delivery receipt, cancellation, return) ────────────────────────────────────────────────────────

@@ -67,16 +67,20 @@ export async function GET(request: NextRequest) {
     const perDealRefusals  = result.refusals.length
     const autopsyRefused   = autopsy.outcome === "read_refused"
     const giftRefused      = giftExpenses.readRefused !== null
+    // A scan a bound ended early (pages read, or re-books attempted) left gifts unlooked-at: a partial run, said as one.
+    const giftTruncated    = giftExpenses.truncated !== null
     const payload = { ...result, autopsy, giftExpenses }
 
-    if (refusedOutright || autopsyRefused || giftRefused || perDealRefusals > 0) {
+    if (refusedOutright || autopsyRefused || giftRefused || giftTruncated || perDealRefusals > 0) {
       const why = refusedOutright
         ? `the transactions scan was refused: ${result.error}`
         : autopsyRefused
           ? `the lost-transaction scan was refused: ${autopsy.errors.join("; ")}`
           : giftRefused
             ? `the closing-gift expense scan was refused: ${giftExpenses.readRefused}`
-            : `${perDealRefusals} deal(s) were skipped because their evidence could not be read`
+            : giftTruncated
+              ? `the closing-gift expense scan did not finish: ${giftExpenses.truncated}`
+              : `${perDealRefusals} deal(s) were skipped because their evidence could not be read`
       await recordCronFailureAction({
         context_id: contextId,
         error: new Error(`closing-orchestration ran but did not complete — ${why}`),

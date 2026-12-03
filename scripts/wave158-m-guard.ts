@@ -318,8 +318,32 @@ async function sectionT51() {
   r = await quiet(() => h.reconcileClosingGiftExpense(G.__M.mem, { brokerageId: B1, giftId: g }))
   check("#13 NEGATIVE · a gift that committed no money (awaiting approval) is not bookable — nothing written", r?.outcome === "not_bookable" && T("business_expenses").length === 0, r)
 
+  // (e) THE SWEEP REACHES EVERY GIFT IN THE WINDOW (PR #52 review). Before: one unordered page of `limit` rows, booked gifts set
+  // aside only afterwards — a page full of booked gifts hid every unbooked gift outside it, on every run.
+  const giftRow = (id: string) => ({ id, brokerage_id: B1, transaction_id: TX1, contact_id: C1, agent_id: AG_A, source: "closing_gift_policy", occasion: "closing", status: "ordered", actual_cost: 61.5, tracking_number: "ord_9", sent_at: nowIso(), created_at: nowIso(), updated_at: nowIso() })
+  const keyRow = (n: number, id: string, status: string) => ({ id: u("9", 20 + n), brokerage_id: B1, idempotency_key: `closing-gift-expense:${id}`, action: "finance.closing_gift_expense.book", status, attempts: 1, created_at: nowIso() })
+  const BOOKED = [u("a", 1), u("a", 2), u("a", 3)], LATE = u("c", 1)
+  const crowded = () => fresh({ policy: BUDGETED, extra: { client_gifts: [...BOOKED, LATE].map(giftRow), agent_action_ledger: [...BOOKED.map((id, i) => keyRow(i, id, "executed")), keyRow(9, LATE, "failed")] } })
+  crowded()
+  const w1 = await quiet(() => h.sweepUnbookedClosingGiftExpenses(G.__M.mem, { limit: 2 }))
+  check("#13 POSITIVE (every page) · three booked gifts fill the first pages of 2; the unbooked gift after them IS reached and re-booked, and the scan says it finished",
+    w1?.scanned === 4 && (w1?.results ?? []).length === 1 && w1.results[0]?.outcome === "rebooked" && w1.results[0]?.giftId === LATE && w1.truncated === null && w1.readRefused === null && charges().length === 1, w1)
+  crowded()
+  const w2 = await quiet(() => h.sweepUnbookedClosingGiftExpenses(G.__M.mem, { limit: 2, maxPages: 1 }))
+  check("#13 NEGATIVE CONTROL (one page — the old shape) · the same gifts read as ONE page never reach it: nothing is booked, and the scan SAYS it did not finish (never a clean, empty run)",
+    (w2?.results ?? []).length === 0 && charges().length === 0 && typeof w2?.truncated === "string" && /not looked at/.test(w2.truncated), w2)
+  const THREE = [u("c", 1), u("c", 2), u("c", 3)]
+  fresh({ policy: BUDGETED, extra: { client_gifts: THREE.map(giftRow), agent_action_ledger: THREE.map((id, i) => keyRow(i, id, "failed")) } })
+  const w3 = await quiet(() => h.sweepUnbookedClosingGiftExpenses(G.__M.mem, { maxAttempts: 2 }))
+  const w4 = await quiet(() => h.sweepUnbookedClosingGiftExpenses(G.__M.mem, { maxAttempts: 2 }))
+  check("#13 NEGATIVE (the attempt bound) · three unbooked gifts with a bound of two: two are re-booked and the run says one is waiting; the next run books it and finishes (three lines, three gifts)",
+    (w3?.results ?? []).length === 2 && typeof w3?.truncated === "string" && /waiting/.test(w3.truncated) && (w4?.results ?? []).length === 1 && w4.results[0]?.giftId === THREE[2] && w4.truncated === null && charges().length === 3, { w3, w4 })
+  const emptyRun = await quiet(async () => { fresh({ policy: BUDGETED }); return h.sweepUnbookedClosingGiftExpenses(G.__M.mem, {}) })
+  check("#13 · a window with no gift is a finished scan with nothing to do (scanned 0, not truncated, not refused)", emptyRun?.scanned === 0 && (emptyRun?.results ?? []).length === 0 && emptyRun.truncated === null && emptyRun.readRefused === null, emptyRun)
+
   const cron = code("app/api/cron/closing-orchestration/route.ts")
   check("#13 WIRING · the closing-orchestration cron runs the sweep and a refused scan is NOT a clean run (stripped source)", /sweepUnbookedClosingGiftExpenses\(/.test(cron) && /giftRefused/.test(cron) && /recordCronFailureAction/.test(cron))
+  check("#13 WIRING · a scan a bound ended early is NOT a clean run either: the cron reads `truncated` and records the run as incomplete (stripped source)", /const giftTruncated\s*=\s*giftExpenses\.truncated !== null/.test(cron) && /giftRefused \|\| giftTruncated/.test(cron) && /did not finish/.test(cron))
   const hc = code("lib/gifting/closing-gift-handoff.ts")
   check("#13 · the old 'book it on the account's expenses by hand' instruction is gone (stripped source; control: the new wording is found)", !/book it on the account's expenses by hand/.test(hc) && /do not book it by hand/.test(hc))
   check("T51 · both refund paths share ONE key per gift (closing-gift-refund:${g.id}) and none carries an event / path suffix", (hc.match(/closing-gift-refund:\$\{g\.id\}`/g) ?? []).length === 2 && !/closing-gift-refund:\$\{g\.id\}:/.test(hc))

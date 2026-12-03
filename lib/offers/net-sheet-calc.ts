@@ -638,7 +638,9 @@ export function settlementFigureText(f: SettlementFigure): string {
 
 /** The commission a seller net may print. Only `signed_agreement` is a contract figure. */
 export type SellerCommissionTerm =
-  | { basis: "signed_agreement"; ratePct: number | null; flatAmount: number | null; label: string; contradiction: string | null; /** TRUE when the signed figure is the TOTAL (it already carries the buyer-broker share) — a separately typed buyer-broker figure is then not added again. */ includesBuyerBroker?: boolean }
+  | { basis: "signed_agreement"; ratePct: number | null; flatAmount: number | null; label: string; contradiction: string | null; /** TRUE when the signed figure is the TOTAL (it already carries the buyer-broker share) — a separately typed buyer-broker figure is then not added again. */ includesBuyerBroker?: boolean
+      /** A DOLLAR concession the signed agreement records (SignedCommission.lessFlat): the commission at ANY price is that price × `ratePctBefore` less `amount`, floored at 0. `ratePct` above is the same commission expressed at the reference price. */ lessFlat?: { amount: number; ratePctBefore: number } | null
+      /** Set when the agreement records a concession that could NOT be priced: the commission printed is BEFORE it. Carried into the sheet's refusals. */ concessionNote?: string | null }
   | { basis: "scenario_not_agreed"; ratePct: number | null; flatAmount: number | null; label: string; enteredBy: string | null }
   | { basis: "not_provided"; label: string; refusal: string | null }
 
@@ -657,7 +659,7 @@ export const SELLER_COMMISSION_LABEL = {
  * brokerage's default structure, a listing row's rate or a model's figure is NOT a signed term and must not be passed here.
  */
 export function resolveSellerCommissionTerm(args: {
-  signed?: { ratePct?: number | null; flatAmount?: number | null; label: string; includesBuyerBroker?: boolean } | null
+  signed?: { ratePct?: number | null; flatAmount?: number | null; label: string; includesBuyerBroker?: boolean; lessFlat?: { amount: number; ratePctBefore: number } | null; concessionNote?: string | null } | null
   enteredPct?: number | null
   enteredAmount?: number | null
   /** Who typed the example (the preparer's display name) — printed with it. */
@@ -674,7 +676,10 @@ export function resolveSellerCommissionTerm(args: {
     else if (okPct(args.enteredPct) && signedFlat != null) contradiction = `An example of ${pctText(args.enteredPct)}% was entered, but the signed agreement sets a flat fee of ${fmtUsd(signedFlat)} — the signed agreement is used.`
     else if (okAmt(args.enteredAmount) && signedFlat != null && Math.round(args.enteredAmount * 100) !== Math.round(signedFlat * 100)) contradiction = `An example of ${fmtUsd(args.enteredAmount)} was entered, but the signed agreement says ${fmtUsd(signedFlat)} — the signed agreement is used.`
     else if (okAmt(args.enteredAmount) && signedFlat == null && signedPct != null) contradiction = `An example of ${fmtUsd(args.enteredAmount)} was entered, but the signed agreement says ${pctText(signedPct)}% — the signed agreement is used.`
-    return { basis: "signed_agreement", ratePct: signedFlat != null ? null : signedPct, flatAmount: signedFlat, label: sg.label, contradiction, includesBuyerBroker: sg.includesBuyerBroker === true }
+    const lf = sg.lessFlat
+    const lessFlat = signedFlat == null && lf && okAmt(lf.amount) && okPct(lf.ratePctBefore) ? { amount: lf.amount, ratePctBefore: lf.ratePctBefore } : null
+    const concessionNote = typeof sg.concessionNote === "string" && sg.concessionNote.trim() ? sg.concessionNote : null
+    return { basis: "signed_agreement", ratePct: signedFlat != null ? null : signedPct, flatAmount: signedFlat, label: sg.label, contradiction, includesBuyerBroker: sg.includesBuyerBroker === true, lessFlat, concessionNote }
   }
   const by = (typeof args.enteredBy === "string" ? args.enteredBy.trim() : "") || null
   if (args.enteredAmount != null) {
@@ -688,17 +693,56 @@ export function resolveSellerCommissionTerm(args: {
   return { basis: "not_provided", label: SELLER_COMMISSION_LABEL.notProvided, refusal: null }
 }
 
-/** The listing_agreements columns an executed-agreement read selects (one spelling for every door). */
-export const EXECUTED_AGREEMENT_COLUMNS = "listing_commission_rate, buyer_commission_rate, total_commission_rate, commission_is_flat_fee, commission_flat_amount, fully_executed_at"
+/**
+ * The listing_agreements columns an executed-agreement read selects (one spelling for every door).
+ *
+ * THE CONCESSION COLUMNS ARE PART OF THE TERM (PR #52 review, 2026-12-03). Wave 158 (lane 158F) introduced this list with the five
+ * rate / fee columns only. resolveAgreedCommission applies the agreement's negotiated concession from `has_commission_adjustment`,
+ * `adjustment_type`, `adjustment_value` and `adjustment_value_type` — and reads their ABSENCE as "no concession" (the fields are
+ * optional on AgreementCommissionFields so that a caller who never selected them is unchanged). So every door that read through
+ * this list priced the UNDISCOUNTED commission on an agreement that grants a discount — the defect the comment above
+ * AgreementCommissionFields records as already fixed once. They are selected here now, so no door can leave them out.
+ */
+export const EXECUTED_AGREEMENT_COLUMNS = "listing_commission_rate, buyer_commission_rate, total_commission_rate, commission_is_flat_fee, commission_flat_amount, fully_executed_at, has_commission_adjustment, adjustment_type, adjustment_value, adjustment_value_type"
+
+/** Why a recorded concession could not be priced, in a person's words (CommissionAdjustmentState's three unpriced states). */
+const UNPRICED_CONCESSION_REASON: Record<string, string> = {
+  unit_unknown: "the agreement does not say whether its amount is a percent or dollars",
+  not_priceable: "no amount is recorded for it, or there is no price to take a dollar amount from",
+  flat_fee_base: "the agreement sets a flat fee, and a concession against a flat fee is not computed here",
+}
+
+/** What signedCommissionFromAgreement returns: the `signed` input of resolveSellerCommissionTerm. */
+interface SignedCommission {
+  /** The agreed rate AFTER any priced concession. For a DOLLAR concession this is the rate at `referencePrice` (see lessFlat). */
+  ratePct: number | null
+  flatAmount: number | null
+  label: string
+  includesBuyerBroker: boolean
+  /** A DOLLAR concession, kept as dollars: a sheet that prices several sale prices takes it off each one exactly (buildSellerNetOptions) rather than scaling it with the price. Null for a percent concession (already in ratePct) and for none. */
+  lessFlat: { amount: number; ratePctBefore: number } | null
+  /** Set when the agreement records a concession this could not price: ratePct / flatAmount are then BEFORE it, and this says so and why. */
+  concessionNote: string | null
+}
 
 /** PURE: an EXECUTED listing_agreements row → the `signed` input of resolveSellerCommissionTerm, or null (not executed / no term). */
-export function signedCommissionFromAgreement(row: (AgreementCommissionFields & { fully_executed_at?: string | null }) | null | undefined, referencePrice: number): { ratePct: number | null; flatAmount: number | null; label: string; includesBuyerBroker: boolean } | null {
+export function signedCommissionFromAgreement(row: (AgreementCommissionFields & { fully_executed_at?: string | null }) | null | undefined, referencePrice: number): SignedCommission | null {
   if (!row || !row.fully_executed_at) return null
   const a = resolveAgreedCommission({ agreement: row, listingCommissionRatePercent: null, referencePrice })
   if (a.isEstimate || a.missing) return null
   // The agreement's TOTAL rate, or listing + buyer, already carries the buyer-broker share (resolveAgreedCommission sums them).
   const includesBuyerBroker = !a.isFlatFee && (row.total_commission_rate != null || row.buyer_commission_rate != null)
-  return a.isFlatFee ? { ratePct: null, flatAmount: a.flatAmount, label: a.label, includesBuyerBroker: false } : { ratePct: Math.round(a.rate * 100 * 10_000) / 10_000, flatAmount: null, label: a.label, includesBuyerBroker }
+  const pct = (rate: number) => Math.round(rate * 100 * 10_000) / 10_000
+  // A concession that is recorded but could not be priced is NOT "no concession": the figure is the undiscounted one, and both
+  // the label every renderer prints beside it and the sheet's refusals say so (never a silent full commission).
+  const concessionNote = a.adjustmentUnpriced
+    ? `The signed agreement records a commission concession that could not be priced (${UNPRICED_CONCESSION_REASON[a.adjustmentState] ?? "its terms could not be read"}) — the commission shown is BEFORE that concession, so the seller's net is understated. Record the concession's amount and unit on the listing agreement.`
+    : null
+  const label = a.adjustmentUnpriced ? `${a.label} · BEFORE a recorded concession that could not be priced` : a.label
+  if (a.isFlatFee) return { ratePct: null, flatAmount: a.flatAmount, label, includesBuyerBroker: false, lessFlat: null, concessionNote }
+  const dollars = Number(row.adjustment_value)
+  const lessFlat = a.adjustmentState === "applied_flat" && a.rateBeforeAdjustment != null && Number.isFinite(dollars) && dollars >= 0 ? { amount: dollars, ratePctBefore: pct(a.rateBeforeAdjustment) } : null
+  return { ratePct: pct(a.rate), flatAmount: null, label, includesBuyerBroker, lessFlat, concessionNote }
 }
 
 export type SellerNetPricePoint = "conservative" | "target" | "aspirational"
@@ -830,6 +874,7 @@ export function buildSellerNetOptions(input: SellerNetOptionsInput): SellerNetOp
   const county = String(input.county ?? "").trim()
   if (input.commission.basis === "not_provided" && input.commission.refusal) refusals.push(input.commission.refusal)
   if (input.commission.basis === "signed_agreement" && input.commission.contradiction) refusals.push(input.commission.contradiction)
+  if (input.commission.basis === "signed_agreement" && input.commission.concessionNote) refusals.push(input.commission.concessionNote)
 
   // Validate a caller's known figure ONCE: finite, ≥ 0, a named source, a dated quote, and the PROPERTY's state.
   const known: Partial<Record<SellerNetLineKey, SettlementKnownInput>> = {}
@@ -877,7 +922,11 @@ export function buildSellerNetOptions(input: SellerNetOptionsInput): SellerNetOp
     const c = input.commission
     if (c.basis === "not_provided") lines.push({ key: "commission", label: "Commission", figure: { status: "not_provided", label: c.label, ask: "the commission in the signed listing agreement, or an example you choose to enter" } })
     else {
-      const amount = c.flatAmount != null ? c.flatAmount : Math.round(price * (c.ratePct as number)) / 100
+      // A DOLLAR concession on the signed agreement comes off the commission AT THIS PRICE (the agreed rate × this price, less the
+      // dollars, never below 0) — not as a rate worked out at one price and stretched over the others.
+      const amount = c.flatAmount != null ? c.flatAmount
+        : c.basis === "signed_agreement" && c.lessFlat ? Math.max(0, Math.round(price * c.lessFlat.ratePctBefore - c.lessFlat.amount * 100) / 100)
+        : Math.round(price * (c.ratePct as number)) / 100
       lines.push({ key: "commission", label: "Commission", figure: { status: "provided", amount, source: c.basis === "signed_agreement" ? { kind: "document", name: c.label, date: null } : { kind: "user_entered", name: c.label }, label: c.label } })
     }
     // Transfer tax: a caller's figure → the statute row (never for a county the row excludes) → not provided.

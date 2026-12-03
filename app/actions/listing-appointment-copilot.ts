@@ -544,6 +544,18 @@ export async function getListingAppointmentPrepDetail(params: {
   }
 }
 
+// ─── THE ADMIN'S REACH OVER ANOTHER AGENT'S APPOINTMENT (PR #52 review, 2026-12-03) ───────────────────────────────────────────
+// The three doors below admitted "the record's agent, or anyone on the tenant admin roster". The roster is a list of user types,
+// not a reach: a team lead read and changed another TEAM's seller answers by appointment id, and an office broker another
+// OFFICE's. Each door now also asks the one composed scope (lib/auth/agent-work-oversight.ts assertOverseesAgentWork — a team lead:
+// the teams they lead; a broker / admin: their office scope; the owner: tenant-wide; a refused read refuses). Returns the refusal
+// in words, or null when the door may open. Not exported: in a "use server" file an export is a public endpoint.
+async function outOfReach(svc: any, userId: string, me: { brokerage_id: string; user_type?: string | null }, ownerUserId: string | null | undefined, what: string): Promise<string | null> {
+  const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+  const o = await assertOverseesAgentWork(svc, { userId, brokerageId: me.brokerage_id, userType: me.user_type }, ownerUserId, what)
+  return o.ok ? null : o.error
+}
+
 // ─── Action: resume the pre-listing parts held for the agent (WAVE 157, 157M.3 — 157J / owner rule 4) ──
 // A seller reply or the agent's own takeover HOLDS the next automated part for the agent; the agent resumes it here. Gate first (the
 // presentation's agent or a tenant admin; tenant from the session), then the service client; ledgered.
@@ -563,6 +575,8 @@ export async function resumeListingPresellDrip(params: { presentationId: string 
   if ((pres as { agent_user_id?: string | null }).agent_user_id !== user.id && !TENANT_ADMIN_USER_TYPES.has(String(me.user_type ?? ""))) {
     return { success: false, error: "Only the presentation's agent or a brokerage admin can resume it." }
   }
+  const presReach = await outOfReach(svc, user.id, me, (pres as { agent_user_id?: string | null }).agent_user_id, "presentation")
+  if (presReach) return { success: false, error: presReach }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const { resumePresellForAgent } = await import("@/lib/listing-presentation/section-drip")
   const now = new Date()
@@ -600,6 +614,8 @@ export async function recordListingMeetingOutcome(params: {
   if ((ev as { agent_user_id?: string | null }).agent_user_id !== user.id && !TENANT_ADMIN_USER_TYPES.has(String(me.user_type ?? ""))) {
     return { success: false, error: "Only the appointment's agent or a brokerage admin can record its outcome." }
   }
+  const outcomeReach = await outOfReach(svc, user.id, me, (ev as { agent_user_id?: string | null }).agent_user_id, "appointment")
+  if (outcomeReach) return { success: false, error: outcomeReach }
   const { validateMeetingOutcome, recordMeetingOutcome } = await import("@/lib/listing-presentation/meeting-outcome")
   const v = validateMeetingOutcome(params.outcome)
   if (!v.ok) return { success: false, error: v.errors.join(" ") }
@@ -618,7 +634,7 @@ export async function recordListingMeetingOutcome(params: {
 
 // ─── The seller intake on the agent's desk (WAVE 158, lane 158E) ────────────
 // The ONE seller intake (lib/cma/seller-upgrades.ts) for an appointment: read it, or record/correct an answer. Gate first (the
-// booking's agent or a tenant admin; the tenant is the SESSION's), then the service client. An agent's correction is stored as
+// booking's agent, or a tenant admin WITHIN THEIR OFFICE / TEAM REACH — outOfReach above; the tenant is the SESSION's), then the service client. An agent's correction is stored as
 // the agent's, with the seller's earlier answer kept in history; the payload can never set tenant, speaker or provenance.
 async function gateIntakeDesk(appointmentId: string): Promise<{ ok: true; svc: any; brokerageId: string; userId: string; contactId: string | null } | { ok: false; error: string }> {
   if (!isValidUUID(appointmentId)) return { ok: false, error: "Invalid appointment id" }
@@ -636,6 +652,8 @@ async function gateIntakeDesk(appointmentId: string): Promise<{ ok: true; svc: a
   if ((ev as { agent_user_id?: string | null }).agent_user_id !== user.id && !TENANT_ADMIN_USER_TYPES.has(String(me.user_type ?? ""))) {
     return { ok: false, error: "Only the appointment's agent or a brokerage admin can see or edit the seller's answers." }
   }
+  const deskReach = await outOfReach(svc, user.id, me, (ev as { agent_user_id?: string | null }).agent_user_id, "appointment")
+  if (deskReach) return { ok: false, error: deskReach }
   const e = ev as { entity_type?: string | null; entity_id?: string | null; metadata?: Record<string, unknown> | null }
   const contactId = e.entity_type === "contact" ? e.entity_id ?? null : typeof e.metadata?.contact_id === "string" ? (e.metadata.contact_id as string) : null
   return { ok: true, svc, brokerageId: me.brokerage_id as string, userId: user.id, contactId }

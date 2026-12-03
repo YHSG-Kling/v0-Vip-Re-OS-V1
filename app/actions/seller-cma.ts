@@ -153,6 +153,8 @@ interface ListingAgreement {
   has_commission_adjustment: boolean | null
   adjustment_type: string | null
   adjustment_value: number | null
+  /** The UNIT of adjustment_value ('percent' | 'flat'). Read with the value everywhere: a concession whose unit was not selected cannot be priced, and the net-sheet tab would print the full commission beside its own "Adjustment applies" badge (PR #52 review, 2026-12-03). */
+  adjustment_value_type: string | null
   adjustment_notes: string | null
   esign_status: string | null
   fully_executed_at: string | null
@@ -233,7 +235,7 @@ export async function loadCMAPageData(listingId: string): Promise<CMAPageData> {
     supabase
       .from("listing_agreements")
       .select(
-        "id, listing_commission_rate, buyer_commission_rate, total_commission_rate, commission_is_flat_fee, commission_flat_amount, seller_transaction_fee, has_commission_adjustment, adjustment_type, adjustment_value, adjustment_notes, esign_status, fully_executed_at"
+        "id, listing_commission_rate, buyer_commission_rate, total_commission_rate, commission_is_flat_fee, commission_flat_amount, seller_transaction_fee, has_commission_adjustment, adjustment_type, adjustment_value, adjustment_value_type, adjustment_notes, esign_status, fully_executed_at"
       )
       .eq("listing_id", listingId)
       .order("created_at", { ascending: false })
@@ -387,7 +389,7 @@ export async function loadCMAReportById(cmaId: string): Promise<
       ? supabase
           .from("listing_agreements")
           .select(
-            "id, listing_commission_rate, buyer_commission_rate, total_commission_rate, commission_is_flat_fee, commission_flat_amount, seller_transaction_fee, has_commission_adjustment, adjustment_type, adjustment_value, adjustment_notes, esign_status, fully_executed_at"
+            "id, listing_commission_rate, buyer_commission_rate, total_commission_rate, commission_is_flat_fee, commission_flat_amount, seller_transaction_fee, has_commission_adjustment, adjustment_type, adjustment_value, adjustment_value_type, adjustment_notes, esign_status, fully_executed_at"
           )
           .eq("listing_id", listingId)
           .order("created_at", { ascending: false })
@@ -463,7 +465,7 @@ export async function loadNetSheetPageData(listingId: string): Promise<NetSheetP
     supabase
       .from("listing_agreements")
       .select(
-        "id, listing_commission_rate, buyer_commission_rate, total_commission_rate, commission_is_flat_fee, commission_flat_amount, seller_transaction_fee, has_commission_adjustment, adjustment_type, adjustment_value, adjustment_notes, esign_status, fully_executed_at"
+        "id, listing_commission_rate, buyer_commission_rate, total_commission_rate, commission_is_flat_fee, commission_flat_amount, seller_transaction_fee, has_commission_adjustment, adjustment_type, adjustment_value, adjustment_value_type, adjustment_notes, esign_status, fully_executed_at"
       )
       .eq("listing_id", listingId)
       .order("created_at", { ascending: false })
