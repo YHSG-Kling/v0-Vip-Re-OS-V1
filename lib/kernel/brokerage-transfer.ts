@@ -1426,9 +1426,12 @@ type UserInvitationRow = { id: string; brokerage_id: string; email: string | nul
 const UI_COLS = "id, brokerage_id, email, status, expires_at, accepted_user_id"
 /** PURE. Is this user_invitations row proof, at `nowMs`? */
 export function isDestinationInvitationProof(row: Pick<UserInvitationRow, "status" | "expires_at" | "accepted_user_id">, nowMs: number): boolean {
-  if (row.status === "pending") return !row.expires_at || Date.parse(row.expires_at) > nowMs
-  if (row.status === "accepted") return !!row.accepted_user_id
-  return false
+  // one rule per proof status, keyed by the constant's own vocabulary (user_invitations.status — never another table's)
+  const rule: Record<(typeof DESTINATION_INVITATION_PROOF_STATUSES)[number], () => boolean> = {
+    pending: () => !row.expires_at || Date.parse(row.expires_at) > nowMs,
+    accepted: () => !!row.accepted_user_id,
+  }
+  return Object.prototype.hasOwnProperty.call(rule, row.status) ? rule[row.status as keyof typeof rule]() : false
 }
 /** The case's recorded user-invitation proof (facts.destination_invitation), when it opened on one. */
 function recordedUserInvitation(c: DealMobilityCaseRow): { kind: "user_invitation"; id: string } | null {
