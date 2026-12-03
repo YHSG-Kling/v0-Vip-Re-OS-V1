@@ -117,9 +117,17 @@ ALTER TABLE public.deal_mobility_cases ENABLE ROW LEVEL SECURITY;
 CREATE POLICY deal_mobility_cases_select ON public.deal_mobility_cases
   FOR SELECT TO authenticated
   USING (
+    -- NARROWED BY THE INTEGRATOR BEFORE APPLYING (wave 158): the first draft admitted EVERY seat of either brokerage, which
+    -- would have let a client or vendor seat read that an agent is leaving, the brokers' attestations and the client's
+    -- authorization straight through the API. The product never reads this table as `authenticated` (listDealMobilityCases
+    -- uses the service client behind a session gate), so the policy is defence in depth and admits only the case's own
+    -- people: platform staff, the agent the case is about, and an ADMIN of the former or the new brokerage.
     is_platform_admin()
-    OR source_brokerage_id = current_user_brokerage_id()
-    OR target_brokerage_id = current_user_brokerage_id()
+    OR subject_user_id = auth.uid()
+    OR (
+      is_brokerage_admin()
+      AND (source_brokerage_id = current_user_brokerage_id() OR target_brokerage_id = current_user_brokerage_id())
+    )
   );
 
 CREATE POLICY deal_mobility_cases_service ON public.deal_mobility_cases

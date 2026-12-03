@@ -58,8 +58,11 @@ CREATE INDEX IF NOT EXISTS seller_intakes_calendar_event_idx ON public.seller_in
 ALTER TABLE public.seller_intakes ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS seller_intakes_tenant_select ON public.seller_intakes;
+-- NARROWED BY THE INTEGRATOR BEFORE APPLYING (wave 158): the header says "tenant STAFF of the same brokerage may read", but the
+-- first draft admitted every seat whose brokerage matched — a client or vendor seat could have read another seller's answers
+-- (their timing, their biggest worry) straight through the API. is_tenant_staff_seat() (m530) is the existing staff test.
 CREATE POLICY seller_intakes_tenant_select ON public.seller_intakes FOR SELECT TO authenticated
-  USING (brokerage_id = public.current_user_brokerage_id());
+  USING (brokerage_id = public.current_user_brokerage_id() AND public.is_tenant_staff_seat());
 
 DROP POLICY IF EXISTS service_role_seller_intakes ON public.seller_intakes;
 CREATE POLICY service_role_seller_intakes ON public.seller_intakes FOR ALL TO service_role USING (true) WITH CHECK (true);
