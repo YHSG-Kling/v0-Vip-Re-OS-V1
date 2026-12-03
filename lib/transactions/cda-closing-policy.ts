@@ -399,6 +399,19 @@ export async function loadEffectiveCdaModes(
  */
 export const PRELIMINARY_STATEMENT_DOC_TYPES = ["preliminary_closing_disclosure", "settlement_statement"] as const
 
+/**
+ * WAVE 158 (lane 158F, W157 §9 #16): THE ONE closing-statement doc_type vocabulary. The same artifact was spelled in three
+ * places (lib/commission/cda-correction.ts CDA_STATEMENT_DOC_TYPES, lib/offers/closing-cost-accuracy.ts
+ * STATEMENT_DOC_TYPES_OTHER_RAIL plus an inline list, lib/net-sheet/net-sheet-guard-runner.ts an inline list), and the lists
+ * disagreed: two readers of "the final statement" did not accept `final_closing_disclosure`, which app/actions/cda-portal.ts and
+ * the title portal WRITE. Every reader now derives from these two lists (CLAUDE.md §6); the stored values are not renamed.
+ *   FINAL — the executed settlement statement / final CD (the figures a reconciliation reads as ACTUALS).
+ *   PRELIMINARY — PRELIMINARY_STATEMENT_DOC_TYPES above (the title company's draft for review).
+ */
+export const FINAL_STATEMENT_DOC_TYPES = ["final_settlement_statement", "final_closing_disclosure", "closing_disclosure"] as const
+/** Every spelling of a closing statement, preliminary or final. */
+export const CLOSING_STATEMENT_DOC_TYPES = [...FINAL_STATEMENT_DOC_TYPES, ...PRELIMINARY_STATEMENT_DOC_TYPES] as const
+
 function isPreliminaryStatementDocType(docType: string | null | undefined): boolean {
   return !!docType && (PRELIMINARY_STATEMENT_DOC_TYPES as readonly string[]).includes(docType)
 }

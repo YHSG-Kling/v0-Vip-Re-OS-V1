@@ -844,7 +844,11 @@ async function sectionI() {
   check("#1 POSITIVE CONTROL · an unbroken line at the same x would strike at least one label (the case is really exercised)", !!full && labels.some((l) => overlap(full, l)), labels.filter((l) => full && overlap(full, l)).map((l) => l.text))
   const ns = dp[2] ?? ""
   check("#2 · a commission NOT ON FILE reads 'not on file' — never \"-$0\"; and no negative zero anywhere in the deck", /not on file/.test(ns) && !/-\$0\b|\$-0\b/.test(dp.join("\n")), ns.slice(0, 300))
-  check("#2 · with a commission not on file the proceeds SAY they exclude it (column header *, the line under the table, the chart caption)", /Est\. net proceeds\*/.test(ns) && /net proceeds exclude commission/.test(ns) && /excludes commission where it is not on file/.test(ns), ns)
+  // WAVE 158 (158F, coordinator defect 3 "one chart mixes rows with and without commission"): the header reads "Est. proceeds*"
+  // (they are proceeds BEFORE what is missing, not a net), and a chart over rows that do not share one commission basis is NOT drawn
+  // and says why — this fixture mixes "not on file" with scenario rows, so the old caption "excludes commission where it is not on
+  // file" (a chart that mixed them) is replaced by the refusal line. The rule kept: the proceeds SAY they exclude it.
+  check("#2 · with a commission not on file the proceeds SAY they exclude it (column header *, the line under the table) and a mixed-basis chart is not drawn", /Est\. (?:net )?proceeds\*/.test(ns) && /net proceeds exclude commission/.test(ns) && /Proceeds are not charted: the options do not share one commission basis/.test(ns), ns)
   check("#2 · a labelled scenario figure prints its amount and its basis label; a scenario zero is \"$0\"", /-\$25,680/.test(ns) && /scenario input/.test(ns) && /\$0\b/.test(ns), ns)
   const legacy = pd.presentationFromListingPresentation({ ...presentationRow(PRES1, B1, U_A1, 410000), net_sheet: NET.map((r) => ({ ...r, estimatedCommission: 0 })), slide_deck: deck(410000, 432500, 455000).map((sl: any) => sl.layout === "net-sheet" ? { ...sl, content: { rows: NET.map((r) => ({ ...r, estimatedCommission: 0 })) } } : sl) }, brand, { pageSize: "slide_16x9" })
   const legacyRows = legacy.ok ? legacy.input.slides.find((x: any) => x.layout === "net-sheet")?.rows ?? [] : []

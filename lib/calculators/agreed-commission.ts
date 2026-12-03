@@ -23,3 +23,24 @@ export async function agreedCommissionOnFile(
     throw e
   }
 }
+
+/** WAVE 158 (lane 158F, owner ruling "commission rate should only be for an example"). The commission a deal's net sheet may price
+ *  with: the EXECUTED listing agreement on the deal's listing, read under the caller's (SESSION) tenant. No deal, no listing, or no
+ *  executed agreement → null (nothing on file; an entered figure is then an example). A refused read is THROWN, never "nothing on
+ *  file" (CLAUDE.md §3). The brokerage's default structure (agreedCommissionOnFile above) is NOT a seller's agreement and no net-sheet
+ *  door prices with it any more. */
+export async function signedCommissionForDeal(brokerageId: string, transactionId: string | null, referencePrice: number): Promise<AgreedCommission | null> {
+  if (!transactionId) return null
+  const { signedCommissionFromAgreement, EXECUTED_AGREEMENT_COLUMNS } = await import("@/lib/offers/net-sheet-calc")
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const svc = createServiceClient()
+  const { data: deal, error: dealError } = await svc.from("transactions").select("listing_id, purchase_price").eq("id", transactionId).eq("brokerage_id", brokerageId).maybeSingle()
+  if (dealError) throw new Error(`the deal could not be read (${dealError.message})`)
+  const listingId = (deal as { listing_id?: string | null } | null)?.listing_id
+  if (!listingId) return null
+  const { data: agreement, error: agreementError } = await svc.from("listing_agreements").select(EXECUTED_AGREEMENT_COLUMNS).eq("listing_id", listingId).eq("brokerage_id", brokerageId).not("fully_executed_at", "is", null).order("fully_executed_at", { ascending: false }).limit(1).maybeSingle()
+  if (agreementError) throw new Error(`the listing agreement could not be read (${agreementError.message})`)
+  const price = Number((deal as { purchase_price?: number | null }).purchase_price ?? referencePrice ?? 0)
+  const signed = signedCommissionFromAgreement(agreement as never, price)
+  return signed ? { listingRatePct: signed.ratePct, flatAmount: signed.flatAmount, label: signed.label } : null
+}

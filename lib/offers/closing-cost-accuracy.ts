@@ -41,7 +41,7 @@ import {
 } from "./seller-closing-costs"
 import { normalizeStateCode } from "./regional-closing-costs"
 // WAVE 152 (lane 152G): the PURE contract-to-settlement reconciliation rule (client-safe, no I/O) — this file reads, it decides.
-import { reconcileSettlement, resolveCdaMode, preliminaryReviewOf, type SettlementReconciliation } from "@/lib/transactions/cda-closing-policy"
+import { reconcileSettlement, resolveCdaMode, preliminaryReviewOf, type SettlementReconciliation, FINAL_STATEMENT_DOC_TYPES, CLOSING_STATEMENT_DOC_TYPES } from "@/lib/transactions/cda-closing-policy"
 import { financingKindFor } from "@/lib/compliance/checklist-dimensions"
 
 type Svc = SupabaseClient<any, any, any>
@@ -589,7 +589,9 @@ export async function recordSellerClosingCostAccuracy(
     .from("transaction_documents")
     .select("id, doc_type, extracted_data, classification_confidence, created_at")
     .eq("transaction_id", input.transactionId)
-    .in("doc_type", ["final_settlement_statement", "closing_disclosure"])
+    // WAVE 158 (158F, #16): the inline ["final_settlement_statement", "closing_disclosure"] stood here and missed the
+    // `final_closing_disclosure` the CDA and title portals write. SURVIVOR: cda-closing-policy.ts FINAL_STATEMENT_DOC_TYPES.
+    .in("doc_type", [...FINAL_STATEMENT_DOC_TYPES])
     .order("created_at", { ascending: false })
     .limit(1)
   const doc = ((docs ?? []) as any[])[0]
@@ -722,7 +724,8 @@ export async function getClosingCostAccuracyReport(
 const RECONCILIATION_TARGET = "settlement_reconciliation"
 const STATEMENT_CLASSES = ["closing_disclosure", "preliminary_closing_statement"] as const
 /** Transaction-documents rail doc types that are a settlement statement / CD (uploaded by title or the CDA page, not read by the kernel). */
-const STATEMENT_DOC_TYPES_OTHER_RAIL = ["final_settlement_statement", "final_closing_disclosure", "closing_disclosure", "settlement_statement", "preliminary_closing_disclosure"]
+// WAVE 158 (158F, #16) TOMBSTONE: a local five-spelling list stood here. SURVIVOR: cda-closing-policy.ts CLOSING_STATEMENT_DOC_TYPES.
+const STATEMENT_DOC_TYPES_OTHER_RAIL: string[] = [...CLOSING_STATEMENT_DOC_TYPES]
 /** The issuer figures read off a statement (ledger field keys). apr / loan_product / prepayment_penalty are read when the scanner states them. */
 const ISSUER_FIGURE_KEYS = { cashToClose: "cash_to_close", loanAmount: "loan_amount", totalClosingCosts: "total_closing_costs", sellerProceeds: "seller_proceeds", apr: "apr", loanProduct: "loan_product", prepaymentPenalty: "prepayment_penalty" } as const
 /** The 152E statement-term rows (closing_terms.<term>) — represented by the reconciliation's own items, so not counted twice. */

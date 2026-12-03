@@ -169,7 +169,13 @@ export async function calculateSellerNet(data: {
   // 12-month appreciation for a seller. TOMBSTONE — all of it removed; SURVIVOR: lib/calculators/engine.ts runCalculator
   // ("seller_net_sheet") reached through lib/calculators/artifact.ts computeInternalSellerNet, which prices the listing
   // commission from the brokerage's agreed structure for an authorized seat and refuses to guess any other figure.
-  const { computeInternalSellerNet, agreedCommissionOnFile } = await import("@/lib/calculators/artifact"); const { getDefaultCommissionStructure } = await import("@/lib/brokerage/get-default-commission-structure") // the door names the reader of the terms it prices with
+  // WAVE 158 (lane 158F, owner ruling "commission rate should only be for an example"). TOMBSTONE: this door passed
+  // agreedCommissionOnFile(b, getDefaultCommissionStructure), the BROKERAGE's default structure, as the seller's agreed commission.
+  // SURVIVOR: lib/calculators/agreed-commission.ts signedCommissionForDeal, the EXECUTED listing agreement on the deal named by
+  // transactionId, read under the SESSION tenant. No deal, or no executed agreement: nothing is on file, and an entered figure is
+  // labelled an example.
+  const { computeInternalSellerNet } = await import("@/lib/calculators/artifact"); const { signedCommissionForDeal } = await import("@/lib/calculators/agreed-commission") // the door names the reader of the terms it prices with
+  const dealId = typeof data.transactionId === "string" && data.transactionId.trim() ? data.transactionId.trim() : null
   const { getAgentContext } = await import("@/lib/identity/get-agent-context")
   const ctx = await getAgentContext()
   const extra = (data.stagingCost ?? 0) + (data.movingCost ?? 0)
@@ -182,7 +188,7 @@ export async function calculateSellerNet(data: {
     }, estimateKeys: Array.isArray(data.estimateKeys) ? data.estimateKeys.map(String).slice(0, 40) : [],
     jurisdiction: data.state ? `US-${String(data.state).trim().toUpperCase()}` : null,
     transactionId: typeof data.transactionId === "string" ? data.transactionId : null,
-  }, { userId: actor.userId, brokerageId: tenant.brokerageId, userType: ctx.role }, { loadAgreedCommission: (b: string) => agreedCommissionOnFile(b, getDefaultCommissionStructure) })
+  }, { userId: actor.userId, brokerageId: tenant.brokerageId, userType: ctx.role }, { loadAgreedCommission: (b: string) => signedCommissionForDeal(b, dealId, Number(data.homeValue ?? 0)) })
   if (!r.success) return { success: false as const, error: r.error }
   const o = r.outcome
   if (!o.ok) return { success: false as const, error: [...o.missing.map((m) => m.message), ...o.refused.map((x) => `${x.label}: ${x.reason}`)].join("; "), missing: o.missing }

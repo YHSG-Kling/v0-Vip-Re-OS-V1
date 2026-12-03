@@ -13,10 +13,8 @@ import { deriveNetSheetClosingCostSection, disclosedBuyerAgentCommissionNote } f
 
 import { createClient } from "@/lib/supabase/server"
 import { isValidUUID } from "@/lib/validations"
-import { getDefaultCommissionStructure } from "@/lib/brokerage/get-default-commission-structure"
 import { getFinancialDefaults } from "@/lib/brokerage/get-brokerage-settings"
 import { sellerNetScenario, scenarioPrice, type SellerNetScenario, type AgreedCommission as EngineAgreedCommission } from "@/lib/calculators/engine"
-import { agreedCommissionFromStructure } from "@/lib/calculators/artifact"
 import { REGIONAL_CONVENTION_CITATION } from "@/lib/offers/regional-closing-costs"
 
 /** WAVE 155 (lane 155R12): ONE action-ledger receipt per user-initiated write, through the one helper (lib/kernel/action-ledger.ts
@@ -135,12 +133,10 @@ export async function generateNetSheet(input: NetSheetInput): Promise<NetSheetRe
 
     // The tenant here is the one the caller's RLS-scoped reads above resolved for that agent (finding: from an argument, not the session).
     return await withReceipt({ brokerageId: brokerageId as string, userId: sessionUser.id, action: "seller.net_sheet.generate", subject: { type: "listing", id: input.listingId }, riskClass: "LOW_RISK_WRITE", detail: { contact_id: input.contactId } }, async (): Promise<NetSheetResult> => {
-    // Fetch brokerage commission structure and financial defaults in parallel
-    const [commissionStructure, financialDefaults] = await Promise.all([
-      // The resolver THROWS when the brokerage configured no rate — that is "no term on file" (asked for), not a failed sheet.
-      getDefaultCommissionStructure(brokerageId).catch(() => null),
-      getFinancialDefaults(brokerageId),
-    ])
+    // WAVE 158 (lane 158F, owner ruling "commission rate should only be for an example"). TOMBSTONE: the brokerage's default
+    // commission structure was fetched here and priced the seller's commission when no agreement was on file. A house default is
+    // not a seller's agreement. SURVIVOR: the EXECUTED listing agreement read below; anything else is an example, labelled so.
+    const financialDefaults = await getFinancialDefaults(brokerageId)
 
     const closingCostPercent = financialDefaults.closing_cost_percent
 
@@ -155,6 +151,8 @@ export async function generateNetSheet(input: NetSheetInput): Promise<NetSheetRe
         .from("listing_agreements")
         .select("listing_commission_rate, buyer_commission_rate, total_commission_rate, commission_is_flat_fee, commission_flat_amount, seller_transaction_fee, has_commission_adjustment, adjustment_type, adjustment_value, adjustment_value_type")
         .eq("listing_id", input.listingId)
+        // WAVE 158 (158F): only an EXECUTED agreement is contract-backed; a draft's rate is not the seller's agreed term.
+        .not("fully_executed_at", "is", null)
         .order("created_at", { ascending: false })
         .limit(1)
         .maybeSingle(),
@@ -256,20 +254,22 @@ export async function generateNetSheet(input: NetSheetInput): Promise<NetSheetRe
       ? (nsAgreed.isFlatFee
           ? { listingRatePct: null, flatAmount: nsAgreed.flatAmount, label: nsAgreed.label }
           : { listingRatePct: pctOf(nsAgreed.rate), flatAmount: null, label: nsAgreed.label })
-      : input.listingCommissionRate != null
-        ? null
-        : nsAgreed.source === "template"
-          ? { listingRatePct: pctOf(nsAgreed.rate), flatAmount: null, label: `${pctOf(nsAgreed.rate)}% — the listing record's rate (no executed agreement on file)` }
-          : commissionStructure ? agreedCommissionFromStructure(commissionStructure) : null
+      // WAVE 158 (158F) TOMBSTONE: the listing record's rate and the brokerage's structure were priced here AS the agreed
+      // commission. Neither is signed. SURVIVOR: with no executed agreement, a rate the agent typed (input, or the listing record's
+      // rate the agent entered) is an EXAMPLE, priced as the agent's estimate and labelled so (calculateScenario agentKeys).
+      : null
+    const nsInput: NetSheetInput = input.listingCommissionRate == null && !confirmed && nsAgreed.source === "template"
+      ? { ...input, listingCommissionRate: pctOf(nsAgreed.rate) }
+      : input
     const scenarios: NetSheetScenario[] = []
     const preparedOn = new Date().toISOString().slice(0, 10)
     const nsCtx = { agreed: engineAgreed, agreementConfirmed: confirmed, transactionFee: nsTransactionFee, state: nsListingState, brokeragePercent: closingCostPercent, preparedOn }
-    scenarios.push(calculateScenario("Primary Scenario", input.salePrice, input, nsCtx))
+    scenarios.push(calculateScenario("Primary Scenario", input.salePrice, nsInput, nsCtx))
     if (input.alternatePrice && input.alternatePrice > 0) {
-      scenarios.push(calculateScenario("Alternate Scenario", input.alternatePrice, input, nsCtx))
+      scenarios.push(calculateScenario("Alternate Scenario", input.alternatePrice, nsInput, nsCtx))
     }
-    scenarios.push(calculateScenario(`Conservative (-${SCENARIO_OFFSET_PCT}%)`, scenarioPrice(input.salePrice, -SCENARIO_OFFSET_PCT), input, nsCtx))
-    scenarios.push(calculateScenario(`Optimistic (+${SCENARIO_OFFSET_PCT}%)`, scenarioPrice(input.salePrice, SCENARIO_OFFSET_PCT), input, nsCtx))
+    scenarios.push(calculateScenario(`Conservative (-${SCENARIO_OFFSET_PCT}%)`, scenarioPrice(input.salePrice, -SCENARIO_OFFSET_PCT), nsInput, nsCtx))
+    scenarios.push(calculateScenario(`Optimistic (+${SCENARIO_OFFSET_PCT}%)`, scenarioPrice(input.salePrice, SCENARIO_OFFSET_PCT), nsInput, nsCtx))
 
     // Calculate expiration (90 days)
     const expiresAt = new Date()
@@ -386,7 +386,7 @@ function calculateScenario(
   }, { audience: "internal", agreedCommission: ctx.agreed, estimateKeys: agentKeys, closingCostsEstimate: closing.isEstimate })
   // Label each figure the agent did not take from a document: the agent's estimate WITH its date, the closing cost's source.
   s.assumptions = s.assumptions.map((a) =>
-    agentKeys.includes(a.key) ? { ...a, display: `${a.display} — the agent's estimate as of ${ctx.preparedOn}` }
+    agentKeys.includes(a.key) ? { ...a, display: a.key === "listingCommissionPct" ? `${a.display} — an example the agent entered as of ${ctx.preparedOn}, not an agreed rate` : `${a.display} — the agent's estimate as of ${ctx.preparedOn}` }
     : a.key === "titleEscrowFees" && closing.isEstimate
       ? { ...a, display: `${a.display} — ${closing.label}${closing.source === "regional_estimate" ? ` (${REGIONAL_CONVENTION_CITATION})` : ""}` }
       : a)

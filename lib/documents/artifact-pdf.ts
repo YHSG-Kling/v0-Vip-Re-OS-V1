@@ -760,7 +760,7 @@ export type DeckSlide =
   /** commission: the amount, or null when NOT ON FILE (owner D02 — never fabricated, never printed as zero). commissionBasis: the
    *  label the row carries (a term on file, "scenario input", …) — printed as given, never invented here. When any row's commission
    *  is not on file the slide SAYS its proceeds exclude commission. */
-  | { layout: "net-sheet"; title: string; rows: Array<{ label: string; listPrice: number; commission: number | null; commissionBasis?: string | null; closingCosts: number; proceeds: number }> }
+  | { layout: "net-sheet"; title: string; rows: Array<{ label: string; listPrice: number; commission: number | null; commissionBasis?: string | null; /** WAVE 158 (158F): null = not provided, never $0. */ closingCosts: number | null; proceeds: number; /** WAVE 158 (158F): the "Estimated proceeds BEFORE …" qualifier the row's total carries. */ proceedsLabel?: string | null }> }
   | { layout: "comps"; title: string; subjectValue?: number | null; comps: DeckComp[] }
   | { layout: "marketing"; title: string; groups: Array<{ heading: string; items: string[] }> }
   | { layout: "timeline"; title: string; steps: Array<{ when: string; label: string }> }
@@ -953,7 +953,10 @@ export async function renderPresentationPdf(input: PresentationArtifactInput, op
         // A commission NOT ON FILE reads "not on file" (never "-$0"), and the proceeds SAY they exclude it — in the column header,
         // under the table and in the chart caption. A labelled figure prints its basis label under the amount, as given.
         const missing = s.rows.some((r) => r.commission == null || !Number.isFinite(Number(r.commission)))
-        const cols = ["Scenario", "List price", "Est. commission", "Est. closing costs", missing ? "Est. net proceeds*" : "Est. net proceeds"]
+        // WAVE 158 (158F): a missing input is "not provided" (never $0) and the total is "before" what is missing — the qualifier the
+        // typed result carries (lib/offers/net-sheet-calc.ts sellerProceedsLabel) prints under the table and on the chart caption.
+        const partialLabel = s.rows.map((r) => printableText(r.proceedsLabel ?? "").trim()).find(Boolean) ?? ""
+        const cols = ["Scenario", "List price", "Est. commission", "Est. closing costs", missing || partialLabel ? "Est. proceeds*" : "Est. net proceeds"]
         const cw = BW / cols.length
         let y = st.y
         st.page.drawRectangle({ x: MX, y: y - 6, width: BW, height: 22, color: FAINT })
@@ -965,17 +968,21 @@ export async function renderPresentationPdf(input: PresentationArtifactInput, op
           const basisRaw = printableText(r.commissionBasis ?? "").trim()
           // A stored commission with NO basis is labelled with the shared wording — never an unlabelled deduction.
           const basis = notOnFile ? (norm(basisRaw) === "not on file" ? "" : basisRaw) : (basisRaw || COMMISSION_NOT_ON_FILE)
-          const cells = [r.label, money(r.listPrice), deduction(r.commission), deduction(r.closingCosts), money(r.proceeds)]
+          const notProvided = (n: number | null | undefined) => (n == null || !Number.isFinite(Number(n)) ? "not provided" : deduction(n))
+          const cells = [r.label, money(r.listPrice), deduction(r.commission), notProvided(r.closingCosts), money(r.proceeds)]
           cells.forEach((c, i) => { const w = widthOf(k, c, 12); text(k, st.page, c, i === 0 ? MX + 8 : MX + cw * (i + 1) - 8 - w, y, 12, { bold: i === 4, color: i === 2 && cells[2] === "not on file" ? MUTE : INK }) })
           const rowH = basis ? 36 : 26
           if (basis) { const b = fit(k, basis, 8.5, cw - 12); text(k, st.page, b, MX + cw * 3 - 8 - widthOf(k, b, 8.5), y - 12, 8.5, { color: MUTE }) }
           st.page.drawRectangle({ x: MX, y: y - 8 - (rowH - 26), width: BW, height: 0.6, color: FAINT })
           y -= rowH
         }
-        if (missing) { text(k, st.page, "* Where commission is not on file, the net proceeds exclude commission — they are shown before any commission.", MX, y - 2, 10, { color: MUTE }); y -= 16 }
+        if (partialLabel) { for (const ln of wrap(k, `* ${partialLabel}`, 10, BW)) { text(k, st.page, ln, MX, y - 2, 10, { color: MUTE }); y -= 13 } y -= 3 }
+        else if (missing) { text(k, st.page, "* Where commission is not on file, the net proceeds exclude commission — they are shown before any commission.", MX, y - 2, 10, { color: MUTE }); y -= 16 }
         y -= 14
-        text(k, st.page, missing ? "Estimated net proceeds by scenario (excludes commission where it is not on file)" : "Estimated net proceeds by scenario", MX, y, 11, { bold: true, color: MUTE })
-        bars(st.page, MX, y - 8, BW, s.rows.map((r) => ({ label: r.label, value: r.proceeds, highlight: /target/i.test(r.label) })))
+        // One chart never mixes rows with and without commission: a mixed set is not charted (the table above says each row's basis).
+        const mixed = s.rows.some((r) => r.commission == null) && s.rows.some((r) => r.commission != null)
+        text(k, st.page, mixed ? "Proceeds are not charted: the options do not share one commission basis" : partialLabel ? "Estimated proceeds BEFORE the inputs not yet provided (see * above)" : missing ? "Estimated net proceeds by scenario (excludes commission where it is not on file)" : "Estimated net proceeds by scenario", MX, y, 11, { bold: true, color: MUTE })
+        if (!mixed) bars(st.page, MX, y - 8, BW, s.rows.map((r) => ({ label: r.label, value: r.proceeds, highlight: /target/i.test(r.label) })))
         break
       }
       case "comps": {

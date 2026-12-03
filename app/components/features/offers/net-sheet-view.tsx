@@ -87,7 +87,6 @@ export function NetSheetView({
 
   const {
     commissionAmount,
-    sellerClosingCosts,
     closingCreditDeduction,
     computedNet,
     priceVsListPct,
@@ -95,9 +94,9 @@ export function NetSheetView({
     // Standard commission split
     const commissionAmount = rate === null ? 0 : offerPrice * (rate / 100)
 
-    // Typical seller closing costs: ~1% title/escrow/transfer — an explicit,
-    // ITEMIZED estimate this view adds on top of the canonical core.
-    const sellerClosingCosts = offerPrice * 0.01
+    // WAVE 158 (158F) TOMBSTONE: `offerPrice * 0.01` ("Typical seller closing costs: ~1%") stood here — a figure nobody sourced.
+    // SURVIVOR: lib/offers/net-sheet-calc.ts buildSellerNetOptions (a dated quote or a cited statute, else "not provided"); this view
+    // now shows the closing costs as not provided and labels its total as BEFORE them.
 
     // Closing credit the seller agreed to give buyer
     const closingCreditDeduction = closingCostContribution ?? 0
@@ -111,13 +110,12 @@ export function NetSheetView({
         commission_rate: rate === null ? 0 : rate / 100,
         closing_cost_contribution: closingCostContribution,
       })
-      - sellerClosingCosts
 
     const priceVsListPct = listPrice
       ? ((offerPrice - listPrice) / listPrice) * 100
       : null
 
-    return { commissionAmount, sellerClosingCosts, closingCreditDeduction, computedNet, priceVsListPct }
+    return { commissionAmount, closingCreditDeduction, computedNet, priceVsListPct }
   }, [offerPrice, listPrice, closingCostContribution, rate])
 
   // Prefer server-computed seller_net_estimate if available; show computed as secondary
@@ -148,7 +146,7 @@ export function NetSheetView({
         )}
 
         <div className="rounded-lg border border-border bg-green-50 p-4 space-y-1 col-span-2 sm:col-span-1">
-          <p className="text-xs text-green-700 uppercase tracking-wide font-medium">Est. Net Proceeds</p>
+          <p className="text-xs text-green-700 uppercase tracking-wide font-medium">Est. proceeds before closing costs &amp; payoff</p>
           <p className="text-xl font-bold text-green-800">{fmt(displayNet)}</p>
           {sellerNetEstimate !== null && (
             <p className="text-xs text-green-700">From AI analysis</p>
@@ -164,15 +162,14 @@ export function NetSheetView({
         <div className="px-4 pb-4 space-y-0">
           <LineItem label="Offer Price" amount={offerPrice} />
           <LineItem
-            label={rate === null ? "Commission — not on file (the net below excludes it)" : `Commission (${pct(rate)})`}
+            label={rate === null ? "Commission — not provided (the total below is before it)" : `Commission (${pct(rate)} — as passed by the page; only a signed agreement sets it)`}
             amount={commissionAmount}
             isSubtract
           />
-          <LineItem
-            label="Seller Closing Costs (est. 1%)"
-            amount={sellerClosingCosts}
-            isSubtract
-          />
+          <div className="flex items-center justify-between py-2 border-t border-border/40">
+            <span className="text-sm text-muted-foreground">Seller closing costs, payoff, taxes &amp; HOA</span>
+            <span className="text-sm text-muted-foreground">not provided</span>
+          </div>
           {closingCreditDeduction > 0 && (
             <LineItem
               label="Buyer Closing Credit"
@@ -181,7 +178,7 @@ export function NetSheetView({
             />
           )}
           <LineItem
-            label="Estimated Net Proceeds"
+            label={rate === null ? "Estimated proceeds BEFORE commission, closing costs, payoff, taxes and HOA — not yet provided" : "Estimated proceeds BEFORE closing costs, payoff, taxes and HOA — not yet provided"}
             amount={computedNet}
             isBold
             isTotal

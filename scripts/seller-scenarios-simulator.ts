@@ -29,20 +29,20 @@ function main() {
   const withWait = buildPricingScenarios({ estimatedValue: 600_000, mortgageBalance: 300_000, annualAppreciationPct: 0.04 })
   check("appreciation → wait scenario, higher value", withWait.find((x) => x.key === "wait_6mo")!.value > 600_000)
   // A RATE SUPPLIED (the listing agreement's, or a person-entered scenario) — the formula holds with the rate PASSED.
-  // The $30k uplift also incurs selling costs (commission 6% as supplied + tax 0.5% + other 1% = 7.5%), so the real net gain
-  // is 30k×0.925 − 15k cost = 12,750 — not a naive +15k.
+  // The $30k uplift also incurs the supplied commission (6%), so the real net gain is 30k×0.94 − 15k cost = 13,200, not a naive +15k.
+  // WAVE 158 (158F): was 12,750. That figure carried the invented 0.5% tax + 1% other defaults, which are no longer priced.
   const kitchen = { label: "Kitchen refresh", cost: 15_000, valueUplift: 30_000 }
   const withImp = buildPricingScenarios({ estimatedValue: 600_000, mortgageBalance: 300_000, commissionRate: 0.06, improvement: kitchen })
   const imp = withImp.find((x) => x.key === "after_repairs")!
-  check("improvement net delta = uplift×(1−costs) − cost (12,750) with the commission rate supplied (0.06)", imp.deltaVsBase === 12_750)
+  check("improvement net delta = uplift×(1−costs) − cost (13,200) with the commission rate supplied (0.06)", imp.deltaVsBase === 13_200)
   check("a supplied rate is priced and the result says so (commissionIncluded true on every scenario)", withImp.every((x) => x.commissionIncluded === true))
 
   // NO RATE SUPPLIED (owner ruling D02, wave 157 lane 157R.1): the commission is NOT priced — never defaulted to 6% — and the
-  // result says so. The same improvement then nets 30k×(1 − 0.015) − 15k = 14,550 (tax 0.5% + other 1%, no commission line).
+  // result says so. The same improvement then nets 30k − 15k = 15,000 (no commission line; wave 158: no invented 1.5% closing costs).
   console.log("\n[D02 — no commission rate on file: commission is not priced, and the result says so]")
   const noRate = buildPricingScenarios({ estimatedValue: 600_000, mortgageBalance: 300_000, improvement: kitchen })
   check("no rate → every scenario says commission is NOT included (commissionIncluded false)", noRate.every((x) => x.commissionIncluded === false))
-  check("no rate → the improvement delta excludes commission (14,550), not the 6%-default 12,750", noRate.find((x) => x.key === "after_repairs")!.deltaVsBase === 14_550)
+  check("no rate → the improvement delta excludes commission (15,000), not the 6%-priced 13,200", noRate.find((x) => x.key === "after_repairs")!.deltaVsBase === 15_000)
   // No silent default: without a rate the base net is exactly 600k × 0.06 = 36,000 above the net with 0.06 supplied. The
   // positive control beside it: an explicit rate of 0 is a supplied rate — priced (as 0) and labelled included — and nets the
   // same as no rate, so the label (not the number) is what tells "not priced" from "priced at zero".

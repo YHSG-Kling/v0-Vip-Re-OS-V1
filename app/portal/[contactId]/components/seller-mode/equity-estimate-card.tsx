@@ -93,7 +93,9 @@ export function EquityEstimateCard({
         {/* Breakdown */}
         <div className="space-y-1.5 text-sm">
           <Row label="Estimated value" value={usd(est.estimatedValue)} />
-          <Row label={est.commissionIncluded ? `Selling costs (commission, taxes, fees)` : `Selling costs (taxes, fees — commission not included)`} value={`− ${usd(est.sellingCosts)}`} muted />
+          {/* WAVE 158 (158F): taxes and fees are no longer priced at an invented 0.5% / 1%. What is not provided says so, never "$0". */}
+          <Row label="Commission" value={est.commissionIncluded ? `− ${usd(est.breakdown.commission)}` : "not provided"} muted />
+          <Row label="Closing costs & transfer taxes" value={est.closingCostsIncluded ? `− ${usd(est.breakdown.taxes + est.breakdown.other)}` : "not provided"} muted />
           {/* Mortgage balance — editable */}
           <div className="flex items-center justify-between gap-2">
             <span className="text-muted-foreground">Mortgage payoff</span>

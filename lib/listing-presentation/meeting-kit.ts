@@ -432,7 +432,10 @@ const BREAKDOWN_LABEL: Record<string, string> = { transferTax: "Transfer tax (es
 export function netSheetInput(f: MeetingKitFacts, brand: ClientPdfBrand): PieceBuild<PresentationArtifactInput> {
   const rows = Array.isArray(f.presentation.net_sheet) ? (f.presentation.net_sheet as Array<Record<string, any>>) : []
   if (!rows.length) return { ok: false, reason: "No net sheet is stored on the presentation — nothing is printed until the calculator has produced one." }
-  if (rows.some((r) => [r.listPrice, r.estimatedCommission, r.estimatedClosingCosts, r.estimatedSellerProceeds].some((v) => num(v) == null))) return { ok: false, reason: "A stored net-sheet row is missing a figure — the sheet is not printed with a gap filled in." }
+  // WAVE 158 (158F): a row written by lib/offers/net-sheet-calc.ts (it carries `proceedsLabel`) stores a missing commission / closing
+  // cost as null = NOT PROVIDED, printed as such; a legacy row still needs every figure. Price and proceeds are always required.
+  const typed = (r: Record<string, any>) => typeof r.proceedsLabel === "string" && r.proceedsLabel.trim() !== ""
+  if (rows.some((r) => [r.listPrice, r.estimatedSellerProceeds].some((v) => num(v) == null) || (!typed(r) && [r.estimatedCommission, r.estimatedClosingCosts].some((v) => num(v) == null)))) return { ok: false, reason: "A stored net-sheet row is missing a figure — the sheet is not printed with a gap filled in." }
   if (!(num(f.presentation.cma_mid_value)! > 0) || rows.some((r) => !(num(r.listPrice)! > 0))) return { ok: false, reason: "No verified value range is on file, so the three options cannot be priced — a $0 net sheet is not printed." }
   const missing: string[] = []
   const labels = rows.map(netSheetCommissionLabel)
@@ -446,7 +449,7 @@ export function netSheetInput(f: MeetingKitFacts, brand: ClientPdfBrand): PieceB
   ]
   // The title says what the totals EXCLUDE and what the commission is (seen on the page: the table alone did not say).
   slides.push(
-    { layout: "net-sheet", title: anyNoCommission ? "Est. net — commission not on file; before payoff & prorations" : labels.every((l) => l.onFile) ? "Estimated net — before payoff and prorations" : "Est. net — scenario commission; before payoff & prorations", rows: rows.map((r, i) => ({ label: PRICE_POINT_LABEL[String(r.pricePoint)] ?? String(r.pricePoint ?? "Option"), listPrice: num(r.listPrice)!, commission: commissionOf(r), commissionBasis: commissionBasisOf(r) ?? (commissionOf(r) == null ? null : labels[i].label), closingCosts: num(r.estimatedClosingCosts)!, proceeds: num(r.estimatedSellerProceeds)! })) })
+    { layout: "net-sheet", title: rows.some(typed) ? "Estimated proceeds BEFORE inputs not yet provided" : anyNoCommission ? "Est. net — commission not on file; before payoff & prorations" : labels.every((l) => l.onFile) ? "Estimated net — before payoff and prorations" : "Est. net — scenario commission; before payoff & prorations", rows: rows.map((r, i) => ({ label: PRICE_POINT_LABEL[String(r.pricePoint)] ?? String(r.pricePoint ?? "Option"), listPrice: num(r.listPrice)!, commission: commissionOf(r), commissionBasis: commissionBasisOf(r) ?? (commissionOf(r) == null ? null : labels[i].label), closingCosts: num(r.estimatedClosingCosts), proceeds: num(r.estimatedSellerProceeds)!, proceedsLabel: typed(r) ? String(r.proceedsLabel) : null })) })
   rows.forEach((r, i) => {
     const l = labels[i]
     const b = (r.breakdown ?? {}) as Record<string, unknown>
@@ -455,16 +458,19 @@ export function netSheetInput(f: MeetingKitFacts, brand: ClientPdfBrand): PieceB
     slides.push({ layout: "content", title: `Itemized — ${PRICE_POINT_LABEL[String(r.pricePoint)] ?? `option ${i + 1}`}`, bullets: [
       `List price: ${formatArtifactMoney(num(r.listPrice))}`,
       noCommission[i] ? "Commission: not on file — no figure entered; the net below EXCLUDES commission" : `Commission (${l.label}${l.ratePct != null ? `, ${l.ratePct.toFixed(2).replace(/\.?0+$/, "")}% on file` : ""}): -${formatArtifactMoney(num(r.estimatedCommission))}`,
-      ...Object.entries(b).filter(([, v]) => num(v) != null).map(([k, v]) => `${BREAKDOWN_LABEL[k] ?? titleCase(k)}${k === "transferTax" ? ` — ${state}` : ""}: -${formatArtifactMoney(num(v))}`),
-      `Estimated closing costs as recorded: -${formatArtifactMoney(num(r.estimatedClosingCosts))}`,
+      ...Object.entries(typed(r) ? {} : b).filter(([, v]) => num(v) != null).map(([k, v]) => `${BREAKDOWN_LABEL[k] ?? titleCase(k)}${k === "transferTax" ? ` — ${state}` : ""}: -${formatArtifactMoney(num(v))}`),
+      ...(typed(r) && Array.isArray(r.option?.lines)
+        ? (r.option.lines as Array<{ key: string; label: string; figure: { status: string; amount?: number; label: string; ask?: string } }>).filter((x) => x.key !== "commission").map((x) => x.figure.status === "provided" ? `${x.figure.label}: -${formatArtifactMoney(num(x.figure.amount))}` : `${x.label}: not provided — ${x.figure.ask ?? "to be supplied"}`)
+        : [num(r.estimatedClosingCosts) == null ? "Estimated closing costs: not provided" : `Estimated closing costs as recorded: -${formatArtifactMoney(num(r.estimatedClosingCosts))}`]),
       payoff != null ? `Mortgage payoff: -${formatArtifactMoney(payoff)}` : "Mortgage payoff: not on file — use the lender's payoff statement",
       pror != null ? `Prorations: ${formatArtifactMoney(pror)}` : "Property-tax and HOA prorations: not on file — settled at closing from the tax bill and HOA statement",
-      (() => { const ex = [noCommission[i] ? "commission" : null, payoff == null ? "payoff" : null, pror == null ? "prorations" : null].filter((x): x is string => !!x); return `Estimated net proceeds as recorded${ex.length ? ` (before ${joinAnd(ex)})` : ""}: ${formatArtifactMoney(num(r.estimatedSellerProceeds))}` })(),
+      typed(r) ? `${String(r.proceedsLabel)}: ${formatArtifactMoney(num(r.estimatedSellerProceeds))}` : (() => { const ex = [noCommission[i] ? "commission" : null, payoff == null ? "payoff" : null, pror == null ? "prorations" : null].filter((x): x is string => !!x); return `Estimated net proceeds as recorded${ex.length ? ` (before ${joinAnd(ex)})` : ""}: ${formatArtifactMoney(num(r.estimatedSellerProceeds))}` })(),
     ] })
   })
   slides.push({ layout: "content", title: "Jurisdiction facts", bullets: [
     `Property state: ${state}. Forms and settlement roles follow the property's state and the transaction's actual jurisdiction.`,
     "Who pays each closing cost follows local custom and your contract — confirm with the title / escrow company or closing attorney.",
+    ...(typed(rows[0]) && Array.isArray(rows[0].requiredInputs) ? (rows[0].requiredInputs as string[]).map((x) => `Still needed: ${x}`) : []),
     anyNoCommission ? "Commission: not on file and no scenario figure entered — the net figures above EXCLUDE commission; your listing agreement sets it." : labels.every((x) => x.onFile) ? "Commission: the figures above use the commission on file." : `Commission (${COMMISSION_NOT_ON_FILE}): the commission figures above are a scenario, not a signed agreement — your listing agreement sets the actual commission.`,
   ] })
   return { ok: true, missing, sources: ["The presentation's recorded net sheet (listing_presentations.net_sheet)"], input: { title: `Seller net sheet — ${addr(f)}`, brand, pageSize: "letter_landscape", audienceLine: f.contactName ? `Prepared for ${f.contactName}` : null, preparedDateLabel: pd(f), appointmentLabel: dateLabel(f.appointment.at, f.appointment.zone), slides, createdAt: created(f) } }
@@ -591,7 +597,7 @@ export function bookletInput(f: MeetingKitFacts, brand: ClientPdfBrand, src: Sel
     const rows = Array.isArray(f.presentation.net_sheet) ? (f.presentation.net_sheet as Array<Record<string, any>>) : []
     chapters.push({ heading: "From our meeting: pricing", body: [
       `The approved presentation's range: ${formatArtifactMoney(num(f.presentation.cma_low_value))} to ${formatArtifactMoney(num(f.presentation.cma_high_value))}, target ${formatArtifactMoney(num(f.presentation.cma_mid_value))}.`,
-      ...rows.map((r) => `${PRICE_POINT_LABEL[String(r.pricePoint)] ?? "Option"}: list ${formatArtifactMoney(num(r.listPrice))}, estimated net ${formatArtifactMoney(num(r.estimatedSellerProceeds))} before mortgage payoff and prorations (commission ${netSheetCommissionLabel(r).label}).`),
+      ...rows.map((r) => typeof r.proceedsLabel === "string" && r.proceedsLabel.trim() ? `${PRICE_POINT_LABEL[String(r.pricePoint)] ?? "Option"}: list ${formatArtifactMoney(num(r.listPrice))}; ${r.proceedsLabel}: ${formatArtifactMoney(num(r.estimatedSellerProceeds))} (commission: ${netSheetCommissionLabel(r).label}).` : `${PRICE_POINT_LABEL[String(r.pricePoint)] ?? "Option"}: list ${formatArtifactMoney(num(r.listPrice))}, estimated net ${formatArtifactMoney(num(r.estimatedSellerProceeds))} before mortgage payoff and prorations (commission ${netSheetCommissionLabel(r).label}).`),
     ].join("\n\n") })
     pricing = true
   }

@@ -35,6 +35,12 @@ export interface CitedRateSource {
   caveats: string
   /** Who customarily pays is set by contract and local custom — never assumed. */
   payerNote?: string
+  /** WAVE 158 (lane 158F): the date the rate took EFFECT, as the primary source states it. null = the source read on `retrievedOn`
+   *  did not state one and none is invented here — `confirm` then carries the question to counsel / the owner. */
+  effectiveDate: string | null
+  /** WAVE 158 (lane 158F, owner ruling W158-12): a statute figure is applied as a SOURCED estimate; the model never certifies it.
+   *  Every row is held for counsel / the owner to confirm before it is relied on in production. */
+  confirm: "counsel_owner_to_confirm"
 }
 
 export const CITED_RATE_SOURCES: readonly CitedRateSource[] = Object.freeze([
@@ -49,6 +55,8 @@ export const CITED_RATE_SOURCES: readonly CitedRateSource[] = Object.freeze([
     retrievedOn: "2026-11-25",
     caveats: "Statewide rate. Miami-Dade County applies a different rate to single-family residences plus a surtax on other property (§ 201.02(1)(b)); that county is not modeled — enter the amount. Consideration includes mortgages assumed.",
     payerNote: "Who pays is set by your contract and local custom.",
+    effectiveDate: null,
+    confirm: "counsel_owner_to_confirm",
   },
   {
     key: "us_ca_county_documentary_transfer",
@@ -61,6 +69,8 @@ export const CITED_RATE_SOURCES: readonly CitedRateSource[] = Object.freeze([
     retrievedOn: "2026-11-25",
     caveats: "County rate only, on consideration exclusive of liens remaining on the property. Many cities levy their own transfer tax on top (§ 11911(b) and charter cities); that is not included — add it as another cost.",
     payerNote: "Who pays is set by your contract and local custom.",
+    effectiveDate: null,
+    confirm: "counsel_owner_to_confirm",
   },
   {
     key: "us_ny_state_real_estate_transfer",
@@ -73,6 +83,8 @@ export const CITED_RATE_SOURCES: readonly CitedRateSource[] = Object.freeze([
     retrievedOn: "2026-11-25",
     caveats: "State base rate only. The additional rate in cities of one million or more above the § 1402(a)(2) thresholds, the buyer's additional tax on residences of $1 million or more (§ 1402-a), and New York City's own transfer tax are not included — enter them as other costs.",
     payerNote: "Who pays is set by your contract and local custom.",
+    effectiveDate: null,
+    confirm: "counsel_owner_to_confirm",
   },
   {
     key: "us_irc_1031_a_3",
@@ -84,6 +96,8 @@ export const CITED_RATE_SOURCES: readonly CitedRateSource[] = Object.freeze([
     url: "https://www.law.cornell.edu/uscode/text/26/1031",
     retrievedOn: "2026-11-25",
     caveats: "Educational timeline only. Whether a particular sale qualifies, and how the periods apply to it, is a legal and tax question for a qualified intermediary and a tax adviser.",
+    effectiveDate: null,
+    confirm: "counsel_owner_to_confirm",
   },
 ])
 

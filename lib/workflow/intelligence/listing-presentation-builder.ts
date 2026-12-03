@@ -27,6 +27,7 @@ import { runAiCma } from "@/lib/cma/ai-cma-orchestrator"
 import { getStateForms } from "@/lib/state-forms/registry"
 import { generateListingDescriptions, DEFAULT_LISTING_DESCRIPTION_STYLE, type ListingDescriptionStyle } from "@/lib/listings/listing-description-core"
 import { resolveAgentIdInBrokerage } from "@/lib/kernel/agent-identity"
+import { buildSellerNetOptions, resolveSellerCommissionTerm, type SellerCommissionTerm, type SellerNetOption, type SellerNetOptionsInput, type SettlementFigure } from "@/lib/offers/net-sheet-calc"
 
 /**
  * THE DECK'S DESCRIPTION STYLE IS THE AGENT'S PICK (owner, wave 87: "listing
@@ -47,8 +48,11 @@ function deckDescriptionStyle(picked: ListingDescriptionStyle | null | undefined
 export interface NetSheetRow {
   pricePoint:        "conservative" | "target" | "aspirational"
   listPrice:         number
-  estimatedCommission: number
-  estimatedClosingCosts: number
+  /** WAVE 158 (158F): null = NOT PROVIDED (never 0). */
+  estimatedCommission: number | null
+  /** WAVE 158 (158F): the sum of the PROVIDED closing lines; null = none provided (never 0). See closingCostsComplete. */
+  estimatedClosingCosts: number | null
+  /** WAVE 158 (158F): proceeds BEFORE every input not provided — always printed with proceedsLabel. */
   estimatedSellerProceeds: number
   breakdown: {
     transferTax?:    number
@@ -57,11 +61,19 @@ export interface NetSheetRow {
     miscFees?:       number
   }
   /** WAVE 157 (D02): where the commission figure came from — never a product default. Absent on rows stored before wave 157. */
-  commissionBasis?:  "brokerage_agreement" | "scenario_input" | "not_on_file" | "unreadable"
+  commissionBasis?:  "signed_agreement" | "scenario_not_agreed" | "not_on_file" | "brokerage_agreement" | "scenario_input" | "unreadable"
   /** The sentence to print beside the commission line (NET_SHEET_COMMISSION_LABEL / the brokerage term's own label). */
   commissionLabel?:  string
   /** true when estimatedCommission is 0 because no commission was priced — the totals EXCLUDE commission. */
   totalsExcludeCommission?: boolean
+  /** WAVE 158 (158F): true only when every closing line was provided. */
+  closingCostsComplete?: boolean
+  /** WAVE 158 (158F): the qualifier that travels with estimatedSellerProceeds ("Estimated proceeds BEFORE …"). */
+  proceedsLabel?: string
+  proceedsPartial?: boolean
+  /** WAVE 158 (158F): the typed option (lib/offers/net-sheet-calc.ts SellerNetOption) — what a renderer prints from. */
+  option?: SellerNetOption
+  requiredInputs?: string[]
 }
 
 export interface MarketingPlan {
@@ -96,8 +108,10 @@ export interface ListingPresentationInput {
   listingId?:      string | null
   propertyAddress: string
   state:           string                                    // 2-letter
-  /** WAVE 157 (D02): a listing commission % a PERSON entered as a scenario — used only when no commission term is on file. */
+  /** WAVE 158 (158F): a listing commission % a PERSON typed — printed only as that person's example, never as an agreed rate. */
   listingCommissionPct?: number | null
+  /** Who typed listingCommissionPct (display name) — printed with the example. Unknown → "your agent". */
+  listingCommissionEnteredBy?: string | null
   city?:           string | null
   zip?:            string | null
   // Optional pre-known property fields — passed through to CMA
@@ -179,81 +193,69 @@ export interface ListingPresentationResult {
 
 // ─── Net sheet calculator ──────────────────────────────────────────────────
 
-const STATE_TRANSFER_TAX_RATE: Record<string, number> = {
-  CA: 0.0011, FL: 0.007, NY: 0.004, TX: 0,
-  // Most states fall in 0-0.5%; default 0.0025
+// TOMBSTONE (wave 158, lane 158F, directive 158F / W157 §9 #4): `STATE_TRANSFER_TAX_RATE` (CA 0.11% / FL 0.7% / NY 0.4% / TX 0) with a
+// 0.25% fallback for every other state, and `titleFees = 1500`, `escrowFees = 800`, `miscFees = 500`, stood here — figures nobody
+// sourced, printed to sellers as closing costs. The three price points were `mid × 0.92 / × 1.0 / × 1.08`, a ±8% band that
+// contradicted the CMA's own range on the same printed pack. SURVIVOR: lib/offers/net-sheet-calc.ts buildSellerNetOptions — the
+// CMA's own low / mid / high; a statute row of lib/calculators/rate-sources.ts (citation, retrieval date, counsel/owner to confirm)
+// or a document / dated quote; otherwise "not provided" with what to ask for.
+//
+// TOMBSTONE (wave 158, lane 158F, owner ruling 2026-12-03 "commission rate should only be for an example"): resolveNetSheetCommission
+// read the BROKERAGE's default commission structure (lib/calculators/agreed-commission.ts agreedCommissionOnFile) and priced the
+// seller's sheet with it as "brokerage_agreement". A house structure is not a signed agreement on THIS deal — and a pre-listing
+// presentation has no listing agreement yet. SURVIVOR: resolveSellerCommissionTerm — only a figure a person typed, printed as the
+// example that person entered (`scenario_not_agreed`), else `not_provided`.
+
+/** The commission the presentation's net sheet may use (net-sheet-calc's one type). */
+export type NetSheetCommission = SellerCommissionTerm
+
+/** Resolve the commission the presentation's net sheet may use: an example a PERSON typed, else not provided. Never a default rate. */
+export function resolveNetSheetCommission(enteredPct: number | null | undefined, enteredBy?: string | null): NetSheetCommission {
+  return resolveSellerCommissionTerm({ signed: null, enteredPct: typeof enteredPct === "number" ? enteredPct : null, enteredBy: enteredBy ?? null })
 }
+
+/** The CMA's own range — the ONLY source of the three option prices. */
+export interface NetSheetPriceRange { low: number; mid: number; high: number }
 
 /**
- * WAVE 157 (lane 157R.1, owner ruling D02 — "amounts from verified contractual terms or labeled scenario inputs; never
- * fabricate rates"). TOMBSTONE: `const commission = 0.06 // 6% total` stood here — the one place the product itself supplied a
- * commission rate. SURVIVOR rule (the same one the internal net sheet uses, lib/calculators/artifact.ts agreedCommissionOnFile):
- *   · a commission term ON FILE wins (commissionBasis "brokerage_agreement");
- *   · with none on file, ONLY a figure a person entered prices it (commissionBasis "scenario_input", labelled);
- *   · otherwise the commission line is NOT priced: commissionBasis "not_on_file" (or "unreadable" when the term could not be
- *     read — refused, never treated as none), estimatedCommission 0, and the row SAYS its totals exclude commission.
+ * The three options, from the ONE calculator. Each stored row keeps the legacy fields existing readers print — with a missing figure
+ * stored as null, never 0 — and carries the typed option (`option`) every renderer should print from.
  */
-export type NetSheetCommission =
-  | { basis: "brokerage_agreement" | "scenario_input"; ratePct: number; label: string }
-  | { basis: "not_on_file" | "unreadable"; ratePct: null; label: string }
-
-/** The exact label wording each basis carries (157M.2's printed kit reads `commissionLabel` from the stored rows). */
-export const NET_SHEET_COMMISSION_LABEL = {
-  scenario_input: (pct: number) => `${pct}% — scenario input entered by the agent, not a contractual term`,
-  not_on_file: "Commission not on file — the totals below exclude commission",
-  unreadable: "Commission terms could not be read — not priced; the totals below exclude commission",
-} as const
-
-/** Resolve the commission the presentation's net sheet may use. Never a default rate. */
-export async function resolveNetSheetCommission(
-  brokerageId: string | null | undefined,
-  enteredPct: number | null | undefined,
-  read?: (brokerageId: string) => Promise<{ listingRatePct: number | null; flatAmount: number | null; label: string } | null>,
-): Promise<NetSheetCommission> {
-  let onFile: { listingRatePct: number | null; label: string } | null = null
-  if (brokerageId) {
-    try {
-      const reader = read ?? (async (b: string) => (await import("@/lib/calculators/agreed-commission")).agreedCommissionOnFile(b))
-      onFile = await reader(brokerageId)
-    } catch (e) {
-      console.error(`[listing-presentation] commission terms unreadable for ${brokerageId}: ${(e as Error)?.message ?? e}`)
-      return { basis: "unreadable", ratePct: null, label: NET_SHEET_COMMISSION_LABEL.unreadable }
-    }
-  }
-  if (onFile && typeof onFile.listingRatePct === "number" && onFile.listingRatePct >= 0) return { basis: "brokerage_agreement", ratePct: onFile.listingRatePct, label: onFile.label }
-  if (typeof enteredPct === "number" && Number.isFinite(enteredPct) && enteredPct >= 0 && enteredPct <= 100) return { basis: "scenario_input", ratePct: enteredPct, label: NET_SHEET_COMMISSION_LABEL.scenario_input(enteredPct) }
-  return { basis: "not_on_file", ratePct: null, label: NET_SHEET_COMMISSION_LABEL.not_on_file }
-}
-
-export function computeNetSheet(midValue: number, state: string, commissionTerm: NetSheetCommission): NetSheetRow[] {
-  const transferRate = STATE_TRANSFER_TAX_RATE[state] ?? 0.0025
-  const commission = commissionTerm.ratePct === null ? null : commissionTerm.ratePct / 100
-  const titleFees = 1500
-  const escrowFees = 800
-  const miscFees = 500
-
-  const points: Array<{ pp: NetSheetRow["pricePoint"]; multiplier: number }> = [
-    { pp: "conservative", multiplier: 0.92 },
-    { pp: "target",       multiplier: 1.0  },
-    { pp: "aspirational", multiplier: 1.08 },
-  ]
-
-  return points.map(({ pp, multiplier }) => {
-    const listPrice = Math.round(midValue * multiplier)
-    const estimatedCommission = commission === null ? 0 : Math.round(listPrice * commission)
-    const transferTax = Math.round(listPrice * transferRate)
-    const estimatedClosingCosts = transferTax + titleFees + escrowFees + miscFees
-    const estimatedSellerProceeds = listPrice - estimatedCommission - estimatedClosingCosts
+export function computeNetSheet(
+  range: NetSheetPriceRange,
+  state: string,
+  commissionTerm: NetSheetCommission,
+  opts: { county?: string | null; known?: SellerNetOptionsInput["known"] } = {},
+): NetSheetRow[] {
+  const set = buildSellerNetOptions({
+    prices: [
+      { pricePoint: "conservative", price: range.low, source: "the CMA's low value" },
+      { pricePoint: "target", price: range.mid, source: "the CMA's target value" },
+      { pricePoint: "aspirational", price: range.high, source: "the CMA's high value" },
+    ],
+    state, county: opts.county ?? null, commission: commissionTerm, known: opts.known,
+  })
+  return set.options.map((o) => {
+    const fig = (k: string) => o.lines.find((l) => l.key === k)?.figure
+    const commission = fig("commission")
+    const closingKeys = ["transferTax", "ownerTitle", "settlementFee", "recording"]
+    const closingProvided = closingKeys.map(fig).filter((f): f is Extract<SettlementFigure, { status: "provided" }> => f?.status === "provided")
+    const tt = fig("transferTax")
     return {
-      pricePoint: pp,
-      listPrice,
-      estimatedCommission,
-      estimatedClosingCosts,
-      estimatedSellerProceeds,
-      breakdown: { transferTax, titleFees, escrowFees, miscFees },
-      commissionBasis: commissionTerm.basis,
+      pricePoint: o.pricePoint,
+      listPrice: o.price,
+      estimatedCommission: commission?.status === "provided" ? commission.amount : null,
+      estimatedClosingCosts: closingProvided.length ? Math.round(closingProvided.reduce((a, f) => a + f.amount, 0) * 100) / 100 : null,
+      estimatedSellerProceeds: o.proceedsBeforeMissing,
+      breakdown: tt?.status === "provided" ? { transferTax: tt.amount } : {},
+      commissionBasis: commissionTerm.basis === "not_provided" ? "not_on_file" : commissionTerm.basis,
       commissionLabel: commissionTerm.label,
-      totalsExcludeCommission: commission === null,
+      totalsExcludeCommission: commissionTerm.basis === "not_provided",
+      closingCostsComplete: closingProvided.length === closingKeys.length,
+      proceedsLabel: o.proceedsLabel,
+      proceedsPartial: o.partial,
+      option: o,
+      requiredInputs: set.requiredInputs,
     }
   })
 }
@@ -546,8 +548,8 @@ export async function buildListingPresentation(
       : cma.aiNarrative
 
     // 2. Net sheet
-    //    WAVE 157 (D02): the commission is the term on file, else a person-entered scenario figure, else NOT priced — never 6%.
-    const netSheet = computeNetSheet(cma.estimatedValueMid, input.state, await resolveNetSheetCommission(input.brokerageId, input.listingCommissionPct ?? null))
+    //    WAVE 158 (158F): the CMA's own low / mid / high; the commission only as an example a person typed; no invented closing cost.
+    const netSheet = computeNetSheet({ low: cma.estimatedValueLow, mid: cma.estimatedValueMid, high: cma.estimatedValueHigh }, input.state, resolveNetSheetCommission(input.listingCommissionPct ?? null, input.listingCommissionEnteredBy ?? "your agent"))
 
     // 3. Marketing plan
     const marketingPlan = await buildMarketingPlan({
@@ -755,6 +757,7 @@ export async function buildListingPresentation(
           listPrice: r.listPrice,
           proceeds: r.estimatedSellerProceeds,
         })),
+        netSheetCaption: netSheet[0]?.proceedsLabel ?? null,
       }, brand, dateLabel)
       const produced = await produceClientDocument(svc, {
         brokerageId: input.brokerageId,
