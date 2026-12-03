@@ -44,8 +44,9 @@ export type PrivacyNoticeResolution =
   | { state: "pending"; label: typeof PRIVACY_NOTICE_PENDING_LABEL; reason: string }
   | { state: "unreadable"; error: string }
 
-/** The ONE approved, active privacy notice version — or PENDING. A draft-bannered or unhashed row is never "active". */
-async function resolveActivePrivacyNotice(svc: Svc): Promise<PrivacyNoticeResolution> {
+/** The ONE approved, active privacy notice version — or PENDING. A draft-bannered or unhashed row is never "active".
+ *  Exported (wave 158, 158J) for the public page every consent component links (app/privacy/request/page.tsx #notice). */
+export async function resolveActivePrivacyNotice(svc: Svc): Promise<PrivacyNoticeResolution> {
   const { data, error } = await svc.from("platform_contract_templates")
     .select("id, name, version, version_label, content_sha256, approval_status, is_active, body_text")
     .eq("contract_type", PRIVACY_NOTICE_CONTRACT_TYPE).eq("is_active", true).eq("approval_status", "approved")

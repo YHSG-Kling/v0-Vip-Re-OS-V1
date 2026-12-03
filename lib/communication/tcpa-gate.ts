@@ -113,6 +113,13 @@ export interface TCPAGateInput {
    *  bypass marketing consent (e.g. an in-progress transaction confirmation
    *  to an existing client). DNC and quiet hours STILL apply. */
   transactional?: boolean
+  /** Wave 158 (158J): the send says it is PROMOTIONAL ('campaign') — the recorded consent must then cover a marketing purpose
+   *  (lib/kernel/compliance/require-contact-consent.ts decidePromotionalContact). Any other value, or none, runs the revocation
+   *  half only: a withdrawal stops every non-transactional text or call whatever its purpose. */
+  channelPurpose?: string | null
+  /** Wave 158 (158J): this call speaks in an AI or cloned voice — an "artificial voice" call (FCC 24-17). Set by the AI outbound
+   *  call stack (lib/voice/outbound-call-gates.ts); the consent must name an artificial or prerecorded voice. */
+  artificialVoice?: boolean
 }
 
 export interface TCPAGateResult {
@@ -149,6 +156,10 @@ export async function enforceTCPACompliance(input: TCPAGateInput): Promise<TCPAG
     }
   }
 
+  // The consent readback the ALLOWED log row carries (wave 158, 158J): which consent row, which wording version, which privacy
+  // notice version the send rested on — "we have proof every message passed compliance" now names WHAT it passed on.
+  let consentReadback: Record<string, unknown> = {}
+
   // 1. Look up contact compliance state (when contactId provided — most paths have it)
   if (input.contactId) {
     const svc = createServiceClient()
@@ -166,7 +177,7 @@ export async function enforceTCPACompliance(input: TCPAGateInput): Promise<TCPAG
     // The caller supplied the id; a missing row is a data fault, not consent.
     const { data: contact, error: contactError } = await svc
       .from("contacts")
-      .select("dnc_status, tcpa_consent, tcpa_consent_date, sms_opt_out, phone_status, phone_validated_at, email_opt_out, dnc_verified_at")
+      .select("brokerage_id, dnc_status, tcpa_consent, tcpa_consent_date, sms_opt_out, phone_status, phone_validated_at, email_opt_out, dnc_verified_at")
       .eq("id", input.contactId)
       .maybeSingle()
 
@@ -194,6 +205,13 @@ export async function enforceTCPACompliance(input: TCPAGateInput): Promise<TCPAG
         message: "No contact record found for the id supplied, so there is no consent on file — nothing was sent.",
         logEntryId: log,
       }
+    }
+    // WAVE 158 (158J) — THE CONTACT'S OWN TENANT. The read above is by id; a caller naming another tenant's contact used to be
+    // judged on that contact's flags. A mismatch is refused — one tenant's send never rides another tenant's consent.
+    const contactTenant = (contact as { brokerage_id?: string | null }).brokerage_id ?? null
+    if (input.brokerageId && contactTenant && contactTenant !== input.brokerageId) {
+      const log = await writeLog(input, "blocked", "other", { reason: "contact_in_another_tenant", contact_id: input.contactId })
+      return { allowed: false, blockReason: "other", message: "That contact belongs to another brokerage — nothing was sent.", logEntryId: log }
     }
 
     {
@@ -268,6 +286,27 @@ export async function enforceTCPACompliance(input: TCPAGateInput): Promise<TCPAG
         const log = await writeLog(input, "blocked", "no_consent", { tcpa_consent: false })
         return { allowed: false, blockReason: "no_consent", message: "No TCPA express written consent on file", logEntryId: log }
       }
+      // WAVE 158 (158J, Wave 157 open item #8) — THE RECORD AND THE PRIVACY ACCEPTANCE. The flag above is one boolean any phone
+      // grant sets; the consent ledger and privacy_acceptances say more. A withdrawal of consent to texts and calls (privacy
+      // `tcpa_consent` revoked), a global opt-out, a withdrawn consent row, an AI voice the consent does not cover, or — for a send
+      // that says it is promotional — a consent that does not cover marketing, stops the send here, for every caller of this gate.
+      // An unreadable record refuses. Transactional (recipient-initiated) sends keep their own contract, as before.
+      if (!input.transactional) {
+        const tenant = input.brokerageId ?? contactTenant
+        const { readPromotionalContactDecision } = await import("@/lib/kernel/compliance/require-contact-consent")
+        const decision = tenant
+          ? await readPromotionalContactDecision(svc, {
+              brokerageId: tenant, contactId: input.contactId, channel: input.channel === "call" ? "voice" : "sms",
+              promotional: input.channelPurpose === "campaign", artificialVoice: input.artificialVoice === true && input.channel === "call",
+            })
+          : null
+        if (!decision || !decision.allowed) {
+          const reason: TCPABlockReason = !decision || decision.basis === "unreadable" ? "other" : decision.basis === "purpose_not_covered" || decision.basis === "artificial_voice_not_consented" ? "no_consent" : "opted_out"
+          const log = await writeLog(input, "blocked", reason, { reason: decision?.basis ?? "no_tenant", consent_decision: decision ?? null })
+          return { allowed: false, blockReason: reason, message: decision ? `Not sent: ${decision.reason}` : "The contact has no tenant on record, so its consent cannot be read — nothing was sent.", logEntryId: log }
+        }
+        consentReadback = { consent_decision: { basis: decision.basis, consent_event_id: decision.consentEventId, consent_text_version: decision.consentTextVersion, consent_text_hash: decision.consentTextHash, privacy: decision.privacy } }
+      }
       // Phone-status guard
       if (contact.phone_status === "invalid") {
         const log = await writeLog(input, "blocked", "phone_invalid", { phone_status: "invalid" })
@@ -313,7 +352,7 @@ export async function enforceTCPACompliance(input: TCPAGateInput): Promise<TCPAG
   // 3. Allowed — log success too (for inventory + plaintiff defense
   //    "we have proof every message passed compliance")
   const state  = stateFromPhone(input.phone)
-  const logId  = await writeLog(input, "allowed", null, {}, state, qh.recipientLocalHour)
+  const logId  = await writeLog(input, "allowed", null, consentReadback, state, qh.recipientLocalHour)
   return {
     allowed:            true,
     recipientState:     state,
