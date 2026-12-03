@@ -76,6 +76,8 @@ const STUBS: Record<string, string> = {
   "./respond-to-counter": "export const respondToCounter = async (p) => { globalThis.__143A.counterResponses.push(p); return { success: true } }",
   "@/lib/inbound-mail/resolve-user-provider": "export const resolveInboundEmailProviderForUser = async () => globalThis.__143A.inboundProvider",
   "@/lib/buyer-offer": "export const syncOfferStatus = async () => ({ success: true }); export const checkCompliancePassed = async () => ({ passed: true })",
+  // Wave 158 (lane 158P): the action imports the defining module, not the barrel — same stub, new specifier.
+  "@/lib/buyer-offer/status-sync": "export const syncOfferStatus = async () => ({ success: true })",
 }
 registerHooks({
   resolve(spec: string, ctx: any, next: any) {
