@@ -313,11 +313,14 @@ export {
 } from "../lib/platform/go-live-readiness"
 import { NOT_LIVE_MARKERS as NOT_LIVE } from "../lib/platform/go-live-readiness"
 
-/** The CURRENT owner sheet (wave 157, lane 157L — it carries forward everything still open from WAVE156-OWNER-ACTION-SHEET.md,
- *  which stays as the dated wave-156 record). Its R6 / MANUAL-E2E status lines and its release-state table are what the
- *  release rules read. */
-export const OWNER_ACTION_SHEET = "docs/operations/WAVE157-OWNER-ACTION-SHEET.md"
+/** The CURRENT owner sheet (wave 158, lane 158N — it carries forward everything still open from WAVE157-OWNER-ACTION-SHEET.md,
+ *  which stays as the dated wave-157 record, as WAVE156-… stays the wave-156 one). Its R6 / MANUAL-E2E status lines and its
+ *  release-state table are what the release rules read: the CODE GREEN row that COUNTS is this sheet's, never an older one's. */
+export const OWNER_ACTION_SHEET = "docs/operations/WAVE158-OWNER-ACTION-SHEET.md"
+export const OWNER_ACTION_SHEET_157 = "docs/operations/WAVE157-OWNER-ACTION-SHEET.md"
 export const OWNER_ACTION_SHEET_156 = "docs/operations/WAVE156-OWNER-ACTION-SHEET.md"
+/** The dated records an older wave left. Each stays in the repository; its CODE GREEN row is SUPERSEDED (see supersededRowHonest). */
+export const SUPERSEDED_OWNER_SHEETS: readonly string[] = Object.freeze([OWNER_ACTION_SHEET_157, OWNER_ACTION_SHEET_156])
 export const P0_PACKET_155 = "docs/operations/WAVE155-P0-OWNER-ACTION-PACKET.md"
 
 /** PURE — a packet / sheet status line `- <ID> status: RESOLVED <YYYY-MM-DD> — <read-back>`; HELD / OPEN / undated / no
@@ -346,9 +349,19 @@ export function r6AppliedLive(sheet: string): boolean {
 // integrator fetches the JSON (read-only GETs) and hands it in; the guard drives the rules with that shape.
 // ═════════════════════════════════════════════════════════════════════════════
 
-/** The files a CODE GREEN row may change after the commit it certifies: the ledger and the owner sheets the row is WRITTEN
- *  in. Anything else changed since → the row certifies an OLDER tree. */
-const CODE_GREEN_EXEMPT: readonly string[] = Object.freeze([...EVIDENCE_EXEMPT, OWNER_ACTION_SHEET, OWNER_ACTION_SHEET_156])
+/** The files a CODE GREEN row may change after the commit it certifies: the ledger, the CURRENT owner sheet the row is WRITTEN
+ *  in, and the superseded sheets (so their rows can be marked superseded in the same sheet-only commit). Anything else changed
+ *  since → the row certifies an OLDER tree. Wave 158 (lane 158N): the current sheet moved to WAVE158-…; the list is built
+ *  from the two constants above, so a later wave that moves the sheet moves the exemption with it. */
+export const CODE_GREEN_EXEMPT: readonly string[] = Object.freeze([...EVIDENCE_EXEMPT, OWNER_ACTION_SHEET, ...SUPERSEDED_OWNER_SHEETS])
+/**
+ * PURE (wave 158, lane 158N) — a SUPERSEDED sheet's CODE GREEN row is honest only when it no longer reads MET and says it is
+ * superseded (or pending). A row left reading MET for a commit that is no longer the head would be an old SHA's green
+ * standing beside the current row; the freshness rule refuses it already, and this rule refuses the WORDS too.
+ */
+export function supersededRowHonest(row: { status: string; evidence: string } | undefined): boolean {
+  return !!row && row.status !== "MET" && /\b(superseded|pending)\b/i.test(row.evidence)
+}
 /** The freshness reader CODE GREEN needs (lib/platform/go-live-readiness.ts ReleaseStateContext.codeShaFresh). */
 export const codeShaFreshness = (root: string) => {
   const memo = new Map<string, Freshness>()

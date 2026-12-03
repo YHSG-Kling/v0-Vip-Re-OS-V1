@@ -353,7 +353,7 @@ export async function runGoLiveReadiness(svc: any): Promise<GoLiveReadiness> {
 //   PUBLIC RELEASE AUTHORIZED  the owner says go, after every other state is met and every blocker is cleared
 //
 // Readers: this board (configNote), scripts/release-rules.ts (re-exports these for test:release-blockers §H), and
-// docs/operations/WAVE157-OWNER-ACTION-SHEET.md (the current sheet; WAVE156-… is the dated wave-156 record), whose release-state table parseReleaseStateTable reads. Pure; no I/O.
+// docs/operations/WAVE158-OWNER-ACTION-SHEET.md (the current sheet; WAVE157-… and WAVE156-… are the dated records of their waves), whose release-state table parseReleaseStateTable reads. Pure; no I/O.
 // ═════════════════════════════════════════════════════════════════════════════
 
 export type ReleaseStateKey = "CODE GREEN" | "SECURITY READBACK GREEN" | "LEGAL/LICENSING READY" | "PREVIEW LIVE VERIFIED" | "PUBLIC RELEASE AUTHORIZED"
@@ -505,5 +505,5 @@ export function releaseClaimAllowed(text: string, publicReleaseAuthorized: boole
 /** PURE — the go-live board's one-line summary. Configuration only: it names the release states it is NOT. */
 export function configurationNote(ready: number, total: number): string {
   const all = total > 0 && ready === total
-  return `${ready}/${total} required configuration domains answer${all ? "" : " (gaps listed below)"}. Configuration is not a release state: ${RELEASE_STATES.map((s) => s.key).join(" · ")} are judged separately (test:release-blockers §H; docs/operations/WAVE157-OWNER-ACTION-SHEET.md).`
+  return `${ready}/${total} required configuration domains answer${all ? "" : " (gaps listed below)"}. Configuration is not a release state: ${RELEASE_STATES.map((s) => s.key).join(" · ")} are judged separately (test:release-blockers §H; docs/operations/WAVE158-OWNER-ACTION-SHEET.md).`
 }
