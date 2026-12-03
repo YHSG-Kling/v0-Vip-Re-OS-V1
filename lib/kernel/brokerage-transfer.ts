@@ -1642,6 +1642,32 @@ async function executeDealMobility(svc: any, c: DealMobilityCaseRow, g: { facts:
         else tasksCopied = (made ?? []).length
       }
     }
+    // (3b) THE CONTRACT AS WRITTEN (T46): the new case must be amendable in its own brokerage, and lib/offers/governing-terms.ts
+    //      governingContractTerms reads a contract from the case's OWN offers chain (an executed offer / counter row). The governing
+    //      executed row of the original is carried AS WRITTEN — its terms and its signature stamps, never a party id of the former
+    //      brokerage (every *_id column is dropped: its contact, listing, envelope and document stay there) — as the new case's root
+    //      offer, with where it came from in metadata. Done AFTER the archive, so a failure here is said (warning + a task for a
+    //      person to file the executed contract), never a second rollback.
+    let carriedOfferId: string | null = null
+    {
+      const { governingContractTerms } = await import("@/lib/offers/governing-terms")
+      const gov = await governingContractTerms(svc, c.source_brokerage_id, { transactionId: c.source_transaction_id })
+      const govOfferId = gov.ok ? gov.governing.governingVersion?.offerId ?? null : null
+      if (!gov.ok) warnings.push(`the contract's governing terms could not be read (${gov.reason}) — file the executed contract on the new case`)
+      else if (govOfferId) {
+        const { data: o, error: oErr } = await svc.from("offers").select("*").eq("id", govOfferId).eq("brokerage_id", c.source_brokerage_id).maybeSingle()
+        if (oErr || !o) warnings.push(`the executed offer could not be read (${oErr?.message ?? "no row"}) — file the executed contract on the new case`)
+        else {
+          const carry: Record<string, unknown> = {}
+          for (const [k, v] of Object.entries(o as Record<string, unknown>)) if (!k.endsWith("_id") && k !== "id" && k !== "created_at" && k !== "updated_at") carry[k] = v
+          const meta = (o as { metadata?: Record<string, unknown> | null }).metadata ?? {}
+          Object.assign(carry, { brokerage_id: c.target_brokerage_id, agent_id: targetAgentId, transaction_id: newId, parent_offer_id: null, metadata: { ...meta, carried_from: { brokerage_id: c.source_brokerage_id, offer_id: govOfferId, deal_mobility_case_id: c.id } }, created_at: at, updated_at: at })
+          const { data: made, error: mErr } = await svc.from("offers").insert(carry).select("id")
+          if (mErr || !(made ?? []).length) warnings.push(`the executed contract could not be carried (${mErr?.message ?? "no row"}) — file it on the new case`)
+          else carriedOfferId = String((made as Array<{ id: string }>)[0].id)
+        }
+      }
+    }
     // (4) NOTICES through the existing dispatch, each with its receipt. A settlement party on file is never contacted
     //     automatically (no recorded permission) — a task for a person in the destination says so.
     const notices: Record<string, unknown> = { at }
@@ -1652,7 +1678,7 @@ async function executeDealMobility(svc: any, c: DealMobilityCaseRow, g: { facts:
       const { data: task, error: taskErr } = await svc.from("tasks").insert({ brokerage_id: c.target_brokerage_id, transaction_id: newId, assigned_to_agent_id: targetAgentId, title: "Tell the title company / closing attorney about the change of brokerage", description: "There is no recorded permission to contact the settlement party automatically. Confirm with them, in writing, which brokerage now represents your client.", priority: "high", status: "pending", source: "deal_mobility", auto_generated: true, created_at: at, updated_at: at }).select("id")
       notices.settlement_party_task = taskErr ? `refused: ${taskErr.message}` : ((task ?? []) as Array<{ id: string }>)[0]?.id ?? null
     }
-    const lineage = { source_transaction_id: c.source_transaction_id, target_transaction_id: newId, source_brokerage_id: c.source_brokerage_id, target_brokerage_id: c.target_brokerage_id, decision: dec.decision, executed_by_user_id: actor.userId, at, tasks_copied: tasksCopied, warnings }
+    const lineage = { source_transaction_id: c.source_transaction_id, target_transaction_id: newId, source_brokerage_id: c.source_brokerage_id, target_brokerage_id: c.target_brokerage_id, decision: dec.decision, executed_by_user_id: actor.userId, at, tasks_copied: tasksCopied, carried_offer_id: carriedOfferId, warnings }
     const { data: done, error: doneErr } = await svc.from(MOBILITY_TABLE).update({ status: "executed", decision: dec.decision, target_transaction_id: newId, lineage, reasons: dec.reasons, referrals: dec.referrals, notices, executed_at: at, updated_at: at }).eq("id", c.id).in("status", ["open", "held"]).select("*")
     if (doneErr || (done ?? []).length !== 1) return { ok: false as const, error: `The deal moved (new case ${newId}) but the case record was not updated: ${doneErr?.message ?? "matched no row"} — support must record the lineage.` }
     return { ok: true as const, case: (done as DealMobilityCaseRow[])[0], decision: dec }

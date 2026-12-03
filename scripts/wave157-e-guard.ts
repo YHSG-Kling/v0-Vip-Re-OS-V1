@@ -794,6 +794,12 @@ async function main() {
     const noBack = await putBackRun(true)
     check("157X1 NEGATIVE · the put-back itself REFUSED: the result says the seat is in NO account and to contact support (was: the refusal was dropped and only 'could not be created' was said)",
       noBack.r?.ok === false && noBack.r.code === "tenant_refused" && /the seat was not returned to the former brokerage \(permission denied/.test(String(noBack.r.error)) && /contact support/.test(String(noBack.r.error)) && T("users").find((x) => x.id === A(1))?.brokerage_id === null, noBack.r ?? noBack.threw)
+    // W157 §9 #14 (wave 158, lane 158A): the stranded seat is a NAMED state on the offer, and the payer's admins are told.
+    const stranded = offerFor(B1, A(1))?.holds?.reconcile
+    check("W158 #14 NEGATIVE · the unplaced seat is RECORDED: holds.reconcile.state = seat_unplaced_reconcile_required with what failed, and the payer's admins were belled (finance_manager touch)",
+      stranded?.state === "seat_unplaced_reconcile_required" && /could not be created/.test(String(stranded?.failure)) && /not returned/.test(String(stranded?.problems)) && /recorded as "seat unplaced, reconcile required"; 1 former-brokerage admin\(s\)/.test(String(noBack.r?.error)),{ stranded, error: noBack.r?.error })
+    await putBackRun(false)
+    check("W158 #14 POSITIVE CONTROL · when the seat IS put back, no reconcile state is written", !offerFor(B1, A(1))?.holds?.reconcile)
   }
 
   console.log(`\n${passed} passed, ${failed} failed`)
