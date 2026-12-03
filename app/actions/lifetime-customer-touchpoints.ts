@@ -67,19 +67,38 @@ export async function sendAnniversaryMessage(contactId: string, yearsAgo: number
     return { success: false, error: "Contact has no email address for anniversary message" }
   }
 
-  // Brand-voiced via the AI gateway (them-first, Fair-Housing redrafted), with the canned line as the
-  // deterministic FALLBACK floor — the app's rule: client-facing copy is AI-generated in the agent's
-  // voice, never a hardcoded script; the floor only ships if the gateway is down.
+  // WAVE 158 (lane 158I, T39 — owner: "never a hardcoded empty greeting"): the anniversary is the campaign purpose
+  // `lifetime_touchpoint` (lib/providers/dispatch.ts CAMPAIGN_PURPOSE_RULES — no counsel step). It carries the home's own care
+  // guide (lib/sphere/followup-moments.ts lifetimeGuideFor → maintenanceDeck: the closed home's address, the season, the years
+  // owned) when this person bought the home on a VERIFIED closing; the guide is appended from the deck with its source. The canned
+  // floor that used to ship when the gateway was down ("Here's a quick market update for your neighborhood..." — with no update
+  // behind it) is GONE: an ungenerated message is not sent, and the caller is told so.
+  const { lifetimeGuideFor } = await import("@/lib/sphere/followup-moments")
+  // contactId reaches a PostgREST filter string below — only a uuid may (a "use server" argument is caller-supplied).
+  const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(contactId)
+  const { data: closing } = !isUuid || !brokerageId ? { data: null } : await supabase
+    .from("transactions")
+    .select("property_address, close_date, deal_type, contact_id, buyer_contact_id, status")
+    .eq("brokerage_id", brokerageId)
+    .in("status", ["closed", "funded"])
+    .or(`buyer_contact_id.eq.${contactId},contact_id.eq.${contactId}`)
+    .order("close_date", { ascending: false })
+    .limit(1)
+    .maybeSingle()
+  const boughtIt = !!closing && (closing.buyer_contact_id === contactId || (String(closing.deal_type ?? "").toLowerCase() === "buyer" && closing.contact_id === contactId))
+  const guide = closing ? lifetimeGuideFor({ momentKey: "home_anniversary", isBuyerOnClosing: boughtIt, propertyAddress: closing.property_address ?? null, closeDate: closing.close_date ?? null, now: new Date() }) : null
   const { generateClientMessage } = await import("@/lib/agents/generate-client-message")
   const anniversaryCopy = await generateClientMessage({
     brokerageId, audience: "buyer", recipientFirstName: contact.first_name,
-    purpose: `Warm ${yearsAgo}-year home-anniversary check-in to a past client — celebrate the milestone, stay genuinely in touch, and offer a quick neighborhood market update. No sales pressure.`,
-    fallback: {
-      subject: "Happy home anniversary!",
-      body: `Hi ${contact.first_name}! Can you believe it's been ${yearsAgo} year${yearsAgo > 1 ? "s" : ""} since you closed on your home? Time flies! Hope you're still loving it. Here's a quick market update for your neighborhood...`,
-    },
+    purpose: `Warm ${yearsAgo}-year home-anniversary check-in to a past client — celebrate the milestone and stay genuinely in touch. No sales pressure.${guide ? ` Their home's care guide for this season is listed below the message (do not restate it): ${guide.items.map((g) => g.title).join("; ")}.` : " Do not promise a market update or any figure you were not given."}`,
+    fallback: { subject: "", body: "" },
   })
-  const message = anniversaryCopy.body
+  if (!anniversaryCopy.generated || !anniversaryCopy.body.trim()) {
+    return { success: false, error: "The anniversary message could not be written right now — nothing was sent. Try again later or write it yourself." }
+  }
+  const message = guide
+    ? `${anniversaryCopy.body.trim()}\n\nFor your home this ${guide.season}:\n${guide.items.map((g) => `- ${g.title}: ${g.why}`).join("\n")}\n(Source: ${guide.source})`
+    : anniversaryCopy.body
 
   // GATED EGRESS (informed-audit fix): this send used to go through the raw
   // communication.service path, bypassing consent/DNC/suppression/quiet-hours.
@@ -91,8 +110,9 @@ export async function sendAnniversaryMessage(contactId: string, yearsAgo: number
     from: "Your Agent",
     to: contact.email,
     subject: anniversaryCopy.subject || "Happy home anniversary!",
-    html: message,
-    channelPurpose: "update",
+    html: message.replace(/\n/g, "<br>"),
+    channelPurpose: "campaign",
+    campaignPurpose: "lifetime_touchpoint",
     systemSource: "lifetime_touchpoints",
     contactId,
     metadata: { touchpoint: "home_anniversary", yearsAgo },
@@ -159,8 +179,12 @@ export async function sendBirthdayMessage(contactId: string, opts?: TouchpointAc
   const birthdayCopy = await generateClientMessage({
     brokerageId, audience: "buyer", recipientFirstName: contact.first_name,
     purpose: "Short, warm birthday wish to a past client — genuine and personal, absolutely no sales pitch.",
-    fallback: { subject: "Happy Birthday!", body: `Happy Birthday ${contact.first_name}! Wishing you an amazing year ahead!` },
+    // WAVE 158 (158I, T39): no canned floor — an ungenerated message is not sent (it was a hardcoded greeting with a name pasted in).
+    fallback: { subject: "", body: "" },
   })
+  if (!birthdayCopy.generated || !birthdayCopy.body.trim()) {
+    return { success: false, error: "The birthday message could not be written right now — nothing was sent." }
+  }
   const message = birthdayCopy.body
 
   // INFORMED-AUDIT FIX: this row used to be stamped "sent" with NO send behind
@@ -172,7 +196,8 @@ export async function sendBirthdayMessage(contactId: string, opts?: TouchpointAc
     to: contact.phone,
     message,
     systemSource: "lifetime_touchpoints",
-    channelPurpose: "campaign", // D11 (157R.1): a scheduled birthday touch — not a conversation (PENDING COUNSEL)
+    channelPurpose: "campaign", // W158-11 (owner 2026-12-03): campaign purpose lifetime_touchpoint — no counsel
+    campaignPurpose: "lifetime_touchpoint",
     contactId,
     metadata: { touchpoint: "birthday" },
     ledger: touchLedger(opts, `birthday:${new Date().toISOString().slice(0, 4)}`),

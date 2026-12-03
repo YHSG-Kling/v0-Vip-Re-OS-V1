@@ -230,6 +230,10 @@ const READER_EXCEPTIONS: Array<{ file: string; frag: string; why: string }> = [
   { file: "lib/did/result-url-rehost-sweep.ts", frag: "_url", why: "VENDOR — the sweep re-hosts rows still carrying the provider's own result URL; a docref:// row is already ours" },
   { file: "lib/video/plan-asset-readiness.ts", frag: "video_url", why: "PUBLIC — a stock asset (lib/remotion/stock-pick.ts)" },
   { file: "lib/lead-magnets/promised-deliverables.ts", frag: "blob_url", why: "STORED — the delivery EVIDENCE keeps the grant-free reference; the outgoing body is upgraded by grantDoorLinksInText (same file)" },
+  // Wave 158 (158E, classified by the integrator): the presell touch's RECEIPT (presentation_sections.body.email_delivery.video.url)
+  // records the stored reference lib/video/playable-video.ts resolvePlayableVideo returned for the reel that rode the touch. It is
+  // written to a jsonb receipt column; nothing links to or fetches the value from there.
+  { file: "lib/listing-presentation/section-drip.ts", frag: "reel.videoUrl : null", why: "STORED — the touch RECEIPT keeps the grant-free reference the ONE playable resolver returned; no link or fetch reads it from the receipt" },
   { file: "lib/documents/ocr-pdf.ts", frag: "storageUrl", why: GATEWAY },
   { file: "lib/ads/ctv-campaign.ts", frag: "video_url", why: PUBLIC_RULE },
   { file: "app/components/ai-identity/AIIdentityEditor.tsx", frag: "avatarUrl", why: "PUBLIC — the agent's own avatar (agent-media, a PUBLIC_MEDIA_BUCKETS entry in lib/storage/document-buckets.ts)" },

@@ -49,6 +49,35 @@
   --sidebar-accent-foreground: 222.2 47.4% 11.2%;
   --sidebar-border: 214.3 31.8% 91.4%;
   --sidebar-ring: 222.2 84% 4.9%;
+  /* ── WAVE 158 · LANE 158K — the five shared states, touch target, 8-pt rhythm, type scale, density ─────────────────
+     Semantic STATE colours (empty / loading use the neutral muted pair; error is --destructive). Each pair is measured by
+     scripts/wave158-k-guard.ts §D: the state colour as TEXT on --background, and --*-foreground on the state colour as a
+     solid chip, both >= 4.5:1, in light AND dark. "Held" is deliberately NOT red: a hold (an owner has not recorded a
+     License, an approval is pending) is not an error and must not read as one; "unknown" is never green. */
+  --success: 142 72% 24%;
+  --success-foreground: 0 0% 100%;
+  --warning: 30 92% 28%;
+  --warning-foreground: 0 0% 100%;
+  --info: 217 80% 40%;
+  --info-foreground: 0 0% 100%;
+  --held: 262 52% 42%;
+  --held-foreground: 0 0% 100%;
+  --unknown: 215 19% 35%;
+  --unknown-foreground: 0 0% 100%;
+  /* WCAG 2.2 target size (2.5.5 AAA / platform guidance): every tappable control is at least 44 x 44 CSS px. */
+  --touch-target: 44px;
+  /* 8-pt rhythm: row height per density. Comfortable is the default; compact applies only to a fine pointer (mouse) so a
+     touch screen never drops below --touch-target. */
+  --row-height: 48px;
+}
+
+[data-density="compact"] {
+  --row-height: 48px;
+}
+@media (pointer: fine) {
+  [data-density="compact"] {
+    --row-height: 40px;
+  }
 }
 
 .dark {
@@ -84,6 +113,16 @@
   --sidebar-accent-foreground: 210 40% 98%;
   --sidebar-border: 217.2 32.6% 17.5%;
   --sidebar-ring: 212.7 26.8% 83.9%;
+  --success: 142 69% 58%;
+  --success-foreground: 222.2 84% 4.9%;
+  --warning: 38 92% 60%;
+  --warning-foreground: 222.2 84% 4.9%;
+  --info: 213 94% 72%;
+  --info-foreground: 222.2 84% 4.9%;
+  --held: 262 83% 80%;
+  --held-foreground: 222.2 84% 4.9%;
+  --unknown: 215 20% 72%;
+  --unknown-foreground: 222.2 84% 4.9%;
 }
 
 @theme inline {
@@ -125,6 +164,31 @@
   --color-sidebar-accent-foreground: hsl(var(--sidebar-accent-foreground));
   --color-sidebar-border: hsl(var(--sidebar-border));
   --color-sidebar-ring: hsl(var(--sidebar-ring));
+  --color-success: hsl(var(--success));
+  --color-success-foreground: hsl(var(--success-foreground));
+  --color-warning: hsl(var(--warning));
+  --color-warning-foreground: hsl(var(--warning-foreground));
+  --color-info: hsl(var(--info));
+  --color-info-foreground: hsl(var(--info-foreground));
+  --color-held: hsl(var(--held));
+  --color-held-foreground: hsl(var(--held-foreground));
+  --color-unknown: hsl(var(--unknown));
+  --color-unknown-foreground: hsl(var(--unknown-foreground));
+  /* min-h-touch / min-w-touch / h-touch / size-touch — use these, never a hard-coded [44px]. */
+  --spacing-touch: var(--touch-target);
+  /* h-row — the density-aware list row (48 px comfortable, 40 px compact on a fine pointer). */
+  --spacing-row: var(--row-height);
+  /* Type scale (ratio ~1.25 from a 16 px body): text-caption, text-body, text-title, text-heading, text-display. */
+  --text-caption: 0.75rem;
+  --text-caption--line-height: 1rem;
+  --text-body: 1rem;
+  --text-body--line-height: 1.5rem;
+  --text-title: 1.25rem;
+  --text-title--line-height: 1.75rem;
+  --text-heading: 1.5rem;
+  --text-heading--line-height: 2rem;
+  --text-display: 1.875rem;
+  --text-display--line-height: 2.25rem;
 }
 
 @layer base {

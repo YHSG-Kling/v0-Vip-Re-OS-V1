@@ -33,6 +33,34 @@ export interface AlertProperty {
   previous_price?: number
   description?: string
   listed_at?: string
+  /** WAVE 158 (158I, T41): the listing's status AS THE SOURCE REPORTED IT (RentCast `status`, the IDX feed's status). */
+  listing_status?: string
+  /** WAVE 158 (158I, T41): the source says the listing was taken off the market on this date (RentCast `removedDate`). */
+  removed_at?: string
+  /** WAVE 158 (158I, T41): how the row's currency is known — `own_board_active` = read from this brokerage's own board under
+   *  its active lifecycle stages (idx-alert-search.ts), `source_status` = the provider's own status word. */
+  current_basis?: "own_board_active" | "source_status"
+}
+
+// ── WAVE 158 (lane 158I, T41 — owner ruling 2026-12-03: property alerts are the campaign purpose `property_alert`, no counsel) ──
+// A property alert goes ONLY on the buyer's own saved search AND a listing CONFIRMED current. "Confirmed" means a positive
+// statement: our own board read under its active lifecycle stages, or the source's own status word naming an active listing with
+// no removal date. A listing whose status is unknown is NOT confirmed — it is reported as unconfirmed, never mailed as current.
+const CURRENT_STATUS = /^(active|active under contract|coming soon|new|for sale|price change|back on market|available)$/i
+
+/** PURE — is this alert match CONFIRMED to be a current listing? Returns the reason it is not, or null when it is. */
+export function currentListingProblem(p: Pick<AlertProperty, "listing_status" | "removed_at" | "current_basis">): string | null {
+  if (p.removed_at && String(p.removed_at).trim()) return `the source reports it removed from the market on ${String(p.removed_at).slice(0, 10)}`
+  if (p.current_basis === "own_board_active") return null
+  const status = String(p.listing_status ?? "").trim()
+  if (!status) return "the source did not state the listing's status — not confirmed current"
+  if (!CURRENT_STATUS.test(status)) return `the source reports it ${status} — not a current listing`
+  return null
+}
+
+/** PURE — the T41 rule as a boolean (the alert engine filters on it). */
+export function confirmedCurrentListing(p: Pick<AlertProperty, "listing_status" | "removed_at" | "current_basis">): boolean {
+  return currentListingProblem(p) === null
 }
 
 /**

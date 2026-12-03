@@ -47,6 +47,7 @@ import {
 } from "../lib/offers/closing-cost-accuracy"
 import { summarizeClosingCostRows } from "../lib/analytics/prediction-accuracy"
 import { decideNetSheetPolicy, defaultProvenance } from "../lib/offers/net-sheet-calc"
+import { stripComments } from "./strip-comments"
 
 let pass = 0, fail = 0
 const fails: string[] = []
@@ -222,9 +223,16 @@ function netSheetKeepOneLayer() {
     /deriveNetSheetClosingCostSection/.test(dash) && /closingCostSection=\{closingCostSection\}/.test(dash)
     && /netSheetCosts\.otherProratedFees = closingCostSection\.midpoint/.test(dash))
   const portal = src("app/components/portal/NetSheetCalculator.tsx")
-  check("portal calculator: closing-costs default derives from the regional band; MANUAL OVERRIDE preserved; provenance rendered",
-    /deriveNetSheetClosingCostSection/.test(portal) && /closingCostsOverridden/.test(portal)
-    && /regionLabel/.test(portal) && /settlement statement is\s*(?:\n\s*)?the authority/.test(portal))
+  // WAVE 158 (158F follow-up, owner ruling on bands): the band is no longer the portal's closing-cost DEFAULT. It is a labelled,
+  // cited REFERENCE RANGE that is never added into the proceeds; the closing line is the person's own quote or "not provided".
+  // Restated, not loosened: the band must still be derived and shown with its region + citation + settlement-statement authority,
+  // and now additionally must NOT be used as a figure (no midpoint read, no "overridden" default state).
+  const portalCode = stripComments(portal)
+  check("portal calculator: the regional band is derived and shown as a labelled, cited REFERENCE (never the closing figure); settlement statement is the authority",
+    /deriveNetSheetClosingCostSection/.test(portalCode) && /regionLabel/.test(portalCode)
+    && /REGIONAL_BAND_REFERENCE_NOTE/.test(portalCode) && /REGIONAL_CONVENTION_CITATION/.test(portalCode)
+    && /settlement statement is\s*(?:\n\s*)?the authority/.test(portal)
+    && !/\.midpoint\b/.test(portalCode) && !/closingCostsOverridden/.test(portalCode))
   check("seller portal offers page passes the listing's state (no new page — mounted on the existing net surface)",
     /state=\{listing\.state \?\? null\}/.test(src("app/portal/[contactId]/offers/page.tsx")))
 }

@@ -48,7 +48,7 @@ const writeCtx = () => ({ ok: true as const, userId: U, actorUserId: U, imperson
   nodeModule._load = function (request: string, ...rest: unknown[]) {
     if (request === "server-only" || /[\\/]node_modules[\\/]server-only[\\/]/.test(request)) return {}
     if (is(request, "lib/supabase/service")) return { createServiceClient: () => MEM }
-    if (is(request, "lib/supabase/server")) return { createClient: async () => MEM }
+    if (is(request, "lib/supabase/server")) return { createClient: async () => MEM, createServerClient: async () => MEM } // both names the real module exports (lib/supabase/server.ts:64)
     if (request === "next/cache") return { revalidatePath: () => {}, revalidateTag: () => {}, unstable_cache: (f: unknown) => f }
     if (request === "next/headers") return { headers: async () => new Map([["user-agent", "guard"]]), cookies: async () => ({ get: () => undefined, set: () => {}, delete: () => {}, toString: () => "" }) }
     if (request === "@supabase/supabase-js") return { ...realLoad.call(this, request, ...rest), createClient: () => MEM }
@@ -66,7 +66,7 @@ const writeCtx = () => ({ ok: true as const, userId: U, actorUserId: U, imperson
   }
   const SHIMS: Record<string, string> = {
     "lib/supabase/service": "export const createServiceClient = (...a) => globalThis.__R11__.createServiceClient(...a)",
-    "lib/supabase/server": "export const createClient = (...a) => globalThis.__R11__.createClient(...a)",
+    "lib/supabase/server": "export const createClient = (...a) => globalThis.__R11__.createClient(...a); export const createServerClient = createClient",
     "next/cache": "export const revalidatePath = () => {}; export const revalidateTag = () => {}; export const unstable_cache = (f) => f; export const unstable_noStore = () => {}",
     "next/headers": "export const headers = (...a) => globalThis.__R11__.headers(...a); export const cookies = (...a) => globalThis.__R11__.cookies(...a); export const draftMode = async () => ({ isEnabled: false })",
     "server-only": "export {}",

@@ -30,9 +30,11 @@ function sourceLayer() {
   check("logo cascade: team → brokerages.logo_url → global_settings.app_logo_url", /brokerageLogo\s*=\s*b\.logo_url\?\.trim\(\)\s*\|\|\s*gs\.app_logo_url\?\.trim\(\)/.test(r) && /logoUrl\s*=\s*team\?\.logo_url\?\.trim\(\)\s*\|\|\s*brokerageLogo/.test(r))
   check("primary color cascade folds global_settings (the wizard's write target)", /brokeragePrimary\s*=\s*b\.primary_color\?\.trim\(\)\s*\|\|\s*gs\.primary_color\?\.trim\(\)/.test(r))
   check("secondary color + font family added to the visual brand", /secondaryColor\s*=\s*gs\.secondary_color/.test(r) && /fontFamily\s*=\s*gs\.font_family/.test(r) && /secondaryColor,\s*\n\s*accentColor,\s*\n\s*logoUrl,\s*\n\s*fontFamily,/.test(r))
-  check("tagline/MOTTO: agent's personal motto wins over team + brokerage", /agentMotto\s*=\s*\(\(vp[\s\S]*?tagline/.test(r) && /const tagline\s*=\s*agentMotto\s*\?\?\s*team\?\.tagline\?\.trim\(\)\s*\?\?\s*bs\.tagline/.test(r))
+  // Wave 158 (lane 158K): the office tier sits between team and brokerage (agent motto > team > office > brokerage).
+  // The rule held is the ORDER — motto first, team before brokerage — with the office tier optional between them.
+  check("tagline/MOTTO: agent's personal motto wins over team + brokerage", /agentMotto\s*=\s*\(\(vp[\s\S]*?tagline/.test(r) && /const tagline\s*=\s*agentMotto\s*\?\?\s*\(?team\?\.tagline\?\.trim\(\)(?:\s*\|\|\s*null\))?\s*\?\?\s*(?:officeTagline\s*\?\?\s*)?bs\.tagline/.test(r))
   check("the motto is read from brand_voice_profile.tagline by agent_id", /from\("brand_voice_profile"\)\.select\("tagline"\)\.eq\("agent_id",\s*agentId\)/.test(r))
-  check("source audit trail now tracks the tagline tier", /tagline:\s*"agent"\s*\|\s*"team"\s*\|\s*"brokerage"\s*\|\s*"none"/.test(r) && /tagline:\s*taglineSrc/.test(r))
+  check("source audit trail now tracks the tagline tier", /tagline:\s*"agent"\s*\|\s*"team"\s*\|\s*(?:"office"\s*\|\s*)?"brokerage"\s*\|\s*"none"/.test(r) && /tagline:\s*taglineSrc/.test(r))
 
   console.log("\n[consumers · consolidation]")
   const mi = src("app/actions/generate-marketing-image.ts")

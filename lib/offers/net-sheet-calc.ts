@@ -716,7 +716,7 @@ export function settlementFigureText(f: SettlementFigure): string {
 
 /** The commission a seller net may print. Only `signed_agreement` is a contract figure. */
 export type SellerCommissionTerm =
-  | { basis: "signed_agreement"; ratePct: number | null; flatAmount: number | null; label: string; contradiction: string | null }
+  | { basis: "signed_agreement"; ratePct: number | null; flatAmount: number | null; label: string; contradiction: string | null; /** TRUE when the signed figure is the TOTAL (it already carries the buyer-broker share) — a separately typed buyer-broker figure is then not added again. */ includesBuyerBroker?: boolean }
   | { basis: "scenario_not_agreed"; ratePct: number | null; flatAmount: number | null; label: string; enteredBy: string | null }
   | { basis: "not_provided"; label: string; refusal: string | null }
 
@@ -735,7 +735,7 @@ export const SELLER_COMMISSION_LABEL = {
  * brokerage's default structure, a listing row's rate or a model's figure is NOT a signed term and must not be passed here.
  */
 export function resolveSellerCommissionTerm(args: {
-  signed?: { ratePct?: number | null; flatAmount?: number | null; label: string } | null
+  signed?: { ratePct?: number | null; flatAmount?: number | null; label: string; includesBuyerBroker?: boolean } | null
   enteredPct?: number | null
   enteredAmount?: number | null
   /** Who typed the example (the preparer's display name) — printed with it. */
@@ -752,7 +752,7 @@ export function resolveSellerCommissionTerm(args: {
     else if (okPct(args.enteredPct) && signedFlat != null) contradiction = `An example of ${pctText(args.enteredPct)}% was entered, but the signed agreement sets a flat fee of ${fmtUsd(signedFlat)} — the signed agreement is used.`
     else if (okAmt(args.enteredAmount) && signedFlat != null && Math.round(args.enteredAmount * 100) !== Math.round(signedFlat * 100)) contradiction = `An example of ${fmtUsd(args.enteredAmount)} was entered, but the signed agreement says ${fmtUsd(signedFlat)} — the signed agreement is used.`
     else if (okAmt(args.enteredAmount) && signedFlat == null && signedPct != null) contradiction = `An example of ${fmtUsd(args.enteredAmount)} was entered, but the signed agreement says ${pctText(signedPct)}% — the signed agreement is used.`
-    return { basis: "signed_agreement", ratePct: signedFlat != null ? null : signedPct, flatAmount: signedFlat, label: sg.label, contradiction }
+    return { basis: "signed_agreement", ratePct: signedFlat != null ? null : signedPct, flatAmount: signedFlat, label: sg.label, contradiction, includesBuyerBroker: sg.includesBuyerBroker === true }
   }
   const by = (typeof args.enteredBy === "string" ? args.enteredBy.trim() : "") || null
   if (args.enteredAmount != null) {
@@ -770,37 +770,51 @@ export function resolveSellerCommissionTerm(args: {
 export const EXECUTED_AGREEMENT_COLUMNS = "listing_commission_rate, buyer_commission_rate, total_commission_rate, commission_is_flat_fee, commission_flat_amount, fully_executed_at"
 
 /** PURE: an EXECUTED listing_agreements row → the `signed` input of resolveSellerCommissionTerm, or null (not executed / no term). */
-export function signedCommissionFromAgreement(row: (AgreementCommissionFields & { fully_executed_at?: string | null }) | null | undefined, referencePrice: number): { ratePct: number | null; flatAmount: number | null; label: string } | null {
+export function signedCommissionFromAgreement(row: (AgreementCommissionFields & { fully_executed_at?: string | null }) | null | undefined, referencePrice: number): { ratePct: number | null; flatAmount: number | null; label: string; includesBuyerBroker: boolean } | null {
   if (!row || !row.fully_executed_at) return null
   const a = resolveAgreedCommission({ agreement: row, listingCommissionRatePercent: null, referencePrice })
   if (a.isEstimate || a.missing) return null
-  return a.isFlatFee ? { ratePct: null, flatAmount: a.flatAmount, label: a.label } : { ratePct: Math.round(a.rate * 100 * 10_000) / 10_000, flatAmount: null, label: a.label }
+  // The agreement's TOTAL rate, or listing + buyer, already carries the buyer-broker share (resolveAgreedCommission sums them).
+  const includesBuyerBroker = !a.isFlatFee && (row.total_commission_rate != null || row.buyer_commission_rate != null)
+  return a.isFlatFee ? { ratePct: null, flatAmount: a.flatAmount, label: a.label, includesBuyerBroker: false } : { ratePct: Math.round(a.rate * 100 * 10_000) / 10_000, flatAmount: null, label: a.label, includesBuyerBroker }
 }
 
 export type SellerNetPricePoint = "conservative" | "target" | "aspirational"
 export const SETTLEMENT_LINE_KEYS = ["commission", "transferTax", "ownerTitle", "settlementFee", "recording", "mortgagePayoff", "propertyTaxes", "hoa", "sellerCredits"] as const
 export type SettlementLineKey = (typeof SETTLEMENT_LINE_KEYS)[number]
+/**
+ * WAVE 158 (158F follow-up): lines a sheet carries ONLY when the caller supplies them — they are not part of every sale, so an
+ * absent one is not "missing" (it is not printed at all). `creditsToSeller` is a CREDIT (adds to the proceeds); the rest deduct.
+ */
+export const SELLER_NET_EXTRA_KEYS = ["buyerBrokerComp", "otherLiens", "repairCredits", "transactionFee", "otherCosts", "creditsToSeller"] as const
+export type SellerNetExtraKey = (typeof SELLER_NET_EXTRA_KEYS)[number]
+/** Every key a seller-net line can carry. `closingCosts` is ONE combined title / settlement / recording quote (it covers those three). */
+export type SellerNetLineKey = SettlementLineKey | SellerNetExtraKey | "closingCosts"
 /** A figure the caller holds: a document (payoff statement, settlement statement), a DATED settlement quote, or a person's own figure. */
 export interface SettlementKnownInput { amount: number; source: Exclude<SettlementSource, { kind: "statute" }> }
 
 export interface SellerNetOptionsInput {
-  /** The three prices, each with its source — the CMA's own low / mid / high, or a price a person typed. Never a multiplier. */
-  prices: Array<{ pricePoint: SellerNetPricePoint; price: number; source: string }>
+  /** The prices, each with its source — the CMA's own low / mid / high, or a price a person typed (sellerNetPricePoints). */
+  prices: Array<{ pricePoint: SellerNetPricePoint; price: number; source: string; label?: string }>
   /** The PROPERTY's state ("FL" / "Florida"). */
   state: string | null | undefined
   county?: string | null
   commission: SellerCommissionTerm
-  known?: Partial<Record<Exclude<SettlementLineKey, "commission">, SettlementKnownInput>>
+  known?: Partial<Record<Exclude<SellerNetLineKey, "commission">, SettlementKnownInput>>
 }
 
 export interface SellerNetOption {
   pricePoint: SellerNetPricePoint
   price: number
   priceSource: string
-  lines: Array<{ key: SettlementLineKey; label: string; figure: SettlementFigure }>
+  /** The printed name of this price ("CMA low", "Illustration: 5% below the price you entered"). */
+  priceLabel: string
+  lines: Array<{ key: SellerNetLineKey; label: string; figure: SettlementFigure; credit?: true }>
   /** Sum of the PROVIDED deductions only. */
   providedDeductions: number
-  /** price − providedDeductions. Never the seller's net while `partial` — always printed with `proceedsLabel`. */
+  /** Sum of the PROVIDED credits to the seller (creditsToSeller). */
+  providedCredits: number
+  /** price − providedDeductions + providedCredits. Never the seller's net while `partial` — always printed with `proceedsLabel`. */
   proceedsBeforeMissing: number
   /** The short names of the inputs not yet provided (in line order). */
   missing: string[]
@@ -822,9 +836,53 @@ export interface SellerNetOptions {
   disclaimer: string
 }
 
-const SHORT_NAME: Record<SettlementLineKey, string> = {
+const SHORT_NAME: Record<SellerNetLineKey, string> = {
   commission: "commission", transferTax: "transfer tax", ownerTitle: "title insurance", settlementFee: "settlement / closing fee",
   recording: "recording fees", mortgagePayoff: "mortgage payoff", propertyTaxes: "property taxes", hoa: "HOA dues", sellerCredits: "negotiated seller credits",
+  closingCosts: "title / settlement charges", buyerBrokerComp: "buyer-broker compensation", otherLiens: "other liens", repairCredits: "repairs / repair credits",
+  transactionFee: "brokerage transaction fee", otherCosts: "other costs", creditsToSeller: "credits to you at closing",
+}
+const EXTRA_LABEL: Record<SellerNetExtraKey, string> = {
+  buyerBrokerComp: "Buyer-broker compensation", otherLiens: "Other liens", repairCredits: "Repairs / repair credits",
+  transactionFee: "Brokerage transaction fee", otherCosts: "Other costs", creditsToSeller: "Credits to you at closing",
+}
+
+/**
+ * THE REGIONAL CLOSING-COST BAND RULE (wave 158, 158F follow-up — one rule on every surface). A reviewed regional convention band
+ * (lib/offers/seller-closing-costs.ts deriveNetSheetClosingCostSection, cited REGIONAL_CONVENTION_CITATION) is a REFERENCE RANGE: a
+ * surface may show it, labelled and cited, and it is NEVER added into a proceeds total. The closing-cost line is a quote a person
+ * entered, or it reads "not provided" and every total says it is BEFORE it. These are the one set of words each surface prints.
+ */
+export const REGIONAL_BAND_REFERENCE_NOTE = "Reference range only — it is not added into the proceeds. Enter the title / settlement quote to include closing costs."
+
+/** The what-if spread used ONLY when no CMA range exists — every price it makes is labelled an illustration of the typed price. */
+export const ILLUSTRATION_OFFSET_PCT = 5
+
+/**
+ * PURE. THE PRICE-POINT RULE (wave 158, 158F follow-up — one rule, four surfaces). Where the CMA's own range exists (low ≤ mid ≤
+ * high, all positive) the three prices ARE the CMA's low / recommended / high. Where only a typed price exists, the other two are
+ * ±ILLUSTRATION_OFFSET_PCT of it and are LABELLED illustrations of that typed price — never presented as a market figure.
+ * TOMBSTONE: lib/calculators/engine.ts scenarioPrice (an unlabelled ±5% "Quick Sale" / "Premium" multiplier) is retired onto this.
+ */
+export function sellerNetPricePoints(args: { cma?: { low?: number | null; mid?: number | null; high?: number | null } | null; typedPrice?: number | null; /** What the typed price IS, in words ("the price you entered" / "the list price"). */ typedName?: string }): Array<{ pricePoint: SellerNetPricePoint; price: number; source: string; label: string; basis: "cma_range" | "typed_illustration" }> {
+  const ok = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v > 0
+  const c = args.cma
+  if (c && ok(c.low) && ok(c.mid) && ok(c.high) && c.low <= c.mid && c.mid <= c.high) {
+    return [
+      { pricePoint: "conservative", price: Math.round(c.low), source: "the CMA's low value", label: "CMA low", basis: "cma_range" },
+      { pricePoint: "target", price: Math.round(c.mid), source: "the CMA's recommended value", label: "CMA recommended", basis: "cma_range" },
+      { pricePoint: "aspirational", price: Math.round(c.high), source: "the CMA's high value", label: "CMA high", basis: "cma_range" },
+    ]
+  }
+  if (!ok(args.typedPrice)) return []
+  const t = args.typedPrice
+  const nm = String(args.typedName ?? "").trim() || "the price you entered"
+  const at = (pct: number) => Math.round((t * (100 + pct)) / 100)
+  return [
+    { pricePoint: "conservative", price: at(-ILLUSTRATION_OFFSET_PCT), source: `an illustration of ${nm}`, label: `Illustration: ${ILLUSTRATION_OFFSET_PCT}% below ${nm}`, basis: "typed_illustration" },
+    { pricePoint: "target", price: Math.round(t), source: nm, label: nm.charAt(0).toUpperCase() + nm.slice(1), basis: "typed_illustration" },
+    { pricePoint: "aspirational", price: at(ILLUSTRATION_OFFSET_PCT), source: `an illustration of ${nm}`, label: `Illustration: ${ILLUSTRATION_OFFSET_PCT}% above ${nm}`, basis: "typed_illustration" },
+  ]
 }
 
 function joinWords(xs: string[]): string {
@@ -852,8 +910,8 @@ export function buildSellerNetOptions(input: SellerNetOptionsInput): SellerNetOp
   if (input.commission.basis === "signed_agreement" && input.commission.contradiction) refusals.push(input.commission.contradiction)
 
   // Validate a caller's known figure ONCE: finite, ≥ 0, a named source, a dated quote, and the PROPERTY's state.
-  const known: Partial<Record<SettlementLineKey, SettlementKnownInput>> = {}
-  for (const [k, v] of Object.entries(input.known ?? {}) as Array<[SettlementLineKey, SettlementKnownInput | undefined]>) {
+  const known: Partial<Record<SellerNetLineKey, SettlementKnownInput>> = {}
+  for (const [k, v] of Object.entries(input.known ?? {}) as Array<[SellerNetLineKey, SettlementKnownInput | undefined]>) {
     if (!v) continue
     const nm = SHORT_NAME[k] ?? k
     if (!(typeof v.amount === "number" && Number.isFinite(v.amount) && v.amount >= 0)) { refusals.push(`The ${nm} figure supplied is not a usable amount (it must be 0 or more) — it is not used.`); continue }
@@ -866,8 +924,14 @@ export function buildSellerNetOptions(input: SellerNetOptionsInput): SellerNetOp
     }
     known[k] = v
   }
+  // THE BUYER-BROKER OVERLAP (158F follow-up, item 5): a signed TOTAL already carries the buyer-broker share — a separately typed
+  // buyer-broker figure on top of it would charge the seller that share twice. It is refused, said, and not added.
+  if (known.buyerBrokerComp && input.commission.basis === "signed_agreement" && input.commission.includesBuyerBroker) {
+    refusals.push(`A buyer-broker compensation figure of ${fmtUsd(known.buyerBrokerComp.amount)} was entered, but the signed agreement's commission (${input.commission.label}) already includes the buyer-broker share — it is not added a second time.`)
+    delete known.buyerBrokerComp
+  }
 
-  const knownFigure = (k: SettlementLineKey, label: string): SettlementFigure | null => {
+  const knownFigure = (k: SellerNetLineKey, label: string): SettlementFigure | null => {
     const v = known[k]
     return v ? { status: "provided", amount: Math.round(v.amount * 100) / 100, source: v.source, label: `${label} — ${v.source.name}${"date" in v.source && v.source.date ? `, ${v.source.date}` : ""}` } : null
   }
@@ -886,12 +950,12 @@ export function buildSellerNetOptions(input: SellerNetOptionsInput): SellerNetOp
   requiredInputs.push("The lender's payoff statement, the property-tax bill and closing date (proration), the HOA statement if any, and any negotiated credits.")
 
   const options: SellerNetOption[] = input.prices.map((pp) => {
-    const price = Math.round(Number(pp.price))
+    const price = Math.round(Number(pp.price) * 100) / 100
     const lines: SellerNetOption["lines"] = []
     const c = input.commission
     if (c.basis === "not_provided") lines.push({ key: "commission", label: "Commission", figure: { status: "not_provided", label: c.label, ask: "the commission in the signed listing agreement, or an example you choose to enter" } })
     else {
-      const amount = c.flatAmount != null ? c.flatAmount : Math.round((price * (c.ratePct as number)) / 100)
+      const amount = c.flatAmount != null ? c.flatAmount : Math.round(price * (c.ratePct as number)) / 100
       lines.push({ key: "commission", label: "Commission", figure: { status: "provided", amount, source: c.basis === "signed_agreement" ? { kind: "document", name: c.label, date: null } : { kind: "user_entered", name: c.label }, label: c.label } })
     }
     // Transfer tax: a caller's figure → the statute row (never for a county the row excludes) → not provided.
@@ -904,19 +968,30 @@ export function buildSellerNetOptions(input: SellerNetOptionsInput): SellerNetOp
         lines.push({ key: "transferTax", label: "Transfer / deed tax", figure: { status: "provided", amount: applyPerUnitRule(st.rule, price), source: { kind: "statute", name: st.label, citation: st.citation, url: st.url, retrievedOn: st.retrievedOn, effectiveDate: st.effectiveDate, caveats: st.caveats, confirm: st.confirm }, label: `${st.label} — ${st.citation} (read ${st.retrievedOn}; effective date ${st.effectiveDate ?? "not recorded"}; counsel/owner to confirm). ${st.payerNote ?? "Who pays is set by your contract."}` } })
       } else lines.push({ key: "transferTax", label: "Transfer / deed tax", figure: { status: "not_provided", label: "Transfer / deed tax", ask: countyExcluded ? `${county} applies its own documentary stamp rate — the title company's figure` : conv ? `no verified statute row for ${conv.stateName} here — the title / settlement company's figure` : "the property's state, or the title / settlement company's figure" } })
     }
+    // ONE combined title / settlement / recording quote covers those three lines (it is never split or guessed apart).
+    const combined = knownFigure("closingCosts", "Title, escrow and settlement charges (combined quote)")
+    if (combined) lines.push({ key: "closingCosts", label: "Title, escrow and settlement charges", figure: combined })
     const simple: Array<[SettlementLineKey, string, string]> = [
-      ["ownerTitle", "Owner's title insurance", "the title company's quote (or state-promulgated premium) and who pays it under your contract"],
-      ["settlementFee", settlementLabel, conv?.settlementModel === "attorney" ? "the closing attorney's fee quote" : "the settlement / escrow company's fee quote"],
-      ["recording", "Recording fees", "the county recorder's / settlement agent's recording charges"],
+      ...(combined ? [] : [
+        ["ownerTitle", "Owner's title insurance", "the title company's quote (or state-promulgated premium) and who pays it under your contract"],
+        ["settlementFee", settlementLabel, conv?.settlementModel === "attorney" ? "the closing attorney's fee quote" : "the settlement / escrow company's fee quote"],
+        ["recording", "Recording fees", "the county recorder's / settlement agent's recording charges"],
+      ] as Array<[SettlementLineKey, string, string]>),
       ["mortgagePayoff", "Mortgage payoff", "the lender's payoff statement (or 'none' if the home is owned free and clear)"],
       ["propertyTaxes", "Property-tax proration", "the county tax bill and the closing date"],
       ["hoa", "HOA dues / transfer fees", "the HOA's statement (or 'none')"],
       ["sellerCredits", "Negotiated seller credits", "the credits in the purchase contract"],
     ]
     for (const [key, label, ask] of simple) lines.push({ key, label, figure: knownFigure(key, label) ?? { status: "not_provided", label, ask } })
-    const providedDeductions = Math.round(lines.reduce((a, l) => a + (l.figure.status === "provided" ? l.figure.amount : 0), 0) * 100) / 100
+    // Optional lines: printed only when supplied; a credit adds.
+    for (const key of SELLER_NET_EXTRA_KEYS) {
+      const f = knownFigure(key, EXTRA_LABEL[key])
+      if (f) lines.push(key === "creditsToSeller" ? { key, label: EXTRA_LABEL[key], figure: f, credit: true } : { key, label: EXTRA_LABEL[key], figure: f })
+    }
+    const sum = (credit: boolean) => Math.round(lines.reduce((a, l) => a + (l.figure.status === "provided" && !!l.credit === credit ? l.figure.amount : 0), 0) * 100) / 100
+    const providedDeductions = sum(false), providedCredits = sum(true)
     const missing = lines.filter((l) => l.figure.status === "not_provided").map((l) => SHORT_NAME[l.key])
-    return { pricePoint: pp.pricePoint, price, priceSource: pp.source, lines, providedDeductions, proceedsBeforeMissing: Math.round((price - providedDeductions) * 100) / 100, missing, partial: missing.length > 0, proceedsLabel: sellerProceedsLabel(missing) }
+    return { pricePoint: pp.pricePoint, price, priceSource: pp.source, priceLabel: pp.label ?? pp.source, lines, providedDeductions, providedCredits, proceedsBeforeMissing: Math.round((price - providedDeductions + providedCredits) * 100) / 100, missing, partial: missing.length > 0, proceedsLabel: sellerProceedsLabel(missing) }
   })
 
   return {

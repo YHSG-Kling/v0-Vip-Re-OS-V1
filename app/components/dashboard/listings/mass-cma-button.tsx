@@ -40,7 +40,7 @@ export function MassCMAButton() {
       <Button
         variant="ghost"
         size="sm"
-        className="gap-2 text-primary min-h-[44px] sm:min-h-0"
+        className="gap-2 text-primary min-h-touch sm:min-h-0"
         onClick={handleScan}
         disabled={isPending}
       >

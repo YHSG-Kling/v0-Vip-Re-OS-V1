@@ -28,9 +28,9 @@ export function TenantCoverageCard({
   roiError: string | null
 }) {
   return (
-    <div className="bg-[#0a0a0a] pb-12 text-[#ededed] font-sans">
+    <div className="bg-neutral-950 pb-12 text-neutral-100 font-sans">
       <div className="mx-auto max-w-7xl px-8">
-        <div className="rounded-lg border border-zinc-800 bg-[#111]">
+        <div className="rounded-lg border border-zinc-800 bg-neutral-900">
           <div className="border-b border-zinc-800 px-5 py-4">
             <p className="text-xs font-mono uppercase tracking-wide text-zinc-500">Territory coverage</p>
             <h2 className="mt-0.5 text-lg font-semibold text-white">Your coverage</h2>

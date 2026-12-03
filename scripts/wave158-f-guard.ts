@@ -29,7 +29,7 @@ import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { registerHooks } from "node:module"
 import { randomUUID } from "node:crypto"
-import { stripComments } from "./strip-comments"
+import { stripComments, blankStrings } from "./strip-comments"
 import { mentionsFigure, figureFinderControl } from "./figure-absence"
 import { memSupabase, type MemClient, type Row } from "./in-memory-supabase"
 
@@ -53,6 +53,8 @@ const A_AGENT = id()
 const L_SIGNED = id(), L_DRAFT = id(), L_NONE = id()
 const O_SIGNED = id(), O_NONE = id()
 const TX1 = id()
+// follow-up: a listing whose EXECUTED agreement states a TOTAL rate (it carries the buyer-broker share) and a deal on it.
+const L_TOTAL = id(), TX2 = id(), CMA_ROW = id()
 
 // ── seams (installed BEFORE any product module loads) ────────────────────────────────────────────────────────────────────
 const G = globalThis as any
@@ -141,17 +143,24 @@ function world(): MemClient {
       { id: L_SIGNED, brokerage_id: B1, state: "FL", commission_rate: 6 },
       { id: L_DRAFT, brokerage_id: B1, state: "FL", commission_rate: 6 },
       { id: L_NONE, brokerage_id: B1, state: "TX", commission_rate: null },
+      { id: L_TOTAL, brokerage_id: B1, state: "FL", commission_rate: null },
     ],
     listing_agreements: [
       { id: id(), brokerage_id: B1, listing_id: L_SIGNED, listing_commission_rate: 2.5, buyer_commission_rate: null, total_commission_rate: null, commission_is_flat_fee: false, commission_flat_amount: null, fully_executed_at: EXECUTED, created_at: EXECUTED },
       // A DRAFT that names 6% — never executed, so it is not the seller's agreed term.
       { id: id(), brokerage_id: B1, listing_id: L_DRAFT, listing_commission_rate: 6, buyer_commission_rate: null, total_commission_rate: null, commission_is_flat_fee: false, commission_flat_amount: null, fully_executed_at: null, created_at: EXECUTED },
+      { id: id(), brokerage_id: B1, listing_id: L_TOTAL, listing_commission_rate: null, buyer_commission_rate: null, total_commission_rate: 5, commission_is_flat_fee: false, commission_flat_amount: null, fully_executed_at: EXECUTED, created_at: EXECUTED },
     ],
+    cma_reports: [{ id: CMA_ROW, brokerage_id: B1, listing_id: L_DRAFT, recommended_price: CMA.mid, price_range_low: CMA.low, price_range_high: CMA.high, created_at: EXECUTED }],
+    net_sheet_calculations: [], activities: [],
     offers: [
       { id: O_SIGNED, brokerage_id: B1, listing_id: L_SIGNED, offer_price: 500000, status: "pending" },
       { id: O_NONE, brokerage_id: B1, listing_id: L_NONE, offer_price: 500000, status: "pending" },
     ],
-    transactions: [{ id: TX1, brokerage_id: B1, agent_id: A_AGENT, listing_id: L_SIGNED, purchase_price: 500000, status: "active", stage: "UNDER_CONTRACT" }],
+    transactions: [
+      { id: TX1, brokerage_id: B1, agent_id: A_AGENT, listing_id: L_SIGNED, purchase_price: 500000, status: "active", stage: "UNDER_CONTRACT" },
+      { id: TX2, brokerage_id: B1, agent_id: A_AGENT, listing_id: L_TOTAL, purchase_price: 500000, status: "active", stage: "UNDER_CONTRACT" },
+    ],
     commission_structures: [], agent_commission_profiles: [], user_role_assignments: [], transaction_assignments: [], transaction_coordinators: [],
   }, { uuidIds: true, stampCreatedAt: true })
 }
@@ -341,6 +350,87 @@ async function main() {
   check("T20 DOOR NEGATIVE — the offer net sheet with no closing-cost quote prints closing costs as null (not provided) and a BEFORE label",
     oNone.r?.success === true && oNone.r.deductions?.closing_costs === null && /BEFORE/.test(String(oNone.r.proceeds_label)), oNone.r ?? oNone.threw)
 
+  // ═══ §E follow-up ═══
+  section("§E follow-up — ONE producer, the band rule, the price-point rule, the payoff, the buyer-broker overlap")
+  const SURF = ["app/dashboard/listings/[id]/cma/tabs/net-sheet-tab.tsx", "app/actions/seller-cma.ts", "app/components/portal/NetSheetCalculator.tsx", "app/actions/cma-presentation/net-sheet-calculator.ts"]
+  const ONE = /\bbuildSellerNetOptions\(/, OTHER = /\b(sellerNetScenario|scenarioPrice)\(|runCalculator\(\s*["']seller_net_sheet["']/
+  const surfSrc = SURF.map((f) => ({ f, c: blankStrings(stripComments(raw(f))), k: stripComments(raw(f)) }))
+  const offOne = surfSrc.filter((x) => !ONE.test(x.c) || OTHER.test(x.k))
+  check(`FU1 ONE PRODUCER — the ${SURF.length} seller-net surfaces (CMA tab, saved sheet, portal calculator, CMA presentation) compute through buildSellerNetOptions and through no other seller-net producer (stripped source)`,
+    surfSrc.every((x) => x.c.length > 0) && offOne.length === 0, offOne.map((x) => x.f))
+  const engSrc = stripComments(raw("lib/calculators/engine.ts"))
+  const sellerCase = (() => { const i = engSrc.indexOf('case "seller_net_sheet"'); return i < 0 ? "" : engSrc.slice(i, engSrc.indexOf('case "buyer_payment"', i)) })()
+  check("FU1 …and the engine's seller_net_sheet case delegates its lines and totals to the same producer (no second summation)", sellerCase.length > 0 && ONE.test(sellerCase) && !/lines\.reduce\(/.test(sellerCase), sellerCase.slice(0, 200))
+  check("FU1 POSITIVE CONTROL: the producer scan sees a planted call and ignores one inside a comment",
+    ONE.test(blankStrings(stripComments("const s = buildSellerNetOptions({})"))) && !ONE.test(blankStrings(stripComments("// buildSellerNetOptions({})"))) && OTHER.test(stripComments('runCalculator("seller_net_sheet", {})')) && !OTHER.test(stripComments('// sellerNetScenario("x")')))
+
+  const BAND_INTO = /\.midpoint\b|regionalMidpoint|resolveClosingCosts\(|closing_cost_percent/
+  const bandHits = surfSrc.filter((x) => BAND_INTO.test(x.c))
+  check("FU2 BAND RULE — no surface lets a regional band midpoint or a house closing-cost percent into a proceeds figure (stripped source)", bandHits.length === 0, bandHits.map((x) => [x.f, (x.c.match(BAND_INTO) ?? [])[0]]))
+  const bandShown = SURF.filter((f) => /deriveNetSheetClosingCostSection\(/.test(stripComments(raw(f))))
+  check("FU2 …every surface that shows the band shows it with the one reference wording (REGIONAL_BAND_REFERENCE_NOTE) and its citation",
+    bandShown.length >= 3 && bandShown.every((f) => /REGIONAL_BAND_REFERENCE_NOTE/.test(stripComments(raw(f))) && /REGIONAL_CONVENTION_CITATION/.test(stripComments(raw(f)))), bandShown)
+  check("FU2 POSITIVE CONTROL: the band scan sees `closingSection?.midpoint` in code and not in a comment",
+    BAND_INTO.test(blankStrings(stripComments("const c = closingSection?.midpoint ?? null"))) && !BAND_INTO.test(blankStrings(stripComments("// closingSection?.midpoint"))))
+
+  const PP = NS.sellerNetPricePoints ? attempt(() => NS.sellerNetPricePoints({ cma: CMA, typedPrice: 600000 })) as any : null
+  const PT = NS.sellerNetPricePoints ? attempt(() => NS.sellerNetPricePoints({ typedPrice: 600000 })) as any : null
+  check("FU3 PRICE POINTS — with a CMA range the three prices ARE its low / mid / high; with only a typed price the offsets are labelled illustrations of it",
+    Array.isArray(PP) && PP.map((p: any) => p.price).join(",") === `${CMA.low},${CMA.mid},${CMA.high}` && Array.isArray(PT) && PT[0].price === 570000 && PT[2].price === 630000 && PT.filter((p: any) => p.pricePoint !== "target").every((p: any) => /^Illustration: 5% (below|above) the price you entered$/.test(p.label)), { PP, PT })
+  const LEGACY_NAMES = /Quick Sale|Premium \(\+|Conservative \(-|Optimistic \(\+|% Below Ask|% Over Ask/
+  const legacy = surfSrc.filter((x) => LEGACY_NAMES.test(stripComments(raw(x.f))))
+  check("FU3 …no surface prints an unlabelled ±5% name (\"Quick Sale\", \"Premium (+5%)\", \"Conservative (-5%)\", \"5% Below Ask\")", legacy.length === 0, legacy.map((x) => x.f))
+
+  // DRIVEN: the saved sheet (app/actions/seller-cma.ts saveNetSheet) — no quote, no payoff, a CMA on file.
+  const SC = await tryLoad("app/actions/seller-cma.ts")
+  fresh(U_AGENT)
+  const saved = await drive(() => SC.saveNetSheet({ listingId: L_DRAFT, contactId: id(), salePrice: 600000, listingCommissionRate: 3 }))
+  const row = (G.__F.mem?.tables?.net_sheet_calculations ?? [])[0]
+  check("FU4 DOOR — saving a sheet with no closing quote and no payoff stores both as NULL (not 0), and the total's label says BEFORE mortgage payoff",
+    saved.r?.success === true && !!row && row.closing_costs === null && row.mortgage_payoff_amount === null && /BEFORE[^"]*mortgage payoff/.test(text(row.scenarios)), saved.r ?? saved.threw)
+  check("FU4 …its scenarios are the price you entered plus the CMA's own low / recommended / high — no multiplier",
+    !!row && Array.isArray(row.scenarios) && [CMA.low, CMA.mid, CMA.high].every((p) => row.scenarios.some((x: any) => x.salePrice === p)) && !row.scenarios.some((x: any) => x.salePrice === 570000 || x.salePrice === 630000), row?.scenarios)
+  check("FU4 …a DRAFT agreement's 6% is not the commission: the 3% typed is stored as the example, and nothing read the house structure",
+    !!row && row.listing_commission_rate === 3 && G.__F.houseTermsRead === 0, { rate: row?.listing_commission_rate, house: G.__F.houseTermsRead })
+
+  // DRIVEN: the CMA presentation door (generateNetSheet).
+  const CP = await tryLoad("app/actions/cma-presentation/net-sheet-calculator.ts")
+  fresh(U_AGENT)
+  const gen = await drive(() => CP.generateNetSheet({ listingId: L_DRAFT, contactId: id(), agentId: A_AGENT, salePrice: 600000, listingCommissionRate: 3 }))
+  const sc0 = gen.r?.scenarios?.[0]
+  const sc0Close = sc0?.lines?.find((l: any) => l.key === "settlementFee" || l.key === "closingCosts")
+  check("FU5 DOOR — the CMA presentation with no quote and no payoff: the closing line is NOT PROVIDED (no amount) and the total is BEFORE mortgage payoff",
+    gen.r?.success === true && sc0Close?.figure?.status === "not_provided" && !("amount" in (sc0Close?.figure ?? {})) && /BEFORE[^.]*mortgage payoff/.test(String(sc0?.proceedsLabel)), gen.r ?? gen.threw)
+  check("FU5 …its other scenarios are the CMA's low / recommended / high, each named for it",
+    gen.r?.success === true && [CMA.low, CMA.mid, CMA.high].every((p) => gen.r.scenarios.some((x: any) => x.price === p && /^CMA /.test(String(x.scenarioName)))), gen.r?.scenarios?.map((x: any) => [x.scenarioName, x.price]))
+
+  // ENGINE: a payoff nobody provided is not zero (every engine caller inherits this).
+  const ENG = await tryLoad("lib/calculators/engine.ts")
+  const noPay = ENG.runCalculator ? attempt(() => ENG.runCalculator("seller_net_sheet", { salePrice: 500000, listingCommissionPct: 3, titleEscrowFees: 4000, includeTransferTax: "no", proratedPropertyTax: 0, hoaAtClosing: 0, sellerConcessions: 0 }, { audience: "public" })) as any : null
+  check("FU6 ENGINE — with no payoff entered the engine computes, prints NO payoff line, and its headline says BEFORE mortgage payoff",
+    noPay?.ok === true && !noPay.lines.some((l: any) => l.key === "mortgagePayoff") && /^Estimated proceeds BEFORE mortgage payoff\b/.test(String(noPay.headline?.label)), threw(noPay) ? noPay : noPay?.ok ? noPay.headline : noPay)
+  const zeroPay = ENG.runCalculator ? attempt(() => ENG.runCalculator("seller_net_sheet", { salePrice: 500000, mortgagePayoff: 0, listingCommissionPct: 3, titleEscrowFees: 4000, includeTransferTax: "no", proratedPropertyTax: 0, hoaAtClosing: 0, sellerConcessions: 0 }, { audience: "public" })) as any : null
+  check("FU6 …POSITIVE CONTROL: a payoff ENTERED as 0 (owned free and clear) is honoured — a $0 line and a complete label",
+    zeroPay?.ok === true && zeroPay.lines.find((l: any) => l.key === "mortgagePayoff")?.amount === 0 && !/BEFORE/.test(String(zeroPay.headline?.label)), threw(zeroPay) ? zeroPay : zeroPay?.headline)
+  const adapter = ENG.sellerNetScenario ? attempt(() => ENG.sellerNetScenario("x", { salePrice: 500000, listingCommissionPct: 3, closingCosts: 4000 }, { audience: "internal" })) as any : null
+  check("FU6 …the engine adapter (sellerNetScenario) no longer fills a missing payoff with 0: breakdown payoff null, label BEFORE mortgage payoff",
+    adapter?.breakdown?.mortgagePayoff === null && /BEFORE[^.]*mortgage payoff/.test(String(adapter?.proceedsLabel)), threw(adapter) ? adapter : adapter?.breakdown)
+  const pdfSpec = await tryLoad("lib/documents/client-pdf.ts")
+  const specText = pdfSpec.netSheetPdfSpec ? text(attempt(() => pdfSpec.netSheetPdfSpec({ propertyAddress: "1 Main", scenarios: [{ label: "Selected", salePrice: 500000, commission: 15000, closingCosts: null, mortgagePayoff: null, netProceeds: 485000 }] }, BRAND as never, "date not recorded"))) : ""
+  check("FU6 PRINT — the net-sheet PDF prints a missing payoff and closing cost as \"not provided\" (not dropped, not $0) and the total says BEFORE them",
+    /Less: mortgage payoff","not provided/.test(specText) && /Less: closing costs","not provided/.test(specText) && /BEFORE[^"]*mortgage payoff/.test(specText) && !DOLLAR_ZERO.test(specText), specText.slice(0, 600))
+  const portalPage = stripComments(raw("app/portal/[contactId]/offers/page.tsx"))
+  check("FU6 SOURCE — the portal page no longer hands the calculator a hardcoded payoff of 0", portalPage.length > 0 && !/currentMortgageBalance=\{0\}/.test(portalPage))
+
+  // ITEM 5: the agreement's TOTAL rate + a typed buyer-broker figure on the internal calculator.
+  const runCalc = async (tx: string) => { fresh(U_AGENT); return drive(() => CALC.calculateSellerNet({ homeValue: 500000, mortgageBalance: 200000, location: "Tampa", state: "FL", brokerageId: B1, transactionId: tx, titleEscrowFees: 3200, transferTaxAmount: 0, buyerBrokerCompPct: 2.5 })) }
+  const overlap = await runCalc(TX2), separate = await runCalc(TX1)
+  const bb = (r: any) => Number(r?.cost_breakdown?.["Buyer-broker compensation"] ?? 0)
+  check("FU7 OVERLAP FIXTURE — a signed TOTAL of 5% plus a typed 2.5% buyer-broker figure charges $25,000 ONCE (the buyer-broker share is not counted twice) and says why",
+    overlap.r?.success === true && Number(overlap.r.cost_breakdown?.["Listing commission"]) === 25000 && bb(overlap.r) === 0 && (overlap.r.notes ?? []).some((n: string) => /already includes the buyer-broker share/.test(n)), overlap.r ?? overlap.threw)
+  check("FU7 NEGATIVE CONTROL — a signed LISTING-SIDE 2.5% (no buyer share in it) plus the same typed 2.5% buyer-broker figure keeps BOTH lines ($12,500 + $12,500)",
+    separate.r?.success === true && Number(separate.r.cost_breakdown?.["Listing commission"]) === 12500 && bb(separate.r) === 12500, separate.r ?? separate.threw)
+
   // ═══ §C #16 ═══
   section("§C W157 #16 — one closing-statement doc_type vocabulary")
   const FINAL = (CDA.FINAL_STATEMENT_DOC_TYPES ?? []) as readonly string[], ALL = (CDA.CLOSING_STATEMENT_DOC_TYPES ?? []) as readonly string[]
@@ -386,10 +476,12 @@ BLIND SPOTS (stated, not hidden):
   · Role visibility is driven on three net-sheet doors (generateSellerNetSheet, calculateNetSheet, and the internal calculator via
     wave157-r1). The agent-sees-own-commission / team-lead-sees-team's rules on the commission screens are 157F's and not re-driven.
   · An old deal transferring between brokerages (lane 158A) is not tested here: listed CROSS-LANE for the integrator's canaries.
-  · The ±5% "below / over ask" what-if prices on the CMA net-sheet tab, the portal calculator and seller-cma.ts are LABELLED offsets
-    of a price the agent typed; they are not removed by this lane (reported).
-  · The regional closing-cost BANDS (lib/offers/seller-closing-costs.ts, labelled ranges with REGIONAL_CONVENTION_CITATION) still
-    print on the CMA net-sheet tab as a labelled estimate; not every surface is on buildSellerNetOptions yet (reported PARTIAL).
+  · FU1 reads SOURCE for the four seller-net surfaces and the engine case; the CMA tab and the portal calculator are client
+    components and are not rendered here (their producer is driven directly through buildSellerNetOptions / FU3 / FU6).
+  · Other seller-net producers OUTSIDE these surfaces (computeNetProceeds for offer comparisons, lib/kernel/offer-net-sheet.ts,
+    calcNetToSeller in offer-math) are not consolidated by this lane — listed in the report as not done.
+  · net_sheet_calculations column nullability is not visible in any checked-in DDL: FU4 proves the door WRITES null; whether the live
+    columns accept it is unresolved until the integrator's live run.
   · Statute rows carry effectiveDate: null where the source page states none — the field is present and flagged for counsel / owner.
 `)
   process.exit(failed === 0 ? 0 : 1)

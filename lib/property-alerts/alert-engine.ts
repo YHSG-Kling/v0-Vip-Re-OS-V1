@@ -18,7 +18,7 @@ import { emitKernelEvent }     from "@/lib/kernel/emit"
 import { KernelEvent }         from "@/lib/kernel/events"
 import { enrollMatchingSequences } from "@/lib/kernel/event-fanout"
 import { searchIDXForAlert, type AlertSearchRefusal } from "./idx-alert-search"
-import { scorePropertyForAlert } from "./alert-matcher"
+import { scorePropertyForAlert, currentListingProblem } from "./alert-matcher"
 import { deliverAlertResults } from "./alert-notifier"
 import type { AlertProperty } from "./alert-matcher"
 import type { ListingSource } from "@/lib/property/listing-source"
@@ -123,9 +123,19 @@ export async function runAlert(alertId: string): Promise<RunAlertResult> {
   const propertiesChecked = searchResult.results.length
 
   // ── 3. Score each property ────────────────────────────────────────────────
+  // WAVE 158 (lane 158I, T41 — the campaign purpose `property_alert`): a match is mailed only when it is CONFIRMED current
+  // (alert-matcher.ts currentListingProblem — our own active board, or the source's own active status with no removal date).
+  // A sold / pending / removed / status-unknown home is counted and said on the delivery log, never sent as a current listing.
+  const unconfirmed: string[] = []
   const scored = searchResult.results
     .map(p => ({ property: p, match: scorePropertyForAlert(p, alert) }))
     .filter(({ match }) => match.qualifies)
+    .filter(({ property }) => {
+      const problem = currentListingProblem(property)
+      if (problem) unconfirmed.push(`${property.mls_number}: ${problem}`)
+      return !problem
+    })
+  const unconfirmedNote = unconfirmed.length ? `${unconfirmed.length} qualifying home(s) not confirmed current and not sent (${unconfirmed.slice(0, 3).join("; ")})` : null
 
   // ── 4. Dedup against the SEND LEDGER — only NEW or PRICE-REDUCED ─────────
   //
@@ -172,7 +182,7 @@ export async function runAlert(alertId: string): Promise<RunAlertResult> {
     await logDelivery({ supabase, alertId, brokerageId, contactId: alert.contact_id, batchId,
       propertiesChecked, propertiesMatched: 0, propertiesSent: 0,
       apiCalled: searchResult.api_called, responseTimeMs: searchResult.response_time_ms,
-      error: degradedNote })
+      error: [degradedNote, unconfirmedNote].filter(Boolean).join("; ") || undefined })
     return { success: true, alertId, propertiesChecked, propertiesMatched: 0, propertiesSent: 0, source: searchResult.source }
   }
 
@@ -281,7 +291,7 @@ export async function runAlert(alertId: string): Promise<RunAlertResult> {
     channelsUsed: deliverResult.channelsUsed,
     apiCalled: searchResult.api_called,
     responseTimeMs: searchResult.response_time_ms,
-    error: [degradedNote, ...ledgerRefusals]
+    error: [degradedNote, unconfirmedNote, ...ledgerRefusals]
       .filter(Boolean)
       .join("; ") || undefined,
   })

@@ -438,6 +438,10 @@ async function sections4to7(c: Ctx): Promise<void> {
       contacts: [{ id: C, brokerage_id: o.contactBrokerage ?? B, first_name: "Pat", last_name: "Lee", email: "pat@example.test", phone: "+15555550100", preferred_channel: null, tcpa_consent: true, email_opt_out: false, email_unsubscribed: false, sms_opt_out: false, sms_unsubscribed: false, dnc_status: false, ai_outreach_paused: false, qualification_summary: null, last_contacted_at: null, contact_type: "lifetime_customer", contact_persona: null, agent_id: AG, buyer_stage: null, video_opt_out: false, ...(o.contactExtra ?? {}) }],
       agents: [{ id: AG, brokerage_id: B, user_id: "u-1" }],
       lifetime_customer_touchpoints: o.rows ?? [touchRow("t3", "post_close_3_day", dayIso(ago(1)))],
+      // WAVE 158 (158I, T39): a lifetime moment now stands on the VERIFIED closing it names (lib/sphere/followup-moments.ts
+      // lifetimeTrigger) — the rows above name "tx-1", so the world holds that closing. No address: these checks are about the
+      // arbiter's choice, not the home-care guide (scripts/wave158-i-guard.ts proves the guide).
+      transactions: [{ id: "tx-1", brokerage_id: B, status: "closed", close_date: dayIso(ago(10)), deal_type: "buyer", contact_id: C, buyer_contact_id: C, seller_contact_id: null, property_address: null }],
       activities: [],
       // Wave 144: the arbiter now pre-checks each channel's PROVIDER through the one readiness scan (lib/platform/provider-posture.ts).
       // This tenant has its email + SMS providers connected — the fixture says so instead of inheriting whatever the sandbox env holds.

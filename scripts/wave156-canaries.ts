@@ -1067,7 +1067,12 @@ canary({
   async run() {
     const calc = await load("app/actions/calculators.ts")
     if (!loaded(calc, "app/actions/calculators.ts", "calculateSellerNet")) return
-    G.__P.mem = memSupabase({ brokerages: [{ id: u("b", 63), plan_tier: "brokerage" }], users: [{ id: u("a", 92), brokerage_id: u("b", 63), user_type: "agent" }], calculator_history: [], ai_tool_usage: [] }, { uuidIds: true })
+    // WAVE 158 (lane 158F follow-up, owner ruling "commission rate should only be for an example"): the deal TX_SIGNED carries an
+    // EXECUTED listing agreement (total 5%); the brokerage's default structure (5% in the seam above) is NOT a seller's agreed rate.
+    const TX_SIGNED = u("f", 63), L_SIGNED = u("c", 63)
+    G.__P.mem = memSupabase({ brokerages: [{ id: u("b", 63), plan_tier: "brokerage" }], users: [{ id: u("a", 92), brokerage_id: u("b", 63), user_type: "agent" }], calculator_history: [], ai_tool_usage: [],
+      transactions: [{ id: TX_SIGNED, brokerage_id: u("b", 63), listing_id: L_SIGNED, purchase_price: 500000 }],
+      listing_agreements: [{ id: u("d", 63), brokerage_id: u("b", 63), listing_id: L_SIGNED, listing_commission_rate: null, buyer_commission_rate: null, total_commission_rate: 5, commission_is_flat_fee: false, commission_flat_amount: null, fully_executed_at: "2026-11-01T00:00:00Z" }] }, { uuidIds: true })
     const base = { homeValue: 500000, mortgageBalance: 200000, location: "Austin", state: "TX", brokerageId: u("b", 63) }
     resetCalls()
     const blank: any = await quiet(() => calc.calculateSellerNet(base))
@@ -1075,10 +1080,16 @@ canary({
     neg("with NO title / escrow quote entered, the seller net sheet does not invent one (no 0.7% title / 1.5% escrow figure: $3,500 / $7,500)", blank?.success === false || !(/\b3500\b/.test(blob) || /\b7500\b/.test(blob)), blank)
     neg("…and Texas (no transfer-tax statute cited) gets no fabricated 0.1% transfer tax ($500)", blank?.success === false || !/"transfer_?tax"\s*:\s*500\b/i.test(blob), blank)
     neg("…and no model is asked to predict the seller's appreciation", calls("model") === 0, calls("model"))
-    const quoted: any = await quiet(() => calc.calculateSellerNet({ ...base, titleEscrowFees: 3200, transferTaxAmount: 0, repairsConcessions: 0, movingCost: 0 }))
+    // RESTATED (wave 158, 158F follow-up): the rule was "the brokerage's default 5% is the agreed rate"; the owner overruled it. Now the
+    // SIGNED agreement on the named deal prices the commission, and with no executed agreement the door asks for an example.
+    const quoted: any = await quiet(() => calc.calculateSellerNet({ ...base, transactionId: TX_SIGNED, titleEscrowFees: 3200, transferTaxAmount: 0, repairsConcessions: 0, movingCost: 0 }))
     const qb = JSON.stringify(quoted ?? {})
-    pos("with the user's OWN quote ($3,200) and transfer tax ($0) the sheet computes and carries exactly those figures", quoted?.success === true && mentionsFigure(qb, "3200") && !mentionsFigure(qb, /\b3500\b/) && !mentionsFigure(qb, /\b7500\b/), quoted)
-    neg("…the commission is the brokerage's agreed rate applied ONCE (5% of $500,000 = $25,000), not the agent split counted twice or a guessed 6%", mentionsFigure(qb, "25000") && !mentionsFigure(qb, "30000"), quoted)
+    pos("with the user's OWN quote ($3,200) and transfer tax ($0) on a deal with an EXECUTED agreement, the sheet computes and carries exactly those figures", quoted?.success === true && mentionsFigure(qb, "3200") && !mentionsFigure(qb, /\b3500\b/) && !mentionsFigure(qb, /\b7500\b/), quoted)
+    neg("…the commission is the SIGNED agreement's rate applied ONCE (5% of $500,000 = $25,000), not the agent split counted twice or a guessed 6%", mentionsFigure(qb, "25000") && !mentionsFigure(qb, "30000") && !mentionsFigure(qb, /\b50000\b/), quoted)
+    resetCalls()
+    const unsigned: any = await quiet(() => calc.calculateSellerNet({ ...base, titleEscrowFees: 3200, transferTaxAmount: 0, repairsConcessions: 0, movingCost: 0 }))
+    const ub = JSON.stringify(unsigned ?? {})
+    neg("NEW · with NO executed agreement the brokerage default (5%) is NOT read as the seller's rate: the door asks for an example and says it will be labelled one, and prices no $25,000", unsigned?.success === false && /example/i.test(String(unsigned?.error ?? "")) && !mentionsFigure(ub, "25000") && calls("terms") === 0, { unsigned, terms: calls("terms") })
     pos("CONTROL (figure finder): it sees a figure that is in the data, and not the same digits inside a run-minted id or timestamp — where a plain substring search is fooled", figureFinderControl())
     const E = await load("lib/calculators/engine.ts")
     if (!loaded(E, "lib/calculators/engine.ts", "runCalculator", "CALCULATOR_SPECS")) return

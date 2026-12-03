@@ -35,6 +35,7 @@ export async function deliverAlertResults(
     .from("contacts")
     .select("id, first_name, last_name, email, phone, agent_id")
     .eq("id", alert.contact_id)
+    .eq("brokerage_id", brokerageId) // WAVE 158 (158I): tenant-pinned — the service client sees every tenant
     .maybeSingle()
 
   if (!contact) return { sent: 0, channelsUsed: [], errors: ["contact_not_found"] }
@@ -101,8 +102,14 @@ export async function deliverAlertResults(
         const fromEmail = resolvedSender.email
         const fromName  = resolvedSender.name ?? (await import("@/lib/platform/product-brand")).DEFAULT_PRODUCT_BRAND.name
 
-        await dispatchEmail({
+        // WAVE 158 (lane 158I, owner ruling 2026-12-03: "… property alerts need to be campaign purpose. any of these does not
+        // need counsel."): the typed campaign purpose `property_alert` — channel purpose campaign (so the unsubscribe footer is
+        // assembled; the inferred purpose was `conversation`), consent purpose listing_alerts. And the RESULT IS READ: this used
+        // to count the email as sent whatever the gate answered, so a refused alert read as delivered.
+        const emailed = await dispatchEmail({
           brokerageId,
+          campaignPurpose: "property_alert",
+          channelPurpose: "campaign",
           agentId:      contact.agent_id ?? undefined,
           // contactId, NOT leadId — same defect and same fix as the tombstone at
           // app/actions/communications.ts:69-76. `alert.contact_id` is a
@@ -119,8 +126,12 @@ export async function deliverAlertResults(
           html:         bodyHtml,
         })
 
-        channelsUsed.push("email")
-        sent++
+        if (emailed.success) {
+          channelsUsed.push("email")
+          sent++
+        } else {
+          errors.push(`email: ${emailed.error ?? "blocked by gate"}`)
+        }
       }
     } catch (err: any) {
       console.error("[alert-notifier] email error:", err?.message)
@@ -140,7 +151,8 @@ export async function deliverAlertResults(
         message: body,
         contactId: alert.contact_id,
         systemSource: "property_alerts",
-        channelPurpose: "update", // D11 (157R.1): matches on the saved search THIS person set up — servicing (PENDING COUNSEL)
+        campaignPurpose: "property_alert",
+        channelPurpose: "campaign", // W158-11 (owner 2026-12-03): campaign purpose property_alert — consent purpose listing_alerts, no counsel
       })
       if (res.success) {
         channelsUsed.push("sms")

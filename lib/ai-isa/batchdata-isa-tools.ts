@@ -80,7 +80,13 @@
  * charged. The refusal is data the model can relay to the human, not a thrown
  * error that breaks the turn.
  *
- * METERING. Every EXECUTED (non-refused) call records platform spend via
+ * WAVE 158 FOLLOW-UP (lane 158D): the surface is now registry-gated (`batchdata:persona_dnc_tools`, SUSPENDED by
+ * BatchData's §32 AI hold) and License-gated (a model may not receive BatchData data until the owner records the written
+ * approval) — today it returns `{}` before any work. When both lift, each call walks the governed door, which books the
+ * spend through the paid-egress door (receipt + vendor ledger, one key per tool call) in place of the direct booking
+ * described below. The pre-dial DNC / TCPA gate (lib/communication/tcpa-gate.ts) is unaffected: it never used this file.
+ *
+ * METERING (pre-158 record). Every EXECUTED (non-refused) call records platform spend via
  * `meterVendorSpend` — brokerage-attributed for cost tracking, NEVER a tenant
  * charge (CLAUDE.md §5, wave 70: "batchdata is platform spend"). The
  * enclosing `streamTextRouted`/`generateTextRouted` call (passed `manager:
@@ -127,14 +133,24 @@ import { z } from "zod"
 import { createServiceClient } from "@/lib/supabase/service"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { toTenDigits } from "@/lib/compliance/phone-scrub"
-import { meterVendorSpend } from "@/lib/vendor-governance/meter-vendor"
 import { batchDataTokenConfigured } from "@/lib/external/batchdata-tokens"
 import { MCP_TOOL_CALL_COST_USD } from "@/lib/external/batchdata-ai-tools"
 import {
   checkDncStatus,
   checkTcpaStatus,
   verifyPhone as mcpVerifyPhone,
+  type DncStatusResult,
+  type TcpaStatusResult,
+  type VerifyPhoneResult,
 } from "@/lib/external/batchdata-mcp"
+// Wave 158 follow-up (lane 158D): the registry row `batchdata:persona_dnc_tools` (lib/agentic-os/connector-registry.ts) decides
+// whether this surface exists, 158C's License decides whether a MODEL may receive BatchData's answer, and every call walks the ONE
+// governed door (lib/ai-isa/property-lookup-rail.ts runGovernedCopilotTool → governProviderToolCall, loaded on call). The
+// fire-and-forget spend booking that stood here moved INTO that door (survivor lib/vendor-governance/paid-egress.ts runPaidEgress:
+// budget → receipt → call → spend on success, one idempotency key per tool call).
+import { providerOperation, connectionState, type CopilotRegistryProof } from "@/lib/agentic-os/connector-registry"
+
+const PERSONA_DNC_OPERATION = "batchdata:persona_dnc_tools"
 import {
   type ToolPersona,
   PERSONA_TOOL_POLICY,
@@ -280,7 +296,17 @@ const PhoneShape = {
  * or when brokerageId/conversationKey are missing (§4 — never a tenant-less or
  * conversation-less tool surface).
  */
-export async function batchDataIsaTools(ctx: BatchDataIsaToolsContext): Promise<Record<string, unknown>> {
+export async function batchDataIsaTools(ctx: BatchDataIsaToolsContext, proof?: CopilotRegistryProof): Promise<Record<string, unknown>> {
+  // Wave 158 follow-up (158D) — asked FIRST, before any other work: the registry row must be ACTIVATED (today it is SUSPENDED by
+  // BatchData's §32 hold) and 158C's License must let a MODEL receive BatchData's answer (today aiProcessing is prohibited). Either
+  // no → `{}`: no tool is offered, zero calls. The deterministic pre-dial DNC / TCPA check is NOT here — it lives in
+  // lib/communication/tcpa-gate.ts enforceTCPACompliance (and lib/compliance/phone-scrub-runner.ts), which call the provider
+  // themselves on every send and FAIL CLOSED on no answer; nothing below touches them. `proof` is a guard's seam (fixture rows,
+  // activations, written rights) — every production caller passes nothing (enforced by scripts/wave158-d-guard.ts).
+  const op = providerOperation(PERSONA_DNC_OPERATION, proof?.operations)
+  if (!op || connectionState(op, proof?.activations).state !== "activated") return {}
+  const { modelMayReceiveProviderData, runGovernedCopilotTool } = await import("@/lib/ai-isa/property-lookup-rail")
+  if (!modelMayReceiveProviderData("batchdata", proof?.contractedRights).ok) return {}
   if (!batchDataTokenConfigured("mcp")) return {} // presence only; each tool call asks the one rule (callBatchDataMcp)
   if (!ctx.brokerageId || !ctx.conversationKey) return {}
   // FAIL CLOSED on an unknown persona (wave 73 integration): a persona outside the
@@ -298,17 +324,21 @@ export async function batchDataIsaTools(ctx: BatchDataIsaToolsContext): Promise<
     return evaluateBudget(state.spentCents, budgetCents, costUsd)
   }
 
-  function recordSpend(costUsd: number, usageType: string, metadata?: Record<string, unknown>) {
+  /** The in-process per-conversation tally only — the durable booking (receipt + vendor ledger) is the governed door's. */
+  function recordSpend(costUsd: number) {
     if (costUsd <= 0) return
     state.spentCents += Math.round(costUsd * 100)
-    void meterVendorSpend({
-      vendorName: "batchdata",
-      usageType: `isa_${usageType}`,
-      cost: costUsd,
-      brokerageId: ctx.brokerageId,
-      systemSource: "ai_agent_tool",
-      metadata: { userId: ctx.userId ?? null, agentId: ctx.agentId ?? null, persona: ctx.persona, ...metadata },
-    }).catch(() => null)
+  }
+
+  /** ONE governed call for a persona tool: session tenant grant, the row's ceiling, an idempotency key per model tool call, a
+   *  receipt, outcome_unknown on a timeout, the answer handed to the model as untrusted data. `transport` adapts the typed
+   *  helper to the door's shape; the raw verdict stays with the CODE (the contact-column stamp), never read from model output. */
+  function governed(tool: string, ten: string, toolCallId: string | null | undefined, transport: () => Promise<{ ok: boolean; data: unknown; error: string | null }>) {
+    return runGovernedCopilotTool({
+      operationId: PERSONA_DNC_OPERATION, brokerageId: ctx.brokerageId, userId: ctx.userId ?? null,
+      tool, args: { phone_number: ten }, toolCallId: toolCallId ?? null, unitUsd: MCP_TOOL_CALL_COST_USD,
+      transport: () => transport(), proof,
+    })
   }
 
   async function writeContactColumn(update: Record<string, unknown>, flow: string) {
@@ -333,62 +363,72 @@ export async function batchDataIsaTools(ctx: BatchDataIsaToolsContext): Promise<
     registry.verify_phone = tool({
       description: "Verify a phone number is reachable and get its line type via BatchData. Use before recording a phone as confirmed, or before an outbound call/SMS is scheduled.",
       inputSchema: z.object(PhoneShape),
-      execute: async ({ phone }: { phone: string }) => {
+      execute: async ({ phone }: { phone: string }, options?: { toolCallId?: string }) => {
         const refusal = budgetRefusal(MCP_TOOL_CALL_COST_USD)
         if (refusal) return refusal
         const ten = toTenDigits(phone)
         if (!ten) return { success: false, error: "phone could not be normalized to 10 digits" }
-        const r = await mcpVerifyPhone(ten)
-        if (r.unconfigured) return { success: false, error: "BatchData MCP not configured" }
-        if (!r.ok) return { success: false, error: r.error ?? "BatchData verify_phone failed" }
-        recordSpend(MCP_TOOL_CALL_COST_USD, "verify_phone")
-        if (r.reachable !== null) {
+        const seen: { r: VerifyPhoneResult | null } = { r: null }
+        const g = await governed("verify_phone", ten, options?.toolCallId, async () => {
+          const r = await mcpVerifyPhone(ten)
+          seen.r = r
+          return { ok: r.ok, data: r.ok ? { reachable: r.reachable, lineType: r.lineType } : null, error: r.unconfigured ? "BatchData MCP not configured" : (r.error ?? (r.ok ? null : "BatchData verify_phone failed")) }
+        })
+        if (!g.success) return { success: false, error: g.error ?? "BatchData verify_phone failed" }
+        recordSpend(g.costUsd ?? MCP_TOOL_CALL_COST_USD)
+        if (seen.r && seen.r.reachable !== null) {
           await writeContactColumn(
-            { phone_verified: r.reachable, phone_verification_date: new Date().toISOString() },
+            { phone_verified: seen.r.reachable, phone_verification_date: new Date().toISOString() },
             "batchdata_isa_tool_phone_verify",
           )
         }
-        return { success: true, reachable: r.reachable, lineType: r.lineType }
+        return { success: true, data: g.data }
       },
     })
 
     registry.check_dnc_status = tool({
       description: "Check whether a phone number is on the national/state Do-Not-Call registry. The verdict is ALSO recorded on the contact so the outbound compliance gate can use it — this does not itself send anything or bypass that gate.",
       inputSchema: z.object(PhoneShape),
-      execute: async ({ phone }: { phone: string }) => {
+      execute: async ({ phone }: { phone: string }, options?: { toolCallId?: string }) => {
         const refusal = budgetRefusal(MCP_TOOL_CALL_COST_USD)
         if (refusal) return refusal
         const ten = toTenDigits(phone)
         if (!ten) return { success: false, error: "phone could not be normalized to 10 digits" }
-        const r = await checkDncStatus(ten)
-        if (r.unconfigured) return { success: false, error: "BatchData MCP not configured" }
-        if (!r.ok) return { success: false, error: r.error ?? "BatchData check_dnc_status failed" }
-        recordSpend(MCP_TOOL_CALL_COST_USD, "check_dnc_status")
-        if (r.dnc !== null) {
+        const seen: { r: DncStatusResult | null } = { r: null }
+        const g = await governed("check_dnc_status", ten, options?.toolCallId, async () => {
+          const r = await checkDncStatus(ten)
+          seen.r = r
+          return { ok: r.ok, data: r.ok ? { dnc: r.dnc } : null, error: r.unconfigured ? "BatchData MCP not configured" : (r.error ?? (r.ok ? null : "BatchData check_dnc_status failed")) }
+        })
+        if (!g.success) return { success: false, error: g.error ?? "BatchData check_dnc_status failed" }
+        recordSpend(g.costUsd ?? MCP_TOOL_CALL_COST_USD)
+        if (seen.r && seen.r.dnc !== null) {
           // SAME columns lib/communication/tcpa-gate.ts reads (isDncTcpaVerdictFresh) and
           // stamps on its own live re-check — this tool feeds that gate, never bypasses it.
           await writeContactColumn(
-            { dnc_status: r.dnc, dnc_verified_at: new Date().toISOString() },
+            { dnc_status: seen.r.dnc, dnc_verified_at: new Date().toISOString() },
             "batchdata_isa_tool_dnc_verify",
           )
         }
-        return { success: true, dnc: r.dnc }
+        return { success: true, data: g.data }
       },
     })
 
     registry.check_tcpa_status = tool({
       description: "Check whether a phone number is associated with a known TCPA litigator. Returned to you for judgment — the outbound compliance gate re-verifies this live on every actual send, so there is no stored column for this flag to persist to.",
       inputSchema: z.object(PhoneShape),
-      execute: async ({ phone }: { phone: string }) => {
+      execute: async ({ phone }: { phone: string }, options?: { toolCallId?: string }) => {
         const refusal = budgetRefusal(MCP_TOOL_CALL_COST_USD)
         if (refusal) return refusal
         const ten = toTenDigits(phone)
         if (!ten) return { success: false, error: "phone could not be normalized to 10 digits" }
-        const r = await checkTcpaStatus(ten)
-        if (r.unconfigured) return { success: false, error: "BatchData MCP not configured" }
-        if (!r.ok) return { success: false, error: r.error ?? "BatchData check_tcpa_status failed" }
-        recordSpend(MCP_TOOL_CALL_COST_USD, "check_tcpa_status")
-        return { success: true, tcpaLitigator: r.tcpaLitigator }
+        const g = await governed("check_tcpa_status", ten, options?.toolCallId, async () => {
+          const r: TcpaStatusResult = await checkTcpaStatus(ten)
+          return { ok: r.ok, data: r.ok ? { tcpaLitigator: r.tcpaLitigator } : null, error: r.unconfigured ? "BatchData MCP not configured" : (r.error ?? (r.ok ? null : "BatchData check_tcpa_status failed")) }
+        })
+        if (!g.success) return { success: false, error: g.error ?? "BatchData check_tcpa_status failed" }
+        recordSpend(g.costUsd ?? MCP_TOOL_CALL_COST_USD)
+        return { success: true, data: g.data }
       },
     })
   }

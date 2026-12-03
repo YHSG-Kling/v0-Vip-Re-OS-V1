@@ -289,10 +289,12 @@ function SellerNetTab({ brokerageId }: { brokerageId: string }) {
             </Card>
             <Card className={`border-l-4 ${result.net_proceeds >= 0 ? "border-l-green-500" : "border-l-red-500"}`}>
               <CardContent className="p-4">
-                <p className="text-sm text-muted-foreground">Net Proceeds</p>
+                <p className="text-sm text-muted-foreground">Estimated proceeds</p>
                 <p className={`text-2xl font-bold ${result.net_proceeds >= 0 ? "text-green-600" : "text-red-600"}`}>
                   {fmt(result.net_proceeds)}
                 </p>
+                {/* WAVE 158 (158F follow-up): the total always travels with the one producer's qualifier. */}
+                <p className="text-xs text-muted-foreground mt-1">{result.proceeds_label}</p>
               </CardContent>
             </Card>
           </div>
@@ -312,10 +314,10 @@ function SellerNetTab({ brokerageId }: { brokerageId: string }) {
                 ))}
                 <div className="flex justify-between py-2 text-sm font-semibold">
                   <span>Mortgage Payoff</span>
-                  <span>{fmt(result.mortgage_payoff)}</span>
+                  <span>{result.mortgage_payoff == null ? "not provided" : fmt(result.mortgage_payoff)}</span>
                 </div>
                 <div className="flex justify-between py-2 font-bold">
-                  <span>Net Proceeds</span>
+                  <span>{result.proceeds_label}</span>
                   <span className={result.net_proceeds >= 0 ? "text-green-700" : "text-red-600"}>
                     {fmt(result.net_proceeds)}
                   </span>
