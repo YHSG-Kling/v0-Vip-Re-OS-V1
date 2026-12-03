@@ -44,6 +44,8 @@
 // production defaults are lazy imports at the call.
 
 import { KernelEvent } from "@/lib/kernel/events"
+// T42 (wave 158, 158I): the ONE reply hold — the pure rule module, not the egress gate (which is server-only).
+import { campaignPurposeReplyHold, readLastInboundReply } from "@/lib/providers/campaign-purpose"
 import { normalizeReviewRequestDelay, REVIEW_REQUEST_LOOKBACK_DAYS } from "./review-request-delay"
 import {
   parseReputationProfiles,
@@ -67,6 +69,9 @@ export type ReviewAskSkipReason =
   | "already_asked" | "contact_not_found" | "no_channel" | "no_review_link" | "settings_unreadable"
   // WAVE 152 (lane 152I — convergence row 73): the follow-up arbiter held the ask a bounded time (dueAt says until when).
   | "arbiter_wait"
+  // WAVE 158 (158I, T42): the client replied since the last ask (or, before any ask, since the close) — a person answers them, the
+  // automated ask does not go (lib/providers/campaign-purpose.ts campaignPurposeReplyHold). An unreadable history fails closed.
+  | "replied" | "reply_history_unreadable"
 
 export type ReviewAskResult =
   | { status: "sent"; contactId: string; reviewRequestId: string; channel: ReviewAskChannel; platform: AskableReviewPlatform; messageId?: string }
@@ -258,6 +263,34 @@ export async function askForReviewAtClose(
 
       const channel = chooseReviewChannel(contact)
       if (!channel) { push({ status: "skipped", contactId, reason: "no_channel", detail: "no usable, permitted channel on file" }); continue }
+
+      // T42 (wave 158, 158I) — NO HARD-CODED ASK AFTER A REPLY. The ONE rule (campaignPurposeReplyHold, purpose review_request):
+      // the series opened at the later of this client's last sent ask and the close; an inbound message after that holds the ask
+      // and the agent is told to ask personally. Every read is tenant-pinned and a refused read fails closed (nothing is sent).
+      const { data: lastAsk, error: lastAskError } = await svc
+        .from("review_requests")
+        .select("sent_at")
+        .eq("brokerage_id", args.brokerageId)
+        .eq("contact_id", contactId)
+        .not("sent_at", "is", null)
+        .order("sent_at", { ascending: false })
+        .limit(1)
+      if (lastAskError) { push({ status: "skipped", contactId, reason: "reply_history_unreadable", detail: `the last ask could not be read — not asking blind: ${lastAskError.message}` }); continue }
+      // This closing opens a new series: a reply to an ask about an EARLIER closing does not silence this one.
+      const lastAskAt = ((lastAsk ?? []) as Array<{ sent_at?: string | null }>)[0]?.sent_at ?? null
+      const seriesSince = lastAskAt && Date.parse(lastAskAt) > Date.parse(closeIso) ? lastAskAt : closeIso
+      const reply = await readLastInboundReply(svc, { brokerageId: args.brokerageId, contactId, sinceIso: seriesSince })
+      if (reply.unreadable) { push({ status: "skipped", contactId, reason: "reply_history_unreadable", detail: "the client's reply history could not be read — we cannot tell whether they answered, so the automated ask does not go" }); continue }
+      const held = campaignPurposeReplyHold({ purpose: "review_request", lastInboundAt: reply.at, seriesSince })
+      if (held) {
+        // Tell the agent ONCE per client (an unread alert is the dedupe, the review_link_missing precedent above).
+        const { data: openHold, error: openHoldError } = await svc.from("notifications").select("id").eq("brokerage_id", args.brokerageId).eq("type", "review_request_held_reply").eq("entity_id", contactId).eq("is_read", false).limit(1)
+        if (!openHoldError && (!openHold || openHold.length === 0)) {
+          await deps.notifyAgent(svc, { brokerageId: args.brokerageId, agentId, contactId, type: "review_request_held_reply", title: "Your client replied — ask for the review personally", body: "A review request was due, but your client has written to you since. The automated ask did not go; answer them and ask in your own words." })
+        }
+        push({ status: "skipped", contactId, reason: "replied", detail: `${held} (reply at ${reply.at}, series since ${seriesSince})` })
+        continue
+      }
 
       if (!target) {
         // Fail closed: no real link ⇒ no draft, no spend, no send. The broker is told ONCE (an unread alert is the dedupe).

@@ -62,6 +62,7 @@ const STUB: Record<string, string> = {
   "./idx-alert-search": "export const searchIDXForAlert = async () => globalThis.__w158i.search",
   "@/lib/kernel/emit": "export const emitKernelEvent = async () => ({ inserted: true })",
   "@/lib/kernel/event-fanout": "export const enrollMatchingSequences = async () => ({ enrolled: 0 })",
+  // The SENDS are counted stubs. The purpose rule the notifier consults (lib/providers/campaign-purpose.ts) is NOT stubbed: real.
   "@/lib/providers/dispatch": "export const dispatchEmail = async (p) => { globalThis.__w158i.sends.push({ ch: 'email', p }); return { success: true, messageId: 'e' + globalThis.__w158i.sends.length } }; export const dispatchSms = async (p) => { globalThis.__w158i.sends.push({ ch: 'sms', p }); return { success: true, messageId: 's' + globalThis.__w158i.sends.length } }",
 }
 registerHooks({
@@ -90,6 +91,10 @@ async function main() {
     RULES?.lifetime_touchpoint?.manager === "sphere_of_influence" && RULES?.review_request?.manager === "sphere_of_influence" && RULES?.property_alert?.manager === "shopping_agent")
   check("consent stays: a property alert asks the listing_alerts consent purpose; lifetime + review ask the broad real-estate grant",
     RULES?.property_alert?.consentPurpose === "listing_alerts" && RULES?.lifetime_touchpoint?.consentPurpose === "real_estate_services" && RULES?.review_request?.consentPurpose === "real_estate_services")
+  const cpMod = code("lib/providers/campaign-purpose.ts")
+  check("ONE definition: the rule lives in the PURE lib/providers/campaign-purpose.ts (no server-only, no runtime import) and dispatch.ts re-exports it — no second rule body",
+    /export const CAMPAIGN_PURPOSE_RULES/.test(cpMod) && !/server-only/.test(cpMod) && !/^import (?!type )/m.test(cpMod)
+    && !/export const CAMPAIGN_PURPOSE_RULES|function campaignPurposeReplyHold/.test(code("lib/providers/dispatch.ts")) && /export \{[^}]*CAMPAIGN_PURPOSE_RULES[^}]*\} from "\.\/campaign-purpose"/.test(code("lib/providers/dispatch.ts")))
   const cpf = DISP?.campaignPurposeFor
   check("inference: the systemSource the senders already pass names the purpose (review_automation, lifetime_touchpoints, property_alerts)",
     typeof cpf === "function" && cpf({ systemSource: "review_automation" }) === "review_request" && cpf({ systemSource: "lifetime_touchpoints" }) === "lifetime_touchpoint" && cpf({ systemSource: "property_alerts" }) === "property_alert")
@@ -228,13 +233,13 @@ async function main() {
   section("§C · T40 — the review request goes after the eligible closing only, as campaign purpose review_request (the real engine, SIMULATED)")
   const review = await load<any>("lib/reputation/review-ask.ts")
   const LINK = "https://g.page/r/CabcdEfgh123/review"
-  const rWorld = (o: { status?: string; buyer?: Row; seed?: Row[] } = {}) => memSupabase({
+  const rWorld = (o: { status?: string; buyer?: Row; seed?: Row[]; messages?: Row[]; refuse?: Record<string, string> } = {}) => memSupabase({
     transactions: [{ id: TX, brokerage_id: B, agent_id: AG, status: o.status ?? "closed", close_date: ymd(-6), deal_type: "buyer", contact_id: C, buyer_contact_id: C, seller_contact_id: null, property_address: "12 Oak St" }],
     brokerage_settings: [{ id: randomUUID(), brokerage_id: B, review_request_delay_days: 3, settings: { reputation_profiles: { google: { url: LINK } } } }],
     contacts: [{ id: C, brokerage_id: B, first_name: "Pat", last_name: "Lee", email: "pat@example.test", phone: null, preferred_channel: null, tcpa_consent: false, email_opt_out: false, email_unsubscribed: false, sms_opt_out: false, sms_unsubscribed: false, dnc_status: false, ...(o.buyer ?? {}) }],
-    agents: [{ id: AG, brokerage_id: B, user_id: randomUUID() }], review_requests: o.seed ?? [], notifications: [],
-  }, { stampCreatedAt: true, uuidIds: true })
-  const R = { sends: [] as Sent[], drafts: 0 }
+    agents: [{ id: AG, brokerage_id: B, user_id: randomUUID() }], review_requests: o.seed ?? [], notifications: [], messages: o.messages ?? [],
+  }, { stampCreatedAt: true, uuidIds: true, ...(o.refuse ? { refuse: o.refuse } : {}) })
+  const R = { sends: [] as Sent[], drafts: 0, notified: [] as Array<Record<string, any>> }
   const rDeps = () => ({
     now: () => NOW,
     draft: async (svc: any, input: any) => {
@@ -245,7 +250,9 @@ async function main() {
     },
     dispatchEmail: async (p: Record<string, any>) => { R.sends.push({ ch: "email", p }); return { success: true, messageId: "re1" } },
     dispatchSms: async (p: Record<string, any>) => { R.sends.push({ ch: "sms", p }); return { success: true, messageId: "rs1" } },
-    emit: async () => ({}), notifyAgent: async () => {}, notifyBrokerageAdmins: async () => ({}),
+    emit: async () => ({}), notifyBrokerageAdmins: async () => ({}),
+    // Records the agent alert AND writes the row the real default writes (notifications, unread), so the engine's dedupe is driven.
+    notifyAgent: async (svc: any, a: Record<string, any>) => { R.notified.push(a); svc.tables.notifications.push({ id: randomUUID(), brokerage_id: a.brokerageId, type: a.type, entity_type: "contact", entity_id: a.contactId, is_read: false }) },
     arbitrate: async () => ({ choice: "ask_now", decision: { waitHours: null, rationale: "the planner's verdict", source: "planner" } }),
   })
   const ask = (svc: ReturnType<typeof rWorld>) => review.askForReviewAtClose(svc, { brokerageId: B, transactionId: TX, source: "cron" }, rDeps())
@@ -266,7 +273,42 @@ async function main() {
     R.sends.length = 0; R.drafts = 0
     const optedOut = await ask(rWorld({ buyer: { email_opt_out: true, phone: "+15125550100", sms_opt_out: true, tcpa_consent: true } }))
     check("T40 NEGATIVE: opt-out honoured — email opted out and text opted out → no channel, nothing drafted or sent", R.sends.length === 0 && R.drafts === 0 && optedOut.results[0]?.reason === "no_channel", optedOut.results)
+
+    // ── T42 on the REAL review send path (follow-up): the ONE reply hold (campaignPurposeReplyHold, purpose review_request) ──
+    R.sends.length = 0; R.drafts = 0; R.notified.length = 0
+    const quiet = rWorld({ messages: [
+      { id: randomUUID(), brokerage_id: B, contact_id: C, direction: "inbound", body: "Can't wait to close!", created_at: iso(-20) },
+      { id: randomUUID(), brokerage_id: B2, contact_id: C, direction: "inbound", body: "another tenant's row", created_at: iso(-1) },
+      { id: randomUUID(), brokerage_id: B, contact_id: C, direction: "outbound", body: "our own message", created_at: iso(-1) },
+    ] })
+    const q1 = await ask(quiet)
+    const q1Sends = R.sends.length
+    const q2 = await ask(quiet)
+    check("T42 POSITIVE: no reply since the close (a message BEFORE it, another tenant's row and our own outbound do not count) → the ask goes, exactly once across two runs",
+      q1.results[0]?.status === "sent" && q1Sends === 1 && R.sends.length === 1 && q2.results[0]?.reason === "already_asked" && R.notified.length === 0, { q1: q1.results, q2: q2.results, sends: R.sends.length })
+    R.sends.length = 0; R.drafts = 0; R.notified.length = 0
+    const repliedW = rWorld({ messages: [{ id: randomUUID(), brokerage_id: B, contact_id: C, direction: "inbound", body: "Thanks so much — we love the house!", created_at: iso(-2) }] })
+    const h1 = await ask(repliedW)
+    const h2 = await ask(repliedW)
+    const r0 = h1.results[0] as Record<string, any> | undefined
+    check("T42 NEGATIVE (red at base): the client replied since the close → NOTHING drafted or sent; the receipt is skipped `replied` and says why (the reply and the series start)",
+      R.sends.length === 0 && R.drafts === 0 && r0?.status === "skipped" && r0?.reason === "replied" && /the person replied/.test(String(r0?.detail ?? "")) && String(r0?.detail ?? "").includes("series since"), h1.results)
+    check("T42 NEGATIVE (red at base): the agent is told to ask personally ONCE — a second run is held again and does not re-alert (an unread alert is the dedupe)",
+      R.notified.length === 1 && R.notified[0].type === "review_request_held_reply" && h2.results[0]?.reason === "replied" && R.sends.length === 0, { notified: R.notified.length, h2: h2.results })
+    R.sends.length = 0; R.drafts = 0; R.notified.length = 0
+    const blind = await ask(rWorld({ refuse: { messages: "permission denied for table messages" } }))
+    check("T42 NEGATIVE (red at base): the reply history is UNREADABLE → fails closed: nothing drafted or sent, skipped `reply_history_unreadable` with the reason",
+      R.sends.length === 0 && R.drafts === 0 && blind.results[0]?.reason === "reply_history_unreadable" && /could not be read/.test(String((blind.results[0] as any)?.detail ?? "")), blind.results)
+    R.sends.length = 0; R.drafts = 0
+    const oldAsk = await ask(rWorld({
+      seed: [{ id: randomUUID(), brokerage_id: B, contact_id: C, status: "sent", sent_at: iso(-300), created_at: iso(-300) }],
+      messages: [{ id: randomUUID(), brokerage_id: B, contact_id: C, direction: "inbound", body: "five stars, done!", created_at: iso(-200) }],
+    }))
+    check("T42 CONTROL: a reply to an ask about an EARLIER closing does not silence this closing's ask (the series opens at the later of last ask and close)",
+      oldAsk.results[0]?.status === "sent" && R.sends.length === 1, oldAsk.results)
   }
+  check("T42 the review engine consults the ONE rule (campaignPurposeReplyHold with purpose review_request) — no second reply rule",
+    /campaignPurposeReplyHold\(\{\s*purpose:\s*"review_request"/.test(code("lib/reputation/review-ask.ts")) && !/direction["']?\s*,\s*["']inbound/.test(code("lib/reputation/review-ask.ts")))
 
   // ═══ §D ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
   section("§D · T41 — a property alert only on the buyer's own search and a CONFIRMED current listing (the real engine, SIMULATED)")
@@ -310,7 +352,68 @@ async function main() {
     seam.search = { results: [prop("A2", "Active")], source: "idx", api_called: true, response_time_ms: 1, refusal: null, error: null }
     await engine.runAlert(ALERT_X)
     check("T41 NEGATIVE (red at base): an alert row naming ANOTHER tenant's contact reaches no one — the notifier's contact read is tenant-pinned", seam.sends.length === 0, seam.sends.map((x) => x.p.contactId))
+
+    // ── follow-up: the SEND GATE (alert-notifier.ts confirmStillCurrent, built on confirmedCurrentListing) ──────────────────
+    const L1 = randomUUID(), L2 = randomUUID(), L3 = randomUUID()
+    const gWorld = (listings: Row[], o: { refuse?: Record<string, string>; messages?: Row[] } = {}) => {
+      const w = aWorld()
+      w.tables.listings = listings
+      w.tables.messages = o.messages ?? []
+      return o.refuse ? memSupabase(w.tables as Record<string, Row[]>, { stampCreatedAt: true, uuidIds: true, refuse: o.refuse }) : w
+    }
+    const board = (id: string, stage: string, price = 450000, extra: Row = {}) => ({ id, brokerage_id: B, list_price: price, lifecycle_stage: stage, deleted_at: null, ...extra })
+    const own = (id: string, mls: string, price = 450000) => ({ ...prop(mls, "Active"), listing_id: id, list_price: price, current_basis: "own_board_active" as const })
+
+    // The scheduled run, our own listing, still active at the same price → it goes.
+    const live = gWorld([board(L1, "MLS_ACTIVE")])
+    seam.client = live; seam.sends.length = 0
+    seam.search = { results: [own(L1, "OWN1")], source: "idx", api_called: true, response_time_ms: 1, refusal: null, error: null }
+    const rl = await engine.runAlert(ALERT)
+    check("T41 SEND-GATE POSITIVE: the scheduled run, our own listing re-read at send time still MLS_ACTIVE at the price matched → it is sent (campaign purpose property_alert)",
+      rl.success === true && seam.sends.length === 1 && seam.sends[0].p.campaignPurpose === "property_alert", { rl, sends: seam.sends.length })
+
+    // "Send Now" pushes a STORED match through the same notifier — drive that notifier directly with stored-shaped homes.
+    const notifierMod = await load<any>("lib/property-alerts/alert-notifier.ts")
+    const alertRow = (live.tables.property_alerts as Row[]).find((a) => a.id === ALERT)
+    const stored = (p: Row) => ({ matchScore: 80, matchReasons: ["Price in range"], ...p }) as never
+    const deliverWith = async (svc: ReturnType<typeof aWorld>, homes: Row[]) => { seam.client = svc; seam.sends.length = 0; return notifierMod.deliverAlertResults(alertRow, homes.map(stored), B, randomUUID()) }
+    if (!notifierMod?.deliverAlertResults) check("T41 the notifier loads", false)
+    else {
+      const offMarket = await deliverWith(gWorld([board(L2, "SOLD")]), [{ mls_number: "OWN2", property_address: "OWN2 Elm St", listing_id: L2, list_price: 450000 }])
+      check("T41 SEND-GATE NEGATIVE (red at base): our listing went OFF the market since the match (now SOLD) → nothing is sent and the result says why",
+        seam.sends.length === 0 && offMarket.sent === 0 && offMarket.errors.some((e: string) => /off the market since the match \(now SOLD\)/.test(e)), offMarket)
+      const repriced = await deliverWith(gWorld([board(L3, "MLS_ACTIVE", 470000)]), [{ mls_number: "OWN3", property_address: "OWN3 Elm St", listing_id: L3, list_price: 450000 }])
+      check("T41 SEND-GATE NEGATIVE (red at base): our listing CHANGED since the match (repriced 450000 → 470000) → nothing is sent and the result says why",
+        seam.sends.length === 0 && repriced.sent === 0 && repriced.errors.some((e: string) => /price changed since the match \(450000 → 470000\)/.test(e)), repriced)
+      const gone = await deliverWith(gWorld([board(L2, "MLS_ACTIVE", 450000, { brokerage_id: B2 })]), [{ mls_number: "OWN2", property_address: "OWN2 Elm St", listing_id: L2, list_price: 450000 }])
+      check("T41 SEND-GATE NEGATIVE: the re-read is tenant-pinned — a listing id that is another brokerage's row is not this board's → not sent",
+        seam.sends.length === 0 && gone.errors.some((e: string) => /no longer on the brokerage's board/.test(e)), gone)
+      const blindBoard = await deliverWith(gWorld([board(L1, "MLS_ACTIVE")], { refuse: { listings: "permission denied for table listings" } }), [{ mls_number: "OWN1", property_address: "OWN1 Elm St", listing_id: L1, list_price: 450000 }])
+      check("T41 SEND-GATE NEGATIVE: the board cannot be re-read → fails closed, nothing sent, the reason said",
+        seam.sends.length === 0 && blindBoard.errors.some((e: string) => /could not be re-read/.test(e)), blindBoard)
+      const extNoStatus = await deliverWith(gWorld([]), [{ mls_number: "EXT1", property_address: "EXT1 Elm St", list_price: 450000 }])
+      check("T41 SEND-GATE NEGATIVE (red at base): a stored outside match with NO recorded status (confirmedCurrentListing false) → not sent, the reason said",
+        seam.sends.length === 0 && extNoStatus.errors.some((e: string) => /did not state the listing's status/.test(e)), extNoStatus)
+      const extActive = await deliverWith(gWorld([]), [{ mls_number: "EXT2", property_address: "EXT2 Elm St", list_price: 450000, listing_status: "Active" }])
+      const mixed = await deliverWith(gWorld([board(L1, "MLS_ACTIVE"), board(L2, "SOLD")]), [
+        { mls_number: "OWN1", property_address: "OWN1 Elm St", listing_id: L1, list_price: 450000 },
+        { mls_number: "OWN2", property_address: "OWN2 Elm St", listing_id: L2, list_price: 450000 },
+      ])
+      check("T41 SEND-GATE POSITIVE CONTROL: a stored outside match recorded Active goes; in a mixed batch the current home goes and the sold one is withheld and named",
+        extActive.sent === 1 && mixed.sent === 1 && seam.sends.length === 1 && /^1 property matches/.test(String(seam.sends[0].p.message ?? "")) && mixed.errors.some((e: string) => /OWN2: off the market/.test(e)), { extActive, mixed })
+
+      // T42 on the alert path: the rule says a reply does NOT hold a property alert (the buyer's own saved search is their standing request).
+      const chatty = await deliverWith(gWorld([board(L1, "MLS_ACTIVE")], { messages: [{ id: randomUUID(), brokerage_id: B, contact_id: C, direction: "inbound", body: "Any new ones?", created_at: iso(-1) }] }), [{ mls_number: "OWN1", property_address: "OWN1 Elm St", listing_id: L1, list_price: 450000 }])
+      check("T42 alert path: CAMPAIGN_PURPOSE_RULES.property_alert.stopsOnReply is false, so a buyer who has written in still gets the homes their own search asked for (driven: 1 send)",
+        RULES?.property_alert?.stopsOnReply === false && chatty.sent === 1 && seam.sends.length === 1, chatty)
+    }
   }
+  check("T41 the send gate is wired: the notifier confirms every home with confirmedCurrentListing / re-reads our own board, the engine logs its refusals, and Send Now passes the stored status",
+    /confirmedCurrentListing\(p\)/.test(code("lib/property-alerts/alert-notifier.ts")) && /confirmStillCurrent\(supabase, brokerageId, matched\)/.test(code("lib/property-alerts/alert-notifier.ts"))
+    && /deliverResult\.errors/.test(code("lib/property-alerts/alert-engine.ts")) && /mls_status:\s*p\.listing_status/.test(code("lib/property-alerts/alert-engine.ts"))
+    && /listing_status:\s*\(row\.mls_status/.test(code("app/actions/property-alerts/alert-actions.ts")))
+  check("T42 alert path consults the ONE rule: the notifier reads CAMPAIGN_PURPOSE_RULES.property_alert.stopsOnReply and would hold through campaignPurposeReplyHold",
+    /CAMPAIGN_PURPOSE_RULES\.property_alert\.stopsOnReply/.test(code("lib/property-alerts/alert-notifier.ts")) && /campaignPurposeReplyHold\(\{\s*purpose:\s*"property_alert"/.test(code("lib/property-alerts/alert-notifier.ts")))
   const notifier = code("lib/property-alerts/alert-notifier.ts")
   check("T41 the alert email reads the gate's answer (a refused email is not counted as sent) and states the purpose",
     /const emailed = await dispatchEmail\(/.test(notifier) && /if \(emailed\.success\)/.test(notifier) && /campaignPurpose:\s*"property_alert"/.test(notifier))

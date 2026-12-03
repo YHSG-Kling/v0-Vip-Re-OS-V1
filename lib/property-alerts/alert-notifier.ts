@@ -3,10 +3,11 @@
 
 import { createServiceClient } from "@/lib/supabase/service"
 import { dispatchEmail, dispatchSms } from "@/lib/providers/dispatch"
+import { CAMPAIGN_PURPOSE_RULES, campaignPurposeReplyHold, readLastInboundReply } from "@/lib/providers/campaign-purpose"
 // agents.id → users.id, the one crossing helper; notifications.user_id is a
 // users FK and contacts.agent_id is an agents FK.
 import { resolveAgentRecipient } from "@/lib/notifications/recipient-tenant"
-import type { AlertProperty } from "./alert-matcher"
+import { confirmedCurrentListing, currentListingProblem, OWN_BOARD_ACTIVE_STAGES, type AlertProperty } from "./alert-matcher"
 // RENDER BOUNDARY (§6) — this email goes to the BUYER, so the chip speaks the
 // public word while `is_price_reduction` (the column) stays as it is.
 import { priceImprovementLabel } from "@/lib/listings/price-improvement-label"
@@ -18,9 +19,61 @@ export interface DeliverResult {
   errors: string[]
 }
 
+type MatchedProperty = AlertProperty & { matchScore: number; matchReasons: string[] }
+
+/**
+ * WAVE 158 (158I, T41) — THE SEND GATE: is every home STILL a current listing at the moment it goes? Both senders pass through
+ * here — the scheduled run (alert-engine.ts runAlert) and "Send Now" (app/actions/property-alerts/alert-actions.ts
+ * sendAlertResultNow), which can push a match stored days ago.
+ *   · A home on this brokerage's OWN board (listing_id) is RE-READ now, tenant-pinned: it must still sit under an active stage
+ *     (OWN_BOARD_ACTIVE_STAGES), undeleted, at the price the buyer is about to be told. Off the board, deleted or repriced since
+ *     the match → withheld with the reason. A refused read withholds every own-board home (fail closed).
+ *   · Any other home is judged by confirmedCurrentListing on the status its source reported at match time (a stored result
+ *     carries it in property_alert_results.mls_status). No status → not confirmed → not sent. External homes are NOT re-asked of
+ *     their provider here (that is a paid call) — the match-time status is the evidence.
+ */
+async function confirmStillCurrent(
+  supabase: ReturnType<typeof createServiceClient>,
+  brokerageId: string,
+  properties: MatchedProperty[],
+): Promise<{ current: MatchedProperty[]; withheld: string[] }> {
+  const withheld: string[] = []
+  const ownIds = [...new Set(properties.map((p) => p.listing_id).filter((x): x is string => !!x))]
+  let board = new Map<string, { list_price: number | string | null; lifecycle_stage: string | null; deleted_at: string | null }>()
+  let boardUnreadable: string | null = null
+  if (ownIds.length) {
+    const { data, error } = await supabase
+      .from("listings")
+      .select("id, list_price, lifecycle_stage, deleted_at")
+      .eq("brokerage_id", brokerageId)
+      .in("id", ownIds)
+    if (error) boardUnreadable = error.message
+    else board = new Map(((data ?? []) as Array<{ id: string; list_price: number | string | null; lifecycle_stage: string | null; deleted_at: string | null }>).map((r) => [r.id, r]))
+  }
+  const current: MatchedProperty[] = []
+  for (const p of properties) {
+    const label = p.mls_number || p.property_address
+    if (p.listing_id) {
+      if (boardUnreadable) { withheld.push(`${label}: the brokerage's own board could not be re-read (${boardUnreadable}) — not confirmed current`); continue }
+      const row = board.get(p.listing_id)
+      if (!row || row.deleted_at) { withheld.push(`${label}: no longer on the brokerage's board`); continue }
+      if (!OWN_BOARD_ACTIVE_STAGES.includes(String(row.lifecycle_stage ?? ""))) { withheld.push(`${label}: off the market since the match (now ${row.lifecycle_stage ?? "no stage"})`); continue }
+      const nowPrice = row.list_price === null || row.list_price === undefined ? null : Number(row.list_price)
+      if (nowPrice !== null && p.list_price !== undefined && p.list_price !== null && Number(p.list_price) !== nowPrice) {
+        withheld.push(`${label}: the price changed since the match (${p.list_price} → ${nowPrice})`); continue
+      }
+      current.push({ ...p, current_basis: "own_board_active" })
+      continue
+    }
+    if (!confirmedCurrentListing(p)) { withheld.push(`${label}: ${currentListingProblem(p)}`); continue }
+    current.push(p)
+  }
+  return { current, withheld }
+}
+
 export async function deliverAlertResults(
   alert: any,
-  properties: Array<AlertProperty & { matchScore: number; matchReasons: string[] }>,
+  matched: MatchedProperty[],
   brokerageId: string,
   batchId: string
 ): Promise<DeliverResult> {
@@ -29,6 +82,23 @@ export async function deliverAlertResults(
   const channelsUsed: string[] = []
   const errors: string[] = []
   let sent = 0
+
+  // T41 — confirmed current AT SEND TIME (confirmStillCurrent above). What is withheld is said, never dropped silently.
+  const { current: properties, withheld } = await confirmStillCurrent(supabase, brokerageId, matched)
+  for (const w of withheld) errors.push(`not_current: ${w}`)
+  if (properties.length === 0) return { sent: 0, channelsUsed: [], errors: errors.length ? errors : ["nothing to send"] }
+
+  // T42 — the campaign purpose rule decides whether a reply holds an alert (CAMPAIGN_PURPOSE_RULES.property_alert.stopsOnReply).
+  // Today it does NOT: the buyer's own saved search is their standing request, so a reply is no reason to stop sending the homes
+  // they asked for. Should the rule change, the ONE function (campaignPurposeReplyHold) holds it here, failing closed.
+  if (CAMPAIGN_PURPOSE_RULES.property_alert.stopsOnReply) {
+    const seriesSince: string | null = alert.last_run_at ?? null
+    const reply = await readLastInboundReply(supabase, { brokerageId, contactId: alert.contact_id, sinceIso: seriesSince })
+    const held = reply.unreadable
+      ? "the buyer's reply history could not be read — not sending blind"
+      : campaignPurposeReplyHold({ purpose: "property_alert", lastInboundAt: reply.at, seriesSince })
+    if (held) return { sent: 0, channelsUsed: [], errors: [...errors, `replied: ${held}`] }
+  }
 
   // Load contact
   const { data: contact } = await supabase

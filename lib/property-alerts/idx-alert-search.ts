@@ -76,7 +76,7 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { resolveRentcastEligibility } from "@/lib/property/rentcast-eligibility"
 import { resolveListingSource, type ListingSource } from "@/lib/property/listing-source"
 import { searchRentcastSaleListings, searchRentcastRentalListings, type RentcastListing } from "@/lib/property/rentcast"
-import { alertListingType, type AlertProperty, type AlertCriteria } from "./alert-matcher"
+import { alertListingType, OWN_BOARD_ACTIVE_STAGES, type AlertProperty, type AlertCriteria } from "./alert-matcher"
 
 /**
  * The vendor-ledger lane a RentCast alert sweep spends under.
@@ -422,7 +422,7 @@ export async function searchIDXForAlert(
     .from("listings")
     .select("id, mls_number, address, city, state, zip, list_price, bedrooms, bathrooms, sqft, status, listing_date, brokerage_id")
     .eq("brokerage_id", brokerageId)
-    .in("lifecycle_stage", ["MLS_ACTIVE", "COMING_SOON_ACTIVE"])
+    .in("lifecycle_stage", [...OWN_BOARD_ACTIVE_STAGES])
     .is("deleted_at", null)
 
   if (criteria.min_price) internalQuery.gte("list_price", criteria.min_price)

@@ -229,6 +229,9 @@ export async function runAlert(alertId: string): Promise<RunAlertResult> {
         ? (((p.previous_price - p.list_price) / p.previous_price) * 100).toFixed(2)
         : null,
       listed_at:              p.listed_at,
+      // WAVE 158 (158I, T41): the status the source reported at match time — the evidence "Send Now" re-judges by
+      // (alert-notifier.ts confirmStillCurrent) when it pushes this stored match later.
+      mls_status:             p.listing_status ?? null,
       match_score:            p.matchScore,
       match_reasons:          p.matchReasons,
       is_new_listing:         !p.__ledgerKey,
@@ -270,7 +273,7 @@ export async function runAlert(alertId: string): Promise<RunAlertResult> {
   // ── 6. Deliver — only what the ledger recorded ───────────────────────────
   const deliverResult = recorded.length
     ? await deliverAlertResults(alert, recorded, brokerageId, batchId)
-    : { sent: 0, channelsUsed: [] as string[] }
+    : { sent: 0, channelsUsed: [] as string[], errors: [] as string[] }
   const propertiesSent = deliverResult.sent
 
   // ── 7. Update alert stats ─────────────────────────────────────────────────
@@ -291,7 +294,8 @@ export async function runAlert(alertId: string): Promise<RunAlertResult> {
     channelsUsed: deliverResult.channelsUsed,
     apiCalled: searchResult.api_called,
     responseTimeMs: searchResult.response_time_ms,
-    error: [degradedNote, unconfirmedNote, ...ledgerRefusals]
+    // The notifier's own refusals (a home withheld at send time as no longer current, a gate refusal) ride on the log too.
+    error: [degradedNote, unconfirmedNote, ...ledgerRefusals, ...(deliverResult.errors ?? [])]
       .filter(Boolean)
       .join("; ") || undefined,
   })

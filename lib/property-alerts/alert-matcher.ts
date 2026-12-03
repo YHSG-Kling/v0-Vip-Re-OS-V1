@@ -58,10 +58,15 @@ export function currentListingProblem(p: Pick<AlertProperty, "listing_status" | 
   return null
 }
 
-/** PURE — the T41 rule as a boolean (the alert engine filters on it). */
+/** PURE — the T41 rule as a boolean: the SEND gate (alert-notifier.ts confirmStillCurrent) asks it of every home just before it
+ *  goes; the alert engine's match-time filter reads currentListingProblem for the reason. */
 export function confirmedCurrentListing(p: Pick<AlertProperty, "listing_status" | "removed_at" | "current_basis">): boolean {
   return currentListingProblem(p) === null
 }
+
+/** The lifecycle stages under which a listing on this brokerage's OWN board is a current listing — the one list the alert search
+ *  (idx-alert-search.ts) reads the board under and the send gate (alert-notifier.ts) re-reads it under. */
+export const OWN_BOARD_ACTIVE_STAGES: readonly string[] = ["MLS_ACTIVE", "COMING_SOON_ACTIVE"]
 
 /**
  * property_alerts.listing_type — the CHECK vocabulary m657 declares
