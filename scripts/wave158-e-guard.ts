@@ -102,7 +102,8 @@ const BY_SPEC: Record<string, string> = {
   "@/lib/documents/artifact-producer": existsSync(join(ROOT, "lib/documents/artifact-producer.ts"))
     ? `export * from ${JSON.stringify(pathToFileURL(join(ROOT, "lib/documents/artifact-producer.ts")).href)}; import * as R from ${JSON.stringify(pathToFileURL(join(ROOT, "lib/documents/artifact-producer.ts")).href)}; export async function recordArtifactDeliveriesInSentBody(s, i){ return R.recordArtifactDeliveriesInSentBody(s, i) }`
     : "export async function recordArtifactDeliveriesInSentBody(){ return { recorded: 0, skipped: [] } }",
-  "@/lib/kernel/brand-voice": "export async function loadSenderVoiceBrief(){ return { version: 'v1', tagline: 'Calm plans.' } }",
+  // The REAL module (seller-cma's graph imports its other exports), with the brief read overridden.
+  "@/lib/kernel/brand-voice": `export * from ${JSON.stringify(pathToFileURL(join(ROOT, "lib/kernel/brand-voice.ts")).href)}; export async function loadSenderVoiceBrief(){ return { version: 'v1', tagline: 'Calm plans.' } }`,
   "next/cache": "export function revalidatePath(){}; export function revalidateTag(){}",
   // The PRICED reel's enqueue, CAPTURED (which comparables, with which prices, would be burned into a reel) — never rendered.
   "@/lib/video/cma-reel-orchestrator": "export async function enqueueCmaReelRender(i){ globalThis.__W158E.reelCalls.push(i); return { ok: true, renderId: 'reel-' + globalThis.__W158E.reelCalls.length } }",
@@ -135,7 +136,7 @@ function aliasPath(rel: string): string | null {
 registerHooks({
   resolve(spec: string, ctx: any, next: any) {
     if (BY_SPEC[spec] !== undefined) return { url: dataUrl(BY_SPEC[spec]), shortCircuit: true }
-    if (VOICE_DOOR_STUBS[spec] !== undefined && /seller-listing\/execution-engine/.test(String(ctx?.parentURL ?? ""))) return { url: dataUrl(VOICE_DOOR_STUBS[spec]), shortCircuit: true }
+    if (VOICE_DOOR_STUBS[spec] !== undefined && /seller-listing\/execution-engine|actions\/seller-cma/.test(String(ctx?.parentURL ?? ""))) return { url: dataUrl(VOICE_DOOR_STUBS[spec]), shortCircuit: true }
     if (RELATIVE_STUBS[spec] !== undefined && String(ctx?.parentURL ?? "").includes("section-drip")) return { url: dataUrl(RELATIVE_STUBS[spec]), shortCircuit: true }
     const aliased = spec.startsWith("@/") ? aliasPath(spec.slice(2)) : null
     return aliased ? { url: pathToFileURL(aliased).href, shortCircuit: true } : next(spec, ctx)
@@ -192,14 +193,16 @@ function world(): MemClient {
     agent_voice_consents: [],
     remotion_composition_renders: [{ id: u("8", 1), brokerage_id: B1, agent_user_id: U_AGENT, entity_type: "listing_presentation", entity_id: P_NARR, composition_id: "ListingSectionReel", render_status: "queued", input_props: { narrationScript: "You told us what matters most to you." } }],
     // P_NARR's seller (C1) has a CMA at THIS tenant and a NEWER one at another tenant (the unpinned-read hazard).
-    cma_reports: [{ id: CMA_A, brokerage_id: B1, contact_id: C1, created_at: iso(-240) }, { id: CMA_B, brokerage_id: B2, contact_id: C1, created_at: iso(-2) }],
+    cma_reports: [{ id: CMA_A, brokerage_id: B1, contact_id: C1, listing_id: L1, created_at: iso(-240) }, { id: CMA_B, brokerage_id: B2, contact_id: C1, created_at: iso(-2) }],
     cma_comparables: [
       { id: u("5", 1), cma_id: CMA_A, address: "1 Alpha Ln", sale_price: 612345, list_price: 619900, adjusted_price: 608777, price_per_sqft: 287, sale_date: iso(-24 * 80).slice(0, 10), days_on_market: 12, source_provider: "rentcast" },
       { id: u("5", 2), cma_id: CMA_A, address: "2 Alpha Ln", sale_price: 633210, list_price: 640000, adjusted_price: 629400, price_per_sqft: 291, sale_date: iso(-24 * 50).slice(0, 10), days_on_market: 21, source_provider: "rentcast" },
       { id: u("5", 3), cma_id: CMA_A, address: "3 Alpha Ln", sale_price: 598765, list_price: 605000, adjusted_price: 601234, price_per_sqft: 279, sale_date: iso(-24 * 20).slice(0, 10), days_on_market: 34, source_provider: "rentcast" },
       { id: u("5", 4), cma_id: CMA_B, address: "9 Foreign Rd", sale_price: 999111, list_price: 999222, adjusted_price: 999333, price_per_sqft: 444, sale_date: iso(-24 * 10).slice(0, 10), days_on_market: 5, source_provider: "rentcast" },
     ],
-    seller_intakes: [], property_upgrades: [{ id: u("2", 1), brokerage_id: B1, listing_id: L1, upgrade_description: "New roof", estimated_cost: 18000, status: "completed", created_at: iso(-4000) }],
+    seller_intakes: [], property_upgrades: [{ id: u("2", 1), brokerage_id: B1, listing_id: L1, upgrade_description: "New roof", estimated_cost: 18000, status: "completed", created_at: iso(-4000) },
+      // ANOTHER tenant's row on the same listing id — the old direct reads (keyed by listing_id alone) would have shown it.
+      { id: u("2", 2), brokerage_id: B2, listing_id: L1, upgrade_description: "Foreign deck", estimated_cost: 9000, status: "completed", created_at: iso(-3000) }],
     presentation_sections: [], marketing_agent_actions: [], tasks: [], notifications: [], messages: [], email_tracking: [], agent_action_ledger: [], brokerage_settings: [],
   }, { uuidIds: true })
 }
@@ -487,6 +490,32 @@ async function main() {
     } catch (e) { check("§I ran to the end without throwing", false, (e as Error).message) }
   }
 
+  // ═══ §J — FOLLOW-UP 3: THE OTHER DIRECT READERS ══════════════════════════════════════════════════════════════════════
+  section("§J · FOLLOW-UP 3 — seller-cma and the appraiser packet read the seller's upgrades through THE one read; nothing model-written reaches the appraiser")
+  const fromPU = /\.from\(\s*["']property_upgrades["']\s*\)/
+  const cmaSrc = src("app/actions/seller-cma.ts"), pktSrc = src("lib/kernel/appraiser-packet.ts")
+  check("FOLLOW-UP 3 (red at base) — app/actions/seller-cma.ts and lib/kernel/appraiser-packet.ts no longer read property_upgrades directly; both go through readSellerIntakeFacts (stripped source)",
+    !fromPU.test(cmaSrc) && !fromPU.test(pktSrc) && cmaSrc.includes("readSellerIntakeFacts(") && pktSrc.includes("readSellerIntakeFacts("), { cma: fromPU.test(cmaSrc), pkt: fromPU.test(pktSrc) })
+  check("[control] the direct-read finder SEES the one read's own property_upgrades query (it is not blind)", fromPU.test(src("lib/cma/seller-upgrades.ts")))
+  const gStart = pktSrc.indexOf("async function gatherSellerUpgrades"), gBody = gStart < 0 ? "" : pktSrc.slice(gStart, pktSrc.indexOf("\n}\n", gStart))
+  const secStart = pktSrc.indexOf('heading: "Seller upgrades"'), secBody = secStart < 0 ? "" : pktSrc.slice(secStart, pktSrc.indexOf("sections.push", secStart))
+  check("FOLLOW-UP 3 — §5: the packet's upgrade path calls no model, and its table holds only the one read's data (description, date, cost) labelled seller-stated with who stated it",
+    gBody.length > 0 && !/generateAIText|generateText|generateObject|ai\/generate/.test(gBody) && /rows:\s*upgrades\.map\(\(u\) => \[u\.description, u\.dateLabel[^\]]*money\(u\.cost\), u\.source/.test(secBody) && /seller-stated/i.test(secBody), secBody.slice(0, 400))
+  check("[control] the model-call scan sees a model call where the packet does make one (the agent's coaching note, never in the PDF)", /generateText\(|generateAIText/.test(pktSrc))
+  const sc = await tryLoad("app/actions/seller-cma.ts")
+  if (!sc || !fn(sc, "loadCMAReportById")) check("FOLLOW-UP 3 — seller-cma loads", false)
+  else {
+    try {
+    const byId = await drive(() => sc.loadCMAReportById(CMA_A))
+    const ups: Row[] = byId.r?.data?.propertyUpgrades ?? []
+    check("FOLLOW-UP 3 (driven, red at base) — the CMA page shows the listing's recorded upgrade AND the seller's own intake answer, each with its source, and never another tenant's row",
+      byId.r?.success === true && ups.some((x) => x.upgrade_description === "New roof" && /recorded on the listing/.test(String(x.source))) && ups.some((x) => /Kitchen counters/.test(x.upgrade_description) && /seller/i.test(String(x.source))) && !ups.some((x) => /Foreign/.test(x.upgrade_description)), { r: byId.r ?? byId.threw, ups })
+    const page = await drive(() => sc.loadCMAPageData(L1))
+    check("FOLLOW-UP 3 (driven) — the listing-scoped loader agrees with the by-id loader (one read, one answer)",
+      JSON.stringify((page.r?.propertyUpgrades ?? []).map((x: Row) => x.upgrade_description)) === JSON.stringify(ups.map((x) => x.upgrade_description)) && ups.length > 0, { page: page.r?.propertyUpgrades ?? page.threw })
+    } catch (e) { check("§J ran to the end without throwing", false, (e as Error).message) }
+  }
+
   // ═══ §H — FOLLOW-UP 1: THE PRE-MEETING REEL ═══════════════════════════════════════════════════════════════════════════
   section("§H · FOLLOW-UP 1 — the pre-meeting touch shows counts, sale DATES and days on market only; the priced reel is the meeting's")
   const render = await tryLoad("lib/listing-presentation/section-render.ts")
@@ -538,6 +567,9 @@ BLIND SPOTS
     books a listing appointment was found (the 'portal' door value exists for the intake's own answers only).
   · Door reachability is proven by stripped-source scan + the trigger driven directly; the chain end-to-end from each door is
     test:wave157-m1's job.
+  · §J drives seller-cma with the session client and requireAuth stubbed (RLS is not exercised). The appraiser packet is judged
+    by stripped source (its upgrade path and table), not rendered: composeAppraiserPacket needs the PDF engine, storage and the
+    comp providers. lib/listing-presentation/meeting-kit.ts:220 still reads property_upgrades directly (lane 158H's file).
   · §H drives section-render with the model, the brand cascade and the marketing-system resolver stubbed; the deterministic
     narration is what is rendered. The priced meeting reel is proven by its enqueue input, not by a rendered frame.
   · D-ID revision binding compares approved_at with completed_at; a row with either missing is treated as current (the legacy

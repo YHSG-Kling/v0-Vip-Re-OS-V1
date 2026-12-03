@@ -264,29 +264,34 @@ interface UpgradeRow {
   description: string
   cost: number | null
   dateLabel: string | null
+  /** WHO said it, through which door, when — deterministic provenance from the one read (never model text). */
+  source: string | null
 }
 
-async function gatherSellerUpgrades(svc: Svc, listingId: string | null): Promise<UpgradeRow[]> {
-  if (!listingId) return []
+/**
+ * WAVE 158 (158E follow-up 3) — THROUGH THE ONE READ (lib/cma/seller-upgrades.ts readSellerIntakeFacts), tenant-pinned (the
+ * old direct property_upgrades read was keyed by listing_id alone on the service client). WHY THIS IS SAFE FOR A LICENSED
+ * APPRAISER (CLAUDE.md §5: nothing model-authored may reach one): every field the one read returns is DATA — the upgrade in the
+ * seller's own words (or as recorded on the listing), the seller-stated date and cost, and a provenance line built by a pure
+ * function (describeAnswerSource) from who / door / date. No model call is on that path, and the packet labels each row
+ * seller-stated. The seller's intake answers now reach the packet too (before, only listing-recorded rows did).
+ */
+async function gatherSellerUpgrades(svc: Svc, brokerageId: string, listingId: string | null, contactId: string | null): Promise<UpgradeRow[]> {
+  if (!listingId && !contactId) return []
   try {
-    const { data, error } = await svc
-      .from("property_upgrades")
-      .select("upgrade_description, estimated_cost, status, created_at")
-      .eq("listing_id", listingId)
-      .in("status", ["completed", "approved"])
-    if (error) {
-      console.error("[appraiser-packet] property_upgrades read failed:", error.message)
-      return []
-    }
-    return ((data ?? []) as any[]).map((u) => ({
-      description: String(u.upgrade_description ?? "Upgrade"),
-      cost: u.estimated_cost ?? null,
-      // property_upgrades carries no completion-date column — created_at is the
-      // only timestamp, so we surface it as a "recorded" date and ask the agent
-      // to confirm the actual completion date with the seller (honest).
-      dateLabel: u.created_at ? String(u.created_at).slice(0, 10) : null,
+    const { readSellerIntakeFacts } = await import("@/lib/cma/seller-upgrades")
+    const facts = await readSellerIntakeFacts({ brokerageId, listingId, contactId }, svc as unknown as Parameters<typeof readSellerIntakeFacts>[1])
+    for (const u of facts.unreadable) console.error("[appraiser-packet] seller facts unreadable:", u)
+    return facts.upgrades.map((u) => ({
+      description: u.description || "Upgrade",
+      cost: u.estimatedCost ?? null,
+      // A recorded row carries only created_at (its "recorded" date); an intake answer carries the seller's own "when".
+      // Either way the agent confirms the actual completion date with the seller (honest).
+      dateLabel: u.completedOn ?? null,
+      source: u.source ?? null,
     }))
-  } catch {
+  } catch (e) {
+    console.error("[appraiser-packet] seller facts read threw:", (e as Error)?.message ?? e)
     return []
   }
 }
@@ -536,7 +541,7 @@ export async function composeAppraiserPacket(args: {
     // Gather every real source in parallel.
     const [docs, upgrades, order, comps] = await Promise.all([
       gatherTransactionDocuments(svc, tx.id),
-      gatherSellerUpgrades(svc, tx.listing_id),
+      gatherSellerUpgrades(svc, tx.brokerage_id, tx.listing_id, tx.seller_contact_id ?? null),
       gatherAppraisalOrder(svc, tx.id),
       gatherComps(tx.brokerage_id, agentUserId, subject),
     ])
@@ -736,12 +741,12 @@ export async function composeAppraiserPacket(args: {
       sections.push({
         heading: "Seller upgrades",
         paragraphs: [
-          "Upgrades recorded for this home. Confirm the completion date and actual cost of each with the seller — " +
-            "the appraiser values documented, dated improvements.",
+          "Seller-stated upgrades for this home, each with who stated it and when. Not independently verified. Confirm the " +
+            "completion date and actual cost of each with the seller — the appraiser values documented, dated improvements.",
         ],
         table: {
-          header: ["Upgrade", "Date (confirm)", "Cost"],
-          rows: upgrades.map((u) => [u.description, u.dateLabel ?? "confirm w/ seller", money(u.cost)]),
+          header: ["Upgrade (seller-stated)", "Date (confirm)", "Cost (seller-stated)", "Stated by"],
+          rows: upgrades.map((u) => [u.description, u.dateLabel ?? "confirm w/ seller", money(u.cost), u.source ?? "recorded on the listing"]),
         },
       })
     } else {

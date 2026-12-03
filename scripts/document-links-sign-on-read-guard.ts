@@ -266,7 +266,7 @@ const MEDIA_SITE_CLASSES: Array<{ file: string; frag: string; cls: MediaClass; a
   { file: "app/actions/commission-policy/agreements.ts", frag: "input.documentUrl", cls: "INPUT", at: "app/dashboard/financials/agreements/agreement-governance-panel.tsx:167" },
   { file: "app/actions/kernel-bridges.ts", frag: "produced.pdfUrl", cls: "UPSTREAM", at: P_DOC },
   { file: "app/actions/reporting-kernel.ts", frag: "pdfResult.data.pdfUrl", cls: "SHORT", at: "lib/kernel/reporting.ts:1118" },
-  { file: "app/actions/transaction-milestones.ts", frag: "res.pdfUrl", cls: "UPSTREAM", at: "lib/kernel/appraiser-packet.ts:890" },
+  { file: "app/actions/transaction-milestones.ts", frag: "res.pdfUrl", cls: "UPSTREAM", at: "lib/kernel/appraiser-packet.ts:895" },
   { file: "app/actions/vendor-verification.ts", frag: "certificateUrl", cls: "INPUT", at: "app/actions/vendor-verification.ts:176" },
   { file: "app/components/features/education/EducationEditor.tsx", frag: "videoUrl", cls: "VENDOR", at: "app/components/features/education/EducationEditor.tsx:310" },
   // Wave 156 (156H): a calculator's explainer is the https link its author TYPED (validated, stored as given) on a public page.
@@ -304,7 +304,7 @@ const MEDIA_SITE_CLASSES: Array<{ file: string; frag: string; cls: MediaClass; a
   { file: "lib/integrations/providers/formsimplicity-provider.ts", frag: "request.documentUrl", cls: "GATEWAY", at: "lib/integrations/providers/formsimplicity-provider.ts:167" },
   { file: "lib/integrations/providers/skyslope-provider.ts", frag: "request.documentUrl", cls: "GATEWAY", at: "lib/integrations/providers/skyslope-provider.ts:204" },
   { file: "lib/intelligence/partners-meeting.ts", frag: "res.videoUrl", cls: "VENDOR", at: "lib/intelligence/partners-meeting.ts:127" },
-  { file: "lib/kernel/appraiser-packet.ts", frag: "packet.pdfUrl", cls: "UPSTREAM", at: "lib/kernel/appraiser-packet.ts:890" },
+  { file: "lib/kernel/appraiser-packet.ts", frag: "packet.pdfUrl", cls: "UPSTREAM", at: "lib/kernel/appraiser-packet.ts:895" },
   { file: "lib/lead-magnets/book-creator.ts", frag: "r.pdfUrl", cls: "UPSTREAM", at: P_DOC },
   { file: "lib/lead-magnets/promised-deliverables.ts", frag: "input.book.pdfUrl", cls: "STORED", at: "lib/lead-magnets/promised-deliverables.ts:267" },
   { file: "lib/market-reports/producer.ts", frag: "r.pdfUrl", cls: "UPSTREAM", at: P_DOC },
