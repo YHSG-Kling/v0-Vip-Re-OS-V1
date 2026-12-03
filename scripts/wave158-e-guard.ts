@@ -50,11 +50,12 @@ const E1 = u("d", 1), E2 = u("d", 2), E_SOLD = u("d", 3), E_DEC = u("d", 4), E_O
 const L1 = u("1", 1), L_SOLD = u("1", 2), L_OK = u("1", 3)
 const P_SOLD = u("f", 1), P_DEC = u("f", 2), P_OK = u("f", 3), P_STALE = u("f", 4), P_RES = u("f", 5), P_SHORT = u("f", 6), P_ACK = u("f", 7), P_NARR = u("f", 8)
 const V_OK = u("9", 1), V_STALE = u("9", 2)
+const CMA_A = u("3", 1), CMA_B = u("3", 2), SEC_CMA = u("4", 1)
 const VOICE = "el_voice_158e"
 
 // ── seams ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 const G = globalThis as any
-G.__W158E = { mem: null as MemClient | null, sends: [] as Row[], voiceovers: 0, lapsed: new Set<string>() }
+G.__W158E = { mem: null as MemClient | null, sends: [] as Row[], voiceovers: 0, lapsed: new Set<string>(), reelCalls: [] as Row[], triggerCalls: [] as Row[], transitions: 0 }
 function joined(mem: MemClient): MemClient {
   const wrapB = (b: any, st: { embed: boolean; notNull: string[]; limit?: number }): any => new Proxy(b, {
     get(t, p) {
@@ -101,9 +102,15 @@ const BY_SPEC: Record<string, string> = {
   "@/lib/documents/artifact-producer": existsSync(join(ROOT, "lib/documents/artifact-producer.ts"))
     ? `export * from ${JSON.stringify(pathToFileURL(join(ROOT, "lib/documents/artifact-producer.ts")).href)}; import * as R from ${JSON.stringify(pathToFileURL(join(ROOT, "lib/documents/artifact-producer.ts")).href)}; export async function recordArtifactDeliveriesInSentBody(s, i){ return R.recordArtifactDeliveriesInSentBody(s, i) }`
     : "export async function recordArtifactDeliveriesInSentBody(){ return { recorded: 0, skipped: [] } }",
-  "@/lib/kernel/brand-voice": "export async function loadSenderVoiceBrief(){ return { version: 'v1', tagline: 'Calm plans.' } }",
+  // The REAL module (seller-cma's graph imports its other exports), with the brief read overridden.
+  "@/lib/kernel/brand-voice": `export * from ${JSON.stringify(pathToFileURL(join(ROOT, "lib/kernel/brand-voice.ts")).href)}; export async function loadSenderVoiceBrief(){ return { version: 'v1', tagline: 'Calm plans.' } }`,
   "next/cache": "export function revalidatePath(){}; export function revalidateTag(){}",
-  "@/lib/video/cma-reel-orchestrator": "export async function enqueueCmaReelRender(){ return { ok: false, error: 'stub' } }",
+  // The PRICED reel's enqueue, CAPTURED (which comparables, with which prices, would be burned into a reel) — never rendered.
+  "@/lib/video/cma-reel-orchestrator": "export async function enqueueCmaReelRender(i){ globalThis.__W158E.reelCalls.push(i); return { ok: true, renderId: 'reel-' + globalThis.__W158E.reelCalls.length } }",
+  // No model is ever called from this guard: the narration falls back to its deterministic script.
+  "@/lib/ai/generate": "export async function generateAIText(){ throw new Error('no model in the wave158-e guard') }",
+  "@/lib/video/reel-brand": "export async function resolveReelBrand(){ return { primaryColor: '#1f3a5f', accentColor: '#c8a24a', brokerageName: 'Harbour & Co.', logoUrl: null } }",
+  "@/lib/listing-presentation/marketing-system-resolver": "export async function resolveMarketingSystem(){ return { text: '', claims: [] } }",
   // THE VOICE IS NEVER SYNTHESIZED HERE — counted: the consent gate decides whether this is reached at all.
   "@/lib/video/reel-voiceover": "export async function prepareReelVoiceover(){ globalThis.__W158E.voiceovers++; return null }",
   "@/lib/video/video-metering": "export async function gateVideoCreation(){ return { allowed: false, reason: 'stub' } }; export async function meterVideoCreation(){}",
@@ -111,6 +118,15 @@ const BY_SPEC: Record<string, string> = {
 const RELATIVE_STUBS: Record<string, string> = {
   "./section-render": "export async function renderSectionsForPresentation(){ return { rendered: 0, skipped: 0, refused: 0, refusals: [] } }",
   "./section-narration-orchestrator": "export async function narratePresentationSections(){ return { sections: 0, avatarNarrated: 0, voiceOnly: 0, onScreenOnly: 0, hasVoiceClone: false, hasAvatarSource: false, avatarSubmitted: 0, avatarSkipped: [], refusals: [] } }",
+}
+// Stubbed ONLY for the voice-command door's module (execution-engine.ts): the session, the stage machine and the trigger (CAPTURED —
+// which booking row, which origin, which tenant the door hands the one trigger). Everything else that module imports is real.
+const VOICE_DOOR_STUBS: Record<string, string> = {
+  "@/lib/supabase/server": `export async function createClient(){ const c = globalThis.__W158E.service(); return new Proxy(c, { get(t, p){ return p === "auth" ? { getUser: async () => ({ data: { user: { id: ${JSON.stringify(U_AGENT)} } }, error: null }) } : t[p] } }) }`,
+  "@/lib/kernel/api-auth": `export async function requireAuth(){ return { ok: true, userId: ${JSON.stringify(U_AGENT)}, brokerageId: ${JSON.stringify(B1)} } }`,
+  "@/lib/kernel/lifecycle": "export async function transitionLifecycle(){ globalThis.__W158E.transitions++; return { success: true } }",
+  "@/lib/kernel/agent-identity": "export async function resolveAgentId(){ return null }",
+  "@/lib/workflow-orchestrator/chains/listing-appt-prep": "export async function fireListingAppointmentSetForBooking(_svc, p){ globalThis.__W158E.triggerCalls.push(p); return { status: 'started', runId: 'run-1' } }",
 }
 const dataUrl = (code: string) => `data:text/javascript,${encodeURIComponent(code)}`
 function aliasPath(rel: string): string | null {
@@ -120,6 +136,7 @@ function aliasPath(rel: string): string | null {
 registerHooks({
   resolve(spec: string, ctx: any, next: any) {
     if (BY_SPEC[spec] !== undefined) return { url: dataUrl(BY_SPEC[spec]), shortCircuit: true }
+    if (VOICE_DOOR_STUBS[spec] !== undefined && /seller-listing\/execution-engine|actions\/seller-cma/.test(String(ctx?.parentURL ?? ""))) return { url: dataUrl(VOICE_DOOR_STUBS[spec]), shortCircuit: true }
     if (RELATIVE_STUBS[spec] !== undefined && String(ctx?.parentURL ?? "").includes("section-drip")) return { url: dataUrl(RELATIVE_STUBS[spec]), shortCircuit: true }
     const aliased = spec.startsWith("@/") ? aliasPath(spec.slice(2)) : null
     return aliased ? { url: pathToFileURL(aliased).href, shortCircuit: true } : next(spec, ctx)
@@ -175,7 +192,17 @@ function world(): MemClient {
     agent_voice_profiles: [{ agent_id: A1, elevenlabs_voice_id: VOICE }],
     agent_voice_consents: [],
     remotion_composition_renders: [{ id: u("8", 1), brokerage_id: B1, agent_user_id: U_AGENT, entity_type: "listing_presentation", entity_id: P_NARR, composition_id: "ListingSectionReel", render_status: "queued", input_props: { narrationScript: "You told us what matters most to you." } }],
-    seller_intakes: [], property_upgrades: [{ id: u("2", 1), brokerage_id: B1, listing_id: L1, upgrade_description: "New roof", estimated_cost: 18000, status: "completed", created_at: iso(-4000) }],
+    // P_NARR's seller (C1) has a CMA at THIS tenant and a NEWER one at another tenant (the unpinned-read hazard).
+    cma_reports: [{ id: CMA_A, brokerage_id: B1, contact_id: C1, listing_id: L1, created_at: iso(-240) }, { id: CMA_B, brokerage_id: B2, contact_id: C1, created_at: iso(-2) }],
+    cma_comparables: [
+      { id: u("5", 1), cma_id: CMA_A, address: "1 Alpha Ln", sale_price: 612345, list_price: 619900, adjusted_price: 608777, price_per_sqft: 287, sale_date: iso(-24 * 80).slice(0, 10), days_on_market: 12, source_provider: "rentcast" },
+      { id: u("5", 2), cma_id: CMA_A, address: "2 Alpha Ln", sale_price: 633210, list_price: 640000, adjusted_price: 629400, price_per_sqft: 291, sale_date: iso(-24 * 50).slice(0, 10), days_on_market: 21, source_provider: "rentcast" },
+      { id: u("5", 3), cma_id: CMA_A, address: "3 Alpha Ln", sale_price: 598765, list_price: 605000, adjusted_price: 601234, price_per_sqft: 279, sale_date: iso(-24 * 20).slice(0, 10), days_on_market: 34, source_provider: "rentcast" },
+      { id: u("5", 4), cma_id: CMA_B, address: "9 Foreign Rd", sale_price: 999111, list_price: 999222, adjusted_price: 999333, price_per_sqft: 444, sale_date: iso(-24 * 10).slice(0, 10), days_on_market: 5, source_provider: "rentcast" },
+    ],
+    seller_intakes: [], property_upgrades: [{ id: u("2", 1), brokerage_id: B1, listing_id: L1, upgrade_description: "New roof", estimated_cost: 18000, status: "completed", created_at: iso(-4000) },
+      // ANOTHER tenant's row on the same listing id — the old direct reads (keyed by listing_id alone) would have shown it.
+      { id: u("2", 2), brokerage_id: B2, listing_id: L1, upgrade_description: "Foreign deck", estimated_cost: 9000, status: "completed", created_at: iso(-3000) }],
     presentation_sections: [], marketing_agent_actions: [], tasks: [], notifications: [], messages: [], email_tracking: [], agent_action_ledger: [], brokerage_settings: [],
   }, { uuidIds: true })
 }
@@ -426,24 +453,168 @@ async function main() {
     } catch (e) { check("§G policy ran to the end without throwing", false, (e as Error).message) }
   } else check("T13 — presell-policy loads", false)
 
+  // ═══ §I — FOLLOW-UP 2: THE VOICE-COMMAND DOOR ════════════════════════════════════════════════════════════════════════
+  section("§I · FOLLOW-UP 2 — the voice-command booking door reaches THE one trigger (a real booking row, origin voice_command), no second trigger")
+  const eng = src("app/actions/seller-listing/execution-engine.ts")
+  const dStart = eng.indexOf("export async function scheduleListingAppointment")
+  const doorFn = dStart < 0 ? "" : eng.slice(dStart, eng.indexOf("export async function", dStart + 10))
+  check("FOLLOW-UP 2 (red at base) — the door calls fireListingAppointmentSetForBooking with origin \"voice_command\" and emits none of the four fake prep events (stripped source)",
+    doorFn.includes("fireListingAppointmentSetForBooking(") && doorFn.includes('"voice_command"') && !/seller\.cma\.started|seller\.presentation\.(created|video_generated|drip_prepared)/.test(doorFn), { len: doorFn.length })
+  check("[control] the door slice is the door (it holds the tenant gate) and the fake-event scan sees the event where it still is",
+    doorFn.includes("authorizeListingAction(") && /seller\.cma\.started/.test(src("app/actions/cma-presentation/cma-generator.ts")))
+  check("FOLLOW-UP 2 — no second trigger: the chain still exports exactly ONE booking trigger", (chain.match(/export async function fireListingAppointmentSet\w*/g) ?? []).length === 1)
+  const ee = await tryLoad("app/actions/seller-listing/execution-engine.ts")
+  if (!ee || !fn(ee, "scheduleListingAppointment")) check("FOLLOW-UP 2 — the voice door loads", false)
+  else {
+    try {
+    G.__W158E.triggerCalls = []
+    const evBefore = T("calendar_events").length
+    const vr = await drive(() => ee.scheduleListingAppointment({ listingId: L1, appointmentDate: iso(10 * 24), brokerageId: B2 }))
+    const row = T("calendar_events").slice(evBefore)[0]
+    const call = G.__W158E.triggerCalls[0]
+    check("FOLLOW-UP 2 (positive, red at base) — driven: the voice door writes ONE canonical listing_appointment booking in the SESSION's tenant (a body brokerage is ignored) and hands THAT row to the one trigger",
+      vr.r?.success === true && T("calendar_events").length === evBefore + 1 && row?.event_type === "listing_appointment" && row?.brokerage_id === B1 && row?.entity_type === "listing" && row?.entity_id === L1 && row?.agent_user_id === U_AGENT
+        && G.__W158E.triggerCalls.length === 1 && call?.calendarEventId === row?.id && call?.origin === "voice_command" && call?.expectedBrokerageId === B1 && call?.listingId === L1, { r: vr.r ?? vr.threw, row, call })
+    check("FOLLOW-UP 2 — the booking carries the door's lead-time stamp and the listing points at it (appointment_event_id)",
+      JSON.stringify(row?.metadata?.lead_time_policy ?? {}).includes("voice_command") && T("listings").find((l) => l.id === L1)?.appointment_event_id === row?.id, { meta: row?.metadata, listing: T("listings").find((l) => l.id === L1) })
+    G.__W158E.triggerCalls = []
+    const short = await drive(() => ee.scheduleListingAppointment({ listingId: L1, appointmentDate: iso(30) }))
+    check("FOLLOW-UP 2 (negative) — a booking inside the seven-full-day minimum is refused by the ONE lead-time policy: no row, no trigger",
+      short.r?.success === false && G.__W158E.triggerCalls.length === 0 && T("calendar_events").length === evBefore + 1, short.r ?? short.threw)
+    if (SU && fn(SU, "openSellerIntakeForBooking")) {
+      const vo = await drive(() => SU.openSellerIntakeForBooking(svc(), { brokerageId: B1, contactId: C5, calendarEventId: row?.id ?? null, listingId: L1, agentUserId: U_AGENT, origin: "voice_command", now: NOW }))
+      const vRow = T("seller_intakes").find((r) => r.brokerage_id === B1 && r.contact_id === C5)
+      check("FOLLOW-UP 2 — the origin the door hands the trigger opens the SAME intake through the ai_isa door (the trigger's own intake step, driven)",
+        SU.sellerIntakeDoorForOrigin("voice_command") === "ai_isa" && ["opened", "reused"].includes(vo.r?.status) && vRow?.requests?.some((q: Row) => q.door === "ai_isa"), { r: vo.r, vRow })
+    }
+    } catch (e) { check("§I ran to the end without throwing", false, (e as Error).message) }
+  }
+
+  // ═══ §J — FOLLOW-UP 3: THE OTHER DIRECT READERS ══════════════════════════════════════════════════════════════════════
+  section("§J · FOLLOW-UP 3 — seller-cma and the appraiser packet read the seller's upgrades through THE one read; nothing model-written reaches the appraiser")
+  const fromPU = /\.from\(\s*["']property_upgrades["']\s*\)/
+  const cmaSrc = src("app/actions/seller-cma.ts"), pktSrc = src("lib/kernel/appraiser-packet.ts")
+  check("FOLLOW-UP 3 (red at base) — app/actions/seller-cma.ts and lib/kernel/appraiser-packet.ts no longer read property_upgrades directly; both go through readSellerIntakeFacts (stripped source)",
+    !fromPU.test(cmaSrc) && !fromPU.test(pktSrc) && cmaSrc.includes("readSellerIntakeFacts(") && pktSrc.includes("readSellerIntakeFacts("), { cma: fromPU.test(cmaSrc), pkt: fromPU.test(pktSrc) })
+  check("[control] the direct-read finder SEES the one read's own property_upgrades query (it is not blind)", fromPU.test(src("lib/cma/seller-upgrades.ts")))
+  const gStart = pktSrc.indexOf("async function gatherSellerUpgrades"), gBody = gStart < 0 ? "" : pktSrc.slice(gStart, pktSrc.indexOf("\n}\n", gStart))
+  const secStart = pktSrc.indexOf('heading: "Seller upgrades"'), secBody = secStart < 0 ? "" : pktSrc.slice(secStart, pktSrc.indexOf("sections.push", secStart))
+  check("FOLLOW-UP 3 — §5: the packet's upgrade path calls no model, and its table holds only the one read's data (description, date, cost) labelled seller-stated with who stated it",
+    gBody.length > 0 && !/generateAIText|generateText|generateObject|ai\/generate/.test(gBody) && /rows:\s*upgrades\.map\(\(u\) => \[u\.description, u\.dateLabel[^\]]*money\(u\.cost\), u\.source/.test(secBody) && /seller-stated/i.test(secBody), secBody.slice(0, 400))
+  check("[control] the model-call scan sees a model call where the packet does make one (the agent's coaching note, never in the PDF)", /generateText\(|generateAIText/.test(pktSrc))
+  const sc = await tryLoad("app/actions/seller-cma.ts")
+  if (!sc || !fn(sc, "loadCMAReportById")) check("FOLLOW-UP 3 — seller-cma loads", false)
+  else {
+    try {
+    const byId = await drive(() => sc.loadCMAReportById(CMA_A))
+    const ups: Row[] = byId.r?.data?.propertyUpgrades ?? []
+    check("FOLLOW-UP 3 (driven, red at base) — the CMA page shows the listing's recorded upgrade AND the seller's own intake answer, each with its source, and never another tenant's row",
+      byId.r?.success === true && ups.some((x) => x.upgrade_description === "New roof" && /recorded on the listing/.test(String(x.source))) && ups.some((x) => /Kitchen counters/.test(x.upgrade_description) && /seller/i.test(String(x.source))) && !ups.some((x) => /Foreign/.test(x.upgrade_description)), { r: byId.r ?? byId.threw, ups })
+    const page = await drive(() => sc.loadCMAPageData(L1))
+    check("FOLLOW-UP 3 (driven) — the listing-scoped loader agrees with the by-id loader (one read, one answer)",
+      JSON.stringify((page.r?.propertyUpgrades ?? []).map((x: Row) => x.upgrade_description)) === JSON.stringify(ups.map((x) => x.upgrade_description)) && ups.length > 0, { page: page.r?.propertyUpgrades ?? page.threw })
+    } catch (e) { check("§J ran to the end without throwing", false, (e as Error).message) }
+  }
+
+  // ═══ §K — FOLLOW-UP 4: THE FAIR-HOUSING SCREEN ON SELLER WORDS ═══════════════════════════════════════════════════════
+  section("§K · FOLLOW-UP 4 — the ONE fair-housing screen knows every Fair Housing Act class; seller words are stored as said and never repeated when they trip it")
+  if (!fh || !fn(fh, "detectFairHousingViolations")) check("FOLLOW-UP 4 — the fair-housing screen loads", false)
+  else {
+    try {
+    const flags = (t: string) => fh.detectFairHousingViolations(t).length > 0
+    const CLASSES: Record<string, { pos: string[]; neg: string[] }> = {
+      race:              { pos: ["close to a white neighborhood", "the street is mostly black"], neg: ["a white kitchen with a family room", "black granite counters in every area"] },
+      color:             { pos: ["great for people of color", "light-skinned buyers love it"], neg: ["a colorful garden", "light-filled rooms all day"] },
+      religion:          { pos: ["walk to church on Sunday", "in a Jewish neighborhood"], neg: ["a converted church loft", "near the Catholic university library"] },
+      sex:               { pos: ["women only building", "ideal for a single man"], neg: ["his and hers closets", "ideal for a home office"] },
+      familial_status:   { pos: ["a young couple without kids", "perfect for young families", "a child-free building", "ideal for newlyweds"], neg: ["three bedrooms near the park", "a fenced yard with room to play"] },
+      national_origin:   { pos: ["an English-speaking neighborhood", "no immigrants please", "a Mexican neighborhood"], neg: ["a Mexican restaurant on the corner", "Italian marble floors throughout"] },
+      disability:        { pos: ["able-bodied tenants preferred", "not suitable for the disabled", "no wheelchairs"], neg: ["a wheelchair ramp at the front door", "an accessible primary suite"] },
+    }
+    for (const [cls, ex] of Object.entries(CLASSES)) {
+      const missed = ex.pos.filter((t) => !flags(t)), over = ex.neg.filter((t) => flags(t))
+      check(`FOLLOW-UP 4 — ${cls}: every positive example is flagged and no lawful near-miss is (${ex.pos.length} + ${ex.neg.length})`, missed.length === 0 && over.length === 0, { missed, over })
+    }
+    check("FOLLOW-UP 4 (red at base) — the phrase the lane found missing is caught: \"a young couple without kids\" (familial status)", flags("a young couple without kids"))
+    check("[control] the screen is still the ONE list (lib/compliance-rules/fair-housing-patterns.ts) — no second screen module beside it", !existsSync(join(ROOT, "lib/compliance-rules/protected-class-screen.ts")) && !existsSync(join(ROOT, "lib/listing-presentation/seller-words-screen.ts")) && src("lib/listing-presentation/section-narration.ts").includes("detectFairHousingViolations"))
+    check("FOLLOW-UP 4 — every new pattern is self-describing (its own phrase trips it), so the catalogue's probes stay honest",
+      (fh.FAIR_HOUSING_PATTERNS as Array<{ pattern: RegExp; phrase: string }>).every((p) => { p.pattern.lastIndex = 0; return p.phrase.match(p.pattern) !== null || !/without kids|young couple|newlyweds|white neighborhood|people of color|christian neighborhood|women only|english-speaking|able-bodied/.test(p.phrase) }))
+    if (SU && fn(SU, "openSellerIntakeForBooking") && narr && fn(narr, "buildSectionNarrationScript")) {
+      const said = "We're a young couple without kids and we love the morning light"
+      const op = await drive(() => SU.openSellerIntakeForBooking(svc(), { brokerageId: B1, contactId: C3, calendarEventId: null, listingId: null, agentUserId: U_AGENT, origin: "seller_self_booking", now: NOW }))
+      const rec = await drive(() => SU.recordSellerIntakeAnswers(svc(), { target: { sellerToken: op.r?.sellerToken }, speaker: "seller", speakerUserId: null, door: "seller_self_booking", answers: { home_strengths: said }, now: at(1) }))
+      const stored = T("seller_intakes").find((r) => r.brokerage_id === B1 && r.contact_id === C3)?.answers?.home_strengths
+      check("FOLLOW-UP 4 — the seller's own words are STORED as they said them (the screen does not edit the record)", rec.r?.ok === true && stored?.value === said && stored?.said_by === "seller", stored)
+      const sc = narr.buildSectionNarrationScript({ sectionKey: "marketing", brokerageName: "Harbour & Co.", agentName: "Dana Reyes", seller: { strengths: said } })
+      check("FOLLOW-UP 4 (negative, red at base) — our chapter never REPEATS them in the agent's voice once they trip the screen", !/young couple|without kids/i.test(sc.script), sc.script)
+      const ok = narr.buildSectionNarrationScript({ sectionKey: "marketing", brokerageName: "Harbour & Co.", agentName: "Dana Reyes", seller: { strengths: "the morning light in the kitchen" } })
+      check("[control] clean seller words ARE repeated (the screen is not a blanket mute)", /morning light/.test(ok.script), ok.script)
+    }
+    } catch (e) { check("§K ran to the end without throwing", false, (e as Error).message) }
+  }
+
+  // ═══ §H — FOLLOW-UP 1: THE PRE-MEETING REEL ═══════════════════════════════════════════════════════════════════════════
+  section("§H · FOLLOW-UP 1 — the pre-meeting touch shows counts, sale DATES and days on market only; the priced reel is the meeting's")
+  const render = await tryLoad("lib/listing-presentation/section-render.ts")
+  check("[control] the figure finder SEES a figure in the data and is blind to the same digits inside an id or a timestamp", figureFinderControl())
+  if (!render || !fn(render, "renderMeetingCmaReelForPresentation")) check("FOLLOW-UP 1 — the pre-meeting variant and the meeting's priced reel exist in section-render.ts (absent at base)", false)
+  else {
+    try {
+    const PRICES: Array<string | RegExp> = [/612,?345/, /633,?210/, /598,?765/, /619,?900/, /608,?777/, /601,?234/, /629,?400/, /\b287\b/, /\b291\b/, /\b279\b/, /999,?111/]
+    T("presentation_sections").push({ id: SEC_CMA, brokerage_id: B1, presentation_id: P_NARR, section_key: "cma", title: "Getting Your Home Ready", section_order: 4, status: "pending", render_id: null, body: {} })
+    G.__W158E.reelCalls = []
+    const before = T("remotion_composition_renders").length
+    const r0 = await drive(() => render.renderSectionsForPresentation(P_NARR, svc()))
+    const made = T("remotion_composition_renders").slice(before).find((x) => x.entity_id === P_NARR && x.input_props?.sectionKey === "cma")
+    const json = JSON.stringify(made?.input_props ?? {})
+    check("FOLLOW-UP 1 (red at base) — the pre-meeting `cma` touch renders as a ListingSectionReel attached to the section, and the priced CMAReel is NOT enqueued for it",
+      made?.composition_id === "ListingSectionReel" && G.__W158E.reelCalls.length === 0 && T("presentation_sections").find((x) => x.id === SEC_CMA)?.render_id === made?.id, { r: r0.r ?? r0.threw, reelCalls: G.__W158E.reelCalls.length, made: made?.composition_id })
+    check("FOLLOW-UP 1 (negative) — no sale price, list price, adjusted price or price-per-foot of any comparable reaches the pre-meeting render (mentionsFigure)",
+      !!made && !PRICES.some((f) => mentionsFigure(json, f)) && !/Foreign/.test(json), PRICES.filter((f) => mentionsFigure(json, f)).map(String))
+    const bl: string[] = made?.input_props?.bullets ?? []
+    check("FOLLOW-UP 1 (positive) — it DOES show the count, the sale-date span and the typical days on market, from THIS tenant's CMA only",
+      bl.some((b) => /^3 comparable homes sold near you between \w+ \d{4} and \w+ \d{4}\.$/.test(b)) && bl.some((b) => /about 21 days/.test(b)) && made?.input_props?.premeetingMarket?.comparableCount === 3, bl)
+    check("FOLLOW-UP 1 — the pre-meeting read never SELECTS a price column (stripped source: the variant cannot leak what it does not read)",
+      /async function premeetingMarketFacts[\s\S]{0,1400}\.from\("cma_comparables"\)\.select\("sale_date, days_on_market, source_provider"\)/.test(src("lib/listing-presentation/section-render.ts")))
+    // [control] a seller with NO CMA at this tenant (C6 → P_SHORT): the same touch renders with no market line — never an invented count.
+    T("presentation_sections").push({ id: u("4", 2), brokerage_id: B1, presentation_id: P_SHORT, section_key: "cma", title: "Getting Your Home Ready", section_order: 4, status: "pending", render_id: null, body: {} })
+    const before2 = T("remotion_composition_renders").length
+    await drive(() => render.renderSectionsForPresentation(P_SHORT, svc()))
+    const none = T("remotion_composition_renders").slice(before2).find((x) => x.entity_id === P_SHORT && x.input_props?.sectionKey === "cma")
+    check("[control] no CMA → the touch still renders, with no market line and no premeetingMarket (the variant never invents a count)",
+      !!none && !(none.input_props?.bullets ?? []).some((b: string) => /comparable home/.test(b)) && none.input_props?.premeetingMarket === undefined, none?.input_props?.bullets)
+    G.__W158E.reelCalls = []
+    const m = await drive(() => render.renderMeetingCmaReelForPresentation(P_NARR, svc()))
+    const comps: Row[] = G.__W158E.reelCalls[0]?.comparables ?? []
+    check("FOLLOW-UP 1 (positive control) — the meeting's priced reel still carries the comparable prices (the same finder SEES them there), tenant A's comps only",
+      m.r?.ok === true && G.__W158E.reelCalls.length === 1 && mentionsFigure(JSON.stringify(comps), /612,?345/) && comps.length === 3 && comps.every((c) => /Alpha/.test(String(c.address))), { r: m.r ?? m.threw, comps })
+    check("FOLLOW-UP 1 — the meeting's priced reel is NOT attached to any presell touch", T("presentation_sections").every((x) => !String(x.render_id ?? "").startsWith("reel-")))
+    } catch (e) { check("§H ran to the end without throwing", false, (e as Error).message) }
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`)
   console.log(failed === 0 ? "WAVE158_E_PASS" : "WAVE158_E_FAIL")
   if (fails.length) console.log(`FAILED:\n  - ${fails.join("\n  - ")}`)
   console.log(`
 BLIND SPOTS
   · The database is in memory; RLS on seller_intakes (m1241, WRITTEN, NOT APPLIED) and the partial unique index are not exercised.
-  · The seventh booking door — the voice-command executor (app/actions/voice-assistant/helpers/command-executors.ts →
-    scheduleListingAppointment in app/actions/seller-listing/execution-engine.ts) — does NOT reach the trigger and so opens no
-    intake; it is reported, not fixed. No portal door that books a listing appointment was found (the 'portal' door value exists
-    for the intake's own answers only).
+  · §I drives the voice door with the session, the stage machine and the TRIGGER stubbed (the trigger is captured, not run):
+    it proves the door hands the one trigger a real booking row with origin voice_command; the trigger's own work from that
+    row (event, run, intake) is proven by driving the trigger's intake step directly and by test:wave157-m1. No portal door that
+    books a listing appointment was found (the 'portal' door value exists for the intake's own answers only).
   · Door reachability is proven by stripped-source scan + the trigger driven directly; the chain end-to-end from each door is
     test:wave157-m1's job.
-  · The comp reel on the seller-prep touch (lib/listing-presentation/section-render.ts renderCmaSectionForPresentation, lines
-    64-127) still burns comparable SALE prices into the CMAReel; coordinator item 4 is OPEN (six guards depend on that reel).
+  · §J drives seller-cma with the session client and requireAuth stubbed (RLS is not exercised). The appraiser packet is judged
+    by stripped source (its upgrade path and table), not rendered: composeAppraiserPacket needs the PDF engine, storage and the
+    comp providers. lib/listing-presentation/meeting-kit.ts:220 still reads property_upgrades directly (lane 158H's file).
+  · §H drives section-render with the model, the brand cascade and the marketing-system resolver stubbed; the deterministic
+    narration is what is rendered. The priced meeting reel is proven by its enqueue input, not by a rendered frame.
   · D-ID revision binding compares approved_at with completed_at; a row with either missing is treated as current (the legacy
     approval door's rows). A Remotion review recorded without output_url is likewise treated as current.
   · The sponsor-seat stop is the existing entitlement gate (mayUseAndAfford) — it HOLDS the touch; it does not withdraw the series.
-  · Seller words in narration are screened by the fair-housing PATTERN list; a protected-class phrase the list does not know passes (measured: "a young couple without kids" is not flagged).
+  · The fair-housing screen is a PHRASE matcher (lib/compliance-rules/fair-housing-patterns.ts), not an intent classifier: §K proves
+    each Fair Housing Act class with positive and negative examples, but a paraphrase none of its patterns names still passes. Age
+    alone is not an FHA class; 55+ wording is judged by lib/compliance/fair-housing-older-persons.ts, not here.
 `)
   process.exit(failed === 0 ? 0 : 1)
 }

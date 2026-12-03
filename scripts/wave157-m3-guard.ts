@@ -509,7 +509,9 @@ async function main() {
   check("[control] the UNPINNED read ('latest CMA for this contact') does return the OTHER tenant's report — the hazard is real", unpinned?.id === CMA_B && unpinned?.brokerage_id === B2, unpinned)
   const render = await tryLoad("lib/listing-presentation/section-render.ts")
   G.__M3.reelComps = []
-  if (render) await drive(() => render.renderSectionsForPresentation(P1, svc()))
+  // WAVE 158 (158E): the priced reel is the MEETING's — renderMeetingCmaReelForPresentation; the presell touch no longer enqueues it.
+  // The tenant pin is asserted on the function that reads the priced comparables (at base: the old presell path, which still did).
+  if (render) await drive(() => (render.renderMeetingCmaReelForPresentation ?? render.renderSectionsForPresentation)(P1, svc()))
   const comps = (G.__M3.reelComps as Row[]).map((c) => c.address)
   check("TENANT (negative, red at base; found by 157M.2) — the seller's CMA reel for tenant A carries tenant A's comparables only, never tenant B's",
     comps.length > 0 && comps.every((a) => /Alpha/.test(a)) && !comps.some((a) => /Foreign/.test(a)), comps)

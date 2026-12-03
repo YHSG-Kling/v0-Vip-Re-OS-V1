@@ -563,7 +563,15 @@ async function sectionG() {
 async function sectionF() {
   section("§F the owner sheet — one dated list in release-critical order, owner SQL cited not pasted")
   const sheet = raw("docs/operations/WAVE157-OWNER-ACTION-SHEET.md")
-  check("F1 the Wave 157 owner sheet exists and is the release rules' current sheet", sheet.length > 0 && rules.OWNER_ACTION_SHEET === "docs/operations/WAVE157-OWNER-ACTION-SHEET.md")
+  // F1 was pinned to a WAYPOINT (wave 158, lane 158N): "the Wave 157 sheet IS the current sheet" could pass only until the next
+  // wave's sheet took over — and the rule it meant was that the release rules read a sheet that exists and that this one is
+  // either that sheet or an honestly superseded record (its CODE GREEN row not MET, still exempt from CODE GREEN freshness).
+  const W157 = "docs/operations/WAVE157-OWNER-ACTION-SHEET.md"
+  const isCurrent = rules.OWNER_ACTION_SHEET === W157
+  const superseded = Array.isArray(rules.SUPERSEDED_OWNER_SHEETS) && rules.SUPERSEDED_OWNER_SHEETS.includes(W157) && Array.isArray(rules.CODE_GREEN_EXEMPT)
+    && rules.CODE_GREEN_EXEMPT.includes(W157) && rules.CODE_GREEN_EXEMPT.includes(rules.OWNER_ACTION_SHEET) && raw(rules.OWNER_ACTION_SHEET).length > 0
+    && typeof rules.supersededRowHonest === "function" && rules.supersededRowHonest(lib.parseReleaseStateTable(sheet).get("CODE GREEN"))
+  check(`F1 the Wave 157 owner sheet exists and is the release rules' current sheet, or a superseded record whose CODE GREEN row no longer counts (now: ${isCurrent ? "current" : superseded ? `superseded by ${rules.OWNER_ACTION_SHEET}` : "neither"})`, sheet.length > 0 && (isCurrent || superseded))
   const quote = /^Required order[^"]*"([^"]+)"/m.exec(sheet)?.[1] ?? ""
   const phrases = quote.replace(/\.$/, "").split(";").map((s) => s.replace(/\s+/g, " ").trim()).filter(Boolean)
   const steps = (doc: string) => doc.split(/^## /m).filter((s) => /^Step \d+ /.test(s))

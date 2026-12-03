@@ -8,6 +8,10 @@
  * (default 'customer' audience — the home's value is NEVER shown), enqueues the
  * render on the validated queue, and attaches the render to the CMA section.
  *
+ * WAVE 158 (158E): the priced reel is now the MEETING's (renderMeetingCmaReelForPresentation) and is never attached to a
+ * pre-meeting touch. The `cma` touch renders as a ListingSectionReel carrying premeetingMarketFacts — counts, sale dates and
+ * days on market, no price of any kind.
+ *
  * Not server-only: uses the service client + the pure builder. Never import
  * from a client component.
  */
@@ -30,8 +34,15 @@ type SectionRenderResult =
   | { ok: true; renderId: string }
   | { ok: false; skipped: string }
 
-// Module-private since 2026-09-08 — no importer outside this file (category B tranche).
-async function renderCmaSectionForPresentation(
+/**
+ * THE PRICED CMA REEL — FOR THE MEETING ONLY (wave 158, lane 158E; integrator ruling 2026-12-03: "do NOT drop the reel").
+ * Unchanged in what it renders (comparable sale / list / adjusted prices on the seller-safe CMAReel, the subject's value never
+ * shown), but it is NO LONGER attached to a pre-meeting touch: price rationale stays out of the drip. It is the agent's meeting
+ * material and the source of an explicitly approved private share; the render row is keyed to the presentation
+ * (entity_type listing_presentation) so the meeting materials find it. The pre-meeting touch carries
+ * premeetingMarketFacts below instead — counts, sale dates and days on market, never a price.
+ */
+export async function renderMeetingCmaReelForPresentation(
   presentationId: string,
   client?: ReturnType<typeof createServiceClient>,
 ): Promise<SectionRenderResult> {
@@ -118,15 +129,46 @@ async function renderCmaSectionForPresentation(
     supabase,
   )
   if (!enq.ok) return { ok: false, skipped: enq.error }
-
-  // Attach the render to the CMA section so the drip delivers a video.
-  await sentinelWrite(supabase, supabase
-    .from("presentation_sections")
-    .update({ render_id: enq.renderId })
-    .eq("presentation_id", presentationId)
-    .eq("section_key", "cma"), { table: "presentation_sections", flow: "presentation_sections_write", reason: "analytics/cache/annotation row: its loss does not change what the caller reports — logged, never silent" })
-
+  // NOT attached to any presentation_sections row (wave 158): the drip never carries the priced reel.
   return { ok: true, renderId: enq.renderId }
+}
+
+/** The pre-meeting market facts: counts, sale dates and days on market — NO price of any kind is even read. */
+interface PremeetingMarketFacts { comparableCount: number; firstSaleDate: string | null; lastSaleDate: string | null; medianDaysOnMarket: number | null; attribution: string }
+
+/**
+ * THE PRE-MEETING VARIANT (wave 158, lane 158E). Reads THIS tenant's latest CMA for the seller (tenant-pinned, as the priced
+ * reel does) and selects ONLY sale_date, days_on_market and source_provider — sale_price, list_price, adjusted_price and
+ * price_per_sqft are never selected, so no price can reach the pre-meeting touch by construction. Null when there is no CMA.
+ */
+async function premeetingMarketFacts(
+  presentationId: string,
+  client?: ReturnType<typeof createServiceClient>,
+): Promise<PremeetingMarketFacts | null> {
+  const supabase = client ?? createServiceClient()
+  const { data: pres, error: presErr } = await supabase.from("listing_presentations").select("id, brokerage_id, contact_id").eq("id", presentationId).maybeSingle()
+  if (presErr || !pres?.brokerage_id || !pres.contact_id) return null
+  const { data: cma, error: cmaErr } = await supabase.from("cma_reports").select("id, brokerage_id")
+    .eq("contact_id", pres.contact_id).eq("brokerage_id", pres.brokerage_id).order("created_at", { ascending: false }).limit(1).maybeSingle()
+  if (cmaErr || !cma?.id) return null
+  const { data: rows, error: rowsErr } = await supabase.from("cma_comparables").select("sale_date, days_on_market, source_provider").eq("cma_id", cma.id).limit(8)
+  if (rowsErr || !rows?.length) return null
+  const dates = (rows as Array<{ sale_date?: string | null }>).map((r) => r.sale_date ? String(r.sale_date).slice(0, 10) : null).filter((d): d is string => !!d).sort()
+  const doms = (rows as Array<{ days_on_market?: number | null }>).map((r) => Number(r.days_on_market)).filter((n) => Number.isFinite(n) && n >= 0).sort((a, b) => a - b)
+  const attribution = Array.from(new Set((rows as Array<{ source_provider?: string | null }>).map((r) => listingAttributionLine(r.source_provider as ListingAttributionSource)).filter((l: string) => l.length > 0))).join(" · ")
+  return { comparableCount: rows.length, firstSaleDate: dates[0] ?? null, lastSaleDate: dates[dates.length - 1] ?? null, medianDaysOnMarket: doms.length ? doms[Math.floor(doms.length / 2)] : null, attribution }
+}
+
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+const monthYear = (d: string) => `${MONTHS[Number(d.slice(5, 7)) - 1] ?? ""} ${d.slice(0, 4)}`.trim()
+
+/** PURE — the pre-meeting market lines (counts, sale dates, days on market). No currency, no price, ever. */
+function premeetingMarketBullets(f: PremeetingMarketFacts | null): string[] {
+  if (!f || f.comparableCount <= 0) return []
+  const out = [`${f.comparableCount} comparable home${f.comparableCount === 1 ? "" : "s"} sold near you${f.firstSaleDate && f.lastSaleDate ? ` between ${monthYear(f.firstSaleDate)} and ${monthYear(f.lastSaleDate)}` : ""}.`]
+  if (f.medianDaysOnMarket !== null) out.push(`Typical time on the market: about ${f.medianDaysOnMarket} days.`)
+  out.push("What they mean for your home, we'll go through together at our meeting.")
+  return out
 }
 
 export interface RenderSectionsResult {
@@ -152,19 +194,14 @@ export async function renderSectionsForPresentation(
 ): Promise<RenderSectionsResult> {
   const supabase = client ?? createServiceClient()
 
-  // CMA section → data-chart reel (handles its own comps fetch + seller-safety).
-  const cmaRes = await renderCmaSectionForPresentation(presentationId, supabase)
-  let rendered = cmaRes.ok ? 1 : 0
-  let skipped = cmaRes.ok ? 0 : 1
+  // WAVE 158 (158E): the `cma` touch is the pre-meeting seller-prep chapter. It renders below like every other section, with the
+  // PRE-MEETING market facts (counts, sale dates, days on market). The priced CMAReel is the meeting's
+  // (renderMeetingCmaReelForPresentation) and is never attached to a touch.
+  let rendered = 0
+  let skipped = 0
   let refused = 0
   const refusals: string[] = []
-  // enqueueCmaReelRender now refuses by contract (comps / daysOnMarket) and
-  // reports the sentence as `error`; carry it here so the CMA section's
-  // refusal is as visible as any other section's.
-  if (!cmaRes.ok && /was not given .* content prop/.test(cmaRes.skipped)) {
-    refused += 1
-    refusals.push(`cma: ${cmaRes.skipped}`)
-  }
+  const market = await premeetingMarketFacts(presentationId, supabase)
 
   const { data: pres } = await supabase
     .from("listing_presentations")
@@ -249,7 +286,6 @@ export async function renderSectionsForPresentation(
   const total = list.length
 
   for (const s of list) {
-    if (s.section_key === "cma") continue           // already handled above
     if (s.render_id) { continue }                   // already rendered
     // The narration script drives the on-screen bullets AND the avatar/voice
     // clone's words (TTS reads narration.script). AI-generated (weaving the
@@ -290,10 +326,12 @@ export async function renderSectionsForPresentation(
         : null,
       escalationClient: supabase,
     })
+    const marketLines = s.section_key === "cma" ? premeetingMarketBullets(market) : []
     const inputProps: Record<string, unknown> = {
       sectionKey:      s.section_key,
       title:           s.title ?? "Your Listing Plan",
-      bullets:         narration.bullets,
+      bullets:         [...marketLines, ...narration.bullets].slice(0, 5),
+      ...(s.section_key === "cma" && market ? { premeetingMarket: market, ...(market.attribution ? { attribution: market.attribution } : {}) } : {}),
       narrationScript: narration.script,
       // SOUND-OFF CAPTIONS (wave 61 caption-consolidation audit) — the SAME
       // script the avatar/voice-clone narrates (never a second text, §6), gated

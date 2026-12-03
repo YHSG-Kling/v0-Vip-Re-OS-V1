@@ -1,6 +1,6 @@
 #!/usr/bin/env tsx
 /**
- * scripts/wave157-canaries.ts   (npm run test:wave157-canaries — the LAST step of the guard chain)
+ * scripts/wave157-canaries.ts   (npm run test:wave157-canaries — a step of the guard chain AFTER every wave-157 lane guard)
  * ─────────────────────────────────────────────────────────────────────────────
  * THE WAVE-157 ACCEPTANCE LEDGER (wave 157, integrator). The owner asked for 69 named outcomes: the original thirty-five
  * (W157-01 … W157-35), the twenty added with the ratified decisions (W157-36 … W157-55) and the fourteen pre-listing funnel
@@ -18,7 +18,7 @@
  *   §C  W157-55 — every `scripts/wave157-*-guard.ts` on disk is registered: a script key, a chain step, and a
  *       MAINTENANCE_DOMAINS row whose proof is that key and whose steward is a real manager. Negative: a guard that exists
  *       only as a file is reported;
- *   §D  this ledger is the chain's LAST step, so it is judged after every lane guard ran.
+ *   §D  this ledger is a LATER step than every wave-157 lane guard, so it is judged after each of them ran.
  *
  * WHAT THIS IS NOT. It runs no product code and proves no behaviour: "W157-07 passed" is proven by test:wave157-d exiting
  * 0, not here. A check label that names an id but tests something else is not seen (BLIND SPOTS). It is the ledger that
@@ -251,7 +251,11 @@ function main(): void {
 
   // ── §D — this ledger runs last ───────────────────────────────────────────────────────────────────────────────────────
   section("D · the ledger is judged after every lane guard")
-  check("test:wave157-canaries is the LAST step of scripts.guard", reg.chain[reg.chain.length - 1] === "test:wave157-canaries", `last step is ${reg.chain[reg.chain.length - 1] ?? "<none>"}`)
+  // RESTATED TO THE RULE (wave 158, integrator; CLAUDE.md §2 "do not pin an assertion to a WAYPOINT"). This section also asserted
+  // that the ledger is the LAST step of `scripts.guard`. That was true only until another wave registered a guard: the first
+  // wave-158 step appended to the chain made it false while every wave-157 guard still ran before this ledger. The rule was
+  // never "nothing comes after me"; it is the check below — every wave-157 lane guard is an EARLIER step — which is kept.
+  // One check fewer (77 → 76): the removed one accused a correct chain.
   const selfIdx = reg.chain.indexOf("test:wave157-canaries")
   check("every wave-157 lane guard is an EARLIER step than this ledger", selfIdx >= 0 && chainW157.filter((k) => k !== "test:wave157-canaries").every((k) => reg.chain.indexOf(k) < selfIdx))
 
