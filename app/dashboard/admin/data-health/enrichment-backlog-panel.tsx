@@ -69,7 +69,7 @@ function summariseResults(r: Record<string, unknown> | null): string | null {
   // lib/ai-isa/property-lookup-rail.ts) — counts by outcome only; never a provider, a price or a License detail.
   const lien = r.lien_status_decisions as { byOutcome?: Record<string, number> } | undefined
   if (lien?.byOutcome && typeof lien.byOutcome === "object") {
-    const label: Record<string, string> = { buy: "looked up", free_call: "looked up at no charge", reuse_cache: "already on file", first_party: "from public records", unknown: "left blank (no verified source)", held_budget: "awaiting budget approval", held_license: "awaiting License confirmation", no_provider: "not offered by any source", refused: "not available" }
+    const label: Record<string, string> = { buy: "looked up", free_call: "looked up at no charge", reuse_cache: "already on file", first_party: "from a public record or your IDX feed", unknown: "left blank (no verified source)", held_budget: "held until a spending approval is recorded (nothing was charged)", held_license: "held until the platform records the data License (nothing was charged; nothing for you to do)", no_provider: "not offered by any source", refused: "not available" }
     const bits = Object.entries(lien.byOutcome).filter(([, n]) => typeof n === "number" && n > 0).map(([k, n]) => `${n} ${label[k] ?? k.replace(/_/g, " ")}`)
     if (bits.length > 0) parts.push(`property facts: ${bits.join(", ")}`)
   }

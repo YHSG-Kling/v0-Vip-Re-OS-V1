@@ -81,7 +81,7 @@ export function QuickDialSearch({ agentId, brokerageId }: QuickDialSearchProps) 
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Search contacts by name or phone..."
-          className="pl-9 min-h-[44px]"
+          className="pl-9 min-h-touch"
         />
       </div>
 
@@ -104,7 +104,7 @@ export function QuickDialSearch({ agentId, brokerageId }: QuickDialSearchProps) 
               <Button
                 size="icon"
                 variant="default"
-                className="min-h-[44px] min-w-[44px] bg-emerald-500 hover:bg-emerald-600"
+                className="min-h-touch min-w-touch bg-emerald-500 hover:bg-emerald-600"
                 aria-label="Call" onClick={() => handleCall(contact.phone)}
               >
                 <Phone className="h-5 w-5" />

@@ -249,25 +249,40 @@ async function sectionA() {
     ignored.success && lineOf(ignored.outcome, "listingCommission") === 13750 && ignored.outcome.notes.some((n: string) => /signed listing agreement's commission was used/.test(n)), ignored)
   const broken = await A.computeInternalSellerNet({ inputs: { ...NET, listingCommissionPct: 5 } }, S("agent"), { loadAgreedCommission: async () => { throw new Error("connection reset by peer") } })
   check("W157-D02 NEG: a term that could not be READ (not 'none on file') refuses — fail closed, the scenario figure is NOT used", broken.success === false && /could not be read/.test(broken.error), broken)
-  if (typeof A.agreedCommissionOnFile === "function") {
-    const n = await A.agreedCommissionOnFile(B1, async () => { throw new Error("[commission-resolver] No default commission structure found for brokerage b") })
-    const y = await A.agreedCommissionOnFile(B1, async () => ({ grossRateDecimal: 0.03 }))
-    let rethrew = false; try { await A.agreedCommissionOnFile(B1, async () => { throw new Error("connection reset") }) } catch { rethrew = true }
-    check("D02 agreedCommissionOnFile: the resolver's 'nothing configured' refusal → null (none on file); a term → 3%; any other failure is re-thrown (POSITIVE CONTROL for the fail-closed arm)", n === null && y?.listingRatePct === 3 && rethrew, { n, y, rethrew })
-  } else check("D02 agreedCommissionOnFile exists (absent at base)", false)
+  // RESTATED (wave 158). These checks drove agreedCommissionOnFile, the reader that mapped the BROKERAGE's default commission
+  // structure onto a seller's net sheet. The owner's wave 158 ruling ended that mapping and the reader is retired (tombstone:
+  // lib/calculators/agreed-commission.ts, top). The RULES they held are unchanged and are now driven on what survives: the
+  // fail-closed arm on signedCommissionForDeal (the one reader a net-sheet door prices with), and "a refused read is not 'none
+  // configured'" on the resolver itself, which the commission engine still reads.
+  const AC = await tryLoad("lib/calculators/agreed-commission.ts")
+  if (typeof AC.signedCommissionForDeal === "function") {
+    const prevMem = G.__R.mem
+    const noDeal = await AC.signedCommissionForDeal(B1, null, 500_000)
+    G.__R.mem = memSupabase({ transactions: [], listing_agreements: [] })
+    const unknownDeal = await quiet(() => AC.signedCommissionForDeal(B1, u("t", 99), 500_000))
+    G.__R.mem = memSupabase({ transactions: [] }, { missingTables: ["transactions"] })
+    let rethrew = ""; try { await quiet(() => AC.signedCommissionForDeal(B1, u("t", 99), 500_000)) } catch (e) { rethrew = (e as Error).message }
+    G.__R.mem = prevMem
+    check("D02 signedCommissionForDeal: no deal named → null and a deal with no listing → null (none on file); a REFUSED deal read is re-thrown, never 'none on file' (POSITIVE CONTROL for the fail-closed arm)",
+      noDeal === null && unknownDeal === null && /could not be read/.test(rethrew), { noDeal, unknownDeal, rethrew })
+    check("D02 the brokerage-default reader is RETIRED: neither the light module nor the artifact module exports agreedCommissionOnFile / agreedCommissionFromStructure",
+      AC.agreedCommissionOnFile === undefined && AC.agreedCommissionFromStructure === undefined && A.agreedCommissionOnFile === undefined && A.agreedCommissionFromStructure === undefined)
+  } else check("D02 signedCommissionForDeal exists (absent at base)", false)
 
   // ROUND 2 (item 5): A REFUSED READ IS NOT "NONE CONFIGURED" — the REAL resolver (loaded by path; only its client is a seam).
   const RES = await tryLoad("lib/brokerage/get-default-commission-structure.ts")
-  if (typeof RES.getDefaultCommissionStructure === "function" && typeof A.agreedCommissionOnFile === "function") {
+  if (typeof RES.getDefaultCommissionStructure === "function") {
+    const NOT_CONFIGURED = /^\[commission-resolver\] No (default commission structure found|commission rate configured)/
     G.__R.mem = memSupabase({ commission_structures: [], agent_commission_profiles: [] }, { missingTables: ["commission_structures"] })
-    let refusedThrew = "", refusedNull = false
-    try { refusedNull = (await quiet(() => A.agreedCommissionOnFile(B1, RES.getDefaultCommissionStructure))) === null } catch (e) { refusedThrew = (e as Error).message }
-    const refusedSheet = await A.computeInternalSellerNet({ inputs: { ...NET, listingCommissionPct: 5 } }, S("agent"), { loadAgreedCommission: (b: string) => A.agreedCommissionOnFile(b, RES.getDefaultCommissionStructure) })
-    check("W157-D02 R5 NEG (red at base): a REFUSED commission-structure read (stubbed 42P01) is NOT 'none configured' — the sheet refuses with a plain message and the 5% scenario is NOT used",
-      !refusedNull && /could not be read/.test(refusedThrew) && refusedSheet.success === false && /could not be read/.test(refusedSheet.error ?? ""), { refusedNull, refusedThrew, refusedSheet })
+    let refusedThrew = ""
+    try { await quiet(() => RES.getDefaultCommissionStructure(B1)) } catch (e) { refusedThrew = (e as Error).message }
+    const refusedSheet = await A.computeInternalSellerNet({ inputs: { ...NET, listingCommissionPct: 5 } }, S("agent"), { loadAgreedCommission: async (b: string) => { await RES.getDefaultCommissionStructure(b); return null } })
+    check("W157-D02 R5 NEG (red at base): a REFUSED commission-structure read (stubbed 42P01) is NOT 'none configured' — the resolver says it could not be read, and a sheet whose loader hits that refusal refuses with a plain message; the 5% scenario is NOT used",
+      /could not be read/.test(refusedThrew) && !NOT_CONFIGURED.test(refusedThrew) && refusedSheet.success === false && /could not be read/.test(refusedSheet.error ?? ""), { refusedThrew, refusedSheet })
     G.__R.mem = memSupabase({ commission_structures: [], agent_commission_profiles: [] })
-    const empty = await quiet(() => A.agreedCommissionOnFile(B1, RES.getDefaultCommissionStructure))
-    check("W157-D02 R5 POS (control): a SUCCESSFUL, EMPTY read is 'none on file' → null → the labelled scenario path", empty === null, empty)
+    let emptyThrew = ""
+    try { await quiet(() => RES.getDefaultCommissionStructure(B1)) } catch (e) { emptyThrew = (e as Error).message }
+    check("W157-D02 R5 POS (control): a SUCCESSFUL, EMPTY read is the resolver's own 'nothing configured' refusal — a different message from a refused read", NOT_CONFIGURED.test(emptyThrew) && !/could not be read/.test(emptyThrew), emptyThrew)
   } else check("D02 R5 the real resolver is loadable", false)
 
   // ROUND 2 (item 3): the assigned TC reaches the sheet FROM THE DEAL PAGE (stripped source; the gate stays in the action).

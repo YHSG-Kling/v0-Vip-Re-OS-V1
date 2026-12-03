@@ -2,7 +2,7 @@ import { createClient } from "@/lib/supabase/server"
 import { redirect } from "next/navigation"
 import { UsersManagementClient } from "./users-management-client"; import { resolveSessionSeatWords } from "@/lib/kernel/resolve-user-office"
 import { SsoConnectionCard } from "./sso-connection-card"
-import { BrokerageAdoptionCard } from "./brokerage-adoption-card"
+import { BrokerageAdoptionCard, DealMobilityCard } from "./brokerage-adoption-card"
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
 // Read on the SERVER so the ~1600-line generated vocabulary cache stays out of
 // the client bundle; only the ~15 admissible user_type strings cross.
@@ -76,6 +76,7 @@ export default async function SettingsUsersPage() {
       />
       {/* Adoption of an independent agent / team — roster work (wave 141A); hidden on a solo plan. */}
       <BrokerageAdoptionCard />
+      <DealMobilityCard />
       {/* SSO / SAML — team access policy lives with team management. */}
       <SsoConnectionCard />
     </div>

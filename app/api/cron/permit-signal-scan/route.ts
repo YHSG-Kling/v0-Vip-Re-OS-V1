@@ -186,6 +186,12 @@ export async function GET(request: Request) {
       public_record_facts_read: 0,
       public_record_signals_written: 0,
       public_record_already_recorded: 0,
+      // WAVE 158 (158B follow-up): the three seams this cron now drives (lib/intent/movement-signals.ts).
+      property_signals_recorded: 0,
+      superseded_permits_withdrawn_from: 0,
+      evidence_withdrawn: 0,
+      withdraw_touches_cancelled: 0,
+      permit_trend_topics: {} as Record<string, number>,
     }
 
     // ── WAVE 153 (lane 153K — convergence row 89): PUBLIC-RECORD PROPERTY FACTS ─────────────────────
@@ -207,7 +213,40 @@ export async function GET(request: Request) {
     for (const [brokerageId, territories] of byBrokerage) {
       totals.brokerages++
       try {
-        const r = await ingestPermitSignals({ supabase, brokerageId, territories, sinceIso })
+        // WAVE 158 (158B follow-up): the property lane is persisted (data_steward's C9 record — an address fact, never a person).
+        const ms = await import("@/lib/intent/movement-signals")
+        const r = await ingestPermitSignals({
+          supabase, brokerageId, territories, sinceIso,
+          recordPropertySignals: (signals) => ms.recordPermitPropertySignals(supabase as never, brokerageId, signals, {}),
+        })
+        totals.property_signals_recorded += r.propertySignalsRecorded
+        // A permit the ISSUING AUTHORITY now publishes as withdrawn / void / revoked is a revoked source: whatever an earlier run
+        // derived from it (the person attachment, the touches it caused) is withdrawn through THE corrective control. Capped per
+        // tenant per run; a permit with nothing derived withdraws nothing (and its ledger row is idempotent on the permit id).
+        for (const permitId of r.supersededPermitIds.slice(0, 25)) {
+          const w = await ms.withdrawEvidenceDerivedSignals(supabase as never, {
+            brokerageId, evidenceRef: permitId, control: "revoke_source",
+            reason: "the issuing authority's own record now says this permit was withdrawn, void, cancelled or revoked",
+            actor: { type: "manager", managerKey: "data_steward" },
+          })
+          totals.superseded_permits_withdrawn_from++
+          totals.evidence_withdrawn += w.movementWithdrawn + w.sellerSignalsRemoved
+          totals.withdraw_touches_cancelled += w.touchesCancelled
+          for (const e of w.errors.slice(0, 3)) errors.push(`${brokerageId} withdraw ${permitId}: ${e}`)
+        }
+        // THE SCHEDULED PERMIT-TREND TOPIC: counts in two equal 3-day windows inside the 7-day fetch (both windows measured — a
+        // longer window would claim a "prior" this run never read). Counts only, no address; filed through THE topic intake.
+        if (r.propertySignals.length > 0) {
+          const area = territories.map((t) => [t.city, t.state].filter(Boolean).join(", ")).filter(Boolean).join(" / ") || "the territory"
+          const now = new Date()
+          const obs = ms.permitTrendObservation({ brokerageId, territoryKey: `${brokerageId}:${area.toLowerCase()}`, area, signals: r.propertySignals, now, windowDays: 3 })
+          const c = ms.classifyEvidenceSignal(obs, now)
+          const { intakeTopicIdeas } = await import("@/lib/content-intel/topic-intake")
+          const t = await ms.referEvidenceSignal(supabase as never, obs, c, { intakeTopics: intakeTopicIdeas, now })
+          const k = t.status === "nothing_to_refer" ? `nothing_to_refer:${c.reasonCode}` : t.status
+          totals.permit_trend_topics[k] = (totals.permit_trend_topics[k] ?? 0) + 1
+          if (t.status === "refused") errors.push(`${brokerageId} permit trend topic: ${t.detail}`)
+        }
         totals.datasets_queried += r.datasetsQueried
         totals.datasets_skipped_no_date_column += r.datasetsSkippedNoDateColumn
         totals.datasets_unavailable += r.datasetsUnavailable

@@ -1682,14 +1682,18 @@ async function fireListingAppointmentSetCore(
     // function with the SAME seller (the booking's own contact, resolved inside the booking's tenant — never a second seller
     // record). Before the reschedule and no-property branches, so a rebooked seller keeps one intake and a seller with no
     // property on file is still asked. Never undoes a booking: a refusal is carried on the result and logged.
-    {
+    // A THROW is a refusal too (wave 158 follow-up: an import or a client fault used to escape as the WHOLE trigger's error,
+    // so no event and no run for a booking whose intake could not open) — carried on the result and logged, never fatal here.
+    try {
       const { openSellerIntakeForBooking } = await import("@/lib/cma/seller-upgrades")
       sink.intake = await openSellerIntakeForBooking(svc, {
         brokerageId: ctx.brokerageId, contactId: ctx.contactId, calendarEventId: ctx.calendarEventId,
         listingId: ctx.property.listingId, agentUserId: ctx.agentUserId, origin: params.origin,
       })
-      if (!sink.intake.ok) console.error(`[listing-appt-prep] seller intake for booking ${ctx.calendarEventId} not opened: ${sink.intake.reason}`)
+    } catch (e) {
+      sink.intake = { ok: false, reason: `the intake could not be opened: ${(e as Error)?.message ?? String(e)}` }
     }
+    if (!sink.intake.ok) console.error(`[listing-appt-prep] seller intake for booking ${ctx.calendarEventId} not opened: ${sink.intake.reason}`)
 
     // RESCHEDULE WRITTEN AS SUPERSEDE-AND-REBOOK (wave 157, lane 157M.1 — F5 / W157-50). The AI-ISA / voice door cancels the
     // old hold and books a new row (lib/ai-isa/listing-appointment.ts bookAppointmentCore: metadata.superseded_appointment_id).

@@ -212,3 +212,201 @@ export function consentGrantsFor(sub: ConsentComponentSubmission, wording: Conse
 export function consentWordingText(w: ConsentComponentWording): string {
   return [w.serviceDelivery, w.marketingLead, w.marketing.email, w.marketing.sms, w.marketing.voice, w.marketing.direct_mail, w.footer].join('\n')
 }
+
+// ─── WAVE 158 (lane 158J) — THE ONE VERSIONED CONSENT-WORDING STORE ─────────────────────────────────────────────────────────
+//
+// OWNER (2026-12-03): "make sure all forms have proper legal terms for tcpa, collection of data, etc." DIRECTIVE W158-12: "The
+// model can draft; it cannot certify legal compliance" — regulated consent wording is DRAFT, versioned, and approval-required
+// before live use.
+//
+// WHAT THIS IS. Every regulated sentence the platform may one day show a person, as DATA: a key, a version, its purpose and
+// channels, its jurisdiction and locale, the evidence it was drafted from, and a STATUS. A wording drafted here is
+// `draft_requires_approval` and is never shown as live terms. It becomes active ONLY when a recorded approval of THAT EXACT
+// VERSION exists: a platform_contract_templates row (contract_type 'consent_wording', m1291) whose name is the key, whose
+// version_label is the version, whose content_sha256 is the sha-256 of the exact `template` below, approved, active, with a named
+// approver (consentWordingActivation). Nothing here writes that row; nothing in the product can — it is the owner's / counsel's.
+//
+// THE OTHER WORDINGS ARE REFERENCED, NOT COPIED (one store, CLAUDE.md §6):
+//   · C15 (this file, consentComponentWording) is the LIVE form wording since wave 148 and stays live — it is entered here as
+//     `live_predates_store` so the inventory can name its version beside the drafts that would replace it.
+//   · the voice-clone owner's consent (lane 157G/158G) is lib/did/contract.ts VOICE_CONSENT_WORDING — entered by POINTER
+//     (`source`), its version asserted equal by scripts/wave158-j-guard.ts; the text lives once, there.
+//   · D-ID's and ElevenLabs' own consent words are PROVIDER TEXT (lib/did/contract.ts VOICE_CLONE_PROVIDER_REQUIREMENTS), quoted
+//     verbatim and versioned there; they are entered as `provider_verbatim` pointers and are never ours to edit or approve.
+//   · a client's deal-mobility authorization (lane 158A, lib/kernel/brokerage-transfer.ts recordDealMobilityClientAuthorization)
+//     is the client's OWN signed or written authorization, held by reference (evidence_ref) — the platform shows no wording of
+//     its own for it; entered by pointer so the inventory names it.
+//
+// EVIDENCE. Every draft cites the research file the lane was given (wave158/research/PROVIDER-EVIDENCE.md §7, retrieved
+// 2026-12-03) by its own label. No statute is cited that is not in that file. The research marks each item VERIFIED or PARTIAL;
+// a PARTIAL source (the TCPA definition read on a mirror) is carried as PARTIAL. Every draft lists the questions counsel must
+// answer before approval — a draft is a starting point for counsel, never a finding of compliance.
+
+/** The words every surface shows for a wording that is held. */
+export const CONSENT_WORDING_HELD_LABEL = 'DRAFT — HELD FOR OWNER / COUNSEL APPROVAL'
+
+export const CONSENT_WORDING_STATUSES = ['draft_requires_approval', 'live_predates_store', 'provider_verbatim', 'pointer_pending_approval'] as const
+export type ConsentWordingStatus = (typeof CONSENT_WORDING_STATUSES)[number]
+
+/** The 158G consent kinds (lib/did/contract.ts CONSENT_KINDS) — named here as strings so this client-safe module imports nothing. */
+export type ConsentWordingKind = 'contact_opt_in' | 'marketing_call_tcpa' | 'site_privacy' | 'voice_clone_owner' | 'client_authorization'
+
+export interface ConsentWordingEntry {
+  key: string
+  version: string
+  status: ConsentWordingStatus
+  /** Which of the four (+1) consents this is. One never stands in for another (lib/did/contract.ts consentKindSatisfies). */
+  consentKind: ConsentWordingKind
+  /** What it is FOR, in the C8 purpose vocabulary where one applies (require-contact-consent.ts CONSENT_PURPOSES), else a plain label. */
+  purposes: readonly string[]
+  channels: readonly ConsentComponentChannel[]
+  jurisdiction: 'US' | 'US-FL' | 'US-CA'
+  locale: 'en-US'
+  /** The exact text with `{brand}` (the seller of record — the brokerage or agent the person is agreeing to hear from). Null = pointer. */
+  template: string | null
+  /** For a pointer: where the text lives (file and export). */
+  source?: string
+  /** PROVIDER-EVIDENCE.md labels this draft rests on. */
+  evidence: readonly string[]
+  /** What counsel must answer before approving this exact version. */
+  counselQuestions: readonly string[]
+}
+
+export const CONSENT_WORDING_STORE: readonly ConsentWordingEntry[] = [
+  {
+    key: 'c15_form_consent', version: CONSENT_COMPONENT_VERSION, status: 'live_predates_store', consentKind: 'contact_opt_in',
+    purposes: ['requested_information', ...CONSENT_MARKETING_PURPOSES], channels: CONSENT_COMPONENT_CHANNELS, jurisdiction: 'US', locale: 'en-US',
+    template: null, source: 'lib/kernel/compliance/consent-component.ts consentComponentWording',
+    evidence: ['wave 148 owner ruling (2026-11-01)'],
+    counselQuestions: ['Should the live C15 boxes be replaced by the drafts below once they are approved, and must existing consents be re-collected?'],
+  },
+  {
+    key: 'tcpa_express_written_consent', version: 'tcpa-pewc-2026-12-03.draft', status: 'draft_requires_approval', consentKind: 'marketing_call_tcpa',
+    purposes: ['real_estate_services', 'market_updates', 'listing_alerts'], channels: ['sms', 'voice'], jurisdiction: 'US', locale: 'en-US',
+    template: 'By checking this box and selecting Submit, I agree that {brand} may send me marketing text messages and make marketing calls to the phone number I provided, including texts and calls made with an automatic telephone dialing system or an artificial or prerecorded voice (which can include an AI-generated voice), about buying, selling or owning a home. I am not required to agree as a condition of buying any property, good or service. Message frequency varies. Message and data rates may apply. Reply STOP to unsubscribe and HELP for help. I can withdraw this consent at any time.',
+    evidence: ['§7 TCPA PEWC, 47 CFR 64.1200(f)(9) — PARTIAL (read on a mirror)', '§7 one-to-one consent vacated (11th Cir. 2025) — PARTIAL', '§7 CTIA Messaging Principles (May 2023) — VERIFIED', 'Notes G Twilio A2P 10DLC consent elements — VERIFIED', '§6 FCC 24-17 (AI voice is an artificial voice) — VERIFIED'],
+    counselQuestions: ['Does a checkbox plus Submit satisfy the signature element of 64.1200(f)(9) and E-SIGN for this form?', 'The mirror cited an amendment at 91 FR 67219 (Oct. 26, 2026) that was not read — does it change this text?', 'Is naming the brokerage alone enough when an agent of that brokerage sends, or must the agent be named?'],
+  },
+  {
+    key: 'tcpa_express_written_consent_fl', version: 'tcpa-pewc-fl-2026-12-03.draft', status: 'draft_requires_approval', consentKind: 'marketing_call_tcpa',
+    purposes: ['real_estate_services'], channels: ['sms', 'voice'], jurisdiction: 'US-FL', locale: 'en-US',
+    template: 'If you are in Florida: {brand} will not make a sales call to you before 8 a.m. or after 8 p.m. your local time, or more than three times in 24 hours about the same subject. To stop texts, reply STOP.',
+    evidence: ['§7 Florida FTSA, Fla. Stat. § 501.059 (2026) — VERIFIED', '§7 Fla. Stat. § 501.616(6) — VERIFIED'],
+    counselQuestions: ['Is a Florida-specific line wanted on the form at all, or only enforced in the dialer?', 'Which number-to-resident rule applies to a non-Florida area code held by a Florida resident?'],
+  },
+  {
+    key: 'email_marketing_opt_in', version: 'email-opt-in-2026-12-03.draft', status: 'draft_requires_approval', consentKind: 'contact_opt_in',
+    purposes: ['real_estate_services', 'market_updates', 'listing_alerts'], channels: ['email'], jurisdiction: 'US', locale: 'en-US',
+    template: 'I would like {brand} to email me market updates, new listings and offers about buying, selling or owning a home. Every email includes an unsubscribe link and {brand}\'s postal address, and an unsubscribe request is honored within 10 business days.',
+    evidence: ['§7 CAN-SPAM compliance guide (FTC) — VERIFIED'],
+    counselQuestions: ['CAN-SPAM does not require opt-in; does the owner want email marketing limited to people who ticked this box?'],
+  },
+  {
+    key: 'notice_at_collection', version: 'notice-at-collection-2026-12-03.draft', status: 'draft_requires_approval', consentKind: 'site_privacy',
+    purposes: ['notice'], channels: [], jurisdiction: 'US-CA', locale: 'en-US',
+    template: '{brand} collects the information you enter on this form — {categories} — to {purposes}. We keep it for {retention}. {sold_or_shared} Read the full privacy notice: {privacy_link}.',
+    evidence: ['§7 CCPA/CPRA notice at collection, 11 CCR § 7012(e) — VERIFIED'],
+    counselQuestions: ['Retention per category is not stated anywhere in the product — what is it?', 'Is any category sold or shared under the CCPA definitions? The product cannot answer this; the draft leaves it as a blank to be filled.', 'Is a California-only notice wanted, or one notice for every visitor?'],
+  },
+  {
+    key: 'ai_voice_call_disclosure', version: 'ai-voice-disclosure-2026-12-03.draft', status: 'draft_requires_approval', consentKind: 'marketing_call_tcpa',
+    purposes: ['real_estate_services'], channels: ['voice'], jurisdiction: 'US', locale: 'en-US',
+    template: 'Hi, this is an automated assistant for {brand}, calling with an AI-generated voice. You can ask for a person at any time, or say "stop calling" and we will not call this number again.',
+    evidence: ['§6 FCC 24-17 Declaratory Ruling (Feb. 2024) — VERIFIED', '§6 ElevenLabs Prohibited Use Policy ("clearly disclose when people are interacting with AI") — VERIFIED', '§6 FCC 24-84 NPRM (AI disclosure proposals; no final order found) — NOT VERIFIED as absent'],
+    counselQuestions: ['Is a spoken AI disclosure at the start of the call required or only proposed (FCC 24-84 had no final order found)?', 'When the voice is the agent\'s own cloned voice, must the disclosure say it is a cloned voice of a named person?'],
+  },
+  {
+    key: 'voice_clone_owner_consent', version: 'voice-consent-2026-11-30.pending', status: 'pointer_pending_approval', consentKind: 'voice_clone_owner',
+    purposes: ['cloned_voice_uses'], channels: [], jurisdiction: 'US', locale: 'en-US',
+    template: null, source: 'lib/did/contract.ts VOICE_CONSENT_WORDING',
+    evidence: ['§6 voice-clone consent (D-ID, ElevenLabs) — VERIFIED'],
+    counselQuestions: ['The voice owner consent wording (lane 157G) is still pending counsel approval.'],
+  },
+  {
+    key: 'did_clone_voice_statement', version: 'did-clone-voice-consent-2026-12-03', status: 'provider_verbatim', consentKind: 'voice_clone_owner',
+    purposes: ['cloned_voice_uses'], channels: [], jurisdiction: 'US', locale: 'en-US',
+    template: null, source: 'lib/did/contract.ts VOICE_CLONE_PROVIDER_REQUIREMENTS (did / clone_voice)',
+    evidence: ['§6 D-ID clonevoice reference — VERIFIED'], counselQuestions: [],
+  },
+  {
+    key: 'elevenlabs_ivc_attestation', version: 'elevenlabs-ivc-attestation-2026-12-03', status: 'provider_verbatim', consentKind: 'voice_clone_owner',
+    purposes: ['cloned_voice_uses'], channels: [], jurisdiction: 'US', locale: 'en-US',
+    template: null, source: 'lib/did/contract.ts VOICE_CLONE_PROVIDER_REQUIREMENTS (elevenlabs / ivc)',
+    evidence: ['§6 ElevenLabs IVC guide — VERIFIED'], counselQuestions: [],
+  },
+  {
+    key: 'deal_mobility_client_authorization', version: 'evidence-reference-only', status: 'pointer_pending_approval', consentKind: 'client_authorization',
+    purposes: ['deal_transfer'], channels: [], jurisdiction: 'US', locale: 'en-US',
+    template: null, source: 'lib/kernel/brokerage-transfer.ts recordDealMobilityClientAuthorization',
+    evidence: ['directive W158-02'],
+    counselQuestions: ['The platform shows the client no wording here: a person records a REFERENCE to the client\'s own signed or written authorization (evidence_ref). Does the brokerage want a standard authorization form, and from which licensed source?'],
+  },
+]
+
+/** PURE — one entry by key (null = not in the store, which a surface must treat as held). */
+export function consentWordingEntry(key: string): ConsentWordingEntry | null {
+  return CONSENT_WORDING_STORE.find((e) => e.key === key) ?? null
+}
+
+/** PURE — the text of a draft for a brand (the seller of record). Placeholders other than {brand} stay as written. */
+export function renderConsentWording(entry: ConsentWordingEntry, brandName: string | null | undefined): string | null {
+  return entry.template === null ? null : entry.template.split('{brand}').join(cleanBrand(brandName))
+}
+
+/** An approval row as the m1291 template read returns it (platform_contract_templates). */
+export interface ConsentWordingApprovalRow {
+  name: string | null
+  version_label: string | null
+  content_sha256: string | null
+  approval_status: string | null
+  is_active: boolean | null
+  approved_by: string | null
+  approved_at?: string | null
+}
+
+export type ConsentWordingActivation =
+  | { state: 'active'; key: string; version: string; approvedBy: string; approvedAt: string | null }
+  | { state: 'held'; key: string; version: string | null; label: typeof CONSENT_WORDING_HELD_LABEL; reason: string }
+  | { state: 'live_predates_store' | 'provider_verbatim'; key: string; version: string }
+
+/**
+ * PURE — is THIS version of THIS wording active? Only a recorded approval of the exact text: approved, active, a named approver,
+ * the same version label, and the sha-256 of the stored template (computed by the caller — this module stays client-safe). A
+ * near-miss (another version, a changed sentence, no approver) is HELD and says why. Nothing a model writes can satisfy it: the
+ * approval row is the owner's.
+ */
+export function consentWordingActivation(entry: ConsentWordingEntry | null, approvals: readonly ConsentWordingApprovalRow[], sha256: (text: string) => string): ConsentWordingActivation {
+  if (!entry) return { state: 'held', key: '(unknown)', version: null, label: CONSENT_WORDING_HELD_LABEL, reason: 'This wording is not in the consent-wording store.' }
+  if (entry.status === 'live_predates_store' || entry.status === 'provider_verbatim') return { state: entry.status, key: entry.key, version: entry.version }
+  if (entry.template === null) return { state: 'held', key: entry.key, version: entry.version, label: CONSENT_WORDING_HELD_LABEL, reason: `The text lives at ${entry.source ?? 'its source'} and carries its own approval state there.` }
+  const want = sha256(entry.template)
+  const mine = approvals.filter((a) => a.name === entry.key)
+  if (mine.length === 0) return { state: 'held', key: entry.key, version: entry.version, label: CONSENT_WORDING_HELD_LABEL, reason: 'No owner / counsel approval of this wording has been recorded.' }
+  const exact = mine.find((a) => a.version_label === entry.version && a.content_sha256 === want)
+  if (!exact) return { state: 'held', key: entry.key, version: entry.version, label: CONSENT_WORDING_HELD_LABEL, reason: 'An approval is on record, but not of this exact version and text — a changed sentence needs its own approval.' }
+  if (exact.approval_status !== 'approved' || exact.is_active !== true) return { state: 'held', key: entry.key, version: entry.version, label: CONSENT_WORDING_HELD_LABEL, reason: 'The recorded approval of this version is not approved and active.' }
+  if (!exact.approved_by) return { state: 'held', key: entry.key, version: entry.version, label: CONSENT_WORDING_HELD_LABEL, reason: 'The recorded approval names no approver.' }
+  return { state: 'active', key: entry.key, version: entry.version, approvedBy: exact.approved_by, approvedAt: exact.approved_at ?? null }
+}
+
+/**
+ * WHAT EACH DOOR COLLECTS AND WHY — the facts a notice at collection is built from, per C15 door. Categories are the fields the
+ * door's form asks for; purposes are the door's service (CONSENT_DOOR_SERVICE) plus the optional marketing it offers. Retention
+ * and sale/sharing are NOT KNOWN to the product and are left as the questions they are (notice_at_collection counselQuestions).
+ */
+export const CONSENT_DOOR_COLLECTS: Readonly<Record<ConsentDoorKey, readonly string[]>> = {
+  web_form: ['name', 'email', 'phone', 'your message'],
+  lead_magnet: ['name', 'email', 'phone'],
+  qr_landing: ['name', 'email', 'phone'],
+  embed_widget: ['name', 'email', 'phone', 'your question'],
+  chat_widget: ['name', 'email', 'phone', 'the chat conversation'],
+  home_value: ['name', 'email', 'phone', 'the property address'],
+  showing_request: ['name', 'email', 'phone', 'the home and time you asked for'],
+  listing_inquiry: ['name', 'email', 'phone', 'the property you asked about'],
+  agent_profile: ['name', 'email', 'phone', 'your message'],
+  open_house_kiosk: ['name', 'email', 'phone', 'your answers at the open house'],
+  event_registration: ['name', 'email', 'phone'],
+}
+
+/** The public page every consent component links to: the privacy notice (or its honest pending state) and the request form. */
+export const PRIVACY_NOTICE_HREF = '/privacy/request#notice'

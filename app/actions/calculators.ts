@@ -192,14 +192,18 @@ export async function calculateSellerNet(data: {
   if (!r.success) return { success: false as const, error: r.error }
   const o = r.outcome
   if (!o.ok) return { success: false as const, error: [...o.missing.map((m) => m.message), ...o.refused.map((x) => `${x.label}: ${x.reason}`)].join("; "), missing: o.missing }
-  const payoff = Number(o.lines.find((l) => l.key === "mortgagePayoff")?.amount ?? 0)
+  // WAVE 158 (158F follow-up): a payoff nobody provided is NOT zero — it is null here and the total carries the producer's label.
+  const payoffLine = o.lines.find((l) => l.key === "mortgagePayoff")
+  const payoff = payoffLine ? Number(payoffLine.amount) : null
   const cost_breakdown = Object.fromEntries(o.lines.filter((l) => l.key !== "mortgagePayoff" && l.amount !== 0).map((l) => [l.label, l.amount]))
   const net = Number(o.outputs.estimatedNet ?? 0)
   return {
     success: true as const,
     home_value: data.homeValue,
     mortgage_payoff: payoff,
-    total_costs: Math.round((Number(o.outputs.totalDeductions ?? 0) - payoff) * 100) / 100,
+    proceeds_label: o.headline.label,
+    not_provided: typeof o.outputs.notProvided === "string" && o.outputs.notProvided ? o.outputs.notProvided.split(", ") : [],
+    total_costs: Math.round((Number(o.outputs.totalDeductions ?? 0) - (payoff ?? 0)) * 100) / 100,
     cost_breakdown,
     net_proceeds: net,
     scenarios: [{ timeframe: "Sell now", net_proceeds: net, estimated_home_value: data.homeValue }],
@@ -607,7 +611,7 @@ Determine if this is a good investment:
 
 // TOMBSTONE (wave 156, lane 156H, round 2) — `estimateMovingCosts` stood here: an invented dollar table per home size (movers
 // $800–$4,000, boxes, truck, $150 storage, $200 utilities, $300 cleaning, $500 contingency) × an invented 1.5 "distance multiplier",
-// shown to a client as their moving costs. SURVIVOR: lib/calculators/engine.ts:705 runCalculator("relocation_budget", …) — the
+// shown to a client as their moving costs. SURVIVOR: lib/calculators/engine.ts:731 runCalculator("relocation_budget", …) — the
 // person's own quotes, "Enter a value" when none is given — run in the browser by its one caller,
 // app/portal/[contactId]/resources/portal-financial-tools.tsx, which still saves the result through saveCalculatorResult below.
 
@@ -1256,7 +1260,7 @@ export async function calculatePropertyPayment(input: {
 // 2.5% closing costs, 1% maintenance and $250 utilities nobody entered) and `calculateRentVsBuy` (3% appreciation, 3% rent
 // growth, 1.25% tax, 1% maintenance, $150 insurance, 2.5% closing, a 7% "opportunity" return and a 25% tax bracket, plus the
 // caller-named brokerage's commission split as the selling cost) stood here. SURVIVOR: runCalculatorTool at app/actions/calculators.ts:1256, which runs
-// lib/calculators/engine.ts:549 / :575 runCalculator for "affordability_range" / "buy_vs_rent" (and every other public calculator) on the
+// lib/calculators/engine.ts:575 / :601 runCalculator for "affordability_range" / "buy_vs_rent" (and every other public calculator) on the
 // person's OWN figures and keeps the anonymous usage row + the signed-in receipt these two filed. Callers moved:
 // app/dashboard/calculators/calculators-client.tsx, app/dashboard/ai-tools/ai-tools-client.tsx; the AI tools hub's affordability
 // tool runs the engine directly (app/actions/ai-tools-hub.ts runAffordabilityTool).

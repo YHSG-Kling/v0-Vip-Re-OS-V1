@@ -1037,18 +1037,21 @@ export const NAVIGATION_BY_ROLE: Record<UserRole, NavigationConfig> = {
   // superadmin — same full access as admin + platform management
   superadmin: {
     sidebarItems: [
-      { id: 'platform', label: 'Platform Admin', href: '/dashboard/superadmin/platform', icon: 'ShieldAlert' },
-      { id: 'platform-overview', label: 'Platform Overview', href: '/dashboard/superadmin/platform', icon: 'TrendingUp' }, FRAUD_NETWORK_ITEM,
+      // Wave 158 (lane 158K, one menu entry per destination): 'platform-overview' ("Platform Overview", the same
+      // /dashboard/superadmin/platform href) MERGED here — the label now carries both names. Survivor: this item.
+      { id: 'platform', label: 'Platform Admin & Overview', href: '/dashboard/superadmin/platform', icon: 'ShieldAlert' }, FRAUD_NETWORK_ITEM,
       // Wave 150 (lane 150DAC — 150AC "one command center for platform / office / team / solo"): the command center
       // already serves platform staff platform-wide (isPlatformSuperadminIdentity → loadCommandCenter({ platform })),
       // but the platform menu never linked it — the platform tier's door was unreachable. Same href every other
       // principal tier uses; nothing new built.
       { id: 'command-center', label: 'AI Command Center', href: '/dashboard/admin/command-center', icon: 'Bot' },
-      { id: 'brokerages', label: 'Brokerages', href: '/dashboard/superadmin/brokerages', icon: 'Building2' },
-      // Cross-tenant user management lives in the god console's per-brokerage panels.
-      { id: 'users', label: 'Users by Brokerage', href: '/dashboard/superadmin/brokerages', icon: 'Users' },
+      // Cross-tenant user management lives in the god console's per-brokerage panels. Wave 158 (lane 158K): the
+      // separate 'users' item ("Users by Brokerage", the SAME href) MERGED here — survivor: this item, label names both.
+      { id: 'brokerages', label: 'Brokerages & Users', href: '/dashboard/superadmin/brokerages', icon: 'Building2' },
       { id: 'divider1', divider: true },
-      { id: 'observability', label: 'Observability', href: '/dashboard/superadmin/observability', icon: 'Radar' },
+      // Wave 158 (lane 158K): the sidebar's 'system-health' item ("System Health", the SAME href, lower in this list)
+      // MERGED here — survivor: this item. The mobile bar and command palette keep their System Health entries.
+      { id: 'observability', label: 'Observability & System Health', href: '/dashboard/superadmin/observability', icon: 'Radar' },
       { id: 'ai-quality', label: 'AI Quality', href: '/dashboard/ai-quality', icon: 'Sparkles' },
       { id: 'patterns', label: 'Behavioral Patterns', href: '/dashboard/patterns', icon: 'Activity' },
       { id: 'stale', label: 'Stale Queue', href: '/dashboard/stale', icon: 'AlertCircle' },
@@ -1076,7 +1079,6 @@ export const NAVIGATION_BY_ROLE: Record<UserRole, NavigationConfig> = {
       { id: 'lead-intake', label: 'Lead Intake', href: '/dashboard/admin/lead-intake', icon: 'Inbox' },
       { id: 'scrape-diagnostics', label: 'Scrape Diagnostics', href: '/dashboard/admin/scrape-diagnostics', icon: 'Radar' },
       { id: 'cron-health', label: 'Cron Health', href: '/dashboard/admin/cron-health', icon: 'HeartPulse' },
-      { id: 'system-health', label: 'System Health', href: '/dashboard/superadmin/observability', icon: 'Activity' },
       { id: 'ai-audit', label: 'AI Audit', href: '/dashboard/admin/ai-audit', icon: 'Eye' },
       // Platform release/status surface — relocated out of the tenant admin nav (kept reachable here).
       { id: 'whats-new', label: "What's New & Status", href: '/dashboard/whats-new', icon: 'Megaphone' },
@@ -1347,6 +1349,96 @@ export function getNavigationForRole(role: string | string[]): NavigationConfig 
     if (NAVIGATION_BY_ROLE[r as UserRole]) return NAVIGATION_BY_ROLE[r as UserRole]
   }
   return NAVIGATION_BY_ROLE.contact
+}
+
+// ─── OFFICE SCOPE (wave 158, lane 158K) ───────────────────────────────────────
+//
+// OWNER, 2026-12-03, verbatim: "owners should be tenant wide and brokers should be per location."
+//
+// `broker_owner`, `broker` and `broker_admin` all canonicalise to the ONE nav role `broker` (lib/security/types.ts), so
+// the role alone cannot tell the tenant owner from an office broker. The difference is the RECORDED scope — the C34
+// hierarchy (lib/kernel/resolve-user-office.ts resolveViewerHierarchy, lane 158A's resolver), read server-side from the
+// session by /api/dashboard/badge-counts and handed to the shell as `nav_scope`. This is not a second navigation: it is
+// a filter over the one definition above.
+//
+// An item a seat cannot use is ABSENT, not dead: Office Locations lists and edits every office, and its own gate
+// (app/actions/admin/locations.ts requireAdmin) refuses anyone without the all-office view — so it is shown only when the
+// recorded scope is `tenant`. Unknown scope (still loading, unreadable, or the route failed) hides it: fail closed.
+// When a roster admin is narrowed, the shell SAYS so and names where the tenant owner grants all-office access —
+// "nobody granted it" must never read as "there is nothing here".
+
+/** Items that need the all-office (tenant) view: their page refuses everyone else. */
+export const TENANT_WIDE_NAV_ITEM_IDS: ReadonlySet<string> = new Set(['locations'])
+
+export type NavScopeKind = 'tenant' | 'offices' | 'teams' | 'own' | 'unknown'
+export interface NavScope {
+  kind: NavScopeKind
+  /** True when a roster admin sees less than the whole tenant (or the scope could not be confirmed). */
+  narrowed: boolean
+  /** How many offices the recorded scope names (never their names — the shell shows counts only). */
+  officeCount?: number
+  /** True when the scope is unknown for a reason the reader cannot act on (the route failed) — hide, but say nothing. */
+  silent?: boolean
+}
+
+/** Where the tenant owner grants office and all-office access (Settings → Offices, lane 150C). */
+export const OFFICE_ACCESS_HREF = '/dashboard/settings/offices'
+
+/** PURE — the scope the shell applies, from the hierarchy the server resolved. Null = not a tenant roster admin. */
+export function navScopeFromHierarchy(
+  h: { ok: true; scope: { kind: 'tenant' | 'offices' | 'teams' | 'own'; locationIds: string[] } } | { ok: false } | null,
+): NavScope | null {
+  if (!h) return null
+  if (!h.ok) return { kind: 'unknown', narrowed: true }
+  return { kind: h.scope.kind, narrowed: h.scope.kind !== 'tenant', officeCount: h.scope.locationIds.length }
+}
+
+/** PURE — the plain sentence a narrowed roster admin reads above their work. Null when there is nothing to say. */
+export function navScopeNotice(scope: NavScope | null | undefined): string | null {
+  if (!scope || !scope.narrowed || scope.silent) return null
+  const where = 'The tenant owner grants all-office access in Settings → Offices.'
+  switch (scope.kind) {
+    case 'offices': {
+      const n = scope.officeCount ?? 0
+      return `You are seeing ${n === 1 ? 'one office' : `${n} offices`} — the office${n === 1 ? '' : 's'} your recorded access covers, not the whole brokerage. ${where}`
+    }
+    case 'teams':
+      return `You are seeing your team's work only — no office access is recorded for you. ${where}`
+    case 'own':
+      return `No office or all-office access is recorded for you, so you are seeing your own work only — other offices are not empty, they are outside your access. ${where}`
+    case 'unknown':
+      return 'Your office access could not be confirmed just now, so items that cover every office are hidden. Reload the page; if this stays, ask the tenant owner to check Settings → Offices.'
+    default:
+      return null
+  }
+}
+
+function withoutTenantWide(items: NavItem[]): NavItem[] {
+  const out: NavItem[] = []
+  for (const item of items) {
+    if (item.id && TENANT_WIDE_NAV_ITEM_IDS.has(item.id)) continue
+    if (item.children) {
+      const children = withoutTenantWide(item.children)
+      if (children.length === 0 && !item.href) continue
+      out.push({ ...item, children })
+    } else out.push(item)
+  }
+  return out
+}
+
+/** PURE — the one navigation, narrowed to the recorded scope. Only `tenant` keeps the all-office items. */
+export function scopeNavigation(nav: NavigationConfig, scope: NavScope | null | undefined): { navigation: NavigationConfig; notice: string | null } {
+  const notice = navScopeNotice(scope)
+  if (scope?.kind === 'tenant') return { navigation: nav, notice }
+  return {
+    navigation: {
+      sidebarItems: withoutTenantWide(nav.sidebarItems),
+      topNavItems: withoutTenantWide(nav.topNavItems),
+      mobileBottomNav: withoutTenantWide(nav.mobileBottomNav),
+      commandPaletteItems: withoutTenantWide(nav.commandPaletteItems),
+    },
+    notice,
+  }
 }
 
 // TOMBSTONE (orphan burn-down, lane E): `filterNavItemsByPermissions` DELETED.

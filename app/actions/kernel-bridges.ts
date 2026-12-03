@@ -53,11 +53,15 @@ import { previewQrAsset } from "@/lib/kernel/marketing"
 interface NetSheetScenarioInput {
   label: string
   salePrice: number
-  commission: number
-  closingCosts: number
+  /** WAVE 158 (158F follow-up): null = NOT PROVIDED (printed "not provided", never $0). */
+  commission: number | null
+  closingCosts: number | null
   mortgagePayoff?: number | null
   other?: number | null
   netProceeds: number
+  /** The producer's qualifier for netProceeds (lib/offers/net-sheet-calc.ts sellerProceedsLabel). */
+  proceedsLabel?: string | null
+  notProvided?: string[] | null
 }
 
 const isFiniteNumber = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n)
@@ -82,8 +86,8 @@ export async function generateNetSheetPdf(params: {
   for (const s of params.scenarios) {
     if (
       !isFiniteNumber(s.salePrice) ||
-      !isFiniteNumber(s.commission) ||
-      !isFiniteNumber(s.closingCosts) ||
+      (s.commission != null && !isFiniteNumber(s.commission)) ||
+      (s.closingCosts != null && !isFiniteNumber(s.closingCosts)) ||
       !isFiniteNumber(s.netProceeds)
     ) {
       return { success: false, error: "The net sheet figures are incomplete — check the calculator inputs." }
@@ -130,11 +134,12 @@ export async function generateNetSheetPdf(params: {
       scenarios: params.scenarios.map((s) => ({
         label: s.label,
         salePrice: s.salePrice,
-        commission: s.commission,
-        closingCosts: s.closingCosts,
+        commission: isFiniteNumber(s.commission) ? s.commission : null,
+        closingCosts: isFiniteNumber(s.closingCosts) ? s.closingCosts : null,
         mortgagePayoff: isFiniteNumber(s.mortgagePayoff) ? s.mortgagePayoff : null,
         other: isFiniteNumber(s.other) ? s.other : null,
         netProceeds: s.netProceeds,
+        proceedsLabel: typeof s.proceedsLabel === "string" ? s.proceedsLabel.slice(0, 400) : null,
       })),
     },
     brand,

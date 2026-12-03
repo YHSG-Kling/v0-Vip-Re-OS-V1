@@ -27,6 +27,11 @@
  *              A human / reconciler settles it first;
  *   proposed → in flight elsewhere; refused;
  *   failed / skipped → nothing left the building, so the retry re-claims the row (attempts + 1).
+ *   failed LEDGER_FAILURE_LOOP_CAP times → WAVE 158 (lane 158L, T54): the loop STOPS. The same key is the same
+ *              tenant + subject + action + cycle, so a fourth try is the same failure repeated unchanged — the
+ *              claim is refused, the row's outcome is stamped `loop_stopped`, and the OS health supervisor's
+ *              `ledger_loop_stops` detector (lib/kernel/os-health.ts) hands it to a human. A changed input is a
+ *              new key and runs.
  *
  * "wait" and "do_nothing" are actions too (recordNonAction): status 'skipped' with the reason.
  *
@@ -364,6 +369,12 @@ export interface Settlement {
 
 const ENTRY_COLS = "id, status, attempts, outcome, provider, provider_ref, idempotency_key"
 
+/** WAVE 158 (158L, T54): how many times ONE key may fail before the loop stops (aligned with OS_HEALTH_RETRY_CAP in
+ *  lib/kernel/os-health.ts — the supervisor's own bound on re-running one incident). */
+const LEDGER_FAILURE_LOOP_CAP = 3
+/** The outcome a stopped loop's row carries — the ONE spelling the OS health detector `ledger_loop_stops` reads. */
+export const LEDGER_LOOP_STOPPED = "loop_stopped"
+
 function resolveIdempotencyKey(ctx: ActionContext): string | null {
   if (ctx.idempotencyKey && ctx.idempotencyKey.trim()) return ctx.idempotencyKey.trim()
   if (ctx.cycle && ctx.cycle.trim() && ctx.subject.id) {
@@ -479,6 +490,23 @@ async function rereadWinner(svc: LedgerClient, key: string): Promise<ClaimResult
   if (entry.status === "executed") return { kind: "replay", entry }
   if (entry.status === "unknown") return { kind: "unknown", entry }
   if (entry.status === "proposed") return { kind: "in_flight", entry }
+  // WAVE 158 (lane 158L, T54 — owner: "stop automatic loops when unchanged failure repeats … notify appropriate human instead
+  // of storming"). A key that has FAILED the cap's number of times is the same action on the same subject in the same cycle
+  // failing again and again — a retry storm, not a recovery. Refuse it, stamp the row `loop_stopped` (a counted update, read
+  // error and matched rows) so the OS health supervisor's `ledger_loop_stops` detector escalates it to a person. A `skipped`
+  // row (a gate held, a budget refused, quiet hours) is NOT capped: nothing failed, and the next try may meet changed facts.
+  if (entry.status === "failed" && (entry.attempts ?? 1) >= LEDGER_FAILURE_LOOP_CAP) {
+    const n = entry.attempts ?? 1
+    if (entry.outcome !== LEDGER_LOOP_STOPPED) {
+      const { data: stamped, error: stampErr } = await svc.from("agent_action_ledger")
+        .update({ outcome: LEDGER_LOOP_STOPPED, updated_at: new Date().toISOString() })
+        .eq("idempotency_key", key).eq("status", "failed").eq("attempts", n)
+        .select("id")
+      if (stampErr) console.error(`[action-ledger] loop stop not stamped on ${key}: ${stampErr.message} — the claim is still refused`)
+      else if (!Array.isArray(stamped) || stamped.length !== 1) console.error(`[action-ledger] loop stop stamp matched ${Array.isArray(stamped) ? stamped.length : 0} rows for ${key} — the claim is still refused`)
+    }
+    return { kind: "refused", error: `${LEDGER_LOOP_STOPPED}: this exact action failed ${n} times unchanged — it is not tried again; the OS health supervisor hands it to a person` }
+  }
   // failed / skipped: nothing left the building — re-claim, guarded on the status+attempts we
   // read so two retries cannot both win. COUNT the rows (an UPDATE matching nothing resolves too).
   const { data: reclaimed, error: upErr } = await svc

@@ -141,6 +141,8 @@ export const DETECTOR_DOMAIN: Readonly<Record<HealthDetector, PlaybookDomain>> =
   transaction_deadlines: "transactions", payments_sync: "accounting_sync",
   tenant_readiness: "provisioning",
   stalled_completions: "completions",
+  // 158L (T54): a stopped retry loop is a dead loop — the completions domain never re-sends and acts on nothing consequential.
+  ledger_loop_stops: "completions",
 }
 
 /**
@@ -174,6 +176,8 @@ export const DETECTOR_OWNER: Readonly<Record<HealthDetector, { table: string; ma
   // 147G — the Cron Manager (the operational-health coordinator) stewards the completion ledger; each row's own
   // owner_manager stays accountable for its obligation (registry entry needed: TABLE_MANAGER.manager_completions).
   stalled_completions: { table: "manager_completions", manager: "cron_manager" },
+  // 158L (T54): the ledger's steward follows up the person's decision; the stopped action's own manager rides the evidence.
+  ledger_loop_stops: { table: "agent_action_ledger", manager: "compliance_officer" },
 }
 
 /**

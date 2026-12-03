@@ -23,6 +23,8 @@
 //      individualized legal or tax eligibility.
 
 import { applyPerUnitRule, citedSourceFor, type CitedRateSource } from "./rate-sources"
+// WAVE 158 (158F follow-up): the seller net's lines and totals come from THE ONE producer of a seller net figure.
+import { buildSellerNetOptions, type SellerCommissionTerm, type SettlementKnownInput, type SellerNetLineKey } from "../offers/net-sheet-calc"
 
 export const CALCULATOR_ENGINE_VERSION = "156H.1"
 
@@ -93,7 +95,8 @@ export const CALCULATOR_SPECS: Readonly<Record<CalculatorKind, CalculatorSpec>> 
     groups: { listing_commission: "the listing commission you agreed to (a % or a $ amount)" },
     fields: [
       money("salePrice", "Expected sale price"),
-      money("mortgagePayoff", "Mortgage payoff (enter 0 if none)"),
+      // WAVE 158 (158F follow-up): a payoff nobody provided is NOT zero — blank leaves it "not provided" and the total says it is BEFORE it.
+      money("mortgagePayoff", "Mortgage payoff (from the lender's payoff statement — enter 0 if none; leave blank if not known yet)", false),
       pct("listingCommissionPct", "Listing commission (% of price — from your listing agreement)", "group", { group: "listing_commission" }),
       money("listingCommissionAmount", "Listing commission ($ — a flat fee instead of a %)", "group", { group: "listing_commission" }),
       pct("buyerBrokerCompPct", "Buyer-broker compensation you agree to pay (% — optional)", false),
@@ -295,7 +298,7 @@ export type CalculatorOutcome = CalculatorResult | CalculatorRefusal
 export type CalculatorAudience = "public" | "internal"
 
 /** The brokerage's agreed listing commission — INTERNAL audience only, resolved from the session by the caller. */
-export interface AgreedCommission { listingRatePct: number | null; flatAmount: number | null; label: string }
+export interface AgreedCommission { listingRatePct: number | null; flatAmount: number | null; label: string; /** TRUE when the signed figure is the TOTAL rate (it already carries the buyer-broker share). */ includesBuyerBroker?: boolean }
 
 export interface CalculatorContext {
   audience: CalculatorAudience
@@ -496,32 +499,55 @@ export function runCalculator(kind: string, inputs: Record<string, unknown>, ctx
   switch (spec.kind) {
     case "seller_net_sheet": {
       const price = num(values, "salePrice")
-      const listing = agreed
-        ? (typeof agreed.flatAmount === "number" ? agreed.flatAmount : (price * (agreed.listingRatePct as number)) / 100)
-        : has(values, "listingCommissionAmount") ? num(values, "listingCommissionAmount") : (price * num(values, "listingCommissionPct")) / 100
       if (agreed) assumptions.unshift({ key: "listingCommission", label: "Listing commission", display: agreed.label, basis: "brokerage_agreement" })
-      const buyerSide = has(values, "buyerBrokerCompAmount") ? num(values, "buyerBrokerCompAmount") : (price * num(values, "buyerBrokerCompPct")) / 100
       const tt = transferTax(values, ctx, price)
       if (tt && "missing" in tt) { extraMissing.push(tt.missing); break }
       if (tt) assumptions.push(tt.assumption)
-      lines = [
-        { key: "mortgagePayoff", label: "Mortgage payoff", amount: num(values, "mortgagePayoff") },
-        { key: "otherLiens", label: "Other liens", amount: num(values, "otherLiens") },
-        { key: "listingCommission", label: "Listing commission", amount: listing },
-        { key: "buyerBrokerComp", label: "Buyer-broker compensation", amount: buyerSide },
-        { key: "titleEscrowFees", label: "Title, escrow and settlement", amount: num(values, "titleEscrowFees") },
-        { key: "transferTax", label: "Transfer tax", amount: tt ? tt.amount : 0 },
-        { key: "sellerConcessions", label: "Concessions / credits", amount: num(values, "sellerConcessions") },
-        { key: "repairCredits", label: "Repairs / repair credits", amount: num(values, "repairCredits") },
-        { key: "proratedPropertyTax", label: "Prorated property tax", amount: num(values, "proratedPropertyTax") },
-        { key: "hoaAtClosing", label: "HOA at closing", amount: num(values, "hoaAtClosing") },
-        { key: "otherCosts", label: "Other costs", amount: num(values, "otherCosts") }, { key: "transactionFee", label: "Brokerage transaction fee", amount: num(values, "transactionFee") }, { key: "creditsToSeller", label: "Credits to you at closing", amount: num(values, "creditsToSeller"), kind: "credit" as const },
-      ].map((l) => ({ ...l, amount: cents(l.amount) }))
-      const total = cents(lines.reduce((a, l) => a + (l.kind === "credit" ? 0 : l.amount), 0)), credits = cents(lines.reduce((a, l) => a + (l.kind === "credit" ? l.amount : 0), 0))
-      const net = cents(price - total + credits)
-      outputs = { salePrice: cents(price), totalDeductions: total, totalCredits: credits, estimatedNet: net }
+      // WAVE 158 (158F follow-up) — ONE PRODUCER. TOMBSTONE: this case summed its own thirteen lines (and the payoff was a
+      // required "enter 0" field that a caller's `?? 0` filled when nobody knew it). SURVIVOR: lib/offers/net-sheet-calc.ts
+      // buildSellerNetOptions — the engine validates the person's inputs and hands each one over as a user-entered figure; a
+      // settlement line left blank stays NOT PROVIDED (no line, no $0) and the headline is that producer's sellerProceedsLabel.
+      const term: SellerCommissionTerm = agreed
+        ? { basis: "signed_agreement", ratePct: typeof agreed.flatAmount === "number" ? null : agreed.listingRatePct, flatAmount: typeof agreed.flatAmount === "number" ? agreed.flatAmount : null, label: agreed.label, contradiction: null, includesBuyerBroker: agreed.includesBuyerBroker === true }
+        : has(values, "listingCommissionAmount")
+          ? { basis: "scenario_not_agreed", ratePct: null, flatAmount: num(values, "listingCommissionAmount"), label: "Listing commission", enteredBy: null }
+          : { basis: "scenario_not_agreed", ratePct: num(values, "listingCommissionPct"), flatAmount: null, label: "Listing commission", enteredBy: null }
+      const you = (name: string): SettlementKnownInput["source"] => ({ kind: "user_entered", name })
+      const known: Partial<Record<Exclude<SellerNetLineKey, "commission">, SettlementKnownInput>> = {
+        closingCosts: { amount: num(values, "titleEscrowFees"), source: you("Title, escrow and settlement charges you entered") },
+        transferTax: tt ? { amount: tt.amount, source: you(tt.assumption.basis === "cited_source" ? `${tt.assumption.label} (cited statute)` : "Transfer tax you entered") } : { amount: 0, source: you("No transfer tax included — you chose not to include one") },
+      }
+      const put = (k: Exclude<SellerNetLineKey, "commission">, field: string, name: string) => { if (has(values, field)) known[k] = { amount: num(values, field), source: you(name) } }
+      put("mortgagePayoff", "mortgagePayoff", "Mortgage payoff you entered")
+      put("propertyTaxes", "proratedPropertyTax", "Prorated property tax you entered")
+      put("hoa", "hoaAtClosing", "HOA at closing you entered")
+      put("sellerCredits", "sellerConcessions", "Concessions / credits you entered")
+      put("otherLiens", "otherLiens", "Other liens you entered")
+      put("repairCredits", "repairCredits", "Repairs / repair credits you entered")
+      put("transactionFee", "transactionFee", "Brokerage transaction fee you entered")
+      put("otherCosts", "otherCosts", "Other costs you entered")
+      put("creditsToSeller", "creditsToSeller", "Credits to you you entered")
+      if (has(values, "buyerBrokerCompAmount")) known.buyerBrokerComp = { amount: num(values, "buyerBrokerCompAmount"), source: you("Buyer-broker compensation you entered") }
+      else if (has(values, "buyerBrokerCompPct")) known.buyerBrokerComp = { amount: cents((price * num(values, "buyerBrokerCompPct")) / 100), source: you("Buyer-broker compensation you entered") }
+      const sheet = buildSellerNetOptions({ prices: [{ pricePoint: "target", price, source: "the sale price you entered" }], state: null, commission: term, known })
+      const opt = sheet.options[0]
+      for (const r of sheet.refusals) notes.push(r)
+      const ENGINE_KEY: Partial<Record<SellerNetLineKey, [string, string]>> = {
+        mortgagePayoff: ["mortgagePayoff", "Mortgage payoff"], otherLiens: ["otherLiens", "Other liens"], commission: ["listingCommission", "Listing commission"],
+        buyerBrokerComp: ["buyerBrokerComp", "Buyer-broker compensation"], closingCosts: ["titleEscrowFees", "Title, escrow and settlement"], transferTax: ["transferTax", "Transfer tax"],
+        sellerCredits: ["sellerConcessions", "Concessions / credits"], repairCredits: ["repairCredits", "Repairs / repair credits"], propertyTaxes: ["proratedPropertyTax", "Prorated property tax"],
+        hoa: ["hoaAtClosing", "HOA at closing"], otherCosts: ["otherCosts", "Other costs"], transactionFee: ["transactionFee", "Brokerage transaction fee"], creditsToSeller: ["creditsToSeller", "Credits to you at closing"],
+      }
+      lines = opt.lines.flatMap((l): ResultLine[] => {
+        const k = ENGINE_KEY[l.key]
+        if (!k || l.figure.status !== "provided") return []
+        return [l.credit ? { key: k[0], label: k[1], amount: cents(l.figure.amount), kind: "credit" as const } : { key: k[0], label: k[1], amount: cents(l.figure.amount) }]
+      })
+      for (const a of assumptions) if (a.basis === "not_included" && ["mortgagePayoff", "proratedPropertyTax", "hoaAtClosing", "sellerConcessions"].includes(a.key)) a.display = "not provided — the total is before it"
+      const net = cents(opt.proceedsBeforeMissing)
+      outputs = { salePrice: cents(price), totalDeductions: cents(opt.providedDeductions), totalCredits: cents(opt.providedCredits), estimatedNet: net, notProvided: opt.missing.length ? opt.missing.join(", ") : null }
       if (net < 0) notes.push("The deductions exceed the sale price: at this price you would bring money to closing.")
-      headline = { label: "Estimated net to you", value: net, unit: "usd" }
+      headline = { label: opt.proceedsLabel, value: net, unit: "usd" }
       break
     }
     case "buyer_payment": {
@@ -758,10 +784,10 @@ export function calculatorSpec(kind: string): CalculatorSpec | null {
 // arithmetic is runCalculator("seller_net_sheet") (the case above). Nothing here supplies a figure: a missing commission or
 // closing cost comes back in `missing`, and the net is null.
 
-/** A scenario price `offsetPct` whole percent from `base` (−5 → 95% of it), rounded to the dollar. */
-export function scenarioPrice(base: number, offsetPct: number): number {
-  return Math.round((base * (100 + offsetPct)) / 100)
-}
+// TOMBSTONE (wave 158, 158F follow-up): `scenarioPrice(base, offsetPct)` stood here — an unlabelled ±5% multiplier that four seller
+// surfaces printed as "Quick Sale" / "Premium" / "Conservative" / "Optimistic". SURVIVOR: lib/offers/net-sheet-calc.ts:867
+// sellerNetPricePoints — the CMA's own low / recommended / high where the range exists, else ±5% of the typed price LABELLED an
+// illustration of that price.
 
 interface SellerNetScenarioInput {
   salePrice: number
@@ -796,7 +822,8 @@ export interface SellerNetScenario {
     listingCommission: number
     buyerCommission: number
     closingCosts: number
-    mortgagePayoff: number
+    /** null when nobody provided the payoff — it is NOT zero, and `proceedsLabel` says the total is BEFORE it. */
+    mortgagePayoff: number | null
     propertyTaxes: number
     hoaFees: number
     repairCredits: number
@@ -807,6 +834,10 @@ export interface SellerNetScenario {
   }
   /** "Enter a value: …" messages and refusals, in the person's words. Empty when the net was computed. */
   missing: string[]
+  /** WAVE 158 (158F follow-up): the settlement lines nobody provided (e.g. "mortgage payoff") — the total is before them. */
+  notProvided: string[]
+  /** The qualifier that travels with `netProceeds` wherever it is printed (lib/offers/net-sheet-calc.ts sellerProceedsLabel). */
+  proceedsLabel: string
   assumptions: Assumption[]
   disclaimers: string[]
 }
@@ -822,7 +853,10 @@ export function sellerNetScenario(
   if (ctx.closingCostsEstimate) est.add("titleEscrowFees")
   const outcome = runCalculator("seller_net_sheet", {
     salePrice: input.salePrice,
-    mortgagePayoff: input.mortgagePayoff ?? 0,
+    // WAVE 158 (158F follow-up) TOMBSTONE: `input.mortgagePayoff ?? 0` — a payoff nobody provided was priced as $0. SURVIVOR: it
+    // stays blank, the one producer (lib/offers/net-sheet-calc.ts:903 buildSellerNetOptions) carries it NOT PROVIDED, and the total
+    // is labelled BEFORE mortgage payoff by sellerProceedsLabel.
+    mortgagePayoff: n(input.mortgagePayoff),
     listingCommissionPct: n(input.listingCommissionPct), listingCommissionAmount: n(input.listingCommissionAmount),
     buyerBrokerCompPct: n(input.buyerBrokerCompPct), buyerBrokerCompAmount: n(input.buyerBrokerCompAmount),
     titleEscrowFees: n(input.closingCosts), includeTransferTax: "no",
@@ -832,6 +866,7 @@ export function sellerNetScenario(
   }, { ...ctx, estimateKeys: [...est] })
   const price = Number(input.salePrice) || 0
   const line = (k: string) => (outcome.ok ? Number(outcome.lines.find((l) => l.key === k)?.amount ?? 0) : 0)
+  const notProvided = outcome.ok && typeof outcome.outputs.notProvided === "string" && outcome.outputs.notProvided ? outcome.outputs.notProvided.split(", ") : []
   return {
     scenarioName, salePrice: price, grossProceeds: price,
     totalCosts: outcome.ok ? Number(outcome.outputs.totalDeductions) : null,
@@ -839,11 +874,13 @@ export function sellerNetScenario(
     netProceeds: outcome.ok ? Number(outcome.outputs.estimatedNet) : null,
     breakdown: {
       salePrice: price, listingCommission: line("listingCommission"), buyerCommission: line("buyerBrokerComp"),
-      closingCosts: line("titleEscrowFees"), mortgagePayoff: line("mortgagePayoff"), propertyTaxes: line("proratedPropertyTax"),
+      closingCosts: line("titleEscrowFees"), mortgagePayoff: outcome.ok && outcome.lines.some((l) => l.key === "mortgagePayoff") ? line("mortgagePayoff") : null, propertyTaxes: line("proratedPropertyTax"),
       hoaFees: line("hoaAtClosing"), repairCredits: line("repairCredits"), sellerConcessions: line("sellerConcessions"),
       transactionFee: line("transactionFee"), creditsToSeller: line("creditsToSeller"), otherCosts: line("otherCosts") + line("otherLiens"),
     },
     missing: outcome.ok ? [] : [...outcome.missing.map((m) => m.message), ...outcome.refused.map((r) => `${r.label}: ${r.reason}`)],
+    notProvided,
+    proceedsLabel: outcome.ok ? outcome.headline.label : "Not computed — enter the figures asked for",
     assumptions: outcome.ok ? outcome.assumptions : [],
     disclaimers: outcome.ok ? outcome.disclaimers : [DISCLAIMERS.general],
   }

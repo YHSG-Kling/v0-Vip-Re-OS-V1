@@ -31,7 +31,7 @@ import {
   requestBrokerageTransfer, recordBrokerageTransferConsent, cancelBrokerageTransferRequest,
   runBrokerageTransferMigration, listBrokerageTransferRequests, transferStepsPending,
   TRANSFER_TARGET_ROLES,
-  openDealMobilityCase, attestDealMobility, recordDealMobilityClientAuthorization, listDealMobilityCases,
+  openDealMobilityCase, attestDealMobility, recordDealMobilityClientAuthorization, listDealMobilityCases, reevaluateDealMobilityCase,
   type TransferRequestRow, type TransferTargetRole, type TransferStep, type DealMobilityCaseRow, type DealMobilityResult,
 } from "@/lib/kernel/brokerage-transfer"
 
@@ -172,10 +172,10 @@ const mobilityView = (r: DealMobilityResult): MobilityView => r.ok
   ? { ok: true, caseId: r.case.id, status: r.case.status, decision: r.decision.decision, reasons: r.decision.reasons, targetTransactionId: r.case.target_transaction_id }
   : { ok: false, error: r.error }
 
-export async function openDealMobilityCaseAction(input: { transactionId: string; targetBrokerageId: string; subjectUserId?: string | null }): Promise<MobilityView> {
+export async function openDealMobilityCaseAction(input: { transactionId: string; /** where the agent is GOING (verified active in the kernel) — never the acting tenant, which is the session's */ destinationBrokerageId: string; subjectUserId?: string | null }): Promise<MobilityView> {
   const caller = await requireCaller()
   if (!caller.ok) return { ok: false, error: caller.error }
-  return mobilityView(await openDealMobilityCase(createServiceClient(), { actor: { userId: caller.userId, brokerageId: caller.brokerageId }, transactionId: String(input?.transactionId ?? ""), targetBrokerageId: String(input?.targetBrokerageId ?? ""), subjectUserId: input?.subjectUserId ?? null }))
+  return mobilityView(await openDealMobilityCase(createServiceClient(), { actor: { userId: caller.userId, brokerageId: caller.brokerageId }, transactionId: String(input?.transactionId ?? ""), targetBrokerageId: String(input?.destinationBrokerageId ?? ""), subjectUserId: input?.subjectUserId ?? null }))
 }
 
 export async function attestDealMobilityAction(input: { caseId: string; contractPermitsTransfer: "yes" | "no" | "unknown"; supervisionReleased?: boolean; obligationsAcknowledged?: boolean; statement: string }): Promise<MobilityView> {
@@ -190,11 +190,26 @@ export async function recordDealMobilityClientAuthorizationAction(input: { caseI
   return mobilityView(await recordDealMobilityClientAuthorization(createServiceClient(), { actor: { userId: caller.userId, brokerageId: caller.brokerageId }, caseId: String(input?.caseId ?? ""), evidenceRef: String(input?.evidenceRef ?? "") }))
 }
 
+/** The retry door: a party to the case asks for it to be decided again (e.g. once the destination's compliance review passed on the
+ *  carried contract). The deal moves only if the destination's creation gate allows it; otherwise its reasons come back. */
+export async function reevaluateDealMobilityCaseAction(input: { caseId: string }): Promise<MobilityView> {
+  const caller = await requireCaller()
+  if (!caller.ok) return { ok: false, error: caller.error }
+  return mobilityView(await reevaluateDealMobilityCase(createServiceClient(), { actor: { userId: caller.userId, brokerageId: caller.brokerageId }, caseId: String(input?.caseId ?? "") }))
+}
+
 export async function listDealMobilityCasesAction(): Promise<{ ok: true; cases: Array<{ id: string; status: string; decision: string; side: "former" | "new"; sourceTransactionId: string | null; targetTransactionId: string | null; reasons: string[] }> } | { ok: false; error: string }> {
   const caller = await requireCaller()
   if (!caller.ok) return { ok: false, error: caller.error }
+  // WHO MAY READ THE LIST (wave 158, lane 158K — the UI card made this door reachable): the departing agent reads THEIR
+  // OWN cases; a tenant admin (user_type or grant — resolveTenantAdmin) reads the tenant's. Any other seat of the tenant
+  // (another agent, a TC) reads none — before this, every signed-in seat was handed every case and its reasons. Acting on
+  // a case stays decided per case, by office scope, inside the kernel doors. A refused permission read refuses (fail closed).
+  const admin = await resolveTenantAdmin(caller.supabase, caller.userId, { user_type: caller.userType, brokerage_id: caller.brokerageId })
+  if (!admin.ok) return { ok: false, error: `Could not resolve your permissions, so no cases are shown: ${admin.error}` }
   const r = await listDealMobilityCases(createServiceClient(), { brokerageId: caller.brokerageId })
   if (!r.ok) return { ok: false, error: `Could not list the cases: ${r.error}` }
+  const readable = admin.isTenantAdmin ? r.cases : r.cases.filter((c) => c.subject_user_id === caller.userId)
   // Each side reads its OWN half: the former brokerage its deal id, the new brokerage its new case id.
-  return { ok: true, cases: r.cases.map((c) => { const side = c.source_brokerage_id === caller.brokerageId ? "former" as const : "new" as const; return { id: c.id, status: c.status, decision: c.decision, side, sourceTransactionId: side === "former" ? c.source_transaction_id : null, targetTransactionId: side === "new" ? c.target_transaction_id : null, reasons: c.reasons ?? [] } }) }
+  return { ok: true, cases: readable.map((c) => { const side = c.source_brokerage_id === caller.brokerageId ? "former" as const : "new" as const; return { id: c.id, status: c.status, decision: c.decision, side, sourceTransactionId: side === "former" ? c.source_transaction_id : null, targetTransactionId: side === "new" ? c.target_transaction_id : null, reasons: c.reasons ?? [] } }) }
 }

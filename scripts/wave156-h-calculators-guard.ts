@@ -163,7 +163,10 @@ async function main() {
   const noBasis = KINDS.filter((k) => { const r = results[k]; if (!r?.ok) return true; return Object.keys(FIXTURES[k]).some((key) => !r.assumptions.some((a: any) => a.key === key && ["you_entered", "you_entered_estimate"].includes(a.basis))) })
   check("ASSUMPTIONS EXPLICIT: every entered value appears under Assumptions with its basis", !!run && noBasis.length === 0, noBasis)
   const ni = results.seller_net_sheet?.assumptions?.find((a: any) => a.key === "sellerConcessions")
-  check("a blank optional cost is listed as 'not included' — never silently zero", ni?.basis === "not_included" && ni.display === "not included", ni)
+  // WAVE 158 (158F follow-up): a blank SETTLEMENT line (payoff, prorated tax, HOA, concessions) now reads "not provided — the total is
+  // before it" and carries no result line; the rule (listed, never silently zero) is unchanged and is checked on both halves.
+  check("a blank optional cost is listed as 'not included' / 'not provided' — never silently zero (and no $0 result line for it)",
+    ni?.basis === "not_included" && /^not (included|provided)\b/.test(ni.display) && !results.seller_net_sheet?.lines?.some((l: any) => l.key === "sellerConcessions"), ni)
   const est = run?.("buyer_payment", FIXTURES.buyer_payment, { audience: "public", estimateKeys: ["annualInsurance"] })
   check("an input the person marks as an estimate says so", est?.assumptions?.find((a: any) => a.key === "annualInsurance")?.basis === "you_entered_estimate")
   const D = E.DISCLAIMERS ?? {}
@@ -294,7 +297,7 @@ async function main() {
   const direct = run?.("seller_net_sheet", { ...FIXTURES.seller_net_sheet, includeTransferTax: "yes" }, { audience: "public", jurisdiction: "US-FL" })
   check("SAME CALCULATOR EVERYWHERE: the page's server door and the engine called directly give the byte-identical result (the browser runs the same module)", !!viaArtifact && JSON.stringify(viaArtifact) === JSON.stringify(direct))
   const smuggled = A.computeCalculatorArtifact ? await quiet(() => A.computeCalculatorArtifact({ formId: created.magnetId, inputs: { ...FIXTURES.seller_net_sheet, otherLiens: 99999 } }, deps)) : null
-  check("a field the author HID cannot be smuggled back in by a client (otherLiens hidden → not included)", smuggled?.outcome?.ok && smuggled.outcome.lines.find((l: any) => l.key === "otherLiens")?.amount === 0, smuggled?.outcome?.lines)
+  check("a field the author HID cannot be smuggled back in by a client (otherLiens hidden → not included)", smuggled?.outcome?.ok && !smuggled.outcome.lines.some((l: any) => l.key === "otherLiens" && l.amount !== 0), smuggled?.outcome?.lines) // 158F follow-up: an unsupplied optional line is now ABSENT (was a $0 line) — the 99,999 still never lands
   const pubJson = JSON.stringify(computes.map((x) => x?.outcome))
   check("INTERNAL COMMISSION NEVER PUBLIC: no public result carries the basis 'brokerage_agreement'", computes.length === 3 && computes.every((x) => x?.outcome?.ok === true) && !/brokerage_agreement/.test(pubJson))
   const refusedAgreed = run?.("seller_net_sheet", FIXTURES.seller_net_sheet, { audience: "public", agreedCommission: { listingRatePct: 2.75, flatAmount: null, label: "x" } })
@@ -566,12 +569,15 @@ async function roundFour(all: string[]) {
     && (/(from\s+|import\()\s*["'][^"']*\/net-sheet-math["']/.test(stripComments(raw(f))) || /\bcomputeNetSheetScenario\(/.test(code(f))))
   const engineLines = raw("lib/calculators/engine.ts").split("\n")
   const cmaRaw = raw("app/actions/cma-presentation/net-sheet-calculator.ts")
-  const cited = [...cmaRaw.matchAll(/lib\/calculators\/engine\.ts:(\d+)/g)].map((m) => Number(m[1]))
-  check("lib/cma/net-sheet-math.ts is DELETED, nothing imports it, and the tombstone names lib/calculators/engine.ts:<line> where sellerNetScenario is defined",
-    !existsSync(join(ROOT, "lib/cma/net-sheet-math.ts")) && callers.length === 0 && cited.length >= 1 && cited.every((n) => /^export function sellerNetScenario\(/.test(engineLines[n - 1] ?? "")), { callers, cited })
+  // WAVE 158 (158F follow-up): the survivor moved — the CMA presentation's tombstone now names lib/offers/net-sheet-calc.ts:<line>
+  // where THE ONE producer (buildSellerNetOptions) is defined; the rule (a tombstone names its survivor at a line that IS it) is unchanged.
+  const nsLines = raw("lib/offers/net-sheet-calc.ts").split("\n"); void engineLines
+  const cited = [...cmaRaw.matchAll(/lib\/offers\/net-sheet-calc\.ts:(\d+)/g)].map((m) => Number(m[1]))
+  check("lib/cma/net-sheet-math.ts is DELETED, nothing imports it, and the tombstone names lib/offers/net-sheet-calc.ts:<line> where the one producer (buildSellerNetOptions) is defined",
+    !existsSync(join(ROOT, "lib/cma/net-sheet-math.ts")) && callers.length === 0 && cited.length >= 1 && cited.every((n) => /^export function buildSellerNetOptions\(/.test(nsLines[n - 1] ?? "")), { callers, cited })
   const surfaces = DEAL_SURFACES.slice(0, 4).map((f) => ({ f, c: stripComments(raw(f)) }))
-  const off = surfaces.filter((s) => !/\b(sellerNetScenario|runCalculator)\(/.test(s.c))
-  check("the four seller net sheets (portal, CMA presentation, CMA tab, saved sheet) compute through the ONE engine", off.length === 0, off.map((s) => s.f))
+  const off = surfaces.filter((s) => !/\bbuildSellerNetOptions\(/.test(s.c) || /\b(sellerNetScenario|scenarioPrice)\(/.test(s.c))
+  check("the four seller net sheets (portal, CMA presentation, CMA tab, saved sheet) compute through THE ONE producer (buildSellerNetOptions — 158F follow-up), not the retired engine adapter", off.length === 0, off.map((s) => s.f))
   const cmaFn = (() => { const c = stripComments(cmaRaw), i = c.indexOf("function calculateScenario("); return i < 0 ? "" : c.slice(i, c.indexOf("\n}", i)) })()
   check("the CMA presentation no longer prices the seller's commission at the AGENT's split rate (agentListingSideRate / agentBuyerSideRate) and takes no closing-cost percent fallback",
     cmaFn.length > 0 && !/agent(Listing|Buyer)SideRate|closingCostPercent/.test(cmaFn) && !/agent(Listing|Buyer)SideRate/.test(stripComments(cmaRaw)))
@@ -593,7 +599,13 @@ async function roundFour(all: string[]) {
   const scMissing = S?.("Primary", { salePrice: 500000, mortgagePayoff: 0 }, { audience: "internal" })
   check("sellerNetScenario (the merged CMA shape): the credit adds, the fee and prorated tax deduct; with no commission and no closing figure the net is NULL and both are asked for",
     sc?.netProceeds === 500000 - 15000 - 4000 - 200000 - 1800 - 395 + 900 && sc?.breakdown?.creditsToSeller === 900 && scMissing?.netProceeds === null && scMissing.missing.some((m: string) => /commission/i.test(m)) && scMissing.missing.some((m: string) => /title, escrow/i.test(m)), { sc: sc?.netProceeds, missing: scMissing?.missing })
-  check("scenario prices are whole-percent offsets of the entered price (−5% / +5%), not multipliers", E.scenarioPrice?.(500000, -5) === 475000 && E.scenarioPrice?.(500000, 5) === 525000)
+  // WAVE 158 (158F follow-up): scenarioPrice is retired onto sellerNetPricePoints — the CMA's own range where it exists, else the
+  // ±5% offsets of the typed price, each LABELLED an illustration of it.
+  const NP = await load("lib/offers/net-sheet-calc.ts")
+  const typedPts = NP.sellerNetPricePoints?.({ typedPrice: 500000 }) ?? [], cmaPts = NP.sellerNetPricePoints?.({ cma: { low: 470000, mid: 500000, high: 540000 }, typedPrice: 500000 }) ?? []
+  check("scenario prices: with only a typed price the offsets are −5% / +5% of it AND labelled illustrations; with a CMA range they ARE its low / mid / high (no multiplier)",
+    typedPts.map((p: any) => p.price).join(",") === "475000,500000,525000" && typedPts.filter((p: any) => p.pricePoint !== "target").every((p: any) => /^Illustration: 5% (below|above) the price you entered$/.test(p.label))
+    && cmaPts.map((p: any) => p.price).join(",") === "470000,500000,540000" && cmaPts.every((p: any) => p.basis === "cma_range") && E.scenarioPrice === undefined, { typedPts, cmaPts })
 
   // 4. DRIVEN — the KEPT offer comparison and the estimators: no figure the person did not enter.
   const N = await load("lib/offers/net-sheet-calc.ts")
