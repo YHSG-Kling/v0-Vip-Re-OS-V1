@@ -46,6 +46,13 @@ export async function GET(request: NextRequest) {
     // into the run record below rather than being logged and forgotten.
     const autopsy = await runLostTransactionAutopsies({ limit: 50 })
 
+    // THE GIFT-EXPENSE RE-BOOK (wave 158, 158M — W157 §9 #13). A closing gift whose expense line was refused on its first attempt
+    // is re-booked here under the SAME idempotency key (one line per gift), or held for a person when the earlier outcome is unknown
+    // or a hand-booked line may already be it. A refused scan is carried into the run record like the others.
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const { sweepUnbookedClosingGiftExpenses } = await import("@/lib/gifting/closing-gift-handoff")
+    const giftExpenses = await sweepUnbookedClosingGiftExpenses(createServiceClient(), { limit: 200 })
+
     // A REFUSED READ IS NOT A SUCCESSFUL RUN. This called recordCronSuccessAction
     // unconditionally, so a run that could not read `transactions` at all — and
     // therefore did nothing — was recorded as a clean sweep with zero work. On
@@ -59,14 +66,17 @@ export async function GET(request: NextRequest) {
     const refusedOutright  = result.outcome === "read_refused"
     const perDealRefusals  = result.refusals.length
     const autopsyRefused   = autopsy.outcome === "read_refused"
-    const payload = { ...result, autopsy }
+    const giftRefused      = giftExpenses.readRefused !== null
+    const payload = { ...result, autopsy, giftExpenses }
 
-    if (refusedOutright || autopsyRefused || perDealRefusals > 0) {
+    if (refusedOutright || autopsyRefused || giftRefused || perDealRefusals > 0) {
       const why = refusedOutright
         ? `the transactions scan was refused: ${result.error}`
         : autopsyRefused
           ? `the lost-transaction scan was refused: ${autopsy.errors.join("; ")}`
-          : `${perDealRefusals} deal(s) were skipped because their evidence could not be read`
+          : giftRefused
+            ? `the closing-gift expense scan was refused: ${giftExpenses.readRefused}`
+            : `${perDealRefusals} deal(s) were skipped because their evidence could not be read`
       await recordCronFailureAction({
         context_id: contextId,
         error: new Error(`closing-orchestration ran but did not complete — ${why}`),
