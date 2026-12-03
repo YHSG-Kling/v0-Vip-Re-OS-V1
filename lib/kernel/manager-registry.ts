@@ -3145,6 +3145,8 @@ export const TABLE_MANAGER: Record<string, ManagerKey> = {
   agent_voice_consents: "asset_manager", // m1125 (wave 157, lane 157G) — the recorded, revocable consent behind a cloned voice
   commission_settlement_payments: "finance_manager", // m1120 (wave 157, lane 157F) — attested payments made outside the platform, append-only
   sponsor_conversion_offers: "finance_manager", // m1115 (wave 157, lane 157E) — one self-pay conversion offer per person and cycle
+  deal_mobility_cases: "deal_coordinator", // m1201 + m1202 (wave 158, lane 158A) — one case per departing agent's open deal; co-owned by finance_manager and compliance_officer (MAINTENANCE_DOMAINS.departing_agent_deal_mobility)
+  seller_intakes: "listing_concierge", // m1241 (wave 158, lane 158E) — the one seller intake asked at booking, every answer with who said it (MAINTENANCE_DOMAINS.seller_intake_and_presell_chapters)
   agent_intro_videos: "asset_manager",
   ai_video_projects: "asset_manager",
   asset_manager_actions: "asset_manager",

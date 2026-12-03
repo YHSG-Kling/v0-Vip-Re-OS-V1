@@ -141,11 +141,14 @@ export async function shipPrelistingBoxKit(svc: Svc, a: {
   if (!readErr && row) {
     let detail = (row.detail && typeof row.detail === "object" ? row.detail : {}) as Record<string, unknown>
     if (fresh) {
-      const merged = { ...detail, box_kit: { order_id: fresh.orderId, carrier_receipt: fresh.carrierReceipt, tracking: fresh.tracking, delivery_scan_at: null, cost_usd: charged, provider: provider.key } }
-      const { data: up, error: upErr } = await svc.from("agent_action_ledger").update({ detail: merged, updated_at: a.now.toISOString() }).eq("id", row.id).eq("brokerage_id", a.brokerageId).select("id, detail")
-      if (upErr) console.error(`[box-kit] the carrier receipt was NOT stored on ${row.id}: ${upErr.message} — nothing is claimed beyond "ordered"`)
-      else if (!Array.isArray(up) || up.length !== 1) console.error(`[box-kit] the receipt update matched ${Array.isArray(up) ? up.length : 0} rows for ${row.id} — nothing is claimed beyond "ordered"`)
-      else detail = (up[0].detail ?? {}) as Record<string, unknown>
+      // The ledger is the ONE writer of its table (lib/kernel/action-ledger.ts attachActionEvidence — tenant-pinned and counted).
+      const { attachActionEvidence } = await import("@/lib/kernel/action-ledger")
+      const att = await attachActionEvidence(
+        { id: String(row.id), brokerageId: a.brokerageId, evidence: { box_kit: { order_id: fresh.orderId, carrier_receipt: fresh.carrierReceipt, tracking: fresh.tracking, delivery_scan_at: null, cost_usd: charged, provider: provider.key } } },
+        { client: svc as never, now: a.now },
+      )
+      if (!att.ok) console.error(`[box-kit] the carrier receipt was NOT stored on ${row.id}: ${att.error} — nothing is claimed beyond "ordered"`)
+      else detail = att.detail
     }
     const bk = (detail.box_kit && typeof detail.box_kit === "object" ? detail.box_kit : {}) as Record<string, unknown>
     stored = { id: String(row.id), orderId: str(row.provider_ref) ?? str(bk.order_id), receipt: str(bk.carrier_receipt), tracking: str(bk.tracking), scanAt: str(bk.delivery_scan_at), cost: toNum(row.cost_usd) ?? toNum(bk.cost_usd) }

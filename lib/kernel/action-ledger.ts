@@ -593,6 +593,34 @@ export async function recordNonAction(
 
 // ─── the wrapper the chokepoints use ──────────────────────────────────────────
 
+/**
+ * WAVE 158 (integration, T23) — EVIDENCE AN ACT RETURNED lands on its own row THROUGH THE LEDGER. A module that learns something after
+ * its settle (the carrier receipt of a box-kit order) used to update agent_action_ledger itself, which made it a second writer of the
+ * table. It calls this instead. Tenant-pinned (id AND brokerage), counted (an update matching nothing is said), and only top-level
+ * keys the caller names are merged: `governance` is the claim's and is never replaced here, and status / outcome / cost stay the
+ * settle's. Returns the STORED detail, or why nothing was stored. Never throws.
+ */
+export async function attachActionEvidence(
+  p: { id: string; brokerageId: string; evidence: Record<string, unknown> },
+  opts?: { client?: LedgerClient; now?: Date },
+): Promise<{ ok: true; detail: Record<string, unknown> } | { ok: false; error: string }> {
+  try {
+    const svc = opts?.client ?? createServiceClient()
+    const { data: row, error: readErr } = await svc.from("agent_action_ledger").select("id, detail").eq("id", p.id).eq("brokerage_id", p.brokerageId).maybeSingle()
+    if (readErr) return { ok: false, error: `the ledger row could not be read: ${readErr.message}` }
+    if (!row) return { ok: false, error: "no ledger row with that id in this tenant" }
+    const prior = (row.detail && typeof row.detail === "object" ? row.detail : {}) as Record<string, unknown>
+    const { governance: _never, ...evidence } = p.evidence
+    const merged = redactSecretValues({ ...prior, ...evidence }) as Record<string, unknown>
+    const { data: up, error: upErr } = await svc.from("agent_action_ledger").update({ detail: merged, updated_at: (opts?.now ?? new Date()).toISOString() }).eq("id", p.id).eq("brokerage_id", p.brokerageId).select("id, detail")
+    if (upErr) return { ok: false, error: upErr.message }
+    if (!Array.isArray(up) || up.length !== 1) return { ok: false, error: `the evidence update matched ${Array.isArray(up) ? up.length : 0} rows` }
+    return { ok: true, detail: (up[0].detail ?? {}) as Record<string, unknown> }
+  } catch (e) {
+    return { ok: false, error: (e as Error).message }
+  }
+}
+
 export type NonActingClaim = Exclude<ClaimResult, { kind: "claimed" } | { kind: "unledgered" }>
 
 /**

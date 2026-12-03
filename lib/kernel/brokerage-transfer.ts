@@ -1766,7 +1766,9 @@ async function stageMobilityEvidence(svc: any, c: DealMobilityCaseRow, targetAge
   const offerCopy = { ...asWritten(o as Record<string, any>, new Set(["id", "created_at", "updated_at", "compliance_passed_at", "ready_for_compliance_at"])),
     brokerage_id: c.target_brokerage_id, agent_id: targetAgentId, transaction_id: null, parent_offer_id: null, compliance_passed_at: null, ready_for_compliance_at: null,
     metadata: { ...(((o as any).metadata ?? {}) as Record<string, unknown>), carried_from: { ...carriedFrom(govOfferId), offer_id: govOfferId } }, created_at: at, updated_at: at }
-  const { data: madeO, error: mOErr } = await svc.from("offers").insert(offerCopy).select("id")
+  // The destination tenant is restated AT the write: the copy is built a few lines up, and a reader (and the tenant-scope guard) must
+  // see which brokerage this insert lands in without tracing the variable.
+  const { data: madeO, error: mOErr } = await svc.from("offers").insert({ ...offerCopy, brokerage_id: c.target_brokerage_id }).select("id")
   if (mOErr || !(madeO ?? []).length) return { ok: false, error: `the executed contract could not be copied to the destination (${mOErr?.message ?? "no row"}) — nothing moved` }
   const stagedOfferId = String((madeO as Array<{ id: string }>)[0].id)
   const staged: DealMobilityStagedEvidence = { ...base, offer_id: stagedOfferId, source_offer_id: govOfferId }
