@@ -278,8 +278,13 @@ export interface LoadFactsOptions { intake?: KitIntakeReader; now?: Date }
  */
 async function readKitIntake(svc: Db, p: { brokerageId: string; listingId: string | null; contactId: string | null }, opts: LoadFactsOptions): Promise<KitIntake> {
   const empty: KitIntake = { answers: null, status: null, upgradesBasis: "not_answered", upgrades: [], sources: {}, prep: { basis: "not_answered", items: [] }, chapter: { strengths: null, worry: null, goal: null, timing: null, nextHome: null, upgrades: null, prefersPrint: false }, questions: [], unreadable: [] }
-  let su: typeof import("@/lib/cma/seller-upgrades")
-  try { su = await import("@/lib/cma/seller-upgrades") } catch (e) { return { ...empty, unreadable: [`seller intake reader unavailable: ${(e as Error)?.message ?? String(e)}`] } }
+  // NAMED READERS, never the whole module: this path only READS. Binding the module as one object made the coverage ledger credit
+  // the kit's print view with every write the module can make (the intake insert), so a read was reported as an unledgered write.
+  let su: Pick<typeof import("@/lib/cma/seller-upgrades"), "readSellerIntakeFacts" | "SELLER_INTAKE_QUESTIONS" | "describeAnswerSource" | "sellerPrepRecommendations" | "sellerChapterFacts">
+  try {
+    const { readSellerIntakeFacts, SELLER_INTAKE_QUESTIONS, describeAnswerSource, sellerPrepRecommendations, sellerChapterFacts } = await import("@/lib/cma/seller-upgrades")
+    su = { readSellerIntakeFacts, SELLER_INTAKE_QUESTIONS, describeAnswerSource, sellerPrepRecommendations, sellerChapterFacts }
+  } catch (e) { return { ...empty, unreadable: [`seller intake reader unavailable: ${(e as Error)?.message ?? String(e)}`] } }
   let facts: Awaited<ReturnType<KitIntakeReader>>
   try {
     facts = opts.intake ? await opts.intake(svc, p) : ((await su.readSellerIntakeFacts({ brokerageId: p.brokerageId, listingId: p.listingId, contactId: p.contactId }, svc as never)) as never)

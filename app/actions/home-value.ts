@@ -1644,10 +1644,37 @@ export async function scheduleSellerListingAppointment(args: {
 const INTAKE_TOKEN_SHAPE = /^[A-Za-z0-9_-]{20,64}$/
 const INTAKE_LINK_INACTIVE = "This link is no longer active. Please contact your agent."
 
+type SellerIntakeScope = { intakeId: string; brokerageId: string; status: string }
+
+// THE DECISION ON THE SELLER'S LINK (integration, wave 158): these doors take a write from someone who is not signed in, so they
+// decide the way every other public door does — lib/security/public-rate-limit.ts decidePublicDoor. The per-connection cap comes
+// FIRST, so a flood or a run of guessed tokens never reaches the lookup; then the tenant's own opt-in, which here is the sealed
+// link the tenant issued: the open intake row the token's hash resolves to. The tenant the write uses is THAT row's. Fail closed.
+async function decideSellerIntakeDoor(svc: ReturnType<typeof createServiceClient>, token: string): Promise<{ ok: true; scope: SellerIntakeScope } | { ok: false; error: string }> {
+  const { decidePublicDoor, publicCallerIp } = await import("@/lib/security/public-rate-limit")
+  const { sellerIntakeScopeForToken } = await import("@/lib/cma/seller-upgrades")
+  const seen: { scope: SellerIntakeScope | null; reason: string | null } = { scope: null, reason: null }
+  const door = await decidePublicDoor({
+    surface: "seller-intake-link", callerKey: await publicCallerIp(), cap: { limit: 40, windowMs: 10 * 60_000 },
+    optIn: async () => {
+      const s = await sellerIntakeScopeForToken(svc, token)
+      if (!s.ok) { seen.reason = s.reason; return null }
+      seen.scope = { intakeId: s.intakeId, brokerageId: s.brokerageId, status: s.status }
+      return { brokerageId: s.brokerageId, basis: "seller_intakes.seller_token_hash — an open intake the tenant issued a link for" }
+    },
+  })
+  if (!door.allowed) return { ok: false, error: door.reason === "rate_limited" ? "Too many attempts from this connection. Please try again in a few minutes." : seen.reason ?? INTAKE_LINK_INACTIVE }
+  if (!seen.scope) return { ok: false, error: INTAKE_LINK_INACTIVE }
+  return { ok: true, scope: seen.scope }
+}
+
 export async function getSellerIntakeForm(token: string): Promise<{ success: boolean; error?: string; questions?: Array<{ key: string; ask: string; why: string; kind: string; choices?: readonly string[] }>; answered?: string[] }> {
   if (typeof token !== "string" || !INTAKE_TOKEN_SHAPE.test(token)) return { success: false, error: INTAKE_LINK_INACTIVE }
   const { sellerIntakeFormForToken } = await import("@/lib/cma/seller-upgrades")
-  const r = await sellerIntakeFormForToken(createServiceClient(), token)
+  const svc = createServiceClient()
+  const door = await decideSellerIntakeDoor(svc, token)
+  if (!door.ok) return { success: false, error: door.error }
+  const r = await sellerIntakeFormForToken(svc, token)
   return r.ok ? { success: true, questions: r.questions, answered: r.answered } : { success: false, error: r.reason }
 }
 
@@ -1658,10 +1685,11 @@ export async function getSellerIntakeForm(token: string): Promise<{ success: boo
 // (sellerIntakeScopeForToken), never one from the request. No idempotency key: a corrected answer is a new answer and must run.
 export async function submitSellerIntakeAnswers(token: string, answers: Record<string, unknown>): Promise<{ success: boolean; error?: string; saved?: number }> {
   if (typeof token !== "string" || !INTAKE_TOKEN_SHAPE.test(token)) return { success: false, error: INTAKE_LINK_INACTIVE }
-  const { recordSellerIntakeAnswers, sellerIntakeScopeForToken } = await import("@/lib/cma/seller-upgrades")
+  const { recordSellerIntakeAnswers } = await import("@/lib/cma/seller-upgrades")
   const svc = createServiceClient()
-  const scope = await sellerIntakeScopeForToken(svc, token)
-  if (!scope.ok) return { success: false, error: scope.reason }
+  const door = await decideSellerIntakeDoor(svc, token)
+  if (!door.ok) return { success: false, error: door.error }
+  const scope = door.scope
   const offered = answers && typeof answers === "object" ? Object.keys(answers).slice(0, 20) : []
   const { withActionLedger, doorTrust } = await import("@/lib/kernel/action-ledger")
   type Saved = { success: boolean; error?: string; saved?: number; recorded?: string[] }
@@ -1684,10 +1712,11 @@ export async function submitSellerIntakeAnswers(token: string, answers: Record<s
 
 export async function deferSellerIntakeAnswers(token: string): Promise<{ success: boolean; error?: string }> {
   if (typeof token !== "string" || !INTAKE_TOKEN_SHAPE.test(token)) return { success: false, error: INTAKE_LINK_INACTIVE }
-  const { deferSellerIntake, sellerIntakeScopeForToken } = await import("@/lib/cma/seller-upgrades")
+  const { deferSellerIntake } = await import("@/lib/cma/seller-upgrades")
   const svc = createServiceClient()
-  const scope = await sellerIntakeScopeForToken(svc, token)
-  if (!scope.ok) return { success: false, error: scope.reason }
+  const door = await decideSellerIntakeDoor(svc, token)
+  if (!door.ok) return { success: false, error: door.error }
+  const scope = door.scope
   const { withActionLedger, doorTrust } = await import("@/lib/kernel/action-ledger")
   type Deferred = { success: boolean; error?: string }
   return await withActionLedger<Deferred>({
