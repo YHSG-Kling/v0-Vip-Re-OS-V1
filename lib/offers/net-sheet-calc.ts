@@ -766,6 +766,17 @@ export function resolveSellerCommissionTerm(args: {
   return { basis: "not_provided", label: SELLER_COMMISSION_LABEL.notProvided, refusal: null }
 }
 
+/** The listing_agreements columns an executed-agreement read selects (one spelling for every door). */
+export const EXECUTED_AGREEMENT_COLUMNS = "listing_commission_rate, buyer_commission_rate, total_commission_rate, commission_is_flat_fee, commission_flat_amount, fully_executed_at"
+
+/** PURE: an EXECUTED listing_agreements row → the `signed` input of resolveSellerCommissionTerm, or null (not executed / no term). */
+export function signedCommissionFromAgreement(row: (AgreementCommissionFields & { fully_executed_at?: string | null }) | null | undefined, referencePrice: number): { ratePct: number | null; flatAmount: number | null; label: string } | null {
+  if (!row || !row.fully_executed_at) return null
+  const a = resolveAgreedCommission({ agreement: row, listingCommissionRatePercent: null, referencePrice })
+  if (a.isEstimate || a.missing) return null
+  return a.isFlatFee ? { ratePct: null, flatAmount: a.flatAmount, label: a.label } : { ratePct: Math.round(a.rate * 100 * 10_000) / 10_000, flatAmount: null, label: a.label }
+}
+
 export type SellerNetPricePoint = "conservative" | "target" | "aspirational"
 export const SETTLEMENT_LINE_KEYS = ["commission", "transferTax", "ownerTitle", "settlementFee", "recording", "mortgagePayoff", "propertyTaxes", "hoa", "sellerCredits"] as const
 export type SettlementLineKey = (typeof SETTLEMENT_LINE_KEYS)[number]

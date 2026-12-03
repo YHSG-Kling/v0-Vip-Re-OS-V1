@@ -10,7 +10,6 @@ import { KernelEvent } from "@/lib/kernel/events"
 import { analyzeAndCompareOffers, calcNetToSeller } from "@/lib/offers/offer-analyzer"
 import { isValidUUID } from "@/lib/validations"
 import crypto from "crypto"
-import { getDefaultCommissionStructure } from "@/lib/brokerage"
 import { incrementUsage } from "@/lib/usage"
 import { generateTextRouted as generateText } from "@/lib/ai/models"
 import { ingestOfferLostSignalAction } from "@/app/actions/lead-signal-ingest"
@@ -753,7 +752,7 @@ export async function triggerOfferComparison(params: {
   // computed at a rate the brokerage may never have charged. The resolver was
   // already here, used by the duplicate comparison action that this one absorbed
   // (see the note below), and is carried across rather than left to die with it.
-  const commissionResult = await resolveCommissionRate(agentUserId)
+  const commissionResult = await resolveCommissionRate(listingId, brokerageId, Number(listing?.list_price ?? 0))
   if ("error" in commissionResult) return { success: false, error: commissionResult.error }
 
   const result = await analyzeAndCompareOffers({
@@ -937,23 +936,27 @@ function extractScore(text: string): number {
   return match ? parseInt(match[1], 10) : 50
 }
 
-// ── PRIVATE HELPER: resolve commission rate for a user/brokerage ──────────────
-// Shared by analyzeOffer and analyzeMultipleOffers to avoid duplicated logic.
-async function resolveCommissionRate(userId: string): Promise<{
+// ── PRIVATE HELPER: the commission an offer comparison may price with ─────────
+// WAVE 158 (lane 158F, owner ruling "commission rate should only be for an example"). TOMBSTONE: this summed the BROKERAGE's default
+// agent split rates (agentBuyerSideRate + agentListingSideRate from getDefaultCommissionStructure) and priced every seller's net with
+// it — an agent-side split presented as the seller's cost, with no signed agreement behind it. SURVIVOR: the EXECUTED listing agreement
+// on THIS listing (lib/offers/net-sheet-calc.ts signedCommissionFromAgreement); with none, the net is computed BEFORE commission and
+// says so (basis not_provided) — never a default.
+async function resolveCommissionRate(listingId: string | null | undefined, brokerageId: string, referencePrice: number): Promise<{
   brokerageId: string
   totalRate: number
+  basis: "signed_agreement" | "not_provided"
+  label: string
 } | { error: string }> {
-  const supabase = await createClient()
-  const { data: profile } = await supabase
-    .from("users").select("brokerage_id").eq("id", userId).single()
-
-  const brokerageId = profile?.brokerage_id
-  if (!brokerageId) return { error: "User brokerage not found" }
-
-  const commissionStructure = await getDefaultCommissionStructure(brokerageId, userId)
-  const totalRate = commissionStructure.agentBuyerSideRate + commissionStructure.agentListingSideRate
-
-  return { brokerageId, totalRate }
+  const { signedCommissionFromAgreement, EXECUTED_AGREEMENT_COLUMNS, SELLER_COMMISSION_LABEL } = await import("@/lib/offers/net-sheet-calc")
+  if (!listingId) return { brokerageId, totalRate: 0, basis: "not_provided", label: SELLER_COMMISSION_LABEL.notProvided }
+  const svc = createServiceClient()
+  const { data: agreement, error } = await svc.from("listing_agreements").select(EXECUTED_AGREEMENT_COLUMNS).eq("listing_id", listingId).eq("brokerage_id", brokerageId).not("fully_executed_at", "is", null).order("fully_executed_at", { ascending: false }).limit(1).maybeSingle()
+  if (error) return { error: "The listing agreement could not be read, so the net to the seller was not computed." }
+  const signed = signedCommissionFromAgreement(agreement as any, referencePrice)
+  if (!signed) return { brokerageId, totalRate: 0, basis: "not_provided", label: SELLER_COMMISSION_LABEL.notProvided }
+  const rate = signed.flatAmount != null ? (referencePrice > 0 ? signed.flatAmount / referencePrice : 0) : (signed.ratePct as number) / 100
+  return { brokerageId, totalRate: rate, basis: "signed_agreement", label: signed.label }
 }
 
 export async function analyzeOffer(offerId: string, _userId?: string) {
@@ -979,9 +982,9 @@ export async function analyzeOffer(offerId: string, _userId?: string) {
 
   if (!offer) return { success: false, error: "Offer not found" }
 
-  const commissionResult = await resolveCommissionRate(userId)
+  const commissionResult = await resolveCommissionRate((offer.listing as any)?.id ?? null, auth.brokerageId, Number(offer.offer_price ?? 0))
   if ("error" in commissionResult) return { success: false, error: commissionResult.error }
-  const { brokerageId: usageBrokerageId, totalRate } = commissionResult
+  const { brokerageId: usageBrokerageId, totalRate, basis: commissionBasis } = commissionResult
 
   const netToSeller = calcNetToSeller({
     offer_price:              offer.offer_price,
@@ -1046,7 +1049,7 @@ Down Payment: ${offer.down_payment_percent ?? 0}%
 Financing: ${offer.financing_type ?? "unknown"}
 Contingencies: ${offer.contingencies?.join(", ") || "None"}
 Close Date: ${offer.closing_date ?? "TBD"}
-Net to Seller: $${netToSeller.toLocaleString()}
+${commissionBasis === "signed_agreement" ? `Net to Seller (after the signed commission and the buyer's credit; before payoff, taxes and closing costs): $${netToSeller.toLocaleString()}` : `Proceeds before commission (no signed listing agreement on file), payoff, taxes and closing costs: $${netToSeller.toLocaleString()}`}
 
 Return this exact format:
 
@@ -1116,60 +1119,84 @@ REASONING: [2-3 sentences]`,
 // why it was deleted. The capability is intact at the survivor.
 
 export async function calculateNetSheet(params: {
+  /** The offer this sheet is for — its listing (state, executed agreement) is read under the SESSION's tenant. */
+  offer_id?: string | null
   purchase_price:      number
   earnest_money:       number
-  /** WAVE 157 (D02): a decimal the PERSON entered as a scenario. Omitted → the brokerage's term on file (the SESSION's tenant),
-   *  else the commission is NOT priced (commission_basis "not_on_file", net excludes it). Never a default rate. */
+  /** WAVE 158 (158F): an example commission (a DECIMAL, 0.05 = 5%) the PERSON typed — printed as that example, never as an agreed rate. */
   agent_commission?:   number
-  closing_costs:       number
+  /** WAVE 158 (158F): a closing-cost AMOUNT from a dated title / settlement quote. The old `closing_costs` FRACTION (the offer card
+   *  passed a hard-coded 0.02) is gone — no percentage of the price is ever assumed. */
+  closing_costs_quote?: { amount: number; source: string; date: string } | null
   seller_concessions?: number
   loan_payoff?:        number
   property_taxes?:     number
   hoa_dues?:           number
 }) {
-  // WAVE 157 (lane 157R.1, ruling D02): the offer card passed a hard-coded 0.06. The term on file wins; an entered figure is a
-  // labelled scenario; nothing → not priced; an unreadable term refuses (CLAUDE.md §3).
-  let commission_basis: "brokerage_agreement" | "scenario_input" | "not_on_file" = "not_on_file"
-  let agent_commission = 0
-  {
-    const { getAgentContext } = await import("@/lib/identity/get-agent-context")
-    const ctx = await getAgentContext()
-    if (!ctx.isAuthenticated || !ctx.brokerageId) return { success: false as const, error: "Sign in to prepare a net sheet." }
-    const { agreedCommissionOnFile } = await import("@/lib/calculators/agreed-commission")
-    let onFile: Awaited<ReturnType<typeof agreedCommissionOnFile>> = null
-    try { onFile = await agreedCommissionOnFile(ctx.brokerageId) } catch { return { success: false as const, error: "The brokerage's commission terms could not be read, so no net sheet was prepared." } }
-    if (onFile && typeof onFile.listingRatePct === "number") { agent_commission = onFile.listingRatePct / 100; commission_basis = "brokerage_agreement" }
-    else if (typeof params.agent_commission === "number" && Number.isFinite(params.agent_commission)) { agent_commission = params.agent_commission; commission_basis = "scenario_input" }
+  // WAVE 158 (lane 158F, owner ruling "commission rate should only be for an example"). TOMBSTONE: this door priced the commission
+  // with the BROKERAGE's default structure ("The brokerage's commission term on file") and the closing costs as purchase_price × the
+  // caller's fraction. SURVIVOR: lib/offers/net-sheet-calc.ts buildSellerNetOptions — the executed agreement on THIS listing, else the
+  // typed example, else not provided; closing costs only from a dated quote or a cited statute; missing lines are not provided, not $0.
+  const { getAgentContext } = await import("@/lib/identity/get-agent-context")
+  const ctx = await getAgentContext()
+  if (!ctx.isAuthenticated || !ctx.brokerageId) return { success: false as const, error: "Sign in to prepare a net sheet." }
+  const { buildSellerNetOptions, resolveSellerCommissionTerm, signedCommissionFromAgreement, EXECUTED_AGREEMENT_COLUMNS } = await import("@/lib/offers/net-sheet-calc")
+  const price = Number(params.purchase_price)
+  if (!(Number.isFinite(price) && price > 0)) return { success: false as const, error: "This offer has no price, so there is nothing to calculate." }
+  let state: string | null = null
+  let signed: ReturnType<typeof signedCommissionFromAgreement> = null
+  if (params.offer_id) {
+    if (!isValidUUID(params.offer_id)) return { success: false as const, error: "Invalid offer." }
+    const supabase = await createClient()
+    const { data: offer, error: oErr } = await supabase.from("offers").select("listing_id").eq("id", params.offer_id).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+    if (oErr) return { success: false as const, error: "The offer could not be read, so no net sheet was prepared." }
+    const listingId = (offer as { listing_id?: string | null } | null)?.listing_id ?? null
+    if (listingId) {
+      const [{ data: listing, error: lErr }, { data: agreement, error: aErr }] = await Promise.all([
+        supabase.from("listings").select("state").eq("id", listingId).eq("brokerage_id", ctx.brokerageId).maybeSingle(),
+        supabase.from("listing_agreements").select(EXECUTED_AGREEMENT_COLUMNS).eq("listing_id", listingId).eq("brokerage_id", ctx.brokerageId).not("fully_executed_at", "is", null).order("fully_executed_at", { ascending: false }).limit(1).maybeSingle(),
+      ])
+      if (lErr || aErr) return { success: false as const, error: "The listing or its agreement could not be read, so no net sheet was prepared." }
+      state = (listing as { state?: string | null } | null)?.state ?? null
+      signed = signedCommissionFromAgreement(agreement as any, price)
+    }
   }
-  const {
-    purchase_price,
-    earnest_money,
-    closing_costs,
-    seller_concessions = 0,
-    loan_payoff        = 0,
-    property_taxes     = 0,
-    hoa_dues           = 0,
-  } = params
-
-  const commission_amount    = purchase_price * agent_commission
-  const closing_costs_amount = purchase_price * closing_costs
-  const total_deductions     = commission_amount + closing_costs_amount + seller_concessions + loan_payoff + property_taxes + hoa_dues
-  const net_to_seller        = purchase_price - total_deductions
-
-  return {
-    purchase_price,
-    deductions: {
-      agent_commission:   commission_amount,
-      closing_costs:      closing_costs_amount,
-      seller_concessions,
-      loan_payoff,
-      property_taxes,
-      hoa_dues,
-      total:              total_deductions,
+  const commission = resolveSellerCommissionTerm({ signed, enteredPct: typeof params.agent_commission === "number" && Number.isFinite(params.agent_commission) ? params.agent_commission * 100 : null })
+  const typed = (n: number | undefined, name: string) => (typeof n === "number" && Number.isFinite(n) ? { amount: n, source: { kind: "user_entered" as const, name } } : undefined)
+  const q = params.closing_costs_quote
+  const sheet = buildSellerNetOptions({
+    prices: [{ pricePoint: "target", price, source: "the offer price" }],
+    state, commission,
+    known: {
+      ...(q ? { settlementFee: { amount: q.amount, source: { kind: "settlement_input" as const, name: q.source, date: q.date } } } : {}),
+      ...(typeof params.seller_concessions === "number" && params.seller_concessions > 0 ? { sellerCredits: { amount: params.seller_concessions, source: { kind: "document" as const, name: "the closing-cost credit requested in the offer", date: null } } } : {}),
+      ...(typed(params.loan_payoff, "the payoff figure you entered") ? { mortgagePayoff: typed(params.loan_payoff, "the payoff figure you entered")! } : {}),
+      ...(typed(params.property_taxes, "the tax figure you entered") ? { propertyTaxes: typed(params.property_taxes, "the tax figure you entered")! } : {}),
+      ...(typed(params.hoa_dues, "the HOA figure you entered") ? { hoa: typed(params.hoa_dues, "the HOA figure you entered")! } : {}),
     },
-    net_to_seller,
-    earnest_money,
-    commission_basis,
-    commission_label: commission_basis === "not_on_file" ? "Commission not on file — the net excludes commission" : commission_basis === "scenario_input" ? "Scenario input entered by the agent, not a contractual term" : "The brokerage's commission term on file",
+  })
+  const o = sheet.options[0]
+  const fig = (k: string) => o.lines.find((l) => l.key === k)?.figure
+  const amt = (k: string) => { const f = fig(k); return f && f.status === "provided" ? f.amount : null }
+  const closing = ["transferTax", "ownerTitle", "settlementFee", "recording"].map(amt).filter((x): x is number => x != null)
+  return {
+    success: true as const,
+    purchase_price: price,
+    deductions: {
+      agent_commission:   amt("commission"),
+      closing_costs:      closing.length ? closing.reduce((a, b) => a + b, 0) : null,
+      seller_concessions: amt("sellerCredits") ?? 0,
+      loan_payoff:        amt("mortgagePayoff"),
+      property_taxes:     amt("propertyTaxes"),
+      hoa_dues:           amt("hoa"),
+      total:              o.providedDeductions,
+    },
+    /** Proceeds BEFORE every input not provided — always shown with proceeds_label. */
+    net_to_seller: o.proceedsBeforeMissing,
+    proceeds_label: o.proceedsLabel,
+    earnest_money: params.earnest_money,
+    commission_basis: commission.basis,
+    commission_label: commission.label,
+    sheet,
   }
 }

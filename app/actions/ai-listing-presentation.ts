@@ -1,20 +1,14 @@
 "use server"
 
-import { bookedGenerateObject } from "@/lib/ai/generate"
-import { resolveModel } from "@/lib/ai/resolve-model"
 import { isValidUUID } from "@/lib/validations"
 import { handleError } from "@/lib/errors"
-import { getDefaultCommissionStructure } from "@/lib/brokerage/get-default-commission-structure"
-import { createServiceClient } from "@/lib/supabase/service"
 import {
   generateAiListingPresentation,
   type AiListingPresentationPropertyData,
 } from "@/lib/listing-presentation/generate-ai-presentation"
-import { z } from "zod"
 import { requireCaller } from "@/lib/auth/require-caller"
 
-// Wave 98 (98C): every model call in this file is BOOKED to the SESSION tenant (lib/ai/generate.ts::bookedGenerateObject).
-const generateObject = bookedGenerateObject("ai_listing_presentation")
+// Wave 158 (158F): this file makes no model call of its own — the net sheet is deterministic (generateSellerNetSheet below).
 
 // ============================================================================
 // AI LISTING PRESENTATION GENERATOR
@@ -76,110 +70,58 @@ export async function generateListingPresentation(params: {
 }
 
 /**
- * Generate seller net sheet with AI explanations
+ * The offer's seller net sheet — DETERMINISTIC (wave 158, lane 158F; W157 §9 #4).
+ *
+ * TOMBSTONE: this door used to hand the sale price, the payoff and a commission rate (the BROKERAGE's default structure, read with a
+ * service client for a caller-named agent) to `generateObject(gpt-4o)` and return what the model wrote: every deduction, the transfer
+ * tax, title / escrow / recording fees, three "+/- 5%" scenarios and the total — model-authored settlement arithmetic shown to an
+ * agent as the seller's net. SURVIVOR: lib/offers/net-sheet-calc.ts buildSellerNetOptions — the ONE calculator. A model may explain a
+ * computed sheet; it never produces a figure. The commission is the EXECUTED listing agreement on this listing (the session's tenant),
+ * else the example the person typed (labelled as such), else not provided. No model call is made here.
  */
 export async function generateSellerNetSheet(params: {
-  agentId: string
+  /** Kept for the card's call shape; the tenant and actor come from the SESSION, never from this id. */
+  agentId?: string
+  /** The listing whose executed agreement may price the commission (read under the session's tenant). */
+  listingId?: string | null
   salePrice: number
-  mortgagePayoff?: number
-  commissionRate?: number
-  state: string
-  county?: string
-  additionalCosts?: { name: string; amount: number }[]
+  /** A payoff figure the person typed (dollars). Omitted → "not provided", never $0. */
+  mortgagePayoff?: number | null
+  /** An example commission % the person typed — printed as that example, never as an agreed rate. */
+  commissionRate?: number | null
+  state: string | null
+  county?: string | null
 }) {
-  if (!isValidUUID(params.agentId)) {
-    return { success: false, error: "Invalid agent ID" }
-  }
-
+  const auth = await requireCaller()
+  if (!auth.ok) return { success: false as const, error: auth.error }
+  if (!(typeof params.salePrice === "number" && Number.isFinite(params.salePrice) && params.salePrice > 0)) return { success: false as const, error: "Enter the offer price to prepare a net sheet." }
   try {
-    // WAVE 157 (lane 157R.1, owner ruling D02): the commission is the brokerage's term ON FILE (it wins); with none on file, the
-    // figure a person entered (a LABELLED scenario); otherwise refused — never the "industry default 3%" that stood here, and a
-    // term that could not be READ refuses rather than falling through (CLAUDE.md §3).
-    let commissionRate: number | null = null
-    let commissionBasis: "brokerage_agreement" | "scenario_input" = "brokerage_agreement"
-    {
-      const service = createServiceClient()
-      const { data: agentRow, error: agentErr } = await service.from("agents").select("brokerage_id").eq("id", params.agentId).maybeSingle()
-      if (agentErr) return { success: false, error: "The agent's brokerage could not be read, so no net sheet was prepared." }
-      if (agentRow?.brokerage_id) {
-        const { agreedCommissionOnFile } = await import("@/lib/calculators/agreed-commission")
-        try {
-          const onFile = await agreedCommissionOnFile(agentRow.brokerage_id, (b: string) => getDefaultCommissionStructure(b, params.agentId))
-          if (onFile && typeof onFile.listingRatePct === "number") commissionRate = onFile.listingRatePct
-        } catch {
-          return { success: false, error: "The brokerage's commission terms could not be read, so no net sheet was prepared. Try again in a moment." }
-        }
-      }
-      if (commissionRate === null && typeof params.commissionRate === "number" && Number.isFinite(params.commissionRate)) {
-        commissionRate = params.commissionRate
-        commissionBasis = "scenario_input"
-      }
-      if (commissionRate === null) return { success: false, error: "No commission term is on file for this brokerage — enter the listing commission as a scenario input (it will be labelled a scenario, not a contractual term)." }
+    const { buildSellerNetOptions, resolveSellerCommissionTerm, signedCommissionFromAgreement, EXECUTED_AGREEMENT_COLUMNS } = await import("@/lib/offers/net-sheet-calc")
+    let signed: ReturnType<typeof signedCommissionFromAgreement> = null
+    if (params.listingId) {
+      if (!isValidUUID(params.listingId)) return { success: false as const, error: "Invalid listing." }
+      const { data: agreement, error: agErr } = await auth.supabase
+        .from("listing_agreements")
+        .select(EXECUTED_AGREEMENT_COLUMNS)
+        .eq("listing_id", params.listingId)
+        .eq("brokerage_id", auth.brokerageId)
+        .not("fully_executed_at", "is", null)
+        .order("fully_executed_at", { ascending: false })
+        .limit(1)
+        .maybeSingle()
+      if (agErr) return { success: false as const, error: "The listing agreement could not be read, so no net sheet was prepared. Try again in a moment." }
+      signed = signedCommissionFromAgreement(agreement as any, params.salePrice)
     }
-    
-    const { object: netSheet } = await generateObject({
-      model: resolveModel("openai/gpt-4o"),
-      schema: z.object({
-        summary: z.object({
-          salePrice: z.number(),
-          totalDeductions: z.number(),
-          estimatedNet: z.number(),
-          netPercentage: z.number()
-        }),
-        deductions: z.array(z.object({
-          category: z.string(),
-          item: z.string(),
-          amount: z.number(),
-          explanation: z.string(),
-          isEstimate: z.boolean()
-        })),
-        taxes: z.object({
-          transferTax: z.number(),
-          propertyTaxProration: z.number(),
-          capitalGainsNote: z.string()
-        }),
-        closingCosts: z.object({
-          titleInsurance: z.number(),
-          escrowFees: z.number(),
-          recordingFees: z.number(),
-          otherFees: z.number()
-        }),
-        scenarios: z.array(z.object({
-          scenarioName: z.string(),
-          salePrice: z.number(),
-          estimatedNet: z.number(),
-          notes: z.string()
-        })),
-        recommendations: z.array(z.string()),
-        disclaimer: z.string()
-      }),
-      prompt: `Generate a detailed seller net sheet:
-
-Sale Price: $${params.salePrice}
-Mortgage Payoff: $${params.mortgagePayoff || 0}
-Commission Rate: ${commissionRate}% (${commissionBasis === "scenario_input" ? "scenario input entered by the agent, not a contractual term" : "the brokerage's commission term on file"})
-State: ${params.state}
-County: ${params.county || "N/A"}
-
-Additional Costs:
-${JSON.stringify(params.additionalCosts || [], null, 2)}
-
-Calculate and explain:
-1. All typical seller closing costs for ${params.state}
-2. Transfer taxes and prorations
-3. Commission breakdown
-4. Three price scenarios (+/- 5%)
-5. Clear explanations for each line item
-6. Recommendations to maximize net
-7. Required legal disclaimer`
+    const commission = resolveSellerCommissionTerm({ signed, enteredPct: typeof params.commissionRate === "number" ? params.commissionRate : null })
+    const payoff = params.mortgagePayoff
+    const netSheet = buildSellerNetOptions({
+      prices: [{ pricePoint: "target", price: params.salePrice, source: "the offer price" }],
+      state: params.state, county: params.county ?? null, commission,
+      known: typeof payoff === "number" && Number.isFinite(payoff) ? { mortgagePayoff: { amount: payoff, source: { kind: "user_entered", name: "the payoff figure you entered" } } } : undefined,
     })
-
-    return {
-      success: true,
-      netSheet
-    }
+    return { success: true as const, netSheet }
   } catch (error) {
-    console.error("[v0] Generate seller net sheet error:", error)
+    console.error("[net-sheet] seller net sheet error:", error)
     return handleError(error, "generateSellerNetSheet")
   }
 }
