@@ -1651,18 +1651,57 @@ export async function getSellerIntakeForm(token: string): Promise<{ success: boo
   return r.ok ? { success: true, questions: r.questions, answered: r.answered } : { success: false, error: r.reason }
 }
 
+// LAW 5 (158E second follow-up): both seller writes below leave ONE ledger receipt each — WHO is the token holder (actor `system`,
+// door `anonymous_public_request`, systemSource `seller_intake_link`: the seller is not a user, so no user id is invented), WHAT
+// changed (the question keys offered and the keys actually recorded, never the seller's words — those live on the intake row with
+// their own provenance), WHEN (the row's created/settled stamps). The tenant is the one the TOKEN proved
+// (sellerIntakeScopeForToken), never one from the request. No idempotency key: a corrected answer is a new answer and must run.
 export async function submitSellerIntakeAnswers(token: string, answers: Record<string, unknown>): Promise<{ success: boolean; error?: string; saved?: number }> {
   if (typeof token !== "string" || !INTAKE_TOKEN_SHAPE.test(token)) return { success: false, error: INTAKE_LINK_INACTIVE }
-  const { recordSellerIntakeAnswers } = await import("@/lib/cma/seller-upgrades")
-  const r = await recordSellerIntakeAnswers(createServiceClient(), { target: { sellerToken: token }, speaker: "seller", speakerUserId: null, door: "seller_self_booking", answers })
-  return r.ok ? { success: true, saved: r.recorded.length } : { success: false, error: r.reason }
+  const { recordSellerIntakeAnswers, sellerIntakeScopeForToken } = await import("@/lib/cma/seller-upgrades")
+  const svc = createServiceClient()
+  const scope = await sellerIntakeScopeForToken(svc, token)
+  if (!scope.ok) return { success: false, error: scope.reason }
+  const offered = answers && typeof answers === "object" ? Object.keys(answers).slice(0, 20) : []
+  const { withActionLedger, doorTrust } = await import("@/lib/kernel/action-ledger")
+  type Saved = { success: boolean; error?: string; saved?: number; recorded?: string[] }
+  const out = await withActionLedger<Saved>({
+    brokerageId: scope.brokerageId, action: "listing.seller_intake.seller_answer", actor: { type: "system", userId: null }, ...doorTrust("anonymous_public_request"),
+    subject: { type: "seller_intake", id: scope.intakeId }, riskClass: "LOW_RISK_WRITE", reasonCode: "CONVERSATION_RESPONSE",
+    reasonDetail: "the seller answered the pre-meeting questions through their intake link", channel: "web", systemSource: "seller_intake_link",
+    detail: { via: "seller_token_link", said_by: "seller", door: "seller_self_booking", keys_offered: offered, status_before: scope.status },
+  }, async (): Promise<Saved> => {
+    const r = await recordSellerIntakeAnswers(svc, { target: { sellerToken: token }, speaker: "seller", speakerUserId: null, door: "seller_self_booking", answers })
+    return r.ok ? { success: true, saved: r.recorded.length, recorded: r.recorded } : { success: false, error: r.reason }
+  }, {
+    settle: (r) => r.success
+      ? { status: "executed", outcome: (r.saved ?? 0) > 0 ? `recorded:${(r.recorded ?? []).join(",")}`.slice(0, 200) : "nothing_new_recorded" }
+      : { status: "failed", outcome: "seller_answers_not_saved", error: r.error ?? null },
+    replay: (claim) => ({ success: false, error: claim.kind === "refused" ? "Your answers couldn't be saved just now. Please try again." : "Your answers are already being saved." }),
+  }, { client: svc })
+  return out.success ? { success: true, saved: out.saved } : { success: false, error: out.error }
 }
 
 export async function deferSellerIntakeAnswers(token: string): Promise<{ success: boolean; error?: string }> {
   if (typeof token !== "string" || !INTAKE_TOKEN_SHAPE.test(token)) return { success: false, error: INTAKE_LINK_INACTIVE }
-  const { deferSellerIntake } = await import("@/lib/cma/seller-upgrades")
-  const r = await deferSellerIntake(createServiceClient(), { target: { sellerToken: token } })
-  return r.ok ? { success: true } : { success: false, error: r.reason }
+  const { deferSellerIntake, sellerIntakeScopeForToken } = await import("@/lib/cma/seller-upgrades")
+  const svc = createServiceClient()
+  const scope = await sellerIntakeScopeForToken(svc, token)
+  if (!scope.ok) return { success: false, error: scope.reason }
+  const { withActionLedger, doorTrust } = await import("@/lib/kernel/action-ledger")
+  type Deferred = { success: boolean; error?: string }
+  return await withActionLedger<Deferred>({
+    brokerageId: scope.brokerageId, action: "listing.seller_intake.seller_defer", actor: { type: "system", userId: null }, ...doorTrust("anonymous_public_request"),
+    subject: { type: "seller_intake", id: scope.intakeId }, riskClass: "LOW_RISK_WRITE", reasonCode: "CONVERSATION_RESPONSE",
+    reasonDetail: "the seller chose \"I'll send this later\" through their intake link", channel: "web", systemSource: "seller_intake_link",
+    detail: { via: "seller_token_link", said_by: "seller", status_before: scope.status },
+  }, async (): Promise<Deferred> => {
+    const r = await deferSellerIntake(svc, { target: { sellerToken: token } })
+    return r.ok ? { success: true } : { success: false, error: r.reason }
+  }, {
+    settle: (r) => r.success ? { status: "executed", outcome: "seller_deferred" } : { status: "failed", outcome: "seller_defer_not_saved", error: r.error ?? null },
+    replay: (claim) => ({ success: false, error: claim.kind === "refused" ? "That wasn't saved just now. Please try again." : "That is already being saved." }),
+  }, { client: svc })
 }
 
 // ============================================================================

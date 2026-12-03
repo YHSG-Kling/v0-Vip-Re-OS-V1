@@ -348,6 +348,9 @@ export function ListingApptCoPilotPanel({ prep }: Props) {
         </div>
       )}
 
+      {/* WAVE 158 (158E): what the seller told us at booking — their own words, labelled; the agent's additions labelled as the agent's. */}
+      {prep.appointmentId && <SellerIntakeDeskCard appointmentId={prep.appointmentId} />}
+
       {/* WAVE 157 (157M.3): recorded engagement at its real confidence + the agent-recorded meeting outcome. */}
       <PresellEngagementOutcome prep={prep} />
 
@@ -639,6 +642,175 @@ function PresellEngagementOutcome({ prep }: { prep: ListingApptPrepDetail }) {
             </div>
           )}
         </div>
+      )}
+    </div>
+  )
+}
+
+// ═══ THE SELLER INTAKE ON THE AGENT'S DESK (wave 158, lane 158E second follow-up) ═══
+// Reads the ONE intake through getSellerIntakeForAppointment, records an answer the seller gave the agent through
+// editSellerIntakeAnswers (stored as the AGENT's, the seller's earlier answer kept in its history), and issues a fresh seller link
+// through issueSellerIntakeLink (rotateSellerIntakeLink behind the desk gate). Every answer shows WHO said it: a seller's own
+// statement and an agent's entry are never shown the same way.
+import { getSellerIntakeForAppointment, editSellerIntakeAnswers, issueSellerIntakeLink } from "@/app/actions/listing-appointment-copilot"
+
+type DeskQuestion = { key: string; ask: string; why: string; kind: string; choices?: readonly string[] }
+type DeskAnswer = { value: unknown; said_by: string; at: string; history?: unknown[] }
+type DeskIntake = { id: string; status: string; answers: Record<string, unknown>; sources: Record<string, string> }
+
+const INTAKE_STATUS_WORDS: Record<string, string> = {
+  requested: "Asked — the seller has not answered yet",
+  deferred: "The seller chose to answer later",
+  partial: "Partly answered",
+  complete: "Every question answered",
+  closed: "Closed",
+}
+const DESK_CHOICE_WORDS: Record<string, string> = {
+  immediate: "As soon as possible", "1-3_months": "In 1–3 months", "3-6_months": "In 3–6 months", "6-12_months": "In 6–12 months",
+  "12+_months": "In more than a year", researching: "Just exploring",
+  yes: "Yes", not_yet: "Not yet", not_moving_into_another_home: "Not moving into another home", prefer_not_to_say: "Prefers not to say",
+  video: "Short videos", print: "Printed pages", both: "Videos and print", email: "email", text: "text message", mail: "mail", in_person: "in person",
+}
+
+function deskAnswerText(q: DeskQuestion, value: unknown): string {
+  if (q.kind === "upgrades" && Array.isArray(value)) {
+    if (value.length === 0) return "No updates since buying the home"
+    return value.map((u) => { const x = u as { what?: string; when?: string | null; cost?: number | null }; return [x.what, x.when, x.cost ? `about $${Number(x.cost).toLocaleString()} (stated)` : null].filter(Boolean).join(" — ") }).join("; ")
+  }
+  if (q.kind === "delivery" && value && typeof value === "object") {
+    const d = value as { format?: string | null; channel?: string | null }
+    return [d.format ? DESK_CHOICE_WORDS[d.format] ?? d.format : null, d.channel ? `by ${DESK_CHOICE_WORDS[d.channel] ?? d.channel}` : null].filter(Boolean).join(" ")
+  }
+  if (value === "not_sure") return "Not sure"
+  if (typeof value === "string") return DESK_CHOICE_WORDS[value] ?? value
+  return String(value ?? "")
+}
+
+function SellerIntakeDeskCard({ appointmentId }: { appointmentId: string }) {
+  const [state, setState] = useState<"loading" | "ready" | "refused">("loading")
+  const [refusal, setRefusal] = useState<string | null>(null)
+  const [intake, setIntake] = useState<DeskIntake | null>(null)
+  const [questions, setQuestions] = useState<DeskQuestion[]>([])
+  const [editKey, setEditKey] = useState("")
+  const [draft, setDraft] = useState("")
+  const [upg, setUpg] = useState({ what: "", when: "", cost: "" })
+  const [deliv, setDeliv] = useState({ format: "", channel: "" })
+  const [busy, setBusy] = useState(false)
+  const [link, setLink] = useState<string | null>(null)
+
+  const load = useCallback(async () => {
+    setState("loading")
+    const r = await getSellerIntakeForAppointment({ appointmentId })
+    if (!r.success) { setRefusal(r.error ?? "The seller's answers could not be read."); setState("refused"); return }
+    setIntake(r.intake ?? null)
+    setQuestions(r.questions ?? [])
+    setState("ready")
+  }, [appointmentId])
+  useEffect(() => { void load() }, [load])
+
+  const q = questions.find((x) => x.key === editKey) ?? null
+  async function saveAnswer() {
+    if (!q) return
+    let value: unknown = draft.trim()
+    if (q.kind === "upgrades") {
+      const existing = Array.isArray((intake?.answers?.upgrades as DeskAnswer | undefined)?.value) ? ((intake!.answers.upgrades as DeskAnswer).value as unknown[]) : []
+      value = [...existing, { what: upg.what.trim(), when: upg.when.trim() || null, cost: upg.cost.trim() || null }]
+    } else if (q.kind === "delivery") {
+      value = { format: deliv.format || null, channel: deliv.channel || null }
+    } else if (q.kind === "year" && draft.trim() !== "not_sure") {
+      value = Number(draft.trim())
+    }
+    setBusy(true)
+    const r = await editSellerIntakeAnswers({ appointmentId, answers: { [q.key]: value } })
+    setBusy(false)
+    if (!r.success) { toast.error(r.error ?? "That answer was not saved."); return }
+    if (!r.recorded?.length) { toast.error("That answer could not be read — nothing was saved. Check the format and try again."); return }
+    toast.success("Saved as your entry on the seller's behalf.")
+    setEditKey(""); setDraft(""); setUpg({ what: "", when: "", cost: "" }); setDeliv({ format: "", channel: "" })
+    void load()
+  }
+  async function freshLink() {
+    setBusy(true)
+    const r = await issueSellerIntakeLink({ appointmentId })
+    setBusy(false)
+    if (!r.success || !r.link) { toast.error(r.error ?? "No new link was made."); return }
+    setLink(r.link)
+    toast.success("New link made — the old one no longer works.")
+  }
+
+  return (
+    <div className="rounded-md bg-white border border-indigo-100 p-3 space-y-2">
+      <p className="text-xs font-semibold text-indigo-900">What the seller told us</p>
+      {state === "loading" && <p className="text-[11px] text-muted-foreground flex items-center gap-1"><Loader2 className="h-3 w-3 animate-spin" />Loading the seller&apos;s answers…</p>}
+      {state === "refused" && <p className="text-[11px] text-red-700" role="alert">{refusal}</p>}
+      {state === "ready" && !intake && <p className="text-[11px] text-muted-foreground">No questions have been sent to this seller yet. They are asked when the appointment is booked.</p>}
+      {state === "ready" && intake && (
+        <>
+          <p className="text-[11px] text-muted-foreground">Status: {INTAKE_STATUS_WORDS[intake.status] ?? intake.status}</p>
+          <ul className="text-[11px] space-y-1.5">
+            {questions.map((qq) => {
+              const a = intake.answers[qq.key] as DeskAnswer | undefined
+              if (!a) return <li key={qq.key} className="text-muted-foreground">{qq.ask} — <em>not answered</em></li>
+              const theirs = a.said_by === "seller"
+              return (
+                <li key={qq.key}>
+                  <span className="text-muted-foreground">{qq.ask}</span>
+                  <br />
+                  <span className={theirs ? "" : "italic"}>{theirs ? <>&ldquo;{deskAnswerText(qq, a.value)}&rdquo;</> : deskAnswerText(qq, a.value)}</span>
+                  <span className={cn("ml-1 rounded px-1 text-[10px]", theirs ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-800")}>
+                    {theirs ? "Seller's own answer" : "Entered by your team — not the seller's own words"}
+                  </span>
+                  <span className="block text-[10px] text-muted-foreground">Source: {intake.sources[qq.key]}</span>
+                </li>
+              )
+            })}
+          </ul>
+          {intake.status !== "closed" && (
+            <div className="space-y-1.5 border-t border-indigo-50 pt-2 text-[11px]">
+              <p className="font-semibold">Add or correct an answer the seller gave you</p>
+              <p className="text-muted-foreground">It is saved as your entry and shown that way; the seller&apos;s own earlier answer is kept.</p>
+              <select className="w-full border rounded px-2 py-1" value={editKey} onChange={(ev) => setEditKey(ev.target.value)} aria-label="Question">
+                <option value="">Choose a question…</option>
+                {questions.map((qq) => <option key={qq.key} value={qq.key}>{qq.ask}</option>)}
+              </select>
+              {q?.kind === "upgrades" && (
+                <div className="grid grid-cols-3 gap-1">
+                  <input className="border rounded px-2 py-1" placeholder="What was updated" value={upg.what} onChange={(ev) => setUpg({ ...upg, what: ev.target.value })} />
+                  <input className="border rounded px-2 py-1" placeholder="Roughly when" value={upg.when} onChange={(ev) => setUpg({ ...upg, when: ev.target.value })} />
+                  <input className="border rounded px-2 py-1" placeholder="Rough cost (optional)" value={upg.cost} onChange={(ev) => setUpg({ ...upg, cost: ev.target.value })} />
+                </div>
+              )}
+              {q?.kind === "delivery" && (
+                <div className="grid grid-cols-2 gap-1">
+                  <select className="border rounded px-2 py-1" value={deliv.format} onChange={(ev) => setDeliv({ ...deliv, format: ev.target.value })} aria-label="Format">
+                    <option value="">Videos or print?</option>
+                    {["video", "print", "both"].map((f) => <option key={f} value={f}>{DESK_CHOICE_WORDS[f]}</option>)}
+                  </select>
+                  <select className="border rounded px-2 py-1" value={deliv.channel} onChange={(ev) => setDeliv({ ...deliv, channel: ev.target.value })} aria-label="Channel">
+                    <option value="">Which channel?</option>
+                    {["email", "text", "mail", "in_person"].map((c) => <option key={c} value={c}>{DESK_CHOICE_WORDS[c]}</option>)}
+                  </select>
+                </div>
+              )}
+              {q?.kind === "choice" && (
+                <select className="w-full border rounded px-2 py-1" value={draft} onChange={(ev) => setDraft(ev.target.value)} aria-label="Answer">
+                  <option value="">Choose…</option>
+                  {(q.choices ?? []).map((c) => <option key={c} value={c}>{DESK_CHOICE_WORDS[c] ?? c}</option>)}
+                </select>
+              )}
+              {(q?.kind === "text" || q?.kind === "year") && (
+                <input className="w-full border rounded px-2 py-1" placeholder={q.kind === "year" ? "Year, e.g. 2015 (or not_sure)" : "What the seller told you"} value={draft} onChange={(ev) => setDraft(ev.target.value)} />
+              )}
+              {q && <Button type="button" size="sm" disabled={busy} onClick={saveAnswer}>{busy ? "Saving…" : "Save as my entry"}</Button>}
+            </div>
+          )}
+          {intake.status !== "closed" && (
+            <div className="border-t border-indigo-50 pt-2 text-[11px] space-y-1">
+              <Button type="button" variant="outline" size="sm" disabled={busy} onClick={freshLink}>Make a fresh link for the seller</Button>
+              {link && <p className="break-all">New link — copy it to the seller (nothing was sent; the old link no longer works): <a className="underline" href={link}>{link}</a></p>}
+            </div>
+          )}
+        </>
       )}
     </div>
   )

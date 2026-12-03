@@ -274,6 +274,42 @@ export interface ReplanResult {
   withheld: number
   runway: SectionRunway | null
   error?: string
+  /** WAVE 158 (158E second follow-up, T10): why NOTHING was re-planned — the booking was cancelled or the seller opted out. */
+  stopped?: string
+  /** Outstanding rows withdrawn (with the stop reason) instead of being re-planned. */
+  withdrawn?: number
+}
+
+/** WAVE 158 (158E second follow-up, T10) — PURE: a row that carries ANY trace of a send (delivered_at, or an e-mail attempt on its
+ *  receipt) was sent, whatever its status says. It is never re-planned, so it can never be sent a second time. */
+export function sectionWasSent(row: { delivered_at?: string | null; body?: Record<string, unknown> | null }): boolean {
+  if (row.delivered_at) return true
+  const d = row.body && typeof row.body === "object" ? (row.body as Record<string, unknown>).email_delivery : null
+  return !!d && typeof d === "object" && (((d as Record<string, unknown>).ok === true) || !!(d as Record<string, unknown>).message_id || !!(d as Record<string, unknown>).attempted_at)
+}
+
+/**
+ * WAVE 158 (158E second follow-up, T10): may this presentation's programme be RE-PLANNED at all? No when the booking it exists for
+ * was cancelled or the seller opted out of marketing (or is deleted / on the do-not-contact list) — the same facts the send side
+ * stops on (readPresellStop), read fresh and tenant-pinned. Only POSITIVE evidence stops a re-plan here (a missing row is left to
+ * the send side, which stops on it); a refused read refuses the re-plan (fail closed).
+ */
+async function readReplanStop(supabase: ReturnType<typeof createServiceClient>, pres: { brokerage_id: string; contact_id?: string | null; appointment_id?: string | null }): Promise<{ kind: "go" } | { kind: "stop"; reason: string } | { kind: "unreadable"; reason: string }> {
+  if (pres.contact_id) {
+    const { data: c, error } = await supabase.from("contacts").select("id, email_opt_out, email_unsubscribed, opted_out_at, deleted_at, dnc_status").eq("id", pres.contact_id).eq("brokerage_id", pres.brokerage_id).maybeSingle()
+    if (error) return { kind: "unreadable", reason: `contact consent unreadable: ${error.message}` }
+    const r = c as { email_opt_out?: boolean | null; email_unsubscribed?: boolean | null; opted_out_at?: string | null; deleted_at?: string | null; dnc_status?: boolean | null } | null
+    if (r && (r.email_opt_out === true || r.email_unsubscribed === true || !!r.opted_out_at)) return { kind: "stop", reason: "contact_opted_out" }
+    if (r?.deleted_at) return { kind: "stop", reason: "contact_deleted" }
+    if (r?.dnc_status === true) return { kind: "stop", reason: "contact_do_not_contact" }
+  }
+  if (pres.appointment_id) {
+    const { data: b, error } = await supabase.from("calendar_events").select("id, status, metadata").eq("id", pres.appointment_id).eq("brokerage_id", pres.brokerage_id).maybeSingle()
+    if (error) return { kind: "unreadable", reason: `appointment unreadable: ${error.message}` }
+    const ev = b as { status?: string | null; metadata?: Record<string, unknown> | null } | null
+    if (ev && (ev.status === "cancelled" || (ev.metadata ?? {}).cancelled === true)) return { kind: "stop", reason: "appointment_cancelled" }
+  }
+  return { kind: "go" }
 }
 
 /**
@@ -298,15 +334,26 @@ export async function replanOutstandingSections(
 
   const { data: rows, error: rowErr } = await supabase
     .from("presentation_sections")
-    .select("id, section_key, section_order, title, body, status, channel")
+    .select("id, section_key, section_order, title, body, status, channel, delivered_at")
     .eq("presentation_id", presentationId)
     .order("section_order")
   if (rowErr) return { ok: false, replanned: 0, preserved: 0, withheld: 0, runway: null, error: rowErr.message }
-  type Row = { id: string; section_key: string; section_order: number; title: string | null; body: Record<string, unknown> | null; status: string; channel: string | null }
+  type Row = { id: string; section_key: string; section_order: number; title: string | null; body: Record<string, unknown> | null; status: string; channel: string | null; delivered_at?: string | null }
   const all = (rows ?? []) as Row[]
   // WAVE 157 (157M.3): a touch HELD FOR THE AGENT (the seller replied, or the agent took over) is the agent's to resume — not re-planned here.
-  const outstanding = all.filter((r) => (r.status === "scheduled" || r.status === "pending") && sectionPlanState(r.body) !== "withdrawn_cancelled" && !isHeldForAgentSection(r.body))
+  // WAVE 158 (158E second follow-up, T10): a touch with ANY trace of a send is never re-planned, whatever its status reads.
+  const outstanding = all.filter((r) => (r.status === "scheduled" || r.status === "pending") && sectionPlanState(r.body) !== "withdrawn_cancelled" && !isHeldForAgentSection(r.body) && !sectionWasSent(r))
   const preserved = all.length - outstanding.length
+
+  // WAVE 158 (158E second follow-up, T10): a cancelled booking's or an opted-out seller's touches are NOT re-planned — they are
+  // withdrawn with the reason (the same one withdraw the send side uses), and the appointment date is not moved.
+  const stop = await readReplanStop(supabase, pres as { brokerage_id: string; contact_id?: string | null; appointment_id?: string | null })
+  if (stop.kind === "unreadable") return { ok: false, replanned: 0, preserved, withheld: 0, runway: null, error: `not re-planned: ${stop.reason}` }
+  if (stop.kind === "stop") {
+    const w = await withdrawOutstandingSections(presentationId, stop.reason, supabase, { now })
+    if (!w.ok) return { ok: false, replanned: 0, preserved, withheld: 0, runway: null, stopped: stop.reason, error: `not re-planned (${stop.reason}), but the withdraw failed: ${w.error}` }
+    return { ok: true, replanned: 0, preserved, withheld: 0, runway: null, stopped: stop.reason, withdrawn: w.withdrawn }
+  }
 
   const { error: apptErr } = await supabase.from("listing_presentations").update({ appointment_at: new Date(appointmentAt).toISOString() }).eq("id", presentationId)
   if (apptErr) return { ok: false, replanned: 0, preserved, withheld: 0, runway: null, error: `appointment date not moved: ${apptErr.message}` }
@@ -1014,6 +1061,35 @@ function readChapterVideoLink(body: unknown): ChapterVideoLink | null {
  */
 export type SectionReel = PlayableVideo
 
+/**
+ * WAVE 158 (158E second follow-up, T13) — PURE. Why a video the resolver calls READY could still not be opened by the seller it
+ * is e-mailed to, or null. The resolver judges the RENDER (finished, with an output); this judges the ADDRESS that would ride the
+ * touch: a private stored reference (docref://, granted a door at send) or a public http(s) address. An empty address, a
+ * non-web scheme (file:, s3:, a bare storage path), loopback / private / link-local hosts and single-label host names are
+ * unreachable from an inbox — such a video is NOT ready for this touch, the touch goes with its alternate, and the receipt
+ * claims no video. NOT a network probe: an address that is public in shape but returns 404 is not seen here (said in the guard).
+ */
+export function touchVideoUnreachableReason(url: unknown, isPrivateRef?: (v: string) => boolean): string | null {
+  const v = typeof url === "string" ? url.trim() : ""
+  if (!v) return "the video has no address"
+  if (isPrivateRef && isPrivateRef(v)) return null
+  let u: URL
+  try { u = new URL(v) } catch { return "the video's address is not a web address" }
+  if (u.protocol !== "https:" && u.protocol !== "http:") return `a ${u.protocol} address cannot be opened from an e-mail`
+  const h = u.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "")
+  if (!h || h === "localhost" || /\.(localhost|local|internal)$/.test(h)) return `${h || "an empty host"} is not reachable from the seller's inbox`
+  if (/^(127|10|0)\./.test(h) || /^169\.254\./.test(h) || /^192\.168\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h) || h === "::1" || /^f[cd][0-9a-f]{0,2}:/.test(h) || /^fe80:/.test(h)) return `${h} is a private address, not reachable from the seller's inbox`
+  if (!h.includes(".") && !h.includes(":")) return `${h} is not a public host name`
+  return null
+}
+
+/** A READY video whose address the seller cannot open is not ready for this touch (T13): it becomes `none`, with the reason. */
+function reachableForTouch(reel: SectionReel, isPrivateRef: (v: string) => boolean): SectionReel {
+  if (reel.state !== "ready") return reel
+  const why = touchVideoUnreachableReason(reel.videoUrl, isPrivateRef)
+  return why ? { state: "none", reason: `the video cannot be opened by the seller (${why})` } : reel
+}
+
 // TOMBSTONE (wave 157, lane 157M.3): resolveSectionReel (one resolvePlayableVideo call over BOTH references, first READY wins)
 // lived here. Its survivor is chooseTouchVideo (below, after deliverDueSections): the same resolver, called per candidate so that
 // each video is also checked to be THIS agent's and tenant's and released under the tenant's recorded mode — with the same
@@ -1198,6 +1274,14 @@ export async function deliverDueSections(
     const presJoin = (s as unknown as { listing_presentations?: PresJoin | PresJoin[] }).listing_presentations
     const pj = (Array.isArray(presJoin) ? presJoin[0] : presJoin) ?? null
     const appointmentAt = pj?.appointment_at ?? null
+
+    // WAVE 158 (158E second follow-up, T10): a row carrying a trace of a send is NEVER sent again, whatever its status reads (a
+    // status write that did not land, a re-plan that predates this rule). Counted as not releasable and said.
+    if (sectionWasSent(s as unknown as { body?: Record<string, unknown> | null })) {
+      console.error(`[section-drip] section ${s.id} reads 'scheduled' but its receipt says it was already sent — not sent again`)
+      result.notReleasable++
+      continue
+    }
 
     // ── F6 / W157-50: AFTER AN OPT-OUT OR A CANCELLATION, ZERO NEW MARKETING TOUCHES ──────────────────────────────────────
     // Read fresh, tenant-pinned, BEFORE anything leaves: the Contact's marketing consent and the booking itself. A stop
@@ -1585,6 +1669,8 @@ async function chooseTouchVideo(
 ): Promise<{ reel: SectionReel; decision: import("./presell-policy").TouchVideoDecision }> {
   const P = await import("./presell-policy")
   const { resolvePlayableVideo } = await import("@/lib/video/playable-video")
+  const { parseDocumentRef } = await import("@/lib/storage/signed-doc-url")
+  const isPrivateRef = (v: string) => parseDocumentRef(v) !== null
   const evals: CandidateEval[] = []
   const chapterId = readChapterVideoLink(s.body)?.ai_video_project_id ?? null
 
@@ -1595,7 +1681,7 @@ async function chooseTouchVideo(
     else if (row.brokerage_id !== s.brokerage_id || (ctx?.agentId && row.agent_id && row.agent_id !== ctx.agentId)) {
       evals.push({ kind: "chapter", state: "none", releasable: false, reason: "the chapter video belongs to another agent or tenant — it is never sent", artifactState: "wrong_attribution", reel: { state: "none", reason: "wrong attribution" }, likenessRef: null })
     } else {
-      const reel = await resolvePlayableVideo({ videoProjectId: chapterId }, supabase)
+      const reel = reachableForTouch(await resolvePlayableVideo({ videoProjectId: chapterId }, supabase), isPrivateRef)
       const likeness = P.artifactCarriesLikeness({ source: "ai_video_project", videoProvider: row.video_provider, providerAvatarId: row.provider_avatar_id, providerVoiceId: row.provider_voice_id })
       // WAVE 158 (158E): the approval binds the revision it saw — a render that completed AFTER the approval is a new revision.
       const revisionCurrent = !(row.approved_at && row.completed_at && Date.parse(row.completed_at) > Date.parse(row.approved_at))
@@ -1616,7 +1702,7 @@ async function chooseTouchVideo(
     else if (row.brokerage_id !== s.brokerage_id || (ctx?.agentUserId && row.agent_user_id && row.agent_user_id !== ctx.agentUserId)) {
       evals.push({ kind: "card", state: "none", releasable: false, reason: "the section card belongs to another agent or tenant — it is never sent", artifactState: "wrong_attribution", reel: { state: "none", reason: "wrong attribution" }, likenessRef: null })
     } else {
-      const reel = await resolvePlayableVideo({ renderId: s.render_id }, supabase)
+      const reel = reachableForTouch(await resolvePlayableVideo({ renderId: s.render_id }, supabase), isPrivateRef)
       const likeness = P.artifactCarriesLikeness({ source: "remotion_render", usedDidAvatar: row.used_did_avatar, usedVoiceover: row.used_voiceover, voiceoverUrl: typeof row.input_props?.voiceoverUrl === "string" ? (row.input_props.voiceoverUrl as string) : null })
       // WAVE 158 (158E): reviewed means THIS revision — the output URL the person was shown is the one that would be sent.
       const reviewedUrl = reviewedRenders.get(s.render_id)

@@ -296,6 +296,9 @@ export const listingApptPrepChain: WorkflowChain = {
         // what the seller told us at booking. Narrative context only: runAiCma refuses to turn them into a dollar line.
         const { readSellerIntakeFacts } = await import("@/lib/cma/seller-upgrades")
         const sellerFacts = await readSellerIntakeFacts({ brokerageId: ctx.brokerageId, listingId: typeof ctx.metadata.listing_id === "string" ? ctx.metadata.listing_id : null, contactId: ctx.contactId ?? null })
+        // MERGED from the retired loadSellerStatedUpgrades (lib/cma/seller-upgrades.ts, tombstone there): a refused store is SAID,
+        // never read as "the seller named no upgrades".
+        for (const u of sellerFacts.unreadable) console.error(`[listing-appt-prep] seller facts for the CMA unreadable (run ${ctx.runId}): ${u}`)
         const cma = await activeExecutors.generateCMA({
           features: sellerFacts.upgrades.map((u) => u.description),
           // The verified tenant + the users.id the core proves owns agent.id there.
