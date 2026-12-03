@@ -159,6 +159,42 @@ async function sourceRightsActor(): Promise<{ ok: true; brokerageId: string; act
   return { ok: true, brokerageId: ctx.brokerageId, actor: { kind: "session_user", userId: realUserId, seat: platformStaff ? "platform_staff" : String(ctx.userType), tenantAdmin, platformStaff } }
 }
 
+/** The tenant-admin desk that records and withdraws these (app/dashboard/settings/integrations/lead-sources). */
+const SOURCE_RIGHTS_DESK_PATH = "/dashboard/settings/integrations/lead-sources"
+
+/**
+ * SECOND FOLLOW-UP — the desk's READ: this tenant's source authorizations (live and withdrawn, with who recorded / withdrew them,
+ * when, and on what basis), each gated source's state, and what the form may offer — only the sources the registry allows to be
+ * authorized and only a PUBLIC (logged-out) visibility. Same gates as the writes: the lead-desk seat, then the tenant roster or
+ * platform staff, from the session. A refused settings read is said, never shown as "nothing recorded".
+ */
+export async function listSourceAuthorizationsAction() {
+  try {
+    const seat = await leadDeskSeat()
+    if (!seat.ok) return { success: false as const, error: seat.error }
+    const who = await sourceRightsActor()
+    if (!who.ok) return { success: false as const, error: who.error }
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const { loadSourceAuthorizations, sourceAuthorizationStates } = await import("@/lib/intent/movement-signals")
+    const { authorizableSources, SOURCE_AUTHORIZATION_BASES, SOURCE_VISIBILITY_PROOF_DAYS } = await import("@/lib/intent/movement-source-registry")
+    const loaded = await loadSourceAuthorizations(createServiceClient() as never, who.brokerageId)
+    if (loaded.error) return { success: false as const, error: `Your source authorizations could not be read (${loaded.error}). Nothing is shown rather than an empty list.` }
+    const now = new Date()
+    return {
+      success: true as const,
+      authorizations: loaded.authorizations.map((a) => ({
+        id: a.id, sourceKey: a.sourceKey, scope: a.scope, audienceLabel: a.audienceLabel ?? null, basis: a.basis, reference: a.reference,
+        visibility: a.visibility, visibilityCheckedAt: a.visibilityCheckedAt, recordedBySeat: a.recordedBy?.seat ?? "unknown", recordedAt: a.recordedAt,
+        revokedAt: a.revokedAt ?? null, revokedBySeat: a.revokedBy?.seat ?? null, revokeReason: a.revokeReason ?? null,
+      })),
+      states: sourceAuthorizationStates(loaded.authorizations, now),
+      offer: { sources: authorizableSources(), bases: [...SOURCE_AUTHORIZATION_BASES], visibility: "public_logged_out" as const, proofDays: SOURCE_VISIBILITY_PROOF_DAYS },
+    }
+  } catch (err) {
+    return { success: false as const, error: err instanceof Error ? err.message : "Failed to read the source authorizations" }
+  }
+}
+
 /** A tenant admin / platform staff member records ONE source authorization (public visibility proven logged out, a basis, a reference). */
 export async function recordSourceAuthorizationAction(input: { sourceKey: string; scope: string; basis: string; reference: string; visibility: string; visibilityCheckedAt: string; audienceLabel?: string | null }) {
   try {
@@ -172,6 +208,7 @@ export async function recordSourceAuthorizationAction(input: { sourceKey: string
     const r = await recordSourceAuthorization(createServiceClient() as never, { brokerageId: who.brokerageId, actor: who.actor, input: input as never })
     if (r.status !== "recorded") return { success: false as const, error: r.reason }
     revalidatePath("/dashboard/intelligence/movement-signals")
+    revalidatePath(SOURCE_RIGHTS_DESK_PATH)
     return { success: true as const, id: r.authorization.id }
   } catch (err) {
     return { success: false as const, error: err instanceof Error ? err.message : "Failed to record the authorization" }
@@ -192,6 +229,7 @@ export async function revokeSourceAuthorizationAction(authorizationId: string, r
     const r = await revokeSourceAuthorization(createServiceClient() as never, { brokerageId: who.brokerageId, actor: who.actor, authorizationId, reason })
     if (r.status !== "revoked") return { success: false as const, error: r.reason }
     revalidatePath("/dashboard/intelligence/movement-signals")
+    revalidatePath(SOURCE_RIGHTS_DESK_PATH)
     return { success: true as const, rawDataRemoved: r.withdrawal.rawDataRemoved ?? 0, promotedNotWithdrawn: r.withdrawal.promotedNotWithdrawn ?? 0, errors: r.withdrawal.errors }
   } catch (err) {
     return { success: false as const, error: err instanceof Error ? err.message : "Failed to revoke the authorization" }

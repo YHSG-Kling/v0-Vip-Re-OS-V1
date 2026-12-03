@@ -487,6 +487,25 @@ export function sourceRightsDecision(a: { sourceKey: string; target: string; vis
   return { allowed: true, authorization: auth, visibility: "public_logged_out", reason: `public (checked logged-out ${auth.visibilityCheckedAt}) and authorized: ${auth.basis} ${auth.reference}, recorded by ${auth.recordedBy.seat} ${auth.recordedAt}` }
 }
 
+/**
+ * PURE (second follow-up). Why this source can NEVER take an authorization (null = it can). Derived from the registry row's own
+ * licence, never from a platform name: a source whose terms allow MANUAL collection only (a person records what they saw — e.g. a
+ * login-only neighbourhood network) cannot be authorized for automated collection, whatever basis is offered. A closed or
+ * login-gated COMMUNITY is refused separately, by its visibility.
+ */
+export function sourceNeverAuthorizable(sourceKey: string): string | null {
+  const req = SOURCE_AUTHORIZATION_REQUIRED[sourceKey]
+  if (!req) return `"${sourceKey}" is not a source that takes an authorization`
+  const row = req.registryKey ? movementSource(req.registryKey) : undefined
+  if (row && (row.licence.collection === "manual_only" || row.status === "manual_only")) return `${req.what}: its terms allow manual collection only (${row.licence.terms.slice(0, 160)}) — it cannot be authorized for automated collection`
+  return null
+}
+
+/** PURE. The sources the desk may offer for an authorization (every SOURCE_AUTHORIZATION_REQUIRED key not ruled out above). */
+export function authorizableSources(): Array<{ sourceKey: string; what: string }> {
+  return Object.entries(SOURCE_AUTHORIZATION_REQUIRED).filter(([k]) => sourceNeverAuthorizable(k) === null).map(([sourceKey, r]) => ({ sourceKey, what: r.what }))
+}
+
 /** Who is asking to record. Only a SESSION person may; the caller resolves tenantAdmin / platformStaff from the session. */
 export type SourceAuthorizationActor =
   | { kind: "session_user"; userId: string; seat: string; tenantAdmin: boolean; platformStaff: boolean }
@@ -499,6 +518,8 @@ export function sourceAuthorizationProblem(input: Partial<SourceAuthorization> |
   if (!actor.tenantAdmin && !actor.platformStaff) return `the ${actor.seat || "unresolved"} seat may not authorize a source — the tenant roster (broker / admin / owner seats) or platform staff only`
   if (!input) return "nothing to record"
   if (!input.sourceKey || !SOURCE_AUTHORIZATION_REQUIRED[input.sourceKey]) return `"${String(input.sourceKey)}" is not a source that takes an authorization (${Object.keys(SOURCE_AUTHORIZATION_REQUIRED).join(", ")})`
+  const never = sourceNeverAuthorizable(input.sourceKey)
+  if (never) return never
   if (!normalizeSourceScope(input.scope)) return "the authorization names exactly what it covers (a group address or a host)"
   if (!input.basis || !(SOURCE_AUTHORIZATION_BASES as readonly string[]).includes(input.basis)) return `the basis is one of ${SOURCE_AUTHORIZATION_BASES.join(", ")}`
   if (!input.reference || String(input.reference).trim().length < 4) return "the authorization names its reference (the document, contract or message)"
