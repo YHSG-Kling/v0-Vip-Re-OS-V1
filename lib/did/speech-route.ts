@@ -146,6 +146,7 @@ export type VoiceUseRequest = ClonedVoiceUse | readonly ClonedVoiceUse[] | "self
  * then (new) its expiry, the use granted, and the provider attestation it was recorded under. The ONE eligibility rule behind
  * chooseSpeechRoute (D-ID) and gateClonedVoice (ElevenLabs direct, the phone, cached narration). null = eligible.
  * `self_preview` is the owner hearing their own voice: any live consent, but only the owner (or, for a tenant voice, the tenant).
+ * @proofSeam scripts/wave158-g-guard.ts calls decideCloneEligibility directly on fixture inputs; production caller in this file: chooseSpeechRoute, gateClonedVoice.
  */
 export function decideCloneEligibility(
   v: Extract<VoiceOwnership, { kind: "clone" }>,

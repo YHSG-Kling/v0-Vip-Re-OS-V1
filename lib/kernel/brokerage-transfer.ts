@@ -1237,7 +1237,8 @@ export async function listBrokerageTransferRequests(svc: any, input: { brokerage
 export const AGENT_MOVE_PATHS = ["team_change", "sponsored_conversion", "independent_move"] as const
 export type AgentMovePath = (typeof AGENT_MOVE_PATHS)[number]
 
-/** PURE: which of the three paths a move is. A sponsored seat is the conversion door's whatever the destination. */
+/** PURE: which of the three paths a move is. A sponsored seat is the conversion door's whatever the destination.
+ * @proofSeam scripts/wave158-a-guard.ts calls classifyAgentMovePath directly on fixture inputs; production caller in this file: gatherMobilityFacts, openDealMobilityCase. */
 export function classifyAgentMovePath(f: { sourceBrokerageId: string; targetBrokerageId: string; sponsoredSeat: boolean }): AgentMovePath {
   if (f.sponsoredSeat) return "sponsored_conversion"
   if (f.sourceBrokerageId === f.targetBrokerageId) return "team_change"
@@ -1301,7 +1302,7 @@ const personMade = (r: { method?: string; origin?: string | null; user_id?: stri
   !!r && r.method === "session" && !r.origin && !!(r.user_id ?? r.recorded_by_user_id)
 
 /** PURE: the deal-by-deal decision, from recorded facts only. */
-export function decideOpenDealMobility(f: DealMobilityFacts): DealMobilityDecision {
+function decideOpenDealMobility(f: DealMobilityFacts): DealMobilityDecision {
   const owner: ManagerKey = "deal_coordinator"
   const referrals: DealMobilityDecision["referrals"] = []
   if (f.path === "team_change") return { decision: "retain_at_former_brokerage", owner, referrals, reasons: ["Same brokerage, another team: the deal does not change brokerage — only the team membership changes."] }
@@ -1425,7 +1426,7 @@ export const DESTINATION_INVITATION_PROOF_STATUSES = ["pending", "accepted"] as 
 type UserInvitationRow = { id: string; brokerage_id: string; email: string | null; status: string; expires_at: string | null; accepted_user_id: string | null }
 const UI_COLS = "id, brokerage_id, email, status, expires_at, accepted_user_id"
 /** PURE. Is this user_invitations row proof, at `nowMs`? */
-export function isDestinationInvitationProof(row: Pick<UserInvitationRow, "status" | "expires_at" | "accepted_user_id">, nowMs: number): boolean {
+function isDestinationInvitationProof(row: Pick<UserInvitationRow, "status" | "expires_at" | "accepted_user_id">, nowMs: number): boolean {
   // one rule per proof status, keyed by the constant's own vocabulary (user_invitations.status — never another table's)
   const rule: Record<(typeof DESTINATION_INVITATION_PROOF_STATUSES)[number], () => boolean> = {
     pending: () => !row.expires_at || Date.parse(row.expires_at) > nowMs,
@@ -1644,7 +1645,8 @@ export async function recordDealMobilityClientAuthorization(svc: any, input: { a
 }
 
 /** Re-read every fact, decide, and — when the decision moves the deal — EXECUTE in the same call (routine, authorized, evidenced).
- *  Also the retry door: a held case is re-evaluated once its missing fact is recorded. */
+ *  Also the retry door: a held case is re-evaluated once its missing fact is recorded.
+ * @proofSeam scripts/wave158-a-guard.ts calls evaluateDealMobility directly on fixture inputs; production caller in this file: openDealMobilityCase, attestDealMobility, recordDealMobilityClientAuthorization (+1 more). */
 export async function evaluateDealMobility(svc: any, c: DealMobilityCaseRow, actor: DealMobilityActor, deps: DealMobilityDeps = {}): Promise<DealMobilityResult> {
   if (actor.brokerageId !== c.source_brokerage_id && actor.brokerageId !== c.target_brokerage_id) return { ok: false, error: "That case belongs to other brokerages." }
   if (c.status === "executed" || c.status === "retained") return { ok: true, case: c, decision: { decision: c.decision, reasons: c.reasons ?? [], owner: "deal_coordinator", referrals: c.referrals ?? [] } }

@@ -99,7 +99,8 @@ export interface PlanInput {
 export const AWAITING_SHORT_NOTICE_ACK = "awaiting_short_notice_acknowledgement"
 
 /** WAVE 158 (158E, T11) — PURE: did the booking's door record the agent's short-notice acknowledgement? A standard booking needs
- *  none (true); a short-notice stamp with short_notice.acknowledged_by_user_id is acknowledged; anything else is not (false). */
+ *  none (true); a short-notice stamp with short_notice.acknowledged_by_user_id is acknowledged; anything else is not (false).
+ * @proofSeam scripts/wave158-e-guard.ts calls shortNoticeAcknowledgedFromPolicy directly on fixture inputs; production caller in this file: readShortNoticeAcknowledged. */
 export function shortNoticeAcknowledgedFromPolicy(leadTimePolicy: unknown): boolean {
   if (!leadTimePolicy || typeof leadTimePolicy !== "object") return false
   const p = leadTimePolicy as Record<string, unknown>
@@ -282,7 +283,7 @@ export interface ReplanResult {
 
 /** WAVE 158 (158E second follow-up, T10) — PURE: a row that carries ANY trace of a send (delivered_at, or an e-mail attempt on its
  *  receipt) was sent, whatever its status says. It is never re-planned, so it can never be sent a second time. */
-export function sectionWasSent(row: { delivered_at?: string | null; body?: Record<string, unknown> | null }): boolean {
+function sectionWasSent(row: { delivered_at?: string | null; body?: Record<string, unknown> | null }): boolean {
   if (row.delivered_at) return true
   const d = row.body && typeof row.body === "object" ? (row.body as Record<string, unknown>).email_delivery : null
   return !!d && typeof d === "object" && (((d as Record<string, unknown>).ok === true) || !!(d as Record<string, unknown>).message_id || !!(d as Record<string, unknown>).attempted_at)
@@ -1068,6 +1069,7 @@ export type SectionReel = PlayableVideo
  * non-web scheme (file:, s3:, a bare storage path), loopback / private / link-local hosts and single-label host names are
  * unreachable from an inbox — such a video is NOT ready for this touch, the touch goes with its alternate, and the receipt
  * claims no video. NOT a network probe: an address that is public in shape but returns 404 is not seen here (said in the guard).
+ * @proofSeam scripts/wave158-e-guard.ts calls touchVideoUnreachableReason directly on fixture inputs; production caller in this file: reachableForTouch.
  */
 export function touchVideoUnreachableReason(url: unknown, isPrivateRef?: (v: string) => boolean): string | null {
   const v = typeof url === "string" ? url.trim() : ""
@@ -1603,7 +1605,8 @@ async function readPresellStop(supabase: ReturnType<typeof createServiceClient>,
   return { kind: "go" }
 }
 
-/** WAVE 158 (158E): the meeting decision recorded on the booking (calendar_events.metadata.meeting_outcome), or null. */
+/** WAVE 158 (158E): the meeting decision recorded on the booking (calendar_events.metadata.meeting_outcome), or null.
+ * @proofSeam scripts/wave158-e-guard.ts calls presellMeetingOutcome directly on fixture inputs; production caller in this file: readPresellStop. */
 export function presellMeetingOutcome(metadata: Record<string, unknown> | null | undefined): string | null {
   const m = (metadata ?? {}).meeting_outcome
   if (typeof m === "string" && m.trim()) return m.trim()
@@ -1613,7 +1616,8 @@ export function presellMeetingOutcome(metadata: Record<string, unknown> | null |
 
 /** WAVE 158 (158E, T12): why a listing's status ends the pre-meeting series, or null while it is still pre-agreement (draft / no
  *  listing yet). listing_signed → signed; active, coming_soon, pending → already marketed; sold, cancelled, withdrawn, expired,
- *  off_market → closed or cancelled. An unknown status stops too (fail closed — a status this drip does not know is not "go"). */
+ *  off_market → closed or cancelled. An unknown status stops too (fail closed — a status this drip does not know is not "go").
+ * @proofSeam scripts/wave158-e-guard.ts calls presellListingStop directly on fixture inputs; production caller in this file: readPresellStop. */
 export function presellListingStop(status: string | null | undefined): string | null {
   if (status === null || status === undefined || status === "draft") return null
   if (status === "listing_signed") return "listing_agreement_signed"

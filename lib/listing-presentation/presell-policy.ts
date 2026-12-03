@@ -272,7 +272,8 @@ export function decideKitSpend(policy: PresellPolicy, costUsd: number): { ok: bo
 // the DIGITAL kit and one honest notice to the agent. Nothing ever says a box ARRIVED without a carrier delivery scan. No
 // provider is contracted in this wave: the provider leg is the dormant contract below, which makes ZERO calls (owner-held).
 
-/** PURE — the stored box-kit setting held to its vocabulary (brokerage_settings.settings.prelisting_presell.box_kit). */
+/** PURE — the stored box-kit setting held to its vocabulary (brokerage_settings.settings.prelisting_presell.box_kit).
+ * @proofSeam scripts/wave158-h-guard.ts calls resolveBoxKitPolicy directly on fixture inputs; production caller in this file: resolvePresellPolicy. */
 export function resolveBoxKitPolicy(raw: unknown): BoxKitPolicy {
   const b = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>
   const cap = typeof b.max_usd_per_kit === "number" && Number.isFinite(b.max_usd_per_kit) && b.max_usd_per_kit > 0 ? b.max_usd_per_kit : null

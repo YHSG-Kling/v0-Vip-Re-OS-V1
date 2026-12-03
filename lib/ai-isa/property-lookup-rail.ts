@@ -2355,7 +2355,8 @@ export function decideFieldProvider(req: FieldArbitrationRequest): FieldArbitrat
 }
 
 /** PURE — the tenant-safe summary of a set of decisions: counts by outcome and the plain sentences, never a provider, price,
- *  license detail or another tenant's figure. */
+ *  license detail or another tenant's figure.
+ * @proofSeam scripts/wave158-c-guard.ts calls tenantSafeArbitrationSummary directly on fixture inputs; production caller in this file: runPropertyLienStatusLeg. */
 export function tenantSafeArbitrationSummary(decisions: readonly Pick<FieldArbitration, "field" | "outcome">[]): { byOutcome: Partial<Record<FieldArbitrationOutcome, number>>; lines: string[] } {
   const byOutcome: Partial<Record<FieldArbitrationOutcome, number>> = {}
   for (const d of decisions) byOutcome[d.outcome] = (byOutcome[d.outcome] ?? 0) + 1
@@ -2387,14 +2388,14 @@ const CAPABILITY_CATALOG_FIELDS: Partial<Record<ProviderCapability, readonly Cat
 
 /** PURE — the fields a provider DOCUMENTS among `fields` at all (verified OR partial, adapter present): what D04 asks — does
  *  another active provider claim the same field? A dataset-level claim is still a claim for redundancy; routing needs more. */
-export function documentedFieldsOf(provider: string, fields: readonly CatalogField[], catalog: readonly ProviderFieldCatalogRecord[] = PROVIDER_FIELD_CATALOG): CatalogField[] {
+function documentedFieldsOf(provider: string, fields: readonly CatalogField[], catalog: readonly ProviderFieldCatalogRecord[] = PROVIDER_FIELD_CATALOG): CatalogField[] {
   return fields.filter((f) => catalog.some((r) => r.provider === provider && r.field === f && r.evidence.status !== "unverified" && r.adapter !== "absent"))
 }
 
 // TOMBSTONE (wave 158 158D second follow-up): `verifiedFieldsOf` (referenced nowhere) is retired. Survivor: decideFieldProvider step 4,
 // lib/ai-isa/property-lookup-rail.ts:2291-2296. It tests each field individually — deed, lien, foreclosure — against its own
 // catalog row, and admits a dataset-level ("partial") row only after a sample test proves that exact field. The duplicate ignored
-// that proof and would have disagreed with the router. Per-field reader: the lien drain, lib/ai-isa/property-lookup-rail.ts:2495.
+// that proof and would have disagreed with the router. Per-field reader: the lien drain, lib/ai-isa/property-lookup-rail.ts:2496.
 
 /** PURE — the lien-status fields a lead / contact row still lacks (what the drain's property step would ask about). */
 export function lienStatusFieldsMissing(entityType: "lead" | "contact", entity: Record<string, unknown>): CatalogField[] {
@@ -2949,7 +2950,7 @@ const GOVERNED_CONTROL_PHRASES: readonly [string, RegExp][] = [
 const GOVERNED_PII = /([A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,})|(\+?1?[\s.-]?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4})/i
 
 /** PURE — the arguments a provider may see: tenant / identity / credential hints removed (at any depth), with their names. */
-export function stripGovernedArgs(args: Record<string, unknown> | null | undefined): { args: Record<string, unknown>; stripped: string[] } {
+function stripGovernedArgs(args: Record<string, unknown> | null | undefined): { args: Record<string, unknown>; stripped: string[] } {
   const stripped: string[] = []
   const walk = (v: unknown, path: string, depth: number): unknown => {
     if (depth > 6 || v === null || typeof v !== "object") return v
@@ -2984,7 +2985,8 @@ export function redactProviderSecrets(value: unknown, secrets: readonly string[]
   return walk(value, 0)
 }
 
-/** PURE — a provider result as UNTRUSTED DATA: redacted, wrapped, its control-looking fields and phrases flagged (never read). */
+/** PURE — a provider result as UNTRUSTED DATA: redacted, wrapped, its control-looking fields and phrases flagged (never read).
+ * @proofSeam scripts/wave158-d-guard.ts calls wrapUntrustedToolOutput directly on fixture inputs; production caller in this file: governProviderToolCall. */
 export function wrapUntrustedToolOutput(value: unknown, secrets: readonly string[] = []): UntrustedToolOutput {
   const red = redactProviderSecrets(value, secrets)
   const flags = new Set<string>()
@@ -3018,6 +3020,7 @@ function governedDigest(v: unknown): string {
 /**
  * PURE — every check that must pass BEFORE a governed call is allowed to reach the provider, in order, with the first refusal.
  * Exported so the console and a guard can show the verdict without a transport.
+ * @proofSeam scripts/wave158-d-guard.ts calls preflightGovernedProviderCall directly on fixture inputs; production caller in this file: governProviderToolCall.
  */
 export function preflightGovernedProviderCall(req: Omit<GovernedProviderToolCallRequest, "transport">): (
   | { ok: true; op: ProviderOperation; args: Record<string, unknown>; stripped: string[]; units: number; estimateUsd: number; limitUsd: number; key: string | null }
@@ -3070,6 +3073,7 @@ export function preflightGovernedProviderCall(req: Omit<GovernedProviderToolCall
 /**
  * THE governed provider tool call. Never throws: every path resolves to a result the caller hands back as data. The ONE manager
  * accountable for the call is the registry row's (op.manager), and it is the actor on the receipt.
+ * @proofSeam scripts/wave158-d-guard.ts calls governProviderToolCall directly on fixture inputs (T35/T36: grant, ceiling, License, redaction); production caller in this file: runGovernedCopilotTool.
  */
 export async function governProviderToolCall(req: GovernedProviderToolCallRequest): Promise<GovernedProviderToolCallResult> {
   const pre = preflightGovernedProviderCall(req)

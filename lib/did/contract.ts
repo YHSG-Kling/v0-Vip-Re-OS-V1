@@ -426,10 +426,12 @@ export function grantedVoiceUses(stored: unknown): ClonedVoiceUse[] {
  */
 export const CONSENT_KINDS = ["voice_clone_owner", "contact_opt_in", "marketing_call_tcpa", "site_privacy"] as const
 export type ConsentKind = (typeof CONSENT_KINDS)[number]
-/** PURE. Does holding `held` satisfy a requirement for `required`? Only the same kind — by construction, never another. */
-export function consentKindSatisfies(held: ConsentKind, required: ConsentKind): boolean {
-  return held === required
-}
+// TOMBSTONE (wave 158, integration) — `consentKindSatisfies(held, required)` stood here: `held === required`, called by no
+// product path (two guards asked it 16 tautologies). SURVIVORS — the rule is held by SEPARATE GATES reading SEPARATE stores, so
+// no code path ever holds one kind and is asked for another: the clone owner's consent is lib/did/speech-route.ts:472
+// gateClonedVoice (agent_voice_consents only); the contact's opt-in and the marketing-call consent are
+// lib/kernel/compliance/require-contact-consent.ts:536 decidePromotionalContact (the contact's own records only); the wording
+// each form shows carries exactly one kind (lib/kernel/compliance/consent-component.ts CONSENT_WORDING_STORE consentKind).
 
 /**
  * What a PROVIDER requires the voice owner to say (or confirm) before a clone, VERSIONED. Seeded ONLY from what

@@ -81,7 +81,7 @@ export function readPublicStatement(text: string): PublicStatement {
 const INSTITUTIONAL_VOICE_RE = /\b(?:pcs season|all (?:incoming |inbound )?(?:service ?members|personnel|soldiers|sailors|airmen|marines|families|residents)|(?:incoming|inbound|newly assigned) (?:personnel|service ?members|families|soldiers|sailors|airmen)|service ?members and (?:their )?families|public affairs (?:office|officer)|installation housing (?:office|services)|military housing office|housing (?:services )?office (?:reminds|announces|advises|encourages)|base[- ]wide|garrison (?:command|commander|housing)|newcomers?(?:'s)? (?:brief|orientation)|(?:this|the) (?:installation|garrison|command) (?:will|is|reminds|announces))\b/i
 
 /** PURE — does the text speak for an institution (a base / housing office / public-affairs bulletin) rather than a person? */
-export function institutionalVoiceIn(text: string): boolean {
+function institutionalVoiceIn(text: string): boolean {
   return INSTITUTIONAL_VOICE_RE.test(String(text ?? "").replace(/\s+/g, " "))
 }
 

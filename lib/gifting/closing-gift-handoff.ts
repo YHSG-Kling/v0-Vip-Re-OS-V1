@@ -621,6 +621,7 @@ export type GiftExpenseReconcileOutcome =
   | { outcome: "not_bookable"; giftId: string; reason: string }
   | { outcome: "failed"; giftId: string; reason: string }
 
+/** @proofSeam scripts/wave158-m-guard.ts calls reconcileClosingGiftExpense directly on fixture inputs; production caller in this file: sweepUnbookedClosingGiftExpenses. */
 export async function reconcileClosingGiftExpense(svc: Svc, a: { brokerageId: string; giftId: string }): Promise<GiftExpenseReconcileOutcome> {
   const B = a.brokerageId, giftId = a.giftId
   const { data: g, error } = await svc.from("client_gifts").select("id, status, transaction_id, actual_cost, sent_at, created_at").eq("id", giftId).eq("brokerage_id", B).eq("source", CLOSING_GIFT_SOURCE).maybeSingle()

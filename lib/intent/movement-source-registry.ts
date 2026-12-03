@@ -432,7 +432,7 @@ export type SourceRightsDecision =
 const sourceDayMs = 86_400_000
 
 /** PURE. A target as a comparable scope: lowercase host (no www) + path without a trailing slash; null when unreadable. */
-export function normalizeSourceScope(target: string | null | undefined): string | null {
+function normalizeSourceScope(target: string | null | undefined): string | null {
   const raw = String(target ?? "").trim()
   if (!raw) return null
   try {

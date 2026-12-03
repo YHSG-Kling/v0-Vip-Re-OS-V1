@@ -473,13 +473,19 @@ async function main() {
     preOff?.ok === false && preOff?.result?.status === "proposed" && preOff?.result?.proposal?.tool === "skip_trace_property" && (opById("batchdata:copilot_tools")?.mcpTools ?? []).includes("skip_trace_property"), preOff?.result)
   const regCode = code("lib/agentic-os/connector-registry.ts"), regRaw = raw("lib/agentic-os/connector-registry.ts"), railCode = code("lib/ai-isa/property-lookup-rail.ts"), railRaw = raw("lib/ai-isa/property-lookup-rail.ts")
   const lineOf = (src: string, n: number) => src.split("\n")[n - 1] ?? ""
+  const ALLOWLIST_LINE = /op\.chosen === "official_mcp" && !\(op\.mcpTools \?\? \[\]\)\.includes\(req\.tool\)/
+  const tombAllow = /TOMBSTONE[^\n]*`operationForMcpTool`[\s\S]{0,400}lib\/ai-isa\/property-lookup-rail\.ts:(\d+)/.exec(regRaw)
+  const tombField = /TOMBSTONE[^\n]*`verifiedFieldsOf`[\s\S]{0,500}property-lookup-rail\.ts:(\d+)-(\d+)[\s\S]{0,700}property-lookup-rail\.ts:(\d+)/.exec(railRaw)
+  const fieldFrom = Number(tombField?.[1]), fieldTo = Number(tombField?.[2]), drainAt = Number(tombField?.[3])
   check("R NEGATIVE operationForMcpTool is retired (absent from stripped source) and its tombstone names the survivor at file:line, which is the door's allowlist check",
-    !/\boperationForMcpTool\b/.test(regCode) && /TOMBSTONE[^\n]*`operationForMcpTool`[\s\S]{0,400}lib\/ai-isa\/property-lookup-rail\.ts:3033/.test(regRaw)
-      && /op\.chosen === "official_mcp" && !\(op\.mcpTools \?\? \[\]\)\.includes\(req\.tool\)/.test(lineOf(railRaw, 3033)))
+    // The line is DERIVED from the tombstone, never pinned here (CLAUDE.md §2): a pinned number went red the day a comment was
+    // added above the survivor, with the tombstone and the survivor both still true.
+    !/\boperationForMcpTool\b/.test(regCode) && !!tombAllow && ALLOWLIST_LINE.test(lineOf(railRaw, Number(tombAllow?.[1])))
+      && !ALLOWLIST_LINE.test(lineOf(railRaw, 1)))
   // (2) verifiedFieldsOf ("verified evidence only") → survivor: decideFieldProvider step 4 (per field, partial admitted only on sample proof).
   check("R NEGATIVE verifiedFieldsOf is retired (absent from stripped source) and its tombstone names the arbiter's per-field step at file:line and the drain that reads it",
-    !/\bverifiedFieldsOf\b/.test(railCode) && /TOMBSTONE[^\n]*`verifiedFieldsOf`[\s\S]{0,500}property-lookup-rail\.ts:2291-2296[\s\S]{0,700}property-lookup-rail\.ts:2495/.test(railRaw)
-      && /row\.evidence\.status === "unverified"/.test(lineOf(railRaw, 2291)) && /PROVIDER_FIELD_SAMPLE_PROOF/.test(lineOf(railRaw, 2293)) && /decideFieldProvider\(/.test(lineOf(railRaw, 2495)))
+    !/\bverifiedFieldsOf\b/.test(railCode) && !!tombField && fieldTo > fieldFrom && fieldTo - fieldFrom <= 8
+      && /row\.evidence\.status === "unverified"/.test(lineOf(railRaw, fieldFrom)) && /PROVIDER_FIELD_SAMPLE_PROOF/.test(lineOf(railRaw, fieldFrom + 2)) && /decideFieldProvider\(/.test(lineOf(railRaw, drainAt)))
   const LIEN = (rail.LIEN_STATUS_FIELDS ?? []) as string[]
   const partialRow = (rail.PROVIDER_FIELD_CATALOG ?? []).find((r: any) => r.evidence?.status === "partial" && r.adapter !== "absent" && LIEN.includes(r.field))
   const arb = (proof: Record<string, unknown> | undefined) => (partialRow && typeof rail.decideFieldProvider === "function" ? rail.decideFieldProvider({ field: partialRow.field, purpose: "agent_display", requestTenantId: B1, subjectTenantId: B1, budgetAllowed: true, estimatedRecords: 1, providers: [partialRow.provider], sampleProof: proof, contractedRights: { [partialRow.provider]: { embeddedSaas: "permitted", aiProcessing: "permitted", displayToTenant: "permitted" } } }) : null) as any

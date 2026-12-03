@@ -255,7 +255,7 @@ export interface ConsentWordingEntry {
   key: string
   version: string
   status: ConsentWordingStatus
-  /** Which of the four (+1) consents this is. One never stands in for another (lib/did/contract.ts consentKindSatisfies). */
+  /** Which of the four (+1) consents this is. One never stands in for another (lib/did/contract.ts CONSENT_KINDS — separate gates, separate stores). */
   consentKind: ConsentWordingKind
   /** What it is FOR, in the C8 purpose vocabulary where one applies (require-contact-consent.ts CONSENT_PURPOSES), else a plain label. */
   purposes: readonly string[]

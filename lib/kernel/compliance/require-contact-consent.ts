@@ -531,7 +531,8 @@ export interface PromotionalContactDecision {
 
 const ARTIFICIAL_VOICE_NAMED = /\bartificial\b|\bprerecorded\b|\bpre-recorded\b|\bai[- ]generated\b|\bai voice\b|\bcloned voice\b/i
 
-/** PURE — the decision over what was read. `promotional` false = only the REVOCATION half (and the artificial-voice rule) runs. */
+/** PURE — the decision over what was read. `promotional` false = only the REVOCATION half (and the artificial-voice rule) runs.
+ * @proofSeam scripts/wave158-j-guard.ts calls decidePromotionalContact directly on fixture inputs; production caller in this file: readPromotionalContactDecision. */
 export function decidePromotionalContact(input: {
   channel: ConsentChannel
   purpose?: ConsentPurpose

@@ -493,11 +493,12 @@ export const KIT_FILLER_PATTERNS: ReadonlyArray<{ id: number; re: RegExp; always
 const SENSITIVE_FACT_RE = /divorc|separat|widow|death|died|passed away|funeral|illness|cancer|hospital|disab|pregnan|bankrupt|foreclos|behind on|religio|church|mosque|synagogue|retire|grandchild|kids|children|family status|immigra|race|ethnic/i
 
 /** PURE: the normal form the detector and the duplicate checks compare (lower-case, quotes and punctuation folded). */
-export function normaliseKitText(s: string): string {
+function normaliseKitText(s: string): string {
   return String(s ?? "").toLowerCase().replace(/[‘’“”'"]/g, " ").replace(/[^a-z0-9#$%+{}\[\]_:,() .-]/g, " ").replace(/[.,;!?()]/g, " ").replace(/\s+/g, " ").trim()
 }
 
 /** PURE: the filler shapes a line matches (ids), split into unconditional and conditional. @proofSeam */
+/** @proofSeam scripts/wave158-h-guard.ts calls kitFillerMatches directly on fixture inputs; production caller in this file: sellerWordsWithheld, evaluatePersonalisation, bookletInput. */
 export function kitFillerMatches(text: string): { always: number[]; conditional: number[] } {
   const n = normaliseKitText(text)
   const raw = String(text ?? "")
@@ -511,12 +512,13 @@ export function kitFillerMatches(text: string): { always: number[]; conditional:
 
 /** PURE — THE ONE screen over a seller's own words before any of our copy repeats them: the fair-housing patterns the narration
  *  uses, the sensitive-subject words, and the steering filler shapes (40–43). A hit is withheld — nothing is invented instead. */
-export function sellerWordsWithheld(value: string): boolean {
+function sellerWordsWithheld(value: string): boolean {
   return detectFairHousingViolations(value).length > 0 || SENSITIVE_FACT_RE.test(value) || kitFillerMatches(value).always.some((id) => id >= 40 && id <= 43)
 }
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex")
-/** PURE: the digest a sentence is remembered by for the cross-kit duplicate detector (shape 45). */
+/** PURE: the digest a sentence is remembered by for the cross-kit duplicate detector (shape 45).
+ * @proofSeam scripts/wave158-h-guard.ts calls kitSentenceDigest directly on fixture inputs; production caller in this file: evaluatePersonalisation. */
 export function kitSentenceDigest(text: string): string { return sha(normaliseKitText(text)) }
 
 export interface PersonalisationVerdict {
@@ -543,6 +545,7 @@ export interface PersonalisationVerdict {
  * in the document (46) or already printed in ANOTHER seller's kit in this workspace (45) fails; a dollar figure inside a
  * recommendation fails (no value-add claim). Threshold: ≥3 distinct sourced facts, ≥2 recommendations with distinct bases, exactly
  * one next step. `otherSeller` (optional) is another kit's facts: a cited value that is identical there does not count as specific.
+ * @proofSeam scripts/wave158-h-guard.ts calls evaluatePersonalisation directly on fixture inputs; production caller in this file: bookletInput.
  */
 export function evaluatePersonalisation(lines: KitLine[], facts: KitFact[], opts: { priorDigests?: ReadonlySet<string>; otherSeller?: KitFact[] } = {}): PersonalisationVerdict {
   const byId = new Map(facts.map((x) => [x.id, x]))
@@ -593,6 +596,7 @@ const friendlyWhen = (s: string | null): string | null => (!s ? null : /^\d{4}-\
 /**
  * PURE — THE ONE FACT SNAPSHOT every seller document of a kit is laid out from. Each fact carries its value AS PRINTED, its
  * source and its date. Seller free text that names a sensitive subject is withheld (never inferred, never printed).
+ * @proofSeam scripts/wave158-h-guard.ts calls kitFactsOf directly on fixture inputs; production caller in this file: kitContext.
  */
 export function kitFactsOf(f: MeetingKitFacts, agentName: string): { facts: KitFact[]; withheld: string[] } {
   const facts: KitFact[] = []
@@ -644,7 +648,7 @@ const factById = (facts: KitFact[], id: string) => facts.find((x) => x.id === id
 const q = (s: string) => `“${s}”`
 
 /** PURE — "What you told us": each answer the seller gave, with who/which door/when (digest idea 2, page 2 of every seller document). */
-export function whatYouToldUsLines(facts: KitFact[], agentName: string, apptLabel: string | null): KitLine[] {
+function whatYouToldUsLines(facts: KitFact[], agentName: string, apptLabel: string | null): KitLine[] {
   const out: KitLine[] = []
   const g = (id: string) => factById(facts, id)
   const line = (id: string, render: (v: string) => string) => { const x = g(id); if (x) out.push({ text: `${render(x.value)} (${x.sourceLabel})`, kind: "ssf", factIds: [id] }) }
@@ -659,7 +663,7 @@ export function whatYouToldUsLines(facts: KitFact[], agentName: string, apptLabe
 }
 
 /** PURE — "Your home's story": the record, every update with its year and proof status, the systems' ages. */
-export function homeStoryLines(facts: KitFact[]): KitLine[] {
+function homeStoryLines(facts: KitFact[]): KitLine[] {
   const out: KitLine[] = []
   const r = factById(facts, "record:summary")
   if (r) out.push({ text: `The property record lists ${r.value} (${r.sourceLabel}).`, kind: "ssf", factIds: [r.id] })
@@ -672,7 +676,7 @@ export function homeStoryLines(facts: KitFact[]): KitLine[] {
 
 /** PURE — the seller's prep plan: 158E's sellerPrepRecommendations (rules choose; each item cites the answer it rests on) plus the
  *  recommendations the kit's own facts support. A plan item with no fact behind it is an evidence request, never a tip. */
-export function prepPlanLines(f: MeetingKitFacts, facts: KitFact[], agentName: string): KitLine[] {
+function prepPlanLines(f: MeetingKitFacts, facts: KitFact[], agentName: string): KitLine[] {
   const out: KitLine[] = []
   const has = (id: string) => !!factById(facts, id)
   const upgradeIds = facts.filter((x) => x.id.startsWith("upgrade:") && x.id !== "upgrade:none").map((x) => x.id)
@@ -716,7 +720,7 @@ export function nextStepLine(f: MeetingKitFacts, facts: KitFact[], agentName: st
 }
 
 /** PURE — what to ask for when the threshold is not met: the inputs that would give the document real substance. */
-export function kitEvidenceRequests(f: MeetingKitFacts, facts: KitFact[]): string[] {
+function kitEvidenceRequests(f: MeetingKitFacts, facts: KitFact[]): string[] {
   const asks: string[] = []
   const has = (id: string) => facts.some((x) => x.id === id)
   if (!has("intake:sale_goals") && !has("intake:biggest_worry")) asks.push("the seller's goal or biggest worry (the six-question intake)")
@@ -736,7 +740,7 @@ export interface KitConsistency { ok: boolean; problems: Array<{ field: string; 
  * every document, or the kit is REFUSED naming the field. Our Wave 157 samples printed two contradicting price sets, "Unit 4B"
  * beside "single-family home on a half-acre lot", and upgrades in one document but "None recorded yet" in another.
  */
-export function kitConsistencyCheck(f: MeetingKitFacts): KitConsistency {
+function kitConsistencyCheck(f: MeetingKitFacts): KitConsistency {
   const problems: KitConsistency["problems"] = []
   const checked = ["price_range", "net_sheet.list_prices", "slide_deck.value_range", "subject.identity", "subject.living_area", "upgrades.one_store"]
   const low = num(f.presentation.cma_low_value), mid = num(f.presentation.cma_mid_value), high = num(f.presentation.cma_high_value)
@@ -780,7 +784,7 @@ function kitContext(f: MeetingKitFacts, brand: ClientPdfBrand): { agent: string;
   return { agent, facts, withheld, appt: factById(facts, "appointment")?.value ?? null }
 }
 /** WAVE 158 (158H): "What you told us" — page 2 of every seller document (digest idea 2). */
-export function toldUsSlide(f: MeetingKitFacts, brand: ClientPdfBrand): DeckSlide {
+function toldUsSlide(f: MeetingKitFacts, brand: ClientPdfBrand): DeckSlide {
   const c = kitContext(f, brand)
   return { layout: "content", title: "What you told us", bullets: whatYouToldUsLines(c.facts, c.agent, c.appt).map((l) => l.text) }
 }
@@ -1097,7 +1101,7 @@ export function bookletInput(f: MeetingKitFacts, brand: ClientPdfBrand, src: Sel
 }
 
 /** Saddle stitch needs a page count that is a multiple of 4. PURE: the useful notes page that pads a booklet — never a blank. */
-export function bookletNotesChapter(f: MeetingKitFacts, brand: ClientPdfBrand, n: number): BookArtifactInput["chapters"][number] {
+function bookletNotesChapter(f: MeetingKitFacts, brand: ClientPdfBrand, n: number): BookArtifactInput["chapters"][number] {
   const c = kitContext(f, brand)
   const asks = kitEvidenceRequests(f, c.facts)
   return { heading: n === 0 ? "Notes for our meeting" : `More notes for our meeting`, body: [
@@ -1154,7 +1158,8 @@ export interface MeetingKitDeps {
 
 /**
  * WAVE 158 (158H, owner: "licence is license"; T18): the license line every footer prints, spelled "License #" in full — never
- * "Lic #", never "Licence". The number itself is untouched. PURE. @proofSeam
+ * "Lic #", never "Licence". The number itself is untouched. PURE.
+ * @proofSeam scripts/wave158-h-guard.ts calls kitLicenseLine directly on fixture inputs; production caller in this file: assembleMeetingKit, readMeetingKit, sweepMeetingKitReadiness.
  */
 export function kitLicenseLine(line: string | null | undefined): string | null {
   if (!line) return line ?? null

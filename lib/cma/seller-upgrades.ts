@@ -108,6 +108,7 @@ export type SellerIntakeDoor = (typeof SELLER_INTAKE_DOORS)[number]
 /**
  * PURE — the booking door a trigger `origin` names, in the intake's one vocabulary (m1241 CHECK). An unknown origin is
  * `staff` (a person inside the tenant booked it), never a guess that it was the seller.
+ * @proofSeam scripts/wave158-e-guard.ts calls sellerIntakeDoorForOrigin directly on fixture inputs; production caller in this file: openSellerIntakeForBooking.
  */
 export function sellerIntakeDoorForOrigin(origin: string | null | undefined): SellerIntakeDoor {
   const o = String(origin ?? "").toLowerCase()
@@ -188,6 +189,7 @@ const clip = (s: unknown, n = MAX_TEXT): string | null => {
  * key (a model- or body-proposed brokerage, payee, amount, recipient, status, provenance…) is DROPPED and named, so nothing a
  * caller sends can set tenant, authority or who-said-it — those come from the row and the gated actor, never the payload.
  * A blank answer is "not answered" (dropped), never stored as a fact. `upgrades: []` is the seller saying "none".
+ * @proofSeam scripts/wave158-e-guard.ts calls validateSellerIntakeAnswers directly on fixture inputs; production caller in this file: recordSellerIntakeAnswers.
  */
 export function validateSellerIntakeAnswers(raw: unknown, opts: { now?: Date } = {}): { ok: true; answers: Partial<Record<SellerIntakeQuestionKey, SellerIntakeValue>>; dropped: string[] } | { ok: false; error: string } {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ok: false, error: "The answers could not be read. Please try again." }
@@ -428,7 +430,7 @@ export function describeAnswerSource(a: Pick<StoredAnswer, "said_by" | "door" | 
 }
 
 /** PURE — the intake's upgrades as SellerUpgrade[] for the CMA engine: description + when + source. [] when unanswered or "none". */
-export function sellerStatedUpgradesFromIntake(answers: StoredAnswers | null | undefined): SellerUpgrade[] {
+function sellerStatedUpgradesFromIntake(answers: StoredAnswers | null | undefined): SellerUpgrade[] {
   const a = answers?.upgrades
   if (!a || !Array.isArray(a.value)) return []
   const src = describeAnswerSource(a)

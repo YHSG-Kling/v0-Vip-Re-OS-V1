@@ -53,6 +53,7 @@ export interface VoiceConsentFacts {
  * tenant. The gate (readVoiceConsent, called with the render's / call's tenant) and the status card (readVoiceConsentRecords,
  * the session's tenant) both apply THIS predicate, so the card can no longer say "missing" while a render in the same tenant
  * speaks, or the reverse. A null tenant matches nothing (fail closed).
+ * @proofSeam scripts/wave158-g-guard.ts calls consentRowInScope directly on fixture inputs; production caller in this file: readVoiceConsent, readVoiceConsentRecords, recordVoiceConsent.
  */
 export function consentRowInScope(row: { brokerage_id?: unknown }, brokerageId: string | null | undefined): boolean {
   return typeof brokerageId === "string" && brokerageId.length > 0 && row.brokerage_id === brokerageId
@@ -333,6 +334,7 @@ export interface ProviderChallengeEvidence {
  * is the error), a version that is not the current one, a fixed statement / attestation that is not the provider's exact words
  * (or a language whose words were not verified), a provider-verified kind with no provider answer, a provider answer that is not
  * a success, and a provider answer naming a DIFFERENT voice. Returns the m1261 columns to store.
+ * @proofSeam scripts/wave158-g-guard.ts calls verifyProviderChallenge directly on fixture inputs; production caller in this file: recordVoiceConsent.
  */
 export function verifyProviderChallenge(e: ProviderChallengeEvidence, voiceId: string):
   | { ok: true; columns: Record<string, unknown> }

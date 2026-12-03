@@ -259,7 +259,7 @@ const PIECES = ["presentation_deck", "cma_report", "net_sheet", "marketing_plan"
 async function sectionKit() {
   section("KIT · assembled for a seller who answered (rich) and one who has not (thin) — the threshold, the honest short booklet, the evidence task")
   const kit = await load("lib/listing-presentation/meeting-kit.ts")
-  need(kit, "KIT_EVIDENCE_TASK_SOURCE", "kitConsistencyCheck")
+  need(kit, "KIT_EVIDENCE_TASK_SOURCE")
   // THIN — no intake answers at all.
   const m = world({ answers: null })
   const r = await assemble(kit, m)
@@ -288,7 +288,7 @@ async function sectionAnswers() {
   section("T21 · T07 (kit half) · T22 — the seller's updates change the advice, are printed with their source, and the booklet reads what the chapters read")
   const kit = await load("lib/listing-presentation/meeting-kit.ts")
   const su = await load("lib/cma/seller-upgrades.ts")
-  need(kit, "prepPlanLines", "kitFactsOf")
+  need(kit, "kitFactsOf")
   const mR = world({ answers: RICH }); const rR = await assemble(kit, mR)
   const mN = world({ answers: NONE }); const rN = await assemble(kit, mN)
   check("both kits assemble every piece", rR.ok && rN.ok && [rR, rN].every((r: any) => PIECES.every((p) => r.pieces.find((x: any) => x.piece === p)?.ok)), [rR, rN].map((r: any) => r.ok ? r.pieces.filter((x: any) => !x.ok).map((x: any) => [x.piece, x.reason]) : r))
@@ -344,7 +344,6 @@ async function sectionT18() {
 async function sectionConsistency() {
   section("ONE FACT SNAPSHOT · the consistency check refuses a kit that would contradict itself, naming the field")
   const kit = await load("lib/listing-presentation/meeting-kit.ts")
-  need(kit, "kitConsistencyCheck")
   const m1 = world({ answers: RICH, net: NET(397900, 432500, 467100) })
   const r1 = await assemble(kit, m1)
   check("NEG · net-sheet prices that are not the CMA's range (target × 0.92 / × 1.08) → every piece REFUSED naming net_sheet.list_prices, nothing stored", r1.ok && r1.pieces.length === 6 && r1.pieces.every((x: any) => !x.ok && x.state === "refused" && x.missing.includes("net_sheet.list_prices")) && (m1.tables.generated_documents ?? []).length === 0, r1.ok ? r1.pieces[0] : r1)

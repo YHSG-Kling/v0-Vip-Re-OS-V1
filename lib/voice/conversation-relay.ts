@@ -132,7 +132,7 @@ export function conversationRelayTtsAttrs(
  * different consent, checked before ANY dial (lib/voice/outbound-call-gates.ts OUTBOUND_CALL_GATES step 3, the TCPA
  * chokepoint, run by lib/voice/twilio-outbound.ts placeOutboundAiCall) — so the clone speaks only when BOTH hold; without
  * the contact's consent there is no call, and without the owner's there is a call in the neutral voice.
- * consentKindSatisfies (lib/did/contract.ts) never lets one consent kind stand in for another.
+ * The two consents are read by two gates from two stores (lib/did/contract.ts CONSENT_KINDS) — neither stands in for the other.
  *
  * Imports are dynamic so the pure exports above stay loadable by plain-tsx simulators.
  */

@@ -375,8 +375,19 @@ async function main() {
   const contractVersion = /version:\s*"(voice-consent-[^"]+)"/.exec(raw("lib/did/contract.ts"))?.[1] ?? null
   check(`WORDING POSITIVE the voice-owner pointer's version equals 158G's VOICE_CONSENT_WORDING (${contractVersion})`, !!voicePtr && !!contractVersion && voicePtr.version === contractVersion && voicePtr.template === null)
   const didc = await load("lib/did/contract.ts").catch((e) => ({ __err: String(e) }))
-  check("WORDING NEGATIVE marketing_call_tcpa never satisfies the voice owner's consent (and the reverse)", typeof (didc as any).consentKindSatisfies === "function" && (didc as any).consentKindSatisfies("marketing_call_tcpa", "voice_clone_owner") === false && (didc as any).consentKindSatisfies("voice_clone_owner", "marketing_call_tcpa") === false)
-  check("WORDING POSITIVE CONTROL a kind satisfies itself", typeof (didc as any).consentKindSatisfies === "function" && (didc as any).consentKindSatisfies("voice_clone_owner", "voice_clone_owner") === true)
+  // The predicate these two lines asked (lib/did/contract.ts consentKindSatisfies) is retired — no product path called it. What
+  // is held instead is what the forms READ: each stored wording key resolves to exactly one entry of exactly one kind, so the
+  // marketing-call wording can never be handed out as the voice owner's, or the reverse.
+  const kindOf = (k: string) => (typeof cc.consentWordingEntry === "function" ? cc.consentWordingEntry(k)?.consentKind ?? null : null)
+  const keysOf = (kind: string) => store.filter((e) => e.consentKind === kind).map((e) => e.key)
+  const oneEntryPerKey = store.length > 0 && new Set(store.map((e) => e.key)).size === store.length
+  const vocabulary: string[] = Array.isArray((didc as any).CONSENT_KINDS) ? [...(didc as any).CONSENT_KINDS, "client_authorization"] : []
+  check("WORDING NEGATIVE no marketing-call wording key is a voice-owner wording key (and the reverse): one entry per key, one kind per entry, every kind in the vocabulary",
+    oneEntryPerKey && keysOf("marketing_call_tcpa").length > 0 && keysOf("voice_clone_owner").length > 0 &&
+    keysOf("marketing_call_tcpa").every((k) => kindOf(k) === "marketing_call_tcpa") && keysOf("voice_clone_owner").every((k) => kindOf(k) === "voice_clone_owner") &&
+    vocabulary.length === 5 && store.every((e) => vocabulary.includes(e.consentKind)), { tcpa: keysOf("marketing_call_tcpa"), owner: keysOf("voice_clone_owner"), vocabulary })
+  check("WORDING POSITIVE CONTROL the lookup the forms use names the kind: the voice owner's pointer is voice_clone_owner, the marketing-call consent is marketing_call_tcpa",
+    kindOf("voice_clone_owner_consent") === "voice_clone_owner" && kindOf("tcpa_express_written_consent") === "marketing_call_tcpa" && kindOf("no_such_wording_key") === null)
   const page = code("app/privacy/request/page.tsx")
   check("WORDING POSITIVE the page every form links shows the approved notice or its PENDING state, and each wording's held / live state", /id="notice"/.test(page) && /resolveActivePrivacyNotice/.test(page) && /resolveConsentWordingActivation/.test(page) && /CONSENT_WORDING_HELD_LABEL/.test(page))
 

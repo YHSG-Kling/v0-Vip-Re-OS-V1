@@ -1412,7 +1412,7 @@ const UNIT_LEAD = new Set(["APT", "UNIT", "STE", "SUITE", "BLDG", "FLOOR", "RM",
 
 /** PURE. The unit an address names, or null. Only the street segment may use the short `FL` marker (a later segment's "FL" is
  *  the state). */
-export function addressUnitOf(input: string | null | undefined): string | null {
+function addressUnitOf(input: string | null | undefined): string | null {
   if (!input) return null
   const segments = String(input).toUpperCase().replace(/[.’']/g, "").split(",")
   for (let s = 0; s < segments.length; s++) {
@@ -1427,7 +1427,8 @@ export function addressUnitOf(input: string | null | undefined): string | null {
   return null
 }
 
-/** PURE. How a matched permit is tied to the person whose address matched it (the match itself already shares the street key). */
+/** PURE. How a matched permit is tied to the person whose address matched it (the match itself already shares the street key).
+ * @proofSeam scripts/wave158-b-guard.ts calls personPropertyLinkFor directly on fixture inputs; production caller in this file: matchPermitsToLeads. */
 export function personPropertyLinkFor(a: { permitAddress: string | null; personAddress: string | null }): PersonPropertyLink {
   const permitUnit = addressUnitOf(a.permitAddress)
   const personUnit = addressUnitOf(a.personAddress)
@@ -1438,7 +1439,7 @@ export function personPropertyLinkFor(a: { permitAddress: string | null; personA
 }
 
 /** PURE. The stored shape of a link (signal_details.person_link). */
-export function personLinkDetail(l: PersonPropertyLink): { method: string; confidence: number; threshold: number; false_match_risk: "low" | "medium" | "high" } {
+function personLinkDetail(l: PersonPropertyLink): { method: string; confidence: number; threshold: number; false_match_risk: "low" | "medium" | "high" } {
   return { method: l.method, confidence: l.confidence, threshold: PERSON_PROPERTY_LINK_THRESHOLD, false_match_risk: l.confidence >= PERSON_PROPERTY_LINK_THRESHOLD ? "low" : l.confidence >= 0.35 ? "medium" : "high" }
 }
 
@@ -1456,7 +1457,7 @@ export interface PermitPropertySignal {
 }
 
 /** PURE. One property signal per permit (dataset + record, or address + event date) — the person-free half of a match. */
-export function permitPropertySignalFor(match: PermitMatch, dataset: SocrataDatasetSpec): PermitPropertySignal {
+function permitPropertySignalFor(match: PermitMatch, dataset: SocrataDatasetSpec): PermitPropertySignal {
   const tail = match.permitId ? `p:${match.permitId}` : match.eventDate ? `a:${match.addressKey}@${match.eventDate}` : `a:${match.addressKey}`
   return {
     signalScope: "property_signal", dedupeKey: `${dataset.datasetId}|${tail}|property`, addressKey: match.addressKey, address: match.permitAddress,

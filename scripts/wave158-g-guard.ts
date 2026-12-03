@@ -339,9 +339,14 @@ async function main() {
   }
   {
     const K = contract.CONSENT_KINDS as string[] | undefined
-    const sat = contract.consentKindSatisfies
-    const diag = Array.isArray(K) && typeof sat === "function" && K.every((a) => K.every((b) => sat(a, b) === (a === b)))
-    check("FOUR CONSENTS TYPED APART · voice_clone_owner, contact_opt_in, marketing_call_tcpa, site_privacy — none satisfies another (16 pairs)", Array.isArray(K) && K.length === 4 && ["voice_clone_owner", "contact_opt_in", "marketing_call_tcpa", "site_privacy"].every((k) => K.includes(k)) && diag, K)
+    // The predicate that answered 16 tautologies is retired (lib/did/contract.ts tombstone): no product path called it. What is
+    // held here is what the product reads — four DISTINCT kinds, and the clone gate reading the owner's store and nothing else.
+    const distinct = Array.isArray(K) && new Set(K).size === K.length
+    const gateSrc = blankStrings(code("lib/did/speech-route.ts"))
+    const ownerStoreOnly = /\breadVoiceConsent(?:Records)?\s*\(/.test(gateSrc) && !/\b(?:privacyConsentState|readPromotionalContactDecision|decidePromotionalContact)\s*\(/.test(gateSrc)
+    check("FOUR CONSENTS TYPED APART · voice_clone_owner, contact_opt_in, marketing_call_tcpa, site_privacy — four distinct kinds, and the clone gate reads the owner's consent store and never the contact's", Array.isArray(K) && K.length === 4 && ["voice_clone_owner", "contact_opt_in", "marketing_call_tcpa", "site_privacy"].every((k) => K.includes(k)) && distinct && ownerStoreOnly, { K, distinct, ownerStoreOnly })
+    const contactGateSrc = blankStrings(code("lib/kernel/compliance/require-contact-consent.ts"))
+    check("POSITIVE CONTROL · the same scan finds the contact's consent read where it IS made (require-contact-consent.ts)", /\bprivacyConsentState\s*\(/.test(contactGateSrc))
   }
   {
     const action = await load("app/actions/phone-provisioning.ts")

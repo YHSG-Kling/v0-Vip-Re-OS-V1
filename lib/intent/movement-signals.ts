@@ -1780,7 +1780,8 @@ function agentFacingMovementSummary(r: { eventRelevance: MovementRelevance; evid
 export const SIGNAL_SCOPES = Object.freeze(["market_or_topic_signal", "property_signal", "person_signal"] as const)
 export type SignalScope = (typeof SIGNAL_SCOPES)[number]
 
-/** PURE. The scope a C9 subject IS (the subject type already carries it — CLAUDE.md §6, one vocabulary). */
+/** PURE. The scope a C9 subject IS (the subject type already carries it — CLAUDE.md §6, one vocabulary).
+ * @proofSeam scripts/wave158-b-guard.ts calls signalScopeOfSubject directly on fixture inputs; production caller in this file: movementRowFor, signalEnvelopeFor. */
 export function signalScopeOfSubject(t: MovementSubject["type"]): SignalScope {
   return t === "territory" ? "market_or_topic_signal" : t === "property" ? "property_signal" : "person_signal"
 }
@@ -1818,7 +1819,7 @@ const isoPlusDays = (iso: string, days: number): string => new Date((Date.parse(
 
 /** PURE. The envelope of a built C9 record (movementRowFor stamps it). Consent is never asserted here — a person record says
  *  only what the outreach posture requires; the send path's own consent gate decides. */
-export function signalEnvelopeFor(r: MovementSignalRecord): SignalEnvelope {
+function signalEnvelopeFor(r: MovementSignalRecord): SignalEnvelope {
   const scope = signalScopeOfSubject(r.subject.type)
   const ref = r.evidence.confidence === "verified" || r.evidence.confidence === "reported" ? r.evidence.reference : (r.provenanceReference ?? null)
   const statement = r.sourceKind === "public_post" || (r.evidence.confidence === "reported" && r.evidence.reportedBy === "self")
@@ -2006,7 +2007,7 @@ function envelopeOfObservation(obs: EvidenceObservation, scope: SignalScope, lin
 }
 
 /** PURE. The TopicIdea a topic referral files (THE one topic intake — lib/content-intel/topic-intake.ts intakeTopicIdeas). */
-export function evidenceTopicIdea(obs: EvidenceObservation, c: EvidenceClassification, opts: { sourceId?: string | null } = {}): TopicIdea | null {
+function evidenceTopicIdea(obs: EvidenceObservation, c: EvidenceClassification, opts: { sourceId?: string | null } = {}): TopicIdea | null {
   if (!c.referral || c.referral.via !== "topic_intake") return null
   const area = obs.area ?? (obs.territoryKey ? obs.territoryKey.replace(/^[a-z]+:/, "") : "our area")
   const geo = obs.territoryKey?.startsWith("zip:") ? { zip: obs.territoryKey.slice(4), label: area } : { label: area }

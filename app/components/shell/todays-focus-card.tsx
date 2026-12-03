@@ -82,14 +82,15 @@ const LENS_BY_ID_PREFIX: ReadonlyArray<[string, OutcomeLens]> = [
 
 /** PURE — which question one priority answers: the producer's own `lens`, else its id, else its owner (a manager-owned
  *  next step is something the AI can carry), else "today". */
-export function outcomeLensFor(p: Pick<BriefPriority, "id" | "lens" | "manager">): OutcomeLens {
+function outcomeLensFor(p: Pick<BriefPriority, "id" | "lens" | "manager">): OutcomeLens {
   if (p.lens) return p.lens
   const hit = LENS_BY_ID_PREFIX.find(([prefix]) => p.id.startsWith(prefix))
   if (hit) return hit[1]
   return p.manager ? "ai_can_do" : "today"
 }
 
-/** PURE — the brief sorted under the five questions, in the fixed order above. Metrics marked `value` answer the last. */
+/** PURE — the brief sorted under the five questions, in the fixed order above. Metrics marked `value` answer the last.
+ * @proofSeam scripts/wave158-k-guard.ts calls sortBriefIntoOutcomes directly on fixture inputs; production caller in this file: TodaysFocusCard. */
 export function sortBriefIntoOutcomes(brief: Pick<UserTypeBrief, "priorities" | "metrics">): Array<{ lens: OutcomeLens; question: string; none: string; priorities: BriefPriority[]; metrics: BriefMetric[] }> {
   return OUTCOME_LENSES.map((l) => ({
     ...l,

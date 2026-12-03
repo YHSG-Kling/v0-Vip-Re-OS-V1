@@ -1394,7 +1394,7 @@ export function navScopeFromHierarchy(
 }
 
 /** PURE — the plain sentence a narrowed roster admin reads above their work. Null when there is nothing to say. */
-export function navScopeNotice(scope: NavScope | null | undefined): string | null {
+function navScopeNotice(scope: NavScope | null | undefined): string | null {
   if (!scope || !scope.narrowed || scope.silent) return null
   const where = 'The tenant owner grants all-office access in Settings → Offices.'
   switch (scope.kind) {

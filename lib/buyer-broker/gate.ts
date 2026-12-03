@@ -255,7 +255,7 @@ export interface BuyerCancelRequestDeps {
 
 const BBA_CANCEL_ACK_SOURCE = "buyer_agreement_cancel_request_ack"
 
-export async function acknowledgeBuyerAgreementCancelRequest(svc: Svc, p: { brokerageId: string; contactId: string; agreementId: string; requestId: string; reason: string; at: string }, deps: BuyerCancelRequestDeps = {}): Promise<BuyerCancelRequestNotice> {
+async function acknowledgeBuyerAgreementCancelRequest(svc: Svc, p: { brokerageId: string; contactId: string; agreementId: string; requestId: string; reason: string; at: string }, deps: BuyerCancelRequestDeps = {}): Promise<BuyerCancelRequestNotice> {
   const ledgerCycle = `bba_cancel_request_ack:${p.requestId}`
   const decided = await (async (): Promise<Omit<BuyerCancelRequestNotice, "receiptRecorded">> => {
     // The buyer's own address, from THEIR contact row in THIS tenant (contacts.id — the PK).
