@@ -148,7 +148,7 @@ export const ACCEPTANCE: Row[] = [
     note: "Driven through a counted fixture provider handed in at the seam; the production box provider is dormant (zero calls), so no real parcel or carrier scan is evidence here." },
   { id: "T24", what: "Xara not available leaves the current PDFs functioning", verdict: "met",
     proofs: [P("h", "T24 · with Xara absent, all six pieces render and store as PDFs, the record names the native producer, and the assembly made ZERO network calls",
-      "DORMANT · not contracted; edit() answers 'editor_not_contracted'; callCount 0; zero network requests")] },
+      "NOT INTEGRATED · no product file under app/, lib/ or components/ carries Xara code, a Xara module, endpoint or key name")] },
   { id: "T25", what: "Versium true match plus a price ledger", verdict: "met",
     proofs: [P("c", "T25 POSITIVE the paid call left an action-ledger receipt (executed) under its idempotency key",
       "T25 NEGATIVE a household-level match is charged but counted NOT usable (no field in usableFields)")] },

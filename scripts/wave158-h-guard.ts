@@ -552,16 +552,16 @@ function walk(dir: string, out: string[] = []): string[] {
 }
 async function sectionT24() {
   section("T24 · Xara is a dormant option — zero calls, imported by nothing in the product, and every PDF renders without it")
-  const x = await load("lib/documents/xara-adapter.ts")
-  need(x, "DORMANT_XARA_EDITOR")
-  G.__H.net = []
-  const r = await x.DORMANT_XARA_EDITOR.edit({ brokerageId: B1, documentId: "d", documentType: "leave_behind_booklet", sourceSha256: "0".repeat(64), purpose: "brand_layout_polish" })
-  check("DORMANT · not contracted; edit() answers 'editor_not_contracted'; callCount 0; zero network requests", x.DORMANT_XARA_EDITOR.contracted === false && !r.ok && r.reason === "editor_not_contracted" && x.DORMANT_XARA_EDITOR.callCount() === 0 && G.__H.net.length === 0)
-  const xsrc = code("lib/documents/xara-adapter.ts")
-  check("DORMANT · the adapter holds no network code, no endpoint and no key name", !/\bfetch\s*\(/.test(xsrc) && !/https?:\/\//.test(codeKeepStrings("lib/documents/xara-adapter.ts")) && !/xc-api-key|prod-mw/i.test(codeKeepStrings("lib/documents/xara-adapter.ts")))
-  const importers = [...walk("app"), ...walk("lib"), ...walk("components")].filter((f) => f !== join("lib", "documents", "xara-adapter.ts")).filter((f) => /xara-adapter/.test(stripComments(raw(f))))
-  check(`UNWIRED · no product file under app/, lib/ or components/ imports the Xara adapter (files read: app+lib+components)`, importers.length === 0, importers)
-  check("UNWIRED control · the same scan sees an import line", /xara-adapter/.test(`import { DORMANT_XARA_EDITOR } from "@/lib/documents/xara-adapter"`))
+  // The dormant adapter file (lib/documents/xara-adapter.ts) is retired: nothing imported it, so it proved only itself. What is
+  // held now is the rule the directive states — Xara is NOT in the product, and every PDF renders without it.
+  const productFiles = [...walk("app"), ...walk("lib"), ...walk("components")]
+  const XARA_CODE = /\bxara\b|xc-api-key|prod-mw/i
+  const naming = productFiles.filter((f) => XARA_CODE.test(blankStrings(stripComments(raw(f)))) || /xara-adapter|xaraxone|xc-api-key|prod-mw/i.test(stripComments(raw(f))))
+  check(`NOT INTEGRATED · no product file under app/, lib/ or components/ carries Xara code, a Xara module, endpoint or key name (${productFiles.length} files read, comments stripped)`, productFiles.length > 1000 && naming.length === 0, naming)
+  check("NOT INTEGRATED control · the same scan sees an import of a Xara module, a Xara identifier and its key header in a fixture, and ignores a comment",
+    /xara-adapter|xaraxone|xc-api-key|prod-mw/i.test(stripComments(`import { X } from "@/lib/documents/xara-adapter"`)) && XARA_CODE.test(blankStrings(stripComments("const editor = xara.open(doc)")))
+    && /xc-api-key/i.test(stripComments(`headers: { "xc-api-key": k }`)) && !XARA_CODE.test(blankStrings(stripComments("// Xara is not contracted\nconst a = 1"))))
+  check("RETIRED · lib/documents/xara-adapter.ts is gone and the tombstone at the survivor names where the open questions went", !existsSync(join(ROOT, "lib", "documents", "xara-adapter.ts")) && /TOMBSTONE[^\n]*xara-adapter\.ts[\s\S]{0,700}WAVE158-OWNER-ACTION-SHEET\.md/.test(raw("lib/listing-presentation/meeting-kit.ts")) && /five open questions/.test(raw("docs/operations/WAVE158-OWNER-ACTION-SHEET.md")))
   const kit = await load("lib/listing-presentation/meeting-kit.ts")
   G.__H.net = []
   const m = world({ answers: RICH }); const a = await assemble(kit, m)

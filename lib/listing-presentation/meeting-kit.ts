@@ -1167,7 +1167,12 @@ export function kitLicenseLine(line: string | null | undefined): string | null {
   return line.replace(/\bLicen[cs]e\s*#\s*/gi, "License #").replace(/\bLic\.?\s*#\s*/gi, "License #").replace(/\bLicence\b/gi, "License")
 }
 export const KIT_EVIDENCE_TASK_SOURCE = "meeting_kit_evidence_request"
-/** The kit's PDF producer. Xara (lib/documents/xara-adapter.ts) is a dormant optional editor; with it absent this is the producer (T24). */
+/** The kit's PDF producer — the only one (T24).
+ *  TOMBSTONE (wave 158, integration): `lib/documents/xara-adapter.ts` (158H) was a typed seam for an optional Xara editor that
+ *  nothing in the product imported; it answered every request "not contracted" and made no call. A module nothing reaches is
+ *  not a capability (wave156-canaries C24 named it). SURVIVOR: this producer renders every piece. The evaluation's five open
+ *  questions went to the provider table of docs/operations/WAVE158-OWNER-ACTION-SHEET.md (the Xara row). A Xara integration is
+ *  written only after the owner signs partner terms and the real API documents are in hand. */
 export const KIT_DOCUMENT_EDITOR = "native_pdf_producer" as const
 
 /**
