@@ -1,6 +1,6 @@
 "use server"
 import { resolveAgentId, resolveAgentIdInBrokerage } from "@/lib/kernel/agent-identity"
-import { resolveAgreedCommission, resolveClosingCosts } from "@/lib/offers/net-sheet-calc"
+import { buildSellerNetOptions, resolveSellerCommissionTerm, signedCommissionFromAgreement, sellerNetPricePoints, settlementFigureText, EXECUTED_AGREEMENT_COLUMNS, REGIONAL_BAND_REFERENCE_NOTE, type SellerNetOption, type SellerCommissionTerm, type SettlementKnownInput, type SellerNetLineKey } from "@/lib/offers/net-sheet-calc"
 import { deriveNetSheetClosingCostSection, disclosedBuyerAgentCommissionNote } from "@/lib/offers/seller-closing-costs"
 
 /**
@@ -13,8 +13,6 @@ import { deriveNetSheetClosingCostSection, disclosedBuyerAgentCommissionNote } f
 
 import { createClient } from "@/lib/supabase/server"
 import { isValidUUID } from "@/lib/validations"
-import { getFinancialDefaults } from "@/lib/brokerage/get-brokerage-settings"
-import { sellerNetScenario, scenarioPrice, type SellerNetScenario, type AgreedCommission as EngineAgreedCommission } from "@/lib/calculators/engine"
 import { REGIONAL_CONVENTION_CITATION } from "@/lib/offers/regional-closing-costs"
 
 /** WAVE 155 (lane 155R12): ONE action-ledger receipt per user-initiated write, through the one helper (lib/kernel/action-ledger.ts
@@ -39,11 +37,10 @@ export interface NetSheetInput {
   salePrice: number
   alternatePrice?: number // For "what if" scenarios
   
-  // Costs. WAVE 156 (lane 156H, round 4): nothing here has a default. The two rates are PERCENTS of price and are the AGENT's
-  // stated assumption — shown as the agent's estimate with the date it was prepared. Absent, the listing commission comes from
-  // the executed listing agreement, else the listing record's rate, else the brokerage's configured commission structure, else
-  // it is ASKED for; the buyer-broker side is never assumed. Closing costs in dollars: absent → the brokerage's configured
-  // percent, else the reviewed regional convention (REGIONAL_CONVENTION_CITATION), else ASKED for.
+  // Costs. WAVE 156 (lane 156H, round 4): nothing here has a default. (158F follow-up) The listing commission is the EXECUTED
+  // agreement's; with none, the rate the agent typed is an EXAMPLE labelled with the date it was prepared; the buyer-broker side
+  // is never assumed (and never added on top of a signed TOTAL). Closing costs in dollars are the agent's quote; absent, the line is
+  // NOT PROVIDED and the regional band is shown only as a cited reference range. A blank payoff is NOT PROVIDED, never 0.
   listingCommissionRate?: number
   buyerCommissionRate?: number
   closingCosts?: number
@@ -76,9 +73,9 @@ export interface NetSheetResult {
   assumptionsAsOf?: string
 }
 
-/** One scenario — the engine's shape (lib/calculators/engine.ts SellerNetScenario): `netProceeds` is null and `missing` says
- *  what to enter when a figure is absent. */
-export type NetSheetScenario = SellerNetScenario
+/** One scenario — THE ONE producer's option (lib/offers/net-sheet-calc.ts SellerNetOption) with its name. `proceedsBeforeMissing`
+ *  is printed only with `proceedsLabel`; a line nobody provided is `not_provided` with no amount. */
+export type NetSheetScenario = SellerNetOption & { scenarioName: string; netProceeds: number; regionalBandReference: string | null }
 
 /**
  * NET SHEET VALIDITY: 90 days from generation
@@ -136,36 +133,29 @@ export async function generateNetSheet(input: NetSheetInput): Promise<NetSheetRe
     // WAVE 158 (lane 158F, owner ruling "commission rate should only be for an example"). TOMBSTONE: the brokerage's default
     // commission structure was fetched here and priced the seller's commission when no agreement was on file. A house default is
     // not a seller's agreement. SURVIVOR: the EXECUTED listing agreement read below; anything else is an example, labelled so.
-    const financialDefaults = await getFinancialDefaults(brokerageId)
-
-    const closingCostPercent = financialDefaults.closing_cost_percent
-
-    // ── Money correctness: this sheet used to price NOTHING the seller agreed to.
-    // It charged the brokerage's DEFAULT commission rates, defaulted closing costs
-    // to a flat brokerage percent, and had no transaction-fee line at all — so a
-    // flat-fee listing or a $395 brokerage fee simply did not appear. The three
-    // other net sheets already resolve these; this one now shares their resolvers.
-    const [{ data: nsListing }, { data: nsAgreement }] = await Promise.all([
-      supabase.from("listings").select("state, commission_rate").eq("id", input.listingId).maybeSingle(),
+    // (158F follow-up) TOMBSTONE: the brokerage's configured closing-cost PERCENT (getFinancialDefaults) and the regional band's
+    // midpoint priced the closing line. SURVIVOR: the agent's quote only; the band is a cited reference range, never added.
+    const [{ data: nsListing, error: nsListingError }, { data: nsAgreement, error: nsAgreementError }, { data: nsCma, error: nsCmaError }] = await Promise.all([
+      supabase.from("listings").select("state").eq("id", input.listingId).maybeSingle(),
       supabase
         .from("listing_agreements")
-        .select("listing_commission_rate, buyer_commission_rate, total_commission_rate, commission_is_flat_fee, commission_flat_amount, seller_transaction_fee, has_commission_adjustment, adjustment_type, adjustment_value, adjustment_value_type")
+        .select(`${EXECUTED_AGREEMENT_COLUMNS}, seller_transaction_fee`)
         .eq("listing_id", input.listingId)
         // WAVE 158 (158F): only an EXECUTED agreement is contract-backed; a draft's rate is not the seller's agreed term.
         .not("fully_executed_at", "is", null)
         .order("created_at", { ascending: false })
         .limit(1)
         .maybeSingle(),
+      supabase.from("cma_reports").select("recommended_price, price_range_low, price_range_high").eq("listing_id", input.listingId).order("created_at", { ascending: false }).limit(1).maybeSingle(),
     ])
+    if (nsListingError) return { success: false, error: `The listing could not be read: ${nsListingError.message}` }
+    if (nsAgreementError) return { success: false, error: `The listing agreement could not be read: ${nsAgreementError.message}` }
+    if (nsCmaError) return { success: false, error: `The CMA could not be read: ${nsCmaError.message}` }
 
-    const nsAgreed = resolveAgreedCommission({
-      agreement: nsAgreement ?? null,
-      listingCommissionRatePercent: (nsListing?.commission_rate as number | null) ?? null,
-      referencePrice: input.salePrice,
-    })
     // The AGREED seller transaction fee — a flat dollar charge that does not scale.
-    const nsTransactionFee = Number(nsAgreement?.seller_transaction_fee ?? 0) || 0
+    const nsTransactionFee = nsAgreement ? Number((nsAgreement as { seller_transaction_fee?: number | null }).seller_transaction_fee ?? 0) || 0 : 0
     const nsListingState = (nsListing?.state as string | null) ?? null
+    const nsCmaRange = nsCma ? { low: (nsCma as { price_range_low?: number | null }).price_range_low ?? null, mid: (nsCma as { recommended_price?: number | null }).recommended_price ?? null, high: (nsCma as { price_range_high?: number | null }).price_range_high ?? null } : null
 
     // ── POST-NAR-SETTLEMENT DISCLOSURE ON THE SELLER'S OWN SHEET (wave 26) ────
     // §5 keeps commission off the AGENT-facing display. This is a SELLER
@@ -244,32 +234,20 @@ export async function generateNetSheet(input: NetSheetInput): Promise<NetSheetRe
       console.error("[net-sheet] seller.net_sheet.started NOT recorded:", nsStartError.message)
     }
 
-    // Calculate scenarios — every one through the ONE engine (lib/calculators/engine.ts sellerNetScenario → runCalculator).
-    // WAVE 156 (lane 156H, round 4): the listing commission is, in order, the executed agreement, the agent's stated rate, the
-    // listing record's rate, the brokerage's configured structure (its GROSS rate — the agent-split rates that priced this sheet
-    // before were the agent's share, not the seller's cost), or ASKED for. Never a house number.
-    const confirmed = !nsAgreed.isEstimate && !nsAgreed.missing
-    const pctOf = (rateDecimal: number) => Math.round(rateDecimal * 100 * 10_000) / 10_000
-    const engineAgreed: EngineAgreedCommission | null = confirmed
-      ? (nsAgreed.isFlatFee
-          ? { listingRatePct: null, flatAmount: nsAgreed.flatAmount, label: nsAgreed.label }
-          : { listingRatePct: pctOf(nsAgreed.rate), flatAmount: null, label: nsAgreed.label })
-      // WAVE 158 (158F) TOMBSTONE: the listing record's rate and the brokerage's structure were priced here AS the agreed
-      // commission. Neither is signed. SURVIVOR: with no executed agreement, a rate the agent typed (input, or the listing record's
-      // rate the agent entered) is an EXAMPLE, priced as the agent's estimate and labelled so (calculateScenario agentKeys).
-      : null
-    const nsInput: NetSheetInput = input.listingCommissionRate == null && !confirmed && nsAgreed.source === "template"
-      ? { ...input, listingCommissionRate: pctOf(nsAgreed.rate) }
-      : input
-    const scenarios: NetSheetScenario[] = []
+    // Calculate scenarios — every one through THE ONE producer (lib/offers/net-sheet-calc.ts:903 buildSellerNetOptions).
+    // Commission: the EXECUTED agreement, else the rate the agent typed LABELLED an example, else not provided. Price points: the
+    // primary (and alternate) price the agent named, then the CMA's own low / recommended / high, else labelled illustrations of
+    // the typed price (sellerNetPricePoints) — never an unlabelled ±5%.
     const preparedOn = new Date().toISOString().slice(0, 10)
-    const nsCtx = { agreed: engineAgreed, agreementConfirmed: confirmed, transactionFee: nsTransactionFee, state: nsListingState, brokeragePercent: closingCostPercent, preparedOn }
-    scenarios.push(calculateScenario("Primary Scenario", input.salePrice, nsInput, nsCtx))
-    if (input.alternatePrice && input.alternatePrice > 0) {
-      scenarios.push(calculateScenario("Alternate Scenario", input.alternatePrice, nsInput, nsCtx))
-    }
-    scenarios.push(calculateScenario(`Conservative (-${SCENARIO_OFFSET_PCT}%)`, scenarioPrice(input.salePrice, -SCENARIO_OFFSET_PCT), nsInput, nsCtx))
-    scenarios.push(calculateScenario(`Optimistic (+${SCENARIO_OFFSET_PCT}%)`, scenarioPrice(input.salePrice, SCENARIO_OFFSET_PCT), nsInput, nsCtx))
+    const signed = signedCommissionFromAgreement(nsAgreement as never, input.salePrice)
+    const commission = resolveSellerCommissionTerm({ signed, enteredPct: signed ? null : input.listingCommissionRate ?? null, enteredBy: `the agent (as of ${preparedOn})` })
+    const named = [{ name: "Primary Scenario", price: input.salePrice, source: "the price the agent entered" }, ...(input.alternatePrice && input.alternatePrice > 0 ? [{ name: "Alternate Scenario", price: input.alternatePrice, source: "the alternate price the agent entered" }] : [])]
+    const points = sellerNetPricePoints({ cma: nsCmaRange, typedPrice: input.salePrice }).filter((pt) => !(pt.basis === "typed_illustration" && pt.pricePoint === "target"))
+    const nsCtx = { commission, signedIncludesBuyer: !!signed?.includesBuyerBroker, transactionFee: nsTransactionFee, state: nsListingState, preparedOn }
+    const scenarios: NetSheetScenario[] = [
+      ...named.map((n) => calculateScenario(n.name, n.price, n.source, n.name, input, nsCtx)),
+      ...points.map((pt) => calculateScenario(pt.label, pt.price, pt.source, pt.label, input, nsCtx)),
+    ]
 
     // Calculate expiration (90 days)
     const expiresAt = new Date()
@@ -288,6 +266,7 @@ export async function generateNetSheet(input: NetSheetInput): Promise<NetSheetRe
         net_sheet_id: netSheetId,
         scenario_count: scenarios.length,
         primary_net_proceeds: scenarios[0].netProceeds,
+        primary_proceeds_label: scenarios[0].proceedsLabel,
         missing: scenarios[0].missing,
         expires_at: expiresAt.toISOString(),
         validity_days: NET_SHEET_VALIDITY_DAYS
@@ -340,57 +319,45 @@ export async function generateNetSheet(input: NetSheetInput): Promise<NetSheetRe
   }
 }
 
-/** The scenario spread, in whole percent of the primary price — a presentation choice, not a market figure. */
-const SCENARIO_OFFSET_PCT = 5
-
 /**
  * One net sheet scenario. Pure — all brokerage data is resolved upstream in generateNetSheet.
  *
- * TOMBSTONE (wave 156, lane 156H, round 4) — lib/cma/net-sheet-math.ts (computeNetSheetScenario) is DELETED; this delegated to it with the
- * brokerage's agent-split rates on both sides and a closing-cost percent fallback. SURVIVOR: lib/calculators/engine.ts:815
- * sellerNetScenario → runCalculator("seller_net_sheet"). Closing costs are still tiered by the canonical resolver per scenario
- * price (entered → brokerage's configured percent → the reviewed regional convention), and with none of those the figure is
- * ASKED for — the scenario's net is then null and `missing` names it.
+ * TOMBSTONE (wave 156, lane 156H, round 4) — lib/cma/net-sheet-math.ts (computeNetSheetScenario) is DELETED.
+ * TOMBSTONE (wave 158, 158F follow-up) — this delegated to lib/calculators/engine.ts sellerNetScenario with a tiered closing cost
+ * (entered → the brokerage's configured percent → the regional band midpoint), `?? 0` for a payoff nobody gave, and ±5%
+ * "Conservative" / "Optimistic" multipliers. SURVIVOR: lib/offers/net-sheet-calc.ts:903 buildSellerNetOptions (+ sellerNetPricePoints).
  */
 function calculateScenario(
   scenarioName: string,
   salePrice: number,
+  priceSource: string,
+  priceLabel: string,
   input: NetSheetInput,
-  ctx: {
-    agreed: EngineAgreedCommission | null
-    agreementConfirmed: boolean
-    transactionFee: number
-    state: string | null
-    brokeragePercent: number
-    preparedOn: string
-  },
+  ctx: { commission: SellerCommissionTerm; signedIncludesBuyer: boolean; transactionFee: number; state: string | null; preparedOn: string },
 ): NetSheetScenario {
-  const closing = resolveClosingCosts({
-    explicitAmount: input.closingCosts,
-    brokerageClosingCostPercent: ctx.brokeragePercent,
-    regionalMidpoint: deriveNetSheetClosingCostSection(salePrice, ctx.state)?.midpoint ?? null,
-    salePrice,
-  })
-  const agentKeys = [
-    ...(!ctx.agreed && input.listingCommissionRate != null ? ["listingCommissionPct"] : []),
-    ...(!ctx.agreementConfirmed && input.buyerCommissionRate != null ? ["buyerBrokerCompPct"] : []),
-  ]
-  const s = sellerNetScenario(scenarioName, {
-    salePrice,
-    listingCommissionPct: ctx.agreed ? null : input.listingCommissionRate,
-    buyerBrokerCompPct: ctx.agreementConfirmed ? null : input.buyerCommissionRate,
-    closingCosts: closing.missing ? null : closing.amount,
-    mortgagePayoff: input.mortgagePayoffAmount ?? input.mortgageBalance ?? 0,
-    propertyTaxes: input.propertyTaxes, hoaFees: input.hoaFees, repairCredits: input.repairCredits,
-    sellerConcessions: input.sellerConcessions, transactionFee: ctx.transactionFee || null, creditsToSeller: input.creditsToSeller,
-  }, { audience: "internal", agreedCommission: ctx.agreed, estimateKeys: agentKeys, closingCostsEstimate: closing.isEstimate })
-  // Label each figure the agent did not take from a document: the agent's estimate WITH its date, the closing cost's source.
-  s.assumptions = s.assumptions.map((a) =>
-    agentKeys.includes(a.key) ? { ...a, display: a.key === "listingCommissionPct" ? `${a.display} — an example the agent entered as of ${ctx.preparedOn}, not an agreed rate` : `${a.display} — the agent's estimate as of ${ctx.preparedOn}` }
-    : a.key === "titleEscrowFees" && closing.isEstimate
-      ? { ...a, display: `${a.display} — ${closing.label}${closing.source === "regional_estimate" ? ` (${REGIONAL_CONVENTION_CITATION})` : ""}` }
-      : a)
-  return s
+  const you = (name: string): SettlementKnownInput["source"] => ({ kind: "user_entered", name })
+  const known: Partial<Record<Exclude<SellerNetLineKey, "commission">, SettlementKnownInput>> = {}
+  const put = (k: Exclude<SellerNetLineKey, "commission">, v: number | undefined | null, name: string) => { if (typeof v === "number" && Number.isFinite(v)) known[k] = { amount: v, source: you(name) } }
+  put("closingCosts", input.closingCosts, `Title / settlement quote the agent entered (as of ${ctx.preparedOn})`)
+  put("mortgagePayoff", input.mortgagePayoffAmount ?? input.mortgageBalance, "Mortgage payoff the agent entered")
+  put("propertyTaxes", input.propertyTaxes, "Property-tax proration the agent entered")
+  put("hoa", input.hoaFees, "HOA dues the agent entered")
+  put("repairCredits", input.repairCredits, "Repair credits the agent entered")
+  put("sellerCredits", input.sellerConcessions, "Seller concessions the agent entered")
+  put("creditsToSeller", input.creditsToSeller, "Prorations the buyer reimburses")
+  if (ctx.transactionFee > 0) put("transactionFee", ctx.transactionFee, "Brokerage transaction fee per the signed listing agreement")
+  if (typeof input.buyerCommissionRate === "number" && input.buyerCommissionRate > 0) {
+    put("buyerBrokerComp", Math.round(salePrice * input.buyerCommissionRate) / 100, `Buyer-broker compensation — ${input.buyerCommissionRate}%, the agent's estimate as of ${ctx.preparedOn}, not an agreed rate`)
+  }
+  const sheet = buildSellerNetOptions({ prices: [{ pricePoint: "target", price: salePrice, source: priceSource, label: priceLabel }], state: ctx.state, commission: ctx.commission, known })
+  const o = sheet.options[0]
+  const band = deriveNetSheetClosingCostSection(salePrice, ctx.state)
+  return {
+    ...o, scenarioName, netProceeds: o.proceedsBeforeMissing,
+    // Shown beside the closing line as a cited reference — never part of the proceeds.
+    regionalBandReference: band ? `${band.regionLabel}: ${band.low.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 })}–${band.high.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 })}. ${REGIONAL_BAND_REFERENCE_NOTE} Source: ${REGIONAL_CONVENTION_CITATION}.` : null,
+    missing: [...o.missing, ...sheet.refusals],
+  }
 }
 
 /**
@@ -439,11 +406,20 @@ function formatCurrency(n: number): string {
 
 export interface NetSheetPortalData {
   estimatedSalePrice: number
-  mortgagePayoff: number
-  agentCommission: number
-  closingCosts: number
+  /** WAVE 158 (158F follow-up): null = NOT PROVIDED (never printed as $0). */
+  mortgagePayoff: number | null
+  agentCommission: number | null
+  closingCosts: number | null
   estimatedNet: number
+  /** The qualifier that travels with estimatedNet (lib/offers/net-sheet-calc.ts sellerProceedsLabel). */
+  proceedsLabel?: string
+  notProvided?: string[]
   notes?: string
+}
+
+/** A portal figure: "$12,300", or "not provided" for a figure nobody supplied. */
+function portalFigure(n: number | null | undefined): string {
+  return typeof n === "number" && Number.isFinite(n) ? formatCurrency(n) : settlementFigureText({ status: "not_provided", label: "", ask: "" })
 }
 
 export async function shareNetSheetToPortal(params: {
@@ -476,12 +452,12 @@ export async function shareNetSheetToPortal(params: {
     }
 
     return await withReceipt({ brokerageId, userId: user.id, agentId: agentRecordId, action: "seller.net_sheet.share_to_portal", subject: { type: "contact", id: params.contactId }, riskClass: "COMMUNICATION", detail: { listing_id: params.listingId } }, async () => {
+    const d = params.netSheetData
+    const qualifier = d.proceedsLabel?.trim() || "Estimated proceeds"
     const message =
-      `Based on a sale price of ${formatCurrency(params.netSheetData.estimatedSalePrice)}, ` +
-      `your estimated net proceeds are ${formatCurrency(params.netSheetData.estimatedNet)}. ` +
-      `This includes ${formatCurrency(params.netSheetData.agentCommission)} in commission, ` +
-      `${formatCurrency(params.netSheetData.closingCosts)} in closing costs, and a ` +
-      `${formatCurrency(params.netSheetData.mortgagePayoff)} mortgage payoff. ` +
+      `Based on a sale price of ${formatCurrency(d.estimatedSalePrice)}: ${qualifier}: ${formatCurrency(d.estimatedNet)}. ` +
+      `Commission: ${portalFigure(d.agentCommission)}. Closing costs: ${portalFigure(d.closingCosts)}. ` +
+      `Mortgage payoff: ${portalFigure(d.mortgagePayoff)}. ` +
       `Review the full breakdown in your portal.`
 
     const { error } = await supabase.from("transparency_updates").insert({
@@ -509,7 +485,7 @@ export async function shareNetSheetToPortal(params: {
       agent_id: agentRecordId,
       brokerage_id: brokerageId,
       title: "Net sheet shared to seller portal",
-      description: `Estimated net: ${formatCurrency(params.netSheetData.estimatedNet)}`,
+      description: `${params.netSheetData.proceedsLabel?.trim() || "Estimated proceeds"}: ${formatCurrency(params.netSheetData.estimatedNet)}`,
     })
     if (netSheetActivityError) {
       console.error("[shareNetSheetToPortal] net_sheet_shared_to_portal activity REJECTED — the seller sees the net sheet but the timeline does not:", netSheetActivityError.message)
@@ -541,10 +517,13 @@ Keep it conversational, reassuring, and under 150 words.
 
 Net sheet details:
 - Sale price: ${formatCurrency(params.netSheetData.estimatedSalePrice)}
-- Mortgage payoff: ${formatCurrency(params.netSheetData.mortgagePayoff)}
-- Commission: ${formatCurrency(params.netSheetData.agentCommission)}
-- Closing costs: ${formatCurrency(params.netSheetData.closingCosts)}
-- Estimated net: ${formatCurrency(params.netSheetData.estimatedNet)}
+- Mortgage payoff: ${portalFigure(params.netSheetData.mortgagePayoff)}
+- Commission: ${portalFigure(params.netSheetData.agentCommission)}
+- Closing costs: ${portalFigure(params.netSheetData.closingCosts)}
+- ${params.netSheetData.proceedsLabel?.trim() || "Estimated proceeds"}: ${formatCurrency(params.netSheetData.estimatedNet)}
+
+A figure marked "not provided" has not been supplied yet — it is NOT zero. Never call the total the seller's net while any figure is
+not provided; repeat the qualifier above exactly as written. Do not add, estimate or round any figure.
 
 Agent's name: ${params.agentName}
 

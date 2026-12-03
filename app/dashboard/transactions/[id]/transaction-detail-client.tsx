@@ -6137,7 +6137,7 @@ function DealNetSheetCard(props: { transactionId: string; brokerageId: string; p
         {result && result.success && (
           <div className="space-y-1">
             {Object.entries(result.cost_breakdown).map(([k, v]) => <p key={k} className="flex justify-between"><span>{k}</span><span>{fmt(Number(v))}</span></p>)}
-            <p className="flex justify-between font-semibold"><span>Estimated net to seller</span><span>{fmt(result.net_proceeds)}</span></p>
+            <p className="flex justify-between font-semibold"><span>{result.proceeds_label}</span><span>{fmt(result.net_proceeds)}</span></p>
             {result.assumptions.map((a) => <p key={a.key} className="text-xs text-muted-foreground">{a.label}: {a.display} ({a.basis.replace(/_/g, " ")})</p>)}
             {result.notes.map((n) => <p key={n} className="text-xs">{n}</p>)}
           </div>

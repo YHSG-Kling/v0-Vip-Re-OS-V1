@@ -6,7 +6,7 @@
 // TOMBSTONE (wave 156, lane 156H, round 2) — `AFFORDABILITY_DEFAULTS` (a 6.5% rate, 20% down, 30 years, a 1.1% tax rate, 0.35%
 // insurance and 0.5% PMI applied whenever the buyer left a figure blank) and `estimateMonthlyPayment` (the PITI math over those
 // defaults) stood here. A default rate shown as the buyer's payment is a figure nobody gave us. SURVIVOR:
-// lib/calculators/engine.ts:527 (runCalculator "buyer_payment"), reached through lib/calculators/buyer-payment.ts:28 buyerPaymentFor — every rate, tax and insurance figure
+// lib/calculators/engine.ts:553 (runCalculator "buyer_payment"), reached through lib/calculators/buyer-payment.ts:28 buyerPaymentFor — every rate, tax and insurance figure
 // is the buyer's own (or the property's county bill, labelled as such), a blank one answers "Enter a value", and every result
 // carries its assumptions. Callers moved with it: lib/buyer-offers/home-comparison.ts, the portal's BuyerOfferToolsCard and
 // AnalyzeAnyHomeCard, app/actions/calculators.ts calculatePropertyPayment (the public listing payment card).

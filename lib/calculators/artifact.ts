@@ -353,11 +353,10 @@ export async function computeInternalSellerNet(
   return { success: true, outcome }
 }
 
-// MOVED (wave 157, 157R.1 round 2): agreedCommissionFromStructure + agreedCommissionOnFile now live in the light module
-// lib/calculators/agreed-commission.ts (the offer / presentation net sheets reach them without this file's lead-magnet graph);
-// re-exported here so every existing caller of this path keeps one definition.
-export { agreedCommissionFromStructure, agreedCommissionOnFile } from "./agreed-commission"
-import { agreedCommissionOnFile } from "./agreed-commission"
+// TOMBSTONE (wave 158): this file re-exported agreedCommissionFromStructure + agreedCommissionOnFile from
+// lib/calculators/agreed-commission.ts. Both are retired there (the brokerage's default structure is not a seller's agreement);
+// the survivor is signedCommissionForDeal in that same file, which computeInternalSellerNet above reaches through its
+// loadAgreedCommission seam.
 /** The explicit-assignment fact for a staff seat on one deal — the ONE deal-roster reader, tenant-pinned, fail closed. */
 const defaultAssignmentCheck: AssignmentCheck = async ({ userId, brokerageId, transactionId }) => {
   const [{ createServiceClient }, { loadDealWorkAccess }] = await Promise.all([import("@/lib/supabase/service"), import("@/lib/auth/deal-work-ownership")])
