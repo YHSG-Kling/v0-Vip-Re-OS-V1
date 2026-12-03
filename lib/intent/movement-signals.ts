@@ -59,7 +59,8 @@ import { LEAD_DESK_USER_TYPES } from "@/lib/auth/lead-visibility"
 import { canonicalLifeEventType, normalizeLifeEvent, LIFE_EVENT_TYPES, LIFE_EVENT_VOCAB, type LifeEventType } from "@/lib/enrichment/life-event-vocabulary"
 import {
   CONTEXT_RELEVANCE, COST_CLASSES, EPISTEMIC_RANK, INTIMATE_RELEVANCE, MOVEMENT_RELEVANCE, NEIGHBOURLY_HELPERS, RESEARCH_STRATEGIES,
-  movementSource, movementSourceKeyForIntentSource,
+  movementSource, movementSourceKeyForIntentSource, sourceAuthorizationProblem, sourceVisibilityAtCapture, SOURCE_AUTHORIZATION_REQUIRED,
+  type SourceAuthorization, type SourceAuthorizationActor,
   type EpistemicClass, type MovementRelevance, type MovementSourceKind, type NeighbourlyHelper, type ResearchStrategy,
 } from "@/lib/intent/movement-source-registry"
 
@@ -2022,7 +2023,8 @@ export function evidenceTopicIdea(obs: EvidenceObservation, c: EvidenceClassific
 }
 
 export interface EvidenceReferralDeps {
-  publish?: typeof import("@/lib/kernel/manager-signals").publishManagerSignal
+  /** The canonical raise (lib/managers/cross-referral.ts raiseReferralDeduped) — injectable for a proof only. */
+  raise?: typeof import("@/lib/managers/cross-referral").raiseReferralDeduped
   /** THE topic intake (lib/content-intel/topic-intake.ts intakeTopicIdeas), PASSED IN by the caller — never imported here: that
    *  module's graph (themes, system source) would ride every page that reaches this one (the app import budget is full). */
   intakeTopics?: typeof intakeTopicIdeas
@@ -2053,13 +2055,19 @@ export async function referEvidenceSignal(svc: Svc, obs: EvidenceObservation, c:
     }
     const link = obs.personLink
     if (!link) return { status: "refused", detail: "a person referral without the person the tenant holds" }
-    const publish = deps.publish ?? (await import("@/lib/kernel/manager-signals")).publishManagerSignal
-    const p = await publish({
-      brokerageId: obs.brokerageId, fromManager: "data_steward", toManager: r.manager, signalType: "cross_manager_referral",
-      message: r.framing.slice(0, 500), entityType: link.subject.type, entityId: link.subject.id, contactId: link.subject.type === "contact" ? link.subject.id : null,
-      payload: { collab_domain: r.collabDomain, ask: r.framing, behaviour: r.behaviour, evidence_ref: obs.reference, signal_scope: c.scope, envelope: c.envelope, consent_required: r.consentRequired, sends: false },
+    // THE CANONICAL RAISE (lib/managers/cross-referral.ts raiseReferralDeduped — the hook emitters' idiom): validated against the
+    // declared collaboration, deduped over the bus ledger itself (the same evidence → the same manager → the same person, once per
+    // renag window), published by raiseCrossManagerReferral → publishManagerSignal. REFERRAL_EMITTERS hook entries (integrator's):
+    // markers collabDomain: "seller_signal_education_routing" / collabDomain: "public_records_seller_signals" in classifyEvidenceSignal.
+    const raise = deps.raise ?? (await import("@/lib/managers/cross-referral")).raiseReferralDeduped
+    const p = await raise({
+      brokerageId: obs.brokerageId, fromManager: "data_steward", toManager: r.manager, collabDomain: r.collabDomain,
+      ask: r.framing.slice(0, 400), entityType: link.subject.type, entityId: link.subject.id,
+      payload: { behaviour: r.behaviour, signal_scope: c.scope, envelope: c.envelope, consent_required: r.consentRequired, sends: false, contact_id: link.subject.type === "contact" ? link.subject.id : null },
+      dedupe: { evidence_ref: obs.reference, behaviour: r.behaviour, subject_id: link.subject.id },
     } as never, svc as never)
     if (!p.ok) return { status: "refused", detail: p.reason ?? "the referral was refused" }
+    if (p.skippedRecent) return { status: "nothing_to_refer", detail: `already referred within the renag window (${r.behaviour} → ${r.manager}, deduped over the bus ledger)` }
     return { status: "referred", detail: `${r.behaviour} → ${r.manager} (${r.collabDomain})`, signalId: p.signalId ?? null }
   } catch (e) {
     return { status: "refused", detail: e instanceof Error ? e.message : String(e) }
@@ -2104,6 +2112,10 @@ export interface EvidenceWithdrawal {
   movementWithdrawn: number
   sellerSignalsRemoved: number
   touchesCancelled: number
+  /** Follow-up (158B): RawData rows a revoked source authorization produced, removed (counted). */
+  rawDataRemoved?: number
+  /** …and the ones already promoted to a Lead — kept (the Lead is the brokerage's), named here, never silently. */
+  promotedNotWithdrawn?: number
   people: Array<{ type: "contact" | "lead"; id: string }>
   errors: string[]
 }
@@ -2160,6 +2172,23 @@ export async function withdrawEvidenceDerivedSignals(
         if (p) people.set(`${p.type}:${p.id}`, p)
       }
     }
+    // 2b · (158B follow-up) a REVOKED SOURCE AUTHORIZATION withdraws the RawData it produced: every raw_scraped_leads row the gated
+    // sourcer stamped with that authorization (raw_data.source_authorization_id). A row already promoted to a Lead is counted, not
+    // deleted — the Lead is the brokerage's and leaves only through its own door.
+    if (ref.startsWith("source_authorization:")) {
+      const authId = ref.slice("source_authorization:".length)
+      const { data: raws, error: rErr } = await svc.from("raw_scraped_leads").select("id, lead_id").eq("raw_data->>source_authorization_id", authId).limit(5000)
+      if (rErr) out.errors.push(`RawData rows unreadable: ${rErr.message}`)
+      const rawRows = (raws ?? []) as Array<{ id: string; lead_id: string | null }>
+      const unpromoted = rawRows.filter((r) => !r.lead_id).map((r) => r.id)
+      out.promotedNotWithdrawn = rawRows.length - unpromoted.length
+      out.rawDataRemoved = 0
+      if (unpromoted.length > 0) {
+        const { data: gone, error: dErr } = await svc.from("raw_scraped_leads").delete().in("id", unpromoted).is("lead_id", null).select("id")
+        if (dErr) out.errors.push(`RawData removal refused: ${dErr.message}`)
+        else out.rawDataRemoved = (gone ?? []).length
+      }
+    }
     // 3 · every pending touch the withdrawn evidence caused — cancelled through the ONE supersede door.
     const supersede = deps.supersede ?? (await import("@/lib/ai-isa/followup-arbiter")).supersedeFollowOnsForPerson
     for (const p of people.values()) {
@@ -2173,7 +2202,7 @@ export async function withdrawEvidenceDerivedSignals(
     await ledger<string>(
       { brokerageId: a.brokerageId, action: "intent.movement_signal.withdraw", actor: a.actor.type === "user" ? { type: "user", userId: a.actor.userId } : { type: "manager", managerKey: a.actor.managerKey },
         subject: { type: "evidence", ref }, idempotencyKey: `movement_withdraw:${a.brokerageId}:${a.control}:${ref}`, reasonCode: "NO_ACTION_NEEDED", systemSource: "movement_signals",
-        reasonDetail: `${a.control}: ${a.reason.trim()}`.slice(0, 500), detail: { control: a.control, evidence_ref: ref, movement_withdrawn: out.movementWithdrawn, seller_signals_removed: out.sellerSignalsRemoved, touches_cancelled: out.touchesCancelled, people: out.people.length } } as never,
+        reasonDetail: `${a.control}: ${a.reason.trim()}`.slice(0, 500), detail: { control: a.control, evidence_ref: ref, movement_withdrawn: out.movementWithdrawn, seller_signals_removed: out.sellerSignalsRemoved, raw_data_removed: out.rawDataRemoved ?? 0, promoted_not_withdrawn: out.promotedNotWithdrawn ?? 0, touches_cancelled: out.touchesCancelled, people: out.people.length } } as never,
       async () => "withdrawn",
       { settle: () => ({ status: out.errors.length ? "failed" : "executed", outcome: "withdrawn", error: out.errors.length ? out.errors.join("; ").slice(0, 500) : null }) } as never,
       { client: svc as never },
@@ -2199,4 +2228,114 @@ export function sourceQualityOverrideProblem(reason: string | null | undefined):
  *  source_key) and nowhere else: no contacts / leads write, no person profile field. */
 export function sourceQualityOverrideEvidence(a: { reason: string; seat?: string | null }): Record<string, unknown> {
   return { by: "lead_desk", ...(a.seat ? { user_type: a.seat } : {}), override: "source_quality", affects: "movementSourceWeights(source_key) only — never a person profile", reason: String(a.reason ?? "").trim().slice(0, 300) }
+}
+
+// ── WAVE 158 (158B follow-up): THE SOURCE-AUTHORIZATION RECORD — the RULE is the registry's (sourceRightsDecision /
+//    sourceAuthorizationProblem); the RECORD is the tenant's settings bag, written only through the ONE writer. ─────────────────────
+
+/** brokerage_settings.settings.<this key> — an array of SourceAuthorization (recorded, revoked in place, never deleted). */
+export const SOURCE_AUTHORIZATIONS_SETTINGS_KEY = "source_authorizations" as const
+
+type MergeSettings = typeof import("@/lib/settings/brokerage-settings-merge").mergeBrokerageSettings
+
+const asAuthorizations = (v: unknown): SourceAuthorization[] =>
+  Array.isArray(v) ? (v.filter((x) => x && typeof x === "object" && typeof (x as SourceAuthorization).id === "string" && typeof (x as SourceAuthorization).sourceKey === "string") as SourceAuthorization[]) : []
+
+/** This tenant's recorded source authorizations. A refused read returns none AND says so — every gate then refuses (fail closed). */
+export async function loadSourceAuthorizations(svc: Svc, brokerageId: string): Promise<{ authorizations: SourceAuthorization[]; error: string | null }> {
+  if (!brokerageId) return { authorizations: [], error: "no tenant" }
+  try {
+    const { data, error } = await svc.from("brokerage_settings").select("settings").eq("brokerage_id", brokerageId).maybeSingle()
+    if (error) return { authorizations: [], error: `source authorizations unreadable: ${error.message}` }
+    return { authorizations: asAuthorizations((data as { settings?: Record<string, unknown> } | null)?.settings?.[SOURCE_AUTHORIZATIONS_SETTINGS_KEY]), error: null }
+  } catch (e) {
+    return { authorizations: [], error: e instanceof Error ? e.message : String(e) }
+  }
+}
+
+/**
+ * A tenant admin or platform staff member records ONE source authorization from their SESSION (the caller resolved the actor from
+ * the session; this re-checks the rule). Ledgered (intent.source_authorization.record). Never an AI, a cron, a manager or an agent.
+ */
+export async function recordSourceAuthorization(
+  svc: Svc,
+  a: { brokerageId: string; actor: SourceAuthorizationActor; input: Omit<SourceAuthorization, "id" | "recordedBy" | "recordedAt" | "revokedAt" | "revokedBy" | "revokeReason">; now?: Date },
+  deps: Pick<MovementDeps, "ledger"> & { merge?: MergeSettings } = {},
+): Promise<{ status: "recorded"; authorization: SourceAuthorization } | { status: "refused"; reason: string }> {
+  const now = a.now ?? new Date()
+  if (!a.brokerageId) return { status: "refused", reason: "no verified tenant" }
+  const problem = sourceAuthorizationProblem(a.input, a.actor, now)
+  if (problem || a.actor.kind !== "session_user") return { status: "refused", reason: problem ?? "not a session user" }
+  const actor = a.actor
+  const auth: SourceAuthorization = {
+    id: (globalThis.crypto as Crypto).randomUUID(), sourceKey: a.input.sourceKey, scope: a.input.scope, basis: a.input.basis, reference: String(a.input.reference).trim().slice(0, 300),
+    visibility: a.input.visibility, visibilityCheckedAt: a.input.visibilityCheckedAt, audienceLabel: a.input.audienceLabel ?? null,
+    recordedBy: { userId: actor.userId, seat: actor.platformStaff ? `platform_staff:${actor.seat}` : actor.seat, via: "session" }, recordedAt: now.toISOString(),
+    revokedAt: null, revokedBy: null, revokeReason: null,
+  }
+  try {
+    const merge = deps.merge ?? (await import("@/lib/settings/brokerage-settings-merge")).mergeBrokerageSettings
+    const ledger = deps.ledger ?? (await import("@/lib/kernel/action-ledger")).withActionLedger
+    let refused: string | null = null
+    await ledger<string>(
+      { brokerageId: a.brokerageId, action: "intent.source_authorization.record", actor: { type: "user", userId: actor.userId }, subject: { type: "source_authorization", ref: auth.id },
+        idempotencyKey: `source_authorization:${a.brokerageId}:${auth.id}`, reasonCode: "NO_ACTION_NEEDED", systemSource: "movement_signals",
+        reasonDetail: `${auth.sourceKey} ${auth.scope} — ${auth.basis} ${auth.reference}`.slice(0, 500), detail: { source_key: auth.sourceKey, scope: auth.scope, basis: auth.basis, visibility: auth.visibility, seat: auth.recordedBy.seat } } as never,
+      async () => {
+        const r = await merge(svc as never, a.brokerageId, (cur) => ({ [SOURCE_AUTHORIZATIONS_SETTINGS_KEY]: [...asAuthorizations(cur[SOURCE_AUTHORIZATIONS_SETTINGS_KEY]), auth] }))
+        if (!r.ok) { refused = r.error; return "refused" }
+        return "recorded"
+      },
+      { settle: (r: string) => ({ status: r === "recorded" ? "executed" : "failed", outcome: r, error: r === "recorded" ? null : refused }) } as never,
+      { client: svc as never },
+    )
+    if (refused) return { status: "refused", reason: refused }
+    return { status: "recorded", authorization: auth }
+  } catch (e) {
+    return { status: "refused", reason: e instanceof Error ? e.message : String(e) }
+  }
+}
+
+/**
+ * Revoke ONE authorization (marked in place — the record of what was once permitted stays) and WITHDRAW what the source produced
+ * through the existing corrective control (withdrawEvidenceDerivedSignals, control revoke_source, evidence `source_authorization:<id>`).
+ */
+export async function revokeSourceAuthorization(
+  svc: Svc,
+  a: { brokerageId: string; actor: SourceAuthorizationActor; authorizationId: string; reason: string; now?: Date },
+  deps: Pick<MovementDeps, "ledger"> & { merge?: MergeSettings; supersede?: typeof import("@/lib/ai-isa/followup-arbiter").supersedeFollowOnsForPerson } = {},
+): Promise<{ status: "revoked"; withdrawal: EvidenceWithdrawal } | { status: "refused"; reason: string }> {
+  const now = a.now ?? new Date()
+  if (!a.brokerageId || !a.authorizationId) return { status: "refused", reason: "missing tenant or authorization" }
+  if (!a.actor || a.actor.kind !== "session_user" || (!a.actor.tenantAdmin && !a.actor.platformStaff)) return { status: "refused", reason: "a source authorization is revoked by a tenant admin or platform staff member from their own session" }
+  if (!a.reason || a.reason.trim().length < 5) return { status: "refused", reason: "a revocation names its reason" }
+  const actor = a.actor
+  try {
+    const merge = deps.merge ?? (await import("@/lib/settings/brokerage-settings-merge")).mergeBrokerageSettings
+    let found = false
+    const r = await merge(svc as never, a.brokerageId, (cur) => ({
+      [SOURCE_AUTHORIZATIONS_SETTINGS_KEY]: asAuthorizations(cur[SOURCE_AUTHORIZATIONS_SETTINGS_KEY]).map((x) => {
+        if (x.id !== a.authorizationId || x.revokedAt) return x
+        found = true
+        return { ...x, revokedAt: now.toISOString(), revokedBy: { userId: actor.userId, seat: actor.seat }, revokeReason: a.reason.trim().slice(0, 300) }
+      }),
+    }))
+    if (!r.ok) return { status: "refused", reason: r.error }
+    if (!found) return { status: "refused", reason: "no live authorization with that id in this brokerage" }
+    const withdrawal = await withdrawEvidenceDerivedSignals(svc, { brokerageId: a.brokerageId, evidenceRef: `source_authorization:${a.authorizationId}`, control: "revoke_source", reason: a.reason, actor: { type: "user", userId: actor.userId }, now }, deps)
+    return { status: "revoked", withdrawal }
+  } catch (e) {
+    return { status: "refused", reason: e instanceof Error ? e.message : String(e) }
+  }
+}
+
+/** PURE. The desk's view: every source that takes an authorization, and its state — PENDING OWNER until a usable one is on file. */
+export function sourceAuthorizationStates(authorizations: readonly SourceAuthorization[], now: Date): Array<{ sourceKey: string; what: string; state: "PENDING OWNER" | "AUTHORIZED" | "REVOKED"; live: Array<{ id: string; scope: string; basis: string; visibility: string; recordedBy: string; recordedAt: string }> }> {
+  return Object.entries(SOURCE_AUTHORIZATION_REQUIRED).map(([sourceKey, r]) => {
+    const mine = authorizations.filter((x) => x.sourceKey === sourceKey)
+    const live = mine.filter((x) => !x.revokedAt)
+    const usable = live.filter((x) => sourceVisibilityAtCapture(x, now) === "public_logged_out")
+    const state: "PENDING OWNER" | "AUTHORIZED" | "REVOKED" = usable.length > 0 ? "AUTHORIZED" : mine.length > 0 && live.length === 0 ? "REVOKED" : "PENDING OWNER"
+    return { sourceKey, what: r.what, state, live: live.map((x) => ({ id: x.id, scope: x.scope, basis: x.basis, visibility: sourceVisibilityAtCapture(x, now), recordedBy: x.recordedBy.seat, recordedAt: x.recordedAt })) }
+  })
 }
