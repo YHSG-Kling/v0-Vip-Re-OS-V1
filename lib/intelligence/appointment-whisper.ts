@@ -106,7 +106,7 @@ export const realSynthesizer: WhisperSynthesizer = async (script, voiceId, broke
     // ONE logger (usage-logger.ts::logVendorUsage) — the same ledger every other
     // ElevenLabs caller books to. Before this the whisper lane was the one TTS
     // seam with no tenant on the call, so its spend was invisible to the invoice.
-    const res = await synthesizeSpeech({ text: withNaturalPauses(script, whisperModel), voiceId, modelId: whisperModel, brokerageId })
+    const res = await synthesizeSpeech({ text: withNaturalPauses(script, whisperModel), voiceId, modelId: whisperModel, brokerageId, voiceUse: "standalone_tts" }) // wave 158 (158G)
     if (!res.success || !res.audioBuffer) return null
     const { hostRenderedMedia } = await import("@/lib/remotion/media-host")
     const slug = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`

@@ -18,6 +18,8 @@ import {
   searchBrokerageNumbersAction,
   suggestLocalNumbersAction,
   purchaseBrokerageNumberAction,
+  getIsaVoiceConsentStatus,
+  type IsaVoiceConsentStatus,
   type BrokeragePhoneSettings,
   type PhoneAllowanceStatus,
   type NumberCandidateView,
@@ -28,10 +30,19 @@ interface Props {
   initialSettings: BrokeragePhoneSettings
   genericVoices: GenericVoiceOption[]
   allowanceStatus: PhoneAllowanceStatus | null
+  /** Wave 158 (158G): the ISA voice's real consent state + the wording and provider requirement, as plain data from the
+   *  server page (no server-only module is imported here). null = the read failed — shown as "couldn't be checked". */
+  isaVoiceConsent?: IsaVoiceConsentStatus | null
 }
 
-export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceStatus }: Props) {
+/** The uses the ISA voice consent box grants by default — the phone use is the one this page exists for. */
+const ISA_DEFAULT_USES = ["ai_isa_phone"]
+
+export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceStatus, isaVoiceConsent = null }: Props) {
   const [settings, setSettings] = useState(initialSettings)
+  const [consentStatus, setConsentStatus] = useState<IsaVoiceConsentStatus | null>(isaVoiceConsent)
+  const [consentTicked, setConsentTicked] = useState(false)
+  const [consentUses, setConsentUses] = useState<string[]>(ISA_DEFAULT_USES)
   const [previewLoading, setPreviewLoading] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -134,6 +145,9 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
       const result = await updateBrokeragePhoneSettings({ defaultIsaVoiceId: voiceId })
       if (result.success) {
         setSettings({ ...settings, defaultIsaVoiceId: voiceId })
+        // Wave 158 (158G): the consent card follows the voice actually saved — re-read from the server.
+        const fresh = await getIsaVoiceConsentStatus().catch(() => null)
+        setConsentStatus(fresh && fresh.ok ? fresh.status : null)
         setSaved(true)
         setTimeout(() => setSaved(false), 2500)
       } else {
@@ -169,7 +183,12 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
       const res = await fetch("/api/elevenlabs/voice-clone", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: "Custom ISA Voice", sample_audio_urls: [up.url], isa_default: true }),
+        // Wave 158 (158G): the consent the person gave in the box above rides WITH the sample — the wording version shown,
+        // the confirmation, and the uses ticked (the phone use included). The route refuses a stale version before any spend.
+        body: JSON.stringify({
+          name: "Custom ISA Voice", sample_audio_urls: [up.url], isa_default: true,
+          ...(consentStatus && consentTicked ? { voice_consent: { version: consentStatus.wording.version, confirmed: true, uses: consentUses } } : {}),
+        }),
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok || !data.success) {
@@ -184,7 +203,10 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
       }
       setSettings((s) => ({ ...s, defaultIsaVoiceId: data.elevenlabs_voice_id }))
       setRecording(false)
-      setVoiceNote(data.voice_consent === "recorded" ? "Your recorded voice is now the default ISA voice." : "Your recorded voice is now the default ISA voice. No voice consent is on record for it yet: before it can speak in a video, its owner confirms consent in Settings → Twin Studio.")
+      setVoiceNote(data.voice_consent === "recorded" ? "Your recorded voice is now the default ISA voice. Its consent is recorded — the card above shows whether it may speak on calls." : "Your recorded voice is now the default ISA voice. No voice consent is on record for it yet, so calls use a standard AI voice until its owner confirms consent.")
+      // Re-read the real state from the server (the same gate the call routes run) — never assume it.
+      const fresh = await getIsaVoiceConsentStatus().catch(() => null)
+      setConsentStatus(fresh && fresh.ok ? fresh.status : null)
     } finally {
       setCloning(false)
     }
@@ -398,6 +420,31 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
           </CardDescription>
         </CardHeader>
         <CardContent>
+          {/* Wave 158 (158G, Wave 157 §9 #3): the REAL consent state of the selected ISA voice — the same gate the call
+              routes run. A cloned voice speaks on a call only under its owner's live consent for phone calls; otherwise
+              calls use a standard AI voice, and this card says so. "Couldn't be checked" is never shown as consented. */}
+          <div className="mb-3 rounded border p-3 text-xs space-y-1" data-testid="isa-voice-consent">
+            <p className="font-medium">Voice consent</p>
+            {!consentStatus ? (
+              <p className="text-amber-700">The consent for this voice couldn't be checked right now, so calls use a standard AI voice. Reload to try again.</p>
+            ) : consentStatus.voiceKind !== "clone" ? (
+              <p className="text-muted-foreground">{consentStatus.voiceKind === "stock" ? "A standard AI voice is selected — it is nobody's cloned voice and needs no consent." : "No ISA voice is selected — calls use the platform's standard AI voice."}</p>
+            ) : consentStatus.speaksOnCalls ? (
+              <p className="text-green-700">Consent on record: this cloned voice may speak on calls. Uses granted: {consentStatus.allowedUses.map((u) => consentStatus.useLabels[u] ?? u).join(", ") || "—"}.</p>
+            ) : (
+              <p className="text-amber-700">
+                {consentStatus.consentState === "unknown" ? "The consent record couldn't be read." : `Consent state: ${consentStatus.consentState}.`}{" "}
+                {consentStatus.refusalMessage} Calls use {consentStatus.neutralVoiceLabel ?? "a standard AI voice"} until this is resolved.
+              </p>
+            )}
+            {consentStatus && (
+              <p className="text-muted-foreground">
+                Provider requirement ({consentStatus.provider.provider} {consentStatus.provider.product}):{" "}
+                {consentStatus.provider.statement ? <>&ldquo;{consentStatus.provider.statement}&rdquo;</> : "not on record."}{" "}
+                {!consentStatus.provider.usable && consentStatus.provider.heldReason ? `On hold: ${consentStatus.provider.heldReason}` : null}
+              </p>
+            )}
+          </div>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             {genericVoices.map((v) => {
               const isSelected = settings.defaultIsaVoiceId === v.id
@@ -464,12 +511,41 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
                   Record ~30 seconds of clear speech. We’ll create a private voice clone (via
                   ElevenLabs) and use it as your ISA voice.
                 </p>
+                {/* Wave 158 (158G): the consent box — the person whose voice it is records it and agrees, in the words
+                    shown (version recorded), to the uses they tick. The License to use the voice is theirs to give. */}
+                {consentStatus ? (
+                  <div className="rounded border p-2 text-xs space-y-1.5">
+                    <label className="flex items-start gap-2">
+                      <input type="checkbox" checked={consentTicked} onChange={(e) => setConsentTicked(e.target.checked)} className="mt-0.5" />
+                      <span>
+                        {consentStatus.wording.attestation} This is a License to use my voice for the uses I tick below, which I can withdraw at any time.
+                        {consentStatus.wording.approval !== "APPROVED" ? <span className="text-muted-foreground"> (Wording pending owner/counsel approval.)</span> : null}
+                      </span>
+                    </label>
+                    <div className="flex flex-wrap gap-3 pl-5">
+                      {Object.entries(consentStatus.useLabels).map(([key, label]) => (
+                        <label key={key} className="flex items-center gap-1">
+                          <input
+                            type="checkbox"
+                            checked={consentUses.includes(key)}
+                            onChange={(e) => setConsentUses((u) => (e.target.checked ? [...u, key] : u.filter((x) => x !== key)))}
+                          />
+                          {label}
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-xs text-amber-700">The consent wording couldn&apos;t be loaded — reload before recording.</p>
+                )}
                 {cloning ? (
                   <div className="flex items-center gap-2 text-sm text-muted-foreground">
                     <Loader2 className="h-4 w-4 animate-spin" /> Creating your voice clone…
                   </div>
-                ) : (
+                ) : consentTicked && consentUses.length > 0 ? (
                   <VoiceRecorder onSampleReady={handleVoiceSample} />
+                ) : (
+                  <p className="text-xs text-muted-foreground">Tick the consent box and at least one use to start recording.</p>
                 )}
                 <Button size="sm" variant="ghost" className="text-xs" onClick={() => setRecording(false)} disabled={cloning}>
                   Cancel

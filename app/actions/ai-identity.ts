@@ -328,6 +328,8 @@ export async function previewAssistantVoiceAction(voiceId: string): Promise<
     const tts = await synthesizeSpeech({
       text: "Hi, this is your AI assistant. I answer your calls, brief your mornings, and present your numbers.",
       voiceId, modelId: elevenLabsModelForLane("voice_preview"), brokerageId: auth.brokerageId,
+      // Wave 158 (158G): a PREVIEW — a clone is heard only by its own owner, under a live consent (the cloned-voice gate).
+      voiceUse: "self_preview", speakerUserId: auth.userId,
     })
     if (!tts.success || !tts.audioBuffer) return { success: false, error: tts.error ?? "Synthesis failed" }
     return { success: true, audioDataUrl: `data:audio/mpeg;base64,${tts.audioBuffer.toString("base64")}` }

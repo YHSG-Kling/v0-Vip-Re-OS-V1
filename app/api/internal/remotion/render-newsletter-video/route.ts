@@ -366,6 +366,7 @@ Return ONLY the spoken text.`) + fix
       narration:   script,
       voiceId,
       renderKey:   `newsletter-video-${ledger.id}`,
+      voiceUse:    "marketing_reels", // wave 158 (158G): the cloned-voice gate's use
     })
     if (!voiceover) throw new Error("Voiceover clip missing — prepareReelVoiceover returned no clip (budget gate, synthesis, or hosting)")
     const voiceoverUrlStored = voiceover.url

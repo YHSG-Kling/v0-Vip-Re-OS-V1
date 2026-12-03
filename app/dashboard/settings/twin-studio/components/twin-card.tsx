@@ -234,7 +234,7 @@ export function TwinCard({ twin, canEdit, consentWording: VOICE_CONSENT_WORDING 
               <span className="text-muted-foreground">Voice consent status can't be read right now — this voice won't be used until it can.</span>
             ) : (
               <>
-                <p>{twin.voiceConsent === "revoked" ? `${twin.voiceConsentRecord?.revokedBy === "someone_else" ? "Consent for this cloned voice was withdrawn" : "You withdrew consent for this cloned voice"}, so it isn't used.` : "Confirm your voice consent so this cloned voice can be used."}</p>
+                <p>{twin.voiceConsent === "expired" ? "Your consent for this cloned voice reached its end date, so it isn't used. Confirm again to keep using it." : twin.voiceConsent === "revoked" ? `${twin.voiceConsentRecord?.revokedBy === "someone_else" ? "Consent for this cloned voice was withdrawn" : "You withdrew consent for this cloned voice"}, so it isn't used.` : "Confirm your voice consent so this cloned voice can be used."}</p>
                 <p className="text-muted-foreground">&ldquo;{VOICE_CONSENT_WORDING.attestation}&rdquo; <span className="italic">(Consent wording {VOICE_CONSENT_WORDING.version}: {VOICE_CONSENT_WORDING.approval})</span></p>
                 <Button variant="outline" size="sm" className="h-8 px-2 text-xs" disabled={pending} onClick={handleConfirmConsent}>
                   Confirm voice consent

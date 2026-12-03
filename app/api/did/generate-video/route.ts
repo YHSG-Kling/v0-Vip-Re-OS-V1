@@ -386,6 +386,12 @@ export async function POST(request: NextRequest) {
           text: renderScript,
           voice_id: speech.voiceId,
           upload_to_storage: true,
+          // Wave 158 (158G): the cloned-voice gate's use, and — for a delegated render — the agent who speaks, which the
+          // TTS route re-authorizes itself (authorizeDelegatedRender) rather than trusting this body.
+          voice_use: "video_narration",
+          ...(speakerUserId && speakerUserId !== auth.userId
+            ? { for_agent_user_id: speakerUserId, delegated_asset_id, video_project_id, delegated_script: script }
+            : {}),
           // ONE narration per (project, script, voice) — a retried render reuses the audio it already paid for (156S round 4).
           idempotency_key: `did_generate_video:${video_project_id}:${(await import("node:crypto")).createHash("sha256").update(`${renderScript}|${speech.voiceId}`).digest("hex").slice(0, 32)}`,
         }),
@@ -396,6 +402,11 @@ export async function POST(request: NextRequest) {
         // The narration was refused on THIS month's vendor budget — said as that, not as a generic voice failure.
         await releaseSlot("Vendor budget exceeded — narration paused")
         return NextResponse.json({ error: "Your plan's monthly vendor budget is used up — the video was not rendered.", budgetExceeded: true }, { status: 402 })
+      }
+      if (ttsData?.errorCode === "voice_consent_refused") {
+        // Wave 158 (158G): the cloned-voice gate refused this clone for video narration — said as that, slot released.
+        await releaseSlot("Cloned voice refused by the consent gate")
+        return NextResponse.json({ error: ttsData.error ?? "That cloned voice can't be used for this video.", errorCode: "voice_consent_refused" }, { status: 422 })
       }
       if (!ttsRes.ok || !ttsData.audio_url) {
         console.error("[D-ID] TTS step failed:", ttsData)

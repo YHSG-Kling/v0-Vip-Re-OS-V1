@@ -65,6 +65,9 @@ export async function POST(req: NextRequest) {
   const liveSessionId = (body.liveSessionId ?? "").trim() || null
 
   let resolved: ResolvedVoice
+  // Wave 158 (158G): WHO is listening. The signed-in branch is the voice's own owner hearing their own assistant;
+  // the Simli branch is a contact or visitor — no speaker, so the gate judges the clone by its consent alone.
+  let speakerUserId: string | null = null
   if (liveSessionId) {
     // ── Simli fail-over leg: session-scoped, no Supabase session required ──
     const svc = createServiceClient()
@@ -103,6 +106,7 @@ export async function POST(req: NextRequest) {
     // the SAME resolver for both formats; a Simli turn speaks in the same
     // cloned voice the browser-TTS path already uses, never a second identity.
     resolved = await resolveSelfVoice(user.id)
+    speakerUserId = user.id
   }
 
   // WAVE 58: model + voice_settings resolved via the ONE selectors (§6) —
@@ -116,6 +120,8 @@ export async function POST(req: NextRequest) {
   const result = await synthesizeSpeechStream({
     text,
     voiceId: resolved.voiceId,
+    // wave 158 (158G): the cloned-voice gate's use + speaker. The Simli leg is the live avatar agent speaking.
+    voiceUse: liveSessionId ? "live_avatar_agent" : "standalone_tts", speakerUserId,
     modelId: elevenLabsModelForLane("phone_realtime"),
     voiceSettings: ELEVENLABS_REALISM_VOICE_SETTINGS,
     outputFormat,

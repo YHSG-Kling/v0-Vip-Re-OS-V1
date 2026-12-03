@@ -734,6 +734,7 @@ async function renderVoiceover(args: {
     narration:   args.script,
     voiceId,
     renderKey:   `listing-promo-${args.promoId}`,
+    voiceUse:    "marketing_reels", // wave 158 (158G): the cloned-voice gate's use
   })
   if (!voiceover) throw new Error("Voiceover clip missing — prepareReelVoiceover returned no clip (budget gate, synthesis, or hosting)")
   return { url: voiceover.url, alignment: voiceover.alignment, durationSeconds: voiceover.durationSeconds ?? null }

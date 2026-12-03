@@ -291,6 +291,7 @@ async function generateAudioOnly(
     voiceId: speech.voiceId ?? input.voiceId ?? null,
     modelId: audioModel,
     brokerageId: input.brokerageId,
+    voiceUse: "video_narration", speakerUserId: input.agentUserId ?? null, // wave 158 (158G)
   })
 
   if (!ttsResult.success || !ttsResult.audioBuffer) {

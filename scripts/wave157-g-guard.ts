@@ -56,6 +56,18 @@ function check(name: string, ok: boolean, detail?: unknown) {
 }
 const section = (s: string) => console.log(`\n═══ ${s} ═══`)
 const code = (f: string): string => { const p = join(ROOT, f); return existsSync(p) ? stripComments(readFileSync(p, "utf8")) : "" }
+// Wave 158 (158G): the PVC requirement's version is DERIVED from the registry (never pinned here — CLAUDE.md §2 waypoints).
+// At a base without the registry it is "" and pvcFacts adds nothing, so the m1125 fixture shape is unchanged there.
+const PVC_VERSION = /product: "pvc", version: "([^"]+)"/.exec(code("lib/did/contract.ts"))?.[1] ?? ""
+function pvcFacts(voiceId: string, ownerUserId: string): Record<string, unknown> {
+  if (!PVC_VERSION) return {}
+  return {
+    voice_owner_user_id: ownerUserId, allowed_uses: ["video_narration", "presentation_clips", "marketing_reels", "standalone_tts", "ai_isa_phone", "live_avatar_agent"],
+    expires_at: null, provider: "elevenlabs", provider_product: "pvc", challenge_kind: "provider_generated_challenge", challenge_version: PVC_VERSION,
+    provider_verification_status: "verified", provider_verified_voice_id: voiceId, clone_account: "voice_owner_own_account",
+    provider_response: { simulated: "SIMULATED provider verification stub (no provider was called)" },
+  }
+}
 
 // ═══ seams (installed BEFORE any product module loads) ════════════════════════════════════════════════════════════════
 const G = globalThis as any
@@ -165,10 +177,13 @@ function world(): MemClient {
     ],
     ai_video_projects: [{ id: "vp-1", brokerage_id: T1, agent_id: A1, status: "draft" }],
     // ROUND 2: the RECORDED consents (m1125). clone-revoked has none (its licence is gone anyway).
+    // WAVE 158 (158G, owner ruling — PROVIDER-EVIDENCE §6): a consent row with no provider facts is judged as the ElevenLabs
+    // INSTANT-clone attestation, which is HELD by default. The clone that SPEAKS in these scenarios therefore carries the
+    // permitted path's facts: an ElevenLabs PVC the owner created and verified in their own account (pvcFacts below).
     agent_voice_consents: [
-      { id: "vc-ada", brokerage_id: T1, agent_id: A1, elevenlabs_voice_id: "clone-ada", consent_version: "voice-consent-2026-11-30.pending", wording_status: "pending_owner_counsel_approval", consented_by_user_id: U1, source: "enrollment", revoked_at: null, revoked_by_user_id: null },
-      { id: "vc-ben", brokerage_id: T1, agent_id: A2, elevenlabs_voice_id: "clone-ben", consent_version: "voice-consent-2026-11-30.pending", wording_status: "pending_owner_counsel_approval", consented_by_user_id: U2, source: "enrollment", revoked_at: null, revoked_by_user_id: null },
-      { id: "vc-cal", brokerage_id: T2, agent_id: AB, elevenlabs_voice_id: "clone-cal", consent_version: "voice-consent-2026-11-30.pending", wording_status: "pending_owner_counsel_approval", consented_by_user_id: UB, source: "enrollment", revoked_at: null, revoked_by_user_id: null },
+      { id: "vc-ada", brokerage_id: T1, agent_id: A1, elevenlabs_voice_id: "clone-ada", consent_version: "voice-consent-2026-11-30.pending", wording_status: "pending_owner_counsel_approval", consented_by_user_id: U1, source: "enrollment", revoked_at: null, revoked_by_user_id: null, ...pvcFacts("clone-ada", U1) },
+      { id: "vc-ben", brokerage_id: T1, agent_id: A2, elevenlabs_voice_id: "clone-ben", consent_version: "voice-consent-2026-11-30.pending", wording_status: "pending_owner_counsel_approval", consented_by_user_id: U2, source: "enrollment", revoked_at: null, revoked_by_user_id: null, ...pvcFacts("clone-ben", U2) },
+      { id: "vc-cal", brokerage_id: T2, agent_id: AB, elevenlabs_voice_id: "clone-cal", consent_version: "voice-consent-2026-11-30.pending", wording_status: "pending_owner_counsel_approval", consented_by_user_id: UB, source: "enrollment", revoked_at: null, revoked_by_user_id: null, ...pvcFacts("clone-cal", UB) },
     ],
     contacts: [
       { id: C_ADA, contact_id: C_ADA, brokerage_id: T1, agent_id: A1, first_name: "Pat" },
@@ -410,10 +425,12 @@ async function main() {
   }
   {
     const db = reset()
-    db.tables.agent_voice_consents = db.tables.agent_voice_consents.filter((r) => r.elevenlabs_voice_id !== "clone-ada")
+    // Wave 158: the earlier consent is WITHDRAWN (not erased) — the provider's verification of this voice stays on record and
+    // a re-confirmation carries it forward (lib/did/voice-consent.ts recordVoiceConsent). No live row remains.
+    for (const c of db.tables.agent_voice_consents) if (c.elevenlabs_voice_id === "clone-ada") { c.revoked_at = "2026-11-01T00:00:00.000Z"; c.revoked_by_user_id = U1 }
     G.__G.write = { userId: U1, actorUserId: "u-support-staff", brokerageId: T1, agentId: A1 }
     const imp = await drive(() => twinActions.confirmMyVoiceConsent({ voiceId: "clone-ada", version: VERSION }))
-    check("CONFIRM NEG · a support session ACTING AS the agent cannot give their voice consent — refused, no row", imp.r?.ok === false && !db.tables.agent_voice_consents.some((r) => r.elevenlabs_voice_id === "clone-ada"), imp)
+    check("CONFIRM NEG · a support session ACTING AS the agent cannot give their voice consent — refused, no row", imp.r?.ok === false && !db.tables.agent_voice_consents.some((r) => r.elevenlabs_voice_id === "clone-ada" && !r.revoked_at), imp)
     G.__G.write = { userId: U1, actorUserId: U1, brokerageId: T1, agentId: A1 }
     const other = await drive(() => twinActions.confirmMyVoiceConsent({ voiceId: "clone-ben", version: VERSION }))
     check("CONFIRM NEG · an agent cannot consent for ANOTHER agent's clone", other.r?.ok === false && /isn't yours/.test(String(other.r?.error ?? "")), other)

@@ -65,6 +65,7 @@ export async function generateBriefAudio(params: {
     modelId,
     voiceSettings: { stability: 0.55, similarity_boost: 0.8, style: 0.15, use_speaker_boost: true },
     brokerageId: ctx.brokerageId,
+    voiceUse: "standalone_tts", speakerUserId: ctx.userId, // wave 158 (158G): the cloned-voice gate's use + speaker
   })
 
   if (!result.success || !result.audioBuffer) {

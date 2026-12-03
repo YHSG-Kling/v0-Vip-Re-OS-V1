@@ -60,6 +60,12 @@ export interface ReelVoiceover {
    * the mux then keeps its old behaviour rather than guessing a length.
    */
   durationSeconds?: number | null
+  /**
+   * Wave 158 (158G): set when the asked-for voice was a clone the cloned-voice gate refused (no live consent
+   * for this use, revoked, expired, wrong tenant, held provider path). The clip is then in the neutral stock
+   * voice, and this says so in words a viewer-facing surface can show — never passed off as the agent's voice.
+   */
+  neutralVoiceLabel?: string
 }
 
 /** The narration's length in seconds, from the alignment. Pure. */
@@ -101,10 +107,37 @@ export async function prepareReelVoiceover(
      * anything but English with a foreign accent.
      */
     languageCode?: string | null
+    /**
+     * Wave 158 (158G): what this narration is FOR, judged by the cloned-voice gate against the uses the voice's
+     * owner granted. Default: both reel uses (presentation clips AND marketing reels) — a caller that cannot say
+     * which must hold consent for both. Callers that know pass one.
+     */
+    voiceUse?: import("@/lib/did/contract").ClonedVoiceUse | readonly import("@/lib/did/contract").ClonedVoiceUse[]
   },
 ): Promise<ReelVoiceover | null> {
   const text = (p.narration ?? "").trim()
   if (!text || !p.voiceId) return null
+
+  // ── Wave 158 (158G): THE GATE RUNS BEFORE THE CACHE ───────────────────────
+  // At base a cached clip was replayed with no consent check at all: once the clone had narrated a script, a
+  // revoked, expired or never-granted consent still played it forever. Now the gate decides the voice FIRST.
+  // A refused clone is swapped for the neutral stock voice — the cache key is (voice, script), so the swap
+  // can never hit the clone's cached clip. Fails CLOSED: a gate that cannot run returns null (silent video).
+  const voiceUse = p.voiceUse ?? (["presentation_clips", "marketing_reels"] as const)
+  let voiceId: string = p.voiceId
+  let neutralVoiceLabel: string | undefined
+  try {
+    const { gateClonedVoice } = await import("@/lib/did/speech-route")
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    // direct: the clip is synthesized through OUR ElevenLabs key, where an unrecorded id could be any tenant's clone.
+    const gate = await gateClonedVoice(createServiceClient(), { voiceId: p.voiceId, tenantId: p.brokerageId, use: voiceUse, direct: true })
+    if (!gate.allowed) {
+      voiceId = gate.neutralVoiceId
+      neutralVoiceLabel = gate.neutralVoiceLabel
+    }
+  } catch {
+    return null
+  }
 
   const script = text.slice(0, MAX_SCRIPT_CHARS)
   // WAVE 57: the model is now resolved ONCE, up front — elevenLabsModelForLane
@@ -121,14 +154,15 @@ export async function prepareReelVoiceover(
   // alone) — an intentional one-time cache invalidation, since English
   // narration is switching model (monolingual_v1 → v3) in this same wave.
   const scriptForHash = `${model}::${p.languageCode && p.languageCode !== DEFAULT_LANGUAGE ? p.languageCode : DEFAULT_LANGUAGE}::${script}`
-  const scriptHash = computeNarrationKey(p.voiceId, scriptForHash)
+  const scriptHash = computeNarrationKey(voiceId, scriptForHash)
 
-  // ── Reuse before spend ────────────────────────────────────────────────────
-  const cached = await loadCachedNarration(p.brokerageId, p.voiceId, scriptHash)
+  // ── Reuse before spend (only AFTER the gate chose the voice — see above) ─────
+  const cached = await loadCachedNarration(p.brokerageId, voiceId, scriptHash)
   if (cached) {
     return {
       url: cached.url, alignment: cached.alignment, reused: true,
       durationSeconds: cached.durationSeconds ?? narrationDurationSeconds(cached.alignment),
+      ...(neutralVoiceLabel ? { neutralVoiceLabel } : {}),
     }
   }
 
@@ -161,7 +195,7 @@ export async function prepareReelVoiceover(
     if (stripNaturalPauseMarkup(pacedScript) !== script.replace(/\s+/g, " ").trim()) {
       console.error("[reel-voiceover] natural-pause pacing altered the script text; synthesizing the unpaced script instead")
     }
-    const stamped = await synthesizeSpeechWithTimestamps({ text: pacedScript, voiceId: p.voiceId, brokerageId: p.brokerageId, languageCode, modelId: model })
+    const stamped = await synthesizeSpeechWithTimestamps({ text: pacedScript, voiceId, brokerageId: p.brokerageId, languageCode, modelId: model, voiceUse, onCloneRefused: "hold" })
     if (stamped.success && stamped.audioBuffer) {
       audio = stamped.audioBuffer
       // CAPTION SAFETY (task item 2 — "never inside the caption text, prove
@@ -173,7 +207,7 @@ export async function prepareReelVoiceover(
       // characters.
       alignment = alignmentWithoutPauseMarkup(stamped.alignment as CharacterAlignment | null)
     } else {
-      const tts = await synthesizeSpeech({ text: pacedScript, voiceId: p.voiceId, brokerageId: p.brokerageId, languageCode, modelId: model })
+      const tts = await synthesizeSpeech({ text: pacedScript, voiceId, brokerageId: p.brokerageId, languageCode, modelId: model, voiceUse, onCloneRefused: "hold" })
       if (!tts.success || !tts.audioBuffer || tts.audioBuffer.length === 0) return null
       audio = tts.audioBuffer
       // No alignment on this path — the even-distribution caption fallback
@@ -198,11 +232,11 @@ export async function prepareReelVoiceover(
     // cache-write failure must not lose a clip we already paid for and hosted.
     const durationSeconds = narrationDurationSeconds(alignment)
     await storeCachedNarration({
-      brokerageId: p.brokerageId, voiceId: p.voiceId, scriptHash, script,
+      brokerageId: p.brokerageId, voiceId, scriptHash, script,
       audioUrl: url, alignment, renderKey: p.renderKey, durationSeconds,
     })
 
-    return { url, alignment, reused: false, durationSeconds }
+    return { url, alignment, reused: false, durationSeconds, ...(neutralVoiceLabel ? { neutralVoiceLabel } : {}) }
   } catch {
     return null
   }
