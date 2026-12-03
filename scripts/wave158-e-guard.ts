@@ -20,10 +20,14 @@
  *   §E  T11 — short notice: a compressed series only after the agent's recorded acknowledgement.
  *   §F  T12 — a decided meeting / signed, live, closed or cancelled listing receives no stale touch.
  *   §G  T13 — no false "video sent"; the receipt names the verified URL; the approval binds the exact revision; consent at send.
+ *   SECOND FOLLOW-UP: §D adds T10 POSITIVE/NEGATIVE (a sent touch is never re-sent; a cancelled booking's / opted-out seller's
+ *   touches are not re-planned), §G2 T13 POSITIVE/NEGATIVE (pending / failed / unreachable renders driven to the receipt), §L the
+ *   agent's seller-intake desk (issueSellerIntakeLink, the card's wiring and labels) and the seller's token door's ledger receipts.
  *
  * TIME: every date derives from the run (an hour-floored now). RED AT BASE: W158E_ROOT=<pre-wave tree>.
  */
 import { existsSync, readFileSync, statSync } from "node:fs"
+import { createHash } from "node:crypto"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { registerHooks } from "node:module"
@@ -50,6 +54,11 @@ const E1 = u("d", 1), E2 = u("d", 2), E_SOLD = u("d", 3), E_DEC = u("d", 4), E_O
 const L1 = u("1", 1), L_SOLD = u("1", 2), L_OK = u("1", 3)
 const P_SOLD = u("f", 1), P_DEC = u("f", 2), P_OK = u("f", 3), P_STALE = u("f", 4), P_RES = u("f", 5), P_SHORT = u("f", 6), P_ACK = u("f", 7), P_NARR = u("f", 8)
 const V_OK = u("9", 1), V_STALE = u("9", 2)
+// SECOND FOLLOW-UP — T10 (reschedule: sent / cancelled / opted out) and T13 (pending / failed / unreachable renders to the receipt).
+const C7 = u("c", 7), C8 = u("c", 8), C9 = u("c", 9), C10 = u("c", 10), C11 = u("c", 11), C12 = u("c", 12)
+const E_T10C = u("d", 9), E_T10O = u("d", 10), E_PEND = u("d", 11), E_FAIL = u("d", 12), E_UNR = u("d", 13), E_UNR2 = u("d", 14)
+const P_T10C = u("f", 9), P_T10O = u("f", 10), P_T10S = u("f", 11), P_PEND = u("f", 12), P_FAIL = u("f", 13), P_UNR = u("f", 14), P_UNR2 = u("f", 15)
+const V_PEND = u("9", 3), V_FAIL = u("9", 4), V_UNR = u("9", 5), V_UNR2 = u("9", 6)
 const CMA_A = u("3", 1), CMA_B = u("3", 2), SEC_CMA = u("4", 1)
 const VOICE = "el_voice_158e"
 
@@ -128,6 +137,15 @@ const VOICE_DOOR_STUBS: Record<string, string> = {
   "@/lib/kernel/agent-identity": "export async function resolveAgentId(){ return null }",
   "@/lib/workflow-orchestrator/chains/listing-appt-prep": "export async function fireListingAppointmentSetForBooking(_svc, p){ globalThis.__W158E.triggerCalls.push(p); return { status: 'started', runId: 'run-1' } }",
 }
+const HOME_VALUE_STUBS: Record<string, string> = {
+  "@/lib/platform/acting-context": "export async function decideClaimedTenant(){ return { ok: false } }",
+  "@/lib/kernel/emit": "export async function emitKernelEvent(){}",
+  "@/lib/contact-pipeline/contact-capture": "export async function captureContact(){ return { ok: false } }; export async function captureConsentedContact(){ return { ok: false } }; export function consentGrantsFromComponent(){ return [] }; export async function resolveConsentBrand(){ return null }",
+  "@/lib/campaigns/contact-sources": "export const CONTACT_SOURCE_HOME_VALUE = 'home_value'",
+  "@/lib/campaign-sequences/auto-enroll": "export async function autoEnrollContact(){}",
+  "@/lib/kernel/portal-value": "export async function pushPortalValueCard(){}",
+  "@/lib/home-value/report-email": "export function composeHomeValueReportEmail(){ return { subject: '', html: '', text: '' } }",
+}
 const dataUrl = (code: string) => `data:text/javascript,${encodeURIComponent(code)}`
 function aliasPath(rel: string): string | null {
   for (const c of [rel, `${rel}.ts`, `${rel}.tsx`, `${rel}/index.ts`]) { const p = join(ROOT, c); if (existsSync(p) && !statSync(p).isDirectory()) return p }
@@ -137,6 +155,10 @@ registerHooks({
   resolve(spec: string, ctx: any, next: any) {
     if (BY_SPEC[spec] !== undefined) return { url: dataUrl(BY_SPEC[spec]), shortCircuit: true }
     if (VOICE_DOOR_STUBS[spec] !== undefined && /seller-listing\/execution-engine|actions\/seller-cma/.test(String(ctx?.parentURL ?? ""))) return { url: dataUrl(VOICE_DOOR_STUBS[spec]), shortCircuit: true }
+    // SECOND FOLLOW-UP: the agent's intake desk (copilot actions — the session is U_AGENT) and the seller's public token door
+    // (home-value — its booking / capture imports are not on the intake path, so they are stubbed for that module only).
+    if (spec === "@/lib/supabase/server" && /actions\/(listing-appointment-copilot|home-value)/.test(String(ctx?.parentURL ?? ""))) return { url: dataUrl(VOICE_DOOR_STUBS[spec]), shortCircuit: true }
+    if (HOME_VALUE_STUBS[spec] !== undefined && /actions\/home-value/.test(String(ctx?.parentURL ?? ""))) return { url: dataUrl(HOME_VALUE_STUBS[spec]), shortCircuit: true }
     if (RELATIVE_STUBS[spec] !== undefined && String(ctx?.parentURL ?? "").includes("section-drip")) return { url: dataUrl(RELATIVE_STUBS[spec]), shortCircuit: true }
     const aliased = spec.startsWith("@/") ? aliasPath(spec.slice(2)) : null
     return aliased ? { url: pathToFileURL(aliased).href, shortCircuit: true } : next(spec, ctx)
@@ -170,7 +192,7 @@ function world(): MemClient {
     brokerages: [{ id: B1, name: "Harbour & Co." }, { id: B2, name: "Second Realty" }],
     users: [{ id: U_AGENT, brokerage_id: B1, user_type: "agent", first_name: "Dana", last_name: "Reyes", email: "dana@harbour.test" }],
     agents: [{ id: A1, user_id: U_AGENT, brokerage_id: B1 }],
-    contacts: [C1, C2, C3, C4, C5, C6].map((id, i) => ({ id, brokerage_id: B1, email: `seller${i + 1}@home.test`, email_opt_out: false, email_unsubscribed: false, opted_out_at: null, deleted_at: null, dnc_status: false, first_name: "Sam", last_name: "Seller" })),
+    contacts: [C1, C2, C3, C4, C5, C6, C7, C8, C9, C10, C11, C12].map((id, i) => ({ id, brokerage_id: B1, email: `seller${i + 1}@home.test`, email_opt_out: false, email_unsubscribed: false, opted_out_at: null, deleted_at: null, dnc_status: false, first_name: "Sam", last_name: "Seller" })),
     calendar_events: [
       ev(E1, C1), ev(E2, C1),
       ev(E_SOLD, C2, { entity_type: "listing", entity_id: L_SOLD }),
@@ -179,15 +201,24 @@ function world(): MemClient {
       ev(E_STALE, C5),
       ev(E_SHORT, C6, { metadata: {} }),
       ev(E_ACK, C6, { metadata: { lead_time_policy: { mode: "short_notice", full_programme_available: false, short_notice: { acknowledged_by_user_id: U_AGENT, initiated_by: "seller", reason: "seller travels next week", acknowledged_at: iso(-1) } } } }),
+      ev(E_T10C, C7), ev(E_T10O, C8), ev(E_PEND, C9), ev(E_FAIL, C10), ev(E_UNR, C11), ev(E_UNR2, C12),
     ],
     listings: [{ id: L1, brokerage_id: B1, status: "draft" }, { id: L_SOLD, brokerage_id: B1, status: "sold" }, { id: L_OK, brokerage_id: B1, status: "draft" }],
     listing_presentations: [
       pres(P_SOLD, C2, E_SOLD, 192), pres(P_DEC, C3, E_DEC, 192), pres(P_OK, C4, E_OK, 192), pres(P_STALE, C5, E_STALE, 192),
       pres(P_RES, C1, E1, 192), pres(P_SHORT, C6, E_SHORT, 48), pres(P_ACK, C6, E_ACK, 48), pres(P_NARR, C1, null, 192),
+      pres(P_T10C, C7, E_T10C, 192), pres(P_T10O, C8, E_T10O, 192), pres(P_T10S, C1, E1, 192),
+      pres(P_PEND, C9, E_PEND, 192), pres(P_FAIL, C10, E_FAIL, 192), pres(P_UNR, C11, E_UNR, 192), pres(P_UNR2, C12, E_UNR2, 192),
     ],
     ai_video_projects: [
       { id: V_OK, brokerage_id: B1, agent_id: A1, status: "completed", video_url: "https://bucket.test/approved-revision.mp4", thumbnail_url: "https://bucket.test/approved.jpg", compliance_status: "passed", approval_status: "approved", approved_at: iso(-5), completed_at: iso(-6), video_provider: "did", provider_voice_id: VOICE, provider_metadata: {} },
       { id: V_STALE, brokerage_id: B1, agent_id: A1, status: "completed", video_url: "https://bucket.test/RE-RENDERED-after-approval.mp4", thumbnail_url: null, compliance_status: "passed", approval_status: "approved", approved_at: iso(-6), completed_at: iso(-2), video_provider: "did", provider_voice_id: VOICE, provider_metadata: {} },
+      // T13 (second follow-up): approved, current revisions that are NOT playable by the seller — still rendering, failed, or
+      // finished at an address no inbox can open. Each carries a marker in its URL so the e-mail can be searched for it.
+      { id: V_PEND, brokerage_id: B1, agent_id: A1, status: "generating", video_url: "https://bucket.test/PENDING-partial.mp4", thumbnail_url: null, compliance_status: "passed", approval_status: "approved", approved_at: iso(-5), completed_at: null, video_provider: "did", provider_voice_id: VOICE, provider_metadata: {} },
+      { id: V_FAIL, brokerage_id: B1, agent_id: A1, status: "failed", video_url: "https://bucket.test/FAILED-render.mp4", thumbnail_url: null, compliance_status: "passed", approval_status: "approved", approved_at: iso(-5), completed_at: iso(-6), video_provider: "did", provider_voice_id: VOICE, provider_metadata: {} },
+      { id: V_UNR, brokerage_id: B1, agent_id: A1, status: "completed", video_url: "file:///var/render/UNREACHABLE-local.mp4", thumbnail_url: null, compliance_status: "passed", approval_status: "approved", approved_at: iso(-5), completed_at: iso(-6), video_provider: "did", provider_voice_id: VOICE, provider_metadata: {} },
+      { id: V_UNR2, brokerage_id: B1, agent_id: A1, status: "completed", video_url: "https://10.0.0.7/UNREACHABLE-private.mp4", thumbnail_url: null, compliance_status: "passed", approval_status: "approved", approved_at: iso(-5), completed_at: iso(-6), video_provider: "did", provider_voice_id: VOICE, provider_metadata: {} },
     ],
     agent_voice_profiles: [{ agent_id: A1, elevenlabs_voice_id: VOICE }],
     agent_voice_consents: [],
@@ -203,6 +234,7 @@ function world(): MemClient {
     seller_intakes: [], property_upgrades: [{ id: u("2", 1), brokerage_id: B1, listing_id: L1, upgrade_description: "New roof", estimated_cost: 18000, status: "completed", created_at: iso(-4000) },
       // ANOTHER tenant's row on the same listing id — the old direct reads (keyed by listing_id alone) would have shown it.
       { id: u("2", 2), brokerage_id: B2, listing_id: L1, upgrade_description: "Foreign deck", estimated_cost: 9000, status: "completed", created_at: iso(-3000) }],
+    valuation_requests: [], home_value_estimates: [],
     presentation_sections: [], marketing_agent_actions: [], tasks: [], notifications: [], messages: [], email_tracking: [], agent_action_ledger: [], brokerage_settings: [],
   }, { uuidIds: true })
 }
@@ -250,6 +282,7 @@ async function main() {
     const v = SU.validateSellerIntakeAnswers({ brokerage_id: B2, payee: "x", upgrades: [{ what: "Kitchen counters", when: "2021", cost: 12000 }], preferred_timing: "3-6_months" }, { now: NOW })
     check("T07 — a body cannot smuggle a tenant or payee: unknown keys are dropped and named", v.ok && v.dropped.includes("brokerage_id") && v.dropped.includes("payee") && !("brokerage_id" in v.answers) && Array.isArray(v.answers.upgrades), v)
     const token = o1.r?.sellerToken as string
+    G.__W158E.firstToken = token
     const w1 = await drive(() => SU.recordSellerIntakeAnswers(svc(), { target: { sellerToken: token }, speaker: "agent", speakerUserId: U_AGENT, door: "seller_self_booking", answers: { upgrades: [{ what: "Kitchen counters", when: "2021", cost: 40000 }, { what: "New roof", when: "2019" }], preferred_timing: "3-6_months", home_strengths: "The big back yard and morning light" }, now: at(2) }))
     const row = () => T("seller_intakes").find((r) => r.id === mine[0].id)!
     check("T07 — a write through the seller's link is ALWAYS the seller's, whatever the caller claims (provenance: who, door, when)",
@@ -371,6 +404,47 @@ async function main() {
     const after = secs()
     check("T10 — the sent touch keeps its row, date and receipt exactly; the six unsent touches move onto the new runway",
       rp.r?.ok === true && rp.r.replanned === 6 && after[0].status === "delivered" && after[0].scheduled_for === before[0] && after[0].body?.email_delivery?.message_id === "sg-keep" && after.slice(1).every((s, i) => s.scheduled_for !== before[i + 1]), rp.r ?? rp.threw)
+
+    // ── SECOND FOLLOW-UP: T10 driven through the send side ──────────────────────────────────────────────────────────────
+    // (1) a touch already SENT is never sent again — the classic sent row (status delivered) AND a row whose receipt says it was
+    //     sent while its status still reads 'scheduled' (a status write that did not land). Re-planned, then every row of the
+    //     programme is made due and one tick runs: neither sent row may reach the seller again; the unsent rows may.
+    await drive(() => drip.materializePresentationSections(P_T10S, svc()))
+    const sS = () => T("presentation_sections").filter((s) => s.presentation_id === P_T10S).sort((a, b) => a.section_order - b.section_order)
+    const [s0, s1] = sS()
+    if (s0) Object.assign(s0, { status: "delivered", delivered_at: iso(-30), body: { ...s0.body, email_delivery: { ok: true, message_id: "sg-sent-0", attempted_at: iso(-30) } } })
+    if (s1) Object.assign(s1, { body: { ...s1.body, email_delivery: { ok: true, message_id: "sg-sent-1", attempted_at: iso(-20) } } })
+    const rpS = await drive(() => drip.replanOutstandingSections(P_T10S, iso(10 * 24), svc(), { now: NOW }))
+    const s1After = sS()[1]
+    T("listing_presentations").find((p) => p.id === P_T10S)!.delivery_approved_at = iso(-1)
+    for (const s of sS()) s.scheduled_for = iso(-1)
+    const sendsBefore = G.__W158E.sends.length
+    const tS = await drive(() => drip.deliverDueSections({ now: NOW, decide: deliverAll }, svc()))
+    const tSends = G.__W158E.sends.slice(sendsBefore).filter((m: Row) => m.metadata?.presentation_id === P_T10S)
+    const resent = tSends.filter((m: Row) => m.metadata?.section_key === s0?.section_key || m.metadata?.section_key === s1?.section_key)
+    check("T10 NEGATIVE (red at base) — on a reschedule a touch already SENT is never sent again: neither the delivered touch nor the touch whose receipt says sent (status still 'scheduled') is re-planned or re-sent",
+      !!s0 && !!s1 && rpS.r?.ok === true && resent.length === 0 && s1After?.body?.email_delivery?.message_id === "sg-sent-1", { resent: resent.map((m: Row) => m.metadata?.section_key), rp: rpS.r ?? rpS.threw, tick: tS.r ?? tS.threw })
+    check("T10 POSITIVE — the same tick DOES send the programme's unsent touches (the rule is not a blanket stop; the finder sees a send)",
+      tSends.length >= 1 && tSends.every((m: Row) => m.metadata?.section_key !== s0?.section_key && m.metadata?.section_key !== s1?.section_key), tSends.map((m: Row) => m.metadata?.section_key))
+    check("[control] the re-send finder sees a re-send: a sends list carrying the sent touch's key is flagged",
+      [{ metadata: { presentation_id: P_T10S, section_key: s0?.section_key } }].filter((m: Row) => m.metadata?.section_key === s0?.section_key).length === 1)
+
+    // (2) a CANCELLED appointment's and (3) an OPTED-OUT seller's touches are not re-planned (withdrawn, said, the date not moved).
+    await drive(() => drip.materializePresentationSections(P_T10C, svc()))
+    await drive(() => drip.materializePresentationSections(P_T10O, svc()))
+    T("calendar_events").find((e) => e.id === E_T10C)!.status = "cancelled"
+    T("contacts").find((c) => c.id === C8)!.email_opt_out = true
+    const apptBefore = (p: string) => T("listing_presentations").find((x) => x.id === p)?.appointment_at
+    const aC = apptBefore(P_T10C), aO = apptBefore(P_T10O)
+    const rC = await drive(() => drip.replanOutstandingSections(P_T10C, iso(10 * 24), svc(), { now: NOW }))
+    const rO = await drive(() => drip.replanOutstandingSections(P_T10O, iso(10 * 24), svc(), { now: NOW }))
+    const rowsOf = (p: string) => T("presentation_sections").filter((s) => s.presentation_id === p)
+    check("T10 NEGATIVE (red at base) — a CANCELLED appointment's touches are not re-planned: nothing re-planned, nothing left scheduled, each withdrawn with the reason, the date not moved",
+      rC.r?.ok === true && rC.r.replanned === 0 && rC.r.stopped === "appointment_cancelled" && rowsOf(P_T10C).length === 7 && rowsOf(P_T10C).every((s) => s.status === "pending" && s.body?.plan?.state === "withdrawn_cancelled" && s.body?.plan?.reason === "appointment_cancelled") && apptBefore(P_T10C) === aC, rC.r ?? rC.threw)
+    check("T10 NEGATIVE (red at base) — an OPTED-OUT seller's touches are not re-planned: nothing re-planned, nothing left scheduled, each withdrawn with the reason",
+      rO.r?.ok === true && rO.r.replanned === 0 && rO.r.stopped === "contact_opted_out" && rowsOf(P_T10O).length === 7 && rowsOf(P_T10O).every((s) => s.status === "pending" && s.body?.plan?.reason === "contact_opted_out") && apptBefore(P_T10O) === aO, rO.r ?? rO.threw)
+    check("T10 POSITIVE — a live booking with a consenting seller IS re-planned (the stop needs positive evidence; same function, same tick of time)",
+      rp.r?.ok === true && rp.r.replanned === 6 && !rp.r.stopped)
     } catch (e) { check("§D ran to the end without throwing", false, (e as Error).message) }
   }
 
@@ -452,6 +526,45 @@ async function main() {
       (dsrc.match(/decideArtifactRelease\(\{[^}]*revisionCurrent[^}]*consentAtSend/g) ?? []).length === 2 && !/from "@\/lib\/did|import\("@\/lib\/did/.test(dsrc))
     } catch (e) { check("§G policy ran to the end without throwing", false, (e as Error).message) }
   } else check("T13 — presell-policy loads", false)
+
+  // ═══ §G2 — T13 (SECOND FOLLOW-UP): pending / failed / unreachable renders driven to the touch RECEIPT ═════════════════════
+  section("§G2 · T13 — a render that is still pending, failed, or finished at an address no inbox can open never reads \"video sent\" on the receipt")
+  if (drip) {
+    try {
+    const CASES: Array<{ p: string; c: number; v: string; marker: string; what: string }> = [
+      { p: P_PEND, c: 9, v: V_PEND, marker: "PENDING-partial", what: "a render still PENDING (past its bounded wait)" },
+      { p: P_FAIL, c: 10, v: V_FAIL, marker: "FAILED-render", what: "a FAILED render" },
+      { p: P_UNR, c: 11, v: V_UNR, marker: "UNREACHABLE-local", what: "a finished render at an UNREACHABLE address (file:)" },
+      { p: P_UNR2, c: 12, v: V_UNR2, marker: "UNREACHABLE-private", what: "a finished render at an UNREACHABLE address (a private host)" },
+    ]
+    for (const k of CASES) await drive(() => drip.materializePresentationSections(k.p, svc()))
+    for (const k of CASES) T("listing_presentations").find((p) => p.id === k.p)!.delivery_approved_at = iso(-1)
+    // One due touch per presentation, due long enough ago that a pending render's bounded wait has passed (the touch is decided now).
+    for (const sRow of T("presentation_sections")) if (CASES.some((k) => k.p === sRow.presentation_id)) sRow.scheduled_for = sRow.section_order === 0 ? iso(-5) : iso(500)
+    const introOf = (p: string) => T("presentation_sections").find((s) => s.presentation_id === p && s.section_order === 0)!
+    for (const k of CASES) introOf(k.p).body = { ...introOf(k.p).body, chapter_video: { ai_video_project_id: k.v, chapter_index: 0, chapter_title: "Meet Dana" } }
+    const before13 = G.__W158E.sends.length
+    const t13 = await drive(() => drip.deliverDueSections({ now: NOW, decide: deliverAll }, svc()))
+    const sent13 = G.__W158E.sends.slice(before13)
+    for (const k of CASES) {
+      const mail = sent13.filter((m: Row) => m.to === `seller${k.c}@home.test`)
+      const rec = introOf(k.p).body?.email_delivery
+      const body = `${mail[0]?.html ?? ""}\n${mail[0]?.text ?? ""}`
+      check(`T13 NEGATIVE (${k.what}) — driven to the receipt: the touch went, and the receipt does NOT say a video was sent (no reel_sent, not verified playable, no URL) and the e-mail carries no link to it`,
+        mail.length === 1 && rec?.ok === true && !!rec?.video && rec.video.state !== "reel_sent" && rec.video.verified_playable !== true && !rec.video.url && rec.reel === "none" && !body.includes(k.marker), { rec, sends: mail.length, tick: t13.r ?? t13.threw })
+    }
+    const okRec2 = T("presentation_sections").find((s) => s.presentation_id === P_OK && s.section_order === 0)?.body?.email_delivery?.video
+    check("T13 POSITIVE — the approved, current, reachable revision IS sent and claimed: reel_sent, verified playable, the exact URL (same drip, same receipt writer)",
+      okRec2?.state === "reel_sent" && okRec2?.verified_playable === true && okRec2?.url === "https://bucket.test/approved-revision.mp4", okRec2)
+    if (fn(drip, "touchVideoUnreachableReason")) {
+      const why = drip.touchVideoUnreachableReason
+      const isRef = (v: string) => v.startsWith("docref://")
+      check("T13 POSITIVE [control] — the address rule passes what an inbox CAN open (public https, a private stored reference granted a door at send) and names what it cannot",
+        why("https://bucket.test/approved-revision.mp4", isRef) === null && why("docref://personal-videos/a/b.mp4", isRef) === null
+          && ["", "   ", "file:///x.mp4", "videos/x.mp4", "s3://b/x.mp4", "https://localhost/x.mp4", "https://127.0.0.1/x.mp4", "https://192.168.1.4/x.mp4", "https://10.0.0.7/x.mp4", "https://render.internal/x.mp4", "https://cdn/x.mp4"].every((u2) => typeof why(u2, isRef) === "string"))
+    } else check("T13 NEGATIVE — the touch's address rule exists (touchVideoUnreachableReason; absent at base)", false)
+    } catch (e) { check("§G2 ran to the end without throwing", false, (e as Error).message) }
+  } else check("T13 NEGATIVE — section-drip loads", false)
 
   // ═══ §I — FOLLOW-UP 2: THE VOICE-COMMAND DOOR ════════════════════════════════════════════════════════════════════════
   section("§I · FOLLOW-UP 2 — the voice-command booking door reaches THE one trigger (a real booking row, origin voice_command), no second trigger")
@@ -592,6 +705,71 @@ async function main() {
     } catch (e) { check("§H ran to the end without throwing", false, (e as Error).message) }
   }
 
+  // ═══ §L — SECOND FOLLOW-UP: the agent's intake desk (the four unwired exports) and the seller's token door's evidence ═══════
+  section("§L · SECOND FOLLOW-UP — the agent's seller-intake card is wired; a fresh link is gated, ledgered and refused honestly; the seller's own writes leave evidence")
+  const panel = src("app/components/features/listing-appointment/listing-appt-copilot-panel.tsx")
+  const copilot = src("app/actions/listing-appointment-copilot.ts")
+  check("ITEM 1 (red at base) — the copilot panel renders the seller-intake card and the card calls all three desk actions (stripped source)",
+    /<SellerIntakeDeskCard\b/.test(panel) && ["getSellerIntakeForAppointment(", "editSellerIntakeAnswers(", "issueSellerIntakeLink("].every((k) => panel.includes(k)) && /export async function issueSellerIntakeLink\b/.test(copilot) && /rotateSellerIntakeLink\(/.test(copilot))
+  check("ITEM 1 — every state says what happened (loading / refused / nothing asked yet), and an answer not the seller's own is labelled as entered by the team",
+    /Loading the seller/.test(panel) && /setState\("refused"\)/.test(panel) && /No questions have been sent to this seller yet/.test(panel) && /Entered by your team — not the seller's own words/.test(panel) && /Seller's own answer/.test(panel))
+  check("[control] the wiring scan is not blind — a component that never calls the desk is seen as such", !src("app/components/home-value/ListingAppointmentCard.tsx").includes("issueSellerIntakeLink("))
+  const seller = src("lib/cma/seller-upgrades.ts")
+  check("ITEM 1 — loadSellerStatedUpgrades is gone as code (a tombstone names its survivor) and its refusal-logging is on the survivor (stripped source)",
+    seller.length > 0 && !/function loadSellerStatedUpgrades\b/.test(seller) && /TOMBSTONE[\s\S]{0,400}loadSellerStatedUpgrades/.test(readFileSync(join(ROOT, "lib/cma/seller-upgrades.ts"), "utf8")) &&/for \(const u of sellerFacts\.unreadable\)/.test(chain))
+  const cp = await tryLoad("app/actions/listing-appointment-copilot.ts")
+  const SUx = SU
+  if (!cp || !fn(cp, "issueSellerIntakeLink") || !SUx || !fn(SUx, "sellerIntakeScopeForToken")) check("ITEM 1/2 — the desk link action and the token scope exist (absent at base)", false)
+  else {
+    try {
+    const intakeRow = () => T("seller_intakes").find((r) => r.brokerage_id === B1 && r.contact_id === C1)
+    const hashBefore = intakeRow()?.seller_token_hash
+    const ledger = () => T("agent_action_ledger")
+    const lBefore = ledger().length
+    const noPage = await drive(() => cp.issueSellerIntakeLink({ appointmentId: E1 }))
+    check("ITEM 1 NEGATIVE — no home-value page for the seller: NO link is made, the old link is untouched, nothing is ledgered, and the agent is told why in plain words",
+      noPage.r?.success === false && /no home-value page/.test(String(noPage.r?.error)) && intakeRow()?.seller_token_hash === hashBefore && ledger().length === lBefore, noPage.r ?? noPage.threw)
+    const outside = await drive(() => cp.issueSellerIntakeLink({ appointmentId: u("d", 99) }))
+    check("ITEM 1 NEGATIVE — an appointment outside the session's brokerage is refused before anything is read or rotated", outside.r?.success === false && /not in your brokerage/.test(String(outside.r?.error)) && intakeRow()?.seller_token_hash === hashBefore, outside.r)
+    const VR = u("6", 1)
+    T("valuation_requests").push({ id: VR, brokerage_id: B1, contact_id: C1, created_at: iso(-48) })
+    T("home_value_estimates").push({ id: u("6", 2), valuation_request_id: VR })
+    const issued = await drive(() => cp.issueSellerIntakeLink({ appointmentId: E1 }))
+    const link = String(issued.r?.link ?? "")
+    const token = decodeURIComponent((/[?&]intake=([^#&]+)/.exec(link) ?? [])[1] ?? "")
+    const rotateRow = ledger().slice(lBefore).find((x) => x.action === "listing.seller_intake.rotate_link")
+    check("ITEM 1 POSITIVE — a fresh link opens on the seller's own home-value page; only the NEW token's hash is stored; the rotation is ledgered to the agent",
+      issued.r?.success === true && link.includes(`/home-value/result/${VR}?intake=`) && token.length >= 20 && intakeRow()?.seller_token_hash === createHash("sha256").update(token).digest("hex") && intakeRow()?.seller_token_hash !== hashBefore
+        && rotateRow?.actor_type === "user" && rotateRow?.actor_user_id === U_AGENT && rotateRow?.brokerage_id === B1 && rotateRow?.subject_id === intakeRow()?.id, { r: issued.r ?? issued.threw, rotateRow })
+    const edit = await drive(() => cp.editSellerIntakeAnswers({ appointmentId: E1, answers: { biggest_worry: "the move date" } }))
+    const read = await drive(() => cp.getSellerIntakeForAppointment({ appointmentId: E1 }))
+    check("ITEM 1 — an answer the agent records is stored and shown as the AGENT's (never the seller's own words)",
+      edit.r?.success === true && intakeRow()?.answers?.biggest_worry?.said_by === "agent" && /agent/.test(String(read.r?.intake?.sources?.biggest_worry ?? "")) && !/^the seller/i.test(String(read.r?.intake?.sources?.biggest_worry ?? "")), { edit: edit.r ?? edit.threw, src: read.r?.intake?.sources })
+
+    // ITEM 2 — the seller's own token writes leave evidence (LAW 5), through the existing ledger seam.
+    const hv = await tryLoad("app/actions/home-value.ts")
+    if (!hv || !fn(hv, "submitSellerIntakeAnswers")) check("ITEM 2 — the seller's token door loads", false)
+    else {
+      const l0 = ledger().length
+      const sub = await drive(() => hv.submitSellerIntakeAnswers(token, { home_strengths: "The light in the kitchen", brokerage_id: B2 }))
+      const subRow = ledger().slice(l0).find((x) => x.action === "listing.seller_intake.seller_answer")
+      check("ITEM 2 POSITIVE (red at base) — the seller's answer leaves ONE receipt: who (the token holder: system actor, anonymous public door, no invented user), what (the keys offered and recorded), when, on the tenant the TOKEN proved",
+        sub.r?.success === true && !!subRow && subRow.actor_type === "system" && !subRow.actor_user_id && subRow.brokerage_id === B1 && subRow.subject_id === intakeRow()?.id && subRow.status === "executed"
+          && /home_strengths/.test(String(subRow.outcome)) && Array.isArray(subRow.detail?.keys_offered) && subRow.detail.keys_offered.includes("home_strengths") && subRow.system_source === "seller_intake_link" && !!(subRow.created_at ?? subRow.settled_at ?? subRow.updated_at), { outcome: subRow?.outcome, keys: subRow?.detail?.keys_offered, src: subRow?.system_source, when: [subRow?.created_at, subRow?.settled_at, subRow?.updated_at] })
+      check("ITEM 2 — the receipt names KEYS, never the seller's words (those stay on the intake row with their own provenance)", !!subRow && !JSON.stringify(subRow).includes("light in the kitchen"))
+      const l1 = ledger().length
+      const def = await drive(() => hv.deferSellerIntakeAnswers(token))
+      check("ITEM 2 POSITIVE (red at base) — \"I'll send this later\" leaves its receipt too (system actor, the token's tenant)",
+        def.r?.success === true && ledger().slice(l1).some((x) => x.action === "listing.seller_intake.seller_defer" && x.actor_type === "system" && x.brokerage_id === B1 && x.status === "executed"), { def: def.r ?? def.threw, rows: ledger().slice(l1).map((x) => x.action) })
+      const l2 = ledger().length
+      const bad = await drive(() => hv.submitSellerIntakeAnswers("Z".repeat(32), { home_strengths: "x" }))
+      const stale = await drive(() => hv.deferSellerIntakeAnswers(String(G.__W158E.firstToken ?? "Y".repeat(32))))
+      check("ITEM 2 NEGATIVE — a wrong token, and the seller's FIRST token after the agent rotated it, are refused neutrally and write NO receipt on anyone's tenant",
+        bad.r?.success === false && stale.r?.success === false && /no longer active/.test(String(bad.r?.error)) && ledger().length === l2, { bad: bad.r, stale: stale.r })
+    }
+    } catch (e) { check("§L ran to the end without throwing", false, (e as Error).message) }
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`)
   console.log(failed === 0 ? "WAVE158_E_PASS" : "WAVE158_E_FAIL")
   if (fails.length) console.log(`FAILED:\n  - ${fails.join("\n  - ")}`)
@@ -615,6 +793,15 @@ BLIND SPOTS
   · The fair-housing screen is a PHRASE matcher (lib/compliance-rules/fair-housing-patterns.ts), not an intent classifier: §K proves
     each Fair Housing Act class with positive and negative examples, but a paraphrase none of its patterns names still passes. Age
     alone is not an FHA class; 55+ wording is judged by lib/compliance/fair-housing-older-persons.ts, not here.
+  · §G2 "unreachable" is judged by the ADDRESS's shape (touchVideoUnreachableReason: scheme, loopback / private / link-local /
+    single-label hosts), not by a network probe: a public-looking https address that answers 404 is not seen. "verified_playable"
+    on the receipt means the resolver's verdict (a finished render with an output) plus that address rule — never a fetch.
+  · §D's "status still 'scheduled' with a sent receipt" row is planted: no writer in the tree was found that leaves a row so; the
+    rule is defence in depth on both the re-planner and the send side.
+  · §L drives the copilot desk with the session stubbed to the booking's agent (RLS not exercised) and home-value.ts with its
+    booking / capture / e-mail imports stubbed (only the intake path runs). The in-memory ledger does not stamp created_at (the
+    live column defaults it); the receipt's "when" is read from the settle stamp here. The card itself is judged by stripped
+    source, not rendered.
 `)
   process.exit(failed === 0 ? 0 : 1)
 }

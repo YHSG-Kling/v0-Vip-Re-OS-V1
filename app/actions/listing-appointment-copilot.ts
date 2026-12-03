@@ -677,6 +677,49 @@ export async function editSellerIntakeAnswers(params: { appointmentId: string; a
   return res as { success: boolean; error?: string; recorded?: string[]; dropped?: string[] }
 }
 
+/**
+ * A FRESH LINK FOR THE SELLER (wave 158, lane 158E second follow-up). Rotates the intake's bearer token
+ * (lib/cma/seller-upgrades.ts rotateSellerIntakeLink — the old link stops working at once) and returns the link that opens the
+ * questions on the seller's own home-value page (app/home-value/result/[requestId]?intake=…, the page the seller already has).
+ * Gate first (the booking's agent or a tenant admin, tenant from the SESSION), then the service client; ledgered. A seller with
+ * no home-value page has nowhere the link could open, so NOTHING is rotated and the agent is told so (the old link keeps
+ * working; the agent can record the answers here instead).
+ */
+export async function issueSellerIntakeLink(params: { appointmentId: string }): Promise<{ success: boolean; error?: string; link?: string }> {
+  const g = await gateIntakeDesk(params?.appointmentId)
+  if (!g.ok) return { success: false, error: g.error }
+  if (!g.contactId) return { success: false, error: "This appointment has no seller on file." }
+  const I = await import("@/lib/cma/seller-upgrades")
+  const r = await I.readSellerIntake(g.svc, { brokerageId: g.brokerageId, contactId: g.contactId })
+  if (!r.ok) return { success: false, error: "The seller's questions could not be read right now." }
+  if (!r.intake) return { success: false, error: "No intake has been opened for this seller yet." }
+  const { data: vr, error: vrErr } = await g.svc.from("valuation_requests").select("id")
+    .eq("brokerage_id", g.brokerageId).eq("contact_id", g.contactId).order("created_at", { ascending: false }).limit(5)
+  if (vrErr) return { success: false, error: "The seller's home-value page could not be found right now." }
+  const ids = ((vr ?? []) as Array<{ id: string }>).map((x) => x.id)
+  let requestId: string | null = null
+  if (ids.length) {
+    const { data: est, error: estErr } = await g.svc.from("home_value_estimates").select("valuation_request_id").in("valuation_request_id", ids)
+    if (estErr) return { success: false, error: "The seller's home-value page could not be found right now." }
+    const withPage = new Set(((est ?? []) as Array<{ valuation_request_id: string }>).map((x) => x.valuation_request_id))
+    requestId = ids.find((id) => withPage.has(id)) ?? null
+  }
+  if (!requestId) return { success: false, error: "This seller has no home-value page for the link to open on, so no new link was made. Ask the questions at your meeting, or record their answers here." }
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  const now = new Date()
+  const intakeId = r.intake.id
+  const res = await ledgerSessionAction(
+    { brokerageId: g.brokerageId, action: "listing.seller_intake.rotate_link", actor: { type: "user", userId: g.userId }, subject: { type: "seller_intake", id: intakeId }, cycle: now.toISOString(), riskClass: "LOW_RISK_WRITE", systemSource: "listing_appointment_desk" },
+    async () => {
+      const rot = await I.rotateSellerIntakeLink(g.svc, { brokerageId: g.brokerageId, intakeId })
+      if (!rot.ok) return { success: false, error: rot.reason }
+      const { siteUrl } = await import("@/lib/platform/site-url")
+      return { success: true, link: `${siteUrl()}/home-value/result/${requestId}?intake=${encodeURIComponent(rot.sellerToken)}#listing-appointment` }
+    },
+  )
+  return res as { success: boolean; error?: string; link?: string }
+}
+
 // ─── Action: mark prep ready ────────────────────────────────────────────────
 // When all steps are done the agent flips the workflow_run to 'completed'
 // (acknowledging they've reviewed everything). Status update is the agent's

@@ -57,6 +57,9 @@ interface Props {
   propertyAddress: string
   /** The HOMEOWNER's name — it is stamped on the appointment and told to the agent. */
   contactName: string
+  /** WAVE 158 (158E second follow-up): a fresh intake link the agent sent (?intake=… on this page). The seller answers here; the
+   *  token is checked on the server (getSellerIntakeForm) — a wrong, rotated or closed one gets the neutral "no longer active". */
+  intakeToken?: string | null
 }
 
 export function ListingAppointmentCard({
@@ -64,6 +67,7 @@ export function ListingAppointmentCard({
   contactId,
   propertyAddress,
   contactName,
+  intakeToken: linkedIntakeToken = null,
 }: Props) {
   const [agents, setAgents] = useState<AgentOption[]>([])
   const [loading, setLoading] = useState(true)
@@ -117,6 +121,18 @@ export function ListingAppointmentCard({
       setError(res.error ?? "Booking failed. Please try another time.")
       setSelectedSlot(null)
     }
+  }
+
+  // The seller came back through the fresh link their agent sent: the appointment is already booked, so the card is the questions.
+  if (linkedIntakeToken && !confirmed) {
+    return (
+      <Card id="listing-appointment" className="border-indigo-200 bg-indigo-50">
+        <CardContent className="py-8 flex flex-col items-center gap-3 text-center">
+          <h3 className="text-lg font-semibold text-indigo-900">A few questions before your meeting</h3>
+          <SellerIntakeSteps token={linkedIntakeToken} agentFirstName="Your agent" />
+        </CardContent>
+      </Card>
+    )
   }
 
   if (confirmed) {

@@ -168,7 +168,7 @@ export const CAPTURE_SURFACES: readonly CaptureSurfaceRow[] = [
     noticeLink: "the booking that opened the intake ran through the home_value / showing C15 door (ConsentBoxes → /privacy/request#notice); the intake screen itself carries no link of its own",
     consentControls: "not a consent: voluntary answers on a tokenized seller link; the contact consent was taken at the booking door (C15 home_value)",
     versionLocaleTenant: "seller_intakes row pinned to the booking's tenant; answers carry provenance (seller vs agent edit, history); en-US",
-    optOut: "the seller may defer or skip every question; contact opt-outs as on the booking door", evidence: "seller_intakes (m1241, lane 158E): who answered, when, the door that opened it; agent edits ledgered listing.seller_intake.edit",
+    optOut: "the seller may defer or skip every question; contact opt-outs as on the booking door", evidence: "seller_intakes (m1241, lane 158E): who answered, when, the door that opened it; agent edits ledgered listing.seller_intake.edit; the seller's own token writes ledgered listing.seller_intake.seller_answer / seller_defer (158E second follow-up); a fresh link ledgered listing.seller_intake.rotate_link",
     retention: RETENTION_DSAR, dncTcpa: "no outbound send happens from the intake itself", manager: "listing_concierge",
     gaps: ["notice at collection: the intake screen does not itself link the privacy notice or say why each answer is asked (the draft notice_at_collection is held)"] },
   { key: "showing_request", label: "Public listing showing requests", category: "appointment",

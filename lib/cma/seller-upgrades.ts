@@ -330,6 +330,17 @@ export async function sellerIntakeFormForToken(svc: IntakeDb, token: string): Pr
   return { ok: true, questions: SELLER_INTAKE_QUESTIONS.map((q) => ({ ...q })), answered: Object.keys(t.row.answers ?? {}) }
 }
 
+/**
+ * WAVE 158 (158E second follow-up, LAW 5): the tenant + intake a seller's bearer token PROVES — so the public door can open its
+ * ledger receipt on the tenant the row resolves to (never one from the request) BEFORE the write runs. Same neutral refusal as
+ * every other token read.
+ */
+export async function sellerIntakeScopeForToken(svc: IntakeDb, token: string): Promise<{ ok: true; intakeId: string; brokerageId: string; status: string } | { ok: false; reason: string }> {
+  const t = await resolveIntakeTarget(svc, { sellerToken: token })
+  if (!t.ok) return t
+  return { ok: true, intakeId: t.row.id, brokerageId: t.row.brokerage_id, status: t.row.status }
+}
+
 function intakeStatusFor(answers: StoredAnswers): "partial" | "complete" {
   return SELLER_INTAKE_QUESTIONS.every((q) => answers[q.key] !== undefined) ? "complete" : "partial"
 }
@@ -378,6 +389,8 @@ export async function deferSellerIntake(svc: IntakeDb, p: { target: IntakeTarget
   const up = await svc.from("seller_intakes").update({ status: answered ? t.row.status : "deferred", deferred_at: at, updated_at: at })
     .eq("id", t.row.id).eq("brokerage_id", t.row.brokerage_id).select("id")
   if (up.error) return { ok: false, reason: `That wasn't saved (${up.error.message}).` }
+  // A DELETE/UPDATE that matches nothing also resolves (CLAUDE.md §3) — count it, or a receipt says "deferred" for nothing.
+  if (!Array.isArray(up.data) || up.data.length !== 1) return { ok: false, reason: "That wasn't saved. Please try again." }
   return { ok: true, intakeId: t.row.id }
 }
 
@@ -467,12 +480,11 @@ export async function readSellerIntakeFacts(p: { brokerageId: string; listingId?
   return { answers, intakeStatus, upgrades, upgradesBasis, unreadable }
 }
 
-/** The CMA engine's upgrade list (SellerUpgrade[]) through the one read. */
-export async function loadSellerStatedUpgrades(p: { brokerageId: string; listingId?: string | null; contactId?: string | null }, svc?: IntakeDb): Promise<SellerUpgrade[]> {
-  const f = await readSellerIntakeFacts(p, svc)
-  for (const u of f.unreadable) console.error("[cma/seller-upgrades] read refused:", u)
-  return f.upgrades
-}
+// TOMBSTONE (wave 158, lane 158E second follow-up — CLAUDE.md §1 case 1): loadSellerStatedUpgrades(p, svc) lived here, a wrapper
+// that returned readSellerIntakeFacts(p).upgrades and logged each unreadable store. It had no caller: its intended reader, the CMA,
+// already reads the one read directly. SURVIVOR: lib/workflow-orchestrator/chains/listing-appt-prep.ts:298 (the CMA step's
+// readSellerIntakeFacts call); the one thing it had that the survivor lacked — saying a refused store out loud — was merged there
+// first (:301). The meeting kit (lib/listing-presentation/meeting-kit.ts:285) and the appraiser packet read the same function.
 
 /**
  * PURE — the seller's stated facts as CITATIONS for the CMA narrative and the presentation, appended deterministically (never
