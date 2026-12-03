@@ -302,6 +302,17 @@ export const CONSENT_WORDING_STORE: readonly ConsentWordingEntry[] = [
     counselQuestions: ['CAN-SPAM does not require opt-in; does the owner want email marketing limited to people who ticked this box?'],
   },
   {
+    // Wave 158 (158J second follow-up): the PLATFORM's own funnel (/get-started, /demo) sells the software to brokerages, not homes —
+    // email_marketing_opt_in above is about buying, selling or owning a home, so it cannot be shown there. {brand} is the platform's
+    // own name (platform_settings.product_brand). Held like every draft: the forms show it with the HELD label and record the tick
+    // with this key and version; nothing sends on it until an approval of this exact version is recorded.
+    key: 'platform_marketing_email_opt_in', version: 'platform-email-opt-in-2026-12-03.draft', status: 'draft_requires_approval', consentKind: 'contact_opt_in',
+    purposes: ['platform_product_news'], channels: ['email'], jurisdiction: 'US', locale: 'en-US',
+    template: 'I would like {brand} to email me product news, demos and offers about {brand}. Every email includes an unsubscribe link and {brand}\'s postal address, and an unsubscribe request is honored within 10 business days.',
+    evidence: ['§7 CAN-SPAM compliance guide (FTC) — VERIFIED'],
+    counselQuestions: ['CAN-SPAM does not require opt-in for a business-to-business email; does the owner want platform marketing email limited to people who ticked this box?', 'Is the platform\'s product news to a brokerage prospect commercial email under CAN-SPAM, and does the postal address shown need to be the platform company\'s?'],
+  },
+  {
     key: 'notice_at_collection', version: 'notice-at-collection-2026-12-03.draft', status: 'draft_requires_approval', consentKind: 'site_privacy',
     purposes: ['notice'], channels: [], jurisdiction: 'US-CA', locale: 'en-US',
     template: '{brand} collects the information you enter on this form — {categories} — to {purposes}. We keep it for {retention}. {sold_or_shared} Read the full privacy notice: {privacy_link}.',

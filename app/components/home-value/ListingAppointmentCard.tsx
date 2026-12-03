@@ -426,6 +426,9 @@ function SellerIntakeSteps({ token, agentFirstName }: { token: string; agentFirs
         <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={next}>Skip this question</Button>
         <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={later}>I'll send this later</Button>
       </div>
+      {/* WAVE 158 (158J): the notice at collection on the intake screen itself. Each question above says, in plain words, what its
+          answer is used for ({q.why}); that is product copy, not the held notice_at_collection draft. */}
+      <p className="mt-3 text-[11px] text-gray-600">Your answers are used by {agentFirstName} to prepare your plan; each question says what it is for. <a href="/privacy/request#notice" className="underline underline-offset-2" data-privacy-notice-link="seller_intake">Privacy notice and requests</a></p>
     </section>
   )
 }

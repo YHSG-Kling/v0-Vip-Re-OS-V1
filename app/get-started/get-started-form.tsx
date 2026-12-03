@@ -1,12 +1,14 @@
 'use client'
 
-import { useState, useTransition } from 'react'
+import { useEffect, useState, useTransition } from 'react'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { CheckCircle2, Loader2 } from 'lucide-react'
-import { capturePlatformProspectAction } from '@/app/actions/superadmin/platform-growth'
+import { capturePlatformProspectAction, getPlatformMarketingConsent } from '@/app/actions/superadmin/platform-growth'
+
+type PlatformMarketingConsent = Awaited<ReturnType<typeof getPlatformMarketingConsent>>
 
 const ROLES = [
   { v: 'solo_agent', l: 'Solo agent' }, { v: 'team', l: 'Team' },
@@ -23,11 +25,16 @@ export function GetStartedForm({ source = 'get_started' }: { source?: string }) 
   const [done, setDone] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const [pending, startTransition] = useTransition()
+  // WAVE 158 (158J): the OPTIONAL marketing-email box — words, version and held / active state come from the server (the store's
+  // platform_marketing_email_opt_in); never pre-checked; a held wording is shown WITH its held label.
+  const [mkt, setMkt] = useState<PlatformMarketingConsent>(null)
+  const [mktGiven, setMktGiven] = useState(false)
+  useEffect(() => { getPlatformMarketingConsent().then(setMkt).catch(() => null) }, [])
 
   function submit() {
     setErr(null)
     startTransition(async () => {
-      const r = await capturePlatformProspectAction({ name, email, company, roleInterest: role, source })
+      const r = await capturePlatformProspectAction({ name, email, company, roleInterest: role, source, marketingConsent: mkt ? { given: mktGiven, version: mkt.version } : null })
       if (r.ok) setDone(true)
       else setErr(r.error)
     })
@@ -56,11 +63,19 @@ export function GetStartedForm({ source = 'get_started' }: { source?: string }) 
             </select>
           </div>
         </div>
+        {mkt && (
+          <label htmlFor="platform-marketing-consent" className="flex items-start gap-2 text-[11px] text-muted-foreground" data-consent-wording={mkt.key} data-consent-version={mkt.version}>
+            <input id="platform-marketing-consent" type="checkbox" className="mt-0.5 h-4 w-4 shrink-0" checked={mktGiven} onChange={(e) => setMktGiven(e.target.checked)} />
+            <span>Optional. {mkt.text}{mkt.heldLabel ? <span className="block font-medium">{mkt.heldLabel}</span> : null}</span>
+          </label>
+        )}
         {err && <p className="text-xs text-red-600">{err}</p>}
         <Button disabled={pending || !email} onClick={submit} className="w-full">
           {pending ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : null}Show me the AI team
         </Button>
         <p className="text-[11px] text-muted-foreground text-center">No credit card. See it before you sign up.</p>
+        {/* WAVE 158 (158J): the notice at collection. */}
+        <p className="text-[11px] text-muted-foreground text-center"><a href="/privacy/request#notice" className="underline underline-offset-2" data-privacy-notice-link="platform_prospect">Privacy notice and requests</a></p>
       </CardContent>
     </Card>
   )

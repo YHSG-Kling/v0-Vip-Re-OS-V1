@@ -839,6 +839,66 @@ export async function getListingConsentBrand(listingId: string): Promise<{ brand
   return { brandName: await resolveConsentBrand(svc, { agentId: listing.agent_id ?? null, brokerageId: listing.brokerage_id }) }
 }
 
+/**
+ * WAVE 158 (158J) — THE LISTING "REQUEST MORE INFORMATION" DOOR. The public form (app/listings/[listingId]/public-info-form.tsx)
+ * used to INSERT into listing_inquiries from the browser with the public client: no consent, no tenant pin (the row carried only
+ * the listing id the browser named), no evidence. It now posts here. The tenant is the LISTING row's, read on the server for a
+ * publicly visible listing — never a field of the body. The person's ticks on the ONE consent component (door `listing_inquiry`)
+ * are re-worded on the server and recorded through the one consented-capture door (captureConsentedContact); the required
+ * service box must be ticked, and a phone number is kept only when a phone box was ticked. The inquiry row is then written on the
+ * server, pinned to the listing's tenant and linked to the contact.
+ */
+export async function submitListingInquiry(input: { listingId: string; name: string; email: string; phone?: string | null; message?: string | null; consent: unknown }): Promise<{ success: boolean; error?: string }> {
+  const svc = createServiceClient()
+  const email = String(input.email ?? "").trim()
+  const name = String(input.name ?? "").trim()
+  const phone = String(input.phone ?? "").trim()
+  if (!email || !name) return { success: false, error: "Please give your name and email." }
+  const { data: listing, error: listingErr } = await svc.from("listings").select("id, brokerage_id, agent_id").eq("id", input.listingId)
+    .in("status", publiclyVisibleListingStatuses()).is("deleted_at", null).maybeSingle()
+  if (listingErr) return { success: false, error: "This listing could not be checked just now — nothing was sent. Please try again." }
+  if (!listing?.brokerage_id) return { success: false, error: "Listing not found" }
+  const brand = await resolveConsentBrand(svc, { agentId: listing.agent_id ?? null, brokerageId: listing.brokerage_id })
+  const c15 = consentGrantsFromComponent(input.consent, { door: "listing_inquiry", brandName: brand, provided: { email: true, phone: !!phone } })
+  if (!c15.submission || !c15.submission.service_delivery) {
+    return { success: false, error: "Please tick the first box so the agent can answer your question." }
+  }
+  const phoneConsented = c15.grants.some((g) => g.family === "phone" && g.given)
+  const [first, ...rest] = name.split(/\s+/)
+  const now = new Date().toISOString()
+  const intake = await captureConsentedContact({
+    consents: c15.grants,
+    // The same contact source the showing request on this page stamps (one vocabulary per function, CLAUDE.md §6).
+    intake: {
+      capturedAt: now, channel: "landing_page", sourceUrl: `/listings/${input.listingId}`,
+      evidence: { ...c15.evidence, ...(c15.wordingHash ? { wording_hash: c15.wordingHash } : {}), listing_id: input.listingId, form: "listing_info_request" },
+      formOwner: { table: "listings", id: input.listingId },
+    },
+    brokerageId: listing.brokerage_id,
+    ownerAgentId: listing.agent_id ?? null,
+    source: "listing_landing_page",
+    first_name: first,
+    last_name: rest.join(" ") || null,
+    email,
+    phone: phoneConsented && phone ? phone : null,
+    preferred_channel: phoneConsented && phone ? "phone" : "email",
+    contact_type: "buyer",
+  }).catch((e: unknown) => {
+    console.error("[listing-landing] listing inquiry capture threw:", e instanceof Error ? e.message : String(e))
+    return { ok: false, contactId: undefined as string | undefined, reason: undefined as string | undefined }
+  })
+  if (!intake.ok || !intake.contactId) return { success: false, error: intake.reason ?? "Your message could not be recorded — please try again." }
+  const { error: inqErr } = await svc.from("listing_inquiries").insert({
+    listing_id: input.listingId, brokerage_id: listing.brokerage_id, name, email, phone: phoneConsented && phone ? phone : null,
+    message: String(input.message ?? "").trim() || null, source: "public_listing_page", metadata: { contact_id: intake.contactId, consent_door: "listing_inquiry" },
+  })
+  if (inqErr) {
+    console.error("[listing-landing] listing_inquiries insert refused (the contact and consent are recorded):", inqErr.message)
+    return { success: false, error: "Your details were saved, but the message itself could not be recorded — please try again." }
+  }
+  return { success: true }
+}
+
 export async function submitShowingRequest(input: ShowingRequestInput) {
   const supabase = await createClient()
 

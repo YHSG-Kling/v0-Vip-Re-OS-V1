@@ -14,6 +14,12 @@ import {
   Network, HeartPulse, PiggyBank,
 } from "lucide-react"
 import { submitRecruitInquiry } from "./actions"
+// WAVE 158 (158J): the ONE consent component for the applicant's follow-up by email, text and call. Door `web_form` ("my
+// request") — its live C15 sentence already names those three channels; no new wording is introduced, and no marketing box is
+// offered here (offered: none). The server re-words the ticks and records them (actions.ts submitRecruitInquiry).
+import { ConsentBoxes, useConsentBoxes } from "@/app/components/forms/ConsentBoxes"
+
+const RECRUIT_MARKETING_OFFERED = [] as const
 
 interface BrokerageView {
   id:             string
@@ -68,6 +74,7 @@ export function RecruitingLandingClient({ brokerage, referringAgent }: Props) {
   const [submitting, setSubmitting] = useState(false)
   const [submitted,  setSubmitted]  = useState(false)
   const [error,      setError]      = useState<string | null>(null)
+  const consent = useConsentBoxes("web_form", brokerage.name, RECRUIT_MARKETING_OFFERED)
 
   // ── ROI calculator inputs (sliders + computed outputs) ──────────────────
   // GCI = Gross Commission Income for the year. Split = % the agent keeps.
@@ -107,6 +114,10 @@ export function RecruitingLandingClient({ brokerage, referringAgent }: Props) {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     setError(null)
+    if (!consent.serviceGiven) {
+      setError("Please tick the box so the broker may follow up with you.")
+      return
+    }
     setSubmitting(true)
     try {
       const result = await submitRecruitInquiry({
@@ -121,6 +132,7 @@ export function RecruitingLandingClient({ brokerage, referringAgent }: Props) {
         annualVolume:     form.annualVolume ? Number(form.annualVolume) : undefined,
         notes:            form.notes || undefined,
         referringAgentId: refParam,
+        consent:          consent.submission,
       })
       if (result.success) {
         setSubmitted(true)
@@ -395,6 +407,8 @@ export function RecruitingLandingClient({ brokerage, referringAgent }: Props) {
                     <Label htmlFor="notes">What matters most to you in a brokerage?</Label>
                     <Textarea id="notes" rows={3} value={form.notes} onChange={(e) => setForm(f => ({ ...f, notes: e.target.value }))} />
                   </div>
+
+                  <ConsentBoxes {...consent.boxProps} idPrefix="recruit-consent" compact />
 
                   {error && <p className="text-sm text-destructive">{error}</p>}
 

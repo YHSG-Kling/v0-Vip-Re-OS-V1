@@ -39,6 +39,43 @@ async function funnelEvidence(surface: string, prospectId: string, details: Reco
   await recordPlatformEvidence({ actorUserId: null, actorEmail: `public:${surface}`, action: "platform_prospect.captured", targetType: "platform_prospect", targetId: prospectId, details: { surface, ...details } })
 }
 
+// ── WAVE 158 (158J second follow-up) — THE PLATFORM FUNNEL'S OPTIONAL MARKETING-EMAIL BOX ───────────────────────────────────
+// The wording is the store's `platform_marketing_email_opt_in` DRAFT (lib/kernel/compliance/consent-component.ts), rendered with the
+// platform's own name. It is HELD until the owner / counsel records an approval of that exact version: the forms show the held
+// label beside it, and a tick is recorded on the prospect row (details.marketing_consent) with the key, version, the exact text,
+// its sha-256 and the activation state at the moment it was shown — so a held wording is never read as a live opt-in. No platform
+// send reads this record (the follow-up ladder answers the person's own request, lib/platform/prospect-followup.ts); a send that
+// ever markets on it must require state 'active' first.
+const PLATFORM_MARKETING_CONSENT_KEY = "platform_marketing_email_opt_in"
+
+async function platformMarketingConsentNow(): Promise<{ key: string; version: string; text: string; state: string; heldLabel: string | null } | null> {
+  const cc = await import("@/lib/kernel/compliance/consent-component")
+  const entry = cc.consentWordingEntry(PLATFORM_MARKETING_CONSENT_KEY)
+  if (!entry) return null
+  const { loadProductBrand } = await import("@/lib/platform/product-brand")
+  const { resolveConsentWordingActivation } = await import("@/lib/kernel/compliance/require-contact-consent")
+  const svc = createServiceClient()
+  const brand = await loadProductBrand(svc)
+  const text = cc.renderConsentWording(entry, brand.name)
+  if (!text) return null
+  const activation = await resolveConsentWordingActivation(svc, entry.key)
+  return { key: entry.key, version: entry.version, text, state: activation.state, heldLabel: activation.state === "held" ? activation.label : null }
+}
+
+/** PUBLIC (a "use server" export): the optional marketing box's words, version and held / active state for the platform forms. */
+export async function getPlatformMarketingConsent(): Promise<{ key: string; version: string; text: string; state: string; heldLabel: string | null } | null> {
+  return platformMarketingConsentNow().catch(() => null)
+}
+
+/** The details patch a ticked box records — re-rendered on the server; the browser's text is never stored. Unticked records nothing. */
+async function platformMarketingConsentPatch(input: { given?: boolean; version?: string } | null | undefined, surface: string): Promise<Record<string, unknown> | null> {
+  if (!input || input.given !== true) return null
+  const now = await platformMarketingConsentNow()
+  if (!now || input.version !== now.version) return null
+  const { createHash } = await import("node:crypto")
+  return { marketing_consent: { given: true, key: now.key, version: now.version, text: now.text, text_sha256: createHash("sha256").update(now.text).digest("hex"), activation_state: now.state, surface, shown_at: new Date().toISOString(), channels: ["email"] } }
+}
+
 // ── PUBLIC: capture a prospect (no auth — a "get started / notify me" hand-raise) ──
 // TOMBSTONE (lane 76B): the inline `.upsert({...}, { onConflict: "email" })`
 // that stood here was one of THREE spellings of the platform_prospects writer
@@ -48,15 +85,18 @@ async function funnelEvidence(surface: string, prospectId: string, details: Reco
 // hand-raise now MERGES onto a phone caller's row instead of never finding it.
 export async function capturePlatformProspectAction(input: {
   name?: string; email: string; company?: string; roleInterest?: string; source?: string; interestNote?: string
+  marketingConsent?: { given?: boolean; version?: string } | null
 }): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
   const v = validateProspectInput(input)
   if (!v.ok) return { ok: false, error: v.error }
   const door = await platformFunnelDoor("platform-prospect-capture")
   if (!door.ok) return door
   const svc = createServiceClient()
+  const consentPatch = await platformMarketingConsentPatch(input.marketingConsent, "get_started").catch(() => null)
   const saved = await upsertPlatformProspect(svc, {
     email: v.value.email, name: v.value.name, company: v.value.company,
     roleInterest: v.value.roleInterest, source: v.value.source, note: v.value.interestNote,
+    ...(consentPatch ? { detailsPatch: consentPatch } : {}),
   })
   if (!saved) return { ok: false, error: "Could not save your details — please try again." }
   await funnelEvidence("platform-prospect-capture", saved.id, { source: v.value.source ?? null })
@@ -73,6 +113,7 @@ export async function capturePlatformProspectAction(input: {
 // here → upsertPlatformProspect's detailsPatch (the SAME merge, one place).
 export async function requestPlatformDemoAction(input: {
   name?: string; email: string; company?: string; roleInterest?: string; preferredTimes?: string
+  marketingConsent?: { given?: boolean; version?: string } | null
 }): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
   const preferredTimes = (input.preferredTimes ?? "").trim().slice(0, 600) || null
   const v = validateProspectInput({
@@ -84,10 +125,11 @@ export async function requestPlatformDemoAction(input: {
   const door = await platformFunnelDoor("platform-demo-request")
   if (!door.ok) return door
   const svc = createServiceClient()
+  const consentPatch = await platformMarketingConsentPatch(input.marketingConsent, "demo_request").catch(() => null)
   const saved = await upsertPlatformProspect(svc, {
     email: v.value.email, name: v.value.name, company: v.value.company,
     roleInterest: v.value.roleInterest, source: v.value.source, note: v.value.interestNote,
-    detailsPatch: { demo_request: { preferred_times: preferredTimes, requested_at: new Date().toISOString() } },
+    detailsPatch: { demo_request: { preferred_times: preferredTimes, requested_at: new Date().toISOString() }, ...(consentPatch ?? {}) },
   })
   if (!saved) return { ok: false, error: "Could not save your request — please try again." }
   await funnelEvidence("platform-demo-request", saved.id, { source: "demo_request" })

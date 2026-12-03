@@ -115,6 +115,38 @@ export interface CaptureSurfaceRow {
   dncTcpa: string
   manager: "compliance_officer" | "data_steward" | "campaign_orchestrator" | "deal_coordinator" | "listing_concierge" | "shopping_agent" | "ai_isa" | "recruiting_manager" | "finance_manager" | "asset_manager" | "sphere_of_influence"
   gaps: string[]
+  /**
+   * WAVE 158 (158J second follow-up) — WHAT THE SCANNER MUST SEE for this row to read complete, judged on comment-stripped source
+   * (a tombstone is not the thing it names). A row whose checks fail is INCOMPLETE whatever its sentences say: closing a surface is
+   * the source carrying the link / the control, never an edit to this registry alone.
+   */
+  checks?: SourceCheck[]
+  /** Items only the owner / counsel can close — each one sentence naming the decision or action. A row with any is never complete. */
+  ownerHeld?: string[]
+}
+
+export type SourceCheckKind = "notice" | "consent" | "no_browser_write" | "text"
+export interface SourceCheck {
+  kind: SourceCheckKind
+  file: string
+  /** What the check proves, in words (printed when it fails). */
+  what: string
+  /** consent / text: the pattern that must match (consent defaults to `<ConsentBoxes`). */
+  pattern?: RegExp
+  /** text: a predicate over the stripped source, when one regex cannot say it. */
+  test?: (src: string) => boolean
+}
+
+/** The public browser client — a form that imports it can write a capture table with no server-side tenant pin. */
+export const BROWSER_CLIENT_IMPORT = /from\s+["']@\/lib\/supabase\/client["']/
+
+/** PURE over stripped source — does this check hold? (exported so the guard's fixture control runs THIS function). */
+export function sourceCheckHolds(c: SourceCheck, src: string): boolean {
+  if (!src) return false
+  if (c.kind === "notice") return NOTICE_LINK_IN_SOURCE.test(src)
+  if (c.kind === "consent") return (c.pattern ?? COMPONENT).test(src)
+  if (c.kind === "no_browser_write") return !BROWSER_CLIENT_IMPORT.test(src) && !TABLE_WRITE.test(src)
+  return (c.pattern ? c.pattern.test(src) : true) && (c.test ? c.test(src) : true)
 }
 
 const C15_NOTICE = "ConsentBoxes links /privacy/request#notice (the approved notice, or its PENDING state) — wave 158"
@@ -165,12 +197,19 @@ export const CAPTURE_SURFACES: readonly CaptureSurfaceRow[] = [
     files: ["app/actions/home-value.ts", "app/components/home-value/ListingAppointmentCard.tsx", "lib/cma/seller-upgrades.ts"],
     collects: "the seller's own statements about the home: upgrades and approximate dates / costs, roof / HVAC / major systems, timing, biggest worry, financing or next-home dependency, access / HOA, video or print preference",
     purpose: "prepare the listing appointment and the CMA narrative (cited as seller-stated); every question is VOLUNTARY — skip, 'I'll send this later' and 'I haven't made any updates' are offered",
-    noticeLink: "the booking that opened the intake ran through the home_value / showing C15 door (ConsentBoxes → /privacy/request#notice); the intake screen itself carries no link of its own",
+    noticeLink: "the intake screen links /privacy/request#notice (158J second follow-up), and each question shows, in plain product words, what its answer is used for (SELLER_INTAKE_QUESTIONS `why`). That is product copy, not a legal notice: the draft notice_at_collection stays HELD",
+    noticeFiles: ["app/components/home-value/ListingAppointmentCard.tsx"],
     consentControls: "not a consent: voluntary answers on a tokenized seller link; the contact consent was taken at the booking door (C15 home_value)",
     versionLocaleTenant: "seller_intakes row pinned to the booking's tenant; answers carry provenance (seller vs agent edit, history); en-US",
     optOut: "the seller may defer or skip every question; contact opt-outs as on the booking door", evidence: "seller_intakes (m1241, lane 158E): who answered, when, the door that opened it; agent edits ledgered listing.seller_intake.edit; the seller's own token writes ledgered listing.seller_intake.seller_answer / seller_defer (158E second follow-up); a fresh link ledgered listing.seller_intake.rotate_link",
     retention: RETENTION_DSAR, dncTcpa: "no outbound send happens from the intake itself", manager: "listing_concierge",
-    gaps: ["notice at collection: the intake screen does not itself link the privacy notice or say why each answer is asked (the draft notice_at_collection is held)"] },
+    checks: [
+      { kind: "notice", file: "app/components/home-value/ListingAppointmentCard.tsx", what: "the intake screen links the privacy notice" },
+      { kind: "text", file: "app/components/home-value/ListingAppointmentCard.tsx", pattern: /\{q\.why\}/, what: "the screen shows each question's reason beside it" },
+      { kind: "text", file: "lib/cma/seller-upgrades.ts", what: "every intake question object carries a non-empty reason (`why`) beside its `ask`",
+        test: (src) => { const qs = src.match(/\{[^{}]*\bask:\s*["'`][^{}]*\}/g) ?? []; return qs.length > 0 && qs.every((q) => /\bwhy:\s*["'`][^"'`]/.test(q)) } },
+    ],
+    gaps: [] },
   { key: "showing_request", label: "Public listing showing requests", category: "appointment",
     files: ["app/components/listing-landing/ShowingRequestForm.tsx", "app/listings/[listingId]/public-showing-form.tsx", "app/actions/listing-landing.ts"],
     collects: "name, email, phone, preferred date / time, notes, representation status", purpose: "confirm the showing the person requested; optional marketing",
@@ -178,11 +217,19 @@ export const CAPTURE_SURFACES: readonly CaptureSurfaceRow[] = [
     manager: "listing_concierge", gaps: [] },
   { key: "listing_info_request", label: "Public listing 'Request More Information' form", category: "website",
     files: ["app/listings/[listingId]/public-info-form.tsx"],
-    collects: "name, email, phone, message", purpose: "answer a question about the listing",
-    noticeLink: "links /privacy/request#notice (wave 158)", noticeFiles: ["app/listings/[listingId]/public-info-form.tsx"], consentControls: "NONE — no consent component; the browser inserts into listing_inquiries directly with the public client",
-    versionLocaleTenant: "NONE — no wording, no tenant pin (the row carries only listing_id)", optOut: "NONE recorded", evidence: "a listing_inquiries row only (no consent row, no ip / user agent)",
-    retention: RETENTION_DSAR, dncTcpa: "no send is made from it; any later outreach would find no consent record (the TCPA gate refuses)", manager: "listing_concierge",
-    gaps: ["no consent component (should render ConsentBoxes door 'listing_inquiry' and post to a server door that calls captureConsentedContact)", "writes from the browser with the public client — no server-side tenant pin or evidence"] },
+    collects: "name, email, phone, message", purpose: "answer a question about the listing; optional marketing",
+    noticeLink: C15_NOTICE, noticeFiles: ["app/listings/[listingId]/public-info-form.tsx"], consentControls: C15_CONTROLS,
+    versionLocaleTenant: C15_VERSION("listing_inquiry") + "; the tenant is the LISTING row's, read on the server for a publicly visible listing (submitListingInquiry) — never the body's",
+    optOut: C15_OPT_OUT, evidence: C15_EVIDENCE + "; the listing_inquiries row is written on the server, pinned to the listing's brokerage_id and linked to the contact (metadata.contact_id)",
+    retention: RETENTION_DSAR, dncTcpa: C15_DNC, manager: "listing_concierge",
+    checks: [
+      { kind: "consent", file: "app/listings/[listingId]/public-info-form.tsx", what: "the form renders the ONE consent component" },
+      { kind: "text", file: "app/listings/[listingId]/public-info-form.tsx", pattern: /useConsentBoxes\(\s*["']listing_inquiry["']/, what: "the component is the listing_inquiry door" },
+      { kind: "no_browser_write", file: "app/listings/[listingId]/public-info-form.tsx", what: "the form neither imports the public browser client nor writes a capture table" },
+      { kind: "text", file: "app/actions/listing-landing.ts", what: "the server door records the ticks through captureConsentedContact and pins the inquiry to the listing's tenant",
+        test: (src) => { const at = src.indexOf("export async function submitListingInquiry"); if (at < 0) return false; const body = src.slice(at, src.indexOf("\nexport ", at + 10) > 0 ? src.indexOf("\nexport ", at + 10) : undefined); return /captureConsentedContact\(/.test(body) && /door:\s*["']listing_inquiry["']/.test(body) && /brokerage_id:\s*listing\.brokerage_id/.test(body) && /\.from\(\s*["']listings["']\s*\)/.test(body) } },
+    ],
+    gaps: [] },
   { key: "outside_agent_showing", label: "Outside (cooperating) agent showing request", category: "appointment",
     files: ["app/listings/[listingId]/outside-agent-showing-form.tsx", "app/actions/outside-agent-showing.ts"],
     collects: "the cooperating agent's name, email, phone, License #, brokerage, client and time", purpose: "schedule a showing for a cooperating agent's client (business contact)",
@@ -227,7 +274,8 @@ export const CAPTURE_SURFACES: readonly CaptureSurfaceRow[] = [
     collects: "subscriber email and name", purpose: "send the tenant's newsletter", noticeLink: "NONE — staff add subscribers; no public subscribe form was found",
     consentControls: "no consent row is written when staff add or import a subscriber", versionLocaleTenant: "session tenant", optOut: "every newsletter carries an unsubscribe link (assembleEmail) and honours it",
     evidence: "newsletter_subscribers row only", retention: RETENTION_DSAR, dncTcpa: "email only", manager: "campaign_orchestrator",
-    gaps: ["a staff-added subscriber carries no record of how or when the person agreed to the newsletter (CAN-SPAM permits opt-out; the owner decides whether opt-in evidence is required — draft email_marketing_opt_in is held)"] },
+    gaps: [],
+    ownerHeld: ["Owner decision: must a staff-added or imported newsletter subscriber carry a record of how and when the person agreed before they are sent the newsletter, or is the unsubscribe link in every issue enough (the draft email_marketing_opt_in stays held either way)?"] },
   { key: "voice_clone_consent", label: "Voice-clone owner consent (lanes 157G / 158G)", category: "voice_consent",
     files: ["app/api/elevenlabs/voice-clone/route.ts", "app/actions/twin-studio.ts"],
     collects: "the agent's voice recording and their consent to named uses", purpose: "let the agent's cloned voice speak for the uses they ticked",
@@ -249,28 +297,52 @@ export const CAPTURE_SURFACES: readonly CaptureSurfaceRow[] = [
     noticeLink: "staff surface", consentControls: "staff record the person's own words; an opt-out writes a withdrawal that supersedes the grant", versionLocaleTenant: "session tenant; the wording the staff member recorded",
     optOut: "this IS an opt-out door", evidence: "contact_consent_events (supersedes pointer) + contacts.tcpa_*", retention: RETENTION_DSAR, dncTcpa: C15_DNC, manager: "compliance_officer", gaps: [] },
   { key: "self_book", label: "Appointment self-booking", category: "appointment",
-    files: ["lib/kernel/self-book.ts"],
+    files: ["lib/kernel/self-book.ts", "app/actions/self-book-showing.ts", "app/portal/[contactId]/properties/[propertyId]/PropertyDetailIntelligenceClient.tsx"],
     collects: "the booking person's name, email, phone and chosen time", purpose: "book and confirm the appointment",
-    noticeLink: "NONE found on the booking path", consentControls: "transactional only: confirmations and reminders for the appointment the person booked (TCPA transactional); no marketing consent is taken or implied",
+    noticeLink: "the portal's self-book slot picker (the only UI that calls the self-book actions) links /privacy/request#notice (158J second follow-up)",
+    noticeFiles: ["app/portal/[contactId]/properties/[propertyId]/PropertyDetailIntelligenceClient.tsx"],
+    checks: [{ kind: "notice", file: "app/portal/[contactId]/properties/[propertyId]/PropertyDetailIntelligenceClient.tsx", what: "the booking path links the privacy notice" }],
+    consentControls: "transactional only: confirmations and reminders for the appointment the person booked (TCPA transactional); no marketing consent is taken or implied",
     versionLocaleTenant: "the booking link's tenant", optOut: "reminder texts honour STOP", evidence: "the booking row", retention: RETENTION_DSAR, dncTcpa: "reminders go as transactional through the TCPA gate (DNC and quiet hours still apply)",
-    manager: "deal_coordinator", gaps: ["no privacy notice link on the booking path"] },
+    manager: "deal_coordinator", gaps: [] },
   { key: "dsar", label: "Privacy request (DSAR) form", category: "privacy_request",
     files: ["app/privacy/request/dsar-form.tsx", "app/actions/privacy/data-subject-requests.ts"],
     collects: "the requester's email, name, request type and details", purpose: "fulfil a privacy request", noticeLink: "the page itself shows the privacy notice (or its PENDING state) — wave 158",
     consentControls: "not_applicable: a request, not a consent", versionLocaleTenant: "platform page; the request is matched to the tenants that hold the person", optOut: "an opt-out request revokes privacy consents (revokeContactPrivacyConsents)",
     evidence: "data_subject_requests row", retention: "kept as the record of the request", dncTcpa: "not a communication consent", manager: "data_steward", gaps: [] },
   { key: "recruiting", label: "Brokerage recruiting page inquiry", category: "recruiting",
-    files: ["app/recruiting/[brokerageSlug]/recruiting-client.tsx"],
+    files: ["app/recruiting/[brokerageSlug]/recruiting-client.tsx", "app/recruiting/[brokerageSlug]/actions.ts"],
     collects: "the agent's name, email, phone, production details and message", purpose: "the brokerage replies about joining",
-    noticeLink: "links /privacy/request#notice (wave 158)", noticeFiles: ["app/recruiting/[brokerageSlug]/recruiting-client.tsx"], consentControls: "NONE — no consent box; no marketing consent is recorded", versionLocaleTenant: "the recruiting page's brokerage",
-    optOut: "NONE recorded", evidence: "the recruit inquiry row only", retention: RETENTION_DSAR, dncTcpa: "any automated text or call would find no consent record (the TCPA gate refuses)", manager: "recruiting_manager",
-    gaps: ["no consent control for follow-up texts / calls to the applicant"] },
+    noticeLink: "links /privacy/request#notice (wave 158), and the consent component beside it links it too", noticeFiles: ["app/recruiting/[brokerageSlug]/recruiting-client.tsx"],
+    consentControls: "the ONE consent component, door web_form (its live C15 sentence: the brokerage may contact me about my request by email, phone call or text message) — ONE required box for the applicant's follow-up; no marketing box is offered; nothing pre-checked (158J second follow-up)",
+    versionLocaleTenant: "c15:2026-11-01:web_form, en-US; the brand is the brokerage the page's slug resolves to on the server (the live tenant) — never the browser's",
+    optOut: "the consent rows are superseded by a later withdrawal through the one consent writer; a text's STOP is honoured by the suppression gate; no marketing is sent from this surface",
+    evidence: "a party-less contact_consent_events row per channel (contact_id / lead_id null — a recruit is not a contact), pinned to the tenant, with the exact sentence, its version and hash, purposes, channels, the page URL and recruit_id in the evidence; a phone whose consent could not be recorded is taken OFF the recruit row",
+    retention: RETENTION_DSAR, dncTcpa: "no module in this tree reads recruits and sends a text or call (census: files reading recruits that call a send); the recorded consent is service follow-up, never a campaign", manager: "recruiting_manager",
+    checks: [
+      { kind: "consent", file: "app/recruiting/[brokerageSlug]/recruiting-client.tsx", what: "the form renders the ONE consent component" },
+      { kind: "text", file: "app/recruiting/[brokerageSlug]/actions.ts", what: "the server parses the submission, refuses without the service box, and records each ticked box through the one consent writer",
+        test: (src) => /parseConsentSubmission\(/.test(src) && /service_delivery/.test(src) && /persistContactConsent\(/.test(src) && /textVersion:\s*g\.textVersion/.test(src) },
+    ],
+    gaps: [] },
   { key: "platform_prospect", label: "Platform demo request and get-started prospect forms", category: "checkout_subscription",
-    files: ["app/demo/demo-request-form.tsx", "app/get-started/get-started-form.tsx", "lib/platform/prospect-capture.ts"],
-    collects: "the business prospect's name, email, company and message", purpose: "the platform replies about a demo / trial",
-    noticeLink: "NONE", consentControls: "NONE — no consent box", versionLocaleTenant: "platform scope (no tenant)", optOut: "NONE recorded", evidence: "platform prospect row only",
-    retention: RETENTION_DSAR, dncTcpa: "email follow-up only", manager: "data_steward",
-    gaps: ["no privacy notice link", "no marketing consent control"] },
+    files: ["app/demo/demo-request-form.tsx", "app/get-started/get-started-form.tsx", "lib/platform/prospect-capture.ts", "app/actions/superadmin/platform-growth.ts"],
+    collects: "the business prospect's name, email, company and message", purpose: "the platform replies about a demo / trial; optional platform marketing email",
+    noticeLink: "both forms link /privacy/request#notice (158J second follow-up)", noticeFiles: ["app/demo/demo-request-form.tsx", "app/get-started/get-started-form.tsx"],
+    consentControls: "ONE OPTIONAL marketing-email box, never pre-checked, worded by the server from the store's DRAFT platform_marketing_email_opt_in (platform-email-opt-in-2026-12-03.draft) and shown WITH its held label while held; no phone is collected, so no text / call consent is asked",
+    versionLocaleTenant: "platform scope (no tenant); the wording key, version and activation state at the moment shown are stored with the tick; en-US; brand = the platform's own name (platform_settings.product_brand)",
+    optOut: "the platform's own suppression list stops the follow-up ladder (lib/platform/prospect-followup.ts isEmailOnSuppressionList); an unticked box records nothing",
+    evidence: "platform_prospects.details.marketing_consent: given, key, version, the exact text the server rendered, its sha-256, the activation state, the surface and the time; plus the platform evidence row (funnelEvidence)",
+    retention: RETENTION_DSAR, dncTcpa: "email only; NO platform send reads the marketing record — the follow-up ladder answers the person's own request; a marketing send on it must first require activation_state 'active'", manager: "data_steward",
+    checks: [
+      { kind: "notice", file: "app/demo/demo-request-form.tsx", what: "the demo form links the privacy notice" },
+      { kind: "notice", file: "app/get-started/get-started-form.tsx", what: "the get-started form links the privacy notice" },
+      { kind: "consent", file: "app/demo/demo-request-form.tsx", pattern: /getPlatformMarketingConsent\(\)[\s\S]*type="checkbox"[\s\S]*heldLabel/, what: "the demo form renders the server-worded marketing box with its held label" },
+      { kind: "consent", file: "app/get-started/get-started-form.tsx", pattern: /getPlatformMarketingConsent\(\)[\s\S]*type="checkbox"[\s\S]*heldLabel/, what: "the get-started form renders the server-worded marketing box with its held label" },
+      { kind: "text", file: "app/actions/superadmin/platform-growth.ts", what: "both capture doors record the tick re-worded on the server, with its activation state",
+        test: (src) => (src.match(/platformMarketingConsentPatch\(input\.marketingConsent/g) ?? []).length === 2 && /activation_state:/.test(src) && /resolveConsentWordingActivation\(/.test(src) },
+    ],
+    gaps: [] },
   { key: "brokerage_signup", label: "Brokerage sign-up and subscription checkout", category: "checkout_subscription",
     files: ["app/get-started/trial-funnel-form.tsx"],
     collects: "account holder name, email, company; payment through the payment provider's own page", purpose: "create the subscription account",
@@ -280,17 +352,25 @@ export const CAPTURE_SURFACES: readonly CaptureSurfaceRow[] = [
     gaps: [] },
   { key: "account_login", label: "Account and portal sign-in", category: "account",
     files: ["app/login/page.tsx", "app/portal/login/page.tsx"],
-    collects: "email (and password / magic link)", purpose: "authenticate an existing account", noticeLink: "the portal sign-in links /privacy/request#notice (wave 158); the staff sign-in does not", noticeFiles: ["app/portal/login/page.tsx"],
+    collects: "email (and password / magic link)", purpose: "authenticate an existing account", noticeLink: "both sign-in pages link /privacy/request#notice (portal: wave 158; staff: 158J second follow-up)", noticeFiles: ["app/portal/login/page.tsx", "app/login/page.tsx"],
+    checks: [{ kind: "notice", file: "app/login/page.tsx", what: "the staff sign-in links the privacy notice" }, { kind: "notice", file: "app/portal/login/page.tsx", what: "the portal sign-in links the privacy notice" }],
     consentControls: "not_applicable: authentication, not collection for a new purpose", versionLocaleTenant: "the account's tenant", optOut: "not applicable", evidence: "the auth provider's records",
     retention: "for the life of the account", dncTcpa: "not applicable", manager: "data_steward",
-    gaps: ["the staff sign-in page (app/login/page.tsx) has no privacy notice link"] },
+    gaps: [] },
   { key: "portal", label: "Client portal: settings, referrals, shared search", category: "portal",
     files: ["app/components/portal/PortalSettingsPage.tsx", "app/actions/portal-settings.ts","app/portal/[contactId]/referrals/referral-form.tsx", "app/portal/[contactId]/search/ShareWithFamilyCard.tsx", "app/components/portal/CollaborativeSearchDashboard.tsx"],
     collects: "the client's own preferences; a REFERRED person's or a family member's name, email, phone", purpose: "manage the client's preferences; pass a referral; share a search",
-    noticeLink: "the referral form links /privacy/request#notice (wave 158); settings and share-with-family do not", noticeFiles: ["app/portal/[contactId]/referrals/referral-form.tsx"], consentControls: "the client's own preferences page holds their channel opt-outs; a referred / invited third party gives NO consent through someone else's form — none is recorded or implied",
+    noticeLink: "the referral form (wave 158), the settings page and share-with-family (158J second follow-up) link /privacy/request#notice", noticeFiles: ["app/portal/[contactId]/referrals/referral-form.tsx", "app/components/portal/PortalSettingsPage.tsx", "app/portal/[contactId]/search/ShareWithFamilyCard.tsx"],
+    checks: [
+      { kind: "notice", file: "app/components/portal/PortalSettingsPage.tsx", what: "portal settings link the privacy notice" },
+      { kind: "notice", file: "app/portal/[contactId]/search/ShareWithFamilyCard.tsx", what: "share-with-family links the privacy notice" },
+      { kind: "notice", file: "app/portal/[contactId]/referrals/referral-form.tsx", what: "the referral form links the privacy notice" },
+    ],
+    consentControls: "the client's own preferences page holds their channel opt-outs; a referred / invited third party gives NO consent through someone else's form — none is recorded or implied",
     versionLocaleTenant: "the portal seat's tenant", optOut: "the settings page writes the client's channel preferences", evidence: "the preference / referral / invitation rows",
     retention: RETENTION_DSAR, dncTcpa: "a referred person has no consent record, so the TCPA gate refuses automated texts and calls to them", manager: "sphere_of_influence",
-    gaps: ["settings and share-with-family carry no privacy notice link", "a referred person is contacted without a notice of how their details were obtained (owner / counsel)"] },
+    gaps: [],
+    ownerHeld: ["Owner / counsel decision: what a person referred or invited through a client's portal must be told about how their details were obtained, and when, before anyone contacts them."] },
   { key: "privacy_notice_evidence", label: "Privacy notice shown / acknowledged / consented / revoked (m1185 door)", category: "privacy_request",
     files: ["app/actions/privacy/privacy-notice.ts"],
     collects: "which approved notice version a contact saw and what they did with it", purpose: "evidence of the notice at collection and of each privacy consent and its revocation",
@@ -305,7 +385,8 @@ export const CAPTURE_SURFACES: readonly CaptureSurfaceRow[] = [
     consentControls: "signing is the provider's ceremony; no marketing consent is bundled with a signature (C15 rule); forms come only from approved / licensed packet sources (formStandingFinding — never an AI-invented clause)",
     versionLocaleTenant: "the packet's form version and source; tenant from the session; ledgered esign.* (LEGAL)", optOut: "not a marketing surface",
     evidence: "contract_signatures + the provider envelope id", retention: "kept with the transaction file (brokerage legal retention)", dncTcpa: "not a communication consent", manager: "deal_coordinator",
-    gaps: ["the electronic-records consumer disclosure is left to the provider's ceremony — not verified in this tree"] },
+    gaps: [],
+    ownerHeld: ["Owner / counsel action: confirm, from each e-sign provider's own signing ceremony, that the electronic-records consumer disclosure and consent are presented to every signer — this tree cannot verify it."] },
   { key: "internal_pipelines", label: "Internal record writers (lead pipeline, promotion, CRM, staff and AI-ISA showing scheduling)", category: "staff_entry",
     files: ["lib/lead-pipeline/pipeline-processor.ts", "lib/lead-promotion/lead-promoter.ts", "lib/kernel/crm.ts", "app/actions/showings.ts", "lib/ai-isa/convert-buyer-lead-on-intent.ts"],
     collects: "nothing new from the person: rows built from a submission or conversation already captured at a door above", purpose: "route and work what a door captured",
@@ -318,13 +399,16 @@ export const CAPTURE_SURFACES: readonly CaptureSurfaceRow[] = [
     noticeLink: "NONE — the sourced person sees no notice", consentControls: "not a consent surface: nothing auto-sends; staff engage in the public thread",
     versionLocaleTenant: "platform scope; the source URL is kept", optOut: "NONE recorded for a sourced prospect", evidence: "platform_prospects row with source",
     retention: RETENTION_DSAR, dncTcpa: "no automated text or call is made; any would find no consent record", manager: "data_steward",
-    gaps: ["a sourced or referred business prospect is never told how their details were obtained, and has no recorded way out (owner / counsel: notice-at-collection for indirectly collected data)"] },
+    gaps: [],
+    ownerHeld: ["Owner / counsel decision: what notice at collection, and what recorded way out, a business prospect the platform sourced from a public page or received by referral must be given about how their details were obtained."] },
   { key: "showing_feedback", label: "Showing feedback form (tokenized)", category: "appointment",
     files: ["app/showings/feedback/[token]/feedback-form.tsx"],
-    collects: "the showing agent's feedback and email", purpose: "pass showing feedback to the listing agent and seller", noticeLink: "NONE",
+    collects: "the showing agent's feedback and email", purpose: "pass showing feedback to the listing agent and seller",
+    noticeLink: "links /privacy/request#notice (158J second follow-up)", noticeFiles: ["app/showings/feedback/[token]/feedback-form.tsx"],
+    checks: [{ kind: "notice", file: "app/showings/feedback/[token]/feedback-form.tsx", what: "the feedback form links the privacy notice" }],
     consentControls: "not_applicable: business feedback from a showing agent", versionLocaleTenant: "the token's showing and tenant", optOut: "no marketing is sent from it",
     evidence: "the feedback row", retention: RETENTION_DSAR, dncTcpa: "not applicable", manager: "listing_concierge",
-    gaps: ["no privacy notice link"] },
+    gaps: [] },
 ]
 
 export interface InventoryResult {
@@ -335,31 +419,45 @@ export interface InventoryResult {
   staleFiles: Array<{ key: string; file: string }>
   /** A row that CLAIMS a notice link or the C15 component its files do not carry. */
   unverified: Array<{ key: string; claim: string }>
-  rows: Array<CaptureSurfaceRow & { complete: boolean; missing: string[] }>
+  rows: Array<CaptureSurfaceRow & { complete: boolean; missing: string[]; failedChecks: string[] }>
 }
 
 export const NOTICE_LINK_IN_SOURCE = /PRIVACY_NOTICE_HREF|["'`]\/privacy\/request#notice["'`]/
 
 const REQUIRED: Array<keyof CaptureSurfaceRow> = ["collects", "purpose", "noticeLink", "consentControls", "versionLocaleTenant", "optOut", "evidence", "retention", "dncTcpa"]
 
-/** PURE over the found list — the row each file belongs to, and what each row is missing. */
-export function judgeInventory(root: string, found: DetectedSurface[], rows: readonly CaptureSurfaceRow[] = CAPTURE_SURFACES): Pick<InventoryResult, "unregistered" | "staleFiles" | "unverified" | "rows"> {
+/**
+ * PURE over the found list — the row each file belongs to, and what each row is missing. `readFile` (wave 158 second follow-up)
+ * lets a fixture replace a file's text (the guard's positive control: a closed surface with its link or its consent control
+ * removed must read INCOMPLETE); returning null falls back to the file on disk.
+ */
+export function judgeInventory(root: string, found: DetectedSurface[], rows: readonly CaptureSurfaceRow[] = CAPTURE_SURFACES, readFile?: (file: string) => string | null): Pick<InventoryResult, "unregistered" | "staleFiles" | "unverified" | "rows"> {
   const covered = new Set(rows.flatMap((r) => r.files))
   const unregistered = found.filter((f) => !covered.has(f.file))
-  const staleFiles = rows.flatMap((r) => [...r.files, ...(r.noticeFiles ?? [])].filter((f) => !existsSync(join(root, f))).map((file) => ({ key: r.key, file })))
-  const read = (f: string) => (existsSync(join(root, f)) ? stripComments(readFileSync(join(root, f), "utf8")) : "")
+  const staleFiles = rows.flatMap((r) => [...r.files, ...(r.noticeFiles ?? []), ...(r.checks ?? []).map((c) => c.file)].filter((f) => !existsSync(join(root, f))).map((file) => ({ key: r.key, file })))
+  const read = (f: string) => {
+    const fixture = readFile?.(f)
+    if (typeof fixture === "string") return stripComments(fixture)
+    return existsSync(join(root, f)) ? stripComments(readFileSync(join(root, f), "utf8")) : ""
+  }
   const unverified: Array<{ key: string; claim: string }> = []
+  const unverifiedByRow = new Map<string, string[]>()
+  const fail = (key: string, claim: string) => { unverified.push({ key, claim }); unverifiedByRow.set(key, [...(unverifiedByRow.get(key) ?? []), claim]) }
   for (const r of rows) {
-    for (const f of r.noticeFiles ?? []) if (!NOTICE_LINK_IN_SOURCE.test(read(f))) unverified.push({ key: r.key, claim: `notice link in ${f}` })
+    for (const f of r.noticeFiles ?? []) if (!NOTICE_LINK_IN_SOURCE.test(read(f))) fail(r.key, `notice link in ${f}`)
     // A C15 row's notice IS ConsentBoxes' link: at least one of its files must render the one component, and the component must link.
     if (r.noticeLink === C15_NOTICE) {
-      if (!r.files.some((f) => COMPONENT.test(read(f)))) unverified.push({ key: r.key, claim: "renders <ConsentBoxes" })
-      if (!NOTICE_LINK_IN_SOURCE.test(read("app/components/forms/ConsentBoxes.tsx"))) unverified.push({ key: r.key, claim: "ConsentBoxes links the notice" })
+      if (!r.files.some((f) => COMPONENT.test(read(f)))) fail(r.key, "renders <ConsentBoxes")
+      if (!NOTICE_LINK_IN_SOURCE.test(read("app/components/forms/ConsentBoxes.tsx"))) fail(r.key, "ConsentBoxes links the notice")
     }
   }
   const judged = rows.map((r) => {
     const missing = REQUIRED.filter((k) => !String(r[k] ?? "").trim() || /^NONE\b/.test(String(r[k])))
-    return { ...r, missing: missing.map(String), complete: missing.length === 0 && r.gaps.length === 0 }
+    const failedChecks = (r.checks ?? []).filter((c) => !sourceCheckHolds(c, read(c.file))).map((c) => `source check failed (${c.kind} in ${c.file}): ${c.what}`)
+    // COMPLETE is what the source shows: every required sentence present, no gap, no owner-held item, every source check holding,
+    // and every notice / component claim verified in the files.
+    const complete = missing.length === 0 && r.gaps.length === 0 && (r.ownerHeld ?? []).length === 0 && failedChecks.length === 0 && !unverifiedByRow.has(r.key)
+    return { ...r, missing: missing.map(String), failedChecks, complete }
   })
   return { unregistered, staleFiles, unverified, rows: judged }
 }
@@ -380,14 +478,15 @@ function markdown(r: InventoryResult): string {
     `- Files carrying a capture signal: **${r.found.length}**, grouped into **${r.rows.length}** registered surfaces`,
     `- Surfaces with every required element and no gap: **${complete.length} / ${r.rows.length}**`,
     `- Unregistered capture files: **${r.unregistered.length}**; stale registry files: **${r.staleFiles.length}**; claims the source does not carry: **${r.unverified.length}**`,
-    "- Verified against source, not believed: every `noticeFiles` entry carries the notice link, and every C15 row renders `<ConsentBoxes` (which links the notice). The other fields are sentences a reviewer checks.",
+    "- Verified against source, not believed: every `noticeFiles` entry carries the notice link, every C15 row renders `<ConsentBoxes` (which links the notice), and every row's `checks` (the link, the consent control, no browser write, the copy) hold in comment-stripped source — a row whose claim or check fails is NOT complete. The other fields are sentences a reviewer checks.",
+    `- Rows held open on an owner / counsel decision (never marked complete by code): **${r.rows.filter((x) => (x.ownerHeld ?? []).length > 0).length}**`,
     `- Excluded (infrastructure writers every surface calls): ${r.excluded.map((e) => `\`${e}\``).join(", ") || "none"}`,
     "- S4 (public input) skips the staff areas: " + STAFF_PREFIXES.map((p) => `\`${p}\``).join(", "),
     "- Blind spots: a capture that writes through a table not in CAPTURE_TABLES and calls none of the doors, renders no consent component and has no email / tel input (e.g. a plain text field asking for a phone number) is not found; an `<input>` typed through a variable is not found.",
     "",
     "| Surface | Category | Manager | Complete | Gaps |",
     "|---|---|---|---|---|",
-    ...r.rows.map((x) => `| ${x.label} (\`${x.key}\`) | ${x.category} | ${x.manager} | ${x.complete ? "yes" : "NO"} | ${[...x.missing.map((m) => `missing ${m}`), ...x.gaps].join("; ").replace(/\|/g, "/") || "—"} |`),
+    ...r.rows.map((x) => `| ${x.label} (\`${x.key}\`) | ${x.category} | ${x.manager} | ${x.complete ? "yes" : (x.ownerHeld ?? []).length > 0 && x.gaps.length === 0 && x.failedChecks.length === 0 && x.missing.length === 0 ? "NO (owner / counsel)" : "NO"} | ${[...x.missing.map((m) => `missing ${m}`), ...x.gaps, ...x.failedChecks, ...(x.ownerHeld ?? []).map((o) => `OWNER: ${o}`)].join("; ").replace(/\|/g, "/") || "—"} |`),
     "",
     "## Rows",
     "",
@@ -405,7 +504,9 @@ function markdown(r: InventoryResult): string {
       `- Retention / deletion: ${x.retention}`,
       `- DNC / TCPA: ${x.dncTcpa}`,
       `- Accountable manager: ${x.manager} (data_steward governs the collected personal information)`,
-      `- Gaps: ${x.gaps.join("; ") || "none"}`,
+      `- Gaps: ${[...x.gaps, ...x.failedChecks].join("; ") || "none"}`,
+      ...((x.checks ?? []).length > 0 ? [`- Seen in source: ${(x.checks ?? []).map((c) => `${c.kind} in \`${c.file}\` (${c.what})`).join("; ")}`] : []),
+      ...((x.ownerHeld ?? []).length > 0 ? [`- Owner / counsel: ${(x.ownerHeld ?? []).join(" ")}`] : []),
       "",
     ]),
   ]
@@ -420,7 +521,7 @@ if (process.argv[1] && /capture-surface-inventory\.ts$/.test(process.argv[1])) {
   for (const u of r.unregistered) console.log(`UNREGISTERED ${u.file} [${u.signals.join(",")}]`)
   for (const s of r.staleFiles) console.log(`STALE ${s.key}: ${s.file}`)
   for (const u of r.unverified) console.log(`UNVERIFIED ${u.key}: ${u.claim}`)
-  for (const x of r.rows) console.log(`${x.complete ? "COMPLETE  " : "INCOMPLETE"} ${x.key}${x.complete ? "" : ` — ${[...x.missing.map((m) => `missing ${m}`), ...x.gaps].join("; ")}`}`)
+  for (const x of r.rows) console.log(`${x.complete ? "COMPLETE  " : "INCOMPLETE"} ${x.key}${x.complete ? "" : ` — ${[...x.missing.map((m) => `missing ${m}`), ...x.gaps, ...x.failedChecks, ...(x.ownerHeld ?? []).map((o) => `OWNER: ${o}`)].join("; ")}`}`)
   if (process.argv.includes("--write")) {
     const out = join(root, "docs/compliance/CAPTURE-SURFACE-INVENTORY.md")
     mkdirSync(dirname(out), { recursive: true })
