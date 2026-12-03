@@ -45,10 +45,14 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     // tenant REGISTERED: an ACTIVE verified custom domain or the website it declared (brand settings / brokerage row).
     // The host list is THE one tenant-host reader, lib/marketing/qr-governance.ts loadQrTenantHosts (a refused read
     // yields fewer hosts, i.e. more refusals). No Referer, an unparseable one, or an unregistered host → nothing written.
-    const { pageHostRegisteredForTenant } = await import('@/lib/lead-intelligence/visitor-site-binding')
+    const { pageHostRegisteredForTenant, privacySafeVisitUrl } = await import('@/lib/lead-intelligence/visitor-site-binding')
     if (!(await pageHostRegisteredForTenant(supabase, brokerageId, referrer))) {
       return new NextResponse(TRANSPARENT_GIF, { status: 200, headers: { 'Content-Type': 'image/gif', 'Cache-Control': 'no-store' } })
     }
+    // WAVE 158 (158J, T56): the stored page and referrer carry no email, phone, contact / lead id or cross-site click id
+    // (privacySafeVisitUrl) — an anonymous visit is tenant traffic, not a way to name the visitor.
+    const storedPageUrl = privacySafeVisitUrl(pageUrl)
+    const storedReferrer = privacySafeVisitUrl(referrer)
 
     // WAVE 156 (lane 156F) — A SESSION NEVER CHANGES TENANT. This was an `.upsert(…, { onConflict: 'session_id' })`
     // that wrote `brokerage_id: b` on EVERY hit. `session_id` is UNIQUE across the whole table, so a second pixel fire
@@ -81,7 +85,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     } else if (owned) {
       await sentinelWrite(supabase, supabase
         .from('website_visitors')
-        .update({ page_url: pageUrl, last_seen_at: now })
+        .update({ page_url: storedPageUrl, last_seen_at: now })
         .eq('id', owned.id)
         .eq('brokerage_id', brokerageId), { table: "website_visitors", flow: "website_visitors_write", reason: "pixel must always return the GIF" })
     } else {
@@ -91,8 +95,8 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
           brokerage_id:  brokerageId,
           agent_id:      agentId,
           session_id:    sessionId,
-          page_url:      pageUrl,
-          referrer,
+          page_url:      storedPageUrl,
+          referrer:      storedReferrer,
           utm_source:    utmSource,
           utm_medium:    utmMedium,
           utm_campaign:  utmCampaign,
