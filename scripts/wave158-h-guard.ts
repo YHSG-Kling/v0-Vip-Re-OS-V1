@@ -450,9 +450,93 @@ async function sectionT23() {
   const unknown = await pp.planPrelistingBoxKit({ brokerageId: B1, contactId: C1, appointmentId: EV1, policy: on, verifiedAddress: true, appointmentAt: APPT, now: early, provider: { key: "x", contracted: true, quoteUsd: 40, ship: async () => ({ ok: false as const, reason: "timeout", outcomeUnknown: true }) } })
   check("UNKNOWN OUTCOME · a provider timeout falls back to digital, says reconcile before retry, and claims nothing", unknown.mode === "digital" && unknown.reasons.includes("provider_outcome_unknown_reconcile_before_retry") && unknown.claim.state === "not_shipped")
   const chain = code("lib/workflow-orchestrator/chains/listing-appt-prep.ts")
-  check("WIRED · the booking chain's kit step decides the box (planPrelistingBoxKit) and notifies the agent (prelisting_box_kit_digital)", /planPrelistingBoxKit\s*\(/.test(chain) && /planBoxKitForChain\s*\(/.test(chain) && /prelisting_box_kit_digital/.test(codeKeepStrings("lib/workflow-orchestrator/chains/listing-appt-prep.ts")))
+  // FOLLOW-UP: the chain now reaches planPrelistingBoxKit THROUGH the recorded door (box-kit-order.ts shipPrelistingBoxKit) — the same
+  // rule (the chain's kit step decides the box through planPrelistingBoxKit and notifies the agent), followed one hop.
+  const door = code("lib/listing-presentation/box-kit-order.ts")
+  check("WIRED · the booking chain's kit step decides the box (planPrelistingBoxKit, via the recorded door shipPrelistingBoxKit) and notifies the agent (prelisting_box_kit_digital)", (/planPrelistingBoxKit\s*\(/.test(chain) || (/shipPrelistingBoxKit\s*\(/.test(chain) && /planPrelistingBoxKit\s*\(/.test(door))) && /planBoxKitForChain\s*\(/.test(chain) && /prelisting_box_kit_digital/.test(codeKeepStrings("lib/workflow-orchestrator/chains/listing-appt-prep.ts")))
   const box = [codeKeepStrings("lib/listing-presentation/presell-policy.ts"), ...pp.BOX_KIT_PIECES].join("\n")
   check("ORIGINAL ONLY · no '201 steps' and no '99% of asking' claim anywhere in the box kit's code or pieces", !/\b201\b[- ]?step/i.test(box) && !/99\s?% of (the )?asking/i.test(box))
+}
+
+// ═══ T23 (follow-up) — a box shipped END TO END through the chain's door ═══════════════════════════════════════════════
+// Driven: lib/workflow-orchestrator/chains/listing-appt-prep.ts planBoxKitForChain → lib/listing-presentation/box-kit-order.ts
+// shipPrelistingBoxKit → presell-policy planPrelistingBoxKit → the provider SEAM (a counted fixture; production stays dormant).
+// The ledger, expense and notification writes are the real code against the in-memory database (agent_action_ledger's UNIQUE
+// idempotency_key modelled, so the replay rides the constraint exactly as live).
+const B2 = u("b", 2), U_B2 = u("a", 2)
+function shipWorld(): MemClient {
+  const m = memSupabase({
+    brokerages: [{ id: B1, name: "Harbor Realty" }, { id: B2, name: "Other Realty" }],
+    users: [{ id: U_A1, brokerage_id: B1, user_type: "agent" }, { id: U_B2, brokerage_id: B2, user_type: "agent" }],
+    agent_action_ledger: [], business_expenses: [], notifications: [], tenant_policy_versions: [],
+  }, { uuidIds: true, unique: { agent_action_ledger: [["idempotency_key"]] } })
+  G.__H.mem = m
+  return m
+}
+function fixtureProvider(receipt: string | null) {
+  const calls: any[] = []
+  return { calls, provider: { key: "fixture_box_provider", contracted: true, quoteUsd: 42, ship: async (o: any) => { calls.push(o); return { ok: true as const, orderId: `box-ord-${o.brokerageId.slice(0, 8)}-${calls.length}`, carrierReceipt: receipt, tracking: receipt ? `TRK-${receipt}` : null, chargedUsd: 41.5 } } } }
+}
+async function sectionT23Ship() {
+  section("T23 · END TO END — the chain's box-kit door orders ONCE, stores the carrier receipt, claims from the stored record, books one expense line")
+  const pp = await load("lib/listing-presentation/presell-policy.ts")
+  const chain = await quiet(() => load("lib/workflow-orchestrator/chains/listing-appt-prep.ts"))
+  need(chain, "planBoxKitForChain")
+  const on = { ...pp.resolvePresellPolicy({}).policy, boxKit: pp.resolveBoxKitPolicy({ enabled: true, max_usd_per_kit: 60, provider_contract_ref: "contract-1" }) }
+  const early = new Date("2027-03-01T15:00:00.000Z")
+  const ctx = (b: string, user: string) => ({ brokerageId: b, contactId: C1, agentUserId: user, metadata: { appointment_id: EV1 } })
+  const door = (m: MemClient, b: string, user: string, provider: any, over: { verified?: boolean; policy?: any } = {}) =>
+    quiet(() => chain.planBoxKitForChain(m, ctx(b, user), over.policy ?? on, over.verified ?? true, APPT, { provider, now: early }))
+  const shipRows = (m: MemClient, b: string) => (m.tables.agent_action_ledger ?? []).filter((r) => r.action === "listing.prelisting_box_kit.ship" && r.brokerage_id === b)
+  const expenses = (m: MemClient, b: string) => (m.tables.business_expenses ?? []).filter((r) => r.brokerage_id === b && r.category === "prelisting_box_kit")
+  const notes = (m: MemClient, b: string) => (m.tables.notifications ?? []).filter((r) => r.brokerage_id === b && r.type === "prelisting_box_kit_ordered")
+  const affirmsShipped = (s: string) => /(?<!not[ _])shipped/i.test(s)
+  check("T23 control · the 'shipped' finder sees an affirmative claim and ignores 'not shipped' / 'ordered_not_shipped'", affirmsShipped("Shipped (carrier receipt X)") && !affirmsShipped("it is not shipped; state ordered_not_shipped; not shipped yet"))
+
+  // ── POSITIVE: receipt returned ──
+  G.__H.net = []
+  const m = shipWorld()
+  const fx = fixtureProvider("1Z-FIXTURE-1")
+  const r1: any = await door(m, B1, U_A1, fx.provider)
+  const r2: any = await door(m, B1, U_A1, fx.provider)
+  check("T23 POSITIVE · verified address + a budget that covers the quote ($42 ≤ $60) + a fixture provider that returns a carrier receipt → exactly ONE order across two runs, under the per-tenant, per-appointment key", fx.calls.length === 1 && fx.calls[0].idempotencyKey === `prelisting_box_kit:${B1}:${EV1}` && fx.calls[0].maxUsd === 60 && r1.mode === "ship" && r2.mode === "ship", { calls: fx.calls.length, r1: r1?.mode, r2: r2?.mode, reasons: r1?.reasons })
+  const row = shipRows(m, B1)
+  check("T23 POSITIVE · the STORED record (one agent_action_ledger row, executed) carries the provider's order id, the charged cost and the carrier receipt the provider returned", row.length === 1 && row[0].status === "executed" && row[0].provider === "fixture_box_provider" && row[0].provider_ref === r1.shipment.orderId && row[0].cost_usd === 41.5 && row[0].detail?.box_kit?.carrier_receipt === "1Z-FIXTURE-1" && row[0].detail?.box_kit?.tracking === "TRK-1Z-FIXTURE-1", row)
+  check("T23 POSITIVE · the claim is 'shipped' — read back from the stored row on the first run, REPLAYED from it on the second (no second order)", r1.claim.state === "shipped" && r1.record?.fromStoredRecord === true && r1.record?.replayed === false && r2.claim.state === "shipped" && r2.record?.replayed === true && r2.record?.carrierReceipt === "1Z-FIXTURE-1" && /delivery not confirmed/.test(r1.claim.text), { r1: r1?.claim, r2: r2?.claim, rec2: r2?.record })
+  const n = notes(m, B1)
+  check("T23 POSITIVE · the agent is told 'shipped' with the receipt ONCE (the replay writes no second notice), and the seller's line says shipped with the receipt and that delivery is not yet confirmed", n.length === 1 && n[0].user_id === U_A1 && /Shipped \(carrier receipt 1Z-FIXTURE-1\)/.test(n[0].body) && /has shipped \(carrier receipt 1Z-FIXTURE-1\)/.test(r1.seller_claim ?? "") && /has shipped/.test(r2.seller_claim ?? "") && !/deliver(ed)? (on|to your door)|arrived/i.test(`${r1.seller_claim} ${n[0].body}`), { n, seller: r1?.seller_claim })
+  const ex = expenses(m, B1)
+  check("T23 POSITIVE · ONE expense line (business_expenses, category prelisting_box_kit, $41.50, naming the order) — written once although the path ran twice", ex.length === 1 && ex[0].amount === 41.5 && String(ex[0].description).includes(r1.shipment.orderId) && r1.record?.expense?.booked === true && r2.record?.expense?.booked === true, { ex, e1: r1?.record?.expense, e2: r2?.record?.expense })
+  check("T23 POSITIVE · zero network requests: the fixture is the only provider reached (the production provider stays dormant)", G.__H.net.length === 0, G.__H.net)
+
+  // The claim follows the STORED receipt, never the order alone: remove the receipt from the stored row → the replay says ordered.
+  const tampered = shipRows(m, B1)[0]
+  tampered.detail = { ...tampered.detail, box_kit: { ...tampered.detail.box_kit, carrier_receipt: null } }
+  const r3: any = await door(m, B1, U_A1, fx.provider)
+  check("T23 NEGATIVE · the claim follows the STORED receipt: with the receipt gone from the stored row, a replay says 'ordered, not shipped' — the order id alone never makes 'shipped' (and nothing is re-ordered)", fx.calls.length === 1 && r3.claim.state === "ordered_not_shipped" && !affirmsShipped(`${r3.claim.text} ${r3.seller_claim}`), { calls: fx.calls.length, claim: r3?.claim })
+
+  // ── NEGATIVE: the provider accepts the order but returns NO carrier receipt ──
+  const mN = shipWorld()
+  const fxN = fixtureProvider(null)
+  const n1: any = await door(mN, B1, U_A1, fxN.provider)
+  const n2: any = await door(mN, B1, U_A1, fxN.provider)
+  const rowN = shipRows(mN, B1)
+  check("T23 NEGATIVE · order accepted, NO carrier receipt → one order, the stored record holds the order and a null receipt, and both runs claim 'ordered, not shipped'", fxN.calls.length === 1 && rowN.length === 1 && rowN[0].provider_ref === n1.shipment.orderId && rowN[0].detail?.box_kit?.carrier_receipt === null && n1.claim.state === "ordered_not_shipped" && n2.claim.state === "ordered_not_shipped", { calls: fxN.calls.length, rowN, c1: n1?.claim, c2: n2?.claim })
+  const everyText = JSON.stringify({ n1, n2, rows: rowN, notes: notes(mN, B1), expenses: expenses(mN, B1) })
+  check("T23 NEGATIVE · 'shipped' appears NOWHERE — not in the claim, the seller's line, the agent's notice, the stored record or the expense line", !affirmsShipped(everyText) && /not shipped yet/.test(n1.seller_claim ?? "") && notes(mN, B1).length === 1 && /not shipped yet/.test(notes(mN, B1)[0].title), everyText.match(/.{40}(?<!not[ _])shipped.{20}/i)?.[0] ?? null)
+
+  // ── the existing refusals, through the SAME recorded door ──
+  const mR = shipWorld()
+  const fxR = fixtureProvider("1Z-NEVER")
+  const noAddr: any = await door(mR, B1, U_A1, fxR.provider, { verified: false })
+  const noBudget: any = await door(mR, B1, U_A1, fxR.provider, { policy: { ...on, boxKit: pp.resolveBoxKitPolicy({ enabled: true, provider_contract_ref: "contract-1" }) } })
+  check("T23 NEGATIVE · no verified address → the digital kit, ZERO provider calls, no stored order, no expense line", noAddr.mode === "digital" && noAddr.reasons.includes("no_verified_mailing_address") && fxR.calls.length === 0 && shipRows(mR, B1).length === 0 && expenses(mR, B1).length === 0, noAddr)
+  check("T23 NEGATIVE · no budget → the digital kit, ZERO provider calls, no stored order, no expense line", noBudget.mode === "digital" && noBudget.reasons.includes("box_kit_no_budget") && fxR.calls.length === 0 && shipRows(mR, B1).length === 0 && expenses(mR, B1).length === 0, noBudget)
+
+  // ── TENANT: another brokerage with the SAME appointment and contact ids never replays B1's shipped order ──
+  const fxB2 = fixtureProvider(null)
+  const t: any = await door(m, B2, U_B2, fxB2.provider)
+  check("T23 NEGATIVE · TENANT: brokerage B2 with the same appointment id orders its OWN box under its own key, claims from ITS record ('ordered, not shipped') and never reads B1's receipt, order or expense", fxB2.calls.length === 1 && fxB2.calls[0].idempotencyKey === `prelisting_box_kit:${B2}:${EV1}` && t.claim.state === "ordered_not_shipped" && !JSON.stringify(t).includes("1Z-FIXTURE-1") && t.shipment.orderId !== r1.shipment.orderId && shipRows(m, B2).length === 1 && expenses(m, B2).length === 1 && expenses(m, B1).length === 1, { t: t?.claim, key: fxB2.calls[0]?.idempotencyKey })
 }
 
 // ═══ T24 — Xara absent ═════════════════════════════════════════════════════════════════════════════════════════════════
@@ -506,7 +590,7 @@ async function sectionMail() {
 
 async function main() {
   console.log(`WAVE 158H — the meeting kit about THIS seller, the box kit, the stored letter, Xara dormant (root: ${ROOT === process.cwd() ? "worktree" : ROOT})`)
-  for (const [name, fn] of [["T58", sectionT58], ["KIT", sectionKit], ["T21/T07/T22", sectionAnswers], ["T18", sectionT18], ["CONSISTENCY", sectionConsistency], ["PRINT", sectionPrint], ["FAIR HOUSING", sectionFairHousing], ["T23", sectionT23], ["T24", sectionT24], ["#5", sectionMail]] as const) {
+  for (const [name, fn] of [["T58", sectionT58], ["KIT", sectionKit], ["T21/T07/T22", sectionAnswers], ["T18", sectionT18], ["CONSISTENCY", sectionConsistency], ["PRINT", sectionPrint], ["FAIR HOUSING", sectionFairHousing], ["T23", sectionT23], ["T23 END TO END", sectionT23Ship], ["T24", sectionT24], ["#5", sectionMail]] as const) {
     try { await fn() } catch (e) { check(`§${name} could not run: ${(e as Error)?.message ?? e}`, false) }
   }
   console.log(`\n${passed} passed, ${failed} failed`)
@@ -514,6 +598,7 @@ async function main() {
   console.log("BLIND SPOTS:")
   console.log("  - SIMULATED: in-memory database and storage; no live RLS or bucket. The booking chain's kit step is read from source (its box-kit and mailed-artifact wiring), not driven.")
   console.log("  - The box-kit provider is a test double and the dormant contract; no real print-and-ship provider exists to exercise (none is contracted).")
+  console.log("  - T23 END TO END drives the chain's door planBoxKitForChain (not the whole booking chain step): the address resolver and the Lob letter leg are not run around it; the carrier receipt is what the fixture returns, and no later carrier event (a receipt arriving after the order, a delivery scan) is driven.")
   console.log("  - Personalisation is judged on the booklet (the document the gate composes); the deck is 157D's and prints no seller words — it is checked for the fair-housing negative only.")
   console.log("  - Page text is read with pdf.js; layout quality (whitespace, imagery) is judged by eye on the contact sheets, not here.")
   process.exit(failed === 0 ? 0 : 1)

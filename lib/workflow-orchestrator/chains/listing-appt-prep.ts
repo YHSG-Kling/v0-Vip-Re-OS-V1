@@ -966,12 +966,26 @@ export const listingApptPrepChain: WorkflowChain = {
  * WAVE 158 (158H, T23): decide the optional box kit for this booking and, when the tenant ASKED for boxes but one cannot go, tell
  * the agent once (type `prelisting_box_kit_digital`). With no contracted provider (this wave) the provider leg is the dormant
  * contract — zero calls. Never claims a box arrived.
+ * FOLLOW-UP (158H, T23 end to end): the order goes through the RECORDED door (lib/listing-presentation/box-kit-order.ts
+ * shipPrelistingBoxKit — once per tenant + appointment, the provider's carrier receipt stored on the ledger row, the claim read
+ * back from that row, one expense line). On a FRESH order the agent is told the claim once (type `prelisting_box_kit_ordered`).
+ * `provider` is the seam: the chain passes none (dormant, zero calls); the T23 proof hands in a counted fixture.
+ * @proofSeam scripts/wave158-h-guard.ts §T23 drives this chain door end to end (order, stored receipt, claim, one expense line)
  */
-async function planBoxKitForChain(svc: Svc, ctx: { brokerageId: string; contactId?: string | null; agentUserId?: string | null; metadata: Record<string, any> }, policy: import("@/lib/listing-presentation/presell-policy").PresellPolicy, verifiedAddress: boolean, appointmentAt: string) {
-  const { planPrelistingBoxKit } = await import("@/lib/listing-presentation/presell-policy")
+export async function planBoxKitForChain(svc: Svc, ctx: { brokerageId: string; contactId?: string | null; agentUserId?: string | null; metadata: Record<string, any> }, policy: import("@/lib/listing-presentation/presell-policy").PresellPolicy, verifiedAddress: boolean, appointmentAt: string, opts?: { provider?: import("@/lib/listing-presentation/presell-policy").BoxKitProvider; now?: Date }) {
+  const { shipPrelistingBoxKit } = await import("@/lib/listing-presentation/box-kit-order")
   const apptId = typeof ctx.metadata.appointment_id === "string" ? ctx.metadata.appointment_id : null
-  const plan = await planPrelistingBoxKit({ brokerageId: ctx.brokerageId, contactId: ctx.contactId!, appointmentId: apptId, policy, verifiedAddress, appointmentAt, now: new Date() })
+  const plan = await shipPrelistingBoxKit(svc, { brokerageId: ctx.brokerageId, contactId: ctx.contactId!, appointmentId: apptId, policy, verifiedAddress, appointmentAt, now: opts?.now ?? new Date(), provider: opts?.provider })
   let noticeWritten = false
+  if (plan.record && !plan.record.replayed && ctx.agentUserId) {
+    const { error } = await svc.from("notifications").insert({
+      user_id: ctx.agentUserId, brokerage_id: ctx.brokerageId, type: "prelisting_box_kit_ordered",
+      title: plan.claim.state === "shipped" ? "Box kit shipped — delivery not confirmed yet" : "Box kit ordered — not shipped yet",
+      body: plan.claim.text, priority: "low", entity_type: "contact", entity_id: ctx.contactId, is_read: false, channel: "in_app",
+    })
+    if (error) console.error(`[listing-appt-prep] box-kit order notice NOT written for contact ${ctx.contactId}: ${error.message}`)
+    else noticeWritten = true
+  }
   if (plan.agentNotice && ctx.agentUserId) {
     const { error } = await svc.from("notifications").insert({
       user_id: ctx.agentUserId, brokerage_id: ctx.brokerageId, type: "prelisting_box_kit_digital",
@@ -981,7 +995,7 @@ async function planBoxKitForChain(svc: Svc, ctx: { brokerageId: string; contactI
     if (error) console.error(`[listing-appt-prep] box-kit notice NOT written for contact ${ctx.contactId}: ${error.message}`)
     else noticeWritten = true
   }
-  return { mode: plan.mode, reasons: plan.reasons, claim: plan.claim, shipment: plan.shipment, agent_notified: noticeWritten }
+  return { mode: plan.mode, reasons: plan.reasons, claim: plan.claim, seller_claim: plan.sellerClaim, shipment: plan.shipment, record: plan.record, agent_notified: noticeWritten }
 }
 
 /** WAVE 158 (158H, #5 / C21): hash the exact bytes the provider was handed and build the stored artifact + delivery record. */
