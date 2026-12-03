@@ -27,7 +27,14 @@ import type { NetSheetPageData } from "@/app/actions/seller-cma"
 // simply never mounted here — this sheet fell back to a blind 2% of price.
 import { deriveNetSheetClosingCostSection } from "@/lib/offers/seller-closing-costs"
 import { REGIONAL_CONVENTION_CITATION } from "@/lib/offers/regional-closing-costs"
-import { sellerNetScenario, scenarioPrice } from "@/lib/calculators/engine"
+// WAVE 158 (158F follow-up) — ONE PRODUCER. TOMBSTONE: this tab priced its sheet through sellerNetScenario with a ±5% "Quick Sale" /
+// "Premium" multiplier, the regional band's MIDPOINT as the closing cost, a draft agreement's rate as the agreed commission, and
+// `Number(payoff) || 0`. SURVIVOR: lib/offers/net-sheet-calc.ts:903 buildSellerNetOptions + its vocabulary (SettlementFigure,
+// settlementFigureText, sellerProceedsLabel via proceedsLabel, sellerNetPricePoints, REGIONAL_BAND_REFERENCE_NOTE).
+import {
+  buildSellerNetOptions, resolveSellerCommissionTerm, signedCommissionFromAgreement, sellerNetPricePoints, settlementFigureText,
+  REGIONAL_BAND_REFERENCE_NOTE, SETTLEMENT_NOT_PROVIDED, type SettlementKnownInput, type SellerNetLineKey,
+} from "@/lib/offers/net-sheet-calc"
 
 interface Listing {
   id: string
@@ -57,56 +64,28 @@ export function NetSheetTab({ listing, data, agentFirstName = "Your agent" }: Pr
     0
 
   const [salePrice, setSalePrice] = useState(String(prefillPrice))
-  // A flat-fee listing is billed the agreed AMOUNT, not a percentage of price.
-  const isFlatFee = !!agreement?.commission_is_flat_fee && agreement?.commission_flat_amount != null
-  const flatAmount = Number(agreement?.commission_flat_amount ?? 0)
+  const typedPrice = Number(salePrice) || 0
+  // Only an EXECUTED agreement is a signed term (owner ruling: "commission rate should only be for an example").
+  const signed = signedCommissionFromAgreement(agreement as never, typedPrice)
+  const isFlatFee = !!signed && signed.flatAmount != null
+  const flatAmount = Number(signed?.flatAmount ?? 0)
 
-  // When the agreement records only a TOTAL rate, put it on the listing line and
-  // leave the buyer line at 0 so the two still sum to the agreed total. WAVE 156 (lane 156H, round 4): with no agreement and no
-  // saved sheet the rates start BLANK and are asked for — the 3% / 3% that stood here was nobody's agreed commission.
-  const totalOnly =
-    agreement?.total_commission_rate != null &&
-    agreement?.listing_commission_rate == null &&
-    agreement?.buyer_commission_rate == null
+  // With no signed agreement the rates are an EXAMPLE the agent types — prefilled only from a sheet the agent saved, never
+  // from a draft agreement or a house default.
+  const blankOr = (v: number | null | undefined) => (v == null ? "" : String(v))
+  const [listingRate, setListingRate] = useState(blankOr(latestNetSheet?.listing_commission_rate))
+  const [buyerRate, setBuyerRate] = useState(blankOr(latestNetSheet?.buyer_commission_rate))
+  const [closingCosts, setClosingCosts] = useState(blankOr(latestNetSheet?.closing_costs))
+  // A payoff nobody provided is NOT zero: blank stays "not provided" and every total says it is BEFORE it.
+  const [mortgagePayoff, setMortgagePayoff] = useState(blankOr(latestNetSheet?.mortgage_payoff_amount ?? latestNetSheet?.mortgage_balance))
+  const [propertyTaxes, setPropertyTaxes] = useState(blankOr(latestNetSheet?.property_taxes))
+  const [hoaFees, setHoaFees] = useState(blankOr(latestNetSheet?.hoa_fees))
+  const [repairCredits, setRepairCredits] = useState(blankOr(latestNetSheet?.repair_credits))
+  const [sellerConcessions, setSellerConcessions] = useState(blankOr(latestNetSheet?.seller_concessions))
+  // Saved sheet wins (the agent may have overridden it), else the EXECUTED agreement's fee.
+  const [transactionFee, setTransactionFee] = useState(blankOr(latestNetSheet?.transaction_fee ?? (agreement?.fully_executed_at ? agreement?.seller_transaction_fee : null)))
 
-  const [listingRate, setListingRate] = useState(
-    String(
-      agreement?.listing_commission_rate ??
-        (totalOnly ? agreement!.total_commission_rate : null) ??
-        latestNetSheet?.listing_commission_rate ??
-        ""
-    )
-  )
-  const [buyerRate, setBuyerRate] = useState(
-    String(
-      agreement?.buyer_commission_rate ??
-        (totalOnly ? 0 : null) ??
-        latestNetSheet?.buyer_commission_rate ??
-        ""
-    )
-  )
-  const [closingCosts, setClosingCosts] = useState(
-    String(latestNetSheet?.closing_costs ?? "")
-  )
-  const [mortgagePayoff, setMortgagePayoff] = useState(
-    String(latestNetSheet?.mortgage_payoff_amount ?? latestNetSheet?.mortgage_balance ?? 0)
-  )
-  const [propertyTaxes, setPropertyTaxes] = useState(
-    String(latestNetSheet?.property_taxes ?? 0)
-  )
-  const [hoaFees, setHoaFees] = useState(String(latestNetSheet?.hoa_fees ?? 0))
-  const [repairCredits, setRepairCredits] = useState(
-    String(latestNetSheet?.repair_credits ?? 0)
-  )
-  const [sellerConcessions, setSellerConcessions] = useState(
-    String(latestNetSheet?.seller_concessions ?? 0)
-  )
-  // Saved sheet wins (the agent may have overridden it), else the agreed fee.
-  const [transactionFee, setTransactionFee] = useState(
-    String(latestNetSheet?.transaction_fee ?? agreement?.seller_transaction_fee ?? 0)
-  )
-
-  const [activeScenario, setActiveScenario] = useState<"recommended" | "quick" | "premium">("recommended")
+  const [activeView, setActiveView] = useState(0)
   const [savedMsg, setSavedMsg] = useState<string | null>(null)
   const [isPending, startTransition] = useTransition()
 
@@ -119,64 +98,63 @@ export function NetSheetTab({ listing, data, agentFirstName = "Your agent" }: Pr
   const [explanationModalOpen, setExplanationModalOpen] = useState(false)
   const [savingDraft, setSavingDraft] = useState(false)
 
-  // Scenario spread in whole percent of the entered price — a presentation choice, not a market figure.
-  const SCENARIO_OFFSET_PCT = 5
-  function scenarioOffsetPct() {
-    if (activeScenario === "quick") return -SCENARIO_OFFSET_PCT
-    if (activeScenario === "premium") return SCENARIO_OFFSET_PCT
-    return 0
-  }
+  // THE PRICE-POINT RULE: the CMA's own low / recommended / high where the range exists, else labelled illustrations of the
+  // typed price. The typed price is always the first view.
+  const points = sellerNetPricePoints({ cma: data.cmaRange ?? null, typedPrice })
+  const views = typedPrice > 0
+    ? [{ pricePoint: "target" as const, price: typedPrice, source: "the price you entered", label: "The price you entered" },
+       ...points.filter((pt) => !(pt.basis === "typed_illustration" && pt.pricePoint === "target"))]
+    : []
+  const view = views[Math.min(activeView, Math.max(0, views.length - 1))]
+  const price = view?.price ?? 0
 
-  const price = scenarioPrice(Number(salePrice) || 0, scenarioOffsetPct())
-  // Regional seller closing costs — itemized title + transfer/doc-stamp lines for the listing's state from the Finance
-  // Manager's reviewed convention, recomputed as the scenario price moves, and marked as an estimate. WAVE 156 (lane 156H,
-  // round 4): with no state and no entered quote the figure is ASKED for — the flat 2% that stood here was nobody's figure.
+  // The regional band is a REFERENCE RANGE shown with its citation — it is never added into the proceeds.
   const closingSection = deriveNetSheetClosingCostSection(price, listing.state ?? null)
-  const closingEntered = closingCosts.trim() !== "" && Number.isFinite(Number(closingCosts))
-  const closingFigure = closingEntered ? Number(closingCosts) : closingSection?.midpoint ?? null
-  const blankToNull = (v: string) => (v.trim() === "" ? null : Number(v))
-  // ONE ENGINE (lib/calculators/engine.ts sellerNetScenario → runCalculator("seller_net_sheet")) — this tab's own arithmetic
-  // (a third seller net) is retired onto it. Flat fee is charged as-is; percentage rates only apply when it isn't one.
-  const sheet = sellerNetScenario("current", {
-    salePrice: price,
-    listingCommissionPct: isFlatFee ? null : blankToNull(listingRate),
-    listingCommissionAmount: isFlatFee ? flatAmount : null,
-    buyerBrokerCompPct: isFlatFee ? null : blankToNull(buyerRate),
-    closingCosts: closingFigure,
-    mortgagePayoff: Number(mortgagePayoff) || 0,
-    propertyTaxes: Number(propertyTaxes) || 0,
-    hoaFees: Number(hoaFees) || 0,
-    repairCredits: Number(repairCredits) || 0,
-    sellerConcessions: Number(sellerConcessions) || 0,
-    // Agreed flat brokerage transaction fee charged to the SELLER (m286). Editable,
-    // pre-filled from the listing agreement. NOT the agent-side transaction fee.
-    transactionFee: Number(transactionFee) || 0,
-  }, { audience: "internal", closingCostsEstimate: !closingEntered })
-  const listComm = sheet.breakdown.listingCommission
-  const buyerComm = sheet.breakdown.buyerCommission
-  const closing = closingFigure ?? 0
-  const payoff = sheet.breakdown.mortgagePayoff
-  const taxes = sheet.breakdown.propertyTaxes
-  const hoa = sheet.breakdown.hoaFees
-  const repairs = sheet.breakdown.repairCredits
-  const concessions = sheet.breakdown.sellerConcessions
-  const txFee = Number(transactionFee) || 0
-  const netProceeds = sheet.netProceeds
-  const ready = netProceeds != null
+  const numOrNull = (v: string) => (v.trim() === "" || !Number.isFinite(Number(v)) ? null : Number(v))
+  const you = (name: string): SettlementKnownInput["source"] => ({ kind: "user_entered", name })
+  const known: Partial<Record<Exclude<SellerNetLineKey, "commission">, SettlementKnownInput>> = {}
+  const put = (k: Exclude<SellerNetLineKey, "commission">, v: string, name: string) => { const n = numOrNull(v); if (n != null) known[k] = { amount: n, source: you(name) } }
+  put("closingCosts", closingCosts, "Title / settlement quote you entered")
+  put("mortgagePayoff", mortgagePayoff, "Mortgage payoff you entered")
+  put("propertyTaxes", propertyTaxes, "Property-tax proration you entered")
+  put("hoa", hoaFees, "HOA dues you entered")
+  put("repairCredits", repairCredits, "Repair credits you entered")
+  put("sellerCredits", sellerConcessions, "Seller concessions you entered")
+  // Agreed flat brokerage transaction fee charged to the SELLER (m286). NOT the agent-side transaction fee.
+  put("transactionFee", transactionFee, "Brokerage transaction fee")
+  const buyerPct = numOrNull(buyerRate)
+  const commission = resolveSellerCommissionTerm({ signed, enteredPct: signed ? null : numOrNull(listingRate), enteredBy: agentFirstName })
+  // The buyer-broker example is a PERCENT of the viewed price — handed to the one producer as that price's dollar figure.
+  const sheet = view
+    ? buildSellerNetOptions({
+        prices: [{ pricePoint: view.pricePoint, price: view.price, source: view.source, label: view.label }], state: listing.state ?? null, commission,
+        known: buyerPct != null && buyerPct > 0
+          ? { ...known, buyerBrokerComp: { amount: Math.round(view.price * buyerPct) / 100, source: you(`Buyer-broker compensation — ${buyerPct}%, an example ${agentFirstName} entered, not an agreed rate`) } }
+          : known,
+      })
+    : null
+  const option = sheet?.options[0] ?? null
+  const refusals = sheet?.refusals ?? []
+  const ready = !!option
+  const figureOf = (k: SellerNetLineKey) => { const f = option?.lines.find((l) => l.key === k)?.figure; return f && f.status === "provided" ? f.amount : null }
+  const commissionAmount = figureOf("commission")
+  const buyerCommissionAmount = figureOf("buyerBrokerComp")
 
   const isExpired =
     latestNetSheet?.expires_at
       ? new Date(latestNetSheet.expires_at) < new Date()
       : false
 
-  // Current net sheet snapshot for portal/AI actions
+  // Current net sheet snapshot for portal/AI actions — a figure nobody provided travels as null, and the total carries its label.
   const currentNetSheet = {
     estimatedSalePrice: price,
-    mortgagePayoff: payoff,
-    agentCommission: listComm + buyerComm,
-    closingCosts: closing,
-    transactionFee: txFee,
-    estimatedNet: netProceeds ?? 0,
+    mortgagePayoff: figureOf("mortgagePayoff"),
+    agentCommission: commissionAmount == null ? null : commissionAmount + (buyerCommissionAmount ?? 0),
+    closingCosts: figureOf("closingCosts"),
+    transactionFee: figureOf("transactionFee"),
+    estimatedNet: option?.proceedsBeforeMissing ?? 0,
+    proceedsLabel: option?.proceedsLabel ?? "",
+    notProvided: option?.missing ?? [],
   }
 
   function handleSave() {
@@ -186,20 +164,17 @@ export function NetSheetTab({ listing, data, agentFirstName = "Your agent" }: Pr
         listingId: listing.id,
         contactId: listing.seller_contact_id ?? "",
         salePrice: Number(salePrice),
-        listingCommissionRate: Number(listingRate),
-        buyerCommissionRate: Number(buyerRate),
-        closingCosts: Number(closingCosts) || undefined,
-        mortgageBalance: Number(mortgagePayoff) || undefined,
-        mortgagePayoffAmount: Number(mortgagePayoff) || undefined,
-        propertyTaxes: Number(propertyTaxes) || undefined,
-        hoaFees: Number(hoaFees) || undefined,
-        repairCredits: Number(repairCredits) || undefined,
-        sellerConcessions: Number(sellerConcessions) || undefined,
-        transactionFee: txFee || undefined,
-        // A flat-fee agreement has no percentage to send. Without these the saved
-        // sheet fell back to rates and the flat fee vanished on reload (m289).
-        commissionIsFlatFee: isFlatFee || undefined,
-        commissionFlatAmount: isFlatFee ? flatAmount : undefined,
+        // Blank stays blank (undefined) — the server stores a missing figure as NULL, never 0. The server re-reads the
+        // executed agreement itself; these rates are the agent's example only when none is signed.
+        listingCommissionRate: numOrNull(listingRate) ?? undefined,
+        buyerCommissionRate: numOrNull(buyerRate) ?? undefined,
+        closingCosts: numOrNull(closingCosts) ?? undefined,
+        mortgagePayoffAmount: numOrNull(mortgagePayoff) ?? undefined,
+        propertyTaxes: numOrNull(propertyTaxes) ?? undefined,
+        hoaFees: numOrNull(hoaFees) ?? undefined,
+        repairCredits: numOrNull(repairCredits) ?? undefined,
+        sellerConcessions: numOrNull(sellerConcessions) ?? undefined,
+        transactionFee: numOrNull(transactionFee) ?? undefined,
       })
       setSavedMsg(result.success ? "Net sheet saved." : result.error ?? "Save failed.")
     })
@@ -303,35 +278,39 @@ export function NetSheetTab({ listing, data, agentFirstName = "Your agent" }: Pr
 
   return (
     <div className="p-6 space-y-6 pb-20">
-      {/* Scenario selector */}
-      <div className="flex gap-2">
-        {(["recommended", "quick", "premium"] as const).map((s) => (
+      {/* Price points — the CMA's own low / recommended / high, or labelled illustrations of the typed price */}
+      <div className="flex flex-wrap gap-2">
+        {views.map((v, i) => (
           <button
-            key={s}
-            onClick={() => setActiveScenario(s)}
+            key={`${v.label}-${i}`}
+            onClick={() => setActiveView(i)}
             className={`px-4 py-1.5 rounded-full text-sm font-medium border transition-colors ${
-              activeScenario === s
+              activeView === i
                 ? "bg-primary text-primary-foreground border-primary"
                 : "bg-background text-muted-foreground border-border hover:border-primary"
             }`}
           >
-            {s === "recommended" ? "Recommended" : s === "quick" ? "Quick Sale (-5%)" : "Premium (+5%)"}
+            {v.label}
           </button>
         ))}
       </div>
 
       {/* Commission pre-fill notice — fires for a flat fee and a total-only rate too,
           not just an explicit listing-side rate. */}
-      {agreement && (isFlatFee || agreement.listing_commission_rate != null || agreement.total_commission_rate != null) && (
+      {signed ? (
         <div className="flex items-center gap-2 text-xs text-blue-700 bg-blue-50 rounded px-3 py-2 border border-blue-200">
           {isFlatFee
-            ? `Flat fee of ${fmt(flatAmount)} per Listing Agreement`
-            : "Rates pre-filled from Listing Agreement"}
-          {agreement.has_commission_adjustment && (
+            ? `Flat fee of ${fmt(flatAmount)} per the signed Listing Agreement`
+            : `Commission from the signed Listing Agreement: ${signed.label}`}
+          {agreement?.has_commission_adjustment && (
             <Badge className="bg-amber-100 text-amber-800 border-amber-300 ml-1">
               Adjustment applies
             </Badge>
           )}
+        </div>
+      ) : (
+        <div className="text-xs text-amber-800 bg-amber-50 rounded px-3 py-2 border border-amber-200">
+          No signed listing agreement is on file — any commission rate entered below is an example, not an agreed rate.
         </div>
       )}
 
@@ -363,6 +342,7 @@ export function NetSheetTab({ listing, data, agentFirstName = "Your agent" }: Pr
                 <Label className="text-xs text-muted-foreground">Mortgage Payoff</Label>
                 <Input
                   type="number"
+                  placeholder="lender payoff statement (0 if none)"
                   value={mortgagePayoff}
                   onChange={(e) => setMortgagePayoff(e.target.value)}
                   className="mt-1 h-8 text-sm"
@@ -370,15 +350,15 @@ export function NetSheetTab({ listing, data, agentFirstName = "Your agent" }: Pr
               </div>
               {/* Percentage inputs are meaningless under a flat fee — editing them
                   would not move the number. Show the agreed amount instead. */}
-              {isFlatFee ? (
+              {signed ? (
                 <div className="sm:col-span-2">
-                  <Label className="text-xs text-muted-foreground">Commission (flat fee per agreement)</Label>
-                  <div className="mt-1 h-8 text-sm flex items-center font-medium">{fmt(flatAmount)}</div>
+                  <Label className="text-xs text-muted-foreground">Commission (signed listing agreement)</Label>
+                  <div className="mt-1 h-8 text-sm flex items-center font-medium">{isFlatFee ? fmt(flatAmount) : signed.label}</div>
                 </div>
               ) : (
                 <>
                   <div>
-                    <Label className="text-xs text-muted-foreground">Listing Commission %</Label>
+                    <Label className="text-xs text-muted-foreground">Listing Commission % (example)</Label>
                     <Input
                       type="number"
                       step="0.1"
@@ -388,7 +368,7 @@ export function NetSheetTab({ listing, data, agentFirstName = "Your agent" }: Pr
                     />
                   </div>
                   <div>
-                    <Label className="text-xs text-muted-foreground">Buyer Commission %</Label>
+                    <Label className="text-xs text-muted-foreground">Buyer Commission % (example)</Label>
                     <Input
                       type="number"
                       step="0.1"
@@ -400,10 +380,10 @@ export function NetSheetTab({ listing, data, agentFirstName = "Your agent" }: Pr
                 </>
               )}
               <div>
-                <Label className="text-xs text-muted-foreground">Closing Costs</Label>
+                <Label className="text-xs text-muted-foreground">Title / Settlement Quote</Label>
                 <Input
                   type="number"
-                  placeholder={closingSection ? `Regional estimate ${fmt(closingSection.midpoint)}` : "Enter the title / settlement quote"}
+                  placeholder="Enter the title / settlement quote"
                   value={closingCosts}
                   onChange={(e) => setClosingCosts(e.target.value)}
                   className="mt-1 h-8 text-sm"
@@ -500,29 +480,26 @@ export function NetSheetTab({ listing, data, agentFirstName = "Your agent" }: Pr
           <CardHeader className="py-3 px-4">
             <CardTitle className="text-sm font-medium">
               Breakdown
-              {activeScenario !== "recommended" && (
-                <span className="ml-2 text-xs text-muted-foreground font-normal">
-                  {activeScenario === "quick" ? "Quick Sale (-5%)" : "Premium (+5%)"}
-                </span>
+              {view && (
+                <span className="ml-2 text-xs text-muted-foreground font-normal">{view.label}</span>
               )}
             </CardTitle>
           </CardHeader>
           <CardContent className="px-4 pb-4 space-y-2 text-sm">
             <Row label="Sale Price" value={fmt(price)} highlight />
             <Separator />
-            {isFlatFee ? (
-              <Row label="Commission (flat fee per agreement)" value={`-${fmt(listComm)}`} negative />
-            ) : (
-              <>
-                <Row label={`Listing Commission (${listingRate}%)`} value={`-${fmt(listComm)}`} negative />
-                <Row label={`Buyer Commission (${buyerRate}%)`} value={`-${fmt(buyerComm)}`} negative />
-              </>
-            )}
-            <Row label={closingEntered ? "Closing Costs" : "Closing Costs (regional estimate)"} value={closingFigure == null ? "enter a value" : `-${fmt(closing)}`} negative />
+            {option?.lines.map((l) => (
+              <Row
+                key={l.key}
+                label={l.figure.status === "provided" ? l.figure.label : l.label}
+                value={l.figure.status === "provided" ? `${l.credit ? "+" : "-"}${fmt(l.figure.amount)}` : SETTLEMENT_NOT_PROVIDED}
+                negative={l.figure.status === "provided" && !l.credit}
+              />
+            ))}
             {closingSection && (
               <div className="ml-3 pl-3 border-l border-muted space-y-1">
                 <p className="text-[11px] uppercase tracking-wide text-muted-foreground">
-                  {closingSection.regionLabel} — customary seller share
+                  {closingSection.regionLabel} — customary seller share (reference range)
                 </p>
                 {closingSection.lines.map((l) => (
                   <div key={l.label} className="flex items-baseline justify-between gap-3 text-xs">
@@ -533,27 +510,26 @@ export function NetSheetTab({ listing, data, agentFirstName = "Your agent" }: Pr
                   </div>
                 ))}
                 <p className="text-[11px] leading-snug text-muted-foreground">
-                  Regional estimate from {REGIONAL_CONVENTION_CITATION} — the settlement statement is the
-                  authority. Edit Closing Costs above to override.
+                  {REGIONAL_BAND_REFERENCE_NOTE} Source: {REGIONAL_CONVENTION_CITATION} — the settlement statement is the authority.
                 </p>
               </div>
             )}
-            {payoff > 0 && <Row label="Mortgage Payoff" value={`-${fmt(payoff)}`} negative />}
-            {taxes > 0 && <Row label="Property Taxes" value={`-${fmt(taxes)}`} negative />}
-            {hoa > 0 && <Row label="HOA Fees" value={`-${fmt(hoa)}`} negative />}
-            {repairs > 0 && <Row label="Repair Credits" value={`-${fmt(repairs)}`} negative />}
-            {concessions > 0 && <Row label="Seller Concessions" value={`-${fmt(concessions)}`} negative />}
-            {txFee > 0 && <Row label="Transaction Fee" value={`-${fmt(txFee)}`} negative />}
             <Separator />
             <div className="flex justify-between font-semibold text-base pt-1">
-              <span>Net Proceeds</span>
-              <span className={netProceeds == null ? "text-muted-foreground" : netProceeds >= 0 ? "text-green-700" : "text-red-700"}>
-                {netProceeds == null ? "—" : fmt(netProceeds)}
+              <span>Estimated proceeds</span>
+              <span className={!option ? "text-muted-foreground" : option.proceedsBeforeMissing >= 0 ? "text-green-700" : "text-red-700"}>
+                {!option ? "—" : fmt(option.proceedsBeforeMissing)}
               </span>
             </div>
-            {!ready && (
+            {option && <p className={`text-xs ${option.partial ? "text-amber-700" : "text-muted-foreground"}`}>{option.proceedsLabel}</p>}
+            {refusals.length > 0 && (
               <ul className="text-xs text-amber-700 space-y-0.5">
-                {sheet.missing.map((m) => <li key={m}>{m}</li>)}
+                {refusals.map((m) => <li key={m}>{m}</li>)}
+              </ul>
+            )}
+            {option?.partial && (
+              <ul className="text-xs text-muted-foreground space-y-0.5">
+                {option.lines.filter((l) => l.figure.status === "not_provided").map((l) => <li key={l.key}>{l.label}: {settlementFigureText(l.figure)} — {l.figure.status === "not_provided" ? l.figure.ask : ""}</li>)}
               </ul>
             )}
           </CardContent>

@@ -42,5 +42,5 @@ export async function signedCommissionForDeal(brokerageId: string, transactionId
   if (agreementError) throw new Error(`the listing agreement could not be read (${agreementError.message})`)
   const price = Number((deal as { purchase_price?: number | null }).purchase_price ?? referencePrice ?? 0)
   const signed = signedCommissionFromAgreement(agreement as never, price)
-  return signed ? { listingRatePct: signed.ratePct, flatAmount: signed.flatAmount, label: signed.label } : null
+  return signed ? { listingRatePct: signed.ratePct, flatAmount: signed.flatAmount, label: signed.label, includesBuyerBroker: signed.includesBuyerBroker } : null
 }
