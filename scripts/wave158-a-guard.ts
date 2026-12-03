@@ -11,7 +11,8 @@
  *   · lib/kernel/brokerage-transfer.ts §6 deal mobility           (T02, T03, T04, T05, T06)
  *   · lib/kernel/brokerage-transfer.ts runBrokerageTransferMigration (W157 §9 #1 — unpaid source commission holds the adoption)
  *   · app/actions/buyer-offer/request-addendum-signatures.ts       (T46 — the TC's addendum, approved by the agent at the NEW brokerage)
- *   · supabase/migrations/m1201-deal-mobility-cases.sql (stripped) (the table's vocabulary equals the module's)
+ *   · supabase/migrations/m1201-deal-mobility-cases.sql + m1202 (stripped) (the table's vocabulary equals the module's)
+ *   · lib/transactions/transaction-creation-gate.ts, driven through the move  (follow-up: the destination deal exists only after its gate allowed it)
  * W157 §9 #14 (an unplaced seat after a failed sponsor conversion) is driven in test:wave157-e §157X1 (its world); this guard
  * checks the named state exists in the stripped source only.
  *
@@ -90,7 +91,9 @@ const TC1 = id("9", 1), TCB = id("9", 2)
 const C1 = id("c", 1), C2 = id("c", 2), C0 = id("c", 3), CB_BUY = id("c", 4), CB_SELL = id("c", 5), C1_SELL = id("c", 6)
 const D1 = id("e", 1), D2 = id("e", 2), D3 = id("e", 3), D4 = id("e", 4), D5 = id("e", 5), D_CLOSED = id("e", 6)
 const CD1 = id("d", 1), CD2 = id("d", 2)
-const DOC_ADD_B = id("f", 2), OFFER1 = id("4", 1)
+const DOC_ADD_B = id("f", 2), OFFER1 = id("4", 1), OFFER5 = id("4", 5), SDOC1 = id("f", 3), LADOC1 = id("f", 4), SDOC5 = id("f", 5), DISC_B = id("f", 6), U_COB = id("a", 15)
+const fullSc = (parties: string[]) => ({ signatures: parties.map((p) => ({ signer_role: p, signed: true })), initials: parties.map((p) => ({ signer_role: p, all_required_initials_present: true })) })
+const contractDoc = (docId: string, offerId: string, b: string, address: string, extra: Row = {}): Row => ({ id: docId, brokerage_id: b, transaction_id: null, classification: "signed_contract", classification_confidence: "high", scanned_at: "2026-11-01T13:00:00Z", scan_error: null, created_at: "2026-11-01T13:00:00Z", storage_url: `https://x.supabase.co/storage/v1/object/sign/documents/b/c/${docId}.pdf`, metadata: { linked_offer_id: offerId, file_name: "Purchase contract.pdf" }, signature_completeness: fullSc(["buyer", "seller"]), extracted_fields: { price: 500000, earnest_money_amount: 10000, closing_date: "2027-01-15", property_address: address }, ...extra })
 const PATH = (d: string) => `https://x.supabase.co/storage/v1/object/sign/documents/b/c/${d}.pdf`
 
 function world(): MemClient {
@@ -105,7 +108,7 @@ function world(): MemClient {
     users: [
       usr(U_OWN, BA, "broker_owner"), usr(U_BRK1, BA, "broker", { location_id: L1 }), usr(U_ADM1, BA, "admin", { location_id: L1 }), usr(U_BADM2, BA, "broker_admin", { location_id: L2 }),
       usr(U_OWN_NG, BA, "broker_owner"), usr(U_TC1, BA, "tc"), usr(U_STAFF1, BA, "tc"), usr(U_AG1, BA, "agent", { location_id: L1 }), usr(U_AG2, BA, "agent", { location_id: L2 }),
-      usr(U_CO, BA, "compliance_officer"), usr(U_BBO, BB, "broker_owner"), usr(U_BBADM, BB, "admin"), usr(U_TCB, BB, "tc"), usr(U_XA, BX, "admin"),
+      usr(U_CO, BA, "compliance_officer"), usr(U_BBO, BB, "broker_owner"), usr(U_BBADM, BB, "admin"), usr(U_TCB, BB, "tc"), usr(U_XA, BX, "admin"), usr(U_COB, BB, "compliance_officer"),
     ],
     organization_members: [
       { id: id("8", 1), brokerage_id: BA, user_id: U_OWN, scope_kind: "tenant", location_id: null, team_id: null, access_level: "leadership", revoked_at: null },
@@ -142,9 +145,15 @@ function world(): MemClient {
     listing_agreements: [], buyer_broker_agreements: [], sponsor_conversion_offers: [],
     closing_disclosure_agreement: [{ id: id("7", 4), brokerage_id: BA, transaction_id: D1, agent_id: AG1, status: "submitted" }],
     tasks: [{ id: id("7", 5), brokerage_id: BA, transaction_id: D3, title: "Order inspection", status: "pending", priority: "medium", due_date: null, description: null }],
-    deal_mobility_cases: [], notifications: [], agent_action_ledger: [], documents: [], contract_term_versions: [],
-    offers: [{ id: OFFER1, brokerage_id: BA, agent_id: AG1, contact_id: C1, listing_id: null, parent_offer_id: null, offer_type: "standard", current_round: 1, status: "accepted", buyer_signed_at: "2026-10-31T12:00:00Z", seller_signed_at: "2026-11-01T12:00:00Z", offer_price: 500000, closing_date: "2027-01-15", property_address: "12 Oak St", transaction_id: D1, metadata: {}, created_at: "2026-10-30T12:00:00Z" }], transaction_participants: [], document_field_extractions: [],
-  }, { uuidIds: true, stampCreatedAt: true, unique: { agent_action_ledger: [["idempotency_key"]], agents: [["user_id"]] } })
+    deal_mobility_cases: [], notifications: [], agent_action_ledger: [], contract_term_versions: [], compliance_events: [], listings: [],
+    // the former deal's executed contract file: the signed contract (carried) and the brokerage's own listing agreement (never carried)
+    documents: [contractDoc(SDOC1, OFFER1, BA, "12 Oak St"), { ...contractDoc(LADOC1, OFFER1, BA, "12 Oak St"), classification: "listing_agreement", signature_completeness: fullSc(["seller", "agent"]), extracted_fields: { commission_rate: 6 } }, contractDoc(SDOC5, OFFER5, BA, "5 Rollback Ct")],
+    activities: [{ id: id("5", 1), brokerage_id: BA, entity_type: "offer", entity_id: OFFER1, activity_type: "buyer.offer.compliance.passed", status: "completed", created_at: "2026-11-01T13:00:00Z" }],
+    // the DESTINATION's own checklist (settings): an executed purchase contract is required
+    brokerage_required_documents: [{ id: id("5", 2), brokerage_id: BB, classification: "signed_contract", is_required: true, deal_type: "buyer", scope_type: "brokerage", scope_id: BB, block_on_missing: true, state_code: null }],
+    offers: [{ id: OFFER1, brokerage_id: BA, agent_id: AG1, contact_id: C1, listing_id: null, parent_offer_id: null, offer_type: "standard", current_round: 1, status: "accepted", buyer_signed_at: "2026-10-31T12:00:00Z", seller_signed_at: "2026-11-01T12:00:00Z", seller_response_type: "accepted", fully_signed_contract_received_at: "2026-11-01T12:00:00Z", compliance_passed_at: "2026-11-01T13:00:00Z", ready_for_compliance_at: "2026-11-01T13:00:00Z", offer_price: 500000, earnest_money: 10000, closing_date: "2027-01-15", property_address: "12 Oak St", transaction_id: D1, metadata: {}, created_at: "2026-10-30T12:00:00Z" },
+      { id: OFFER5, brokerage_id: BA, agent_id: AG1, contact_id: null, listing_id: null, parent_offer_id: null, offer_type: "standard", current_round: 1, status: "accepted", buyer_signed_at: "2026-11-10T12:00:00Z", seller_signed_at: "2026-11-11T12:00:00Z", seller_response_type: "accepted", fully_signed_contract_received_at: "2026-11-11T12:00:00Z", compliance_passed_at: "2026-11-11T13:00:00Z", offer_price: 500000, earnest_money: 10000, closing_date: "2027-01-15", property_address: "5 Rollback Ct", transaction_id: D5, metadata: {}, created_at: "2026-11-09T12:00:00Z" }], transaction_participants: [], document_field_extractions: [],
+  }, { uuidIds: true, stampCreatedAt: true, unique: { agent_action_ledger: [["idempotency_key"]], agents: [["user_id"]], transactions: [["brokerage_id", "offer_id"]] } })
 }
 
 const db = () => G.__W158A.db as MemClient
@@ -291,13 +300,66 @@ async function main() {
   const authModel = await quiet(() => bt.recordDealMobilityClientAuthorization(db(), { actor: actorA(U_AG1), caseId, evidenceRef: "doc:auth-1", origin: "model" }, deps))
   check("T02 NEGATIVE — a client authorization a model produced is refused", authModel.ok === false, authModel)
   const ledgerBefore = T("agent_action_ledger").length
-  const auth = await quiet(() => bt.recordDealMobilityClientAuthorization(db(), { actor: actorA(U_AG1), caseId, evidenceRef: "signed client letter 2026-12-02 (doc ref CL-77)" }, deps))
+  // ── the destination's creation gate (wave 156's rule, follow-up): nothing exists in the destination until it allowed it ──
+  const srcEvidence = () => JSON.stringify({ o: T("offers").filter((o) => o.brokerage_id === BA), d: T("documents").filter((d) => d.brokerage_id === BA), a: T("activities").filter((a) => a.brokerage_id === BA) })
+  const srcBefore = srcEvidence()
+  const bbDeals = () => T("transactions").filter((t) => t.brokerage_id === BB).length
+  const reqs = (r: any): string[] => (r?.creationGate?.refusals ?? []).map((x: any) => x.requirement)
+  const msgs = (r: any): string => (r?.creationGate?.refusals ?? []).map((x: any) => x.message).join(" ")
+  // the live ledger column's DEFAULT 1 (the in-memory insert has no defaults) — a refused claim is re-claimable on the next attempt
+  const reev = (client: MemClient, uid: string, cid: string) => { for (const r of T("agent_action_ledger")) r.attempts ??= 1; return quiet(() => bt.reevaluateDealMobilityCase(client, { actor: actorA(uid), caseId: cid }, deps)) }
+  const passDestCompliance = (offerId: string) => { const o = T("offers").find((x) => x.id === offerId); if (!o) return; o.compliance_passed_at = "2026-12-03T13:00:00Z"; o.ready_for_compliance_at = "2026-12-03T13:00:00Z"; T("activities").push({ id: id("5", 90 + T("activities").length), brokerage_id: BB, entity_type: "offer", entity_id: offerId, activity_type: "buyer.offer.compliance.passed", status: "completed", created_by: U_COB, created_at: "2026-12-03T13:00:00Z" }) }
+  const refusingRead = (base: MemClient, table: string): MemClient => { const refused = memSupabase({}, { refuse: { [table]: `permission denied for table ${table}` } }) as any; return new Proxy(base as any, { get(t, prop) { return prop !== "from" ? t[prop] : (tb: string) => (tb === table ? refused.from(tb) : t.from(tb)) } }) as MemClient }
+  const evGate = G.__W158A.events.length
+  const authR = await quiet(() => bt.recordDealMobilityClientAuthorization(db(), { actor: actorA(U_AG1), caseId, evidenceRef: "signed client letter 2026-12-02 (doc ref CL-77)" }, deps))
+  const st = authR.case?.staged_evidence
+  const copyO = T("offers").find((o) => o.id === st?.offer_id)
+  check("GATE — with every fact recorded the move does NOT create a deal yet: the destination's creation gate refuses (its compliance review has not passed on the contract) and the case WAITS in the named state awaiting_destination_compliance; nothing created, the original NOT archived",
+    authR.ok && authR.case.status === "awaiting_destination_compliance" && reqs(authR).includes("compliance_good") && bbDeals() === 0 && T("transactions").find((t) => t.id === D1)?.status === "active", { status: authR.case?.status, reqs: reqs(authR), err: authR.error })
+  check("GATE — the refusal is RECORDED on the case in the gate's own words (reasons + facts.creation_gate) and BOTH brokerages' admins are told",
+    (authR.case?.reasons ?? []).some((x: string) => /Transaction creation refused \(deal mobility\)/.test(x)) && authR.case?.facts?.creation_gate?.requirements?.includes("compliance_good") && G.__W158A.events.slice(evGate).some((e: any) => e.admins === BA && /waiting/.test(e.title ?? "")) && G.__W158A.events.slice(evGate).some((e: any) => e.admins === BB && /waiting/.test(e.title ?? "")), authR.case?.reasons)
+  check("EVIDENCE TRAVEL — the governing executed offer is COPIED into the destination, lineage-stamped (source brokerage, offer, case), with NO party id of the former brokerage (contact, listing, envelope) and the signature stamps as written",
+    !!copyO && copyO.brokerage_id === BB && copyO.metadata?.carried_from?.offer_id === OFFER1 && copyO.metadata?.carried_from?.brokerage_id === BA && copyO.metadata?.carried_from?.deal_mobility_case_id === caseId && copyO.contact_id == null && copyO.listing_id == null && copyO.buyer_signed_at === "2026-10-31T12:00:00Z" && copyO.transaction_id == null && st?.source_offer_id === OFFER1, copyO)
+  check("NEVER MINTED — the copy carries NO compliance stamp and the mover wrote NO compliance-passed event in the destination (only the destination's own review may)",
+    !!copyO && copyO.compliance_passed_at == null && copyO.ready_for_compliance_at == null && !T("activities").some((a) => a.brokerage_id === BB || a.entity_id === copyO?.id), { cp: copyO?.compliance_passed_at })
+  const copiedDocs = T("documents").filter((d) => (st?.document_ids ?? []).includes(d.id))
+  check("EVIDENCE TRAVEL — the signed contract is copied with its signatures and initials, re-linked to the destination's offer, naming the source document; the former brokerage's LISTING AGREEMENT is NOT copied (recorded as not carried, with why)",
+    copiedDocs.length === 1 && copiedDocs[0].brokerage_id === BB && copiedDocs[0].classification === "signed_contract" && copiedDocs[0].metadata?.linked_offer_id === copyO?.id && copiedDocs[0].metadata?.carried_from?.document_id === SDOC1 && (st?.not_carried ?? []).some((n: any) => n.source_document_id === LADOC1 && /former brokerage/.test(n.why)) && !T("documents").some((d) => d.brokerage_id === BB && d.classification === "listing_agreement"), { copiedDocs: copiedDocs.length, nc: st?.not_carried })
+  check("T04 the former brokerage's originals (offer, documents, its own compliance record) are byte-identical — only read", srcEvidence() === srcBefore)
+  // (b) the destination's compliance officer passes ITS review on ITS copy (written as the compliance door writes it — the door is not driven)
+  passDestCompliance(String(copyO?.id))
+  if (copyO) copyO.fully_signed_contract_received_at = null
+  const notExec = await reev(db(), U_BBO, caseId)
+  check("GATE NEGATIVE — an offer that is NOT fully executed is refused (fully_executed), nothing created, the original intact", notExec.ok && notExec.case.status === "awaiting_destination_compliance" && reqs(notExec).includes("fully_executed") && bbDeals() === 0 && T("transactions").find((t) => t.id === D1)?.status === "active", { reqs: reqs(notExec), err: notExec.error })
+  if (copyO) copyO.fully_signed_contract_received_at = "2026-11-01T12:00:00Z"
+  T("brokerage_required_documents").push({ id: id("5", 3), brokerage_id: BB, classification: "disclosure", is_required: true, deal_type: "buyer", scope_type: "brokerage", scope_id: BB, block_on_missing: true, state_code: null })
+  const missDoc = await reev(db(), U_BBO, caseId)
+  check("GATE NEGATIVE — a document the DESTINATION's checklist requires is missing: refused NAMING it (required_documents_present: Disclosure), nothing created", missDoc.ok && reqs(missDoc).includes("required_documents_present") && /disclosure/i.test(msgs(missDoc)) && bbDeals() === 0, { reqs: reqs(missDoc), m: msgs(missDoc).slice(0, 300) })
+  T("documents").push({ ...contractDoc(DISC_B, String(copyO?.id), BB, "12 Oak St"), classification: "disclosure", extracted_fields: {}, signature_completeness: { signatures: [{ signer_role: "buyer", signed: true }, { signer_role: "seller", signed: true }], initials: [{ signer_role: "buyer", all_required_initials_present: true }, { signer_role: "seller", all_required_initials_present: false }] } })
+  const noIni = await reev(db(), U_BBO, caseId)
+  check("GATE NEGATIVE — un-evidenced initials (the seller's page initials) are refused (initials_complete, naming the document), nothing created", noIni.ok && reqs(noIni).includes("initials_complete") && /seller initials/.test(msgs(noIni)) && bbDeals() === 0, { reqs: reqs(noIni), m: msgs(noIni).slice(0, 300) })
+  T("documents").find((d) => d.id === DISC_B)!.signature_completeness = fullSc(["buyer", "seller"])
+  const blind1 = await reev(refusingRead(db(), "brokerage_required_documents"), U_BBO, caseId)
+  const blind2 = await reev(refusingRead(db(), "activities"), U_BBO, caseId)
+  check("GATE FAIL CLOSED — when the destination's checklist or its compliance ledger cannot be read the gate could not run: REFUSED (gate_could_not_run), never passed, nothing created", blind1.ok && reqs(blind1).includes("gate_could_not_run") && blind2.ok && reqs(blind2).includes("gate_could_not_run") && bbDeals() === 0, { b1: reqs(blind1), b2: reqs(blind2), e1: blind1.error, e2: blind2.error })
+  const caseRow = T("deal_mobility_cases").find((c) => c.id === caseId)!
+  const realStaged = caseRow.staged_evidence
+  caseRow.staged_evidence = { ...realStaged, offer_id: OFFER1 }
+  const foreign = await reev(db(), U_BBO, caseId)
+  caseRow.staged_evidence = realStaged
+  check("GATE NEGATIVE — ANOTHER TENANT's offer id put where the destination's copy belongs is refused (the gate re-reads the offer's brokerage), nothing created, that offer untouched", foreign.ok && reqs(foreign).includes("gate_could_not_run") && /different brokerage/.test(msgs(foreign)) && bbDeals() === 0 && T("offers").find((o) => o.id === OFFER1)?.transaction_id === D1, { reqs: reqs(foreign), m: msgs(foreign).slice(0, 200) })
+  const preExec = { ...T("deal_mobility_cases").find((c) => c.id === caseId)! }
+  const auth = await reev(db(), U_BBO, caseId)
   const newDeal = T("transactions").find((t) => t.brokerage_id === BB)
-  check("T03 EXECUTED — with every fact recorded the decision is SPLIT (under contract, money and documents stay): a NEW active case in the new brokerage, the agent's side re-pointed to their new seat",
+  check("GATE POSITIVE — once the destination's own review passed and its file is complete, the gate ALLOWS and only then the new deal exists, linked to the destination's reviewed copy; the receipt names the gate's evidence (compliance stamp + event, both sides' execution)",
+    auth.ok && auth.case?.status === "executed" && !!newDeal && newDeal.offer_id === copyO?.id && copyO?.transaction_id === newDeal.id && auth.case?.lineage?.creation_gate?.allowed === true && (auth.case?.lineage?.creation_gate?.compliance_evidence ?? []).some((x: string) => /compliance_passed_at=2026-12-03/.test(x)) && (auth.case?.lineage?.creation_gate?.compliance_evidence ?? []).some((x: string) => /buyer\.offer\.compliance\.passed/.test(x)) && (auth.case?.lineage?.creation_gate?.execution_evidence ?? []).length >= 2, { status: auth.case?.status, err: auth.error, gate: auth.case?.lineage?.creation_gate })
+  const ledgerRows = T("agent_action_ledger").filter((r) => r.action === "deal.mobility.execute")
+  check("GATE ORDER — the execution claim was REFUSED and re-claimed on every earlier attempt (no deal behind any of them) and settled executed exactly once, on the attempt the gate allowed", ledgerRows.filter((r) => r.status === "executed").length === 1 && ledgerRows.reduce((n, r) => n + Number(r.attempts ?? 1), 0) >= 7, ledgerRows.map((r) => [r.status, r.attempts]))
+  check("T03 EXECUTED — the decision is SPLIT (under contract, money and documents stay): a NEW active case in the new brokerage, the agent's side re-pointed to their new seat",
     auth.ok && auth.case.status === "executed" && auth.decision.decision === "split_archived_copy_and_new_active_case" && !!newDeal && newDeal.id !== D1 && newDeal.agent_id === AG1B && newDeal.buyer_agent_id === AG1B && newDeal.status === "active" && newDeal.property_address === "12 Oak St" && newDeal.purchase_price === 500000, { auth, newDeal })
-  check("T03 the OTHER side's agent (another agent of the former brokerage), the former brokerage's contacts and its TC are NOT carried", !!newDeal && newDeal.seller_agent_id === null && newDeal.coordinator_id === null && !newDeal.buyer_contact_id && !newDeal.seller_contact_id)
-  check("T03 LINEAGE — the case records source → new deal, both tenants, who executed it; the ledger holds the execution (FINANCIAL, deal_coordinator)",
-    auth.case?.target_transaction_id === newDeal?.id && auth.case?.lineage?.source_transaction_id === D1 && auth.case?.lineage?.target_brokerage_id === BB && T("agent_action_ledger").length > ledgerBefore && T("agent_action_ledger").some((r) => r.action === "deal.mobility.execute"), auth.case?.lineage)
+  check("T03 the OTHER side's agent (another agent of the former brokerage), the former brokerage's contacts, its listing and its TC are NOT carried", !!newDeal && newDeal.seller_agent_id === null && newDeal.coordinator_id === null && !newDeal.buyer_contact_id && !newDeal.seller_contact_id && !newDeal.listing_id)
+  check("T03 LINEAGE — the case records source → new deal, both tenants, who executed it, the copied offer and documents beside their sources; the ledger holds the execution (FINANCIAL, deal_coordinator)",
+    auth.case?.target_transaction_id === newDeal?.id && auth.case?.lineage?.source_transaction_id === D1 && auth.case?.lineage?.target_brokerage_id === BB && auth.case?.lineage?.source_offer_id === OFFER1 && (auth.case?.lineage?.source_document_ids ?? []).includes(SDOC1) && T("agent_action_ledger").length > ledgerBefore, auth.case?.lineage)
   const src = T("transactions").find((t) => t.id === D1)!
   check("T04 the former brokerage KEEPS the original deal — ARCHIVED, never deleted, still in its tenant", !!src && src.status === "archived" && src.brokerage_id === BA)
   check("T04 its commission lines (the unpaid one AND the paid payout), CDA, documents and trust deposit are byte-identical and still in the former brokerage",
@@ -315,6 +377,22 @@ async function main() {
     auth.case?.notices?.agent === true && auth.case?.notices?.former_admins === 2 && auth.case?.notices?.new_admins === 2 && typeof auth.case?.notices?.settlement_party_task === "string" && T("tasks").some((t) => t.brokerage_id === BB && /title company/.test(t.title ?? "")), auth.case?.notices)
   const replay = await quiet(() => bt.evaluateDealMobility(db(), auth.case, actorA(U_AG1), deps))
   check("IDEMPOTENT — re-evaluating an executed case moves nothing (one new deal)", replay.ok && T("transactions").filter((t) => t.brokerage_id === BB).length === 1)
+  for (const r of T("agent_action_ledger")) r.attempts ??= 1
+  const stale = await quiet(() => bt.evaluateDealMobility(db(), preExec, actorA(U_BBO), deps))
+  check("IDEMPOTENT — a SECOND EXECUTION from the stale pre-execution case row creates no second deal (the ledger replays; the copy already became that deal)", stale.ok === false && bbDeals() === 1 && T("offers").filter((o) => o.brokerage_id === BB).length === 1, { stale })
+  // the seller-side question (158F's net sheet): the destination reads NO agreement for the moved deal — it executes its own
+  const AC = await load("lib/calculators/agreed-commission.ts")
+  if (AC.__err) check("the agreed-commission reader loads", false, AC.__err)
+  else {
+    const none = await quiet(() => AC.signedCommissionForDeal(BB, newDeal!.id, 500000))
+    const LX = id("2", 9)
+    T("listing_agreements").push({ id: id("5", 80), brokerage_id: BB, listing_id: LX, listing_commission_rate: 2.5, buyer_commission_rate: 2.5, total_commission_rate: 5, commission_is_flat_fee: false, commission_flat_amount: null, fully_executed_at: "2026-12-03T14:00:00Z" })
+    newDeal!.listing_id = LX
+    const own = await quiet(() => AC.signedCommissionForDeal(BB, newDeal!.id, 500000))
+    newDeal!.listing_id = null; T("listing_agreements").length = 0
+    check("LISTING AGREEMENT NEGATIVE — the destination's net-sheet reader finds NO signed commission for the moved deal (the former brokerage's agreement is neither copied nor linked); POSITIVE CONTROL: the same reader finds the destination's OWN executed agreement once one exists",
+      none === null && !!own && own.listingRatePct === 5 && !T("documents").some((d) => d.brokerage_id === BB && d.classification === "listing_agreement"), { none, own })
+  }
 
   // transfer_as_active: a clean deal moves as active with its open tasks
   const late = await quiet(() => bt.openDealMobilityCase(db(), { actor: actorA(U_BRK1), transactionId: D_CLOSED, targetBrokerageId: BB, subjectUserId: U_AG1 }, deps))
@@ -322,8 +400,8 @@ async function main() {
   if (op3.ok) {
     await quiet(() => bt.attestDealMobility(db(), { actor: actorA(U_BRK1), caseId: op3.case.id, contractPermitsTransfer: "yes", statement: "Nothing signed; the agent may take this listing lead." }, deps))
     const ex3 = await quiet(() => bt.attestDealMobility(db(), { actor: actorA(U_BBO), caseId: op3.case.id, contractPermitsTransfer: "unknown", statement: "Bayside accepts it as an active case." }, deps))
-    const nd3 = T("transactions").find((t) => t.id === ex3.case?.target_transaction_id)
-    check("T03 TRANSFER AS ACTIVE — a deal with nothing signed, owed or filed moves as active and its open task follows", ex3.ok && ex3.decision.decision === "transfer_as_active" && !!nd3 && T("tasks").some((t) => t.transaction_id === nd3.id && t.title === "Order inspection" && t.brokerage_id === BB), ex3)
+    check("GATE NEGATIVE (transfer_as_active) — a deal with NO executed contract cannot become a destination deal: the gate refuses in its own words (no accepted offer), the case is HELD, nothing created, the deal and its open task stay at the former brokerage",
+      ex3.ok && ex3.case?.status === "held" && reqs(ex3).includes("compliance_good") && /no accepted offer/.test(msgs(ex3)) && !ex3.case?.target_transaction_id && T("transactions").find((t) => t.id === D3)?.status === "active" && !T("tasks").some((t) => t.brokerage_id === BB && t.title === "Order inspection") && ex3.case?.staged_evidence?.offer_id === null, { status: ex3.case?.status, reqs: reqs(ex3), err: ex3.error })
   }
 
   // ═══ §F rollback / reconcile — one active controlling deal, or the named state ═══════════════════════════════════════════
@@ -331,10 +409,18 @@ async function main() {
   await quiet(() => bt.attestDealMobility(db(), { actor: actorA(U_BRK1), caseId: op5.case?.id, contractPermitsTransfer: "yes", statement: "Released for transfer to Bayside." }, deps))
   const bbCount = () => T("transactions").filter((t) => t.brokerage_id === BB).length
   const n0 = bbCount()
-  // the source row cannot be archived (refused) but the new row can be removed → ROLLBACK, nothing moved
+  const att5 = await quiet(() => bt.attestDealMobility(db(), { actor: actorA(U_BBO), caseId: op5.case?.id, contractPermitsTransfer: "unknown", statement: "Bayside accepts the deal." }, deps))
+  const st5 = att5.case?.staged_evidence
+  check("§F setup — the contract is staged in the destination and waits on its compliance review", att5.ok && att5.case?.status === "awaiting_destination_compliance" && !!st5?.offer_id && (st5?.document_ids ?? []).length === 1 && bbCount() === n0, { status: att5.case?.status, err: att5.error })
+  passDestCompliance(String(st5?.offer_id))
+  T("documents").push({ ...contractDoc(id("f", 7), String(st5?.offer_id), BB, "5 Rollback Ct"), classification: "disclosure", extracted_fields: {} })   // the destination's own required disclosure
+  // the source row cannot be archived (refused) but the new row can be removed → ROLLBACK WHOLE, nothing moved
   const noArchive = refusingWrites(db(), "transactions", ["update"])
-  const rb = await quiet(() => bt.attestDealMobility(noArchive, { actor: actorA(U_BBO), caseId: op5.case?.id, contractPermitsTransfer: "unknown", statement: "Bayside accepts the deal." }, deps))
-  check("ROLLBACK — the original cannot be archived: the new case is REMOVED again, the original is untouched, the move says nothing moved", rb.ok === false && /nothing moved/.test(rb.error ?? "") && bbCount() === n0 && T("transactions").find((t) => t.id === D5)?.status === "active", rb)
+  for (const r of T("agent_action_ledger")) r.attempts ??= 1
+  const rb = await reev(noArchive, U_BBO, op5.case?.id)
+  const copy5 = T("offers").find((o) => o.id === st5?.offer_id), doc5 = T("documents").find((d) => d.id === st5?.document_ids?.[0])
+  check("ROLLBACK — the gate allowed, the new case was created, the original cannot be archived: the new case is REMOVED again and the copied offer and document DETACHED (counted), the original is untouched, the move says nothing moved",
+    rb.ok === false && /nothing moved/.test(rb.error ?? "") && /1 offer, 1 document/.test(rb.error ?? "") && bbCount() === n0 && T("transactions").find((t) => t.id === D5)?.status === "active" && copy5?.transaction_id == null && doc5?.transaction_id == null, rb)
   // neither archive nor delete works → RECONCILE (named state, both brokerages and platform staff told)
   const stuck = refusingWrites(db(), "transactions", ["update", "delete"])
   const evBefore = G.__W158A.events.length
@@ -351,6 +437,7 @@ async function main() {
   // ═══ §G T46 — the TC's addendum, approved at its exact version by the agent AFTER the move ═══════════════════════════════
   section("§G T46 — a TC addendum is approved at its exact version after the agent moves")
   if (D.__err || GT.__err) check("T46 the addendum doors load", false, D.__err ?? GT.__err)
+  else if (!T("transactions").some((t) => t.id === auth.case?.target_transaction_id)) check("T46 the moved deal exists to amend (it is created only once the destination gate allowed it, §E)", false, auth?.error ?? auth?.__threw ?? auth?.case?.status)
   else {
     const nd = T("transactions").find((t) => t.id === auth.case?.target_transaction_id)!
     // the NEW brokerage records its own client and assigns its own coordinator
@@ -427,9 +514,11 @@ async function tail(bt: any) {
   // ═══ §I the migration and the sources (stripped) ═════════════════════════════════════════════════════════════════════════
   section("§I m1201 and the sources — the table's vocabulary equals the module's; #14's named state exists")
   const sql = stripComments(raw("supabase/migrations/m1201-deal-mobility-cases.sql"))
-  const checkList = (name: string) => { const m = sql.match(new RegExp(`${name}\\s+CHECK\\s*\\(\\s*\\w+\\s+IN\\s*\\(([^)]*)\\)`)); return m ? m[1].split(",").map((s) => s.trim().replace(/'/g, "")).sort() : null }
+  // the LATEST definition of each CHECK wins (m1202 widens the status CHECK m1201 created)
+  const sqlAll = sql + "\n" + stripComments(raw("supabase/migrations/m1202-deal-mobility-waits-on-the-destination-compliance-gate.sql"))
+  const checkList = (name: string) => { const all = [...sqlAll.matchAll(new RegExp(`${name}\\s+CHECK\\s*\\(\\s*\\w+\\s+IN\\s*\\(([^)]*)\\)`, "g"))]; const m = all[all.length - 1]; return m ? m[1].split(",").map((s) => s.trim().replace(/'/g, "")).sort() : null }
   const st = checkList("deal_mobility_cases_status_check"), de = checkList("deal_mobility_cases_decision_check")
-  check("m1201 status CHECK = DEAL_MOBILITY_STATUSES and decision CHECK = DEAL_MOBILITY_DECISIONS (derived, not pinned)", JSON.stringify(st) === JSON.stringify([...(bt.DEAL_MOBILITY_STATUSES ?? [])].sort()) && JSON.stringify(de) === JSON.stringify([...(bt.DEAL_MOBILITY_DECISIONS ?? [])].sort()), { st, de })
+  check("m1201+m1202 status CHECK (latest definition) = DEAL_MOBILITY_STATUSES and decision CHECK = DEAL_MOBILITY_DECISIONS (derived, not pinned)", JSON.stringify(st) === JSON.stringify([...(bt.DEAL_MOBILITY_STATUSES ?? [])].sort()) && JSON.stringify(de) === JSON.stringify([...(bt.DEAL_MOBILITY_DECISIONS ?? [])].sort()), { st, de })
   check("m1201 POSITIVE CONTROL — the CHECK reader recognises a CHECK list (specimen)", JSON.stringify((() => { const s = "x_check CHECK (status IN ('b', 'a'))"; const m = s.match(/x_check\s+CHECK\s*\(\s*\w+\s+IN\s*\(([^)]*)\)/); return m ? m[1].split(",").map((v) => v.trim().replace(/'/g, "")).sort() : null })()) === JSON.stringify(["a", "b"]))
   check("m1201 one live case per source deal (partial unique), row security on, lineage immutability trigger", /UNIQUE INDEX[^;]*deal_mobility_cases_one_live_per_source[^;]*\(source_transaction_id\)[^;]*WHERE status IN/.test(sql) && /ENABLE ROW LEVEL SECURITY/.test(sql) && /BEFORE UPDATE ON public\.deal_mobility_cases/.test(sql))
   const sc = stripComments(raw("lib/kernel/sponsor-conversion.ts"))
@@ -439,9 +528,9 @@ async function tail(bt: any) {
   check("#10 SOURCE — broker / broker_owner are no longer admitted brokerage-wide by title in the contact gate (the roster goes through the office scope)", !!brokerageRoles && !/"broker"|"broker_owner"/.test(brokerageRoles) && /RECORD_ADMIN_USER_TYPES/.test(cas), brokerageRoles)
   check("#10 SOURCE POSITIVE CONTROL — the reader finds the list it judges (it names the coordinator)", /"tc"/.test(brokerageRoles))
   const act = stripComments(raw("app/actions/brokerage-transfer.ts"))
-  const doors = ["openDealMobilityCaseAction", "attestDealMobilityAction", "recordDealMobilityClientAuthorizationAction", "listDealMobilityCasesAction"]
+  const doors = ["openDealMobilityCaseAction", "attestDealMobilityAction", "recordDealMobilityClientAuthorizationAction", "listDealMobilityCasesAction", "reevaluateDealMobilityCaseAction"]
   const bodies = doors.map((d) => act.slice(act.indexOf(`export async function ${d}`), act.indexOf("\n}\n", act.indexOf(`export async function ${d}`))))
-  check("DOORS — the four deal-mobility server actions exist, each gates on requireCaller and takes the tenant from the SESSION (no body brokerage id, no origin)",
+  check("DOORS — the five deal-mobility server actions exist (the retry door included), each gates on requireCaller and takes the tenant from the SESSION (no body brokerage id, no origin)",
     bodies.every((b) => b.length > 40 && /await requireCaller\(\)/.test(b) && /brokerageId: caller\.brokerageId/.test(b) && !/input\??\.brokerageId|input\??\.origin/.test(b)), doors.filter((_, i) => !bodies[i] || bodies[i].length <= 40))
   check("DOORS POSITIVE CONTROL — the body reader recognises a body that takes the tenant from the input", /input\??\.brokerageId/.test("export async function x(input) { return y({ brokerageId: input?.brokerageId }) }"))
 }
@@ -450,7 +539,7 @@ function finish() {
   console.log(`\n${passed} passed, ${failed} failed`)
   console.log(failed === 0 ? "WAVE158_A_PASS" : "WAVE158_A_FAIL")
   if (failed) console.log(`FAILED: ${fails.join(" | ")}`)
-  console.log("BLIND SPOTS: Row security of m1201 is not driven (the in-memory client has no RLS; the migration is WRITTEN, not applied) — the tenant split is proven on the module's own tenant predicates. The partial unique index and the lineage trigger are read from stripped SQL, not executed; the module's read-then-insert is what the in-memory run exercises. The agent's move between brokerages is simulated with the row effect of lib/kernel/users.ts createOrRepairUserDomainRecords (former row unlinked, new row in the destination), not driven. Notices are counted seams (notifyBrokerageAdmins / notifyPlatformStaff) plus real notification and task rows. E-sign is not sent in §G (the approval is the case; the send is test:wave157-o1's). #14 is driven in test:wave157-e §157X1, only source-checked here. The adoption run in §H uses counted membership movers. No UI for the deal-mobility doors is built in this lane; no live database was touched.")
+  console.log("BLIND SPOTS: Row security of m1201 is not driven (the in-memory client has no RLS; the migration is WRITTEN, not applied) — the tenant split is proven on the module's own tenant predicates. The partial unique index and the lineage trigger are read from stripped SQL, not executed; the module's read-then-insert is what the in-memory run exercises. The agent's move between brokerages is simulated with the row effect of lib/kernel/users.ts createOrRepairUserDomainRecords (former row unlinked, new row in the destination), not driven. Notices are counted seams (notifyBrokerageAdmins / notifyPlatformStaff) plus real notification and task rows. E-sign is not sent in §G (the approval is the case; the send is test:wave157-o1's). #14 is driven in test:wave157-e §157X1, only source-checked here. The adoption run in §H uses counted membership movers. No UI for the deal-mobility doors is built in this lane; no live database was touched. FOLLOW-UP (destination creation gate): the destination compliance officer's pass is written as the compliance door writes it (offers.compliance_passed_at + the buyer.offer.compliance.passed activity) — app/actions/buyer-offer/submit-to-compliance.ts itself is NOT driven, and that door would create the destination deal on its own (gated), which the case does not yet adopt (see the report). The representation review runs for real inside the gate (needs_review passes the gate; only hold / refuse refuse). The fail-closed canary refuses two tables (the checklist and the compliance ledger), not every read the gate makes.")
   process.exit(failed ? 1 : 0)
 }
 main().catch((e) => { console.error(e); process.exit(1) })
