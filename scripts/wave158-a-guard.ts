@@ -438,6 +438,12 @@ async function tail(bt: any) {
   const brokerageRoles = cas.match(/const BROKERAGE_ROLES = new Set\(\[([\s\S]*?)\]\)/)?.[1] ?? ""
   check("#10 SOURCE — broker / broker_owner are no longer admitted brokerage-wide by title in the contact gate (the roster goes through the office scope)", !!brokerageRoles && !/"broker"|"broker_owner"/.test(brokerageRoles) && /RECORD_ADMIN_USER_TYPES/.test(cas), brokerageRoles)
   check("#10 SOURCE POSITIVE CONTROL — the reader finds the list it judges (it names the coordinator)", /"tc"/.test(brokerageRoles))
+  const act = stripComments(raw("app/actions/brokerage-transfer.ts"))
+  const doors = ["openDealMobilityCaseAction", "attestDealMobilityAction", "recordDealMobilityClientAuthorizationAction", "listDealMobilityCasesAction"]
+  const bodies = doors.map((d) => act.slice(act.indexOf(`export async function ${d}`), act.indexOf("\n}\n", act.indexOf(`export async function ${d}`))))
+  check("DOORS — the four deal-mobility server actions exist, each gates on requireCaller and takes the tenant from the SESSION (no body brokerage id, no origin)",
+    bodies.every((b) => b.length > 40 && /await requireCaller\(\)/.test(b) && /brokerageId: caller\.brokerageId/.test(b) && !/input\??\.brokerageId|input\??\.origin/.test(b)), doors.filter((_, i) => !bodies[i] || bodies[i].length <= 40))
+  check("DOORS POSITIVE CONTROL — the body reader recognises a body that takes the tenant from the input", /input\??\.brokerageId/.test("export async function x(input) { return y({ brokerageId: input?.brokerageId }) }"))
 }
 
 function finish() {
