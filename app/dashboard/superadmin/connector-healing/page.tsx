@@ -48,6 +48,14 @@ export const dynamic = "force-dynamic"
 // LLM-produced or doc-search URLs land in docs_evidence verbatim — sanitize to http/https before
 // rendering as a clickable href so a prompt-injected `javascript:` URL can't fire same-origin code
 // when a superadmin clicks. React does NOT block these schemes natively (warning only).
+/** Wave 158 (lane 158K): the arbiter's outcome codes in words. A hold is not a fault and not a connection — "held — the owner
+ *  has not recorded the License" must never read as an error or as "connected"; "unknown" is never a value. */
+const ARBITER_OUTCOME_WORDS: Record<string, string> = {
+  buy: "bought (one charge)", free_call: "looked up at no charge", reuse_cache: "already on file", first_party: "public record / IDX fact",
+  unknown: "unknown — left blank, no verified source", held_budget: "held — no spending approval recorded", held_license: "held — the owner has not recorded the License",
+  no_provider: "no source offers this field", refused: "refused (tenant or rights check)",
+}
+
 function safeHref(url: unknown): string | null {
   if (typeof url !== "string") return null
   try {
@@ -475,7 +483,7 @@ export default async function ConnectorHealingPage() {
                 {arbiterToday.map((d) => (
                   <tr key={d.field} className="border-t align-top">
                     <td className="py-1 pr-2">{d.field.replace(/_/g, " ")}<div className="text-muted-foreground">{d.purpose.replace(/_/g, " ")}</div></td>
-                    <td className="py-1 pr-2"><Badge variant={d.outcome === "buy" || d.outcome === "free_call" ? "default" : d.outcome.startsWith("held") ? "secondary" : "outline"}>{d.outcome.replace(/_/g, " ")}</Badge></td>
+                    <td className="py-1 pr-2"><Badge variant={d.outcome === "buy" || d.outcome === "free_call" ? "default" : d.outcome.startsWith("held") ? "secondary" : "outline"} className={d.outcome.startsWith("held") ? "text-held" : d.outcome === "unknown" ? "text-unknown" : undefined}>{ARBITER_OUTCOME_WORDS[d.outcome] ?? d.outcome.replace(/_/g, " ")}</Badge></td>
                     <td className="py-1 pr-2">{d.chosen ? `${d.chosen.provider} (${d.chosen.provenance} provenance)` : "—"}</td>
                     <td className="py-1 pr-2">{d.chosen?.effectiveCostPerUsableUsd == null ? "—" : `$${d.chosen.effectiveCostPerUsableUsd} (${d.chosen.costBasis})`}<div className="text-muted-foreground">{d.chosen?.priceVersion ?? ""}</div></td>
                     <td className="py-1"><ul className="list-disc pl-4">{d.candidates.filter((c) => c.verdict !== "chosen").map((c) => <li key={c.recordId}>{c.provider}: {c.lostBecause}</li>)}</ul>{d.outcome !== "buy" && d.outcome !== "free_call" ? <div className="text-muted-foreground">{d.reasons.join(" · ")}</div> : null}</td>
