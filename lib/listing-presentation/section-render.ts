@@ -134,14 +134,14 @@ export async function renderMeetingCmaReelForPresentation(
 }
 
 /** The pre-meeting market facts: counts, sale dates and days on market — NO price of any kind is even read. */
-export interface PremeetingMarketFacts { comparableCount: number; firstSaleDate: string | null; lastSaleDate: string | null; medianDaysOnMarket: number | null; attribution: string }
+interface PremeetingMarketFacts { comparableCount: number; firstSaleDate: string | null; lastSaleDate: string | null; medianDaysOnMarket: number | null; attribution: string }
 
 /**
  * THE PRE-MEETING VARIANT (wave 158, lane 158E). Reads THIS tenant's latest CMA for the seller (tenant-pinned, as the priced
  * reel does) and selects ONLY sale_date, days_on_market and source_provider — sale_price, list_price, adjusted_price and
  * price_per_sqft are never selected, so no price can reach the pre-meeting touch by construction. Null when there is no CMA.
  */
-export async function premeetingMarketFacts(
+async function premeetingMarketFacts(
   presentationId: string,
   client?: ReturnType<typeof createServiceClient>,
 ): Promise<PremeetingMarketFacts | null> {
@@ -163,7 +163,7 @@ const MONTHS = ["January", "February", "March", "April", "May", "June", "July", 
 const monthYear = (d: string) => `${MONTHS[Number(d.slice(5, 7)) - 1] ?? ""} ${d.slice(0, 4)}`.trim()
 
 /** PURE — the pre-meeting market lines (counts, sale dates, days on market). No currency, no price, ever. */
-export function premeetingMarketBullets(f: PremeetingMarketFacts | null): string[] {
+function premeetingMarketBullets(f: PremeetingMarketFacts | null): string[] {
   if (!f || f.comparableCount <= 0) return []
   const out = [`${f.comparableCount} comparable home${f.comparableCount === 1 ? "" : "s"} sold near you${f.firstSaleDate && f.lastSaleDate ? ` between ${monthYear(f.firstSaleDate)} and ${monthYear(f.lastSaleDate)}` : ""}.`]
   if (f.medianDaysOnMarket !== null) out.push(`Typical time on the market: about ${f.medianDaysOnMarket} days.`)

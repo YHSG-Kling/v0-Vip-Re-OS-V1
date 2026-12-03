@@ -284,40 +284,65 @@ export async function scheduleListingAppointment(params: {
     entity_type:   "contact",
   })
 
-  // Sub-events within APPOINTMENT_SET stage — no stage change → lifecycle_events
-  const subEvents = [
-    {
-      event_type: "seller.cma.started",
+  // ── THE SEVENTH DOOR REACHES THE ONE TRIGGER (wave 158, lane 158E follow-up 2) ──────────────────────────────────────────
+  // This door is the voice assistant's `schedule_appointment` command (app/actions/voice-assistant/helpers/command-executors.ts).
+  // It used to write NO calendar row and then emit four audit-only sub-events — seller.cma.started, seller.presentation.created,
+  // seller.presentation.video_generated, seller.presentation.drip_prepared — claiming a CMA, a deck, a video and a drip that
+  // nothing had started (the prep chain never ran, no seller intake opened). TOMBSTONE (CLAUDE.md §1 case 3): those claims are
+  // retired; the work they named lives in the ONE trigger, lib/workflow-orchestrator/chains/listing-appt-prep.ts
+  // fireListingAppointmentSetForBooking, which every other booking door already calls. The door now writes the booking the
+  // way the agent calendar does (one canonical listing_appointment row, the agent named, the lead-time stamp), keeps the
+  // listing in step (recordListingAppointmentOnListing), and hands the row to the trigger — which opens the seller's intake
+  // and records the one listing.appointment_set event. Origin "voice_command" (sellerIntakeDoorForOrigin → the ai_isa door).
+  const { CalendarEventType } = await import("@/lib/kernel/calendar-types")
+  const startIso = new Date(appointmentDate).toISOString()
+  const { data: booking, error: bookingErr } = await supabase
+    .from("calendar_events")
+    .insert({
+      entity_type:   "listing",
+      entity_id:     listingId,
+      event_type:    CalendarEventType.LISTING_APPOINTMENT,
+      start_at:      startIso,
+      end_at:        new Date(new Date(startIso).getTime() + 60 * 60 * 1000).toISOString(),
+      brokerage_id:  brokerageId,
+      agent_user_id: userId,
+      ...(zone.source === "fallback" ? {} : { timezone_name: zone.zone }),
       metadata: {
-        disclaimer:       "This CMA follows state appraiser guidelines but is NOT an actual appraisal",
-        appointment_date: appointmentDate,
+        title:            "Listing appointment",
+        listing_id:       listingId,
+        booked_via:       "voice_command",
+        lead_time_policy: leadPolicy.listingAppointmentPolicyStamp(lead, new Date(), "voice_command"),
       },
-    },
-    { event_type: "seller.presentation.created",        metadata: {} },
-    { event_type: "seller.presentation.video_generated", metadata: {} },
-    {
-      event_type: "seller.presentation.drip_prepared",
-      metadata: {
-        start_date:    new Date().toISOString(),
-        end_date:      appointmentDate,
-        duration_days: Math.ceil((new Date(appointmentDate).getTime() - Date.now()) / (1000 * 60 * 60 * 24)),
-      },
-    },
-  ]
+    })
+    .select("id")
+    .maybeSingle()
+  if (bookingErr || !booking?.id) {
+    return { success: false, error: `The listing moved to appointment set, but the appointment was not booked: ${bookingErr?.message ?? "no row returned"}` }
+  }
+  const { recordListingAppointmentOnListing } = await import("@/lib/application/listing-lifecycle")
+  const onListing = await recordListingAppointmentOnListing(supabase, { listingId, brokerageId, appointmentAt: startIso, calendarEventId: booking.id })
+  if (!onListing.ok) console.error(`[scheduleListingAppointment] ${onListing.error}`)
 
-  for (const sub of subEvents) {
-    await bestEffort(import("@/lib/kernel/emit").then((k) => k.emitKernelEvent({
-      brokerageId:  brokerageId,
-      entityType:   "listing_stage_machine",
-      entityId:     listingId,
-      event:    sub.event_type,
-      actorUserId: userId,
-      metadata:      sub.metadata,
-      auditOnly: true,
-    }).then(k.asWriteResult)), "lifecycle_events audit echo of a change the caller already made; a lost row is ledgered (service client) or logged (user client), never silently dropped")
+  // Gate first (authorizeListingAction above), then the service client — the trigger pins every read to the booking row's
+  // tenant and refuses a row outside the SESSION's (expectedBrokerageId).
+  let prep: { status: string; reason?: string } | null = null
+  try {
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const { fireListingAppointmentSetForBooking } = await import("@/lib/workflow-orchestrator/chains/listing-appt-prep")
+    prep = await fireListingAppointmentSetForBooking(createServiceClient(), {
+      calendarEventId:     booking.id,
+      expectedBrokerageId: brokerageId,
+      listingId,
+      origin:              "voice_command",
+    }) as { status: string; reason?: string }
+    if (prep.status === "error") console.error(`[scheduleListingAppointment] listing prep did not start: ${prep.reason}`)
+  } catch (err) {
+    // The booking stands; the listing-presentation-prep cron is the safety net for a prep that could not start.
+    console.error("[scheduleListingAppointment] listing prep start threw:", err)
   }
 
-  return { success: true }
+  return { success: true, appointmentId: booking.id, prep: prep ? { status: prep.status, ...(prep.reason ? { reason: prep.reason } : {}) } : null, ...(onListing.ok ? {} : { listingWarning: onListing.error }) }
+
 }
 
 /**

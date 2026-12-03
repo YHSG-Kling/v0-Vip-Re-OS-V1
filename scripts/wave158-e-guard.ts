@@ -55,7 +55,7 @@ const VOICE = "el_voice_158e"
 
 // ── seams ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 const G = globalThis as any
-G.__W158E = { mem: null as MemClient | null, sends: [] as Row[], voiceovers: 0, lapsed: new Set<string>(), reelCalls: [] as Row[] }
+G.__W158E = { mem: null as MemClient | null, sends: [] as Row[], voiceovers: 0, lapsed: new Set<string>(), reelCalls: [] as Row[], triggerCalls: [] as Row[], transitions: 0 }
 function joined(mem: MemClient): MemClient {
   const wrapB = (b: any, st: { embed: boolean; notNull: string[]; limit?: number }): any => new Proxy(b, {
     get(t, p) {
@@ -118,6 +118,15 @@ const RELATIVE_STUBS: Record<string, string> = {
   "./section-render": "export async function renderSectionsForPresentation(){ return { rendered: 0, skipped: 0, refused: 0, refusals: [] } }",
   "./section-narration-orchestrator": "export async function narratePresentationSections(){ return { sections: 0, avatarNarrated: 0, voiceOnly: 0, onScreenOnly: 0, hasVoiceClone: false, hasAvatarSource: false, avatarSubmitted: 0, avatarSkipped: [], refusals: [] } }",
 }
+// Stubbed ONLY for the voice-command door's module (execution-engine.ts): the session, the stage machine and the trigger (CAPTURED —
+// which booking row, which origin, which tenant the door hands the one trigger). Everything else that module imports is real.
+const VOICE_DOOR_STUBS: Record<string, string> = {
+  "@/lib/supabase/server": `export async function createClient(){ const c = globalThis.__W158E.service(); return new Proxy(c, { get(t, p){ return p === "auth" ? { getUser: async () => ({ data: { user: { id: ${JSON.stringify(U_AGENT)} } }, error: null }) } : t[p] } }) }`,
+  "@/lib/kernel/api-auth": `export async function requireAuth(){ return { ok: true, userId: ${JSON.stringify(U_AGENT)}, brokerageId: ${JSON.stringify(B1)} } }`,
+  "@/lib/kernel/lifecycle": "export async function transitionLifecycle(){ globalThis.__W158E.transitions++; return { success: true } }",
+  "@/lib/kernel/agent-identity": "export async function resolveAgentId(){ return null }",
+  "@/lib/workflow-orchestrator/chains/listing-appt-prep": "export async function fireListingAppointmentSetForBooking(_svc, p){ globalThis.__W158E.triggerCalls.push(p); return { status: 'started', runId: 'run-1' } }",
+}
 const dataUrl = (code: string) => `data:text/javascript,${encodeURIComponent(code)}`
 function aliasPath(rel: string): string | null {
   for (const c of [rel, `${rel}.ts`, `${rel}.tsx`, `${rel}/index.ts`]) { const p = join(ROOT, c); if (existsSync(p) && !statSync(p).isDirectory()) return p }
@@ -126,6 +135,7 @@ function aliasPath(rel: string): string | null {
 registerHooks({
   resolve(spec: string, ctx: any, next: any) {
     if (BY_SPEC[spec] !== undefined) return { url: dataUrl(BY_SPEC[spec]), shortCircuit: true }
+    if (VOICE_DOOR_STUBS[spec] !== undefined && /seller-listing\/execution-engine/.test(String(ctx?.parentURL ?? ""))) return { url: dataUrl(VOICE_DOOR_STUBS[spec]), shortCircuit: true }
     if (RELATIVE_STUBS[spec] !== undefined && String(ctx?.parentURL ?? "").includes("section-drip")) return { url: dataUrl(RELATIVE_STUBS[spec]), shortCircuit: true }
     const aliased = spec.startsWith("@/") ? aliasPath(spec.slice(2)) : null
     return aliased ? { url: pathToFileURL(aliased).href, shortCircuit: true } : next(spec, ctx)
@@ -440,11 +450,48 @@ async function main() {
     } catch (e) { check("§G policy ran to the end without throwing", false, (e as Error).message) }
   } else check("T13 — presell-policy loads", false)
 
+  // ═══ §I — FOLLOW-UP 2: THE VOICE-COMMAND DOOR ════════════════════════════════════════════════════════════════════════
+  section("§I · FOLLOW-UP 2 — the voice-command booking door reaches THE one trigger (a real booking row, origin voice_command), no second trigger")
+  const eng = src("app/actions/seller-listing/execution-engine.ts")
+  const dStart = eng.indexOf("export async function scheduleListingAppointment")
+  const doorFn = dStart < 0 ? "" : eng.slice(dStart, eng.indexOf("export async function", dStart + 10))
+  check("FOLLOW-UP 2 (red at base) — the door calls fireListingAppointmentSetForBooking with origin \"voice_command\" and emits none of the four fake prep events (stripped source)",
+    doorFn.includes("fireListingAppointmentSetForBooking(") && doorFn.includes('"voice_command"') && !/seller\.cma\.started|seller\.presentation\.(created|video_generated|drip_prepared)/.test(doorFn), { len: doorFn.length })
+  check("[control] the door slice is the door (it holds the tenant gate) and the fake-event scan sees the event where it still is",
+    doorFn.includes("authorizeListingAction(") && /seller\.cma\.started/.test(src("app/actions/cma-presentation/cma-generator.ts")))
+  check("FOLLOW-UP 2 — no second trigger: the chain still exports exactly ONE booking trigger", (chain.match(/export async function fireListingAppointmentSet\w*/g) ?? []).length === 1)
+  const ee = await tryLoad("app/actions/seller-listing/execution-engine.ts")
+  if (!ee || !fn(ee, "scheduleListingAppointment")) check("FOLLOW-UP 2 — the voice door loads", false)
+  else {
+    try {
+    G.__W158E.triggerCalls = []
+    const evBefore = T("calendar_events").length
+    const vr = await drive(() => ee.scheduleListingAppointment({ listingId: L1, appointmentDate: iso(10 * 24), brokerageId: B2 }))
+    const row = T("calendar_events").slice(evBefore)[0]
+    const call = G.__W158E.triggerCalls[0]
+    check("FOLLOW-UP 2 (positive, red at base) — driven: the voice door writes ONE canonical listing_appointment booking in the SESSION's tenant (a body brokerage is ignored) and hands THAT row to the one trigger",
+      vr.r?.success === true && T("calendar_events").length === evBefore + 1 && row?.event_type === "listing_appointment" && row?.brokerage_id === B1 && row?.entity_type === "listing" && row?.entity_id === L1 && row?.agent_user_id === U_AGENT
+        && G.__W158E.triggerCalls.length === 1 && call?.calendarEventId === row?.id && call?.origin === "voice_command" && call?.expectedBrokerageId === B1 && call?.listingId === L1, { r: vr.r ?? vr.threw, row, call })
+    check("FOLLOW-UP 2 — the booking carries the door's lead-time stamp and the listing points at it (appointment_event_id)",
+      JSON.stringify(row?.metadata?.lead_time_policy ?? {}).includes("voice_command") && T("listings").find((l) => l.id === L1)?.appointment_event_id === row?.id, { meta: row?.metadata, listing: T("listings").find((l) => l.id === L1) })
+    G.__W158E.triggerCalls = []
+    const short = await drive(() => ee.scheduleListingAppointment({ listingId: L1, appointmentDate: iso(30) }))
+    check("FOLLOW-UP 2 (negative) — a booking inside the seven-full-day minimum is refused by the ONE lead-time policy: no row, no trigger",
+      short.r?.success === false && G.__W158E.triggerCalls.length === 0 && T("calendar_events").length === evBefore + 1, short.r ?? short.threw)
+    if (SU && fn(SU, "openSellerIntakeForBooking")) {
+      const vo = await drive(() => SU.openSellerIntakeForBooking(svc(), { brokerageId: B1, contactId: C5, calendarEventId: row?.id ?? null, listingId: L1, agentUserId: U_AGENT, origin: "voice_command", now: NOW }))
+      const vRow = T("seller_intakes").find((r) => r.brokerage_id === B1 && r.contact_id === C5)
+      check("FOLLOW-UP 2 — the origin the door hands the trigger opens the SAME intake through the ai_isa door (the trigger's own intake step, driven)",
+        SU.sellerIntakeDoorForOrigin("voice_command") === "ai_isa" && ["opened", "reused"].includes(vo.r?.status) && vRow?.requests?.some((q: Row) => q.door === "ai_isa"), { r: vo.r, vRow })
+    }
+    } catch (e) { check("§I ran to the end without throwing", false, (e as Error).message) }
+  }
+
   // ═══ §H — FOLLOW-UP 1: THE PRE-MEETING REEL ═══════════════════════════════════════════════════════════════════════════
   section("§H · FOLLOW-UP 1 — the pre-meeting touch shows counts, sale DATES and days on market only; the priced reel is the meeting's")
   const render = await tryLoad("lib/listing-presentation/section-render.ts")
   check("[control] the figure finder SEES a figure in the data and is blind to the same digits inside an id or a timestamp", figureFinderControl())
-  if (!render || !fn(render, "renderMeetingCmaReelForPresentation") || !fn(render, "premeetingMarketBullets")) check("FOLLOW-UP 1 — the pre-meeting variant and the meeting's priced reel exist in section-render.ts (absent at base)", false)
+  if (!render || !fn(render, "renderMeetingCmaReelForPresentation")) check("FOLLOW-UP 1 — the pre-meeting variant and the meeting's priced reel exist in section-render.ts (absent at base)", false)
   else {
     try {
     const PRICES: Array<string | RegExp> = [/612,?345/, /633,?210/, /598,?765/, /619,?900/, /608,?777/, /601,?234/, /629,?400/, /\b287\b/, /\b291\b/, /\b279\b/, /999,?111/]
@@ -462,8 +509,14 @@ async function main() {
     check("FOLLOW-UP 1 (positive) — it DOES show the count, the sale-date span and the typical days on market, from THIS tenant's CMA only",
       bl.some((b) => /^3 comparable homes sold near you between \w+ \d{4} and \w+ \d{4}\.$/.test(b)) && bl.some((b) => /about 21 days/.test(b)) && made?.input_props?.premeetingMarket?.comparableCount === 3, bl)
     check("FOLLOW-UP 1 — the pre-meeting read never SELECTS a price column (stripped source: the variant cannot leak what it does not read)",
-      /export async function premeetingMarketFacts[\s\S]{0,1400}\.from\("cma_comparables"\)\.select\("sale_date, days_on_market, source_provider"\)/.test(src("lib/listing-presentation/section-render.ts")))
-    check("[control] nothing to show → no market lines (the variant never invents a count)", render.premeetingMarketBullets(null).length === 0 && render.premeetingMarketBullets({ comparableCount: 0, firstSaleDate: null, lastSaleDate: null, medianDaysOnMarket: null, attribution: "" }).length === 0)
+      /async function premeetingMarketFacts[\s\S]{0,1400}\.from\("cma_comparables"\)\.select\("sale_date, days_on_market, source_provider"\)/.test(src("lib/listing-presentation/section-render.ts")))
+    // [control] a seller with NO CMA at this tenant (C6 → P_SHORT): the same touch renders with no market line — never an invented count.
+    T("presentation_sections").push({ id: u("4", 2), brokerage_id: B1, presentation_id: P_SHORT, section_key: "cma", title: "Getting Your Home Ready", section_order: 4, status: "pending", render_id: null, body: {} })
+    const before2 = T("remotion_composition_renders").length
+    await drive(() => render.renderSectionsForPresentation(P_SHORT, svc()))
+    const none = T("remotion_composition_renders").slice(before2).find((x) => x.entity_id === P_SHORT && x.input_props?.sectionKey === "cma")
+    check("[control] no CMA → the touch still renders, with no market line and no premeetingMarket (the variant never invents a count)",
+      !!none && !(none.input_props?.bullets ?? []).some((b: string) => /comparable home/.test(b)) && none.input_props?.premeetingMarket === undefined, none?.input_props?.bullets)
     G.__W158E.reelCalls = []
     const m = await drive(() => render.renderMeetingCmaReelForPresentation(P_NARR, svc()))
     const comps: Row[] = G.__W158E.reelCalls[0]?.comparables ?? []
@@ -479,10 +532,10 @@ async function main() {
   console.log(`
 BLIND SPOTS
   · The database is in memory; RLS on seller_intakes (m1241, WRITTEN, NOT APPLIED) and the partial unique index are not exercised.
-  · The seventh booking door — the voice-command executor (app/actions/voice-assistant/helpers/command-executors.ts →
-    scheduleListingAppointment in app/actions/seller-listing/execution-engine.ts) — does NOT reach the trigger and so opens no
-    intake; it is reported, not fixed. No portal door that books a listing appointment was found (the 'portal' door value exists
-    for the intake's own answers only).
+  · §I drives the voice door with the session, the stage machine and the TRIGGER stubbed (the trigger is captured, not run):
+    it proves the door hands the one trigger a real booking row with origin voice_command; the trigger's own work from that
+    row (event, run, intake) is proven by driving the trigger's intake step directly and by test:wave157-m1. No portal door that
+    books a listing appointment was found (the 'portal' door value exists for the intake's own answers only).
   · Door reachability is proven by stripped-source scan + the trigger driven directly; the chain end-to-end from each door is
     test:wave157-m1's job.
   · §H drives section-render with the model, the brand cascade and the marketing-system resolver stubbed; the deterministic
