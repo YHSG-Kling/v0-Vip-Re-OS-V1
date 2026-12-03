@@ -1551,13 +1551,10 @@ async function readReviewedLikenessRenders(supabase: ReturnType<typeof createSer
   return new Map(vids.filter((v) => typeof v.render_id === "string").map((v) => [v.render_id as string, typeof v.output_url === "string" ? v.output_url : null] as const))
 }
 
-/** WAVE 158 (158E): the agent's voice consent read AT SEND through the ONE gate (lib/did/voice-consent.ts). No voice id → missing. */
+/** WAVE 158 (158E): the agent's voice consent read AT SEND — presell-policy's readLikenessConsentAtSend asks the ONE gate. */
 async function consentAtSendFor(supabase: ReturnType<typeof createServiceClient>, voiceId: string | null): Promise<"live" | "revoked" | "missing" | "unreadable"> {
-  if (!voiceId) return "missing"
-  try {
-    const { readVoiceConsent } = await import("@/lib/did/voice-consent")
-    return (await readVoiceConsent(supabase as never, voiceId)).state
-  } catch { return "unreadable" }
+  const { readLikenessConsentAtSend } = await import("./presell-policy")
+  return readLikenessConsentAtSend(supabase, voiceId)
 }
 
 interface TouchVideoRecord { decision: import("./presell-policy").TouchVideoDecision; source: string | null }

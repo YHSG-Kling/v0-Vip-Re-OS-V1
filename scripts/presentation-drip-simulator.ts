@@ -81,7 +81,7 @@ function testChapterReelPlan() {
   // The chapters listing-appt-prep actually emits (DEFAULT_CHAPTERS).
   const reels = [
     { videoId: "v-cred", title: "Why I'm the Right Agent for You", focus: "credibility",      chapterIndex: 0 },
-    { videoId: "v-price", title: "How I'll Price Your Home",       focus: "pricing_strategy", chapterIndex: 1 },
+    { videoId: "v-prep", title: "Getting Your Home Ready",        focus: "seller_prep",      chapterIndex: 1 }, // WAVE 158 (158E): price rationale left the presell
     { videoId: "v-mktg", title: "My Marketing Plan",               focus: "marketing",        chapterIndex: 2 },
     { videoId: "v-exp",  title: "What to Expect at Our Appointment", focus: "expectations",   chapterIndex: 3 },
   ]

@@ -135,6 +135,19 @@ export function decideArtifactRelease(i: ArtifactReleaseInput): { approved: bool
   return { approved: false, by: null, reason: "the tenant's recorded mode needs a person to release a video with the agent's cloned face or voice, and none has yet" }
 }
 
+/**
+ * WAVE 158 (158E) — the agent's voice consent, read AT SEND, through the ONE gate (lib/did/voice-consent.ts readVoiceConsent —
+ * imported, never restated). No voice id on the artifact → `missing`; a throw → `unreadable`. decideArtifactRelease releases a
+ * tenant-policy likeness only on `live`.
+ */
+export async function readLikenessConsentAtSend(svc: unknown, voiceId: string | null): Promise<"live" | "revoked" | "missing" | "unreadable"> {
+  if (!voiceId) return "missing"
+  try {
+    const { readVoiceConsent } = await import("@/lib/did/voice-consent")
+    return (await readVoiceConsent(svc as never, voiceId)).state
+  } catch { return "unreadable" }
+}
+
 // ── The touch's video decision ──────────────────────────────────────────────────────────────────────────────────────────
 
 export type TouchArtifactState = "ready" | "held_for_approval" | "rejected" | "failed" | "stuck" | "wrong_attribution" | "not_configured" | "none"

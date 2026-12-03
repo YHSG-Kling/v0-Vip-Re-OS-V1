@@ -340,14 +340,14 @@ async function sectionC(drip: any) {
     none.length === 7 && none.every((s: any) => (s.status ?? "scheduled") === "scheduled" && Math.abs(Date.parse(s.scheduled_for) - now.getTime()) < 1000))
   const chapters = [
     { videoId: "v1", title: "Why I'm the Right Agent for You", focus: "credibility", chapterIndex: 0 },
-    { videoId: "v2", title: "How I'll Price Your Home", focus: "pricing_strategy", chapterIndex: 1 },
+    { videoId: "v2", title: "Getting Your Home Ready", focus: "seller_prep", chapterIndex: 1 }, // WAVE 158 (158E): price rationale left the presell for the meeting
     { videoId: "v3", title: "My Marketing Plan", focus: "marketing", chapterIndex: 2 },
     { videoId: "v4", title: "What to Expect at Our Appointment", focus: "expectations", chapterIndex: 3 },
   ]
   const mapped = drip.planChapterReelSections(chapters, drip.SECTION_SEQUENCE.map((s: any) => ({ section_key: s.key })))
   check("F1 — the four default chapter videos map to four DISTINCT canonical sections (no invented section)", new Set(mapped.map((m: any) => m.sectionKey)).size === 4 && mapped.every((m: any) => !m.isNewSection))
   const chainSrc = stripComments(raw("lib/workflow-orchestrator/chains/listing-appt-prep.ts"))
-  check("F1 — the chain's DEFAULT_CHAPTERS are exactly those four focuses (source)", /DEFAULT_CHAPTERS\s*=\s*\[[\s\S]{0,400}credibility[\s\S]{0,200}pricing_strategy[\s\S]{0,200}marketing[\s\S]{0,200}expectations/.test(chainSrc))
+  check("F1 — the chain's DEFAULT_CHAPTERS are exactly those four focuses (source)", /DEFAULT_CHAPTERS\s*=\s*\[[\s\S]{0,400}credibility[\s\S]{0,200}seller_prep[\s\S]{0,200}marketing[\s\S]{0,200}expectations/.test(chainSrc))
 }
 
 // ═══ §D — THE CHAIN'S START ══════════════════════════════════════════════════════════════════════════════════════════════
