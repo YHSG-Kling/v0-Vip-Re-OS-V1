@@ -1902,7 +1902,9 @@ async function executeDealMobility(svc: any, c: DealMobilityCaseRow, g: { facts:
       for (const k of MOBILITY_COPY_COLUMNS) if (d[k] !== undefined) copy[k] = d[k]
       const mine = (v: unknown) => (v && v === c.source_agent_id ? targetAgentId : null)
       const newRow = { ...copy, brokerage_id: c.target_brokerage_id, offer_id: stagedRef.offer_id, agent_id: targetAgentId, buyer_agent_id: mine(d.buyer_agent_id), seller_agent_id: mine(d.seller_agent_id), coordinator_id: null, created_at: at, updated_at: at }
-      const { data: ins, error: insErr } = await svc.from("transactions").insert(newRow).select("id")
+      // The destination tenant is restated AT the write (as at the offer copy above): a reader and the tenant-scope guard see
+      // which brokerage this deal lands in without tracing `newRow`.
+      const { data: ins, error: insErr } = await svc.from("transactions").insert({ ...newRow, brokerage_id: c.target_brokerage_id }).select("id")
       if (insErr || !(ins ?? []).length) return { ok: false as const, error: `The new case could not be created in the destination brokerage: ${insErr?.message ?? "no row"} — nothing moved.` }
       newId = String((ins as Array<{ id: string }>)[0].id)
       // (2b) The destination's offer copy and its documents now belong to the new deal (compare-and-set; counted). The offer's
