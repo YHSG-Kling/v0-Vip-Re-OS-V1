@@ -323,6 +323,13 @@ async function resolveIntakeTarget(svc: IntakeDb, t: IntakeTarget): Promise<{ ok
   return { ok: true, row }
 }
 
+/** The seller's form for a bearer token: the questions and which ones are already answered (never another seller's answers). */
+export async function sellerIntakeFormForToken(svc: IntakeDb, token: string): Promise<{ ok: true; questions: SellerIntakeQuestion[]; answered: string[] } | { ok: false; reason: string }> {
+  const t = await resolveIntakeTarget(svc, { sellerToken: token })
+  if (!t.ok) return t
+  return { ok: true, questions: SELLER_INTAKE_QUESTIONS.map((q) => ({ ...q })), answered: Object.keys(t.row.answers ?? {}) }
+}
+
 function intakeStatusFor(answers: StoredAnswers): "partial" | "complete" {
   return SELLER_INTAKE_QUESTIONS.every((q) => answers[q.key] !== undefined) ? "complete" : "partial"
 }

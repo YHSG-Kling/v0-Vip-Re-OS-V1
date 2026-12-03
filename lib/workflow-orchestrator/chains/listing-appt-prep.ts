@@ -1546,11 +1546,17 @@ async function resolveBookingAgentUserId(
   return null
 }
 
-export type ListingAppointmentSetResult =
+export type ListingAppointmentSetResult = (
   | { status: "started" | "deduped"; eventId: string; runId: string | null; runStatus: string | null; context: BookingPrepContext }
   /** A supersede-and-rebook reschedule: the EXISTING presentation moved to this booking, outstanding parts re-planned — no new event, run or CMA. */
   | { status: "rescheduled"; presentationId: string | null; replanned: number; preserved: number; adoptedRuns: number; reason: string }
   | { status: "refused" | "deferred" | "skipped" | "error"; reason: string }
+) & {
+  /** WAVE 158 (lane 158E): THE ONE SELLER INTAKE for this booking — opened (or re-used) for every resolved seller booking,
+   *  whatever the door, before the reschedule / no-property branches (lib/cma/seller-upgrades.ts openSellerIntakeForBooking).
+   *  `sellerToken` is present once, when the intake was first opened; the self-booking door hands it to the seller. */
+  intake?: import("@/lib/cma/seller-upgrades").OpenSellerIntakeResult
+}
 
 /** The run this chain started from ONE event (the orchestrator keys it on the event id). */
 async function runForEvent(svc: Svc, brokerageId: string, eventId: string): Promise<{ id: string; status: string } | null> {
@@ -1581,7 +1587,9 @@ export async function fireListingAppointmentSetForBooking(
   svc: Svc,
   params: ResolveBookingPrepParams & { origin: string; delegate?: ListingPrepDelegate | null },
 ): Promise<ListingAppointmentSetResult> {
-  const r = await fireListingAppointmentSetCore(svc, params)
+  const sink: { intake?: import("@/lib/cma/seller-upgrades").OpenSellerIntakeResult } = {}
+  const r: ListingAppointmentSetResult = await fireListingAppointmentSetCore(svc, params, sink)
+  if (sink.intake) r.intake = sink.intake
   // The started / deduped variants are the ones that carry the resolved booking `context` (and a run).
   if (params.delegate && "context" in r) await issueListingPrepDelegation(svc, r, params.delegate)
   return r
@@ -1638,6 +1646,7 @@ async function issueListingPrepDelegation(svc: Svc, r: Extract<ListingAppointmen
 async function fireListingAppointmentSetCore(
   svc: Svc,
   params: ResolveBookingPrepParams & { origin: string },
+  sink: { intake?: import("@/lib/cma/seller-upgrades").OpenSellerIntakeResult } = {},
 ): Promise<ListingAppointmentSetResult> {
   try {
     const resolved = await resolveBookingPrepContext(svc, params)
@@ -1646,6 +1655,21 @@ async function fireListingAppointmentSetCore(
       return { status: resolved.outcome, reason: resolved.reason }
     }
     const ctx = resolved.context
+
+    // THE ONE SELLER INTAKE (wave 158, lane 158E — owner ruling 2026-12-03: ask the seller about their upgrades and anything
+    // that personalises the presentation and the CMA, at booking). Opened HERE because every booking door already calls this
+    // trigger: seller self-booking, the agent's calendar, the AI ISA / voice, staff and the cron safety net reach the SAME
+    // function with the SAME seller (the booking's own contact, resolved inside the booking's tenant — never a second seller
+    // record). Before the reschedule and no-property branches, so a rebooked seller keeps one intake and a seller with no
+    // property on file is still asked. Never undoes a booking: a refusal is carried on the result and logged.
+    {
+      const { openSellerIntakeForBooking } = await import("@/lib/cma/seller-upgrades")
+      sink.intake = await openSellerIntakeForBooking(svc, {
+        brokerageId: ctx.brokerageId, contactId: ctx.contactId, calendarEventId: ctx.calendarEventId,
+        listingId: ctx.property.listingId, agentUserId: ctx.agentUserId, origin: params.origin,
+      })
+      if (!sink.intake.ok) console.error(`[listing-appt-prep] seller intake for booking ${ctx.calendarEventId} not opened: ${sink.intake.reason}`)
+    }
 
     // RESCHEDULE WRITTEN AS SUPERSEDE-AND-REBOOK (wave 157, lane 157M.1 — F5 / W157-50). The AI-ISA / voice door cancels the
     // old hold and books a new row (lib/ai-isa/listing-appointment.ts bookAppointmentCore: metadata.superseded_appointment_id).
