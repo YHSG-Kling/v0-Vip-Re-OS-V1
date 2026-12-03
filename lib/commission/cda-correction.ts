@@ -151,8 +151,10 @@ export async function reopenCdaForCorrection(
 // the new document (reconfirmCdaAgainstStatement) clears the marker once. Idempotent per CDA + document (a replayed upload / webhook
 // holds once); the tenant and the deal come from the document row's own columns, never from a caller.
 
-/** The settlement-statement family (one artifact, several spellings — read as ONE family, CLAUDE.md §6). */
-const CDA_STATEMENT_DOC_TYPES = ["settlement_statement", "final_closing_disclosure", "closing_disclosure", "preliminary_closing_disclosure"] as const
+/** The settlement-statement family (one artifact, several spellings — read as ONE family, CLAUDE.md §6).
+ *  WAVE 158 (158F, W157 §9 #16) TOMBSTONE: a local list of four spellings stood here (it lacked `final_settlement_statement`).
+ *  SURVIVOR: lib/transactions/cda-closing-policy.ts CLOSING_STATEMENT_DOC_TYPES, the one vocabulary, read lazily in
+ *  holdCdaForChangedStatement (this module keeps no static imports). */
 export const CDA_REVERIFICATION_TASK_CATEGORY = "cda_statement_reverification"
 
 export type StatementHoldOutcome = "held" | "already_held" | "not_a_statement" | "no_approved_cda" | "same_document" | "cda_closed"
@@ -162,7 +164,8 @@ async function holdCdaForChangedStatement(
   input: { brokerageId: string; transactionId: string; documentId: string; docType: string | null; source: string; actedBy: string | null },
 ): Promise<{ ok: true; outcome: StatementHoldOutcome; cdaId: string | null; taskId?: string | null } | { ok: false; error: string }> {
   if (!input.brokerageId || !input.transactionId || !input.documentId) return { ok: false, error: "statement_hold_unaddressed: tenant, deal and document are required" }
-  if (!(CDA_STATEMENT_DOC_TYPES as readonly string[]).includes(String(input.docType ?? ""))) return { ok: true, outcome: "not_a_statement", cdaId: null }
+  const { CLOSING_STATEMENT_DOC_TYPES } = await import("@/lib/transactions/cda-closing-policy")
+  if (!(CLOSING_STATEMENT_DOC_TYPES as readonly string[]).includes(String(input.docType ?? ""))) return { ok: true, outcome: "not_a_statement", cdaId: null }
   const { data, error } = await db.from("closing_disclosure_agreement")
     .select("id, status, closed_at, field_values, final_cd_document_id, preliminary_cd_document_id, revision_number")
     .eq("brokerage_id", input.brokerageId).eq("transaction_id", input.transactionId).order("updated_at", { ascending: false }).limit(1)
