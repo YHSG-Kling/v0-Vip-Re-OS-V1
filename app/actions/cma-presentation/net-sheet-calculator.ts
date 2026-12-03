@@ -13,7 +13,7 @@ import { deriveNetSheetClosingCostSection, disclosedBuyerAgentCommissionNote } f
 
 import { createClient } from "@/lib/supabase/server"
 import { isValidUUID } from "@/lib/validations"
-import { getDefaultCommissionStructure } from "@/lib/brokerage"
+import { getDefaultCommissionStructure } from "@/lib/brokerage/get-default-commission-structure"
 import { getFinancialDefaults } from "@/lib/brokerage/get-brokerage-settings"
 import { sellerNetScenario, scenarioPrice, type SellerNetScenario, type AgreedCommission as EngineAgreedCommission } from "@/lib/calculators/engine"
 import { agreedCommissionFromStructure } from "@/lib/calculators/artifact"

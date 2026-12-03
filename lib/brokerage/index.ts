@@ -1,3 +1,7 @@
+// WAVE 158 (lane 158P, the app import budget): no app module imports this barrel any more. Its six importers all pulled
+// one name, getDefaultCommissionStructure, and now import the DEFINING module
+// (lib/brokerage/get-default-commission-structure.ts) — a barrel on an app path compiles every module it re-exports.
+// Import the defining module; this file stays as the brokerage settings' published surface and holds the W157-D03 tombstone.
 // ─── BROKERAGE SETTINGS (canonical source) ────────────────────────────────────
 export type {
   TransactionProvider,
