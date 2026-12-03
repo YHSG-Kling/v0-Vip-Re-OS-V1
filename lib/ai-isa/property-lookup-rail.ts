@@ -2018,7 +2018,7 @@ export const PROVIDER_PUBLIC_LICENSE: Readonly<Record<ScorecardProvider, Provide
   versium: { resale: "prohibited", embeddedSaas: "unknown", caching: "unknown", crossTenantCache: "unknown", retentionAfterTermination: "prohibited", marketingUse: "unknown", aiProcessing: "unknown", source: "versium.com/pricing (2026-12-03): reseller / \"build Versium data into your own products\" is a custom tier for registered data brokers; licensing rights END with the subscription; SaaS embedding, caching and AI use not stated; REACH terms not found" },
   batchdata: { resale: "prohibited", embeddedSaas: "prohibited", caching: "permitted", crossTenantCache: "unknown", retentionAfterTermination: "prohibited", marketingUse: "unknown", aiProcessing: "prohibited", source: "batchdata.io/terms-of-service (last updated 2026-11-06): §2.1 internal business use only; §6.25 no resale / sublicense / redistribution without a Reseller Addendum; §6.20(c) refresh caches every 30 days; §9.6 delete on termination; §32 no third-party AI / agentic processing without prior written approval; §6.12 data is not consent" },
   rentcast: { resale: "permitted", embeddedSaas: "permitted", caching: "permitted", crossTenantCache: "permitted", retentionAfterTermination: "permitted", marketingUse: "unknown", aiProcessing: "permitted", source: "rentcast.io/terms-api (read 2026-12-03): §1(iv) sublicense / display / resell; §1(vi) store; §1(v) AI and agents; §7 retain lawfully obtained data; §2(ii) no consumer-reporting use" },
-  datafiniti: { resale: "unknown", embeddedSaas: "unknown", caching: "unknown", crossTenantCache: "unknown", retentionAfterTermination: "unknown", marketingUse: "unknown", aiProcessing: "unknown", source: "no Datafiniti terms / data licence page found on 2026-12-03" },
+  datafiniti: { resale: "unknown", embeddedSaas: "unknown", caching: "unknown", crossTenantCache: "unknown", retentionAfterTermination: "unknown", marketingUse: "unknown", aiProcessing: "unknown", source: "no Datafiniti terms / data License page found on 2026-12-03" },
   peopledata: { resale: "unknown", embeddedSaas: "unknown", caching: "permitted", crossTenantCache: "prohibited", retentionAfterTermination: "prohibited", marketingUse: "unknown", aiProcessing: "unknown", source: "PROVIDER_ACTIVATION.peopledata.rights (comparison §4 — secondary source; not re-read 2026-12-03)" },
   tracerfy: { resale: "unknown", embeddedSaas: "unknown", caching: "unknown", crossTenantCache: "unknown", retentionAfterTermination: "unknown", marketingUse: "unknown", aiProcessing: "unknown", source: "not re-read 2026-12-03" },
   datazapp: { resale: "unknown", embeddedSaas: "unknown", caching: "unknown", crossTenantCache: "unknown", retentionAfterTermination: "unknown", marketingUse: "unknown", aiProcessing: "unknown", source: "not re-read 2026-12-03" },
@@ -2077,6 +2077,7 @@ export const PROVIDER_FIELD_CATALOG: readonly ProviderFieldCatalogRecord[] = Obj
   { id: "rentcast:avm.value:sale_comps", provider: "rentcast", operation: "GET /v1/avm/value", field: "sale_comps", documentedFieldName: "comparables[]", quality: "provider_record", provenance: "unknown", evidence: ev("https://developers.rentcast.io/llms.txt", "AVM response carries comparables"), price: RC_PRICE, matchKeys: ["full address"], freshness: "at request; cache 14 d", connection: "rest", adapter: "wired" },
   { id: "rentcast:markets:market_statistics", provider: "rentcast", operation: "GET /v1/markets", field: "market_statistics", documentedFieldName: "saleData / rentalData (by zip)", quality: "provider_record", provenance: "unknown", evidence: ev("https://developers.rentcast.io/llms.txt", "market statistics endpoint (zip)"), price: RC_PRICE, matchKeys: ["zip code"], freshness: "RentCast lastUpdatedDate per zip; cache 7 d", connection: "rest", adapter: "wired" },
   { id: "rentcast:properties:property_attributes", provider: "rentcast", operation: "GET /v1/properties", field: "property_attributes", documentedFieldName: "bedrooms, bathrooms, squareFootage, yearBuilt, lotSize, owner, taxAssessments, history", quality: "provider_record", provenance: "unknown", evidence: ev("https://developers.rentcast.io/reference/property-data-schema.md", "property record schema"), price: RC_PRICE, matchKeys: ["full address"], freshness: "record as of RentCast's refresh; cache 30 d", connection: "rest", adapter: "wired" },
+  { id: "rentcast:properties:deed_transfer", provider: "rentcast", operation: "GET /v1/properties", field: "deed_transfer", documentedFieldName: "lastSaleDate, history[date].event / date / price", quality: "provider_record", provenance: "unknown", evidence: ev("https://developers.rentcast.io/reference/property-data-schema.md", "sale history per date in the property record schema (a transfer date and price; no document type)"), price: RC_PRICE, matchKeys: ["full address"], freshness: "record as of RentCast's refresh; cache 30 d", connection: "rest", adapter: "wired" },
   { id: "rentcast:properties:foreclosure_status", provider: "rentcast", operation: "GET /v1/properties", field: "foreclosure_status", documentedFieldName: "(none)", quality: "flag", provenance: "n/a", evidence: unv("https://developers.rentcast.io/reference/property-data-schema.md", "NOT in the schema: no mortgage, lien, foreclosure, equity field"), price: RC_PRICE, matchKeys: [], freshness: "n/a", connection: "rest", adapter: "absent" },
   // ── Datafiniti — property / people data; dormant pending rights; paid prices UNVERIFIED (pricing page 404). ──
   { id: "datafiniti:property.search:mortgage_original_amount", provider: "datafiniti", operation: "POST /v4/properties/search", field: "mortgage_original_amount", documentedFieldName: "transactions[].loanAmount", quality: "recorded_document", provenance: "recorded", evidence: ev("https://docs.datafiniti.co/docs/property-data-schema.md", "exact key documented"), price: DF_PAID_PRICE, matchKeys: ["address", "property key"], freshness: "dateUpdated per record", connection: "rest", adapter: "absent" },
@@ -2113,7 +2114,7 @@ const PURPOSE_LICENSE: Readonly<Record<FieldPurpose, ReadonlyArray<keyof Omit<Pr
 const FIELD_QUALITY_FOR_PURPOSE: Partial<Record<CatalogField, Partial<Record<FieldPurpose | "default", readonly FieldQuality[]>>>> = {
   home_value: { valuation: ["point_estimate"], default: ["point_estimate", "modeled"] },
   foreclosure_status: { default: ["recorded_document", "provider_record"] },
-  deed_transfer: { default: ["recorded_document"] },
+  deed_transfer: { default: ["recorded_document", "provider_record"] },
 }
 function acceptableQualities(field: CatalogField, purpose: FieldPurpose): readonly FieldQuality[] | null {
   const q = FIELD_QUALITY_FOR_PURPOSE[field]
@@ -2219,7 +2220,7 @@ const FIELD_CUSTOMER_MESSAGE: Record<FieldArbitrationOutcome, string> = {
   buy: "Looked up from a licensed data source.",
   unknown: "This detail isn't available from a verified source yet — it is left blank rather than guessed.",
   held_budget: "This lookup is waiting for budget approval.",
-  held_license: "This lookup is paused until the data licence for this use is confirmed.",
+  held_license: "This lookup is paused until the data License for this use is confirmed.",
   no_provider: "No data source we use provides this detail.",
   refused: "This lookup isn't available for this record.",
 }
@@ -2255,9 +2256,9 @@ export function decideFieldProvider(req: FieldArbitrationRequest): FieldArbitrat
   if (c && c.verified && c.ageDays !== null && c.ageDays <= c.maxAgeDays) {
     const sameTenant = !!req.requestTenantId && c.ownerTenantId === req.requestTenantId
     const crossOk = !sameTenant && !!c.provider && licenseOf(c.provider).crossTenantCache === "permitted"
-    if (sameTenant || crossOk) { at(1, "stop"); return done("reuse_cache", [`a verified ${req.field} is already held (${c.ageDays} of ${c.maxAgeDays} days)${crossOk ? ` — another tenant's cached ${c.provider} purchase, reused because that provider's licence permits cross-tenant caching` : ""} — $0 now`]) }
+    if (sameTenant || crossOk) { at(1, "stop"); return done("reuse_cache", [`a verified ${req.field} is already held (${c.ageDays} of ${c.maxAgeDays} days)${crossOk ? ` — another tenant's cached ${c.provider} purchase, reused because that provider's License permits cross-tenant caching` : ""} — $0 now`]) }
   }
-  const crossNote = c && c.verified && !!req.requestTenantId && c.ownerTenantId !== req.requestTenantId ? [`a cached ${req.field} exists for another tenant but its licence does not permit cross-tenant reuse (default no) — not served`] : []
+  const crossNote = c && c.verified && !!req.requestTenantId && c.ownerTenantId !== req.requestTenantId ? [`a cached ${req.field} exists for another tenant but its License does not permit cross-tenant reuse (default no) — not served`] : []
   at(1, "pass")
   // 2 · free authorized first-party / public record
   if (req.firstParty?.available) { at(2, "stop"); return done("first_party", [...crossNote, `${req.firstParty.source} carries ${req.field} — $0, provenance retained`]) }
@@ -2304,8 +2305,8 @@ export function decideFieldProvider(req: FieldArbitrationRequest): FieldArbitrat
     const actState = activation[p]?.state ?? "active"
     const ownerActivated = actState === "active" && lic.embeddedSaas === "unknown"
     const blocked = needs.filter((k) => lic[k] !== "permitted" && !(k === "embeddedSaas" && ownerActivated))
-    const licenseBasis = needs.length === 0 ? "no licence flag needed" : needs.map((k) => `${k} ${lic[k] === "permitted" ? "permitted" : k === "embeddedSaas" && ownerActivated ? "unknown in the public terms — covered by the owner's activation of the existing contracted account (first-party tenant use only)" : lic[k]}`).join("; ")
-    if (blocked.length > 0) { const why = `licence for ${req.purpose.replace(/_/g, " ")}: ${blocked.map((k) => `${k} ${lic[k]}`).join(", ")} (${lic.source.split(":")[0]})`; licenseLosers.push(`${p} — ${why}`); lose(row, why, cost); continue }
+    const licenseBasis = needs.length === 0 ? "no License flag needed" : needs.map((k) => `${k} ${lic[k] === "permitted" ? "permitted" : k === "embeddedSaas" && ownerActivated ? "unknown in the public terms — covered by the owner's activation of the existing contracted account (first-party tenant use only)" : lic[k]}`).join("; ")
+    if (blocked.length > 0) { const why = `License for ${req.purpose.replace(/_/g, " ")}: ${blocked.map((k) => `${k} ${lic[k]}`).join(", ")} (${lic.source.split(":")[0]})`; licenseLosers.push(`${p} — ${why}`); lose(row, why, cost); continue }
     if (row.price.addOn && !(req.heldAddOns?.[p] ?? []).includes(row.price.addOn.name)) { lose(row, `needs the separately billed add-on "${row.price.addOn.name}"${row.price.addOn.monthlyUsd ? ` ($${row.price.addOn.monthlyUsd}/month)` : ""}, which the account does not hold — never bought silently`, cost); continue }
     if (row.price.status !== "verified" || row.price.amountUsd === null) { lose(row, `price not verified (${row.price.priceVersion}) — cannot be chosen for a paid call`, cost); continue }
     fits.push({ row, cost, licenseBasis })
@@ -2344,7 +2345,7 @@ export function decideFieldProvider(req: FieldArbitrationRequest): FieldArbitrat
   candidates.unshift(chosenCand)
   at(7, "pass")
   const outcome: FieldArbitrationOutcome = plannedUsd === 0 ? "free_call" : "buy"
-  return done(outcome, [...crossNote, `${best.row.provider} (${best.row.operation}: ${best.row.documentedFieldName}) — $${best.cost.usd} per usable record, ${best.cost.note}; provenance ${best.row.provenance}${best.row.provenance === "unknown" ? " (the provider does not say whether it is recorded or modeled — a confidence flag, not parity)" : ""}; licence: ${best.licenseBasis}`],
+  return done(outcome, [...crossNote, `${best.row.provider} (${best.row.operation}: ${best.row.documentedFieldName}) — $${best.cost.usd} per usable record, ${best.cost.note}; provenance ${best.row.provenance}${best.row.provenance === "unknown" ? " (the provider does not say whether it is recorded or modeled — a confidence flag, not parity)" : ""}; License: ${best.licenseBasis}`],
     { ...chosenCand, connection: best.row.connection, quality: best.row.quality, provenance: best.row.provenance, license: licenseOf(best.row.provider), licenseBasis: best.licenseBasis }, usable.slice(1).map((f) => f.row.provider), plannedUsd)
 }
 
@@ -2428,6 +2429,9 @@ export const PROVIDER_HELD_ADD_ONS: Readonly<Partial<Record<ScorecardProvider, r
 /** BatchData add-on name (batchdata.io/pricing) → the dataset the property transport names for it. */
 const BATCHDATA_ADD_ON_DATASET: Readonly<Record<string, string>> = { "History (Deed)": "deed", "Valuation": "valuation", "Demographics": "demographic" }
 
+/** The providers the lien-status leg can call (its two transports). */
+export const LIEN_LEG_PROVIDERS: readonly ScorecardProvider[] = ["versium", "batchdata"]
+
 export interface PropertyLienStatusLegResult {
   decisions: FieldArbitration[]
   versium: { facts: import("@/lib/external/versium-client").VersiumMortgageFacts | null; matchLevel: "individual" | "household" | null; fields: CatalogField[]; cost: number; skipped: string | null } | null
@@ -2481,8 +2485,10 @@ export async function runPropertyLienStatusLeg(
 ): Promise<PropertyLienStatusLegResult> {
   const purpose = req.purpose ?? "tenant_record_enrichment"
   const refusedBy = req.batchDataGate && !req.batchDataGate.allowed ? { batchdata: req.batchDataGate.reason } : undefined
+  // This door can call Versium and BatchData only; a field another provider wins (RentCast's sale history for a transfer date) is
+  // answered by that provider's own door (lib/avm/provider-chain.ts requestPropertyFacts), so here it reads as outside the door.
   const decisions = [...new Set(req.missingFields)].map((field) => decideFieldProvider({
-    field, purpose, requestTenantId: req.brokerageId, subjectTenantId: req.subjectTenantId, refusedBy,
+    field, purpose, requestTenantId: req.brokerageId, subjectTenantId: req.subjectTenantId, refusedBy, providers: LIEN_LEG_PROVIDERS,
     contractedRights: deps.contractedRights, sampleProof: deps.sampleProof, heldAddOns: deps.heldAddOns ?? PROVIDER_HELD_ADD_ONS, activation: deps.activation, health: deps.health, measured: deps.measured?.[field], budgetAllowed: deps.budgetAllowed,
   }))
   const out: PropertyLienStatusLegResult = { decisions, versium: null, batchdata: null, charges: [], outcomeUnknown: [], tenantSummary: tenantSafeArbitrationSummary(decisions) }
