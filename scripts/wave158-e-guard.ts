@@ -50,11 +50,12 @@ const E1 = u("d", 1), E2 = u("d", 2), E_SOLD = u("d", 3), E_DEC = u("d", 4), E_O
 const L1 = u("1", 1), L_SOLD = u("1", 2), L_OK = u("1", 3)
 const P_SOLD = u("f", 1), P_DEC = u("f", 2), P_OK = u("f", 3), P_STALE = u("f", 4), P_RES = u("f", 5), P_SHORT = u("f", 6), P_ACK = u("f", 7), P_NARR = u("f", 8)
 const V_OK = u("9", 1), V_STALE = u("9", 2)
+const CMA_A = u("3", 1), CMA_B = u("3", 2), SEC_CMA = u("4", 1)
 const VOICE = "el_voice_158e"
 
 // ── seams ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 const G = globalThis as any
-G.__W158E = { mem: null as MemClient | null, sends: [] as Row[], voiceovers: 0, lapsed: new Set<string>() }
+G.__W158E = { mem: null as MemClient | null, sends: [] as Row[], voiceovers: 0, lapsed: new Set<string>(), reelCalls: [] as Row[] }
 function joined(mem: MemClient): MemClient {
   const wrapB = (b: any, st: { embed: boolean; notNull: string[]; limit?: number }): any => new Proxy(b, {
     get(t, p) {
@@ -103,7 +104,12 @@ const BY_SPEC: Record<string, string> = {
     : "export async function recordArtifactDeliveriesInSentBody(){ return { recorded: 0, skipped: [] } }",
   "@/lib/kernel/brand-voice": "export async function loadSenderVoiceBrief(){ return { version: 'v1', tagline: 'Calm plans.' } }",
   "next/cache": "export function revalidatePath(){}; export function revalidateTag(){}",
-  "@/lib/video/cma-reel-orchestrator": "export async function enqueueCmaReelRender(){ return { ok: false, error: 'stub' } }",
+  // The PRICED reel's enqueue, CAPTURED (which comparables, with which prices, would be burned into a reel) — never rendered.
+  "@/lib/video/cma-reel-orchestrator": "export async function enqueueCmaReelRender(i){ globalThis.__W158E.reelCalls.push(i); return { ok: true, renderId: 'reel-' + globalThis.__W158E.reelCalls.length } }",
+  // No model is ever called from this guard: the narration falls back to its deterministic script.
+  "@/lib/ai/generate": "export async function generateAIText(){ throw new Error('no model in the wave158-e guard') }",
+  "@/lib/video/reel-brand": "export async function resolveReelBrand(){ return { primaryColor: '#1f3a5f', accentColor: '#c8a24a', brokerageName: 'Harbour & Co.', logoUrl: null } }",
+  "@/lib/listing-presentation/marketing-system-resolver": "export async function resolveMarketingSystem(){ return { text: '', claims: [] } }",
   // THE VOICE IS NEVER SYNTHESIZED HERE — counted: the consent gate decides whether this is reached at all.
   "@/lib/video/reel-voiceover": "export async function prepareReelVoiceover(){ globalThis.__W158E.voiceovers++; return null }",
   "@/lib/video/video-metering": "export async function gateVideoCreation(){ return { allowed: false, reason: 'stub' } }; export async function meterVideoCreation(){}",
@@ -175,6 +181,14 @@ function world(): MemClient {
     agent_voice_profiles: [{ agent_id: A1, elevenlabs_voice_id: VOICE }],
     agent_voice_consents: [],
     remotion_composition_renders: [{ id: u("8", 1), brokerage_id: B1, agent_user_id: U_AGENT, entity_type: "listing_presentation", entity_id: P_NARR, composition_id: "ListingSectionReel", render_status: "queued", input_props: { narrationScript: "You told us what matters most to you." } }],
+    // P_NARR's seller (C1) has a CMA at THIS tenant and a NEWER one at another tenant (the unpinned-read hazard).
+    cma_reports: [{ id: CMA_A, brokerage_id: B1, contact_id: C1, created_at: iso(-240) }, { id: CMA_B, brokerage_id: B2, contact_id: C1, created_at: iso(-2) }],
+    cma_comparables: [
+      { id: u("5", 1), cma_id: CMA_A, address: "1 Alpha Ln", sale_price: 612345, list_price: 619900, adjusted_price: 608777, price_per_sqft: 287, sale_date: iso(-24 * 80).slice(0, 10), days_on_market: 12, source_provider: "rentcast" },
+      { id: u("5", 2), cma_id: CMA_A, address: "2 Alpha Ln", sale_price: 633210, list_price: 640000, adjusted_price: 629400, price_per_sqft: 291, sale_date: iso(-24 * 50).slice(0, 10), days_on_market: 21, source_provider: "rentcast" },
+      { id: u("5", 3), cma_id: CMA_A, address: "3 Alpha Ln", sale_price: 598765, list_price: 605000, adjusted_price: 601234, price_per_sqft: 279, sale_date: iso(-24 * 20).slice(0, 10), days_on_market: 34, source_provider: "rentcast" },
+      { id: u("5", 4), cma_id: CMA_B, address: "9 Foreign Rd", sale_price: 999111, list_price: 999222, adjusted_price: 999333, price_per_sqft: 444, sale_date: iso(-24 * 10).slice(0, 10), days_on_market: 5, source_provider: "rentcast" },
+    ],
     seller_intakes: [], property_upgrades: [{ id: u("2", 1), brokerage_id: B1, listing_id: L1, upgrade_description: "New roof", estimated_cost: 18000, status: "completed", created_at: iso(-4000) }],
     presentation_sections: [], marketing_agent_actions: [], tasks: [], notifications: [], messages: [], email_tracking: [], agent_action_ledger: [], brokerage_settings: [],
   }, { uuidIds: true })
@@ -426,6 +440,39 @@ async function main() {
     } catch (e) { check("§G policy ran to the end without throwing", false, (e as Error).message) }
   } else check("T13 — presell-policy loads", false)
 
+  // ═══ §H — FOLLOW-UP 1: THE PRE-MEETING REEL ═══════════════════════════════════════════════════════════════════════════
+  section("§H · FOLLOW-UP 1 — the pre-meeting touch shows counts, sale DATES and days on market only; the priced reel is the meeting's")
+  const render = await tryLoad("lib/listing-presentation/section-render.ts")
+  check("[control] the figure finder SEES a figure in the data and is blind to the same digits inside an id or a timestamp", figureFinderControl())
+  if (!render || !fn(render, "renderMeetingCmaReelForPresentation") || !fn(render, "premeetingMarketBullets")) check("FOLLOW-UP 1 — the pre-meeting variant and the meeting's priced reel exist in section-render.ts (absent at base)", false)
+  else {
+    try {
+    const PRICES: Array<string | RegExp> = [/612,?345/, /633,?210/, /598,?765/, /619,?900/, /608,?777/, /601,?234/, /629,?400/, /\b287\b/, /\b291\b/, /\b279\b/, /999,?111/]
+    T("presentation_sections").push({ id: SEC_CMA, brokerage_id: B1, presentation_id: P_NARR, section_key: "cma", title: "Getting Your Home Ready", section_order: 4, status: "pending", render_id: null, body: {} })
+    G.__W158E.reelCalls = []
+    const before = T("remotion_composition_renders").length
+    const r0 = await drive(() => render.renderSectionsForPresentation(P_NARR, svc()))
+    const made = T("remotion_composition_renders").slice(before).find((x) => x.entity_id === P_NARR && x.input_props?.sectionKey === "cma")
+    const json = JSON.stringify(made?.input_props ?? {})
+    check("FOLLOW-UP 1 (red at base) — the pre-meeting `cma` touch renders as a ListingSectionReel attached to the section, and the priced CMAReel is NOT enqueued for it",
+      made?.composition_id === "ListingSectionReel" && G.__W158E.reelCalls.length === 0 && T("presentation_sections").find((x) => x.id === SEC_CMA)?.render_id === made?.id, { r: r0.r ?? r0.threw, reelCalls: G.__W158E.reelCalls.length, made: made?.composition_id })
+    check("FOLLOW-UP 1 (negative) — no sale price, list price, adjusted price or price-per-foot of any comparable reaches the pre-meeting render (mentionsFigure)",
+      !!made && !PRICES.some((f) => mentionsFigure(json, f)) && !/Foreign/.test(json), PRICES.filter((f) => mentionsFigure(json, f)).map(String))
+    const bl: string[] = made?.input_props?.bullets ?? []
+    check("FOLLOW-UP 1 (positive) — it DOES show the count, the sale-date span and the typical days on market, from THIS tenant's CMA only",
+      bl.some((b) => /^3 comparable homes sold near you between \w+ \d{4} and \w+ \d{4}\.$/.test(b)) && bl.some((b) => /about 21 days/.test(b)) && made?.input_props?.premeetingMarket?.comparableCount === 3, bl)
+    check("FOLLOW-UP 1 — the pre-meeting read never SELECTS a price column (stripped source: the variant cannot leak what it does not read)",
+      /export async function premeetingMarketFacts[\s\S]{0,1400}\.from\("cma_comparables"\)\.select\("sale_date, days_on_market, source_provider"\)/.test(src("lib/listing-presentation/section-render.ts")))
+    check("[control] nothing to show → no market lines (the variant never invents a count)", render.premeetingMarketBullets(null).length === 0 && render.premeetingMarketBullets({ comparableCount: 0, firstSaleDate: null, lastSaleDate: null, medianDaysOnMarket: null, attribution: "" }).length === 0)
+    G.__W158E.reelCalls = []
+    const m = await drive(() => render.renderMeetingCmaReelForPresentation(P_NARR, svc()))
+    const comps: Row[] = G.__W158E.reelCalls[0]?.comparables ?? []
+    check("FOLLOW-UP 1 (positive control) — the meeting's priced reel still carries the comparable prices (the same finder SEES them there), tenant A's comps only",
+      m.r?.ok === true && G.__W158E.reelCalls.length === 1 && mentionsFigure(JSON.stringify(comps), /612,?345/) && comps.length === 3 && comps.every((c) => /Alpha/.test(String(c.address))), { r: m.r ?? m.threw, comps })
+    check("FOLLOW-UP 1 — the meeting's priced reel is NOT attached to any presell touch", T("presentation_sections").every((x) => !String(x.render_id ?? "").startsWith("reel-")))
+    } catch (e) { check("§H ran to the end without throwing", false, (e as Error).message) }
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`)
   console.log(failed === 0 ? "WAVE158_E_PASS" : "WAVE158_E_FAIL")
   if (fails.length) console.log(`FAILED:\n  - ${fails.join("\n  - ")}`)
@@ -438,8 +485,8 @@ BLIND SPOTS
     for the intake's own answers only).
   · Door reachability is proven by stripped-source scan + the trigger driven directly; the chain end-to-end from each door is
     test:wave157-m1's job.
-  · The comp reel on the seller-prep touch (lib/listing-presentation/section-render.ts renderCmaSectionForPresentation, lines
-    64-127) still burns comparable SALE prices into the CMAReel; coordinator item 4 is OPEN (six guards depend on that reel).
+  · §H drives section-render with the model, the brand cascade and the marketing-system resolver stubbed; the deterministic
+    narration is what is rendered. The priced meeting reel is proven by its enqueue input, not by a rendered frame.
   · D-ID revision binding compares approved_at with completed_at; a row with either missing is treated as current (the legacy
     approval door's rows). A Remotion review recorded without output_url is likewise treated as current.
   · The sponsor-seat stop is the existing entitlement gate (mayUseAndAfford) — it HOLDS the touch; it does not withdraw the series.
