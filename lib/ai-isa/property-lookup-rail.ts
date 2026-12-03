@@ -3153,6 +3153,7 @@ export async function runGovernedCopilotTool(a: {
     invokedBy: "model", correlationId: `copilot:${callId}`, idempotencyKey: `copilot:${op.id}:${a.brokerageId}:${callId}`,
     tool: a.tool, args: a.args, transport: a.transport, unitUsd: a.unitUsd, actorUserId: a.userId ?? null, systemSource: "ai_agent_tool",
     operations: a.proof?.operations, activations: a.proof?.activations,
+    contractedRights: a.proof?.contractedRights as GovernedProviderToolCallRequest["contractedRights"],
   })
   if (r.status === "ok") return { success: true, status: r.status, data: r.output, costUsd: r.costUsd }
   if (r.status === "outcome_unknown") return { success: false, status: r.status, error: `${r.detail} — ${r.reconcile}` }
@@ -3160,4 +3161,18 @@ export async function runGovernedCopilotTool(a: {
   if (r.status === "replay") return { success: false, status: r.status, error: r.detail }
   if (r.status === "refused") return { success: false, status: r.status, error: r.detail }
   return { success: false, status: r.status, error: r.error }
+}
+
+/**
+ * PURE — may a MODEL receive this provider's data at all (158C's License for `ai_processing`: public terms + the owner's written
+ * rights)? A tool surface asks this BEFORE it offers a tool whose result would enter a model's context: while the answer is no the
+ * surface is empty and makes zero calls (wave 158 follow-up, 158D). A provider with no License row is held (unknown is unknown).
+ */
+export function modelMayReceiveProviderData(provider: string, contractedRights?: Readonly<Record<string, Readonly<Record<string, string>>>>): { ok: boolean; reason: string } {
+  const pub = (PROVIDER_PUBLIC_LICENSE as Readonly<Record<string, ProviderLicenseFlags | undefined>>)[provider]
+  if (!pub) return { ok: false, reason: `no License row is on record for ${provider} — a model receives none of its data` }
+  const rights = (contractedRights ?? (PROVIDER_CONTRACTED_RIGHTS as Readonly<Record<string, Readonly<Record<string, string>>>>))[provider] ?? {}
+  const lic = { ...pub, ...rights } as Record<string, string>
+  const bad = PURPOSE_LICENSE.ai_processing.filter((f) => lic[f] !== "permitted")
+  return bad.length ? { ok: false, reason: `${provider}'s License does not permit AI processing (${bad.map((f) => `${f}: ${lic[f]}`).join(", ")})` } : { ok: true, reason: "permitted for AI processing" }
 }
