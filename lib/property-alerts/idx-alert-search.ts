@@ -459,6 +459,9 @@ export async function searchIDXForAlert(
     sqft: l.sqft ?? undefined,
     property_type: "internal",
     listed_at: l.listing_date ?? undefined,
+    // WAVE 158 (158I, T41): read under the active lifecycle stages above — confirmed current by our own board.
+    listing_status: l.status ?? undefined,
+    current_basis: "own_board_active" as const,
   }))
 
   // ── Merge + dedup (internal listing wins) ─────────────────────────────────
@@ -684,6 +687,10 @@ function rentcastToAlertProperty(l: RentcastListing): AlertProperty | null {
     property_type: l.propertyType ?? undefined,
     days_on_market: l.daysOnMarket != null ? Number(l.daysOnMarket) : undefined,
     primary_photo_url: l.photoUrl ?? undefined,
+    // WAVE 158 (158I, T41): the provider's own status word and removal date — the alert engine mails only a confirmed current one.
+    listing_status: l.status ?? undefined,
+    removed_at: (l as { removedDate?: string | null }).removedDate ?? undefined,
+    current_basis: "source_status",
   }
 }
 
@@ -715,5 +722,8 @@ function normaliseIDXResults(raw: any[]): AlertProperty[] {
     previous_price:   r.previousPrice != null ? Number(r.previousPrice) : undefined,
     description:      r.remarks ?? r.description ?? undefined,
     listed_at:        r.listingDate ?? r.listed_at ?? undefined,
+    // WAVE 158 (158I, T41): the feed's own status word (RESO StandardStatus where the feed sends it).
+    listing_status:   r.status ?? r.standardStatus ?? r.StandardStatus ?? r.listingStatus ?? undefined,
+    current_basis:    "source_status" as const,
   }))
 }

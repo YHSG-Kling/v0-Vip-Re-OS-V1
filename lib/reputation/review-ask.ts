@@ -326,13 +326,17 @@ export async function askForReviewAtClose(
         reasonDetail: `post-closing review request via ${target.platform} (${target.scope} link)`,
         cycle: `review_ask:${args.transactionId}:${contactId}`,
         subject: { type: "transaction" as const, id: args.transactionId },
-        detail: { review_request_id: reviewRequestId, platform: target.platform, transaction_id: args.transactionId },
+        detail: { review_request_id: reviewRequestId, platform: target.platform, transaction_id: args.transactionId, close_date: closeIso },
         policyKey: "reputation_profiles",
       }
-      const common = { brokerageId: args.brokerageId, contactId, agentId, managerKey: "sphere_of_influence", systemSource: "review_automation", metadata: { transactionId: args.transactionId, platform: target.platform, reviewRequestId } }
+      // WAVE 158 (158I, owner ruling 2026-12-03: "… review requests … need to be campaign purpose. any of these does not need
+      // counsel."): the typed campaign purpose `review_request` (lib/providers/dispatch.ts CAMPAIGN_PURPOSE_RULES) on BOTH channels —
+      // the email was `update` (servicing) and the text `campaign` "(PENDING COUNSEL)". No counsel step; the dispatch gate still
+      // decides consent, suppression, DNC, quiet hours and fair housing.
+      const common = { brokerageId: args.brokerageId, contactId, agentId, managerKey: "sphere_of_influence", systemSource: "review_automation", campaignPurpose: "review_request", metadata: { transactionId: args.transactionId, platform: target.platform, reviewRequestId } }
       const sent = channel === "email"
-        ? await deps.dispatchEmail({ ...common, ledger, to: contact.email, subject, html: body.replace(/\n/g, "<br>"), text: body, channelPurpose: "update" })
-        : await deps.dispatchSms({ ...common, ledger, to: contact.phone, message: body, channelPurpose: "campaign" }) // D11 (157R.1): an automated post-closing ask — promotional (PENDING COUNSEL)
+        ? await deps.dispatchEmail({ ...common, ledger, to: contact.email, subject, html: body.replace(/\n/g, "<br>"), text: body, channelPurpose: "campaign" })
+        : await deps.dispatchSms({ ...common, ledger, to: contact.phone, message: body, channelPurpose: "campaign" }) // W158-11: campaign purpose review_request
       if (!sent.success) {
         push({ status: "staged", contactId, reviewRequestId, why: "send_refused", detail: sent.error ?? "the send gate refused" })
         continue
