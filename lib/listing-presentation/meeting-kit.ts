@@ -60,6 +60,7 @@ import {
 } from "@/lib/documents/artifact-producer"
 import { commissionOf, commissionBasisOf, netSheetCommissionLabel, marketingChannelTruth, platformName } from "@/lib/documents/presentation-deck"
 import type { ClientPdfBrand } from "@/lib/documents/client-pdf"
+import { detectFairHousingViolations } from "@/lib/compliance-rules/fair-housing-patterns"
 
 type Db = { from: (t: string) => any; storage?: any }
 
@@ -121,9 +122,29 @@ export interface MeetingKitFacts {
     engineError: string | null
   }
   packet: { id: string | null; status: string | null; requiredForms: string[]; state: string | null; documentType: string | null } | null
+  /** WAVE 158 (158H): derived from `intake.upgrades` — THE ONE upgrade list (readSellerIntakeFacts), never a second store. */
   upgrades: Array<{ description: string; status: string | null }>
   channels: { social: Array<{ platform: string; accountName: string | null }>; idxConnected: boolean; publicSlug: string | null }
-  property: { beds: number | null; baths: number | null; sqft: number | null; yearBuilt: number | null; sourceNote: string | null; isEstimate: boolean | null; source: string | null }
+  property: { beds: number | null; baths: number | null; sqft: number | null; yearBuilt: number | null; sourceNote: string | null; isEstimate: boolean | null; source: string | null; description?: string | null }
+  /**
+   * WAVE 158 (158H): what THIS seller told us, read ONLY through lane 158E's one read (lib/cma/seller-upgrades.ts
+   * readSellerIntakeFacts) and its pure readers — the same facts the presell chapters narrate (T22).
+   */
+  intake?: KitIntake
+}
+
+/** WAVE 158 (158H): the seller intake as the kit holds it (158E's SellerIntakeFacts + its pure derivations, computed once). */
+export interface KitIntake {
+  answers: Record<string, { value: unknown; said_by: string; door: string; at: string; history?: unknown[] } | undefined> | null
+  status: string | null
+  upgradesBasis: "seller_upgrades" | "no_upgrades" | "not_answered"
+  upgrades: Array<{ description: string; completedOn: string | null; source: string | null }>
+  /** describeAnswerSource per answered key (the seller / the agent, which door, when). */
+  sources: Record<string, string>
+  prep: { basis: string; items: Array<{ title: string; why: string; basis: string }> }
+  chapter: { strengths: string | null; worry: string | null; goal: string | null; timing: string | null; nextHome: string | null; upgrades: string[] | null; prefersPrint: boolean }
+  questions: Array<{ key: string; ask: string; why: string }>
+  unreadable: string[]
 }
 
 export type FactsResult = { ok: true; facts: MeetingKitFacts } | { ok: false; error: string }
@@ -154,7 +175,7 @@ export async function resolveKitSubject(svc: Db, input: { brokerageId: string; r
 }
 
 /** PURE-ish over the client: every fact the six pieces are laid out from. Call ONLY after the actor was authorized. */
-export async function loadMeetingKitFacts(svc: Db, subject: { brokerageId: string; run: Record<string, any> | null; presentation: Record<string, any>; principalUserId: string }): Promise<FactsResult> {
+export async function loadMeetingKitFacts(svc: Db, subject: { brokerageId: string; run: Record<string, any> | null; presentation: Record<string, any>; principalUserId: string }, opts: LoadFactsOptions = {}): Promise<FactsResult> {
   const { brokerageId, run, presentation: pres, principalUserId } = subject
   const notes: string[] = []
   // THE CMA — the run's own report (step generate_cma.cmaId), pinned to THIS tenant. A forged or foreign id is never printed.
@@ -214,13 +235,12 @@ export async function loadMeetingKitFacts(svc: Db, subject: { brokerageId: strin
     if (d.error) return { ok: false, error: `The form packet could not be read (${d.error.message}).` }
     if (d.data) packet = { id: String(d.data.id), status: str(d.data.status), state: str(d.data.state_code), documentType: str(d.data.document_type), requiredForms: Array.isArray(d.data.metadata?.required_forms) ? d.data.metadata.required_forms.map(String) : [] }
   }
-  let upgrades: MeetingKitFacts["upgrades"] = []
+  // WAVE 158 (158H) — TOMBSTONE: a direct `property_upgrades` read lived here, so the printed intake said "None recorded yet"
+  // while the deck listed a kitchen and a roof (two stores of one fact). SURVIVOR: lane 158E's ONE read,
+  // lib/cma/seller-upgrades.ts readSellerIntakeFacts (property_upgrades + seller_intakes, de-duplicated, tenant-pinned).
   const listingId = str(run?.listing_id)
-  if (listingId) {
-    const u = await svc.from("property_upgrades").select("upgrade_description, status").eq("listing_id", listingId).eq("brokerage_id", brokerageId).limit(40)
-    if (u.error) return { ok: false, error: `The recorded upgrades could not be read (${u.error.message}).` }
-    upgrades = ((u.data ?? []) as Array<Record<string, any>>).map((x) => ({ description: String(x.upgrade_description ?? ""), status: str(x.status) })).filter((x) => x.description)
-  }
+  const intake = await readKitIntake(svc, { brokerageId, listingId, contactId: str(pres.contact_id) }, opts)
+  const upgrades: MeetingKitFacts["upgrades"] = intake.upgrades.map((u) => ({ description: u.description, status: u.source }))
   const ag = await svc.from("agents").select("id, public_slug").eq("user_id", principalUserId).eq("brokerage_id", brokerageId).maybeSingle()
   if (ag.error) return { ok: false, error: `The agent's profile could not be read (${ag.error.message}).` }
   const agentId = str(ag.data?.id)
@@ -241,8 +261,37 @@ export async function loadMeetingKitFacts(svc: Db, subject: { brokerageId: strin
       brokerageId, runId: str(run?.id), presentation: pres, principalUserId, contactName, appointment,
       cma: { report, comps, notes, engineError }, packet, upgrades,
       channels: { social, idxConnected: !!str(bs.data?.idx_api_key), publicSlug: str(ag.data?.public_slug) },
-      property: { beds: num(pf.beds), baths: num(pf.baths), sqft: num(pf.sqft), yearBuilt: num(pf.yearBuilt), sourceNote: str(en?.sourceNote), isEstimate: typeof en?.isEstimate === "boolean" ? en.isEstimate : null, source: str(en?.source) },
+      property: { beds: num(pf.beds), baths: num(pf.baths), sqft: num(pf.sqft), yearBuilt: num(pf.yearBuilt), sourceNote: str(en?.sourceNote), isEstimate: typeof en?.isEstimate === "boolean" ? en.isEstimate : null, source: str(en?.source), description: str(cover?.content?.description) },
+      intake,
     },
+  }
+}
+
+/** The seller intake reader seam (default: lane 158E's readSellerIntakeFacts). Tests pass a stub; the product passes nothing. */
+export type KitIntakeReader = (svc: Db, p: { brokerageId: string; listingId: string | null; contactId: string | null }) => Promise<{ answers: Record<string, any> | null; intakeStatus: string | null; upgrades: Array<{ description: string; completedOn?: string | null; source?: string | null }>; upgradesBasis: "seller_upgrades" | "no_upgrades" | "not_answered"; unreadable: string[] }>
+export interface LoadFactsOptions { intake?: KitIntakeReader; now?: Date }
+
+/**
+ * WAVE 158 (158H): the seller's intake through 158E's ONE read and its pure readers (describeAnswerSource,
+ * sellerPrepRecommendations, sellerChapterFacts, SELLER_INTAKE_QUESTIONS). A store that cannot be read is NAMED in
+ * `unreadable` and printed as "not readable" — never folded into "the seller said nothing".
+ */
+async function readKitIntake(svc: Db, p: { brokerageId: string; listingId: string | null; contactId: string | null }, opts: LoadFactsOptions): Promise<KitIntake> {
+  const empty: KitIntake = { answers: null, status: null, upgradesBasis: "not_answered", upgrades: [], sources: {}, prep: { basis: "not_answered", items: [] }, chapter: { strengths: null, worry: null, goal: null, timing: null, nextHome: null, upgrades: null, prefersPrint: false }, questions: [], unreadable: [] }
+  let su: typeof import("@/lib/cma/seller-upgrades")
+  try { su = await import("@/lib/cma/seller-upgrades") } catch (e) { return { ...empty, unreadable: [`seller intake reader unavailable: ${(e as Error)?.message ?? String(e)}`] } }
+  let facts: Awaited<ReturnType<KitIntakeReader>>
+  try {
+    facts = opts.intake ? await opts.intake(svc, p) : ((await su.readSellerIntakeFacts({ brokerageId: p.brokerageId, listingId: p.listingId, contactId: p.contactId }, svc as never)) as never)
+  } catch (e) { return { ...empty, questions: su.SELLER_INTAKE_QUESTIONS.map((q) => ({ key: q.key, ask: q.ask, why: q.why })), unreadable: [`seller intake: ${(e as Error)?.message ?? String(e)}`] } }
+  const pure = { answers: (facts.answers ?? null) as never, upgrades: facts.upgrades.map((u) => ({ description: u.description, estimatedCost: null, completedOn: u.completedOn ?? null, source: u.source ?? null })) as never, upgradesBasis: facts.upgradesBasis }
+  const sources: Record<string, string> = {}
+  for (const [k, a] of Object.entries((facts.answers ?? {}) as Record<string, any>)) if (a && typeof a === "object" && a.at) sources[k] = su.describeAnswerSource(a)
+  return {
+    answers: (facts.answers ?? null) as KitIntake["answers"], status: facts.intakeStatus, upgradesBasis: facts.upgradesBasis,
+    upgrades: facts.upgrades.map((u) => ({ description: u.description, completedOn: u.completedOn ?? null, source: u.source ?? null })),
+    sources, prep: su.sellerPrepRecommendations(pure, { now: opts.now }), chapter: su.sellerChapterFacts(pure),
+    questions: su.SELLER_INTAKE_QUESTIONS.map((q) => ({ key: q.key, ask: q.ask, why: q.why })), unreadable: facts.unreadable ?? [],
   }
 }
 
@@ -360,6 +409,353 @@ export async function readSellerFacingSources(svc: Db, facts: MeetingKitFacts, d
   }
 }
 
+// ═══ WAVE 158 (lane 158H) — ONE FACT SNAPSHOT · A CONSISTENCY CHECK BEFORE RENDER · THE PERSONALISATION GATE ════════════════
+// Owner (2026-12-03): "the meetingkit content can't be basic just to have something to print or desplay, it needs to have
+// something of value and unique to that contacts situation as every contact is not the same. sounds like the arbiter should
+// manage this." The decision is made by a DETERMINISTIC RULE run under the kit's registered manager (listing_concierge) — the
+// same manager that prepares the kit at the checkpoint — never by a page count and never by a model. Standard: the reference
+// digest §5 (sourced specific fact · actionable recommendation tied to a fact · one personalised next step) and its
+// generic-filler patterns, carried below AS DATA.
+
+/** Where a printed fact came from. A fact with no named source is not a fact the kit may print. */
+export const KIT_FACT_SOURCES = ["seller_intake", "public_record", "cma_engine", "connected_channel_registry", "appointment", "net_sheet"] as const
+export type KitFactSource = (typeof KIT_FACT_SOURCES)[number]
+export interface KitFact { id: string; source: KitFactSource; value: string; sourceLabel: string; recordedAt: string | null }
+/** ssf = sourced specific fact · atr = recommendation tied to a fact · pns = THE next step · request = asks for missing evidence ·
+ *  structural / disclosure = declared non-content lines · general = anything else (fails the swap test by definition). */
+export type KitLineKind = "ssf" | "atr" | "pns" | "request" | "structural" | "disclosure" | "general"
+export interface KitLine { text: string; kind: KitLineKind; factIds: string[] }
+
+/** The decision owner recorded on every kit document's personalisation verdict (lib/kernel/manager-registry.ts key). */
+export const KIT_PERSONALISATION_ARBITER = "listing_concierge" as const
+export const KIT_THRESHOLD = Object.freeze({ facts: 3, recommendations: 2, nextSteps: 1 })
+
+/**
+ * THE FILLER DETECTOR, AS DATA — the reference digest §5.4 shapes (ids kept), matched on normalised text. `always` fails the
+ * line unconditionally; otherwise the line fails unless it is bound to a sourced fact of THIS kit whose value it prints.
+ * 100-series ids are shapes observed in our own Wave 157 booklet that the digest's list did not name.
+ */
+export const KIT_FILLER_PATTERNS: ReadonlyArray<{ id: number; re: RegExp; always: boolean }> = Object.freeze([
+  { id: 1, re: /selling a home is (one of )?the (biggest|most important)/, always: false },
+  { id: 2, re: /every (home|seller) is (unique|different)/, always: false },
+  { id: 3, re: /help(ing|s)? every seller|for every seller/, always: true },
+  { id: 4, re: /our proven (system|process|strategy|approach)/, always: true },
+  { id: 5, re: /(sold|sell|sells) (fast|quickly) and for top dollar/, always: true },
+  { id: 6, re: /maximum (exposure|price|value)/, always: true },
+  { id: 7, re: /(go|goes|will go) above and beyond/, always: true },
+  { id: 8, re: /(calm|stress free|hassle free|seamless|smooth) (plans?|process|experience|transaction)/, always: false },
+  { id: 9, re: /(clear|simple) (steps|numbers|plan)\b/, always: false },
+  { id: 10, re: /your home will (shine|stand out|attract buyers)/, always: false },
+  { id: 11, re: /(beautiful|stunning|gorgeous|charming|dream) (home|finishes|kitchen|property)/, always: false },
+  { id: 12, re: /in (today s|this) (competitive )?market/, always: false },
+  { id: 13, re: /(homes|buyers) (are|is) in high demand/, always: false },
+  { id: 14, re: /prices (are|have been) (rising|falling|strong)/, always: false },
+  { id: 15, re: /buyers are (savvy|looking for|ready)/, always: false },
+  { id: 16, re: /we (have|may (already )?have) (a )?buyers? (waiting|for your home)/, always: true },
+  { id: 17, re: /\b(declutter|deep clean|depersonali[sz]e|let in (the )?light|clean windows|touch up paint|clear counters|open blinds)\b/, always: false },
+  { id: 18, re: /curb appeal (is|matters)/, always: false },
+  { id: 19, re: /first impressions (count|matter)/, always: true },
+  { id: 20, re: /price(d)? (it )?right (from the start|the first time)/, always: true },
+  { id: 21, re: /price is the (#1|number one|most important) factor/, always: true },
+  { id: 22, re: /overpric(ed|ing)( homes)? (sit|stale|costs?)/, always: true },
+  { id: 23, re: /(professional|high quality|stunning) photography/, always: false },
+  { id: 24, re: /(listing will|we will) (be )?(syndicat|market)ed to (hundreds|thousands|millions|all major)/, always: true },
+  { id: 25, re: /(reach|exposure to) (thousands|millions|\d+ ?\+? countries)/, always: true },
+  { id: 26, re: /(social media|online) marketing (campaign|strategy)/, always: false },
+  { id: 27, re: /(contact|call|reach) (us|me) (anytime|any time|with any questions)|is a call or an email away/, always: true },
+  { id: 28, re: /(we|i) (look forward|can t wait) to (working|meeting) with you/, always: true },
+  { id: 29, re: /thank you for (the opportunity|considering|meeting)/, always: false },
+  { id: 30, re: /this (booklet|guide|report) is yours to keep/, always: true },
+  { id: 31, re: /every step (is|will be) explained/, always: true },
+  { id: 32, re: /no surprises (at|on) (the )?closing (table|day)/, always: true },
+  { id: 33, re: /(local|market) (expert|expertise|knowledge)/, always: false },
+  { id: 34, re: /(trusted|top|award winning|#1|leading) (agent|team|brokerage)/, always: true },
+  { id: 35, re: /(years|decades) of experience/, always: false },
+  { id: 36, re: /your (agent|team) will walk you through/, always: false },
+  { id: 38, re: /(we|our team) (handle|take care of) (everything|all the details)/, always: true },
+  { id: 39, re: /(it s|it is) (a|the) (great|perfect|ideal) time to sell/, always: true },
+  { id: 40, re: /(great|safe|family friendly|quiet|up and coming|exclusive) (neighbou?rhood|community|area)/, always: true },
+  { id: 41, re: /(good|great|top rated|excellent) schools?/, always: true },
+  { id: 42, re: /(perfect|ideal) for (families|retirees|young professionals|couples|singles|empty nesters)/, always: true },
+  { id: 43, re: /(walk(ing)? distance|close) to (church|synagogue|mosque|temple)/, always: true },
+  { id: 44, re: /lorem ipsum|sample narrative|placeholder|\btbd\b|\btodo\b|\[name\]|\{[a-z_ ]+\}|sample data/, always: true },
+  { id: 101, re: /walk the home the way a buyer will|gather the paperwork early|fix what a buyer can see/, always: false },
+  { id: 102, re: /calm plans|one plan, clear steps|a project with a deadline/, always: true },
+  { id: 103, re: /\(cached\)|\bas recorded\b|status: |needs agent input/, always: true },
+])
+
+/** Words never printed as a seller-stated fact unless the seller marked them shareable (the intake has no such mark today). */
+const SENSITIVE_FACT_RE = /divorc|separat|widow|death|died|passed away|funeral|illness|cancer|hospital|disab|pregnan|bankrupt|foreclos|behind on|religio|church|mosque|synagogue|retire|grandchild|kids|children|family status|immigra|race|ethnic/i
+
+/** PURE: the normal form the detector and the duplicate checks compare (lower-case, quotes and punctuation folded). */
+export function normaliseKitText(s: string): string {
+  return String(s ?? "").toLowerCase().replace(/[‘’“”'"]/g, " ").replace(/[^a-z0-9#$%+{}\[\]_:,() .-]/g, " ").replace(/[.,;!?()]/g, " ").replace(/\s+/g, " ").trim()
+}
+
+/** PURE: the filler shapes a line matches (ids), split into unconditional and conditional. @proofSeam */
+export function kitFillerMatches(text: string): { always: number[]; conditional: number[] } {
+  const n = normaliseKitText(text)
+  const raw = String(text ?? "")
+  const always: number[] = [], conditional: number[] = []
+  for (const p of KIT_FILLER_PATTERNS) {
+    const hit = p.re.test(n) || (p.id === 44 && /\{[A-Z_ ]+\}/.test(raw)) || (p.id === 103 && p.re.test(raw.toLowerCase()))
+    if (hit) (p.always ? always : conditional).push(p.id)
+  }
+  return { always, conditional }
+}
+
+/** PURE — THE ONE screen over a seller's own words before any of our copy repeats them: the fair-housing patterns the narration
+ *  uses, the sensitive-subject words, and the steering filler shapes (40–43). A hit is withheld — nothing is invented instead. */
+export function sellerWordsWithheld(value: string): boolean {
+  return detectFairHousingViolations(value).length > 0 || SENSITIVE_FACT_RE.test(value) || kitFillerMatches(value).always.some((id) => id >= 40 && id <= 43)
+}
+
+const sha = (s: string) => createHash("sha256").update(s).digest("hex")
+/** PURE: the digest a sentence is remembered by for the cross-kit duplicate detector (shape 45). */
+export function kitSentenceDigest(text: string): string { return sha(normaliseKitText(text)) }
+
+export interface PersonalisationVerdict {
+  met: boolean
+  /** distinct sourced facts cited by lines that passed */
+  facts: number
+  recommendations: number
+  nextSteps: number
+  kept: KitLine[]
+  refused: Array<{ text: string; reason: string }>
+  /** In plain words — what is missing to reach the threshold (empty when met). */
+  missing: string[]
+  scanned: number
+  exempt: number
+  digests: string[]
+  arbiter: typeof KIT_PERSONALISATION_ARBITER
+  rule: string
+}
+
+/**
+ * THE GATE (PURE). Every content line is judged: a line bound to no fact of THIS kit fails the swap test (it would be just as
+ * true for another seller) and is not printed; a bound line must PRINT the stored value of each fact it cites, and each fact must
+ * carry a named source; an unconditional filler shape fails any line; a conditional one fails an unbound line; a sentence repeated
+ * in the document (46) or already printed in ANOTHER seller's kit in this workspace (45) fails; a dollar figure inside a
+ * recommendation fails (no value-add claim). Threshold: ≥3 distinct sourced facts, ≥2 recommendations with distinct bases, exactly
+ * one next step. `otherSeller` (optional) is another kit's facts: a cited value that is identical there does not count as specific.
+ */
+export function evaluatePersonalisation(lines: KitLine[], facts: KitFact[], opts: { priorDigests?: ReadonlySet<string>; otherSeller?: KitFact[] } = {}): PersonalisationVerdict {
+  const byId = new Map(facts.map((x) => [x.id, x]))
+  const other = new Map((opts.otherSeller ?? []).map((x) => [x.id, x.value]))
+  const kept: KitLine[] = [], refused: PersonalisationVerdict["refused"] = [], digests: string[] = []
+  const seen = new Set<string>()
+  const cited = new Set<string>()
+  const bases = new Set<string>()
+  let recommendations = 0, nextSteps = 0, scanned = 0, exempt = 0
+  for (const line of lines) {
+    const text = String(line.text ?? "").trim()
+    if (!text) continue
+    if (line.kind === "structural" || line.kind === "disclosure") { exempt++; kept.push(line); continue }
+    scanned++
+    const fill = kitFillerMatches(text)
+    if (fill.always.length) { refused.push({ text, reason: `generic filler (shape ${fill.always.join(", ")})` }); continue }
+    const d = kitSentenceDigest(text)
+    if (seen.has(d)) { refused.push({ text, reason: "repeated in this document (shape 46)" }); continue }
+    if (opts.priorDigests?.has(d)) { refused.push({ text, reason: "printed in another seller's kit in this workspace (shape 45)" }); continue }
+    if (line.kind === "request") { if (fill.conditional.length) { refused.push({ text, reason: `generic filler (shape ${fill.conditional.join(", ")})` }); continue } seen.add(d); digests.push(d); kept.push(line); continue }
+    const bound = line.factIds.map((id) => byId.get(id)).filter((x): x is KitFact => !!x)
+    const specific = bound.filter((x) => x.sourceLabel.trim() && x.value.trim().length >= 2 && text.includes(x.value) && other.get(x.id) !== x.value)
+    if (line.kind === "general" || !specific.length) { refused.push({ text, reason: line.kind === "general" ? "swap test: names nothing about this home or seller" : "swap test: cites no sourced fact of this kit by its printed value" }); continue }
+    if (bound.length !== line.factIds.length) { refused.push({ text, reason: "cites a fact this kit does not hold" }); continue }
+    if (line.kind === "atr" && /\$\s?\d/.test(text)) { refused.push({ text, reason: "a dollar figure in a recommendation (no value-add claim)" }); continue }
+    if (line.kind === "pns") {
+      if (!/\b(January|February|March|April|May|June|July|August|September|October|November|December) \d{1,2}\b/.test(text)) { refused.push({ text, reason: "a next step with no date from this seller's timeline" }); continue }
+      if (nextSteps >= 1) { refused.push({ text, reason: "a second next step (exactly one per document)" }); continue }
+      nextSteps++
+    }
+    if (line.kind === "atr") { const key = [...line.factIds].sort().join("+"); if (!bases.has(key)) { bases.add(key); recommendations++ } }
+    for (const x of specific) cited.add(x.id)
+    seen.add(d); digests.push(d); kept.push(line)
+  }
+  const missing: string[] = []
+  if (cited.size < KIT_THRESHOLD.facts) missing.push(`at least ${KIT_THRESHOLD.facts} facts about this home or seller with a named source (have ${cited.size})`)
+  if (recommendations < KIT_THRESHOLD.recommendations) missing.push(`at least ${KIT_THRESHOLD.recommendations} recommendations each tied to one of those facts (have ${recommendations})`)
+  if (nextSteps !== KIT_THRESHOLD.nextSteps) missing.push(`one personalised next step with a date (have ${nextSteps})`)
+  return { met: missing.length === 0, facts: cited.size, recommendations, nextSteps, kept, refused, missing, scanned, exempt, digests, arbiter: KIT_PERSONALISATION_ARBITER, rule: "158H personalisation threshold v1 (digest §5)" }
+}
+
+const TIMING_WORDS: Record<string, string> = { immediate: "right away", "1-3_months": "in the next 1–3 months", "3-6_months": "in 3–6 months", "6-12_months": "in 6–12 months", "12+_months": "in more than a year", researching: "when the time is right — you are still researching" }
+const NEXT_HOME_WORDS: Record<string, string> = { yes: "your next home is already lined up", not_yet: "your next home is not lined up yet", not_moving_into_another_home: "you are not moving into another home you own", prefer_not_to_say: "" }
+/** "the seller, when booking online, 2026-12-03" → the same with a written date (no machine date reaches a homeowner). */
+const writtenSource = (s: string) => s.replace(/(\d{4})-(\d{2})-(\d{2})/g, (_m, y, mo, d) => dateLabel(`${y}-${mo}-${d}T12:00:00Z`) ?? `${y}`)
+const friendlyWhen = (s: string | null): string | null => (!s ? null : /^\d{4}-\d{2}(-\d{2})?/.test(s) ? monthLabel(`${s.slice(0, 7)}-15T12:00:00Z`) : s)
+
+/**
+ * PURE — THE ONE FACT SNAPSHOT every seller document of a kit is laid out from. Each fact carries its value AS PRINTED, its
+ * source and its date. Seller free text that names a sensitive subject is withheld (never inferred, never printed).
+ */
+export function kitFactsOf(f: MeetingKitFacts, agentName: string): { facts: KitFact[]; withheld: string[] } {
+  const facts: KitFact[] = []
+  const withheld: string[] = []
+  const it = f.intake
+  const a = it?.answers ?? {}
+  const src = (k: string) => (it?.sources[k] ? writtenSource(it.sources[k]) : null)
+  const at = (k: string) => (a[k]?.at ? String(a[k]!.at) : null)
+  const say = (key: string, value: string | null) => {
+    if (!value) return
+    // THE ONE fair-housing screen the presell narration calls (lib/compliance-rules/fair-housing-patterns.ts): a seller's words
+    // that trip it are stored as said and NEVER repeated in our copy — left out, nothing invented in their place.
+    if (sellerWordsWithheld(value)) { withheld.push(key); return }
+    facts.push({ id: `intake:${key}`, source: "seller_intake", value, sourceLabel: `told ${src(key) ? `by ${src(key)}` : "at booking"}`, recordedAt: at(key) })
+  }
+  const ch = it?.chapter
+  say("sale_goals", ch?.goal ?? null)
+  say("preferred_timing", ch?.timing ? TIMING_WORDS[ch.timing] ?? ch.timing : null)
+  say("next_home_secured", ch?.nextHome ? NEXT_HOME_WORDS[ch.nextHome] ?? null : null)
+  say("home_strengths", ch?.strengths ?? null)
+  say("biggest_worry", ch?.worry ?? null)
+  say("access_hoa", typeof a.access_hoa?.value === "string" ? String(a.access_hoa.value) : null)
+  say("repairs_needed", typeof a.repairs_needed?.value === "string" ? String(a.repairs_needed.value) : null)
+  for (const k of ["roof_year", "hvac_year"] as const) { const v = a[k]?.value; if (typeof v === "number") facts.push({ id: `intake:${k}`, source: "seller_intake", value: String(v), sourceLabel: `told by ${src(k) ?? "the seller"}`, recordedAt: at(k) }) }
+  ;(it?.upgrades ?? []).slice(0, 8).forEach((u, i) => facts.push({ id: `upgrade:${i}`, source: "seller_intake", value: u.description, sourceLabel: `${u.source ? writtenSource(u.source) : "seller-stated"}; not independently verified, no dollar value assigned`, recordedAt: u.completedOn }))
+  if (it?.upgradesBasis === "no_upgrades") facts.push({ id: "upgrade:none", source: "seller_intake", value: "no updates since buying the home", sourceLabel: `told by ${src("upgrades") ?? "the seller"}`, recordedAt: at("upgrades") })
+  const p = f.property
+  const rec = [p.beds != null ? `${p.beds} bedrooms` : null, p.baths != null ? `${p.baths} baths` : null, p.sqft != null ? `${Math.round(p.sqft).toLocaleString("en-US")} sq ft` : null, p.yearBuilt != null ? `built ${p.yearBuilt}` : null].filter(Boolean).join(", ")
+  if (rec && p.sourceNote) facts.push({ id: "record:summary", source: "public_record", value: rec, sourceLabel: `${p.sourceNote.replace(/\s*\(cached\)/i, "")}${p.isEstimate ? " — an estimate, to verify" : ""}`, recordedAt: null })
+  const closed = f.cma.comps.filter((c) => (c.status ?? "closed") === "closed" && c.saleDate && c.source)
+  if (f.cma.report && closed.length) {
+    const dates = closed.map((c) => c.saleDate!).sort()
+    facts.push({ id: "cma:closed", source: "cma_engine", value: `${closed.length} comparable home${closed.length === 1 ? "" : "s"}`, sourceLabel: `recorded sales between ${monthLabel(dates[0])} and ${monthLabel(dates[dates.length - 1])}, analysis dated ${dateLabel(f.cma.report.created_at) ?? "on file"}`, recordedAt: str(f.cma.report.created_at) })
+    const doms = closed.map((c) => c.daysOnMarket).filter((d): d is number => d != null).sort((x, y) => x - y)
+    if (doms.length) facts.push({ id: "cma:dom", source: "cma_engine", value: `${doms[Math.floor(doms.length / 2)]} days`, sourceLabel: `the middle of ${doms.length} recorded sales, analysis dated ${dateLabel(f.cma.report.created_at) ?? "on file"}`, recordedAt: str(f.cma.report.created_at) })
+    const actives = f.cma.comps.filter((c) => (c.status ?? "closed") === "active")
+    facts.push({ id: "cma:active", source: "cma_engine", value: `${actives.length} comparable home${actives.length === 1 ? "" : "s"} for sale`, sourceLabel: `listings on file in the analysis dated ${dateLabel(f.cma.report.created_at) ?? "on file"}`, recordedAt: str(f.cma.report.created_at) })
+  }
+  for (const s of f.channels.social) facts.push({ id: `channel:${s.platform}`, source: "connected_channel_registry", value: platformName(s.platform), sourceLabel: `connected to ${agentName}'s workspace`, recordedAt: null })
+  const appt = dateLabel(f.appointment.at, f.appointment.zone)
+  if (appt && f.appointment.status !== "cancelled") facts.push({ id: "appointment", source: "appointment", value: appt.replace(/, \d{4}$/, ""), sourceLabel: "your booked meeting", recordedAt: f.appointment.at })
+  const rows = Array.isArray(f.presentation.net_sheet) ? (f.presentation.net_sheet as Array<Record<string, any>>) : []
+  const req = rows.length && Array.isArray(rows[0].requiredInputs) ? (rows[0].requiredInputs as string[]).filter(Boolean) : []
+  if (req.length) facts.push({ id: "net:missing", source: "net_sheet", value: req.slice(0, 3).join(", "), sourceLabel: "inputs your estimate does not have yet", recordedAt: null })
+  return { facts, withheld }
+}
+
+const factById = (facts: KitFact[], id: string) => facts.find((x) => x.id === id) ?? null
+const q = (s: string) => `“${s}”`
+
+/** PURE — "What you told us": each answer the seller gave, with who/which door/when (digest idea 2, page 2 of every seller document). */
+export function whatYouToldUsLines(facts: KitFact[], agentName: string, apptLabel: string | null): KitLine[] {
+  const out: KitLine[] = []
+  const g = (id: string) => factById(facts, id)
+  const line = (id: string, render: (v: string) => string) => { const x = g(id); if (x) out.push({ text: `${render(x.value)} (${x.sourceLabel})`, kind: "ssf", factIds: [id] }) }
+  line("intake:sale_goals", (v) => `What would make this sale a success for you: ${q(v)}.`)
+  line("intake:preferred_timing", (v) => `You would ideally like to move ${v}.`)
+  line("intake:next_home_secured", (v) => `You told us ${v}.`)
+  line("intake:home_strengths", (v) => `What you love most about the home: ${q(v)}.`)
+  line("intake:biggest_worry", (v) => `Your biggest worry about selling: ${q(v)}.`)
+  line("intake:access_hoa", (v) => `Getting in, pets or the HOA: ${q(v)}.`)
+  if (!out.length) out.push({ text: `We have not heard your goals yet — ${agentName} will start ${apptLabel ? `the meeting on ${apptLabel}` : "the meeting"} by asking what matters most to you.`, kind: "request", factIds: [] })
+  return out
+}
+
+/** PURE — "Your home's story": the record, every update with its year and proof status, the systems' ages. */
+export function homeStoryLines(facts: KitFact[]): KitLine[] {
+  const out: KitLine[] = []
+  const r = factById(facts, "record:summary")
+  if (r) out.push({ text: `The property record lists ${r.value} (${r.sourceLabel}).`, kind: "ssf", factIds: [r.id] })
+  for (const u of facts.filter((x) => x.id.startsWith("upgrade:") && x.id !== "upgrade:none")) out.push({ text: `${u.value}${u.recordedAt ? `, ${friendlyWhen(u.recordedAt)}` : ""} (${u.sourceLabel}).`, kind: "ssf", factIds: [u.id] })
+  const none = factById(facts, "upgrade:none")
+  if (none) out.push({ text: `You told us there have been ${none.value} (${none.sourceLabel}).`, kind: "ssf", factIds: [none.id] })
+  for (const [id, label] of [["intake:roof_year", "Roof put on about"], ["intake:hvac_year", "Heating and air installed about"]] as const) { const x = factById(facts, id); if (x) out.push({ text: `${label} ${x.value} (${x.sourceLabel}).`, kind: "ssf", factIds: [id] }) }
+  return out
+}
+
+/** PURE — the seller's prep plan: 158E's sellerPrepRecommendations (rules choose; each item cites the answer it rests on) plus the
+ *  recommendations the kit's own facts support. A plan item with no fact behind it is an evidence request, never a tip. */
+export function prepPlanLines(f: MeetingKitFacts, facts: KitFact[], agentName: string): KitLine[] {
+  const out: KitLine[] = []
+  const has = (id: string) => !!factById(facts, id)
+  const upgradeIds = facts.filter((x) => x.id.startsWith("upgrade:") && x.id !== "upgrade:none").map((x) => x.id)
+  for (const item of f.intake?.prep.items ?? []) {
+    const b = item.basis
+    const m = /^your update: (.+)$/.exec(b)
+    const ids = m ? facts.filter((x) => x.id.startsWith("upgrade:") && x.value.toLowerCase() === m[1].toLowerCase()).map((x) => x.id)
+      : b === "your roof year" ? (has("intake:roof_year") ? ["intake:roof_year"] : [])
+      : b === "your heating/air year" ? (has("intake:hvac_year") ? ["intake:hvac_year"] : [])
+      : b === "your repairs answer" ? (has("intake:repairs_needed") ? ["intake:repairs_needed"] : [])
+      : b === "you told us there were no updates" ? (has("upgrade:none") ? ["upgrade:none"] : [])
+      : b === "your list of updates" ? upgradeIds.slice(0, 1) : []
+    if (b === "your list of updates") continue // restates the first item's basis; kept out so two lines never share one basis
+    const cite = ids.map((id) => factById(facts, id)!).filter(Boolean)
+    // The item text names the fact by its value; a roof/HVAC age is printed as the year the seller gave.
+    const named = cite.length && !cite.some((x) => item.title.includes(x.value) || item.why.includes(x.value)) ? ` (you told us: ${cite.map((x) => x.value).join("; ")})` : ""
+    out.push({ text: `${item.title}${named}. ${item.why}`, kind: ids.length ? "atr" : "request", factIds: ids })
+  }
+  const strengths = factById(facts, "intake:home_strengths")
+  const channel = facts.find((x) => x.id.startsWith("channel:"))
+  if (strengths) out.push({ text: `Because you named ${q(strengths.value)} as what you love most, it leads the listing photos${channel ? ` and the first ${channel.value} post` : ""} — nothing is published until you approve it.`, kind: "atr", factIds: [strengths.id, ...(channel ? [channel.id] : [])] })
+  const worry = factById(facts, "intake:biggest_worry"), appt = factById(facts, "appointment")
+  if (worry) out.push({ text: `Because your biggest worry is ${q(worry.value)}, it is the first thing ${agentName} answers${appt ? ` at your meeting on ${appt.value}` : " at your meeting"}.`, kind: "atr", factIds: [worry.id, ...(appt ? [appt.id] : [])] })
+  const nh = factById(facts, "intake:next_home_secured")
+  if (nh && /not lined up yet/.test(nh.value)) out.push({ text: `Because ${nh.value}, we will look at a selling timeline that leaves room to find it${appt ? ` — on the agenda for ${appt.value}` : ""}.`, kind: "atr", factIds: [nh.id, ...(appt ? [appt.id] : [])] })
+  const dom = factById(facts, "cma:dom"), timing = factById(facts, "intake:preferred_timing")
+  if (dom && timing) out.push({ text: `Recorded sales near you took a middle of ${dom.value} on the market, and you would like to move ${timing.value} — the launch calendar works back from that.`, kind: "atr", factIds: [dom.id, timing.id] })
+  return out
+}
+
+/** PURE — THE one next step: dated from THIS seller's appointment, naming who does what, tied to a missing input or their goal. */
+export function nextStepLine(f: MeetingKitFacts, facts: KitFact[], agentName: string): KitLine | null {
+  const appt = factById(facts, "appointment")
+  if (!appt || !f.appointment.at) return null
+  const before = dateLabel(new Date(Date.parse(f.appointment.at) - 2 * 86_400_000).toISOString(), f.appointment.zone)?.replace(/, \d{4}$/, "") ?? appt.value
+  const missing = factById(facts, "net:missing")
+  if (missing) return { text: `Next step: by ${before}, send ${agentName} ${missing.value} so the estimate shows your real numbers instead of “not provided” when you meet on ${appt.value}.`, kind: "pns", factIds: [appt.id, missing.id] }
+  if (f.intake?.upgradesBasis === "not_answered") return { text: `Next step: by ${before}, tell ${agentName} about any updates you have made to the home, so your plan for the meeting on ${appt.value} is built on them.`, kind: "pns", factIds: [appt.id] }
+  const goal = factById(facts, "intake:sale_goals") ?? factById(facts, "intake:biggest_worry")
+  return { text: `Next step: ${agentName} meets you on ${appt.value}${goal ? ` and starts with ${q(goal.value)}` : ""} — reply to change the time.`, kind: "pns", factIds: [appt.id, ...(goal ? [goal.id] : [])] }
+}
+
+/** PURE — what to ask for when the threshold is not met: the inputs that would give the document real substance. */
+export function kitEvidenceRequests(f: MeetingKitFacts, facts: KitFact[]): string[] {
+  const asks: string[] = []
+  const has = (id: string) => facts.some((x) => x.id === id)
+  if (!has("intake:sale_goals") && !has("intake:biggest_worry")) asks.push("the seller's goal or biggest worry (the six-question intake)")
+  if (!has("intake:preferred_timing")) asks.push("when the seller would like to move")
+  if (f.intake?.upgradesBasis === "not_answered") asks.push("the updates the seller has made (or that there were none)")
+  if (!has("record:summary")) asks.push("a licensed property record (beds, baths, size, year built)")
+  if (!has("cma:closed")) asks.push("verified closed comparable sales")
+  if (!has("appointment")) asks.push("the booked meeting date")
+  for (const u of f.intake?.unreadable ?? []) asks.push(`a readable seller intake (${u})`)
+  return asks
+}
+
+export interface KitConsistency { ok: boolean; problems: Array<{ field: string; detail: string }>; checked: string[] }
+
+/**
+ * PURE — THE CONSISTENCY CHECK BEFORE ANY RENDER (digest idea 1): the same prices, subject description and facts on every page of
+ * every document, or the kit is REFUSED naming the field. Our Wave 157 samples printed two contradicting price sets, "Unit 4B"
+ * beside "single-family home on a half-acre lot", and upgrades in one document but "None recorded yet" in another.
+ */
+export function kitConsistencyCheck(f: MeetingKitFacts): KitConsistency {
+  const problems: KitConsistency["problems"] = []
+  const checked = ["price_range", "net_sheet.list_prices", "slide_deck.value_range", "subject.identity", "subject.living_area", "upgrades.one_store"]
+  const low = num(f.presentation.cma_low_value), mid = num(f.presentation.cma_mid_value), high = num(f.presentation.cma_high_value)
+  const haveRange = low != null && mid != null && high != null && mid > 0
+  if (haveRange && !(low! <= mid! && mid! <= high!)) problems.push({ field: "price_range", detail: `the range is out of order (${formatArtifactMoney(low)} / ${formatArtifactMoney(mid)} / ${formatArtifactMoney(high)})` })
+  const rows = Array.isArray(f.presentation.net_sheet) ? (f.presentation.net_sheet as Array<Record<string, any>>) : []
+  if (haveRange && rows.length) {
+    const allowed = new Set([low, mid, high])
+    const off = rows.filter((r) => num(r.listPrice) != null && num(r.listPrice)! > 0 && !allowed.has(num(r.listPrice)))
+    if (off.length) problems.push({ field: "net_sheet.list_prices", detail: `the net sheet prices ${off.map((r) => formatArtifactMoney(num(r.listPrice))).join(", ")}, which are not the CMA's range ${formatArtifactMoney(low)} / ${formatArtifactMoney(mid)} / ${formatArtifactMoney(high)} — rebuild the net sheet from the range` })
+  }
+  const vr = Array.isArray(f.presentation.slide_deck) ? (f.presentation.slide_deck as Array<Record<string, any>>).find((s) => s?.layout === "value-range") : null
+  const vc = (vr?.content ?? {}) as Record<string, unknown>
+  if (haveRange && vr && [vc.low, vc.mid, vc.high].every((x) => num(x) != null && num(x)! > 0) && (num(vc.low) !== low || num(vc.mid) !== mid || num(vc.high) !== high)) problems.push({ field: "slide_deck.value_range", detail: `the stored deck shows ${formatArtifactMoney(num(vc.low))} / ${formatArtifactMoney(num(vc.mid))} / ${formatArtifactMoney(num(vc.high))}, the CMA ${formatArtifactMoney(low)} / ${formatArtifactMoney(mid)} / ${formatArtifactMoney(high)}` })
+  const address = String(f.presentation.property_address ?? "")
+  const desc = String(f.property.description ?? "")
+  if (/\b(unit|apt\.?|apartment|suite)\s*[a-z0-9-]+|#\s*[a-z0-9-]+/i.test(address) && /single[- ]family|\bacres?\b|half-acre/i.test(desc)) problems.push({ field: "subject.identity", detail: `the address names a unit ("${address}") but the description says "${desc}" — confirm which is true before printing` })
+  const repSqft = num(f.cma.report?.square_feet)
+  if (repSqft != null && f.property.sqft != null && Math.abs(repSqft - f.property.sqft) / f.property.sqft > 0.05) problems.push({ field: "subject.living_area", detail: `the CMA used ${repSqft.toLocaleString("en-US")} sq ft and the property record says ${Math.round(f.property.sqft).toLocaleString("en-US")} — resolve before pricing` })
+  const stated = new Set((f.intake?.upgrades ?? []).map((u) => u.description))
+  if (f.upgrades.some((u) => !stated.has(u.description))) problems.push({ field: "upgrades.one_store", detail: "an upgrade list was read from a second store" })
+  return { ok: problems.length === 0, problems, checked }
+}
+
 // ─── The pieces as render inputs (PURE: facts → layout input; nothing invented) ─────────────────────────────────────────────
 
 export interface PieceInput<T> { ok: true; input: T; missing: string[]; sources: string[] }
@@ -372,6 +768,19 @@ const addr = (f: MeetingKitFacts) => String(f.presentation.property_address ?? "
 const streetOf = (f: MeetingKitFacts) => addr(f).split(",")[0].trim() || "Your home"
 const joinAnd = (xs: string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`)
 
+/** WAVE 158 (158H): the snapshot, the agent's name and the meeting date every seller document of this kit is laid out from. */
+function kitContext(f: MeetingKitFacts, brand: ClientPdfBrand): { agent: string; facts: KitFact[]; withheld: string[]; appt: string | null } {
+  const agent = brand.agentName ?? brand.brokerageName
+  const { facts, withheld } = kitFactsOf(f, agent)
+  return { agent, facts, withheld, appt: factById(facts, "appointment")?.value ?? null }
+}
+/** WAVE 158 (158H): "What you told us" — page 2 of every seller document (digest idea 2). */
+export function toldUsSlide(f: MeetingKitFacts, brand: ClientPdfBrand): DeckSlide {
+  const c = kitContext(f, brand)
+  return { layout: "content", title: "What you told us", bullets: whatYouToldUsLines(c.facts, c.agent, c.appt).map((l) => l.text) }
+}
+const UPGRADE_LIKE = /condition|upgrade|renovat|remodel|kitchen|bath(room)? update|finish|quality/i
+
 /** The detailed, source-backed CMA. Comps print only with a sale date AND a source; missing fields are printed as missing. */
 function cmaReportInput(f: MeetingKitFacts, brand: ClientPdfBrand): PieceBuild<PresentationArtifactInput> {
   const low = num(f.presentation.cma_low_value), mid = num(f.presentation.cma_mid_value), high = num(f.presentation.cma_high_value)
@@ -383,10 +792,13 @@ function cmaReportInput(f: MeetingKitFacts, brand: ClientPdfBrand): PieceBuild<P
     f.property.sqft != null ? { label: "Sq ft", value: Math.round(f.property.sqft).toLocaleString("en-US") } : null, f.property.yearBuilt != null ? { label: "Built", value: String(f.property.yearBuilt) } : null,
   ].filter((x): x is { label: string; value: string } => !!x)
   slides.push({ layout: "title", title: "Comparative market analysis", subtitle: "For the agent's meeting — private to the seller and the agent", address: addr(f), facts,
-    sourceNote: f.property.sourceNote ? `${f.property.sourceNote}${f.property.isEstimate ? " (an estimate — verify before relying on it)" : ""}` : "No licensed property record is on file — verify beds, baths and size at the meeting." })
+    sourceNote: f.property.sourceNote ? `${f.property.sourceNote.replace(/\s*\(cached\)/i, "")}${f.property.isEstimate ? " (an estimate — verify before relying on it)" : ""}` : "No licensed property record is on file — verify beds, baths and size at the meeting." })
+  slides.push(toldUsSlide(f, brand))
   if (haveRange) {
-    slides.push({ layout: "value-range", title: "Price range and rationale", low: low!, mid: mid!, high: high!, confidencePct: (() => { const c = num(f.presentation.cma_confidence); return c == null ? null : c <= 1 ? c * 100 : c })(),
-      narrative: str(f.presentation.cma_narrative) ? `${f.presentation.cma_narrative}\n\nThe range is computed from the adjusted closed sales below; the narrative explains it and adds no figure.` : null })
+    // WAVE 158 (158H): "model confidence" is printed only with its meaning — the stored figure carries none, so it is omitted
+    // (digest defect: "Model confidence: 78%" unexplained). The pipeline sentence about our own narrative is not printed.
+    slides.push({ layout: "value-range", title: "Price range and rationale", low: low!, mid: mid!, high: high!, confidencePct: null,
+      narrative: str(f.presentation.cma_narrative) ? String(f.presentation.cma_narrative) : null })
   } else {
     missing.push("value range")
     slides.push({ layout: "content", title: "Price range — not available", paragraphs: [
@@ -401,10 +813,23 @@ function cmaReportInput(f: MeetingKitFacts, brand: ClientPdfBrand): PieceBuild<P
   if (printable.length) {
     slides.push({ layout: "comps", title: "Closed comparable sales", subjectValue: haveRange ? mid : null, comps: printable.map((c): DeckComp => ({ address: c.address, soldDate: shortDateLabel(c.saleDate) ?? c.saleDate!, soldPrice: c.salePrice!, beds: c.beds, baths: c.baths, sqft: c.sqft, source: providerName(c.source) })) })
     // EACH comp's own sale date and source, beside its adjustments (the table's footer only lists the sources together).
+    // WAVE 158 (158H) — the comp evidence rules (digest §6.2): an upgrade / condition line gets NO dollar figure unless its basis
+    // names an appraiser (CLAUDE.md §5; the sample's "condition +$1,400 (kitchen not renovated)" came from here — the stored
+    // adjustment was printed as-is); bedrooms and time of sale are adjusted or said NOT adjusted; a flat size amount for different
+    // size gaps is said to be unscaled; a range whose low end sits below every adjusted comp says so.
+    const isSize = (t: string) => /sq ?ft|size|living ?area|gla/i.test(t)
+    const sizeAmounts = printable.flatMap((c) => c.adjustments.filter((a) => isSize(a.type)).map((a) => ({ amt: Math.abs(a.amount), gap: c.sqft != null && f.property.sqft != null ? Math.abs(c.sqft - f.property.sqft) : null })))
+    const flatSize = sizeAmounts.length >= 2 && new Set(sizeAmounts.map((x) => x.amt)).size === 1 && new Set(sizeAmounts.map((x) => x.gap).filter((g) => g != null)).size >= 2
+    const adjusted = printable.map((c) => c.adjustedPrice).filter((x): x is number => x != null)
     slides.push({ layout: "content", title: "Each comparable: source, sale date and adjustments", bullets: printable.map((c) => {
-      const lines = c.adjustments.length ? c.adjustments.map((a) => `${a.type.replace(/_/g, " ")} ${a.amount >= 0 ? "+" : "-"}${formatArtifactMoney(Math.abs(a.amount))}${a.rationale ? ` (${a.rationale})` : ""}`).join("; ") : "no adjustment recorded"
-      return `${c.address} — ${providerName(c.source)}, sold ${dateLabel(c.saleDate) ?? c.saleDate} for ${formatArtifactMoney(c.salePrice)}; ${lines}; adjusted ${c.adjustedPrice != null ? formatArtifactMoney(c.adjustedPrice) : "not recorded"}`
-    }) })
+      const parts = c.adjustments.map((a) => UPGRADE_LIKE.test(`${a.type} ${a.rationale ?? ""}`) && !/apprais/i.test(a.rationale ?? "")
+        ? `${a.type.replace(/_/g, " ")}: not assigned a dollar value (no appraiser-supported evidence)${a.rationale ? ` — ${a.rationale}` : ""}`
+        : `${a.type.replace(/_/g, " ")} ${a.amount >= 0 ? "+" : "-"}${formatArtifactMoney(Math.abs(a.amount))}${a.rationale ? ` (${a.rationale})` : ""}`)
+      if (c.beds != null && f.property.beds != null && c.beds !== f.property.beds && !c.adjustments.some((a) => /bed/i.test(a.type))) parts.push(`bedrooms: not adjusted (${c.beds} here, ${f.property.beds} in your home)`)
+      if (!c.adjustments.some((a) => /time|market|date/i.test(a.type))) parts.push("time of sale: not adjusted")
+      return `${c.address} — ${providerName(c.source)}, sold ${dateLabel(c.saleDate) ?? c.saleDate} for ${formatArtifactMoney(c.salePrice)}; ${parts.length ? parts.join("; ") : "no adjustment recorded"}; adjusted ${c.adjustedPrice != null ? formatArtifactMoney(c.adjustedPrice) : "not recorded"}`
+    }).concat(flatSize ? ["Size adjustments are the same dollar amount for homes with different size gaps — treat them as not scaled to the difference; ask your agent for the basis."] : [])
+      .concat(haveRange && adjusted.length && low! < Math.min(...adjusted) ? [`The low end of the range (${formatArtifactMoney(low)}) sits below the lowest adjusted comparable (${formatArtifactMoney(Math.min(...adjusted))}) — your agent will explain why at the meeting.`] : []) })
   } else {
     missing.push("closed comparable sales")
     slides.push({ layout: "content", title: "Comparable sales — none on file", paragraphs: ["No verified closed comparable sale is on file for this analysis, so none is printed. No comparable has been substituted, estimated or invented."] })
@@ -414,11 +839,11 @@ function cmaReportInput(f: MeetingKitFacts, brand: ClientPdfBrand): PieceBuild<P
   const dates = printable.map((c) => c.saleDate!).sort()
   slides.push({ layout: "content", title: "Sources and freshness", bullets: [
     f.cma.report ? `Analysis on file dated ${dateLabel(f.cma.report.created_at) ?? "—"}${f.cma.report.expires_at ? `; it should be refreshed after ${dateLabel(f.cma.report.expires_at)}` : ""}.` : "No CMA report is on file for this appointment.",
-    `Closed comparables printed: ${printable.length}${recordedCount != null ? `; the report recorded ${recordedCount}` : ""}${recordedCount != null && recordedCount !== printable.length ? " — the difference is the rows that could not be read back or lacked a sale date or source; nothing was added" : ""}.`,
+    `Closed comparable sales shown: ${printable.length}${recordedCount != null && recordedCount !== printable.length ? ` of ${recordedCount} found — the others lacked a sale date or source; nothing was added` : ""}.`,
     ...(dates.length ? [`Sale dates from ${dateLabel(dates[0])} to ${dateLabel(dates[dates.length - 1])}.`] : []),
     ...(excluded.length ? [`Left out (no sale date, price or source on record): ${excluded.map((c) => c.address).join("; ")}.`] : []),
     ...(others.length ? [`Active / pending listings on file (asking prices — market direction only, not in the range): ${others.map((c) => `${c.address} (${c.status ?? "listed"}${c.listPrice != null ? `, ${formatArtifactMoney(c.listPrice)}` : ""})`).join("; ")}.`] : []),
-    ...(f.cma.report && num(f.cma.report.avm_baseline_value) != null ? [`Provider automated estimate (a baseline to argue with, never the value above): ${formatArtifactMoney(num(f.cma.report.avm_baseline_value))} from ${f.cma.report.avm_baseline_provider ? providerName(String(f.cma.report.avm_baseline_provider)).replace(/ public-record data$/, "") : "the provider"}.`] : f.cma.report?.avm_baseline_unavailable_reason ? [`Provider automated estimate: not available (${f.cma.report.avm_baseline_unavailable_reason}).`] : []),
+    ...(f.cma.report && num(f.cma.report.avm_baseline_value) != null ? [`Online automated estimate (public data only — it does not see updates you told us about; never the value above): ${formatArtifactMoney(num(f.cma.report.avm_baseline_value))} from ${f.cma.report.avm_baseline_provider ? providerName(String(f.cma.report.avm_baseline_provider)).replace(/ public-record data$/, "") : "the provider"}.`] : f.cma.report?.avm_baseline_unavailable_reason ? [`Online automated estimate: not available (${f.cma.report.avm_baseline_unavailable_reason}).`] : []),
     ...f.cma.notes,
   ] })
   const sources = [...new Set(printable.map((c) => `Comparable: ${c.address} — ${providerName(c.source)}`))]
@@ -445,33 +870,42 @@ export function netSheetInput(f: MeetingKitFacts, brand: ClientPdfBrand): PieceB
   const noCommission = rows.map((r, i) => commissionOf(r) == null && !labels[i].onFile)
   const anyNoCommission = noCommission.some(Boolean)
   const slides: DeckSlide[] = [
-    { layout: "title", title: "Seller net sheet — three options", address: addr(f), facts: [{ label: "State", value: state }, { label: "Commission", value: anyNoCommission ? "not on file" : labels.every((l) => l.onFile) ? "on file" : "scenario" }], description: "Estimates from the recorded net sheet. Final figures come from the settlement statement." },
+    { layout: "title", title: "Seller net sheet — three options", address: addr(f), facts: [{ label: "State", value: state }, { label: "Commission", value: anyNoCommission ? "not on file" : labels.every((l) => l.onFile) ? "on file" : "example only" }], description: "Prices are the three points of your market analysis. Final figures come from the settlement statement." },
+    toldUsSlide(f, brand),
   ]
   // The title says what the totals EXCLUDE and what the commission is (seen on the page: the table alone did not say).
   slides.push(
     { layout: "net-sheet", title: rows.some(typed) ? "Estimated proceeds BEFORE inputs not yet provided" : anyNoCommission ? "Est. net — commission not on file; before payoff & prorations" : labels.every((l) => l.onFile) ? "Estimated net — before payoff and prorations" : "Est. net — scenario commission; before payoff & prorations", rows: rows.map((r, i) => ({ label: PRICE_POINT_LABEL[String(r.pricePoint)] ?? String(r.pricePoint ?? "Option"), listPrice: num(r.listPrice)!, commission: commissionOf(r), commissionBasis: commissionBasisOf(r) ?? (commissionOf(r) == null ? null : labels[i].label), closingCosts: num(r.estimatedClosingCosts), proceeds: num(r.estimatedSellerProceeds)!, proceedsLabel: typed(r) ? String(r.proceedsLabel) : null })) })
-  rows.forEach((r, i) => {
-    const l = labels[i]
-    const b = (r.breakdown ?? {}) as Record<string, unknown>
-    const payoff = num(r.mortgagePayoff ?? r.mortgage_payoff), pror = num(r.prorations ?? r.taxProration ?? r.tax_proration)
-    if (payoff == null) missing.push(`mortgage payoff (${PRICE_POINT_LABEL[String(r.pricePoint)] ?? i + 1})`)
-    slides.push({ layout: "content", title: `Itemized — ${PRICE_POINT_LABEL[String(r.pricePoint)] ?? `option ${i + 1}`}`, bullets: [
-      `List price: ${formatArtifactMoney(num(r.listPrice))}`,
-      noCommission[i] ? "Commission: not on file — no figure entered; the net below EXCLUDES commission" : `Commission (${l.label}${l.ratePct != null ? `, ${l.ratePct.toFixed(2).replace(/\.?0+$/, "")}% on file` : ""}): -${formatArtifactMoney(num(r.estimatedCommission))}`,
-      ...Object.entries(typed(r) ? {} : b).filter(([, v]) => num(v) != null).map(([k, v]) => `${BREAKDOWN_LABEL[k] ?? titleCase(k)}${k === "transferTax" ? ` — ${state}` : ""}: -${formatArtifactMoney(num(v))}`),
-      ...(typed(r) && Array.isArray(r.option?.lines)
-        ? (r.option.lines as Array<{ key: string; label: string; figure: { status: string; amount?: number; label: string; ask?: string } }>).filter((x) => x.key !== "commission").map((x) => x.figure.status === "provided" ? `${x.figure.label}: -${formatArtifactMoney(num(x.figure.amount))}` : `${x.label}: not provided — ${x.figure.ask ?? "to be supplied"}`)
-        : [num(r.estimatedClosingCosts) == null ? "Estimated closing costs: not provided" : `Estimated closing costs as recorded: -${formatArtifactMoney(num(r.estimatedClosingCosts))}`]),
-      payoff != null ? `Mortgage payoff: -${formatArtifactMoney(payoff)}` : "Mortgage payoff: not on file — use the lender's payoff statement",
-      pror != null ? `Prorations: ${formatArtifactMoney(pror)}` : "Property-tax and HOA prorations: not on file — settled at closing from the tax bill and HOA statement",
-      typed(r) ? `${String(r.proceedsLabel)}: ${formatArtifactMoney(num(r.estimatedSellerProceeds))}` : (() => { const ex = [noCommission[i] ? "commission" : null, payoff == null ? "payoff" : null, pror == null ? "prorations" : null].filter((x): x is string => !!x); return `Estimated net proceeds as recorded${ex.length ? ` (before ${joinAnd(ex)})` : ""}: ${formatArtifactMoney(num(r.estimatedSellerProceeds))}` })(),
-    ] })
-  })
-  slides.push({ layout: "content", title: "Jurisdiction facts", bullets: [
-    `Property state: ${state}. Forms and settlement roles follow the property's state and the transaction's actual jurisdiction.`,
-    "Who pays each closing cost follows local custom and your contract — confirm with the title / escrow company or closing attorney.",
+  // WAVE 158 (158H) — ONE PAGE, ALL THREE OPTIONS (digest §6.3): three near-identical itemized pages became one line-by-line
+  // page; every figure is still a field of the stored row (158F's typed result — nothing recomputed here), a missing input is
+  // printed as "not provided" on its own line, and the missing inputs become this document's next step.
+  const opt = (r: Record<string, any>, i: number) => PRICE_POINT_LABEL[String(r.pricePoint)] ?? `Option ${i + 1}`
+  const across = (fn: (r: Record<string, any>, i: number) => string) => rows.map((r, i) => `${opt(r, i)} ${fn(r, i)}`).join(" · ")
+  const lines: string[] = [`List price: ${across((r) => formatArtifactMoney(num(r.listPrice)))}`]
+  const firstWith = labels.findIndex((l, i) => !noCommission[i])
+  lines.push(noCommission.every(Boolean) ? "Commission: not on file — no figure entered; the net below EXCLUDES commission"
+    : `Commission (${labels[firstWith].label}${labels[firstWith].ratePct != null ? `, ${labels[firstWith].ratePct!.toFixed(2).replace(/\.?0+$/, "")}% on file` : ""}): ${across((r, i) => (noCommission[i] ? "not on file" : `-${formatArtifactMoney(num(r.estimatedCommission))}`))}`)
+  const legacyKeys = [...new Set(rows.filter((r) => !typed(r)).flatMap((r) => Object.entries((r.breakdown ?? {}) as Record<string, unknown>).filter(([, v]) => num(v) != null).map(([k]) => k)))]
+  for (const k of legacyKeys) lines.push(`${BREAKDOWN_LABEL[k] ?? titleCase(k)}${k === "transferTax" ? ` — ${state}` : ""}: ${across((r) => { const v = num(((r.breakdown ?? {}) as Record<string, unknown>)[k]); return v == null ? "not provided" : `-${formatArtifactMoney(v)}` })}`)
+  const typedKeys = [...new Set(rows.filter(typed).flatMap((r) => (Array.isArray(r.option?.lines) ? (r.option.lines as Array<{ key: string; label: string }>) : []).filter((x) => x.key !== "commission").map((x) => `${x.key}|${x.label}`)))]
+  for (const kl of typedKeys) {
+    const [key, label] = kl.split("|")
+    lines.push(`${label}: ${across((r) => { const x = (Array.isArray(r.option?.lines) ? (r.option.lines as Array<{ key: string; figure: { status: string; amount?: number; ask?: string } }>) : []).find((y) => y.key === key); return !x ? "not provided" : x.figure.status === "provided" ? `-${formatArtifactMoney(num(x.figure.amount))}` : "not provided" })}`)
+  }
+  if (rows.some((r) => !typed(r))) lines.push(rows.every((r) => num(r.estimatedClosingCosts) == null) ? "Estimated closing costs: not provided" : `Estimated closing costs: ${across((r) => (num(r.estimatedClosingCosts) == null ? "not provided" : `-${formatArtifactMoney(num(r.estimatedClosingCosts))}`))}`)
+  const payoffs = rows.map((r) => num(r.mortgagePayoff ?? r.mortgage_payoff)), prors = rows.map((r) => num(r.prorations ?? r.taxProration ?? r.tax_proration))
+  rows.forEach((r, i) => { if (payoffs[i] == null) missing.push(`mortgage payoff (${opt(r, i)})`) })
+  lines.push(payoffs.every((x) => x == null) ? "Mortgage payoff: not on file — use the lender's payoff statement" : `Mortgage payoff: ${across((_r, i) => (payoffs[i] == null ? "not on file" : `-${formatArtifactMoney(payoffs[i])}`))}`)
+  lines.push(prors.every((x) => x == null) ? "Property-tax and HOA prorations: not on file — settled at closing from the tax bill and HOA statement" : `Prorations: ${across((_r, i) => (prors[i] == null ? "not on file" : formatArtifactMoney(prors[i])))}`)
+  lines.push(...rows.map((r, i) => typed(r) ? `${opt(r, i)} — ${String(r.proceedsLabel)}: ${formatArtifactMoney(num(r.estimatedSellerProceeds))}` : (() => { const ex = [noCommission[i] ? "commission" : null, payoffs[i] == null ? "payoff" : null, prors[i] == null ? "prorations" : null].filter((x): x is string => !!x); return `${opt(r, i)} — estimated net proceeds${ex.length ? ` (before ${joinAnd(ex)})` : ""}: ${formatArtifactMoney(num(r.estimatedSellerProceeds))}` })()))
+  slides.push({ layout: "content", title: "Line by line — all three options", bullets: lines })
+  const ctx = kitContext(f, brand)
+  const next = nextStepLine(f, ctx.facts, ctx.agent)
+  slides.push({ layout: "content", title: "Fill these in to see your real number", bullets: [
+    `Property state: ${state}. Who pays each closing cost follows local custom and your contract — confirm with the title / escrow company or closing attorney.`,
     ...(typed(rows[0]) && Array.isArray(rows[0].requiredInputs) ? (rows[0].requiredInputs as string[]).map((x) => `Still needed: ${x}`) : []),
     anyNoCommission ? "Commission: not on file and no scenario figure entered — the net figures above EXCLUDE commission; your listing agreement sets it." : labels.every((x) => x.onFile) ? "Commission: the figures above use the commission on file." : `Commission (${COMMISSION_NOT_ON_FILE}): the commission figures above are a scenario, not a signed agreement — your listing agreement sets the actual commission.`,
+    ...(next ? [next.text] : []),
   ] })
   return { ok: true, missing, sources: ["The presentation's recorded net sheet (listing_presentations.net_sheet)"], input: { title: `Seller net sheet — ${addr(f)}`, brand, pageSize: "letter_landscape", audienceLine: f.contactName ? `Prepared for ${f.contactName}` : null, preparedDateLabel: pd(f), appointmentLabel: dateLabel(f.appointment.at, f.appointment.zone), slides, createdAt: created(f) } }
 }
@@ -487,6 +921,12 @@ function marketingPlanInput(f: MeetingKitFacts, brand: ClientPdfBrand): PieceBui
   const steps = (Array.isArray(tl) ? tl : []).map((p: any) => ({ when: String(p?.day ?? p?.when ?? ""), label: String(p?.label ?? "") })).filter((p: { when: string; label: string }) => p.when || p.label)
   const slides: DeckSlide[] = [
     { layout: "title", title: "Marketing plan", subtitle: "What is connected today, what is proposed, and how results are measured", address: addr(f) },
+    toldUsSlide(f, brand),
+    // WAVE 158 (158H): the plan starts from THIS home — what the seller loves and the updates they named, each mapped to where
+    // buyers will see it (connected / proposed), before any channel inventory.
+    ...(() => { const c = kitContext(f, brand); const b = prepPlanLines(f, c.facts, c.agent).filter((l) => l.kind === "atr" && (l.factIds.some((id) => id.startsWith("channel:")) || l.factIds.includes("intake:home_strengths"))).map((l) => l.text)
+      const ups = c.facts.filter((x) => x.id.startsWith("upgrade:") && x.id !== "upgrade:none").map((x) => `${x.value}: described in the listing remarks and the feature sheet in your words (seller-stated — no dollar value).`)
+      return b.length || ups.length ? [{ layout: "content", title: "Your home's features, and where buyers will see them", bullets: [...b, ...ups] } as DeckSlide] : [] })(),
     // Two slides, so no group heading is left alone at the foot of a page (seen when viewed: "Advertising" orphaned).
     { layout: "marketing", title: "The plan — launch", groups: [
       { heading: "Prelaunch", items: proposed(plan.comingSoonStrategy) },
@@ -506,7 +946,9 @@ function marketingPlanInput(f: MeetingKitFacts, brand: ClientPdfBrand): PieceBui
     { layout: "content", title: "How results are measured", bullets: [
       "Only first-party measurements: QR scans, listing-page and portal views, email delivery and opens where the email provider reports them, showing requests and offers.",
       "No reach, impressions or ad results are reported for a channel that is not connected or an ad that was not bought.",
-      ...(num(plan.predictedDom) != null ? [`Planning assumption: ${num(plan.predictedDom)} days on market (a planning figure, not a promise).`] : []),
+      // WAVE 158 (158H) — ONE days-on-market figure per kit: the recorded sales' middle when the kit has one (sourced), else the
+      // plan's planning figure. The samples printed 24 here and 27 in the booklet for one idea.
+      ...(() => { const d = kitContext(f, brand).facts.find((x) => x.id === "cma:dom"); return d ? [`Recorded sales near you took a middle of ${d.value} on the market (${d.sourceLabel}) — a guide for planning, not a promise.`] : num(plan.predictedDom) != null ? [`Planning assumption: ${num(plan.predictedDom)} days on market (a planning figure, not a promise).`] : [] })(),
     ] },
   ]
   return { ok: true, missing: [], sources: ["The presentation's recorded marketing plan (listing_presentations.marketing_plan)", "The workspace's connected accounts (social_media_accounts, brokerage_settings)"], input: { title: `Marketing plan — ${addr(f)}`, brand, pageSize: "letter_landscape", preparedDateLabel: pd(f), appointmentLabel: dateLabel(f.appointment.at, f.appointment.zone), slides, createdAt: created(f) } }
@@ -526,21 +968,40 @@ const SELLER_QUESTIONNAIRE: readonly string[] = [
 /** Intake, recorded upgrades, facts to verify, the DRAFT packet preview and a signing checklist — never "executed". */
 function intakeInput(f: MeetingKitFacts, brand: ClientPdfBrand): PieceBuild<PresentationArtifactInput> {
   const verify: string[] = []
-  const src = f.property.sourceNote ? `source: ${f.property.sourceNote}${f.property.isEstimate ? ", an ESTIMATE" : ""}` : "no licensed record on file"
+  // WAVE 158 (158H): the internal word "(cached)" is stripped here too, as on the CMA and booklet (seen on the intake's contact sheet).
+  const src = f.property.sourceNote ? `source: ${f.property.sourceNote.replace(/\s*\(cached\)/i, "")}${f.property.isEstimate ? ", an ESTIMATE" : ""}` : "no licensed record on file"
   const fmt = (label: string, v: number) => (label.startsWith("Year") ? String(v) : Math.round(v).toLocaleString("en-US"))
   for (const [label, v] of [["Bedrooms", f.property.beds], ["Bathrooms", f.property.baths], ["Living area (sq ft)", f.property.sqft], ["Year built", f.property.yearBuilt]] as const) {
     verify.push(v == null ? `${label}: not on file — ask the seller` : `${label}: ${fmt(label, v)} — ${src}; confirm with the seller`)
   }
   const rep = f.cma.report
   if (rep && num(rep.square_feet) != null && f.property.sqft != null && num(rep.square_feet) !== f.property.sqft) verify.push(`Living area differs: the CMA used ${num(rep.square_feet)} sq ft, the property record says ${f.property.sqft} — resolve before pricing.`)
-  const forms = f.packet?.requiredForms ?? []
+  // WAVE 158 (158H): a regulatory form is listed only where it applies — the lead-based paint disclosure for homes built before
+  // 1978 (it was printed for a 2004 home). Unknown year: kept, with the condition stated by the form's own name.
+  const forms = (f.packet?.requiredForms ?? []).filter((x) => !(/lead[- ]based paint/i.test(x) && f.property.yearBuilt != null && f.property.yearBuilt >= 1978))
   const slides: DeckSlide[] = [
     { layout: "title", title: "Listing intake & meeting checklist", address: addr(f) },
-    { layout: "content", title: "Seller questionnaire", bullets: SELLER_QUESTIONNAIRE.map((q) => `${q}  Answer: ______________________`) },
-    { layout: "content", title: "Property upgrades on file", bullets: f.upgrades.length ? f.upgrades.map((u) => `${u.description}${u.status ? ` (${u.status})` : ""} — seller-reported; described in the CMA narrative, never priced as a dollar adjustment`) : ["None recorded yet — ask the seller what they have improved since buying."] },
+    toldUsSlide(f, brand),
+    // WAVE 158 (158H): the questionnaire is 158E's question set, PRE-FILLED from what the seller already told us ("we have this —
+    // confirm"), blank only where unknown, each with why we ask. TOMBSTONE: SELLER_QUESTIONNAIRE (eight fixed questions printed
+    // blank for every seller) — SURVIVOR: SELLER_INTAKE_QUESTIONS (lib/cma/seller-upgrades.ts) via f.intake.questions.
+    { layout: "content", title: "Seller questionnaire — please confirm or complete", bullets: (f.intake?.questions.length ? f.intake.questions : SELLER_QUESTIONNAIRE.map((ask, i) => ({ key: `q${i}`, ask, why: "" }))).map((qq) => {
+      const ans = f.intake?.answers?.[qq.key]
+      const v = ans?.value
+      const said = ans == null ? null : Array.isArray(v) ? ((v as Array<{ what?: string }>).map((u) => u.what).filter(Boolean).join("; ") || "none") : typeof v === "object" ? null
+        : qq.key === "preferred_timing" ? TIMING_WORDS[String(v)] ?? String(v) : qq.key === "next_home_secured" ? NEXT_HOME_WORDS[String(v)] || null : String(v)
+      // The SAME screen as the snapshot: a seller's words that trip it are on file as said and never repeated in our copy.
+      if (said && sellerWordsWithheld(said)) return `${qq.ask} Your answer is on file — we will go over it with you in person. Confirm or correct: ________`
+      return said ? `${qq.ask} We have: ${said} (${writtenSource(f.intake!.sources[qq.key] ?? "on file")}). Confirm or correct: ________` : `${qq.ask}${qq.why ? ` Why we ask: ${qq.why}` : ""}  Answer: ______________________`
+    }) },
+    { layout: "content", title: "Property updates", bullets: f.upgrades.length ? f.upgrades.map((u) => `${u.description}${u.status ? ` (${writtenSource(u.status)})` : ""} — seller-stated; described in words, never priced as a dollar adjustment`)
+      : f.intake?.upgradesBasis === "no_upgrades" ? ["The seller told us there have been no updates since buying the home."]
+      : f.intake?.unreadable.length ? [`The seller's answers could not be read (${f.intake.unreadable.join("; ")}) — confirm updates at the meeting.`]
+      : ["Not answered yet — the updates question above is the one that changes the plan the most."] },
     { layout: "content", title: "Facts to verify", bullets: verify },
     { layout: "content", title: "Form packet preview — DRAFT, not executed", paragraphs: [
-      f.packet ? `A ${String(f.packet.documentType ?? "listing").replace(/_/g, " ")} packet for ${f.packet.state ?? "this state"} is staged (status: ${String(f.packet.status ?? "draft").replace(/_/g, " ")}). Nothing in it has been signed; it is a preview for review with the seller.` : "No form packet is staged for this appointment yet.",
+      // WAVE 158 (158H): the packet's workflow status (e.g. needs_agent_input) is an internal word — seen printed on the contact sheet.
+      f.packet ? `A ${String(f.packet.documentType ?? "listing").replace(/_/g, " ")} packet for ${f.packet.state ?? "this state"} is staged as a draft${/needs_agent_input/.test(String(f.packet.status ?? "")) ? `; ${kitContext(f, brand).agent} is still completing it` : ""}. Nothing in it has been signed; it is a preview for review with the seller.` : "No form packet is staged for this appointment yet.",
       "Forms are signed only through the e-signature flow or on the final paper forms; this preview is not an agreement.",
     ], bullets: forms.length ? forms : f.packet ? ["The packet lists no required forms — check the state's form set before the meeting."] : [] },
     { layout: "content", title: "Signing checklist", bullets: forms.length ? forms.map((x) => `[ ] ${x}: reviewed with the seller  [ ] seller signed  [ ] agent signed`) : ["[ ] Confirm the state's listing forms are in the packet before the meeting."] },
@@ -548,21 +1009,10 @@ function intakeInput(f: MeetingKitFacts, brand: ClientPdfBrand): PieceBuild<Pres
   return { ok: true, missing: f.packet ? [] : ["form packet"], sources: ["Recorded upgrades (property_upgrades)", "The staged packet (documents)", "Property facts as recorded on the presentation"], input: { title: `Listing intake — ${addr(f)}`, brand, pageSize: "letter_landscape", audienceLine: f.contactName ? `For the meeting with ${f.contactName}` : null, preparedDateLabel: pd(f), appointmentLabel: dateLabel(f.appointment.at, f.appointment.zone), slides, createdAt: created(f) } }
 }
 
-export const HOME_PREP_TIPS: readonly string[] = [
-  "Walk the home the way a buyer will: from the curb, through the front door, room by room. Note the first three things you would fix if you were buying it.",
-  "Clear counters, closets and corners. Buyers open doors — half-empty closets read as storage to spare.",
-  "Fix what a buyer can see and an inspector will write up: dripping taps, loose handles, burnt-out bulbs, sticking doors.",
-  "Let in light. Clean windows, open blinds and match bulb colours room to room.",
-  "Gather the paperwork early: utility averages, HOA documents, warranties and receipts for work you have done.",
-  "Plan for pets and valuables during showings, and keep one easy routine for leaving the home show-ready.",
-]
-const PREP_TIMELINE: readonly string[] = [
-  "Two weeks before photos: declutter, book any small repairs, and collect your paperwork.",
-  "One week before: deep clean, touch up paint, tidy the yard and entry.",
-  "Photo day: lights on, blinds open, cars out of the driveway, personal items put away.",
-  "Launch week: keep the home show-ready; we confirm every showing with you first.",
-  "Under contract: we track every deadline in the contract and tell you what comes next.",
-]
+// WAVE 158 (158H) — TOMBSTONE: HOME_PREP_TIPS and PREP_TIMELINE (six fixed prep tips and five relative-week lines printed for
+// EVERY seller — the reference digest's defect 4: "Chapters 2 and 5 name no feature of the home"). SURVIVORS: lane 158E's
+// sellerPrepRecommendations (lib/cma/seller-upgrades.ts — rules choose from THIS seller's answers) through prepPlanLines above,
+// and the dated next step (nextStepLine). Their text is kept only as the gate's negative fixture in scripts/wave158-h-guard.ts.
 
 export interface BookletOptions {
   /** The agent's EXPLICIT choice to print the APPROVED presentation's pricing pages in the booklet. Default off. */
@@ -571,26 +1021,47 @@ export interface BookletOptions {
   photos?: ArtifactImage[]
 }
 
-/** The seller's leave-behind: original, on-brand, verified, no private pricing unless the agent explicitly includes it. */
-export function bookletInput(f: MeetingKitFacts, brand: ClientPdfBrand, src: SellerFacingSources, qr: { scanUrl: string; caption: string } | null, opts: BookletOptions & { approvedDeck: boolean }): PieceBuild<BookArtifactInput> {
-  const agent = brand.agentName ?? brand.brokerageName
+/**
+ * The seller's leave-behind (WAVE 158, 158H rebuild): every chapter is built from THIS kit's fact snapshot and judged by the
+ * personalisation gate (evaluatePersonalisation) — what you told us, your home's story, your prep plan, your market in numbers,
+ * how buyers will find your home, and ONE dated next step. A line that names nothing about this seller is not printed. Below the
+ * threshold the booklet is SHORTER and says in one line what is still to come; it is never padded with generic text. No private
+ * pricing unless the agent explicitly includes the approved presentation's pricing pages.
+ */
+export function bookletInput(f: MeetingKitFacts, brand: ClientPdfBrand, src: SellerFacingSources, qr: { scanUrl: string; caption: string } | null, opts: BookletOptions & { approvedDeck: boolean; priorDigests?: ReadonlySet<string> }): PieceBuild<BookArtifactInput> & { verdict?: PersonalisationVerdict; evidence?: string[] } {
+  const c = kitContext(f, brand)
+  const agent = c.agent
   const v = src.voice
-  const valueProp = [
-    ...(v.tagline ? [v.tagline] : []),
-    ...(v.missionStatement ? [v.missionStatement] : []),
-    ...(v.keyMessages.length ? [v.keyMessages.join(" ")] : []),
-    ...(v.specializations.length || v.areas.length ? [`${agent} works ${v.areas.length ? `in ${v.areas.join(", ")}` : "locally"}${v.specializations.length ? `, with a focus on ${joinAnd(v.specializations)}` : ""}.`] : []),
-    `Selling a home is a project with a deadline. ${agent} keeps it on schedule: one plan, clear steps, and a call before anything is decided for you.`,
-  ].join("\n\n")
   const truth = marketingChannelTruth((f.presentation.marketing_plan ?? null) as Record<string, any> | null, f.channels)
-  const chapters: BookArtifactInput["chapters"] = [
-    // A short heading: "What you can expect from <long name>" was cut in the half-letter contents line (seen when viewed).
-    { heading: "What you can expect from your agent", body: valueProp, images: opts.photos ?? [] },
-    { heading: "Getting your home ready", body: HOME_PREP_TIPS.join("\n\n") },
-    { heading: "What is happening near you", body: src.market.lines.length ? `${src.market.lines.join(" ")}\n\nThese are recorded sales near your home, chosen for how closely they match it. Your agent will walk you through what they mean for your price at the meeting.` : "Recent verified sales near your home are not on file yet. Your agent will bring the local sales picture to the meeting rather than print an estimate here." },
-    { heading: "How your home will be marketed", body: [...(truth.connected.length ? truth.connected.map((c) => `Connected today: ${c}.`) : ["No marketing channel is connected yet beyond your agent's own MLS entry."]), "Every post, mailing or ad is shown to you before it goes out.", truth.adsNote].join("\n\n") },
-    { heading: "Your home-prep timeline", body: PREP_TIMELINE.join("\n\n") },
+  const market: KitLine[] = []
+  const closed = factById(c.facts, "cma:closed"), dom = factById(c.facts, "cma:dom"), act = factById(c.facts, "cma:active")
+  if (closed) market.push({ text: `${closed.value} near you sold — ${closed.sourceLabel}.`, kind: "ssf", factIds: [closed.id] })
+  if (dom) market.push({ text: `The middle of those sales spent ${dom.value} on the market.`, kind: "ssf", factIds: [dom.id] })
+  if (act) market.push({ text: `${act.value} right now — the homes buyers will compare with yours (${act.sourceLabel}).`, kind: "ssf", factIds: [act.id] })
+  if (!market.length) market.push({ text: `Recorded sales near your home are not on file yet — ${agent} brings them to the meeting rather than print an estimate here.`, kind: "request", factIds: [] })
+  const prep = prepPlanLines(f, c.facts, agent)
+  const channels: KitLine[] = [
+    ...c.facts.filter((x) => x.id.startsWith("channel:")).map((x): KitLine => ({ text: `${x.value} is ${x.sourceLabel} — posts about your home go out there only after you approve them.`, kind: "ssf", factIds: [x.id] })),
+    ...(f.channels.idxConnected ? [{ text: "Your listing appears on the brokerage's own home search once it is live.", kind: "structural", factIds: [] } as KitLine] : []),
+    { text: truth.adsNote, kind: "structural", factIds: [] },
   ]
+  const next = nextStepLine(f, c.facts, agent)
+  const sections: Array<{ heading: string; lines: KitLine[] }> = [
+    { heading: "What you told us", lines: whatYouToldUsLines(c.facts, agent, c.appt) },
+    { heading: "Your home's story", lines: homeStoryLines(c.facts) },
+    { heading: "Your prep plan, from your answers", lines: prep },
+    { heading: "Your market in numbers", lines: market },
+    { heading: "How buyers will find your home", lines: channels },
+  ]
+  const all = [...sections.flatMap((x) => x.lines), ...(next ? [next] : [])]
+  const verdict = evaluatePersonalisation(all, c.facts, { priorDigests: opts.priorDigests })
+  const keep = new Set(verdict.kept)
+  const evidence = verdict.met ? [] : kitEvidenceRequests(f, c.facts)
+  const chapters: BookArtifactInput["chapters"] = sections
+    .map((x) => ({ heading: x.heading, body: x.lines.filter((l) => keep.has(l)).map((l) => l.text).join("\n\n") }))
+    .filter((x) => x.body.trim())
+  if (chapters.length && opts.photos?.length) chapters[0] = { ...chapters[0], images: opts.photos }
+  if (!verdict.met) chapters.push({ heading: "Still to come", body: `This booklet is shorter than it will be: ${agent} is still waiting for ${joinAnd(evidence.length ? evidence : verdict.missing)}. Nothing has been filled in to make up for it.` })
   let pricing = false
   if (opts.includeApprovedPricing) {
     if (!opts.approvedDeck) return { ok: false, reason: "The pricing pages can be included only from an APPROVED presentation — approve the presentation first, or print the booklet without them." }
@@ -601,20 +1072,45 @@ export function bookletInput(f: MeetingKitFacts, brand: ClientPdfBrand, src: Sel
     ].join("\n\n") })
     pricing = true
   }
+  const keptNext = next && keep.has(next) ? next.text : null
   return {
-    ok: true, missing: [...(qr ? [] : ["tracked QR (no published public agent page)"]), ...(src.market.lines.length ? [] : ["verified local sales"])],
-    sources: [...src.market.sources.map((s) => `Local sales: ${s}`), ...(v.version ? [`Brand voice ${v.version}`] : [])],
+    ok: true, verdict, evidence,
+    missing: [...(qr ? [] : ["tracked QR (no published public agent page)"]), ...(closed ? [] : ["verified local sales"]), ...(verdict.met ? [] : verdict.missing.map((m) => `personalisation: ${m}`))],
+    sources: [...src.market.sources.map((x) => `Local sales: ${x}`), ...(v.version ? [`Brand voice ${v.version}`] : []), ...c.facts.map((x) => `${x.id}: ${x.sourceLabel}`)],
     input: {
       // A short title: the full street address on the cover pushed "ready to sell" off the four cover lines (seen when viewed).
-      title: "Getting your home ready to sell", subtitle: `${streetOf(f)} · a leave-behind from ${agent}`, tagline: v.tagline, brand, pageSize: "half_letter",
+      // The brand tagline is printed only when it is not itself a filler shape (W157 printed "Calm plans, clear numbers." here).
+      title: "Getting your home ready to sell", subtitle: `${streetOf(f)}${f.contactName ? ` · for ${f.contactName}` : ""} · from ${agent}`, tagline: v.tagline && !kitFillerMatches(v.tagline).always.length ? v.tagline : null, brand, pageSize: "half_letter",
       edition: { version: 1, dateLabel: pd(f), copyrightYear: created(f).getUTCFullYear(), approvalLine: pricing ? "Includes pricing pages from the approved presentation, at the agent's request." : "Contains no private pricing.", createdAt: created(f) },
-      introduction: `Thank you for meeting with ${agent}. This booklet is yours to keep: what to expect, how to get the home ready, and how it will be marketed.`,
-      chapters, closing: `Questions after the meeting? ${agent} is a call or an email away.${v.signature ? `\n\n${v.signature}` : ""}`,
+      introduction: null,
+      chapters, closing: [keptNext, v.signature].filter(Boolean).join("\n\n") || null,
       cta: null, // the QR's own caption says it — printing both repeated the same sentence (seen when viewed)
-      disclaimers: ["General information for the homeowner, not legal, tax or lending advice.", "Market facts are recorded sales from the named source; they are not an appraisal or a valuation of your home."],
-      attributions: src.market.sources.map((s) => `Recorded sales: ${s}`), qr,
+      disclaimers: ["General information for the homeowner, not legal, tax or lending advice.", "Market facts are recorded sales from the named source; they are not an appraisal or a valuation of your home.", "Updates are described as you told us; no dollar value is assigned to them."],
+      attributions: [...new Set(src.market.sources.map((x) => `Recorded sales: ${x}`))], qr,
     },
   }
+}
+
+/** Saddle stitch needs a page count that is a multiple of 4. PURE: the useful notes page that pads a booklet — never a blank. */
+export function bookletNotesChapter(f: MeetingKitFacts, brand: ClientPdfBrand, n: number): BookArtifactInput["chapters"][number] {
+  const c = kitContext(f, brand)
+  const asks = kitEvidenceRequests(f, c.facts)
+  return { heading: n === 0 ? "Notes for our meeting" : `More notes for our meeting`, body: [
+    `Questions you would like ${c.agent} to answer${c.appt ? ` on ${c.appt}` : ""}:`, "1. ______________________________", "2. ______________________________", "3. ______________________________",
+    ...(n === 0 && asks.length ? [`If you have them, bring: ${joinAnd(asks)}.`] : []),
+    "Notes: ____________________________________________", "____________________________________________________",
+  ].join("\n\n") }
+}
+
+/** Render the booklet at a page count a print shop can saddle-stitch (a multiple of 4), padding with useful notes pages. */
+async function renderSaddleBooklet(input: BookArtifactInput, f: MeetingKitFacts, brand: ClientPdfBrand, font: Uint8Array | null): Promise<RenderedArtifactPdf> {
+  let best: RenderedArtifactPdf | null = null
+  for (let extra = 0; extra <= 3; extra++) {
+    const r = await renderBookPdf({ ...input, chapters: [...input.chapters, ...Array.from({ length: extra }, (_x, i) => bookletNotesChapter(f, brand, i))] }, { font })
+    if (r.pageCount % 4 === 0) return r
+    best = best ?? r
+  }
+  return best!
 }
 
 // ─── Content key (what makes a stored piece CURRENT) ────────────────────────────────────────────────────────────────────────
@@ -647,6 +1143,57 @@ export interface MeetingKitDeps {
   /** The existing fair-housing gate over the booklet's words (default scanPublicCopy). */
   scan?: (text: string, brokerageName: string | null) => Promise<{ ok: boolean; findings: Array<{ phrase: string; fix: string }> }>
   origin?: string
+  /** WAVE 158 (158H): the seller-intake reader seam (default lane 158E's readSellerIntakeFacts). */
+  intake?: KitIntakeReader
+}
+
+/**
+ * WAVE 158 (158H, owner: "licence is license"; T18): the license line every footer prints, spelled "License #" in full — never
+ * "Lic #", never "Licence". The number itself is untouched. PURE. @proofSeam
+ */
+export function kitLicenseLine(line: string | null | undefined): string | null {
+  if (!line) return line ?? null
+  return line.replace(/\bLicen[cs]e\s*#\s*/gi, "License #").replace(/\bLic\.?\s*#\s*/gi, "License #").replace(/\bLicence\b/gi, "License")
+}
+export const KIT_EVIDENCE_TASK_SOURCE = "meeting_kit_evidence_request"
+/** The kit's PDF producer. Xara (lib/documents/xara-adapter.ts) is a dormant optional editor; with it absent this is the producer (T24). */
+export const KIT_DOCUMENT_EDITOR = "native_pdf_producer" as const
+
+/**
+ * WAVE 158 (158H): below the personalisation threshold the kit asks for the evidence instead of padding — ONE open task per
+ * presentation for the agent, updated (never duplicated) as the missing list changes; closed when the threshold is met.
+ */
+async function syncEvidenceTask(svc: Db, a: { brokerageId: string; presentationId: string; contactId: string | null; agentId: string | null; address: string; asks: string[]; met: boolean; now: Date }): Promise<{ taskId: string | null; action: "created" | "updated" | "closed" | "none"; error: string | null }> {
+  const tag = `meeting_kit_evidence:${a.presentationId}`
+  const { data: open, error } = await svc.from("tasks").select("id, description").eq("brokerage_id", a.brokerageId).eq("source", KIT_EVIDENCE_TASK_SOURCE).contains("tags", [tag]).in("status", ["pending", "in_progress"]).limit(1)
+  if (error) return { taskId: null, action: "none", error: `evidence task unreadable: ${error.message}` }
+  const task = ((open ?? []) as Array<{ id: string; description: string | null }>)[0] ?? null
+  if (a.met) {
+    if (!task) return { taskId: null, action: "none", error: null }
+    const { data, error: e } = await svc.from("tasks").update({ status: "completed", completed_at: a.now.toISOString() }).eq("id", task.id).eq("brokerage_id", a.brokerageId).select("id")
+    return e ? { taskId: task.id, action: "none", error: e.message } : { taskId: task.id, action: Array.isArray(data) && data.length === 1 ? "closed" : "none", error: null }
+  }
+  const description = `The meeting kit for ${a.address} was printed shorter because it is missing: ${a.asks.join("; ")}. Send the seller the intake link or add what you know on the appointment desk — the kit is re-checked at the next prep run.`
+  if (task) {
+    if (task.description === description) return { taskId: task.id, action: "none", error: null }
+    const { error: e } = await svc.from("tasks").update({ description }).eq("id", task.id).eq("brokerage_id", a.brokerageId)
+    return { taskId: task.id, action: e ? "none" : "updated", error: e?.message ?? null }
+  }
+  const { data: ins, error: e } = await svc.from("tasks").insert({ brokerage_id: a.brokerageId, contact_id: a.contactId, assigned_to_agent_id: a.agentId, assignee_type: "agent", title: `Meeting kit needs the seller's facts — ${a.address}`, description, priority: "medium", status: "pending", source: KIT_EVIDENCE_TASK_SOURCE, auto_generated: true, tags: [tag] }).select("id").single()
+  return e || !ins ? { taskId: null, action: "none", error: e?.message ?? "no row" } : { taskId: String((ins as { id: string }).id), action: "created", error: null }
+}
+
+/** WAVE 158 (158H): the normalised sentences other sellers' kits printed in this workspace in the last 90 days (shape 45). */
+async function priorKitDigests(svc: Db, brokerageId: string, contactId: string | null, now: Date): Promise<Set<string>> {
+  const out = new Set<string>()
+  const since = new Date(now.getTime() - 90 * 86_400_000).toISOString()
+  const { data, error } = await svc.from("generated_documents").select("contact_id, metadata, created_at").eq("brokerage_id", brokerageId).eq("document_type", "leave_behind_booklet").gte("created_at", since).limit(500)
+  if (error) return out
+  for (const r of (data ?? []) as Array<Record<string, any>>) {
+    if (contactId && r.contact_id === contactId) continue
+    for (const d of (r.metadata?.artifact?.detail?.sentence_digests ?? []) as unknown[]) if (typeof d === "string") out.add(d)
+  }
+  return out
 }
 
 async function db(client?: Db): Promise<Db> {
@@ -707,10 +1254,11 @@ export async function assembleMeetingKit(input: AssembleInput, deps: MeetingKitD
       ? { ok: true as const, basis: `manager ${manager} (appointment checkpoint)`, grant: null }
       : await authorize(svc, { brokerageId: input.brokerageId, actorUserId: input.actorUserId, actorUserType: input.actorUserType, principalUserId: subj.principalUserId, contactId: subj.presentation.contact_id ?? null, purpose: "prepare", kind: MEETING_KIT_GRANT_KIND, now: deps.now })
     if (!who.ok) return { ok: false, error: who.reason }
-    const loaded = await loadMeetingKitFacts(svc, { brokerageId: input.brokerageId, ...subj })
+    const loaded = await loadMeetingKitFacts(svc, { brokerageId: input.brokerageId, ...subj }, { intake: deps.intake, now: deps.now })
     if (!loaded.ok) return loaded
     const f = loaded.facts
-    const brand = await (deps.brandResolver ?? defaultBrand)(svc, input.brokerageId, f.principalUserId)
+    const rawBrand = await (deps.brandResolver ?? defaultBrand)(svc, input.brokerageId, f.principalUserId)
+    const brand: ClientPdfBrand = { ...rawBrand, licenseLine: kitLicenseLine(rawBrand.licenseLine) }
     const font = deps.font !== undefined ? deps.font : await loadPrintFont()
     const principalAgentId = await agentIdOf(svc, input.brokerageId, f.principalUserId)
     const wanted = new Set<MeetingKitPiece>(input.pieces?.length ? input.pieces.filter((p) => (MEETING_KIT_PIECES as readonly string[]).includes(p)) : MEETING_KIT_PIECES)
@@ -736,6 +1284,15 @@ export async function assembleMeetingKit(input: AssembleInput, deps: MeetingKitD
       outcomes.push(r.ok ? { piece, ok: true, state: r.state, documentId: r.documentId, reused: r.reused, reason: null, missing: build.missing, printReady: r.record.print_ready, pageCount: r.record.page_count } : { piece, ok: false, state: r.state, documentId: null, reused: false, reason: r.error, missing: build.missing, printReady: null, pageCount: null })
     }
     const deck = (i: PresentationArtifactInput) => renderPresentationPdf(i, { font })
+    // WAVE 158 (158H) — THE CONSISTENCY CHECK RUNS BEFORE ANY RENDER: a kit whose documents would contradict each other is not
+    // printed at all; every piece is refused naming the field to fix (the samples printed two price sets in one kit).
+    const consistency = kitConsistencyCheck(f)
+    if (!consistency.ok) {
+      const reason = `Not printed — the kit would contradict itself: ${consistency.problems.map((x) => `${x.field}: ${x.detail}`).join(" · ")}`
+      for (const piece of wanted) outcomes.push({ piece, ok: false, state: "refused", documentId: null, reused: false, reason, missing: consistency.problems.map((x) => x.field), printReady: null, pageCount: null })
+      if (input.printPack) outcomes.push({ piece: "print_pack", ok: false, state: "refused", documentId: null, reused: false, reason, missing: [], printReady: null, pageCount: null })
+      return { ok: true, presentationId: presId, principalUserId: f.principalUserId, pieces: outcomes }
+    }
 
     if (wanted.has("presentation_deck") && !(num(f.presentation.cma_mid_value)! > 0)) {
       outcomes.push({ piece: "presentation_deck", ok: false, state: "missing", documentId: null, reused: false, reason: DECK_NO_RANGE, missing: ["value range"], printReady: null, pageCount: null })
@@ -759,7 +1316,7 @@ export async function assembleMeetingKit(input: AssembleInput, deps: MeetingKitD
       if (f.channels.publicSlug) {
         const origin = (deps.origin ?? process.env.NEXT_PUBLIC_APP_URL ?? "").replace(/\/+$/, "")
         const q = origin ? await (deps.qrResolver ?? defaultQr)(svc, { brokerageId: input.brokerageId, presentationId: presId, destinationUrl: `${origin}/p/${f.channels.publicSlug}`, creatorUserId: f.principalUserId, contactId: f.presentation.contact_id ?? null }) : { ok: false as const, reason: "no site origin is configured" }
-        if (q.ok) { qr = { scanUrl: q.scanUrl, caption: `Scan to open ${brand.agentName ?? "your agent"}'s page.` }; qrRec = { qr_code_id: q.qrCodeId, slug: q.slug, scan_url: q.scanUrl, target_url: q.targetUrl } }
+        if (q.ok) { qr = { scanUrl: q.scanUrl, caption: `Scan to open ${brand.agentName ?? "your agent"}'s page — this code is registered to your meeting${f.appointment.at ? ` on ${dateLabel(f.appointment.at, f.appointment.zone)}` : ""}.` }; qrRec = { qr_code_id: q.qrCodeId, slug: q.slug, scan_url: q.scanUrl, target_url: q.targetUrl } }
         else qrNote.push(`QR not printed: ${q.reason}`)
       }
       const approvedDeck = await (async () => {
@@ -768,12 +1325,24 @@ export async function assembleMeetingKit(input: AssembleInput, deps: MeetingKitD
         const st = artifactStateOf(v.rows[0].record)
         return (st.state === "approved" || st.state === "delivered") && !st.superseded
       })()
-      const build = bookletInput(f, brand, src, qr, { ...(input.booklet ?? {}), approvedDeck })
+      const now = deps.now ?? new Date()
+      const build = bookletInput(f, brand, src, qr, { ...(input.booklet ?? {}), approvedDeck, priorDigests: await priorKitDigests(svc, input.brokerageId, f.presentation.contact_id ?? null, now) })
+      if (build.ok && build.verdict) {
+        const t = await syncEvidenceTask(svc, { brokerageId: input.brokerageId, presentationId: presId, contactId: f.presentation.contact_id ?? null, agentId: principalAgentId, address: addr(f), asks: build.evidence?.length ? build.evidence : build.verdict.missing, met: build.verdict.met, now })
+        if (t.error) build.missing.push(`evidence request not recorded: ${t.error}`)
+        ;(build as { task?: unknown }).task = t
+      }
       if (build.ok) {
         const words = [build.input.title, build.input.subtitle, build.input.tagline, build.input.introduction, ...build.input.chapters.flatMap((c) => [c.heading, c.body]), build.input.closing].filter(Boolean).join("\n")
         const fh = await (deps.scan ?? defaultScan)(words, brand.brokerageName)
         if (!fh.ok) { outcomes.push({ piece: "leave_behind_booklet", ok: false, state: "refused", documentId: null, reused: false, reason: `Fair-housing review: ${fh.findings.map((x) => `"${x.phrase}" — ${x.fix}`).join("; ")}`, missing: build.missing, printReady: null, pageCount: null }) }
-        else await produceDoc("leave_behind_booklet", { ...build, missing: [...build.missing, ...qrNote] }, (i) => renderBookPdf(i, { font }), { qr: qrRec, detail: { voice_version: src.voice.version, market_lines: src.market.lines, includes_pricing: input.booklet?.includeApprovedPricing === true } })
+        else {
+          const vd = build.verdict!
+          await produceDoc("leave_behind_booklet", { ...build, missing: [...build.missing, ...qrNote] }, (i) => renderSaddleBooklet(i, f, brand, font), { qr: qrRec, detail: { voice_version: src.voice.version, market_lines: src.market.lines, includes_pricing: input.booklet?.includeApprovedPricing === true, editor: KIT_DOCUMENT_EDITOR,
+            // The personalisation verdict — decided by the deterministic rule under the kit's registered manager — rides the record.
+            personalisation: { met: vd.met, facts: vd.facts, recommendations: vd.recommendations, next_steps: vd.nextSteps, refused: vd.refused.length, missing: vd.missing, scanned: vd.scanned, arbiter: vd.arbiter, rule: vd.rule, evidence_task: (build as { task?: { taskId: string | null; action: string } }).task ?? null },
+            sentence_digests: vd.digests, consistency: { ok: true, checked: consistency.checked } } })
+        }
       } else await produceDoc("leave_behind_booklet", build, async () => { throw new Error("unreachable") })
     }
     if (input.printPack) {
@@ -903,9 +1472,10 @@ export async function readMeetingKit(input: { brokerageId: string; actorUserId: 
     if (!subj.ok) return subj
     const who = await (deps.authorize ?? authorizeArtifactActor)(svc, { brokerageId: input.brokerageId, actorUserId: input.actorUserId, actorUserType: input.actorUserType, principalUserId: subj.principalUserId, contactId: subj.presentation.contact_id ?? null, purpose: "prepare", kind: MEETING_KIT_GRANT_KIND, now: deps.now })
     if (!who.ok) return { ok: false, error: who.reason }
-    const loaded = await loadMeetingKitFacts(svc, { brokerageId: input.brokerageId, ...subj })
+    const loaded = await loadMeetingKitFacts(svc, { brokerageId: input.brokerageId, ...subj }, { intake: deps.intake, now: deps.now })
     if (!loaded.ok) return loaded
-    const brand = await (deps.brandResolver ?? defaultBrand)(svc, input.brokerageId, subj.principalUserId)
+    const rawBrand = await (deps.brandResolver ?? defaultBrand)(svc, input.brokerageId, subj.principalUserId)
+    const brand: ClientPdfBrand = { ...rawBrand, licenseLine: kitLicenseLine(rawBrand.licenseLine) }
     const readiness = await meetingKitReadinessFromFacts(svc, loaded.facts, { now: deps.now, brand })
     return { ok: true, readiness, facts: { contactName: loaded.facts.contactName, address: addr(loaded.facts), principalUserId: subj.principalUserId } }
   } catch (e) {
@@ -998,11 +1568,12 @@ export async function sweepMeetingKitReadiness(deps: MeetingKitDeps & { limit?: 
       // Each presentation is judged inside ITS OWN tenant — the row's brokerage, never another.
       const subj = await resolveKitSubject(svc, { brokerageId: p.brokerage_id, presentationId: p.id })
       if (!subj.ok) { out.errors.push(`${p.id}: ${subj.error}`); continue }
-      let loaded = await loadMeetingKitFacts(svc, { brokerageId: p.brokerage_id, ...subj })
+      let loaded = await loadMeetingKitFacts(svc, { brokerageId: p.brokerage_id, ...subj }, { intake: deps.intake, now })
       if (!loaded.ok) { out.errors.push(`${p.id}: ${loaded.error}`); continue }
       if (loaded.facts.appointment.status === "cancelled") { out.cancelled++; continue }
       out.checked++
-      const brand = await (deps.brandResolver ?? defaultBrand)(svc, p.brokerage_id, subj.principalUserId)
+      const rawBrand = await (deps.brandResolver ?? defaultBrand)(svc, p.brokerage_id, subj.principalUserId)
+      const brand: ClientPdfBrand = { ...rawBrand, licenseLine: kitLicenseLine(rawBrand.licenseLine) }
       let r = await meetingKitReadinessFromFacts(svc, loaded.facts, { now, brand })
       const todo = r.pieces.filter((x) => x.status === "missing" || x.status === "stale").map((x) => x.piece)
       if (todo.length) {
@@ -1012,7 +1583,7 @@ export async function sweepMeetingKitReadiness(deps: MeetingKitDeps & { limit?: 
           const a = await assembleMeetingKit({ brokerageId: p.brokerage_id, actorUserId: `manager:${MEETING_KIT_MANAGER}`, actorUserType: null, presentationId: p.id, pieces: todo, asManager: MEETING_KIT_MANAGER }, { ...deps, client: svc, now })
           if (!a.ok) out.errors.push(`${p.id}: ${a.error}`)
           else { out.assembled++; out.pieces_rendered += a.pieces.filter((x) => x.ok && !x.reused).length }
-          loaded = await loadMeetingKitFacts(svc, { brokerageId: p.brokerage_id, ...subj })
+          loaded = await loadMeetingKitFacts(svc, { brokerageId: p.brokerage_id, ...subj }, { intake: deps.intake, now })
           if (!loaded.ok) { out.errors.push(`${p.id}: ${loaded.error}`); continue }
           r = await meetingKitReadinessFromFacts(svc, loaded.facts, { now, brand })
         }

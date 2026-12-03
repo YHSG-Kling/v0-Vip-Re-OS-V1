@@ -399,7 +399,7 @@ async function sectionA(ctx: { bookDoc?: string; bookBytes?: Uint8Array }) {
   const pages = await pageTexts(bytes)
   check(`the stored file OPENS as a PDF: %PDF header, ${doc.getPageCount()} pages = the record's page count, ≥ 12 pages`, Buffer.from(bytes.slice(0, 5)).toString() === "%PDF-" && doc.getPageCount() === rec.page_count && rec.page_count >= 12 && pages.length === rec.page_count, { pages: doc.getPageCount(), rec: rec.page_count, text: pages.length })
   check("SEARCHABLE · the chapter prose is extractable text (a sentence of chapter 3 is found on a page)", pages.some((p) => p.includes("Tour with a short list of questions")), pages[6]?.slice(0, 200))
-  check("COVER + AUTHOR IDENTITY · page 1 carries the title and the agent · brokerage; the licence line prints", /The Calm Buyer's Guide/.test(pages[0]) && /Dana Reyes · Harbor Realty/.test(pages[0]) && /Lic #SL0012345 \(FL\)/.test(pages.join("\n")), pages[0])
+  check("COVER + AUTHOR IDENTITY · page 1 carries the title and the agent · brokerage; the licence line prints", /The Calm Buyer's Guide/.test(pages[0]) && /Dana Reyes · Harbor Realty/.test(pages[0]) && /License #SL0012345 \(FL\)/.test(pages.join("\n")) && !/Lic #/.test(pages.join("\n")) /* WAVE 158 (158H, T18): the producer prints "License #" in full */, pages[0])
   const tocErr = tocMismatches(pages, rec.toc, openerOf)
   check(`TOC · every contents line names the page its section truly opens on (${rec.toc.length} entries: intro, 5 chapters, next step, sources, disclaimers)`, rec.toc.length === 9 && tocErr.length === 0, tocErr)
   const shifted = tocMismatches(pages.map((_, i) => pages[(i + 1) % pages.length]), rec.toc, openerOf)
@@ -525,7 +525,7 @@ async function sectionB() {
   const printed = [...new Set(all.match(/\$[\d,]+/g) ?? [])]
   check(`TRUE NUMBERS · the exact CMA range and all 12 net-sheet figures print, and EVERY dollar figure in the PDF (${printed.length}) is one of the record's`, [...allowed].every((f) => all.includes(f)) && printed.every((f) => allowed.has(f)), { missing: [...allowed].filter((f) => !all.includes(f)), extra: printed.filter((f) => !allowed.has(f)) })
   check("EXACT KNOWN DATES + AUDIENCE + SPEAKER · 'Prepared November 12, 2026' (the row's built_at) on every slide, the appointment date and 'Prepared for Jane Seller' on the cover, the agent's name/licence/phone on the contact slide",
-    pages.every((p) => p.includes("Prepared November 12, 2026")) && pages[0].includes("Appointment November 14, 2026") && pages[0].includes("Prepared for Jane Seller") && /Dana Reyes[\s\S]*Lic #SL0012345 \(FL\)[\s\S]*555-0100/.test(pages[titles.indexOf("Your agent")]), pages[0])
+    pages.every((p) => p.includes("Prepared November 12, 2026")) && pages[0].includes("Appointment November 14, 2026") && pages[0].includes("Prepared for Jane Seller") && /Dana Reyes[\s\S]*License #SL0012345 \(FL\)[\s\S]*555-0100/.test(pages[titles.indexOf("Your agent")]), pages[0])
   check("CHARTS · the value-range slide draws its range chart labels (low / Target mid / high) and the net-sheet slide its proceeds bars, from the same figures", /Target \$432,500/.test(pages[1]) && pages[2].includes("Estimated net proceeds by scenario"))
   check("UNLICENSED PHOTO · the stored Street View cover is NOT printed (no image in the file) and its omission is recorded in the artifact's rights", rec.rights.refused.some((r: string) => /cover photo/.test(r)) && !/\/Subtype\s*\/Image/.test(Buffer.from(bytes).toString("latin1")), rec.rights)
   const fonts = await fontEmbedding(bytes)
