@@ -515,8 +515,14 @@ check("acquisition pull: normalizeBatchDataProperty KEEPS the demographic datase
   normalized.householdFinancials?.marital_status === "married" && normalized.householdFinancials?.net_worth === "$250,000 - $499,999")
 const bdcSrc = stripped("lib/external/batchdata-client.ts")
 const enrichFn = bdcSrc.slice(bdcSrc.indexOf("export async function enrichPropertyDatasetsBatchData"), bdcSrc.indexOf("export interface BatchDataLookupResult"))
-check("the drain's Step 6f lookup names \"demographic\" in the SAME request and maps it through the ONE mapper",
-  /dataset: \[[^\]]*"demographic"[^\]]*\]/.test(enrichFn) && /householdFinancialsFromBatchData\(prop\)/.test(enrichFn))
+// Wave 158 (158C): the drain's Step 6f now asks the field leg (runPropertyLienStatusLeg), which names the INCLUDED datasets plus
+// only the add-ons the owner recorded as held (PROVIDER_HELD_ADD_ONS) — `demographic` is the "Demographics" add-on, so it rides
+// the SAME request exactly when that add-on is on record (held, not deleted, until then). The transport still maps it through
+// the ONE mapper, and its no-argument default still names it.
+const railSrc158 = stripped("lib/ai-isa/property-lookup-rail.ts")
+check("the drain's Step 6f lookup names \"demographic\" in the SAME request once the Demographics add-on is held, and maps it through the ONE mapper",
+  /dataset: [^\n]*\[[^\]]*"demographic"[^\]]*\]/.test(enrichFn) && /householdFinancialsFromBatchData\(prop\)/.test(enrichFn)
+  && /"Demographics": "demographic"/.test(railSrc158) && /enrich\(line, datasets\)/.test(railSrc158))
 const ppSrc = stripped("lib/lead-pipeline/pipeline-processor.ts")
 check("raw path: pipeline-processor merges raw_data's household financials onto the demographic profile BEFORE the raw-row write and the lead insert",
   /householdFinancialsFromBatchData\(rec\.raw_data\)/.test(ppSrc) && ppSrc.indexOf("householdFinancialsFromBatchData(rec.raw_data)") < ppSrc.indexOf("demographics: demographicsFromProfile(enriched.peopleDataProfile)")

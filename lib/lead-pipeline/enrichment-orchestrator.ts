@@ -1266,9 +1266,9 @@ export async function processEnrichmentQueue(
         // Was (wave 65 → 157K): "BatchData by default" — every BatchData-origin row bought one BatchData property record with the
         // valuation / deed / demographic ADD-ON datasets. Owner, 2026-12-03: "the capability that batchdata had should be using
         // versium or datafiniti … the providers should be ranked on capability and cost". Now the row's MISSING lien-status fields
-        // each go through lib/ai-isa/property-lookup-rail.ts::decideFieldProvider (catalog × licence × activation × cost per
+        // each go through lib/ai-isa/property-lookup-rail.ts::decideFieldProvider (catalog × license × activation × cost per
         // usable record) inside runPropertyLienStatusLeg: Versium buys the mortgage / LTV fields it documents; BatchData is asked
-        // ONLY for a field no active provider documents, ONLY once its licence and a sample proof are on record, ONLY with the
+        // ONLY for a field no active provider documents, ONLY once its license and a sample proof are on record, ONLY with the
         // INCLUDED datasets, and never twice for one subject in 30 days. Same population as before (BatchData-origin rows) — no
         // spend is widened. Best-effort: never overturns the person-enrichment result above.
         // THE ONE BATCHDATA GATE (wave 80 lane B) still runs first, verbatim, and its verdict is one input to the arbiter: a
@@ -1325,10 +1325,10 @@ export async function processEnrichmentQueue(
                 }
               }
               // PLATFORM LEDGER: the leg books every paid call itself (meterVendorSpend with the arbitration block — candidate
-              // price + version, actual charge, per-usable cost, licence basis, provenance, fallbacks) under its idempotency key.
+              // price + version, actual charge, per-usable cost, license basis, provenance, fallbacks) under its idempotency key.
               // The meterVendorSpend this step used to make (lane 81B) is retired: survivor runPropertyLienStatusLeg in
               // lib/ai-isa/property-lookup-rail.ts (its BatchData meterFn call) — one booking per paid call, never two.
-              // The tenant-safe decision summary joins the queue row's enrichment_results (never a provider, price or licence).
+              // The tenant-safe decision summary joins the queue row's enrichment_results (never a provider, price or license).
               const { data: qRow, error: qReadErr } = await supabase.from('lead_enrichment_queue').select('enrichment_results').eq('id', entry.id).eq('brokerage_id', brokerageId).maybeSingle()
               if (qReadErr || !qRow) console.warn('[enrichment-orchestrator] lien-status decision summary not stored:', qReadErr?.message ?? 'queue row not found for this tenant')
               else {

@@ -530,7 +530,7 @@ const r4 = (n: number) => Math.round(n * 1e4) / 1e4
  */
 export function simulateFieldArbitration(opts: { seed?: number; contacts?: number; scenarios?: FieldSimulationScenario[] } = {}): FieldSimulationResult {
   const seed = opts.seed ?? 158030
-  const contacts = Math.max(1, Math.floor(opts.contacts ?? 50_000))
+  const contacts = Math.max(1, Math.floor(opts.contacts ?? SIMULATED_MONTHLY_RECORDS))
   const asks: Array<{ field: CatalogField; purpose: FieldPurpose }> = [...LIEN_STATUS_FIELDS.map((field) => ({ field, purpose: "tenant_record_enrichment" as FieldPurpose })), { field: "home_value", purpose: "valuation" }]
   const scenarios = opts.scenarios ?? [{ name: "public terms (today)" }]
   const A = FIELD_SIMULATION_ASSUMPTIONS
@@ -613,5 +613,5 @@ export const FIELD_PILOT_DESIGN = Object.freeze({
     { provider: "batchdata", operation: "POST /api/v1/property/search (included datasets only)", fields: ["foreclosure_status", "open_mortgage_balance", "equity_estimate", "mortgage_original_amount"] as CatalogField[], heldUntil: "Reseller Addendum + §32 approval recorded" },
   ],
   measures: ["match rate", "usable rate (individual-level, exact value)", "provenance (recorded vs modeled) per field from the vendor's answer", "actual charge vs candidate price per call", "cost per USABLE match", "agreement between arms on mortgage_original_amount where both answer"],
-  stopRules: ["spend reaches the owner's dollar cap", "an outcome_unknown call is unreconciled", "any licence hold appears mid-run"],
+  stopRules: ["spend reaches the owner's dollar cap", "an outcome_unknown call is unreconciled", "any license hold appears mid-run"],
 })

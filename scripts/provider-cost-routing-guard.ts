@@ -363,7 +363,11 @@ check("the BatchData leg runs only when no earlier leg answered and the route na
 const meterPdl = (orchStr.match(/vendorName: 'peopledata'/g) ?? []).length, meterBd = (orchStr.match(/vendorName: 'batchdata'/g) ?? []).length
 const trackCalls = (orch.match(/trackVendorUsageService\(\{/g) ?? []).length
 check(`both providers book through meterVendorSpend at the REPORTED cost (peopledata ×${meterPdl}, batchdata ×${meterBd}); the only trackVendorUsageService left is the $0 osint_free lane (×${trackCalls})`,
-  meterPdl === 2 && meterBd === 2 && trackCalls === 1 && /vendor: 'osint_free'/.test(orchStr) && !/vendor: 'peopledata'|vendor: 'batchdata'/.test(orchStr))
+  // Wave 158 (158C): batchdata ×2 → ×1 in the orchestrator — the property step's booking MOVED to its survivor, the field leg
+  // (lib/ai-isa/property-lookup-rail.ts runPropertyLienStatusLeg), which books BatchData once under its idempotency key; that
+  // booking is asserted here so the count moving down is a move, not a loss.
+  meterPdl === 2 && meterBd === 1 && trackCalls === 1 && /vendor: 'osint_free'/.test(orchStr) && !/vendor: 'peopledata'|vendor: 'batchdata'/.test(orchStr)
+  && /meterFn\(\{ vendorName: "batchdata", usageType: "property_enrichment"/.test(stripped("lib/ai-isa/property-lookup-rail.ts")))
 check("the old label 'batchdata_skip_trace_fallback' is gone (BatchData is first, not a fallback) and nothing under app/ lib/ reads it",
   !CORPUS.some((p) => /batchdata_skip_trace_fallback/.test(stripped(p))))
 check("POSITIVE CONTROL: the order predicate DOES flag the pre-81B shape (PeopleData before BatchData)",

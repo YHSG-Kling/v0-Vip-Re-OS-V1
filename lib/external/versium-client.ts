@@ -1486,9 +1486,9 @@ export const VERSIUM_PRODUCT_MATRIX: readonly VersiumProduct[] = Object.freeze([
     docs: `${VERSIUM_DOCS}/demographic-append-api`,
     outputs: ["Home Year Built", "Dwelling Type", "Home Purchase Date"],
     creditKeys: ["financial"],
-    capability: "property_facts", status: "WIRED", contract: "VERIFIED",
+    capability: "property_facts", alsoCapabilities: ["property_lien_status"], status: "WIRED", contract: "VERIFIED",
     caller: { file: "lib/avm/provider-chain.ts", symbol: "appendVersiumPropertyFacts" },
-    note: "Gap-only, behind RentCast and BatchData. Never a valuation (property_valuation stays RentCast then BatchData).",
+    note: "Gap-only, behind RentCast and BatchData. Never a valuation (property_valuation stays RentCast then BatchData). Wave 158 (158C): the SAME address-keyed `financial` output also answers the mortgage / LTV fields of property_lien_status (Mortgage Purchase Amount / Date, Loan to Value) — bought per field by the arbiter through appendVersiumMortgageFacts in lib/ai-isa/property-lookup-rail.ts runPropertyLienStatusLeg.",
   },
   {
     id: "full_demographic", name: "Full Demographic Insights — Online Presence Indicator (Real Estate) and online behaviour", interface: "rest", endpoint: "GET /v2/demographic?output[]=full_demographic",

@@ -1916,7 +1916,7 @@ export const PROVIDER_ACTIVATION: Readonly<Record<ScorecardProvider, ProviderAct
 // Placed beside the route table and PROVIDER_ACTIVATION on purpose (one declaration of who may be called; zero new modules on
 // the app import graph — test:proxy-graph-budget). It EXTENDS the router (routeCapability stays the capability-level order) and
 // the pre-pull waterfall (decidePrePull stays the per-subject check order for the contact legs): what neither carried is the
-// FIELD — which provider operation documents this exact field, at what quality, under which licence, at what versioned price,
+// FIELD — which provider operation documents this exact field, at what quality, under which license, at what versioned price,
 // and what it costs per USABLE record. Every row below is seeded from the research file of 2026-12-03 (wave158/research/
 // PROVIDER-EVIDENCE.md), read from the providers' own pages that day; a row the file did not mark VERIFIED is `unverified` and
 // can never be chosen for a paid call. A price nobody published is null (UNKNOWN), never 0 and never a guess.
@@ -2013,7 +2013,7 @@ const ev = (url: string, note: string) => ({ status: "verified" as const, url, r
 const unv = (url: string | null, note: string) => ({ status: "unverified" as const, url, retrieved: url ? EV : null, note })
 const part = (url: string, note: string) => ({ status: "partial" as const, url, retrieved: EV, note })
 
-/** The licence flags each provider's PUBLIC terms state (2026-12-03). Unknown is unknown — the arbiter fails closed on it. */
+/** The license flags each provider's PUBLIC terms state (2026-12-03). Unknown is unknown — the arbiter fails closed on it. */
 export const PROVIDER_PUBLIC_LICENSE: Readonly<Record<ScorecardProvider, ProviderLicenseFlags>> = Object.freeze({
   versium: { resale: "prohibited", embeddedSaas: "unknown", caching: "unknown", crossTenantCache: "unknown", retentionAfterTermination: "prohibited", marketingUse: "unknown", aiProcessing: "unknown", source: "versium.com/pricing (2026-12-03): reseller / \"build Versium data into your own products\" is a custom tier for registered data brokers; licensing rights END with the subscription; SaaS embedding, caching and AI use not stated; REACH terms not found" },
   batchdata: { resale: "prohibited", embeddedSaas: "prohibited", caching: "permitted", crossTenantCache: "unknown", retentionAfterTermination: "prohibited", marketingUse: "unknown", aiProcessing: "prohibited", source: "batchdata.io/terms-of-service (last updated 2026-11-06): §2.1 internal business use only; §6.25 no resale / sublicense / redistribution without a Reseller Addendum; §6.20(c) refresh caches every 30 days; §9.6 delete on termination; §32 no third-party AI / agentic processing without prior written approval; §6.12 data is not consent" },
@@ -2027,7 +2027,7 @@ export const PROVIDER_PUBLIC_LICENSE: Readonly<Record<ScorecardProvider, Provide
 })
 
 /**
- * What the OWNER has signed beyond the public terms (a Reseller Addendum, a SaaS / embedded licence, a written AI approval). A
+ * What the OWNER has signed beyond the public terms (a Reseller Addendum, a SaaS / embedded license, a written AI approval). A
  * reviewed declaration like PROVIDER_ACTIVATION — never a runtime flag a manager or a model can set (constitution law 4). EMPTY
  * on 2026-12-03: nothing beyond the public terms is on record, so every flag the public terms leave unknown stays unknown and
  * the arbiter holds. Filling a row is the owner's action (see the lane report's owner-held list).
@@ -2096,7 +2096,7 @@ export const PROVIDER_FIELD_CATALOG: readonly ProviderFieldCatalogRecord[] = Obj
 /** The fields the drain's property-dataset step (the "capability BatchData had") asks about. */
 export const LIEN_STATUS_FIELDS: readonly CatalogField[] = ["mortgage_original_amount", "mortgage_origination_date", "loan_to_value", "open_mortgage_balance", "equity_estimate", "foreclosure_status", "deed_transfer"]
 
-/** Why a value is being asked for — each purpose needs the licence flags below, and some purposes accept only some qualities. */
+/** Why a value is being asked for — each purpose needs the license flags below, and some purposes accept only some qualities. */
 export type FieldPurpose = "tenant_record_enrichment" | "agent_display" | "ai_processing" | "marketing_outreach" | "valuation" | "acquisition_research" | "compliance_scrub"
 
 const PURPOSE_LICENSE: Readonly<Record<FieldPurpose, ReadonlyArray<keyof Omit<ProviderLicenseFlags, "source">>>> = {
@@ -2143,12 +2143,12 @@ export interface FieldArbitration {
   chosen: (FieldArbitrationCandidate & { connection: ProviderFieldCatalogRecord["connection"]; quality: FieldQuality; provenance: ProviderFieldCatalogRecord["provenance"]; license: ProviderLicenseFlags; licenseBasis: string }) | null
   /** EVERY candidate considered and why each lost. */
   candidates: FieldArbitrationCandidate[]
-  /** The next-best fitting providers, in order, should the chosen one miss (never asked automatically past a licence / budget hold). */
+  /** The next-best fitting providers, in order, should the chosen one miss (never asked automatically past a license / budget hold). */
   fallbacks: ScorecardProvider[]
   /** The directive's 8 steps, each with its verdict — the receipt of what was asked before any spend. */
   ladder: Array<{ step: number; name: string; verdict: "pass" | "stop" | "not_reached" }>
   reasons: string[]
-  /** The sentence a tenant may see — never a provider name, a price or a licence detail. */
+  /** The sentence a tenant may see — never a provider name, a price or a license detail. */
   customerMessage: string
   /** Planned spend for this decision (estimatedRecords × chosen unit × units) — 0 unless outcome is `buy`. */
   plannedUsd: number
@@ -2228,7 +2228,7 @@ const FIELD_CUSTOMER_MESSAGE: Record<FieldArbitrationOutcome, string> = {
 /**
  * PURE — THE FIELD ARBITER (wave 158, lane 158C). For ONE requested field and purpose, BEFORE any paid query, the directive's
  * decision procedure (§4.1 — a procedure, not a hierarchy):
- *   1 cache / own verified fact (cross-tenant only where the cached provider's licence permits it — default no)
+ *   1 cache / own verified fact (cross-tenant only where the cached provider's license permits it — default no)
  *   2 free authorized first-party / public / tenant-IDX fact
  *   3 tenant identity + permitted-use + consent
  *   4 candidates that VERIFIABLY cover the exact field at a quality that answers the purpose, licensed for it, activated, healthy,
@@ -2350,7 +2350,7 @@ export function decideFieldProvider(req: FieldArbitrationRequest): FieldArbitrat
 }
 
 /** PURE — the tenant-safe summary of a set of decisions: counts by outcome and the plain sentences, never a provider, price,
- *  licence detail or another tenant's figure. */
+ *  license detail or another tenant's figure. */
 export function tenantSafeArbitrationSummary(decisions: readonly Pick<FieldArbitration, "field" | "outcome">[]): { byOutcome: Partial<Record<FieldArbitrationOutcome, number>>; lines: string[] } {
   const byOutcome: Partial<Record<FieldArbitrationOutcome, number>> = {}
   for (const d of decisions) byOutcome[d.outcome] = (byOutcome[d.outcome] ?? 0) + 1
@@ -2446,13 +2446,13 @@ export interface PropertyLienStatusLegResult {
 /**
  * THE FIELD-LEVEL LIEN-STATUS LEG (wave 158, lane 158C) — "the capability BatchData had", now decided per field. The drain's
  * property-dataset step (lib/lead-pipeline/enrichment-orchestrator.ts Step 6f) calls it with the fields the row still lacks:
- *   · each field → decideFieldProvider (catalog, licence, activation, the ONE BatchData gate's verdict, health, cost per usable);
+ *   · each field → decideFieldProvider (catalog, license, activation, the ONE BatchData gate's verdict, health, cost per usable);
  *   · the fields Versium wins → ONE Versium `financial` append (appendVersiumMortgageFacts) through runPaidEgress under a
  *     deterministic key (tenant + provider + purpose + normalised subject + 30-day window) — bought at most once per window;
  *   · the fields BatchData wins → ONE property record through runPaidEgress under its own key, INCLUDED datasets only;
  *   · a timeout is thrown into the paid-egress door, which settles it `unknown`: the next ask finds it and is NOT re-sent until
  *     reconciled (never blind-repeated). A refused / in-flight / replayed claim buys nothing.
- * Every booking carries the arbitration block (fields, candidate price + version, actual charge, per-usable cost, licence, the
+ * Every booking carries the arbitration block (fields, candidate price + version, actual charge, per-usable cost, license, the
  * fallbacks) on the EXISTING vendor ledger. Never throws.
  */
 export async function runPropertyLienStatusLeg(
