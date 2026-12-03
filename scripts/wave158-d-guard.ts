@@ -458,6 +458,38 @@ async function main() {
   const mgr = raw("lib/kernel/manager-registry.ts")
   const badMgr = [...new Set(OPS.map((o) => o.manager))].filter((m) => !new RegExp(`\\b${m}\\b`).test(mgr))
   check("R POSITIVE ONE accountable manager per operation, each an existing manager (no new manager)", OPS.length > 0 && badMgr.length === 0 && OPS.every((o) => typeof o.manager === "string"), badMgr)
+  // ── second follow-up: the orphan doctrine on two unreferenced exports — both DUPLICATES of a stricter survivor ──
+  // (1) operationForMcpTool (provider-wide "first row whose allowlist holds the tool") → survivor: the door's per-NAMED-operation check.
+  const shared = OPS.filter((o) => o.chosen === "official_mcp").flatMap((o) => (o.mcpTools ?? []).map((t: string) => `${o.provider}:${t}`))
+  const sharedTools = [...new Set(shared.filter((k, i) => shared.indexOf(k) !== i))]
+  check("R POSITIVE rows share MCP tools (why a provider-wide tool→row lookup is ambiguous and the door asks the NAMED row)", sharedTools.includes("batchdata:check_dnc_status"), sharedTools)
+  const pre = (tool: string) => (typeof rail.preflightGovernedProviderCall === "function" && PERSONA ? rail.preflightGovernedProviderCall({
+    operationId: "batchdata:persona_dnc_tools", sessionBrokerageId: B1, grant: { brokerageId: B1, scopes: ["phone_compliance"], maxSpendUsd: 0.05, grantedBy: "session", purpose: "agent_display" },
+    invokedBy: "model", correlationId: "corr-158d-orph", idempotencyKey: `k-orph-${tool}`, tool, args: { phone_number: "5125550101" }, operations: OPS_P, activations: ACT_P, contractedRights: RIGHTS, unitUsd: 0.05,
+  }) : null) as any
+  const preOn = pre("check_dnc_status"), preOff = pre("skip_trace_property")
+  check("R POSITIVE survivor (the door's allowlist check): a tool on the NAMED operation passes the preflight (persona row, check_dnc_status)", preOn?.ok === true && preOn?.op?.id === "batchdata:persona_dnc_tools", preOn?.result ?? preOn?.op?.id)
+  check("R NEGATIVE survivor: a tool another row of the SAME provider allowlists (skip_trace_property on batchdata:copilot_tools) is a PROPOSAL under the persona row — never borrowed",
+    preOff?.ok === false && preOff?.result?.status === "proposed" && preOff?.result?.proposal?.tool === "skip_trace_property" && (opById("batchdata:copilot_tools")?.mcpTools ?? []).includes("skip_trace_property"), preOff?.result)
+  const regCode = code("lib/agentic-os/connector-registry.ts"), regRaw = raw("lib/agentic-os/connector-registry.ts"), railCode = code("lib/ai-isa/property-lookup-rail.ts"), railRaw = raw("lib/ai-isa/property-lookup-rail.ts")
+  const lineOf = (src: string, n: number) => src.split("\n")[n - 1] ?? ""
+  check("R NEGATIVE operationForMcpTool is retired (absent from stripped source) and its tombstone names the survivor at file:line, which is the door's allowlist check",
+    !/\boperationForMcpTool\b/.test(regCode) && /TOMBSTONE[^\n]*`operationForMcpTool`[\s\S]{0,400}lib\/ai-isa\/property-lookup-rail\.ts:3033/.test(regRaw)
+      && /op\.chosen === "official_mcp" && !\(op\.mcpTools \?\? \[\]\)\.includes\(req\.tool\)/.test(lineOf(railRaw, 3033)))
+  // (2) verifiedFieldsOf ("verified evidence only") → survivor: decideFieldProvider step 4 (per field, partial admitted only on sample proof).
+  check("R NEGATIVE verifiedFieldsOf is retired (absent from stripped source) and its tombstone names the arbiter's per-field step at file:line and the drain that reads it",
+    !/\bverifiedFieldsOf\b/.test(railCode) && /TOMBSTONE[^\n]*`verifiedFieldsOf`[\s\S]{0,500}property-lookup-rail\.ts:2291-2296[\s\S]{0,700}property-lookup-rail\.ts:2495/.test(railRaw)
+      && /row\.evidence\.status === "unverified"/.test(lineOf(railRaw, 2291)) && /PROVIDER_FIELD_SAMPLE_PROOF/.test(lineOf(railRaw, 2293)) && /decideFieldProvider\(/.test(lineOf(railRaw, 2495)))
+  const LIEN = (rail.LIEN_STATUS_FIELDS ?? []) as string[]
+  const partialRow = (rail.PROVIDER_FIELD_CATALOG ?? []).find((r: any) => r.evidence?.status === "partial" && r.adapter !== "absent" && LIEN.includes(r.field))
+  const arb = (proof: Record<string, unknown> | undefined) => (partialRow && typeof rail.decideFieldProvider === "function" ? rail.decideFieldProvider({ field: partialRow.field, purpose: "agent_display", requestTenantId: B1, subjectTenantId: B1, budgetAllowed: true, estimatedRecords: 1, providers: [partialRow.provider], sampleProof: proof, contractedRights: { [partialRow.provider]: { embeddedSaas: "permitted", aiProcessing: "permitted", displayToTenant: "permitted" } } }) : null) as any
+  const arbNo = arb({}), arbYes = partialRow ? arb({ [partialRow.id]: { attempts: 5, usable: 3, provenOn: "2026-12-03", source: "guard fixture" } }) : null
+  const lostNo = arbNo?.candidates?.find((c: any) => c.recordId === partialRow?.id)
+  const lostYes = arbYes?.candidates?.find((c: any) => c.recordId === partialRow?.id)
+  check(`R NEGATIVE survivor (arbiter): a lien field documented only at dataset level (${partialRow?.id ?? "none"}) is NOT treated as verified without a sample test of that exact field`,
+    !!partialRow && lostNo?.verdict === "lost" && /sample test/.test(lostNo?.lostBecause ?? ""), lostNo)
+  check("R POSITIVE survivor (arbiter): the same field passes the per-field verification once a sample test of THAT field is recorded (whatever later step decides)",
+    !!lostYes && !/sample test/.test(lostYes?.lostBecause ?? ""), lostYes)
 
   // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
   section("§S surfaces — Command Center connections, constant-time webhook compares, License spelling, no network")
@@ -465,11 +497,18 @@ async function main() {
   check("S POSITIVE the connector-healing page shows provider connections: kind, state, last verified, who authorized, spend vs ceiling, health (no new page)",
     /Provider connections \(MCP vs REST, per operation\)/.test(page) && /connectionState\(o\)/.test(page) && /loadProviderHealth\(p\)/.test(page) && /Authorized by/.test(page) && /per-call ceiling/.test(page) && /Last verified/.test(page))
   check("S NEGATIVE an unreadable vendor ledger is said, never shown as $0", /spendErr \?/.test(page) && /never shown as \$0/.test(page))
-  for (const f of ["app/api/webhooks/twilio-sms-status/route.ts", "app/api/webhooks/sendgrid-events/route.ts"]) {
+  // The plain-compare finder: `given !== secret` (the webhooks' old shape) and `=== expected` / `!== expected` (the D-ID custom-LLM
+  // route's old shape, both directions). It reads stripped source, so a comment that names `===` is not a compare.
+  const plainCompare = (s: string) => /given\s*[!=]==\s*secret|[!=]==\s*expected\b|\bexpected\s*[!=]==/.test(s)
+  for (const f of ["app/api/webhooks/twilio-sms-status/route.ts", "app/api/webhooks/sendgrid-events/route.ts", "app/api/did/custom-llm/route.ts"]) {
     const s = code(f)
-    check(`S POSITIVE ${f} compares its shared secret in constant time (secretsEqual), never with !==`, /secretsEqual\(/.test(s) && !/given\s*!==\s*secret/.test(s))
+    check(`S POSITIVE ${f} compares its shared secret in constant time (secretsEqual), never with === / !==`, s.length > 200 && /secretsEqual\(/.test(s) && !plainCompare(s))
   }
-  check("S POSITIVE control: the plain-compare finder matches the base shape", /given\s*!==\s*secret/.test("if (given !== secret) return"))
+  check("S POSITIVE control: the plain-compare finder matches the base shape", /given\s*!==\s*secret/.test("if (given !== secret) return") && plainCompare("if (given !== secret) return"))
+  check("S POSITIVE control: the plain-compare finder sees the D-ID route's old `=== expected` / `!== expected` (fixture strings), and not a secretsEqual call",
+    plainCompare("return candidate === expected") && plainCompare("return header.slice(7) === expected") && plainCompare("if (k !== expected) return false") && !plainCompare("return secretsEqual(candidate, expected)"))
+  const didComment = code("app/api/did/custom-llm/route.ts")
+  check("S POSITIVE control: the D-ID route's tombstone comment naming `===` is stripped before the finder reads it (a comment is not a compare)", raw("app/api/did/custom-llm/route.ts").includes("`===`") ? !/`===`/.test(didComment) : true)
   const changed = ["lib/agentic-os/connector-registry.ts", "lib/ai-isa/property-lookup-rail.ts", "lib/external/batchdata-ai-tools.ts", "lib/external/rentcast-ai-tools.ts", "app/dashboard/superadmin/connector-healing/page.tsx"]
   const licence = changed.filter((f) => /licence/i.test(raw(f)))
   check("S NEGATIVE user-facing copy says 'License', never 'licence', in every file this lane touched", licence.length === 0 && changed.every((f) => raw(f).length > 0), licence)
