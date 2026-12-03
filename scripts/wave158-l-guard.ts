@@ -30,7 +30,8 @@ import { readFileSync, existsSync, statSync } from "node:fs"
 import { pathToFileURL } from "node:url"
 import { join } from "node:path"
 import { memSupabase, type MemClient, type Row } from "./in-memory-supabase"
-import { stripComments } from "./strip-comments"
+import { stripComments, blankStrings } from "./strip-comments"
+import { readdirSync } from "node:fs"
 
 const ROOT = process.env.W158L_ROOT || process.cwd()
 let passed = 0, failed = 0
@@ -147,6 +148,8 @@ async function main() {
     { action: "intent.movement_signal.withdraw", kind: "ledger action (158B)", file: "lib/intent/movement-signals.ts", token: '"intent.movement_signal.withdraw"', domain: "evidence_signal_scope", manager: "data_steward" },
     { action: "listing.seller_intake.edit", kind: "ledger action (158E)", file: "app/actions/listing-appointment-copilot.ts", token: '"listing.seller_intake.edit"', domain: "seller_intake_and_presell_chapters", manager: "listing_concierge" },
     { action: "task voice_revocation", kind: "task source (158G)", file: "lib/did/voice-consent.ts", token: '"voice_revocation"', domain: "cloned_voice_consent", manager: "compliance_officer" },
+    { action: "provider.<operationClass>.call (governProviderToolCall)", kind: "governed provider tool call (158D)", file: "lib/ai-isa/property-lookup-rail.ts", token: "provider.${op.operationClass}.call", domain: "provider_connection_hub", manager: "data_steward" },
+    { action: "release certification (CODE GREEN row read)", kind: "release rule (158N)", file: "scripts/release-rules.ts", token: "CODE_GREEN_EXEMPT", domain: "release_certification_reads_the_newest_owner_sheet", manager: "compliance_officer" },
     { action: "notification sponsor_conversion_seat_reconcile", kind: "notification", file: "lib/kernel/sponsor-conversion.ts", token: '"sponsor_conversion_seat_reconcile"', domain: "sponsor_cancel_self_pay_conversion", manager: "finance_manager" },
   ]
   /** The resolver: an action is ORPHANED when its domain row is missing or names no registered manager, and CONFLICTED when
@@ -182,6 +185,46 @@ async function main() {
   check("T52 POSITIVE CONTROL a non-registry manager key ('recruiting_agent') is caught", plantKey.orphans.length > 0, plantKey)
   const commentOnly = stripComments(`// emits "deal.mobility.open"\n/* "deal.mobility.open" */\nexport const x = 1\n`)
   check("T52 POSITIVE CONTROL a literal that appears only in a comment is not counted as code", !commentOnly.includes('"deal.mobility.open"'))
+  // Not yet governed (158D's open gap, integrator note 2026-12-03): listed, not asserted — a follow-up to 158D owns it.
+  console.log("    NOT YET GOVERNED: lib/ai-isa/batchdata-isa-tools.ts persona DNC / skip-trace tools — LLM-reachable without PROVIDER_OPERATIONS or governProviderToolCall (route: 158D follow-up; manager once governed: provider_connection_hub → data_steward)")
+
+  // No AI surface mints its own provider authority: rentCastMcpTools / batchDataMcpTools take an optional SECOND argument (`proof`,
+  // a guard seam that can supply registry rows and activations). No product file under app/ or lib/ may pass it.
+  const SEAMED = ["rentCastMcpTools", "batchDataMcpTools"]
+  /** Top-level argument count of every call to a seamed function in comment- and string-blanked source. */
+  function seamCalls(src: string): Array<{ fn: string; args: number; line: number }> {
+    const s = blankStrings(stripComments(src)), out: Array<{ fn: string; args: number; line: number }> = []
+    const re = new RegExp(`\\b(${SEAMED.join("|")})\\s*\\(`, "g")
+    for (let m: RegExpExecArray | null; (m = re.exec(s));) {
+      if (/function\s+$/.test(s.slice(Math.max(0, m.index - 12), m.index))) continue
+      let depth = 0, args = 0, seen = false
+      for (let i = m.index + m[0].length - 1; i < s.length; i++) {
+        const c = s[i]
+        if ("([{".includes(c)) { depth++; if (depth > 1) seen = true; continue }
+        if (")]}".includes(c)) { depth--; if (depth === 0) break; continue }
+        if (depth === 1 && c === ",") { args++; seen = false; continue }
+        if (depth === 1 && !/\s/.test(c)) seen = true
+      }
+      out.push({ fn: m[1], args: args + (seen ? 1 : 0), line: s.slice(0, m.index).split("\n").length })
+    }
+    return out
+  }
+  const walk = (dir: string, acc: string[] = []): string[] => {
+    const abs = join(ROOT, dir); if (!existsSync(abs)) return acc
+    for (const e of readdirSync(abs, { withFileTypes: true })) {
+      const rel = `${dir}/${e.name}`
+      if (e.isDirectory()) { if (e.name !== "node_modules" && !e.name.startsWith(".")) walk(rel, acc) }
+      else if (/\.(ts|tsx)$/.test(e.name)) acc.push(rel)
+    }
+    return acc
+  }
+  const seamFiles = [...walk("app"), ...walk("lib")].filter((f) => SEAMED.some((fn) => raw(f).includes(fn)))
+  const allCalls = seamFiles.flatMap((f) => seamCalls(raw(f)).map((c) => ({ ...c, file: f })))
+  const twoArg = allCalls.filter((c) => c.args > 1)
+  check(`T52 NEGATIVE no product file passes the proof seam to rentCastMcpTools / batchDataMcpTools (${allCalls.length} calls in ${seamFiles.length} files)`, allCalls.length > 0 && twoArg.length === 0, twoArg)
+  const planted = seamCalls("const t = await rentCastMcpTools({ brokerageId, userId }, { rows: [], activations: [] })\nconst u = await batchDataMcpTools({ a: f(1, 2), b: [3, 4] })\n// rentCastMcpTools(ctx, proof)\n")
+  check("T52 POSITIVE CONTROL a planted two-argument call is caught; nested commas and a commented call are not counted", planted.length === 2 && planted[0].args === 2 && planted[1].args === 1, planted)
+
   // owed TABLE_MANAGER rows — integrator-owned; when they land they must agree with the domain's manager
   for (const [t, m] of [["deal_mobility_cases", "deal_coordinator"], ["seller_intakes", "listing_concierge"]] as const) {
     if (TABLE_MANAGER[t] === undefined) console.log(`    OWED (integrator): TABLE_MANAGER.${t} → ${m}`)
