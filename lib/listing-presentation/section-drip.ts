@@ -89,6 +89,23 @@ export interface PlanInput {
   /** WAVE 158 (158E): the seller-prep plan built on the seller's own answers (lib/cma/seller-upgrades.ts sellerPrepRecommendations),
    *  merged into the `cma` (seller-prep) touch. Every string is run through the price redactor. */
   sellerPrep?: { basis: string; items: Array<{ title: string; why: string; basis: string }> } | null
+  /** WAVE 158 (158E, T11): did the agent RECORD the short-notice acknowledgement for this booking (lead_time_policy.short_notice)?
+   *  false → a runway too short for the full programme gets NO compressed substitute yet: every touch waits, said on the row, until
+   *  the acknowledgement exists. undefined → not asked (a caller with no booking record). */
+  shortNoticeAcknowledged?: boolean
+}
+
+/** WAVE 158 (158E, T11): the plan state a touch waits in until the agent acknowledges a short-notice booking (§6: one spelling). */
+export const AWAITING_SHORT_NOTICE_ACK = "awaiting_short_notice_acknowledgement"
+
+/** WAVE 158 (158E, T11) — PURE: did the booking's door record the agent's short-notice acknowledgement? A standard booking needs
+ *  none (true); a short-notice stamp with short_notice.acknowledged_by_user_id is acknowledged; anything else is not (false). */
+export function shortNoticeAcknowledgedFromPolicy(leadTimePolicy: unknown): boolean {
+  if (!leadTimePolicy || typeof leadTimePolicy !== "object") return false
+  const p = leadTimePolicy as Record<string, unknown>
+  if (p.mode === "standard" && p.full_programme_available === true) return true
+  const sn = p.short_notice
+  return !!sn && typeof sn === "object" && typeof (sn as Record<string, unknown>).acknowledged_by_user_id === "string" && !!(sn as Record<string, unknown>).acknowledged_by_user_id
 }
 
 export interface PlannedSection {
@@ -193,8 +210,10 @@ export function planPresentationSections(input: PlanInput): PlannedSection[] {
   // The withheld rows carry the moment they would have been needed by — the meeting's buffer edge (or now, if passed).
   const withheldAt = Number.isFinite(apptMs) ? Math.max(now.getTime(), apptMs - bufferMs) : now.getTime()
 
+  // T11: a compressed substitute only after the agent's recorded acknowledgement.
+  const awaitingAck = runway.mode === "condensed" && input.shortNoticeAcknowledged === false
   return sections.map((s, i) => {
-    const slot = runway.scheduledKeys.indexOf(s.key)
+    const slot = awaitingAck ? -1 : runway.scheduledKeys.indexOf(s.key)
     const scheduled = slot >= 0
     const at = !scheduled
       ? withheldAt
@@ -218,7 +237,9 @@ export function planPresentationSections(input: PlanInput): PlannedSection[] {
           ...merged,
           plan: scheduled
             ? { state: "scheduled", programme: runway.mode, runway_hours: runway.runwayHours }
-            : { state: "not_in_runway", programme: runway.mode, runway_hours: runway.runwayHours, reason: runway.mode === "appointment_passed" ? "the appointment has already passed" : `only ${runway.capacity} touch(es) fit the ${runway.runwayHours}h before the meeting` },
+            : awaitingAck
+              ? { state: AWAITING_SHORT_NOTICE_ACK, programme: runway.mode, runway_hours: runway.runwayHours, reason: "a short-notice booking gets a compressed series only after the agent records the short-notice acknowledgement" }
+              : { state: "not_in_runway", programme: runway.mode, runway_hours: runway.runwayHours, reason: runway.mode === "appointment_passed" ? "the appointment has already passed" : `only ${runway.capacity} touch(es) fit the ${runway.runwayHours}h before the meeting` },
         }
       : merged
     return {
@@ -271,7 +292,7 @@ export async function replanOutstandingSections(
   const supabase = client ?? createServiceClient()
   const now = opts.now ?? new Date()
   const { data: pres, error: presErr } = await supabase
-    .from("listing_presentations").select("id, brokerage_id, contact_id").eq("id", presentationId).maybeSingle()
+    .from("listing_presentations").select("id, brokerage_id, contact_id, appointment_id").eq("id", presentationId).maybeSingle()
   if (presErr) return { ok: false, replanned: 0, preserved: 0, withheld: 0, runway: null, error: presErr.message }
   if (!pres?.brokerage_id) return { ok: false, replanned: 0, preserved: 0, withheld: 0, runway: null, error: "presentation not found" }
 
@@ -296,7 +317,9 @@ export async function replanOutstandingSections(
     return { key: r.section_key, title: r.title ?? r.section_key, body }
   })
   const runway = describeSectionRunway({ appointmentAt, now, sections: specs })
-  const planned = planPresentationSections({ presentationId, brokerageId: pres.brokerage_id, contactId: pres.contact_id ?? null, appointmentAt, now, sections: specs })
+  // WAVE 158 (158E, T11): a reschedule onto a short runway is compressed only under the agent's recorded acknowledgement.
+  const shortNoticeAcknowledged = await readShortNoticeAcknowledged(supabase, pres.brokerage_id, (pres as { appointment_id?: string | null }).appointment_id ?? null)
+  const planned = planPresentationSections({ presentationId, brokerageId: pres.brokerage_id, contactId: pres.contact_id ?? null, appointmentAt, now, sections: specs, shortNoticeAcknowledged })
 
   let replanned = 0
   let withheld = 0
@@ -314,6 +337,15 @@ export async function replanOutstandingSections(
     if (Array.isArray(upd) && upd.length === 1) { replanned++; if (p.status === "pending") withheld++ }
   }
   return { ok: true, replanned, preserved, withheld, runway }
+}
+
+/** WAVE 158 (158E, T11): read the booking's recorded short-notice acknowledgement (calendar_events.metadata.lead_time_policy).
+ *  No booking on the presentation → undefined (not asked). A refused read → false (fail closed: no compressed substitute). */
+async function readShortNoticeAcknowledged(supabase: ReturnType<typeof createServiceClient>, brokerageId: string, appointmentId: string | null): Promise<boolean | undefined> {
+  if (!appointmentId) return undefined
+  const { data, error } = await supabase.from("calendar_events").select("id, metadata").eq("id", appointmentId).eq("brokerage_id", brokerageId).maybeSingle()
+  if (error) { console.error(`[section-drip] short-notice acknowledgement unreadable for booking ${appointmentId}: ${error.message} — no compressed series`); return false }
+  return shortNoticeAcknowledgedFromPolicy((data as { metadata?: Record<string, unknown> | null } | null)?.metadata?.lead_time_policy)
 }
 
 export interface WithdrawResult { ok: boolean; withdrawn: number; preserved: number; error?: string }
@@ -712,7 +744,7 @@ export async function materializePresentationSections(
 
   const { data: presRow, error } = await supabase
     .from("listing_presentations")
-    .select("id, brokerage_id, contact_id, appointment_at, cma_narrative, cma_low_value, cma_mid_value, cma_high_value, slide_deck")
+    .select("id, brokerage_id, contact_id, appointment_at, appointment_id, cma_narrative, cma_low_value, cma_mid_value, cma_high_value, slide_deck")
     .eq("id", presentationId)
     .maybeSingle()
   if (error || !presRow) return { ok: false, inserted: 0, error: error?.message ?? "presentation not found" }
@@ -740,8 +772,10 @@ export async function materializePresentationSections(
     for (const u of facts.unreadable) console.error(`[section-drip] seller facts for ${presentationId} unreadable: ${u}`)
     sellerPrep = sellerPrepRecommendations(facts)
   }
+  const shortNoticeAcknowledged = await readShortNoticeAcknowledged(supabase, brokerageId, (presRow as { appointment_id?: string | null }).appointment_id ?? null)
   const planned = planPresentationSections({
     sellerPrep,
+    shortNoticeAcknowledged,
     presentationId,
     brokerageId,
     contactId:       pres.contact_id ?? null,
@@ -1154,7 +1188,7 @@ export async function deliverDueSections(
   const { loadPresellPolicy } = await import("./presell-policy")
   const policyByBrokerage = new Map<string, Awaited<ReturnType<typeof loadPresellPolicy>>["policy"]>()
   const stopByPresentation = new Map<string, PresellStop>()
-  const reviewedByPresentation = new Map<string, Set<string>>()
+  const reviewedByPresentation = new Map<string, Map<string, string | null>>()
   const entitlementByBrokerage = new Map<string, { allowed: boolean; reason: string }>()
 
   for (const s of rows) {
@@ -1328,6 +1362,9 @@ export async function deliverDueSections(
               alternate:      outcome.ok ? video.decision.alternate : null,
               artifact_state: video.decision.artifactState,
               reason:         video.decision.reason,
+              // WAVE 158 (158E): THE RECEIPT — the exact URL that rode the touch, and that the resolver verified it playable.
+              url:               outcome.ok && reel.state === "ready" ? reel.videoUrl : null,
+              verified_playable: outcome.ok && reel.state === "ready",
             } : null,
           },
         },
@@ -1454,24 +1491,73 @@ async function readPresellStop(supabase: ReturnType<typeof createServiceClient>,
     if (r.dnc_status === true) return { kind: "stop", reason: "contact_do_not_contact", withdrawn: false }
   }
   if (appointmentId) {
-    const { data: b, error } = await supabase.from("calendar_events").select("id, status, metadata").eq("id", appointmentId).eq("brokerage_id", s.brokerage_id).maybeSingle()
+    const { data: b, error } = await supabase.from("calendar_events").select("id, status, metadata, entity_type, entity_id").eq("id", appointmentId).eq("brokerage_id", s.brokerage_id).maybeSingle()
     if (error) return { kind: "unreadable", reason: `appointment unreadable: ${error.message}` }
-    const ev = b as { status?: string | null; metadata?: Record<string, unknown> | null } | null
+    const ev = b as { status?: string | null; metadata?: Record<string, unknown> | null; entity_type?: string | null; entity_id?: string | null } | null
     if (!ev || ev.status === "cancelled" || (ev.metadata ?? {}).cancelled === true) return { kind: "stop", reason: "appointment_cancelled", withdrawn: false }
+    // WAVE 158 (158E, T12) — THE MEETING ALREADY DECIDED SOMETHING: a recorded outcome (signed, chose another agent, not selling,
+    // needs more time …) means the meeting this pre-meeting series exists for has happened. Nothing more of it is sent.
+    const outcome = presellMeetingOutcome(ev.metadata)
+    if (outcome) return { kind: "stop", reason: outcome === "listing_agreement_signed" ? "listing_agreement_signed" : outcome === "chose_another_agent" || outcome === "not_selling" ? "seller_declined" : "meeting_already_held", withdrawn: false }
+    // THE LISTING MOVED ON: signed, live, closed or cancelled. The listing is the booking's entity, else metadata.listing_id, else
+    // the listing whose appointment_event_id is this booking. A refused read sends nothing (fail closed).
+    let listingId = ev.entity_type === "listing" && ev.entity_id ? ev.entity_id : typeof ev.metadata?.listing_id === "string" ? (ev.metadata.listing_id as string) : null
+    let status: string | null = null
+    if (listingId) {
+      const { data: l, error: lErr } = await supabase.from("listings").select("id, status").eq("id", listingId).eq("brokerage_id", s.brokerage_id).maybeSingle()
+      if (lErr) return { kind: "unreadable", reason: `listing unreadable: ${lErr.message}` }
+      status = (l as { status?: string | null } | null)?.status ?? null
+    } else {
+      const { data: ls, error: lErr } = await supabase.from("listings").select("id, status").eq("appointment_event_id", appointmentId).eq("brokerage_id", s.brokerage_id).limit(1)
+      if (lErr) return { kind: "unreadable", reason: `listing unreadable: ${lErr.message}` }
+      const l = ((ls ?? []) as Array<{ id: string; status?: string | null }>)[0]
+      if (l) { listingId = l.id; status = l.status ?? null }
+    }
+    const listingStop = presellListingStop(status)
+    if (listingStop) return { kind: "stop", reason: listingStop, withdrawn: false }
   }
   return { kind: "go" }
 }
 
+/** WAVE 158 (158E): the meeting decision recorded on the booking (calendar_events.metadata.meeting_outcome), or null. */
+export function presellMeetingOutcome(metadata: Record<string, unknown> | null | undefined): string | null {
+  const m = (metadata ?? {}).meeting_outcome
+  if (typeof m === "string" && m.trim()) return m.trim()
+  if (m && typeof m === "object" && typeof (m as Record<string, unknown>).decision === "string") return String((m as Record<string, unknown>).decision)
+  return null
+}
+
+/** WAVE 158 (158E, T12): why a listing's status ends the pre-meeting series, or null while it is still pre-agreement (draft / no
+ *  listing yet). listing_signed → signed; active, coming_soon, pending → already marketed; sold, cancelled, withdrawn, expired,
+ *  off_market → closed or cancelled. An unknown status stops too (fail closed — a status this drip does not know is not "go"). */
+export function presellListingStop(status: string | null | undefined): string | null {
+  if (status === null || status === undefined || status === "draft") return null
+  if (status === "listing_signed") return "listing_agreement_signed"
+  if (status === "active" || status === "coming_soon" || status === "pending") return "listing_already_live"
+  if (status === "sold" || status === "cancelled" || status === "withdrawn" || status === "expired" || status === "off_market") return "listing_closed_or_cancelled"
+  return `listing_status_unknown:${status}`
+}
+
 /** The Remotion renders a PERSON was shown when releasing the programme (action_input.video_renders) — a likeness card in it is released. */
-async function readReviewedLikenessRenders(supabase: ReturnType<typeof createServiceClient>, s: DueSectionRow): Promise<Set<string>> {
+async function readReviewedLikenessRenders(supabase: ReturnType<typeof createServiceClient>, s: DueSectionRow): Promise<Map<string, string | null>> {
   const { data, error } = await supabase.from("marketing_agent_actions").select("action_input, approved_by, result")
     .eq("brokerage_id", s.brokerage_id).eq("action_type", "approve_prelisting_delivery").contains("action_input", { presentation_id: s.presentation_id }).eq("status", "succeeded").limit(1)
-  if (error) { console.error(`[section-drip] release review unreadable for ${s.presentation_id}: ${error.message} — no likeness render counts as reviewed`); return new Set() }
+  if (error) { console.error(`[section-drip] release review unreadable for ${s.presentation_id}: ${error.message} — no likeness render counts as reviewed`); return new Map() }
   const row = ((data ?? []) as Array<{ action_input: Record<string, unknown> | null; approved_by: string | null; result: Record<string, unknown> | null }>)[0]
   // Released by the recorded autonomous mode → nobody was SHOWN anything; only a person's release counts as a review.
-  if (!row || !row.approved_by) return new Set()
-  const vids = Array.isArray(row.action_input?.video_renders) ? (row.action_input!.video_renders as Array<{ render_id?: string | null }>) : []
-  return new Set(vids.map((v) => v.render_id).filter((x): x is string => typeof x === "string"))
+  if (!row || !row.approved_by) return new Map()
+  // WAVE 158 (158E): the review binds the EXACT revision the person was shown — render id AND the output URL it played then.
+  const vids = Array.isArray(row.action_input?.video_renders) ? (row.action_input!.video_renders as Array<{ render_id?: string | null; output_url?: string | null }>) : []
+  return new Map(vids.filter((v) => typeof v.render_id === "string").map((v) => [v.render_id as string, typeof v.output_url === "string" ? v.output_url : null] as const))
+}
+
+/** WAVE 158 (158E): the agent's voice consent read AT SEND through the ONE gate (lib/did/voice-consent.ts). No voice id → missing. */
+async function consentAtSendFor(supabase: ReturnType<typeof createServiceClient>, voiceId: string | null): Promise<"live" | "revoked" | "missing" | "unreadable"> {
+  if (!voiceId) return "missing"
+  try {
+    const { readVoiceConsent } = await import("@/lib/did/voice-consent")
+    return (await readVoiceConsent(supabase as never, voiceId)).state
+  } catch { return "unreadable" }
 }
 
 interface TouchVideoRecord { decision: import("./presell-policy").TouchVideoDecision; source: string | null }
@@ -1497,7 +1583,7 @@ async function chooseTouchVideo(
   s: DueSectionRow,
   ctx: PresentationContext | null,
   policy: import("./presell-policy").PresellPolicy,
-  reviewedRenders: Set<string>,
+  reviewedRenders: Map<string, string | null>,
   t: { now: Date; appointmentAt: string | null },
 ): Promise<{ reel: SectionReel; decision: import("./presell-policy").TouchVideoDecision }> {
   const P = await import("./presell-policy")
@@ -1506,15 +1592,18 @@ async function chooseTouchVideo(
   const chapterId = readChapterVideoLink(s.body)?.ai_video_project_id ?? null
 
   if (chapterId) {
-    const { data: v, error } = await supabase.from("ai_video_projects").select("id, brokerage_id, agent_id, approval_status, video_provider, provider_avatar_id, provider_voice_id").eq("id", chapterId).maybeSingle()
-    const row = v as { brokerage_id?: string | null; agent_id?: string | null; approval_status?: string | null; video_provider?: string | null; provider_avatar_id?: string | null; provider_voice_id?: string | null } | null
+    const { data: v, error } = await supabase.from("ai_video_projects").select("id, brokerage_id, agent_id, approval_status, approved_at, completed_at, video_provider, provider_avatar_id, provider_voice_id").eq("id", chapterId).maybeSingle()
+    const row = v as { brokerage_id?: string | null; agent_id?: string | null; approval_status?: string | null; approved_at?: string | null; completed_at?: string | null; video_provider?: string | null; provider_avatar_id?: string | null; provider_voice_id?: string | null } | null
     if (error || !row) evals.push({ kind: "chapter", state: "none", releasable: false, reason: `the chapter video is unreadable (${error?.message ?? "no row"})`, artifactState: "failed", reel: { state: "none", reason: "unreadable" }, likenessRef: null })
     else if (row.brokerage_id !== s.brokerage_id || (ctx?.agentId && row.agent_id && row.agent_id !== ctx.agentId)) {
       evals.push({ kind: "chapter", state: "none", releasable: false, reason: "the chapter video belongs to another agent or tenant — it is never sent", artifactState: "wrong_attribution", reel: { state: "none", reason: "wrong attribution" }, likenessRef: null })
     } else {
       const reel = await resolvePlayableVideo({ videoProjectId: chapterId }, supabase)
       const likeness = P.artifactCarriesLikeness({ source: "ai_video_project", videoProvider: row.video_provider, providerAvatarId: row.provider_avatar_id, providerVoiceId: row.provider_voice_id })
-      const verdict = P.decideArtifactRelease({ likeness, approvalStatus: row.approval_status, policy })
+      // WAVE 158 (158E): the approval binds the revision it saw — a render that completed AFTER the approval is a new revision.
+      const revisionCurrent = !(row.approved_at && row.completed_at && Date.parse(row.completed_at) > Date.parse(row.approved_at))
+      const consentAtSend = likeness && policy.likeness === "autonomous_with_consent" ? await consentAtSendFor(supabase, row.provider_voice_id ?? null) : null
+      const verdict = P.decideArtifactRelease({ likeness, approvalStatus: row.approval_status, revisionCurrent, consentAtSend, reviewPending: reel.state === "ready" && reel.reviewPending === true, policy })
       evals.push({
         kind: "chapter", state: reel.state, releasable: reel.state === "ready" && verdict.approved,
         reason: reel.state === "none" ? `the chapter video is not playable (${reel.reason})` : verdict.approved ? verdict.reason : verdict.reason,
@@ -1532,7 +1621,12 @@ async function chooseTouchVideo(
     } else {
       const reel = await resolvePlayableVideo({ renderId: s.render_id }, supabase)
       const likeness = P.artifactCarriesLikeness({ source: "remotion_render", usedDidAvatar: row.used_did_avatar, usedVoiceover: row.used_voiceover, voiceoverUrl: typeof row.input_props?.voiceoverUrl === "string" ? (row.input_props.voiceoverUrl as string) : null })
-      const verdict = P.decideArtifactRelease({ likeness, reviewedInRelease: reviewedRenders.has(s.render_id), policy })
+      // WAVE 158 (158E): reviewed means THIS revision — the output URL the person was shown is the one that would be sent.
+      const reviewedUrl = reviewedRenders.get(s.render_id)
+      const revisionCurrent = typeof reviewedUrl === "string" && reel.state === "ready" ? reviewedUrl === reel.videoUrl : undefined
+      const voiceId = typeof row.input_props?.narrationVoiceId === "string" ? (row.input_props.narrationVoiceId as string) : null
+      const consentAtSend = likeness && policy.likeness === "autonomous_with_consent" ? await consentAtSendFor(supabase, voiceId) : null
+      const verdict = P.decideArtifactRelease({ likeness, reviewedInRelease: reviewedRenders.has(s.render_id), revisionCurrent, consentAtSend, reviewPending: reel.state === "ready" && reel.reviewPending === true, policy })
       evals.push({ kind: "card", state: reel.state, releasable: reel.state === "ready" && verdict.approved, reason: reel.state === "none" ? `the section card is not playable (${reel.reason})` : verdict.reason, artifactState: reel.state === "none" ? "failed" : !verdict.approved ? "held_for_approval" : "ready", reel, likenessRef: null })
     }
   }

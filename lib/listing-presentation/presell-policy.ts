@@ -108,6 +108,14 @@ export interface ArtifactReleaseInput {
   approvalStatus?: string | null
   /** A Remotion likeness render a person was SHOWN in the released base-programme review (action_input.video_renders). */
   reviewedInRelease?: boolean
+  /** WAVE 158 (158E): false when the approval / review was of an EARLIER revision (the video was re-rendered after it was approved,
+   *  or the reviewed output URL is not the one that would be sent). An approval binds the exact rendered revision a person saw. */
+  revisionCurrent?: boolean
+  /** WAVE 158 (158E): the agent's voice consent read AT SEND (lib/did/voice-consent.ts readVoiceConsent). The tenant's autonomous
+   *  likeness mode releases only while it is `live`; null/undefined means nobody checked, which is not consent (fail closed). */
+  consentAtSend?: "live" | "revoked" | "missing" | "unreadable" | null
+  /** WAVE 158 (158E): the script postcheck came back needs_review. Nobody has seen a tenant-policy likeness, so a flagged one waits for a person. */
+  reviewPending?: boolean
   policy: PresellPolicy
 }
 
@@ -115,9 +123,15 @@ export interface ArtifactReleaseInput {
 export function decideArtifactRelease(i: ArtifactReleaseInput): { approved: boolean; by: "not_likeness" | "human" | "tenant_policy" | null; reason: string } {
   if (!i.likeness) return { approved: true, by: "not_likeness", reason: "a branded card with no cloned face or voice rides the released base programme" }
   if (i.approvalStatus === "rejected") return { approved: false, by: null, reason: "a person rejected this likeness video — it is never sent" }
-  if (i.approvalStatus === "approved" || i.approvalStatus === "published") return { approved: true, by: "human", reason: "a person approved this likeness video" }
-  if (i.reviewedInRelease) return { approved: true, by: "human", reason: "a person reviewed this likeness render when releasing the programme" }
-  if (i.policy.likeness === "autonomous_with_consent") return { approved: true, by: "tenant_policy", reason: "the tenant's recorded mode releases likeness under the agent's recorded voice consent (checked at render)" }
+  const stale = i.revisionCurrent === false
+  if ((i.approvalStatus === "approved" || i.approvalStatus === "published") && !stale) return { approved: true, by: "human", reason: "a person approved this exact rendered revision of the likeness video" }
+  if (i.reviewedInRelease && !stale) return { approved: true, by: "human", reason: "a person reviewed this exact likeness render when releasing the programme" }
+  if (i.policy.likeness === "autonomous_with_consent") {
+    if (i.consentAtSend !== "live") return { approved: false, by: null, reason: `the tenant's autonomous mode releases likeness only under the agent's live voice consent, and at send it is ${i.consentAtSend ?? "unchecked"}` }
+    if (i.reviewPending) return { approved: false, by: null, reason: "the likeness video's script check asked for review and nobody has seen it — a person releases it" }
+    return { approved: true, by: "tenant_policy", reason: "the tenant's recorded mode releases likeness under the agent's voice consent, read live at send" }
+  }
+  if (stale) return { approved: false, by: null, reason: "the likeness video was re-rendered after a person approved it — the approval was of an earlier revision, so a person releases this one" }
   return { approved: false, by: null, reason: "the tenant's recorded mode needs a person to release a video with the agent's cloned face or voice, and none has yet" }
 }
 
