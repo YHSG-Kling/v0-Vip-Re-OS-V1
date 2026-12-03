@@ -538,6 +538,59 @@ async function sectionT23Ship() {
   check("T23 NEGATIVE · TENANT: brokerage B2 with the same appointment id orders its OWN box under its own key, claims from ITS record ('ordered, not shipped') and never reads B1's receipt, order or expense", fxB2.calls.length === 1 && fxB2.calls[0].idempotencyKey === `prelisting_box_kit:${B2}:${EV1}` && t.claim.state === "ordered_not_shipped" && !JSON.stringify(t).includes("1Z-FIXTURE-1") && t.shipment.orderId !== r1.shipment.orderId && shipRows(m, B2).length === 1 && expenses(m, B2).length === 1 && expenses(m, B1).length === 1, { t: t?.claim, key: fxB2.calls[0]?.idempotencyKey })
 }
 
+// ═══ 158H-3 — content truth on the printed pages (each item: one positive, one negative, read back from the PDF bytes) ═══
+async function sectionContentTruth() {
+  section("158H-3 · CONTENT TRUTH — one days-on-market fact, one line per roof, 'What you told us' on the deck, a zero said plainly, US spelling")
+  const kit = await load("lib/listing-presentation/meeting-kit.ts")
+  const BRIT = /\b(centred|centre|colour(s|ed)?|neighbour(hood)?s?|favour(ite|able|s)?|licence|metres?|analysed?|organis\w*|personalis\w*|behaviour)\b/
+  const textOf = async (m: MemClient, piece: string) => flat((await piecePages(m, piece)).join("\n"))
+  const setPlanDom = (m: MemClient, d: number) => { const p = m.tables.listing_presentations[0]; p.slide_deck = (p.slide_deck as any[]).map((s) => (s.layout === "marketing" ? { ...s, content: { ...s.content, predictedDom: d } } : s)) }
+
+  // ── 1. ONE DAYS-ON-MARKET FACT ──
+  const m = world({ answers: RICH, yearBuilt: 2004 }); const a: any = await assemble(kit, m)
+  const deckT = await textOf(m, "presentation_deck"), bookT = await textOf(m, "leave_behind_booklet"), planT = await textOf(m, "marketing_plan")
+  check("DOM POSITIVE · the deck prints the snapshot's RECORDED figure with its source (a middle of 21 days, 3 recorded sales) and labels its stored 24 a 'Planning assumption'; the booklet and the plan print the same recorded 21 — the two labels differ",
+    a.ok && /Recorded sales near you: a middle of 21 days on the market \(the middle of 3 recorded sales, analysis dated February 28, 2027\)/.test(deckT) && /Planning assumption: 24 days on market — a figure set for planning, not a recorded sale/.test(deckT) && /middle of 21 days/.test(planT) && /21 days on the market/.test(bookT) && !/Days on market used for planning/.test(deckT) && "Planning assumption" !== "Recorded sales near you",
+    deckT.slice(Math.max(0, deckT.indexOf("Days on market")), deckT.indexOf("Days on market") + 500))
+  check("DOM NEGATIVE · a deck whose stored figure (24) disagrees with the snapshot (21) does NOT print it silently — the slide says the two differ", /The planning assumption \(24 days\) differs from the recorded middle \(21 days\)/.test(deckT), deckT.slice(Math.max(0, deckT.indexOf("Days on market")), deckT.indexOf("Days on market") + 500))
+  const mSame = world({ answers: RICH, yearBuilt: 2004 }); setPlanDom(mSame, 21); await assemble(kit, mSame, ["presentation_deck"])
+  const deckSame = await textOf(mSame, "presentation_deck")
+  check("DOM NEGATIVE control · when the stored planning figure EQUALS the recorded middle (21 = 21), no disagreement is announced, and both labelled lines still print", /Planning assumption: 21 days/.test(deckSame) && /Recorded sales near you: a middle of 21 days/.test(deckSame) && !/differs from the recorded middle/.test(deckSame), deckSame.slice(Math.max(0, deckSame.indexOf("Days on market")), deckSame.indexOf("Days on market") + 400))
+
+  // ── 2. ONE LINE PER PIECE OF WORK ──
+  const story = (t: string) => t.slice(t.indexOf("Your home's story", t.indexOf("CHAPTER 2")), t.indexOf("CHAPTER 3"))
+  const s1 = story(bookT)
+  check("ROOF POSITIVE · the 2021 roof prints ONCE — the specific line 'New roof, June 2021' with its attribution (the seller, the door, the date) — and no 'Roof put on about 2021'", (s1.match(/roof/gi) ?? []).length === 1 && /New roof, June 2021 \(the seller, when booking online, February 27, 2027; not independently verified/.test(s1) && !/Roof put on about 2021/.test(s1), s1)
+  const m2 = world({ answers: { ...RICH, roof_year: ans(2004) }, yearBuilt: 2004 }); await assemble(kit, m2, ["leave_behind_booklet"])
+  const s2 = story(await textOf(m2, "leave_behind_booklet"))
+  check("ROOF NEGATIVE · two DIFFERENT jobs stay two lines: a roof update in 2021 and a roof-year answer of 2004 both print, and the 2021 roof and the 2023 kitchen remodel both print (no merge on a bare keyword)", /New roof, June 2021/.test(s2) && /Roof put on about 2004/.test(s2) && /Kitchen remodel, March 2023/.test(s1) && /New roof, June 2021/.test(s1), { s2, s1 })
+
+  // ── 3. "WHAT YOU TOLD US" ON THE DECK ──
+  const deckPages = await piecePages(m, "presentation_deck")
+  check("TOLD-US POSITIVE · the deck's page 2 is 'What you told us': the seller's own words, attributed (who, which door, when)", /^What you told us/.test(flat(deckPages[1] ?? "")) && /“Be settled near my daughter in Tampa before August”/.test(deckPages[1] ?? "") && /told by the seller, when booking online, February 27, 2027/.test(flat(deckPages[1] ?? "")), (deckPages[1] ?? "").slice(0, 400))
+  const mFH = world({ answers: FH, yearBuilt: 2004 }); await assemble(kit, mFH, ["presentation_deck"])
+  const fhDeck = await piecePages(mFH, "presentation_deck")
+  check("TOLD-US NEGATIVE · on the deck's told-us page, the seller's screened words stay withheld (no 'Christian', 'no kids', 'young couple') while the unscreened answers print", /^What you told us/.test(flat(fhDeck[1] ?? "")) && !/Christian|no kids|young couple|no children/i.test(fhDeck.join("\n")) && /showings with our two dogs/.test(fhDeck[1] ?? ""), (fhDeck[1] ?? "").slice(0, 400))
+
+  // ── 4. A ZERO IS SAID, NOT COMPARED ──
+  check("ACTIVE POSITIVE · no listing on file prints as a plain, dated sentence — never '0 comparable homes for sale'", /No competing listing is on file in this analysis \(dated February 28, 2027\)/.test(bookT) && !/\b0 comparable homes? for sale/.test(bookT), bookT.slice(bookT.indexOf("Your market in numbers"), bookT.indexOf("Your market in numbers") + 500))
+  const m4 = world({ answers: RICH, yearBuilt: 2004 })
+  m4.tables.cma_comparables.push(comp(u("5", 8), "3 Pine Road", 0, "2027-02-20", { status: "active", sale_price: null, list_price: 439000, adjusted_price: null, sale_date: null }), comp(u("5", 9), "9 Elm Way", 0, "2027-02-21", { status: "active", sale_price: null, list_price: 447000, adjusted_price: null, sale_date: null }))
+  await assemble(kit, m4, ["leave_behind_booklet"])
+  const b4 = await textOf(m4, "leave_behind_booklet")
+  check("ACTIVE NEGATIVE control · with 2 listings on file the count prints as before ('2 comparable homes for sale right now — the homes buyers will compare with yours') and the zero sentence does not", /2 comparable homes for sale right now — the homes buyers will compare with yours/.test(b4) && !/No competing listing is on file/.test(b4), b4.slice(b4.indexOf("Your market in numbers"), b4.indexOf("Your market in numbers") + 500))
+
+  // ── 5. US SPELLING ──
+  const cmaT = await textOf(m, "cma_report")
+  check("SPELLING POSITIVE · the CMA prints the stored narrative's 'centred' as 'centered', and the STORED value is untouched", /range centered near the target/.test(cmaT) && /centred/.test(String(m.tables.listing_presentations[0].cma_narrative)), cmaT.slice(cmaT.indexOf("Price range"), cmaT.indexOf("Price range") + 300))
+  const six = [deckT, cmaT, await textOf(m, "net_sheet"), planT, await textOf(m, "listing_intake"), bookT]
+  const brit = six.map((t) => t.match(BRIT)?.[0] ?? null)
+  const m5 = world({ answers: RICH, yearBuilt: 2004 }); m5.tables.listing_presentations[0].cma_narrative = "Buyers near Centre Street favour a range centred on recent sales."
+  await assemble(kit, m5, ["cma_report"]); const c5 = await textOf(m5, "cma_report")
+  check("SPELLING NEGATIVE · none of the six printed pieces carries a British spelling, and a proper noun ('Centre Street') is NOT rewritten while 'favour' / 'centred' are", six.every((t) => t.length > 0) && brit.every((x) => x === null) && /Buyers near Centre Street favor a range centered on recent sales/.test(c5), { brit, c5: c5.slice(c5.indexOf("Buyers"), c5.indexOf("Buyers") + 120) })
+  check("SPELLING control · the same finder sees 'centred' and 'colour'", BRIT.test("a range centred") && BRIT.test("the colour"))
+}
+
 // ═══ T24 — Xara absent ═════════════════════════════════════════════════════════════════════════════════════════════════
 function walk(dir: string, out: string[] = []): string[] {
   const abs = join(ROOT, dir)
@@ -642,7 +695,7 @@ async function sectionMeetingReel() {
 
 async function main() {
   console.log(`WAVE 158H — the meeting kit about THIS seller, the box kit, the stored letter, Xara dormant (root: ${ROOT === process.cwd() ? "worktree" : ROOT})`)
-  for (const [name, fn] of [["T58", sectionT58], ["KIT", sectionKit], ["T21/T07/T22", sectionAnswers], ["T18", sectionT18], ["CONSISTENCY", sectionConsistency], ["PRINT", sectionPrint], ["FAIR HOUSING", sectionFairHousing], ["T23", sectionT23], ["T23 END TO END", sectionT23Ship], ["T24", sectionT24], ["#5", sectionMail], ["MEETING REEL", sectionMeetingReel]] as const) {
+  for (const [name, fn] of [["T58", sectionT58], ["KIT", sectionKit], ["T21/T07/T22", sectionAnswers], ["T18", sectionT18], ["CONSISTENCY", sectionConsistency], ["PRINT", sectionPrint], ["FAIR HOUSING", sectionFairHousing], ["T23", sectionT23], ["T23 END TO END", sectionT23Ship], ["158H-3 CONTENT TRUTH", sectionContentTruth], ["T24", sectionT24], ["#5", sectionMail], ["MEETING REEL", sectionMeetingReel]] as const) {
     try { await fn() } catch (e) { check(`§${name} could not run: ${(e as Error)?.message ?? e}`, false) }
   }
   console.log(`\n${passed} passed, ${failed} failed`)
