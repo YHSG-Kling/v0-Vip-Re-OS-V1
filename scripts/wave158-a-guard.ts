@@ -147,7 +147,7 @@ function world(): MemClient {
     referrals: [], signature_requests: [],
     transaction_documents: [{ id: id("7", 2), brokerage_id: BA, transaction_id: D1, name: "Purchase contract (executed)" }],
     transaction_title_escrow: [{ id: id("7", 3), brokerage_id: BA, transaction_id: D1, company_name: "First Title" }],
-    listing_agreements: [], buyer_broker_agreements: [], sponsor_conversion_offers: [], brokerage_transfer_requests: [],
+    listing_agreements: [], buyer_broker_agreements: [], sponsor_conversion_offers: [], brokerage_transfer_requests: [], user_invitations: [],
     closing_disclosure_agreement: [{ id: id("7", 4), brokerage_id: BA, transaction_id: D1, agent_id: AG1, status: "submitted" }],
     tasks: [{ id: id("7", 5), brokerage_id: BA, transaction_id: D3, title: "Order inspection", status: "pending", priority: "medium", due_date: null, description: null }],
     deal_mobility_cases: [], notifications: [], agent_action_ledger: [], contract_term_versions: [], compliance_events: [], listings: [],
@@ -286,8 +286,51 @@ async function main() {
     Object.values(invNegs).every((x) => x.r.ok === false && /has not invited this agent/.test(x.r.error ?? "") && /not contacted/.test(x.r.error ?? "") && !x.toldDest) && T("deal_mobility_cases").length === 0, Object.fromEntries(Object.entries(invNegs).map(([k, v]) => [k, [v.r.ok, v.r.error, v.toldDest]])))
   // fixture reset (a no-op here; at a base without the invitation rule the refused attempts DID open a case — clear it so the
   // rest of the run measures the rest, not this one cascade)
-  T("deal_mobility_cases").length = 0
-  for (let i = T("agent_action_ledger").length - 1; i >= 0; i--) if (T("agent_action_ledger")[i].action === "deal.mobility.open") T("agent_action_ledger").splice(i, 1)
+  const resetCases = () => { T("deal_mobility_cases").length = 0; for (let i = T("agent_action_ledger").length - 1; i >= 0; i--) if (T("agent_action_ledger")[i].action === "deal.mobility.open") T("agent_action_ledger").splice(i, 1) }
+  resetCases()
+  // ── PROOF (b), the integrator's ruling: the destination's ORDINARY USER INVITATION of the agent's own email on file ──
+  T("brokerage_transfer_requests").length = 0
+  const AG1_EMAIL = String(seat(U_AG1).email)
+  const UI = id("3", 40)
+  const uiRow = (over: Row = {}): Row => ({ id: UI, brokerage_id: BB, email: AG1_EMAIL, status: "pending", expires_at: "2026-12-20T00:00:00Z", accepted_at: null, accepted_user_id: null, invited_by: U_BBO, team_id: null, user_type: "agent", first_name: "agent", last_name: "08", created_at: "2026-12-01T12:00:00Z", updated_at: "2026-12-01T12:00:00Z", ...over })
+  const refuseTable = (table: string): MemClient => { const refused = memSupabase({}, { refuse: { [table]: `permission denied for table ${table}` } }) as any; return new Proxy(db() as any, { get(t, prop) { return prop !== "from" ? t[prop] : (tb: string) => (tb === table ? refused.from(tb) : t.from(tb)) } }) as MemClient }
+  const uiAttempt = async (rows: Row[], o: { client?: MemClient; input?: Row } = {}) => {
+    T("user_invitations").length = 0; T("user_invitations").push(...rows)
+    const ev0 = G.__W158A.events.length, n0 = T("notifications").length
+    const r = await quiet(() => bt.openDealMobilityCase(o.client ?? db(), { actor: actorA(U_AG1), transactionId: D1, targetBrokerageId: BB, ...(o.input ?? {}) } as any, deps))
+    const out = { r, cases: T("deal_mobility_cases").length, toldDest: G.__W158A.events.slice(ev0).some((e: any) => e.admins === BB) || T("notifications").length !== n0 }
+    return out
+  }
+  const uiNegs = {
+    revoked: await uiAttempt([uiRow({ status: "revoked" })]),
+    expiredByDate: await uiAttempt([uiRow({ expires_at: "2026-12-01T00:00:00Z" })]),
+    expiredStatus: await uiAttempt([uiRow({ status: "expired" })]),
+    failed: await uiAttempt([uiRow({ status: "failed" })]),
+    acceptedNoUser: await uiAttempt([uiRow({ status: "accepted", accepted_at: "2026-12-02T12:00:00Z" })]),
+    otherBrokerage: await uiAttempt([uiRow({ brokerage_id: BX, invited_by: U_XA })]),
+    otherEmail: await uiAttempt([uiRow({ email: "someone.else@mail.example" })]),
+    callerSuppliedEmail: await uiAttempt([uiRow({ email: "forged.choice@mail.example" })], { input: { email: "forged.choice@mail.example", agentEmail: "forged.choice@mail.example" } }),
+  }
+  check("PROOF (b) NEGATIVE — a revoked, an expired-by-date, an expired, a failed and an accepted-without-its-user invitation; another brokerage's invitation; an invitation for a different email; and an email the CALLER supplied in the input (ignored — the email on file is read): each REFUSED in the same plain words, zero cases, the destination told nothing",
+    Object.values(uiNegs).every((x) => x.r.ok === false && /has not invited this agent/.test(x.r.error ?? "") && /not contacted/.test(x.r.error ?? "") && x.cases === 0 && !x.toldDest), Object.fromEntries(Object.entries(uiNegs).map(([k, v]) => [k, [v.r.ok, v.cases, v.toldDest, String(v.r.error ?? "").slice(0, 60)]])))
+  const uiBlind = await uiAttempt([uiRow()], { client: refuseTable("user_invitations") })
+  check("PROOF (b) FAIL CLOSED — when the destination's invitations cannot be read the case is REFUSED saying they could not be read (never read as 'no invitation', never as proof); zero cases, the destination told nothing",
+    uiBlind.r.ok === false && /could not read the destination's invitations/i.test(uiBlind.r.error ?? "") && !/has not invited/.test(uiBlind.r.error ?? "") && uiBlind.cases === 0 && !uiBlind.toldDest, uiBlind.r)
+  const uiPending = await uiAttempt([uiRow({ email: `  ${AG1_EMAIL.toUpperCase()} ` })])
+  const pc = uiPending.r.case
+  check("PROOF (b) POSITIVE (pending, unexpired; the invitation's email differs only in case and spaces) — the case opens; transfer_request_id is NULL and facts.destination_invitation names the evidence (kind user_invitation, its id, its status, when it was read)",
+    uiPending.r.ok === true && pc?.transfer_request_id === null && pc?.facts?.destination_invitation?.kind === "user_invitation" && pc?.facts?.destination_invitation?.id === UI && pc?.facts?.destination_invitation?.status === "pending" && !!pc?.facts?.destination_invitation?.read_at, { ok: uiPending.r.ok, err: uiPending.r.error, facts: pc?.facts })
+  const stillOpen = pc ? await quiet(() => bt.reevaluateDealMobilityCase(db(), { actor: actorA(U_AG1), caseId: pc.id }, deps)) : null
+  T("user_invitations")[0].status = "revoked"
+  const revokedLater = pc ? await quiet(() => bt.reevaluateDealMobilityCase(db(), { actor: actorA(U_AG1), caseId: pc.id }, deps)) : null
+  check("PROOF (b) RE-EVALUATED — while the invitation stands the case reads it as open (positive control); once it is REVOKED the case is HELD naming the invitation, and the recorded evidence is kept on the case",
+    stillOpen?.ok === true && stillOpen.case?.facts?.invitationOpen === true && revokedLater?.ok === true && revokedLater.case?.facts?.invitationOpen === false && /invitation/.test((revokedLater.decision?.reasons ?? []).join(" ")) && revokedLater.case?.facts?.destination_invitation?.id === UI, { s: stillOpen?.case?.facts?.invitationOpen, r: revokedLater?.case?.facts?.invitationOpen, err: revokedLater?.error })
+  resetCases()
+  const uiAccepted = await uiAttempt([uiRow({ status: "accepted", accepted_at: "2026-12-02T12:00:00Z", accepted_user_id: U_AG1, expires_at: "2026-11-01T00:00:00Z" })])
+  check("PROOF (b) POSITIVE (accepted, with its user; its old expiry is irrelevant once accepted) — the case opens on it, transfer_request_id NULL, the accepted invitation recorded as the evidence",
+    uiAccepted.r.ok === true && uiAccepted.r.case?.transfer_request_id === null && uiAccepted.r.case?.facts?.destination_invitation?.id === UI && uiAccepted.r.case?.facts?.destination_invitation?.status === "accepted", { ok: uiAccepted.r.ok, err: uiAccepted.r.error })
+  resetCases()
+  T("user_invitations").length = 0
   T("brokerage_transfer_requests").length = 0
   T("brokerage_transfer_requests").push(invRow())   // THE destination's open request — status read from OPEN_TRANSFER_STATUSES
   const opened = await quiet(() => bt.openDealMobilityCase(db(), { actor: actorA(U_AG1), transactionId: D1, targetBrokerageId: BB }, deps))
@@ -692,7 +735,7 @@ function finish() {
   console.log(`\n${passed} passed, ${failed} failed`)
   console.log(failed === 0 ? "WAVE158_A_PASS" : "WAVE158_A_FAIL")
   if (failed) console.log(`FAILED: ${fails.join(" | ")}`)
-  console.log("BLIND SPOTS: Row security of m1201 is not driven (the in-memory client has no RLS; the migration is WRITTEN, not applied) — the tenant split is proven on the module's own tenant predicates. The partial unique index and the lineage trigger are read from stripped SQL, not executed; the module's read-then-insert is what the in-memory run exercises. The agent's move between brokerages is simulated with the row effect of lib/kernel/users.ts createOrRepairUserDomainRecords (former row unlinked, new row in the destination), not driven. Notices are counted seams (notifyBrokerageAdmins / notifyPlatformStaff) plus real notification and task rows. E-sign is not sent in §G (the approval is the case; the send is test:wave157-o1's). #14 is driven in test:wave157-e §157X1, only source-checked here. The adoption run in §H uses counted membership movers. No UI for the deal-mobility doors is built in this lane; no live database was touched. FOLLOW-UP (destination creation gate): in §E the destination compliance officer's pass is written as the compliance door writes it (offers.compliance_passed_at + the buyer.offer.compliance.passed activity). SECOND FOLLOW-UP: in §J app/actions/buyer-offer/submit-to-compliance.ts IS driven in memory and makes the destination deal itself (offer bridge, gated); only the reviewer's acceptance of the packet is written as app/actions/compliance/representation-review.ts recordRepresentationReview writes it (its session seat resolver is not driven), and the kernel lifecycle writer's session client is the same in-memory database. The adoption negatives plant the foreign / other-offer / unstamped deal rows directly. The invitation is a seeded brokerage_transfer_requests row: no production door yet creates an invitation for a departing brokerage MEMBER (requestBrokerageTransfer adopts only independent workspaces and m765 allows one open request per source tenant) — see the report. The representation review runs for real inside the gate (needs_review passes the gate; only hold / refuse refuse). The fail-closed canary refuses two tables (the checklist and the compliance ledger), not every read the gate makes.")
+  console.log("BLIND SPOTS: Row security of m1201 is not driven (the in-memory client has no RLS; the migration is WRITTEN, not applied) — the tenant split is proven on the module's own tenant predicates. The partial unique index and the lineage trigger are read from stripped SQL, not executed; the module's read-then-insert is what the in-memory run exercises. The agent's move between brokerages is simulated with the row effect of lib/kernel/users.ts createOrRepairUserDomainRecords (former row unlinked, new row in the destination), not driven. Notices are counted seams (notifyBrokerageAdmins / notifyPlatformStaff) plus real notification and task rows. E-sign is not sent in §G (the approval is the case; the send is test:wave157-o1's). #14 is driven in test:wave157-e §157X1, only source-checked here. The adoption run in §H uses counted membership movers. No UI for the deal-mobility doors is built in this lane; no live database was touched. FOLLOW-UP (destination creation gate): in §E the destination compliance officer's pass is written as the compliance door writes it (offers.compliance_passed_at + the buyer.offer.compliance.passed activity). SECOND FOLLOW-UP: in §J app/actions/buyer-offer/submit-to-compliance.ts IS driven in memory and makes the destination deal itself (offer bridge, gated); only the reviewer's acceptance of the packet is written as app/actions/compliance/representation-review.ts recordRepresentationReview writes it (its session seat resolver is not driven), and the kernel lifecycle writer's session client is the same in-memory database. The adoption negatives plant the foreign / other-offer / unstamped deal rows directly. The invitation proofs are seeded rows (a brokerage_transfer_requests row; a user_invitations row). THIRD FOLLOW-UP: the one production writer of a pending user_invitations row, lib/kernel/users.ts inviteTenantMember (via app/actions/admin/invite-user.ts), REFUSES an email that belongs to a user at another brokerage before it writes the row (its cross-tenant capture guard) — only a platform superadmin passes it, and that same call re-seats the user in the destination at once; so for a CURRENT member of the former brokerage neither proof is written by a product door today — see the report. The representation review runs for real inside the gate (needs_review passes the gate; only hold / refuse refuse). The fail-closed canary refuses two tables (the checklist and the compliance ledger), not every read the gate makes.")
   process.exit(failed ? 1 : 0)
 }
 main().catch((e) => { console.error(e); process.exit(1) })
