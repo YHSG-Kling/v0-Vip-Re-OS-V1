@@ -350,6 +350,8 @@ export interface VoiceRevocationReach {
   narrationCacheRowsPurged: number | null
   providerVoice: { attempted: false; reason: string } | { attempted: true; httpStatus: number | null; deleted: boolean; body: unknown }
   humanTasks: string[]
+  /** tasks.id of each human task written (the same `tasks` table lib/ai-isa/callback-task.ts writes; source 'voice_revocation'). */
+  humanTaskIds: string[]
   errors: string[]
 }
 
@@ -361,7 +363,9 @@ export async function revokeClonedVoiceEverywhere(svc: Svc, a: {
 }): Promise<{ ok: true; reach: VoiceRevocationReach } | { ok: false; error: string }> {
   const w = await withdrawVoiceConsent(svc, a)
   if (!w.ok) return w
-  const reach: VoiceRevocationReach = { consentRowsWithdrawn: w.withdrawn, narrationCacheRowsPurged: null, providerVoice: { attempted: false, reason: "" }, humanTasks: [], errors: [] }
+  const reach: VoiceRevocationReach = { consentRowsWithdrawn: w.withdrawn, narrationCacheRowsPurged: null, providerVoice: { attempted: false, reason: "" }, humanTasks: [], humanTaskIds: [], errors: [] }
+  // Nothing was live in THIS tenant: nothing to reach (and no other tenant's cache or tasks are touched).
+  if (w.withdrawn === 0) { reach.providerVoice = { attempted: false, reason: "no active consent in this account" }; return { ok: true, reach } }
   const purge = await svc.from("narration_cache").delete().eq("brokerage_id", a.brokerageId).eq("voice_id", a.voiceId).select("id")
   if (purge.error) {
     reach.errors.push(`narration cache not purged: ${purge.error.message}`)
@@ -380,6 +384,15 @@ export async function revokeClonedVoiceEverywhere(svc: Svc, a: {
   } else {
     reach.providerVoice = { attempted: false, reason: "no verified provider deletion call is wired" }
     reach.humanTasks.push(`Delete voice ${a.voiceId} from the platform's ElevenLabs account (its owner withdrew consent). Until then it cannot speak here: every route asks the consent gate.`)
+  }
+  // Each human task is a REAL task row a person sees on the brokerage's task board — never only a string in a JSON column.
+  for (const title of reach.humanTasks) {
+    const t = await svc.from("tasks").insert({
+      brokerage_id: a.brokerageId, title: title.slice(0, 200), description: title, status: "pending", priority: "high",
+      assignee_type: "agent", source: "voice_revocation", auto_generated: true, due_date: new Date().toISOString(),
+    }).select("id").maybeSingle()
+    if (t.error) reach.errors.push(`human task not written: ${t.error.message}`)
+    else if ((t.data as { id?: string } | null)?.id) reach.humanTaskIds.push((t.data as { id: string }).id)
   }
   if (w.ids?.length) {
     const stamp = await svc.from("agent_voice_consents").update({ revocation_reach: reach })

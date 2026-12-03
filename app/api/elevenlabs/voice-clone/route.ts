@@ -181,9 +181,17 @@ export async function POST(request: NextRequest) {
       if (consentIn === undefined) return "not_given"
       const { createServiceClient } = await import("@/lib/supabase/service")
       const { recordVoiceConsent } = await import("@/lib/did/voice-consent")
+      // Wave 158 (158G): the uses the person ticked ride in `voice_consent.uses` (lib/did/contract.ts CLONED_VOICE_USES —
+      // recordVoiceConsent refuses anything outside it); the voice OWNER is the session user who recorded the sample.
+      // No provider challenge is attached: this door makes an ElevenLabs INSTANT clone (/v1/voices/add) in the platform
+      // account, whose provider evidence class is HELD (contract.ts IVC_OWNER_DECISION) — the row is recorded, and the gate
+      // keeps the voice from speaking until the owner lifts the hold or the voice is re-made on a permitted path.
+      const uses = (consentIn as { uses?: unknown } | undefined)?.uses
       const r = await recordVoiceConsent(createServiceClient(), {
         brokerageId: auth.brokerageId, agentId, voiceId: elevenlabs_voice_id, consentedByUserId: auth.userId,
         version: String(consentIn?.version ?? ""), source: "enrollment",
+        voiceOwnerUserId: auth.userId,
+        ...(Array.isArray(uses) ? { allowedUses: uses.filter((u): u is import("@/lib/did/contract").ClonedVoiceUse => typeof u === "string") } : {}),
       })
       if (!r.ok) console.error("[voice-clone] voice consent not recorded:", r.error)
       return r.ok ? "recorded" : "not_recorded"
