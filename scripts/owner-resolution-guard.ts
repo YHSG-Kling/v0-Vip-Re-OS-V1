@@ -259,7 +259,11 @@ async function main(): Promise<void> {
     // WAVE 156 (lane 156H): the seller net sheet now prices through lib/calculators/artifact.ts computeInternalSellerNet (the
     // brokerage's agreed commission — commission_structures, read in the engine's caller, not in this span), so its own span
     // writes only the ledger carrier: a log-only row whose subject is the commission structure → its steward.
-    "server_action:app/actions/calculators.ts#calculateSellerNet": { via: "domain", owner: "finance_manager" },
+    // RE-DERIVED (wave 158, lane 158F; owner ruling "commission rate should only be for an example"): the door no longer hands its
+    // worker the brokerage's default structure. It is handed a transactionId and its worker (lib/calculators/agreed-commission.ts
+    // signedCommissionForDeal) reads THAT deal by id and then the deal's executed listing agreement — a log-only row whose subject
+    // is the deal → the deal's steward. The owner is read from TABLE_MANAGER, not written here, so it cannot drift from the census.
+    "server_action:app/actions/calculators.ts#calculateSellerNet": { via: "read:transactions" },
     // WAVE 157 (lane 157E): a sponsored agent downloads their OWN items after the payer cancels. The span reads the conversion offer
     // (and the person's own rows) and writes only the evidence of the export — a log-only row whose subject is the offer → its steward.
     "server_action:app/actions/sponsor-conversion.ts#exportMySponsorItemsAction": { via: "read:sponsor_conversion_offers" },

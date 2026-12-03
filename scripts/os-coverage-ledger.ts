@@ -3495,8 +3495,12 @@ async function main(): Promise<void> {
       check("G14 K LIVE NEGATIVE: draftTeamAnnouncementAction (handed { subject, body }) is NOT credited to the steward of the contact row its brand-voice loader may read by id — its worker reads stay unresolved (the action stays held with its own question)",
         !!realRows.find((r) => r.id === "server_action:app/actions/communications.ts#draftTeamAnnouncementAction") && realRows.find((r) => r.id === "server_action:app/actions/communications.ts#draftTeamAnnouncementAction")!.registered_manager.startsWith("unresolved"),
         realRows.find((r) => r.id === "server_action:app/actions/communications.ts#draftTeamAnnouncementAction")?.registered_manager)
-      check("G14 LIVE (the rows that showed them): calculateSellerNet is owned by the steward of the commission terms it hands its worker (rule L), exportMySponsorItemsAction by the steward of the offer its worker reads by id (rule K) — the owners scripts/owner-resolution-guard.ts §D names",
-        live("server_action:app/actions/calculators.ts#calculateSellerNet") === TABLE_MANAGER.commission_structures && live("server_action:app/actions/sponsor-conversion.ts#exportMySponsorItemsAction") === TABLE_MANAGER.sponsor_conversion_offers,
+      // RESTATED (wave 158, lane 158F): calculateSellerNet was rule L's live row while it PASSED the brokerage-default reader to its
+      // worker. The owner ruled a commission is only ever an example, so the door stopped reading the brokerage default; it is now
+      // handed a transactionId and its worker reads that deal by id — rule K, the deal's steward. Rule L has NO live row today and is
+      // held by "G14 L PURE" above; that is a published blind spot, not a clean bill for the hop that uses it.
+      check("G14 LIVE (the rows that showed them): calculateSellerNet is owned by the steward of the deal it is handed by id, whose executed agreement its worker prices from (rule K since wave 158F), exportMySponsorItemsAction by the steward of the offer its worker reads by id (rule K) — the owners scripts/owner-resolution-guard.ts §D names",
+        live("server_action:app/actions/calculators.ts#calculateSellerNet") === TABLE_MANAGER.transactions && live("server_action:app/actions/sponsor-conversion.ts#exportMySponsorItemsAction") === TABLE_MANAGER.sponsor_conversion_offers,
         `${live("server_action:app/actions/calculators.ts#calculateSellerNet")} · ${live("server_action:app/actions/sponsor-conversion.ts#exportMySponsorItemsAction")}`)
     }
   }
