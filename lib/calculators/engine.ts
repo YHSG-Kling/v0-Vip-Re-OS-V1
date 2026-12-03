@@ -777,111 +777,16 @@ export function calculatorSpec(kind: string): CalculatorSpec | null {
   return (CALCULATOR_KINDS as readonly string[]).includes(kind) ? CALCULATOR_SPECS[kind as CalculatorKind] : null
 }
 
-// ── the scenario shape, MERGED from the retired lib/cma/net-sheet-math.ts (wave 156, lane 156H, round 4) ─────────────────────
-// computeNetSheetScenario was a second seller net: it took commission and closing-cost FRACTIONS that its callers filled with
-// the brokerage's agent-split rates and a 2% house percent. What it had that the engine lacked — a named scenario at a price
-// and the breakdown shape the CMA presentation, the listing net-sheet tab and the saved sheet render — now lives here, and the
-// arithmetic is runCalculator("seller_net_sheet") (the case above). Nothing here supplies a figure: a missing commission or
-// closing cost comes back in `missing`, and the net is null.
-
 // TOMBSTONE (wave 158, 158F follow-up): `scenarioPrice(base, offsetPct)` stood here — an unlabelled ±5% multiplier that four seller
-// surfaces printed as "Quick Sale" / "Premium" / "Conservative" / "Optimistic". SURVIVOR: lib/offers/net-sheet-calc.ts:867
+// surfaces printed as "Quick Sale" / "Premium" / "Conservative" / "Optimistic". SURVIVOR: lib/offers/net-sheet-calc.ts:789
 // sellerNetPricePoints — the CMA's own low / recommended / high where the range exists, else ±5% of the typed price LABELLED an
 // illustration of that price.
 
-interface SellerNetScenarioInput {
-  salePrice: number
-  /** The listing commission as a PERCENT of price, or a flat amount — whichever the person or the agreement gave. */
-  listingCommissionPct?: number | null
-  listingCommissionAmount?: number | null
-  buyerBrokerCompPct?: number | null
-  buyerBrokerCompAmount?: number | null
-  /** Title, escrow, settlement and transfer charges in dollars — entered, or a sourced estimate the caller marks. */
-  closingCosts?: number | null
-  mortgagePayoff?: number | null
-  propertyTaxes?: number | null
-  hoaFees?: number | null
-  repairCredits?: number | null
-  sellerConcessions?: number | null
-  transactionFee?: number | null
-  /** Prorations and other amounts the buyer reimburses — a CREDIT line, added to the net. */
-  creditsToSeller?: number | null
-  otherCosts?: number | null
-}
-
-export interface SellerNetScenario {
-  scenarioName: string
-  salePrice: number
-  grossProceeds: number
-  totalCosts: number | null
-  totalCredits: number | null
-  /** null when a figure is missing or refused — never a net computed on a guess. */
-  netProceeds: number | null
-  breakdown: {
-    salePrice: number
-    listingCommission: number
-    buyerCommission: number
-    closingCosts: number
-    /** null when nobody provided the payoff — it is NOT zero, and `proceedsLabel` says the total is BEFORE it. */
-    mortgagePayoff: number | null
-    propertyTaxes: number
-    hoaFees: number
-    repairCredits: number
-    sellerConcessions: number
-    transactionFee: number
-    creditsToSeller: number
-    otherCosts: number
-  }
-  /** "Enter a value: …" messages and refusals, in the person's words. Empty when the net was computed. */
-  missing: string[]
-  /** WAVE 158 (158F follow-up): the settlement lines nobody provided (e.g. "mortgage payoff") — the total is before them. */
-  notProvided: string[]
-  /** The qualifier that travels with `netProceeds` wherever it is printed (lib/offers/net-sheet-calc.ts sellerProceedsLabel). */
-  proceedsLabel: string
-  assumptions: Assumption[]
-  disclaimers: string[]
-}
-
-/** PURE. One named seller-net scenario through the engine. `ctx.closingCostsEstimate` marks a closing figure as an estimate. */
-export function sellerNetScenario(
-  scenarioName: string,
-  input: SellerNetScenarioInput,
-  ctx: CalculatorContext & { closingCostsEstimate?: boolean },
-): SellerNetScenario {
-  const n = (v: number | null | undefined) => (v == null ? undefined : v)
-  const est = new Set(ctx.estimateKeys ?? [])
-  if (ctx.closingCostsEstimate) est.add("titleEscrowFees")
-  const outcome = runCalculator("seller_net_sheet", {
-    salePrice: input.salePrice,
-    // WAVE 158 (158F follow-up) TOMBSTONE: `input.mortgagePayoff ?? 0` — a payoff nobody provided was priced as $0. SURVIVOR: it
-    // stays blank, the one producer (lib/offers/net-sheet-calc.ts:903 buildSellerNetOptions) carries it NOT PROVIDED, and the total
-    // is labelled BEFORE mortgage payoff by sellerProceedsLabel.
-    mortgagePayoff: n(input.mortgagePayoff),
-    listingCommissionPct: n(input.listingCommissionPct), listingCommissionAmount: n(input.listingCommissionAmount),
-    buyerBrokerCompPct: n(input.buyerBrokerCompPct), buyerBrokerCompAmount: n(input.buyerBrokerCompAmount),
-    titleEscrowFees: n(input.closingCosts), includeTransferTax: "no",
-    proratedPropertyTax: n(input.propertyTaxes), hoaAtClosing: n(input.hoaFees), repairCredits: n(input.repairCredits),
-    sellerConcessions: n(input.sellerConcessions), transactionFee: n(input.transactionFee), creditsToSeller: n(input.creditsToSeller),
-    otherCosts: n(input.otherCosts),
-  }, { ...ctx, estimateKeys: [...est] })
-  const price = Number(input.salePrice) || 0
-  const line = (k: string) => (outcome.ok ? Number(outcome.lines.find((l) => l.key === k)?.amount ?? 0) : 0)
-  const notProvided = outcome.ok && typeof outcome.outputs.notProvided === "string" && outcome.outputs.notProvided ? outcome.outputs.notProvided.split(", ") : []
-  return {
-    scenarioName, salePrice: price, grossProceeds: price,
-    totalCosts: outcome.ok ? Number(outcome.outputs.totalDeductions) : null,
-    totalCredits: outcome.ok ? Number(outcome.outputs.totalCredits) : null,
-    netProceeds: outcome.ok ? Number(outcome.outputs.estimatedNet) : null,
-    breakdown: {
-      salePrice: price, listingCommission: line("listingCommission"), buyerCommission: line("buyerBrokerComp"),
-      closingCosts: line("titleEscrowFees"), mortgagePayoff: outcome.ok && outcome.lines.some((l) => l.key === "mortgagePayoff") ? line("mortgagePayoff") : null, propertyTaxes: line("proratedPropertyTax"),
-      hoaFees: line("hoaAtClosing"), repairCredits: line("repairCredits"), sellerConcessions: line("sellerConcessions"),
-      transactionFee: line("transactionFee"), creditsToSeller: line("creditsToSeller"), otherCosts: line("otherCosts") + line("otherLiens"),
-    },
-    missing: outcome.ok ? [] : [...outcome.missing.map((m) => m.message), ...outcome.refused.map((r) => `${r.label}: ${r.reason}`)],
-    notProvided,
-    proceedsLabel: outcome.ok ? outcome.headline.label : "Not computed — enter the figures asked for",
-    assumptions: outcome.ok ? outcome.assumptions : [],
-    disclaimers: outcome.ok ? outcome.disclaimers : [DISCLAIMERS.general],
-  }
-}
+// TOMBSTONE (wave 158, integration) — `sellerNetScenario` (with its `SellerNetScenario` / `SellerNetScenarioInput` shape, merged here
+// from lib/cma/net-sheet-math.ts in 156H round 4) stood here: a named-scenario adapter over runCalculator("seller_net_sheet"). After
+// lane 158F every seller net-sheet surface calls the one producer directly and no product code called this (only guards and a
+// canary). SURVIVOR: lib/offers/net-sheet-calc.ts:825 buildSellerNetOptions — for the same facts it prints each provided line with
+// its source (a credit to the seller adds, a fee / prorated tax / seller concession deducts), and a figure nobody gave (commission,
+// closing quote, payoff) is NOT PROVIDED with an ask and the total is labelled BEFORE it, never $0. The engine's own front door
+// (runCalculator above) still refuses a missing commission or title quote with a null net and keeps internal terms out of a public
+// estimate.

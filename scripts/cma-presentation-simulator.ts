@@ -20,7 +20,9 @@
  */
 
 import { buildSellerNetOptions, resolveSellerCommissionTerm, sellerNetPricePoints, type SettlementKnownInput, type SellerNetLineKey, type SellerCommissionTerm } from "../lib/offers/net-sheet-calc"
-import { sellerNetScenario } from "../lib/calculators/engine"
+// WAVE 158 (integration): the engine adapter sellerNetScenario is retired (no product caller after 158F); the two checks that went
+// through it now drive the engine's own front door, runCalculator("seller_net_sheet") — the calculateSellerNet path.
+import { runCalculator } from "../lib/calculators/engine"
 
 let passed = 0
 let failed = 0
@@ -111,16 +113,16 @@ console.log("\nScenario 7: the SIGNED agreement prices the commission; a buyer-b
   const total = resolveSellerCommissionTerm({ signed: { ratePct: 5, flatAmount: null, label: "Total rate per listing agreement", includesBuyerBroker: true } })
   const t = sheet(500_000, total, { ...NONE, buyerBrokerComp: 12_500, closingCosts: 5_000, mortgagePayoff: 0 })
   assert(near(t.providedDeductions, 25_000 + 5_000) && amt(t, "buyerBrokerComp") === null && t.refusals.some((r) => /already includes the buyer-broker share/.test(r)), "signed TOTAL 5% + a typed $12,500 buyer-broker figure → $25,000 once, the typed figure refused and said")
-  const pub = sellerNetScenario("Flat", { salePrice: 500_000, closingCosts: 5_000, mortgagePayoff: 0 }, { audience: "public", agreedCommission: { listingRatePct: null, flatAmount: 4_995, label: "x" } })
-  assert(pub.netProceeds === null, "internal commission terms never enter a public estimate (the engine front door)")
+  const pub = runCalculator("seller_net_sheet", { salePrice: 500_000, titleEscrowFees: 5_000, mortgagePayoff: 0, includeTransferTax: "no" }, { audience: "public", agreedCommission: { listingRatePct: null, flatAmount: 4_995, label: "x" } })
+  assert(pub.ok === false && pub.refused.some((r) => r.key === "agreedCommission"), "internal commission terms never enter a public estimate (the engine front door refuses; no net)")
 }
 
 console.log("\nScenario 8: a payoff nobody provided is NOT zero")
 {
   const s = sheet(500_000, agent(3), { ...NONE, closingCosts: 5_000 })
   assert(s.lines.some((l) => l.key === "mortgagePayoff" && l.figure.status === "not_provided") && /BEFORE mortgage payoff/.test(s.proceedsLabel), `blank payoff → not provided, total BEFORE mortgage payoff (${s.proceedsLabel})`)
-  const e = sellerNetScenario("No payoff", { salePrice: 500_000, listingCommissionPct: 3, closingCosts: 5_000 }, { audience: "internal" })
-  assert(e.breakdown.mortgagePayoff === null && e.notProvided.includes("mortgage payoff") && /BEFORE mortgage payoff/.test(e.proceedsLabel), "the engine adapter carries it the same way (no `?? 0`)")
+  const e = runCalculator("seller_net_sheet", { salePrice: 500_000, listingCommissionPct: 3, titleEscrowFees: 5_000, includeTransferTax: "no" }, { audience: "internal" })
+  assert(e.ok === true && !e.lines.some((l) => l.key === "mortgagePayoff") && String(e.outputs.notProvided ?? "").split(", ").includes("mortgage payoff") && /BEFORE mortgage payoff/.test(e.headline.label), "the engine front door carries it the same way (no payoff line, no `?? 0`, total BEFORE mortgage payoff)")
 }
 
 console.log(`\n${passed} passed, ${failed} failed`)
