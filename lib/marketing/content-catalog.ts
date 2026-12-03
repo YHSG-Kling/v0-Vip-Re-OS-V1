@@ -16,6 +16,7 @@
 // Pure helpers + DB-injected readers: the caller supplies the client (service client AFTER the session gate).
 
 import type { SupabaseClient } from "@supabase/supabase-js"
+import type { CampaignPurpose } from "@/lib/providers/dispatch"
 import { resolveEgressScopeForViewer, describeScope, type EgressScope } from "@/lib/kernel/egress-scope"
 import { BROKERAGE_FINANCE_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
 import {
@@ -109,6 +110,8 @@ interface Mapped {
   preview?: string | null
   thumbnailUrl?: string | null
   scheduledAt?: string | null
+  /** WAVE 158 (158I): the typed campaign purpose this record serves, when the source itself says (lifetime touchpoints do). */
+  campaignPurpose?: CampaignPurpose | null
   campaignId?: string | null
   contactId?: string | null
   listingId?: string | null
@@ -376,7 +379,8 @@ export const CONTENT_CATALOG_SOURCES: readonly CatalogSource[] = [
     columns: ["id", "agent_id", "contact_id", "touchpoint_type", "channel", "status", "scheduled_date", "sent_date", "engagement_data", "created_at"],
     map: (r) => ({ title: `${s(r.touchpoint_type) ?? "Touchpoint"}`.replace(/_/g, " "), artifactType: `lifetime:${s(r.touchpoint_type) ?? "touchpoint"}`, artifact: "journey_touchpoint", channels: s(r.channel) ? [r.channel] : [], rawStatus: s(r.status),
       status: r.status === "delivered" ? "delivered" : r.status === "sent" ? "accepted" : r.status === "scheduled" ? "queued" : r.status === "pending_review" ? "awaiting_approval" : r.status === "failed" ? "failed" : r.status === "cancelled" || r.status === "skipped" ? "cancelled" : "outcome_unknown",
-      scheduledAt: s(r.scheduled_date), contactId: s(r.contact_id), creatorAgentId: s(r.agent_id), receipts: receipt("sent", null, r.sent_date), engagement: jsonMetrics(r.engagement_data) }) },
+      scheduledAt: s(r.scheduled_date), contactId: s(r.contact_id), creatorAgentId: s(r.agent_id), receipts: receipt("sent", null, r.sent_date), engagement: jsonMetrics(r.engagement_data),
+      campaignPurpose: "lifetime_touchpoint" }) },
   { table: "open_house_invitations", family: "web", owner: null, parent: { table: "open_house_events", fk: "event_id", ownerColumn: "agent_id", kind: "agent" }, orderColumn: "created_at", contactColumn: "contact_id", artifacts: ["event_invitation"],
     columns: ["id", "event_id", "contact_id", "channel", "invitation_type", "status", "personalized_message", "sent_at", "opened_at", "clicked_at", "rsvp_response", "created_at"],
     // an RSVP is analytics, never an open-house count (R2) — shown as a receipt, not a result
@@ -660,6 +664,9 @@ export interface CatalogRow {
   scheduledAt: string | null
   createdAt: string | null
   campaign: { id: string; name: string | null } | null
+  /** WAVE 158 (158I, W158-11): the typed campaign purpose (lib/providers/dispatch.ts CAMPAIGN_PURPOSES) — from the send's own ledger
+   *  row (detail.campaign_purpose, written by the dispatch sink) or the source; null = the record states none (never guessed). */
+  campaignPurpose: CampaignPurpose | null
   recipientContactId: string | null
   listingId: string | null
   topics: Array<{ id: string; title: string | null }>
@@ -1057,6 +1064,7 @@ export async function readContentCatalog(db: Db, viewer: CatalogViewer, filters:
       status, statusLabel: approvalReopened ? "Edited after approval — re-approval needed" : STATUS_LABEL[status], rawStatus: m.rawStatus, preview: m.preview ?? null, thumbnailUrl: documentOpenHref(m.thumbnailUrl ?? null), scheduledAt: m.scheduledAt ?? null,
       createdAt: s(r.created_at) ?? s(r[src.orderColumn]),
       campaign: m.campaignId ? { id: m.campaignId, name: campaignName.get(m.campaignId) ?? null } : null,
+      campaignPurpose: (myLedger.map((x) => (x.detail as { campaign_purpose?: unknown } | null)?.campaign_purpose).find((v): v is CampaignPurpose => typeof v === "string" && v.length > 0) ?? m.campaignPurpose ?? null),
       recipientContactId: m.contactId ?? null, listingId: m.listingId ?? null, topics, origin: m.origin ?? null, rights: m.rights ?? null, rightsVerdict: verdict, dependencies,
       destinationUrls: m.destinationUrls ?? [], qrLinks,
       receipts: [...(m.receipts ?? []), ...myLog.filter((x) => s(x.external_post_id) || x.publish_status === "failed").map((x) => ({ kind: `publish_log:${x.publish_status}`, ref: s(x.external_post_id), at: s(x.published_at) }))],

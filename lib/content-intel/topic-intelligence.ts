@@ -366,6 +366,11 @@ export const TOPIC_KIND_LADDER: Readonly<Record<string, { rung: BriefRung; sourc
   refurbish_competitor_post: { rung: "public_chatter", sourceClass: "idea" },
   web_research: { rung: "public_chatter", sourceClass: "idea" },
   manual_link: { rung: "public_chatter", sourceClass: "idea" },
+  // WAVE 158 (lane 158I, from 158B's typed evidence — lib/intent/movement-signals.ts evidenceTopicIdea): two topic kinds that name
+  // NO person. A permit TREND is counts of issued public permits in two equal windows (a public fact → market evidence); a
+  // relocation question is a public question or an institutional bulletin, reworded (idea only — never its author).
+  local_permit_trend: { rung: "public_fact", sourceClass: "market_evidence" },
+  local_relocation_question: { rung: "public_chatter", sourceClass: "idea" },
 })
 
 export type TopicRoute = "refurbish" | "omnipresence" | "newsletter" | "flyer" | "educational_video" | "portal_article" | "no_action"
@@ -446,7 +451,9 @@ export function routeTopicEvidence(t: BriefTopicRow, now: Date = new Date()): To
     const upcoming = typeof ev === "string" && Date.parse(ev) > now.getTime()
     base = upcoming ? pick("newsletter", ["flyer", "educational_video"], "a verified upcoming local event — the newsletter's community section (R8), a flyer if the office wants print")
       : pick("newsletter", ["portal_article"], "a verified local fact — market / community education")
-  } else if (kind === "news_article") base = pick("newsletter", ["portal_article"], "a credited headline — market education with the source named")
+  } else if (kind === "local_permit_trend") base = pick("newsletter", ["educational_video", "portal_article"], "a measured local permit trend (counts only, no address, no owner) — original homeowner market education for the area; it names no person and is never an outreach list")
+  else if (kind === "local_relocation_question") base = pick("newsletter", ["educational_video", "portal_article"], "a public relocation question or bulletin — an original local relocation explainer written for everyone arriving, naming no one")
+  else if (kind === "news_article") base = pick("newsletter", ["portal_article"], "a credited headline — market education with the source named")
   else if (SEARCH_KINDS.has(kind)) base = local ? pick("newsletter", ["educational_video", "portal_article"], "real local search demand — a market-education section that answers it")
     : pick("portal_article", ["educational_video"], "search demand without a place — an evergreen answer")
   else if (kind === "website_question" || kind === "search_demand_first_party" || kind === "own_observation") base = pick("portal_article", ["educational_video", "newsletter"], "a question this tenant's own people keep asking — answer it where it is asked")
