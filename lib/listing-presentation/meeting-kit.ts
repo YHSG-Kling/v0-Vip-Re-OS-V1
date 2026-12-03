@@ -634,7 +634,8 @@ export function kitFactsOf(f: MeetingKitFacts, agentName: string): { facts: KitF
     const doms = closed.map((c) => c.daysOnMarket).filter((d): d is number => d != null).sort((x, y) => x - y)
     if (doms.length) facts.push({ id: "cma:dom", source: "cma_engine", value: `${doms[Math.floor(doms.length / 2)]} days`, sourceLabel: `the middle of ${doms.length} recorded sales, analysis dated ${dateLabel(f.cma.report.created_at) ?? "on file"}`, recordedAt: str(f.cma.report.created_at) })
     const actives = f.cma.comps.filter((c) => (c.status ?? "closed") === "active")
-    facts.push({ id: "cma:active", source: "cma_engine", value: `${actives.length} comparable home${actives.length === 1 ? "" : "s"} for sale`, sourceLabel: `listings on file in the analysis dated ${dateLabel(f.cma.report.created_at) ?? "on file"}`, recordedAt: str(f.cma.report.created_at) })
+    // WAVE 158 (158H-3): a zero is stated as what it is (ACTIVE_NONE), not as a count of a comparison set.
+    facts.push({ id: "cma:active", source: "cma_engine", value: actives.length ? `${actives.length} comparable home${actives.length === 1 ? "" : "s"} for sale` : ACTIVE_NONE, sourceLabel: `listings on file in the analysis dated ${dateLabel(f.cma.report.created_at) ?? "on file"}`, recordedAt: str(f.cma.report.created_at) })
   }
   for (const s of f.channels.social) facts.push({ id: `channel:${s.platform}`, source: "connected_channel_registry", value: platformName(s.platform), sourceLabel: `connected to ${agentName}'s workspace`, recordedAt: null })
   const appt = dateLabel(f.appointment.at, f.appointment.zone)
@@ -646,6 +647,8 @@ export function kitFactsOf(f: MeetingKitFacts, agentName: string): { facts: KitF
 }
 
 const factById = (facts: KitFact[], id: string) => facts.find((x) => x.id === id) ?? null
+/** The snapshot's value for "no active listing on file" — printed as a plain sentence, never as "0 comparable homes for sale". */
+const ACTIVE_NONE = "No competing listing is on file"
 const q = (s: string) => `“${s}”`
 
 /** PURE — "What you told us": each answer the seller gave, with who/which door/when (digest idea 2, page 2 of every seller document). */
@@ -671,7 +674,18 @@ function homeStoryLines(facts: KitFact[]): KitLine[] {
   for (const u of facts.filter((x) => x.id.startsWith("upgrade:") && x.id !== "upgrade:none")) out.push({ text: `${u.value}${u.recordedAt ? `, ${friendlyWhen(u.recordedAt)}` : ""} (${u.sourceLabel}).`, kind: "ssf", factIds: [u.id] })
   const none = factById(facts, "upgrade:none")
   if (none) out.push({ text: `You told us there have been ${none.value} (${none.sourceLabel}).`, kind: "ssf", factIds: [none.id] })
-  for (const [id, label] of [["intake:roof_year", "Roof put on about"], ["intake:hvac_year", "Heating and air installed about"]] as const) { const x = factById(facts, id); if (x) out.push({ text: `${label} ${x.value} (${x.sourceLabel}).`, kind: "ssf", factIds: [id] }) }
+  // WAVE 158 (158H-3): ONE LINE PER PIECE OF WORK. The roof-year answer and a recorded roof update of the SAME year are one job
+  // ("New roof, June 2021" and "Roof put on about 2021" printed twice): the more specific update line (month, proof status, who
+  // said it, which door) is kept and the year answer is folded into it. Same system AND same year only — a roof update in 2021
+  // and a roof-year answer of 2004 are two different roofs and stay two lines; a bare keyword never merges.
+  const updates = facts.filter((x) => x.id.startsWith("upgrade:") && x.id !== "upgrade:none")
+  for (const [id, label, system] of [["intake:roof_year", "Roof put on about", /\broof/i], ["intake:hvac_year", "Heating and air installed about", /\b(hvac|heating|air[- ]condition\w*|a\/c|furnace|heat pump)\b/i]] as const) {
+    const x = factById(facts, id)
+    if (!x) continue
+    const sameJob = updates.find((u) => system.test(u.value) && String(u.recordedAt ?? "").slice(0, 4) === x.value.trim())
+    if (sameJob) { const line = out.find((l) => l.factIds.includes(sameJob.id)); if (line) { line.factIds.push(id); continue } }
+    out.push({ text: `${label} ${x.value} (${x.sourceLabel}).`, kind: "ssf", factIds: [id] })
+  }
   return out
 }
 
@@ -790,6 +804,16 @@ function toldUsSlide(f: MeetingKitFacts, brand: ClientPdfBrand): DeckSlide {
   return { layout: "content", title: "What you told us", bullets: whatYouToldUsLines(c.facts, c.agent, c.appt).map((l) => l.text) }
 }
 const UPGRADE_LIKE = /condition|upgrade|renovat|remodel|kitchen|bath(room)? update|finish|quality/i
+/**
+ * WAVE 158 (158H-3, owner: "licence is license"): US spelling in what the kit PRINTS from a stored narrative ("a range centred near
+ * the target"). Lower-case whole words only, so a proper noun ("Centre Street") is never rewritten; the stored value is untouched.
+ * The kit's own strings are US-spelled at the source.
+ */
+const US_SPELLING: Array<[RegExp, string]> = [
+  [/\bcentred\b/g, "centered"], [/\bcentre\b/g, "center"], [/\bcentres\b/g, "centers"], [/\bneighbourhood(s?)\b/g, "neighborhood$1"], [/\bneighbour(s?)\b/g, "neighbor$1"],
+  [/\bcolour(s|ed)?\b/g, "color$1"], [/\bfavour(able|ite|s)?\b/g, "favor$1"], [/\blicence\b/g, "license"], [/\bmetre(s?)\b/g, "meter$1"], [/\banalyse(d)?\b/g, "analyze$1"],
+]
+function usSpelling(s: string): string { return US_SPELLING.reduce((t, [re, to]) => t.replace(re, to), s) }
 
 /** The detailed, source-backed CMA. Comps print only with a sale date AND a source; missing fields are printed as missing. */
 function cmaReportInput(f: MeetingKitFacts, brand: ClientPdfBrand): PieceBuild<PresentationArtifactInput> {
@@ -808,7 +832,7 @@ function cmaReportInput(f: MeetingKitFacts, brand: ClientPdfBrand): PieceBuild<P
     // WAVE 158 (158H): "model confidence" is printed only with its meaning — the stored figure carries none, so it is omitted
     // (digest defect: "Model confidence: 78%" unexplained). The pipeline sentence about our own narrative is not printed.
     slides.push({ layout: "value-range", title: "Price range and rationale", low: low!, mid: mid!, high: high!, confidencePct: null,
-      narrative: str(f.presentation.cma_narrative) ? String(f.presentation.cma_narrative) : null })
+      narrative: str(f.presentation.cma_narrative) ? usSpelling(String(f.presentation.cma_narrative)) : null })
   } else {
     missing.push("value range")
     slides.push({ layout: "content", title: "Price range — not available", paragraphs: [
@@ -1047,7 +1071,11 @@ export function bookletInput(f: MeetingKitFacts, brand: ClientPdfBrand, src: Sel
   const closed = factById(c.facts, "cma:closed"), dom = factById(c.facts, "cma:dom"), act = factById(c.facts, "cma:active")
   if (closed) market.push({ text: `${closed.value} near you sold — ${closed.sourceLabel}.`, kind: "ssf", factIds: [closed.id] })
   if (dom) market.push({ text: `The middle of those sales spent ${dom.value} on the market.`, kind: "ssf", factIds: [dom.id] })
-  if (act) market.push({ text: `${act.value} right now — the homes buyers will compare with yours (${act.sourceLabel}).`, kind: "ssf", factIds: [act.id] })
+  // WAVE 158 (158H-3): a ZERO count is not a comparison set — it is said in plain words ("0 comparable homes for sale right now —
+  // the homes buyers will compare with yours" printed a zero as if it were one). A count above zero prints as before.
+  if (act) market.push(act.value === ACTIVE_NONE
+    ? { text: `${ACTIVE_NONE} in this analysis (dated ${dateLabel(f.cma.report?.created_at) ?? "on file"}), so this booklet does not show which homes for sale buyers will compare with yours.`, kind: "ssf", factIds: [act.id] }
+    : { text: `${act.value} right now — the homes buyers will compare with yours (${act.sourceLabel}).`, kind: "ssf", factIds: [act.id] })
   if (!market.length) market.push({ text: `Recorded sales near your home are not on file yet — ${agent} brings them to the meeting rather than print an estimate here.`, kind: "request", factIds: [] })
   const prep = prepPlanLines(f, c.facts, agent)
   const channels: KitLine[] = [
@@ -1315,7 +1343,14 @@ export async function assembleMeetingKit(input: AssembleInput, deps: MeetingKitD
     } else if (wanted.has("presentation_deck")) {
       const { produceListingPresentationDeck } = await import("@/lib/documents/presentation-deck")
       const closed = f.cma.comps.filter((c) => (c.status ?? "closed") === "closed" && c.saleDate && c.source && c.salePrice != null)
+      // WAVE 158 (158H-3): the deck is printed from the SAME snapshot as every other piece — "What you told us" after its cover (it
+      // was missing: 157D's deck renders the stored slides and nothing handed it the kit's page), and the recorded days on market
+      // printed beside the stored planning figure, each labelled (the deck printed "24" while the kit printed "21").
+      const ctxDeck = kitContext(f, brand)
+      const domFact = factById(ctxDeck.facts, "cma:dom")
+      const domDays = domFact ? Number.parseInt(domFact.value, 10) : NaN
       const r = await produceListingPresentationDeck({ brokerageId: input.brokerageId, presentationId: presId, actorUserId: input.actorUserId, actorUserType: input.actorUserType, pageSize: "slide_16x9", asManager: manager, channels: f.channels,
+        kit: { afterCover: [toldUsSlide(f, brand)], recordedDaysOnMarket: Number.isFinite(domDays) ? { days: domDays, source: domFact!.sourceLabel } : null },
         comps: closed.map((c) => ({ address: c.address, soldDate: shortDateLabel(c.saleDate) ?? c.saleDate!, soldPrice: c.salePrice!, beds: c.beds, baths: c.baths, sqft: c.sqft, source: providerName(c.source) })) },
         { client: svc, now: deps.now, authorize, brandResolver: async () => brand, font, host: deps.host, render: async (i, o) => { const x = await renderPresentationPdf(i, o); renders.set("presentation_deck", x); return x } })
       outcomes.push(r.ok ? { piece: "presentation_deck", ok: true, state: r.state, documentId: r.documentId, reused: r.reused, reason: null, missing: r.omitted ?? [], printReady: r.record.print_ready, pageCount: r.record.page_count } : { piece: "presentation_deck", ok: false, state: /no stored slide deck/i.test(r.error) ? "missing" : r.state, documentId: null, reused: false, reason: r.error, missing: [], printReady: null, pageCount: null })

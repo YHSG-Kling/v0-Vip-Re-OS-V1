@@ -141,7 +141,10 @@ export function commissionOf(r: any): number | null {
 export function presentationFromListingPresentation(
   row: ListingPresentationRow,
   brand: ClientPdfBrand,
-  opts: { pageSize: DeckPageSize; preparedFor?: string | null; comps?: DeckComp[] | null; /** Reorder / remove: 0-based indices into the stored deck, in print order. */ slideOrder?: number[] | null; /** The tenant's real connections (the meeting kit hands them in); absent = none verified. */ channels?: DeckChannelFacts | null },
+  opts: { pageSize: DeckPageSize; preparedFor?: string | null; comps?: DeckComp[] | null; /** Reorder / remove: 0-based indices into the stored deck, in print order. */ slideOrder?: number[] | null; /** The tenant's real connections (the meeting kit hands them in); absent = none verified. */ channels?: DeckChannelFacts | null
+    /** WAVE 158 (158H-3): the kit snapshot's RECORDED days on market (kitFactsOf "cma:dom") — printed beside the stored planning
+     *  figure, each labelled, so the deck never shows a second days-on-market number silently. Absent = none on file. */
+    recordedDaysOnMarket?: { days: number; source: string } | null },
 ): { ok: true; input: PresentationArtifactInput; omitted: string[]; order: number[] } | { ok: false; error: string } {
   const stored = Array.isArray(row.slide_deck) ? (row.slide_deck as Array<{ title?: unknown; layout?: unknown; content?: any }>) : null
   if (!stored || stored.length === 0) return { ok: false, error: "This presentation has no stored slide deck to print — build it first." }
@@ -223,7 +226,18 @@ export function presentationFromListingPresentation(
           { heading: opts.channels ? "Proposed — not yet connected" : "Proposed channels — not yet connected", items: truth.opportunities },
           { heading: "Advertising", items: truth.opportunities.length || asList(c.digitalChannels).length ? [truth.adsNote] : [] },
           { heading: "Listing highlights", items: asList(c.mlsHighlights) },
-          ...(num(c.predictedDom) != null ? [{ heading: "Planning assumption", items: [`Days on market used for planning: ${num(c.predictedDom)} (a planning figure, not a promise).`] }] : []),
+          // WAVE 158 (158H-3): TWO DIFFERENT FACTS, EACH LABELLED. The stored figure is a planning assumption written with the
+          // presentation (listing-presentation-builder's predictedDom — no recorded source); the kit's snapshot figure is the middle
+          // of the recorded sales. When the kit hands the recorded figure in it prints here too, and a disagreement is SAID.
+          ...((() => {
+            const plan = num(c.predictedDom), rec = opts.recordedDaysOnMarket ?? null
+            const items = [
+              ...(plan != null ? [`Planning assumption: ${plan} days on market — a figure set for planning, not a recorded sale and not a promise.`] : []),
+              ...(rec ? [`Recorded sales near you: a middle of ${rec.days} days on the market (${rec.source}).`] : []),
+              ...(plan != null && rec && plan !== rec.days ? [`The planning assumption (${plan} days) differs from the recorded middle (${rec.days} days) — ask your agent which the launch calendar uses.`] : []),
+            ]
+            return items.length ? [{ heading: rec ? "Days on market" : "Planning assumption", items }] : []
+          })()),
         ].filter((g) => g.items.length)
         slides.push({ layout: "marketing", title, groups })
         break
@@ -310,7 +324,10 @@ export async function produceListingPresentationDeck(
     channels?: DeckChannelFacts | null
     /** Lane 157M.2: the meeting kit's AUTONOMOUS checkpoint run — the presentation's own registered manager prepares it (no
      *  person is named; the caller already pinned the presentation to its own tenant and booking). Approval stays the agent's. */
-    asManager?: "listing_concierge" | null },
+    asManager?: "listing_concierge" | null
+    /** WAVE 158 (158H-3): what the meeting kit adds from its ONE fact snapshot — "What you told us" printed right after the cover
+     *  (the kit's toldUsSlide, the seller's own words, attributed, screened words withheld) and the recorded days on market. */
+    kit?: { afterCover?: DeckSlide[] | null; recordedDaysOnMarket?: { days: number; source: string } | null } | null },
   deps: DeckDeps = {},
 ): Promise<ProduceArtifactResult & { omitted?: string[] }> {
   try {
@@ -330,8 +347,9 @@ export async function produceListingPresentationDeck(
       preparedFor = [c.data?.first_name, c.data?.last_name].filter(Boolean).join(" ") || null
     }
     const brand = await (deps.brandResolver ?? defaultBrand)(svc, input.brokerageId, principalUserId)
-    const mapped = presentationFromListingPresentation(row, brand, { pageSize: input.pageSize, preparedFor, comps: input.comps ?? null, slideOrder: input.slideOrder ?? null, channels: input.channels ?? null })
+    const mapped = presentationFromListingPresentation(row, brand, { pageSize: input.pageSize, preparedFor, comps: input.comps ?? null, slideOrder: input.slideOrder ?? null, channels: input.channels ?? null, recordedDaysOnMarket: input.kit?.recordedDaysOnMarket ?? null })
     if (!mapped.ok) return { ok: false, state: "refused", error: mapped.error }
+    if (input.kit?.afterCover?.length) mapped.input.slides.splice(1, 0, ...input.kit.afterCover)
     const font = deps.font !== undefined ? deps.font : await loadPrintFont()
     const r = await produceArtifact({
       brokerageId: input.brokerageId, kind: "presentation_deck", title: mapped.input.title, source: { table: "listing_presentations", id: row.id },
