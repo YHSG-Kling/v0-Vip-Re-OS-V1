@@ -31,7 +31,8 @@ import {
   requestBrokerageTransfer, recordBrokerageTransferConsent, cancelBrokerageTransferRequest,
   runBrokerageTransferMigration, listBrokerageTransferRequests, transferStepsPending,
   TRANSFER_TARGET_ROLES,
-  type TransferRequestRow, type TransferTargetRole, type TransferStep,
+  openDealMobilityCase, attestDealMobility, recordDealMobilityClientAuthorization, listDealMobilityCases,
+  type TransferRequestRow, type TransferTargetRole, type TransferStep, type DealMobilityCaseRow, type DealMobilityResult,
 } from "@/lib/kernel/brokerage-transfer"
 
 export interface TransferRequestView {
@@ -159,4 +160,41 @@ export async function respondToBrokerageTransferAction(input: { requestId: strin
   if (!r.ok) return { ok: false, error: r.error }
   const m = r.migration
   return { ok: true, status: r.request.status, completed: m?.ok === true, stalledAt: m && !m.ok ? m.stalledAt : null, migrationError: m && !m.ok ? m.error : undefined }
+}
+
+// ── Departing agent: open-deal mobility, deal by deal (wave 158, lane 158A) ───
+// The doors of lib/kernel/brokerage-transfer.ts §6. The actor is the SESSION seat and its SESSION tenant (never a body value);
+// who may act on which side (the departing agent, an office-scoped supervising broker of either brokerage) is decided in the
+// kernel by the one office scope. A model's output never reaches these doors as an attestation: `origin` is not accepted here.
+
+type MobilityView = { ok: true; caseId: string; status: DealMobilityCaseRow["status"]; decision: DealMobilityCaseRow["decision"]; reasons: string[]; targetTransactionId: string | null } | { ok: false; error: string }
+const mobilityView = (r: DealMobilityResult): MobilityView => r.ok
+  ? { ok: true, caseId: r.case.id, status: r.case.status, decision: r.decision.decision, reasons: r.decision.reasons, targetTransactionId: r.case.target_transaction_id }
+  : { ok: false, error: r.error }
+
+export async function openDealMobilityCaseAction(input: { transactionId: string; targetBrokerageId: string; subjectUserId?: string | null }): Promise<MobilityView> {
+  const caller = await requireCaller()
+  if (!caller.ok) return { ok: false, error: caller.error }
+  return mobilityView(await openDealMobilityCase(createServiceClient(), { actor: { userId: caller.userId, brokerageId: caller.brokerageId }, transactionId: String(input?.transactionId ?? ""), targetBrokerageId: String(input?.targetBrokerageId ?? ""), subjectUserId: input?.subjectUserId ?? null }))
+}
+
+export async function attestDealMobilityAction(input: { caseId: string; contractPermitsTransfer: "yes" | "no" | "unknown"; supervisionReleased?: boolean; obligationsAcknowledged?: boolean; statement: string }): Promise<MobilityView> {
+  const caller = await requireCaller()
+  if (!caller.ok) return { ok: false, error: caller.error }
+  return mobilityView(await attestDealMobility(createServiceClient(), { actor: { userId: caller.userId, brokerageId: caller.brokerageId }, caseId: String(input?.caseId ?? ""), contractPermitsTransfer: input?.contractPermitsTransfer, supervisionReleased: input?.supervisionReleased === true, obligationsAcknowledged: input?.obligationsAcknowledged === true, statement: String(input?.statement ?? "") }))
+}
+
+export async function recordDealMobilityClientAuthorizationAction(input: { caseId: string; evidenceRef: string }): Promise<MobilityView> {
+  const caller = await requireCaller()
+  if (!caller.ok) return { ok: false, error: caller.error }
+  return mobilityView(await recordDealMobilityClientAuthorization(createServiceClient(), { actor: { userId: caller.userId, brokerageId: caller.brokerageId }, caseId: String(input?.caseId ?? ""), evidenceRef: String(input?.evidenceRef ?? "") }))
+}
+
+export async function listDealMobilityCasesAction(): Promise<{ ok: true; cases: Array<{ id: string; status: string; decision: string; side: "former" | "new"; sourceTransactionId: string | null; targetTransactionId: string | null; reasons: string[] }> } | { ok: false; error: string }> {
+  const caller = await requireCaller()
+  if (!caller.ok) return { ok: false, error: caller.error }
+  const r = await listDealMobilityCases(createServiceClient(), { brokerageId: caller.brokerageId })
+  if (!r.ok) return { ok: false, error: `Could not list the cases: ${r.error}` }
+  // Each side reads its OWN half: the former brokerage its deal id, the new brokerage its new case id.
+  return { ok: true, cases: r.cases.map((c) => { const side = c.source_brokerage_id === caller.brokerageId ? "former" as const : "new" as const; return { id: c.id, status: c.status, decision: c.decision, side, sourceTransactionId: side === "former" ? c.source_transaction_id : null, targetTransactionId: side === "new" ? c.target_transaction_id : null, reasons: c.reasons ?? [] } }) }
 }

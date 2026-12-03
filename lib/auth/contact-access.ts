@@ -30,7 +30,8 @@
  * Authorization tree for tenant identities (unchanged):
  *   - assigned agent              → contacts.agent_id resolves to the effective agents.id
  *   - team lead                   → the Contacts of the teams they lead (resolveTeamLeadContactScope; wave 157)
- *   - same-brokerage staff        → broker / TC / compliance officer in the contact's brokerage
+ *   - tenant admins (wave 158)    → the roster minus team_lead / compliance_officer, inside their tenant AND office scope
+ *   - same-brokerage staff        → TC (office-pinned when its memberships say so) / compliance officer (tenant-wide)
  *   - anyone else                 → denied
  */
 import "server-only"
@@ -39,6 +40,8 @@ import { isPlatformStaffRole } from "@/lib/platform/platform-staff-roster"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
 import { READ_ONLY_ACTING_ERROR } from "@/lib/platform/acting-context"
 import { resolveTeamLeadContactScope } from "@/lib/auth/lead-visibility"
+import { TENANT_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
+import { resolveRecordGateScope, resolveRecordOffice, recordInScope } from "@/lib/kernel/resolve-user-office"
 
 export interface ContactAccessRow {
   id:               string
@@ -71,10 +74,15 @@ export type ContactAccessResult =
 // tenant's only when the team IS the tenant (resolveTeamLeadContactScope's principal rule). Here they read every Contact in
 // the brokerage, another team's included. They are now judged by that one scope, below, before this roster.
 const TEAM_LEAD_USER_TYPES = new Set(["team_lead", "team_leader"])
+// WAVE 158 (lane 158A — W157 §9 #10, owner 2026-12-03 "owners should be tenant wide and brokers should be per location"):
+// broker / broker_owner LEFT this list and admin / broker_admin, which it never held (so they were refused outright), are
+// admitted — all four through the roster below, judged by the ONE office scope. The roster is TENANT_ADMIN_USER_TYPES by
+// NAMED SUBTRACTION (minus team_lead — judged above by its team; minus compliance_officer — the tenant-wide reviewer kept
+// here), never a retyped list (CLAUDE.md §4).
 const BROKERAGE_ROLES = new Set([
-  "broker", "broker_owner",
   "tc", "transaction_coordinator", "compliance_officer", "compliance_manager",
 ])
+const RECORD_ADMIN_USER_TYPES: ReadonlySet<string> = new Set([...TENANT_ADMIN_USER_TYPES].filter((t) => t !== "team_lead" && t !== "compliance_officer"))
 
 // WAVE 157 (lane 157L, W157-28 — "multi-location brokerage with delegated offices"). A coordinator is brokerage-wide BY
 // DESIGN when nothing pins them: lib/auth/resolve-user-role.ts stageTransitionTier ("Plus `tc` … a coordinator works the
@@ -193,6 +201,23 @@ export async function assertCanActOnContact(
       return { ok: true, userId: ctx.userId, actorUserId, contact: c }
     }
     return { ok: false, error: "Forbidden — this contact is worked by another team" }
+  }
+
+  // Tenant owner / office broker / broker admin / admin — inside THEIR tenant AND their office scope (wave 158, lane 158A).
+  // The scope is lib/kernel/resolve-user-office.ts resolveRecordGateScope (the one hierarchy rule): a tenant leadership grant,
+  // or a tenant with fewer than two offices, is tenant-wide; otherwise the offices / teams a recorded grant names, plus the
+  // admin's own Contacts. Any refused read refuses, in words.
+  if (ctx.userType && RECORD_ADMIN_USER_TYPES.has(ctx.userType)) {
+    if (!ctx.brokerageId || ctx.brokerageId !== c.brokerage_id) return { ok: false, error: "Forbidden" }
+    const gate = await resolveRecordGateScope(svc as never, { userId: ctx.userId, brokerageId: ctx.brokerageId })
+    if (!gate.ok) return { ok: false, error: "Your office assignment could not be read — access to this contact is held until it can." }
+    if (gate.scope.kind === "tenant") return { ok: true, userId: ctx.userId, actorUserId, contact: c }
+    const office = await resolveRecordOffice(svc as never, ctx.brokerageId, { locationId: c.location_id ?? null, teamId: c.team_id ?? null, agentId: c.agent_id })
+    if (!office.ok) return { ok: false, error: "This contact's office could not be read — access is held until it can." }
+    const ownWork = !!ctx.agentId && c.agent_id === ctx.agentId
+    if (recordInScope(gate.scope, { locationId: office.locationId, teamId: office.teamId, ownWork })) return { ok: true, userId: ctx.userId, actorUserId, contact: c }
+    if (!office.locationId && !office.teamId) return { ok: false, error: "This contact is not assigned to any office — the tenant owner, or a broker the owner has given oversight of every office, can act on it." }
+    return { ok: false, error: "Forbidden — this contact belongs to an office outside your assignment. The tenant owner can extend your oversight in Settings → Offices." }
   }
 
   // An office- or team-pinned coordinator (see COORDINATOR_USER_TYPES above) — only that office's / team's Contacts.

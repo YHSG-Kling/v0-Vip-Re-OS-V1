@@ -82,6 +82,9 @@ export function resolveDealWork(input: {
   isTeamLeadOfDealAgent: boolean
   dealStatus: string | null
   dealStage: string | null
+  /** wave 158 (lane 158A): the deal sits in an office outside this admin's recorded office scope (owner 2026-12-03, "brokers
+   *  should be per location") — the tenant_admin role is then not held on it. Omitted = in scope (single-office tenants). */
+  adminOutOfOfficeScope?: boolean
 }): DealWorkAccess {
   const dealActive = isTransactionLive({ status: input.dealStatus, stage: input.dealStage })
   if (!input.sameTenant) return { role: "none", roles: [], capabilities: NONE, dealActive, summary: SUMMARY.none }
@@ -89,7 +92,7 @@ export function resolveDealWork(input: {
   const roles: DealWorkRole[] = []
   if (input.isOwningAgent) roles.push("owning_agent")
   if (held.has("compliance_officer")) roles.push("compliance_reviewer")
-  if ([...held].some((r) => DEAL_ADMIN_USER_TYPES.has(r))) roles.push("tenant_admin")
+  if ([...held].some((r) => DEAL_ADMIN_USER_TYPES.has(r)) && !input.adminOutOfOfficeScope) roles.push("tenant_admin")
   if (input.isTeamLeadOfDealAgent) roles.push("team_lead")
   if (input.isAssignedTc || held.has("tc")) roles.push("assisting_tc")
   if (roles.length === 0) return { role: "none", roles: [], capabilities: NONE, dealActive, summary: SUMMARY.none }
@@ -161,11 +164,26 @@ export async function loadDealWorkAccess(svc: Svc, input: { userId: string; brok
     }
   }
   const assignedTc = [...myTcIds].some((id) => assignedTcIds.has(id))
+  // OFFICE SCOPE (wave 158, lane 158A): a tenant admin's oversight of THIS deal is judged by the one record-gate scope
+  // (lib/kernel/resolve-user-office.ts resolveRecordGateScope) against the deal agent's office. Fewer than two offices, or a
+  // tenant leadership grant = tenant-wide (today's behaviour). Any refused read fails closed.
+  let adminOutOfOfficeScope = false
+  if ([String(input.userType ?? "").toLowerCase(), ...grantedRoles.map((r) => r.toLowerCase())].some((r) => DEAL_ADMIN_USER_TYPES.has(r))) {
+    const { resolveRecordGateScope, resolveRecordOffice, recordInScope } = await import("@/lib/kernel/resolve-user-office")
+    const gate = await resolveRecordGateScope(svc, { userId, brokerageId })
+    if (!gate.ok) return { ok: false, error: `your office assignment could not be read: ${gate.error}` }
+    if (gate.scope.kind !== "tenant") {
+      const office = await resolveRecordOffice(svc, brokerageId, { agentId: t.agent_id ?? sides[0] ?? null })
+      if (!office.ok) return { ok: false, error: `the deal's office could not be read: ${office.error}` }
+      adminOutOfOfficeScope = !recordInScope(gate.scope, { locationId: office.locationId, teamId: office.teamId, ownWork: isOwningAgent })
+    }
+  }
   const access = resolveDealWork({
     sameTenant: true, userType: input.userType, grantedRoles,
     isOwningAgent,
     isAssignedTc: assignedTc,
     isTeamLeadOfDealAgent, dealStatus: t.status, dealStage: t.stage,
+    adminOutOfOfficeScope,
   })
   return { ok: true, access, deal: { id: t.id, agentId: t.agent_id, status: t.status, stage: t.stage }, assignedTc }
 }
