@@ -15,7 +15,7 @@ import {
 } from "@/lib/external/batchdata-client"
 import { stateNameFromCode } from "@/lib/constants/us-states"
 import { runIncrementalPropertySearchForMarket, runActiveListingDiscoveryPooled, runBuyBoxMatchingForMarket } from "@/lib/kernel/listings-batchdata-feed"
-import { processRawRecord } from "@/lib/lead-pipeline"
+import { processRawRecord } from "@/lib/lead-pipeline/pipeline-processor"
 import { escalateScraperFailureIfNeeded, setScraperHealer } from "@/lib/lead-pipeline/scraper-health"
 import { MAX_PROMOTION_ATTEMPTS, STRANDED_STATUSES, reportStuckRawLeads } from "@/lib/lead-pipeline/promotion-gate-health"
 import {

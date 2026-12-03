@@ -75,6 +75,8 @@ const STUB: Record<string, string> = {
   "@/lib/transactions/milestone-service": "export async function completeMilestone(){ return { ok: true } }",
   "./buyer-execution-engine": "export async function logBuyerExecutionEvent(){ return { success: true } }; export async function getBuyerJourneyStatus(){ return { success: false } }; export async function enforceFinancialGate(){ return { allowed: false } }; export function getBuyerFriendlyMessage(){ return {} }",
   "@/lib/buyer-search": "export async function searchPropertiesCore(){ return { success: false } }",
+  // wave 158 (lane 158P): the portal search imports the DEFINING module, not the barrel — the same stub on that specifier.
+  "@/lib/buyer-search/search-engine": "export async function searchPropertiesCore(){ return { success: false } }",
 }
 registerHooks({
   resolve(spec: string, ctx: any, next: any) {
