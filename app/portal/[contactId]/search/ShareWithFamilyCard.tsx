@@ -104,6 +104,9 @@ export function ShareWithFamilyCard({ contactId, homes }: { contactId: string; h
         <Button type="button" onClick={share} disabled={pending || picked.length === 0 || !name.trim() || (!email.trim() && !phone.trim())}>
           {pending ? "Sharing…" : "Share these homes"}
         </Button>
+        {/* WAVE 158 (158J): the notice at collection for the details you enter here. How the person you invite is told where their
+            details came from is NOT closed by this link — that is recorded as an owner / counsel item (docs/compliance/CAPTURE-SURFACE-INVENTORY.md). */}
+        <p className="text-xs text-muted-foreground"><a href="/privacy/request#notice" className="underline underline-offset-2" data-privacy-notice-link="portal">Privacy notice and requests</a></p>
         {message && <p className="text-sm text-muted-foreground" aria-live="polite">{message}</p>}
         {link && <p className="break-all rounded-md border bg-muted p-2 text-xs">{link}</p>}
 

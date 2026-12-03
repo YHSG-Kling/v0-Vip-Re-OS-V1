@@ -19,6 +19,11 @@
  *   §E  T56 — tenant-level first-party identity only: no credential / another tenant / an anonymous signal resolves nobody; no
  *       Leadpipe, socket.io, express or behaviour tracker in the product.
  *   §F  contract forms come only from approved / licensed packet sources (no AI source kind; an unknown form is never a silent pass).
+ *   §G  (second follow-up) the listing "Request More Information" door, driven: the listing's tenant, the one consent component,
+ *       captureConsentedContact; a body naming another tenant changes nothing; no browser write remains.
+ *   §H  (second follow-up) the recruiting follow-up consent (driven) and the platform funnel's HELD marketing box.
+ *   §A also holds the second follow-up's rule: a closed surface is complete by what the SOURCE shows, and a fixture with its link or
+ *       control removed reads INCOMPLETE.
  *
  * RED AT BASE: W158J_ROOT=<base tree> runs the same checks against the pre-wave tree.
  * BLIND SPOTS: printed at the end.
@@ -142,12 +147,54 @@ async function main() {
   check("INVENTORY NEGATIVE CONTROL a tombstone comment or a sentence naming a door is not a capture; a staff-area input is not a public form", tombstone.length === 0 && staff.length === 0, { tombstone, staff })
   const judged = inv.judgeInventory(ROOT, [{ file: "app/planted/page.tsx", signals: ["S4_public_input"] }])
   check("INVENTORY NEGATIVE a planted capture with no registry row FAILS (is listed unregistered)", judged.unregistered.some((u: any) => u.file === "app/planted/page.tsx"))
-  const liar = inv.judgeInventory(ROOT, [], [{ ...inv.CAPTURE_SURFACES.find((x: any) => x.key === "recruiting"), key: "liar", noticeFiles: ["app/login/page.tsx"] }])
-  check("INVENTORY NEGATIVE a row claiming a notice link its file does not carry is caught (app/login/page.tsx has none)", liar.unverified.some((u: any) => u.key === "liar"))
+  // (second follow-up: the staff sign-in now links the notice, so the liar claims a file that carries no link — the capture writer.)
+  const liar = inv.judgeInventory(ROOT, [], [{ ...inv.CAPTURE_SURFACES.find((x: any) => x.key === "recruiting"), key: "liar", noticeFiles: ["lib/platform/prospect-capture.ts"] }])
+  check("INVENTORY NEGATIVE a row claiming a notice link its file does not carry is caught (lib/platform/prospect-capture.ts has none)", liar.unverified.some((u: any) => u.key === "liar") && liar.rows.find((x: any) => x.key === "liar")?.complete === false)
   const keys = new Set(r.rows.map((x: any) => x.key))
   check("INVENTORY POSITIVE the Batch-1 surfaces are rows: 158E seller intake, 158G voice consent, 158A client authorization", ["seller_intake", "voice_clone_consent", "deal_mobility_authorization"].every((k) => keys.has(k)))
   const intake = r.rows.find((x: any) => x.key === "seller_intake")
-  check("INVENTORY POSITIVE the seller intake row states the purpose and that answering is VOLUNTARY, and is NOT marked complete while its notice at collection is held", !!intake && /voluntary/i.test(intake.purpose) && intake.complete === false)
+  // THE RULE (was pinned to a waypoint — "NOT complete while held" could only pass while the screen lacked its link): the row states
+  // the purpose and that answering is voluntary; it reads complete EXACTLY when the source shows the link and the reason beside each
+  // question; and the legal notice_at_collection draft stays HELD whatever the product copy says.
+  const intakeCard = code("app/components/home-value/ListingAppointmentCard.tsx")
+  const intakeSeen = /["'`]\/privacy\/request#notice["'`]/.test(intakeCard) && /\{q\.why\}/.test(intakeCard)
+  const ccA = await load("lib/kernel/compliance/consent-component.ts").catch(() => ({} as any))
+  const nac = typeof ccA.consentWordingEntry === "function" ? ccA.consentWordingEntry("notice_at_collection") : null
+  check("INVENTORY POSITIVE the seller intake row states the purpose and that answering is VOLUNTARY; it is complete only when the source shows the notice link and each question's reason, and notice_at_collection stays HELD",
+    !!intake && /voluntary/i.test(intake.purpose) && intake.complete === intakeSeen && !!nac && ccA.consentWordingActivation(nac, [], sha).state === "held", { complete: intake?.complete, intakeSeen })
+
+  // ── SECOND FOLLOW-UP — a closed surface is complete by what the SOURCE shows; a fixture with its link or control removed is NOT.
+  const CLOSED = ["listing_info_request", "self_book", "showing_feedback", "account_login", "recruiting", "platform_prospect", "seller_intake"]
+  const OWNER = ["newsletter", "esign_packets", "platform_prospect_sourcing", "portal"]
+  const byKey = (k: string) => r.rows.find((x: any) => x.key === k)
+  check(`INVENTORY POSITIVE the surfaces closed in code read complete from source (${CLOSED.map((k) => `${k}=${byKey(k)?.complete}`).join(", ")})`, CLOSED.every((k) => byKey(k)?.complete === true && (byKey(k)?.checks ?? []).length > 0), CLOSED.map((k) => ({ k, failed: byKey(k)?.failedChecks, missing: byKey(k)?.missing, gaps: byKey(k)?.gaps })))
+  check("INVENTORY POSITIVE the owner-held rows stay INCOMPLETE, each with its one-sentence owner / counsel item", OWNER.every((k) => byKey(k)?.complete === false && (byKey(k)?.ownerHeld ?? []).length === 1 && /^Owner/.test(byKey(k)?.ownerHeld?.[0] ?? "")))
+  if (typeof inv.sourceCheckHolds === "function") {
+    const disk = (f: string) => raw(f)
+    const withoutLink = (f: string) => disk(f).replace(/["'`]\/privacy\/request#notice["'`]/g, '"/somewhere-else"').replace(/PRIVACY_NOTICE_HREF/g, "OTHER_HREF")
+    const withoutConsent = (f: string) => disk(f).replace(/<ConsentBoxes\b/g, "<div data-was-consent").replace(/getPlatformMarketingConsent\(\)/g, "noConsent()")
+    const asTombstone = (f: string) => disk(f).replace(/<a href="\/privacy\/request#notice"[^>]*>/g, (m) => `{/* ${m} */}<a href="/x">`)
+    const fixtures: Array<{ key: string; file: string; mutate: (f: string) => string; what: string }> = [
+      { key: "showing_feedback", file: "app/showings/feedback/[token]/feedback-form.tsx", mutate: withoutLink, what: "notice link removed" },
+      { key: "account_login", file: "app/login/page.tsx", mutate: withoutLink, what: "notice link removed" },
+      { key: "self_book", file: "app/portal/[contactId]/properties/[propertyId]/PropertyDetailIntelligenceClient.tsx", mutate: asTombstone, what: "notice link left only inside a comment" },
+      { key: "portal", file: "app/portal/[contactId]/search/ShareWithFamilyCard.tsx", mutate: withoutLink, what: "notice link removed" },
+      { key: "listing_info_request", file: "app/listings/[listingId]/public-info-form.tsx", mutate: withoutConsent, what: "consent component removed" },
+      { key: "listing_info_request", file: "app/listings/[listingId]/public-info-form.tsx", mutate: (f) => `import { createClient } from "@/lib/supabase/client"\n${disk(f)}`, what: "the browser client imported again" },
+      { key: "recruiting", file: "app/recruiting/[brokerageSlug]/recruiting-client.tsx", mutate: withoutConsent, what: "consent component removed" },
+      { key: "platform_prospect", file: "app/get-started/get-started-form.tsx", mutate: withoutConsent, what: "marketing box removed" },
+      { key: "platform_prospect", file: "app/demo/demo-request-form.tsx", mutate: withoutLink, what: "notice link removed" },
+      { key: "seller_intake", file: "app/components/home-value/ListingAppointmentCard.tsx", mutate: (f) => disk(f).replace(/\{q\.why\}/g, "{null}"), what: "the reason beside each question removed" },
+    ]
+    const results = fixtures.map((fx) => {
+      const j = inv.judgeInventory(ROOT, [], inv.CAPTURE_SURFACES, (f: string) => (f === fx.file ? fx.mutate(f) : null))
+      return { ...fx, complete: j.rows.find((x: any) => x.key === fx.key)?.complete }
+    })
+    check(`INVENTORY POSITIVE CONTROL (fixture) each closed surface reads INCOMPLETE when its link or consent control is removed (${results.map((x) => `${x.key}: ${x.what} → ${x.complete ? "complete" : "INCOMPLETE"}`).join("; ")})`,
+      results.every((x) => x.complete === false), results.filter((x) => x.complete !== false).map((x) => `${x.key}/${x.what}`))
+    const untouched = inv.judgeInventory(ROOT, [], inv.CAPTURE_SURFACES, () => null)
+    check("INVENTORY POSITIVE CONTROL (fixture) the same judge with no file replaced keeps every closed surface complete (the fixture, not the judge, made them incomplete)", CLOSED.every((k) => untouched.rows.find((x: any) => x.key === k)?.complete === true))
+  } else check("INVENTORY POSITIVE CONTROL (fixture) the inventory judges source checks", false, "sourceCheckHolds absent")
   const voice = r.rows.find((x: any) => x.key === "voice_clone_consent")
   check("INVENTORY POSITIVE the voice row says the owner's consent is never the contact's (and the reverse)", !!voice && /never the contact's consent/i.test(voice.consentControls))
 
@@ -308,8 +355,22 @@ async function main() {
     const wrongType = typeof rcc.resolveConsentWordingActivation === "function" ? await quiet(() => rcc.resolveConsentWordingActivation(mem, pewc.key)) : null
     check("WORDING POSITIVE the server reader activates on the recorded approval row (contract_type consent_wording) and HOLDS on any other row", live?.state === "active" && wrongType?.state === "held", { live, wrongType })
   } else check("WORDING POSITIVE CONTROL an exact approval activates", false, "no tcpa_express_written_consent entry")
-  const m1291 = code("supabase/migrations/m1291-a-consent-wording-version-is-approved-as-a-template-row-before-it-goes-live.sql")
-  check("WORDING POSITIVE the approval row's vocabulary is a written migration in this lane's range (m1291 admits 'consent_wording'; WRITTEN, NOT APPLIED)", /'consent_wording'/.test(m1291) && /WRITTEN, NOT APPLIED/.test(raw("supabase/migrations/m1291-a-consent-wording-version-is-approved-as-a-template-row-before-it-goes-live.sql")))
+  const approvalMigrationPath = "supabase/migrations/m1291-a-consent-wording-version-is-approved-as-a-template-row-before-it-goes-live.sql"
+  const approvalMigration = code(approvalMigrationPath)
+  // THE RULE, not a waypoint: the header's first line states exactly ONE status — applied live (with its date) or not yet applied —
+  // and the file never claims both. The integrator owns the header; this guard only holds it to one honest status.
+  const APPLIED_HEADER = /^-- APPLIED LIVE \d{4}-\d{2}-\d{2}/
+  const PENDING_HEADER = /^-- WRITTEN, NOT APPLIED/
+  const oneStatus = (text: string): boolean => {
+    const first = text.split("\n")[0] ?? ""
+    const applied = APPLIED_HEADER.test(first), pending = PENDING_HEADER.test(first)
+    const both = /^-- APPLIED LIVE \d{4}-\d{2}-\d{2}/m.test(text) && /^-- WRITTEN, NOT APPLIED/m.test(text)
+    return applied !== pending && !both
+  }
+  check("WORDING POSITIVE the approval row's vocabulary is a migration in this lane's range (it admits 'consent_wording') whose header states one status", /'consent_wording'/.test(approvalMigration) && oneStatus(raw(approvalMigrationPath)))
+  check("WORDING POSITIVE CONTROL the one-status rule accepts an applied header and a pending header, and refuses none, both, or a status off the first line",
+    oneStatus("-- APPLIED LIVE 2026-12-03 via the integrator\nselect 1;") && oneStatus("-- WRITTEN, NOT APPLIED (lane)\nselect 1;") &&
+    !oneStatus("-- a migration\nselect 1;") && !oneStatus("-- APPLIED LIVE 2026-12-03\n-- WRITTEN, NOT APPLIED\nselect 1;") && !oneStatus("select 1;\n-- APPLIED LIVE 2026-12-03"))
   const voicePtr = store.find((e) => e.key === "voice_clone_owner_consent")
   const contractVersion = /version:\s*"(voice-consent-[^"]+)"/.exec(raw("lib/did/contract.ts"))?.[1] ?? null
   check(`WORDING POSITIVE the voice-owner pointer's version equals 158G's VOICE_CONSENT_WORDING (${contractVersion})`, !!voicePtr && !!contractVersion && voicePtr.version === contractVersion && voicePtr.template === null)
@@ -434,10 +495,98 @@ async function main() {
   check("FORMS NEGATIVE a form not in the directory is a REVIEW line and an expired license or a retired form is a HOLD — never a silent pass", typeof fsf === "function" && fsf({ id: "d", form_standing: { standing: "unknown", ref: "x" } })?.severity === "review" && fsf({ id: "d", form_standing: { standing: "license_expired", ref: "x" } })?.severity === "hold" && fsf({ id: "d", form_standing: { standing: "retired", ref: "x" } })?.severity === "hold")
   check("FORMS POSITIVE CONTROL a licensed, current form has no finding", typeof fsf === "function" && fsf({ id: "d", form_standing: { standing: "licensed_current", ref: "x" } }) === null)
 
+  // ═══ §G THE LISTING "REQUEST MORE INFORMATION" DOOR (second follow-up) ═══════════════════════════════════════════════════════
+  section("§G  listing_info_request — a server door: the listing's tenant, the ONE consent component, captureConsentedContact")
+  {
+    const LA = id(), LB = id(), LHIDDEN = id(), AG_A = id(), AG_B = id()
+    const statuses = await load("lib/listings/listing-status-sync.ts").then((m) => m.publiclyVisibleListingStatuses()).catch(() => ["active"])
+    const live = statuses[0] ?? "active"
+    const lm = memSupabase({
+      brokerages: [{ id: B1, name: BRAND }, { id: B2, name: "Other Realty" }],
+      agents: [{ id: AG_A, brokerage_id: B1, first_name: "Ann", last_name: "Agent", user_id: null, is_active: true, team_id: null }, { id: AG_B, brokerage_id: B2, first_name: "Bo", last_name: "Agent", user_id: null, is_active: true, team_id: null }],
+      listings: [
+        { id: LA, brokerage_id: B1, agent_id: AG_A, status: live, deleted_at: null, address: "1 Harbor Way" },
+        { id: LB, brokerage_id: B2, agent_id: AG_B, status: live, deleted_at: null, address: "2 Other St" },
+        { id: LHIDDEN, brokerage_id: B1, agent_id: AG_A, status: "withdrawn_internal_only", deleted_at: null, address: "3 Hidden Rd" },
+      ],
+      contacts: [], leads: [], contact_consent_events: [], listing_inquiries: [], people: [], person_identities: [], lifecycle_events: [],
+      agent_action_ledger: [], notifications: [], users: [], brokerage_brand_settings: [], privacy_acceptances: [],
+    }, { uuidIds: true, stampCreatedAt: true })
+    G.__J.mem = lm
+    const ll = await load("app/actions/listing-landing.ts").catch((e) => ({ __err: String(e) }))
+    const door = (ll as any).submitListingInquiry
+    check("LISTING DOOR POSITIVE the server door exists (app/actions/listing-landing.ts submitListingInquiry)", typeof door === "function", (ll as any).__err)
+    if (typeof door === "function") {
+      const sub = (brand: string, sms: boolean) => cc.consentSubmissionFor({ serviceDelivery: true, marketing: { email: false, sms, voice: false, direct_mail: false } }, { door: "listing_inquiry", brandName: brand })
+      // driven positive: a person asks about tenant A's listing and ticks the service box + the text box
+      const ok = await drive(() => door({ listingId: LA, name: "Pat Buyer", email: "pat.inquiry@example.test", phone: PHONE, message: "Is it still available?", consent: sub(BRAND, true) }))
+      const inqA = (lm.tables.listing_inquiries ?? []).filter((x) => x.listing_id === LA)
+      const consA = (lm.tables.contact_consent_events ?? []).filter((x) => x.brokerage_id === B1)
+      const contactA = (lm.tables.contacts ?? []).find((x) => x.email === "pat.inquiry@example.test")
+      check("LISTING DOOR POSITIVE (driven) an inquiry with the service box ticked succeeds: one inquiry row pinned to the LISTING's tenant and linked to the contact",
+        (ok.r as any)?.success === true && inqA.length === 1 && inqA[0].brokerage_id === B1 && !!contactA && contactA.brokerage_id === B1 && inqA[0].metadata?.contact_id === contactA.id, { r: ok.r, threw: ok.threw, inqA, contactA: contactA && { id: contactA.id, b: contactA.brokerage_id } })
+      check("LISTING DOOR POSITIVE (driven) the ticks are recorded through the one consent writer with the listing_inquiry wording version, naming the tenant",
+        consA.length >= 2 && consA.every((x) => /^c15:2026-11-01:listing_inquiry$/.test(String(x.consent_text_version)) && String(x.consent_text).includes(BRAND)), consA.map((x) => ({ v: x.consent_text_version, t: String(x.consent_text).slice(0, 60) })))
+      // tenant negative: a body that names ANOTHER tenant changes nothing — the tenant is the listing row's
+      const before = { inq: (lm.tables.listing_inquiries ?? []).length, cons: (lm.tables.contact_consent_events ?? []).length }
+      const forged = await drive(() => door({ listingId: LB, brokerageId: B1, brokerage_id: B1, name: "Sam Seeker", email: "sam@example.test", phone: null, message: null, consent: sub("Other Realty", false) } as any))
+      const inqB = (lm.tables.listing_inquiries ?? []).filter((x) => x.listing_id === LB)
+      const contactB = (lm.tables.contacts ?? []).find((x) => x.email === "sam@example.test")
+      check("LISTING DOOR NEGATIVE (tenant) a body naming tenant A for tenant B's listing writes to B only: the inquiry, the contact and the consent all carry B; nothing lands in A",
+        (forged.r as any)?.success === true && inqB.length === 1 && inqB[0].brokerage_id === B2 && contactB?.brokerage_id === B2 && (lm.tables.contact_consent_events ?? []).slice(before.cons).every((x) => x.brokerage_id === B2) && (lm.tables.listing_inquiries ?? []).filter((x) => x.brokerage_id === B1).length === 1, { r: forged.r, inqB, contactB: contactB && contactB.brokerage_id })
+      const hiddenBefore = (lm.tables.listing_inquiries ?? []).length
+      const hidden = await drive(() => door({ listingId: LHIDDEN, name: "Pat", email: "x@example.test", consent: sub(BRAND, false) }))
+      const unknown = await drive(() => door({ listingId: id(), name: "Pat", email: "y@example.test", consent: sub(BRAND, false) }))
+      check("LISTING DOOR NEGATIVE (tenant) a listing that is not publicly visible, or does not exist, answers not found and writes nothing", (hidden.r as any)?.success === false && (unknown.r as any)?.success === false && (lm.tables.listing_inquiries ?? []).length === hiddenBefore)
+      const noBox = await drive(() => door({ listingId: LA, name: "Lee", email: "lee@example.test", consent: cc.consentSubmissionFor(cc.EMPTY_CONSENT_VALUE, { door: "listing_inquiry", brandName: BRAND }) }))
+      const malformed = await drive(() => door({ listingId: LA, name: "Lee", email: "lee@example.test", consent: { c15: true, version: "c15:1999-01-01", door: "listing_inquiry", service_delivery: true, marketing: {} } }))
+      check("LISTING DOOR NEGATIVE an unticked service box or a malformed submission is refused and records nothing (no contact, no consent, no inquiry)",
+        (noBox.r as any)?.success === false && (malformed.r as any)?.success === false && !(lm.tables.contacts ?? []).some((x) => x.email === "lee@example.test") && (lm.tables.listing_inquiries ?? []).length === hiddenBefore)
+      const smsOnlyPhone = (lm.tables.contacts ?? []).find((x) => x.email === "sam@example.test")
+      check("LISTING DOOR NEGATIVE no phone is kept without a phone consent (Sam gave none)", !!smsOnlyPhone && !smsOnlyPhone.phone)
+    }
+    const form = code("app/listings/[listingId]/public-info-form.tsx")
+    check("LISTING DOOR NEGATIVE the public form no longer writes from the browser (no public client import, no capture-table insert)", form.length > 0 && !/@\/lib\/supabase\/client/.test(form) && !/\.from\(\s*["']listing_inquiries["']\s*\)\s*\.insert/.test(form))
+    check("LISTING DOOR POSITIVE CONTROL the same census recognises the old browser write", /@\/lib\/supabase\/client/.test(`import { createClient } from "@/lib/supabase/client"`) && /\.from\(\s*["']listing_inquiries["']\s*\)\s*\.insert/.test(`supabase.from("listing_inquiries").insert({})`))
+    G.__J.mem = mem
+  }
+
+  // ═══ §H RECRUITING AND PLATFORM CONSENT CONTROLS (second follow-up) ══════════════════════════════════════════════════════════
+  section("§H  recruiting follow-up consent and the platform's held marketing box")
+  {
+    const plat = (cc.CONSENT_WORDING_STORE ?? []).find((e: ConsentWordingEntry) => e.key === "platform_marketing_email_opt_in")
+    check("PLATFORM WORDING POSITIVE the platform marketing box is a versioned DRAFT in the one store, email only", !!plat && plat.status === "draft_requires_approval" && /\.draft$/.test(plat.version) && plat.channels.length === 1 && plat.channels[0] === "email")
+    check("PLATFORM WORDING NEGATIVE it is HELD with no approval (a tick on it is never read as a live opt-in)", !!plat && cc.consentWordingActivation(plat, [], sha).state === "held")
+    const growth = code("app/actions/superadmin/platform-growth.ts")
+    check("PLATFORM WORDING POSITIVE the door records key, version, the server-rendered text, its hash and the activation state — and an unticked box records nothing",
+      /activation_state:\s*now\.state/.test(growth) && /text_sha256:/.test(growth) && /input\.given !== true\) return null/.test(growth) && /input\.version !== now\.version\) return null/.test(growth))
+    const rec = code("app/recruiting/[brokerageSlug]/actions.ts")
+    check("RECRUITING POSITIVE the door refuses without the service box and records each ticked box through the one consent writer, tenant from the slug",
+      /parseConsentSubmission\(input\.consent\)/.test(rec) && /!consentSub\.service_delivery/.test(rec) && /persistContactConsent\(\{[^}]*brokerageId:\s*brokerage\.id/s.test(rec) && /brandName:\s*brokerage\.name/.test(rec))
+    // driven: the recruiting door's consent half — the rows it writes carry the web_form version and the brokerage's name
+    const rm = memSupabase({
+      brokerages: [{ id: B1, name: BRAND, slug: "harbor", is_active: true, archived_at: null, deleted_at: null }],
+      recruits: [], users: [], agents: [], contact_consent_events: [], notifications: [], public_rate_limits: [], users_roles: [],
+    }, { uuidIds: true, stampCreatedAt: true })
+    G.__J.mem = rm
+    const ra = await load("app/recruiting/[brokerageSlug]/actions.ts").catch((e) => ({ __err: String(e) }))
+    if (typeof (ra as any).submitRecruitInquiry === "function") {
+      const sub = cc.consentSubmissionFor({ serviceDelivery: true, marketing: { email: false, sms: false, voice: false, direct_mail: false } }, { door: "web_form", brandName: BRAND, offered: [] })
+      const okR = await drive(() => (ra as any).submitRecruitInquiry({ brokerageSlug: "harbor", firstName: "Rae", lastName: "Recruit", email: "rae@example.test", phone: PHONE, consent: sub }))
+      const noR = await drive(() => (ra as any).submitRecruitInquiry({ brokerageSlug: "harbor", firstName: "Nil", lastName: "Box", email: "nil@example.test", phone: PHONE, consent: cc.consentSubmissionFor(cc.EMPTY_CONSENT_VALUE, { door: "web_form", brandName: BRAND, offered: [] }) }))
+      const rrows = rm.tables.contact_consent_events ?? []
+      const recruit = (rm.tables.recruits ?? []).find((x) => x.email === "rae@example.test")
+      check("RECRUITING POSITIVE (driven) a ticked follow-up box files the recruit and writes one consent row per channel: tenant B1, version c15:2026-11-01:web_form, the brokerage named, the recruit id in evidence",
+        (okR.r as any)?.success === true && !!recruit && rrows.length === 2 && rrows.every((x) => x.brokerage_id === B1 && x.consent_text_version === "c15:2026-11-01:web_form" && String(x.consent_text).includes(BRAND) && x.evidence?.recruit_id === recruit.id && x.contact_id == null), { r: okR.r, threw: okR.threw, rows: rrows.map((x) => ({ v: x.consent_text_version, e: x.evidence })) })
+      check("RECRUITING NEGATIVE (driven) an unticked box is refused and files nothing", (noR.r as any)?.success === false && !(rm.tables.recruits ?? []).some((x) => x.email === "nil@example.test"))
+    } else check("RECRUITING POSITIVE (driven) the recruiting door loads under the harness", false, (ra as any).__err)
+    G.__J.mem = mem
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`)
   console.log(failed === 0 ? "WAVE158_J_PASS" : "WAVE158_J_FAIL")
   if (failed) for (const f of fails) console.log(`  FAILED: ${f}`)
-  console.log("\nBLIND SPOTS: the in-memory client has no row security, CHECK or FK; quiet hours depend on the run's clock, so a positive control accepts a quiet-hours hold (never a consent block); the campaign-email door is source-checked, its decision driven; the inventory's sentence fields (collects, purpose, retention…) are judged by a reviewer — only notice links and the C15 component are verified against source; the finder misses a capture that writes an unlisted table through no door with no email / tel input; drafts are judged for shape and status, never for legal sufficiency (counsel's call); the Leadpipe / tracker census is a name census; @vercel/analytics (aggregate, no person identification) is present and allowed.")
+  console.log("\nBLIND SPOTS: the in-memory client has no row security, CHECK or FK; quiet hours depend on the run's clock, so a positive control accepts a quiet-hours hold (never a consent block); the campaign-email door is source-checked, its decision driven; the inventory's sentence fields (collects, purpose, retention…) are judged by a reviewer — notice links, the C15 component and each row's source checks are verified against comment-stripped source (a check sees a pattern, not a rendered page); the listing door is driven on the in-memory client with the real capture door (enrichment / welcome effects run best-effort there); the recruiting door is driven for its consent half only; the finder misses a capture that writes an unlisted table through no door with no email / tel input; drafts are judged for shape and status, never for legal sufficiency (counsel's call); the Leadpipe / tracker census is a name census; @vercel/analytics (aggregate, no person identification) is present and allowed.")
   process.exit(failed === 0 ? 0 : 1)
 }
 

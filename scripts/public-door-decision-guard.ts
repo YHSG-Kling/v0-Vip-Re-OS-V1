@@ -379,9 +379,13 @@ async function sectionI(): Promise<void> {
   const rLive = await req(L_LIVE)
   ok("POSITIVE: a publicly visible listing takes the request under the listing's tenant", rLive.success === true && (G.__R5.svc.tables.showing_requests as Row[]).some((r) => r.brokerage_id === BRK_A), JSON.stringify(rLive))
 
-  G.__R5.svc = memSupabase({ brokerages: [{ id: BRK_A, slug: "alpha", name: "Alpha", is_active: true, archived_at: null, deleted_at: null }, { id: BRK_B, slug: "beta", name: "Beta", is_active: true, archived_at: "2026-01-01T00:00:00Z", deleted_at: null }], agents: [], recruits: [], users: [], notifications: [] })
+  G.__R5.svc = memSupabase({ brokerages: [{ id: BRK_A, slug: "alpha", name: "Alpha", is_active: true, archived_at: null, deleted_at: null }, { id: BRK_B, slug: "beta", name: "Beta", is_active: true, archived_at: "2026-01-01T00:00:00Z", deleted_at: null }], agents: [], recruits: [], users: [], notifications: [], contact_consent_events: [] })
   const rec = await import("../app/recruiting/[brokerageSlug]/actions")
-  const inq = (slug: string) => quiet(() => rec.submitRecruitInquiry({ brokerageSlug: slug, firstName: "Ann", lastName: "Doe", email: "ann@example.test" }))
+  // Wave 158 (158J second follow-up): the recruiting door now requires the applicant's ticked follow-up box (the ONE consent
+  // component, door web_form). The applicant here ticks it, so this check still judges only the tenant decision it was written for.
+  const { consentSubmissionFor } = await import("../lib/kernel/compliance/consent-component")
+  const recruitConsent = consentSubmissionFor({ serviceDelivery: true, marketing: { email: false, sms: false, voice: false, direct_mail: false } }, { door: "web_form", brandName: "Alpha", offered: [] })
+  const inq = (slug: string) => quiet(() => rec.submitRecruitInquiry({ brokerageSlug: slug, firstName: "Ann", lastName: "Doe", email: "ann@example.test", consent: recruitConsent }))
   const archived = await inq("beta")
   ok("NEGATIVE: an ARCHIVED brokerage's recruiting page collects nothing", archived.success === false && writesTo(G.__R5.svc, "recruits") === 0)
   const live = await inq("alpha")
