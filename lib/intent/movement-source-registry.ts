@@ -398,6 +398,13 @@ export const SOURCE_AUTHORIZATION_REQUIRED: Readonly<Record<string, { registryKe
   facebook_group: { registryKey: null, what: "a Facebook group's posts (configured-keyword monitoring)" },
   facebook_recommend_realtor: { registryKey: "pp_facebook_recommend_realtor", what: "\"recommend a realtor\" threads in a Facebook group" },
   nextdoor_intent: { registryKey: "pp_nextdoor", what: "Nextdoor posts" },
+  // WAVE 159 (lane 159G, acceptance 62 — directive: "If provider permits a public ad library route with proper rights, use it;
+  // otherwise choose independent sources"). The topic path's Ad Library actor (lib/content-intel/public-chatter-topics.ts
+  // APIFY_IDEA_ACTORS) used to run on a tenant-typed `source_config.rights` string; it now answers to THIS gate like every other
+  // community target. Meta's terms (§3.2, effective 2025-01-01) forbid automated collection without prior permission and its
+  // robots.txt disallows every agent (both read 2026-12-03/04); the official Ad Library API (graph-api ads_archive, ad_type
+  // HOUSING_ADS, an access token) is the permitted route — so the basis an owner records here is normally official_api_contract.
+  meta_ad_library: { registryKey: null, what: "Meta Ad Library pages (competitor ad research for topic ideas only — Meta's official Ad Library API, which covers housing ads, needs an access grant)" },
 })
 
 export interface SourceAuthorization {

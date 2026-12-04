@@ -35,6 +35,160 @@ export const TOPIC_SOURCE_CENSUS: Readonly<Record<TopicSourceClass, { writer: st
   public_market_research: { writer: "lib/content-intel/topic-intelligence.ts runTopicIntelligencePass", reads: "raw_scraped_leads subject_kind market / job_civic_event / anonymous_question (Exa cited public pages through the ONE RawData producer — lib/lead-pipeline/exa-sourcer.ts), within their TTL", since: "wave 150" },
 })
 
+// ── WAVE 159 (lane 159G) — THE DISCOVERY SOURCE LADDER: every way to learn what a community is asking, with its rights ──────
+// Owner: "if we can't use nextdoor and facebook groups then we need to find the same info some other way as well as tracking."
+// Directive (159G): "Inspect each source's access/robots/terms, copyright/usage and latency. If unauthorized, hold it and run the
+// next legal source; never block content intelligence simply because Facebook/Nextdoor is unavailable."
+// This is the CENSUS above, extended per SOURCE with what a person needs to decide: how we reach it, the rights a topic from it
+// carries at the ONE intake, its public terms and robots as READ (with the date; "NOT REACHED" when the page could not be read —
+// never guessed), the usage limit, how fresh it is, the survivor that produces from it, and its status today. A HELD row names
+// `next` — the legal source that runs instead (nextLegalTopicSource follows it). The two collection doors that touch a held
+// platform (content-intel-community, content-intel-apify) refuse through THE ONE SOURCE-RIGHTS GATE
+// (lib/intent/movement-source-registry.ts sourceRightsDecision) — this table describes, the gate decides.
+// Rights/robots discipline applied from plugins/ecc/skills/data-scraper-agent ("Respect crawl rules; use public APIs when
+// available"): a row whose robots disallows us is never a scrape row; an official API is preferred where one exists.
+
+export type DiscoverySourceStatus = "live" | "terms_unverified" | "not_connected" | "owner_held" | "held_unauthorized" | "manual_only"
+
+export interface DiscoverySourceRow {
+  key: string
+  /** Plain English — what a person reads. */
+  label: string
+  /** The directive's own words for the rung. */
+  directiveRung: string
+  access: string
+  /** The rights a topic from this source carries at the ONE intake (topic-intake.ts TopicRights). */
+  rights: "licensed" | "own_content" | "public_read_reworded" | "public_citation" | "first_party" | "none"
+  terms: { url: string | null; read: string; summary: string }
+  robots: string
+  usage: string
+  latency: string
+  /** The survivor that produces from it (file + function), or null when nothing is built. */
+  producer: string | null
+  /** The scheduled door it runs in (a CRON_REGISTRY path), or null (an action, or nothing scheduled). */
+  cron: string | null
+  topicKinds: string[]
+  status: DiscoverySourceStatus
+  statusReason: string
+  /** For a held row: the source that runs instead. */
+  next: string | null
+  /** The SOURCE_AUTHORIZATION_REQUIRED key the gate checks, when the source is gated. */
+  authorizationKey?: string
+}
+
+export const DISCOVERY_STATUS_LABELS: Readonly<Record<DiscoverySourceStatus, string>> = Object.freeze({
+  live: "Running", terms_unverified: "Running — terms not yet verified (listed for counsel)", not_connected: "Not connected",
+  owner_held: "Waiting on an owner grant", held_unauthorized: "Held — no recorded authorization", manual_only: "Manual notes only — never collected automatically",
+})
+
+const READ_0412 = "2026-12-04"
+
+export const TOPIC_DISCOVERY_LADDER: ReadonlyArray<DiscoverySourceRow> = Object.freeze([
+  { key: "google_trends", label: "Google search interest (aggregate)", directiveRung: "Google Trends (aggregate intent)", access: "official API (alpha)",
+    rights: "licensed", terms: { url: "https://developers.google.com/search/apis/trends", read: READ_0412, summary: "alpha, by application only; consistently scaled interest, rolling five years, daily to yearly, by country and sub-region" },
+    robots: "not applicable — API only; trends.google.com is never scraped", usage: "a relative index stays relative (never a search count)", latency: "daily",
+    producer: "lib/content-intel/search-demand.ts trendsProducer", cron: "/api/cron/content-intel-scan", topicKinds: ["google_trends"],
+    status: "owner_held", statusReason: "Google's Trends API is an application-only alpha and no grant is on record", next: "search_console" },
+  { key: "search_console", label: "Your site's Google search queries (aggregate)", directiveRung: "Search Console (aggregate intent)", access: "official API (OAuth, the tenant's own verified site)",
+    rights: "first_party", terms: { url: "https://developers.google.com/webmaster-tools/limits", read: READ_0412, summary: "per-site and per-user query limits (1,200 queries a minute per site); the tenant's own data" },
+    robots: "not applicable — API only", usage: "anonymized-query and row-truncation caveats ride every idea", latency: "two to three days behind",
+    producer: "lib/content-intel/search-demand.ts searchConsoleProducer", cron: "/api/cron/content-intel-scan", topicKinds: ["search_demand_search_console"],
+    status: "owner_held", statusReason: "no Search Console adapter or read-only grant exists for any tenant yet", next: "first_party_questions" },
+  { key: "youtube_video_search", label: "YouTube video search", directiveRung: "authorized Google/YouTube video search", access: "official API (YouTube Data API, a key)",
+    rights: "public_citation", terms: { url: "https://developers.google.com/youtube/terms/developer-policies", read: READ_0412, summary: "refresh or delete stored API data within 30 days (III.E.4); no scraping (III.E.6); no derived metrics (III.E.4.h)" },
+    robots: "not applicable — API only", usage: "titles cited and linked, never copied; stored data refreshed within the policy window", latency: "same day",
+    producer: null, cron: null, topicKinds: [], status: "not_connected", statusReason: "no YouTube Data API producer is built; the legacy 'YouTube search' source type runs licensed web search (below)", next: "local_news_calendars" },
+  { key: "local_news_calendars", label: "Local news and community calendars", directiveRung: "public local newspaper/community calendars", access: "licensed search provider + the tenant's own RSS / iCal feeds",
+    rights: "public_citation", terms: { url: null, read: READ_0412, summary: "search results arrive as title + snippet + link from the licensed provider; a feed is a syndication document the publisher offers" },
+    robots: "checked before every feed fetch (lib/assets/screenshot-capture.ts isRobotsAllowed)", usage: "title ≤ 200 and excerpt ≤ 280 characters, source credited and linked — never a body", latency: "twice daily",
+    producer: "lib/content-intel/local-intel.ts runLocalIntelPass", cron: "/api/cron/local-intel", topicKinds: ["local_fact", "news_article"],
+    status: "live", statusReason: "runs for every tenant with an active territory", next: null },
+  { key: "civic_agendas", label: "City and county events, zoning and agendas", directiveRung: "official city/county events and zoning agendas", access: "the tenant's own city / county RSS or iCal feeds + cited public research",
+    rights: "public_citation", terms: { url: null, read: READ_0412, summary: "official public notices; each fact keeps its publisher and link" },
+    robots: "checked before every feed fetch", usage: "facts with date, place and source — never a full notice", latency: "twice daily",
+    producer: "lib/content-intel/local-intel.ts runLocalIntelPass", cron: "/api/cron/local-intel", topicKinds: ["local_fact"],
+    status: "live", statusReason: "runs where the tenant added its city or county feed", next: null },
+  { key: "community_market_updates", label: "Community-level market figures", directiveRung: "MLS-compliant community-level market updates", access: "the tenant's own market statistics (market_data)",
+    rights: "first_party", terms: { url: null, read: READ_0412, summary: "aggregate community figures the tenant already holds — never a single listing's or a person's data" },
+    robots: "not applicable — own records", usage: "a market statistic is never a home's value", latency: "as the tenant's market data refreshes",
+    producer: "lib/content-intel/topic-intelligence.ts runTopicIntelligencePass", cron: "/api/cron/local-intel", topicKinds: ["topic_intelligence"],
+    status: "live", statusReason: "runs daily in the first-party topic sweep", next: null },
+  { key: "first_party_questions", label: "Questions your own visitors and clients ask", directiveRung: "first-party website search/chat FAQs and support questions", access: "the tenant's own chat widget, portal, consented search statements, messages, inquiries and support tickets",
+    rights: "first_party", terms: { url: null, read: READ_0412, summary: "the tenant's own records — counted, never quoted" },
+    robots: "not applicable — own records", usage: "a theme only once three different people asked it; the asker's words and identity never leave the counter", latency: "same day (chat) to daily (sweep)",
+    producer: "lib/customer-intelligence/website-question-topics.ts considerCustomerQuestion; lib/content-intel/topic-intelligence.ts runTopicIntelligencePass; lib/content-intel/search-demand.ts firstPartyDemandProducer", cron: "/api/cron/local-intel", topicKinds: ["website_question", "topic_intelligence", "search_demand_first_party"],
+    status: "live", statusReason: "runs for every tenant", next: null },
+  { key: "first_party_engagement", label: "What your audience engaged with (QR scans, email clicks, posts)", directiveRung: "tracking (first-party engagement)", access: "the tenant's own QR scans, newsletter clicks and published-post engagement",
+    rights: "first_party", terms: { url: null, read: READ_0412, summary: "the tenant's own measurements, aggregated per topic" },
+    robots: "not applicable — own records", usage: "distinct scanners and click rates per topic — never who scanned or clicked", latency: "daily",
+    producer: "lib/content-intel/performance-aggregator.ts aggregatePerformance; lib/repurpose/refurbish-run.ts produceOwnContentWinnerTopics", cron: "/api/cron/content-performance-aggregator", topicKinds: ["own_content_winner", "own_content_outcome"],
+    status: "live", statusReason: "runs daily for every topic that seeded a piece", next: null },
+  { key: "reddit_public", label: "Public Reddit discussions", directiveRung: "permitted public Reddit discussions/FAQs", access: "Reddit's public listing JSON (no API agreement on record)",
+    rights: "public_read_reworded", terms: { url: "https://redditinc.com/policies/data-api-terms", read: `NOT REACHED ${READ_0412}`, summary: "could not be read from this environment (redditinc.com and reddit.com/robots.txt unreachable) — not guessed" },
+    robots: `NOT REACHED ${READ_0412}`, usage: "topics reworded, never copied; no author kept", latency: "daily",
+    producer: "lib/content-intel/reddit-scraper.ts fetchTopThreads", cron: "/api/cron/content-intel-reddit", topicKinds: ["reddit_thread"],
+    status: "terms_unverified", statusReason: "the producer runs today without a Reddit API agreement on record; its terms are listed for counsel", next: "first_party_questions" },
+  { key: "permit_dashboards", label: "Public permit counts", directiveRung: "public city permitting dashboards", access: "public permit data through the evidence path (counts, never an address or owner)",
+    rights: "public_citation", terms: { url: null, read: READ_0412, summary: "official public records, counted in two equal windows" },
+    robots: "per dashboard — the evidence path's own checks", usage: "a trend of counts; never an outreach list", latency: "as the dashboard publishes",
+    producer: "lib/intent/movement-signals.ts referEvidenceSignal", cron: "/api/cron/permit-signal-scan", topicKinds: ["local_permit_trend"],
+    status: "live", statusReason: "runs where a public permit source is configured for the territory", next: null },
+  { key: "events_organizations", label: "Visitor bureau, chamber and community-organization events", directiveRung: "Eventbrite/visitor bureau/chamber/community organizations", access: "the organization's own RSS / iCal feed (Eventbrite's API is not connected)",
+    rights: "public_citation", terms: { url: "https://www.eventbrite.com/help/en-us/articles/833731/eventbrite-api-terms-of-use/", read: `NOT REACHED ${READ_0412}`, summary: "Eventbrite's API terms could not be read (refused) — its API stays unconnected; organizations' own feeds are used" },
+    robots: "checked before every feed fetch", usage: "event facts with date, place and source", latency: "twice daily",
+    producer: "lib/content-intel/local-intel.ts runLocalIntelPass", cron: "/api/cron/local-intel", topicKinds: ["local_fact"],
+    status: "live", statusReason: "runs where the tenant added an organization's feed", next: null },
+  { key: "licensed_news", label: "Licensed local news", directiveRung: "licensed syndicated local news", access: "the owner-selected news provider (NewsAPI.ai / Event Registry)",
+    rights: "licensed", terms: { url: null, read: READ_0412, summary: "provider license on the platform key or the tenant's own key" },
+    robots: "not applicable — licensed API", usage: "headline credited and linked — never the article", latency: "twice daily",
+    producer: "lib/content-intel/local-intel.ts runLocalIntelPass", cron: "/api/cron/local-intel", topicKinds: ["news_article"],
+    status: "live", statusReason: "runs when a news key is present; without one the leg is a published blind spot", next: null },
+  { key: "audience_questions", label: "Anonymous questions your team hears", directiveRung: "tenant-supplied anonymous audience questions", access: "a note the team saves on the content intelligence page",
+    rights: "own_content", terms: { url: null, read: READ_0412, summary: "the tenant's own observation — no name, no contact detail (refused at intake)" },
+    robots: "not applicable — own notes", usage: "reworded topic only", latency: "immediate",
+    producer: "lib/content-intel/public-chatter-topics.ts saveManualTopicObservation", cron: null, topicKinds: ["own_observation", "manual_link"],
+    status: "live", statusReason: "available to every tenant", next: null },
+  { key: "network_patterns", label: "What worked for other offices (anonymized, opt-in)", directiveRung: "measurable successful tenant-created campaigns shared with opt-in/aggregation", access: "the network benchmark cells (opt-in, at least five tenants and thirty events per cell)",
+    rights: "first_party", terms: { url: null, read: READ_0412, summary: "strategy PATTERNS only — never another tenant's leads, emails, identities or private assets" },
+    robots: "not applicable — aggregate", usage: "a published cell needs five contributing tenants, thirty events and no tenant above 60% of it", latency: "per aggregation run",
+    producer: "lib/intelligence/network-benchmarks.ts publishBenchmarkCells", cron: null, topicKinds: [],
+    status: "live", statusReason: "a tenant contributes only after opting in (off by default)", next: null },
+  // ── HELD: the platforms the owner named. Nothing here is collected automatically; each names the source that runs instead. ──
+  { key: "nextdoor", label: "Nextdoor", directiveRung: "(replaced) Nextdoor neighborhood posts", access: "login-only neighborhood network",
+    rights: "none", terms: { url: "https://nextdoor.com/member_agreement/", read: `NOT REACHED ${READ_0412}`, summary: "member agreement could not be read (503); the registry's own license row says manual collection only" },
+    robots: `nextdoor.com/robots.txt read ${READ_0412}: every agent disallowed site-wide except two preview paths`, usage: "a person may note what they saw by hand — never collected automatically", latency: "—",
+    producer: "lib/content-intel/public-chatter-topics.ts researchCommunityPostTopics (refused by the gate)", cron: "/api/cron/content-intel-community", topicKinds: ["community_post"],
+    status: "manual_only", statusReason: "its terms allow manual collection only — no authorization can open it", next: "first_party_questions", authorizationKey: "nextdoor_intent" },
+  { key: "facebook_groups", label: "Facebook groups", directiveRung: "(ideas only) Facebook group questions", access: "a public group, through the existing Apify fabric",
+    rights: "public_read_reworded", terms: { url: "https://www.facebook.com/terms", read: "2026-12-03", summary: "§3.2: no automated access or collection without Meta's prior permission (effective 2025-01-01)" },
+    robots: "facebook.com/robots.txt read 2026-12-03: automated collection prohibited without express written permission; every agent disallowed", usage: "ideas only, reworded; never a member, never a lead", latency: "daily once authorized",
+    producer: "lib/content-intel/public-chatter-topics.ts normalizeFacebookGroupItems", cron: "/api/cron/content-intel-apify", topicKinds: ["facebook_group_question"],
+    status: "held_unauthorized", statusReason: "held for every group until a tenant admin records an authorization for that public group (basis, reference, logged-out check)", next: "first_party_questions", authorizationKey: "facebook_group" },
+  { key: "meta_ad_library", label: "Meta Ad Library (competitor ads)", directiveRung: "(ideas only) competitor ads — a public ad library route with proper rights", access: "Meta's official Ad Library API (housing ads) — or the Apify actor once an authorization is recorded",
+    rights: "public_read_reworded", terms: { url: "https://developers.facebook.com/docs/graph-api/reference/ads_archive/", read: READ_0412, summary: "official API: ad_type HOUSING_ADS returns housing ads; an access token is required; non-EU ads return only when political or issue ads" },
+    robots: "facebook.com/robots.txt read 2026-12-03: every agent disallowed", usage: "concepts only — no ad wording, no borrowed metric", latency: "daily once authorized",
+    producer: "lib/content-intel/public-chatter-topics.ts normalizeMetaAdItems", cron: "/api/cron/content-intel-apify", topicKinds: ["meta_ad_creative"],
+    status: "held_unauthorized", statusReason: "held until a tenant admin records an Ad Library authorization (normally the official API contract)", next: "local_news_calendars", authorizationKey: "meta_ad_library" },
+] as DiscoverySourceRow[])
+
+/** PURE — the source to run when `key` is held: follow `next` to the first RUNNING row (cycle-safe). null = none named. */
+export function nextLegalTopicSource(key: string): DiscoverySourceRow | null {
+  const byKey = new Map(TOPIC_DISCOVERY_LADDER.map((r) => [r.key, r]))
+  const seen = new Set<string>()
+  let row = byKey.get(key)
+  while (row && !seen.has(row.key)) {
+    seen.add(row.key)
+    if (row.key !== key && row.status === "live") return row
+    row = row.next ? byKey.get(row.next) : undefined
+  }
+  return null
+}
+
+/** PURE — the ladder row a gated authorization key belongs to (the doors name it in a refusal). */
+export function discoveryRowForAuthorizationKey(authorizationKey: string): DiscoverySourceRow | null {
+  return TOPIC_DISCOVERY_LADDER.find((r) => r.authorizationKey === authorizationKey) ?? null
+}
+
 /** What a topic can become (ruling 22: posts, lead magnets, education, local market content, property-value commentary, video, podcast, books, TV). */
 export const TOPIC_FEEDS = ["social_post", "lead_magnet", "education", "local_market", "property_value_commentary", "video", "podcast", "book", "ctv_ad"] as const
 export type TopicFeed = (typeof TOPIC_FEEDS)[number]

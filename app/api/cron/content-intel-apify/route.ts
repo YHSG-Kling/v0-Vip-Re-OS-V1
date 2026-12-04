@@ -24,6 +24,13 @@
  * imports or reaches the acquisition side door (social-sourcer, ingestRawSourceBatch, the AI ISA) — scripts/
  * public-chatter-topics-guard.ts walks this route's import graph.
  *
+ * WAVE 159 (lane 159G, acceptance 62): a typed `source_config.rights` string is no longer what opens a Facebook idea actor.
+ * After the checks above (their order and reasons unchanged), every start URL of an idea actor is decided by THE ONE
+ * SOURCE-RIGHTS GATE (lib/intent/movement-source-registry.ts sourceRightsDecision, through public-chatter-topics.ts
+ * ideaCollectionRightsDecision) against the tenant's RECORDED authorizations (lib/intent/movement-signals.ts
+ * loadSourceAuthorizations): a group needs a facebook_group authorization, the Ad Library a meta_ad_library one. Refused →
+ * held_rights, ZERO actor runs, and the report names the next legal source on the discovery ladder.
+ *
  * Auth: CRON_SECRET.
  */
 import { NextResponse, type NextRequest } from "next/server"
@@ -77,8 +84,9 @@ export async function GET(req: NextRequest) {
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
 
   const { intakeTopicIdeas } = await import("@/lib/content-intel/topic-intake")
-  const { apifyIdeaActorFor, apifyIdeaSourceProblem, apifyIdeaBudgetProblem, normalizeApifyIdeaItems } = await import("@/lib/content-intel/public-chatter-topics")
-  const results: Array<{ source_id: string; actor: string; status: string; fetched: number; inserted: number; merged: number; excluded: number; held: number; reason?: string; resolution?: string }> = []
+  const { apifyIdeaActorFor, apifyIdeaSourceProblem, apifyIdeaBudgetProblem, normalizeApifyIdeaItems, ideaSourceRightsKey, ideaCollectionRightsDecision, apifyIdeaTargets } = await import("@/lib/content-intel/public-chatter-topics")
+  const authsByTenant = new Map<string, { authorizations: import("@/lib/intent/movement-source-registry").SourceAuthorization[]; error: string | null }>()
+  const results: Array<{ source_id: string; actor: string; status: string; fetched: number; inserted: number; merged: number; excluded: number; held: number; reason?: string; resolution?: string; next_legal_source?: { key: string; label: string; runs: string } | null }> = []
 
   // ACTIVE-TERRITORY PRE-CHECK (wave 92, lane 92B — owner: "checking the active territories before
   // scrapping and pulling data will cutdown on runs"): ONE resolution, every skipped run counted.
@@ -102,6 +110,13 @@ export async function GET(req: NextRequest) {
     const overBudget = apifyIdeaBudgetProblem(cfg)
     if (overBudget) { results.push({ ...row, status: "held_budget", reason: overBudget, resolution: RESOLUTION }); continue }
     if (!s.brokerage_id && ideaActor) { results.push({ ...row, status: "held_rights", reason: "an idea source is per tenant — a platform-wide Facebook source is not run", resolution: RESOLUTION }); continue }
+    // THE ONE SOURCE-RIGHTS GATE for an idea actor — every start URL, against the tenant's RECORDED authorizations, before the run.
+    if (ideaActor && s.brokerage_id) {
+      if (!authsByTenant.has(s.brokerage_id)) authsByTenant.set(s.brokerage_id, await (await import("@/lib/intent/movement-signals")).loadSourceAuthorizations(svc as never, s.brokerage_id))
+      const auths = authsByTenant.get(s.brokerage_id)!
+      const rights = ideaCollectionRightsDecision({ sourceKey: ideaSourceRightsKey({ actor }), targets: apifyIdeaTargets(input), authorizations: auths.authorizations, now: new Date() })
+      if (!rights.allowed) { results.push({ ...row, status: "held_rights", reason: `${auths.error ? `source authorizations unreadable (${auths.error}) — ` : ""}${rights.reason}`, resolution: "Settings → Integrations → Lead sources: a tenant admin records the source authorization (basis, reference, logged-out check), or switch the source off", next_legal_source: rights.nextLegalSource }); continue }
+    }
 
     try {
       const run = await runApifyScrape({ actor, input })

@@ -83,6 +83,15 @@ export async function createContentSource(input: {
     if (!input.label.trim()) return { ok: false, error: "label is required" }
     const validation = validateConfig(input.type, input.config)
     if (!validation.ok) return { ok: false, error: validation.error }
+    // WAVE 159 (lane 159G, acceptance 62): a source that can NEVER be collected automatically is refused at the door, in plain
+    // words, with what runs instead — not stored to be held by the cron forever. The rule is the registry's
+    // (lib/intent/movement-source-registry.ts sourceNeverAuthorizable — manual-only terms), never a platform name here.
+    const postUrls = Array.isArray(input.config?.community_post_urls) ? (input.config.community_post_urls as unknown[]).filter((u): u is string => typeof u === "string") : []
+    if (postUrls.length) {
+      const [{ ideaSourceRightsKey }, { sourceNeverAuthorizable }] = await Promise.all([import("@/lib/content-intel/public-chatter-topics"), import("@/lib/intent/movement-source-registry")])
+      const never = postUrls.map((u) => ideaSourceRightsKey({ communityPostUrl: u })).find((k) => k === null || sourceNeverAuthorizable(k) !== null)
+      if (never !== undefined) return { ok: false, error: "Those posts can't be collected automatically — that site allows manual notes only. Use \"Save a topic idea\" to note a question you saw, in your own words. Questions your own visitors ask, local news and city calendars are gathered for you automatically." }
+    }
 
     const supabase = await createClient()
     const { data, error } = await supabase
