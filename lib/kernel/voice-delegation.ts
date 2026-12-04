@@ -80,16 +80,56 @@ interface DelegationResult {
   enrollmentId?: string
 }
 
+/**
+ * WAVE 159 (lane 159A0b, §7.1 item 12 — lib/kernel/voice-delegation.ts:89-91). THE CONTACT A SPOKEN COMMAND ACTS ON, read
+ * INSIDE the speaker's tenant, and the speaker's reach over it. voiceFollowUp read the contact by id alone, then proposed a
+ * client message and APPROVED it as the speaking agent — so a contact id from another tenant (an ElevenLabs tool call passes
+ * ids) or a colleague's client got a message sent in this agent's name. Now: the contact must be in `brokerageId` (a refused
+ * read refuses), and — when the speaker is named — the ONE reach rule (lib/auth/agent-work-oversight.ts
+ * assertOverseesAgentWork) over the contact's agent decides: their own client, their team's, their office's (a broker), the
+ * tenant's (the owner). A contact with NO agent is the brokerage's (CLAUDE.md §5 — leads belong to the brokerage): the
+ * lead desk works it (lib/auth/lead-visibility.ts LEAD_DESK_USER_TYPES — the ISA seat among them), a plain agent does not.
+ * Asked BEFORE any proposal, approval, enrollment, search or send. Exported for the team-command dispatcher
+ * (lib/voice/team-commands.ts resolveContactId), so a contact id an ElevenLabs tool call passes asks the SAME rule.
+ */
+export async function contactForSpeaker(
+  supabase: Svc, input: { brokerageId: string; agentUserId?: string | null; contactId: string }, cols: string,
+): Promise<{ ok: true; c: Record<string, any> } | { ok: false; spoken: string }> {
+  if (!input.brokerageId || !input.contactId) return { ok: false, spoken: "I couldn't find that contact anymore." }
+  const { data: c, error } = await supabase.from("contacts").select(`${cols}, agent_id`)
+    .eq("id", input.contactId).eq("brokerage_id", input.brokerageId).maybeSingle()
+  if (error) return { ok: false, spoken: "I couldn't read that contact right now, so nothing was sent — try again in a moment." }
+  if (!c) return { ok: false, spoken: "I couldn't find that contact anymore." }
+  if (input.agentUserId) {
+    const { data: me, error: meErr } = await supabase.from("users").select("user_type").eq("id", input.agentUserId).eq("brokerage_id", input.brokerageId).maybeSingle()
+    if (meErr || !me) return { ok: false, spoken: "I couldn't verify your seat, so I won't act on that contact — try again in a moment." }
+    const userType = (me as { user_type?: string | null }).user_type ?? null
+    const agentId = (c as { agent_id?: string | null }).agent_id ?? null
+    const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+    const reach = await assertOverseesAgentWork(supabase as never, { userId: input.agentUserId, brokerageId: input.brokerageId, userType }, { agentId }, "contact")
+    if (!reach.ok) {
+      if (reach.unreadable) return { ok: false, spoken: "I couldn't confirm who works that contact, so nothing was sent — try again in a moment." }
+      const { LEAD_DESK_USER_TYPES } = await import("@/lib/auth/lead-visibility")
+      const leadDesk = !agentId && LEAD_DESK_USER_TYPES.has(String(userType ?? ""))
+      if (!leadDesk) {
+        return { ok: false, spoken: agentId
+          ? "That contact is worked by another agent, so I won't act on them for you — ask their agent or your broker."
+          : "That contact isn't assigned to an agent yet — the brokerage's lead desk works them until they're routed to you." }
+      }
+    }
+  }
+  return { ok: true, c: c as Record<string, any> }
+}
+
 /** "Send them a follow-up" — propose into the gate + approve AS the speaking agent. */
 export async function voiceFollowUp(
   input: { brokerageId: string; agentUserId: string; contactId: string; dictation?: string | null },
   client?: Svc,
 ): Promise<DelegationResult> {
   const supabase = client ?? createServiceClient()
-  const { data: c } = await supabase.from("contacts")
-    .select("first_name, last_name, contact_type, nurture_status, email, email_opt_out, email_unsubscribed")
-    .eq("id", input.contactId).maybeSingle()
-  if (!c) return { ok: false, spoken: "I couldn't find that contact anymore." }
+  const got = await contactForSpeaker(supabase, input, "first_name, last_name, contact_type, nurture_status, email, email_opt_out, email_unsubscribed")
+  if (!got.ok) return { ok: false, spoken: got.spoken }
+  const c = got.c
   if ((c as any).nurture_status === "withdrawn") {
     return { ok: false, spoken: "That relationship is withdrawn — every channel was revoked, so the team is holding all outreach unless they come to us." }
   }
@@ -246,9 +286,10 @@ export async function voiceStartMarketing(
   client?: Svc,
 ): Promise<DelegationResult> {
   const supabase = client ?? createServiceClient()
-  const { data: c } = await supabase.from("contacts")
-    .select("first_name, last_name, nurture_status").eq("id", input.contactId).maybeSingle()
-  if (!c) return { ok: false, spoken: "I couldn't find that contact anymore." }
+  // WAVE 159 (lane 159A0b, §7.1 item 12): tenant-pinned and reach-checked BEFORE the enrollment (contactForSpeaker).
+  const got = await contactForSpeaker(supabase, input, "first_name, last_name, nurture_status")
+  if (!got.ok) return { ok: false, spoken: got.spoken }
+  const c = got.c
   if ((c as any).nurture_status === "withdrawn") {
     return { ok: false, spoken: "That relationship is withdrawn — the team won't market to them unless they come back to us." }
   }
@@ -338,8 +379,10 @@ export async function voiceOptimizeTour(
   client?: Svc,
 ): Promise<OptimizeTourSpokenResult> {
   const supabase = client ?? createServiceClient()
-  const { data: c } = await supabase.from("contacts")
-    .select("first_name, last_name").eq("id", input.contactId).maybeSingle()
+  // WAVE 159 (lane 159A0b, §7.1 item 12): tenant-pinned and reach-checked before the tour is read or re-planned.
+  const got = await contactForSpeaker(supabase, input, "first_name, last_name")
+  if (!got.ok) return { ok: false, spoken: got.spoken }
+  const c = got.c
   const buyerName = [(c as any)?.first_name, (c as any)?.last_name].filter(Boolean).join(" ").trim() || "your buyer"
 
   // The buyer's LATEST planned tour that hasn't been optimized yet (the designed window:
@@ -557,6 +600,8 @@ export async function voiceSendEquityReport(
   input: {
     brokerageId: string
     contactId: string
+    /** WAVE 159 (lane 159A0b): the speaking seat (users.id, from the voice route's SESSION). Named → the reach rule decides. */
+    agentUserId?: string | null
     /** Injected ONLY by the simulator (fixed value, no vendor spend). Prod uses RentCast. */
     valuationFetcher?: import("@/lib/kernel/anniversary-equity").ValuationFetcher
     copyGenerator?: import("@/lib/kernel/ai-copy").CopyGenerator
@@ -565,8 +610,12 @@ export async function voiceSendEquityReport(
   client?: Svc,
 ): Promise<EquityReportSpokenResult> {
   const supabase = client ?? createServiceClient()
-  const { data: c } = await supabase.from("contacts")
-    .select("first_name, last_name").eq("id", input.contactId).maybeSingle()
+  // WAVE 159 (lane 159A0b, §7.1 item 12): the contact is read INSIDE the tenant, and — when the voice route names the speaker
+  // (it does: the session's users.id) — the reach rule over the contact's agent decides, BEFORE the play runs or a note is
+  // proposed. A contact of another tenant is refused; a colleague's client is refused.
+  const got = await contactForSpeaker(supabase, { brokerageId: input.brokerageId, agentUserId: input.agentUserId ?? null, contactId: input.contactId }, "first_name, last_name")
+  if (!got.ok) return { ok: false, spoken: got.spoken }
+  const c = got.c
   const contactName = [(c as any)?.first_name, (c as any)?.last_name].filter(Boolean).join(" ").trim() || "your client"
 
   const { runAnniversaryEquity } = await import("@/lib/kernel/anniversary-equity")
