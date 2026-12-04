@@ -60,6 +60,8 @@ import {
 } from "@/lib/documents/artifact-producer"
 import { commissionOf, commissionBasisOf, netSheetCommissionLabel, marketingChannelTruth, platformName } from "@/lib/documents/presentation-deck"
 import type { ClientPdfBrand } from "@/lib/documents/client-pdf"
+// WAVE 159 (159D): lane 159C's ONE closing-cost producer and its words (already in this module's graph through client-pdf).
+import { estimateClosingCosts, estimatePanelRows, estimateRangeText, estimateDisclaimer, type ClosingCostEstimate, type SellerCommissionTerm } from "@/lib/offers/net-sheet-calc"
 import type { PlayableVideo } from "@/lib/video/playable-video"
 import { detectFairHousingViolations } from "@/lib/compliance-rules/fair-housing-patterns"
 
@@ -879,6 +881,8 @@ function cmaReportInput(f: MeetingKitFacts, brand: ClientPdfBrand): PieceBuild<P
     ...(others.length ? [`Active / pending listings on file (asking prices — market direction only, not in the range): ${others.map((c) => `${c.address} (${c.status ?? "listed"}${c.listPrice != null ? `, ${formatArtifactMoney(c.listPrice)}` : ""})`).join("; ")}.`] : []),
     ...(f.cma.report && num(f.cma.report.avm_baseline_value) != null ? [`Online automated estimate (public data only — it does not see updates you told us about; never the value above): ${formatArtifactMoney(num(f.cma.report.avm_baseline_value))} from ${f.cma.report.avm_baseline_provider ? providerName(String(f.cma.report.avm_baseline_provider)).replace(/ public-record data$/, "") : "the provider"}.`] : f.cma.report?.avm_baseline_unavailable_reason ? [`Online automated estimate: not available (${f.cma.report.avm_baseline_unavailable_reason}).`] : []),
     ...f.cma.notes,
+    // WAVE 159 (159D — 159C cross-lane): the ONE disclaimer set's market-analysis sentence, never a sentence of our own.
+    estimateDisclaimer("sellerCma", { agentName: brand.agentName ?? null, brokerageName: brand.brokerageName ?? null }).display,
   ] })
   const sources = [...new Set(printable.map((c) => `Comparable: ${c.address} — ${providerName(c.source)}`))]
   return { ok: true, missing, sources, input: { title: `Comparative market analysis — ${addr(f)}`, brand, pageSize: "letter_landscape", audienceLine: f.contactName ? `Prepared for ${f.contactName}` : null, preparedDateLabel: pd(f), appointmentLabel: dateLabel(f.appointment.at, f.appointment.zone), slides, createdAt: created(f) } }
@@ -933,6 +937,42 @@ export function netSheetInput(f: MeetingKitFacts, brand: ClientPdfBrand): PieceB
   lines.push(prors.every((x) => x == null) ? "Property-tax and HOA prorations: not on file — settled at closing from the tax bill and HOA statement" : `Prorations: ${across((_r, i) => (prors[i] == null ? "not on file" : formatArtifactMoney(prors[i])))}`)
   lines.push(...rows.map((r, i) => typed(r) ? `${opt(r, i)} — ${String(r.proceedsLabel)}: ${formatArtifactMoney(num(r.estimatedSellerProceeds))}` : (() => { const ex = [noCommission[i] ? "commission" : null, payoffs[i] == null ? "payoff" : null, prors[i] == null ? "prorations" : null].filter((x): x is string => !!x); return `${opt(r, i)} — estimated net proceeds${ex.length ? ` (before ${joinAnd(ex)})` : ""}: ${formatArtifactMoney(num(r.estimatedSellerProceeds))}` })()))
   slides.push({ layout: "content", title: "Line by line — all three options", bullets: lines })
+  // WAVE 159 (lane 159D — "example commission and localized net-sheet scenarios from the ONE closing-cost producer; call it, do not
+  // compute"). Measured at a695bfb14: this sheet printed each closing-cost line as "not provided" unless a person had typed it, and the
+  // 159C estimate engine (lib/offers/net-sheet-calc.ts estimateClosingCosts) was never asked. Now each option prints 159C's estimate:
+  // the one stored on the row when the builder made it (option.estimate), else the producer is CALLED here for the row's own price,
+  // state, county and commission term — and its words come from estimatePanelRows, its disclaimer from the one disclaimer set.
+  const asOfRaw = String(f.presentation.built_at ?? f.presentation.created_at ?? "").slice(0, 10)
+  const county = typeof f.presentation.property_data?.county === "string" ? String(f.presentation.property_data.county) : null
+  const termOf = (r: Record<string, any>, i: number): SellerCommissionTerm =>
+    noCommission[i] || labels[i].ratePct == null ? { basis: "not_provided", label: "not on file", refusal: null }
+    : labels[i].onFile ? { basis: "signed_agreement", ratePct: labels[i].ratePct, flatAmount: null, label: labels[i].label, contradiction: null }
+    : { basis: "scenario_not_agreed", ratePct: labels[i].ratePct, flatAmount: null, label: labels[i].label, enteredBy: null }
+  const estimates = rows.map((r, i) => {
+    const stored = r.option?.estimate as ClosingCostEstimate | undefined
+    if (stored && typeof stored === "object" && Array.isArray(stored.lines)) return stored
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(asOfRaw)) return null
+    return estimateClosingCosts({ price: num(r.listPrice)!, state: f.presentation.state ?? null, county, asOf: asOfRaw, commission: termOf(r, i) })
+  })
+  const target = Math.max(0, rows.findIndex((r) => String(r.pricePoint) === "target"))
+  const est = estimates[target] ?? estimates.find(Boolean) ?? null
+  if (est) {
+    const panel = estimatePanelRows(est, "seller")
+    // A person never reads a code path (common rule: plain English). 159C's regional-default source names its file in brackets —
+    // the bracket is dropped here and the rest of the source is printed as written (cross-lane to 159C: say it in words there).
+    const plain = (s: string) => s.replace(/\s*\([^()]*\blib\/[^()]*\)/g, "").replace(/\s*\blib\/[\w./-]+/g, "")
+    slides.push({ layout: "content", title: `Localized closing-cost estimate — ${opt(rows[target] ?? rows[0], target)} price`, bullets: [
+      `${panel.phaseText}. ${panel.windowText}.`,
+      ...panel.rows.map((x) => `${x.label}: ${x.amount} — ${x.paidBy}; ${plain(x.basis)}, ${x.confidence}${x.source !== "—" ? `; source: ${plain(x.source)}` : ""}${x.badge ? ` (${x.badge})` : ""}`),
+      `${panel.totalLabel}: ${panel.total}`,
+      ...(panel.proceedsLabel && panel.proceeds ? [`${panel.proceedsLabel}: ${panel.proceeds}`] : []),
+      ...estimates.map((e, i) => (e && i !== target ? `${opt(rows[i], i)} price — ${estimatePanelRows(e, "seller").totalLabel}: ${estimateRangeText(e.seller.costs)}` : null)).filter((x): x is string => !!x),
+      // 159C's range explanation is not printed whole (it quotes regional tax RATES, which a seller reads as a commission-style
+      // rate on this page — the W157-49 rule); each line above already shows its low, base and high figure and why it varies.
+      "Ranges: each line shows a low, base and high figure — the closing date, the contract and the county move them.",
+      plain(panel.disclaimer),
+    ] })
+  } else missing.push("closing-cost estimate (the presentation has no build date to date the estimate)")
   const ctx = kitContext(f, brand)
   const next = nextStepLine(f, ctx.facts, ctx.agent)
   slides.push({ layout: "content", title: "Fill these in to see your real number", bullets: [
@@ -941,7 +981,7 @@ export function netSheetInput(f: MeetingKitFacts, brand: ClientPdfBrand): PieceB
     anyNoCommission ? "Commission: not on file and no scenario figure entered — the net figures above EXCLUDE commission; your listing agreement sets it." : labels.every((x) => x.onFile) ? "Commission: the figures above use the commission on file." : `Commission (${COMMISSION_NOT_ON_FILE}): the commission figures above are a scenario, not a signed agreement — your listing agreement sets the actual commission.`,
     ...(next ? [next.text] : []),
   ] })
-  return { ok: true, missing, sources: ["The presentation's recorded net sheet (listing_presentations.net_sheet)"], input: { title: `Seller net sheet — ${addr(f)}`, brand, pageSize: "letter_landscape", audienceLine: f.contactName ? `Prepared for ${f.contactName}` : null, preparedDateLabel: pd(f), appointmentLabel: dateLabel(f.appointment.at, f.appointment.zone), slides, createdAt: created(f) } }
+  return { ok: true, missing, sources: ["The presentation's recorded net sheet (listing_presentations.net_sheet)", ...(est ? ["The closing-cost estimate's own sources, named on each line (state, county and city rules; regional defaults are labelled as such)"] : [])], input: { title: `Seller net sheet — ${addr(f)}`, brand, pageSize: "letter_landscape", audienceLine: f.contactName ? `Prepared for ${f.contactName}` : null, preparedDateLabel: pd(f), appointmentLabel: dateLabel(f.appointment.at, f.appointment.zone), slides, createdAt: created(f) } }
 }
 
 /** A SEPARATE plan — every channel claim checked against the tenant's real connections; ads are opportunities only. */
@@ -1208,8 +1248,9 @@ export const KIT_DOCUMENT_EDITOR = "native_pdf_producer" as const
  * WAVE 158 (158H): below the personalisation threshold the kit asks for the evidence instead of padding — ONE open task per
  * presentation for the agent, updated (never duplicated) as the missing list changes; closed when the threshold is met.
  */
-async function syncEvidenceTask(svc: Db, a: { brokerageId: string; presentationId: string; contactId: string | null; agentId: string | null; address: string; asks: string[]; met: boolean; now: Date }): Promise<{ taskId: string | null; action: "created" | "updated" | "closed" | "none"; error: string | null }> {
-  const tag = `meeting_kit_evidence:${a.presentationId}`
+export async function syncEvidenceTask(svc: Db, a: { brokerageId: string; presentationId: string; contactId: string | null; agentId: string | null; address: string; asks: string[]; met: boolean; now: Date; /** WAVE 159 (159D): "presell" = the seller's pre-meeting series went out shorter (the creativity gate in materializePresentationSections) — its own open task, same source, never the kit's. */ surface?: "kit" | "presell" }): Promise<{ taskId: string | null; action: "created" | "updated" | "closed" | "none"; error: string | null }> {
+  const presell = a.surface === "presell"
+  const tag = presell ? `presell_insights:${a.presentationId}` : `meeting_kit_evidence:${a.presentationId}`
   const { data: open, error } = await svc.from("tasks").select("id, description").eq("brokerage_id", a.brokerageId).eq("source", KIT_EVIDENCE_TASK_SOURCE).contains("tags", [tag]).in("status", ["pending", "in_progress"]).limit(1)
   if (error) return { taskId: null, action: "none", error: `evidence task unreadable: ${error.message}` }
   const task = ((open ?? []) as Array<{ id: string; description: string | null }>)[0] ?? null
@@ -1218,13 +1259,15 @@ async function syncEvidenceTask(svc: Db, a: { brokerageId: string; presentationI
     const { data, error: e } = await svc.from("tasks").update({ status: "completed", completed_at: a.now.toISOString() }).eq("id", task.id).eq("brokerage_id", a.brokerageId).select("id")
     return e ? { taskId: task.id, action: "none", error: e.message } : { taskId: task.id, action: Array.isArray(data) && data.length === 1 ? "closed" : "none", error: null }
   }
-  const description = `The meeting kit for ${a.address} was printed shorter because it is missing: ${a.asks.join("; ")}. Send the seller the intake link or add what you know on the appointment desk — the kit is re-checked at the next prep run.`
+  const description = presell
+    ? `The seller's pre-meeting video series for ${a.address} is going out as a shorter set because we do not yet know enough about this seller and home to say three different, useful things. Missing: ${a.asks.join("; ")}. Send the seller the intake link or add what you know on the appointment desk — corrected answers rebuild the parts that have not gone out yet.`
+    : `The meeting kit for ${a.address} was printed shorter because it is missing: ${a.asks.join("; ")}. Send the seller the intake link or add what you know on the appointment desk — the kit is re-checked at the next prep run.`
   if (task) {
     if (task.description === description) return { taskId: task.id, action: "none", error: null }
     const { error: e } = await svc.from("tasks").update({ description }).eq("id", task.id).eq("brokerage_id", a.brokerageId)
     return { taskId: task.id, action: e ? "none" : "updated", error: e?.message ?? null }
   }
-  const { data: ins, error: e } = await svc.from("tasks").insert({ brokerage_id: a.brokerageId, contact_id: a.contactId, assigned_to_agent_id: a.agentId, assignee_type: "agent", title: `Meeting kit needs the seller's facts — ${a.address}`, description, priority: "medium", status: "pending", source: KIT_EVIDENCE_TASK_SOURCE, auto_generated: true, tags: [tag] }).select("id").single()
+  const { data: ins, error: e } = await svc.from("tasks").insert({ brokerage_id: a.brokerageId, contact_id: a.contactId, assigned_to_agent_id: a.agentId, assignee_type: "agent", title: presell ? `Pre-meeting series needs the seller's facts — ${a.address}` : `Meeting kit needs the seller's facts — ${a.address}`, description, priority: "medium", status: "pending", source: KIT_EVIDENCE_TASK_SOURCE, auto_generated: true, tags: [tag] }).select("id").single()
   return e || !ins ? { taskId: null, action: "none", error: e?.message ?? "no row" } : { taskId: String((ins as { id: string }).id), action: "created", error: null }
 }
 
@@ -1248,7 +1291,38 @@ async function db(client?: Db): Promise<Db> {
 }
 const defaultBrand: NonNullable<MeetingKitDeps["brandResolver"]> = async (svc, brokerageId, agentUserId) => {
   const { resolvePdfBrand } = await import("@/lib/documents/client-document-producer")
-  return resolvePdfBrand(svc as never, { brokerageId, agentUserId })
+  const raw = await resolvePdfBrand(svc as never, { brokerageId, agentUserId })
+  // WAVE 159 (159D — integrator cross-lane from 159L: "apply resolveBrandContext (office tier) for licence lines and team names on
+  // every rendered artifact"). The ONE brand cascade decides the License # (agent > office > brokerage) and the team; a cascade that
+  // cannot be read leaves the PDF brand as it was, said in the log — never a guessed licence.
+  try {
+    const { resolveBrandContext } = await import("@/lib/branding/resolve-brand-context")
+    return mergeKitBrand(raw, await resolveBrandContext({ brokerageId, agentUserId }))
+  } catch (e) {
+    console.error(`[meeting-kit] the brand cascade could not be read for ${brokerageId} — the brokerage brand is printed: ${e instanceof Error ? e.message : String(e)}`)
+    return raw
+  }
+}
+
+/**
+ * WAVE 159 (159D) — PURE. The kit's brand from the PDF brand plus the ONE brand cascade (lib/branding/resolve-brand-context.ts): the
+ * cascade's License # line (the responsible licensee — the agent's, else the OFFICE's, else the brokerage's) replaces the PDF
+ * resolver's, spelled "License #" by kitLicenseLine at the caller; a team the agent is on is printed beside the brokerage of record
+ * ("Team · Brokerage") — the brokerage name is never replaced, it signs the piece.
+ */
+export function mergeKitBrand(raw: ClientPdfBrand, ctx: { teamName?: string | null; display?: { licenseLine?: string | null; brokerageLicenseLine?: string | null } | null }): ClientPdfBrand {
+  const team = typeof ctx.teamName === "string" ? ctx.teamName.trim() : ""
+  const said = typeof ctx.display?.licenseLine === "string" && ctx.display.licenseLine.trim() ? ctx.display.licenseLine.trim() : null
+  // The cascade writes "FL License # SL0012345"; every kit page has printed "License #SL0012345 (FL)" (and "Brokerage License #…"
+  // when the licensee is the office or brokerage) — the cascade CHOOSES the licence, the kit keeps its one spelling of it.
+  const m = said ? /^([A-Za-z]{2})\s+License\s*#\s*(.+)$/.exec(said) : null
+  const firm = !!said && said === (ctx.display?.brokerageLicenseLine ?? null)
+  const lic = m ? `${firm ? "Brokerage " : ""}License #${m[2].trim()} (${m[1].toUpperCase()})` : said
+  return {
+    ...raw,
+    licenseLine: lic ?? raw.licenseLine ?? null,
+    brokerageName: team && team.toLowerCase() !== raw.brokerageName.trim().toLowerCase() && !raw.brokerageName.includes(team) ? `${team} · ${raw.brokerageName}` : raw.brokerageName,
+  }
 }
 const defaultQr: NonNullable<MeetingKitDeps["qrResolver"]> = async (svc, a) => {
   const { resolveArtifactQrSlot } = await import("@/lib/marketing/tracked-qr")
@@ -1543,7 +1617,14 @@ async function readMeetingReel(svc: Db, scope: { brokerageId: string; presentati
   if (error) return { state: "unreadable", url: null, renderId: null, reason: `The meeting reel could not be read (${String(error.message ?? "refused")}).` }
   const rows = (Array.isArray(data) ? data : []) as Array<{ id: string; render_status: string | null; output_url: string | null; error_message: string | null }>
   const done = rows.find((r) => r.render_status === "succeeded" && !!r.output_url)
-  if (done) return { state: "ready", url: String(done.output_url), renderId: done.id, reason: null }
+  if (done) {
+    // WAVE 159 (159D, acceptance 43): the meeting reel is hosted PRIVATE (lib/remotion/media-host.ts renderHostBucketForPresentation) —
+    // a stored reference is opened through the session-gated document door, never handed out as a bare bucket address.
+    const { documentOpenHref, parseDocumentRef } = await import("@/lib/storage/signed-doc-url")
+    const raw = String(done.output_url)
+    const url = parseDocumentRef(raw) ? documentOpenHref(raw) : raw
+    return url ? { state: "ready", url, renderId: done.id, reason: null } : { state: "failed", url: null, renderId: done.id, reason: "The reel finished but its private file could not be opened." }
+  }
   const going = rows.find((r) => r.render_status === "queued" || r.render_status === "rendering")
   if (going) return { state: "in_progress", url: null, renderId: going.id, reason: "The reel is being made. It usually takes a few minutes." }
   const bad = rows[0]
