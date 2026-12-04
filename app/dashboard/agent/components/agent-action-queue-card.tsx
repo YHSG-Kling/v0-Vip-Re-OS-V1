@@ -19,6 +19,7 @@
  */
 
 import { useEffect, useState, useTransition } from "react"
+import { plainLabel, PRIORITY_LABEL } from "@/app/components/layout/plain-label"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -178,7 +179,7 @@ export function AgentActionQueueCard() {
                         </span>
                       )}
                       <span className="text-[10px] text-muted-foreground">
-                        priority {item.priority}
+                        Priority: {plainLabel(PRIORITY_LABEL, item.priority == null ? null : String(item.priority))}
                       </span>
                     </div>
                     <p className="text-sm font-medium leading-snug mt-1">{item.title}</p>

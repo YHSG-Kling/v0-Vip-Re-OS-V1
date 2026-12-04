@@ -11,6 +11,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Scale } from "lucide-react"
 import type { AllocationBoard } from "@/lib/kernel/resource-allocation"
 import { recommendMarketingAllocationFormAction } from "@/app/actions/admin/improvement-proposals"
+import { plainLabel, STATUS_LABEL } from "@/app/components/layout/plain-label"
 
 const KIND_LABEL: Record<AllocationBoard["latest"][number]["kind"], string> = {
   lead_assignment: "Lead assignment",
@@ -30,7 +31,7 @@ export function AllocationCard({ board }: { board: AllocationBoard }) {
         {board.degraded ? (
           // Wave 147 (lane 147H): `degraded` = improvement_proposals absent; m709 is APPLIED LIVE, so this is the fallback
           // for a database missing the store — said as such (it read "not available yet").
-          <p className="text-muted-foreground">The proposal store (improvement_proposals) is missing from this database, so recommendations are not being recorded — platform staff apply migration m709 to restore it.</p>
+          <p className="text-muted-foreground">The proposal store is missing from this database, so recommendations are not being recorded — platform staff apply migration m709 to restore it.</p>
         ) : board.open === 0 ? (
           <p className="text-muted-foreground">No open recommendations. The chain runs on every routed lead and records only a held lead or a pick that differs from your rules.</p>
         ) : (
@@ -42,7 +43,7 @@ export function AllocationCard({ board }: { board: AllocationBoard }) {
             <ul className="space-y-1">
               {board.latest.map((r) => (
                 <li key={r.id} className="rounded border bg-muted/20 px-2 py-1">
-                  <span className="text-xs uppercase text-muted-foreground">{KIND_LABEL[r.kind]} · {r.status}</span>
+                  <span className="text-xs uppercase text-muted-foreground">{KIND_LABEL[r.kind]} · {plainLabel(STATUS_LABEL, r.status)}</span>
                   <div>{r.summary || r.subjectKey}</div>
                 </li>
               ))}
@@ -55,7 +56,7 @@ export function AllocationCard({ board }: { board: AllocationBoard }) {
           <input id="allocation-budget" name="budgetUsd" type="number" min={1} step={50} defaultValue={2000} className="h-8 w-28 rounded border bg-background px-2 text-sm" />
           <button type="submit" className="h-8 rounded border px-3 text-xs hover:bg-muted">Recommend</button>
         </form>
-        <p className="text-xs text-muted-foreground">Nothing here is applied until a person approves it. Switch modes under Settings → policy key resource_allocation.</p>
+        <p className="text-xs text-muted-foreground">Nothing here is applied until a person approves it. To let it act on its own, approve a resource-allocation policy change on Manager Trust.</p>
       </CardContent>
     </Card>
   )
