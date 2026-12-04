@@ -44,10 +44,24 @@ export async function declineRoiRecommendation(input: { kind: string; campaignId
   const brokerageId = String(me.brokerage_id)
   const userType = String(me.user_type ?? "")
   if (!TENANT_ADMIN_USER_TYPES.has(userType)) return { ok: false, error: "Recommendations are decided by your brokerage's leadership, team lead or compliance officer." }
+  // WAVE 159 (lane 159A3, audit row declineRoiRecommendation:29): the roster TITLE alone let a team lead or an office broker
+  // decline — and so silence for EVERY viewer of the tenant's ROI reader — a recommendation about another team's or office's
+  // campaign, or a tenant-wide one. Now the decliner's REACH (lib/auth/agent-work-oversight.ts resolveAgentWorkListScope +
+  // agentWorkInListScope) must cover the campaign's owner (agent_user_id, else its team); a recommendation with no campaign is
+  // about the whole tenant and is a tenant-wide seat's to decline. An unreadable scope refuses (fail closed).
+  const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+  const listScope = await resolveAgentWorkListScope(svc as never, { userId, brokerageId, userType })
+  if (!listScope.ok) return { ok: false, error: "We couldn't confirm what you oversee. Try again in a moment." }
   if (campaignId) {
-    const { data: camp, error: campErr } = await svc.from("marketing_campaigns").select("id").eq("id", campaignId).eq("brokerage_id", brokerageId).maybeSingle()
+    const { data: camp, error: campErr } = await svc.from("marketing_campaigns").select("id, agent_user_id, team_id").eq("id", campaignId).eq("brokerage_id", brokerageId).maybeSingle()
     if (campErr) return { ok: false, error: "We couldn't read that campaign. Try again in a moment." }
     if (!camp) return { ok: false, error: "That campaign is not in your workspace." }
+    const c = camp as { agent_user_id: string | null; team_id: string | null }
+    if (!agentWorkInListScope(listScope.scope, { brokerageId, userId: c.agent_user_id ?? null, teamId: c.team_id ?? null })) {
+      return { ok: false, error: "That campaign belongs to a team or office outside your oversight — its own leadership decides it." }
+    }
+  } else if (listScope.scope.kind !== "tenant") {
+    return { ok: false, error: "This recommendation is about the whole brokerage — a tenant-wide admin decides it." }
   }
 
   const subjectKey = roiRecommendationSubjectKey(kind, campaignId)
