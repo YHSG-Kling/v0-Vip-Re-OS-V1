@@ -281,9 +281,17 @@ export async function producePartnersMeeting(
   }
 
   // ── The partners: leadership first, agents as fallback ──
-  const { data: leaders } = await supabase.from("users")
-    .select("id, first_name").eq("brokerage_id", brokerageId).in("user_type", [...BROKERAGE_FINANCE_ADMIN_USER_TYPES]).limit(10)
-  let audience = (leaders ?? []) as Array<{ id: string; first_name: string | null }>
+  // WAVE 159 (lane 159A4, §7.2): the memo carries the TENANT's GCI — Q33: tenant-wide for the finance / owner seats, never
+  // every office broker. The whole finance roster goes through the one record scope with no record
+  // (lib/kernel/org-recipients.ts scopeOrgRecipients) and is cut to ten only after it; a refused read is logged.
+  const { data: leaderRows, error: leaderErr } = await supabase.from("users")
+    .select("id, first_name, user_type, location_id, created_at").eq("brokerage_id", brokerageId).in("user_type", [...BROKERAGE_FINANCE_ADMIN_USER_TYPES]).limit(500)
+  if (leaderErr) console.error(`[partners-meeting] leadership roster unreadable for ${brokerageId}: ${leaderErr.message}`)
+  const leaderPool = (leaderErr ? [] : (leaderRows ?? [])) as Array<{ id: string; first_name: string | null }>
+  const { scopeOrgRecipients } = await import("@/lib/kernel/org-recipients")
+  const leaderIds = await scopeOrgRecipients(supabase as never, brokerageId, leaderPool, { limit: 10 })
+  const leaders = leaderIds.map((id) => leaderPool.find((l) => l.id === id)).filter((l): l is { id: string; first_name: string | null } => !!l)
+  let audience = leaders as Array<{ id: string; first_name: string | null }>
   if (audience.length === 0) {
     const { data: agents } = await supabase.from("agents")
       .select("user_id").eq("brokerage_id", brokerageId).not("user_id", "is", null).limit(10)

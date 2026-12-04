@@ -264,10 +264,17 @@ export async function runIdleHands(
   const produced = result.socialDrafts + result.justSoldReels + result.anniversaryNotes
     + result.enrichmentsQueued + result.reengagePredrafts + result.seasonalPlays
   if (produced > 0) {
-    const { data: leaders } = await supabase.from("users").select("id")
-      .eq("brokerage_id", brokerageId).in("user_type", [...BROKERAGE_FINANCE_ADMIN_USER_TYPES]).limit(5)
-    let audience = ((leaders ?? []) as Array<{ id: string }>).map((u) => u.id)
-    if (audience.length === 0) {
+    // WAVE 159 (lane 159A4, §7.2): the card sums the WHOLE tenant's pass — the finance roster through the one record scope
+    // with no record (lib/kernel/org-recipients.ts scopeOrgRecipients), ordered, cut to five after the scope; a refused
+    // roster read tells nobody (logged) rather than falling through to an agent.
+    const { data: leaders, error: leadersErr } = await supabase.from("users").select("id, user_type, location_id, created_at")
+      .eq("brokerage_id", brokerageId).in("user_type", [...BROKERAGE_FINANCE_ADMIN_USER_TYPES]).limit(500)
+    if (leadersErr) console.error(`[idle-hands] leadership roster unreadable for ${brokerageId}: ${leadersErr.message}`)
+    const { scopeOrgRecipients } = await import("@/lib/kernel/org-recipients")
+    let audience = await scopeOrgRecipients(supabase as never, brokerageId, leadersErr ? [] : (leaders ?? []) as Array<{ id: string }>, { limit: 5 })
+    const rosterHadSeats = !leadersErr && ((leaders ?? []) as unknown[]).length > 0
+    // The solo shop only (no leadership seat at all): an empty SCOPED audience in a staffed tenant is not a solo shop.
+    if (audience.length === 0 && !rosterHadSeats && !leadersErr) {
       const { data: anyAgent } = await supabase.from("agents").select("user_id")
         .eq("brokerage_id", brokerageId).not("user_id", "is", null).limit(1).maybeSingle()
       if ((anyAgent as any)?.user_id) audience = [(anyAgent as any).user_id]

@@ -214,9 +214,16 @@ export async function runBoardPackets(svc: any, now: Date = new Date()): Promise
       const { documentOpenHref } = await import("@/lib/storage/signed-doc-url")
       const packetUrl = documentOpenHref(issued.url) ?? issued.url
 
-      const { data: admins } = await svc.from("users").select("id")
-        .eq("brokerage_id", b.id).in("user_type", [...BROKERAGE_FINANCE_ADMIN_USER_TYPES]).limit(5)
-      for (const u of (admins ?? []) as any[]) {
+      // WAVE 159 (lane 159A4, §7.2): the packet is the WHOLE tenant's production — Q33: tenant-wide for the finance / owner
+      // seats, never handed to an office broker as every office's numbers. The whole finance roster goes through the one
+      // record scope with no record (lib/kernel/org-recipients.ts scopeOrgRecipients): a single-office tenant's admins as
+      // before, a multi-office tenant's tenant-wide seats (else its owner seat) — ordered, then cut to five.
+      const { data: roster, error: rosterErr } = await svc.from("users").select("id, user_type, location_id, created_at")
+        .eq("brokerage_id", b.id).in("user_type", [...BROKERAGE_FINANCE_ADMIN_USER_TYPES]).limit(500)
+      if (rosterErr) console.error(`[board-packet] admin roster unreadable for ${b.id} — packet issued, nobody told: ${rosterErr.message}`)
+      const { scopeOrgRecipients } = await import("@/lib/kernel/org-recipients")
+      const admins = (await scopeOrgRecipients(svc as never, b.id, rosterErr ? [] : (roster ?? []) as Array<{ id: string }>, { limit: 5 })).map((id) => ({ id }))
+      for (const u of admins) {
         const { error: notifyError } = await svc.from("notifications").insert({
           user_id: u.id, brokerage_id: b.id, type: "board_packet_ready",
           title: `Your ${monthLabel} board packet is ready`,
