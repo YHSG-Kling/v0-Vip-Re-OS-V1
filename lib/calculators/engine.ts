@@ -22,9 +22,14 @@
 //   5. Buyer affordability is never presented as lender preapproval; the 1031 calculator is an educational timeline, not
 //      individualized legal or tax eligibility.
 
-import { applyPerUnitRule, citedSourceFor, type CitedRateSource } from "./rate-sources"
+import { applyPerUnitRule, citedSourceFor, ESTIMATE_PLACES, type CitedRateSource } from "./rate-sources"
 // WAVE 158 (158F follow-up): the seller net's lines and totals come from THE ONE producer of a seller net figure.
-import { buildSellerNetOptions, type SellerCommissionTerm, type SettlementKnownInput, type SellerNetLineKey } from "../offers/net-sheet-calc"
+// WAVE 159 (lane 159C): an ESTIMATED closing cost comes from THE ONE estimate producer, estimateClosingCosts (reached for the seller
+// through buildSellerNetOptions({ estimate })).
+import {
+  buildSellerNetOptions, estimateClosingCosts, estimateRangeText, estimateDisclaimer,
+  type SellerCommissionTerm, type SettlementKnownInput, type SellerNetLineKey, type ClosingCostEstimate, type SellerNetEstimateFacts, type EstimateSide, type EstimateFigureOnFile,
+} from "../offers/net-sheet-calc"
 
 export const CALCULATOR_ENGINE_VERSION = "156H.1"
 
@@ -88,6 +93,26 @@ const TRANSFER_TAX_FIELDS: readonly FieldSpec[] = [
   { key: "includeTransferTax", label: "Include a transfer tax?", kind: "choice", options: ["yes", "no"], required: true },
   money("transferTaxAmount", "Transfer tax ($ — leave blank to use the cited statute for the chosen jurisdiction)", false),
 ]
+/**
+ * WAVE 159 (lane 159C) — ESTIMATE MODE. Blank / "quote" keeps every earlier rule (the title quote is required, the transfer-tax
+ * choice is required). "estimate" prices the closing costs from the county / state rule ladder (estimateClosingCosts): every line a
+ * range with its source, the closing window shown, a missing payoff a badge, and NEEDS_AGENT_REVIEW where confidence is low.
+ * A figure the person enters still REPLACES the estimate of its line. The place is chosen from the rule table's own list — never
+ * guessed from a ZIP.
+ */
+const ESTIMATE_FIELDS: readonly FieldSpec[] = [
+  { key: "closingCostBasis", label: "Closing costs: from your quote, or estimated from the county and state rules", kind: "choice", options: ["quote", "estimate"], required: false, help: "Estimate prices title, settlement, recording and transfer taxes from the county and state rules; each line shows its source." },
+  { key: "place", label: "County or city (for the local rules)", kind: "choice", options: ESTIMATE_PLACES.map((p) => p.value), required: false },
+  { key: "propertyType", label: "Property type", kind: "choice", options: ["single family", "condo", "townhouse", "multi family", "vacant land", "other"], required: false },
+  { key: "closingWindowStart", label: "Earliest expected closing date", kind: "date", required: false },
+  { key: "closingWindowEnd", label: "Latest expected closing date", kind: "date", required: false },
+  money("annualPropertyTax", "Annual property tax ($ — from the tax bill)", false),
+]
+const ESTIMATE_FIELD_KEYS: ReadonlySet<string> = new Set(ESTIMATE_FIELDS.map((f) => f.key))
+const BUYER_LOAN_FIELDS: readonly FieldSpec[] = [
+  money("loanAmount", "New loan amount ($ — estimate mode; enter 0 for cash)", false),
+  pct("loanRatePct", "Loan interest rate (% — from your Loan Estimate; for prepaid interest)", false),
+]
 
 export const CALCULATOR_SPECS: Readonly<Record<CalculatorKind, CalculatorSpec>> = Object.freeze({
   seller_net_sheet: {
@@ -109,6 +134,7 @@ export const CALCULATOR_SPECS: Readonly<Record<CalculatorKind, CalculatorSpec>> 
       money("proratedPropertyTax", "Prorated property tax owed at closing", false),
       money("hoaAtClosing", "HOA dues / transfer fees at closing", false), money("transactionFee", "Brokerage transaction fee charged to you (flat $, per your listing agreement)", false), money("creditsToSeller", "Credits TO you at closing (e.g. prorated taxes or HOA dues the buyer reimburses)", false),
       money("otherCosts", "Other costs", false),
+      ...ESTIMATE_FIELDS,
     ],
   },
   buyer_payment: {
@@ -194,6 +220,8 @@ export const CALCULATOR_SPECS: Readonly<Record<CalculatorKind, CalculatorSpec>> 
       money("inspections", "Inspections and appraisal", false),
       money("otherCosts", "Other costs", false),
       ...TRANSFER_TAX_FIELDS,
+      ...ESTIMATE_FIELDS,
+      ...BUYER_LOAN_FIELDS,
     ],
   },
   exchange_1031_timeline: {
@@ -264,6 +292,7 @@ export const CALCULATOR_SPECS: Readonly<Record<CalculatorKind, CalculatorSpec>> 
 
 // ── result contract ──────────────────────────────────────────────────────────
 export type AssumptionBasis = "you_entered" | "you_entered_estimate" | "cited_source" | "brokerage_agreement" | "not_included" | "property_record" | "scenario_input" // wave 157 (157R.1, D02): scenario_input = a figure ENTERED as a labelled scenario because no verified term is on file — never a default
+  | "regional_default" // wave 159 (159C): the reviewed regional convention, printed as a regional default (never an industry standard)
 export interface Assumption {
   key: string
   label: string
@@ -286,6 +315,9 @@ export interface CalculatorResult {
   notes: string[]
   disclaimers: string[]
   engineVersion: string
+  /** WAVE 159 (lane 159C): estimate mode only — the one estimate producer's full result, and which side this calculator speaks for. */
+  estimate?: ClosingCostEstimate
+  estimateSide?: EstimateSide
 }
 export interface CalculatorRefusal {
   ok: false
@@ -314,10 +346,15 @@ export interface CalculatorContext {
    * public record (its county tax bill, via the ONE property rail: lib/ai-isa/property-lookup-rail.ts lookupPublicPropertyFacts).
    */
   inputSources?: Readonly<Record<string, { basis: "property_record"; citation: string; url?: string | null; retrievedOn?: string | null }>>
+  /** WAVE 159 (lane 159C): YYYY-MM-DD the CALLER read (the engine reads no clock) — estimate mode's assumed closing window starts from it. */
+  asOf?: string | null
 }
 
+// WAVE 159 (lane 159C): `general` is the calculators sentence of THE ONE estimate disclaimer set
+// (lib/offers/net-sheet-calc.ts estimateDisclaimer("calculator"), draft-marked) — the engine's own former spelling
+// ("Educational estimate only, built from the figures shown under Assumptions…") was one of the six duplicates it replaces.
 export const DISCLAIMERS = Object.freeze({
-  general: "Educational estimate only, built from the figures shown under Assumptions. It is not an appraisal, a loan offer, or legal, tax or financial advice; actual figures come from your contract, your lender and your settlement statement.",
+  general: estimateDisclaimer("calculator").display,
   notPreapproval: "This is not a lender preapproval, a prequalification or a commitment to lend. Only a lender can tell you what you qualify for.",
   legalTax: "Educational timeline only — not individualized legal or tax advice. Whether a sale qualifies for a 1031 exchange, and how the deadlines apply to it, is a question for a qualified intermediary and your tax adviser.",
   investment: "Not investment advice. Rent, vacancy, expenses and value change; verify every figure before you rely on it.",
@@ -467,6 +504,59 @@ function refusal(kind: CalculatorKind | string, missing: CalculatorRefusal["miss
 const num = (v: Values, k: string): number => (typeof v[k] === "number" ? (v[k] as number) : 0)
 const has = (v: Values, k: string): boolean => typeof v[k] === "number"
 
+// ── WAVE 159 (lane 159C) — estimate mode helpers ────────────────────────────────────────────────────────────────────────────
+type EstimatePlace = { state: string; county: string | null; municipality: string | null }
+/** The place for estimate mode: chosen from the rule table's own list (never guessed from a ZIP); it must agree with the calculator's state. */
+function estimatePlace(values: Values, ctx: CalculatorContext): EstimatePlace | { missing: CalculatorRefusal["missing"][number] } | { refused: CalculatorRefusal["refused"][number] } {
+  const ctxState = /^US-([A-Z]{2})$/.exec(String(ctx.jurisdiction ?? "").trim().toUpperCase())?.[1] ?? null
+  const chosen = typeof values.place === "string" ? ESTIMATE_PLACES.find((p) => p.value === values.place) ?? null : null
+  if (chosen && ctxState && chosen.state !== ctxState) return { refused: { key: "place", label: "County or city", reason: `is in ${chosen.state}, but this calculator is set up for ${ctxState}` } }
+  if (chosen) return { state: chosen.state, county: chosen.county, municipality: chosen.municipality }
+  if (ctxState) return { state: ctxState, county: null, municipality: null }
+  return { missing: { key: "place", label: "County or city (for the local rules)", message: "Enter a value: County or city (for the local rules) — an estimate needs the property's county and state" } }
+}
+/** The closing dates entered: both or neither, earliest first. */
+function estimateWindow(values: Values): { earliest: string; latest: string; source: string } | null | { missing: CalculatorRefusal["missing"][number] } | { refused: CalculatorRefusal["refused"][number] } {
+  const a = typeof values.closingWindowStart === "string" ? values.closingWindowStart : null, b = typeof values.closingWindowEnd === "string" ? values.closingWindowEnd : null
+  if (!a && !b) return null
+  if (!a || !b) return { missing: { key: !a ? "closingWindowStart" : "closingWindowEnd", label: "Expected closing dates", message: "Enter a value: both the earliest and the latest expected closing date (the same date twice for one day)" } }
+  if (b < a) return { refused: { key: "closingWindowEnd", label: "Latest expected closing date", reason: "is before the earliest expected closing date" } }
+  return { earliest: a, latest: b, source: "the closing dates you entered" }
+}
+/** The estimate's own lines for one side, as result lines at the base figure (a negative share is a credit line). No summation here. */
+function estimateResultLines(est: ClosingCostEstimate, side: EstimateSide): ResultLine[] {
+  const seen = new Map<string, number>()
+  return est.lines.flatMap((l): ResultLine[] => {
+    const r = l[side]
+    if (!l.sides.includes(side) || !r || l.key === "mortgagePayoff" && r.base === 0 && side === "buyer") return []
+    // A line the OTHER side pays by custom is shown on the panel ("Paid by … by custom"), not as a $0 result line here.
+    if (r.low === 0 && r.high === 0 && ((side === "buyer" && l.payer === "seller") || (side === "seller" && l.payer === "buyer"))) return []
+    const n = (seen.get(l.key) ?? 0) + 1
+    seen.set(l.key, n)
+    const key = n > 1 ? `${l.key}${n}` : l.key
+    return [r.base < 0 ? { key, label: l.label, amount: cents(-r.base), kind: "credit" as const } : { key, label: l.label, amount: cents(r.base) }]
+  })
+}
+/** Each sourced estimate line as an assumption: a statute / county / city row with its citation and read date, or a labelled regional default. */
+function estimateAssumptions(est: ClosingCostEstimate, side: EstimateSide): Assumption[] {
+  return est.lines.flatMap((l): Assumption[] => {
+    if (!l.sides.includes(side) || !l.source) return []
+    if (l.tier === "regional_default") return [{ key: `estimate.${l.key}`, label: l.label, display: `${estimateRangeText(l[side])} — a regional default (a reviewed convention, not an industry standard), low confidence`, basis: "regional_default", source: { citation: l.source.citation ?? l.source.name, url: l.source.url ?? "", retrievedOn: l.source.retrievedOn ?? "", caveats: l.note } }]
+    if ((l.tier === "state_rule" || l.tier === "county_rule" || l.tier === "municipality_rule") && l.source.url) return [{ key: `estimate.${l.key}`, label: l.label, display: `${estimateRangeText(l[side])} — who pays: ${l.payerNote}`, basis: "cited_source", source: { citation: l.source.citation ?? l.source.name, url: l.source.url, retrievedOn: l.source.retrievedOn ?? "", caveats: `${l.note}${l.source.effectiveDate ? ` Effective ${l.source.effectiveDate}.` : ""}` } }]
+    return []
+  })
+}
+/** The estimate's notes, in order: the window, the review state and its reasons, refusals, the range explanation. */
+function estimateNotes(est: ClosingCostEstimate, side: EstimateSide): string[] {
+  const rv = side === "seller" ? est.seller.review : est.buyer.review
+  return [
+    est.window ? est.window.label : "No closing dates and no estimate date — the date-dependent lines are not available.",
+    rv.state === "NEEDS_AGENT_REVIEW" ? `Needs agent review: ${rv.reasons.join("; ")}` : rv.label,
+    ...est.refusals,
+    est.rangeExplanation,
+  ]
+}
+
 /**
  * THE ENGINE. PURE. kind + inputs + context → a result with its assumptions, period and disclaimers, or a refusal that
  * names what is missing ("Enter a value…") and what was refused (negative, non-numeric, out of range, an internal term on
@@ -484,10 +574,14 @@ export function runCalculator(kind: string, inputs: Record<string, unknown>, ctx
     return refusal(kind, [], [{ key: "agreedCommission", label: "Brokerage commission terms", reason: "the brokerage's agreement carries no usable listing commission" }])
   }
   const skip = new Set<string>(agreed ? ["listingCommissionPct", "listingCommissionAmount"] : [])
-  const { values, missing, refused } = validateCalculatorInputs(spec, inputs, skip)
+  // WAVE 159 (lane 159C): ESTIMATE MODE is chosen explicitly; only then do the quote-only requirements step aside (the rule ladder
+  // prices those lines, and a figure entered still replaces its line). Blank or "quote" keeps every earlier refusal.
+  const estimateMode = (kind === "seller_net_sheet" || kind === "closing_cost_estimate") && String((inputs as Record<string, unknown> | null)?.closingCostBasis ?? "").trim().toLowerCase() === "estimate"
+  const requiredSkip = new Set<string>([...skip, ...(estimateMode ? ["includeTransferTax", "titleEscrowFees"] : [])])
+  const { values, missing, refused } = validateCalculatorInputs(spec, inputs, requiredSkip)
   if (missing.length || refused.length) return refusal(kind, missing, refused)
 
-  const assumptions = assumptionsFor(spec, values, ctx, skip)
+  const assumptions = assumptionsFor(spec, values, ctx, skip).filter((a) => estimateMode || a.basis !== "not_included" || !(ESTIMATE_FIELD_KEYS.has(a.key) || a.key === "loanAmount" || a.key === "loanRatePct"))
   const disclaimers: string[] = [DISCLAIMERS.general]
   const notes: string[] = []
   let outputs: Record<string, OutputValue> = {}
@@ -497,12 +591,33 @@ export function runCalculator(kind: string, inputs: Record<string, unknown>, ctx
   const extraRefused: CalculatorRefusal["refused"] = []
 
   const taxMonthlyFor = (price: number) => (has(values, "annualPropertyTax") ? num(values, "annualPropertyTax") / 12 : (price * num(values, "propertyTaxRatePct")) / 100 / 12)
+  // WAVE 159 (lane 159C): estimate mode's place, window and facts — resolved once, before either case reads them.
+  let place: EstimatePlace | null = null
+  let estimateFacts: SellerNetEstimateFacts | null = null
+  let result159: { estimate: ClosingCostEstimate; estimateSide: EstimateSide } | null = null
+  if (estimateMode) {
+    const p = estimatePlace(values, ctx), w = estimateWindow(values)
+    if ("missing" in p) extraMissing.push(p.missing); else if ("refused" in p) extraRefused.push(p.refused); else place = p
+    if (w && "missing" in w) extraMissing.push(w.missing); else if (w && "refused" in w) extraRefused.push(w.refused)
+    if (place && !extraMissing.length && !extraRefused.length) {
+      const taxFrom = ctx.inputSources?.annualPropertyTax
+      estimateFacts = {
+        asOf: String(ctx.asOf ?? ""),
+        municipality: place.municipality,
+        propertyType: typeof values.propertyType === "string" ? values.propertyType.replace(/\s+/g, "_") : null,
+        closingWindow: w && !("missing" in w) && !("refused" in w) ? w : null,
+        annualPropertyTax: has(values, "annualPropertyTax") ? { amount: num(values, "annualPropertyTax"), source: taxFrom ? taxFrom.citation : "the annual property tax you entered" } : null,
+      }
+    }
+  }
 
   switch (spec.kind) {
     case "seller_net_sheet": {
+      if (estimateMode && !estimateFacts) break
       const price = num(values, "salePrice")
       if (agreed) assumptions.unshift({ key: "listingCommission", label: "Listing commission", display: agreed.label, basis: "brokerage_agreement" })
-      const tt = transferTax(values, ctx, price)
+      // Estimate mode: the transfer tax is the rule ladder's unless an amount is entered (that figure replaces the line).
+      const tt = estimateMode ? null : transferTax(values, ctx, price)
       if (tt && "missing" in tt) { extraMissing.push(tt.missing); break }
       if (tt) assumptions.push(tt.assumption)
       // WAVE 158 (158F follow-up) — ONE PRODUCER. TOMBSTONE: this case summed its own thirteen lines (and the payoff was a
@@ -515,10 +630,16 @@ export function runCalculator(kind: string, inputs: Record<string, unknown>, ctx
           ? { basis: "scenario_not_agreed", ratePct: null, flatAmount: num(values, "listingCommissionAmount"), label: "Listing commission", enteredBy: null }
           : { basis: "scenario_not_agreed", ratePct: num(values, "listingCommissionPct"), flatAmount: null, label: "Listing commission", enteredBy: null }
       const you = (name: string): SettlementKnownInput["source"] => ({ kind: "user_entered", name })
-      const known: Partial<Record<Exclude<SellerNetLineKey, "commission">, SettlementKnownInput>> = {
-        closingCosts: { amount: num(values, "titleEscrowFees"), source: you("Title, escrow and settlement charges you entered") },
-        transferTax: tt ? { amount: tt.amount, source: you(tt.assumption.basis === "cited_source" ? `${tt.assumption.label} (cited statute)` : "Transfer tax you entered") } : { amount: 0, source: you("No transfer tax included — you chose not to include one") },
-      }
+      const known: Partial<Record<Exclude<SellerNetLineKey, "commission">, SettlementKnownInput>> = estimateMode
+        ? {
+          ...(has(values, "titleEscrowFees") ? { closingCosts: { amount: num(values, "titleEscrowFees"), source: you("Title, escrow and settlement charges you entered") } } : {}),
+          ...(has(values, "transferTaxAmount") ? { transferTax: { amount: num(values, "transferTaxAmount"), source: you("Transfer tax you entered") } } : {}),
+        }
+        : {
+          closingCosts: { amount: num(values, "titleEscrowFees"), source: you("Title, escrow and settlement charges you entered") },
+          transferTax: tt ? { amount: tt.amount, source: you(tt.assumption.basis === "cited_source" ? `${tt.assumption.label} (cited statute)` : "Transfer tax you entered") } : { amount: 0, source: you("No transfer tax included — you chose not to include one") },
+        }
+      if (estimateMode && values.includeTransferTax === "no" && !has(values, "transferTaxAmount")) notes.push("You chose not to include a transfer tax, but an estimate prices it from the rule for the place — enter 0 as the transfer-tax amount if none applies to this sale.")
       const put = (k: Exclude<SellerNetLineKey, "commission">, field: string, name: string) => { if (has(values, field)) known[k] = { amount: num(values, field), source: you(name) } }
       put("mortgagePayoff", "mortgagePayoff", "Mortgage payoff you entered")
       put("propertyTaxes", "proratedPropertyTax", "Prorated property tax you entered")
@@ -531,9 +652,26 @@ export function runCalculator(kind: string, inputs: Record<string, unknown>, ctx
       put("creditsToSeller", "creditsToSeller", "Credits to you you entered")
       if (has(values, "buyerBrokerCompAmount")) known.buyerBrokerComp = { amount: num(values, "buyerBrokerCompAmount"), source: you("Buyer-broker compensation you entered") }
       else if (has(values, "buyerBrokerCompPct")) known.buyerBrokerComp = { amount: cents((price * num(values, "buyerBrokerCompPct")) / 100), source: you("Buyer-broker compensation you entered") }
-      const sheet = buildSellerNetOptions({ prices: [{ pricePoint: "target", price, source: "the sale price you entered" }], state: null, commission: term, known })
+      const sheet = buildSellerNetOptions({ prices: [{ pricePoint: "target", price, source: "the sale price you entered" }], state: estimateMode ? place?.state ?? null : null, county: estimateMode ? place?.county ?? null : null, commission: term, known, estimate: estimateFacts })
       const opt = sheet.options[0]
       for (const r of sheet.refusals) notes.push(r)
+      // WAVE 159 (lane 159C) — ESTIMATE MODE: the lines, the range and the headline are the one estimate producer's (opt.estimate,
+      // built by buildSellerNetOptions at this price). The proceeds label says BEFORE whatever is not available; "net" only when nothing is.
+      if (estimateMode && opt.estimate) {
+        const est = opt.estimate, s = est.seller
+        lines = estimateResultLines(est, "seller")
+        assumptions.push(...estimateAssumptions(est, "seller"))
+        notes.push(...estimateNotes(est, "seller"))
+        outputs = {
+          salePrice: cents(price), estimatedNetLow: s.proceeds.low, estimatedNet: s.proceeds.base, estimatedNetHigh: s.proceeds.high,
+          closingCostsLow: s.costs.low, closingCostsBase: s.costs.base, closingCostsHigh: s.costs.high,
+          closingWindow: est.window ? `${est.window.earliest} to ${est.window.latest}` : null, review: s.review.label, notProvided: s.before.length ? s.before.join(", ") : null,
+        }
+        if (s.proceeds.base < 0) notes.push("At the base estimate the costs exceed the sale price: at this price you would bring money to closing.")
+        headline = { label: s.proceedsLabel, value: s.proceeds.base, unit: "usd" }
+        result159 = { estimate: est, estimateSide: "seller" }
+        break
+      }
       const ENGINE_KEY: Partial<Record<SellerNetLineKey, [string, string]>> = {
         mortgagePayoff: ["mortgagePayoff", "Mortgage payoff"], otherLiens: ["otherLiens", "Other liens"], commission: ["listingCommission", "Listing commission"],
         buyerBrokerComp: ["buyerBrokerComp", "Buyer-broker compensation"], closingCosts: ["titleEscrowFees", "Title, escrow and settlement"], transferTax: ["transferTax", "Transfer tax"],
@@ -663,6 +801,40 @@ export function runCalculator(kind: string, inputs: Record<string, unknown>, ctx
     }
     case "closing_cost_estimate": {
       const price = num(values, "price")
+      // WAVE 159 (lane 159C) — ESTIMATE MODE: the one estimate producer prices the side's lines from the rule ladder; every figure the
+      // person entered replaces its line (attributed to the side they speak for), and the other entries ride as that side's own items.
+      if (estimateMode) {
+        if (!estimateFacts || !place) break
+        const side: EstimateSide = values.side === "seller" ? "seller" : "buyer"
+        const entered = (field: string, name: string): EstimateFigureOnFile | undefined => (has(values, field) ? { amount: num(values, field), source: `${name} you entered`, kind: "entered", payer: side } : undefined)
+        const quotes: NonNullable<Parameters<typeof estimateClosingCosts>[0]["quotes"]> = {}
+        const put = (k: keyof typeof quotes, q: EstimateFigureOnFile | undefined) => { if (q) quotes[k] = q }
+        put("ownerTitle", entered("titleInsurance", "Title insurance"))
+        put("settlementFee", entered("settlementFees", "Escrow / settlement / attorney fees"))
+        put("recording", entered("recordingFees", "Recording fees"))
+        put("transferTax", entered("transferTaxAmount", "Transfer tax"))
+        if (side === "buyer") {
+          put("prepaids", entered("prepaidsEscrows", "Prepaid interest, taxes and insurance"))
+          // A buyer's title quote covers the lender's policy too — it is not charged a second time as its own line.
+          if (has(values, "titleInsurance")) quotes.lenderTitle = { amount: 0, source: "Included in the title insurance you entered", kind: "entered", payer: "buyer" }
+        }
+        const otherKeys: Array<[string, string]> = [["lenderFees", "Lender fees"], ["inspections", "Inspections and appraisal"], ["otherCosts", "Other costs"], ...(side === "seller" ? [["prepaidsEscrows", "Prepaid interest, taxes and insurance"] as [string, string]] : [])]
+        const loan = has(values, "loanAmount") ? num(values, "loanAmount") : null
+        const est = estimateClosingCosts({
+          ...estimateFacts, price, state: place.state, county: place.county, commission: null, quotes,
+          otherItems: otherKeys.filter(([k]) => has(values, k)).map(([k, label]) => ({ label, amount: num(values, k), source: `${label} you entered`, side })),
+          buyerFinancing: loan == null ? null : loan === 0 ? { kind: "cash" } : { kind: "loans", loans: [{ amount: loan, ratePct: has(values, "loanRatePct") ? num(values, "loanRatePct") : null }] },
+        })
+        const sd = side === "seller" ? est.seller : est.buyer
+        lines = estimateResultLines(est, side).filter((l) => !l.key.startsWith("mortgagePayoff"))
+        assumptions.push(...estimateAssumptions(est, side))
+        notes.push(...estimateNotes(est, side))
+        outputs = { side, totalLow: sd.costs.low, total: sd.costs.base, totalHigh: sd.costs.high, shareOfPricePct: price > 0 ? cents((sd.costs.base / price) * 100) : null, closingWindow: est.window ? `${est.window.earliest} to ${est.window.latest}` : null, review: sd.review.label }
+        headline = { label: sd.costsLabel, value: sd.costs.base, unit: "usd" }
+        if (side === "buyer") disclaimers.push(DISCLAIMERS.notPreapproval)
+        result159 = { estimate: est, estimateSide: side }
+        break
+      }
       const keys = ["lenderFees", "titleInsurance", "settlementFees", "recordingFees", "prepaidsEscrows", "inspections", "otherCosts"]
       const tt = transferTax(values, ctx, price)
       if (tt && "missing" in tt) { extraMissing.push(tt.missing); break }
@@ -771,6 +943,7 @@ export function runCalculator(kind: string, inputs: Record<string, unknown>, ctx
   return {
     ok: true, kind: spec.kind, title: spec.title, audience, period: spec.period, headline,
     outputs, lines, assumptions, notes, disclaimers, engineVersion: CALCULATOR_ENGINE_VERSION,
+    ...(result159 ? { estimate: result159.estimate, estimateSide: result159.estimateSide } : {}),
   }
 }
 
@@ -780,14 +953,14 @@ export function calculatorSpec(kind: string): CalculatorSpec | null {
 }
 
 // TOMBSTONE (wave 158, 158F follow-up): `scenarioPrice(base, offsetPct)` stood here — an unlabelled ±5% multiplier that four seller
-// surfaces printed as "Quick Sale" / "Premium" / "Conservative" / "Optimistic". SURVIVOR: lib/offers/net-sheet-calc.ts:833
+// surfaces printed as "Quick Sale" / "Premium" / "Conservative" / "Optimistic". SURVIVOR: lib/offers/net-sheet-calc.ts:843
 // sellerNetPricePoints — the CMA's own low / recommended / high where the range exists, else ±5% of the typed price LABELLED an
 // illustration of that price.
 
 // TOMBSTONE (wave 158, integration) — `sellerNetScenario` (with its `SellerNetScenario` / `SellerNetScenarioInput` shape, merged here
 // from lib/cma/net-sheet-math.ts in 156H round 4) stood here: a named-scenario adapter over runCalculator("seller_net_sheet"). After
 // lane 158F every seller net-sheet surface calls the one producer directly and no product code called this (only guards and a
-// canary). SURVIVOR: lib/offers/net-sheet-calc.ts:869 buildSellerNetOptions — for the same facts it prints each provided line with
+// canary). SURVIVOR: lib/offers/net-sheet-calc.ts:892 buildSellerNetOptions — for the same facts it prints each provided line with
 // its source (a credit to the seller adds, a fee / prorated tax / seller concession deducts), and a figure nobody gave (commission,
 // closing quote, payoff) is NOT PROVIDED with an ask and the total is labelled BEFORE it, never $0. The engine's own front door
 // (runCalculator above) still refuses a missing commission or title quote with a null net and keeps internal terms out of a public

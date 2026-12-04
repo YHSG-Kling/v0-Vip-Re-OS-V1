@@ -64,6 +64,23 @@ interface NetSheetScenarioInput {
   notProvided?: string[] | null
 }
 
+/**
+ * WAVE 159 (lane 159C): the estimated closing cost's FACTS (never its figures) — the PDF recomputes the estimate with the one
+ * producer (lib/offers/net-sheet-calc.ts estimateClosingCosts) and prints its own words, so a client cannot print a figure.
+ */
+interface NetSheetEstimateFactsInput {
+  price: number
+  state: string | null
+  /** One of the rule table's places (lib/calculators/rate-sources.ts ESTIMATE_PLACES), never a ZIP guess. */
+  place?: string | null
+  propertyType?: string | null
+  closingWindow?: { earliest: string; latest: string } | null
+  annualPropertyTax?: number | null
+  commissionPct?: number | null
+  payoff?: number | null
+  closingCostsQuote?: number | null
+}
+
 const isFiniteNumber = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n)
 
 /**
@@ -75,6 +92,7 @@ export async function generateNetSheetPdf(params: {
   contactId: string
   propertyAddress: string
   scenarios: NetSheetScenarioInput[]
+  estimate?: NetSheetEstimateFactsInput | null
 }): Promise<{ success: boolean; pdfUrl?: string; documentId?: string | null; error?: string }> {
   const access = await requireContactAccess(params.contactId)
   if (!access.ok) return { success: false, error: access.error }
@@ -127,6 +145,26 @@ export async function generateNetSheetPdf(params: {
   const brand = await resolvePdfBrand(svc, { brokerageId: access.brokerageId, agentUserId })
   const dateLabel = new Date().toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" })
 
+  // WAVE 159 (lane 159C): the estimate is RECOMPUTED here from its facts (the date read at this edge) — never a client's figures.
+  let estimatePanel: import("@/lib/offers/net-sheet-calc").EstimatePanel | null = null
+  const ef = params.estimate
+  if (ef && isFiniteNumber(ef.price) && ef.price > 0) {
+    const { estimateClosingCosts, estimatePanelRows, resolveSellerCommissionTerm } = await import("@/lib/offers/net-sheet-calc")
+    const { ESTIMATE_PLACES } = await import("@/lib/calculators/rate-sources")
+    const st = String(ef.state ?? "").trim().toUpperCase()
+    const pl = ESTIMATE_PLACES.find((p) => p.value === ef.place && p.state === st) ?? null
+    const est = estimateClosingCosts({
+      price: ef.price, state: ef.state, county: pl?.county ?? null, municipality: pl?.municipality ?? null, propertyType: typeof ef.propertyType === "string" ? ef.propertyType.slice(0, 40) : null,
+      asOf: new Date().toISOString().slice(0, 10),
+      closingWindow: ef.closingWindow ? { earliest: String(ef.closingWindow.earliest), latest: String(ef.closingWindow.latest), source: "the closing dates entered" } : null,
+      annualPropertyTax: isFiniteNumber(ef.annualPropertyTax) && ef.annualPropertyTax > 0 ? { amount: ef.annualPropertyTax, source: "the annual property tax entered" } : null,
+      commission: resolveSellerCommissionTerm({ enteredPct: isFiniteNumber(ef.commissionPct) ? ef.commissionPct : null }),
+      payoffs: isFiniteNumber(ef.payoff) ? (ef.payoff === 0 ? [] : [{ amount: ef.payoff, source: "the payoff entered" }]) : null,
+      quotes: isFiniteNumber(ef.closingCostsQuote) ? { closingCosts: { amount: ef.closingCostsQuote, source: "the title / settlement quote entered", kind: "entered" } } : undefined,
+    })
+    estimatePanel = estimatePanelRows(est, "seller")
+  }
+
   const spec = netSheetPdfSpec(
     {
       propertyAddress: params.propertyAddress?.trim() || "Your property",
@@ -141,6 +179,7 @@ export async function generateNetSheetPdf(params: {
         netProceeds: s.netProceeds,
         proceedsLabel: typeof s.proceedsLabel === "string" ? s.proceedsLabel.slice(0, 400) : null,
       })),
+      estimate: estimatePanel,
     },
     brand,
     dateLabel,
