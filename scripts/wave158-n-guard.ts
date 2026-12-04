@@ -139,6 +139,13 @@ const FIELDS = ["Category", "Live today[^*]*", "Who", "Before", "Do", "After", "
 const fieldOf = (step: string, f: string) => { const m = new RegExp(`^- \\*\\*${f}:\\*\\*([\\s\\S]*?)(?=^- \\*\\*|^- [A-Za-z0-9-]+ status:|^## |(?![\\s\\S]))`, "m").exec(step); return (m?.[1] ?? "").replace(/\s+/g, " ") }
 const PASTED = /\b(ALTER POLICY|CREATE POLICY|DROP POLICY|CREATE OR REPLACE FUNCTION|DROP INDEX|INSERT INTO|UPDATE public\.|DELETE FROM|ALTER TABLE|DROP TABLE)\b/
 const MIG_FILE = /^m1[23]\d{2}-.*\.sql$/
+/** Wave 159 (lane 159B): the m12NN / m13NN range alone was a WAYPOINT — it held only Wave 158's files until the next wave took
+ *  the next free number (m1347, m1348: `-- OWNER SQL PACKET — NOT APPLIED — Wave 159`, judged by scripts/wave159-b-guard.ts).
+ *  RULE: a file in the range is Wave 158's unless its own first line names ANOTHER wave. A first line naming no wave stays
+ *  Wave 158's, so a new unlabelled file cannot slip out of B8/C2 by saying nothing. */
+const waveNamedBy = (header: string) => /\bwave (\d+)\b/i.exec(header)?.[1]
+const isWave158Migration = (name: string, header: string) => MIG_FILE.test(name) && (waveNamedBy(header) ?? "158") === "158"
+const firstLineOfMigration = (f: string) => raw(`supabase/migrations/${f}`).split("\n")[0]
 const HEADER_STATE = /^-- (WRITTEN, NOT APPLIED|APPLIED LIVE (\d{4}-\d{2}-\d{2}))/
 const statusLineOf = (md: string, id: string) => new RegExp(`^- ${id} status:\\s*(WRITTEN, NOT APPLIED|APPLIED LIVE (\\d{4}-\\d{2}-\\d{2}))[^\\n]*$`, "m").exec(md)
 /** RULE — every Wave 158 migration FILE has a status line on the sheet whose state equals the file's own first line. */
@@ -192,11 +199,21 @@ async function sectionB() {
 
   // Migrations: a directory read, never a database claim.
   let migFiles: Array<{ name: string; header: string }> = []
-  try { migFiles = readdirSync(join(ROOT, "supabase/migrations")).filter((f) => MIG_FILE.test(f)).sort().map((f) => ({ name: f, header: raw(`supabase/migrations/${f}`).split("\n")[0] })) } catch { /* none */ }
+  let otherWave: string[] = []
+  try {
+    const inRange = readdirSync(join(ROOT, "supabase/migrations")).filter((f) => MIG_FILE.test(f)).sort().map((f) => ({ name: f, header: firstLineOfMigration(f) }))
+    migFiles = inRange.filter((f) => isWave158Migration(f.name, f.header))
+    otherWave = inRange.filter((f) => !isWave158Migration(f.name, f.header)).map((f) => `${f.name.split("-")[0]} (wave ${waveNamedBy(f.header)})`)
+  } catch { /* none */ }
   const dis = migrationDisagreements(sheet, migFiles)
-  check(`B8 every Wave 158 migration file (m12NN / m13NN: ${migFiles.map((f) => f.name.split("-")[0]).join(", ") || "none"}) has a status line on the sheet that agrees with the file's own first line`, migFiles.length >= 1 && dis.length === 0, dis)
+  check(`B8 every Wave 158 migration file (m12NN / m13NN: ${migFiles.map((f) => f.name.split("-")[0]).join(", ") || "none"}; another wave's by its own first line: ${otherWave.join(", ") || "none"}) has a status line on the sheet that agrees with the file's own first line`, migFiles.length >= 1 && dis.length === 0, dis)
   const ctl = migrationDisagreements("- m9999 status: APPLIED LIVE 2026-12-03 — x\n", [{ name: "m9999-x.sql", header: "-- WRITTEN, NOT APPLIED (lane)" }, { name: "m9998-y.sql", header: "-- WRITTEN, NOT APPLIED" }])
   check("B8 POSITIVE CONTROL — a sheet that says APPLIED LIVE for a file whose first line says WRITTEN, and a file with no status line, are both caught", ctl.length === 2, ctl)
+  check("B8 POSITIVE CONTROL — the wave rule keeps a 'wave 158' file and a file naming no wave, and lets go only of a file whose first line names another wave",
+    isWave158Migration("m1201-x.sql", "-- APPLIED LIVE 2026-12-03 via Supabase MCP (wave 158, lane 158A)") &&
+    isWave158Migration("m1349-x.sql", "-- WRITTEN, NOT APPLIED") &&
+    !isWave158Migration("m1347-x.sql", "-- OWNER SQL PACKET — NOT APPLIED — Wave 159") &&
+    !isWave158Migration("m1100-x.sql", "-- WRITTEN, NOT APPLIED (wave 158)"))
   const migStep = steps(sheet).find((s) => catOf(s) === "this wave's migrations") ?? ""
   const blocks = migStep.split(/^(?=- m1[23]\d{2} status:)/m).slice(1)
   const thinMig = blocks.filter((b) => !(/BEFORE:/.test(b) && /AFTER:/.test(b) && /ROLLBACK:/.test(b) && POS.test(b) && NEG.test(b))).map((b) => b.slice(2, 7))
@@ -268,7 +285,7 @@ async function sectionC() {
   const planted = undatedLiveClaims("m1201 is applied.\nPart of PREVIEW LIVE VERIFIED.\nD-ID is connected.\nThe simulated D-ID run is connected 2026-12-03.\nThe bucket policy was verified.\nm1201 is not applied.\nm1115 applied live 2026-11-30 (read back).\nThe panel says Connected only for a confirmed connection.")
   check(`C1 POSITIVE CONTROL — the finder flags an undated 'is applied', an undated 'connected', a dated simulation 'connected' and an undated 'verified', and passes the negated and dated sentences (${planted.length} of 4)`, planted.length === 4, planted)
   let migFiles: string[] = []
-  try { migFiles = readdirSync(join(ROOT, "supabase/migrations")).filter((f) => MIG_FILE.test(f)) } catch { /* none */ }
+  try { migFiles = readdirSync(join(ROOT, "supabase/migrations")).filter((f) => isWave158Migration(f, firstLineOfMigration(f))) } catch { /* none */ }
   const headerLies = migFiles.filter((f) => { const h = raw(`supabase/migrations/${f}`).split("\n")[0]; return /APPLIED/i.test(h) && !HEADER_STATE.test(h) || /\bAPPLIED LIVE\b/.test(h) && /NOT APPLIED/.test(h) })
   const headerNone = migFiles.filter((f) => !HEADER_STATE.test(raw(`supabase/migrations/${f}`).split("\n")[0]))
   check(`C2 every Wave 158 migration file states its status in its first line — WRITTEN, NOT APPLIED or APPLIED LIVE <date> — and never both (${migFiles.length} files)`, migFiles.length >= 1 && headerLies.length === 0 && headerNone.length === 0, { headerLies, headerNone })
