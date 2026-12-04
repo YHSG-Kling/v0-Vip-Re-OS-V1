@@ -27,11 +27,13 @@ export async function POST(request: Request) {
     const agentScopeId =
       auth.userType === "agent" && auth.agentId ? auth.agentId : null
 
+    // WAVE 159 (lane 159A0b, §7.1 item 7): the SESSION seat rides as `viewer` (the reach rule before the reject or delete).
     const result = await cascadeReject(id, {
       brokerageId: auth.brokerageId,
       agentScopeId,
       reviewerUserId: auth.userId,
       notes: reason,
+      viewer: { userId: auth.userId, userType: auth.userType },
     })
 
     if (!result.success) {

@@ -2055,7 +2055,9 @@ export async function uploadFinalCdAction(input: {
   {
     const { holdCdaForStatementDocument } = await import("@/lib/commission/cda-correction")
     const { createServiceClient: svcFor } = await import("@/lib/supabase/service")
-    const held = await holdCdaForStatementDocument(svcFor() as never, { documentId: input.documentId, source: "cda_final_statement_attach", actedBy: auth.userId })
+    // WAVE 159 (lane 159A0b, §7.1 item 2): the body's documentId is read ONLY inside the session tenant and the deal the desk
+    // admitted — another tenant's statement can no longer hold that tenant's payouts from here.
+    const held = await holdCdaForStatementDocument(svcFor() as never, { documentId: input.documentId, source: "cda_final_statement_attach", actedBy: auth.userId, scope: { brokerageId: auth.brokerageId, transactionId: cdaDesk.transactionId } })
     if (!held.ok) return { success: false as const, error: `statement_hold_unverified: ${held.error} — nothing was attached` }
   }
 

@@ -157,6 +157,21 @@ export async function POST(req: NextRequest) {
     }
     return NextResponse.json(handed)
   }
+  // WAVE 159 (lane 159A0b, §7.1 item 12 — "voice-command intents ignore authority_check"). The interpretation's authority check
+  // (lib/voice-admin/intent-interface.ts checkIntentAuthority: a role that cannot be read fails closed, a client seat is never a
+  // staff command, a feature the seat lacks is refused) was spoken back for a HANDED intent above and then IGNORED for every
+  // intent the brain executes below — a refused check still ran its executor. Now a refused check executes nothing and says why.
+  // (No route at all is not a refusal: that falls through to general_query exactly as before.)
+  if (brainIntent && !interpretation.authority_check.allowed) {
+    const refusedResponse: VoiceCommandResponse = {
+      spokenResponse: interpretation.authority_check.reasons[0] ?? "I can't start that from here.",
+      intent: brainIntent,
+      action: null,
+      callQueue: [],
+      data: { refused: true },
+    }
+    return NextResponse.json(refusedResponse)
+  }
   const intent: VoiceIntent = brainIntent ?? "general_query"
 
   let spokenResponse = ""
@@ -533,7 +548,7 @@ export async function POST(req: NextRequest) {
           spokenResponse = tq.spoken
         } else {
           const { voiceSendEquityReport } = await import("@/lib/kernel/voice-delegation")
-          const r = await voiceSendEquityReport({ brokerageId, contactId: tq.contactId }, service)
+          const r = await voiceSendEquityReport({ brokerageId, agentUserId: user.id, contactId: tq.contactId }, service)
           spokenResponse = r.spoken
           data = { contactId: tq.contactId, proposed: r.proposed ?? false, skipReason: r.skipReason ?? null }
           action = r.proposed ? "equity_report_queued" : null
