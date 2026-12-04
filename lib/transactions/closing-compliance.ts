@@ -816,6 +816,7 @@ export async function amendDealChecklistVersion(
   deps: { recheck?: (svc: Svc, i: RunClosingComplianceInput) => Promise<ClosingComplianceOutcome> } = {},
 ): Promise<{ ok: true; rules: number; rechecked: boolean; openBlocking: number } | { ok: false; error: string; detail?: string }> {
   if (!mayReviewClosing(actor)) return { ok: false, error: "Only compliance, the broker or an account admin can apply the current checklist to a deal." }
+  { const reach = await reviewerReachOnDeal(actor, input.transactionId); if (!reach.ok) return reach }
   const reason = String(input.reason ?? "").trim()
   if (reason.length < 10) return { ok: false, error: "Say why this deal should use the current checklist (at least a short sentence)." }
   const { data: tx, error: txErr } = await svc.from("transactions").select("id, stage, status").eq("id", input.transactionId).eq("brokerage_id", actor.brokerageId).maybeSingle()
@@ -1473,6 +1474,18 @@ export function mayReviewClosing(actor: { userType: string | null | undefined; i
   return CLOSING_REVIEWER_USER_TYPES.has(String(actor.userType ?? "").toLowerCase().trim()) || !!actor.isTenantPrincipal
 }
 
+/**
+ * WAVE 159 (lane A2): mayReviewClosing is a ROLE answer — it admitted a broker to review and amend the closing of any deal in the
+ * tenant, every office's. A reviewer's decision and a checklist amendment are deal actions: the ONE deal desk
+ * (lib/transactions/role-guard.ts decideDealDesk — office-aware: a broker reviews the offices they oversee, the owner and the
+ * compliance officer every deal) is asked with the reviewer's seat BEFORE any read or write. Its refusal is relayed in English.
+ */
+async function reviewerReachOnDeal(actor: { userId: string; brokerageId: string; userType: string | null | undefined }, transactionId: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const { decideDealDesk } = await import("@/lib/transactions/role-guard")
+  const desk = await decideDealDesk({ userId: actor.userId, role: String(actor.userType ?? "").toLowerCase().trim(), brokerageId: actor.brokerageId, transactionId })
+  return desk.allowed ? { ok: true } : { ok: false, error: desk.reason }
+}
+
 /** policy_decisions.target_type of a reviewer's closing decision (no CHECK on target_type — census, lane 152G). */
 export const CLOSING_REVIEW_TARGET = "closing_compliance_review"
 
@@ -1568,6 +1581,7 @@ export async function recordClosingReviewDecision(
   input: { transactionId: string; decision: ClosingReviewDecision; notes?: string | null },
   deps: { notify?: (svc: Svc, a: { brokerageId: string; transactionId: string; title: string; body: string }) => Promise<number> } = {},
 ): Promise<{ ok: true; standing: ClosingReviewStandingState; fingerprint: string; replay: boolean } | { ok: false; error: string; detail?: string }> {
+  if (mayReviewClosing(actor)) { const reach = await reviewerReachOnDeal(actor, input.transactionId); if (!reach.ok) return reach }
   const loaded = await loadClosingReadiness(svc, { brokerageId: actor.brokerageId, transactionId: input.transactionId })
   // `error` is the reviewer's sentence; raw database / ledger text rides `detail` for the staff log only (153D-8, wave 153 lane 153Q).
   if (!loaded.ok) return { ok: false, error: "The closing file could not be read, so nothing was recorded. Try again shortly.", detail: loaded.error }

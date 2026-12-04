@@ -28,8 +28,32 @@ import { resolveAutonomyRatchetCore } from "@/lib/documents/autonomy-ratchet"
 const REVIEW_ROLES = new Set(["agent", "tc", "broker", "admin", "super_admin"])
 const GRANT_ROLES = new Set(["broker", "admin", "super_admin"])
 
+/**
+ * WAVE 159 (lane A2): REVIEW_ROLES is a ROLE set, not reach — it admits an agent and a coordinator on every proposal in the
+ * tenant, and a broker on every office's. A proposal about a deal is a deal action: the ONE deal desk
+ * (lib/transactions/role-guard.ts decideDealDesk — the deal's agent, its team lead, an office admin of its office, the owner, a
+ * coordinator) decides, asked with the session seat BEFORE the core runs or the ledger is written. A proposal that names no deal
+ * is tenant-wide work: only a seat whose oversight is the whole tenant may act on it. The refusal is English.
+ */
+async function deskForSignal(actor: { userId: string; brokerageId: string; role: string }, signalId: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!signalId) return { ok: false, error: "That proposal could not be found." }
+  const svc = createServiceClient()
+  const { data: sig, error } = await svc.from("manager_signals").select("id, payload").eq("id", signalId).eq("brokerage_id", actor.brokerageId).maybeSingle()
+  if (error) return { ok: false, error: "The proposal could not be read — nothing was changed. Try again in a moment." }
+  if (!sig) return { ok: false, error: "That proposal could not be found in your brokerage." }
+  const transactionId = (sig as { payload?: { transaction_id?: unknown } | null }).payload?.transaction_id
+  if (transactionId) {
+    const { decideDealDesk } = await import("@/lib/transactions/role-guard")
+    const desk = await decideDealDesk({ userId: actor.userId, role: actor.role, brokerageId: actor.brokerageId, transactionId: String(transactionId) })
+    return desk.allowed ? { ok: true } : { ok: false, error: desk.reason }
+  }
+  const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+  const reach = await assertOverseesAgentWork(svc, { userId: actor.userId, brokerageId: actor.brokerageId, userType: actor.role }, { agentId: null }, "proposal")
+  return reach.ok ? { ok: true } : { ok: false, error: reach.error }
+}
+
 async function loadActor(allowed: Set<string>): Promise<
-  | { ok: true; userId: string; brokerageId: string }
+  | { ok: true; userId: string; brokerageId: string; role: string }
   | { ok: false; error: string }
 > {
   const supabase = await createClient()
@@ -44,7 +68,7 @@ async function loadActor(allowed: Set<string>): Promise<
   // gate are user_type vocabulary; live users.role holds title-cased junk.
   const role = String((row as any)?.user_type ?? "")
   if (!row?.brokerage_id) return { ok: false, error: "No brokerage" }
-  if (allowed.has(role)) return { ok: true, userId: user.id, brokerageId: (row as any).brokerage_id }
+  if (allowed.has(role)) return { ok: true, userId: user.id, brokerageId: (row as any).brokerage_id, role }
 
   // TIER PARITY (owner rule: every tenancy shape gets the SAME trust system —
   // nobody signs up to discover governance belongs to an org chart they don't
@@ -54,7 +78,7 @@ async function loadActor(allowed: Set<string>): Promise<
     const { isTenancyPrincipal } = await import("@/lib/kernel/tenancy-principal")
     const brokerageId = (row as any).brokerage_id as string
     if (await isTenancyPrincipal(createServiceClient() as any, { userId: user.id, brokerageId, role })) {
-      return { ok: true, userId: user.id, brokerageId }
+      return { ok: true, userId: user.id, brokerageId, role }
     }
   }
   return { ok: false, error: "Not permitted to review kernel proposals" }
@@ -66,6 +90,8 @@ export async function resolveDeadlineConflictAction(input: {
 }): Promise<{ ok: boolean; message?: string; error?: string }> {
   const actor = await loadActor(REVIEW_ROLES)
   if (!actor.ok) return { ok: false, error: actor.error }
+  const reach = await deskForSignal(actor, input.signalId)
+  if (!reach.ok) return { ok: false, error: reach.error }
   return ledgered(actor, { action: "transaction.deadline_conflict.resolve", subject: { type: "manager_signal", id: input.signalId }, riskClass: "LEGAL", detail: { adopt: input.adopt } }, async () => {
   return resolveDeadlineConflictCore(createServiceClient() as any, actor, input)
   })
@@ -76,6 +102,8 @@ export async function approveStageAdvanceAction(input: {
 }): Promise<{ ok: boolean; message?: string; blockers?: string[]; error?: string }> {
   const actor = await loadActor(REVIEW_ROLES)
   if (!actor.ok) return { ok: false, error: actor.error }
+  const reach = await deskForSignal(actor, input.signalId)
+  if (!reach.ok) return { ok: false, error: reach.error }
   return approveStageAdvanceCore(createServiceClient() as any, actor, input)
 }
 
@@ -84,6 +112,8 @@ export async function dismissStageCandidateAction(input: {
 }): Promise<{ ok: boolean; message?: string; error?: string }> {
   const actor = await loadActor(REVIEW_ROLES)
   if (!actor.ok) return { ok: false, error: actor.error }
+  const reach = await deskForSignal(actor, input.signalId)
+  if (!reach.ok) return { ok: false, error: reach.error }
   return ledgered(actor, { action: "transaction.stage_candidate.dismiss", subject: { type: "manager_signal", id: input.signalId }, riskClass: "LOW_RISK_WRITE" }, async () => {
   return dismissStageCandidateCore(createServiceClient() as any, actor, input)
   })
@@ -239,7 +269,33 @@ export async function listPolicyDecisionsAction(): Promise<{
   // §3 — a refused read is a refusal, never an empty ledger.
   if (error) return { ok: false, error: error.message }
 
-  const list = (rows ?? []) as any[]
+  // WAVE 159 (lane A2): the ledger shows only the decisions this seat may work. A deal's decision follows the deal desk's rule,
+  // answered for the whole list at once by the one list scope (lib/auth/agent-work-oversight.ts) over each deal's agent; a
+  // coordinator works every deal of the tenant, as on the desk. A decision with no deal is tenant-wide work. Fail closed.
+  let list = (rows ?? []) as any[]
+  {
+    const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+    const listScope = await resolveAgentWorkListScope(svc, { userId: actor.userId, brokerageId: actor.brokerageId, userType: actor.role })
+    if (!listScope.ok) return { ok: false, error: listScope.error }
+    const scope = listScope.scope
+    const isCoordinator = actor.role === "tc"
+    if (scope.kind !== "tenant") {
+      const dealIds = Array.from(new Set(list.map((r) => r.transaction_id).filter(Boolean))) as string[]
+      const agentOfDeal = new Map<string, string | null>()
+      if (dealIds.length > 0) {
+        const { data: deals, error: dErr } = await svc.from("transactions").select("id, agent_id").eq("brokerage_id", actor.brokerageId).in("id", dealIds)
+        if (dErr) return { ok: false, error: "The deals behind these decisions could not be read — the ledger is held until they can." }
+        for (const d of (deals ?? []) as Array<{ id: string; agent_id: string | null }>) agentOfDeal.set(d.id, d.agent_id ?? null)
+      }
+      list = list.filter((r) => {
+        if (!r.transaction_id) return false
+        if (!agentOfDeal.has(r.transaction_id)) return false
+        if (isCoordinator) return true
+        const agentId = agentOfDeal.get(r.transaction_id) ?? null
+        return !!agentId && agentWorkInListScope(scope, { brokerageId: actor.brokerageId, agentId })
+      })
+    }
+  }
 
   // Batched, tenant-anchored resolution (the command-center name-map pattern).
   const txIds = Array.from(new Set(list.map((r) => r.transaction_id).filter(Boolean)))
