@@ -31,16 +31,28 @@ import { aggregatePendingApprovals } from "@/lib/kernel/approval-queue-aggregato
  */
 export async function GET() {
   try {
-    const { agentId, brokerageId, userType } = await getAgentContext()
+    const { userId, brokerageId, userType, isAuthenticated } = await getAgentContext()
 
+    if (!isAuthenticated || !userId) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+    }
     if (!brokerageId) {
       return NextResponse.json({ items: [], total: 0 })
     }
 
-    // Brokers / admins see brokerage-wide; agents see their own only.
-    const agentScopeId = userType === "agent" && agentId ? agentId : null
+    // WAVE 159 (lane 159A0b, §7.1 item 7): the queue is the viewer's LIST SCOPE — the list form of the rule the approve /
+    // reject / counter cascade asks per item (lib/auth/agent-work-oversight.ts resolveAgentWorkListScope): the tenant owner
+    // (or a one-office tenant) and compliance see the tenant, an office broker their offices, a team lead their teams, an agent
+    // their own; a contact, vendor or lead-desk seat sees nothing. It listed the whole tenant to every non-agent seat before.
+    // A scope that cannot be read refuses (fail closed). agentScopeId is no longer passed: the scope supersedes it.
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const { resolveAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+    const ls = await resolveAgentWorkListScope(createServiceClient(), { userId, brokerageId, userType })
+    if (!ls.ok) {
+      return NextResponse.json({ error: "Your approval queue could not be scoped — try again in a moment." }, { status: 503 })
+    }
 
-    const items = await aggregatePendingApprovals(brokerageId, agentScopeId)
+    const items = await aggregatePendingApprovals(brokerageId, null, { listScope: ls.scope })
 
     return NextResponse.json({ items, total: items.length })
   } catch (error) {

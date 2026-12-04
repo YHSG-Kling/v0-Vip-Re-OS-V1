@@ -120,7 +120,10 @@ async function heldSendReach(actor: Approver, holdId: string): Promise<Reach> {
   const { data, error } = await svc.from("agent_action_ledger").select("id, detail")
     .eq("id", holdId).eq("brokerage_id", actor.brokerageId).eq("action", "comms.decision.wait").maybeSingle()
   if (error) return { ok: false, error: "The held message could not be read — nothing was sent. Try again in a moment." }
-  if (!data) return { ok: false, error: heldSendRefusal("hold_not_found") }
+  // Not a hold of THIS tenant: the kernel path below is pinned to the session tenant and refuses it itself ("not in your
+  // brokerage"), leaving the attempt's receipt in the CALLER's own books (test:wave156-m K pins that receipt). Nothing of
+  // another tenant is read, reserved or written on that path.
+  if (!data) return { ok: true }
   const contactId = ((data as { detail?: any }).detail?.held_send?.params?.contactId as string | undefined) ?? null
   let agentId: string | null = null
   if (contactId) {
@@ -191,6 +194,8 @@ async function recordContentDecision(
     const { loadOneContentAction } = await import("@/lib/kernel/approval-sources")
     const action = await loadOneContentAction(queue as ContentQueue, actionId, svc)
     if (!action) return
+    // WAVE 159 (lane 159A0b): the ledger row goes only into the approver's OWN books (the item is read by id here).
+    if (action.brokerageId && action.brokerageId !== actor.brokerageId) return
     const text = extractProposalCopy(action.actionInput)
     if (!text) return
     const { recordEgressComplianceDecision } = await import("@/lib/kernel/compliance-ledger")
@@ -468,8 +473,10 @@ export async function approveAgentAction(params: { queue: Queue; actionId: strin
   // Newsletter + direct-mail + ad-creative + predictive-touch + transaction-task
   // all release through the content-approval registry.
   if (params.queue === "newsletter" || params.queue === "direct_mail" || params.queue === "ad_creative" || params.queue === "predictive_listing" || params.queue === "transaction_task" || params.queue === "transaction_smart_task" || params.queue === "agent_followup" || params.queue === "blog" || params.queue === "podcast") {
-    await recordContentDecision(params.queue, params.actionId, actor, "approved")
-    const res = await approveContentSource(params.queue, params.actionId, { userId: actor.userId, brokerageId: actor.brokerageId, isSuperadmin: actor.isSuperadmin })
+    // WAVE 159 (lane 159A0b, §7.1 item 8): the session seat rides as userType (the reach rule inside approveContentSource), and
+    // the compliance ledger records the decision only once the gate admitted it — never a refused attempt as "approved".
+    const res = await approveContentSource(params.queue, params.actionId, { userId: actor.userId, brokerageId: actor.brokerageId, isSuperadmin: actor.isSuperadmin, userType: actor.role })
+    if (res.ok) await recordContentDecision(params.queue, params.actionId, actor, "approved")
     revalidatePath("/dashboard/admin/command-center")
     return { ok: res.ok, status: res.status, error: res.error }
   }
@@ -512,8 +519,8 @@ export async function rejectAgentAction(params: { queue: Queue; actionId: string
     return { ok: !!res.success, status: "rejected" as const, error: res.error }
   }
   if (params.queue === "newsletter" || params.queue === "direct_mail" || params.queue === "ad_creative" || params.queue === "predictive_listing" || params.queue === "transaction_task" || params.queue === "transaction_smart_task" || params.queue === "agent_followup" || params.queue === "blog" || params.queue === "podcast") {
-    await recordContentDecision(params.queue, params.actionId, actor, "rejected")
-    const res = await rejectContentSource(params.queue, params.actionId, { userId: actor.userId, brokerageId: actor.brokerageId, isSuperadmin: actor.isSuperadmin })
+    const res = await rejectContentSource(params.queue, params.actionId, { userId: actor.userId, brokerageId: actor.brokerageId, isSuperadmin: actor.isSuperadmin, userType: actor.role })
+    if (res.ok) await recordContentDecision(params.queue, params.actionId, actor, "rejected")
     revalidatePath("/dashboard/admin/command-center")
     return { ok: res.ok, status: "rejected" as const, error: res.error }
   }
