@@ -46,7 +46,7 @@ function sourceLayer() {
   const lib = src("lib/kernel/vendor-coverage-forecast.ts")
   check("reliability reuses the shared computeVendorSla/slaTier (no drift)", /computeVendorSla\(rows, \{\}\)\[v\.id\][\s\S]*?slaTier\(sla\.slaPct\) !== "breach"/.test(lib))
   check("unproven vendors are presumed reliable (honest on thin data)", /sla\.total < COVERAGE_MIN_SAMPLE/.test(lib))
-  check("proposes ONE gated weekly brief on gaps (deduped)", /VENDOR COVERAGE GAP — \$\{isoWeekKey\(now\)\}[\s\S]*?proposeClientMessage/.test(lib))
+  check("proposes ONE gated weekly brief on gaps (deduped)", /VENDOR COVERAGE GAP — \$\{isoWeekOf\(now\)\}[\s\S]*?proposeClientMessage/.test(lib))
   const cron = src("app/api/cron/vendor-orchestration/route.ts")
   check("the daily vendor-orchestration cron runs the forecast", /runVendorCoverageForecastAll/.test(cron))
   const reg = src("lib/kernel/manager-registry.ts")

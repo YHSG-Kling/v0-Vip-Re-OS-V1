@@ -55,7 +55,7 @@ function pureLayer() {
 function sourceLayer() {
   console.log("\n[wiring — gated brief, cron, owned]")
   const lib = src("lib/education/content-freshness.ts")
-  check("the runner proposes a GATED broker brief deduped per ISO week", /proposeClientMessage/.test(lib) && /EDU FRESHNESS — \$\{isoWeekKey/.test(lib))
+  check("the runner proposes a GATED broker brief deduped per ISO week", /proposeClientMessage/.test(lib) && /EDU FRESHNESS — \$\{isoWeekOf/.test(lib))
   check("only published AI modules are scanned", /\.eq\("status", "published"\)\.eq\("is_ai_generated", true\)/.test(lib))
   const cron = src("app/api/cron/recruit-outreach/route.ts")
   check("the weekly recruit-outreach cron runs the freshness scan", /runContentFreshnessAll/.test(cron))
