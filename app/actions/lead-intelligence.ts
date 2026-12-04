@@ -1873,7 +1873,7 @@ export async function updateLeadProfile(profileId: string, updates: LeadProfileT
   const auth = await requireCaller()
   if (!auth.ok) return { success: false, error: auth.error }
 
-  await requirePermission("edit", "lead_intelligence", profileId)
+  try { await requirePermission("edit", "lead_intelligence", profileId) } catch (e) { return { success: false, error: e instanceof Error ? e.message : "Forbidden" } } // WAVE 159 (159A0b): requirePermission now REFUSES (lib/security/rbac.ts — the contact gate over the profile's contact), before the service client
 
   const supabase = createServiceClient()
   const patch: Record<string, unknown> = {}
@@ -2160,7 +2160,7 @@ export async function createUnifiedLeadProfile(input: { contactId: string; sourc
     return { success: false, error: "A contact id is required" }
   }
 
-  await requirePermission("edit", "lead_intelligence", input.contactId)
+  try { await requirePermission("edit", "lead_intelligence", input.contactId) } catch (e) { return { success: false, error: e instanceof Error ? e.message : "Forbidden" } } // WAVE 159 (159A0b): requirePermission now REFUSES (the contact gate), before the model is called
 
   const supabase = createServiceClient()
   const { generateAIJSON } = await import("./ai-generate")

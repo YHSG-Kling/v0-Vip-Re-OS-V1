@@ -215,15 +215,47 @@ async function ensureGlobalSettingsRow(
 
 // ─── EXPORTED FUNCTIONS ───────────────────────────────────────────────────────
 
+/**
+ * WAVE 159 (lane 159A0b, §7.2 — "getGlobalSettings returns the SMTP password and the CRM key to roster seats"). The settings
+ * READ handed the whole row — `smtp_password` and `ghl_api_key` included — to every caller, and both server actions that wrap
+ * it (app/actions/settings/get-global-settings.ts, app/actions/settings/global-settings-actions.ts fetchGlobalSettings) are
+ * public HTTP endpoints whose response lands in the browser of any roster seat (a team lead, the compliance officer…) and of
+ * platform staff acting as the tenant. A stored secret is now returned to NO ONE: both fields come back null, and the view says
+ * only whether each is configured. Nothing in app/ or lib/ read either field off this result (the senders read their own
+ * credential stores), so no legitimate path loses a value it used.
+ */
+type GlobalSettingsView = GlobalSettingsRow & {
+  smtp_password: null
+  ghl_api_key: null
+  /** Whether a password is stored — "configured: yes/no", never the value. */
+  smtp_password_configured: boolean
+  /** Whether a CRM key is stored — "configured: yes/no", never the value. */
+  ghl_api_key_configured: boolean
+}
+
+/** The ONE redaction: a stored secret becomes a yes/no, never a value. */
+function redactGlobalSettingsSecrets(row: GlobalSettingsRow): GlobalSettingsView {
+  const configured = (v: unknown) => typeof v === "string" && v.trim().length > 0
+  return {
+    ...row,
+    smtp_password: null,
+    ghl_api_key: null,
+    smtp_password_configured: configured(row.smtp_password),
+    ghl_api_key_configured: configured(row.ghl_api_key),
+  }
+}
+
 export async function getGlobalSettings(params: {
   userId: string
   /** Optional ctx-resolved client (acting-context db) for the gate's users-row
    *  read — required for act-as, harmless otherwise. Row I/O stays on the
    *  service client regardless (see ensureGlobalSettingsRow). */
   db?: SupabaseLike
-}): Promise<GlobalSettingsRow> {
+}): Promise<GlobalSettingsView> {
   const { brokerageId } = await requireBrokerAdmin(params.userId, params.db)
-  return ensureGlobalSettingsRow(brokerageId, params.userId)
+  // Fail closed: a seat with no tenant has no settings row to read (and must never seed one under a null brokerage).
+  if (!brokerageId) throw new Error("Forbidden: no brokerage on this seat")
+  return redactGlobalSettingsSecrets(await ensureGlobalSettingsRow(brokerageId, params.userId))
 }
 
 export async function updateGlobalSettings(params: {

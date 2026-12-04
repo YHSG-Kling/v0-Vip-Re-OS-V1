@@ -193,13 +193,30 @@ export async function runWeekInReview(svc: any, now: Date = new Date()): Promise
           const reviewModel = elevenLabsModelForLane("brief_narration")
           const tts = await synthesizeSpeech({ text: withNaturalPauses(script, reviewModel), modelId: reviewModel, brokerageId: a.brokerage_id })
           if (tts.success && tts.audioBuffer) {
-            const path = `tts/${a.brokerage_id}/week-review-${a.id}-${isoWeek}.mp3`
-            const { error: upErr } = await svc.storage.from("video-assets")
-              .upload(path, tts.audioBuffer, { contentType: "audio/mpeg", upsert: true })
-            if (!upErr) {
-              const { data: pub } = svc.storage.from("video-assets").getPublicUrl(path)
-              audioUrl = pub?.publicUrl ?? null
-              if (audioUrl) r.audioRendered += 1
+            // WAVE 159 (lane 159A0b, §7.2 — "runWeekInReview puts audio of an agent's GCI in a public bucket"). The brief speaks
+            // the agent's year-to-date GCI, goal, projected year-end and gap, and it was uploaded to the PUBLIC `video-assets`
+            // bucket under a guessable path (tts/<brokerage>/week-review-<agent>-<week>.mp3) and linked by getPublicUrl — a
+            // permanent, unauthenticated URL to a person's income. It now goes to the PRIVATE document lane
+            // (lib/storage/document-buckets.ts GENERATED_DOCUMENT_BUCKET, `documents`, public=false live) and the notification
+            // carries a SIGNED link from the ONE issuer (lib/storage/buckets.ts uploadBufferToBucket → issueBucketObjectUrl),
+            // whose lifetime is the document-link ceiling (lib/storage/signed-doc-url.ts DOC_LINK_TTL_CEILING_SECONDS). If it
+            // cannot be signed there is no link — never a public fallback; the text brief still lands.
+            const { uploadBufferToBucket } = await import("@/lib/storage/buckets")
+            const { GENERATED_DOCUMENT_BUCKET } = await import("@/lib/storage/document-buckets")
+            const { DOC_LINK_TTL_CEILING_SECONDS } = await import("@/lib/storage/signed-doc-url")
+            const put = await uploadBufferToBucket({
+              bucket: GENERATED_DOCUMENT_BUCKET,
+              path: `week-review/${a.brokerage_id}/${a.id}-${isoWeek}.mp3`,
+              buffer: tts.audioBuffer,
+              contentType: "audio/mpeg",
+              upsert: true,
+              signedTtlSeconds: DOC_LINK_TTL_CEILING_SECONDS,
+            })
+            if (put.ok) {
+              audioUrl = put.url
+              r.audioRendered += 1
+            } else {
+              console.warn("[week-in-review.ts] the brief's audio was not stored privately — sending the text brief only:", put.error)
             }
           }
         } catch { /* audio is best-effort — the text brief still lands */ }
@@ -208,7 +225,8 @@ export async function runWeekInReview(svc: any, now: Date = new Date()): Promise
       const { error: notifyError } = await svc.from("notifications").insert({
         user_id: a.user_id, brokerage_id: a.brokerage_id, type: "week_in_review",
         title: "Your week in review — from your AI team",
-        body: `${audioUrl ? `▶ Listen: ${audioUrl} — ` : ""}${script}`.slice(0, 480) + ` [${isoWeek}]`,
+        // The signed link is long (it carries its token) and short-lived, so it follows the script instead of eating its 480.
+        body: script.slice(0, 480) + (audioUrl ? ` ▶ Listen (this link works for one hour): ${audioUrl}` : "") + ` [${isoWeek}]`,
         priority: "medium", channel: "in_app", is_read: false,
       })
       if (notifyError) console.warn("[week-in-review.ts] notifications insert refused — the bell will not ring:", notifyError.message)
