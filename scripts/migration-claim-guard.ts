@@ -340,7 +340,14 @@ check("NEGATIVE CONTROL …and does NOT fire on a migration merely being mention
 // 6 + 2 = 8, the exact count. Sibling wave-151 batch-2 lanes bump this line for their own files — the integrator sums them.
 // wave 157 lane 157G: raised 5 → 6 DELIBERATELY for m1125-a-cloned-voice-is-used-only-under-a-recorded-revocable-consent.sql
 // (written by the lane, applied only by the integrator) — lower it back to 5 when m1125 is applied and its header restamped.
-const NOT_APPLIED_BASELINE = 5 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
+// 5 → 7 (wave 159, lane 159B — owner SQL packets, NOT APPLIED; the OWNER runs them, no lane or integrator does):
+// m1347-an-opt-out-keeps-its-origin-and-is-never-erased.sql (immutable origin provenance + never-erase triggers on
+// platform_suppression_list; keeps the m1346 FK) and m1348-three-more-deal-tables-take-a-row-only-onto-a-deal-the-writer-is-on.sql
+// (the WAVE156 §R.6 text on closing_checklist_items / transaction_lenders / transaction_documents). The tree at 55dac3d38 holds 5;
+// 5 + 2 = 7, the exact count. Deliberate bump, named per this guard's own instruction; it drops by one as the owner applies each
+// and restamps its first line `-- OWNER APPROVED AND APPLIED …` (scripts/wave159-b-guard.ts holds that form). Sibling wave-159
+// lanes bump this line for their own packets — the integrator sums them.
+const NOT_APPLIED_BASELINE = 7 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
 // 1 → 2 (wave 141, lane 141B — immediate operations): m779-user-invitations-failed-dispatch-status.sql,
 // WRITTEN NOT APPLIED — user_invitations.status admits 'failed' (an invite whose email could not be dispatched
 // in the creating request is shown to the admin as FAILED with a Resend, owner ruling 2026-10-14). Deliberate
