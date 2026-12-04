@@ -83,10 +83,13 @@ const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? 
 export async function shipPrelistingBoxKit(svc: Svc, a: {
   brokerageId: string; contactId: string; appointmentId: string | null; policy: PresellPolicy; verifiedAddress: boolean
   appointmentAt: string; now: Date; costUsd?: number | null; provider?: BoxKitProvider
+  /** WAVE 159 (159D, acceptance 42): the printed QR's destination — the seller's digital packet (presell-policy sellerDigitalPacketUrl).
+   *  Named with null = the packet page is not known, so no box is ordered (a QR that points nowhere is not printed). */
+  qrDestination?: string | null
 }): Promise<RecordedBoxKitPlan> {
   const provider = a.provider ?? DORMANT_BOX_KIT_PROVIDER
   const quote = a.costUsd ?? provider.quoteUsd ?? null
-  const d = decideBoxKit({ policy: a.policy, verifiedAddress: a.verifiedAddress, appointmentAt: a.appointmentAt, now: a.now, costUsd: quote, provider })
+  const d = decideBoxKit({ policy: a.policy, verifiedAddress: a.verifiedAddress, appointmentAt: a.appointmentAt, now: a.now, costUsd: quote, provider, ...("qrDestination" in a ? { qrDestination: a.qrDestination ?? null } : {}) })
   if (d.mode !== "ship" || !provider.ship) {
     const p = await planPrelistingBoxKit(a) // pure on this branch: no provider.ship is reached
     return { ...p, record: null, sellerClaim: null }
@@ -110,7 +113,7 @@ export async function shipPrelistingBoxKit(svc: Svc, a: {
       brokerageId: a.brokerageId, action: BOX_KIT_SHIP_ACTION,
       actor: { type: "system", managerKey: "campaign_orchestrator" },
       subject: { type: "contact", id: a.contactId }, reasonCode: "CAMPAIGN_STEP", idempotencyKey: key, riskClass: "FINANCIAL",
-      systemSource: "listing_appt_prep", detail: { appointment_id: a.appointmentId, max_usd_per_kit: a.policy.boxKit?.maxUsdPerKit ?? null, quote_usd: quote },
+      systemSource: "listing_appt_prep", detail: { appointment_id: a.appointmentId, max_usd_per_kit: a.policy.boxKit?.maxUsdPerKit ?? null, quote_usd: quote, qr_destination: a.qrDestination ?? null },
     },
     async () => ({ kind: "ran", plan: await planPrelistingBoxKit({ ...a, provider: tracked }) }),
     {

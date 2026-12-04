@@ -627,6 +627,29 @@ export const listingApptPrepChain: WorkflowChain = {
           return { success: false, error: `Could not attach chapter reels to the drip: ${attached.error}` }
         }
 
+        // WAVE 159 (159D) — THE CREATIVITY GATE'S MISSING-INFORMATION REQUEST. When the materializer found fewer than three
+        // different, evidenced insights about this seller it planned the SHORTER high-value set; the agent gets ONE open task
+        // naming exactly what is missing (the kit's evidence-task writer, its own tag) — never a padded series. A full verdict
+        // closes that task. And A FAILING CHAPTER IS NEVER SILENT: every reel that could not be placed is told to the agent.
+        let insightTask: { taskId: string | null; action: string; error: string | null } | null = null
+        if (materialized.creativity) {
+          const { data: agentRow, error: agentErr } = ctx.agentUserId ? await svc.from("agents").select("id").eq("user_id", ctx.agentUserId).eq("brokerage_id", ctx.brokerageId).maybeSingle() : { data: null, error: null }
+          if (agentErr) console.error(`[listing-appt-prep] agent lookup for the insight request refused: ${agentErr.message}`)
+          const { syncEvidenceTask } = await import("@/lib/listing-presentation/meeting-kit")
+          insightTask = await syncEvidenceTask(svc as never, { brokerageId: ctx.brokerageId, presentationId, contactId: ctx.contactId ?? null, agentId: (agentRow as { id?: string } | null)?.id ?? null, address: String(ctx.metadata.property_address ?? "this home"), asks: materialized.creativity.missing, met: materialized.creativity.verdict === "full", now: new Date(), surface: "presell" })
+          if (insightTask.error) console.error(`[listing-appt-prep] the missing-information request for ${presentationId} was NOT recorded: ${insightTask.error}`)
+        }
+        const failedChapters = attached.unattached.filter((u) => !/price rationale stays in the meeting materials/.test(u.reason))
+        if (failedChapters.length && ctx.agentUserId) {
+          const { error: fErr } = await svc.from("notifications").insert({
+            user_id: ctx.agentUserId, brokerage_id: ctx.brokerageId, type: "listing_presell_chapter_unplaced",
+            title: `${failedChapters.length} pre-meeting video${failedChapters.length === 1 ? "" : "s"} could not be placed in the seller's series`,
+            body: `These parts go out without their avatar clip (with the branded section card instead): ${failedChapters.map((u) => u.reason).join("; ")}.`,
+            priority: "high", entity_type: "listing_presentation", entity_id: presentationId, is_read: false, channel: "in_app",
+          })
+          if (fErr) console.error(`[listing-appt-prep] the unplaced-chapter notice was NOT written for ${presentationId}: ${fErr.message}`)
+        }
+
         // A BOOKING CANCELLED WHILE THIS RUN WAS IN FLIGHT (wave 157 round 2): the sections just planned never send. A
         // booking REPLACED by a rebook (a newer row names it in superseded_appointment_id) is withdrawn revivably — the rebook
         // adopts this run and re-plans them; a plain cancel is final.
@@ -679,6 +702,10 @@ export const listingApptPrepChain: WorkflowChain = {
             newSectionsCreated:   attached.newSections,
             // Never silently dropped — an unplaced reel is reported on the step.
             reelsUnattached:      attached.unattached,
+            // WAVE 159 (159D): the creativity gate's verdict, the packet version and the missing-information request.
+            creativity:           materialized.creativity ? { verdict: materialized.creativity.verdict, insights: materialized.creativity.insights.length, missing: materialized.creativity.missing, rule: materialized.creativity.rule } : null,
+            packet:               materialized.packet ?? null,
+            insightRequest:       insightTask,
           },
         }
       },
@@ -769,7 +796,10 @@ export const listingApptPrepChain: WorkflowChain = {
         // verified address, the tenant's approved per-kit budget, a contracted provider and (before anyone says "shipped") a
         // carrier receipt. Otherwise the seller gets the digital kit and the agent — only when the tenant asked for boxes — is told.
         const svc = createServiceClient()
-        const boxPlan = await planBoxKitForChain(svc, ctx, presellPolicy, !!address, new Date(apptTime).toISOString())
+        // WAVE 159 (159D, acceptance 42): the box's printed QR resolves to the SAME seller packet the chapter emails open — the
+        // presentation this run dripped (enroll_drip ran first). No presentation → no packet → no box (the digital drip still runs).
+        const packetPresentationId = (ctx.previousStepOutputs.enroll_drip?.presentationId ?? ctx.previousStepOutputs.generate_presentation?.presentationId ?? null) as string | null
+        const boxPlan = await planBoxKitForChain(svc, ctx, presellPolicy, !!address, new Date(apptTime).toISOString(), { packet: { presentationId: packetPresentationId } })
         if (!address) {
           return {
             success: true,
@@ -976,10 +1006,15 @@ export const listingApptPrepChain: WorkflowChain = {
  * `provider` is the seam: the chain passes none (dormant, zero calls); the T23 proof hands in a counted fixture.
  * @proofSeam scripts/wave158-h-guard.ts §T23 drives this chain door end to end (order, stored receipt, claim, one expense line)
  */
-export async function planBoxKitForChain(svc: Svc, ctx: { brokerageId: string; contactId?: string | null; agentUserId?: string | null; metadata: Record<string, any> }, policy: import("@/lib/listing-presentation/presell-policy").PresellPolicy, verifiedAddress: boolean, appointmentAt: string, opts?: { provider?: import("@/lib/listing-presentation/presell-policy").BoxKitProvider; now?: Date }) {
+export async function planBoxKitForChain(svc: Svc, ctx: { brokerageId: string; contactId?: string | null; agentUserId?: string | null; metadata: Record<string, any> }, policy: import("@/lib/listing-presentation/presell-policy").PresellPolicy, verifiedAddress: boolean, appointmentAt: string, opts?: { provider?: import("@/lib/listing-presentation/presell-policy").BoxKitProvider; now?: Date; /** WAVE 159 (159D): the presentation whose seller packet the box's QR opens; the chain's kit step always names it. */ packet?: { presentationId: string | null; origin?: string | null } }) {
   const { shipPrelistingBoxKit } = await import("@/lib/listing-presentation/box-kit-order")
   const apptId = typeof ctx.metadata.appointment_id === "string" ? ctx.metadata.appointment_id : null
-  const plan = await shipPrelistingBoxKit(svc, { brokerageId: ctx.brokerageId, contactId: ctx.contactId!, appointmentId: apptId, policy, verifiedAddress, appointmentAt, now: opts?.now ?? new Date(), provider: opts?.provider })
+  let packet: { qrDestination?: string | null } = {}
+  if (opts?.packet) {
+    const { sellerDigitalPacketUrl } = await import("@/lib/listing-presentation/presell-policy")
+    packet = { qrDestination: sellerDigitalPacketUrl(opts.packet.origin ?? process.env.NEXT_PUBLIC_APP_URL ?? null, opts.packet.presentationId) }
+  }
+  const plan = await shipPrelistingBoxKit(svc, { brokerageId: ctx.brokerageId, contactId: ctx.contactId!, appointmentId: apptId, policy, verifiedAddress, appointmentAt, now: opts?.now ?? new Date(), provider: opts?.provider, ...packet })
   let noticeWritten = false
   if (plan.record && !plan.record.replayed && ctx.agentUserId) {
     const { error } = await svc.from("notifications").insert({
@@ -999,7 +1034,7 @@ export async function planBoxKitForChain(svc: Svc, ctx: { brokerageId: string; c
     if (error) console.error(`[listing-appt-prep] box-kit notice NOT written for contact ${ctx.contactId}: ${error.message}`)
     else noticeWritten = true
   }
-  return { mode: plan.mode, reasons: plan.reasons, claim: plan.claim, seller_claim: plan.sellerClaim, shipment: plan.shipment, record: plan.record, agent_notified: noticeWritten }
+  return { mode: plan.mode, reasons: plan.reasons, claim: plan.claim, seller_claim: plan.sellerClaim, shipment: plan.shipment, record: plan.record, agent_notified: noticeWritten, qr_destination: packet.qrDestination ?? null }
 }
 
 /** WAVE 158 (158H, #5 / C21): hash the exact bytes the provider was handed and build the stored artifact + delivery record. */

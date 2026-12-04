@@ -35,6 +35,30 @@ import type { VoiceConsentState } from "@/lib/did/voice-consent"
 
 export const PRELISTING_PRESELL_POLICY_KEY = "prelisting_presell"
 
+// ── WAVE 159 (lane 159D, acceptance 42 — owner: "the box kit references the digital format from the qr code on the material
+// within the box kit"): THE ONE ADDRESS OF THE SELLER'S DIGITAL PACKET. Measured at a695bfb14: the chapter emails linked
+// /portal/listing-plan/<presentation> (section-drip sendSectionEmail, prelisting-delivery x2, each spelling the path), the
+// printed leave-behind's QR pointed at the agent's PUBLIC page (meeting-kit `${origin}/p/${publicSlug}`), and the box-kit order
+// handed the provider a `tracked_qr` piece with NO destination at all — three surfaces, three places. Every surface now asks this.
+/** WAVE 159 (159D, acceptance 45): THE ONE TEST of the buyer path's SUBJECT TYPE (listing_presentations.presentation_type) — routing
+ *  reads the row's own type and its deck stamp, never a title, a name string or a caller's say-so. */
+export const BUYER_CONSULTATION_TYPE = "buyer_consultation" as const
+export function isBuyerConsultationType(presentationType: unknown): boolean {
+  return typeof presentationType === "string" && presentationType.trim().toLowerCase() === BUYER_CONSULTATION_TYPE
+}
+
+/** The path of the seller's private, release-gated plan page (app/portal/listing-plan/[id]) for one presentation. */
+export function sellerDigitalPacketPath(presentationId: string): string {
+  return `/portal/listing-plan/${encodeURIComponent(presentationId)}`
+}
+/** PURE. The absolute address of that page, or null when no origin is configured (a link that resolves nowhere is never printed). */
+export function sellerDigitalPacketUrl(origin: string | null | undefined, presentationId: string | null | undefined): string | null {
+  const o = typeof origin === "string" ? origin.trim().replace(/\/+$/, "") : ""
+  const id = typeof presentationId === "string" ? presentationId.trim() : ""
+  if (!/^https?:\/\//i.test(o) || !id) return null
+  return `${o}${sellerDigitalPacketPath(id)}`
+}
+
 export type BaseProgrammeMode = "human_release" | "autonomous"
 export type LikenessMode = "human_release" | "autonomous_with_consent"
 export type UnapprovedArtifactMode = "send_alternate" | "hold_touch"
@@ -297,7 +321,7 @@ export interface BoxKitProvider {
   quoteUsd?: number | null
   /** Order the box. Returns the provider's order id and, once handed to a carrier, its receipt / tracking number (and what it
    *  charged, when it says — otherwise the contracted quote is the expense). The recorded door is box-kit-order.ts. */
-  ship?: (order: { brokerageId: string; contactId: string; idempotencyKey: string; pieces: readonly string[]; maxUsd: number }) => Promise<{ ok: true; orderId: string; carrierReceipt: string | null; tracking: string | null; chargedUsd?: number | null } | { ok: false; reason: string; outcomeUnknown?: boolean }>
+  ship?: (order: { brokerageId: string; contactId: string; idempotencyKey: string; pieces: readonly string[]; maxUsd: number; /** WAVE 159 (159D): where the printed tracked QR resolves — the seller's digital packet (sellerDigitalPacketUrl), the same page the chapter emails open. */ qrDestination?: string | null }) => Promise<{ ok: true; orderId: string; carrierReceipt: string | null; tracking: string | null; chargedUsd?: number | null } | { ok: false; reason: string; outcomeUnknown?: boolean }>
 }
 export const DORMANT_BOX_KIT_PROVIDER: BoxKitProvider = Object.freeze({ key: null, contracted: false })
 
@@ -311,14 +335,16 @@ const BOX_WHY: Record<string, string> = {
   box_kit_provider_not_contracted: "no print-and-ship provider is under contract",
   no_verified_mailing_address: "the seller has no verified mailing address",
   runway_too_short_for_postal_delivery: "the meeting is too soon for a box to arrive in time",
+  box_kit_qr_destination_unknown: "the seller's digital packet page is not known yet, so the box's QR code would have nowhere to point",
 }
 
 /** PURE — ship a box, or send the digital kit? Every unmet condition is named. `now` is the caller's clock. */
-export function decideBoxKit(a: { policy: PresellPolicy; verifiedAddress: boolean; appointmentAt: string; now: Date; costUsd: number | null; provider: Pick<BoxKitProvider, "contracted" | "key"> }): BoxKitDecision {
+export function decideBoxKit(a: { policy: PresellPolicy; verifiedAddress: boolean; appointmentAt: string; now: Date; costUsd: number | null; provider: Pick<BoxKitProvider, "contracted" | "key">; /** WAVE 159 (159D): the QR's destination as the caller resolved it. A caller that names the key with null (no packet page to point at) gets no box; omitted = a caller that predates the packet rule. */ qrDestination?: string | null }): BoxKitDecision {
   const box = a.policy.boxKit ?? { enabled: false, maxUsdPerKit: null, providerContractRef: null }
   const days = BOX_KIT_LEAD.productionDays + BOX_KIT_LEAD.transitMax + BOX_KIT_LEAD.marginDays
   const latest = new Date(a.now.getTime() + days * 86_400_000)
   const reasons: string[] = []
+  if ("qrDestination" in a && !a.qrDestination) reasons.push("box_kit_qr_destination_unknown")
   if (!box.enabled) reasons.push("box_kit_not_enabled")
   if (box.maxUsdPerKit === null) reasons.push("box_kit_no_budget")
   else if (a.costUsd === null || !Number.isFinite(a.costUsd)) reasons.push("box_kit_cost_unquoted")
@@ -347,13 +373,13 @@ export type BoxKitPlan = BoxKitDecision & { shipment: { orderId: string | null; 
  * The chain's door (send_pre_listing_kit): decide, and only on "ship" call the contracted provider ONCE under an idempotency
  * key. An unknown outcome is NOT retried here (reconcile with the provider first). Returns what may be claimed.
  */
-export async function planPrelistingBoxKit(a: { brokerageId: string; contactId: string; appointmentId: string | null; policy: PresellPolicy; verifiedAddress: boolean; appointmentAt: string; now: Date; costUsd?: number | null; provider?: BoxKitProvider }): Promise<BoxKitPlan> {
+export async function planPrelistingBoxKit(a: { brokerageId: string; contactId: string; appointmentId: string | null; policy: PresellPolicy; verifiedAddress: boolean; appointmentAt: string; now: Date; costUsd?: number | null; provider?: BoxKitProvider; qrDestination?: string | null }): Promise<BoxKitPlan> {
   const provider = a.provider ?? DORMANT_BOX_KIT_PROVIDER
-  const d = decideBoxKit({ policy: a.policy, verifiedAddress: a.verifiedAddress, appointmentAt: a.appointmentAt, now: a.now, costUsd: a.costUsd ?? provider.quoteUsd ?? null, provider })
+  const d = decideBoxKit({ policy: a.policy, verifiedAddress: a.verifiedAddress, appointmentAt: a.appointmentAt, now: a.now, costUsd: a.costUsd ?? provider.quoteUsd ?? null, provider, ...("qrDestination" in a ? { qrDestination: a.qrDestination ?? null } : {}) })
   const none = { orderId: null, carrierReceipt: null, tracking: null, outcomeUnknown: false, error: null }
   const notShipped = boxKitDeliveryClaim({ orderId: null, carrierReceipt: null, deliveryScanAt: null })
   if (d.mode !== "ship" || !provider.ship) return { ...d, ...(d.mode === "ship" ? { mode: "digital" as const, reasons: ["box_kit_provider_not_contracted"], agentNotice: `No box was sent because ${BOX_WHY.box_kit_provider_not_contracted}. The seller gets the digital kit instead.` } : {}), shipment: none, claim: notShipped }
-  const r = await provider.ship({ brokerageId: a.brokerageId, contactId: a.contactId, idempotencyKey: `prelisting_box_kit:${a.brokerageId}:${a.appointmentId ?? a.contactId}`, pieces: BOX_KIT_PIECES, maxUsd: a.policy.boxKit!.maxUsdPerKit! })
+  const r = await provider.ship({ brokerageId: a.brokerageId, contactId: a.contactId, idempotencyKey: `prelisting_box_kit:${a.brokerageId}:${a.appointmentId ?? a.contactId}`, pieces: BOX_KIT_PIECES, maxUsd: a.policy.boxKit!.maxUsdPerKit!, qrDestination: a.qrDestination ?? null })
   if (!r.ok) return { ...d, mode: "digital", reasons: [r.outcomeUnknown ? "provider_outcome_unknown_reconcile_before_retry" : "provider_refused"], agentNotice: `The box could not be confirmed as ordered (${r.reason}). The seller gets the digital kit; nothing is re-ordered until the provider's record is checked.`, shipment: { ...none, outcomeUnknown: !!r.outcomeUnknown, error: r.reason }, claim: notShipped }
   return { ...d, shipment: { orderId: r.orderId, carrierReceipt: r.carrierReceipt, tracking: r.tracking, outcomeUnknown: false, error: null }, claim: boxKitDeliveryClaim({ orderId: r.orderId, carrierReceipt: r.carrierReceipt, deliveryScanAt: null }) }
 }
