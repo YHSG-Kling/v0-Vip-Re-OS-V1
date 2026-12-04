@@ -116,7 +116,7 @@ export interface TaxProrationInput {
   source: string
 }
 
-type TaxProrationResult =
+export type TaxProrationResult =
   | {
       ok: true
       /** arrears → the seller credits the buyer; advance → the buyer reimburses the seller. */
@@ -152,9 +152,10 @@ function days360(a: { y: number; m: number; d: number }, b: { y: number; m: numb
 /**
  * PURE — the property-tax proration for a deal, from the deal's own convention. Rounded to the cent once, at the end.
  * The seller owns the days from the period start up to the closing (through the closing day when the seller owns it).
- * Module-private: reached through estimateSellerClosingCosts({ taxProration }) — the net-sheet engine the proofs drive.
+ * Reached through estimateSellerClosingCosts({ taxProration }) and — wave 159 (lane 159C) — through lib/offers/net-sheet-calc.ts
+ * estimateClosingCosts, which runs it at every day of a closing window (one proration math writer for both).
  */
-function prorateTax(input: Partial<TaxProrationInput> | null | undefined): TaxProrationResult {
+export function prorateTax(input: Partial<TaxProrationInput> | null | undefined): TaxProrationResult {
   const i = input ?? {}
   const missing: string[] = []
   const annualTax = Number(i.annualTax)

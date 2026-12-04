@@ -34,6 +34,7 @@ import {
   lenderTitleConvention,
   type RegionalConventions,
 } from "./regional-closing-costs"
+import { estimateDisclaimer } from "./net-sheet-calc"
 
 export type BuyerCostLineSource = "lender_fact" | "regional_estimate" | "industry_band" | "ai_refined"
 
@@ -210,8 +211,11 @@ export function estimateBuyerClosingCosts(i: BuyerCostInput): BuyerClosingEstima
   const totalLow = lines.reduce((s, l) => s + (l.pending ? 0 : l.low), 0)
   const totalHigh = lines.reduce((s, l) => s + (l.pending ? 0 : l.high), 0)
   const credit = Math.max(0, i.sellerCredit)
+  // WAVE 159 (lane 159C): the estimate sentence is the buyer one from THE ONE estimate disclaimer set
+  // (lib/offers/net-sheet-calc.ts estimateDisclaimer("buyerClosingCosts"), draft-marked). The former spelling here
+  // ("Planning estimates only — … are the binding documents …") was a duplicate of it (CLAUDE.md §6).
   const baseDisclaimer =
-    "Planning estimates only — every line is a range, not a quote. Your lender's Loan Estimate and the final Closing Disclosure are the binding documents, and your agent will walk you through both."
+    `Every line is a range, not a quote. ${estimateDisclaimer("buyerClosingCosts", { sourceName: "the figures and conventions labeled on each line" }).display}`
   const regionalDisclaimer = conv
     ? ` Labeled lines are estimated from ${conv.stateName} closing conventions — your lender's Loan Estimate is the authority.`
     : ""

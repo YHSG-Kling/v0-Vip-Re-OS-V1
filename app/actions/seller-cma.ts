@@ -5,6 +5,7 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { scoreAllComps } from "@/lib/cma/ai-cma-engine"
 import { generatePricePrediction } from "@/lib/pricing/predictive-pricing"
 import { buildSellerNetOptions, resolveSellerCommissionTerm, signedCommissionFromAgreement, sellerNetPricePoints, EXECUTED_AGREEMENT_COLUMNS, type SettlementKnownInput, type SellerNetLineKey } from "@/lib/offers/net-sheet-calc"
+import { ESTIMATE_PLACES } from "@/lib/calculators/rate-sources"
 import { resolveAgentId } from "@/lib/kernel/agent-identity"
 import { requireAuth } from "@/lib/kernel/api-auth"
 import { isValidUUID } from "@/lib/validations"
@@ -599,6 +600,13 @@ export async function saveNetSheet(params: {
   commissionIsFlatFee?: boolean
   /** The flat commission in dollars when commissionIsFlatFee (m289). */
   commissionFlatAmount?: number
+  /** WAVE 159 (lane 159C): the estimated closing cost's facts — one of the rule table's places (never a ZIP guess), the expected
+   *  closing dates, the tax bill and the property type. The estimate is recomputed here and its summary saved in `scenarios`. */
+  estimatePlace?: string
+  propertyType?: string
+  closingWindowStart?: string
+  closingWindowEnd?: string
+  annualPropertyTax?: number
 }): Promise<{ success: boolean; netSheetId?: string; error?: string }> {
   const supabase = await createClient()
 
@@ -643,7 +651,7 @@ export async function saveNetSheet(params: {
   //      is a signed term — anything else the agent types is labelled an example.
   // WAVE 158 (158F follow-up) — ONE PRODUCER. TOMBSTONE: sellerNetScenario at a "Quick Sale (−5%)" / "Premium (+5%)" multiplier,
   // with the listing record's rate and an UNEXECUTED agreement read as the agreed commission, a regional band MIDPOINT priced as the
-  // closing cost, and `?? 0` for a payoff nobody gave. SURVIVOR: lib/offers/net-sheet-calc.ts:869 buildSellerNetOptions — the EXECUTED
+  // closing cost, and `?? 0` for a payoff nobody gave. SURVIVOR: lib/offers/net-sheet-calc.ts:892 buildSellerNetOptions — the EXECUTED
   // agreement on this listing, else the rate the agent typed LABELLED an example; closing costs only as the agent's quote (the band
   // is a reference range, never added); a blank payoff stays NOT PROVIDED and the total says BEFORE it; the price points are the
   // CMA's own low / recommended / high, else labelled illustrations of the typed price (sellerNetPricePoints).
@@ -673,7 +681,10 @@ export async function saveNetSheet(params: {
   const known: Partial<Record<Exclude<SellerNetLineKey, "commission">, SettlementKnownInput>> = {}
   const put = (k: Exclude<SellerNetLineKey, "commission">, v: number | undefined | null, name: string) => { if (typeof v === "number" && Number.isFinite(v)) known[k] = { amount: v, source: you(name) } }
   put("closingCosts", params.closingCosts, "Title / settlement quote the agent entered")
-  put("mortgagePayoff", params.mortgagePayoffAmount ?? params.mortgageBalance, "Mortgage payoff the agent entered")
+  // WAVE 159 (lane 159C, acceptance 61). TOMBSTONE: `params.mortgagePayoffAmount ?? params.mortgageBalance` priced a RECORDED BALANCE as
+  // the payoff. SURVIVOR: only a payoff the agent entered is the payoff; the balance is stored as mortgage_balance and handed to the one
+  // estimate producer (lib/offers/net-sheet-calc.ts estimateClosingCosts) as `recordedBalance` — labelled a balance beside the badge.
+  put("mortgagePayoff", params.mortgagePayoffAmount, "Mortgage payoff the agent entered")
   put("propertyTaxes", params.propertyTaxes, "Property-tax proration the agent entered")
   put("hoa", params.hoaFees, "HOA dues the agent entered")
   put("sellerCredits", params.sellerConcessions, "Seller concessions the agent entered")
@@ -683,9 +694,19 @@ export async function saveNetSheet(params: {
   const cma = cmaRow ? { low: (cmaRow as { price_range_low?: number | null }).price_range_low ?? null, mid: (cmaRow as { recommended_price?: number | null }).recommended_price ?? null, high: (cmaRow as { price_range_high?: number | null }).price_range_high ?? null } : null
   const points = sellerNetPricePoints({ cma, typedPrice: params.salePrice })
   const entered = { pricePoint: "target" as const, price: params.salePrice, source: "the price you entered", label: "The price you entered" }
+  const listingState = String((listingRow.state as string | null) ?? "").trim().toUpperCase()
+  const estPlace = ESTIMATE_PLACES.find((pl) => pl.value === params.estimatePlace && pl.state === listingState) ?? null
+  const okNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v)
   const sheet = buildSellerNetOptions({
     prices: [entered, ...points.filter((pt) => !(pt.basis === "typed_illustration" && pt.pricePoint === "target"))],
-    state: (listingRow.state as string | null) ?? null, commission, known,
+    state: (listingRow.state as string | null) ?? null, county: estPlace?.county ?? null, commission, known,
+    // WAVE 159 (lane 159C): the estimate rides beside the figures (the date read here, at the edge); a recorded balance is labelled, never the payoff.
+    estimate: {
+      asOf: new Date().toISOString().slice(0, 10), municipality: estPlace?.municipality ?? null, propertyType: typeof params.propertyType === "string" ? params.propertyType.slice(0, 40) : null,
+      closingWindow: params.closingWindowStart && params.closingWindowEnd ? { earliest: params.closingWindowStart, latest: params.closingWindowEnd, source: "the closing dates the agent entered" } : null,
+      annualPropertyTax: okNum(params.annualPropertyTax) && params.annualPropertyTax > 0 ? { amount: params.annualPropertyTax, source: "the annual property tax the agent entered" } : null,
+      recordedBalance: okNum(params.mortgageBalance) && params.mortgageBalance >= 0 ? { amount: params.mortgageBalance, source: "the mortgage balance recorded on the net sheet" } : null,
+    },
   })
   const primary = sheet.options[0]
   if (!primary) return { success: false, error: "Enter a sale price above $0." }
@@ -696,7 +717,11 @@ export async function saveNetSheet(params: {
   const closingCosts = primary.lines.find((l) => l.key === "closingCosts")
   const totalCosts = primary.providedDeductions
   const netProceeds = primary.proceedsBeforeMissing
-  const scenarios = sheet.options.map((o) => ({ name: o.priceLabel, salePrice: o.price, netProceeds: o.proceedsBeforeMissing, proceedsLabel: o.proceedsLabel, notProvided: o.missing, priceSource: o.priceSource }))
+  const scenarios = sheet.options.map((o) => ({
+    name: o.priceLabel, salePrice: o.price, netProceeds: o.proceedsBeforeMissing, proceedsLabel: o.proceedsLabel, notProvided: o.missing, priceSource: o.priceSource,
+    // WAVE 159 (lane 159C): the estimate's summary at this price — ranges with their labels, the window, the review state.
+    ...(o.estimate ? { estimate: { version: o.estimate.version, asOf: o.estimate.asOf, window: o.estimate.window?.label ?? null, sellerCosts: o.estimate.seller.costs, sellerCostsLabel: o.estimate.seller.costsLabel, proceeds: o.estimate.seller.proceeds, proceedsLabel: o.estimate.seller.proceedsLabel, review: o.estimate.seller.review.label, reviewReasons: o.estimate.seller.review.reasons } } : {}),
+  }))
   const payoffFigure = primary.lines.find((l) => l.key === "mortgagePayoff")?.figure
   const amountOf = (k: SellerNetLineKey) => { const f = primary.lines.find((l) => l.key === k)?.figure; return f && f.status === "provided" ? f.amount : null }
 

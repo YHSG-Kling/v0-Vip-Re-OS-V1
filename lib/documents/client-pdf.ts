@@ -22,7 +22,7 @@
  * unauthenticated URL is never correct for one.
  */
 import { PDFDocument, PDFFont, PDFPage, StandardFonts, rgb, type RGB } from "pdf-lib"
-import { SETTLEMENT_NOT_PROVIDED, sellerProceedsLabel } from "@/lib/offers/net-sheet-calc"
+import { SETTLEMENT_NOT_PROVIDED, sellerProceedsLabel, type EstimatePanel } from "@/lib/offers/net-sheet-calc"
 
 // US Letter
 const PAGE_W = 612
@@ -493,6 +493,22 @@ export interface NetSheetPdfData {
     /** The producer's qualifier (lib/offers/net-sheet-calc.ts sellerProceedsLabel). Absent → derived from the null lines. */
     proceedsLabel?: string | null
   }>
+  /** WAVE 159 (lane 159C): the ONE estimate's printed words (lib/offers/net-sheet-calc.ts estimatePanelRows) — recomputed by the
+   *  caller from the facts, never a client's figures. A missing line prints "Not available" with its badge, never "$0". */
+  estimate?: EstimatePanel | null
+}
+
+/** WAVE 159 (lane 159C): the estimate's sections — every line with its amount, then where each comes from, then the totals and why they are ranges. */
+function estimatePdfSections(p: EstimatePanel): ClientPdfSection[] {
+  return [
+    {
+      heading: p.heading,
+      paragraphs: [`${p.phaseText}. ${p.windowText}.`, `${p.review.label}${p.review.reasons.length ? `: ${p.review.reasons.join("; ")}` : ""}`],
+      table: { header: ["Item", "Estimate"], rows: p.rows.map((r) => [r.label, r.amount]) },
+    },
+    { heading: "Where each estimate comes from", bullets: p.rows.map((r) => `${r.label}: paid by ${r.paidBy.toLowerCase()}; ${r.basis}, ${r.confidence.toLowerCase()}; ${r.source}${r.badge ? ` — ${r.badge}` : ""}`) },
+    { heading: "Estimate totals", paragraphs: [`${p.totalLabel}: ${p.total}`, ...(p.proceedsLabel ? [`${p.proceedsLabel}: ${p.proceeds}`] : []), p.rangeExplanation, p.disclaimer] },
+  ]
 }
 
 /** The core lines a net-sheet PDF scenario lacks (null) — the total is BEFORE them. */
@@ -523,6 +539,7 @@ export function netSheetPdfSpec(data: NetSheetPdfData, brand: ClientPdfBrand, da
         emphasizeLastRow: true,
       } as ClientPdfTable,
     })),
+    ...(data.estimate ? estimatePdfSections(data.estimate) : []),
   ]
   return {
     title: "Estimated Net Proceeds",

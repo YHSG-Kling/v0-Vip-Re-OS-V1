@@ -11,6 +11,7 @@
 
 import { useEffect, useMemo, useState, useTransition } from "react"
 import { CALCULATOR_SPECS, type CalculatorKind, type CalculatorOutcome, type FieldSpec } from "@/lib/calculators/engine"
+import { estimatePanelRows } from "@/lib/offers/net-sheet-calc"
 import type { LeadMagnetAttribution } from "@/lib/lead-magnets/attribution"
 import { computeCalculatorArtifactAction, optInCalculatorArtifactAction, recordCalculatorOpenAction } from "@/app/actions/calculator-artifacts"
 import { ConsentBoxes, useConsentBoxes } from "@/app/components/forms/ConsentBoxes"
@@ -37,10 +38,20 @@ const fmt = (v: unknown, unit?: string) => {
   return `$${Number(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 }
 
+// WAVE 159 (lane 159C): the estimate-mode inputs show only once the visitor chooses "estimate"; the county / city list is the
+// calculator's own state's when it has one (a place in another state would be refused by the engine anyway).
+const ESTIMATE_ONLY_KEYS = new Set(["place", "propertyType", "closingWindowStart", "closingWindowEnd", "annualPropertyTax", "loanAmount", "loanRatePct"])
+const ESTIMATE_KINDS = new Set(["seller_net_sheet", "closing_cost_estimate"])
+
 export function CalculatorArtifact(p: CalculatorArtifactProps) {
   const spec = CALCULATOR_SPECS[p.kind]
-  const fields = useMemo(() => spec.fields.filter((f) => !p.hiddenFields.includes(f.key)), [spec, p.hiddenFields])
   const [values, setValues] = useState<Record<string, string>>({})
+  const estimating = values.closingCostBasis === "estimate"
+  const stateSuffix = /^US-([A-Z]{2})$/.exec(String(p.jurisdiction ?? ""))?.[1]?.toLowerCase() ?? null
+  const fields = useMemo(() => spec.fields
+    .filter((f) => !p.hiddenFields.includes(f.key))
+    .filter((f) => !ESTIMATE_KINDS.has(p.kind) || estimating || !ESTIMATE_ONLY_KEYS.has(f.key))
+    .map((f) => (f.key === "place" && stateSuffix ? { ...f, options: (f.options ?? []).filter((o) => o.endsWith(`, ${stateSuffix}`)) } : f)), [spec, p.hiddenFields, p.kind, estimating, stateSuffix])
   const [estimates, setEstimates] = useState<string[]>([])
   const [outcome, setOutcome] = useState<CalculatorOutcome | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -155,7 +166,36 @@ export function CalculatorArtifact(p: CalculatorArtifactProps) {
             <p className="text-sm">{outcome.headline.label}</p>
             <p className="text-2xl font-semibold">{fmt(outcome.headline.value, outcome.headline.unit)}</p>
           </div>
-          {outcome.lines.length > 0 && (
+          {outcome.estimate && outcome.estimateSide ? (() => {
+            // WAVE 159 (lane 159C): the one estimate's own words (estimatePanelRows) — every line a range with who pays, its basis,
+            // its confidence, its source and read date, and a missing-data badge; the window and the review state above it.
+            const panel = estimatePanelRows(outcome.estimate, outcome.estimateSide)
+            return (
+              <div className="space-y-2 rounded-lg border p-3 text-sm" data-estimate-panel>
+                <p className="font-medium">{panel.heading}</p>
+                <p className="text-xs text-muted-foreground">{panel.phaseText}. {panel.windowText}.</p>
+                <p className={panel.review.state === "NEEDS_AGENT_REVIEW" ? "rounded bg-amber-50 px-2 py-1 text-xs font-medium text-amber-900" : "text-xs text-muted-foreground"}>{panel.review.label}</p>
+                <div className="overflow-x-auto"><table className="w-full text-xs">
+                  <thead><tr className="border-b text-left"><th className="py-1 pr-2">Item</th><th className="py-1 pr-2 text-right">Estimate</th><th className="py-1 pr-2">Paid by</th><th className="py-1 pr-2">Basis</th><th className="py-1">Source</th></tr></thead>
+                  <tbody>
+                    {panel.rows.map((r, i) => (
+                      <tr key={`${r.label}-${i}`} className="border-b align-top last:border-0">
+                        <td className="py-1 pr-2">{r.label}{r.badge && <span className="mt-0.5 block rounded bg-amber-50 px-1 text-amber-900">{r.badge}</span>}</td>
+                        <td className="py-1 pr-2 text-right">{r.amount}</td>
+                        <td className="py-1 pr-2">{r.paidBy}</td>
+                        <td className="py-1 pr-2">{r.basis} · {r.confidence}</td>
+                        <td className="py-1 text-muted-foreground">{r.source}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table></div>
+                <p><span className="font-medium">{panel.totalLabel}:</span> {panel.total}</p>
+                {panel.proceedsLabel && <p><span className="font-medium">{panel.proceedsLabel}:</span> {panel.proceeds}</p>}
+                <p className="text-xs text-muted-foreground">{panel.rangeExplanation}</p>
+                <p className="text-xs text-muted-foreground">{panel.disclaimer}</p>
+              </div>
+            )
+          })() : outcome.lines.length > 0 && (
             <table className="w-full text-sm"><tbody>
               {outcome.lines.map((l) => <tr key={l.key} className="border-b last:border-0"><td className="py-1">{l.label}</td><td className="py-1 text-right">{fmt(l.amount)}</td></tr>)}
             </tbody></table>
@@ -166,8 +206,8 @@ export function CalculatorArtifact(p: CalculatorArtifactProps) {
               {outcome.assumptions.map((a) => (
                 <li key={a.key}>
                   <span className="font-medium">{a.label}:</span> {a.display}{" "}
-                  <span className="text-xs text-muted-foreground">({a.basis === "you_entered" ? "you entered" : a.basis === "you_entered_estimate" ? "your estimate" : a.basis === "cited_source" ? "cited source" : a.basis === "not_included" ? "not included" : a.basis === "scenario_input" ? "scenario input" : a.basis === "property_record" ? "property record" : "agreement"})</span>
-                  {a.source && <span className="block text-xs text-muted-foreground"><a className="underline" href={a.source.url} target="_blank" rel="noopener noreferrer">{a.source.citation}</a> — read {a.source.retrievedOn}. {a.source.caveats}</span>}
+                  <span className="text-xs text-muted-foreground">({a.basis === "you_entered" ? "you entered" : a.basis === "you_entered_estimate" ? "your estimate" : a.basis === "cited_source" ? "cited source" : a.basis === "not_included" ? "not included" : a.basis === "scenario_input" ? "scenario input" : a.basis === "property_record" ? "property record" : a.basis === "regional_default" ? "regional default — not an industry standard" : "agreement"})</span>
+                  {a.source && <span className="block text-xs text-muted-foreground">{a.source.url ? <a className="underline" href={a.source.url} target="_blank" rel="noopener noreferrer">{a.source.citation}</a> : a.source.citation}{a.source.retrievedOn ? ` — read ${a.source.retrievedOn}` : ""}. {a.source.caveats}</span>}
                 </li>
               ))}
             </ul>

@@ -5,7 +5,7 @@
 // to 4–7%), a flat 2% closing-cost fallback, and prorations added straight into the net.
 // WAVE 158 (158F follow-up) — ONE PRODUCER. TOMBSTONE: runCalculator("seller_net_sheet") fed with the regional band's MIDPOINT as
 // the closing cost, a mortgage payoff the page hardcoded to 0, and unlabelled "5% below / over ask" multipliers. SURVIVOR:
-// lib/offers/net-sheet-calc.ts:869 buildSellerNetOptions and its vocabulary — the commission is the figure the seller types (labelled
+// lib/offers/net-sheet-calc.ts:892 buildSellerNetOptions and its vocabulary — the commission is the figure the seller types (labelled
 // an example, not an agreed rate), the closing cost is the seller's quote (the band is a cited REFERENCE range, never added), a
 // blank payoff is NOT PROVIDED and the total says BEFORE it (sellerProceedsLabel), and the quick prices are labelled
 // illustrations of the list price (sellerNetPricePoints).
@@ -24,7 +24,10 @@ import { REGIONAL_CONVENTION_CITATION } from "@/lib/offers/regional-closing-cost
 import {
   buildSellerNetOptions, resolveSellerCommissionTerm, sellerNetPricePoints, settlementFigureText,
   REGIONAL_BAND_REFERENCE_NOTE, SETTLEMENT_NOT_PROVIDED, type SellerNetOption, type SettlementKnownInput, type SellerNetLineKey,
+  estimatePanelRows, type SellerNetEstimateFacts,
 } from "@/lib/offers/net-sheet-calc"
+// WAVE 159 (lane 159C): the county / city is CHOSEN from the rule table's own list (never guessed from a ZIP).
+import { ESTIMATE_PLACES } from "@/lib/calculators/rate-sources"
 import { generateNetSheetPdf } from "@/app/actions/kernel-bridges"
 
 interface NetSheetProps {
@@ -49,6 +52,12 @@ export function NetSheetCalculator({ offerPrice, listPrice, currentMortgageBalan
   const [hoaFees, setHoaFees] = useState("")
   const [prorationCredit, setProrationCredit] = useState("")
   const [prorationOwed, setProrationOwed] = useState("")
+  // WAVE 159 (lane 159C) — the estimate's facts: county / city, the expected closing dates, the tax bill, the property type.
+  const [placeValue, setPlaceValue] = useState("")
+  const [closeFrom, setCloseFrom] = useState("")
+  const [closeTo, setCloseTo] = useState("")
+  const [annualTax, setAnnualTax] = useState("")
+  const [propertyType, setPropertyType] = useState("")
 
   // The regional band: a cited REFERENCE range only — it is never added into the proceeds.
   const closingCostSection = useMemo(() => deriveNetSheetClosingCostSection(price, state), [price, state])
@@ -70,8 +79,20 @@ export function NetSheetCalculator({ offerPrice, listPrice, currentMortgageBalan
   /** THE ONE producer, at any price. Nothing blank is defaulted. */
   const optionAt = (p: number, label: string, source: string): SellerNetOption | null =>
     p > 0 ? buildSellerNetOptions({ prices: [{ pricePoint: "target", price: p, source, label }], state, commission, known }).options[0] ?? null : null
-  const sheet = useMemo(() => buildSellerNetOptions({ prices: price > 0 ? [{ pricePoint: "target", price, source: "the price you chose", label: "Selected price" }] : [], state, commission, known }), [price, commissionPct, known, state])
+  const stateCode = String(state ?? "").trim().toUpperCase()
+  const placeOptions = ESTIMATE_PLACES.filter((pl) => pl.state === stateCode)
+  const place = placeOptions.find((pl) => pl.value === placeValue) ?? null
+  const taxBill = numOrNull(annualTax)
+  const estimateFacts: SellerNetEstimateFacts = {
+    asOf: new Date().toISOString().slice(0, 10), municipality: place?.municipality ?? null, propertyType: propertyType || null,
+    closingWindow: closeFrom && closeTo ? { earliest: closeFrom, latest: closeTo, source: "the closing dates you entered" } : null,
+    annualPropertyTax: taxBill != null && taxBill > 0 ? { amount: taxBill, source: "the annual property tax you entered" } : null,
+  }
+  const sheet = useMemo(() => buildSellerNetOptions({ prices: price > 0 ? [{ pricePoint: "target", price, source: "the price you chose", label: "Selected price" }] : [], state, county: place?.county ?? null, commission, known, estimate: estimateFacts }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [price, commissionPct, known, state, placeValue, closeFrom, closeTo, annualTax, propertyType])
   const option = sheet.options[0] ?? null
+  const panel = option?.estimate ? estimatePanelRows(option.estimate, "seller") : null
   // Quick prices: labelled illustrations of the LIST price (no CMA range reaches this card).
   const quick = sellerNetPricePoints({ typedPrice: listPrice, typedName: "the list price" })
 
@@ -117,7 +138,11 @@ export function NetSheetCalculator({ offerPrice, listPrice, currentMortgageBalan
     setPdfUrl(null)
     try {
       const all = [option, ...quick.map((q) => optionAt(q.price, q.label, q.source))].filter((o): o is SellerNetOption => !!o)
-      const result = await generateNetSheetPdf({ contactId, propertyAddress, scenarios: all.map(scenarioForPdf) })
+      const result = await generateNetSheetPdf({
+        contactId, propertyAddress, scenarios: all.map(scenarioForPdf),
+        // WAVE 159 (lane 159C): the estimate's FACTS — the server recomputes and prints it; no figure travels from here.
+        estimate: { price, state, place: place?.value ?? null, propertyType: propertyType || null, closingWindow: closeFrom && closeTo ? { earliest: closeFrom, latest: closeTo } : null, annualPropertyTax: taxBill, commissionPct: numOrNull(commissionPct), payoff: numOrNull(payoff), closingCostsQuote: numOrNull(closingCosts) },
+      })
       // The action returns { success, error } and never throws — a refusal has to read as a refusal.
       if (!result.success || !result.pdfUrl) {
         setPdfError(result.error ?? "The net sheet PDF could not be generated.")
@@ -254,6 +279,59 @@ export function NetSheetCalculator({ offerPrice, listPrice, currentMortgageBalan
             </div>
             {figureRow("propertyTaxes")}
           </div>
+        </div>
+
+        <Separator />
+
+        {/* WAVE 159 (lane 159C): the estimate's facts and THE ONE ESTIMATE's own words. */}
+        <div className="space-y-3">
+          <h3 className="font-semibold">Estimated closing costs for your county</h3>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="space-y-1">
+              <Label htmlFor="estPlace">County or city (local rules)</Label>
+              <select id="estPlace" value={placeValue} onChange={(e) => setPlaceValue(e.target.value)} className="h-9 w-full rounded-md border bg-background px-2 text-sm">
+                <option value="">Choose…</option>
+                {placeOptions.map((pl) => <option key={pl.value} value={pl.value}>{pl.value}</option>)}
+              </select>
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="estType">Property type</Label>
+              <select id="estType" value={propertyType} onChange={(e) => setPropertyType(e.target.value)} className="h-9 w-full rounded-md border bg-background px-2 text-sm">
+                <option value="">Choose…</option>
+                {[["single_family", "Single family"], ["condo", "Condo"], ["townhouse", "Townhouse"], ["multi_family", "Multi family"], ["vacant_land", "Vacant land"], ["other", "Other"]].map(([v, t]) => <option key={v} value={v}>{t}</option>)}
+              </select>
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="estFrom">Earliest expected closing</Label>
+              <Input id="estFrom" type="date" value={closeFrom} onChange={(e) => setCloseFrom(e.target.value)} />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="estTo">Latest expected closing</Label>
+              <Input id="estTo" type="date" value={closeTo} onChange={(e) => setCloseTo(e.target.value)} />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="estTax">Annual property tax (from your tax bill)</Label>
+              <Input id="estTax" inputMode="decimal" value={annualTax} onChange={(e) => setAnnualTax(e.target.value)} placeholder="enter $" />
+            </div>
+          </div>
+          {panel && (
+            <div className="space-y-1 rounded-md border p-3 text-xs" data-estimate-panel>
+              <p className="text-sm font-medium">{panel.heading}</p>
+              <p className="text-muted-foreground">{panel.phaseText}. {panel.windowText}.</p>
+              <p className={panel.review.state === "NEEDS_AGENT_REVIEW" ? "font-medium text-amber-900" : "text-muted-foreground"}>{panel.review.label}</p>
+              {panel.rows.map((r, i) => (
+                <div key={`${r.label}-${i}`} className="border-b py-1 last:border-0">
+                  <div className="flex items-baseline justify-between gap-3"><span>{r.label}</span><span className="tabular-nums whitespace-nowrap">{r.amount}</span></div>
+                  <p className="text-muted-foreground">{r.paidBy} · {r.basis} · {r.confidence} · {r.source}</p>
+                  {r.badge && <p className="text-amber-900">{r.badge}</p>}
+                </div>
+              ))}
+              <p><span className="font-medium">{panel.totalLabel}:</span> {panel.total}</p>
+              {panel.proceedsLabel && <p><span className="font-medium">{panel.proceedsLabel}:</span> {panel.proceeds}</p>}
+              <p className="text-muted-foreground">{panel.rangeExplanation}</p>
+              <p className="text-muted-foreground">{panel.disclaimer}</p>
+            </div>
+          )}
         </div>
 
         <Separator />
