@@ -61,7 +61,7 @@ function sourceLayer() {
   check("OFF-PLATFORM = no role assignment AND no pending invitation", /user_role_assignments[\s\S]*?vendor_invitations[\s\S]*?"pending"/.test(scout))
   check("gathers REAL signals (ratings + booking spend)", /vendor_ratings[\s\S]*?vendor_bookings/.test(scout))
   check("proposes a GATED brief via the proposal rail (nothing auto-sends)", /proposeClientMessage/.test(scout))
-  check("deduped per (brokerage, ISO week)", /VENDOR RECRUITMENT BRIEF — \$\{isoWeekOf\(now\)\}/.test(scout))
+  check("deduped per (brokerage, ISO week)", /VENDOR RECRUITMENT BRIEF — \$\{isoWeekKey\(now\)\}/.test(scout))
   const cron = src("app/api/cron/recruit-outreach/route.ts")
   check("the weekly recruit-outreach cron runs the vendor scout", /runVendorRecruitmentScoutAll/.test(cron))
   const reg = src("lib/kernel/manager-registry.ts")

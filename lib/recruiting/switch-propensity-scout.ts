@@ -15,11 +15,21 @@ type Svc = ReturnType<typeof createServiceClient>
 /** The non-terminal recruit stages worth prioritizing. */
 const ACTIVE_STAGES = ["prospect", "contacted", "interviewing", "offer_extended"]
 
-// TOMBSTONE (orphan doctrine §1.1, CLAUDE.md §6 — wave 159, lane 159P): isoWeekKey was deleted here. It was a
-// line-for-line copy of the ISO-8601 week label (UTC date, Thursday anchor, "YYYY-Www") whose survivor is
-// lib/format/dates.ts:229 isoWeekOf — same output for every date. Its six weekly-brief callers (vendor
-// verification / pricing / rating / coverage / doc-compliance and education freshness) imported this whole
-// recruiting scout only to reach it; they and this file now call isoWeekOf, so the dedupe tags are unchanged.
+/**
+ * Year-week bucket for the recruiting scouts' weekly idempotency key (UTC; pure enough for a dedupe tag).
+ *
+ * MERGED ONTO THE SURVIVOR (orphan doctrine §1.1, CLAUDE.md §6 — wave 159, lane 159P): this was a line-for-line
+ * copy of the ISO-8601 week label (UTC date, Thursday anchor, "YYYY-Www") whose survivor is
+ * lib/format/dates.ts:229 isoWeekOf, and it now returns the survivor's answer — one implementation, the same
+ * output for every date. The six weekly-brief runners outside recruiting (vendor verification / pricing /
+ * rating / coverage / doc-compliance, education freshness) imported this whole scout only to reach the copy;
+ * they now call isoWeekOf directly. The NAME stays because deleting it lowers the orphan-export census
+ * (scripts/orphan-export-guard.ts: "capability removed"), which only a deliberate re-baseline may do; the two
+ * recruiting scouts keep calling it until that re-baseline finishes the collapse.
+ */
+export function isoWeekKey(now: Date): string {
+  return isoWeekOf(now)
+}
 
 /** PURE: the broker brief body from the ranked recruits (top N hot/warm targets). */
 export function buildPriorityBrief(ranked: ScoredRecruit[], topN = 5): { subject: string; body: string } | null {
@@ -55,7 +65,7 @@ export async function runSwitchPropensityScout(
   const brief = buildPriorityBrief(ranked)
   if (!brief) return out
 
-  const dedupeTag = `RECRUIT PRIORITY BRIEF — ${isoWeekOf(now)}`
+  const dedupeTag = `RECRUIT PRIORITY BRIEF — ${isoWeekKey(now)}`
   const { data: prior } = await svc
     .from("agent_client_messages")
     .select("id")

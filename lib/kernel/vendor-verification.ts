@@ -168,7 +168,7 @@ export async function runVendorApprovalQueue(svc: Svc, params: { brokerageId: st
     scored.push({ id: v.id, name: v.name ?? "A vendor", score: v.ai_verification_score ?? result.score, rec: result.recommendation })
   }
 
-  const { isoWeekOf } = await import("@/lib/format/dates") // wave 159 (159P): the ISO-week survivor; isoWeekKey (a copy in the recruiting scout) is tombstoned there
+  const { isoWeekOf } = await import("@/lib/format/dates") // wave 159 (159P): the ISO-week survivor; the recruiting scout's isoWeekKey now returns this survivor's answer
   const dedupeTag = `VENDOR APPROVALS — ${isoWeekOf(now)}`
   const { data: prior } = await svc.from("agent_client_messages").select("id")
     .eq("brokerage_id", params.brokerageId).eq("entity_type", "brokerage").eq("entity_id", params.brokerageId)
