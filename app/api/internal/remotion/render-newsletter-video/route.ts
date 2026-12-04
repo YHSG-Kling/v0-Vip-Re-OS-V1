@@ -71,7 +71,7 @@ import {
 import path from "node:path"
 import fs from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { DELIVERY_RENDER_OPTIONS } from "@/lib/video/cinema-finish"
+import { DELIVERY_RENDER_OPTIONS } from "@/lib/video/stitch-graph" // wave 159 (159P): the delivery spec's survivor, beside the stitch's own conform/encode
 
 export const dynamic = "force-dynamic"
 export const maxDuration = 300

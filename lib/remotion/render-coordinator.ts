@@ -48,7 +48,7 @@ import { computeArtifactKey, type FinishInputs } from "./composition-cache"
 import { finishVoiceoverUrl, stagesSpeech, stagesVoiceover } from "./content-contract"
 import { shouldApplyBookends, stitchedIntroCategory, outputExtension, outputContentType } from "./render-decision"
 import { MUSIC_DUCK_VOLUME_PCT, appliedBookendSeconds } from "@/lib/video/realism-profile"
-import { cinemaMusicFades } from "@/lib/video/cinema-finish"
+import { cinemaMusicFades } from "./music-filter-graph" // wave 159 (159P): the audio master's file — no longer the Remotion-side finish layer
 
 export interface RenderIntent {
   brokerageId:     string

@@ -99,13 +99,13 @@ import { spokenWords } from "../lib/video/script-structure"
 import { brollSlots, clipFrames, type BrollClip } from "../remotion/_BrollLayer"
 import { finishForVideo, REEL_USE_FINISH } from "../lib/video/finish-spec"
 import { buildStitchPlan, JOIN_DISSOLVE_SECONDS } from "../lib/video/stitch-graph"
-import { buildMusicDuckFilterGraph, buildMusicTrackFilter } from "../lib/remotion/music-filter-graph"
+import { buildMusicDuckFilterGraph, buildMusicTrackFilter, cinemaMusicFades } from "../lib/remotion/music-filter-graph" // cinemaMusicFades: moved from cinema-finish (wave 159, 159P)
 import { MAX_BRAND_BOOKEND_SECONDS, MUSIC_DUCK_VOLUME_PCT, MUSIC_SIDECHAIN_DUCK_SETTINGS } from "../lib/video/realism-profile"
 import { stitchedIntroCategory } from "../lib/remotion/render-decision"
 import { geometryFor } from "../lib/remotion/composition-geometry"
 import { consumesVoiceover, stagesChapteredSpeech, stagesSpeech } from "../lib/remotion/content-contract"
 import {
-  BLUR_VISIBLE_STREAK_PX, CINEMA_MOTION_BLUR, cinemaBadgeSlot, cinemaCameraStreakPx, cinemaEndCardSideInset, cinemaFrame, cinemaLowerThirdPlacement, qrOutroBadgeWidth, cinemaCaptionStyle, cinemaDisclosureStyle, cinemaMotionBlurWindows, cinemaMusicFades, cinemaSlideFooterStack, DISCLOSURE_GLYPH_EM, SLIDE_PRESENTER_PIP, slideDisclosureText,
+  BLUR_VISIBLE_STREAK_PX, CINEMA_MOTION_BLUR, cinemaBadgeSlot, cinemaCameraStreakPx, cinemaEndCardSideInset, cinemaFrame, cinemaLowerThirdPlacement, qrOutroBadgeWidth, cinemaCaptionStyle, cinemaDisclosureStyle, cinemaMotionBlurWindows, cinemaSlideFooterStack, DISCLOSURE_GLYPH_EM, SLIDE_PRESENTER_PIP, slideDisclosureText,
 } from "../lib/video/cinema-finish"
 import { memoryChapterSegments, chapterDurationFrames } from "../lib/video/memory-video-composition"
 
