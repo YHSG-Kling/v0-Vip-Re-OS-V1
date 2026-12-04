@@ -287,6 +287,19 @@ export const CONSENT_WORDING_STORE: readonly ConsentWordingEntry[] = [
     counselQuestions: ['Should the live C15 boxes be replaced by the drafts below once they are approved, and must existing consents be re-collected?'],
   },
   {
+    // WAVE 159 (159L follow-up, from lane 159L's draft 07 §4.1): THE NEXT C15 VERSION, HELD. Only the phone-call line changes — it
+    // names "an artificial or prerecorded voice, which can include an AI-generated voice" (FCC 24-17) where the live line says
+    // "automated technology or a prerecorded voice"; every other C15 line is unchanged from CONSENT_COMPONENT_VERSION. Its own key,
+    // so the live entry above keeps its one key and version. NOTHING renders it: consentComponentWording still builds the live
+    // c15:2026-11-01 text and CONSENT_COMPONENT_VERSION is unchanged. It goes live only as a deliberate C15 version bump after a
+    // recorded approval of this exact version and text (consentWordingActivation).
+    key: 'c15_form_consent_next', version: 'c15:2026-12-04.draft', status: 'draft_requires_approval', consentKind: 'contact_opt_in',
+    purposes: [...CONSENT_MARKETING_PURPOSES], channels: ['voice'], jurisdiction: 'US', locale: 'en-US',
+    template: 'By phone call: {brand} may call me about market updates, new listings and offers to help me buy, sell or own a home, including calls using automated technology or an artificial or prerecorded voice, which can include an AI-generated voice.',
+    evidence: ['§6 FCC 24-17 Declaratory Ruling (Feb. 2024; AI voice is an artificial voice) — VERIFIED', 'lane 159L long-form draft 07 §4.1 (v2026-12-04-draft)'],
+    counselQuestions: ['Do consents already collected under c15:2026-11-01 cover calls that use an AI-generated voice, or must they be collected again?', 'Is this line enough for a marketing call with an artificial voice, or must such calls rest only on the separate written-consent box (tcpa_express_written_consent)?'],
+  },
+  {
     key: 'tcpa_express_written_consent', version: 'tcpa-pewc-2026-12-03.draft', status: 'draft_requires_approval', consentKind: 'marketing_call_tcpa',
     purposes: ['real_estate_services', 'market_updates', 'listing_alerts'], channels: ['sms', 'voice'], jurisdiction: 'US', locale: 'en-US',
     template: 'By checking this box and selecting Submit, I agree that {brand} may send me marketing text messages and make marketing calls to the phone number I provided, including texts and calls made with an automatic telephone dialing system or an artificial or prerecorded voice (which can include an AI-generated voice), about buying, selling or owning a home. I am not required to agree as a condition of buying any property, good or service. Message frequency varies. Message and data rates may apply. Reply STOP to unsubscribe and HELP for help. I can withdraw this consent at any time.',

@@ -10,7 +10,7 @@ Version: v2026-12-04-draft · Document ID: VIP-LEGAL-W159-01 · Wave 159, lane 1
 
 ## In plain English
 
-This table says, for every important sentence in the drafts, which screen, email, call or code path has to show it or enforce it, who owns that surface, and whether it exists today. "Owner manager" is a manager key from the product's registry (`lib/kernel/manager-registry.ts`), or `owner` for the platform's own pages that no tenant manager owns. "Today" is what this lane found at commit `55dac3d38`: **Present**, **Partial**, **Held** (built, waiting for approved wording), **Missing**, **Defect**, or **Not verified** (not examined in this lane).
+This table says, for every important sentence in the drafts, which screen, email, call or code path has to show it or enforce it, who owns that surface, and whether it exists today. "Owner manager" is a manager key from the product's registry (`lib/kernel/manager-registry.ts`), or `owner` for the platform's own pages that no tenant manager owns. "Today" is what this lane found at commit `55dac3d38`: **Present**, **Partial**, **Held** (built, waiting for approved wording), **Missing**, **Defect**, or **Not verified** (not examined in this lane). Rows CM-03-02, CM-04-03 to CM-04-06, CM-05-01, CM-05-02, CM-05-06, CM-05-07, CM-06-01, CM-07-01 and CM-07-06 were re-read at integration head `185a48fa9`, after lane 159E1 merged its website notices, cookie choices and advertising-audience opt-out.
 
 ## Variables
 
@@ -42,34 +42,37 @@ Every public form renders the one consent component with a door key (`lib/kernel
 | CM-02-12 | 02 R9 — support access time-limited, logged, never exceeds the account | `lib/platform/impersonation.ts` | Each support session | `owner` | Present |
 | CM-02-13 | 02 R11.2 — commission shown only as executed figure or labeled example | `lib/offers/net-sheet-calc.ts` | Net sheet, comparisons | `listing_concierge` | Present |
 | CM-03-01 | 03 — consumer terms page, linked from every subscriber page footer | Subscriber site footer (no route exists) | Every page | `campaign_orchestrator` | Missing |
-| CM-03-02 | 03 §5.2 — phone number is not marketing permission; never needed to unsubscribe or complain | `app/components/forms/ConsentBoxes.tsx` | Every form | `compliance_officer` | Partial — boxes are separate; the sentence is not shown |
+| CM-03-02 | 03 §5.2 and 04 §1.4 — phone number is not marketing permission (`phone_field_note`); never needed to unsubscribe or complain | `app/components/forms/ConsentBoxes.tsx` | Every form | `compliance_officer` | Held — the note shows under the phone field with the held label; the boxes are separate |
 | CM-03-03 | 03 §9 — wire fraud warning reachable from the consumer terms | Client portal | Transaction open | `deal_coordinator` | Missing |
 | CM-04-01 | 04 Part 1 — consumer privacy notice published at the notice link | `app/privacy/request/page.tsx` | Every form links here | `compliance_officer` | Held — resolver shows the pending label |
 | CM-04-02 | 04 §1.13 — notice at collection under each form (`notice_at_collection`) | `app/components/forms/ConsentBoxes.tsx` | Every form | `compliance_officer` | Held |
-| CM-04-03 | 04 Conditions 2 — request form offers limit-sensitive and appeal; drops blanket "we do not sell" | `app/privacy/request/dsar-form.tsx` | Privacy request | `data_steward` | Defect |
-| CM-04-04 | 04 §1.8 — one consistent response period | `app/privacy/request/page.tsx`, `app/privacy/request/dsar-form.tsx` | Privacy request | `data_steward` | Defect — page says 45 days, form says 30 days for GDPR |
-| CM-04-05 | 04 §1.8 — site shows that a Global Privacy Control signal was honored | Subscriber sites | Signal received | `data_steward` | Missing — the signal is honored, the display is not |
-| CM-04-06 | 04 Conditions 1 and 11 S2.1 — advertising upload honors opt-out of sale/sharing and the signal | `lib/ads/audience-eligibility.ts` | Audience upload | `ads_manager` | Defect |
+| CM-04-03 | 04 Conditions 2 — request form offers limit-sensitive and appeal; drops blanket "we do not sell" | `app/privacy/request/dsar-form.tsx` | Privacy request | `data_steward` | Held — the blanket claim is removed and the opt-out choices say what an applied opt-out does; limit-sensitive and appeal are shown as held draft wording and cannot be submitted (no stored request type exists for either) |
+| CM-04-04 | 04 §1.8 — one consistent response period | `app/privacy/request/page.tsx`, `app/privacy/request/dsar-form.tsx` | Privacy request | `data_steward` | Present — the page and the form both say 45 days, the period the request's due date uses; draft 04's response-days variable stays open for counsel |
+| CM-04-05 | 04 §1.8 and 05 §2.4 — site shows that a Global Privacy Control signal was honored (`gpc_signal_honored`) | `app/layout.tsx`, `app/components/forms/ConsentBoxes.tsx`, subscriber sites | Signal received | `data_steward` | Partial — pages this app serves show the held line; a subscriber's own site running the visit script shows nothing |
+| CM-04-06 | 04 Conditions 1 and 11 S2.1 — advertising upload honors opt-out of sale/sharing and the signal | `lib/ads/audience-eligibility.ts` | Audience upload | `ads_manager` | Present — a recorded opt-out of sale or sharing, including one recorded because the browser sent the signal with a consented form, blocks the upload; an unreadable marker blocks it too |
 | CM-04-07 | 04 §1.7 — retention jobs for visit records and inactive leads | `lib/kernel/document-custody.ts` (documents only today) | Scheduled | `data_steward` | Missing |
 | CM-04-08 | 04 §2.5 — voice samples and models destroyed at the provider | `lib/did/voice-consent.ts` | Consent withdrawn | `asset_manager` | Missing |
 | CM-04-09 | 04 §2.4 and 11 S7 — isolation statements held until the release gate | `docs/legal/PACKET-4-PRIVACY-NOTICE-DPA-AND-SUBPROCESSORS.md` | Any publication | `owner` | Held |
-| CM-05-01 | 05 §3 — footer "Cookie choices" link and preference panel | `app/layout.tsx` | Every page | `data_steward` | Missing |
-| CM-05-02 | 05 §5.2 — site-visit identifier expires | `app/dashboard/admin/visitor-tracking/page.tsx` | Script install | `data_steward` | Missing |
+| CM-05-01 | 05 §3 — footer "Cookie choices" link and preference panel; the website acknowledgment (`website_acknowledgment`) | `app/layout.tsx`, `app/components/forms/ConsentBoxes.tsx` | Every page | `data_steward` | Partial — a held banner offers the choices on every page this app serves and reopens from a "Privacy choices" button on the privacy and legal pages; a footer link on every page not verified |
+| CM-05-02 | 05 §5.2 — site-visit identifier expires | `app/dashboard/admin/visitor-tracking/page.tsx` | Script install | `data_steward` | Present — the script's identifier expires after 90 days |
 | CM-05-03 | 05 §2.4 — no person-linked visit under the privacy signal | `lib/lead-intelligence/visitor-identity-resolver.ts` | Every visit | `data_steward` | Present |
 | CM-05-04 | 05 §2.2 — query string dropped from recorded visits | `lib/lead-intelligence/visitor-site-binding.ts` | Every visit | `data_steward` | Present |
 | CM-05-05 | 05 §1 — referral cookie disclosed | `app/api/ref/route.ts` | Partner link | `owner` | Missing (disclosure) |
-| CM-06-01 | 06 A.2 — chat assistant says it is automated | `app/widget/[brokerageSlug]/widget-chat-client.tsx`, `app/widget/chat/widget-chat-client.tsx` | Conversation start | `ai_isa` | Not found in displayed text (the assistant's own replies not examined) |
+| CM-05-06 | 05 §3.1 — the cookie categories (`cookie_category_necessary`, `cookie_category_analytics`, `cookie_category_marketing`) | `app/components/forms/ConsentBoxes.tsx` | Banner choices | `data_steward` | Held — the store names three categories; draft 05 §3.1 names four (Strictly necessary, Functional, Analytics, Visit linking); counsel picks one set and the other is merged onto it |
+| CM-05-07 | 04 §1.7 — how long raw network addresses and browser strings are kept (`tracking_retention_notice`) | `app/components/forms/ConsentBoxes.tsx`, `lib/privacy/visitor-data-erasure.ts` | Banner | `data_steward` | Held — the number shown is the one the sweep enforces |
+| CM-06-01 | 06 A.2 — chat assistant says it is automated (`ai_chat_assistant_disclosure`) | `app/widget/[brokerageSlug]/widget-chat-client.tsx`, `app/embed/[publicId]/embed-widget.tsx`, `app/widget/chat/widget-chat-client.tsx` | Conversation start | `ai_isa` | Partial — the held notice shows in the brokerage chat widget and the embed widget; the iframe chat widget (`app/widget/chat/widget-chat-client.tsx`) shows none (the assistant's own replies not examined) |
 | CM-06-02 | 06 A.2 — AI-voice call opening (`ai_voice_call_disclosure`) | AI phone assistant | Call start | `ai_isa` | Held |
 | CM-06-03 | 06 A.2 — on-screen label on avatar and cloned-voice videos | `lib/did/speech-route.ts` | Every such video | `asset_manager` | Not found |
 | CM-06-04 | 06 B.2–B.3 — written release before recording (`voice_clone_owner_consent`) | `lib/did/contract.ts` | Before recording | `asset_manager` | Held — attestation pending |
 | CM-06-05 | 06 B.4 — provider consent words verbatim (`did_clone_voice_statement`, `elevenlabs_ivc_attestation`) | `lib/did/contract.ts` | Provider step | `asset_manager` | Present |
 | CM-06-06 | 06 C.3 — nothing model-authored reaches an appraiser | `lib/vendors/appraiser-independence.ts` | Appraiser packet | `deal_coordinator` | Present |
 | CM-06-07 | 06 C.4 — no "AI does everything" or guarantee claims in displayed copy | All of `app/` | Copy review | `campaign_orchestrator` | Present — copy audit found none (five teaching examples listed) |
-| CM-07-01 | 07 §4.1 — C15 phone line names artificial and AI voice (`c15_form_consent`) | `lib/kernel/compliance/consent-component.ts` | Every form | `compliance_officer` | Defect — proposal held for counsel |
+| CM-07-01 | 07 §4.1 — C15 phone line names artificial and AI voice (`c15_form_consent`) | `lib/kernel/compliance/consent-component.ts` | Every form | `compliance_officer` | Held — the proposal is the held next version (CM-07-06); the live line is unchanged |
 | CM-07-02 | 07 §1 — marketing texts and calls box (`tcpa_express_written_consent`, `tcpa_express_written_consent_fl`) | `app/components/forms/ConsentBoxes.tsx` | Every form offering marketing | `compliance_officer` | Held |
 | CM-07-03 | 07 §3.5–3.7 — reply words, opt-out scope, exclusive methods | Inbound text handling | Every reply | `compliance_officer` | Not verified |
 | CM-07-04 | 07 §3.3 — quiet hours and Florida limits | Outbound text and call scheduling | Every send | `compliance_officer` | Not verified |
 | CM-07-05 | 07 §1 — client authorization for deal mobility (`deal_mobility_client_authorization`) | `lib/kernel/brokerage-transfer.ts` | Agent departure | `deal_coordinator` | Present (by reference) |
+| CM-07-06 | 07 §4.1 — next C15 version, whose phone line names an artificial or AI-generated voice (`c15_form_consent_next`) | `lib/kernel/compliance/consent-component.ts` | Not shown until approved | `compliance_officer` | Held — version c15:2026-12-04.draft; nothing renders it and the live version is unchanged |
 | CM-07-D01 | 07 §1 — door `web_form` | `app/forms/[slug]/FormRenderer.tsx`, `app/recruiting/[brokerageSlug]/recruiting-client.tsx` | Submit | `compliance_officer` | Present |
 | CM-07-D02 | 07 §1 — door `lead_magnet` | `app/components/lead-magnet-forms/GenericCaptureForm.tsx`, `app/components/lead-magnet-forms/HomeValueForm.tsx`, `app/components/calculators/CalculatorArtifact.tsx` | Submit | `campaign_orchestrator` | Present |
 | CM-07-D03 | 07 §1 — door `qr_landing` | `app/qr/[slug]/QRLandingClient.tsx` | Submit | `campaign_orchestrator` | Present |
@@ -129,7 +132,7 @@ Every public form renders the one consent component with a door key (`lib/kernel
 
 ## Sources
 
-The drafts in this folder and the code paths named in each row, read at commit `55dac3d38`.
+The drafts in this folder and the code paths named in each row, read at commit `55dac3d38`; the re-read rows named above, at integration head `185a48fa9`.
 
 ## Questions for counsel
 
