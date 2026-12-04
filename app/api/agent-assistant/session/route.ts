@@ -146,9 +146,9 @@ export async function POST(request: NextRequest) {
   }
 
   // ── Create the session row so the tool-call webhook can attribute calls ──
-  // We don't have ElevenLabs' conversation_id yet — that arrives on the first
-  // tool call (or via SDK callback). The webhook will UPDATE this row when it
-  // sees a conversation_id it doesn't yet know.
+  // We don't have ElevenLabs' conversation_id yet — the browser SDK reports it
+  // on connect and the overlay BINDS it to this row through PATCH below (wave
+  // 159, lane 159A3). The webhook attributes a tool call ONLY by that bound id.
   // §3 — supabase-js RESOLVES refusals. This insert used to drop `error` on the
   // floor, so a refused insert read as a successful session with a null id: the
   // browser got a working signed_url, the tool-call webhook had no row to
@@ -299,20 +299,92 @@ export async function GET() {
  * this is. `ended_at IS NULL` makes a double-fire (the SDK teardown and the
  * unmount cleanup both run) idempotent rather than overwriting the real end
  * time with a later one.
+ *
+ * WAVE 159 (lane 159A3, audit §7.1 item 12) — BIND. The recency fallback named
+ * above is GONE from the webhook (tombstone at tool-call/route.ts "Resolve
+ * session"): it gave the first tool call of ANY conversation to whichever open,
+ * unattributed session was newest — no tenant and no user predicate — so one
+ * brokerage's spoken "send her a follow-up" could run on another brokerage's
+ * contact under another person's identity. The survivor is this PATCH with
+ * `{ sessionId, conversationId }`: the browser SDK reports its conversation id
+ * on connect (voice-assistant-overlay.tsx onConnect), and the AUTHENTICATED
+ * owner of the session stamps it onto their OWN open row — the predicate is
+ * `id` + `user_id` + `brokerage_id` from the SESSION (§4), `conversation_id IS
+ * NULL` (never re-pointed) and `ended_at IS NULL`. A conversation id already
+ * bound to ANOTHER row is refused (409); binding the same row again is
+ * idempotent. The update is `.select()`ed and counted: zero rows is a refusal
+ * (not yours, closed, or already bound elsewhere), never "bound".
+ * A body WITH `conversationId` binds and never closes; a body without it closes.
  */
+/** An ElevenLabs conversation id: an opaque token. Bounded and charset-pinned so
+ *  the bind never stores free text a caller chose. */
+const CONVERSATION_ID_SHAPE = /^[A-Za-z0-9_.:-]{1,200}$/
+
 export async function PATCH(request: NextRequest) {
   const ctx = await resolveWriteContextForTenant()
   if (!ctx.ok) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
   }
 
-  const body = (await request.json().catch(() => ({}))) as { sessionId?: string | null }
+  const body = (await request.json().catch(() => ({}))) as { sessionId?: string | null; conversationId?: unknown }
   const sessionId = typeof body.sessionId === "string" ? body.sessionId : null
   if (!sessionId) {
     return NextResponse.json({ error: "sessionId required" }, { status: 400 })
   }
 
   const supabase = createServiceClient()
+
+  if (body.conversationId !== undefined && body.conversationId !== null) {
+    const conversationId = typeof body.conversationId === "string" ? body.conversationId.trim() : ""
+    if (!CONVERSATION_ID_SHAPE.test(conversationId)) {
+      return NextResponse.json({ error: "That conversation id isn't valid." }, { status: 400 })
+    }
+    // Who already holds this conversation id? Read the error (§3): a refused read binds nothing.
+    const { data: holders, error: holdersErr } = await supabase
+      .from("agent_assistant_sessions")
+      .select("id")
+      .eq("conversation_id", conversationId)
+      .limit(2)
+    if (holdersErr) {
+      console.error("[agent-assistant] conversation bind REFUSED — holder read failed:", holdersErr.message)
+      return NextResponse.json({ error: "Could not link the conversation" }, { status: 500 })
+    }
+    const held = (holders ?? []) as Array<{ id: string }>
+    if (held.some((h) => h.id !== sessionId)) {
+      return NextResponse.json({ error: "That conversation is already linked to another session." }, { status: 409 })
+    }
+    if (held.length === 1) {
+      // Already bound to THIS row — idempotent only when the row is the caller's own and still open.
+      const { data: mine, error: mineErr } = await supabase
+        .from("agent_assistant_sessions")
+        .select("id")
+        .eq("id", sessionId)
+        .eq("user_id", ctx.userId)
+        .eq("brokerage_id", ctx.brokerageId)
+        .is("ended_at", null)
+        .maybeSingle()
+      if (mineErr) return NextResponse.json({ error: "Could not link the conversation" }, { status: 500 })
+      if (!mine) return NextResponse.json({ error: "That session isn't yours, or it has ended." }, { status: 409 })
+      return NextResponse.json({ ok: true, bound: 1 })
+    }
+    const { data: bound, error: bindErr } = await supabase
+      .from("agent_assistant_sessions")
+      .update({ conversation_id: conversationId })
+      .eq("id", sessionId)
+      .eq("user_id", ctx.userId)
+      .eq("brokerage_id", ctx.brokerageId)
+      .is("conversation_id", null)
+      .is("ended_at", null)
+      .select("id")
+    if (bindErr) {
+      console.error("[agent-assistant] conversation bind REFUSED:", bindErr.message)
+      return NextResponse.json({ error: "Could not link the conversation" }, { status: 500 })
+    }
+    if ((bound ?? []).length !== 1) {
+      return NextResponse.json({ error: "That session isn't yours, has ended, or is already linked to another conversation." }, { status: 409 })
+    }
+    return NextResponse.json({ ok: true, bound: 1 })
+  }
   // `.select()` the update and COUNT it: an UPDATE that matches NOTHING also
   // resolves with error null and empty data, byte-identical to one that worked
   // (§3), and here a zero-row result means the tenant/owner predicate refused —
@@ -326,7 +398,7 @@ export async function PATCH(request: NextRequest) {
     .select("id")
 
   if (error) {
-    console.error("[agent-assistant] session close REFUSED — the session stays open to the attribution fallback:", error.message)
+    console.error("[agent-assistant] session close REFUSED — the session stays open:", error.message)
     return NextResponse.json({ error: "Could not close the session" }, { status: 500 })
   }
 

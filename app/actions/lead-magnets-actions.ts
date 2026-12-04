@@ -74,6 +74,7 @@ const refusedResult = (error: string) => ({ success: false as const, error })
  *  'superadmin' was dead: 0 live rows store that users.user_type. Mirrored by
  *  BROKERAGE_WIDE_ROLES in app/dashboard/marketing/lead-magnets/page.tsx. */
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
+import { assertOverseesAgentWork, resolveAgentWorkListScope } from "@/lib/auth/agent-work-oversight"
 
 /**
  * Scope is resolved HERE, from the session — never from a client-supplied id.
@@ -95,11 +96,20 @@ export async function listLeadMagnetsAction(options?: { scope?: "mine" | "broker
     const bId = ctx.brokerageId
     if (!bId) return { success: false as const, error: "Not authenticated" }
 
-    const wantsBrokerageWide =
-      options?.scope !== "mine" && isAdminOrBroker({ user_type: ctx.role })
-
-    if (wantsBrokerageWide) {
-      return listLeadMagnets({ brokerageId: bId })
+    // WAVE 159 (lane 159A3): "the brokerage-wide list" was any roster seat by NAME — a team lead read every team's magnets,
+    // an office broker every office's. Now the seat's LIST SCOPE (lib/auth/agent-work-oversight.ts
+    // resolveAgentWorkListScope): the tenant for a tenant-wide seat; otherwise only magnets owned by agents it oversees
+    // (lead_capture_forms.agent_id = agents.id). A refused read refuses (fail closed).
+    if (options?.scope !== "mine" && isAdminOrBroker({ user_type: ctx.role })) {
+      const listScope = await resolveAgentWorkListScope(createServiceClient() as never, { userId: ctx.userId, brokerageId: bId, userType: ctx.userType })
+      if (!listScope.ok) return { success: false as const, error: listScope.error }
+      if (listScope.scope.kind === "tenant") return listLeadMagnets({ brokerageId: bId })
+      const all = await listLeadMagnets({ brokerageId: bId })
+      if (!all.success) return all
+      const reach = new Set(listScope.scope.agentIds)
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the row shape is listLeadMagnets' own; only agent_id is read
+      const magnets = (((all as { magnets?: any[] }).magnets ?? []) as any[]).filter((m) => !!m?.agent_id && reach.has(String(m.agent_id)))
+      return { ...all, magnets, count: magnets.length }
     }
     if (!ctx.agentId) {
       return { success: false as const, error: "No agent profile for this user — complete onboarding to use lead magnets." }
@@ -389,16 +399,23 @@ export async function saveMagnetLandingContentAction(
     // WAVE 155 (lane 155S3): WHO MAY OVERWRITE A MAGNET'S PUBLIC COPY — the file's own rule (promiseScopeFor, below): the admin
     // roster (isAdminOrBroker) acts brokerage-wide; an agent only on THEIR OWN magnet (lead_capture_forms.agent_id = their
     // agents.id). Before this any seat of the tenant could rewrite any magnet's landing page. A seat with neither is refused.
-    const brokerageWide = isAdminOrBroker({ user_type: ctx.role })
-    if (!brokerageWide && !ctx.agentId) return { success: false as const, error: "Forbidden" }
-    return await withSessionReceipt({ userId: ctx.userId, brokerageId: ctx.brokerageId }, "marketing.lead_magnet_landing.save", { type: "lead_capture_form", id: magnetId }, "LOW_RISK_WRITE", { fields: Object.keys((landing ?? {}) as object) }, async () => {
+    // WAVE 159 (lane 159A3): "the admin roster acts brokerage-wide" was a seat NAME — a team lead rewrote another team's
+    // public landing copy. Now the magnet's owner (read in the session tenant) is asked of the ONE reach rule
+    // (lib/auth/agent-work-oversight.ts assertOverseesAgentWork): own magnet, led teams, office scope; a magnet with no agent
+    // only a tenant-wide seat. The compliance officer's tenant-wide reach is READ-ONLY (Q33), so it never writes here.
     const supabase = createServiceClient()
-    let write = supabase
+    const { data: magnet, error: magnetErr } = await supabase.from("lead_capture_forms").select("id, agent_id").eq("id", magnetId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+    if (magnetErr) return { success: false as const, error: "That lead magnet could not be read, so nothing was saved." }
+    if (!magnet) return { success: false as const, error: "Lead magnet not found, or not yours to edit" }
+    if (ctx.userType === "compliance_officer") return { success: false as const, error: "Forbidden — compliance review is read-only" }
+    const reach = await assertOverseesAgentWork(supabase as never, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType }, { agentId: (magnet as { agent_id?: string | null }).agent_id ?? null }, "lead magnet")
+    if (!reach.ok) return { success: false as const, error: `Forbidden — ${reach.error}` }
+    return await withSessionReceipt({ userId: ctx.userId, brokerageId: ctx.brokerageId }, "marketing.lead_magnet_landing.save", { type: "lead_capture_form", id: magnetId }, "LOW_RISK_WRITE", { fields: Object.keys((landing ?? {}) as object) }, async () => {
+    const write = supabase
       .from("lead_capture_forms")
       .update({ landing_content: landing })
       .eq("id", magnetId)
       .eq("brokerage_id", ctx.brokerageId)
-    if (!brokerageWide) write = write.eq("agent_id", ctx.agentId as string)
     // COUNTED (CLAUDE.md §3): an update that matched nothing — another tenant's magnet, another agent's, a wrong id — is a
     // FAILURE for both callers (the draft review and the playbook runner), never a quiet "saved".
     const { data: saved, error } = await write.select("id")
@@ -875,11 +892,19 @@ async function promiseScopeFor(promiseId: string): Promise<{ ok: true; brokerage
   const { data, error } = await svc.from("lead_magnet_promises").select("id, form_id").eq("id", promiseId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
   if (error) return { ok: false, error: `promise unreadable: ${error.message}` }
   if (!data) return { ok: false, error: "Not found" }
-  if (isAdminOrBroker({ user_type: ctx.role })) return { ok: true, brokerageId: ctx.brokerageId, userId: ctx.userId }
-  if (!ctx.agentId || !(data as { form_id: string | null }).form_id) return { ok: false, error: "Forbidden" }
-  const { data: form, error: formErr } = await svc.from("lead_capture_forms").select("agent_id").eq("id", (data as { form_id: string }).form_id).eq("brokerage_id", ctx.brokerageId).maybeSingle()
-  if (formErr) return { ok: false, error: `magnet unreadable: ${formErr.message}` }
-  if ((form as { agent_id?: string | null } | null)?.agent_id !== ctx.agentId) return { ok: false, error: "Forbidden" }
+  // WAVE 159 (lane 159A3): the roster acted on EVERY promise of the tenant by seat name. Now the promise's magnet owner is
+  // asked of the ONE reach rule (assertOverseesAgentWork): own magnet, led teams, office scope; a promise with no magnet,
+  // or a magnet with no agent, only a tenant-wide seat. The compliance officer's reach is read-only (Q33): no retry/attest.
+  if (ctx.userType === "compliance_officer") return { ok: false, error: "Forbidden — compliance review is read-only" }
+  const formId = (data as { form_id: string | null }).form_id
+  let ownerAgentId: string | null = null
+  if (formId) {
+    const { data: form, error: formErr } = await svc.from("lead_capture_forms").select("agent_id").eq("id", formId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+    if (formErr) return { ok: false, error: `magnet unreadable: ${formErr.message}` }
+    ownerAgentId = (form as { agent_id?: string | null } | null)?.agent_id ?? null
+  }
+  const reach = await assertOverseesAgentWork(svc as never, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType }, { agentId: ownerAgentId }, "lead magnet promise")
+  if (!reach.ok) return { ok: false, error: "Forbidden" }
   return { ok: true, brokerageId: ctx.brokerageId, userId: ctx.userId }
 }
 
@@ -893,9 +918,13 @@ export async function listUndeliveredPromisesAction() {
     const res = await undeliveredPromisesFor(svc, { brokerageId: ctx.brokerageId })
     if (res.error) return { success: false as const, error: res.error }
     let promises = res.promises
-    if (!isAdminOrBroker({ user_type: ctx.role })) {
-      if (!ctx.agentId) return { success: true as const, promises: [] }
-      const { data: mine, error: mineErr } = await svc.from("lead_capture_forms").select("id").eq("brokerage_id", ctx.brokerageId).eq("agent_id", ctx.agentId)
+    // WAVE 159 (lane 159A3): the seat's LIST SCOPE (resolveAgentWorkListScope), not "roster = the brokerage": a tenant-wide
+    // seat sees every promise; any other seat the promises of magnets owned by agents it oversees (own, led teams, office).
+    const listScope = await resolveAgentWorkListScope(svc as never, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType })
+    if (!listScope.ok) return { success: false as const, error: listScope.error }
+    if (listScope.scope.kind !== "tenant") {
+      if (listScope.scope.agentIds.length === 0) return { success: true as const, promises: [] }
+      const { data: mine, error: mineErr } = await svc.from("lead_capture_forms").select("id").eq("brokerage_id", ctx.brokerageId).in("agent_id", listScope.scope.agentIds)
       if (mineErr) return { success: false as const, error: `magnets unreadable: ${mineErr.message}` }
       const own = new Set(((mine ?? []) as Array<{ id: string }>).map((m) => m.id))
       promises = promises.filter((p) => p.formId !== null && own.has(p.formId))

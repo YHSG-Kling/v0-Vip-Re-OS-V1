@@ -322,7 +322,10 @@ for (const fn of ["getHighFatigueBuyers", "getBrokerageFatigueAlerts", "getBroke
   check(`${fn} resolves the viewer BEFORE its service reads and refuses on !ok`,
     body.indexOf("resolveFatigueViewer(auth)") > -1 && body.indexOf("resolveFatigueViewer(auth)") < body.indexOf("createServiceClient()")
       && /if \(!viewer\.ok\) return/.test(body))
-  check(`${fn} narrows an agent to their own book`, /viewer\.bookAgentId === null \? \w+ : \w+\.eq\("(agent_id|agent_user_id)"/.test(body))
+  // Wave 159 (159A3) re-anchor to the RULE: the list is the seat's REACH (resolveAgentWorkListScope applied on the owner
+  // column) — an agent's own scope is still exactly their own book; a roster seat is no longer "the whole brokerage".
+  check(`${fn} narrows the list to the seat's reach (an agent to their own book)`, /applyAgentWorkListScope\(\w+, viewer\.scope, \{ (agent: "agent_id"|user: "agent_user_id") \}\)/.test(body)
+    && !/viewer\.bookAgentId === null/.test(body))
 }
 for (const fn of ["getBuyerFatigueScore", "getBuyerFatigueAlerts", "triggerFatigueCalculation", "getBuyerFatigueAlert", "getReinvigorationSuggestions", "dismissFatigueAlert"]) {
   const at = actS.indexOf(`export async function ${fn}(`)
@@ -332,22 +335,30 @@ for (const fn of ["getBuyerFatigueScore", "getBuyerFatigueAlerts", "triggerFatig
 }
 const vcaAt = actS.indexOf("async function verifyContactAccess(")
 const vca = actS.slice(vcaAt, actS.indexOf("\n}\n", vcaAt))
-check("the one-contact gate resolves the SAME viewer, pins the contact to the session tenant (live), READS the error, and narrows an agent to their book",
-  /resolveFatigueViewer\(auth\)/.test(vca) && /\.eq\("brokerage_id", auth\.brokerageId\)/.test(vca) && /\.is\("deleted_at", null\)/.test(vca)
-    && /if \(error\) return \{ ok: false/.test(vca) && /viewer\.bookAgentId !== null && [^\n]*agent_id !== viewer\.bookAgentId/.test(vca))
+// Wave 159 (159A3) re-anchor to the RULE: the one-contact gate asks the ONE reach rule (assertOverseesAgentWork with the
+// contact's agents id — own book for an agent, led teams, office scope) instead of "roster = whole brokerage".
+check("the one-contact gate pins the contact to the session tenant (live), READS the error, and asks the reach rule with the contact's agent (an agent: their book)",
+  /\.eq\("brokerage_id", auth\.brokerageId\)/.test(vca) && /\.is\("deleted_at", null\)/.test(vca)
+    && /if \(error\) return \{ ok: false/.test(vca) && /assertOverseesAgentWork\(\w+[^,]*, auth, \{ agentId: [^\n]*agent_id/.test(vca) && /if \(!reach\.ok\) return \{ ok: false/.test(vca))
 check("POSITIVE CONTROL: the 87A brokerage-only gate shape is what the finder rejects",
-  !/resolveFatigueViewer\(auth\)/.test(`async function verifyContactAccess(contactId: string, brokerageId: string) { const { data: contact } = await svc.from("contacts").select("brokerage_id").eq("id", contactId).maybeSingle(); return !!contact && contact.brokerage_id === brokerageId }`))
+  !/assertOverseesAgentWork\(/.test(`async function verifyContactAccess(contactId: string, brokerageId: string) { const { data: contact } = await svc.from("contacts").select("brokerage_id").eq("id", contactId).maybeSingle(); return !!contact && contact.brokerage_id === brokerageId }`))
 const doorFull = actS.slice(actS.indexOf("export async function recalculateBrokerageFatigue("))
-const agentPath = doorFull.slice(doorFull.indexOf("if (!auth.ok) {"), doorFull.indexOf("\n  try {\n    const data = await runFatigueSweep(tenantScope(auth.brokerageId"))
-check("the agent's Recalculate: a non-admin seat runs the SAME core over THEIR OWN book (viewer from the session), never the whole tenant",
-  /resolveFatigueViewer\(caller\)/.test(agentPath) && /runFatigueSweep\(\s*tenantScope\(caller\.brokerageId/.test(agentPath)
-    && /\{ bookAgentId: viewer\.bookAgentId \}/.test(agentPath) && /if \(viewer\.bookAgentId === null\) return \{ success: false/.test(agentPath))
+const agentPath = doorFull.slice(doorFull.indexOf("if (!tenantWide) {"), doorFull.indexOf("\n  try {\n    const data = await runFatigueSweep(tenantScope(auth.brokerageId"))
+check("the agent's Recalculate: a seat without tenant-wide reach runs the SAME core over THEIR OWN book (resolved from the session), never the whole tenant",
+  /ownBookAgentId\(caller\)/.test(agentPath) && /runFatigueSweep\(\s*tenantScope\(caller\.brokerageId/.test(agentPath)
+    && /\{ bookAgentId: own\.agentId \}/.test(agentPath) && /if \(!own\.ok\) return \{ success: false/.test(agentPath)
+    && !/runFatigueSweep\(tenantScope\(auth\./.test(agentPath))
+check("the WHOLE-brokerage recalculation needs tenant-wide WRITE reach (the list scope), not a roster seat name",
+  /tenantWide = scope\.scope\.kind === "tenant" && scope\.scope\.canWrite/.test(doorFull) && /resolveAgentWorkListScope\(/.test(doorFull))
 const viewerAt = actS.indexOf("async function resolveFatigueViewer(")
 const viewerFn = actS.slice(viewerAt, actS.indexOf("\n}\n", viewerAt))
-check("the brokerage-wide view is the tenant admin ROSTER (TENANT_ADMIN_USER_TYPES), never a copied list",
-  /TENANT_ADMIN_USER_TYPES\.has\(auth\.userType\)/.test(viewerFn) && !/\["broker",/.test(viewerFn))
-check("an agent is resolved via agents.user_id inside the session brokerage, and a seat with no agent row is REFUSED",
-  /\.eq\("user_id", auth\.userId\)\s*\.eq\("brokerage_id", auth\.brokerageId\)/.test(viewerFn) && /if \(!data\) return \{ ok: false/.test(viewerFn))
+check("the list view is the seat's LIST SCOPE (resolveAgentWorkListScope), never a roster of names or a copied list",
+  /resolveAgentWorkListScope\(/.test(viewerFn) && !/TENANT_ADMIN_USER_TYPES\.has/.test(viewerFn) && !/\["broker",/.test(viewerFn)
+    && /if \(!res\.ok\) return \{ ok: false/.test(viewerFn))
+const ownAt = actS.indexOf("async function ownBookAgentId(")
+const ownFn = actS.slice(ownAt, actS.indexOf("\n}\n", ownAt))
+check("an agent's own book is resolved via agents.user_id inside the session brokerage, and a seat with no agent row is REFUSED",
+  /\.eq\("user_id", auth\.userId\)\s*\.eq\("brokerage_id", auth\.brokerageId\)/.test(ownFn) && /if \(!data\) return \{ ok: false/.test(ownFn))
 const dataFn = actS.slice(actS.indexOf("export async function getBrokerageFatigueData("))
 check("the agent NAME crosses agents.user_id (§3 — agents.id and users.id are disjoint)",
   /\.from\("agents"\)\s*\.select\("id, user_id"\)/.test(dataFn) && !/\.from\("users"\)[\s\S]{0,80}\.in\("id", agentIds\)/.test(dataFn))

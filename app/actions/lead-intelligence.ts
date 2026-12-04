@@ -99,6 +99,44 @@ async function requireCaller(): Promise<
 }
 
 /**
+ * WAVE 159 (lane 159A3) — HOW FAR may this seat read the brokerage's lead intelligence? Two survivors, never a third:
+ *   · `desk` — lib/auth/lead-visibility.ts resolveLeadVisibility: the lead desk's row scope (leads belong to the
+ *     brokerage; the desk is the roster plus the ISA, minus the compliance officer — CLAUDE.md §4/§5).
+ *   · `work` — lib/auth/agent-work-oversight.ts resolveAgentWorkListScope: the agents whose records the seat oversees.
+ * Not exported (a "use server" export is a public endpoint). FAIL CLOSED: any unreadable read is { ok: false }.
+ */
+async function leadIntelReach(
+  svc: ReturnType<typeof createServiceClient>,
+  auth: { userId: string; brokerageId: string },
+): Promise<
+  | {
+      ok: true
+      desk: import("@/lib/auth/lead-visibility").LeadRowScope | null
+      applyDesk: <Q>(query: Q, agentColumn: string) => Q
+      applyWork: <Q>(query: Q, agentColumn: string) => Q
+    }
+  | { ok: false; error: string }
+> {
+  const { data: seat, error: seatErr } = await svc.from("users").select("user_type, platform_role").eq("id", auth.userId).maybeSingle()
+  if (seatErr) return { ok: false, error: "Your seat could not be verified, so nothing was read." }
+  const userType = (seat as { user_type?: string | null } | null)?.user_type ?? null
+  const platformRole = (seat as { platform_role?: string | null } | null)?.platform_role ?? null
+  const { resolveLeadVisibility, applyLeadRowScope } = await import("@/lib/auth/lead-visibility")
+  const lv = await resolveLeadVisibility(svc as never, { userId: auth.userId, brokerageId: auth.brokerageId, userType, platformRole })
+  if (!lv.allowed && lv.status === "unresolved") return { ok: false, error: "The lead desk could not be verified, so nothing was read." }
+  const { resolveAgentWorkListScope, applyAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+  const work = await resolveAgentWorkListScope(svc as never, { userId: auth.userId, brokerageId: auth.brokerageId, userType })
+  if (!work.ok) return { ok: false, error: work.error }
+  const desk = lv.allowed ? lv.scope : null
+  return {
+    ok: true,
+    desk,
+    applyDesk: (query, agentColumn) => (desk ? applyLeadRowScope(query, desk, { agent: agentColumn }) : applyAgentWorkListScope(query, work.scope, { agent: agentColumn })),
+    applyWork: (query, agentColumn) => applyAgentWorkListScope(query, work.scope, { agent: agentColumn }),
+  }
+}
+
+/**
  * BUILT (orphan doctrine §1.2, wave 65A) — the kernel-callable variant Wave 65's
  * autonomous intelligence loop needs. The five lead-intelligence scrapers below
  * used to be reachable ONLY through a browser session (requireCaller), which is
@@ -432,6 +470,13 @@ export async function getUnifiedLeadProfiles(filters?: {
 
   try {
     const supabase = createServiceClient()
+    // WAVE 159 (lane 159A3, audit §7.2 "lead-intelligence.ts (many)"): every signed-in seat read EVERY lead profile of the
+    // tenant (with the joined contact's name, email and phone). Now the seat's reach: a seat the lead desk admits reads the
+    // desk's row scope (lib/auth/lead-visibility.ts applyLeadRowScope on assigned_agent_id — an agents.id, see the note on
+    // UnifiedLeadProfileInput); every other seat reads only the profiles assigned to agents it oversees
+    // (lib/auth/agent-work-oversight.ts applyAgentWorkListScope). FAIL CLOSED on any unreadable seat.
+    const reach = await leadIntelReach(supabase, auth)
+    if (!reach.ok) return { success: false, error: reach.error, profiles: [] }
 
     let query = supabase
       .from("unified_lead_profile")
@@ -441,6 +486,9 @@ export async function getUnifiedLeadProfiles(filters?: {
       `)
       .eq("brokerage_id", auth.brokerageId)
       .order("confidence_score", { ascending: false })
+    query = reach.desk
+      ? reach.applyDesk(query, "assigned_agent_id")
+      : reach.applyWork(query, "assigned_agent_id")
 
     if (filters?.contact_id) {
       query = query.eq("contact_id", filters.contact_id)
@@ -474,20 +522,38 @@ export async function getMotivatedSellers(filters?: {
   timeframe?: string
   location?: string
 }) {
-  // batchdata_motivated_sellers_raw is platform-wide (no brokerage_id), but
-  // it's not visitor-trackable data — at minimum require an authenticated
-  // brokerage user.
+  // WAVE 159 (lane 159A3, audit §7.2 "cross-tenant, as reported"). The comment that stood here said this table is
+  // platform-wide with no brokerage_id — it HAS one (scripts/schema-snapshot.ts; lib/kernel/brokerage-transfer.ts moves its
+  // rows with a tenant), and the read carried NO tenant predicate on the service client, so every signed-in user of any
+  // brokerage read every tenant's motivated-seller rows (`select("*")`: names, phones, emails, raw payloads where a writer
+  // filled them). Now: the anonymous platform pool (brokerage_id IS NULL — the public-post writer in
+  // app/actions/scrape-social-media.ts stamps NULL on purpose) for any seat of the tenant, and the tenant's OWN rows only for
+  // a seat the lead desk admits (lib/auth/lead-visibility.ts resolveLeadVisibility — leads belong to the brokerage, agents
+  // see contacts only, CLAUDE.md §5). Never another tenant's row. FAIL CLOSED: an unreadable seat reads nothing.
   const auth = await requireCaller()
   if (!auth.ok) return { success: false, error: auth.error, sellers: [] }
 
   try {
     const supabase = createServiceClient()
+    const { data: seat, error: seatErr } = await supabase
+      .from("users").select("user_type, platform_role").eq("id", auth.userId).maybeSingle()
+    if (seatErr) return { success: false, error: "Your seat could not be verified, so no motivated sellers were read.", sellers: [] }
+    const { resolveLeadVisibility } = await import("@/lib/auth/lead-visibility")
+    const lv = await resolveLeadVisibility(supabase as never, {
+      userId: auth.userId, brokerageId: auth.brokerageId,
+      userType: (seat as { user_type?: string | null } | null)?.user_type ?? null,
+      platformRole: (seat as { platform_role?: string | null } | null)?.platform_role ?? null,
+    })
+    if (!lv.allowed && lv.status === "unresolved") return { success: false, error: "The lead desk could not be verified, so no motivated sellers were read.", sellers: [] }
 
   let query = supabase
     .from("batchdata_motivated_sellers_raw")
     .select("*")
     .gte("motivation_confidence", 0.7)
     .order("motivation_confidence", { ascending: false })
+  query = lv.allowed
+    ? query.or(`brokerage_id.is.null,brokerage_id.eq.${auth.brokerageId}`)
+    : query.is("brokerage_id", null)
 
     if (filters?.min_score) {
       query = query.gte("motivation_confidence", filters.min_score / 100)
@@ -517,6 +583,13 @@ export async function getSocialIntelligence(filters?: {
 
   try {
     const supabase = createServiceClient()
+    // WAVE 159 (lane 159A3): scraped social intent is RAW LEAD material — it belongs to the brokerage and is worked on the
+    // lead desk (CLAUDE.md §5; lib/auth/lead-visibility.ts). A seat the desk does not admit (an agent, a compliance
+    // officer) reads none of it; it used to read the tenant's whole feed. FAIL CLOSED on an unreadable seat.
+    const reach = await leadIntelReach(supabase, auth)
+    if (!reach.ok) return { success: false, error: reach.error, signals: [] }
+    // The feed names no agent or team, so only a desk seat whose scope is the whole brokerage reads it.
+    if (!reach.desk || reach.desk.kind === "team") return { success: true, signals: [] }
 
     let query = supabase
       .from("social_intelligence")
