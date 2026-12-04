@@ -109,6 +109,13 @@ export async function getAgentProgress(
     if (!tgt || tgt.brokerage_id !== callerProfile.brokerage_id) {
       return { success: false, error: 'Forbidden' }
     }
+    // WAVE 159 (lane 159A4): the roster is a role, not a reach — another agent's progress (and the certification cards read on
+    // the service client below) only when the caller oversees that agent's work (lib/auth/agent-work-oversight.ts
+    // assertOverseesAgentWork: the owner's tenant, an office broker's office, a team lead's team; compliance reads).
+    const { createServiceClient } = await import('@/lib/supabase/service')
+    const { assertOverseesAgentWork } = await import('@/lib/auth/agent-work-oversight')
+    const reach = await assertOverseesAgentWork(createServiceClient(), { userId: user.id, brokerageId: callerProfile.brokerage_id as string, userType: (callerProfile.user_type as string | null) ?? null }, targetAgentId, 'agent')
+    if (!reach.ok) return { success: false, error: 'Forbidden' }
     targetAgentId = await resolveAgentId(supabase, targetAgentId) ?? undefined
     if (!targetAgentId) return { success: false, error: 'That user has no agent profile yet' }
   } else {

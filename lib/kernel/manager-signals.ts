@@ -888,12 +888,14 @@ export const SIGNAL_HANDLERS: Record<string, SignalHandler> = {
     const mgrIds = await resolveOrgRecipients(ctx.supabase, ctx.brokerageId, { record: { agentId } })
     for (const mId of mgrIds) {
       const m = { id: mId }
-      await ctx.supabase.from("notifications").insert({
+      // The bell's refusal is READ (CLAUDE.md §3): a lost celebration is logged, never silent.
+      const { error: bellError } = await ctx.supabase.from("notifications").insert({
         user_id: m.id, brokerage_id: ctx.brokerageId, type: "recruiting_milestone",
         title: "A recruited agent just closed their first deal 🎉",
         body: signal.message, entity_type: "recruit", entity_id: signal.entityId,
         priority: "medium", is_read: false,
       })
+      if (bellError) console.error(`[manager-signals] recruiting milestone bell not written for ${m.id}: ${bellError.message}`)
     }
     return `recorded first-production datapoint${commission > 0 ? ` ($${Math.round(commission).toLocaleString()} GCI)` : ""} + celebrated to the broker`
   },

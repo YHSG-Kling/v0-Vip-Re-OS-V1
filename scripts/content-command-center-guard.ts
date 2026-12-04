@@ -692,7 +692,7 @@ async function privatePreviewSection() {
   const doorDb = { from: (table: string) => wrap((db as any).from(table)) }
   const deps = (actor: { userId: string; brokerageId: string; userType: string }) => ({
     db: doorDb as any, actor: async () => ({ ok: true as const, actor }),
-    rules: { tenantAdminUserTypes: TENANT_ADMIN_USER_TYPES, financeReaderUserTypes: new Set([...BROKERAGE_FINANCE_ADMIN_USER_TYPES, "compliance_officer"]), dealRead: async () => ({ ok: true as const, read: false }), partnerLane: async () => ({ ok: true as const, granted: false }), clientVisibleDealDocument: () => false } as DocumentDoorRules,
+    rules: { tenantAdminUserTypes: TENANT_ADMIN_USER_TYPES, financeReaderUserTypes: new Set([...BROKERAGE_FINANCE_ADMIN_USER_TYPES, "compliance_officer"]), dealRead: async () => ({ ok: true as const, read: false }), partnerLane: async () => ({ ok: true as const, granted: false }), clientVisibleDealDocument: () => false, staffScope: async () => ({ ok: true as const, tenantWide: false, holds: () => false }) } as DocumentDoorRules,
     sign: async (b: string, p: string, ttl: number) => { signs.push(`${b}/${p}`); return { ok: true as const, url: `https://storage.example.test/${b}/${p}?token=FRESH`, ttlSeconds: ttl } },
   })
   const opened = await openDocumentReference(deps({ userId: U(904), brokerageId: A, userType: "agent" }), new URL(rowA!.openHref!, ORIGIN).searchParams.get("ref"))

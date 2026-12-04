@@ -583,6 +583,24 @@ caller?: { client: { from: (t: string) => any }; actorUserId: string },
   } else if (scope === "team" && !teamId) {
     return { ok: false, error: "Pick a team for a team-scoped announcement" }
   }
+  if (isBrokerAdmin) {
+    // WAVE 159 (lane 159A4): "owners tenant wide, brokers per location". A broker seat of ONE office announced to the whole
+    // tenant or to another office's team. The broker arm now asks the ONE list scope (lib/auth/agent-work-oversight.ts): a
+    // whole-brokerage announcement needs the tenant-wide scope; a team announcement needs that team (or its office) inside
+    // the scope; both need write reach. Before the author read and the fan-out.
+    const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+    const listed = await resolveAgentWorkListScope(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.role })
+    if (!listed.ok) return { ok: false, error: listed.error }
+    if (!listed.scope.canWrite) return { ok: false, error: "Your seat cannot send announcements." }
+    if (listed.scope.kind !== "tenant") {
+      if (scope === "brokerage") return { ok: false, error: "A whole-brokerage announcement is for seats that oversee every office — pick one of your teams." }
+      const { data: team, error: teamErr } = await svc.from("teams").select("id, location_id").eq("id", teamId).eq("brokerage_id", ctx.brokerageId).is("deleted_at", null).maybeSingle()
+      if (teamErr) return { ok: false, error: "That team could not be read right now." }
+      if (!team || !agentWorkInListScope(listed.scope, { teamId: (team as { id: string }).id, locationId: (team as { location_id: string | null }).location_id ?? null })) {
+        return { ok: false, error: "That team is outside the offices you oversee." }
+      }
+    }
+  }
 
   // ── Author attribution (mirrors the platform-announcement idiom) ──
   const { data: me } = await svc.from("users").select("email, first_name, last_name").eq("id", ctx.userId).maybeSingle()

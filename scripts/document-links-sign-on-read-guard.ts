@@ -493,6 +493,9 @@ async function main() {
       },
       partnerLane: async () => ({ ok: true, granted: partnerLaneOpen }),
       clientVisibleDealDocument: isClientVisibleDealDocument,
+      // The roster arm's reach (wave 159, 159A4): this fixture is one office with no teams, so the owner's list scope is the
+      // tenant and nobody else's reaches past their own work. The real resolver behind it is driven in scripts/wave159-a4-guard.ts.
+      staffScope: async () => ({ ok: true, tenantWide: actor?.userType === "broker_owner", holds: () => false }),
     }
     return { db: db.client, rules, actor: async () => actor ? { ok: true as const, actor } : { ok: false as const, reason: "unauthenticated" as const }, sign: (b: string, p: string, t: number) => signDocumentLink(db.client, b, p, t), sealer: SEALER }
   }
