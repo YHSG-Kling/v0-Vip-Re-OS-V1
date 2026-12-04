@@ -20,10 +20,11 @@ import type { CampaignPurpose } from "@/lib/providers/dispatch"
 import { resolveEgressScopeForViewer, describeScope, type EgressScope } from "@/lib/kernel/egress-scope"
 import { BROKERAGE_FINANCE_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
 import {
-  loadMarketingApproverFacts, decideMarketingApproval, marketingApprovalReopened, MARKETING_AUTHORITY_KEYS,
+  loadMarketingApproverFacts, decideMarketingApproval, marketingApprovalReopened, MARKETING_AUTHORITY_KEYS, MARKETING_APPROVAL_AUTHORITIES,
   type MarketingApproverFacts, type MarketingArtifactScope, type MarketingAuthority,
 } from "@/lib/kernel/approval-authority"
 import { documentOpenHref } from "@/lib/storage/signed-doc-url"
+import { MANAGERS, PLATFORM_MANAGERS } from "@/lib/kernel/manager-registry"
 
 type Db = SupabaseClient<any, any, any>
 type Row = Record<string, any>
@@ -39,6 +40,94 @@ const STATUS_LABEL: Record<CatalogStatus, string> = {
   ready: "Ready (not sent)", queued: "Queued / in progress", accepted: "Accepted by provider (no delivery receipt)",
   delivered: "Delivered", posted: "Posted", failed: "Failed", rejected: "Rejected", cancelled: "Cancelled / retired",
   outcome_unknown: "Outcome unknown",
+}
+
+// ─── WAVE 159 (lane 159K2): THE DELIVERY LIFECYCLE a person reads — derived from the status above AND the receipts the
+// record carries, never from a wish. draft → awaiting approval → approved → scheduled → in progress → sent → delivered, with
+// failed / recovered / held / stopped / unknown beside the path. Two rules the guard (scripts/wave159-k2-guard.ts) holds:
+//   · QUEUED IS NEVER DELIVERED — only `delivered` / `posted` (each of which the source mapping grants only on a receipt or a
+//     provider count) reaches the delivered stage; `accepted` (handed over, no delivery receipt) is "sent", nothing more;
+//   · RECOVERED needs a real failed attempt in the receipts AND a later success — a retry nobody recorded is not a recovery.
+export const CATALOG_LIFECYCLE_STAGES = [
+  "draft", "awaiting_approval", "ready", "scheduled", "in_progress", "sent", "delivered", "recovered", "failed", "held", "stopped", "unknown",
+] as const
+export type CatalogLifecycleStage = (typeof CATALOG_LIFECYCLE_STAGES)[number]
+export const CATALOG_LIFECYCLE_LABEL: Record<CatalogLifecycleStage, string> = {
+  draft: "Draft", awaiting_approval: "Awaiting approval", ready: "Approved, not scheduled", scheduled: "Scheduled", in_progress: "In progress",
+  sent: "Sent, no delivery receipt yet", delivered: "Delivered", recovered: "Recovered after a failure", failed: "Failed",
+  held: "Held, rights not cleared", stopped: "Stopped", unknown: "Outcome unknown",
+}
+export interface CatalogLifecycle { stage: CatalogLifecycleStage; label: string; evidence: string }
+
+/** A receipt kind that records a FAILED attempt (the social publish log writes `publish_log:failed`). */
+const FAILURE_RECEIPT = /(^|[:_ ])(fail(ed|ure)?|error|bounced?|refused|rejected)$/i
+const RECEIPT_WORD: Record<string, string> = {
+  platform_post: "the platform's post confirmation", provider_job: "a render job", print_order: "a print order", wordpress: "a WordPress post",
+  sent: "a send record", dispatched: "a dispatch record", produced: "a production record", generated: "a generation record", published: "a publish record",
+  message: "a sent message", "publish_log:published": "a publish attempt that went through", "publish_log:failed": "a publish attempt that failed",
+}
+const fmtDay = (iso: string | null): string | null => {
+  if (!iso) return null
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? null : d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })
+}
+/** PURE: one receipt in words a person reads (the provider's reference stays on the record, never in the sentence). */
+function describeReceipt(r: { kind: string; ref: string | null; at: string | null }): string {
+  const word = RECEIPT_WORD[r.kind] ?? humanizeKey(r.kind)
+  const day = fmtDay(r.at)
+  return `${word}${r.ref ? " (reference on file)" : ""}${day ? `, ${day}` : ""}`
+}
+
+/** PURE. The lifecycle stage of one catalog row, from its status, its receipts and its schedule against `nowIso`. */
+function catalogLifecycle(row: { status: CatalogStatus; receipts: Array<{ kind: string; ref: string | null; at: string | null }>; scheduledAt: string | null }, nowIso: string): CatalogLifecycle {
+  const receipts = row.receipts ?? []
+  const failures = receipts.filter((r) => FAILURE_RECEIPT.test(r.kind))
+  const successes = receipts.filter((r) => !FAILURE_RECEIPT.test(r.kind))
+  const said = (xs: typeof receipts) => xs.map(describeReceipt).join("; ")
+  const L = (stage: CatalogLifecycleStage, evidence: string, label?: string): CatalogLifecycle => ({ stage, label: label ?? CATALOG_LIFECYCLE_LABEL[stage], evidence })
+  const future = !!row.scheduledAt && !Number.isNaN(Date.parse(row.scheduledAt)) && Date.parse(row.scheduledAt) > Date.parse(nowIso)
+  const due = fmtDay(row.scheduledAt)
+  // A recovery needs a failed attempt AND a success dated after the LAST failure. An undated success cannot prove it came later,
+  // and an undated failure leaves the order unknowable — either way no recovery is claimed.
+  const dated = (x: { at: string | null }) => !!x.at && !Number.isNaN(Date.parse(x.at))
+  const lastFailure = failures.length && failures.every(dated) ? Math.max(...failures.map((f) => Date.parse(f.at!))) : null
+  const recoveredBy = lastFailure === null ? [] : successes.filter((x) => dated(x) && Date.parse(x.at!) > lastFailure)
+  switch (row.status) {
+    case "delivered":
+    case "posted":
+      if (failures.length && recoveredBy.length) return L("recovered", `First it failed: ${said(failures)}. Then it went through: ${said(recoveredBy)}.`)
+      return L("delivered", `${successes.length ? `Proof: ${said(successes)}.` : "The provider's own count reports it delivered; no receipt reference is attached."}${failures.length ? ` A failed attempt is also on record (${said(failures)}).` : ""}`, row.status === "posted" ? "Published" : "Delivered")
+    case "accepted":
+      // a retry that was handed over is SENT, not recovered: recovered is a delivered-class stage and needs the delivery proof
+      if (failures.length && recoveredBy.length) return L("sent", `First it failed: ${said(failures)}. Then it was sent again: ${said(recoveredBy)}. Delivery is not confirmed until a receipt arrives.`, "Sent again after a failure, no delivery receipt yet")
+      return L("sent", successes.length ? `Handed over: ${said(successes)}. Delivery is not confirmed until a receipt arrives.` : "Handed to the provider. Delivery is not confirmed until a receipt arrives.")
+    case "queued":
+      return future ? L("scheduled", `Scheduled for ${due}.`)
+        : L("in_progress", due ? `Was due ${due} and has not been confirmed sent — rendering, sending or printing.` : "Rendering, sending or printing — nothing has been handed over yet.")
+    case "ready":
+      return future ? L("scheduled", `Approved and scheduled for ${due}.`) : L("ready", "Approved and ready. Nothing has been scheduled or sent.")
+    case "draft": return L("draft", "Still being written or made.")
+    case "unconfigured": return L("draft", "Needs setup before it can go anywhere (a presenter, an account or a destination).", "Draft, setup needed")
+    case "awaiting_approval": return L("awaiting_approval", "Waiting for the person allowed to approve it.")
+    case "blocked_by_rights": return L("held", "The rights check did not clear this piece, so it cannot be sent whatever its approval says.")
+    case "failed": return L("failed", failures.length ? `It failed: ${said(failures)}.` : "The record reports a failure.")
+    case "rejected": return L("stopped", "It was rejected and will not be sent.", "Rejected")
+    case "cancelled": return L("stopped", "It was cancelled or retired.", "Cancelled")
+    case "outcome_unknown": return L("unknown", "No receipt proves what happened. It is being checked, not assumed delivered.")
+  }
+}
+
+/** PURE: a stored key (snake_case, a dotted action) as plain words — the fallback when no label exists. Never shows ids. */
+function humanizeKey(key: string | null | undefined): string {
+  const t = String(key ?? "").replace(/[._:]+/g, " ").replace(/\s+/g, " ").trim()
+  if (!t || /^[0-9a-f]{8}-[0-9a-f]{4}/i.test(t)) return "unknown"
+  return t.charAt(0).toUpperCase() + t.slice(1)
+}
+/** The English name of a manager key (MANAGERS / PLATFORM_MANAGERS — the one registry); null for no key. */
+function managerLabelOf(key: string | null | undefined): string | null {
+  if (!key) return null
+  const m = (MANAGERS as Record<string, { label: string }>)[key] ?? (PLATFORM_MANAGERS as Record<string, { label: string }>)[key]
+  return m?.label ?? humanizeKey(key)
 }
 
 export type CatalogFamily = "idea" | "text" | "email" | "social" | "web" | "print" | "video" | "audio" | "book" | "report" | "campaign" | "journey" | "qr" | "document"
@@ -59,6 +148,75 @@ export type CatalogArtifact = (typeof CATALOG_ARTIFACTS)[number]
 
 export const CATALOG_CHANNELS = ["email", "sms", "voice_call", "portal", "website", "social", "print_mail", "push", "in_app_task", "podcast_feed", "paid_ads"] as const
 export type CatalogChannel = (typeof CATALOG_CHANNELS)[number]
+
+/** WAVE 159 (159K2): the words a person reads for each artifact and channel — the vocabularies above stay the keys. */
+export const CATALOG_ARTIFACT_LABEL: Record<CatalogArtifact, string> = {
+  personal_avatar_video: "Personal avatar video", educational_video: "Educational video", listing_video: "Listing video", brand_video: "Brand video",
+  remotion_video: "Designed video", video_clip: "Video clip", newsletter_video: "Newsletter video", persona_variant: "Audience video variant",
+  image: "Image", property_card: "Property card", flyer: "Flyer", brochure: "Brochure", carousel: "Carousel", guide: "Guide", checklist: "Checklist",
+  book: "Book", blog: "Blog article", podcast: "Podcast episode", audio_clip: "Audio clip", newsletter: "Newsletter", email_campaign: "Email campaign",
+  social_post: "Social post", qr_print_graphic: "QR code for print", direct_mail_piece: "Mail piece", landing_page: "Landing page",
+  home_value_page: "Home value page", event_invitation: "Event invitation", market_report: "Market report", cma_report: "CMA report",
+  seller_report: "Seller report", script: "Script", topic: "Topic", idea: "Idea", text_draft: "Text draft", reply_draft: "Reply draft",
+  personal_message: "Personal message", ad_creative: "Ad creative", listing_copy: "Listing description", template: "Template",
+  campaign_bundle: "Campaign bundle", dispatch_receipt: "Send record", variant: "Repurposed variant", journey_touchpoint: "Client journey touch",
+  lead_magnet: "Lead magnet", secured_document: "Secured document", calculator: "Calculator",
+}
+export const CATALOG_CHANNEL_LABEL: Record<CatalogChannel, string> = {
+  email: "Email", sms: "Text message", voice_call: "Phone call", portal: "Client portal", website: "Website", social: "Social media",
+  print_mail: "Printed mail", push: "Push notification", in_app_task: "Task", podcast_feed: "Podcast feed", paid_ads: "Paid ads",
+}
+/** WAVE 159 (159K2): each campaign purpose (lib/providers/campaign-purpose.ts CAMPAIGN_PURPOSES) as a person reads it. */
+const CAMPAIGN_PURPOSE_LABEL: Record<CampaignPurpose, string> = {
+  lifetime_touchpoint: "Past-client touch after closing", review_request: "Review request", property_alert: "Property alert",
+}
+const SOCIAL_VARIANT_LABEL: Record<string, string> = {
+  facebook: "Facebook", instagram: "Instagram", instagram_reels: "Instagram Reels", instagram_carousel: "Instagram carousel", linkedin: "LinkedIn",
+  linkedin_post: "LinkedIn", tiktok: "TikTok", youtube: "YouTube", twitter: "X", x: "X", threads: "Threads", pinterest: "Pinterest",
+  google_business: "Google Business Profile", google_business_post: "Google Business Profile", nextdoor: "Nextdoor",
+}
+/** PURE: the channels of a row in words, platforms named in brackets ("Social media (Facebook)"). */
+function describeChannels(channels: CatalogChannel[], variants: string[]): string[] {
+  return channels.map((c) => {
+    const v = c === "social" ? [...new Set(variants.map((x) => SOCIAL_VARIANT_LABEL[x] ?? humanizeKey(x)))] : []
+    return v.length ? `${CATALOG_CHANNEL_LABEL[c]} (${v.join(", ")})` : CATALOG_CHANNEL_LABEL[c]
+  })
+}
+
+/** WAVE 159 (159K2): how a person previews the piece — a video PLAYS, a PDF OPENS, or the row says plainly why not. The href is
+ *  always the document door's (documentOpenHref) for a private object; a secured deal document never carries one. */
+export interface CatalogMedia {
+  kind: "video" | "audio" | "pdf" | "image" | "page" | null
+  href: string | null
+  poster: string | null
+  state: "playable" | "opens" | "not_rendered" | "failed" | "secured" | "none"
+  note: string
+}
+const VIDEO_ARTIFACTS: ReadonlySet<CatalogArtifact> = new Set(["personal_avatar_video", "educational_video", "listing_video", "brand_video", "remotion_video", "video_clip", "newsletter_video", "persona_variant"])
+const isPdfUrl = (u: string | null | undefined) => !!u && /\.pdf(?:$|[?#])/i.test(u)
+/** PURE. Decide the preview from what the source row really holds (a playable file, its type, the render's own state). */
+function describeCatalogMedia(i: { artifact: CatalogArtifact; mime: string | null; status: CatalogStatus; secured: boolean; fileUrl: string | null; thumbnailUrl: string | null; link: string | null }): CatalogMedia {
+  const file = i.fileUrl ? documentOpenHref(i.fileUrl) : null
+  const poster = i.thumbnailUrl && !isPdfUrl(i.thumbnailUrl) ? documentOpenHref(i.thumbnailUrl) : null
+  const pdf = i.mime === "application/pdf" || isPdfUrl(i.fileUrl)
+  if (i.secured) return { kind: pdf ? "pdf" : null, href: null, poster: null, state: "secured", note: "Opens only in its secured workspace, after your access to the deal is checked." }
+  if (VIDEO_ARTIFACTS.has(i.artifact) || (i.mime ?? "").startsWith("video/")) {
+    if (file && !pdf) return { kind: "video", href: file, poster, state: "playable", note: "Plays here. The file opens through your workspace's secure link." }
+    return i.status === "failed"
+      ? { kind: "video", href: null, poster, state: "failed", note: "The render failed, so there is nothing to play. Re-render it from where it is edited." }
+      : { kind: "video", href: null, poster, state: "not_rendered", note: "Not rendered yet — there is no playable file. It will play here once the render finishes." }
+  }
+  if (i.artifact === "podcast" || i.artifact === "audio_clip" || (i.mime ?? "").startsWith("audio/")) {
+    return file ? { kind: "audio", href: file, poster: null, state: "playable", note: "Plays here." }
+      : { kind: "audio", href: null, poster: null, state: i.status === "failed" ? "failed" : "not_rendered", note: i.status === "failed" ? "The audio failed to generate." : "No audio file yet." }
+  }
+  if (pdf) {
+    return file ? { kind: "pdf", href: file, poster, state: "opens", note: "Opens the printable PDF in a new tab." }
+      : { kind: "pdf", href: i.link, poster, state: "none", note: i.link ? "The printable file opens from where it was made." : "No printable file has been produced yet." }
+  }
+  if (poster || (file && /^image\//.test(i.mime ?? ""))) return { kind: "image", href: file ?? poster, poster: poster ?? file, state: "opens", note: "Opens the full image." }
+  return { kind: i.link ? "page" : null, href: i.link, poster: null, state: "none", note: i.link ? "Opens where it is edited." : "There is nothing to preview for this item." }
+}
 
 /** Raw delivery words the sources store → the ONE channel. A word that names a THING (video, reel, idea, script, a
  *  bundle) is not a channel and maps to nothing. Social platforms keep their name as a variant of the social channel. */
@@ -318,6 +476,8 @@ export const CONTENT_CATALOG_SOURCES: readonly CatalogSource[] = [
       creatorUserId: s(r.created_by), creatorAgentId: s(r.agent_id), qrCodeId: s(r.qr_code_id), format: s(r.mail_format) ?? s(r.piece_type),
       origin: s(r.bundle_dispatch_id) ? { table: "campaign_bundle_dispatches", id: r.bundle_dispatch_id } : null,
       costUsd: n(r.per_piece_cost) !== null && n(r.pieces_mailed) !== null ? Math.round(r.per_piece_cost * r.pieces_mailed * 100) / 100 : null,
+      // WAVE 159 (159K2): the print PROOF is the printable file a person opens (a door href for a private object)
+      playableUrl: s(r.proof_url),
       receipts: receipt("print_order", r.lob_order_id, null), engagement: metrics({ pieces_mailed: r.pieces_mailed }), link: "/dashboard/marketing/studio?tab=mail" }) },
   { table: "blog_posts", family: "web", owner: { column: "agent_user_id", kind: "user" }, teamColumn: "team_id", visibilityColumn: "visibility_scope", orderColumn: "created_at", campaignColumn: "marketing_campaign_id", artifacts: ["blog"],
     columns: ["id", "agent_user_id", "team_id", "visibility_scope", "title", "excerpt", "publish_status", "approval_status", "published_at", "slug", "featured_image_url", "wordpress_post_id", "view_count_total", "share_count_total", "seo_score", "marketing_campaign_id", "created_at"],
@@ -601,9 +761,16 @@ export type CatalogWriterId = keyof typeof CATALOG_ACTION_WRITERS
  *  holds this list equal to that literal, so an offered button is never one the writer always refuses). */
 const COMMAND_CENTER_APPROVER_TYPES: ReadonlySet<string> = new Set(["admin", "broker", "broker_owner"])
 
-export interface CatalogDecision { source: string; what: string; at: string | null; by: string | null; outcome: string | null; reason: string | null }
+export interface CatalogDecision { source: string; what: string; at: string | null; by: string | null; outcome: string | null; reason: string | null
+  /** WAVE 159 (159K2): the decision in words — who (a manager's name or a person's), what and how it ended; never a key or an id. */
+  summary?: string }
 export interface CatalogNextAction {
-  manager: string | null; action: string; why: string | null; trigger: string | null; audience: string | null
+  manager: string | null
+  /** WAVE 159 (159K2): the manager's English name (MANAGERS) — the key is never shown to a person. */
+  managerLabel?: string | null
+  /** WAVE 159 (159K2): the next step in words (the stored action / signal key is never shown) */
+  actionLabel?: string
+  action: string; why: string | null; trigger: string | null; audience: string | null
   dueAt: string | null; status: string; ref: { table: string; id: string }
   /** a proposal the Command Center door can accept or decline */
   door: { queue: "marketing" | "asset" | "client_message"; actionId: string } | null
@@ -653,7 +820,7 @@ export interface CatalogRow {
   /** how a person opens / previews it: a private object only through the docref door (documentOpenHref), else the in-app page */
   openHref: string | null
   /** R7: the five separate authorities for this piece and whether THIS viewer holds each (marketing_assets only) */
-  approvals: Array<{ authority: MarketingAuthority; ok: boolean; why: string }> | null
+  approvals: Array<{ authority: MarketingAuthority; label: string; ok: boolean; why: string }> | null
   /** an approved version that was edited since: its approval is RE-OPENED (fingerprint changed) */
   approvalReopened: boolean
   status: CatalogStatus
@@ -689,6 +856,17 @@ export interface CatalogRow {
   secured: boolean
   actions: OfferedAction[]
   blocked: Array<{ kind: CatalogActionKind; reason: string }>
+  /** WAVE 159 (159K2): where it stands in the delivery lifecycle, with the receipt that says so (catalogLifecycle). */
+  lifecycle: CatalogLifecycle
+  /** WAVE 159 (159K2): how a person previews it — a video plays, a PDF opens, or the reason it cannot (describeCatalogMedia). */
+  media: CatalogMedia
+  /** WAVE 159 (159K2): the maker's name from the tenant's own seat rows; null when the record names no maker or it is unreadable. */
+  creatorName: string | null
+  /** WAVE 159 (159K2): the artifact and its channels in words (CATALOG_ARTIFACT_LABEL / describeChannels). */
+  artifactLabel: string
+  channelLabels: string[]
+  /** WAVE 159 (159K2): the campaign purpose in words (CAMPAIGN_PURPOSE_LABEL); null when the record states none. */
+  campaignPurposeLabel: string | null
 }
 
 export interface CatalogFilters {
@@ -903,7 +1081,7 @@ export async function readContentCatalog(db: Db, viewer: CatalogViewer, filters:
     for (const row of (data ?? []) as Row[]) proposals.push({ table, queue, manager, row })
   }
   const proposalFor = (id: string) => proposals.find((p) => p.row.action_input && typeof p.row.action_input === "object" && Object.values(p.row.action_input as Row).some((v) => v === id))
-  const publishLog = idsOf("social_posts").length ? await readIn(db, "social_publish_log", "social_post_id, publish_status, external_post_id, published_at, error_message", B, "social_post_id", idsOf("social_posts")) : { rows: [], error: null }
+  const publishLog = idsOf("social_posts").length ? await readIn(db, "social_publish_log", "social_post_id, publish_status, external_post_id, published_at, error_message, created_at", B, "social_post_id", idsOf("social_posts")) : { rows: [], error: null }
   if (publishLog.error) unreadable.push({ table: "social_publish_log", error: publishLog.error })
 
   // ── secured documents: the existing deal-access predicate decides; a refusal or an unreadable check hides the row ──
@@ -956,6 +1134,33 @@ export async function readContentCatalog(db: Db, viewer: CatalogViewer, filters:
     for (const t of tms.rows) if (t.is_active !== false && t.team_id) { const u = agentToUser.get(String(t.agent_id)); if (u) ownerTeams.set(u, [...(ownerTeams.get(u) ?? []), String(t.team_id)]) }
   }
 
+  // ── WAVE 159 (159K2): the MAKER's name, from this tenant's own seat rows (users by id; agents → users) — a row the viewer
+  // already sees names its maker in words, never an id. An unreadable seat read leaves the name null ("unknown") and is named.
+  const creatorName = new Map<string, string>()
+  const agentUser = new Map<string, string>()
+  const makerAgents = uniq(base.map((b) => b.m.creatorAgentId))
+  if (makerAgents.length) {
+    const ag = await readIn(db, "agents", "id, user_id", B, "id", makerAgents)
+    if (ag.error) unreadable.push({ table: "agents (who made it)", error: ag.error })
+    for (const a of ag.rows) if (a.user_id) agentUser.set(String(a.id), String(a.user_id))
+  }
+  const makerUsers = uniq([...base.map((b) => b.m.creatorUserId), ...agentUser.values()])
+  if (makerUsers.length) {
+    const us = await readIn(db, "users", "id, first_name, last_name", B, "id", makerUsers)
+    if (us.error) unreadable.push({ table: "users (who made it)", error: us.error })
+    for (const u of us.rows) { const nm = [s(u.first_name), s(u.last_name)].filter(Boolean).join(" "); if (nm) creatorName.set(String(u.id), nm) }
+  }
+  const nameOfMaker = (m: Mapped): string | null => (m.creatorUserId ? creatorName.get(m.creatorUserId) : undefined) ?? (m.creatorAgentId && agentUser.get(m.creatorAgentId) ? creatorName.get(agentUser.get(m.creatorAgentId)!) : undefined) ?? null
+  /** one clock per read: "scheduled" means after THIS moment for every row of the same answer */
+  const readAt = new Date().toISOString()
+  /** who decided, in words: a manager by its registry name, a maker by name, any other seat without its id */
+  const isManagerKey = (k: string) => k in (MANAGERS as Record<string, unknown>) || k in (PLATFORM_MANAGERS as Record<string, unknown>)
+  const decisionSummary = (d: CatalogDecision): string => {
+    const who = !d.by ? null : isManagerKey(d.by) ? managerLabelOf(d.by) : creatorName.get(d.by) ?? (humanizeKey(d.by) === "unknown" ? "a person in your workspace" : humanizeKey(d.by))
+    const day = fmtDay(d.at)
+    return `${humanizeKey(d.what)}${d.outcome ? ` — ${humanizeKey(d.outcome).toLowerCase()}` : ""}${who ? `, by ${who}` : ""}${day ? `, ${day}` : ""}`
+  }
+
   const rows: CatalogRow[] = []
   for (const { src, r, m } of base) {
     const id = String(r.id)
@@ -1004,7 +1209,7 @@ export async function readContentCatalog(db: Db, viewer: CatalogViewer, filters:
           actsFor: r.visibility_scope === "brokerage" || r.visibility_scope === "multi_location" ? "brokerage" : r.visibility_scope === "team" && s(r.team_id) ? "team" : null,
           contactId: s(r.contact_id), transactionId: null, renderProven: !!s(r.asset_url) && r.regen_status !== "failed",
         }
-        approvals = MARKETING_AUTHORITY_KEYS.map((a) => { const d = decideMarketingApproval(viewer.approver!, scope, a); return { authority: a, ok: d.ok, why: d.ok ? d.basis.join(", ") : d.reason } })
+        approvals = MARKETING_AUTHORITY_KEYS.map((a) => { const d = decideMarketingApproval(viewer.approver!, scope, a); return { authority: a, label: MARKETING_APPROVAL_AUTHORITIES[a].label, ok: d.ok, why: d.ok ? `you are the ${d.basis.join(" and the ")}` : d.reason } })
       }
     }
 
@@ -1015,7 +1220,7 @@ export async function readContentCatalog(db: Db, viewer: CatalogViewer, filters:
       const handoff = mySignals.find((x) => x.from_manager === "asset_manager" && x.to_manager === "campaign_orchestrator" && ["video_ready", "contact_outreach_ready", "lead_outreach_ready"].includes(String(x.signal_type)))
       sendable = !!m.playableUrl && !!handoff
       dependencies.push({ kind: "playable_render", ref: id, satisfied: !!m.playableUrl, note: m.playableUrl ? "the render finished and has a playable file" : status === "failed" ? "the render FAILED — nothing to send" : "the render has not produced a playable file" })
-      dependencies.push({ kind: "asset_to_campaign_handoff", ref: handoff ? String(handoff.id) : null, satisfied: !!handoff, note: handoff ? `Asset Manager → Campaign Orchestrator: ${handoff.signal_type}` : "the Asset Manager has not handed this render to the Campaign Orchestrator" })
+      dependencies.push({ kind: "asset_to_campaign_handoff", ref: handoff ? String(handoff.id) : null, satisfied: !!handoff, note: handoff ? `Asset Manager → Campaign Orchestrator: ${humanizeKey(String(handoff.signal_type)).toLowerCase()}` : "the Asset Manager has not handed this render to the Campaign Orchestrator" })
     }
 
     const led = myLedger[0]
@@ -1024,6 +1229,7 @@ export async function readContentCatalog(db: Db, viewer: CatalogViewer, filters:
       ? { source: "agent_action_ledger", what: String(led.action), at: s(led.created_at), by: s(led.actor_manager_key) ?? s(led.actor_user_id), outcome: s(led.outcome) ?? s(led.status), reason: s(led.reason_code) }
       : sig ? { source: "manager_signals", what: String(sig.signal_type), at: s(sig.consumed_at) ?? s(sig.created_at), by: s(sig.from_manager), outcome: sig.status === "consumed" ? s(sig.consumed_action) ?? "consumed" : s(sig.status), reason: clip(sig.message, 160) }
       : null
+    if (lastDecision) lastDecision.summary = decisionSummary(lastDecision)
     const openMsg = myMessages.find((x) => x.status === "proposed")
     const prop = proposalFor(id)
     const openSig = mySignals.find((x) => x.status === "open")
@@ -1033,6 +1239,7 @@ export async function readContentCatalog(db: Db, viewer: CatalogViewer, filters:
       : openSig ? { manager: s(openSig.to_manager), action: String(openSig.signal_type), why: clip(openSig.message, 200), trigger: String(openSig.signal_type), audience: null, dueAt: null, status: "open", ref: { table: "manager_signals", id: String(openSig.id) }, door: null }
       : m.scheduledAt && (status === "queued" || status === "ready") ? { manager: null, action: "scheduled delivery", why: null, trigger: "schedule", audience: null, dueAt: m.scheduledAt, status: "scheduled", ref: { table: src.table, id }, door: null }
       : null
+    if (nextAction) { nextAction.managerLabel = managerLabelOf(nextAction.manager); nextAction.actionLabel = humanizeKey(nextAction.action) }
 
     const cost = m.costUsd ?? (led ? n(led.cost_usd) : null)
     // R4 lead link — a lead-desk seat in scope only; every other seat reads "restricted" whether or not a link exists
@@ -1067,11 +1274,18 @@ export async function readContentCatalog(db: Db, viewer: CatalogViewer, filters:
       campaignPurpose: (myLedger.map((x) => (x.detail as { campaign_purpose?: unknown } | null)?.campaign_purpose).find((v): v is CampaignPurpose => typeof v === "string" && v.length > 0) ?? m.campaignPurpose ?? null),
       recipientContactId: m.contactId ?? null, listingId: m.listingId ?? null, topics, origin: m.origin ?? null, rights: m.rights ?? null, rightsVerdict: verdict, dependencies,
       destinationUrls: m.destinationUrls ?? [], qrLinks,
-      receipts: [...(m.receipts ?? []), ...myLog.filter((x) => s(x.external_post_id) || x.publish_status === "failed").map((x) => ({ kind: `publish_log:${x.publish_status}`, ref: s(x.external_post_id), at: s(x.published_at) }))],
+      receipts: [...(m.receipts ?? []), ...myLog.filter((x) => s(x.external_post_id) || x.publish_status === "failed").map((x) => ({ kind: `publish_log:${x.publish_status}`, ref: s(x.external_post_id), at: s(x.published_at) ?? s(x.created_at) }))],
       providerCostUsd: viewer.seesProviderCost ? cost : null, providerCostVisibility: !viewer.seesProviderCost ? "restricted" : cost === null ? "unknown" : "shown",
       engagement: m.engagement ?? null, attributedResults: m.campaignId ? roiByCampaign.get(m.campaignId) ?? null : null,
       sendable, lastDecision, nextAction, link: m.link ?? null, secured: !!m.secured, actions: [], blocked: [],
+      // WAVE 159 (159K2) — filled just below from the finished row (its receipts include the publish log above)
+      lifecycle: { stage: "unknown", label: CATALOG_LIFECYCLE_LABEL.unknown, evidence: "" },
+      media: describeCatalogMedia({ artifact: m.artifact, mime: m.mime ?? null, status, secured: !!m.secured, fileUrl: m.playableUrl ?? null, thumbnailUrl: m.thumbnailUrl ?? null, link: m.link ?? null }),
+      creatorName: nameOfMaker(m), artifactLabel: CATALOG_ARTIFACT_LABEL[m.artifact] ?? humanizeKey(m.artifact), channelLabels: describeChannels(delivery.channels, delivery.variants),
+      campaignPurposeLabel: null,
     }
+    row.campaignPurposeLabel = row.campaignPurpose ? CAMPAIGN_PURPOSE_LABEL[row.campaignPurpose] ?? humanizeKey(row.campaignPurpose) : null
+    row.lifecycle = catalogLifecycle(row, readAt)
     // the raw stored media link never leaves the reader for a private object (docref) — only the door's href does
     if (m.playableUrl && documentOpenHref(m.playableUrl) !== m.playableUrl) row.destinationUrls = row.destinationUrls.filter((u) => u !== m.playableUrl)
     const offer = offerActions(row, viewer, r)
