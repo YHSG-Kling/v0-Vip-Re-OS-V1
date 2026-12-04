@@ -42,7 +42,7 @@ import { createServiceClient } from "@/lib/supabase/service"
 // 'superadmin' was dead (0 live rows store that user_type; the platform's
 // superadmin is user_type='admin' + platform_role='superadmin'), and
 // broker_owner — a storable seat that OWNS the brokerage — was wrongly refused.
-import { isBrokerageFinanceAdmin, BROKERAGE_FINANCE_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
+import { isBrokerageFinanceAdmin, BROKERAGE_FINANCE_ADMIN_USER_TYPES, booksReachUserType } from "@/lib/auth/resolve-user-role"
 import { KernelEvent } from "./events"
 import { processKernelEvent } from "./notification-engine"
 import { syncAgentLedgerToStamp, payoutFundsGate } from "@/lib/commission/ledger-sync"
@@ -416,9 +416,7 @@ export interface EmailFinancialReportInput {
  *  judged as itself (a broker's reach is a broker's, principal flag or not); only a principal whose label is NOT a roster seat
  *  (live: typed 'agent') is judged as the lead of the tenant's one team. */
 function booksViewer(ctx: FinancialActorContext): { userId: string; brokerageId: string; userType: string | null | undefined } {
-  const label = String(ctx.userType ?? "").toLowerCase()
-  const asPrincipal = ctx.isTenantPrincipal === true && !BROKERAGE_FINANCE_ADMIN_USER_TYPES.has(label)
-  return { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: asPrincipal ? "team_lead" : ctx.userType }
+  return { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: booksReachUserType(ctx) }
 }
 
 /**

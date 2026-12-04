@@ -706,6 +706,96 @@ async function main() {
       identityFromService("const supabase = await createServiceClient()\n  const { data: { user } } = await supabase.auth.getUser()"))
   }
 
+  // ═══ §10 — the agreements, concessions, client fees and term changes that set one agent's money (the lib writers, driven
+  // with the SESSION actor shape their doors pass; the roster gate is unchanged and the reach is asked after it) ══════════════
+  const reachRefused = (r: any) => r?.ok === false && /^forbidden: .*(office outside your assignment|another team|outside your reach|not in your brokerage)/.test(String(r?.error))
+  const passedReach = (r: any) => r?.ok === true || (r?.ok === false && !/^forbidden/.test(String(r?.error)) && !r?.__threw)
+  const actor = (c: Ctx) => ({ userId: c.userId, agentId: c.agentId, brokerageId: c.brokerageId, userType: c.userType, isTenantPrincipal: c.isTenantPrincipal })
+  const touched = (from: number, table: string) => moneyWrites(from).filter((w) => w.table === table && w.op !== "select").length
+
+  section("§10 · T46 — the executed agent agreement: effective date, amendment, start date — only for an agent inside the seat's reach")
+  {
+    const AA = await load("lib/agreements/agent-agreements.ts")
+    check("the agent agreement writers load", !AA.__err, AA.__err)
+    const CS1 = id("e", 21), CS2 = id("e", 22)
+    const agreements = () => seed("contract_signatures", [CS1, CS2].map((cid, i) => ({ id: cid, brokerage_id: BA, agent_id: i === 0 ? AGA1 : AGA2, contract_type: "independent_contractor", esign_status: "fully_signed", fully_signed_at: "2026-01-02T00:00:00.000Z", effective_date: null, amends_contract_signature_id: null, document_url: "https://docs.example.test/ica.pdf" })))
+    fresh(); agreements(); const m = mark()
+    const e2 = await quiet(() => AA.recordAgreementEffectiveDate(G.__A1.db(), actor(BRK1), { contractSignatureId: CS2, effectiveDate: "2026-01-05" }))
+    const a2 = await quiet(() => AA.recordAgentAgreementAmendment(G.__A1.db(), actor(BRK1), { amendsContractSignatureId: CS2, executedOn: "2026-02-01", effectiveDate: "2026-02-15", documentUrl: "https://docs.example.test/amend.pdf" }))
+    const s2 = await quiet(() => AA.setAgentStartDateFromAgreement(G.__A1.db(), actor(BRK1), { agentId: AGA2, contractSignatureId: CS2 }))
+    check("T46 NEGATIVE (the finding; RED AT BASE) — the office-1 broker recording an office-2 agent's effective date, an amendment, and the start date: each refused in words, ZERO contract_signatures / agents writes",
+      reachRefused(e2) && reachRefused(a2) && reachRefused(s2) && touched(m, "contract_signatures") === 0 && touched(m, "agents") === 0, { e2, a2, s2 })
+    fresh(); agreements()
+    const e1 = await quiet(() => AA.recordAgreementEffectiveDate(G.__A1.db(), actor(BRK1), { contractSignatureId: CS1, effectiveDate: "2026-01-05" }))
+    const eO = await quiet(() => AA.recordAgreementEffectiveDate(G.__A1.db(), actor(OWN), { contractSignatureId: CS2, effectiveDate: "2026-01-06" }))
+    check("T46 POSITIVE — the office-1 broker records office 1's agent's effective date; the owner records office 2's (each row now carries it)",
+      e1?.ok === true && eO?.ok === true && T("contract_signatures").find((r) => r.id === CS1)?.effective_date === "2026-01-05" && T("contract_signatures").find((r) => r.id === CS2)?.effective_date === "2026-01-06", { e1, eO })
+  }
+
+  section("§10 · T47 — terms verification and the referral agreement: only for an agent inside the seat's reach")
+  {
+    const ON = await load("lib/commission/agreement-onboarding.ts"), RF = await load("lib/agreements/referral-agreements.ts")
+    check("the terms and referral writers load", !ON.__err && !RF.__err, { ON: ON.__err, RF: RF.__err })
+    const CS3 = id("e", 23), CS4 = id("e", 24), RF2 = id("e", 25), RF1 = id("e", 26), DOC = id("e", 27)
+    const rows = () => {
+      seed("contract_signatures", [CS3, CS4].map((cid, i) => ({ id: cid, brokerage_id: BA, agent_id: i === 0 ? AGA2 : AGA1, contract_type: "commission_agreement", esign_status: "fully_signed", fully_signed_at: "2026-01-02T00:00:00.000Z", effective_date: "2026-01-05", amends_contract_signature_id: null })))
+      seed("referrals", [{ id: RF2, brokerage_id: BA, agent_id: AGA2, referring_agent_id: null, referral_agreement_document_id: null }, { id: RF1, brokerage_id: BA, agent_id: AGA1, referring_agent_id: null, referral_agreement_document_id: null }])
+      seed("documents", [{ id: DOC, brokerage_id: BA }])
+    }
+    fresh(); rows(); const m = mark()
+    const v2 = await quiet(() => ON.verifyAgreementTerms(G.__A1.db(), actor(BRK1), { contractSignatureId: CS3, terms: { split_percent: 70 } }))
+    const r2 = await quiet(() => RF.recordReferralAgreement(G.__A1.db(), actor(BRK1), { referralId: RF2, documentId: DOC, executedOn: "2026-02-01" }))
+    check("T47 NEGATIVE (RED AT BASE) — the office-1 broker verifying an office-2 agent's commission terms and recording an office-2 agent's referral agreement: refused in words, ZERO profile / referral writes",
+      reachRefused(v2) && reachRefused(r2) && touched(m, "agent_commission_profiles") === 0 && touched(m, "referrals") === 0, { v2, r2 })
+    fresh(); rows()
+    const v1 = await quiet(() => ON.verifyAgreementTerms(G.__A1.db(), actor(BRK1), { contractSignatureId: CS4, terms: { split_percent: 70 } }))
+    const r1 = await quiet(() => RF.recordReferralAgreement(G.__A1.db(), actor(BRK1), { referralId: RF1, documentId: DOC, executedOn: "2026-02-01" }))
+    const rO = await quiet(() => RF.recordReferralAgreement(G.__A1.db(), actor(OWN), { referralId: RF2, documentId: DOC, executedOn: "2026-02-01" }))
+    check("T47 POSITIVE — the office-1 broker verifies office 1's agent's terms and records office 1's referral; the owner records office 2's",
+      passedReach(v1) && r1?.ok === true && rO?.ok === true, { v1, r1, rO })
+  }
+
+  section("§10 · T48 — a concession and a client-agreement fee: decided, verified or amended only inside the seat's reach")
+  {
+    const AC = await load("lib/commission/agent-concession.ts"), CF = await load("lib/commission/client-agreement-fees.ts")
+    check("the concession and client-fee writers load", !AC.__err && !CF.__err, { AC: AC.__err, CF: CF.__err })
+    const AD2 = id("e", 31), AD1 = id("e", 32), FE2 = id("e", 33)
+    const rows = () => {
+      seed("commission_adjustments", [AD2, AD1].map((aid, i) => ({ id: aid, brokerage_id: BA, transaction_id: i === 0 ? DA2 : DA1, adjustment_type: "discount", applies_to: "gross", direction: "credit", value_type: "flat", value: 500, approval_status: "requested", concession_agent_id: i === 0 ? AGA2 : AGA1, is_active: true, created_at: "2026-03-01T00:00:00.000Z" })))
+      seed("client_agreement_fees", [{ id: FE2, brokerage_id: BA, agent_id: AGA2, status: "entered", fee_kind: "admin_fee", payer: "buyer", receiver: "brokerage", value: 395, value_type: "flat", listing_agreement_id: null, buyer_broker_agreement_id: id("e", 34) }])
+    }
+    fresh(); rows(); const m = mark()
+    const d2 = await quiet(() => AC.decideAgentConcession(G.__A1.db(), actor(BRK1), { adjustmentId: AD2, decision: "approved" }))
+    const f2 = await quiet(() => CF.amendClientAgreementFee(G.__A1.db(), actor(BRK1), { supersedesFeeId: FE2, amendmentDocumentId: id("e", 35), entry: { receiver: "brokerage", value: 400, valueType: "flat" } }))
+    check("T48 NEGATIVE (RED AT BASE) — the office-1 broker approving an office-2 agent's concession and amending an office-2 agent's client fee: refused in words, ZERO adjustment / fee writes",
+      reachRefused(d2) && reachRefused(f2) && touched(m, "commission_adjustments") === 0 && touched(m, "client_agreement_fees") === 0, { d2, f2 })
+    fresh(); rows()
+    const d1 = await quiet(() => AC.decideAgentConcession(G.__A1.db(), actor(BRK1), { adjustmentId: AD1, decision: "approved" }))
+    const dO = await quiet(() => AC.decideAgentConcession(G.__A1.db(), actor(OWN), { adjustmentId: AD2, decision: "approved" }))
+    const fO = await quiet(() => CF.amendClientAgreementFee(G.__A1.db(), actor(OWN), { supersedesFeeId: FE2, amendmentDocumentId: id("e", 35), entry: { receiver: "brokerage", value: 400, valueType: "flat" } }))
+    check("T48 POSITIVE — the office-1 broker decides office 1's concession and the owner office 2's (both approved); the owner passes the reach on office 2's fee",
+      d1?.ok === true && dO?.ok === true && passedReach(fO), { d1, dO, fO })
+  }
+
+  section("§10 · T49 — a commission term change: decided, and queued, only for a deal inside the seat's reach")
+  {
+    const TC = await load("lib/commission/commission-term-change.ts")
+    check("the term change module loads", !TC.__err, TC.__err)
+    const TC2 = id("e", 41), TC1 = id("e", 42)
+    const rows = () => seed("commission_adjustments", [TC2, TC1].map((tid, i) => ({ id: tid, brokerage_id: BA, transaction_id: i === 0 ? DA2 : DA1, adjustment_type: "rate_override", applies_to: "gross", direction: "credit", value_type: "percent", value: 2.5, prior_value: 3, approval_status: "requested", is_active: true, created_at: "2026-03-01T00:00:00.000Z" })))
+    const note = "The seller declined the reduction in writing."
+    fresh(); rows(); const m = mark()
+    const x2 = await quiet(() => TC.decideCommissionTermChange(G.__A1.db(), actor(BRK1), { adjustmentId: TC2, decision: "denied", note }))
+    const qB = await quiet(() => TC.listPendingCommissionTermChanges(G.__A1.db(), actor(BRK1)))
+    check("T49 NEGATIVE (RED AT BASE) — the office-1 broker denying an office-2 deal's commission change is refused in words (ZERO adjustment writes), and office 2's change is not on the office-1 broker's queue",
+      reachRefused(x2) && touched(m, "commission_adjustments") === 0 && qB?.ok === true && !(qB.records ?? []).some((r: any) => r.id === TC2), { x2, q: qB?.records?.map((r: any) => r.id) ?? qB })
+    const qO = await quiet(() => TC.listPendingCommissionTermChanges(G.__A1.db(), actor(OWN)))
+    const x1 = await quiet(() => TC.decideCommissionTermChange(G.__A1.db(), actor(BRK1), { adjustmentId: TC1, decision: "denied", note }))
+    const xO = await quiet(() => TC.decideCommissionTermChange(G.__A1.db(), actor(OWN), { adjustmentId: TC2, decision: "denied", note }))
+    check("T49 POSITIVE — the office-1 broker's queue holds office 1's change and the owner's holds both; the office-1 broker passes the reach on office 1's, the owner on office 2's",
+      sameSet((qB?.records ?? []).map((r: any) => r.id), [TC1]) && sameSet((qO?.records ?? []).map((r: any) => r.id), [TC1, TC2]) && passedReach(x1) && passedReach(xO), { qO: qO?.records?.map((r: any) => r.id) ?? qO, x1, xO })
+  }
+
   {
     check("no fetch was attempted by any door (no provider, no network)", G.__A1.fetches === 0, G.__A1.fetches)
   }
@@ -727,7 +817,10 @@ async function main() {
   reels go to the finance tier whose reach is the WHOLE tenant — a multi-office tenant with no recorded tenant leadership grant now
   notifies nobody (fail closed; the owner's grant is the fix, not a wider list), and the roster read is capped at 50 seats; the board
   packet's PDF, its storage and the reel queue run on a storage stub; the document door's legacy-URL lookup is answered with the
-  in-memory .ilike (the fake has no case-sensitive .like); the billing page is judged by its source, not rendered; no live readback.`)
+  in-memory .ilike (the fake has no case-sensitive .like); the billing page is judged by its source, not rendered; §10 drives the
+  agreement, concession, client-fee and term-change WRITERS with the session actor shape (their action doors' session resolution is
+  not re-driven); the fee amendment and the term-change decision positives prove the reach PASSES, not that the whole door lands;
+  a deal whose agents sit in two offices is reachable from either office; no live readback.`)
   process.exit(failed ? 1 : 0)
 }
 main().catch((e) => { console.error(e); process.exit(1) })
