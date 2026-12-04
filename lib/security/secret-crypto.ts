@@ -26,7 +26,7 @@
 //
 // Pure + deterministic given the key (except the random IV).
 
-import { createCipheriv, createDecipheriv, randomBytes, createHash } from "node:crypto"
+import { createCipheriv, createDecipheriv, randomBytes, createHash, createHmac } from "node:crypto"
 
 const PREFIX = "enc:v1:"
 
@@ -70,6 +70,16 @@ class SecretStorageRefusedError extends Error {
 
 export function isSecretStorageRefused(e: unknown): e is SecretStorageRefusedError {
   return e instanceof SecretStorageRefusedError
+}
+
+/**
+ * WAVE 159 (159E2): PURPOSE-BOUND SIGNING SUBKEYS derived from the same configured key(s) — HMAC-SHA256(key, label), current
+ * first, then the previous key (rotation: a link signed before the rotation still verifies). The label binds the subkey to ONE
+ * use, so a signature made for one purpose can never verify for another, and the encryption key itself never signs anything.
+ * Empty when no key is configured: a caller that needs a signature then FAILS CLOSED (it has no way to make one).
+ */
+export function derivedSigningKeys(label: string): Buffer[] {
+  return readKeys().map(({ key }) => createHmac("sha256", key).update(`vip-subkey:${label}`).digest())
 }
 
 /** Is an encryption key configured? A caller may ask BEFORE a side effect it cannot undo

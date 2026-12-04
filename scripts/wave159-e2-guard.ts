@@ -1,0 +1,440 @@
+#!/usr/bin/env tsx
+/**
+ * scripts/wave159-e2-guard.ts — WAVE 159, lane 159E2: a working unsubscribe / preference link in every marketing email;
+ * transactional mail classified by its primary purpose and never suppressed by a marketing opt-out.
+ *
+ * Drives the REAL product entrypoints — lib/providers/dispatch.ts dispatchEmail (every gate, the action ledger, the assembler)
+ * and app/api/unsubscribe/route.ts GET / POST — on scripts/in-memory-supabase.ts. Seams (registerHooks, never a patched product
+ * file): the service client → the in-memory world; the provider adapter (lib/providers/messaging sendEmail / sendSMS) → a
+ * counter that records what would have gone on the wire; server-only / next/cache / next/headers / the kernel emitter; fetch
+ * throws (no network, no provider, no model). SECRETS_ENCRYPTION_KEY is a TEST key set in this process only (the signed-link
+ * seam); it is never a real key.
+ *
+ * T-cases (the directive's acceptance tests 49, 50, 51, 53, 56) and the footer rule:
+ *   FOOTER  every marketing email carries the sender, its postal address, a no-login link and RFC 8058 one-click — or is refused.
+ *   T49     an opt-out binds every marketing variant (newsletter by id and by address, drip, review ask, alert, touchpoint, update).
+ *   T50     a verified transactional email is not suppressed by a marketing opt-out; a promo inside one makes it marketing.
+ *   T51     the opt-out needs no login: GET never writes, one-click POST works, idempotent, one answer for every invalid link.
+ *   T53     a duplicate marketing send is reconciled by its idempotency key: one provider call.
+ *   T56     review requests are neutral: no sentiment gating in the copy screen or the channel choice.
+ *
+ * RED AT BASE: W159E2_ROOT=<base tree> runs the same checks against the base commit (an address-only newsletter went out with
+ * no footer and no List-Unsubscribe; a transactional notice to an opted-out contact was refused; a duplicate sent twice).
+ * Never writes inside the repo. Ends with `N passed, M failed`, WAVE159_E2_PASS / WAVE159_E2_FAIL, then BLIND SPOTS.
+ */
+import { existsSync, readFileSync, statSync } from "node:fs"
+import { join } from "node:path"
+import { pathToFileURL } from "node:url"
+import { registerHooks } from "node:module"
+import { randomUUID } from "node:crypto"
+import { stripComments, blankStrings } from "./strip-comments"
+import { memSupabase, type MemClient, type Row } from "./in-memory-supabase"
+
+const ROOT = process.env.W159E2_ROOT || process.cwd()
+let passed = 0, failed = 0
+const fails: string[] = []
+function check(name: string, ok: boolean, detail?: unknown) {
+  if (ok) { passed++; console.log(`  ✓ ${name}`) } else { failed++; fails.push(name); console.log(`  ✗ ${name}${detail !== undefined ? `\n      ${JSON.stringify(detail)?.slice(0, 700)}` : ""}`) }
+}
+const section = (s: string) => console.log(`\n═══ ${s} ═══`)
+const raw = (f: string) => { const p = join(ROOT, f); return existsSync(p) ? readFileSync(p, "utf8") : "" }
+
+// ── the seams ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+const TEST_SIGNING_KEY = "59e259e259e259e259e259e259e259e259e259e259e259e259e259e259e259e2" // a TEST key for this process only
+process.env.SECRETS_ENCRYPTION_KEY = TEST_SIGNING_KEY
+delete process.env.SECRETS_ENCRYPTION_KEY_PREVIOUS
+delete process.env.NEXT_PUBLIC_APP_URL
+for (const k of ["SENDGRID_API_KEY", "TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "NEXT_PUBLIC_SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"]) delete process.env[k]
+const G = globalThis as any
+G.__E2 = { mem: null as MemClient | null, sent: [] as Row[], ip: "10.159.0.1", sessionAsked: 0 }
+G.fetch = async () => { throw new Error("no network in the 159E2 guard") }
+process.on("unhandledRejection", () => { /* fire-and-forget echoes (usage log, outcome claim) — fatal to nothing */ })
+
+const BY_SPEC: Record<string, string> = {
+  "server-only": "export {}",
+  "next/cache": "export function revalidatePath(){}; export function revalidateTag(){}; export function unstable_noStore(){}; export function unstable_cache(f){ return f }",
+  "next/headers": "export async function headers(){ return new Map([['x-forwarded-for', globalThis.__E2.ip]]) }; export async function cookies(){ return { get(){}, getAll(){ return [] }, set(){}, delete(){} } }",
+  "@/lib/supabase/service": "export function createServiceClient(){ return globalThis.__E2.mem }; export const createClient = createServiceClient",
+  // A SESSION IS NEVER AVAILABLE: anything that asks for one is counted (T51 — the opt-out must not need a login).
+  "@/lib/supabase/server": "export async function createClient(){ globalThis.__E2.sessionAsked++; throw new Error('no session in the 159E2 guard') }; export const createServerClient = createClient",
+  "@/lib/kernel/emit": "export function isKernelEventValue(){ return true }; export async function emitKernelEvent(){ return { inserted: false, lifecycleEventId: null, fanOutOk: true, error: null } }; export function asWriteResult(){ return { data: null, error: null } }",
+  "@/lib/kernel/notification-engine": "export async function processKernelEvent(){}",
+  "@/lib/providers/messaging": "export async function sendEmail(p){ const s = globalThis.__E2.sent; s.push(p); return { success: true, provider: 'sendgrid', providerMessageId: 'msg-' + s.length } }; export async function sendSMS(){ return { success: false, error: 'no sms in the 159E2 guard' } }",
+}
+const dataUrl = (c: string) => `data:text/javascript,${encodeURIComponent(c)}`
+function aliasPath(rel: string): string | null {
+  for (const c of [rel, `${rel}.ts`, `${rel}.tsx`, `${rel}/index.ts`, `${rel}/index.tsx`]) {
+    const p = join(ROOT, c)
+    if (existsSync(p) && !statSync(p).isDirectory()) return p
+  }
+  return null
+}
+registerHooks({
+  resolve(spec: string, ctx: any, next: any) {
+    if (BY_SPEC[spec] !== undefined) return { url: dataUrl(BY_SPEC[spec]), shortCircuit: true }
+    const aliased = spec.startsWith("@/") ? aliasPath(spec.slice(2)) : null
+    return aliased ? { url: pathToFileURL(aliased).href, shortCircuit: true } : next(spec, ctx)
+  },
+})
+const load = async (p: string): Promise<any> => { const f = join(ROOT, p); if (!existsSync(f)) return {}; return import(pathToFileURL(f).href) }
+const REAL = { warn: console.warn, error: console.error, log: console.log }
+const quiet = async <T>(fn: () => Promise<T>): Promise<T> => {
+  if (process.env.W159E2_DEBUG) return fn()
+  console.warn = () => {}; console.error = () => {}; console.log = () => {}
+  try { return await fn() } finally { console.warn = REAL.warn; console.error = REAL.error; console.log = REAL.log }
+}
+async function drive<T>(fn: () => Promise<T>): Promise<{ r: T | undefined; threw: string | null }> {
+  try { return { r: await quiet(fn), threw: null } } catch (e) { return { r: undefined, threw: (e as Error)?.message ?? String(e) } }
+}
+
+// ── the world ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+const id = () => randomUUID()
+const B = id(), B_BARE = id(), U = id()
+const C1 = id(), C2 = id(), C3 = id(), C4 = id(), C5 = id(), L1 = id()
+const TOK = { [C1]: id(), [C2]: id(), [C3]: id(), [C4]: id(), [C5]: id() } as Record<string, string>
+const mail = (cid: string) => `p-${cid.slice(0, 8)}@example.test`
+function contact(cid: string, brokerageId = B, extra: Row = {}): Row {
+  return {
+    id: cid, contact_id: id(), brokerage_id: brokerageId, first_name: "Pat", last_name: "Client", email: mail(cid), phone: `+1305555${cid.replace(/\D/g, "").slice(0, 4).padEnd(4, "0")}`,
+    unsubscribe_token: TOK[cid] ?? null, tcpa_consent: true, dnc_status: false, state: "GA", email_opt_out: false, email_unsubscribed: false,
+    sms_opt_out: false, opt_out_channels: [], status: "active", ...extra,
+  }
+}
+function world(): MemClient {
+  const mem = memSupabase({
+    brokerages: [
+      { id: B, name: "Harbor Realty", dba: null, address: "100 Harbor Blvd", address_line2: "Suite 2", city: "Destin", state: "FL", zip: "32541" },
+      { id: B_BARE, name: "Bare Realty", dba: null, address: null, city: null, state: null, zip: null },
+    ],
+    users: [{ id: U, email_signature: null }], teams: [], team_members: [], agents: [], brokerage_brand_settings: [],
+    contacts: [contact(C1), contact(C2), contact(C3), contact(C4), contact(C5), contact(id(), B_BARE)],
+    leads: [{ id: L1, brokerage_id: B, email: "lead-one@example.test", phone: null, phone_digits: null, contact_id: null, opt_out_channels: [], email_opt_out: false, status: "new" }],
+    contact_suppression_list: [], platform_suppression_list: [], contact_consent_events: [], agent_action_ledger: [],
+    // Both tenants pay (the subscription half of the egress pre-flight is not under test here).
+    subscriptions: [B, B_BARE].map((b) => ({ id: id(), brokerage_id: b, status: "active", trial_end: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() })),
+  }, { uuidIds: true, stampCreatedAt: true, unique: { agent_action_ledger: [["idempotency_key"]] } })
+  G.__E2.mem = mem
+  G.__E2.sent = []
+  return mem
+}
+const sentCount = () => (G.__E2.sent as Row[]).length
+const lastSent = () => (G.__E2.sent as Row[])[sentCount() - 1] as Row | undefined
+let ipN = 1
+const nextIp = () => { G.__E2.ip = `10.159.${Math.floor(ipN / 250)}.${(ipN++ % 250) + 1}` }
+
+async function main() {
+  console.log(`  root: ${ROOT}`)
+  const D = await load("lib/providers/dispatch.ts")
+  const CP = await load("lib/providers/campaign-purpose.ts")
+  const ROUTE = await load("app/api/unsubscribe/route.ts")
+  const S = await load("lib/kernel/compliance/check-suppression.ts")
+  // A marked promotional block, as a template author writes one (the attribute is the product's contract; at base it is absent,
+  // so the block carries no marker and the base classifier — which does not exist — cannot see it either).
+  const promoBlock = (inner: string) => CP.PROMOTIONAL_BLOCK_ATTR ? `<div ${String(CP.PROMOTIONAL_BLOCK_ATTR)}="1">${inner}</div>` : inner
+  const { NextRequest } = await import("next/server")
+  const dispatchEmail = D.dispatchEmail as (p: Row) => Promise<Row>
+  const send = (p: Row) => drive(() => dispatchEmail({ brokerageId: B, userId: U, humanApproved: true, subject: "December market report", html: "<p>Prices in your neighborhood rose 2% this month.</p>", ...p }))
+  const post = (path: string, init: { json?: Row; form?: Record<string, string>; multipart?: Record<string, string> }) => {
+    nextIp()
+    const url = `https://app.vipagentos.com${path}`
+    if (init.json) return new NextRequest(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(init.json) })
+    if (init.multipart) { const fd = new FormData(); for (const [k, v] of Object.entries(init.multipart)) fd.append(k, v); return new NextRequest(url, { method: "POST", body: fd }) }
+    return new NextRequest(url, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(init.form ?? {}).toString() })
+  }
+  const callPost = async (req: any) => { const res = await quiet(() => ROUTE.POST(req)) as Response; return { status: res.status, body: await res.json().catch(() => null) as Row | null } }
+  const rows = (mem: MemClient, t: string) => (mem.tables[t] ?? []) as Row[]
+
+  // ══ FOOTER ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+  section("FOOTER — every marketing email: sender, postal address, a no-login link and RFC 8058 one-click, or it does not go")
+  {
+    world()
+    const nl = await send({ to: "subscriber-only@example.test", channelPurpose: "campaign", systemSource: "newsletter" })
+    const wire = lastSent()
+    const h = (wire?.headers ?? {}) as Record<string, string>
+    check("FOOTER POSITIVE an ADDRESS-ONLY newsletter (no contact row) carries List-Unsubscribe <https…> + List-Unsubscribe-Post One-Click",
+      nl.r?.success === true && sentCount() === 1 && /^<https:\/\/[^>]+\/api\/unsubscribe\?[^>]+>$/.test(h["List-Unsubscribe"] ?? "") && h["List-Unsubscribe-Post"] === "List-Unsubscribe=One-Click",
+      { r: nl.r, threw: nl.threw, headers: h })
+    check("FOOTER POSITIVE …and its body names the sender and the physical postal address, with a visible no-login unsubscribe / preferences link",
+      /Harbor Realty/.test(String(wire?.html)) && /100 Harbor Blvd, Suite 2, Destin, FL 32541/.test(String(wire?.html)) && /href="https:\/\/[^"]+\/unsubscribe\?/.test(String(wire?.html)) && /Harbor Realty, 100 Harbor Blvd/.test(String(wire?.text)),
+      String(wire?.html).slice(-900))
+
+    world()
+    const bare = await send({ brokerageId: B_BARE, to: "subscriber-only@example.test", channelPurpose: "campaign", systemSource: "newsletter" })
+    check("FOOTER NEGATIVE a marketing email from a brokerage with NO postal address on file is REFUSED at the dispatcher — zero provider calls, the gap named in plain English",
+      bare.r?.success === false && bare.r?.providerKey === "marketing_footer_gate" && sentCount() === 0 && /postal address/.test(String(bare.r?.error)) && !/[a-z]+_[a-z_]+/.test(String(bare.r?.error).replace(/marketing_footer_gate/, "")),
+      { r: bare.r, threw: bare.threw, sent: sentCount() })
+
+    world()
+    delete process.env.SECRETS_ENCRYPTION_KEY
+    const unsigned = await send({ to: "subscriber-only@example.test", channelPurpose: "campaign", systemSource: "newsletter" })
+    process.env.SECRETS_ENCRYPTION_KEY = TEST_SIGNING_KEY
+    check("FOOTER NEGATIVE with no signing key an address-only marketing send has no credential → REFUSED (fail closed), zero provider calls",
+      unsigned.r?.success === false && unsigned.r?.providerKey === "marketing_footer_gate" && sentCount() === 0, { r: unsigned.r, threw: unsigned.threw })
+
+    world()
+    const unstated = await send({ to: "subscriber-only@example.test", systemSource: "newsletter" })
+    check("FOOTER POSITIVE a newsletter with NO stated purpose is still marketing (it was `conversation` at base) → full footer + one-click",
+      unstated.r?.success === true && (lastSent()?.headers as Row | undefined)?.["List-Unsubscribe-Post"] === "List-Unsubscribe=One-Click", { r: unstated.r, h: lastSent()?.headers })
+
+    world()
+    const byToken = await send({ to: mail(C1), contactId: C1, channelPurpose: "campaign", systemSource: "email_campaign" })
+    check("FOOTER POSITIVE a contact's marketing email carries THEIR token link (c + t) with one-click",
+      byToken.r?.success === true && new RegExp(`/api/unsubscribe\\?c=${C1}&t=${TOK[C1]}&channel=email>$`).test(String((lastSent()?.headers as Row)?.["List-Unsubscribe"])), lastSent()?.headers)
+
+    world()
+    const lead = await send({ to: "lead-one@example.test", leadId: L1, channelPurpose: "campaign", systemSource: "ai_isa" })
+    check("FOOTER POSITIVE a LEAD's marketing email carries a SIGNED credential (not the lead id) with one-click",
+      lead.r?.success === true && /\/api\/unsubscribe\?s=[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+&channel=email>$/.test(String((lastSent()?.headers as Row)?.["List-Unsubscribe"])) && !String(lastSent()?.html).includes(L1),
+      { r: lead.r, threw: lead.threw, h: lastSent()?.headers })
+
+    world()
+    const once = await send({ to: mail(C2), contactId: C2, channelPurpose: "conversation", systemSource: "inbox" })
+    const firstHtml = String(lastSent()?.html ?? "")
+    const twice = await send({ to: mail(C2), contactId: C2, channelPurpose: "conversation", systemSource: "inbox", html: firstHtml, subject: "Re: your question" })
+    const second = String(lastSent()?.html ?? "")
+    const n = (s: string, re: RegExp) => (s.match(re) ?? []).length
+    check("FOOTER POSITIVE an already-assembled body (pre-assembled by a caller, then dispatched) carries ONE footer and ONE legal line, not two",
+      once.r?.success === true && twice.r?.success === true && n(second, /Unsubscribe or manage your email preferences/g) === 1 && n(second, /Equal Housing Opportunity/g) === 1,
+      { a: n(firstHtml, /Equal Housing Opportunity/g), b: n(second, /Equal Housing Opportunity/g) })
+  }
+
+  // ══ CLASSIFICATION ═════════════════════════════════════════════════════════════════════════════════════════════════════════
+  section("CLASSIFICATION — by PRIMARY purpose (CAN-SPAM 16 CFR 316.3)")
+  {
+    const classify = CP.classifyEmailPrimaryPurpose as undefined | ((p: Row) => Row)
+    const c = (p: Row) => (classify ? classify(p) : null)
+    check("a drip / workflow sequence step (systemSource \"sequence\", no stated purpose) is MARKETING", c({ systemSource: "sequence", inferred: "conversation" })?.commercial === true)
+    check("review request, property alert, lifetime touchpoint (typed campaign purposes) are MARKETING",
+      ["review_request", "property_alert", "lifetime_touchpoint"].every((p) => c({ campaignPurpose: p, inferred: "campaign" })?.commercial === true))
+    check("a registered transactional notice is TRANSACTIONAL with its statutory basis", c({ channelPurpose: "transactional", systemSource: "transaction_parties_notice", inferred: "transactional" })?.transactionalBasis === "complete_agreed_transaction")
+    check("a transactional notice carrying a PROMOTIONAL block is MARKETING (primary purpose), never the reverse",
+      c({ channelPurpose: "transactional", systemSource: "transaction_parties_notice", inferred: "transactional", html: `<p>Closing moved to Friday.</p>${promoBlock("<p>Thinking of selling?</p>")}` })?.commercial === true)
+    check("an UNREGISTERED transactional claim is not verified (no basis) — the marketing opt-out still binds it",
+      c({ channelPurpose: "transactional", systemSource: "queue_drain", inferred: "transactional" })?.transactionalBasis === null && c({ channelPurpose: "transactional", systemSource: "queue_drain", inferred: "transactional" })?.commercial === false)
+    check("POSITIVE CONTROL a one-to-one conversation stays a conversation (the classifier does not call everything marketing)", c({ channelPurpose: "conversation", systemSource: "inbox", inferred: "conversation" })?.commercial === false)
+    const reg = (CP.TRANSACTIONAL_EMAIL_SOURCES ?? {}) as Record<string, string>
+    const bases = new Set((CP.TRANSACTIONAL_BASES ?? []) as string[])
+    check("every registered transactional source names one of the five statutory bases (no free-text basis)", Object.keys(reg).length > 0 && Object.values(reg).every((b) => bases.has(b)), reg)
+    const overlap = Object.keys(reg).filter((s) => (CP.COMMERCIAL_EMAIL_SOURCES as Set<string> | undefined)?.has(s))
+    check("no source is BOTH a commercial and a transactional source (one vocabulary per function)", !!CP.COMMERCIAL_EMAIL_SOURCES && overlap.length === 0, overlap)
+  }
+
+  // ══ T49 ════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+  section("T49 — an opt-out binds EVERY marketing variant, at once (T0 → T0+1)")
+  {
+    const mem = world()
+    const opt = await callPost(post(`/api/unsubscribe`, { json: { token: TOK[C1], c: C1, channel: "email" } }))
+    check("T49 POSITIVE the contact opts out through the footer link's page (token credential, no login) → 200", opt.status === 200 && opt.body?.success === true, opt)
+    const variants: Array<[string, Row]> = [
+      ["newsletter by contact", { channelPurpose: "campaign", systemSource: "newsletter" }],
+      ["drip / sequence step", { systemSource: "sequence" }],
+      ["bulk email campaign", { channelPurpose: "campaign", systemSource: "email_campaign" }],
+      ["review request", { channelPurpose: "campaign", campaignPurpose: "review_request", systemSource: "review_automation" }],
+      ["property alert", { channelPurpose: "campaign", campaignPurpose: "property_alert", systemSource: "property_alert" }],
+      ["lifetime touchpoint", { channelPurpose: "campaign", campaignPurpose: "lifetime_touchpoint", systemSource: "lifetime_touchpoints" }],
+      ["pre-listing drip (update)", { channelPurpose: "update", systemSource: "prelisting_drip" }],
+    ]
+    const refused: string[] = [], leaked: string[] = []
+    for (const [label, v] of variants) {
+      const before = sentCount()
+      const r = await send({ to: mail(C1), contactId: C1, ...v, subject: `About your home: ${label}` })
+      if (r.r?.success === false && sentCount() === before) refused.push(label); else leaked.push(label)
+    }
+    check(`T49 NEGATIVE every marketing variant to the opted-out contact is refused with zero provider calls (${variants.length} variants)`, leaked.length === 0, { leaked })
+    const before = sentCount()
+    const byAddr = await send({ to: mail(C1).toUpperCase(), channelPurpose: "campaign", systemSource: "newsletter" })
+    check("T49 NEGATIVE …including an ADDRESS-ONLY newsletter to the same person's address (another spelling)", byAddr.r?.success === false && sentCount() === before, byAddr.r)
+    const okBefore = sentCount()
+    // Each variant with its own subject — identical content to one person on one day is ONE send by design (T53).
+    for (const [label, v] of variants) await send({ to: mail(C2), contactId: C2, ...v, subject: `About your home: ${label}` })
+    check("T49 POSITIVE CONTROL the same variants to a contact who did NOT opt out are all sent", sentCount() - okBefore === variants.length, { sent: sentCount() - okBefore })
+    const sup = rows(mem, "contact_suppression_list").filter((r) => r.contact_id === C1 && r.channel === "email")
+    const ev = rows(mem, "contact_consent_events").filter((r) => r.contact_id === C1)
+    check("T49 the opt-out's PROVENANCE survives: the list row (source email_footer, reason) and the consent ledger row (consented false, its source)",
+      sup.length === 1 && sup[0].source === "email_footer" && !!sup[0].suppression_reason && ev.some((e) => e.consented === false && e.consent_source === "email_footer" && e.consent_type === "email_unsubscribe"), { sup, ev })
+
+    // The preference page's extra choices: texts and postal mail, by the person's choice.
+    const pref = await callPost(post(`/api/unsubscribe`, { json: { token: TOK[C3], c: C3, channel: "email", channels: ["email", "sms", "mail"] } }))
+    const smsAfter = await quiet(() => S.checkSuppression({ brokerageId: B, contactId: C3, channel: "sms" }, { client: mem }))
+    const mailAfter = await quiet(() => S.checkSuppression({ brokerageId: B, contactId: C3, channel: "mail" }, { client: mem }))
+    const c3rows = rows(mem, "contact_suppression_list").filter((r) => r.contact_id === C3)
+    check("T49 POSITIVE the preference page's \"also stop texts / postal mail\" choices bind those channels too, each with its own provenance",
+      pref.status === 200 && smsAfter?.suppressed === true && mailAfter?.suppressed === true && c3rows.some((r) => r.channel === "sms" && r.source === "email_preference_center"), { pref, smsAfter, mailAfter, c3rows })
+    const smsOther = await quiet(() => S.checkSuppression({ brokerageId: B, contactId: C1, channel: "sms" }, { client: mem }))
+    check("T49 POSITIVE CONTROL an email-only opt-out does not silently stop texts the person did not ask to stop", smsOther?.suppressed === false, smsOther)
+
+    // A LEAD opts out through its signed link (one-click), and the next campaign to that lead is refused.
+    world()
+    await send({ to: "lead-one@example.test", leadId: L1, channelPurpose: "campaign", systemSource: "ai_isa" })
+    const leadHeader = String((lastSent()?.headers as Row | undefined)?.["List-Unsubscribe"] ?? "").replace(/^<|>$/g, "")
+    const leadUrl = leadHeader ? new URL(leadHeader) : null
+    const lone = leadUrl ? await callPost(post(`/api/unsubscribe${leadUrl.search}`, { form: { "List-Unsubscribe": "One-Click" } })) : null
+    const lb = sentCount()
+    const leadAfter = await send({ to: "lead-one@example.test", leadId: L1, channelPurpose: "campaign", systemSource: "ai_isa", subject: "New listings this week" })
+    check("T49 NEGATIVE a LEAD's one-click opt-out (from the header the email carried) binds the next marketing email to them",
+      lone?.status === 200 && leadAfter.r?.success === false && sentCount() === lb, { lone, leadAfter: leadAfter.r })
+  }
+
+  // ══ T50 ════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+  section("T50 — transactional mail is classified, and a marketing opt-out never suppresses it")
+  {
+    const mem = world()
+    await callPost(post(`/api/unsubscribe`, { json: { token: TOK[C1], c: C1, channel: "email" } }))
+    const before = sentCount()
+    const tx = await send({ to: mail(C1), contactId: C1, channelPurpose: "transactional", systemSource: "transaction_parties_notice", subject: "Your closing moved to Friday", html: "<p>Your closing is now Friday at 10am.</p>" })
+    const wire = lastSent()
+    check("T50 POSITIVE a VERIFIED transactional notice to a contact who unsubscribed from marketing IS SENT (one provider call)",
+      tx.r?.success === true && sentCount() === before + 1, { r: tx.r, threw: tx.threw })
+    check("T50 POSITIVE …and it carries no marketing footer or List-Unsubscribe (a transactional message is not marketing)",
+      !!wire && Object.keys((wire.headers ?? {}) as Row).length === 0 && !/Unsubscribe or manage/.test(String(wire.html)), wire?.headers)
+    const promoBefore = sentCount()
+    const promo = await send({ to: mail(C1), contactId: C1, channelPurpose: "transactional", systemSource: "transaction_parties_notice", subject: "Your closing moved to Friday",
+      html: `<p>Your closing is now Friday at 10am.</p>${promoBlock("<p>Know someone selling? Ask about our listing special.</p>")}` })
+    check("T50 NEGATIVE the same notice WITH a promotional block is marketing by primary purpose → the opt-out binds, zero provider calls",
+      promo.r?.success === false && sentCount() === promoBefore, promo.r)
+    const unregBefore = sentCount()
+    const unreg = await send({ to: mail(C1), contactId: C1, channelPurpose: "transactional", systemSource: "queue_drain", subject: "Update" })
+    check("T50 NEGATIVE a 'transactional' claim from a sender NOT registered as one is not exempt — the opt-out binds", unreg.r?.success === false && sentCount() === unregBefore, unreg.r)
+    mem.tables.contact_suppression_list.push({ id: id(), brokerage_id: B, contact_id: C4, email: mail(C4), channel: "email", suppression_reason: "Hard bounce", source: "manual", created_at: new Date().toISOString() })
+    const bounceBefore = sentCount()
+    const bounced = await send({ to: mail(C4), contactId: C4, channelPurpose: "transactional", systemSource: "transaction_parties_notice", subject: "Your closing moved" })
+    check("T50 NEGATIVE only MARKETING opt-outs are passed over: a non-unsubscribe row (an admin / bounce block) still stops a transactional email",
+      bounced.r?.success === false && sentCount() === bounceBefore, bounced.r)
+    mem.tables.contact_suppression_list.push({ id: id(), brokerage_id: B, contact_id: C3, email: mail(C3), channel: "email", suppression_reason: "Replied: please stop emailing me", source: "inbound_email", created_at: new Date().toISOString() })
+    const replyBefore = sentCount()
+    const replied = await send({ to: mail(C3), contactId: C3, channelPurpose: "transactional", systemSource: "transaction_parties_notice", subject: "Your closing moved" })
+    check("T50 NEGATIVE an AMBIGUOUS stop (an emailed reply — it may have answered anything) still stops a transactional email (fail closed)",
+      replied.r?.success === false && sentCount() === replyBefore, replied.r)
+    G.__E2.mem.tables.platform_suppression_list.push({ id: id(), email: mail(C5), reason: "spam_complaint" })
+    const platBefore = sentCount()
+    const plat = await send({ to: mail(C5), contactId: C5, channelPurpose: "transactional", systemSource: "transaction_parties_notice", subject: "Your closing moved" })
+    check("T50 NEGATIVE the platform suppression list (a spam complaint) still binds a transactional email", plat.r?.success === false && sentCount() === platBefore, plat.r)
+    const ok = await send({ to: mail(C2), contactId: C2, channelPurpose: "transactional", systemSource: "transaction_parties_notice", subject: "Your closing moved" })
+    check("T50 POSITIVE CONTROL a transactional notice to a contact with no opt-out is sent", ok.r?.success === true, ok.r)
+  }
+
+  // ══ T51 ════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+  section("T51 — the marketing unsubscribe needs no login")
+  {
+    const auth = await load("app/constants/auth.ts")
+    const cls = (p: string) => (typeof auth.classifyProxyPath === "function" ? auth.classifyProxyPath(p) : "unknown")
+    check("T51 POSITIVE the proxy lets an anonymous person reach the page and the endpoint (/unsubscribe, /api/unsubscribe are not protected)",
+      ["/unsubscribe", "/api/unsubscribe"].every((p) => cls(p) === "open" || cls(p) === "public"), { page: cls("/unsubscribe"), api: cls("/api/unsubscribe") })
+    check("T51 POSITIVE CONTROL the classifier does protect a signed-in surface", cls("/dashboard") === "protected", cls("/dashboard"))
+
+    const mem = world()
+    G.__E2.sessionAsked = 0
+    const writesBefore = mem.writes.length
+    nextIp()
+    const getRes = typeof ROUTE.GET === "function" ? await quiet(() => ROUTE.GET(new NextRequest(`https://app.vipagentos.com/api/unsubscribe?c=${C1}&t=${TOK[C1]}&channel=email`))) as Response : null
+    check("T51 NEGATIVE a GET (a link scanner, a preview pane) writes NOTHING and sends the person to the confirmation page with the same credential",
+      !!getRes && getRes.status === 303 && /\/unsubscribe\?c=/.test(getRes.headers.get("location") ?? "") && mem.writes.length === writesBefore,
+      { status: getRes?.status, loc: getRes?.headers.get("location"), writes: mem.writes.length - writesBefore })
+    const one = await callPost(post(`/api/unsubscribe?c=${C1}&t=${TOK[C1]}&channel=email`, { form: { "List-Unsubscribe": "One-Click" } }))
+    const oneRows = rows(mem, "contact_suppression_list").filter((r) => r.contact_id === C1)
+    check("T51 POSITIVE the RFC 8058 one-click POST (form body, credential in the query, no cookie, no session) unsubscribes — source email_one_click",
+      one.status === 200 && oneRows.length === 1 && oneRows[0].source === "email_one_click" && G.__E2.sessionAsked === 0, { one, oneRows, sessionAsked: G.__E2.sessionAsked })
+    const multi = await callPost(post(`/api/unsubscribe?c=${C2}&t=${TOK[C2]}&channel=email`, { multipart: { "List-Unsubscribe": "One-Click" } }))
+    check("T51 POSITIVE …and the multipart/form-data body RFC 8058 says a receiver SHOULD send", multi.status === 200 && rows(mem, "contact_suppression_list").some((r) => r.contact_id === C2 && r.source === "email_one_click"), multi)
+    const rowsBefore = rows(mem, "contact_suppression_list").length
+    const again = await callPost(post(`/api/unsubscribe?c=${C1}&t=${TOK[C1]}&channel=email`, { form: { "List-Unsubscribe": "One-Click" } }))
+    const again2 = await callPost(post(`/api/unsubscribe`, { json: { token: TOK[C1], c: C1, channel: "email" } }))
+    check("T51 IDEMPOTENT a second one-click and a later page click succeed and write NO new row", again.status === 200 && again2.status === 200 && rows(mem, "contact_suppression_list").length === rowsBefore,
+      { again, again2, added: rows(mem, "contact_suppression_list").length - rowsBefore })
+    const w2 = mem.writes.length
+    const forged = await callPost(post(`/api/unsubscribe?c=${C3}&t=${id()}&channel=email`, { form: { "List-Unsubscribe": "One-Click" } }))
+    const unknownLegacy = await callPost(post(`/api/unsubscribe`, { json: { contactId: id(), channel: "email" } }))
+    const forgedSigned = await callPost(post(`/api/unsubscribe?s=eyJ2IjoxfQ.AAAAAAAAAAAAAAAAAAAAAA&channel=email`, { form: { "List-Unsubscribe": "One-Click" } }))
+    check("T51 NEGATIVE a forged token, a forged signed link and an unknown id are each refused with NO write",
+      forged.status === 404 && forgedSigned.status === 404 && unknownLegacy.status === 404 && mem.writes.length === w2, { forged, forgedSigned, unknownLegacy, writes: mem.writes.length - w2 })
+    check("T51 NEGATIVE …with ONE identical answer, so the route never says whether an id is a person (base said \"Contact not found\")",
+      JSON.stringify(forged.body) === JSON.stringify(unknownLegacy.body) && JSON.stringify(forged.body) === JSON.stringify(forgedSigned.body), { forged: forged.body, unknown: unknownLegacy.body, signed: forgedSigned.body })
+
+    // End to end: the link the email ACTUALLY carried works, and the next newsletter to that address is refused.
+    world()
+    await send({ to: "reader@example.test", channelPurpose: "campaign", systemSource: "newsletter" })
+    const hdr = String((lastSent()?.headers as Row | undefined)?.["List-Unsubscribe"] ?? "").replace(/^<|>$/g, "")
+    const u = hdr ? new URL(hdr) : null
+    const e2e = u ? await callPost(post(`/api/unsubscribe${u.search}`, { form: { "List-Unsubscribe": "One-Click" } })) : null
+    const after = sentCount()
+    const next = await send({ to: "reader@example.test", channelPurpose: "campaign", systemSource: "newsletter", subject: "January market report" })
+    check("T51 END TO END the one-click link an address-only newsletter carried unsubscribes that address, and the next issue is refused (zero provider calls)",
+      e2e?.status === 200 && next.r?.success === false && sentCount() === after, { e2e, next: next.r })
+  }
+
+  // ══ T53 ════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+  section("T53 — a duplicate marketing send is reconciled by its idempotency key")
+  {
+    const mem = world()
+    const a = await send({ to: "dup@example.test", channelPurpose: "campaign", systemSource: "newsletter" })
+    const b = await send({ to: "dup@example.test", channelPurpose: "campaign", systemSource: "newsletter" })
+    const sendRows = rows(mem, "agent_action_ledger").filter((r) => r.action === "comms.email.send")
+    check("T53 NEGATIVE the same newsletter to the same person twice (no caller key, no cycle) reaches the provider ONCE",
+      a.r?.success === true && sentCount() === 1, { a: a.r, b: b.r, sent: sentCount() })
+    check("T53 POSITIVE …the duplicate is RECONCILED, not failed: it returns the first send's result (success, same message id)",
+      b.r?.success === true && b.r?.messageId === a.r?.messageId && !!a.r?.messageId, { a: a.r, b: b.r })
+    check("T53 the ledger holds ONE claim, keyed by content (key_source content)",
+      sendRows.length === 1 && sendRows[0].detail?.send_intent?.key_source === "content", sendRows.map((r) => ({ key: r.idempotency_key, src: r.detail?.send_intent?.key_source })))
+    await send({ to: "dup@example.test", channelPurpose: "campaign", systemSource: "newsletter", subject: "A different issue" })
+    check("T53 POSITIVE CONTROL a DIFFERENT message to the same person is a new key and is sent", sentCount() === 2, { sent: sentCount() })
+    world()
+    await send({ to: mail(C2), contactId: C2, channelPurpose: "conversation", systemSource: "inbox", subject: "Quick question" })
+    await send({ to: mail(C2), contactId: C2, channelPurpose: "conversation", systemSource: "inbox", subject: "Quick question" })
+    check("T53 POSITIVE CONTROL a one-to-one conversation is NOT content-deduplicated (a person may say the same thing twice)", sentCount() === 2, { sent: sentCount() })
+  }
+
+  // ══ T56 ════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+  section("T56 — review requests are neutral (no sentiment gating)")
+  {
+    const P = await load("lib/reputation/review-ask-policy.ts")
+    const screen = P.screenReviewAskCopy as undefined | ((p: Row) => Array<{ code: string }>)
+    const gated = screen?.({ subject: "Quick favor", body: "If you were happy with our service, please leave us a review on Google." }) ?? []
+    const routed = screen?.({ body: "If you had any problems, contact us first before posting a review." }) ?? []
+    check("T56 NEGATIVE the copy screen refuses a sentiment-gated ask (\"if you were happy … leave a review\") and a route-unhappy-clients-first ask",
+      gated.some((v) => v.code === "gating") && routed.some((v) => v.code === "gating"), { gated, routed })
+    const manual = P.composeManualReviewAsk?.({ firstName: "Pat", address: "12 Gulf Dr", url: "https://g.page/r/example" })
+    check("T56 POSITIVE CONTROL the neutral ask the product sends passes the same screen (no false positive)", !!manual && (screen?.(manual) ?? ["x"]).length === 0, manual)
+    const choose = P.chooseReviewChannel as undefined | ((c: Row) => string | null)
+    const happy = choose?.({ email: "a@example.test", sentiment: "positive", nps_score: 10 })
+    const unhappy = choose?.({ email: "a@example.test", sentiment: "negative", nps_score: 1 })
+    check("T56 the channel choice is the same for a happy and an unhappy client (sentiment is not an input)", !!happy && happy === unhappy, { happy, unhappy })
+    const engine = blankStrings(stripComments(raw("lib/reputation/review-ask.ts")))
+    const SENTIMENT_READ = /\.\s*(sentiment\w*|nps\w*|satisfaction\w*|csat\w*|star_rating|rating_given)\b/
+    check("T56 the review engine reads no sentiment / NPS / satisfaction field before asking (stripped source)", engine.length > 0 && !SENTIMENT_READ.test(engine))
+    check("T56 POSITIVE CONTROL the finder sees a planted sentiment gate", SENTIMENT_READ.test(blankStrings(stripComments("if (contact.sentiment === 'positive') await ask()"))))
+    check("T56 a review request is a MARKETING email: it carries the full footer and honours the opt-out (T49 drove it)",
+      CP.classifyEmailPrimaryPurpose?.({ campaignPurpose: "review_request", inferred: "campaign" })?.commercial === true)
+  }
+
+  // ══ WIRING ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+  section("WIRING — enforced at the ONE dispatcher, not per template (stripped source)")
+  {
+    const disp = stripComments(raw("lib/providers/dispatch.ts"))
+    const body = disp.slice(disp.indexOf("export async function dispatchEmail("), disp.indexOf("export interface DispatchSmsParams"))
+    const GATE = /purpose\.commercial\s*&&[^\n]*footer\.missing/
+    check("the footer gate lives in dispatchEmail and refuses before the provider call", GATE.test(body) && body.search(GATE) < body.indexOf("messagingSendEmail("))
+    check("POSITIVE CONTROL the gate finder sees a planted gate", GATE.test("if (purpose.commercial && (!built || built.footer.missing.length > 0)) {"))
+    const consent = raw("lib/kernel/compliance/consent-component.ts")
+    const assemble = stripComments(raw("lib/kernel/communications/assemble-email.ts"))
+    check("the consent wording's promise (\"every email includes an unsubscribe link and the postal address\") is now kept by the assembler",
+      /postal address/i.test(consent) && /from\(['"]brokerages['"]\)/.test(assemble) && /postalAddress/.test(assemble))
+  }
+
+  console.log(`\n${passed} passed, ${failed} failed`)
+  console.log(failed === 0 ? "WAVE159_E2_PASS" : "WAVE159_E2_FAIL")
+  if (failed) for (const f of fails) console.log(`  FAILED: ${f}`)
+  console.log(`
+BLIND SPOTS
+  · The provider adapter is a seam: what reaches SendGrid is the object handed to sendEmail; SendGrid's own header handling, DKIM
+    coverage of List-Unsubscribe (RFC 8058 §4) and the Outlook personal-mailbox tier (which cannot carry custom headers) are not driven.
+  · Senders that bypass dispatchEmail (the egress allowlist: platform prospect follow-up, dunning, digests) are not covered here.
+  · Per-topic preferences (newsletter vs alerts) are not offered: an email opt-out stops ALL marketing email (the conservative reading).
+  · The transactional registry is a reviewed list; whether each registered source's copy stays transactional is a content question
+    the classifier only partly sees (a marked promo block / promotionalContent flag).
+  · The content key buckets by UTC day: an identical marketing message re-sent on a later day is a new key by design.
+  · A LEAD's footer opt-out is written as inbound_email (lib/lead-intent/lead-opt-out.ts has no footer source), the same spelling as
+    an emailed "stop" reply, so it binds transactional email too (over-suppression, the fail-closed side) — not distinguished here.`)
+  process.exit(failed === 0 ? 0 : 1)
+}
+
+main().catch((e) => { console.log(`\nGUARD CRASHED: ${(e as Error)?.stack ?? e}`); console.log(`${passed} passed, ${failed + 1} failed`); console.log("WAVE159_E2_FAIL"); process.exit(1) })

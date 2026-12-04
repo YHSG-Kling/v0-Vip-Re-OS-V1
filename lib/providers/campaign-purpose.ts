@@ -94,6 +94,156 @@ export function campaignPurposeReplyHold(a: { purpose: CampaignPurpose; lastInbo
   return "the person replied — a person answers them; the automated series does not send another scheduled touch"
 }
 
+// ─── PRIMARY PURPOSE OF AN EMAIL — commercial or transactional (WAVE 159, lane 159E2) ─────────────────────────────────────────
+//
+// THE LAW THIS ENCODES (FTC, "CAN-SPAM Act: A Compliance Guide for Business", retrieved 2026-12-04; 16 CFR 316.3): a message is
+// judged by its PRIMARY PURPOSE. A commercial message carries a working opt-out, the sender's identity and a valid physical
+// postal address, and an opt-out is honoured within 10 business days. A transactional or relationship message (the five
+// categories of 15 U.S.C. 7702(17), TRANSACTIONAL_BASES below) is exempt from the opt-out — a person who unsubscribed from
+// marketing still receives the closing notice on their own deal. "When an email contains both kinds of content, the primary
+// purpose of the message is the deciding factor": a transaction update that carries a promotional block is marketing.
+//
+// WHAT WAS WRONG AT BASE (55dac3d38): the email's purpose was a string inference (`systemSource.includes("campaign")`), so
+//   · a newsletter sent with no stated purpose, every workflow-sequence drip ("sequence") and an unstated "newsletter" send were
+//     `conversation` — and an address-only newsletter (no contact row) carried NO footer and NO List-Unsubscribe header at all;
+//   · "transactional" was whatever a caller wrote, and was suppressed by a marketing unsubscribe exactly like a newsletter;
+//   · nothing said WHY a transactional send was transactional, so a promo dressed as a transaction notice went footer-less.
+// Now: ONE pure classifier (classifyEmailPrimaryPurpose) the dispatcher asks before every email. A transactional claim is
+// VERIFIED only when its systemSource is registered below with the statutory basis it rests on; an unregistered claim keeps the
+// base behaviour (no footer, and a marketing opt-out still binds — it is never handed the exemption it did not prove).
+
+/** The five statutory transactional / relationship categories (15 U.S.C. 7702(17)(A)(i)–(v)). One spelling each (§6). */
+export const TRANSACTIONAL_BASES = [
+  "complete_agreed_transaction",   // (i) facilitate, complete or confirm a transaction the recipient already agreed to
+  "safety_or_security",            // (ii) warranty, recall, safety or security information about a product or service used
+  "account_or_relationship_notice",// (iii) change in terms / status of an account, subscription or ongoing relationship
+  "employment_relationship",       // (iv) employment relationship or related benefit plan
+  "deliver_agreed_goods",          // (v) deliver goods or services the recipient is entitled to under an agreed transaction
+] as const
+export type TransactionalBasis = (typeof TRANSACTIONAL_BASES)[number]
+
+/** Plain-English label per basis — what a person reading the ledger or an approval card sees (never the key). */
+export const TRANSACTIONAL_BASIS_LABEL: Readonly<Record<TransactionalBasis, string>> = Object.freeze({
+  complete_agreed_transaction: "completes or confirms a transaction the person already agreed to",
+  safety_or_security: "safety or security information about a service the person uses",
+  account_or_relationship_notice: "a change to an account or ongoing relationship the person has",
+  employment_relationship: "about the person's employment or benefits",
+  deliver_agreed_goods: "delivers something the person asked for or is entitled to",
+})
+
+/**
+ * THE REGISTRY OF VERIFIED TRANSACTIONAL EMAIL SOURCES — systemSource → the statutory basis it rests on. A sender that states
+ * `channelPurpose: "transactional"` AND appears here is exempt from a marketing unsubscribe; one that is not here is not.
+ * Adding a row is a compliance decision: name the basis, and keep the message's primary content that kind.
+ */
+export const TRANSACTIONAL_EMAIL_SOURCES: Readonly<Record<string, TransactionalBasis>> = Object.freeze({
+  transaction_parties_notice: "complete_agreed_transaction",
+  transaction_communication: "complete_agreed_transaction",
+  outside_offer_loop: "complete_agreed_transaction",
+  cooperating_agent_copy_transactional: "complete_agreed_transaction",
+  listing_appointment: "complete_agreed_transaction",
+  demo_appointment: "complete_agreed_transaction",
+  event_registration: "complete_agreed_transaction",
+  open_house_weather_alert: "safety_or_security",
+  vendor_booking: "complete_agreed_transaction",
+  vendor_booking_confirmation: "complete_agreed_transaction",
+  vendor_service_reminder: "deliver_agreed_goods",
+  vendor_assignment: "complete_agreed_transaction",
+  vendor_charge: "account_or_relationship_notice",
+  vendor_client_invoice: "complete_agreed_transaction",
+  vendor_w9_reminder: "account_or_relationship_notice",
+  vendor_deal_issue_notify: "complete_agreed_transaction",
+  vendor_cda_delivery: "complete_agreed_transaction",
+  lender_status_request: "complete_agreed_transaction",
+  billing_lifecycle: "account_or_relationship_notice",
+  platform_prospect_signup_link: "deliver_agreed_goods",
+  platform_prospect_activation_checkout: "complete_agreed_transaction",
+  home_value_report: "deliver_agreed_goods",
+  lead_magnet_notify: "deliver_agreed_goods",
+  lead_magnet_delivery: "deliver_agreed_goods",
+})
+
+/**
+ * Senders whose PRIMARY purpose is commercial whatever they state (or fail to state): a newsletter, a drip / workflow sequence, a
+ * bulk campaign, a pre-listing drip (an email preset is NOT here: it states its own purpose, default `campaign`), an open-house invitation, a ghost re-engagement, an AI-ISA outreach. Each was `conversation`
+ * (or unstated) somewhere at base; each now carries the full marketing footer or does not go.
+ */
+export const COMMERCIAL_EMAIL_SOURCES: ReadonlySet<string> = new Set([
+  "newsletter", "sequence", "email_campaign", "prelisting_drip", "open_house_invitation", "ghost_recovery", "ai_isa_contact",
+])
+
+/**
+ * The attribute a sender puts on a PROMOTIONAL block inside an otherwise transactional email — `<div data-email-promotional="1">`.
+ * A transactional email that carries one is judged commercial (primary purpose). The other way to say it is
+ * dispatchEmail's `promotionalContent: true`.
+ */
+export const PROMOTIONAL_BLOCK_ATTR = "data-email-promotional"
+
+/** PURE — does this HTML carry a marked promotional block? */
+function hasPromotionalBlock(html: string | null | undefined): boolean {
+  return typeof html === "string" && html.includes(`${PROMOTIONAL_BLOCK_ATTR}=`)
+}
+
+export type EmailPurposeChannel = "conversation" | "campaign" | "update" | "transactional"
+
+export interface EmailPrimaryPurpose {
+  /** TRUE → the message is commercial: the dispatcher requires the complete marketing footer and honours every opt-out. */
+  commercial: boolean
+  /** The channel purpose the assembler and every gate read (the existing four-word vocabulary). */
+  channelPurpose: EmailPurposeChannel
+  /** Set only for a VERIFIED transactional send — the statutory basis that exempts it from a marketing opt-out. */
+  transactionalBasis: TransactionalBasis | null
+  /** Plain English: why this classification (recorded on the send's ledger row). */
+  why: string
+}
+
+/**
+ * PURE — THE classification of an email by PRIMARY purpose (WAVE 159, 159E2). Order matters; the first rule that speaks decides:
+ *   1. a typed campaign purpose (lifetime touch, review request, property alert) → commercial `campaign`;
+ *   2. a marked promotional block, or the caller's `promotionalContent: true` → commercial (a promo inside a transaction notice
+ *      makes the message marketing — never the reverse);
+ *   3. a stated `campaign` / `update` → commercial as stated;
+ *   4. a commercial source (COMMERCIAL_EMAIL_SOURCES) → commercial `campaign`, whatever was stated;
+ *   5. a stated `transactional` → transactional; VERIFIED (basis set) only when the source is registered;
+ *   6. a stated `conversation` stays one; otherwise the inference the email path always used (`inferred` — dispatch.ts
+ *      channelPurposeFor, handed in, never re-spelled here).
+ */
+export function classifyEmailPrimaryPurpose(p: {
+  channelPurpose?: EmailPurposeChannel | null
+  /** The dispatcher's existing inference for an unstated purpose (dispatch.ts channelPurposeFor(params)). */
+  inferred?: EmailPurposeChannel | null
+  campaignPurpose?: string | null
+  systemSource?: string | null
+  html?: string | null
+  promotionalContent?: boolean | null
+}): EmailPrimaryPurpose {
+  const src = p.systemSource ?? ""
+  const typed = campaignPurposeFor({ campaignPurpose: p.campaignPurpose, systemSource: p.systemSource })
+  if (typed) return { commercial: true, channelPurpose: "campaign", transactionalBasis: null, why: `a ${typed.replace(/_/g, " ")} is a marketing message` }
+  if (p.promotionalContent === true || hasPromotionalBlock(p.html)) {
+    return { commercial: true, channelPurpose: p.channelPurpose === "update" ? "update" : "campaign", transactionalBasis: null, why: "it carries promotional content, so its primary purpose is marketing" }
+  }
+  if (p.channelPurpose === "campaign" || p.channelPurpose === "update") return { commercial: true, channelPurpose: p.channelPurpose, transactionalBasis: null, why: "the sender states it is a marketing message" }
+  if (COMMERCIAL_EMAIL_SOURCES.has(src)) return { commercial: true, channelPurpose: "campaign", transactionalBasis: null, why: "this kind of send is a marketing message" }
+  if (p.channelPurpose === "transactional") {
+    const basis = TRANSACTIONAL_EMAIL_SOURCES[src] ?? null
+    return basis
+      ? { commercial: false, channelPurpose: "transactional", transactionalBasis: basis, why: `a transactional message: it ${TRANSACTIONAL_BASIS_LABEL[basis]}` }
+      : { commercial: false, channelPurpose: "transactional", transactionalBasis: null, why: "stated transactional by a sender not registered as one — marketing opt-outs still apply" }
+  }
+  // Rule 6 — the ONE existing inference (lib/providers/dispatch.ts channelPurposeFor, passed in as `inferred`; this module never
+  // re-spells it, §6). An inferred transactional is not verified unless its source is registered.
+  const inferred: EmailPurposeChannel = p.inferred ?? p.channelPurpose ?? "conversation"
+  if (inferred === "campaign" || inferred === "update") return { commercial: true, channelPurpose: inferred, transactionalBasis: null, why: "this kind of send is a marketing message" }
+  if (inferred === "transactional") {
+    const basis = TRANSACTIONAL_EMAIL_SOURCES[src] ?? null
+    return basis
+      ? { commercial: false, channelPurpose: "transactional", transactionalBasis: basis, why: `a transactional message: it ${TRANSACTIONAL_BASIS_LABEL[basis]}` }
+      : { commercial: false, channelPurpose: "transactional", transactionalBasis: null, why: "inferred transactional from a sender not registered as one — marketing opt-outs still apply" }
+  }
+  return { commercial: false, channelPurpose: "conversation", transactionalBasis: null, why: "a one-to-one conversation" }
+}
+
 /**
  * The newest INBOUND message from this contact (messages, direction inbound — the row lib/communications/inbound-record.ts writes)
  * after `sinceIso`. Tenant-pinned. A refused read FAILS CLOSED as a reply (`unreadable: true`): "we could not tell whether they
