@@ -28,9 +28,11 @@ import { HEALING_PROPOSAL_STATUSES, type HealingProposalStatus } from "@/lib/ker
 import { PROVIDER_ACTIVATION, PROVIDER_FIELD_SCORECARD, PROVIDER_RECOMMENDATION, PROVIDER_SELECTION_STATUS, activationVerdict, providerFieldMatrix, providerGapMatrix, type ScorecardProvider } from "@/lib/providers/provider-scorecard"
 import { MATCHED_COHORT_DESIGN, projectMonthlyWaterfall } from "@/lib/providers/provider-pilot"
 import { ONLINE_HUNTING_WORKFLOWS, acquisitionDecisionSupport, providerCapabilityMatrix } from "@/lib/providers/provider-capability-matrix"
-import { simulateProviderPilot, simulateFieldArbitration, FIELD_PILOT_DESIGN } from "@/lib/providers/provider-pilot"
+import { simulateProviderPilot, simulateFieldArbitration, FIELD_PILOT_DESIGN, authorizeFieldPilot } from "@/lib/providers/provider-pilot"
 // Wave 158 (158C): the field catalog + arbiter — already on this page's graph through provider-scorecard.ts (no new module).
 import { PROVIDER_FIELD_CATALOG, PROVIDER_PUBLIC_LICENSE, PROVIDER_CONTRACTED_RIGHTS, PROVIDER_FIELD_SAMPLE_PROOF, PROVIDER_HELD_ADD_ONS, LIEN_STATUS_FIELDS, decideFieldProvider, effectiveCostPerUsableRecord, measuredFieldYield, type CatalogField } from "@/lib/ai-isa/property-lookup-rail"
+// Wave 159 (159H): the per-field waterfall, the three mortgage figures and the 2026-12-04 price re-check — the same module.
+import { planFieldWaterfall, OWNER_FIELD_LIST_159, MORTGAGE_FIGURE_RULE, PROVIDER_PRICE_RECHECK, FIELD_QUOTE_CANDIDATES } from "@/lib/ai-isa/property-lookup-rail"
 // Wave 151 (lane 151F): the owner's platform acquisition caps (null = stop before spend), the internal acquisition economics and
 // each provider's TENANT-connectability (route B) sit beside the provider stack — one console for what the platform may spend,
 // what it has spent, and what a tenant may bring of its own.
@@ -155,6 +157,11 @@ export default async function ConnectorHealingPage() {
     { name: "today (public terms + owner records)" },
     { name: "if the owner records BatchData SaaS rights + a foreclosure sample proof (SIMULATED)", overrides: { contractedRights: { batchdata: { embeddedSaas: "permitted" } }, sampleProof: { "batchdata:property.search:foreclosure_status": { attempts: 200, usable: 8, provenOn: "simulated", source: "simulated pilot" } } } },
   ] })
+  // Wave 159 (159H): the owner's field list as a per-field waterfall (own record → tenant feed / servicer → public record → paid
+  // sources by effective cost per usable record), and the bounded pilot's gate — REFUSED until the owner writes a cap, records the
+  // decision, and each vendor's rights and credential are on record. Nothing here calls a provider.
+  const fieldWaterfalls = OWNER_FIELD_LIST_159.map((q) => ({ q, plans: q.fields.map((field) => planFieldWaterfall(field, { purpose: q.purpose, measured: fieldYield?.[field] })) }))
+  const pilotGate = authorizeFieldPilot()
   // Wave 158 (158D): the provider CONNECTIONS — one row per provider operation (MCP vs REST decided per operation, as data), its
   // DERIVED state (proposed → verified → activated → suspended) and why, who authorized it, this month's spend on the vendor
   // ledger against the per-call ceiling, and the gateway's health verdict. An unreadable ledger says so — never "$0".
@@ -559,6 +566,52 @@ export default async function ConnectorHealingPage() {
             <h4 className="text-xs font-medium">Bounded field pilot — {FIELD_PILOT_DESIGN.status}</h4>
             <p className="text-xs">Dollar cap: <strong>{FIELD_PILOT_DESIGN.dollarCapUsd === null ? "blank — the owner writes it; the pilot cannot start without it" : `$${FIELD_PILOT_DESIGN.dollarCapUsd}`}</strong> · sample {FIELD_PILOT_DESIGN.sample.perProviderPerField} per provider × field</p>
             <ul className="list-disc pl-5 text-[11px]">{FIELD_PILOT_DESIGN.ownerActionsBefore.map((a) => <li key={a}>{a}</li>)}</ul>
+          </CardContent>
+        </Card>
+        {/* ── Wave 159 (159H): the field waterfall, the three mortgage figures, the price re-check and the pilot gate ── */}
+        <Card>
+          <CardContent className="space-y-2 p-4 text-sm">
+            <h3 className="font-medium">Mortgage figures — three different numbers, never one for another</h3>
+            <ul className="list-disc pl-5 text-[11px]">
+              {Object.values(MORTGAGE_FIGURE_RULE).map((r) => <li key={r.name}><strong>{r.name}</strong>: {r.sources} — {r.never}.</li>)}
+            </ul>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="space-y-2 p-4 text-sm">
+            <h3 className="font-medium">Field waterfall — the cheapest adequate source per field ({OWNER_FIELD_LIST_159.length} questions; {FIELD_QUOTE_CANDIDATES.length} researched sources never integrated, zero calls)</h3>
+            <p className="text-xs text-muted-foreground">Order: a value already on file, then the tenant&apos;s own feed or the servicer, then free public records, then paid sources by effective cost per usable record — (price + fixed + failed lookups) ÷ (match × fill × accuracy × freshness × legally usable). Without a measurement every rate is ASSUMED at 1, so a cost is a lower bound. Only the decision in the Today column may spend.</p>
+            <table className="w-full text-[11px]">
+              <thead><tr className="text-left text-muted-foreground"><th>Question · field</th><th>Today</th><th>Cheapest callable</th><th>Cheapest if integrated</th><th>Every source, in order</th></tr></thead>
+              <tbody>
+                {fieldWaterfalls.flatMap(({ q, plans }) => plans.map((w) => (
+                  <tr key={w.field} className="border-t align-top">
+                    <td className="py-1 pr-2">{q.question}<div className="text-muted-foreground">{w.field.replace(/_/g, " ")}{w.figure ? ` — ${w.figure.label}` : ""}</div></td>
+                    <td className="py-1 pr-2">{w.today.outcome.replace(/_/g, " ")}{w.today.provider ? ` (${w.today.provider})` : ""}</td>
+                    <td className="py-1 pr-2">{w.cheapestCallable ? `${w.cheapestCallable.source} — ${w.cheapestCallable.cost.usd === null ? "unknown" : `$${w.cheapestCallable.cost.usd}`}` : "none today"}</td>
+                    <td className="py-1 pr-2">{w.cheapestIfIntegrated ? `${w.cheapestIfIntegrated.source} — $${w.cheapestIfIntegrated.cost.usd} (${w.cheapestIfIntegrated.status.replace(/_/g, " ")})` : "—"}</td>
+                    <td className="py-1"><details><summary>{w.steps.length} sources</summary><ol className="list-decimal pl-4">{w.steps.map((s) => <li key={`${w.field}-${s.rank}`}>{s.source} — <strong>{s.status.replace(/_/g, " ")}</strong> · {s.cost.usd === null ? `cost unknown (${s.cost.unknown.join(", ")})` : `$${s.cost.usd} per usable record (${s.cost.basis})`}<div className="text-muted-foreground">{s.priceNote} · {s.why}</div></li>)}</ol></details></td>
+                  </tr>
+                )))}
+              </tbody>
+            </table>
+            <h4 className="text-xs font-medium">Prices re-checked 2026-12-04</h4>
+            <ul className="list-disc pl-5 text-[11px]">{PROVIDER_PRICE_RECHECK.map((p) => <li key={p.provider}><strong>{p.provider}</strong> — {p.unchanged === null ? "not readable" : p.unchanged ? "unchanged" : "changed"}: {p.observed}</li>)}</ul>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="space-y-2 p-4 text-sm">
+            <h3 className="font-medium">Provider pilot gate — {pilotGate.authorized ? `authorized up to $${pilotGate.capUsd}` : "REFUSED — nothing runs"}</h3>
+            <ul className="list-disc pl-5 text-[11px]">{pilotGate.reasons.map((r) => <li key={r}>{r}</li>)}</ul>
+            <p className="text-xs">Design: {FIELD_PILOT_DESIGN.cohortDesign.matchedRecordsPerProviderCohort.min}–{FIELD_PILOT_DESIGN.cohortDesign.matchedRecordsPerProviderCohort.max} matched records per provider cohort · {FIELD_PILOT_DESIGN.cohortDesign.sameInputSet}</p>
+            <ul className="list-disc pl-5 text-[11px]">{FIELD_PILOT_DESIGN.cohortDesign.strata.map((c) => <li key={c.id}>{c.id.replace(/_/g, " ")}: {c.definition}</li>)}</ul>
+            <p className="text-xs">Ground truth: {FIELD_PILOT_DESIGN.cohortDesign.groundTruth}</p>
+            <h4 className="text-xs font-medium">Measured on</h4>
+            <ul className="list-disc pl-5 text-[11px]">{FIELD_PILOT_DESIGN.successMetrics.map((m) => <li key={m.metric}>{m.metric}: {m.measuredAs}</li>)}</ul>
+            <h4 className="text-xs font-medium">Compared on paper only (no adapter — zero calls)</h4>
+            <ul className="list-disc pl-5 text-[11px]">{FIELD_PILOT_DESIGN.quoteArms.map((q) => <li key={q.candidateId}>{q.vendor}: {q.role} — held until {q.heldUntil}</li>)}</ul>
+            <h4 className="text-xs font-medium">The owner signs</h4>
+            <ul className="list-disc pl-5 text-[11px]">{FIELD_PILOT_DESIGN.ownerSignatures.map((s) => <li key={s}>{s}</li>)}</ul>
           </CardContent>
         </Card>
       </section>
