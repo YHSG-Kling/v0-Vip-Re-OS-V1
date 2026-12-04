@@ -254,7 +254,7 @@ function gateNextTrigger(r: DispatchResult): { kind: string; at?: string | null;
   if (loser) return loser
   if (r.providerKey === "compliance_gate" || r.providerKey === "consent_purpose_gate" || r.providerKey === "lead_channel_gate") return { kind: "event", event: "consent_recorded", detail: "a recorded consent / opt-in for this channel" }
   if (r.providerKey === "content_safety_gate" || r.providerKey === "autonomy_gate") return { kind: "human", detail: "a person revises or approves the message" }
-  if (r.providerKey === "marketing_footer_gate") return { kind: "human", detail: "the brokerage's business name and postal address are on file and the recipient has a working unsubscribe link" }
+  if (r.providerKey === "marketing_footer_gate") return { kind: "human", detail: "the brokerage's business name, postal address and License # are on file and the recipient has a working unsubscribe link" }
   return { kind: "re_evaluate", detail: "the next send re-runs every gate on fresh facts" }
 }
 
@@ -775,17 +775,23 @@ export interface DispatchEmailParams extends DispatchActorContext {
   promotionalContent?: boolean
 }
 
-export async function dispatchEmail(params: DispatchEmailParams): Promise<DispatchResult> {
-  // 155R8: a stated origin passes the sink rule first; the dispatcher then re-enters with the SAME params (a forwarder — the WHY is the caller's).
-  if (params.origin) { const forwarded: DispatchEmailParams = { ...params, origin: null }; return originAtSink(params, "email", () => dispatchEmail(forwarded)) }
-  // The body below runs inside the action ledger (claim → gates + send → settle). Not re-indented on purpose.
-  // 159E2: the PRIMARY purpose decides the footer, the opt-out reach and the duplicate key — classified before anything runs.
-  // ONE inference (channelPurposeFor) feeds it; the classifier adds what the inference could not see (lib/providers/campaign-purpose.ts).
-  const purpose: EmailPrimaryPurpose = classifyEmailPrimaryPurpose({
+// 159E2: the PRIMARY purpose decides the footer, the opt-out reach and the duplicate key — classified before anything runs.
+// ONE inference (channelPurposeFor) feeds it; the classifier adds what the inference could not see (lib/providers/campaign-purpose.ts).
+// A helper, not inline, so dispatchEmail's head stays the forwarder + the action-ledger wrapper (action-ledger-guard and
+// notification-fanout-simulator read that head; inlining this block pushed the wrapper out of their window).
+function emailPrimaryPurposeOf(params: DispatchEmailParams): EmailPrimaryPurpose {
+  return classifyEmailPrimaryPurpose({
     channelPurpose: params.channelPurpose, inferred: channelPurposeFor(params), campaignPurpose: params.campaignPurpose,
     systemSource: params.systemSource, html: params.html, promotionalContent: params.promotionalContent,
   })
+}
+
+export async function dispatchEmail(params: DispatchEmailParams): Promise<DispatchResult> {
+  // 155R8: a stated origin passes the sink rule first; the dispatcher then re-enters with the SAME params (a forwarder — the WHY is the caller's).
+  if (params.origin) { const forwarded: DispatchEmailParams = { ...params, origin: null }; return originAtSink(params, "email", () => dispatchEmail(forwarded)) }
+  const purpose = emailPrimaryPurposeOf(params)
   return withActionLedger(ledgerContextFor("comms.email.send", "email", params, params.to, emailIntent(params, purpose)), async () => {
+  // The body runs inside the action ledger (claim → gates + send → settle). Not re-indented on purpose.
   // ── AUTONOMY GATE: hold an autonomous send from a manager outside its trust boundary ──
   const autonomyHeld = await autonomyGate(params)
   if (autonomyHeld) return autonomyHeld
@@ -924,6 +930,9 @@ export async function dispatchEmail(params: DispatchEmailParams): Promise<Dispat
     leadId:         params.contactId ? null : (params.leadId ?? null),
     recipientEmail: params.to ?? null,
     commercial:     purpose.commercial,
+    // 159E2 (follow-up): what a recorded consent must cover to excuse the "Advertisement" label — the campaign purpose's own
+    // consent purpose (CAMPAIGN_PURPOSE_RULES), else the broad real-estate grant.
+    consentPurpose: (() => { const typed = campaignPurposeFor(params); return typed ? CAMPAIGN_PURPOSE_RULES[typed].consentPurpose : "real_estate_services" })(),
     channelPurpose,
   }).catch((e: unknown) => {
     console.error(`[Dispatch] email assembly failed (${purpose.commercial ? "marketing send refused" : "raw body sent"}): ${e instanceof Error ? e.message : String(e)}`)
@@ -931,13 +940,14 @@ export async function dispatchEmail(params: DispatchEmailParams): Promise<Dispat
   })
 
   // ── 159E2 — THE MARKETING FOOTER GATE: a commercial email without a complete, working footer does not go ─────────────────
-  // CAN-SPAM: a working opt-out, the sender's identity, a valid physical postal address; RFC 8058 + the Gmail / Yahoo bulk-
+  // CAN-SPAM: a working opt-out, the sender's identity, a valid physical postal address, and identification as an advertisement
+  // unless a recorded consent excuses it; the brokerage of record's License # (follow-up); RFC 8058 + the Gmail / Yahoo bulk-
   // sender rule: a one-click List-Unsubscribe. Enforced HERE, once, for every template — not trusted to each sender. Fails
   // closed: an assembly that threw, or a footer missing any part, is a refusal that names what is missing in plain English.
   if (purpose.commercial && (!built || built.footer.missing.length > 0)) {
     const lacking = built ? built.footer.missing.join("; ") : "the email footer could not be built"
     console.warn(`[Dispatch] marketing email refused for ${params.to}: ${lacking}`)
-    return { success: false, providerKey: "marketing_footer_gate", error: `Not sent: a marketing email must carry a working unsubscribe link, the sender's name and its postal address — missing ${lacking}.` }
+    return { success: false, providerKey: "marketing_footer_gate", error: `Not sent: a marketing email must carry a working unsubscribe link, the sender's name, its postal address and its License # — missing ${lacking}.` }
   }
   const assembled = built ?? {
     html:                 params.html ?? "",

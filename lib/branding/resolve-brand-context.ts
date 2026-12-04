@@ -76,6 +76,10 @@ export interface BrandContext {
     websiteWordmark: string | null
     phone:           string | null
     licenseLine:     string | null   // e.g. "CA License # 02345678"
+    /** WAVE 159 (159E2): the BROKERAGE OF RECORD's License # — the office's when the piece speaks for an office that holds
+     *  one, else the brokerage's; never the agent's. What a marketing email footer carries (lib/kernel/communications/
+     *  assemble-email.ts). Optional so a hand-built BrandContext elsewhere still type-checks; this resolver always sets it. */
+    brokerageLicenseLine?: string | null
     tagline:         string | null
   }
   /** Visual brand inputs. */
@@ -102,6 +106,8 @@ export interface BrandContext {
     color:   "team" | "office" | "brokerage" | "default"
     tagline: "agent" | "team" | "office" | "brokerage" | "none"
     license: "agent" | "office" | "brokerage" | "none"
+    /** 159E2: which tier supplied `display.brokerageLicenseLine`. */
+    brokerageLicense?: "office" | "brokerage" | "none"
   }
 }
 
@@ -295,17 +301,25 @@ export async function resolveBrandContext(args: ResolveBrandArgs): Promise<Brand
   // mail (the agent is the responsible licensee). Falls back to the
   // brokerage's license only when no agent is attached (broker-wide
   // farm mail, e.g.).
+  // WAVE 159 (159E2): the brokerage-of-record line (office, then brokerage — never the agent) is computed once and is ALSO the
+  // fallback for the agent-first line below, so the two can never spell the same License # differently.
+  let brokerageLicenseLine: string | null = null
+  let brokerageLicenseSrc: NonNullable<BrandContext["source"]["brokerageLicense"]> = "none"
+  if (brandStr(office?.license_number) && brandStr(office?.license_state)) {
+    brokerageLicenseLine = `${String(office!.license_state).trim().toUpperCase()} License # ${String(office!.license_number).trim()}`
+    brokerageLicenseSrc  = "office"
+  } else if (b.license_number && b.license_state) {
+    brokerageLicenseLine = `${b.license_state.toUpperCase()} License # ${b.license_number}`
+    brokerageLicenseSrc  = "brokerage"
+  }
   let licenseLine: string | null = null
   let licenseSrc: BrandContext["source"]["license"] = "none"
   if (agent?.license_number && agent?.license_state) {
     licenseLine = `${agent.license_state.toUpperCase()} License # ${agent.license_number}`
     licenseSrc  = "agent"
-  } else if (brandStr(office?.license_number) && brandStr(office?.license_state)) {
-    licenseLine = `${String(office!.license_state).trim().toUpperCase()} License # ${String(office!.license_number).trim()}`
-    licenseSrc  = "office"
-  } else if (b.license_number && b.license_state) {
-    licenseLine = `${b.license_state.toUpperCase()} License # ${b.license_number}`
-    licenseSrc  = "brokerage"
+  } else if (brokerageLicenseLine) {
+    licenseLine = brokerageLicenseLine
+    licenseSrc  = brokerageLicenseSrc
   }
 
   const displayName = teamName ?? officeName ?? brokerageName
@@ -325,6 +339,7 @@ export async function resolveBrandContext(args: ResolveBrandArgs): Promise<Brand
       websiteWordmark,
       phone,
       licenseLine,
+      brokerageLicenseLine,
       tagline,
     },
     visual: {
@@ -349,6 +364,7 @@ export async function resolveBrandContext(args: ResolveBrandArgs): Promise<Brand
       color:   colorSrc,
       tagline: taglineSrc,
       license: licenseSrc,
+      brokerageLicense: brokerageLicenseSrc,
     },
   }
 }

@@ -89,7 +89,7 @@ async function drive<T>(fn: () => Promise<T>): Promise<{ r: T | undefined; threw
 
 // ── the world ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 const id = () => randomUUID()
-const B = id(), B_BARE = id(), U = id()
+const B = id(), B_BARE = id(), B_NOLIC = id(), U = id(), U_OFFICE = id(), OFFICE = id()
 const C1 = id(), C2 = id(), C3 = id(), C4 = id(), C5 = id(), L1 = id()
 const TOK = { [C1]: id(), [C2]: id(), [C3]: id(), [C4]: id(), [C5]: id() } as Record<string, string>
 const mail = (cid: string) => `p-${cid.slice(0, 8)}@example.test`
@@ -100,19 +100,25 @@ function contact(cid: string, brokerageId = B, extra: Row = {}): Row {
     sms_opt_out: false, opt_out_channels: [], status: "active", ...extra,
   }
 }
-function world(): MemClient {
+function world(extra: Partial<Parameters<typeof memSupabase>[1]> = {}): MemClient {
   const mem = memSupabase({
     brokerages: [
-      { id: B, name: "Harbor Realty", dba: null, address: "100 Harbor Blvd", address_line2: "Suite 2", city: "Destin", state: "FL", zip: "32541" },
+      { id: B, name: "Harbor Realty", dba: null, address: "100 Harbor Blvd", address_line2: "Suite 2", city: "Destin", state: "FL", zip: "32541", license_number: "CQ1001234", license_state: "fl" },
       { id: B_BARE, name: "Bare Realty", dba: null, address: null, city: null, state: null, zip: null },
+      // An address and a name on file, but NO License # (and no office that holds one).
+      { id: B_NOLIC, name: "Unlicensed Listing Co", dba: null, address: "9 Gulf Way", address_line2: null, city: "Navarre", state: "FL", zip: "32566", license_number: null, license_state: null },
     ],
-    users: [{ id: U, email_signature: null }], teams: [], team_members: [], agents: [], brokerage_brand_settings: [],
+    users: [{ id: U, email_signature: null }, { id: U_OFFICE, email_signature: null, location_id: OFFICE }], teams: [], team_members: [], brokerage_brand_settings: [],
+    // The office tier (resolveBrandContext): an agent of tenant B who sits in an office holding its OWN License #, and who has a
+    // personal license too — the footer carries the OFFICE's line (the brokerage of record), never the agent's.
+    agents: [{ id: id(), user_id: U_OFFICE, brokerage_id: B, location_id: OFFICE, license_number: "SL7770001", license_state: "FL" }],
+    locations: [{ id: OFFICE, brokerage_id: B, name: "Navarre Office", legal_name: "Harbor Realty of Navarre LLC", dba: null, license_number: "CQ2005678", license_state: "FL", brand_overrides: {}, status: "active" }],
     contacts: [contact(C1), contact(C2), contact(C3), contact(C4), contact(C5), contact(id(), B_BARE)],
     leads: [{ id: L1, brokerage_id: B, email: "lead-one@example.test", phone: null, phone_digits: null, contact_id: null, opt_out_channels: [], email_opt_out: false, status: "new" }],
     contact_suppression_list: [], platform_suppression_list: [], contact_consent_events: [], agent_action_ledger: [],
     // Both tenants pay (the subscription half of the egress pre-flight is not under test here).
-    subscriptions: [B, B_BARE].map((b) => ({ id: id(), brokerage_id: b, status: "active", trial_end: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() })),
-  }, { uuidIds: true, stampCreatedAt: true, unique: { agent_action_ledger: [["idempotency_key"]] } })
+    subscriptions: [B, B_BARE, B_NOLIC].map((b) => ({ id: id(), brokerage_id: b, status: "active", trial_end: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() })),
+  }, { uuidIds: true, stampCreatedAt: true, unique: { agent_action_ledger: [["idempotency_key"]] }, ...extra })
   G.__E2.mem = mem
   G.__E2.sent = []
   return mem
@@ -196,6 +202,87 @@ async function main() {
     check("FOOTER POSITIVE an already-assembled body (pre-assembled by a caller, then dispatched) carries ONE footer and ONE legal line, not two",
       once.r?.success === true && twice.r?.success === true && n(second, /Unsubscribe or manage your email preferences/g) === 1 && n(second, /Equal Housing Opportunity/g) === 1,
       { a: n(firstHtml, /Equal Housing Opportunity/g), b: n(second, /Equal Housing Opportunity/g) })
+  }
+
+  // ══ IDENTIFICATION (follow-up, lane 159L's finding) ═══════════════════════════════════════════════════════════════════════
+  section("IDENTIFICATION — a marketing email says it is an ADVERTISEMENT unless a recorded consent excuses it, and carries the brokerage's License #")
+  {
+    const labelled = (w: Row | undefined) => />Advertisement<\/p>/.test(String(w?.html)) && /\nADVERTISEMENT\n/.test(String(w?.text))
+    const unlabelled = (w: Row | undefined) => !!w && !/Advertisement/i.test(String(w.html)) && !/ADVERTISEMENT/.test(String(w.text))
+    const consentRow = (cid: string, r: Row) => ({ id: id(), brokerage_id: B, contact_id: cid, consented: true, consent_source: "website_form", created_at: new Date(Date.now() - 86_400_000).toISOString(), ...r })
+    const BROKERAGE_LINE = "FL License # CQ1001234", OFFICE_LINE = "FL License # CQ2005678"
+
+    world()
+    const noRecord = await send({ to: mail(C1), contactId: C1, channelPurpose: "campaign", systemSource: "email_campaign", subject: "Spring open houses" })
+    const w1 = lastSent()
+    const html1 = String(w1?.html ?? "")
+    check("ADV POSITIVE a marketing email to a contact with NO recorded consent is identified as an Advertisement — bold, on its own line, opening the footer (html and text)",
+      noRecord.r?.success === true && labelled(w1) && html1.indexOf(">Advertisement</p>") < html1.indexOf("Unsubscribe or manage your email preferences"),
+      { r: noRecord.r, threw: noRecord.threw, tail: html1.slice(-1100) })
+    const addr = await send({ to: "subscriber-only@example.test", channelPurpose: "campaign", systemSource: "newsletter", subject: "Gulf Coast market notes" })
+    check("ADV POSITIVE an address-only newsletter (no consent record to read) is labelled too", addr.r?.success === true && labelled(lastSent()), { r: addr.r, threw: addr.threw })
+
+    const mem = world()
+    mem.tables.contact_consent_events.push(consentRow(C2, { consent_type: "email", channels: ["email"], purposes: ["real_estate_services"] }))
+    const consented = await send({ to: mail(C2), contactId: C2, channelPurpose: "campaign", systemSource: "email_campaign", subject: "Spring open houses" })
+    const w2 = lastSent()
+    check("ADV NEGATIVE a contact whose RECORDED consent names email and covers the message is NOT labelled — and the rest of the footer (sender, postal address, License #, unsubscribe) still stands",
+      consented.r?.success === true && unlabelled(w2) && String(w2?.html).includes("100 Harbor Blvd") && String(w2?.html).includes(BROKERAGE_LINE) && /Unsubscribe or manage/.test(String(w2?.html)),
+      { r: consented.r, threw: consented.threw, tail: String(w2?.html ?? "").slice(-900) })
+    mem.tables.contact_consent_events.push(consentRow(C3, { consent_type: "email", channels: null, purposes: null }))
+    const legacy = await send({ to: mail(C3), contactId: C3, channelPurpose: "campaign", systemSource: "email_campaign", subject: "Spring open houses" })
+    check("ADV NEGATIVE (fail closed) a LEGACY consent row (no channels, no purposes recorded) does not excuse the label", legacy.r?.success === true && labelled(lastSent()), { r: legacy.r, threw: legacy.threw })
+    mem.tables.contact_consent_events.push(consentRow(C4, { consent_type: "email", channels: ["email"], purposes: ["home_valuation"] }))
+    const narrow = await send({ to: mail(C4), contactId: C4, channelPurpose: "campaign", systemSource: "email_campaign", subject: "Spring open houses" })
+    check("ADV NEGATIVE a NARROW consent (a home-value request) does not excuse the label on a general marketing email", narrow.r?.success === true && labelled(lastSent()), { r: narrow.r, threw: narrow.threw })
+    mem.tables.contact_consent_events.push(consentRow(C5, { consent_type: "email", channels: ["email"], purposes: ["listing_alerts"] }))
+    const alert = await send({ to: mail(C5), contactId: C5, campaignPurpose: "property_alert", systemSource: "property_alert", subject: "A new listing matches your search", html: "<p>12 Dune Ln just listed.</p>" })
+    const alertOk = alert.r?.success === true && unlabelled(lastSent())
+    const nl5 = await send({ to: mail(C5), contactId: C5, channelPurpose: "campaign", systemSource: "newsletter", subject: "Gulf Coast market notes" })
+    check("ADV the consent's PURPOSE decides: a listing-alerts consent excuses the label on a property alert, and NOT on a newsletter to the same person",
+      alertOk && nl5.r?.success === true && labelled(lastSent()), { alert: alert.r, alertThrew: alert.threw, nl: nl5.r })
+
+    world({ refuse: { contact_consent_events: "permission denied for table contact_consent_events" } })
+    const unread = await send({ to: mail(C2), contactId: C2, channelPurpose: "update", systemSource: "agent_client_message", subject: "Your quarterly home update" })
+    check("ADV NEGATIVE (fail closed) a consent ledger that cannot be read never reads as consent — the email that goes out is labelled",
+      unread.r?.success === true && labelled(lastSent()), { r: unread.r, threw: unread.threw })
+
+    world()
+    const tx = await send({ to: mail(C1), contactId: C1, channelPurpose: "transactional", systemSource: "transaction_parties_notice", subject: "Your closing moved", html: "<p>Your closing is now Friday.</p>" })
+    const txWire = lastSent()
+    const conv = await send({ to: mail(C2), contactId: C2, channelPurpose: "conversation", systemSource: "inbox", subject: "Re: your question" })
+    const convWire = lastSent()
+    check("ADV POSITIVE CONTROL a transactional notice and a one-to-one conversation carry NO advertisement label and no License line (identification is for marketing only)",
+      tx.r?.success === true && conv.r?.success === true && unlabelled(txWire) && unlabelled(convWire) && !String(txWire?.html).includes("License #") && !String(convWire?.html).includes("License #"),
+      { tx: tx.r, conv: conv.r })
+
+    world()
+    const brk = await send({ to: mail(C1), contactId: C1, channelPurpose: "campaign", systemSource: "email_campaign", subject: "Spring open houses" })
+    const wb = lastSent()
+    check("LICENSE POSITIVE a marketing email carries the brokerage of record's License # (html and text), spelled License",
+      brk.r?.success === true && String(wb?.html).includes(BROKERAGE_LINE) && String(wb?.text).includes(BROKERAGE_LINE) && !/licence/i.test(`${wb?.html}${wb?.text}`),
+      { r: brk.r, threw: brk.threw })
+    const off = await send({ userId: U_OFFICE, to: mail(C2), contactId: C2, channelPurpose: "campaign", systemSource: "email_campaign", subject: "Navarre open houses" })
+    const wo = String(lastSent()?.html ?? "")
+    check("LICENSE POSITIVE the OFFICE tier: an agent in an office holding its own License # sends with the OFFICE's line — not the brokerage's, and not the agent's personal license",
+      off.r?.success === true && wo.includes(OFFICE_LINE) && !wo.includes(BROKERAGE_LINE) && !wo.includes("SL7770001"), { r: off.r, threw: off.threw, tail: wo.slice(-700) })
+
+    world()
+    const nolic = await send({ brokerageId: B_NOLIC, to: "subscriber-only@example.test", channelPurpose: "campaign", systemSource: "newsletter", subject: "Navarre market notes" })
+    check("LICENSE NEGATIVE a marketing email from a brokerage with NO License # on file (nor an office with one) is REFUSED at the dispatcher — zero provider calls, named in plain English",
+      nolic.r?.success === false && nolic.r?.providerKey === "marketing_footer_gate" && sentCount() === 0 && /License #/.test(String(nolic.r?.error)) && !/[a-z]+_[a-z_]+/.test(String(nolic.r?.error).replace(/marketing_footer_gate/, "")),
+      { r: nolic.r, threw: nolic.threw, sent: sentCount() })
+    const nolicConv = await send({ brokerageId: B_NOLIC, to: "neighbor@example.test", channelPurpose: "conversation", systemSource: "inbox", subject: "Re: the HOA question" })
+    check("LICENSE POSITIVE CONTROL the same brokerage's one-to-one conversation is sent (the License # rule binds marketing only)", nolicConv.r?.success === true && sentCount() === 1, { r: nolicConv.r, threw: nolicConv.threw })
+
+    // Wiring, on stripped source: ONE consent reader and ONE brand cascade — no second reading of either store.
+    const ae = blankStrings(stripComments(raw("lib/kernel/communications/assemble-email.ts")))
+    const aeCalls = stripComments(raw("lib/kernel/communications/assemble-email.ts"))
+    const secondRead = (src: string) => /\.from\(\s*['"]contact_consent_events['"]|license_number/.test(src)
+    check("WIRING the label reads the ONE consent scope reader (consentScopeFor + answerConsentQuestion) and the License line the ONE brand cascade (resolveBrandContext) — neither store is read a second way",
+      /\bconsentScopeFor\(/.test(ae) && /\banswerConsentQuestion\(/.test(ae) && /\bresolveBrandContext\(/.test(ae) && !secondRead(aeCalls))
+    check("WIRING POSITIVE CONTROL the second-read finder sees a planted ledger read and a planted License column",
+      secondRead(`await s.from('contact_consent_events').select('*')`) && secondRead(`.select('license_number, license_state')`) && !secondRead("resolveBrandContext({ brokerageId })"))
   }
 
   // ══ CLASSIFICATION ═════════════════════════════════════════════════════════════════════════════════════════════════════════

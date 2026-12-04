@@ -33,6 +33,7 @@
 import { createServiceClient } from '@/lib/supabase/service'
 import { resolveUserTeam } from '@/lib/kernel/resolve-user-team'
 import { signUnsubscribeLink } from '@/lib/kernel/compliance/unsubscribe-link'
+import type { ConsentPurpose } from '@/lib/kernel/compliance/require-contact-consent'
 
 export interface AssembleEmailParams {
   bodyHtml: string
@@ -46,6 +47,11 @@ export interface AssembleEmailParams {
   recipientEmail?: string | null
   /** 159E2: the dispatcher's primary-purpose verdict (campaign-purpose.ts classifyEmailPrimaryPurpose). */
   commercial?: boolean
+  /**
+   * 159E2 (follow-up): the consent purpose a recorded consent must COVER for this commercial message to go without the
+   * "Advertisement" label (the campaign purpose's own consentPurpose, else the broad real-estate grant). Unset → the broad grant.
+   */
+  consentPurpose?: ConsentPurpose | null
   /** Controls whether unsubscribe block is appended */
   channelPurpose?: 'conversation' | 'campaign' | 'update' | 'transactional'
 }
@@ -59,6 +65,16 @@ export interface EmailFooterState {
   oneClick: boolean
   senderName: string | null
   postalAddress: string | null
+  /**
+   * CAN-SPAM 15 U.S.C. 7704(a)(5)(A)(i): a commercial email is identified clearly and conspicuously as an advertisement UNLESS
+   * the recipient gave prior affirmative consent. `labelled` false only when a recorded consent (contact_consent_events, read
+   * through require-contact-consent.ts consentScopeFor / answerConsentQuestion) names email and covers the message's purpose —
+   * `consentEventId` is that row. No record, a legacy row, a narrower purpose, a lead, an address, an unreadable ledger → labelled.
+   */
+  advertisement: { labelled: boolean; consentEventId: string | null; basis: string }
+  /** The brokerage of record's License # line ("FL License # …"): the office's, else the brokerage's (resolveBrandContext). */
+  licenseLine: string | null
+  licenseSource: 'office' | 'brokerage' | 'none'
   /** Plain English, one line per gap; EMPTY = a complete marketing footer. */
   missing: string[]
 }
@@ -106,6 +122,47 @@ function senderIdentityFrom(row: BrokerageIdentityRow | null): { senderName: str
   const composed = [street, locality].filter(Boolean).join(', ')
   const postalAddress = street && /\b\d{5}(?:-\d{4})?\b/.test(composed) ? composed : null
   return { senderName, postalAddress }
+}
+
+/**
+ * 159E2 (follow-up) — THE ADVERTISEMENT IDENTIFICATION, keyed off the RECORDED consent. The label is dropped only when the
+ * recipient is a contact whose newest email consent row is a grant that names email and covers this message's purpose (the
+ * one scope reader, require-contact-consent.ts — never a second reading of the ledger). Every other case keeps the label: no
+ * record, a pre-scope (legacy) row, a narrower purpose, a lead or a bare address (no consent record to read here), and a ledger
+ * that could not be read (fail closed — an unread record is never prior consent).
+ */
+async function advertisementIdentification(
+  supabase: ReturnType<typeof createServiceClient>,
+  p: { brokerageId: string; contactId?: string | null; consentPurpose?: ConsentPurpose | null },
+): Promise<EmailFooterState['advertisement']> {
+  if (!p.contactId) return { labelled: true, consentEventId: null, basis: 'no consent record: the recipient is not a contact' }
+  try {
+    const { consentScopeFor, answerConsentQuestion } = await import('@/lib/kernel/compliance/require-contact-consent')
+    const scope = await consentScopeFor(supabase, { brokerageId: p.brokerageId, contactId: p.contactId })
+    const answer = answerConsentQuestion(scope, { channel: 'email', purpose: p.consentPurpose ?? 'real_estate_services' })
+    return answer.allowed && answer.basis === 'consent_record' && answer.consentEventId
+      ? { labelled: false, consentEventId: answer.consentEventId, basis: answer.reason }
+      : { labelled: true, consentEventId: null, basis: answer.reason }
+  } catch (e) {
+    return { labelled: true, consentEventId: null, basis: `the consent record could not be read (${e instanceof Error ? e.message : String(e)})` }
+  }
+}
+
+/**
+ * 159E2 (follow-up) — THE BROKERAGE OF RECORD'S LICENSE LINE through the one brand cascade (lib/branding/resolve-brand-context.ts,
+ * office tier included: the sending agent's office when it holds its own License #, else the brokerage's). A refused or failed
+ * read yields no line, and the dispatcher then refuses the commercial send (fail closed), saying so.
+ */
+async function brokerageLicenseFor(p: { brokerageId: string; userId: string }): Promise<{ line: string | null; source: EmailFooterState['licenseSource'] }> {
+  try {
+    const { resolveBrandContext } = await import('@/lib/branding/resolve-brand-context')
+    const brand = await resolveBrandContext({ brokerageId: p.brokerageId, agentUserId: p.userId || null })
+    const line = brand.display.brokerageLicenseLine ?? null
+    return line ? { line, source: brand.source.brokerageLicense === 'office' ? 'office' : 'brokerage' } : { line: null, source: 'none' }
+  } catch (e) {
+    console.error(`[assemble-email] License line read failed for ${p.brokerageId}: ${e instanceof Error ? e.message : String(e)}`)
+    return { line: null, source: 'none' }
+  }
 }
 
 export async function assembleEmail(params: AssembleEmailParams): Promise<AssembledEmail> {
@@ -197,6 +254,16 @@ export async function assembleEmail(params: AssembleEmailParams): Promise<Assemb
   let unsubUrl: string | null = null
   let senderName: string | null = null
   let postalAddress: string | null = null
+  // 159E2 (follow-up): a COMMERCIAL message's identification — the advertisement label (unless a recorded consent covers it) and
+  // the brokerage of record's License # line. Neither is read for a conversation or a transactional message.
+  let advertisement: EmailFooterState['advertisement'] = { labelled: false, consentEventId: null, basis: 'not a marketing message' }
+  let license: { line: string | null; source: EmailFooterState['licenseSource'] } = { line: null, source: 'none' }
+  if (params.commercial) {
+    ;[advertisement, license] = await Promise.all([
+      advertisementIdentification(supabase, { brokerageId: params.brokerageId, contactId: params.contactId, consentPurpose: params.consentPurpose }),
+      brokerageLicenseFor({ brokerageId: params.brokerageId, userId: params.userId }),
+    ])
+  }
 
   if (needsUnsubscribe) {
     // THE SENDER AND ITS POSTAL ADDRESS (159E2): the tenant's own brokerages row, by its key. A refused read is logged and
@@ -257,13 +324,15 @@ export async function assembleEmail(params: AssembleEmailParams): Promise<Assemb
       // CONSENT IS NEVER FABRICATED (ruling 3): the footer used to assert "you opted in" to every recipient — including people
       // who never did (a staff-entered contact, an imported list). It now says only what is true.
       const who = senderName && postalAddress ? `${senderName}, ${postalAddress}` : senderName ?? postalAddress ?? ''
+      // 159E2 (follow-up): "Advertisement" opens the footer, in bold, on its own line (clear and conspicuous) — and the
+      // brokerage of record's License # sits under the sender and its postal address.
       unsubscribeHtml = `
 <div style="margin-top:24px;padding-top:16px;border-top:1px solid #e5e7eb;text-align:center;font-size:12px;color:#6b7280;">
-  <p>You are receiving this email because you are in touch with us about real estate.</p>
-  ${who ? `<p>${escapeHtml(who)}</p>\n  ` : ''}<p><a href="${unsubUrl}" style="color:#6b7280;text-decoration:underline;">Unsubscribe or manage your email preferences</a> — no login needed, and it takes effect immediately.</p>
+  ${advertisement.labelled ? `<p style="font-size:13px;font-weight:700;color:#374151;">Advertisement</p>\n  ` : ''}<p>You are receiving this email because you are in touch with us about real estate.</p>
+  ${who ? `<p>${escapeHtml(who)}</p>\n  ` : ''}${license.line ? `<p>${escapeHtml(license.line)}</p>\n  ` : ''}<p><a href="${unsubUrl}" style="color:#6b7280;text-decoration:underline;">Unsubscribe or manage your email preferences</a> — no login needed, and it takes effect immediately.</p>
 </div>`
 
-      unsubscribeText = `\n\n---\nYou are receiving this email because you are in touch with us about real estate.${who ? `\n${who}` : ''}\nUnsubscribe or manage your email preferences (no login needed, takes effect immediately): ${unsubUrl}`
+      unsubscribeText = `\n\n---\n${advertisement.labelled ? 'ADVERTISEMENT\n' : ''}You are receiving this email because you are in touch with us about real estate.${who ? `\n${who}` : ''}${license.line ? `\n${license.line}` : ''}\nUnsubscribe or manage your email preferences (no login needed, takes effect immediately): ${unsubUrl}`
     }
   }
 
@@ -274,6 +343,9 @@ export async function assembleEmail(params: AssembleEmailParams): Promise<Assemb
   if (!/^https:\/\//i.test(baseUrl)) missing.push('an https unsubscribe address')
   if (!senderName) missing.push("the brokerage's business name")
   if (!postalAddress) missing.push("the brokerage's physical postal address (street, city, state and ZIP)")
+  if (params.commercial && !license.line) missing.push("the brokerage's License # (a license number and licensing state for the brokerage or its office)")
+  // The label is dropped ONLY on a recorded consent row; a commercial message reaching here unlabelled otherwise is refused.
+  if (params.commercial && !advertisement.labelled && !advertisement.consentEventId) missing.push('the advertisement label (no recorded consent excuses it)')
 
   // ── Load legal disclosures ────────────────────────────────────────────────
   const legalDisclosureHtml = `
@@ -305,6 +377,6 @@ export async function assembleEmail(params: AssembleEmailParams): Promise<Assemb
     unsubscribeIncluded: !!unsubUrl,
     disclosuresIncluded: true,
     headers,
-    footer: { credential, unsubscribeUrl: unsubUrl, oneClick, senderName, postalAddress, missing },
+    footer: { credential, unsubscribeUrl: unsubUrl, oneClick, senderName, postalAddress, advertisement, licenseLine: license.line, licenseSource: license.source, missing },
   }
 }
