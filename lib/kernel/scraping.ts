@@ -1448,6 +1448,31 @@ export async function loadScrapingDiagnostics(
     .order('started_at', { ascending: false })
     .limit(30)
 
+  // ── CROSS-TENANT (wave 159, lane 159A4, §7.2) ─────────────────────────────────────────────────────────────────────────
+  // Only the cron history (above) and the executions (an in-memory filter) honoured `brokerageId`. Every other dimension
+  // ran on the SERVICE client with no tenant predicate, so a broker of tenant T read EVERY tenant's markets (names, cities,
+  // budgets, spend), raw-record funnel and gating messages, dedup decisions, failed batches and BatchData subscriptions
+  // (webhook URLs). Each read below is now pinned to the tenant IN THE QUERY when one is named (`.eq` — these rows are
+  // tenant-owned; unlike cron sweeps there is no untenanted platform row to keep). BatchData subscriptions carry no
+  // brokerage column: they are pinned through the tenant's OWN market ids, read first (a refused read → none, said).
+  // `brokerageId` undefined remains the platform superadmin's global view — the page refuses any other seat without one.
+  const tenant = params.brokerageId ?? null
+  let tenantMarketIds: string[] | null = null
+  let tenantMarketReadError: string | null = null
+  if (tenant) {
+    const { data: ownMarkets, error: ownMarketsErr } = await supabase.from('lead_scraping_markets').select('id').eq('brokerage_id', tenant)
+    if (ownMarketsErr) tenantMarketReadError = ownMarketsErr.message
+    tenantMarketIds = ((ownMarkets ?? []) as Array<{ id: string }>).map((m) => m.id)
+  }
+  const pin = <Q,>(q: Q): Q => (tenant ? ((q as unknown as { eq: (c: string, v: string) => unknown }).eq('brokerage_id', tenant) as unknown as Q) : q)
+  const NO_MARKET = '00000000-0000-0000-0000-000000000000'
+  const smartSearchBase = supabase
+    .from('batchdata_smart_search_subscriptions')
+    .select('id, market_id, quicklist, subscription_id, status, webhook_url, last_error, last_reconciled_at, renewed_at')
+  const smartSearchQuery = (tenantMarketIds ? smartSearchBase.in('market_id', tenantMarketIds.length ? tenantMarketIds : [NO_MARKET]) : smartSearchBase)
+    .order('last_reconciled_at', { ascending: false, nullsFirst: false })
+    .limit(limit)
+
   const [
     marketsResult,
     executionsResult,
@@ -1457,30 +1482,30 @@ export async function loadScrapingDiagnostics(
     failedBatchesResult,
     smartSearchResult,
   ] = await Promise.all([
-    supabase
+    pin(supabase
       .from('lead_scraping_markets')
-      .select('id, name, city, state, enabled_sources, monthly_budget_usd, spend_this_month, is_active, last_scraped_at')
+      .select('id, name, city, state, enabled_sources, monthly_budget_usd, spend_this_month, is_active, last_scraped_at'))
       .order('priority', { ascending: false })
       .limit(limit),
 
-    supabase
+    pin(supabase
       .from('scraper_executions')
       // duplicates_skipped (wave 152): the cost-of-discovery half — what a run paid for that the platform already held.
-      .select('id, scraper_type, status, started_at, completed_at, total_items_found, leads_created, duplicates_skipped, api_cost, error_message, brokerage_id')
+      .select('id, scraper_type, status, started_at, completed_at, total_items_found, leads_created, duplicates_skipped, api_cost, error_message, brokerage_id'))
       .order('started_at', { ascending: false })
       .limit(40),
 
     // Raw records — for funnel + gating decisions
-    supabase
+    pin(supabase
       .from('raw_scraped_leads')
-      .select('id, source, processing_status, error_message, created_at')
+      .select('id, source, processing_status, error_message, created_at'))
       .order('created_at', { ascending: false })
       .limit(10000),
 
     // Dedup log — decisions
-    supabase
+    pin(supabase
       .from('lead_deduplication_log')
-      .select('id, raw_record_id, stage, action_taken, skip_reason, match_score, old_enrichment_confidence, new_enrichment_confidence, created_at')
+      .select('id, raw_record_id, stage, action_taken, skip_reason, match_score, old_enrichment_confidence, new_enrichment_confidence, created_at'))
       .order('created_at', { ascending: false })
       .limit(100),
 
@@ -1508,17 +1533,13 @@ export async function loadScrapingDiagnostics(
     cronQuery,
 
     // Failed batches — retryable
-    supabase
+    pin(supabase
       .from('scraper_executions')
-      .select('id, scraper_type, brokerage_id, status, started_at, completed_at, total_items_found, leads_created, error_message')
+      .select('id, scraper_type, brokerage_id, status, started_at, completed_at, total_items_found, leads_created, error_message'))
       .eq('status', 'failed')
       .order('started_at', { ascending: false })
       .limit(20),
-    supabase
-      .from('batchdata_smart_search_subscriptions')
-      .select('id, market_id, quicklist, subscription_id, status, webhook_url, last_error, last_reconciled_at, renewed_at')
-      .order('last_reconciled_at', { ascending: false, nullsFirst: false })
-      .limit(limit)
+    smartSearchQuery,
   ])
 
   // A REFUSED READ IS NOT AN EMPTY ONE. supabase-js RESOLVES a failed query, so
@@ -1541,6 +1562,8 @@ export async function loadScrapingDiagnostics(
   collect('cronHistory',    cronResult)
   collect('smartSearchSubscriptions', smartSearchResult)
   collect('failedBatches',  failedBatchesResult)
+  // The tenant's own market ids pin the BatchData read — a refused read there shows NO subscriptions and says why.
+  if (tenantMarketReadError) collect('tenantMarkets', { error: { message: tenantMarketReadError } })
 
   // Apply brokerage filter to executions if provided
   const executions = ((executionsResult.data ?? []) as any[]).filter(

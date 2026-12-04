@@ -62,6 +62,24 @@ export default async function ScrapeDiagnosticsPage() {
     return <RoleGateNotice surface="Scrape diagnostics" audience="your broker, brokerage admins, team leads and the compliance officer" />
   }
 
+  // WAVE 159 (lane 159A4). FAIL CLOSED on the tenant: `brokerageId: undefined` is the platform's GLOBAL view, and a
+  // non-superadmin whose users row carried no brokerage_id (or whose row read was refused) was handed it. And the markets,
+  // budgets and raw-record funnel on this page are TENANT territory configuration (Q33: tenant-level for the authorized
+  // admin) — a team lead or an office broker of some offices opened every team's and every office's. Inside the tenant the
+  // page is now a tenant-wide seat's (the owner, a broker with oversight of every office, the compliance reviewer), resolved
+  // by the one list scope (lib/auth/agent-work-oversight.ts) before any diagnostic read.
+  if (!isSuperadmin) {
+    if (!brokerageId) {
+      return <RoleGateNotice surface="Scrape diagnostics" audience="members of a brokerage — your account is not linked to one yet" />
+    }
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const { resolveAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+    const listed = await resolveAgentWorkListScope(createServiceClient(), { userId: user.id, brokerageId, userType })
+    if (!listed.ok || listed.scope.kind !== "tenant") {
+      return <RoleGateNotice surface="Scrape diagnostics" audience="the tenant owner, a broker with oversight of every office, and the compliance officer" />
+    }
+  }
+
   // Delegate all data loading to the kernel command
   const diagnostics = await loadScrapingDiagnostics({
     brokerageId: isSuperadmin ? undefined : brokerageId,
