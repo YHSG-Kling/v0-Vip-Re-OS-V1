@@ -47,8 +47,8 @@ export async function POST(req: NextRequest) {
       intent_type?: 'buyer' | 'seller' | 'unknown'
       notes?: string | null
       tcpa_consent?: boolean
-      /** THE SEPARATE EMAIL-CONSENT BOX (wave 104, lane 104E; owner answer 1, 2026-10-05). The phone rule
-       *  ("phone provided = TCPA consent", tcpa_consent above) is UNCHANGED; this is the email channel's own
+      /** THE SEPARATE EMAIL-CONSENT BOX (wave 104, lane 104E; owner answer 1, 2026-10-05). The phone consent of a cached
+       *  pre-148 widget is its explicit `tcpa_consent === true` tick (never a phone number alone); this is the email channel's own
        *  consent. FAIL CLOSED: an email arrives only with `email_consent === true` (a ticked box, never a
        *  default) — otherwise the submission is refused (422) and no contact, artifact or signal is written. */
       email_consent?: boolean

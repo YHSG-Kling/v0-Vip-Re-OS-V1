@@ -358,6 +358,72 @@ export const CONSENT_WORDING_STORE: readonly ConsentWordingEntry[] = [
     evidence: ['directive W158-02'],
     counselQuestions: ['The platform shows the client no wording here: a person records a REFERENCE to the client\'s own signed or written authorization (evidence_ref). Does the brokerage want a standard authorization form, and from which licensed source?'],
   },
+  // ── WAVE 159 (lane 159E1) — THE WEBSITE ACKNOWLEDGMENT, THE COOKIE CHOICES AND THE PHONE-FIELD NOTE ──────────────────────
+  // Owner (2026-12-04): "leave ip address and cookies for tracking and add the disclosures and website acknowledgement" and
+  // "phone should be collected on all forms". These are the SHORT texts the banner (app/components/forms/ConsentBoxes.tsx
+  // SiteConsentBanner) and every C15 form show; the long-form privacy notice is counsel's (lane 159L, platform_contract_templates
+  // 'privacy_notice'). Each is a DRAFT, shown WITH the held label until a recorded approval of the exact version exists.
+  // `{retention_days}` is filled from TRACKING_RAW_IDENTIFIER_RETENTION (below) — the number the code enforces, never a second one.
+  {
+    key: 'website_acknowledgment', version: 'website-acknowledgment-2026-12-04.draft', status: 'draft_requires_approval', consentKind: 'site_privacy',
+    purposes: ['notice'], channels: [], jurisdiction: 'US', locale: 'en-US',
+    template: '{brand} uses what you type into its forms, and technical details about your visit such as your IP address, device type and cookies, to answer your requests and to keep the site working and secure. It may also count visits and tailor its follow-up to you; you choose whether it does, and you can change that choice at any time. A cookie choice, or a phone number you give, is never permission to call or text you for marketing. That only happens if you tick a separate box on a form.',
+    evidence: ['§7 CCPA/CPRA notice at collection, 11 CCR § 7012(e) — VERIFIED', '11 CCR § 7025(b),(c)(1),(c)(3),(c)(6) opt-out preference signals — read on law.cornell.edu (a secondary publisher), retrieved 2026-12-04 — PARTIAL', '§7 TCPA PEWC, 47 CFR 64.1200(f)(9) — PARTIAL (read on a mirror)'],
+    counselQuestions: ['Who is named as the business on a tenant\'s page — the tenant, the platform, or both — and must the banner say which?', 'Is a notice-and-choice banner (analytics and marketing on until the visitor turns them off) acceptable for US visitors, or does the owner want everything off until a choice is made?', 'Must the banner carry a "Do Not Sell or Share My Personal Information" link even though the product does not sell or share under the CCPA definitions?'],
+  },
+  {
+    key: 'cookie_category_necessary', version: 'cookie-necessary-2026-12-04.draft', status: 'draft_requires_approval', consentKind: 'site_privacy',
+    purposes: ['site_operation'], channels: [], jurisdiction: 'US', locale: 'en-US',
+    template: 'Necessary: {brand} needs these for sign-in, security limits, sending the forms you fill in, and remembering this choice. They are always on.',
+    evidence: ['wave 159 tracking inventory (lane 159E1 report)'],
+    counselQuestions: ['Is the choice cookie itself (kept 180 days) correctly classed as necessary?'],
+  },
+  {
+    key: 'cookie_category_analytics', version: 'cookie-analytics-2026-12-04.draft', status: 'draft_requires_approval', consentKind: 'site_privacy',
+    purposes: ['site_analytics'], channels: [], jurisdiction: 'US', locale: 'en-US',
+    template: 'Analytics: {brand} counts page views and QR-code scans, with your device type and the site that sent you, to see what is useful. These counts do not keep your raw IP address.',
+    evidence: ['wave 159 tracking inventory (lane 159E1 report)', 'wave 152 QR scan minimization (lib/marketing/tracked-qr.ts qrScanEvidence)'],
+    counselQuestions: ['Does the Global Privacy Control signal have to switch first-party analytics off as well (the code does, as the conservative default)?'],
+  },
+  {
+    key: 'cookie_category_marketing', version: 'cookie-marketing-2026-12-04.draft', status: 'draft_requires_approval', consentKind: 'site_privacy',
+    purposes: ['personalization'], channels: [], jurisdiction: 'US', locale: 'en-US',
+    template: 'Marketing and personalization: {brand} recognizes you when you open a personal link or scan a QR code it sent you, and tailors follow-up to the pages you looked at. It never works out who you are from an IP address or a cookie alone.',
+    evidence: ['docs/operations/WAVE157-VISITOR-IDENTITY-DECISION.md (first-party credentials only)', '11 CCR § 7025(c)(1) — PARTIAL (secondary publisher, retrieved 2026-12-04)'],
+    counselQuestions: ['Is recognizing a returning person from a link the business itself sent them "sharing" under any state act the owner\'s tenants operate in?'],
+  },
+  {
+    key: 'tracking_retention_notice', version: 'tracking-retention-2026-12-04.draft', status: 'draft_requires_approval', consentKind: 'site_privacy',
+    purposes: ['notice'], channels: [], jurisdiction: 'US', locale: 'en-US',
+    template: 'How long {brand} keeps it: a raw IP address or browser string recorded with a website chat, a QR scan or an email open is cleared after {retention_days} days. The IP address recorded when you give a consent is kept with that consent as proof of it.',
+    evidence: ['lib/privacy/visitor-data-erasure.ts sweepTrackingIdentifierRetention (the enforced window)', 'directive Q17 (wave 159): keep legitimate IP / cookie tracking under an approved retention period'],
+    counselQuestions: ['Is the default window right, and may a tenant set a shorter or longer one inside the bounds the code allows?', 'How long must consent evidence (with its IP address) be kept?'],
+  },
+  {
+    key: 'gpc_signal_honored', version: 'gpc-honored-2026-12-04.draft', status: 'draft_requires_approval', consentKind: 'site_privacy',
+    purposes: ['opt_out_signal'], channels: [], jurisdiction: 'US', locale: 'en-US',
+    template: 'Your browser sent a Global Privacy Control signal, and {brand} honors it: analytics and marketing are off for this browser unless you turn them on here.',
+    evidence: ['11 CCR § 7025(c)(3),(c)(6) — PARTIAL (secondary publisher, retrieved 2026-12-04)', 'Global Privacy Control specification (privacycg.github.io/gpc-spec) — cited by lib/lead-intelligence/visitor-identity-resolver.ts'],
+    counselQuestions: ['§ 7025(c)(3) lets a business ask a person who sent the signal to consent anyway — is the "turn them on here" control an acceptable way to ask?'],
+  },
+  {
+    key: 'phone_field_note', version: 'phone-field-note-2026-12-04.draft', status: 'draft_requires_approval', consentKind: 'contact_opt_in',
+    purposes: ['requested_information'], channels: [], jurisdiction: 'US', locale: 'en-US',
+    template: 'Your phone number lets {brand} reply about this request. Giving it does not sign you up for marketing calls or texts; only the optional boxes you tick do that.',
+    evidence: ['§7 TCPA PEWC, 47 CFR 64.1200(f)(9) — PARTIAL (read on a mirror)', 'owner ruling 2026-12-04: phone on every form, and a phone number is not permission to text or call'],
+    counselQuestions: ['Does the required service box ("may contact me about my request by email, phone call or text message") need its own reference to automated technology for an informational text?'],
+  },
+  {
+    // Wave 159 (159E1, from lane 159L's clause map CM-06-01): both chat widgets (app/widget/[brokerageSlug]/widget-chat-client.tsx,
+    // app/embed/[publicId]/embed-widget.tsx) showed the assistant's chosen name and picture and never said it was automated. The
+    // long-form AI disclosure is lane 159L's draft 06 (docs/legal/drafts/v2026-12-04 on the integration branch) — this is only the
+    // short line shown when the chat opens, and it must agree with that draft, never restate it.
+    key: 'ai_chat_assistant_disclosure', version: 'ai-chat-disclosure-2026-12-04.draft', status: 'draft_requires_approval', consentKind: 'site_privacy',
+    purposes: ['ai_disclosure'], channels: [], jurisdiction: 'US', locale: 'en-US',
+    template: 'This chat is answered by an automated assistant for {brand} that uses AI. It is not a person, and its answers can be wrong, so check anything important with {brand}.',
+    evidence: ['wave 159 lane 159L clause map CM-06-01 (no automated-assistant disclosure in either chat widget)', 'California Business and Professions Code § 17941 (bot disclosure) — not re-fetched in this lane'],
+    counselQuestions: ['Must the chat also say how to reach a person, and must the disclosure repeat whenever the visitor asks whether it is a person?'],
+  },
 ]
 
 /** PURE — one entry by key (null = not in the store, which a surface must treat as held). */
@@ -427,3 +493,196 @@ export const CONSENT_DOOR_COLLECTS: Readonly<Record<ConsentDoorKey, readonly str
 
 /** The public page every consent component links to: the privacy notice (or its honest pending state) and the request form. */
 export const PRIVACY_NOTICE_HREF = '/privacy/request#notice'
+
+// ─── WAVE 159 (lane 159E1) — THE SITE'S COOKIE / TRACKING CHOICES, AS PURE DATA ─────────────────────────────────────────────
+//
+// OWNER (2026-12-04): "leave ip address and cookies for tracking and add the disclosures and website acknowledgement." The
+// first-party tracking STAYS. What this adds is the person's choice over it, decided in ONE pure function that both the banner
+// (browser) and the server writers (app/api/qr/scan) call, so the page a visitor clicked and the row a server writes cannot
+// disagree about what that visitor chose.
+//
+// THE THREE CATEGORIES (what each one switches in THIS product — the inventory, never a tool we do not run):
+//   necessary  — sign-in session, security / rate limits, form submission, this choice cookie. Always on.
+//   analytics  — Vercel Web Analytics page views (app/layout.tsx via the banner) and the QR scan's DEVICE signal (coarse device
+//                class, referring host, the per-code-per-day visitor key). Off → a scan is still COUNTED, with none of those.
+//   marketing  — recognizing a person from a link or code the business sent them (a personal QR grant, a 1:1 mailing) and
+//                tailoring follow-up to it. Off → every scan stays anonymous.
+//
+// THE DEFAULTS — ENGINEERING DEFAULT, PENDING COUNSEL (website_acknowledgment counselQuestions):
+//   · a stored choice wins (a decline is never forgotten when the wording version changes — the banner only asks again);
+//   · Global Privacy Control (`Sec-GPC: 1` / navigator.globalPrivacyControl) switches analytics AND marketing off, and a choice made
+//     BEFORE the signal does not override it; a choice made WHILE the signal was on (the banner showed the signal-honored notice)
+//     does — 11 CCR § 7025(c)(3) lets a business ask (retrieved 2026-12-04, secondary publisher);
+//   · no choice, a browser in an opt-in region (a European time zone — a coarse, IP-free heuristic): everything off until chosen;
+//   · no choice otherwise: notice-and-choice — on, with the banner shown until the visitor acknowledges or chooses.
+
+export const SITE_TRACKING_CATEGORIES = ['necessary', 'analytics', 'marketing'] as const
+export type SiteTrackingCategory = (typeof SITE_TRACKING_CATEGORIES)[number]
+
+/** The store key of each category's short text (the banner renders it; the store holds it once). */
+export const SITE_TRACKING_CATEGORY_WORDING: Readonly<Record<SiteTrackingCategory, string>> = {
+  necessary: 'cookie_category_necessary',
+  analytics: 'cookie_category_analytics',
+  marketing: 'cookie_category_marketing',
+}
+
+/** The first-party cookie that holds the choice on the visitor's own device (no server copy for an anonymous visitor). */
+export const SITE_CHOICES_COOKIE = 'vip_privacy_choices'
+export const SITE_CHOICES_MAX_AGE_DAYS = 180
+/** Any page reopens the banner's choices with a link to this hash (the privacy page and footers link it — lane 159L). */
+export const SITE_CHOICES_HASH = '#cookie-choices'
+
+/** The version a choice is recorded against — the acknowledgment text's own version (a new text asks again). */
+export function siteAcknowledgmentVersion(): string {
+  return consentWordingEntry('website_acknowledgment')?.version ?? 'website-acknowledgment-unversioned'
+}
+
+/**
+ * HOW LONG a raw network identifier (IP address, full browser string, fingerprint) may sit on a TRACKING row before the sweep
+ * clears it (lib/privacy/visitor-data-erasure.ts sweepTrackingIdentifierRetention). A tenant may set its own window inside the
+ * bounds (brokerage_settings.settings.privacy.tracking_identifier_retention_days); anything outside is clamped. Consent and
+ * legal evidence rows are NOT tracking rows and are never swept (their IP is the proof of the consent). ENGINEERING DEFAULT —
+ * PENDING COUNSEL (tracking_retention_notice counselQuestions; directive Q17).
+ */
+export const TRACKING_RAW_IDENTIFIER_RETENTION = { defaultDays: 30, minDays: 7, maxDays: 90 } as const
+
+/**
+ * HOW LONG the site-visit identifier the brokerage's installed snippet keeps in that site's own storage (`_vip`,
+ * app/dashboard/admin/visitor-tracking/page.tsx) lives before the snippet draws a new one. Before wave 159 it was drawn once and
+ * kept forever (lane 159L, draft 05 §5 item 2). The stored value now carries the day it was drawn; an older, undated or
+ * future-dated value is replaced. ENGINEERING DEFAULT — PENDING COUNSEL (the draft's SESSION_IDENTIFIER_LIFETIME is open).
+ */
+export const SITE_VISITOR_ID_MAX_AGE_DAYS = 90
+
+/** PURE — the window a tenant setting asks for, clamped to the bounds; a missing / non-numeric value is the default. */
+export function trackingRetentionDays(requested: unknown): number {
+  const n = typeof requested === 'number' ? requested : typeof requested === 'string' && requested.trim() ? Number(requested) : NaN
+  if (!Number.isFinite(n)) return TRACKING_RAW_IDENTIFIER_RETENTION.defaultDays
+  return Math.min(TRACKING_RAW_IDENTIFIER_RETENTION.maxDays, Math.max(TRACKING_RAW_IDENTIFIER_RETENTION.minDays, Math.round(n)))
+}
+
+export interface StoredSiteChoices {
+  /** The acknowledgment version the person saw when they chose. */
+  ackVersion: string
+  analytics: boolean
+  marketing: boolean
+  /** True when the choice was made while the browser sent Global Privacy Control (the person saw the signal-honored notice). */
+  gpcSeen: boolean
+  chosenAtMs: number
+}
+
+/** PURE — the cookie value for a choice (URL-safe; nothing personal in it). */
+export function serializeSiteChoices(c: StoredSiteChoices): string {
+  return encodeURIComponent(['v1', c.ackVersion, c.analytics ? 'a1' : 'a0', c.marketing ? 'm1' : 'm0', c.gpcSeen ? 'g1' : 'g0', String(Math.floor(c.chosenAtMs / 1000))].join('|'))
+}
+
+/** PURE — strict parse. Anything that is not exactly the shape is NULL (no choice), never a guessed "yes". */
+function parseSiteChoices(raw: string | null | undefined): StoredSiteChoices | null {
+  if (!raw || typeof raw !== 'string' || raw.length > 300) return null
+  let text: string
+  try { text = decodeURIComponent(raw) } catch { return null }
+  const p = text.split('|')
+  if (p.length !== 6 || p[0] !== 'v1' || !/^[a-z0-9.-]{1,80}$/.test(p[1])) return null
+  if (!/^a[01]$/.test(p[2]) || !/^m[01]$/.test(p[3]) || !/^g[01]$/.test(p[4]) || !/^\d{9,11}$/.test(p[5])) return null
+  return { ackVersion: p[1], analytics: p[2] === 'a1', marketing: p[3] === 'm1', gpcSeen: p[4] === 'g1', chosenAtMs: Number(p[5]) * 1000 }
+}
+
+/** PURE — this cookie's value out of a `Cookie` header / `document.cookie` string (null when absent). */
+export function siteChoicesFromCookieHeader(cookieHeader: string | null | undefined): string | null {
+  if (!cookieHeader) return null
+  for (const part of cookieHeader.split(';')) {
+    const i = part.indexOf('=')
+    if (i > 0 && part.slice(0, i).trim() === SITE_CHOICES_COOKIE) return part.slice(i + 1).trim() || null
+  }
+  return null
+}
+
+/** PURE — a coarse, IP-free opt-in-region heuristic from the browser's own time zone (Europe / UK / EU Atlantic islands). */
+export function isOptInRegionTimeZone(timeZone: string | null | undefined): boolean {
+  const tz = String(timeZone ?? '')
+  return /^Europe\//.test(tz) || /^Atlantic\/(Reykjavik|Canary|Madeira|Azores|Faroe|Faeroe)$/.test(tz)
+}
+
+export type SiteChoiceBasis = 'chosen' | 'chosen_over_gpc' | 'gpc' | 'opt_in_region_default' | 'notice_default'
+
+export interface SiteTrackingChoices {
+  necessary: true
+  analytics: boolean
+  marketing: boolean
+  basis: SiteChoiceBasis
+  /** The browser sent Global Privacy Control on this request / page. */
+  gpc: boolean
+  /** The banner should be shown: no choice yet, an older wording, or a signal that now overrides an earlier "yes". */
+  needsAcknowledgment: boolean
+  stored: StoredSiteChoices | null
+}
+
+/** PURE — THE decision. Same inputs → same answer on the banner and on every server writer. */
+export function siteTrackingChoices(input: { cookieValue?: string | null; gpc: boolean; optInRegion?: boolean }): SiteTrackingChoices {
+  const stored = parseSiteChoices(input.cookieValue ?? null)
+  const gpc = input.gpc === true
+  if (stored) {
+    const current = stored.ackVersion === siteAcknowledgmentVersion()
+    if (gpc && !stored.gpcSeen) {
+      return { necessary: true, analytics: false, marketing: false, basis: 'gpc', gpc, needsAcknowledgment: !current || stored.analytics || stored.marketing, stored }
+    }
+    return { necessary: true, analytics: stored.analytics, marketing: stored.marketing, basis: gpc ? 'chosen_over_gpc' : 'chosen', gpc, needsAcknowledgment: !current, stored }
+  }
+  if (gpc) return { necessary: true, analytics: false, marketing: false, basis: 'gpc', gpc, needsAcknowledgment: true, stored: null }
+  if (input.optInRegion === true) return { necessary: true, analytics: false, marketing: false, basis: 'opt_in_region_default', gpc, needsAcknowledgment: true, stored: null }
+  return { necessary: true, analytics: true, marketing: true, basis: 'notice_default', gpc, needsAcknowledgment: true, stored: null }
+}
+
+/**
+ * PURE — may the page load its analytics script? Only while analytics is on — and, inside a frame (an embedded widget on another
+ * site, where this banner is never shown), only on a choice the visitor actually made: a default nobody saw is not a choice.
+ */
+export function siteAnalyticsMayLoad(choices: SiteTrackingChoices | null, framed: boolean): boolean {
+  if (!choices || !choices.analytics) return false
+  return !framed || choices.basis === 'chosen' || choices.basis === 'chosen_over_gpc'
+}
+
+/** PURE — a site wording (the store's text) with its brand and the enforced retention window filled in; null = not a text entry. */
+export function renderSiteWording(key: string, input: { brandName?: string | null; retentionDays?: number }): { key: string; version: string; text: string; held: boolean } | null {
+  const entry = consentWordingEntry(key)
+  if (!entry) return null
+  const text = renderConsentWording(entry, input.brandName)
+  if (text === null) return null
+  return {
+    key: entry.key,
+    version: entry.version,
+    text: text.split('{retention_days}').join(String(input.retentionDays ?? TRACKING_RAW_IDENTIFIER_RETENTION.defaultDays)),
+    // A browser surface cannot read the approval row, so a draft reads HELD there until an approved version is wired in.
+    held: entry.status === 'draft_requires_approval',
+  }
+}
+
+// ─── WAVE 159 (lane 159E1) — THE PHONE FIELD EVERY CAPTURE FORM CARRIES ─────────────────────────────────────────────────────
+// OWNER (2026-12-04): "phone should be collected on all forms." A phone number is collected, validated and OPTIONAL unless the
+// form's own service needs it — and it is NEVER consent: only a ticked, unchecked-by-default C15 marketing box is (the
+// phone_field_note says so beside every C15 form). Not on unsubscribe, privacy-rights or complaint forms as a requirement.
+
+/** The submission key every capture door reads a phone number from (lib/kernel/lead-magnets.ts captureFormSubmission: data.phone). */
+export const PHONE_FIELD_KEY = 'phone'
+
+/** PURE — does a configured form already ask for a phone number (a `tel` field, or a field named like one)? */
+export function formHasPhoneField(fields: ReadonlyArray<{ type?: string | null; key?: string | null; name?: string | null }>): boolean {
+  return fields.some((f) => f?.type === 'tel' || /^(phone|phone_number|mobile|mobile_phone|cell|cell_phone)$/i.test(String(f?.key ?? f?.name ?? '')))
+}
+
+/**
+ * PURE — reasonable validation of an OPTIONAL phone entry. Empty is fine (optional). Otherwise a US number of 10 digits (an
+ * optional leading 1, an area code that does not start with 0 or 1) or an international number written with + and 8–15 digits.
+ * Returns the plain-English problem, or null when the entry is acceptable.
+ */
+export function phoneFieldProblem(raw: string | null | undefined): string | null {
+  const v = String(raw ?? '').trim()
+  if (!v) return null
+  if (!/^[0-9+().\-\s]+$/.test(v) || v.indexOf('+') > 0) return 'Use digits only in the phone number, for example 305 555 0123.'
+  const digits = v.replace(/\D/g, '')
+  if (v.startsWith('+')) return digits.length >= 8 && digits.length <= 15 && !digits.startsWith('0') ? null : 'That international number looks incomplete — include the country code after the +.'
+  const national = digits.length === 11 && digits.startsWith('1') ? digits.slice(1) : digits
+  if (national.length !== 10) return 'That phone number looks incomplete — use 10 digits, for example 305 555 0123.'
+  if (/^[01]/.test(national)) return 'That area code is not valid — check the first three digits.'
+  return null
+}
