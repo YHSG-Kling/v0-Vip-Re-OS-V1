@@ -51,6 +51,52 @@ function schemaAbsent(code: string | undefined): boolean {
   return code === "42P01" || code === "PGRST205" || code === "42703" || code === "PGRST204"
 }
 
+// ── WHOSE RECORD (wave 159, lane 159A4) ────────────────────────────────────────────────────────────────────────────────────
+// resolveTenantAdmin is the roster — a team lead and every office broker were admitted to ANY entity's causal chain (and a
+// whole-tenant decision replay). The entity is now judged by its owner: a LEAD by the lead desk (lib/auth/lead-visibility.ts —
+// the compliance officer is not on it, a team lead sees their teams' leads, never the unassigned pool), every other record by
+// the list scope (lib/auth/agent-work-oversight.ts) over its owning agent, else its own team / office. An entity type with no
+// known owner (a mission, a brokerage) is tenant work — a tenant-wide seat's. Asked BEFORE any ledger or event read.
+const ENTITY_OWNER: Record<string, { table: string; cols: string; agent: string; team?: string; location?: string }> = {
+  contact: { table: "contacts", cols: "id, agent_id, team_id, location_id", agent: "agent_id", team: "team_id", location: "location_id" },
+  listing: { table: "listings", cols: "id, agent_id, team_id, location_id", agent: "agent_id", team: "team_id", location: "location_id" },
+  transaction: { table: "transactions", cols: "id, agent_id", agent: "agent_id" },
+  offer: { table: "offers", cols: "id, agent_id", agent: "agent_id" },
+  task: { table: "tasks", cols: "id, assigned_to_agent_id", agent: "assigned_to_agent_id" },
+}
+async function entityInReach(
+  svc: ReturnType<typeof createServiceClient>,
+  viewer: { userId: string; brokerageId: string; userType: string | null | undefined },
+  entityType: string,
+  entityId: string,
+): Promise<string | null> {
+  if (entityType === "lead") {
+    const { resolveLeadVisibility, leadRowInScope } = await import("@/lib/auth/lead-visibility")
+    const lv = await resolveLeadVisibility(svc, { userId: viewer.userId, userType: viewer.userType, platformRole: null, brokerageId: viewer.brokerageId })
+    if (!lv.allowed) return lv.status === "unresolved" ? "The lead desk could not be read — this history is held until it can." : "Only the lead desk can open a lead's history."
+    const { data, error } = await svc.from("leads").select("id, brokerage_id, agent_id").eq("id", entityId).eq("brokerage_id", viewer.brokerageId).maybeSingle()
+    if (error) return "That lead could not be read — this history is held until it can."
+    if (!data) return "That lead was not found in your brokerage."
+    return leadRowInScope(lv.scope, data as { brokerage_id: string; agent_id: string | null }) ? null : "That lead is worked outside the teams you lead."
+  }
+  const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+  const listed = await resolveAgentWorkListScope(svc, viewer)
+  if (!listed.ok) return listed.error
+  if (listed.scope.kind === "tenant") return null
+  const spec = ENTITY_OWNER[entityType]
+  if (!spec) return "Only the tenant owner, or a broker with oversight of every office, can open this record's history."
+  const { data, error } = await svc.from(spec.table).select(spec.cols).eq("id", entityId).eq("brokerage_id", viewer.brokerageId).maybeSingle()
+  if (error) return "That record could not be read — this history is held until it can."
+  if (!data) return "That record was not found in your brokerage."
+  const row = data as unknown as Record<string, string | null>
+  const inScope = agentWorkInListScope(listed.scope, {
+    agentId: row[spec.agent] ?? null,
+    teamId: spec.team ? row[spec.team] ?? null : null,
+    locationId: spec.location ? row[spec.location] ?? null : null,
+  })
+  return inScope ? null : "That record belongs to an agent outside the teams or offices you oversee."
+}
+
 export async function getEntityCausalChain(input: { entityType: string; entityId: string }): Promise<CausalChainResult> {
   const entityType = String(input?.entityType ?? "").trim()
   const entityId = String(input?.entityId ?? "").trim()
@@ -65,6 +111,8 @@ export async function getEntityCausalChain(input: { entityType: string; entityId
   const brokerageId = ctx.brokerageId
 
   const svc = createServiceClient()
+  const outOfReach = await entityInReach(svc, { userId: ctx.userId, brokerageId, userType: ctx.userType }, entityType, entityId)
+  if (outOfReach) return { ok: false, error: outOfReach }
 
   // 1. The entity's own events (with lineage when m687 is live).
   let causationAvailable = true
@@ -209,13 +257,21 @@ export async function getEntityCausalChain(input: { entityType: string; entityId
 // with no tenant), tenant admin, then the service client pinned to that tenant.
 // ═════════════════════════════════════════════════════════════════════════════
 
-async function gateTenantAdmin(): Promise<{ ok: true; brokerageId: string; userId: string } | { ok: false; error: string }> {
+async function gateTenantAdmin(opts?: { tenantWrite?: boolean }): Promise<{ ok: true; brokerageId: string; userId: string; userType: string | null } | { ok: false; error: string }> {
   const caller = await requireCallerTenant()
   if (!caller.ok) return { ok: false, error: caller.error }
   const admin = await resolveTenantAdmin(caller.supabase, caller.userId, { user_type: caller.userType, brokerage_id: caller.brokerageId })
   if (!admin.ok) return { ok: false, error: `Could not resolve your permissions: ${admin.error}` }
   if (!admin.isTenantAdmin) return { ok: false, error: "Only a broker or a brokerage admin can replay AI decisions or change experiments." }
-  return { ok: true, brokerageId: caller.brokerageId, userId: caller.userId }
+  // A tenant-level switch (the experiment and direct-mail kill switches) is TENANT configuration (Q33): a tenant-wide seat
+  // that may write — never a team lead or an office broker of some offices, never the read-only compliance reviewer.
+  if (opts?.tenantWrite) {
+    const { resolveAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+    const listed = await resolveAgentWorkListScope(createServiceClient(), { userId: caller.userId, brokerageId: caller.brokerageId, userType: caller.userType })
+    if (!listed.ok) return { ok: false, error: listed.error }
+    if (listed.scope.kind !== "tenant" || !listed.scope.canWrite) return { ok: false, error: "Only the tenant owner, or a broker with oversight of every office, can change a tenant-wide switch." }
+  }
+  return { ok: true, brokerageId: caller.brokerageId, userId: caller.userId, userType: (caller.userType as string | null) ?? null }
 }
 
 /** Replay this tenant's recorded NBA decisions through the CURRENT planner (lib/kernel/decision-replay.ts). Deterministic, no model calls. */
@@ -231,6 +287,19 @@ export async function replayTenantDecisions(input: {
   const since = input?.since && Number.isFinite(Date.parse(input.since)) ? input.since : new Date(Date.now() - 30 * 86_400_000).toISOString()
   const subjectType: "lead" | "contact" | null = input?.subjectType === "lead" ? "lead" : input?.subjectType === "contact" ? "contact" : null
   const subject = input?.subjectId && subjectType ? { type: subjectType, id: String(input.subjectId).trim() } : null
+  // Reach (wave 159, lane 159A4): the whole tenant's replay is a tenant-wide seat's; a narrower seat names a lead or contact
+  // it may open (the same rule as the flight recorder) — before the replay reads a single decision.
+  const svc = createServiceClient()
+  if (subject) {
+    if (!UUID_RE.test(subject.id)) return { ok: false, error: "Invalid subject" }
+    const outOfReach = await entityInReach(svc, { userId: gate.userId, brokerageId: gate.brokerageId, userType: gate.userType }, subject.type, subject.id)
+    if (outOfReach) return { ok: false, error: outOfReach }
+  } else {
+    const { resolveAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+    const listed = await resolveAgentWorkListScope(svc, { userId: gate.userId, brokerageId: gate.brokerageId, userType: gate.userType })
+    if (!listed.ok) return { ok: false, error: listed.error }
+    if (listed.scope.kind !== "tenant") return { ok: false, error: "Replaying every decision in the brokerage is for a tenant-wide seat — pick a lead or a contact you oversee." }
+  }
   return replayDecisions({ brokerageId: gate.brokerageId, since, until: input?.until ?? null, subject }, { client: createServiceClient() })
 }
 
@@ -249,7 +318,7 @@ export async function getTenantExperimentPolicy(): Promise<({ ok: true } & Exper
  * write moves onto it so the toggle gets a policy version + audit row; loadExperimentPolicy is the reader to swap.
  */
 export async function setExperimentKillSwitch(input: { on: boolean }): Promise<{ ok: true } | { ok: false; error: string }> {
-  const gate = await gateTenantAdmin()
+  const gate = await gateTenantAdmin({ tenantWrite: true })
   if (!gate.ok) return gate
   const on = input?.on === true
   const write = await mergeBrokerageSettings(createServiceClient(), gate.brokerageId, (settings) => {
@@ -274,7 +343,7 @@ export async function getDirectMailExplorationPolicy(): Promise<({ ok: true } & 
 
 /** Freeze (exploit the best arm only) or resume the direct-mail bandit's exploration for the session tenant. */
 export async function setDirectMailExplorationFrozen(input: { frozen: boolean }): Promise<{ ok: true; version: number | null } | { ok: false; error: string }> {
-  const gate = await gateTenantAdmin()
+  const gate = await gateTenantAdmin({ tenantWrite: true })
   if (!gate.ok) return gate
   const frozen = input?.frozen === true
   const write = await mergeBrokerageSettings(createServiceClient(), gate.brokerageId, (settings) => {

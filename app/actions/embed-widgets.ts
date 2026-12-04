@@ -52,29 +52,84 @@ function rowToWidget(r: any): EmbedWidget {
 // TRUE ADMIN GATE (operational, team_lead already included) — repointed to the
 // ONE tenant roster. 'superadmin' was dead: 0 live rows store that users.user_type.
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
+import { resolveAgentWorkListScope, agentWorkInListScope, type AgentWorkListScope } from "@/lib/auth/agent-work-oversight"
+
+// ── WHOSE EMBED (wave 159, lane 159A4) ─────────────────────────────────────────────────────────────────────────────────────
+// The roster test above admitted a team lead and an office broker to EVERY embed of the tenant — they listed every agent's,
+// edited and deleted another team's by id, and read another office's visitor sessions. An embed is judged by its OWNER: an
+// agent's embed by the agent (the list scope's agents), a team's embed by its team (and the team's office), a brokerage-wide
+// embed (no agent, no team) is tenant configuration — readable by a tenant-wide seat, changeable only by one that may write
+// (the compliance officer reviews, never edits). The owning agent keeps their own embed. FAIL CLOSED: a refused read refuses.
+type EmbedReach = { ok: true; scope: AgentWorkListScope; office: Map<string, string | null> } | { ok: false; error: string }
+async function embedReach(svc: ReturnType<typeof createServiceClient>, ctx: { userId: string; brokerageId: string; userType: string | null | undefined }): Promise<EmbedReach> {
+  const listed = await resolveAgentWorkListScope(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType })
+  if (!listed.ok) return { ok: false, error: listed.error }
+  const { data, error } = await svc.from("teams").select("id, location_id").eq("brokerage_id", ctx.brokerageId)
+  if (error) return { ok: false, error: "Your teams could not be read — embeds are held until they can." }
+  return { ok: true, scope: listed.scope, office: new Map(((data ?? []) as Array<{ id: string; location_id: string | null }>).map((t) => [t.id, t.location_id ?? null])) }
+}
+function embedInReach(r: Extract<EmbedReach, { ok: true }>, row: { agent_id: string | null; team_id?: string | null }, mode: "read" | "write"): boolean {
+  if (mode === "write" && !r.scope.canWrite) return false
+  if (r.scope.kind === "tenant") return true
+  if (row.agent_id) return agentWorkInListScope(r.scope, { agentId: row.agent_id })
+  if (row.team_id) return agentWorkInListScope(r.scope, { teamId: row.team_id, locationId: r.office.get(row.team_id) ?? null })
+  return false
+}
+
+/** The embed, inside the SESSION tenant, judged for a WRITE before any ledger claim or write. */
+async function requireEmbedWrite(
+  supabase: ReturnType<typeof createServiceClient>,
+  ctx: { userId: string; brokerageId: string; userType: string | null | undefined; agentId: string | null },
+  id: string,
+): Promise<{ ok: true; existing: { id: string; brokerage_id: string; agent_id: string | null; team_id: string | null } } | { ok: false; error: string }> {
+  const { data: existing, error } = await supabase
+    .from("embed_widgets")
+    .select("id, brokerage_id, agent_id, team_id")
+    .eq("id", id)
+    .eq("brokerage_id", ctx.brokerageId)
+    .maybeSingle()
+  if (error) return { ok: false, error: "That embed could not be read — nothing was changed." }
+  if (!existing) return { ok: false, error: "Embed not found" }
+  const row = existing as { id: string; brokerage_id: string; agent_id: string | null; team_id: string | null }
+  if (row.agent_id !== null && row.agent_id === ctx.agentId) return { ok: true, existing: row }
+  if (!isAdminOrBroker({ user_type: ctx.userType })) return { ok: false, error: "Forbidden" }
+  const reach = await embedReach(supabase, ctx)
+  if (!reach.ok) return { ok: false, error: reach.error }
+  if (!embedInReach(reach, row, "write")) return { ok: false, error: "That embed belongs to a team or office outside the ones you manage." }
+  return { ok: true, existing: row }
+}
 
 export async function listMyEmbeds(): Promise<{ widgets: EmbedWidget[]; canCreateBrokerageWide: boolean; error?: string }> {
   const ctx = await resolveActingContext()
-  if (!ctx.ok) return { widgets: [], canCreateBrokerageWide: false, error: "Unauthorized" }
+  if (!ctx.ok || !ctx.brokerageId) return { widgets: [], canCreateBrokerageWide: false, error: "Unauthorized" }
 
   const supabase = createServiceClient()
-  const canCreateBrokerageWide = isAdminOrBroker({ user_type: ctx.userType })
+  const isAdmin = isAdminOrBroker({ user_type: ctx.userType })
+  let reach: EmbedReach | null = null
+  if (isAdmin) {
+    reach = await embedReach(supabase, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType })
+    if (!reach.ok) return { widgets: [], canCreateBrokerageWide: false, error: reach.error }
+  }
+  // A brokerage-wide embed is tenant configuration: only a tenant-wide seat that may write creates one.
+  const canCreateBrokerageWide = !!reach?.ok && reach.scope.kind === "tenant" && reach.scope.canWrite
 
-  // Brokers see all embeds in their brokerage. Agents see only their own.
+  // Admins see the embeds of the agents / teams they oversee (and their own). Agents see only their own.
   const query = supabase
     .from("embed_widgets")
     .select("*")
     .eq("brokerage_id", ctx.brokerageId)
     .order("created_at", { ascending: false })
 
-  if (!canCreateBrokerageWide) {
+  if (!isAdmin) {
     if (!ctx.agentId) return { widgets: [], canCreateBrokerageWide }
     query.eq("agent_id", ctx.agentId)
   }
 
   const { data, error } = await query
   if (error) return { widgets: [], canCreateBrokerageWide, error: error.message }
-  return { widgets: (data ?? []).map(rowToWidget), canCreateBrokerageWide }
+  const rows = (data ?? []) as Array<{ agent_id: string | null; team_id: string | null }>
+  const visible = reach?.ok ? rows.filter((w) => (w.agent_id !== null && w.agent_id === ctx.agentId) || embedInReach(reach as Extract<EmbedReach, { ok: true }>, w, "read")) : rows
+  return { widgets: visible.map(rowToWidget), canCreateBrokerageWide }
 }
 
 /**
@@ -110,6 +165,14 @@ export async function createEmbed(params: {
 
   if (params.scope === "brokerage" && !isAdminOrBroker({ user_type: ctx.userType })) {
     return { ok: false, error: "Only brokers / admins can create brokerage-wide embeds" }
+  }
+  // A brokerage-wide embed (no agent, no team) is tenant configuration — a tenant-wide seat that may write (wave 159, 159A4).
+  if (params.scope === "brokerage") {
+    const reach = await embedReach(createServiceClient(), ctx)
+    if (!reach.ok) return { ok: false, error: reach.error }
+    if (!embedInReach(reach, { agent_id: null, team_id: null }, "write")) {
+      return { ok: false, error: "Only the tenant owner, or a broker with oversight of every office, can create a brokerage-wide embed." }
+    }
   }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const r = await ledgerSessionAction<{ ok: boolean; widget?: EmbedWidget; error?: string }>({ brokerageId: ctx.brokerageId, action: "tenant.embed_widget.create", actor: { type: "user", userId: ctx.actorUserId }, subject: { type: "embed_widget" }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { scope: params.scope, ...(ctx.impersonatorUserId ? { acting_as_user_id: ctx.userId } : {}) } }, async () => {
@@ -169,27 +232,14 @@ export async function updateEmbed(params: {
 }): Promise<{ ok: boolean; error?: string }> {
   const ctx = await resolveWriteContextForTenant()
   if (!ctx.ok) return { ok: false, error: "Unauthorized" }
+  // The owner, else reach over the embed's agent / team (brokerage-wide: a tenant-wide seat) — BEFORE the ledger claim.
+  const gate = await requireEmbedWrite(createServiceClient(), ctx, params.id)
+  if (!gate.ok) return { ok: false, error: gate.error }
+  const existing = gate.existing
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const r = await ledgerSessionAction<{ ok: boolean; error?: string }>({ brokerageId: ctx.brokerageId, action: "tenant.embed_widget.update", actor: { type: "user", userId: ctx.actorUserId }, subject: { type: "embed_widget", id: params.id }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { fields: Object.keys(params).filter((k) => k !== "id"), ...(ctx.impersonatorUserId ? { acting_as_user_id: ctx.userId } : {}) } }, async () => {
 
   const supabase = createServiceClient()
-
-  const { data: existing } = await supabase
-    .from("embed_widgets")
-    .select("id, brokerage_id, agent_id")
-    .eq("id", params.id)
-    .maybeSingle()
-  if (!existing) return { ok: false, error: "Embed not found" }
-  if (existing.brokerage_id !== ctx.brokerageId) return { ok: false, error: "Forbidden" }
-
-  // Brokerage-wide embeds (agent_id NULL) only editable by admin roles.
-  if (existing.agent_id === null && !isAdminOrBroker({ user_type: ctx.userType })) {
-    return { ok: false, error: "Forbidden" }
-  }
-  // Personal embeds editable only by their owner.
-  if (existing.agent_id !== null && existing.agent_id !== ctx.agentId && !isAdminOrBroker({ user_type: ctx.userType })) {
-    return { ok: false, error: "Forbidden" }
-  }
 
   // Same rule on edit: a brokerage-wide embed cannot be left twin-less, and any
   // twin pinned here must belong to this brokerage and be ready + approved.
@@ -219,7 +269,7 @@ export async function updateEmbed(params: {
   if (params.style !== undefined) update.style = params.style
   if (params.isActive !== undefined) update.is_active = params.isActive
 
-  const { error } = await supabase.from("embed_widgets").update(update).eq("id", params.id)
+  const { error } = await supabase.from("embed_widgets").update(update).eq("id", params.id).eq("brokerage_id", ctx.brokerageId)
   if (error) return { ok: false, error: error.message }
 
   revalidatePath("/dashboard/settings/embeds")
@@ -231,24 +281,17 @@ export async function updateEmbed(params: {
 export async function deleteEmbed(id: string): Promise<{ ok: boolean; error?: string }> {
   const ctx = await resolveWriteContextForTenant()
   if (!ctx.ok) return { ok: false, error: "Unauthorized" }
+  // The owner, else reach over the embed's agent / team (brokerage-wide: a tenant-wide seat) — BEFORE the ledger claim.
+  const gate = await requireEmbedWrite(createServiceClient(), ctx, id)
+  if (!gate.ok) return { ok: false, error: gate.error === "Embed not found" ? "Not found" : gate.error }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const r = await ledgerSessionAction<{ ok: boolean; error?: string }>({ brokerageId: ctx.brokerageId, action: "tenant.embed_widget.delete", actor: { type: "user", userId: ctx.actorUserId }, subject: { type: "embed_widget", id }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { ...(ctx.impersonatorUserId ? { acting_as_user_id: ctx.userId } : {}) } }, async () => {
 
   const supabase = createServiceClient()
-  const { data: existing } = await supabase
-    .from("embed_widgets")
-    .select("brokerage_id, agent_id")
-    .eq("id", id)
-    .maybeSingle()
-  if (!existing) return { ok: false, error: "Not found" }
-  if (existing.brokerage_id !== ctx.brokerageId) return { ok: false, error: "Forbidden" }
-  if (existing.agent_id === null && !isAdminOrBroker({ user_type: ctx.userType })) return { ok: false, error: "Forbidden" }
-  if (existing.agent_id !== null && existing.agent_id !== ctx.agentId && !isAdminOrBroker({ user_type: ctx.userType })) {
-    return { ok: false, error: "Forbidden" }
-  }
-
-  const { error: widgetDeleteErr } = await supabase.from("embed_widgets").delete().eq("id", id)
+  // Tenant-pinned and COUNTED (CLAUDE.md §3: a delete that matches nothing also resolves).
+  const { data: deleted, error: widgetDeleteErr } = await supabase.from("embed_widgets").delete().eq("id", id).eq("brokerage_id", ctx.brokerageId).select("id")
   if (widgetDeleteErr) return { ok: false, error: `Could not delete the widget: ${widgetDeleteErr.message}` }
+  if (!deleted || deleted.length === 0) return { ok: false, error: "That embed was already gone — nothing was deleted." }
   revalidatePath("/dashboard/settings/embeds")
   return { ok: true }
   })
@@ -363,30 +406,44 @@ export async function getEmbedAnalytics(params: {
   days?: number
 }): Promise<{ ok: boolean; analytics?: EmbedAnalytics[]; error?: string }> {
   const ctx = await resolveActingContext()
-  if (!ctx.ok) return { ok: false, error: "Unauthorized" }
+  if (!ctx.ok || !ctx.brokerageId) return { ok: false, error: "Unauthorized" }
 
   const supabase = createServiceClient()
   const days = params.days ?? 30
   const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString()
   const isAdmin = isAdminOrBroker({ user_type: ctx.userType })
+  // Reach (wave 159, lane 159A4): an admin reads the analytics of the embeds they oversee — resolved BEFORE any session read.
+  let reach: EmbedReach | null = null
+  if (isAdmin) {
+    reach = await embedReach(supabase, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType })
+    if (!reach.ok) return { ok: false, error: reach.error }
+  }
+  const mayRead = (w: { agent_id: string | null; team_id?: string | null }) =>
+    (w.agent_id !== null && w.agent_id === ctx.agentId) || (!!reach?.ok && embedInReach(reach as Extract<EmbedReach, { ok: true }>, w, "read"))
 
   // Determine which widget ids to query
   let widgetIds: string[]
   if (params.widgetId) {
     // Verify access
-    const { data: w } = await supabase
+    const { data: w, error: wErr } = await supabase
       .from("embed_widgets")
-      .select("id, brokerage_id, agent_id")
+      .select("id, brokerage_id, agent_id, team_id")
       .eq("id", params.widgetId)
+      .eq("brokerage_id", ctx.brokerageId)
       .maybeSingle()
+    if (wErr) return { ok: false, error: "That embed could not be read." }
     if (!w || w.brokerage_id !== ctx.brokerageId) return { ok: false, error: "Not found" }
-    if (!isAdmin && w.agent_id !== ctx.agentId) return { ok: false, error: "Forbidden" }
+    if (!mayRead(w as { agent_id: string | null; team_id: string | null })) return { ok: false, error: "Forbidden" }
     widgetIds = [params.widgetId]
   } else {
-    const q = supabase.from("embed_widgets").select("id").eq("brokerage_id", ctx.brokerageId)
-    if (!isAdmin && ctx.agentId) q.eq("agent_id", ctx.agentId)
-    const { data: ws } = await q
-    widgetIds = (ws ?? []).map((w: any) => w.id)
+    const q = supabase.from("embed_widgets").select("id, agent_id, team_id").eq("brokerage_id", ctx.brokerageId)
+    if (!isAdmin) {
+      if (!ctx.agentId) return { ok: true, analytics: [] }
+      q.eq("agent_id", ctx.agentId)
+    }
+    const { data: ws, error: wsErr } = await q
+    if (wsErr) return { ok: false, error: "Your embeds could not be read." }
+    widgetIds = ((ws ?? []) as Array<{ id: string; agent_id: string | null; team_id: string | null }>).filter((w) => mayRead(w)).map((w) => w.id)
   }
 
   if (widgetIds.length === 0) return { ok: true, analytics: [] }

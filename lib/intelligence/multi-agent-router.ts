@@ -461,15 +461,19 @@ export async function endAgentSession(params: {
 export async function clearHumanOverride(params: {
   entityType: string
   entityId: string
+  /** wave 159 (159A4): the SESSION tenant the dashboard door proved — pins the update. The internal route names none. */
+  brokerageId?: string
 }): Promise<{ success: boolean; message: string }> {
   const supabase = createServiceClient()
-  
-  const { error } = await supabase
+
+  let clear = supabase
     .from('agent_state_machine')
     .update({ human_override: false })
     .eq('entity_type', params.entityType)
     .eq('entity_id', params.entityId)
-  
+  if (params.brokerageId) clear = clear.eq('brokerage_id', params.brokerageId)
+  const { error } = await clear
+
   if (error) {
     return { success: false, message: error.message }
   }
@@ -507,10 +511,14 @@ export async function getActiveSession(params: {
   return { session: data }
 }
 
+/** A syntactically valid uuid no agents row carries — the impossible filter for an empty owner list (never "no filter"). */
+const NO_AGENT = '00000000-0000-0000-0000-000000000000'
+
 /**
- * Get all active sessions for a brokerage (for dashboard)
+ * Get all active sessions for a brokerage (for dashboard). `opts.assignedAgentIds` (wave 159, 159A4): a caller narrower than
+ * the tenant names the agents (agents.id) it oversees, and only their sessions are read.
  */
-export async function getActiveSessions(brokerageId: string): Promise<{
+export async function getActiveSessions(brokerageId: string, opts?: { assignedAgentIds?: string[] | null }): Promise<{
   sessions: Array<{
     id: string
     agent_type: AgentType
@@ -525,11 +533,13 @@ export async function getActiveSessions(brokerageId: string): Promise<{
 }> {
   const supabase = createServiceClient()
   
-  const { data } = await supabase
+  let active = supabase
     .from('agent_state_machine')
     .select('*')
     .eq('brokerage_id', brokerageId)
     .eq('status', 'active')
+  if (opts?.assignedAgentIds) active = active.in('assigned_agent_id', opts.assignedAgentIds.length ? opts.assignedAgentIds : [NO_AGENT])
+  const { data } = await active
     .order('started_at', { ascending: false })
     .limit(100)
   
@@ -539,7 +549,7 @@ export async function getActiveSessions(brokerageId: string): Promise<{
 /**
  * Get agent performance metrics
  */
-export async function getAgentMetrics(brokerageId: string, daysBack: number = 7): Promise<{
+export async function getAgentMetrics(brokerageId: string, daysBack: number = 7, opts?: { assignedAgentIds?: string[] | null }): Promise<{
   byAgentType: Record<AgentType, {
     totalSessions: number
     completed: number
@@ -554,10 +564,12 @@ export async function getAgentMetrics(brokerageId: string, daysBack: number = 7)
   const cutoff = new Date()
   cutoff.setDate(cutoff.getDate() - daysBack)
   
-  const { data: sessions } = await supabase
+  let windowQuery = supabase
     .from('agent_state_machine')
     .select('*')
     .eq('brokerage_id', brokerageId)
+  if (opts?.assignedAgentIds) windowQuery = windowQuery.in('assigned_agent_id', opts.assignedAgentIds.length ? opts.assignedAgentIds : [NO_AGENT])
+  const { data: sessions } = await windowQuery
     .gte('started_at', cutoff.toISOString())
   
   const byAgentType: Record<string, {
