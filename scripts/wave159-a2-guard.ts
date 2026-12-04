@@ -19,7 +19,7 @@
  * Stubbed with registerHooks (counted, never a product edit): server-only, next/cache, next/headers, next/navigation (redirect
  * and notFound throw a tagged error), lib/supabase/server + service (the in-memory client; auth.getUser answers the seat),
  * lib/teams/team-scope leadsAgentsTeam (answered from teams.team_lead_id + agents.team_id), the milestone service, the
- * geocoder and tour optimizer, the off-market runner, the offer kernel's loadOfferWorkspace / rejectOffer, the deal-mobility
+ * geocoder (each geocode a counted provider call — the tour optimizer kernel behind optimizeTourRoute runs for real), the off-market runner, the offer kernel's loadOfferWorkspace / rejectOffer, the deal-mobility
  * case list, ensureAgentContextInPlace. SIMULATED: no live database, no row security, no CHECK or FK.
  *
  * Run:          NODE_OPTIONS=--max-old-space-size=3072 npx tsx --conditions=react-server scripts/wave159-a2-guard.ts
@@ -135,6 +135,7 @@ const CTV1 = id("8", 1), CTV2 = id("8", 2)
 const SIG1 = id("4", 1), SIG2 = id("4", 2), PD1 = id("4", 3), PD2 = id("4", 4), PD3 = id("4", 5)
 const DOC1 = id("0", 1), DOC2 = id("0", 2), TR1 = id("0", 3), TR2 = id("0", 4)
 const COM1 = id("9", 11), COM2 = id("9", 12), COM_B = id("9", 13)
+const TOUR1 = id("f", 1), TOUR2 = id("f", 2), TOUR_MIX = id("f", 3), TOUR_B = id("f", 4)
 const DEALS_A = [DA1, DA2, DA_NONE, DA_MIX, DA_BRKOWN, DA_FOREIGN]
 const MS = (d: string) => `${d.slice(0, 9)}1111-4000-8000-${d.slice(-12)}`
 const CL = (d: string) => `${d.slice(0, 9)}2222-4000-8000-${d.slice(-12)}`
@@ -207,7 +208,15 @@ function world(): MemClient {
       { id: id("9", 21), source_brokerage_id: BA, subject_user_id: U_AGA1, status: "open", decision: "pending", source_transaction_id: DA1, target_transaction_id: null, reasons: ["office one reason"] },
       { id: id("9", 22), source_brokerage_id: BA, subject_user_id: U_AGA2, status: "open", decision: "pending", source_transaction_id: DA2, target_transaction_id: null, reasons: ["office two reason"] },
     ],
-    showings: [], showing_routes: [], contact_consent_events: [], notifications: [], activities: [], ai_assistant_notes: [], documents: [],
+    // Tours (tours.agent_id → agents.id): office 1's agent, office 2's agent, an office-1 tour carrying an office-2 agent's showing,
+    // and tenant B's. Two stops each (two geocodes per optimize); one showing each, booked on the tour.
+    tours: [[TOUR1, BA, AGA1], [TOUR2, BA, AGA2], [TOUR_MIX, BA, AGA1], [TOUR_B, BB, AGB1]].map(([tid, b, a]) =>
+      ({ id: tid, brokerage_id: b, agent_id: a, contact_id: null, tour_date: "2026-02-01", start_time: "09:00", start_address: null, status: "planned", total_drive_time_minutes: null })),
+    tour_stops: [TOUR1, TOUR2, TOUR_MIX, TOUR_B].flatMap((tid, i) => [1, 2].map((n) =>
+      ({ id: `${tid.slice(0, 9)}5555-4000-8000-${String(i * 10 + n).padStart(12, "0")}`, tour_id: tid, order_index: n - 1, property_address: `${n} Tour Lane`, city: "Pace", state: "FL", zip: "32571", listing_id: null, suggested_duration_minutes: 30 }))),
+    showings: [[TOUR1, BA, AGA1], [TOUR2, BA, AGA2], [TOUR_MIX, BA, AGA2], [TOUR_B, BB, AGB1]].map(([tid, b, a], i) =>
+      ({ id: id("f", 11 + i), tour_id: tid, brokerage_id: b, agent_id: a, status: "pending", scheduled_date: "2026-02-01" })),
+    showing_routes: [], contact_consent_events: [], notifications: [], activities: [], ai_assistant_notes: [], documents: [],
   }, { uuidIds: true })
 }
 
@@ -518,6 +527,32 @@ async function main() {
     check("B31 emitClientFriendlyUpdate — POSITIVE the deal's agent sends to the deal's own client (reaches the kernel, attributed to the deal's agent, not the body's); NEGATIVE the same seat, and the office-1 broker, addressing another office's contact about this deal are refused before the kernel",
       p.r?.success === true && p.calls.kernel === 1 && lastEmit?.agentId === AGA1 && n.r?.success !== true && n.calls.kernel === 0 && nb.r?.success !== true && nb.calls.kernel === 0 && ENGLISH(errOf(n.r)),
       { p: p.r, lastAgent: lastEmit?.agentId, n: n.r, nb: nb.r })
+  }
+  {
+    // optimizeTourRoute (handed over by 159A3, audit §7.2: no role or own-work gate). The REAL kernel optimizer runs behind it;
+    // only the geocoder is stubbed, and every geocode is a counted provider call. A tour route is rewritten only when the caller
+    // is the tour's agent or oversees that agent's work — and every agent a showing on the tour carries.
+    const opt = (tid: string) => () => ASM.optimizeTourRoute(tid)
+    const own = await drive(U_AGA1, opt(TOUR1))
+    const brk = await drive(U_BRKA1, opt(TOUR1))
+    const office2 = await drive(U_BRKA1, opt(TOUR2))
+    const colleague = await drive(U_AGA3, opt(TOUR1))
+    const mixed = await drive(U_BRKA1, opt(TOUR_MIX))
+    const foreign = await drive(U_AGB1, opt(TOUR1))
+    const blind = await drive(U_AGA1, opt(TOUR1), () => { G.__A2.refuse = "showings" })
+    const routeWrites = (d: Drive<unknown>) => wrote(d, "tour_stops") + wrote(d, "tours") + wrote(d, "showing_routes")
+    const refusedQuietly = (d: Drive<unknown>) => d.r?.success !== true && d.calls.provider === 0 && routeWrites(d) === 0 && ENGLISH(errOf(d.r))
+    check("B32 optimizeTourRoute — POSITIVE CONTROL: the tour's own agent, and the broker of that agent's office, reach the real optimizer (2 geocodes each, the stop order rewritten)",
+      own.r?.success === true && own.calls.provider === 2 && wrote(own, "tour_stops") >= 1 && brk.r?.success === true && brk.calls.provider === 2,
+      { own: own.r, ownCalls: own.calls, ownWrites: own.writes, brk: brk.r, brkCalls: brk.calls })
+    check("B32 optimizeTourRoute — NEGATIVE: the office-1 broker on an office-2 agent's tour, and on an office-1 tour carrying an office-2 agent's showing, is refused in office words with 0 geocodes and 0 route writes",
+      refusedQuietly(office2) && OFFICE.test(errOf(office2.r)) && refusedQuietly(mixed) && OFFICE.test(errOf(mixed.r)),
+      { office2: office2.r, o2Calls: office2.calls, o2Writes: office2.writes, mixed: mixed.r, mixCalls: mixed.calls })
+    check("B32 optimizeTourRoute — NEGATIVE: a colleague agent of the same office, and an agent of another tenant, are refused with 0 geocodes and 0 route writes",
+      refusedQuietly(colleague) && refusedQuietly(foreign),
+      { colleague: colleague.r, colCalls: colleague.calls, colWrites: colleague.writes, foreign: foreign.r, forCalls: foreign.calls })
+    check("B32 optimizeTourRoute — FAIL CLOSED: when the tour's showings cannot be read, even the tour's own agent is refused before any geocode or write",
+      refusedQuietly(blind), { blind: blind.r, calls: blind.calls, writes: blind.writes })
   }
   const RCA = await load("app/actions/buyer-offer/record-contract-addendum.ts")
   check("B29 record-contract-addendum loads (driven through its shared rule in §C; its governing-terms reader needs an executed contract the fixture does not model — BLIND SPOT)", !RCA.__err, RCA.__err)
