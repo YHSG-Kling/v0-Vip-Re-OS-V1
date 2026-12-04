@@ -14,7 +14,11 @@
 
 import { createClient } from "@/lib/supabase/server"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
-import { KernelEvent, processKernelEvent } from "@/lib/kernel"
+// WAVE 159 (lane 159P): the two kernel symbols are imported from their DEFINING modules, not the lib/kernel/index.ts
+// barrel — the barrel's ~30 re-exported modules (calendar, lifecycle, onboarding, preview, contracts…) were compiled into
+// every page that reaches this linker (marketing studio, content-command) for these two names alone. Same functions.
+import { KernelEvent } from "@/lib/kernel/events"
+import { processKernelEvent } from "@/lib/kernel/notification-engine"
 // WAVE 152 (lane 152C): the one coarse device classifier and the pre-m946 read fallback (pure QR contract).
 import { qrDeviceClass } from "./qr-contract"
 
