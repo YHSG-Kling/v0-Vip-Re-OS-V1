@@ -339,7 +339,8 @@ async function driven() {
   // 13. lead-magnets saveMagnetLandingContentAction ──────────────────────────────────────────────────────────────
   {
     const m = await mod("app/actions/lead-magnets-actions")
-    const seed = () => ({ lead_capture_forms: [{ id: X, brokerage_id: A, agent_id: VA, landing_content: null }, { id: Y, brokerage_id: A, agent_id: AG, landing_content: null }] })
+    // Wave 159 (159A3): the magnets' owners exist as agents rows (the door now asks the reach rule of the magnet's agent).
+    const seed = () => ({ lead_capture_forms: [{ id: X, brokerage_id: A, agent_id: VA, landing_content: null }, { id: Y, brokerage_id: A, agent_id: AG, landing_content: null }], agents: [{ id: AG, user_id: U, brokerage_id: A, team_id: null }, { id: VA, user_id: V, brokerage_id: A, team_id: null }] })
     fresh(seed())
     const r = await as(AS_AGENT, () => m.saveMagnetLandingContentAction(X, { headline: "mine now" }))
     const r1 = await as(AS_AGENT, () => m.saveMagnetLandingContentAction(u(99), { headline: "ghost" }))
@@ -546,7 +547,8 @@ const GATES: Array<[string, string, RegExp]> = [
   ["app/actions/seller-equity.ts", "setSellerMortgageBalance", /requireContactAccess\(/],
   ["app/actions/social/generate-social-post.ts", "generateWeeklyContentPlan", /requireCallerTenant\(params\.brokerageId\)/],
   ["app/actions/lead-governance/govern-lead.ts", "governLead", /resolveLeadVisibility\(/],
-  ["app/actions/lead-magnets-actions.ts", "saveMagnetLandingContentAction", /isAdminOrBroker\(/],
+  // Wave 159 (159A3): the gate is the ONE reach rule on the magnet's owner (no longer the roster by seat name).
+  ["app/actions/lead-magnets-actions.ts", "saveMagnetLandingContentAction", /assertOverseesAgentWork\(/],
 ]
 
 function staticChecks() {
