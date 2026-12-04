@@ -99,7 +99,7 @@ export async function aggregatePerformance(): Promise<{ topics_updated: number; 
 
   const { data: uses } = await svc
     .from("content_topic_uses")
-    .select("topic_id, asset_type, asset_id")
+    .select("topic_id, asset_type, asset_id, brokerage_id")
     .gte("used_at", since)
     .limit(5000)
 
@@ -108,16 +108,16 @@ export async function aggregatePerformance(): Promise<{ topics_updated: number; 
   // Group by topic for the scorer; also collect the union of asset IDs per
   // type so we can pre-fetch all signal data in ~5 batch queries (instead
   // of per-asset queries inside the per-topic loop).
-  const topicToAssets = new Map<string, Array<{ asset_type: AssetType; asset_id: string | null }>>()
+  const topicToAssets = new Map<string, Array<{ asset_type: AssetType; asset_id: string | null; brokerage_id: string | null }>>()
   const newsletterCampaignAssetIds = new Set<string>()
   const newsletterVideoAssetIds    = new Set<string>()
   const socialPostAssetIds         = new Set<string>()
   const podcastEpisodeAssetIds     = new Set<string>()
   const directMailAssetIds         = new Set<string>()
 
-  for (const u of uses as Array<{ topic_id: string; asset_type: AssetType; asset_id: string | null }>) {
+  for (const u of uses as Array<{ topic_id: string; asset_type: AssetType; asset_id: string | null; brokerage_id: string | null }>) {
     const list = topicToAssets.get(u.topic_id) ?? []
-    list.push({ asset_type: u.asset_type, asset_id: u.asset_id })
+    list.push({ asset_type: u.asset_type, asset_id: u.asset_id, brokerage_id: u.brokerage_id ?? null })
     topicToAssets.set(u.topic_id, list)
     if (!u.asset_id) continue
     if (u.asset_type === "newsletter_campaign") newsletterCampaignAssetIds.add(u.asset_id)
@@ -134,7 +134,9 @@ export async function aggregatePerformance(): Promise<{ topics_updated: number; 
   // (a write with no reader — CLAUDE.md §1, BUILD the missing half). NOW: the postcard's minted QR (direct_mail_campaigns
   // .qr_code_id) → its scans, counted as DISTINCT visitors (visitor_key), bot traffic excluded, each scan pinned to the
   // campaign's own tenant. Counts only — never who scanned.
-  const qrVisitorsByCampaign = await distinctQrVisitorsByCampaign(svc, [...directMailAssetIds])
+  // A postcard counts for a topic only when the use row and the campaign belong to the SAME tenant (qrCampaignTenant).
+  const qrCampaignTenant = new Map<string, string | null>()
+  const qrVisitorsByCampaign = await distinctQrVisitorsByCampaign(svc, [...directMailAssetIds], qrCampaignTenant)
 
   // Batch-resolve newsletter_video ledger rows → their campaign IDs in
   // ONE query, then merge with the direct newsletter_campaign asset IDs.
@@ -222,6 +224,7 @@ export async function aggregatePerformance(): Promise<{ topics_updated: number; 
       socialEngagement,
       podcastPlays,
       qrVisitorsByCampaign,
+      qrCampaignTenant,
     })
     try {
       await sentinelWrite(svc, svc.from("content_topic_bank")
@@ -708,19 +711,23 @@ async function aggregatePersonaPerformance(
 }
 
 function scoreTopicFromMaps(
-  assets: Array<{ asset_type: AssetType; asset_id: string | null }>,
+  assets: Array<{ asset_type: AssetType; asset_id: string | null; brokerage_id?: string | null }>,
   maps: {
     campaignRates:          Map<string, { open_rate: number; click_rate: number }>
     videoLedgerToCampaign:  Map<string, string>
     socialEngagement:       Map<string, number>
     podcastPlays:           Map<string, number>
     qrVisitorsByCampaign?:  Map<string, number>
+    /** campaign id → its tenant; a use row of another tenant naming the campaign earns nothing (fail closed). */
+    qrCampaignTenant?:      Map<string, string | null>
   },
 ): number {
   let score = 0
 
   // QR signals (wave 159, 159G) — distinct human visitors who scanned this topic's postcards; 100 distinct visitors → the cap.
-  const mailIds = assets.filter((a) => a.asset_type === "direct_mail_postcard" && a.asset_id).map((a) => a.asset_id as string)
+  const mailIds = assets
+    .filter((a) => a.asset_type === "direct_mail_postcard" && a.asset_id && maps.qrCampaignTenant?.get(a.asset_id) === (a.brokerage_id ?? null) && !!a.brokerage_id)
+    .map((a) => a.asset_id as string)
   if (mailIds.length > 0 && maps.qrVisitorsByCampaign) {
     const total = mailIds.reduce((s, id) => s + (maps.qrVisitorsByCampaign!.get(id) ?? 0), 0)
     score += Math.min(8, 8 * Math.log10(total + 1) / 2)
@@ -768,16 +775,20 @@ function scoreTopicFromMaps(
 
 /**
  * WAVE 159 (159G): direct_mail_campaigns.id → DISTINCT non-bot QR visitors on that piece's minted code, every scan pinned to the
- * campaign's own tenant (a scan row of another tenant on the same code id is not counted). A refused read is LOGGED and counts
+ * campaign's own tenant (a scan row of another tenant on the same code id is not counted). `tenantOut` receives each campaign's
+ * tenant so the scorer credits a topic only through a use row of that same tenant. A refused read is LOGGED and counts
  * nothing (the topic simply earns no QR points this run) — never an invented figure.
  */
-export async function distinctQrVisitorsByCampaign(svc: { from: (t: string) => any }, campaignIds: readonly string[]): Promise<Map<string, number>> {
+export async function distinctQrVisitorsByCampaign(svc: { from: (t: string) => any }, campaignIds: readonly string[], tenantOut?: Map<string, string | null>): Promise<Map<string, number>> {
   const out = new Map<string, number>()
   if (campaignIds.length === 0) return out
   const { data: camps, error: campErr } = await svc.from("direct_mail_campaigns").select("id, brokerage_id, qr_code_id").in("id", [...campaignIds])
   if (campErr) { console.error("[performance-aggregator] direct_mail_campaigns read refused — no QR attribution this run:", campErr.message); return out }
   const byCode = new Map<string, { id: string; brokerage_id: string | null }>()
-  for (const c of (camps ?? []) as Array<{ id: string; brokerage_id: string | null; qr_code_id: string | null }>) if (c.qr_code_id) byCode.set(c.qr_code_id, { id: c.id, brokerage_id: c.brokerage_id })
+  for (const c of (camps ?? []) as Array<{ id: string; brokerage_id: string | null; qr_code_id: string | null }>) {
+    tenantOut?.set(c.id, c.brokerage_id)
+    if (c.qr_code_id) byCode.set(c.qr_code_id, { id: c.id, brokerage_id: c.brokerage_id })
+  }
   if (byCode.size === 0) return out
   const { data: scans, error: scanErr } = await svc.from("qr_scan_events").select("qr_code_id, brokerage_id, visitor_key, traffic_class").in("qr_code_id", [...byCode.keys()]).limit(20000)
   if (scanErr) { console.error("[performance-aggregator] qr_scan_events read refused — no QR attribution this run:", scanErr.message); return out }
