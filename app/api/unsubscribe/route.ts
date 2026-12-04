@@ -86,12 +86,21 @@
  * The m493 token surface (`/unsubscribe/{token}`, app/api/unsubscribe/token) is
  * the shape that does not have any of these properties, and is what new senders
  * should emit.
+ *
+ * WAVE 159 (lane 159E2) — ONE NO-LOGIN DOOR FOR EVERY MARKETING EMAIL'S OPT-OUT (CAN-SPAM: no fee, nothing beyond one page;
+ * RFC 8058 one-click, retrieved 2026-12-04). Three credentials reach it: the contact token (`c` + `t`, wave 148), the SIGNED
+ * link (`s` — a lead, an address-only subscriber, or a token-less contact; lib/kernel/compliance/unsubscribe-link.ts
+ * verifyUnsubscribeLink), and the legacy id link above (kept, still labelled unverified). Added here: GET never writes (it
+ * sends the scanner / the person to the confirmation page); the page's choices (`channels`: email, and optionally texts and
+ * postal mail) each land with their own provenance (`email_preference_center`); a second click writes nothing new
+ * (idempotent); and every link that does not verify gets the SAME 404, so the route no longer says whether an id is a person.
  */
 
 import { NextRequest, NextResponse } from "next/server"
 import { timingSafeEqual } from "node:crypto"
 import { createServiceClient } from "@/lib/supabase/service"
-import { addSuppression, type SuppressionChannel } from "@/lib/kernel/compliance/check-suppression"
+import { addSuppression, UNSUBSCRIBE_LINK_SOURCES, type SuppressionChannel } from "@/lib/kernel/compliance/check-suppression"
+import { verifyUnsubscribeLink } from "@/lib/kernel/compliance/unsubscribe-link"
 import { applyLeadOptOut, type LeadOptOutChannel } from "@/lib/lead-intent/lead-opt-out"
 import { checkPublicRateLimit, publicCallerIp } from "@/lib/security/public-rate-limit"
 
@@ -115,6 +124,8 @@ const APPLY_LIMIT = { limit: 10, windowMs: 60_000 }
  */
 const VERIFIED_SOURCE = "email_footer"
 const ONE_CLICK_SOURCE = "email_one_click"
+/** 159E2: a channel the person ALSO chose on the preference page reached from an email (texts, postal mail). */
+const PREFERENCE_SOURCE = "email_preference_center"
 const TOKEN_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 /** The legacy shape only ever emitted 'email'; 'sms' was already accepted, and
@@ -128,16 +139,83 @@ const LEAD_CHANNEL: Record<"email" | "sms" | "mail", LeadOptOutChannel> = {
   mail: "direct_mail",
 }
 
+/**
+ * WAVE 159 (lane 159E2) — a page load never unsubscribes anyone. A mailbox's link scanner (and a person's preview pane) FETCHES
+ * the List-Unsubscribe / footer URL; only a POST changes state (RFC 8058 §3.2: the receiver POSTs; a GET is not consent). A
+ * GET here is sent, without a write, to the confirmation page that carries the same credential.
+ */
+export async function GET(req: NextRequest) {
+  const url = new URL(req.url)
+  return NextResponse.redirect(new URL(`/unsubscribe${url.search}`, url.origin), 303)
+}
+
+/** The one answer to a link that does not verify — a forged token, a bad signature, an id that matches nobody. One shape and
+ *  one status for every case, so the response never tells a prober whether a person exists (159E2: the legacy "Contact not
+ *  found" did). */
+function invalidLink() {
+  return NextResponse.json({ error: "This unsubscribe link is invalid." }, { status: 404 })
+}
+
+/** A CREDENTIALED request (token / signed link) — a mailbox provider's one-click POSTs arrive many-per-IP from its servers, so
+ *  this limit is wider than the legacy id path's; the credential (122 / 128 random bits) is what stops a forger. */
+const VERIFIED_LIMIT = { limit: 120, windowMs: 60_000 }
+
+/**
+ * 159E2 — THE PREFERENCE CHOICE. The page sends `channels` (email always — it is the link's own channel — plus, by the person's
+ * choice, "also stop texts" / "also stop postal mail"); the one-click POST and an old page send one `channel`. Only the
+ * channels this route can write are kept, email first.
+ */
+function requestedChannels(body: Record<string, unknown>, single: string | undefined): Array<"email" | "sms" | "mail"> {
+  const raw = Array.isArray(body.channels) ? body.channels.map(String) : single ? [single] : []
+  return (["email", "sms", "mail"] as const).filter((ch) => raw.includes(ch))
+}
+
+/**
+ * 159E2 — IDEMPOTENT: a second click (a person double-clicking, a scanner, a provider retrying a one-click POST) finds the
+ * opt-out already recorded for that identity on that channel and writes nothing new. Fails closed to "not yet recorded" (null
+ * → the caller writes; a refused read is never "already done").
+ */
+async function alreadyOptedOut(
+  supabase: ReturnType<typeof createServiceClient>,
+  k: { brokerageId: string; contactId?: string | null; email?: string | null; channel: SuppressionChannel },
+): Promise<boolean> {
+  let q = supabase.from("contact_suppression_list").select("id, source").eq("brokerage_id", k.brokerageId).eq("channel", k.channel)
+  if (k.contactId) q = q.eq("contact_id", k.contactId)
+  else if (k.email) q = q.is("contact_id", null).eq("email", k.email)
+  else return false
+  const { data, error } = await q.limit(20)
+  if (error) return false
+  return ((data ?? []) as Array<{ source?: string | null }>).some((r) => UNSUBSCRIBE_LINK_SOURCES.has(String(r.source ?? "")))
+}
+
+/** Apply a verified contact's choice: one addSuppression per channel not already recorded. null = every write landed. */
+async function optOutContact(
+  supabase: ReturnType<typeof createServiceClient>,
+  c: { id: string; brokerage_id: string; email: string | null; phone: string | null },
+  channels: Array<"email" | "sms" | "mail">, how: { oneClick: boolean; signed: boolean },
+): Promise<NextResponse | null> {
+  for (const ch of channels) {
+    if (await alreadyOptedOut(supabase, { brokerageId: c.brokerage_id, contactId: c.id, channel: ch })) continue
+    const applied = await addSuppression({
+      brokerageId: c.brokerage_id, contactId: c.id,
+      email: ch === "email" ? c.email : null, phone: ch === "sms" ? c.phone : null,
+      channel: ch,
+      reason: how.oneClick ? "One-click unsubscribe (List-Unsubscribe-Post)"
+        : ch === "email" ? `Unsubscribed via email footer link${how.signed ? " (signed link)" : ""}`
+        : ch === "sms" ? "Chose \"also stop texts\" on the email preferences page" : "Chose \"also stop postal mail\" on the email preferences page",
+      source: how.oneClick ? ONE_CLICK_SOURCE : ch === "email" ? VERIFIED_SOURCE : PREFERENCE_SOURCE,
+    })
+    if (!applied.suppressed || applied.contactFlagsUpdated === false) {
+      console.error(`[/api/unsubscribe] suppression for contact ${c.id} channel ${ch} was REFUSED:`, applied.errors.join(" | ") || "(no error reported)")
+      return NextResponse.json({ error: "We could not record that right now. Please try again." }, { status: 503 })
+    }
+  }
+  return null
+}
+
 export async function POST(req: NextRequest) {
   try {
     const ip = await publicCallerIp()
-    const verdict = checkPublicRateLimit("unsub-legacy", ip, APPLY_LIMIT)
-    if (!verdict.allowed) {
-      return NextResponse.json(
-        { error: "Too many attempts. Please wait a moment and try again." },
-        { status: 429, headers: { "Retry-After": String(verdict.retryAfterSeconds) } },
-      )
-    }
 
     // JSON (the unsubscribe page) OR the RFC 8058 one-click form body; the token / channel may ride the query string.
     const url = new URL(req.url)
@@ -148,12 +226,67 @@ export async function POST(req: NextRequest) {
     const oneClick = String(body["List-Unsubscribe"] ?? "") === "One-Click"
     const token = String(body.token ?? url.searchParams.get("t") ?? "").trim()
     const tokenContact = String(body.c ?? url.searchParams.get("c") ?? "").trim()
+    const signedLink = String(body.s ?? url.searchParams.get("s") ?? "").trim()
     const contactId = (body.contactId ?? url.searchParams.get("contactId")) as string | undefined
-    const channel = (body.channel ?? url.searchParams.get("channel") ?? (token ? "email" : undefined)) as string | undefined
+    const channel = (body.channel ?? url.searchParams.get("channel") ?? (token || signedLink ? "email" : undefined)) as string | undefined
+
+    const verdict = token || signedLink ? checkPublicRateLimit("unsub-verified", ip, VERIFIED_LIMIT) : checkPublicRateLimit("unsub-legacy", ip, APPLY_LIMIT)
+    if (!verdict.allowed) {
+      return NextResponse.json(
+        { error: "Too many attempts. Please wait a moment and try again." },
+        { status: 429, headers: { "Retry-After": String(verdict.retryAfterSeconds) } },
+      )
+    }
+
+    // ── 159E2 — THE SIGNED LINK: a lead, an address-only subscriber, or a token-less contact (unsubscribe-link.ts) ───────────
+    if (signedLink) {
+      const claim = verifyUnsubscribeLink(signedLink)
+      if (!claim) return invalidLink()
+      const channels: Array<"email" | "sms" | "mail"> = oneClick ? ["email"] : requestedChannels(body, channel)
+      if (channels.length === 0) return NextResponse.json({ error: "channel must be email, sms or mail" }, { status: 400 })
+      const supabaseS = createServiceClient()
+      if (claim.kind === "c") {
+        // The claim names its tenant; the row must be that tenant's (a claim for another tenant's id matches nothing).
+        const { data: row, error: rowErr } = await supabaseS.from("contacts").select("id, brokerage_id, email, phone").eq("id", claim.id).eq("brokerage_id", claim.brokerageId).maybeSingle()
+        if (rowErr) return unreadable("contacts.id (signed link)", rowErr.message)
+        if (!row) return invalidLink()
+        const refused = await optOutContact(supabaseS, row as { id: string; brokerage_id: string; email: string | null; phone: string | null }, channels, { oneClick, signed: true })
+        return refused ?? NextResponse.json({ success: true })
+      }
+      if (claim.kind === "l") {
+        for (const ch of channels) {
+          const result = await applyLeadOptOut({
+            brokerageId: claim.brokerageId, leadId: claim.id, channel: LEAD_CHANNEL[ch],
+            source: ch === "mail" ? "inbound_direct_mail" : "inbound_email",
+            rawMessage: oneClick ? "One-click unsubscribe (List-Unsubscribe-Post, signed link)" : `Opted out of ${ch} via the email preferences page (signed link)`,
+          })
+          if (!result.applied) {
+            console.error(`[/api/unsubscribe] signed lead opt-out refused for ${claim.id}:`, result.error)
+            return /not found|no lead/i.test(String(result.error ?? "")) ? invalidLink() : NextResponse.json({ error: "We could not record that right now. Please try again." }, { status: 503 })
+          }
+        }
+        return NextResponse.json({ success: true })
+      }
+      // k === 'e' — an ADDRESS with no contact row (an address-only newsletter subscriber): the row is keyed by the address,
+      // which the dispatcher's by-address check (dispatch.ts C16) reads before every email to it. Email is the only channel
+      // an address can name.
+      if (await alreadyOptedOut(supabaseS, { brokerageId: claim.brokerageId, email: claim.id, channel: "email" })) return NextResponse.json({ success: true })
+      const applied = await addSuppression({
+        brokerageId: claim.brokerageId, contactId: null, email: claim.id, phone: null, channel: "email",
+        reason: oneClick ? "One-click unsubscribe (List-Unsubscribe-Post, signed link)" : "Unsubscribed via email footer link (signed link)",
+        source: oneClick ? ONE_CLICK_SOURCE : VERIFIED_SOURCE,
+      })
+      if (!applied.suppressed) {
+        console.error(`[/api/unsubscribe] address suppression was REFUSED:`, applied.errors.join(" | ") || "(no error reported)")
+        return NextResponse.json({ error: "We could not record that right now. Please try again." }, { status: 503 })
+      }
+      return NextResponse.json({ success: true })
+    }
 
     if (token) {
       if (!TOKEN_RE.test(token) || !TOKEN_RE.test(tokenContact)) return NextResponse.json({ error: "This unsubscribe link is invalid." }, { status: 400 })
-      if (!ALLOWED.includes(channel as SuppressionChannel)) return NextResponse.json({ error: "channel must be email, sms or mail" }, { status: 400 })
+      const channels = oneClick ? requestedChannels({}, channel ?? "email") : requestedChannels(body, channel)
+      if (channels.length === 0) return NextResponse.json({ error: "channel must be email, sms or mail" }, { status: 400 })
       const supabaseT = createServiceClient()
       // The row by its PRIMARY KEY (which row), then the SECRET compared in constant time (the credential). `*`, not a column
       // list: before m910 is applied the token column is absent from the row — every token then fails the compare (404),
@@ -163,20 +296,9 @@ export async function POST(req: NextRequest) {
       const c = row as { id: string; brokerage_id: string; email: string | null; phone: string | null; unsubscribe_token?: string | null } | null
       const stored = String(c?.unsubscribe_token ?? "")
       const matches = !!c && stored.length === token.length && timingSafeEqual(Buffer.from(stored.toLowerCase()), Buffer.from(token.toLowerCase()))
-      if (!c || !matches) return NextResponse.json({ error: "This unsubscribe link is invalid." }, { status: 404 })
-      const chT = channel as "email" | "sms" | "mail"
-      const applied = await addSuppression({
-        brokerageId: c.brokerage_id, contactId: c.id,
-        email: chT === "email" ? c.email : null, phone: chT === "sms" ? c.phone : null,
-        channel: chT,
-        reason: oneClick ? "One-click unsubscribe (List-Unsubscribe-Post)" : chT === "email" ? "Unsubscribed via email footer link" : "Opted out via unsubscribe page",
-        source: oneClick ? ONE_CLICK_SOURCE : VERIFIED_SOURCE,
-      })
-      if (!applied.suppressed || applied.contactFlagsUpdated === false) {
-        console.error(`[/api/unsubscribe] token suppression for contact ${c.id} channel ${chT} was REFUSED:`, applied.errors.join(" | ") || "(no error reported)")
-        return NextResponse.json({ error: "We could not record that right now. Please try again." }, { status: 503 })
-      }
-      return NextResponse.json({ success: true })
+      if (!c || !matches) return invalidLink()
+      const refused = await optOutContact(supabaseT, c, channels, { oneClick, signed: false })
+      return refused ?? NextResponse.json({ success: true })
     }
 
     if (!contactId || !channel) {
@@ -219,6 +341,8 @@ export async function POST(req: NextRequest) {
     }
 
     if (contact) {
+      // 159E2: a repeat click writes nothing new (idempotent) — the first one's row already binds.
+      if (await alreadyOptedOut(supabase, { brokerageId: contact.brokerage_id, contactId: contact.id, channel: ch })) return NextResponse.json({ success: true })
       // NOTE THE VALUE PASSED: `contact.id`, never `contact.contact_id`. That
       // substitution is defect 2 — the FK target is contacts(id), so the other
       // uuid is a foreign-key violation that addSuppression swallows.
@@ -300,7 +424,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: true })
     }
 
-    return NextResponse.json({ error: "Contact not found" }, { status: 404 })
+    // 159E2: the same answer a forged token gets — never "Contact not found", which told a prober the id was not a person.
+    return invalidLink()
   } catch (err: any) {
     console.error("[v0] /api/unsubscribe error:", err)
     return NextResponse.json({ error: "Internal server error" }, { status: 500 })

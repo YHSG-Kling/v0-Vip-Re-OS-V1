@@ -51,7 +51,7 @@ import { assembleEmail } from "@/lib/kernel/communications/assemble-email"
 import { evaluateOutboundCompliance } from "@/lib/kernel/communication-compliance"
 import { checkSuppression } from "@/lib/kernel/compliance/check-suppression"
 import type { ConsentPurpose } from "@/lib/kernel/compliance/require-contact-consent"
-import { CAMPAIGN_PURPOSE_RULES, campaignPurposeFor, type CampaignPurpose } from "./campaign-purpose"
+import { CAMPAIGN_PURPOSE_RULES, campaignPurposeFor, classifyEmailPrimaryPurpose, type CampaignPurpose, type EmailPrimaryPurpose } from "./campaign-purpose"
 import { evaluateDeconflict, type DeconflictChannel } from "@/lib/kernel/deconflict"
 import { DECONFLICT_GATE_KEY } from "@/lib/campaign-sequences/deferral-policy"
 import { createServiceClient } from "@/lib/supabase/service"
@@ -254,6 +254,7 @@ function gateNextTrigger(r: DispatchResult): { kind: string; at?: string | null;
   if (loser) return loser
   if (r.providerKey === "compliance_gate" || r.providerKey === "consent_purpose_gate" || r.providerKey === "lead_channel_gate") return { kind: "event", event: "consent_recorded", detail: "a recorded consent / opt-in for this channel" }
   if (r.providerKey === "content_safety_gate" || r.providerKey === "autonomy_gate") return { kind: "human", detail: "a person revises or approves the message" }
+  if (r.providerKey === "marketing_footer_gate") return { kind: "human", detail: "the brokerage's business name and postal address are on file and the recipient has a working unsubscribe link" }
   return { kind: "re_evaluate", detail: "the next send re-runs every gate on fresh facts" }
 }
 
@@ -304,7 +305,7 @@ export interface SendIntentRecord {
   content_digest: string
   provider_scope: { brokerage_id: string; team_id: string | null; user_id: string | null; send_as_user_id: string | null }
   cycle: string | null
-  key_source: "caller" | "cycle" | "ambient" | "generated"
+  key_source: "caller" | "cycle" | "ambient" | "content" | "generated"
   replay: SendIntentReplay | null
   replay_withheld?: string
 }
@@ -324,6 +325,8 @@ export function sendContentDigest(content: unknown): string {
 export function intentLedgerContext(
   action: string, channel: string, params: DispatchActorContext & Record<string, unknown>, recipientRef: string | null,
   kind: ReplayableSendKind, content: unknown,
+  /** 159E2: a content-addressed key for a COMMERCIAL email with no caller / cycle / ambient key (emailIntent). */
+  contentKey?: string | null,
 ): ActionContext {
   const base = baseLedgerContextFor(action, channel, params, recipientRef)
   const callerKey = base.idempotencyKey?.trim() || null
@@ -331,7 +334,8 @@ export function intentLedgerContext(
     ? ledgerKeyFromCycle({ brokerageId: base.brokerageId, subjectType: base.subject.type, subjectId: base.subject.id, action, cycle: base.cycle })
     : null
   const ambient = !callerKey && !cycleKey ? ambientSendIntentKey(action) : null
-  const key = callerKey ?? cycleKey ?? ambient ?? `intent:${action}:${randomUUID()}`
+  const contentAddressed = !callerKey && !cycleKey && !ambient && contentKey?.trim() ? contentKey.trim() : null
+  const key = callerKey ?? cycleKey ?? ambient ?? contentAddressed ?? `intent:${action}:${randomUUID()}`
   const { ledger, ...rest } = params
   const { idempotencyKey: _dropped, ...ledgerRest } = ledger ?? {}
   void _dropped
@@ -347,7 +351,7 @@ export function intentLedgerContext(
       send_as_user_id: typeof params.sendAsAgentUserId === "string" ? params.sendAsAgentUserId : null,
     },
     cycle: base.cycle ?? null,
-    key_source: callerKey ? "caller" : cycleKey ? "cycle" : ambient ? "ambient" : "generated",
+    key_source: callerKey ? "caller" : cycleKey ? "cycle" : ambient ? "ambient" : contentAddressed ? "content" : "generated",
     replay: fits ? (JSON.parse(replayJson) as SendIntentReplay) : null,
     ...(fits ? {} : { replay_withheld: replayJson ? `envelope ${replayJson.length} bytes > ${SEND_INTENT_REPLAY_MAX_BYTES}` : "envelope not serializable" }),
   }
@@ -355,9 +359,20 @@ export function intentLedgerContext(
 }
 
 /** What each channel's intent digests (the content a person would receive) — and, for mail, who wants the key back. */
-type SendIntentSpec = { kind: ReplayableSendKind; content: unknown; onKey?: (key: string) => void }
-function emailIntent(p: DispatchEmailParams): SendIntentSpec {
-  return { kind: "email", content: { to: p.to, subject: p.subject, html: p.html, text: p.text ?? null, ics: p.icsAttachment?.content ?? null } }
+type SendIntentSpec = { kind: ReplayableSendKind; content: unknown; onKey?: (key: string) => void; contentKey?: string | null; detail?: Record<string, unknown> }
+function emailIntent(p: DispatchEmailParams, purpose?: EmailPrimaryPurpose): SendIntentSpec {
+  const spec: SendIntentSpec = { kind: "email", content: { to: p.to, subject: p.subject, html: p.html, text: p.text ?? null, ics: p.icsAttachment?.content ?? null } }
+  if (!purpose) return spec
+  // 159E2 — A DUPLICATE MARKETING SEND IS RECONCILED, NOT REPEATED. A commercial email that arrives with no caller key, no cycle
+  // and no ambient intent used to get a fresh random key per call, so a double-click, a retried cron tick or two workers on
+  // one batch sent the same newsletter twice. Its key is now its content: tenant + recipient + digest of what they would
+  // receive + the UTC day — the same message to the same person on the same day is ONE ledger claim (the second replays the
+  // first's result: success, the same messageId, no provider call). A different issue, or the next day, is a new key.
+  const contentKey = purpose.commercial
+    ? `email-marketing:${p.brokerageId}:${String(p.to ?? "").trim().toLowerCase()}:${sendContentDigest(spec.content).slice(0, 32)}:${new Date().toISOString().slice(0, 10)}`
+    : null
+  const detail = { email_primary_purpose: { commercial: purpose.commercial, channel_purpose: purpose.channelPurpose, transactional_basis: purpose.transactionalBasis, why: purpose.why } }
+  return { ...spec, contentKey, detail }
 }
 function smsIntent(p: DispatchSmsParams): SendIntentSpec {
   return { kind: "sms", content: { to: p.to, message: p.message } }
@@ -379,7 +394,8 @@ function ledgerContextFor(
   intent?: SendIntentSpec,
 ): ActionContext {
   if (!intent) return baseLedgerContextFor(action, channel, params, recipientRef)
-  const ctx = intentLedgerContext(action, channel, params as DispatchActorContext & Record<string, unknown>, recipientRef, intent.kind, intent.content)
+  const keyed = intentLedgerContext(action, channel, params as DispatchActorContext & Record<string, unknown>, recipientRef, intent.kind, intent.content, intent.contentKey ?? null)
+  const ctx = intent.detail ? { ...keyed, detail: { ...(keyed.detail ?? {}), ...intent.detail } } : keyed
   if (intent.onKey && ctx.idempotencyKey) intent.onKey(ctx.idempotencyKey)
   SEND_LEDGER_CONTEXT.set(params, ctx)
   return ctx
@@ -751,13 +767,25 @@ export interface DispatchEmailParams extends DispatchActorContext {
    */
   icsAttachment?: { filename: string; content: string }
   metadata?: Record<string, unknown>
+  /**
+   * WAVE 159 (159E2): this email carries promotional content (an offer, a listing pitch, a "while you're here" block). A
+   * transactional message that sets this — or whose html marks a block with PROMOTIONAL_BLOCK_ATTR (campaign-purpose.ts) — is judged by its PRIMARY
+   * purpose: marketing. It then needs the full marketing footer and honours every opt-out.
+   */
+  promotionalContent?: boolean
 }
 
 export async function dispatchEmail(params: DispatchEmailParams): Promise<DispatchResult> {
   // 155R8: a stated origin passes the sink rule first; the dispatcher then re-enters with the SAME params (a forwarder — the WHY is the caller's).
   if (params.origin) { const forwarded: DispatchEmailParams = { ...params, origin: null }; return originAtSink(params, "email", () => dispatchEmail(forwarded)) }
   // The body below runs inside the action ledger (claim → gates + send → settle). Not re-indented on purpose.
-  return withActionLedger(ledgerContextFor("comms.email.send", "email", params, params.to, emailIntent(params)), async () => {
+  // 159E2: the PRIMARY purpose decides the footer, the opt-out reach and the duplicate key — classified before anything runs.
+  // ONE inference (channelPurposeFor) feeds it; the classifier adds what the inference could not see (lib/providers/campaign-purpose.ts).
+  const purpose: EmailPrimaryPurpose = classifyEmailPrimaryPurpose({
+    channelPurpose: params.channelPurpose, inferred: channelPurposeFor(params), campaignPurpose: params.campaignPurpose,
+    systemSource: params.systemSource, html: params.html, promotionalContent: params.promotionalContent,
+  })
+  return withActionLedger(ledgerContextFor("comms.email.send", "email", params, params.to, emailIntent(params, purpose)), async () => {
   // ── AUTONOMY GATE: hold an autonomous send from a manager outside its trust boundary ──
   const autonomyHeld = await autonomyGate(params)
   if (autonomyHeld) return autonomyHeld
@@ -776,6 +804,8 @@ export async function dispatchEmail(params: DispatchEmailParams): Promise<Dispat
       email: params.to ?? null,
       phone: null,
       channel: "email",
+      // 159E2: a VERIFIED transactional email is not bound by a MARKETING unsubscribe (CAN-SPAM); every other row still binds.
+      transactionalBasis: purpose.transactionalBasis,
     })
     if (suppression.suppressed) {
       console.warn(`[Dispatch] Email blocked for ${recipientId}: ${suppression.reason}`)
@@ -804,6 +834,7 @@ export async function dispatchEmail(params: DispatchEmailParams): Promise<Dispat
           actorType: isAiIsaSystemSource(params.systemSource) && params.humanApproved !== true ? "ai_isa" : "system",
           userId: params.userId,
         },
+        transactionalEmailBasis: purpose.transactionalBasis,
       })
 
       if (!complianceResult.allowed) {
@@ -822,7 +853,7 @@ export async function dispatchEmail(params: DispatchEmailParams): Promise<Dispat
     // The ONE promotional-contact decision (require-contact-consent.ts decidePromotionalContact), revocation half: a global
     // opt-out (`opt_out_channels` 'all'), a withdrawn email consent, or an unreadable record stops a campaign email. Whether an
     // email campaign also needs an affirmative opt-in is the owner's question (CAN-SPAM is an opt-out regime) — not decided here.
-    if (params.contactId && channelPurposeFor(params) === "campaign") {
+    if (params.contactId && purpose.channelPurpose === "campaign") {
       const { readPromotionalContactDecision } = await import("@/lib/kernel/compliance/require-contact-consent")
       const emailDecision = await readPromotionalContactDecision(supabase, { brokerageId: params.brokerageId, contactId: params.contactId, channel: "email", promotional: false })
       if (!emailDecision.allowed) {
@@ -845,7 +876,7 @@ export async function dispatchEmail(params: DispatchEmailParams): Promise<Dispat
     // C16 (wave 148, lane 148B): A SEND KEYED ONLY BY THE ADDRESS still reads the ONE suppression list. This gate used to run
     // only when the caller named a contact or a lead, so an email to an address someone had unsubscribed (a list row keyed by
     // email — the STOP / unsubscribe writers key rows by the address too) went out whenever the caller omitted the id.
-    const byAddress = await checkSuppression({ brokerageId: params.brokerageId, contactId: null, email: params.to, phone: null, channel: "email" })
+    const byAddress = await checkSuppression({ brokerageId: params.brokerageId, contactId: null, email: params.to, phone: null, channel: "email", transactionalBasis: purpose.transactionalBasis })
     if (byAddress.suppressed) {
       console.warn(`[Dispatch] Email blocked for ${params.to}: ${byAddress.reason}`)
       return { success: false, providerKey: "compliance_gate", error: `Outbound blocked: ${byAddress.reason}` }
@@ -864,11 +895,9 @@ export async function dispatchEmail(params: DispatchEmailParams): Promise<Dispat
   // ── Kernel OS: assemble body → signature → unsubscribe → legal ─────────────
   // Prefer an explicit channelPurpose from the caller; fall back to systemSource inference — ONE inference for every
   // channel (channelPurposeFor, below; wave 148Z moved it out of this body so SMS reads the same vocabulary, §6).
-  const channelPurpose: ChannelPurpose = channelPurposeFor(params)
-
-  // contactId takes precedence over leadId — contacts are promoted leads and
-  // the signature/unsubscribe lookup keys off the contacts table.
-  const recipientId = params.contactId ?? params.leadId ?? null
+  // 159E2: the PRIMARY-purpose verdict (classifyEmailPrimaryPurpose) — the stated purpose unless the content or the kind of send
+  // says it is marketing (a newsletter, a drip, a promo block inside a transaction notice).
+  const channelPurpose: ChannelPurpose = purpose.channelPurpose
 
   // IDENTITY CLASS. assembleEmail looks up `users` by this id to run the
   // signature waterfall (user → team → brokerage). params.agentId is an
@@ -884,21 +913,37 @@ export async function dispatchEmail(params: DispatchEmailParams): Promise<Dispat
       ? await resolveUserIdForAgentRecord(createServiceClient(), params.agentId)
       : null)
 
-  const assembled = await assembleEmail({
+  const built = await assembleEmail({
     bodyHtml:       params.html ?? "",
     bodyText:       params.text,
     userId:         signatureUserId ?? "",
     brokerageId:    params.brokerageId,
-    contactId:      recipientId,
+    // 159E2: the contact and the lead travel separately — a lead's footer carries a signed credential, not its id in a
+    // contacts-shaped slot — and the address is the credential of last resort for an address-only marketing send.
+    contactId:      params.contactId ?? null,
+    leadId:         params.contactId ? null : (params.leadId ?? null),
+    recipientEmail: params.to ?? null,
+    commercial:     purpose.commercial,
     channelPurpose,
-  }).catch(() => ({
+  }).catch((e: unknown) => {
+    console.error(`[Dispatch] email assembly failed (${purpose.commercial ? "marketing send refused" : "raw body sent"}): ${e instanceof Error ? e.message : String(e)}`)
+    return null
+  })
+
+  // ── 159E2 — THE MARKETING FOOTER GATE: a commercial email without a complete, working footer does not go ─────────────────
+  // CAN-SPAM: a working opt-out, the sender's identity, a valid physical postal address; RFC 8058 + the Gmail / Yahoo bulk-
+  // sender rule: a one-click List-Unsubscribe. Enforced HERE, once, for every template — not trusted to each sender. Fails
+  // closed: an assembly that threw, or a footer missing any part, is a refusal that names what is missing in plain English.
+  if (purpose.commercial && (!built || built.footer.missing.length > 0)) {
+    const lacking = built ? built.footer.missing.join("; ") : "the email footer could not be built"
+    console.warn(`[Dispatch] marketing email refused for ${params.to}: ${lacking}`)
+    return { success: false, providerKey: "marketing_footer_gate", error: `Not sent: a marketing email must carry a working unsubscribe link, the sender's name and its postal address — missing ${lacking}.` }
+  }
+  const assembled = built ?? {
     html:                 params.html ?? "",
     text:                 params.text ?? "",
-    signatureIncluded:    false,
-    unsubscribeIncluded:  false,
-    disclosuresIncluded:  false,
     headers:              {} as Record<string, string>,
-  }))
+  }
 
   // ── FAIR-HOUSING CONTENT BACKSTOP — re-scan the FINAL assembled content at the chokepoint.
   const fhEmail = await contentSafetyBackstop({

@@ -46,7 +46,29 @@ export interface CheckSuppressionParams {
    */
   mailingStreet?: string | null
   mailingZip?: string | null
+  /**
+   * WAVE 159 (159E2) — A VERIFIED TRANSACTIONAL EMAIL (channel 'email' only): the statutory basis
+   * (lib/providers/campaign-purpose.ts classifyEmailPrimaryPurpose → TRANSACTIONAL_EMAIL_SOURCES) the dispatcher verified.
+   * CAN-SPAM's opt-out covers COMMERCIAL mail; a transactional / relationship message is exempt (FTC compliance guide,
+   * retrieved 2026-12-04). So for such a send the MARKETING opt-out does not bind: the contact's email-unsubscribe flags are
+   * not read, and a suppression row written by an unsubscribe link (UNSUBSCRIBE_LINK_SOURCES) is passed over. Every OTHER row
+   * still binds — a bounce, an admin block, a reply that said stop, an unknown source (fail closed) — and so does the platform
+   * list. Unset (every other send) → exactly the behaviour before.
+   */
+  transactionalBasis?: string | null
 }
+
+/**
+ * The `contact_suppression_list.source` spellings written ONLY by a MARKETING unsubscribe — the footer link (verified token,
+ * signed link, legacy id link), the RFC 8058 one-click POST, and the preference page reached from that link. The link sits only
+ * in commercial mail's footer, so these are marketing opt-outs by construction; a verified transactional email passes over
+ * them and nothing else. NOT here, deliberately: `inbound_email` — it is written both by a lead's footer opt-out
+ * (applyLeadOptOut) AND by a person's emailed reply saying stop, which may have been a reply to anything; an ambiguous row binds
+ * every send (fail closed).
+ */
+export const UNSUBSCRIBE_LINK_SOURCES: ReadonlySet<string> = new Set([
+  'email_footer', 'email_one_click', 'email_footer_unverified', 'email_preference_center',
+])
 
 /** The client every read / write rides — the service client by default; an in-memory client in a proof (wave 148). */
 type SuppressionClient = { from: (table: string) => any }
@@ -89,6 +111,7 @@ export async function checkSuppression(
   opts: { client?: SuppressionClient } = {},
 ): Promise<SuppressionResult> {
   const supabase: any = opts.client ?? createServiceClient()
+  const transactionalEmail = params.channel === 'email' && !!params.transactionalBasis
 
   // The contact's OWN email / phone (wave 150): a contact-id-only send (direct mail, a queued step that carries no address)
   // still asks the platform list about the person's identities below — never only the ones the caller happened to pass.
@@ -121,7 +144,8 @@ export async function checkSuppression(
     if (contact) {
       contactEmail = (contact as { email?: string | null }).email ?? null
       contactPhone = (contact as { phone?: string | null }).phone ?? null
-      if (params.channel === 'email') {
+      // 159E2: a VERIFIED transactional email is not bound by the marketing-unsubscribe flags (see transactionalBasis).
+      if (params.channel === 'email' && !transactionalEmail) {
         if (contact.email_unsubscribed || contact.email_opt_out) {
           return { suppressed: true, reason: 'Contact has unsubscribed from email' }
         }
@@ -163,9 +187,11 @@ export async function checkSuppression(
   // only the identical spelling (a STOP stored "+15551234567" never matched a send to "555-123-4567"). The phone is asked in
   // every stored spelling, the email case-folded. Each read FAILS CLOSED exactly as the single read did.
   if (params.contactId || params.email || params.phone) {
+    // 159E2: a verified transactional email reads each row's SOURCE (up to 50 per identity) so it can pass over a marketing
+    // unsubscribe and still be bound by anything else; every other send reads exactly what it always read.
     const base = () => supabase
       .from('contact_suppression_list')
-      .select('id, suppression_reason')
+      .select(transactionalEmail ? 'id, suppression_reason, source' : 'id, suppression_reason')
       .eq('brokerage_id', params.brokerageId)
       .eq('channel', params.channel)
     const reads: Array<{ what: string; q: any }> = []
@@ -178,7 +204,10 @@ export async function checkSuppression(
     if (phones.length) reads.push({ what: 'phone', q: base().in('phone', phones) })
 
     for (const r of reads) {
-      const { data: suppressionRows, error: suppressionError } = await r.q.limit(1)
+      const { data: listed, error: suppressionError } = await r.q.limit(transactionalEmail ? 50 : 1)
+      const suppressionRows = transactionalEmail
+        ? ((listed ?? []) as Array<{ source?: string | null }>).filter((row) => !UNSUBSCRIBE_LINK_SOURCES.has(String(row.source ?? '')))
+        : listed
 
       // FAIL CLOSED. This read used to be `const { data } = await query` — the
       // error was never destructured, so a REFUSED query produced null rows and
