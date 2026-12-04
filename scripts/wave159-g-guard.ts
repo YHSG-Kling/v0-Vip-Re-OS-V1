@@ -293,6 +293,34 @@ async function main() {
     G.__W159G.ctx = { isAuthenticated: false, brokerageId: null, userId: null }
     const { r: anon } = await drive(async () => create({ type: "manual", label: "x", config: {} }))
     check("T62 · fail closed: no session, no source", (anon as any)?.ok === false && !(w.tables.content_topic_sources as Row[]).some((r) => r.label === "x"), anon)
+    // SPEND AUTHORITY (security pass): a source that costs money per run obligates the brokerage — an agent seat may not add or
+    // re-enable one; a commerce admin may (the canonical tier, TENANT_COMMERCE_ADMIN_USER_TYPES).
+    const adSrc = { type: "apify_actor", label: "Ad Library ideas", config: { actor: "apify/facebook-ads-scraper", input: { startUrls: [{ url: "https://www.facebook.com/ads/library/?q=pace" }], resultsLimit: 2 }, max_run_usd: 1 } }
+    G.__W159G.ctx = { isAuthenticated: true, brokerageId: B1, userId: U1, userType: "agent" }
+    const { r: agentPaid } = await drive(async () => create(adSrc))
+    const paidRows = () => (w.tables.content_topic_sources as Row[]).filter((r) => r.label === "Ad Library ideas")
+    check("T62 NEGATIVE · an agent seat cannot add a paid source (nothing stored; plain words)", (agentPaid as any)?.ok === false && paidRows().length === 0 && !SNAKE.test(String((agentPaid as any)?.error)), agentPaid)
+    // Each case measures its OWN change (a delta / a reset), so a control never inherits a negative's outcome.
+    G.__W159G.ctx = { isAuthenticated: true, brokerageId: B1, userId: U1, userType: "broker_owner" }
+    const paidBefore = paidRows().length
+    const { r: ownerPaid } = await drive(async () => create(adSrc))
+    const paidId = (ownerPaid as any)?.id as string | undefined
+    const paidRow = () => (w.tables.content_topic_sources as Row[]).find((r) => r.id === paidId)
+    check("T62 POSITIVE CONTROL · the office owner adds the same paid source", (ownerPaid as any)?.ok === true && paidRows().length === paidBefore + 1 && paidRow()?.brokerage_id === B1, ownerPaid)
+    const toggle = fn(actions, "toggleContentSource")
+    const switchOff = () => { const r = paidRow(); if (r) r.is_active = false }
+    switchOff()
+    G.__W159G.ctx = { isAuthenticated: true, brokerageId: B1, userId: U1, userType: "agent" }
+    const { r: agentOn } = await drive(async () => toggle(paidId, true))
+    check("T62 NEGATIVE · an agent seat cannot switch a paid source back on", !!paidRow() && (agentOn as any)?.ok === false && paidRow()?.is_active === false, agentOn)
+    switchOff()
+    G.__W159G.ctx = { isAuthenticated: true, brokerageId: B2, userId: U1, userType: "broker_owner" }
+    const { r: foreign } = await drive(async () => toggle(paidId, true))
+    check("T62 NEGATIVE · another office's owner cannot toggle it (the update is tenant-pinned AND counted)", !!paidRow() && (foreign as any)?.ok === false && paidRow()?.is_active === false, foreign)
+    switchOff()
+    G.__W159G.ctx = { isAuthenticated: true, brokerageId: B1, userId: U1, userType: "broker_owner" }
+    const { r: ownerOn } = await drive(async () => toggle(paidId, true))
+    check("T62 POSITIVE CONTROL · the office's own owner switches it on", (ownerOn as any)?.ok === true && paidRow()?.is_active === true, ownerOn)
   }
 
   // ══ §D T62 — structure ═══════════════════════════════════════════════════════════════════════════════════════════════════
@@ -558,8 +586,8 @@ async function main() {
     stripped-source rule (every caller decides rights first; nobody else uses the purpose) is what holds that line.
   · The Reddit producer runs on public listing JSON with no API agreement on record (ladder status "terms not verified"); it is
     listed, not gated, here.
-  · The create door refuses never-collectable community URLs; it does not check who may configure a PAID source (any signed-in
-    seat of the tenant may set a per-run budget) — named, not fixed, in this lane.
+  · Spend authority is judged on the source TYPE (Apify actor, YouTube search); a per-run budget edited later through another
+    path is not seen here — the create and switch-on doors are the two this guard drives.
   · The QR attribution counts distinct visitor keys as the scan route stores them; a visitor who clears cookies counts twice.
   · Treatments are composed from evidence a caller supplies; nothing here fetches a county rule. The fair-housing review is the
     pattern list + the steering list, not a person.

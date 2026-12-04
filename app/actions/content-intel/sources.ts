@@ -13,8 +13,15 @@
 import { revalidatePath } from "next/cache"
 import { createClient } from "@/lib/supabase/server"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
+import { isTenantCommerceAdmin } from "@/lib/auth/resolve-user-role"
 
 export type SourceTypeUI = "reddit" | "exa_query" | "rss" | "apify_actor" | "manual"
+
+// WAVE 159 (lane 159G security pass): a source that SPENDS on every run (an Apify actor; licensed web search, stored as
+// 'youtube_search') obligates the brokerage to pay a vendor. Only a seat in TENANT_COMMERCE_ADMIN_USER_TYPES may add one or
+// switch one back on (CLAUDE.md §4 — the session's own user type, fail closed on an unresolved seat). Free sources are unchanged.
+const PAID_SOURCE_TYPES: ReadonlySet<string> = new Set(["apify_actor", "youtube_search"])
+const PAID_SOURCE_REFUSAL = "Only an office owner or admin can add or switch on a source that costs money to run. Ask your broker to do it."
 
 export interface ContentSourceRow {
   id:            string
@@ -80,6 +87,7 @@ export async function createContentSource(input: {
       : input.type === "apify_actor" ? "apify_actor"
       : "manual"
 
+    if (PAID_SOURCE_TYPES.has(dbType) && !isTenantCommerceAdmin({ user_type: ctx.userType })) return { ok: false, error: PAID_SOURCE_REFUSAL }
     if (!input.label.trim()) return { ok: false, error: "label is required" }
     const validation = validateConfig(input.type, input.config)
     if (!validation.ok) return { ok: false, error: validation.error }
@@ -121,12 +129,20 @@ export async function toggleContentSource(id: string, isActive: boolean): Promis
     const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
     const r = await ledgerSessionAction({ brokerageId: ctx.brokerageId, action: "marketing.content_source.toggle", actor: { type: "user", userId: ctx.userId }, subject: { type: "content_topic_source", id: id }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { is_active: isActive } }, async (): ReturnType<typeof toggleContentSource> => {
     const supabase = await createClient()
-    const { error } = await supabase
+    if (isActive && !isTenantCommerceAdmin({ user_type: ctx.userType })) {
+      const { data: src, error: readErr } = await supabase.from("content_topic_sources").select("source_type").eq("id", id).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+      if (readErr) return { ok: false, error: readErr.message }
+      if (!src || PAID_SOURCE_TYPES.has(String((src as { source_type?: string }).source_type ?? ""))) return { ok: false, error: src ? PAID_SOURCE_REFUSAL : "That source is not in your office" }
+    }
+    const { data: updated, error } = await supabase
       .from("content_topic_sources")
       .update({ is_active: isActive })
       .eq("id", id)
       .eq("brokerage_id", ctx.brokerageId) // only brokerage's own rows; platform-wide are protected
+      .select("id")
     if (error) return { ok: false, error: error.message }
+    // COUNTED: an update that matches nothing also resolves (a platform-wide or another office's id reads as success otherwise).
+    if ((updated ?? []).length !== 1) return { ok: false, error: "That source is not in your office" }
     revalidatePath("/dashboard/marketing/content-intel")
     return { ok: true }
     }); return "ok" in r ? r : { ok: false, error: r.error ?? "Not recorded" }
