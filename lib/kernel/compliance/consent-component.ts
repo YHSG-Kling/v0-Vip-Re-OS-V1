@@ -364,6 +364,10 @@ export const CONSENT_WORDING_STORE: readonly ConsentWordingEntry[] = [
   // SiteConsentBanner) and every C15 form show; the long-form privacy notice is counsel's (lane 159L, platform_contract_templates
   // 'privacy_notice'). Each is a DRAFT, shown WITH the held label until a recorded approval of the exact version exists.
   // `{retention_days}` is filled from TRACKING_RAW_IDENTIFIER_RETENTION (below) — the number the code enforces, never a second one.
+  // ONE TEXT PER NOTICE: the long forms are lane 159L's draft 04 (privacy notice) and draft 05 (cookie notice and preferences),
+  // docs/legal/drafts/v2026-12-04 on the integration branch. These short lines must agree with them and never restate them; draft
+  // 05's [[SESSION_IDENTIFIER_LIFETIME]] is SITE_VISITOR_ID_MAX_AGE_DAYS, and the raw-identifier window it should name is
+  // TRACKING_RAW_IDENTIFIER_RETENTION (whole visit records are not swept yet — reported, not claimed).
   {
     key: 'website_acknowledgment', version: 'website-acknowledgment-2026-12-04.draft', status: 'draft_requires_approval', consentKind: 'site_privacy',
     purposes: ['notice'], channels: [], jurisdiction: 'US', locale: 'en-US',
