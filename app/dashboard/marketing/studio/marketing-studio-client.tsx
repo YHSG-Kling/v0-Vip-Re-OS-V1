@@ -42,7 +42,6 @@ import {
   Eye,
   Edit,
   Trash2,
-  Link2,
   FileText,
   Video,
   Mail,
@@ -91,7 +90,10 @@ import {
 import { getMailCampaigns } from "@/app/actions/direct-mail"
 import { getMyMarketingCadencePolicies, type MarketingCadencePolicyRow } from "@/app/actions/marketing-cadence-policy"
 import { createCampaignSequence, createSequenceStep, deleteCampaignSequence } from "@/app/actions/campaign-sequences"
-import { getCampaignRegistry, registerCampaignSource, type ContentSourceItem } from "@/lib/marketing/campaign-registry"
+// TOMBSTONE (wave 159, lane 159K2 — orphan doctrine §1.1): the Registry tab that listed 7 source tables and linked an item to a
+// campaign through registerCampaignSource was a DUPLICATE of the Content & Channel Command Center (its index is a superset). The
+// link step was merged onto the survivor first — app/dashboard/marketing/studio/components/content-command-center.tsx
+// linkToCampaign (the "Link to a campaign" panel, registerCampaignSource + listLinkableCampaigns) — then the tab was removed.
 import { listAvailableQrCodes, type QrLinkInfo } from "@/lib/marketing/qr-asset-linker"
 // TYPE-ONLY: lib/marketing/tracked-qr.ts is `server-only` (it holds the service client), so a
 // value import would crash this client component at load. The types are erased at compile time,
@@ -123,6 +125,28 @@ const QR_DESTINATION_OPTIONS: Array<{ value: QrDestinationType; label: string }>
   { value: "anniversary_video", label: "Anniversary Video" },
   { value: "other",             label: "Other" },
 ]
+const qrPurposeLabel = (v: string | null | undefined) => QR_PURPOSE_OPTIONS.find((o) => o.value === v)?.label ?? studioWord(v)
+const qrDestinationLabel = (v: string | null | undefined) => QR_DESTINATION_OPTIONS.find((o) => o.value === v)?.label ?? studioWord(v)
+
+// Wave 159 (159K2, COPY-AUDIT rows for this file): a stored status / type key is shown through ONE word map, never as the raw
+// key. A key the map does not know yet reads as a plain sentence-case phrase; an empty one says so instead of going blank.
+const STUDIO_WORDS: Record<string, string> = {
+  draft: "Draft", pending: "Waiting for approval", pending_approval: "Waiting for approval", submitted: "Waiting for approval",
+  approved: "Approved", rejected: "Rejected", changes_requested: "Edits requested", scheduled: "Scheduled", sending: "Sending",
+  sent: "Sent", delivered: "Delivered", failed: "Failed", cancelled: "Cancelled", canceled: "Cancelled", active: "Active",
+  paused: "Paused", live: "Live", completed: "Finished", complete: "Finished", generating: "Rendering", rendering: "Rendering",
+  processing: "Processing", queued: "Queued", published: "Published", archived: "Archived", mailed: "Mailed", printed: "Printed",
+  in_production: "In production", recording: "Recording", editing: "Editing", ready: "Ready", planned: "Planned",
+  social_post: "Social post", email: "Email", email_campaign: "Email campaign", newsletter: "Newsletter", blog_post: "Blog post",
+  open_house: "Open house", listing_launch: "Listing launch", direct_mail: "Direct mail", video: "Video", podcast: "Podcast",
+}
+function studioWord(key: string | null | undefined, fallback = "Not set"): string {
+  if (!key || !key.trim()) return fallback
+  const k = key.trim().toLowerCase()
+  if (STUDIO_WORDS[k]) return STUDIO_WORDS[k]
+  const words = k.split(/[_\-\s]+/).filter(Boolean).join(" ")
+  return words.charAt(0).toUpperCase() + words.slice(1)
+}
 import { predictPerformanceAction, getUserContextForPrediction } from "@/app/actions/content-prediction"
 import { resolveAgentIdInBrokerage } from "@/lib/kernel/agent-identity"
 import { PredictionWidget, type PredictionData } from "@/app/components/prediction-widget"
@@ -291,10 +315,10 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
   const [isCreateAssetOpen, setIsCreateAssetOpen] = useState(false)
   const [isCreateEventOpen, setIsCreateEventOpen] = useState(false)
   // TOMBSTONE (orphan doctrine §1.3, unread-state-census) — `isRegistryOpen`
-  // was never read: the registry is not a dialog, it is the "registry"
-  // TabsContent below (survivor: the `activeTab === "registry"` tab, ~line
-  // 3392), and linking a registry item to a campaign happens inline there
-  // via the per-item <Select>, not a modal this flag could have gated.
+  // was never read: the registry was never a dialog. Linking an item to a
+  // campaign now lives in the Command Center (wave 159, 159K2 — survivor:
+  // components/content-command-center.tsx linkToCampaign), not a modal this
+  // flag could have gated.
   const [isQrLinkOpen, setIsQrLinkOpen] = useState(false)
   const [selectedAssetForQr, setSelectedAssetForQr] = useState<string | null>(null)
   const [qrLinkError, setQrLinkError] = useState<string | null>(null)
@@ -342,8 +366,6 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
   // Newsletter template preview (the chevron on every template row)
   const [previewTemplate, setPreviewTemplate] = useState<any | null>(null)
 
-  // Registry data
-  const [registryItems, setRegistryItems] = useState<ContentSourceItem[]>([])
   const [availableQrCodes, setAvailableQrCodes] = useState<any[]>([])
   
   // Prediction widget state
@@ -678,11 +700,6 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
       endDate: format(end, "yyyy-MM-dd"),
     })
     if (result.success) setCalendarEvents(result.events)
-  }
-
-  async function loadRegistry() {
-    const result = await getCampaignRegistry({ limit: 50 })
-    if (result.success) setRegistryItems(result.items)
   }
 
   async function loadQrCodes() {
@@ -1374,18 +1391,6 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
     }
   }
 
-  async function handleRegisterSource(item: ContentSourceItem, campaignId: string) {
-    const result = await registerCampaignSource({
-      campaignId,
-      sourceTable: item.sourceTable,
-      sourceId: item.id,
-      assetName: item.title,
-    })
-    if (result.success) {
-      loadAssets()
-    }
-  }
-
   /**
    * The eye control on a campaign card. The card only carries the counts it was
    * listed with; the full record (assets, tasks, comments, listing) comes from
@@ -1985,13 +1990,6 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
               <span className="text-xs">Newsletters</span>
             </TabsTrigger>
             <TabsTrigger
-              value="registry"
-              className="flex-col gap-1 h-auto py-3 data-[state=active]:bg-violet-600 data-[state=active]:text-white"
-            >
-              <Link2 className="h-4 w-4" />
-              <span className="text-xs">Registry</span>
-            </TabsTrigger>
-            <TabsTrigger
               value="qr"
               className="flex-col gap-1 h-auto py-3 data-[state=active]:bg-violet-600 data-[state=active]:text-white"
             >
@@ -2125,7 +2123,7 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                                 {format(new Date(event.scheduled_at), "MMM d, yyyy 'at' h:mm a")}
                               </p>
                             </div>
-                            <Badge variant="outline">{event.event_type}</Badge>
+                            <Badge variant="outline">{studioWord(event.event_type)}</Badge>
                           </div>
                         ))}
                       </div>
@@ -2191,7 +2189,7 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                         <div className="flex items-start justify-between mb-2">
                           <Badge className={getStatusColor(campaign.status)}>
                             {getStatusIcon(campaign.status)}
-                            <span className="ml-1">{campaign.status}</span>
+                            <span className="ml-1">{studioWord(campaign.status)}</span>
                           </Badge>
                           <Badge variant="outline">{campaign.campaign_type}</Badge>
                         </div>
@@ -2558,7 +2556,7 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                       const asset = assets.find((a) => a.id === r.contentId)
                       return (
                         <div key={r.contentId} className="text-xs rounded border px-2 py-1.5">
-                          <span className="font-medium">{asset?.asset_name ?? r.contentId}</span>
+                          <span className="font-medium">{asset?.asset_name ?? "An asset not in this list"}</span>
                           <span className="text-muted-foreground"> — {r.blockingReasons.join("; ") || "blocked"}</span>
                         </div>
                       )
@@ -2597,7 +2595,7 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                       <div className="flex items-start justify-between mb-2">
                         <Badge className={getStatusColor(asset.approval_status)}>
                           {getStatusIcon(asset.approval_status)}
-                          <span className="ml-1 capitalize">{asset.approval_status}</span>
+                          <span className="ml-1">{studioWord(asset.approval_status)}</span>
                         </Badge>
                         <Badge variant="outline" className="capitalize">
                           {asset.asset_type.replace("_", " ")}
@@ -2948,10 +2946,10 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                         <CardContent className="pt-6">
                           <div className="flex items-start justify-between mb-2">
                             <Badge variant="outline" className="capitalize">
-                              {event.event_type.replace(/_/g, " ")}
+                              {studioWord(event.event_type)}
                             </Badge>
                             <Badge className={event.status === "scheduled" ? "bg-blue-100 text-blue-700" : "bg-green-100 text-green-700"}>
-                              {event.status}
+                              {studioWord(event.status)}
                             </Badge>
                           </div>
                           <h4 className="font-semibold mb-1">{event.title}</h4>
@@ -3077,7 +3075,7 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                                 </p>
                               </div>
                               <div className="flex items-center gap-2 shrink-0">
-                                <Badge className={getStatusColor(c.status || "draft")}>{c.status || "draft"}</Badge>
+                                <Badge className={getStatusColor(c.status || "draft")}>{studioWord(c.status || "draft")}</Badge>
                                 <Badge variant="outline" className="text-xs capitalize">
                                   {(c.approval_status || "pending").replace("_", " ")}
                                 </Badge>
@@ -3308,14 +3306,14 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                                     variant={render.status === "failed" ? "destructive" : "outline"}
                                     className="text-xs capitalize"
                                   >
-                                    video: {render.status === "completed" ? "completed (no url)" : render.status}
+                                    Video: {render.status === "completed" ? "finished, no file yet" : studioWord(render.status).toLowerCase()}
                                   </Badge>
                                 )
                               ) : (
                                 <span className="text-xs text-muted-foreground">no video</span>
                               )}
                               <Badge className={getStatusColor(campaign.status || "draft")}>
-                                {campaign.status || "draft"}
+                                {studioWord(campaign.status || "draft")}
                               </Badge>
                               {campaign.open_rate && (
                                 <span className="text-xs text-muted-foreground">
@@ -3437,70 +3435,7 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
             )}
           </TabsContent>
 
-          {/* Registry Tab */}
-          <TabsContent value="registry" className="space-y-4">
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <Link2 className="h-5 w-5 text-violet-600" />
-                  Content Registry
-                </CardTitle>
-                <CardDescription>
-                  Link existing content (newsletters, social posts, videos) to campaigns
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <div className="flex items-center gap-4 mb-6">
-                  <Input
-                    placeholder="Search registry..."
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    className="max-w-xs h-9 text-sm"
-                  />
-                  <Button onClick={loadRegistry} variant="outline" size="sm">
-                    <Search className="mr-2 h-4 w-4" />
-                    {registryItems.length === 0 ? "Load Registry" : "Refresh"}
-                  </Button>
-                </div>
-                {registryItems.length > 0 && (
-                  <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
-                    {registryItems.filter((item) => {
-                      if (!searchQuery.trim()) return true
-                      const q = searchQuery.toLowerCase()
-                      return item.title?.toLowerCase().includes(q) || item.previewText?.toLowerCase().includes(q) || item.sourceTable?.toLowerCase().includes(q)
-                    }).map((item) => (
-                      <Card key={`${item.sourceTable}-${item.id}`} className="bg-muted/30">
-                        <CardContent className="pt-4">
-                          <div className="flex items-start justify-between mb-2">
-                            <Badge variant="outline" className="capitalize text-xs">
-                              {item.sourceTable.replace("_", " ")}
-                            </Badge>
-                            <Badge className={getStatusColor(item.status)}>{item.status}</Badge>
-                          </div>
-                          <h4 className="font-medium mb-1 line-clamp-1">{item.title}</h4>
-                          {item.previewText && (
-                            <p className="text-sm text-muted-foreground line-clamp-2 mb-3">{item.previewText}</p>
-                          )}
-                          <Select onValueChange={(campaignId) => handleRegisterSource(item, campaignId)}>
-                            <SelectTrigger className="h-8 text-xs">
-                              <SelectValue placeholder="Link to campaign" />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {campaigns.map((c) => (
-                                <SelectItem key={c.id} value={c.id}>
-                                  {c.campaign_name}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </CardContent>
-                      </Card>
-                    ))}
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-          </TabsContent>
+          {/* Registry tab: merged into the Command tab (wave 159, 159K2) — see the TOMBSTONE at the campaign-registry import. */}
 
           {/* QR Links Tab */}
           <TabsContent value="qr" className="space-y-4">
@@ -3543,8 +3478,8 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                             <div className="flex-1 min-w-0">
                               <h4 className="font-medium truncate">{qr.label}</h4>
                               <p className="text-sm text-muted-foreground">
-                                {qr.purpose}
-                                {qr.destinationType ? ` · ${qr.destinationType.replace(/_/g, " ")}` : ""}
+                                {qrPurposeLabel(qr.purpose)}
+                                {qr.destinationType ? ` · ${qrDestinationLabel(qr.destinationType)}` : ""}
                               </p>
                               <div className="flex items-center gap-4 mt-1 text-xs text-muted-foreground">
                                 <span>{qr.scanCount} scans</span>
@@ -3661,7 +3596,7 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                   <Card key={campaign.id} className="hover:shadow-md transition-shadow">
                     <CardContent className="pt-5">
                       <div className="flex items-start justify-between mb-2">
-                        <Badge variant="outline" className="capitalize">{campaign.status}</Badge>
+                        <Badge variant="outline">{studioWord(campaign.status)}</Badge>
                         {campaign.quantity && (
                           <span className="text-xs text-muted-foreground">{campaign.quantity} pieces</span>
                         )}
@@ -3821,10 +3756,10 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                               : "bg-gray-100 text-gray-700"
                           }
                         >
-                          {ep.status}
+                          {studioWord(ep.status)}
                         </Badge>
                         {ep.category && (
-                          <Badge variant="outline" className="capitalize text-xs">{ep.category}</Badge>
+                          <Badge variant="outline" className="text-xs">{studioWord(ep.category)}</Badge>
                         )}
                       </div>
                       <h4 className="font-semibold line-clamp-2 mb-1">{ep.title}</h4>
@@ -4842,7 +4777,7 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                         {campaignDetail.assets.map((a: any) => (
                           <div key={a.id} className="flex items-center justify-between text-sm rounded-md bg-muted/30 px-2 py-1.5">
                             <span className="truncate">{a.asset_name}</span>
-                            <Badge variant="outline" className="capitalize text-xs">{a.approval_status}</Badge>
+                            <Badge variant="outline" className="text-xs">{studioWord(a.approval_status)}</Badge>
                           </div>
                         ))}
                       </div>
@@ -4912,7 +4847,7 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                                   assigned
                                 </Badge>
                               )}
-                              <Badge variant="outline" className="capitalize text-xs">{t.status}</Badge>
+                              <Badge variant="outline" className="text-xs">{studioWord(t.status)}</Badge>
                             </div>
                           </div>
                         ))}
@@ -4994,8 +4929,8 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
             {previewTemplate && (
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center gap-2">
-                  <Badge variant="outline" className="capitalize">
-                    {previewTemplate.approval_status ?? previewTemplate.status ?? "unknown"}
+                  <Badge variant="outline">
+                    {studioWord(previewTemplate.approval_status ?? previewTemplate.status, "Unknown")}
                   </Badge>
                   {previewTemplate.is_default && <Badge variant="outline">Default</Badge>}
                   {previewTemplate.version_number != null && (
