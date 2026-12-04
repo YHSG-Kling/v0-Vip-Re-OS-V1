@@ -649,69 +649,115 @@ export interface SettlementViewRow {
 }
 
 /**
+ * WAVE 159 (lane 159A1, rows 61–63 — report Q33, verbatim owner rule 2026-12-03 "owners should be tenant wide and brokers should be
+ * per location"): WHICH DEALS a finance seat's books reach. The finance roster (isBrokerageFinanceAdmin) is WHO keeps the books,
+ * not WHOSE: an office broker of a multi-office tenant read, recorded and reversed another office's settlement money. A deal is in
+ * reach when its PRIMARY agent (transactions.agent_id, else the buyer's, else the seller's — the deal desk's anchor,
+ * lib/transactions/role-guard.ts) is one of `agentIds` — the agents the caller's list scope covers (lib/auth/agent-work-oversight.ts
+ * resolveAgentWorkListScope; the caller passes null for a tenant-wide seat and never asks). Read in chunks, pinned to the session
+ * tenant, every error read: a refused read refuses (fail closed).
+ */
+export async function financeDealsInReach(svc: Svc, brokerageId: string, transactionIds: string[], agentIds: ReadonlySet<string>): Promise<{ ok: true; inReach: Set<string> } | Fail> {
+  const inReach = new Set<string>()
+  for (let i = 0; i < transactionIds.length; i += 200) {
+    const { data, error } = await svc.from("transactions").select("id, agent_id, buyer_agent_id, seller_agent_id").eq("brokerage_id", brokerageId).in("id", transactionIds.slice(i, i + 200))
+    if (error) return { ok: false, error: `The deals inside your reach could not be read, so nothing is shown or recorded until they can: ${error.message}` }
+    for (const t of (data ?? []) as Array<{ id: string; agent_id: string | null; buyer_agent_id: string | null; seller_agent_id: string | null }>) {
+      const primary = t.agent_id ?? t.buyer_agent_id ?? t.seller_agent_id ?? null
+      if (primary && agentIds.has(primary)) inReach.add(t.id)
+    }
+  }
+  return { ok: true, inReach }
+}
+
+/**
  * Scoped by the SESSION's role (spread from the existing rosters — the caller passes isBrokerageFinanceAdmin's verdict and the
  * teams.team_lead_id fact): finance admin = the brokerage's own accounting; team lead = their team's obligations and payments;
  * agent = their own lines. Another tenant reads nothing (every read is pinned to the session's brokerage).
+ * WAVE 159 (159A1): `financeAgentIds` — the agents a NARROWER finance seat reaches (null/absent = tenant-wide). The finance view then
+ * holds only on the deals financeDealsInReach admits; on any other deal the seat is judged by its own facts (own lines, a led team).
  */
 export async function settlementViewFor(
   svc: Svc,
   actor: SettlementWriteActor,
-  args: { today: Ymd; transactionId?: string | null; page?: number; pageSize?: number },
+  args: { today: Ymd; transactionId?: string | null; page?: number; pageSize?: number; financeAgentIds?: ReadonlySet<string> | null },
 ): Promise<{ ok: true; rows: SettlementViewRow[]; total: number; page: number; pageSize: number } | Fail> {
   const pageSize = Math.min(100, Math.max(1, Math.floor(args.pageSize ?? 25)))
   const page = Math.max(0, Math.floor(args.page ?? 0))
   let txIds: string[] = []
   // NO SILENT CAP: every matching line is read, in pages of 1000 rows, so the total is the real count of closings.
   const CHUNK = 1000
-  const collect = async (build: () => any): Promise<string | null> => {
+  const collect = async (build: () => any, into: string[]): Promise<string | null> => {
     for (let from = 0; ; from += CHUNK) {
       const { data, error } = await build().range(from, from + CHUNK - 1)
       if (error) return `settlement_view_read_refused: ${error.message}`
       const got = (data ?? []) as Array<{ transaction_id: string | null }>
-      for (const r of got) if (r.transaction_id && !txIds.includes(r.transaction_id)) txIds.push(r.transaction_id)
+      for (const r of got) if (r.transaction_id && !into.includes(r.transaction_id)) into.push(r.transaction_id)
       if (got.length < CHUNK) return null
     }
+  }
+  // The deals with lines this seat may see — as the finance seat (every deal of the tenant) or by its own facts (own lines, the
+  // lines of the teams it leads and of their members).
+  const enumerate = async (asFinance: boolean, into: string[]): Promise<string | null> => {
+    const ors = [...actor.ledTeamIds.map((t) => `team_id.eq.${t}`), ...(actor.agentId ? [`agent_id.eq.${actor.agentId}`] : [])]
+    if (!asFinance && ors.length === 0) return null
+    const err = await collect(() => {
+      const q = svc.from("commission_distributions").select("transaction_id").eq("brokerage_id", actor.brokerageId)
+      return asFinance ? q.order("transaction_id") : q.or(ors.join(",")).order("transaction_id")
+    }, into)
+    if (err) return err
+    if (actor.ledTeamIds.length && !asFinance) {
+      // A team-paid member's own line carries no team_id — reach it through the team's members.
+      const { data: members, error: mErr } = await svc.from("agents").select("id").eq("brokerage_id", actor.brokerageId).in("team_id", [...actor.ledTeamIds])
+      if (mErr) return `team_members_read_refused: ${mErr.message}`
+      const ids = ((members ?? []) as Array<{ id: string }>).map((m) => m.id)
+      if (ids.length) {
+        const e2 = await collect(() => svc.from("commission_distributions").select("transaction_id").eq("brokerage_id", actor.brokerageId).in("agent_id", ids).order("transaction_id"), into)
+        if (e2) return e2
+      }
+    }
+    return null
   }
   if (args.transactionId) txIds = [args.transactionId]
   else {
     if (!actor.financeAdmin && actor.ledTeamIds.length === 0 && !actor.agentId) return { ok: true, rows: [], total: 0, page, pageSize }
-    const ors = [...actor.ledTeamIds.map((t) => `team_id.eq.${t}`), ...(actor.agentId ? [`agent_id.eq.${actor.agentId}`] : [])]
-    const err = await collect(() => {
-      const q = svc.from("commission_distributions").select("transaction_id").eq("brokerage_id", actor.brokerageId)
-      return actor.financeAdmin ? q.order("transaction_id") : q.or(ors.join(",")).order("transaction_id")
-    })
+    const err = await enumerate(actor.financeAdmin, txIds)
     if (err) return { ok: false, error: err }
-    if (actor.ledTeamIds.length && !actor.financeAdmin) {
-      // A team-paid member's own line carries no team_id — reach it through the team's members.
-      const { data: members, error: mErr } = await svc.from("agents").select("id").eq("brokerage_id", actor.brokerageId).in("team_id", [...actor.ledTeamIds])
-      if (mErr) return { ok: false, error: `team_members_read_refused: ${mErr.message}` }
-      const ids = ((members ?? []) as Array<{ id: string }>).map((m) => m.id)
-      if (ids.length) {
-        const e2 = await collect(() => svc.from("commission_distributions").select("transaction_id").eq("brokerage_id", actor.brokerageId).in("agent_id", ids).order("transaction_id"))
-        if (e2) return { ok: false, error: e2 }
-      }
-    }
     txIds.sort()
+  }
+  // WAVE 159 (159A1): a narrower finance seat keeps the brokerage's view only on the deals its reach covers.
+  let financeTx: Set<string> | null = null
+  if (actor.financeAdmin && args.financeAgentIds) {
+    const r = await financeDealsInReach(svc, actor.brokerageId, txIds, args.financeAgentIds)
+    if (!r.ok) return r
+    financeTx = r.inReach
+    if (!args.transactionId) {
+      const own: string[] = []
+      const e3 = await enumerate(false, own)
+      if (e3) return { ok: false, error: e3 }
+      txIds = txIds.filter((t) => financeTx!.has(t) || own.includes(t))
+    }
   }
   const total = txIds.length
   const rows: SettlementViewRow[] = []
   const cache = new Map<string, string>()
   for (const txId of txIds.slice(page * pageSize, page * pageSize + pageSize)) {
+    const fin = actor.financeAdmin && (!financeTx || financeTx.has(txId))
     const s = await loadSettlementGraph(svc, { brokerageId: actor.brokerageId, transactionId: txId, today: args.today })
     if (!s.ok) return s
     if (!s.transactionFound) continue
     let teamMembers = new Set<string>()
-    if (actor.ledTeamIds.length && !actor.financeAdmin) {
+    if (actor.ledTeamIds.length && !fin) {
       const { data: m, error } = await svc.from("agents").select("id").eq("brokerage_id", actor.brokerageId).in("team_id", [...actor.ledTeamIds])
       if (error) return { ok: false, error: `team_members_read_refused: ${error.message}` }
       teamMembers = new Set(((m ?? []) as Array<{ id: string }>).map((x) => x.id))
     }
-    const seesObligation = (o: ObligationState) => actor.financeAdmin
+    const seesObligation = (o: ObligationState) => fin
       || (o.payee.type === "agent" && o.payee.id === actor.agentId)
       || (actor.ledTeamIds.length > 0 && ((o.payee.type === "team" && actor.ledTeamIds.includes(String(o.payee.id))) || (o.routeTeamId && actor.ledTeamIds.includes(o.routeTeamId)) || (o.payee.type === "agent" && teamMembers.has(String(o.payee.id)))))
     const obligations = s.obligations.filter(seesObligation)
     const visibleKeys = new Set(obligations.map((o) => o.key))
-    const edges = s.edges.filter((e) => actor.financeAdmin
+    const edges = s.edges.filter((e) => fin
       ? true
       : e.leg !== "settlement_to_brokerage" && e.obligationKeys.length > 0 && e.obligationKeys.every((k) => visibleKeys.has(k)))
     if (obligations.length === 0 && edges.length === 0) continue
@@ -732,13 +778,13 @@ export async function settlementViewFor(
       edges: edges.map((e) => ({
         key: e.key, leg: e.leg, payer: label(e.payer), payee: label(e.payee), amountCents: e.amountCents, paidCents: e.paidCents, outstandingCents: e.outstandingCents, heldCents: e.heldCents, payableCents: e.payableCents, status: e.status,
         // Nothing to record while all that is left on the line is held for the finance review (the door refuses it; the button would only lead there).
-        viewerMayRecord: e.leg !== "settlement_to_brokerage" && e.status !== "paid" && e.payableCents > 0 && (e.payer.type === "brokerage" ? actor.financeAdmin : !!e.payer.id && actor.ledTeamIds.includes(e.payer.id)),
+        viewerMayRecord: e.leg !== "settlement_to_brokerage" && e.status !== "paid" && e.payableCents > 0 && (e.payer.type === "brokerage" ? fin : !!e.payer.id && actor.ledTeamIds.includes(e.payer.id)),
       })),
       payments: s.payments.filter((p) => edges.some((e) => e.key === p.edge_key)).map((p) => {
         const r = p as SettlementPaymentRow & { method?: string | null; paid_on?: string | null; verification_status?: string | null }
         return { id: r.id, edgeKey: r.edge_key, amountCents: Number(r.amount_cents), entryType: r.entry_type, method: r.method ?? null, paidOn: r.paid_on ?? null, reference: r.reference ?? null, verificationStatus: r.verification_status ?? null, reversed: s.payments.some((x) => x.reverses_payment_id === r.id) }
       }),
-      findings: actor.financeAdmin ? [...s.findings, TAX_RESPONSIBILITY_NOTICE] : [TAX_RESPONSIBILITY_NOTICE],
+      findings: fin ? [...s.findings, TAX_RESPONSIBILITY_NOTICE] : [TAX_RESPONSIBILITY_NOTICE],
     })
   }
   return { ok: true, rows, total, page, pageSize }

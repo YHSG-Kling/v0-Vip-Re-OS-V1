@@ -67,6 +67,23 @@ async function requireAgentInBrokerage(): Promise<
   }
 }
 
+/** WAVE 159 (lane 159A1 — reach audit §7.2, rows 37–42): THE AGREEMENT'S AGENT, JUDGED BY THE ONE REACH RULE. The seat roster
+ *  above admits every agent, team lead and office broker of the tenant, and the doors below then pinned only the tenant: any of
+ *  them drafted an agreement in a colleague's name, sent it for signature, recorded it signed and read its commission terms by
+ *  id — an office broker another office's, a team lead another team's. The agreement's own agent always passes; anyone else is
+ *  asked lib/auth/agent-work-oversight.ts assertOverseesAgentWork with the agreement's agents.id (an id that does not resolve
+ *  inside the session tenant refuses every seat). Every read's error is read inside it — a blind read refuses (fail closed). */
+async function bbaAgentReach(
+  svc: ReturnType<typeof createServiceClient>,
+  auth: { userId: string; brokerageId: string; userType: string; agentId: string | null },
+  agentId: string | null,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (agentId && auth.agentId && agentId === auth.agentId) return { ok: true }
+  const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+  const r = await assertOverseesAgentWork(svc, { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType }, { agentId }, "buyer's agreement")
+  return r.ok ? { ok: true } : { ok: false, error: r.error }
+}
+
 /** WAVE 155 (lane 155R12): the session receipt helper answers `{ success, error }` only when it REFUSED the claim (the run never
  *  started) — mapped onto this module's `{ ok: false, error }` so every caller still reads one shape. */
 function bbaReceipt<T extends { ok: boolean }>(r: T | { success: boolean; error?: string }): T | { ok: false; error: string } {
@@ -119,6 +136,10 @@ export async function createBBADraftAction(input: CreateBBAInput): Promise<
   }
 
   const svc = createServiceClient()
+
+  // WAVE 159 (159A1, row 37): drafting in ANOTHER agent's name is that agent's legal paper — the reach rule decides, before any read.
+  const reach = await bbaAgentReach(svc, auth, agentId)
+  if (!reach.ok) return reach
 
   // Verify buyer belongs to caller's brokerage
   const { data: buyer } = await svc
@@ -272,6 +293,9 @@ export async function dispatchBBAToSigningProviderAction(
     .maybeSingle()
   if (!bba) return { ok: false, error: "Agreement not found" }
   if (bba.brokerage_id !== auth.brokerageId) return { ok: false, error: "Forbidden — different brokerage" }
+  // WAVE 159 (159A1, row 38): sending a colleague's agreement to their buyer is decided by the reach rule BEFORE any provider call.
+  const reach = await bbaAgentReach(svc, auth, (bba.agent_id as string | null) ?? null)
+  if (!reach.ok) return reach
   if (bba.status !== "draft") {
     return { ok: false, error: `Cannot dispatch — status is ${bba.status}` }
   }
@@ -335,6 +359,7 @@ export async function dispatchBBAToSigningProviderAction(
       signature_request_id: txReq.externalTransactionId,
     })
     .eq("id", agreementId)
+    .eq("brokerage_id", auth.brokerageId)
   if (bbaPendingErr) console.error(`[buyer-broker-agreements] envelope dispatched but the agreement was not marked pending_signature: ${bbaPendingErr.message}`)
 
   revalidatePath(`/crm/contacts/${bba.buyer_contact_id}`)
@@ -360,11 +385,14 @@ export async function recordSignedBBAAction(params: {
   const svc = createServiceClient()
   const { data: agreement } = await svc
     .from("buyer_broker_agreements")
-    .select("id, status, brokerage_id, effective_date, expiration_date")
+    .select("id, status, brokerage_id, agent_id, effective_date, expiration_date")
     .eq("id", params.agreementId)
     .maybeSingle()
   if (!agreement) return { ok: false, error: "Agreement not found" }
   if (agreement.brokerage_id !== auth.brokerageId) return { ok: false, error: "Forbidden — different brokerage" }
+  // WAVE 159 (159A1, row 39): recording a colleague's agreement EXECUTED is the reach rule's call, decided before the receipt.
+  const reach = await bbaAgentReach(svc, auth, (agreement.agent_id as string | null) ?? null)
+  if (!reach.ok) return reach
   if (agreement.status === "active") return { ok: false, error: "Already active — supersede instead" }
   if (agreement.status === "cancelled" || agreement.status === "expired") {
     return { ok: false, error: `Cannot sign a ${agreement.status} agreement` }
@@ -374,7 +402,9 @@ export async function recordSignedBBAAction(params: {
   const ninetyD = new Date(Date.now() + 90 * 24 * 3600 * 1000).toISOString().slice(0, 10)
 
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger"); return bbaReceipt(await ledgerSessionAction({ brokerageId: auth.brokerageId, action: "transaction.buyer_agreement.record_signature", actor: { type: "user", userId: auth.userId, agentId: auth.agentId }, subject: { type: "buyer_broker_agreement", id: params.agreementId }, riskClass: "LEGAL", reasonCode: "HUMAN_REQUESTED", detail: { signed_method: params.signedMethod, from_status: agreement.status, signed_document_attached: !!params.signedDocumentUrl } }, async (): Promise<{ ok: true } | { ok: false; error: string }> => {
-  const { error } = await svc
+  // WAVE 159 (159A1): pinned to the session tenant and to the status read above, and COUNTED (CLAUDE.md §3) — an update that
+  // matched nothing (the agreement moved on between the read and the write) resolves like one that worked.
+  const { data: signedRows, error } = await svc
     .from("buyer_broker_agreements")
     .update({
       status:               "active",
@@ -385,7 +415,11 @@ export async function recordSignedBBAAction(params: {
       expiration_date:      params.expirationDate ?? agreement.expiration_date ?? ninetyD,
     })
     .eq("id", params.agreementId)
+    .eq("brokerage_id", auth.brokerageId)
+    .eq("status", agreement.status)
+    .select("id")
   if (error) return { ok: false, error: error.message }
+  if ((signedRows ?? []).length === 0) return { ok: false, error: "The agreement changed before the signature could be recorded — nothing was recorded. Reload it and try again." }
   await reactToExecutedBBA(auth.brokerageId, params.agreementId)
   return { ok: true }
   }))
@@ -499,6 +533,15 @@ export async function listAgentBBAsAction(): Promise<
     .limit(100)
 
   if (auth.agentId) q = q.eq("agent_id", auth.agentId)
+  else {
+    // WAVE 159 (159A1, row 41): a seat with no agents row (an office broker, an admin, a team lead who does not sell) listed the
+    // WHOLE tenant's agreements and their commission terms. It now lists the agreements of the agents its reach covers — the
+    // list form of the same rule (resolveAgentWorkListScope), applied by its one spelling. A blind read refuses the list.
+    const { resolveAgentWorkListScope, applyAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+    const ls = await resolveAgentWorkListScope(svc, { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType })
+    if (!ls.ok) return { ok: false, error: ls.error }
+    q = applyAgentWorkListScope(q, ls.scope, { agent: "agent_id" })
+  }
 
   const { data, error } = await q
   if (error) return { ok: false, error: error.message }
@@ -520,5 +563,13 @@ export async function getBBAForBuyerAction(buyerContactId: string): Promise<
     .eq("brokerage_id", auth.brokerageId)
     .order("created_at", { ascending: false })
   if (error) return { ok: false, error: error.message }
-  return { ok: true, agreements: data ?? [] }
+  // WAVE 159 (159A1, row 42): every agreement on the buyer — any agent's, with its commission terms — went to any seat of the
+  // tenant that named the contact. Only the agreements whose agent the caller reaches are returned (own always; the list form
+  // of the one rule for the rest). A blind read refuses.
+  const rows = (data ?? []) as Array<{ agent_id?: string | null }>
+  if (rows.every((r) => !!auth.agentId && r.agent_id === auth.agentId)) return { ok: true, agreements: rows }
+  const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+  const ls = await resolveAgentWorkListScope(svc, { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType })
+  if (!ls.ok) return { ok: false, error: ls.error }
+  return { ok: true, agreements: rows.filter((r) => (!!auth.agentId && r.agent_id === auth.agentId) || agentWorkInListScope(ls.scope, { brokerageId: auth.brokerageId, agentId: r.agent_id ?? null })) }
 }

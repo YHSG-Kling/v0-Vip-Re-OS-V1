@@ -158,7 +158,18 @@ export async function decideBuyerAgreementCancelAuthority(
     if (!l.ok) return { ok: false, error: `Could not confirm your team: ${l.error}` }
     leads = l.leads
   }
-  return buyerAgreementCancelDecision({ sameTenantRowFound: !!row, isAgreementAgent, userType: p.userType, leadsAgreementAgentsTeam: leads }, oversight)
+  const decision = buyerAgreementCancelDecision({ sameTenantRowFound: !!row, isAgreementAgent, userType: p.userType, leadsAgreementAgentsTeam: leads }, oversight)
+  // WAVE 159 (lane 159A1, row 40 — owner, 2026-12-03: "owners should be tenant wide and brokers should be per location"):
+  // "brokerage oversight" was a user type, not a reach — an office broker cancelled another office's client contract. The
+  // oversight seat is now also asked the one reach rule (lib/auth/agent-work-oversight.ts) on the agreement's agent: a tenant
+  // owner, or a tenant with fewer than two active offices, stays tenant-wide; an office broker reaches their offices. A blind
+  // read refuses (fail closed). The agreement's own agent and the lead of their team are unchanged.
+  if (decision.ok && decision.basis === "brokerage_oversight") {
+    const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+    const reach = await assertOverseesAgentWork(svc, { userId: p.userId, brokerageId: p.brokerageId, userType: p.userType }, { agentId: agreementAgent }, "buyer's agreement")
+    if (!reach.ok) return { ok: false, error: reach.error }
+  }
+  return decision
 }
 
 // ═══ THE BUYER (A PARTY) ASKS TO CANCEL — A REQUEST, NOT A ONE-CLICK VOID (wave 157, 157R.1 — D10 round 2) ═══════════════
