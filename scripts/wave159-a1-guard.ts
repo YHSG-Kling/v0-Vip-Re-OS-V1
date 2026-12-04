@@ -775,6 +775,21 @@ async function main() {
     const fO = await quiet(() => CF.amendClientAgreementFee(G.__A1.db(), actor(OWN), { supersedesFeeId: FE2, amendmentDocumentId: id("e", 35), entry: { receiver: "brokerage", value: 400, valueType: "flat" } }))
     check("T48 POSITIVE — the office-1 broker decides office 1's concession and the owner office 2's (both approved); the owner passes the reach on office 2's fee",
       d1?.ok === true && dO?.ok === true && passedReach(fO), { d1, dO, fO })
+    // verify and enter (staff) on the same office-2 buyer agreement
+    const BBA2 = id("e", 34)
+    const bba = () => seed("buyer_broker_agreements", [{ id: BBA2, brokerage_id: BA, agent_id: AGA2, status: "active", signed_at: "2026-01-10T00:00:00.000Z" }])
+    const entry = { buyerBrokerAgreementId: BBA2, listingAgreementId: null, kind: "admin_fee", receiver: "brokerage", value: 395, valueType: "flat", payableAtClosing: true, includedInCommission: false, effectiveDate: "2026-01-10" }
+    fresh(); rows(); bba(); const m2 = mark()
+    const v2 = await quiet(() => CF.verifyClientAgreementFee(G.__A1.db(), actor(BRK1), { feeId: FE2, brokeragePolicyPermits: true, brokeragePolicyRef: "Policy 4.2" }))
+    const n2 = await quiet(() => CF.enterClientAgreementFee(G.__A1.db(), actor(BRK1), entry))
+    check("T48b NEGATIVE (RED AT BASE) — the office-1 broker verifying, and entering, a fee on an office-2 agent's buyer agreement: refused in words, ZERO fee writes",
+      reachRefused(v2) && reachRefused(n2) && touched(m2, "client_agreement_fees") === 0, { v2, n2 })
+    fresh(); rows(); bba()
+    const vO = await quiet(() => CF.verifyClientAgreementFee(G.__A1.db(), actor(OWN), { feeId: FE2, brokeragePolicyPermits: true, brokeragePolicyRef: "Policy 4.2" }))
+    const nA = await quiet(() => CF.enterClientAgreementFee(G.__A1.db(), actor(AG2), entry))
+    const nO = await quiet(() => CF.enterClientAgreementFee(G.__A1.db(), actor(OWN), entry))
+    check("T48b POSITIVE — the owner passes the reach to verify and to enter; the agreement's own agent enters their own fee (no reach asked of them)",
+      passedReach(vO) && passedReach(nA) && passedReach(nO), { vO, nA, nO })
   }
 
   section("§10 · T49 — a commission term change: decided, and queued, only for a deal inside the seat's reach")
@@ -794,6 +809,19 @@ async function main() {
     const xO = await quiet(() => TC.decideCommissionTermChange(G.__A1.db(), actor(OWN), { adjustmentId: TC2, decision: "denied", note }))
     check("T49 POSITIVE — the office-1 broker's queue holds office 1's change and the owner's holds both; the office-1 broker passes the reach on office 1's, the owner on office 2's",
       sameSet((qB?.records ?? []).map((r: any) => r.id), [TC1]) && sameSet((qO?.records ?? []).map((r: any) => r.id), [TC1, TC2]) && passedReach(x1) && passedReach(xO), { qO: qO?.records?.map((r: any) => r.id) ?? qO, x1, xO })
+    // the change screen and the submission (a finance seat applies directly — so the reach is asked before either)
+    const req = (tx: string) => ({ transactionId: tx, valueType: "percent", value: 2.5, reason: "The seller asked for a reduction in writing.", effectiveDate: "2026-03-01", idempotencyKey: `w159-a1-term-change-${tx.slice(-2)}` })
+    fresh(); const m3 = mark()
+    const l2 = await quiet(() => TC.loadCommissionTermsForChange(G.__A1.db(), actor(BRK1), { transactionId: DA2 }))
+    const r2 = await quiet(() => TC.requestCommissionTermChange(G.__A1.db(), actor(BRK1), req(DA2)))
+    check("T49b NEGATIVE (RED AT BASE) — the office-1 broker opening, and submitting, a commission change on an office-2 deal: refused in words, ZERO adjustment / deal writes",
+      reachRefused(l2) && reachRefused(r2) && touched(m3, "commission_adjustments") === 0 && touched(m3, "transactions") === 0, { l2, r2 })
+    fresh()
+    const l1 = await quiet(() => TC.loadCommissionTermsForChange(G.__A1.db(), actor(BRK1), { transactionId: DA1 }))
+    const lO = await quiet(() => TC.loadCommissionTermsForChange(G.__A1.db(), actor(OWN), { transactionId: DA2 }))
+    const rO = await quiet(() => TC.requestCommissionTermChange(G.__A1.db(), actor(OWN), req(DA2)))
+    check("T49b POSITIVE — the office-1 broker opens office 1's deal and the owner office 2's; the owner passes the reach on submitting office 2's change",
+      passedReach(l1) && passedReach(lO) && passedReach(rO), { l1, lO, rO })
   }
 
   {
