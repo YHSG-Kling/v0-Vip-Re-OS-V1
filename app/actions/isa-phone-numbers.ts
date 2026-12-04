@@ -32,20 +32,64 @@ import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { revalidatePath } from "next/cache"
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
+import { resolveAgentWorkListScope, agentWorkInListScope, type AgentWorkListScope } from "@/lib/auth/agent-work-oversight"
 
 async function requireBrokerageAdmin(): Promise<
-  | { ok: true; userId: string; brokerageId: string }
+  | { ok: true; userId: string; brokerageId: string; userType: string }
   | { ok: false; error: string }
 > {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return { ok: false, error: "Unauthorized" }
-  const { data: u } = await supabase
+  const { data: u, error: uErr } = await supabase
     .from("users").select("brokerage_id, user_type").eq("id", user.id).maybeSingle()
+  // A refused seat read is not "no brokerage" (CLAUDE.md §3) — refuse and say so.
+  if (uErr) return { ok: false, error: "Your seat could not be read right now." }
   if (!u?.brokerage_id) return { ok: false, error: "Unauthorized" }
   const isAdmin = isAdminOrBroker({ user_type: u.user_type ?? "" })
   if (!isAdmin) return { ok: false, error: "Forbidden: brokerage admin only" }
-  return { ok: true, userId: user.id, brokerageId: u.brokerage_id }
+  return { ok: true, userId: user.id, brokerageId: u.brokerage_id, userType: u.user_type ?? "" }
+}
+
+/**
+ * WAVE 159 (lane 159A3, audit rows listIsaPhoneNumbers:74 / createIsaPhoneNumber:91 / toggleIsaPhoneNumber:164 /
+ * deleteIsaPhoneNumber:191). The roster title (isAdminOrBroker — team_lead included) let a team lead or an office broker list,
+ * register, switch off and delete EVERY number in the tenant — another team's line, another office's agent's line, the
+ * brokerage's own main line (the inbound funnel). Each number is now judged by WHO it belongs to, through the ONE reach rule's
+ * list scope (lib/auth/agent-work-oversight.ts resolveAgentWorkListScope + agentWorkInListScope): an agent's line by its agent
+ * (agent_user_id), a team's line by its team, and a brokerage line only by a tenant-wide seat. A write also needs the scope to
+ * be a writing one (the compliance officer's tenant-wide oversight is read-only). An unreadable scope refuses (fail closed).
+ * Not exported — every export of a "use server" file is a public endpoint.
+ */
+async function phoneNumberScope(
+  supabase: ReturnType<typeof createServiceClient>,
+  auth: { userId: string; brokerageId: string; userType: string },
+): Promise<{ ok: true; scope: AgentWorkListScope } | { ok: false; error: string }> {
+  const res = await resolveAgentWorkListScope(supabase as never, { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType })
+  if (!res.ok) return { ok: false, error: res.error }
+  return { ok: true, scope: res.scope }
+}
+
+function numberInScope(scope: AgentWorkListScope, row: { brokerage_id?: string | null; team_id?: string | null; agent_user_id?: string | null }): boolean {
+  return agentWorkInListScope(scope, { brokerageId: row.brokerage_id ?? null, userId: row.agent_user_id ?? null, teamId: row.team_id ?? null })
+}
+
+/** The number, in the session tenant, within the caller's WRITING reach — or the refusal to say. */
+async function numberInWriteReach(
+  supabase: ReturnType<typeof createServiceClient>,
+  auth: { userId: string; brokerageId: string; userType: string },
+  id: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const sc = await phoneNumberScope(supabase, auth)
+  if (!sc.ok) return sc
+  if (!sc.scope.canWrite) return { ok: false, error: "Your oversight of this workspace's phone lines is read-only." }
+  const { data: row, error } = await supabase.from("tenant_phone_numbers").select("id, brokerage_id, team_id, agent_user_id").eq("id", id).eq("brokerage_id", auth.brokerageId).maybeSingle()
+  if (error) return { ok: false, error: "The phone number could not be read, so nothing was changed." }
+  if (!row) return { ok: false, error: "Phone number not found in your workspace" }
+  if (!numberInScope(sc.scope, row as { brokerage_id: string | null; team_id: string | null; agent_user_id: string | null })) {
+    return { ok: false, error: "That line belongs to a team, an office or an agent outside your oversight." }
+  }
+  return { ok: true }
 }
 
 /** The two sources this OS actually produces — matches the live CHECK. */
@@ -78,6 +122,8 @@ export async function listIsaPhoneNumbers(
   if (!auth.ok) return []
 
   const supabase = createServiceClient()
+  const sc = await phoneNumberScope(supabase, auth)
+  if (!sc.ok) return []
   const { data, error } = await supabase
     .from("tenant_phone_numbers")
     .select("*")
@@ -85,7 +131,8 @@ export async function listIsaPhoneNumbers(
     .order("created_at", { ascending: false })
 
   if (error || !data) return []
-  return data as PhoneNumberRow[]
+  // Only the lines within the caller's reach (phoneNumberScope above): a team lead sees their teams' and their agents' lines.
+  return (data as PhoneNumberRow[]).filter((row) => numberInScope(sc.scope, row))
 }
 
 export async function createIsaPhoneNumber(params: {
@@ -106,19 +153,32 @@ export async function createIsaPhoneNumber(params: {
 
   const supabase = createServiceClient()
 
-  // If team/agent scope, verify those belong to caller's brokerage
+  // If team/agent scope, verify those belong to caller's brokerage (errors read: a refused read is not "not yours")
   if (params.teamId) {
-    const { data: team } = await supabase
+    const { data: team, error: teamErr } = await supabase
       .from("teams").select("brokerage_id").eq("id", params.teamId).maybeSingle()
+    if (teamErr) return { success: false, error: "The team could not be read, so the number was not registered." }
     if (!team || team.brokerage_id !== auth.brokerageId) {
       return { success: false, error: "Forbidden: team not in your brokerage" }
     }
   }
   if (params.agentUserId) {
-    const { data: agentUser } = await supabase
+    const { data: agentUser, error: agentErr } = await supabase
       .from("users").select("brokerage_id").eq("id", params.agentUserId).maybeSingle()
+    if (agentErr) return { success: false, error: "The agent could not be read, so the number was not registered." }
     if (!agentUser || agentUser.brokerage_id !== auth.brokerageId) {
       return { success: false, error: "Forbidden: agent not in your brokerage" }
+    }
+  }
+  // The line's owner must be within the caller's WRITING reach (phoneNumberScope above) — a brokerage line (no team, no agent)
+  // only for a tenant-wide seat. Before the receipt and the insert.
+  {
+    const sc = await phoneNumberScope(supabase, auth)
+    if (!sc.ok) return { success: false, error: sc.error }
+    if (!sc.scope.canWrite) return { success: false, error: "Your oversight of this workspace's phone lines is read-only." }
+    const target = { brokerage_id: auth.brokerageId, team_id: params.teamId ?? null, agent_user_id: params.agentUserId ?? null }
+    if (!numberInScope(sc.scope, target)) {
+      return { success: false, error: "You can register lines only for the teams, offices and agents you oversee — a brokerage-wide line needs a tenant-wide admin." }
     }
   }
   // The SID is an OPAQUE TWILIO identifier, not a row in our tables, so there
@@ -170,6 +230,8 @@ export async function toggleIsaPhoneNumber(params: {
   if (!auth.ok) return { success: false, error: auth.error }
 
   const supabase = createServiceClient()
+  const reach = await numberInWriteReach(supabase, auth, params.id)
+  if (!reach.ok) return { success: false, error: reach.error }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   return ledgerSessionAction({ brokerageId: auth.brokerageId, action: "voice.phone_number.toggle", actor: { type: "user", userId: auth.userId }, subject: { type: "tenant_phone_number", id: params.id }, riskClass: "COMMUNICATION", reasonCode: "HUMAN_REQUESTED", detail: { is_active: params.active } }, async () => {
   // WAVE 155 (lane 155S3 — CLAUDE.md §3): COUNTED. A zero-match update (wrong id, another tenant's number) used to report
@@ -196,6 +258,8 @@ export async function deleteIsaPhoneNumber(params: {
   if (!auth.ok) return { success: false, error: auth.error }
 
   const supabase = createServiceClient()
+  const reach = await numberInWriteReach(supabase, auth, params.id)
+  if (!reach.ok) return { success: false, error: reach.error }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   return ledgerSessionAction({ brokerageId: auth.brokerageId, action: "voice.phone_number.delete", actor: { type: "user", userId: auth.userId }, subject: { type: "tenant_phone_number", id: params.id }, riskClass: "COMMUNICATION", reasonCode: "HUMAN_REQUESTED", detail: {} }, async () => {
   // WAVE 155 (lane 155S3 — CLAUDE.md §3): COUNTED. A DELETE that matches nothing resolves like one that worked. Zero rows is a

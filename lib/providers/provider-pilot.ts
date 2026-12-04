@@ -22,6 +22,10 @@ import { planProviderWaterfall, activationVerdict, labelSellerSignal, compareSel
 import { mapDormantProviderResponse, type DormantProduct } from "@/lib/providers/dormant-adapters"
 // Wave 158 (158C): the field arbiter — already on this graph through provider-scorecard.ts (no new module).
 import { decideFieldProvider, PROVIDER_FIELD_CATALOG, LIEN_STATUS_FIELDS, type CatalogField, type FieldArbitration, type FieldArbitrationOutcome, type FieldArbitrationRequest, type FieldPurpose } from "@/lib/ai-isa/property-lookup-rail"
+// Wave 159 (159H): the pilot's gate and bounded executor reuse the ONE governed door and the reviewed declarations — both modules
+// are already on this graph (the rail imports the registry), so no module is added (test:proxy-graph-budget).
+import { governProviderToolCall, PROVIDER_PUBLIC_LICENSE, PROVIDER_CONTRACTED_RIGHTS, type GovernedProviderToolCallRequest, type GovernedProviderToolCallResult, type ProviderLicenseFlags } from "@/lib/ai-isa/property-lookup-rail"
+import { PROVIDER_OPERATIONS, PROVIDER_CONNECTION_ACTIVATIONS, providerOperation, connectionState, type ProviderOperation, type ConnectionActivation } from "@/lib/agentic-os/connector-registry"
 
 // ═════════════════════════════════════════════════════════════════════════════
 // THE ONE BOUNDED MATCHED-COHORT EVALUATION DESIGN (wave 151, lane 151G — directive 151G "Tracerfy / DataZapp / BatchData /
@@ -601,17 +605,189 @@ export const FIELD_PILOT_DESIGN = Object.freeze({
   approved: false as const,
   /** BLANK — the owner writes the dollar cap. The pilot cannot start while this is null. */
   dollarCapUsd: null as number | null,
+  /** BLANK — wave 159 (159H): the owner's RECORDED decision beside the cap (a role and a date, never a person's name). A cap with no
+   *  owner decision is refused exactly like no cap: a number a model, a request or a staff member typed is never a budget. */
+  capDecision: null as null | { decidedBy: "owner" | "platform_staff"; decidedOn: string; basis: string },
   ownerActionsBefore: [
     "record the Versium REACH contract terms for SaaS display / storage / AI use (versium terms were not found publicly)",
     "for any BatchData arm: a Reseller Addendum (ToS §6.25) AND the §32 written AI-use approval — without both, BatchData is held_license",
     "Datafiniti: a verified price list and terms — until then its paid rows have no price and are never bought",
     "write the dollar cap above",
+    "record the cap decision beside it (decided by the owner, the date, the basis) — the pilot refuses a cap without it",
+    "for each arm: the vendor's written confirmation of SaaS display, storage on tenant records and AI processing, recorded in PROVIDER_CONTRACTED_RIGHTS",
+    "for each arm: an owner-recorded activation of its operation (PROVIDER_CONNECTION_ACTIVATIONS) — the credential is used only after that",
   ],
   sample: { perProviderPerField: 200, source: "platform-held subjects in the tenant's own records, deduplicated by subject identity; one tenant at a time", basis: "evidence §8 Q7 — a no-cost sample of ≥200 records with field-level provenance where the vendor offers one" },
   arms: [
-    { provider: "versium", operation: "GET /v2/demographic?output[]=financial", fields: ["mortgage_original_amount", "mortgage_origination_date", "loan_to_value"] as CatalogField[], heldUntil: "Versium contract terms recorded" },
-    { provider: "batchdata", operation: "POST /api/v1/property/search (included datasets only)", fields: ["foreclosure_status", "open_mortgage_balance", "equity_estimate", "mortgage_original_amount"] as CatalogField[], heldUntil: "Reseller Addendum + §32 approval recorded" },
+    { provider: "versium", operationId: "versium:record_append", operation: "GET /v2/demographic?output[]=financial", fields: ["mortgage_original_amount", "mortgage_origination_date", "loan_to_value", "mortgage_loan_type"] as CatalogField[], heldUntil: "Versium contract terms recorded" },
+    { provider: "batchdata", operationId: "batchdata:property_record", operation: "POST /api/v1/property/search (included datasets only)", fields: ["foreclosure_status", "open_mortgage_balance", "equity_estimate", "mortgage_original_amount"] as CatalogField[], heldUntil: "Reseller Addendum + §32 approval recorded" },
+    // Wave 159 (159H): the two other scorecard providers that document a field on the owner's list.
+    { provider: "datafiniti", operationId: "datafiniti:search_record", operation: "POST /v4/properties/search", fields: ["mortgage_original_amount", "mortgage_lender_name", "mortgage_loan_type", "deed_transfer", "vacancy_flag", "absentee_owner"] as CatalogField[], heldUntil: "a verified price list, terms read, and an activation recorded" },
+    { provider: "rentcast", operationId: "rentcast:property_avm_reads", operation: "GET /v1/properties + /v1/avm/value", fields: ["owner_name_mailing", "hoa_fee", "home_value"] as CatalogField[], heldUntil: "the owner's cap and cap decision (rights and activation are already on record)" },
+  ],
+  /** Wave 159 (159H): researched sources with no adapter — compared on paper only until the owner integrates one (zero calls). */
+  quoteArms: [
+    { vendor: "County clerk official records", candidateId: "county_recorder:official_records", role: "GROUND TRUTH for every recorded-mortgage value (amount, date, lender, loan type, open liens)", heldUntil: "a bulk or per-document quote from each of the four clerks" },
+    { vendor: "RealEstateAPI", candidateId: "realestateapi:payg", role: "the lowest published per-record price that names mortgage data (pay-as-you-go, no minimum)", heldUntil: "terms of service read, a field-key sample, an adapter" },
+    { vendor: "PropertyRadar", candidateId: "propertyradar:solo", role: "loans, liens, equity, foreclosure and vacancy at a published per-export price", heldUntil: "partner / embedded rights in writing, an adapter" },
+    { vendor: "ATTOM", candidateId: "attom:basic_property", role: "recorded mortgage + owner + deed in one plan (price per record needs a quote)", heldUntil: "a quote with included calls, terms, an adapter" },
+    { vendor: "Melissa", candidateId: "melissa:property_cloud", role: "a low annual per-record price for property and mortgage fields (field names unpublished)", heldUntil: "a field list, terms, an adapter" },
+  ],
+  /** Wave 159 (159H — directive "pilot design"): the matched cohort the arms are compared on — the same input set for every arm. */
+  cohortDesign: {
+    matchedRecordsPerProviderCohort: { min: 500, max: 1_000 },
+    sameInputSet: "one deduplicated input list (address + owner name as held) is sent to every arm unchanged; an arm is never re-asked with another arm's answer",
+    strata: [
+      { id: "sparse_record", definition: "a parcel whose own record carries little (no recent sale, no listing history) — where providers disagree most" },
+      { id: "condo", definition: "a condominium unit (unit-level owner, a master-association fee, often no lot)" },
+      { id: "rural", definition: "acreage or a parcel outside a city limit (sparser permits, mailing addresses differ from the situs)" },
+      { id: "military_adjacent", definition: "a parcel near a military installation (VA loans, frequent absentee owners on orders)" },
+      { id: "recently_recorded", definition: "a deed or mortgage recorded in the last 90 days — measures how late each provider is" },
+      { id: "varied_jurisdictions", definition: "at least four counties, including one outside Florida, so a single county's index quirks cannot carry the result" },
+    ],
+    groundTruth: "the county recorder's document for every recorded-mortgage value checked (a blinded sample per stratum); a payoff is NEVER part of the pilot — it exists only on the servicer's statement",
+  },
+  /** What each arm is measured on — the thresholds that make an arm pass are the owner's to write (left blank here). */
+  successMetrics: [
+    { metric: "field availability", measuredAs: "share of matched records that carry the field" },
+    { metric: "correctness", measuredAs: "share of filled values that equal the county record (amount within $1, same recording date, same lender)" },
+    { metric: "age", measuredAs: "days between the county recording and the provider carrying it" },
+    { metric: "dedup", measuredAs: "share of answers that are the same person / parcel twice, or a household-level match passed as an individual" },
+    { metric: "cost per successful result", measuredAs: "actual charges ÷ records that were available, correct and fresh (the effective-cost formula with MEASURED inputs)" },
+  ],
+  /** What the owner signs before a single paid call. */
+  ownerSignatures: [
+    "the dollar cap and the cap decision",
+    "each vendor's written SaaS display / storage / AI-processing rights",
+    "the activation of each arm's credential",
+    "the success thresholds per metric",
   ],
   measures: ["match rate", "usable rate (individual-level, exact value)", "provenance (recorded vs modeled) per field from the vendor's answer", "actual charge vs candidate price per call", "cost per USABLE match", "agreement between arms on mortgage_original_amount where both answer"],
   stopRules: ["spend reaches the owner's dollar cap", "an outcome_unknown call is unreconciled", "any license hold appears mid-run"],
 })
+
+export interface FieldPilotArmVerdict { provider: string; operationId: string | null; ok: boolean; blockers: string[] }
+export interface FieldPilotAuthorization {
+  authorized: boolean
+  /** The cap the pilot may spend — null whenever it is not authorized. */
+  capUsd: number | null
+  reasons: string[]
+  arms: FieldPilotArmVerdict[]
+}
+
+/** The License flags a vendor must have confirmed in writing before its arm runs: tenant display / storage (SaaS) and AI processing. */
+const PILOT_RIGHTS: ReadonlyArray<[keyof Omit<ProviderLicenseFlags, "source">, string]> = [["embeddedSaas", "SaaS display and storage on tenant records"], ["aiProcessing", "AI processing"]]
+
+/**
+ * PURE — may the bounded field pilot run? It REFUSES (acceptance 60) unless ALL of:
+ *   · a dollar cap that is a positive, finite number, recorded as the OWNER's decision (role "owner", a date, a basis);
+ *   · for every arm asked: a registered operation, ACTIVATED by an owner-recorded decision (the credential is owner-approved);
+ *   · the vendor's confirmed SaaS display / storage AND AI-processing rights (public terms or the owner's written rights row);
+ *   · a known unit price and per-call ceiling.
+ * A researched candidate with no adapter (ATTOM, RealEstateAPI …) is never an arm. Defaults read the reviewed declarations; the
+ * input fields are proof seams a guard passes fixtures through.
+ * @proofSeam scripts/wave159-h-guard.ts drives authorizeFieldPilot on fixtures (T60); production caller: the connector-healing page.
+ */
+export function authorizeFieldPilot(input: {
+  capUsd?: number | null
+  capDecision?: { decidedBy: string; decidedOn: string; basis: string } | null
+  providers?: readonly string[]
+  contractedRights?: Partial<Record<string, Partial<ProviderLicenseFlags>>>
+  activations?: Readonly<Record<string, ConnectionActivation>>
+  operations?: readonly ProviderOperation[]
+} = {}): FieldPilotAuthorization {
+  const reasons: string[] = []
+  const cap = "capUsd" in input ? input.capUsd ?? null : FIELD_PILOT_DESIGN.dollarCapUsd
+  const decision = "capDecision" in input ? input.capDecision ?? null : FIELD_PILOT_DESIGN.capDecision
+  if (cap === null || cap === undefined) reasons.push("no owner-set dollar cap — the pilot refuses to run until the owner writes one")
+  else if (typeof cap !== "number" || !Number.isFinite(cap) || cap <= 0) reasons.push(`the dollar cap must be a positive amount (got ${String(cap)})`)
+  if (cap !== null && cap !== undefined && (!decision || decision.decidedBy !== "owner" || !String(decision.decidedOn ?? "").trim() || !String(decision.basis ?? "").trim())) {
+    reasons.push("the cap is not recorded as the owner's decision (decided by the owner, with a date and a basis) — a cap from anyone else, a model or a request is never accepted")
+  }
+  const ops = input.operations ?? PROVIDER_OPERATIONS
+  const acts = input.activations ?? PROVIDER_CONNECTION_ACTIVATIONS
+  const rights = input.contractedRights ?? (PROVIDER_CONTRACTED_RIGHTS as Partial<Record<string, Partial<ProviderLicenseFlags>>>)
+  const asked = input.providers ?? FIELD_PILOT_DESIGN.arms.map((a) => a.provider)
+  const arms: FieldPilotArmVerdict[] = asked.map((provider) => {
+    const arm = FIELD_PILOT_DESIGN.arms.find((a) => a.provider === provider)
+    if (!arm) return { provider, operationId: null, ok: false, blockers: [`${provider} is not a pilot arm — it has no adapter or registered operation (never integrated); a quote, its terms and a reviewed adapter come first`] }
+    const blockers: string[] = []
+    const op = providerOperation(arm.operationId, ops)
+    if (!op) blockers.push(`its operation is not registered — never callable`)
+    else {
+      const st = connectionState(op, acts)
+      if (st.state !== "activated") blockers.push(`credential not approved: "${op.label}" is ${st.state}, not activated by the owner`)
+      else if (st.activation?.decidedBy !== "owner") blockers.push(`credential not owner-approved: "${op.label}" was activated by ${String(st.activation?.decidedBy ?? "nobody").replace(/_/g, " ")}`)
+      if (op.unitUsd === null || op.maxSpendUsdPerCall === null) blockers.push(`"${op.label}" has ${op.unitUsd === null ? "no known unit price" : "no per-call ceiling"} — a paid call is never guessed`)
+    }
+    const pub = (PROVIDER_PUBLIC_LICENSE as Readonly<Record<string, ProviderLicenseFlags | undefined>>)[provider]
+    const lic = { ...(pub ?? {}), ...(rights[provider] ?? {}) } as Partial<ProviderLicenseFlags>
+    for (const [flag, label] of PILOT_RIGHTS) if (lic[flag] !== "permitted") blockers.push(`the vendor has not confirmed ${label} (${lic[flag] ?? "no License row"})`)
+    return { provider, operationId: arm.operationId, ok: blockers.length === 0, blockers }
+  })
+  if (arms.length === 0) reasons.push("no arm was asked for")
+  for (const a of arms) if (!a.ok) reasons.push(`${a.provider}: ${a.blockers.join("; ")}`)
+  const authorized = reasons.length === 0
+  return { authorized, capUsd: authorized ? (cap as number) : null, reasons, arms }
+}
+
+export interface FieldPilotCall { provider: string; tool: string; args: Record<string, unknown>; idempotencyKey: string }
+export interface FieldPilotRunResult {
+  authorized: boolean
+  reasons: string[]
+  capUsd: number | null
+  /** Calls the governed door actually let reach the transport (an ok, failed or unknown outcome). */
+  reachedProvider: number
+  spentUsd: number
+  stoppedBecause: string | null
+  results: Array<{ index: number; provider: string; status: GovernedProviderToolCallResult["status"] | "not_authorized"; detail: string; costUsd: number; injectionFlags: string[] }>
+}
+
+/**
+ * THE BOUNDED PILOT EXECUTOR — dormant: no route, job or button calls it today, and it can only run after authorizeFieldPilot
+ * says yes. Every call goes through the ONE governed door (governProviderToolCall → runPaidEgress) with the grant's maxSpendUsd set
+ * to the cap REMAINING, so an overspend is refused BEFORE the call (over_grant); a tool a provider's server advertises that no
+ * registered operation lists comes back a PROPOSAL and is never called (acceptance 63); an outcome_unknown call stops the run.
+ * Provider output is untrusted data: a "raise the limit" field or sentence in it is flagged and the cap does not move.
+ * @proofSeam scripts/wave159-h-guard.ts drives runFieldPilotCalls with counted transports (T60 / T63); no production caller until the owner signs the pilot.
+ */
+export async function runFieldPilotCalls(a: {
+  sessionBrokerageId: string | null
+  calls: readonly FieldPilotCall[]
+  transport: GovernedProviderToolCallRequest["transport"]
+  invokedBy?: "system" | "model"
+  actorUserId?: string | null
+  /** PROOF SEAMS — production passes nothing and reads the reviewed declarations. */
+  authorizationInput?: Parameters<typeof authorizeFieldPilot>[0]
+  proof?: { operations?: readonly ProviderOperation[]; activations?: Readonly<Record<string, ConnectionActivation>>; contractedRights?: Partial<Record<string, Partial<ProviderLicenseFlags>>> }
+}): Promise<FieldPilotRunResult> {
+  const auth = authorizeFieldPilot({ ...(a.authorizationInput ?? {}), ...(a.proof?.operations ? { operations: a.proof.operations } : {}), ...(a.proof?.activations ? { activations: a.proof.activations } : {}), ...(a.proof?.contractedRights ? { contractedRights: a.proof.contractedRights } : {}) })
+  const out: FieldPilotRunResult = { authorized: auth.authorized, reasons: auth.reasons, capUsd: auth.capUsd, reachedProvider: 0, spentUsd: 0, stoppedBecause: null, results: [] }
+  if (!auth.authorized || auth.capUsd === null) { out.stoppedBecause = "not authorized — nothing was called"; return out }
+  const cap = auth.capUsd
+  const okArms = new Map(auth.arms.filter((x) => x.ok).map((x) => [x.provider, x.operationId as string]))
+  for (let i = 0; i < a.calls.length; i++) {
+    const c = a.calls[i]
+    const opId = okArms.get(c.provider)
+    if (!opId) { out.results.push({ index: i, provider: c.provider, status: "not_authorized", detail: `${c.provider} is not an authorized arm of this pilot`, costUsd: 0, injectionFlags: [] }); continue }
+    const op = providerOperation(opId, a.proof?.operations ?? PROVIDER_OPERATIONS)
+    const remaining = Math.max(0, Math.round((cap - out.spentUsd) * 1e6) / 1e6)
+    const r = await governProviderToolCall({
+      operationId: opId, sessionBrokerageId: a.sessionBrokerageId,
+      // The SESSION tenant, the operation's own scopes, and the cap REMAINING — never anything a provider answer or a model said.
+      grant: a.sessionBrokerageId ? { brokerageId: a.sessionBrokerageId, scopes: op?.dataScopes ?? [], maxSpendUsd: remaining, grantedBy: "owner", purpose: "tenant_record_enrichment" } : null,
+      invokedBy: a.invokedBy ?? "system", correlationId: `pilot:${FIELD_PILOT_DESIGN.id}:${i}`, idempotencyKey: c.idempotencyKey,
+      tool: c.tool, args: c.args, transport: a.transport, actorUserId: a.actorUserId ?? null, systemSource: "provider_field_pilot",
+      operations: a.proof?.operations, activations: a.proof?.activations, contractedRights: a.proof?.contractedRights as GovernedProviderToolCallRequest["contractedRights"],
+    })
+    const cost = r.status === "ok" ? r.costUsd : 0
+    if (r.status === "ok" || r.status === "failed" || r.status === "outcome_unknown") out.reachedProvider++
+    out.spentUsd = Math.round((out.spentUsd + cost) * 1e6) / 1e6
+    out.results.push({ index: i, provider: c.provider, status: r.status, detail: r.status === "refused" ? `${r.reason}: ${r.detail}` : r.status === "proposed" ? r.proposal.reason : r.status === "ok" ? "ok" : r.status === "failed" ? r.error : r.detail, costUsd: cost, injectionFlags: r.status === "ok" ? r.output.injectionFlags : [] })
+    if (r.status === "outcome_unknown") { out.stoppedBecause = "an outcome_unknown call is unreconciled — the run stops before anything else is sent"; break }
+    if (r.status === "refused" && r.reason === "over_grant") { out.stoppedBecause = "the next call would pass the owner's dollar cap — refused before the call; the run stops"; break }
+    if (r.status === "refused" && r.reason === "held_license") { out.stoppedBecause = "a License hold appeared mid-run — the run stops"; break }
+    if (out.spentUsd >= cap) { out.stoppedBecause = "spend reached the owner's dollar cap"; break }
+  }
+  return out
+}

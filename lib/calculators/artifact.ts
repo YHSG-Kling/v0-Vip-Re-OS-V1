@@ -203,11 +203,14 @@ export async function recordCalculatorOpen(input: { formId: string; attribution?
   return { success: r.success, error: r.error }
 }
 
+/** WAVE 159 (lane 159C): today as YYYY-MM-DD, read HERE at the edge — the engine is pure and an estimate's assumed closing window starts from it. */
+const todayIso = (): string => new Date().toISOString().slice(0, 10)
+
 /** A visitor computed. PUBLIC audience always; records calculation_completed on success; never a contact. */
-export async function computeCalculatorArtifact(input: { formId: string; inputs: Record<string, unknown>; estimateKeys?: string[]; attribution?: LeadMagnetAttribution | null }, deps: CalculatorDeps): Promise<{ success: true; outcome: CalculatorOutcome } | { success: false; error: string }> {
+export async function computeCalculatorArtifact(input: { formId: string; inputs: Record<string, unknown>; estimateKeys?: string[]; attribution?: LeadMagnetAttribution | null; /** WAVE 159 (159C): the estimate date; omitted → today, read here at the edge (the engine reads no clock). */ asOf?: string | null }, deps: CalculatorDeps): Promise<{ success: true; outcome: CalculatorOutcome } | { success: false; error: string }> {
   const art = await loadPublicCalculatorArtifact(deps.client, input.formId)
   if (!art) return { success: false, error: "Calculator not found" }
-  const outcome = runCalculator(art.config.kind, visibleInputs(art.config, input.inputs), { audience: "public", jurisdiction: art.config.jurisdiction, estimateKeys: input.estimateKeys ?? [] })
+  const outcome = runCalculator(art.config.kind, visibleInputs(art.config, input.inputs), { audience: "public", jurisdiction: art.config.jurisdiction, estimateKeys: input.estimateKeys ?? [], asOf: input.asOf ?? todayIso() })
   if (outcome.ok) {
     await (await track(deps))({ magnetId: art.formId, eventType: "calculation_completed", metadata: { calculatorKind: art.config.kind, period: outcome.period, engineVersion: outcome.engineVersion, ...attributionMeta(input.attribution) } }, { client: deps.client })
   }
@@ -226,6 +229,8 @@ export interface CalculatorOptInInput {
   formId: string
   inputs: Record<string, unknown>
   estimateKeys?: string[]
+  /** WAVE 159 (159C): the estimate date; omitted → today, read at the edge. */
+  asOf?: string | null
   intent: "save_results" | "talk_to_agent"
   contact: { first_name?: string; last_name?: string; email?: string; phone?: string }
   /** THE ONE CONSENT COMPONENT's submission (C15) — re-rendered server-side by the kernel. */
@@ -248,7 +253,7 @@ export async function optInCalculatorResult(input: CalculatorOptInInput, deps: C
   const email = text(input.contact?.email, 200)
   const phone = text(input.contact?.phone, 40)
   if (!first || (!email && !phone)) return { success: false, error: "Enter your first name and an email or phone number so we can keep your results." }
-  const outcome = runCalculator(art.config.kind, visibleInputs(art.config, input.inputs), { audience: "public", jurisdiction: art.config.jurisdiction, estimateKeys: input.estimateKeys ?? [] })
+  const outcome = runCalculator(art.config.kind, visibleInputs(art.config, input.inputs), { audience: "public", jurisdiction: art.config.jurisdiction, estimateKeys: input.estimateKeys ?? [], asOf: input.asOf ?? todayIso() })
   if (!outcome.ok) return { success: false, error: [...outcome.missing.map((m) => m.message), ...outcome.refused.map((r) => `${r.label}: ${r.reason}`)].join("; ") || "The calculation is incomplete." }
   const plan = planCalculatorFollowOn(art.config.kind, intent)
   const inputsJson = JSON.stringify(visibleInputs(art.config, input.inputs))
@@ -308,7 +313,7 @@ type AssignmentCheck = (a: { userId: string; brokerageId: string; transactionId:
 /** Session → who may prepare → the brokerage's verified listing commission, or a labelled scenario input → the engine with
  *  audience "internal". Fails closed. `transactionId` names the deal an assigned staff seat prepares the sheet for. */
 export async function computeInternalSellerNet(
-  input: { inputs: Record<string, unknown>; jurisdiction?: string | null; estimateKeys?: string[]; transactionId?: string | null },
+  input: { inputs: Record<string, unknown>; jurisdiction?: string | null; estimateKeys?: string[]; transactionId?: string | null; /** WAVE 159 (159C): the estimate date; omitted → today, read at the edge. */ asOf?: string | null },
   session: InternalSession,
   deps: { loadAgreedCommission?: (brokerageId: string) => Promise<AgreedCommission | null>; isAssignedToDeal?: AssignmentCheck } = {},
 ): Promise<{ success: true; outcome: CalculatorOutcome } | { success: false; error: string }> {
@@ -336,15 +341,16 @@ export async function computeInternalSellerNet(
   try { agreed = await load(session.brokerageId) } catch (e) { return { success: false, error: `The brokerage's commission terms could not be read: ${(e as Error)?.message ?? String(e)}` } }
   const jurisdiction = input.jurisdiction == null || input.jurisdiction === "" ? null : String(input.jurisdiction).toUpperCase()
   const inputs = input.inputs ?? {}
+  const asOf = input.asOf ?? todayIso()
   if (agreed) {
-    const outcome = runCalculator("seller_net_sheet", inputs, { audience: "internal", jurisdiction, agreedCommission: agreed, estimateKeys: input.estimateKeys ?? [] })
+    const outcome = runCalculator("seller_net_sheet", inputs, { audience: "internal", jurisdiction, agreedCommission: agreed, estimateKeys: input.estimateKeys ?? [], asOf })
     const entered = LISTING_COMMISSION_INPUTS.some((k) => inputs[k] !== undefined && inputs[k] !== null && inputs[k] !== "")
     if (outcome.ok && entered) outcome.notes.push("The signed listing agreement's commission was used; the listing commission you entered was not, because the signed term wins.")
     return { success: true, outcome }
   }
   // NO TERM ON FILE (D02): the entered figure is a LABELLED scenario input; nothing entered → the engine asks, never guesses.
   const scenarioKeys = LISTING_COMMISSION_INPUTS.filter((k) => inputs[k] !== undefined && inputs[k] !== null && inputs[k] !== "")
-  const outcome = runCalculator("seller_net_sheet", inputs, { audience: "internal", jurisdiction, agreedCommission: null, estimateKeys: input.estimateKeys ?? [], scenarioKeys })
+  const outcome = runCalculator("seller_net_sheet", inputs, { audience: "internal", jurisdiction, agreedCommission: null, estimateKeys: input.estimateKeys ?? [], scenarioKeys, asOf })
   if (!outcome.ok) {
     for (const m of outcome.missing) if (m.key === "listing_commission") m.message = "No signed listing agreement is on file for this deal. Enter a listing commission as an example (a % or a $ amount). It will be labelled an example you entered, not an agreed rate."
     return { success: true, outcome }

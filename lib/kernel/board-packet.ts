@@ -214,16 +214,22 @@ export async function runBoardPackets(svc: any, now: Date = new Date()): Promise
       const { documentOpenHref } = await import("@/lib/storage/signed-doc-url")
       const packetUrl = documentOpenHref(issued.url) ?? issued.url
 
-      // WAVE 159 (lane 159A4, §7.2): the packet is the WHOLE tenant's production — Q33: tenant-wide for the finance / owner
-      // seats, never handed to an office broker as every office's numbers. The whole finance roster goes through the one
-      // record scope with no record (lib/kernel/org-recipients.ts scopeOrgRecipients): a single-office tenant's admins as
-      // before, a multi-office tenant's tenant-wide seats (else its owner seat) — ordered, then cut to five.
-      const { data: roster, error: rosterErr } = await svc.from("users").select("id, user_type, location_id, created_at")
-        .eq("brokerage_id", b.id).in("user_type", [...BROKERAGE_FINANCE_ADMIN_USER_TYPES]).limit(500)
-      if (rosterErr) console.error(`[board-packet] admin roster unreadable for ${b.id} — packet issued, nobody told: ${rosterErr.message}`)
-      const { scopeOrgRecipients } = await import("@/lib/kernel/org-recipients")
-      const admins = (await scopeOrgRecipients(svc as never, b.id, rosterErr ? [] : (roster ?? []) as Array<{ id: string }>, { limit: 5 })).map((id) => ({ id }))
-      for (const u of admins) {
+      // WAVE 159 (lane 159A1 — reach audit §7.2 "the board packet goes tenant-wide to office brokers"; Q33 "owners tenant wide,
+      // brokers per location"): the packet is the WHOLE tenant's production, attributed GCI and reconciliation, and it was
+      // announced to the first five finance-tier user types — office brokers of a multi-office tenant included. It is announced
+      // now only to those whose reach is the whole tenant (lane 159A0's list scope, kind "tenant"). A roster that cannot be read
+      // rings nobody's bell (the packet is stored; the error is counted), never the wrong people's.
+      const { data: admins, error: adminsErr } = await svc.from("users").select("id, user_type")
+        .eq("brokerage_id", b.id).in("user_type", [...BROKERAGE_FINANCE_ADMIN_USER_TYPES]).limit(50)
+      if (adminsErr) { console.error(`[board-packet] ${b.id}: the leadership roster could not be read — no one was notified`); r.errors += 1 }
+      const { resolveAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+      const readers: Array<{ id: string }> = []
+      for (const u of (adminsErr ? [] : admins ?? []) as Array<{ id: string; user_type: string | null }>) {
+        if (readers.length >= 5) break
+        const reach = await resolveAgentWorkListScope(svc, { userId: u.id, brokerageId: b.id, userType: u.user_type })
+        if (reach.ok && reach.scope.kind === "tenant") readers.push({ id: u.id })
+      }
+      for (const u of readers) {
         const { error: notifyError } = await svc.from("notifications").insert({
           user_id: u.id, brokerage_id: b.id, type: "board_packet_ready",
           title: `Your ${monthLabel} board packet is ready`,

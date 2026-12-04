@@ -55,6 +55,44 @@ const VISITOR_PRIVACY_POLICY = {
 /** The opt-out channel value revocation writes onto contacts.opt_out_channels / leads.opt_out_channels. */
 const WEBSITE_TRACKING_OPT_OUT = VISITOR_PRIVACY_POLICY.personOptOutChannel
 
+/**
+ * PURE — does a person's `opt_out_channels` carry the opt-out of recognition / sale / sharing (WEBSITE_TRACKING_OPT_OUT, or a
+ * global "all")? THE ONE READING of that marker: this resolver's own opt-out check and the ad-audience upload gate
+ * (lib/ads/audience-eligibility.ts isAudienceUploadEligible) both ask it. A value that is not a list carries no marker here —
+ * a caller that must fail closed on an unreadable value checks the shape itself.
+ */
+export function hasRecognitionOptOut(channels: unknown): boolean {
+  if (!Array.isArray(channels)) return false
+  const list = channels.map(String)
+  return list.includes(WEBSITE_TRACKING_OPT_OUT) || list.includes("all")
+}
+
+/**
+ * THE MARKER WRITER — WEBSITE_TRACKING_OPT_OUT onto each named contact / lead, tenant-pinned, read-then-append (an existing
+ * marker is counted, never written twice), every update `.select()`ed and counted (CLAUDE.md §3). The first refusal stops it
+ * (fail closed) and says how many were already recorded. Callers: revokeVisitorIdentity step 1 (a fulfilled opt-out request)
+ * and, wave 159 (lane 159E1), a consented capture whose request carried Global Privacy Control
+ * (lib/contact-pipeline/contact-capture.ts captureConsentedContact) — the signal is an opt-out of sale and sharing for the
+ * browser AND for the profile we now know belongs to it (11 CCR § 7025(c)(1), retrieved 2026-12-04, secondary publisher).
+ */
+export async function recordRecognitionOptOut(client: Client, input: { brokerageId: string; contactIds: readonly string[]; leadIds: readonly string[] }): Promise<{ ok: true; recorded: number } | { ok: false; error: string; recorded: number }> {
+  let recorded = 0
+  for (const [table, ids] of [["contacts", [...new Set(input.contactIds.filter(Boolean))]], ["leads", [...new Set(input.leadIds.filter(Boolean))]]] as const) {
+    for (const id of ids) {
+      const { data: cur, error: readErr } = await client.from(table).select("id, opt_out_channels").eq("id", id).eq("brokerage_id", input.brokerageId).maybeSingle()
+      if (readErr) return { ok: false, error: `${table} read refused: ${readErr.message ?? "refused"}`, recorded }
+      if (!cur) continue
+      const channels = Array.isArray((cur as { opt_out_channels?: unknown }).opt_out_channels) ? ((cur as { opt_out_channels: unknown[] }).opt_out_channels).map(String) : []
+      if (channels.includes(WEBSITE_TRACKING_OPT_OUT)) { recorded++; continue }
+      const { data: upd, error: updErr } = await client.from(table).update({ opt_out_channels: [...channels, WEBSITE_TRACKING_OPT_OUT] }).eq("id", id).eq("brokerage_id", input.brokerageId).select("id")
+      if (updErr) return { ok: false, error: `${table} opt-out not recorded: ${updErr.message ?? "refused"}`, recorded }
+      if (!upd || (upd as unknown[]).length === 0) return { ok: false, error: `${table} opt-out matched no row in this tenant`, recorded }
+      recorded++
+    }
+  }
+  return { ok: true, recorded }
+}
+
 /** PURE — the Global Privacy Control header (`Sec-GPC: 1`, https://privacycg.github.io/gpc-spec/). Anything else is "no signal". */
 export function readGpcSignal(headers: { get(name: string): string | null } | null | undefined): boolean {
   try { return (headers?.get("sec-gpc") ?? "").trim() === "1" } catch { return false }
@@ -119,8 +157,7 @@ async function subjectOptedOut(client: Client, brokerageId: string, subject: Ide
     .select("id, opt_out_channels").eq("id", subject.id).eq("brokerage_id", brokerageId).maybeSingle()
   if (error) return "refused"
   if (!data) return "yes" // gone from this tenant between the match and now — never link a record we cannot read
-  const channels = Array.isArray((data as { opt_out_channels?: unknown }).opt_out_channels) ? ((data as { opt_out_channels: unknown[] }).opt_out_channels).map(String) : []
-  return channels.includes(WEBSITE_TRACKING_OPT_OUT) || channels.includes("all") ? "yes" : "no"
+  return hasRecognitionOptOut((data as { opt_out_channels?: unknown }).opt_out_channels) ? "yes" : "no"
 }
 
 /** One identifier → at most two rows (two is already "more than one"), tenant-pinned, plain `.eq()` (no filter grammar). */
@@ -265,20 +302,11 @@ export async function revokeVisitorIdentity(client: Client, input: RevokeVisitor
   let optOutRecorded = 0
   const stop = (error: string): RevokeVisitorIdentityResult => ({ ok: false, error, optOutRecorded })
 
-  // 1 — the marker.
-  for (const [table, ids] of [["contacts", contactIds], ["leads", leadIds]] as const) {
-    for (const id of ids) {
-      const { data: cur, error: readErr } = await client.from(table).select("id, opt_out_channels").eq("id", id).eq("brokerage_id", b).maybeSingle()
-      if (readErr) return stop(`${table} read refused: ${readErr.message ?? "refused"}`)
-      if (!cur) continue
-      const channels = Array.isArray((cur as { opt_out_channels?: unknown }).opt_out_channels) ? ((cur as { opt_out_channels: unknown[] }).opt_out_channels).map(String) : []
-      if (channels.includes(WEBSITE_TRACKING_OPT_OUT)) { optOutRecorded++; continue }
-      const { data: upd, error: updErr } = await client.from(table).update({ opt_out_channels: [...channels, WEBSITE_TRACKING_OPT_OUT] }).eq("id", id).eq("brokerage_id", b).select("id")
-      if (updErr) return stop(`${table} opt-out not recorded: ${updErr.message ?? "refused"}`)
-      if (!upd || (upd as unknown[]).length === 0) return stop(`${table} opt-out matched no row in this tenant`)
-      optOutRecorded++
-    }
-  }
+  // 1 — the marker (THE ONE marker writer, recordRecognitionOptOut above; wave 159 moved the loop there unchanged so a GPC
+  //     capture records the same marker the same way).
+  const marked = await recordRecognitionOptOut(client, { brokerageId: b, contactIds, leadIds })
+  optOutRecorded = marked.recorded
+  if (!marked.ok) return stop(marked.error)
 
   // 2 — READ the edges (nothing is cleared until step 4): the person's sessions with the moment each was identified, and their
   //     visitor signals.

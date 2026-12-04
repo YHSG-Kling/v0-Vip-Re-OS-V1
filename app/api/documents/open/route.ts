@@ -72,6 +72,14 @@ export async function GET(req: Request) {
             holds: (o) => (!!o.agentId && agentWorkInListScope(scope, { agentId: o.agentId })) || (!!o.userId && agentWorkInListScope(scope, { userId: o.userId })),
           }
         },
+        // WAVE 159 (lane 159A1, Q33): WHOSE books this seat reads — lane 159A0's list scope for the session seat (the board packet
+        // needs the whole tenant; a receipt needs its expense's agent / team / office inside the scope). A refused read is a 503.
+        booksReach: async (owner) => {
+          const r = await resolveAgentWorkListScope(svc as never, { userId, brokerageId, userType })
+          if (!r.ok) return { ok: false, error: r.error }
+          if ("wholeTenant" in owner || (!owner.agentId && !owner.teamId && !owner.locationId)) return { ok: true, allowed: r.scope.kind === "tenant" }
+          return { ok: true, allowed: agentWorkInListScope(r.scope, { brokerageId, agentId: owner.agentId, teamId: owner.teamId, locationId: owner.locationId }) }
+        },
         dealRead: async (transactionId) => {
           const r = await loadDealWorkAccess(svc as never, { userId, brokerageId, userType, transactionId })
           return r.ok ? { ok: true, read: r.access.capabilities.read } : { ok: false, error: r.error }

@@ -46,8 +46,22 @@ async function entityAccess(svc: Svc, auth: { userId: string; brokerageId: strin
   const l = (listing ?? null) as { agent_id: string | null; status: string | null; lifecycle_stage: string | null } | null
   const { isListingLive } = await import("@/lib/enrichment/deal-vocabulary")
   const myAgentId = ((meAgent.data ?? null) as { id?: string } | null)?.id ?? null
+  // WAVE 159 (lane A2): the transaction branch above is office-aware (loadDealWorkAccess); this listing branch judged a roster
+  // seat by the tenant alone. A roster seat that is not the listing's agent must also be inside the ONE oversight rule over the
+  // listing's agent (lib/auth/agent-work-oversight.ts — office-aware for a broker, team-bound for a team lead). Out of reach reads
+  // as no access; an unreadable scope refuses (fail closed).
+  let inReach = true
+  if (l && !(myAgentId && l.agent_id === myAgentId)) {
+    const { TENANT_ADMIN_USER_TYPES } = await import("@/lib/auth/resolve-user-role")
+    if (TENANT_ADMIN_USER_TYPES.has(String(auth.userType ?? "").toLowerCase())) {
+      const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+      const reach = await assertOverseesAgentWork(svc, { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType }, { agentId: l.agent_id ?? null }, "listing")
+      if (!reach.ok && reach.unreadable) return { ok: false as const }
+      inReach = reach.ok
+    }
+  }
   const access = resolveDealWork({
-    sameTenant: !!l, userType: auth.userType,
+    sameTenant: !!l && inReach, userType: auth.userType,
     grantedRoles: ((grants.data ?? []) as Array<{ role: string | null; brokerage_id: string | null }>).filter((g) => g.brokerage_id === auth.brokerageId && g.role).map((g) => String(g.role)),
     isOwningAgent: !!l && !!myAgentId && l.agent_id === myAgentId, isAssignedTc: false, isTeamLeadOfDealAgent: false,
     // a live listing reads as an active engagement; a closed / withdrawn one as finished (lib/enrichment/deal-vocabulary.ts)

@@ -6,7 +6,10 @@
 import { createClient } from "@/lib/supabase/server"
 import { incrementFeatureUsage } from "@/lib/kernel/0.1-feature-access"
 import { mayUseFeature } from "@/lib/billing/billing-access"
-import { processKernelEvent, KernelEvent } from "@/lib/kernel"
+// WAVE 159 (lane 159P): from the DEFINING modules, not the lib/kernel/index.ts barrel (which compiled ~30 unrelated
+// kernel modules into the studio / content-command graphs for these two names). Same functions.
+import { processKernelEvent } from "@/lib/kernel/notification-engine"
+import { KernelEvent } from "@/lib/kernel/events"
 import { gatewayChatJSON } from "@/lib/ai/gateway-chat"
 
 // ─── TYPES ────────────────────────────────────────────────────────────────────

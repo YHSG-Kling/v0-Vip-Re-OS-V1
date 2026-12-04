@@ -154,6 +154,9 @@ export async function calculateSellerNet(data: {
   listingCommissionPct?: number; listingCommissionAmount?: number
   /** WAVE 157 (D02): the deal an explicitly ASSIGNED staff seat (a TC) prepares the sheet for — its assignment is re-read, never trusted. */
   transactionId?: string
+  /** WAVE 159 (lane 159C): "estimate" prices the closing costs from the county / state rule ladder (the one estimate producer);
+   *  blank keeps the quote rules. The place is one of the rule table's own (lib/calculators/rate-sources.ts ESTIMATE_PLACES). */
+  closingCostBasis?: "quote" | "estimate"; place?: string; propertyType?: string; closingWindowStart?: string; closingWindowEnd?: string; annualPropertyTax?: number
 }) {
   const actor = await calcSessionActor()
   if (!actor.ok) return { success: false as const, error: actor.error }
@@ -185,6 +188,7 @@ export async function calculateSellerNet(data: {
       includeTransferTax: "yes", transferTaxAmount: data.transferTaxAmount, buyerBrokerCompPct: data.buyerBrokerCompPct,
       hoaAtClosing: data.hoaFees, repairCredits: data.repairsConcessions, otherCosts: extra > 0 ? extra : undefined, buyerBrokerCompAmount: data.buyerBrokerCompAmount, otherLiens: data.otherLiens, sellerConcessions: data.sellerConcessions, proratedPropertyTax: data.proratedPropertyTax,
       listingCommissionPct: data.listingCommissionPct, listingCommissionAmount: data.listingCommissionAmount,
+      closingCostBasis: data.closingCostBasis, place: data.place, propertyType: data.propertyType, closingWindowStart: data.closingWindowStart, closingWindowEnd: data.closingWindowEnd, annualPropertyTax: data.annualPropertyTax,
     }, estimateKeys: Array.isArray(data.estimateKeys) ? data.estimateKeys.map(String).slice(0, 40) : [],
     jurisdiction: data.state ? `US-${String(data.state).trim().toUpperCase()}` : null,
     transactionId: typeof data.transactionId === "string" ? data.transactionId : null,
@@ -203,7 +207,9 @@ export async function calculateSellerNet(data: {
     mortgage_payoff: payoff,
     proceeds_label: o.headline.label,
     not_provided: typeof o.outputs.notProvided === "string" && o.outputs.notProvided ? o.outputs.notProvided.split(", ") : [],
-    total_costs: Math.round((Number(o.outputs.totalDeductions ?? 0) - (payoff ?? 0)) * 100) / 100,
+    total_costs: o.estimate ? Number(o.outputs.closingCostsBase ?? 0) : Math.round((Number(o.outputs.totalDeductions ?? 0) - (payoff ?? 0)) * 100) / 100,
+    /** WAVE 159 (159C): estimate mode only — the one estimate producer's result (render with estimatePanelRows(estimate, "seller")). */
+    estimate: o.estimate ?? null,
     cost_breakdown,
     net_proceeds: net,
     scenarios: [{ timeframe: "Sell now", net_proceeds: net, estimated_home_value: data.homeValue }],
@@ -611,7 +617,7 @@ Determine if this is a good investment:
 
 // TOMBSTONE (wave 156, lane 156H, round 2) — `estimateMovingCosts` stood here: an invented dollar table per home size (movers
 // $800–$4,000, boxes, truck, $150 storage, $200 utilities, $300 cleaning, $500 contingency) × an invented 1.5 "distance multiplier",
-// shown to a client as their moving costs. SURVIVOR: lib/calculators/engine.ts:733 runCalculator("relocation_budget", …) — the
+// shown to a client as their moving costs. SURVIVOR: lib/calculators/engine.ts:905 runCalculator("relocation_budget", …) — the
 // person's own quotes, "Enter a value" when none is given — run in the browser by its one caller,
 // app/portal/[contactId]/resources/portal-financial-tools.tsx, which still saves the result through saveCalculatorResult below.
 
@@ -1260,7 +1266,7 @@ export async function calculatePropertyPayment(input: {
 // 2.5% closing costs, 1% maintenance and $250 utilities nobody entered) and `calculateRentVsBuy` (3% appreciation, 3% rent
 // growth, 1.25% tax, 1% maintenance, $150 insurance, 2.5% closing, a 7% "opportunity" return and a 25% tax bracket, plus the
 // caller-named brokerage's commission split as the selling cost) stood here. SURVIVOR: runCalculatorTool at app/actions/calculators.ts:1256, which runs
-// lib/calculators/engine.ts:577 / :603 runCalculator for "affordability_range" / "buy_vs_rent" (and every other public calculator) on the
+// lib/calculators/engine.ts:715 / :741 runCalculator for "affordability_range" / "buy_vs_rent" (and every other public calculator) on the
 // person's OWN figures and keeps the anonymous usage row + the signed-in receipt these two filed. Callers moved:
 // app/dashboard/calculators/calculators-client.tsx, app/dashboard/ai-tools/ai-tools-client.tsx; the AI tools hub's affordability
 // tool runs the engine directly (app/actions/ai-tools-hub.ts runAffordabilityTool).
@@ -1284,6 +1290,8 @@ export async function runCalculatorTool(data: {
     audience: "public",
     jurisdiction: data.jurisdiction ?? null,
     estimateKeys: Array.isArray(data.estimateKeys) ? data.estimateKeys.map(String).slice(0, 40) : [],
+    // WAVE 159 (lane 159C): the estimate date is read HERE, at the edge — the engine reads no clock.
+    asOf: new Date().toISOString().slice(0, 10),
   })
   if (outcome.ok) {
     const usageSeat = await usageSeatOrNull()

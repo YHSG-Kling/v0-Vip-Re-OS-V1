@@ -553,6 +553,19 @@ export function isBrokerageFinanceAdmin(profile: {
 }
 
 /**
+ * WAVE 159 (lane 159A1, report Q33): the user type the REACH rule (lib/auth/agent-work-oversight.ts) judges for a money seat
+ * that passed isBrokerageFinanceAdmin. The roster says WHO keeps books; the reach rule says WHOSE. A roster seat is judged as
+ * itself (a broker's reach is a broker's, principal flag or not); the m526 principal whose label is NOT a roster seat (live:
+ * typed 'agent') is judged as the lead of the tenant's ONE team — and the reach rule re-proves that from teams.team_lead_id, so
+ * a stale or forged flag widens nobody. The one spelling: lib/kernel/financial.ts booksViewer and the agreement, concession,
+ * term-change and client-fee doors call it.
+ */
+export function booksReachUserType(seat: { userType: string | null | undefined; isTenantPrincipal?: boolean | null }): string | null | undefined {
+  const label = String(seat.userType ?? "").toLowerCase()
+  return seat.isTenantPrincipal === true && !BROKERAGE_FINANCE_ADMIN_USER_TYPES.has(label) ? "team_lead" : seat.userType
+}
+
+/**
  * The same finance roster, asked of a `user_role_assignments.role` value.
  *
  * public.is_brokerage_finance_admin() carries the three-role list in BOTH

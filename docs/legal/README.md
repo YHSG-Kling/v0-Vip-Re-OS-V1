@@ -2,7 +2,7 @@
 
 # Platform legal agreements — draft packet index
 
-Version: 0.1.0-draft (2026-11-09) · Document ID: VIP-LEGAL-INDEX · Wave 151, lane 151A2
+Version: 0.2.0-draft (2026-12-04) · Document ID: VIP-LEGAL-INDEX · Wave 151, lane 151A2; drafts folder added in wave 159, lane 159L
 
 These files are the complete first drafts of the platform's customer-facing legal agreements and the schedules that hang off them. They were written from the code as it stands at commit `b2c93720` (wave 150 closed), so every statement about what the system does, holds, gates or records is a statement about an implementation that exists, cited to the file that implements it. Where the law or the business has not yet decided something, the text carries a marked variable such as `[[GOVERNING_LAW]]` rather than a guess.
 
@@ -18,6 +18,31 @@ None of these documents has been reviewed by counsel. None is approved for publi
 | 4 | `PACKET-4-PRIVACY-NOTICE-DPA-AND-SUBPROCESSORS.md` | The public privacy notice, the data processing addendum / service-provider terms, the subprocessor list (by name, from the code's own registries), AI processing, retention and deletion, incident handling, export. | Packet 1 §9, §12, §13. |
 | 5 | `PACKET-5-ACCEPTABLE-USE-AND-MARKETING-COMPLIANCE.md` | What a subscriber and its users may and may not do with sources, outreach channels, housing advertising, content, listing photos and provider accounts. | Packet 1 §6, §11. |
 | 6 | `PACKET-6-TENANT-OWNED-PROVIDER-CONNECTION-SCHEDULE.md` | The reusable schedule a subscriber completes when it connects its own provider account, with per-provider variations only where the provider's terms or the code require one. | Packet 3 §5, Packet 4 §8. |
+
+## Wave 159 drafts (`drafts/v2026-12-04/`) — HELD for licensed counsel
+
+A second set of drafts fills what the six packets leave out: consumer-facing terms and notices, messaging and email disclosures, AI and likeness consents, display rules, estimate labels, the wire fraud warning, the recruiting notice, copyright takedown and agency and e-sign text. Every file carries "DRAFT — NOT IN FORCE — requires review by licensed counsel" on line 1 and the banner above on line 3, and a `Version:` line (`v2026-12-04-draft`). None is in force; none is read by any code; LEGAL/LICENSING READY remains NOT MET. Each draft names the existing packet or code it extends, so on approval it merges into that survivor rather than standing beside it. The proof is `scripts/wave159-l-guard.ts`.
+
+| ID | File | What it is |
+|---|---|---|
+| W159-00 | `drafts/v2026-12-04/00-README-INDEX-AND-STATUS.md` | Index, inventory of the legal text the product shows today, gaps by audience, status |
+| W159-01 | `drafts/v2026-12-04/01-CLAUSE-MAP.md` | Each clause → product surface → owning manager → whether it exists today |
+| W159-02 | `drafts/v2026-12-04/02-TERMS-OF-SERVICE-PLATFORM-TENANT-RIDER.md` | Rider to Packet 1 |
+| W159-03 | `drafts/v2026-12-04/03-CONSUMER-TERMS-OF-USE.md` | Consumer terms of use |
+| W159-04 | `drafts/v2026-12-04/04-PRIVACY-NOTICE.md` | Consumer and platform privacy notice (supersedes Packet 4 Part A on approval) |
+| W159-05 | `drafts/v2026-12-04/05-COOKIE-NOTICE-AND-PREFERENCES.md` | Cookie notice and preferences |
+| W159-06 | `drafts/v2026-12-04/06-AI-AND-AUTOMATION-DISCLOSURE.md` | AI and automation disclosure; likeness and voice consent |
+| W159-07 | `drafts/v2026-12-04/07-MESSAGING-CONSENT-SMS-AND-VOICE.md` | Text and call consent, AI voice |
+| W159-08 | `drafts/v2026-12-04/08-EMAIL-MARKETING-DISCLOSURES-AND-FOOTERS.md` | Email classification and footers |
+| W159-09 | `drafts/v2026-12-04/09-FAIR-HOUSING-AND-ADVERTISING-STATEMENT.md` | Fair housing and advertising statement |
+| W159-10 | `drafts/v2026-12-04/10-ACCESSIBILITY-STATEMENT.md` | Accessibility statement |
+| W159-11 | `drafts/v2026-12-04/11-DATA-PROCESSING-ADDENDUM-SUPPLEMENT.md` | Supplement to Packet 4 Part B |
+| W159-12 | `drafts/v2026-12-04/12-BROKERAGE-LICENSE-AND-EQUAL-HOUSING-DISPLAY-RULES.md` | Brokerage license and Equal Housing display rules |
+| W159-13 | `drafts/v2026-12-04/13-WIRE-FRAUD-WARNING.md` | Wire fraud warning |
+| W159-14 | `drafts/v2026-12-04/14-ESTIMATE-AVM-AND-CLOSING-COST-DISCLAIMERS.md` | Estimate, home value and closing-cost labels |
+| W159-15 | `drafts/v2026-12-04/15-RECRUITING-PRIVACY-NOTICE.md` | Recruiting privacy notice |
+| W159-16 | `drafts/v2026-12-04/16-DMCA-COPYRIGHT-AND-ACCEPTABLE-USE.md` | Copyright takedown and acceptable use additions |
+| W159-17 | `drafts/v2026-12-04/17-AGENCY-RELATIONSHIP-AND-E-SIGN-DELEGATION.md` | Relationship status and e-sign delegation |
 
 The owner and attorney delivery packet — cover memorandum, decision table, placeholders, state checklist, risk summary, redline ledger, status, sign-off sheet, publication procedure and the example tenant-facing packet — is `docs/operations/LEGAL-REVIEW-PACKET.md`.
 

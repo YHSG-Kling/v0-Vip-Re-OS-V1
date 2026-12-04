@@ -5,6 +5,7 @@ import { createClient } from '@/lib/supabase/client'
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
 import { VISITOR_IDENTITY_KINDS } from "@/lib/lead-intelligence/visitor-identity-kinds"
 import { personIdentificationSupplierStatus } from "@/lib/lead-intelligence/person-identification-supplier"
+import { SITE_VISITOR_ID_MAX_AGE_DAYS } from "@/lib/kernel/compliance/consent-component"
 
 type VisitorRow = {
   id: string
@@ -169,14 +170,25 @@ export default function VisitorTrackingPage() {
   // browser only if nothing else is linked to it and the grant was not bound on
   // another browser already (forwarding-safe).
   //
+  // ── WAVE 159 (lane 159E1): THE SESSION ID EXPIRES ────────────────────────
+  //
+  // `_vip` was drawn once and kept forever in the installer site's storage.
+  // It now stores `<id>.<time drawn in ms, base 36>` and is redrawn after
+  // SITE_VISITOR_ID_MAX_AGE_DAYS (lib/kernel/compliance/consent-component.ts);
+  // an undated value (every copy stored before this change), a future date or
+  // an older one is replaced. Only the id part is ever sent. Proof:
+  // scripts/wave159-e1-guard.ts runs these three lines against a stand-in
+  // storage.
+  //
   // Note the doubled backslashes: this is a TS template literal, so `\\D` here
   // is the single `\D` the pasted script needs. A bare `\D` would collapse to a
   // literal "D" and the phone test would silently match nothing.
   const snippet = profile && trackingOrigin
     ? `<script>
 (function(b,a,o){
-  var s=localStorage.getItem('_vip')||Math.random().toString(36).slice(2);
-  localStorage.setItem('_vip',s);
+  var n=Date.now(),L=${SITE_VISITOR_ID_MAX_AGE_DAYS}*864e5,r=(localStorage.getItem('_vip')||'').split('.'),s=r[0],t=parseInt(r[1]||'',36);
+  if(!s||!(t>0)||t>n||n-t>L){s=Math.random().toString(36).slice(2);t=n;}
+  localStorage.setItem('_vip',s+'.'+t.toString(36));
   var g=null;
   try{var u=new URL(location.href);g=u.searchParams.get('vipg');if(g){u.searchParams.delete('vipg');history.replaceState(null,'',u.pathname+u.search+u.hash);}}catch(x){}
   var im=new Image();

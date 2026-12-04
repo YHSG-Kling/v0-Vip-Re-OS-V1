@@ -424,7 +424,16 @@ function columnUsers(column: string, corpus: Map<string, { bc: string }> = RT): 
   return [...corpus].filter(([, t]) => re.test(t.bc)).map(([f]) => f)
 }
 /** Added but deliberately without a runtime reader/writer — each with its reason. */
-const MIGRATION_RUNTIME_EXCEPTIONS: Record<string, string> = {}
+const MIGRATION_RUNTIME_EXCEPTIONS: Record<string, string> = {
+  // Wave 159, lane 159B. m1347 is an OWNER SQL PACKET and is NOT APPLIED.
+  // Each column below is written only by the BEFORE INSERT trigger platform_suppression_list_origin_stamp. CLAUDE.md §3 says a
+  // column written only by a trigger reads as writerless without being writerless.
+  // Runtime code must NOT name these columns before the owner applies the packet and the integrator regenerates
+  // scripts/schema-snapshot.ts; scripts/wave159-b-guard.ts §B refuses it. The column is evidence the owner reads by SQL.
+  // These entries retire themselves: once a reader names the column, M3 flags the entry as stale and it must be deleted.
+  "platform_suppression_list.origin_brokerage_id": "wave 159 lane 159B — m1347 OWNER SQL PACKET, NOT APPLIED: the opt-out's immutable origin tenant, stamped by trigger; no code may name it before the owner applies it and the caches are regenerated",
+  "platform_suppression_list.origin_recorded_at": "wave 159 lane 159B — m1347 OWNER SQL PACKET, NOT APPLIED: when the origin was stamped, by trigger; no code may name it before the owner applies it and the caches are regenerated",
+}
 const tableUse = new Map(windowTables.map((t) => [t, tableUsers(t)]))
 const unusedTables = windowTables.filter((t) => tableUse.get(t)!.length === 0 && !MIGRATION_RUNTIME_EXCEPTIONS[t])
 const unusedColumns = windowColumns.filter((c) => columnUsers(c.column).length === 0 && !MIGRATION_RUNTIME_EXCEPTIONS[`${c.table}.${c.column}`])

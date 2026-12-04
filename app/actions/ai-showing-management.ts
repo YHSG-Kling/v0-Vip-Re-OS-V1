@@ -488,7 +488,19 @@ export async function aiOptimizeShowingRoute(params: {
     // agents.id, from the session. Never a users.id, never a caller's claim.
     let agentFilter: string | undefined
     if (isAdminOrBroker({ user_type: ctx.userType })) {
-      agentFilter = params.agentId
+      // Wave 159 lane A2: a roster seat is not tenant-wide reach. The named agent must be inside the seat's oversight (the ONE
+      // rule, lib/auth/agent-work-oversight.ts — office-aware), asked BEFORE any read, geocode or write; and a route is one
+      // agent's day — with no agent named, the seat's own day, never the whole brokerage's showings re-timed at once.
+      if (params.agentId) {
+        const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+        const reach = await assertOverseesAgentWork(createServiceClient(), { userId: ctx.userId ?? "", brokerageId: ctx.brokerageId, userType: ctx.userType }, { agentId: params.agentId }, "showing route")
+        if (!reach.ok) return { success: false, error: reach.error }
+        agentFilter = params.agentId
+      } else if (ctx.agentId) {
+        agentFilter = ctx.agentId
+      } else {
+        return { success: false, error: "Choose the agent whose showings to route — a route is one agent's day." }
+      }
     } else {
       if (!ctx.agentId) return { success: false, error: "Agent profile not found" }
       agentFilter = ctx.agentId
