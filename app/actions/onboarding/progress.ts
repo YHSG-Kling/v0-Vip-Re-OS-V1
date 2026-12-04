@@ -904,7 +904,7 @@ export async function getAdminOnboardingOverview(
 
 // ─── Admin: Send Reminder ────────────────────────────────────────────────────
 // TOMBSTONE (wave 155, lane 155R27; CLAUDE.md §1 case 1): sendOnboardingReminder(agentId) is RETIRED onto its duplicate
-// app/actions/onboarding/onboarding-ops.ts:55 nudgeOnboardingAgentsAction — one in-app onboarding notice per agent, the
+// app/actions/onboarding/onboarding-ops.ts:69 nudgeOnboardingAgentsAction — one in-app onboarding notice per agent, the
 // roster re-read from the SESSION's brokerage, one receipt. Nothing had to be merged first: the survivor already gates the
 // same admin roster, pins the tenant and deep-links the same agent_onboarding entity. Why this copy could not stay: its one
 // caller (app/dashboard/admin/components/os/onboarding-operations-panel.tsx) passes agent_onboarding.agent_id — an
