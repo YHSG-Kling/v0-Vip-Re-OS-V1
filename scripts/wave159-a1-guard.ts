@@ -14,10 +14,16 @@
  * isa, coordinator, vendor, contact — and the other tenant's owner. Every figure is distinct, so a leaked office's money is found by
  * its digits (scripts/figure-absence.ts). Every negative has a positive control beside it. No clock, no random id, no sleep.
  *
+ * §8 drives the session doors of the expense ledger (app/actions/financials.ts logScopedExpense and the receipt review doors over
+ * lib/documents/receipt-intake.ts) and of vendor money (app/actions/vendor-payments.ts submitVendorInvoice, markVendorChargePaid,
+ * markInvoicePaid, getVendorEarningsSummary, createVendorInvoice) through the real act-as seam (lib/platform/acting-context.ts).
+ *
  * Stubbed (counted, never a product edit): server-only; lib/supabase/service (the in-memory client, creations counted);
  * lib/supabase/server (the same client + the session user); lib/identity/get-agent-context (the session's seat); lib/kernel/emit and
  * lib/kernel/notification-engine (no fan-out); lib/teams/team-scope leadsAgentsTeam (answered from teams.team_lead_id +
- * agents.team_id, as test:wave159-a0 answers it); next/cache. fetch throws. SIMULATED: no live database, no row security, no CHECK.
+ * agents.team_id, as test:wave159-a0 answers it); next/cache; lib/stripe, lib/providers/payment, lib/ai/models and
+ * lib/providers/dispatch (refusing seats, each reach counted and asserted zero). fetch throws. SIMULATED: no live database, no row
+ * security, no CHECK.
  *
  * Run:          NODE_OPTIONS=--max-old-space-size=3072 npx tsx scripts/wave159-a1-guard.ts
  * Red at base:  W159A1_ROOT=<pre-wave tree> NODE_OPTIONS=--max-old-space-size=3072 npx tsx scripts/wave159-a1-guard.ts
@@ -48,7 +54,7 @@ const quiet = async <T,>(f: () => Promise<T>): Promise<any> => {
 
 // ── seams (installed BEFORE any product module loads) ───────────────────────────────────────────────────────────────────────
 const G = globalThis as any
-G.__A1 = { mem: null as MemClient | null, refuse: null as string | null, svcCalls: 0, user: null as Row | null, session: null as Row | null, fetches: 0 }
+G.__A1 = { mem: null as MemClient | null, refuse: null as string | null, svcCalls: 0, user: null as Row | null, session: null as Row | null, fetches: 0, providers: 0 }
 G.__A1.db = () => {
   const m = G.__A1.mem as MemClient
   const table = G.__A1.refuse as string | null
@@ -67,6 +73,12 @@ const STUBS: Record<string, string> = {
   "@/lib/kernel/emit": "export function isKernelEventValue(){ return true }; export async function emitKernelEvent(){ return { inserted: false, lifecycleEventId: null, fanOutOk: true, error: null } }; export function asWriteResult(){ return { data: null, error: null } }",
   "@/lib/kernel/notification-engine": "export async function processKernelEvent(){}",
   "@/lib/teams/team-scope": `export async function leadsAgentsTeam(svc, userId, agentId){ const t = ${S}.mem.tables; const led = (t.teams ?? []).find((x) => x.team_lead_id === userId && !x.deleted_at) ?? null; if (!led) return { ok: true, leads: false, ledTeamId: null }; const a = (t.agents ?? []).find((x) => x.id === agentId); return { ok: true, leads: !!a && a.team_id === led.id, ledTeamId: led.id } }`,
+  // §8's vendor and expense files import a payment rail, Stripe, a model router and the mail dispatcher: each is a counted seam
+  // that REFUSES, so a door that reached one would show it (G.__A1.providers) rather than spend.
+  "@/lib/stripe": `export const stripe = new Proxy({}, { get() { ${S}.providers++; throw new Error('stripe is a seam in the 159A1 guard') } })`,
+  "@/lib/providers/payment": `const no = async () => { ${S}.providers++; return { success: false, error: 'payment seam' } }; export const createTransfer = no; export const createCheckoutSession = no; export const retrieveCheckoutSession = no; export const findTransferForPayout = async () => ({ ok: false })`,
+  "@/lib/ai/models": `const no = async () => { ${S}.providers++; throw new Error('model seam') }; export const generateTextRouted = no; export const generateObjectRouted = no`,
+  "@/lib/providers/dispatch": `export const dispatchEmail = async () => { ${S}.providers++; return { success: false, error: 'mail seam' } }`,
 }
 for (const k of ["TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN", "SENDGRID_API_KEY", "STRIPE_SECRET_KEY", "RESEND_API_KEY", "NEXT_PUBLIC_SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"]) delete process.env[k]
 G.fetch = async () => { G.__A1.fetches++; throw new Error("no network in the 159A1 guard") }
@@ -450,6 +462,145 @@ async function main() {
     check("T33 POSITIVE CONTROL — the finder recognises a restated list", restated(`.in("user_type", ["broker", "broker_owner", "admin"])`))
     check("T33 — the books' reach asks lib/auth/agent-work-oversight.ts (assertOverseesAgentWork, resolveAgentWorkListScope) and no office resolver of its own",
       /from\s+["']@\/lib\/auth\/agent-work-oversight["']/.test(fin) && /assertOverseesAgentWork\(/.test(fin) && /resolveAgentWorkListScope\(/.test(fin) && !/function\s+\w*Office\w*Scope\s*\(/.test(fin))
+  }
+
+  // ═══ §8 — expenses, receipts and vendor money (the session doors: the seat comes from the stubbed session) ═══════════════
+  const seat = (ctx: Ctx) => {
+    G.__A1.user = { id: ctx.userId }
+    G.__A1.session = { isAuthenticated: true, userId: ctx.userId, agentId: ctx.agentId, teamId: null, brokerageId: ctx.brokerageId, userType: ctx.userType, role: ctx.userType, isImpersonating: false }
+  }
+  const seed = (table: string, rows: Row[]) => { const t = (G.__A1.mem as MemClient).tables; (t[table] ??= []).push(...rows.map((r) => ({ ...r }))) }
+  const X = await load("app/actions/financials.ts")
+  check("the expense / receipt action file loads", !X.__err, X.__err)
+
+  section("§8 · T34–T35 — logScopedExpense: a team's books only for a team inside the seat's reach; another agent's ledger only inside it")
+  {
+    const exp = (ctx: Ctx, input: Row) => { seat(ctx); return quiet(() => X.logScopedExpense({ category: "office_supplies", description: "Toner", amount: 42, expenseDate: "2026-03-10", ...input })) }
+    const booked = (from: number) => moneyWrites(from).filter((w) => w.table === "business_expenses")
+    fresh(); let m = mark()
+    const l2 = await exp(LEAD1, { scope: "team", teamId: TA2 })
+    const b2 = await exp(BRK1, { scope: "team", teamId: TA2 })
+    const ba2 = await exp(BRK1, { scope: "agent", agentId: AGA2 })
+    check("T34 NEGATIVE (the finding; RED AT BASE) — team 1's lead booking onto team 2's books, the office-1 broker onto an office-2 team's books and onto an office-2 agent's ledger: each refused in words, ZERO business_expenses rows",
+      l2?.success === false && l2.error === "forbidden_team_scope" && !!l2.message && b2?.success === false && b2.error === "forbidden_team_scope"
+        && ba2?.success === false && ba2.error === "forbidden_agent_scope" && OFFICE_REFUSAL.test(String(ba2.message)) && booked(m).length === 0,
+      { l2, b2, ba2, rows: booked(m).map((w) => w.payload) })
+    fresh(); m = mark()
+    const l1 = await exp(LEAD1, { scope: "team", teamId: TA1 })
+    const o2 = await exp(OWN, { scope: "team", teamId: TA2 })
+    const ba1 = await exp(BRK1, { scope: "agent", agentId: AGA1 })
+    const a1 = await exp(AG1, { scope: "team", teamId: TA1 })
+    const rows = T("business_expenses")
+    check("T34 POSITIVE — team 1's lead books onto team 1; the owner onto team 2; the office-1 broker onto an office-1 agent's ledger; an agent onto their own team: four rows, each on the books it named",
+      [l1, o2, ba1, a1].every((r) => r?.success === true) && rows.length === 4 && rows.filter((r) => r.team_id === TA1).length === 2 && rows.some((r) => r.team_id === TA2) && rows.some((r) => r.agent_id === AGA1),
+      { l1, o2, ba1, a1, rows })
+    fresh(); m = mark()
+    const a2 = await exp(AG1, { scope: "team", teamId: TA2 })
+    check("T34 CONTROL — an agent booking onto another team is refused (as at base), ZERO rows", a2?.success === false && a2.error === "forbidden_team_scope" && booked(m).length === 0, a2)
+    fresh(); m = mark()
+    const rf = await withRefused("teams", () => exp(LEAD1, { scope: "team", teamId: TA1 }))
+    check("T35 NEGATIVE (fail closed; RED AT BASE, where the refused read was reported as 'that team is not in your brokerage') — a refused team read refuses the expense in words, ZERO rows",
+      rf?.success === false && rf.error === "books_authority_unavailable" && !!rf.message && booked(m).length === 0, rf)
+  }
+
+  section("§8 · T36–T37 — receipts: someone else's receipt is opened, rejected and queued only inside the seat's reach")
+  {
+    const RC1 = id("e", 1), RC2 = id("e", 2), RCB = id("e", 3)
+    const rc = (did: string, b: string, uploader: string, at: string): Row => ({ id: did, brokerage_id: b, document_type: "expense_receipt", status: "review", created_at: at, summary: "Receipt", content: "", transaction_id: null,
+      metadata: { uploaded_by: uploader, receipt_review: { state: "held" }, storage_bucket: "receipts", storage_object_path: "", mime: "image/png" } })
+    const docs = () => seed("documents", [rc(RC1, BA, U_AGA1, "2026-03-01T00:00:00.000Z"), rc(RC2, BA, U_AGA2, "2026-03-02T00:00:00.000Z"), rc(RCB, BB, U_AGB1, "2026-03-03T00:00:00.000Z")])
+    const queued = (q: any) => ((q?.rows ?? []) as Row[]).map((r) => String(r.documentId)).sort()
+    const docWrites = (from: number) => moneyWrites(from).filter((w) => w.table === "documents")
+    fresh(); docs(); let m = mark()
+    seat(BRK1)
+    const open2 = await quiet(() => X.getReceiptReview(RC2))
+    const rej2 = await quiet(() => X.rejectReceiptExpense({ documentId: RC2, reason: "duplicate" }))
+    const q1 = await quiet(() => X.listReceiptReviewQueue())
+    check("T36 NEGATIVE (the finding; RED AT BASE) — the office-1 broker opening and rejecting an office-2 agent's receipt is refused by OFFICE, ZERO document writes; their review queue holds office 1's receipt only",
+      open2?.ok === false && OFFICE_REFUSAL.test(String(open2.error)) && rej2?.ok === false && OFFICE_REFUSAL.test(blob(rej2.reasons)) && docWrites(m).length === 0 && sameSet(queued(q1), [RC1]),
+      { open2, rej2: rej2?.reasons, q1: queued(q1), writes: docWrites(m).length })
+    fresh(); docs(); seat(BRK1)
+    const open1 = await quiet(() => X.getReceiptReview(RC1))
+    seat(OWN)
+    const own2 = await quiet(() => X.getReceiptReview(RC2))
+    const qo = await quiet(() => X.listReceiptReviewQueue())
+    const ownRej = await quiet(() => X.rejectReceiptExpense({ documentId: RC2, reason: "duplicate" }))
+    const rc2 = T("documents").find((d) => d.id === RC2)
+    seat(OWNB); const qb = await quiet(() => X.listReceiptReviewQueue())
+    check("T36 POSITIVE — the office-1 broker opens office 1's receipt; the owner opens office 2's, queues both and rejects office 2's (archived); tenant B's owner queues tenant B's only",
+      open1?.ok === true && own2?.ok === true && sameSet(queued(qo), [RC1, RC2]) && ownRej?.ok === true && rc2?.status === "archived" && sameSet(queued(qb), [RCB]),
+      { open1: open1?.error, own2: own2?.error, qo: queued(qo), ownRej: ownRej?.reasons, status: rc2?.status, qb: queued(qb) })
+    seat(AG2); const self2 = await quiet(() => X.getReceiptReview(RC2))
+    seat(AG1); const other2 = await quiet(() => X.getReceiptReview(RC2))
+    check("T37 CONTROL — the uploader opens their own receipt (no reach question); another agent is refused (as at base)", self2?.ok === true && other2?.ok === false, { self2: self2?.error, other2: other2?.error })
+  }
+
+  section("§8 · T38–T41 — vendor money: drafts issued, charges collected and bills paid only inside the seat's reach; earnings to the vendor and the commerce tier; drafts by staff or the vendor itself")
+  {
+    const V = await load("app/actions/vendor-payments.ts")
+    check("the vendor-payments action file loads", !V.__err, V.__err)
+    const VA1 = id("f", 1), VA2 = id("f", 2), VB = id("f", 3)
+    const INV_D1 = id("f", 11), INV_D2 = id("f", 12), INV_C1 = id("f", 13), INV_C2 = id("f", 14), BL1 = id("f", 15), BL2 = id("f", 16)
+    const work = { description: "Listing photos", quantity: 1, unitPrice: 350, amount: 350 }
+    const raisedBy = (uid: string, team: string | null) => [work, { type: "charge_attribution", scope: "agent", user_id: uid, team_id: team, description: "Raised by agent", quantity: 0, unitPrice: 0, amount: 0 }]
+    const inv = (iid: string, status: string, billed_to: string, line_items: unknown[], transaction_id: string | null = null): Row =>
+      ({ id: iid, brokerage_id: BA, vendor_id: VA1, status, billed_to, line_items, transaction_id, total_amount: 350, subtotal: 350, invoice_number: `INV-${iid.slice(-2)}`, due_date: "2026-04-01", paid_at: null, notes: null, created_at: "2026-03-01T00:00:00.000Z" })
+    const vend = () => {
+      seed("vendors", [{ id: VA1, brokerage_id: BA, name: "Harbor Photo", email: null }, { id: VA2, brokerage_id: BA, name: "Summit Staging", email: null }, { id: VB, brokerage_id: BB, name: "Bayview Movers", email: null }])
+      seed("user_role_assignments", [{ user_id: U_VENA, vendor_id: VA1, brokerage_id: BA, role: "vendor" }])
+      seed("vendor_invoices", [inv(INV_D1, "draft", "vendor", raisedBy(U_AGA1, TA1)), inv(INV_D2, "draft", "vendor", raisedBy(U_AGA2, TA2)), inv(INV_C1, "submitted", "vendor", raisedBy(U_AGA1, TA1)),
+        inv(INV_C2, "submitted", "vendor", raisedBy(U_AGA2, TA2)), inv(BL1, "submitted", "brokerage", [work], DA1), inv(BL2, "submitted", "brokerage", [work], DA2)])
+      seed("vendor_earnings", [{ id: id("f", 21), vendor_id: VA1, brokerage_id: BA, gross_amount: 7654.32, net_amount: 6543.21, status: "available" }])
+    }
+    const vendorMoney = (from: number) => moneyWrites(from).filter((w) => w.table === "vendor_invoices" || w.table === "vendor_earnings")
+    const st = (iid: string) => T("vendor_invoices").find((r) => r.id === iid)?.status
+    const REACH = /outside your office or team|whole company's books/
+
+    fresh(); vend(); let m = mark()
+    seat(LEAD1); const sub2 = await quiet(() => V.submitVendorInvoice(INV_D2))
+    seat(BRK1); const paid2 = await quiet(() => V.markVendorChargePaid({ invoiceId: INV_C2 })); const bill2 = await quiet(() => V.markInvoicePaid({ invoiceId: BL2 }))
+    check("T38 NEGATIVE (the finding; RED AT BASE) — team 1's lead issuing team 2's draft charge; the office-1 broker marking an office-2 charge collected and an office-2 deal's vendor bill paid: each refused in words, ZERO invoice or earnings writes",
+      sub2?.success === false && REACH.test(String(sub2.error)) && paid2?.success === false && REACH.test(String(paid2.error)) && bill2?.success === false && REACH.test(String(bill2.error)) && vendorMoney(m).length === 0
+        && st(INV_D2) === "draft" && st(INV_C2) === "submitted" && st(BL2) === "submitted",
+      { sub2, paid2, bill2, writes: vendorMoney(m).map((w) => `${w.op} ${w.table}`) })
+    fresh(); vend(); m = mark()
+    seat(LEAD1); const sub1 = await quiet(() => V.submitVendorInvoice(INV_D1))
+    seat(BRK1); const paid1 = await quiet(() => V.markVendorChargePaid({ invoiceId: INV_C1 })); const bill1 = await quiet(() => V.markInvoicePaid({ invoiceId: BL1 }))
+    seat(OWN); const paidO = await quiet(() => V.markVendorChargePaid({ invoiceId: INV_C2 }))
+    check("T39 POSITIVE — team 1's lead issues team 1's draft (submitted); the office-1 broker marks office 1's charge collected (paid) and passes the reach gate on office 1's bill; the owner marks office 2's charge collected (paid)",
+      sub1?.success === true && st(INV_D1) === "submitted" && paid1?.success === true && st(INV_C1) === "paid" && !REACH.test(String(bill1?.error ?? "")) && !bill1?.__threw && paidO?.success === true && st(INV_C2) === "paid",
+      { sub1, paid1, bill1, paidO })
+    const again = await quiet(() => V.markVendorChargePaid({ invoiceId: INV_C1 }))
+    check("T39 CONTROL — marking an already-collected charge again is refused (the state rule, as at base)", again?.success === false, again)
+
+    fresh(); vend()
+    const seen = async (ctx: Ctx) => { seat(ctx); return quiet(() => V.getVendorEarningsSummary(VA1)) }
+    const asAgent = await seen(AG1), asIsa = await seen(ISA), asCon = await seen(CON)
+    const none = (s: any) => !!s && s.grossTotal === 0 && s.netTotal === 0 && (s.invoices ?? []).length === 0 && !mentionsFigure(blob(s), "7654.32") && !mentionsFigure(blob(s), "6543.21")
+    check("T40 NEGATIVE (RED AT BASE) — an agent, the isa and a contact seat of the vendor's brokerage receive none of the vendor's earnings and none of its invoices",
+      [asAgent, asIsa, asCon].every(none), { asAgent, asIsa, asCon })
+    const asOwn = await seen(OWN), asVen = await seen(VEN), asOwnB = await seen(OWNB)
+    check("T40 POSITIVE — the owner (the commerce tier) and the vendor's own seat read its earnings (gross 7654.32, net 6543.21) and its six invoices; CONTROL: tenant B's owner reads none",
+      asOwn?.grossTotal === 7654.32 && asOwn?.netTotal === 6543.21 && asOwn?.invoices?.length === 6 && asVen?.grossTotal === 7654.32 && none(asOwnB),
+      { asOwn: asOwn?.grossTotal, asVen: asVen?.grossTotal, asOwnB })
+
+    fresh(); vend(); m = mark()
+    const bill = (vendorId: string, billedTo: string) => ({ vendorId, billedTo, lineItems: [{ description: "Photos", quantity: 1, unitPrice: 100, amount: 100 }] })
+    const drafted = (from: number) => moneyWrites(from).filter((w) => w.table === "vendor_invoices" && w.op === "insert")
+    seat(CON); const cCon = await quiet(() => V.createVendorInvoice(bill(VA1, "brokerage")))
+    seat(VEN); const cOther = await quiet(() => V.createVendorInvoice(bill(VA2, "brokerage")))
+    seat(OWN); const cCharge = await quiet(() => V.createVendorInvoice(bill(VA1, "vendor")))
+    check("T41 NEGATIVE (RED AT BASE) — a contact seat drafting an invoice, the vendor seat drafting under ANOTHER vendor, and a charge ON a vendor drafted outside Vendor Charges: each refused in words, ZERO invoice rows",
+      cCon?.success === false && cOther?.success === false && cCharge?.success === false && /Vendor Charges/.test(String(cCharge.error)) && drafted(m).length === 0,
+      { cCon, cOther, cCharge, rows: drafted(m).length })
+    m = mark()
+    seat(VEN); const cSelf = await quiet(() => V.createVendorInvoice(bill(VA1, "brokerage")))
+    seat(OWN); const cOwn = await quiet(() => V.createVendorInvoice(bill(VA1, "brokerage")))
+    check("T41 POSITIVE — the vendor drafts its own bill to the brokerage and the owner drafts one: two draft rows land", cSelf?.success === true && cOwn?.success === true && drafted(m).length === 2, { cSelf, cOwn })
+    check("no door in §8 reached a payment rail, Stripe, a model or the mail dispatcher (counted seams)", G.__A1.providers === 0, G.__A1.providers)
+  }
+
+  {
     check("no fetch was attempted by any door (no provider, no network)", G.__A1.fetches === 0, G.__A1.fetches)
   }
 
@@ -462,7 +613,11 @@ async function main() {
   summary's office tag is the reach rule's (the person's office, then the agents row's) and earnings rows are placed by their agent's
   CURRENT office, not the office of record stamped on each split; mixed-office lines are judged by the line's agent (or, for a team's
   own line, its team); the email recipient circle is the tenant's finance tier and compliance officer by users.user_type (an external
-  accountant is OWNER-HELD); no live readback.`)
+  accountant is OWNER-HELD); a finance seat's receipt queue is filtered from the newest 500 receipts in review (a tenant with more
+  waiting shows an office broker only those of theirs among the 500); vendor invoices carry no office column, so a charge is judged
+  by its recorded raiser (user, then team) and a bill by its deal's agent, and an invoice naming neither is the tenant owner's; the
+  vendor earnings summary goes to the whole commerce tier tenant-wide (a vendor serves the tenant, not an office — OWNER-HELD), and a
+  refusal there still renders as zeros (its result type carries no error); no live readback.`)
   process.exit(failed ? 1 : 0)
 }
 main().catch((e) => { console.error(e); process.exit(1) })
