@@ -86,8 +86,8 @@ export async function runContentFreshness(svc: Svc, params: { brokerageId: strin
   out.stale = stale.length
   if (stale.length === 0) return out
 
-  const { isoWeekKey } = await import("@/lib/recruiting/switch-propensity-scout")
-  const dedupeTag = `EDU FRESHNESS — ${isoWeekKey(now)}`
+  const { isoWeekOf } = await import("@/lib/format/dates") // wave 159 (159P): the ISO-week survivor; isoWeekKey (a copy in the recruiting scout) is tombstoned there
+  const dedupeTag = `EDU FRESHNESS — ${isoWeekOf(now)}`
   const { data: prior } = await svc.from("agent_client_messages").select("id")
     .eq("brokerage_id", params.brokerageId).eq("entity_type", "brokerage").eq("entity_id", params.brokerageId)
     .eq("agent_kind", "recruiting_manager").ilike("rationale", `${dedupeTag}%`).limit(1).maybeSingle()

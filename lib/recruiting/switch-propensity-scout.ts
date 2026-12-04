@@ -8,21 +8,18 @@
 
 import { createServiceClient } from "@/lib/supabase/service"
 import { rankRecruitsByPropensity, type ScoredRecruit } from "@/lib/recruiting/switch-propensity"
+import { isoWeekOf } from "@/lib/format/dates"
 
 type Svc = ReturnType<typeof createServiceClient>
 
 /** The non-terminal recruit stages worth prioritizing. */
 const ACTIVE_STAGES = ["prospect", "contacted", "interviewing", "offer_extended"]
 
-/** Year-week bucket for the weekly idempotency key (UTC; pure enough for a dedupe tag). */
-export function isoWeekKey(now: Date): string {
-  const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()))
-  const day = d.getUTCDay() || 7
-  d.setUTCDate(d.getUTCDate() + 4 - day)
-  const yearStart = Date.UTC(d.getUTCFullYear(), 0, 1)
-  const week = Math.ceil(((d.getTime() - yearStart) / 86_400_000 + 1) / 7)
-  return `${d.getUTCFullYear()}-W${String(week).padStart(2, "0")}`
-}
+// TOMBSTONE (orphan doctrine §1.1, CLAUDE.md §6 — wave 159, lane 159P): isoWeekKey was deleted here. It was a
+// line-for-line copy of the ISO-8601 week label (UTC date, Thursday anchor, "YYYY-Www") whose survivor is
+// lib/format/dates.ts:229 isoWeekOf — same output for every date. Its six weekly-brief callers (vendor
+// verification / pricing / rating / coverage / doc-compliance and education freshness) imported this whole
+// recruiting scout only to reach it; they and this file now call isoWeekOf, so the dedupe tags are unchanged.
 
 /** PURE: the broker brief body from the ranked recruits (top N hot/warm targets). */
 export function buildPriorityBrief(ranked: ScoredRecruit[], topN = 5): { subject: string; body: string } | null {
@@ -58,7 +55,7 @@ export async function runSwitchPropensityScout(
   const brief = buildPriorityBrief(ranked)
   if (!brief) return out
 
-  const dedupeTag = `RECRUIT PRIORITY BRIEF — ${isoWeekKey(now)}`
+  const dedupeTag = `RECRUIT PRIORITY BRIEF — ${isoWeekOf(now)}`
   const { data: prior } = await svc
     .from("agent_client_messages")
     .select("id")

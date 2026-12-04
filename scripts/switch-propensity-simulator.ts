@@ -7,7 +7,8 @@
  * agents" brief is proposed to the broker. Nothing auto-sends.
  *
  * PURE:   computeSwitchPropensity (intent 45% / value 35% / mobility 20%, honest on missing) +
- *         rankRecruitsByPropensity + buildPriorityBrief (top hot/warm only) + isoWeekKey.
+ *         rankRecruitsByPropensity + buildPriorityBrief (top hot/warm only) + the ISO-week dedupe label (lib/format/dates.ts isoWeekOf —
+ *         the survivor of the scout's former isoWeekKey copy, wave 159 lane 159P).
  * SOURCE: the scout proposes ONE gated weekly brief (idempotent per brokerage+week); rides the recruit
  *         cron; owned by recruiting_manager.
  * LIVE (creds-gated): seed a hot + a cool recruit → scout proposes a brief naming the hot one → idempotent
@@ -17,7 +18,8 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { createClient } from "@supabase/supabase-js"
 import { computeSwitchPropensity, rankRecruitsByPropensity } from "../lib/recruiting/switch-propensity"
-import { buildPriorityBrief, isoWeekKey } from "../lib/recruiting/switch-propensity-scout"
+import { buildPriorityBrief } from "../lib/recruiting/switch-propensity-scout"
+import { isoWeekOf } from "../lib/format/dates"
 
 let pass = 0, fail = 0
 const fails: string[] = []
@@ -56,14 +58,14 @@ function pureLayer() {
   check("brief names the hot target + a score", /Hot Producer/.test(brief.body) && /%/.test(brief.body))
   check("brief EXCLUDES cool prospects (only worth-it targets)", !/Cold Rookie/.test(brief.body))
   check("all-cool pipeline → no brief (honest — nothing to prioritize)", buildPriorityBrief(rankRecruitsByPropensity([{ id: "x", first_name: "Only", last_name: "Cool", referralSource: "cold", annualVolume: 0, yearsExperience: 1 }])) === null)
-  check("isoWeekKey is stable YYYY-Www", /^\d{4}-W\d{2}$/.test(isoWeekKey(new Date("2026-06-30T00:00:00Z"))))
+  check("the ISO-week dedupe label (isoWeekOf) is stable YYYY-Www", /^\d{4}-W\d{2}$/.test(isoWeekOf(new Date("2026-06-30T00:00:00Z"))))
 }
 
 function sourceLayer() {
   console.log("\n[wiring — gated weekly brief; rides the recruit cron; owned]")
   const scout = src("lib/recruiting/switch-propensity-scout.ts")
   check("scout proposes a GATED brief (nothing auto-sends)", /proposeClientMessage\(\{[\s\S]*?agentKind: "recruiting_manager"[\s\S]*?entityType: "brokerage"/.test(scout))
-  check("idempotent per (brokerage, ISO week)", /RECRUIT PRIORITY BRIEF — \$\{isoWeekKey\(now\)\}/.test(scout))
+  check("idempotent per (brokerage, ISO week)", /RECRUIT PRIORITY BRIEF — \$\{isoWeekOf\(now\)\}/.test(scout))
   const cron = src("app/api/cron/recruit-outreach/route.ts")
   check("the weekly recruit-outreach cron runs the scout", /runSwitchPropensityScoutAll/.test(cron))
   const reg = src("lib/kernel/manager-registry.ts")

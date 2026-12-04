@@ -11,7 +11,7 @@
 
 import { createServiceClient } from "@/lib/supabase/service"
 import { rankVendorsByRecruitmentPropensity, type ScoredVendor, type VendorRecruitSignals } from "@/lib/recruiting/vendor-recruitment-propensity"
-import { isoWeekKey } from "@/lib/recruiting/switch-propensity-scout"
+import { isoWeekOf } from "@/lib/format/dates" // wave 159 (159P): the ISO-week survivor (isoWeekKey, its copy, is tombstoned in switch-propensity-scout.ts)
 
 type Svc = ReturnType<typeof createServiceClient>
 
@@ -103,7 +103,7 @@ export async function runVendorRecruitmentScout(
   const brief = buildVendorInviteBrief(ranked)
   if (!brief) return out
 
-  const dedupeTag = `VENDOR RECRUITMENT BRIEF — ${isoWeekKey(now)}`
+  const dedupeTag = `VENDOR RECRUITMENT BRIEF — ${isoWeekOf(now)}`
   const { data: prior } = await svc.from("agent_client_messages").select("id")
     .eq("brokerage_id", params.brokerageId).eq("entity_type", "brokerage").eq("entity_id", params.brokerageId)
     .eq("agent_kind", "recruiting_manager").ilike("rationale", `${dedupeTag}%`).limit(1).maybeSingle()
