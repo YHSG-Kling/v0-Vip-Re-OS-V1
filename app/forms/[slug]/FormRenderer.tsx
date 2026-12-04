@@ -2,6 +2,7 @@
 
 // C15 (wave 148, lane 148B): the ONE consent component — this form no longer renders its own consent checkbox.
 import { ConsentBoxes, useConsentBoxes } from '@/app/components/forms/ConsentBoxes'
+import { PHONE_FIELD_KEY, formHasPhoneField, phoneFieldProblem } from '@/lib/kernel/compliance/consent-component'
 import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 
@@ -38,7 +39,12 @@ export default function FormRenderer({ form, consentBrandName = 'our brokerage' 
   const [error, setError] = useState<string | null>(null)
   const [isPending, startTransition] = useTransition()
 
-  const fields: FormField[] = Array.isArray(form.fields) ? form.fields : []
+  // WAVE 159 (159E1) — owner: "phone should be collected on all forms." A configured form that asks for no phone number gets
+  // an OPTIONAL one (submitted as data.phone, the key the door reads). It is never consent: the note inside ConsentBoxes says so.
+  const configured: FormField[] = Array.isArray(form.fields) ? form.fields : []
+  const fields: FormField[] = formHasPhoneField(configured)
+    ? configured
+    : [...configured, { key: PHONE_FIELD_KEY, label: 'Phone (optional)', type: 'tel', required: false, placeholder: '305 555 0123' }]
 
   function handleChange(key: string, value: string) {
     setValues(prev => ({ ...prev, [key]: value }))
@@ -46,6 +52,11 @@ export default function FormRenderer({ form, consentBrandName = 'our brokerage' 
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
+    const phoneProblem = fields.filter(f => f.type === 'tel').map(f => phoneFieldProblem(values[f.key])).find(Boolean)
+    if (phoneProblem) {
+      setError(phoneProblem)
+      return
+    }
     if (!consent.serviceGiven) {
       setError('Please tick the first consent box (the service follow-up) so we can follow up on your request.')
       return
@@ -139,6 +150,7 @@ export default function FormRenderer({ form, consentBrandName = 'our brokerage' 
               value={values[field.key] ?? ''}
               onChange={e => handleChange(field.key, e.target.value)}
               placeholder={field.placeholder || undefined}
+              {...(field.type === 'tel' ? { autoComplete: 'tel', inputMode: 'tel' as const } : {})}
               className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
             />
           )}

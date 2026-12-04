@@ -1065,6 +1065,17 @@ async function verifyFormOwner(
   return { ok: true }
 }
 
+/** Did THIS request carry Global Privacy Control? (No request — a cron, a script — is "no signal", never a guess.) */
+async function consentedRequestSentGpc(): Promise<boolean> {
+  try {
+    const { headers } = await import('next/headers')
+    const { readGpcSignal } = await import('@/lib/lead-intelligence/visitor-identity-resolver')
+    return readGpcSignal(await headers())
+  } catch {
+    return false
+  }
+}
+
 /**
  * THE C8 ENTRY. Every consented public door calls this (the door census is in the lane-147A notes). Never throws on a refusal —
  * it answers with `refused`; a capture failure (no eligible agent, a refused insert) is `capture_failed` with the reason.
@@ -1158,6 +1169,23 @@ export async function captureConsentedContact(
         done.warnings.push(...ev.warnings)
       } catch (e) {
         done.warnings.push(`privacy evidence not recorded: ${e instanceof Error ? e.message : String(e)}`)
+      }
+      // WAVE 159 (lane 159E1): GLOBAL PRIVACY CONTROL ON THE SUBMISSION ITSELF. The browser that sent this form also sent the
+      // signal, so the profile we now know belongs to it carries the opt-out of sale / sharing — the SAME marker a fulfilled
+      // opt-out request records (lib/lead-intelligence/visitor-identity-resolver.ts recordRecognitionOptOut): no ad-audience
+      // upload (lib/ads/audience-eligibility.ts) and no website recognition of this person from now on. The boxes the person
+      // ticked are untouched — the signal is not a withdrawal of a consent to be contacted. The signal is the door's evidence
+      // (`evidence.gpc`) or this request's own `Sec-GPC` header; outside a request there is none. A refused marker write is a
+      // named warning on the result (the capture the person asked for still stands).
+      try {
+        const gpc = params.intake.evidence?.gpc === true || await consentedRequestSentGpc()
+        if (gpc) {
+          const { recordRecognitionOptOut } = await import('@/lib/lead-intelligence/visitor-identity-resolver')
+          const marked = await recordRecognitionOptOut(svc, { brokerageId: params.brokerageId, contactIds: [captured.contactId], leadIds: [] })
+          if (!marked.ok) done.warnings.push(`Global Privacy Control opt-out of sale / sharing NOT recorded: ${marked.error}`)
+        }
+      } catch (e) {
+        done.warnings.push(`Global Privacy Control opt-out of sale / sharing NOT recorded: ${e instanceof Error ? e.message : String(e)}`)
       }
       return { ...done, ok: true, contactId: captured.contactId, action: captured.action, personId: captured.personId ?? null, idempotencyKey }
     },
