@@ -7,6 +7,7 @@ import { generateTextRouted as generateText } from "@/lib/ai/models"
 import { requireCaller, requireTenantAdminOrSoloOwner } from "@/lib/auth/require-caller"
 import { tenantScope } from "@/lib/kernel/tenant-scope"
 import { TENANT_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
+import { assertOverseesAgentWork, resolveAgentWorkListScope, applyAgentWorkListScope, type AgentWorkListScope } from "@/lib/auth/agent-work-oversight"
 import { mergeBrokerageSettings } from "@/lib/settings/brokerage-settings-merge"
 import {
   CONTACT_FATIGUE_WEIGHTS_KEY, DEFAULT_CONTACT_FATIGUE_WEIGHTS, resolveContactFatigueWeights, validateContactFatigueWeights,
@@ -48,9 +49,12 @@ async function verifyContactAccess(
   contactId: string,
   auth: { userId: string; brokerageId: string; userType: string | null },
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  const viewer = await resolveFatigueViewer(auth)
-  if (!viewer.ok) return viewer
-  const { data: contact, error } = await createServiceClient()
+  // WAVE 159 (lane 159A3): a roster seat (TENANT_ADMIN_USER_TYPES by NAME) read and changed fatigue for EVERY contact of the
+  // tenant — a team lead another team's buyer, an office broker another office's. SURVIVOR: the one reach rule
+  // (lib/auth/agent-work-oversight.ts assertOverseesAgentWork with the contact's agents id): own book, led teams, office
+  // scope, the compliance officer tenant-wide. The contact is read inside the SESSION tenant first; a refused read refuses.
+  const svc = createServiceClient()
+  const { data: contact, error } = await svc
     .from("contacts")
     .select("agent_id")
     .eq("id", contactId)
@@ -59,9 +63,8 @@ async function verifyContactAccess(
     .maybeSingle()
   if (error) return { ok: false, error: `Could not load that contact: ${error.message}` }
   if (!contact) return { ok: false, error: "Forbidden" }
-  if (viewer.bookAgentId !== null && (contact as { agent_id: string | null }).agent_id !== viewer.bookAgentId) {
-    return { ok: false, error: "Forbidden — fatigue is shown for the contacts on your own book" }
-  }
+  const reach = await assertOverseesAgentWork(svc as never, auth, { agentId: (contact as { agent_id: string | null }).agent_id ?? null }, "contact")
+  if (!reach.ok) return { ok: false, error: `Forbidden — ${reach.error}` }
   return { ok: true }
 }
 
@@ -74,12 +77,23 @@ async function verifyContactAccess(
 // caller's agents.id, crossed via agents.user_id — §3, disjoint ids). The tenant
 // admin roster (TENANT_ADMIN_USER_TYPES) keeps the brokerage-wide view. A seat
 // with no agents row in this brokerage is REFUSED, never widened (§4).
+// WAVE 159 (lane 159A3): "the tenant admin roster keeps the brokerage-wide view" was a list of seat NAMES, not a reach — the
+// view is now the seat's LIST SCOPE (lib/auth/agent-work-oversight.ts resolveAgentWorkListScope): own book, led teams, the
+// office scope, the tenant only for a tenant-wide seat. A seat that oversees no agent's book (vendor, contact, the lead
+// desk's ISA) is refused in words; a refused read refuses (fail closed).
 type FatigueViewer =
-  | { ok: true; bookAgentId: string | null /* null = whole brokerage (tenant admin) */ }
+  | { ok: true; scope: AgentWorkListScope }
   | { ok: false; error: string }
 
 async function resolveFatigueViewer(auth: { userId: string; brokerageId: string; userType: string | null }): Promise<FatigueViewer> {
-  if (auth.userType && TENANT_ADMIN_USER_TYPES.has(auth.userType)) return { ok: true, bookAgentId: null }
+  const res = await resolveAgentWorkListScope(createServiceClient() as never, auth)
+  if (!res.ok) return { ok: false, error: res.error }
+  if (res.scope.kind === "none" || res.scope.kind === "lead_desk") return { ok: false, error: "Fatigue lists show the contacts of the agents you work for — this seat oversees no agent's book" }
+  return { ok: true, scope: res.scope }
+}
+
+/** The session seat's OWN agents row inside the tenant (the "agent's own book" recalculation). */
+async function ownBookAgentId(auth: { userId: string; brokerageId: string }): Promise<{ ok: true; agentId: string } | { ok: false; error: string }> {
   const { data, error } = await createServiceClient()
     .from("agents")
     .select("id")
@@ -88,7 +102,7 @@ async function resolveFatigueViewer(auth: { userId: string; brokerageId: string;
     .maybeSingle()
   if (error) return { ok: false, error: `Could not resolve your agent record: ${error.message}` }
   if (!data) return { ok: false, error: "Fatigue lists show an agent's own contacts — no agent record for this seat" }
-  return { ok: true, bookAgentId: (data as { id: string }).id }
+  return { ok: true, agentId: (data as { id: string }).id }
 }
 
 // ─── GET FATIGUE SCORE FOR ONE BUYER ─────────────────────────────────────────
@@ -227,26 +241,40 @@ export async function recalculateBrokerageFatigue(): Promise<
   | { success: false; error: string }
 > {
   const auth = await requireTenantAdminOrSoloOwner()
-  if (!auth.ok) {
+  // WAVE 159 (lane 159A3): the WHOLE-brokerage recalculation (a write over every contact's fatigue score) is for a seat whose
+  // reach IS the tenant and may write (lib/auth/agent-work-oversight.ts resolveAgentWorkListScope: the tenant owner, a
+  // single-office tenant's broker, a team lead whose team is the tenant) — or a solo owner, whose tenant is their book. A
+  // roster seat with narrower reach (an office broker, a team lead, the read-only compliance officer) falls through to the
+  // own-book path below, exactly as a non-admin seat does.
+  let tenantWide = false
+  if (auth.ok) {
+    if (!TENANT_ADMIN_USER_TYPES.has(auth.userType)) tenantWide = true
+    else {
+      const scope = await resolveAgentWorkListScope(createServiceClient() as never, { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType })
+      if (!scope.ok) return { success: false, error: scope.error }
+      tenantWide = scope.scope.kind === "tenant" && scope.scope.canWrite
+    }
+  }
+  if (!tenantWide) {
     // AN AGENT'S OWN BOOK (wave 88, lane 88A — owner: "Need fatigue also for agents"). A seat that is
     // not the tenant admin no longer just gets "Forbidden": the SAME core runs over the contacts on
     // THEIR OWN book (contacts.agent_id = their agents.id, resolved from the session by the one
     // viewer), inside the session tenant. No lead is read or counted (§5).
     const caller = await requireCaller()
     if (!caller.ok) return { success: false, error: caller.error }
-    const viewer = await resolveFatigueViewer(caller)
-    if (!viewer.ok) return { success: false, error: viewer.error }
-    if (viewer.bookAgentId === null) return { success: false, error: auth.error }
+    const own = await ownBookAgentId(caller)
+    if (!own.ok) return { success: false, error: auth.ok ? own.error : auth.error }
     try {
       const data = await runFatigueSweep(
         tenantScope(caller.brokerageId, "buyer-fatigue recalculate — agent's own book"),
-        { bookAgentId: viewer.bookAgentId },
+        { bookAgentId: own.agentId },
       )
       return { success: true, data }
     } catch (err) {
       return { success: false, error: (err as Error).message }
     }
   }
+  if (!auth.ok) return { success: false, error: auth.error } // unreachable (tenantWide implies auth.ok) — narrows the type
   try {
     const data = await runFatigueSweep(tenantScope(auth.brokerageId, "buyer-fatigue recalculate"))
     return { success: true, data }
@@ -427,8 +455,8 @@ export async function getHighFatigueBuyers(_brokerageId?: string) {
     .in("id", contactIds)
     .eq("brokerage_id", auth.brokerageId)
     .is("deleted_at", null)
-  // An agent sees only the contacts on their own book (see resolveFatigueViewer).
-  const { data: contacts, error: contactsErr } = await (viewer.bookAgentId === null ? contactsQ : contactsQ.eq("agent_id", viewer.bookAgentId))
+  // The seat sees only the contacts of the agents it oversees (see resolveFatigueViewer — wave 159 list scope).
+  const { data: contacts, error: contactsErr } = await applyAgentWorkListScope(contactsQ, viewer.scope, { agent: "agent_id" })
   if (contactsErr) return { success: false as const, error: contactsErr.message }
 
   const contactMap = new Map((contacts || []).map(c => [c.id, c]))
@@ -457,9 +485,9 @@ export async function getBrokerageFatigueAlerts(_brokerageId?: string) {
     .eq("dismissed", false)
     .order("created_at", { ascending: false })
     .limit(50)
-  // An agent sees only the alerts raised for their own contacts
-  // (fatigue_alerts.agent_user_id is a users.id — the session user's own id).
-  const { data, error } = await (viewer.bookAgentId === null ? alertsQ : alertsQ.eq("agent_user_id", auth.userId))
+  // The seat's list scope on the alert's agent (fatigue_alerts.agent_user_id is a users.id — the users.id form of the scope;
+  // an agent's own scope is exactly their own id, as before).
+  const { data, error } = await applyAgentWorkListScope(alertsQ, viewer.scope, { user: "agent_user_id" })
 
   if (error) return { success: false as const, error: error.message }
   return { success: true as const, data: data ?? [] }
@@ -492,8 +520,8 @@ export async function getBrokerageFatigueData(_brokerageId?: string) {
     .in("id", contactIds)
     .eq("brokerage_id", auth.brokerageId)
     .is("deleted_at", null)
-  // An agent sees only the contacts on their own book (see resolveFatigueViewer).
-  const { data: contacts, error: contactsErr } = await (viewer.bookAgentId === null ? contactsQ : contactsQ.eq("agent_id", viewer.bookAgentId))
+  // The seat sees only the contacts of the agents it oversees (see resolveFatigueViewer — wave 159 list scope).
+  const { data: contacts, error: contactsErr } = await applyAgentWorkListScope(contactsQ, viewer.scope, { agent: "agent_id" })
   if (contactsErr) return { success: false as const, error: contactsErr.message }
 
   // Fetch the agent's USER (name) for each contact. contacts.agent_id is an
