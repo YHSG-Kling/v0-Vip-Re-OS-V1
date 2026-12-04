@@ -1949,6 +1949,17 @@ export type CatalogField =
   | "dnc_flag"
   | "record_count"               // HOW MANY records match — a count, never a record
   | "dataset_schema"
+  // Wave 159 (lane 159H — the owner's field list, each named by the QUESTION, one spelling each):
+  | "mortgage_loan_type"         // the loan type of the recorded (origination) mortgage — conventional / FHA / VA …
+  | "open_lien_count"            // how many recorded liens are open on the parcel
+  | "owner_name_mailing"         // the owner of record and the owner's mailing address
+  | "rent_estimate"
+  | "listing_status_history"     // MLS status and listing history
+  | "tcpa_litigator_flag"        // the number belongs to a known TCPA litigator — NOT a Do Not Call flag
+  | "vacancy_flag"
+  | "absentee_owner"
+  | "hoa_fee"
+  | "current_mortgage_payoff"    // the SERVICER's payoff figure — never a data-provider field (MORTGAGE_FIGURE_RULE)
 
 /** How the field's value is made — the purpose decides which qualities answer it (this is how a specialty wins, not a rank). */
 export type FieldQuality = "recorded_document" | "provider_record" | "point_estimate" | "modeled" | "range_or_bucket" | "flag" | "count"
@@ -2096,6 +2107,24 @@ export const PROVIDER_FIELD_CATALOG: readonly ProviderFieldCatalogRecord[] = Obj
   { id: "datafiniti:people.search:owner_phone", provider: "datafiniti", operation: "POST /v4/people/search", field: "owner_phone", documentedFieldName: "phoneNumbers[].number (+ tcpa)", quality: "provider_record", provenance: "unknown", evidence: ev("https://docs.datafiniti.co/docs/people-data-schema.md", "exact keys documented; NO DNC field"), price: DF_PAID_PRICE, matchKeys: ["first+last+email", "work city / zip"], freshness: "dateUpdated per record", connection: "rest", adapter: "dormant" },
   { id: "datafiniti:mcp.df_count:record_count", provider: "datafiniti", operation: "MCP df_count / REST num_records: 0", field: "record_count", documentedFieldName: "num_found", quality: "count", provenance: "n/a", evidence: ev("https://docs.datafiniti.co/mcp-server", "df_count is credit-free; a search finding 0 records charges nothing (how-credits-work-api)"), price: DF_FREE_PRICE, matchKeys: ["the same typed query a paid pull would send"], freshness: "at query", connection: "rest", adapter: "dormant" },
   { id: "datafiniti:mcp.df_get_schema:dataset_schema", provider: "datafiniti", operation: "MCP df_get_schema", field: "dataset_schema", documentedFieldName: "schema", quality: "count", provenance: "n/a", evidence: ev("https://docs.datafiniti.co/mcp-server", "df_get_schema is credit-free"), price: DF_FREE_PRICE, matchKeys: ["data_type"], freshness: "at query", connection: "official_mcp", adapter: "absent" },
+  // ── Wave 159 (lane 159H): the rest of the owner's field list, for the providers ALREADY on the scorecard. Field names are the
+  //    ones the 2026-12-03 research read on each provider's own page (so `retrieved` stays that day); every price these rows carry
+  //    was re-read on 2026-12-04 and is recorded in PROVIDER_PRICE_RECHECK. Appended, so no earlier row moves. ──
+  { id: "versium:demographic.financial:mortgage_loan_type", provider: "versium", operation: "GET /v2/demographic?output[]=financial", field: "mortgage_loan_type", documentedFieldName: "Mortgage Purchase Loan Type", quality: "provider_record", provenance: "unknown", evidence: ev("https://api-documentation.versium.com/reference/demographic-output-sample.md", "listed in the `financial` output sample beside Mortgage Purchase Amount / Date"), price: { ...V_PRICE, unit: "match_credit", unitsPerRecord: 1, amountUsd: 0.05, chargedOn: "record_requested" }, matchKeys: ["address+city/state or zip", "first+last+zip"], freshness: "unpublished", connection: "rest", adapter: "wired" },
+  { id: "datafiniti:property.search:mortgage_loan_type", provider: "datafiniti", operation: "POST /v4/properties/search", field: "mortgage_loan_type", documentedFieldName: "transactions[].loanType (+ interestType, mortgageTerm)", quality: "recorded_document", provenance: "recorded", evidence: ev("https://docs.datafiniti.co/docs/property-data-schema.md", "exact key documented"), price: DF_PAID_PRICE, matchKeys: ["address"], freshness: "dateUpdated per record", connection: "rest", adapter: "absent" },
+  { id: "batchdata:property.search:open_lien_count", provider: "batchdata", operation: "POST /api/v1/property/search (dataset mortgage-liens)", field: "open_lien_count", documentedFieldName: "the Mortgage & Open Liens dataset (dataset only; no public field list)", quality: "recorded_document", provenance: "recorded", evidence: part("https://batchdata.io/pricing", "dataset named on the pricing page (re-read 2026-12-04, included in every Property Data tier); the count FIELD is not in a readable public list — not assumed"), price: { ...BD_PROP_PRICE, addOn: null }, matchKeys: ["property address"], freshness: "unpublished", connection: "rest", adapter: "dormant" },
+  { id: "rentcast:properties:owner_name_mailing", provider: "rentcast", operation: "GET /v1/properties", field: "owner_name_mailing", documentedFieldName: "owner.names, owner.type, owner.mailingAddress", quality: "provider_record", provenance: "unknown", evidence: ev("https://developers.rentcast.io/reference/property-data-schema.md", "property record schema; the wired adapter reads owner.mailingAddress (lib/property/rentcast.ts normalizeRentcastPropertyDetail)"), price: RC_PRICE, matchKeys: ["full address"], freshness: "record as of RentCast's refresh; cache 30 d", connection: "rest", adapter: "wired" },
+  { id: "datafiniti:property.search:owner_name_mailing", provider: "datafiniti", operation: "POST /v4/properties/search", field: "owner_name_mailing", documentedFieldName: "owners[], mostRecentOwnerFirstName / LastName", quality: "provider_record", provenance: "unknown", evidence: ev("https://docs.datafiniti.co/docs/property-data-schema.md", "exact keys documented"), price: DF_PAID_PRICE, matchKeys: ["address"], freshness: "dateUpdated per record", connection: "rest", adapter: "absent" },
+  { id: "rentcast:avm.rent:rent_estimate", provider: "rentcast", operation: "GET /v1/avm/rent/long-term", field: "rent_estimate", documentedFieldName: "rent, rentRangeLow, rentRangeHigh (+ comparables)", quality: "point_estimate", provenance: "modeled", evidence: ev("https://developers.rentcast.io/llms.txt", "rent estimate (long-term) endpoint; one call = one request. The product's typed rent-estimate door was retired (lib/external/rentcast-typed.ts header) — documented, not wired"), price: RC_PRICE, matchKeys: ["full address"], freshness: "estimated at request time", connection: "rest", adapter: "absent" },
+  { id: "datafiniti:property.search:rent_estimate", provider: "datafiniti", operation: "POST /v4/properties/search", field: "rent_estimate", documentedFieldName: "mostRecentRentalPriceAmount (a listing price, not a model)", quality: "provider_record", provenance: "unknown", evidence: part("https://docs.datafiniti.co/docs/property-data-schema.md", "a rental LISTING price, not a rent estimate — must pass a sample test before it answers the question"), price: DF_PAID_PRICE, matchKeys: ["address"], freshness: "dateUpdated per record", connection: "rest", adapter: "absent" },
+  { id: "rentcast:listings.sale:listing_status_history", provider: "rentcast", operation: "GET /v1/listings/sale/{id}", field: "listing_status_history", documentedFieldName: "status, listedDate, removedDate, history (sale listings)", quality: "provider_record", provenance: "unknown", evidence: part("https://developers.rentcast.io/llms.txt", "sale-listings endpoint documented; the wired adapter reads `status` (lib/property/rentcast.ts getRentcastListingStatus). An aggregated listing record — never a substitute for the tenant's own MLS / IDX feed"), price: RC_PRICE, matchKeys: ["listing id", "full address"], freshness: "at request", connection: "rest", adapter: "wired" },
+  { id: "datafiniti:people.search:tcpa_litigator_flag", provider: "datafiniti", operation: "POST /v4/people/search", field: "tcpa_litigator_flag", documentedFieldName: "tcpa (boolean — TCPA litigator list)", quality: "flag", provenance: "unknown", evidence: ev("https://docs.datafiniti.co/docs/people-data-schema.md", "exact key documented; it is a LITIGATOR flag, not Do Not Call"), price: DF_PAID_PRICE, matchKeys: ["first+last+email", "phone"], freshness: "dateUpdated per record", connection: "rest", adapter: "dormant" },
+  { id: "batchdata:skip_trace:tcpa_litigator_flag", provider: "batchdata", operation: "POST /api/v3/property/skip-trace", field: "tcpa_litigator_flag", documentedFieldName: "TCPA flag (per phone)", quality: "flag", provenance: "unknown", evidence: part("https://batchdata.io/faq", "skip trace: the FAQ says every phone returned carries a Do Not Call flag and a TCPA flag; a TCPA Check API is listed"), price: { unit: "matched_record", unitsPerRecord: 1, amountUsd: 0.02, chargedOn: "match", priceVersion: "batchdata.io/pricing@2026-12-04 Skip Tracing Growth $2,000 / 100,000 / month (ceiling at full use; unchanged from 2026-12-03)", effectiveDate: "2026-12-04", status: "verified", commitmentUsdPerMonth: 2000, addOn: null }, matchKeys: ["property address", "phone"], freshness: "at check", connection: "rest", adapter: "dormant" },
+  { id: "datafiniti:property.search:vacancy_flag", provider: "datafiniti", operation: "POST /v4/properties/search", field: "vacancy_flag", documentedFieldName: "vacancy.vacant, mostRecentVacancy", quality: "flag", provenance: "unknown", evidence: ev("https://docs.datafiniti.co/docs/property-data-schema.md", "exact keys documented"), price: DF_PAID_PRICE, matchKeys: ["address"], freshness: "firstDateSeen / lastDateSeen", connection: "rest", adapter: "absent" },
+  { id: "batchdata:property.search:vacancy_flag", provider: "batchdata", operation: "POST /api/v1/property/search (quick list vacant)", field: "vacancy_flag", documentedFieldName: "quick list \"Vacant property or vacant lot\"", quality: "flag", provenance: "unknown", evidence: part("https://batchdata.io/quick-lists", "documented as a list filter (display name) only"), price: { ...BD_PROP_PRICE, addOn: null }, matchKeys: ["geography", "property address"], freshness: "unpublished", connection: "rest", adapter: "dormant" },
+  { id: "datafiniti:property.search:absentee_owner", provider: "datafiniti", operation: "POST /v4/properties/search", field: "absentee_owner", documentedFieldName: "absenteeOwner.absent, mostRecentAbsenteeOwner", quality: "flag", provenance: "unknown", evidence: ev("https://docs.datafiniti.co/docs/property-data-schema.md", "exact keys documented"), price: DF_PAID_PRICE, matchKeys: ["address"], freshness: "firstDateSeen / lastDateSeen", connection: "rest", adapter: "absent" },
+  { id: "batchdata:property.search:absentee_owner", provider: "batchdata", operation: "POST /api/v1/property/search (quick list absentee)", field: "absentee_owner", documentedFieldName: "quick list \"Absentee owner\" (in-state / out-of-state)", quality: "flag", provenance: "unknown", evidence: part("https://batchdata.io/quick-lists", "documented as a list filter (display name) only"), price: { ...BD_PROP_PRICE, addOn: null }, matchKeys: ["geography", "property address"], freshness: "unpublished", connection: "rest", adapter: "dormant" },
+  { id: "rentcast:properties:hoa_fee", provider: "rentcast", operation: "GET /v1/properties", field: "hoa_fee", documentedFieldName: "hoa.fee", quality: "provider_record", provenance: "unknown", evidence: ev("https://developers.rentcast.io/reference/property-data-schema.md", "property record schema; the wired adapter reads hoa.fee (lib/property/rentcast.ts hoaMonthly). A fee, never an HOA lien"), price: RC_PRICE, matchKeys: ["full address"], freshness: "record as of RentCast's refresh; cache 30 d", connection: "rest", adapter: "wired" },
 ] satisfies ProviderFieldCatalogRecord[])
 
 /** The fields the drain's property-dataset step (the "capability BatchData had") asks about. */
@@ -2215,7 +2244,132 @@ export function effectiveCostPerUsableRecord(row: ProviderFieldCatalogRecord, op
   const yieldPerAttempt = hit * usableShare
   if (yieldPerAttempt <= 0) return { usd: null, basis, note: "measured yield is zero — no usable record per attempt (never a divide-by-zero zero)" }
   const note = `${basis === "measured" ? `measured hit ${r6(hit)} × usable ${r6(usableShare)} over ${m!.attempts} attempts` : "documented price at yield 1 (a LOWER bound until measured)"}${p.commitmentUsdPerMonth ? (fixed > 0 ? `; $${p.commitmentUsdPerMonth}/month commitment allocated over ${opts.plannedMonthlyVolume} records` : `; a $${p.commitmentUsdPerMonth}/month commitment is NOT allocated (no volume supplied)`) : ""}`
-  return { usd: r6((perAttempt + fixed) / yieldPerAttempt), basis, note }
+  // Wave 159 (159H): the arithmetic is the ONE effective-cost formula (fieldEffectiveCost below) — same order of operations, so
+  // every figure this function returned before is returned unchanged (perAttempt + fixed, over hit × usable share × 1 × 1 × 1).
+  const core = fieldEffectiveCost({
+    priceUsd: { value: p.amountUsd, basis: "published" }, unitsPerRecord: p.unitsPerRecord, chargedOn: p.chargedOn,
+    matchRate: { value: hit, basis: m ? "measured" : "assumed" }, fillRate: { value: usableShare, basis: m ? "measured" : "assumed" },
+    fixedUsdPerAttempt: { value: fixed, basis: fixed > 0 ? "published" : "assumed" },
+  })
+  return { usd: core.usd, basis, note }
+}
+
+/** Where a number in the effective-cost formula came from. A published price at an ASSUMED yield of 1 is a LOWER bound. */
+export type CostInputBasis = "measured" | "published" | "assumed"
+export interface CostInput { value: number | null; basis: CostInputBasis }
+export interface FieldEffectiveCostInputs {
+  /** USD per unit (per call / per credit / per record) at the price version. */
+  priceUsd: CostInput
+  unitsPerRecord: number
+  chargedOn: ProviderFieldCatalogRecord["price"]["chargedOn"]
+  /** Share of attempts the provider matched to the subject. */
+  matchRate: CostInput
+  /** Share of MATCHED records that carry the field at all. */
+  fillRate: CostInput
+  /** Share of filled values that agree with the ground truth (the county record for a recorded figure). Default 1, assumed. */
+  accuracyRate?: CostInput
+  /** Share of correct values recent enough for the purpose (recorded within the freshness window). Default 1, assumed. */
+  freshnessPass?: CostInput
+  /** 1 when the License permits the purpose, 0 when it does not — a value nobody may use is not a usable record. Default 1, assumed. */
+  legallyUsable?: CostInput
+  /** Fixed monthly plan + minimums + rights / compliance cost, already spread per attempt (0 when no volume is planned). */
+  fixedUsdPerAttempt?: CostInput
+  /** The expected cost of failed lookups and retries per attempt (beyond what a per-record charge already bills). */
+  failedLookupUsdPerAttempt?: CostInput
+}
+
+/**
+ * PURE — THE effective-cost formula (directive 159H), one place for every surface that ranks a provider on cost:
+ *
+ *   effective cost per usable record = (data usage + fixed / minimums / rights per attempt + failed lookups)
+ *                                      ÷ (match × fill × accuracy × freshness × legally usable)
+ *
+ * which is "price per call ÷ (match rate × fill rate × accuracy)" when there is no fixed cost and every other factor is 1. A
+ * per-MATCH price is paid only on a match; a per-record price on every attempt. Every input is returned with its basis
+ * (measured / published / assumed) so the figure can never read as a measurement when it is an assumption. An unknown price or
+ * an unknown rate makes the cost UNKNOWN (null) — never a zero and never a guess.
+ */
+export function fieldEffectiveCost(i: FieldEffectiveCostInputs): { usd: number | null; basis: CostInputBasis; formula: string; inputs: Array<{ name: string; value: number | null; basis: CostInputBasis }>; unknown: string[] } {
+  const one: CostInput = { value: 1, basis: "assumed" }
+  const zero: CostInput = { value: 0, basis: "assumed" }
+  const acc = i.accuracyRate ?? one, fresh = i.freshnessPass ?? one, legal = i.legallyUsable ?? one
+  const fixedIn = i.fixedUsdPerAttempt ?? zero, failedIn = i.failedLookupUsdPerAttempt ?? zero
+  const inputs = [
+    { name: "price per unit (USD)", ...i.priceUsd }, { name: "units per record", value: i.unitsPerRecord, basis: "published" as CostInputBasis },
+    { name: "match rate", ...i.matchRate }, { name: "fill rate", ...i.fillRate }, { name: "accuracy", ...acc }, { name: "freshness pass", ...fresh },
+    { name: "legally usable", ...legal }, { name: "fixed / minimums / rights per attempt (USD)", ...fixedIn }, { name: "failed lookups per attempt (USD)", ...failedIn },
+  ]
+  const basis: CostInputBasis = inputs.some((x) => x.basis === "assumed") ? "assumed" : inputs.some((x) => x.basis === "measured") ? "measured" : "published"
+  const formula = "(price × units × (match if charged per match, else 1) + fixed per attempt + failed lookups per attempt) ÷ (match × fill × accuracy × freshness × legally usable)"
+  const unknown = inputs.filter((x) => x.value === null || !Number.isFinite(x.value as number)).map((x) => x.name)
+  if (unknown.length > 0) return { usd: null, basis, formula, inputs, unknown }
+  const price = i.priceUsd.value as number, hit = i.matchRate.value as number
+  const perAttempt = price * i.unitsPerRecord * (i.chargedOn === "match" ? hit : 1)
+  const numerator = perAttempt + (fixedIn.value as number) + (failedIn.value as number)
+  const denominator = hit * (i.fillRate.value as number) * (acc.value as number) * (fresh.value as number) * (legal.value as number)
+  if (!(denominator > 0)) return { usd: null, basis, formula, inputs, unknown: ["usable yield is zero (no usable record per attempt — a divide-by-zero is never a cost)"] }
+  if (i.chargedOn === "never" || price === 0) return { usd: numerator > 0 ? r6(numerator / denominator) : 0, basis, formula, inputs, unknown }
+  return { usd: r6(numerator / denominator), basis, formula, inputs, unknown }
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// THE THREE MORTGAGE FIGURES (wave 159, lane 159H — acceptance 61). Owner, 2026-12-04: "if we are not getting what we are looking
+// for like mortgage amounts, then you need to figure out which provider … will give us what we need and low costing." A mortgage
+// AMOUNT is three different numbers, and the product must never let one stand in for another:
+//   · RECORDED mortgage — the loan as originated: amount, date, lender, loan type, how many liens are open. Public record (county
+//     recorder) or a data provider's copy of it. It says what was borrowed, not what is owed.
+//   · ESTIMATED balance — what is probably still owed: the recorded terms run forward on an amortization schedule (or a provider's
+//     model). An ESTIMATE, labelled so wherever it is shown; equity and loan-to-value built on it are estimates too.
+//   · CURRENT payoff — what it takes to release the lien today (principal + interest to the day + fees). It exists ONLY on the
+//     servicer's payoff statement, requested with the seller's written authorization. No data provider sells it, and no estimate
+//     is ever presented as it.
+// The canonical amortization for an estimated balance is lib/charts/explainer-diagram.ts `remainingBalance` (one formula — this
+// block classifies and labels; it does not add a second amortizer).
+// ═════════════════════════════════════════════════════════════════════════════
+
+export type MortgageFigureKind = "recorded_mortgage" | "estimated_balance" | "current_payoff"
+
+/** Which of the three figures each mortgage field IS. A field not listed is not a mortgage figure. */
+export const MORTGAGE_FIGURE_OF_FIELD: Readonly<Partial<Record<CatalogField, MortgageFigureKind>>> = Object.freeze({
+  mortgage_original_amount: "recorded_mortgage",
+  mortgage_origination_date: "recorded_mortgage",
+  mortgage_lender_name: "recorded_mortgage",
+  mortgage_loan_type: "recorded_mortgage",
+  open_lien_count: "recorded_mortgage",
+  open_mortgage_balance: "estimated_balance",
+  equity_estimate: "estimated_balance",
+  loan_to_value: "estimated_balance",
+  current_mortgage_payoff: "current_payoff",
+})
+
+/** The rule each figure lives under — the plain sentence a person sees, and the only source each may come from. */
+export const MORTGAGE_FIGURE_RULE: Readonly<Record<MortgageFigureKind, { name: string; sources: string; never: string }>> = Object.freeze({
+  recorded_mortgage: { name: "Recorded mortgage", sources: "the county recorder's mortgage document, or a data provider's copy of the public record", never: "never shown as what is owed today, and never as a payoff" },
+  estimated_balance: { name: "Estimated balance", sources: "the recorded loan terms run forward on an amortization schedule, or a provider's model — always labelled an estimate", never: "never shown as a payoff, and never used as the payoff on a net sheet" },
+  current_payoff: { name: "Current payoff", sources: "only the loan servicer's payoff statement, requested with the seller's written authorization", never: "never bought from a data provider and never estimated" },
+})
+
+/** Why a data provider is never asked for a payoff (the arbiter's reason and the field waterfall's last word). */
+export const PAYOFF_ONLY_FROM_SERVICER = "a current payoff comes only from the loan servicer's payoff statement, requested with the seller's written authorization — no data provider sells it, and an estimated balance is never presented as it"
+
+/**
+ * PURE — the label a mortgage figure carries wherever it is shown: which of the three it is, where it came from, and what it is
+ * NOT. A provider that does not say whether its value is recorded or modeled (provenance unknown) is labelled exactly that.
+ * Returns null for a field that is not a mortgage figure.
+ */
+export function describeMortgageFigure(field: CatalogField, provenance: ProviderFieldCatalogRecord["provenance"] | "servicer_statement" | null = null): { kind: MortgageFigureKind; label: string; isPayoff: boolean; isEstimate: boolean; caution: string } | null {
+  const kind = MORTGAGE_FIGURE_OF_FIELD[field]
+  if (!kind) return null
+  const rule = MORTGAGE_FIGURE_RULE[kind]
+  if (kind === "current_payoff") {
+    const fromServicer = provenance === "servicer_statement"
+    return { kind, isPayoff: fromServicer, isEstimate: false, label: fromServicer ? "Current payoff — from the loan servicer's payoff statement" : "Current payoff — not on file. Request the payoff statement from the loan servicer with the seller's written authorization.", caution: rule.never }
+  }
+  const source = kind === "estimated_balance"
+    ? (provenance === "recorded" ? "calculated from the recorded loan terms" : provenance === "modeled" ? "modeled by a data provider" : "reported by a data provider (method not stated)")
+    : (provenance === "recorded" ? "from the recorded mortgage (public record)" : provenance === "modeled" ? "modeled by a data provider" : "reported by a data provider (source not stated)")
+  const what = kind === "estimated_balance" ? `${rule.name} — an estimate, ${source}` : `${rule.name} — the loan as originated, ${source}`
+  return { kind, isPayoff: false, isEstimate: kind === "estimated_balance", label: `${what}. Not a payoff.`, caution: rule.never }
 }
 
 const FIELD_CUSTOMER_MESSAGE: Record<FieldArbitrationOutcome, string> = {
@@ -2275,6 +2429,13 @@ export function decideFieldProvider(req: FieldArbitrationRequest): FieldArbitrat
   at(3, "pass")
   // 4 · candidates that VERIFIABLY cover the exact field
   const rows = catalog.filter((r) => r.field === req.field)
+  // Wave 159 (159H, acceptance 61): a CURRENT PAYOFF is never bought — whatever a catalog row (or a fixture, or a model) claims.
+  // A payoff already on file (step 1) or the seller's servicer statement (step 2) answered above; past them there is no source.
+  if (MORTGAGE_FIGURE_OF_FIELD[req.field] === "current_payoff") {
+    for (const row of rows) candidates.push({ provider: row.provider, recordId: row.id, verdict: "lost", lostBecause: PAYOFF_ONLY_FROM_SERVICER, unitPriceUsd: row.price.amountUsd, effectiveCostPerUsableUsd: null, costBasis: null, priceVersion: row.price.priceVersion })
+    at(4, "stop"); at(8, "stop")
+    return { ...done("no_provider", [...crossNote, PAYOFF_ONLY_FROM_SERVICER]), customerMessage: "A payoff comes only from the lender's payoff statement, requested with the seller's written authorization — it is never estimated here." }
+  }
   if (rows.length === 0) { at(4, "stop"); at(8, "stop"); return done("no_provider", [...crossNote, `no provider operation in the catalog documents ${req.field} — unknown, never manufactured`]) }
   const okQ = acceptableQualities(req.field, req.purpose)
   const needs = PURPOSE_LICENSE[req.purpose]
@@ -2393,9 +2554,271 @@ function documentedFieldsOf(provider: string, fields: readonly CatalogField[], c
 }
 
 // TOMBSTONE (wave 158 158D second follow-up): `verifiedFieldsOf` (referenced nowhere) is retired. Survivor: decideFieldProvider step 4,
-// lib/ai-isa/property-lookup-rail.ts:2291-2296. It tests each field individually — deed, lien, foreclosure — against its own
+// lib/ai-isa/property-lookup-rail.ts:2452-2457. It tests each field individually — deed, lien, foreclosure — against its own
 // catalog row, and admits a dataset-level ("partial") row only after a sample test proves that exact field. The duplicate ignored
-// that proof and would have disagreed with the router. Per-field reader: the lien drain, lib/ai-isa/property-lookup-rail.ts:2496.
+// that proof and would have disagreed with the router. Per-field reader: the lien drain, lib/ai-isa/property-lookup-rail.ts:2919.
+
+// ═════════════════════════════════════════════════════════════════════════════
+// THE FIELD WATERFALL — PER-FIELD COST ORDERING (wave 159, lane 159H — directive 159H "rank evidence-backed FIELDS and PURPOSES,
+// not whole companies"). It EXTENDS the arbiter above (decideFieldProvider stays the one decision of what may be bought TODAY) and
+// the route table (routeCapability stays the capability-level order): what neither carried is the comparison an owner needs to
+// choose the cheapest ADEQUATE source per field — including sources the product has never integrated. Those are researched
+// candidates (FIELD_QUOTE_CANDIDATES): public pricing and documentation read on 2026-12-04, no sign-up, no call. They are never
+// routable, carry no credential name and make ZERO calls; integrating one is an owner decision and a reviewed change.
+// ═════════════════════════════════════════════════════════════════════════════
+
+const EV159 = "2026-12-04"
+
+/** Every price the catalog rows carry, re-read on 2026-12-04 from the provider's own page (directive 159H "re-check every price").
+ *  The rows keep the price version they were seeded with on 2026-12-03 — this is the re-check recorded beside them, not a rewrite. */
+export const PROVIDER_PRICE_RECHECK: ReadonlyArray<{ provider: ScorecardProvider; url: string; retrieved: string; unchanged: boolean | null; observed: string }> = Object.freeze([
+  { provider: "rentcast", url: "https://www.rentcast.io/api", retrieved: EV159, unchanged: true, observed: "Developer $0 / 50 requests (overage $0.20); Foundation $74 / 1,000 ($0.06); Growth $199 / 5,000 ($0.03); Scale $449 / 25,000 ($0.015). Owner details, valuation estimates, comps, listings and market trends are listed; mortgage data is not mentioned." },
+  { provider: "versium", url: "https://versium.com/pricing", retrieved: EV159, unchanged: true, observed: "prepaid packs $250 / 5,000 up to $10,000 / 500,000 ($0.05 down to $0.02 a credit); annual from $5,000 / 250,000, as low as $0.005 at high volume. Credits per output sit on a separate table; the documentation host was not reachable from this session on 2026-12-04, so financial = 1 credit and Full Demographic = 3 credits are carried from 2026-12-03." },
+  { provider: "batchdata", url: "https://batchdata.io/pricing", retrieved: EV159, unchanged: true, observed: "Property Data Growth $1,000 / 100,000 records up to Enterprise $10,000 / 3,000,000 (\"Mortgage & Open Liens\" and \"Pre-Foreclosure\" included in the plan); Skip Tracing Growth $2,000 / 100,000; add-ons History (Deed) $500 and Permit Summary $1,250 a month. No minimum term stated; annual pricing not shown." },
+  { provider: "datafiniti", url: "https://datafiniti.co/pricing/", retrieved: EV159, unchanged: null, observed: "HTTP 404 again on 2026-12-04. Only third-party aggregators list plans — not seeded; every paid Datafiniti row keeps a null (unknown) price." },
+])
+
+/**
+ * A source the product does NOT call — a researched vendor, a public record, the tenant's own feed or the servicer. Deliberately
+ * NOT a ScorecardProvider: it is never routable, has no adapter, carries no credential name and makes zero calls. It exists so the
+ * waterfall can say "the cheapest adequate source for this field is X, if integrated", with the evidence and the price basis.
+ */
+export interface FieldQuoteCandidate {
+  id: string
+  kind: "vendor" | "public_record" | "tenant_first_party" | "servicer_statement"
+  vendor: string
+  product: string
+  fields: readonly CatalogField[]
+  provenance: ProviderFieldCatalogRecord["provenance"]
+  price: {
+    /** published = a per-unit price on the vendor's page; published_minimum = only a plan floor; quote_required = no public price. */
+    basis: "published" | "published_minimum" | "quote_required" | "closed_to_new_customers"
+    /** USD per record at the published price (a plan's price ÷ its included records at full use, said so in the note); null = unknown. */
+    amountUsd: number | null
+    unit: string
+    minimumUsdPerMonth: number | null
+    /** false when the plan floor is a fee charged ON TOP of the per-unit price (it buys access, not records); default true — the
+     *  per-unit price is the plan ÷ its included records, so only the floor's SHORTFALL at a low volume is added. */
+    floorCoversRecords?: boolean
+    /** "match" when the vendor charges only for a successful call (a match); default: every record requested. */
+    chargedOn?: "match" | "record_requested"
+    note: string
+  }
+  coverage: string
+  license: string
+  evidence: { status: "verified" | "partial" | "unverified"; url: string; retrieved: string; note: string }
+  adapter: "absent"
+}
+
+const qc = (c: Omit<FieldQuoteCandidate, "adapter" | "evidence"> & { evidence: Omit<FieldQuoteCandidate["evidence"], "retrieved"> }): FieldQuoteCandidate => ({ ...c, evidence: { ...c.evidence, retrieved: EV159 }, adapter: "absent" })
+const MORTGAGE_RECORDED: readonly CatalogField[] = ["mortgage_original_amount", "mortgage_origination_date", "mortgage_lender_name", "mortgage_loan_type"]
+
+/** Researched 2026-12-04 from public pricing and documentation pages only (no sign-up, no trial key, no call). */
+export const FIELD_QUOTE_CANDIDATES: readonly FieldQuoteCandidate[] = Object.freeze([
+  // ── the recorded-mortgage question: who has the loan as recorded, at what published price ──
+  qc({ id: "county_recorder:official_records", kind: "public_record", vendor: "County clerk official records (Okaloosa, Santa Rosa, Escambia, Walton)", product: "Official records index + document images (bulk subscription or per-document)", fields: [...MORTGAGE_RECORDED, "deed_transfer", "open_lien_count", "foreclosure_status"], provenance: "recorded",
+    price: { basis: "quote_required", amountUsd: null, unit: "bulk subscription (per county)", minimumUsdPerMonth: null, note: "no bulk price is published for these four clerks (searched 2026-12-04). Florida benchmarks: Miami-Dade Clerk FTP $110 per folder a month (effective 2025-10-01) and $420 a month for images; Lake County Clerk FTP $850 a year + $60 setup (its pages disagree). ASSUMED to confirm per county: the principal is on the recorded mortgage image; whether the INDEX carries the amount varies by county. Open-lien count is a derivation (mortgages recorded minus satisfactions), not a field" },
+    coverage: "the county itself — the ground truth every provider's recorded-mortgage value is checked against", license: "public record; bulk delivery terms are set per clerk (not read for these four)", evidence: { status: "partial", url: "https://www2.miamidadeclerk.gov/Developers", note: "benchmark prices only; the four panhandle clerks publish no bulk price" } }),
+  qc({ id: "attom:basic_property", kind: "vendor", vendor: "ATTOM", product: "Property Data API — Basic Property (ownership and mortgage information)", fields: [...MORTGAGE_RECORDED, "owner_name_mailing", "deed_transfer"], provenance: "recorded",
+    price: { basis: "published_minimum", amountUsd: null, unit: "monthly plan (call volume not published)", minimumUsdPerMonth: 500, note: "plans start at $500 a month (pricing page); the per-record price needs a quote — the included calls are not published" },
+    coverage: "national coverage as the vendor describes it on its mortgage data page (not verified here)", license: "the pricing page says endpoint availability and coverage vary by License — terms not read", evidence: { status: "partial", url: "https://www.attomdata.com/solutions/delivery/property-data-api/pricing/", note: "plan contents on the pricing page; loan amount, lender name and type, loan type and recording data named in prose on attomdata.com/data/transactions-mortgage-data/mortgage-loan-data — JSON keys not read" } }),
+  qc({ id: "attom:loan_model", kind: "vendor", vendor: "ATTOM", product: "Loan data analytics (estimated balance)", fields: ["open_mortgage_balance", "equity_estimate"], provenance: "modeled",
+    price: { basis: "quote_required", amountUsd: null, unit: "not published", minimumUsdPerMonth: null, note: "ATTOM describes an amortized-balance estimate that it calls a payoff total — under the three-figure rule it is an ESTIMATED balance, never a payoff, whatever the vendor calls it" },
+    coverage: "as Basic Property", license: "terms not read", evidence: { status: "partial", url: "https://www.attomdata.com/data/transactions-mortgage-data/mortgage-loan-data/", note: "prose only" } }),
+  qc({ id: "attom:premium_property", kind: "vendor", vendor: "ATTOM", product: "Property Data API — Premium Property (pre-foreclosure, AVM, rental AVM)", fields: ["foreclosure_status", "home_value", "rent_estimate"], provenance: "unknown",
+    price: { basis: "quote_required", amountUsd: null, unit: "contact sales", minimumUsdPerMonth: 500, note: "no published price (contact sales); Premium contents inferred from the comparison table (its columns are unlabelled in text)" },
+    coverage: "foreclosure page: NOD / lis pendens, auction date, foreclosure amounts, trustee and servicer details", license: "terms not read", evidence: { status: "partial", url: "https://www.attomdata.com/data/foreclosure-data/", note: "fields named in prose; JSON keys not read" } }),
+  qc({ id: "attom:building_permits", kind: "vendor", vendor: "ATTOM", product: "Building Permits (add-on to either plan)", fields: ["building_permit"], provenance: "recorded",
+    price: { basis: "quote_required", amountUsd: null, unit: "add-on", minimumUsdPerMonth: 500, note: "listed as an add-on; no price" },
+    coverage: "not stated", license: "terms not read", evidence: { status: "partial", url: "https://www.attomdata.com/solutions/delivery/property-data-api/pricing/", note: "add-on named on the pricing page" } }),
+  qc({ id: "estated:property_api", kind: "vendor", vendor: "Estated (an ATTOM company)", product: "Estated property API", fields: [...MORTGAGE_RECORDED, "owner_name_mailing"], provenance: "unknown",
+    price: { basis: "closed_to_new_customers", amountUsd: null, unit: "n/a", minimumUsdPerMonth: null, note: "ATTOM acquired Estated (announced 2022-08-16); ATTOM's help article says it is not offered to new customers and is being rebuilt inside the ATTOM API — use the ATTOM row" },
+    coverage: "n/a", license: "n/a", evidence: { status: "verified", url: "https://cloud-help.attomdata.com/article/661-is-estated-api-being-replaced", note: "ATTOM's own help article" } }),
+  qc({ id: "realestateapi:payg", kind: "vendor", vendor: "RealEstateAPI", product: "Property Detail — pay-as-you-go", fields: [...MORTGAGE_RECORDED], provenance: "unknown",
+    price: { basis: "published", amountUsd: 0.1, unit: "property record (pay-as-you-go, a limited-time promotional rate)", minimumUsdPerMonth: null, note: "no commitment or minimum spend; every endpoint except address autocomplete" },
+    coverage: "not stated on the pricing page", license: "the pricing page states no separate data license; the terms of service were not read", evidence: { status: "partial", url: "https://www.realestateapi.com/pricing", note: "mortgage data is listed in the unified payload; field keys not read (a third-party summary shows a currentMortgages array) — a sample test must prove the exact fields" } }),
+  qc({ id: "realestateapi:starter", kind: "vendor", vendor: "RealEstateAPI", product: "Property Detail — Starter subscription", fields: [...MORTGAGE_RECORDED], provenance: "unknown",
+    price: { basis: "published", amountUsd: 0.019967, unit: "credit at full use ($599 a month ÷ 30,000 credits)", minimumUsdPerMonth: 599, note: "annual term billed monthly (month to month also offered); Growth $1,200 / 150,000 and Pro $2,500 / 400,000; overage at the same unit price when opted in" },
+    coverage: "not stated", license: "terms of service not read", evidence: { status: "partial", url: "https://www.realestateapi.com/pricing", note: "as pay-as-you-go" } }),
+  qc({ id: "realestateapi:involuntary_liens", kind: "vendor", vendor: "RealEstateAPI", product: "Involuntary liens add-on", fields: ["involuntary_lien"], provenance: "unknown",
+    price: { basis: "published", amountUsd: 0.5, unit: "lookup (between $0.50 and $1 by subscription tier — the LOWER bound is carried)", minimumUsdPerMonth: null, note: "add-on to a subscription" },
+    coverage: "not stated", license: "terms of service not read", evidence: { status: "partial", url: "https://www.realestateapi.com/pricing", note: "named on the pricing page" } }),
+  qc({ id: "propertyradar:solo", kind: "vendor", vendor: "PropertyRadar", product: "Solo plan exports (API access included)", fields: ["mortgage_original_amount", "mortgage_lender_name", "open_lien_count", "equity_estimate", "foreclosure_status", "vacancy_flag", "owner_name_mailing"], provenance: "unknown",
+    price: { basis: "published", amountUsd: 0.0119, unit: "exported record at full use ($119 a month ÷ 10,000 exports; extra exports $0.02 each)", minimumUsdPerMonth: 119, note: "Team $249 / 25,000 and Business $599 / 50,000 exports; phones and emails $0.08 / $0.06 / $0.04 per contact by plan" },
+    coverage: "not stated on the pricing page", license: "partner / embedded rights unverified — PROVIDER_ACTIVATION.propertyradar is dormant pending rights", evidence: { status: "partial", url: "https://www.propertyradar.com/pricing", note: "the pricing page lists title history (deeds, loans, liens, assignments), foreclosures and vacancy — field keys not read" } }),
+  qc({ id: "melissa:property_cloud", kind: "vendor", vendor: "Melissa", product: "Property Cloud API (annual subscription)", fields: ["mortgage_original_amount", "mortgage_lender_name", "owner_name_mailing", "deed_transfer"], provenance: "unknown",
+    price: { basis: "published", amountUsd: 0.0176, unit: "property record ($1,760 a year ÷ 100,000 records, paid up front)", minimumUsdPerMonth: 146.67, note: "the $1,760 is paid up front for the year — spread here as a $146.67-a-month floor that the included records already cover; credit packs $40 / 10,000 credits also listed; credits per property lookup not stated" },
+    coverage: "not stated", license: "terms not read", evidence: { status: "partial", url: "https://www.melissa.com/pricing", note: "the pricing page names property and mortgage data but lists no field names" } }),
+  qc({ id: "housecanary:property_estimate", kind: "vendor", vendor: "HouseCanary", product: "Property Estimate API (Teams plan $199 a month)", fields: ["home_value"], provenance: "modeled",
+    price: { basis: "published", amountUsd: 0.05, unit: "successful call", minimumUsdPerMonth: 199, floorCoversRecords: false, chargedOn: "match", note: "the $199 a month Teams plan (users and reports) is charged ON TOP of the per-call price; Property Analytics API $0.30–$0.50 (basic), $2.50–$4 (premium), $4–$6 (premium plus) per successful call by plan" },
+    coverage: "not stated", license: "terms not read", evidence: { status: "partial", url: "https://www.housecanary.com/pricing", note: "price read; the estimate's fields were not (the API docs did not render)" } }),
+  qc({ id: "housecanary:mortgage_lien", kind: "vendor", vendor: "HouseCanary", product: "Property Analytics API (mortgage / lien endpoints)", fields: ["mortgage_original_amount", "open_mortgage_balance"], provenance: "unknown",
+    price: { basis: "quote_required", amountUsd: null, unit: "successful call", minimumUsdPerMonth: 79, floorCoversRecords: false, chargedOn: "match", note: "which price tier a mortgage / lien endpoint sits in is not on the pricing page — unknown, not guessed" },
+    coverage: "not stated", license: "terms not read", evidence: { status: "unverified", url: "https://api-docs.housecanary.com/", note: "the API reference did not render — the endpoint is not confirmed" } }),
+  qc({ id: "datatree:first_american", kind: "vendor", vendor: "First American DataTree", product: "DataTree property and lien reports", fields: [...MORTGAGE_RECORDED, "open_lien_count"], provenance: "recorded",
+    price: { basis: "quote_required", amountUsd: null, unit: "not published", minimumUsdPerMonth: null, note: "the product page refused the request (HTTP 403) on 2026-12-04" },
+    coverage: "not read", license: "not read", evidence: { status: "unverified", url: "https://dna.firstam.com/datatree", note: "HTTP 403" } }),
+  qc({ id: "cotality:property_data", kind: "vendor", vendor: "Cotality (formerly CoreLogic)", product: "360 Property Data", fields: [...MORTGAGE_RECORDED, "open_lien_count", "home_value"], provenance: "recorded",
+    price: { basis: "quote_required", amountUsd: null, unit: "enterprise contract", minimumUsdPerMonth: null, note: "no self-service price is published (search, 2026-12-04)" },
+    coverage: "not read", license: "not read", evidence: { status: "unverified", url: "https://www.cotality.com/360-property-data/realquest", note: "no vendor price page found" } }),
+  // ── owner, parcel and permit facts ──
+  qc({ id: "fl_dor:nal_roll", kind: "public_record", vendor: "Florida Department of Revenue — NAL assessment roll", product: "Statewide county tax-roll files (name, address, legal)", fields: ["owner_name_mailing", "absentee_owner"], provenance: "recorded",
+    price: { basis: "published", amountUsd: 0, unit: "file download", minimumUsdPerMonth: null, note: "a free public download; confidential and exempt owners are withheld; absentee is a DERIVATION (mailing address differs from the parcel, no homestead exemption), not a field; the layout changes yearly (2026 NAL users guide)" },
+    coverage: "all 67 Florida counties, annual roll", license: "public record", evidence: { status: "partial", url: "https://floridarevenue.com/property/Pages/DataPortal_RequestAssessmentRollGISData.aspx", note: "portal and NAL users guide found; the files were not downloaded" } }),
+  qc({ id: "regrid:parcel_api", kind: "vendor", vendor: "Regrid", product: "Parcel API (standard / premium schema)", fields: ["owner_name_mailing"], provenance: "recorded",
+    price: { basis: "quote_required", amountUsd: null, unit: "self-serve plan (plans page not read)", minimumUsdPerMonth: null, note: "enterprise licensing above 10,000 records a month; 30-day free sandbox; no mortgage data" },
+    coverage: "parcel boundaries nationwide", license: "API / tiles terms (not read)", evidence: { status: "partial", url: "https://regrid.com/api", note: "owner names and mailing addresses named under Enhanced Ownership" } }),
+  qc({ id: "shovels:permits", kind: "vendor", vendor: "Shovels", product: "Permit API (Basic plan)", fields: ["building_permit"], provenance: "recorded",
+    price: { basis: "published", amountUsd: 0.02396, unit: "credit = one cleaned permit record ($599 a month ÷ 25,000 credits)", minimumUsdPerMonth: 599, note: "Free plan 500 credits a month (10 results a query, no downloads); Pro $999 a month for twice the credits" },
+    coverage: "panhandle county coverage NOT confirmed (the coverage dashboard was not opened)", license: "enterprise data License separate", evidence: { status: "partial", url: "https://www.shovels.ai/pricing", note: "pricing read; coverage not read" } }),
+  // ── contact compliance ──
+  qc({ id: "ftc:national_dnc", kind: "public_record", vendor: "FTC National Do Not Call Registry", product: "Registry download by area code", fields: ["dnc_flag"], provenance: "recorded",
+    price: { basis: "published", amountUsd: 0, unit: "per area code a year", minimumUsdPerMonth: null, note: "first five area codes free; $85 per additional area code a year in FY 2027; every area code $23,425 a year. The registry is accessed by the calling seller (each brokerage), not resold — counsel confirms how a platform scrubs for its tenants" },
+    coverage: "national", license: "federal Telemarketing Sales Rule access terms", evidence: { status: "verified", url: "https://www.ftc.gov/news-events/news/press-releases/2026/08/ftc-announces-2027-telemarketer-fees-access-national-do-not-call-registry", note: "fees quoted from the FTC release" } }),
+  qc({ id: "tcpa_litigator_list:scrub", kind: "vendor", vendor: "TCPA Litigator List", product: "Litigator scrub", fields: ["tcpa_litigator_flag"], provenance: "unknown",
+    price: { basis: "quote_required", amountUsd: null, unit: "not read", minimumUsdPerMonth: null, note: "the pricing page refused the request (HTTP 403) on 2026-12-04" },
+    coverage: "not read", license: "not read", evidence: { status: "unverified", url: "https://tcpalitigatorlist.com/pricing/", note: "HTTP 403" } }),
+  // ── first-party: what the tenant and the seller already hold ──
+  qc({ id: "tenant:mls_idx", kind: "tenant_first_party", vendor: "The tenant's own MLS / IDX feed", product: "Listing status and history", fields: ["listing_status_history", "hoa_fee"], provenance: "recorded",
+    price: { basis: "published", amountUsd: 0, unit: "the tenant's own MLS license", minimumUsdPerMonth: null, note: "the system of record for listing status; display follows the MLS's IDX rules" },
+    coverage: "the tenant's MLS", license: "the tenant's MLS / IDX agreement", evidence: { status: "partial", url: "https://www.reso.org/data-dictionary/", note: "RESO calls its Data Dictionary the industry's common language for listing fields; the exact status / association-fee field names are not on that page" } }),
+  qc({ id: "servicer:payoff_statement", kind: "servicer_statement", vendor: "The loan servicer", product: "Payoff statement (seller's written authorization)", fields: ["current_mortgage_payoff"], provenance: "n/a",
+    price: { basis: "published", amountUsd: 0, unit: "statement request", minimumUsdPerMonth: null, note: "the only source of a current payoff; any fee is the servicer's" },
+    coverage: "the seller's own loan", license: "the seller's authorization", evidence: { status: "verified", url: "https://www.consumerfinance.gov/rules-policy/regulations/1026/36/", note: "Regulation Z §1026.36(c)(3): the creditor, assignee or servicer sends \"an accurate statement of the total outstanding balance\" within seven business days of a written request from the consumer or a person acting on the consumer's behalf" } }),
+] satisfies FieldQuoteCandidate[])
+
+/** The owner's field list (directive 159H task 1), as the questions a person asks — each mapped to the one spelling per field. */
+export const OWNER_FIELD_LIST_159: ReadonlyArray<{ question: string; fields: readonly CatalogField[]; purpose: FieldPurpose }> = Object.freeze([
+  { question: "Owner name and mailing address", fields: ["owner_name_mailing"], purpose: "tenant_record_enrichment" },
+  { question: "Recorded mortgage — amount, date, lender, loan type", fields: ["mortgage_original_amount", "mortgage_origination_date", "mortgage_lender_name", "mortgage_loan_type"], purpose: "tenant_record_enrichment" },
+  { question: "Open lien count", fields: ["open_lien_count"], purpose: "tenant_record_enrichment" },
+  { question: "Estimated balance, equity and loan-to-value", fields: ["open_mortgage_balance", "equity_estimate", "loan_to_value"], purpose: "tenant_record_enrichment" },
+  { question: "Current payoff", fields: ["current_mortgage_payoff"], purpose: "tenant_record_enrichment" },
+  { question: "Home value (AVM)", fields: ["home_value"], purpose: "valuation" },
+  { question: "Rent estimate", fields: ["rent_estimate"], purpose: "valuation" },
+  { question: "Building permits", fields: ["building_permit"], purpose: "tenant_record_enrichment" },
+  { question: "MLS status and history", fields: ["listing_status_history"], purpose: "tenant_record_enrichment" },
+  { question: "Phone and email append", fields: ["owner_phone", "owner_email"], purpose: "tenant_record_enrichment" },
+  { question: "Do Not Call and TCPA litigator flags", fields: ["dnc_flag", "tcpa_litigator_flag"], purpose: "compliance_scrub" },
+  { question: "Vacancy", fields: ["vacancy_flag"], purpose: "tenant_record_enrichment" },
+  { question: "Absentee owner", fields: ["absentee_owner"], purpose: "tenant_record_enrichment" },
+  { question: "Pre-foreclosure", fields: ["foreclosure_status"], purpose: "tenant_record_enrichment" },
+  { question: "HOA fee", fields: ["hoa_fee"], purpose: "tenant_record_enrichment" },
+])
+
+export type FieldWaterfallStatus = "own_record" | "first_party" | "callable" | "held" | "needs_sample" | "held_price" | "not_integrated" | "unverified" | "closed"
+
+export interface FieldWaterfallStep {
+  rank: number
+  source: string
+  kind: "own_record" | FieldQuoteCandidate["kind"] | "catalog"
+  /** The catalog provider (routable through the arbiter) — null for a candidate, which is never routable. */
+  provider: ScorecardProvider | null
+  status: FieldWaterfallStatus
+  provenance: ProviderFieldCatalogRecord["provenance"]
+  cost: ReturnType<typeof fieldEffectiveCost>
+  priceNote: string
+  why: string
+  evidenceUrl: string | null
+  /** The capability whose route this field rides (law 3: agents ask for the capability, never the vendor) and the position on it. */
+  routeCapability: ProviderCapability | null
+  routePosition: number | null
+}
+
+export interface FieldWaterfall {
+  field: CatalogField
+  purpose: FieldPurpose
+  figure: ReturnType<typeof describeMortgageFigure>
+  steps: FieldWaterfallStep[]
+  /** The arbiter's decision TODAY — the only thing that may spend. The waterfall never overrides it. */
+  today: { outcome: FieldArbitrationOutcome; provider: ScorecardProvider | null; reasons: string[] }
+  /** The cheapest paid source callable today (null when none), and the cheapest adequate source IF integrated (a comparison). */
+  cheapestCallable: FieldWaterfallStep | null
+  cheapestIfIntegrated: FieldWaterfallStep | null
+}
+
+/**
+ * PURE — the per-field waterfall: own record first, then the tenant's own feed / the servicer, then free public records, then
+ * every paid source in order of effective cost per usable record (callable ones first, unknown cost last). Every cost carries its
+ * inputs and their basis; at the default assumed yield of 1 a cost is a LOWER bound, and the step says so. Nothing here calls,
+ * spends or activates: `today` is decideFieldProvider's verdict, and only that verdict is ever acted on.
+ */
+export function planFieldWaterfall(field: CatalogField, opts: {
+  purpose?: FieldPurpose
+  requestTenantId?: string | null
+  /** Measured yield per catalog provider for this field (the ledger's), used where ≥ MIN_MEASURED_ATTEMPTS. */
+  measured?: FieldArbitrationRequest["measured"]
+  /** Assumed rates applied to every step without a measurement — labelled ASSUMED on every input. Default 1 (a lower bound). */
+  assumed?: { matchRate?: number; fillRate?: number; accuracyRate?: number }
+  plannedMonthlyVolume?: number | null
+  /** @proofSeam — default PROVIDER_FIELD_CATALOG / FIELD_QUOTE_CANDIDATES. */
+  catalog?: readonly ProviderFieldCatalogRecord[]
+  candidates?: readonly FieldQuoteCandidate[]
+} = {}): FieldWaterfall {
+  const purpose = opts.purpose ?? "tenant_record_enrichment"
+  const catalog = opts.catalog ?? PROVIDER_FIELD_CATALOG
+  const cands = opts.candidates ?? FIELD_QUOTE_CANDIDATES
+  const figure = describeMortgageFigure(field)
+  const isPayoff = MORTGAGE_FIGURE_OF_FIELD[field] === "current_payoff"
+  const today = decideFieldProvider({ field, purpose, requestTenantId: opts.requestTenantId ?? "platform-preview", measured: opts.measured, catalog })
+  const cap = (Object.entries(CAPABILITY_CATALOG_FIELDS) as Array<[ProviderCapability, readonly CatalogField[]]>).find(([, fs]) => fs.includes(field))?.[0] ?? null
+  const routeRows = cap ? ((CONTACT_PROVIDER_ROUTES as unknown as Record<string, ReadonlyArray<{ provider: string }>>)[cap] ?? []) : []
+  const a = opts.assumed ?? {}
+  const rate = (measured: number | null, assumed: number | undefined): CostInput => (measured !== null ? { value: measured, basis: "measured" } : { value: assumed ?? 1, basis: "assumed" })
+  // A plan's floor counts only for its SHORTFALL at the planned volume: a price derived as "plan ÷ included records at full use"
+  // already carries the plan, so the floor adds max(0, floor ÷ volume − unit price) — never the whole floor a second time.
+  // A floor that is a fee ON TOP of the per-unit price (it buys access, not records) is spread in full over the volume.
+  const floorShortfall = (floorUsd: number | null, unitUsd: number | null, coversRecords = true): CostInput => {
+    const v = opts.plannedMonthlyVolume
+    if (!floorUsd || !v || v <= 0) return { value: 0, basis: "assumed" }
+    return { value: r6(coversRecords ? Math.max(0, floorUsd / v - (unitUsd ?? 0)) : floorUsd / v), basis: "published" }
+  }
+  const needs = PURPOSE_LICENSE[purpose]
+  const rights = PROVIDER_CONTRACTED_RIGHTS
+  const steps: Array<Omit<FieldWaterfallStep, "rank"> & { group: number }> = []
+  steps.push({ group: 0, source: "Your own records (a verified value already on file)", kind: "own_record", provider: null, status: "own_record", provenance: "n/a", cost: fieldEffectiveCost({ priceUsd: { value: 0, basis: "published" }, unitsPerRecord: 0, chargedOn: "never", matchRate: { value: 1, basis: "assumed" }, fillRate: { value: 1, basis: "assumed" } }), priceNote: "$0", why: "step 1 of the arbiter: a verified value on file is reused before anything is asked", evidenceUrl: null, routeCapability: cap, routePosition: null })
+  for (const c of cands) {
+    if (!c.fields.includes(field)) continue
+    const cost = fieldEffectiveCost({ priceUsd: { value: c.price.amountUsd, basis: "published" }, unitsPerRecord: 1, chargedOn: c.price.chargedOn ?? "record_requested", matchRate: rate(null, a.matchRate), fillRate: rate(null, a.fillRate), accuracyRate: rate(null, a.accuracyRate), fixedUsdPerAttempt: floorShortfall(c.price.minimumUsdPerMonth, c.price.amountUsd, c.price.floorCoversRecords ?? true) })
+    const group = c.kind === "tenant_first_party" || c.kind === "servicer_statement" ? 1 : c.kind === "public_record" ? 2 : 3
+    const status: FieldWaterfallStatus = c.price.basis === "closed_to_new_customers" ? "closed" : c.kind === "tenant_first_party" || c.kind === "servicer_statement" ? "first_party" : c.evidence.status === "unverified" ? "unverified" : "not_integrated"
+    steps.push({ group, source: `${c.vendor} — ${c.product}`, kind: c.kind, provider: null, status, provenance: c.provenance, cost, priceNote: `${c.price.basis.replace(/_/g, " ")}: ${c.price.amountUsd === null ? "unknown" : `$${c.price.amountUsd}`} per ${c.price.unit}${c.price.minimumUsdPerMonth ? `; plan floor $${c.price.minimumUsdPerMonth} a month` : ""} — ${c.price.note}`, why: `${c.kind === "vendor" ? "researched, never integrated — zero calls; an owner decision and a reviewed change to integrate" : c.kind === "public_record" ? "a public record — integrating it is a reviewed change" : "held by the tenant or the seller"}. Evidence ${c.evidence.status}: ${c.evidence.note}. License: ${c.license}`, evidenceUrl: c.evidence.url, routeCapability: cap, routePosition: null })
+  }
+  if (!isPayoff) {
+    for (const row of catalog) {
+      if (row.field !== field) continue
+      const m = opts.measured?.[row.provider]
+      const mm = m && m.attempts >= MIN_MEASURED_ATTEMPTS ? m : null
+      const hit = mm ? mm.matched / mm.attempts : null
+      const usableShare = mm ? (mm.matched > 0 ? mm.usable / mm.matched : 0) : null
+      const lic: ProviderLicenseFlags = { ...PROVIDER_PUBLIC_LICENSE[row.provider], ...(rights[row.provider] ?? {}) }
+      const prohibited = needs.filter((k) => lic[k] === "prohibited")
+      const cost = fieldEffectiveCost({ priceUsd: { value: row.price.status === "verified" ? row.price.amountUsd : null, basis: "published" }, unitsPerRecord: row.price.unitsPerRecord, chargedOn: row.price.chargedOn, matchRate: rate(hit, a.matchRate), fillRate: rate(usableShare, a.fillRate), accuracyRate: rate(null, a.accuracyRate),
+        // A License that PROHIBITS the purpose makes no record usable (the formula's legally-usable factor is 0); UNKNOWN stays 1, assumed.
+        legallyUsable: prohibited.length > 0 ? { value: 0, basis: "published" } : { value: 1, basis: needs.every((k) => lic[k] === "permitted") ? "published" : "assumed" },
+        fixedUsdPerAttempt: floorShortfall(row.price.commitmentUsdPerMonth, row.price.amountUsd) })
+      const cand = today.candidates.find((x) => x.recordId === row.id)
+      const proven = !!(PROVIDER_FIELD_SAMPLE_PROOF[row.id]?.usable) || !!(mm && mm.usable > 0)
+      const status: FieldWaterfallStatus = cand && cand.verdict !== "lost" ? "callable"
+        : row.evidence.status === "unverified" ? "unverified"
+        : row.evidence.status === "partial" && !proven ? "needs_sample"
+        : row.adapter === "absent" ? "not_integrated"
+        : row.price.status !== "verified" || row.price.amountUsd === null ? "held_price"
+        : "held"
+      const pos = routeRows.findIndex((r) => r.provider === row.provider)
+      steps.push({ group: 3, source: `${row.provider} — ${row.operation} (${row.documentedFieldName})`, kind: "catalog", provider: row.provider, status, provenance: row.provenance, cost, priceNote: row.price.amountUsd === null ? `unknown (${row.price.priceVersion})` : `$${row.price.amountUsd} per ${row.price.unit.replace(/_/g, " ")} × ${row.price.unitsPerRecord}, charged on ${row.price.chargedOn.replace(/_/g, " ")} (${row.price.priceVersion})`, why: cand?.lostBecause ?? (cand ? `${cand.verdict} by the arbiter today` : "not considered for this purpose"), evidenceUrl: row.evidence.url, routeCapability: cap, routePosition: pos >= 0 ? pos : null })
+    }
+  }
+  const statusRank = (s: FieldWaterfallStatus) => (s === "callable" || s === "own_record" || s === "first_party" ? 0 : s === "closed" ? 2 : 1)
+  steps.sort((x, y) => x.group - y.group || statusRank(x.status) - statusRank(y.status) || (x.cost.usd ?? Infinity) - (y.cost.usd ?? Infinity) || x.source.localeCompare(y.source))
+  const ranked: FieldWaterfallStep[] = steps.map(({ group: _g, ...s }, i) => ({ ...s, rank: i + 1 }))
+  const paid = ranked.filter((s) => s.kind === "catalog" || s.kind === "vendor" || s.kind === "public_record")
+  const cheapestCallable = paid.find((s) => s.status === "callable") ?? null
+  // ADEQUATE = a known cost, evidence not unverified, open to new customers, and not HELD by the arbiter today for a reason that
+  // integrating would not fix (a quality the question does not accept, a License hold). The tenant's own feed counts: it is $0.
+  const adequate = ranked.filter((s) => (s.kind === "catalog" || s.kind === "vendor" || s.kind === "public_record" || s.kind === "tenant_first_party") && s.cost.usd !== null && s.status !== "unverified" && s.status !== "closed" && s.status !== "held").sort((x, y) => (x.cost.usd as number) - (y.cost.usd as number))
+  return { field, purpose, figure, steps: ranked, today: { outcome: today.outcome, provider: today.chosen?.provider ?? null, reasons: today.reasons }, cheapestCallable, cheapestIfIntegrated: isPayoff ? null : adequate[0] ?? null }
+}
 
 /** PURE — the lien-status fields a lead / contact row still lacks (what the drain's property step would ask about). */
 export function lienStatusFieldsMissing(entityType: "lead" | "contact", entity: Record<string, unknown>): CatalogField[] {
