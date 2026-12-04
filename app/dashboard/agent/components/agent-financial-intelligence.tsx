@@ -1,6 +1,7 @@
 "use client"
 
 import Link from "next/link"
+import { plainLabel, STATUS_LABEL } from "@/app/components/layout/plain-label"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -160,7 +161,7 @@ export function AgentFinancialIntelligence({
                       : '—'}
                   </span>
                   <span className="font-medium">{formatCurrency(deal.amount)}</span>
-                  <Badge variant="outline" className="text-[10px]">{deal.status}</Badge>
+                  <Badge variant="outline" className="text-xs">{plainLabel(STATUS_LABEL, deal.status)}</Badge>
                   {deal.transactions?.id && (
                     <Link href={`/dashboard/transactions/${deal.transactions.id}`} className="text-xs text-primary hover:underline">
                       View
