@@ -600,6 +600,112 @@ async function main() {
     check("no door in §8 reached a payment rail, Stripe, a model or the mail dispatcher (counted seams)", G.__A1.providers === 0, G.__A1.providers)
   }
 
+  // ═══ §9 — the tenant-wide money reports, their reels and their door; the billing page's identity ═══════════════════════════
+  // A counted storage stub on the in-memory client (the board packet stores a PDF; the door signs a link). No live bucket.
+  // The in-memory client has no case-sensitive `.like`; the door's LEGACY-URL lookup (lib/storage/signed-doc-url.ts
+  // locateDocumentRows) is answered with its `.ilike` here. No fixture row carries a legacy URL, so it matches nothing either way.
+  const storage = () => {
+    const m = G.__A1.mem as any, from0 = m.from.bind(m)
+    m.from = (t: string) => { const b = from0(t); if (typeof b.like !== "function") b.like = (c: string, p: string) => b.ilike(c, p); return b }
+    m.storage = { from: (bucket: string) => ({
+      list: async () => ({ data: [], error: null }),
+      upload: async (p: string) => { G.__A1.uploads = (G.__A1.uploads ?? 0) + 1; return { data: { path: p }, error: null } },
+      createSignedUrl: async (p: string) => ({ data: { signedUrl: `https://signed.example.test/${bucket}/${p}?t=1` }, error: null }),
+      getPublicUrl: (p: string) => ({ data: { publicUrl: `https://public.example.test/${bucket}/${p}` } }),
+    }) }
+  }
+  const NOW = new Date("2026-03-08T02:00:00.000Z")
+  const told = (type: string, b: string) => T("notifications").filter((n) => n.type === type && n.brokerage_id === b).map((n) => String(n.user_id)).sort()
+
+  section("§9 · T42 — the partners' meeting (the tenant's booked GCI and weighted pipeline) goes only to people whose reach is the whole tenant")
+  {
+    const PM = await load("lib/intelligence/partners-meeting.ts")
+    check("the partners' meeting module loads", !PM.__err, PM.__err)
+    let producerCalls = 0
+    const producer = async () => { producerCalls++; return null }
+    const BC = id("1", 3), BS = id("1", 4), U_C1 = id("b", 11), U_C2 = id("b", 12), U_S1 = id("b", 13)
+    const others = () => {
+      seed("brokerages", [{ id: BC, plan_tier: "brokerage" }, { id: BS, plan_tier: "solo_agent" }])
+      seed("users", [
+        { id: U_C1, brokerage_id: BC, user_type: "agent", first_name: "Casey", location_id: null, team_id: null, deleted_at: null },
+        { id: U_C2, brokerage_id: BC, user_type: "agent", first_name: "Rowan", location_id: null, team_id: null, deleted_at: null },
+        { id: U_S1, brokerage_id: BS, user_type: "agent", first_name: "Sam", location_id: null, team_id: null, deleted_at: null },
+      ])
+      seed("agents", [
+        { id: id("c", 11), user_id: U_C1, brokerage_id: BC, team_id: null, location_id: null, is_active: true },
+        { id: id("c", 12), user_id: U_C2, brokerage_id: BC, team_id: null, location_id: null, is_active: true },
+        { id: id("c", 13), user_id: U_S1, brokerage_id: BS, team_id: null, location_id: null, is_active: true },
+      ])
+    }
+    const meet = (b: string) => quiet(() => PM.producePartnersMeeting(b, { now: NOW, producer }, G.__A1.db()))
+    fresh(); others()
+    const rA = await meet(BA), rC = await meet(BC)
+    check("T42 NEGATIVE (the finding; RED AT BASE) — the office-1 broker and the office-2 broker admin of a multi-office tenant receive no meeting; a tenant with no leadership sends its GCI to none of its agents",
+      !told("partners_meeting", BA).includes(U_BRKA1) && !told("partners_meeting", BA).includes(U_BRKA2) && told("partners_meeting", BC).length === 0,
+      { A: told("partners_meeting", BA), C: told("partners_meeting", BC), rA, rC })
+    const rS = await meet(BS), rB = await meet(BB)
+    check("T42 POSITIVE — the owner (a recorded tenant leadership grant) receives tenant A's meeting; a solo-tier agent (their own shop) receives theirs; tenant B's owner receives tenant B's",
+      sameSet(told("partners_meeting", BA), [U_OWNA]) && sameSet(told("partners_meeting", BS), [U_S1]) && sameSet(told("partners_meeting", BB), [U_OWNB]) && producerCalls === 3,
+      { A: told("partners_meeting", BA), S: told("partners_meeting", BS), B: told("partners_meeting", BB), producerCalls, rS, rB })
+    fresh()
+    const rR = await withRefused("users", () => meet(BA))
+    check("T42 NEGATIVE (fail closed; RED AT BASE, where the refused read was taken for an empty roster) — a leadership roster that cannot be read sends no meeting and says so",
+      told("partners_meeting", BA).length === 0 && rR?.meetings === 0 && /could not be read/.test(String(rR?.reelReason)), rR)
+  }
+
+  section("§9 · T43 — the board packet and the money reels are announced only to people whose reach is the whole tenant")
+  {
+    const BP = await load("lib/kernel/board-packet.ts"), RB = await load("lib/video/reel-brand.ts")
+    check("the board packet and the reel sweep load", !BP.__err && !RB.__err, { BP: BP.__err, RB: RB.__err })
+    fresh(); storage()
+    const run = await quiet(() => BP.runBoardPackets(G.__A1.db(), new Date("2026-03-02T09:00:00.000Z")))
+    check("T43 NEGATIVE (the finding; RED AT BASE) — the board packet's notification reaches neither office's broker; POSITIVE: the owner's bell rings, and tenant B's owner's",
+      sameSet(told("board_packet_ready", BA), [U_OWNA]) && sameSet(told("board_packet_ready", BB), [U_OWNB]) && run?.packets === 2,
+      { A: told("board_packet_ready", BA), B: told("board_packet_ready", BB), run })
+    fresh()
+    seed("remotion_composition_renders", [{ id: id("9", 31), brokerage_id: BA, entity_type: "partners_meeting_reel", render_status: "succeeded", output_url: "https://media.example.test/week.mp4", created_at: "2026-03-07T00:00:00.000Z" }])
+    const d = await quiet(() => RB.deliverCompletedReels(G.__A1.db(), { entityType: "partners_meeting_reel", sinceIso: "2026-03-01T00:00:00.000Z", notificationType: "partners_meeting", title: "This week's show is ready", bodyIntro: "The week.", toManager: "campaign_orchestrator", signalType: "partners_meeting_reel_delivered" }))
+    check("T43 NEGATIVE (RED AT BASE) — the finished weekly show is announced to the owner only, never to an office broker",
+      sameSet(told("partners_meeting", BA), [U_OWNA]) && d?.notified === 1, { A: told("partners_meeting", BA), d })
+  }
+
+  section("§9 · T44 — the document door: the board packet opens only for a whole-tenant reader; a receipt image only inside the reader's reach")
+  {
+    const route = await load("app/api/documents/open/route.ts"), sdu = await load("lib/storage/signed-doc-url.ts")
+    check("the document door loads", !route.__err && !sdu.__err && typeof sdu.toDocumentRef === "function", { route: route.__err, sdu: sdu.__err })
+    fresh(); storage()
+    const PACKET = sdu.toDocumentRef("documents", `board-packets/${BA}/2026-02.pdf`)
+    const R1 = sdu.toDocumentRef("receipts", `${BA}/${U_AGA1}/r1.png`), R2 = sdu.toDocumentRef("receipts", `${BA}/${U_AGA2}/r2.png`)
+    seed("business_expenses", [
+      { id: id("e", 11), brokerage_id: BA, agent_id: AGA1, team_id: null, location_id: null, receipt_url: R1, amount: 42 },
+      { id: id("e", 12), brokerage_id: BA, agent_id: AGA2, team_id: null, location_id: null, receipt_url: R2, amount: 43 },
+    ])
+    const open = async (ctx: Ctx, ref: string) => {
+      G.__A1.user = { id: ctx.userId }
+      const res = await quiet(() => route.GET(new Request(`https://app.example.test/api/documents/open?ref=${encodeURIComponent(ref)}`)))
+      // A 302 counts only when it goes to the signed link — the sign-in redirect is also a 302 (reported as -302).
+      const s = Number(res?.status ?? 0), loc = String(res?.headers?.get?.("location") ?? "")
+      return s === 302 && !loc.startsWith("https://signed.example.test/") ? -302 : s
+    }
+    const brkPacket = await open(BRK1, PACKET), leadPacket = await open(LEAD1, PACKET), brkR2 = await open(BRK1, R2)
+    check("T44 NEGATIVE (the finding; RED AT BASE) — the office-1 broker and team 1's lead opening the tenant's board packet, and the office-1 broker opening an office-2 agent's receipt image: each the door's 404",
+      brkPacket === 404 && leadPacket === 404 && brkR2 === 404, { brkPacket, leadPacket, brkR2 })
+    const ownPacket = await open(OWN, PACKET), coPacket = await open(CO, PACKET), brkR1 = await open(BRK1, R1), ownR2 = await open(OWN, R2), ag2R2 = await open(AG2, R2), ag1R2 = await open(AG1, R2)
+    check("T44 POSITIVE — the owner and the compliance officer open the packet; the office-1 broker opens office 1's receipt, the owner office 2's, agent 2 their own (302 to a signed link); CONTROL: agent 1 is refused agent 2's (as at base)",
+      ownPacket === 302 && coPacket === 302 && brkR1 === 302 && ownR2 === 302 && ag2R2 === 302 && ag1R2 === 404, { ownPacket, coPacket, brkR1, ownR2, ag2R2, ag1R2 })
+  }
+
+  section("§9 · T45 — the billing page takes the person from the cookie session, never from the service client (comment-stripped source)")
+  {
+    const page = stripComments(raw("app/dashboard/admin/billing/page.tsx"))
+    const identityFromService = (src: string) => /const\s+(\w+)\s*=\s*(?:await\s+)?createServiceClient\(\)[\s\S]*?\b\1\.auth\.getUser\(/.test(src)
+    check("T45 (RED AT BASE) — the page asks auth.getUser() of the session client (lib/supabase/server createClient) and never of the service client; the raw brokerage id and its 'view other brokerages' hint render for platform staff only",
+      !identityFromService(page) && /const\s+(\w+)\s*=\s*await\s+createClient\(\)[\s\S]{0,200}\b\1\.auth\.getUser\(/.test(page) && /\{isSuper && <div[^>]*>\s*<label[^>]*>Current Brokerage ID/.test(page),
+      page.match(/[^\n]*(getUser|createServiceClient\(\)|createClient\(\))[^\n]*/g))
+    check("T45 POSITIVE CONTROL — the finder recognises the base shape (identity asked of the service client)",
+      identityFromService("const supabase = await createServiceClient()\n  const { data: { user } } = await supabase.auth.getUser()"))
+  }
+
   {
     check("no fetch was attempted by any door (no provider, no network)", G.__A1.fetches === 0, G.__A1.fetches)
   }
@@ -617,7 +723,11 @@ async function main() {
   waiting shows an office broker only those of theirs among the 500); vendor invoices carry no office column, so a charge is judged
   by its recorded raiser (user, then team) and a bill by its deal's agent, and an invoice naming neither is the tenant owner's; the
   vendor earnings summary goes to the whole commerce tier tenant-wide (a vendor serves the tenant, not an office — OWNER-HELD), and a
-  refusal there still renders as zeros (its result type carries no error); no live readback.`)
+  refusal there still renders as zeros (its result type carries no error); the partners' meeting, the board packet and the money
+  reels go to the finance tier whose reach is the WHOLE tenant — a multi-office tenant with no recorded tenant leadership grant now
+  notifies nobody (fail closed; the owner's grant is the fix, not a wider list), and the roster read is capped at 50 seats; the board
+  packet's PDF, its storage and the reel queue run on a storage stub; the document door's legacy-URL lookup is answered with the
+  in-memory .ilike (the fake has no case-sensitive .like); the billing page is judged by its source, not rendered; no live readback.`)
   process.exit(failed ? 1 : 0)
 }
 main().catch((e) => { console.error(e); process.exit(1) })
