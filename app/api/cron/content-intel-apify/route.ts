@@ -188,8 +188,10 @@ export async function GET(req: NextRequest) {
       row.merged = r.merged
       row.excluded += r.excluded.length
       if (!r.ok) { row.status = "partial"; row.reason = r.refused ?? r.errors.slice(0, 3).join("; ") }
-      const { error: lastRunErr } = await svc.from("content_topic_sources").update({ last_run_at: now.toISOString() }).eq("id", s.id).select("id")
-      if (lastRunErr) { row.status = "partial"; row.reason = `${row.reason ? `${row.reason}; ` : ""}last_run_at not recorded: ${lastRunErr.message}` }
+      // Tenant-pinned and COUNTED (wave 159, 159G security pass): an update that matches nothing also resolves.
+      const lastRunQ = svc.from("content_topic_sources").update({ last_run_at: now.toISOString() }).eq("id", s.id)
+      const { data: lastRunRows, error: lastRunErr } = await (s.brokerage_id ? lastRunQ.eq("brokerage_id", s.brokerage_id) : lastRunQ.is("brokerage_id", null)).select("id")
+      if (lastRunErr || (lastRunRows ?? []).length !== 1) { row.status = "partial"; row.reason = `${row.reason ? `${row.reason}; ` : ""}last_run_at not recorded: ${lastRunErr?.message ?? `${(lastRunRows ?? []).length} rows matched`}` }
     } catch (e) {
       row.status = "failed"
       row.reason = (e as Error).message
