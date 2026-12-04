@@ -420,7 +420,9 @@ export async function generateMilestones(
 }
 
 export async function completeMilestone(milestoneId: string, completedBy?: string, notes?: string) {
-  const gate = await actingWriteContext()
+  // The deal desk FIRST (dealDeskWriteContext), then the row pinned to the deal the desk read in the session's tenant.
+  // `.single()` refuses an update that matched no row (CLAUDE.md §3: matching nothing is not a success).
+  const gate = await dealDeskWriteContext({ table: "transaction_milestones", rowId: milestoneId })
   if (!gate.ok) return { success: false, error: gate.error }
   const supabase = gate.db
 
@@ -428,6 +430,7 @@ export async function completeMilestone(milestoneId: string, completedBy?: strin
     .from("transaction_milestones")
     .update({ status: "completed", completed_at: new Date().toISOString(), completed_by: completedBy, notes })
     .eq("id", milestoneId)
+    .eq("transaction_id", gate.transactionId)
     .select("*, transactions(id)")
     .single()
 
@@ -464,15 +467,18 @@ export async function updateMilestone(
   milestoneId: string,
   updates: Partial<{ status: string; target_date: string; notes: string; assigned_to: string }>,
 ) {
-  const gate = await actingWriteContext()
+  // The deal desk FIRST (dealDeskWriteContext): office-aware, tenant from the session, and under a full grant the desk is
+  // asked about the impersonated seat (a grant walks the account and never exceeds it).
+  const gate = await dealDeskWriteContext({ table: "transaction_milestones", rowId: milestoneId })
   if (!gate.ok) return { success: false, error: gate.error }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
-  return await ledgerSessionAction({ brokerageId: gate.brokerageId ?? "", action: "transaction.milestone.update", actor: { type: "user", userId: gate.actorUserId }, subject: { type: "transaction_milestone", id: milestoneId }, riskClass: updates.status !== undefined ? "LEGAL" : "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { effective_user_id: gate.userId, status: updates.status ?? null } }, async () => {
+  return await ledgerSessionAction({ brokerageId: gate.brokerageId, action: "transaction.milestone.update", actor: { type: "user", userId: gate.actorUserId }, subject: { type: "transaction_milestone", id: milestoneId }, riskClass: updates.status !== undefined ? "LEGAL" : "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { effective_user_id: gate.userId, status: updates.status ?? null } }, async () => {
   const supabase = gate.db
   const { data, error } = await supabase
     .from("transaction_milestones")
-    .update(updates)
+    .update(withoutRowIdentity(updates))
     .eq("id", milestoneId)
+    .eq("transaction_id", gate.transactionId)
     .select()
     .single()
 
@@ -501,13 +507,14 @@ export async function getClosingChecklist(transactionId: string) {
 }
 
 export async function updateChecklistItem(itemId: string, completed: boolean) {
-  const gate = await actingWriteContext()
+  const gate = await dealDeskWriteContext({ table: "closing_checklist_items", rowId: itemId })
   if (!gate.ok) return { success: false, error: gate.error }
   const supabase = gate.db
   const { data, error } = await supabase
     .from("closing_checklist_items")
     .update({ completed, completed_at: completed ? new Date().toISOString() : null })
     .eq("id", itemId)
+    .eq("transaction_id", gate.transactionId)
     .select()
     .single()
 
@@ -1441,15 +1448,23 @@ export async function calculateCommissions(transactionId: string) {
 }
 
 export async function markCommissionPaid(commissionId: string, paidDate: string, checkNumber?: string) {
-  const gate = await actingWriteContext()
+  // The deal desk FIRST, then the books: marking a payout paid keeps the brokerage's books, so the seat must also be in
+  // BROKERAGE_FINANCE_ADMIN_USER_TYPES (the narrowing app/actions/transactions.ts requireTransactionActor applies with
+  // requireFinance). The desk makes a broker's reach office-filtered (Q33: owner tenant-wide, broker per location).
+  const gate = await dealDeskWriteContext({ table: "transaction_commissions", rowId: commissionId })
   if (!gate.ok) return { success: false, error: gate.error }
+  const { isBrokerageFinanceAdmin } = await import("@/lib/auth/resolve-user-role")
+  if (!isBrokerageFinanceAdmin({ user_type: gate.userType })) {
+    return { success: false, error: "Only the brokerage's broker or admin can mark a commission paid." }
+  }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
-  return await ledgerSessionAction({ brokerageId: gate.brokerageId ?? "", action: "commission.line.mark_paid", actor: { type: "user", userId: gate.actorUserId }, subject: { type: "transaction_commission", id: commissionId }, riskClass: "FINANCIAL", reasonCode: "HUMAN_REQUESTED", detail: { effective_user_id: gate.userId, paid_date: paidDate } }, async () => {
+  return await ledgerSessionAction({ brokerageId: gate.brokerageId, action: "commission.line.mark_paid", actor: { type: "user", userId: gate.actorUserId }, subject: { type: "transaction_commission", id: commissionId }, riskClass: "FINANCIAL", reasonCode: "HUMAN_REQUESTED", detail: { effective_user_id: gate.userId, paid_date: paidDate } }, async () => {
   const supabase = gate.db
   const { data, error } = await supabase
     .from("transaction_commissions")
     .update({ status: "paid", paid_date: paidDate, check_number: checkNumber })
     .eq("id", commissionId)
+    .eq("transaction_id", gate.transactionId)
     .select()
     .single()
 
@@ -3500,9 +3515,14 @@ function getUpdateIcon(updateType: string): string {
 // A grant walks the account and never exceeds it (§5): under a full grant the desk is asked with the impersonated seat.
 // Fail closed: an unreadable row, an unreadable deal, or a gate that cannot run refuses. Not exported.
 // ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
-type DealChildTable = "transaction_participants" | "transaction_deadlines" | "transaction_title_escrow" | "transaction_repair_negotiations"
+// Wave 159 lane A2: the milestone, closing-checklist and commission-line writers stand on this context too (CLAUDE.md §1 law 2,
+// one canonical path). Before, they wrote by bare row id through actingWriteContext's client, which under a FULL impersonation
+// grant is the service client: no tenant predicate and no deal desk, so a grant could reach another tenant's row.
+type DealChildTable =
+  | "transaction_participants" | "transaction_deadlines" | "transaction_title_escrow" | "transaction_repair_negotiations"
+  | "transaction_milestones" | "closing_checklist_items" | "transaction_commissions"
 type DealDeskWriteGate =
-  | { ok: true; db: any; transactionId: string; brokerageId: string; userId: string; actorUserId: string }
+  | { ok: true; db: any; transactionId: string; brokerageId: string; userId: string; actorUserId: string; userType: string }
   | { ok: false; error: string }
 
 async function dealDeskWriteContext(target: { transactionId: string } | { table: DealChildTable; rowId: string }): Promise<DealDeskWriteGate> {
@@ -3524,7 +3544,7 @@ async function dealDeskWriteContext(target: { transactionId: string } | { table:
     const { decideDealDesk } = await import("@/lib/transactions/role-guard")
     const desk = await decideDealDesk({ userId: seam.userId, role: seam.userType ?? "", brokerageId: seam.brokerageId, transactionId })
     if (!desk.allowed) return { ok: false, error: desk.reason }
-    return { ok: true, db, transactionId, brokerageId: seam.brokerageId, userId: seam.userId, actorUserId: seam.actorUserId ?? seam.userId }
+    return { ok: true, db, transactionId, brokerageId: seam.brokerageId, userId: seam.userId, actorUserId: seam.actorUserId ?? seam.userId, userType: seam.userType ?? "" }
   } catch {
     return { ok: false, error: "Unauthorized" }
   }

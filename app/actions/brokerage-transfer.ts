@@ -209,7 +209,19 @@ export async function listDealMobilityCasesAction(): Promise<{ ok: true; cases: 
   if (!admin.ok) return { ok: false, error: `Could not resolve your permissions, so no cases are shown: ${admin.error}` }
   const r = await listDealMobilityCases(createServiceClient(), { brokerageId: caller.brokerageId })
   if (!r.ok) return { ok: false, error: `Could not list the cases: ${r.error}` }
-  const readable = admin.isTenantAdmin ? r.cases : r.cases.filter((c) => c.subject_user_id === caller.userId)
+  let readable = admin.isTenantAdmin ? r.cases : r.cases.filter((c) => c.subject_user_id === caller.userId)
+  // WAVE 159 (lane A2): a roster seat is not tenant-wide reach. A seat on the tenant roster reads the cases of the agents inside
+  // its oversight — the ONE list scope (lib/auth/agent-work-oversight.ts: the owner and the compliance officer the tenant, a
+  // broker the offices they oversee, a team lead their teams) over the case's subject agent (a users.id) — plus its own.
+  // Fail closed: a scope that cannot be read shows nothing. (An admin by GRANT on a non-roster seat keeps the tenant view; see
+  // the lane report's blind spots.)
+  const { TENANT_ADMIN_USER_TYPES } = await import("@/lib/auth/resolve-user-role")
+  if (admin.isTenantAdmin && TENANT_ADMIN_USER_TYPES.has(String(caller.userType ?? "").toLowerCase())) {
+    const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+    const listScope = await resolveAgentWorkListScope(createServiceClient(), { userId: caller.userId, brokerageId: caller.brokerageId, userType: caller.userType })
+    if (!listScope.ok) return { ok: false, error: listScope.error }
+    readable = readable.filter((c) => c.subject_user_id === caller.userId || (!!c.subject_user_id && agentWorkInListScope(listScope.scope, { userId: c.subject_user_id })))
+  }
   // Each side reads its OWN half: the former brokerage its deal id, the new brokerage its new case id.
   return { ok: true, cases: readable.map((c) => { const side = c.source_brokerage_id === caller.brokerageId ? "former" as const : "new" as const; return { id: c.id, status: c.status, decision: c.decision, side, sourceTransactionId: side === "former" ? c.source_transaction_id : null, targetTransactionId: side === "new" ? c.target_transaction_id : null, reasons: c.reasons ?? [] } }) }
 }

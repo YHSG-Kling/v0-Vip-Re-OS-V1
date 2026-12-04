@@ -233,6 +233,10 @@ async function main() {
     transaction_tasks: [{ id: ID(8), brokerage_id: B1, status: "pending" }],
     video_generation_queue: [{ id: ID(11), organization_id: B1, organization_type: "brokerage", user_id: U1 }],
     transaction_pending_actions: [{ id: ID(9), brokerage_id: B1, status: "open", transaction_id: ID(2) }],
+    // Wave 159 (lane A2): dismissStageCandidateAction now asks the deal desk about the proposal's deal BEFORE it opens the
+    // ledger (app/actions/document-kernel-review.ts deskForSignal), so the drive needs the proposal it names — a stage
+    // candidate on the fixture's deal, worked by the fixture's broker. A missing proposal is refused before any reservation.
+    manager_signals: [{ id: ID(10), brokerage_id: B1, signal_type: "stage_advance_candidate", status: "open", payload: { transaction_id: ID(2), to_stage: "CLOSING_PREP" } }],
     timeline_transparency: [{ transaction_id: ID(2), brokerage_id: B1 }],
     agent_action_ledger: [],
   }, { uuidIds: true })
