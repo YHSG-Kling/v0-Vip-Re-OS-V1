@@ -134,16 +134,19 @@ export async function listMyTwins(): Promise<{ twins: Twin[]; error?: string }> 
 /** Pending-approval twins for the brokerage (broker / superadmin only). */
 export async function listPendingApprovals(): Promise<{ twins: Twin[]; error?: string }> {
   const ctx = await resolveActingContext()
-  if (!ctx.ok) return { twins: [], error: "Unauthorized" }
+  if (!ctx.ok || !ctx.brokerageId) return { twins: [], error: "Unauthorized" }
   if (!isAdminOrBroker({ user_type: ctx.userType })) {
     return { twins: [], error: "Forbidden" }
   }
 
   const supabase = createServiceClient()
-  const { data, error } = await supabase
+  // Only the twins of agents this seat oversees (wave 159, lane 159A4) — see twinApprovalScope.
+  const scope = await twinApprovalScope(supabase, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType })
+  if (!scope.ok) return { twins: [], error: scope.error }
+  const { applyAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+  const { data, error } = await applyAgentWorkListScope(supabase
     .from("agent_avatar_assets")
-    .select("*")
-    .eq("brokerage_id", ctx.brokerageId)
+    .select("*"), scope.scope, { agent: "agent_id" })
     .eq("approval_status", "pending")
     .order("created_at", { ascending: false })
 
@@ -312,12 +315,38 @@ export async function updateTwinDetails(params: {
 
 // ─── Broker approval gate ─────────────────────────────────────────────────
 
+/**
+ * WHOSE TWIN (wave 159, lane 159A4 — "teams see only their own board"; "owners tenant wide, brokers per location"). The
+ * approval gate admitted the roster, so a team lead of team A listed, approved and rejected team B agents' likeness and voice
+ * by id. The ONE list scope (lib/auth/agent-work-oversight.ts) now judges the twin's agent (agent_avatar_assets.agent_id);
+ * approving or rejecting needs canWrite (the compliance officer reviews, never decides). Fail closed.
+ */
+async function twinApprovalScope(svc: ReturnType<typeof createServiceClient>, viewer: { userId: string; brokerageId: string; userType: string | null | undefined }) {
+  const { resolveAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+  const listed = await resolveAgentWorkListScope(svc, { userId: viewer.userId, brokerageId: viewer.brokerageId, userType: viewer.userType })
+  return listed.ok ? { ok: true as const, scope: listed.scope } : { ok: false as const, error: listed.error }
+}
+async function mayDecideTwin(svc: ReturnType<typeof createServiceClient>, ctx: { userId: string; brokerageId: string; userType: string | null | undefined }, twinId: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const { data: twin, error } = await svc.from("agent_avatar_assets").select("agent_id").eq("id", twinId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+  if (error) return { ok: false, error: "That twin could not be read right now." }
+  if (!twin) return { ok: false, error: "Twin not found" }
+  const scope = await twinApprovalScope(svc, ctx)
+  if (!scope.ok) return { ok: false, error: scope.error }
+  const { agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+  if (!scope.scope.canWrite || !agentWorkInListScope(scope.scope, { agentId: (twin as { agent_id?: string | null }).agent_id ?? null })) {
+    return { ok: false, error: "That twin belongs to an agent outside the teams or offices you oversee." }
+  }
+  return { ok: true }
+}
+
 export async function approveTwin(twinId: string): Promise<{ ok: boolean; error?: string }> {
   const ctx = await resolveWriteContextForTenant()
   if (!ctx.ok) return { ok: false, error: "Unauthorized" }
   if (!isAdminOrBroker({ user_type: ctx.userType })) {
     return { ok: false, error: "Forbidden" }
   }
+  const reach = await mayDecideTwin(createServiceClient(), ctx, twinId)
+  if (!reach.ok) return reach
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   return ledgerSessionAction<Awaited<ReturnType<typeof approveTwin>>>({ brokerageId: ctx.brokerageId, action: "avatar.twin.approve", actor: { type: "user", userId: ctx.actorUserId, agentId: ctx.agentId }, subject: { type: "agent_avatar_asset", id: twinId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async () => {
   const supabase = createServiceClient()
@@ -357,6 +386,8 @@ export async function rejectTwin(params: {
     return { ok: false, error: "Forbidden" }
   }
   if (!params.reason?.trim()) return { ok: false, error: "Reason required" }
+  const reach = await mayDecideTwin(createServiceClient(), ctx, params.twinId)
+  if (!reach.ok) return reach
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   return ledgerSessionAction<Awaited<ReturnType<typeof rejectTwin>>>({ brokerageId: ctx.brokerageId, action: "avatar.twin.reject", actor: { type: "user", userId: ctx.actorUserId, agentId: ctx.agentId }, subject: { type: "agent_avatar_asset", id: params.twinId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async () => {
   const supabase = createServiceClient()
