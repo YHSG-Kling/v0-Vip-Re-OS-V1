@@ -20,6 +20,7 @@
 
 import { createHash } from 'node:crypto'
 import { createServiceClient } from '@/lib/supabase/service'
+import { isStaffAttestationRow } from '@/lib/contact-pipeline/staff-consent-attestation'
 import {
   CONSENT_WORDING_HELD_LABEL,
   consentWordingActivation,
@@ -137,10 +138,43 @@ type ConsentClient = { from: (table: string) => any }
 export const TCPA_CONSENT_TEXT =
   'By checking this box, you agree to receive calls, texts, emails, and direct mail from {brokerageName} and its agents regarding your real estate needs. Consent is not a condition of purchase. You may unsubscribe or opt out at any time.'
 
-/** Replace {brokerageName} token with the real brokerage name */
+/**
+ * Replace {brokerageName} token with the real brokerage name. This is the wording a PERSON saw beside a box they ticked themselves
+ * (the pre-C15 kiosk — app/api/open-house/attend/route.ts records it as their evidence). It is never the wording of a staff entry:
+ * the compliance panel used to stamp it on a staff click (wave 159, R2D-01 — now the seam's staffAttestationText).
+ * A function replacer, so a brokerage name holding `$&` / `$'` is written as typed, never expanded as a replacement pattern.
+ */
 export function buildConsentText(brokerageName: string): string {
-  return TCPA_CONSENT_TEXT.replace('{brokerageName}', brokerageName)
+  return TCPA_CONSENT_TEXT.replace('{brokerageName}', () => brokerageName)
 }
+
+// ─── WAVE 159 (lane 159E1, review R2D-01; owner OC-22, gate G159-14) — A STAFF-RECORDED ENTRY IS AN ATTESTATION ──────────────
+//
+// THE DEFECT. The compliance panel (app/actions/tcpa-compliance.ts recordContactConsentAction) let a staff member click "Record
+// consent". It wrote contacts.tcpa_consent = true and a consent row whose wording was the PUBLIC check-box text above ("By checking
+// this box, you agree…") — words the person never saw and a box they never checked — with no channels and no purposes. The ONE
+// decision below then read that row as a legacy consent record: it was EVIDENCE, the artificial-voice rule never looked at it (it
+// names no channel), and a promotional text fell through to the flag. One click became prior express written consent for an AI
+// call and a marketing text.
+//
+// THE RULE. What staff record is THEIR ATTESTATION that the person agreed — never the person's own consent. It is RECORDED through
+// lane 159T's ONE seam (lib/contact-pipeline/staff-consent-attestation.ts staffConsentAttestation — the same seam the import and
+// the staff create use), and WEIGHED in exactly one place, decidePromotionalContact below:
+//   · the panel's row carries the seam's `claim` on the row's existing `evidence` object (m889) under `attestation`, and the claim's
+//     basis (`staff_attestation`) as its consent_source — consent_source carries no CHECK live (catalog read 2026-12-07), so no packet;
+//     its wording is what the staff member attested (the seam's staffAttestationText), never the public box wording;
+//   · the claim names who attested, their role, how and when the person agreed (both required at the panel), and the written record;
+//   · decidePromotionalContact never takes evidence from it and never lets it shadow the person's own record: an AI / artificial-voice
+//     call, an autodialed call or text and a promotional text or call all refuse on it. A staff-recorded OPT-OUT (consented false) is
+//     a withdrawal and still withdraws at once.
+// The import and the staff create write NO consent row (captureContact turns their claim into a note on the contact and leaves the
+// flag false), so the same decision sees no record for them and refuses the same sends.
+// Whether a staff attestation backed by an uploaded SIGNED form may ever count as prior express written consent is a COUNSEL
+// question (in the lane report and the owner sheet) — until it is answered, it counts for nothing.
+
+// Which ledger rows ARE attestations is the seam's own predicate (isStaffAttestationRow, beside the claim it recognises) — read
+// there, never re-spelled here (CLAUDE.md §6); the identity-inferred send rule (check-suppression.ts) reads the same predicate so an
+// attestation is never "the person's own recorded consent" there either.
 
 export interface PersistConsentParams {
   brokerageId: string
@@ -512,7 +546,9 @@ export async function consentScopeFor(svc: ConsentClient, target: { brokerageId:
 //   PURPOSE — applies to a send that SAYS it is promotional (purpose 'campaign'): a recorded consent naming the channel must
 //     cover the marketing purpose. A service-delivery box ("contact me about my request") never covers a campaign, and a
 //     representation agreement is never read as one (lib/kernel/compliance/active-representation.ts). A pre-scope (legacy) row
-//     DEFERS to the express-written-consent flag the TCPA gate already requires — the record says nothing it did not record.
+//     used to DEFER to the express-written-consent flag; since wave 159 (159E1, review R2D-01) it REFUSES a promotional send and an
+//     AI call ('no_scope_recorded' / 'artificial_voice_not_consented') — the record says nothing it did not record, so it unlocks
+//     nothing it did not name. A staff ATTESTATION (isStaffAttestationRow) is never a grant and never evidence.
 //   EVIDENCE (wave 159, 159E1, gate G159-14, owner canary 56) — the legacy `contacts.tcpa_consent` Boolean authorizes NOTHING by
 //     itself. Every decision names its `evidence`: a recorded consent row for the channel (consented, and — when the row records
 //     the number it covers — covering THIS number), or a standing privacy acceptance for texts and calls. A promotional text or
@@ -527,7 +563,8 @@ export async function consentScopeFor(svc: ConsentClient, target: { brokerageId:
 
 export type PromotionalDecisionBasis =
   | 'consent_record' | 'deferred_to_tcpa_flag' | 'privacy_consent_revoked' | 'all_channels_opted_out' | 'withdrawn' | 'channel_opt_out'
-  | 'purpose_not_covered' | 'artificial_voice_not_consented' | 'unreadable' | 'not_promotional' | 'no_evidence'
+  | 'purpose_not_covered' | 'artificial_voice_not_consented' | 'unreadable' | 'not_promotional' | 'no_evidence' | 'no_scope_recorded'
+  | 'staff_attestation'
 
 /** What a decision rests on beyond the legacy flag: a recorded consent row, or a standing privacy acceptance for texts and calls. */
 export type ConsentEvidenceKind = 'consent_record' | 'privacy_acceptance'
@@ -585,8 +622,14 @@ export function decidePromotionalContact(input: {
   if (phoneChannel && input.privacy.state === 'revoked') return out(false, 'privacy_consent_revoked', `the person withdrew consent to texts and calls${input.privacy.revokedAt ? ` (${input.privacy.revokedAt})` : ''} — automated texts and calls stop on every line`)
   if (CONSENT_CHANNELS.every((c) => input.scope.optedOut.includes(c))) return out(false, 'all_channels_opted_out', 'the person opted out of every channel')
   if (input.scope.optedOut.includes(input.channel)) return out(false, 'channel_opt_out', `the person opted out of ${input.channel}`)
-  const answer = answerConsentQuestion(input.scope, { channel: input.channel, purpose: input.purpose ?? 'real_estate_services' })
-  const row = answer.consentEventId ? input.scope.rows.find((r) => r.id === answer.consentEventId) ?? null : null
+  // ── STAFF ATTESTATION (wave 159, 159E1, review R2D-01) — THE ONE PLACE A STAFF ATTESTATION IS WEIGHED ──
+  // The claim recorded through lib/contact-pipeline/staff-consent-attestation.ts (the panel's row carries it; the import and the staff
+  // create write no row at all) is set aside before the record is asked: it grants nothing, it is never evidence, and it never shadows
+  // a consent the person gave themselves. A staff-recorded WITHDRAWAL is not an attestation (isStaffAttestationRow) and stays in.
+  const attestations = input.scope.rows.filter((r) => isStaffAttestationRow(r))
+  const ownRecord: ConsentScope = attestations.length > 0 ? { ...input.scope, rows: input.scope.rows.filter((r) => !isStaffAttestationRow(r)) } : input.scope
+  const answer = answerConsentQuestion(ownRecord, { channel: input.channel, purpose: input.purpose ?? 'real_estate_services' })
+  const row = answer.consentEventId ? ownRecord.rows.find((r) => r.id === answer.consentEventId) ?? null : null
   if (answer.basis === 'withdrawn') return out(false, 'withdrawn', answer.reason, row)
   if (answer.basis === 'unreadable') return out(false, 'unreadable', answer.reason)
 
@@ -600,6 +643,28 @@ export function decidePromotionalContact(input: {
   if (row && row.consented === true && !otherNumber) evidence = 'consent_record'
   else if (phoneChannel && input.privacy.state === 'consented') evidence = 'privacy_acceptance'
 
+  // ── NO SCOPE RECORDED (wave 159, 159E1, R2D-01) — a legacy row (no channels, no purposes) is never evidence for an artificial voice
+  //    or a promotional purpose. It used to answer as a consent record for the AI call (the artificial-voice rule below reads only
+  //    rows that name voice) and DEFER to the flag for a promotional send. "No scope recorded" now refuses — it does not defer. The
+  //    three permissions (calls / texts / e-mail) stay three: one bundled row unlocks none of the promotional ones.
+  if (answer.basis === 'legacy_record') {
+    if (input.artificialVoice === true && input.channel === 'voice') {
+      return out(false, 'artificial_voice_not_consented', `consent ${row?.id ?? ''} records no channels and no purposes, so it cannot say the person agreed to an AI or prerecorded voice — an AI call is not covered; a person may call instead`, row)
+    }
+    if (input.promotional) {
+      return out(false, 'no_scope_recorded', `consent ${row?.id ?? ''} records no channels and no purposes — it does not say the person agreed to marketing by ${input.channel === 'voice' ? 'phone call' : input.channel === 'sms' ? 'text' : input.channel === 'email' ? 'e-mail' : 'mail'}, so no promotional message goes on it`, row)
+    }
+  }
+
+  // ── STAFF ATTESTATION, continued — what it never unlocks. With nothing of the person's own standing behind a text or call (no
+  //    consent record of theirs, no privacy acceptance), an attestation refuses the AI / artificial-voice call and the promotional
+  //    text or call outright, naming the attestation, so no caller can read `allowed` without `evidence` and send on it. An e-mail is
+  //    not judged on a phone attestation: for e-mail it is simply absent. Counsel question pending (a signed form behind it).
+  if (attestations.length > 0 && phoneChannel && !evidence && ((input.artificialVoice === true && input.channel === 'voice') || input.promotional)) {
+    const a = attestations[0]
+    return out(false, 'staff_attestation', `only a staff attestation is on file (${a.created_at ?? 'date unknown'}) — a staff member's statement that the person agreed is not the person's own consent, so it unlocks no AI or prerecorded-voice call, no auto-dialled call or text and no marketing text or call; a person may still call by hand`, a)
+  }
+
   // ── ARTIFICIAL VOICE (calls only) ──
   if (input.artificialVoice === true && input.channel === 'voice') {
     // Wave 159 (159E1, G159-14): a service record (the reply about a request) never covers an artificial voice — the c15:2026-12-07
@@ -609,7 +674,8 @@ export function decidePromotionalContact(input: {
     // information and no marketing purpose) — a writer that records no box is still recognised by what the row is FOR.
     const isService = (r: ConsentScopeRow) => (r.evidence as Record<string, unknown> | null | undefined)?.consent_box === 'service_delivery'
       || ((r.purposes ?? []).includes('requested_information') && !(r.purposes ?? []).some((p) => p === 'real_estate_services' || p === 'market_updates' || p === 'listing_alerts'))
-    const voiceRows = input.scope.rows.filter((r) => r.consented !== false && canonicalConsentChannels(r.channels ?? []).includes('voice'))
+    // ownRecord, never the attestations: an attestation's own words name the AI voice only to say it does not unlock one.
+    const voiceRows = ownRecord.rows.filter((r) => r.consented !== false && canonicalConsentChannels(r.channels ?? []).includes('voice'))
     const governing = voiceRows.find((r) => !isService(r)) ?? voiceRows[0] ?? null
     const serviceRecord = !!governing && isService(governing)
     if (governing && (serviceRecord || !ARTIFICIAL_VOICE_NAMED.test(String(governing.consent_text ?? '')))) {
@@ -666,15 +732,28 @@ export async function phoneConsentEvidenced(
   svc: ConsentClient,
   input: { brokerageId: string | null | undefined; contactId: string | null | undefined; channel: 'sms' | 'voice'; promotional?: boolean; artificialVoice?: boolean; phone?: string | null },
 ): Promise<boolean> {
-  if (!input.brokerageId || !input.contactId) return false
+  return (await phoneConsentAnswer(svc, input)) === 'yes'
+}
+
+/**
+ * Wave 159 (159E1 follow-up 3 — "nobody loaded the record must never render as checked and refused"): the same ONE decision,
+ * with its THIRD answer kept. `unread` = the record could not be read (a refused or failed read, no tenant, no contact in this
+ * tenant). A SEND treats it exactly as `no` (phoneConsentEvidenced above); a SCREEN says "consent not loaded", never "not allowed".
+ */
+async function phoneConsentAnswer(
+  svc: ConsentClient,
+  input: { brokerageId: string | null | undefined; contactId: string | null | undefined; channel: 'sms' | 'voice'; promotional?: boolean; artificialVoice?: boolean; phone?: string | null },
+): Promise<'yes' | 'no' | 'unread'> {
+  if (!input.brokerageId || !input.contactId) return 'unread'
   try {
     const d = await readPromotionalContactDecision(svc, {
       brokerageId: input.brokerageId, contactId: input.contactId, channel: input.channel,
       promotional: input.promotional === true, artificialVoice: input.artificialVoice === true, phone: input.phone ?? null,
     })
-    return d.allowed === true && d.evidence !== null
+    if (d.basis === 'unreadable') return 'unread'
+    return d.allowed === true && d.evidence !== null ? 'yes' : 'no'
   } catch {
-    return false
+    return 'unread'
   }
 }
 
@@ -685,18 +764,24 @@ export async function phoneConsentEvidenced(
  * `?.voice === true` and so FAILS CLOSED when no loader attached it (absent → no text, no call planned). Both answers come from
  * phoneConsentEvidenced — the same decision the ONE TCPA gate enforces at send time.
  */
-export interface PhoneConsentEvidence { sms: boolean; voice: boolean }
+export interface PhoneConsentEvidence {
+  sms: boolean
+  voice: boolean
+  /** Wave 159 (159E1 follow-up 3): false when the record could not be read — sms / voice are then false (a send refuses), and a
+   *  SCREEN shows "consent not loaded", a third state distinct from allowed and not allowed. */
+  loaded: boolean
+}
 export async function phoneConsentEvidenceFor(
   svc: ConsentClient,
   input: { brokerageId: string | null | undefined; contactId: string | null | undefined; phone?: string | null; promotional?: boolean; artificialVoice?: boolean },
 ): Promise<PhoneConsentEvidence> {
   const [sms, voice] = await Promise.all([
-    phoneConsentEvidenced(svc, { ...input, channel: 'sms', artificialVoice: false }),
+    phoneConsentAnswer(svc, { ...input, channel: 'sms', artificialVoice: false }),
     // Every planner that reads this plans an AUTOMATED call (an AI ISA call or a voice drop), so the voice answer asks whether the
     // record covers an artificial voice unless the caller says otherwise — a service call-back record never does.
-    phoneConsentEvidenced(svc, { ...input, channel: 'voice', artificialVoice: input.artificialVoice ?? true }),
+    phoneConsentAnswer(svc, { ...input, channel: 'voice', artificialVoice: input.artificialVoice ?? true }),
   ])
-  return { sms, voice }
+  return { sms: sms === 'yes', voice: voice === 'yes', loaded: sms !== 'unread' && voice !== 'unread' }
 }
 
 /**

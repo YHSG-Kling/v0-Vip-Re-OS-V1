@@ -808,8 +808,14 @@ export default function LeadsPage() {
     if (!agentId) return
     setCallingId(contactId + 'whisper')
     try {
-      await initiateWhisperBridge({ contactId, agentId, context })
-    } catch {}
+      // Wave 159 (159E1): the door's answer is shown in words — a refusal (do-not-call, an opt-out, quiet hours where the
+      // person lives, a phone not yet verified for calling) is never a silent no-op.
+      const res = await initiateWhisperBridge({ contactId, context })
+      if (res?.success) toast.success("Calling you now — we'll connect the contact when you answer")
+      else toast.error(res?.error ?? "The call was not placed")
+    } catch (err: any) {
+      toast.error(err?.message ?? "The call was not placed")
+    }
     setCallingId(null)
   }
 

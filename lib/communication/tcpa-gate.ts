@@ -120,6 +120,11 @@ export interface TCPAGateInput {
   /** Wave 158 (158J): this call speaks in an AI or cloned voice — an "artificial voice" call (FCC 24-17). Set by the AI outbound
    *  call stack (lib/voice/outbound-call-gates.ts); the consent must name an artificial or prerecorded voice. */
   artificialVoice?: boolean
+  /** Wave 159 (159E1, bridge-call P0): a LIVE HUMAN places this call by hand (the agent's whisper bridge). Calls only. It lifts
+   *  exactly one rule — prior express written consent, which governs autodialed and artificial-voice calls — and nothing else:
+   *  the contact's tenant, do-not-call (stored or freshly scrubbed), a withdrawal of consent, a global or channel opt-out, the
+   *  privacy revocation, phone status and quiet hours in the CONSUMER's zone all still refuse. Never set it for an AI voice. */
+  liveHumanCall?: boolean
 }
 
 export interface TCPAGateResult {
@@ -159,6 +164,8 @@ export async function enforceTCPACompliance(input: TCPAGateInput): Promise<TCPAG
   // The consent readback the ALLOWED log row carries (wave 158, 158J): which consent row, which wording version, which privacy
   // notice version the send rested on — "we have proof every message passed compliance" now names WHAT it passed on.
   let consentReadback: Record<string, unknown> = {}
+  // A person's own call (never an AI voice: a caller that says both is judged as the AI voice).
+  const live = input.liveHumanCall === true && input.channel === "call" && input.artificialVoice !== true
 
   // 1. Look up contact compliance state (when contactId provided — most paths have it)
   if (input.contactId) {
@@ -281,8 +288,8 @@ export async function enforceTCPACompliance(input: TCPAGateInput): Promise<TCPAG
         const log = await writeLog(input, "blocked", "opted_out", { sms_opt_out: true })
         return { allowed: false, blockReason: "opted_out", message: "Contact texted STOP — opted out", logEntryId: log }
       }
-      // EWC required for non-transactional (marketing) outbound auto-dialer/SMS
-      if (!input.transactional && contact.tcpa_consent !== true) {
+      // EWC required for non-transactional (marketing) outbound auto-dialer/SMS. A person dialling by hand is neither (wave 159).
+      if (!input.transactional && !live && contact.tcpa_consent !== true) {
         const log = await writeLog(input, "blocked", "no_consent", { tcpa_consent: false })
         return { allowed: false, blockReason: "no_consent", message: "No TCPA express written consent on file", logEntryId: log }
       }
@@ -302,7 +309,9 @@ export async function enforceTCPACompliance(input: TCPAGateInput): Promise<TCPAG
             })
           : null
         if (!decision || !decision.allowed) {
-          const reason: TCPABlockReason = !decision || decision.basis === "unreadable" ? "other" : decision.basis === "purpose_not_covered" || decision.basis === "artificial_voice_not_consented" || decision.basis === "no_evidence" ? "no_consent" : "opted_out"
+          // Wave 159 (159E1, R2D-01): 'no_scope_recorded' (a legacy row that names no channel or purpose) and 'staff_attestation' (only
+          // a staff member's statement is on file) are a missing consent, never an opt-out.
+          const reason: TCPABlockReason = !decision || decision.basis === "unreadable" ? "other" : decision.basis === "purpose_not_covered" || decision.basis === "artificial_voice_not_consented" || decision.basis === "no_evidence" || decision.basis === "no_scope_recorded" || decision.basis === "staff_attestation" ? "no_consent" : "opted_out"
           const log = await writeLog(input, "blocked", reason, { reason: decision?.basis ?? "no_tenant", consent_decision: decision ?? null })
           return { allowed: false, blockReason: reason, message: decision ? `Not sent: ${decision.reason}` : "The contact has no tenant on record, so its consent cannot be read — nothing was sent.", logEntryId: log }
         }
@@ -310,14 +319,20 @@ export async function enforceTCPACompliance(input: TCPAGateInput): Promise<TCPAG
         // imports, older forms and a service box have all set; by itself it authorizes nothing. Every non-transactional text or call
         // — promotional or not, from every caller of this gate — goes only when the decision names a record: a consent row for the
         // channel that covers this number, or a standing privacy acceptance for texts and calls.
-        if (!decision.evidence) {
-          const log = await writeLog(input, "blocked", "no_consent", { reason: "no_evidence", tcpa_consent: true, consent_decision: decision })
-          return {
-            allowed: false, blockReason: "no_consent", logEntryId: log,
-            message: "Not sent: the contact is flagged as consenting, but no consent record for this number is on file (what they agreed to, when and where) — the flag alone authorizes nothing.",
+        // Wave 159 (159E1): a live human's call needs no written consent — the revocation half above has already refused a
+        // withdrawn, opted-out or privacy-revoked person, and the allowed log says the call rested on being a person's own call.
+        if (live) {
+          consentReadback = { live_human_call: true, consent_decision: { basis: decision.basis, evidence: decision.evidence, consent_event_id: decision.consentEventId, privacy: decision.privacy } }
+        } else {
+          if (!decision.evidence) {
+            const log = await writeLog(input, "blocked", "no_consent", { reason: "no_evidence", tcpa_consent: true, consent_decision: decision })
+            return {
+              allowed: false, blockReason: "no_consent", logEntryId: log,
+              message: "Not sent: the contact is flagged as consenting, but no consent record for this number is on file (what they agreed to, when and where) — the flag alone authorizes nothing.",
+            }
           }
+          consentReadback = { consent_decision: { basis: decision.basis, evidence: decision.evidence, consent_event_id: decision.consentEventId, consent_text_version: decision.consentTextVersion, consent_text_hash: decision.consentTextHash, privacy: decision.privacy } }
         }
-        consentReadback = { consent_decision: { basis: decision.basis, evidence: decision.evidence, consent_event_id: decision.consentEventId, consent_text_version: decision.consentTextVersion, consent_text_hash: decision.consentTextHash, privacy: decision.privacy } }
       }
       // Phone-status guard
       if (contact.phone_status === "invalid") {
@@ -428,7 +443,7 @@ async function writeLog(
         phone:                input.phone,
         decision,
         block_reason:         reason,
-        details:              { ...details, transactional: input.transactional ?? false, ...(isaActor?.onBehalfOfUserId ? { on_behalf_of_user_id: isaActor.onBehalfOfUserId } : {}) },
+        details:              { ...details, transactional: input.transactional ?? false, ...(input.liveHumanCall === true ? { live_human_call: true } : {}), ...(isaActor?.onBehalfOfUserId ? { on_behalf_of_user_id: isaActor.onBehalfOfUserId } : {}) },
         recipient_state:      state ?? null,
         recipient_local_hour: localHour ?? null,
       })

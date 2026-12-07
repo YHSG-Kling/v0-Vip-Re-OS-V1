@@ -1,19 +1,19 @@
 "use server"
 
-import { handleError } from "@/lib/errors"
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { isValidUUID } from "@/lib/validations"
-import { placeCall } from "@/lib/providers/messaging"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
 import { priceImprovementLabel } from "@/lib/listings/price-improvement-label"
 // TOMBSTONE (dead-import tranche): `callConnector` was imported here and never
 // called. Every outbound provider request on this lane already goes through the
-// gateway one layer down — `placeCall` (lib/providers/messaging, imported above)
-// and `placeOutboundAiCall` (lib/voice/twilio-outbound.ts:178, dynamically
-// imported at :279) both call `callConnector` themselves. A direct call from
-// here would have been a second Twilio door with none of their vendor
-// selection, budget pre-flight or attribution.
+// voice chokepoint one layer down — lib/voice/twilio-outbound.ts
+// (placeWhisperBridgeCall and placeOutboundAiCall, both dynamically imported
+// below). A direct call from here would have been a second Twilio door with
+// none of their gates, tenant connection or ledger.
+// TOMBSTONE (wave 159, 159E1 — bridge-call P0): the `placeCall` import from
+// lib/providers/messaging is gone with the bridge body that used it; SURVIVOR
+// lib/voice/twilio-outbound.ts placeWhisperBridgeCall.
 
 /**
  * Call Whisper Bridge & AI Voice Outreach (Twilio-native)
@@ -25,132 +25,41 @@ import { priceImprovementLabel } from "@/lib/listings/price-improvement-label"
  * brokerage ownership before any mutation.
  */
 
-// Initiate whisper bridge: Calls agent first, whispers context, then connects to contact
+// Initiate whisper bridge: Calls agent first, whispers context, then connects to contact.
+// WAVE 159 (159E1 — bridge-call P0, review R-04): this door now only resolves WHO is asking from the SESSION and hands the
+// request to the voice chokepoint (lib/voice/twilio-outbound.ts placeWhisperBridgeCall), which reads the contact in the
+// session tenant, requires the caller to reach it, rings only a VERIFIED line of the session user's own, judges the CONSUMER
+// by the ONE gate stack, dials on the tenant's own connection and number, and ledgers every attempt. A body-supplied
+// `agentId` (or any number) is never read. The answer comes back in words for the agent.
 export async function initiateWhisperBridge(params: {
   contactId: string
-  /** ignored — derived from session */
+  /** ignored — the agent leg is always the SESSION user's own verified line */
   agentId?: string
   context: string // e.g., "viewing 123 Main St 3 times this week"
-}) {
-  const { contactId, context } = params
-
+}): Promise<{ success: true; callSid: string } | { success: false; error: string; blocked?: boolean; blockReason?: string }> {
   const ctx = await getAgentContext()
-  if (!ctx.isAuthenticated || !ctx.brokerageId) {
-    return { success: false, error: "Unauthorized" }
+  if (!ctx.isAuthenticated || !ctx.brokerageId || !ctx.userId) {
+    return { success: false, error: "Sign in to place a call." }
   }
-  const agentUserId = ctx.userId
-
-  if (!isValidUUID(contactId)) {
+  // Impersonation is a support-investigation tool (CLAUDE.md §5): an investigator never rings a consumer as someone else.
+  if (ctx.isImpersonating) {
+    return { success: false, error: "Calls cannot be placed while viewing as another user — nothing was dialled.", blocked: true, blockReason: "impersonation" }
+  }
+  if (!isValidUUID(params?.contactId)) {
     return { success: false, error: "Invalid contact ID" }
   }
-
-  const svc = createServiceClient()
-  const supabase = await createClient()
-
   try {
-    // Verify the contact belongs to this brokerage
-    const { data: contactBroker } = await svc
-      .from("contacts")
-      .select("brokerage_id")
-      .eq("id", contactId)
-      .maybeSingle()
-    if (!contactBroker || contactBroker.brokerage_id !== ctx.brokerageId) {
-      return { success: false, error: "Forbidden" }
-    }
-
-    // Get contact and agent details
-    const { data: contact } = await supabase
-      .from("contacts")
-      .select("first_name, last_name, phone, buyer_stage")
-      .eq("id", contactId)
-      .single()
-
-    const { data: agent } = await supabase
-      .from("users")
-      .select("phone, first_name, last_name")
-      .eq("id", agentUserId)
-      .single()
-
-    if (!contact || !agent) {
-      return { success: false, error: "Contact or agent not found" }
-    }
-
-    if (!contact.phone || !agent.phone) {
-      return { success: false, error: "Missing phone number for contact or agent" }
-    }
-
-    // Generate intelligent whisper text
-    const whisperText = `This is ${contact.first_name} ${contact.last_name}, ${context}. Connecting now.`
-
-    const appUrl = process.env.NEXT_PUBLIC_APP_URL
-
-    if (!appUrl) {
-      return {
-        success: false,
-        error: "NEXT_PUBLIC_APP_URL is not configured.",
-      }
-    }
-
-    // Initiate whisper bridge call via messaging provider
-    const callResult = await placeCall({
-      to: agent.phone,
-      twimlUrl: `${appUrl}/api/twiml/whisper-bridge?contactPhone=${encodeURIComponent(contact.phone)}&whisper=${encodeURIComponent(whisperText)}`,
+    const { placeWhisperBridgeCall } = await import("@/lib/voice/twilio-outbound")
+    const placed = await placeWhisperBridgeCall(createServiceClient(), {
+      viewer: { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType ?? null, agentId: ctx.agentId ?? null },
+      targetId: params.contactId,
+      context: String(params.context ?? ""),
     })
-
-    if (!callResult.success) {
-      return { success: false, error: handleError(callResult.error ?? "The call could not be placed", "voice-call-bridge.place-call").error }
-    }
-
-    // Canonical call record lives on voice_calls; call_whisper_logs only stores the whisper text
-    // (keyed by voice_call_id). The provider call sid is the voice_calls.vendor_call_id pointer.
-    const { data: voiceCall, error: vcError } = await supabase
-      .from("voice_calls")
-      .insert({
-        brokerage_id: ctx.brokerageId,
-        agent_id: ctx.agentId ?? null,
-        contact_id: contactId,
-        direction: "outbound",
-        call_type: "agent_call",
-        status: "initiated",
-        phone_from: agent.phone,
-        phone_to: contact.phone,
-        vendor_call_id: callResult.callSid,
-      })
-      .select("id")
-      .single()
-
-    if (vcError || !voiceCall) {
-      console.error("[Whisper Bridge] Failed to create voice_calls row:", vcError)
-    } else {
-      const { error: logError } = await supabase.from("call_whisper_logs").insert({
-        voice_call_id: voiceCall.id,
-        whisper_text: whisperText,
-      })
-      if (logError) console.error("[Whisper Bridge] Failed to log whisper:", logError)
-    }
-
-    // Create activity log — Agent task (correct location, no changes) — activity_type: whisper_bridge_initiated, call_made
-    // The record that a CALL WAS PLACED. Every other write in this block reads
-    // its error; this one is the one a compliance review would ask for.
-    const { error: whisperActivityError } = await supabase.from("activities").insert({
-      agent_user_id: agentUserId,
-      activity_type: "whisper_bridge_initiated",
-      entity_type: "contact",
-      entity_id: contactId,
-      description: `Whisper bridge call initiated: ${context}`,
-    })
-    if (whisperActivityError) {
-      console.error("[Whisper Bridge] whisper_bridge_initiated activity REJECTED — the call was placed but has no activity record:", whisperActivityError.message)
-    }
-
-    return {
-      success: true,
-      callSid: callResult.callSid,
-      whisperText,
-    }
+    if (!placed.ok) return { success: false, error: placed.error, ...(placed.blocked ? { blocked: true, blockReason: placed.blockReason } : {}) }
+    return { success: true, callSid: placed.callSid }
   } catch (error: any) {
-    console.error("[Whisper Bridge] Error:", error)
-    return { success: false, error: error.message }
+    console.error("[Whisper Bridge] Error:", error?.message ?? error)
+    return { success: false, error: "Something went wrong and the call could not be confirmed — check the call history before trying again." }
   }
 }
 

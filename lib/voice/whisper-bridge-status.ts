@@ -63,23 +63,127 @@ function mapTwilioCallStatus(raw: string): string | null {
   return null // unknown spelling — leave the stored status alone rather than fabricate one
 }
 
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// WAVE 159 (159E1, bridge-call P0 + review R-04) — THE ANSWER LEG IS NOT A SECOND WAY IN.
+// Before: the agent leg's TwiML URL carried `?contactPhone=<any number>&whisper=<any words>` and the route <Dial>ed whatever the
+// query said, judged by nobody — the door that placed the leg never judged the consumer either. Now the URL carries ONE token,
+// minted by lib/voice/twilio-outbound.ts placeWhisperBridgeCall AFTER the consumer passed the gate stack, through the ONE
+// purpose-token signer (lib/security/secret-crypto.ts signPurposeToken): it binds the tenant, the voice_calls row, the contact,
+// the user and the agent line it rang, it is single-purpose and expires in minutes. The consumer's number is never in a URL: it
+// is read here from the contact row, in the token's tenant, and the consumer is judged AGAIN by the same gate stack at answer
+// time (a STOP or a do-not-call recorded while the agent's phone rang still stops the bridge). The route also requires the
+// tenant's own Twilio signature (app/api/twiml/whisper-bridge/route.ts).
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+/** The systemSource every whisper-bridge gate decision, log row and ledger row carries. */
+export const WHISPER_BRIDGE_SYSTEM_SOURCE = "agent_whisper_bridge"
+const WHISPER_BRIDGE_TOKEN_PURPOSE = "voice-whisper-bridge-answer:v1"
+/** The agent leg rings for 25s; Twilio fetches the answer TwiML the moment it is picked up. Five minutes is generous. */
+const WHISPER_BRIDGE_TOKEN_TTL_SECONDS = 5 * 60
+
+/** What one bridge's answer token binds: tenant, voice_calls row, contact, the user who asked, the agent line rung (10 digits). */
+export interface WhisperBridgeClaims { b: string; vc: string; c: string; u: string; a: string }
+
+/** Mint the answer token, or null when no signing key is configured (the door then places nothing — fail closed). */
+export async function signWhisperBridgeToken(claims: WhisperBridgeClaims, now?: number): Promise<string | null> {
+  const { signPurposeToken } = await import("@/lib/security/secret-crypto")
+  return signPurposeToken(WHISPER_BRIDGE_TOKEN_PURPOSE, { ...claims }, { ttlSeconds: WHISPER_BRIDGE_TOKEN_TTL_SECONDS, now })
+}
+
+/** Open an answer token: its claims, or null when forged, tampered, expired, or minted for another purpose. */
+export async function verifyWhisperBridgeToken(token: string | null | undefined, now?: number): Promise<WhisperBridgeClaims | null> {
+  const { verifyPurposeToken } = await import("@/lib/security/secret-crypto")
+  const c = verifyPurposeToken(WHISPER_BRIDGE_TOKEN_PURPOSE, token, { now })
+  if (!c || !c.b || !c.vc || !c.c || !c.u || !c.a) return null
+  return { b: c.b, vc: c.vc, c: c.c, u: c.u, a: c.a }
+}
+
+const xml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;")
+const twimlRefusal = (words: string) =>
+  `<?xml version="1.0" encoding="UTF-8"?><Response><Say voice="alice">${xml(words)}</Say><Hangup/></Response>`
+
+/**
+ * The answered agent leg asks what to do. Called ONLY by the route after it verified the token and the tenant's Twilio
+ * signature. Everything is read in the token's tenant: the call row (it must be this contact's agent call, and — once the dial
+ * recorded it — carry this CallSid), the leg must be the agent line the token names, the contact's number comes from the contact
+ * row, and the consumer is re-judged by the ONE gate stack (live human call) before a <Dial> is ever answered. A refusal speaks to
+ * the AGENT in words and hangs up — the consumer is never rung. Never throws.
+ */
+export async function answerWhisperBridge(
+  claims: WhisperBridgeClaims,
+  leg: { callSid: string | null; calledTo: string | null },
+): Promise<{ twiml: string; bridged: boolean; refusal: string | null }> {
+  const refuse = (words: string) => ({ twiml: twimlRefusal(words), bridged: false, refusal: words })
+  try {
+    const svc = createServiceClient()
+    const { consentPhoneDigits } = await import("@/lib/kernel/compliance/require-contact-consent")
+    if (leg.calledTo && consentPhoneDigits(leg.calledTo) !== claims.a) return refuse("This call was not placed to this phone. Nobody will be connected.")
+    const { data: call, error: callErr } = await svc.from("voice_calls")
+      .select("id, brokerage_id, contact_id, call_type, vendor_call_id, phone_from, status")
+      .eq("id", claims.vc).eq("brokerage_id", claims.b).maybeSingle()
+    if (callErr) return refuse("The call record could not be read, so nobody will be connected.")
+    const row = call as { id: string; contact_id: string | null; call_type: string | null; vendor_call_id: string | null; phone_from: string | null; status: string | null } | null
+    if (!row || row.contact_id !== claims.c || row.call_type !== "agent_call") return refuse("This call is not on record, so nobody will be connected.")
+    if (row.vendor_call_id && leg.callSid && row.vendor_call_id !== leg.callSid) return refuse("This call is not on record, so nobody will be connected.")
+    if (row.status && row.status !== "initiated" && row.status !== "ringing") return refuse("This call has already been handled. Nobody will be connected.")
+    const { data: contact, error: contactErr } = await svc.from("contacts").select("id, phone, deleted_at")
+      .eq("id", claims.c).eq("brokerage_id", claims.b).maybeSingle()
+    if (contactErr) return refuse("The contact could not be read, so nobody will be connected.")
+    const phone = (contact as { phone?: string | null; deleted_at?: string | null } | null)
+    if (!phone?.phone || phone.deleted_at) return refuse("The contact has no phone number on record. Nobody will be connected.")
+
+    // THE RE-JUDGE — the same stack the door ran, at the moment the consumer would be rung.
+    const { runOutboundCallGates } = await import("@/lib/voice/outbound-call-gates")
+    const refusal = await runOutboundCallGates({
+      brokerageId: claims.b, toNumber: phone.phone, contactId: claims.c, leadId: null,
+      initiatedBy: claims.u, transactional: false, systemSource: WHISPER_BRIDGE_SYSTEM_SOURCE, liveHumanCall: true,
+    })
+    if (refusal) {
+      const { error: stampErr } = await svc.from("voice_calls").update({ status: "blocked", compliance_passed: false, compliance_flags: [refusal.blockReason ?? "gate"] })
+        .eq("id", row.id).eq("brokerage_id", claims.b)
+      if (stampErr) console.error("[whisper-bridge] the bridge-time refusal was not stamped on voice_calls:", stampErr.message)
+      return refuse(`The contact will not be connected: ${refusal.error}`)
+    }
+
+    const { data: whisperRow } = await svc.from("call_whisper_logs").select("whisper_text").eq("voice_call_id", row.id).maybeSingle()
+    const whisper = String((whisperRow as { whisper_text?: string | null } | null)?.whisper_text ?? "Connecting you to your contact now.").slice(0, 400)
+    if (leg.callSid && !row.vendor_call_id) {
+      const { error: sidErr } = await svc.from("voice_calls").update({ vendor_call_id: leg.callSid }).eq("id", row.id).eq("brokerage_id", claims.b)
+      if (sidErr) console.error("[whisper-bridge] the call sid was not stamped at answer time:", sidErr.message)
+    }
+    const callerId = row.phone_from ? ` callerId="${xml(row.phone_from)}"` : ""
+    return {
+      twiml: `<?xml version="1.0" encoding="UTF-8"?><Response><Say voice="alice">${xml(whisper)}</Say><Dial${callerId}>${xml(phone.phone)}</Dial></Response>`,
+      bridged: true,
+      refusal: null,
+    }
+  } catch (e) {
+    console.error("[whisper-bridge] answer threw:", e instanceof Error ? e.message : String(e))
+    return refuse("Something went wrong, so nobody will be connected.")
+  }
+}
+
 /**
  * Update the whisper-bridge voice_calls row from a VERIFIED Twilio status
  * callback. See the module header for the authorization model.
+ * Wave 159 (159E1): `brokerageId` pins the row to the tenant whose Twilio account signed the callback — a sid from one tenant's
+ * account can never move another tenant's row.
  */
 export async function updateWhisperBridgeStatus(params: {
   callSid: string
   status: string
   duration?: number
   outcome?: string
+  brokerageId?: string | null
 }): Promise<{ success: boolean; error?: string }> {
   const svc = createServiceClient()
   try {
-    const { data: callRow, error: findError } = await svc
+    let findQ = svc
       .from("voice_calls")
       .select("id")
       .eq("vendor_call_id", params.callSid)
-      .maybeSingle()
+    if (params.brokerageId) findQ = findQ.eq("brokerage_id", params.brokerageId)
+    const { data: callRow, error: findError } = await findQ.maybeSingle()
     if (findError) {
       return { success: false, error: findError.message }
     }

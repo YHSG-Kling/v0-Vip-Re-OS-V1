@@ -11,7 +11,7 @@ import { Label } from "@/components/ui/label"
 // TOMBSTONE (wave 148, lane 148B — owner ruling 3, "all forms need to have the same consent boxes"): the kiosk's own one-box
 // TCPA_CONSENT_TEXT(brokerageName) wording lived here. The kiosk now renders the ONE consent component (C15) named for the same
 // party (consentPartyName below); the server keeps this wording only to record a cached pre-148 kiosk's submission
-// (app/api/open-house/attend/route.ts KIOSK_CONSENT_TEXT).
+// (app/api/open-house/attend/route.ts, through lib/kernel/compliance/require-contact-consent.ts buildConsentText since wave 159).
 
 /**
  * The public payload, exactly as getOpenHouseEventPublic returns it.
