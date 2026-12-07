@@ -34,7 +34,7 @@ import {
   getAdminOnboardingOverview,
 } from '@/app/actions/onboarding/progress'
 import { completeMyOnboardingStep } from '@/app/actions/onboarding/agent-onboarding-actions'
-import type { OnboardingStepRow } from '@/lib/kernel'
+import type { OnboardingStepRow } from '@/lib/kernel/agent-onboarding'
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
 
 interface OnboardingDashboardClientProps {

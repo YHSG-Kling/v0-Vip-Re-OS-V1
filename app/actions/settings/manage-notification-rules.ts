@@ -6,12 +6,7 @@
 // kernel's own admin gate (requireBrokerageAdmin over the service client) then
 // evaluates the IMPERSONATED identity; read_only grants are refused here first.
 import { resolveWriteContext } from "@/lib/platform/acting-context"
-import {
-  createNotificationRule,
-  updateNotificationRule,
-  deleteNotificationRule,
-  type NotificationRuleRow,
-} from "@/lib/kernel"
+import { createNotificationRule, updateNotificationRule, deleteNotificationRule, type NotificationRuleRow } from "@/lib/kernel/notification-rules"
 
 // Helper: Build a typed updates object (no any casting)
 function buildRuleUpdates(input: {

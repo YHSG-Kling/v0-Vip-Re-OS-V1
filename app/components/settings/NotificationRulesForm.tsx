@@ -3,7 +3,7 @@
 import { useState } from "react"
 // wave 159 (159P): the toggle (update-notification-rules.ts) merged into manage-notification-rules.ts beside editRule.
 import { createRule, editRule, removeRule, updateNotificationRules as toggleRule } from "@/app/actions/settings/manage-notification-rules"
-import type { NotificationRuleRow } from "@/lib/kernel"
+import type { NotificationRuleRow } from "@/lib/kernel/notification-rules"
 import { SettingsCard } from "./SettingsCard"
 
 interface NotificationRulesFormProps {
