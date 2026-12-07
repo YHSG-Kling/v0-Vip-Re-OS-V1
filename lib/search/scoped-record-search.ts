@@ -39,8 +39,7 @@ import { resolveViewerHierarchy, type HierarchyScope } from "@/lib/kernel/resolv
 import { resolveLeadVisibility, applyLeadRowScope, resolveTeamLeadContactScope, teamContactOrFilter, type TeamContactScope } from "@/lib/auth/lead-visibility"
 import { isCrmContactStaff } from "@/lib/auth/crm-contact-staff"
 import { isBrokerageFinanceAdmin } from "@/lib/auth/resolve-user-role"
-import { resolveAssignedWork, type AssignedWorkScope } from "@/lib/auth/agent-work-oversight"
-import { toCanonicalRole } from "@/lib/security/types"
+import { resolveAssignedWork, assignedSeatOf, type AssignedWorkScope } from "@/lib/auth/agent-work-oversight"
 
 type Client = SupabaseClient<any, any, any>
 
@@ -85,16 +84,12 @@ function inClauses(parts: Array<[string, string[]]>): string[] {
 
 /** PURE. The tenant-wide transaction readers: can_read_brokerage_books() (the finance roster + compliance_officer). Derived from
  *  the ONE roster, never retyped. WAVE 159 resume (lane 159A3, OC-5): the coordinator (is_tc_role()) left this list — the live
- *  policy still lets it read every deal, but this search shows a coordinator only its ASSIGNED work (assignedSeatOf below). */
+ *  policy still lets it read every deal, but this search shows a coordinator only its ASSIGNED work (lib/auth/agent-work-oversight.ts assignedSeatOf). */
 function readsBrokerageTransactions(userType: string): boolean {
   return isBrokerageFinanceAdmin({ user_type: userType }) || userType === "compliance_officer"
 }
 
-/** PURE. A seat that works only what is ASSIGNED to it: a coordinator (any spelling toCanonicalRole maps to `tc`) or a HUMAN
- *  ISA — the same two seats lib/auth/agent-work-oversight.ts resolveAssignedWork answers for. */
-function isAssignedSeat(userType: string): boolean {
-  return userType === "isa" || toCanonicalRole(userType) === "tc"
-}
+
 
 /**
  * The search, scoped. `client` MUST be the caller's session client; `viewer` MUST come from the session.
@@ -123,7 +118,7 @@ export async function searchScopedRecords(client: Client, viewer: RecordSearchVi
   // or a transaction_assignments row of THEIR coordinator rows, and those deals' listings; the human ISA's contacts.isa_user_id is
   // OWNER SQL m1350, NOT APPLIED — refused in words until it is). A refused assignment read empties those three kinds and SAYS
   // why (fail closed per kind); the lead desk below keeps its own rule (the ISA works the brokerage's leads there).
-  const assignedSeat = isAssignedSeat(t)
+  const assignedSeat = assignedSeatOf(viewer.userType) !== null
   let assigned: AssignedWorkScope | null = null
   let assignedRefusal: string | null = null
   if (assignedSeat) {

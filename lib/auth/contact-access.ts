@@ -43,8 +43,7 @@ import { READ_ONLY_ACTING_ERROR } from "@/lib/platform/acting-context"
 import { resolveTeamLeadContactScope } from "@/lib/auth/lead-visibility"
 import { TENANT_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
 import { resolveRecordGateScope, resolveRecordOffice, recordInScope } from "@/lib/kernel/resolve-user-office"
-import { assertAssignedWork } from "@/lib/auth/agent-work-oversight"
-import { toCanonicalRole } from "@/lib/security/types"
+import { assertAssignedWork, assignedSeatOf } from "@/lib/auth/agent-work-oversight"
 
 export interface ContactAccessRow {
   id:               string
@@ -93,11 +92,11 @@ const RECORD_ADMIN_USER_TYPES: ReadonlySet<string> = new Set([...TENANT_ADMIN_US
 // an office or team (`coordinatorOfficeScope`, which read organization_members). That helper is DELETED — its survivor is
 // lib/auth/agent-work-oversight.ts assertAssignedWork (the ONE resolver of a coordinator's / human ISA's assignments:
 // contacts.tc_user_id; for the human ISA contacts.isa_user_id, OWNER SQL m1350 — NOT APPLIED, so an ISA is refused in words
-// until it is). An office, a team or the tenant never admits an assigned seat. The seat test is A0's (any spelling
-// toCanonicalRole maps to `tc`, or `isa`); the coordinator spellings stay named in BROKERAGE_ROLES above because this gate still
+// until it is). An office, a team or the tenant never admits an assigned seat. The seat test is A0's assignedSeatOf (any
+// spelling toCanonicalRole maps to `tc`, or `isa`); the coordinator spellings stay named in BROKERAGE_ROLES above because this gate still
 // judges them — now by assignment. compliance_officer / compliance_manager keep the documented reviewer exception (tenant-wide;
 // lib/auth/deal-work-ownership.ts deriveDealWorkAccess adds `compliance_reviewer` on any deal of the tenant). Fail closed.
-const isAssignedSeat = (userType: string | null | undefined): boolean => userType === "isa" || toCanonicalRole(String(userType ?? "")) === "tc"
+const isAssignedSeat = (userType: string | null | undefined): boolean => assignedSeatOf(userType) !== null
 
 /**
  * Server-side gate: confirm the current caller is allowed to act on the given contact.

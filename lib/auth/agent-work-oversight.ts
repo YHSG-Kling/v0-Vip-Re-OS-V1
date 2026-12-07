@@ -242,8 +242,10 @@ export interface AssignedWorkScope {
   basis: string[]
 }
 
-/** PURE: which assignment seat a user_type is — a coordinator (any spelling toCanonicalRole maps to `tc`) or a HUMAN ISA. */
-function assignedSeatOf(userType: string | null | undefined): "tc" | "isa" | null {
+/** PURE: which assignment seat a user_type is — a coordinator (any spelling toCanonicalRole maps to `tc`) or a HUMAN ISA.
+ *  Exported (wave 159 resume, lane 159A3) so the people doors ask THIS test rather than each spelling its own (CLAUDE.md §6):
+ *  lib/auth/contact-access.ts, lib/search/scoped-record-search.ts and app/api/agent-assistant/tool-call/route.ts. */
+export function assignedSeatOf(userType: string | null | undefined): "tc" | "isa" | null {
   const seat = String(userType ?? "")
   if (seat === "isa") return "isa"
   return toCanonicalRole(seat) === "tc" ? "tc" : null
