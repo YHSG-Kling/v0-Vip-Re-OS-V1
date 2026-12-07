@@ -82,9 +82,10 @@ export type AudienceSegment =
 // TOMBSTONE (wave 159, lane 159C follow-up 4 — owner ruling: a figure nobody entered is no figure). Two per-audience
 // tables lived here — "average commission assumptions" ($10,000–$18,000, falling back to $12,000) and "estimated
 // response rates" (0.8 %–3.5 %) — and the preview multiplied them into a projected revenue and an ROI, counting every
-// response as one closed commission. Survivor: lib/direct-mail/return-preview.ts mailReturnPreview — cost from what
-// the agent entered here, responses from the agent's OWN recorded response rate (loadOwnMailRecord, read on the server
-// from the session) or none, and the return in words (nothing records which responses became closed deals).
+// response as one closed commission. What replaced them: cost from what the agent entered here, responses from the
+// agent's OWN recorded response rate (loadOwnMailRecord, read on the server from the session) or none, and the return
+// in words (nothing records which responses became closed deals).
+// SURVIVOR: mailReturnPreview at lib/direct-mail/return-preview.ts:51
 
 // TOMBSTONE (§1 orphan doctrine, wave 58 carried item, 2026-09-11):
 // sanitizeCssColor used to live here — never called, since this dialog has
