@@ -15,7 +15,7 @@
 import React from "react"
 import { Audio } from "@remotion/media"
 import { AbsoluteFill, useVideoConfig } from "remotion"
-import { ListingPresentationSlide, type SlideKind } from "./ListingPresentationSlide"
+import { ListingPresentationSlide, deckColumnWidth, type SlideKind, type ListingPresentationSlideProps } from "./ListingPresentationSlide"
 import { QrOutroBadge } from "./components/QrOutroBadge"
 import { CaptionLayer } from "./components/CaptionLayer"
 import type { CaptionCue } from "../lib/video/caption-plan"
@@ -53,15 +53,15 @@ export interface ListingSectionReelProps {
   /** SOUND-OFF CAPTIONS fallback — the raw narration script text; CaptionLayer
    *  estimates timing in-composition when no cues are supplied. Absent → no captions. */
   captionScript?: string | null
-  brand: {
-    primaryColor:  string
-    accentColor:   string
-    surfaceColor?: string
-    logoUrl?:      string
-    brokerageName: string
-    licenseLine?:  string
-    showEhoMark?:  boolean
-  }
+  /** WAVE 159 (159V): the reference deck's layout and its per-slide fields (ListingPresentationSlide). Absent → exactly as before. */
+  layout?:        "classic" | "deck_columns"
+  slideKind?:     SlideKind
+  eyebrow?:       string | null
+  subtitle?:      string | null
+  chapterNumber?: number | null
+  /** The slide's ONE brand shape (it renders the footer). The Equal Housing switch is named here too because this reel
+   *  passes it straight through to the slide's disclosure line — the tenant's kit sets it, never this file. */
+  brand: ListingPresentationSlideProps["brand"] & { showEhoMark?: boolean }
 }
 
 export const ListingSectionReel: React.FC<ListingSectionReelProps> = (props) => {
@@ -70,7 +70,8 @@ export const ListingSectionReel: React.FC<ListingSectionReelProps> = (props) => 
   // disclosure footer (the ONE slide stack the slide itself lays out, for the
   // SAME disclosure text — a real-length line wraps and lifts the stack).
   const stack = cinemaSlideFooterStack(width, height, slideDisclosureText(props.brand))
-  const kind = SECTION_KIND[props.sectionKey] ?? "title"
+  const kind = props.slideKind ?? SECTION_KIND[props.sectionKey] ?? "title"
+  const deck = props.layout === "deck_columns"
   // Only the closing section reads as an outro — that's where the QR belongs.
   const isOutroSection = kind === "closing"
   return (
@@ -89,6 +90,10 @@ export const ListingSectionReel: React.FC<ListingSectionReelProps> = (props) => 
         agentPhotoUrl={props.agentPhotoUrl ?? null}
         agentName={props.agentName}
         brand={props.brand}
+        layout={props.layout}
+        eyebrow={props.eyebrow ?? null}
+        subtitle={props.subtitle ?? null}
+        chapterNumber={props.chapterNumber ?? null}
       />
       {isOutroSection && (
         <QrOutroBadge
@@ -107,7 +112,7 @@ export const ListingSectionReel: React.FC<ListingSectionReelProps> = (props) => 
           script={props.captionScript}
           accentColor={props.brand.accentColor}
           bandBottom={stack.captionBandBottom}
-          bandRight={stack.presenterRight}
+          bandRight={deck ? deckColumnWidth(width, kind === "title" || kind === "closing") : stack.presenterRight}
         />
       )}
     </AbsoluteFill>

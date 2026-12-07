@@ -119,6 +119,14 @@ export const VIDEO_FINISH_SPEC: Record<string, VideoFinish> = {
   ListingPresentationSlide: { ...AVATAR_LED, presenter: "circle_pip", broll: "none", music: false, captions: false }, // music fights the voice
   BuyerConsultationSlide: { ...AVATAR_LED, presenter: "circle_pip", broll: "none", music: false },
   ListingSectionReel: { ...CHART_REEL, broll: "none" },
+  // WAVE 159 (159V) — THE FULL PRESENTATION: the approved ListingSectionReel chapters end to end. Every chapter
+  // already carries its own finish (above: captions burned in, a bed under its narration), so the whole adds
+  // nothing over them — no stock bookends (its own front/back cards are the tenant's brand kit), no second music
+  // bed fighting the chapters' voices, no caption strip over captions already burned in, no b-roll, no
+  // coordinator QR pass (the call-to-action card carries one when staged). Without this entry the composition
+  // fell to SAFE_DEFAULT, which would have stitched stock bookends and a music bed over the chapters' narration.
+  // A share card, so the whole has a poster for e-mail (VideoCoverThumb, m1355).
+  FullListingPresentation: { presenter: "none", bookends: false, broll: "none", music: false, qr: false, thumbnail: true, captions: false },
   // ── Report shows (PartnersMeetingReel serves 4 uses; see REEL_USE_FINISH) ──
   PartnersMeetingReel: REPORT_INTERNAL,
   // ── The memory video (lane 78D) — a KEEPSAKE, not marketing (memory-video-
