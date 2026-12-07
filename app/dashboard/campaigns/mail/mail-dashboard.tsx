@@ -11,6 +11,7 @@ import { TrackingTab } from "./components/tracking-tab"
 import { ResponsesTab } from "./components/responses-tab"
 import { AnalyticsTab } from "./components/analytics-tab"
 import { CreateCampaignDialog } from "./components/create-campaign-dialog"
+import type { OwnMailRecord } from "@/lib/direct-mail/return-preview"
 import {
   getMailCampaigns,
   getRecipients,
@@ -82,9 +83,11 @@ export interface Response {
 
 interface MailDashboardProps {
   brokerageId: string
+  /** The agent's own recorded mailing results (read on the server from the session) — the preview's only rate input. */
+  ownMailRecord?: OwnMailRecord | null
 }
 
-export function MailDashboard({ brokerageId }: MailDashboardProps) {
+export function MailDashboard({ brokerageId, ownMailRecord = null }: MailDashboardProps) {
   const [campaigns, setCampaigns] = useState<Campaign[]>([])
   const [recipients, setRecipients] = useState<Recipient[]>([])
   const [tracking, setTracking] = useState<TrackingRecord[]>([])
@@ -300,6 +303,7 @@ export function MailDashboard({ brokerageId }: MailDashboardProps) {
         open={isCreateDialogOpen}
         onOpenChange={setIsCreateDialogOpen}
         onCreated={handleCampaignCreated}
+        ownMailRecord={ownMailRecord}
       />
     </div>
   )

@@ -10,6 +10,7 @@ import { ActionDisposition } from "./action-disposition"
 import { createClient } from "@/lib/supabase/server"
 import { redirect } from "next/navigation"
 import { storedImpact } from "@/lib/finance/commission-leak-policy"
+import { projectionNoteFromDiagnostics } from "@/lib/lifetime-customer-npv/current"
 
 export const dynamic = "force-dynamic"
 
@@ -69,6 +70,8 @@ export default async function IncomeTruthPage() {
   const projectedPct = s.annual_goal_cents > 0
     ? Math.min(150, Math.round((s.projected_year_end_cents / s.annual_goal_cents) * 100))
     : 0
+  // What the projection leaves out (sphere contacts with no referral value estimated) — said beside it, never folded in.
+  const projectionNote = projectionNoteFromDiagnostics(s.diagnostics)
 
   return (
     <div className="p-6 max-w-6xl mx-auto space-y-6">
@@ -110,6 +113,7 @@ export default async function IncomeTruthPage() {
             <p className="text-xs text-muted-foreground mt-2">
               YTD + 90d weighted forecast {projectedPct ? `(${projectedPct}% of goal)` : ""}
             </p>
+            {projectionNote && <p className="text-xs text-amber-700 mt-1">{projectionNote}</p>}
           </CardContent>
         </Card>
         <Card className={
@@ -164,6 +168,7 @@ export default async function IncomeTruthPage() {
             <div>
               <p className="text-xs text-muted-foreground">Next 180 days (incl. sphere)</p>
               <p className="text-2xl font-bold">{fmtCents(s.weighted_180_cents)}</p>
+              {projectionNote && <p className="text-xs text-amber-700 mt-1">{projectionNote}</p>}
             </div>
           </div>
           {(s.low_band_pct != null && s.high_band_pct != null) && (

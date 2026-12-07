@@ -52,7 +52,10 @@ export interface IncomeForecastSnapshot {
   raw30:                   number
   raw60:                   number
   raw90:                   number
+  /** Only contacts whose referral value carries a basis (the agent's own recorded commissions) — never an assumed amount. */
   sphereReferralExpected:  number
+  /** What the sphere term leaves out, in words ("3 sphere contacts have no referral value estimated …"), or null. */
+  sphereNote:              string | null
   /** weighted90 + sphereReferralExpected — the headline single number */
   totalForecast90:         number
   /** Confidence bands as adjustment percentages */
@@ -167,11 +170,14 @@ export async function computeIncomeForecastForAgent(input: {
   // lifetime_customer_npv_scores.agent_id FKs agents(id) (schema-fk-map.ts:455),
   // and projectAgentSphereReferralValue filters on it — so it takes the AGENTS
   // id. Passing the users id here matched nothing and read as $0 of sphere value.
-  const sphereReferralExpected = await projectAgentSphereReferralValue({
+  // Only contacts with a priced value are added; the rest are counted and said (sphere.note) — the forecast never adds
+  // an assumed amount for them (wave 159, lane 159C follow-up 4).
+  const sphere = await projectAgentSphereReferralValue({
     agentId:     agentRecordId,
     brokerageId: input.brokerageId,
     horizonDays: 90,
   })
+  const sphereReferralExpected = sphere.dollars
 
   // Previous snapshot for delta — same agents-class key the insert below writes.
   const { data: prev, error: prevError } = await supabase
@@ -199,6 +205,7 @@ export async function computeIncomeForecastForAgent(input: {
     raw60:                  Math.round(raw60),
     raw90:                  Math.round(raw90),
     sphereReferralExpected,
+    sphereNote:             sphere.note,
     totalForecast90:        Math.round(weighted90) + sphereReferralExpected,
     lowBandPct:             25,   // ±25% lower bound by default
     highBandPct:            15,   // ±15% upper bound by default
