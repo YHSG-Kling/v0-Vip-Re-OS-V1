@@ -4,7 +4,7 @@
 // This file contains ALL persona-specific configurations for the client portal
 // including journey stages, widgets, resources, messaging, and UI styling
 
-import { PERSONA_JOURNEY_TOOLS, type PersonaJourneyTool } from "@/lib/kernel/types"
+import { PERSONA_JOURNEY_TOOLS, type PersonaJourneyTool, type Persona } from "@/lib/kernel/types"
 import { Home, Shield, Sparkles, TrendingUp, Plane, Heart, Users, Building, ArrowUpRight, ArrowDownRight, Clock, FileText, Video, Calculator, DollarSign, MapPin, School, Briefcase, Key, Scale, Gavel, Camera, Package, Truck, Phone, Star, Award, Target, PiggyBank, CreditCard, Percent, BarChart3, LineChart, Type as type, LucideIcon } from "lucide-react"
 
 // ============================================================================
@@ -2394,4 +2394,267 @@ export function personaAudienceLabels(): ReadonlySet<string> {
   for (const [key, spec] of Object.entries(MARKETING_NEEDS)) raw.push(key, spec.label)
   personaAudienceLabelsMemo = personaLabelSet(raw)
   return personaAudienceLabelsMemo
+}
+
+// ============================================================================
+// WAVE 159 (lane 159K3 — owner OC-19 / ADDENDUM §D, §K): THE CONTACT PORTAL'S LAYOUT AND EDUCATION, BY KERNEL PERSONA
+// ============================================================================
+// Owner, 2026-12-07: "make sure that the contact portals layout and education is by the kernel personas listed." A Contact has
+// exactly ONE type (Buyer · Seller · Buyer and Seller · Lifetime Customer — contacts.contact_type 'buyer' / 'seller' / 'both' /
+// 'lifetime_customer'); everything else (investor, military / PCS, relocation, first-time, senior, divorce …) is a PERSONA from the
+// kernel union (lib/kernel/types.ts Persona = contacts.contact_persona's CHECK vocabulary). This section EXTENDS that registry —
+// it adds no second persona list: PERSONA_PORTAL_GUIDE is a Record<Persona, …>, so the compiler owes every kernel persona a key
+// and refuses a persona the kernel does not have.
+//
+// A persona SHAPES what the portal shows and teaches; it NEVER WIDENS ACCESS. resolvePortalExperience returns words only —
+// a title, the person's situation needs and plain-English meanings of the jargon they will hear. It returns no layout list, no
+// module, no record scope and no data key: which layouts a contact sees stays the kernel's answer from the contact's TYPE and
+// deals (lib/kernel/portal.ts resolvePortalLayouts), which never reads a persona. (Proof: scripts/wave159-k3-guard.ts.)
+//
+// Nationwide (OC-26): every meaning is true in all states, and where the rule differs by state or county it says so and points
+// the person at their agent, never at one state's rule.
+
+/** The four contact types the owner names, as the portal speaks of them. */
+export const PORTAL_CONTACT_TYPES = ["buyer", "seller", "buyer_and_seller", "lifetime_customer"] as const
+export type PortalContactType = (typeof PORTAL_CONTACT_TYPES)[number]
+
+/** PURE. contacts.contact_type (stored vocabulary) → the portal's contact type; a non-consumer type (vendor, sphere, referral
+ *  partner, other) or an unknown value is null — it is not one of the four and gets no consumer journey from its type. */
+export function portalContactTypeOf(stored: string | null | undefined): PortalContactType | null {
+  const v = String(stored ?? "").trim().toLowerCase()
+  if (v === "buyer") return "buyer"
+  if (v === "seller") return "seller"
+  if (v === "both" || v === "buyer_and_seller") return "buyer_and_seller"
+  if (v === "lifetime_customer" || v === "lifetime") return "lifetime_customer"
+  return null
+}
+
+/** One piece of jargon and what it means, in plain words. */
+export interface PlainTerm { term: string; plain: string }
+
+interface JourneyGuide { title: string; intro: string; terms: readonly PlainTerm[] }
+
+/** The journey each contact TYPE is on — its welcome and the words that journey uses. */
+export const JOURNEY_PORTAL_GUIDE: Readonly<Record<PortalContactType, JourneyGuide>> = Object.freeze({
+  buyer: {
+    title: "Your home search",
+    intro: "Everything about finding and buying your next home, in one place — what is happening now and what comes next.",
+    terms: [
+      { term: "Pre-approval", plain: "A lender has checked your income and credit and says how much they would likely lend. Sellers take your offer more seriously with one." },
+      { term: "Earnest money", plain: "A good-faith deposit you make when your offer is accepted. It is held by a neutral party and counts toward your purchase at closing." },
+      { term: "Contingency", plain: "A condition in your contract — like a satisfactory inspection or loan approval — that lets you step back without losing your deposit if it is not met by its deadline." },
+      { term: "Appraisal", plain: "An independent estimate of the home's value that your lender orders to make sure the loan matches what the home is worth." },
+      { term: "Closing Disclosure", plain: "The final statement of your loan terms and costs. You get it at least three business days before closing so you can compare it with your estimate." },
+    ],
+  },
+  seller: {
+    title: "Your home sale",
+    intro: "Your plan to sell, step by step — what is happening now, what you need to do next, and what each step means.",
+    terms: [
+      { term: "CMA (comparative market analysis)", plain: "A look at similar nearby homes that sold, are for sale or did not sell, used to talk through where your home fits." },
+      { term: "Net proceeds", plain: "What you keep after the sale: the price, minus your mortgage payoff, closing costs and any agreed fees. Your agent's estimate is an estimate until closing." },
+      { term: "Listing agreement", plain: "Your written agreement with the brokerage to market your home — how long it lasts, what is included and what it costs." },
+      { term: "Seller disclosure", plain: "The form where you share what you know about the home's condition. What is required differs by state; your agent will give you the right form." },
+      { term: "Contingency", plain: "A condition in the buyer's offer, like an inspection or loan approval, with a deadline. Until those deadlines pass, the sale is not final." },
+    ],
+  },
+  buyer_and_seller: {
+    title: "Your sale and your next home",
+    intro: "Selling one home and buying the next, side by side — how the two timelines fit together and what each step means.",
+    terms: [
+      { term: "Sale contingency", plain: "A condition in your purchase offer that it depends on your current home selling first. It protects you, though some sellers accept it less readily." },
+      { term: "Bridge loan", plain: "A short-term loan that uses your current home's equity to help you buy before it sells. Ask your lender whether it fits your situation." },
+      { term: "Rent-back", plain: "An agreement to stay in the home you sold for a short time after closing, so you are not moving twice." },
+      { term: "Net proceeds", plain: "What you keep from your sale after payoff, closing costs and agreed fees — the money that often funds your next down payment." },
+    ],
+  },
+  lifetime_customer: {
+    title: "Your home, after closing",
+    intro: "Your home's value, upkeep and the moments that matter — we are still here after the keys change hands.",
+    terms: [
+      { term: "Equity", plain: "The part of your home you own outright: its value minus what you still owe on it." },
+      { term: "Homestead exemption", plain: "In many states, a reduction in property tax for the home you live in. Whether and how you apply depends on your state and county — your agent can point you to the right office." },
+      { term: "Property tax reassessment", plain: "When your county updates the taxable value of your home. Timing and rules differ by county; a notice usually explains how to appeal." },
+      { term: "Refinance", plain: "Replacing your mortgage with a new one, often for a better rate or term. Whether it saves money depends on the costs and how long you stay." },
+    ],
+  },
+})
+
+interface PersonaPortalGuide { label: string; needs: readonly string[]; terms: readonly PlainTerm[] }
+
+/**
+ * EVERY KERNEL PERSONA'S PORTAL EDUCATION — the situation needs the portal speaks to and the jargon that situation brings.
+ * Record<Persona, …>: a persona added to the kernel union is a compile error here until it is given its own words.
+ * Fair housing: each entry describes a SITUATION the person is in and the words it brings — never who they are, never where
+ * they should live, never which neighbourhood "suits" them.
+ */
+export const PERSONA_PORTAL_GUIDE: Readonly<Record<Persona, PersonaPortalGuide>> = Object.freeze({
+  first_time: {
+    label: "First home",
+    needs: ["Knowing what you can comfortably afford before you look", "Understanding every step and deadline in plain words", "Programs that may help with a down payment where you live"],
+    terms: [
+      { term: "Down payment assistance", plain: "Grants or low-cost loans some states, counties and cities offer to help with a down payment. Rules and amounts vary by place." },
+      { term: "PMI (private mortgage insurance)", plain: "Insurance some lenders require when the down payment is under 20%. It protects the lender, and it can usually be removed later." },
+    ],
+  },
+  relocated: {
+    label: "Moving from another area",
+    needs: ["Getting to know a new area from a distance", "Fitting the move around your start date", "Signing and closing remotely where allowed"],
+    terms: [
+      { term: "Remote online notarization", plain: "Signing closing documents by video with a notary. Whether it is allowed depends on the state and the title company." },
+      { term: "Relocation package", plain: "Help some employers give with moving costs or selling your old home. Check what yours covers before you commit to dates." },
+    ],
+  },
+  luxury: {
+    label: "Higher-value home",
+    needs: ["Privacy and discretion through the process", "Marketing that reaches the right buyers", "Careful handling of showings and access"],
+    terms: [
+      { term: "Jumbo loan", plain: "A mortgage above the conforming loan limit for the county. It often has different down payment and reserve requirements." },
+      { term: "Proof of funds", plain: "A statement showing a buyer has the money to close, which sellers of higher-value homes often ask for before showings or offers." },
+    ],
+  },
+  fsbo: {
+    label: "Tried selling on your own",
+    needs: ["A clear picture of what full-service marketing adds", "Handling buyer agents and their offers", "Getting the paperwork right"],
+    terms: [
+      { term: "MLS", plain: "The shared database most agents use to find homes for their buyers. Being listed there puts your home in front of them." },
+      { term: "Buyer-agent compensation", plain: "What, if anything, is offered to the agent who brings the buyer. It is negotiable and is agreed in writing." },
+    ],
+  },
+  probate: {
+    label: "Selling an inherited home",
+    needs: ["Knowing who has authority to sign", "Court timelines and approvals where they apply", "Gentle, patient communication"],
+    terms: [
+      { term: "Personal representative (executor)", plain: "The person the court or the will names to handle the estate, including selling the home. Titles and steps differ by state." },
+      { term: "Letters testamentary / of administration", plain: "The court document that shows who may act for the estate. The title company will ask for it before closing." },
+    ],
+  },
+  upsize: {
+    label: "Moving up to more space",
+    needs: ["Timing the sale and the purchase together", "Using your current equity toward the next home", "Knowing what the next payment will be"],
+    terms: [
+      { term: "Sale contingency", plain: "A condition that your purchase depends on your current home selling first." },
+      { term: "Equity", plain: "Your home's value minus what you still owe — often the start of your next down payment." },
+    ],
+  },
+  downsize: {
+    label: "Moving to something smaller",
+    needs: ["Deciding what to keep, sell or give away", "Timing the move at a comfortable pace", "Understanding the money left after the sale"],
+    terms: [
+      { term: "Capital gains exclusion", plain: "Federal tax rules let many owners keep part of the profit from selling their main home tax-free. Ask a tax professional how it applies to you." },
+      { term: "Rent-back", plain: "Staying in the home for a short time after closing so you can move on your schedule." },
+    ],
+  },
+  military: {
+    label: "Military move (PCS)",
+    needs: ["Fitting the move around your report date", "VA home loan benefits", "Buying or selling while you are away"],
+    terms: [
+      { term: "PCS (permanent change of station)", plain: "Orders to move to a new duty station. Your report date anchors the whole home timeline." },
+      { term: "VA loan", plain: "A home loan backed by the Department of Veterans Affairs for eligible service members, veterans and some spouses, often with no down payment." },
+      { term: "BAH (basic allowance for housing)", plain: "The housing allowance set for your rank and new duty station. It helps size a comfortable payment." },
+    ],
+  },
+  divorce: {
+    label: "Selling during a separation",
+    needs: ["Both owners informed and in agreement", "Following any court order about the home", "Neutral, even-handed communication"],
+    terms: [
+      { term: "Both signatures", plain: "When two people own the home, both usually need to sign the listing and the sale documents." },
+      { term: "Court order", plain: "If a court has ruled on the home, its terms come first. Share it with your agent so the plan follows it." },
+    ],
+  },
+  senior: {
+    label: "Planning a later-life move",
+    needs: ["A pace that feels comfortable", "Help with moving and clearing out", "Including family or advisers you trust, if you wish"],
+    terms: [
+      { term: "Rent-back", plain: "Staying in the home for a short time after closing so the move happens on your schedule." },
+      { term: "Power of attorney", plain: "A legal document that lets someone you trust sign for you. The title company will need to see it if it is used." },
+    ],
+  },
+  expired: {
+    label: "Relisting after a listing ended",
+    needs: ["An honest look at why it did not sell", "A fresh plan for price, presentation and marketing", "Clear updates you can count on"],
+    terms: [
+      { term: "Days on market", plain: "How long a home has been listed. A fresh plan can change how buyers see it." },
+      { term: "Price reduction", plain: "Lowering the asking price. Timing and size matter more than whether you do it at all." },
+    ],
+  },
+  foreclosure: {
+    label: "Facing a time-sensitive sale",
+    needs: ["Knowing every option and its deadline", "Talking with your lender early", "Plain answers without judgment"],
+    terms: [
+      { term: "Short sale", plain: "Selling for less than you owe, with your lender's approval. The lender decides whether to accept the offer." },
+      { term: "Loan modification", plain: "A change your lender agrees to in your loan terms to make payments workable. Ask your lender directly about it." },
+    ],
+  },
+  investor: {
+    label: "Buying as an investment",
+    needs: ["Numbers first: income, costs and return", "Off-market and value-add opportunities", "Rules for renting where the property is"],
+    terms: [
+      { term: "Cap rate", plain: "A property's yearly net operating income divided by its price — a quick way to compare returns before financing." },
+      { term: "Cash flow", plain: "What is left each month after rent comes in and all costs, including the mortgage, go out." },
+      { term: "1031 exchange", plain: "A federal tax rule that can defer tax when you sell an investment property and buy another within set deadlines. Use a qualified intermediary and a tax adviser." },
+    ],
+  },
+  other: { label: "", needs: [], terms: [] },
+})
+
+const LAYOUT_KEY_TO_PERSONA: Readonly<Record<string, Persona>> = Object.freeze({
+  first_time_buyer: "first_time", first_time_seller: "first_time", military_buyer: "military", luxury_buyer: "luxury", luxury_seller: "luxury",
+  relocating: "relocated", upsizers: "upsize", empty_nester: "downsize",
+})
+
+/** PURE. A stored persona (contacts.contact_persona) or a layout key → the kernel persona, or null (unknown / none). */
+export function kernelPersonaOf(raw: string | null | undefined): Persona | null {
+  const v = String(raw ?? "").trim()
+  if (!v) return null
+  if (Object.prototype.hasOwnProperty.call(PERSONA_PORTAL_GUIDE, v)) return v as Persona
+  return LAYOUT_KEY_TO_PERSONA[v] ?? null
+}
+
+/** What the portal shows and teaches this contact — WORDS ONLY (no layouts, modules or record scope: a persona never widens). */
+export interface PortalExperience {
+  contactType: PortalContactType
+  persona: Persona | null
+  personaLabel: string | null
+  /** The persona-config layout key this contact's persona widgets and journey use (getPersonaConfig), on their side. */
+  layoutKey: string
+  title: string
+  intro: string
+  needs: readonly string[]
+  /** Persona terms first (the situation's own words), then the journey's — one entry per term. */
+  terms: readonly PlainTerm[]
+  journeyTools: readonly PersonaJourneyTool[]
+}
+
+/**
+ * PURE. THE CONTACT PORTAL'S EXPERIENCE from the contact's ONE type and its kernel persona.
+ * `view` is the kernel's resolved layout for the page being drawn (resolvePortalLayouts) — used only to pick the side of a
+ * Buyer-and-Seller contact, and as the journey when the stored type is not one of the four (it is never guessed wider).
+ */
+export function resolvePortalExperience(input: { contactType: string | null | undefined; persona: string | null | undefined; view?: "buyer" | "seller" | "lifetime" | null }): PortalExperience {
+  const fromView: PortalContactType = input.view === "seller" ? "seller" : input.view === "lifetime" ? "lifetime_customer" : "buyer"
+  const contactType = portalContactTypeOf(input.contactType) ?? fromView
+  const persona = kernelPersonaOf(input.persona)
+  const guide = persona && persona !== "other" ? PERSONA_PORTAL_GUIDE[persona] : null
+  const journey = JOURNEY_PORTAL_GUIDE[contactType]
+  const side: "buyer" | "seller" = contactType === "seller" || (contactType === "buyer_and_seller" && input.view === "seller") ? "seller" : "buyer"
+  const seen = new Set<string>()
+  const terms: PlainTerm[] = []
+  for (const t of [...(guide?.terms ?? []), ...journey.terms]) {
+    const k = t.term.toLowerCase()
+    if (seen.has(k)) continue
+    seen.add(k)
+    terms.push(t)
+  }
+  return {
+    contactType,
+    persona,
+    personaLabel: guide?.label || null,
+    layoutKey: resolvePortalPersonaKey(persona ?? "", side),
+    title: journey.title,
+    intro: journey.intro,
+    needs: guide?.needs ?? [],
+    terms,
+    journeyTools: persona ? getPersonaJourneyTools(persona) : [],
+  }
 }

@@ -51,6 +51,11 @@
  *                          "Contacts, lenders and vendors see no financials" and
  *                          "Commission is off agent-facing display" — a fortiori
  *                          off a seller prospect's display.
+ *                          WAVE 159 (159K3): still never selected here. The seller's OWN estimate (§5: "only their own") is
+ *                          the APPROVED seller_net_sheet ARTIFACT the agent shared for the current kit version — a file the
+ *                          person approved, opened through the one document door — linked only after decideSellerPlanPricing
+ *                          admitted THIS viewer as the seller (their session or the agent's private share link). A printed
+ *                          code, a forwarded e-mail or another tenant's token never reaches that read.
  *   · cma_low_value / cma_mid_value / cma_high_value / cma_confidence — the
  *     VALUATION OF THE SELLER'S OWN HOME. lib/cma/customer-facing-guard.ts is
  *     already the standing law here ("a SUGGESTED LIST PRICE ... is NEVER shown
@@ -97,6 +102,20 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { evaluateRenderReadiness, type SectionRenderRow } from "@/lib/listing-presentation/prelisting-delivery"
 import { findSuggestedPriceLeaks } from "@/lib/cma/customer-facing-guard"
 import ListingPlanSegments, { type PlanSegment } from "./listing-plan-segments"
+// WAVE 159 (lane 159K3 — the 159D handoff + OC-19). WHO IS LOOKING decides what opens beyond the price-free plan:
+//   · readSellerPacketAccess (159D) — the plan, its appointment, its seller and the printed codes: closed → nothing; an old print
+//     → the current plan, never pricing;
+//   · decideSellerPlanPricing — pricing and the net scenarios ONLY for the seller's own signed-in session or the private share
+//     link the agent issued to them (`&s=`). A stranger who scans the yard sign or the postcard is ANONYMOUS: the plan opens,
+//     the numbers, the appointment time and the seller's situation never do;
+//   · the seller's guide (their journey + their kernel persona, lib/portal/persona-config.ts resolvePortalExperience) is shown
+//     with the persona ONLY to the seller — a persona label ("selling an inherited home") is private.
+import { readSellerPacketAccess } from "@/lib/listing-presentation/box-kit-pieces"
+import { verifySellerPlanShare, decideSellerPlanPricing } from "@/lib/listing-presentation/presell-policy"
+import { createClient } from "@/lib/supabase/server"
+import { resolvePortalExperience } from "@/lib/portal/persona-config"
+import { PortalPersonaGuide } from "@/app/components/portal/milestone-education-panel"
+import { documentOpenHref } from "@/lib/storage/signed-doc-url"
 
 export const dynamic = "force-dynamic"
 
@@ -115,7 +134,33 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 interface PageProps {
   params: Promise<{ id: string }>
+  /** `v` — the kit version a printed / e-mailed address carries; `s` — the agent's private share token for the seller. */
+  searchParams?: Promise<{ v?: string | string[]; s?: string | string[] }>
 }
+
+type SharedEstimate = { href: string; version: number | null; approvedAt: string | null }
+
+/** The seller's OWN estimate — the approved file the agent shared, linked only after decideSellerPlanPricing said yes for THIS viewer. */
+function PrivateEstimate({ estimate }: { estimate: SharedEstimate }) {
+  return (
+    <section aria-labelledby="private-estimate" className="mt-8 rounded-xl border border-emerald-200 bg-white p-5 shadow-sm dark:border-emerald-900 dark:bg-slate-900">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 id="private-estimate" className="text-lg font-semibold text-slate-900 dark:text-slate-100">Your private estimate</h2>
+        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900 dark:bg-amber-900/40 dark:text-amber-200">Estimate</span>
+      </div>
+      <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+        Your agent prepared and approved this estimate of what you could keep at a few prices, and shared it with you. It is an
+        estimate, not final numbers — your closing statement is the final word.
+      </p>
+      <a href={estimate.href} className="mt-4 inline-flex min-h-11 items-center rounded-lg bg-emerald-700 px-4 text-sm font-medium text-white hover:bg-emerald-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2">
+        Open your estimate (PDF)
+      </a>
+      {estimate.version != null && <p className="mt-2 text-xs text-slate-600 dark:text-slate-400">Version {estimate.version}{estimate.approvedAt ? ` · approved ${estimate.approvedAt.slice(0, 10)}` : ""}</p>}
+    </section>
+  )
+}
+
+const first = (x: string | string[] | undefined) => (Array.isArray(x) ? x[0] : x) ?? null
 
 function Unavailable({ note }: { note: string }) {
   return (
@@ -132,8 +177,11 @@ function Unavailable({ note }: { note: string }) {
 
 const HOLD_COPY = "Your agent is still putting it together. You'll get an email the moment it's ready."
 
-export default async function ListingPlanPage({ params }: PageProps) {
+export default async function ListingPlanPage({ params, searchParams }: PageProps) {
   const { id } = await params
+  const sp = (await searchParams) ?? {}
+  const linkVersion = (() => { const v = first(sp.v); return v && /^[a-f0-9]{16}$/.test(v) ? v : null })()
+  const shareToken = first(sp.s)
 
   // The id is visitor-supplied. Shape-check it before it reaches Postgres so a
   // malformed value is a refusal here, not a 22P02 from the driver.
@@ -159,6 +207,55 @@ export default async function ListingPlanPage({ params }: PageProps) {
   if (!pres.delivery_approved_at) return <Unavailable note={HOLD_COPY} />
   if (pres.presentation_type === NOT_A_SELLER_PLAN) return <Unavailable note={HOLD_COPY} />
   if (pres.status === "abandoned") return <Unavailable note={HOLD_COPY} />
+
+  // THE PACKET DECISION (159D): cancelled appointment, revoked recipient, a version never printed → nothing opens.
+  const access = await readSellerPacketAccess(supabase as never, { presentationId: id, linkVersion })
+  if (!access.open) return <Unavailable note={HOLD_COPY} />
+
+  // WHO IS LOOKING. The seller contact (same tenant as the plan) — their e-mail for the session match, their type and persona for
+  // the guide. Every read fails toward "anonymous" (less shown), never toward more.
+  type SellerRow = { email: string | null; contact_type: string | null; contact_persona: string | null }
+  let seller: SellerRow | null = null
+  if (pres.contact_id) {
+    const { data: ct, error: ctErr } = await supabase
+      .from("contacts").select("email, contact_type, contact_persona").eq("id", pres.contact_id).eq("brokerage_id", pres.brokerage_id).maybeSingle()
+    if (ctErr) console.error("[listing-plan] seller read refused", ctErr.message)
+    seller = ctErr ? null : ((ct as SellerRow | null) ?? null)
+  }
+  let sessionIsSeller = false
+  try {
+    const session = await createClient()
+    const { data: auth } = await session.auth.getUser()
+    const email = auth?.user?.email?.trim().toLowerCase() ?? ""
+    sessionIsSeller = !!email && !!seller?.email && seller.email.trim().toLowerCase() === email
+  } catch {
+    sessionIsSeller = false
+  }
+  const viewing = decideSellerPlanPricing({
+    access,
+    plan: { brokerageId: String(pres.brokerage_id), presentationId: id, contactId: (pres.contact_id as string | null) ?? null, currentVersion: access.currentVersion },
+    shareClaim: verifySellerPlanShare(shareToken, new Date()),
+    shareTokenPresent: !!shareToken,
+    sessionIsSeller,
+  })
+  const isSeller = viewing.viewer === "seller_session" || viewing.viewer === "seller_share_link"
+
+  // The approved estimate the agent SHARED for this version — the same record readSellerPacketAccess counted (159D), re-read here only
+  // for the seller: approved on its current bytes, not superseded, delivered to this seller's portal for the current kit version.
+  let estimate: SharedEstimate | null = null
+  if (viewing.showPricing && pres.contact_id && access.currentVersion) {
+    const { data: docs, error: dErr } = await supabase.from("generated_documents").select("id, blob_url, metadata").eq("brokerage_id", pres.brokerage_id).eq("document_type", "seller_net_sheet").limit(50)
+    if (dErr) console.error("[listing-plan] estimate read refused", dErr.message)
+    for (const d of (dErr ? [] : (docs ?? [])) as Array<{ id: string; blob_url?: string | null; metadata?: Record<string, any> | null }>) {
+      const rec = d.metadata?.artifact
+      if (!rec || String(rec.detail?.presentation_id ?? "") !== id || rec.superseded_by) continue
+      if (!rec.approval || rec.approval.sha256 !== rec.sha256 || rec.approval.version !== rec.version) continue
+      const shared = (rec.deliveries ?? []).some((x: Record<string, any>) => x.channel === "portal" && x.recipient === `contact:${pres.contact_id}` && x.receipt === access.currentVersion && x.sha256 === rec.sha256)
+      const href = shared ? documentOpenHref(rec.storage?.ref ?? d.blob_url ?? null) : null
+      if (href) { estimate = { href, version: typeof rec.version === "number" ? rec.version : null, approvedAt: typeof rec.approval.at === "string" ? rec.approval.at : null }; break }
+    }
+  }
+  const guide = resolvePortalExperience({ contactType: seller?.contact_type ?? "seller", persona: isSeller ? seller?.contact_persona ?? null : null, view: "seller" })
 
   const { data: sectionRows, error: sectionsError } = await supabase
     .from("presentation_sections")
@@ -301,7 +398,7 @@ export default async function ListingPlanPage({ params }: PageProps) {
               Prepared by {[agentName, brokerageName].filter(Boolean).join(" · ")}
             </p>
           )}
-          {apptLabel && (
+          {apptLabel && isSeller && (
             <p className="mt-1 text-sm text-slate-500 dark:text-slate-500">
               We meet {apptLabel}
             </p>
@@ -310,10 +407,18 @@ export default async function ListingPlanPage({ params }: PageProps) {
 
         <ListingPlanSegments segments={segments} />
 
+        {estimate && <PrivateEstimate estimate={estimate} />}
+
+        <div className="mt-8">
+          <PortalPersonaGuide experience={guide} idSuffix="plan" />
+        </div>
+
         <footer className="mt-10 text-center text-xs text-slate-500 dark:text-slate-500">
-          <p>
-            Your home&apos;s specific numbers are walked through in person at our meeting.
-          </p>
+          {!estimate && (
+            <p>
+              Your home&apos;s specific numbers are walked through in person at our meeting.
+            </p>
+          )}
           {leakedBodies > 0 && (
             <p className="mt-1">Part of this plan is still being finalized by your agent.</p>
           )}

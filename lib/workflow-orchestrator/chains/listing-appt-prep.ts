@@ -1006,12 +1006,19 @@ export const listingApptPrepChain: WorkflowChain = {
  * `provider` is the seam: the chain passes none (dormant, zero calls); the T23 proof hands in a counted fixture.
  * @proofSeam scripts/wave158-h-guard.ts §T23 drives this chain door end to end (order, stored receipt, claim, one expense line)
  */
-export async function planBoxKitForChain(svc: Svc, ctx: { brokerageId: string; contactId?: string | null; agentUserId?: string | null; metadata: Record<string, any> }, policy: import("@/lib/listing-presentation/presell-policy").PresellPolicy, verifiedAddress: boolean, appointmentAt: string, opts?: { provider?: import("@/lib/listing-presentation/presell-policy").BoxKitProvider; now?: Date; /** WAVE 159 (159D): the presentation whose seller packet the box's QR opens; the chain's kit step always names it. */ packet?: { presentationId: string | null; origin?: string | null }; /** The box-kit assembler's seams (font, host, QR minter) — the proof hands in fixtures; the chain passes none. */ boxKitDeps?: import("@/lib/listing-presentation/box-kit-pieces").BoxKitDeps }) {
+export async function planBoxKitForChain(svc: Svc, ctx: { brokerageId: string; contactId?: string | null; agentUserId?: string | null; metadata: Record<string, any> }, policy: import("@/lib/listing-presentation/presell-policy").PresellPolicy, verifiedAddress: boolean, appointmentAt: string, opts?: { provider?: import("@/lib/listing-presentation/presell-policy").BoxKitProvider; now?: Date; /** WAVE 159 (159D): the presentation whose seller packet the box's QR opens; the chain's kit step always names it. */ packet?: { presentationId: string | null; origin?: string | null }; /** The box-kit assembler's seams (font, host, QR minter) — the proof hands in fixtures; the chain passes none. */ boxKitDeps?: import("@/lib/listing-presentation/box-kit-pieces").BoxKitDeps;
+  /** WAVE 159 (159K3): the APPROVED kit, read back by reenterBoxKitAfterApproval — the seven pieces a person approved are shipped
+   *  as they are; nothing is re-rendered (a re-render on a later clock would be new bytes, a new version, and void the approvals). */
+  approvedKit?: { kitVersion: string; packetUrl: string | null; grant: { approved: boolean; pending: string[] }; documents: Array<{ piece: string; documentId: string }> } }) {
   const { shipPrelistingBoxKit } = await import("@/lib/listing-presentation/box-kit-order")
   const apptId = typeof ctx.metadata.appointment_id === "string" ? ctx.metadata.appointment_id : null
   let packet: { qrDestination?: string | null; printGrant?: { approved: boolean; pending: string[] } | null; documents?: Array<{ piece: string; documentId: string }> | null } = {}
   let kit: { ok: boolean; kit_version: string | null; pieces: Array<{ piece: string; state: string; document_id: string | null; reason: string | null }>; blanks: string[]; error: string | null } | null = null
-  if (opts?.packet) {
+  if (opts?.approvedKit) {
+    const a = opts.approvedKit
+    packet = { qrDestination: a.packetUrl, printGrant: a.grant, documents: a.documents }
+    kit = { ok: true, kit_version: a.kitVersion, pieces: a.documents.map((d) => ({ piece: d.piece, state: "approved", document_id: d.documentId, reason: null })), blanks: [], error: null }
+  } else if (opts?.packet) {
     // WAVE 159 (159D, OC-30 / G159-10): when the tenant asked for boxes, the seven printed pieces are rendered from THIS seller's
     // facts in the tenant's brand, each with a QR from the ONE minter to the SAME versioned packet address (the digital kit's), and
     // the box ships only once a person approved all seven (the print grant). Otherwise the box's QR opens the packet page as before.
@@ -1054,6 +1061,38 @@ export async function planBoxKitForChain(svc: Svc, ctx: { brokerageId: string; c
     else noticeWritten = true
   }
   return { mode: plan.mode, reasons: plan.reasons, claim: plan.claim, seller_claim: plan.sellerClaim, shipment: plan.shipment, record: plan.record, agent_notified: noticeWritten, qr_destination: packet.qrDestination ?? null, box_kit_pieces: kit }
+}
+
+/**
+ * WAVE 159 (lane 159K3 — the 159D handoff: "nothing re-runs planBoxKitForChain when the agent approves the seventh piece").
+ * THE APPROVAL RE-ENTERS THE ORDER STEP. Called by the ONE approval door (lib/documents/artifact-producer.ts approveArtifact) after a
+ * `seller_box_kit_piece` is approved. Until all seven pieces of the CURRENT kit version are approved it does nothing (the grant
+ * says what is pending). On the seventh it hands the SAME approved files to the chain's own order step (planBoxKitForChain →
+ * shipPrelistingBoxKit: one order per tenant + appointment, the ledger row, the agent notice) — no re-render, no second door.
+ * Paid print stays held: the chain's provider is the dormant contract (zero calls) until the owner contracts one and sets a per-kit
+ * budget; `provider` is the proof's counted SIMULATED seam. Every refused read stops here, said in `reason`.
+ */
+export async function reenterBoxKitAfterApproval(svc: Svc, a: { brokerageId: string; presentationId: string; kitVersion: string; now?: Date; provider?: import("@/lib/listing-presentation/presell-policy").BoxKitProvider }): Promise<{ reentered: boolean; reason: string; mode: string | null; pending: string[] }> {
+  const { sellerBoxKitPrintGrant } = await import("@/lib/listing-presentation/box-kit-pieces")
+  const grant = await sellerBoxKitPrintGrant(svc as never, { brokerageId: a.brokerageId, presentationId: a.presentationId, kitVersion: a.kitVersion })
+  if (!grant.approved) return { reentered: false, reason: `waiting for approval: ${grant.pending.join(", ")}`, mode: null, pending: grant.pending }
+  const { data: pres, error } = await svc.from("listing_presentations").select("id, contact_id, agent_user_id, appointment_id, appointment_at, property_address").eq("id", a.presentationId).eq("brokerage_id", a.brokerageId).maybeSingle()
+  if (error || !pres) return { reentered: false, reason: error ? `the plan could not be read (${error.message})` : "no such plan in this tenant", mode: null, pending: [] }
+  const p = pres as { contact_id: string | null; agent_user_id: string | null; appointment_id: string | null; appointment_at: string | null; property_address: string | null }
+  if (!p.contact_id || !p.appointment_at) return { reentered: false, reason: "the plan has no seller or no appointment on record", mode: null, pending: [] }
+  const { data: docs, error: dErr } = await svc.from("generated_documents").select("id, metadata").eq("brokerage_id", a.brokerageId).eq("document_type", "seller_box_kit_piece").limit(200)
+  if (dErr) return { reentered: false, reason: `the approved pieces could not be read (${dErr.message})`, mode: null, pending: [] }
+  const { artifactStateOf } = await import("@/lib/documents/artifact-producer")
+  const approved = ((docs ?? []) as Array<{ id: string; metadata?: Record<string, any> | null }>).filter((d) => {
+    const rec = d.metadata?.artifact
+    return rec && rec.detail?.kit_version === a.kitVersion && String(rec.detail?.presentation_id ?? "") === a.presentationId && !rec.superseded_by && ["approved", "delivered"].includes(artifactStateOf(rec).state)
+  })
+  const documents = approved.map((d) => ({ piece: String(d.metadata!.artifact.detail.piece), documentId: d.id }))
+  const packetUrl = (approved.map((d) => d.metadata!.artifact.detail.packet_url).find((u) => typeof u === "string") as string | undefined) ?? null
+  const { loadPresellPolicy } = await import("@/lib/listing-presentation/presell-policy")
+  const { policy } = await loadPresellPolicy(svc as never, a.brokerageId)
+  const r = await planBoxKitForChain(svc, { brokerageId: a.brokerageId, contactId: p.contact_id, agentUserId: p.agent_user_id, metadata: { appointment_id: p.appointment_id } }, policy, !!p.property_address, new Date(p.appointment_at).toISOString(), { provider: a.provider, now: a.now, approvedKit: { kitVersion: a.kitVersion, packetUrl, grant, documents } })
+  return { reentered: true, reason: r.mode === "ship" ? "all seven approved — the order step ran" : `all seven approved — the order step ran and held: ${r.reasons.join(", ")}`, mode: r.mode, pending: [] }
 }
 
 /** WAVE 158 (158H, #5 / C21): hash the exact bytes the provider was handed and build the stored artifact + delivery record. */
