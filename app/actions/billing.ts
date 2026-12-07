@@ -637,7 +637,9 @@ import { seatPackageSellable } from "@/lib/billing/plan-catalog"
 import { stripeSwapPrice, stripeSetSeatPackages } from "@/lib/billing/stripe-subscription-ops"
 import { syncBrokeragePlanTier } from "@/lib/billing/sync-plan-tier"
 
-async function requireTenantCommerceAdmin(act: "read" | "change_payment"): Promise<
+/** The commerce door. `act` defaults to the STRICTER "change_payment" (OC-2: a books seat of a multi-office tenant must hold the
+ *  tenant scope), so a door that names no act is judged as a payment change, never as a read; only the seat door's read names "read". */
+async function requireTenantCommerceAdmin(act: "read" | "change_payment" = "change_payment"): Promise<
   | { ok: true; userId: string; email: string | null; brokerageId: string }
   | { ok: false; error: string }
 > {
@@ -749,7 +751,7 @@ export async function setLicensedProducerAction(userId: string, producing: boole
   | { ok: true; producing: boolean; seatCount: number | null }
   | { ok: false; error: string }
 > {
-  const auth = await requireTenantCommerceAdmin("change_payment")
+  const auth = await requireTenantCommerceAdmin()
   if (!auth.ok) return auth
   const id = String(userId ?? "").trim()
   if (!id) return { ok: false, error: "A user is required" }
@@ -772,7 +774,7 @@ export async function buySeatPackagesAction(packagesTotal: number): Promise<
   | { ok: true; seatPackages: number; extraSeats: number; effectiveLimit: number | null; stripeApplied: boolean }
   | { ok: false; error: string }
 > {
-  const auth = await requireTenantCommerceAdmin("change_payment")
+  const auth = await requireTenantCommerceAdmin()
   if (!auth.ok) return auth
   const qty = Math.floor(Number(packagesTotal))
   if (!Number.isFinite(qty) || qty < 0 || qty > 500) return { ok: false, error: "Seat packages must be a whole number between 0 and 500" }
@@ -835,7 +837,7 @@ export async function changePlanTierAction(newTier: string): Promise<
   | { ok: true; from: string; to: string; direction: "upgrade" | "downgrade"; stripeApplied: boolean; stripeSkipped: boolean }
   | { ok: false; error: string }
 > {
-  const auth = await requireTenantCommerceAdmin("change_payment")
+  const auth = await requireTenantCommerceAdmin()
   if (!auth.ok) return auth
   if (!isCanonicalTier(newTier)) return { ok: false, error: "Unknown plan" }
   if (newTier === "multi_location") return { ok: false, error: "The Multi-Location plan is priced for you — contact us and we will set it up." }
@@ -916,7 +918,7 @@ export async function applyDiscountCodeAction(code: string): Promise<
   | { ok: true; code: string; summary: string; stripeApplied: boolean }
   | { ok: false; error: string }
 > {
-  const auth = await requireTenantCommerceAdmin("change_payment")
+  const auth = await requireTenantCommerceAdmin()
   if (!auth.ok) return auth
   const typed = String(code ?? "").trim()
   if (!typed) return { ok: false, error: "Enter a code to apply it" }
