@@ -48,6 +48,20 @@ export function migrations(root: string): Array<{ file: string; n: number; sql: 
     .map((x) => ({ file: x.file, n: Number(x.m![1]), sql: readFileSync(join(dir, x.file), "utf8") }))
 }
 
+/** The LEGACY-numbered migrations (`028-…sql`, `063-…sql`): older than every m-file, so they are applied history like every
+ *  m-file at or below the boundary. A packet that CREATE OR REPLACEs a function one of them defines (m1370 replaces
+ *  adjust_lead_score, defined by 063 and read live as LR89) changes live schema; it does not create a new name for code to
+ *  wait on. Until 2026-12-07 the applied text held only m-files, so such a function read as packet-only. */
+export function legacyMigrations(root: string): Array<{ file: string; sql: string }> {
+  const dir = join(root, MIG_DIR)
+  if (!existsSync(dir)) return []
+  return readdirSync(dir).filter((f) => f.endsWith(".sql") && !/^m\d+-/.test(f)).sort()
+    .map((file) => ({ file, sql: readFileSync(join(dir, file), "utf8") }))
+}
+
+/** THE NAME RULE, once: a function or trigger a packet creates is NEW only when no applied migration text names it. */
+export const isNewName = (name: string, appliedText: string) => !new RegExp(`\\b${name}\\b`).test(appliedText)
+
 /** The identifiers a packet CREATES, read from its executable SQL. */
 export function createdBy(sql: string) {
   const code = executable(sql)
@@ -354,7 +368,7 @@ export function packetOnlySchema(root: string): PacketSchema {
   const boundaryMatch = /^LAST APPLIED LIVE MIGRATION: m(\d+)\b/m.exec(readAt(root, READBACK) ?? "")
   const boundary = boundaryMatch ? Number(boundaryMatch[1]) : NaN
   const staged = Number.isFinite(boundary) ? all.filter((m) => m.n > boundary) : []
-  const applied = all.filter((m) => Number.isFinite(boundary) && m.n <= boundary).map((m) => executable(m.sql)).join("\n")
+  const applied = [...legacyMigrations(root), ...all.filter((m) => Number.isFinite(boundary) && m.n <= boundary)].map((m) => executable(m.sql)).join("\n")
   // Not-yet-live schema is whatever ANY staged file creates without the owner's stamp, header or no header. A packet that lost
   // its header is still not applied, so its schema still must not be named by code.
   const notLive = staged.filter((m) => !APPROVAL.test(firstLine(m.sql)))
@@ -370,7 +384,7 @@ export function packetOnlySchema(root: string): PacketSchema {
     createdTables.push(...c.tables)
     for (const col of c.columns) if (!snap.get(col.table)?.has(col.column) && !c.tables.includes(col.table)) { packetCols.push(col); createdIn.set(`${col.table}.${col.column}`, p.file) }
     for (const t of c.tables) if (!snap.has(t)) { packetNames.add(t); createdIn.set(t, p.file) }
-    for (const f of [...c.functions, ...c.triggers]) if (!new RegExp(`\\b${f}\\b`).test(applied)) { packetNames.add(f); createdIn.set(f, p.file) }
+    for (const f of [...c.functions, ...c.triggers]) if (isNewName(f, applied)) { packetNames.add(f); createdIn.set(f, p.file) }
   }
   return { all, boundary, staged, notLive, applied, snap, createdColumns, createdTables, packetCols, packetNames, createdIn }
 }
