@@ -278,6 +278,12 @@ export interface UnifiedApprovalItem {
   content: string
   created_at: string
   updated_at: string
+  /**
+   * WAVE 159 RESUME (lane 159A0b, OC-4): the version a decision on this item is checked against, when it is not `status`. A
+   * campaign (`em:`) is decided through its own door (app/actions/email-campaigns.ts updateEmailCampaign), which compares the
+   * campaign's `updated_at` as the reviewer opened it — so the item carries that raw value here. Unset = `status`.
+   */
+  version?: string
   /** UI grouping. "deals" = offer responses — DEAL DECISIONS the /approvals
    *  page renders in their own section, never among marketing content.
    *  Unset = the default content/workflow feed. */
@@ -547,6 +553,9 @@ export async function aggregatePendingApprovals(
       content: `${String(row.campaign_name ?? "(untitled)")} — ${String(row.subject_line ?? "")}`.trim(),
       created_at: String(row.created_at ?? new Date().toISOString()),
       updated_at: String(row.updated_at ?? row.created_at ?? new Date().toISOString()),
+      // The campaign door's version is the RAW updated_at (never the created_at fallback above): a row with none cannot be
+      // matched, so its decision is refused as changed rather than applied to a version nobody saw.
+      version: String(row.updated_at ?? ""),
     })
   }
 
@@ -836,7 +845,7 @@ interface CascadeContext {
  */
 const COMPLIANCE_DECISION_STATE: Record<string, { table: string; col: string; fallback: string; version?: (raw: unknown) => string }> = {
   nl: { table: "newsletter_campaigns", col: "approval_status", fallback: "pending" },
-  em: { table: "email_campaigns", col: "approval_status", fallback: "pending" },
+  // em: decided by its own door (app/actions/email-campaigns.ts updateEmailCampaign), version = the campaign's updated_at.
   acv: { table: "ad_creative_variations", col: "approval_status", fallback: "draft" },
   vsn: { table: "video_snippets", col: "approval_status", fallback: "pending" },
   bp: { table: "blog_posts", col: "publish_status", fallback: "draft" },
@@ -909,7 +918,7 @@ async function complianceQueueDecision(
 /** Whose item each prefix names — the owner column and its id class (agents.id vs users.id; CLAUDE.md §3). */
 const APPROVAL_OWNER_BY_PREFIX: Record<string, { table: string; col: string; form: "agent" | "user" }> = {
   nl: { table: "newsletter_campaigns", col: "agent_id", form: "agent" },
-  em: { table: "email_campaigns", col: "agent_id", form: "agent" },
+  // em: its own door (updateEmailCampaign) decides who may decide a campaign — never this map.
   vsn: { table: "video_snippets", col: "created_by", form: "user" },
   bp: { table: "blog_posts", col: "agent_user_id", form: "user" },
   pc: { table: "podcast_episodes", col: "agent_id", form: "agent" },
@@ -981,26 +990,30 @@ async function cascade(
   const targetId = colonIdx > 0 ? prefixedId.slice(colonIdx + 1) : prefixedId
 
   if (!targetId) return { success: false, error: "Invalid id" }
+
+  // A CAMPAIGN'S DECISION HAS ONE DOOR (wave 159 resume, lane 159A0b — owner ruling OC-4; lane 159A3 built the door):
+  // app/actions/email-campaigns.ts updateEmailCampaign decides it — the campaign's approver by the C5 tiers and grants narrowed
+  // to reach, or a compliance officer through withComplianceWrite (the CURRENT grant against this campaign, the `updated_at` the
+  // officer saw, one audit row). The queue used to write email_campaigns.approval_status itself after the reach rule alone — a
+  // second, laxer approval implementation (any reachable seat approved, no tier, no grant) — and decided a compliance officer's
+  // approval against `approval_status` instead of the campaign's own version. TOMBSTONE: that writer (`updateApprovalStatus`,
+  // used only for `em:`) is gone; its survivor is updateEmailCampaign. The session is the door's own (requireCaller), the
+  // viewer here is that same seat, and a system caller with no seat decides no campaign.
+  if (prefix === "em") {
+    if (!ctx.viewer) return { success: false, error: "A campaign's approval is decided by a signed-in approver, not by a system caller." }
+    const { updateEmailCampaign } = await import("@/app/actions/email-campaigns")
+    const note = ctx.notes?.trim() ? ` — ${ctx.notes.trim().slice(0, 300)}` : ""
+    const r = await updateEmailCampaign(targetId, ctx.viewer.userId, {
+      approvalStatus: outcome,
+      expectedVersion: ctx.expectedVersion ?? null,
+      reason: `approval queue decision: ${outcome}${note}`,
+    })
+    return r.success ? { success: true, type: "email", targetId } : { success: false, error: (r as { error?: string }).error ?? "The campaign decision was not saved." }
+  }
+
   // WAVE 159 (lane 159A0b): the viewer's reach over the item's owner, BEFORE any write, release, send or delete below.
   const may = await viewerMayDecide(svc, prefix, targetId, ctx)
   if (!may.ok) return { success: false, error: may.error }
-
-  // Helper for per-content-table updates with brokerage scoping
-  async function updateApprovalStatus(table: string, type: ApprovalSource, hasUpdatedAt = true) {
-    let query = svc
-      .from(table)
-      .update({
-        approval_status: outcome,
-        // newsletter_campaigns has no updated_at column
-        ...(hasUpdatedAt ? { updated_at: new Date().toISOString() } : {}),
-      })
-      .eq("id", targetId)
-      .eq("brokerage_id", ctx.brokerageId)
-    if (ctx.agentScopeId) query = query.eq("agent_id", ctx.agentScopeId)
-    const { error } = await query
-    if (error) return { success: false as const, error: error.message }
-    return { success: true as const, type, targetId }
-  }
 
   // Scope pre-check for the sources whose approve/reject rides the shared
   // canonical marketing transition (helpers scope by id only — tenancy is
@@ -1050,8 +1063,7 @@ async function cascade(
       // (the publish cron only ships status='scheduled' with a send_date).
       // newsletter_campaigns.agent_id is agents.id — scope applies.
       return marketingCascade("newsletter", "newsletter", "agent_id")
-    case "em":
-      return updateApprovalStatus("email_campaigns", "email")
+    // "em" never reaches here: a campaign is decided by its own door above (updateEmailCampaign).
     case "acv": {
       // ad_creative_variations doesn't have agent_id. CONTRACT C5 (wave 146, lane 146E — owner ruling 9): an APPROVAL is
       // decided by the real authority hierarchy (lib/kernel/approval-authority.ts) — the campaign's owner, their team lead

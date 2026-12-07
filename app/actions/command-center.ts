@@ -39,11 +39,16 @@ async function requireApprover(): Promise<{ userId: string; brokerageId: string;
   // WAVE 159 (lane 159A0b): a refused seat read REFUSES (it read as "agent" before — a refusal that only happened to be safe).
   if (uErr) return { error: "Your account could not be read — try again in a moment." }
   const role = u?.user_type ?? "agent"
-  // SCOPE LADDER (kept inline — isSuperadmin below hands wider scope): dead
-  // 'superadmin' removed from the array only — 0 live rows store that
-  // users.user_type, so it admitted nobody (isSuperadmin stays dead-false,
-  // unchanged behavior). broker_owner added: storable seat that owns the brokerage.
-  if (!["admin", "broker", "broker_owner"].includes(role)) return { error: "Not authorized to approve agent actions" }
+  // THE APPROVER SEATS, DERIVED (wave 159 resume, lane 159A0b — CLAUDE.md §4: the tenant roster is never copied; the hand-typed
+  // three-role list that stood here was a second roster in a file that also decided lead messages). This queue releases ad
+  // spend, paid sends and client messages in the brokerage's name, so its parent is the brokerage-money tier
+  // (BROKERAGE_FINANCE_ADMIN_USER_TYPES: the tenant roster minus team_lead and compliance_officer), and `broker_admin`, which this
+  // queue has never admitted, is held out BY NAME — the same three seats as before, unchanged; whether a broker_admin approves
+  // agent actions is an owner question, not decided here. A message to a LEAD is then decided by the lead rule (clientMessageReach).
+  // isSuperadmin below stays dead-false: 0 live rows store user_type 'superadmin' (platform staff live in platform_role).
+  const { BROKERAGE_FINANCE_ADMIN_USER_TYPES } = await import("@/lib/auth/resolve-user-role")
+  const approverSeats: ReadonlySet<string> = new Set([...BROKERAGE_FINANCE_ADMIN_USER_TYPES].filter((t) => t !== "broker_admin"))
+  if (!approverSeats.has(role)) return { error: "Not authorized to approve agent actions" }
   // WAVE 159 (lane 159A0b, §7.1 items 1 and 8): an approver with NO brokerage is refused here, once, for every door below. The
   // tenant checks downstream (loadScopedAction, approveContentSource) were written `brokerageId && row.brokerage_id !== …`, so a
   // null tenant skipped them and approved ANY tenant's action (fail open). There is no tenant to approve in without one.

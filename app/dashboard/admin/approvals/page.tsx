@@ -24,6 +24,8 @@ interface ApprovalItem {
   approved_at?: string
   notes?: string
   updated_at: string
+  /** The version a decision is checked against when it is not `status` (a campaign: its raw updated_at). */
+  version?: string
 }
 
 interface GroupedItems {
@@ -77,7 +79,7 @@ export default function AdminApprovalsPage() {
           id: item.id,
           agent_id: item.agent_id,
           notes: `Approved ${item.type}`,
-          version: item.status,
+          version: item.version ?? item.status,
         }),
       })
 
@@ -111,7 +113,7 @@ export default function AdminApprovalsPage() {
           id: item.id,
           agent_id: item.agent_id,
           reason: `Rejected ${item.type}`,
-          version: item.status,
+          version: item.version ?? item.status,
         }),
       })
 

@@ -112,19 +112,14 @@ export async function engageContact(
   // THE TENANT'S AI ISA SWITCH (wave 159 resume, lane 159A0b — owner ruling OC-15, GATES G159-04: "off means no new outbound by
   // AI ISA"; owner canary 59). The lead-side first touch (initiate-engagement.ts) and the planned lead touches already obey it;
   // this contact-side engine — the stale-contact cron, speed-to-lead's contact path, the follow-up arbiter, an agent turning the
-  // ISA on for a contact — did not, so a tenant that switched its AI ISA OFF still had contacts re-engaged by it. The SAME
-  // resolution at the brokerage tier (lib/ai-isa/lead-action-plan.ts resolveLeadSettingsResolution). OFF refuses before any
-  // contact read, model, compliance or provider call; an unreadable policy refuses too (CLAUDE.md §4 — "nobody checked" is not
-  // "on").
+  // ISA on for a contact — did not, so a tenant that switched its AI ISA OFF still had contacts re-engaged by it. THE ONE
+  // DOOR the lead side reads (lib/ai-isa/resolve-isa-settings.ts readAiIsaSwitch, lane 159T), at the brokerage tier. OFF
+  // refuses before any contact read, model, compliance or provider call; an unreadable policy refuses too (CLAUDE.md §4 —
+  // "nobody checked" is not "on").
   {
-    const { resolveLeadSettingsResolution } = await import('@/lib/ai-isa/lead-action-plan')
-    const isaSwitch = await resolveLeadSettingsResolution({ brokerageId })
-    if (isaSwitch.status === 'unreadable') {
-      return { success: false, reason: 'stop:isa_settings_unreadable', error: 'This brokerage’s AI ISA settings could not be read, so no AI ISA outreach was sent.' }
-    }
-    if (isaSwitch.settings.enabled === false) {
-      return { success: false, reason: 'stop:isa_disabled', error: 'The AI ISA is switched off for this brokerage, so it sends no new outreach.' }
-    }
+    const { readAiIsaSwitch } = await import('@/lib/ai-isa/resolve-isa-settings')
+    const isaSwitch = await readAiIsaSwitch({ brokerageId })
+    if (!isaSwitch.on) return { success: false, reason: `stop:${isaSwitch.code}`, error: isaSwitch.reason }
   }
   const supabase = createServiceClient()
 

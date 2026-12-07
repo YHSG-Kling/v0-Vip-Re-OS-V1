@@ -335,7 +335,23 @@ async function main() {
       const LEADS_READ = /\bfrom\s*\(\s*["'`]leads["'`]\s*\)/
       check("A0B-02j SOURCE (+ positive control) — command-center reads no `leads` row itself and asks leadIdInScope; the finder sees the old shape",
         !LEADS_READ.test(ccSrc) && /\bleadIdInScope\s*\(/.test(ccSrc) && LEADS_READ.test(`svc.from("leads").select("id")`), { leadsRead: LEADS_READ.test(ccSrc) })
+      // The approver seats are DERIVED from the canonical money tier (CLAUDE.md §4), never a hand-typed roster: no string-literal
+      // list of two or more seat names remains in the file. Positive control: the finder sees the list that stood here.
+      const SEATS = new Set(["admin", "broker", "broker_owner", "broker_admin", "team_lead", "compliance_officer", "isa", "superadmin"])
+      const typedRosters = (s: string) => [...s.matchAll(/\[\s*((?:["'][a-z_]+["']\s*,?\s*)+)\]/g)]
+        .map((m) => [...m[1].matchAll(/["']([a-z_]+)["']/g)].map((x) => x[1])).filter((v) => v.filter((w) => SEATS.has(w)).length >= 2)
+      check("A0B-02k SOURCE (+ positive control) — command-center's approver seats derive from BROKERAGE_FINANCE_ADMIN_USER_TYPES by named subtraction; no hand-typed seat roster remains",
+        typedRosters(ccSrc).length === 0 && /BROKERAGE_FINANCE_ADMIN_USER_TYPES/.test(ccSrc) && typedRosters(`if (!["admin", "broker", "broker_owner"].includes(role))`).length === 1,
+        typedRosters(ccSrc))
     }
+    // The derived seats admit exactly the three seats the hand-typed list admitted: broker (02c) and owner (02d) above; refused here.
+    for (const [seat, label] of [[U_BRKA2, "broker_admin"], [U_LEADA1, "team_lead"], [U_COA, "compliance_officer"]] as const) {
+      fresh(); x = await as(seat, () => approve("client_message", M_A1))
+      check(`A0B-02l NEG — a ${label} seat is not an agent-action approver (unchanged by the derivation): refused, 0 sends`, refused(x) && B.acm.length === 0 && /Not authorized to approve/.test(String((x.r as any)?.error)), x)
+    }
+    fresh(); x = await as(U_STAFF, () => approve("client_message", M_A1))
+    check("A0B-02l POS — an admin seat (here platform staff whose user_type is admin) still passes the approver-seat gate (whatever the office rule then decides, it is not 'Not authorized to approve')",
+      !/Not authorized to approve/.test(String((x.r as any)?.error ?? "")) && x.threw === null, x)
 
     // A0B-01 — the floor: the real claim, pinned.
     const ACM = await load("lib/agents/agent-client-messages.ts")
@@ -1063,6 +1079,47 @@ async function main() {
     const unhooked = doors.filter(([f, re]) => !re.test(stripComments(raw(f)))).map(([f]) => f)
     check("A0B-25e — the three lead-create doors each call queueLeadEnrichment (the auto-enrich hook; no second writer)", unhooked.length === 0, unhooked)
     check("POSITIVE CONTROL — the hook finder does not read a comment as a call", !/queueLeadEnrichment/.test(stripComments("// queueLeadEnrichment(x)\nconst a = 1")))
+
+    // DRIVING THE DOOR (integrator, lane 159H's API): a lead created through the governed direct door (lib/kernel/crm.ts
+    // createLeadOnlyRecordForAcquisitionSource — the lead door that emits no kernel event, so it carries the ONE direct hook
+    // queueLeadEnrichmentBestEffort; the raw pipeline's door emits RAW_RECORD_PROMOTED and the reactor enqueues instead). The
+    // hook is fire-and-forget, so the case waits for the queue row (bounded; no clock).
+    const CRM = await load("lib/kernel/crm.ts")
+    check("the kernel CRM lead door loads", !CRM.__err, CRM.__err)
+    const settle = async (pred: () => boolean) => { for (let i = 0; i < 200 && !pred(); i++) await new Promise((r) => setImmediate(r)) }
+    const door = (b: string, email: string) => as(null, () => CRM.createLeadOnlyRecordForAcquisitionSource({ first_name: "Rae", last_name: "Lead", email, brokerage_id: b, source: "brokerage_mailbox" }))
+    const qRows = (leadId: string) => T("lead_enrichment_queue").filter((r) => r.lead_id === leadId)
+    fresh(); seedLeads()
+    const made = await door(BA, "rae.one@example.test")
+    const newLead = String((made.r as any)?.data?.leadId ?? "")
+    await settle(() => !!newLead && qRows(newLead).length > 0)
+    check("A0B-25f POS (canary 20, the door) — a lead created at the governed lead door is created AND queued for enrichment exactly once, stamped with the tenant the door was given (tenant A)",
+      (made.r as any)?.success === true && !!row("leads", newLead) && qRows(newLead).length === 1 && qRows(newLead)[0].brokerage_id === BA, { made: made.r ?? made.threw, q: newLead ? qRows(newLead) : null })
+    const replay = await as(null, () => LE.queueLeadEnrichment({ leadId: newLead, brokerageId: BA, triggerType: "lead_captured", inlineDrain: false }))
+    const crossDoor = await as(null, () => LE.queueLeadEnrichment({ leadId: newLead, brokerageId: BB, triggerType: "lead_captured", inlineDrain: false }))
+    check("A0B-25g NEG — a replay of that lead's capture queues nothing new ('already_queued', still 1 row); tenant B naming the lead's id is refused ('not_found', no tenant-B row)",
+      (replay.r as any)?.queued === false && (replay.r as any)?.reason === "already_queued" && qRows(newLead).length === 1
+      && (crossDoor.r as any)?.queued === false && (crossDoor.r as any)?.reason === "not_found" && T("lead_enrichment_queue").filter((r) => r.brokerage_id === BB).length === 0,
+      { replay: replay.r ?? replay.threw, cross: crossDoor.r ?? crossDoor.threw })
+    fresh(); seedLeads()
+    ;(B.mem as MemClient).tables.vendor_usage_tracking = [{ id: id("4", 152), brokerage_id: BA, total_cost: 1_000_000, request_metadata: {}, created_at: "2999-01-01T00:00:00.000Z" }]
+    const capped = await door(BA, "rae.two@example.test")
+    const cappedLead = String((capped.r as any)?.data?.leadId ?? "")
+    await settle(() => false)
+    check("A0B-25h NEG (spend ceiling, the door) — tenant A over its ceiling: the lead is STILL created, and its enrichment is held (0 queue rows — nothing for the drain to buy)",
+      (capped.r as any)?.success === true && !!row("leads", cappedLead) && qRows(cappedLead).length === 0 && B.model === 0, { capped: capped.r ?? capped.threw, q: cappedLead ? qRows(cappedLead) : null })
+    {
+      // One job, one system: the direct door emits no lead-create event (so the reactor cannot enqueue it a second time), and
+      // the raw door enqueues only through its event (no direct call beside it).
+      const crmSrc = stripComments(raw("lib/kernel/crm.ts"))
+      const at = crmSrc.indexOf("async function createLeadOnlyRecordForAcquisitionSource")
+      const body = at < 0 ? "" : crmSrc.slice(at, crmSrc.indexOf("\n}\n", at))
+      const pp = stripComments(raw("lib/lead-pipeline/pipeline-processor.ts"))
+      const EVT = /KernelEvent\.(LEAD_CAPTURED|RAW_RECORD_PROMOTED)/
+      check("A0B-25i SOURCE (+ positive control) — exactly one enqueue per create door: the direct door calls the hook and emits no lead-create event; the raw door emits RAW_RECORD_PROMOTED and calls no hook itself",
+        body.length > 0 && /queueLeadEnrichment/.test(body) && !EVT.test(body) && EVT.test(pp) && !/queueLeadEnrichment/.test(pp) && EVT.test("event: KernelEvent.LEAD_CAPTURED,"),
+        { hook: /queueLeadEnrichment/.test(body), evt: EVT.test(body), ppEvt: EVT.test(pp), ppHook: /queueLeadEnrichment/.test(pp) })
+    }
   }
 
   // ═══ A0B-26 — OC-15: the AI ISA works every eligible lead unless the tenant turns it off; OFF stops new ISA outbound ═══════
@@ -1175,32 +1232,53 @@ async function main() {
       !refused(x) && B.lifecycle === 1 && cl().length === 0, { x, cl: cl().length })
     // ── the approvals queue (lib/kernel/approval-queue-aggregator cascade — what /api/approvals/approve|reject call) ──
     const qctx = (uid: string, ut: string, version: string | null) => ({ brokerageId: BA, agentScopeId: null, reviewerUserId: uid, viewer: { userId: uid, userType: ut }, expectedVersion: version })
-    granted("MEDIA_CAPTURE"); x = await as(U_COG, () => AQ.cascadeApprove(`em:${EM_A1}`, qctx(U_COG, "compliance_officer", "pending")))
+    // REPLACED (wave 159 resume, integrator item 3 — one campaign approval path): 27i/27j/27k pinned the queue's OWN campaign
+    // write, versioned on `approval_status` ('pending'). The queue now hands a campaign to its one door (app/actions/
+    // email-campaigns.ts updateEmailCampaign, lane 159A3), whose version is the campaign's `updated_at` as opened — the item
+    // carries it as `version`. The rules asserted are the same (grant, version, one audit row, refusals in words); the version is
+    // the campaign door's, and a non-approver seat is added to the negatives.
+    const V = T0 // every fixture campaign's updated_at — the version the reviewer opened
+    granted("MEDIA_CAPTURE"); x = await as(U_COG, () => AQ.cascadeApprove(`em:${EM_A1}`, qctx(U_COG, "compliance_officer", V)))
     e = entry(EM_A1)
-    check("A0B-27i POS (G159-18) — the granted officer APPROVES an office-1 agent's email campaign in the approvals queue: approved, audited (keyed on the state they saw, 'pending'), settled applied",
-      !refused(x) && row("email_campaigns", EM_A1)?.approval_status === "approved" && !!e && e.actor_user_id === U_COG && e.status === "executed" && /vpending$/.test(String(e.idempotency_key)), { x, st: row("email_campaigns", EM_A1)?.approval_status, e })
-    granted("MEDIA_CAPTURE"); x = await as(U_COG, () => AQ.cascadeReject(`em:${EM_A1}`, { ...qctx(U_COG, "compliance_officer", "pending"), notes: "Fair-housing wording in line 2" }))
+    check("A0B-27i POS (G159-18) — the granted officer APPROVES an office-1 agent's email campaign from the approvals queue through the campaign's own door: approved, audited once (keyed on the updated_at they opened), settled applied",
+      !refused(x) && row("email_campaigns", EM_A1)?.approval_status === "approved" && !!e && e.action === "compliance.campaign.approve" && e.actor_user_id === U_COG && e.status === "executed"
+      && String(e.idempotency_key).endsWith(`:v${V}`) && cl().length === 1, { x, st: row("email_campaigns", EM_A1)?.approval_status, e, n: cl().length })
+    granted("MEDIA_CAPTURE"); x = await as(U_COG, () => AQ.cascadeReject(`em:${EM_A1}`, { ...qctx(U_COG, "compliance_officer", V), notes: "Fair-housing wording in line 2" }))
     e = entry(EM_A1)
     check("A0B-27j POS — the officer CORRECTS course by rejecting it instead: rejected, the reason on the audit row",
       !refused(x) && row("email_campaigns", EM_A1)?.approval_status === "rejected" && !!e && /Fair-housing/.test(String(e.reason_detail)), { x, e })
     const q = {
-      office2: (granted("MEDIA_CAPTURE"), await as(U_COG, () => AQ.cascadeApprove(`em:${EM_A2}`, qctx(U_COG, "compliance_officer", "pending")))),
+      office2: (granted("MEDIA_CAPTURE"), await as(U_COG, () => AQ.cascadeApprove(`em:${EM_A2}`, qctx(U_COG, "compliance_officer", V)))),
       office2St: row("email_campaigns", EM_A2)?.approval_status,
       noVersion: (granted("MEDIA_CAPTURE"), await as(U_COG, () => AQ.cascadeApprove(`em:${EM_A1}`, qctx(U_COG, "compliance_officer", null)))),
       noVersionSt: row("email_campaigns", EM_A1)?.approval_status,
-      stale: (granted("MEDIA_CAPTURE"), await as(U_COG, () => AQ.cascadeApprove(`em:${EM_A1}`, qctx(U_COG, "compliance_officer", "draft")))),
+      stale: (granted("MEDIA_CAPTURE"), await as(U_COG, () => AQ.cascadeApprove(`em:${EM_A1}`, qctx(U_COG, "compliance_officer", "2026-11-29T09:00:00.000Z")))),
       staleSt: row("email_campaigns", EM_A1)?.approval_status,
-      ungranted: (granted("MEDIA_CAPTURE"), await as(U_COA, () => AQ.cascadeApprove(`em:${EM_A1}`, qctx(U_COA, "compliance_officer", "pending")))),
+      oldSpelling: (granted("MEDIA_CAPTURE"), await as(U_COG, () => AQ.cascadeApprove(`em:${EM_A1}`, qctx(U_COG, "compliance_officer", "pending")))),
+      oldSpellingSt: row("email_campaigns", EM_A1)?.approval_status,
+      ungranted: (granted("MEDIA_CAPTURE"), await as(U_COA, () => AQ.cascadeApprove(`em:${EM_A1}`, qctx(U_COA, "compliance_officer", V)))),
       ungrantedSt: row("email_campaigns", EM_A1)?.approval_status,
-      foreign: (granted("MEDIA_CAPTURE"), await as(U_COG, () => AQ.cascadeApprove(`em:${EM_B1}`, qctx(U_COG, "compliance_officer", "pending")))),
+      nonApprover: (granted("MEDIA_CAPTURE"), await as(U_AGA3, () => AQ.cascadeApprove(`em:${EM_A1}`, qctx(U_AGA3, "agent", V)))),
+      nonApproverSt: row("email_campaigns", EM_A1)?.approval_status,
+      foreign: (granted("MEDIA_CAPTURE"), await as(U_COG, () => AQ.cascadeApprove(`em:${EM_B1}`, qctx(U_COG, "compliance_officer", V)))),
       foreignSt: row("email_campaigns", EM_B1)?.approval_status,
+      audited: cl().length,
     }
     const err = (y: { r: any; threw: string | null }) => String(y.r?.error ?? y.threw ?? "")
-    check("A0B-27k NEG — the queue refuses the officer, in words, and changes nothing: an office-2 item (outside the grant); no version sent; a stale version; an officer with no grant; tenant B's item (not found)",
+    check("A0B-27k NEG — the queue refuses, in words, and changes nothing: the officer on an office-2 item (outside the grant); no version sent; a stale version; the queue's old 'pending' spelling (not the campaign's version); an officer with no grant; a NON-APPROVER seat (another office-1 agent); tenant B's item",
       refused(q.office2) && q.office2St === "pending" && /outside the offices and teams/.test(err(q.office2))
       && refused(q.noVersion) && q.noVersionSt === "pending" && /version you edited was not sent/.test(err(q.noVersion))
       && refused(q.stale) && q.staleSt === "pending" && /changed since you opened it/.test(err(q.stale))
-      && refused(q.ungranted) && q.ungrantedSt === "pending" && refused(q.foreign) && q.foreignSt === "pending", q)
+      && refused(q.oldSpelling) && q.oldSpellingSt === "pending"
+      && refused(q.ungranted) && q.ungrantedSt === "pending" && refused(q.nonApprover) && q.nonApproverSt === "pending"
+      && refused(q.foreign) && q.foreignSt === "pending" && q.audited === 0, q)
+    {
+      // ONE PATH: the queue writes no campaign row itself and asks the campaign's door; positive control on the old shape.
+      const aq = stripComments(raw("lib/kernel/approval-queue-aggregator.ts"))
+      const OWN_WRITE = /updateApprovalStatus\(\s*["']email_campaigns["']|from\(\s*["']email_campaigns["']\s*\)\s*\.update\(/
+      check("A0B-27o SOURCE (+ positive control) — the approvals queue decides a campaign only through updateEmailCampaign (no own email_campaigns write); the finder sees the retired writer",
+        !OWN_WRITE.test(aq) && /\bupdateEmailCampaign\s*\(/.test(aq) && OWN_WRITE.test(`return updateApprovalStatus("email_campaigns", "email")`), { ownWrite: OWN_WRITE.test(aq) })
+    }
     granted("MEDIA_CAPTURE"); const ofx = await as(U_COG, () => AQ.cascadeApprove(`of:${O_A1}`, qctx(U_COG, "compliance_officer", "submitted")))
     const ctr = await as(U_COG, () => AQ.cascadeCounterOffer(`of:${O_A1}`, qctx(U_COG, "compliance_officer", "submitted"), { counterPrice: 480000 }))
     check("A0B-27l NEG (reserved acts) — an offer decision and a counter are the actual parties' (a signed contract): refused BY NAME, the offer untouched, nothing audited",
@@ -1209,10 +1287,15 @@ async function main() {
     check("A0B-27m POS (unchanged) — the tenant owner decides by their reach, with no version and no compliance audit row",
       !refused(x) && row("email_campaigns", EM_A2)?.approval_status === "approved" && cl().length === 0, { x, cl: cl().length })
     const pages = ["app/approvals/page.tsx", "app/dashboard/admin/approvals/page.tsx"].map((f) => [f, stripComments(raw(f))] as const)
-    const unsent = pages.filter(([, s]) => (s.match(/version:\s*item\.status/g) ?? []).length < 2).map(([f]) => f)
+    // REPLACED with 27i–27k: the pages sent `item.status`; they now send the item's own version (a campaign's updated_at) and
+    // fall back to `status` for every other source — and the feed carries that version on each campaign item.
+    const SENT = /version:\s*item\.version\s*\?\?\s*item\.status/g
+    const unsent = pages.filter(([, s]) => (s.match(SENT) ?? []).length < 2).map(([f]) => f)
     const routes = ["app/api/approvals/approve/route.ts", "app/api/approvals/reject/route.ts"].filter((f) => !/expectedVersion:\s*typeof body\.version === "string"/.test(stripComments(raw(f))))
-    check("A0B-27n — the two approvals pages send the state the reviewer saw (`version: item.status`, approve and reject) and both routes hand it to the cascade", unsent.length === 0 && routes.length === 0, { unsent, routes })
-    check("POSITIVE CONTROL — the version finder does not read a comment as the hand-off", (stripComments("// version: item.status\n// version: item.status").match(/version:\s*item\.status/g) ?? []).length === 0)
+    const feedCarries = /version:\s*String\(\s*row\.updated_at/.test(stripComments(raw("lib/kernel/approval-queue-aggregator.ts")))
+    check("A0B-27n — the two approvals pages send the version the reviewer opened (`item.version ?? item.status`, approve and reject), the feed carries a campaign's updated_at as that version, and both routes hand it to the cascade",
+      unsent.length === 0 && routes.length === 0 && feedCarries, { unsent, routes, feedCarries })
+    check("POSITIVE CONTROL — the version finder does not read a comment as the hand-off", (stripComments("// version: item.version ?? item.status\n// version: item.version ?? item.status").match(SENT) ?? []).length === 0)
   }
 
   // ═══ A0B-28 — OC-5: a coordinator / human ISA works only what is ASSIGNED to them, at this lane's voice doors ═══════════════
