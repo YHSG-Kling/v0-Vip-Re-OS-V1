@@ -25,6 +25,7 @@
 import { generateAIResponse } from "@/lib/ai/models"
 import { runComplianceGate } from "@/lib/kernel/marketing/real-estate-compliance-gate"
 import { createClient } from "@/lib/supabase/server"
+import { recruitCampaignRefusal } from "@/lib/recruiting/stale-recruit-policy"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
 import {
   incrementFeatureUsage,
@@ -106,7 +107,8 @@ export interface CampaignAudienceParams {
 
 export interface CreateCampaignParams extends CampaignAudienceParams {
   campaignName: string
-  campaignType: "listing" | "brand" | "recruitment" | "event" | "seasonal"
+  // WAVE 159 (159I): "recruitment" left this vocabulary — recruiting is not a customer marketing campaign (createCampaign refuses it).
+  campaignType: "listing" | "brand" | "event" | "seasonal"
   listingId?: string
   targetAudience?: Record<string, unknown>
   budgetTotal?: number
@@ -229,6 +231,9 @@ async function assertMarketingStudioAccess(userId: string): Promise<{ allowed: b
 // ─── CAMPAIGN ACTIONS ─────────────────────────────────────────────────────────
 
 export async function createCampaign(params: CreateCampaignParams) {
+  // WAVE 159 (159I): the word "recruit" never makes a customer sales campaign — its audience is the consumer contact book.
+  const recruitRefusal = recruitCampaignRefusal(params.campaignType)
+  if (recruitRefusal) return { success: false, error: recruitRefusal }
   try {
     const { userId, agentId, brokerageId } = await getAgentContext()
     const access = await assertMarketingStudioAccess(userId)

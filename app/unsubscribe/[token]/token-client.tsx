@@ -19,6 +19,8 @@ import { useState, useEffect } from "react"
 import { Button } from "@/components/ui/button"
 import { CheckCircle, AlertTriangle, Mail, Loader2 } from "lucide-react"
 import { isMailUnsubTokenShaped, formatMailUnsubTokenForPrint } from "@/lib/direct-mail/unsubscribe-token"
+// WAVE 159 (159I, owner OC-27): the software company is VIPAgents.ai — its ONE spelling is the consent kernel's, never a retired one.
+import { PLATFORM_CONTROLLER_NAME } from "@/lib/kernel/compliance/consent-component"
 
 type Stage = "checking" | "confirm" | "processing" | "done" | "error" | "invalid"
 
@@ -179,7 +181,7 @@ function PageShell({ children }: { children: React.ReactNode }) {
     <main className="min-h-screen flex flex-col items-center justify-center px-4 py-12 bg-background">
       <div className="w-full max-w-md flex flex-col items-center text-center gap-2">{children}</div>
       <p className="mt-12 text-xs text-muted-foreground">
-        Equal Housing Opportunity &mdash; Powered by VIP Agents AI
+        Equal Housing Opportunity &mdash; Powered by {PLATFORM_CONTROLLER_NAME}
       </p>
     </main>
   )

@@ -9,7 +9,10 @@
 /** The read-only bullpen commands. ask_guidance is the on-demand educator —
  *  "how do I…?" answered from the published curriculum, gaps logged so the
  *  library grows from real questions. */
-export const TEAM_QUERY_COMMANDS = new Set<string>(["team_query", "area_query", "morning_standup", "ask_guidance", "quarterly_review"])
+export const TEAM_QUERY_COMMANDS = new Set<string>(["team_query", "area_query", "morning_standup", "ask_guidance", "quarterly_review",
+  // WAVE 159 RESUME (owner ruling OC-8): the managers' board is a read for every voice seat, cut to its reach — moved here from
+  // BROKER_COMMANDS below.
+  "manager_status"])
 
 /** The ACTING commands — each delegates to a backend that enforces its own gate.
  *  kernel_proposals/kernel_resolve are the document kernel's spoken loop: list the
@@ -33,9 +36,9 @@ export const BUYER_COMMANDS = new Set<string>(["find_properties"])
  *  to a contact via Engine 2, whose gate refuses unqualified leads. Broker-only,
  *  never agent-speakable. Broadcast is in-app only. */
 export const BROKER_COMMANDS = new Set<string>(["convert_lead", "reassign_contact", "broadcast_announcement",
-  // Wave 138E — the whole team, 24/7 (lib/voice-admin/assistant-reach.ts): ask any manager what it is working on
-  // and why, give the OS a brokerage objective, request a skill. Tenant-admin roster, re-checked in the backend.
-  "manager_status", "broker_objective", "run_skill"])
+  // Wave 138E — the whole team, 24/7 (lib/voice-admin/assistant-reach.ts): give the OS a brokerage objective, request a
+  // skill. Tenant-admin roster, re-checked in the backend. (manager_status moved to TEAM_QUERY_COMMANDS — owner ruling OC-8.)
+  "broker_objective", "run_skill"])
 
 /** All team-coordination commands the dispatcher routes (read-only + acting + buyer + broker). */
 export const TEAM_COMMANDS = new Set<string>([...TEAM_QUERY_COMMANDS, ...TEAM_ACTION_COMMANDS, ...BUYER_COMMANDS, ...BROKER_COMMANDS])

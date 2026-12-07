@@ -60,6 +60,10 @@ const CATALOG_WRITER_CALLS: Record<Exclude<CatalogWriterId, "route_omnipresence_
     return asResult(await changeQrLifecycle({ qrCodeId: a.qrCodeId, action: "retire", reason: a.reason }, { brokerageId: ctx.brokerageId, userId: ctx.userId, agentId: ctx.agentId ?? null, userType: ctx.userType }))
   },
   archive_bundle: async (a) => asResult(await (await import("@/app/actions/campaign-bundles")).deactivateCampaignBundle(a.bundleId)),
+  // wave 159 (159K2, canary 5): the compliance officer's recorded approve / send through the campaign's EXISTING doors (lane
+  // 159A3) — each resolves the seat and tenant from the SESSION and re-checks the grant and the version (withComplianceWrite)
+  compliance_approve_campaign: async (a) => asResult(await (await import("@/app/actions/email-campaigns")).updateEmailCampaign(a.campaignId, "", { approvalStatus: "approved", expectedVersion: a.expectedVersion ?? null, reason: a.reason ?? null })),
+  compliance_send_campaign: async (a) => asResult(await (await import("@/app/actions/email-campaigns")).sendEmailCampaign(a.campaignId, undefined, undefined, { expectedVersion: a.expectedVersion ?? null, reason: a.reason ?? null })),
 }
 
 /** Same-origin only (a cookie-authenticated POST): the browser's Origin must name this host. No Origin ⇒ refused (fail closed). */

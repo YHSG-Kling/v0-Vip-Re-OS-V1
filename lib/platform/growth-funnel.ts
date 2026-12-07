@@ -1,11 +1,15 @@
 // lib/platform/growth-funnel.ts
 // ─────────────────────────────────────────────────────────────────────────────
-// PLATFORM SELF-MARKETING — the platform markets VIP Agents ITSELF (the AI OS
+// PLATFORM SELF-MARKETING — the platform markets the PRODUCT ITSELF (the AI OS
 // transforming real estate) to prospective customers. Distinct from tenant
 // marketing (which markets a brokerage's LISTINGS to its clients): here the
 // "product" is the OS and the "prospects" are brokerages / teams / agents who
 // might sign up. Pure funnel math + the platform's own pitch composer; the DB
 // writes live in app/actions/superadmin/platform-growth.ts.
+//
+// WAVE 159 (lane 159I, owner OC-27): the product has no name yet, so an unnamed brand falls back to the ONE configurable default
+// (lib/platform/product-brand.ts DEFAULT_PRODUCT_BRAND.name) — never a second literal here.
+import { DEFAULT_PRODUCT_BRAND } from "./product-brand"
 
 // 'demo_scheduled' (lane 76B, m654 — WRITTEN, NOT APPLIED until the integrator
 // runs it): a demo is booked on a platform sales rep's calendar. Sits between
@@ -151,7 +155,7 @@ const ROLE_HOOK: Record<string, string> = {
  * Short, respectful, one concrete offer — never a re-send of the intro.
  */
 export function composeProspectNudge(p: { name?: string | null; roleInterest?: string | null; brandName?: string | null }): { subject: string; body: string } {
-  const productName = (p.brandName ?? "").trim() || "VIP Agents"
+  const productName = (p.brandName ?? "").trim() || DEFAULT_PRODUCT_BRAND.name
   const first = (p.name ?? "").trim().split(" ")[0] || "there"
   const hook = ROLE_HOOK[(p.roleInterest ?? "unknown")] ?? ROLE_HOOK.unknown
   return {
@@ -228,7 +232,7 @@ export function proposalToClipboardText(p: ProspectProposal, productName: string
  * marketing/superadmin operator reviews + sends. Honest, no fabricated claims.
  */
 export function composeProspectOutreach(p: { name?: string | null; roleInterest?: string | null; company?: string | null; brandName?: string | null }): { subject: string; body: string } {
-  const productName = (p.brandName ?? "").trim() || "VIP Agents"
+  const productName = (p.brandName ?? "").trim() || DEFAULT_PRODUCT_BRAND.name
   const first = (p.name ?? "").trim().split(" ")[0] || "there"
   const hook = ROLE_HOOK[(p.roleInterest ?? "unknown")] ?? ROLE_HOOK.unknown
   const co = (p.company ?? "").trim()

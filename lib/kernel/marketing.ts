@@ -44,6 +44,7 @@ import { processKernelEvent } from "@/lib/kernel/notification-engine"
 import { VIDEO_FINISHED_STATUSES, VIDEO_IN_PROGRESS_STATUSES } from "@/lib/video/video-status"
 import { canonicalCampaignPieceType, type CampaignPieceType } from "@/lib/direct-mail/piece-type"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
+import { recruitCampaignRefusal } from "@/lib/recruiting/stale-recruit-policy"
 
 // ─── RESULT CONTRACT ──────────────────────────────────────────────────────────
 
@@ -1225,7 +1226,8 @@ export async function publishPodcastEpisode(params: {
 export interface CreateMarketingCampaignInput {
   ctx:           MarketingActorContext
   campaignName:  string
-  campaignType:  "listing" | "brand" | "recruitment" | "event" | "seasonal"
+  // WAVE 159 (159I): no "recruitment" — recruiting is not a customer marketing campaign (refused below as well).
+  campaignType:  "listing" | "brand" | "event" | "seasonal"
   listingId?:    string
   budgetTotal?:  number
   visibilityScope?: "agent" | "team" | "brokerage"
@@ -1252,6 +1254,8 @@ export async function createMarketingCampaign(
 ): Promise<KernelMarketingResult<{ campaignId: string }>> {
   const { ctx } = input
   if (!input.campaignName?.trim()) return { success: false, error: "Campaign name is required." }
+  const recruitRefusal = recruitCampaignRefusal(input.campaignType)
+  if (recruitRefusal) return { success: false, error: recruitRefusal }
 
   const supabase = await createServiceClient()
   const { data, error } = await supabase

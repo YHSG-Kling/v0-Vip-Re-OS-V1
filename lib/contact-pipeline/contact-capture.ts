@@ -12,6 +12,7 @@ import { calculateLeadScore } from '@/lib/lead-governance/multi-factor-scorer'
 import { resolveAgentForContact } from '@/lib/lead-assignment/contact-assignment'
 import { mergeIdentityFields } from '@/lib/data-steward/field-steward'
 import { sentinelWrite } from '@/lib/kernel/write-sentinel'
+import { recruitContactRefusal } from '@/lib/recruiting/stale-recruit-policy'
 // WAVE 159 (lane 159T, OC-14/OC-16): THE ONE contact-type mapping (pure) — four types, persona, tags, never a vendor/recruit.
 import { classifyContactType } from '@/lib/contact-types'
 // PURE — no server-only, no SCHEMA_SNAPSHOT at module scope (see that file's
@@ -425,6 +426,14 @@ export async function captureContact(
     for (const w of r.warnings) console.warn(`[captureContact] welcome video: ${w}`)
     return r
   })
+
+  // ── WAVE 159 (lane 159I) — A RECRUIT IS NEVER A CONSUMER CONTACT ─────────
+  // Owner: "recruiting would never be a contact, it would be an agent." This is the ONE contact writer, so the rule lives here:
+  // a capture whose source names recruiting (or whose type is an agent / a recruit) is refused before any read or write — the
+  // person belongs in the recruiting pipeline (`recruits`) and becomes an agent when they join (stale-recruit-policy.ts). The recruit
+  // TYPE spellings are 159T's one map (classifyContactType, below); this rule adds the recruiting SOURCE and the type "agent".
+  const recruitRefusal = recruitContactRefusal({ source: params.source, contactType: params.contact_type ?? null })
+  if (recruitRefusal) throw new Error(`Contact capture refused: ${recruitRefusal}`)
 
   // ── Viability gate ───────────────────────────────────────────────────────
   const hasName = !!(

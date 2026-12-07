@@ -147,15 +147,17 @@ async function authorizeListingAction(
  * role: "admin" and took a listing publicly live on MLS, or advanced any colleague's listing; the role was then written to the
  * lifecycle ledger as the actor's role. Authority is now judged on the SESSION seat and the listing's own agent:
  *   · "listing" — the ONE reach rule (lib/auth/agent-work-oversight.ts assertOverseesAgentWork({ agentId })): the listing's
- *     agent, their team lead, an office broker of the listing's office, the tenant owner. The compliance officer reviews and
- *     does not advance a listing (read-only, as the list scope's canWrite says).
+ *     agent, their team lead, an office broker of the listing's office, the tenant owner. The compliance officer does not
+ *     take a listing live (activateComingSoon, activateMLS refuse them here); WAVE 159 RESUME (owner ruling OC-4 — REVERSES
+ *     this lane's earlier "reviews, never writes" default) they APPROVE a listing's marketing — its media and its open-house
+ *     marketing — through complianceMarketingApproval below, never through this rule.
  *   · "mls_admin" — activateMLS's "admin only": a brokerage admin seat (the tenant-admin roster minus team_lead and
  *     compliance_officer, by NAMED SUBTRACTION — CLAUDE.md §4) who also reaches the listing's office.
  * The `role` parameter is accepted for the existing callers and IGNORED. A read that fails refuses (fail closed).
  */
 async function listingAuthority(scope: ListingActionScope, need: "listing" | "mls_admin"): Promise<{ ok: true } | { ok: false; error: string }> {
   const seat = scope.userType
-  if (seat === "compliance_officer") return { ok: false, error: "A compliance officer reviews a listing but does not advance it — the listing's agent, their team lead or the office's broker can." }
+  if (await isComplianceSeat(seat)) return { ok: false, error: "A compliance officer approves a listing's marketing (its media and open-house marketing) but does not take a listing live — the listing's agent, their team lead or the office's broker does." }
   if (need === "mls_admin") {
     const { TENANT_ADMIN_USER_TYPES } = await import("@/lib/auth/resolve-user-role")
     const officeAdmins = new Set([...TENANT_ADMIN_USER_TYPES].filter((t) => t !== "team_lead" && t !== "compliance_officer"))
@@ -165,6 +167,61 @@ async function listingAuthority(scope: ListingActionScope, need: "listing" | "ml
   const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
   const r = await assertOverseesAgentWork(createServiceClient(), { userId: scope.userId, brokerageId: scope.brokerageId, userType: seat }, { agentId: scope.listingAgentId }, "listing")
   return r.ok ? { ok: true } : { ok: false, error: r.error }
+}
+
+/** The compliance officer's seat, by the canonical role map (compliance_manager is the same seat) — the test
+ *  lib/auth/agent-work-oversight.ts authorizeComplianceWrite applies. */
+async function isComplianceSeat(userType: string | null | undefined): Promise<boolean> {
+  const { toCanonicalRole } = await import("@/lib/security/types")
+  return toCanonicalRole(String(userType ?? "")) === "compliance_officer"
+}
+
+/**
+ * WAVE 159 RESUME (lane 159A0b — owner ruling OC-4: "Compliance officers may inspect, correct, approve and send campaigns …
+ * within their granted tenant/office/deal scope, through recorded role-based writes with version checks, immutable audit").
+ * A compliance officer's approval of a listing's MARKETING runs through THE one compliance write
+ * (lib/auth/agent-work-oversight.ts withComplianceWrite, lane 159A0): authorized on THIS listing's agent against the officer's
+ * CURRENT grant scope (a listing with no agent is a tenant-level act), audited before the write and at most once (the ledger
+ * key carries the version), then a compare-and-set on the listing row. The VERSION is the listing's lifecycle stage the
+ * approval applies to (the stage the door's transition starts from): the compare-and-set counts the listing still at that
+ * stage — 0 rows is a conflict, never a success — and only then does the canonical transition run. Not exported (a "use
+ * server" file's exports are public endpoints).
+ */
+async function complianceMarketingApproval(
+  scope: ListingActionScope,
+  listingId: string,
+  stageApproved: ListingStage,
+  what: string,
+  transition: () => Promise<{ success: boolean; error?: string }>,
+): Promise<{ success: true } | { success: false; error: string }> {
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const svc = createServiceClient()
+  const { data: row, error } = await svc.from("listings").select("lifecycle_stage").eq("id", listingId).eq("brokerage_id", scope.brokerageId).maybeSingle()
+  if (error) return { success: false, error: "The listing could not be read — the approval is held until it can." }
+  if (!row) return { success: false, error: "listing_not_found" }
+  const { withComplianceWrite } = await import("@/lib/auth/agent-work-oversight")
+  const r = await withComplianceWrite<null>(
+    svc,
+    { userId: scope.userId, brokerageId: scope.brokerageId, userType: scope.userType },
+    {
+      act: "approve_campaign",
+      target: scope.listingAgentId ? { kind: "agent_work", owner: { agentId: scope.listingAgentId } } : { kind: "tenant" },
+      record: { table: "listings", id: listingId },
+      expectedVersion: stageApproved,
+      currentVersion: (row as { lifecycle_stage?: string | null }).lifecycle_stage ?? null,
+      reason: `${what} approved by the compliance officer`,
+    },
+    async (g) => {
+      const cas = await svc.from("listings").update({ updated_at: new Date().toISOString() })
+        .eq("id", listingId).eq("brokerage_id", scope.brokerageId).eq("lifecycle_stage", g.expectedVersion).select("id")
+      if (cas.error) return { error: cas.error.message }
+      const rows = ((cas.data ?? []) as unknown[]).length
+      if (rows !== 1) return { rows, result: null }
+      const t = await transition()
+      return t.success ? { rows: 1, result: null } : { error: t.error ?? "Stage transition failed" }
+    },
+  )
+  return r.ok ? { success: true } : { success: false, error: r.error }
 }
 
 /**
@@ -1636,12 +1693,16 @@ export async function approveMedia(params: {
   const { userId, brokerageId } = scope
   const role = scope.userType
 
-  // Authority check — the session seat's reach over THIS listing (never the `role` parameter).
-  const authority = await listingAuthority(scope, "listing")
-  if (!authority.ok) return { success: false, error: authority.error }
+  // Authority check — the session seat's reach over THIS listing (never the `role` parameter); a compliance officer approves
+  // the listing's media through the one recorded compliance write instead (OC-4 — complianceMarketingApproval).
+  const officer = await isComplianceSeat(role)
+  if (!officer) {
+    const authority = await listingAuthority(scope, "listing")
+    if (!authority.ok) return { success: false, error: authority.error }
+  }
 
   // Stage transition: MEDIA_CAPTURE → MEDIA_APPROVED
-  const transitionResult = await transitionLifecycle({
+  const runTransition = () => transitionLifecycle({
     entityType:  "listing_stage_machine",
     entityId:    listingId,
     fromState:   "MEDIA_CAPTURE",
@@ -1652,6 +1713,9 @@ export async function approveMedia(params: {
     brokerageId,
     metadata: { approved_by_role: role },
   })
+  const transitionResult = officer
+    ? await complianceMarketingApproval(scope, listingId, "MEDIA_CAPTURE", "Listing media", runTransition)
+    : await runTransition()
 
   if (!transitionResult.success) {
     return { success: false, error: transitionResult.error ?? "Stage transition failed" }
@@ -1992,9 +2056,13 @@ export async function approveOpenHouseMarketing(params: {
   const { userId, brokerageId } = scope
   const role = scope.userType
 
-  // Authority check — the session seat's reach over THIS listing (never the `role` parameter), before the stage read.
-  const authority = await listingAuthority(scope, "listing")
-  if (!authority.ok) return { success: false, error: authority.error }
+  // Authority check — the session seat's reach over THIS listing (never the `role` parameter), before the stage read; a
+  // compliance officer approves open-house marketing through the one recorded compliance write (OC-4).
+  const officer = await isComplianceSeat(role)
+  if (!officer) {
+    const authority = await listingAuthority(scope, "listing")
+    if (!authority.ok) return { success: false, error: authority.error }
+  }
 
   // Gate: the listing must actually be MLS_READY, the stage OPEN_HOUSE_MARKETING
   // is entered from.
@@ -2002,7 +2070,7 @@ export async function approveOpenHouseMarketing(params: {
   if (!stageGate.ok) return { success: false, error: stageGate.error }
 
   // Stage transition: MLS_READY → OPEN_HOUSE_MARKETING
-  const transitionResult = await transitionLifecycle({
+  const runTransition = () => transitionLifecycle({
     entityType:  "listing_stage_machine",
     entityId:    listingId,
     fromState:   "MLS_READY",
@@ -2013,6 +2081,9 @@ export async function approveOpenHouseMarketing(params: {
     brokerageId,
     metadata: { approved_by_role: role },
   })
+  const transitionResult = officer
+    ? await complianceMarketingApproval(scope, listingId, "MLS_READY", "Open-house marketing", runTransition)
+    : await runTransition()
 
   if (!transitionResult.success) {
     return { success: false, error: transitionResult.error ?? "Stage transition failed" }

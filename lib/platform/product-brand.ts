@@ -39,7 +39,16 @@ export interface ProductLiveAgent {
 }
 
 export interface ProductBrand {
+  /**
+   * THE PRODUCT NAME (productName) — the ONE configurable name of the software (owner OC-27, 2026-12-07: "VIPAgents.ai is the
+   * software company; the product has no name yet"). Its default is a neutral placeholder until the owner chooses a name and checks
+   * trademarks and domains; staff set it on the growth board's brand card. Never a subscriber's brand (The Kling Group / AXEN Realty
+   * is ONE subscriber — never a platform default).
+   */
   name: string
+  // WAVE 159 (159I merge, owner OC-27) — TOMBSTONE: a `companyName` field lived here on lane 159I's branch. The COMPANY's name has
+  // ONE spelling, the consent kernel's PLATFORM_CONTROLLER_NAME (lib/kernel/compliance/consent-component.ts:504, which /legal and
+  // every form already read); the company's legal name on the platform's email is `legalName` below (159E2). Its callers moved there.
   tagline: string
   primaryColor: string
   accentColor: string
@@ -61,7 +70,8 @@ export interface ProductBrand {
   liveAgent: ProductLiveAgent
   /**
    * WAVE 159 (lane 159E2, OC-21): the platform's OWN sender identity on its email to prospective subscribers. The legal business
-   * name (null → the product name above), and a physical postal address with street, city, state and ZIP. Platform email never
+   * name (null → the COMPANY's one spelling, consent-component.ts PLATFORM_CONTROLLER_NAME — 159I merge, OC-27: the company sends,
+   * never the product), and a physical postal address with street, city, state and ZIP. Platform email never
    * borrows a tenant's: the sales rep's home brokerage is only a delivery key (lib/platform/sales-rep.ts). With no address on
    * file a platform MARKETING email is refused when it is assembled (lib/kernel/communications/assemble-email.ts, fail closed); a
    * transactional one still goes. Set by platform marketing staff in the brand kit (the growth board's brand card).
@@ -80,9 +90,13 @@ export const DEFAULT_PRODUCT_LIVE_AGENT: ProductLiveAgent = {
   didAgentId: null,
 }
 
+// WAVE 159 (lane 159I, owner OC-27): the product has no name yet, so the default is a NEUTRAL placeholder ("VIP Agents" was the
+// company's name standing in for the product's). The company is VIPAgents.ai (consent-component.ts PLATFORM_CONTROLLER_NAME). The
+// tagline is the positioning the owner allows — built by people who work in real estate to end the switching between tools — with
+// no performance number.
 export const DEFAULT_PRODUCT_BRAND: ProductBrand = {
-  name: "VIP Agents",
-  tagline: "The AI team that runs the whole business",
+  name: "Real Estate OS",
+  tagline: "Built by people who work in real estate, so the whole business runs in one place instead of across disconnected tools",
   primaryColor: "#0F172A",
   accentColor: "#F59E0B",
   logoUrl: null,

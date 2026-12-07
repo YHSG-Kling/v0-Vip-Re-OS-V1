@@ -738,6 +738,7 @@ export function TransactionDetailClient({
         reason: advanceReason || undefined,
         overrideReason: overrideReason.trim(),
         overrideEvidence: targetStage === "CLOSED" && overrideEvidenceRef.trim() ? { kind: "external_reference", ref: overrideEvidenceRef.trim() } : null,
+        expectedVersion: transaction.updated_at, // OC-4: a compliance officer's override is version-checked (others ignore it)
       })
       if (result.success) {
         setShowBlockersModal(false)
