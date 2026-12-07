@@ -26,13 +26,25 @@
  *       notified with one task; a question about one's own deal never reads another contact's or another tenant's deal; a
  *       general question may count toward a topic, a personal one never does.
  *   §F  wiring (stripped source): the buyer pack's button and server door, the seller share link on the agent's plan screen.
+ *   FOLLOW-UP (coordinator, after 159V and 159L merged):
+ *   §V  the plan page's chapter clip comes from the ONE rendition reader (lib/video/playable-video.ts videoForChannels, 159V): a
+ *       probed portal rendition plays with its thumbnail; still being made, a missing file, another tenant's render and another
+ *       seller's render read "being prepared" and link nothing (with a positive control that the ownership rule is what refuses).
+ *   §W  the HELD wire-fraud draft (docs/legal/drafts/v2026-12-04/13 §2) is shown WHERE the blocking check is, labelled a draft
+ *       awaiting counsel, verbatim from the file, with no handler that could mark the check.
+ *   §R  the relationship card (CM-17-01): lib/kernel/compliance/active-representation.ts readRepresentationStatus driven over an
+ *       in-memory tenant — the recorded agreement and its location brokerage, "Not recorded" in words, refused read → "could not
+ *       be read", tenant-pinned — and the card rendered.
+ *   §T  G159-18 topic pool: the REAL considerCustomerQuestion with the REAL intake — three contacts of one tenant → one topic
+ *       (a replay merges), one contact repeating → below the floor, another tenant never counts, the topic is `fresh` (unpublished).
+ *   §L  COPY-AUDIT rows in these files print plain words (plainLabel), and the estimate link says sign-in is required.
  *
  * SIMULATED: the database is scripts/in-memory-supabase.ts; the session is a stub; the box-kit provider is a counted fixture; the
  * knowledge base and the model draft are fixtures. No send, no provider, no charge, no network.
  * RED AT BASE: W159K3_ROOT=<pre-lane tree>.
  * Run: NODE_OPTIONS=--max-old-space-size=3072 npx tsx scripts/wave159-k3-guard.ts
  */
-import { existsSync, readFileSync, statSync } from "node:fs"
+import { existsSync, readFileSync, statSync, mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { registerHooks, createRequire } from "node:module"
@@ -59,7 +71,7 @@ const U_AGENT = u("a", 1), U_AGENT2 = u("a", 2), A1 = u("e", 1)
 const C1 = u("c", 1), C2 = u("c", 2), C3 = u("c", 3)
 const P1 = u("f", 1), P2 = u("f", 2), P3 = u("f", 3)
 const E1 = u("d", 1), E3 = u("d", 3)
-const R1 = u("9", 1)
+const R1 = u("9", 1), R2 = u("9", 2), R3 = u("9", 3), R4 = u("9", 4), R5 = u("9", 5)
 const L1 = u("1", 1), L2 = u("1", 2)
 const T1 = u("7", 1), T2 = u("7", 2)
 const NOW = new Date(Math.floor(Date.now() / 3_600_000) * 3_600_000)
@@ -92,7 +104,35 @@ const BY_SPEC: Record<string, string> = {
   "@/lib/ai/generate": "export async function generateAIText(){ throw new Error('no model in the k3 guard') }",
   "@/lib/video/cma-reel-orchestrator": "export const CMA_REEL_COMPOSITION_ID = 'CMAReel'; export async function enqueueCmaReelRender(){ return { ok: false } }",
 }
+BY_SPEC["@/app/actions/portal-loan-checklist"] = "export async function loadBuyerLoanChecklist(){ return null }"
+BY_SPEC["@/app/actions/transaction-compliance"] = "export async function updateComplianceCheck(){ throw new Error('no write in the k3 guard') }; export async function batchPassComplianceChecks(){ throw new Error('no write in the k3 guard') }"
+BY_SPEC["@/app/actions/compliance-monitoring"] = "const no = async () => { throw new Error('no action in the k3 guard') }; export const exportAuditTrail = no, monitorTRIDCompliance = no, checkComplianceStatus = no, resolveComplianceAlert = no, createTRIDTimeline = no, updateTRIDMilestone = no"
+BY_SPEC["sonner"] = "export const toast = Object.assign(() => {}, { success(){}, error(){}, info(){}, warning(){} })"
 const dataUrl = (c: string) => `data:text/javascript,${encodeURIComponent(c)}`
+// ── stored files, served with HTTP Range semantics (the 159V reader PROBES them); nothing else is reachable — no network ──
+G.__K3.files = {} as Record<string, { status: number; type: string; bytes: Buffer }>
+G.__K3.fetched = [] as string[]
+G.fetch = async (url: string, init?: any) => {
+  const u0 = String(url).split("#")[0]
+  G.__K3.fetched.push(u0)
+  const f = G.__K3.files[u0]
+  if (!f) throw new Error(`SIMULATED: no network in the k3 guard (${u0})`)
+  if (f.status !== 200) return new Response("missing", { status: f.status })
+  const range = init?.headers?.Range ?? init?.headers?.range
+  const m = range ? /bytes=(\d+)-(\d+)/.exec(range) : null
+  if (!m) return new Response(f.bytes, { status: 200, headers: { "content-type": f.type, "content-length": String(f.bytes.length) } })
+  const a = Number(m[1]), e = Math.min(Number(m[2]), f.bytes.length - 1)
+  return new Response(f.bytes.subarray(a, e + 1), { status: 206, headers: { "content-type": f.type, "content-range": `bytes ${a}-${e}/${f.bytes.length}` } })
+}
+// genuine ISO BMFF containers (the same construction as scripts/wave159-v-guard.ts), so the real probe reads them
+const box = (type: string, ...payload: Buffer[]) => { const body = Buffer.concat(payload); const h = Buffer.alloc(8); h.writeUInt32BE(8 + body.length, 0); h.write(type, 4, "latin1"); return Buffer.concat([h, body]) }
+const fullbox = (type: string, ...payload: Buffer[]) => box(type, Buffer.from([0, 0, 0, 0]), ...payload)
+const mvhd = (ms: number) => { const b = Buffer.alloc(96); b.writeUInt32BE(1000, 8); b.writeUInt32BE(ms, 12); return fullbox("mvhd", b) }
+const tkhd = (w: number, h: number) => { const b = Buffer.alloc(80); b.writeUInt32BE(1, 8); b.writeUInt32BE(w * 65536, 72); b.writeUInt32BE(h * 65536, 76); return fullbox("tkhd", b) }
+const trak = (hd: "vide" | "soun", w = 0, h = 0) => { const x = Buffer.alloc(20); x.write(hd, 4, "latin1"); return box("trak", tkhd(w, h), box("mdia", fullbox("hdlr", x))) }
+const mp4 = () => Buffer.concat([box("ftyp", Buffer.from("isom\0\0\0\x01isomavc1", "latin1")), box("moov", mvhd(31000), trak("vide", 1920, 1080), trak("soun")), box("mdat", Buffer.alloc(200_000, 7))])
+const JPG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1])
+const serveFile = (url: string, bytes: Buffer, type = "video/mp4", status = 200) => { G.__K3.files[url] = { status, type, bytes } }
 function aliasPath(rel: string): string | null {
   for (const c of [rel, `${rel}.ts`, `${rel}.tsx`, `${rel}/index.ts`, `${rel}/index.tsx`]) { const p = join(ROOT, c); if (existsSync(p) && !statSync(p).isDirectory()) return p }
   return null
@@ -121,6 +161,18 @@ const fn = (m: any, k: string) => (m && typeof m[k] === "function" ? m[k] : null
 /** Visible text of rendered markup (tags dropped, entities decoded). */
 const textOf = (html: string) => html.replace(/<script[\s\S]*?<\/script>/g, " ").replace(/<[^>]+>/g, " ").replace(/&#x27;|&#39;/g, "'").replace(/&quot;/g, "\"").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/\s+/g, " ").trim()
 
+/** A query chain that answers every call with a refusal (supabase-js RESOLVES refusals — CLAUDE.md §3). */
+const refusedQuery = (): any => {
+  const res = Promise.resolve({ data: null, error: { message: "SIMULATED refusal", code: "42501" } })
+  const p: any = new Proxy(function () {}, { get: (_t, k) => (k === "then" ? res.then.bind(res) : k === "catch" ? res.catch.bind(res) : () => p), apply: () => p })
+  return p
+}
+/** Rendered markup the screenshot pass reads (scratch only — W159K3_ARTIFACTS; nothing is written without it). */
+const writeArtifact = (name: string, markup: string) => {
+  const dir = process.env.W159K3_ARTIFACTS
+  if (!dir) return
+  try { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, name), markup) } catch { /* scratch output only */ }
+}
 /** Fair-housing steering words a portal's education must never carry (the copy audit's own example first). */
 const STEERING = [/good schools/i, /safe (?:neighbou?rhood|area)/i, /family[- ]friendly/i, /\bchurch/i, /\bethnic/i, /\bexclusive (?:community|neighbou?rhood)/i, /\byoung (?:families|couples)\b/i, /\bcrime\b/i]
 const steeringHits = (s: string) => STEERING.filter((re) => re.test(s)).map(String)
@@ -224,6 +276,11 @@ async function main() {
     { pricePoint: "target", listPrice: 425000, estimatedCommission: null, estimatedClosingCosts: 9500, estimatedSellerProceeds: 187654, totalsExcludeCommission: true },
     { pricePoint: "aspirational", listPrice: 445000, estimatedCommission: null, estimatedClosingCosts: 9900, estimatedSellerProceeds: 204321, totalsExcludeCommission: true },
   ]
+  const renderRow = (id: string, b: string, st: string, name: string, props: Record<string, unknown> = { bullets: [] }) => ({
+    id, brokerage_id: b, agent_user_id: U_AGENT, render_status: st, output_url: `https://media.test/${name}.mp4`, thumbnail_url: `https://media.test/${name}.jpg`,
+    input_props: props, is_published: false, public_slug: null, used_voiceover: false, used_did_avatar: false })
+  for (const n of ["welcome", "pricing", "tenant2", "seller2"]) { serveFile(`https://media.test/${n}.mp4`, mp4()); serveFile(`https://media.test/${n}.jpg`, JPG, "image/jpeg") }
+  serveFile("https://media.test/gone.mp4", Buffer.alloc(0), "video/mp4", 404)
   const seedPlan = (): Record<string, Row[]> => ({
     listing_presentations: [
       { id: P1, brokerage_id: B1, contact_id: C1, agent_user_id: U_AGENT, property_address: "12 Harbor Lane, Fairview", state: "NC", appointment_at: iso(400), appointment_id: E1, presentation_type: "listing", status: "ready", delivery_approved_at: iso(-24), slide_deck: [{ title: "Welcome", layout: "title", content: {} }], net_sheet: netSheet },
@@ -232,8 +289,20 @@ async function main() {
     presentation_sections: [
       { id: u("5", 1), brokerage_id: B1, presentation_id: P1, section_key: "welcome", section_order: 1, title: "Welcome to your plan", body: { note: "We start with you." }, status: "delivered", channel: "portal", render_id: R1 },
       { id: u("5", 2), brokerage_id: B1, presentation_id: P1, section_key: "marketing", section_order: 2, title: "How we will market your home", body: {}, status: "delivered", channel: "both", render_id: null },
+      // §V — one chapter per refusal: still being made · another tenant's render · another seller's render · a file that is gone
+      { id: u("5", 3), brokerage_id: B1, presentation_id: P1, section_key: "pricing", section_order: 3, title: "Pricing your home", body: {}, status: "delivered", channel: "portal", render_id: R2 },
+      { id: u("5", 4), brokerage_id: B1, presentation_id: P1, section_key: "prep", section_order: 4, title: "Preparing your home", body: {}, status: "delivered", channel: "portal", render_id: R3 },
+      { id: u("5", 5), brokerage_id: B1, presentation_id: P1, section_key: "showings", section_order: 5, title: "Showings and feedback", body: {}, status: "delivered", channel: "portal", render_id: R4 },
+      { id: u("5", 6), brokerage_id: B1, presentation_id: P1, section_key: "offers", section_order: 6, title: "Offers and negotiation", body: {}, status: "delivered", channel: "portal", render_id: R5 },
+      { id: u("5", 9), brokerage_id: B1, presentation_id: P2, section_key: "showings", section_order: 1, title: "Showings and feedback", body: {}, status: "delivered", channel: "portal", render_id: R4 },
     ],
-    remotion_composition_renders: [{ id: R1, brokerage_id: B1, render_status: "succeeded", output_url: "https://media.test/welcome.mp4", thumbnail_url: "https://media.test/welcome.jpg", input_props: { bullets: ["A plan built around your goals"] } }],
+    remotion_composition_renders: [
+      renderRow(R1, B1, "succeeded", "welcome", { bullets: ["A plan built around your goals"], narrationScript: "We start with what matters to you and build the plan from there." }),
+      renderRow(R2, B1, "rendering", "pricing"),
+      renderRow(R3, B2, "succeeded", "tenant2"),
+      renderRow(R4, B1, "succeeded", "seller2"),
+      renderRow(R5, B1, "succeeded", "gone"),
+    ],
     calendar_events: [{ id: E1, brokerage_id: B1, status: "confirmed" }],
     contacts: [
       { id: C1, brokerage_id: B1, email: "seller.one@example.test", contact_type: "seller", contact_persona: "divorce", deleted_at: null },
@@ -300,8 +369,36 @@ async function main() {
     const never = await render({ v: "0123456789abcdef", s: tok({}) ?? "" })
     check("HANDOFF 1 NEGATIVE (red at base) — a version never printed for this plan opens NOTHING (159D's packet decision at the door), even with a valid share token",
       /isn.t available|isn&#x27;t available/.test(never.html) && !/Welcome to your plan/.test(never.text), never.text.slice(0, 200))
-    check("OC-28 — a chapter whose clip is verified plays; one with no verified clip reads \"being prepared\", never a dead player",
-      /<video[^>]*src="https:\/\/media\.test\/welcome\.mp4"/.test(anon.html) && /Being prepared/.test(anon.text))
+    // ═══ §V — VIDEO: THE ONE RENDITION READER (159V) ═══
+    const chapter = (t: string, title: string) => (new RegExp(`\\b\\d+ ${title} (Watch|Being prepared · read)`).exec(t) ?? [])[1] ?? null
+    check("§V POSITIVE (red at base) — a READY portal rendition (the stored file PROBED by 159V's reader) plays inline with its thumbnail and its words as text",
+      /<video[^>]*src="https:\/\/media\.test\/welcome\.mp4"/.test(anon.html) && /poster="https:\/\/media\.test\/welcome\.jpg"/.test(anon.html) && chapter(anon.text, "Welcome to your plan") === "Watch"
+        && /Read the video as text/.test(anon.text) && G.__K3.fetched.includes("https://media.test/welcome.mp4"), { ch: chapter(anon.text, "Welcome to your plan"), fetched: G.__K3.fetched.slice(0, 8) })
+    check("§V NEGATIVE — a render still being made reads \"being prepared\" and links nothing (its output address is never put on the page)",
+      chapter(anon.text, "Pricing your home") === "Being prepared · read" && !/pricing\.mp4/.test(anon.html))
+    check("§V NEGATIVE — a stored file that is gone (404 at the probe) is never a dead link: \"being prepared\", the address absent",
+      chapter(anon.text, "Offers and negotiation") === "Being prepared · read" && !/gone\.mp4/.test(anon.html))
+    check("§V NEGATIVE (red at base) — ANOTHER TENANT's render named by this plan's chapter is refused (tenant-pinned read), its file never linked",
+      chapter(anon.text, "Preparing your home") === "Being prepared · read" && !/tenant2\.(mp4|jpg)/.test(anon.html) && !/tenant2/.test(own.html))
+    check("§V NEGATIVE (red at base) — ANOTHER SELLER's render (named by another plan) is refused here, on the seller's own link too",
+      chapter(anon.text, "Showings and feedback") === "Being prepared · read" && !/seller2\.(mp4|jpg)/.test(anon.html + own.html))
+    check("§V — exactly one chapter of six counts as a video", /6 chapters · 1 video\b/.test(anon.text), anon.text.match(/\d+ chapters[^A-Z]*/)?.[0])
+    const p2s = mem.tables.presentation_sections.findIndex((x) => x.presentation_id === P2)
+    const p2row = mem.tables.presentation_sections.splice(p2s, 1)[0]
+    const soleOwner = await render({ v })
+    mem.tables.presentation_sections.push(p2row)
+    check("§V POSITIVE CONTROL — the same render with NO other plan naming it plays: the refusal above is the ownership rule, not a broken file",
+      chapter(soleOwner.text, "Showings and feedback") === "Watch", chapter(soleOwner.text, "Showings and feedback"))
+    const planCode = code("app/portal/listing-plan/[id]/page.tsx")
+    check("§V ONE PATH (red at base) — the page calls videoForChannels with the portal channel and no longer calls evaluateRenderReadiness, whose remaining caller is the release proposal (stripped source)",
+      /videoForChannels\(\s*\{\s*renderId\s*\}\s*,\s*\[\s*\{\s*channel:/.test(planCode) && !/evaluateRenderReadiness/.test(planCode) && /evaluateRenderReadiness\(rows\)/.test(code("lib/listing-presentation/prelisting-delivery.ts")))
+    check("§V TOMBSTONE — the page names the survivor at file:line (lib/video/playable-video.ts:<n> videoForChannels) and that line declares it",
+      (() => { const m = /lib\/video\/playable-video\.ts:(\d+) videoForChannels/.exec(readFileSync(join(ROOT, "app/portal/listing-plan/[id]/page.tsx"), "utf8")); const lines = readFileSync(join(ROOT, "lib/video/playable-video.ts"), "utf8").split("\n"); return !!m && /export async function videoForChannels\(/.test(lines[Number(m[1]) - 1] ?? "") })())
+    // §L — the sign-in sentence where the estimate link is shown (the document door stays as it is: no seller_net_sheet share purpose)
+    check("§L (red at base) — where the estimate link is shown the page says, in one plain sentence, that the seller signs in to open it",
+      /You will be asked to sign in to open it/.test(own.text) && !/You will be asked to sign in/.test(anon.text))
+    check("§L — the document door is unchanged: seller_net_sheet is NOT a share-grant purpose (the sign-in door stays the only way in)",
+      !/seller_net_sheet\s*:\s*\{\s*ttlSeconds/.test(code("lib/storage/signed-doc-url.ts")) && /personal_video\s*:\s*\{\s*ttlSeconds/.test(code("lib/storage/signed-doc-url.ts")))
     const decide = fn(pp, "decideSellerPlanPricing")
     check("HANDOFF 1 (pure, red at base) — the decision names the viewer: anonymous / refused link / the seller's link / the seller's session",
       !!decide && decide({ access: { open: true, pricing: true }, plan: { brokerageId: B1, presentationId: P1, contactId: C1, currentVersion: v }, shareClaim: null, shareTokenPresent: false, sessionIsSeller: false }).viewer === "anonymous"
@@ -423,6 +520,193 @@ async function main() {
       classify("What is earnest money?").topicEligible === true && classify("When is my closing date?").topicEligible === false)
   } else check("G159-18 — the portal answer door loads", false)
 
+
+  // ═══ §W — THE HELD WIRE-FRAUD DRAFT WHERE THE CHECK BLOCKS ═══════════════════════════════════════════════════════════════
+  section("§W the held wire-fraud wording (draft 13 §2) on the blocking check — a draft, verbatim, never a pass")
+  {
+    const draftPath = "docs/legal/drafts/v2026-12-04/13-WIRE-FRAUD-WARNING.md"
+    const draft = existsSync(join(ROOT, draftPath)) ? readFileSync(join(ROOT, draftPath), "utf8") : ""
+    const tabRaw = existsSync(join(ROOT, "app/components/compliance/transaction-compliance-tab.tsx")) ? readFileSync(join(ROOT, "app/components/compliance/transaction-compliance-tab.tsx"), "utf8") : ""
+    const block = /const WIRE_FRAUD_DRAFT = Object\.freeze\(\{([\s\S]*?)\n\}\)/.exec(tabRaw)?.[1] ?? ""
+    const lits = [...block.matchAll(/"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'/g)].map((m) => (m[1] ?? m[2]).replace(/\\"/g, "\"")).filter((x) => x.length >= 30 && !/^docs\//.test(x) && !/^[a-f0-9]{64}$/.test(x))
+    check("§W (red at base) — the wording is embedded at the check: heading, introduction, six points and the acknowledgment (≥ 9 passages)", lits.length >= 9, lits.length)
+    check("§W VERBATIM — every embedded passage appears word for word in the held draft file of the merged tree", lits.length >= 9 && lits.every((x) => draft.includes(x)), lits.filter((x) => !draft.includes(x)))
+    check("§W POSITIVE CONTROL — the verbatim finder catches one changed word", lits.length > 1 && lits[1] !== lits[1].replace("criminal", "crimnal") && !draft.includes(lits[1].replace("criminal", "crimnal")))
+    // The register's own normal form (lib/legal/subscription-agreement.ts agreementContentHash — what wave159-l's §F checks).
+    const agr = await tryLoad("lib/legal/subscription-agreement.ts")
+    const sha: string = fn(agr, "agreementContentHash")?.(draft) ?? "agreementContentHash-unavailable"
+    const tsv = existsSync(join(ROOT, "docs/legal/drafts/v2026-12-04/SUBMITTED-TEXT-SHA256.tsv")) ? readFileSync(join(ROOT, "docs/legal/drafts/v2026-12-04/SUBMITTED-TEXT-SHA256.tsv"), "utf8") : ""
+    const shown = /sha256:\s*"([a-f0-9]{64})"/.exec(block)?.[1]
+    check("§W — the hash shown is the draft file's agreementContentHash as registered in SUBMITTED-TEXT-SHA256.tsv, and the version / document id are the file's own",
+      !!shown && shown === sha && tsv.includes(sha) && /v2026-12-04-draft/.test(block) && /VIP-LEGAL-W159-13/.test(block) && draft.includes("Version: v2026-12-04-draft · Document ID: VIP-LEGAL-W159-13"), { shown, sha })
+    const tabMod = await tryLoad("app/components/compliance/transaction-compliance-tab.tsx")
+    const Tab = fn(tabMod, "TransactionComplianceTab")
+    const logRow = (id: string, type: string, label: string, status: string) => ({ id, transaction_id: T1, brokerage_id: B1, check_type: type, check_label: label, status, is_blocking: true, checked_at: null, checked_by: null, resolved_at: null, failure_reason: null, created_at: iso(-5), transaction: { property_address: "12 Harbor Lane", stage: "under_contract", agent_id: A1 } })
+    if (Tab) {
+      const r1 = await drive(async () => html(React.createElement(Tab, { initialLogs: [logRow("l1", "wire_fraud_disclosure", "Wire Fraud Warning Acknowledged", "pending"), logRow("l2", "agency_disclosure", "Agency Disclosure Signed", "pending")] })))
+      const m = r1.r ?? ""
+      const t = textOf(m)
+      check("§W RENDERED (red at base) — the blocking wire-fraud row shows the held wording labelled DRAFT awaiting counsel, not final legal text, with version, id and hash",
+        /Draft — awaiting licensed counsel — not final legal text/.test(t) && /Only your title, escrow or closing company gives wiring instructions\./.test(t) && /v2026-12-04-draft/.test(t) && /VIP-LEGAL-W159-13/.test(t) && sha.length === 64 && t.includes(sha), r1.threw ?? t.slice(0, 300))
+      check("§W — it says viewing does not acknowledge or pass the check; the [[...]] variables stay unfilled (a draft is not filled in)",
+        /viewing it here does not acknowledge or pass this check/.test(t) && /\[\[TITLE_COMPANY_NAME\]\]/.test(t))
+      check("§W NEGATIVE — only the wire-fraud check carries it (one panel for two blocking rows)", (m.match(/data-wire-fraud-draft=/g) ?? []).length === 1)
+      check("COPY-AUDIT — the check's type is shown in words (\"Wire fraud disclosure\"), not as the stored key", /Wire fraud disclosure/.test(t) && !/>wire_fraud_disclosure</.test(m) && !/>agency_disclosure</.test(m))
+      const r2 = await drive(async () => html(React.createElement(Tab, { initialLogs: [logRow("l1", "wire_fraud_disclosure", "Wire Fraud Warning Acknowledged", "pass")] })))
+      check("§W — once the check has passed the row no longer carries the draft panel", !!r2.r && !/data-wire-fraud-draft=/.test(r2.r), r2.threw)
+      writeArtifact("wire-fraud-draft-row.html", m)
+    } else check("§W RENDERED (red at base) — the compliance tab loads", false)
+    const tabCode = code("app/components/compliance/transaction-compliance-tab.tsx")
+    const panelCode = /function WireFraudDraftPanel[\s\S]*?(?=interface TransactionComplianceTabProps)/.exec(tabCode)?.[0] ?? ""
+    const HANDLER = /\bon[A-Z]\w*\s*=|updateComplianceCheck|batchPassComplianceChecks|startTransition|fetch\(/
+    check("§W POSITIVE CONTROL — the handler finder sees a click handler and a write call in a specimen", HANDLER.test(blankStrings(stripComments("<button onClick={() => updateComplianceCheck(x)} />"))))
+    check("§W NEVER AUTO-ACCEPTED (red at base) — the draft panel has no handler, calls no action and writes nothing (stripped source)", panelCode.length > 300 && !HANDLER.test(panelCode), panelCode.length)
+    const portalFiles = ["app/portal/[contactId]/transaction/[transactionId]/page.tsx", "app/portal/[contactId]/buyer-home.tsx", "app/portal/[contactId]/seller-home.tsx"]
+    check("§W NEGATIVE — the held wording reaches no consumer screen (it waits for counsel)", portalFiles.every((f) => !/WIRE_FRAUD_DRAFT|Protect your money from wire fraud/.test(src(f))))
+  }
+
+  // ═══ §R — THE RELATIONSHIP CARD (CM-17-01) ═══════════════════════════════════════════════════════════════════════════════
+  section("§R the relationship card — the recorded agreement and its location brokerage; \"not recorded\" in words; fail closed")
+  {
+    const ar = await tryLoad("lib/kernel/compliance/active-representation.ts")
+    const readRep = fn(ar, "readRepresentationStatus")
+    const LOC1 = u("4", 1), LOC2 = u("4", 2), A2 = u("e", 2), C4 = u("c", 4), C5 = u("c", 5), C6 = u("c", 6)
+    const seedRep = (): Record<string, Row[]> => ({
+      buyer_broker_agreements: [
+        { id: u("3", 1), brokerage_id: B1, buyer_contact_id: C1, agent_id: A1, status: "active", signed_at: "2026-10-01T15:00:00.000Z" },
+        { id: u("3", 2), brokerage_id: B1, buyer_contact_id: C4, agent_id: A1, status: "cancelled", signed_at: "2026-09-01T15:00:00.000Z" },
+        { id: u("3", 3), brokerage_id: B2, buyer_contact_id: C3, agent_id: A2, status: "active", signed_at: "2026-10-02T15:00:00.000Z" },
+        { id: u("3", 5), brokerage_id: B1, buyer_contact_id: C5, agent_id: A1, status: "active", signed_at: "2026-10-03T15:00:00.000Z" },
+      ],
+      listing_agreements: [
+        { id: u("2", 1), brokerage_id: B1, seller_contact_id: C2, agent_user_id: U_AGENT, listing_id: L1, esign_status: "fully_signed", fully_executed_at: "2026-11-02T15:00:00.000Z" },
+        { id: u("2", 4), brokerage_id: B1, seller_contact_id: C4, agent_user_id: U_AGENT, listing_id: null, esign_status: "sent", fully_executed_at: null },
+        { id: u("2", 5), brokerage_id: B1, seller_contact_id: C5, agent_user_id: U_AGENT, listing_id: null, esign_status: "fully_signed", fully_executed_at: "2026-11-03T15:00:00.000Z" },
+        { id: u("2", 6), brokerage_id: B1, seller_contact_id: C6, agent_user_id: U_AGENT2, listing_id: null, esign_status: "fully_signed", fully_executed_at: "2026-11-04T15:00:00.000Z" },
+      ],
+      agents: [
+        { id: A1, brokerage_id: B1, user_id: U_AGENT, location_id: LOC1 },
+        { id: A2, brokerage_id: B2, user_id: U_AGENT2, location_id: LOC2 },
+        { id: u("e", 3), brokerage_id: B1, user_id: U_AGENT2, location_id: null },
+      ],
+      locations: [
+        { id: LOC1, brokerage_id: B1, legal_name: "Harbourview Homes of Fairview LLC", dba: null, name: "Fairview", license_state: "NC", license_number: "C12345" },
+        { id: LOC2, brokerage_id: B2, legal_name: "Other Tenant Realty Inc", dba: null, name: "Elsewhere", license_state: "SC", license_number: "X9" },
+      ],
+    })
+    if (readRep) {
+      const db = memSupabase(seedRep())
+      const buyer = await readRep(db, { brokerageId: B1, contactId: C1 })
+      const seller = await readRep(db, { brokerageId: B1, contactId: C2, listingId: L1 })
+      const both = await readRep(db, { brokerageId: B1, contactId: C5 })
+      const none = await readRep(db, { brokerageId: B1, contactId: C4 })
+      const noOffice = await readRep(db, { brokerageId: B1, contactId: C6 })
+      const otherTenant = await readRep(db, { brokerageId: B1, contactId: C3 })
+      const crossAsk = await readRep(db, { brokerageId: B2, contactId: C1 })
+      check("§R POSITIVE (red at base) — a buyer with an active signed agreement: \"Represented buyer — signed agreement on file\", tied to the agent's LOCATION brokerage (legal name, state, license)",
+        buyer.kind === "recorded" && buyer.lines.length === 1 && buyer.lines[0].label === "Represented buyer — signed agreement on file" && buyer.lines[0].office?.name === "Harbourview Homes of Fairview LLC" && buyer.lines[0].office?.licenseState === "NC", buyer)
+      check("§R POSITIVE — a seller with a fully signed listing agreement for this deal's listing: the seller label and the same location (listing agent by users.id → agents.user_id)",
+        seller.kind === "recorded" && seller.lines[0]?.side === "seller" && seller.lines[0].label === "Represented seller — signed listing agreement on file" && seller.lines[0].office?.name === "Harbourview Homes of Fairview LLC", seller)
+      check("§R — a contact who is buyer AND seller shows both agreements (never a dual-agency label the record does not support)", both.kind === "recorded" && both.lines.map((l: any) => l.side).join(",") === "buyer,seller", both)
+      check("§R NEGATIVE — a cancelled buyer agreement and an unsigned listing agreement are NOT representation: \"Not recorded\" in words, never a guess",
+        none.kind === "not_recorded" && none.label === "Not recorded" && /No signed representation agreement is recorded/.test(none.detail), none)
+      check("§R — an agreement whose agent has no location says the office is not recorded (null), never borrows another office", noOffice.kind === "recorded" && noOffice.lines[0].office === null, noOffice)
+      check("§R NEGATIVE (tenant) — another tenant's agreement is never read under this tenant, and this tenant's agreement never under another (both \"not recorded\")",
+        otherTenant.kind === "not_recorded" && crossAsk.kind === "not_recorded" && buyer.kind === "recorded")
+      const refusing = (table: string) => ({ from: (t: string) => (t === table ? refusedQuery() : (db as any).from(t)) })
+      const r1 = await readRep(refusing("listing_agreements"), { brokerageId: B1, contactId: C1 })
+      const r2 = await readRep(refusing("locations"), { brokerageId: B1, contactId: C1 })
+      const r3 = await readRep(db, { brokerageId: null, contactId: C1 })
+      check("§R FAIL CLOSED — a refused agreement read, a refused location read, or no tenant is \"could not be read\" — never \"not recorded\", never a guessed office",
+        [r1, r2, r3].every((x: any) => x.kind === "unavailable" && /could not be read/i.test(x.detail)), [r1, r2, r3].map((x: any) => x.kind))
+      const cardMod = await tryLoad("app/portal/[contactId]/transaction/[transactionId]/loan-checklist-card.tsx")
+      const Card = fn(cardMod, "RelationshipCard")
+      if (Card) {
+        const h1 = html(React.createElement(Card, { relationship: both }))
+        const h2 = textOf(html(React.createElement(Card, { relationship: none })))
+        const h3 = textOf(html(React.createElement(Card, { relationship: undefined })))
+        const h4 = textOf(html(React.createElement(Card, { relationship: noOffice })))
+        check("§R RENDERED (red at base) — the card names each agreement and its location brokerage with its license, as a labelled region",
+          /Your relationship with the brokerage/.test(textOf(h1)) && /Represented buyer — signed agreement on file/.test(textOf(h1)) && /With Harbourview Homes of Fairview LLC \(licensed in NC, license C12345\)/.test(textOf(h1)) && /aria-labelledby="relationship-card-title"/.test(h1), textOf(h1).slice(0, 300))
+        check("§R RENDERED — none recorded reads \"Not recorded\"; an absent answer reads \"could not be read\"; a missing office reads \"Office: not recorded\"",
+          /Not recorded/.test(h2) && /Could not be read/.test(h3) && /Office: not recorded/.test(h4))
+        writeArtifact("relationship-card.html", h1 + html(React.createElement(Card, { relationship: none })) + html(React.createElement(Card, { relationship: undefined })))
+      } else check("§R RENDERED (red at base) — RelationshipCard exists", false)
+    } else check("§R (red at base) — readRepresentationStatus exists beside the gate", false)
+    const loader = code("lib/application/transactions.ts")
+    const lcd = /export async function loadClientDashboard[\s\S]*?\n}\n/.exec(loader)?.[0] ?? ""
+    check("§R WIRING (red at base) — loadClientDashboard proves the session IS the contact (contacts.user_id = auth user, on the caller's client) BEFORE the service client, and returns `relationship` (stripped source)",
+      /readRepresentationStatus\(/.test(lcd) && /\.eq\("user_id",\s*uid\)[\s\S]*?if \(provenContact\)[\s\S]*?createServiceClient\(\)/.test(src("lib/application/transactions.ts")) && /\brelationship,/.test(lcd))
+    check("§R FAIL CLOSED (stripped source) — a viewer not proven to be the contact reads on its own RLS client, where \"nothing found\" is shown as \"could not be read\"",
+      /seen\.kind === "not_recorded" \? unavailable : seen/.test(src("lib/application/transactions.ts")))
+    check("§R WIRING (red at base) — the consumer deal view renders the card from the loader's answer", /<RelationshipCard relationship=\{data\.relationship\}/.test(src("app/portal/[contactId]/transaction/[transactionId]/page.tsx")))
+  }
+
+  // ═══ §T — G159-18: THE TOPIC POOL FEEDER, ON THE REAL FUNCTION ═══════════════════════════════════════════════════════════
+  section("§T G159-18 — repeated questions → ONE topic in the pool (real considerCustomerQuestion, real intake)")
+  {
+    const wq = await tryLoad("lib/customer-intelligence/website-question-topics.ts")
+    const consider = fn(wq, "considerCustomerQuestion")
+    if (consider) {
+      const db = memSupabase({ chat_sessions: [], chat_messages: [], content_topic_bank: [], tasks: [] })
+      const T = db.tables as Record<string, Row[]>
+      const joinReader = (_d: unknown, a: { brokerageId: string; since: string }) => {
+        const sess = new Map(T.chat_sessions.filter((x) => x.brokerage_id === a.brokerageId && ["website_widget", "portal_widget"].includes(x.session_type)).map((x) => [x.id, x]))
+        return Promise.resolve({ rows: T.chat_messages.filter((m) => m.role === "user" && sess.has(m.session_id) && (m.created_at ?? "") >= a.since).map((m) => { const x = sess.get(m.session_id)!; return { askerKey: x.contact_id ? `c:${x.contact_id}` : `s:${x.id}`, content: m.content, createdAt: m.created_at, channel: x.session_type === "portal_widget" ? "portal" as const : "website" as const } }) })
+      }
+      let n = 0
+      const ask = (b: string, contact: string, text: string) => { n++; T.chat_sessions.push({ id: `s-${n}`, brokerage_id: b, contact_id: contact, session_type: "portal_widget", created_at: iso(-n) }); T.chat_messages.push({ id: `m-${n}`, session_id: `s-${n}`, role: "user", content: text, created_at: iso(-n) }) }
+      const Q = "How much earnest money is typical?"
+      const before = JSON.stringify(Object.fromEntries(Object.entries(T).map(([k, v]) => [k, (v as Row[]).length])))
+      ask(B1, C1, Q); ask(B1, C1, Q); ask(B1, C1, "how much earnest money do buyers usually put down?")
+      const one = await quiet(() => consider(db, { brokerageId: B1, text: Q, now: NOW }, { readQuestions: joinReader }))
+      check("§T NEGATIVE — ONE contact asking three times is one asker: below the floor, nothing in the pool", one.status === "below_floor" && one.askers === 1 && T.content_topic_bank.length === 0, one)
+      ask(B2, C2, Q); ask(B2, u("c", 7), Q); ask(B2, u("c", 8), Q)
+      ask(B1, C2, Q)
+      const two = await quiet(() => consider(db, { brokerageId: B1, text: Q, now: NOW }, { readQuestions: joinReader }))
+      check("§T NEGATIVE (tenant) — three askers in ANOTHER tenant never lift this one (still 2 here), and that tenant's pool stays empty too", two.status === "below_floor" && two.askers === 2 && T.content_topic_bank.length === 0, two)
+      ask(B1, C3, Q)
+      const three = await quiet(() => consider(db, { brokerageId: B1, text: Q, now: NOW }, { readQuestions: joinReader }))
+      const bank = T.content_topic_bank
+      check("§T POSITIVE — three DISTINCT contacts of ONE tenant → ONE topic proposed to this tenant's pool through the real intake", three.status === "submitted" && three.askers === 3 && bank.length === 1 && bank[0].brokerage_id === B1, { three, bank: bank.length })
+      const replay = await quiet(() => consider(db, { brokerageId: B1, text: Q, now: NOW }, { readQuestions: joinReader }))
+      const replay2 = await quiet(() => consider(db, { brokerageId: B1, text: Q, now: NOW }, { readQuestions: joinReader }))
+      check("§T IDEMPOTENT — replaying the same evaluation twice merges into the SAME topic (still one row)", replay.status === "submitted" && replay2.status === "submitted" && T.content_topic_bank.length === 1, { replay, rows: T.content_topic_bank.length })
+      const after = Object.fromEntries(Object.entries(T).map(([k, v]) => [k, (v as Row[]).length]))
+      const grown = Object.keys(after).filter((k) => (after[k] ?? 0) > (JSON.parse(before)[k] ?? 0) && !["chat_sessions", "chat_messages"].includes(k))
+      check("§T NOTHING PUBLISHED — the topic waits as `fresh` in the pool; the only tables written are the pool and its source record (no content, no post, no send)",
+        bank[0]?.status === "fresh" && grown.length >= 1 && grown.every((k) => k === "content_topic_bank" || k === "content_topic_sources"), { status: bank[0]?.status, grown })
+      const IDENT = new RegExp(`${C1}|${C2}|${C3}|"s-\\d+"|"m-\\d+"|usually put down`)
+      check("§T POSITIVE CONTROL — the identity finder sees a contact id, a session id and the asked words", IDENT.test(`{"c":"${C2}"}`) && IDENT.test('{"session":"s-4"}') && IDENT.test("do buyers usually put down"))
+      check("§T — the proposal (pool row and its source record) carries no asker identity or words (no contact id, no session id, not the asked sentence)",
+        !IDENT.test(JSON.stringify([bank[0] ?? {}, T.content_topic_sources ?? []])), JSON.stringify([bank[0] ?? {}, T.content_topic_sources ?? []]).slice(0, 600))
+    } else check("§T — considerCustomerQuestion loads", false)
+  }
+
+  // ═══ §L — COPY-AUDIT rows in this lane's files ═══════════════════════════════════════════════════════════════════════════
+  section("§L COPY-AUDIT — stored keys shown as words (plainLabel), in this lane's files")
+  {
+    const ut = await tryLoad("lib/utils.ts")
+    const pl = fn(ut, "plainLabel")
+    check("§L (red at base) — the one label map writes stored keys as English: in_progress, UNDER_CONTRACT, buyer_attorney, pest_control, hoa_review, an unknown key; written words pass through; empty is empty",
+      !!pl && pl("in_progress") === "In progress" && pl("UNDER_CONTRACT") === "Under contract" && pl("buyer_attorney") === "Buyer's attorney" && pl("pest_control") === "Pest control" && pl("hoa_review") === "HOA review" && pl("final_walk_through") === "Final walk through" && pl("Final walkthrough") === "Final walkthrough" && pl(null) === "",
+      pl ? ["in_progress", "UNDER_CONTRACT", "buyer_attorney", "pest_control", "hoa_review"].map((x) => pl(x)) : null)
+    const rows: Array<[string, RegExp, RegExp]> = [
+      ["app/portal/[contactId]/buyer-home.tsx", /plainLabel\(m\.milestone_name\)/, /\{m\.milestone_name\?\.replace\(/],
+      ["app/portal/[contactId]/buyer-home.tsx", /plainLabel\(offer\.status\)/, />\{offer\.status\}</],
+      ["app/portal/[contactId]/seller-home.tsx", /plainLabel\(m\.milestone_name\)/, /\{m\.milestone_name\?\.replace\(/],
+      ["app/portal/[contactId]/seller-home.tsx", /plainLabel\(va\.status\)/, />\{va\.status\}</],
+      ["app/portal/[contactId]/lifetime-home.tsx", /plainLabel\(v\.category\)/, /^\s*\{v\.category\}\s*$/m],
+      ["app/portal/[contactId]/transaction/[transactionId]/page.tsx", /plainLabel\(item\.category\)/, />\{item\.category\}</],
+      ["app/portal/[contactId]/transaction/[transactionId]/page.tsx", /plainLabel\(member\.role\)/, />\{member\.role\}</],
+      ["app/components/compliance/transaction-compliance-tab.tsx", /plainLabel\(v\.severity\)/, /\[\{v\.severity\}\]/],
+      ["app/components/compliance/transaction-compliance-tab.tsx", /plainLabel\(log\.transaction\?\.stage\)/, /stage\?\.replace\(\/_\/g/],
+    ]
+    check("§L POSITIVE CONTROL — the raw-key finder sees the audited shape in a specimen", rows[1][2].test('<Badge>{offer.status}</Badge>') && rows[8][2].test('log.transaction?.stage?.replace(/_/g, " ")'))
+    const bad = rows.filter(([f, good, raw]) => !good.test(src(f)) || raw.test(src(f)))
+    check("§L (red at base) — all nine COPY-AUDIT rows in this lane's files print through plainLabel, with no raw key and no underscore trick left (stripped source)", bad.length === 0, bad.map(([f, g]) => `${f} ${g}`))
+  }
+
   // ═══ §F — WIRING ══════════════════════════════════════════════════════════════════════════════════════════════════════════
   section("§F wiring — the buyer pack's button, the seller's private link on the agent screen")
   const actions = src("app/actions/artifact-pdf-actions.ts")
@@ -438,7 +722,10 @@ async function main() {
   console.log("  · §B renders the REAL plan page server-side with react-dom/server over an in-memory tenant and a stubbed session; Next.js, cookies and the real auth server are NOT RUN.")
   console.log("  · §D's provider is a counted SIMULATED fixture; the dormant (production) provider path is driven too. No paid print was ordered.")
   console.log("  · §E drives the wave-155F answer door (the survivor); the model draft and the knowledge rows are fixtures. A chat surface's own prompt is not run.")
-  console.log("  · Video: lane 159V's report was not present, so the plan page keeps the existing resolver-verified clip link (evaluateRenderReadiness); a probed rendition is 159V's.")
+  console.log("  · §V: the stored files are SIMULATED (byte-built MP4 containers served with Range semantics by a stubbed fetch); the real 159V probe reads them. No storage, no network.")
+  console.log("  · §W renders the compliance tab with its server actions stubbed to throw: a click is not simulated; the panel is proven handler-free by its stripped source.")
+  console.log("  · §R drives the reader over an in-memory tenant; the RLS policies that make the gate necessary were read live (names and quals, no rows). loadClientDashboard itself is judged by stripped source.")
+  console.log("  · §T uses the join seam of scripts/portal-answer-guard.ts (chat_messages ⋈ chat_sessions in memory); the intake and the repair hold are the real defaults.")
   console.log("  · The persona guide's words are judged by the steering finder (a fixed word list with a positive control), not by counsel.")
   console.log(`\n${passed} passed, ${failed} failed`)
   if (failed) { console.log(fails.map((f) => `  - ${f}`).join("\n")); console.log("WAVE159_K3_FAIL"); process.exit(1) }

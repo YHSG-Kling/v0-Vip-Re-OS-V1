@@ -42,6 +42,8 @@ import {
   ThumbsDown,
   ThumbsUp,
 } from "lucide-react"
+// WAVE 159 (159K3, COPY-AUDIT.tsv): stored keys are shown through the one label map, never as written.
+import { plainLabel } from "@/lib/utils"
 
 // ─── SELLER STAGE MEANING ─────────────────────────────────────────────────────
 
@@ -344,7 +346,7 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
             {milestones.filter((m: any) => m.status === 'pending').slice(0, 3).map((m: any) => (
               <div key={m.id} className="flex items-center gap-2 text-sm py-1">
                 <div className="h-1.5 w-1.5 rounded-full bg-emerald-500 shrink-0" />
-                <span className="text-foreground">{m.milestone_name?.replace(/_/g, ' ')}</span>
+                <span className="text-foreground">{plainLabel(m.milestone_name)}</span>
               </div>
             ))}
             <div className="mt-3">
@@ -594,7 +596,7 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
                       <p className="font-medium text-sm truncate">{va.vendor?.business_name || "Vendor"}</p>
                       <p className="text-xs text-muted-foreground">{va.vendor?.vendor_type || va.assignment_type}</p>
                     </div>
-                    <Badge variant="secondary">{va.status}</Badge>
+                    <Badge variant="secondary">{plainLabel(va.status)}</Badge>
                   </div>
                 ))}
               </div>
