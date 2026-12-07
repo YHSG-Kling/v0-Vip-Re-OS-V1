@@ -586,7 +586,16 @@ async function subscriberLegalSet(ctx: { agreement: any; registry: any; files: s
     need(changedText) === "platform_terms" && need(changedLabel) === "cookie_notice", { text: need(changedText), label: need(changedLabel) })
   check("K10 the organization's documents (subscription agreement, addendum) are never re-prompted to each user — their signatory re-signs on Billing",
     !agreement.documentsNeedingAcknowledgment(draftState, new Map()).some((d: any) => d.key === "subscription_agreement" || d.key === "data_processing_addendum"))
-  const gate = (state: any, rec: Map<string, string | null>) => agreement.decideSubscriberLegalGate({ state, receipts: rec, tier: "team" })
+  // K10b — re-prompt only on a MATERIAL change: an existing account that was never shown a draft is not asked for it (nothing
+  // changed for that person, and a draft binds no one), but an APPROVED version coming into force is asked of everyone.
+  const neverShown = agreement.documentsNeedingAcknowledgment(draftState, new Map([["2026-07-01", null]])).map((d: any) => d.key)
+  const personalKeys = docs.filter((d) => draftState.documents.find((x: any) => x.key === d.key)?.personal).map((d) => d.key)
+  check("K10b a draft the person never acknowledged is not put to an existing account (the older terms row alone triggers nothing)", neverShown.length === 0 && personalKeys.length > 0, neverShown)
+  const boundPersonal = (() => { const b = docs.map((d) => { const s = { ...d, text: bare(d.text), approvalContractType: "subscription_agreement" }; s.sha256 = contentHash(s.text); return s }); return agreement.legalDocumentState(b, b.map((d) => approved(d)), false) })()
+  const askedBound = agreement.documentsNeedingAcknowledgment(boundPersonal, new Map()).map((d: any) => d.key)
+  check("K10b POSITIVE CONTROL once a version is approved, a person with no receipt for it IS asked — every personal document, never the organization's",
+    askedBound.length === personalKeys.length && personalKeys.every((k) => askedBound.includes(k)) && !askedBound.includes("subscription_agreement"), { askedBound, personalKeys })
+  const gate =(state: any, rec: Map<string, string | null>) => agreement.decideSubscriberLegalGate({ state, receipts: rec, tier: "team" })
   const bound = docs.map((d) => { const s = { ...d, text: bare(d.text), approvalContractType: "subscription_agreement" }; s.sha256 = contentHash(s.text); return s })
   const boundState = agreement.legalDocumentState(bound, bound.map((d) => approved(d)), true)
   const boundRows = agreement.legalReceiptRows(boundState, { ...full(), documentVersions: Object.fromEntries(bound.map((d) => [d.key, d.versionLabel])) }, { email: "e", ip_address: null, user_agent: null }) as any[]
@@ -600,6 +609,15 @@ async function subscriberLegalSet(ctx: { agreement: any; registry: any; files: s
   check("K12 the responsible business is named per site: the platform's own site → VIPAgents.ai (no processor); a brokerage's site → the brokerage, VIPAgents.ai only its processor; never a guessed name",
     pl.controller === "VIPAgents.ai" && pl.processor === null && pl.noticeKey === "platform_privacy_notice" && tn.controller === "Harbor Realty (fake)" && tn.processor === "VIPAgents.ai" && tn.noticeKey === "consumer_privacy_notice"
     && tu.controller === "The brokerage that runs this site" && !/VIPAgents\.ai is responsible/.test(tn.sentence) && /Harbor Realty \(fake\) is responsible/.test(tn.sentence))
+  // K12b ONE DECISION — the legal page and every form's short controller line (lane 159E1, consent-component) name the SAME
+  // controller for the same site name: the platform's name and its spelling come from the consent kernel, not a second literal.
+  const kernel = await load("lib/kernel/compliance/consent-component.ts")
+  const agree = (name: string) => (rpc({ kind: "tenant", brokerageName: name }).noticeKey === "platform_privacy_notice") === (kernel.controllerStatementKey(name) === "controller_statement_platform")
+  const sample = [kernel.PLATFORM_CONTROLLER_NAME, "VIP Agents", "vipagents.ai", "Harbor Realty (fake)", "VIP Agents Realty Group (fake)"]
+  check("K12b the legal page and every form's controller line agree for every site name (one decision: the consent kernel's), and the platform is named by the kernel's own spelling",
+    typeof kernel.controllerStatementKey === "function" && sample.every(agree) && pl.controller === kernel.PLATFORM_CONTROLLER_NAME
+    && /PLATFORM_CONTROLLER_NAME/.test(stripComments(raw("lib/legal/subscription-agreement.ts"))) && !/"VIPAgents\.ai"/.test(stripComments(raw("lib/legal/subscription-agreement.ts"))), sample.filter((n) => !agree(n)))
+  check("K12b POSITIVE CONTROL a resolver that decides by its own rule is caught disagreeing", !((n: string) => ((n === "VIP Agents" ? false : /vip/i.test(n)) === (kernel.controllerStatementKey(n) === "controller_statement_platform")))("VIP Agents"))
   const dpa = agreement.dataProcessingAddendumRequired
   check("K13 the data processing addendum is required for every business plan and for an unknown plan", ["solo_agent", "team", "brokerage", "multi_location", null].every((t) => dpa(t)) && !dpa("consumer"))
 

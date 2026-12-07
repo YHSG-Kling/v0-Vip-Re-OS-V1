@@ -63,12 +63,13 @@ export default async function LegalNoticePage({ searchParams }: { searchParams?:
   const allBinding = docs.length > 0 && docs.every((d) => d.binding)
   const responsibility = (key: string): string[] => {
     if (!legal) return []
-    const platform = legal.resolvePrivacyController({ kind: "platform" }).sentence
+    const platform = legal.resolvePrivacyController({ kind: "platform" })
     const tenant = legal.resolvePrivacyController({ kind: "tenant", brokerageName: null }).sentence
     if (key === "consumer_privacy_notice") return [tenant, "This is the notice a brokerage publishes on its own website; there, the brokerage is named."]
-    if (key === "data_processing_addendum") return [tenant, "For your own subscriber account, VIPAgents.ai is responsible for the information it keeps about you."]
-    return [platform]
+    if (key === "data_processing_addendum") return [tenant, `For your own subscriber account, ${platform.controller} is responsible for the information it keeps about you.`]
+    return [platform.sentence]
   }
+  const company = legal ? legal.resolvePrivacyController({ kind: "platform" }).controller : null
 
   return (
     <main className="min-h-screen bg-slate-50">
@@ -87,7 +88,7 @@ export default async function LegalNoticePage({ searchParams }: { searchParams?:
                 <div className="rounded-md border border-slate-200 bg-white p-4 text-sm space-y-1">
                   <p className="font-semibold">Who is responsible</p>
                   {responsibility(selected.key).map((s) => <p key={s}>{s}</p>)}
-                  <p className="text-slate-600">VIPAgents.ai is the company that provides the software. The product is offered under the name {name}.</p>
+                  <p className="text-slate-600">{company} is the company that provides the software. The product is offered under the name {name}.</p>
                 </div>
                 <article className="space-y-3 leading-relaxed [&_h3]:text-lg [&_h3]:font-semibold [&_h3]:mt-6 [&_ul]:list-disc [&_ul]:pl-6 [&_ol]:list-decimal [&_ol]:pl-6 [&_li]:mt-1 [&_blockquote]:border-l-4 [&_blockquote]:pl-3 [&_blockquote]:text-slate-600">
                   <ReactMarkdown>{readableBlanks(selected.text)}</ReactMarkdown>

@@ -39,6 +39,7 @@
 import { createHash } from "node:crypto"
 import { resolveTenantAdmin, resolveBrokerageFinanceAdmin } from "@/lib/auth/resolve-user-role"
 import { resolveViewerHierarchy } from "@/lib/kernel/resolve-user-office"
+import { PLATFORM_CONTROLLER_NAME, controllerStatementKey } from "@/lib/kernel/compliance/consent-component"
 
 type Client = any // eslint-disable-line @typescript-eslint/no-explicit-any -- the authed or service supabase client the caller holds
 
@@ -716,11 +717,20 @@ export function legalReceiptRows(state: LegalStateOk, s: ClickwrapSubmission, ct
     .map((d) => ({ email: ctx.email, tos_version: legalReceiptVersionKey(d), content_sha256: d.sha256, ip_address: ctx.ip_address, user_agent: ctx.user_agent }))
 }
 
-/** PURE — THE RE-PROMPT. The person's own documents (personal) whose current version label and fingerprint they hold no receipt
- *  for. In production only binding versions are ever asked for; elsewhere the drafts are, labeled. `receipts` maps
- *  each receipt key (legalReceiptVersionKey) to the stored fingerprint. */
+/** PURE — THE RE-PROMPT, asked only when something MATERIAL changed for this person. A personal document is asked for when the
+ *  person holds no receipt for its current version label and fingerprint AND either
+ *    - that version is BINDING (an approved version came into force — the person must accept it, whether or not they ever saw an
+ *      earlier one), or
+ *    - the person acknowledged an EARLIER version or text of the same document (a changed draft is put to them again, labeled).
+ *  A draft the person was never shown is NOT put to every existing account: nothing changed for them, and a draft binds no one.
+ *  In production only binding versions are ever asked for. `receipts` maps each receipt key the person holds
+ *  (legalReceiptVersionKey — current AND earlier ones, see readLegalReceipts) to the stored fingerprint. */
 export function documentsNeedingAcknowledgment(state: LegalStateOk, receipts: ReadonlyMap<string, string | null>): LegalDocumentStatus[] {
-  return state.documents.filter((d) => d.personal && (!state.bindingRequired || d.binding)).filter((d) => receipts.get(legalReceiptVersionKey(d)) !== d.sha256)
+  const acknowledgedBefore = new Set([...receipts.keys()].map((k) => parseLegalReceiptVersionKey(k)?.key).filter((k): k is string => !!k))
+  return state.documents
+    .filter((d) => d.personal && (!state.bindingRequired || d.binding))
+    .filter((d) => receipts.get(legalReceiptVersionKey(d)) !== d.sha256)
+    .filter((d) => d.binding || acknowledgedBefore.has(d.key))
 }
 
 /** PURE — THE PRODUCTION GATE before an account is created. Where a binding version is required it refuses while any required
@@ -738,30 +748,40 @@ export function decideSubscriberLegalGate(input: { state: LegalDocumentState; re
   return { proceed: true, binding: true, missing: [] }
 }
 
-/** Read the signer's document receipts (receipt key → fingerprint) for the given documents. A refused read is an empty map
- *  (no receipt — the safe direction: a gate then finds them missing, a banner asks again). */
+/** Read the signer's document receipts (receipt key → fingerprint) for the given documents — the CURRENT versions' receipts and
+ *  any EARLIER version's of the same documents (the re-prompt needs to know a person acknowledged one before). The older bare-
+ *  version terms rows are not document receipts and are left out. A refused read is an empty map (no receipt — the safe
+ *  direction: a gate then finds them missing; a binding version is asked for again). */
 export async function readLegalReceipts(svc: Client, email: string, documents: ReadonlyArray<Pick<PlatformLegalDocument, "key" | "versionLabel" | "sha256">>): Promise<Map<string, string | null>> {
-  const keys = documents.map(legalReceiptVersionKey)
+  const wanted = new Set(documents.map((d) => d.key))
   const out = new Map<string, string | null>()
-  if (!keys.length) return out
+  if (!wanted.size) return out
   try {
-    const { data, error } = await svc.from("platform_tos_acceptances").select("tos_version, content_sha256").eq("email", email.trim().toLowerCase()).in("tos_version", keys)
+    const { data, error } = await svc.from("platform_tos_acceptances").select("tos_version, content_sha256").eq("email", email.trim().toLowerCase()).ilike("tos_version", "%@%").limit(1000)
     if (error) return out
-    for (const r of (data ?? []) as Array<{ tos_version: string; content_sha256: string | null }>) out.set(r.tos_version, typeof r.content_sha256 === "string" ? r.content_sha256 : null)
+    for (const r of (data ?? []) as Array<{ tos_version: string; content_sha256: string | null }>) {
+      const parsed = parseLegalReceiptVersionKey(r.tos_version)
+      if (parsed && wanted.has(parsed.key)) out.set(r.tos_version, typeof r.content_sha256 === "string" ? r.content_sha256 : null)
+    }
   } catch { /* the empty map is the answer */ }
   return out
 }
 
 export type PrivacySite = { kind: "platform" } | { kind: "tenant"; brokerageName: string | null }
-/** PURE — WHO IS RESPONSIBLE on a site. The platform's own site: VIPAgents.ai is the controller. A brokerage's site: the
- *  brokerage is the controller and VIPAgents.ai only its processor. Never the other way round, never a guessed name. */
+/** PURE — WHO IS RESPONSIBLE on a site. The platform's own site: the platform is the controller. A brokerage's site: the
+ *  brokerage is the controller and the platform only its processor. Never the other way round, never a guessed name.
+ *  ONE decision, ONE spelling: the platform's name is the consent kernel's PLATFORM_CONTROLLER_NAME and "is this name the
+ *  platform's own" is its controllerStatementKey (lib/kernel/compliance/consent-component.ts, lane 159E1's short form lines), so
+ *  the legal page and every form name the same controller for the same site. A "tenant" site whose name IS the platform's
+ *  resolves as the platform, exactly as the form line does. */
 export function resolvePrivacyController(site: PrivacySite): { controller: string; processor: string | null; noticeKey: "platform_privacy_notice" | "consumer_privacy_notice"; sentence: string } {
-  if (site.kind === "platform") {
-    return { controller: "VIPAgents.ai", processor: null, noticeKey: "platform_privacy_notice", sentence: "VIPAgents.ai is responsible for the personal information collected on this site and in your account." }
+  const platform = PLATFORM_CONTROLLER_NAME
+  const named = site.kind === "tenant" ? site.brokerageName?.trim() || null : null
+  if (site.kind === "platform" || (named !== null && controllerStatementKey(named) === "controller_statement_platform")) {
+    return { controller: platform, processor: null, noticeKey: "platform_privacy_notice", sentence: `${platform} is responsible for the personal information collected on this site and in your account.` }
   }
-  const named = site.brokerageName?.trim() || null
   return {
-    controller: named ?? "The brokerage that runs this site", processor: "VIPAgents.ai", noticeKey: "consumer_privacy_notice",
-    sentence: `${named ?? "The brokerage that runs this site"} is responsible for the personal information collected on this site. VIPAgents.ai provides the software and processes that information only on ${named ?? "the brokerage"}'s instructions.`,
+    controller: named ?? "The brokerage that runs this site", processor: platform, noticeKey: "consumer_privacy_notice",
+    sentence: `${named ?? "The brokerage that runs this site"} is responsible for the personal information collected on this site. ${platform} provides the software and processes that information only on ${named ?? "the brokerage"}'s instructions.`,
   }
 }
