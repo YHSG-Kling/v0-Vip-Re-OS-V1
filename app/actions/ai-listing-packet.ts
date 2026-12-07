@@ -8,7 +8,7 @@ import { revalidatePath } from "next/cache"
 import { isValidUUID } from "@/lib/validations"
 import { handleError } from "@/lib/errors"
 import { mintMarketingQr } from "@/lib/marketing/marketing-qr"
-import { requireCaller } from "@/lib/auth/require-caller"
+import { requireCaller, requireStaffCaller } from "@/lib/auth/require-caller"
 
 // Stage values that indicate the listing is live on MLS and eligible for packet generation
 const MLS_LIVE_STAGES = ["live", "mls_active", "active", "mls_live", "for_sale", "MLS_ACTIVE"]
@@ -57,6 +57,8 @@ interface PacketDocument {
 
 export async function generateListingPacket(config: ListingPacketConfig) {
   // Auth gate — paid AI inference + seller PII access
+  // wave 159 (159F6): NOT on the staff-seat floor — autoGeneratePacketOnLive reaches this from an outside surface
+  // (lender portal → internal-ai-assistant → /api/internal/ai-chat → listing-lifecycle), so the closure cannot clear it.
   const auth = await requireCaller()
   if (!auth.ok) return { success: false, error: auth.error }
 
@@ -759,7 +761,7 @@ export async function aiPacketQualityCheck(packetId: string) {
   }
 
   // Auth gate — burns paid AI inference
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) return { success: false, error: auth.error }
   const { resultFamily } = await import("@/lib/kernel/action-ledger")
   return resultFamily(await ledgered(auth, { action: "listing.packet.quality_check", subject: { type: "listing_packet_job", id: packetId }, riskClass: "LOW_RISK_WRITE" }, async () => {
@@ -850,7 +852,7 @@ export async function regeneratePacketDocument(params: {
   }
 
   // Auth gate — paid AI inference
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) return { success: false, error: auth.error }
 
   const supabase = await createClient()

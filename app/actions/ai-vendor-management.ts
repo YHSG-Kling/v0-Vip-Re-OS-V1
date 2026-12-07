@@ -17,7 +17,7 @@ import { getAgentContext } from "@/lib/identity/get-agent-context"
 async function requireVendorCaller(): Promise<
   { ok: true; userId: string; brokerageId: string } | { ok: false; error: string }
 > {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated) return { ok: false, error: "Unauthorized" }
   if (!ctx.brokerageId) return { ok: false, error: "No brokerage on this account" }
   return { ok: true, userId: ctx.userId, brokerageId: ctx.brokerageId }
@@ -89,6 +89,7 @@ import { handleError } from "@/lib/errors"
 import { modelAuthoredToVendorVerdict } from "@/lib/vendors/appraiser-independence"
 import { benchCategoryFilter, type VendorCategory } from "@/lib/kernel/vendor-categories"
 import { z } from "zod"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 // Wave 98 (98C): every model call in this file is BOOKED to the SESSION tenant (lib/ai/generate.ts::bookedGenerateObject).
 const generateObject = bookedGenerateObject("ai_vendor_management")

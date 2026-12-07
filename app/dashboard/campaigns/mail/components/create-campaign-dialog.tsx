@@ -33,6 +33,7 @@ import {
   createDirectMailCampaign,
 } from "@/app/actions/ai-direct-mail"
 import { MailPiecePreview, type DirectMailPieceType } from "./mail-piece-preview"
+import { mailReturnPreview, type OwnMailRecord } from "@/lib/direct-mail/return-preview"
 
 import { createClient } from "@/lib/supabase/client"
 
@@ -40,6 +41,8 @@ interface CreateCampaignDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   onCreated: () => void
+  /** The agent's own recorded mailing results, read on the server from the session (null = none on record). */
+  ownMailRecord?: OwnMailRecord | null
 }
 
 const TEMPLATE_TYPE_OPTIONS = [
@@ -75,31 +78,12 @@ export type AudienceSegment =
   | "geographic_farm"
   | "new_movers"
 
-// Average commission assumptions for ROI calculation
-const AVG_COMMISSION_BY_SEGMENT: Record<AudienceSegment, number> = {
-  homeowners: 15000,
-  renters: 10000,
-  fsbo: 18000,
-  expired: 16000,
-  divorce_probate: 14000,
-  investors: 12000,
-  lifetime_customers: 15000,
-  geographic_farm: 13000,
-  new_movers: 10000,
-}
-
-// Estimated response rates per segment
-const EST_RESPONSE_RATE_BY_SEGMENT: Record<AudienceSegment, number> = {
-  homeowners: 0.012,
-  renters: 0.008,
-  fsbo: 0.025,
-  expired: 0.022,
-  divorce_probate: 0.018,
-  investors: 0.015,
-  lifetime_customers: 0.035,
-  geographic_farm: 0.01,
-  new_movers: 0.014,
-}
+// TOMBSTONE (wave 159, lane 159C follow-up 4 — owner ruling: a figure nobody entered is no figure). Two per-audience
+// tables lived here — "average commission assumptions" ($10,000–$18,000, falling back to $12,000) and "estimated
+// response rates" (0.8 %–3.5 %) — and the preview multiplied them into a projected revenue and an ROI, counting every
+// response as one closed commission. Survivor: lib/direct-mail/return-preview.ts mailReturnPreview — cost from what
+// the agent entered here, responses from the agent's OWN recorded response rate (loadOwnMailRecord, read on the server
+// from the session) or none, and the return in words (nothing records which responses became closed deals).
 
 // TOMBSTONE (§1 orphan doctrine, wave 58 carried item, 2026-09-11):
 // sanitizeCssColor used to live here — never called, since this dialog has
@@ -113,6 +97,7 @@ export function CreateCampaignDialog({
   open,
   onOpenChange,
   onCreated,
+  ownMailRecord = null,
 }: CreateCampaignDialogProps) {
   const [creating, setCreating] = useState(false)
   const [agentId, setAgentId] = useState("")
@@ -361,13 +346,9 @@ export function CreateCampaignDialog({
     }
   }
 
-  // ── Static ROI calculation ─────────────────────────────────────────────────
+  // ── Return preview: entered cost, the agent's OWN recorded response rate, and the return in words ─────────────
   const totalCost = formData.quantity * formData.perPieceCost
-  const responseRate = EST_RESPONSE_RATE_BY_SEGMENT[formData.audienceSegment] ?? 0.01
-  const avgCommission = AVG_COMMISSION_BY_SEGMENT[formData.audienceSegment] ?? 12000
-  const estimatedResponses = Math.round(formData.quantity * responseRate)
-  const projectedRevenue = estimatedResponses * avgCommission
-  const staticROI = totalCost > 0 ? ((projectedRevenue - totalCost) / totalCost) * 100 : 0
+  const preview = mailReturnPreview({ quantity: formData.quantity, perPieceCost: formData.perPieceCost }, ownMailRecord)
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -777,30 +758,22 @@ export function CreateCampaignDialog({
                 </div>
               ) : (
                 <div className="rounded-lg border bg-muted/50 p-3 space-y-1">
-                  <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Estimated ROI</p>
-                  <div className="grid grid-cols-3 gap-3 text-center mt-1">
+                  <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Estimated return</p>
+                  <div className="grid grid-cols-2 gap-3 text-center mt-1">
                     <div>
                       <p className="text-base font-bold text-primary">
-                        {(responseRate * 100).toFixed(1)}%
+                        {preview.responseRate != null ? `${(preview.responseRate * 100).toFixed(1)}%` : "Not estimated"}
                       </p>
-                      <p className="text-xs text-muted-foreground">Est. Response</p>
+                      <p className="text-xs text-muted-foreground">Your response rate</p>
                     </div>
                     <div>
-                      <p className="text-base font-bold">{estimatedResponses}</p>
-                      <p className="text-xs text-muted-foreground">Est. Responses</p>
-                    </div>
-                    <div>
-                      <p className={`text-base font-bold ${staticROI >= 0 ? "text-green-700" : "text-destructive"}`}>
-                        {staticROI > 0 ? "+" : ""}{staticROI.toFixed(0)}%
-                      </p>
-                      <p className="text-xs text-muted-foreground">Est. ROI</p>
+                      <p className="text-base font-bold">{preview.responses != null ? preview.responses.toLocaleString() : "Not estimated"}</p>
+                      <p className="text-xs text-muted-foreground">Responses</p>
                     </div>
                   </div>
+                  <p className="text-xs text-muted-foreground text-center">{preview.responseWords}</p>
                   <p className="text-xs text-muted-foreground text-center">
-                    ${totalCost.toFixed(2)} cost — ${projectedRevenue.toLocaleString()} projected revenue
-                  </p>
-                  <p className="text-[10px] text-muted-foreground text-center">
-                    Based on industry benchmarks · Click AI Predict ROI for detailed analysis
+                    {preview.costDollars != null ? `$${preview.costDollars.toFixed(2)} cost — ` : ""}{preview.returnWords}
                   </p>
                 </div>
               )}

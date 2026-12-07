@@ -15,6 +15,7 @@ import { embedAndStore } from '@/lib/intelligence/kb-search'
 import { isPlatformStaffIdentity } from '@/lib/auth/resolve-user-role'
 import { isStorableHelpTopicCategory, HELP_TOPIC_CATEGORIES } from '@/lib/knowledge/help-topic-categories'
 import { revalidatePath } from 'next/cache'
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 // ============================================================================
 // Shared helpers for the admin CRUD below
@@ -88,7 +89,9 @@ export async function searchKnowledge(
     sources?: ('help_topics' | 'articles')[]
   } = {}
 ) {
-  const { brokerageId } = await getAgentContext()
+  const { brokerageId } = await getStaffAgentContext()
+  // wave 159 (159F6): a brokerage staff search — a refused or signed-out seat gets no results and spends no embedding
+  if (!brokerageId) return []
 
   const results = await ragSearch(query, {
     brokerageId: brokerageId ?? undefined,
@@ -109,7 +112,9 @@ export async function searchHelpTopicsRAG(
     threshold?: number
   } = {}
 ) {
-  const { brokerageId } = await getAgentContext()
+  const { brokerageId } = await getStaffAgentContext()
+  // wave 159 (159F6): a brokerage staff search — a refused or signed-out seat gets no results and spends no embedding
+  if (!brokerageId) return []
 
   const results = await semanticSearchHelpTopics(query, {
     brokerageId: brokerageId ?? undefined,
@@ -130,7 +135,9 @@ export async function searchArticlesRAG(
     threshold?: number
   } = {}
 ) {
-  const { brokerageId } = await getAgentContext()
+  const { brokerageId } = await getStaffAgentContext()
+  // wave 159 (159F6): a brokerage staff search — a refused or signed-out seat gets no results and spends no embedding
+  if (!brokerageId) return []
 
   const results = await semanticSearchArticles(query, {
     brokerageId: brokerageId ?? undefined,
@@ -183,7 +190,7 @@ export async function buildRAGContext(
   const remainingChars = (maxTokens - tokenEstimate) * 4
   if (remainingChars > 400) {
     try {
-      const { brokerageId } = await getAgentContext()
+      const { brokerageId } = await getStaffAgentContext()
       if (brokerageId) {
         const { searchOsCopy, renderOsCopyContext } = await import('@/lib/knowledge/embedding-service')
         const supabase = await createClient()
@@ -310,7 +317,9 @@ export async function createKnowledgeArticle(input: {
   status?: 'draft' | 'published'
 }) {
   const supabase = await createClient()
-  const { brokerageId, userId } = await getAgentContext()
+  const { brokerageId, userId } = await getStaffAgentContext()
+  // wave 159 (159F6): brokerage staff only — this export's refusal idiom is a throw
+  if (!brokerageId || !userId) throw new Error("Only brokerage staff can create a knowledge article. Sign in with a staff account.")
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const ledgered = async () => {
 

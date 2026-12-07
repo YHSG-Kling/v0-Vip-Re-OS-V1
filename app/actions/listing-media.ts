@@ -2,7 +2,7 @@
 
 import { createClient } from "@/lib/supabase/server"
 import { checkBrandCompliance } from "@/lib/kernel/brand-compliance"
-import { requireCallerTenant } from "@/lib/auth/require-caller"
+import { requireCallerTenant, requireStaffCallerTenant } from "@/lib/auth/require-caller"
 
 /** WAVE 155 (lane 155R12): ONE action-ledger receipt per user-initiated write, through the one helper (lib/kernel/action-ledger.ts
  *  ledgerSessionAction) with NO key — recording only, so a second save runs again and leaves a second receipt. Tenant and actor are
@@ -92,7 +92,7 @@ export async function uploadListingMedia(params: {
   if (!user) return { data: null, error: "Not authenticated" }
   // TENANT FROM THE SESSION (lane 91D2, CLAUDE.md §4): the body brokerageId reached
   // a service-client write further down; it is now asserted, and re-keyed.
-  const tenant = await requireCallerTenant(params.brokerageId)
+  const tenant = await requireStaffCallerTenant(params.brokerageId)
   if (!tenant.ok) return { data: null, error: tenant.error }
   params = { ...params, brokerageId: tenant.brokerageId }
 
@@ -293,7 +293,7 @@ export async function setPrimaryMedia(mediaId: string, listingId: string) {
 export async function runComplianceCheck(mediaId: string, brokerageId: string): Promise<{ passed: boolean; violations: string[] }> {
   // TENANT FROM THE SESSION (wave 155, lane 155R5 — CLAUDE.md §4): the argument brokerageId reached a service-client
   // check-and-stamp for ANY tenant from a public endpoint. Asserted and re-keyed, exactly as uploadListingMedia above does.
-  const tenant = await requireCallerTenant(brokerageId)
+  const tenant = await requireStaffCallerTenant(brokerageId)
   if (!tenant.ok) return { passed: false, violations: [tenant.error] }
   const result = await checkBrandCompliance({
     contentType: "listing_media",

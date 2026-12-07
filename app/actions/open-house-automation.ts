@@ -1,5 +1,6 @@
 "use server"
 
+import { requireStaffCaller } from "@/lib/auth/require-caller"
 import { bestEffort } from "@/lib/db/best-effort"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createClient } from "@/lib/supabase/server"
@@ -545,6 +546,9 @@ export async function sendOpenHouseInvitations(params: { eventId: string; contac
     return { success: false, error: "Invalid event ID" }
   }
 
+  // wave 159 (159F6): the staff-seat floor — a client or vendor seat is refused before any read, write or send
+  const seat = await requireStaffCaller()
+  if (!seat.ok) return { success: false, error: seat.error }
   const supabase = await createClient()
   const results = []
 
@@ -1215,6 +1219,9 @@ export async function fetchWeatherForEvent(eventId: string) {
     return { error: "Invalid event ID" }
   }
 
+  // wave 159 (159F6): the staff-seat floor — a client or vendor seat is refused before any read, write or send
+  const seat = await requireStaffCaller()
+  if (!seat.ok) return { error: seat.error }
   const supabase = await createClient()
 
   try {
@@ -1450,6 +1457,9 @@ export async function sendFeedbackRequestToAttendee(attendeeId: string) {
     return { success: false, error: "Invalid attendee ID" }
   }
 
+  // wave 159 (159F6): the staff-seat floor — a client or vendor seat is refused before any read, write or send
+  const seat = await requireStaffCaller()
+  if (!seat.ok) return { success: false, error: seat.error }
   const supabase = await createClient()
 
   try {

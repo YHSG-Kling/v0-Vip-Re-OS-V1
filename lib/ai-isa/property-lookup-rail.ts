@@ -2577,9 +2577,9 @@ function documentedFieldsOf(provider: string, fields: readonly CatalogField[], c
 }
 
 // TOMBSTONE (wave 158 158D second follow-up): `verifiedFieldsOf` (referenced nowhere) is retired. Survivor: decideFieldProvider step 4,
-// lib/ai-isa/property-lookup-rail.ts:2464-2469. It tests each field individually — deed, lien, foreclosure — against its own
+// lib/ai-isa/property-lookup-rail.ts:2475-2480. It tests each field individually — deed, lien, foreclosure — against its own
 // catalog row, and admits a dataset-level ("partial") row only after a sample test proves that exact field. The duplicate ignored
-// that proof and would have disagreed with the router. Per-field reader: the lien drain, lib/ai-isa/property-lookup-rail.ts:2955.
+// that proof and would have disagreed with the router. Per-field reader: the lien drain, lib/ai-isa/property-lookup-rail.ts:2966.
 
 // ═════════════════════════════════════════════════════════════════════════════
 // THE FIELD WATERFALL — PER-FIELD COST ORDERING (wave 159, lane 159H — directive 159H "rank evidence-backed FIELDS and PURPOSES,

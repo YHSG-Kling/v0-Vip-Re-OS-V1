@@ -2,6 +2,7 @@
 
 import { createClient } from "@/lib/supabase/server"
 import { getAgentContext } from "@/lib/identity"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 // WAVE 155 (lane 155R4, G12): each write below leaves ONE agent_action_ledger receipt through ledgerSessionAction
 // (lib/kernel/action-ledger.ts, the one helper): the SESSION user, the session's tenant (getAgentContext), the subject's opaque
@@ -130,7 +131,7 @@ export async function trackBehavioralEvent(params: {
 
   // behavioral_patterns is a brokerage pattern-definition CATALOG, not an event log.
   // Per-entity events belong in lead_behavioral_data (keyed by lead_id, event_type NOT NULL).
-  const { brokerageId } = await getAgentContext()
+  const { brokerageId } = await getStaffAgentContext()
   // The recorder keys cost and score on the tenant — a session with no resolvable
   // brokerage cannot record, and saying so beats a null sailing into NOT NULL.
   if (!brokerageId) {

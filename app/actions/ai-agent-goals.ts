@@ -4,7 +4,7 @@ import { createClient } from "@/lib/supabase/server"
 import { bookedGenerateObject } from "@/lib/ai/generate"
 import { z } from "zod"
 import { isValidUUID } from "@/lib/validations"
-import { requireCaller, requireCallerTenant } from "@/lib/auth/require-caller"
+import { requireCaller, requireStaffCallerTenant } from "@/lib/auth/require-caller"
 import { handleError } from "@/lib/errors"
 import { revalidatePath } from "next/cache"
 import { AGENT_GOAL_TYPES, isAgentGoalType, type AgentGoalType } from "@/lib/goals/goal-types"
@@ -18,7 +18,7 @@ const generateObject = bookedGenerateObject("ai_agent_goals")
  * caller's own brokerage — a mismatch, no session or no brokerage refuses (fail closed).
  */
 async function refuseForeignTenant(brokerageId: string): Promise<string | null> {
-  const caller = await requireCallerTenant(brokerageId)
+  const caller = await requireStaffCallerTenant(brokerageId)
   return caller.ok ? null : caller.error
 }
 
@@ -80,7 +80,7 @@ export async function upsertAgentGoal(params: {
     return { success: false, error: "Invalid IDs" }
   }
   // The same session-tenant rule as refuseForeignTenant, keeping the caller (the mission's created_by).
-  const caller = await requireCallerTenant(params.brokerageId)
+  const caller = await requireStaffCallerTenant(params.brokerageId)
   if (!caller.ok) return { success: false, error: caller.error }
 
   // GATE THE VOCABULARY BEFORE THE WRITE. goalType was typed `string` and passed

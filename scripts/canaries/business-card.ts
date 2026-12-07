@@ -59,7 +59,12 @@ export async function run() {
   c.step("workflow: capture evidence lands (CONTACT_CAPTURED / dedup event rows on this tenant)", (svc.tables.lifecycle_events ?? []).some((e) => e.brokerage_id === B) || (svc.tables.activities ?? []).some((e) => e.brokerage_id === B), `lifecycle=${(svc.tables.lifecycle_events ?? []).length} activities=${(svc.tables.activities ?? []).length}`)
   // THE SESSION DOOR, on stripped source (it needs a request + the Vision provider).
   const door = strippedRepo("app/actions/business-card/business-card-actions.ts") ?? ""
-  const gateAt = door.search(/\bawait\s+requireCaller\s*\(/), svcAt = door.search(/\bcreateServiceClient\s*\(/)
+  // RE-POINTED (wave 159, integrator, after lane 159F6): the door now passes the STAFF-SEAT FLOOR (lib/auth/require-caller.ts
+  // requireStaffCaller* — requireCaller, then a refusal for a client / vendor seat). The rule held is unchanged and no weaker:
+  // a session gate of the requireCaller family runs before the service client. A bare session read (auth.getUser) is not one.
+  const gateAt = door.search(/\bawait\s+require(?:Staff)?Caller(?:Tenant|WithAgent)?\s*\(/), svcAt = door.search(/\bcreateServiceClient\s*\(/)
+  const gateRe = /\bawait\s+require(?:Staff)?Caller(?:Tenant|WithAgent)?\s*\(/
+  c.step("POSITIVE CONTROL (scan door finder): the staff-floor and the plain caller gate are both recognised; a bare auth.getUser() is not", gateRe.test("const auth = await requireStaffCallerWithAgent()") && gateRe.test("const auth = await requireCaller()") && !gateRe.test("const { data } = await supabase.auth.getUser()"), "")
   c.step("scan door: identity from the SESSION (requireCaller) BEFORE the service client; the agent id is the session's agents row", gateAt >= 0 && svcAt > gateAt && /auth\.agentId/.test(door), "")
   c.step("scan door: ONE vision path — the extraction goes through the AI Gateway (gatewayChat) and lands a business_card_scans audit row with confidence_score + review_status; BUSINESS_CARD_UPLOADED is emitted", /\bgatewayChat\s*\(/.test(door) && /["']business_card_scans["']/.test(door) && /confidence_score/.test(door) && /review_status/.test(door) && /BUSINESS_CARD_UPLOADED/.test(door), "")
   const second = [...listFiles("lib", (f) => /\.tsx?$/.test(f)), ...listFiles("app", (f) => /\.tsx?$/.test(f))].filter((f) => secondOcrImports(strippedRepo(f) ?? "").length > 0)

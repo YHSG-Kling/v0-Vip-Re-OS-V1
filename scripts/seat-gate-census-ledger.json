@@ -1,20 +1,5 @@
 {
  "findings": {
-  "app/actions/academy-learning.ts::dismissLearningAssignmentAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - ops/kernel: role gate per surface"
-  },
-  "app/actions/academy-learning.ts::markModuleViewed": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - ops/kernel: role gate per surface"
-  },
-  "app/actions/academy-learning.ts::submitModuleQuiz": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - ops/kernel: role gate per surface"
-  },
   "app/actions/accounting-sync.ts::pushAgentCommissionToQuickBooksAction": {
    "status": "ADJUDICATED",
    "evidence": "own-row: read and write pinned to the SESSION agent - lib/finance/scoped-accounting-export.ts:188 and :234 .eq(\"agent_id\", agentRow.id)"
@@ -29,37 +14,7 @@
    "rank": "c",
    "lane": "next wave (suggested) - ops/kernel: role gate per surface"
   },
-  "app/actions/ai-agent-goals.ts::aiCoachGoalProgress": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - ops/kernel: role gate per surface"
-  },
-  "app/actions/ai-agent-goals.ts::aiRecommendGoals": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - ops/kernel: role gate per surface"
-  },
-  "app/actions/ai-agent-goals.ts::upsertAgentGoal": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - ops/kernel: role gate per surface"
-  },
-  "app/actions/ai-auto-response.ts::trackBehavioralEvent": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - seat triage"
-  },
-  "app/actions/ai-chat.ts::sendChatMessage": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - AI spend: tier/seat check before the model call"
-  },
   "app/actions/ai-client-gifting.ts::aiGenerateThankYouNote": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - contact reach: assertAgentOwnsContact"
-  },
-  "app/actions/ai-client-gifting.ts::aiPlanBulkGifting": {
    "status": "OPEN",
    "rank": "e",
    "lane": "next wave (suggested) - contact reach: assertAgentOwnsContact"
@@ -72,16 +27,6 @@
   "app/actions/ai-cma.ts::generateAICMA": {
    "status": "OPEN",
    "rank": "e",
-   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
-  },
-  "app/actions/ai-cma.ts::getAIPriceAdjustmentRecommendation": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
-  },
-  "app/actions/ai-cma.ts::updateCMAReport": {
-   "status": "OPEN",
-   "rank": "c",
    "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
   },
   "app/actions/ai-communication-hub.ts::analyzeConversationHealth": {
@@ -114,116 +59,6 @@
    "rank": "c",
    "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
   },
-  "app/actions/ai-content-generation.tsx::bulkGenerateContent": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/ai-content-generation.tsx::createABTest": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/ai-content-generation.tsx::generateAllListingDescriptions": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/ai-content-generation.tsx::generateBlogPost": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/ai-content-generation.tsx::generateContentPlan": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/ai-content-generation.tsx::generateHashtags": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/ai-content-generation.tsx::generateListingDescription": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/ai-content-generation.tsx::getNeighborhoodData": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/ai-content-generation.tsx::learnFromEdits": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/ai-contract-review.ts::compareContractVersions": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - AI spend: tier/seat check before the model call"
-  },
-  "app/actions/ai-direct-mail.ts::aiAnalyzeCampaignPerformance": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/ai-direct-mail.ts::aiPredictCampaignROI": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/ai-direct-mail.ts::aiSelectTargetAudience": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/ai-direct-mail.ts::aiSuggestDesign": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/ai-direct-mail.ts::aiWritePostcardCopy": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/ai-document-intelligence.ts::aiAnalyzeContract": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - AI spend: tier/seat check before the model call"
-  },
-  "app/actions/ai-document-intelligence.ts::aiClassifyDocument": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - AI spend: tier/seat check before the model call"
-  },
-  "app/actions/ai-document-intelligence.ts::aiCompareDocuments": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - AI spend: tier/seat check before the model call"
-  },
-  "app/actions/ai-document-intelligence.ts::aiVerifySignatures": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - AI spend: tier/seat check before the model call"
-  },
-  "app/actions/ai-financial-management.ts::aiCategorizeExpense": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - AI spend: tier/seat check before the model call"
-  },
-  "app/actions/ai-financial-management.ts::aiCreateBudget": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - AI spend: tier/seat check before the model call"
-  },
-  "app/actions/ai-financial-management.ts::aiGenerateProfitLossReport": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - AI spend: tier/seat check before the model call"
-  },
   "app/actions/ai-identity.ts::generateAssistantFaceOptionsAction": {
    "status": "OPEN",
    "rank": "e",
@@ -239,57 +74,7 @@
    "rank": "e",
    "lane": "next wave (suggested) - AI spend: tier/seat check before the model call"
   },
-  "app/actions/ai-isa.ts::completeISACampaign": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
-  "app/actions/ai-isa.ts::createISACampaign": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
-  "app/actions/ai-isa.ts::retryGhostContact": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
-  "app/actions/ai-isa.ts::sendCampaignTestTouch": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
-  "app/actions/ai-isa.ts::skipGhostContact": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
-  "app/actions/ai-isa.ts::suppressGhostContact": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
-  "app/actions/ai-isa.ts::toggleCampaignStatus": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
-  "app/actions/ai-isa.ts::triggerGhostRecovery": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
-  "app/actions/ai-isa.ts::updateISACampaign": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
   "app/actions/ai-isa/accept-handoff.ts::acceptAIISAHandoff": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
-  "app/actions/ai-isa/claim-handoff.ts::claimHandoffAction": {
    "status": "OPEN",
    "rank": "c",
    "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
@@ -297,41 +82,6 @@
   "app/actions/ai-isa/engage-contact.ts::engageContact": {
    "status": "OPEN",
    "rank": "c",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
-  "app/actions/ai-isa/process-opt-out.ts::processOptOut": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
-  "app/actions/ai-lead-nurturing.ts::aiBatchReengagement": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
-  "app/actions/ai-lead-nurturing.ts::aiGenerateDripCampaign": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
-  "app/actions/ai-lead-nurturing.ts::aiPredictConversion": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
-  "app/actions/ai-lead-nurturing.ts::aiSuggestFollowUp": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
-  "app/actions/ai-lead-scoring.ts::bulkScoreLeads": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
-  "app/actions/ai-lead-scoring.ts::scoreLeadWithAI": {
-   "status": "OPEN",
-   "rank": "e",
    "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
   },
   "app/actions/ai-listing-intake.ts::aiCheckDocumentStatus": {
@@ -354,11 +104,6 @@
    "rank": "e",
    "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
   },
-  "app/actions/ai-listing-packet.ts::aiPacketQualityCheck": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
-  },
   "app/actions/ai-listing-packet.ts::autoGeneratePacketOnLive": {
    "status": "OPEN",
    "rank": "c",
@@ -369,40 +114,10 @@
    "rank": "c",
    "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
   },
-  "app/actions/ai-listing-packet.ts::regeneratePacketDocument": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
-  },
   "app/actions/ai-listing-presentation.ts::generateListingPresentation": {
    "status": "OPEN",
    "rank": "c",
    "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
-  },
-  "app/actions/ai-market-intelligence.ts::analyzeNeighborhood": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
-  },
-  "app/actions/ai-market-intelligence.ts::getMarketAlerts": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
-  },
-  "app/actions/ai-marketing-automation.ts::generateAIDirectMail": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/ai-marketing-automation.ts::generateAINewsletter": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/ai-marketing-automation.ts::generateNewsletterSubjectVariants": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
   },
   "app/actions/ai-newsletter.ts::aiAnalyzeNewsletterPerformance": {
    "status": "OPEN",
@@ -469,41 +184,6 @@
    "rank": "e",
    "lane": "next wave (suggested) - deal desk: requireDealDesk"
   },
-  "app/actions/ai-property-matching.ts::analyzePropertyForBuyer": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
-  },
-  "app/actions/ai-property-matching.ts::generatePropertyMatches": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
-  },
-  "app/actions/ai-property-matching.ts::learnFromBuyerFeedback": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
-  },
-  "app/actions/ai-property-matching.ts::notifyNewMatches": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
-  },
-  "app/actions/ai-referral-management.ts::analyzeReferralProgram": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
-  "app/actions/ai-referral-management.ts::generateReferralRequest": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
-  "app/actions/ai-referral-management.ts::identifyReferralOpportunities": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
   "app/actions/ai-referral-management.ts::nurturePendingReferral": {
    "status": "OPEN",
    "rank": "e",
@@ -513,26 +193,6 @@
    "status": "OPEN",
    "rank": "e",
    "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
-  "app/actions/ai-reply-coach.ts::acceptDraft": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - seat triage"
-  },
-  "app/actions/ai-reply-coach.ts::generateAIReplyDraft": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - seat triage"
-  },
-  "app/actions/ai-reply-coach.ts::recordDraftSent": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - seat triage"
-  },
-  "app/actions/ai-reply-coach.ts::rejectDraft": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - seat triage"
   },
   "app/actions/ai-review-automation.ts::aiExtractTestimonials": {
    "status": "OPEN",
@@ -569,41 +229,6 @@
    "rank": "e",
    "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
   },
-  "app/actions/ai-vendor-management.ts::analyzeVendorPerformance": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - vendor bench: requireVendorActor / requireLenderVendorActor"
-  },
-  "app/actions/ai-vendor-management.ts::coordinateVendors": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - vendor bench: requireVendorActor / requireLenderVendorActor"
-  },
-  "app/actions/ai-vendor-management.ts::getVendorRecommendations": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - vendor bench: requireVendorActor / requireLenderVendorActor"
-  },
-  "app/actions/ai-vendor-management.ts::requestVendorReview": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - vendor bench: requireVendorActor / requireLenderVendorActor"
-  },
-  "app/actions/ai-voice-transcription.ts::generateCallSummaryEmail": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/ai-voice-transcription.ts::transcribeAudio": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/assistant.ts::generateAssistantSuggestions": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - AI spend: tier/seat check before the model call"
-  },
   "app/actions/auth/signup-brokerage.ts::signupBrokerageAction": {
    "status": "OPEN",
    "rank": "c",
@@ -622,31 +247,6 @@
   "app/actions/avatar-voice-catalog.ts::createTalkingPhotoVideo": {
    "status": "OPEN",
    "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/blog.ts::discoverKeywordsAI": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/blog.ts::generateBlogPost": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/blog.ts::generateTopicIdeas": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/blog.ts::suggestSEOKeywords": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/blog.ts::updateBlogPost": {
-   "status": "OPEN",
-   "rank": "c",
    "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
   },
   "app/actions/brand-template-registry.ts::classifyTemplateAction": {
@@ -669,37 +269,12 @@
    "rank": "e",
    "lane": "next wave (suggested) - AI spend: tier/seat check before the model call"
   },
-  "app/actions/briefing-actions.ts::generateBriefing": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - seat triage"
-  },
-  "app/actions/briefing-actions.ts::markBriefingViewed": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - seat triage"
-  },
-  "app/actions/business-card/business-card-actions.ts::confirmBusinessCardScan": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - seat triage"
-  },
-  "app/actions/business-card/business-card-actions.ts::uploadBusinessCard": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - seat triage"
-  },
   "app/actions/buyer-broker-agreements.ts::clickThroughSignBBAAction": {
    "status": "OPEN",
    "rank": "c",
    "lane": "next wave (suggested) - seat triage"
   },
   "app/actions/buyer-financial.ts::connectBuyerToLender": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - money: BROKERAGE_FINANCE_ADMIN_USER_TYPES"
-  },
-  "app/actions/buyer-financial.ts::markFinanciallyVerified": {
    "status": "OPEN",
    "rank": "c",
    "lane": "next wave (suggested) - money: BROKERAGE_FINANCE_ADMIN_USER_TYPES"
@@ -744,21 +319,6 @@
    "rank": "c",
    "lane": "next wave (suggested) - deal desk: requireDealDesk"
   },
-  "app/actions/buyer-offer/prefill-offer.ts::fillPropertyDataWithAI": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - deal desk: requireDealDesk"
-  },
-  "app/actions/buyer-offer/record-seller-response.ts::recordSellerResponse": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - deal desk: requireDealDesk"
-  },
-  "app/actions/buyer-offer/record-seller-signed-counter.ts::recordSellerSignedCounter": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - deal desk: requireDealDesk"
-  },
   "app/actions/buyer-offer/respond-to-counter.ts::respondToCounter": {
    "status": "OPEN",
    "rank": "c",
@@ -794,95 +354,10 @@
    "rank": "c",
    "lane": "next wave (suggested) - seat triage"
   },
-  "app/actions/campaign-presets.ts::deactivateCampaignPreset": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/campaign-presets.ts::upsertCampaignPreset": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/campaign-readiness.ts::batchEvaluateContentReadiness": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
-  "app/actions/campaign-readiness.ts::checkSpecificChannelReadiness": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
-  "app/actions/campaign-readiness.ts::evaluateContentReadiness": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
-  "app/actions/campaign-sequences.ts::cancelEnrollment": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/campaign-sequences.ts::createCampaignSequence": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/campaign-sequences.ts::createSequenceStep": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/campaign-sequences.ts::deleteCampaignSequence": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/campaign-sequences.ts::deleteSequenceStep": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/campaign-sequences.ts::enrollContactInSequence": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/campaign-sequences.ts::launchCampaignSequence": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/campaign-sequences.ts::reorderSequenceSteps": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/campaign-sequences.ts::saveSequenceSteps": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/campaign-sequences.ts::updateCampaignSequence": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/campaign-sequences.ts::updateSequenceStep": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
   "app/actions/cma-presentation/presentation-assembler.ts::assemblePresentation": {
    "status": "OPEN",
    "rank": "e",
    "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
-  },
-  "app/actions/coming-soon-content.ts::generateComingSoonContent": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
   },
   "app/actions/commission-policy/commission-policy.ts::requestAgentConcessionAction": {
    "status": "ADJUDICATED",
@@ -912,11 +387,6 @@
    "rank": "c",
    "lane": "next wave (suggested) - seat triage"
   },
-  "app/actions/contact-intelligence.ts::setContactAIPilot": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - contact reach: assertAgentOwnsContact"
-  },
   "app/actions/contact-persona.ts::deriveContactPersona": {
    "status": "OPEN",
    "rank": "c",
@@ -941,51 +411,6 @@
    "status": "OPEN",
    "rank": "c",
    "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/content-generation-engine.ts::generateOmnipresent": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/content-studio.ts::addCompetitor": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/content-studio.ts::generateContentIdeas": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/content-studio.ts::researchKeywords": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/content-studio.ts::saveContentIdea": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/content-studio.ts::scheduleContent": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/copilot.ts::generateCopilotPlan": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - AI spend: tier/seat check before the model call"
-  },
-  "app/actions/creative-playbooks.ts::installCreativePlaybook": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - seat triage"
-  },
-  "app/actions/credit-copilot.ts::advanceCreditFlow": {
-   "status": "OPEN",
-   "rank": "d",
-   "lane": "next wave (suggested) - seat triage"
   },
   "app/actions/cron-kernel.ts::createCronRunContextAction": {
    "status": "OPEN",
@@ -1037,11 +462,6 @@
    "rank": "c",
    "lane": "next wave (suggested) - seat triage"
   },
-  "app/actions/direct-mail.ts::sendCampaign": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
   "app/actions/document-extractions.ts::verifyExtractionAction": {
    "status": "OPEN",
    "rank": "c",
@@ -1067,31 +487,6 @@
    "rank": "c",
    "lane": "next wave (suggested) - deal desk: requireDealDesk"
   },
-  "app/actions/dotloop-integration.ts::sendForDotloopSignature": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - deal desk: requireDealDesk"
-  },
-  "app/actions/dotloop-integration.ts::syncDotloopDocuments": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - deal desk: requireDealDesk"
-  },
-  "app/actions/education-kernel.ts::assignResourceAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - ops/kernel: role gate per surface"
-  },
-  "app/actions/education-kernel.ts::bulkAssignAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - ops/kernel: role gate per surface"
-  },
-  "app/actions/education-kernel.ts::recordCompletionAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - ops/kernel: role gate per surface"
-  },
   "app/actions/email-campaigns.ts::aiComposeEmail": {
    "status": "OPEN",
    "rank": "e",
@@ -1106,11 +501,6 @@
    "status": "OPEN",
    "rank": "c",
    "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/external-services.ts::generateAvatarVideo": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - AI spend: tier/seat check before the model call"
   },
   "app/actions/forms-kernel.ts::launchEsignAction": {
    "status": "OPEN",
@@ -1131,16 +521,6 @@
    "status": "OPEN",
    "rank": "c",
    "lane": "next wave (suggested) - deal desk: requireDealDesk"
-  },
-  "app/actions/generate-marketing-image.ts::generateMarketingImage": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/generate-page-insight.ts::generatePageInsight": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - AI spend: tier/seat check before the model call"
   },
   "app/actions/gift-studio.ts::orderGiftSelectionAction": {
    "status": "OPEN",
@@ -1202,125 +582,10 @@
    "rank": "c",
    "lane": "next wave (suggested) - seat triage"
   },
-  "app/actions/knowledge/search.ts::buildRAGContext": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - ops/kernel: role gate per surface"
-  },
-  "app/actions/knowledge/search.ts::createKnowledgeArticle": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - ops/kernel: role gate per surface"
-  },
-  "app/actions/knowledge/search.ts::searchArticlesRAG": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - ops/kernel: role gate per surface"
-  },
-  "app/actions/knowledge/search.ts::searchHelpTopicsRAG": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - ops/kernel: role gate per surface"
-  },
-  "app/actions/knowledge/search.ts::searchKnowledge": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - ops/kernel: role gate per surface"
-  },
   "app/actions/lead-magnets-actions.ts::createLeadMagnetAction": {
    "status": "OPEN",
    "rank": "c",
    "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
-  "app/actions/lead-signal-ingest.ts::ingestDirectMailResponseSignalAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
-  "app/actions/lead-signal-ingest.ts::ingestInboundLeadSignalAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
-  "app/actions/lead-signal-ingest.ts::ingestOfferLostSignalAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
-  "app/actions/lead-signal-ingest.ts::ingestOpenHouseAttendeeSignalAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
-  "app/actions/lead-signal-ingest.ts::ingestPredictiveSellerSignalAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
-  "app/actions/lender-status-request.ts::requestLenderStatusUpdateAction": {
-   "status": "OPEN",
-   "rank": "d",
-   "lane": "next wave (suggested) - seat triage"
-  },
-  "app/actions/lifetime-customer-touchpoints.ts::sendAnniversaryMessage": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
-  "app/actions/lifetime-customer-touchpoints.ts::sendBirthdayMessage": {
-   "status": "OPEN",
-   "rank": "d",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
-  "app/actions/lifetime-customers.ts::findReferralOpportunities": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
-  "app/actions/link-to-video.ts::checkCompliance": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/link-to-video.ts::deleteVideo": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/link-to-video.ts::generateSocialCaption": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/link-to-video.ts::generateVideoScript": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/link-to-video.ts::startVideoGeneration": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/link-to-video.ts::updateVideoScript": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/listing-media.ts::runComplianceCheck": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
-  },
-  "app/actions/listing-media.ts::uploadListingMedia": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
-  },
-  "app/actions/listing-promo-manual-trigger.ts::manuallyTriggerListingPromo": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
   },
   "app/actions/listings-kernel.ts::createListingWithSellerContact": {
    "status": "OPEN",
@@ -1342,127 +607,12 @@
    "rank": "c",
    "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
   },
-  "app/actions/market-insight-actions.ts::addMarketSource": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
-  },
-  "app/actions/market-insight-actions.ts::generateInsightAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
-  },
-  "app/actions/market-insight-actions.ts::generateMarketUpdateEmail": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
-  },
-  "app/actions/market-insight-actions.ts::refreshMarketDataAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
-  },
-  "app/actions/market-insights.ts::generateMarketInsights": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
-  },
-  "app/actions/marketing-package-automation.ts::completeMarketingService": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/marketing-package-automation.ts::recordMarketingServiceQuote": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/marketing-package-automation.ts::sendServiceReminderToVendor": {
-   "status": "OPEN",
-   "rank": "d",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/marketing-studio.ts::approveAsset": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/marketing-studio.ts::createAsset": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/marketing-studio.ts::editDelegatedMarketingAsset": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/marketing-studio.ts::generateCampaignContent": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/marketing-studio.ts::requestDelegatedMarketingEdits": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/marketing-studio.ts::submitDelegatedMarketingAsset": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/marketing/lead-magnet-copy.ts::generateLeadMagnetCopyAction": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
   "app/actions/negotiation-copilot.ts::negotiationCoPilot": {
    "status": "OPEN",
    "rank": "e",
    "lane": "next wave (suggested) - AI spend: tier/seat check before the model call"
   },
-  "app/actions/neighbor-notifications.ts::createNeighborNotificationCampaign": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - seat triage"
-  },
-  "app/actions/neighbor-notifications.ts::grantSellerPermission": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - seat triage"
-  },
-  "app/actions/neighbor-notifications.ts::launchNeighborNotification": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - seat triage"
-  },
   "app/actions/notifications.ts::revokeWeekReviewAudioLinkAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - seat triage"
-  },
-  "app/actions/nps.ts::submitNpsAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - seat triage"
-  },
-  "app/actions/objection-training.ts::endPracticeSession": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - seat triage"
-  },
-  "app/actions/objection-training.ts::generateObjectionScenariosFromCalls": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - AI spend: tier/seat check before the model call"
-  },
-  "app/actions/objection-training.ts::startObjectionPracticeSession": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - seat triage"
-  },
-  "app/actions/objection-training.ts::submitPracticeTurn": {
    "status": "OPEN",
    "rank": "c",
    "lane": "next wave (suggested) - seat triage"
@@ -1487,11 +637,6 @@
    "rank": "c",
    "lane": "next wave (suggested) - seat triage"
   },
-  "app/actions/open-house-automation.ts::fetchWeatherForEvent": {
-   "status": "OPEN",
-   "rank": "d",
-   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
-  },
   "app/actions/open-house-automation.ts::generatePerformanceInsights": {
    "status": "OPEN",
    "rank": "e",
@@ -1510,41 +655,6 @@
   "app/actions/open-house-automation.ts::predictAttendance": {
    "status": "OPEN",
    "rank": "e",
-   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
-  },
-  "app/actions/open-house-automation.ts::sendFeedbackRequestToAttendee": {
-   "status": "OPEN",
-   "rank": "d",
-   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
-  },
-  "app/actions/open-house-automation.ts::sendOpenHouseInvitations": {
-   "status": "OPEN",
-   "rank": "d",
-   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
-  },
-  "app/actions/open-house-kernel.ts::completeOpenHouseCheckInAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
-  },
-  "app/actions/open-house-kernel.ts::createOpenHouseAttendeeFromContactAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
-  },
-  "app/actions/open-house-kernel.ts::generateOpenHouseFollowupNextActionAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
-  },
-  "app/actions/open-house-kernel.ts::notifyAssignedAgentForOpenHouseLeadAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
-  },
-  "app/actions/open-house-kernel.ts::resolveAutopilotActionStatus": {
-   "status": "OPEN",
-   "rank": "c",
    "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
   },
   "app/actions/partner-orders.ts::createLenderApplication": {
@@ -1567,11 +677,6 @@
    "rank": "c",
    "lane": "next wave (suggested) - vendor bench: requireVendorActor / requireLenderVendorActor"
   },
-  "app/actions/pattern-actions.ts::recordOutcome": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - seat triage"
-  },
   "app/actions/photo-management.ts::analyzePhoto": {
    "status": "OPEN",
    "rank": "c",
@@ -1588,36 +693,6 @@
    "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
   },
   "app/actions/photo-management.ts::processVendorPhotos": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/podcast-generation.ts::generatePodcastAudio": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/podcast-generation.ts::generatePodcastBlogPost": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/podcast-generation.ts::generatePodcastEpisodeDescription": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/podcast-generation.ts::generatePodcastNewsletterTeaser": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/podcast-generation.ts::generatePodcastSnippetSuggestions": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/podcast-generation.ts::publishPodcastEpisode": {
    "status": "OPEN",
    "rank": "c",
    "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
@@ -1702,16 +777,6 @@
    "rank": "c",
    "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
   },
-  "app/actions/property-buyer-matching.ts::matchBuyersForListing": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
-  },
-  "app/actions/property-buyer-matching.ts::scoreSingleBuyerForListing": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
-  },
   "app/actions/public/tos-acceptance.ts::acceptCurrentTosAsCurrentUserAction": {
    "status": "OPEN",
    "rank": "c",
@@ -1735,56 +800,6 @@
    "status": "OPEN",
    "rank": "c",
    "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
-  "app/actions/referrals/referral-actions.ts::createPartner": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
-  "app/actions/referrals/referral-actions.ts::createReferral": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
-  "app/actions/referrals/referral-actions.ts::deletePartner": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
-  "app/actions/referrals/referral-actions.ts::draftReferralThankYou": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
-  "app/actions/referrals/referral-actions.ts::sendReferralThankYou": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
-  "app/actions/referrals/referral-actions.ts::updateReferralStatus": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
-  },
-  "app/actions/reporting-kernel.ts::emailReportAction": {
-   "status": "OPEN",
-   "rank": "d",
-   "lane": "next wave (suggested) - ops/kernel: role gate per surface"
-  },
-  "app/actions/reporting-kernel.ts::exportReportCsvAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - ops/kernel: role gate per surface"
-  },
-  "app/actions/reporting-kernel.ts::exportReportPdfAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - ops/kernel: role gate per surface"
-  },
-  "app/actions/reporting-kernel.ts::generateAgentPerformanceReportAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - ops/kernel: role gate per surface"
   },
   "app/actions/reputation-kernel.ts::assignGiftAction": {
    "status": "OPEN",
@@ -1821,21 +836,6 @@
    "rank": "c",
    "lane": "next wave (suggested) - seat triage"
   },
-  "app/actions/seller-open-house.ts::createOpenHouseEvent": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
-  },
-  "app/actions/seller-updates.ts::generateSellerUpdateDraft": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - AI spend: tier/seat check before the model call"
-  },
-  "app/actions/sequence-step-ai.ts::composeSequenceStepCopy": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
   "app/actions/settings/business-registration.ts::saveBusinessRegistrationAction": {
    "status": "OPEN",
    "rank": "c",
@@ -1871,77 +871,7 @@
    "rank": "e",
    "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
   },
-  "app/actions/social/generate-social-post.ts::generateContextualDraft": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/social/generate-social-post.ts::generateSocialPostContent": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/social/generate-social-post.ts::generateWeeklyContentPlan": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/social/generate-social-post.ts::stampPostBrandCompliance": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/source-analytics.ts::generateSourceAIInsights": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - AI spend: tier/seat check before the model call"
-  },
-  "app/actions/source-analytics.ts::generateSourceAISummaryForSource": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - AI spend: tier/seat check before the model call"
-  },
   "app/actions/sponsor-conversion.ts::requestSponsorItemsReleaseAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - seat triage"
-  },
-  "app/actions/standup-audio.ts::generateStandupAudio": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - AI spend: tier/seat check before the model call"
-  },
-  "app/actions/support.ts::getHelpArticle": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - ops/kernel: role gate per surface"
-  },
-  "app/actions/support.ts::rateMyTicket": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - ops/kernel: role gate per surface"
-  },
-  "app/actions/support.ts::replyToMyTicket": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - ops/kernel: role gate per surface"
-  },
-  "app/actions/support.ts::voteArticleHelpful": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - ops/kernel: role gate per surface"
-  },
-  "app/actions/tax-planning.ts::recordQuarterlyPaymentAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - seat triage"
-  },
-  "app/actions/tax-planning.ts::saveTaxAssumptionsAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - seat triage"
-  },
-  "app/actions/tax-planning.ts::saveTaxProfileAction": {
    "status": "OPEN",
    "rank": "c",
    "lane": "next wave (suggested) - seat triage"
@@ -2011,42 +941,7 @@
    "rank": "c",
    "lane": "next wave (suggested) - deal desk: requireDealDesk"
   },
-  "app/actions/transaction-hazard-insurance.ts::recordHazardPolicyAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - deal desk: requireDealDesk"
-  },
-  "app/actions/transaction-inspections.ts::approveInspectionQuoteAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - deal desk: requireDealDesk"
-  },
-  "app/actions/transaction-inspections.ts::approveInsuranceQuoteAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - deal desk: requireDealDesk"
-  },
-  "app/actions/transaction-inspections.ts::declineInspectionQuoteAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - deal desk: requireDealDesk"
-  },
-  "app/actions/transaction-inspections.ts::scheduleInspectionAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - deal desk: requireDealDesk"
-  },
-  "app/actions/transaction-inspections.ts::submitInsuranceQuoteApprovalAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - deal desk: requireDealDesk"
-  },
   "app/actions/transaction-milestones.ts::sendAppraiserPacketAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - deal desk: requireDealDesk"
-  },
-  "app/actions/transaction-stage-machine.ts::markTransactionLost": {
    "status": "OPEN",
    "rank": "c",
    "lane": "next wave (suggested) - deal desk: requireDealDesk"
@@ -2059,11 +954,6 @@
    "status": "OPEN",
    "rank": "c",
    "lane": "next wave (suggested) - deal desk: requireDealDesk"
-  },
-  "app/actions/tv-spot.ts::makeTvSpotAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - seat triage"
   },
   "app/actions/twin-studio.ts::confirmMyVoiceConsent": {
    "status": "ADJUDICATED",
@@ -2118,11 +1008,6 @@
    "rank": "c",
    "lane": "next wave (suggested) - vendor bench: requireVendorActor / requireLenderVendorActor"
   },
-  "app/actions/vendor-marketplace.ts::createVendorBookingWithKernelEvent": {
-   "status": "OPEN",
-   "rank": "d",
-   "lane": "next wave (suggested) - vendor bench: requireVendorActor / requireLenderVendorActor"
-  },
   "app/actions/vendor-marketplace.ts::flagVendorReview": {
    "status": "OPEN",
    "rank": "c",
@@ -2152,31 +1037,6 @@
    "rank": "c",
    "lane": "next wave (suggested) - vendor bench: requireVendorActor / requireLenderVendorActor"
   },
-  "app/actions/vendors-kernel.ts::assignVendorToListingAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - vendor bench: requireVendorActor / requireLenderVendorActor"
-  },
-  "app/actions/vendors-kernel.ts::assignVendorToTransactionAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - vendor bench: requireVendorActor / requireLenderVendorActor"
-  },
-  "app/actions/vendors-kernel.ts::attachVendorDeliverableAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - vendor bench: requireVendorActor / requireLenderVendorActor"
-  },
-  "app/actions/vendors-kernel.ts::createVendorRecordAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - vendor bench: requireVendorActor / requireLenderVendorActor"
-  },
-  "app/actions/vendors-kernel.ts::updateVendorRecordAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - vendor bench: requireVendorActor / requireLenderVendorActor"
-  },
   "app/actions/video-generation.ts::createScriptVariation": {
    "status": "OPEN",
    "rank": "c",
@@ -2202,57 +1062,7 @@
    "rank": "c",
    "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
   },
-  "app/actions/video-repurposing.ts::batchCreateSnippets": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/video-repurposing.ts::createVideoSnippet": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/video-repurposing.ts::deleteSnippet": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/video-repurposing.ts::generateCaptionVariations": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/video-repurposing.ts::generateSnippetSuggestions": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/video-repurposing.ts::logRepurposedContent": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/video-repurposing.ts::scheduleSnippetToSocial": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/video-repurposing.ts::updateSnippetApprovalStatus": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
   "app/actions/video.ts::generateVideoScriptAction": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/video/create-video-project.ts::improveScript": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/video/generate-script.ts::generateVideoScript": {
    "status": "OPEN",
    "rank": "e",
    "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
@@ -2277,21 +1087,6 @@
    "rank": "c",
    "lane": "next wave (suggested) - deal desk: requireDealDesk"
   },
-  "app/actions/voice-avatar-settings.ts::updateMyAssistantAvatar": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/voice-avatar-settings.ts::updateMyProspectVoice": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/voice-avatar-settings.ts::updateMyVoicePreference": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
   "app/actions/voice-call-bridge.ts::triggerAiVoiceCall": {
    "status": "OPEN",
    "rank": "d",
@@ -2307,52 +1102,7 @@
    "rank": "c",
    "lane": "next wave (suggested) - ops/kernel: role gate per surface"
   },
-  "app/actions/workflow-orchestrator.ts::advanceChainRun": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - ops/kernel: role gate per surface"
-  },
-  "app/actions/workflow-orchestrator.ts::approveChainStep": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - ops/kernel: role gate per surface"
-  },
-  "app/actions/workflow-orchestrator.ts::cancelChainRun": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - ops/kernel: role gate per surface"
-  },
-  "app/actions/workflow-orchestrator.ts::startChainRun": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - ops/kernel: role gate per surface"
-  },
   "app/actions/workflow-orchestrator.ts::triggerChainsForEvent": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - ops/kernel: role gate per surface"
-  },
-  "app/actions/workflows.ts::executeAITool": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - ops/kernel: role gate per surface"
-  },
-  "app/actions/workflows.ts::executeWorkflow": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - ops/kernel: role gate per surface"
-  },
-  "app/actions/workflows.ts::generateScriptContent": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - ops/kernel: role gate per surface"
-  },
-  "app/actions/workflows.ts::retryFailedWorkflow": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - ops/kernel: role gate per surface"
-  },
-  "app/actions/workflows.ts::startSmartDrip": {
    "status": "OPEN",
    "rank": "c",
    "lane": "next wave (suggested) - ops/kernel: role gate per surface"
@@ -2366,16 +1116,6 @@
    "status": "OPEN",
    "rank": "c",
    "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/api/ai/generate-sequence/route.ts::POST": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/api/chat/stream/route.ts::POST": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - seat triage"
   },
   "app/api/contacts/send-isa-email/route.ts::POST": {
    "status": "OPEN",
@@ -2393,11 +1133,6 @@
    "lane": "159F4 (voice identity) for the code; 159B2 m1387 for the avp_brokerage policy - R3-02 confirmed by the integrator",
    "note": "another agent's profile_id: cookie update at route.ts:301 under the tenant-only avp_brokerage policy, then service agents.voice_id via syncAgentVoiceId at :324"
   },
-  "app/api/intelligence/coaching/route.ts::POST": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - AI spend: tier/seat check before the model call"
-  },
   "app/api/internal/voice-tts/route.ts::POST": {
    "status": "ADJUDICATED",
    "evidence": "the service write sits in the SESSIONLESS Simli branch, bound to the live session row (app/api/internal/voice-tts/route.ts:81) and a counted claim of the sha256 of the reply simli-turn issued under that turn id (:90, 159F4 R2C-04); the session branch only resolves the caller's own voice (:134). The census joins the two branches into one export."
@@ -2406,16 +1141,6 @@
    "status": "OPEN",
    "rank": "c",
    "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
-  },
-  "app/api/objection-training/voice-session/route.ts::POST": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/api/objection-training/voice-turn/route.ts::POST": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
   },
   "app/api/offers/upload/route.ts::POST": {
    "status": "OPEN",
@@ -2431,11 +1156,6 @@
    "status": "OPEN",
    "rank": "c",
    "lane": "next wave (suggested) - ops/kernel: role gate per surface"
-  },
-  "app/api/onboarding/training/progress/route.ts::POST": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - seat triage"
   },
   "app/api/portal/escalate/route.ts::POST": {
    "status": "OPEN",
@@ -2467,16 +1187,6 @@
    "rank": "c",
    "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
   },
-  "app/crm/actions/ask-relationship-ai.ts::askRelationshipAI": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - AI spend: tier/seat check before the model call"
-  },
-  "app/dashboard/campaigns/ads/ads-campaign-actions.ts::updateAdCampaignAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
   "app/dashboard/listings/health/actions.ts::draftSellerActionEmail": {
    "status": "OPEN",
    "rank": "e",
@@ -2486,11 +1196,6 @@
    "status": "OPEN",
    "rank": "c",
    "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
-  },
-  "app/dashboard/marketing/video-staging/actions.ts::approveStagedVideoAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
   },
   "app/dashboard/settings/offices/actions.ts::grantOfficeMembershipAction": {
    "status": "OPEN",
@@ -2556,52 +1261,6 @@
    "status": "OPEN",
    "rank": "e",
    "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "lib/ads/facebook-audience-sync.ts::createAudience": {
-   "status": "OPEN",
-   "rank": "a",
-   "lane": "next wave (suggested) - ads: the consent basis is caller-asserted text on a draft audience",
-   "note": "lib/kernel/ads.ts:1742"
-  },
-  "lib/marketing/campaign-registry.ts::confirmAgentMarketingDelegation": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "lib/marketing/campaign-registry.ts::revokeMarketingDelegation": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "lib/repurpose/actions.ts::executePipeline": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "lib/repurpose/actions.ts::refurbishCompetitorIdea": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "lib/repurpose/actions.ts::repurposeUrlToBlogPost": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "lib/repurpose/actions.ts::repurposeUrlToBrandedVideo": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "lib/repurpose/actions.ts::repurposeUrlToPodcast": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "lib/repurpose/actions.ts::repurposeVideoUrl": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
   }
  },
  "f": {
@@ -2625,11 +1284,11 @@
    "status": "ADJUDICATED",
    "evidence": "soft check by design (cron bookkeeping; adjudicated in the sessionless census) - app/actions/cron-kernel.ts:106 (same pattern)"
   },
-  "app/actions/lead-readiness/evaluate-readiness.ts::evaluateAndLogLeadReadiness::f::lib/lead-readiness/readiness-evaluator.ts:evaluateLeadReadiness:leads": {
+  "app/actions/lead-readiness/evaluate-readiness.ts::evaluateAndLogLeadReadiness::f::lib/lead-readiness/readiness-evaluator.ts:evaluateLeadReadiness:activities": {
    "status": "ADJUDICATED",
    "evidence": "pre-verified: leadReadinessDoor (resolveLeadVisibility + leadRowInScope) before any read - app/actions/lead-readiness/evaluate-readiness.ts:36"
   },
-  "app/actions/lead-readiness/evaluate-readiness.ts::evaluateAndLogLeadReadiness::f::lib/lead-readiness/readiness-evaluator.ts:evaluateLeadReadiness:activities": {
+  "app/actions/lead-readiness/evaluate-readiness.ts::evaluateAndLogLeadReadiness::f::lib/lead-readiness/readiness-evaluator.ts:evaluateLeadReadiness:leads": {
    "status": "ADJUDICATED",
    "evidence": "pre-verified: leadReadinessDoor (resolveLeadVisibility + leadRowInScope) before any read - app/actions/lead-readiness/evaluate-readiness.ts:36"
   },
@@ -2649,19 +1308,19 @@
    "status": "ADJUDICATED",
    "evidence": "platform library only: the unscoped call pins visibility_scope = platform - lib/assets/screenshot-capture.ts:1410; staff gate requireMarketing at app/actions/superadmin/screenshot-capture.ts:65"
   },
-  "app/actions/support.ts::getBrokerageTicketThread::f::lib/support/support-thread.ts:loadTicketThread:support_tickets": {
-   "status": "ADJUDICATED",
-   "evidence": "pre-verified: resolveAdminTicketScope(ticketId, \"read\") - app/actions/support.ts:623"
-  },
   "app/actions/support.ts::getBrokerageTicketThread::f::lib/support/support-thread.ts:loadTicketThread:support_ticket_messages": {
    "status": "ADJUDICATED",
    "evidence": "pre-verified: resolveAdminTicketScope(ticketId, \"read\") - app/actions/support.ts:623"
   },
-  "app/actions/support.ts::getMyTicketThread::f::lib/support/support-thread.ts:loadTicketThread:support_tickets": {
+  "app/actions/support.ts::getBrokerageTicketThread::f::lib/support/support-thread.ts:loadTicketThread:support_tickets": {
+   "status": "ADJUDICATED",
+   "evidence": "pre-verified: resolveAdminTicketScope(ticketId, \"read\") - app/actions/support.ts:623"
+  },
+  "app/actions/support.ts::getMyTicketThread::f::lib/support/support-thread.ts:loadTicketThread:support_ticket_messages": {
    "status": "ADJUDICATED",
    "evidence": "pre-verified: callerIsTicketSubmitter - app/actions/support.ts:335"
   },
-  "app/actions/support.ts::getMyTicketThread::f::lib/support/support-thread.ts:loadTicketThread:support_ticket_messages": {
+  "app/actions/support.ts::getMyTicketThread::f::lib/support/support-thread.ts:loadTicketThread:support_tickets": {
    "status": "ADJUDICATED",
    "evidence": "pre-verified: callerIsTicketSubmitter - app/actions/support.ts:335"
   },

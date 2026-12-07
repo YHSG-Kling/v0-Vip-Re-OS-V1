@@ -6,7 +6,7 @@ import { resolveModel } from "@/lib/ai/resolve-model"
 import { isValidUUID } from "@/lib/validations"
 import { handleError } from "@/lib/errors"
 import { z } from "zod"
-import { requireCaller, requireCallerWithAgent } from "@/lib/auth/require-caller"
+import { requireCallerWithAgent, requireStaffCaller } from "@/lib/auth/require-caller"
 // TOMBSTONE (wave 147, lane 147Z): `buildMarketReportAnalysis` (lib/market-intelligence/report-builder.ts) — the model-authored
 // analysis — is retired (file deleted); generateMarketReport below rides lib/market-reports/producer.ts:265 produceMarketReport.
 
@@ -140,7 +140,7 @@ export async function getMarketAlerts(params: {
     return { success: false, error: "Invalid agent ID" }
   }
 
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) return { success: false, error: auth.error }
 
   const supabase = await createClient()
@@ -228,7 +228,7 @@ export async function analyzeNeighborhood(params: {
     return { success: false, error: "Invalid agent ID" }
   }
 
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) return { success: false, error: auth.error }
 
   const supabase = await createClient()

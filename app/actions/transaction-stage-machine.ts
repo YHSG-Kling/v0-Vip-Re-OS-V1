@@ -1,7 +1,7 @@
 "use server"
 
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
-import { requireCallerTenant } from "@/lib/auth/require-caller"
+import { requireCallerTenant, requireStaffCallerTenant } from "@/lib/auth/require-caller"
 import { decideClaimedTenant } from "@/lib/platform/acting-context"
 import { createServiceClient } from "@/lib/supabase/service"
 import { TransactionOrchestrator } from "@/lib/transactions/transaction-orchestrator"
@@ -418,7 +418,7 @@ export async function markTransactionLost(params: {
   category: string
   earnestMoneyOutcome: "returned" | "forfeited"
 }): Promise<{ success: boolean; error?: string }> {
-  const auth = await requireCallerTenant(params.brokerageId)
+  const auth = await requireStaffCallerTenant(params.brokerageId)
   if (!auth.ok) return { success: false, error: auth.error }
   return ledgered(auth, { action: "transaction.deal.mark_lost", subject: { type: "transaction", id: params.transactionId }, riskClass: "IRREVERSIBLE", detail: { category: params.category, earnest_money_outcome: params.earnestMoneyOutcome } }, async () => {
 

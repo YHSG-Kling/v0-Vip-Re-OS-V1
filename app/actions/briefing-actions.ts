@@ -11,6 +11,7 @@ import {
   type UserTypeBrief,
 } from "@/lib/intelligence/user-type-briefs"
 import { createClient } from "@/lib/supabase/server"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 // Helper to validate UUID is not null/undefined/"null"/"undefined"
 function isValidUUID(id: any): id is string {
@@ -79,7 +80,7 @@ export async function generateBriefing(
   error?: string
 }> {
   try {
-    const context = await getAgentContext()
+    const context = await getStaffAgentContext()
     if (!context?.agentId || !isValidUUID(context.agentId)) {
       return { briefing: null, error: "Agent context not available" }
     }
@@ -135,7 +136,7 @@ export async function getUserTypeBrief(input?: {
 
 export async function markBriefingViewed(): Promise<{ success: boolean; error?: string }> {
   try {
-    const context = await getAgentContext()
+    const context = await getStaffAgentContext()
     if (!context?.agentId) {
       return { success: false, error: "Agent context not available" }
     }

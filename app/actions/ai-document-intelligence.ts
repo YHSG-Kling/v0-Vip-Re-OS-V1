@@ -9,6 +9,7 @@ import { isValidUUID } from "@/lib/validations"
 import { handleError } from "@/lib/errors"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
 import { createServiceClient } from "@/lib/supabase/service"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 // Wave 98 (98C): every model call in this file is BOOKED to the SESSION tenant (lib/ai/generate.ts::bookedGenerateObject).
 const generateObject = bookedGenerateObject("ai_document_intelligence")
@@ -51,7 +52,7 @@ interface DocumentScope {
 async function scopeDocument(documentId: string): Promise<DocumentScope> {
   if (!isValidUUID(documentId)) return { ok: false, error: "Invalid document ID" }
 
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) return { ok: false, error: "Unauthorized" }
 
   // Service client so the tenancy check sees the row's real stamp rather than an

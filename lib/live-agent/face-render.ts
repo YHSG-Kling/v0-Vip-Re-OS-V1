@@ -155,11 +155,20 @@ export async function resolveFaceRenderProvider(params: {
 }): Promise<FaceRenderProvider[]> {
   void params.agentId // reserved — see doc comment above
   const svc = createServiceClient()
-  const { data } = await svc
+  const { data, error } = await svc
     .from("brokerage_settings")
     .select("live_agent_face_provider_order")
     .eq("brokerage_id", params.brokerageId)
     .maybeSingle()
+  // Wave 159 (159X1): a REFUSED read is not "no row". Reading it as the default order
+  // (which admits every backup) would switch the Simli fail-over back on for a tenant
+  // that turned it off, whenever the settings read fails. Fail closed: the primary
+  // alone, so the door falls through to its existing text fail-over. A row that is
+  // genuinely absent still reads as the column DEFAULT (m627), as it always did.
+  if (error) {
+    console.error(`[face-render] provider order unreadable for this brokerage — backups withheld: ${error.message}`)
+    return [DEFAULT_FACE_PROVIDER_ORDER[0]]
+  }
   return normalizeProviderOrder(data?.live_agent_face_provider_order)
 }
 

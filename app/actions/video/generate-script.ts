@@ -47,7 +47,7 @@
 
 import { toLibraryScriptType } from "@/app/types/video-generation"
 import { createClient } from "@/lib/supabase/server"
-import { requireCaller } from "@/lib/auth/require-caller"
+import { requireStaffCaller } from "@/lib/auth/require-caller"
 import { generateAIResponse } from "@/lib/ai/models"
 import { KernelEvent } from "@/lib/kernel/events"
 import { loadBrandVoicePrompt } from "@/lib/ai-isa/brand-voice-prompt"
@@ -152,7 +152,7 @@ export async function generateVideoScript(
 
   // Reads brand-voice config, spends paid inference and writes a review row —
   // authenticate before any of that, and derive the tenant from the session.
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) return { success: false, error: auth.error }
   const brokerageId = auth.brokerageId
   const userId = auth.userId

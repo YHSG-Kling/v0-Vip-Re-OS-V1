@@ -33,6 +33,10 @@ export const SESSION_TOKENS: ReadonlyArray<SessionToken> = [
   { name: "requireAdmin",                            re: /\brequireAdmin\b/,                               on: "identifiers" },
   { name: "requirePlatform*",                        re: /\brequirePlatform\w*\b/,                         on: "identifiers" },
   { name: "getAgentContext",                         re: /\bgetAgentContext\b/,                            on: "identifiers" },
+  // wave 159 lane 159F6: the staff-seat floor (lib/auth/require-caller.ts) — a door swapped onto it still reads the session
+  { name: "requireStaffCaller*",                     re: /\brequireStaffCaller\w*\b/,                      on: "identifiers" },
+  { name: "getStaffAgentContext",                    re: /\bgetStaffAgentContext\b/,                       on: "identifiers" },
+  { name: "requireStaffWriteContextForTenant",       re: /\brequireStaffWriteContextForTenant\b/,          on: "identifiers" },
 ]
 
 /**

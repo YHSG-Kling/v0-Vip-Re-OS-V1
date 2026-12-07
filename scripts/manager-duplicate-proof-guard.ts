@@ -65,15 +65,15 @@ export const DUPLICATE_ACTION_LEDGER: Readonly<Record<string, LedgerRow>> = {
   // canonical writer). The communications.ts namesake's CRM mirror was merged onto lib/crm/sync.ts syncContactNoteToCRM, called by
   // the survivor, BEFORE the twin was deleted; scripts/wave157-o3-guard.ts W157-39 drives it.
   addContactNote: { verdict: "retired", retiredTwins: [{
-    twin: "app/actions/communications.ts", survivor: "app/actions/contacts.ts:595",
+    twin: "app/actions/communications.ts", survivor: "app/actions/contacts.ts:607",
     steps: {
       file_function: "app/actions/communications.ts:391 addContactNote({ contactId, note, category }) (wave-157 base 968ce599)",
       intended_behaviour: "pin a note to a contact and mirror it to the external CRM (GoHighLevel)",
-      candidate_survivor: "app/actions/contacts.ts:595 addContactNote — the canonical contact_notes writer the CRM note box (app/crm/page.tsx) and the voice assistant call",
+      candidate_survivor: "app/actions/contacts.ts:607 addContactNote — the canonical contact_notes writer the CRM note box (app/crm/page.tsx) and the voice assistant call",
       survivor_covers: "the same contact_notes row (with author_user_id and is_private the twin never wrote), the contact proven in the session tenant, and the CRM mirror through lib/crm/sync.ts syncContactNoteToCRM on the tenant's own GHL credential with one receipt per note",
       callers_migrated: "the twin had 0 importers and no string-keyed mention — nothing to migrate; the survivor's two callers now carry the mirror",
       unique_behaviour: "MERGED FIRST: the GHL mirror (syncContactToGHL + addGHLContactNote), the contact-in-tenant proof, the external ids returned. NOT merged: the PLATFORM env credential (a tenant's notes went to the product's own GHL location — now the tenant's own connection only), mirroring a private note, and the unused `category` (no column)",
-      retired_with_tombstone: "communications.ts — tombstone names app/actions/contacts.ts:595",
+      retired_with_tombstone: "communications.ts — tombstone names app/actions/contacts.ts:607",
       guards_rerun: RERUN + " — wave 157 lane 157O.3: scripts/wave157-o3-guard.ts W157-39 (the survivor's mirror driven, its disappearance caught)",
     } }] },
   approveSocialPost: { verdict: "kept", class: "lane_domain", survivor: null, dependency: "both wired — listing-media.ts:329 (listing social panel) and social-media-automation.ts:464 (command center, social dashboard); app/actions/social* is lane 146E's domain and the approval door is contract C5 (approverFor)." },
