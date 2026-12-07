@@ -5,13 +5,15 @@
 - **Who runs it:** the owner, or platform-owner execution with the owner's explicit approval recorded first, in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`.
 - **What a lane did:** lane 159B only READ the live database, through catalog SELECTs and counts. Every query and every result is in `WAVE159-LIVE-SECURITY-READBACK.md`:
   - Appendix A: LR01–LR31, 2026-12-04.
-  - Appendix B: LR45–LR90, 2026-12-07.
+  - Appendix B: LR45–LR93, 2026-12-07.
 - **Who wrote the packets:**
   - Packets 1 and 2: lane 159B.
   - Packets 3–10: other lanes (A0, A4, T, L, D, S and A1).
   - Packets 11 and 12: lanes V and K2 wrote the files; lane 159B wrote their sections from the files and LR70 / LR71.
   - Packets 13–18 (m1373–m1377, m1379): lane 159B, from the independent review's live-reach findings (A, B, C, R2E-01, R2E-02) and lane 159A0's consent finding. Each section carries its column split, its census of session-client writers, and its read-backs.
-  - The sections headed `## Packet — m13NN` at the end: lane 159B2 (m1378, m1380–m1387).
+  - The sections headed `## Packet — m13NN` near the end: lane 159B2 (m1378, m1380–m1387). They carry no ordinal, so they are never renumbered.
+  - Packet 19 (m1369): lane 159A4 wrote the file and its section. It was headed "Packet 11" when it landed; lane 159B renumbered it to 19 (file order) so every ordinal is unique.
+  - Packets 20 and 21 (m1370, m1371): lane 159B, from the catalog sweep (LR89, LR90, LR92, LR93).
   - Lane 159B wrote the owner section for each of Packets 3–9 from that file's own header, plus the live reads LR55, LR56 and LR58–LR60 (2026-12-07). The section cites the file's statements by line rather than copying them, so there is one copy of every statement.
   - Lane 159A1 wrote Packet 10's section the same way. Its live reads are labelled in the section and listed in the lane's report.
 - **One section per staged file.** The guard reads `supabase/migrations/` and fails until every staged Wave 159 file has its own `## Packet` section here.
@@ -60,8 +62,11 @@ The guard fails on:
 | 16 | `supabase/migrations/m1376-a-vendor-row-is-changed-only-by-tenant-staff.sql` | **P0.** Only tenant staff change or delete a vendor; nobody signed in changes its access, category, status, verification or placement. | 0 (LR72, LR75, LR83, LR84) | Low. Every writer is on the service client. |
 | 17 | `supabase/migrations/m1377-a-showing-or-open-house-row-never-leaves-its-tenant.sql` | **P1 (latent).** Drops the NULL-tenant arm on four tables; staff and assigned-coordinator reach; the portal keeps its own showings; the tenant of a row never moves. | 0 (LR75: 0 rows in all four) | Low. The ShowingTime sync passes (same value). |
 | 18 | `supabase/migrations/m1379-a-stop-or-consent-flag-is-written-only-by-the-consent-door.sql` | **P0.** No signed-in user changes a stop, opt-out, DNC or TCPA column on contacts or leads; the consent doors (service role) do. | 0 (LR78, LR87, LR88) | Low. The two browser writers moved (A0, e0d13fbab). |
+| 19 | `supabase/migrations/m1369-a-stored-secret-is-not-readable-by-a-signed-in-browser.sql` (A4) | Revokes browser SELECT on the provider-secret columns of nine tables (see the section). | 0 (grants only) | See Packet 19. |
+| 20 | `supabase/migrations/m1370-a-lead-score-is-moved-only-by-staff-of-the-contacts-tenant.sql` | **P0.** `adjust_lead_score` is no longer callable signed out, and a signed-in caller must be tenant staff of the contact's tenant. `search_path` pinned. | 0 (LR89, LR92) | Low. The one caller (a staff seat's feedback analysis) is unchanged. |
+| 21 | `supabase/migrations/m1371-an-invitation-never-seats-someone-above-what-its-inviter-may-assign.sql` | **P0 role.** A team lead's invitation is only of a type a team lead may assign (the `inviteUser` bound) and names the team lead as inviter; nobody writes a `superadmin` invitation. | 0 (LR90, LR93: 0 invitations) | Low. Every writer is on the service client. |
 
-**Apply order for Packets 13–18:** m1373, then m1374, m1376, m1377 and m1379 (any order; m1379's code precondition is met at e0d13fbab), then m1375 only after m1349 (Packet 3). The P0s first: m1373, m1374, m1376, m1379.
+**Apply order for Packets 13–18:** m1373, then m1374, m1376, m1377 and m1379 (any order; m1379's code precondition is met at e0d13fbab), then m1375 only after m1349 (Packet 3). The P0s first: m1373, m1374, m1376, m1379. **Packets 20 and 21** (m1370, m1371) depend on nothing and may run any time; both are P0.
 
 The Wave 158 migrations that are already live are NOT packets here. Their acceptance and their exact rollback SQL are in `WAVE159-LIVE-SECURITY-READBACK.md` §3.
 
@@ -1216,12 +1221,12 @@ Read-only catalog SELECTs, one per call, on project `hrvaqgvukzxfskkcrwbt`. Ever
 These are listed, not adjudicated. Each needs a read of whose subject arm writes which money column before a packet is drafted.
 
 **Further hits — the integrator allocates a number before any packet is written** (ranked by exposure):
-1. `adjust_lead_score(uuid, integer, text)` (LR82 21:13:25Z, LR89 21:13:33Z) — SECURITY DEFINER, EXECUTE for PUBLIC, `anon` and `authenticated`, body `UPDATE public.contacts SET engagement_score = … WHERE id = p_contact_id` with no tenant check. Anyone, signed in or not, can move any tenant's contact score. P0.
+1. `adjust_lead_score(uuid, integer, text)` (LR82 21:13:25Z, LR89 21:13:33Z) — SECURITY DEFINER, EXECUTE for PUBLIC, `anon` and `authenticated`, body `UPDATE public.contacts SET engagement_score = … WHERE id = p_contact_id` with no tenant check. Anyone, signed in or not, can move any tenant's contact score. P0. **Packet drafted: m1370 (Packet 20).**
 2. `vendor_marketplace_profiles` (`vendor_profiles_self_update`): Stripe account, payout method, subscription tier and status, category. P0 money.
 3. `title_company_users` (self update): `access_level`, `brokerage_id`. P0 reach.
 4. `vendor_bookings` (`vendor_update_own`): budget and approval columns. P0 money.
 5. `buyer_financial_profiles` (`bfp_agent_own`): pre-approval and down-payment amounts, verified flags. P0 money.
-6. `user_invitations` (`user_invitations_tenant_write`, ALL; LR90 21:44:03Z): admits `team_lead` with no limit on the invited `user_type`, so a team lead can write an invitation row for an admin or broker seat. P0 role, once a door honours the row.
+6. `user_invitations` (`user_invitations_tenant_write`, ALL; LR90 21:44:03Z): admits `team_lead` with no limit on the invited `user_type`, so a team lead can write an invitation row for an admin or broker seat. P0 role: the resend door honours the row today (Packet 21). **Packet drafted: m1371 (Packet 21).**
 7. `tours` (`tours_agent_own`, ALL): `agent_id`, `status` and `brokerage_id` updatable. P1.
 8. The V3 entitlement tables: `ai_tool_usage`, `ai_subscription_tier`, `feature_access_overrides`, `tenant_phone_numbers`. P0-shaped; NULL-row counts not yet read.
 9. The rest of the P0 list above, then the P1 list.
@@ -1733,7 +1738,7 @@ columns (small, does not change who sees which listing). Nothing is drafted blin
 
 ---
 
-## Packet 11 — m1369: a stored secret is not readable by a signed-in browser (lane 159A4)
+## Packet 19 — m1369: a stored secret is not readable by a signed-in browser (lane 159A4)
 
 File: `supabase/migrations/m1369-a-stored-secret-is-not-readable-by-a-signed-in-browser.sql`.
 
@@ -1938,3 +1943,126 @@ That is 12 rows: 13 statements in 10 exported functions, one of them dormant. No
 - jsonb keys inside `brokerage_settings.settings` / `social_accounts` and `global_settings.additional_settings` are not column-protected. Like `config`, they are held.
 
 **Why the list above is not under the guard's register heading.** The guard (`scripts/wave159-b-guard.ts` §B) reads a table under the exact heading "Code waiting on this packet:" as code that uses schema only this packet creates. It marks any row STALE whose column is already in `scripts/schema-snapshot.ts`. Every column above is live, and this packet takes access away rather than creating schema. So a register row here would always read as STALE. This packet creates no schema, so it has no register rows; the list keeps the same name with a suffix, so the guard does not parse it.
+
+## Packet 20 — m1370: a lead score is moved only by staff of the contact's tenant (lane 159B, from the catalog sweep, P0)
+
+File: `supabase/migrations/m1370-a-lead-score-is-moved-only-by-staff-of-the-contacts-tenant.sql` (lane 159B).
+
+**Who runs it:** the owner, in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`. No lane and no integrator applies it.
+
+**Apply order:** any time; it depends on no other packet.
+
+**What is open today** (LIVE READS LR82 2026-12-07T21:13:25Z, LR89 21:13:33Z, LR92 22:20:20Z):
+1. `public.adjust_lead_score(p_contact_id uuid, p_adjustment integer, p_reason text)` is SECURITY DEFINER, owned by `postgres`, with no `search_path` setting.
+2. EXECUTE is granted to PUBLIC, `anon`, `authenticated` and `service_role`.
+3. Its whole body adds `p_adjustment` to `contacts.engagement_score` WHERE `id = p_contact_id`. It has no tenant, seat or reach check, and as `postgres` no contacts policy holds it.
+4. One overload. No public function calls it. 4 contacts, all 4 with a score.
+
+**Consequence:** anyone with the project's public key, signed in or not, can call `/rest/v1/rpc/adjust_lead_score` and move any tenant's contact score by any amount. The score feeds lead ranking and routing.
+
+**Callers in the repository** (comment-stripped search of app, lib, components, hooks, supabase/functions and services): one.
+
+| File | Function | Client | Once applied |
+|---|---|---|---|
+| `app/actions/ai-showing-management.ts:1047` | `aiAnalyzeShowingFeedback` | session (signed-in user) | **Unchanged for a staff seat of the contact's tenant.** The contact comes from a feedback row the caller just read through RLS. A non-staff seat, or a contact of another tenant, is refused 42501. |
+
+No cron, webhook or service-role path calls it. `scripts/555-create-advanced-ai-systems-schema.sql` is a script, not a caller.
+
+**Code follow-up (not a register row; the function is live, so nothing waits on schema):** `aiAnalyzeShowingFeedback` does not read the rpc's `{ error }`. After this packet a refusal leaves the score unmoved while the analysis is still returned. It should read and relay the refusal (CLAUDE.md §3).
+
+**BEFORE readback** (file lines 41–47; STOP if any differs):
+```sql
+SELECT p.prosecdef, p.proconfig, p.proacl::text FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+ WHERE n.nspname = 'public' AND p.proname = 'adjust_lead_score';                    -- t | NULL | {=X/postgres,…,anon=X/postgres,authenticated=X/postgres,…}
+SELECT has_function_privilege('anon', 'public.adjust_lead_score(uuid,integer,text)', 'EXECUTE');   -- t
+SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+ WHERE n.nspname = 'public' AND p.proname = 'adjust_lead_score';                    -- 1
+```
+Rows this packet changes: **0**. It replaces a function body and changes grants; it writes no row.
+
+**The change** (one transaction, file lines 49–81):
+1. Lines 51–75: the same signature, return type and arithmetic. An END-USER caller is refused 42501 unless it is a tenant staff seat (`is_tenant_staff_seat()`, LR86: no vendor, no contact) AND the contact is in its tenant (`contacts.brokerage_id = current_user_brokerage_id()`). `search_path` is pinned.
+   - The end user is marked by the JWT role claim (`authenticated` / `anon`). Inside a SECURITY DEFINER function `current_user` is the owner, so the claim decides; PostgREST sets it on every request.
+   - `service_role` and the SQL editor are not end users and pass.
+2. Lines 77–79: revoke EXECUTE from PUBLIC and `anon`; `authenticated` and `service_role` keep it.
+
+**AFTER readback** (file lines 83–94):
+```sql
+SELECT has_function_privilege('anon', 'public.adjust_lead_score(uuid,integer,text)', 'EXECUTE'),
+       has_function_privilege('authenticated', 'public.adjust_lead_score(uuid,integer,text)', 'EXECUTE'),
+       has_function_privilege('service_role', 'public.adjust_lead_score(uuid,integer,text)', 'EXECUTE');      -- f, t, t
+```
+- **Positive:** a test agent of tenant A (`BEGIN; SET LOCAL ROLE authenticated; SET LOCAL request.jwt.claims = '{"sub":"<agent>","role":"authenticated"}'; … ROLLBACK`): `SELECT public.adjust_lead_score('<tenant A contact>', 1)` returns and the score moves by 1.
+- **Positive:** as `service_role`: `SELECT public.adjust_lead_score('<any contact>', 0)` returns.
+- **Negative:** as `anon`: the same call is refused (permission denied, 42501).
+- **Negative:** a test agent of tenant B on tenant A's contact: 42501 "That contact is not in your brokerage."
+- **Negative:** a client-portal (contact) or vendor seat of tenant A: 42501.
+
+**Rollback** (file lines 96–112, exact inverse): restore the LR92 body (quoted in the file), reset `search_path`, and grant EXECUTE back to PUBLIC, `anon`, `authenticated` and `service_role`.
+
+**Code waiting on this packet:** none (no schema added; the function already exists live).
+
+## Packet 21 — m1371: an invitation never seats someone above what its inviter may assign (lane 159B, from the catalog sweep, P0 role)
+
+File: `supabase/migrations/m1371-an-invitation-never-seats-someone-above-what-its-inviter-may-assign.sql` (lane 159B).
+
+**Who runs it:** the owner, in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`. No lane and no integrator applies it.
+
+**Apply order:** any time; it depends on no other packet. It composes with m1373 either way.
+
+**What is open today** (LIVE READS LR90 2026-12-07T21:44:03Z, LR93 22:20:25Z):
+1. `user_invitations_tenant_write` (ALL, roles `public`) is, for USING and WITH CHECK alike, `brokerage_id = current_user_brokerage_id() AND current_user_type() IN ('broker','broker_admin','admin','team_lead')`. It does not bound the invited `user_type`.
+2. `user_invitations.user_type` has no CHECK. `authenticated` and `anon` hold `arwdDxtm`. The one trigger touches `updated_at` only. 0 invitations.
+
+**Consequence (P0, a working path today):**
+1. A team lead POSTs a `user_invitations` row with `user_type` `admin` (or `broker`) and `invited_by` = themselves.
+2. `resendInvitationAction` (`app/actions/admin/invitations.ts:143`) admits a team lead and reaches an invitation that seat sent.
+3. `redispatchInvitation` (`lib/kernel/users.ts`) sends the auth invite with the row's `user_type` in its metadata. `handle_new_auth_user` seeds `users.user_type` from it (LR79), and the redispatch writes the same type onto the user row.
+
+So a team lead can mint a tenant admin. The resend door trusts the row; it does not re-check the type against the resender.
+
+**The app door that already bounds it:** `app/actions/admin/invite-user.ts` `inviteUser`.
+- A team lead may assign only `BROKERAGE_ASSIGNABLE_ROLES` (agent, tc, team_lead, compliance_officer, vendor; line 62).
+- Only platform staff may assign `SUPERADMIN_ONLY_ROLES` (superadmin; line 69).
+
+This packet writes that same bound into the policy, so the REST door and the app door agree. The tenant-admin arm stays the policy's own roster (broker, broker_admin, admin); each is in `TENANT_ADMIN_USER_TYPES` (`lib/auth/resolve-user-role.ts`). `broker_owner` is absent from the live policy and is not added, because no code writes this table on a session client.
+
+**Owner question (not changed here):** the app lets a team lead invite a `compliance_officer`, a seat ranked above `team_lead` (`ROLE_AUTHORITY_RANK`, `lib/auth/role-grants.ts:98`). The packet mirrors the app; narrowing it is the owner's ruling.
+
+**Writers and readers in the repository:** every one uses the service client and is not judged by this policy.
+- Writers: `lib/kernel/users.ts` (insert, update, redispatch, reopen), `lib/kernel/sponsor-conversion.ts:994`, `app/actions/admin/invitations.ts:188` (revoke), `app/actions/superadmin/tenant-users.ts:412`, `lib/onboarding/state-machine.ts` (first-login acceptance).
+- Readers: `app/actions/admin/invitations.ts:95`, `app/actions/onboarding/ensure-agent-brokerage.ts:115`, `app/actions/superadmin/tenant-users.ts:104`.
+
+No working path changes; only a seat's REST write is narrowed.
+
+**Code follow-up:** `resendInvitationAction` should re-check the invitation's `user_type` against the resender's tier (the `inviteUser` bound). After this packet no seat can write such a row, but a row written before it, or by a future door, would still be honoured.
+
+**BEFORE readback** (file lines 43–48; STOP if any differs):
+```sql
+SELECT policyname, cmd, qual, with_check FROM pg_policies WHERE schemaname = 'public' AND tablename = 'user_invitations' ORDER BY 1;  -- 2 rows (LR93)
+SELECT count(*) FROM public.user_invitations;                                                                         -- 0
+SELECT count(*) FROM pg_constraint WHERE conrelid = 'public.user_invitations'::regclass AND contype = 'c'
+   AND pg_get_constraintdef(oid) ILIKE '%user_type%';                                                                 -- 0
+```
+Rows this packet changes: **0**. It changes one policy; it writes no row.
+
+**The change** (one transaction, file lines 50–72): `ALTER POLICY user_invitations_tenant_write`.
+- **USING:** a team lead reaches only invitations of a type a team lead may assign; tenant admins reach every invitation of the tenant.
+- **WITH CHECK:** the written row is never `superadmin`. A team lead's row must be of a team-lead type AND name the team lead as `invited_by`, so a forged inviter cannot place the row in someone else's reach.
+
+**AFTER readback** (file lines 74–86):
+```sql
+SELECT qual, with_check FROM pg_policies WHERE schemaname = 'public' AND tablename = 'user_invitations'
+   AND policyname = 'user_invitations_tenant_write';                                   -- both name team_lead with the five types
+```
+- **Positive:** a test team lead of tenant A (`BEGIN; SET LOCAL ROLE authenticated; SET LOCAL request.jwt.claims = …; … ROLLBACK`) inserts a row with `user_type` `agent` and `invited_by` = themselves: 1 row.
+- **Positive:** a test admin of tenant A inserts `user_type` `broker`: 1 row.
+- **Positive:** the app's own invite (`inviteUser` → `lib/kernel/users.ts`, service role) is unchanged.
+- **Negative:** the team lead inserts `user_type` `admin`: "new row violates row-level security policy" (42501).
+- **Negative:** the team lead inserts `agent` with `invited_by` = another user: 42501.
+- **Negative:** the admin inserts `superadmin`: 42501.
+- **Negative:** the team lead updates an `admin` invitation: 0 rows.
+
+**Rollback** (file lines 88–93, exact inverse): restore the LR93 text of `user_invitations_tenant_write`.
+
+**Code waiting on this packet:** none (no schema added).

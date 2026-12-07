@@ -58,7 +58,7 @@ const raw = (f: string) => { const p = join(ROOT, f); return existsSync(p) ? rea
 
 import {
   APPROVAL, CODE_DIRS, HEADER, MIG_DIR, PACKETS_DOC, READBACK, REGISTER_HEADING, cacheAlreadyHolds, createdBy, executable, firstLine,
-  judgeAccepted, judgeRegister, migrations, packetColumnUses, packetOnlySchema, packetRegister, pendingUsesIn, privilegedListsOf,
+  isNewName, legacyMigrations, judgeAccepted, judgeRegister, migrations, packetColumnUses, packetOnlySchema, packetRegister, pendingUsesIn, privilegedListsOf,
   privilegedWritesIn, registerIO, registerOf, sameUse, stagedSqlAdmitted, useKey, walk,
   type PacketColumn, type PendingUse, type PrivilegedList, type RegisterIO, type RegisterRow,
 } from "./packet-register"
@@ -104,6 +104,12 @@ function main() {
   console.log(`  · packet-only schema: ${packetCols.length} (table, column) pair(s): ${packetCols.map((c) => `${c.table}.${c.column}`).join(", ") || "(none)"}; ` +
     `${packetNames.size} table/function/trigger name(s): ${[...packetNames].join(", ") || "(none)"}`)
   check("the packets create schema the live cache does not hold (the denominator is not zero)", packetCols.length + packetNames.size > 0)
+  const legacy = legacyMigrations(ROOT)
+  check("the applied history the name rule reads includes every legacy-numbered migration (a function a packet REPLACES is not a new name)",
+    legacy.length > 0 && legacy.every((l) => ps.applied.includes(executable(l.sql))), { legacy: legacy.length })
+  check("POSITIVE CONTROL (name rule): a function a legacy migration defines is not new; a function no applied text names is new",
+    !isNewName("w_score", executable("-- 001-legacy.sql\nCREATE OR REPLACE FUNCTION public.w_score(p uuid) RETURNS void AS $$ select 1 $$ LANGUAGE sql;")) &&
+      isNewName("w_score_v2", executable("CREATE OR REPLACE FUNCTION public.w_score(p uuid) RETURNS void AS $$ select 1 $$ LANGUAGE sql;\n-- w_score_v2 is only in a comment")))
   const held = cacheAlreadyHolds(snap, createdColumns, createdTables)
   check("the generated schema cache does not already hold, for that table, schema a not-applied packet creates (a hand edit would let code pass early)",
     createdColumns.length + createdTables.length > 0 && held.length === 0, held)
