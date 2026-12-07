@@ -87,7 +87,7 @@ const dataUrl = (code: string) => `data:text/javascript,${encodeURIComponent(cod
 function clientStub(file: string): string | null {
   let src = ""
   try { src = readFileSync(file, "utf8") } catch { return null }
-  if (!/^\s*(\/\*[\s\S]*?\*\/\s*|\/\/[^\n]*\n\s*)*["']use client["']/.test(src)) return null
+  if (!/^\s*["']use client["']/.test(stripComments(src))) return null
   const names = new Set<string>()
   for (const m of src.matchAll(/^export\s+(?:async\s+)?(?:function\*?|const|let|var|class)\s+([A-Za-z_$][\w$]*)/gm)) names.add(m[1])
   for (const m of src.matchAll(/^export\s*\{([^}]*)\}/gm)) for (const part of m[1].split(",")) { const p = part.trim().replace(/^type\s+/, ""); if (!p || /^type\s/.test(part.trim())) continue; const n = p.split(/\s+as\s+/).pop()!.trim(); if (n && n !== "default") names.add(n) }

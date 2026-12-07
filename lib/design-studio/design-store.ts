@@ -195,7 +195,7 @@ async function listDesignMedia(actor: DesignActor, deps: DesignDeps, brokerageNa
   }
   const scope = await (deps.listingScope ?? defaultListingScope)(svc, actor)
   if (!scope.ok) return { ok: false, error: scope.error }
-  const ls = await scope.apply(svc.from("listings").select("id").is("deleted_at", null)).limit(300)
+  const ls = await scope.apply(svc.from("listings").select("id").eq("brokerage_id", actor.brokerageId).is("deleted_at", null)).limit(300)
   if (ls.error) return { ok: false, error: `Your listings could not be read (${ls.error.message}).` }
   const listingIds = ((ls.data ?? []) as Row[]).map((x) => String(x.id))
   if (listingIds.length) {
@@ -211,10 +211,12 @@ async function listDesignMedia(actor: DesignActor, deps: DesignDeps, brokerageNa
 }
 
 /** The listings the seat may bind a design to (its listing scope — never the tenant's whole board for an agent). */
+// The tenant is pinned at the call site as well as inside the scope: an injected `listingScope` cannot widen a read past the
+// session's brokerage, and `test:tenant-scope` can see the predicate it judges.
 async function listDesignListings(actor: DesignActor, deps: DesignDeps): Promise<{ ok: true; items: DesignListingFacts[] } | Fail> {
   const scope = await (deps.listingScope ?? defaultListingScope)(deps.client, actor)
   if (!scope.ok) return { ok: false, error: scope.error }
-  const r = await scope.apply(deps.client.from("listings").select("id, address, city, state, list_price, bedrooms, bathrooms, sqft").is("deleted_at", null)).limit(200)
+  const r = await scope.apply(deps.client.from("listings").select("id, address, city, state, list_price, bedrooms, bathrooms, sqft").eq("brokerage_id", actor.brokerageId).is("deleted_at", null)).limit(200)
   if (r.error) return { ok: false, error: `Your listings could not be read (${r.error.message}).` }
   return { ok: true, items: ((r.data ?? []) as Row[]).map(listingFacts) }
 }
