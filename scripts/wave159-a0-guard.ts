@@ -19,7 +19,14 @@
  *
  * Stubbed (counted, never a product edit): server-only; lib/supabase/service (the in-memory client); lib/teams/team-scope
  * leadsAgentsTeam (its database function, answered from the fixture's teams.team_lead_id + agents.team_id — its own rule is
- * test:team-scope's). Nothing else is replaced. SIMULATED: no live database, no row security, no CHECK or FK.
+ * test:team-scope's); for the doors (§6, §7) the session (lib/identity/get-agent-context, the cookie client's auth.getUser),
+ * next/headers, next/cache, and lib/deal-health/health-scorer calculateDealHealth (the stage door's fire-and-forget rescan —
+ * counted, never run, so no late write lands in another database). Nothing else is replaced. SIMULATED: no live database, no row
+ * security, no CHECK or FK.
+ *
+ * §7 (coordinator pass 3, owner OC-4 "compliance needs to also have write capabilities to fix"): the two correction acts —
+ * correct_contact_record and move_controlled_stage — at the kernel and through their doors (updateContact,
+ * advanceTransactionStage); and lane A3's OC-5 claim about loadDealWorkAccess, driven (BARE-TC).
  *
  * Run:          NODE_OPTIONS=--max-old-space-size=3072 npx tsx scripts/wave159-a0-guard.ts
  * Red at base:  W159A0_ROOT=<pre-wave tree> NODE_OPTIONS=--max-old-space-size=3072 npx tsx scripts/wave159-a0-guard.ts
@@ -83,8 +90,10 @@ const STUBS: Record<string, string> = {
   // §6 (the assignment door, a "use server" action): the SESSION seat is the fixture's; nobody signed in reads as unauthenticated.
   "next/cache": "export function revalidatePath(){} export function revalidateTag(){}",
   "@/lib/identity/get-agent-context": `export async function getAgentContext(){ return ${S}.session ?? { userId: "", agentId: null, brokerageId: null, teamId: null, userType: "", role: "", isAuthenticated: false } }`,
+  // §7: the stage door's fire-and-forget health rescan is counted, never run — a late write must not land in another database.
+  "@/lib/deal-health/health-scorer": `export * from ${JSON.stringify(pathToFileURL(join(ROOT, "lib/deal-health/health-scorer.ts")).href)}; export async function calculateDealHealth(){ ${S}.healthCalls = (${S}.healthCalls ?? 0) + 1; return { overallScore: 0, riskLevel: "low", interventions: [] } }`,
   // teams.team_lead_id → the led team; agents.team_id → the agent's team (the real one asks a database function).
-  "@/lib/teams/team-scope": `export async function leadsAgentsTeam(svc, userId, agentId){ ${S}.teamScopeCalls++; const t = ${S}.mem.tables; const led = (t.teams ?? []).find((x) => x.team_lead_id === userId && !x.deleted_at) ?? null; if (!led) return { ok: true, leads: false, ledTeamId: null }; const a = (t.agents ?? []).find((x) => x.id === agentId); return { ok: true, leads: !!a && a.team_id === led.id, ledTeamId: led.id } }`,
+  "@/lib/teams/team-scope":`export async function leadsAgentsTeam(svc, userId, agentId){ ${S}.teamScopeCalls++; const t = ${S}.mem.tables; const led = (t.teams ?? []).find((x) => x.team_lead_id === userId && !x.deleted_at) ?? null; if (!led) return { ok: true, leads: false, ledTeamId: null }; const a = (t.agents ?? []).find((x) => x.id === agentId); return { ok: true, leads: !!a && a.team_id === led.id, ledTeamId: led.id } }`,
 }
 const dataUrl = (code: string) => `data:text/javascript,${encodeURIComponent(code)}`
 function aliasPath(rel: string): string | null {
@@ -804,6 +813,243 @@ async function main() {
         chains(body).length > 0 && chains(body).length === (body.match(/\.from\(/g) ?? []).length && unpinned(body).length === 0 && /const B = ctx\.brokerageId/.test(body) && !/brokerage/i.test(signature) && /assignedSeatOf\(/.test(body) && !/\[\s*"tc"\s*,/.test(body),
         { unpinned: unpinned(body), signature })
       check("§6 POSITIVE CONTROL — the pin finder recognises an unpinned multi-line chain", unpinned(`const { data } = await svc\n  .from("users")\n  .select("id")\n  .eq("id", to)`).length === 1)
+    }
+  }
+
+  // ═══ §7 — OC-4 CORRECTIONS (coordinator pass 3) and lane A3's OC-5 claim ═══════════════════════════════════════════════════
+  // Owner: "compliance needs to also have write capabilities to fix". Lanes A3 (a contact record) and A2 (a deal's stage) could
+  // not build their doors: COMPLIANCE_WRITE_ACTIONS had no act for either. Two acts join the ONE vocabulary and both doors go
+  // through withComplianceWrite. Every case runs in its OWN database (the read world above stays write-free). At base the acts
+  // do not exist: the kernel refuses them as unknown_act, leaves no audit row, and the doors take the old paths.
+  section("§7 · correct_contact_record and move_controlled_stage through withComplianceWrite — and their two doors (updateContact, advanceTransactionStage)")
+  {
+    const V0 = "2026-12-01T00:00:00.000Z", VSTALE = "2026-11-30T00:00:00.000Z", V1 = "2026-12-02T00:00:00.000Z"
+    const WHY = "The buyer's legal first name is misspelled on the record", MOVE_WHY = "Lender confirmed clear to close in writing"
+    const ENGLISH = (s: unknown) => typeof s === "string" && s.length > 0 && !/\b[a-z]+_[a-z_]+\b/.test(s) && !/[0-9a-f]{8}-[0-9a-f]{4}-/.test(s)
+    const cw = fn(OV, "withComplianceWrite")
+    const fresh = (mut?: (s: Record<string, Row[]>) => void) => world((s) => {
+      for (const c of s.contacts) Object.assign(c, { updated_at: V0, deleted_at: null, first_name: "Avery", last_name: "One", email: "one@example.test", tcpa_consent: false, sms_opt_out: true, location_id: null, team_id: null })
+      for (const d of s.transactions) Object.assign(d, { updated_at: V0 })
+      s.transaction_compliance_log = []; s.transaction_milestones = []; s.lifecycle_events = []
+      mut?.(s)
+    })
+    /** Deal A1 carries its contract date and compliance pass (the prerequisites CLOSING_PREP asks); `failing` adds a FAILED blocking check. */
+    const cleared = (s: Record<string, Row[]>) => { const d = s.transactions.find((x) => x.id === DA1)!; d.compliance_passed_at = "2026-01-02T00:00:00.000Z"; d.contract_date = "2026-01-01" }
+    const failing = (s: Record<string, Row[]>) => { cleared(s); s.transaction_compliance_log.push({ id: id("9", 41), brokerage_id: BA, transaction_id: DA1, check_type: "property_disclosure", check_label: "Property Disclosure Signed", status: "fail", is_blocking: true, created_at: "2026-01-01T00:00:00.000Z" }) }
+    const audit = (w: MemClient, action: string, from = 0) => [...rowsOf(w, "agent_action_ledger"), ...rowsOf(w, "action_ledger")].slice(from).filter((r) => r.action === action)
+    const ledgerLen = (w: MemClient) => rowsOf(w, "agent_action_ledger").length + rowsOf(w, "action_ledger").length
+    const contactOf = (w: MemClient, cid: string) => rowsOf(w, "contacts").find((r) => r.id === cid)!
+    const dealOf = (w: MemClient, did: string) => rowsOf(w, "transactions").find((r) => r.id === did)!
+    const wroteTo = (w: MemClient, t: string, from: number) => w.writes.slice(from).filter((x) => x.table === t && x.op !== "select").length
+
+    // K — the kernel act, driven with a compare-and-set write of each door's shape.
+    const fixContact = (w: MemClient, s: Seat, cid: string, o: { patch?: Record<string, unknown>; reason?: string | null; expected?: string | null } = {}): Promise<any> => withWorld(w, async () => {
+      const patch = o.patch ?? { first_name: "Averie" }
+      const { data: row } = await w.from("contacts").select("id, updated_at").eq("id", cid).eq("brokerage_id", s.brokerageId).maybeSingle()
+      return call(cw, w, v(s), {
+        act: "correct_contact_record", target: { kind: "contact", contactId: cid }, record: { table: "contacts", id: cid },
+        expectedVersion: o.expected === undefined ? V0 : o.expected, currentVersion: (row as Row | null)?.updated_at ?? null,
+        reason: o.reason === undefined ? WHY : o.reason, fields: Object.keys(patch),
+      }, async (g: { expectedVersion: string }) => {
+        const { data, error } = await w.from("contacts").update({ ...patch, updated_at: V1 }).eq("id", cid).eq("brokerage_id", s.brokerageId).eq("updated_at", g.expectedVersion).select("id")
+        return error ? { error: error.message } : { rows: ((data ?? []) as Row[]).length, result: data }
+      })
+    })
+    {
+      const w = fresh()
+      const a = await fixContact(w, CO2, C_A1), b = await fixContact(w, COB, C_B1)
+      const row = audit(w, "compliance.contact.correct").find((r) => r.subject_id === C_A1)
+      check("§7 K1 POSITIVE — correct_contact_record ('compliance.contact.correct'): the officer granted office 1 corrects an office-1 contact's first name — written once (V0 → V1), ONE executed audit row naming the officer, the contact, the field and the reason; tenant B's officer (tenant grant) corrects a tenant-B contact",
+        a?.ok === true && contactOf(w, C_A1).first_name === "Averie" && contactOf(w, C_A1).updated_at === V1 && !!row && row.status === "executed" && row.actor_user_id === U_COA2 && row.brokerage_id === BA
+        && JSON.stringify((row.detail as Row | undefined)?.fields) === JSON.stringify(["first_name"]) && /misspelled/.test(String(row.reason_detail)) && b?.ok === true && contactOf(w, C_B1).first_name === "Averie", { a, b, row })
+    }
+    {
+      const w = fresh()
+      const before = JSON.stringify(rowsOf(w, "contacts"))
+      const got: Record<string, { r: any; rows: Row[] }> = {}
+      const one = async (k: string, p: () => Promise<any>) => { const n = ledgerLen(w); const r = await p(); got[k] = { r, rows: audit(w, "compliance.contact.correct", n) } }
+      await one("otherTenant", () => fixContact(w, COB, C_A1))
+      await one("outsideGrant", () => fixContact(w, CO2, C_A2))
+      await one("noGrant", () => fixContact(w, CO, C_A1))
+      await one("noReason", () => fixContact(w, CO2, C_A1, { reason: "   " }))
+      await one("stale", () => fixContact(w, CO2, C_A1, { expected: VSTALE }))
+      await one("noVersion", () => fixContact(w, CO2, C_A1, { expected: null }))
+      await one("agent", () => fixContact(w, CO2, C_A1, { patch: { agent_id: AGA2 } }))
+      await one("assignment", () => fixContact(w, CO2, C_A1, { patch: { first_name: "Averie", tc_user_id: U_TCA } }))
+      await one("consent", () => fixContact(w, CO2, C_A1, { patch: { tcpa_consent: true } }))
+      await one("optOut", () => fixContact(w, CO2, C_A1, { patch: { sms_opt_out: false } }))
+      await one("commission", () => fixContact(w, CO2, C_A1, { patch: { commission_rate: 0.03 } }))
+      await one("nothingNamed", () => fixContact(w, CO2, C_A1, { patch: {} }))
+      await one("notOfficer", () => fixContact(w, AG1S, C_A1))
+      const want: Record<string, [string, string, string]> = {
+        otherTenant: ["not_found", U_COB, BB], outsideGrant: ["outside_scope", U_COA2, BA], noGrant: ["outside_scope", U_COA, BA], noReason: ["reason_missing", U_COA2, BA],
+        stale: ["version_conflict", U_COA2, BA], noVersion: ["version_missing", U_COA2, BA], agent: ["field_not_correctable", U_COA2, BA], assignment: ["field_not_correctable", U_COA2, BA],
+        consent: ["field_not_correctable", U_COA2, BA], optOut: ["field_not_correctable", U_COA2, BA], commission: ["field_not_correctable", U_COA2, BA], nothingNamed: ["field_not_correctable", U_COA2, BA],
+        notOfficer: ["not_compliance_seat", U_AGA1, BA],
+      }
+      const wrong = Object.entries(want).filter(([k, [code, actor, tenant]]) => {
+        const g = got[k], r0 = g?.rows?.[0]
+        return !(g?.r?.ok === false && g.r.code === code && ENGLISH(g.r.error) && g.rows.length === 1 && r0.status === "failed" && r0.outcome === code && r0.actor_user_id === actor && r0.brokerage_id === tenant
+          && r0.subject_id === (k === "outsideGrant" ? C_A2 : C_A1))
+      }).map(([k]) => ({ k, code: got[k]?.r?.code, error: got[k]?.r?.error, rows: got[k]?.rows?.map((r) => ({ status: r.status, outcome: r.outcome, actor: r.actor_user_id })) }))
+      check("§7 K2 DENIED — another tenant's officer (not_found); an officer outside their office grant, and one with no grant in a multi-office tenant (outside_scope); no reason; a stale version; no version; a field outside the act's list — the agent, an assignment, a consent flag (a correction never grants consent), an opt-out, a commission term, or nothing named; a seat that is not compliance — each refused in plain English, the contact rows UNCHANGED, and each refusal leaves exactly ONE failed compliance.contact.correct audit row (who, which contact, why refused)",
+        wrong.length === 0 && JSON.stringify(rowsOf(w, "contacts")) === before, wrong)
+    }
+    {
+      const w = fresh()
+      const move = (s: Seat, did: string, blockedBy: string[]): Promise<any> => withWorld(w, () => call(cw, w, v(s), {
+        act: "move_controlled_stage", target: { kind: "deal", transactionId: did }, record: { table: "transactions", id: did },
+        expectedVersion: V0, currentVersion: dealOf(w, did).updated_at, reason: MOVE_WHY, fields: ["stage", "status"], blockedBy,
+      }, async (g: { expectedVersion: string }) => {
+        const { data, error } = await w.from("transactions").update({ stage: "CLOSING_PREP", updated_at: V1 }).eq("id", did).eq("brokerage_id", s.brokerageId).eq("updated_at", g.expectedVersion).select("id")
+        return error ? { error: error.message } : { rows: ((data ?? []) as Row[]).length, result: null }
+      }))
+      const held = await move(CO2, DA1, ["Compliance failed: Property Disclosure Signed"])
+      const heldStage = dealOf(w, DA1).stage, heldRows = audit(w, "compliance.stage.move")
+      const far = await move(CO2, DA2, ["Compliance failed: Property Disclosure Signed"])
+      check("§7 K3 DENIED — move_controlled_stage ('compliance.stage.move') NEVER passes a gate of the deal's own: a failed blocking compliance check holds it (blocked, the check named), the deal unmoved, ONE failed audit row; an officer outside their grant is refused for SCOPE (outside_scope) and is never shown the deal's gates",
+        held?.code === "blocked" && /Property Disclosure Signed/.test(String(held.error)) && heldStage === "UNDER_CONTRACT" && heldRows.length === 1 && heldRows[0].status === "failed" && heldRows[0].outcome === "blocked"
+        && far?.code === "outside_scope" && !/Property Disclosure/.test(String(far.error)) && dealOf(w, DA2).stage === "UNDER_CONTRACT", { held, far, heldRows })
+      const ok = await move(CO2, DA1, [])
+      check("§7 K3 POSITIVE CONTROL — the same officer on the same deal with nothing holding it: moved once, ONE executed compliance.stage.move row",
+        ok?.ok === true && dealOf(w, DA1).stage === "CLOSING_PREP" && audit(w, "compliance.stage.move").filter((r) => r.status === "executed").length === 1, { ok })
+    }
+
+    // D — the two doors, driven through the REAL "use server" exports with the SESSION seams (getAgentContext, createClient).
+    const CT = await load("app/actions/contacts.ts"), TSM = await load("app/actions/transaction-stage-machine.ts")
+    const upd = fn(CT, "updateContact"), adv = fn(TSM, "advanceTransactionStage")
+    check("§7 the two doors load (app/actions/contacts.ts updateContact, app/actions/transaction-stage-machine.ts advanceTransactionStage)", !!upd && !!adv, { ct: CT.__err, tsm: TSM.__err })
+    const agentOf: Record<string, string> = { [U_AGA1]: AGA1, [U_BRKA1]: AGA_BRK1 }
+    const signedIn = async <R,>(w: MemClient, s: Seat, f: () => Promise<R>): Promise<R> => withWorld(w, async () => {
+      G.__A0.session = { userId: s.userId, agentId: agentOf[s.userId] ?? null, brokerageId: s.brokerageId, teamId: null, userType: s.userType, role: s.userType, isAuthenticated: true }
+      G.__A0.authUser = { id: s.userId, email: null }
+      try { return await f() } finally { G.__A0.session = null; G.__A0.authUser = null }
+    })
+    {
+      const w = fresh()
+      const before = JSON.stringify(rowsOf(w, "contacts"))
+      const fix = (s: Seat, cid: string, updates: Record<string, unknown>, corr?: Record<string, unknown>) => signedIn(w, s, () => call(upd, cid, updates, corr))
+      const got: Record<string, { r: any; rows: Row[]; wrote: number }> = {}
+      const one = async (k: string, p: () => Promise<any>) => { const n = ledgerLen(w), m = w.writes.length; const r = await p(); got[k] = { r, rows: audit(w, "compliance.contact.correct", n), wrote: wroteTo(w, "contacts", m) } }
+      const C = { expectedVersion: V0, reason: WHY }
+      await one("consent", () => fix(CO2, C_A1, { tcpa_consent: true }, C))
+      await one("pipeline", () => fix(CO2, C_A1, { buyer_stage: "BUYER_UNDER_CONTRACT" }, C))
+      await one("noReason", () => fix(CO2, C_A1, { first_name: "Averie" }, { expectedVersion: V0 }))
+      await one("todaysCall", () => fix(CO2, C_A1, { preferred_language: "es" }))
+      await one("stale", () => fix(CO2, C_A1, { first_name: "Averie" }, { expectedVersion: VSTALE, reason: WHY }))
+      await one("outsideGrant", () => fix(CO2, C_A2, { first_name: "Blake" }, C))
+      await one("noGrant", () => fix(CO, C_A1, { first_name: "Averie" }, C))
+      await one("otherTenant", () => fix(COB, C_A1, { first_name: "Averie" }, C))
+      const want: Record<string, string> = { consent: "field_not_correctable", pipeline: "field_not_correctable", noReason: "reason_missing", todaysCall: "reason_missing", stale: "version_conflict", outsideGrant: "outside_scope", noGrant: "outside_scope", otherTenant: "not_found" }
+      const wrong = Object.entries(want).filter(([k, code]) => { const g = got[k]; return !(g?.r?.success === false && ENGLISH(g.r.error) && g.wrote === 0 && g.rows.length === 1 && g.rows[0].status === "failed" && g.rows[0].outcome === code) })
+        .map(([k]) => ({ k, r: got[k]?.r, wrote: got[k]?.wrote, rows: got[k]?.rows?.map((r) => ({ status: r.status, outcome: r.outcome })) }))
+      check("§7 D1 DENIED (updateContact, a compliance officer's session) — a consent flag, a pipeline field, no reason (today's call carries none), a stale version, a contact outside the officer's office grant, an ungranted officer, another tenant's contact: each refused in plain English with 0 contact writes and ONE failed compliance.contact.correct audit row",
+        wrong.length === 0 && JSON.stringify(rowsOf(w, "contacts")) === before, wrong)
+      const n = ledgerLen(w)
+      const pos = await fix(CO2, C_A1, { first_name: "Averie", email: "averie@example.test" }, C)
+      const posRows = audit(w, "compliance.contact.correct", n)
+      check("§7 D1 POSITIVE — the same door, the officer granted office 1, an office-1 contact, a reason and the version on screen: the name and e-mail are corrected and the row's version moves; ONE executed compliance.contact.correct row carries both fields",
+        pos?.success === true && contactOf(w, C_A1).first_name === "Averie" && contactOf(w, C_A1).email === "averie@example.test" && contactOf(w, C_A1).updated_at !== V0
+        && posRows.length === 1 && posRows[0].status === "executed" && sameSet(((posRows[0].detail as Row | undefined)?.fields ?? []) as string[], ["first_name", "email"]), { pos, posRows })
+      const m = ledgerLen(w)
+      const agentEdit = await fix(AG1S, C_A1, { last_name: "Onestone" })
+      check("§7 D1 POSITIVE CONTROL — the contact's own agent edits on the ordinary path (no reason, no version, no compliance audit row): the branch is the compliance seat's alone",
+        agentEdit?.success === true && contactOf(w, C_A1).last_name === "Onestone" && audit(w, "compliance.contact.correct", m).length === 0, agentEdit)
+    }
+    {
+      const go = (w: MemClient, s: Seat, did: string, o: { override?: boolean; version?: string | null; brokerageId?: string; target?: string } = {}) =>
+        signedIn(w, s, () => call(adv, { transactionId: did, brokerageId: o.brokerageId ?? s.brokerageId, targetStage: o.target ?? "CLOSING_PREP", ...(o.override === false ? {} : { overrideReason: MOVE_WHY }), expectedVersion: o.version === undefined ? V0 : o.version }))
+      const drove = async (s: Seat, did: string, prep: ((x: Record<string, Row[]>) => void) | undefined, o: Parameters<typeof go>[3] = {}) => {
+        const w = fresh(prep); const r = await go(w, s, did, o)
+        return { r, w, dealWrites: wroteTo(w, "transactions", 0), moved: audit(w, "compliance.stage.move"), c23: audit(w, "transaction.stage.override") }
+      }
+      /** Deal A2 (office 2) cleared too — so only the officer's SCOPE can refuse it; deal A1 ready for the ladder's next step (INSPECTION). */
+      const bothCleared = (s: Record<string, Row[]>) => { cleared(s); const d = s.transactions.find((x) => x.id === DA2)!; d.compliance_passed_at = "2026-01-02T00:00:00.000Z"; d.contract_date = "2026-01-01" }
+      const inspectable = (s: Record<string, Row[]>) => { cleared(s); s.transaction_milestones.push({ id: id("9", 42), brokerage_id: BA, transaction_id: DA1, milestone_name: "inspection_deadline", status: "completed", completed_at: "2026-01-03T00:00:00.000Z" }) }
+      const held = await drove(CO2, DA1, failing)
+      const far = await drove(CO2, DA2, bothCleared)
+      const farCtl = await drove(OWN, DA2, bothCleared)
+      const stale = await drove(CO2, DA1, cleared, { version: VSTALE })
+      const noVersion = await drove(CO2, DA1, cleared, { version: null })
+      const plain = await drove(CO2, DA1, inspectable, { override: false, target: "INSPECTION" })
+      const plainCtl = await drove(BRK1, DA1, inspectable, { override: false, target: "INSPECTION" })
+      const otherTenant = await drove(COB, DA1, cleared)
+      const failedRow = (d: { moved: Row[] }, code: string) => d.moved.length === 1 && d.moved[0].status === "failed" && d.moved[0].outcome === code
+      check("§7 D2 DENIED (advanceTransactionStage, a compliance officer's override) — over a FAILED blocking compliance check (the check named; the reason's words waive nothing), on a deal outside the officer's office grant, with a stale or a missing version: each refused, 0 deal writes, and ONE failed compliance.stage.move audit row",
+        held.r?.success === false && /Property Disclosure Signed/.test(String(held.r.error)) && held.dealWrites === 0 && failedRow(held, "blocked")
+        && far.r?.success === false && /outside the offices and teams your compliance grant covers/.test(String(far.r.error)) && far.dealWrites === 0 && failedRow(far, "outside_scope")
+        && stale.r?.success === false && stale.dealWrites === 0 && failedRow(stale, "version_conflict") && noVersion.r?.success === false && noVersion.dealWrites === 0 && failedRow(noVersion, "version_missing"),
+        { held: [held.r, held.moved.map((r) => r.outcome)], far: [far.r, far.moved.map((r) => r.outcome)], stale: [stale.r, stale.moved.map((r) => r.outcome)], noVersion: [noVersion.r, noVersion.moved.map((r) => r.outcome)] })
+      check("§7 D2 DENIED (the other ways in) — the officer's ordinary advance to the ladder's next step (no override: no reason, no version, no grant check) is refused and pointed to the correction; tenant B's officer never moves a tenant-A deal; 0 deal writes",
+        plain.r?.success === false && /use Override with a written reason/.test(String(plain.r.error)) && plain.dealWrites === 0 && otherTenant.r?.success === false && otherTenant.dealWrites === 0,
+        { plain: plain.r, otherTenant: otherTenant.r })
+      check("§7 D2 POSITIVE CONTROLS for the two denials above — the tenant owner's override moves the same office-2 deal (so only the officer's SCOPE refused it), and the office-1 broker's ordinary advance moves the same deal to INSPECTION (so the ladder did not refuse the officer)",
+        farCtl.r?.success === true && dealOf(farCtl.w, DA2).stage === "CLOSING_PREP" && plainCtl.r?.success === true && dealOf(plainCtl.w, DA1).stage === "INSPECTION", { farCtl: farCtl.r, plainCtl: plainCtl.r })
+      const pos = await drove(CO2, DA1, cleared)
+      const brk = await drove(BRK1, DA1, cleared)
+      check("§7 D2 POSITIVE — the officer granted office 1 moves an office-1 deal (compliance passed, nothing failing) with a reason and the version on screen: the deal is at CLOSING_PREP, ONE executed compliance.stage.move row (from → to), and NOT the broker's C23 row",
+        pos.r?.success === true && dealOf(pos.w, DA1).stage === "CLOSING_PREP" && pos.moved.length === 1 && pos.moved[0].status === "executed" && (pos.moved[0].detail as Row | undefined)?.to_stage === "CLOSING_PREP" && pos.c23.length === 0,
+        { r: pos.r, moved: pos.moved.map((r) => [r.status, r.outcome]), c23: pos.c23.length })
+      check("§7 D2 POSITIVE CONTROL — the office-1 broker's override of the same deal is unchanged: the C23 path (one transaction.stage.override row), no compliance row",
+        brk.r?.success === true && dealOf(brk.w, DA1).stage === "CLOSING_PREP" && brk.c23.length >= 1 && brk.moved.length === 0, { r: brk.r, c23: brk.c23.length, moved: brk.moved.length })
+    }
+    {
+      const ov = stripComments(raw("lib/auth/agent-work-oversight.ts"))
+      const actBlock = (() => { const i = ov.indexOf("COMPLIANCE_WRITE_ACTIONS"); const j = ov.indexOf("}", i); return i < 0 ? "" : ov.slice(i, j) })()
+      const acts = [...actBlock.matchAll(/^\s*(\w+):\s*"compliance\.[a-z]+\.[a-z]+"/gm)].map((m) => m[1])
+      check(`§7 ONE VOCABULARY — the two correction acts are entries of COMPLIANCE_WRITE_ACTIONS (${acts.length} acts), each named once; the reserved acts are still not among them`,
+        acts.includes("correct_contact_record") && acts.includes("move_controlled_stage") && acts.length === new Set(acts).size && !acts.some((a) => ["signed_contract_change", "legal_representation", "regulated_waiver", "funds"].includes(a)), acts)
+      check("§7 POSITIVE CONTROL — the act finder reads a specimen vocabulary", [...`COMPLIANCE_WRITE_ACTIONS = {\n  a_b: "compliance.x.y",\n}`.matchAll(/^\s*(\w+):\s*"compliance\.[a-z]+\.[a-z]+"/gm)].length === 1)
+    }
+
+    // OC-5 — lane A3's claim, driven: "loadDealWorkAccess still gives a bare coordinator assisting_tc on every deal".
+    {
+      const U_TC0 = id("a", 19)
+      const w = fresh((s) => {
+        cleared(s)
+        s.users.push({ id: U_TC0, brokerage_id: BA, user_type: "tc", platform_role: null, location_id: null, team_id: null })
+        s.user_role_assignments.push({ id: id("9", 50), user_id: U_AGA3, brokerage_id: BA, role: "tc" })
+      })
+      const TC0 = seat("coordinator with NO coordinator row", U_TC0, "tc"), AG3TC = { ...AG3S, label: "agent 3 holding a tc GRANT" }
+      const access = (s: Seat, did: string): Promise<any> => withWorld(w, () => call(dealWork, w, { userId: s.userId, brokerageId: s.brokerageId, userType: s.userType, transactionId: did }))
+      const UNASSIGNED_TCA = [DA2, DA_NONE, DA_BRKOWN, DA_FOREIGN]
+      const admitted: string[] = []
+      let cells = 0
+      for (const [s, deals] of [[TC0, DEALS_A], [TC2_SEAT, DEALS_A], [TC, UNASSIGNED_TCA], [AG3TC, [DA2, DA_NONE, DA_MIX]]] as Array<[Seat, string[]]>) for (const d of deals) {
+        cells++
+        const r = await access(s, d)
+        if (!(r?.ok === true && !r.access.roles.includes("assisting_tc") && r.assignedTc === false && r.access.capabilities.assist === false && (s === AG3TC || (r.access.role === "none" && r.access.capabilities.read === false))))
+          admitted.push(`${s.label} × deal ${d.slice(-1)}: ${JSON.stringify(r?.ok ? { roles: r.access.roles, assignedTc: r.assignedTc } : r)}`)
+      }
+      check(`§7 BARE-TC — lane A3's claim is STALE on this tree: loadDealWorkAccess gives NO coordinator the assisting role without an explicit assignment (${cells} cells: a tc seat with no coordinator row and one whose row is INACTIVE, on all 6 tenant deals; the ACTIVE coordinator on its 4 unassigned deals; an agent holding a tc GRANT) — role none / no assist / assignedTc false`,
+        cells === 19 && admitted.length === 0, admitted)
+      const pc = [await access(TC, DA1), await access(TC, DA_MIX)]
+      check("§7 BARE-TC POSITIVE CONTROL — the same resolver, the same coordinator, its two ASSIGNED deals (coordinator_id; a transaction_assignments row): assisting_tc, assist, assignedTc true",
+        pc.every((r) => r?.ok === true && r.access.roles.includes("assisting_tc") && r.access.capabilities.assist === true && r.assignedTc === true), pc.map((r) => r?.access?.roles))
+      // …and every reader of it that a coordinator reaches by a door: each refuses the unassigned coordinator before any write.
+      const TRID = await load("app/actions/trid-disclosure-receipt.ts"), NOTES = await load("app/actions/deal-review-notes.ts")
+      const HAZ = await load("app/actions/transaction-hazard-insurance.ts"), HEALTH = await load("app/actions/deal-health-actions.ts")
+      const readers: Array<[string, (d: string) => Promise<any>, RegExp]> = [
+        ["getTridDisclosureStatusAction", (d) => call(fn(TRID, "getTridDisclosureStatusAction"), d), /do not have access to this deal/],
+        ["reportClosingDisclosureReceiptAction", (d) => call(fn(TRID, "reportClosingDisclosureReceiptAction"), { transactionId: d, lenderContactName: "Loan officer", lenderContactMethod: "phone", receivedAt: "2026-01-05T00:00:00.000Z" }), /Only the deal's agent or its transaction coordinator/],
+        ["listDealReviewNotesAction", (d) => call(fn(NOTES, "listDealReviewNotesAction"), { entityType: "transaction", entityId: d }), /do not have access to this transaction/],
+        ["recordInsuranceRequirementFromLenderAction", (d) => call(fn(HAZ, "recordInsuranceRequirementFromLenderAction"), { transactionId: d, required: true, coverages: [] }), /Only the deal's agent or its transaction coordinator/],
+        ["rescanDealHealthAction", (d) => call(fn(HEALTH, "rescanDealHealthAction"), { transactionId: d }), /Transaction not found/],
+      ]
+      check("§7 BARE-TC the five reader doors load", readers.every(([n]) => [TRID, NOTES, HAZ, HEALTH].some((m) => !!fn(m, n))), { trid: TRID.__err, notes: NOTES.__err, haz: HAZ.__err, health: HEALTH.__err })
+      const leaks: string[] = [], controls: string[] = []
+      for (const [name, f, refusal] of readers) {
+        for (const [s, d] of [[TC0, DA1], [TC2_SEAT, DA2], [TC, DA2]] as Array<[Seat, string]>) {
+          const m = w.writes.length
+          const r = await signedIn(w, s, () => f(d))
+          if (!(r?.success === false && refusal.test(String(r.error)) && w.writes.length === m)) leaks.push(`${name} · ${s.label} × deal ${d.slice(-1)}: ${JSON.stringify(r).slice(0, 160)} (writes ${w.writes.length - m})`)
+        }
+        const r = await signedIn(w, TC, () => f(DA1))
+        if (refusal.test(String(r?.error ?? ""))) controls.push(`${name}: ${String(r?.error).slice(0, 120)}`)
+      }
+      check("§7 BARE-TC READERS — five doors that read loadDealWorkAccess (Closing Disclosure status and report, review notes, the lender's insurance requirement, the health rescan) each REFUSE the coordinator with no row, the one whose row is inactive, and the active coordinator on a deal not assigned to it — in their own words, nothing written",
+        leaks.length === 0, leaks)
+      check("§7 BARE-TC READERS POSITIVE CONTROL — the active coordinator on its ASSIGNED deal is not refused by any of the five access gates (a later input check may still answer)", controls.length === 0, controls)
     }
   }
 

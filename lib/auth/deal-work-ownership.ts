@@ -120,8 +120,9 @@ type Svc = SupabaseClient<any, any, any>
  */
 export async function loadDealWorkAccess(svc: Svc, input: { userId: string; brokerageId: string; userType: string | null; transactionId: string }): Promise<
   // WAVE 157 (lane 157R.1, owner ruling D02): `assignedTc` is the EXPLICIT assignment fact alone (the caller's
-  // transaction_coordinators row named by transactions.coordinator_id or a transaction_assignments row) — unlike the
-  // `assisting_tc` role, which a bare `tc` seat also earns. "Explicitly assigned staff" may prepare the deal's seller net sheet.
+  // transaction_coordinators row named by transactions.coordinator_id or a transaction_assignments row). Since wave 159
+  // (lane 159A0, OC-5) the `assisting_tc` role rests on this same fact alone — a bare `tc` seat earns neither (proof:
+  // scripts/wave159-a0-guard.ts §7 BARE-TC). "Explicitly assigned staff" may prepare the deal's seller net sheet.
   { ok: true; access: DealWorkAccess; deal: { id: string; agentId: string | null; status: string | null; stage: string | null }; assignedTc: boolean } | { ok: false; error: string }
 > {
   const { userId, brokerageId, transactionId } = input
