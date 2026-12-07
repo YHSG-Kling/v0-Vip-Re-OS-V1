@@ -233,7 +233,7 @@ function migrationDisagreements(md: string, files: Array<{ name: string; id: str
 }
 /** The register's rows: | ID | Lane | decision | safe behaviour | exposure | Status |. */
 function registerRows(md: string) {
-  return md.split("\n").filter((l) => /^\| [A-Z]{2}-\d+ \|/.test(l)).map((l) => { const c = l.split("|").slice(1, -1).map((x) => x.trim()); return { id: c[0], cells: c, status: c[c.length - 1] } })
+  return md.split("\n").filter((l) => /^\| [A-Z]{2}(?:-[A-Za-z0-9]+)*-\d+ \|/.test(l)).map((l) => { const c = l.split("|").slice(1, -1).map((x) => x.trim()); return { id: c[0], cells: c, status: c[c.length - 1] } })
 }
 
 async function sectionB() {
@@ -295,6 +295,7 @@ async function sectionB() {
   check(`B10 the register ${REGISTER} exists and every row has its id, lane, decision, safe behaviour, ranking and one status (${rows.length} rows; ${rows.filter((r) => r.status === "OPEN").length} OPEN)`, rows.length >= 10 && badRows.length === 0 && rows.some((r) => r.status === "OPEN"), badRows)
   const notOnSheet = (doc: string) => rows.filter((r) => r.status === "OPEN" && !new RegExp(`\\b${r.id}\\b`).test(doc)).map((r) => r.id)
   check(`B10 every OPEN register item is named on the sheet (${notOnSheet(sheet).join(", ") || "all named"})`, notOnSheet(sheet).length === 0, notOnSheet(sheet))
+  check("B10 POSITIVE CONTROL — a register id with a middle word (OI-SEC-1, OI-A0b-1) is read as a row, and a prose line is not", registerRows("| OI-SEC-1 | a | b | c | d | OPEN |\n| OI-A0b-1 | a | b | c | d | OPEN |\nOI-SEC-2 is prose\n").length === 2)
   const firstOpen = rows.find((r) => r.status === "OPEN")?.id ?? "OI-01"
   check(`B10 POSITIVE CONTROL — removing ${firstOpen} from the sheet is caught`, notOnSheet(sheet.replace(new RegExp(`\\b${firstOpen}\\b`, "g"), "OI-XX")).includes(firstOpen))
   const engSteps = rows.filter((r) => r.status === "ENGINEERING" && new RegExp(`^- \\*\\*Do:\\*\\*[^\\n]*\\b${r.id}\\b`, "m").test(sheet)).map((r) => r.id)
