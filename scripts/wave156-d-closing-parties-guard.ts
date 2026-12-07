@@ -350,6 +350,10 @@ async function sectionC(act: any) {
   // reason (refused as "not assigned", not as a mismatch). The coordinator is now ASSIGNED to TX_GA; the unassigned one is a negative.
   m = as(U_TC)
   {
+    // Unassign through BOTH stores a coordinator can be named in — this world names TX_GA by the deal's own coordinator_id
+    // (lane 159A0's fixture), so an empty assignment table alone would leave the coordinator assigned.
+    const named = m.tables.transactions.find((t: any) => t.id === TX_GA); if (named) named.coordinator_id = null
+    m.tables.transaction_assignments = []
     const unassignedCard = await drive(() => act.getClosingTeamAction(TX_GA))
     check("NEG (OC-5) the coordinator NOT assigned to the deal cannot read its Closing Team card (not assigned to you)", unassignedCard.r?.success === false && /not assigned to you/.test(String(unassignedCard.r?.error ?? "")), unassignedCard.r)
   }
