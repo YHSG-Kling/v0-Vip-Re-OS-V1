@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { createClient } from "@/lib/supabase/server"
 import { verifyCronAuth } from "@/lib/cron-auth"
-import { BatchDataClient } from "@/lib/external"
+import { BatchDataClient } from "@/lib/external/batchdata-client"
 import { buildTerritoryPhrases } from "@/lib/lead-pipeline/source-intent-map"
 import {
   type NormalizedScrapedRecord,

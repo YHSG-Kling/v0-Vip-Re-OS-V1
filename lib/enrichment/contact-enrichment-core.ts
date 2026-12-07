@@ -47,7 +47,7 @@
 import "server-only"
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { createServiceClient } from "@/lib/supabase/service"
-import { PeopleDataClient } from "@/lib/external"
+import { PeopleDataClient } from "@/lib/external/peopledata-client"
 import {
   buildPeopleDataProfile,
   carryForwardHouseholdFinancials,
