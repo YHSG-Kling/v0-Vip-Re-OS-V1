@@ -47,19 +47,18 @@ interface Props {
 type Stage = "form" | "predicting" | "predicted" | "launching" | "done"
 
 /** Discriminates which tab/mode the campaign launcher is operating in. */
-export type CampaignMode = "listing" | "brand" | "recruitment" | "event" | "seasonal"
+export type CampaignMode = "listing" | "brand" | "event" | "seasonal"
 
 const CAMPAIGN_TYPES = [
   { value: "listing", label: "Listing Campaign" },
   { value: "brand", label: "Brand Awareness" },
   { value: "seasonal", label: "Seasonal" },
   { value: "event", label: "Event" },
-  { value: "recruitment", label: "Recruitment" },
 ]
 
 export function CampaignLauncherPanel({ listings, agentId, brokerageId, onCampaignCreated }: Props) {
   const [campaignName, setCampaignName] = useState("")
-  const [campaignType, setCampaignType] = useState<"listing" | "brand" | "recruitment" | "event" | "seasonal">("listing")
+  const [campaignType, setCampaignType] = useState<"listing" | "brand" | "event" | "seasonal">("listing")
   const [budgetTotal, setBudgetTotal] = useState<number>(500)
   const [selectedListingId, setSelectedListingId] = useState<string>("")
   const [previewContent, setPreviewContent] = useState("")

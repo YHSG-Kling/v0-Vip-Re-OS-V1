@@ -12,6 +12,7 @@ import { calculateLeadScore } from '@/lib/lead-governance/multi-factor-scorer'
 import { resolveAgentForContact } from '@/lib/lead-assignment/contact-assignment'
 import { mergeIdentityFields } from '@/lib/data-steward/field-steward'
 import { sentinelWrite } from '@/lib/kernel/write-sentinel'
+import { recruitContactRefusal } from '@/lib/recruiting/stale-recruit-policy'
 // PURE — no server-only, no SCHEMA_SNAPSHOT at module scope (see that file's
 // own header note) — safe as a static import into this shared pipeline file.
 import { localeToElevenLabsLanguage } from '@/lib/video/multilingual-reel'
@@ -422,6 +423,13 @@ export async function captureContact(
     for (const w of r.warnings) console.warn(`[captureContact] welcome video: ${w}`)
     return r
   })
+
+  // ── WAVE 159 (lane 159I) — A RECRUIT IS NEVER A CONSUMER CONTACT ─────────
+  // Owner: "recruiting would never be a contact, it would be an agent." This is the ONE contact writer, so the rule lives here:
+  // a capture whose source names recruiting (or whose type is an agent / a recruit) is refused before any read or write — the
+  // person belongs in the recruiting pipeline (`recruits`) and becomes an agent when they join (stale-recruit-policy.ts).
+  const recruitRefusal = recruitContactRefusal({ source: params.source, contactType: params.contact_type ?? null })
+  if (recruitRefusal) throw new Error(`Contact capture refused: ${recruitRefusal}`)
 
   // ── Viability gate ───────────────────────────────────────────────────────
   const hasName = !!(
