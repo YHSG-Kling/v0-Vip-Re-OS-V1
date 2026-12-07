@@ -305,6 +305,56 @@ export function scriptNamesAppointmentDay(script: string | null | undefined, pre
   return new RegExp(forms.join("|"), "i").test(script)
 }
 
+// ── WAVE 159 (159D, resume item 3 — "every pre-sell chapter is delivered before the appointment with quiet hours and receipts") ──
+// Measured at a695bfb14: the drip sent a part the moment it fell due, whatever the hour where the seller lives — the planner spaces
+// the parts evenly across the runway, so a part could fall due at 3 a.m. and go then. The SEND WINDOW is the tenant's own follow-up
+// policy (lib/ai-isa/followup-policy.ts guardrails.quietHours — clamped inside the legal 8–21, never a second setting), read in the
+// SELLER's own time zone (contacts.time_zone, else the booking's calendar_events.timezone_name). A part due outside it waits for the
+// window to open (its row says the new time) and its receipt records the window it went in.
+
+/** PURE: the local hour (fractional) of an instant in an IANA zone; null when the name is not a zone. */
+function localHourIn(ms: number, zone: string): number | null {
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "numeric", hourCycle: "h23" }).formatToParts(new Date(ms))
+    const h = Number(parts.find((p) => p.type === "hour")?.value), m = Number(parts.find((p) => p.type === "minute")?.value)
+    return Number.isFinite(h) && Number.isFinite(m) ? (h % 24) + m / 60 : null
+  } catch { return null }
+}
+
+/**
+ * WAVE 159 (159D) — PURE. Is the send window open at `at` in the seller's zone? Open → `open: true`. Closed → `open: false` and the
+ * first quarter-hour at which it opens (searched two days ahead). A name that is not a time zone → `open: null` with the reason
+ * (the caller says so on the receipt; nothing is guessed).
+ */
+export function sendWindowVerdict(at: Date, zone: string, window: { startHour: number; endHour: number }): { open: true; localHour: number } | { open: false; localHour: number; opensAt: string } | { open: null; reason: string } {
+  const h = localHourIn(at.getTime(), zone)
+  if (h === null) return { open: null, reason: `the seller's time zone on file ("${zone}") is not a time zone` }
+  const inside = (x: number) => x >= window.startHour && x < window.endHour
+  if (inside(h)) return { open: true, localHour: h }
+  const q = 15 * 60_000
+  let t = Math.ceil((at.getTime() + 1) / q) * q
+  for (let i = 0; i < 4 * 48; i++, t += q) { const x = localHourIn(t, zone); if (x !== null && inside(x)) return { open: false, localHour: h, opensAt: new Date(t).toISOString() } }
+  return { open: null, reason: "the send window does not open in the next two days" }
+}
+
+/** The seller's time zone — contacts.time_zone, else the booking's calendar_events.timezone_name (tenant-pinned). A refused read
+ *  is unreadable (the part is held: fail closed); nothing on file is `unknown` (said on the receipt). */
+async function readSellerZone(supabase: ReturnType<typeof createServiceClient>, s: { brokerage_id: string; contact_id: string | null }, appointmentId: string | null): Promise<{ kind: "zone"; zone: string; source: "contact" | "booking" } | { kind: "unknown" } | { kind: "unreadable"; reason: string }> {
+  if (s.contact_id) {
+    const { data, error } = await supabase.from("contacts").select("id, time_zone").eq("id", s.contact_id).eq("brokerage_id", s.brokerage_id).maybeSingle()
+    if (error) return { kind: "unreadable", reason: `the seller's time zone could not be read (${error.message})` }
+    const z = (data as { time_zone?: string | null } | null)?.time_zone
+    if (typeof z === "string" && z.trim()) return { kind: "zone", zone: z.trim(), source: "contact" }
+  }
+  if (appointmentId) {
+    const { data, error } = await supabase.from("calendar_events").select("id, timezone_name").eq("id", appointmentId).eq("brokerage_id", s.brokerage_id).maybeSingle()
+    if (error) return { kind: "unreadable", reason: `the booking's time zone could not be read (${error.message})` }
+    const z = (data as { timezone_name?: string | null } | null)?.timezone_name
+    if (typeof z === "string" && z.trim()) return { kind: "zone", zone: z.trim(), source: "booking" }
+  }
+  return { kind: "unknown" }
+}
+
 /** WAVE 158 (158E second follow-up, T10) — PURE: a row that carries ANY trace of a send (delivered_at, or an e-mail attempt on its
  *  receipt) was sent, whatever its status says. It is never re-planned, so it can never be sent a second time. */
 function sectionWasSent(row: { delivered_at?: string | null; body?: Record<string, unknown> | null }): boolean {
@@ -1323,6 +1373,9 @@ export interface DeliverResult {
   /** WAVE 159 (159D): parts held because their deck stamp disagrees with the presentation's subject type (a seller part on a buyer
    *  consultation, or the reverse) — never sent. */
   wrongDeck?:      number
+  /** WAVE 159 (159D, resume item 3): due parts that fell outside the tenant's send window in the seller's zone — moved to the moment
+   *  the window opens (never sent at night, never dropped). */
+  heldQuietHours?: number
   error?:        string
 }
 
@@ -1547,8 +1600,10 @@ export async function deliverDueSections(
     delivered: 0, considered: 0, portalPosted: 0, emailsSent: 0, emailsFailed: 0,
     waitingOnReel: 0, heldByArbiter: 0, lastDeliveredAt: null, stalledPresentations: 0,
     heldForApproval: 0, alternates: 0, withdrawn: 0, heldForAgent: 0, notReleasable: 0, entitlementRefused: 0, stopUnreadable: 0,
-    staleRebuilt: 0, wrongDeck: 0,
+    staleRebuilt: 0, wrongDeck: 0, heldQuietHours: 0,
   }
+  const zoneByPresentation = new Map<string, Awaited<ReturnType<typeof readSellerZone>>>()
+  const windowByBrokerage = new Map<string, { startHour: number; endHour: number }>()
   const activePacketByPresentation = new Map<string, ActivePacket>()
   const rebuiltPresentations = new Set<string>()
   const duplicateByPresentation = new Map<string, DuplicateSeries>()
@@ -1705,6 +1760,28 @@ export async function deliverDueSections(
     const policy = policyByBrokerage.get(s.brokerage_id)!
     if (!reviewedByPresentation.has(s.presentation_id)) reviewedByPresentation.set(s.presentation_id, await readReviewedLikenessRenders(supabase, s))
 
+    // QUIET HOURS (wave 159, 159D — resume item 3). The tenant's send window, in the seller's own zone. Closed → the part's row
+    // moves to the moment it opens (counted, never sent at night, never dropped). A refused zone read holds (fail closed). No zone
+    // on file → not checked, and the receipt says so rather than claiming a window it could not read.
+    if (!zoneByPresentation.has(s.presentation_id)) zoneByPresentation.set(s.presentation_id, await readSellerZone(supabase, s, pj?.appointment_id ?? null))
+    const zone = zoneByPresentation.get(s.presentation_id)!
+    if (zone.kind === "unreadable") { console.error(`[section-drip] section ${s.id} held — ${zone.reason}`); result.stopUnreadable++; continue }
+    let sendWindow: Record<string, unknown> = { checked: false, reason: "the seller's time zone is not on file (contact or booking) — the send window could not be read in it" }
+    if (zone.kind === "zone") {
+      if (!windowByBrokerage.has(s.brokerage_id)) windowByBrokerage.set(s.brokerage_id, (await (await import("@/lib/ai-isa/followup-policy")).loadFollowupPolicy(supabase as never, s.brokerage_id)).policy.guardrails.quietHours)
+      const win = windowByBrokerage.get(s.brokerage_id)!
+      const v = sendWindowVerdict(now, zone.zone, win)
+      if (v.open === false) {
+        const { data: moved, error: mvErr } = await supabase.from("presentation_sections").update({ scheduled_for: v.opensAt }).eq("id", s.id).eq("status", "scheduled").select("id")
+        if (mvErr || !Array.isArray(moved) || moved.length !== 1) console.error(`[section-drip] section ${s.id} is outside the send window but its new time did not land (${mvErr?.message ?? "matched no row"}) — it stays due and waits for the window`)
+        result.heldQuietHours = (result.heldQuietHours ?? 0) + 1
+        continue
+      }
+      sendWindow = v.open === true
+        ? { checked: true, zone: zone.zone, zone_source: zone.source, start_hour: win.startHour, end_hour: win.endHour, local_hour: Math.floor(v.localHour) }
+        : { checked: false, reason: v.reason }
+    }
+
     // ── WHAT RIDES THIS TOUCH (W157-46 / W157-53 / F7 / F8) ────────────────────────────────────────────────────────────────
     // Each candidate video (the chapter reel, the section's own card) is resolved by THE resolver (resolvePlayableVideo — sent
     // only on 'ready'), checked to be THIS agent's and THIS tenant's, and judged releasable under the recorded mode. A video
@@ -1811,6 +1888,8 @@ export async function deliverDueSections(
             portal_url:   outcome.ok ? (outcome.portalUrl ?? null) : null,
             transcript:   outcome.ok ? (outcome.transcript ?? { included: false, reason: "no video rode this touch" }) : null,
             next_trigger: nextTrigger,
+            // WAVE 159 (159D, resume item 3): the send window this part went in, in the seller's zone (or why it was not read).
+            send_window:  sendWindow,
             reel:         outcome.reel ?? (reel.state === "ready" ? reel.source : "none"),
             video: video ? {
               state:          !outcome.ok ? "not_sent" : video.decision.action === "send_reel" ? "reel_sent" : "alternate_sent",

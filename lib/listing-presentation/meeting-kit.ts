@@ -169,7 +169,7 @@ export async function resolveKitSubject(svc: Db, input: { brokerageId: string; r
     presentationId = str(run!.step_outputs?.generate_presentation?.presentationId) ?? presentationId
   }
   if (!presentationId) return { ok: false, error: "No listing presentation has been built for this appointment yet — the kit is laid out from it." }
-  const p = await svc.from("listing_presentations").select("id, brokerage_id, agent_user_id, contact_id, appointment_id, appointment_at, property_address, state, cma_low_value, cma_mid_value, cma_high_value, cma_confidence, cma_narrative, net_sheet, marketing_plan, slide_deck, packet_document_id, built_at, created_at, updated_at, status").eq("id", presentationId).eq("brokerage_id", input.brokerageId).maybeSingle()
+  const p = await svc.from("listing_presentations").select("id, brokerage_id, agent_user_id, contact_id, appointment_id, appointment_at, property_address, state, presentation_type, cma_low_value, cma_mid_value, cma_high_value, cma_confidence, cma_narrative, net_sheet, marketing_plan, slide_deck, packet_document_id, built_at, created_at, updated_at, status").eq("id", presentationId).eq("brokerage_id", input.brokerageId).maybeSingle()
   if (p.error) return { ok: false, error: `The presentation could not be read (${p.error.message}).` }
   if (!p.data) return { ok: false, error: "That presentation is not in your workspace." }
   const principalUserId = str(p.data.agent_user_id) ?? str(run?.agent_user_id)

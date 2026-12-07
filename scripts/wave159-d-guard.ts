@@ -16,12 +16,19 @@
  *   T40 cancellation · T41 reschedule · T42 box kit AND digital, one QR destination · T43 private seller reel · T44 printable pack
  *   T45 buyer representation: separate deck, zero CMA reel, zero seller series.
  *
+ * RESUME (2026-12-07): owner canaries 43 (buyer pack: zero seller reels / net-sheet material) · 44 (every chapter clip before
+ * the appointment, with receipts, one per tick) · 45 (a reschedule unlinks a clip that names the old day) · 46 (the box QR,
+ * DECODED from each PDF, opens the same versioned packet), and the negatives of G159-07 (no price, no invention, plain words,
+ * tenant brand), G159-09 (no seller prep from a buyer booking, cross-contamination both ways) and G159-10 (print grant, budget,
+ * provider, label ≠ delivery, an old QR after a cancel / replacement / revoked recipient / unknown version).
+ *
  * TIME: every date derives from the run (an hour-floored now). RED AT BASE: W159D_ROOT=<pre-wave tree>.
  */
 import { existsSync, readFileSync, statSync } from "node:fs"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
-import { registerHooks } from "node:module"
+import { registerHooks, createRequire } from "node:module"
+import { inflateSync } from "node:zlib"
 import { stripComments, blankStrings } from "./strip-comments"
 import { memSupabase, type MemClient, type Row } from "./in-memory-supabase"
 import { mentionsFigure, figureFinderControl } from "./figure-absence"
@@ -88,7 +95,8 @@ const BY_SPEC: Record<string, string> = {
   "@/lib/kernel/event-fanout": "export async function writePortalUpdate(){}",
   "@/lib/kernel/events": "export const KernelEvent = { PRESENTATION_SECTION_DELIVERED: 'presentation_section_delivered' }",
   "@/lib/video/avatar-render-orchestrator": "export async function resolveAvatarCompositeState(){ return { state: 'not_declared' } }",
-  "@/lib/events/lifecycle-event-core": "export async function recordLifecycleEvent(){ return { ok: true, deduped: false, event: null, dispatched: false } }",
+  // COUNTED (wave 159 resume, G159-09): every lifecycle event a door records — `listing.appointment_set` starts the seller's prep.
+  "@/lib/events/lifecycle-event-core": "export async function recordLifecycleEvent(_s, b, e){ const M = globalThis.__W159D; (M.events ??= []).push({ brokerageId: b, ...e }); return { ok: true, deduped: false, event: { id: 'evt-' + M.events.length }, dispatched: true } }",
   "@/lib/events/dispatcher-registry": "export function getRegisteredEventDispatcher(){ return async () => {} }",
   "@/lib/orchestrator/internal": "export async function orchestrateEvent(){}",
   "@/lib/workflow-orchestrator/engine": "export async function cancelRun(){ return { success: true } }",
@@ -147,6 +155,94 @@ async function drive(fn: () => Promise<any>): Promise<{ r: any; threw: string | 
 }
 const fn = (m: any, k: string) => (m && typeof m[k] === "function" ? m[k] : null)
 
+// ── PDF QR DECODING (G159-10: "actual PDF QR decoding") ───────────────────────────────────────────────────────────────────
+// The PDF engine draws each QR as VECTOR modules inside a /VipQr marked-content block (artifact-pdf drawQr). This reads them back
+// out of the content stream, rebuilds the module matrix and DECODES it (format bits → mask → codewords → de-interleave → segments),
+// with no knowledge of what was encoded. Versions 1–6 at error-correction level M (the one level the engine draws); anything else
+// decodes to null. The control below proves the decoder on reference encodings before it is trusted on a PDF.
+const reqCwd = createRequire(join(process.cwd(), "package.json"))
+type Mat = boolean[][]
+function decodeQrMatrix(mat: Mat): string | null {
+  const n = mat.length, ver = (n - 17) / 4
+  if (!Number.isInteger(ver) || ver < 1 || ver > 6 || mat.some((r) => r.length !== n)) return null
+  let fmt = 0
+  for (let i = 0; i < 15; i++) { const r = i < 6 ? i : i < 8 ? i + 1 : n - 15 + i; if (mat[r][8]) fmt |= 1 << i }
+  const bch = (d: number) => { let v = d << 10; for (let b = 14; b >= 10; b--) if (v & (1 << b)) v ^= 0b10100110111 << (b - 10); return ((d << 10) | v) ^ 0x5412 }
+  let best = { d: 99, ec: -1, mask: -1 }
+  for (let ec = 0; ec < 4; ec++) for (let mk = 0; mk < 8; mk++) { let x = bch((ec << 3) | mk) ^ fmt, d = 0; while (x) { d += x & 1; x >>>= 1 } if (d < best.d) best = { d, ec, mask: mk } }
+  if (best.d > 3 || best.ec !== 0) return null
+  const res: Mat = Array.from({ length: n }, () => Array(n).fill(false))
+  const box = (r0: number, c0: number, h: number, w: number) => { for (let r = r0; r < r0 + h; r++) for (let c = c0; c < c0 + w; c++) if (r >= 0 && c >= 0 && r < n && c < n) res[r][c] = true }
+  box(0, 0, 9, 9); box(0, n - 8, 9, 8); box(n - 8, 0, 8, 9)
+  for (let i = 0; i < n; i++) { res[6][i] = true; res[i][6] = true }
+  const al = ([[], [], [6, 18], [6, 22], [6, 26], [6, 30], [6, 34]] as number[][])[ver]
+  const last = al[al.length - 1]
+  for (const r of al) for (const c of al) { if ((r === 6 && c === 6) || (r === 6 && c === last) || (r === last && c === 6)) continue; box(r - 2, c - 2, 5, 5) }
+  const MASKS: Array<(i: number, j: number) => boolean> = [(i, j) => (i + j) % 2 === 0, (i) => i % 2 === 0, (_i, j) => j % 3 === 0, (i, j) => (i + j) % 3 === 0, (i, j) => (Math.floor(i / 2) + Math.floor(j / 3)) % 2 === 0, (i, j) => (i * j) % 2 + (i * j) % 3 === 0, (i, j) => ((i * j) % 2 + (i * j) % 3) % 2 === 0, (i, j) => ((i * j) % 3 + (i + j) % 2) % 2 === 0]
+  const M = MASKS[best.mask]
+  const bits: number[] = []
+  let inc = -1, row = n - 1
+  for (let col = n - 1; col > 0; col -= 2) {
+    if (col === 6) col--
+    for (;;) {
+      for (let c = 0; c < 2; c++) { const cc = col - c; if (!res[row][cc]) bits.push(mat[row][cc] !== M(row, cc) ? 1 : 0) }
+      row += inc
+      if (row < 0 || row >= n) { row -= inc; inc = -inc; break }
+    }
+  }
+  const cw: number[] = []
+  for (let i = 0; i + 8 <= bits.length; i += 8) cw.push(bits.slice(i, i + 8).reduce((a, b) => (a << 1) | b, 0))
+  const [nb, per] = ([[0, 0], [1, 16], [1, 28], [1, 44], [2, 32], [2, 43], [4, 27]] as number[][])[ver]
+  const data: number[] = []
+  for (let b = 0; b < nb; b++) for (let i = 0; i < per; i++) data.push(cw[i * nb + b])
+  const bs = data.flatMap((x) => Array.from({ length: 8 }, (_, k) => (x >> (7 - k)) & 1))
+  let p = 0
+  const take = (k: number) => { let v = 0; for (let i = 0; i < k; i++) v = (v << 1) | (bs[p++] ?? 0); return v }
+  const AN = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:"
+  let out = ""
+  while (p + 4 <= bs.length) {
+    const mode = take(4)
+    if (mode === 0) break
+    if (mode === 4) { const len = take(8); const bytes: number[] = []; for (let i = 0; i < len; i++) bytes.push(take(8)); out += Buffer.from(bytes).toString("utf8") }
+    else if (mode === 1) { let len = take(10); while (len >= 3) { out += String(take(10)).padStart(3, "0"); len -= 3 } if (len === 2) out += String(take(7)).padStart(2, "0"); else if (len === 1) out += String(take(4)) }
+    else if (mode === 2) { let len = take(9); while (len >= 2) { const v = take(11); out += AN[Math.floor(v / 45)] + AN[v % 45]; len -= 2 } if (len === 1) out += AN[take(6)] }
+    else return null
+  }
+  return out
+}
+/** Every /VipQr vector block of a PDF rebuilt as a module matrix, and every link annotation's URI. */
+async function pdfQrCodes(bytes: Uint8Array): Promise<{ matrices: Mat[]; uris: string[]; pages: number }> {
+  const { PDFDocument, PDFName, PDFRawStream, PDFDict, PDFString, PDFHexString } = reqCwd("pdf-lib")
+  const doc = await PDFDocument.load(bytes)
+  const matrices: Mat[] = []
+  for (const [, obj] of doc.context.enumerateIndirectObjects()) {
+    if (!(obj instanceof PDFRawStream)) continue
+    let text: string
+    try { text = Buffer.from(obj.dict.get(PDFName.of("Filter")) ? inflateSync(obj.contents) : obj.contents).toString("latin1") } catch { continue }
+    for (const block of text.split("/VipQr BMC").slice(1)) {
+      const rects = [...block.split("EMC")[0].matchAll(/(-?[\d.]+) (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) re/g)].map((m) => m.slice(1, 5).map(Number))
+      if (!rects.length) continue
+      const m = rects[0][2], minX = Math.min(...rects.map((r) => r[0])), top = Math.max(...rects.map((r) => r[1] + r[3]))
+      const cells = rects.map((r) => [Math.round((top - (r[1] + r[3])) / m), Math.round((r[0] - minX) / m)])
+      const n = Math.max(...cells.map((c) => Math.max(c[0], c[1]))) + 1
+      const mat: Mat = Array.from({ length: n }, () => Array(n).fill(false))
+      for (const [r, c] of cells) mat[r][c] = true
+      matrices.push(mat)
+    }
+  }
+  const uris: string[] = []
+  for (const page of doc.getPages()) {
+    const annots = page.node.Annots()
+    for (let i = 0; annots && i < annots.size(); i++) {
+      const a = annots.lookup(i, PDFDict)
+      const uri = a.lookupMaybe(PDFName.of("A"), PDFDict)?.lookupMaybe(PDFName.of("URI"), PDFString, PDFHexString)
+      if (uri) uris.push(uri.decodeText())
+    }
+  }
+  return { matrices, uris, pages: doc.getPageCount() }
+}
+const referenceMatrix = (text: string): Mat => { const q = reqCwd("qrcode").create(text, { errorCorrectionLevel: "M" }); const n = q.modules.size; return Array.from({ length: n }, (_, r) => Array.from({ length: n }, (_, c) => !!q.modules.get(r, c))) }
+
 // ── TIME: from the run ───────────────────────────────────────────────────────────────────────────────────────────────────
 const NOW = new Date(Math.floor(Date.now() / 3_600_000) * 3_600_000)
 const at = (h: number) => new Date(NOW.getTime() + h * 3_600_000)
@@ -189,6 +285,65 @@ function world(): MemClient {
     cma_comparables: [1, 2, 3].map((n) => ({ id: u("5", n), cma_id: CMA_A, address: `${n} Alpha Ln`, sale_price: 600000 + n, list_price: 610000, adjusted_price: 605000, sale_date: iso(-24 * 30 * n).slice(0, 10), days_on_market: 10 * n, source_provider: "rentcast" })),
     property_upgrades: [], valuation_requests: [], home_value_estimates: [],
     presentation_sections: [], marketing_agent_actions: [], tasks: [], notifications: [], messages: [], email_tracking: [], agent_action_ledger: [], brokerage_settings: [],
+  }, { uuidIds: true })
+}
+
+// ── THE BOX-KIT WORLD (wave 159 resume: OC-30, G159-07/09/10) — fictional tenant, seller and two buyers ───────────────────────
+const K = (n: number) => u("8", n)
+const P_K = K(1), C_K = K(2), E_K = K(3), E_K2 = K(4), CMA_K = K(5), P_KB = K(6), C_KB = K(7), C_KB2 = K(8), P_KB2 = K(9), E_KB = K(10), E_KX = K(11), P_K2 = K(12), C_K2 = K(13), E_K3 = K(14), E_KB2 = K(15)
+const K_APPT = iso(24 * 14)
+const K_ANSWERS = {
+  sale_goals: said("Be settled near our daughter before the school year"), preferred_timing: said("3-6_months"), next_home_secured: said("not_yet"),
+  home_strengths: said("the screened back porch"), biggest_worry: said("showings with our two dogs"), roof_year: said(2021), windows_year: said(2019),
+  home_story: said("We planted the oak by the driveway the year we moved in"), unusual_features: said("a workshop in the garage with its own circuit"),
+  showing_preference: said("weekday afternoons, with a day's notice for the dogs"),
+}
+const K2_ANSWERS = {
+  sale_goals: said("Downsize to a condo with no yard to keep"), preferred_timing: said("1-3_months"), next_home_secured: said("yes"),
+  home_strengths: said("the corner lot and the morning light in the den"), biggest_worry: said("the price of the repairs the inspector will find"),
+  home_story: said("My late husband built the bookshelves in the den"), likely_objections: said("the kitchen has its original cabinets"),
+}
+const kPres = (id: string, c: string, ev: string | null, over: Row = {}): Row => ({ id, brokerage_id: B1, agent_id: A1, agent_user_id: U_AGENT, contact_id: c, appointment_id: ev, appointment_at: K_APPT, property_address: "12 Example Oak Street, Pace, FL", state: "FL", presentation_type: "listing_presentation",
+  cma_low_value: 410000, cma_mid_value: 432500, cma_high_value: 455000, cma_confidence: 0.78, cma_narrative: "The adjusted closed sales support a range near the target.",
+  net_sheet: [["aggressive", 410000], ["target", 432500], ["stretch", 455000]].map(([pp2, p]) => ({ pricePoint: pp2, listPrice: p, estimatedCommission: 0, estimatedClosingCosts: 0, estimatedSellerProceeds: Number(p) })),
+  marketing_plan: { comingSoonStrategy: "Coming Soon for a week while photos are finished.", photographyPlan: "Professional photography and a floor plan.", digitalChannels: ["MLS", "Instagram"], printChannels: [], mlsHighlights: [], predictedDom: 24 },
+  slide_deck: [{ title: "Your home", layout: "title", content: {} }], packet_document_id: null, built_at: iso(-24), created_at: iso(-24), status: "ready", delivery_approved_at: null, ...over })
+const kEvent = (id: string, c: string, type: string, over: Row = {}): Row => ({ id, brokerage_id: B1, event_type: type, status: "confirmed", entity_type: "contact", entity_id: c, agent_user_id: U_AGENT, start_at: K_APPT, timezone_name: "America/Chicago", location: null, metadata: {}, ...over })
+const kContact = (id: string, n: number, over: Row): Row => ({ id, contact_id: K(100 + n), brokerage_id: B1, agent_id: A1, email: `k${n}@home.test`, email_opt_out: false, email_unsubscribed: false, opted_out_at: null, deleted_at: null, dnc_status: false, ...over })
+function kitWorld(): MemClient {
+  return memSupabase({
+    brokerages: [{ id: B1, name: "Harbour & Co.", primary_color: "#1f3a5f", license_number: "BK3001", license_state: "FL" }, { id: B2, name: "Second Realty" }],
+    users: [{ id: U_AGENT, brokerage_id: B1, user_type: "agent", status: "active", first_name: "Dana", last_name: "Reyes", email: "dana@harbour.test", phone: "555-0100", location_id: null, deleted_at: null }],
+    agents: [{ id: A1, user_id: U_AGENT, brokerage_id: B1, team_id: null, is_active: true, license_number: "SL0012345", license_state: "FL", location_id: null }],
+    teams: [], agent_licenses: [], organization_members: [], brand_voice_profile: [], locations: [], global_settings: [], brokerage_brand_settings: [], team_members: [],
+    contacts: [
+      kContact(C_K, 1, { first_name: "Jane", last_name: "Example", contact_type: "seller", address: "12 Example Oak Street", city: "Pace", state: "FL", zip_code: "32571" }),
+      kContact(C_K2, 2, { first_name: "Ruth", last_name: "Sample", contact_type: "seller", address: "4 Sample Pine Court", city: "Milton", state: "FL", zip_code: "32570" }),
+      kContact(C_KB, 3, { first_name: "Sam", last_name: "Buyer", contact_type: "buyer", city: "Pace", property_type: "single_family", beds: 3, baths: 2, budget_min: 350000, budget_max: 450000, timeline: "3-6_months", motivation_type: "growing_family" }),
+      kContact(C_KB2, 4, { first_name: "Alex", last_name: "Cash", contact_type: "buyer", city: "Milton", property_type: "condo", beds: 2, baths: 2, budget_min: null, budget_max: 300000, timeline: "immediate", motivation_type: "downsizing" }),
+    ],
+    calendar_events: [kEvent(E_K, C_K, "listing_appointment"), kEvent(E_K2, C_K, "listing_appointment"), kEvent(E_K3, C_K2, "listing_appointment"), kEvent(E_KB, C_KB, "buyer_consultation"), kEvent(E_KB2, C_KB2, "buyer_consultation"), kEvent(E_KX, C_KB, "listing_appointment")],
+    listing_presentations: [
+      kPres(P_K, C_K, E_K), kPres(P_K2, C_K2, E_K3, { property_address: "4 Sample Pine Court, Milton, FL", cma_low_value: 288000, cma_mid_value: 301500, cma_high_value: 315000 }),
+      kPres(P_KB, C_KB, E_KB, { presentation_type: "buyer_consultation", property_address: null, cma_low_value: null, cma_mid_value: null, cma_high_value: null, net_sheet: null, marketing_plan: null }),
+      kPres(P_KB2, C_KB2, E_KB2, { presentation_type: "buyer_consultation", property_address: null, cma_low_value: null, cma_mid_value: null, cma_high_value: null, net_sheet: null, marketing_plan: null }),
+    ],
+    seller_intakes: [{ ...intake(K(40), B1, C_K, K_ANSWERS), calendar_event_id: E_K }, { ...intake(K(41), B1, C_K2, K2_ANSWERS), calendar_event_id: E_K3 }],
+    cma_reports: [{ id: CMA_K, brokerage_id: B1, contact_id: C_K, property_address: "12 Example Oak Street, Pace, FL", comparable_count: 3, created_at: iso(-48), expires_at: iso(24 * 30) }],
+    cma_comparables: [1, 2, 3].map((n) => ({ id: K(50 + n), cma_id: CMA_K, address: `${n * 7} Example Birch Lane`, status: "closed", sale_price: 420000 + n * 9000, list_price: null, adjusted_price: 424000 + n * 9000, sale_date: iso(-24 * 30 * n).slice(0, 10), days_on_market: 12 * n, source_provider: "rentcast", bedrooms: 3, bathrooms: 2, square_feet: 1800 })),
+    buyer_financial_profiles: [
+      { id: K(60), brokerage_id: B1, contact_id: C_KB, finance_type: "fha", is_cash_buyer: false, pre_approval_amount: 420000, pre_approval_lender: "Example Lending", pre_approval_expires_at: iso(24 * 60).slice(0, 10), down_payment_percent: 3.5, letter_type: "pre_approval", verified: true },
+      { id: K(61), brokerage_id: B1, contact_id: C_KB2, finance_type: "cash", is_cash_buyer: true, pre_approval_amount: null, pre_approval_lender: null, pre_approval_expires_at: null, down_payment_percent: null, letter_type: null, verified: false },
+    ],
+    buyer_broker_agreements: [{ id: K(62), brokerage_id: B1, buyer_contact_id: C_KB, agreement_type: "exclusive", status: "active", effective_date: iso(-24 * 3).slice(0, 10), expiration_date: iso(24 * 180).slice(0, 10), commission_payer: "either", commission_percentage: 2.5, commission_flat_amount: null, created_at: iso(-72) }],
+    saved_properties: [
+      ...[389000, 415000, 465000].map((p, i) => ({ id: K(70 + i), brokerage_id: B1, contact_id: C_KB, city: "Pace", bedrooms: 3, bathrooms: 2, list_price: p, property_type: "single_family", interest_level: i === 1 ? "favorite" : "interested", last_verified_source: "idx_mls", dismissed: false })),
+      { id: K(73), brokerage_id: B1, contact_id: C_KB, city: "Pace", bedrooms: 4, bathrooms: 3, list_price: 999000, property_type: "single_family", interest_level: null, last_verified_source: "idx_mls", dismissed: true },
+      { id: K(74), brokerage_id: B1, contact_id: C_KB2, city: "Milton", bedrooms: 2, bathrooms: 2, list_price: 279000, property_type: "condo", interest_level: "favorite", last_verified_source: "tenant_listing", dismissed: false },
+    ],
+    tours: [{ id: K(80), brokerage_id: B1, contact_id: C_KB, tour_date: iso(24 * 16).slice(0, 10), status: "scheduled" }],
+    workflow_runs: [], workflow_run_steps: [], lifecycle_events: [], valuation_requests: [], listings: [], documents: [], social_media_accounts: [], brokerage_settings: [],
+    property_upgrades: [], generated_documents: [], qr_codes: [], marketing_asset_qr_links: [], agent_action_ledger: [], notifications: [], tasks: [], presentation_sections: [], ai_video_projects: [], remotion_composition_renders: [],
   }, { uuidIds: true })
 }
 
@@ -520,13 +675,337 @@ async function main() {
     check("T44 POSITIVE — a basis already written in words is printed as given (the rule is not a blanket rewrite)", pd.commissionBasisOf({ commissionBasis: "term on file" }) === "term on file" && pd.commissionBasisOf({}) === null)
   }
 
+  // ═══ OWNER CANARY 44 — the seven-day drip delivers every chapter clip BEFORE the appointment, with receipts ════════════════
+  section("CANARY 44 · the seven-day drip: every chapter's clip delivered before the appointment, each with its receipt")
+  if (!fn(drip, "materializePresentationSections") || !fn(drip, "deliverDueSections")) check("CANARY 44 — the drip exists", false)
+  else {
+    const C44 = u("c", 44), E44 = u("d", 44), P44 = u("f", 44)
+    T("contacts").push({ id: C44, brokerage_id: B1, email: "seller44@home.test", email_opt_out: false, email_unsubscribed: false, opted_out_at: null, deleted_at: null, dnc_status: false, first_name: "Kim", last_name: "Seller" })
+    // The booking carries the seller's zone (America/Chicago): the tenant's send window (follow-up policy, 8–21) is read in it.
+    T("calendar_events").push({ id: E44, brokerage_id: B1, status: "scheduled", timezone_name: "America/Chicago", metadata: { lead_time_policy: { mode: "standard", full_programme_available: true } }, entity_type: "contact", entity_id: C44, agent_user_id: U_AGENT, start_at: iso(192) })
+    T("listing_presentations").push({ ...T("listing_presentations").find((p) => p.id === P_RICH)!, id: P44, contact_id: C44, appointment_id: E44, appointment_at: iso(192), delivery_approved_at: null, status: "ready" })
+    T("seller_intakes").push(intake(u("6", 44), B1, C44, RICH_ANSWERS))
+    await drive(() => drip.materializePresentationSections(P44, svc()))
+    T("listing_presentations").find((p) => p.id === P44)!.delivery_approved_at = iso(-1)
+    for (const s of rowsOf(P44)) s.body = { ...s.body, chapter_video: { ai_video_project_id: V_OK, chapter_index: s.section_order, chapter_title: s.title } }
+    G.__W159D.sends = []
+    // QUIET HOURS, driven: the first part falls due at 2 a.m. where the seller lives. It must NOT go; its row moves to the window.
+    const chicagoHour = (ms: number) => Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", hour: "numeric", hourCycle: "h23" }).format(new Date(ms))) % 24
+    let night = at(1).getTime()
+    while (chicagoHour(night) !== 2) night += 3_600_000
+    const p0 = rowsOf(P44)[0]
+    p0.scheduled_for = new Date(night - 60_000).toISOString()
+    const qh = await drive(() => drip.deliverDueSections({ now: new Date(night), decide: deliverAll }, svc()))
+    const moved = rowsOf(P44)[0]
+    check("CANARY 44 NEGATIVE (red at base) — a part due at 2 a.m. in the seller's zone is NOT sent: its row moves to the moment the tenant's send window opens (8 a.m. there), counted",
+      moved.status === "scheduled" && !G.__W159D.sends.some((m: Row) => m.to === "seller44@home.test") && qh.r?.heldQuietHours === 1 && chicagoHour(new Date(moved.scheduled_for).getTime()) === 8 && new Date(moved.scheduled_for).getTime() > night, { r: qh.r ?? qh.threw, at: moved.scheduled_for })
+    // One part at a time, each at its own (possibly window-moved) time: after part k is through, exactly k+1 have gone.
+    const perTick: number[] = []
+    for (let k = 0; k < 7; k++) {
+      for (let tries = 0; tries < 3 && rowsOf(P44)[k].status === "scheduled"; tries++) {
+        const due = new Date(new Date(rowsOf(P44)[k].scheduled_for).getTime() + 60_000)
+        await drive(() => drip.deliverDueSections({ now: due, decide: deliverAll }, svc()))
+      }
+      perTick.push(rowsOf(P44).filter((x) => x.status === "delivered").length)
+    }
+    const r44 = rowsOf(P44), appt44 = at(192).getTime()
+    const mails44 = G.__W159D.sends.filter((m: Row) => m.to === "seller44@home.test")
+    const sentAt = (s: Row) => new Date(String(s.body?.email_delivery?.attempted_at ?? "")).getTime()
+    check("CANARY 44 POSITIVE — all seven chapters delivered, each receipt dated BEFORE the appointment, naming its provider message and a clip the resolver verified playable",
+      r44.length === 7 && mails44.length === 7 && r44.every((s) => s.status === "delivered" && sentAt(s) < appt44 && s.body?.email_delivery?.ok === true && !!s.body.email_delivery.message_id && s.body.email_delivery.video?.verified_playable === true && String(s.body.email_delivery.video?.url ?? "").includes("meet-dana.mp4")),
+      { n: r44.length, mails: mails44.length, st: r44.map((s) => [s.section_key, s.status, s.body?.email_delivery?.attempted_at, s.body?.email_delivery?.video?.verified_playable]) })
+    check("CANARY 44 POSITIVE (red at base) — every receipt records the send window it went in: the seller's zone (from the booking), the tenant's 8–21 hours, and a local hour inside them",
+      r44.every((s) => { const w = s.body?.email_delivery?.send_window; return w?.checked === true && w.zone === "America/Chicago" && w.zone_source === "booking" && w.start_hour === 8 && w.end_hour === 21 && w.local_hour >= 8 && w.local_hour < 21 && chicagoHour(sentAt(s)) === w.local_hour }), r44.map((s) => s.body?.email_delivery?.send_window))
+    const times44 = r44.map(sentAt)
+    check("CANARY 44 — never a burst: one part at a time (1,2,…,7 sent), the seven receipts at least 12 hours apart, in order", perTick.join(",") === "1,2,3,4,5,6,7" && times44.every((t, i) => i === 0 || t - times44[i - 1] >= 12 * 3_600_000 - 120_000), { perTick, at: r44.map((s) => s.body?.email_delivery?.attempted_at) })
+    const noZone = rowsOf(P_RICH)[0]?.body?.email_delivery?.send_window
+    check("[control] a seller with no zone on file is NOT given a guessed window — the receipt says the window was not read, and why", noZone?.checked === false && /time zone is not on file/.test(String(noZone?.reason)), noZone)
+    check("CANARY 44 NEGATIVE — a QUEUED clip never claims a playable receipt (T38, the same resolver) — the receipt above is earned", T("ai_video_projects").find((v) => v.id === V_QUEUED)?.status === "generating" && rowsOf(P_Q)[0].body?.email_delivery?.video?.verified_playable !== true)
+  }
+
+  // ═══ OWNER CANARY 45 — a reschedule re-arbitrates; a clip naming the old day never rides ═════════════════════════════════════
+  section("CANARY 45 · a reschedule re-plans every unsent part — a chapter clip that names the OLD day is held back; the rest ride")
+  if (!fn(drip, "replanOutstandingSections")) check("CANARY 45 — the re-planner exists", false)
+  else {
+    const C45 = u("c", 45), E45 = u("d", 45), P45 = u("f", 45), V_DATED = u("9", 45)
+    const oldDay = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", month: "long", day: "numeric" }).format(at(192))
+    T("contacts").push({ id: C45, brokerage_id: B1, email: "seller45@home.test", email_opt_out: false, email_unsubscribed: false, opted_out_at: null, deleted_at: null, dnc_status: false, first_name: "Lee", last_name: "Seller" })
+    T("calendar_events").push({ id: E45, brokerage_id: B1, status: "scheduled", timezone_name: "America/Chicago", metadata: { lead_time_policy: { mode: "standard", full_programme_available: true } }, entity_type: "contact", entity_id: C45, agent_user_id: U_AGENT, start_at: iso(192) })
+    T("listing_presentations").push({ ...T("listing_presentations").find((p) => p.id === P_RICH)!, id: P45, contact_id: C45, appointment_id: E45, appointment_at: iso(192), delivery_approved_at: null, status: "ready" })
+    T("seller_intakes").push(intake(u("6", 45), B1, C45, RICH_ANSWERS))
+    T("ai_video_projects").push({ ...T("ai_video_projects").find((v) => v.id === V_OK)!, id: V_DATED, video_url: "https://bucket.test/dated-clip.mp4", script_content: `Hi, I'm Dana Reyes. I will see you on ${oldDay} at your kitchen table.` })
+    await drive(() => drip.materializePresentationSections(P45, svc()))
+    T("listing_presentations").find((p) => p.id === P45)!.delivery_approved_at = iso(-1)
+    const p45 = rowsOf(P45)
+    p45[1].body = { ...p45[1].body, chapter_video: { ai_video_project_id: V_DATED, chapter_index: 1, chapter_title: p45[1].title } }
+    p45[2].body = { ...p45[2].body, chapter_video: { ai_video_project_id: V_OK, chapter_index: 2, chapter_title: p45[2].title } }
+    // Each part goes at its own time — and, the booking carrying the seller's zone, inside the send window (a tick at night moves it).
+    const sendPart = async (k: number) => {
+      let last = new Date(0)
+      for (let tries = 0; tries < 3 && rowsOf(P45)[k].status === "scheduled"; tries++) {
+        last = new Date(new Date(rowsOf(P45)[k].scheduled_for).getTime() + 60_000)
+        await drive(() => drip.deliverDueSections({ now: last, decide: deliverAll }, svc()))
+      }
+      return last
+    }
+    G.__W159D.sends = []
+    const due0 = await sendPart(0)
+    const sent0 = rowsOf(P45)[0]
+    const NEW45 = iso(192 + 96)
+    const rp45 = await drive(() => drip.replanOutstandingSections(P45, NEW45, svc(), { now: due0 }))
+    const a45 = rowsOf(P45)
+    check("CANARY 45 NEGATIVE (red at base) — the clip that says the OLD day is unlinked from its unsent part (kept on the row, said), and the agent is told",
+      rp45.r?.ok === true && rp45.r?.staleClips === 1 && !a45[1].body?.chapter_video && a45[1].body?.chapter_video_superseded?.ai_video_project_id === V_DATED && /earlier appointment day/.test(String(a45[1].body?.chapter_video_superseded?.reason)) && T("notifications").some((x) => x.entity_id === P45 && /old appointment day/.test(String(x.title))),
+      { r: rp45.r ?? rp45.threw, b1: a45[1].body?.chapter_video, s1: a45[1].body?.chapter_video_superseded })
+    check("CANARY 45 POSITIVE — re-arbitrated, not blanket: a clip that names no day keeps riding; the sent part keeps its receipt; every unsent part lands before the NEW meeting's buffer",
+      a45[2].body?.chapter_video?.ai_video_project_id === V_OK && a45[0].status === "delivered" && a45[0].delivered_at === sent0.delivered_at && a45.slice(1).every((s) => s.status !== "scheduled" || new Date(s.scheduled_for).getTime() <= at(192 + 96 - 12).getTime()) && rp45.r?.replanned === 6,
+      { replanned: rp45.r?.replanned, st: a45.map((s) => [s.section_key, s.status, s.scheduled_for]) })
+    G.__W159D.sends = []
+    await sendPart(1)
+    const m45 = G.__W159D.sends.filter((m: Row) => m.to === "seller45@home.test")
+    check("CANARY 45 NEGATIVE (red at base) — on the next tick the part goes out WITHOUT the stale clip (no old-day words, no old clip link)", m45.length >= 1 && !m45.some((m: Row) => String(m.html).includes("dated-clip.mp4") || String(m.html).includes(oldDay)), { n: m45.length })
+    if (fn(drip, "scriptNamesAppointmentDay")) {
+      const f = drip.scriptNamesAppointmentDay
+      const A = "2031-03-15T23:00:00.000Z", B = "2031-03-19T23:00:00.000Z"
+      check("[control] the old-day finder sees 'March 15th', 'Mar. 15', 'the 15th of March', '3/15' and the old weekday — and is blind to 'next week' and to a moved day's own date",
+        ["See you March 15th.", "Mar. 15 works.", "on the 15th of March", "Meet 3/15 at 6", "See you Saturday"].every((s) => f(s, A, B, "America/Chicago")) && !f("See you next week.", A, B, "America/Chicago") && !f("See you March 19.", A, B, "America/Chicago"))
+    } else check("[control] the old-day finder exists (absent at base)", false)
+  }
+
+  // ═══ THE BOX KIT, THE BUYER PACK, THE BOOKING TRIGGER — on the box-kit world ════════════════════════════════════════════════
+  const kw = kitWorld()
+  G.__W159D.mem = kw
+  const bkp = await tryLoad("lib/listing-presentation/box-kit-pieces.ts")
+  const apdf = await tryLoad("lib/documents/artifact-pdf.ts")
+  const prod = await tryLoad("lib/documents/artifact-producer.ts")
+  const chainMod = await tryLoad("lib/workflow-orchestrator/chains/listing-appt-prep.ts")
+  const buyerMod = await tryLoad("lib/buyer-consultation/consultation-render.ts")
+  const font = fn(apdf, "loadPrintFont") ? await apdf.loadPrintFont(ROOT) : null
+  const stored = new Map<string, Uint8Array>()
+  const docHost = async (_s: unknown, bucket: string, path: string, bytes: Uint8Array) => { const ref = `docref://${bucket}/${path}`; stored.set(ref, bytes); return ref }
+  const docsOf = (kind: string, sourceId: string) => (kw.tables.generated_documents ?? []).filter((r) => r.document_type === kind && r.metadata?.source_id === sourceId)
+  const textOf = (input: unknown) => JSON.stringify(input)
+  const SIX_FIGURE = /\$\s?\d{3},\d{3}/
+  const SNAKE = /\b[a-z]+_[a-z]+(?:_[a-z]+)*\b/
+  /** Every string a person reads in a composed piece: layout keys (kind, size, layout), the QR's scan address and the brand's own
+   *  fields are machine values, not printed words. */
+  const visibleText = (v: unknown, key = ""): string[] => {
+    if (["kind", "size", "layout", "scanUrl", "brand", "createdAt", "sideInches"].includes(key)) return []
+    if (typeof v === "string") return [v]
+    if (Array.isArray(v)) return v.flatMap((x) => visibleText(x))
+    if (v && typeof v === "object" && !(v instanceof Date)) return Object.entries(v).flatMap(([k, x]) => visibleText(x, k))
+    return []
+  }
+
+  // ═══ OC-30 / G159-07 — seven real pieces from THIS seller's facts in the TENANT's brand ═════════════════════════════════════
+  section("OC-30 · G159-07 — the seven box-kit pieces: each a real rendered PDF from this seller's facts, in the tenant's brand")
+  let bk: any = null
+  if (!fn(bkp, "assembleSellerBoxKit")) check("OC-30 — the box-kit assembler exists (lib/listing-presentation/box-kit-pieces.ts; absent at base)", false)
+  else {
+    const r = await drive(() => bkp.assembleSellerBoxKit({ brokerageId: B1, presentationId: P_K, actorUserId: U_AGENT, actorUserType: "agent", origin: ORIGIN }, { client: kw, now: NOW, font, host: docHost }))
+    bk = r.r
+    const names = ["Pre-Listing Presentation", "Seller Discovery", "VIP Pre-Listing Experience (the box lid)", "Home Description Brochure", "Prep Your Home to Sell Brochure", "Just Listed Postcard", "Just Listed Sign"]
+    check("OC-30 POSITIVE (red at base) — the seven owner-named pieces, each rendered, verified and stored as private client material for THIS appointment",
+      bk?.ok === true && bk.pieces.length === 7 && bk.pieces.map((p: Row) => p.label).join("|") === names.join("|") && bk.pieces.every((p: Row) => p.ok && p.state === "rendered_verified" && p.pageCount >= 1 && p.bytes?.length > 1000) && docsOf("seller_box_kit_piece", P_K).length === 7 && docsOf("seller_box_kit_piece", P_K).every((d) => d.metadata?.artifact?.privacy_class === "private_client" && d.metadata?.artifact?.detail?.appointment_id === E_K && !d.metadata?.artifact?.superseded_by && d.metadata?.artifact?.version === 1),
+      bk?.ok ? bk.pieces.map((p: Row) => [p.piece, p.state, p.pageCount, p.reason]) : bk ?? r.threw)
+    const sizes = bk?.ok ? bk.pieces.map((p: Row) => docsOf("seller_box_kit_piece", P_K).find((d) => d.id === p.documentId)?.metadata?.artifact?.detail?.page_size) : []
+    check("OC-30 — each piece in its own printed format (letter presentation and questionnaire, half-letter booklet, tri-fold, 12×9 lid, 6×9 postcard, 24×18 sign)", sizes.join(",") === "letter,letter,box_lid_12x9,half_letter,trifold_letter,postcard_6x9,sign_24x18", sizes)
+    const subj = fn(kit, "resolveKitSubject") ? await kit.resolveKitSubject(kw, { brokerageId: B1, presentationId: P_K }) : null
+    const facts = subj?.ok ? await quiet(() => kit.loadMeetingKitFacts(kw, { brokerageId: B1, ...subj }, { now: NOW })) : null
+    const brandA = { primaryColor: "#1f3a5f", accentColor: "#c8a24a", brokerageName: "Harbour & Co.", agentName: "Dana Reyes", agentPhone: "555-0100", agentEmail: "dana@harbour.test", licenseLine: "License #SL0012345 (FL)", showEhoMark: true }
+    const brandB = { primaryColor: "#2e5e4e", accentColor: "#d9822b", brokerageName: "Meadow Lane Realty", agentName: "Priya Nair", agentPhone: "555-0199", agentEmail: "priya@meadow.test", licenseLine: "License #SL7654321 (FL)", showEhoMark: true }
+    const qrAll = Object.fromEntries((pp?.BOX_KIT_PIECES ?? []).map((k: string) => [k, { scanUrl: `${ORIGIN}/api/qr/scan?slug=fixture${k.length}`, sideInches: 2 }]))
+    if (facts?.ok && fn(bkp, "sellerBoxKitPieceInputs")) {
+      const withheld = bkp.sellerBoxKitPieceInputs(facts.facts, { brand: brandA, qr: qrAll, pricing: "withheld", createdAt: NOW })
+      const authorized = bkp.sellerBoxKitPieceInputs(facts.facts, { brand: brandA, qr: qrAll, pricing: "authorized", createdAt: NOW })
+      const asB = bkp.sellerBoxKitPieceInputs(facts.facts, { brand: brandB, qr: qrAll, pricing: "withheld", createdAt: NOW })
+      const wText = textOf(withheld.map((b: Row) => b.input)), aText = textOf(authorized.map((b: Row) => b.input)), bText = textOf(asB.map((b: Row) => b.input))
+      check("[control] the six-figure finder sees the authorized proceeds on the presentation (the composition can carry a price when allowed)", SIX_FIGURE.test(aText) && mentionsFigure(aText, /\$\s?\d{3},\d{3}/))
+      // The seller's own figures: the CMA range (= the net sheet's list prices), each comparable's sale and adjusted price.
+      const sellerFigures = [410000, 432500, 455000, ...[1, 2, 3].flatMap((n) => [420000 + n * 9000, 424000 + n * 9000])]
+      const figRe = (n: number) => new RegExp(`\\b${String(n).slice(0, -3)},?${String(n).slice(-3)}\\b`)
+      const finPage = (withheld[0]?.input?.pages ?? []).find((pg: Row) => pg.eyebrow === "Financial")
+      // "How it is figured" and "Source" — the 159C producer's own rate and citation text (e.g. a statute's rate tier).
+      const formulaText = JSON.stringify((finPage?.blocks ?? []).filter((b: Row) => b.kind === "table").flatMap((b: Row) => b.rows.map((r: string[]) => [r[2], r[3]])))
+      const printedSix = wText.match(/\$\s?\d{3},\d{3}/g) ?? []
+      check("[control] the seller-figure finder sees the seller's list prices in the AUTHORIZED composition (the same composer, pricing shared) and in prose", sellerFigures.slice(0, 3).every((n) => mentionsFigure(aText, figRe(n))) && mentionsFigure("Market-aligned — list price $432,500", figRe(432500)), sellerFigures.slice(0, 3).filter((n) => !mentionsFigure(aText, figRe(n))))
+      check("G159-07 NEGATIVE (red at base) — advance material states NO price: none of the seller's figures (CMA range, list prices, comparable sale or adjusted prices) anywhere in the seven pieces; the only dollar amounts are the closing-cost formulas' own rate tiers",
+        sellerFigures.every((n) => !mentionsFigure(wText, figRe(n))) && printedSix.every((m) => formulaText.includes(m)) && /Nothing in this box states a price/.test(wText), { printedSix, hits: sellerFigures.filter((n) => mentionsFigure(wText, figRe(n))) })
+      check("G159-07 POSITIVE — THIS seller's own words are printed, attributed: the porch, the oak, the dogs, the workshop — and the closing-cost lines from the 159C producer (rows, no amounts)",
+        ["the screened back porch", "We planted the oak by the driveway", "showings with our two dogs", "a workshop in the garage"].every((s) => wText.includes(s)) && /told by/.test(wText) && /Closing cost/.test(wText), null)
+      const seen = visibleText(withheld.map((b: Row) => b.input))
+      check("[control] the snake_case finder sees an internal key in a specimen", SNAKE.test("Your next_home_secured answer"))
+      check("G159-07 — every word a person reads is plain English: no snake_case key, no code path in the seven pieces (every printed string walked)", seen.length > 50 && !seen.some((s) => SNAKE.test(s) || /\blib\//.test(s)), seen.filter((s) => SNAKE.test(s) || /\blib\//.test(s)).slice(0, 6))
+      check("OC-27 / OC-30 — the TENANT's brand kit, never another's: a second tenant's pieces carry its own name, colour and licence and none of the first's", bText.includes("Meadow Lane Realty") && bText.includes("#2e5e4e") && bText.includes("SL7654321") && !bText.includes("Harbour & Co.") && !bText.includes("#1f3a5f") && !bText.includes("Dana Reyes"))
+      const s2 = await kit.resolveKitSubject(kw, { brokerageId: B1, presentationId: P_K2 })
+      const f2 = s2?.ok ? await quiet(() => kit.loadMeetingKitFacts(kw, { brokerageId: B1, ...s2 }, { now: NOW })) : null
+      const other = f2?.ok ? textOf(bkp.sellerBoxKitPieceInputs(f2.facts, { brand: brandA, qr: qrAll, pricing: "withheld", createdAt: NOW }).map((b: Row) => b.input)) : ""
+      check("G159-07 — a different seller gets a different kit: her own words, none of the first seller's", other.includes("bookshelves in the den") && other.includes("corner lot") && !other.includes("screened back porch") && !other.includes("two dogs"))
+    } else check("G159-07 — the composer and the kit facts are loadable", false, facts)
+    const ban = /kling|axen/i
+    check("[control] the subscriber-name finder sees the reference brand in a specimen", ban.test("The Kling Group | AXEN Realty"))
+    check("OC-27 / §5 NEGATIVE — no reference subscriber's brand or words in the renderer or the pieces (stripped source)", !ban.test(src("lib/listing-presentation/box-kit-pieces.ts")) && !ban.test(src("lib/documents/artifact-pdf.ts")) && !ban.test(src("lib/buyer-consultation/consultation-render.ts")))
+    if (bk?.ok) {
+      const task = (kw.tables.tasks ?? []).find((t) => (t.tags ?? []).includes(`box_kit_evidence:${P_K}`))
+      check("G159-07 NEGATIVE — a seller fact nobody gave us is a BLANK to confirm together plus ONE evidence task for the agent — never made up",
+        bk.blanks.length > 0 && !!task && bk.blanks.every((b: string) => String(task.description).includes(b)) && bk.evidence?.action === "created", { blanks: bk.blanks, task: task?.description, ev: bk.evidence })
+    }
+  }
+
+  // ═══ G159-10 / OWNER CANARY 46 — one versioned packet; the QR DECODED from every PDF ═══════════════════════════════════════
+  section("CANARY 46 · G159-10 — the box QR, decoded from each PDF, opens the SAME versioned authorized digital packet")
+  {
+    const ref = "https://other.test/api/qr/scan?slug=Zx81Pq0042777", mixed = "HTTPS://A.TEST/12345678901234567890/X?S=abc"
+    check("[control] the PDF QR decoder decodes reference encodings it was not told (byte, numeric and alphanumeric segments) and refuses noise",
+      decodeQrMatrix(referenceMatrix(ref)) === ref && decodeQrMatrix(referenceMatrix(mixed)) === mixed && decodeQrMatrix(referenceMatrix("https://app.test/x")) === "https://app.test/x" && decodeQrMatrix(Array.from({ length: 25 }, () => Array(25).fill(false))) === null)
+  }
+  if (!bk?.ok) check("CANARY 46 — the kit rendered (absent at base)", false)
+  else {
+    const v = String(bk.kitVersion)
+    const base = fn(pp, "sellerDigitalPacketUrl") ? pp.sellerDigitalPacketUrl(ORIGIN, P_K) : "__none__"
+    const codes = (kw.tables.qr_codes ?? []).filter((q) => String(q.label ?? "").startsWith(`artifact:listing_presentations:${P_K}:mail_panel:`))
+    const decoded: Array<{ piece: string; scan: string; got: string[]; uris: string[]; target: string | null }> = []
+    for (const p of bk.pieces as Row[]) {
+      const q = await pdfQrCodes(p.bytes)
+      const qrRow = codes.find((c) => c.id === p.qrCodeId)
+      decoded.push({ piece: p.piece, scan: p.scanUrl, got: q.matrices.map((m) => decodeQrMatrix(m) ?? "<undecodable>"), uris: q.uris, target: qrRow?.target_url ?? null })
+    }
+    check("CANARY 46 POSITIVE (red at base) — every piece's printed QR DECODES (from the PDF's own vector modules) to its tracked code, and its link annotation is the same address",
+      decoded.length === 7 && decoded.every((d) => d.got.length >= 1 && d.got.every((g) => g === d.scan) && d.uris.includes(d.scan)), decoded.map((d) => [d.piece, d.got, d.scan]))
+    check("CANARY 46 POSITIVE (red at base) — all seven codes resolve to ONE address: the seller's digital packet at THIS kit version (the email's plan page + ?v=)",
+      codes.length === 7 && decoded.every((d) => d.target === bk.packetUrl) && bk.packetUrl === `${base}?v=${v}` && /^[0-9a-f]{16}$/.test(v), { packet: bk.packetUrl, targets: decoded.map((d) => d.target) })
+    check("G159-10 — tracked scan attribution without inventing identity: one code per piece (seven distinct), minted by the ONE minter for this seller's appointment, naming no lead",
+      new Set(codes.map((c) => c.slug)).size === 7 && codes.every((c) => String(c.mint_context?.variant).startsWith("box_kit:") && String(c.mint_context?.variant).endsWith(`:${E_K}`) && c.mint_context?.contact_id === C_K && !c.mint_context?.lead_id) && (kw.tables.qr_scans ?? []).length === 0,
+      codes.map((c) => c.mint_context?.variant))
+    check("G159-10 — the box kit mints through the ONE QR authority (resolveArtifactQrSlot) — no second minter (stripped source)", /resolveArtifactQrSlot\(/.test(code("lib/listing-presentation/box-kit-pieces.ts")) && !/QRCode\.create|toDataURL\(/.test(code("lib/listing-presentation/box-kit-pieces.ts")))
+
+    // PAID PRINT — provider + budget + grant; a label is not a delivery.
+    const policyOn = { ...pp.resolvePresellPolicy({}).policy, boxKit: pp.resolveBoxKitPolicy({ enabled: true, max_usd_per_kit: 60, provider_contract_ref: "contract-1" }) }
+    const orders: Row[] = []
+    const provider = { key: "fixture_box_provider", contracted: true, quoteUsd: 42, ship: async (o: Row) => { orders.push(o); return { ok: true as const, orderId: `box-ord-${orders.length}`, carrierReceipt: null, tracking: null, chargedUsd: 41.5 } } }
+    const ctxK = { brokerageId: B1, contactId: C_K, agentUserId: U_AGENT, metadata: { appointment_id: E_K } }
+    const g0 = fn(bkp, "sellerBoxKitPrintGrant") ? await bkp.sellerBoxKitPrintGrant(kw, { brokerageId: B1, presentationId: P_K, kitVersion: v }) : null
+    const before = fn(chainMod, "planBoxKitForChain") ? await drive(() => chainMod.planBoxKitForChain(kw, ctxK, policyOn, true, K_APPT, { provider, now: NOW, packet: { presentationId: P_K, origin: ORIGIN }, boxKitDeps: { font, host: docHost } })) : { r: null, threw: "absent" }
+    check("G159-10 NEGATIVE (red at base) — paid print NEVER starts without a person's approval of the pieces: rendered-only pieces → no order, the reason said to the agent",
+      g0?.approved === false && g0.pending.length === 7 && before.r?.mode === "digital" && before.r.reasons.includes("box_kit_print_not_approved") && orders.length === 0 && (kw.tables.notifications ?? []).some((x) => x.type === "prelisting_box_kit_digital" && /approved by a person/.test(String(x.body))),
+      { g0, r: before.r ? { mode: before.r.mode, reasons: before.r.reasons } : before.threw, orders: orders.length })
+    check("OC-30 — re-running the booking chain over unchanged facts re-renders the same bytes and REUSES each piece's row (seven rows, none superseded — piece two never supersedes piece one)",
+      docsOf("seller_box_kit_piece", P_K).length === 7 && docsOf("seller_box_kit_piece", P_K).every((d) => !d.metadata?.artifact?.superseded_by) && new Set(docsOf("seller_box_kit_piece", P_K).map((d) => d.metadata?.artifact?.version_key)).size === 7,
+      docsOf("seller_box_kit_piece", P_K).map((d) => [d.metadata?.artifact?.version_key, d.metadata?.artifact?.version, d.metadata?.artifact?.superseded_by]))
+    const approvals: Row[] = []
+    for (const p of bk.pieces as Row[]) {
+      const doc = (kw.tables.generated_documents ?? []).find((d) => d.id === p.documentId)
+      approvals.push((await drive(() => prod.approveArtifact({ brokerageId: B1, documentId: p.documentId, approverUserId: U_AGENT, approverUserType: "agent", expectSha256: doc?.metadata?.artifact?.sha256 }, { client: kw, now: NOW }))).r)
+    }
+    const g1 = await bkp.sellerBoxKitPrintGrant(kw, { brokerageId: B1, presentationId: P_K, kitVersion: v })
+    const after = await drive(() => chainMod.planBoxKitForChain(kw, ctxK, policyOn, true, K_APPT, { provider, now: NOW, packet: { presentationId: P_K, origin: ORIGIN }, boxKitDeps: { font, host: docHost } }))
+    check("G159-10 POSITIVE — once the agent approved all seven, provider + budget + grant → ONE order, its QR destination the same versioned packet, the seven approved PDFs named",
+      g1.approved === true && after.r?.mode === "ship" && orders.length === 1 && orders[0].qrDestination === bk.packetUrl && (orders[0].documents ?? []).length === 7 && (orders[0].documents as Row[]).every((d) => bk.pieces.some((p: Row) => p.documentId === d.documentId)),
+      { g1, mode: after.r?.mode, reasons: after.r?.reasons, order: orders[0] })
+    const noBudget = pp.decideBoxKit({ policy: { ...policyOn, boxKit: { ...policyOn.boxKit, maxUsdPerKit: null } }, verifiedAddress: true, appointmentAt: K_APPT, now: NOW, costUsd: 42, provider, qrDestination: bk.packetUrl, printGrant: g1 })
+    const noProvider = pp.decideBoxKit({ policy: policyOn, verifiedAddress: true, appointmentAt: K_APPT, now: NOW, costUsd: 42, provider: { key: null, contracted: false }, qrDestination: bk.packetUrl, printGrant: g1 })
+    check("G159-10 NEGATIVE — with the grant but no budget, or no contracted provider, nothing ships (each reason named)", noBudget.mode === "digital" && noBudget.reasons.includes("box_kit_no_budget") && noProvider.mode === "digital" && noProvider.reasons.includes("box_kit_provider_not_contracted"))
+    const label = pp.boxKitDeliveryClaim({ orderId: "box-ord-1", carrierReceipt: "LABEL-1Z999", deliveryScanAt: null })
+    const scan = pp.boxKitDeliveryClaim({ orderId: "box-ord-1", carrierReceipt: "LABEL-1Z999", deliveryScanAt: iso(48) })
+    check("G159-10 NEGATIVE — a shipping label is not a delivery (shipped, delivery not confirmed); only the carrier's delivery scan says delivered", label.state === "shipped" && !/^Delivered/.test(label.text) && after.r?.claim?.state !== "delivered" && scan.state === "delivered", { label, claim: after.r?.claim })
+
+    // WHAT AN OLD QR MAY OPEN — the plan door's reader.
+    if (!fn(bkp, "readSellerPacketAccess")) check("CANARY 46 — the packet-access reader exists (absent at base)", false)
+    else {
+      const presK = kw.tables.listing_presentations.find((p) => p.id === P_K)!
+      presK.delivery_approved_at = iso(-1)
+      const read = (lv: string | null) => bkp.readSellerPacketAccess(kw, { presentationId: P_K, linkVersion: lv })
+      const a0 = await read(v)
+      // SIMULATED share record: an approved net sheet delivered through the portal to THIS seller for THIS kit version.
+      kw.tables.generated_documents.push({ id: K(90), brokerage_id: B1, document_type: "seller_net_sheet", metadata: { source_id: P_K, artifact: { kind: "seller_net_sheet", sha256: "ab".repeat(32), version: 1, detail: { presentation_id: P_K }, deliveries: [{ channel: "portal", recipient: `contact:${C_K}`, receipt: v, sha256: "ab".repeat(32) }] } } })
+      const a1 = await read(v)
+      check("CANARY 46 POSITIVE — the current versioned link opens the plan; private pricing opens ONLY with the agent's recorded private share for THIS version", a0.open === true && a0.pricing === false && a1.state === "open" && a1.pricing === true && a1.currentVersion === v, { a0, a1 })
+      const intakeK = kw.tables.seller_intakes.find((r) => r.contact_id === C_K)!
+      const was = intakeK.answers
+      intakeK.answers = { ...was, biggest_worry: said("the roof inspection") }
+      const stale = await read(v)
+      intakeK.answers = was
+      presK.appointment_id = E_K2
+      const replaced = await read(v)
+      presK.appointment_id = E_K
+      const evK = kw.tables.calendar_events.find((e) => e.id === E_K)!
+      evK.status = "cancelled"
+      const cancelled = await read(v)
+      evK.status = "confirmed"
+      const ctK = kw.tables.contacts.find((c) => c.id === C_K)!
+      ctK.deleted_at = iso(-1)
+      const revoked = await read(v)
+      ctK.deleted_at = null
+      const forged = await read("0123456789abcdef")
+      const restored = await read(v)
+      check("CANARY 46 NEGATIVE (red at base) — an OLD QR never opens private pricing: a corrected answer (stale version) or a replaced appointment opens the current plan WITHOUT pricing",
+        stale.state === "open_stale_version" && stale.pricing === false && replaced.state === "open_replaced_appointment" && replaced.pricing === false, { stale, replaced })
+      check("CANARY 46 NEGATIVE (red at base) — a cancelled appointment, a revoked recipient or a version never printed opens NOTHING",
+        cancelled.open === false && cancelled.state === "closed_cancelled" && revoked.open === false && revoked.state === "closed_recipient_revoked" && forged.open === false && forged.state === "closed_unknown_version", { cancelled, revoked, forged })
+      check("[control] restored, the same link opens pricing again (the negatives above were the change, not a broken reader)", restored.pricing === true, restored)
+    }
+  }
+
+  // ═══ G159-09 / OWNER CANARY 43 — the buyer's own printable pack; zero seller material; no seller prep ═══════════════════════
+  section("CANARY 43 · G159-09 — the buyer consultation: its own branded printable pack, ZERO seller reels or net-sheet material, no seller prep")
+  if (!fn(buyerMod, "produceBuyerConsultationPack")) check("G159-09 — the buyer pack producer exists (absent at base)", false)
+  else {
+    const reels0 = G.__W159D.reelCalls.length, sends0 = G.__W159D.sends.length, ev0 = (G.__W159D.events ?? []).length
+    const b1 = await drive(() => buyerMod.produceBuyerConsultationPack({ brokerageId: B1, presentationId: P_KB, actorUserId: U_AGENT, actorUserType: "agent", asManager: "shopping_agent" }, { client: kw, now: NOW, font, host: docHost }))
+    const b2 = await drive(() => buyerMod.produceBuyerConsultationPack({ brokerageId: B1, presentationId: P_KB2, actorUserId: U_AGENT, actorUserType: "agent", asManager: "shopping_agent" }, { client: kw, now: NOW, font, host: docHost }))
+    const d1 = docsOf("buyer_consultation_pack", P_KB)[0]
+    check("G159-09 POSITIVE (red at base) — each buyer gets a rendered, verified, branded pack prepared by the Shopping manager (accountable), stored as private client material",
+      b1.r?.ok === true && b2.r?.ok === true && b1.r.pageCount >= 9 && b1.r.state === "rendered_verified" && d1?.metadata?.artifact?.prepared_by === "manager:shopping_agent" && d1?.metadata?.artifact?.privacy_class === "private_client" && (kw.tables.agent_action_ledger ?? []).some((l) => l.actor_manager_key === "shopping_agent" || l.actor?.managerKey === "shopping_agent" || JSON.stringify(l).includes("shopping_agent")),
+      { b1: b1.r ?? b1.threw, b2: b2.r ? { ok: b2.r.ok, error: b2.r.error } : b2.threw })
+    const lf1 = await buyerMod.loadBuyerConsultationFacts(kw, { brokerageId: B1, presentationId: P_KB })
+    const lf2 = await buyerMod.loadBuyerConsultationFacts(kw, { brokerageId: B1, presentationId: P_KB2 })
+    const brand = { primaryColor: "#1f3a5f", brokerageName: "Harbour & Co.", agentName: "Dana Reyes", licenseLine: "License #SL0012345 (FL)", showEhoMark: true }
+    const i1 = lf1.ok ? buyerMod.buyerConsultationPackInput(lf1.facts, brand, { createdAt: NOW }) : null
+    const i2 = lf2.ok ? buyerMod.buyerConsultationPackInput(lf2.facts, brand, { createdAt: NOW }) : null
+    const t1 = textOf(i1?.input ?? ""), t2 = textOf(i2?.input ?? "")
+    const SECTIONS = ["Objectives", "Readiness", "Your search", "Market context", "Tours", "Representation", "Offers", "Inspections", "Next steps"]
+    check("G159-09 POSITIVE — substantive: objectives, readiness and financing (loan types), criteria and saved homes, tours, market context, the agreement and how the agent is paid, offers, inspections, next steps",
+      SECTIONS.every((s) => (i1?.input.pages ?? []).some((p: Row) => p.eyebrow === s)) && /FHA loan/.test(t1) && /\$420,000/.test(t1) && /2\.5% of the purchase price/.test(t1) && /Exclusive buyer agreement/.test(t1) && /\$389,000/.test(t1) && !/\$999,000/.test(t1), null)
+    const NET = /net sheet|net to you|your proceeds|seller proceeds|comparative market analysis|\bCMA\b|closing-cost estimate|list your home/i
+    check("[control] the seller-material finder sees net-sheet words in a seller specimen", NET.test("Estimated seller proceeds at the target price") && NET.test("Your CMA"))
+    check("CANARY 43 NEGATIVE (red at base) — ZERO seller material in the buyer's pack: no net-sheet words, none of the seller's numbers (figure finder), no seller reel queued, nothing sent",
+      !!i1 && !NET.test(t1) && !NET.test(t2) && !mentionsFigure(t1 + t2, /432,?500/) && !mentionsFigure(t1 + t2, /410,?000/) && !mentionsFigure(t1 + t2, /455,?000/) && G.__W159D.reelCalls.length === reels0 && G.__W159D.sends.length === sends0, t1.match(NET))
+    const lines = (t: Row | null) => new Set(((t?.input.pages ?? []) as Row[]).flatMap((p) => p.blocks.flatMap((b: Row) => (b.items ?? b.rows ?? []).map((x: unknown) => JSON.stringify(x)))))
+    const L1 = lines(i1), L2 = lines(i2)
+    const shared = [...L1].filter((x) => L2.has(x)).length
+    check("G159-09 — two different buyers produce meaningfully different packs (their own city, money, agreement and homes; under half the lines shared)",
+      shared / Math.max(1, Math.min(L1.size, L2.size)) < 0.5 && /Milton/.test(t2) && /proof-of-funds/.test(t2) && !/Milton/.test(t1) && !/Pace/.test(t2) && /buyer agreement/.test(t2), { shared, n1: L1.size, n2: L2.size })
+    const sellerAsBuyer = await drive(() => buyerMod.produceBuyerConsultationPack({ brokerageId: B1, presentationId: P_K, actorUserId: U_AGENT, actorUserType: "agent", asManager: "shopping_agent" }, { client: kw, now: NOW, font, host: docHost }))
+    const buyerAsSeller = fn(bkp, "assembleSellerBoxKit") ? await drive(() => bkp.assembleSellerBoxKit({ brokerageId: B1, presentationId: P_KB, actorUserId: U_AGENT, actorUserType: "agent", origin: ORIGIN }, { client: kw, now: NOW, font, host: docHost })) : { r: null }
+    check("G159-09 NEGATIVE — cross-contamination refused both ways: a seller's plan gets no buyer pack, a buyer consultation gets no seller box kit (nothing stored)",
+      sellerAsBuyer.r?.ok === false && /seller/.test(String(sellerAsBuyer.r?.error)) && buyerAsSeller.r?.ok === false && docsOf("seller_box_kit_piece", P_KB).length === 0 && docsOf("buyer_consultation_pack", P_K).length === 0, { a: sellerAsBuyer.r, b: buyerAsSeller.r })
+    if (!fn(chainMod, "fireListingAppointmentSetForBooking")) check("G159-09 — the booking trigger is loadable", false)
+    else {
+      const fire = (id: string) => drive(() => chainMod.fireListingAppointmentSetForBooking(kw, { calendarEventId: id, origin: "agent_calendar" }))
+      const evBefore = (G.__W159D.events ?? []).length
+      const bc = await fire(E_KB), bx = await fire(E_KX)
+      const evMid = (G.__W159D.events ?? []).length
+      const sel = await fire(E_K)
+      const evAfter = (G.__W159D.events ?? []).filter((e: Row) => e.event_type === "listing.appointment_set")
+      check("G159-09 NEGATIVE — a buyer consultation booking CANNOT start the seller's prep: no listing.appointment_set, no seller intake (the event type and the buyer contact both refuse)",
+        bc.r?.status === "refused" && /not_a_listing_appointment/.test(String(bc.r?.reason)) && bx.r?.status === "refused" && /not_a_seller:buyer/.test(String(bx.r?.reason)) && evMid === evBefore && evBefore === ev0 && !(kw.tables.seller_intakes ?? []).some((s) => s.contact_id === C_KB), { bc: bc.r, bx: bx.r })
+      check("[control] the same trigger on the SELLER's listing appointment records ONE listing.appointment_set (the counter sees an event)", ["started", "deduped", "error"].includes(String(sel.r?.status)) && evAfter.length === 1 && evAfter[0].entity_id === E_K, { sel: sel.r, events: evAfter.length })
+    }
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`)
   console.log(failed === 0 ? "WAVE159_D_PASS" : "WAVE159_D_FAIL")
   console.log("BLIND SPOTS:")
   console.log("  · SIMULATED: in-memory database (the drip's inner join emulated); the email, the section/buyer renderers, the narration and")
   console.log("    the CMA-reel enqueue are counted stubs. No video is rendered: 'playable' is the resolver's verdict on fixture URLs.")
-  console.log("  · The booking chain's box-kit and missing-information wiring is read from stripped source, not driven end to end; the box")
-  console.log("    kit is driven through presell-policy planPrelistingBoxKit with a fixture provider (no provider is contracted).")
+  console.log("  · The booking chain's missing-information wiring is read from stripped source; its box-kit step (planBoxKitForChain) is")
+  console.log("    driven with a fixture provider and fixture font/host (no provider is contracted; no byte is uploaded).")
+  console.log("  · QR: the decoder reads the PDF's own VECTOR modules (versions 1–6, level M) — not an optical scan of a printed raster.")
+  console.log("    Nothing re-enters the chain when a person approves the seventh piece: the guard calls it again by hand (CROSS-LANE).")
+  console.log("  · A chapter whose clip is not verified playable waits REEL_WAIT_HOURS, then goes as the delivery-safe alternate without")
+  console.log("    the clip (said on its receipt) — the 159V rendition contract (MIME, duration, captions, expiry) is not read here.")
+  console.log("  · The old-day finder knows month-day, day-month, M/D and a changed weekday — not 'tomorrow' or 'in three days'.")
+  console.log("  · The box kit's `pricing: \"authorized\"` composition is driven pure; no door renders an authorized box piece yet.")
   console.log("  · The leave-behind booklet's QR keeps the agent's public page (W157-48) — only the box kit and the emails open the packet.")
   console.log("  · The private meeting reel's playback door (/api/documents/open admitting personal-videos) is not exercised here.")
   console.log("  · The unique keys of m1349 are an OWNER SQL PACKET (not applied): the duplicate-series rule is the sender's read until then.")

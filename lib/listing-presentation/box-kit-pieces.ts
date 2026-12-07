@@ -415,7 +415,7 @@ export async function assembleSellerBoxKit(input: AssembleBoxKitInput, deps: Box
         principalUserId: f.principalUserId, principalAgentId, preparedBy: input.actorUserId, contactId: pres.contact_id ?? null, purpose: `box_kit:${b.piece}`, audience: "the seller, before the listing appointment",
         rights: { sources: b.sources, refused: [] }, qr: code ? { qr_code_id: code.id, slug: code.slug, scan_url: code.scanUrl, target_url: code.targetUrl } : null,
         detail: { piece: b.piece, kit_version: kitVersion, packet_url: packetUrl, appointment_id: pres.appointment_id ?? null, presentation_id: String(pres.id), blanks: b.blanks, pricing: deps.pricing ?? "withheld", page_size: b.input.size, prepared_basis: who.basis },
-        delegation: who.grant, preparedByManager: manager, render: async () => rendered }, { client: svc as never, now, host: deps.host as never })
+        delegation: who.grant, preparedByManager: manager, versionKey: b.piece, render: async () => rendered }, { client: svc as never, now, host: deps.host as never })
       pieces.push(r.ok ? { piece: b.piece, label, ok: true, state: r.state, documentId: r.documentId, reason: null, blanks: b.blanks, qrCodeId: code?.id ?? null, scanUrl: code?.scanUrl ?? null, pageCount: rendered.pageCount, bytes: rendered.bytes }
         : { piece: b.piece, label, ok: false, state: r.state, documentId: null, reason: r.error, blanks: b.blanks, qrCodeId: code?.id ?? null, scanUrl: code?.scanUrl ?? null, pageCount: rendered.pageCount, bytes: rendered.bytes })
     }
