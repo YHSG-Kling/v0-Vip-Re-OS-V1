@@ -775,13 +775,15 @@ export interface DispatchEmailParams extends DispatchActorContext {
   promotionalContent?: boolean
 }
 
-// 159E2: the PRIMARY purpose decides the footer, the opt-out reach and the duplicate key — classified before anything runs.
-// ONE inference (channelPurposeFor) feeds it; the classifier adds what the inference could not see (lib/providers/campaign-purpose.ts).
+// 159E2: the PRIMARY purpose decides the footer (unsubscribe, sender, postal address, advertisement label, License #), the
+// opt-out reach and the duplicate key — classified before anything runs. dispatchEmail runs the ONE channel-purpose inference
+// (channelPurposeFor — the same one dispatchSms uses) and hands it here; the classifier adds only what that inference cannot
+// see (lib/providers/campaign-purpose.ts: the transactional registry, a marked promotional block). No second spelling.
 // A helper, not inline, so dispatchEmail's head stays the forwarder + the action-ledger wrapper (action-ledger-guard and
 // notification-fanout-simulator read that head; inlining this block pushed the wrapper out of their window).
-function emailPrimaryPurposeOf(params: DispatchEmailParams): EmailPrimaryPurpose {
+function emailPrimaryPurposeOf(params: DispatchEmailParams, inferred: ChannelPurpose): EmailPrimaryPurpose {
   return classifyEmailPrimaryPurpose({
-    channelPurpose: params.channelPurpose, inferred: channelPurposeFor(params), campaignPurpose: params.campaignPurpose,
+    channelPurpose: params.channelPurpose, inferred, campaignPurpose: params.campaignPurpose,
     systemSource: params.systemSource, html: params.html, promotionalContent: params.promotionalContent,
   })
 }
@@ -789,7 +791,7 @@ function emailPrimaryPurposeOf(params: DispatchEmailParams): EmailPrimaryPurpose
 export async function dispatchEmail(params: DispatchEmailParams): Promise<DispatchResult> {
   // 155R8: a stated origin passes the sink rule first; the dispatcher then re-enters with the SAME params (a forwarder — the WHY is the caller's).
   if (params.origin) { const forwarded: DispatchEmailParams = { ...params, origin: null }; return originAtSink(params, "email", () => dispatchEmail(forwarded)) }
-  const purpose = emailPrimaryPurposeOf(params)
+  const purpose = emailPrimaryPurposeOf(params, channelPurposeFor(params))
   return withActionLedger(ledgerContextFor("comms.email.send", "email", params, params.to, emailIntent(params, purpose)), async () => {
   // The body runs inside the action ledger (claim → gates + send → settle). Not re-indented on purpose.
   // ── AUTONOMY GATE: hold an autonomous send from a manager outside its trust boundary ──
@@ -797,9 +799,7 @@ export async function dispatchEmail(params: DispatchEmailParams): Promise<Dispat
   if (autonomyHeld) return autonomyHeld
   // ── COMPLIANCE GATE: Check if contact is eligible for outbound ───────────────
   if (params.contactId || params.leadId) {
-    const supabase = await createServiceClient()
     const recipientId = params.contactId || params.leadId
-    const table = params.contactId ? "contacts" : "leads"
 
     // Final straggler gate (1/2): comprehensive suppression check — contact flags
     // (email_unsubscribed + legacy email_opt_out) AND contact_suppression_list,
@@ -822,6 +822,9 @@ export async function dispatchEmail(params: DispatchEmailParams): Promise<Dispat
       }
     }
 
+    // Declared at their first use (159E2): the recipient read below is the first thing that needs the client or the table.
+    const supabase = await createServiceClient()
+    const table = params.contactId ? "contacts" : "leads"
     const { data: recipient, error: recipientError } = await supabase
       .from(table)
       .select("*")
