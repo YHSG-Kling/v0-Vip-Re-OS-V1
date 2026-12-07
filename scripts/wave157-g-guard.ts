@@ -411,13 +411,18 @@ async function main() {
   }
   {
     const db = reset(); asUser(U1, T1, A1)
-    const stale = await drive(() => cloneRoute.POST(post({ name: "Twin: Ada", sample_audio_urls: ["https://sample.example.test/a.mp3"], twin_id: "twin-ada", voice_consent: { version: "voice-consent-OLD", confirmed: true } })))
+    // Re-pointed by lane 159F4 (R3-02, wave 159): the clone door now fetches samples only from the tenant's own voice-sample
+    // storage under the caller's folder (an arbitrary URL was an SSRF shape and could be another person's recording). The
+    // consent rules asserted below are unchanged.
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://sample.example.test"
+    const OWN_SAMPLE = `https://sample.example.test/storage/v1/object/public/twin-voice-samples/${T1}/${A1}/a.mp3`
+    const stale = await drive(() => cloneRoute.POST(post({ name: "Twin: Ada", sample_audio_urls: [OWN_SAMPLE], twin_id: "twin-ada", voice_consent: { version: "voice-consent-OLD", confirmed: true } })))
     check("ENROLLMENT NEG · a stale consent version is refused BEFORE any spend — 400, 0 ElevenLabs calls, no consent row", stale.r?.status === 400 && G.__G.el === 0 && db.tables.agent_voice_consents.length === 3, { status: stale.r?.status, el: G.__G.el })
-    const ok = await drive(() => cloneRoute.POST(post({ name: "Twin: Ada", sample_audio_urls: ["https://sample.example.test/a.mp3"], twin_id: "twin-ada", voice_consent: { version: VERSION, confirmed: true } })))
+    const ok = await drive(() => cloneRoute.POST(post({ name: "Twin: Ada", sample_audio_urls: [OWN_SAMPLE], twin_id: "twin-ada", voice_consent: { version: VERSION, confirmed: true } })))
     const okBody = ok.r instanceof Response ? await ok.r.clone().json().catch(() => null) : null
     const row = db.tables.agent_voice_consents.find((r) => r.elevenlabs_voice_id === okBody?.elevenlabs_voice_id)
     check("ENROLLMENT POSITIVE · the clone door records the consent shown: the voice, the wording VERSION, wording_status pending owner/counsel, WHO (the session user), source enrollment", okBody?.voice_consent === "recorded" && !!row && row.consent_version === VERSION && row.wording_status === "pending_owner_counsel_approval" && row.consented_by_user_id === U1 && row.agent_id === A1 && row.source === "enrollment" && !row.revoked_at, { body: okBody, row })
-    const without = await drive(() => cloneRoute.POST(post({ name: "Twin: Ada", sample_audio_urls: ["https://sample.example.test/a.mp3"], twin_id: "twin-ada" })))
+    const without = await drive(() => cloneRoute.POST(post({ name: "Twin: Ada", sample_audio_urls: [OWN_SAMPLE], twin_id: "twin-ada" })))
     const wBody = without.r instanceof Response ? await without.r.clone().json().catch(() => null) : null
     check("ENROLLMENT CONTROL · an existing page that sends no consent still clones (nothing breaks) but records NO consent", wBody?.success === true && wBody?.voice_consent === "not_given" && !db.tables.agent_voice_consents.some((r) => r.elevenlabs_voice_id === wBody?.elevenlabs_voice_id), wBody)
     db.tables.agent_avatar_assets.push({ id: "twin-ada-2", agent_id: A1, brokerage_id: T1, did_avatar_id: null, status: "ready", voice_id: wBody?.elevenlabs_voice_id, is_default: false })
@@ -526,11 +531,20 @@ async function main() {
   const llm = await load("app/api/did/custom-llm/route.ts")
   const turn = (contactId: string, text: string) => new Request("https://app.example.test/api/did/custom-llm", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer fixture-llm-key" }, body: JSON.stringify({ model: "x", messages: [{ role: "user", content: `[[CTX:contactId=${contactId}]] ${text}` }] }) })
   const drain = async (res: any) => { if (res instanceof Response && res.body) { await res.text().catch(() => "") } return res }
+  // Re-pointed by lane 159F4 (R2C-02, wave 159): custom-llm honours a bare contact marker only beside the open, fresh PORTAL
+  // live session the authenticated portal door (app/api/did/agents/session) mints for that contact, and takes the tenant from
+  // that row. Each world below opens that row for both fixture contacts, as the door would; the metering rules are unchanged.
+  const resetLive = (): MemClient => {
+    const db = reset()
+    db.tables.live_agent_sessions = db.tables.live_agent_sessions ?? []
+    for (const c of [C_ADA, C_BEN]) db.tables.live_agent_sessions.push({ id: `live-${c}`, brokerage_id: T1, contact_id: c, surface: "portal", provider: "did", status: "active", last_seen_at: new Date().toISOString(), metadata: {} })
+    return db
+  }
   const liveRows = (db: MemClient) => db.tables.vendor_usage_tracking.filter((r) => r.vendor_name === "elevenlabs" && r.usage_type === "voice_tts_via_did" && r.request_metadata?.surface === "tenant")
   G.__G.reply = ["Happy to help. ", "The home on Elm is still available."]
   const replyText = G.__G.reply.join("")
   {
-    const db = reset()
+    const db = resetLive()
     db.tables.agent_avatar_assets.find((x) => x.id === "twin-ada")!.voice_id = "clone-ada"
     const a = await drive(async () => drain(await llm.POST(turn(C_ADA, "Is the Elm house available?"))))
     const rows = liveRows(db)
@@ -542,20 +556,20 @@ async function main() {
     check("LIVE CONTROL · a NEW turn books its own row (2 rows after two distinct turns)", c.r?.status === 200 && liveRows(db).length === 2, { rows: liveRows(db).length })
   }
   {
-    const db = reset()
+    const db = resetLive()
     db.tables.agent_avatar_assets.push({ id: "twin-ben", agent_id: A2, brokerage_id: T1, did_avatar_id: "avt-ben", status: "ready", voice_id: RACHEL, is_default: true })
     const r = await drive(async () => drain(await llm.POST(turn(C_BEN, "Hello?"))))
     check("LIVE NEG · a premade (D-ID catalogue) voice turn books ZERO ElevenLabs rows — the model still answers", r.r?.status === 200 && G.__G.llm === 1 && db.tables.vendor_usage_tracking.filter((x) => x.vendor_name === "elevenlabs").length === 0, { status: r.r?.status, threw: r.threw, llm: G.__G.llm })
   }
   {
-    const db = reset()
+    const db = resetLive()
     db.tables.agent_avatar_assets.find((x) => x.id === "twin-ada")!.voice_id = "clone-ada"
     for (const c of db.tables.agent_voice_consents) if (c.elevenlabs_voice_id === "clone-ada") { c.revoked_at = new Date().toISOString(); c.revoked_by_user_id = U1 }
     const r = await drive(async () => drain(await llm.POST(turn(C_ADA, "Hello?"))))
     check("LIVE NEG · a WITHDRAWN voice consent silences the live agent on the next turn — refused before the model is asked, 0 rows", r.r?.status === 403 && G.__G.llm === 0 && liveRows(db).length === 0, { status: r.r?.status, llm: G.__G.llm })
   }
   {
-    const db = reset()
+    const db = resetLive()
     db.tables.agent_avatar_assets.find((x) => x.id === "twin-ada")!.voice_id = "clone-ada"
     db.tables.brokerages.find((b) => b.id === T1)!.plan_tier = "solo_agent"
     db.tables.vendor_usage_tracking.push({ id: "spent-1", brokerage_id: T1, vendor_name: "did", total_cost: 100000, request_metadata: {}, created_at: new Date().toISOString() })

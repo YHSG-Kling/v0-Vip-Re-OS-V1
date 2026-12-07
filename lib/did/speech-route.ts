@@ -180,6 +180,16 @@ export function decideCloneEligibility(
   }
   const f = v.consentFacts ?? null
   if (!f) return null // a pre-158 caller that resolved ownership without facts: the m1125 rule (live) is all it can judge
+  // WAVE 159 (159F4 — R3-02): THE CONSENT MUST BE THE VOICE OWNER'S OWN. readVoiceConsent finds the row by voice id and tenant,
+  // and nothing compared the person on that row with the agent(s) the clone belongs to — so a clone one agent made and pinned
+  // onto another agent's profile spoke as that agent on the strength of the first agent's consent. A row naming someone else
+  // (its voice owner, else its consenter) is not this voice's consent; staff recording on a person's behalf is never theirs.
+  {
+    const consenter = f.voiceOwnerUserId ?? f.consentedByUserId ?? null
+    if (consenter && v.ownerUserIds.length > 0 && !v.ownerUserIds.includes(consenter)) {
+      return no("voice_not_yours", "The consent on record for this cloned voice was given by someone other than the person whose voice it is, so it can't be used. The voice's owner can record their own voice and consent in Settings → Twin Studio. Nothing was rendered or charged.")
+    }
+  }
   if (a.use !== "self_preview" && !(Array.isArray(a.use) ? a.use : [a.use]).every((u) => f.allowedUses.includes(u))) {
     return no("voice_use_not_granted", "The voice owner hasn't agreed to this cloned voice being used for this. They can add it in Settings → Twin Studio; until then a standard voice is used, or nothing is sent. Nothing was charged.")
   }

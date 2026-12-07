@@ -142,7 +142,9 @@ export async function POST(request: NextRequest) {
         Authorization: `Basic ${Buffer.from(`${customLlmKey}:`).toString("base64")}`,
       },
       body: JSON.stringify({
-        messages: [{ role: "user", content: `${marker}${text}` }],
+        // R2C-02 (wave 159, 159F4): the marker is the SERVER's (off the session row); any marker the visitor typed is removed
+        // from their words, so it can never join the leading run custom-llm reads.
+        messages: [{ role: "user", content: `${marker}${text.replace(/\[\[CTX:[^\]]*\]\]/gi, " ").trim() || "(continue)"}` }],
         stream: true,
         // SIMLI_SPEECH_LEG above: the reply is spoken by our own TTS door, not by D-ID — never booked as D-ID speech.
         speech_leg: SIMLI_SPEECH_LEG,

@@ -199,7 +199,7 @@ export async function setDefaultTwin(twinId: string): Promise<{ ok: boolean; err
   // Sync voice_id to agents.voice_id (canonical for ISA + video gen).
   // Without this, the rest of the platform keeps using the previous default.
   if (twin.voice_id) {
-    await syncAgentVoiceId({ agentId: sessionAgent, elevenlabsVoiceId: twin.voice_id })
+    await syncAgentVoiceId({ agentId: sessionAgent, brokerageId: ctx.brokerageId ?? "", elevenlabsVoiceId: twin.voice_id })
   }
 
   revalidatePath("/dashboard/settings/twin-studio")
@@ -763,7 +763,7 @@ export async function finalizeTwin(params: {
     if (makeDefaultErr) return { ok: false, error: `Could not set the default twin: ${makeDefaultErr.message}` }
 
     if (twin.voice_id) {
-      await syncAgentVoiceId({ agentId: sessionAgent, elevenlabsVoiceId: twin.voice_id })
+      await syncAgentVoiceId({ agentId: sessionAgent, brokerageId: ctx.brokerageId ?? "", elevenlabsVoiceId: twin.voice_id })
     }
   }
 

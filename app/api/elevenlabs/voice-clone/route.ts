@@ -18,6 +18,26 @@ import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
 
 const EL_API_BASE = "https://api.elevenlabs.io/v1"
 
+/** app/actions/twin-studio-upload.ts VOICE_BUCKET — where every voice sample this platform records is stored. */
+const VOICE_SAMPLE_BUCKET = "twin-voice-samples"
+
+/**
+ * R3-02 (wave 159, 159F4): a sample URL is admitted only when it is this platform's own storage, in the voice-sample bucket,
+ * under `<session tenant>/<scope>/` (scope = the caller's agent id, or "isa" for the tenant ISA voice). No storage URL
+ * configured → nothing is admitted (fail closed). Not exported: a route module may export only its handlers.
+ */
+function isOwnVoiceSampleUrl(raw: unknown, brokerageId: string, scope: string): boolean {
+  if (typeof raw !== "string" || !brokerageId || !scope) return false
+  const base = process.env.NEXT_PUBLIC_SUPABASE_URL
+  if (!base) return false
+  let u: URL, b: URL
+  try { u = new URL(raw); b = new URL(base) } catch { return false }
+  if (u.protocol !== "https:" && !(u.protocol === "http:" && b.protocol === "http:")) return false
+  if (u.origin !== b.origin || u.username || u.password) return false
+  const prefix = `/storage/v1/object/public/${VOICE_SAMPLE_BUCKET}/${brokerageId}/${scope}/`
+  return u.pathname.startsWith(prefix) && u.pathname.length > prefix.length && !u.pathname.slice(prefix.length).includes("/")
+}
+
 export async function POST(request: NextRequest) {
   // Hoisted so the outer catch can still fail the training job — an unexpected
   // throw is exactly the case where a 'queued' row would otherwise be stranded.
@@ -104,6 +124,52 @@ export async function POST(request: NextRequest) {
     // Setting the brokerage-wide default ISA voice is a broker/admin action.
     if (isa_default && !isAdminOrBroker({ user_type: auth.userType })) {
       return NextResponse.json({ error: "Only broker / admin can set the default ISA voice" }, { status: 403 })
+    }
+
+    // ─── WHOSE VOICE (wave 159, 159F4 — R3-02), decided BEFORE any download, cap, budget or provider call ───────────────
+    // requireAuth says who is calling, not whose profile or twin this is. The profile branch wrote `.eq("id", profile_id)`
+    // on a client whose row policy is tenant-wide, then set agents.voice_id for whatever agent that profile named — so agent
+    // A could put a voice A chose on agent B. Nobody clones a voice FOR another person (not a tenant admin either): the
+    // spoken consent the provider requires is the person's own. The profile / twin must be in the SESSION tenant and belong
+    // to the caller's own agent row (agents.user_id = the session user, resolved by requireAuth). The training job is
+    // scoped to that profile (lib/voice/voice-clone-training.ts), so it follows. A refusal touches nothing — not even the
+    // other person's training job.
+    const notYours = () => NextResponse.json(
+      { error: "That voice profile is not yours. A voice can only be cloned by the person whose voice it is. No voice was cloned." },
+      { status: 404 },
+    )
+    if (profile_id) {
+      if (!auth.agentId) return notYours()
+      const { data: ownProfile, error: ownProfileErr } = await supabase
+        .from("agent_voice_profiles")
+        .select("id, agent_id, brokerage_id")
+        .eq("id", profile_id)
+        .eq("brokerage_id", auth.brokerageId)
+        .maybeSingle()
+      if (ownProfileErr) return NextResponse.json({ error: "Your voice profile could not be read. No voice was cloned." }, { status: 503 })
+      if (!ownProfile || ownProfile.agent_id !== auth.agentId) return notYours()
+    }
+    if (twin_id) {
+      if (!auth.agentId) return NextResponse.json({ error: "Twin not found" }, { status: 404 })
+      const { data: ownTwin, error: ownTwinErr } = await supabase
+        .from("agent_avatar_assets")
+        .select("id, agent_id")
+        .eq("id", twin_id)
+        .eq("brokerage_id", auth.brokerageId)
+        .maybeSingle()
+      if (ownTwinErr) return NextResponse.json({ error: "Your twin could not be read. No voice was cloned." }, { status: 503 })
+      // 404 rather than 403: a distinct "forbidden" would confirm the twin id exists.
+      if (!ownTwin || ownTwin.agent_id !== auth.agentId) return NextResponse.json({ error: "Twin not found" }, { status: 404 })
+    }
+    // SAMPLES (R3-02): only this tenant's own voice-sample storage, under the caller's own folder (the paths
+    // app/actions/twin-studio-upload.ts writes: <tenant>/<agent>/… and, for the tenant ISA voice, <tenant>/isa/…). An arbitrary
+    // URL was fetched server-side — another person's recording, or an internal address (an SSRF shape).
+    const sampleScope = isa_default ? "isa" : (auth.agentId ?? "")
+    if (!sampleScope || !sample_audio_urls.every((u) => isOwnVoiceSampleUrl(u, auth.brokerageId, sampleScope))) {
+      return NextResponse.json(
+        { error: "Voice samples must be recordings you uploaded here. Record or upload them again on this page. No voice was cloned." },
+        { status: 400 },
+      )
     }
 
     // ─── Usage cap on voice clone creation ──────────────────────────────────
@@ -228,6 +294,7 @@ export async function POST(request: NextRequest) {
         .from("agent_avatar_assets")
         .select("id, agent_id")
         .eq("id", twin_id)
+        .eq("brokerage_id", auth.brokerageId)
         .maybeSingle()
       // OWNERSHIP CHECK. requireAuth establishes WHO is calling but says nothing
       // about whether this twin is theirs, and `agent_id` was selected above and
@@ -298,10 +365,17 @@ export async function POST(request: NextRequest) {
         )
       }
     } else {
-      const { error: profileError } = await supabase
+      // R3-02: the caller's own profile in the session tenant only (re-asserted on the write), counted — zero rows is a failure.
+      const { data: promoted, error: profileError } = await supabase
         .from("agent_voice_profiles")
         .update({ elevenlabs_voice_id, training_status: "ready" })
         .eq("id", profile_id!)
+        .eq("agent_id", auth.agentId!)
+        .eq("brokerage_id", auth.brokerageId)
+        .select("id")
+      if (!profileError && (!Array.isArray(promoted) || promoted.length !== 1)) {
+        return NextResponse.json({ error: "Voice was cloned but could not be saved to your voice profile." }, { status: 500 })
+      }
       if (profileError) {
         // The clone exists at ElevenLabs but we could not record it. Say so —
         // reporting success here would strand a voice nothing can find.
@@ -313,15 +387,12 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    // R3-02: the voice is promoted onto the CALLER'S OWN agent row in the session tenant — never the agent a profile id names.
     try {
-      const { data: profile } = await supabase
-        .from("agent_voice_profiles")
-        .select("agent_id")
-        .eq("id", profile_id!)
-        .maybeSingle()
-      if (profile?.agent_id) {
+      if (auth.agentId) {
         const { syncAgentVoiceId } = await import("@/lib/voice/sync-voice-id")
-        await syncAgentVoiceId({ agentId: profile.agent_id, elevenlabsVoiceId: elevenlabs_voice_id })
+        const synced = await syncAgentVoiceId({ agentId: auth.agentId, brokerageId: auth.brokerageId, elevenlabsVoiceId: elevenlabs_voice_id })
+        if (!synced.success) console.warn("[elevenlabs/voice-clone] sync to agents.voice_id refused:", synced.error)
       }
     } catch (err) {
       console.warn("[elevenlabs/voice-clone] sync to agents.voice_id failed:", err)
