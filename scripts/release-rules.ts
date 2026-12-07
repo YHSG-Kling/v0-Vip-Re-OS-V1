@@ -12,8 +12,9 @@
  * Blind spot (carried from 149K): root-importer SPECIFIERS only — a transitive npm-vs-pnpm resolution difference under one
  * specifier is not measured; the Vercel project's own settings (machine, Node major) are not repository facts.
  */
-import { existsSync, readFileSync } from "node:fs"
-import { join } from "node:path"
+import { existsSync, readFileSync, readdirSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { spawnSync } from "node:child_process"
 import { parse as parseYaml } from "yaml"
 
@@ -313,14 +314,38 @@ export {
 } from "../lib/platform/go-live-readiness"
 import { NOT_LIVE_MARKERS as NOT_LIVE } from "../lib/platform/go-live-readiness"
 
-/** The CURRENT owner sheet (wave 158, lane 158N — it carries forward everything still open from WAVE157-OWNER-ACTION-SHEET.md,
- *  which stays as the dated wave-157 record, as WAVE156-… stays the wave-156 one). Its R6 / MANUAL-E2E status lines and its
- *  release-state table are what the release rules read: the CODE GREEN row that COUNTS is this sheet's, never an older one's. */
-export const OWNER_ACTION_SHEET = "docs/operations/WAVE158-OWNER-ACTION-SHEET.md"
+/**
+ * WAVE 159 (lane 159O) — THE CURRENT OWNER SHEET IS DERIVED, NOT TYPED. Until this wave the pointer was a string
+ * ("docs/operations/WAVE158-OWNER-ACTION-SHEET.md") that had to be hand-moved every wave: a WAYPOINT (CLAUDE.md §2). The rule
+ * it meant is "the CODE GREEN row that counts is the NEWEST wave's sheet's". So the current sheet is the highest-numbered
+ * `docs/operations/WAVE<n>-OWNER-ACTION-SHEET.md` in the tree these rules belong to (this file's own repository: a red-at-base
+ * run that loads the base tree's rules judges the base tree's sheets). Numbers compare as numbers (WAVE1000 > WAVE999), and a
+ * packet named like a sheet (WAVE155-P0-OWNER-ACTION-PACKET.md) is not a sheet. No sheet at all → "" (every reader then finds
+ * no sheet and fails closed). The previous sheets stay as dated records; their CODE GREEN rows are SUPERSEDED.
+ */
+export const OWNER_SHEET_FILE = /^WAVE(\d+)-OWNER-ACTION-SHEET\.md$/
+/** Every owner sheet under `<root>/docs/operations`, NEWEST FIRST (repository-relative paths). [] when the folder cannot be read. */
+export function ownerSheetsIn(root: string): string[] {
+  let names: string[] = []
+  try { names = readdirSync(join(root, "docs/operations")) } catch { return [] }
+  return names.map((n) => ({ n, w: OWNER_SHEET_FILE.exec(n)?.[1] })).filter((x): x is { n: string; w: string } => !!x.w)
+    .sort((a, b) => Number(b.w) - Number(a.w)).map((x) => `docs/operations/${x.n}`)
+}
+/** A sheet that carries a release-state table (the older sheets before wave 156 carry none, so they have no row to supersede). */
+const RELEASE_TABLE_MARK = "<!-- release-states:start -->"
+export function supersededOwnerSheetsIn(root: string): string[] {
+  return ownerSheetsIn(root).slice(1).filter((f) => { try { return readFileSync(join(root, f), "utf8").includes(RELEASE_TABLE_MARK) } catch { return false } })
+}
+/** The repository these rules belong to (scripts/ is one level below it). */
+const RULES_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..")
+const OWNER_SHEETS: readonly string[] = Object.freeze(ownerSheetsIn(RULES_ROOT))
+/** The CURRENT owner sheet: its R6 / MANUAL-E2E status lines and its release-state table are what the release rules read. */
+export const OWNER_ACTION_SHEET: string = OWNER_SHEETS[0] ?? ""
 export const OWNER_ACTION_SHEET_157 = "docs/operations/WAVE157-OWNER-ACTION-SHEET.md"
 export const OWNER_ACTION_SHEET_156 = "docs/operations/WAVE156-OWNER-ACTION-SHEET.md"
-/** The dated records an older wave left. Each stays in the repository; its CODE GREEN row is SUPERSEDED (see supersededRowHonest). */
-export const SUPERSEDED_OWNER_SHEETS: readonly string[] = Object.freeze([OWNER_ACTION_SHEET_157, OWNER_ACTION_SHEET_156])
+/** The dated records older waves left — every sheet below the current one that carries a release-state table. Each stays in
+ *  the repository; its CODE GREEN row is SUPERSEDED (see supersededRowHonest). Today: Wave 158, 157 and 156. */
+export const SUPERSEDED_OWNER_SHEETS: readonly string[] = Object.freeze(supersededOwnerSheetsIn(RULES_ROOT))
 export const P0_PACKET_155 = "docs/operations/WAVE155-P0-OWNER-ACTION-PACKET.md"
 
 /** PURE — a packet / sheet status line `- <ID> status: RESOLVED <YYYY-MM-DD> — <read-back>`; HELD / OPEN / undated / no
@@ -351,9 +376,10 @@ export function r6AppliedLive(sheet: string): boolean {
 
 /** The files a CODE GREEN row may change after the commit it certifies: the ledger, the CURRENT owner sheet the row is WRITTEN
  *  in, and the superseded sheets (so their rows can be marked superseded in the same sheet-only commit). Anything else changed
- *  since → the row certifies an OLDER tree. Wave 158 (lane 158N): the current sheet moved to WAVE158-…; the list is built
- *  from the two constants above, so a later wave that moves the sheet moves the exemption with it. */
-export const CODE_GREEN_EXEMPT: readonly string[] = Object.freeze([...EVIDENCE_EXEMPT, OWNER_ACTION_SHEET, ...SUPERSEDED_OWNER_SHEETS])
+ *  since → the row certifies an OLDER tree. Wave 158 (lane 158N): the current sheet moved to WAVE158-…. Wave 159 (lane 159O):
+ *  EVERY `WAVE<n>-OWNER-ACTION-SHEET.md` in the tree is exempt (the derived list above), so the integrator's sheet-only commit
+ *  may mark any older sheet's row superseded, and a later wave's new sheet is exempt the moment it exists. Nothing else is. */
+export const CODE_GREEN_EXEMPT: readonly string[] = Object.freeze([...EVIDENCE_EXEMPT, ...OWNER_SHEETS])
 /**
  * PURE (wave 158, lane 158N) — a SUPERSEDED sheet's CODE GREEN row is honest only when it no longer reads MET and says it is
  * superseded (or pending). A row left reading MET for a commit that is no longer the head would be an old SHA's green
@@ -477,4 +503,32 @@ export function manualE2ERecorded(sheet: string): boolean {
   const line = m[1]
   return /\d{4}-\d{2}-\d{2}/.test(line) && /\brun \d{9,}\b/.test(line) && /\bworkflow_dispatch\b/.test(line) && !/\bschedule\b/.test(line)
     && /\bhead [0-9a-f]{7,40}\b/.test(line) && /\b(?:did not overlap|no overlap)\b/i.test(line) && !NOT_LIVE.test(line) && !/\b(?:pending|queued|in_progress|not run)\b/i.test(line)
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+/**
+ * THE UNDATED-LIVE-CLAIM FINDER (published; wave 158, lane 158N — moved here VERBATIM by wave 159, lane 159O, so every owner
+ * sheet is judged by ONE finder: scripts/wave158-n-guard.ts C1 and scripts/wave159-o-guard.ts both call it). A sentence claims a live state when it says applied live / is applied / are
+ * applied / connected / is live / went live / verified. It is honest when it carries an ISO date or a negation (not, never,
+ * no, only, until, unless, without, held, pending, refused, NOT MET, cannot, whether, after, once, when, if, a <date>
+ * placeholder); a question (a first table cell ending in '?') is not a claim, and a release-state NAME is not a claim. A sentence that pairs a simulated /
+ * in-memory / stubbed / mocked / fixture / canary result with "connected" or "live" is flagged even when dated — a
+ * simulation never renders as connected. Wrapped markdown lines are joined before splitting.
+ * BLIND SPOTS: a claim spread over two sentences; a negation that does not govern the claim ("not only … but connected").
+ */
+const LIVE_CLAIM = /\b(applied live|is applied|are applied|was applied|were applied|now applied|connected|is live|are live|went live|verified)\b/i
+const CLAIM_NEGATION = /\b(not|never|no|only|until|unless|without|held|pending|refus\w*|REFUSED|cannot|can't|whether|nothing|nobody|none|after|once|when|if)\b|<date>|<YYYY-MM-DD>/i
+/** The five release-state NAMES contain "VERIFIED" / "GREEN"; a name is not a claim. */
+const CLAIM_STATE_NAMES = /\b(CODE GREEN|SECURITY READBACK GREEN|LEGAL\/LICENSING READY|PREVIEW LIVE VERIFIED|PUBLIC RELEASE AUTHORIZED)\b/g
+const CLAIM_SIMULATION = /\b(simulat\w*|in-memory|stub\w*|mock\w*|fixtures?|canar(?:y|ies))\b/i
+export function undatedLiveClaims(text: string): string[] {
+  const joined = text.replace(/\n {2,}(?=\S)/g, " ")
+  const out: string[] = []
+  for (const sentence of joined.split(/(?<=[.!?;])\s+|\n/)) {
+    const s = sentence.replace(CLAIM_STATE_NAMES, "")
+    if (!LIVE_CLAIM.test(s) || /\?\s*(\|.*)?$/.test(s.split("|").slice(0, 2).join("|").trim())) continue
+    if (CLAIM_SIMULATION.test(s) && /\b(connected|is live|are live|went live)\b/i.test(s) && !/\bnever\b/i.test(s)) { out.push(`simulation as connected: ${s.trim().slice(0, 140)}`); continue }
+    if (!/\b\d{4}-\d{2}-\d{2}\b/.test(s) && !CLAIM_NEGATION.test(s)) out.push(s.trim().slice(0, 140))
+  }
+  return out
 }
