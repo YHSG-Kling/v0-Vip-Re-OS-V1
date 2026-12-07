@@ -96,7 +96,7 @@ import { bestEffort } from "@/lib/db/best-effort"
 // contact-management.service.ts) are untouched.
 
 // TOMBSTONE (wave 155, lane 155R29; CLAUDE.md §1 case 1 — a DUPLICATE): deleteContact(contactId, agentId) DELETED. Survivor:
-// app/actions/contacts.ts:543 archiveContact — the ONE contact-removal door (app/crm/page.tsx:13 import, :1653 call), which its own
+// app/actions/contacts.ts:555 archiveContact — the ONE contact-removal door (app/crm/page.tsx:13 import, :1653 call), which its own
 // header already named as the survivor of this pair: session tenant on the UPDATE predicate, the agent predicate only for an agent
 // seat (this lane's service re-checked a CALLER-SUPPLIED agentId, so the broker / admin path it admitted could never succeed), the
 // deleted_at guard, and the CONTACT_ARCHIVED event. Nothing imported this export. Nothing to merge.
