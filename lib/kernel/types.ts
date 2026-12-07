@@ -204,7 +204,10 @@ export interface KernelContact {
   // ruling above the Persona union ("…and not a contact type"): an investor is a
   // buyer whose contact_persona is 'investor'. m593 (written, not applied)
   // retires it from contacts_contact_type_check; live rows carrying it: zero.
-  contact_type: "buyer" | "seller" | "both" | "vendor" | "lender"
+  // WAVE 159 (lane 159T, OC-14): the FOUR types (lib/contact-types.ts CONTACT_TYPE_CHOICES). `vendor` and
+  // `lender` stood here: a vendor (and a lender — a VENDOR CATEGORY, CLAUDE.md §4) is never a consumer contact,
+  // and `lifetime_customer` was missing although the column holds it.
+  contact_type: "buyer" | "seller" | "both" | "lifetime_customer"
   persona?: Persona
 
   // State & Lifecycle

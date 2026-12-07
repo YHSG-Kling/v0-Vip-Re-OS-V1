@@ -1,0 +1,337 @@
+#!/usr/bin/env tsx
+/**
+ * scripts/wave159-t-guard.ts — WAVE 159 · LANE 159T: contact taxonomy, Lead ≠ Contact, auto-enrich once, the AI ISA switch.
+ *
+ * Gate G159-04. Owner canaries 14, 15, 17, 18, 19, 20, 21, 22, 59 (ADDENDUM §L) — each case below is named T<canary>.
+ *
+ * DRIVES THE REAL DOORS over the in-memory database (scripts/in-memory-supabase.ts), loaded from W159T_ROOT (default: this
+ * tree) so the same file run against the pre-wave tree shows which negatives were red there:
+ *   captureContact (lib/contact-pipeline/contact-capture.ts) · updateContactRecord (lib/kernel/crm.ts) ·
+ *   queueContactEnrichment / queueLeadEnrichment (lib/enrichment/*-enrichment-core.ts) · enrichContact / enrichContactsBatch
+ *   (app/actions/contact-enrichment.ts) · runSpeedToLead (lib/ai-isa/speed-to-lead.ts) · initiateAIISAEngagement
+ *   (app/actions/ai-isa/initiate-engagement.ts) · classifyContactType (lib/contact-types.ts).
+ *
+ * Stubbed (counted, never a product edit): server-only; lib/supabase/service + lib/supabase/server (the in-memory client);
+ * lib/identity/get-agent-context (the session seat under test); lib/kernel/emit (an event recorder); lib/kernel/client-welcome
+ * and lib/portal/portal-invite-core (no welcome mail, no invite); lib/vendor-governance/budget-gate (the spend ceiling, set per
+ * case); lib/providers/dispatch as initiate-engagement.ts imports it (the send rail — a counter, no provider). The PAID enrichment call is SIMULATED: when
+ * app/actions/contact-enrichment.ts imports the enrichment core, it gets a counter that records every purchase it would make.
+ * No live database, no row security, no CHECK, no FK. No clock-derived or random fixture: every id and timestamp is fixed.
+ *
+ * Run:          NODE_OPTIONS=--max-old-space-size=3072 npx tsx scripts/wave159-t-guard.ts
+ * Red at base:  W159T_ROOT=<pre-wave tree> NODE_OPTIONS=--max-old-space-size=3072 npx tsx scripts/wave159-t-guard.ts
+ */
+import { registerHooks } from "node:module"
+import { readFileSync, existsSync, statSync } from "node:fs"
+import { pathToFileURL } from "node:url"
+import { join } from "node:path"
+import { stripComments } from "./strip-comments"
+import { memSupabase, type MemClient, type Row } from "./in-memory-supabase"
+
+process.env.ENRICHMENT_INLINE_DRAIN = "off"
+const ROOT = process.env.W159T_ROOT || process.cwd()
+const AT_BASE = ROOT !== process.cwd()
+let passed = 0, failed = 0
+const fails: string[] = []
+function check(name: string, ok: boolean, detail?: unknown) {
+  if (ok) { passed++; console.log(`  ✓ ${name}`) }
+  else { failed++; fails.push(name); console.log(`  ✗ ${name}${detail === undefined ? "" : ` — ${String(typeof detail === "string" ? detail : JSON.stringify(detail)).slice(0, 500)}`}`) }
+}
+const section = (s: string) => console.log(`\n═══ ${s} ═══`)
+const raw = (f: string) => { const p = join(ROOT, f); return existsSync(p) ? readFileSync(p, "utf8") : "" }
+
+const quiet = async <T,>(f: () => Promise<T>): Promise<T | { __threw: string }> => {
+  const e = console.error, w = console.warn, l = console.log, i = console.info
+  console.error = () => {}; console.warn = () => {}; console.log = () => {}; console.info = () => {}
+  try { return await f() } catch (x) { return { __threw: String((x as Error)?.message ?? x) } } finally { console.error = e; console.warn = w; console.log = l; console.info = i }
+}
+const threw = (r: unknown): string | null => (r && typeof r === "object" && "__threw" in (r as any) ? String((r as any).__threw) : null)
+
+// ── seams (installed BEFORE any product module loads) ───────────────────────────────────────────────────────────────────────
+const G = globalThis as any
+G.__T = { mem: null as MemClient | null, ctx: null as any, events: [] as any[], budgetAllowed: true, sends: 0, purchases: [] as any[] }
+const S = "globalThis.__T"
+const STUBS: Record<string, string> = {
+  "server-only": "export {}",
+  "@/lib/supabase/service": `export function createServiceClient(){ return ${S}.mem }`,
+  "@/lib/supabase/server": `export async function createClient(){ return ${S}.mem }; export { createClient as createServerClient }`,
+  "@/lib/identity/get-agent-context": `export async function getAgentContext(){ return ${S}.ctx ?? { isAuthenticated: false } }; export async function requireSessionAgentId(){ const c = ${S}.ctx; return c && c.agentId ? { ok: true, agentId: c.agentId } : { ok: false, error: "no agent" } }`,
+  "@/lib/kernel/emit": `export async function emitKernelEvent(i){ ${S}.events.push(i); return { inserted: true, lifecycleEventId: "ev-" + ${S}.events.length, fanOutOk: true, error: null } }; export function asWriteResult(r){ return { data: r.lifecycleEventId ? { id: r.lifecycleEventId } : null, error: r.error ? { message: r.error } : null } }`,
+  "@/lib/kernel/client-welcome": "export const WELCOME_RATIONALE_TAG='client_welcome_v1'; export function resolveWelcomeManagers(){ return [] } export async function ensureClientWelcome(){ return { state: 'skipped' } }",
+  "@/lib/portal/portal-invite-core": "export async function createSystemPortalInvite(){ return { ok: true } }",
+  "@/lib/vendor-governance/budget-gate": `export async function checkVendorBudget(){ const a = ${S}.budgetAllowed; return { allowed: a, spent: a ? 0 : 999, budget: 100, planTier: 'test', degraded: false } }; export async function getBudgetBlockedSendCount(){ return 0 }; export async function getBrokerageBudgetWarningEnabled(){ return false }; export async function getVendorSpendBreakdown(){ return [] }`,
+}
+// SIMULATED paid enrichment — only for the SESSION DOOR (app/actions/contact-enrichment.ts); the capture path keeps the real queue writer.
+const SIM_ENRICH = `export async function enrichContactRecord(p){ ${S}.purchases.push(p); return { success: true, enriched: true } }
+export async function runLifeChangeCheck(){ return { success: true, changesFound: 0 } }
+export async function listUnenrichedContacts(){ return [] }
+export async function listContactsDueForLifeChangeCheck(){ return [] }`
+const SIM_DISPATCH = `export async function dispatchEmail(){ ${S}.sends++; return { success: true, messageId: 'SIM-' + ${S}.sends } }; export async function dispatchSms(){ ${S}.sends++; return { success: true, messageId: 'SIM-' + ${S}.sends } }`
+const dataUrl = (c: string) => `data:text/javascript,${encodeURIComponent(c)}`
+function aliasPath(rel: string): string | null {
+  for (const c of [rel, `${rel}.ts`, `${rel}.tsx`, `${rel}/index.ts`, `${rel}/index.tsx`]) { const p = join(ROOT, c); if (existsSync(p) && !statSync(p).isDirectory()) return p }
+  return null
+}
+registerHooks({
+  resolve(spec: string, ctx: any, next: any) {
+    if (spec === "@/lib/enrichment/contact-enrichment-core" && String(ctx?.parentURL ?? "").endsWith("/app/actions/contact-enrichment.ts")) return { url: dataUrl(SIM_ENRICH), shortCircuit: true }
+    if (spec === "@/lib/providers/dispatch" && String(ctx?.parentURL ?? "").endsWith("/app/actions/ai-isa/initiate-engagement.ts")) return { url: dataUrl(SIM_DISPATCH), shortCircuit: true }
+    if (STUBS[spec] !== undefined) return { url: dataUrl(STUBS[spec]), shortCircuit: true }
+    const a = spec.startsWith("@/") ? aliasPath(spec.slice(2)) : null
+    return a ? { url: pathToFileURL(a).href, shortCircuit: true } : next(spec, ctx)
+  },
+})
+const load = async (p: string): Promise<any> => { try { return await import(pathToFileURL(join(ROOT, p)).href) } catch (e) { return { __err: String(e).slice(0, 400) } } }
+
+// ── the world: 2 tenants (fixed uuid-shaped ids) ───────────────────────────────────────────────────────────────────────────
+const id = (p: string, n: number) => `${p.repeat(8).slice(0, 8)}-0000-4000-8000-${String(n).padStart(12, "0")}`
+const BA = id("1", 1), BB = id("1", 2)
+const U_AG1 = id("a", 1), U_AG2 = id("a", 2), U_VEN = id("a", 3), U_CON = id("a", 4), U_OWN = id("a", 5), U_AGB = id("b", 1)
+const AG1 = id("c", 1), AG2 = id("c", 2), AGB = id("c", 3)
+// THE CROSS-CLASS CANARY (Do-6): an agents row whose id is the SAME STRING as agent 1's users.id, belonging to agent 2's seat.
+const AG_SAMESTR = U_AG1
+const C_A1 = id("e", 1), C_A2 = id("e", 2), C_B1 = id("e", 3)
+const L_A1 = id("d", 1), L_A2 = id("d", 2)
+const T0 = "2026-12-01T12:00:00.000Z"
+
+function world(extra: Record<string, Row[]> = {}, refuse?: Record<string, string>): MemClient {
+  const usr = (uid: string, b: string, t: string): Row => ({ id: uid, brokerage_id: b, user_type: t, platform_role: null })
+  const ag = (aid: string, uid: string, b: string): Row => ({ id: aid, user_id: uid, brokerage_id: b, is_active: true, status: "active", created_at: T0, team_id: null, location_id: null })
+  const contact = (cid: string, b: string, agent_id: string, email: string): Row => ({ id: cid, contact_id: id("9", Number(cid.slice(-2))), brokerage_id: b, agent_id, first_name: "Pat", last_name: "Quill", email, phone: null, contact_type: "buyer", tags: [], deleted_at: null, enriched_at: null, last_enriched_at: null, created_at: T0 })
+  const lead = (lid: string, b: string): Row => ({ id: lid, brokerage_id: b, first_name: "Robin", last_name: "Vale", email: `${lid.slice(-4)}@example.test`, phone: null, contact_id: null, agent_id: null, is_active: true, lifecycle_state: "unconsented", created_at: "2026-12-01T11:57:00.000Z", distributed_at: null, first_touched_at: null, email_verified: true, email_opt_out: false, mailing_address: null, mailing_address_verified: false, direct_mail_opt_out: false, preferred_channel: null, lead_score: 70, lead_temperature: "warm", timeline: "1-3_months", source: "website", ai_isa_owner: true, last_enriched_at: null, enrichment_profile: {} })
+  return memSupabase({
+    brokerages: [{ id: BA, name: "Alpha" }, { id: BB, name: "Beta" }],
+    users: [usr(U_AG1, BA, "agent"), usr(U_AG2, BA, "agent"), usr(U_VEN, BA, "vendor"), usr(U_CON, BA, "contact"), usr(U_OWN, BA, "broker_owner"), usr(U_AGB, BB, "agent")],
+    agents: [ag(AG1, U_AG1, BA), ag(AG2, U_AG2, BA), ag(AGB, U_AGB, BB)],
+    contacts: [contact(C_A1, BA, AG1, "pat.a1@example.test"), contact(C_A2, BA, AG2, "pat.a2@example.test"), contact(C_B1, BB, AGB, "pat.b1@example.test")],
+    leads: [lead(L_A1, BA), lead(L_A2, BA)],
+    lead_enrichment_queue: [], lifecycle_events: [], manager_signals: [], agent_action_ledger: [], manager_completions: [], automation_errors: [],
+    person_identities: [], person_identity_evidence: [], lead_score_history: [], assignment_rules: [], transactions: [], listings: [],
+    activities: [], notifications: [], protected_research_attributes: [], contact_consent_events: [], ai_isa_settings: [],
+    organization_members: [], teams: [], team_members: [], locations: [],
+    ...extra,
+  }, { uuidIds: true, stampCreatedAt: true, ...(refuse ? { refuse } : {}) })
+}
+const rows = (t: string) => ((G.__T.mem as MemClient).tables[t] ?? []) as any[]
+const fresh = (extra: Record<string, Row[]> = {}, refuse?: Record<string, string>) => { G.__T.mem = world(extra, refuse); G.__T.events = []; G.__T.sends = 0; G.__T.purchases = []; G.__T.budgetAllowed = true; G.__T.ctx = null }
+const seat = (userId: string, userType: string, brokerageId: string, agentId: string | null = null) => ({ isAuthenticated: true, userId, userType, brokerageId, agentId, isImpersonating: false, impersonatorUserId: null, impersonationMode: null })
+
+async function main() {
+  console.log(`wave159-t-guard — ROOT=${ROOT}${AT_BASE ? " (BASE RUN — the negatives below should be red)" : ""}`)
+  const types = await load("lib/contact-types.ts")
+  const cap = await load("lib/contact-pipeline/contact-capture.ts")
+  const cec = await load("lib/enrichment/contact-enrichment-core.ts")
+  const lec = await load("lib/enrichment/lead-enrichment-core.ts")
+  const crm = await load("lib/kernel/crm.ts")
+  const enrAct = await load("app/actions/contact-enrichment.ts")
+  const stl = await load("lib/ai-isa/speed-to-lead.ts")
+  const ini = await load("app/actions/ai-isa/initiate-engagement.ts")
+  for (const [n, m] of Object.entries({ "contact-capture": cap, "contact-enrichment-core": cec, "lead-enrichment-core": lec, "kernel/crm": crm, "actions/contact-enrichment": enrAct, "speed-to-lead": stl, "initiate-engagement": ini })) {
+    check(`LOAD ${n} (the real module, from ROOT)`, !m.__err, m.__err)
+  }
+  const capture = (over: Record<string, unknown>) => quiet(() => cap.captureContact({ brokerageId: BA, agentUserId: U_AG1, source: "website", first_name: "Sam", last_name: "Reed", email: "sam.reed@example.test", phone: null, tcpa_consent: false, ...over } as never, { client: G.__T.mem, effects: { notify: async () => {}, welcome: async () => ({ state: "skipped" }), portalInvite: async () => ({ ok: true }) } } as never))
+  const contactById = (cid: string) => rows("contacts").find((c) => c.id === cid)
+
+  // ── T14 · Contacts are Buyer / Seller / Buyer and Seller / Lifetime Customer only ────────────────────────────────────────
+  section("T14 — a Contact's type is one of four (owner canary 14)")
+  {
+    const choices = types.CONTACT_TYPE_CHOICES as readonly string[] | undefined
+    check("T14 the ONE list of writable types is exactly the four", JSON.stringify(choices ?? null) === JSON.stringify(["buyer", "seller", "both", "lifetime_customer"]), choices)
+    check("T14 plain-English labels (never a snake_case key)", types.contactTypeLabel?.("both") === "Buyer and Seller" && types.contactTypeLabel?.("lifetime_customer") === "Lifetime Customer" && types.contactTypeLabel?.(null) === "Type not set")
+    check("T14 a retired lifetime spelling READS as Lifetime Customer without being rewritten", types.classifyContactType?.("past_client")?.type === "lifetime_customer")
+
+    fresh()
+    const rSphere = await capture({ contact_type: "sphere", email: "sphere.one@example.test" })
+    const sphereRow = contactById((rSphere as any)?.contactId)
+    check("T14 NEGATIVE — an IMPORT/capture typed 'sphere' stores NO type; the relationship becomes a tag", !!sphereRow && (sphereRow.contact_type ?? null) === null && (sphereRow.tags ?? []).includes("sphere"), { threw: threw(rSphere), type: sphereRow?.contact_type, tags: sphereRow?.tags })
+    const rSeller = await capture({ contact_type: "seller", email: "seller.one@example.test" })
+    check("T14 POSITIVE CONTROL — a capture typed 'seller' stores 'seller'", contactById((rSeller as any)?.contactId)?.contact_type === "seller", threw(rSeller))
+
+    fresh()
+    const up = (contact_type: string) => quiet(() => crm.updateContactRecord({ contactId: C_A1, brokerageId: BA, userType: "broker_owner", actorUserId: U_OWN, updates: { contact_type } }))
+    const rBad = await up("vendor")
+    check("T14 NEGATIVE — updateContactRecord REFUSES a fifth type ('vendor'), in words, and the row keeps its type", (rBad as any)?.success === false && /Buyer, Seller, Buyer and Seller, or Lifetime Customer/.test(String((rBad as any)?.error)) && contactById(C_A1)?.contact_type === "buyer", { r: rBad, now: contactById(C_A1)?.contact_type })
+    const rGood = await up("lifetime_customer")
+    check("T14 POSITIVE CONTROL — updateContactRecord accepts 'lifetime_customer'", (rGood as any)?.success === true && contactById(C_A1)?.contact_type === "lifetime_customer", rGood)
+
+    // The CRM surfaces: no tab/option offers a non-type (read stripped of comments; strings kept — the tab keys ARE strings).
+    const crmPage = stripComments(raw("app/crm/page.tsx"))
+    const tabOffersInvestor = (s: string) => /\(\[\s*"all"[^\]]*"investor"[^\]]*\]\s*as const\)\.map/.test(s)
+    check("T14 NEGATIVE — the CRM type tabs no longer offer 'investor' (a persona) as a contact type", !tabOffersInvestor(crmPage))
+    check("T14 POSITIVE CONTROL — the tab finder sees the old tab list", tabOffersInvestor(`{(["all", "buyer", "seller", "investor", "lifetime_customer"] as const).map((t) => (`))
+    const newPage = stripComments(raw("app/crm/contacts/new/page.tsx"))
+    const offersNonType = (s: string) => /"referral_partner"\s*,\s*"vendor"\s*,\s*"sphere"/.test(s)
+    check("T14 NEGATIVE — the new-contact form no longer offers Referral Partner / Vendor / Sphere / Other", !offersNonType(newPage))
+    check("T14 POSITIVE CONTROL — the option finder sees the old order list", offersNonType(`const CONTACT_TYPE_ORDER = [ "buyer", "seller", "both", "referral_partner", "vendor", "sphere", "lifetime_customer", "other" ]`))
+  }
+
+  // ── T15 · investor / PCS / relocation are personas ──────────────────────────────────────────────────────────────────────
+  section("T15 — investor, PCS and relocation are a persona, never a type (owner canary 15)")
+  {
+    fresh()
+    const rInv = await capture({ contact_type: "investor", email: "inv.one@example.test" })
+    const inv = contactById((rInv as any)?.contactId)
+    check("T15 NEGATIVE — a capture typed 'investor' stores type Buyer and persona investor", inv?.contact_type === "buyer" && inv?.contact_persona === "investor", { threw: threw(rInv), type: inv?.contact_type, persona: inv?.contact_persona })
+    const rPcs = await capture({ contact_type: "military_pcs", email: "pcs.one@example.test" })
+    const pcs = contactById((rPcs as any)?.contactId)
+    check("T15 NEGATIVE — a capture typed 'military_pcs' stores NO type and persona military", !!pcs && (pcs.contact_type ?? null) === null && pcs.contact_persona === "military", { threw: threw(rPcs), type: pcs?.contact_type, persona: pcs?.contact_persona })
+    const r = types.classifyContactType?.("relocation")
+    check("T15 the one mapper: relocation → persona 'relocated', no type", r?.type === null && r?.persona === "relocated", r)
+    const reg = await load("lib/campaigns/contact-sources.ts")
+    check("T15 the KERNEL persona registry (extended, not a second list) reads 'pcs' as military", reg.normalizeContactPersona?.("pcs") === "military" && reg.normalizeContactPersona?.("veteran") === "military")
+    check("T15 POSITIVE CONTROL — the registry still refuses a non-persona ('listing_seller' → null)", reg.normalizeContactPersona?.("listing_seller") === null)
+  }
+
+  // ── T17 · a vendor (and a recruit) never becomes a Contact ───────────────────────────────────────────────────────────────
+  section("T17 — a vendor on a deal, and a recruit, never become a consumer Contact (owner canaries 16/17)")
+  {
+    fresh()
+    const before = rows("contacts").length
+    const rVen = await capture({ contact_type: "vendor", email: "title.co@example.test", first_name: "Title", last_name: "Co" })
+    check("T17 NEGATIVE — captureContact REFUSES a vendor (plain English) and writes NO contact row", !!threw(rVen) && /vendor/i.test(threw(rVen) ?? "") && rows("contacts").length === before, { threw: threw(rVen), rows: rows("contacts").length - before })
+    const rRec = await capture({ contact_type: "recruit", email: "recruit.one@example.test", first_name: "Rae", last_name: "Cruz" })
+    check("T17 NEGATIVE — captureContact REFUSES a recruiting candidate and writes NO contact row", !!threw(rRec) && rows("contacts").length === before, { threw: threw(rRec), rows: rows("contacts").length - before })
+    const rBuy = await capture({ contact_type: "buyer", email: "buyer.one@example.test" })
+    check("T17 POSITIVE CONTROL — the same door creates a Buyer", !threw(rBuy) && rows("contacts").length === before + 1, threw(rBuy))
+  }
+
+  // ── T18 · a raw lead never appears in an agent's Contacts ────────────────────────────────────────────────────────────────
+  section("T18 — the agent's Contacts list reads contacts only (owner canary 18 — a pin, green at base)")
+  {
+    // Comments stripped (a tombstone is not a call site); strings KEPT — the table name IS a string literal.
+    const src = stripComments(raw("app/actions/contacts.ts"))
+    const start = src.indexOf("export async function getContacts(")
+    const end = start >= 0 ? src.indexOf("\nexport ", start + 10) : -1
+    const body = start >= 0 ? src.slice(start, end > start ? end : undefined) : ""
+    const fromTables = (s: string) => [...s.matchAll(/\.from\(\s*["'`](\w+)["'`]/g)].map((m) => m[1])
+    const tables = fromTables(body)
+    check("T18 getContacts reads only the contacts table — never leads / raw records", body.length > 0 && tables.length > 0 && tables.every((t) => t === "contacts"), tables)
+    const specimen = `export async function getContacts() { const a = await svc.from("leads").select("*") }`
+    check("T18 POSITIVE CONTROL — the table finder sees a .from(\"leads\") read", fromTables(specimen).includes("leads"))
+  }
+
+  // ── T19 / T59 · the AI ISA switch, through the real sweep and the real first-touch door ─────────────────────────────────
+  section("T19 / T59 — default ON engages eligible leads; OFF sends nothing new (owner canaries 19, 59)")
+  {
+    const NOW = new Date("2026-12-01T12:00:00.000Z")
+    const sweep = async () => {
+      const calls: string[] = []
+      const r = await quiet(() => stl.runSpeedToLead(BA, { now: NOW }, {
+        supabase: G.__T.mem,
+        arbitrateLead: async () => ({ channel: "email", skippedReason: null, decision: { optionId: "first_touch", kind: "communication", channel: "email", format: "email", stance: "act_now", waitHours: null, rationale: "fixture", evidence: [], confidence: 1, source: "deterministic", fallbackReason: null, menu: ["first_touch"] } }),
+        initiateEngagement: (async (leadId: string) => { calls.push(leadId); return { success: true, channel: "email", messageId: "SIM-1" } }) as never,
+        contactEngagement: (async () => ({ success: false, reason: "fixture" })) as never,
+        clock: () => NOW,
+      }))
+      return { r, calls }
+    }
+    fresh()
+    const on = await sweep()
+    check("T19 POSITIVE — no settings row (DEFAULT ON): the sweep hands every eligible lead to the AI ISA door", on.calls.length === 2 && on.calls.includes(L_A1), { calls: on.calls, r: on.r })
+
+    fresh({ ai_isa_settings: [{ id: id("7", 1), owner_type: "brokerage", brokerage_id: BA, team_id: null, agent_id: null, is_active: false, require_broker_approval: false, settings: {} }] })
+    const off = await sweep()
+    check("T59 NEGATIVE — tenant switched the AI ISA OFF: the sweep hands NO lead to the door and claims none", off.calls.length === 0 && rows("leads").every((l) => !l.first_touched_at), { calls: off.calls, r: off.r })
+
+    fresh({ ai_isa_settings: [{ id: id("7", 2), owner_type: "brokerage", brokerage_id: BA, team_id: null, agent_id: null, is_active: true, require_broker_approval: false, settings: {} }] })
+    const onRow = await sweep()
+    check("T19 POSITIVE CONTROL — the same row switched ON engages", onRow.calls.length === 2, onRow.calls)
+
+    fresh({}, { ai_isa_settings: "permission denied (fixture)" })
+    const unread = await sweep()
+    check("T59 NEGATIVE — settings UNREADABLE fails closed: nothing handed to the door", unread.calls.length === 0, unread.calls)
+
+    // The real first-touch door, driven with a broker's session — OFF stops it before any draft or send.
+    fresh({ ai_isa_settings: [{ id: id("7", 3), owner_type: "brokerage", brokerage_id: BA, team_id: null, agent_id: null, is_active: false, require_broker_approval: false, settings: {} }] })
+    G.__T.ctx = seat(U_OWN, "broker_owner", BA)
+    const dOff = await quiet(() => ini.initiateAIISAEngagement(L_A1, { forceChannel: "email" }))
+    check("T59 NEGATIVE — initiateAIISAEngagement refuses with the switch OFF (stop:isa_disabled) and the send rail is never called", (dOff as any)?.reason === "stop:isa_disabled" && G.__T.sends === 0, { r: dOff, sends: G.__T.sends })
+    fresh()
+    G.__T.ctx = seat(U_OWN, "broker_owner", BA)
+    const dOn = await quiet(() => ini.initiateAIISAEngagement(L_A1, { forceChannel: "email" }))
+    console.log(`    note: with the switch ON the door returned success=${(dOn as any)?.success} reason=${(dOn as any)?.reason ?? "-"} and the SIMULATED send rail was called ${G.__T.sends} time(s)`)
+    check("T59 POSITIVE CONTROL — default ON: the same door passes the switch (any later stop is its own)", !threw(dOn) && (dOn as any)?.reason !== "stop:isa_disabled" && (dOn as any)?.reason !== "stop:isa_settings_unreadable", dOn)
+  }
+
+  // ── T20 · a new lead is enriched once, within budget ─────────────────────────────────────────────────────────────────────
+  section("T20 — a new Lead is auto-enriched ONCE, within budget (owner canary 20)")
+  {
+    fresh()
+    const q = (triggerType: string) => quiet(() => lec.queueLeadEnrichment({ leadId: L_A1, brokerageId: BA, triggerType, supabase: G.__T.mem, inlineDrain: false }))
+    const r1 = await q("lead_captured")
+    check("T20 POSITIVE — a new lead is queued for enrichment (tenant-scoped row)", (r1 as any)?.queued === true && rows("lead_enrichment_queue").filter((x) => x.lead_id === L_A1 && x.brokerage_id === BA).length === 1, r1)
+    for (const x of rows("lead_enrichment_queue")) x.status = "completed" // the drain bought it (no enrichment stamp landed — a no-match purchase)
+    const r2 = await q("lead_captured")
+    check("T20 NEGATIVE — a REPLAY of the same creation trigger buys nothing twice (already_enriched)", (r2 as any)?.queued === false && (r2 as any)?.reason === "already_enriched" && rows("lead_enrichment_queue").length === 1, { r: r2, rows: rows("lead_enrichment_queue").length })
+    G.__T.budgetAllowed = false
+    const r3 = await quiet(() => lec.queueLeadEnrichment({ leadId: L_A2, brokerageId: BA, triggerType: "lead_captured", supabase: G.__T.mem, inlineDrain: false }))
+    check("T20 the spend ceiling refuses a new purchase over budget (reason budget, no row)", (r3 as any)?.reason === "budget" && !rows("lead_enrichment_queue").some((x) => x.lead_id === L_A2), r3)
+  }
+
+  // ── T21 · a form-created Contact is enriched once; a duplicate submission buys nothing twice ─────────────────────────────
+  section("T21 — duplicate website submissions: one Contact, one purchase (owner canary 21)")
+  {
+    fresh()
+    const sub = () => capture({ source: "website", contact_type: "buyer", email: "dup.sub@example.test", first_name: "Dee", last_name: "Upton" })
+    const s1 = await sub()
+    const cid = (s1 as any)?.contactId
+    check("T21 POSITIVE — the first submission creates the Contact and queues its enrichment", !threw(s1) && rows("lead_enrichment_queue").filter((x) => x.contact_id === cid).length === 1, { threw: threw(s1), q: rows("lead_enrichment_queue").length })
+    for (const x of rows("lead_enrichment_queue")) x.status = "completed"
+    const s2 = await sub()
+    check("T21 the duplicate submission MERGES onto the same Contact", (s2 as any)?.contactId === cid && rows("contacts").filter((c) => c.email === "dup.sub@example.test").length === 1, { threw: threw(s2), r: s2 })
+    check("T21 NEGATIVE — the duplicate submission queues NO second purchase", rows("lead_enrichment_queue").filter((x) => x.contact_id === cid).length === 1, rows("lead_enrichment_queue").map((x) => `${x.contact_id}:${x.status}:${x.trigger_type}`))
+    const refresh = await quiet(() => cec.queueContactEnrichment({ contactId: cid, brokerageId: BA, triggerType: "deal_ended", supabase: G.__T.mem, inlineDrain: false }))
+    check("T21 POSITIVE CONTROL — a deliberate REFRESH trigger (deal_ended) may still queue", (refresh as any)?.queued === true, refresh)
+  }
+
+  // ── T22 + service-client caller · no cross-tenant enrichment or spend; an unsupported caller is refused ──────────────────
+  section("T22 — no cross-tenant enrichment or spend; the enrichment door refuses an unsupported caller (owner canary 22)")
+  {
+    fresh()
+    const cross = await quiet(() => cec.queueContactEnrichment({ contactId: C_B1, brokerageId: BA, triggerType: "contact_captured", supabase: G.__T.mem, inlineDrain: false }))
+    check("T22 the queue writer refuses another tenant's contact (not_found, no row) — a pin, green at base", (cross as any)?.reason === "not_found" && rows("lead_enrichment_queue").length === 0, cross)
+
+    const door = (ctx: any, cid: string, opts: Record<string, unknown> = {}) => { G.__T.ctx = ctx; G.__T.purchases = []; return quiet(() => enrAct.enrichContact(cid, opts)) }
+    const xt = await door(seat(U_AG1, "agent", BA, AG1), C_B1)
+    check("T22 NEGATIVE — enrichContact on ANOTHER TENANT's contact is refused and buys NOTHING", (xt as any)?.success === false && G.__T.purchases.length === 0, { r: xt, bought: G.__T.purchases })
+    const ven = await door(seat(U_VEN, "vendor", BA), C_A1)
+    check("T22 NEGATIVE — a VENDOR seat (an unsupported caller of the service client) is refused and buys nothing", (ven as any)?.success === false && G.__T.purchases.length === 0, { r: ven, bought: G.__T.purchases })
+    const con = await door(seat(U_CON, "contact", BA), C_A1)
+    check("T22 NEGATIVE — a CONTACT-PORTAL seat is refused and buys nothing", (con as any)?.success === false && G.__T.purchases.length === 0, { r: con, bought: G.__T.purchases })
+    const other = await door(seat(U_AG2, "agent", BA, AG2), C_A1)
+    check("T22 NEGATIVE — an agent enriching a COLLEAGUE's contact is refused and buys nothing", (other as any)?.success === false && G.__T.purchases.length === 0, { r: other, bought: G.__T.purchases })
+    const forced = await door(seat(U_AG1, "agent", BA, AG1), C_A1, { forceRefresh: true })
+    check("T22 NEGATIVE — an agent's body-supplied forceRefresh is NOT honoured (no re-purchase of a held record)", (forced as any)?.success === true && G.__T.purchases.length === 1 && G.__T.purchases[0].forceRefresh !== true, { r: forced, bought: G.__T.purchases })
+    const own = await door(seat(U_AG1, "agent", BA, AG1), C_A1)
+    check("T22 POSITIVE CONTROL — the owning agent enriches their own contact: exactly one SIMULATED purchase, in their tenant", (own as any)?.success === true && G.__T.purchases.length === 1 && G.__T.purchases[0].brokerageId === BA && G.__T.purchases[0].contactId === C_A1, { r: own, bought: G.__T.purchases })
+    G.__T.ctx = seat(U_AG1, "agent", BA, AG1); G.__T.purchases = []
+    const batch = await quiet(() => enrAct.enrichContactsBatch([C_A1, C_A2, C_B1]))
+    check("T22 NEGATIVE — the batch door buys only the caller's own contact (colleague's and other tenant's fail, unbought)", (batch as any)?.failed === 2 && G.__T.purchases.length === 1 && G.__T.purchases[0].contactId === C_A1, { r: batch, bought: G.__T.purchases.map((p: any) => p.contactId) })
+  }
+
+  // ── Do-6 · identity classes: the assigned agent is an agents.id resolved through agents.user_id ──────────────────────────
+  section("T-ID — contacts.agent_id is an agents.id, resolved through agents.user_id (Do-6 — a pin, green at base)")
+  {
+    // agent 2's agents row carries agent 1's USERS.ID as its own id — the same string in the other class.
+    fresh({ agents: [
+      { id: AG1, user_id: U_AG1, brokerage_id: BA, is_active: true, status: "active", created_at: T0, team_id: null, location_id: null },
+      { id: AG_SAMESTR, user_id: U_AG2, brokerage_id: BA, is_active: true, status: "active", created_at: T0, team_id: null, location_id: null },
+    ] })
+    const r = await capture({ agentUserId: U_AG1, contact_type: "buyer", email: "class.one@example.test", skipAutoAssign: true })
+    const row = contactById((r as any)?.contactId)
+    check("T-ID NEGATIVE CANARY — agent 1's users.id is NOT read as an agents.id (it would name agent 2's row)", !!row && row.agent_id !== AG_SAMESTR, { threw: threw(r), agent_id: row?.agent_id })
+    check("T-ID POSITIVE — it resolves through agents.user_id to agent 1's agents.id", row?.agent_id === AG1, row?.agent_id)
+  }
+
+  console.log(`\n${passed} passed, ${failed} failed`)
+  console.log(failed === 0 ? "WAVE159_T_PASS" : `WAVE159_T_FAIL\n  ${fails.join("\n  ")}`)
+  console.log(`\nBLIND SPOTS
+  - SIMULATED: in-memory database (no row security, no CHECK, no FK, no trigger); the paid enrichment call at the session door is a
+    counter; the send rail is a counter. The live CHECK still admits eight contact types until m1361 (OWNER SQL, NOT APPLIED).
+  - T18 and T-ID and the T22 queue-writer case are PINS: they were already true at base (see the report); they guard regressions.
+  - The social-DM webhooks (twitter / meta-dm / linkedin) create a "Social Lead" stub with no identifier; the queue writer refuses
+    such a stub (no_identifier), so they are not wired here. WhatsApp (phone-bearing) was already wired.
+  - The Lead Desk door (lane 159A0b) is not driven here.`)
+  process.exit(failed === 0 ? 0 : 1)
+}
+main().catch((e) => { console.error(e); console.log(`\n${passed} passed, ${failed + 1} failed\nWAVE159_T_FAIL`); process.exit(1) })

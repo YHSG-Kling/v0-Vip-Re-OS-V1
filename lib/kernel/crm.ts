@@ -84,7 +84,8 @@ export interface CreateContactParams {
   // (lib/kernel/index.ts), so leaving it invited the next caller to write a row
   // Postgres kills. A lender is vendors.category='lender' /
   // users.user_type='lender', never a contact_type.
-  contact_type?: "buyer" | "seller" | "both" | "vendor"
+  // WAVE 159 (lane 159T, OC-14): the four types. `vendor` stood here — a vendor is never a consumer contact.
+  contact_type?: "buyer" | "seller" | "both" | "lifetime_customer"
   status?: string
   contact_persona?: string
   notes?: string
@@ -1139,6 +1140,19 @@ export async function updateContactRecord(params: {
   // unrecognized value refuses the whole update rather than writing something
   // the m620 CHECK would reject anyway (which would surface as a confusing
   // PGRST error instead of "not a supported language").
+  // WAVE 159 (lane 159T, OC-14): ONE contact-type vocabulary. A writer may set only Buyer / Seller /
+  // Buyer and Seller / Lifetime Customer (or clear it). The live CHECK still admits sphere/vendor/
+  // referral_partner/other until the owner packet narrows it — so the refusal lives HERE, in code, and
+  // works before and after that packet. A persona (investor, military…) belongs in contact_persona.
+  if (params.updates.contact_type !== undefined) {
+    const { isContactTypeChoice } = await import("@/lib/contact-types")
+    const raw = (params.updates.contact_type ?? "").trim()
+    if (raw === "") {
+      updatePayload.contact_type = null
+    } else if (!isContactTypeChoice(raw)) {
+      return { success: false, error: "Contact type must be Buyer, Seller, Buyer and Seller, or Lifetime Customer." }
+    }
+  }
   if (params.updates.preferred_language !== undefined) {
     const { localeToElevenLabsLanguage } = await import("@/lib/video/multilingual-reel")
     const mapped = localeToElevenLabsLanguage(params.updates.preferred_language)

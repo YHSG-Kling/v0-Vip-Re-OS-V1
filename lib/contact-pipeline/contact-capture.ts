@@ -12,6 +12,8 @@ import { calculateLeadScore } from '@/lib/lead-governance/multi-factor-scorer'
 import { resolveAgentForContact } from '@/lib/lead-assignment/contact-assignment'
 import { mergeIdentityFields } from '@/lib/data-steward/field-steward'
 import { sentinelWrite } from '@/lib/kernel/write-sentinel'
+// WAVE 159 (lane 159T, OC-14/OC-16): THE ONE contact-type mapping (pure) — four types, persona, tags, never a vendor/recruit.
+import { classifyContactType } from '@/lib/contact-types'
 // PURE — no server-only, no SCHEMA_SNAPSHOT at module scope (see that file's
 // own header note) — safe as a static import into this shared pipeline file.
 import { localeToElevenLabsLanguage } from '@/lib/video/multilingual-reel'
@@ -436,6 +438,28 @@ export async function captureContact(
     )
   }
 
+  // ── WAVE 159 (lane 159T, OC-14 / OC-16) — ONE OF FOUR TYPES; NEVER A VENDOR OR A RECRUIT ──────
+  // Every capture door (forms, landing pages, chat, QR, widget, import, the CRM's own add, a transaction's client) reaches
+  // this chokepoint, so the owner's vocabulary is enforced HERE once: the stored contact_type is one of Buyer / Seller /
+  // Buyer and Seller / Lifetime Customer or NULL ("not set"); a legacy or imported spelling that is really a persona
+  // ("investor", "PCS", "relocation") lands as the persona (fill-if-empty) and the side it implies; a relationship spelling
+  // ("sphere", "referral partner") lands as a TAG. A vendor or an agent-recruiting candidate is REFUSED before any read or
+  // write — a vendor stays in Vendors, a recruit stays with the Recruiting Manager; neither is a consumer Contact.
+  const typing = classifyContactType(params.contact_type ?? null)
+  if (typing.notAConsumerContact) {
+    throw new Error(
+      typing.notAConsumerContact === 'vendor'
+        ? 'A vendor is not a consumer contact — add them under Vendors instead. Nothing was created.'
+        : 'An agent-recruiting candidate is not a consumer contact — the Recruiting Manager keeps them. Nothing was created.',
+    )
+  }
+  const typeTags = typing.tags
+  params = {
+    ...params,
+    contact_type: typing.type,
+    contact_persona: params.contact_persona ?? typing.persona ?? null,
+  }
+
   // ── Normalize owner hint (contacts.agent_id is agents.id) ────────────────
   // Accept either `ownerAgentId` (agents.id, the correct contract) or the
   // legacy `agentUserId` (users.id). If only the legacy field is set, look
@@ -497,6 +521,7 @@ export async function captureContact(
         mailing_state: params.mailing_state ?? null,
         mailing_zip: params.mailing_zip ?? null,
         ...(params.contact_type ? { contact_type: params.contact_type } : {}),
+        ...(typeTags.length ? { tags: typeTags } : {}),
         ...(params.lead_temperature ? { lead_temperature: params.lead_temperature } : {}),
         ...(params.lender_status ? { lender_status: params.lender_status } : {}),
         ...columns.firstTouch, ...columns.situation, ...columns.createOnly,
@@ -794,6 +819,7 @@ export async function captureContact(
       mailing_zip: params.mailing_zip ?? null,
       ...(params.notes ? { notes: params.notes } : {}),
       ...(params.contact_type ? { contact_type: params.contact_type } : {}),
+      ...(typeTags.length ? { tags: typeTags } : {}),
       ...(params.lead_temperature ? { lead_temperature: params.lead_temperature } : {}),
       ...(params.lender_status ? { lender_status: params.lender_status } : {}),
       ...columns.firstTouch, ...columns.situation, ...columns.createOnly,

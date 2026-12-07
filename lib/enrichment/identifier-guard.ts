@@ -65,3 +65,19 @@ export function contactPointsToBuy(contact: {
   return contact.phone?.trim() ? ["email_append"] : ["email_append", "phone_append"]
 }
 
+
+/**
+ * WAVE 159 (lane 159T) — the triggers that mean "a NEW person arrived" (form, landing page, chat, integration,
+ * import, promotion). Enrichment on these is bought ONCE per person per tenant (see queueContactEnrichment /
+ * queueLeadEnrichment). Everything else (deal_ended, idle_hands, consent_recovery, manual_request, lead_net) is a
+ * deliberate REFRESH and keeps the freshness window. One list, read by both queue writers.
+ */
+export const CREATION_ENRICHMENT_TRIGGERS: readonly string[] = Object.freeze([
+  "contact_captured", "contact_intake", "acquisition_source", "widget_intake", "import",
+  "whatsapp_dm", "twitter_dm", "meta_dm", "linkedin_dm",
+  "lead_captured", "lead_promotion", "raw_promotion",
+])
+
+export function isCreationEnrichmentTrigger(trigger: string | null | undefined): boolean {
+  return !!trigger && CREATION_ENRICHMENT_TRIGGERS.includes(trigger)
+}

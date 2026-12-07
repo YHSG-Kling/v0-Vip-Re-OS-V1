@@ -173,6 +173,18 @@ export async function initiateAIISAEngagement(
       return { success: false, reason: 'stop:parked_awaiting_distribution' }
     }
 
+    // ── AI ISA MASTER SWITCH (wave 159, lane 159T, OC-59) ───────────────────
+    // The tenant's EXISTING setting (ai_isa_settings.is_active), read through the one resolver. Default ON;
+    // OFF means no new AI-ISA outbound from this door — for the cron AND for a console force-send, because
+    // either one is the AI ISA speaking. Unreadable fails closed. Read BEFORE any draft, claim or dispatch.
+    {
+      const { readAiIsaSwitch } = await import('@/lib/ai-isa/resolve-isa-settings')
+      const isaSwitch = await readAiIsaSwitch({ brokerageId: lead.brokerage_id as string }, supabase)
+      if (!isaSwitch.on) {
+        return { success: false, reason: `stop:${isaSwitch.code}`, error: isaSwitch.reason }
+      }
+    }
+
     // ── Contact-level stops ─────────────────────────────────────────────────
     // Past the conversion guard above, `lead.contact_id` is always null, so this
     // block and the phone/SMS branches it feeds no longer fire on THIS path —
