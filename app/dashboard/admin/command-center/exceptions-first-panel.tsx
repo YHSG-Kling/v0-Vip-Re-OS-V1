@@ -244,7 +244,8 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
       {exceptions.length > 0 && (
         <section aria-labelledby="decisions-heading" className="rounded-panel border border-border bg-card shadow-panel">
           <h2 id="decisions-heading" className="border-b border-border px-5 py-4 text-base font-semibold text-foreground">Decisions waiting on you</h2>
-          <table className="hidden w-full text-left text-sm md:table">
+          <div className="hidden md:block overflow-x-auto">
+          <table className="w-full text-left text-sm">
             <thead className="text-xs text-muted-foreground">
               <tr>
                 <th scope="col" className="px-5 py-2 font-medium">Subject</th>
@@ -271,6 +272,7 @@ export function ExceptionsFirstPanel({ view, shape, scopeLabel, scopeHeld = null
               ))}
             </tbody>
           </table>
+          </div>
           <ol className="divide-y divide-border md:hidden">
             {exceptions.map((x) => (
               <li key={x.key} className="space-y-2 px-5 py-4">
