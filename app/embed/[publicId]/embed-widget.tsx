@@ -62,6 +62,8 @@ interface Props {
   publicId: string
   visitorId: string
   origin: string | null
+  /** The iframe page's signed judgment of the embedding origin (R2C-03, wave 159) — the session route's only origin proof. */
+  originTicket?: string | null
   referrer: string | null
   pageUrl: string | null
   welcomeMessage: string | null
@@ -168,7 +170,7 @@ export function EmbedWidget(props: Props) {
         const res = await fetch(isPlatform ? "/api/platform/live-agent/session" : "/api/embed/session", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(isPlatform ? { visitorId, origin, pageUrl } : { publicId, visitorId, origin, referrer, pageUrl }),
+          body: JSON.stringify(isPlatform ? { visitorId, origin, pageUrl } : { publicId, visitorId, origin, originTicket: props.originTicket ?? null, referrer, pageUrl }),
         })
         if (!res.ok) {
           const err = await res.json().catch(() => ({})) as { error?: string; fallback?: FailoverHandle }

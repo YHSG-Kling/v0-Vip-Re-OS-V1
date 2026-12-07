@@ -213,7 +213,7 @@ async function tryLiveShowingBooking(
   if (!listing) return { kind: "fallback", reason: "that listing is not one of ours" }
   const { loadBookableSlots, bookShowingSlot } = await import("@/lib/kernel/self-book")
   if (!slotStart) {
-    const avail = await loadBookableSlots(svc, listingId)
+    const avail = await loadBookableSlots(svc, listingId, ctx.brokerageId)
     if (!avail.enabled || avail.slots.length === 0) return { kind: "fallback", reason: avail.reason ?? "no open times in the booking window" }
     return {
       kind: "slots",
@@ -227,7 +227,7 @@ async function tryLiveShowingBooking(
   const booked = await bookShowingSlot(svc, { listingId, contactId: ctx.contactId, slotStartIso: slotStart, via: "ai_agent" })
   if (booked.ok) return { kind: "booked", result: { success: true, mode: "booked", showingId: booked.showingId, slotStart } }
   if (booked.errorCode === "slot_gone") {
-    const again = await loadBookableSlots(svc, listingId)
+    const again = await loadBookableSlots(svc, listingId, ctx.brokerageId)
     return { kind: "slot_gone", result: { success: false, mode: "choose_slot", error: booked.error, slots: again.slots.slice(0, 6).map((s) => ({ startTime: s.startTime, endTime: s.endTime })) } }
   }
   // not_enabled / bba_required / not_found / insert refused → the agent handles it.
