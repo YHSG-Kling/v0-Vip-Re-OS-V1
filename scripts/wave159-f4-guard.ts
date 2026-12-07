@@ -750,6 +750,37 @@ async function main() {
   }
   G.__F4.seat = null
 
+  // ════ §P2 R2C-15 ═══════════════════════════════════════════════════════════════════════════════════════════════════════
+  section("§P2 R2C-15 — a zero-row update or delete is never reported as saved")
+  const nr = await load("lib/kernel/notification-rules.ts")
+  const wa = await load("app/dashboard/settings/widget/actions.ts")
+  const RULE_T1 = "99999999-0000-4000-8000-000000000001", RULE_T2 = "99999999-0000-4000-8000-000000000002"
+  const nrWorld = (): MemClient => memSupabase({
+    users: [{ id: OWNER_USER, brokerage_id: T1, user_type: "broker_owner", platform_role: null }, { id: AGENT_USER, brokerage_id: T1, user_type: "agent", platform_role: null }],
+    agents: [{ id: AGENT, user_id: AGENT_USER, brokerage_id: T1, widget_embed_enabled: false, widget_position: "right" }, { id: AGENT_A2, user_id: AGENT_A2_USER, brokerage_id: T1, widget_embed_enabled: false, widget_position: "right" }],
+    notification_rules: [{ id: RULE_T1, brokerage_id: T1, rule_name: "mine", is_active: true }, { id: RULE_T2, brokerage_id: T2, rule_name: "theirs", is_active: true }],
+  }, { uuidIds: true })
+  const threw = async (fn: () => Promise<unknown>): Promise<string | null> => { try { await quiet(fn as any); return null } catch (e) { return (e as Error)?.message ?? "threw" } }
+  if (typeof nr.updateNotificationRule === "function" && typeof nr.deleteNotificationRule === "function") {
+    G.__F4.mem = nrWorld()
+    const okUp = await threw(() => nr.updateNotificationRule({ userId: OWNER_USER, ruleId: RULE_T1, updates: { is_active: false } }))
+    check("C1 POSITIVE an owner's update of their own rule saves (no refusal)", okUp === null && (G.__F4.mem.tables.notification_rules as Row[]).find((r) => r.id === RULE_T1)?.is_active === false, okUp)
+    const foreignUp = await threw(() => nr.updateNotificationRule({ userId: OWNER_USER, ruleId: RULE_T2, updates: { is_active: false } }))
+    check("C1 NEGATIVE an update naming another tenant's rule matches nothing and is refused (never reported saved); that rule unchanged",
+      foreignUp !== null && (G.__F4.mem.tables.notification_rules as Row[]).find((r) => r.id === RULE_T2)?.is_active === true, foreignUp)
+    const foreignDel = await threw(() => nr.deleteNotificationRule({ userId: OWNER_USER, ruleId: RULE_T2 }))
+    check("C2 NEGATIVE a delete naming another tenant's rule is refused, nothing deleted", foreignDel !== null && (G.__F4.mem.tables.notification_rules as Row[]).length === 2, foreignDel)
+  }
+  if (typeof wa.saveWidgetSettings === "function") {
+    G.__F4.mem = nrWorld(); G.__F4.user = { id: AGENT_USER, email: "a@example.test" }
+    const mine = await quiet(() => wa.saveWidgetSettings({ agentId: AGENT, enabled: true, position: "left" }))
+    check("C3 POSITIVE an agent saves their own widget settings", mine?.success === true && (G.__F4.mem.tables.agents as Row[]).find((r) => r.id === AGENT)?.widget_embed_enabled === true, mine)
+    const theirs = await quiet(() => wa.saveWidgetSettings({ agentId: AGENT_A2, enabled: true, position: "left" }))
+    check("C3 NEGATIVE naming another agent's id matches nothing and is refused (never reported saved); that agent unchanged",
+      theirs?.success === false && (G.__F4.mem.tables.agents as Row[]).find((r) => r.id === AGENT_A2)?.widget_embed_enabled === false, theirs)
+    G.__F4.user = null
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`)
   if (fails.length) console.log(`failed: ${fails.join(" | ")}`)
   console.log("BLIND SPOTS: the per-IP / per-widget minute throttles are per instance (lib/security/public-rate-limit.ts); the hourly bound is durable. A non-browser caller can forge a Referer on the iframe load — the throttles and the hourly bound inside the tenant's live-avatar cap are what bound it. The iframe page and the loader are judged by stripped source. The real database's compare-and-set atomicity (READ COMMITTED re-check) is modelled, not run.")

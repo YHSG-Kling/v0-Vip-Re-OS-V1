@@ -29,7 +29,7 @@ export async function saveWidgetSettings({
 
   const service = createServiceClient()
 
-  const { error } = await service
+  const { data: savedRows, error } = await service
     .from("agents")
     .update({
       widget_embed_enabled: enabled,
@@ -38,11 +38,15 @@ export async function saveWidgetSettings({
     })
     .eq("id", agentId)
     .eq("user_id", user.id) // ownership check
+    .select("id")
 
   if (error) {
     console.error("[saveWidgetSettings] error:", error)
     return { success: false, error: error.message }
   }
+  // R2C-15 (wave 159, 159F4; CLAUDE.md §3): the ownership predicate refusing (someone else's agent id) matches nothing and used to
+  // report success — counted now.
+  if (!Array.isArray(savedRows) || savedRows.length !== 1) return { success: false, error: "Only your own widget settings can be changed — nothing was saved." }
 
   // Emit lifecycle event
   const { data: agent } = await service
