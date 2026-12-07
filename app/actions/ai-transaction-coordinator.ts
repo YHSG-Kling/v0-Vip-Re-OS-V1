@@ -11,6 +11,7 @@ import { z } from "zod"
 import { TRANSACTION_STATUSES_IN_ESCROW } from "@/lib/transactions/transaction-status"
 import { DEADLINE_STATUSES } from "@/lib/transactions/coordination-status"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
+import { escapeHtmlFull } from "@/lib/format/html"
 
 // Wave 98 (98C): every model call in this file is BOOKED to the SESSION tenant (lib/ai/generate.ts::bookedGenerateObject).
 const generateObject = bookedGenerateObject("ai_transaction_coordinator")
@@ -894,7 +895,10 @@ export async function sendTransactionCommunication(params: {
       from: formatSenderOrUndefined(sender),
       to: recipient.email,
       subject: `${String(comm.communication_type ?? "Update").replace(/_/g, " ")} — your transaction`,
-      html: body.replace(/\n/g, "<br />"),
+      // ESCAPED (wave 159, found by lane 159A2's census of sends): `body` is whatever the sender typed or kept from the model's
+      // draft, and it went into the HTML as-is — a pasted tag, link or script reached a party to the deal as markup under the
+      // brokerage's name. The text is escaped first; only the line breaks this door adds are markup.
+      html: escapeHtmlFull(body).replace(/\n/g, "<br />"),
       channelPurpose: "transactional",
       systemSource: "transaction_communication",
       metadata: { transaction_id: params.transactionId, transaction_communication_id: comm.id },
