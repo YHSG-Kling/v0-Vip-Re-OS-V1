@@ -1312,6 +1312,7 @@ async function grantMembership(svc: Svc, row: { brokerageId: string; userId: str
  * revoked_at, never deletes). Tenant-pinned on every read and the write; never another tenant's grant.
  * Consumers: resumeTenantProvisioning (above — every resumed tenant's owner), and the OWNER SQL PACKET
  * supabase/migrations/m1349-*.sql writes the same row for every owner of record at once (NOT APPLIED — owner-held).
+ * @proofSeam scripts/wave159-a0-guard.ts drives the grant directly (canary 1); the production caller is resumeTenantProvisioning in this file.
  */
 export async function materializeOwnerLeadershipGrant(
   svc: Svc,

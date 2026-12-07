@@ -266,7 +266,7 @@ const arbiterChannelWords = (keys: unknown): string[] => {
 }
 const plainWhy = (v: unknown): string => String(v ?? "").replace(/[_]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 160)
 /** PURE. A decision ledger row → the arbiter's choice in words. */
-export function describeArbiterChoice(d: Row, about: "piece" | "person" = "person"): CatalogArbiterChoice {
+function describeArbiterChoice(d: Row, about: "piece" | "person" = "person"): CatalogArbiterChoice {
   const det = (d.detail ?? {}) as Row
   const na = (det.next_action ?? null) as Row | null
   const halt = (det.halt ?? null) as Row | null
@@ -341,7 +341,7 @@ const isTopicLoopDecision = (x: Row): boolean => {
 }
 /** PURE. A topic-loop ledger row → the choice in words (the same shape the arbiter's rows read as). `pieceStatus` is the piece's
  *  status as READ NOW: once its platform receipt is on record the next step is the measurement; once its publish failed, the retry. */
-export function describeTopicLoopDecision(d: Row, about: "piece" | "person" = "piece", pieceStatus: CatalogStatus | null = null): CatalogArbiterChoice {
+function describeTopicLoopDecision(d: Row, about: "piece" | "person" = "piece", pieceStatus: CatalogStatus | null = null): CatalogArbiterChoice {
   const det = (d.detail ?? {}) as Row
   const c = (det.creative ?? null) as Row | null
   const o = (det.opportunity ?? null) as Row | null
