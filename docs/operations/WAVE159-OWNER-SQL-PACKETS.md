@@ -1020,7 +1020,7 @@ File: `supabase/migrations/m1377-a-showing-or-open-house-row-never-leaves-its-te
 
 **Consequence:** any seat of a tenant, vendor and client-portal seats included, can set `brokerage_id` to NULL on a row. After that, every signed-in user of every tenant can read, change and delete it (visitor name, e-mail and phone; showing notes and access codes). Even without the move, any vendor or client seat reads every showing and open-house visitor of its tenant. LIVE: 0 rows in all four tables, 0 with `brokerage_id` NULL (LR75).
 
-**What a NULL `brokerage_id` would mean:** an unstamped write. Every insert in the code names `brokerage_id` (census). The one historical NULL writer, the ShowingTime sync, already stamps the listing's tenant (`app/actions/seller-showings.ts:148–159`). After this packet a NULL row is reachable by no signed-in user at all (only the service role), never by every tenant.
+**What a NULL `brokerage_id` would mean:** an unstamped write. Every insert in the code names `brokerage_id` (census). The one historical NULL writer, the ShowingTime sync, already stamps the listing's tenant (`app/actions/seller-showings.ts:169–189`). After this packet a NULL row is reachable by no signed-in user at all (only the service role), never by every tenant.
 
 **The reach rule** (one helper, `showing_family_reach()`, file lines 52–75, used by SELECT, UPDATE and DELETE):
 - A staff seat of the row's tenant (`is_tenant_staff_seat()`) reaches the row, with two exceptions:
@@ -1064,7 +1064,7 @@ SELECT count(*) FROM pg_trigger WHERE tgname LIKE '%row_tenant_is_server_only' A
 
 | File | Function | Columns | Client | Once applied |
 |---|---|---|---|---|
-| `app/actions/seller-showings.ts:156–159` | `syncShowingTimeShowings` | `showings.brokerage_id` (upsert, `ON CONFLICT (showingtime_id) DO UPDATE`) | session (server) | **Passes.** It writes the listing's own `brokerage_id`, the value the row already holds, so the trigger sees no change. It would be refused only for a legacy NULL-tenant row (0 live, LR75; the BEFORE step requires any to be stamped first). A `tc` seat running the sync on an unassigned contact's showing is refused by the WITH CHECK (OC-5). |
+| `app/actions/seller-showings.ts:184–189` | `syncShowingTimeShowings` | `showings.brokerage_id` (upsert, `ON CONFLICT (showingtime_id) DO UPDATE`) | session (server) | **Passes.** It writes the listing's own `brokerage_id`, the value the row already holds, so the trigger sees no change. It would be refused only for a legacy NULL-tenant row (0 live, LR75; the BEFORE step requires any to be stamped first). A `tc` seat running the sync on an unassigned contact's showing is refused by the WITH CHECK (OC-5). |
 
 Readers on the session client that keep working: the portal pages (`app/portal/[contactId]/showings/page.tsx:81`, `properties/page.tsx:189/194`, `buyer-home.tsx:168`, `lib/portal/resolve-seller-context.ts:111/154`) read through the party arm; the staff pages read as staff. The other session writers of the family (`app/actions/open-house-automation.ts`, `seller-open-house.ts`, `ai-showing-management.ts`, `showings.ts`, `smart-insights.ts`, `copilot.ts:1111`, `app/api/open-house/convert-attendee`) write no privileged column in an UPDATE (the census reads only the write payload).
 
