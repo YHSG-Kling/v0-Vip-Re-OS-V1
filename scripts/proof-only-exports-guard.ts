@@ -93,7 +93,7 @@ console.log("\n[1–4 · the intelligence ladder and its Datafiniti seam — MER
   // The tombstone names each survivor at file:line — every cited line must still carry the token it names.
   const tomb = raw(F.planner).slice(raw(F.planner).indexOf("TOMBSTONE (wave 155, lane 155R25b"))
   const LINES: Array<[string, RegExp]> = [
-    ["app/api/cron/lead-scraping/route.ts:385", /FREE RUNGS FIRST/], ["lib/content-intel/local-intel.ts:796", /heldNow\.has\(/],
+    ["app/api/cron/lead-scraping/route.ts:386", /FREE RUNGS FIRST/], ["lib/content-intel/local-intel.ts:796", /heldNow\.has\(/],
     ["lib/content-intel/topic-intelligence.ts:347", /export const TOPIC_KIND_LADDER\b/], ["lib/content-intel/topic-intake.ts:418", /rights_unknown/],
     ["lib/content-intel/topic-intake.ts:423", /stale_source/], ["lib/content-intel/topic-intake.ts:204", /export function rewordedNearCopyProblem\b/],
     ["lib/providers/scrape-checkpoint.ts:171", /not a public post page/], ["lib/lead-pipeline/freshness.ts:209", /export function evaluateFreshness\b/],

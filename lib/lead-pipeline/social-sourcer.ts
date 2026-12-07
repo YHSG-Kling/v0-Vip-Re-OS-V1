@@ -85,7 +85,9 @@ function nameFromHandle(handle: unknown): { firstName: string | null; lastName: 
 // ─── Pure normalizers (testable) ──────────────────────────────────────────────
 
 export function normalizeRedditPost(post: Record<string, any>, market: SocialMarket): NormalizedScrapedRecord {
-  const text = `${post.title ?? ""} ${post.body ?? post.text ?? ""}`
+  // 159F5: the Apify Reddit actor names the post body `selftext` (the manual door and the content cron both read it) — it was
+  // missing here, so a post's own words never reached the intent read or the first-person check below.
+  const text = `${post.title ?? ""} ${post.body ?? post.text ?? post.selftext ?? ""}`
   const intent = detectIntent(text)
   return {
     sourceRecordId: `reddit-${post.id ?? post.post_id ?? post.url ?? `dig-${stableContentDigest(post)}`}`,
@@ -192,9 +194,71 @@ export function normalizeGoogleResult(result: Record<string, any>, market: Socia
 
 // ─── Thin fetch wrappers (real Apify) ──────────────────────────────────────────
 
-export async function sourceReddit(subreddits: string[], keywords: string[], market: SocialMarket): Promise<{ records: NormalizedScrapedRecord[]; cost: number }> {
-  const r = await scrapeRedditPosts({ subreddits, keywords, limit: 50 }).catch(() => ({ posts: [], cost: 0 }))
-  return { records: (r.posts ?? []).map((p) => normalizeRedditPost(p, market)).filter(isViableRecord), cost: r.cost ?? 0 }
+// ── WAVE 159 (lane 159F5 — R2D-03): REDDIT THROUGH THE ONE SOURCE-RIGHTS GATE ──────────────────────────────────────────────────
+// The owner: "reddit needs to be kept for scraping both content and users." It stays — on the same terms as every other community
+// source. Each subreddit is a TARGET (https://www.reddit.com/r/<name>) asked of sourceRightsDecision (lib/intent/movement-source-
+// registry.ts, THE ONE GATE) under its acquisition key (reddit_intent / reddit_relocation); only the subreddits it allows reach the
+// scraper, every refusal is named, and no rights at all means NO call. What comes back is read by THE one public-statement reader
+// (lib/acquisition-plays/public-statement.ts readPublicStatement): an author who says they are under 18 is dropped and names no
+// one; a post that is not a first-person housing need is a TOPIC signal and names no one. A kept post is a RAW LEAD for the
+// brokerage (the raw-lead pipeline's own identity / consent gates still decide any outreach) — never a Contact.
+// Before this both Reddit sourcers called the scraper straight through: no rights, no minor or first-person check.
+
+/** Apify bills a STARTED run at a flat figure (lib/external/apify-client.ts) — the pre-flight estimate a spend ceiling checks. */
+export const REDDIT_RUN_ESTIMATE_USD = 0.5
+
+/** PURE. The gate's target for a subreddit name ("r/Pensacola", "pensacola" → https://www.reddit.com/r/pensacola); null when unusable. */
+export function redditTarget(subreddit: string): string | null {
+  const name = String(subreddit ?? "").trim().replace(/^\/?r\//i, "").replace(/\/+$/, "")
+  return /^[A-Za-z0-9_]{2,40}$/.test(name) ? `https://www.reddit.com/r/${name.toLowerCase()}` : null
+}
+
+export interface RedditRefusal { subreddit: string; code: SourceRightsRefusalCode; reason: string; ownerMustRecord: string | null }
+export interface RedditSourceResult { records: NormalizedScrapedRecord[]; cost: number; refused: RedditRefusal[]; topicSignals: number; minorsDropped: number; called: boolean }
+
+/** PURE. Which subreddits the gate allows (with the authorization each rides on), and each refusal in words. */
+export function gateSubreddits(sourceKey: "reddit_intent" | "reddit_relocation", subreddits: readonly string[], rights?: SourceRightsInput): { allowed: Array<{ subreddit: string; authorizationId: string }>; refused: RedditRefusal[] } {
+  const allowed: Array<{ subreddit: string; authorizationId: string }> = []
+  const refused: RedditRefusal[] = []
+  for (const sub of Array.from(new Set(subreddits.map((x) => String(x ?? "").trim()).filter(Boolean)))) {
+    const target = redditTarget(sub)
+    const d = sourceRightsDecision({ sourceKey, target: target ?? sub, visibility: rights?.visibility ?? null, authorizations: rights?.authorizations ?? [], now: rights?.now ?? new Date() })
+    if (d.allowed && target) allowed.push({ subreddit: target.split("/r/")[1], authorizationId: d.authorization.id })
+    else if (!d.allowed) refused.push({ subreddit: sub, code: d.code, reason: d.reason, ownerMustRecord: d.ownerMustRecord })
+  }
+  return { allowed, refused }
+}
+
+/** The post's own words as the Reddit actor returns them (title + selftext / body). */
+export function redditPostText(post: Record<string, unknown> | null | undefined): string {
+  const p = (post ?? {}) as Record<string, unknown>
+  return `${String(p.title ?? "")}\n\n${String(p.selftext ?? p.body ?? p.text ?? "")}`.trim()
+}
+
+/** The first-person / minor filter over normalized Reddit records (readPublicStatement), stamping the authorization ridden on. */
+async function keepFirstPersonNeeds(records: NormalizedScrapedRecord[], authBySub: Map<string, string>, fallbackAuth: string | null): Promise<{ records: NormalizedScrapedRecord[]; topicSignals: number; minorsDropped: number }> {
+  const { readPublicStatement } = await import("@/lib/acquisition-plays/public-statement")
+  const kept: NormalizedScrapedRecord[] = []
+  let topicSignals = 0, minorsDropped = 0
+  for (const rec of records) {
+    const raw = (rec.rawPayload as Record<string, unknown> | null) ?? {}
+    const reading = readPublicStatement(redditPostText(raw))
+    if (reading.minorAuthor) { minorsDropped++; continue }
+    if (!(reading.firstPerson && reading.statesHousingNeed)) { topicSignals++; continue }
+    const sub = String(raw.subreddit ?? raw.parsedCommunityName ?? raw.communityName ?? "").replace(/^r\//i, "").toLowerCase()
+    const authId = authBySub.get(sub) ?? fallbackAuth
+    kept.push(authId ? stampAuthorization(rec, authId) : rec)
+  }
+  return { records: kept, topicSignals, minorsDropped }
+}
+
+export async function sourceReddit(subreddits: string[], keywords: string[], market: SocialMarket, rights?: SourceRightsInput): Promise<RedditSourceResult> {
+  const gate = gateSubreddits("reddit_intent", subreddits, rights)
+  if (gate.allowed.length === 0) return { records: [], cost: 0, refused: gate.refused, topicSignals: 0, minorsDropped: 0, called: false }
+  const r = await scrapeRedditPosts({ subreddits: gate.allowed.map((a) => a.subreddit), keywords, limit: 50 }).catch(() => ({ posts: [], cost: 0 }))
+  const normalized = (r.posts ?? []).map((p) => normalizeRedditPost(p, market)).filter(isViableRecord)
+  const kept = await keepFirstPersonNeeds(normalized, new Map(gate.allowed.map((a) => [a.subreddit, a.authorizationId])), gate.allowed.length === 1 ? gate.allowed[0].authorizationId : null)
+  return { records: kept.records, cost: r.cost ?? 0, refused: gate.refused, topicSignals: kept.topicSignals, minorsDropped: kept.minorsDropped, called: true }
 }
 
 // ── WAVE 158 (lane 158B follow-up — decision W158-03): SOURCE RIGHTS, NOT PLATFORM NAMES ───────────────────────────────────────
@@ -561,9 +625,9 @@ export function normalizeRedditRelocationPost(post: Record<string, any>, market:
 }
 
 /** Territory-centric relocation query — fixed phrase set, independent of configured keywords. */
-export async function sourceRedditRelocation(market: SocialMarket): Promise<{ records: NormalizedScrapedRecord[]; cost: number }> {
+export async function sourceRedditRelocation(market: SocialMarket, rights?: SourceRightsInput): Promise<RedditSourceResult> {
   const where = [market.city, market.state].filter(Boolean).join(", ")
-  if (!where) return { records: [], cost: 0 }
+  if (!where) return { records: [], cost: 0, refused: [], topicSignals: 0, minorsDropped: 0, called: false }
   const { phrases } = buildAgentSeekingPhrases(market)
   const keywords = [
     `moving to ${market.city ?? where}`,
@@ -572,8 +636,13 @@ export async function sourceRedditRelocation(market: SocialMarket): Promise<{ re
   ]
   // General relocation subreddits + a city-named community when one plausibly exists.
   const subreddits = ["moving", "relocating", "IWantOut", market.city ? `${market.city.toLowerCase().replace(/\s+/g, "")}` : undefined].filter(Boolean) as string[]
-  const r = await scrapeRedditPosts({ subreddits, keywords, limit: 50 }).catch(() => ({ posts: [], cost: 0 }))
-  return { records: (r.posts ?? []).map((p) => normalizeRedditRelocationPost(p, market)).filter(isViableRecord), cost: r.cost ?? 0 }
+  // 159F5 (R2D-03): the same gate and the same first-person / minor read as sourceReddit (see above).
+  const gate = gateSubreddits("reddit_relocation", subreddits, rights)
+  if (gate.allowed.length === 0) return { records: [], cost: 0, refused: gate.refused, topicSignals: 0, minorsDropped: 0, called: false }
+  const r = await scrapeRedditPosts({ subreddits: gate.allowed.map((a) => a.subreddit), keywords, limit: 50 }).catch(() => ({ posts: [], cost: 0 }))
+  const normalized = (r.posts ?? []).map((p) => normalizeRedditRelocationPost(p, market)).filter(isViableRecord)
+  const kept = await keepFirstPersonNeeds(normalized, new Map(gate.allowed.map((a) => [a.subreddit, a.authorizationId])), gate.allowed.length === 1 ? gate.allowed[0].authorizationId : null)
+  return { records: kept.records, cost: r.cost ?? 0, refused: gate.refused, topicSignals: kept.topicSignals, minorsDropped: kept.minorsDropped, called: true }
 }
 
 // ── Facebook "recommend a realtor" lane ───────────────────────────────────────────────────

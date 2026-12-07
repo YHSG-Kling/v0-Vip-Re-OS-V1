@@ -101,7 +101,9 @@ export async function sendMessage(params: {
         direction:        "outbound",
         body:             params.body,
         subject:          params.subject ?? null,
-        status:           "sent",
+        // Wave 159 lane F5 (R2D-P2d): a row says "sent" only once the provider said so. An outbound email/SMS lands as
+        // "sending" and is settled below from the dispatch result; an in-app message has no provider and is sent on insert.
+        status:           params.channel === "in_app" ? "sent" : "sending",
         attachment_urls:  params.attachmentUrls ?? [],
         created_at:       now,
         updated_at:       now,
@@ -110,6 +112,20 @@ export async function sendMessage(params: {
       .single()
 
     if (msgError) throw msgError
+
+    // Settle the row's status from what the provider actually did — tenant-pinned, selected and counted (§3).
+    const settleMessage = async (status: "sent" | "failed"): Promise<string | null> => {
+      if (params.channel === "in_app") return null
+      const { data: settled, error: settleError } = await svc
+        .from("messages")
+        .update({ status, updated_at: new Date().toISOString() })
+        .eq("id", message.id)
+        .eq("brokerage_id", auth.brokerageId)
+        .select("id")
+      if (settleError) return `The message's status could not be recorded: ${settleError.message}`
+      if ((settled ?? []).length !== 1) return "The message's status could not be recorded — its row was not found in your brokerage."
+      return null
+    }
 
     // Step 2: UPDATE conversations — bump last_message_at + message_count
     // Read current count first (RPC not required — simple read-increment-write)
@@ -165,6 +181,8 @@ export async function sendMessage(params: {
           // `leads`, miss, and skip evaluateOutboundCompliance.
           contactId:      params.contactId,
         })
+      } else {
+        dispatchResult = { success: false, providerKey: "none", error: "This contact has no email address on file, so nothing was sent." }
       }
     } else if (params.channel === "sms") {
       const { data: contact } = await supabase
@@ -174,6 +192,7 @@ export async function sendMessage(params: {
         .maybeSingle()
 
       if (!contact?.phone) {
+        await settleMessage("failed")
         return { success: false, error: "Contact has no phone number on file." }
       }
 
@@ -181,6 +200,7 @@ export async function sendMessage(params: {
       // Wave 159 (159E1, G159-14 follow-up — addendum §J): the flag alone authorizes nothing — the evidence-backed answer (the
       // decision the ONE TCPA gate enforces, read on the service client for the contact's own tenant) must say yes. Fails closed.
       if (!contact.tcpa_consent || !(await (await import("@/lib/kernel/compliance/require-contact-consent")).phoneConsentEvidenced((await import("@/lib/supabase/service")).createServiceClient() as any, { brokerageId: contact.brokerage_id, contactId: params.contactId, channel: "sms", phone: contact.phone }))) {
+        await settleMessage("failed")
         return {
           success: false,
           error: "TCPA: This contact has not opted in to SMS. Obtain written consent before sending.",
@@ -196,6 +216,7 @@ export async function sendMessage(params: {
         phone: contact.phone,
       })
       if (suppression.suppressed) {
+        await settleMessage("failed")
         return { success: false, error: `SMS suppressed: ${suppression.reason}`, suppressed: true }
       }
 
@@ -243,8 +264,13 @@ export async function sendMessage(params: {
       }
     })()
 
+    const settleError = await settleMessage(dispatchResult.success ? "sent" : "failed")
     revalidatePath("/dashboard/communications/inbox")
-    return { success: true, message }
+    if (!dispatchResult.success) {
+      return { success: false, error: dispatchResult.error || "The message could not be sent.", message: { ...message, status: "failed" } }
+    }
+    if (settleError) return { success: false, error: `The message went out, but ${settleError}`, message }
+    return { success: true, message: { ...message, status: params.channel === "in_app" ? message.status : "sent" } }
   } catch (error) {
     return handleError(error, "sendMessage")
   }

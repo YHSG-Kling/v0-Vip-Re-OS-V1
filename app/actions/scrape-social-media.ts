@@ -1,8 +1,8 @@
 'use server'
 
 import { createClient } from '@/lib/supabase/server'
-import { scrapeRedditPosts } from '@/lib/external/apify-client'
-import { sourceFacebook } from '@/lib/lead-pipeline/social-sourcer'
+import { fenceUntrustedSource } from '@/lib/repurpose/refurbish-idea'
+import { sourceFacebook, sourceReddit, gateSubreddits, redditPostText, REDDIT_RUN_ESTIMATE_USD } from '@/lib/lead-pipeline/social-sourcer'
 import { meterVendorSpend } from '@/lib/vendor-governance/meter-vendor'
 import { analyzeLead } from '@/lib/ai'
 import { processRawRecord } from '@/lib/lead-pipeline/pipeline-processor'
@@ -164,22 +164,35 @@ export async function scrapeSocialMedia(params: {
     ...REDDIT_SUBREDDITS_BASE.map(s => s.toLowerCase())
   ]
 
+  // WAVE 159 (lane 159F5 — R2D-03): REDDIT STAYS (owner), THROUGH THE ONE GATE. Each subreddit is a target asked of
+  // sourceRightsDecision inside lib/lead-pipeline/social-sourcer.ts sourceReddit — only the authorized, public ones are scraped,
+  // and with none authorized NOTHING is called (each refusal is named below). Before the paid run, the brokerage's vendor-spend
+  // ceiling is asked (lib/vendor-governance/budget-gate.ts checkVendorBudget): over the ceiling, or a ceiling that could not be
+  // read, refuses this discretionary run (fail closed — a scrape is never a customer flow). A post's words reach the analysis
+  // prompt only FENCED as untrusted data (lib/repurpose/refurbish-idea.ts fenceUntrustedSource — the prompt fence), and only
+  // after the sourcer's first-person / minor read kept it. Before this the door called the scraper straight through.
   try {
-    scraperCalls += 1
-    const redditResult = await scrapeRedditPosts({
-      subreddits: redditSubreddits,
-      keywords: SEARCH_KEYWORDS,
-      limit: 100
-    })
+    const redditGate = gateSubreddits('reddit_intent', redditSubreddits, { authorizations: rights.authorizations })
+    for (const r of redditGate.refused) results.refusedSources.push(`reddit r/${r.subreddit}: ${r.code} — ${r.reason}`)
+    if (redditGate.allowed.length === 0) throw new RefusedRun('no subreddit is authorized — nothing was scraped')
+    const { checkVendorBudget } = await import('@/lib/vendor-governance/budget-gate')
+    const budget = await checkVendorBudget({ brokerageId, addCost: REDDIT_RUN_ESTIMATE_USD })
+    if (budget.degraded) throw new RefusedRun("the brokerage's vendor-spend ceiling could not be read, so the paid Reddit run was not started")
+    if (!budget.allowed) throw new RefusedRun("this run would pass the brokerage's monthly vendor-spend ceiling, so it was not started")
+    const redditResult = await sourceReddit(redditSubreddits, SEARCH_KEYWORDS, { city: targetCity, state: targetState }, { authorizations: rights.authorizations })
+    if (redditResult.called) scraperCalls += 1
+    results.topicSignals += redditResult.topicSignals
 
     results.totalCost += redditResult.cost
-    results.redditPosts += redditResult.posts.length
-    const redditShare = redditResult.posts.length > 0 ? redditResult.cost / redditResult.posts.length : 0
+    results.redditPosts += redditResult.records.length
+    const redditShare = redditResult.records.length > 0 ? redditResult.cost / redditResult.records.length : 0
     let redditBooked = 0
 
-    for (const post of redditResult.posts) {
+    for (const rec of redditResult.records) {
+      const post = (rec.rawPayload ?? {}) as Record<string, any>
+      const fenced = fenceUntrustedSource(redditPostText(post), 4000)
       const analysis = await analyzeLead({
-        content: `${post.title || ''}\n\n${post.selftext || ''}`,
+        content: fenced.fenced,
         authorName: post.author
       })
 
@@ -191,15 +204,16 @@ export async function scrapeSocialMedia(params: {
       // by processRawRecord(..., brokerageId).
       const banked = await bankSocialPost(supabase, {
         channel: 'reddit',
-        sourceRecordId: `reddit-${post.id ?? post.url ?? `${post.subreddit}-${post.author}-${String(post.title || '').slice(0, 60)}`}`,
+        sourceRecordId: rec.sourceRecordId,
         post,
-        text: `${post.title || ''}\n\n${post.selftext || ''}`,
+        text: redditPostText(post),
         username: post.author ?? null,
         city: post.subreddit === targetCity || post.subreddit === targetState ? targetCity : null,
         state: targetState,
         intent: analysis.intent,
         confidence: analysis.confidence,
         brokerageId,
+        extraPayload: { source_authorization_id: post.source_authorization_id ?? null, fenced_lines_dropped: fenced.droppedLines },
       })
       if (banked.error) results.errors.push(`Reddit: ${banked.error}`)
 
@@ -214,13 +228,16 @@ export async function scrapeSocialMedia(params: {
         else if (redditShare > 0) results.errors.push(`Reddit: a post's share of the scrape cost was not booked`)
       }
     }
-    if (!(await bookScrapeRemainder({ usageType: 'reddit_scrape', runCost: redditResult.cost, booked: redditBooked, brokerageId, metadata: { posts: redditResult.posts.length } }))) {
+    if (!(await bookScrapeRemainder({ usageType: 'reddit_scrape', runCost: redditResult.cost, booked: redditBooked, brokerageId, metadata: { posts: redditResult.records.length } }))) {
       results.errors.push('Reddit: the unattributed part of the scrape cost was not booked')
     }
 
   } catch (error) {
-    console.error('[v0] Failed to scrape Reddit:', error)
-    results.errors.push(`Reddit: ${String(error)}`)
+    if (error instanceof RefusedRun) results.refusedSources.push(`reddit: ${error.message}`)
+    else {
+      console.error('[v0] Failed to scrape Reddit:', error)
+      results.errors.push(`Reddit: ${String(error)}`)
+    }
   }
 
   // THE BILLING METER — `billing_usage.scraper_calls`.
@@ -341,3 +358,6 @@ async function bankSocialPost(
     return { rawLeadId: null, error: err instanceof Error ? err.message : String(err) }
   }
 }
+
+/** 159F5 (R2D-03): a run the gate or the spend ceiling refused BEFORE the paid call — reported as a refused source, never an error. */
+class RefusedRun extends Error {}

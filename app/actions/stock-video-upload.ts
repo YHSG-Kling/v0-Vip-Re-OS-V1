@@ -24,6 +24,21 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { toCanonicalRoleOrDefault } from "@/lib/security/types"
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
 
+/** Wave 159 lane F5 (R2D-P2f): true only for a public object in this project's listing-media bucket under stock-clips/. */
+function isOwnStockClipUrl(raw: string): boolean {
+  const base = process.env.NEXT_PUBLIC_SUPABASE_URL
+  if (!base) return false
+  try {
+    const u = new URL(raw)
+    const own = new URL(base)
+    if (u.protocol !== "https:" || u.origin !== own.origin || u.username || u.password) return false
+    const path = decodeURIComponent(u.pathname)
+    return path.startsWith("/storage/v1/object/public/listing-media/stock-clips/") && !path.includes("..")
+  } catch {
+    return false
+  }
+}
+
 const ALLOWED_CATEGORIES = ["intro", "outro", "b_roll", "avatar_background"] as const
 type AllowedCategory = typeof ALLOWED_CATEGORIES[number]
 
@@ -51,6 +66,11 @@ export async function uploadStockClip(input: UploadStockClipInput): Promise<Uplo
   }
   if (!input.fileUrl || !input.title) {
     return { success: false, error: "fileUrl and title are required" }
+  }
+  // Wave 159 lane F5 (R2D-P2f): the clip must be one the picker uploaded — this project's storage, the listing-media
+  // bucket, the stock-clips/ prefix. Any other address (another site, a tracking pixel, an internal host) is refused.
+  if (!isOwnStockClipUrl(input.fileUrl) || (input.thumbnailUrl && !isOwnStockClipUrl(input.thumbnailUrl))) {
+    return { success: false, error: "Upload the clip here first — a clip from another address can't be added to the library." }
   }
 
   const supabase = await createClient()
