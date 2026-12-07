@@ -53,27 +53,59 @@ function formatSpokenPrice(price: number | null | undefined): string {
 }
 
 /** Resolve a contactId from a structured contact_id param, else from a spoken person name via the
- *  team-query resolver (so both front-ends work — ElevenLabs passes ids, the spoken route passes names). */
-async function resolveContactId(params: Record<string, unknown>, brokerageId: string, svc: Svc): Promise<{ contactId: string | null; spoken?: string }> {
+ *  team-query resolver (so both front-ends work — ElevenLabs passes ids, the spoken route passes names).
+ *
+ *  WAVE 159 (lane 159A0b, §7.1 item 12 — lib/voice/team-commands.ts:57-59). An explicit `contact_id` was returned as given:
+ *  no tenant predicate, no read — so an id from another tenant (an ElevenLabs tool call passes ids) reached voiceFollowUp /
+ *  voiceStartMarketing / the buyer search, which read the contact by id alone. Now EVERY resolved id — explicit or found by
+ *  name — is read inside the session tenant and judged by the ONE reach rule over its agent for the speaking seat
+ *  (lib/kernel/voice-delegation.ts contactForSpeaker → lib/auth/agent-work-oversight.ts assertOverseesAgentWork), before any
+ *  backend runs. A refused read refuses. */
+async function resolveContactId(params: Record<string, unknown>, ctx: TeamCommandCtx, svc: Svc): Promise<{ contactId: string | null; spoken?: string }> {
   const explicit = params.contact_id ? String(params.contact_id) : null
-  if (explicit) return { contactId: explicit }
-  const personQuery = String(params.person_query ?? params.query ?? "").trim()
-  if (!personQuery) return { contactId: null, spoken: "Who is that for? Give me the name and I'll take it from there." }
-  const { runTeamQuery } = await import("@/lib/kernel/team-query")
-  const tq = await runTeamQuery(brokerageId, personQuery, {}, svc)
-  return tq.found && tq.contactId ? { contactId: tq.contactId } : { contactId: null, spoken: tq.spoken }
+  let contactId: string | null = explicit
+  if (!contactId) {
+    const personQuery = String(params.person_query ?? params.query ?? "").trim()
+    if (!personQuery) return { contactId: null, spoken: "Who is that for? Give me the name and I'll take it from there." }
+    const { runTeamQuery } = await import("@/lib/kernel/team-query")
+    const tq = await runTeamQuery(ctx.brokerageId, personQuery, {}, svc)
+    if (!tq.found || !tq.contactId) return { contactId: null, spoken: tq.spoken }
+    contactId = tq.contactId
+  }
+  const { contactForSpeaker } = await import("@/lib/kernel/voice-delegation")
+  const got = await contactForSpeaker(svc, { brokerageId: ctx.brokerageId, agentUserId: ctx.agentUserId, contactId }, "id")
+  return got.ok ? { contactId } : { contactId: null, spoken: got.spoken }
 }
 
 /** Wave 138E: the tenant-admin gate for the brokerage-wide team commands — the ONE roster (resolveTenantAdmin:
  *  user_type OR a grant pinned to THIS session's tenant). null = admitted; otherwise the spoken refusal. A role
- *  that cannot be read REFUSES (fail closed — "nobody checked" never renders as "checked and fine"). */
-async function tenantAdminRefusal(ctx: TeamCommandCtx, svc: Svc, what: string): Promise<string | null> {
-  const { data: me, error } = await svc.from("users").select("user_type").eq("id", ctx.agentUserId).maybeSingle()
+ *  that cannot be read REFUSES (fail closed — "nobody checked" never renders as "checked and fine").
+ *
+ *  WAVE 159 (lane 159A0b — candidate row tenantAdminRefusal :70 / manager_status). The roster admitted a TEAM LEAD and an
+ *  office-scoped broker to the WHOLE brokerage's AI board: "what is the ISA working on?" read every open delegation and every
+ *  manager's activity of the tenant (pendingDelegationsFor / loadManagerActivity take only the brokerage — the board carries
+ *  no team or office tag to filter by). The board is tenant-wide, so a seat admitted by its user_type must now hold
+ *  TENANT-WIDE reach under the ONE list rule (lib/auth/agent-work-oversight.ts resolveAgentWorkListScope, Q33: the tenant
+ *  owner, a broker of a tenant with fewer than two offices, a team lead whose team IS the tenant, the compliance officer read
+ *  only). `mode: "commit"` (an objective, a skill request — each commits the brokerage) also needs a seat that may WRITE, so
+ *  the compliance officer reads the board and commits nothing. The users read is pinned to the session tenant. A seat
+ *  admitted by a tenant GRANT (resolveTenantAdmin via "grant") keeps the grant's admission (blind spot: a granted lead is not
+ *  told from a granted owner here). */
+async function tenantAdminRefusal(ctx: TeamCommandCtx, svc: Svc, what: string, mode: "read" | "commit" = "read"): Promise<string | null> {
+  const { data: me, error } = await svc.from("users").select("user_type").eq("id", ctx.agentUserId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
   if (error || !me) return `I couldn't verify your role, so I won't open ${what} — try again in a moment.`
+  const userType = (me as { user_type?: string | null }).user_type ?? null
   const { resolveTenantAdmin } = await import("@/lib/auth/resolve-user-role")
-  const r = await resolveTenantAdmin(svc, ctx.agentUserId, { user_type: (me as { user_type?: string | null }).user_type ?? null, brokerage_id: ctx.brokerageId })
+  const r = await resolveTenantAdmin(svc, ctx.agentUserId, { user_type: userType, brokerage_id: ctx.brokerageId })
   if (!r.ok) return `I couldn't verify your role, so I won't open ${what} — try again in a moment.`
-  return r.isTenantAdmin ? null : `${what.charAt(0).toUpperCase()}${what.slice(1)} is for the brokerage's admins — ask your broker.`
+  if (!r.isTenantAdmin) return `${what.charAt(0).toUpperCase()}${what.slice(1)} is for the brokerage's admins — ask your broker.`
+  if (r.via !== "user_type") return null
+  const { resolveAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+  const ls = await resolveAgentWorkListScope(svc as never, { userId: ctx.agentUserId, brokerageId: ctx.brokerageId, userType })
+  if (!ls.ok) return `I couldn't confirm what your seat oversees, so I won't open ${what} — try again in a moment.`
+  if (ls.scope.kind !== "tenant") return `${what.charAt(0).toUpperCase()}${what.slice(1)} covers every office and team of the brokerage, so it's for the tenant owner — your oversight covers your own teams or offices.`
+  if (mode === "commit" && !ls.scope.canWrite) return `You can read the team's board, but ${what} commits the brokerage — ask the tenant owner.`
+  return null
 }
 
 /**
@@ -204,7 +236,7 @@ async function routeTeamCommand(
     case "voice_followup": {
       // "Send the Hendersons a follow-up" — propose→approve AS the agent through the SAME gate
       // (consent re-checked). Nothing sends until approved; dictation is carried verbatim.
-      const resolved = await resolveContactId(params, ctx.brokerageId, svc)
+      const resolved = await resolveContactId(params, ctx, svc)
       if (!resolved.contactId) return { ok: false, spoken: resolved.spoken ?? "Who is that for?" }
       const dictation = params.dictation ? String(params.dictation) : null
       const { voiceFollowUp } = await import("@/lib/kernel/voice-delegation")
@@ -213,7 +245,7 @@ async function routeTeamCommand(
     }
     case "start_marketing": {
       // "Start marketing for them" — enroll in the best active sequence; each step clears its gate.
-      const resolved = await resolveContactId(params, ctx.brokerageId, svc)
+      const resolved = await resolveContactId(params, ctx, svc)
       if (!resolved.contactId) return { ok: false, spoken: resolved.spoken ?? "Who is that for?" }
       const { voiceStartMarketing } = await import("@/lib/kernel/voice-delegation")
       const r = await voiceStartMarketing({ brokerageId: ctx.brokerageId, agentUserId: ctx.agentUserId, contactId: resolved.contactId }, svc)
@@ -414,12 +446,12 @@ async function routeTeamCommand(
       // "Find the Hendersons a 3-bed under 500k in Austin" — resolve the buyer, run the natural-language
       // match (our inventory + RentCast/IDX, Fair-Housing-sanitized in the explanation layer), read back
       // the top matches. Read-only — no outbound, no listing data persisted for external results.
-      const resolved = await resolveContactId(params, ctx.brokerageId, svc)
+      const resolved = await resolveContactId(params, ctx, svc)
       if (!resolved.contactId) return { ok: false, spoken: resolved.spoken ?? "Who's the search for? Give me the buyer's name." }
       const query = String(params.query ?? params.search ?? params.criteria ?? params.naturalLanguageQuery ?? "").trim()
       if (query.length < 5) return { ok: false, spoken: "What are they looking for? Tell me beds, baths, price range, and the area." }
       const { searchPropertiesCore } = await import("@/lib/buyer-search/search-engine")
-      const r: any = await searchPropertiesCore({ contactId: resolved.contactId, naturalLanguageQuery: query, options: { limit: 5, logSignals: true } })
+      const r: any = await searchPropertiesCore({ contactId: resolved.contactId, brokerageId: ctx.brokerageId, naturalLanguageQuery: query, options: { limit: 5, logSignals: true } })
       if (!r.success) return { ok: false, spoken: "I couldn't run that search — try rephrasing the criteria." }
       const results: any[] = r.results ?? []
       if (results.length === 0) return { ok: true, spoken: "Nothing matches those criteria in our inventory or the market right now. Want to widen the search?", data: { count: 0 } }
@@ -459,7 +491,7 @@ async function routeTeamCommand(
     case "broker_objective": {
       // The SAME kernel path as the Missions card (app/actions/missions.ts submitBrokerObjectiveAction): an
       // objective commits the brokerage, so the admin roster only; nothing runs until a human approves.
-      const refusedRole = await tenantAdminRefusal(ctx, svc, "a brokerage objective")
+      const refusedRole = await tenantAdminRefusal(ctx, svc, "a brokerage objective", "commit")
       if (refusedRole) return { ok: false, spoken: refusedRole }
       const text = String(params.text ?? params.objective ?? "").trim()
       if (text.length < 8) return { ok: false, spoken: "What's the objective? For example: grow listings 10% in one of your territories under a monthly cap." }
@@ -477,7 +509,7 @@ async function routeTeamCommand(
     case "run_skill": {
       // REQUEST a skill through the ONE run path (runSkill — entitlement, metering, the owner's authority rung,
       // withActionLedger, a delegation per capability a human accepts). Tenant admin, like runSkillForTenant.
-      const refusedRole = await tenantAdminRefusal(ctx, svc, "a skill request")
+      const refusedRole = await tenantAdminRefusal(ctx, svc, "a skill request", "commit")
       if (refusedRole) return { ok: false, spoken: refusedRole }
       const skill = skillNameFromSpeech(String(params.skill ?? params.name ?? ""))
       if (!skill) return { ok: false, spoken: "Which skill? Say \"run skill\" and its name." }

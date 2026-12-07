@@ -138,7 +138,7 @@ Wave 143, lane 143J. Live census read-only on 2026-10-23 (project hrvaqgvukzxfsk
 | integration_setup | R24 | CERTIFIED | 0 |
 | training_library | R24 | CERTIFIED | 1 |
 | training_progress | R24 | CERTIFIED | 1 |
-| brokerage_settings | R23 | CERTIFIED | 69 |
+| brokerage_settings | R23 | CERTIFIED | 70 |
 | multi_location_settings | R23 | CERTIFIED | 0 |
 | provider_override | R23 | CERTIFIED | 1 |
 | team_management | R23 | CERTIFIED | 2 |

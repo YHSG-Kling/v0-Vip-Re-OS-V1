@@ -46,8 +46,12 @@ async function gateDeal(transactionId: string): Promise<Gate> {
     if (tcErr) return { ok: false, error: "The deal team couldn't be read just now. Try again shortly." }
     coordinatorUserId = (tc as { user_id?: string | null } | null)?.user_id ?? null
   }
-  const { mayAttestClosing } = await import("@/lib/commission/closing-verification")
+  const { mayAttestClosing, closingStaffReach } = await import("@/lib/commission/closing-verification")
   if (!mayAttestClosing(s.actor, { agentIds: [t.agent_id, t.buyer_agent_id, t.seller_agent_id], coordinatorUserId })) return { ok: false, error: "Only the deal's agent, its TC or your compliance team can see this closing review." }
+  // WAVE 159 (159A1, the closing-question root): the roster says who may be asked, the deal desk which deals — a team lead does
+  // not read another team's closing review, nor an office broker another office's.
+  const reach = await closingStaffReach(s.actor, transactionId, { agentIds: [t.agent_id, t.buyer_agent_id, t.seller_agent_id], coordinatorUserId })
+  if (!reach.ok) return { ok: false, error: "This deal is outside your team or office (or your access could not be confirmed just now), so its closing review stays closed." }
   return { ok: true, actor: s.actor, svc }
 }
 

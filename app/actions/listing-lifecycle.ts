@@ -91,12 +91,20 @@ export async function advanceListingStage(
     // Verify listing scope
     const { data: listing, error: listingErr } = await svc
       .from("listings")
-      .select("id, brokerage_id, lifecycle_stage, status, updated_at")
+      .select("id, brokerage_id, agent_id, lifecycle_stage, status, updated_at")
       .eq("id", listingId)
       .eq("brokerage_id", overrideCtx.brokerageId)
       .maybeSingle()
     if (listingErr) throw new Error(`Could not read the listing: ${listingErr.message}`)
     if (!listing) throw new Error("Listing not found in your brokerage")
+    // Wave 159 lane A2: the override ROLE is not REACH. A broker overrides only listings of the offices they oversee, a team
+    // lead only their team's (lib/auth/agent-work-oversight.ts, the one rule; an unassigned listing is tenant-wide work only).
+    // Asked BEFORE any write; the refusal is English and is returned, never thrown as a code.
+    {
+      const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+      const reach = await assertOverseesAgentWork(svc, { userId: overrideCtx.userId, brokerageId: overrideCtx.brokerageId, userType: overrideCtx.userType }, { agentId: (listing as { agent_id?: string | null }).agent_id ?? null }, "listing")
+      if (!reach.ok) return { success: false, error: reach.error }
+    }
 
     // C23 (wave 148, lane 148I — owner ruling 13: "never bypassing compliance, signatures, tenant authority or transaction
     // gates"). This override could force MLS_ACTIVE (live on the MLS) past the activation gate, LISTING_AGREEMENT_SIGNED

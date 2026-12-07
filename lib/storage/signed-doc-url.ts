@@ -393,13 +393,13 @@ export const DOCUMENT_DOOR_KINDS = [
   { kind: "brokerage_form", table: "brokerage_forms", column: "document_url", select: "id, brokerage_id, uploaded_by:created_by" },
   { kind: "cda_template", table: "brokerage_cda_templates", column: "pdf_url", select: "id, brokerage_id, uploaded_by" },
   /** The brokerage's books: the agent's own expense, or the finance readers (rules.financeReaderUserTypes) — never the whole roster. */
-  { kind: "expense_receipt", table: "business_expenses", column: "receipt_url", select: "id, brokerage_id, agent_id" },
+  { kind: "expense_receipt", table: "business_expenses", column: "receipt_url", select: "id, brokerage_id, agent_id, team_id, location_id" },
 ] as const
 
 /**
  * Objects that have NO row (lib/kernel/board-packet.ts writes the monthly board packet and only notifies about it). The
- * tenant is the path's second segment; the rule is the tenant admin roster (the packet is the brokerage's financials, and
- * its notification goes to the brokerage's admins).
+ * tenant is the path's second segment; the rule is the tenant admin roster whose reach is the WHOLE tenant (rules.booksReach —
+ * the packet is every office's financials, and since wave 159 its notification goes only to those seats).
  */
 const DOCUMENT_DOOR_PATH_KINDS = [
   { kind: "board_packet", bucket: "documents", prefix: "board-packets/" },
@@ -414,6 +414,8 @@ type DocumentDoorRow = {
   uploaded_by?: string | null
   client_visible?: boolean | null
   agent_id?: string | null
+  team_id?: string | null
+  location_id?: string | null
   doc_type?: string | null
   metadata?: unknown
 }
@@ -431,6 +433,15 @@ export type DocumentDoorRules = {
   financeReaderUserTypes: ReadonlySet<string>
   /** lib/kernel/deal-document-visibility.ts isClientVisibleDealDocument — passed in, never restated. */
   clientVisibleDealDocument: (doc: { client_visible?: boolean | null; uploaded_by?: string | null; doc_type?: string | null }, viewerUserId: string | null) => boolean
+  /**
+   * WAVE 159 (lane 159A1 — reach audit §7.2, report Q33 "owners tenant wide, brokers per location"): THE BOOKS' REACH, lane
+   * 159A0's rule (lib/auth/agent-work-oversight.ts), supplied by the door's builder. `{ wholeTenant: true }` — does this seat's
+   * reach cover the WHOLE tenant (the monthly board packet is every office's money)? Otherwise — is this expense's owner (its
+   * agent, else its team, else its office; none = the whole company's books) inside the seat's reach? The user-type sets above
+   * say WHO may read books at all; this says WHOSE. Absent (a fixture door built before the rule), the user-type sets answer
+   * alone, as they did.
+   */
+  booksReach?: (owner: { wholeTenant: true } | { agentId: string | null; teamId: string | null; locationId: string | null }) => Promise<{ ok: true; allowed: boolean } | { ok: false; error: string }>
 }
 
 type Q = SupabaseClient<any, any, any>
@@ -481,7 +492,10 @@ async function locateDocumentRows(q: Q, ref: DocumentRef, actor: DocumentDoorAct
 async function mayOpenDocumentRow(q: Q, row: DocumentDoorRow, actor: DocumentDoorActor, rules: DocumentDoorRules): Promise<{ ok: true; allowed: boolean } | { ok: false; error: string }> {
   if (!row.brokerage_id || row.brokerage_id !== actor.brokerageId) return { ok: true, allowed: false }
   const ut = String(actor.userType ?? "").toLowerCase()
-  if (row.kind === "board_packet") return { ok: true, allowed: rules.tenantAdminUserTypes.has(ut) }
+  if (row.kind === "board_packet") {
+    if (!rules.tenantAdminUserTypes.has(ut)) return { ok: true, allowed: false }
+    return rules.booksReach ? rules.booksReach({ wholeTenant: true }) : { ok: true, allowed: true }
+  }
 
   if (ut === "contact") {
     const { data: mine, error: mineErr } = await q.from("contacts").select("id").eq("contact_user_id", actor.userId).eq("brokerage_id", actor.brokerageId).limit(50)
@@ -531,7 +545,12 @@ async function mayOpenDocumentRow(q: Q, row: DocumentDoorRow, actor: DocumentDoo
     return { ok: true, allowed: deal.read }
   }
   if (row.uploaded_by && row.uploaded_by === actor.userId) return { ok: true, allowed: true }
-  if (row.kind === "expense_receipt" ? rules.financeReaderUserTypes.has(ut) : rules.tenantAdminUserTypes.has(ut)) return { ok: true, allowed: true }
+  if (row.kind === "expense_receipt" && rules.financeReaderUserTypes.has(ut)) {
+    // A books reader opens the receipts inside their reach (booksReach); one outside it still opens their OWN expense below.
+    if (!rules.booksReach) return { ok: true, allowed: true }
+    const reach = await rules.booksReach({ agentId: row.agent_id ?? null, teamId: row.team_id ?? null, locationId: row.location_id ?? null })
+    if (!reach.ok || reach.allowed) return reach
+  } else if (row.kind !== "expense_receipt" && rules.tenantAdminUserTypes.has(ut)) return { ok: true, allowed: true }
   const { data: me, error: meErr } = await q.from("agents").select("id").eq("user_id", actor.userId).eq("brokerage_id", actor.brokerageId).maybeSingle()
   if (meErr) return { ok: false, error: `the agent seat could not be read: ${meErr.message}` }
   const myAgentId = (me as { id?: string } | null)?.id ?? null

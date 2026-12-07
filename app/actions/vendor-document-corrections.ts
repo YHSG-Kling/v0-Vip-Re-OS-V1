@@ -148,8 +148,11 @@ export async function recordOffPlatformIssuerDocumentAction(input: {
     if (tcErr) return { success: false, error: "The deal team couldn't be read just now, so nothing was filed. Try again shortly." }
     coordinatorUserId = (tc as { user_id?: string | null } | null)?.user_id ?? null
   }
-  const { mayAttestClosing } = await import("@/lib/commission/closing-verification")
+  const { mayAttestClosing, closingStaffReach } = await import("@/lib/commission/closing-verification")
   if (!mayAttestClosing(s.actor, { agentIds: [t.agent_id, t.buyer_agent_id, t.seller_agent_id], coordinatorUserId })) return { success: false, error: "Only the deal's agent, its TC or your compliance team can file a vendor's document for this deal." }
+  // WAVE 159 (159A1, the closing-question root): the roster is not a reach — the deal desk decides which deals, before any storage.
+  const reach = await closingStaffReach(s.actor, input.transactionId, { agentIds: [t.agent_id, t.buyer_agent_id, t.seller_agent_id], coordinatorUserId })
+  if (!reach.ok) return { success: false, error: "This deal is outside your team or office (or your access could not be confirmed just now), so nothing was filed." }
 
   const stored = await storeCorrectionFile(B, input.transactionId, input.fileName, input.contentType, input.fileData)
   if (!stored.ok) return { success: false, error: stored.error }

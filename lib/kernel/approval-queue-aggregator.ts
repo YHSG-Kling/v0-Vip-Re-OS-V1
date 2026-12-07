@@ -378,6 +378,10 @@ function parseReviewNotes(raw: unknown): NonNullable<UnifiedApprovalItem["review
 export async function aggregatePendingApprovals(
   brokerageId: string,
   agentScopeId: string | null,
+  /** WAVE 159 (lane 159A0b, §7.1 item 7): the SESSION viewer's list scope (resolveAgentWorkListScope). Given, the queue holds
+   *  only the items whose owner the viewer reaches — the list form of the rule cascade() asks per item — and a refused source
+   *  read throws (fail closed) instead of reading as "nothing pending". Absent = a system caller (the SLA sweep). */
+  opts?: { listScope?: import("@/lib/auth/agent-work-oversight").AgentWorkListScope },
 ): Promise<UnifiedApprovalItem[]> {
   const svc = createServiceClient()
 
@@ -759,6 +763,40 @@ export async function aggregatePendingApprovals(
     })
   }
 
+  // WAVE 159 (lane 159A0b, §7.1 item 7): the viewer's list scope. Owners by id class — agents.id for newsletter / email /
+  // podcast / video render / offer / legacy item, users.id for video snippet / blog / property alert, and an ad creative's
+  // campaign agent (ad_campaigns.agent_user_id). An item with no owner is listed only to a tenant-wide seat.
+  if (opts?.listScope) {
+    const scope = opts.listScope
+    const refused = [newsletters, emails, adCreatives, videoSnippets, blogs, podcasts, videoProjects, pendingOffers, voiceAlerts, legacy].find((r) => r.error)
+    if (refused) throw new Error(`approval queue read refused: ${refused.error?.message ?? "unknown"}`)
+    if (scope.brokerageId !== brokerageId) return []
+    if (scope.kind !== "tenant") {
+      const { agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+      const campaignOf = new Map<string, string | null>()
+      for (const row of (adCreatives.data ?? []) as Array<Record<string, unknown>>) campaignOf.set(String(row.id), (row.ad_campaign_id as string | null) ?? null)
+      const campaignIds = [...new Set([...campaignOf.values()].filter((x): x is string => !!x))]
+      const campaignOwner = new Map<string, string | null>()
+      if (campaignIds.length) {
+        const { data, error } = await svc.from("ad_campaigns").select("id, agent_user_id").eq("brokerage_id", brokerageId).in("id", campaignIds)
+        if (error) throw new Error(`approval queue read refused: ${error.message}`)
+        for (const c of (data ?? []) as Array<{ id: string; agent_user_id: string | null }>) campaignOwner.set(c.id, c.agent_user_id ?? null)
+      }
+      const USER_KEYED = new Set(["video_snippet", "blog", "property_alert"])
+      const scoped = items.filter((it) => {
+        const raw = it.id.includes(":") ? it.id.slice(it.id.indexOf(":") + 1) : it.id
+        if (it.type === "ad_creative") {
+          const cid = campaignOf.get(raw) ?? null
+          const u = cid ? campaignOwner.get(cid) ?? null : null
+          return !!u && agentWorkInListScope(scope, { userId: u })
+        }
+        if (!it.agent_id) return false
+        return USER_KEYED.has(it.type) ? agentWorkInListScope(scope, { userId: it.agent_id }) : agentWorkInListScope(scope, { agentId: it.agent_id })
+      })
+      return scoped.sort((a, b) => (a.created_at < b.created_at ? 1 : -1))
+    }
+  }
+
   // Sort newest first across all sources
   return items.sort((a, b) => (a.created_at < b.created_at ? 1 : -1))
 }
@@ -774,6 +812,62 @@ interface CascadeContext {
   agentScopeId: string | null
   reviewerUserId: string
   notes?: string
+  /**
+   * WAVE 159 (lane 159A0b, §7.1 item 7 + candidate row marketingCascade). The SESSION seat of a human door. The four
+   * /api/approvals routes narrowed only an `agent` seat (agentScopeId); EVERY other seat, a contact and a vendor included, was
+   * unscoped and approved or rejected any item of the tenant, and an office broker any office's item. Given, the item's OWNER
+   * is read inside the tenant and the ONE reach rule (lib/auth/agent-work-oversight.ts assertOverseesAgentWork) decides,
+   * BEFORE any write, release, send or delete. Absent = a system caller (a canary, a cron) that already holds the authority.
+   */
+  viewer?: { userId: string; userType: string | null | undefined }
+}
+
+/** Whose item each prefix names — the owner column and its id class (agents.id vs users.id; CLAUDE.md §3). */
+const APPROVAL_OWNER_BY_PREFIX: Record<string, { table: string; col: string; form: "agent" | "user" }> = {
+  nl: { table: "newsletter_campaigns", col: "agent_id", form: "agent" },
+  em: { table: "email_campaigns", col: "agent_id", form: "agent" },
+  vsn: { table: "video_snippets", col: "created_by", form: "user" },
+  bp: { table: "blog_posts", col: "agent_user_id", form: "user" },
+  pc: { table: "podcast_episodes", col: "agent_id", form: "agent" },
+  vp: { table: "ai_video_projects", col: "agent_id", form: "agent" },
+  of: { table: "offers", col: "agent_id", form: "agent" },
+  pa: { table: "property_alerts", col: "agent_user_id", form: "user" },
+  "": { table: "approval_items", col: "agent_id", form: "agent" },
+}
+
+/**
+ * May the SESSION viewer decide this queue item? The item is read inside the tenant (not found = refused; a refused read
+ * refuses), its owner crossed to the reach rule in its own id class. An ad creative's owner is its campaign's agent
+ * (ad_campaigns.agent_user_id). An item with no owner is decided only by a tenant-wide seat. FAILS CLOSED.
+ */
+async function viewerMayDecide(
+  svc: ReturnType<typeof createServiceClient>, prefix: string, targetId: string, ctx: CascadeContext,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!ctx.viewer) return { ok: true }
+  if (!ctx.brokerageId || !ctx.viewer.userId) return { ok: false, error: "Forbidden" }
+  let owner: string | { agentId: string | null } | null = null
+  if (prefix === "acv") {
+    const { data: v, error: vErr } = await svc.from("ad_creative_variations").select("ad_campaign_id").eq("id", targetId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+    if (vErr) return { ok: false, error: "The item could not be read — nothing was decided" }
+    if (!v) return { ok: false, error: "Not found" }
+    const campaignId = (v as { ad_campaign_id: string | null }).ad_campaign_id
+    if (campaignId) {
+      const { data: c, error: cErr } = await svc.from("ad_campaigns").select("agent_user_id").eq("id", campaignId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+      if (cErr) return { ok: false, error: "The item could not be read — nothing was decided" }
+      owner = ((c as { agent_user_id: string | null } | null)?.agent_user_id) ?? null
+    }
+  } else {
+    const spec = APPROVAL_OWNER_BY_PREFIX[prefix]
+    if (!spec) return { ok: false, error: `Unknown approval id prefix: ${prefix}` }
+    const { data, error } = await svc.from(spec.table).select(spec.col).eq("id", targetId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+    if (error) return { ok: false, error: "The item could not be read — nothing was decided" }
+    if (!data) return { ok: false, error: "Not found" }
+    const v = ((data as unknown as Record<string, unknown>)[spec.col] as string | null) ?? null
+    owner = spec.form === "agent" ? { agentId: v } : v
+  }
+  const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+  const r = await assertOverseesAgentWork(svc, { userId: ctx.viewer.userId, brokerageId: ctx.brokerageId, userType: ctx.viewer.userType }, owner, "approval item")
+  return r.ok ? { ok: true } : { ok: false, error: r.error }
 }
 
 /** Route an approve action to the right source table based on the prefixed id. */
@@ -803,6 +897,9 @@ async function cascade(
   const targetId = colonIdx > 0 ? prefixedId.slice(colonIdx + 1) : prefixedId
 
   if (!targetId) return { success: false, error: "Invalid id" }
+  // WAVE 159 (lane 159A0b): the viewer's reach over the item's owner, BEFORE any write, release, send or delete below.
+  const may = await viewerMayDecide(svc, prefix, targetId, ctx)
+  if (!may.ok) return { success: false, error: may.error }
 
   // Helper for per-content-table updates with brokerage scoping
   async function updateApprovalStatus(table: string, type: ApprovalSource, hasUpdatedAt = true) {
@@ -829,11 +926,14 @@ async function cascade(
     scopeKey: "agent_id" | null,
   ): Promise<{ ok: true } | { ok: false; error: string }> {
     const table = MARKETING_TABLE_BY_KIND[kind]
-    const { data: row } = await svc
+    const { data: row, error: rowErr } = await svc
       .from(table)
       .select(scopeKey ? `id, brokerage_id, ${scopeKey}` : "id, brokerage_id")
       .eq("id", targetId)
+      .eq("brokerage_id", ctx.brokerageId)
       .maybeSingle()
+    // WAVE 159 (lane 159A0b): read inside the tenant, and a refused read refuses (it read as "Not found" by luck before).
+    if (rowErr) return { ok: false, error: "The item could not be read — nothing was decided" }
     if (!row) return { ok: false, error: "Not found" }
     const r = row as unknown as Record<string, unknown>
     if (r.brokerage_id !== ctx.brokerageId) return { ok: false, error: "Forbidden" }
@@ -1023,11 +1123,13 @@ async function loadInboundOfferForDecision(
   | { ok: true; offer: { id: string; agent_id: string | null } }
   | { ok: false; error: string }
 > {
-  const { data: offer } = await svc
+  const { data: offer, error: offerErr } = await svc
     .from("offers")
     .select("id, brokerage_id, agent_id, status, listing_id, offer_type")
     .eq("id", targetId)
+    .eq("brokerage_id", ctx.brokerageId)
     .maybeSingle()
+  if (offerErr) return { ok: false, error: "The offer could not be read — nothing was decided" }
   if (!offer) return { ok: false, error: "Not found" }
   if (offer.brokerage_id !== ctx.brokerageId) return { ok: false, error: "Forbidden" }
   if (ctx.agentScopeId && offer.agent_id && offer.agent_id !== ctx.agentScopeId) {
@@ -1072,6 +1174,9 @@ export async function cascadeCounterOffer(
   if (!Number.isFinite(terms.counterPrice) || terms.counterPrice <= 0) {
     return { success: false, error: "Counter price must be a positive number" }
   }
+  // WAVE 159 (lane 159A0b): the viewer's reach over the offer's agent, BEFORE the counter is issued.
+  const may = await viewerMayDecide(svc, prefix, targetId, ctx)
+  if (!may.ok) return { success: false, error: may.error }
 
   const guard = await loadInboundOfferForDecision(svc, targetId, ctx)
   if (!guard.ok) return { success: false, error: guard.error }

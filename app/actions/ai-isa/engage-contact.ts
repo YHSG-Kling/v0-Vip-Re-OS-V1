@@ -1170,6 +1170,16 @@ export async function toggleContactAIISA(params: {
   const supabase = createServiceClient()
   const { contactId, enabled } = params
 
+  // WAVE 159 (lane 159A3, §7.2 toggleContactAIISA): the tenant predicate below was the ONLY boundary, so any seat of the
+  // tenant — a plain agent included — could pause or re-arm automated outreach on ANOTHER agent's client, or on a team or
+  // office it does not oversee. The one contact gate (lib/auth/contact-access.ts assertCanActOnContact, WRITE intent: the
+  // contact's own agent, its team lead, an office admin in scope, the tenant's coordinators and compliance reviewer;
+  // read_only impersonation refused) now runs BEFORE the write. Its refusal is returned verbatim; nothing is written.
+  const { assertCanActOnContact } = await import('@/lib/auth/contact-access')
+  const gate = await assertCanActOnContact(contactId, { intent: 'write' })
+  if (!gate.ok) return { success: false, error: gate.error }
+  if (gate.contact.brokerage_id !== brokerageId) return { success: false, error: 'Contact not found in your brokerage' }
+
   // .select('id') so a no-op update is distinguishable from a successful one:
   // without it, targeting a contact in ANOTHER brokerage matches zero rows and
   // still returns error === null, which would report success for a write that

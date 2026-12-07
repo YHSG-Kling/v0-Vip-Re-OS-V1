@@ -225,6 +225,36 @@ export async function createOpenHouse(params: {
 }
 
 /**
+ * WAVE 159 (lane 159A3 — audit rows approveEventMarketing, setEventReplay, setEventHandout, getOpenHouses,
+ * getOpenHouseAttendees, getOpenHouseFeedback, cancelOpenHouse). Every door below asked the caller's TITLE: an inline
+ * `broker || admin` list (so an office broker cancelled, re-linked and mailed other offices' events, while a broker_owner was
+ * pinned to their own), or "anyone who is not typed agent" (so a TC, an ISA, a vendor or a client seat in the tenant read every
+ * event's private notes and every attendee's name, email and phone). Now ONE question, the reach rule
+ * (lib/auth/agent-work-oversight.ts): the event's agent is the caller, on the team they lead, in an office they oversee, or the
+ * caller is tenant-wide. The event is read inside the SESSION tenant first; a refused read refuses (fail closed). A write is
+ * refused to the compliance officer, whose oversight is read-only (Q33). Not exported — every export of a "use server" file is
+ * a public endpoint. (Placed below createOpenHouse, and imported lazily, so the survivor line other files cite stays put.)
+ */
+async function eventInReach(
+  service: ReturnType<typeof createServiceClient>,
+  ctx: { userId?: string | null; brokerageId?: string | null; userType?: string | null },
+  eventId: string,
+  mode: "read" | "write",
+): Promise<{ ok: true; event: { id: string; agent_id: string | null; brokerage_id: string | null } } | { ok: false; error: string }> {
+  if (!ctx.userId || !ctx.brokerageId) return { ok: false, error: "Not authenticated" }
+  const { data: ev, error } = await service.from("open_house_events").select("id, agent_id, brokerage_id").eq("id", eventId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+  if (error) return { ok: false, error: "The event could not be read right now." }
+  if (!ev) return { ok: false, error: "Event not found" }
+  if (mode === "write" && String(ctx.userType ?? "") === "compliance_officer") {
+    return { ok: false, error: "Compliance oversight is read-only — the event's agent or their broker can change it." }
+  }
+  const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+  const reach = await assertOverseesAgentWork(service as never, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType ?? null }, { agentId: (ev as { agent_id: string | null }).agent_id ?? null }, "event")
+  if (!reach.ok) return { ok: false, error: reach.error }
+  return { ok: true, event: ev as { id: string; agent_id: string | null; brokerage_id: string | null } }
+}
+
+/**
  * Host one event on Zoom: routeCapability("virtual_event_hosting") (a Zoom in a failing cool-down is routed around — the event
  * stays, honestly without a Zoom link), then the REAL meeting with registration on the tenant's own account, ledgered once per
  * event. Never exported: a "use server" export is a public endpoint, and this is a step of createOpenHouse.
@@ -298,6 +328,11 @@ export async function approveEventMarketing(eventId: string, edits?: Record<stri
     const decision = await approverFor({ brokerageId: ctx.brokerageId, assetKind: "publication", scope: { agentId: ev.agent_id ?? null }, client: service })
     if (!decision.ok) return { success: false, error: decision.reason }
     if (!decision.permittedUserIds.includes(ctx.userId)) return { success: false, error: `You are not an approver of this event's page: ${decision.reason}` }
+    // approverFor names the brokerage roster as oversight approvers of EVERY agent's asset — every office's broker. The reach
+    // rule narrows that to the brokers over THIS agent's office (the owner and their team lead pass it on their own arms).
+    const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+    const reach = await assertOverseesAgentWork(service as never, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType ?? null }, { agentId: ev.agent_id ?? null }, "event")
+    if (!reach.ok) return { success: false, error: reach.error }
     const assets = (ev.marketing_assets ?? {}) as Record<string, any>
     const { PUBLISHED_COPY_FIELDS, scanEventCopy } = await import("@/lib/open-house/event-marketing")
     const base = (assets.draft ?? {}) as Record<string, unknown>
@@ -352,14 +387,12 @@ export async function setEventReplay(eventId: string, replayUrl: string): Promis
     try { const u = new URL(String(replayUrl ?? "")); if (u.protocol === "https:") url = u.toString() } catch { url = null }
     if (!url) return { success: false, error: "The recording needs an https link" }
     const service = createServiceClient()
-    // The cancelOpenHouse scope: a broker / admin may act on any of the brokerage's events; an agent only on their own.
-    // No `superadmin` user_type here: platform staff live in platform_role (CLAUDE.md §4; the one discriminator is
-    // lib/platform/platform-staff-roster.ts isPlatformSuperadminIdentity) and act on a tenant's event through impersonation.
-    const isBrokerOrAdmin = ctx.userType === "broker" || ctx.userType === "admin"
-    if (!isBrokerOrAdmin && !ctx.agentId) return { success: false, error: "Unauthorized" }
-    let q = service.from("open_house_events").update({ replay_url: url }).eq("id", eventId).eq("brokerage_id", ctx.brokerageId)
-    if (!isBrokerOrAdmin) q = q.eq("agent_id", ctx.agentId as string)
-    const { data: upd, error } = await q.select("id")
+    // The event's agent must be within the caller's reach (eventInReach above — the one rule, replacing the inline
+    // `broker || admin` list). No `superadmin` user_type here: platform staff live in platform_role (CLAUDE.md §4) and act on a
+    // tenant's event through impersonation.
+    const gate = await eventInReach(service, ctx, eventId, "write")
+    if (!gate.ok) return { success: false, error: gate.error }
+    const { data: upd, error } = await service.from("open_house_events").update({ replay_url: url }).eq("id", eventId).eq("brokerage_id", ctx.brokerageId).select("id")
     if (error) return { success: false, error: error.message }
     if (!Array.isArray(upd) || upd.length !== 1) return { success: false, error: "Event not found" }
     const { deliverEventReplay } = await import("@/lib/open-house/event-attendance")
@@ -383,11 +416,9 @@ export async function setEventHandout(eventId: string, handoutUrl: string): Prom
     try { const u = new URL(String(handoutUrl ?? "")); if (u.protocol === "https:") url = u.toString() } catch { url = null }
     if (!url) return { success: false, error: "The handout needs an https link" }
     const service = createServiceClient()
-    const isBrokerOrAdmin = ctx.userType === "broker" || ctx.userType === "admin"
-    if (!isBrokerOrAdmin && !ctx.agentId) return { success: false, error: "Unauthorized" }
-    let q = service.from("open_house_events").update({ handout_url: url }).eq("id", eventId).eq("brokerage_id", ctx.brokerageId)
-    if (!isBrokerOrAdmin) q = q.eq("agent_id", ctx.agentId as string)
-    const { data: upd, error } = await q.select("id")
+    const gate = await eventInReach(service, ctx, eventId, "write")
+    if (!gate.ok) return { success: false, error: gate.error }
+    const { data: upd, error } = await service.from("open_house_events").update({ handout_url: url }).eq("id", eventId).eq("brokerage_id", ctx.brokerageId).select("id")
     if (error) return { success: false, error: `The handout link was not stored: ${error.message}` }
     if (!Array.isArray(upd) || upd.length !== 1) return { success: false, error: "Event not found" }
     const { deliverEventHandout } = await import("@/lib/open-house/event-attendance")
@@ -495,16 +526,15 @@ export async function getOpenHouses(): Promise<{
       .order("event_date", { ascending: true })
       .order("start_time", { ascending: true })
 
-    if (ctx.userType === "agent" && !ctx.agentId) {
-      return { success: false, error: "Agent identity required" }
-    } else if (ctx.userType === "agent" && ctx.agentId) {
-      query = query.eq("agent_id", ctx.agentId)
-    } else if (ctx.brokerageId) {
-      query = query.eq("brokerage_id", ctx.brokerageId)
-    } else {
-      // Non-agent with no brokerageId — deny rather than expose all events (service client has no RLS)
-      return { success: false, error: "Brokerage context required" }
-    }
+    // WAVE 159 (lane 159A3): the list is the caller's REACH (resolveAgentWorkListScope — own events, the teams they lead, the
+    // offices they oversee, or the tenant), applied on the event's agent. It was "an agent sees their own; ANY other seat sees the
+    // whole tenant" — a TC, an ISA, a vendor or a client seat read every agent's events and private notes. A seat that oversees
+    // no agent's work gets an impossible filter (no rows), never "no filter"; an unreadable scope refuses.
+    if (!ctx.brokerageId || !ctx.userId) return { success: false, error: "Brokerage context required" }
+    const { resolveAgentWorkListScope, applyAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+    const listScope = await resolveAgentWorkListScope(service as never, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType ?? null })
+    if (!listScope.ok) return { success: false, error: listScope.error }
+    query = applyAgentWorkListScope(query, listScope.scope, { agent: "agent_id" })
 
     const { data: events, error } = await query
 
@@ -518,17 +548,19 @@ export async function getOpenHouses(): Promise<{
 
     // Fetch attendee counts
     const eventIds = eventList.map((e) => e.id)
-    const { data: attendees } = await service
+    const { data: attendees, error: attendeesErr } = await service
       .from("open_house_attendees")
       .select("event_id")
       .in("event_id", eventIds)
 
     // Fetch avg feedback per event from attendees (feedback_rating column)
-    const { data: feedbackRows } = await service
+    const { data: feedbackRows, error: feedbackErr } = await service
       .from("open_house_attendees")
       .select("event_id, feedback_rating")
       .in("event_id", eventIds)
       .not("feedback_rating", "is", null)
+    // A refused count read would render as "0 attendees" — say it instead.
+    if (attendeesErr || feedbackErr) return { success: false, error: "Attendance for these events could not be read right now." }
 
     // Build lookup maps
     const attendeeCountMap: Record<string, number> = {}
@@ -586,22 +618,10 @@ export async function getOpenHouseAttendees(openHouseId: string): Promise<{
 
     const service = createServiceClient()
 
-    // Verify the event belongs to the caller's brokerage
-    const { data: eventCheck } = await service
-      .from("open_house_events")
-      .select("brokerage_id, agent_id")
-      .eq("id", openHouseId)
-      .maybeSingle()
-
-    if (!eventCheck) return { success: false, error: "Event not found" }
-    if (!ctx.brokerageId || eventCheck.brokerage_id !== ctx.brokerageId) {
-      return { success: false, error: "Unauthorized" }
-    }
-    if (ctx.userType === "agent") {
-      if (!ctx.agentId || eventCheck.agent_id !== ctx.agentId) {
-        return { success: false, error: "Unauthorized" }
-      }
-    }
+    // The event, in the session tenant, whose agent is within the caller's reach (eventInReach — the one rule; it was "anyone
+    // not typed agent", which handed attendee names, emails and phones to every TC, ISA, vendor and client seat of the tenant).
+    const gate = await eventInReach(service, ctx, openHouseId, "read")
+    if (!gate.ok) return { success: false, error: gate.error }
 
     const { data, error } = await service
       .from("open_house_attendees")
@@ -635,23 +655,9 @@ export async function getOpenHouseFeedback(openHouseId: string): Promise<{
 
     const service = createServiceClient()
 
-    // Verify the event belongs to the caller's brokerage
-    const { data: eventCheck } = await service
-      .from("open_house_events")
-      .select("brokerage_id, agent_id")
-      .eq("id", openHouseId)
-      .maybeSingle()
-
-    if (!eventCheck) return { success: false, error: "Event not found" }
-    if (!ctx.brokerageId || eventCheck.brokerage_id !== ctx.brokerageId) {
-      return { success: false, error: "Unauthorized" }
-    }
-    if (ctx.userType === "agent" && !ctx.agentId) {
-      return { success: false, error: "Agent identity required" }
-    }
-    if (ctx.userType === "agent" && ctx.agentId && eventCheck.agent_id !== ctx.agentId) {
-      return { success: false, error: "Unauthorized" }
-    }
+    // The event, in the session tenant, whose agent is within the caller's reach (eventInReach — the one rule).
+    const gate = await eventInReach(service, ctx, openHouseId, "read")
+    if (!gate.ok) return { success: false, error: gate.error }
 
     // Try open_house_feedback table first (may exist), else fall back to
     // feedback_rating/feedback_comments columns on open_house_attendees
@@ -666,10 +672,12 @@ export async function getOpenHouseFeedback(openHouseId: string): Promise<{
       const attendeeIds = fbRows.map((f) => f.attendee_id).filter(Boolean)
       let attendeeMap: Record<string, { name: string | null; email: string | null }> = {}
       if (attendeeIds.length > 0) {
-        const { data: attendeeRows } = await service
+        const { data: attendeeRows, error: attendeeErr } = await service
           .from("open_house_attendees")
           .select("id, name, email")
           .in("id", attendeeIds)
+          .eq("event_id", openHouseId)
+        if (attendeeErr) return { success: false, error: "The attendees behind this feedback could not be read right now." }
         for (const a of attendeeRows ?? []) {
           attendeeMap[a.id] = { name: a.name, email: a.email }
         }
@@ -927,15 +935,15 @@ export async function cancelOpenHouse(
 
     const service = createServiceClient()
 
-    // Scope update to the user's brokerage; non-broker agents are further
-    // scoped to only their own events so they cannot cancel others' events.
-    const isBrokerOrAdmin = ctx.userType === "broker" || ctx.userType === "admin" || ctx.userType === "superadmin"
-    if (!isBrokerOrAdmin && !ctx.agentId) return { success: false, error: "Unauthorized" }
+    // The event's agent must be within the caller's reach (eventInReach — the one rule). It replaced an inline
+    // `broker || admin || superadmin` list: 'superadmin' is no live user_type (CLAUDE.md §4), an office broker cancelled other
+    // offices' events, and a broker_owner was pinned to their own.
+    const gate = await eventInReach(service, ctx, openHouseId, "write")
+    if (!gate.ok) return { success: false, error: gate.error }
 
-    // The event as it stands, through the SAME scope the write uses — its status is the C23 `from`, its updated_at the
-    // ledger's row version (the same click twice replays; a later cancel of a re-scheduled event is a new action).
-    let read = service.from("open_house_events").select("id, status, updated_at").eq("id", openHouseId).eq("brokerage_id", brokerageId)
-    if (!isBrokerOrAdmin) read = read.eq("agent_id", ctx.agentId as string)
+    // The event as it stands — its status is the C23 `from`, its updated_at the ledger's row version (the same click twice
+    // replays; a later cancel of a re-scheduled event is a new action).
+    const read = service.from("open_house_events").select("id, status, updated_at").eq("id", openHouseId).eq("brokerage_id", brokerageId)
     const { data: current, error: readErr } = await read.maybeSingle()
     if (readErr) return { success: false, error: readErr.message }
     if (!current) return { success: false, error: "Event not found or not cancellable" }
@@ -947,12 +955,11 @@ export async function cancelOpenHouse(
         brokerageId, subject: { type: "open_house_event", id: openHouseId }, rowVersion: (current as { updated_at?: string | null }).updated_at ?? null,
         systemSource: "open-house", action: "open_house.event.cancel",
         apply: async () => {
-          let query = service
+          const query = service
             .from("open_house_events")
             .update({ status: "cancelled", cancelled_at: new Date().toISOString(), cancellation_reason: (change?.reason ?? "").trim().slice(0, 500) })
             .eq("id", openHouseId)
             .eq("brokerage_id", brokerageId)
-          if (!isBrokerOrAdmin) query = query.eq("agent_id", ctx.agentId as string)
           const { data: updated, error } = await query.select("id")
           if (error) return { ok: false, error: error.message }
           if (!updated?.length) return { ok: false, error: "Event not found or not cancellable" }

@@ -68,6 +68,18 @@ export async function getPlatformMarketingConsent(): Promise<{ key: string; vers
   return platformMarketingConsentNow().catch(() => null)
 }
 
+// WAVE 159 (lane 159E1) — owner: "phone should be collected on all forms." The platform's two public hand-raise forms ask for
+// an OPTIONAL phone number. It is validated here (the browser's check is a convenience, never the rule) and written to the
+// prospect row's own `phone` column so the follow-up can call back about THIS request. It is never a marketing consent: the
+// only marketing box on these forms is the email one above, and the platform has no marketing call or text that could read it.
+async function platformProspectPhone(raw: unknown): Promise<{ ok: true; phone: string | null } | { ok: false; error: string }> {
+  const text = typeof raw === "string" ? raw.trim().slice(0, 40) : ""
+  if (!text) return { ok: true, phone: null }
+  const { phoneFieldProblem } = await import("@/lib/kernel/compliance/consent-component")
+  const problem = phoneFieldProblem(text)
+  return problem ? { ok: false, error: problem } : { ok: true, phone: text }
+}
+
 /** The details patch a ticked box records — re-rendered on the server; the browser's text is never stored. Unticked records nothing. */
 async function platformMarketingConsentPatch(input: { given?: boolean; version?: string } | null | undefined, surface: string): Promise<Record<string, unknown> | null> {
   if (!input || input.given !== true) return null
@@ -86,16 +98,19 @@ async function platformMarketingConsentPatch(input: { given?: boolean; version?:
 // hand-raise now MERGES onto a phone caller's row instead of never finding it.
 export async function capturePlatformProspectAction(input: {
   name?: string; email: string; company?: string; roleInterest?: string; source?: string; interestNote?: string
+  phone?: string
   marketingConsent?: { given?: boolean; version?: string } | null
 }): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
   const v = validateProspectInput(input)
   if (!v.ok) return { ok: false, error: v.error }
+  const phone = await platformProspectPhone(input.phone)
+  if (!phone.ok) return phone
   const door = await platformFunnelDoor("platform-prospect-capture")
   if (!door.ok) return door
   const svc = createServiceClient()
   const consentPatch = await platformMarketingConsentPatch(input.marketingConsent, "get_started").catch(() => null)
   const saved = await upsertPlatformProspect(svc, {
-    email: v.value.email, name: v.value.name, company: v.value.company,
+    email: v.value.email, name: v.value.name, company: v.value.company, phone: phone.phone,
     roleInterest: v.value.roleInterest, source: v.value.source, note: v.value.interestNote,
     ...(consentPatch ? { detailsPatch: consentPatch } : {}),
   })
@@ -114,8 +129,11 @@ export async function capturePlatformProspectAction(input: {
 // here → upsertPlatformProspect's detailsPatch (the SAME merge, one place).
 export async function requestPlatformDemoAction(input: {
   name?: string; email: string; company?: string; roleInterest?: string; preferredTimes?: string
+  phone?: string
   marketingConsent?: { given?: boolean; version?: string } | null
 }): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
+  const phone = await platformProspectPhone(input.phone)
+  if (!phone.ok) return phone
   const preferredTimes = (input.preferredTimes ?? "").trim().slice(0, 600) || null
   const v = validateProspectInput({
     name: input.name, email: input.email, company: input.company, roleInterest: input.roleInterest,
@@ -128,7 +146,7 @@ export async function requestPlatformDemoAction(input: {
   const svc = createServiceClient()
   const consentPatch = await platformMarketingConsentPatch(input.marketingConsent, "demo_request").catch(() => null)
   const saved = await upsertPlatformProspect(svc, {
-    email: v.value.email, name: v.value.name, company: v.value.company,
+    email: v.value.email, name: v.value.name, company: v.value.company, phone: phone.phone,
     roleInterest: v.value.roleInterest, source: v.value.source, note: v.value.interestNote,
     detailsPatch: { demo_request: { preferred_times: preferredTimes, requested_at: new Date().toISOString() }, ...(consentPatch ?? {}) },
   })

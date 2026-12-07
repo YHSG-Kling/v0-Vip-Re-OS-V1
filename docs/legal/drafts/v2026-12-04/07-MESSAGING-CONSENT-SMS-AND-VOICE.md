@@ -73,7 +73,7 @@ For each consent given: who (the contact, or no party for a recruit); which subs
 
 These are proposals for counsel. On approval, each is entered in the store under a new version label and approved through the store's own rule; nothing here is ever shown.
 
-4.1 **C15 voice line (`c15_form_consent`).** The live phone line names "automated technology or a prerecorded voice" and does not say "artificial voice" or that it can be AI-generated. Proposed change: name "an artificial or prerecorded voice, which can include an AI-generated voice", matching the draft marketing entry and FCC 24-17. Counsel also decides whether consents already collected under `c15:2026-11-01` cover AI-voice calls about the person's own request.
+4.1 **C15 voice line (`c15_form_consent`).** The live phone line names "automated technology or a prerecorded voice" and does not say "artificial voice" or that it can be AI-generated. Proposed change: name "an artificial or prerecorded voice, which can include an AI-generated voice", matching the draft marketing entry and FCC 24-17. Counsel also decides whether consents already collected under `c15:2026-11-01` cover AI-voice calls about the person's own request. The proposed line is held in the consent wording store as `c15_form_consent_next`, version `c15:2026-12-04.draft`; nothing shows it, and the live version is unchanged until an approval of that exact version and text is recorded.
 
 4.2 **Opt-out sentence in the marketing entries (`tcpa_express_written_consent`, `tcpa_express_written_consent_fl`).** Proposed addition: "Reply STOP, QUIT, END, REVOKE, OPT OUT, CANCEL or UNSUBSCRIBE to stop texts, or tell us any other way." If exclusive methods are later designated, the sentence must name them.
 

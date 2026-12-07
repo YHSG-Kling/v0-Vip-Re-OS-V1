@@ -135,10 +135,23 @@ export async function deliverCompletedReels(
     const { data: dup } = await svc.from("notifications").select("id")
       .eq("brokerage_id", ren.brokerage_id).ilike("body", `%${marker}%`).limit(1).maybeSingle()
     if (!dup) {
+      // WAVE 159 (lane 159A1, Q33): this sweep's only callers are the two money reels — the partners' meeting (the tenant's
+      // booked GCI and pipeline) and the board packet (the tenant's production and attributed GCI). It announced them to the first
+      // five finance-tier user types, office brokers of a multi-office tenant included; it announces them now only to people
+      // whose reach is the whole tenant (lane 159A0's list scope, kind "tenant") — the same audience the meeting and the packet
+      // themselves now have. A roster that cannot be read notifies nobody (the next sweep retries: the marker is not written).
       const { BROKERAGE_FINANCE_ADMIN_USER_TYPES } = await import("@/lib/auth/resolve-user-role")
-      const { data: admins } = await svc.from("users").select("id")
-        .eq("brokerage_id", ren.brokerage_id).in("user_type", [...BROKERAGE_FINANCE_ADMIN_USER_TYPES]).limit(5)
-      for (const u of ((admins ?? []) as any[])) {
+      const { resolveAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+      const { data: admins, error: adminsErr } = await svc.from("users").select("id, user_type")
+        .eq("brokerage_id", ren.brokerage_id).in("user_type", [...BROKERAGE_FINANCE_ADMIN_USER_TYPES]).limit(50)
+      if (adminsErr) console.error(`[reel-brand.ts] ${ren.id}: the leadership roster could not be read — nobody was notified`)
+      const readers: Array<{ id: string }> = []
+      for (const u of ((adminsErr ? [] : admins ?? []) as Array<{ id: string; user_type: string | null }>)) {
+        if (readers.length >= 5) break
+        const reach = await resolveAgentWorkListScope(svc, { userId: u.id, brokerageId: ren.brokerage_id, userType: u.user_type })
+        if (reach.ok && reach.scope.kind === "tenant") readers.push({ id: u.id })
+      }
+      for (const u of readers) {
         const { error: notifyError } = await svc.from("notifications").insert({
           user_id: u.id, brokerage_id: ren.brokerage_id, type: p.notificationType,
           title: p.title,

@@ -15,7 +15,7 @@
 
 import { useEffect, useRef, useState, useCallback, FormEvent } from "react"
 // C15 (wave 148, lane 148B): the ONE consent component (owner recommendation — the embed widget gets it too).
-import { ConsentBoxes, useConsentBoxes, type ConsentBoxesProps } from "@/app/components/forms/ConsentBoxes"
+import { AutomatedAssistantNotice, ConsentBoxes, useConsentBoxes, type ConsentBoxesProps } from "@/app/components/forms/ConsentBoxes"
 import { useChat } from "@ai-sdk/react"
 import { DefaultChatTransport } from "ai"
 import * as didSdk from "@d-id/client-sdk"
@@ -92,6 +92,9 @@ export function EmbedWidget(props: Props) {
   } = props
   const deployment: EmbedDeployment = props.deployment ?? "tenant"
   const embedConsent = useConsentBoxes("embed_widget", props.consentBrandName ?? label)
+  // WAVE 159 (159E1): every render of this agent — live face, backup face, either text fail-over — opens with the
+  // automated-assistant notice under its header (the header shows only the agent's chosen label).
+  const assistantNotice = <AutomatedAssistantNotice brandName={props.consentBrandName ?? label} className={AI_NOTICE_CLASS} />
   const isPlatform = deployment === "platform"
   // A pre-rendered sample clip the PLATFORM agent asked to play (the
   // [[CLIP:url]] token from show_product_demo — lib/platform/product-demo.ts).
@@ -516,6 +519,7 @@ export function EmbedWidget(props: Props) {
           <div className="font-semibold text-sm truncate">{label}</div>
           <button onClick={close} aria-label="Close" className="hover:opacity-80"><X className="h-4 w-4" /></button>
         </div>
+        {assistantNotice}
         <div className="px-3 py-2 bg-amber-50 border-b border-amber-200 text-xs text-amber-800">{bootError} — you can still chat with the assistant here.</div>
         <div className="p-3 overflow-y-auto"><ProspectChat brandName={label} /></div>
       </div>
@@ -546,6 +550,7 @@ export function EmbedWidget(props: Props) {
         brokerageSlug={failoverHandle.brokerageSlug}
         agentId={failoverHandle.agentId}
         label={label}
+        brandName={props.consentBrandName ?? label}
         colorBg={colorBg}
         colorFg={colorFg}
         notice={`${bootError} — you can still chat with us here.`}
@@ -568,6 +573,7 @@ export function EmbedWidget(props: Props) {
             <X className="h-4 w-4" />
           </button>
         </div>
+        {assistantNotice}
         <div className="flex-1 p-2 min-h-0">
           <SimliFaceSession
             sessionToken={simliSession.sessionToken}
@@ -635,6 +641,7 @@ export function EmbedWidget(props: Props) {
           <X className="h-4 w-4" />
         </button>
       </div>
+      {assistantNotice}
 
       {/* Video pane */}
       <div className="relative bg-black" style={{ height: 200 }}>
@@ -741,6 +748,9 @@ export function EmbedWidget(props: Props) {
 
 // ─── Lead-capture form ───────────────────────────────────────────────────
 
+/** The automated-assistant notice's strip under every header of this widget (wave 159, 159E1). */
+const AI_NOTICE_CLASS = "px-3 py-1.5 bg-gray-50 border-b border-gray-200 text-[11px] text-gray-700"
+
 const FIELD_META: Record<string, { label: string; type: string; placeholder: string }> = {
   first_name: { label: "Name", type: "text", placeholder: "Your name" },
   last_name:  { label: "Last name", type: "text", placeholder: "Last name" },
@@ -811,12 +821,14 @@ function EmbedTextFallback(props: {
   brokerageSlug: string
   agentId: string | null
   label: string
+  /** The brokerage / agent the automated-assistant notice names (wave 159, 159E1). */
+  brandName: string
   colorBg: string
   colorFg: string
   notice: string
   onClose: () => void
 }) {
-  const { brokerageSlug, agentId, label, colorBg, colorFg, notice, onClose } = props
+  const { brokerageSlug, agentId, label, brandName, colorBg, colorFg, notice, onClose } = props
   const [sessionToken, setSessionToken] = useState<string | null>(null)
   const [sessionError, setSessionError] = useState<string | null>(null)
   const [input, setInput] = useState("")
@@ -873,6 +885,7 @@ function EmbedTextFallback(props: {
           <X className="h-4 w-4" />
         </button>
       </div>
+      <AutomatedAssistantNotice brandName={brandName} className={AI_NOTICE_CLASS} />
       <div className="px-3 py-2 bg-amber-50 border-b border-amber-200 text-xs text-amber-800">{notice}</div>
       {sessionError && (
         <div className="px-3 py-2 bg-red-50 border-b border-red-200 text-xs text-red-700">{sessionError}</div>

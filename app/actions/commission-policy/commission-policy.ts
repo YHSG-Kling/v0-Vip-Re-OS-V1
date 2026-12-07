@@ -113,16 +113,25 @@ export async function listAgentConcessionsAction(transactionId: string): Promise
   if (!s.ok) return { success: false, error: s.error }
   const { createServiceClient } = await import("@/lib/supabase/service")
   const svc = createServiceClient()
-  const canDecide = isBrokerageFinanceAdmin({ user_type: s.actor.userType, is_tenant_principal: s.actor.isTenantPrincipal })
+  let canDecide = isBrokerageFinanceAdmin({ user_type: s.actor.userType, is_tenant_principal: s.actor.isTenantPrincipal })
+  const { data: tx, error: txErr } = await svc
+    .from("transactions")
+    .select("agent_id, buyer_agent_id, seller_agent_id")
+    .eq("id", transactionId)
+    .eq("brokerage_id", s.actor.brokerageId)
+    .maybeSingle()
+  if (txErr) return { success: false, error: `transaction_read_refused: ${txErr.message}` }
+  const t = (tx ?? {}) as { agent_id?: string | null; buyer_agent_id?: string | null; seller_agent_id?: string | null }
+  // WAVE 159 (lane 159A1, row 70 — report Q33 "owners tenant wide, brokers per location"): the finance roster saw — and was told it
+  // could decide — every deal's concessions. It now holds only on a deal whose primary agent is inside the seat's reach (the
+  // decide door's own rule, lib/agreements/agent-agreements.ts assertAgreementAgentReach); elsewhere the seat is judged as an
+  // agent on the deal, as below. A refused read never widens anything.
+  if (canDecide) {
+    const { assertAgreementAgentReach } = await import("@/lib/agreements/agent-agreements")
+    const reach = await assertAgreementAgentReach(svc as never, s.actor, t.agent_id ?? t.buyer_agent_id ?? t.seller_agent_id ?? null, "deal")
+    if (!reach.ok) canDecide = false
+  }
   if (!canDecide) {
-    const { data: tx, error } = await svc
-      .from("transactions")
-      .select("agent_id, buyer_agent_id, seller_agent_id")
-      .eq("id", transactionId)
-      .eq("brokerage_id", s.actor.brokerageId)
-      .maybeSingle()
-    if (error) return { success: false, error: `transaction_read_refused: ${error.message}` }
-    const t = (tx ?? {}) as { agent_id?: string | null; buyer_agent_id?: string | null; seller_agent_id?: string | null }
     if (!s.actor.agentId || ![t.agent_id, t.buyer_agent_id, t.seller_agent_id].includes(s.actor.agentId)) return { success: false, error: "forbidden" }
   }
   const { listAgentConcessions, AGENT_CONCESSION_APPROVAL_LABEL } = await import("@/lib/commission/agent-concession")

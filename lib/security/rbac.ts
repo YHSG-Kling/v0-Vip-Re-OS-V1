@@ -4,9 +4,9 @@ import { resolveUserBrokerageId } from '@/lib/activities/activity-tenant'
 /**
  * RBAC — Resource-level access control
  *
- * Uses users.user_type as the canonical role source.
+ * requirePermission asks the canonical RECORD gate for the resource it names (wave 159 — see the map below it) and THROWS
+ * on a refusal. It no longer "relies on RLS": two of its callers write on the service client, where RLS does not apply.
  * Does not write to old *_access_control tables (they do not exist).
- * Relies on RLS for real data access enforcement.
  *
  * ── THE AUDIT WRITE HAD NEVER FIRED ─────────────────────────────────────────
  *
@@ -90,39 +90,80 @@ export async function requirePermission(
 
   const userType = (userData as { user_type?: string } | null)?.user_type
 
-  // 4. If user_type is 'broker' or 'admin', allow
-  if (userType === 'broker' || userType === 'admin') return
-
-  // 5. If user_type is 'compliance_officer' and action is 'read' and resourceType in allowed list, allow
-  if (
-    userType === 'compliance_officer' &&
-    action === 'read' &&
-    ['document', 'contact', 'transaction'].includes(resourceType)
-  ) {
-    return
+  // WAVE 159 (lane 159A0b, §7.2 — "requirePermission never refuses"). Until now steps 4–7 were the whole map: a broker or an
+  // admin passed for ANY resource id — another office's, another TENANT's — the compliance officer passed on reads, a 'TC'
+  // spelled in capitals no users row carries passed on deals, and every other seat fell through to "let RLS enforce it",
+  // which RETURNED. Two of its four callers then wrote on a SERVICE client (app/actions/lead-intelligence.ts updateLeadProfile,
+  // createUnifiedLeadProfile), the one client RLS does not apply to, so "deferred to RLS" meant "admitted". The map is now the
+  // canonical record gate for each resource it names, asked for THIS resource id, and a refusal THROWS:
+  //   · contact            → lib/auth/contact-access.ts assertCanActOnContact (agent: own; team lead: led teams; owner /
+  //                          office broker: tenant or office scope; coordinator / compliance: their tenant; staff: read only);
+  //   · lead_intelligence  → the same contact gate, on the contact the id names — a contacts id, or a unified_lead_profile id
+  //                          read inside the SESSION tenant and crossed through its contact_id;
+  //   · transaction        → lib/transactions/role-guard.ts requireDealDesk (the office-aware deal desk);
+  //   · anything else      → refused (no gate is mapped — fail closed, CLAUDE.md §4).
+  // `view` / `read` ask the gates for a READ; every other action asks for a WRITE. Every refusal is still the one recorded
+  // outcome (owner ruling above: log denials only).
+  const refuse = async (reason: string): Promise<never> => {
+    await writeDenialAudit(supabase, user.id, {
+      action,
+      resourceType,
+      resourceId,
+      user_type: userType ?? null,
+      result: 'refused',
+      reason,
+      // Named, not collapsed into the line above: a refused users read produces the
+      // same `user_type: null` as a user genuinely missing a row, and only one of
+      // those is a fact about the caller's permissions.
+      user_type_read_refused: userErr ? userErr.message : null,
+    })
+    throw new Error(reason.startsWith('Forbidden') ? reason : `Forbidden — ${reason}`)
   }
+  const intent: 'read' | 'write' = action === 'view' || action === 'read' ? 'read' : 'write'
+  const decision = await decideResourcePermission(resourceType, resourceId, intent)
+  if (!decision.ok) await refuse(decision.error)
+}
 
-  // 6. If user_type is 'TC' and resourceType is 'transaction', allow
-  if (userType === 'TC' && resourceType === 'transaction') return
-
-  // 7. NOT GRANTED. Return without throwing and let RLS enforce real data access.
-  //
-  // This is the denial branch — the only one that writes. The function's
-  // non-throwing contract is UNCHANGED: four call sites
-  // (app/actions/lead-intelligence.ts x3, app/actions/ai-chat.ts x1) rely on
-  // falling through to RLS, and turning this into a throw is a product decision
-  // that was not made here.
-  await writeDenialAudit(supabase, user.id, {
-    action,
-    resourceType,
-    resourceId,
-    user_type: userType ?? null,
-    result: 'deferred_to_rls',
-    // Named, not collapsed into the line above: a refused users read produces the
-    // same `user_type: null` as a user genuinely missing a row, and only one of
-    // those is a fact about the caller's permissions.
-    user_type_read_refused: userErr ? userErr.message : null,
-  })
+/**
+ * THE PERMISSION MAP (wave 159, lane 159A0b) — resource type → the canonical gate that decides it, for the SESSION caller.
+ * Driven by the wave-159 guard through requirePermission itself. `{ ok: false }` = refuse, with the gate's own words.
+ */
+async function decideResourcePermission(
+  resourceType: string,
+  resourceId: string,
+  intent: 'read' | 'write',
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!resourceId || typeof resourceId !== 'string') return { ok: false, error: 'No resource was named' }
+  if (resourceType === 'contact' || resourceType === 'lead_intelligence') {
+    let contactId = resourceId
+    if (resourceType === 'lead_intelligence') {
+      // A unified_lead_profile id (updateLeadProfile) or a contacts id (createUnifiedLeadProfile): the profile is read INSIDE
+      // the session tenant first; an id that is not a profile there is taken as the contact id the gate then judges.
+      const { getAgentContext } = await import('@/lib/identity/get-agent-context')
+      const ctx = await getAgentContext()
+      if (!ctx.isAuthenticated || !ctx.userId) return { ok: false, error: 'Not authenticated' }
+      if (ctx.brokerageId) {
+        const { createServiceClient } = await import('@/lib/supabase/service')
+        const { data: profile, error: profileError } = await createServiceClient().from('unified_lead_profile')
+          .select('id, contact_id').eq('id', resourceId).eq('brokerage_id', ctx.brokerageId).maybeSingle()
+        if (profileError) return { ok: false, error: 'The lead profile could not be read — access is held until it can.' }
+        if (profile) {
+          const cid = (profile as { contact_id?: string | null }).contact_id ?? null
+          if (!cid) return { ok: false, error: 'This lead profile names no contact, so no contact gate can admit it.' }
+          contactId = cid
+        }
+      }
+    }
+    const { assertCanActOnContact } = await import('@/lib/auth/contact-access')
+    const gate = await assertCanActOnContact(contactId, { intent })
+    return gate.ok ? { ok: true } : { ok: false, error: gate.error }
+  }
+  if (resourceType === 'transaction') {
+    const { requireDealDesk } = await import('@/lib/transactions/role-guard')
+    const desk = await requireDealDesk(resourceId)
+    return desk.ok ? { ok: true } : { ok: false, error: desk.error }
+  }
+  return { ok: false, error: `No permission gate is mapped for "${resourceType}"` }
 }
 
 export async function autoGrantAccess(

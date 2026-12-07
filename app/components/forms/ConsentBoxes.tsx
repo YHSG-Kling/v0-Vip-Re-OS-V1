@@ -16,18 +16,32 @@
  * required box marked aria-required. Palette tokens only (foreground / muted-foreground / border / primary).
  */
 
-import { useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { Analytics } from "@vercel/analytics/next"
 import {
   CONSENT_COMPONENT_CHANNELS,
+  CONSENT_WORDING_HELD_LABEL,
   DEFAULT_OFFERED_CHANNELS,
   EMPTY_CONSENT_VALUE,
   PRIVACY_NOTICE_HREF,
+  SITE_CHOICES_COOKIE,
+  SITE_CHOICES_HASH,
+  SITE_CHOICES_MAX_AGE_DAYS,
+  SITE_TRACKING_CATEGORY_WORDING,
   consentComponentWording,
   consentSubmissionFor,
+  isOptInRegionTimeZone,
+  renderSiteWording,
+  serializeSiteChoices,
+  siteAcknowledgmentVersion,
+  siteAnalyticsMayLoad,
+  siteChoicesFromCookieHeader,
+  siteTrackingChoices,
   type ConsentComponentChannel,
   type ConsentComponentSubmission,
   type ConsentComponentValue,
   type ConsentDoorKey,
+  type SiteTrackingChoices,
 } from "@/lib/kernel/compliance/consent-component"
 
 const CHANNEL_LABEL: Record<ConsentComponentChannel, string> = {
@@ -56,6 +70,7 @@ export interface ConsentBoxesProps {
 
 export function ConsentBoxes({ door, brandName, value, onChange, offered = DEFAULT_OFFERED_CHANNELS, idPrefix = "consent", className, compact, noticeHref = PRIVACY_NOTICE_HREF }: ConsentBoxesProps) {
   const wording = useMemo(() => consentComponentWording({ door, brandName }), [door, brandName])
+  const phoneNote = useMemo(() => renderSiteWording("phone_field_note", { brandName }), [brandName])
   const text = compact ? "text-[11px]" : "text-xs"
   const channels = CONSENT_COMPONENT_CHANNELS.filter((c) => offered.includes(c))
   return (
@@ -89,6 +104,14 @@ export function ConsentBoxes({ door, brandName, value, onChange, offered = DEFAU
         </fieldset>
       )}
       <p>{wording.footer}</p>
+      {/* WAVE 159 (159E1): every capture form asks for a phone number, and THIS line, beside the boxes, says what that number is
+          for — the reply about the request. It is never the marketing consent: only a ticked optional box above is. */}
+      {phoneNote && (
+        <p data-consent-wording={phoneNote.key} data-consent-version={phoneNote.version}>
+          {phoneNote.text}
+          {phoneNote.held ? <span className="ml-1 font-medium">({CONSENT_WORDING_HELD_LABEL})</span> : null}
+        </p>
+      )}
       {/* WAVE 158 (158J): every form that renders the ONE component links the privacy notice — the server page shows the approved
           notice version, or says plainly that it is still pending approval. The link carries no wording of its own. */}
       <p>
@@ -114,4 +137,220 @@ export function useConsentBoxes(door: ConsentDoorKey, brandName: string, offered
   const [value, setValue] = useState<ConsentComponentValue>(EMPTY_CONSENT_VALUE)
   const submission = useMemo(() => consentSubmissionFor(value, { door, brandName, offered }), [value, door, brandName, offered])
   return { value, setValue, serviceGiven: value.serviceDelivery, submission, boxProps: { door, brandName, value, onChange: setValue, offered } }
+}
+
+/** The wording-store key of the line every chat widget shows when it opens (wave 159, 159E1). */
+const AUTOMATED_ASSISTANT_NOTICE_KEY = "ai_chat_assistant_disclosure"
+
+/**
+ * WAVE 159 (lane 159E1): THE AUTOMATED-ASSISTANT NOTICE. Both chat widgets (the brokerage widget and the lead-magnet embed)
+ * showed the assistant's chosen name and picture and never said it was automated. They render THIS, under their header, from the
+ * ONE wording store — a draft reads with the held label until it is approved. It lives here because both widgets already load
+ * this module for their consent boxes, so it adds nothing to the import graph. A missing entry renders the plain fallback: the
+ * notice is never silently dropped.
+ */
+export function AutomatedAssistantNotice({ brandName, className }: { brandName: string; className?: string }) {
+  const notice = useMemo(() => renderSiteWording(AUTOMATED_ASSISTANT_NOTICE_KEY, { brandName }), [brandName])
+  return (
+    <p
+      role="note"
+      className={className}
+      data-consent-wording={notice?.key ?? AUTOMATED_ASSISTANT_NOTICE_KEY}
+      data-consent-version={notice?.version ?? "missing"}
+    >
+      {notice?.text ?? "This chat is answered by an automated assistant, not a person."}
+      {!notice || notice.held ? <span> ({CONSENT_WORDING_HELD_LABEL})</span> : null}
+    </p>
+  )
+}
+
+// ─── WAVE 159 (lane 159E1) — THE WEBSITE ACKNOWLEDGMENT AND COOKIE CHOICES ────────────────────────────────────────────────────
+//
+// OWNER (2026-12-04): "leave ip address and cookies for tracking and add the disclosures and website acknowledgement." The root
+// layout renders THIS banner on every page (public pages included), and it lives in this module on purpose: the C15 forms already
+// load it, so the banner adds no module to the import graph. What it decides it decides through the ONE pure function the server
+// writers call too (siteTrackingChoices), from the ONE wording store (CONSENT_WORDING_STORE) — never a text of its own.
+//
+//   · LAYERED: the short acknowledgment first; "Choose" opens the three categories; links go to the privacy notice, the terms and
+//     the privacy-requests page (the rights-request entry point).
+//   · GRANULAR: analytics and marketing are separate switches; necessary is stated, never a box. "Accept all" and "Necessary
+//     only" are the SAME size and style — declining is never the harder button.
+//   · GPC: a browser that sends Global Privacy Control is treated as having said no to analytics and marketing, and the banner says
+//     the signal is honored (11 CCR § 7025(c)(6)); a person may still turn a category on here (§ 7025(c)(3)).
+//   · ANALYTICS ARE GATED: Vercel Web Analytics loads only while analytics is on, and its beforeSend drops every event the moment
+//     the choice changes to off — the script cannot be unloaded, so the gate, not the unmount, is what stops the counting.
+//   · NOT IN A FRAME: an embedded widget on another site shows no banner, and runs analytics only on a choice actually made.
+//   · ACCESSIBLE: a labelled, non-modal region (never a wall), native checkboxes with real labels, buttons at least 36 px tall
+//     with a visible focus ring, and a polite live region that announces a saved choice.
+
+const SITE_BRAND = "This website"
+const TERMS_HREF = "/legal"
+const PRIVACY_REQUESTS_HREF = "/privacy/request"
+const BUTTON =
+  "inline-flex min-h-9 items-center justify-center rounded-md border border-border bg-background px-3 text-sm font-medium text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+
+interface BrowserSiteState {
+  choices: SiteTrackingChoices
+  framed: boolean
+  reopenable: boolean
+}
+
+function readBrowserSiteState(): BrowserSiteState {
+  let cookieValue: string | null = null
+  try { cookieValue = siteChoicesFromCookieHeader(document.cookie) } catch { cookieValue = null }
+  let gpc = false
+  try { gpc = (navigator as Navigator & { globalPrivacyControl?: boolean }).globalPrivacyControl === true } catch { gpc = false }
+  let timeZone: string | null = null
+  try { timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone } catch { timeZone = null }
+  // A frame we cannot inspect is treated as framed — the conservative reading.
+  let framed = true
+  try { framed = window.self !== window.top } catch { framed = true }
+  let reopenable = false
+  try { reopenable = /^\/(privacy|legal)(\/|$)/.test(window.location.pathname) } catch { reopenable = false }
+  return { choices: siteTrackingChoices({ cookieValue, gpc, optInRegion: isOptInRegionTimeZone(timeZone) }), framed, reopenable }
+}
+
+function writeSiteChoices(analytics: boolean, marketing: boolean, gpcSeen: boolean): void {
+  const value = serializeSiteChoices({ ackVersion: siteAcknowledgmentVersion(), analytics, marketing, gpcSeen, chosenAtMs: Date.now() })
+  const secure = typeof window !== "undefined" && window.location.protocol === "https:" ? "; Secure" : ""
+  document.cookie = `${SITE_CHOICES_COOKIE}=${value}; Path=/; Max-Age=${SITE_CHOICES_MAX_AGE_DAYS * 86_400}; SameSite=Lax${secure}`
+}
+
+export function SiteConsentBanner() {
+  const [site, setSite] = useState<BrowserSiteState | null>(null)
+  const [open, setOpen] = useState(false)
+  const [managing, setManaging] = useState(false)
+  const [draft, setDraft] = useState<{ analytics: boolean; marketing: boolean }>({ analytics: false, marketing: false })
+  const [announcement, setAnnouncement] = useState("")
+  const analyticsAllowed = useRef(false)
+
+  const refresh = useCallback(() => {
+    const next = readBrowserSiteState()
+    setSite(next)
+    return next
+  }, [])
+
+  const reopen = useCallback(() => {
+    const now = refresh()
+    // The panel starts from what is IN FORCE for this browser right now, so it never shows a state that is not the real one.
+    setDraft({ analytics: now.choices.analytics, marketing: now.choices.marketing })
+    setManaging(true)
+    setOpen(true)
+  }, [refresh])
+
+  useEffect(() => {
+    const now = refresh()
+    if (now.choices.needsAcknowledgment && !now.framed) setOpen(true)
+    if (window.location.hash === SITE_CHOICES_HASH) reopen()
+    const onHash = () => { if (window.location.hash === SITE_CHOICES_HASH) reopen() }
+    window.addEventListener("hashchange", onHash)
+    return () => window.removeEventListener("hashchange", onHash)
+  }, [refresh, reopen])
+
+  const choices = site?.choices ?? null
+  // In a frame the visitor never saw this banner, so only a choice actually made counts there.
+  const analyticsOn = siteAnalyticsMayLoad(choices, site?.framed ?? true)
+  useEffect(() => { analyticsAllowed.current = analyticsOn }, [analyticsOn])
+  const beforeSend = useCallback(<E,>(event: E): E | null => (analyticsAllowed.current ? event : null), [])
+
+  const save = useCallback((analytics: boolean, marketing: boolean) => {
+    // Off takes effect at once (the gate), before the re-render; on waits for the re-render that loads the script.
+    if (!analytics) analyticsAllowed.current = false
+    try {
+      writeSiteChoices(analytics, marketing, choices?.gpc === true)
+    } catch {
+      setAnnouncement("Your browser blocked saving this choice. Nothing beyond necessary cookies is used until it can be saved.")
+      analyticsAllowed.current = false
+      setSite((s) => (s ? { ...s, choices: { ...s.choices, analytics: false, marketing: false } } : s))
+      return
+    }
+    refresh()
+    setManaging(false)
+    setOpen(false)
+    setAnnouncement(
+      analytics || marketing
+        ? `Your choices are saved: analytics ${analytics ? "on" : "off"}, marketing ${marketing ? "on" : "off"}.`
+        : "Your choices are saved: only necessary cookies are used.",
+    )
+  }, [choices?.gpc, refresh])
+
+  const ack = useMemo(() => renderSiteWording("website_acknowledgment", { brandName: SITE_BRAND }), [])
+  const gpcNote = useMemo(() => renderSiteWording("gpc_signal_honored", { brandName: SITE_BRAND }), [])
+  const retention = useMemo(() => renderSiteWording("tracking_retention_notice", { brandName: SITE_BRAND }), [])
+  const categoryText = useMemo(
+    () => ({
+      necessary: renderSiteWording(SITE_TRACKING_CATEGORY_WORDING.necessary, { brandName: SITE_BRAND }),
+      analytics: renderSiteWording(SITE_TRACKING_CATEGORY_WORDING.analytics, { brandName: SITE_BRAND }),
+      marketing: renderSiteWording(SITE_TRACKING_CATEGORY_WORDING.marketing, { brandName: SITE_BRAND }),
+    }),
+    [],
+  )
+  const held = [ack, gpcNote, retention, categoryText.necessary, categoryText.analytics, categoryText.marketing].some((w) => w?.held)
+
+  return (
+    <>
+      {analyticsOn && <Analytics beforeSend={beforeSend} />}
+      <p className="sr-only" role="status" aria-live="polite">{announcement}</p>
+      {site && !site.framed && !open && site.reopenable && (
+        <button type="button" className={`${BUTTON} fixed bottom-4 left-4 z-40 shadow`} onClick={reopen} data-site-choices-reopen="true">
+          Privacy choices
+        </button>
+      )}
+      {site && !site.framed && open && ack && (
+        <section
+          role="region"
+          aria-labelledby="site-consent-title"
+          data-site-consent-banner={ack.version}
+          className="fixed inset-x-2 bottom-2 z-50 mx-auto max-w-3xl rounded-lg border border-border bg-background p-4 text-sm text-foreground shadow-lg sm:inset-x-4 sm:bottom-4"
+        >
+          <h2 id="site-consent-title" className="text-base font-semibold">Your privacy choices</h2>
+          <p className="mt-1 text-muted-foreground">{ack.text}</p>
+          {choices?.gpc && gpcNote && (
+            <p className="mt-2 rounded-md border border-border p-2" data-gpc-honored="true">{gpcNote.text}</p>
+          )}
+          {managing && (
+            <div className="mt-3 space-y-2" id="site-consent-categories">
+              <p><span className="font-medium">Always on.</span> {categoryText.necessary?.text}</p>
+              <label htmlFor="site-consent-analytics" className="flex items-start gap-2">
+                <input
+                  id="site-consent-analytics"
+                  type="checkbox"
+                  className="mt-1 h-4 w-4 shrink-0 accent-primary"
+                  checked={draft.analytics}
+                  onChange={(e) => setDraft({ ...draft, analytics: e.target.checked })}
+                />
+                <span>{categoryText.analytics?.text}</span>
+              </label>
+              <label htmlFor="site-consent-marketing" className="flex items-start gap-2">
+                <input
+                  id="site-consent-marketing"
+                  type="checkbox"
+                  className="mt-1 h-4 w-4 shrink-0 accent-primary"
+                  checked={draft.marketing}
+                  onChange={(e) => setDraft({ ...draft, marketing: e.target.checked })}
+                />
+                <span>{categoryText.marketing?.text}</span>
+              </label>
+              {retention && <p className="text-muted-foreground">{retention.text}</p>}
+            </div>
+          )}
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button type="button" className={BUTTON} onClick={() => save(true, true)}>Accept all</button>
+            <button type="button" className={BUTTON} onClick={() => save(false, false)}>Necessary only</button>
+            {managing ? (
+              <button type="button" className={BUTTON} onClick={() => save(draft.analytics, draft.marketing)}>Save my choices</button>
+            ) : (
+              <button type="button" className={BUTTON} aria-expanded={false} onClick={reopen}>Choose</button>
+            )}
+          </div>
+          <p className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+            <a href={PRIVACY_NOTICE_HREF} className="underline underline-offset-2 hover:text-foreground">Privacy notice</a>
+            <a href={TERMS_HREF} className="underline underline-offset-2 hover:text-foreground">Terms</a>
+            <a href={PRIVACY_REQUESTS_HREF} className="underline underline-offset-2 hover:text-foreground">Privacy requests (see, correct or delete your information)</a>
+            {held && <span className="font-medium">{CONSENT_WORDING_HELD_LABEL}</span>}
+          </p>
+        </section>
+      )}
+    </>
+  )
 }
