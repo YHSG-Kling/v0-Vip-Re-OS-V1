@@ -388,7 +388,9 @@ on the campaign send are stand-ins — the consent gate inside dispatchEmail is 
 customer-question READER is replayed by a seam over in-memory chat rows because the in-memory client does not join the
 chat_sessions!inner embed (its select + filters are pinned from stripped source instead); the office claim that names a topic's
 sender is seeded in the shape logTopicUses writes it (lib/content-intel/performance-aggregator.ts), not produced by a picker run; "measured" engagement is a seeded social_media_analytics row + baseline row,
-not a platform sync; the live tables are EMPTY (LIVE READ, earlier in this lane), so no flow here ran against real data.
+not a platform sync; live there is nothing to read back (LIVE READ 2026-12-07T19:57Z: email_campaigns 0, content_topic_bank 0,
+social_publish_log 0, social_media_analytics 0, 28-day baselines 0, chat_messages 0, compliance send/approve records 0; social_posts
+3 with no publish receipt), so no flow here ran against real data — PASS—CODE (SIMULATED) is the ceiling.
 FINDING (not asserted as correct): lib/marketing/email-campaign-sender.ts writes delivered_count = the number of messages the
 provider ACCEPTED (dispatch success), and the catalog reads delivered_count > 0 as "Delivered" — a hand-over reads as a delivery.`)
   console.log(`\n${passed} passed, ${failed} failed`)
