@@ -482,6 +482,8 @@ export async function POST(req: NextRequest) {
   // that cannot be read refuses the broker context outright (fail closed) — never "every agent of the tenant".
   let listScopeMemo: ReturnType<typeof resolveSeatListScope> | null = null
   const seatListScope = () => (listScopeMemo ??= resolveSeatListScope(service, { userId: user.id, brokerageId, userType: profileUserType }))
+  // The SESSION seat every contact tool is judged as (deskContactForTool) — the signed-in user and their users.user_type.
+  const sessionViewer = { userId: user.id, userType: profileUserType }
   let brokerReach: BrokerReach | null = null
   if (seat !== "platform_staff" && seat !== "lender" && seat !== "vendor" && seat !== "title"
     && (role === "broker" || role === "broker_owner" || role === "broker_admin" || role === "admin")) {
@@ -646,7 +648,7 @@ export async function POST(req: NextRequest) {
         transaction_id: z.string().nullable().describe("UUID of related transaction, or null"),
       }),
       execute: async ({ title, description, priority, due_date, contact_id, transaction_id }) => { const deal = await deskDealForTool(transaction_id, { userId: user.id, userType: profileUserType, brokerageId }); if (!deal.ok) return { success: false, error: deal.error }
-        const who = await deskContactForTool(contact_id, { intent: "write", brokerageId }); if (!who.ok) return { success: false, error: who.error }
+        const who = await deskContactForTool(contact_id, { intent: "write", brokerageId, viewer: sessionViewer }); if (!who.ok) return { success: false, error: who.error }
         const { data, error } = await service
           .from("tasks")
           .insert({
@@ -684,7 +686,7 @@ export async function POST(req: NextRequest) {
         // sites: this arbitrary-contact_id STAFF tool, and that file's contact-LOCKED
         // request_showing for customer-facing surfaces).
         // WAVE 159 (lane 159A4): the contact id is MODEL OUTPUT — it passes the ONE contact gate first.
-        const who = await deskContactForTool(contact_id, { intent: "write", brokerageId }); if (!who.ok) return { success: false, error: who.error }
+        const who = await deskContactForTool(contact_id, { intent: "write", brokerageId, viewer: sessionViewer }); if (!who.ok) return { success: false, error: who.error }
         if (!who.id) return { success: false, error: "Name the contact to follow up with." }
         const result = await writeFollowUpActivity({
           brokerageId,
@@ -709,7 +711,7 @@ export async function POST(req: NextRequest) {
       execute: async ({ contact_id, message_body }) => {
         // WAVE 159 (lane 159A4): the tenant pin alone let a team lead message another team's client, and one office's broker
         // any office's. The ONE contact gate (lib/auth/contact-access.ts assertCanActOnContact, from the session) decides first.
-        const who = await deskContactForTool(contact_id, { intent: "write", brokerageId }); if (!who.ok) return { success: false, error: who.error }
+        const who = await deskContactForTool(contact_id, { intent: "write", brokerageId, viewer: sessionViewer }); if (!who.ok) return { success: false, error: who.error }
         const contact = who.contact
         if (!contact) return { success: false, error: "Contact not found" }
 
@@ -748,7 +750,7 @@ export async function POST(req: NextRequest) {
       }),
       execute: async ({ contact_id, status, notes }) => {
         // WAVE 159 (lane 159A4): the ONE contact gate before the write (was: the tenant pin alone — any contact of the tenant).
-        const who = await deskContactForTool(contact_id, { intent: "write", brokerageId }); if (!who.ok) return { success: false, error: who.error }
+        const who = await deskContactForTool(contact_id, { intent: "write", brokerageId, viewer: sessionViewer }); if (!who.ok) return { success: false, error: who.error }
         if (!who.id) return { success: false, error: "Name the contact whose status should change." }
         const { data, error } = await service
           .from("contacts")
@@ -775,7 +777,7 @@ export async function POST(req: NextRequest) {
         notes: z.string().describe("What happened — the outcome or result"),
       }),
       execute: async ({ contact_id, transaction_id, activity_type, title, notes }) => { const deal = await deskDealForTool(transaction_id, { userId: user.id, userType: profileUserType, brokerageId }); if (!deal.ok) return { success: false, error: deal.error }
-        const who = await deskContactForTool(contact_id, { intent: "write", brokerageId }); if (!who.ok) return { success: false, error: who.error }
+        const who = await deskContactForTool(contact_id, { intent: "write", brokerageId, viewer: sessionViewer }); if (!who.ok) return { success: false, error: who.error }
         const { data, error } = await service
           .from("activities")
           .insert({
@@ -819,8 +821,9 @@ export async function POST(req: NextRequest) {
         const contactSearch = service
           .from("contacts")
           .select("id, first_name, last_name, email, phone, contact_type, contact_persona, last_contacted_at")
+        // OC-5: a coordinator's / human ISA's scope also names the contacts ASSIGNED to them (by contacts.id).
         let builder = (listed && listed.ok
-          ? applyAgentWorkListScope(contactSearch, listed.scope, { agent: "agent_id" })
+          ? applyAgentWorkListScope(contactSearch, listed.scope, { agent: "agent_id", record: "contact" })
           : contactSearch.eq("brokerage_id", brokerageId)
         ).limit(5)
 
@@ -917,7 +920,7 @@ export async function POST(req: NextRequest) {
       execute: async ({ contact_id }) => {
         // WAVE 159 (lane 159A4): the ONE contact gate before the conversation read and the model call (a draft is saved, so
         // it is a write intent). Was: the tenant pin alone — another team's client's latest message went into the prompt.
-        const who = await deskContactForTool(contact_id, { intent: "write", brokerageId }); if (!who.ok) return { success: false, error: who.error }
+        const who = await deskContactForTool(contact_id, { intent: "write", brokerageId, viewer: sessionViewer }); if (!who.ok) return { success: false, error: who.error }
         if (!who.id) return { success: false, error: "Name the contact to draft a reply for." }
         const { data: contact, error: contactError } = await service
           .from("contacts")
@@ -1152,7 +1155,7 @@ export async function POST(req: NextRequest) {
         contact_id: z.string().nullable().describe("Linked seller contact UUID if known"),
       }),
       execute: async ({ voice_input, session_id, contact_id }) => {
-        const who = await deskContactForTool(contact_id, { intent: "write", brokerageId }); if (!who.ok) return { success: false, error: who.error }
+        const who = await deskContactForTool(contact_id, { intent: "write", brokerageId, viewer: sessionViewer }); if (!who.ok) return { success: false, error: who.error }
         const { stageListingFromVoice } = await import("@/app/actions/wizard-staging")
         const result = await stageListingFromVoice({
           voiceInput: voice_input,
@@ -1172,7 +1175,7 @@ export async function POST(req: NextRequest) {
         contact_id: z.string().nullable().describe("Buyer contact UUID — find via lookup_contact first if needed"),
       }),
       execute: async ({ voice_input, session_id, contact_id }) => {
-        const who = await deskContactForTool(contact_id, { intent: "write", brokerageId }); if (!who.ok) return { success: false, error: who.error }
+        const who = await deskContactForTool(contact_id, { intent: "write", brokerageId, viewer: sessionViewer }); if (!who.ok) return { success: false, error: who.error }
         const { stageOfferFromVoice } = await import("@/app/actions/wizard-staging")
         const result = await stageOfferFromVoice({
           voiceInput: voice_input,
@@ -1434,7 +1437,7 @@ export async function POST(req: NextRequest) {
   // WAVE 159 (lane 159A4): the acting-for contact arrives on the REQUEST BODY and its memory goes into the prompt — the ONE
   // contact gate (read intent) decides before it is read. A refused contact mounts no customer tools and adds no memory.
   const actingFor = seatPolicy.customerPersonaToolsForContact && claimedContactId
-    ? await deskContactForTool(claimedContactId, { intent: "read", brokerageId })
+    ? await deskContactForTool(claimedContactId, { intent: "read", brokerageId, viewer: sessionViewer })
     : null
   if (actingFor && !actingFor.ok) console.warn("[ai-chat] acting-for contact refused by the contact gate:", actingFor.error)
   if (seatPolicy.customerPersonaToolsForContact && claimedContactId && actingFor?.ok) {
@@ -1530,13 +1533,34 @@ async function deskDealForTool(
  * (lib/auth/contact-access.ts assertCanActOnContact — the session's own seat: an agent their own, a team lead their teams',
  * an office admin their offices', read-only staff only on a read) and must sit in the route's session tenant; the tool then
  * uses the id the gate ADMITTED. No contact named: `{ ok: true, id: null }`. Not exported (a route module).
+ *
+ * OC-5 (wave 159 resume, owner 2026-12-07: a coordinator and a human ISA see "only the Contacts, Listings and Deals explicitly
+ * assigned to them"). The contact gate admits a coordinator brokerage-wide (its wave-157L design) and has no ISA branch, so for
+ * those two seats the ASSIGNMENT decides: lane 159A0's one resolver (lib/auth/agent-work-oversight.ts resolveAssignedWork /
+ * assignedWorkIncludes — contacts.tc_user_id; an ISA's contacts.isa_user_id once OWNER SQL m1350 is applied, refused in words
+ * until then), judged by the contact's PRIMARY KEY, then the row is read pinned to the session tenant. `viewer` is the
+ * SESSION's user and users.user_type, never a request value.
  */
 async function deskContactForTool(
   contactId: string | null | undefined,
-  opts: { intent: "read" | "write"; brokerageId: string | null | undefined },
+  opts: { intent: "read" | "write"; brokerageId: string | null | undefined; viewer: { userId: string; userType: string | null } },
 ): Promise<{ ok: true; id: string | null; contact: { id: string; brokerage_id: string | null; agent_id: string | null } | null } | { ok: false; error: string }> {
   if (contactId == null || String(contactId).trim() === "") return { ok: true, id: null, contact: null }
   if (!opts.brokerageId) return { ok: false, error: "Your brokerage could not be confirmed." }
+  const svc = createServiceClient()
+  const { resolveAssignedWork, assignedWorkIncludes } = await import("@/lib/auth/agent-work-oversight")
+  const assigned = await resolveAssignedWork(svc as never, { userId: opts.viewer.userId, brokerageId: opts.brokerageId, userType: opts.viewer.userType })
+  if (assigned.ok || !assigned.notAssignedSeat) {
+    if (!assigned.ok) return { ok: false, error: `Not linked to that contact: ${assigned.error}` }
+    if (!assignedWorkIncludes(assigned.scope, { kind: "contact", id: String(contactId) })) {
+      return { ok: false, error: "Not linked to that contact: it is not assigned to you — a coordinator or an ISA works only the contacts assigned to them." }
+    }
+    const { data, error } = await svc.from("contacts").select("id, brokerage_id, agent_id").eq("id", String(contactId)).eq("brokerage_id", opts.brokerageId).maybeSingle()
+    if (error) return { ok: false, error: "That contact could not be read just now — nothing was changed." }
+    const row = data as { id: string; brokerage_id: string | null; agent_id: string | null } | null
+    if (!row) return { ok: false, error: "That contact is not in your brokerage." }
+    return { ok: true, id: row.id, contact: { id: row.id, brokerage_id: row.brokerage_id ?? null, agent_id: row.agent_id ?? null } }
+  }
   const { assertCanActOnContact } = await import("@/lib/auth/contact-access")
   const access = await assertCanActOnContact(String(contactId), { intent: opts.intent })
   if (!access.ok) return { ok: false, error: `Not linked to that contact: ${access.error}` }
