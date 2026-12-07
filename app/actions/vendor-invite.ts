@@ -66,6 +66,32 @@ async function stampVendorInviteAttribution(
       `[vendor-invite] attribution stamp skipped (${error.message}) — apply migration 1106 (vendors.invited_by_user_id / invited_by_team_id) to record who brought each vendor.`,
     )
   }
+  // WAVE 159 resume (lane 159A1 — owner ruling OC-10): THE SPONSORING OFFICE. Vendor earnings are shown to the office that
+  // sponsors the vendor (app/actions/vendor-payments.ts getVendorEarningsSummary reads vendors.sponsor_location_id), so the
+  // invite records it: the inviter's office (lib/kernel/resolve-user-office.ts resolveRecordOffice — the team's office, else
+  // the inviter's own office pin), first sponsor wins (`.is("sponsor_location_id", null)`), inside the vendor's own tenant.
+  // A separate write from the 1106 stamp: until the owner applies m1365 the column is absent, this logs and the reader fails
+  // closed (sponsor unknown → only the tenant owner / finance see the vendor's earnings). Never fatal to the invite.
+  const { data: v, error: vErr } = await svc.from("vendors").select("brokerage_id").eq("id", args.vendorId).maybeSingle()
+  const brokerageId = (v as { brokerage_id?: string | null } | null)?.brokerage_id ?? null
+  if (vErr || !brokerageId) {
+    if (vErr) console.warn(`[vendor-invite] sponsoring office not recorded — the vendor could not be read (${vErr.message})`)
+    return
+  }
+  const { data: inviterAgent, error: agentErr } = await svc.from("agents").select("id").eq("user_id", args.invitedByUserId).eq("brokerage_id", brokerageId).maybeSingle()
+  if (agentErr) { console.warn(`[vendor-invite] sponsoring office not recorded — the inviter could not be read (${agentErr.message})`); return }
+  const { resolveRecordOffice } = await import("@/lib/kernel/resolve-user-office")
+  let office = await resolveRecordOffice(svc, brokerageId, { teamId: args.invitedByTeamId, agentId: (inviterAgent as { id?: string } | null)?.id ?? null })
+  if (office.ok && !office.locationId) {
+    const { data: u, error: uErr } = await svc.from("users").select("location_id").eq("id", args.invitedByUserId).eq("brokerage_id", brokerageId).maybeSingle()
+    if (uErr) office = { ok: false, error: uErr.message }
+    else office = { ok: true, locationId: (u as { location_id?: string | null } | null)?.location_id ?? null, teamId: office.teamId }
+  }
+  if (!office.ok) { console.warn(`[vendor-invite] sponsoring office not recorded — ${office.error}`); return }
+  if (!office.locationId) return // the inviter has no office: the sponsor stays unknown (tenant owner / finance only)
+  const { error: sponsorErr } = await svc.from("vendors").update({ sponsor_location_id: office.locationId })
+    .eq("id", args.vendorId).eq("brokerage_id", brokerageId).is("sponsor_location_id", null)
+  if (sponsorErr) console.warn(`[vendor-invite] sponsoring office not recorded (${sponsorErr.message}) — apply m1365 (vendors.sponsor_location_id).`)
 }
 
 const INVITE_TTL_DAYS = 14

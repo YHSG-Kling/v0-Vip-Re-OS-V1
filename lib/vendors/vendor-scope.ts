@@ -227,3 +227,36 @@ export async function resolveVendorActorScope(
   })
   return { scope, teamId, ledTeamId, membershipTeamId }
 }
+
+// ─── THE SPONSORING OFFICE (wave 159 resume, lane 159A1 — owner ruling OC-10, canaries 32/33) ─────────────────────────────
+// "Vendor earnings are visible at the sponsoring office; owner/finance see the tenant aggregate; the vendor sees only their own;
+// an unrelated office sees nothing." The sponsor is vendors.sponsor_location_id (m1365, OWNER SQL PACKET — NOT APPLIED), written
+// by app/actions/vendor-invite.ts stampVendorInviteAttribution (the inviter's office, first sponsor wins). LIVE READ 2026-12-07:
+// no vendor table carries an office/location/sponsor column today, so until m1365 is applied `recorded` is false and every
+// reader FAILS CLOSED: sponsor unknown → only a tenant-wide books seat (the owner of record, a tenant grant, finance — or every
+// books seat of a tenant with fewer than two offices) sees the earnings. Tenant-pinned; a refused read refuses.
+
+export type VendorSponsorRead =
+  | { ok: true; recorded: boolean; byVendor: Map<string, string | null> }
+  | { ok: false; error: string }
+
+/** The sponsoring office of each of the tenant's vendors (or of the named ones). `recorded: false` = m1365 not applied. */
+export async function readVendorSponsorOffices(svc: ServiceClient, brokerageId: string, vendorIds?: readonly string[]): Promise<VendorSponsorRead> {
+  if (!brokerageId) return { ok: false, error: "The vendor's brokerage could not be confirmed." }
+  // Both reads name their columns LITERALLY so test:schema-drift checks them against the snapshot (the first is drift until m1365
+  // is applied and the snapshot regenerated — the guard is meant to see it, not be stepped around).
+  const named = vendorIds && vendorIds.length > 0 ? [...vendorIds] : null
+  const sponsored = (svc as any).from("vendors").select("id, sponsor_location_id").eq("brokerage_id", brokerageId)
+  const { data, error } = await (named ? sponsored.in("id", named) : sponsored)
+  if (error) {
+    const code = String((error as { code?: string }).code ?? "")
+    if ((code === "42703" || code === "PGRST204") && /sponsor_location_id/.test(String((error as { message?: string }).message ?? ""))) {
+      const ids = (svc as any).from("vendors").select("id").eq("brokerage_id", brokerageId)
+      const { data: plain, error: plainErr } = await (named ? ids.in("id", named) : ids)
+      if (plainErr) return { ok: false, error: "The tenant's vendors could not be read." }
+      return { ok: true, recorded: false, byVendor: new Map(((plain ?? []) as Array<{ id: string }>).map((v): [string, string | null] => [v.id, null])) }
+    }
+    return { ok: false, error: "The vendors' sponsoring offices could not be read." }
+  }
+  return { ok: true, recorded: true, byVendor: new Map(((data ?? []) as Array<{ id: string; sponsor_location_id: string | null }>).map((v): [string, string | null] => [v.id, v.sponsor_location_id ?? null])) }
+}

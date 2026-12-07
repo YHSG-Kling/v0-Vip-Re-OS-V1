@@ -5,6 +5,7 @@ import {
   getSubscriptionTiers,
   getCurrentSubscription,
   getInvoiceHistory,
+  getOfficeBillingViewAction,
 } from "@/app/actions/billing"
 // TOMBSTONE (wave 143J): getBillingUsage stood in this import. The usage card now renders
 // loadUsageOverview (plan_limits joined to usage_counters + live stock counts) — the survivor
@@ -57,6 +58,15 @@ export default async function BillingSettingsPage() {
   if (!profile?.brokerage_id || !isBrokerageFinanceAdmin(profile)) {
     return <RoleGateNotice surface="Billing" audience="your broker, broker owner and brokerage admins" />
   }
+
+  // WAVE 159 resume (lane 159A1 — owner ruling OC-2, canary 3): this page IS the tenant account (plan, cancel, discount,
+  // invoices from the platform). An office broker of a multi-office tenant opens their OFFICE's billing instead — the same
+  // rule every door on this page asks server-side (app/actions/billing.ts tenantBillingReach). A blind read shows its words.
+  const officeView = await getOfficeBillingViewAction()
+  if (!officeView.ok) {
+    return <div className="max-w-3xl mx-auto px-4 py-8 text-sm text-muted-foreground">{officeView.error ?? "Billing could not be opened."}</div>
+  }
+  if (officeView.scope === "offices") redirect("/dashboard/admin/billing")
 
   const brokerageId = profile.brokerage_id
 

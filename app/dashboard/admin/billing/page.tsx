@@ -29,6 +29,49 @@ import { isPlatformSuperadminIdentity } from "@/lib/platform/platform-staff-rost
 import { RoleGateNotice } from "@/app/components/shared/role-gate-notice"
 import { getMySponsorConversionOffersAction, getPayerSponsorConversionViewAction } from "@/app/actions/sponsor-conversion"
 import { SponsorConversionOfferCard, SponsorConversionPayerCard } from "./sponsor-conversion-card"
+import { getOfficeBillingViewAction, type OfficeBillingView } from "@/app/actions/billing"
+
+const usd = (n: number) => n.toLocaleString("en-US", { style: "currency", currency: "USD" })
+
+/** WAVE 159 resume (lane 159A1 — OC-2 / OC-10, canaries 3, 32, 33): each office's billing a seat may open — seat cap, active
+ *  agents and the earnings of the vendors the office sponsors; for a tenant-wide seat, also the tenant aggregate. */
+function OfficeBillingPanel({ view }: { view: OfficeBillingView }) {
+  return (
+    <div className="rounded-lg border bg-card p-4 space-y-4">
+      <div>
+        <h2 className="text-lg font-semibold">{view.scope === "tenant" ? "Offices" : "Your office's billing"}</h2>
+        {!view.sponsorRecorded && (
+          <p className="text-xs text-muted-foreground mt-1">
+            Which office sponsors each vendor is not recorded yet, so vendor earnings are shown to the account owner and finance only.
+          </p>
+        )}
+      </div>
+      {view.offices.length === 0 && <p className="text-sm text-muted-foreground">No offices are set up for this account.</p>}
+      {view.offices.map((o) => (
+        <div key={o.id} className="rounded border p-3 text-sm space-y-1">
+          <p className="font-medium">{o.name}</p>
+          <p className="text-muted-foreground">
+            {o.activeAgents} active agent{o.activeAgents === 1 ? "" : "s"}{o.seatCap != null ? ` of ${o.seatCap} seats` : ""}
+          </p>
+          <p className="text-muted-foreground">
+            {o.vendorEarnings.vendors === 0
+              ? "No vendors are sponsored by this office."
+              : `Vendors this office sponsors (${o.vendorEarnings.vendors}): earned ${usd(o.vendorEarnings.net)} net — ${usd(o.vendorEarnings.pending)} pending, ${usd(o.vendorEarnings.available)} available, ${usd(o.vendorEarnings.paidOut)} paid out.`}
+          </p>
+        </div>
+      ))}
+      {view.tenantVendorAggregate && (
+        <div className="rounded border border-dashed p-3 text-sm space-y-1">
+          <p className="font-medium">All vendors on this account</p>
+          <p className="text-muted-foreground">
+            {view.tenantVendorAggregate.vendors} vendor{view.tenantVendorAggregate.vendors === 1 ? "" : "s"}: earned {usd(view.tenantVendorAggregate.gross)} gross, {usd(view.tenantVendorAggregate.net)} net
+            {view.tenantVendorAggregate.unsponsoredVendors > 0 ? ` — ${view.tenantVendorAggregate.unsponsoredVendors} with no recorded sponsoring office (shown here only).` : "."}
+          </p>
+        </div>
+      )}
+    </div>
+  )
+}
 
 /**
  * Billing & Tiering Admin Workspace
@@ -91,6 +134,31 @@ export default async function BillingAdminPage({
   if (!isSuper && !isTenantBillingAdmin) {
     if (sponsorOfferCard) return <div className="max-w-3xl mx-auto px-4 py-8">{sponsorOfferCard}</div>
     return <RoleGateNotice surface="Billing" audience="your broker, broker owner and brokerage admins" />
+  }
+
+  // WAVE 159 resume (lane 159A1 — owner ruling OC-2, canary 3): WHICH billing this seat opens. A tenant-wide books seat (the
+  // owner of record, a tenant grant, finance — or any books seat of a tenant with fewer than two offices) gets the whole page
+  // below; an OFFICE broker of a multi-office tenant gets their own office's billing and nothing of the tenant account — no
+  // plan card, no seat purchase, no "Manage billing" portal, no subscription or cancellation (each of those doors also refuses
+  // them server-side: app/actions/billing.ts tenantBillingReach). A refused or blind read shows its words (fail closed).
+  const officeView = isSuper ? null : await getOfficeBillingViewAction()
+  if (officeView && !officeView.ok) {
+    return <div className="max-w-3xl mx-auto px-4 py-8 text-sm text-muted-foreground">{officeView.error ?? "Billing could not be opened."}</div>
+  }
+  if (officeView?.scope === "offices") {
+    return (
+      <div className="max-w-4xl mx-auto px-4 py-8 space-y-6">
+        {sponsorOfferCard}
+        <div>
+          <h1 className="text-3xl font-bold mb-2">Office billing</h1>
+          <p className="text-sm text-muted-foreground">
+            Your office&apos;s seats and the vendors it sponsors. Plan, payment-method, refund and subscription changes are made by the
+            account owner or finance.
+          </p>
+        </div>
+        <OfficeBillingPanel view={officeView} />
+      </div>
+    )
   }
 
   const params = await searchParams
@@ -219,6 +287,7 @@ export default async function BillingAdminPage({
           <div className="lg:col-span-2 space-y-6">
             {sponsorOfferCard}
             {payerSponsorView?.ok && <SponsorConversionPayerCard view={payerSponsorView} />}
+            {officeView?.ok && <OfficeBillingPanel view={officeView} />}
             <SeatDoorCard />
             {agreementView && <SubscriptionAgreementCard initialView={agreementView} />}
             {referralEarnings.length > 0 && <ReferralEarningsCard initialRows={referralEarnings} />}

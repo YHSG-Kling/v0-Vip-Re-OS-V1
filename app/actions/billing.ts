@@ -15,6 +15,32 @@ import { planCardAllowances } from "@/lib/usage/metric-labels"
 import { BROKERAGE_FINANCE_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
 const BILLING_ADMIN_ROLES = BROKERAGE_FINANCE_ADMIN_USER_TYPES
 
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// WAVE 159 resume (lane 159A1 — owner ruling OC-2, ADDENDUM §E/§K; owner canary 3 "Office broker opens ONLY office billing").
+// "An office broker can open their own office's billing page (read); payment-method changes, refunds and tenant-wide payment
+// authority stay with the finance/owner tiers; never another office's invoices or payouts." The roster above answers WHICH SEAT;
+// it never answered WHICH OFFICE: every broker of a multi-office tenant opened the tenant's Stripe portal, cancelled the
+// subscription, started a checkout and read the tenant's invoices. Every door in this file now also asks lane 159A0's ONE
+// office-billing rule (lib/auth/agent-work-oversight.ts assertOfficeBillingReach) with the SESSION's own ids:
+//   · the tenant's own account (`locationId: null`) — the subscription, the plan, the payment method, the invoices from the
+//     platform — is opened by a TENANT-WIDE books seat only (a tenant leadership grant, the owner of record, or any books seat of
+//     a tenant with fewer than two active offices: nothing to narrow, so no single-office tenant loses a door);
+//   · a change of payment (portal, checkout, cancel, save offer, plan, seats, discount, producer exemption) needs that same
+//     tenant scope;
+//   · an office broker opens their OWN office's billing (getOfficeBillingViewAction) and nothing else.
+// The commerce doors keep their roster (team lead included, CLAUDE.md §4 TENANT_COMMERCE_ADMIN_USER_TYPES); a BOOKS seat there is
+// additionally held to the tenant scope, so an office broker cannot buy seats or change the plan for the whole tenant.
+// Not exported ("use server": every export is a public endpoint). Fails closed: a blind read refuses.
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+async function tenantBillingReach(
+  viewer: { userId: string; brokerageId: string; userType: string | null | undefined },
+  act: "read" | "change_payment",
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const [{ createServiceClient }, { assertOfficeBillingReach }] = await Promise.all([import("@/lib/supabase/service"), import("@/lib/auth/agent-work-oversight")])
+  const r = await assertOfficeBillingReach(createServiceClient(), viewer, { locationId: null, act })
+  return r.ok ? { ok: true } : { ok: false, error: r.error }
+}
+
 /**
  * Open the Stripe billing portal for the caller's brokerage — self-serve card /
  * invoices / cancellation, parity with the vendor flow (one shared implementation).
@@ -26,6 +52,9 @@ export async function createBrokerageBillingPortalAction(returnUrl?: string): Pr
   const { data: u } = await supabase.from("users").select("user_type, brokerage_id").eq("id", user.id).maybeSingle()
   if (!u?.brokerage_id) return { ok: false, error: "Brokerage not configured" }
   if (!BILLING_ADMIN_ROLES.has((u as any).user_type ?? "")) return { ok: false, error: "Only an admin/broker can manage billing" }
+  // OC-2: the portal changes the card and cancels — the tenant's payment authority, never an office broker's.
+  const reach = await tenantBillingReach({ userId: user.id, brokerageId: u.brokerage_id as string, userType: (u as any).user_type }, "change_payment")
+  if (!reach.ok) return { ok: false, error: reach.error }
 
   const { data: sub } = await supabase.from("subscriptions").select("stripe_customer_id").eq("brokerage_id", u.brokerage_id).not("stripe_customer_id", "is", null).order("created_at", { ascending: false }).limit(1).maybeSingle()
   // THE ONE PUBLIC-ORIGIN RESOLVER (wave 148, lane 148A): a bare NEXT_PUBLIC_APP_URL handed Stripe a relative return_url when unset.
@@ -46,7 +75,7 @@ export async function createBrokerageBillingPortalAction(returnUrl?: string): Pr
 // as a manual redemption — lib/platform/save-offer.ts). Honest empty: no offer
 // configured or ineligible ⇒ { offer: null } and the cancel flow proceeds.
 
-async function requireTenantBillingAdmin(): Promise<
+async function requireTenantBillingAdmin(act: "read" | "change_payment"): Promise<
   | { ok: true; userId: string; brokerageId: string }
   | { ok: false; error: string }
 > {
@@ -56,6 +85,9 @@ async function requireTenantBillingAdmin(): Promise<
   const { data: u } = await supabase.from("users").select("user_type, brokerage_id").eq("id", user.id).maybeSingle()
   if (!u?.brokerage_id) return { ok: false, error: "Brokerage not configured" }
   if (!BILLING_ADMIN_ROLES.has((u as any).user_type ?? "")) return { ok: false, error: "Only an admin/broker can manage billing" }
+  // OC-2: the cancellation save-offer is the tenant account's — never an office broker's.
+  const reach = await tenantBillingReach({ userId: user.id, brokerageId: u.brokerage_id as string, userType: (u as any).user_type }, act)
+  if (!reach.ok) return { ok: false, error: reach.error }
   return { ok: true, userId: user.id, brokerageId: u.brokerage_id as string }
 }
 
@@ -120,7 +152,7 @@ export async function getCancellationSaveOfferAction(): Promise<
   | { ok: true; offer: import("@/lib/platform/save-offer").SaveOffer | null }
   | { ok: false; error: string }
 > {
-  const gate = await requireTenantBillingAdmin()
+  const gate = await requireTenantBillingAdmin("read")
   if (!gate.ok) return { ok: false, error: gate.error }
   try {
     const { resolution } = await loadSaveOfferResolution(gate.brokerageId)
@@ -142,7 +174,7 @@ export async function acceptCancellationSaveOfferAction(): Promise<
   | { ok: true; summary: string }
   | { ok: false; error: string }
 > {
-  const gate = await requireTenantBillingAdmin()
+  const gate = await requireTenantBillingAdmin("change_payment")
   if (!gate.ok) return { ok: false, error: gate.error }
 
   try {
@@ -228,6 +260,9 @@ export async function getCurrentSubscription(_brokerageId?: string) {
   if (!ctx.isAuthenticated || !ctx.brokerageId) {
     return null
   }
+  // OC-2 (canary 3): the tenant's subscription is the tenant account — an office broker opens their office's billing instead.
+  const reach = await tenantBillingReach({ userId: ctx.userId as string, brokerageId: ctx.brokerageId, userType: ctx.userType }, "read")
+  if (!reach.ok) return null
 
   const supabase = await createClient()
 
@@ -264,6 +299,9 @@ export async function getInvoiceHistory(_brokerageId?: string, year?: number) {
   // financial data).
   const ctx = await getAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) return []
+  // OC-2 (canary 3): the platform's invoices to the tenant are the tenant account's — never an office broker's.
+  const reach = await tenantBillingReach({ userId: ctx.userId as string, brokerageId: ctx.brokerageId, userType: ctx.userType }, "read")
+  if (!reach.ok) return []
   const supabase = await createClient()
 
   let query = supabase
@@ -314,6 +352,9 @@ export async function startSubscriptionCheckout(
   if (!BILLING_ADMIN_ROLES.has(userType)) {
     throw new Error("Forbidden: admin only")
   }
+  // OC-2: a checkout obligates the whole tenant to pay — the tenant's payment authority only.
+  const reach = await tenantBillingReach({ userId: ctx.userId as string, brokerageId: ctx.brokerageId, userType }, "change_payment")
+  if (!reach.ok) throw new Error(reach.error)
 
   const brokerageId = ctx.brokerageId
 
@@ -447,6 +488,9 @@ export async function cancelSubscription(subscriptionId: string) {
   if (!BILLING_ADMIN_ROLES.has(u?.user_type ?? ctx.userType)) {
     throw new Error("Forbidden: billing admin only")
   }
+  // OC-2: cancelling the tenant's subscription is the tenant's payment authority — never an office broker's.
+  const reach = await tenantBillingReach({ userId: ctx.userId as string, brokerageId: ctx.brokerageId, userType: u?.user_type ?? ctx.userType }, "change_payment")
+  if (!reach.ok) throw new Error(reach.error)
 
   // Get the subscription — scoped to caller's brokerage
   const { data: subscription, error } = await supabase
@@ -593,7 +637,7 @@ import { seatPackageSellable } from "@/lib/billing/plan-catalog"
 import { stripeSwapPrice, stripeSetSeatPackages } from "@/lib/billing/stripe-subscription-ops"
 import { syncBrokeragePlanTier } from "@/lib/billing/sync-plan-tier"
 
-async function requireTenantCommerceAdmin(): Promise<
+async function requireTenantCommerceAdmin(act: "read" | "change_payment"): Promise<
   | { ok: true; userId: string; email: string | null; brokerageId: string }
   | { ok: false; error: string }
 > {
@@ -605,6 +649,12 @@ async function requireTenantCommerceAdmin(): Promise<
   if (!u?.brokerage_id) return { ok: false, error: "Brokerage not configured" }
   if (!TENANT_COMMERCE_ADMIN_USER_TYPES.has(String((u as any).user_type ?? "").toLowerCase())) {
     return { ok: false, error: "Only a broker, owner, admin or team lead can change the plan or buy seats" }
+  }
+  // OC-2: a BOOKS seat (broker / broker_admin / broker_owner / admin) acts on the tenant's plan and seats only with the tenant
+  // scope — an office broker of a multi-office tenant reads their office's billing and does not buy for the whole tenant.
+  if (BILLING_ADMIN_ROLES.has(String((u as any).user_type ?? "").toLowerCase())) {
+    const reach = await tenantBillingReach({ userId: user.id, brokerageId: u.brokerage_id as string, userType: (u as any).user_type }, act)
+    if (!reach.ok) return { ok: false, error: reach.error }
   }
   return { ok: true, userId: user.id, email: (u as any).email ?? user.email ?? null, brokerageId: u.brokerage_id as string }
 }
@@ -647,7 +697,7 @@ export interface LicensedSeatRow {
 /** What the tenant is offered when the next producer would cross the limit
  *  (asked for one seat). Inside the limit: paths is empty. */
 export async function getSeatDoorAction(): Promise<SeatDoor> {
-  const auth = await requireTenantCommerceAdmin()
+  const auth = await requireTenantCommerceAdmin("read")
   if (!auth.ok) return { ok: false, error: auth.error, tier: null, seatCount: null, decision: null, message: null, paths: [], licensed: [] }
   const svc = createServiceClient()
   // "agent" is the plainest producer — the door asks what happens when one is added.
@@ -699,7 +749,7 @@ export async function setLicensedProducerAction(userId: string, producing: boole
   | { ok: true; producing: boolean; seatCount: number | null }
   | { ok: false; error: string }
 > {
-  const auth = await requireTenantCommerceAdmin()
+  const auth = await requireTenantCommerceAdmin("change_payment")
   if (!auth.ok) return auth
   const id = String(userId ?? "").trim()
   if (!id) return { ok: false, error: "A user is required" }
@@ -722,7 +772,7 @@ export async function buySeatPackagesAction(packagesTotal: number): Promise<
   | { ok: true; seatPackages: number; extraSeats: number; effectiveLimit: number | null; stripeApplied: boolean }
   | { ok: false; error: string }
 > {
-  const auth = await requireTenantCommerceAdmin()
+  const auth = await requireTenantCommerceAdmin("change_payment")
   if (!auth.ok) return auth
   const qty = Math.floor(Number(packagesTotal))
   if (!Number.isFinite(qty) || qty < 0 || qty > 500) return { ok: false, error: "Seat packages must be a whole number between 0 and 500" }
@@ -785,7 +835,7 @@ export async function changePlanTierAction(newTier: string): Promise<
   | { ok: true; from: string; to: string; direction: "upgrade" | "downgrade"; stripeApplied: boolean; stripeSkipped: boolean }
   | { ok: false; error: string }
 > {
-  const auth = await requireTenantCommerceAdmin()
+  const auth = await requireTenantCommerceAdmin("change_payment")
   if (!auth.ok) return auth
   if (!isCanonicalTier(newTier)) return { ok: false, error: "Unknown plan" }
   if (newTier === "multi_location") return { ok: false, error: "The Multi-Location plan is priced for you — contact us and we will set it up." }
@@ -866,7 +916,7 @@ export async function applyDiscountCodeAction(code: string): Promise<
   | { ok: true; code: string; summary: string; stripeApplied: boolean }
   | { ok: false; error: string }
 > {
-  const auth = await requireTenantCommerceAdmin()
+  const auth = await requireTenantCommerceAdmin("change_payment")
   if (!auth.ok) return auth
   const typed = String(code ?? "").trim()
   if (!typed) return { ok: false, error: "Enter a code to apply it" }
@@ -923,4 +973,116 @@ export async function applyDiscountCodeAction(code: string): Promise<
   const { revalidatePath } = await import("next/cache")
   revalidatePath("/settings/billing")
   return { ok: true, code: discount.code, summary: discount.summary, stripeApplied: true }
+}
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// AN OFFICE'S BILLING PAGE (wave 159 resume, lane 159A1 — owner rulings OC-2 and OC-10; owner canaries 3, 32 and 33).
+// What a books seat may open, office by office: each office's seat cap and active agents, and the earnings of the vendors that
+// office SPONSORS (vendors.sponsor_location_id, m1365 — lib/vendors/vendor-scope.ts readVendorSponsorOffices). A TENANT-WIDE seat
+// (lib/auth/agent-work-oversight.ts assertOfficeBillingReach on the tenant account) sees every office plus the tenant aggregate
+// of all vendor earnings; an OFFICE broker sees only their own offices and only the vendors those offices sponsor — never
+// another office's, never the tenant account. A sponsor that is not recorded counts in the tenant aggregate only. Everything is
+// read with the SESSION's ids, gate first, then the service client; every read's error is read (fail closed, in words).
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+export interface OfficeVendorEarnings { vendors: number; gross: number; net: number; pending: number; available: number; paidOut: number }
+export interface OfficeBillingOffice { id: string; name: string; seatCap: number | null; activeAgents: number; vendorEarnings: OfficeVendorEarnings }
+export interface OfficeBillingView {
+  ok: boolean
+  error?: string
+  /** "tenant" — the tenant owner / finance (every office + the aggregate); "offices" — an office broker (their offices only). */
+  scope: "tenant" | "offices" | null
+  offices: OfficeBillingOffice[]
+  /** Tenant-wide seats only: all vendor earnings of the tenant, and how many vendors have no recorded sponsoring office. */
+  tenantVendorAggregate: (OfficeVendorEarnings & { unsponsoredVendors: number }) | null
+  /** False until the owner applies m1365 — no vendor's sponsoring office is recorded, so no office sees vendor earnings. */
+  sponsorRecorded: boolean
+}
+
+const NO_EARNINGS = (): OfficeVendorEarnings => ({ vendors: 0, gross: 0, net: 0, pending: 0, available: 0, paidOut: 0 })
+
+function foldVendorEarnings(rows: Array<{ vendor_id: string; gross_amount: number | null; net_amount: number | null; status: string | null }>, vendorIds: ReadonlySet<string>): OfficeVendorEarnings {
+  const out = NO_EARNINGS()
+  const seen = new Set<string>()
+  for (const r of rows) {
+    if (!vendorIds.has(r.vendor_id)) continue
+    seen.add(r.vendor_id)
+    const net = Number(r.net_amount ?? 0)
+    out.gross += Number(r.gross_amount ?? 0)
+    out.net += net
+    if (r.status === "pending") out.pending += net
+    else if (r.status === "available") out.available += net
+    else if (r.status === "paid_out") out.paidOut += net
+  }
+  out.vendors = vendorIds.size
+  return out
+}
+
+export async function getOfficeBillingViewAction(): Promise<OfficeBillingView> {
+  const refused = (error: string): OfficeBillingView => ({ ok: false, error, scope: null, offices: [], tenantVendorAggregate: null, sponsorRecorded: false })
+  const session = await createClient()
+  const { data: { user } } = await session.auth.getUser()
+  if (!user) return refused("Sign in to open billing.")
+  const svc = createServiceClient()
+  const { data: me, error: meErr } = await svc.from("users").select("user_type, brokerage_id").eq("id", user.id).maybeSingle()
+  if (meErr) return refused("Your seat could not be read — billing is held until it can.")
+  const brokerageId = (me as { brokerage_id?: string | null } | null)?.brokerage_id ?? null
+  if (!brokerageId) return refused("Your seat is not in a brokerage.")
+  const viewer = { userId: user.id, brokerageId, userType: (me as { user_type?: string | null }).user_type ?? null }
+  const { assertOfficeBillingReach } = await import("@/lib/auth/agent-work-oversight")
+  const tenant = await assertOfficeBillingReach(svc, viewer, { locationId: null, act: "read" })
+  if (!tenant.ok && "unreadable" in tenant && tenant.unreadable) return refused(tenant.error)
+
+  const { data: locs, error: locErr } = await svc.from("locations").select("id, name, seat_cap, status").eq("brokerage_id", brokerageId).order("name")
+  if (locErr) return refused("The brokerage's offices could not be read — billing is held until they can be.")
+  const allOffices = ((locs ?? []) as Array<{ id: string; name: string | null; seat_cap: number | null; status: string | null }>)
+  let inReach = allOffices
+  if (!tenant.ok) {
+    // Not tenant-wide: only the offices this seat's own office billing rule admits (each asked, never assumed).
+    const admitted: typeof allOffices = []
+    for (const o of allOffices) {
+      const r = await assertOfficeBillingReach(svc, viewer, { locationId: o.id, act: "read" })
+      if (r.ok) admitted.push(o)
+      else if ("unreadable" in r && r.unreadable) return refused(r.error)
+    }
+    if (admitted.length === 0) return refused(tenant.error)
+    inReach = admitted
+  }
+  const officeIds = new Set(inReach.map((o) => o.id))
+
+  const { data: agents, error: agentErr } = await svc.from("agents").select("location_id, is_active").eq("brokerage_id", brokerageId)
+  if (agentErr) return refused("The brokerage's agents could not be read — billing is held until they can be.")
+  const activeByOffice = new Map<string, number>()
+  for (const a of (agents ?? []) as Array<{ location_id: string | null; is_active: boolean | null }>) {
+    if (!a.location_id || a.is_active === false) continue
+    activeByOffice.set(a.location_id, (activeByOffice.get(a.location_id) ?? 0) + 1)
+  }
+
+  const { readVendorSponsorOffices } = await import("@/lib/vendors/vendor-scope")
+  const sponsors = await readVendorSponsorOffices(svc, brokerageId)
+  if (!sponsors.ok) return refused(`${sponsors.error} Billing is held until it can be.`)
+  const vendorsByOffice = new Map<string, Set<string>>()
+  const unsponsored = new Set<string>()
+  for (const [vendorId, loc] of sponsors.byVendor) {
+    if (!loc) { unsponsored.add(vendorId); continue }
+    if (!vendorsByOffice.has(loc)) vendorsByOffice.set(loc, new Set())
+    vendorsByOffice.get(loc)!.add(vendorId)
+  }
+  // Least privilege: an office broker's read names only the vendors their offices sponsor.
+  const readable = tenant.ok ? [...sponsors.byVendor.keys()] : [...officeIds].flatMap((id) => [...(vendorsByOffice.get(id) ?? [])])
+  let earnings: Array<{ vendor_id: string; gross_amount: number | null; net_amount: number | null; status: string | null }> = []
+  if (readable.length > 0) {
+    const { data: e, error: eErr } = await svc.from("vendor_earnings").select("vendor_id, gross_amount, net_amount, status").eq("brokerage_id", brokerageId).in("vendor_id", readable)
+    if (eErr) return refused("Vendor earnings could not be read — billing is held until they can be.")
+    earnings = (e ?? []) as typeof earnings
+  }
+
+  const offices: OfficeBillingOffice[] = inReach.map((o) => ({
+    id: o.id, name: o.name ?? "Office", seatCap: o.seat_cap ?? null, activeAgents: activeByOffice.get(o.id) ?? 0,
+    vendorEarnings: foldVendorEarnings(earnings, vendorsByOffice.get(o.id) ?? new Set()),
+  }))
+  const tenantVendorAggregate = tenant.ok
+    ? { ...foldVendorEarnings(earnings, new Set(sponsors.byVendor.keys())), unsponsoredVendors: unsponsored.size }
+    : null
+  return { ok: true, scope: tenant.ok ? "tenant" : "offices", offices, tenantVendorAggregate, sponsorRecorded: sponsors.recorded }
 }
