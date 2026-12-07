@@ -14,7 +14,7 @@ Version: v2026-12-07-draft · Document ID: VIP-LEGAL-W159-SUB-00 · Company: VIP
 
 - These are the documents a person sees and accepts when they sign up for the software: the terms, the subscription and automatic-renewal terms, the privacy and cookie notices, the data processing addendum, and the rules for AI and voice, acceptable use, calling and texting, fair housing, estimates and electronic records.
 - VIPAgents.ai is the company. The product has no final name yet, so the documents say "the Service" and the page shows the product name the owner has set.
-- Each document has a version and a fingerprint of its exact words. When a person signs up, the record keeps which version and fingerprint they saw, when, from which network address and browser. If a document changes, the person is asked again.
+- Each document has a version and a fingerprint of its exact words. When a person signs up, the record keeps which version and fingerprint they saw, when, from which network address and browser. If a document they acknowledged changes, or an approved version comes into force, the person is asked again.
 - In production nothing here is offered or treated as binding until counsel approves the exact words. Outside production the same screens run on these drafts, clearly labeled, so the mechanism can be checked before counsel signs.
 
 ## Variables
@@ -52,7 +52,7 @@ This index uses no variables of its own. Each document carries its own Variables
 3. `lib/legal/subscription-agreement.ts::loadLegalDocumentState` verifies every text against its fingerprint and reads the approval records. `lib/legal/subscription-agreement.ts::legalDocumentBinding` is the one binding rule.
 4. The public page `app/legal/page.tsx` renders one document by its exact version. The sign-up form `app/get-started/trial-funnel-form.tsx` shows four separate, unchecked, required boxes with links to the exact versions (`lib/legal/subscription-agreement.ts::planSignupClickwrap`), the automatic-renewal sentence built from the plan's own numbers (`lib/platform/public-tiers.ts::subscriptionRenewalTerms`), and a separate optional marketing-email box that is never one of them.
 5. `app/actions/public/tos-acceptance.ts::recordTosAcceptanceAction` admits only a person's own submission (`lib/legal/subscription-agreement.ts::clickwrapRefusal`), rebuilds the renewal sentence from the catalog and compares it with what was shown, and writes one receipt per document into the existing acceptance store. `app/actions/auth/signup-brokerage.ts::signupBrokerageAction` checks the receipts before an account is created (`lib/legal/subscription-agreement.ts::decideSubscriberLegalGate`) and links them to the new user and tenant with an evidence row.
-6. `app/actions/public/tos-acceptance.ts::checkCurrentUserTosStatusAction` asks a signed-in person again when a document they acknowledged has a new version or fingerprint (`lib/legal/subscription-agreement.ts::documentsNeedingAcknowledgment`); the banner is `app/components/layout/tos-reacceptance-banner.tsx`. The organization's subscription agreement is re-signed by its signatory on the Billing page through the existing in-app signature (`lib/legal/subscription-agreement.ts::activateSubscriptionTemplate` notifies earlier signers).
+6. `app/actions/public/tos-acceptance.ts::checkCurrentUserTosStatusAction` asks a signed-in person again only on a material change: an approved version they have not accepted is in force, or a document they acknowledged has a new version or fingerprint (`lib/legal/subscription-agreement.ts::documentsNeedingAcknowledgment`). A draft that was never shown to an existing account is not pushed to it; the banner is `app/components/layout/tos-reacceptance-banner.tsx`. The organization's subscription agreement is re-signed by its signatory on the Billing page through the existing in-app signature (`lib/legal/subscription-agreement.ts::activateSubscriptionTemplate` notifies earlier signers).
 7. Staff read the receipts on the acceptance log, `app/dashboard/superadmin/tos-acceptances/page.tsx` (`app/actions/public/tos-acceptance.ts::listTosAcceptancesAction`).
 
 ## 3. Publication status today
@@ -82,7 +82,7 @@ This index uses no variables of its own. Each document carries its own Variables
 
 **After.**
 8. On the legal page each document shows "Approved version". The sign-up offers the approved versions; the held notice disappears; a receipt records the approved version and fingerprint and is reported as binding.
-9. Signed-in people who acknowledged a draft are asked again for the approved version (the banner); each organization's signatory is asked to re-sign the subscription agreement on Billing.
+9. Every signed-in person who holds no receipt for an approved version of their own documents is asked for it (the banner), whether or not they acknowledged a draft; each organization's signatory is asked to re-sign the subscription agreement on Billing.
 10. Read back: the acceptance log shows the new receipts with "Yes — same text"; the evidence rows name the binding state.
 
 **Rollback.**
