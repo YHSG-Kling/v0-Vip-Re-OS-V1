@@ -71,12 +71,16 @@ export async function getCoordinatedPostingState(): Promise<
   })
   const setting: SettingView = { enabled: set.setting.enabled, tenant_wide: set.setting.tenant_wide, office_ids: set.setting.office_ids, team_ids: set.setting.team_ids, off_office_ids: set.setting.off_office_ids, off_team_ids: set.setting.off_team_ids }
   const v = { isAdmin: viewer.isAdmin, ledTeamIds: viewer.ledTeamIds }
-  if (!viewer.isAdmin && viewer.ledTeamIds.length === 0) return { ok: true, viewer: v, setting, myAccounts, teams: [], offices: [], approvedPosts: [] }
+  // WAVE 159 (lane 159A4): an office admin whose reach is narrower than the tenant is offered the offices it oversees
+  // (coordinatedViewer.officeIds) — never every office, and never the workspace.
+  if (!viewer.isAdmin && viewer.ledTeamIds.length === 0 && viewer.officeIds.length === 0) return { ok: true, viewer: v, setting, myAccounts, teams: [], offices: [], approvedPosts: [] }
   let tq = svc.from("teams").select("id, name").eq("brokerage_id", s.actor.brokerageId).is("deleted_at", null)
-  if (!viewer.isAdmin) tq = tq.in("id", viewer.ledTeamIds)
+  if (!viewer.isAdmin) tq = tq.in("id", viewer.ledTeamIds.length ? viewer.ledTeamIds : ["00000000-0000-0000-0000-000000000000"])
   const [teamsRes, officesRes, postsRes] = await Promise.all([
     tq.order("name"),
-    viewer.isAdmin ? svc.from("locations").select("id, name").eq("brokerage_id", s.actor.brokerageId).order("name") : Promise.resolve({ data: [], error: null }),
+    viewer.isAdmin ? svc.from("locations").select("id, name").eq("brokerage_id", s.actor.brokerageId).order("name")
+      : viewer.officeIds.length ? svc.from("locations").select("id, name").eq("brokerage_id", s.actor.brokerageId).in("id", viewer.officeIds).order("name")
+      : Promise.resolve({ data: [], error: null }),
     svc.from("social_posts").select("id, platform, content, post_brief").eq("brokerage_id", s.actor.brokerageId).eq("approval_status", "approved").order("created_at", { ascending: false }).limit(40),
   ])
   if (teamsRes.error || officesRes.error || postsRes.error) return { ok: false, error: "Teams, offices or approved posts could not be read right now." }

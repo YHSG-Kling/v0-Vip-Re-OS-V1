@@ -434,6 +434,14 @@ export type DocumentDoorRules = {
   /** lib/kernel/deal-document-visibility.ts isClientVisibleDealDocument — passed in, never restated. */
   clientVisibleDealDocument: (doc: { client_visible?: boolean | null; uploaded_by?: string | null; doc_type?: string | null }, viewerUserId: string | null) => boolean
   /**
+   * WAVE 159 (lane 159A4): THE ONE LIST SCOPE for the session's staff seat (lib/auth/agent-work-oversight.ts
+   * resolveAgentWorkListScope + agentWorkInListScope) — passed in, never re-derived, and injected so this module (which client
+   * components import for its pure helpers) never pulls the roster resolver into their graph. `tenantWide` is the owner's reach
+   * (and the compliance officer's, read only); `holds` answers whether a narrower seat — a team lead, an office broker — oversees
+   * the record's agent (agents.id) or person (users.id). An unreadable scope is an error, never a pass.
+   */
+  staffScope: () => Promise<{ ok: true; tenantWide: boolean; holds: (owner: { agentId?: string | null; userId?: string | null }) => boolean } | { ok: false; error: string }>
+  /**
    * WAVE 159 (lane 159A1 — reach audit §7.2, report Q33 "owners tenant wide, brokers per location"): THE BOOKS' REACH, lane
    * 159A0's rule (lib/auth/agent-work-oversight.ts), supplied by the door's builder. `{ wholeTenant: true }` — does this seat's
    * reach cover the WHOLE tenant (the monthly board packet is every office's money)? Otherwise — is this expense's owner (its
@@ -487,14 +495,23 @@ async function locateDocumentRows(q: Q, ref: DocumentRef, actor: DocumentDoorAct
  *                their lane onto that deal still stands;
  *   · staff    — a row on a deal: exactly loadDealWorkAccess's `read` (so a reassigned agent loses the document on the next
  *                click); a row with no deal: their own upload, their own agent row (offers / licenses), their own contact's
- *                document, or the tenant admin roster.
+ *                document, or a roster seat whose list scope holds the record's agent or uploader (rules.staffScope);
+ *   · board packet — a books reader with a tenant-wide list scope.
  */
 async function mayOpenDocumentRow(q: Q, row: DocumentDoorRow, actor: DocumentDoorActor, rules: DocumentDoorRules): Promise<{ ok: true; allowed: boolean } | { ok: false; error: string }> {
   if (!row.brokerage_id || row.brokerage_id !== actor.brokerageId) return { ok: true, allowed: false }
   const ut = String(actor.userType ?? "").toLowerCase()
+  // WAVE 159 (lane 159A4): THE BOARD PACKET IS THE BOOKS. Its producer (lib/kernel/board-packet.ts) tells only the brokerage's
+  // finance admins, scoped to the tenant-wide seats — but this door minted it for any roster seat, a team lead included. It now
+  // opens for a books reader (rules.financeReaderUserTypes — a team lead is not one, m472) whose reach is the whole tenant: lane
+  // 159A1's books reach (rules.booksReach) where the door supplies it, else the same list scope (rules.staffScope). An office
+  // broker of a multi-office tenant reads the books office-filtered elsewhere, never the whole-tenant packet.
   if (row.kind === "board_packet") {
-    if (!rules.tenantAdminUserTypes.has(ut)) return { ok: true, allowed: false }
-    return rules.booksReach ? rules.booksReach({ wholeTenant: true }) : { ok: true, allowed: true }
+    if (!rules.financeReaderUserTypes.has(ut)) return { ok: true, allowed: false }
+    if (rules.booksReach) return rules.booksReach({ wholeTenant: true })
+    const reach = await rules.staffScope()
+    if (!reach.ok) return { ok: false, error: reach.error }
+    return { ok: true, allowed: reach.tenantWide }
   }
 
   if (ut === "contact") {
@@ -546,11 +563,33 @@ async function mayOpenDocumentRow(q: Q, row: DocumentDoorRow, actor: DocumentDoo
   }
   if (row.uploaded_by && row.uploaded_by === actor.userId) return { ok: true, allowed: true }
   if (row.kind === "expense_receipt" && rules.financeReaderUserTypes.has(ut)) {
-    // A books reader opens the receipts inside their reach (booksReach); one outside it still opens their OWN expense below.
-    if (!rules.booksReach) return { ok: true, allowed: true }
-    const reach = await rules.booksReach({ agentId: row.agent_id ?? null, teamId: row.team_id ?? null, locationId: row.location_id ?? null })
-    if (!reach.ok || reach.allowed) return reach
-  } else if (row.kind !== "expense_receipt" && rules.tenantAdminUserTypes.has(ut)) return { ok: true, allowed: true }
+    // A books reader opens the receipts inside their reach (booksReach, lane 159A1); one outside it still opens their OWN
+    // expense below. Without booksReach the receipt is judged by the staff list scope (fail closed, never the role alone).
+    if (rules.booksReach) {
+      const reach = await rules.booksReach({ agentId: row.agent_id ?? null, teamId: row.team_id ?? null, locationId: row.location_id ?? null })
+      if (!reach.ok || reach.allowed) return reach
+    } else {
+      const reach = await rules.staffScope()
+      if (!reach.ok) return { ok: false, error: reach.error }
+      if (reach.tenantWide || reach.holds({ agentId: row.agent_id ?? null, userId: row.uploaded_by ?? null })) return { ok: true, allowed: true }
+    }
+  } else if (row.kind !== "expense_receipt" && rules.tenantAdminUserTypes.has(ut)) {
+    // WAVE 159 (lane 159A4): THE ROSTER IS A ROLE, NOT A REACH. Any roster seat — a team lead, another office's broker — was
+    // minted a signed link to any non-deal document of the tenant. The roster arm now asks the ONE list scope
+    // (lib/auth/agent-work-oversight.ts): tenant-wide (the owner; the compliance officer, read only) opens any; a narrower seat
+    // opens a document whose agent — the row's own, else its contact's — or uploader it holds (rules.staffScope). Unreadable → refused.
+    const reach = await rules.staffScope()
+    if (!reach.ok) return { ok: false, error: reach.error }
+    if (reach.tenantWide) return { ok: true, allowed: true }
+    let ownerAgent = row.agent_id ?? null
+    if (!ownerAgent && row.contact_id) {
+      const { data: oc, error: ocErr } = await q.from("contacts").select("agent_id").eq("id", row.contact_id).eq("brokerage_id", actor.brokerageId).maybeSingle()
+      if (ocErr) return { ok: false, error: `the contact could not be read: ${ocErr.message}` }
+      ownerAgent = (oc as { agent_id?: string | null } | null)?.agent_id ?? null
+    }
+    if (reach.holds({ agentId: ownerAgent, userId: row.uploaded_by ?? null })) return { ok: true, allowed: true }
+    // Not in reach as staff: fall through to the seat's own-agent rules below (their own agent row, their own contact).
+  }
   const { data: me, error: meErr } = await q.from("agents").select("id").eq("user_id", actor.userId).eq("brokerage_id", actor.brokerageId).maybeSingle()
   if (meErr) return { ok: false, error: `the agent seat could not be read: ${meErr.message}` }
   const myAgentId = (me as { id?: string } | null)?.id ?? null

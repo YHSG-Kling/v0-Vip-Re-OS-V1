@@ -62,6 +62,12 @@ export async function getAgentCareerProgress(agentId: string): Promise<AgentCare
       brokerage_id: caller.brokerageId,
     })
     if (!admin.ok || !admin.isTenantAdmin) return null
+    // WAVE 159 (lane 159A4): the roster is a role, not a reach — another agent's production and tenure are read only when the
+    // agent sits in the caller's list scope (lib/auth/agent-work-oversight.ts: the owner's tenant, an office broker's office,
+    // a team lead's team; compliance reads tenant-wide). Unreadable → null, before any stat is computed.
+    const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+    const listed = await resolveAgentWorkListScope(svc, { userId: caller.userId, brokerageId: caller.brokerageId, userType: caller.userType })
+    if (!listed.ok || !agentWorkInListScope(listed.scope, { agentId: a.id })) return null
   }
 
   const current = (a.career_tier ?? "rookie") as CareerTier

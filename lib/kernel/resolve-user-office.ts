@@ -147,8 +147,11 @@ export interface HierarchyScope {
 }
 
 /** PURE: the C34 authorization rule. Never reads platform_role / superadmin; user_type widens only a SINGLE-office
- *  tenant (the §4 roster), never a multi-location one. */
-function resolveHierarchyScope(f: HierarchyFacts): HierarchyScope {
+ *  tenant (the §4 roster), never a multi-location one.
+ *  Exported (wave 159, lane 159A4) for its one other reader: lib/kernel/org-recipients.ts resolveOrgRecipients asks the
+ *  SAME rule in reverse — "whose scope holds this record?" — so a notification reaches the record's office broker and not
+ *  every broker of the tenant. One rule, two directions; never a copy of it. */
+export function resolveHierarchyScope(f: HierarchyFacts): HierarchyScope {
   const active = f.memberships.filter((m) => !m.revoked_at)
   const multi = f.tier === "multi_location" || f.officeIds.length >= 2
   if (active.some((m) => m.scope_kind === "tenant" && m.access_level === "leadership")) {

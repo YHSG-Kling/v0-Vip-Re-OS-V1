@@ -66,7 +66,23 @@ async function loadAgentContext(service: ReturnType<typeof createServiceClient>,
   return { contacts, transactions, tasks, leads, today }
 }
 
-async function loadBrokerContext(service: ReturnType<typeof createServiceClient>, brokerageId: string) {
+// WAVE 159 (lane 159A4): THE ROSTER IS A ROLE, NOT A REACH. This loader read every active agent's ytd_gci, every open deal
+// and every active lead of the TENANT for any broker / admin seat — one office's broker included ("owner tenant-wide, broker
+// per location"). It now takes the SESSION seat's ONE list scope (lib/auth/agent-work-oversight.ts, resolved in POST before
+// this runs): tenant-wide → as before; narrower → only the agents and deals the scope reaches, and only the leads the lead desk
+// (lib/auth/lead-visibility.ts applyLeadRowScope) shows this seat — none when the desk does not admit it. The leads read pins the session tenant itself too: a platform-kind desk scope with no tenant id pins nothing.
+type BrokerReach = {
+  scope: import("@/lib/auth/agent-work-oversight").AgentWorkListScope
+  leads: import("@/lib/auth/lead-visibility").LeadRowScope | null
+}
+async function loadBrokerContext(service: ReturnType<typeof createServiceClient>, brokerageId: string, reach: BrokerReach) {
+  const { applyAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+  const { applyLeadRowScope } = await import("@/lib/auth/lead-visibility")
+  const tenantWide = reach.scope.kind === "tenant"
+  const NO_ROW = "00000000-0000-0000-0000-000000000000"
+  const agentsRead = service.from("agents")
+    .select("id, user_id, ytd_gci, ytd_transactions, is_active")
+    .eq("brokerage_id", brokerageId).eq("is_active", true)
   const [{ data: agents }, { data: transactions }, { data: activeLeads }] = await Promise.all([
     // `cap_progress` is NOT read here any more. It was `ytd_gci / cap_amount`
     // — the agent's own earnings against a brokerage-side ceiling, i.e. the
@@ -74,17 +90,16 @@ async function loadBrokerContext(service: ReturnType<typeof createServiceClient>
     // `agent_cap_tracking`. Feeding a stale, mis-scaled number into the broker's
     // AI context would have it assert cap facts that no cheque agrees with, so
     // it is dropped rather than approximated; the cap surfaces read the ledger.
-    service.from("agents")
-      .select("id, user_id, ytd_gci, ytd_transactions, is_active")
-      .eq("brokerage_id", brokerageId).eq("is_active", true).limit(30),
-    service.from("transactions")
-      .select("id, deal_name, status, stage, close_date, purchase_price, health_score, agent_id")
-      .eq("brokerage_id", brokerageId).not("status", "eq", "closed").limit(20),
-    service.from("leads")
-      .select("id, lifecycle_state, lead_score")
-      .eq("brokerage_id", brokerageId).eq("is_active", true).limit(50),
+    (tenantWide ? agentsRead : agentsRead.in("id", reach.scope.agentIds.length ? reach.scope.agentIds : [NO_ROW])).limit(30),
+    applyAgentWorkListScope(
+      service.from("transactions").select("id, deal_name, status, stage, close_date, purchase_price, health_score, agent_id"),
+      reach.scope, { agent: "agent_id" },
+    ).not("status", "eq", "closed").limit(20),
+    reach.leads
+      ? applyLeadRowScope(service.from("leads").select("id, lifecycle_state, lead_score").eq("brokerage_id", brokerageId), reach.leads).eq("is_active", true).limit(50)
+      : Promise.resolve({ data: [] as Array<{ id: string; lifecycle_state: string | null; lead_score: number | null }> }),
   ])
-  return { agents, transactions, activeLeads }
+  return { agents, transactions, activeLeads, reach: tenantWide ? "whole brokerage" : "the teams or offices you oversee" }
 }
 
 async function loadLenderContext(service: ReturnType<typeof createServiceClient>, userId: string) {
@@ -462,6 +477,22 @@ export async function POST(req: NextRequest) {
   const seatTools = buildUserTypeSeatTools({ seat, brokerageId, userId: user.id, vendorId: vendorIdForSeat, titleDealIds })
   const mountedSeatToolNames = Object.keys(seatTools)
 
+  // WAVE 159 (lane 159A4): THE SEAT'S ONE LIST SCOPE (lib/auth/agent-work-oversight.ts) — from the SESSION (user, tenant,
+  // users.user_type), resolved at most once, before the broker context loader or the contact search reads anything. A scope
+  // that cannot be read refuses the broker context outright (fail closed) — never "every agent of the tenant".
+  let listScopeMemo: ReturnType<typeof resolveSeatListScope> | null = null
+  const seatListScope = () => (listScopeMemo ??= resolveSeatListScope(service, { userId: user.id, brokerageId, userType: profileUserType }))
+  let brokerReach: BrokerReach | null = null
+  if (seat !== "platform_staff" && seat !== "lender" && seat !== "vendor" && seat !== "title"
+    && (role === "broker" || role === "broker_owner" || role === "broker_admin" || role === "admin")) {
+    const listed = await seatListScope()
+    if (!listed.ok) return NextResponse.json({ error: listed.error }, { status: 403 })
+    const { resolveLeadVisibility } = await import("@/lib/auth/lead-visibility")
+    const desk = await resolveLeadVisibility(service, { userId: user.id, userType: profileUserType, platformRole, brokerageId })
+    if (!desk.allowed && desk.status === "unresolved") return NextResponse.json({ error: "The lead desk could not be read — the assistant is held until it can." }, { status: 403 })
+    brokerReach = { scope: listed.scope, leads: desk.allowed ? desk.scope : null }
+  }
+
   // Load role-scoped context + AI identity profile in parallel
   let ctx: Record<string, unknown> = {}
   let identity: AIIdentity | undefined
@@ -479,7 +510,7 @@ export async function POST(req: NextRequest) {
 
       if (seat === "platform_staff") return loadSuperadminContext(service)
       if (role === "agent" || role === "isa" || role === "team_lead") return loadAgentContext(service, user.id, brokerageId)
-      else if (role === "broker" || role === "broker_owner" || role === "broker_admin" || role === "admin") return loadBrokerContext(service, brokerageId)
+      else if (role === "broker" || role === "broker_owner" || role === "broker_admin" || role === "admin") return brokerReach ? loadBrokerContext(service, brokerageId, brokerReach) : {}
       else if (role === "tc") return loadTCContext(service, user.id, brokerageId)
       else if (role === "compliance_officer") return loadComplianceContext(service, brokerageId)
       return {}
@@ -615,6 +646,7 @@ export async function POST(req: NextRequest) {
         transaction_id: z.string().nullable().describe("UUID of related transaction, or null"),
       }),
       execute: async ({ title, description, priority, due_date, contact_id, transaction_id }) => { const deal = await deskDealForTool(transaction_id, { userId: user.id, userType: profileUserType, brokerageId }); if (!deal.ok) return { success: false, error: deal.error }
+        const who = await deskContactForTool(contact_id, { intent: "write", brokerageId }); if (!who.ok) return { success: false, error: who.error }
         const { data, error } = await service
           .from("tasks")
           .insert({
@@ -625,7 +657,7 @@ export async function POST(req: NextRequest) {
             description: description ?? undefined,
             priority,
             due_date: due_date ?? undefined,
-            contact_id: contact_id ?? undefined,
+            contact_id: who.id ?? undefined,
             transaction_id: deal.id ?? undefined,
             status: "pending",
           })
@@ -651,10 +683,13 @@ export async function POST(req: NextRequest) {
         // SAME insert shape this tool always wrote (§6: one implementation, two call
         // sites: this arbitrary-contact_id STAFF tool, and that file's contact-LOCKED
         // request_showing for customer-facing surfaces).
+        // WAVE 159 (lane 159A4): the contact id is MODEL OUTPUT — it passes the ONE contact gate first.
+        const who = await deskContactForTool(contact_id, { intent: "write", brokerageId }); if (!who.ok) return { success: false, error: who.error }
+        if (!who.id) return { success: false, error: "Name the contact to follow up with." }
         const result = await writeFollowUpActivity({
           brokerageId,
           agentId: await resolveAgentId(service as any, user.id),
-          contactId: contact_id,
+          contactId: who.id,
           activityType: activity_type,
           scheduledAt: scheduled_at,
           notes,
@@ -672,21 +707,17 @@ export async function POST(req: NextRequest) {
         message_body: z.string().describe("The message to send"),
       }),
       execute: async ({ contact_id, message_body }) => {
-        // Verify contact belongs to this brokerage
-        const { data: contact } = await service
-          .from("contacts")
-          .select("id, brokerage_id, agent_id")
-          .eq("id", contact_id)
-          .eq("brokerage_id", brokerageId)
-          .maybeSingle()
-
+        // WAVE 159 (lane 159A4): the tenant pin alone let a team lead message another team's client, and one office's broker
+        // any office's. The ONE contact gate (lib/auth/contact-access.ts assertCanActOnContact, from the session) decides first.
+        const who = await deskContactForTool(contact_id, { intent: "write", brokerageId }); if (!who.ok) return { success: false, error: who.error }
+        const contact = who.contact
         if (!contact) return { success: false, error: "Contact not found" }
 
         // Ledgered portal egress (wave 98, lib/portal/portal-message-egress.ts) — a COMMUNICATION
         // tool call: the staff member asked the copilot, so the actor is the session user.
         const { insertPortalMessage } = await import("@/lib/portal/portal-message-egress")
         const { data, error } = await insertPortalMessage(service, {
-            contact_id,
+            contact_id: contact.id,
             // contact.agent_id IS an agents.id; the old `?? user.id` fallback was the
             // wrong class on a NOT NULL agents(id) FK. Resolve instead.
             agent_id: contact.agent_id ?? (await resolveAgentId(service as any, user.id)),
@@ -716,15 +747,20 @@ export async function POST(req: NextRequest) {
         notes: z.string().nullable().describe("Optional reason for the status change"),
       }),
       execute: async ({ contact_id, status, notes }) => {
+        // WAVE 159 (lane 159A4): the ONE contact gate before the write (was: the tenant pin alone — any contact of the tenant).
+        const who = await deskContactForTool(contact_id, { intent: "write", brokerageId }); if (!who.ok) return { success: false, error: who.error }
+        if (!who.id) return { success: false, error: "Name the contact whose status should change." }
         const { data, error } = await service
           .from("contacts")
           .update({ status, notes: notes ?? undefined, updated_at: new Date().toISOString() })
-          .eq("id", contact_id)
+          .eq("id", who.id)
           .eq("brokerage_id", brokerageId)
           .select("id, first_name, last_name, status")
           .maybeSingle()
 
-        if (error || !data) return { success: false, error: error?.message ?? "Update failed" }
+        if (error) return { success: false, error: error.message }
+        // The update matched nothing (the select returned no row) — said, never reported as a change.
+        if (!data) return { success: false, error: "That contact was not changed — it may have been removed." }
         return { success: true, contact_id: data.id, name: `${data.first_name ?? ""} ${data.last_name ?? ""}`.trim(), new_status: data.status }
       },
     }),
@@ -739,12 +775,13 @@ export async function POST(req: NextRequest) {
         notes: z.string().describe("What happened — the outcome or result"),
       }),
       execute: async ({ contact_id, transaction_id, activity_type, title, notes }) => { const deal = await deskDealForTool(transaction_id, { userId: user.id, userType: profileUserType, brokerageId }); if (!deal.ok) return { success: false, error: deal.error }
+        const who = await deskContactForTool(contact_id, { intent: "write", brokerageId }); if (!who.ok) return { success: false, error: who.error }
         const { data, error } = await service
           .from("activities")
           .insert({
             brokerage_id: brokerageId,
             agent_id: await resolveAgentId(service as any, user.id),
-            contact_id: contact_id ?? undefined,
+            contact_id: who.id ?? undefined,
             transaction_id: deal.id ?? undefined,
             activity_type,
             title,
@@ -772,11 +809,20 @@ export async function POST(req: NextRequest) {
         const phoneDigits = q.replace(/\D/g, "")
         const isPhone = phoneDigits.length >= 7
 
-        let builder = service
+        // WAVE 159 (lane 159A4): the search ran tenant-wide for every staff seat, handing a team lead (or one office's broker)
+        // the ids of every contact in the brokerage. It now runs inside the seat's ONE list scope (contacts.agent_id is an
+        // agents.id): tenant-wide → the tenant; narrower → the contacts of the agents it reaches; none → nothing. Platform staff
+        // keep the tenant-pinned READ the contact gate gives them. An unreadable scope returns no matches and says why.
+        const listed = seat === "platform_staff" ? null : await seatListScope()
+        if (listed && !listed.ok) return { matches: [], error: listed.error }
+        const { applyAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+        const contactSearch = service
           .from("contacts")
           .select("id, first_name, last_name, email, phone, contact_type, contact_persona, last_contacted_at")
-          .eq("brokerage_id", brokerageId)
-          .limit(5)
+        let builder = (listed && listed.ok
+          ? applyAgentWorkListScope(contactSearch, listed.scope, { agent: "agent_id" })
+          : contactSearch.eq("brokerage_id", brokerageId)
+        ).limit(5)
 
         if (isPhone) {
           builder = builder.ilike("phone", `%${phoneDigits.slice(-7)}%`)
@@ -786,9 +832,10 @@ export async function POST(req: NextRequest) {
           builder = builder.or(`first_name.ilike.%${q}%,last_name.ilike.%${q}%`)
         }
 
-        const { data } = await builder
+        const { data, error: lookupError } = await builder
+        if (lookupError) return { matches: [], error: "The contact search could not run just now." }
         return {
-          matches: (data ?? []).map((c) => ({
+          matches: ((data ?? []) as Array<{ id: string; first_name: string | null; last_name: string | null; email: string | null; phone: string | null; contact_type: string | null; contact_persona: string | null; last_contacted_at: string | null }>).map((c) => ({
             contact_id: c.id,
             name: `${c.first_name ?? ""} ${c.last_name ?? ""}`.trim() || "(no name)",
             email: c.email,
@@ -868,20 +915,24 @@ export async function POST(req: NextRequest) {
         contact_id: z.string().describe("UUID of the contact"),
       }),
       execute: async ({ contact_id }) => {
-        // Verify contact in brokerage
-        const { data: contact } = await service
+        // WAVE 159 (lane 159A4): the ONE contact gate before the conversation read and the model call (a draft is saved, so
+        // it is a write intent). Was: the tenant pin alone — another team's client's latest message went into the prompt.
+        const who = await deskContactForTool(contact_id, { intent: "write", brokerageId }); if (!who.ok) return { success: false, error: who.error }
+        if (!who.id) return { success: false, error: "Name the contact to draft a reply for." }
+        const { data: contact, error: contactError } = await service
           .from("contacts")
           .select("id, first_name, last_name")
-          .eq("id", contact_id)
+          .eq("id", who.id)
           .eq("brokerage_id", brokerageId)
           .maybeSingle()
+        if (contactError) return { success: false, error: "That contact could not be read just now." }
         if (!contact) return { success: false, error: "Contact not found in your brokerage" }
 
         // Find most recent conversation for this contact
         const { data: convo } = await service
           .from("conversations")
           .select("id, type")
-          .eq("contact_id", contact_id)
+          .eq("contact_id", contact.id)
           .eq("brokerage_id", brokerageId)
           .order("last_message_at", { ascending: false })
           .limit(1)
@@ -915,7 +966,7 @@ export async function POST(req: NextRequest) {
           brokerageId,
           agentUserId: user.id,
           conversationId: convo.id,
-          contactId: contact_id,
+          contactId: contact.id,
           inboundMessageId: lastInbound?.id ?? null,
           inboundBody: lastInbound?.body ?? "",
           channel: draftChannel,
@@ -1101,11 +1152,12 @@ export async function POST(req: NextRequest) {
         contact_id: z.string().nullable().describe("Linked seller contact UUID if known"),
       }),
       execute: async ({ voice_input, session_id, contact_id }) => {
+        const who = await deskContactForTool(contact_id, { intent: "write", brokerageId }); if (!who.ok) return { success: false, error: who.error }
         const { stageListingFromVoice } = await import("@/app/actions/wizard-staging")
         const result = await stageListingFromVoice({
           voiceInput: voice_input,
           sessionId: session_id ?? undefined,
-          contactId: contact_id ?? undefined,
+          contactId: who.id ?? undefined,
         })
         return result
       },
@@ -1120,11 +1172,12 @@ export async function POST(req: NextRequest) {
         contact_id: z.string().nullable().describe("Buyer contact UUID — find via lookup_contact first if needed"),
       }),
       execute: async ({ voice_input, session_id, contact_id }) => {
+        const who = await deskContactForTool(contact_id, { intent: "write", brokerageId }); if (!who.ok) return { success: false, error: who.error }
         const { stageOfferFromVoice } = await import("@/app/actions/wizard-staging")
         const result = await stageOfferFromVoice({
           voiceInput: voice_input,
           sessionId: session_id ?? undefined,
-          contactId: contact_id ?? undefined,
+          contactId: who.id ?? undefined,
         })
         return result
       },
@@ -1378,7 +1431,13 @@ export async function POST(req: NextRequest) {
   // the same session-tenant proof as the tools (a partner seat never reads it).
   let contactMemorySection = ""
   const claimedContactId = typeof (body as { contactId?: unknown }).contactId === "string" ? (body as { contactId: string }).contactId : null
-  if (seatPolicy.customerPersonaToolsForContact && claimedContactId) {
+  // WAVE 159 (lane 159A4): the acting-for contact arrives on the REQUEST BODY and its memory goes into the prompt — the ONE
+  // contact gate (read intent) decides before it is read. A refused contact mounts no customer tools and adds no memory.
+  const actingFor = seatPolicy.customerPersonaToolsForContact && claimedContactId
+    ? await deskContactForTool(claimedContactId, { intent: "read", brokerageId })
+    : null
+  if (actingFor && !actingFor.ok) console.warn("[ai-chat] acting-for contact refused by the contact gate:", actingFor.error)
+  if (seatPolicy.customerPersonaToolsForContact && claimedContactId && actingFor?.ok) {
     const { data: contact, error: cErr } = await service
       .from("contacts")
       .select("id, agent_id, contact_type, contact_persona, home_owner_status")
@@ -1462,4 +1521,36 @@ async function deskDealForTool(
   const desk = await requireDealDesk(transactionId, seat)
   if (!desk.ok) return { ok: false, error: `Not linked to that deal: ${desk.error}` }
   return { ok: true, id: desk.transactionId }
+}
+
+/**
+ * THE CONTACT A STAFF COPILOT TOOL MAY ACT ON (wave 159, lane 159A4). `contact_id` in every contact tool is MODEL OUTPUT (or,
+ * for the acting-for contact, the request body) and was honoured on the tenant pin alone: a team lead could mark, message or
+ * draft for another team's client, and one office's broker for any office's. A named contact now passes THE ONE CONTACT GATE
+ * (lib/auth/contact-access.ts assertCanActOnContact — the session's own seat: an agent their own, a team lead their teams',
+ * an office admin their offices', read-only staff only on a read) and must sit in the route's session tenant; the tool then
+ * uses the id the gate ADMITTED. No contact named: `{ ok: true, id: null }`. Not exported (a route module).
+ */
+async function deskContactForTool(
+  contactId: string | null | undefined,
+  opts: { intent: "read" | "write"; brokerageId: string | null | undefined },
+): Promise<{ ok: true; id: string | null; contact: { id: string; brokerage_id: string | null; agent_id: string | null } | null } | { ok: false; error: string }> {
+  if (contactId == null || String(contactId).trim() === "") return { ok: true, id: null, contact: null }
+  if (!opts.brokerageId) return { ok: false, error: "Your brokerage could not be confirmed." }
+  const { assertCanActOnContact } = await import("@/lib/auth/contact-access")
+  const access = await assertCanActOnContact(String(contactId), { intent: opts.intent })
+  if (!access.ok) return { ok: false, error: `Not linked to that contact: ${access.error}` }
+  const c = access.contact as { id: string; brokerage_id?: string | null; agent_id?: string | null }
+  if (c.brokerage_id !== opts.brokerageId) return { ok: false, error: "That contact is not in your brokerage." }
+  return { ok: true, id: c.id, contact: { id: c.id, brokerage_id: c.brokerage_id ?? null, agent_id: c.agent_id ?? null } }
+}
+
+/** The SESSION seat's one list scope (lib/auth/agent-work-oversight.ts) — the broker context and the contact search. */
+async function resolveSeatListScope(
+  service: ReturnType<typeof createServiceClient>,
+  viewer: { userId: string; brokerageId: string | null | undefined; userType: string | null },
+) {
+  if (!viewer.brokerageId) return { ok: false as const, error: "Your brokerage could not be confirmed." }
+  const { resolveAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+  return resolveAgentWorkListScope(service as never, { userId: viewer.userId, brokerageId: viewer.brokerageId, userType: viewer.userType })
 }

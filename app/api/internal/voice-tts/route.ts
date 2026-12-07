@@ -72,8 +72,7 @@ export async function POST(req: NextRequest) {
   // to the voice door, so (a) the cloned-voice gate judged every agent's clone against NO tenant and refused it
   // ("voice_not_yours" — lib/did/speech-route.ts decideCloneEligibility requires the tenant), which is why the backup live
   // face never spoke in the agent's voice: every turn came back 502; and (b) the characters were booked as platform spend
-  // with no tenant ceiling and no tenant receipt. The signed-in branch keeps its pre-existing shape (null: the agent's own
-  // assistant, gated by speaker).
+  // with no tenant ceiling and no tenant receipt. The signed-in branch now reads the SESSION user's own tenant (159A4).
   let ttsBrokerageId: string | null = null
   if (liveSessionId) {
     // ── Simli fail-over leg: session-scoped, no Supabase session required ──
@@ -104,12 +103,21 @@ export async function POST(req: NextRequest) {
       ? { voiceId: identity.voiceId, source: "agent_clone" }
       : { voiceId: FALLBACK_VOICE_ID, source: "platform_fallback" }
   } else {
-    // ── Existing signed-in path — BYTE-IDENTICAL to pre-lane-63B behavior ──
+    // ── Existing signed-in path — the pre-lane-63B shape, plus the session user's own tenant (wave 159) ──
     const supabase = await createClient()
     const { data: { user } } = await supabase.auth.getUser()
     if (!user) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
     }
+    // WAVE 159 (159A4, handed over by 159M): the signed-in speech's tenant is the SESSION user's own brokerage — read off their
+    // users row, never a body. It passed `brokerageId: null`, so the cloned-voice gate (which requires the tenant) refused the
+    // agent's OWN assistant clone on every turn — the same defect 159M fixed on the Simli leg — and the characters were booked
+    // with no tenant ceiling. A refused read refuses (no speech on an unknown tenant).
+    const { data: me, error: meErr } = await supabase.from("users").select("brokerage_id").eq("id", user.id).maybeSingle()
+    if (meErr) {
+      return NextResponse.json({ error: "Your account could not be read — no speech was produced." }, { status: 503 })
+    }
+    ttsBrokerageId = (me as { brokerage_id: string | null } | null)?.brokerage_id ?? null
     // Resolve self-voice (honors voice_preference: clone vs generic choice) —
     // the SAME resolver for both formats; a Simli turn speaks in the same
     // cloned voice the browser-TTS path already uses, never a second identity.

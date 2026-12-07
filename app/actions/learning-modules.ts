@@ -40,6 +40,35 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { resolveAgentIdInBrokerage } from "@/lib/kernel/agent-identity"
 import { pickLearningModulesForActor, type LearningActorKind, type LearningModulePick } from "@/lib/learning-router/composer"
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
+import { resolveAgentWorkListScope, agentWorkInListScope, type AgentWorkListScope } from "@/lib/auth/agent-work-oversight"
+
+// WAVE 159 (lane 159A4, reach audit — 5 rows; Q33 "training configuration tenant-level for the authorized admin, team-specific
+// where delegated"): the roster gate is a list of user types, not a reach. A team lead created a module with team_id = another
+// team (assigned to that team's members), edited and published another team's module, and set any module published for the
+// whole tenant. A module with a team is changed by a seat whose reach covers that team (its lead; the broker of the team's
+// office; the tenant owner). A team-less module is the tenant's curriculum: any admin may DRAFT one and edit their own draft,
+// but only a tenant-wide seat that may write changes someone else's or publishes one. The ONE list scope.
+type ModuleReach = { userId: string; scope: AgentWorkListScope; office: Map<string, string | null> }
+async function moduleReach(svc: ReturnType<typeof createServiceClient>, auth: { userId: string; brokerageId: string; userType: string }): Promise<{ ok: true; reach: ModuleReach } | { ok: false; error: string }> {
+  const ls = await resolveAgentWorkListScope(svc, auth)
+  if (!ls.ok) return { ok: false, error: ls.error }
+  const { data, error } = await svc.from("teams").select("id, location_id").eq("brokerage_id", auth.brokerageId)
+  if (error) return { ok: false, error: "Your brokerage's teams could not be read — this is held until they can." }
+  return { ok: true, reach: { userId: auth.userId, scope: ls.scope, office: new Map(((data ?? []) as Array<{ id: string; location_id: string | null }>).map((t) => [t.id, t.location_id ?? null])) } }
+}
+function teamInReach(r: ModuleReach, teamId: string): boolean {
+  return r.scope.kind === "tenant" || agentWorkInListScope(r.scope, { teamId, locationId: r.office.get(teamId) ?? null })
+}
+/** May this seat leave a module in the state { team_id, status, authored_by }? Asked of the row BEFORE and AFTER a change. */
+function moduleStateInReach(r: ModuleReach, m: { team_id: string | null; status?: string | null; authored_by?: string | null }): boolean {
+  if (!r.scope.canWrite) return false
+  if (r.scope.kind === "tenant") return true
+  if (m.team_id) return teamInReach(r, m.team_id)
+  return m.status !== "published" && !!m.authored_by && m.authored_by === r.userId
+}
+function moduleVisible(r: ModuleReach, teamId: string | null): boolean {
+  return !teamId || teamInReach(r, teamId)
+}
 
 type Channel =
   | "article"
@@ -113,6 +142,13 @@ export async function createLearningModuleAction(
 ): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
   const auth = await requireAdmin()
   if (!auth.ok) return auth
+  {
+    const mr = await moduleReach(createServiceClient(), auth)
+    if (!mr.ok) return mr
+    if (!moduleStateInReach(mr.reach, { team_id: input?.teamId ?? null, status: "draft", authored_by: auth.userId })) {
+      return { ok: false, error: input?.teamId ? "That team is outside your oversight" : "Your seat cannot create modules" }
+    }
+  }
 
   // WAVE 155 (155R17): the receipt — requireAdmin's SESSION user and tenant.
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
@@ -158,6 +194,18 @@ export async function updateLearningModuleAction(
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const auth = await requireAdmin()
   if (!auth.ok) return auth
+  {
+    const svc = createServiceClient()
+    const { data: cur, error: curErr } = await svc.from("learning_modules").select("team_id, status, authored_by").eq("id", id).eq("brokerage_id", auth.brokerageId).maybeSingle()
+    if (curErr) return { ok: false, error: "The module could not be read — nothing was changed" }
+    if (!cur) return { ok: false, error: "Module not found" }
+    const mr = await moduleReach(svc, auth)
+    if (!mr.ok) return mr
+    const before = cur as { team_id: string | null; status: string | null; authored_by: string | null }
+    const after = { ...before, team_id: patch?.teamId !== undefined ? patch.teamId ?? null : before.team_id, status: patch?.status ?? before.status }
+    if (!moduleStateInReach(mr.reach, before)) return { ok: false, error: before.team_id ? "This module belongs to a team outside your oversight" : "Only the tenant owner can change a brokerage-wide module" }
+    if (!moduleStateInReach(mr.reach, after)) return { ok: false, error: after.team_id ? "That team is outside your oversight" : "Only the tenant owner can publish a brokerage-wide module" }
+  }
 
   // WAVE 155 (155R17): the receipt — requireAdmin's SESSION user and tenant.
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
@@ -222,6 +270,14 @@ export async function publishLearningModuleAction(
     .eq("brokerage_id", auth.brokerageId)
     .maybeSingle()
   if (modErr || !mod) return { ok: false, error: modErr?.message ?? "Module not found" }
+  {
+    const mr = await moduleReach(supabase, auth)
+    if (!mr.ok) return mr
+    // Publishing leaves the module published: a team module needs its team in reach; a tenant module a tenant-wide seat.
+    if (!moduleStateInReach(mr.reach, { team_id: (mod as { team_id?: string | null }).team_id ?? null, status: "published", authored_by: (mod as { authored_by?: string | null }).authored_by ?? null })) {
+      return { ok: false, error: (mod as { team_id?: string | null }).team_id ? "This module belongs to a team outside your oversight" : "Only the tenant owner can publish a brokerage-wide module" }
+    }
+  }
   // WAVE 155 (155C — owner R1): a course whose quiz is required but has no valid question can never be completed (never an
   // automatic pass), so it is not published — the author is told why, in the same words the learner would see.
   const { courseQuizReadiness, COURSE_NOT_COMPLETABLE_MESSAGE } = await import("@/lib/academy/quiz")
@@ -565,14 +621,16 @@ export async function listLearningModulesForBrokerageAction(opts?: {
   const auth = await requireAdmin()
   if (!auth.ok) return auth
   const supabase = createServiceClient()
+  const mr = await moduleReach(supabase, auth)
+  if (!mr.ok) return mr
   const { data, error } = await supabase
     .from("learning_modules")
-    .select("id, title, summary, status, channels, published_at, display_priority")
+    .select("id, title, summary, status, channels, published_at, display_priority, team_id")
     .eq("brokerage_id", auth.brokerageId)
     .order("created_at", { ascending: false })
     .limit(opts?.limit ?? 100)
   if (error) return { ok: false, error: error.message }
-  const rows = (data ?? []).map((r: Record<string, unknown>) => ({
+  const rows = (data ?? []).filter((r: Record<string, unknown>) => moduleVisible(mr.reach, (r.team_id as string | null) ?? null)).map((r: Record<string, unknown>) => ({
     id:               r.id as string,
     title:            r.title as string,
     summary:          (r.summary as string | null) ?? null,
@@ -622,6 +680,8 @@ export async function getModulePublicationsAction(): Promise<
   if (!auth.ok) return auth
 
   const supabase = createServiceClient()
+  const mr = await moduleReach(supabase, auth)
+  if (!mr.ok) return mr
   const { data, error } = await supabase
     .from("learning_module_channel_publications")
     .select("module_id, channel, status, external_url, external_id, external_table, published_at, error_message, created_at")
@@ -629,10 +689,19 @@ export async function getModulePublicationsAction(): Promise<
     .order("created_at", { ascending: false })
     .limit(1000)
   if (error) return { ok: false, error: error.message }
+  // A publication is visible when its module is (a team module only within reach).
+  const moduleIds = [...new Set((data ?? []).map((r: Record<string, unknown>) => r.module_id as string).filter(Boolean))]
+  const teamOfModule = new Map<string, string | null>()
+  if (moduleIds.length > 0 && mr.reach.scope.kind !== "tenant") {
+    const { data: mods, error: modsErr } = await supabase.from("learning_modules").select("id, team_id").eq("brokerage_id", auth.brokerageId).in("id", moduleIds)
+    if (modsErr) return { ok: false, error: "The modules could not be read — the ledger is held until they can." }
+    for (const m of (mods ?? []) as Array<{ id: string; team_id: string | null }>) teamOfModule.set(m.id, m.team_id ?? null)
+  }
+  const visible = mr.reach.scope.kind === "tenant" ? (data ?? []) : (data ?? []).filter((r: Record<string, unknown>) => teamOfModule.has(r.module_id as string) && moduleVisible(mr.reach, teamOfModule.get(r.module_id as string) ?? null))
 
   return {
     ok: true,
-    publications: (data ?? []).map((r: Record<string, unknown>) => ({
+    publications: visible.map((r: Record<string, unknown>) => ({
       moduleId:      r.module_id as string,
       channel:       r.channel as string,
       status:        (r.status as string) ?? "unknown",

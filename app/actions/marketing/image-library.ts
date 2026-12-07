@@ -207,21 +207,45 @@ export async function removeLibraryImageAction(id: string): Promise<{ ok: boolea
   const p = await callerProfile()
   if (!p) return { ok: false, error: "Unauthorized" }
   const svc = createServiceClient()
-  const { data: row } = await svc.from("marketing_assets")
-    .select("id, visibility_scope, brokerage_id").eq("id", id).eq("asset_type", "image").maybeSingle()
+  const { data: row, error: rowErr } = await svc.from("marketing_assets")
+    .select("id, visibility_scope, brokerage_id, created_by").eq("id", id).eq("asset_type", "image").maybeSingle()
+  if (rowErr) return { ok: false, error: "That image could not be read — nothing was removed." }
   if (!row) return { ok: false, error: "Not found" }
 
   if ((row as any).visibility_scope === "platform") {
     if (!isPlatformMarketing(p)) return { ok: false, error: "Forbidden — platform marketing staff only" }
   } else {
+    // WAVE 159 (lane 159A4, §7.2). Two holes: (1) a non-platform row whose brokerage_id was NULL matched a caller whose
+    // session tenant was ALSO null (null !== null is false) — fail OPEN; (2) ANY seat of the tenant — an agent, a vendor or
+    // a contact seat — deleted ANY colleague's library image. Now: the row must carry the caller's SESSION tenant; the
+    // person who saved it may remove it; anyone else needs a seat that may write over that person's work (the list scope:
+    // a team lead's own team, an office broker's offices, the owner tenant-wide — the compliance officer reviews, never
+    // deletes). An image nobody is recorded as saving is tenant content: a tenant-wide seat's.
     const ctx = await getAgentContext()
-    if (!ctx.isAuthenticated || ctx.brokerageId !== (row as any).brokerage_id) return { ok: false, error: "Forbidden" }
+    const rowBrokerage = (row as { brokerage_id?: string | null }).brokerage_id ?? null
+    if (!ctx.isAuthenticated || !ctx.userId || !ctx.brokerageId || !rowBrokerage || ctx.brokerageId !== rowBrokerage) return { ok: false, error: "Forbidden" }
+    const savedBy = (row as { created_by?: string | null }).created_by ?? null
+    if (savedBy !== ctx.userId) {
+      const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+      const listed = await resolveAgentWorkListScope(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType })
+      if (!listed.ok) return { ok: false, error: listed.error }
+      const mayRemove = listed.scope.canWrite && (listed.scope.kind === "tenant" || (!!savedBy && agentWorkInListScope(listed.scope, { userId: savedBy })))
+      if (!mayRemove) return { ok: false, error: "Only the person who saved this image, or a leader over their work, can remove it." }
+    }
   }
-  const rowTenant = (row as { visibility_scope?: string }).visibility_scope === "platform" ? null : (row as { brokerage_id?: string | null }).brokerage_id ?? null
+  // The delete's tenant is a DISCRIMINATOR, never an absent id (lib/kernel/tenant-scope.ts): a platform row is every
+  // tenant's only because platform marketing staff were proven above; a tenant row REFUSES a missing brokerage.
+  const { tenantScope, platformScope, applyTenantScope, scopeBrokerageId } = await import("@/lib/kernel/tenant-scope")
+  const scope = (row as { visibility_scope?: string }).visibility_scope === "platform"
+    ? platformScope("a platform library image, removed by platform marketing staff (isPlatformMarketing checked above)")
+    : tenantScope((row as { brokerage_id?: string | null }).brokerage_id, "removeLibraryImageAction")
+  const rowTenant = scopeBrokerageId(scope)
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const ledgered = async (): Promise<Awaited<ReturnType<typeof removeLibraryImageAction>>> => {
-  const { error } = await svc.from("marketing_assets").delete().eq("id", id)
-  return error ? { ok: false, error: error.message } : { ok: true }
+  // Tenant-pinned for a tenant row and COUNTED (CLAUDE.md §3: a delete that matches nothing also resolves).
+  const { data: removed, error } = await applyTenantScope(svc.from("marketing_assets").delete().eq("id", id) as any, scope).select("id")
+  if (error) return { ok: false, error: error.message }
+  return (removed?.length ?? 0) === 0 ? { ok: false, error: "That image was already gone — nothing was removed." } : { ok: true }
   }
   return rowTenant ? ledgerSessionAction({ brokerageId: rowTenant, action: "marketing.library_image.remove", actor: { type: "user", userId: p.userId }, subject: { type: "marketing_asset", id: id }, riskClass: "IRREVERSIBLE", reasonCode: "HUMAN_REQUESTED" }, ledgered).then((r) => ("success" in r ? { ok: false as const, error: r.error ?? "Not recorded" } : r)) : ledgered()
 }

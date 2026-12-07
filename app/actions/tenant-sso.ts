@@ -107,6 +107,12 @@ async function requireBrokerageAdmin(): Promise<AdminGate | { ok: false; error: 
   if (!ctx.ok) return { ok: false, error: "Unauthorized" }
   if (!ADMIN_TYPES.has(ctx.userType ?? "")) return { ok: false, error: "Forbidden — brokerage admin only" }
   const svc = createServiceClient()
+  // Tenant configuration (wave 159, 159A4 — Q33): a broker of some offices does not point the whole tenant's sign-in at an
+  // identity provider; the owner, or a broker with oversight of every office, does (the one list scope, tenant + write).
+  const { resolveAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+  const listed = await resolveAgentWorkListScope(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType })
+  if (!listed.ok) return { ok: false, error: listed.error }
+  if (listed.scope.kind !== "tenant" || !listed.scope.canWrite) return { ok: false, error: "Only the tenant owner, or a broker with oversight of every office, can change single sign-on." }
   const { data: brk } = await svc
     .from("brokerages").select("plan_tier")
     .eq("id", ctx.brokerageId).maybeSingle()
@@ -187,14 +193,29 @@ export async function getSsoPanel(): Promise<
   { ok: true; panel: SsoPanel } | { ok: false; error: string }
 > {
   const ctx = await resolveActingContext()
-  if (!ctx.ok) return { ok: false, error: "Unauthorized" }
+  if (!ctx.ok || !ctx.brokerageId) return { ok: false, error: "Unauthorized" }
   const svc = createServiceClient()
 
-  const [{ data: brk }, { data: row }] = await Promise.all([
+  // WAVE 159 (lane 159A4, §7.2). This read had NO seat test: every member of the tenant — an agent, a vendor seat, a
+  // contact seat — read the tenant's identity-provider configuration (metadata URL, email domain, the provider's error
+  // detail) through the service client. SSO is TENANT configuration (Q33: tenant-level for the authorized admin): the
+  // connection is now returned only to a tenant-wide seat (the owner, a broker with oversight of every office, the
+  // compliance reviewer — lib/auth/agent-work-oversight.ts), and managing it to one of those that may write. Everyone else
+  // gets the plan facts and no connection. A refused scope read refuses.
+  const { resolveAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+  const listed = await resolveAgentWorkListScope(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType })
+  if (!listed.ok) return { ok: false, error: listed.error }
+  const readsConnection = listed.scope.kind === "tenant"
+  const canManage = readsConnection && listed.scope.canWrite && ADMIN_TYPES.has(ctx.userType ?? "")
+
+  const [{ data: brk, error: brkErr }, connRead] = await Promise.all([
     svc.from("brokerages").select("plan_tier").eq("id", ctx.brokerageId).maybeSingle(),
-    svc.from("tenant_sso_connections").select(ROW_COLUMNS)
-      .eq("brokerage_id", ctx.brokerageId).maybeSingle(),
+    readsConnection
+      ? svc.from("tenant_sso_connections").select(ROW_COLUMNS).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+      : Promise.resolve({ data: null, error: null }),
   ])
+  if (brkErr || connRead.error) return { ok: false, error: "Your sign-in settings could not be read." }
+  const row = connRead.data
 
   const tier = (brk as any)?.plan_tier ?? null
   const configured = getSsoAdminConfig().configured
@@ -203,7 +224,7 @@ export async function getSsoPanel(): Promise<
     panel: {
       tierAllowed: tierAllowsSso(tier),
       tierLabel: isCanonicalTier(tier) ? TIER_LABELS[tier] : "your current",
-      canManage: ADMIN_TYPES.has(ctx.userType ?? ""),
+      canManage,
       adminConfigured: configured,
       unconfiguredNote: configured ? null : SSO_NOT_CONFIGURED_NOTE,
       acsUrl: samlAcsUrl(),
