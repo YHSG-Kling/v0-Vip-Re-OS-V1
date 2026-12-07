@@ -1824,7 +1824,7 @@ export async function saveVideoTemplate(data: {
   // (getVideoTemplates reads it for all of them). A write to a cross-tenant library is the PLATFORM's — the platform
   // 'marketing' capability, write, through the one platform gate (lib/platform/require-capability.ts) — and a tenant seat is
   // refused in words until tenant-owned templates exist: OWNER SQL PACKET
-  // supabase/migrations/m1347-video-templates-tenant-library.sql (NOT APPLIED) adds the tenant column that makes them possible.
+  // supabase/migrations/m1351-video-templates-tenant-library.sql (NOT APPLIED) adds the tenant column that makes them possible.
   const { requirePlatformCapability } = await import("@/lib/platform/require-capability")
   const platform = await requirePlatformCapability("marketing", { requireWrite: true })
   if (!platform.ok || !platform.userId) {

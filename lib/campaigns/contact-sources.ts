@@ -182,6 +182,10 @@ const PERSONA_ALIASES: Record<string, CampaignPersona> = {
   upsizing: "upsize",
   relocation: "relocated",
   veteran: "military",
+  // WAVE 159 (lane 159T, OC-14): a PCS move is the military persona, never a contact type (the owner names "military/PCS").
+  pcs: "military",
+  military_pcs: "military",
+  relocating: "relocated",
   pre_foreclosure: "foreclosure",
   expired_listing: "expired",
   for_sale_by_owner: "fsbo",

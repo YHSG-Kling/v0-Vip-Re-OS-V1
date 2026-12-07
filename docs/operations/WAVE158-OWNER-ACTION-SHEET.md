@@ -1,5 +1,10 @@
 # Wave 158 — the owner's work order (2026-12-03)
 
+> **A DATED RECORD SINCE 2026-12-07 (wave 159, lane 159O).** This is no longer the current list. The current owner sheet is
+> `WAVE159-OWNER-ACTION-SHEET.md`; it carries forward every row still open here. The CODE GREEN row below now reads NOT MET
+> and says superseded: the commit it certified, `250763069d73a6168cb02d70d3b57bfaa5e7a207`, is the PRE-Wave-159 tree, and
+> Wave 159 code has landed on top of it. Nothing else on this sheet was rewritten; read every "today" on it as of its own date.
+
 **For:** the owner (privileged SQL, Vercel, GitHub Actions, counsel, provider accounts, spend). **Drafted by:** wave 158, lane
 158N, from the repository at commit b05ec1aef and the Wave 158 lane reports. **No lane ran anything on this sheet. Lane 158N made
 no live read and no write.** This sheet supersedes `WAVE157-OWNER-ACTION-SHEET.md` as the CURRENT list. The Wave 157 file stays
@@ -28,7 +33,7 @@ public release.
 <!-- release-states:start -->
 | State | Status | Date | Origin | Reader | Evidence |
 |---|---|---|---|---|---|
-| CODE GREEN | MET | 2026-12-03 | ci | integrator | head 250763069d73a6168cb02d70d3b57bfaa5e7a207: guards run 47193390854 green, both halves; build run 47193390773 green; chain log final line GUARD_EXIT=0 |
+| CODE GREEN | NOT MET | 2026-12-07 | ci | integrator | superseded (wave 159, lane 159O): this sheet is the dated wave-158 record and its row certifies nothing. The last certified commit is 250763069d73a6168cb02d70d3b57bfaa5e7a207 (guards run 47193390854 and build run 47193390773, both green on 2026-12-03), which is the PRE-Wave-159 tree; Wave 159 code has landed on top of it. The row that counts is the CODE GREEN row of WAVE159-OWNER-ACTION-SHEET.md, written MET only after the chain prints its green exit line on the Wave 159 commit and CI finishes green on that same commit. |
 | SECURITY READBACK GREEN | NOT MET | 2026-11-30 | live_read | Wave 157 integrator | read 2026-11-30 22:00:17 UTC on hrvaqgvukzxfskkcrwbt: five private buckets open, listing-media 0 RESTRICTIVE, §R.6 not applied, 4 seed seats unlinked. Not re-read in Wave 158 (needs a live read by the owner/integrator). |
 | LEGAL/LICENSING READY | NOT MET | — | — | — | no counsel sign-off and no provider license or contract recorded |
 | PREVIEW LIVE VERIFIED | NOT MET | — | — | — | no deployment exists; the owner-approved manual E2E has not run |
@@ -37,8 +42,9 @@ public release.
 
 ### How CODE GREEN is written MET, and what may change after it
 
-- **The row that counts is this sheet's.** The Wave 157 and Wave 156 rows read NOT MET and say they are superseded. The rule
-  refuses a superseded row that reads MET (`supersededRowHonest`).
+- **The row that counted was this sheet's until 2026-12-07.** Since then it is the Wave 159 sheet's, and this sheet's row
+  reads NOT MET and says superseded, like the Wave 157 and Wave 156 rows. The rule refuses a superseded row that reads MET
+  (`supersededRowHonest`), and the release rules now derive the current sheet as the highest-numbered one.
 - **The exact form the row must take** (`releaseStateVerdict`, `codeGreenSha`):
   `| CODE GREEN | MET | <YYYY-MM-DD> | ci | integrator | head <full 40-character sha>: guards run <id> green, both halves; build run <id> green; chain log final line GUARD_EXIT=0 |`
   Write `head <sha>` FIRST in the evidence. The first `head` / `at` / `sha` / `commit` followed by a hex string is the
@@ -46,7 +52,8 @@ public release.
   not leave the token `GUARD_EXIT=0` out.
 - **The files that may change AFTER the certified commit without making the row stale** (`CODE_GREEN_EXEMPT`):
   `docs/operations/ACTIVATION-CHECKLIST.md`, `docs/operations/WAVE158-OWNER-ACTION-SHEET.md`,
-  `docs/operations/WAVE157-OWNER-ACTION-SHEET.md` and `docs/operations/WAVE156-OWNER-ACTION-SHEET.md`. Any other change
+  `docs/operations/WAVE157-OWNER-ACTION-SHEET.md` and `docs/operations/WAVE156-OWNER-ACTION-SHEET.md` (since 2026-12-07:
+  every `WAVE<n>-OWNER-ACTION-SHEET.md` in the tree, derived by the release rules). Any other change
   makes the row certify an OLDER tree, and it reads NOT MET. That includes the final report, an OWNER-SQL status line or a
   migration header, so commit those BEFORE the commit you certify.
 - **A shallow checkout refuses.** When a checkout does not hold the certified commit, the rule cannot compare it with the
@@ -493,7 +500,8 @@ provider stubs) except the CI runs, which are GitHub's own.
 ## Step 14 — the public release decision
 
 - **Category:** public release decision
-- **Live today:** NOT MET. Of the states above only CODE GREEN reads MET (written 2026-12-03), and nothing is deployed.
+- **Live today:** NOT MET. Of the states above none reads MET since 2026-12-07: CODE GREEN was written MET on 2026-12-03 for
+  `250763069d73a6168cb02d70d3b57bfaa5e7a207` and is superseded by the Wave 159 sheet. Nothing is deployed.
 - **Who:** the owner only. A green CI, a green chain or an optimistic provider status never writes this row.
 - **Before:** `test:release-blockers` prints 0 owner obligations open and the four other states MET.
 - **Do:** write the PUBLIC RELEASE AUTHORIZED row MET, origin `owner`, in your own words.
@@ -520,7 +528,7 @@ provider stubs) except the CI runs, which are GitHub's own.
 | D7 | Preview behind access, a real render worker, Vercel env, a memory-sized build runner | 11 | NOT MET — M1 / M2 NOT OBSERVED; O3 / O4 open | ACTIVATION-CHECKLIST §6.7 |
 | D8 | Manual E2E against the newly certified commit, serial live halves, provider budget zero | 12 | NOT RUN — MANUAL-E2E line NOT RUN; no certified Wave 158 commit | this sheet's MANUAL-E2E line |
 | D9 | Four tenant shapes, presell, moved agent, consent, avatar, PDF, receipt and rollback in preview | 13 | NOT MET — no deployment; every lane proof is SIMULATED | lane reports 158A–158G |
-| D10 | Five release states, judged separately; the owner alone authorizes | table above | CODE GREEN MET (written 2026-12-03); the other four NOT MET | the release-state table |
+| D10 | Five release states, judged separately; the owner alone authorizes | table above | CODE GREEN was MET from 2026-12-03 to 2026-12-07 for 25076306 and now reads NOT MET (superseded by the Wave 159 sheet); the other four NOT MET | the release-state table |
 
 ## Provider and contract table (every row PENDING OWNER / COMMERCIAL APPROVAL)
 

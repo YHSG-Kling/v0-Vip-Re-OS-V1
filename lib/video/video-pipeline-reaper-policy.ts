@@ -6,6 +6,9 @@
 // workflow stalled (D-ID never finished, a render died, the worker never picked it up) and a manager
 // must own it instead of letting it fall through the cracks. This decides keep vs escalate by state +
 // age. No I/O — unit-testable; the runner feeds it the live rows.
+//
+// It is also the STALE WORKFLOW-RUN policy (bottom of this file): the one keep/escalate rule serves both reapers
+// (wave 159, lane 159P — see "THE ONE STALE-RUN RULE").
 
 export type VideoReapAction = "keep" | "escalate"
 
@@ -57,9 +60,67 @@ export interface VideoReapInput {
 
 /** PURE. Should this video-pipeline row be escalated as a stalled workflow? */
 export function classifyStaleVideo(input: VideoReapInput): VideoReapAction {
-  if (TERMINAL_STATES.has(input.status)) return "keep"
-  if (BLOCKED_STATES.has(input.status)) return "keep"
-  const threshold = VIDEO_STALE_HOURS[input.status]
+  return classifyStaleRun({ staleHours: VIDEO_STALE_HOURS, blocked: BLOCKED_STATES, terminal: TERMINAL_STATES }, input)
+}
+
+// ═══ THE ONE STALE-RUN RULE ══════════════════════════════════════════════════════════════════════
+// The video reaper above and the workflow-run reaper below decide keep vs escalate the same way, from a status and
+// an age. A terminal status is kept. A status blocked on a human is kept. An unknown status is kept, because reaping
+// blindly is worse than waiting. A known non-terminal status is escalated once it reaches its threshold. Only the
+// three vocabularies differ, so each reaper passes its own and the rule runs once.
+
+interface StaleRunPolicy {
+  staleHours: Readonly<Record<string, number>>
+  blocked: ReadonlySet<string>
+  terminal: ReadonlySet<string>
+}
+
+function classifyStaleRun(policy: StaleRunPolicy, input: { status: string; ageHours: number }): "keep" | "escalate" {
+  if (policy.terminal.has(input.status)) return "keep"
+  if (policy.blocked.has(input.status)) return "keep"
+  const threshold = policy.staleHours[input.status]
   if (threshold === undefined) return "keep" // unknown non-terminal state — don't reap blindly
   return input.ageHours >= threshold ? "escalate" : "keep"
+}
+
+// ═══ STALE WORKFLOW RUNS (the chain engine: listing-appt-prep, etc.) ═════════════════════════════
+// A chain stuck mid-execution ('running'/'pending') past a threshold has stalled and must get a manager owner
+// (campaign_orchestrator owns workflow_runs) instead of falling through the cracks. Chains intentionally WAITING on
+// a human ('paused'/'needs_approval') are never reaped. Its runner is lib/workflow-orchestrator/stale-run-reaper.ts.
+//
+// MERGED (orphan doctrine §1.1, CLAUDE.md §6; wave 159, lane 159P). lib/workflow-orchestrator/stale-run-policy.ts was
+// classifyStaleVideo's body written a second time, token for token, with the workflow vocabulary. Merged over:
+//   - the thresholds (running 2h, pending 2h);
+//   - the blocked set (paused, needs_approval);
+//   - the terminal set (completed, done, failed, cancelled);
+//   - the keep-unknown rule;
+//   - the exported names classifyStaleWorkflowRun, WORKFLOW_RUN_STALE_HOURS, WorkflowRunReapAction and
+//     WorkflowRunReapInput.
+// The survivor is this file rather than the generic one because lib/kernel/reporting-autonomy.ts, held by another
+// lane this wave, imports VIDEO_FINISHED_STATUSES from here. Parity: scripts/wave159-p-guard.ts §3 drives both
+// classifiers across every status in both vocabularies × ages on both sides of each threshold.
+
+export type WorkflowRunReapAction = "keep" | "escalate"
+
+/** A chain run still actively executing should complete within minutes — even with video renders,
+ *  well under an hour. 2h is a conservative stalled threshold (no false-reaping a legit long chain). */
+export const WORKFLOW_RUN_STALE_HOURS: Record<string, number> = {
+  running: 2,
+  pending: 2,
+}
+
+/** Waiting on a human / a condition — intentional, never stale. */
+const WORKFLOW_RUN_BLOCKED_STATES = new Set(["paused", "needs_approval"])
+
+/** Terminal — never reaped. */
+const WORKFLOW_RUN_TERMINAL_STATES = new Set(["completed", "done", "failed", "cancelled"])
+
+export interface WorkflowRunReapInput {
+  status: string
+  ageHours: number
+}
+
+/** PURE. Should this workflow_run be escalated as a stalled chain? */
+export function classifyStaleWorkflowRun(input: WorkflowRunReapInput): WorkflowRunReapAction {
+  return classifyStaleRun({ staleHours: WORKFLOW_RUN_STALE_HOURS, blocked: WORKFLOW_RUN_BLOCKED_STATES, terminal: WORKFLOW_RUN_TERMINAL_STATES }, input)
 }

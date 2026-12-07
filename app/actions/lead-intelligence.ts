@@ -43,7 +43,7 @@ import { STANDARD_TIMELINES, type StandardTimeline } from "@/constants/crm-stand
 import { requirePermission } from "@/lib/security/rbac"
 import { isTenantAdminOrPlatformStaff, resolveTenantAdmin } from "@/lib/auth/resolve-user-role"
 import { revalidatePath } from "next/cache"
-import { PeopleDataClient } from "@/lib/external" // wave 157 (157K): BatchDataClient retired here — the address lookups read RentCast through requestPropertyFacts
+import { PeopleDataClient } from "@/lib/external/peopledata-client" // wave 157 (157K): BatchDataClient retired here — the address lookups read RentCast through requestPropertyFacts
 import { IDXBrokerClient } from "@/lib/idxbroker-client"
 // OSINTClient's import went with scrapeSocialMotivatedSellerSignals — it was this
 // file's only consumer. The client itself is alive at lib/osint-client.ts and is

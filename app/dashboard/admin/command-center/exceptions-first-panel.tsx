@@ -54,9 +54,8 @@ export function commandCenterRoleShape(input: {
   return "brokerage"
 }
 
-export function commandCenterRoleShapeLabel(shape: CommandCenterRoleShape): string {
-  return ROLE_SHAPE[shape].label
-}
+// TOMBSTONE (wave 159, integration): `commandCenterRoleShapeLabel` was removed — it had no caller. The role's label and lens
+// are read in ONE place, `ROLE_SHAPE[shape]` inside the panel below (search `const role = ROLE_SHAPE[shape]`).
 
 /** PURE — the drill-down choices this viewer may be OFFERED, cut to the 159A0 list scope. FAIL CLOSED: a refused scope
  *  (null) offers nothing but the viewer's own default view; a tenant-wide scope keeps every option; a narrower scope keeps

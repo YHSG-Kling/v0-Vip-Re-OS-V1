@@ -1,7 +1,7 @@
 import Link from "next/link"
 import { redirect } from "next/navigation"
 import { createClient } from "@/lib/supabase/server"
-import { listNotifications, countUnreadNotifications } from "@/lib/kernel"
+import { listNotifications, countUnreadNotifications } from "@/lib/kernel/notification-center"
 // WAVE 155 (lane 155R20): the two marks ride the ONE survivor, app/actions/notifications.ts markNotificationRead / markAllRead
 // (the act-as write seam: a read_only grant is refused, zero rows is a refusal). The duplicate app/actions/notification-actions.ts
 // is retired — it is now a tombstone naming this survivor.

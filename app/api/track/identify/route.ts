@@ -61,7 +61,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createServiceClient } from '@/lib/supabase/service'
 import { decidePublicDoor, callerIpFrom } from '@/lib/security/public-rate-limit'
-import { processKernelEvent } from '@/lib/kernel'
+import { processKernelEvent } from '@/lib/kernel/notification-engine'
 import { KernelEvent } from '@/lib/kernel/events'
 import { normalizeVisitorEmail, normalizeVisitorPhone, readGpcSignal, resolveFirstPartyIdentity } from '@/lib/lead-intelligence/visitor-identity-resolver'
 

@@ -219,7 +219,11 @@ function nextNyAt(from: Date, wd: string, hour: number): Date {
   throw new Error("no slot")
 }
 const APPT1 = nextNyAt(new Date(NOW.getTime() + 8 * 86_400_000), "Mon", 15) // a Monday ≥ 8 days out
-const APPT2 = nextNyAt(new Date(NOW.getTime() + 8 * 86_400_000), "Tue", 15)
+// The Tuesday AFTER APPT1 (wave 159, 159D): computed from NOW+8d on its own, a run between Sunday 15:00 and Monday 15:00 New York
+// put this Tuesday six days BEFORE APPT1 — outside the sweep window §H opens two days before APPT1's checkpoint — so the cancelled
+// booking was never looked at and RULE 5 NEG read `cancelled: 0` (red on 2026-12-07, a Monday). Anchored to APPT1, it is the next
+// day on every run.
+const APPT2 = nextNyAt(new Date(APPT1.getTime() + 3_600_000), "Tue", 15)
 const BUILT = new Date(NOW.getTime() - 3_600_000).toISOString()
 const daysAgo = (d: number) => new Date(NOW.getTime() - d * 86_400_000).toISOString().slice(0, 10)
 

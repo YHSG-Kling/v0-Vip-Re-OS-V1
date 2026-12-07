@@ -119,6 +119,8 @@ const OVERRIDE: Record<string, string> = {
 }
 const REPLACE: Record<string, string> = {
   "lib/kernel/index.ts": "export async function processKernelEvent(){ globalThis.__W157I.calls.kernelEvents++; return { ok: true } }",
+  // wave 159 (159P): the app's kernel-barrel imports now name the defining module, so processKernelEvent arrives from notification-engine
+  "lib/kernel/notification-engine.ts": "export async function processKernelEvent(){ globalThis.__W157I.calls.kernelEvents++; return { ok: true } }",
   // A KEYED ledger: an act with an idempotencyKey / cycle runs once per key and replays after (the live claim → 23505 → replay);
   // an act with neither key runs every time (what the real ledger does without a key).
   "lib/kernel/action-ledger.ts": "const seen = () => (globalThis.__W157I.ledgerKeys ??= new Set()); export async function withActionLedger(m, fn, opts){ globalThis.__W157I.calls.ledger++; const k = !m ? null : m.idempotencyKey ? 'key|' + m.idempotencyKey : (m.cycle && m.subject && m.subject.id) ? [m.brokerageId, m.subject.type, m.subject.id, m.action, m.cycle].join(':') : null; if (k && seen().has(k)) return opts && opts.replay ? opts.replay({ kind: 'replayed' }) : undefined; if (k) seen().add(k); return await fn() }; export async function ledgerSessionAction(_m, fn){ globalThis.__W157I.calls.ledger++; return await fn() }",

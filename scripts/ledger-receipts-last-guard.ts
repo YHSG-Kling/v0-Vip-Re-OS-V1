@@ -136,6 +136,8 @@ stubModule("@/lib/voice/twilio-outbound", "export async function endOutboundAiCa
 stubModule("@/lib/voice/twilio-voice", "export async function resolveInboundContext(svc, n) { return n === '+15550000001' ? { brokerageId: globalThis.__R21B, authToken: 'stub' } : null }; export function validateTwilioSignature() { return globalThis.__R21.sigOk }")
 stubModule("@/lib/did/live-session-metering", "export async function endLiveAgentSession(id, s) { globalThis.__R21.meter++; return { ok: true, minutesBilled: s / 60 } }")
 stubModule("@/lib/kernel", "export const KernelEvent = new Proxy({}, { get: (_, k) => String(k).toLowerCase() }); export async function processKernelEvent() { globalThis.__R21.events++; return { ok: true } }")
+// wave 159 (159P): the app's kernel-barrel imports now name the defining module, so processKernelEvent arrives from notification-engine (KernelEvent from the real lib/kernel/events)
+stubModule("@/lib/kernel/notification-engine", "export async function processKernelEvent() { globalThis.__R21.events++; return { ok: true } }")
 
 const B = "b1550000-0000-4000-8000-0000000000a1", B2 = "b2550000-0000-4000-8000-0000000000a1"
 const U = "a1550000-0000-4000-8000-0000000000a1", A = "a2550000-0000-4000-8000-0000000000a1"

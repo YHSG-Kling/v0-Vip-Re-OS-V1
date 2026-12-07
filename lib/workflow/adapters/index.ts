@@ -10,8 +10,7 @@ import { registry } from "../channel-registry"
 import { emailAdapter }             from "./email"
 import { smsAdapter }               from "./sms"
 import { voiceDropAdapter }         from "./voice-drop"
-import { waitAdapter }              from "./wait"
-import { conditionAdapter }         from "./condition"
+// wait + condition: see controlFlowAdapter below (wave 159, 159P — the two files were the same no-op adapter twice).
 import { directMailAdapter }        from "./direct-mail"
 import { videoAdapter }             from "./video"
 import { aiImageAdapter }           from "./ai-image"
@@ -30,6 +29,26 @@ import { addToSegmentAdapter, removeFromSegmentAdapter, removeFromCampaignAdapte
 
 // In-app message adapter (inline — simple enough to not need its own file)
 import type { ChannelAdapter, StepContext, StepResult } from "../channel-registry"
+
+/**
+ * CONTROL-FLOW STEPS — `wait` and `condition`. The adapter does no work for either: the executor owns their meaning.
+ *   - wait: the delay is encoded in delay_days/delay_hours on the NEXT step and applied by advanceEnrollment.
+ *   - condition: the executor reads step.condition_field/operator/value and continues or skips (its branching logic).
+ * The adapter only reports "sent" so the executor records the step as completed and schedules the next one, with the
+ * channel as the provider key.
+ *
+ * MERGED (orphan doctrine §1.1, CLAUDE.md §6; wave 159, lane 159P): lib/workflow/adapters/wait.ts and
+ * lib/workflow/adapters/condition.ts were this same no-op adapter written twice, token for token except the channel.
+ * Both files are deleted; each carries no other behaviour. Parity: scripts/wave159-p-guard.ts drives both
+ * channels through this registry and reads back { status: "sent", providerKey: <channel> }.
+ * Each registration keeps its literal `channel: "<name>"` key: the registration list is read as text by
+ * scripts/step-palette-consolidation-simulator.ts ("every step the palette offers has a registered adapter").
+ */
+function controlFlowStep(channel: "wait" | "condition"): ChannelAdapter["execute"] {
+  return async (_ctx: StepContext): Promise<StepResult> => ({ status: "sent", providerKey: channel })
+}
+const waitAdapter: ChannelAdapter = { channel: "wait", execute: controlFlowStep("wait") }
+const conditionAdapter: ChannelAdapter = { channel: "condition", execute: controlFlowStep("condition") }
 
 const inAppAdapter: ChannelAdapter = {
   channel: "in_app",
