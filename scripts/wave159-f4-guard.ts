@@ -730,6 +730,26 @@ async function main() {
   }
   G.__F4.seat = null
 
+  // ════ §P2 R2C-17 ═══════════════════════════════════════════════════════════════════════════════════════════════════════
+  section("§P2 R2C-17 app/actions/phone-provisioning.ts — the phone plan's billing is read only by the seats that may buy a number")
+  const pp = await load("app/actions/phone-provisioning.ts")
+  if (typeof pp.getPhoneAllowanceStatusAction === "function" && typeof pp.getTenantPhoneMeterAction === "function") {
+    const phoneWorld = (): MemClient => memSupabase({ brokerages: [{ id: T1, plan_tier: "brokerage" }], brokerage_phone_numbers: [], phone_usage_rollups: [], platform_settings: [] }, { uuidIds: true })
+    const reads: string[] = []
+    const watched = (): MemClient => { const db = phoneWorld(); const f0 = (db as any).from.bind(db); (db as any).from = (t: string) => { reads.push(t); return f0(t) }; return db }
+    for (const [label, userType] of [["a contact seat", "contact"], ["a vendor (lender) seat", "vendor"], ["an agent", "agent"]] as const) {
+      reads.length = 0; G.__F4.mem = watched(); G.__F4.seat = { userId: AGENT_USER, actorUserId: AGENT_USER, agentId: null, brokerageId: T1, userType }
+      const al = await quiet(() => pp.getPhoneAllowanceStatusAction())
+      const me = await quiet(() => pp.getTenantPhoneMeterAction())
+      check(`B1 NEGATIVE ${label} reads neither the number allowance's prices nor the billable phone meter (refused before any read)`,
+        al?.success === false && me?.success === false && reads.length === 0, { al, me, reads })
+    }
+    reads.length = 0; G.__F4.mem = watched(); G.__F4.seat = { userId: OWNER_USER, actorUserId: OWNER_USER, agentId: null, brokerageId: T1, userType: "broker_owner" }
+    const alOk = await quiet(() => pp.getPhoneAllowanceStatusAction())
+    check("B1 POSITIVE the brokerage owner reads the allowance (the gate admits the purchasing roster)", alOk?.success === true, alOk)
+  }
+  G.__F4.seat = null
+
   console.log(`\n${passed} passed, ${failed} failed`)
   if (fails.length) console.log(`failed: ${fails.join(" | ")}`)
   console.log("BLIND SPOTS: the per-IP / per-widget minute throttles are per instance (lib/security/public-rate-limit.ts); the hourly bound is durable. A non-browser caller can forge a Referer on the iframe load — the throttles and the hourly bound inside the tenant's live-avatar cap are what bound it. The iframe page and the loader are judged by stripped source. The real database's compare-and-set atomicity (READ COMMITTED re-check) is modelled, not run.")
