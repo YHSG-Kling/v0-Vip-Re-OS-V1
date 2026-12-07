@@ -43,7 +43,9 @@ type Db = { from: (t: string) => any; storage?: any }
 
 // The pre-listing meeting kit's pieces (wave 157, lane 157M.2 — lib/listing-presentation/meeting-kit.ts MEETING_KIT_KIND) are
 // stored in this same registry under their own document types; each is private_client.
-export const ARTIFACT_KINDS = ["book_edition", "presentation_deck", "seller_cma_report", "seller_net_sheet", "listing_marketing_plan", "listing_intake_packet", "leave_behind_booklet", "meeting_print_pack"] as const
+// WAVE 159 (159D, OC-30): the seller's seven printed box-kit pieces are ONE kind (the piece is on detail.piece) and the buyer
+// consultation's printable pack is its own kind — both private client material, produced through this same door.
+export const ARTIFACT_KINDS = ["book_edition", "presentation_deck", "seller_cma_report", "seller_net_sheet", "listing_marketing_plan", "listing_intake_packet", "leave_behind_booklet", "meeting_print_pack", "seller_box_kit_piece", "buyer_consultation_pack"] as const
 export type ArtifactKind = (typeof ARTIFACT_KINDS)[number]
 export const ARTIFACT_PRIVACY_CLASSES = ["public_marketing", "private_client"] as const
 export type ArtifactPrivacyClass = (typeof ARTIFACT_PRIVACY_CLASSES)[number]
@@ -92,6 +94,9 @@ export interface ArtifactRecord {
   /** Prepared on the principal's behalf under a 157B grant: principal, preparer, grant reference and the version prepared. */
   delegation: { grant_id: string; membership_id: string; principal_user_id: string; preparer_user_id: string; version: number } | null
   detail: Record<string, unknown>
+  /** WAVE 159 (159D, OC-30): which of SEVERAL files of one kind for one source this is (the box kit's seven pieces share the kind
+   *  and the presentation). Versions are counted — and superseded — within (kind, source, version_key); absent = the one file. */
+  version_key?: string | null
 }
 
 /** PURE: the state the evidence supports — and whether an approval on file no longer covers what is on file. @proofSeam */
@@ -133,6 +138,9 @@ export const ARTIFACT_GRANT_KIND: Record<ArtifactKind, "book" | "presentation" |
   book_edition: "book", presentation_deck: "presentation",
   // The meeting kit's pieces (lane 157M.2) — one grant kind for the kit; the kit's slide deck stays `presentation`.
   seller_cma_report: "meeting_kit", seller_net_sheet: "meeting_kit", listing_marketing_plan: "meeting_kit", listing_intake_packet: "meeting_kit", leave_behind_booklet: "meeting_kit", meeting_print_pack: "meeting_kit",
+  // WAVE 159 (159D): the box kit's pieces are the seller's private pre-listing material (the kit's grant); the buyer's pack is a
+  // presentation for the buyer.
+  seller_box_kit_piece: "meeting_kit", buyer_consultation_pack: "presentation",
 }
 
 /**
@@ -208,7 +216,10 @@ export interface ProduceArtifactArgs {
    * checkpoint), not by a person: the record's preparer reads `manager:<key>` and the ledger row's actor is that manager, so no
    * person is named who did not act. `preparedBy` is ignored when this is set. Approval stays a person's (the principal's).
    */
-  preparedByManager?: "listing_concierge" | null
+  preparedByManager?: "listing_concierge" | "shopping_agent" | null
+  /** WAVE 159 (159D, OC-30): one version line per (kind, source, versionKey) — set when one source has several files of one kind
+   *  (the box kit's seven pieces), so piece two never supersedes piece one. Omitted = the single file of that kind and source. */
+  versionKey?: string | null
   render: () => Promise<RenderedArtifactPdf>
 }
 
@@ -240,13 +251,15 @@ async function db(client?: Db): Promise<Db> {
 
 const ROW_COLUMNS = "id, brokerage_id, agent_id, contact_id, listing_id, document_type, blob_url, file_name, file_size, metadata, created_at"
 
-/** Every version of one source's artifact, newest first (tenant-pinned; a refused read is an error, never "none"). */
-export async function readArtifactVersions(svc: Db, brokerageId: string, kind: ArtifactKind, sourceId: string): Promise<{ ok: true; rows: Array<{ id: string; record: ArtifactRecord; row: Record<string, any> }> } | { ok: false; error: string }> {
+/** Every version of one source's artifact, newest first (tenant-pinned; a refused read is an error, never "none"). With
+ *  `versionKey` (wave 159, 159D) only that file's line — one of several files of one kind for the source; omitted = every row. */
+export async function readArtifactVersions(svc: Db, brokerageId: string, kind: ArtifactKind, sourceId: string, versionKey?: string | null): Promise<{ ok: true; rows: Array<{ id: string; record: ArtifactRecord; row: Record<string, any> }> } | { ok: false; error: string }> {
   const { data, error } = await svc.from("generated_documents").select(ROW_COLUMNS).eq("brokerage_id", brokerageId).eq("document_type", kind).eq("metadata->>source_id", sourceId).limit(200)
   if (error) return { ok: false, error: `the artifact's versions could not be read (${error.message})` }
   const rows = ((data ?? []) as Array<Record<string, any>>)
     .map((r) => ({ id: String(r.id), record: (r.metadata?.artifact ?? null) as ArtifactRecord | null, row: r }))
     .filter((r): r is { id: string; record: ArtifactRecord; row: Record<string, any> } => !!r.record && typeof r.record.version === "number")
+    .filter((r) => versionKey === undefined || (r.record.version_key ?? null) === versionKey)
     .sort((a, b) => b.record.version - a.record.version)
   return { ok: true, rows }
 }
@@ -273,7 +286,7 @@ export async function produceArtifact(args: ProduceArtifactArgs, deps: ProduceAr
     const evidence = await verifyPdfBytes(rendered.bytes, { pageCount: rendered.pageCount, sha256: rendered.sha256 })
     if (!evidence.ok) return { ok: false, state: "render_failed", error: `The rendered file did not verify: ${evidence.problems.join("; ")}` }
     // 3 · VERSION (same bytes as the newest version → that row, not a second copy)
-    const prior = await readArtifactVersions(svc, args.brokerageId, args.kind, args.source.id)
+    const prior = await readArtifactVersions(svc, args.brokerageId, args.kind, args.source.id, args.versionKey ? args.versionKey : undefined)
     if (!prior.ok) return { ok: false, state: "refused", error: prior.error }
     const newest = prior.rows[0] ?? null
     if (newest && newest.record.sha256 === evidence.sha256 && !newest.record.superseded_by) {
@@ -281,7 +294,7 @@ export async function produceArtifact(args: ProduceArtifactArgs, deps: ProduceAr
     }
     const version = (newest?.record.version ?? 0) + 1
     // 4 · STORE (document-class bucket, docref reference — signed on read through the session door)
-    const path = `client-docs/${args.brokerageId}/artifacts/${args.kind}/${args.source.id}/v${version}-${evidence.sha256.slice(0, 12)}.pdf`
+    const path = `client-docs/${args.brokerageId}/artifacts/${args.kind}/${args.source.id}/${args.versionKey ? `${args.versionKey}-` : ""}v${version}-${evidence.sha256.slice(0, 12)}.pdf`
     let ref: string
     try { ref = await (deps.host ?? defaultHost)(svc, ARTIFACT_STORAGE_BUCKET, path, rendered.bytes) } catch (e) { return { ok: false, state: "render_failed", error: `The file could not be stored: ${(e as Error)?.message ?? String(e)}` } }
     if (!ref) ref = toDocumentRef(ARTIFACT_STORAGE_BUCKET, path)
@@ -295,6 +308,7 @@ export async function produceArtifact(args: ProduceArtifactArgs, deps: ProduceAr
       verification: { ok: true, page_count: evidence.pageCount, sha256: evidence.sha256, byte_size: evidence.byteSize, at: now.toISOString(), problems: [] },
       approval: null, deliveries: [], qr: args.qr ?? null, toc: rendered.toc ?? [], superseded_by: null, detail: args.detail ?? {},
       delegation: args.delegation ? { grant_id: args.delegation.grantId, membership_id: args.delegation.membershipId, principal_user_id: args.principalUserId, preparer_user_id: args.preparedBy, version } : null,
+      ...(args.versionKey ? { version_key: args.versionKey } : {}),
     }
     const fileName = `${args.kind}-v${version}.pdf`
     const { data: ins, error: insErr } = await svc.from("generated_documents").insert({
@@ -360,7 +374,7 @@ async function writeRecord(svc: Db, brokerageId: string, row: Record<string, any
 async function preparerStillAuthorized(svc: Db, brokerageId: string, rec: ArtifactRecord, row: Record<string, any>, authorize: ArtifactAuthorizer): Promise<{ ok: true } | { ok: false; reason: string }> {
   if (rec.prepared_by === rec.principal_user_id) return { ok: true }
   // A registered manager's autonomous preparation carries no grant to lose; the principal's own approval covers it.
-  if (/^manager:listing_concierge$/.test(rec.prepared_by)) return { ok: true }
+  if (/^manager:(listing_concierge|shopping_agent)$/.test(rec.prepared_by)) return { ok: true }
   const { data, error } = await svc.from("users").select("user_type").eq("id", rec.prepared_by).eq("brokerage_id", brokerageId).maybeSingle()
   if (error) return { ok: false, reason: "the preparer's seat could not be read" }
   if (!data) return { ok: false, reason: "the person who prepared it is no longer in this workspace" }

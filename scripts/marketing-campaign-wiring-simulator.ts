@@ -670,9 +670,11 @@ const CHECKS: Check[] = [
     file: "studioSend",
     name: "the Studio's manual send calls ONLY the gated sendEmailCampaign, after the person confirms, and reads success before saying sent",
     assert: (s) => callsFunction(s, "sendEmailCampaign") && !callsFunction(s, "dispatchEmail") && !callsFunction(s, "sendCampaignNow")
-      && /window\.confirm\(/.test(s) && s.indexOf("window.confirm(") < s.indexOf("sendEmailCampaign(campaignId)")
+      // Wave 159 resume (159A3, OC-4): the call now also hands the row's version (a compliance officer's send is version-checked);
+      // the assertion follows the call's opening `sendEmailCampaign(campaignId` — the order rule is unchanged.
+      && /window\.confirm\(/.test(s) && s.indexOf("sendEmailCampaign(campaignId") > -1 && s.indexOf("window.confirm(") < s.indexOf("sendEmailCampaign(campaignId")
       && /if\s*\(\s*!result\?\.success\s*\)/.test(s) && s.search(/if\s*\(\s*!result\?\.success\s*\)/) < s.indexOf("onDone("),
-    mutate: (raw) => replaceOnce(raw, "const result = await sendEmailCampaign(campaignId)", "const result = await sendCampaignNow({} as any, campaignId) as any"),
+    mutate: (raw) => replaceOnce(raw, "const result = await sendEmailCampaign(campaignId, undefined, undefined, { expectedVersion: version ?? null })", "const result = await sendCampaignNow({} as any, campaignId) as any"),
   },
 
   // ══ E. Ad-OS actions — the 4.2 → 4.3 → 4.5 chain is real ══════════════════

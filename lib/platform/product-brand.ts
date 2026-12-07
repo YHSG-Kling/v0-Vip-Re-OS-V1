@@ -46,12 +46,9 @@ export interface ProductBrand {
    * is ONE subscriber — never a platform default).
    */
   name: string
-  /**
-   * WAVE 159 (lane 159I, owner OC-27): the software COMPANY that sells the subscriptions and sends the platform's own mail —
-   * VIPAgents.ai. It is the sender identity in the platform's marketing footer, beside `postalAddress`. Optional on the type so a
-   * hand-built brand still type-checks; resolveProductBrand always fills it.
-   */
-  companyName?: string
+  // WAVE 159 (159I merge, owner OC-27) — TOMBSTONE: a `companyName` field lived here on lane 159I's branch. The COMPANY's name has
+  // ONE spelling, the consent kernel's PLATFORM_CONTROLLER_NAME (lib/kernel/compliance/consent-component.ts:504, which /legal and
+  // every form already read); the company's legal name on the platform's email is `legalName` below (159E2). Its callers moved there.
   tagline: string
   primaryColor: string
   accentColor: string
@@ -72,11 +69,15 @@ export interface ProductBrand {
   /** The platform's own D-ID live agent (lane 77B). */
   liveAgent: ProductLiveAgent
   /**
-   * WAVE 159 (lane 159I): the company's PHYSICAL POSTAL ADDRESS for the footer of the platform's own marketing email (CAN-SPAM
-   * applies to business-to-business commercial email too). null = not on file → every platform marketing send is held
-   * (lib/platform/platform-marketing-loop.ts readiness). Written by the brand card on the growth board (setProductBrandAction).
+   * WAVE 159 (lane 159E2, OC-21): the platform's OWN sender identity on its email to prospective subscribers. The legal business
+   * name (null → the COMPANY's one spelling, consent-component.ts PLATFORM_CONTROLLER_NAME — 159I merge, OC-27: the company sends,
+   * never the product), and a physical postal address with street, city, state and ZIP. Platform email never
+   * borrows a tenant's: the sales rep's home brokerage is only a delivery key (lib/platform/sales-rep.ts). With no address on
+   * file a platform MARKETING email is refused when it is assembled (lib/kernel/communications/assemble-email.ts, fail closed); a
+   * transactional one still goes. Set by platform marketing staff in the brand kit (the growth board's brand card).
    */
-  postalAddress?: string | null
+  legalName: string | null
+  postalAddress: string | null
 }
 
 export const DEFAULT_PRODUCT_LIVE_AGENT: ProductLiveAgent = {
@@ -90,11 +91,11 @@ export const DEFAULT_PRODUCT_LIVE_AGENT: ProductLiveAgent = {
 }
 
 // WAVE 159 (lane 159I, owner OC-27): the product has no name yet, so the default is a NEUTRAL placeholder ("VIP Agents" was the
-// company's name standing in for the product's). The company is VIPAgents.ai. The tagline is the positioning the owner allows —
-// built by people who work in real estate to end the switching between tools — with no performance number.
-export const DEFAULT_PRODUCT_BRAND: ProductBrand & { companyName: string } = {
+// company's name standing in for the product's). The company is VIPAgents.ai (consent-component.ts PLATFORM_CONTROLLER_NAME). The
+// tagline is the positioning the owner allows — built by people who work in real estate to end the switching between tools — with
+// no performance number.
+export const DEFAULT_PRODUCT_BRAND: ProductBrand = {
   name: "Real Estate OS",
-  companyName: "VIPAgents.ai",
   tagline: "Built by people who work in real estate, so the whole business runs in one place instead of across disconnected tools",
   primaryColor: "#0F172A",
   accentColor: "#F59E0B",
@@ -103,6 +104,7 @@ export const DEFAULT_PRODUCT_BRAND: ProductBrand & { companyName: string } = {
   voicePitch: "an AI-powered operating system for real-estate brokerages, teams, and agents — an accountable AI team that handles reception, follow-up, marketing, and operations in one command center",
   receptionGreeting: "Are you calling to learn about the platform, or are you already a customer who needs support?",
   liveAgent: DEFAULT_PRODUCT_LIVE_AGENT,
+  legalName: null,
   postalAddress: null,
 }
 
@@ -132,7 +134,6 @@ export function resolveProductBrand(raw: any): ProductBrand {
   const r = raw ?? {}
   return {
     name: (typeof r.name === "string" && r.name.trim()) ? r.name.trim().slice(0, 60) : DEFAULT_PRODUCT_BRAND.name,
-    companyName: (typeof r.companyName === "string" && r.companyName.trim().length >= 2) ? r.companyName.trim().replace(/\s+/g, " ").slice(0, 80) : DEFAULT_PRODUCT_BRAND.companyName,
     tagline: (typeof r.tagline === "string" && r.tagline.trim()) ? r.tagline.trim().slice(0, 140) : DEFAULT_PRODUCT_BRAND.tagline,
     primaryColor: HEX.test(r.primaryColor ?? "") ? r.primaryColor : DEFAULT_PRODUCT_BRAND.primaryColor,
     accentColor: HEX.test(r.accentColor ?? "") ? r.accentColor : DEFAULT_PRODUCT_BRAND.accentColor,
@@ -142,8 +143,9 @@ export function resolveProductBrand(raw: any): ProductBrand {
     voicePitch: (typeof r.voicePitch === "string" && r.voicePitch.trim()) ? r.voicePitch.trim().slice(0, 600) : DEFAULT_PRODUCT_BRAND.voicePitch,
     receptionGreeting: (typeof r.receptionGreeting === "string" && r.receptionGreeting.trim()) ? r.receptionGreeting.trim().slice(0, 300) : DEFAULT_PRODUCT_BRAND.receptionGreeting,
     liveAgent: resolveProductLiveAgent(r.liveAgent),
-    // A street line with a number and a place, bounded; anything shorter is not an address (never a guessed one).
-    postalAddress: (typeof r.postalAddress === "string" && r.postalAddress.trim().length >= 10 && /\d/.test(r.postalAddress)) ? r.postalAddress.trim().replace(/\s+/g, " ").slice(0, 200) : null,
+    // Plain text, bounded, whitespace collapsed; anything else is "not on file" (never a guessed address).
+    legalName: (typeof r.legalName === "string" && r.legalName.trim()) ? r.legalName.trim().replace(/\s+/g, " ").slice(0, 120) : DEFAULT_PRODUCT_BRAND.legalName,
+    postalAddress: (typeof r.postalAddress === "string" && r.postalAddress.trim()) ? r.postalAddress.trim().replace(/\s+/g, " ").slice(0, 300) : DEFAULT_PRODUCT_BRAND.postalAddress,
   }
 }
 

@@ -194,7 +194,7 @@ export async function maybeSendVendorW9Reminder(
 
   try {
     const { dispatchEmail } = await import("@/lib/providers/dispatch")
-    const { DEFAULT_PRODUCT_BRAND } = await import("@/lib/platform/product-brand")
+    const { PLATFORM_CONTROLLER_NAME } = await import("@/lib/kernel/compliance/consent-component")
     const esc = (s: string) => s.replace(/</g, "&lt;")
     // No invented sender: an unverified from-address fails at SendGrid and
     // takes the W-9 request with it. Null → the caller sees why.
@@ -214,7 +214,7 @@ export async function maybeSendVendorW9Reminder(
       channelPurpose: "transactional",
       // WAVE 159 (159I, owner OC-27): the sender is a COMPANY, never the unnamed product — the tenant's own configured display
       // name when it has one, else VIPAgents.ai (the platform address, or a tenant address saved without a name).
-      from: `${resolvedSender.name ?? DEFAULT_PRODUCT_BRAND.companyName} <${fromEmail}>`,
+      from: `${resolvedSender.name ?? PLATFORM_CONTROLLER_NAME} <${fromEmail}>`,
       to: vendor.email,
       subject: expired
         ? "Action needed: your W-9 on file needs an update"

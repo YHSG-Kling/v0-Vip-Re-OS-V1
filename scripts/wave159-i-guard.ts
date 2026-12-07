@@ -9,8 +9,11 @@
  *   createMarketingCampaign · app/api/recruiting/provision-agent POST · app/recruiting/[brokerageSlug]/actions.ts submitRecruitInquiry ·
  *   lib/recruiting/stale-recruit-reaper.ts reapStaleRecruits · lib/providers/dispatch.ts dispatchPlatformEmail + smsChannelPurpose ·
  *   lib/platform/prospect-followup.ts runProspectFollowupSweep · lib/platform/prospect-capture.ts upsertPlatformProspect +
- *   markProspectConverted · lib/platform/platform-marketing-loop.ts (readiness, footer, opt-out, channel rule, the live loop) ·
- *   app/api/unsubscribe POST.
+ *   markProspectConverted + markProspectEmailOptOut (the ONE platform opt-out writer, 159E2's) · lib/platform/platform-marketing-loop.ts
+ *   (readiness, channel rule, letters, the live loop) · lib/kernel/communications/assemble-email.ts (the ONE platform footer, 159E2's,
+ *   reached through the ladder and the dispatcher) · app/api/unsubscribe POST.
+ * 159I MERGE (bba4cb270): 159I's own footer, opt-out writer, link and `commercial` flag were deleted onto 159E2's survivors; the checks
+ * below assert the same rules against the survivors (the footer's words, the link's claim, the opt-out's key are E2's).
  * Seams (registerHooks, never a patched product file): the service / cookie client → the in-memory world; the raw provider sender
  * (lib/providers/messaging) → a counter; the seat gate and the one provisioner → counters; getAgentContext → counted, no session;
  * the two legal-approval reads (consent wording, privacy notice) → a value this guard sets, else the real read; the cron registry,
@@ -28,7 +31,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { registerHooks } from "node:module"
-import { randomUUID } from "node:crypto"
+import { randomUUID, createHmac } from "node:crypto"
 import { stripComments } from "./strip-comments"
 import { memSupabase, type MemClient, type Row } from "./in-memory-supabase"
 
@@ -146,29 +149,36 @@ async function main() {
   const PCAP = await load("lib/platform/prospect-capture.ts")
   const UNSUB = await load("app/api/unsubscribe/route.ts")
   const LINK = await load("lib/kernel/compliance/unsubscribe-link.ts")
-  const PROV = await load("lib/platform/platform-providers.ts")
+  const CP = await load("lib/providers/campaign-purpose.ts")
+  const SC = await load("lib/security/secret-crypto.ts")
   const CC = await load("lib/kernel/compliance/consent-component.ts")
   const BRAND = await load("lib/platform/product-brand.ts")
   const MREG = await load("lib/kernel/manager-registry.ts")
   const { NextRequest } = await import("next/server")
-  const PLATFORM_SCOPE_ID: string = PROV.PLATFORM_SCOPE_ID ?? "00000000-0000-0000-0000-000000000000"
+  // The platform's unsubscribe scope (159E2's, on the one link signer) — never a brokerage id.
+  const PLATFORM_UNSUB_SCOPE: string = LINK.PLATFORM_UNSUBSCRIBE_SCOPE ?? "platform"
+  const COMPANY: string = CC.PLATFORM_CONTROLLER_NAME ?? ""
   const brandOf = (r: Row) => typeof BRAND.resolveProductBrand === "function" ? BRAND.resolveProductBrand(r) : r
 
   // ═══ OC-27 ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
   section("OC-27 — one configurable product name; the company is VIPAgents.ai; never a subscriber's brand")
   {
     const D0 = BRAND.DEFAULT_PRODUCT_BRAND as Row | undefined
-    check("OC-27 POSITIVE (red at base) the ONE brand constant carries a neutral product name and the company VIPAgents.ai, and a stored brand may rename both",
-      !!D0 && D0.companyName === "VIPAgents.ai" && typeof D0.name === "string" && !SUBSCRIBER_OR_OLD_NAME.test(`${D0.name} ${D0.tagline} ${D0.voicePitch}`)
-      && brandOf({ name: "Nova OS", companyName: "Nova Labs" }).companyName === "Nova Labs" && brandOf({}).companyName === "VIPAgents.ai" && brandOf({ name: "Nova OS" }).name === "Nova OS", D0)
+    check("OC-27 POSITIVE (red at base) the company is VIPAgents.ai in ONE spelling (the consent kernel's), the ONE brand constant carries a neutral product name and no second company field, and a stored brand may rename the product and set the company's legal name",
+      COMPANY === "VIPAgents.ai" && !!D0 && !("companyName" in D0) && typeof D0.name === "string" && !SUBSCRIBER_OR_OLD_NAME.test(`${D0.name} ${D0.tagline} ${D0.voicePitch}`)
+      && brandOf({ name: "Nova OS", legalName: "Nova Labs, Inc." }).legalName === "Nova Labs, Inc." && brandOf({}).legalName === null && brandOf({ name: "Nova OS" }).name === "Nova OS", { COMPANY, D0 })
     check("…POSITIVE CONTROL the old-name finder sees the retired product name and a subscriber's brand", SUBSCRIBER_OR_OLD_NAME.test("Brought to you by VIP Agents") && SUBSCRIBER_OR_OLD_NAME.test("The Kling Group at AXEN Realty") && !SUBSCRIBER_OR_OLD_NAME.test("rendered with the Kling video model"))
     check("OC-27 the positioning says who built it and why, with no performance number", !!D0 && /built by people who work in real estate/i.test(String(D0.tagline)) && !/\d/.test(String(D0.tagline)))
     const platformFiles = ["lib/platform/product-brand.ts", "lib/platform/growth-funnel.ts", "lib/platform/platform-marketing-loop.ts", "lib/platform/prospect-followup.ts", "app/dashboard/superadmin/growth/page.tsx", "app/dashboard/superadmin/growth/brand-topics-card.tsx", "app/privacy/request/page.tsx", "app/components/features/lead-magnets/MagnetBuilder.tsx",
       "app/signup/page.tsx", "app/unsubscribe/unsubscribe-client.tsx", "app/unsubscribe/[token]/token-client.tsx"]
     const leaks = platformFiles.flatMap((f) => (code(f).match(SUBSCRIBER_OR_OLD_NAME) ?? []).map((h) => `${f}: ${h}`))
     check(`OC-27 NEGATIVE (red at base) no platform page, email composer or shared form carries a subscriber's brand or the retired product name (stripped source) — ${leaks.length} found in ${platformFiles.length} files`, leaks.length === 0, leaks)
-    check("OC-27 POSITIVE (red at base) both unsubscribe landing pages credit the company by the ONE brand constant (stripped source)",
-      ["app/unsubscribe/unsubscribe-client.tsx", "app/unsubscribe/[token]/token-client.tsx"].every((f) => /Powered by \{DEFAULT_PRODUCT_BRAND\.companyName\}/.test(code(f)) && /from ["']@\/lib\/platform\/product-brand["']/.test(code(f))))
+    check("OC-27 POSITIVE (red at base) both unsubscribe landing pages credit the company by its ONE spelling, the consent kernel's (stripped source)",
+      ["app/unsubscribe/unsubscribe-client.tsx", "app/unsubscribe/[token]/token-client.tsx"].every((f) => /Powered by \{PLATFORM_CONTROLLER_NAME\}/.test(code(f)) && /from ["']@\/lib\/kernel\/compliance\/consent-component["']/.test(code(f))))
+    const companyCopies = ["lib/platform/product-brand.ts", "lib/kernel/lead-magnets.ts", "lib/vendors/w9.ts", "app/actions/vendor-marketplace.ts", "app/dashboard/superadmin/growth/brand-topics-card.tsx", "app/actions/superadmin/platform-brand.ts"]
+      .filter((f) => /\bcompanyName\b/.test(code(f)))
+    check(`OC-27 NEGATIVE (159I merge) no second company-name field survives on the platform's brand or its From lines (stripped source) — ${companyCopies.length} found`, companyCopies.length === 0, companyCopies)
+    check("…POSITIVE CONTROL the second-field finder sees the retired spelling", /\bcompanyName\b/.test(stripComments("from: `${DEFAULT_PRODUCT_BRAND.companyName} <x@y>`")))
     const gate = await load("lib/providers/mailing-cass-gate.ts")
     const dec = (name: string) => typeof gate.senderAddressShapeRefusal === "function" ? gate.senderAddressShapeRefusal({ name, line1: "1 Main St", city: "Austin", state: "TX", zip: "78701" }) : { code: "absent" }
     check("OC-27 the direct-mail sender gate refuses the platform's name as a tenant's return address — the company, the default product name — and still admits a tenant whose name merely starts with the same letters",
@@ -397,14 +407,15 @@ async function main() {
 
   // the sweep, end to end, HELD (the live readiness — no sender configured)
   const prospectsWorld = (extra: Row[] = [], brand: Row = { postalAddress: POSTAL }, suppression: Row[] = []) => {
-    const P = { NEW: id(), SCRAPE: id(), OUT: id(), SUPP: id(), QUIET: id(), QUIET_OPT: id(), REPLIED: id() }
+    const P = { NEW: id(), SCRAPE: id(), OUT: id(), DNC: id(), SUPP: id(), QUIET: id(), QUIET_OPT: id(), REPLIED: id() }
     const pr = (pid: string, status: string, email: string | null, extraCols: Row = {}) => ({ id: pid, name: `Pat ${String(email ?? "no-email").split("@")[0]}`, email, phone: null, company: "Harbor Realty", role_interest: "broker_owner", source: "website", status, created_at: ago(2 * H), last_followup_at: null, followup_count: 0, details: {}, ...extraCols })
     const m = memSupabase({
       platform_settings: [{ id: id(), product_brand: brand }],
       platform_prospects: [
         pr(P.NEW, "new", "new@biz.test"),
         pr(P.SCRAPE, "new", "scraped@biz.test", { source: "recruit_scrape_unclaimed_territory" }),
-        pr(P.OUT, "new", "left@biz.test", { details: { marketing_opt_out: { at: ago(D), source: "email_footer", scope: "platform_marketing" } } }),
+        pr(P.OUT, "new", "left@biz.test", { details: { email_opt_out: { at: ago(D), how: "Unsubscribed via email footer link (signed link)" } } }),
+        pr(P.DNC, "new", "nocontact@biz.test", { details: { do_not_contact: true } }),
         pr(P.SUPP, "new", "blocked@biz.test"),
         pr(P.QUIET, "contacted", "quiet@biz.test", { followup_count: 1, last_followup_at: ago(4 * D), created_at: ago(5 * D) }),
         pr(P.QUIET_OPT, "contacted", "optin@biz.test", { followup_count: 1, last_followup_at: ago(4 * D), created_at: ago(5 * D), details: ACTIVE_OPT_IN }),
@@ -438,8 +449,14 @@ async function main() {
     check("T58 POSITIVE …the loop is still ACTIVE: the two eligible touches are counted as held, ONE row says what is missing in English, and a prospect who wrote back is handed to platform staff",
       s.heldUntilReady === 2 && heldRows.length === 1 && heldRows[0].details?.held === 2 && (heldRows[0].details?.missing ?? []).some((x: Row) => x.key === "sender")
       && /^Real sends are held until: /.test(String(heldRows[0].details?.summary)) && s.staffHandoffs === 1 && staffBells.length === 1 && !!row(P.REPLIED).details?.human_handoff, { s, heldRows })
-    check("T58 the platform's own lists hold before anything else: the suppressed address, the unsubscribed person, the scraped prospect (did not ask) and the nudge with no opt-in are skipped",
-      s.suppressedSkipped === 1 && s.optedOutSkipped === 1 && s.awaitingOptIn === 2 && s.directMailProposed === 0, s)
+    // The in-memory fake reads only `->>` JSON paths, so the rung queries' `details->email_opt_out IS NULL` (159E2) admits every row
+    // here: the per-row reader is what this drive proves (the unsubscribed AND the do-not-contact person); the query filter is
+    // checked in stripped source below.
+    check("T58 the platform's own lists hold before anything else: the suppressed address, the unsubscribed person and the do-not-contact person (the ONE opt-out reader, per row), the scraped prospect (did not ask) and the nudge with no opt-in are skipped",
+      s.suppressedSkipped === 1 && s.optedOutSkipped === 2 && s.awaitingOptIn === 2 && s.directMailProposed === 0 && row(P.OUT).status === "new" && !row(P.OUT).details?.human_handoff, s)
+    const ladderSrc = code("lib/platform/prospect-followup.ts")
+    check("T58 …and both rung QUERIES exclude the platform opt-out before a row is read (159E2's filter, stripped source)",
+      (ladderSrc.match(/\.is\("details->email_opt_out", null\)/g) ?? []).length === 2, (ladderSrc.match(/\.is\("details->email_opt_out", null\)/g) ?? []).length)
     keepAudit(m)
     const view = typeof LOOP.loadPlatformMarketingLoop === "function" ? await quiet(() => LOOP.loadPlatformMarketingLoop(m, NOW)) : null
     const shown = view ? [...view.stages.flatMap((x: Row) => [x.label, x.detail, x.owner, x.runBy]), view.readiness.summary, view.channelRule, ...view.readiness.checks.flatMap((c: Row) => [c.label, c.detail]), ...view.campaigns.flatMap((c: Row) => [c.name, c.stage, c.owner ?? "", c.runner ?? "", c.problem ?? ""])].join(" | ") : ""
@@ -468,14 +485,18 @@ async function main() {
       !sweep.threw && s.introsSent === 1 && s.nudgesSent === 1 && providerCalls.length === 2 && G.__I.rawSent.length === 0 && row(P.NEW).status === "contacted" && row(P.NEW).followup_count === 1 && row(P.QUIET_OPT).followup_count === 2,
       { s, threw: sweep.threw, to: providerCalls.map((c) => c.to), raw: G.__I.rawSent.length })
     const product = String(BRAND.DEFAULT_PRODUCT_BRAND?.name ?? "")
-    check("T58 FOOTER / OC-27 every platform email is sent as the COMPANY — VIPAgents.ai at its postal address — names the product by its one configurable name, and carries a no-login unsubscribe link and RFC 8058 one-click signed for the PLATFORM scope and this prospect",
-      [intro, nudge].every((c) => !!c && String(c.html).includes(`VIPAgents.ai, ${POSTAL}`) && /Unsubscribe from VIPAgents\.ai marketing email/.test(String(c.html)) && String(c.html).includes(`you asked VIPAgents.ai about ${product}.`) && c.headers?.["List-Unsubscribe-Post"] === "List-Unsubscribe=One-Click")
-      && linkOf(intro)?.kind === "p" && linkOf(intro)?.brokerageId === PLATFORM_SCOPE_ID && linkOf(intro)?.id === P.NEW, { intro: intro?.headers, claim: linkOf(intro), html: String(intro?.html).slice(-600) })
+    check("T58 FOOTER / OC-27 every platform email is sent as the COMPANY — VIPAgents.ai at its postal address (the kit's legal name being unset) — names the product by its one configurable name, and carries a no-login unsubscribe link and RFC 8058 one-click signed for the PLATFORM scope and this address (the ONE assembler, 159E2's)",
+      [intro, nudge].every((c) => !!c && String(c.html).includes(`${COMPANY}, ${POSTAL}`) && /Unsubscribe or manage your email preferences<\/a> — no login needed/.test(String(c.html)) && String(c.html).includes(`from ${COMPANY} about ${product}, its software`) && c.headers?.["List-Unsubscribe-Post"] === "List-Unsubscribe=One-Click")
+      && linkOf(intro)?.kind === "p" && linkOf(intro)?.brokerageId === PLATFORM_UNSUB_SCOPE && linkOf(intro)?.id === "new@biz.test", { intro: intro?.headers, claim: linkOf(intro), html: String(intro?.html).slice(-600) })
     check("T58 / OC-27 NEGATIVE no platform email carries a subscriber's brand or the retired product name — in the body or the footer", [intro, nudge].every((c) => !!c && !SUBSCRIBER_OR_OLD_NAME.test(`${c.subject} ${c.html} ${c.text}`)), intro?.text)
-    check("T58 an intro to a person with no recorded opt-in is labelled Advertisement; the nudge to a person who opted in on approved wording is not",
-      /Advertisement/.test(String(intro?.html)) && !/Advertisement/.test(String(nudge?.html)))
+    // 159I merge: 159I's footer let a recorded opt-in drop the label; the survivor (159E2's assembler) labels every platform marketing
+    // email — the platform has no consent ROW that could excuse it. Over-labelling is lawful; an unlabelled advertisement is not.
+    check("T58 every platform marketing email — the intro to a person with no opt-in and the nudge to a person who opted in alike — is identified as an Advertisement, in the html and the text",
+      [intro, nudge].every((c) => />Advertisement<\/p>/.test(String(c?.html)) && /^ADVERTISEMENT$/m.test(String(c?.text))))
+    check("T58 the body is ESCAPED into the html (a composed body never reaches html raw) and carries no tenant identity",
+      [intro, nudge].every((c) => !!c && !/Equal Housing|License #/.test(`${c.html}\n${c.text}`)) && typeof LOOP.platformBodyHtml === "function" && LOOP.platformBodyHtml("a <b>&\nc\n\nd") === "<p>a &lt;b&gt;&amp;<br>c</p>\n<p>d</p>")
     check("T58 the scraped prospect (found, never asked) gets no automated email even when ready; the prospect who wrote back goes to a person, not the model's send",
-      !providerCalls.some((c) => c.to === "scraped@biz.test" || c.to === "wrote@biz.test") && s.staffHandoffs === 1 && arbiterCalls.length === 3, { arbiter: arbiterCalls.length, s })
+      !providerCalls.some((c) => c.to === "scraped@biz.test" || c.to === "wrote@biz.test" || c.to === "left@biz.test" || c.to === "nocontact@biz.test") && s.staffHandoffs === 1 && arbiterCalls.length === 3, { arbiter: arbiterCalls.length, s })
     const receipts = rows(m, "superadmin_audit_log").filter((r) => r.action === "platform_marketing.email_sent")
     check("T58 RECEIPT each accepted send leaves evidence on the platform's own door: the provider message id, the kind and the platform cost estimate",
       receipts.length === 2 && receipts.every((r) => /^pm-\d$/.test(String(r.details?.provider_message_id)) && typeof r.details?.estimated_cost_usd === "number" && ["prospect_intro", "prospect_nudge"].includes(r.details?.kind)), receipts.map((r) => r.details))
@@ -507,6 +528,7 @@ async function main() {
     const dpe = DISP.dispatchPlatformEmail
     const go = async (w: ReturnType<typeof dw>, p: Row, readiness: unknown = READY) => {
       providerCalls.length = 0
+      G.__I.mem = w.client // the one assembler reads the platform kit through the service client: the same recorded client
       return typeof dpe === "function" ? quiet(() => dpe({ to: "pat@biz.test", subject: "About the platform", text: "Hello Pat,\n\nHere is what we do.", kind: "prospect_intro", prospectId: w.P1, systemSource: "guard_159i", ...p }, { client: w.client, send, readiness })) : { success: false, error: "dispatchPlatformEmail is absent" }
     }
     const w1 = dw()
@@ -559,11 +581,14 @@ async function main() {
     const { m, P } = prospectsWorld()
     const before = { platformList: rows(m, "platform_suppression_list").length, tenantList: rows(m, "contact_suppression_list").length }
     const w0 = m.writes.length
-    const out = typeof LOOP.recordPlatformMarketingOptOut === "function" ? await quiet(() => LOOP.recordPlatformMarketingOptOut(m, P.NEW, { oneClick: true, now: NOW })) : null
+    const out = typeof PCAP.markProspectEmailOptOut === "function" ? await quiet(() => PCAP.markProspectEmailOptOut(m, { email: "New@Biz.test", how: "One-click unsubscribe (List-Unsubscribe-Post, signed link)" })) : null
     const touched = [...new Set(m.writes.slice(w0).map((w) => w.table))].sort()
-    check("T59 NEGATIVE (absent at base) the platform opt-out writes only the platform's own prospect row and its evidence — never the cross-tenant list, never a tenant's list",
-      (out as Row)?.ok === true && touched.join() === "platform_prospects,superadmin_audit_log" && rows(m, "platform_suppression_list").length === before.platformList && rows(m, "contact_suppression_list").length === before.tenantList
-      && rows(m, "platform_prospects").find((r) => r.id === P.NEW)?.details?.marketing_opt_out?.scope === "platform_marketing", { out, touched })
+    check("T59 NEGATIVE (absent at base) the ONE platform opt-out writer (159E2's) writes only the platform's own prospect row and its evidence — never the cross-tenant list, never a tenant's list",
+      out === 1 && touched.join() === "platform_prospects,superadmin_audit_log" && rows(m, "platform_suppression_list").length === before.platformList && rows(m, "contact_suppression_list").length === before.tenantList
+      && !!rows(m, "platform_prospects").find((r) => r.id === P.NEW)?.details?.email_opt_out?.at, { out, touched })
+    const again = typeof PCAP.markProspectEmailOptOut === "function" ? await quiet(() => PCAP.markProspectEmailOptOut(m, { email: "new@biz.test", how: "again" })) : null
+    check("T59 idempotent: a second opt-out keeps the first one's time and leaves no second evidence row",
+      again === 1 && rows(m, "superadmin_audit_log").filter((r) => r.action === "platform_marketing.opt_out").length === 1, rows(m, "superadmin_audit_log").map((r) => r.action))
     const optOutRow = rows(m, "superadmin_audit_log").find((r) => r.action === "platform_marketing.opt_out")
     check("T59 LIVE CHECK (red before this resume) the opt-out's evidence row names a SYSTEM actor, so the live audit CHECK admits it (it was refused live as 'public:…')",
       !!optOutRow && optOutRow.actor_user_id == null && liveAuditCheck(optOutRow), optOutRow)
@@ -573,16 +598,27 @@ async function main() {
     // the route: a verified kind-p link from the email; a kind-p claim naming a tenant is forged
     const post = (signed: string) => { nextIp(); return new NextRequest(`https://growth.example.test/api/unsubscribe?s=${encodeURIComponent(signed)}&channel=email`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ "List-Unsubscribe": "One-Click" }).toString() }) }
     const call = async (signed: string) => { const res = await quiet(() => UNSUB.POST(post(signed))) as Response; return { status: res.status, body: await res.json().catch(() => null) } }
-    const sign = (b: string, pid: string) => typeof LINK.signUnsubscribeLink === "function" ? LINK.signUnsubscribeLink({ brokerageId: b, kind: "p", id: pid }) : ""
+    const sign = (b: string, addr: string) => typeof LINK.signUnsubscribeLink === "function" ? LINK.signUnsubscribeLink({ brokerageId: b, kind: "p", id: addr }) : ""
+    /** A claim signed with the REAL key but past the signer's own refusal — what a key holder, or a bug, could mint. */
+    const forge = (b: string, k: string, addr: string) => {
+      const [key] = typeof SC.derivedSigningKeys === "function" ? SC.derivedSigningKeys("email-unsubscribe-link:v1") : []
+      const payload = Buffer.from(JSON.stringify({ v: 1, b, k, i: addr })).toString("base64url")
+      return key ? `${payload}.${createHmac("sha256", key).update(payload).digest().subarray(0, 16).toString("base64url")}` : "no-key"
+    }
     const rw = prospectsWorld()
-    const okRoute = await call(sign(PLATFORM_SCOPE_ID, rw.P.QUIET))
-    check("T59 POSITIVE (red at base) the one-click unsubscribe in a platform email works with no login and records the platform opt-out on that prospect",
-      okRoute.status === 200 && !!rows(rw.m, "platform_prospects").find((r) => r.id === rw.P.QUIET)?.details?.marketing_opt_out?.at, okRoute)
+    const okRoute = await call(sign(PLATFORM_UNSUB_SCOPE, "quiet@biz.test") ?? "")
+    const okEvidence = rows(rw.m, "superadmin_audit_log").filter((r) => r.action === "platform_marketing.opt_out")
+    check("T59 POSITIVE (red at base) the one-click unsubscribe in a platform email works with no login, records the platform opt-out on that prospect, and leaves one evidence row with a SYSTEM actor (the live CHECK admits it)",
+      okRoute.status === 200 && !!rows(rw.m, "platform_prospects").find((r) => r.id === rw.P.QUIET)?.details?.email_opt_out?.at
+      && okEvidence.length === 1 && okEvidence[0].target_id === rw.P.QUIET && liveAuditCheck(okEvidence[0]), { okRoute, okEvidence })
     const wr = rw.m.writes.length
-    const forged = await call(sign(B, rw.P.NEW))
+    const forged = await call(forge(B, "p", "new@biz.test"))
     const garbage = await call("not-a-link.at-all")
-    check("T59 NEGATIVE a kind-p link signed for a TENANT is refused exactly like a broken link, and writes nothing",
-      forged.status === garbage.status && JSON.stringify(forged.body) === JSON.stringify(garbage.body) && rw.m.writes.length === wr && !rows(rw.m, "platform_prospects").find((r) => r.id === rw.P.NEW)?.details?.marketing_opt_out, { forged, garbage })
+    check("T59 NEGATIVE a kind-p claim under a TENANT — even signed with the real key — is refused exactly like a broken link, and writes nothing; the signer will not mint one",
+      forged.status === garbage.status && JSON.stringify(forged.body) === JSON.stringify(garbage.body) && rw.m.writes.length === wr && !rows(rw.m, "platform_prospects").find((r) => r.id === rw.P.NEW)?.details?.email_opt_out
+      && sign(B, "new@biz.test") === null, { forged, garbage })
+    check("…POSITIVE CONTROL the forger is faithful: the same claim under the platform scope verifies as the platform's kind",
+      typeof LINK.verifyUnsubscribeLink === "function" && LINK.verifyUnsubscribeLink(forge(PLATFORM_UNSUB_SCOPE, "p", "new@biz.test"))?.kind === "p" && LINK.verifyUnsubscribeLink(forge(B, "p", "new@biz.test")) === null)
     const afterOut = await quiet(() => typeof dpe === "function" ? dpe({ to: "quiet@biz.test", subject: "x", text: "y", kind: "prospect_intro", prospectId: rw.P.QUIET, systemSource: "guard_159i" }, { client: rw.m, send, readiness: READY }) : { success: false }) as Row
     check("T59 the opt-out binds: the next platform email to that person is refused", afterOut.success === false && afterOut.providerKey === "platform_marketing_opt_out", afterOut)
     keepAudit(rw.m)
@@ -652,7 +688,7 @@ async function main() {
       { id: L.NOEMAIL, email: null, phone: "+15125550111", source: "reddit_os_intent", details: LAWFUL_ADDRESS("provided_by_person") },
       { id: L.SCRAPED_ADDR, email: "scrapedaddr@biz.test", source: "recruit_scrape_unclaimed_territory", details: LAWFUL_ADDRESS("scraped_website") },
       { id: L.NOADDR, email: "noaddr@biz.test", source: "recruit_scrape_unclaimed_territory", details: {} },
-      { id: L.OPTED_OUT, email: "optedout@biz.test", source: "recruit_scrape_unclaimed_territory", details: { ...LAWFUL_ADDRESS(), marketing_opt_out: { at: ago(D), source: "email_footer", scope: "platform_marketing" } } },
+      { id: L.OPTED_OUT, email: "optedout@biz.test", source: "recruit_scrape_unclaimed_territory", details: { ...LAWFUL_ADDRESS(), email_opt_out: { at: ago(D), how: "Unsubscribed via email footer link (signed link)" } } },
       { id: L.DNC, email: "dnc@biz.test", source: "recruit_scrape_unclaimed_territory", details: { ...LAWFUL_ADDRESS(), do_not_contact: true } },
       { id: L.SUPP, email: "suppressed@biz.test", source: "recruit_scrape_unclaimed_territory", details: LAWFUL_ADDRESS() },
       { id: L.ASKED, email: "asked@biz.test", source: "website", details: LAWFUL_ADDRESS() },
@@ -684,9 +720,9 @@ async function main() {
     const answers = new Set<string>(); let breaches = 0, cases = 0
     if (typeof rule === "function") {
       for (const kind of ["prospect_intro", "prospect_nudge", "platform_newsletter"]) for (const optIn of [false, true]) for (const source of ["website", "recruit_scrape_unclaimed_territory", "referral:abc"])
-        for (const hasEmail of [false, true]) for (const suppressed of [false, true, null]) for (const out of [false, true]) for (const addr of [null, "public_license_record", "scraped_website"]) for (const brand of [{ companyName: "VIPAgents.ai", postalAddress: POSTAL }, { companyName: "VIPAgents.ai", postalAddress: null }]) {
+        for (const hasEmail of [false, true]) for (const suppressed of [false, true, null]) for (const out of [false, true]) for (const addr of [null, "public_license_record", "scraped_website"]) for (const brand of [{ legalName: null, postalAddress: POSTAL }, { legalName: null, postalAddress: null }]) {
           cases++
-          const details = { ...(optIn ? ACTIVE_OPT_IN : {}), ...(out ? { marketing_opt_out: { at: ago(D) } } : {}), ...(addr ? LAWFUL_ADDRESS(addr) : {}) }
+          const details = { ...(optIn ? ACTIVE_OPT_IN : {}), ...(out ? { email_opt_out: { at: ago(D), how: "footer" } } : {}), ...(addr ? LAWFUL_ADDRESS(addr) : {}) }
           const d = rule({ kind, details, source, hasEmail, suppressed, brand })
           answers.add(d.channel)
           if (!["email", "direct_mail", "none"].includes(d.channel)) breaches++
@@ -722,7 +758,7 @@ async function main() {
     const receipt = rows(m, "superadmin_audit_log").find((r) => r.action === "platform_marketing.email_sent" && r.target_id === cap?.id)
     const converted = cap && typeof PCAP.markProspectConverted === "function" ? await quiet(() => PCAP.markProspectConverted(m, { prospectId: cap.id, brokerageId: id(), actorLabel: "self:checkout", billingMode: "trial", tier: "brokerage", humanReasons: [], staffNotified: 0, demoDisposition: "none" })) : false
     check("JOURNEY POSITIVE (absent at base) a prospective subscriber who signed up is captured as the platform's prospect, gets the intro from VIPAgents.ai once sending is ready, leaves a receipt, and is marked converted",
-      !!cap && (sw.r as Row)?.introsSent === 1 && !!intro && /Unsubscribe from VIPAgents\.ai marketing email/.test(String(intro.html)) && !!receipt && converted === true && !!row().details?.conversion, { cap, s: sw.r ?? sw.threw, receipt: !!receipt, converted })
+      !!cap && (sw.r as Row)?.introsSent === 1 && !!intro && String(intro.html).includes(`${COMPANY}, ${POSTAL}`) && intro.headers?.["List-Unsubscribe-Post"] === "List-Unsubscribe=One-Click" && !!receipt && converted === true && !!row().details?.conversion, { cap, s: sw.r ?? sw.threw, receipt: !!receipt, converted })
     check("JOURNEY NEGATIVE the whole platform journey wrote nothing on any tenant's side — no contact, no lead, no recruit, no tenant table",
       !m.writes.some((w) => TENANT_TABLES.test(w.table)) && rows(m, "contacts").length === 0 && rows(m, "leads").length === 0, [...new Set(m.writes.map((w) => w.table))])
     check("JOURNEY / OC-27 the subscriber journey's email carries no subscriber brand and no retired product name", !!intro && !SUBSCRIBER_OR_OLD_NAME.test(`${intro.subject} ${intro.html}`))
@@ -746,8 +782,11 @@ async function main() {
     check(`PURPOSE NEGATIVE (red at base) the thank-you text and the first-look text STATE their campaign purpose — ${stating.length}/2 — and carry no "(PENDING COUNSEL)" label — ${labelled.length} found`, stating.length === 2 && labelled.length === 0, { stating, labelled })
     check("…POSITIVE CONTROL the label finder still sees the label on a send this lane did not own (AI ISA outreach)",
       raw("app/actions/ai-isa/engage-contact.ts").split("\n").some((l) => /channelPurpose:/.test(l) && /PENDING COUNSEL/.test(l)))
-    check("PURPOSE the platform's own send is commercial and separate from tenant transactional mail: every platform kind is commercial, and a transactional kind does not exist on the platform scope",
-      !!LOOP.PLATFORM_SEND_KIND_RULES && Object.values(LOOP.PLATFORM_SEND_KIND_RULES as Record<string, Row>).every((r) => r.commercial === true) && typeof LOOP.isPlatformSendKind === "function" && !LOOP.isPlatformSendKind("transactional"))
+    const kindRules = Object.values((LOOP.PLATFORM_SEND_KIND_RULES ?? {}) as Record<string, Row>)
+    check("PURPOSE the platform's own send is commercial and separate from tenant transactional mail: the ONE classifier (campaign-purpose.ts) judges every platform kind's source commercial and the platform's own, and a transactional kind does not exist on the platform scope",
+      kindRules.length === 3 && typeof CP.classifyEmailPrimaryPurpose === "function" && kindRules.every((r) => CP.classifyEmailPrimaryPurpose({ systemSource: r.source }).commercial === true && (CP.PLATFORM_EMAIL_SOURCES as Set<string>).has(String(r.source)) && !(String(r.source) in (CP.TRANSACTIONAL_EMAIL_SOURCES ?? {})))
+      && typeof LOOP.isPlatformSendKind === "function" && !LOOP.isPlatformSendKind("transactional"), kindRules.map((r) => r.source))
+    check("…POSITIVE CONTROL the classifier calls a registered transactional source non-commercial", typeof CP.classifyEmailPrimaryPurpose === "function" && CP.classifyEmailPrimaryPurpose({ channelPurpose: "transactional", systemSource: "platform_prospect_signup_link" }).commercial === false)
   }
 
   // ═══ OWNERSHIP ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -793,7 +832,7 @@ async function main() {
     const ACTOR = /actor(?:Email|_email)\s*:\s*(["'`])((?:(?!\1).)*)\1/g
     const disp = code("lib/providers/dispatch.ts")
     const platformSlice = disp.slice(Math.max(0, disp.indexOf("export async function dispatchPlatformEmail")), disp.indexOf("export interface DispatchSmsParams"))
-    const literals = [code("lib/platform/platform-marketing-loop.ts"), code("lib/platform/prospect-followup.ts"), platformSlice].flatMap((src) => [...src.matchAll(ACTOR)].map((x) => x[2]))
+    const literals = [code("lib/platform/platform-marketing-loop.ts"), code("lib/platform/prospect-followup.ts"), code("lib/platform/prospect-capture.ts"), platformSlice].flatMap((src) => [...src.matchAll(ACTOR)].map((x) => x[2]))
     const bad = literals.filter((l) => !l.startsWith("system:"))
     check(`EVIDENCE every actor the platform loop writes is a literal 'system:' actor — ${literals.length} found, ${bad.length} not`, literals.length >= 5 && bad.length === 0, { bad, literals })
     check("…POSITIVE CONTROL the actor finder reads a specimen and flags the old one", [...`x({ actorEmail: "public:platform_unsubscribe" })`.matchAll(ACTOR)].map((x) => x[2]).join() === "public:platform_unsubscribe")
@@ -808,6 +847,8 @@ async function main() {
     only), recruits is brokerage-isolated, and superadmin_audit_log's system-actor CHECK — encoded above as liveAuditCheck.
     marketing_campaigns.campaign_type's live CHECK also refuses listing / brand / event / seasonal — the kernel insert this guard
     counts would be refused live (pre-existing; reported cross-lane).
+  · The in-memory fake evaluates only \`->>\` JSON paths: the ladder's \`details->…\` query filters (email_opt_out, human_handoff,
+    callback) admit every row here, so the per-row reader is what is driven; the two opt-out filters are checked in stripped source.
   · The Ad OS door's refusal is checked by its position in stripped source, not driven (it needs a session).
   · The provisioning route is driven up to the stamp on the agents row; what follows (relationship edges, signals, the transition row)
     is wave156-k-guard's to drive.

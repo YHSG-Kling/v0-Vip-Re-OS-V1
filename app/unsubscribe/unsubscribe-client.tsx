@@ -4,8 +4,8 @@ import { useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { Button } from '@/components/ui/button'
 import { CheckCircle, AlertTriangle, Mail, MessageSquare } from 'lucide-react'
-// WAVE 159 (159I, owner OC-27): the software company is VIPAgents.ai — named from the ONE brand constant, never a retired spelling.
-import { DEFAULT_PRODUCT_BRAND } from '@/lib/platform/product-brand'
+// WAVE 159 (159I, owner OC-27): the software company is VIPAgents.ai — its ONE spelling is the consent kernel's, never a retired one.
+import { PLATFORM_CONTROLLER_NAME } from '@/lib/kernel/compliance/consent-component'
 
 type Stage = 'confirm' | 'processing' | 'done' | 'error' | 'invalid'
 type Channel = 'email' | 'sms' | 'mail'
@@ -13,13 +13,13 @@ type Channel = 'email' | 'sms' | 'mail'
 /**
  * WAVE 159 (159E2): which kind of recipient a signed link names — read from the link's own (unsecret) payload only to decide
  * which choices to OFFER. The route verifies the signature; nothing here is trusted for the write.
- * WAVE 159 (159I): 'p' — a platform prospect leaving the platform's own marketing email (email only, no other choices offered).
  */
 function signedKind(s: string | null): 'c' | 'l' | 'e' | 'p' | null {
   if (!s) return null
   try {
     const payload = s.slice(0, s.lastIndexOf('.')).replace(/-/g, '+').replace(/_/g, '/')
     const k = (JSON.parse(atob(payload)) as { k?: unknown }).k
+    // 'p' (159E2 resume): the platform's own email to a prospective subscriber — an address, so email is the only choice offered.
     return k === 'c' || k === 'l' || k === 'e' || k === 'p' ? k : null
   } catch {
     return null
@@ -166,7 +166,7 @@ function PageShell({ children }: { children: React.ReactNode }) {
         {children}
       </div>
       <p className="mt-12 text-xs text-muted-foreground">
-        Equal Housing Opportunity &mdash; Powered by {DEFAULT_PRODUCT_BRAND.companyName}
+        Equal Housing Opportunity &mdash; Powered by {PLATFORM_CONTROLLER_NAME}
       </p>
     </main>
   )

@@ -17,6 +17,9 @@
  *   T51     the opt-out needs no login: GET never writes, one-click POST works, idempotent, one answer for every invalid link.
  *   T53     a duplicate marketing send is reconciled by its idempotency key: one provider call.
  *   T56     review requests are neutral: no sentiment gating in the copy screen or the channel choice.
+ *   OWNER (resume 2026-12-07, G159-14 e-mail part + OC-21 + OC-13): the platform's own email carries the platform's identity, never
+ *           a tenant's; an opt-out binds whoever publishes; the office imprint beside an office's License #; the platform's own
+ *           follow-up ladder carries the full footer or does not go.
  *
  * RED AT BASE: W159E2_ROOT=<base tree> runs the same checks against the base commit (an address-only newsletter went out with
  * no footer and no List-Unsubscribe; a transactional notice to an opted-out contact was refused; a duplicate sent twice).
@@ -93,6 +96,11 @@ const B = id(), B_BARE = id(), B_NOLIC = id(), U = id(), U_OFFICE = id(), OFFICE
 // agents.id and users.id are DISJOINT (CLAUDE.md §3): AG_OFFICE is U_OFFICE's agents row in tenant B; AG_X is ANOTHER tenant's
 // agent (B_BARE), whose person U_X has a perfectly usable address — the campaign sender must never borrow it.
 const AG_OFFICE = id(), AG_X = id(), U_X = id()
+// 159E2 resume (OC-21): platform STAFF whose home brokerage is B (a delivery key only); a second staffer; an office with a License #
+// but no legal name / DBA (the office-imprint negative) and its agent.
+const U_STAFF = id(), U_STAFF2 = id(), OFFICE_NONAME = id(), U_NONAME = id(), AG_NONAME = id()
+const STAFF_SIGNATURE = "Sam Staff | Broker Associate, Harbor Realty", TENANT_BRAND_SIGNATURE = "Harbor Realty - your Gulf Coast home team"
+const PLATFORM_LEGAL = "VIP Agents AI, Inc.", PLATFORM_POSTAL = "500 Platform Way, Suite 9, Austin, TX 78701"
 const AGENT_MAIL = "jordan.agent@harborrealty.test", OTHER_AGENT_MAIL = "x.agent@barerealty.test", TENANT_SENDER = "news@harborrealty.test"
 const C1 = id(), C2 = id(), C3 = id(), C4 = id(), C5 = id(), L1 = id()
 const TOK = { [C1]: id(), [C2]: id(), [C3]: id(), [C4]: id(), [C5]: id() } as Record<string, string>
@@ -112,18 +120,26 @@ function world(extra: Partial<Parameters<typeof memSupabase>[1]> = {}): MemClien
       // An address and a name on file, but NO License # (and no office that holds one).
       { id: B_NOLIC, name: "Unlicensed Listing Co", dba: null, address: "9 Gulf Way", address_line2: null, city: "Navarre", state: "FL", zip: "32566", license_number: null, license_state: null },
     ],
-    users: [{ id: U, email_signature: null }, { id: U_OFFICE, email: AGENT_MAIL, email_signature: null, location_id: OFFICE }, { id: U_X, email: OTHER_AGENT_MAIL, email_signature: null }],
+    users: [{ id: U, email_signature: null }, { id: U_OFFICE, email: AGENT_MAIL, email_signature: null, location_id: OFFICE }, { id: U_X, email: OTHER_AGENT_MAIL, email_signature: null },
+      { id: U_STAFF, brokerage_id: B, platform_role: "marketing", email_signature: `<p>${STAFF_SIGNATURE}</p>` }, { id: U_STAFF2, brokerage_id: B, platform_role: "admin", email_signature: null },
+      { id: U_NONAME, brokerage_id: B, email_signature: null, location_id: OFFICE_NONAME }],
     teams: [], team_members: [], brokerage_brand_settings: [],
     // The office tier (resolveBrandContext): an agent of tenant B who sits in an office holding its OWN License #, and who has a
     // personal license too — the footer carries the OFFICE's line (the brokerage of record), never the agent's.
     agents: [
       { id: AG_OFFICE, user_id: U_OFFICE, brokerage_id: B, location_id: OFFICE, license_number: "SL7770001", license_state: "FL" },
       { id: AG_X, user_id: U_X, brokerage_id: B_BARE, location_id: null, license_number: null, license_state: null },
+      { id: AG_NONAME, user_id: U_NONAME, brokerage_id: B, location_id: OFFICE_NONAME, license_number: null, license_state: null },
     ],
-    locations: [{ id: OFFICE, brokerage_id: B, name: "Navarre Office", legal_name: "Harbor Realty of Navarre LLC", dba: null, license_number: "CQ2005678", license_state: "FL", brand_overrides: {}, status: "active" }],
+    locations: [{ id: OFFICE, brokerage_id: B, name: "Navarre Office", legal_name: "Harbor Realty of Navarre LLC", dba: null, license_number: "CQ2005678", license_state: "FL", brand_overrides: {}, status: "active" },
+      // An office holding its own License # with NO legal name and NO DBA (only the internal label `name`, which is not an imprint).
+      { id: OFFICE_NONAME, brokerage_id: B, name: "Pensacola desk", legal_name: null, dba: null, license_number: "CQ3009999", license_state: "FL", brand_overrides: {}, status: "active" }],
     contacts: [contact(C1), contact(C2), contact(C3), contact(C4), contact(C5), contact(id(), B_BARE)],
     leads: [{ id: L1, brokerage_id: B, email: "lead-one@example.test", phone: null, phone_digits: null, contact_id: null, opt_out_channels: [], email_opt_out: false, status: "new" }],
     contact_suppression_list: [], platform_suppression_list: [], contact_consent_events: [], agent_action_ledger: [],
+    // The platform's own records (OC-21): its brand kit (the sender identity on its email) and its prospective subscribers.
+    platform_settings: [{ id: id(), product_brand: { name: "VIP Agents", legalName: PLATFORM_LEGAL, postalAddress: PLATFORM_POSTAL } }],
+    platform_prospects: [], platform_reception_calls: [], superadmin_audit_log: [],
     // Both tenants pay (the subscription half of the egress pre-flight is not under test here).
     subscriptions: [B, B_BARE, B_NOLIC].map((b) => ({ id: id(), brokerage_id: b, status: "active", trial_end: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() })),
   }, { uuidIds: true, stampCreatedAt: true, unique: { agent_action_ledger: [["idempotency_key"]] }, ...extra })
@@ -555,6 +571,187 @@ async function main() {
       CP.classifyEmailPrimaryPurpose?.({ campaignPurpose: "review_request", inferred: "campaign" })?.commercial === true)
   }
 
+  // ══ OWNER RULINGS (resume 2026-12-07) ═══════════════════════════════════════════════════════════════════════════════════════
+  // G159-14 (e-mail part), OC-21 (the platform's own marketing is a separate publisher) and OC-13 (the correct OFFICE). Driven through
+  // the REAL dispatcher, the REAL unsubscribe route and the REAL platform follow-up ladder. The delivery brokerage for platform mail is
+  // B — "Harbor Realty", with a brand signature on file — so any tenant identity leaking onto the platform's email is visible.
+  section("PUBLISHER — the platform's own email is the platform's (OC-21); an opt-out binds whoever publishes; the correct office's imprint")
+  {
+    const PROSPECT = "riley.owner@prospect-realty.test", PROSPECT2 = "sam.broker@other-prospect.test"
+    const platformWorld = (brandKit: Row = { name: "VIP Agents", legalName: PLATFORM_LEGAL, postalAddress: PLATFORM_POSTAL }) => {
+      const mem = world()
+      const T = mem.tables as Record<string, Row[]>
+      T.platform_settings = [{ id: id(), product_brand: brandKit }]
+      T.brokerage_brand_settings = [{ id: id(), brokerage_id: B, email_signature_html: `<p>${TENANT_BRAND_SIGNATURE}</p>` }]
+      const twoHoursAgo = new Date(Date.now() - 2 * 3_600_000).toISOString()
+      T.platform_prospects = [
+        { id: id(), email: PROSPECT, name: "Riley", company: "Prospect Realty", role_interest: "broker_owner", source: "site_form", status: "new", followup_count: 0, last_followup_at: null, details: {}, created_at: twoHoursAgo },
+        { id: id(), email: PROSPECT2, name: "Sam", company: "Other Prospect", role_interest: "team_lead", source: "site_form", status: "new", followup_count: 0, last_followup_at: null, details: {}, created_at: twoHoursAgo },
+      ]
+      return { mem, T }
+    }
+    const tenantLeak = (w: Row | undefined) => /Harbor Realty|100 Harbor Blvd|License #|Equal Housing/.test(`${w?.html ?? ""}\n${w?.text ?? ""}`)
+    const decodeSigned = (w: Row | undefined): Row | null => {
+      const hdr = String((w?.headers as Row | undefined)?.["List-Unsubscribe"] ?? "").replace(/^<|>$/g, "")
+      const s = hdr ? new URL(hdr).searchParams.get("s") : null
+      try { return s ? JSON.parse(Buffer.from(s.slice(0, s.lastIndexOf(".")), "base64url").toString("utf8")) as Row : null } catch { return null }
+    }
+    const platformSend = (p: Row) => send({ userId: U_STAFF, subject: "Run your brokerage with an AI team", html: "<p>Here is what the platform would do for Prospect Realty.</p>", ...p })
+
+    // ── the platform's marketing email: the platform's identity, never the delivery brokerage's ──
+    platformWorld()
+    const pm = await platformSend({ to: PROSPECT, systemSource: "platform_prospect_intro" })
+    const pw = lastSent()
+    const claim = decodeSigned(pw)
+    check("OC-21 POSITIVE a platform MARKETING email (platform staff, the platform's own source) carries the PLATFORM's legal name and postal address, is labelled an Advertisement, and has a one-click opt-out of the platform's own kind",
+      pm.r?.success === true && sentCount() === 1 && String(pw?.html).includes(`${PLATFORM_LEGAL}, ${PLATFORM_POSTAL}`) && String(pw?.text).includes(`${PLATFORM_LEGAL}, ${PLATFORM_POSTAL}`)
+        && />Advertisement<\/p>/.test(String(pw?.html)) && (pw?.headers as Row | undefined)?.["List-Unsubscribe-Post"] === "List-Unsubscribe=One-Click" && claim?.k === "p" && claim?.b === "platform",
+      { r: pm.r, threw: pm.threw, claim, tail: String(pw?.html ?? "").slice(-900) })
+    check("OC-21 NEGATIVE …and NOTHING of the delivery brokerage rides it: no tenant name, postal address, signature (the staffer's or the brokerage's), License # or real-estate disclosure",
+      !!pw && !tenantLeak(pw) && !String(pw?.html).includes(STAFF_SIGNATURE) && !String(pw?.html).includes(TENANT_BRAND_SIGNATURE), String(pw?.html ?? "").slice(-1200))
+
+    platformWorld()
+    const pt = await platformSend({ to: PROSPECT, channelPurpose: "transactional", systemSource: "platform_prospect_signup_link", subject: "Your VIP Agents signup link", html: "<p>Here's the link to start your free trial: https://vipagents.ai/get-started</p>" })
+    const ptw = lastSent()
+    check("TRANSACTIONAL POSITIVE the platform's transactional email (the signup link the person asked for) is sent with NO Advertisement label, no marketing footer and no List-Unsubscribe — and no tenant identity",
+      pt.r?.success === true && !!ptw && !/Advertisement/i.test(`${ptw.html}${ptw.text}`) && !/Unsubscribe or manage/.test(String(ptw.html)) && Object.keys((ptw.headers ?? {}) as Row).length === 0 && !tenantLeak(ptw) && !String(ptw.html).includes(TENANT_BRAND_SIGNATURE),
+      { r: pt.r, threw: pt.threw, html: String(ptw?.html ?? "").slice(-700) })
+
+    platformWorld({ name: "VIP Agents", legalName: PLATFORM_LEGAL })
+    const noAddr = await platformSend({ to: PROSPECT, systemSource: "platform_prospect_intro" })
+    check("OC-21 NEGATIVE a platform marketing email with NO platform postal address in the brand kit is REFUSED at the dispatcher (zero provider calls) — it never falls back to the delivery brokerage's address",
+      noAddr.r?.success === false && noAddr.r?.providerKey === "marketing_footer_gate" && sentCount() === 0 && /platform's physical postal address/.test(String(noAddr.r?.error)) && !/[a-z]+_[a-z_]+/.test(String(noAddr.r?.error)),
+      { r: noAddr.r, threw: noAddr.threw })
+
+    platformWorld()
+    const asTenant = await send({ userId: U, to: PROSPECT, systemSource: "platform_prospect_intro" })
+    check("OC-21 NEGATIVE a TENANT user cannot publish as the platform: refused before assembly, zero provider calls, said in plain English",
+      asTenant.r?.success === false && asTenant.r?.providerKey === "platform_publisher_gate" && sentCount() === 0 && /platform's own staff/.test(String(asTenant.r?.error)), { r: asTenant.r, threw: asTenant.threw })
+    const toContact = await platformSend({ to: mail(C2), contactId: C2, channelPurpose: "transactional", systemSource: "platform_prospect_signup_link" })
+    check("OC-21 NEGATIVE the platform's email cannot be aimed at a brokerage's CONTACT (the platform never reads a tenant's people)",
+      toContact.r?.success === false && toContact.r?.providerKey === "platform_publisher_gate" && sentCount() === 0, { r: toContact.r, threw: toContact.threw })
+    world({ refuse: { users: "permission denied for table users" } })
+    const unreadRole = await platformSend({ to: PROSPECT, systemSource: "platform_prospect_intro" })
+    check("OC-21 NEGATIVE (fail closed) when the sender's staff role cannot be read, the platform's email is refused — never assumed",
+      unreadRole.r?.success === false && sentCount() === 0, { r: unreadRole.r, threw: unreadRole.threw })
+
+    // ── the platform's opt-out: end to end from the header the email carried; bound whoever publishes ──
+    const { mem: pmem, T: PT } = platformWorld()
+    await platformSend({ to: PROSPECT, systemSource: "platform_prospect_intro" })
+    const hdr = String((lastSent()?.headers as Row | undefined)?.["List-Unsubscribe"] ?? "").replace(/^<|>$/g, "")
+    const pOne = hdr ? await callPost(post(`/api/unsubscribe${new URL(hdr).search}`, { form: { "List-Unsubscribe": "One-Click" } })) : null
+    const pRow = PT.platform_prospects.find((r) => r.email === PROSPECT)
+    check("OPT-OUT POSITIVE the platform email's one-click header (no login) records the PLATFORM's opt-out on its prospect record — and writes NO tenant list row and NO cross-tenant platform list row",
+      pOne?.status === 200 && !!(pRow?.details as Row | undefined)?.email_opt_out && rows(pmem, "contact_suppression_list").length === 0 && rows(pmem, "platform_suppression_list").length === 0,
+      { pOne, details: pRow?.details, tenantRows: rows(pmem, "contact_suppression_list").length, platformRows: rows(pmem, "platform_suppression_list").length })
+    const bypasses: Array<[string, Row]> = [
+      ["the next platform marketing email (the nudge)", { systemSource: "platform_prospect_nudge" }],
+      ["from a different sending address", { systemSource: "platform_prospect_intro", from: "growth@vipagents.test" }],
+      ["by a different staff member", { systemSource: "platform_prospect_intro", userId: U_STAFF2 }],
+      ["relabelled as the delivery brokerage's newsletter (a different publisher)", { channelPurpose: "campaign", systemSource: "newsletter" }],
+      ["the signup-link notice carrying a promotional block (a promotional mix)", { channelPurpose: "transactional", systemSource: "platform_prospect_signup_link", html: `<p>Your signup link: https://vipagents.ai/get-started</p>${promoBlock("<p>Upgrade to the annual plan and save.</p>")}` }],
+    ]
+    // Each refusal must BE the opt-out (its reason says so) — a refusal for any other reason would prove nothing here.
+    const OPT_OUT_REASON = /unsubscribed/i
+    const leaked: string[] = [], reasons: Record<string, string> = {}
+    for (const [label, v] of bypasses) {
+      const before = sentCount()
+      const r = await platformSend({ to: PROSPECT, subject: `Following up: ${label}`, ...v })
+      reasons[label] = String(r.r?.error ?? r.threw ?? "")
+      if (!(r.r?.success === false && sentCount() === before && OPT_OUT_REASON.test(reasons[label]))) leaked.push(label)
+    }
+    check(`OPT-OUT NEGATIVE the platform opt-out is not bypassed by a different publisher, sender address, staff member, label or a promotional mix (${bypasses.length} variants, zero provider calls, each refused BECAUSE of the opt-out)`, leaked.length === 0, { leaked, reasons })
+    const txBefore = sentCount()
+    const txOk = await platformSend({ to: PROSPECT, channelPurpose: "transactional", systemSource: "platform_prospect_signup_link", subject: "Your signup link (as requested)", html: "<p>Here is the link you asked for: https://vipagents.ai/get-started</p>" })
+    const tenantOwn = await send({ userId: U, to: PROSPECT, channelPurpose: "campaign", systemSource: "newsletter", subject: "Harbor Realty market notes" })
+    const other = await platformSend({ to: PROSPECT2, systemSource: "platform_prospect_intro" })
+    check("OPT-OUT POSITIVE CONTROL a purely transactional platform email the person asked for still goes; a TENANT's own newsletter (a different sender — OC-21) is not bound by the platform's opt-out; another prospect still gets the platform's email",
+      txOk.r?.success === true && tenantOwn.r?.success === true && other.r?.success === true && sentCount() === txBefore + 3, { txOk: txOk.r, tenantOwn: tenantOwn.r, other: other.r })
+
+    // ── a TENANT's opt-out: bound whoever publishes ──
+    world()
+    const opt = await callPost(post(`/api/unsubscribe`, { json: { token: TOK[C1], c: C1, channel: "email" } }))
+    const tenantBypasses: Array<[string, Row]> = [
+      ["a different agent of the brokerage", { userId: U_OFFICE, contactId: C1, channelPurpose: "campaign", systemSource: "email_campaign" }],
+      ["a different sending address", { contactId: C1, from: "listings@harborrealty.test", channelPurpose: "campaign", systemSource: "email_campaign" }],
+      ["a different kind of send (an open-house invitation)", { contactId: C1, systemSource: "open_house_invitation" }],
+      ["the bare address with no contact named", { channelPurpose: "campaign", systemSource: "newsletter" }],
+      ["platform staff labelling it the platform's email", { userId: U_STAFF, systemSource: "platform_prospect_intro" }],
+      ["a tenant user labelling it the platform's email", { systemSource: "platform_prospect_intro" }],
+      ["a transactional notice flagged as carrying promotional content (a promotional mix)", { contactId: C1, channelPurpose: "transactional", systemSource: "transaction_parties_notice", promotionalContent: true }],
+    ]
+    const tLeaked: string[] = [], tReasons: Record<string, string> = {}
+    for (const [label, v] of tenantBypasses) {
+      const before = sentCount()
+      const r = await send({ to: mail(C1), subject: `Spring market: ${label}`, ...v })
+      tReasons[label] = String(r.r?.error ?? r.threw ?? "")
+      if (!(r.r?.success === false && sentCount() === before && /unsubscribe|opted out|opt-out|suppress/i.test(tReasons[label]))) tLeaked.push(label)
+    }
+    check(`OPT-OUT NEGATIVE a brokerage contact's opt-out is not bypassed by another agent, sender address, kind of send, bare address, a platform label or a promotional mix (${tenantBypasses.length} variants, zero provider calls, each refused BECAUSE of the opt-out)`,
+      opt.status === 200 && tLeaked.length === 0, { opt, tLeaked, tReasons })
+    const okBefore = sentCount()
+    for (const [label, v] of tenantBypasses.slice(0, 4)) await send({ to: mail(C2), subject: `Spring market: ${label}`, ...v, ...(v.contactId ? { contactId: C2 } : {}) })
+    check("OPT-OUT POSITIVE CONTROL the same tenant variants to a contact who did NOT opt out are all sent (the refusals above are the opt-out, not the variants)",
+      sentCount() - okBefore === 4, { sent: sentCount() - okBefore })
+
+    // ── OC-13: the correct OFFICE's imprint beside the office's License # ──
+    world()
+    const off = await send({ userId: U_OFFICE, to: mail(C2), contactId: C2, channelPurpose: "campaign", systemSource: "email_campaign", subject: "Navarre open houses" })
+    const ow = lastSent()
+    check("OFFICE POSITIVE an office's License # is printed with that OFFICE's legal name beside it (html and text) — the line never reads as the parent brokerage's",
+      off.r?.success === true && String(ow?.html).includes("Harbor Realty of Navarre LLC · FL License # CQ2005678") && String(ow?.text).includes("Harbor Realty of Navarre LLC · FL License # CQ2005678"),
+      { r: off.r, threw: off.threw, tail: String(ow?.html ?? "").slice(-700) })
+    const brk = await send({ to: mail(C3), contactId: C3, channelPurpose: "campaign", systemSource: "email_campaign", subject: "Gulf Coast open houses" })
+    check("OFFICE POSITIVE CONTROL the brokerage's own License # carries no office imprint (only where applicable)",
+      brk.r?.success === true && String(lastSent()?.html).includes("FL License # CQ1001234") && !/· FL License #/.test(String(lastSent()?.html)), { r: brk.r })
+    const noName = await send({ userId: U_NONAME, to: mail(C4), contactId: C4, channelPurpose: "campaign", systemSource: "email_campaign", subject: "Pensacola open houses" })
+    check("OFFICE NEGATIVE an office that holds a License # but has NO legal name or DBA on file is REFUSED (its line would read as the brokerage's) — zero provider calls, named in plain English",
+      noName.r?.success === false && noName.r?.providerKey === "marketing_footer_gate" && /office's name/.test(String(noName.r?.error)) && !String(noName.r?.error).includes("Pensacola desk"),
+      { r: noName.r, threw: noName.threw })
+
+    // ── the platform's own follow-up ladder (it sends on its reviewed raw rail — the footer now rides it) ──
+    const LADDER = await load("lib/platform/prospect-followup.ts")
+    const sweep = LADDER.runProspectFollowupSweep as undefined | ((svc: MemClient, deps: Row) => Promise<Row>)
+    // 159I merge (fixture only): the ladder also HOLDS every real send until the platform's readiness checklist passes (approved
+    // opt-in wording, privacy notice, postal address, sender, deployment, signing key — lib/platform/platform-marketing-loop.ts;
+    // wave159-i-guard proves the hold). This guard proves the FOOTER, so it hands the sweep a ready verdict, as it hands it the arbiter.
+    const ladderDeps = { arbitrate: async () => ({ action: "send_now", waitHours: null, decision: null, skippedReason: "the 159E2 guard releases every touch" }), notifyStaff: async () => 0, readiness: { ready: true, checks: [], summary: "Ready to send." } }
+    const runSweep = (mem: MemClient) => sweep ? drive(() => sweep(mem, ladderDeps)) : Promise.resolve({ r: undefined as Row | undefined, threw: "runProspectFollowupSweep absent" })
+    {
+      const { mem, T } = platformWorld()
+      T.platform_prospects[1].details = { email_opt_out: { at: new Date().toISOString(), how: "One-click unsubscribe" } }
+      const sw = await runSweep(mem)
+      const lw = (G.__E2.sent as Row[]).find((w) => w.to === PROSPECT)
+      const lc = decodeSigned(lw)
+      check("LADDER POSITIVE the platform's intro goes out with the full PLATFORM footer: its legal name + postal address, the Advertisement label, a one-click opt-out of the platform's kind — and no tenant identity",
+        sw.r?.introsSent === 1 && !!lw && String(lw.html).includes(`${PLATFORM_LEGAL}, ${PLATFORM_POSTAL}`) && />Advertisement<\/p>/.test(String(lw.html))
+          && (lw.headers as Row | undefined)?.["List-Unsubscribe-Post"] === "List-Unsubscribe=One-Click" && lc?.k === "p" && !tenantLeak(lw),
+        { r: sw.r, threw: sw.threw, claim: lc, tail: String(lw?.html ?? "").slice(-800) })
+      check("LADDER NEGATIVE a prospect who used the platform's unsubscribe link is not mailed by the ladder (zero provider calls to that address)",
+        sw.r?.introsSent === 1 && !(G.__E2.sent as Row[]).some((w) => w.to === PROSPECT2), { r: sw.r, sentTo: (G.__E2.sent as Row[]).map((w) => w.to) })
+    }
+    {
+      const { mem, T } = platformWorld({ name: "VIP Agents" })
+      const sw = await runSweep(mem)
+      const refusedAudit = (T.superadmin_audit_log ?? []).filter((r) => r.action === "platform_prospect.followup_refused")
+      check("LADDER NEGATIVE with no platform postal address on file the intro does NOT go: zero provider calls, the prospect stays 'new' (retried next run, never a fake stamp), the refusal audited",
+        sw.r?.introsSent === 0 && sw.r?.footerRefused === 2 && sentCount() === 0 && T.platform_prospects.every((r) => r.status === "new") && refusedAudit.length === 2,
+        { r: sw.r, threw: sw.threw, sent: sentCount(), audit: refusedAudit.length })
+    }
+
+    // Wiring, on stripped source: the registry and the one assembler; every platform source is classified one way.
+    const reg = (CP.TRANSACTIONAL_EMAIL_SOURCES ?? {}) as Record<string, string>
+    const platformSources = [...((CP.PLATFORM_EMAIL_SOURCES as Set<string> | undefined) ?? [])]
+    check("WIRING every platform email source is classified — a registered transactional source or a commercial one, never neither",
+      platformSources.length >= 4 && platformSources.every((src) => !!reg[src] !== !!(CP.COMMERCIAL_EMAIL_SOURCES as Set<string> | undefined)?.has(src)), platformSources)
+    const ladderSrc = stripComments(raw("lib/platform/prospect-followup.ts"))
+    const rawLadderSend = (src: string) => /sendEmail\(\{[^}]*html:\s*`<p>/.test(src)
+    check("WIRING the ladder assembles through the ONE assembler as the platform and never puts a bare paragraph on the wire (stripped source)",
+      /\bassembleEmail\(/.test(blankStrings(ladderSrc)) && /publisher:\s*"platform"/.test(ladderSrc) && !rawLadderSend(ladderSrc))
+    check("WIRING POSITIVE CONTROL the bare-send finder sees the base spelling",
+      rawLadderSend("const sent = await sendEmail({ to: p.email, subject: draft.subject, html: `<p>${draft.body}</p>`, text: draft.body })"))
+  }
+
   // ══ WIRING ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════
   section("WIRING — enforced at the ONE dispatcher, not per template (stripped source)")
   {
@@ -576,7 +773,8 @@ async function main() {
 BLIND SPOTS
   · The provider adapter is a seam: what reaches SendGrid is the object handed to sendEmail; SendGrid's own header handling, DKIM
     coverage of List-Unsubscribe (RFC 8058 §4) and the Outlook personal-mailbox tier (which cannot carry custom headers) are not driven.
-  · Senders that bypass dispatchEmail (the egress allowlist: platform prospect follow-up, dunning, digests) are not covered here.
+  · Senders that bypass dispatchEmail (the egress allowlist: dunning, digests, staff-to-tenant messages) are not covered here; the
+    platform prospect follow-up ladder is (PUBLISHER — it assembles through the one assembler and is driven).
   · Per-topic preferences (newsletter vs alerts) are not offered: an email opt-out stops ALL marketing email (the conservative reading).
   · The transactional registry is a reviewed list; whether each registered source's copy stays transactional is a content question
     the classifier only partly sees (a marked promo block / promotionalContent flag).
@@ -585,7 +783,15 @@ BLIND SPOTS
     an emailed "stop" reply, so it binds transactional email too (over-suppression, the fail-closed side) — not distinguished here.
   · CAMPAIGN AGENT drives the queued-sends path of sendCampaignNow; the segment and subscriber paths share the one resolved person
     (campaignAgentUser) and are held by the stripped-source wiring check, not driven. An agent row with no user_id sends as the
-    brokerage (no person to name); whether such rows exist live is not read here.`)
+    brokerage (no person to name); whether such rows exist live is not read here.
+  · PUBLISHER: the in-memory client does not interpret the ladder's JSON-path query filter (details->email_opt_out); the drive proves
+    the ladder's per-row check, the query filter is held by source only. The platform's address-only email still reads the delivery
+    brokerage's own suppression list (checkSuppression is keyed by brokerageId) — over-suppression, the safe side, not split here.
+  · PUBLISHER: platform staff who are also a tenant's members are held to the platform opt-out on that tenant's ADDRESS-ONLY
+    marketing too (the bypass rule cannot tell their two hats apart) — over-suppression, the safe side.
+  · The platform's postal address is free text in the brand kit, checked for a numbered street part and a ZIP, not CASS-verified.
+  · Per-state License display rules (which states require the line, its wording, its size) are not modelled: the line is shown on
+    every brokerage marketing email (the conservative reading) and counsel owns the state list (OWNER-HELD).`)
   process.exit(failed === 0 ? 0 : 1)
 }
 

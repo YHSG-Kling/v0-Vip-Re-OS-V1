@@ -17,13 +17,18 @@
 //                 dispatchPlatformEmail, the PLATFORM SCOPE of the one email dispatcher (159E2 cross-lane: it used to call the raw
 //                 sender, outside the footer / unsubscribe enforcement).
 // WHAT THIS MODULE ADDS: the platform send kinds and their opt-in rule, the readiness checklist that holds every real send, the
-// platform B2B footer (the platform's own name, postal address and a signed unsubscribe link), the platform opt-out writer
-// (platform_prospects.details.marketing_opt_out — NEVER the cross-tenant suppression list and never a tenant's), one owner and
-// one next trigger per platform campaign, and the live stage counts the growth board shows.
+// channel rule and the letter proposer, one owner and one next trigger per platform campaign, and the live stage counts the
+// growth board shows.
+// WHAT IT READS FROM 159E2 (the survivors after the 159I merge — one of each, never a second): the platform's email FOOTER is
+// lib/kernel/communications/assemble-email.ts (publisher 'platform': the company's legal name and postal address, the
+// Advertisement label, a signed one-click opt-out of kind 'p' under unsubscribe-link.ts PLATFORM_UNSUBSCRIBE_SCOPE); the platform
+// OPT-OUT is platform_prospects.details.email_opt_out, written ONLY by lib/platform/prospect-capture.ts markProspectEmailOptOut
+// (never the cross-tenant suppression list, never a tenant's); the PURPOSE of a platform send is campaign-purpose.ts
+// classifyEmailPrimaryPurpose of its source (PLATFORM_SEND_KIND_RULES[kind].source).
 //
 // TENANT ISOLATION: nothing here reads or writes a tenant table, takes a brokerage id, or uses a tenant credential. The platform
-// scope id (PLATFORM_SCOPE_ID) signs the unsubscribe link; the platform's env sender carries the mail; evidence is the platform's
-// own audit log (recordPlatformEvidence).
+// unsubscribe scope signs the link; the platform's env sender carries the mail; evidence is the platform's own audit log
+// (recordPlatformEvidence).
 //
 // RESUME 2026-12-07 (owner rulings):
 //   OC-21 — platform marketing is VIPAgents.ai winning SUBSCRIBERS (solo agents, teams, brokerages, multi-office operators). It is
@@ -31,15 +36,17 @@
 //           runner stays CRON_MANAGER's). THE CHANNEL RULE (platformOutreachChannel): email where permitted; with no electronic
 //           permission, a letter to a lawfully sourced business address may be PROPOSED (never sent or paid for automatically, never
 //           to a suppressed person, never around an opt-out); never an automated text or call.
-//   OC-27 — the footer's sender is the COMPANY (brand.companyName, VIPAgents.ai) at its postal address; the product is named by the
-//           one configurable brand.name (no name chosen yet). A subscriber's brand is never the platform's.
+//   OC-27 — the footer's sender is the COMPANY (brand.legalName, else consent-component.ts PLATFORM_CONTROLLER_NAME — VIPAgents.ai)
+//           at its postal address; the product is named by the one configurable brand.name (no name chosen yet). A subscriber's
+//           brand is never the platform's.
 
 import { loadProductBrand, type ProductBrand } from "@/lib/platform/product-brand"
 import { resolveConsentWordingActivation } from "@/lib/kernel/compliance/require-contact-consent"
 import { resolveActivePrivacyNotice } from "@/lib/privacy/privacy-notice-evidence"
-import { signUnsubscribeLink } from "@/lib/kernel/compliance/unsubscribe-link"
+import { signUnsubscribeLink, PLATFORM_UNSUBSCRIBE_SCOPE } from "@/lib/kernel/compliance/unsubscribe-link"
 import { isUsableSender } from "@/lib/providers/outbound-sender"
-import { PLATFORM_SCOPE_ID } from "@/lib/platform/platform-providers"
+import { PLATFORM_CONTROLLER_NAME } from "@/lib/kernel/compliance/consent-component"
+import { escapeHtmlFull } from "@/lib/format/html"
 import { recordPlatformEvidence } from "@/lib/platform/platform-evidence"
 import { CRON_REGISTRY, isDue, type CronEntry } from "@/lib/kernel/cron-dispatch"
 import { CRON_MANAGER, MANAGERS, PLATFORM_MANAGERS } from "@/lib/kernel/manager-registry"
@@ -53,17 +60,21 @@ export type PlatformSendKind = (typeof PLATFORM_SEND_KINDS)[number]
 
 export interface PlatformSendKindRule {
   label: string
-  /** Every platform send is commercial (it promotes the product): the full footer, the opt-out, the readiness hold. */
-  commercial: true
+  /**
+   * The systemSource this kind is sent under. Its PRIMARY purpose is campaign-purpose.ts's to say (classifyEmailPrimaryPurpose —
+   * every one of these is in COMMERCIAL_EMAIL_SOURCES and PLATFORM_EMAIL_SOURCES): the full footer, the opt-out, the readiness hold.
+   * (159I merge: a `commercial: true` flag stood here — a second spelling of that classification, deleted.)
+   */
+  source: "platform_prospect_intro" | "platform_prospect_nudge" | "platform_newsletter"
   /** True: only to a person whose recorded opt-in used APPROVED wording. False: the person's own request is the basis. */
   needsRecordedOptIn: boolean
   basis: string
 }
 
 export const PLATFORM_SEND_KIND_RULES: Readonly<Record<PlatformSendKind, PlatformSendKindRule>> = Object.freeze({
-  prospect_intro: { label: "Intro email to a person who asked about the platform", commercial: true, needsRecordedOptIn: false, basis: "the person asked about the platform themselves (site form, phone call or a consented capture)" },
-  prospect_nudge: { label: "One follow-up email", commercial: true, needsRecordedOptIn: true, basis: "a recorded marketing opt-in given on approved wording" },
-  platform_newsletter: { label: "Platform newsletter", commercial: true, needsRecordedOptIn: true, basis: "a recorded marketing opt-in given on approved wording" },
+  prospect_intro: { label: "Intro email to a person who asked about the platform", source: "platform_prospect_intro", needsRecordedOptIn: false, basis: "the person asked about the platform themselves (site form, phone call or a consented capture)" },
+  prospect_nudge: { label: "One follow-up email", source: "platform_prospect_nudge", needsRecordedOptIn: true, basis: "a recorded marketing opt-in given on approved wording" },
+  platform_newsletter: { label: "Platform newsletter", source: "platform_newsletter", needsRecordedOptIn: true, basis: "a recorded marketing opt-in given on approved wording" },
 })
 
 export function isPlatformSendKind(kind: unknown): kind is PlatformSendKind {
@@ -96,43 +107,21 @@ export function platformOptInRecorded(details: Record<string, unknown> | null | 
   return !Array.isArray(c.channels) || (c.channels as unknown[]).includes("email")
 }
 
-/** PURE — has this person opted out of the platform's marketing email (the platform unsubscribe link)? */
-export function platformOptedOut(details: Record<string, unknown> | null | undefined): boolean {
-  const o = ((details ?? {}) as { marketing_opt_out?: { at?: unknown } }).marketing_opt_out
-  return !!o && typeof o.at === "string" && o.at.length > 0
-}
-
-/** The signed, no-login unsubscribe credential for a platform prospect (kind 'p', platform scope). null = no signing key. */
-export function platformUnsubscribeLink(prospectId: string): string | null {
-  return signUnsubscribeLink({ brokerageId: PLATFORM_SCOPE_ID, kind: "p", id: prospectId })
-}
-
 /**
- * THE PLATFORM OPT-OUT WRITER — app/api/unsubscribe (a verified kind 'p' link) is its one caller. It writes ONLY the platform's own
- * prospect row (details.marketing_opt_out). It never touches platform_suppression_list (the cross-tenant do-not-contact list every
- * tenant send reads) or any tenant's list: leaving the platform's marketing must not silence the person's own brokerage. The
- * update is COUNTED (CLAUDE.md §3) — a row that matched nothing is not reported as done.
+ * PURE — has this person opted out of the platform's marketing email? The ONE stamp is details.email_opt_out, written only by
+ * lib/platform/prospect-capture.ts markProspectEmailOptOut (the platform's signed unsubscribe link, app/api/unsubscribe kind 'p')
+ * and read the same way by its readProspectEmailOptOut and the follow-up ladder's queries.
  */
-export async function recordPlatformMarketingOptOut(
-  svc: Svc,
-  prospectId: string,
-  opts: { oneClick: boolean; now?: Date },
-): Promise<{ ok: true; already: boolean } | { ok: false; notFound: boolean; error: string }> {
-  const { data: row, error } = await svc.from("platform_prospects").select("id, details").eq("id", prospectId).maybeSingle()
-  if (error) return { ok: false, notFound: false, error: error.message }
-  if (!row) return { ok: false, notFound: true, error: "no such platform prospect" }
-  const details = ((row as { details?: Record<string, unknown> | null }).details ?? {}) as Record<string, unknown>
-  if (platformOptedOut(details)) return { ok: true, already: true }
-  const at = (opts.now ?? new Date()).toISOString()
-  const next = { ...details, marketing_opt_out: { at, source: opts.oneClick ? "email_one_click" : "email_footer", scope: "platform_marketing" } }
-  const { data: updated, error: upErr } = await svc.from("platform_prospects").update({ details: next, updated_at: at }).eq("id", prospectId).select("id")
-  if (upErr) return { ok: false, notFound: false, error: upErr.message }
-  if ((updated ?? []).length === 0) return { ok: false, notFound: true, error: "the opt-out matched no row" }
-  // The actor is a SYSTEM actor: superadmin_audit_log's live CHECK (superadmin_audit_log_system_actor_named) admits a row with no
-  // actor_user_id only when actor_email starts with 'system:' — "public:…" was refused live, and the opt-out went unevidenced.
-  await recordPlatformEvidence({ actorUserId: null, actorEmail: "system:platform_unsubscribe", action: "platform_marketing.opt_out", targetType: "platform_prospect", targetId: prospectId, details: { one_click: opts.oneClick } }, { client: svc })
-  return { ok: true, already: false }
+export function platformOptedOut(details: Record<string, unknown> | null | undefined): boolean {
+  return !!((details ?? {}) as { email_opt_out?: unknown }).email_opt_out
 }
+
+// WAVE 159 (159I merge) — TOMBSTONE: `platformUnsubscribeLink` (a kind-'p' link signed for the prospect's id under the platform
+// scope id) and `recordPlatformMarketingOptOut` (a second writer, details.marketing_opt_out) lived here. ONE link and ONE writer
+// survive: the link is signed by lib/kernel/communications/assemble-email.ts (publisher 'platform', claim = the address, scope
+// unsubscribe-link.ts PLATFORM_UNSUBSCRIBE_SCOPE) and the opt-out is written by lib/platform/prospect-capture.ts
+// markProspectEmailOptOut (details.email_opt_out) — which now also leaves 159I's evidence row (a `system:` actor, as
+// superadmin_audit_log's live CHECK superadmin_audit_log_system_actor_named requires).
 
 // ─── READINESS — every real send is HELD until all of these are true ─────────────────────────────────────────────────────────
 
@@ -206,46 +195,19 @@ export async function resolvePlatformSendReadiness(
     senderAddressUsable: isUsableSender(env.SENDGRID_FROM_EMAIL),
     appUrl: env.NEXT_PUBLIC_APP_URL ?? null,
     vercelEnv: env.VERCEL_ENV ?? null,
-    unsubscribeSignable: platformUnsubscribeLink("00000000-0000-4000-8000-000000000159") !== null,
+    unsubscribeSignable: signUnsubscribeLink({ brokerageId: PLATFORM_UNSUBSCRIBE_SCOPE, kind: "p", id: "readiness-check@platform.invalid" }) !== null,
   })
 }
 
-// ─── THE PLATFORM B2B FOOTER ──────────────────────────────────────────────────────────────────────────────────────────────────
+// WAVE 159 (159I merge) — TOMBSTONE: `assemblePlatformEmail` (159I's own platform B2B footer) and a private `escapeHtml` copy lived
+// here. The ONE footer is lib/kernel/communications/assemble-email.ts assembleEmail with publisher 'platform' (159E2): the company's
+// legal name (else PLATFORM_CONTROLLER_NAME) and postal address, the Advertisement label, why the person receives it (the company,
+// about the product), and the signed one-click opt-out. What 159I's footer added — the company as the sender (OC-27) — moved there;
+// the escape is lib/format/html.ts escapeHtmlFull. What stays here is only the body's paragraphs, below.
 
-function escapeHtml(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;")
-}
-
-/**
- * PURE — the platform's email: the body (ESCAPED — a composed or model-written body never reaches html raw), then the B2B footer:
- * "Advertisement" unless a recorded opt-in covers it, why the person is receiving it, the COMPANY's name and postal address (OC-27:
- * VIPAgents.ai sends it — brand.companyName — and the product is named by the one configurable brand.name), and a signed no-login
- * unsubscribe link with an RFC 8058 one-click header. `missing` names, in plain English, what a send lacks — the dispatcher refuses a
- * send with anything missing. No real-estate License line: the platform is a software company writing to a business, not a
- * brokerage advertising a property.
- */
-export function assemblePlatformEmail(a: { brand: ProductBrand; bodyText: string; signedLink: string | null; baseUrl: string; optInRecorded: boolean }): { html: string; text: string; headers: Record<string, string>; missing: string[] } {
-  const base = a.baseUrl.trim().replace(/\/+$/, "")
-  const name = (a.brand.companyName ?? "").trim()
-  const product = a.brand.name.trim()
-  const postal = (a.brand.postalAddress ?? "").trim()
-  const unsubUrl = a.signedLink && base ? `${base}/unsubscribe?s=${encodeURIComponent(a.signedLink)}&channel=email` : null
-  const oneClickUrl = a.signedLink && base ? `${base}/api/unsubscribe?s=${encodeURIComponent(a.signedLink)}&channel=email` : null
-  const missing: string[] = []
-  if (!unsubUrl) missing.push("an unsubscribe link (no signing key, or no public site address)")
-  if (!/^https:\/\//i.test(base)) missing.push("an https unsubscribe address")
-  if (!name) missing.push("the company's name")
-  if (!postal) missing.push("the company's postal address")
-  const headers: Record<string, string> = oneClickUrl ? { "List-Unsubscribe": `<${oneClickUrl}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" } : {}
-  const why = `You are receiving this because you asked ${name || "us"} about ${product || "our software"}.`
-  const bodyHtml = a.bodyText.split(/\n{2,}/).map((p) => `<p>${escapeHtml(p).replace(/\n/g, "<br>")}</p>`).join("\n")
-  const footerHtml = `
-<div style="margin-top:24px;padding-top:16px;border-top:1px solid #e5e7eb;text-align:center;font-size:12px;color:#6b7280;">
-  ${a.optInRecorded ? "" : `<p style="font-size:13px;font-weight:700;color:#374151;">Advertisement</p>\n  `}<p>${escapeHtml(why)}</p>
-  ${postal ? `<p>${escapeHtml(`${name}, ${postal}`)}</p>\n  ` : ""}${unsubUrl ? `<p><a href="${escapeHtml(unsubUrl)}" style="color:#6b7280;text-decoration:underline;">Unsubscribe from ${escapeHtml(name)} marketing email</a> — no login needed, and it takes effect immediately.</p>` : ""}
-</div>`
-  const text = `${a.bodyText}\n\n---\n${a.optInRecorded ? "" : "ADVERTISEMENT\n"}${why}${postal ? `\n${name}, ${postal}` : ""}${unsubUrl ? `\nUnsubscribe (no login needed, takes effect immediately): ${unsubUrl}` : ""}`
-  return { html: `${bodyHtml}\n${footerHtml}`, text, headers, missing }
+/** PURE — a plain-text platform body as html paragraphs, ESCAPED: a composed or model-written body never reaches html raw. */
+export function platformBodyHtml(text: string): string {
+  return String(text ?? "").split(/\n{2,}/).map((p) => `<p>${escapeHtmlFull(p).replace(/\n/g, "<br>")}</p>`).join("\n")
 }
 
 // ─── THE CHANNEL RULE (owner OC-21, 2026-12-07) ───────────────────────────────────────────────────────────────────────────────
@@ -288,7 +250,7 @@ export function platformOutreachChannel(a: {
   hasEmail: boolean
   /** The platform do-not-contact list's answer for this person's email and phone; null = it could not be read. */
   suppressed: boolean | null
-  brand: Pick<ProductBrand, "companyName" | "postalAddress">
+  brand: Partial<Pick<ProductBrand, "legalName" | "postalAddress">>
 }): { channel: "email" | "direct_mail" | "none"; proposalOnly: boolean; reason: string } {
   const none = (reason: string) => ({ channel: "none" as const, proposalOnly: false, reason })
   if (a.suppressed === null) return none("The do-not-contact list could not be read, so nothing is sent or proposed.")
@@ -304,8 +266,8 @@ export function platformOutreachChannel(a: {
   const addr = businessMailingAddress(d)
   if (!addr) return none("There is no permission to email and no business mailing address on file. Platform staff may reach out in person; the platform never texts or calls automatically.")
   if (!addr.lawful) return none(`There is no permission to email. ${addr.problem}`)
-  const company = (a.brand.companyName ?? "").trim(), postal = (a.brand.postalAddress ?? "").trim()
-  if (!company || !postal) return none("There is no permission to email, and a letter cannot be proposed until the company's name and postal address are on file — a letter must say who sent it.")
+  const company = (a.brand.legalName ?? "").trim() || PLATFORM_CONTROLLER_NAME, postal = (a.brand.postalAddress ?? "").trim()
+  if (!postal) return none("There is no permission to email, and a letter cannot be proposed until the company's postal address is on file — a letter must say who sent it.")
   return { channel: "direct_mail", proposalOnly: true, reason: `There is no permission to email. A letter from ${company} to ${addr.sourceLabel} is proposed for platform staff to approve; nothing is printed or paid for automatically.` }
 }
 
@@ -320,7 +282,7 @@ export function platformOutreachChannel(a: {
  */
 export async function proposePlatformLetters(
   svc: Svc,
-  a: { brand: Pick<ProductBrand, "companyName" | "postalAddress">; now: Date; createdBefore: string; batch: number },
+  a: { brand: Partial<Pick<ProductBrand, "legalName" | "postalAddress">>; now: Date; createdBefore: string; batch: number },
 ): Promise<{ proposed: number; unreadable: boolean }> {
   const nowIso = a.now.toISOString()
   const { data, error } = await svc.from("platform_prospects")

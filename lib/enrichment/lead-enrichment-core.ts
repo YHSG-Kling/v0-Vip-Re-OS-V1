@@ -72,7 +72,7 @@ import "server-only"
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { createServiceClient } from "@/lib/supabase/service"
 import { isLeadInLiveDeal } from "./deal-suppression"
-import { hasUsableIdentifier } from "./identifier-guard"
+import { hasUsableIdentifier, isCreationEnrichmentTrigger } from "./identifier-guard"
 import { leadEnrichmentIsFresh, leadHasEnrichmentEvidence } from "./lead-freshness"
 // Wave 142 (lane 142D): the inline drain dispatch — pure, the drain itself is imported lazily inside it.
 import { dispatchInlineEnrichmentDrain, type InlineEnrichmentDrain, type InlineDrainDispatch } from "./inline-drain"
@@ -116,6 +116,7 @@ export const LEAD_NET_PER_BROKERAGE = 25
 
 export type LeadQueueRefusal =
   | "already_queued"
+  | "already_enriched"
   | "recently_enriched"
   | "live_deal"
   | "not_found"
@@ -232,6 +233,23 @@ export async function queueLeadEnrichment(params: {
     // is what turns an idempotency guard into a double-charge.
     if (existingError) return { queued: false, reason: "error", error: existingError.message }
     if (existing?.id) return { queued: false, reason: "already_queued" }
+
+    // WAVE 159 (lane 159T, OC-18/19) — ENRICHED ONCE, the lead half of the rule in
+    // contact-enrichment-core.ts queueContactEnrichment (one trigger list: identifier-guard.ts
+    // isCreationEnrichmentTrigger). A creation trigger never buys a second time for the same lead in the
+    // same tenant; a refused read fails closed.
+    if (isCreationEnrichmentTrigger(params.triggerType)) {
+      const { data: bought, error: boughtError } = await supabase
+        .from("lead_enrichment_queue")
+        .select("id")
+        .eq("brokerage_id", brokerageId)
+        .eq("lead_id", leadId)
+        .eq("status", "completed")
+        .limit(1)
+        .maybeSingle()
+      if (boughtError) return { queued: false, reason: "error", error: `enriched-once check: ${boughtError.message}` }
+      if (bought?.id) return { queued: false, reason: "already_enriched" }
+    }
 
     // ── BACKLOG CAP ────────────────────────────────────────────────────────────
     // Counted over `lead_id`-bearing rows only, so a lead surge cannot be masked

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { getGlobalSettings } from '@/app/actions/settings/get-global-settings';
+import { getGlobalSettings } from '@/app/actions/settings/global-settings-actions'; // wave 159 (159P): get-global-settings.ts merged there
 import {
   getBrokerageIdentity,
   type BrokerageIdentity,

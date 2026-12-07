@@ -29,7 +29,20 @@ export async function matchMentor(agentId: string): Promise<{ success: boolean; 
   if (!menteeRow) return { success: false, error: "Agent not found" }
   const { TENANT_ADMIN_USER_TYPES } = await import("@/lib/auth/resolve-user-role")
   const isTenantAdmin = TENANT_ADMIN_USER_TYPES.has(String(caller.userType ?? "").toLowerCase())
-  if (!isTenantAdmin && (menteeRow as { user_id?: string | null }).user_id !== caller.userId) return { success: false, error: "Agent not found" }
+  const isSelf = (menteeRow as { user_id?: string | null }).user_id === caller.userId
+  if (!isTenantAdmin && !isSelf) return { success: false, error: "Agent not found" }
+  // WAVE 159 (lane 159A4): THE ROSTER IS A ROLE, NOT A REACH. A team lead or an office broker paired ANY agent of the tenant
+  // with a mentor drawn from the whole tenant. Pairing someone else now needs the ONE list scope with write reach
+  // (lib/auth/agent-work-oversight.ts) and the mentee inside it; a narrower scope draws the mentor from its own agents too.
+  // Decided before the ledger, the mentor read and the insert. (An agent matching ITSELF keeps the tenant-wide mentor pool.)
+  let mentorScope: import("@/lib/auth/agent-work-oversight").AgentWorkListScope | null = null
+  if (!isSelf) {
+    const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+    const listed = await resolveAgentWorkListScope(gateSvc, { userId: caller.userId, brokerageId: caller.brokerageId, userType: caller.userType })
+    if (!listed.ok) return { success: false, error: listed.error }
+    if (!listed.scope.canWrite || !agentWorkInListScope(listed.scope, { agentId })) return { success: false, error: "That agent is outside the teams or offices you oversee." }
+    if (listed.scope.kind !== "tenant") mentorScope = listed.scope
+  }
   const run = async (): Promise<MatchResult> => {
 
   const svc = gateSvc
@@ -37,14 +50,16 @@ export async function matchMentor(agentId: string): Promise<{ success: boolean; 
 
   // Eligible mentors: active, in the same brokerage, tenured enough (>= 6 trailing/ytd transactions ~ spec),
   // not the mentee.
-  const { data: mentors } = await svc.from("agents")
+  const { data: mentors, error: mentorsErr } = await svc.from("agents")
     .select("id, location_id, specializations, years_experience, ytd_transactions, users(first_name, last_name)")
     .eq("brokerage_id", me.brokerage_id).eq("is_active", true).neq("id", agentId).gte("ytd_transactions", 6).limit(50)
-  const mentorRows = (mentors ?? []) as any[]
+  if (mentorsErr) return { success: false, error: "The mentor pool could not be read. Try again in a moment." }
+  const mentorRows = ((mentors ?? []) as any[]).filter((m) => !mentorScope || mentorScope.agentIds.includes(m.id))
   if (mentorRows.length === 0) return { success: false, error: "No eligible mentors found yet" }
 
   // Current mentee load per mentor (capacity dimension).
-  const { data: activeRels } = await svc.from("agent_mentor_relationships").select("mentor_agent_id").eq("brokerage_id", me.brokerage_id).eq("status", "active")
+  const { data: activeRels, error: relsErr } = await svc.from("agent_mentor_relationships").select("mentor_agent_id").eq("brokerage_id", me.brokerage_id).eq("status", "active")
+  if (relsErr) return { success: false, error: "Mentor capacity could not be read. Try again in a moment." }
   const load = new Map<string, number>()
   for (const r of (activeRels ?? []) as any[]) load.set(r.mentor_agent_id, (load.get(r.mentor_agent_id) ?? 0) + 1)
 
@@ -61,7 +76,8 @@ export async function matchMentor(agentId: string): Promise<{ success: boolean; 
   if (!best) return { success: false, error: "No mentor match found" }
 
   // Idempotent: if the mentee already has an active mentor, keep it (return the ranking for review).
-  const { data: existing } = await svc.from("agent_mentor_relationships").select("id").eq("mentee_agent_id", agentId).eq("status", "active").maybeSingle()
+  const { data: existing, error: existingErr } = await svc.from("agent_mentor_relationships").select("id").eq("brokerage_id", me.brokerage_id).eq("mentee_agent_id", agentId).eq("status", "active").limit(1).maybeSingle()
+  if (existingErr) return { success: false, error: "The current pairing could not be read. Try again in a moment." }
   if (!existing) {
     const { error: mentorMatchErr } = await svc.from("agent_mentor_relationships").insert({
       brokerage_id: me.brokerage_id, mentee_agent_id: agentId, mentor_agent_id: best.mentorId, status: "active",

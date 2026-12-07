@@ -33,7 +33,7 @@
  * raw_scraped_leads) is untouched, so the owner's scraping fence is respected.
  */
 
-import { BatchDataClient } from '@/lib/external'
+import { BatchDataClient } from '@/lib/external/batchdata-client'
 import { buildTerritoryPhrases } from '@/lib/lead-pipeline/source-intent-map'
 import {
   type NormalizedScrapedRecord,

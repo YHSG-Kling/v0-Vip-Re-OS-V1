@@ -10,6 +10,9 @@ import { aiMatchEnumValues, aiMatchKey } from '@/lib/data-steward/ai-value-match
 import { KernelEvent } from '@/lib/kernel/events'
 import { emitKernelEvent } from '@/lib/kernel/emit'
 import { getAgentContext } from '@/lib/identity/get-agent-context'
+// WAVE 159 (lane 159T, OC-14): the ONE contact-type mapping — an imported "Investor" / "PCS" / "Relocation" column carries
+// its PERSONA onto the contact (the type itself is decided by captureContact's same mapping; one of the four or not set).
+import { classifyContactType } from '@/lib/contact-types'
 
 // Common column names from other CRMs' exports (kvCORE, Follow Up Boss, Lofty/Chime,
 // BoomTown, Zillow, generic spreadsheets) → our canonical field set. Matching is by the
@@ -165,6 +168,8 @@ async function processImportRows(params: {
         mailing_state: str(mapped.mailing_state),
         mailing_zip: str(mapped.mailing_zip),
         contact_type: enumValues.contact_type ?? null,
+        // The persona the imported TYPE cell named ("Investor", "PCS", "Relocation"…) — a persona, never a type (OC-14).
+        contact_persona: classifyContactType(str(mapped.contact_type)).persona,
         lead_temperature: enumValues.lead_temperature ?? null,
         lender_status: enumValues.lender_status ?? null,
         preferred_channel: channel ?? null,

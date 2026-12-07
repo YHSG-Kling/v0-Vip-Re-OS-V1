@@ -28,12 +28,40 @@
  *
  * Not server-only: the drip cron and the chain import it. No clock of its own: every caller passes the `now` it holds.
  */
+import { createHash } from "node:crypto"
 import { evaluateApprovalSla, type ApprovalSlaLevel } from "@/lib/kernel/approval-sla"
 // The gate's OWN list of states (type only — no module is loaded). This file used to spell four of them out again, and lane
 // 158G's fifth, `expired`, was missing from the copy (wave 158 integration; CLAUDE.md §6).
 import type { VoiceConsentState } from "@/lib/did/voice-consent"
 
 export const PRELISTING_PRESELL_POLICY_KEY = "prelisting_presell"
+
+// ── WAVE 159 (lane 159D, acceptance 42 — owner: "the box kit references the digital format from the qr code on the material
+// within the box kit"): THE ONE ADDRESS OF THE SELLER'S DIGITAL PACKET. Measured at a695bfb14: the chapter emails linked
+// /portal/listing-plan/<presentation> (section-drip sendSectionEmail, prelisting-delivery x2, each spelling the path), the
+// printed leave-behind's QR pointed at the agent's PUBLIC page (meeting-kit `${origin}/p/${publicSlug}`), and the box-kit order
+// handed the provider a `tracked_qr` piece with NO destination at all — three surfaces, three places. Every surface now asks this.
+/** WAVE 159 (159D, acceptance 45): THE ONE TEST of the buyer path's SUBJECT TYPE (listing_presentations.presentation_type) — routing
+ *  reads the row's own type and its deck stamp, never a title, a name string or a caller's say-so. */
+export const BUYER_CONSULTATION_TYPE = "buyer_consultation" as const
+export function isBuyerConsultationType(presentationType: unknown): boolean {
+  return typeof presentationType === "string" && presentationType.trim().toLowerCase() === BUYER_CONSULTATION_TYPE
+}
+
+/** The path of the seller's private, release-gated plan page (app/portal/listing-plan/[id]) for one presentation. */
+export function sellerDigitalPacketPath(presentationId: string): string {
+  return `/portal/listing-plan/${encodeURIComponent(presentationId)}`
+}
+/** PURE. The absolute address of that page, or null when no origin is configured (a link that resolves nowhere is never printed).
+ *  WAVE 159 (159D, OC-30 / G159-10): with `kitVersion` (sellerBoxKitVersion) the address names the VERSIONED authorized kit —
+ *  `?v=<version>` — so every printed piece and the e-mail button open the same page, and the door can tell an old print apart. */
+export function sellerDigitalPacketUrl(origin: string | null | undefined, presentationId: string | null | undefined, kitVersion?: string | null): string | null {
+  const o = typeof origin === "string" ? origin.trim().replace(/\/+$/, "") : ""
+  const id = typeof presentationId === "string" ? presentationId.trim() : ""
+  if (!/^https?:\/\//i.test(o) || !id) return null
+  const v = typeof kitVersion === "string" && /^[a-f0-9]{16}$/.test(kitVersion) ? `?v=${kitVersion}` : ""
+  return `${o}${sellerDigitalPacketPath(id)}${v}`
+}
 
 export type BaseProgrammeMode = "human_release" | "autonomous"
 export type LikenessMode = "human_release" | "autonomous_with_consent"
@@ -284,8 +312,78 @@ export function resolveBoxKitPolicy(raw: unknown): BoxKitPolicy {
   return { enabled: b.enabled === true && cap !== null, maxUsdPerKit: cap, providerContractRef: ref }
 }
 
-/** The pieces of the box (an original bill of materials — no third-party template prose, no third-party claims). */
-export const BOX_KIT_PIECES = Object.freeze(["agent_letter", "home_story_sheet", "neighborhood_snapshot", "upgrade_questionnaire", "prep_card", "mini_booklet", "tracked_qr"] as const)
+/**
+ * The pieces of the box — WAVE 159 (159D, OC-30, owner 2026-12-07): the owner's SEVEN pieces by name, replacing the earlier
+ * bill of materials (agent letter, home-story sheet, neighbourhood snapshot, questionnaire, prep card, mini booklet, loose QR —
+ * reversed: the questionnaire is now Seller Discovery, the story sheet the Home Description Brochure, the prep card the Prep
+ * Your Home to Sell Brochure, and the QR is printed ON every piece instead of riding loose). Each is rendered from THIS seller's
+ * facts in the tenant's brand kit (lib/listing-presentation/box-kit-pieces.ts) — original layouts, no third-party prose.
+ */
+export const BOX_KIT_PIECES = Object.freeze(["pre_listing_presentation", "seller_discovery", "vip_pre_listing_experience_lid", "home_description_brochure", "prep_your_home_brochure", "just_listed_postcard", "just_listed_sign"] as const)
+export type BoxKitPiece = (typeof BOX_KIT_PIECES)[number]
+/** What each piece is called where a person reads it (the owner's names). */
+export const BOX_KIT_PIECE_LABEL: Readonly<Record<BoxKitPiece, string>> = Object.freeze({
+  pre_listing_presentation: "Pre-Listing Presentation",
+  seller_discovery: "Seller Discovery",
+  vip_pre_listing_experience_lid: "VIP Pre-Listing Experience (the box lid)",
+  home_description_brochure: "Home Description Brochure",
+  prep_your_home_brochure: "Prep Your Home to Sell Brochure",
+  just_listed_postcard: "Just Listed Postcard",
+  just_listed_sign: "Just Listed Sign",
+})
+
+/**
+ * WAVE 159 (159D, G159-10) — PURE. THE VERSION OF THE AUTHORIZED DIGITAL KIT a box points at: the packet version (deck + the
+ * seller's answers, section-drip presentationPacketVersion), the appointment it was printed for and the seller it was addressed
+ * to. A corrected answer, a replaced appointment or a different recipient is a different kit — so a QR printed for the old one
+ * can be told apart from the current one at the door.
+ */
+export function sellerBoxKitVersion(a: { packetVersion: string | null; appointmentId: string | null; contactId: string | null }): string | null {
+  if (!a.packetVersion || !a.appointmentId || !a.contactId) return null
+  return createHash("sha256").update(`${a.packetVersion}|${a.appointmentId}|${a.contactId}`).digest("hex").slice(0, 16)
+}
+
+/**
+ * WAVE 159 (159D, G159-10 / canary 46) — PURE. WHAT A PRINTED (OR E-MAILED) LINK MAY OPEN of the seller's digital kit.
+ *   · closed — a buyer consultation, an unreleased or abandoned plan, a CANCELLED appointment, or a REVOKED recipient (the seller
+ *     record deleted, or the plan now addressed to someone else): nothing opens, the plan page shows its hold copy;
+ *   · open — the current, price-free plan (a box printed for an earlier version still reaches the seller's CURRENT plan — never
+ *     the old one);
+ *   · pricing — private pricing opens ONLY for the CURRENT kit version (same packet, same appointment, same recipient) AND an
+ *     explicit private share on record (the agent approved the net sheet and recorded its delivery to THIS seller through the
+ *     portal). An old QR — a replaced appointment, a corrected answer, a different recipient — never opens pricing.
+ * Every refusal names its reason in plain words (shown to the agent, never the seller).
+ */
+export type SellerPacketAccessState = "open" | "open_stale_version" | "open_replaced_appointment" | "closed_not_released" | "closed_buyer" | "closed_abandoned" | "closed_cancelled" | "closed_recipient_revoked" | "closed_unknown_version"
+export function decideSellerPacketAccess(a: {
+  presentation: { presentation_type: string | null; status: string | null; delivery_approved_at: string | null; appointment_id: string | null; contact_id: string | null } | null
+  appointmentStatus: string | null
+  recipientDeleted: boolean
+  /** The version on the link (the `v` the QR resolves to); null = the plain address with no version. */
+  linkVersion: string | null
+  /** The version minted for THIS presentation's current appointment, seller and packet. */
+  currentVersion: string | null
+  /** The versions this presentation's links were minted for (box-kit QR codes) — a version not among them was never printed. */
+  mintedVersions: ReadonlyArray<{ version: string; appointmentId: string | null; contactId: string | null }>
+  /** An approved net sheet delivered to THIS seller through the portal (artifact record), for the CURRENT version. */
+  privateShareForCurrent: boolean
+}): { state: SellerPacketAccessState; open: boolean; pricing: boolean; reason: string } {
+  const p = a.presentation
+  const no = (state: SellerPacketAccessState, reason: string) => ({ state, open: false, pricing: false, reason })
+  if (!p) return no("closed_not_released", "no such plan")
+  if (isBuyerConsultationType(p.presentation_type)) return no("closed_buyer", "a buyer consultation has no seller plan page")
+  if (!p.delivery_approved_at) return no("closed_not_released", "the plan has not been released by a person yet")
+  if (p.status === "abandoned") return no("closed_abandoned", "the plan was abandoned")
+  if (a.appointmentStatus === "cancelled") return no("closed_cancelled", "the appointment was cancelled — the plan is withdrawn")
+  if (a.recipientDeleted || !p.contact_id) return no("closed_recipient_revoked", "the seller this plan was addressed to is no longer on record")
+  const minted = a.linkVersion ? a.mintedVersions.find((m) => m.version === a.linkVersion) ?? null : null
+  if (a.linkVersion && !minted) return no("closed_unknown_version", "this link's version was never printed for this plan")
+  if (minted && minted.contactId && minted.contactId !== p.contact_id) return no("closed_recipient_revoked", "this link was printed for a different recipient")
+  if (minted && minted.appointmentId && minted.appointmentId !== p.appointment_id) return { state: "open_replaced_appointment", open: true, pricing: false, reason: "printed for an appointment that was replaced — the current plan opens, private pricing does not" }
+  const current = !!a.linkVersion && a.linkVersion === a.currentVersion
+  if (a.linkVersion && !current) return { state: "open_stale_version", open: true, pricing: false, reason: "printed for an earlier version of the plan — the current plan opens, private pricing does not" }
+  return { state: "open", open: true, pricing: current && a.privateShareForCurrent, reason: current && a.privateShareForCurrent ? "the current version with the agent's recorded private share" : "the current plan; no private share is recorded, so pricing stays for the meeting" }
+}
 /** Production (≈3 calendar days) + parcel transit (2–5) + a day of margin; the latest arrival must land 2 days before the meeting. */
 export const BOX_KIT_LEAD = Object.freeze({ productionDays: 3, transitMin: 2, transitMax: 5, marginDays: 1, arriveBeforeMeetingDays: 2 })
 
@@ -297,7 +395,7 @@ export interface BoxKitProvider {
   quoteUsd?: number | null
   /** Order the box. Returns the provider's order id and, once handed to a carrier, its receipt / tracking number (and what it
    *  charged, when it says — otherwise the contracted quote is the expense). The recorded door is box-kit-order.ts. */
-  ship?: (order: { brokerageId: string; contactId: string; idempotencyKey: string; pieces: readonly string[]; maxUsd: number }) => Promise<{ ok: true; orderId: string; carrierReceipt: string | null; tracking: string | null; chargedUsd?: number | null } | { ok: false; reason: string; outcomeUnknown?: boolean }>
+  ship?: (order: { brokerageId: string; contactId: string; idempotencyKey: string; pieces: readonly string[]; maxUsd: number; /** WAVE 159 (159D): where the printed tracked QR resolves — the seller's digital packet (sellerDigitalPacketUrl), the same page the chapter emails open. */ qrDestination?: string | null; /** WAVE 159 (159D, OC-30): the seven rendered, person-approved PDFs to print (generated_documents ids, box-kit-pieces.ts) — the provider prints these bytes, never its own template. */ documents?: ReadonlyArray<{ piece: string; documentId: string }> | null }) => Promise<{ ok: true; orderId: string; carrierReceipt: string | null; tracking: string | null; chargedUsd?: number | null } | { ok: false; reason: string; outcomeUnknown?: boolean }>
 }
 export const DORMANT_BOX_KIT_PROVIDER: BoxKitProvider = Object.freeze({ key: null, contracted: false })
 
@@ -311,14 +409,18 @@ const BOX_WHY: Record<string, string> = {
   box_kit_provider_not_contracted: "no print-and-ship provider is under contract",
   no_verified_mailing_address: "the seller has no verified mailing address",
   runway_too_short_for_postal_delivery: "the meeting is too soon for a box to arrive in time",
+  box_kit_qr_destination_unknown: "the seller's digital packet page is not known yet, so the box's QR code would have nowhere to point",
+  box_kit_print_not_approved: "the printed pieces are not all approved by a person yet, so paid printing cannot start",
 }
 
 /** PURE — ship a box, or send the digital kit? Every unmet condition is named. `now` is the caller's clock. */
-export function decideBoxKit(a: { policy: PresellPolicy; verifiedAddress: boolean; appointmentAt: string; now: Date; costUsd: number | null; provider: Pick<BoxKitProvider, "contracted" | "key"> }): BoxKitDecision {
+export function decideBoxKit(a: { policy: PresellPolicy; verifiedAddress: boolean; appointmentAt: string; now: Date; costUsd: number | null; provider: Pick<BoxKitProvider, "contracted" | "key">; /** WAVE 159 (159D): the QR's destination as the caller resolved it. A caller that names the key with null (no packet page to point at) gets no box; omitted = a caller that predates the packet rule. */ qrDestination?: string | null; /** WAVE 159 (159D, OC-30 / G159-10): THE PRINT GRANT — paid print and fulfilment start only when a person approved the exact printed pieces (each piece approved on its artifact record). A caller that names the key and is not approved gets no box; omitted = a caller that predates the rule. */ printGrant?: { approved: boolean; pending: string[] } | null }): BoxKitDecision {
   const box = a.policy.boxKit ?? { enabled: false, maxUsdPerKit: null, providerContractRef: null }
   const days = BOX_KIT_LEAD.productionDays + BOX_KIT_LEAD.transitMax + BOX_KIT_LEAD.marginDays
   const latest = new Date(a.now.getTime() + days * 86_400_000)
   const reasons: string[] = []
+  if ("qrDestination" in a && !a.qrDestination) reasons.push("box_kit_qr_destination_unknown")
+  if ("printGrant" in a && !a.printGrant?.approved) reasons.push("box_kit_print_not_approved")
   if (!box.enabled) reasons.push("box_kit_not_enabled")
   if (box.maxUsdPerKit === null) reasons.push("box_kit_no_budget")
   else if (a.costUsd === null || !Number.isFinite(a.costUsd)) reasons.push("box_kit_cost_unquoted")
@@ -347,13 +449,13 @@ export type BoxKitPlan = BoxKitDecision & { shipment: { orderId: string | null; 
  * The chain's door (send_pre_listing_kit): decide, and only on "ship" call the contracted provider ONCE under an idempotency
  * key. An unknown outcome is NOT retried here (reconcile with the provider first). Returns what may be claimed.
  */
-export async function planPrelistingBoxKit(a: { brokerageId: string; contactId: string; appointmentId: string | null; policy: PresellPolicy; verifiedAddress: boolean; appointmentAt: string; now: Date; costUsd?: number | null; provider?: BoxKitProvider }): Promise<BoxKitPlan> {
+export async function planPrelistingBoxKit(a: { brokerageId: string; contactId: string; appointmentId: string | null; policy: PresellPolicy; verifiedAddress: boolean; appointmentAt: string; now: Date; costUsd?: number | null; provider?: BoxKitProvider; qrDestination?: string | null; printGrant?: { approved: boolean; pending: string[] } | null; documents?: ReadonlyArray<{ piece: string; documentId: string }> | null }): Promise<BoxKitPlan> {
   const provider = a.provider ?? DORMANT_BOX_KIT_PROVIDER
-  const d = decideBoxKit({ policy: a.policy, verifiedAddress: a.verifiedAddress, appointmentAt: a.appointmentAt, now: a.now, costUsd: a.costUsd ?? provider.quoteUsd ?? null, provider })
+  const d = decideBoxKit({ policy: a.policy, verifiedAddress: a.verifiedAddress, appointmentAt: a.appointmentAt, now: a.now, costUsd: a.costUsd ?? provider.quoteUsd ?? null, provider, ...("qrDestination" in a ? { qrDestination: a.qrDestination ?? null } : {}), ...("printGrant" in a ? { printGrant: a.printGrant ?? null } : {}) })
   const none = { orderId: null, carrierReceipt: null, tracking: null, outcomeUnknown: false, error: null }
   const notShipped = boxKitDeliveryClaim({ orderId: null, carrierReceipt: null, deliveryScanAt: null })
   if (d.mode !== "ship" || !provider.ship) return { ...d, ...(d.mode === "ship" ? { mode: "digital" as const, reasons: ["box_kit_provider_not_contracted"], agentNotice: `No box was sent because ${BOX_WHY.box_kit_provider_not_contracted}. The seller gets the digital kit instead.` } : {}), shipment: none, claim: notShipped }
-  const r = await provider.ship({ brokerageId: a.brokerageId, contactId: a.contactId, idempotencyKey: `prelisting_box_kit:${a.brokerageId}:${a.appointmentId ?? a.contactId}`, pieces: BOX_KIT_PIECES, maxUsd: a.policy.boxKit!.maxUsdPerKit! })
+  const r = await provider.ship({ brokerageId: a.brokerageId, contactId: a.contactId, idempotencyKey: `prelisting_box_kit:${a.brokerageId}:${a.appointmentId ?? a.contactId}`, pieces: BOX_KIT_PIECES, maxUsd: a.policy.boxKit!.maxUsdPerKit!, qrDestination: a.qrDestination ?? null, ...(a.documents ? { documents: a.documents } : {}) })
   if (!r.ok) return { ...d, mode: "digital", reasons: [r.outcomeUnknown ? "provider_outcome_unknown_reconcile_before_retry" : "provider_refused"], agentNotice: `The box could not be confirmed as ordered (${r.reason}). The seller gets the digital kit; nothing is re-ordered until the provider's record is checked.`, shipment: { ...none, outcomeUnknown: !!r.outcomeUnknown, error: r.reason }, claim: notShipped }
   return { ...d, shipment: { orderId: r.orderId, carrierReceipt: r.carrierReceipt, tracking: r.tracking, outcomeUnknown: false, error: null }, claim: boxKitDeliveryClaim({ orderId: r.orderId, carrierReceipt: r.carrierReceipt, deliveryScanAt: null }) }
 }

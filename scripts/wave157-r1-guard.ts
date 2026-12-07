@@ -367,8 +367,10 @@ async function sectionA() {
     const m = G.__R.mem
     const a1 = await W.loadDealWorkAccess(m, { userId: U_TC, brokerageId: B1, userType: "tc", transactionId: TX1 })
     const a2 = await W.loadDealWorkAccess(m, { userId: U_TC2, brokerageId: B1, userType: "tc", transactionId: TX1 })
-    check("W157-D02 (absent at base): loadDealWorkAccess reports the EXPLICIT assignment — the assigned TC true; a bare `tc` seat false (POSITIVE CONTROL: it still holds the assisting_tc ROLE, so the role alone could not tell them apart)",
-      a1.ok && a1.assignedTc === true && a2.ok && a2.assignedTc === false && a2.access.roles.includes("assisting_tc"), { a1: a1.assignedTc, a2: a2.assignedTc, roles: a2.access?.roles })
+    // OWNER RULING OC-5 (wave 159 resume, lane 159A0, 2026-12-07) REPLACES the positive control "a bare `tc` seat still holds the
+    // assisting_tc ROLE": a coordinator works only the deals ASSIGNED to it, so the role now follows the assignment fact too.
+    check("W157-D02 (absent at base): loadDealWorkAccess reports the EXPLICIT assignment — the assigned TC true and holding the assisting_tc role; a bare `tc` seat false and holding NO role on the deal (OC-5: assigned only)",
+      a1.ok && a1.assignedTc === true && a1.access.roles.includes("assisting_tc") && a2.ok && a2.assignedTc === false && a2.access.role === "none", { a1: a1.assignedTc, a1roles: a1.access?.roles, a2: a2.assignedTc, roles: a2.access?.roles })
   }
 }
 

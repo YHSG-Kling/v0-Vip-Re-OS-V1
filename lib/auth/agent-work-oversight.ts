@@ -42,7 +42,7 @@
 //     officer READ-ONLY. Every other seat is narrower.
 
 import type { SupabaseClient } from "@supabase/supabase-js"
-import { TENANT_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
+import { TENANT_ADMIN_USER_TYPES, BROKERAGE_FINANCE_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
 import { resolveTeamLeadContactScope, resolveLeadVisibility, LEAD_DESK_USER_TYPES, type LeadRowScope } from "@/lib/auth/lead-visibility"
 import { resolveRecordGateScope, resolveRecordOffice, recordInScope, pickUserOffice } from "@/lib/kernel/resolve-user-office"
 import { toCanonicalRole } from "@/lib/security/types"
@@ -60,6 +60,17 @@ type AgentWorkOversight = { ok: true; basis: string } | { ok: false; error: stri
 
 /** WHOSE work: the owner's users.id (the original form — an appointment's agent_user_id) or `{ agentId }`, the owner's agents.id. */
 export type AgentWorkOwner = string | null | undefined | { agentId: string | null | undefined }
+
+/**
+ * THE ONE agents.id → users.id CROSSING (agents.id and users.id are DISJOINT — CLAUDE.md §3): the agents row with this id INSIDE
+ * the session tenant, or null. Never compares an agents.id to a users.id — a same-string collision across the two classes
+ * (an agents.id that happens to equal some person's users.id) cannot admit that person. Error read; a refusal is `error`.
+ */
+async function readAgentInTenant(svc: Svc, brokerageId: string, agentId: string): Promise<{ ok: true; row: { id: string; user_id: string | null; team_id: string | null } | null } | { ok: false }> {
+  const { data, error } = await svc.from("agents").select("id, user_id, team_id").eq("id", agentId).eq("brokerage_id", brokerageId).maybeSingle()
+  if (error) return { ok: false }
+  return { ok: true, row: (data as { id: string; user_id: string | null; team_id: string | null } | null) ?? null }
+}
 
 /**
  * Does `viewer` (from the SESSION) have reach over work owned by `owner`, inside `viewer.brokerageId`?
@@ -80,9 +91,9 @@ export async function assertOverseesAgentWork(
   if (owner !== null && typeof owner === "object") {
     const agentId = owner.agentId ?? null
     if (agentId) {
-      const { data, error } = await svc.from("agents").select("id, user_id, team_id").eq("id", agentId).eq("brokerage_id", viewer.brokerageId).maybeSingle()
-      if (error) return blind(`The ${what}'s agent could not be read — access is held until it can.`)
-      const row = data as { id: string; user_id: string | null; team_id: string | null } | null
+      const read = await readAgentInTenant(svc, viewer.brokerageId, agentId)
+      if (!read.ok) return blind(`The ${what}'s agent could not be read — access is held until it can.`)
+      const row = read.row
       // An agents id is often a REQUEST value: one that does not resolve inside the SESSION tenant refuses every seat (fail
       // closed — the IDOR shape, CLAUDE.md §4). A caller that has already pinned the RECORD to the tenant and wants such a row
       // judged as "no agent" asks again with { agentId: null } (the deal desk does, to agree with loadDealWorkAccess).
@@ -154,9 +165,11 @@ export async function assertOverseesAgentWork(
 //   · team lead                   → lib/auth/lead-visibility.ts resolveTeamLeadContactScope: the teams they LEAD (both
 //                                   membership sources); the tenant only when their team IS the tenant; their own work when
 //                                   they lead none.
-//   · agent, coordinator (tc)     → their own work (the coordinator's deals are the deal desk's question, not an agent list).
-//   · the lead desk's other seats → leads only (lib/auth/lead-visibility.ts resolveLeadVisibility) — no agent's records.
-//     (the AI ISA seat)
+//   · agent                       → their own work.
+//   · coordinator (tc), human ISA → kind "assigned" (OC-5, wave 159 resume — owner 2026-12-07: "only the Contacts, Listings and
+//                                   Deals explicitly assigned to them; not tenant-wide, not refused outright"): their own work
+//                                   by owner, plus the records resolveAssignedWork names (judged by RECORD id). The ISA keeps the
+//                                   lead desk's `leads` scope beside it (leads are the brokerage's — lead-visibility).
 //   · anyone else                 → nothing (vendor, contact, support, system, a missing user type).
 // The id sets agree with assertOverseesAgentWork EXACTLY, form by form: `agentIds` are the agents the { agentId } form admits,
 // `userIds` the users the users.id form admits (the two forms differ only where an agent's own office and their team's office
@@ -170,8 +183,9 @@ const NIL_UUID = "00000000-0000-0000-0000-000000000000"
 export interface AgentWorkListScope {
   /** The SESSION tenant every list is pinned to. */
   brokerageId: string
-  kind: "tenant" | "offices" | "teams" | "own" | "lead_desk" | "none"
-  /** false for the compliance officer's tenant-wide READ, the lead desk and none — a write door must refuse on it. */
+  kind: "tenant" | "offices" | "teams" | "own" | "assigned" | "lead_desk" | "none"
+  /** false for the compliance officer's tenant-wide READ, the lead desk and none — a write door must refuse on it. (The
+   *  compliance officer's WRITES go through authorizeComplianceWrite / withComplianceWrite, judged on the record — OC-4.) */
   canWrite: boolean
   /** The offices / teams in scope (kind tenant: every active office and every team of the tenant). */
   locationIds: string[]
@@ -183,22 +197,186 @@ export interface AgentWorkListScope {
   /** The office tag of every agent in `agentIds` (agents.id → its office by the record gates' precedence) — the tenant-wide
    *  books' office-tagged view, and an office filter's evidence. */
   agentOffice: Record<string, string | null>
-  /** kind lead_desk only: the `leads` row scope (lib/auth/lead-visibility.ts applyLeadRowScope applies it). */
+  /** kind lead_desk / assigned (an ISA): the `leads` row scope (lib/auth/lead-visibility.ts applyLeadRowScope applies it). */
   leads: LeadRowScope | null
+  /** kind assigned only: the record ids explicitly assigned to the viewer (resolveAssignedWork) — judged by RECORD id. */
+  assigned: { contactIds: string[]; listingIds: string[]; dealIds: string[] } | null
   /** Why — one entry per fact or grant that decided it. */
   basis: string[]
 }
 
-type ListSeat = "office_admin" | "team_lead" | "compliance" | "own" | "lead_desk" | "none"
+type ListSeat = "office_admin" | "team_lead" | "compliance" | "own" | "assigned" | "lead_desk" | "none"
 function listSeatOf(userType: string | null | undefined): ListSeat {
   const seat = String(userType ?? "")
   if (TEAM_LEAD_USER_TYPES.has(seat)) return "team_lead"
   if (OFFICE_ADMIN_USER_TYPES.has(seat)) return "office_admin"
   if (TENANT_ADMIN_USER_TYPES.has(seat)) return "compliance" // the roster's one remaining seat (named above)
-  const canonical = toCanonicalRole(seat)
-  if (canonical === "agent" || canonical === "tc") return "own"
+  if (assignedSeatOf(seat)) return "assigned"
+  if (toCanonicalRole(seat) === "agent") return "own"
   if (LEAD_DESK_USER_TYPES.has(seat)) return "lead_desk"
   return "none"
+}
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// ASSIGNED TO ME (wave 159 resume, lane 159A0 — owner ruling OC-5, ADDENDUM §E: "A named transaction coordinator and human ISA
+// may read/work the Contacts, Listings and Deals explicitly assigned to them, no adjacent team/office"). The ONE resolver of a
+// coordinator's / human ISA's assignments, from the live assignment facts (LIVE READ 2026-12-07):
+//   · coordinator → Contacts: contacts.tc_user_id = their users.id. Deals: transactions.coordinator_id or a
+//     transaction_assignments row naming one of THEIR transaction_coordinators rows (crossed through
+//     transaction_coordinators.user_id — the coordinator id is not a users.id). Listings: the listing an assigned deal names
+//     (transactions.listing_id) — the live schema records no other coordinator-to-listing assignment.
+//   · human ISA (user_type 'isa'; the AI ISA is a `system` seat) → Contacts: contacts.isa_user_id (OWNER SQL m1350 — NOT
+//     APPLIED: until it is, the read names a column the database lacks and the ISA is REFUSED, never shown a tenant list).
+//     Listings / Deals: none — no explicit ISA assignment exists for them (owner-held, stated, not inferred).
+// THE WRITER of both contact columns is ONE door: app/actions/contact-reassignment.ts contactHelperAssignmentAction (the contact's
+// own agent, or a brokerage admin whose reach covers the contact's agent, assigns or clears them).
+// Every read is pinned to the SESSION tenant and its error read; any refusal is { ok: false } (fail closed), never an empty
+// "nothing assigned".
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+export type AssignedRecordKind = "contact" | "listing" | "deal"
+export interface AssignedWorkScope {
+  brokerageId: string
+  seat: "tc" | "isa"
+  contactIds: string[]
+  listingIds: string[]
+  dealIds: string[]
+  basis: string[]
+}
+
+/** PURE: which assignment seat a user_type is — a coordinator (any spelling toCanonicalRole maps to `tc`) or a HUMAN ISA.
+ *  Exported (wave 159 resume, lane 159A3) so the people doors ask THIS test rather than each spelling its own (CLAUDE.md §6):
+ *  lib/auth/contact-access.ts, lib/search/scoped-record-search.ts and app/api/agent-assistant/tool-call/route.ts. The assignment
+ *  door (app/actions/contact-reassignment.ts contactHelperAssignmentAction, lane 159A0) asks it of the assignee and of the session
+ *  seat, so "who may be assigned" and "who works by assignment" cannot disagree. */
+export function assignedSeatOf(userType: string | null | undefined): "tc" | "isa" | null {
+  const seat = String(userType ?? "")
+  if (seat === "isa") return "isa"
+  return toCanonicalRole(seat) === "tc" ? "tc" : null
+}
+
+/** The records explicitly assigned to the SESSION's coordinator / human ISA in their own tenant. */
+export async function resolveAssignedWork(
+  svc: Svc,
+  viewer: { userId: string; brokerageId: string; userType: string | null | undefined },
+): Promise<{ ok: true; scope: AssignedWorkScope } | { ok: false; error: string; unreadable?: true; notAssignedSeat?: true }> {
+  const { userId, brokerageId } = viewer
+  if (!userId || !brokerageId) return { ok: false, error: "Your seat could not be confirmed." }
+  const seat = assignedSeatOf(viewer.userType)
+  if (!seat) return { ok: false, error: "Only a transaction coordinator or an ISA works records assigned to them.", notAssignedSeat: true }
+  const blind = (what: string) => ({ ok: false as const, error: `Your assigned ${what} could not be read — they are held until they can.`, unreadable: true as const })
+  const me = await svc.from("users").select("id").eq("id", userId).eq("brokerage_id", brokerageId).maybeSingle()
+  if (me.error) return blind("records")
+  if (!me.data) return { ok: false, error: "Your seat is not in this brokerage." }
+
+  if (seat === "isa") {
+    const c = await svc.from("contacts").select("id").eq("brokerage_id", brokerageId).eq("isa_user_id", userId)
+    if (c.error) return { ok: false, error: "ISA contact assignment is not recorded yet in this workspace (owner action pending) — no contact is shown until it is.", unreadable: true }
+    const contactIds = ((c.data ?? []) as Array<{ id: string }>).map((r) => r.id)
+    return { ok: true, scope: { brokerageId, seat, contactIds, listingIds: [], dealIds: [], basis: [`${contactIds.length} contact(s) assigned to this ISA`] } }
+  }
+
+  const [coordRes, contactRes] = await Promise.all([
+    svc.from("transaction_coordinators").select("id, is_active").eq("user_id", userId).eq("brokerage_id", brokerageId),
+    svc.from("contacts").select("id").eq("brokerage_id", brokerageId).eq("tc_user_id", userId),
+  ])
+  if (coordRes.error) return blind("deals")
+  if (contactRes.error) return blind("contacts")
+  const coordIds = ((coordRes.data ?? []) as Array<{ id: string; is_active: boolean | null }>).filter((c) => c.is_active !== false).map((c) => c.id)
+  const contactIds = ((contactRes.data ?? []) as Array<{ id: string }>).map((r) => r.id)
+  const deals = new Map<string, string | null>()
+  if (coordIds.length) {
+    const [named, asg] = await Promise.all([
+      svc.from("transactions").select("id, listing_id").eq("brokerage_id", brokerageId).in("coordinator_id", coordIds),
+      svc.from("transaction_assignments").select("transaction_id").eq("brokerage_id", brokerageId).in("coordinator_id", coordIds),
+    ])
+    if (named.error || asg.error) return blind("deals")
+    for (const t of (named.data ?? []) as Array<{ id: string; listing_id: string | null }>) deals.set(t.id, t.listing_id ?? null)
+    const extra = [...new Set(((asg.data ?? []) as Array<{ transaction_id: string | null }>).map((r) => r.transaction_id).filter((x): x is string => !!x && !deals.has(x)))]
+    if (extra.length) {
+      // The assignment row is tenant-pinned; the deal it names must be THIS tenant's too.
+      const more = await svc.from("transactions").select("id, listing_id").eq("brokerage_id", brokerageId).in("id", extra)
+      if (more.error) return blind("deals")
+      for (const t of (more.data ?? []) as Array<{ id: string; listing_id: string | null }>) deals.set(t.id, t.listing_id ?? null)
+    }
+  }
+  const listingCandidates = [...new Set([...deals.values()].filter((x): x is string => !!x))]
+  let listingIds: string[] = []
+  if (listingCandidates.length) {
+    const l = await svc.from("listings").select("id").eq("brokerage_id", brokerageId).in("id", listingCandidates)
+    if (l.error) return blind("listings")
+    listingIds = ((l.data ?? []) as Array<{ id: string }>).map((r) => r.id)
+  }
+  return {
+    ok: true,
+    scope: { brokerageId, seat, contactIds, listingIds, dealIds: [...deals.keys()], basis: [`${deals.size} deal(s), ${contactIds.length} contact(s), ${listingIds.length} listing(s) assigned to this coordinator`] },
+  }
+}
+
+/** PURE: is this record in an assignment scope? */
+export function assignedWorkIncludes(scope: AssignedWorkScope, record: { kind: AssignedRecordKind; id: string | null | undefined; brokerageId?: string | null }): boolean {
+  if (!record.id) return false
+  if (record.brokerageId !== undefined && record.brokerageId !== scope.brokerageId) return false
+  const ids = record.kind === "contact" ? scope.contactIds : record.kind === "listing" ? scope.listingIds : scope.dealIds
+  return ids.includes(record.id)
+}
+
+/** The single-record door: may the SESSION's coordinator / human ISA work THIS contact, listing or deal? Fail closed. */
+export async function assertAssignedWork(
+  svc: Svc,
+  viewer: { userId: string; brokerageId: string; userType: string | null | undefined },
+  record: { kind: AssignedRecordKind; id: string },
+): Promise<{ ok: true; basis: string } | { ok: false; error: string; unreadable?: true }> {
+  const r = await resolveAssignedWork(svc, viewer)
+  if (!r.ok) return { ok: false, error: r.error, ...(r.unreadable ? { unreadable: true as const } : {}) }
+  if (assignedWorkIncludes(r.scope, record)) return { ok: true, basis: `assigned ${record.kind}` }
+  return { ok: false, error: `This ${record.kind} is not assigned to you — a coordinator or ISA works only the records assigned to them.` }
+}
+
+/**
+ * WAVE 159 resume (lane 159A3 — OC-5 at the people doors). ONE record, the two answers above composed and nothing else: reach
+ * over the record's OWNING agent (assertOverseesAgentWork, `{ agentId }` — own work, led teams, the office scope, the tenant,
+ * compliance) or, for a coordinator / human ISA seat only, the record EXPLICITLY assigned to them (assertAssignedWork —
+ * contacts.tc_user_id; the ISA's contacts.isa_user_id is OWNER SQL m1350, NOT APPLIED, so an ISA is refused in words until it
+ * is). Nothing adjacent: an assigned seat's office, team or tenant never admits. The caller has already read the record INSIDE
+ * the session tenant (its id and its agent_id). A refused read refuses (fail closed); every other seat keeps the owner refusal.
+ */
+export async function assertWorksAgentRecord(
+  svc: Svc,
+  viewer: { userId: string; brokerageId: string; userType: string | null | undefined },
+  record: { kind: AssignedRecordKind; id: string; agentId: string | null | undefined },
+  what: string = record.kind,
+): Promise<{ ok: true; basis: string } | { ok: false; error: string; unreadable?: true }> {
+  const owner = await assertOverseesAgentWork(svc, viewer, { agentId: record.agentId ?? null }, what)
+  if (owner.ok) return { ok: true, basis: owner.basis }
+  if (owner.unreadable || !assignedSeatOf(viewer.userType)) return { ok: false, error: owner.error, ...(owner.unreadable ? { unreadable: true as const } : {}) }
+  return assertAssignedWork(svc, viewer, { kind: record.kind, id: record.id })
+}
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// AN AGENT'S OWN CONTACT (wave 159 resume, lane 159A0 — owner ruling OC-6, ADDENDUM §E: "An agent linked to their own users.id
+// has full ordinary CRUD authority over their Contacts … An agent is never a superuser for other agents' records").
+// Keyed on the SESSION's users.id. contacts.agent_id is an agents.id: it is crossed to a person ONLY through the one crossing
+// above (readAgentInTenant: the agents row of the session tenant, its user_id) — never compared to a users.id, so an agents.id
+// that equals another person's users.id (a same-string cross-class collision) admits nobody but the agents row's own person.
+// The contact is read by its PRIMARY KEY contacts.id (never the secondary contacts.contact_id) and pinned to the session tenant.
+// Lawful retention, privacy / suppression, contract custody and compliance safeguards stay the doors' own rules on top.
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+export async function assertAgentOwnsContact(
+  svc: Svc,
+  viewer: { userId: string; brokerageId: string },
+  contactId: string,
+): Promise<{ ok: true; agentId: string } | { ok: false; error: string; unreadable?: true }> {
+  if (!viewer.userId || !viewer.brokerageId || !contactId) return { ok: false, error: "Your seat or the contact could not be confirmed." }
+  const { data, error } = await svc.from("contacts").select("id, agent_id").eq("id", contactId).eq("brokerage_id", viewer.brokerageId).maybeSingle()
+  if (error) return { ok: false, error: "The contact could not be read — access is held until it can.", unreadable: true }
+  const c = data as { id: string; agent_id: string | null } | null
+  if (!c) return { ok: false, error: "Contact not found in your brokerage." }
+  if (!c.agent_id) return { ok: false, error: "This contact is not assigned to an agent." }
+  const read = await readAgentInTenant(svc, viewer.brokerageId, c.agent_id)
+  if (!read.ok) return { ok: false, error: "The contact's agent could not be read — access is held until it can.", unreadable: true }
+  if (read.row && read.row.user_id && read.row.user_id === viewer.userId) return { ok: true, agentId: read.row.id }
+  return { ok: false, error: "Forbidden — not your contact." }
 }
 
 /**
@@ -213,7 +391,7 @@ export async function resolveAgentWorkListScope(
   if (!userId || !brokerageId) return { ok: false, error: "Your seat could not be confirmed." }
   const seat = listSeatOf(viewer.userType)
   const base = (kind: AgentWorkListScope["kind"], basis: string[]): AgentWorkListScope =>
-    ({ brokerageId, kind, canWrite: false, locationIds: [], teamIds: [], agentIds: [], userIds: [], agentOffice: {}, leads: null, basis })
+    ({ brokerageId, kind, canWrite: false, locationIds: [], teamIds: [], agentIds: [], userIds: [], agentOffice: {}, leads: null, assigned: null, basis })
   if (seat === "none") return { ok: true, scope: base("none", ["this seat oversees no agent's records"]) }
 
   // The viewer must sit in THIS tenant — a seat of another tenant never gets a list of this one.
@@ -228,6 +406,28 @@ export async function resolveAgentWorkListScope(
       return { ok: true, scope: base("none", [lv.reason]) }
     }
     return { ok: true, scope: { ...base("lead_desk", ["the lead desk — leads only, no agent's records"]), leads: lv.scope } }
+  }
+
+  // OC-5: a coordinator / human ISA — their own work by owner, and the records explicitly assigned to them by record id.
+  if (seat === "assigned") {
+    const a = await resolveAssignedWork(svc, viewer)
+    if (!a.ok) return { ok: false, error: a.error }
+    let leads: LeadRowScope | null = null
+    if (a.scope.seat === "isa") {
+      const lv = await resolveLeadVisibility(svc, { userId, userType: viewer.userType, platformRole: null, brokerageId })
+      if (!lv.allowed && lv.status === "unresolved") return { ok: false, error: "The lead desk could not be read — this list is held until it can." }
+      leads = lv.allowed ? lv.scope : null
+    }
+    const own = await svc.from("agents").select("id").eq("user_id", userId).eq("brokerage_id", brokerageId)
+    if (own.error) return { ok: false, error: "Your seat could not be read — this list is held until it can." }
+    return {
+      ok: true,
+      scope: {
+        ...base("assigned", a.scope.basis), canWrite: true, leads,
+        agentIds: ((own.data ?? []) as Array<{ id: string }>).map((r) => r.id), userIds: [userId],
+        assigned: { contactIds: a.scope.contactIds, listingIds: a.scope.listingIds, dealIds: a.scope.dealIds },
+      },
+    }
   }
 
   // The tenant's roster, read once — every agent, the people with an office or team pin, every team's office, the offices.
@@ -256,7 +456,7 @@ export async function resolveAgentWorkListScope(
       agentIds: inAgents.map((a) => a.id),
       userIds: [...new Set([userId, ...userIdsKnown.filter((u) => userIn(u))])],
       agentOffice: Object.fromEntries(inAgents.map((a) => [a.id, officeOfAgent(a)])),
-      leads: null,
+      leads: null, assigned: null,
     }
   }
   const everyone = () => true
@@ -308,15 +508,20 @@ export async function resolveAgentWorkListScope(
 /**
  * PURE — may this list include ONE record? Judged by its OWNER (`agentId` = agents.id, `userId` = users.id); a record that
  * names no owner (a team's or an office's configuration row) by its own `teamId` / `locationId`. The tenant must match when
- * the row carries one. Same answer as applyAgentWorkListScope for the same row.
+ * the row carries one. Same answer as applyAgentWorkListScope for the same row. Kind `assigned` (a coordinator / human ISA,
+ * OC-5): a row that names its `record` ({ kind: contact | listing | deal, id }) is judged by the assignment; one that does not
+ * is judged by its owner (their own work).
  */
 export function agentWorkInListScope(
   scope: AgentWorkListScope,
-  row: { brokerageId?: string | null; agentId?: string | null; userId?: string | null; teamId?: string | null; locationId?: string | null },
+  row: { brokerageId?: string | null; agentId?: string | null; userId?: string | null; teamId?: string | null; locationId?: string | null; record?: { kind: AssignedRecordKind; id: string | null | undefined } | null },
 ): boolean {
   if (scope.kind === "none" || scope.kind === "lead_desk") return false
   if (row.brokerageId !== undefined && row.brokerageId !== scope.brokerageId) return false
   if (scope.kind === "tenant") return true
+  if (scope.kind === "assigned" && row.record && scope.assigned) {
+    if (assignedWorkIncludes({ brokerageId: scope.brokerageId, seat: "tc", basis: [], ...scope.assigned }, { kind: row.record.kind, id: row.record.id })) return true
+  }
   // Each id is judged only against the set of ITS OWN class (agents.id vs users.id are disjoint) — never one for the other.
   const ownerAgentsId = row.agentId ? row.agentId : null
   const ownerUsersId = row.userId ? row.userId : null
@@ -332,12 +537,13 @@ export function agentWorkInListScope(
  * Apply a list scope to a PostgREST query over an agent-work table — the one sanctioned spelling (as applyLeadRowScope is for
  * leads). Name the owner columns the table carries (`agent` = an agents.id column, `user` = a users.id column). Tenant: the
  * tenant only. Narrower: the tenant AND the owner in scope. None / lead desk, or a narrower scope over a table that names no
- * owner column: an impossible filter — no rows, never "no filter".
+ * owner column: an impossible filter — no rows, never "no filter". Kind `assigned` (OC-5): name the table's record kind and id
+ * column (`record: "contact" | "listing" | "deal"`, `id` default "id") and the assigned ids are admitted beside the viewer's own.
  */
 export function applyAgentWorkListScope<Q>(
   query: Q,
   scope: AgentWorkListScope,
-  columns: { brokerage?: string; agent?: string; user?: string },
+  columns: { brokerage?: string; agent?: string; user?: string; record?: AssignedRecordKind; id?: string },
 ): Q {
   const q = query as any
   const brokerageCol = columns.brokerage ?? "brokerage_id"
@@ -345,6 +551,10 @@ export function applyAgentWorkListScope<Q>(
   const scoped = q.eq(brokerageCol, scope.brokerageId)
   if (scope.kind === "tenant") return scoped as Q
   const terms: string[] = []
+  if (scope.kind === "assigned" && scope.assigned && columns.record) {
+    const ids = columns.record === "contact" ? scope.assigned.contactIds : columns.record === "listing" ? scope.assigned.listingIds : scope.assigned.dealIds
+    if (ids.length) terms.push(`${columns.id ?? "id"}.in.(${ids.join(",")})`)
+  }
   if (columns.agent && scope.agentIds.length) terms.push(`${columns.agent}.in.(${scope.agentIds.join(",")})`)
   if (columns.user && scope.userIds.length) terms.push(`${columns.user}.in.(${scope.userIds.join(",")})`)
   if (terms.length === 0) return scoped.eq(brokerageCol, NIL_UUID) as Q
@@ -380,4 +590,233 @@ export async function resolveBookingAgentUserId(
     if (uid) return uid
   }
   return null
+}
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// AN OFFICE'S BILLING (wave 159 resume, lane 159A0 — owner ruling OC-2, ADDENDUM §E/§K: "Office brokers are scoped to their own
+// office/location, with access to their office's billing page (read/appropriate scoped action); no other office's invoices or
+// payouts … billing write/refund/payment changes still use proper finance/owner authority").
+//   · WHO: the books' seats — BROKERAGE_FINANCE_ADMIN_USER_TYPES (m472: never a team lead) — and the compliance officer, who
+//     READS the books tenant-wide and never keeps them (m467; CLAUDE.md §4). Every other seat is refused.
+//   · WHICH OFFICE: lib/kernel/resolve-user-office.ts resolveRecordGateScope, read on this call — the ONE record-gate scope. A
+//     tenant scope (a tenant leadership grant, the owner of record, or a tenant with fewer than two active offices) reads every
+//     office and the tenant's own account (`locationId: null` — the subscription, the plan, the payment method); an office
+//     scope reads ONLY its own offices, never the tenant account.
+//   · CHANGE A PAYMENT (payment method, refund, payment change): a books seat with the TENANT scope only — an office broker of a
+//     multi-office tenant reads their office's billing and changes nothing; the compliance officer never.
+//   · The office is read INSIDE the session tenant (another tenant's office id is "not in your brokerage"). Fail closed.
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+export type OfficeBillingAct = "read" | "change_payment"
+
+/** May the SESSION's seat open THIS office's billing (`locationId`), or the tenant's own account (`locationId: null`)? */
+export async function assertOfficeBillingReach(
+  svc: Svc,
+  viewer: { userId: string; brokerageId: string; userType: string | null | undefined },
+  req: { locationId: string | null; act: OfficeBillingAct },
+): Promise<{ ok: true; basis: string; tenantWide: boolean } | { ok: false; error: string; unreadable?: true }> {
+  if (!viewer.userId || !viewer.brokerageId) return { ok: false, error: "Your seat could not be confirmed." }
+  const seat = String(viewer.userType ?? "").toLowerCase()
+  const books = BROKERAGE_FINANCE_ADMIN_USER_TYPES.has(seat)
+  const compliance = toCanonicalRole(seat) === "compliance_officer"
+  if (!books && !compliance) return { ok: false, error: "Billing is opened by the tenant owner, finance or an office's broker." }
+  if (req.act !== "read" && req.act !== "change_payment") return { ok: false, error: "That is not a billing action." }
+  const blind = (what: string) => ({ ok: false as const, error: `${what} could not be read — billing is held until it can.`, unreadable: true as const })
+  const me = await svc.from("users").select("id").eq("id", viewer.userId).eq("brokerage_id", viewer.brokerageId).maybeSingle()
+  if (me.error) return blind("Your seat")
+  if (!me.data) return { ok: false, error: "Your seat is not in this brokerage." }
+  if (req.locationId) {
+    const o = await svc.from("locations").select("id").eq("id", req.locationId).eq("brokerage_id", viewer.brokerageId).maybeSingle()
+    if (o.error) return blind("The office")
+    if (!o.data) return { ok: false, error: "That office is not in your brokerage." }
+  }
+  if (compliance) {
+    if (req.act === "read") return { ok: true, basis: "compliance officer — reads the books tenant-wide, never keeps them", tenantWide: true }
+    return { ok: false, error: "A compliance officer reads the books and never changes a payment — the tenant owner or finance does." }
+  }
+  const gate = await resolveRecordGateScope(svc, { userId: viewer.userId, brokerageId: viewer.brokerageId })
+  if (!gate.ok) return blind("Your office assignment")
+  const basis = gate.scope.basis.join("; ") || gate.scope.kind
+  if (gate.scope.kind === "tenant") return { ok: true, basis, tenantWide: true }
+  if (req.act === "change_payment") return { ok: false, error: "Payment-method, refund and payment changes need the tenant owner's or finance's authority — an office broker reads their office's billing." }
+  if (!req.locationId) return { ok: false, error: "The workspace's own account is opened by the tenant owner or finance — an office broker opens their office's billing." }
+  if (gate.scope.locationIds.includes(req.locationId)) return { ok: true, basis, tenantWide: false }
+  return { ok: false, error: "This office's billing belongs to an office outside your assignment." }
+}
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// THE COMPLIANCE OFFICER'S WRITE (wave 159 resume, lane 159A0 — owner ruling OC-4, ADDENDUM §E: "Compliance officers may inspect,
+// correct, approve and send campaigns and amend authorized compliance documents within their granted tenant/office/deal scope,
+// through recorded role-based writes with version checks, immutable audit and human/legal signature restrictions. They are not
+// read-only … signed contract changes, legal representations, regulated waivers and funds still retain actual-party authority").
+// GATES G159-02: "permissions are checked against the target record and current grant at the moment of write".
+//   · WHO: a compliance officer seat (toCanonicalRole — compliance_manager is the same seat). No other seat writes through this.
+//   · WHAT: correct a document, amend a compliance document, approve a campaign, send a campaign. The four reserved acts
+//     (COMPLIANCE_RESERVED_ACTS) are refused BY NAME, always — they need the real party. An unnamed act is refused.
+//   · WHERE: the record is placed INSIDE the session tenant (a pinned read: a deal by its primary agent's office, an agent's
+//     work by the agent's office, an office, a team) and must sit in the officer's CURRENT grant scope
+//     (lib/kernel/resolve-user-office.ts resolveRecordGateScope, read on this call): a tenant leadership grant or a tenant
+//     with one office = the tenant; an office / team grant or office pin = those. A tenant-level act needs the tenant scope.
+//   · VERSION: the caller's expected version must equal the row's current one (read by the door), and the write itself is a
+//     compare-and-set on it — withComplianceWrite counts the rows and a 0-row write is a conflict, never a success.
+//   · AUDIT: withComplianceWrite claims an action-ledger row (domain.entity.action, the officer, the record, the reason, the
+//     version, the grant basis) BEFORE the write, keyed on (act, record, version) — at most once — and settles it with the
+//     outcome. A ledger that refuses the claim refuses the write (the key makes the claim fail-closed).
+// CLAUDE.md §4/§5 money rules stand: the compliance officer reads the books and never keeps them (`funds` is reserved).
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+export type ComplianceWriteAct = "correct_document" | "amend_compliance_document" | "approve_campaign" | "send_campaign"
+const COMPLIANCE_WRITE_ACTIONS: Readonly<Record<ComplianceWriteAct, string>> = {
+  correct_document: "compliance.document.correct",
+  amend_compliance_document: "compliance.document.amend",
+  approve_campaign: "compliance.campaign.approve",
+  send_campaign: "compliance.campaign.send",
+}
+/** Never a compliance officer's act — each keeps the actual party's authority (owner ruling OC-4). */
+export const COMPLIANCE_RESERVED_ACTS: readonly string[] = ["signed_contract_change", "legal_representation", "regulated_waiver", "funds"]
+
+export type ComplianceWriteTarget =
+  | { kind: "tenant" }
+  | { kind: "office"; locationId: string }
+  | { kind: "team"; teamId: string }
+  | { kind: "deal"; transactionId: string }
+  | { kind: "agent_work"; owner: AgentWorkOwner }
+
+export interface ComplianceWriteRequest {
+  act: string
+  target: ComplianceWriteTarget
+  /** The row the door will write (its table and primary key) — named on the audit row. */
+  record: { table: string; id: string }
+  /** The version the officer edited (the door's optimistic token: a version number or updated_at). */
+  expectedVersion: string | number | null | undefined
+  /** The row's CURRENT version, read by the door on this call. */
+  currentVersion: string | number | null | undefined
+  reason?: string | null
+}
+
+export type ComplianceWriteRefusal =
+  | "not_compliance_seat" | "reserved_act" | "unknown_act" | "version_missing" | "version_conflict"
+  | "not_found" | "outside_scope" | "unreadable" | "write_refused" | "not_recorded"
+
+type ComplianceRefused = { ok: false; code: ComplianceWriteRefusal; error: string }
+
+/** May the SESSION's compliance officer make THIS write, on THIS record, under their CURRENT grant? (No write happens here.) */
+export async function authorizeComplianceWrite(
+  svc: Svc,
+  viewer: { userId: string; brokerageId: string; userType: string | null | undefined },
+  req: ComplianceWriteRequest,
+): Promise<{ ok: true; basis: string; action: string; expectedVersion: string } | ComplianceRefused> {
+  const no = (code: ComplianceWriteRefusal, error: string): ComplianceRefused => ({ ok: false, code, error })
+  if (!viewer.userId || !viewer.brokerageId) return no("not_compliance_seat", "Your seat could not be confirmed.")
+  if (toCanonicalRole(String(viewer.userType ?? "")) !== "compliance_officer") return no("not_compliance_seat", "Only a compliance officer makes a compliance correction, approval or send.")
+  if (COMPLIANCE_RESERVED_ACTS.includes(req.act)) return no("reserved_act", "This change needs the authority of the actual party to it (a signed contract, a legal representation, a regulated waiver or funds) — a compliance officer cannot make it.")
+  const action = (COMPLIANCE_WRITE_ACTIONS as Record<string, string>)[req.act]
+  if (!action) return no("unknown_act", "That is not a compliance write this seat can make.")
+  if (req.expectedVersion === null || req.expectedVersion === undefined || String(req.expectedVersion) === "") return no("version_missing", "The version you edited was not sent — reload the record and make the change again.")
+  if (String(req.expectedVersion) !== String(req.currentVersion ?? "")) return no("version_conflict", "The record changed since you opened it — reload it and make the change again.")
+
+  const b = viewer.brokerageId
+  const me = await svc.from("users").select("id").eq("id", viewer.userId).eq("brokerage_id", b).maybeSingle()
+  if (me.error) return no("unreadable", "Your seat could not be read — the change is held until it can.")
+  if (!me.data) return no("not_compliance_seat", "Your seat is not in this brokerage.")
+
+  // Place the record INSIDE the session tenant (every read pinned; a record of another tenant is "not found").
+  let place: { locationId: string | null; teamId: string | null } | null = null
+  const t = req.target
+  if (t.kind === "office") {
+    const { data, error } = await svc.from("locations").select("id").eq("id", t.locationId).eq("brokerage_id", b).maybeSingle()
+    if (error) return no("unreadable", "The office could not be read — the change is held until it can.")
+    if (!data) return no("not_found", "That office is not in your brokerage.")
+    place = { locationId: t.locationId, teamId: null }
+  } else if (t.kind === "team") {
+    const { data, error } = await svc.from("teams").select("id, location_id").eq("id", t.teamId).eq("brokerage_id", b).maybeSingle()
+    if (error) return no("unreadable", "The team could not be read — the change is held until it can.")
+    if (!data) return no("not_found", "That team is not in your brokerage.")
+    place = { locationId: (data as { location_id?: string | null }).location_id ?? null, teamId: t.teamId }
+  } else if (t.kind === "deal") {
+    const { data, error } = await svc.from("transactions").select("id, agent_id, buyer_agent_id, seller_agent_id").eq("id", t.transactionId).eq("brokerage_id", b).maybeSingle()
+    if (error) return no("unreadable", "The deal could not be read — the change is held until it can.")
+    if (!data) return no("not_found", "That deal is not in your brokerage.")
+    const d = data as { agent_id: string | null; buyer_agent_id: string | null; seller_agent_id: string | null }
+    // The deal's PRIMARY agent places it (agent_id, else the first side) — the placement the deal desk and loadDealWorkAccess use.
+    const primary = d.agent_id ?? d.buyer_agent_id ?? d.seller_agent_id ?? null
+    const office = primary ? await resolveRecordOffice(svc, b, { agentId: primary }) : ({ ok: true, locationId: null, teamId: null } as const)
+    if (!office.ok) return no("unreadable", "The deal's office could not be read — the change is held until it can.")
+    place = { locationId: office.locationId, teamId: office.teamId }
+  } else if (t.kind === "agent_work") {
+    const owner = t.owner
+    if (owner !== null && typeof owner === "object") {
+      if (!owner.agentId) return no("not_found", "The record names no agent.")
+      const read = await readAgentInTenant(svc, b, owner.agentId)
+      if (!read.ok) return no("unreadable", "The record's agent could not be read — the change is held until it can.")
+      if (!read.row) return no("not_found", "The record's agent is not in your brokerage.")
+      const office = await resolveRecordOffice(svc, b, { agentId: read.row.id })
+      if (!office.ok) return no("unreadable", "The record's office could not be read — the change is held until it can.")
+      place = { locationId: office.locationId, teamId: office.teamId }
+    } else if (typeof owner === "string" && owner) {
+      const [u, a] = await Promise.all([
+        svc.from("users").select("id, location_id, team_id").eq("id", owner).eq("brokerage_id", b).maybeSingle(),
+        svc.from("agents").select("id, team_id").eq("user_id", owner).eq("brokerage_id", b).limit(1),
+      ])
+      if (u.error || a.error) return no("unreadable", "The record's agent could not be read — the change is held until it can.")
+      if (!u.data) return no("not_found", "The record's agent is not in your brokerage.")
+      const agent = ((a.data ?? []) as Array<{ id: string; team_id: string | null }>)[0] ?? null
+      const person = u.data as { location_id: string | null; team_id: string | null }
+      const office = agent
+        ? await resolveRecordOffice(svc, b, { teamId: agent.team_id ?? person.team_id ?? null, agentId: agent.id })
+        : ({ ok: true, locationId: person.location_id ?? null, teamId: person.team_id ?? null } as const)
+      if (!office.ok) return no("unreadable", "The record's office could not be read — the change is held until it can.")
+      place = { locationId: office.locationId, teamId: office.teamId }
+    } else return no("not_found", "The record names no agent.")
+  }
+
+  // The officer's CURRENT grant scope, read on this call (never a cached flag).
+  const gate = await resolveRecordGateScope(svc, { userId: viewer.userId, brokerageId: b })
+  if (!gate.ok) return no("unreadable", "Your compliance assignment could not be read — the change is held until it can.")
+  const basis = gate.scope.basis.join("; ") || gate.scope.kind
+  if (gate.scope.kind === "tenant") return { ok: true, basis, action, expectedVersion: String(req.expectedVersion) }
+  if (!place) return no("outside_scope", "A tenant-wide compliance change needs a tenant-wide compliance grant — the tenant owner can record it in Settings → Offices.")
+  if (recordInScope(gate.scope, { locationId: place.locationId, teamId: place.teamId, ownWork: false })) return { ok: true, basis, action, expectedVersion: String(req.expectedVersion) }
+  return no("outside_scope", "This record sits outside the offices and teams your compliance grant covers — the tenant owner can extend it in Settings → Offices.")
+}
+
+/**
+ * Authorize → claim the audit row → run the door's OWN compare-and-set write → count it → settle the audit row. `write` receives
+ * the version to compare on and returns how many rows it changed (or its error). Anything but exactly one row is not a success.
+ */
+export async function withComplianceWrite<T>(
+  svc: Svc,
+  viewer: { userId: string; brokerageId: string; userType: string | null | undefined },
+  req: ComplianceWriteRequest,
+  write: (guard: { expectedVersion: string }) => Promise<{ rows: number; result: T } | { error: string }>,
+): Promise<{ ok: true; result: T; basis: string } | ComplianceRefused> {
+  const auth = await authorizeComplianceWrite(svc, viewer, req)
+  if (!auth.ok) return auth
+  const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+  type Out = { ok: true; result: T; basis: string } | ComplianceRefused
+  return withActionLedger<Out>(
+    {
+      brokerageId: viewer.brokerageId, action: auth.action, actor: { type: "user", userId: viewer.userId },
+      subject: { type: req.record.table, id: req.record.id }, reasonCode: "HUMAN_REQUESTED",
+      reasonDetail: (req.reason ?? "").trim().slice(0, 500) || null,
+      idempotencyKey: `compliance:${req.act}:${req.record.table}:${req.record.id}:v${auth.expectedVersion}`,
+      riskClass: req.act === "send_campaign" ? "COMMUNICATION" : "LOW_RISK_WRITE", approvalBasis: auth.basis,
+      dependencies: [{ type: req.record.table, id: req.record.id, version: auth.expectedVersion }],
+      detail: { compliance_act: req.act, target: req.target.kind },
+    },
+    async () => {
+      const w = await write({ expectedVersion: auth.expectedVersion })
+      if ("error" in w) return { ok: false, code: "write_refused", error: w.error }
+      if (w.rows !== 1) return { ok: false, code: "version_conflict", error: "The record changed since you opened it — reload it and make the change again." }
+      return { ok: true, result: w.result, basis: auth.basis }
+    },
+    {
+      settle: (r) => (r.ok ? { status: "executed", outcome: "applied" } : { status: "failed", outcome: r.code, error: r.error }),
+      replay: (claim) => ({
+        ok: false, code: "not_recorded",
+        error: claim.kind === "replay" ? "This exact change was already recorded — nothing was written twice." : `The change was not made: its compliance record could not be written (${claim.kind === "refused" ? claim.error : claim.kind}).`,
+      }),
+    },
+    { client: svc },
+  )
 }

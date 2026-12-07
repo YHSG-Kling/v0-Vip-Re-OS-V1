@@ -1398,7 +1398,7 @@ export async function createVendorBookingWithKernelEvent(data: {
         userId: user.id,
         systemSource: "vendor_booking",
         // WAVE 159 (159I, owner OC-27): the platform address sends as the COMPANY (VIPAgents.ai), never as the unnamed product.
-        from: `${(await import("@/lib/platform/product-brand")).DEFAULT_PRODUCT_BRAND.companyName} <${fromEmail}>`,
+        from: `${(await import("@/lib/kernel/compliance/consent-component")).PLATFORM_CONTROLLER_NAME} <${fromEmail}>`,
         to: vendor.email,
         subject,
         html,

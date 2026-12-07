@@ -170,7 +170,30 @@ export const TRANSACTIONAL_EMAIL_SOURCES: Readonly<Record<string, TransactionalB
  */
 export const COMMERCIAL_EMAIL_SOURCES: ReadonlySet<string> = new Set([
   "newsletter", "sequence", "email_campaign", "prelisting_drip", "open_house_invitation", "ghost_recovery", "ai_isa_contact",
+  // 159E2 (resume — OC-21): the platform's own follow-up ladder (lib/platform/prospect-followup.ts) — an intro and one nudge
+  // selling the software to a prospective subscriber are marketing, whoever raised their hand first.
+  "platform_prospect_intro", "platform_prospect_nudge",
+  // 159I merge: the platform's newsletter to a subscriber-prospect who opted in (platform-marketing-loop.ts PLATFORM_SEND_KIND_RULES).
+  "platform_newsletter",
 ])
+
+/**
+ * WAVE 159 (lane 159E2 resume — OC-21: two marketing systems on one infrastructure). WHOSE email it is. A systemSource listed
+ * here is VIPAgents.ai's own mail to a prospective SUBSCRIBER, whichever brokerage carries it as a delivery key (the sales rep's
+ * home brokerage — lib/platform/sales-rep.ts): its sender name and postal address are the platform's (lib/platform/product-brand.ts),
+ * and no brokerage signature, License # or real-estate disclosure rides it. The dispatcher admits it only from platform staff
+ * (users.platform_role), so a tenant cannot publish as the platform; every other source is the tenant's own mail.
+ */
+export const PLATFORM_EMAIL_SOURCES: ReadonlySet<string> = new Set([
+  "platform_prospect_signup_link", "platform_prospect_activation_checkout", "platform_prospect_intro", "platform_prospect_nudge",
+  "platform_newsletter",
+])
+export type EmailPublisher = "tenant" | "platform"
+
+/** PURE — the publisher of an email, from its systemSource (never from a caller's free-form claim). */
+export function emailPublisherFor(p: { systemSource?: string | null }): EmailPublisher {
+  return PLATFORM_EMAIL_SOURCES.has(p.systemSource ?? "") ? "platform" : "tenant"
+}
 
 /**
  * The attribute a sender puts on a PROMOTIONAL block inside an otherwise transactional email — `<div data-email-promotional="1">`.

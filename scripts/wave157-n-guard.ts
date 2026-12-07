@@ -69,6 +69,8 @@ const TX1 = u("d", 1), TX2 = u("d", 2), TX_X = u("d", 3)
 const V1 = u("f", 1), V_X = u("f", 2), V_OFF = u("f", 3)
 const L1 = u("1", 1), L2 = u("1", 2)
 const U_TL = u("a", 9), U_TL2 = u("a", 10), TEAM1 = u("5", 1), TEAM2 = u("5", 2)
+/** WAVE 159 RESUME (lane 159A0, owner ruling OC-5): the TC's transaction_coordinators row and its assignment to TX1 (and only TX1). */
+const TCR = u("4", 1), TCA1 = u("4", 2)
 const TASK_STATUSES_WRITTEN = new Set<string>()
 
 // ── seams ────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -198,6 +200,13 @@ function world(extra: Record<string, Row[]> = {}): MemClient {
     ],
     documents: [], brokerage_settings: [], tenant_policy_versions: [], client_gifts: [], transaction_tasks: [], tasks: [], business_expenses: [],
     agent_action_ledger: [], vendor_usage_tracking: [], notifications: [], activities: [],
+    // OWNER RULING OC-5 (wave 159 resume): a coordinator works only the deals ASSIGNED to it (lib/auth/agent-work-oversight.ts
+    // assertAssignedWork, asked by decideDealDesk). "The deal's TC" below is assigned to TX1 by a transaction_assignments row
+    // naming ITS transaction_coordinators row (the FK the live schema carries); TX2 is not assigned to it. coordinator_id above
+    // keeps the value the deal-team reader (lib/kernel/deal-save-huddle.ts resolveTransactionTeamUsers) crosses for the task's
+    // assignee — §B/§G's "assigned to the deal's TC" — and is not what admits the TC.
+    transaction_coordinators: [{ id: TCR, brokerage_id: B1, user_id: U_TC, is_active: true }],
+    transaction_assignments: [{ id: TCA1, brokerage_id: B1, transaction_id: TX1, coordinator_id: TCR }],
     ...extra,
   }, { uuidIds: true, stampCreatedAt: true, unique: { agent_action_ledger: [["idempotency_key"]] } })
   return db
@@ -561,6 +570,10 @@ async function sectionG() {
   check("G2 POS · the deal's TC records the purchase made OUTSIDE the platform → booked: one expense line at the actual cost, attested evidence on the gift",
     g2.ok && g2.outcome === "booked" && T("business_expenses").length === 1 && Number(T("business_expenses")[0].amount) === 58.4 && gift?.status === "purchased_attested" && /OUTSIDE the platform by .*HCB-10442/.test(gift?.delivery_notes ?? "") && Number(gift?.actual_cost) === 58.4, { g2, gift })
   check("G2 · 'done' only on the attestation: the task completes now (it was pending before), and the gift is NOT marked delivered", giftTasks(TX1)[0]?.status === "completed" && gift?.status !== "delivered" && !gift?.delivered_at, giftTasks(TX1)[0])
+  // OC-5: the POS above is the TC ASSIGNED to TX1. The same TC on a deal of the same tenant NOT assigned to it is refused.
+  G.__N.seat = tc
+  const g2n = await quiet(() => act.recordClosingGiftPurchaseAction({ transactionId: TX2, vendorName: "Hill Country Baskets", actualCostUsd: 58.4, purchasedOn: ymd(0), receiptRef: "HCB-10443" }))
+  check("G2 NEG (OC-5) · the same TC on a deal NOT assigned to it cannot record a purchase there — refused in words, nothing more booked", !g2n.ok && /not assigned to you/.test(String(g2n.error)) && T("business_expenses").length === 1, g2n)
   const g3 = await rec(tc, 58.4)
   check("G3 NEG · recorded twice → still ONE expense line", g3.ok && T("business_expenses").length === 1 && /already recorded/.test(g3.detail), g3)
   // over the per-gift cap → the approver
@@ -730,6 +743,8 @@ async function sectionT() {
   const store = async (_s: unknown, i: any) => G.__N.storeDoc(i)
   const offDeal = await quiet(() => h.uploadClosingGiftReceipt(G.__N.mem, { userId: U_APPROVER, brokerageId: B1, userType: "agent" }, { transactionId: TX1, file }, store))
   check("T3 NEG · a seat that does not work this deal cannot upload a receipt — the writer is never reached", !offDeal.ok && G.__N.stored.length === 0, offDeal)
+  const tcOffDeal = await quiet(() => h.uploadClosingGiftReceipt(G.__N.mem, { userId: U_TC, brokerageId: B1, userType: "tc" }, { transactionId: TX2, file }, store))
+  check("T3 NEG (OC-5) · the TC on a deal NOT assigned to it cannot upload a receipt there — refused in words, the writer is never reached", !tcOffDeal.ok && /not assigned to you/.test(String(tcOffDeal.error)) && G.__N.stored.length === 0, tcOffDeal)
   const up = await quiet(() => h.uploadClosingGiftReceipt(G.__N.mem, { userId: U_TC, brokerageId: B1, userType: "tc" }, { transactionId: TX1, file }, store))
   const handed = G.__N.stored[0] ?? {}
   check("T3 POS · the deal's TC uploads the receipt through THE ONE deal-document writer (storeDealDocument): type closing_gift_receipt, this deal, no bucket/path from the caller",

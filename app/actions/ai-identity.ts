@@ -172,18 +172,53 @@ export async function saveAIIdentityProfile(
   if (input.scopeType === "brokerage" && input.scopeId !== auth.brokerageId) {
     return { success: false, error: "Forbidden" }
   }
+  let teamOffice: string | null = null
+  let ownAgent = false
   if (input.scopeType === "team") {
     const svc = createServiceClient()
-    const { data: team } = await svc.from("teams").select("brokerage_id").eq("id", input.scopeId).maybeSingle()
+    const { data: team, error: teamErr } = await svc.from("teams").select("brokerage_id, location_id").eq("id", input.scopeId).maybeSingle()
+    if (teamErr) return { success: false, error: "That team could not be read just now." }
     if (!team || team.brokerage_id !== auth.brokerageId) {
       return { success: false, error: "Forbidden" }
     }
+    teamOffice = (team as { location_id?: string | null }).location_id ?? null
   }
   if (input.scopeType === "agent") {
     const svc = createServiceClient()
-    const { data: agent } = await svc.from("agents").select("brokerage_id").eq("id", input.scopeId).maybeSingle()
+    const { data: agent, error: agentErr } = await svc.from("agents").select("brokerage_id, user_id").eq("id", input.scopeId).maybeSingle()
+    if (agentErr) return { success: false, error: "That agent could not be read just now." }
     if (!agent || agent.brokerage_id !== auth.brokerageId) {
       return { success: false, error: "Forbidden" }
+    }
+    ownAgent = (agent as { user_id?: string | null }).user_id === auth.userId
+  }
+
+  // WAVE 159 (lane 159A4 — the sibling of app/dashboard/settings/widget/actions.ts saveAIIdentity, the same root cause): THE
+  // ROSTER IS A ROLE, NOT A REACH — and here not even the roster was asked. SAVE_ROLES admits `agent`, so any agent of the
+  // tenant could rewrite the BROKERAGE's assistant (and switch on the AI receptionist, which binds the tenant's phone numbers),
+  // any team's, or any other agent's; a team lead any team's. The agent's own seat still sets their own assistant. Every other
+  // save needs a tenant-admin roster seat (lib/auth/resolve-user-role.ts isAdminOrBroker) whose ONE list scope
+  // (lib/auth/agent-work-oversight.ts) can WRITE and reaches the scope: the brokerage → the whole tenant; a team → that team
+  // (or its office); an agent → that agent. Asked before the upsert and before any phone binding. Unreadable → refused.
+  if (!ownAgent) {
+    const { isAdminOrBroker } = await import("@/lib/auth/resolve-user-role")
+    if (!isAdminOrBroker({ user_type: auth.userType })) {
+      return { success: false, error: input.scopeType === "agent" ? "You can only set your own assistant." : "Only a brokerage admin or the team's lead can set this assistant." }
+    }
+    const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+    const listed = await resolveAgentWorkListScope(createServiceClient(), { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType })
+    if (!listed.ok) return { success: false, error: listed.error }
+    const scope = listed.scope
+    if (!scope.canWrite) return { success: false, error: "Your seat can review assistants but cannot change them." }
+    const tenantWide = scope.kind === "tenant"
+    if (input.scopeType === "brokerage" && !tenantWide) {
+      return { success: false, error: "Only an admin who oversees the whole brokerage can set the brokerage's assistant." }
+    }
+    if (input.scopeType === "team" && !tenantWide && !agentWorkInListScope(scope, { teamId: input.scopeId, locationId: teamOffice })) {
+      return { success: false, error: "That team is outside the teams or offices you oversee." }
+    }
+    if (input.scopeType === "agent" && !tenantWide && !agentWorkInListScope(scope, { agentId: input.scopeId })) {
+      return { success: false, error: "That agent is outside the teams or offices you oversee." }
     }
   }
 

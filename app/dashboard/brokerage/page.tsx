@@ -147,6 +147,33 @@ export default async function BrokerageDashboard({
     )
   }
 
+  // WAVE 159 (lane 159A4): THE ROSTER IS A ROLE, NOT A REACH. A team lead — or one office's broker in a multi-office tenant —
+  // passed the roster gate and was handed the BROKER brief (every office's critical deals by address, other agents' expiring
+  // licenses by name) and the tenant-wide portfolio read, both built on the service client. The ONE list scope
+  // (lib/auth/agent-work-oversight.ts) is resolved before either is built: a tenant-wide seat (and platform staff) gets them;
+  // a team lead gets the team-lead brief instead; any other narrower seat gets neither. Unreadable → refused visibly.
+  let wholeTenantReach = isPlatform
+  let leadsTeams = false
+  if (!isPlatform) {
+    const { createServiceClient: reachClient } = await import("@/lib/supabase/service")
+    const { resolveAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+    const listed = await resolveAgentWorkListScope(reachClient(), { userId: caller.userId, brokerageId, userType: caller.userType })
+    if (!listed.ok) {
+      return (
+        <div className="container mx-auto p-6">
+          <Card>
+            <CardContent className="p-8 text-center">
+              <AlertTriangle className="h-12 w-12 mx-auto mb-4 text-red-700" />
+              <p className="text-red-700">{listed.error}</p>
+            </CardContent>
+          </Card>
+        </div>
+      )
+    }
+    wholeTenantReach = listed.scope.kind === "tenant"
+    leadsTeams = listed.scope.kind === "teams"
+  }
+
   // Fetch all data in parallel
   const [
     dashboard,
@@ -396,7 +423,8 @@ export default async function BrokerageDashboard({
   try {
     const { createServiceClient } = await import("@/lib/supabase/service")
     const { loadPortfolioIntelligence } = await import("@/lib/intelligence/portfolio-intelligence")
-    if (brokerageId) portfolioRead = await loadPortfolioIntelligence(createServiceClient(), brokerageId)
+    // The tenant-wide territory read — for a seat whose reach is the whole tenant (wave 159, 159A4).
+    if (brokerageId && wholeTenantReach) portfolioRead = await loadPortfolioIntelligence(createServiceClient(), brokerageId)
   } catch { /* best-effort — the dashboard stands without it */ }
 
   // Build risk signals
@@ -563,11 +591,13 @@ export default async function BrokerageDashboard({
 
   // Generate today's AI brief for the broker — synthesizes critical deals,
   // license expirations, compliance flags, unassigned leads into 3 priorities
-  const brokerBrief = await generateUserTypeBrief({
-    userType: "broker",
-    userId: user.id,
-    brokerageId,
-  })
+  // Built only for the reach that may read it (wave 159, 159A4): the whole tenant → the broker brief; a team lead → the
+  // team-lead brief (the dispatcher's own team-lead branch); any narrower seat → none, said on the page.
+  const brokerBrief = wholeTenantReach
+    ? await generateUserTypeBrief({ userType: "broker", userId: user.id, brokerageId })
+    : leadsTeams
+      ? await generateUserTypeBrief({ userType: "agent", userId: user.id, brokerageId })
+      : null
 
   return (
     <div className="container mx-auto p-6 space-y-6">
@@ -598,7 +628,15 @@ export default async function BrokerageDashboard({
       <TenantReadinessCard />
 
       {/* Today's Focus — AI Brief synthesizing what matters today */}
-      <TodaysFocusCard brief={brokerBrief} />
+      {brokerBrief ? (
+        <TodaysFocusCard brief={brokerBrief} />
+      ) : (
+        <Card>
+          <CardContent className="p-6 text-sm text-muted-foreground">
+            Today&apos;s focus covers the whole brokerage, so it is shown to the seats that oversee every office.
+          </CardContent>
+        </Card>
+      )}
 
       {/* Command Strip */}
       <BrokerCommandStrip

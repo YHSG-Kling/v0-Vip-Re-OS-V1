@@ -158,9 +158,14 @@ export async function skipTraceWithPeopleData(params: {
    *  or "owner_contact" / "reverse_contact" (contact points: REDUNDANT — the active Versium serves them, so the dormant account is never
    *  asked). Required, so every door states its purpose and the one rule (decidePlatformProviderUse) decides it. */
   capability: "person_profile" | "owner_contact" | "reverse_contact"
+  /** WAVE 159 (159G): the lowest match score (1–10) PDL may return; default 6. A handle-only lookup asks for the top tier
+   *  (lib/lead-pipeline/social-identity-resolve.ts HANDLE_IDENTITY_TOP_LIKELIHOOD) — a lower match is not returned, so not billed. */
+  minLikelihood?: number
 }): Promise<{
   data: PeopleDataEnrichment | null
   cost: number
+  /** WAVE 159 (159G): PDL's own match score (1–10) as the response stated it; null on a miss or when unstated. */
+  likelihood?: number | null
 }> {
   if (!params.name && !params.phone && !params.email && !params.profileUrl) {
     throw new Error('At least one of name, phone, email, or profileUrl required for skip trace')
@@ -183,7 +188,7 @@ export async function skipTraceWithPeopleData(params: {
     location: params.address,
     postalCode: params.postalCode,
     profile: params.profileUrl,
-    minLikelihood: 6,
+    minLikelihood: params.minLikelihood ?? 6,
     required: 'emails OR phones',
   })
 
@@ -200,10 +205,13 @@ export async function skipTraceWithPeopleData(params: {
     }
   }
 
+  // PDL returns `likelihood` on the RESPONSE envelope, beside `data` — not inside the person.
+  const likelihood = typeof (data as any).likelihood === 'number' ? (data as any).likelihood as number
+    : typeof (data.data as any)?.likelihood === 'number' ? (data.data as any).likelihood as number : null
   return {
-    // PDL returns `likelihood` on the RESPONSE envelope, beside `data` — not inside the person.
-    data: mapPeopleDataPerson(data.data, { name: params.name, likelihood: (data as any).likelihood }),
+    data: mapPeopleDataPerson(data.data, { name: params.name, likelihood: likelihood ?? undefined }),
     cost: PEOPLEDATA_MATCH_COST_USD,
+    likelihood,
   }
 }
 

@@ -1528,7 +1528,7 @@ export async function captureFormSubmission(
         if (notifyByEmail && agentEmail) {
           try {
             const { dispatchEmail } = await import("@/lib/providers/dispatch")
-            const { DEFAULT_PRODUCT_BRAND } = await import("@/lib/platform/product-brand")
+            const { PLATFORM_CONTROLLER_NAME } = await import("@/lib/kernel/compliance/consent-component")
             const fromEmail = process.env.SENDGRID_FROM_EMAIL ?? "noreply@vip-re.com"
             const magnetName = ((form as any).name as string | undefined) ?? "your lead capture form"
             const contactLine = [data.email, data.phone].filter(Boolean).join(" · ")
@@ -1538,7 +1538,7 @@ export async function captureFormSubmission(
               systemSource:   "lead_magnet_notify",
               channelPurpose: "transactional",
               // WAVE 159 (159I, owner OC-27): the platform address sends as the COMPANY (VIPAgents.ai), never the unnamed product.
-              from:           `${DEFAULT_PRODUCT_BRAND.companyName} <${fromEmail}>`,
+              from:           `${PLATFORM_CONTROLLER_NAME} <${fromEmail}>`,
               to:             agentEmail,
               subject:        `New lead: ${submitterName} submitted "${magnetName}"`,
               html:           `<p><strong>${submitterName}</strong> just submitted <strong>${magnetName}</strong>.</p>` +

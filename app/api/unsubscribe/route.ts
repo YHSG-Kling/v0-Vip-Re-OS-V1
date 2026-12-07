@@ -101,8 +101,6 @@ import { timingSafeEqual } from "node:crypto"
 import { createServiceClient } from "@/lib/supabase/service"
 import { addSuppression, UNSUBSCRIBE_LINK_SOURCES, type SuppressionChannel } from "@/lib/kernel/compliance/check-suppression"
 import { verifyUnsubscribeLink } from "@/lib/kernel/compliance/unsubscribe-link"
-import { recordPlatformMarketingOptOut } from "@/lib/platform/platform-marketing-loop"
-import { PLATFORM_SCOPE_ID } from "@/lib/platform/platform-providers"
 import { applyLeadOptOut, type LeadOptOutChannel } from "@/lib/lead-intent/lead-opt-out"
 import { checkPublicRateLimit, publicCallerIp } from "@/lib/security/public-rate-limit"
 
@@ -247,17 +245,10 @@ export async function POST(req: NextRequest) {
       const channels: Array<"email" | "sms" | "mail"> = oneClick ? ["email"] : requestedChannels(body, channel)
       if (channels.length === 0) return NextResponse.json({ error: "channel must be email, sms or mail" }, { status: 400 })
       const supabaseS = createServiceClient()
-      // WAVE 159 (lane 159I): k === 'p' — the PLATFORM's own marketing email to a platform prospect. The claim must carry the
-      // platform scope (a tenant-scoped claim naming kind p is forged); the one platform opt-out writer records it on the platform's
-      // own prospect row only — never the cross-tenant suppression list, never a tenant's list. Email is the only channel.
-      if (claim.kind === "p") {
-        if (claim.brokerageId !== PLATFORM_SCOPE_ID) return invalidLink()
-        const applied = await recordPlatformMarketingOptOut(supabaseS, claim.id, { oneClick })
-        if (applied.ok) return NextResponse.json({ success: true })
-        if (applied.notFound) return invalidLink()
-        console.error(`[/api/unsubscribe] platform marketing opt-out was REFUSED for ${claim.id}:`, applied.error)
-        return NextResponse.json({ error: "We could not record that right now. Please try again." }, { status: 503 })
-      }
+      // WAVE 159 (159I merge) — TOMBSTONE: lane 159I's own k === 'p' branch stood here (claim = a prospect id under the platform
+      // scope id, written by platform-marketing-loop.ts recordPlatformMarketingOptOut). ONE opt-out writer survives: 159E2's branch
+      // below (k === 'p', claim = the address, markProspectEmailOptOut in lib/platform/prospect-capture.ts), where 159I's evidence
+      // row (a `system:` actor, as the live CHECK requires) now lives. The scope check is the link's own (unsubscribe-link.ts).
       if (claim.kind === "c") {
         // The claim names its tenant; the row must be that tenant's (a claim for another tenant's id matches nothing).
         const { data: row, error: rowErr } = await supabaseS.from("contacts").select("id, brokerage_id, email, phone").eq("id", claim.id).eq("brokerage_id", claim.brokerageId).maybeSingle()
@@ -278,6 +269,19 @@ export async function POST(req: NextRequest) {
             return /not found|no lead/i.test(String(result.error ?? "")) ? invalidLink() : NextResponse.json({ error: "We could not record that right now. Please try again." }, { status: 503 })
           }
         }
+        return NextResponse.json({ success: true })
+      }
+      // k === 'p' (159E2 resume — OC-21) — the PLATFORM's own email to a prospective subscriber. Recorded on the platform's prospect
+      // record for that address (lib/platform/prospect-capture.ts markProspectEmailOptOut), which the follow-up ladder and the
+      // dispatcher read before any platform marketing email. Never a tenant's list, never the cross-tenant platform list (that
+      // would stop every brokerage from reaching the person — not what they asked). Email is the only channel the link names.
+      if (claim.kind === "p") {
+        if (channels.some((ch) => ch !== "email")) return NextResponse.json({ error: "This link can stop the platform's marketing emails only." }, { status: 400 })
+        const { markProspectEmailOptOut } = await import("@/lib/platform/prospect-capture")
+        const stamped = await markProspectEmailOptOut(supabaseS, { email: claim.id, how: oneClick ? "One-click unsubscribe (List-Unsubscribe-Post, signed link)" : "Unsubscribed via email footer link (signed link)" })
+        if (stamped === null) return NextResponse.json({ error: "We could not record that right now. Please try again." }, { status: 503 })
+        // 0 rows: the platform holds no record for the address, so nothing the platform sends reaches it — the person's wish stands.
+        if (stamped === 0) console.warn("[/api/unsubscribe] platform opt-out for an address with no platform record (nothing to mail)")
         return NextResponse.json({ success: true })
       }
       // k === 'e' — an ADDRESS with no contact row (an address-only newsletter subscriber): the row is keyed by the address,

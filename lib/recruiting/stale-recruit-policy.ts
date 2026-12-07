@@ -1,11 +1,13 @@
 // ─── STALE-RECRUIT POLICY (Recruiting Manager reaper) ────────────────────────
-// Pure, import-free policy for the Recruiting Manager's "a recruit went cold in
+// Pure policy for the Recruiting Manager's "a recruit went cold in
 // the pipeline" failure: a recruit in an ACTIVE stage that hasn't moved in a
 // stage-weighted window. An extended offer going silent is urgent; a cold prospect
 // is not — so the fuse scales with how far along (and how perishable) the stage is.
 //
 // Pure → unit-testable (scripts/stale-recruit-reaper-simulator.ts; the wave 159 journey / contact / retention rules below:
-// scripts/wave159-i-guard.ts).
+// scripts/wave159-i-guard.ts). Its one import is 159T's contact-type map, itself pure (a type-only import) — so this stays a leaf.
+
+import { classifyContactType } from "@/lib/contact-types"
 
 // recruits.status CHECK = prospect | contacted | interviewing | offer_extended |
 // joined | declined. joined/declined are terminal — never stale.
@@ -107,7 +109,8 @@ export function recruitIntakeVerdict(f: RecruitIntakeFacts): RecruitIntakeVerdic
 // ─── WAVE 159 (lane 159I) — A RECRUIT BECOMES AN AGENT, NEVER A CONSUMER CONTACT ─────────────────────────────────────────────
 // Owner: "recruiting would never be a contact, it would be an agent." Directive 159I: Recruit prospect → applicant → screened
 // candidate → invited/approved agent or team seat, with consent and a license check; never entered in the consumer Contact tables
-// to reuse a CRM sequence; the word "recruit" never automatically entails a customer sales campaign. All pure, still import-free.
+// to reuse a CRM sequence; the word "recruit" never automatically entails a customer sales campaign. All pure (the module's one
+// import, 159T's contact-type map, is pure too).
 
 /** The journey, in the words a person reads. One row per recruits.status (the live CHECK) — joined splits on `provisioned`. */
 export const RECRUIT_JOURNEY: ReadonlyArray<{ step: number; status: string; label: string; next: string }> = [
@@ -152,11 +155,14 @@ export function recruitSeatReadiness(r: { status: string | null | undefined; pro
  * captureContact) asks this before it writes: a capture whose source names recruiting, or whose type is an agent / a recruit, is
  * refused with the reason in plain English. The recruit belongs in the recruiting pipeline (`recruits`), and a joined recruit
  * becomes an AGENT through app/api/recruiting/provision-agent. Returns null to admit. Pure.
+ * WAVE 159 (159I merge, CLAUDE.md §6): the recruit TYPE spellings are 159T's one vocabulary (lib/contact-types.ts
+ * classifyContactType → notAConsumerContact "recruit"), not a second list here; this rule adds only what that map does not name —
+ * a recruiting SOURCE, and the type "agent" (a recruit who joined is an agent with a seat, never a contact).
  */
 export function recruitContactRefusal(c: { source: string | null | undefined; contactType?: string | null }): string | null {
   const source = String(c.source ?? "").toLowerCase()
   const type = String(c.contactType ?? "").toLowerCase().trim()
-  if (source.includes("recruit") || type === "agent" || type === "recruit" || type === "recruiting") {
+  if (source.includes("recruit") || type === "agent" || classifyContactType(type).notAConsumerContact === "recruit") {
     return "A person being recruited is never added to the customer contact list. Add them to the Recruiting pipeline instead — when they join, they become an agent."
   }
   return null

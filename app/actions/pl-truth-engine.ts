@@ -35,9 +35,17 @@ async function requireBrokerAdmin() {
   if (!row?.brokerage_id) return { ok: false as const, error: "Brokerage not configured" }
   if (!isBrokerageFinanceAdmin({ user_type: row.user_type as string })) return { ok: false as const, error: "Forbidden" }
 
+  // WAVE 159 (lane 159A4, reach audit — 2 rows; Q33 "books tenant-wide to the owner, office-filtered for the office broker"): the
+  // finance roster is a list of user types, not a reach — an office-1 broker received every office's agents' payouts and margins.
+  // Every P&L read is filtered by the ONE list scope (lib/auth/agent-work-oversight.ts); a refused scope read refuses the page.
+  const { resolveAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+  const ls = await resolveAgentWorkListScope(createServiceClient(), { userId: user.id, brokerageId: row.brokerage_id as string, userType: row.user_type as string })
+  if (!ls.ok) return { ok: false as const, error: ls.error }
+
   return {
     ok: true as const,
     brokerageId: row.brokerage_id as string,
+    scope: ls.scope,
     // Platform admins see every tenant's cron runs and the raw failure text.
     // Everyone else is confined to their own tenant plus the untenanted
     // platform sweeps — see getCronHealth.
@@ -125,8 +133,9 @@ export async function getAgentPLSummary(monthYear?: string): Promise<
   const target = monthYear ?? `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`
 
   const svc = createServiceClient()
+  const { applyAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
 
-  const { data, error } = await svc
+  const { data, error } = await applyAgentWorkListScope(svc
     .from("agent_pl_snapshot")
     .select(`
       agent_id, month_year,
@@ -137,7 +146,7 @@ export async function getAgentPLSummary(monthYear?: string): Promise<
         users:user_id (first_name, last_name, email)
       )
     `)
-    .eq("brokerage_id", auth.brokerageId)
+    .eq("brokerage_id", auth.brokerageId), auth.scope, { agent: "agent_id" })
     .eq("month_year", target)
     .order("gci_gross", { ascending: false })
     .limit(100)
@@ -187,12 +196,13 @@ export async function getAgentAICostRanking(monthYear?: string): Promise<
   const monthEnd = new Date(yr, mo, 0).toISOString().slice(0, 10) + "T23:59:59Z"
 
   const svc = createServiceClient()
+  const { applyAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
 
-  // Aggregate AI costs per agent for the month
-  const { data: usageRows, error: usageErr } = await svc
+  // Aggregate AI costs per agent for the month — only the agents in the caller's reach (WAVE 159).
+  const { data: usageRows, error: usageErr } = await applyAgentWorkListScope(svc
     .from("ai_tool_usage")
     .select("agent_id, cost_cents, tokens_used, feature")
-    .eq("brokerage_id", auth.brokerageId)
+    .eq("brokerage_id", auth.brokerageId), auth.scope, { agent: "agent_id" })
     .gte("created_at", monthStart)
     .lte("created_at", monthEnd)
     .not("agent_id", "is", null)

@@ -4,8 +4,9 @@
  * WITHOUT A DATED READ-BACK. Acceptance case T60: "all CI, migrations and live states independently certified on exact head
  * and deferred owners named".
  *
- * §A  T60 — the CODE GREEN row that counts is docs/operations/WAVE158-OWNER-ACTION-SHEET.md's (scripts/release-rules.ts
- *     OWNER_ACTION_SHEET), and the exemption list (CODE_GREEN_EXEMPT) admits it. DRIVEN on a throwaway git repository in
+ * §A  T60 — the CODE GREEN row that counts is the CURRENT sheet's (scripts/release-rules.ts OWNER_ACTION_SHEET — the Wave 158
+ *     sheet while it was the newest; since Wave 159 a superseded record, judged in §D), and the exemption list
+ *     (CODE_GREEN_EXEMPT) admits it. DRIVEN on a throwaway git repository in
  *     os.tmpdir() with the REAL sheet text and the REAL freshness reader (codeShaFreshness):
  *       POSITIVE  a sheet-only commit writing the row MET for the commit it certifies → the sheet passes the rule and CODE GREEN
  *                 reads MET (no code change needed — the integrator's later commit is exactly this one);
@@ -82,7 +83,14 @@ function tempRepo() {
 // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 async function sectionA() {
   section("§A T60 — the newest sheet's CODE GREEN row counts; a sheet-only commit certifies, an old SHA / a code change / a shallow clone refuses")
-  check(`T60 the release rules read the Wave 158 sheet (OWNER_ACTION_SHEET = ${rules.OWNER_ACTION_SHEET ?? "absent"}) and it exists`, rules.OWNER_ACTION_SHEET === W158 && raw(W158).length > 0)
+  // T60's first line was pinned to a WAYPOINT (wave 159, lane 159O): "OWNER_ACTION_SHEET === the Wave 158 sheet" could pass only
+  // until the next wave's sheet took over. The rule it meant: the release rules read a sheet that exists, and the Wave 158 sheet
+  // is either that sheet or an honestly superseded record (named superseded, still exempt, its CODE GREEN row not MET) — the
+  // same rule wave157-l F1 holds for the Wave 157 sheet. Which sheet is newest is test:wave159-o's derivation.
+  const w158Superseded = Array.isArray(rules.SUPERSEDED_OWNER_SHEETS) && rules.SUPERSEDED_OWNER_SHEETS.includes(W158)
+    && typeof rules.supersededRowHonest === "function" && rules.supersededRowHonest(lib.parseReleaseStateTable?.(raw(W158)).get("CODE GREEN"))
+  check(`T60 the release rules read a sheet that exists (OWNER_ACTION_SHEET = ${rules.OWNER_ACTION_SHEET ?? "absent"}), and the Wave 158 sheet is that sheet or an honestly superseded record (now: ${rules.OWNER_ACTION_SHEET === W158 ? "current" : w158Superseded ? "superseded" : "neither"})`,
+    typeof rules.OWNER_ACTION_SHEET === "string" && raw(rules.OWNER_ACTION_SHEET).length > 0 && raw(W158).length > 0 && (rules.OWNER_ACTION_SHEET === W158 || w158Superseded))
   const exempt: string[] = Array.isArray(rules.CODE_GREEN_EXEMPT) ? rules.CODE_GREEN_EXEMPT : []
   check(`T60 CODE_GREEN_EXEMPT is exported and admits exactly the ledger, the current sheet and the superseded sheets (${exempt.join(", ") || "not exported"})`,
     exempt.includes(W158) && exempt.includes("docs/operations/ACTIVATION-CHECKLIST.md") && exempt.includes(W157) && exempt.includes(W156)
@@ -252,30 +260,11 @@ async function sectionB() {
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 /**
- * THE UNDATED-LIVE-CLAIM FINDER (published). A sentence claims a live state when it says applied live / is applied / are
- * applied / connected / is live / went live / verified. It is honest when it carries an ISO date or a negation (not, never,
- * no, only, until, unless, without, held, pending, refused, NOT MET, cannot, whether, after, once, when, if, a <date>
- * placeholder); a question (a first table cell ending in '?') is not a claim, and a release-state NAME is not a claim. A sentence that pairs a simulated /
- * in-memory / stubbed / mocked / fixture / canary result with "connected" or "live" is flagged even when dated — a
- * simulation never renders as connected. Wrapped markdown lines are joined before splitting.
- * BLIND SPOTS: a claim spread over two sentences; a negation that does not govern the claim ("not only … but connected").
+ * THE UNDATED-LIVE-CLAIM FINDER moved VERBATIM to scripts/release-rules.ts `undatedLiveClaims` (wave 159, lane 159O), so the
+ * Wave 158 sheet (here) and the Wave 159 sheet (scripts/wave159-o-guard.ts) are judged by ONE finder, never two copies. Its
+ * published description, positive control and blind spots travel with it; C1 below still drives its positive control.
  */
-const CLAIM = /\b(applied live|is applied|are applied|was applied|were applied|now applied|connected|is live|are live|went live|verified)\b/i
-const NEGATION = /\b(not|never|no|only|until|unless|without|held|pending|refus\w*|REFUSED|cannot|can't|whether|nothing|nobody|none|after|once|when|if)\b|<date>|<YYYY-MM-DD>/i
-/** The five release-state NAMES contain "VERIFIED" / "GREEN"; a name is not a claim. */
-const STATE_NAMES = /\b(CODE GREEN|SECURITY READBACK GREEN|LEGAL\/LICENSING READY|PREVIEW LIVE VERIFIED|PUBLIC RELEASE AUTHORIZED)\b/g
-const SIMULATION = /\b(simulat\w*|in-memory|stub\w*|mock\w*|fixtures?|canar(?:y|ies))\b/i
-function undatedLiveClaims(text: string): string[] {
-  const joined = text.replace(/\n {2,}(?=\S)/g, " ")
-  const out: string[] = []
-  for (const sentence of joined.split(/(?<=[.!?;])\s+|\n/)) {
-    const s = sentence.replace(STATE_NAMES, "")
-    if (!CLAIM.test(s) || /\?\s*(\|.*)?$/.test(s.split("|").slice(0, 2).join("|").trim())) continue
-    if (SIMULATION.test(s) && /\b(connected|is live|are live|went live)\b/i.test(s) && !/\bnever\b/i.test(s)) { out.push(`simulation as connected: ${s.trim().slice(0, 140)}`); continue }
-    if (!/\b\d{4}-\d{2}-\d{2}\b/.test(s) && !NEGATION.test(s)) out.push(s.trim().slice(0, 140))
-  }
-  return out
-}
+const undatedLiveClaims = (text: string): string[] => typeof rules.undatedLiveClaims === "function" ? rules.undatedLiveClaims(text) : ["the one undated-live-claim finder (scripts/release-rules.ts undatedLiveClaims) did not load"]
 
 async function sectionC() {
   section("§C honesty — nothing says applied / live / connected / verified without a dated read-back; a simulation never reads connected; green CI never authorizes")
@@ -292,7 +281,7 @@ async function sectionC() {
   check("C2 POSITIVE CONTROL — an undated 'APPLIED LIVE' first line and a 'WRITTEN, NOT APPLIED … APPLIED LIVE' first line are refused", !HEADER_STATE.test("-- APPLIED LIVE via MCP") && /NOT APPLIED/.test("-- WRITTEN, NOT APPLIED; APPLIED LIVE 2026-12-03") && HEADER_STATE.test("-- APPLIED LIVE 2026-12-03 via Supabase MCP"))
   const note = typeof lib.configurationNote === "function" ? lib.configurationNote(9, 9) : ""
   check("C3 UI — the go-live board note (configurationNote, DRIVEN) names the five states and the CURRENT sheet, prints no GO, no release claim and no undated live claim",
-    FIVE.every((k) => note.includes(k)) && note.includes(rules.OWNER_ACTION_SHEET ?? "∅") && note.includes(W158) && !/\bGO\b/.test(note) && lib.releaseClaimAllowed(note, false) && undatedLiveClaims(note).length === 0, note)
+    FIVE.every((k) => note.includes(k)) && !!rules.OWNER_ACTION_SHEET && note.includes(rules.OWNER_ACTION_SHEET) && !/\bGO\b/.test(note) && lib.releaseClaimAllowed(note, false) && undatedLiveClaims(note).length === 0, note)
   const truth = await load("lib/connections/connection-truth.ts")
   if (typeof truth.connectionTruthOfCredential === "function") {
     const T = truth.connectionTruthOfCredential

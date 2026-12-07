@@ -87,7 +87,7 @@ Wave 143, lane 143J. Live census read-only on 2026-10-23 (project hrvaqgvukzxfsk
 | ai_campaign_automation | R19 | CERTIFIED | 0 |
 | ai_compliance_checking | R22 | CERTIFIED | 0 |
 | ai_conversation_analysis | R07 | CERTIFIED | 0 |
-| ai_isa | R07 | CERTIFIED | 123 |
+| ai_isa | R07 | CERTIFIED | 124 |
 | ai_lead_prediction | R07 | CERTIFIED | 0 |
 | ai_video_generation | R15 | NOT CONFIGURED | 1 |
 | agent_dashboard | R20 | CERTIFIED | 3 |
@@ -109,13 +109,13 @@ Wave 143, lane 143J. Live census read-only on 2026-10-23 (project hrvaqgvukzxfsk
 | ghosted_reengagement | R07 | CERTIFIED | 0 |
 | lead_assignment_auto | R06 | CERTIFIED | 0 |
 | lead_scoring | R06 | CERTIFIED | 3 |
-| buyer_education | R25 | CERTIFIED | 9 |
+| buyer_education | R25 | CERTIFIED | 10 |
 | isa_reengagement_approval | R07 | CERTIFIED | 0 |
 | lifetime_learning_portal | R25 | CERTIFIED | 0 |
 | seller_education | R25 | CERTIFIED | 3 |
 | cma_presentation | R01 | CERTIFIED | 1 |
 | listing_lifecycle | R01 | CERTIFIED | 0 |
-| listing_media | R01 | CERTIFIED | 27 |
+| listing_media | R01 | CERTIFIED | 30 |
 | prelisting_repairs | R01 | CERTIFIED | 0 |
 | ad_creator | R14 | NOT CONFIGURED | 4 |
 | ads_audiences | R14 | NOT CONFIGURED | 2 |

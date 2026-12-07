@@ -1493,3 +1493,26 @@ async function rentcastSingleFlight<T>(key: string, fetcher: () => Promise<{ ok:
   rentcastInflight.set(key, p)
   try { return { fresh: await p, joined: false } } finally { rentcastInflight.delete(key) }
 }
+
+/**
+ * Wave 159 (lane 159H, gate G159-16) — THE RentCast read for a call the GOVERNED DOOR has already admitted: the owner-capped
+ * field pilot (app/actions/superadmin/connector-healing.ts runFieldPilotAction → lib/providers/provider-pilot.ts
+ * runFieldPilotCalls → governProviderToolCall). The door owns the grant, the License, the per-call ceiling, the receipt and the
+ * vendor meter, so this does NOT meter (the door books the reviewed unit price once) and does NOT read the cache (a pilot measures
+ * a FRESH answer, and a cache hit would be booked as a charge for a request never made). What it keeps from this file is what no
+ * RentCast call may skip: the eligibility gate (gateRentcast — the tenant's IDX ruling and the vendor budget), THE platform key
+ * (getApiKey — never a second reader of the environment) and the platform's own hard request cutoff (callRentcastGet above).
+ * Never throws; a refusal is `ok: false` with the gate's own sentence.
+ */
+export async function rentcastGovernedRead(
+  params: RentcastCaller & { path: "/properties" | "/avm/value"; address: string },
+): Promise<{ ok: boolean; data: unknown; error: string | null; unconfigured?: boolean }> {
+  const { apiKey, eligibility } = await gateRentcast(params, "property_data")
+  if (!apiKey) return { ok: false, data: null, error: refusalMessage(eligibility), unconfigured: !eligibility.platformKeyPresent }
+  const address = params.address.trim()
+  if (!address) return { ok: false, data: null, error: "no property address — nothing was sent" }
+  const res = params.path === "/properties"
+    ? await callRentcastGet("/properties", { address }, apiKey)
+    : await callRentcastGet("/avm/value", { address }, apiKey)
+  return { ok: res.ok, data: res.data, error: res.ok ? null : res.error ?? `RentCast answered HTTP ${res.status ?? "nothing"}` }
+}

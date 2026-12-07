@@ -64,13 +64,24 @@ export async function generateContactInsights(_userId?: string, _userRole?: stri
   // said a refusal had happened. This reads the whole brokerage's contact PII
   // into a paid model call, so the question is asked out loud (§4).
   if (!isCrmContactStaff(auth.userType)) return []
+  const isAdmin = isAdminOrBroker({ user_type: auth.userType })
+  // REACH (wave 159, lane 159A4). The roster branch read the WHOLE tenant's top contacts into the model — a team lead got
+  // every team's, an office broker every office's. It now reads the contacts of the agents the caller's list scope names
+  // (lib/auth/agent-work-oversight.ts: team lead → led teams, office broker → their offices, owner / compliance → tenant),
+  // resolved BEFORE the ledger claim, the read and the model call. A refused scope read refuses (fail closed).
+  let listScope: import("@/lib/auth/agent-work-oversight").AgentWorkListScope | null = null
+  const oversight = await import("@/lib/auth/agent-work-oversight")
+  if (isAdmin) {
+    const svcForScope = createServiceClient()
+    const listed = await oversight.resolveAgentWorkListScope(svcForScope, { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType })
+    if (!listed.ok) return []
+    listScope = listed.scope
+  }
   return ledgered(auth, { action: "crm.contact_insights.generate", subject: { type: "brokerage", id: auth.brokerageId }, riskClass: "LOW_RISK_WRITE" }, async () => {
 
   const supabase = createServiceClient()
 
   try {
-    const isAdmin = isAdminOrBroker({ user_type: auth.userType })
-
     // Resolve the agent_id (agents.id) for non-admin callers
     let query = supabase
       .from("contacts")
@@ -81,13 +92,16 @@ export async function generateContactInsights(_userId?: string, _userRole?: stri
       .order("engagement_score", { ascending: false })
       .limit(20)
 
-    if (!isAdmin) {
-      const { data: agentRow } = await supabase
+    if (listScope) {
+      query = oversight.applyAgentWorkListScope(query, listScope, { agent: "agent_id" })
+    } else {
+      const { data: agentRow, error: agentErr } = await supabase
         .from("agents")
         .select("id")
         .eq("user_id", auth.userId)
+        .eq("brokerage_id", auth.brokerageId)
         .maybeSingle()
-      if (!agentRow?.id) return []
+      if (agentErr || !agentRow?.id) return []
       query = query.eq("agent_id", agentRow.id)
     }
 
@@ -170,6 +184,18 @@ export async function draftSmartEmail(
   if (!auth.ok) return { ok: false, reason: auth.error }
   if (!isCrmContactStaff(auth.userType)) {
     return { ok: false, reason: "Your seat cannot draft messages to a contact." }
+  }
+  // REACH (wave 159, lane 159A4). The tenant compare below admitted every CRM seat to EVERY contact of the tenant — an agent
+  // drafted to another agent's client, a team lead to another team's. The contact is now asked of the ONE contact gate
+  // (lib/auth/contact-access.ts assertCanActOnContact: the assigned agent, the team lead of the contact's team, the office
+  // broker of its office, a coordinator / compliance reviewer of the tenant) BEFORE the ledger claim, the read and the model.
+  if (typeof contactId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(contactId)) {
+    return { ok: false, reason: "That contact was not found." }
+  }
+  const { assertCanActOnContact } = await import("@/lib/auth/contact-access")
+  const contactGate = await assertCanActOnContact(contactId, { intent: "read" })
+  if (!contactGate.ok) {
+    return { ok: false, reason: contactGate.error === "Contact not found" ? "That contact was not found." : "That contact is outside the contacts you work." }
   }
   return ledgered(auth, { action: "crm.smart_email.draft", subject: { type: "contact", id: contactId }, riskClass: "LOW_RISK_WRITE" }, async () => {
 

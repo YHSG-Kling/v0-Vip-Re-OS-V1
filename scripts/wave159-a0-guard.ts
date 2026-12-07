@@ -25,7 +25,7 @@
  * Red at base:  W159A0_ROOT=<pre-wave tree> NODE_OPTIONS=--max-old-space-size=3072 npx tsx scripts/wave159-a0-guard.ts
  */
 import { registerHooks } from "node:module"
-import { readFileSync, existsSync, statSync } from "node:fs"
+import { readFileSync, existsSync, statSync, readdirSync } from "node:fs"
 import { pathToFileURL } from "node:url"
 import { join } from "node:path"
 import { stripComments } from "./strip-comments"
@@ -49,20 +49,40 @@ const quiet = async <T,>(f: () => Promise<T>): Promise<T | { __threw: string }> 
 
 // ── seams (installed BEFORE any product module loads) ───────────────────────────────────────────────────────────────────────
 const G = globalThis as any
-G.__A0 = { mem: null as MemClient | null, refuse: null as string | null, teamScopeCalls: 0 }
+G.__A0 = { mem: null as MemClient | null, refuse: null as string | null, teamScopeCalls: 0, session: null as unknown, isaWriteAbsent: false, pgrst204Writes: 0, zeroRowUpdate: false }
 /** The service client: the in-memory database, or the same client with ONE table refused (a refused read — CLAUDE.md §3). */
 G.__A0.db = () => {
   const m = G.__A0.mem as MemClient
   const table = G.__A0.refuse as string | null
+  // §6 (the assignment door): the LIVE write shape before OWNER SQL m1350 — PostgREST refuses an UPDATE naming contacts.isa_user_id
+  // ENTIRELY with PGRST204 (CLAUDE.md §3). Only that write is answered so; reads keep the in-memory client's 42703 (missingColumns).
+  // §6 D6: an UPDATE that matches NOTHING resolves `{ data: [], error: null }` — byte-identical to one that worked (CLAUDE.md §3).
+  if (G.__A0.zeroRowUpdate) {
+    const r = { data: [], error: null }
+    const none: any = new Proxy(function () {}, { get: (_t, k) => (k === "then" ? (res: (v: unknown) => unknown) => res(r) : () => none), apply: () => none })
+    return new Proxy(m as any, { get: (t, k) => (k === "from" ? (tb: string) => { const b = t.from(tb); if (tb !== "contacts") return b; b.update = () => none; return b } : t[k]) })
+  }
+  if (G.__A0.isaWriteAbsent) {
+    const r = { data: null, error: { message: "Could not find the 'isa_user_id' column of 'contacts' in the schema cache", code: "PGRST204" } }
+    const refused: any = new Proxy(function () {}, { get: (_t, k) => (k === "then" ? (res: (v: unknown) => unknown) => res(r) : k === "maybeSingle" || k === "single" ? async () => r : () => refused), apply: () => refused })
+    return new Proxy(m as any, { get: (t, k) => (k === "from" ? (tb: string) => { const b = t.from(tb); if (tb !== "contacts") return b; const upd = b.update.bind(b); b.update = (p: Row) => ("isa_user_id" in (p ?? {}) ? (G.__A0.pgrst204Writes++, refused) : upd(p)); return b } : t[k]) })
+  }
   if (!table) return m
   const refusal = { data: null, error: { message: "permission denied (fixture)", code: "42501" } }
   const chain: any = new Proxy(function () {}, { get: (_t, k) => (k === "then" ? (res: (v: unknown) => unknown) => res(refusal) : k === "maybeSingle" || k === "single" ? async () => refusal : () => chain), apply: () => chain })
   return new Proxy(m as any, { get: (t, k) => (k === "from" ? (tb: string) => (tb === table ? chain : t.from(tb)) : t[k]) })
 }
 const S = "globalThis.__A0"
+G.__A0.authUser = null as null | { id: string; email: string | null }
 const STUBS: Record<string, string> = {
   "server-only": "export {}",
   "@/lib/supabase/service": `export function createServiceClient(){ return ${S}.db() }`,
+  // The cookie client (lib/platform/staff-action-gate.ts gateStaffAction): the session user is the fixture's; its reads go to the same database.
+  "@/lib/supabase/server": `export async function createClient(){ return { auth: { getUser: async () => ({ data: { user: ${S}.authUser }, error: null }) }, from: (t) => ${S}.db().from(t) } }`,
+  "next/headers": `export async function headers(){ return new Map([["user-agent", "wave159-a0-guard"]]) }`,
+  // §6 (the assignment door, a "use server" action): the SESSION seat is the fixture's; nobody signed in reads as unauthenticated.
+  "next/cache": "export function revalidatePath(){} export function revalidateTag(){}",
+  "@/lib/identity/get-agent-context": `export async function getAgentContext(){ return ${S}.session ?? { userId: "", agentId: null, brokerageId: null, teamId: null, userType: "", role: "", isAuthenticated: false } }`,
   // teams.team_lead_id → the led team; agents.team_id → the agent's team (the real one asks a database function).
   "@/lib/teams/team-scope": `export async function leadsAgentsTeam(svc, userId, agentId){ ${S}.teamScopeCalls++; const t = ${S}.mem.tables; const led = (t.teams ?? []).find((x) => x.team_lead_id === userId && !x.deleted_at) ?? null; if (!led) return { ok: true, leads: false, ledTeamId: null }; const a = (t.agents ?? []).find((x) => x.id === agentId); return { ok: true, leads: !!a && a.team_id === led.id, ledTeamId: led.id } }`,
 }
@@ -93,14 +113,22 @@ const AGA_L1 = id("c", 1), AGA_L2 = id("c", 2), AGA1 = id("c", 3), AGA2 = id("c"
 const AGB1 = id("c", 7), AGB_L1 = id("c", 8)
 const DA1 = id("d", 1), DA2 = id("d", 2), DA_NONE = id("d", 3), DA_MIX = id("d", 4), DA_BRKOWN = id("d", 5), DA_FOREIGN = id("d", 6), DB1 = id("d", 7)
 const C_A1 = id("e", 1), C_A2 = id("e", 2), C_A3 = id("e", 3), C_B1 = id("e", 4), E_A1 = id("f", 1), E_A2 = id("f", 2), E_B1 = id("f", 3)
+// wave 159 resume (owner canaries): the owner of record with no grant yet, an office-granted compliance officer, a second
+// (unassigned) coordinator, a tenant admin, two platform-staff rows, coordinator rows, listings, documents and a campaign.
+const U_OWNA_R = id("a", 15), U_COA2 = id("a", 16), U_TCA2 = id("a", 17), U_TADMIN = id("a", 18)
+const U_STAFF = id("5", 1), U_STAFF_REV = id("5", 2), U_STAFF_SYS = id("5", 3)
+const TCR_A = id("7", 1), TCR_A2 = id("7", 2), LS_A1 = id("8", 1), LS_A2 = id("8", 2), LS_B1 = id("8", 3)
+const DOC_A1 = id("6", 1), DOC_A2 = id("6", 2), DOC_B1 = id("6", 3), CAMP_A1 = id("6", 4), CAMP_A2 = id("6", 5), C_COLL = id("e", 9)
 
-function world(): MemClient {
-  const usr = (uid: string, b: string, t: string, location_id: string | null = null, team_id: string | null = null): Row => ({ id: uid, brokerage_id: b, user_type: t, platform_role: null, location_id, team_id })
+function seedOf(): Record<string, Row[]> {
+  const usr = (uid: string, b: string | null, t: string | null, location_id: string | null = null, team_id: string | null = null, platform_role: string | null = null): Row => ({ id: uid, brokerage_id: b, user_type: t, platform_role, location_id, team_id, email: `seat-${uid.slice(-2)}@example.test` })
   const ag = (aid: string, uid: string, b: string, team_id: string | null, location_id: string | null): Row => ({ id: aid, user_id: uid, brokerage_id: b, team_id, location_id, is_active: true })
-  const deal = (did: string, b: string, agent_id: string | null, buyer: string | null = null, seller: string | null = null): Row =>
-    ({ id: did, brokerage_id: b, agent_id, buyer_agent_id: buyer, seller_agent_id: seller, coordinator_id: null, status: "active", stage: "UNDER_CONTRACT", deleted_at: null })
-  return memSupabase({
-    brokerages: [{ id: BA, plan_tier: "multi_location" }, { id: BB, plan_tier: "multi_location" }],
+  const deal = (did: string, b: string, agent_id: string | null, buyer: string | null = null, seller: string | null = null, coordinator_id: string | null = null, listing_id: string | null = null): Row =>
+    ({ id: did, brokerage_id: b, agent_id, buyer_agent_id: buyer, seller_agent_id: seller, coordinator_id, listing_id, status: "active", stage: "UNDER_CONTRACT", deleted_at: null })
+  return {
+    // The ONE owner-of-record fact the live schema holds (LIVE READ 2026-12-07): the tenant-creation record. Tenant B's record
+    // names an AGENT seat — evidence that names a non-owner seat widens nobody.
+    brokerages: [{ id: BA, plan_tier: "multi_location", billing_metadata: { provisioning: { owner_user_id: U_OWNA_R } } }, { id: BB, plan_tier: "multi_location", billing_metadata: { provisioning: { owner_user_id: U_AGB1 } } }],
     locations: [
       { id: LA1, brokerage_id: BA, status: "active", managing_broker_user_id: null }, { id: LA2, brokerage_id: BA, status: "active", managing_broker_user_id: null },
       { id: LB1, brokerage_id: BB, status: "active", managing_broker_user_id: null }, { id: LB2, brokerage_id: BB, status: "active", managing_broker_user_id: null },
@@ -114,30 +142,54 @@ function world(): MemClient {
       usr(U_LEADA1, BA, "team_lead"), usr(U_LEADA2, BA, "team_lead"), usr(U_AGA1, BA, "agent", LA1, TA1), usr(U_AGA2, BA, "agent", LA2, TA2),
       usr(U_AGA3, BA, "agent", LA1), usr(U_COA, BA, "compliance_officer"), usr(U_ISAA, BA, "isa"), usr(U_TCA, BA, "tc"), usr(U_VENA, BA, "vendor"), usr(U_CONA, BA, "contact"),
       usr(U_OWNB, BB, "broker_owner"), usr(U_BRKB1, BB, "broker", LB1), usr(U_LEADB1, BB, "team_lead"), usr(U_AGB1, BB, "agent", LB1, TB1), usr(U_COB, BB, "compliance_officer"),
+      usr(U_OWNA_R, BA, "broker_owner"), usr(U_COA2, BA, "compliance_officer"), usr(U_TCA2, BA, "tc"), usr(U_TADMIN, BA, "admin"),
+      // platform staff: platform_role only (CLAUDE.md §4); a legacy user_type='superadmin' row with no platform_role is NOT staff; a service account is not staff.
+      usr(U_STAFF, null, null, null, null, "support"), usr(U_STAFF_REV, null, "superadmin"), usr(U_STAFF_SYS, null, null, null, null, "ai_isa_system"),
     ],
     organization_members: [
       { id: id("9", 1), brokerage_id: BA, user_id: U_OWNA, scope_kind: "tenant", location_id: null, team_id: null, access_level: "leadership", revoked_at: null },
       { id: id("9", 2), brokerage_id: BB, user_id: U_OWNB, scope_kind: "tenant", location_id: null, team_id: null, access_level: "leadership", revoked_at: null },
+      // OC-4: compliance officers' GRANTED scope — office 1 in tenant A; the whole of tenant B.
+      { id: id("9", 3), brokerage_id: BA, user_id: U_COA2, scope_kind: "location", location_id: LA1, team_id: null, access_level: "leadership", revoked_at: null },
+      { id: id("9", 4), brokerage_id: BB, user_id: U_COB, scope_kind: "tenant", location_id: null, team_id: null, access_level: "leadership", revoked_at: null },
     ],
     agents: [
       ag(AGA_L1, U_LEADA1, BA, TA1, LA1), ag(AGA_L2, U_LEADA2, BA, TA2, LA2), ag(AGA1, U_AGA1, BA, TA1, LA1), ag(AGA2, U_AGA2, BA, TA2, LA2),
       ag(AGA3, U_AGA3, BA, null, LA1), ag(AGA_BRK1, U_BRKA1, BA, null, LA1), ag(AGB1, U_AGB1, BB, TB1, LB1), ag(AGB_L1, U_LEADB1, BB, TB1, LB1),
     ],
-    team_members: [], user_role_assignments: [], transaction_coordinators: [], transaction_assignments: [],
+    team_members: [], user_role_assignments: [],
+    // OC-5: coordinator U_TCA is assigned deal DA1 by name and DA_MIX by an assignment row; U_TCA2's coordinator row is INACTIVE
+    // (named on DA2 — assigns nothing). A tenant-B assignment row naming U_TCA's coordinator id is an anomaly the pin excludes.
+    transaction_coordinators: [{ id: TCR_A, user_id: U_TCA, brokerage_id: BA, is_active: true }, { id: TCR_A2, user_id: U_TCA2, brokerage_id: BA, is_active: false }],
+    transaction_assignments: [{ id: id("7", 10), brokerage_id: BA, transaction_id: DA_MIX, coordinator_id: TCR_A }, { id: id("7", 11), brokerage_id: BB, transaction_id: DB1, coordinator_id: TCR_A }],
+    listings: [{ id: LS_A1, brokerage_id: BA }, { id: LS_A2, brokerage_id: BA }, { id: LS_B1, brokerage_id: BB }],
     transactions: [
-      deal(DA1, BA, AGA1), deal(DA2, BA, AGA2), deal(DA_NONE, BA, null), deal(DA_MIX, BA, AGA2, AGA1),
+      deal(DA1, BA, AGA1, null, null, TCR_A, LS_A1), deal(DA2, BA, AGA2, null, null, TCR_A2, LS_A2), deal(DA_NONE, BA, null), deal(DA_MIX, BA, AGA2, AGA1),
       // the office-1 broker is ALSO the seller-side agent of an office-2 deal: outside their office, still their own deal.
       deal(DA_BRKOWN, BA, AGA2, null, AGA_BRK1),
       // an anomaly: a tenant-A deal whose agent row is tenant B's — judged as a deal with no agent, never as B's agent.
       deal(DA_FOREIGN, BA, AGB1),
-      deal(DB1, BB, AGB1),
+      deal(DB1, BB, AGB1, null, null, null, LS_B1),
     ],
-    // §2 apply: a table keyed by agents.id and one keyed by users.id.
-    contacts: [{ id: C_A1, brokerage_id: BA, agent_id: AGA1 }, { id: C_A2, brokerage_id: BA, agent_id: AGA2 }, { id: C_A3, brokerage_id: BA, agent_id: AGA3 }, { id: C_B1, brokerage_id: BB, agent_id: AGB1 }],
+    // §2 apply: a table keyed by agents.id and one keyed by users.id. OC-5: C_A1 is the coordinator's, C_A2 the human ISA's
+    // (contacts.isa_user_id — m1350's column); tenant B's contact names both (an anomaly the tenant pin excludes).
+    contacts: [{ id: C_A1, brokerage_id: BA, agent_id: AGA1, tc_user_id: U_TCA, isa_user_id: null }, { id: C_A2, brokerage_id: BA, agent_id: AGA2, tc_user_id: null, isa_user_id: U_ISAA },
+      { id: C_A3, brokerage_id: BA, agent_id: AGA3, tc_user_id: null, isa_user_id: null }, { id: C_B1, brokerage_id: BB, agent_id: AGB1, tc_user_id: U_TCA, isa_user_id: U_ISAA }],
     calendar_events: [{ id: E_A1, brokerage_id: BA, agent_user_id: U_AGA1 }, { id: E_A2, brokerage_id: BA, agent_user_id: U_AGA2 }, { id: E_B1, brokerage_id: BB, agent_user_id: U_AGB1 }],
-  }, { uuidIds: true })
+    // OC-4 writes (their own databases, never the read world): documents on deals of office 1 / office 2 / tenant B; campaigns.
+    documents: [{ id: DOC_A1, brokerage_id: BA, transaction_id: DA1, version: 3, body: "draft" }, { id: DOC_A2, brokerage_id: BA, transaction_id: DA2, version: 1, body: "draft" }, { id: DOC_B1, brokerage_id: BB, transaction_id: DB1, version: 1, body: "draft" }],
+    campaigns: [{ id: CAMP_A1, brokerage_id: BA, agent_id: AGA1, version: 1, status: "pending_approval" }, { id: CAMP_A2, brokerage_id: BA, agent_id: AGA2, version: 1, status: "pending_approval" }],
+    agent_action_ledger: [], superadmin_audit_log: [],
+  }
+}
+function world(mutate?: (seed: Record<string, Row[]>) => void, opts: Record<string, unknown> = {}): MemClient {
+  const seed = seedOf()
+  if (mutate) mutate(seed)
+  return memSupabase(seed, { uuidIds: true, ...opts })
 }
 G.__A0.mem = world()
+/** Run against ANOTHER database (the write canaries): the read world above stays write-free, and is restored after. */
+const withWorld = async <R,>(w: MemClient, f: () => Promise<R>): Promise<R> => { const prev = G.__A0.mem; G.__A0.mem = w; try { return await f() } finally { G.__A0.mem = prev } }
 const T = (t: string): Row[] => ((G.__A0.mem as MemClient).tables[t] ?? []) as Row[]
 const svc = () => G.__A0.db()
 const withRefused = async <R,>(table: string, f: () => Promise<R>): Promise<R> => { G.__A0.refuse = table; try { return await f() } finally { G.__A0.refuse = null } }
@@ -175,6 +227,7 @@ async function main() {
   const LEAD1 = byLabel("team-1 lead"), AG1S = byLabel("agent 1 (team 1, office 1)"), AG2S = byLabel("agent 2 (team 2, office 2)"), CO = byLabel("compliance officer")
   const ISA = byLabel("isa"), TC = byLabel("coordinator (tc)"), VEN = byLabel("vendor"), CON = byLabel("contact")
   const OWNB = seat("tenant B owner (grant in B)", U_OWNB, "broker_owner", BB)
+  const TC2_SEAT = seat("unassigned coordinator", U_TCA2, "tc")
 
   // ═══ §1 — assertOverseesAgentWork({ agentId }) ═══════════════════════════════════════════════════════════════════════════
   section("§1 · P1 — the agents.id-owner form of assertOverseesAgentWork (agents.id ≠ users.id; crossed through agents.user_id)")
@@ -232,16 +285,22 @@ async function main() {
     check("P2 POSITIVE — the office-1 broker: OFFICE scope — office 1's agents (on a team, without one, and their own agents row) and those agents' users, plus themselves",
       brk?.kind === "offices" && sameSet(brk.agentIds, [AGA_L1, AGA1, AGA3, AGA_BRK1]) && [U_AGA1, U_LEADA1, U_AGA3, U_BRKA1].every((u) => brk.userIds.includes(u)) && sameSet(brk.locationIds, [LA1]), brk)
     check("P2 POSITIVE — the team-1 lead: LED TEAMS — team 1's agents only (not office 1's teamless agent, not team 2)", lead?.kind === "teams" && sameSet(lead.agentIds, [AGA_L1, AGA1]) && sameSet(lead.teamIds, [TA1]), lead)
-    check("P2 POSITIVE — an agent and the coordinator: OWN work only (the agent's own agents row and users id; the coordinator's own users id)",
-      k(AG1S.label) === "own" && sameSet(sc[AG1S.label].scope.agentIds, [AGA1]) && sameSet(sc[AG1S.label].scope.userIds, [U_AGA1]) && k(TC.label) === "own" && sameSet(sc[TC.label].scope.userIds, [U_TCA]) && sc[TC.label].scope.agentIds.length === 0,
-      { agent: sc[AG1S.label].scope, tc: sc[TC.label].scope })
-    check("P2 POSITIVE — the isa: the LEAD DESK (lib/auth/lead-visibility.ts — the brokerage's leads) and NO agent's records",
-      k(ISA.label) === "lead_desk" && sc[ISA.label].scope.leads?.kind === "brokerage" && sc[ISA.label].scope.agentIds.length === 0 && sc[ISA.label].scope.canWrite === false, sc[ISA.label].scope)
+    // OWNER RULING OC-5 (wave 159 resume, 2026-12-07) REPLACES the two assertions that pinned the coordinator to "own work only"
+    // and the ISA to "the lead desk, no records": both now hold exactly the Contacts / Listings / Deals ASSIGNED to them — not
+    // tenant-wide, not refused outright — beside their own work (and, for the ISA, the lead desk's leads).
+    check("P2 POSITIVE — an agent: OWN work only (the agent's own agents row and users id)",
+      k(AG1S.label) === "own" && sameSet(sc[AG1S.label].scope.agentIds, [AGA1]) && sameSet(sc[AG1S.label].scope.userIds, [U_AGA1]), sc[AG1S.label].scope)
+    check("P2 POSITIVE (OC-5, replaces 'the coordinator: own work only') — the coordinator: ASSIGNED — their own users id, no agent's records by owner, and exactly the contact (C_A1), deals (DA1 by name, DA_MIX by an assignment row) and listing (LS_A1) assigned to them",
+      k(TC.label) === "assigned" && sameSet(sc[TC.label].scope.userIds, [U_TCA]) && sc[TC.label].scope.agentIds.length === 0
+      && sameSet(sc[TC.label].scope.assigned?.contactIds ?? [], [C_A1]) && sameSet(sc[TC.label].scope.assigned?.dealIds ?? [], [DA1, DA_MIX]) && sameSet(sc[TC.label].scope.assigned?.listingIds ?? [], [LS_A1]), sc[TC.label].scope)
+    check("P2 POSITIVE (OC-5, replaces 'the isa: the lead desk and no records') — the human ISA: ASSIGNED — the contact assigned to them (C_A2) beside the LEAD DESK's leads (lib/auth/lead-visibility.ts), no agent's records by owner",
+      k(ISA.label) === "assigned" && sc[ISA.label].scope.leads?.kind === "brokerage" && sc[ISA.label].scope.agentIds.length === 0 && sameSet(sc[ISA.label].scope.assigned?.contactIds ?? [], [C_A2])
+      && (sc[ISA.label].scope.assigned?.dealIds ?? []).length === 0 && (sc[ISA.label].scope.assigned?.listingIds ?? []).length === 0, sc[ISA.label].scope)
     // NEGATIVE: narrower seats exclude what is not theirs (each beside its positive control above).
     check("P2 NEGATIVE — the office-1 broker's list excludes office 2's agents and their users (AGA2, the team-2 lead's row; U_AGA2)",
       !brk.agentIds.includes(AGA2) && !brk.agentIds.includes(AGA_L2) && !brk.userIds.includes(U_AGA2) && inList(brk, { brokerageId: BA, agentId: AGA2 }) === false && inList(brk, { brokerageId: BA, agentId: AGA1 }) === true, brk)
     check("P2 NEGATIVE — the team-1 lead's list excludes team 2 and office 1's teamless agent", !lead.agentIds.includes(AGA2) && !lead.agentIds.includes(AGA3) && inList(lead, { agentId: AGA3 }) === false && inList(lead, { agentId: AGA1 }) === true, lead)
-    check("P2 NEGATIVE — an owner TITLE without the recorded grant is NOT tenant-wide in a multi-office tenant (own work only)", k(OWN_NG.label) === "own" && sc[OWN_NG.label].scope.agentIds.length === 0, sc[OWN_NG.label].scope)
+    check("P2 NEGATIVE — an owner TITLE with neither the recorded grant nor owner-of-record evidence is NOT tenant-wide in a multi-office tenant (own work only — OC-1 keeps a claim alone failing closed)", k(OWN_NG.label) === "own" && sc[OWN_NG.label].scope.agentIds.length === 0, sc[OWN_NG.label].scope)
     check("P2 NEGATIVE — the vendor and the contact: NOTHING (and the applicator turns that into no rows)",
       k(VEN.label) === "none" && k(CON.label) === "none" && sc[VEN.label].scope.agentIds.length === 0 && inList(sc[VEN.label].scope, { brokerageId: BA, agentId: AGA1 }) === false, { v: sc[VEN.label].scope, c: sc[CON.label].scope })
     // CROSS-TENANT.
@@ -295,9 +354,19 @@ async function main() {
     const red = await d(BRK1, DA2)
     check("P3 NEGATIVE (the finding; RED AT BASE) — the office-1 broker is REFUSED an office-2 deal (the deal's agent sits in office 2), in words that say why",
       red.allowed === false && red.code === "outside_office" && /office outside your assignment/.test(String(red.reason)), red)
-    const pos = { brk1_da1: await d(BRK1, DA1), brk2_da2: await d(BRK2, DA2), own_da1: await d(OWN, DA1), own_da2: await d(OWN, DA2), co_da2: await d(CO, DA2), tc_da2: await d(TC, DA2) }
-    check("P3 POSITIVE — the office-1 broker works an office-1 deal and the office-2 broker admin an office-2 deal; the owner (grant) works both; the compliance officer and the coordinator stay tenant-wide (as loadDealWorkAccess keeps them)",
+    const pos = { brk1_da1: await d(BRK1, DA1), brk2_da2: await d(BRK2, DA2), own_da1: await d(OWN, DA1), own_da2: await d(OWN, DA2), co_da2: await d(CO, DA2) }
+    check("P3 POSITIVE — the office-1 broker works an office-1 deal and the office-2 broker admin an office-2 deal; the owner (grant) works both; the compliance officer stays tenant-wide (as loadDealWorkAccess keeps it)",
       Object.values(pos).every((x: any) => x.allowed === true && x.tier === "brokerage"), pos)
+    // OWNER RULING OC-5 (wave 159 resume, 2026-12-07) REPLACES "…and the coordinator stay tenant-wide": the coordinator works the
+    // deals ASSIGNED to it on the desk (via "assigned"), and is refused an unassigned deal of the same tenant (RED AT BASE).
+    const tcDesk = { da1: await d(TC, DA1), mix: await d(TC, DA_MIX), da2: await d(TC, DA2), none: await d(TC, DA_NONE), tc2_da2: await d(TC2_SEAT, DA2) }
+    check("P3 POSITIVE (OC-5, replaces 'the coordinator stays tenant-wide') — the desk admits the coordinator on the deal named for it and the deal an assignment row gives it (via assigned)",
+      tcDesk.da1.allowed === true && tcDesk.da1.via === "assigned" && tcDesk.mix.allowed === true && tcDesk.mix.via === "assigned", tcDesk)
+    check("P3 DENIED (OC-5, RED AT BASE) — the desk refuses the coordinator an unassigned deal and a deal with no agent (not_assigned, in words), and the coordinator whose row is INACTIVE the deal it names",
+      tcDesk.da2.allowed === false && tcDesk.da2.code === "not_assigned" && /not assigned to you/.test(String(tcDesk.da2.reason)) && tcDesk.none.allowed === false && tcDesk.none.code === "not_assigned" && tcDesk.tc2_da2.allowed === false, tcDesk)
+    const tcBlind = await withRefused("transaction_coordinators", () => d(TC, DA1))
+    check("P3 DENIED (fail closed) — a coordinator assignment that cannot be READ refuses the assigned deal (assignment_unreadable), the deal admitted above (positive control)",
+      tcBlind.allowed === false && tcBlind.code === "assignment_unreadable", tcBlind)
     const deal = { ag1: await d(AG1S, DA1), lead1: await d(LEAD1, DA1), brkOwn: await d(BRK1, DA_BRKOWN), ag2_da1: await d(AG2S, DA1) }
     check("P3 — the deal tier is unchanged: the deal's agent (own_deal), the agent's team lead (led_team); an office broker OUTSIDE their office still works a deal they are an agent on (own_deal); another agent is refused",
       deal.ag1.allowed && deal.ag1.via === "own_deal" && deal.lead1.allowed && deal.lead1.via === "led_team" && deal.brkOwn.allowed === true && deal.brkOwn.via === "own_deal" && deal.ag2_da1.allowed === false && deal.ag2_da1.code === "not_your_deal", deal)
@@ -333,6 +402,409 @@ async function main() {
     check("P3 — the desk, the list scope and the single gate agree on the finding: office 1's broker has no reach over office 2's agent by any of the three",
       red.allowed === false && (await over(BRK1, { agentId: AGA2 })).ok === false && (!listScope || inList((await quiet(() => listScope(svc(), { userId: U_BRKA1, brokerageId: BA, userType: "broker" })) as any).scope, { agentId: AGA2 }) === false))
     check("P3 — the team-scope seam was asked (the deal tier ran through the survivor, not around it)", G.__A0.teamScopeCalls > 0, G.__A0.teamScopeCalls)
+  }
+
+  // ═══ §5 — the OWNER CANARIES (wave 159 resume, ADDENDUM §L) ══════════════════════════════════════════════════════════════
+  section("§5 · OWNER CANARIES 1 2 3 4 6 7 8 9 10 11 12 13 58 (ADDENDUM §L) — each POSITIVE beside DENIED, 2 tenants × 2 offices × 2 teams")
+  const RUO = await load("lib/kernel/resolve-user-office.ts"), TCM = await load("lib/kernel/tenant-creation.ts")
+  const SAG = await load("lib/platform/staff-action-gate.ts"), EG = await load("lib/kernel/egress-scope.ts"), RUR = await load("lib/auth/resolve-user-role.ts")
+  const call = async (f: any, ...a: any[]): Promise<any> => (f ? quiet(() => f(...a)) : { ok: null, absent: true })
+  const v = (s: Seat) => ({ userId: s.userId, brokerageId: s.brokerageId, userType: s.userType })
+  const deskOf = async (s: Seat, tx: string): Promise<any> => call(desk, { userId: s.userId, role: s.userType, brokerageId: s.brokerageId, transactionId: tx })
+  const workOf = async (s: Seat, tx: string): Promise<any> => call(dealWork, svc(), { ...v(s), transactionId: tx })
+  const listOf = async (s: Seat, db: unknown = svc()): Promise<any> => call(listScope, db, v(s))
+  const gateScope = async (s: Seat, db: unknown = svc()): Promise<any> => call(fn(RUO, "resolveRecordGateScope"), db, { userId: s.userId, brokerageId: s.brokerageId })
+  const OWNR = seat("owner of record (no grant recorded yet)", U_OWNA_R, "broker_owner"), CO2 = seat("compliance officer granted office 1", U_COA2, "compliance_officer")
+  const LEAD2 = byLabel("team-2 lead"), TC2 = seat("unassigned coordinator", U_TCA2, "tc"), AG3S = byLabel("agent 3 (office 1, no team)")
+  const BRKB = seat("tenant B office-1 broker", U_BRKB1, "broker", BB), LEADB = seat("tenant B team lead", U_LEADB1, "team_lead", BB), AGB = seat("tenant B agent", U_AGB1, "agent", BB)
+  const COB = seat("tenant B compliance officer (tenant grant)", U_COB, "compliance_officer", BB), TADMIN = seat("tenant admin", U_TADMIN, "admin")
+  const rowsOf = (w: MemClient, t: string) => (w.tables[t] ?? []) as Row[]
+
+  // CANARY 1 — a true broker owner reaches every office; an unrelated office broker does not (OC-1: recorded, or on record).
+  {
+    const pos = {
+      grant_a1: await over(OWN, { agentId: AGA1 }), grant_a2: await over(OWN, { agentId: AGA2 }), grant_d2: await deskOf(OWN, DA2),
+      rec_a1: await over(OWNR, { agentId: AGA1 }), rec_a2: await over(OWNR, { agentId: AGA2 }), rec_d1: await deskOf(OWNR, DA1), rec_d2: await deskOf(OWNR, DA2),
+      rec_w2: await workOf(OWNR, DA2), rec_gate: await gateScope(OWNR), rec_list: await listOf(OWNR),
+    }
+    check("CANARY 1 POSITIVE (OC-1) — the owner with the recorded grant AND the owner of record whose grant is not yet recorded both reach agents and deals in BOTH offices (oversight, the deal desk, loadDealWorkAccess, the list); the owner of record is tenant-wide BY the creation record, flagged ownerGrantMissing",
+      pos.grant_a1.ok === true && pos.grant_a2.ok === true && pos.grant_d2.allowed === true && pos.rec_a1.ok === true && pos.rec_a2.ok === true && pos.rec_d1.allowed === true && pos.rec_d2.allowed === true
+      && pos.rec_w2?.ok === true && pos.rec_w2.access.role !== "none" && pos.rec_gate?.ok === true && pos.rec_gate.scope.kind === "tenant" && pos.rec_gate.scope.ownerGrantMissing === true
+      && pos.rec_list?.ok === true && pos.rec_list.scope.kind === "tenant" && sameSet(pos.rec_list.scope.agentIds, AGENTS_A), pos)
+    const neg = {
+      brk1_a2: await over(BRK1, { agentId: AGA2 }), brk1_d2: await deskOf(BRK1, DA2), brk2_d1: await deskOf(BRK2, DA1),
+      claim_a2: await over(OWN_NG, { agentId: AGA2 }), claim_d2: await deskOf(OWN_NG, DA2), claim_gate: await gateScope(OWN_NG),
+      rec_inB: await over({ ...OWNR, brokerageId: BB }, { agentId: AGB1 }), rec_listB: await listOf({ ...OWNR, brokerageId: BB }), bOwn_a1: await over(OWNB, { agentId: AGA1 }),
+      bRecordNamesAgent: await gateScope(AGB), bAgentList: await listOf(AGB),
+    }
+    check("CANARY 1 DENIED — an office broker is refused the other office's agent and deal (both offices, both directions); a seat that only CLAIMS broker_owner (no grant, no owner-of-record evidence) is refused and is not tenant-wide; the owner of record of tenant A reaches nothing in tenant B; tenant B's owner reaches nothing in A; a creation record naming an AGENT seat widens nobody",
+      neg.brk1_a2.ok === false && neg.brk1_d2.allowed === false && neg.brk2_d1.allowed === false && neg.claim_a2.ok === false && neg.claim_d2.allowed === false
+      && neg.claim_gate?.ok === true && neg.claim_gate.scope.kind !== "tenant" && neg.rec_inB.ok === false && neg.rec_listB.ok === false && neg.bOwn_a1.ok === false
+      && neg.bRecordNamesAgent?.ok === true && neg.bRecordNamesAgent.scope.kind !== "tenant" && neg.bAgentList?.scope?.kind === "own", neg)
+    // The grant is RECORDED — at creation (provisionTenantStructure, unchanged) and for an existing owner (materializeOwnerLeadershipGrant).
+    const materialize = fn(TCM, "materializeOwnerLeadershipGrant")
+    const W = world()
+    const first = await call(materialize, W, { brokerageId: BA, userId: U_OWNA_R, actorUserId: null })
+    const again = await call(materialize, W, { brokerageId: BA, userId: U_OWNA_R, actorUserId: null })
+    const rows = rowsOf(W, "organization_members").filter((r) => r.user_id === U_OWNA_R)
+    const after = await gateScope(OWNR, W)
+    check("CANARY 1 POSITIVE (recorded) — materializeOwnerLeadershipGrant RECORDS the owner of record's tenant leadership grant once (created, then reused — idempotent), audited in the row (source provisioning, evidence naming the creation record); the owner is then tenant-wide by the GRANT",
+      first?.ok === true && first.created === true && again?.ok === true && again.created === false && rows.length === 1 && rows[0].scope_kind === "tenant" && rows[0].access_level === "leadership"
+      && rows[0].brokerage_id === BA && rows[0].source === "provisioning" && rows[0].evidence?.basis === "owner_of_record" && !rows[0].revoked_at && after?.ok === true && after.scope.kind === "tenant" && !after.scope.ownerGrantMissing,
+      { first, again, rows, after: after?.scope })
+    const W2 = world()
+    const nm = {
+      claim: await call(materialize, W2, { brokerageId: BA, userId: U_OWNA_NG, actorUserId: null }), crossTenant: await call(materialize, W2, { brokerageId: BB, userId: U_OWNA_R, actorUserId: null }),
+      agentNamed: await call(materialize, W2, { brokerageId: BB, userId: U_AGB1, actorUserId: null }),
+      blind: await call(materialize, world(undefined, { refuse: { brokerages: "permission denied (fixture)" } }), { brokerageId: BA, userId: U_OWNA_R, actorUserId: null }),
+    }
+    check("CANARY 1 DENIED (recorded) — no grant is recorded on a claim alone (no_evidence), across tenants (the owner of A named in B: no_evidence), for a record naming an agent seat (no_evidence), or when the evidence cannot be read (unreadable); NOTHING is written",
+      nm.claim?.ok === false && nm.claim.code === "no_evidence" && nm.crossTenant?.ok === false && nm.crossTenant.code === "no_evidence" && nm.agentNamed?.ok === false && nm.agentNamed.code === "no_evidence"
+      && nm.blind?.ok === false && nm.blind.code === "unreadable" && W2.writes.length === 0, { nm, writes: W2.writes.length })
+    // The OWNER SQL PACKET (owner-held): the rule, not a waypoint — same tenant, owner seats only (DERIVED from the code's roster), a rollback of exactly its rows.
+    const dir = join(ROOT, "supabase/migrations")
+    const pkt = existsSync(dir) ? (readdirSync(dir).find((f) => /^m\d+-every-owner-of-record-holds-a-recorded-tenant-leadership-grant\.sql$/.test(f)) ?? null) : null
+    const sql = pkt ? readFileSync(join(dir, pkt), "utf8") : ""
+    const sqlBody = sql.split("\n").filter((l) => !/^\s*--/.test(l)).join("\n")
+    const roster: Set<string> | null = RUR?.TENANT_ADMIN_USER_TYPES instanceof Set ? RUR.TENANT_ADMIN_USER_TYPES : null
+    const ownerSeats = roster ? [...roster].filter((t) => t !== "team_lead" && t !== "compliance_officer").sort() : []
+    const seatLists = [...sql.matchAll(/user_type in \(([^)]*)\)/g)].map((m) => m[1].split(",").map((x) => x.trim().replace(/'/g, "")).sort().join(","))
+    check("CANARY 1 — the owner SQL packet: every seat list it names is EXACTLY the code's owner seats (TENANT_ADMIN_USER_TYPES minus team_lead minus compliance_officer, derived — not restated here); its insert joins the owner to the SAME tenant (u.brokerage_id = b.id); its rollback deletes only the rows it marked",
+      !!pkt && seatLists.length >= 3 && seatLists.every((s) => s === ownerSeats.join(",")) && /insert into public\.organization_members/.test(sqlBody) && /u\.brokerage_id\s*=\s*b\.id/.test(sqlBody)
+      && /delete from public\.organization_members where evidence \? 'm1349_backfill'/.test(sql), { pkt, seatLists, ownerSeats })
+    check("POSITIVE CONTROL — the seat-list finder recognises a packet that adds team_lead to an owner seat list",
+      [..."u.user_type in ('admin','broker','broker_owner','broker_admin','team_lead')".matchAll(/user_type in \(([^)]*)\)/g)].map((m) => m[1].split(",").map((x) => x.trim().replace(/'/g, "")).sort().join(",")).every((s) => s === ownerSeats.join(",")) === false)
+  }
+
+  // CANARY 2 — a team lead cannot open another team's deal (OC-3, unchanged — confirmed).
+  {
+    const lead1List = await listOf(LEAD1)
+    const pos = { l1_d1: await deskOf(LEAD1, DA1), l1_w1: await workOf(LEAD1, DA1), l2_d2: await deskOf(LEAD2, DA2), l2_w2: await workOf(LEAD2, DA2) }
+    check("CANARY 2 POSITIVE — each team lead works their OWN team's deal (desk via led_team; loadDealWorkAccess gives a role) and lists their team's agent",
+      pos.l1_d1.allowed === true && pos.l1_d1.via === "led_team" && pos.l1_w1?.access?.role !== "none" && pos.l2_d2.allowed === true && pos.l2_w2?.access?.role !== "none"
+      && lead1List?.ok === true && inList?.(lead1List.scope, { brokerageId: BA, agentId: AGA1 }) === true, pos)
+    const neg = { l1_d2: await deskOf(LEAD1, DA2), l1_w2: await workOf(LEAD1, DA2), l2_d1: await deskOf(LEAD2, DA1), l2_w1: await workOf(LEAD2, DA1), lB_d1: await deskOf(LEADB, DA1), lB_forged: await deskOf({ ...LEADB, brokerageId: BA }, DA1) }
+    check("CANARY 2 DENIED — the team-1 lead is refused team 2's deal and the team-2 lead team 1's (desk AND loadDealWorkAccess), the other team's agent is not in the lead's list, and tenant B's lead never finds tenant A's deal (even naming tenant A)",
+      neg.l1_d2.allowed === false && neg.l1_w2?.access?.role === "none" && neg.l2_d1.allowed === false && neg.l2_w1?.access?.role === "none" && neg.lB_d1.allowed === false && neg.lB_forged.allowed === false
+      && lead1List?.ok === true && inList?.(lead1List.scope, { brokerageId: BA, agentId: AGA2 }) === false, neg)
+  }
+
+  // CANARY 3 — an office broker opens ONLY their office's billing (OC-2); payment changes stay with the owner / finance.
+  {
+    const bill = fn(OV, "assertOfficeBillingReach")
+    const b = async (s: Seat, locationId: string | null, act = "read") => call(bill, svc(), v(s), { locationId, act })
+    const pos = { brk1_l1: await b(BRK1, LA1), brk2_l2: await b(BRK2, LA2), own_l2: await b(OWN, LA2), own_pay: await b(OWN, LA1, "change_payment"), own_acct: await b(OWN, null, "change_payment"), rec_pay: await b(OWNR, LA2, "change_payment"), co_read: await b(CO, LA2), brkB: await b(BRKB, LB1) }
+    check("CANARY 3 POSITIVE — the office-1 broker opens office 1's billing and the office-2 broker admin office 2's; the owner (grant) and the owner of record open every office and the tenant account and may change a payment; the compliance officer READS; tenant B's broker opens their own office",
+      Object.values(pos).every((x: any) => x?.ok === true) && pos.brk1_l1.tenantWide === false && pos.own_pay.tenantWide === true, pos)
+    const neg = {
+      brk1_l2: await b(BRK1, LA2), brk2_l1: await b(BRK2, LA1), brk1_pay: await b(BRK1, LA1, "change_payment"), brk1_acct: await b(BRK1, null), co_pay: await b(CO, LA1, "change_payment"),
+      lead: await b(LEAD1, LA1), agent: await b(AG1S, LA1), claim: await b(OWN_NG, LA1), brkB_LA1: await b(BRKB, LA1), brkB_forged: await b({ ...BRKB, brokerageId: BA }, LA1),
+      blind: await withRefused("locations", () => b(BRK1, LA1)),
+    }
+    check("CANARY 3 DENIED — an office broker is refused the OTHER office's billing (both directions), any payment change and the tenant account; the compliance officer changes no payment; a team lead, an agent and an owner CLAIM are refused; tenant B's broker never opens tenant A's office (even naming tenant A); offices that cannot be read refuse (unreadable)",
+      Object.values(neg).every((x: any) => x?.ok === false) && /outside your assignment/.test(String(neg.brk1_l2.error)) && /owner's or finance's authority/.test(String(neg.brk1_pay.error)) && neg.blind.unreadable === true, neg)
+  }
+
+  // CANARIES 4 & 6 — the compliance officer's recorded, version-checked, audited write (OC-4); no other seat writes through it.
+  {
+    const W = world(undefined, { unique: { agent_action_ledger: [["idempotency_key"]] } })
+    const cw = fn(OV, "withComplianceWrite")
+    const door = async (viewer: Seat, table: "documents" | "campaigns", rid: string, act: string, target: (row: Row) => unknown, over_?: { expected?: unknown; current?: unknown }): Promise<any> => {
+      const { data: row, error } = await W.from(table).select("*").eq("id", rid).eq("brokerage_id", viewer.brokerageId).maybeSingle()
+      if (error || !row) return { ok: false, code: "door_not_found" }
+      const r = row as Row
+      return call(cw, W, v(viewer), { act, target: target(r), record: { table, id: rid }, expectedVersion: over_?.expected ?? r.version, currentVersion: over_?.current ?? r.version, reason: "Correct the disclosure date to the signed date" },
+        async (g: { expectedVersion: string }) => {
+          const patch = table === "documents" ? { body: `corrected (${act})`, version: Number(g.expectedVersion) + 1 } : { status: act === "send_campaign" ? "sent" : "approved", version: Number(g.expectedVersion) + 1 }
+          const { data, error: e } = await W.from(table).update(patch).eq("id", rid).eq("brokerage_id", viewer.brokerageId).eq("version", Number(g.expectedVersion)).select("id")
+          return e ? { error: e.message } : { rows: ((data ?? []) as Row[]).length, result: data }
+        })
+    }
+    const onDeal = (r: Row) => ({ kind: "deal", transactionId: r.transaction_id })
+    const onAgent = (r: Row) => ({ kind: "agent_work", owner: { agentId: r.agent_id } })
+    const doc = (x: string) => rowsOf(W, "documents").find((r) => r.id === x)!
+    const ledger = () => rowsOf(W, "agent_action_ledger")
+    const p = { a1: await door(CO2, "documents", DOC_A1, "correct_document", onDeal), camp: await door(CO2, "campaigns", CAMP_A1, "approve_campaign", onAgent), b1: await door(COB, "documents", DOC_B1, "amend_compliance_document", onDeal) }
+    const l1 = ledger().find((r) => r.subject_id === DOC_A1)
+    check("CANARY 4 POSITIVE — the compliance officer granted office 1 CORRECTS a document on an office-1 deal: written once (version 3 → 4), audited BEFORE the write and settled (compliance.document.correct, the officer, the record, the reason, executed / applied, keyed on the version); they APPROVE an office-1 agent's campaign; tenant B's officer (tenant grant) amends a tenant-B document",
+      p.a1?.ok === true && doc(DOC_A1).version === 4 && /corrected/.test(doc(DOC_A1).body) && !!l1 && l1.action === "compliance.document.correct" && l1.actor_user_id === U_COA2 && l1.brokerage_id === BA
+      && l1.status === "executed" && l1.outcome === "applied" && /v3$/.test(String(l1.idempotency_key)) && /disclosure/.test(String(l1.reason_detail))
+      && p.camp?.ok === true && rowsOf(W, "campaigns").find((r) => r.id === CAMP_A1)!.status === "approved" && p.b1?.ok === true && doc(DOC_B1).version === 2, { p, l1 })
+    const ledgerBefore = ledger().length
+    const n = {
+      otherOffice: await door(CO2, "documents", DOC_A2, "correct_document", onDeal), ungranted: await door(CO, "documents", DOC_A1, "correct_document", onDeal),
+      reserved: await door(CO2, "documents", DOC_A1, "signed_contract_change", onDeal), funds: await door(CO2, "documents", DOC_A1, "funds", onDeal),
+      stale: await door(CO2, "documents", DOC_A1, "correct_document", onDeal, { expected: 3 }),
+      crossTenant: await call(fn(OV, "authorizeComplianceWrite"), W, v(COB), { act: "correct_document", target: { kind: "deal", transactionId: DA1 }, record: { table: "documents", id: DOC_A1 }, expectedVersion: 4, currentVersion: 4 }),
+      forged: await call(fn(OV, "authorizeComplianceWrite"), W, { ...v(COB), brokerageId: BA }, { act: "correct_document", target: { kind: "deal", transactionId: DA1 }, record: { table: "documents", id: DOC_A1 }, expectedVersion: 4, currentVersion: 4 }),
+    }
+    check("CANARY 4 DENIED — the same officer is refused a document on an OFFICE-2 deal (outside_scope); an officer with NO recorded grant in a multi-office tenant is refused (outside_scope); signed-contract changes and funds are refused BY NAME (reserved_act); a stale version is refused (version_conflict); tenant B's officer never reaches tenant A's deal (not_found / not in this brokerage) — and none of these writes or audits anything",
+      n.otherOffice?.code === "outside_scope" && n.ungranted?.code === "outside_scope" && n.reserved?.code === "reserved_act" && n.funds?.code === "reserved_act" && n.stale?.code === "version_conflict"
+      && n.crossTenant?.code === "not_found" && n.forged?.ok === false && doc(DOC_A2).version === 1 && doc(DOC_A1).version === 4 && ledger().length === ledgerBefore, { n, ledger: ledger().length - ledgerBefore })
+    // At most once, and a compare-and-set that matches nothing is never a success.
+    const replay = await door(CO2, "documents", DOC_A1, "correct_document", onDeal, { expected: 3, current: 3 })
+    const race = await door(CO2, "documents", DOC_A1, "correct_document", onDeal, { expected: 9, current: 9 })
+    const raceRow = ledger().find((r) => /v9$/.test(String(r.idempotency_key)))
+    check("CANARY 4 DENIED (replay, race) — the identical change replayed is NOT written twice (not_recorded: 'already recorded'); a write whose compare-and-set matches no row is a version_conflict and its audit row settles FAILED — never 'applied'",
+      replay?.code === "not_recorded" && /already recorded/.test(String(replay.error)) && doc(DOC_A1).version === 4 && race?.code === "version_conflict" && raceRow?.status === "failed" && raceRow?.outcome === "version_conflict", { replay, race, raceRow })
+    const writesBefore = W.writes.length
+    const six = {
+      agent: await door(AG1S, "campaigns", CAMP_A1, "approve_campaign", onAgent), owner: await door(OWN, "campaigns", CAMP_A2, "approve_campaign", onAgent),
+      tc: await door(TC, "campaigns", CAMP_A2, "send_campaign", onAgent), unknownAct: await door(CO2, "campaigns", CAMP_A1, "approve_everything", onAgent),
+      co2_office2: await door(CO2, "campaigns", CAMP_A2, "approve_campaign", onAgent),
+    }
+    check("CANARY 6 DENIED — an agent, the owner and a coordinator cannot approve or send through the compliance door (not_compliance_seat — it is no bypass for another seat); an unnamed act is refused (unknown_act); the officer's grant does not reach an office-2 agent's campaign (outside_scope); NOTHING written or audited",
+      six.agent?.code === "not_compliance_seat" && six.owner?.code === "not_compliance_seat" && six.tc?.code === "not_compliance_seat" && six.unknownAct?.code === "unknown_act" && six.co2_office2?.code === "outside_scope"
+      && rowsOf(W, "campaigns").find((r) => r.id === CAMP_A2)!.status === "pending_approval" && W.writes.length === writesBefore, six)
+    check("CANARY 6 POSITIVE — the GRANTED compliance officer did approve the office-1 campaign above (the same door, the right seat and scope)", p.camp?.ok === true)
+  }
+
+  // CANARIES 7 & 8 — platform staff: platform_role, reason, audit row, expiry, secrets masked (OC-7); a tenant seat is never staff.
+  {
+    const gateStaff = fn(SAG, "gateStaffAction"), begin = fn(SAG, "beginPrivilegedStaffAct"), live = fn(SAG, "privilegedStaffActLive"), mask = fn(SAG, "maskStaffSecret"), audit = fn(SAG, "auditStaffAction")
+    const FIXED = new Date("2026-12-07T15:00:00.000Z"), at = (min: number) => new Date(FIXED.getTime() + min * 60_000)
+    const SECRET = "sk_live_" + "Q".repeat(20) + "9a7Z"
+    const asUser = async <R,>(uid: string | null, f: () => Promise<R>): Promise<R> => { G.__A0.authUser = uid ? { id: uid, email: null } : null; try { return await f() } finally { G.__A0.authUser = null } }
+    const W = world()
+    const r = await withWorld(W, () => asUser(U_STAFF, async () => {
+      const gate = await call(gateStaff, "tenants")
+      const act = await call(begin, gate, { action: "tenant.support_session", targetBrokerageId: BA, reason: "Ticket 4411 — the office billing page shows a blank invoice", minutes: 240, now: FIXED, details: { api_key: SECRET, note: `key ${SECRET}` } })
+      const noted = await call(audit, gate, "tenant.note", BA, { client_secret: "abc123", n: 1 })
+      return { gate, act, noted }
+    }))
+    const logRows = rowsOf(W, "superadmin_audit_log"), row = logRows.find((x) => x.action === "privileged:tenant.support_session")
+    check("CANARY 7 POSITIVE — a platform_role staff seat begins a privileged act on a tenant: an audit row is written FIRST naming who, which tenant, what, WHY (the reason) and UNTIL WHEN (asked 240 min, capped at 60); the act is live at 59 min and expired at 61; the secret is masked in the row (by field and by shape) and shown to staff as its last four only",
+      r.gate?.ok === true && r.gate.platformRole === "support" && r.act?.ok === true && r.act.act.expiresAt === at(60).toISOString() && !!row && row.actor_user_id === U_STAFF && row.target_id === BA
+      && row.details?.reason === "Ticket 4411 — the office billing page shows a blank invoice" && row.details?.expires_at === at(60).toISOString() && row.details?.privileged === true
+      && !JSON.stringify(logRows).includes(SECRET) && live?.(r.act.act, at(59)) === true && live?.(r.act.act, at(61)) === false
+      && mask?.(SECRET) === "••••9a7Z" && mask?.("short") === "••••" && r.noted?.ok === true && !JSON.stringify(logRows).includes("abc123"), { r, row })
+    const Wn = world(), Wr = world(undefined, { refuse: { superadmin_audit_log: "permission denied (fixture)" } })
+    const n = {
+      noReason: await withWorld(Wn, () => asUser(U_STAFF, async () => call(begin, await call(gateStaff, "tenants"), { action: "tenant.support_session", targetBrokerageId: BA, reason: "  ", now: FIXED }))),
+      noTenant: await withWorld(Wn, () => asUser(U_STAFF, async () => call(begin, await call(gateStaff, "tenants"), { action: "tenant.support_session", targetBrokerageId: "", reason: "Ticket 4411 — blank invoice", now: FIXED }))),
+      auditRefused: await withWorld(Wr, () => asUser(U_STAFF, async () => call(begin, await call(gateStaff, "tenants"), { action: "tenant.support_session", targetBrokerageId: BA, reason: "Ticket 4411 — blank invoice", now: FIXED }))),
+      noteRefused: await withWorld(Wr, () => asUser(U_STAFF, async () => call(audit, await call(gateStaff, "tenants"), "tenant.note", BA, { n: 1 }))),
+    }
+    check("CANARY 7 DENIED — no privileged act begins without a written reason or a named tenant, and an audit row that cannot be written REFUSES the act (fail closed); a refused staff audit is REPORTED (ok: false), never silent; nothing is logged for the refused acts",
+      n.noReason?.ok === false && n.noTenant?.ok === false && n.auditRefused?.ok === false && /not started/.test(String(n.auditRefused.error)) && n.noteRefused?.ok === false && rowsOf(Wn, "superadmin_audit_log").length === 0, n)
+    const W8 = world()
+    const e = {
+      tenantAdmin: await withWorld(W8, () => asUser(U_TADMIN, async () => { const g = await call(gateStaff, "tenants"); return { g, act: await call(begin, g, { action: "tenant.support_session", targetBrokerageId: BA, reason: "Looking around the platform console", now: FIXED }) } })),
+      owner: await withWorld(W8, () => asUser(U_OWNA, () => call(gateStaff, "tenants"))),
+      legacySuperadmin: await withWorld(W8, () => asUser(U_STAFF_REV, () => call(gateStaff, "tenants"))),
+      serviceAccount: await withWorld(W8, () => asUser(U_STAFF_SYS, () => call(gateStaff, "tenants"))),
+      anonymous: await withWorld(W8, () => asUser(null, () => call(gateStaff, "tenants"))),
+      blind: await withWorld(W8, () => asUser(U_STAFF, () => withRefused("users", () => call(gateStaff, "tenants")))),
+    }
+    check("CANARY 8 DENIED — a tenant admin and a broker owner (no platform_role) cannot open platform administration, and no privileged act begins for them; a legacy user_type='superadmin' row with no platform_role (a revoked staff grant) and a service account are not staff; no session is Unauthenticated; a staff row that cannot be READ refuses in words (never 'not staff, carry on') — and nothing is logged",
+      e.tenantAdmin.g?.ok === false && /Forbidden/.test(String(e.tenantAdmin.g.error)) && e.tenantAdmin.act?.ok === false && e.owner?.ok === false && e.legacySuperadmin?.ok === false && e.serviceAccount?.ok === false
+      && e.anonymous?.ok === false && e.blind?.ok === false && /could not be read/.test(String(e.blind.error)) && rowsOf(W8, "superadmin_audit_log").length === 0, e)
+    check("CANARY 8 POSITIVE — the platform_role staff seat IS admitted to the same administration (control)", r.gate?.ok === true && r.act?.ok === true)
+  }
+
+  // CANARIES 9 & 10 — an assigned coordinator reads / writes only the Contacts, Listings and Deals assigned to them (OC-5).
+  {
+    const aw = fn(OV, "assertAssignedWork")
+    const a = async (s: Seat, kind: string, rid: string) => call(aw, svc(), v(s), { kind, id: rid })
+    const tcScope = await listOf(TC)
+    const rows = async (table: string, scope: any, cols: Record<string, string>) => { if (!applyList || !scope) return ["absent"]; const { data, error } = await applyList(svc().from(table).select("id"), scope, cols); return error ? [`error ${error.message}`] : ((data ?? []) as Row[]).map((r) => r.id).sort() }
+    const pos9 = { c1: await a(TC, "contact", C_A1), list: await rows("contacts", tcScope?.scope, { agent: "agent_id", record: "contact" }), canWrite: tcScope?.scope?.canWrite }
+    check("CANARY 9 POSITIVE — the coordinator works the contact assigned to them (contacts.tc_user_id): the single-record door admits it, the list returns exactly it, and the scope may write",
+      pos9.c1?.ok === true && sameSet(pos9.list as string[], [C_A1]) && pos9.canWrite === true, pos9)
+    const neg9 = { c2: await a(TC, "contact", C_A2), c3: await a(TC, "contact", C_A3), cB: await a(TC, "contact", C_B1), tc2: await a(TC2, "contact", C_A1), agentSeat: await a(AG1S, "contact", C_A1),
+      blind: await withRefused("contacts", () => a(TC, "contact", C_A1)), inList: inList?.(tcScope?.scope, { brokerageId: BA, record: { kind: "contact", id: C_A2 } }) }
+    check("CANARY 9 DENIED — the coordinator is refused every contact not assigned to them (another agent's, a teamless agent's, tenant B's that names them), an unassigned coordinator (inactive coordinator row) is refused the assigned one, an agent seat is not an assignment seat, a refused read refuses (unreadable — never 'nothing assigned'), and the list excludes the unassigned contact",
+      neg9.c2?.ok === false && neg9.c3?.ok === false && neg9.cB?.ok === false && neg9.tc2?.ok === false && neg9.agentSeat?.ok === false && neg9.blind?.ok === false && neg9.blind.unreadable === true && neg9.inList === false, neg9)
+    const pos10 = { d1: await a(TC, "deal", DA1), dMix: await a(TC, "deal", DA_MIX), l1: await a(TC, "listing", LS_A1), deals: await rows("transactions", tcScope?.scope, { agent: "agent_id", record: "deal" }), listings: await rows("listings", tcScope?.scope, { record: "listing" }) }
+    check("CANARY 10 POSITIVE — the coordinator reads the deal named for them (transactions.coordinator_id), the deal an assignment row gives them (crossed through transaction_coordinators.user_id), and the listing of an assigned deal — and the lists return exactly those",
+      pos10.d1?.ok === true && pos10.dMix?.ok === true && pos10.l1?.ok === true && sameSet(pos10.deals as string[], [DA1, DA_MIX]) && sameSet(pos10.listings as string[], [LS_A1]), pos10)
+    const neg10 = { d2: await a(TC, "deal", DA2), dNone: await a(TC, "deal", DA_NONE), dB: await a(TC, "deal", DB1), l2: await a(TC, "listing", LS_A2), lB: await a(TC, "listing", LS_B1), tc2_d2: await a(TC2, "deal", DA2),
+      tcB: await a({ ...TC, brokerageId: BB }, "deal", DB1), blind: await withRefused("transaction_assignments", () => a(TC, "deal", DA_MIX)) }
+    check("CANARY 10 DENIED — the coordinator is refused an unassigned deal, a deal with no agent, tenant B's deal an anomalous tenant-B assignment row names them on, an unassigned listing and tenant B's listing; the coordinator whose row is INACTIVE is refused the deal it names; naming tenant B as the session tenant is refused (not a seat there); a refused assignment read refuses",
+      Object.values(neg10).every((x: any) => x?.ok === false) && neg10.blind.unreadable === true, neg10)
+  }
+
+  // CANARY 11 — a human ISA sees the Contacts assigned to them only (OC-5; contacts.isa_user_id is m1350, owner-held).
+  {
+    const isaScope = await listOf(ISA)
+    const list = isaScope?.ok && applyList ? await (async () => { const { data, error } = await applyList(svc().from("contacts").select("id"), isaScope.scope, { agent: "agent_id", record: "contact" }); return error ? [`error ${error.message}`] : ((data ?? []) as Row[]).map((r) => r.id).sort() })() : ["absent"]
+    const pos = { c2: await call(fn(OV, "assertAssignedWork"), svc(), v(ISA), { kind: "contact", id: C_A2 }), list }
+    check("CANARY 11 POSITIVE — the human ISA sees the contact assigned to them (and only it) once contacts.isa_user_id is recorded",
+      pos.c2?.ok === true && sameSet(list as string[], [C_A2]), pos)
+    const live = world(undefined, { missingColumns: { contacts: ["isa_user_id"] } })
+    const neg = {
+      c1: await call(fn(OV, "assertAssignedWork"), svc(), v(ISA), { kind: "contact", id: C_A1 }), cB: await call(fn(OV, "assertAssignedWork"), svc(), v(ISA), { kind: "contact", id: C_B1 }),
+      deal: await call(fn(OV, "assertAssignedWork"), svc(), v(ISA), { kind: "deal", id: DA1 }),
+      liveShape: await call(fn(OV, "resolveAssignedWork"), live, v(ISA)), liveList: await listOf(ISA, live),
+    }
+    check("CANARY 11 DENIED — the ISA is refused another contact, tenant B's contact that names them, and any deal (no ISA deal assignment exists); on the LIVE schema today (no isa_user_id column — m1350 owner-held) the ISA is REFUSED in words that say why, never shown a tenant-wide or silently empty list",
+      neg.c1?.ok === false && neg.cB?.ok === false && neg.deal?.ok === false && neg.liveShape?.ok === false && /not recorded yet/.test(String(neg.liveShape.error)) && neg.liveList?.ok === false, neg)
+  }
+
+  // CANARIES 12 & 13 — the agent keyed on users.id edits their OWN contact; another agent cannot; the id classes never mix (OC-6).
+  {
+    const own = fn(OV, "assertAgentOwnsContact")
+    const o = async (s: Seat, cid: string, db: unknown = svc()) => call(own, db, { userId: s.userId, brokerageId: s.brokerageId }, cid)
+    const pos = { a1: await o(AG1S, C_A1), a2: await o(AG2S, C_A2), a3: await o(AG3S, C_A3), b1: await o(AGB, C_B1) }
+    check("CANARY 12 POSITIVE — each agent (their users.id, crossed through agents.user_id) owns their OWN contact, in both tenants, and the answer names their agents id",
+      pos.a1?.ok === true && pos.a1.agentId === AGA1 && pos.a2?.ok === true && pos.a3?.ok === true && pos.b1?.ok === true && pos.b1.agentId === AGB1, pos)
+    // A same-string cross-class collision: an agents row whose id EQUALS agent 2's users.id, belonging to agent 3, owning C_COLL.
+    const coll = world((s) => { s.agents.push({ id: U_AGA2, user_id: U_AGA3, brokerage_id: BA, team_id: null, location_id: LA1, is_active: true }); s.contacts.push({ id: C_COLL, brokerage_id: BA, agent_id: U_AGA2, tc_user_id: null, isa_user_id: null }) })
+    const c = { a2: await o(AG2S, C_COLL, coll), a3: await o(AG3S, C_COLL, coll) }
+    check("CANARY 12 (id classes) — a contact whose agents.id is the SAME STRING as agent 2's users.id is agent 3's (the agents row's person), never agent 2's: the users.id is never compared to an agents.id",
+      c.a2?.ok === false && c.a3?.ok === true && c.a3.agentId === U_AGA2, c)
+    const naive = (cid: string, uid: string) => rowsOf(coll, "contacts").find((r) => r.id === cid)?.agent_id === uid
+    check("POSITIVE CONTROL — a naive users.id = agent_id comparison WOULD admit agent 2 to that contact (the defect the canary hunts)", naive(C_COLL, U_AGA2) === true)
+    const neg = { a2_c1: await o(AG2S, C_A1), a1_c2: await o(AG1S, C_A2), b_c1: await o(AGB, C_A1), forged: await o({ ...AGB, brokerageId: BA }, C_A1), lead: await o(LEAD1, C_A2), blind: await withRefused("agents", () => o(AG1S, C_A1)) }
+    check("CANARY 13 DENIED — another agent cannot act on the contact (both directions), tenant B's agent cannot (not found in their brokerage; naming tenant A does not admit them), the owner-check is not a lead's or admin's door, and a refused agents read refuses (unreadable)",
+      Object.values(neg).every((x: any) => x?.ok === false) && /not your contact/.test(String(neg.a2_c1.error)) && neg.blind.unreadable === true, neg)
+  }
+
+  // CANARY 58 — the authorized owner has tenant-wide Command Center oversight; the office broker is restricted.
+  {
+    const egress = fn(EG, "resolveEgressScopeForViewer")
+    const e = async (s: Seat) => call(egress, svc(), { userType: s.userType, userId: s.userId, brokerageId: s.brokerageId })
+    const pos = { grant: await e(OWN), record: await e(OWNR), bOwner: await e(OWNB) }
+    check("CANARY 58 POSITIVE — the Command Center scope (lib/kernel/egress-scope.ts resolveEgressScopeForViewer) of the owner with the grant, the owner of RECORD (no grant yet) and tenant B's owner is the whole brokerage, every location",
+      Object.values(pos).every((x: any) => x?.scope?.kind === "brokerage" && x.scope.seesAllLocations === true && x.refusal === null), pos)
+    const neg = { brk1: await e(BRK1), brk2: await e(BRK2), claim: await e(OWN_NG), recInB: await e({ ...OWNR, brokerageId: BB }) }
+    check("CANARY 58 DENIED — the office brokers' Command Center is THEIR office only (office 1 / office 2, never all locations); an owner CLAIM is narrowed to own work; tenant A's owner of record gets nothing of tenant B",
+      neg.brk1?.scope?.kind === "location" && neg.brk1.scope.seesAllLocations === false && sameSet(neg.brk1.scope.locationIds ?? [neg.brk1.scope.locationId], [LA1]) && neg.brk2?.scope?.kind === "location" && sameSet(neg.brk2.scope.locationIds ?? [neg.brk2.scope.locationId], [LA2])
+      && neg.claim?.scope?.kind === "agent" && neg.recInB?.scope?.kind === "agent" && neg.recInB.refusal !== null, neg)
+  }
+
+  // ═══ §6 — THE ASSIGNMENT DOOR (integrator, CLAUDE.md §1 rule 2: contacts.tc_user_id had five readers and no writer) ═════════
+  // Driven through the REAL "use server" export with the SESSION seam (lib/identity/get-agent-context), each write in its OWN
+  // database (the read world above stays write-free). At base the export does not exist: every check below is red there.
+  section("§6 · contactHelperAssignmentAction — the ONE writer of contacts.tc_user_id / isa_user_id (app/actions/contact-reassignment.ts)")
+  {
+    const CR = await load("app/actions/contact-reassignment.ts")
+    const door = fn(CR, "contactHelperAssignmentAction"), assigned = fn(OV, "resolveAssignedWork")
+    check("§6 the door is an export of the EXISTING contact-assignment action file (no new module)", !!door && !CR.__err, CR.__err ?? Object.keys(CR ?? {}))
+    const U_TCB = id("b", 9)
+    const fresh = (opts: Record<string, unknown> = {}) => world((s) => { s.users.push({ id: U_TCB, brokerage_id: BB, user_type: "tc", location_id: null, team_id: null, platform_role: null }) }, opts)
+    const agentsIdOf: Record<string, string> = { [U_AGA1]: AGA1, [U_AGA2]: AGA2, [U_AGA3]: AGA3, [U_LEADA1]: AGA_L1, [U_LEADA2]: AGA_L2, [U_BRKA1]: AGA_BRK1, [U_AGB1]: AGB1 }
+    const as = (s: Seat, extra: Record<string, unknown> = {}) => { G.__A0.session = { userId: s.userId, agentId: agentsIdOf[s.userId] ?? null, brokerageId: s.brokerageId, teamId: null, userType: s.userType, role: s.userType, isAuthenticated: true, ...extra } }
+    const run = async (w: MemClient, s: Seat | null, input: unknown, extra: Record<string, unknown> = {}): Promise<any> =>
+      withWorld(w, async () => { if (s) as(s, extra); else G.__A0.session = null; try { return await call(door, input) } finally { G.__A0.session = null } })
+    const contactRow = (w: MemClient, cid: string) => rowsOf(w, "contacts").find((r) => r.id === cid) ?? {}
+    const ledger = (w: MemClient, status?: string) => rowsOf(w, "agent_action_ledger").filter((r) => String(r.action).startsWith("contact.assignment.") && (!status || r.status === status))
+    const assignedTo = async (w: MemClient, s: Seat) => { const r = await call(assigned, w, v(s)); return r?.ok ? (r.scope.contactIds as string[]) : [`refused: ${r?.error ?? "absent"}`] }
+    const setTc = (cid: string, to: string | null) => ({ contactId: cid, set: { seat: "tc", assigneeUserId: to } })
+    const setIsa = (cid: string, to: string | null) => ({ contactId: cid, set: { seat: "isa", assigneeUserId: to } })
+
+    // P1 — the round trip: the contact's OWN agent assigns a coordinator → the coordinator's assignments include it → clear → not.
+    {
+      const w = fresh()
+      const before = await assignedTo(w, TC)
+      const a = await run(w, AG3S, setTc(C_A3, U_TCA))
+      const during = await assignedTo(w, TC)
+      const ledA = ledger(w, "executed").map((r) => ({ action: r.action, actor: r.actor_user_id, subject: r.subject_id, detail: r.detail, why: r.reason_detail }))
+      const cl = await run(w, AG3S, setTc(C_A3, null))
+      const after = await assignedTo(w, TC)
+      check("§6 P1 ROUND TRIP — agent 3 (their users.id owns the contact) assigns coordinator U_TCA to C_A3 → resolveAssignedWork(coordinator) now includes C_A3; clearing it → it does not; the row says so at each step",
+        a?.ok === true && a.changed === true && !before.includes(C_A3) && during.includes(C_A3) && during.includes(C_A1) && cl?.ok === true && !after.includes(C_A3) && after.includes(C_A1) && contactRow(w, C_A3).tc_user_id === null,
+        { a, before, during, cl, after })
+      check("§6 P1 EVIDENCE — each change is ONE executed action-ledger row: who (the agent's users.id), the contact, from → to, and which rule admitted them",
+        ledA.length === 1 && ledA[0].action === "contact.assignment.coordinator" && ledA[0].actor === U_AGA3 && ledA[0].subject === C_A3 && (ledA[0].detail as any)?.to === U_TCA && (ledA[0].detail as any)?.from === null
+        && /contact's own agent/.test(String((ledA[0].detail as any)?.admitted_by)) && ledger(w, "executed").length === 2, ledA)
+      const again = await run(w, AG3S, setTc(C_A3, null))
+      check("§6 P1 an assignment that already says so writes nothing and says so (changed: false, no second ledger row)", again?.ok === true && again.changed === false && ledger(w).length === 2, again)
+    }
+    // P2 — the admin tiers in reach: the owner (tenant-wide), the office-1 broker for an office-1 agent's contact, the team-1 lead for a team-1 agent's.
+    {
+      const w = fresh()
+      const own = await run(w, OWN, setTc(C_A2, U_TCA)), brk = await run(w, BRK1, setTc(C_A3, U_TCA)), lead = await run(w, LEAD1, setTc(C_A1, U_TCA2))
+      check("§6 P2 ADMIN TIERS — the owner with the leadership grant (C_A2, office 2), the office-1 broker (agent 3's C_A3, office 1) and the team-1 lead (agent 1's C_A1, team 1) each assign a coordinator",
+        own?.ok === true && brk?.ok === true && lead?.ok === true && contactRow(w, C_A2).tc_user_id === U_TCA && contactRow(w, C_A3).tc_user_id === U_TCA && contactRow(w, C_A1).tc_user_id === U_TCA2 && ledger(w, "executed").length === 3, { own, brk, lead })
+      const read = await run(w, AG3S, { contactId: C_A3 })
+      check("§6 P2 READ — the same gate answers the current helpers and the choices: the tenant's coordinators only (users.id), and — with the ISA column recorded — its ISA seats",
+        read?.ok === true && read.coordinatorUserId === U_TCA && sameSet(read.coordinators.map((c: any) => c.userId), [U_TCA, U_TCA2]) && read.isaRecorded === true && sameSet(read.isas.map((c: any) => c.userId), [U_ISAA]), read)
+    }
+    // P3 — the human ISA, once OWNER SQL m1350 is applied (this world carries contacts.isa_user_id).
+    {
+      const w = fresh()
+      const a = await run(w, AG3S, setIsa(C_A3, U_ISAA))
+      const during = await assignedTo(w, ISA)
+      const cl = await run(w, AG3S, setIsa(C_A3, null))
+      const after = await assignedTo(w, ISA)
+      check("§6 P3 ISA ROUND TRIP (m1350 applied) — agent 3 assigns the human ISA to C_A3 → resolveAssignedWork(ISA) includes it beside C_A2; clear → only C_A2",
+        a?.ok === true && sameSet(during, [C_A2, C_A3]) && cl?.ok === true && sameSet(after, [C_A2]) && ledger(w, "executed").filter((r) => r.action === "contact.assignment.isa").length === 2, { a, during, cl, after })
+    }
+    // DENIED — each refused in words; the contact row unchanged; no executed ledger row.
+    {
+      const w = fresh()
+      const before = JSON.stringify(rowsOf(w, "contacts"))
+      const d = {
+        nobody: await run(w, null, setTc(C_A3, U_TCA)),
+        otherTenantsContact: await run(w, AG3S, setTc(C_B1, U_TCA)),
+        tenantBSeatNamesA: await run(w, AGB, setTc(C_A3, U_TCB)),
+        anotherAgentsContact: await run(w, AG2S, setTc(C_A3, U_TCA)),
+        anotherAgentsRead: await run(w, AG2S, { contactId: C_A3 }),
+        assigneeOtherBrokerage: await run(w, AG3S, setTc(C_A3, U_TCB)),
+        assigneeNotCoordinator: await run(w, AG3S, setTc(C_A3, U_AGA1)),
+        coordinatorAsIsa: await run(w, AG3S, setIsa(C_A3, U_TCA)),
+        agentsIdNotUsersId: await run(w, AG3S, setTc(C_A3, AGA1)),
+        coordinatorSelf: await run(w, TC, setTc(C_A3, U_TCA)),
+        isaSelf: await run(w, ISA, setIsa(C_A3, U_ISAA)),
+        compliance: await run(w, CO, setTc(C_A3, U_TCA)),
+        office2Broker: await run(w, BRK2, setTc(C_A3, U_TCA)),
+        team2Lead: await run(w, LEAD2, setTc(C_A1, U_TCA)),
+        readOnlyImpersonation: await run(w, OWN, setTc(C_A3, U_TCA), { isImpersonating: true, impersonationMode: "read_only" }),
+      }
+      const words: Record<string, RegExp> = {
+        nobody: /Not authenticated/, otherTenantsContact: /not found in your brokerage/, tenantBSeatNamesA: /not found in your brokerage/,
+        anotherAgentsContact: /agent or a brokerage admin/, anotherAgentsRead: /agent or a brokerage admin/, assigneeOtherBrokerage: /not a seat in your brokerage/,
+        assigneeNotCoordinator: /not a transaction coordinator/, coordinatorAsIsa: /not an inside sales \(ISA\) seat/, agentsIdNotUsersId: /not a seat in your brokerage/,
+        coordinatorSelf: /coordinator or ISA works the contacts assigned to them/, isaSelf: /coordinator or ISA works the contacts assigned to them/,
+        compliance: /compliance officer reads every contact but assigns no one/, office2Broker: /office outside your assignment/, team2Lead: /another team/,
+        readOnlyImpersonation: /read-only impersonation changes nothing/,
+      }
+      const wrong = Object.entries(d).filter(([k, r]) => !(r?.ok === false && words[k].test(String(r.error)))).map(([k, r]) => ({ k, r }))
+      check("§6 D1–D5 DENIED — no session; another tenant's contact (both directions); another agent's contact (write and read); an assignee from another brokerage, not a coordinator / not an ISA, or an agents.id; a coordinator or ISA assigning (themselves included); the compliance officer; an office broker / team lead outside reach; a read-only impersonation — each refused in its own words",
+        wrong.length === 0, wrong)
+      check("§6 D1–D5 …and NOTHING was written: every contact row unchanged, no executed ledger row", JSON.stringify(rowsOf(w, "contacts")) === before && ledger(w, "executed").length === 0, ledger(w))
+    }
+    // D6 — a zero-row update is a refusal nobody would otherwise be told about.
+    {
+      const w = fresh()
+      G.__A0.zeroRowUpdate = true
+      let z: any
+      try { z = await run(w, AG3S, setTc(C_A3, U_TCA)) } finally { G.__A0.zeroRowUpdate = false }
+      check("§6 D6 ZERO-ROW UPDATE — the update resolves { data: [], error: null } (byte-identical to success): the door COUNTS it, refuses in words, and the ledger row is settled failed, never executed",
+        z?.ok === false && /nothing was changed/.test(String(z.error)) && contactRow(w, C_A3).tc_user_id === null && ledger(w, "executed").length === 0 && ledger(w, "failed").length === 1, { z, ledger: ledger(w) })
+    }
+    // D7 — the LIVE schema today: no contacts.isa_user_id (OWNER SQL m1350 owner-held). Reads 42703, the write PGRST204.
+    {
+      const w = fresh({ missingColumns: { contacts: ["isa_user_id"] } })
+      G.__A0.isaWriteAbsent = true; G.__A0.pgrst204Writes = 0
+      let isa: any, read: any, tc: any, ledIsa: Row[] = []
+      try {
+        isa = await run(w, AG3S, setIsa(C_A3, U_ISAA))
+        ledIsa = ledger(w).map((r) => ({ action: r.action, status: r.status, outcome: r.outcome, error: r.error }))
+        read = await run(w, AG3S, { contactId: C_A3 })
+        tc = await run(w, AG3S, setTc(C_A3, U_TCA))
+      } finally { G.__A0.isaWriteAbsent = false }
+      check("§6 D7 ISA BEFORE m1350 — the write naming contacts.isa_user_id is refused ENTIRELY by PostgREST (PGRST204, simulated): the door reads it and answers in words, never success; the ledger row is settled failed",
+        isa?.ok === false && /ISA assignment is not recorded yet in this workspace — owner action pending/.test(String(isa.error)) && G.__A0.pgrst204Writes === 1
+        && ledIsa.length === 1 && ledIsa[0].action === "contact.assignment.isa" && ledIsa[0].status === "failed" && ledIsa[0].outcome === "isa_column_not_recorded",
+        { writes: G.__A0.pgrst204Writes, ledIsa, isa: isa?.error })
+      check("§6 D7 ISA PROBE — the read's ONE isolated probe (42703) reports isaRecorded: false and offers NO ISA choice (no inert control), while the coordinator choice works today",
+        read?.ok === true && read.isaRecorded === false && read.isas.length === 0 && read.isaUserId === null && sameSet(read.coordinators.map((c: any) => c.userId), [U_TCA, U_TCA2]) && tc?.ok === true && contactRow(w, C_A3).tc_user_id === U_TCA, { read, tc })
+    }
+    // SOURCE — the tenant is the SESSION's, every read pinned; the seat spelling is the ONE resolver's.
+    {
+      const src = stripComments(raw("app/actions/contact-reassignment.ts"))
+      const i = src.search(/export\s+async\s+function\s+contactHelperAssignmentAction\b/)
+      const body = i < 0 ? "" : src.slice(i, (() => { const j = src.indexOf("\nexport ", i + 10); return j < 0 ? undefined : j })())
+      const chains = (s: string) => { const lines = s.split("\n"); const out: string[] = []; lines.forEach((l, k) => { if (!/\.from\(/.test(l)) return; let c = l; for (let n = k + 1; n < lines.length && /^\s*\./.test(lines[n]); n++) c += lines[n]; out.push(c) }); return out }
+      const unpinned = (s: string) => chains(s).filter((c) => !/\.eq\(\s*"brokerage_id"\s*,\s*B\s*\)/.test(c))
+      const signature = body.slice(0, body.indexOf("): Promise<"))
+      check(`§6 SOURCE — every .from( in the door is pinned to the SESSION tenant B = ctx.brokerageId (${chains(body).length} judged of ${(body.match(/\.from\(/g) ?? []).length}); the input carries no tenant; the seat spelling is assignedSeatOf (no restated role list)`,
+        chains(body).length > 0 && chains(body).length === (body.match(/\.from\(/g) ?? []).length && unpinned(body).length === 0 && /const B = ctx\.brokerageId/.test(body) && !/brokerage/i.test(signature) && /assignedSeatOf\(/.test(body) && !/\[\s*"tc"\s*,/.test(body),
+        { unpinned: unpinned(body), signature })
+      check("§6 POSITIVE CONTROL — the pin finder recognises an unpinned multi-line chain", unpinned(`const { data } = await svc\n  .from("users")\n  .select("id")\n  .eq("id", to)`).length === 1)
+    }
   }
 
   // ═══ §4 — nothing written; the source rules ══════════════════════════════════════════════════════════════════════════════

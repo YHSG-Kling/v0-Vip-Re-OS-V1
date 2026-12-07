@@ -287,6 +287,43 @@ export async function markProspectDemoConfirmed(svc: any, input: { prospectId: s
   })
 }
 
+/**
+ * WAVE 159 (lane 159E2 resume — OC-21): THE PLATFORM'S OWN EMAIL OPT-OUT → details.email_opt_out { at, how } on the prospect
+ * row for that address (email is the row's unique key). Written by the platform's signed unsubscribe link (app/api/unsubscribe,
+ * kind 'p'); read by the follow-up ladder's queries (lib/platform/prospect-followup.ts) and by the dispatcher before any platform
+ * marketing email (readProspectEmailOptOut below). It is the PLATFORM's opt-out: it never writes a tenant's list, nor the
+ * cross-tenant platform_suppression_list (which would stop every brokerage from reaching the person — not what they asked).
+ * Idempotent: an existing stamp is kept (the first opt-out's time stands). Returns how many rows now carry it (0 = no platform
+ * record for that address — nothing the platform mails); null = the write was refused.
+ */
+export async function markProspectEmailOptOut(svc: any, input: { email: string; how: string }): Promise<number | null> {
+  const email = normalizeProspectEmail(input.email)
+  if (!email) return 0
+  const { data, error } = await svc.from("platform_prospects").select("id, details").eq("email", email).maybeSingle()
+  if (error) { console.error("[prospect-capture] opt-out read refused:", error.message); return null }
+  const row = data as { id: string; details: Record<string, unknown> | null } | null
+  if (!row) return 0
+  if (row.details?.email_opt_out) return 1
+  const ok = await stampProspect(svc, row.id, { details: { ...(row.details ?? {}), email_opt_out: { at: new Date().toISOString(), how: input.how.slice(0, 120) } } })
+  if (!ok) return null
+  // WAVE 159 (159I merge — moved here from lane 159I's deleted second writer): a NEW opt-out leaves the platform's evidence row. Its
+  // actor is a SYSTEM actor: superadmin_audit_log's live CHECK (superadmin_audit_log_system_actor_named) admits a row with no
+  // actor_user_id only when actor_email starts with 'system:' — a "public:…" actor was refused live, and the opt-out went
+  // unevidenced. The stamp above is the opt-out; a lost evidence row is said by recordPlatformEvidence, never undoes it.
+  const { recordPlatformEvidence } = await import("@/lib/platform/platform-evidence")
+  await recordPlatformEvidence({ actorUserId: null, actorEmail: "system:platform_unsubscribe", action: "platform_marketing.opt_out", targetType: "platform_prospect", targetId: row.id, details: { how: input.how.slice(0, 120) } }, { client: svc })
+  return 1
+}
+
+/** Has this address opted out of the platform's email? true / false, or null when the record could not be read (callers fail closed). */
+export async function readProspectEmailOptOut(svc: any, emailRaw: string | null | undefined): Promise<boolean | null> {
+  const email = normalizeProspectEmail(emailRaw)
+  if (!email) return false
+  const { data, error } = await svc.from("platform_prospects").select("id, details").eq("email", email).maybeSingle()
+  if (error) { console.error("[prospect-capture] opt-out read refused:", error.message); return null }
+  return !!(data as { details?: Record<string, unknown> | null } | null)?.details?.email_opt_out
+}
+
 /** A signup link went out → details.signup_link (channel + url + when). */
 export async function markProspectSignupLinkSent(svc: any, input: { prospectId: string; channel: "sms" | "email"; url: string }): Promise<boolean> {
   const row = await readProspectForStamp(svc, input.prospectId)

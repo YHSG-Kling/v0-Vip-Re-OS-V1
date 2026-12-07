@@ -39,6 +39,7 @@
 import { createHash } from "node:crypto"
 import { resolveTenantAdmin, resolveBrokerageFinanceAdmin } from "@/lib/auth/resolve-user-role"
 import { resolveViewerHierarchy } from "@/lib/kernel/resolve-user-office"
+import { PLATFORM_CONTROLLER_NAME, controllerStatementKey } from "@/lib/kernel/compliance/consent-component"
 
 type Client = any // eslint-disable-line @typescript-eslint/no-explicit-any -- the authed or service supabase client the caller holds
 
@@ -464,4 +465,323 @@ export async function activateSubscriptionTemplate(svc: Client, input: { templat
     }
   }
   return { ok: true, retired: (retiredRows ?? []).length, reacceptanceNotified: notified, notifyErrors }
+}
+
+// ═══ THE PLATFORM LEGAL DOCUMENT SET AT SIGN-UP (wave 159, lane 159L resumed — gate G159-14, release gate G159-R3) ══════════
+// Owner: "the legal software privacy, terms pages and subscription legal documents need to be created for users of the
+// platform that need to be signed and [they must be] aware of when signing up." The documents are drafts for licensed counsel;
+// their public text reaches the product through ONE generated module (lib/legal/platform-legal-texts.generated.ts, written by
+// scripts/generate-platform-legal-texts.ts). This section holds the rules, and nothing else holds them:
+//
+//   · BINDING — a version binds only when an APPROVED and ACTIVE platform_contract_templates row records this document's exact
+//     version label and text fingerprint, names its approver, and the text carries no draft banner (legalDocumentBinding). A
+//     document whose approval record type does not exist yet can never bind (owner SQL packet m1353, NOT APPLIED). A refused
+//     approvals read is "not binding" — never a pass.
+//   · PRODUCTION — where binding is required (legalBindingRequired), a self-serve account is never created on an unapproved
+//     version (decideSubscriberLegalGate). Elsewhere (preview, local, scripts) the same flow runs on the drafts, every receipt
+//     labeled not binding, so the mechanism can be seen working before counsel signs.
+//   · CLICKWRAP — four separate required boxes (terms, subscription with its renewal sentence, privacy acknowledgment, data
+//     processing addendum), none checked in advance, each beside accessible links to the exact versions; marketing email is a
+//     separate optional choice that is never one of them (planSignupClickwrap, clickwrapRefusal).
+//   · RECEIPT — one platform_tos_acceptances row per document (the EXISTING acceptance store: `tos_version` carries
+//     "<document key>@<version label>#<fingerprint prefix>", `content_sha256` the fingerprint, plus time, network address and
+//     browser), and one
+//     platform evidence row naming every document, the boxes, the offer sentence and the binding state. After the account
+//     exists the receipts are linked to the user and the tenant by a second evidence row. No second acceptance store.
+//   · RE-PROMPT — a changed version label or fingerprint of a document the person acknowledged asks them again
+//     (documentsNeedingAcknowledgment), through the existing re-acceptance banner.
+//   · A PERSON, NEVER AN AI — only a person's own submission on the sign-up page or the banner is accepted (clickwrapRefusal). No
+//     AI tool can reach these actions (scripts/wave159-l-guard.ts holds that census).
+
+/** The sign-up boxes, in the order they are shown. Marketing is deliberately NOT one of them. */
+export const SIGNUP_ACKNOWLEDGMENT_GROUPS = ["terms", "subscription", "privacy", "dpa"] as const
+export type SignupAcknowledgmentGroup = (typeof SIGNUP_ACKNOWLEDGMENT_GROUPS)[number]
+/** The ONE value a person's own sign-up or banner submission carries. Anything else (a tool, a job, a model) is refused. */
+export const PERSON_CLICKWRAP_SUBMISSION = "person_browser_clickwrap"
+/** The template types whose approved + active row can make a document version binding today (m481 / m1185 CHECK values). */
+const LEGAL_APPROVAL_CONTRACT_TYPES = ["subscription_agreement", "privacy_notice"] as const
+type LegalApprovalContractType = (typeof LEGAL_APPROVAL_CONTRACT_TYPES)[number]
+
+interface PlatformLegalDocumentRole {
+  key: string
+  /** The sign-up box the document is acknowledged in; null = published on the legal page only, never signed at sign-up. */
+  group: SignupAcknowledgmentGroup | null
+  /** The template type that can approve it; null = no approval record type exists yet, so it cannot bind (m1353 NOT APPLIED). */
+  approvalContractType: LegalApprovalContractType | null
+  /** The person's OWN acknowledgment (re-prompted to each signed-in user); false = the organization's, re-signed on Billing. */
+  personal: boolean
+}
+const PLATFORM_LEGAL_DOCUMENT_ROLES: readonly PlatformLegalDocumentRole[] = [
+  { key: "platform_terms", group: "terms", approvalContractType: null, personal: true },
+  { key: "subscription_agreement", group: "subscription", approvalContractType: "subscription_agreement", personal: false },
+  { key: "platform_privacy_notice", group: "privacy", approvalContractType: "privacy_notice", personal: true },
+  { key: "consumer_privacy_notice", group: null, approvalContractType: null, personal: false },
+  { key: "cookie_notice", group: "privacy", approvalContractType: null, personal: true },
+  { key: "data_processing_addendum", group: "dpa", approvalContractType: null, personal: false },
+  { key: "ai_voice_likeness_rules", group: "terms", approvalContractType: null, personal: true },
+  { key: "acceptable_use_policy", group: "terms", approvalContractType: null, personal: true },
+  { key: "calling_texting_consent_terms", group: "terms", approvalContractType: null, personal: true },
+  { key: "fair_housing_statement", group: "terms", approvalContractType: null, personal: true },
+  { key: "estimate_disclaimers", group: null, approvalContractType: null, personal: false },
+  { key: "electronic_records_consent", group: "terms", approvalContractType: null, personal: true },
+]
+
+export interface PlatformLegalTextFacts { key: string; title: string; versionLabel: string; documentId: string; sha256: string; text: string }
+export interface PlatformLegalDocument extends PlatformLegalTextFacts, PlatformLegalDocumentRole {}
+
+/** PURE: join the generated texts with their roles. Fails closed when a text is missing, unknown, or its fingerprint does not
+ *  match its own words (a hand-edited module): the page then shows nothing as a contract and sign-up refuses. */
+export function platformLegalDocuments(texts: readonly PlatformLegalTextFacts[]): { ok: true; documents: PlatformLegalDocument[] } | { ok: false; error: string } {
+  const problems: string[] = []
+  const documents: PlatformLegalDocument[] = []
+  for (const role of PLATFORM_LEGAL_DOCUMENT_ROLES) {
+    const t = texts.find((x) => x.key === role.key)
+    if (!t) { problems.push(`${role.key}: no text`); continue }
+    if (agreementContentHash(t.text) !== t.sha256) { problems.push(`${role.key}: the recorded fingerprint does not match the text`); continue }
+    documents.push({ ...t, ...role })
+  }
+  for (const t of texts) if (!PLATFORM_LEGAL_DOCUMENT_ROLES.some((r) => r.key === t.key)) problems.push(`${t.key}: not a known document`)
+  return problems.length ? { ok: false, error: `The legal documents could not be verified (${problems.join("; ")}).` } : { ok: true, documents }
+}
+
+/** The receipt's version key in platform_tos_acceptances.tos_version — the document key, its exact version label and the first
+ *  twelve characters of its text fingerprint ("platform_terms@v2026-12-07-draft#c1f39669d0e4"). The fingerprint is IN the key so a
+ *  text changed under an unchanged label is a new receipt the person is asked for — never an old receipt that can neither match
+ *  nor be rewritten (a receipt is insert-only). The full fingerprint is stored beside it in content_sha256. */
+export function legalReceiptVersionKey(doc: Pick<PlatformLegalDocument, "key" | "versionLabel" | "sha256">): string {
+  return `${doc.key}@${doc.versionLabel}#${doc.sha256.slice(0, 12)}`
+}
+
+/** PURE: read a receipt key back ("<key>@<version>#<fingerprint prefix>"); null for an older terms row ("2026-07-01"). */
+export function parseLegalReceiptVersionKey(tosVersion: string): { key: string; versionLabel: string; sha256Prefix: string } | null {
+  const m = /^([a-z][a-z0-9_]*)@([^#@]+)#([0-9a-f]{12})$/.exec(tosVersion)
+  return m ? { key: m[1], versionLabel: m[2], sha256Prefix: m[3] } : null
+}
+
+/** The public page that renders this exact version. */
+export function legalDocumentHref(doc: Pick<PlatformLegalDocument, "key" | "versionLabel">): string {
+  return `/legal?document=${encodeURIComponent(doc.key)}&version=${encodeURIComponent(doc.versionLabel)}#document`
+}
+
+export interface LegalApprovalRow {
+  contract_type?: string | null
+  version_label?: string | null
+  content_sha256?: string | null
+  approval_status?: string | null
+  is_active?: boolean | null
+  approved_by?: string | null
+}
+
+/** PURE — THE BINDING RULE. Binding only when this exact version and text is recorded APPROVED and ACTIVE with its approver,
+ *  under the document's own approval type, and the text carries no draft banner. Every other case says why, in plain English. */
+export function legalDocumentBinding(doc: Pick<PlatformLegalDocument, "versionLabel" | "sha256" | "text" | "approvalContractType">, approvals: readonly LegalApprovalRow[]): { binding: boolean; reason: string } {
+  if (isDraftMarked(doc.text)) return { binding: false, reason: "This version carries the draft banner: it is a draft for licensed counsel and does not bind anyone." }
+  if (doc.approvalContractType === null) return { binding: false, reason: "No approval of this document can be recorded yet (the owner's database change for it has not been applied)." }
+  const exact = approvals.some((r) => r.contract_type === doc.approvalContractType && r.version_label === doc.versionLabel && r.content_sha256 === doc.sha256
+    && r.approval_status === "approved" && r.is_active === true && typeof r.approved_by === "string" && r.approved_by.length > 0)
+  return exact
+    ? { binding: true, reason: "Approved and active: this exact version and text." }
+    : { binding: false, reason: "No approval of this exact version and text is recorded as active." }
+}
+
+/** Is a binding (counsel-approved) version REQUIRED here? Production is: VERCEL_ENV=production, or no VERCEL_ENV and a production
+ *  NODE_ENV (a self-hosted production start). Preview, development, local runs and scripts are not — they run on the drafts. */
+export function legalBindingRequired(env: Record<string, string | undefined> = process.env): boolean {
+  if (env.VERCEL_ENV) return env.VERCEL_ENV === "production"
+  return env.NODE_ENV === "production"
+}
+
+export interface LegalDocumentStatus extends PlatformLegalDocument { binding: boolean; bindingReason: string }
+export type LegalDocumentState =
+  | { ok: true; bindingRequired: boolean; documents: LegalDocumentStatus[]; approvalsReadable: boolean }
+  | { ok: false; bindingRequired: boolean; error: string }
+
+/** PURE: each document with its binding state. */
+export function legalDocumentState(documents: readonly PlatformLegalDocument[], approvals: readonly LegalApprovalRow[], bindingRequired: boolean, approvalsReadable = true): LegalDocumentState {
+  return {
+    ok: true, bindingRequired, approvalsReadable,
+    documents: documents.map((d) => { const b = approvalsReadable ? legalDocumentBinding(d, approvals) : { binding: false, reason: "The approval records could not be read, so this version is treated as not binding." }; return { ...d, binding: b.binding, bindingReason: b.reason } }),
+  }
+}
+
+/** Load the generated texts, verify them, and read the approvals (the service client the caller holds). A refused approvals read
+ *  leaves every document not binding — the safe direction — and says so, so the production gate refuses. */
+export async function loadLegalDocumentState(svc: Client, env: Record<string, string | undefined> = process.env): Promise<LegalDocumentState> {
+  const bindingRequired = legalBindingRequired(env)
+  const { PLATFORM_LEGAL_TEXTS } = await import("@/lib/legal/platform-legal-texts.generated")
+  const docs = platformLegalDocuments(PLATFORM_LEGAL_TEXTS)
+  if (!docs.ok) return { ok: false, bindingRequired, error: docs.error }
+  let approvals: LegalApprovalRow[] = []
+  let readable = true
+  try {
+    const { data, error } = await svc.from("platform_contract_templates")
+      .select("contract_type, version_label, content_sha256, approval_status, is_active, approved_by")
+      .in("contract_type", [...LEGAL_APPROVAL_CONTRACT_TYPES]).eq("is_active", true)
+    if (error) readable = false
+    else approvals = (data ?? []) as LegalApprovalRow[]
+  } catch { readable = false }
+  return legalDocumentState(docs.documents, approvals, bindingRequired, readable)
+}
+
+type LegalStateOk = Extract<LegalDocumentState, { ok: true }>
+
+/** A business plan always signs the data processing addendum: every self-serve plan is a business's plan (unknown → required). */
+const BUSINESS_TIERS = ["solo_agent", "team", "brokerage", "multi_location"] as const
+export function dataProcessingAddendumRequired(tier: string | null | undefined): boolean {
+  return tier == null || (BUSINESS_TIERS as readonly string[]).includes(tier)
+}
+
+const GROUP_LABEL: Record<SignupAcknowledgmentGroup, string> = {
+  terms: "I have read and agree to the Platform Terms of Service, including the Acceptable Use Policy, the AI, Voice-Clone and Likeness Rules, the Calling and Texting Consent Terms, the Fair Housing Statement and the Electronic Records and Signature Consent.",
+  subscription: "I agree to the Subscription Agreement and Automatic Renewal Terms.",
+  privacy: "I have read the Platform Privacy Notice and the Cookie Notice.",
+  dpa: "On behalf of my business, I agree to the Data Processing Addendum for the client and lead information we keep in the Service.",
+}
+const GROUP_SHORT: Record<SignupAcknowledgmentGroup, string> = {
+  terms: "Terms of Service", subscription: "Subscription and automatic renewal", privacy: "Privacy and cookie notices", dpa: "Data Processing Addendum",
+}
+/** Shown beside every link while a version is a draft. */
+export const LEGAL_DRAFT_STATUS_LABEL = "Draft — not yet approved by licensed counsel, so it does not bind anyone"
+
+export interface ClickwrapDocumentLink { key: string; title: string; versionLabel: string; documentId: string; sha256: string; href: string; binding: boolean; statusLabel: string }
+export interface ClickwrapGroup { group: SignupAcknowledgmentGroup; shortName: string; label: string; documents: ClickwrapDocumentLink[] }
+export interface SignupClickwrapPlan {
+  groups: ClickwrapGroup[]
+  bindingRequired: boolean
+  /** Every required document is binding (counsel-approved). False everywhere until counsel signs. */
+  allBinding: boolean
+  /** The plain-English notice above the boxes while anything is a draft; null once all bind. */
+  heldNotice: string | null
+}
+
+/** PURE: the sign-up boxes for the documents as they stand. In production an unapproved document is not offered at all (its group
+ *  is empty and the plan reports allBinding false — the sign-up action then refuses to create an account). */
+export function planSignupClickwrap(state: LegalStateOk): SignupClickwrapPlan {
+  const offered = state.documents.filter((d) => d.group !== null && (!state.bindingRequired || d.binding))
+  const groups: ClickwrapGroup[] = SIGNUP_ACKNOWLEDGMENT_GROUPS.map((g) => ({
+    group: g, shortName: GROUP_SHORT[g], label: GROUP_LABEL[g],
+    documents: offered.filter((d) => d.group === g).map((d) => ({ key: d.key, title: d.title, versionLabel: d.versionLabel, documentId: d.documentId, sha256: d.sha256, href: legalDocumentHref(d), binding: d.binding, statusLabel: d.binding ? "Approved version" : LEGAL_DRAFT_STATUS_LABEL })),
+  }))
+  const required = state.documents.filter((d) => d.group !== null)
+  const allBinding = state.approvalsReadable && required.length > 0 && required.every((d) => d.binding)
+  const heldNotice = allBinding ? null : state.bindingRequired
+    ? "Self-serve sign-up is paused: the subscriber documents are still with licensed counsel and cannot bind anyone yet."
+    : "These documents are drafts for licensed counsel. Your choices are recorded against the exact draft versions linked here, marked as not binding."
+  return { groups, bindingRequired: state.bindingRequired, allBinding, heldNotice }
+}
+
+export interface ClickwrapSubmission {
+  /** One boolean per box. Only a literal `true` counts; a missing, defaulted or truthy non-boolean value is refused. */
+  acknowledgments?: Record<string, unknown> | null
+  /** The version label of each document the page showed, keyed by document key. */
+  documentVersions?: Record<string, unknown> | null
+  /** Must be PERSON_CLICKWRAP_SUBMISSION — the person's own action on the page. */
+  via?: unknown
+  /** The plan the subscription box described (decides whether the addendum box is required). */
+  tier?: string | null
+}
+
+/** The documents an admitted submission records, by box (the addendum only where the plan requires it). */
+function acknowledgedDocuments(plan: SignupClickwrapPlan, tier: string | null | undefined): ClickwrapDocumentLink[] {
+  return plan.groups.filter((g) => g.group !== "dpa" || dataProcessingAddendumRequired(tier)).flatMap((g) => g.documents)
+}
+
+/** PURE — why this submission cannot be recorded, or null. A person must check every required box themselves, on the versions
+ *  served now; marketing can never ride inside the required acknowledgments; nothing but a person's own submission is accepted —
+ *  so an assistant's proposal, a draft or a default is never read as a signature. */
+export function clickwrapRefusal(state: LegalStateOk, s: ClickwrapSubmission | null | undefined): string | null {
+  if (!s || s.via !== PERSON_CLICKWRAP_SUBMISSION) return "Only a person's own choices on the sign-up page can accept these documents — nothing was recorded."
+  const acks = s.acknowledgments
+  if (!acks || typeof acks !== "object") return "Check each required box to continue — nothing was recorded."
+  const stray = Object.keys(acks).filter((k) => !(SIGNUP_ACKNOWLEDGMENT_GROUPS as readonly string[]).includes(k))
+  if (stray.length) return "Marketing and other optional choices are separate from the required documents and cannot be part of this acceptance — nothing was recorded."
+  const plan = planSignupClickwrap(state)
+  if (state.bindingRequired && !plan.allBinding) return `${plan.heldNotice} Nothing was recorded.`
+  for (const g of plan.groups) {
+    if (g.group === "dpa" && !dataProcessingAddendumRequired(s.tier)) continue
+    if (!g.documents.length) return `The ${g.shortName} could not be loaded — nothing was recorded.`
+    if (acks[g.group] !== true) return `Check the box for the ${g.shortName} to continue — nothing was recorded.`
+  }
+  const shown = s.documentVersions ?? {}
+  const expected = acknowledgedDocuments(plan, s.tier)
+  for (const d of expected) {
+    if (shown[d.key] !== d.versionLabel) return `${d.title} has changed since this page loaded. Reload the page and review the current version — nothing was recorded.`
+  }
+  if (Object.keys(shown).some((k) => !expected.some((d) => d.key === k))) return "The page named a document that is not part of this sign-up — reload the page. Nothing was recorded."
+  return null
+}
+
+/** PURE: the acceptance-store rows for an ADMITTED submission — one per document, never one per box. */
+export function legalReceiptRows(state: LegalStateOk, s: ClickwrapSubmission, ctx: { email: string; ip_address: string | null; user_agent: string | null }): Array<{ email: string; tos_version: string; content_sha256: string; ip_address: string | null; user_agent: string | null }> {
+  return acknowledgedDocuments(planSignupClickwrap(state), s.tier)
+    .map((d) => ({ email: ctx.email, tos_version: legalReceiptVersionKey(d), content_sha256: d.sha256, ip_address: ctx.ip_address, user_agent: ctx.user_agent }))
+}
+
+/** PURE — THE RE-PROMPT, asked only when something MATERIAL changed for this person. A personal document is asked for when the
+ *  person holds no receipt for its current version label and fingerprint AND either
+ *    - that version is BINDING (an approved version came into force — the person must accept it, whether or not they ever saw an
+ *      earlier one), or
+ *    - the person acknowledged an EARLIER version or text of the same document (a changed draft is put to them again, labeled).
+ *  A draft the person was never shown is NOT put to every existing account: nothing changed for them, and a draft binds no one.
+ *  In production only binding versions are ever asked for. `receipts` maps each receipt key the person holds
+ *  (legalReceiptVersionKey — current AND earlier ones, see readLegalReceipts) to the stored fingerprint. */
+export function documentsNeedingAcknowledgment(state: LegalStateOk, receipts: ReadonlyMap<string, string | null>): LegalDocumentStatus[] {
+  const acknowledgedBefore = new Set([...receipts.keys()].map((k) => parseLegalReceiptVersionKey(k)?.key).filter((k): k is string => !!k))
+  return state.documents
+    .filter((d) => d.personal && (!state.bindingRequired || d.binding))
+    .filter((d) => receipts.get(legalReceiptVersionKey(d)) !== d.sha256)
+    .filter((d) => d.binding || acknowledgedBefore.has(d.key))
+}
+
+/** PURE — THE PRODUCTION GATE before an account is created. Where a binding version is required it refuses while any required
+ *  document is unapproved or unverifiable, and when the signer holds no receipt for every required document's current version and
+ *  fingerprint. Elsewhere it never refuses; it reports the receipts as not binding and names any missing. */
+export function decideSubscriberLegalGate(input: { state: LegalDocumentState; receipts: ReadonlyMap<string, string | null>; tier: string | null }):
+  { proceed: true; binding: boolean; missing: string[] } | { proceed: false; held: boolean; error: string } {
+  const { state } = input
+  if (!state.ok) return state.bindingRequired ? { proceed: false, held: true, error: `${state.error} Nothing was created or charged.` } : { proceed: true, binding: false, missing: [] }
+  const plan = planSignupClickwrap(state)
+  const missing = acknowledgedDocuments(plan, input.tier).filter((d) => input.receipts.get(legalReceiptVersionKey(d)) !== d.sha256).map((d) => d.title)
+  if (!state.bindingRequired) return { proceed: true, binding: false, missing }
+  if (!plan.allBinding) return { proceed: false, held: true, error: `${plan.heldNotice} Nothing was created or charged. Book a call at /demo and a person will help you.` }
+  if (missing.length) return { proceed: false, held: false, error: `Accept the required documents before your account is created (${missing.join(", ")}). Nothing was created.` }
+  return { proceed: true, binding: true, missing: [] }
+}
+
+/** Read the signer's document receipts (receipt key → fingerprint) for the given documents — the CURRENT versions' receipts and
+ *  any EARLIER version's of the same documents (the re-prompt needs to know a person acknowledged one before). The older bare-
+ *  version terms rows are not document receipts and are left out. A refused read is an empty map (no receipt — the safe
+ *  direction: a gate then finds them missing; a binding version is asked for again). */
+export async function readLegalReceipts(svc: Client, email: string, documents: ReadonlyArray<Pick<PlatformLegalDocument, "key" | "versionLabel" | "sha256">>): Promise<Map<string, string | null>> {
+  const wanted = new Set(documents.map((d) => d.key))
+  const out = new Map<string, string | null>()
+  if (!wanted.size) return out
+  try {
+    const { data, error } = await svc.from("platform_tos_acceptances").select("tos_version, content_sha256").eq("email", email.trim().toLowerCase()).ilike("tos_version", "%@%").limit(1000)
+    if (error) return out
+    for (const r of (data ?? []) as Array<{ tos_version: string; content_sha256: string | null }>) {
+      const parsed = parseLegalReceiptVersionKey(r.tos_version)
+      if (parsed && wanted.has(parsed.key)) out.set(r.tos_version, typeof r.content_sha256 === "string" ? r.content_sha256 : null)
+    }
+  } catch { /* the empty map is the answer */ }
+  return out
+}
+
+export type PrivacySite = { kind: "platform" } | { kind: "tenant"; brokerageName: string | null }
+/** PURE — WHO IS RESPONSIBLE on a site. The platform's own site: the platform is the controller. A brokerage's site: the
+ *  brokerage is the controller and the platform only its processor. Never the other way round, never a guessed name.
+ *  ONE decision, ONE spelling: the platform's name is the consent kernel's PLATFORM_CONTROLLER_NAME and "is this name the
+ *  platform's own" is its controllerStatementKey (lib/kernel/compliance/consent-component.ts, lane 159E1's short form lines), so
+ *  the legal page and every form name the same controller for the same site. A "tenant" site whose name IS the platform's
+ *  resolves as the platform, exactly as the form line does. */
+export function resolvePrivacyController(site: PrivacySite): { controller: string; processor: string | null; noticeKey: "platform_privacy_notice" | "consumer_privacy_notice"; sentence: string } {
+  const platform = PLATFORM_CONTROLLER_NAME
+  const named = site.kind === "tenant" ? site.brokerageName?.trim() || null : null
+  if (site.kind === "platform" || (named !== null && controllerStatementKey(named) === "controller_statement_platform")) {
+    return { controller: platform, processor: null, noticeKey: "platform_privacy_notice", sentence: `${platform} is responsible for the personal information collected on this site and in your account.` }
+  }
+  return {
+    controller: named ?? "The brokerage that runs this site", processor: platform, noticeKey: "consumer_privacy_notice",
+    sentence: `${named ?? "The brokerage that runs this site"} is responsible for the personal information collected on this site. ${platform} provides the software and processes that information only on ${named ?? "the brokerage"}'s instructions.`,
+  }
 }

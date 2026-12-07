@@ -36,7 +36,7 @@
  */
 import { createHash } from "node:crypto"
 import { mergeBrokerageSettings } from "@/lib/settings/brokerage-settings-merge"
-import { resolveTenantAdmin } from "@/lib/auth/resolve-user-role"
+import { resolveTenantAdmin, TENANT_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
 
 /** A query client (service or session) — the caller has already gated it (CLAUDE.md §4). */
 type Svc = { from: (table: string) => any }
@@ -240,16 +240,52 @@ export function isOutcomeUnknownError(error: string | null | undefined): boolean
 
 export interface CoordinatedActor { userId: string; brokerageId: string; userType: string | null }
 
-/** Who the viewer is FOR THIS FEATURE — the one answer the panel and the server doors share (round 2, item 3). */
-export async function coordinatedViewer(svc: Svc, actor: CoordinatedActor): Promise<{ ok: true; isAdmin: boolean; ledTeamIds: string[] } | { ok: false; error: string }> {
+/**
+ * The seats that may administer the WORKSPACE — the tenant-admin roster by NAMED SUBTRACTION (CLAUDE.md §4): minus `team_lead`
+ * (leads a team — teams.team_lead_id — never the workspace) and minus `compliance_officer` (reviews, never publishes).
+ */
+const WORKSPACE_ADMIN_SEATS: ReadonlySet<string> = new Set([...TENANT_ADMIN_USER_TYPES].filter((t) => t !== "team_lead" && t !== "compliance_officer"))
+
+/**
+ * Who the viewer is FOR THIS FEATURE — the one answer the panel and the server doors share (round 2, item 3).
+ *
+ * WAVE 159 (lane 159A4 — handed over by 159A3): THE ROSTER IS A ROLE, NOT A REACH. `isAdmin` was resolveTenantAdmin's answer
+ * minus the user_type spellings team_lead / compliance_officer — so an AGENT holding a pinned team_lead (or compliance_officer)
+ * GRANT passed the roster by grant, failed neither subtraction (their user_type is `agent`) and became a workspace administrator:
+ * coordinated posts to every agent's channels, the workspace switch, brokerage-controlled Pages. And one office's broker of a
+ * multi-office tenant administered every office's channels. Now `isAdmin` needs (1) an admin SEAT — the user_type, or a grant
+ * pinned to this tenant, in WORKSPACE_ADMIN_SEATS (a team_lead / compliance grant is not one) — and (2) that seat's ONE list
+ * scope (lib/auth/agent-work-oversight.ts) to be tenant-wide with write reach. An office admin whose scope is narrower gets the
+ * offices it oversees (`officeIds`, write reach only) — an office reach inside them, never the workspace. Any unreadable step
+ * refuses (fail closed). The team lead anchor (teams.team_lead_id) is unchanged.
+ */
+export async function coordinatedViewer(svc: Svc, actor: CoordinatedActor): Promise<{ ok: true; isAdmin: boolean; ledTeamIds: string[]; officeIds: string[] } | { ok: false; error: string }> {
   const t = String(actor.userType ?? "").toLowerCase()
   const admin = await resolveTenantAdmin(svc as never, actor.userId, { user_type: actor.userType, brokerage_id: actor.brokerageId })
   if (!admin.ok) return { ok: false, error: "Your permissions could not be checked right now." }
   const { data, error } = await svc.from("teams").select("id, team_lead_id, brokerage_id, deleted_at").eq("brokerage_id", actor.brokerageId).eq("team_lead_id", actor.userId)
   if (error) return { ok: false, error: "Your team could not be checked right now." }
   const ledTeamIds = ((data ?? []) as Array<{ id: string; deleted_at?: string | null }>).filter((r) => !r.deleted_at).map((r) => r.id)
-  // A compliance officer reviews; a team_lead seat leads a team, not the workspace (TENANT_ADMIN_USER_TYPES admits both).
-  return { ok: true, isAdmin: admin.isTenantAdmin && t !== "team_lead" && t !== "compliance_officer", ledTeamIds }
+  let adminSeat: string | null = null
+  if (admin.isTenantAdmin) {
+    if (WORKSPACE_ADMIN_SEATS.has(t)) adminSeat = t
+    else if (admin.via === "grant") {
+      const { readRoleGrants } = await import("@/lib/auth/role-grants")
+      const res = await readRoleGrants(svc as never, actor.userId)
+      if (!res.ok) return { ok: false, error: "Your permissions could not be checked right now." }
+      adminSeat = res.grants
+        .filter((g) => !!g.brokerage_id && g.brokerage_id === actor.brokerageId)
+        .map((g) => String(g.role ?? "").toLowerCase())
+        .find((r) => WORKSPACE_ADMIN_SEATS.has(r)) ?? null
+    }
+  }
+  if (!adminSeat) return { ok: true, isAdmin: false, ledTeamIds, officeIds: [] }
+  const { resolveAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+  const listed = await resolveAgentWorkListScope(svc as never, { userId: actor.userId, brokerageId: actor.brokerageId, userType: adminSeat })
+  if (!listed.ok) return { ok: false, error: listed.error }
+  const writes = listed.scope.canWrite
+  const isAdmin = writes && listed.scope.kind === "tenant"
+  return { ok: true, isAdmin, ledTeamIds, officeIds: writes && !isAdmin ? [...listed.scope.locationIds] : [] }
 }
 
 /**
@@ -263,6 +299,8 @@ async function creatorAuthority(svc: Svc, actor: CoordinatedActor, reach: Coordi
   if (!v.ok) return { ok: false, why: `${v.error} Nothing was sent.` }
   if (v.isAdmin) return { ok: true, basis: "workspace administrator" }
   if (reach.kind === "team" && reach.teamId && v.ledTeamIds.includes(reach.teamId)) return { ok: true, basis: "the team's lead" }
+  // WAVE 159 (lane 159A4): an office admin coordinates within an office it oversees — never beyond it.
+  if (reach.kind === "office" && reach.officeId && v.officeIds.includes(reach.officeId)) return { ok: true, basis: "the office's broker" }
   return { ok: false, why: reach.kind === "team" ? "Only this team's lead or a workspace administrator can coordinate a post to this team." : "Only a workspace administrator can coordinate a post beyond a single team." }
 }
 

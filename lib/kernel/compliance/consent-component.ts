@@ -388,25 +388,36 @@ export const CONSENT_WORDING_STORE: readonly ConsentWordingEntry[] = [
     evidence: ['§7 CCPA/CPRA notice at collection, 11 CCR § 7012(e) — VERIFIED', '11 CCR § 7025(b),(c)(1),(c)(3),(c)(6) opt-out preference signals — read on law.cornell.edu (a secondary publisher), retrieved 2026-12-04 — PARTIAL', '§7 TCPA PEWC, 47 CFR 64.1200(f)(9) — PARTIAL (read on a mirror)'],
     counselQuestions: ['Who is named as the business on a tenant\'s page — the tenant, the platform, or both — and must the banner say which?', 'Is a notice-and-choice banner (analytics and marketing on until the visitor turns them off) acceptable for US visitors, or does the owner want everything off until a choice is made?', 'Must the banner carry a "Do Not Sell or Share My Personal Information" link even though the product does not sell or share under the CCPA definitions?'],
   },
+  // WAVE 159 RESUME (159E1, gate G159-14, OC-23): the banner's categories now carry the NAMES of lane 159L's draft 05 §3.1
+  // (v2026-12-04-draft) — Strictly necessary, Functional, Analytics (including site-visit tracking), Visit linking — in that
+  // order (clause map CM-05-06 had the store naming three). Each changed text is a NEW held version; the internal switch id
+  // `marketing` (SITE_TRACKING_CATEGORIES, the stored cookie) is what "Visit linking" switches, unchanged.
   {
-    key: 'cookie_category_necessary', version: 'cookie-necessary-2026-12-04.draft', status: 'draft_requires_approval', consentKind: 'site_privacy',
+    key: 'cookie_category_necessary', version: 'cookie-necessary-2026-12-07.draft', status: 'draft_requires_approval', consentKind: 'site_privacy',
     purposes: ['site_operation'], channels: [], jurisdiction: 'US', locale: 'en-US',
-    template: 'Necessary: {brand} needs these for sign-in, security limits, sending the forms you fill in, and remembering this choice. They are always on.',
-    evidence: ['wave 159 tracking inventory (lane 159E1 report)'],
+    template: 'Strictly necessary: {brand} needs these for sign-in, security limits, sending the forms you fill in, and remembering this choice. They are always on.',
+    evidence: ['wave 159 tracking inventory (lane 159E1 report)', 'lane 159L draft 05 §3.1 (v2026-12-04-draft) — the category names'],
     counselQuestions: ['Is the choice cookie itself (kept 180 days) correctly classed as necessary?'],
   },
   {
-    key: 'cookie_category_analytics', version: 'cookie-analytics-2026-12-04.draft', status: 'draft_requires_approval', consentKind: 'site_privacy',
+    key: 'cookie_category_functional', version: 'cookie-functional-2026-12-07.draft', status: 'draft_requires_approval', consentKind: 'site_privacy',
+    purposes: ['site_operation'], channels: [], jurisdiction: 'US', locale: 'en-US',
+    template: 'Functional: {brand} remembers which partner link brought you here, keeps one chat conversation together, and remembers that this browser already sent its form details so they are not sent twice.',
+    evidence: ['lane 159L draft 05 §1 and §3.1 (v2026-12-04-draft) — the referral cookie, the chat visitor identifier and the identify marker'],
+    counselQuestions: ['Draft 05 §3.1 says Functional can be turned off; the product has no switch for these three today (they are on). Must one be built, or may the draft call them always on?'],
+  },
+  {
+    key: 'cookie_category_analytics', version: 'cookie-analytics-2026-12-07.draft', status: 'draft_requires_approval', consentKind: 'site_privacy',
     purposes: ['site_analytics'], channels: [], jurisdiction: 'US', locale: 'en-US',
-    template: 'Analytics: {brand} counts page views and QR-code scans, with your device type and the site that sent you, to see what is useful. These counts do not keep your raw IP address.',
-    evidence: ['wave 159 tracking inventory (lane 159E1 report)', 'wave 152 QR scan minimization (lib/marketing/tracked-qr.ts qrScanEvidence)'],
+    template: 'Analytics, including site-visit tracking: {brand} counts page views and QR-code scans, with your device type and the site that sent you, to see what is useful. These counts do not keep your raw IP address.',
+    evidence: ['wave 159 tracking inventory (lane 159E1 report)', 'wave 152 QR scan minimization (lib/marketing/tracked-qr.ts qrScanEvidence)', 'lane 159L draft 05 §3.1 (v2026-12-04-draft) — the category name'],
     counselQuestions: ['Does the Global Privacy Control signal have to switch first-party analytics off as well (the code does, as the conservative default)?'],
   },
   {
-    key: 'cookie_category_marketing', version: 'cookie-marketing-2026-12-04.draft', status: 'draft_requires_approval', consentKind: 'site_privacy',
+    key: 'cookie_category_marketing', version: 'cookie-visit-linking-2026-12-07.draft', status: 'draft_requires_approval', consentKind: 'site_privacy',
     purposes: ['personalization'], channels: [], jurisdiction: 'US', locale: 'en-US',
-    template: 'Marketing and personalization: {brand} recognizes you when you open a personal link or scan a QR code it sent you, and tailors follow-up to the pages you looked at. It never works out who you are from an IP address or a cookie alone.',
-    evidence: ['docs/operations/WAVE157-VISITOR-IDENTITY-DECISION.md (first-party credentials only)', '11 CCR § 7025(c)(1) — PARTIAL (secondary publisher, retrieved 2026-12-04)'],
+    template: 'Visit linking: {brand} recognizes you when you open a personal link or scan a QR code it sent you, and connects the pages you looked at to a form you fill in, so its follow-up fits. It never works out who you are from an IP address or a cookie alone, and it is never permission to call or text you.',
+    evidence: ['docs/operations/WAVE157-VISITOR-IDENTITY-DECISION.md (first-party credentials only)', '11 CCR § 7025(c)(1) — PARTIAL (secondary publisher, retrieved 2026-12-04)', 'lane 159L draft 05 §3.1 and §3.4 (v2026-12-04-draft) — the category name; a cookie choice is not a calling or texting permission'],
     counselQuestions: ['Is recognizing a returning person from a link the business itself sent them "sharing" under any state act the owner\'s tenants operate in?'],
   },
   {
@@ -417,9 +428,9 @@ export const CONSENT_WORDING_STORE: readonly ConsentWordingEntry[] = [
     counselQuestions: ['Is the default window right, and may a tenant set a shorter or longer one inside the bounds the code allows?', 'How long must consent evidence (with its IP address) be kept?'],
   },
   {
-    key: 'gpc_signal_honored', version: 'gpc-honored-2026-12-04.draft', status: 'draft_requires_approval', consentKind: 'site_privacy',
+    key: 'gpc_signal_honored', version: 'gpc-honored-2026-12-07.draft', status: 'draft_requires_approval', consentKind: 'site_privacy',
     purposes: ['opt_out_signal'], channels: [], jurisdiction: 'US', locale: 'en-US',
-    template: 'Your browser sent a Global Privacy Control signal, and {brand} honors it: analytics and marketing are off for this browser unless you turn them on here.',
+    template: 'Your browser sent a Global Privacy Control signal, and {brand} honors it: analytics and visit linking are off for this browser unless you turn them on here.',
     evidence: ['11 CCR § 7025(c)(3),(c)(6) — PARTIAL (secondary publisher, retrieved 2026-12-04)', 'Global Privacy Control specification (privacycg.github.io/gpc-spec) — cited by lib/lead-intelligence/visitor-identity-resolver.ts'],
     counselQuestions: ['§ 7025(c)(3) lets a business ask a person who sent the signal to consent anyway — is the "turn them on here" control an acceptable way to ask?'],
   },
@@ -441,7 +452,66 @@ export const CONSENT_WORDING_STORE: readonly ConsentWordingEntry[] = [
     evidence: ['wave 159 lane 159L clause map CM-06-01 (no automated-assistant disclosure in either chat widget)', 'California Business and Professions Code § 17941 (bot disclosure) — not re-fetched in this lane'],
     counselQuestions: ['Must the chat also say how to reach a person, and must the disclosure repeat whenever the visitor asks whether it is a person?'],
   },
+  // ── WAVE 159 RESUME (159E1, gate G159-14, owner item 4) — WHO IS RESPONSIBLE FOR WHAT A FORM COLLECTS ─────────────────────
+  // On a tenant's page the brokerage is the controller and the platform its processor; on the platform's own pages the platform
+  // is the controller. The long forms are lane 159L's draft 04 §1.1 "Who is responsible" (tenant) and its platform part ("We are
+  // the business for … visitors to our own website"), v2026-12-04-draft — these short lines must agree with them, never restate
+  // them. `{platform}` is PLATFORM_CONTROLLER_NAME (the owner's spelling); the legal entity is draft 04's open
+  // [[PLATFORM_LEGAL_ENTITY]], so the counsel question below stays open.
+  {
+    key: 'controller_statement_tenant', version: 'controller-tenant-2026-12-07.draft', status: 'draft_requires_approval', consentKind: 'site_privacy',
+    purposes: ['notice'], channels: [], jurisdiction: 'US', locale: 'en-US',
+    template: '{brand} is responsible for the information you give on this form (the controller). {platform} runs this website and its software for {brand} and handles your information only on {brand}\'s instructions (the processor).',
+    evidence: ['lane 159L draft 04 §1.1 "Who is responsible" (v2026-12-04-draft)', 'owner directive G159-14 item 4 (2026-12-07): tenant site — brokerage controller, VIPAgents.ai processor'],
+    counselQuestions: ['Is "controller" / "processor" the right pair of words for US visitors, or should the line say "business" / "service provider" (CCPA) as draft 04 does?', 'Must the platform be named by its legal entity ([[PLATFORM_LEGAL_ENTITY]], open in draft 04) rather than its product name?'],
+  },
+  {
+    key: 'controller_statement_platform', version: 'controller-platform-2026-12-07.draft', status: 'draft_requires_approval', consentKind: 'site_privacy',
+    purposes: ['notice'], channels: [], jurisdiction: 'US', locale: 'en-US',
+    // {brand} here is the platform itself (rendered with PLATFORM_CONTROLLER_NAME): on its own pages the seller of record IS the platform.
+    template: '{brand} is responsible for the information you give on this form (the controller). It uses it to answer you about {brand} and, only if you tick the box for it, to email you product news.',
+    evidence: ['lane 159L draft 04, the platform part: "We are the business for … people who sign up or ask about the service, and visitors to our own website" (v2026-12-04-draft)', 'owner directive G159-14 item 4 (2026-12-07): platform site — VIPAgents.ai controller'],
+    counselQuestions: ['Must the platform be named by its legal entity ([[PLATFORM_LEGAL_ENTITY]], open in draft 04) rather than its product name?'],
+  },
+  {
+    key: 'controller_statement_site', version: 'controller-site-2026-12-07.draft', status: 'draft_requires_approval', consentKind: 'site_privacy',
+    purposes: ['notice'], channels: [], jurisdiction: 'US', locale: 'en-US',
+    // {brand} is the platform (the banner renders it with PLATFORM_CONTROLLER_NAME); every form names its own controller beside it.
+    template: '{brand} runs this website. On a brokerage\'s or an agent\'s page, that brokerage is responsible for your information (the controller) and {brand} handles it for them (the processor). On {brand}\'s own pages, {brand} is responsible for it.',
+    evidence: ['lane 159L draft 04 §1.1 and its platform part (v2026-12-04-draft)'],
+    counselQuestions: ['The banner is shown on every page and cannot always name the brokerage of the page it sits on — is this general line enough beside the named line every form shows?'],
+  },
+  // ── WAVE 159 RESUME (159E1, gate G159-14, OC-22) — THE NEXT C15 SERVICE LINE, HELD ──────────────────────────────────────────
+  // OC-22: "Never one bundled mandatory 'call, text and e-mail' box", and "no universal assumption that all consent requires a
+  // checkbox". The LIVE C15 service box (CONSENT_COMPONENT_VERSION c15:2026-11-01) is one required box naming email, phone call
+  // and text message. Its replacement is drafted here as a NOTICE, not a box: submitting the form is the request, the reply uses
+  // the details given, and automated calls and texts need the separate box (tcpa_express_written_consent, held above); marketing
+  // email needs its own (email_marketing_opt_in, held above). NOTHING renders it; it goes live only as a deliberate C15 version
+  // bump after a recorded approval of this exact version and text (consentWordingActivation) — OWNER-HELD.
+  {
+    key: 'c15_service_notice_next', version: 'c15:2026-12-07.draft', status: 'draft_requires_approval', consentKind: 'contact_opt_in',
+    purposes: ['requested_information'], channels: ['email', 'voice'], jurisdiction: 'US', locale: 'en-US',
+    template: 'When you send this form, {brand} will reply about your request using the email address or phone number you gave. Giving a phone number does not sign you up for automated or prerecorded calls or texts, or for marketing; only the separate boxes below do that, and they are optional.',
+    evidence: ['owner directive G159-14 / OC-22 (2026-12-07)', 'lane 159L draft 07 (v2026-12-04-draft) — messaging consent is a separate, optional box'],
+    counselQuestions: ['Without a service box, may a person who left a phone number receive an automated informational text about the request they made (prior express consent), or only a call from a person?', 'Must consents collected under c15:2026-11-01 be collected again once the service box is retired?'],
+  },
 ]
+
+/**
+ * The platform's own name in the controller lines (`{platform}`) — the owner's spelling in directive G159-14 item 4. The legal
+ * entity that stands behind it is lane 159L's open [[PLATFORM_LEGAL_ENTITY]]; the lines stay held until counsel names it.
+ */
+export const PLATFORM_CONTROLLER_NAME = 'VIPAgents.ai'
+
+/**
+ * PURE — which controller line a form shows: the platform's own (its forms, or a form whose seller of record IS the platform —
+ * "VIPAgents.ai" / the default product name "VIP Agents"), otherwise the tenant line naming the brokerage as controller and the
+ * platform as its processor.
+ */
+export function controllerStatementKey(brandName: string | null | undefined): 'controller_statement_platform' | 'controller_statement_tenant' {
+  const norm = String(brandName ?? '').toLowerCase().replace(/[^a-z0-9]/g, '')
+  return norm === 'vipagentsai' || norm === 'vipagents' ? 'controller_statement_platform' : 'controller_statement_tenant'
+}
 
 /** PURE — one entry by key (null = not in the store, which a surface must treat as held). */
 export function consentWordingEntry(key: string): ConsentWordingEntry | null {
@@ -547,6 +617,19 @@ export const SITE_TRACKING_CATEGORY_WORDING: Readonly<Record<SiteTrackingCategor
   analytics: 'cookie_category_analytics',
   marketing: 'cookie_category_marketing',
 }
+
+/**
+ * WAVE 159 RESUME (159E1, gate G159-14, OC-23): the categories the banner SHOWS, in the order and under the names of lane 159L's
+ * draft 05 §3.1 — each text begins with its category name. `switchId` is the stored switch it turns (null = stated, no switch:
+ * Strictly necessary is always on; Functional has no switch in the product yet — the draft says it can be turned off, an open
+ * counsel question on cookie_category_functional).
+ */
+export const SITE_NOTICE_CATEGORIES: ReadonlyArray<{ wording: string; switchId: SiteTrackingCategory | null }> = [
+  { wording: SITE_TRACKING_CATEGORY_WORDING.necessary, switchId: null },
+  { wording: 'cookie_category_functional', switchId: null },
+  { wording: SITE_TRACKING_CATEGORY_WORDING.analytics, switchId: 'analytics' },
+  { wording: SITE_TRACKING_CATEGORY_WORDING.marketing, switchId: 'marketing' },
+]
 
 /** The first-party cookie that holds the choice on the visitor's own device (no server copy for an anonymous visitor). */
 export const SITE_CHOICES_COOKIE = 'vip_privacy_choices'
@@ -673,7 +756,7 @@ export function renderSiteWording(key: string, input: { brandName?: string | nul
   return {
     key: entry.key,
     version: entry.version,
-    text: text.split('{retention_days}').join(String(input.retentionDays ?? TRACKING_RAW_IDENTIFIER_RETENTION.defaultDays)),
+    text: text.split('{retention_days}').join(String(input.retentionDays ?? TRACKING_RAW_IDENTIFIER_RETENTION.defaultDays)).split('{platform}').join(PLATFORM_CONTROLLER_NAME),
     // A browser surface cannot read the approval row, so a draft reads HELD there until an approved version is wired in.
     held: entry.status === 'draft_requires_approval',
   }

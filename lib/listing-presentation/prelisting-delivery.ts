@@ -293,9 +293,12 @@ export async function proposePrelistingDeliveryWhenReady(
   const { data: brk } = await supabase.from("brokerages").select("name").eq("id", brokerageId).maybeSingle()
   brokerageName = (brk as { name?: string } | null)?.name ?? brokerageName
   const appBase = (process.env.NEXT_PUBLIC_APP_URL ?? "https://app.example.com").replace(/\/$/, "")
+  // WAVE 159 (159D): the seller's link is THE packet address (presell-policy sellerDigitalPacketUrl) — the same page the chapter
+  // emails, the printed booklet's QR and the box kit's QR open.
+  const { sellerDigitalPacketUrl } = await import("./presell-policy")
   const portalUrl = buyerDeck && pres.contact_id
     ? `${appBase}/portal/${pres.contact_id}/journey`
-    : `${appBase}/portal/listing-plan/${presentationId}`
+    : (sellerDigitalPacketUrl(appBase, presentationId) ?? `${appBase}/portal/listing-plan/${presentationId}`)
   const email = composePrelistingEmail({
     agentName, brokerageName,
     propertyAddress: pres.property_address ?? "your home",
@@ -381,9 +384,10 @@ export async function sendPrelistingAnnouncementEmail(
 
   const { data: brk } = await supabase.from("brokerages").select("name").eq("id", pres.brokerage_id).maybeSingle()
   const appBase2 = (process.env.NEXT_PUBLIC_APP_URL ?? "https://app.example.com").replace(/\/$/, "")
+  const { sellerDigitalPacketUrl: packetUrl } = await import("./presell-policy")
   const portalUrl = buyerDeck
     ? `${appBase2}/portal/${pres.contact_id}/journey`
-    : `${appBase2}/portal/listing-plan/${presentationId}`
+    : (packetUrl(appBase2, presentationId) ?? `${appBase2}/portal/listing-plan/${presentationId}`)
   const { data: sections } = await supabase
     .from("presentation_sections").select("section_key, title").eq("presentation_id", presentationId).order("section_order")
   const email = composePrelistingEmail({

@@ -256,6 +256,15 @@ export async function createAgent(agentData: {
     return { error: "That user is not in your brokerage." }
   }
 
+  // REACH (wave 159, lane 159A4). The roster gate above admits a team lead and an office broker to the whole tenant; the seat
+  // they create an agent record for must be one they oversee (a team lead's own team, an office broker's offices — the users.id
+  // form of the one record rule, which reads the person's own team and office pin), and the team the record is pinned to must
+  // be one they may change. Asked BEFORE the existing-record probe, the team read and the write.
+  const { assertOverseesAgentWork, resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+  const viewer = { userId: ctx.userId ?? "", brokerageId: ctx.brokerageId, userType: ctx.userType }
+  const reach = await assertOverseesAgentWork(svc, viewer, agentData.user_id, "agent record")
+  if (!reach.ok) return { error: reach.error }
+
   // TENANT-SCOPED PROBE. The check above already proves this user belongs to the
   // caller's brokerage, so an unscoped read here could not actually leak — but
   // that safety lives in a DIFFERENT statement, and a reader (or a scanner)
@@ -278,13 +287,20 @@ export async function createAgent(agentData: {
     if (!isValidUUID(agentData.team_id)) return { error: "That team id is not valid." }
     const { data: team, error: teamErr } = await svc
       .from("teams")
-      .select("id, brokerage_id")
+      .select("id, brokerage_id, location_id")
       .eq("id", agentData.team_id)
       .maybeSingle()
     if (teamErr) return { error: teamErr.message }
     if (!team || team.brokerage_id !== ctx.brokerageId) {
       return { error: "That team is not in your brokerage." }
     }
+    const listed = await resolveAgentWorkListScope(svc, viewer)
+    if (!listed.ok) return { error: "Your reach could not be confirmed — no agent record was created." }
+    const teamOk =
+      listed.scope.canWrite &&
+      (listed.scope.kind === "tenant" ||
+        agentWorkInListScope(listed.scope, { teamId: team.id, locationId: (team as { location_id?: string | null }).location_id ?? null }))
+    if (!teamOk) return { error: "That team is outside the teams you manage." }
   }
 
   const { data, error } = await svc
@@ -789,6 +805,11 @@ export async function getExpenseSummary(
     if (!target || target.brokerage_id !== ctx.brokerageId) {
       return { ok: false, ...empty, error: "That agent is not in your brokerage." }
     }
+    // REACH (wave 159, lane 159A4): the roster gate admits a team lead and an office broker to every agent's expenses. The
+    // agent must be one the caller oversees — a team lead's own team, an office broker's offices — before the book is read.
+    const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+    const reach = await assertOverseesAgentWork(svc, { userId: ctx.userId ?? "", brokerageId: ctx.brokerageId, userType: ctx.userType }, { agentId }, "expense summary")
+    if (!reach.ok) return { ok: false, ...empty, error: reach.error }
   }
 
   const currentYear = year || new Date().getFullYear()
