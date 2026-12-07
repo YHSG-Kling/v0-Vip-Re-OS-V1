@@ -728,8 +728,19 @@ export async function runVersiumContactLeg(
     // The window edge (round 3): a receipt from the previous window that is still inside the 180-day currentness counts as bought.
     if (!deps.egress && await priorWindowReceiptCurrent(egressKey, 180)) return { answered: false, emails: [], phones: [], cost: 0, skipped: "already_bought: this person's append was bought inside its currentness window (previous key window) — nothing charged twice", ...none }
     const egress = deps.egress ?? (await import("@/lib/vendor-governance/paid-egress")).runPaidEgress
+    // WAVE 159 (lane 159T, R-06 round 3 — law 5): the receipt names WHOM it bought for. It used to be keyed to an opaque
+    // `person_lookup` hash only, so "what did we buy about this person, when, for how much" could not be asked of the contact or
+    // the lead. The subject is now the record the caller attributes the purchase to — the contact, else the lead, the SAME
+    // subject shape the property-field legs write (runPropertyLienStatusLeg: subject {type: lead|contact, id}) — with the lookup
+    // hash kept as the subject ref and the queue row that asked (metadata.queueEntryId, the drain) on the receipt's detail. The
+    // charged-once key (egressKey) is unchanged, so de-duplication across records and instances is exactly what it was.
+    const lookupRef = egressKey.split(":").slice(-2, -1)[0] ?? null
+    const subjectRecord = req.attribution?.contactId ? { type: "contact", id: req.attribution.contactId }
+      : req.attribution?.leadId ? { type: "lead", id: req.attribution.leadId } : null
+    const queueEntryId = typeof req.metadata?.queueEntryId === "string" ? (req.metadata.queueEntryId as string) : null
     const flight = await chargedSingleFlight(egressKey, async () => {
-      const e = await egress({ brokerageId: req.brokerageId, vendor: "versium", usageType: "contact_append", action: "enrichment.versium.contact_append", estimatedCostUsd: Math.round(VERSIUM_MATCH_CREDIT_USD * outputs.length * 100) / 100, idempotencyKey: egressKey, book: "caller", preflight: budgetVerdict as never, subject: { type: "person_lookup", ref: egressKey.split(":").slice(-2, -1)[0] ?? null }, systemSource: req.systemSource },
+      const e = await egress({ brokerageId: req.brokerageId, vendor: "versium", usageType: "contact_append", action: "enrichment.versium.contact_append", estimatedCostUsd: Math.round(VERSIUM_MATCH_CREDIT_USD * outputs.length * 100) / 100, idempotencyKey: egressKey, book: "caller", preflight: budgetVerdict as never, subject: subjectRecord ? { ...subjectRecord, ref: lookupRef } : { type: "person_lookup", ref: lookupRef }, systemSource: req.systemSource,
+        metadata: { lookup_ref: lookupRef, queue_entry_id: queueEntryId, contact_id: req.attribution?.contactId ?? null, lead_id: req.attribution?.leadId ?? null, outputs } },
         async () => await appendVersiumContact(req.identity, outputs, { call: deps.call }),
         (x) => ({ ok: !x.skipped && !x.error, costUsd: x.cost }))
       return e

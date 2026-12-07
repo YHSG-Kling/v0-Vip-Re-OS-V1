@@ -874,6 +874,8 @@ export async function captureContact(
     brokerageId: params.brokerageId,
     entityType: 'contact',
     entityId: contactId,
+    // R-06 round 3 (law 5): the capture's SOURCE rides the event, so the reactor's enrichment receipt names what initiated it.
+    metadata: { source: params.source ?? null },
   }))
 
   // Warm-capture portal invite. These sources are self-provided / consented (web_form / qr_scan /
