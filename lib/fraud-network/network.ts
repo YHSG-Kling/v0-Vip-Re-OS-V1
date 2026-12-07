@@ -180,6 +180,23 @@ type Refusal = { ok: false; error: string }
 export const isParticipant = (a: { userType?: string | null }): boolean => FRAUD_NETWORK_PARTICIPANT_USER_TYPES.has(String(a.userType ?? "").trim().toLowerCase())
 export const isCaseReviewer = (a: { userType?: string | null }): boolean => FRAUD_CASE_REVIEWER_USER_TYPES.has(String(a.userType ?? "").trim().toLowerCase())
 
+/**
+ * WAVE 159 (lane 159A4): A CASE REVIEWER'S REACH — THE ROLE IS NOT THE REACH. isCaseReviewer names the seats that review
+ * cases; WHICH cases is the ONE list scope's (lib/auth/agent-work-oversight.ts resolveAgentWorkListScope): the owner and the
+ * compliance officer tenant-wide, an office broker of a multi-office tenant the cases reported by the people of the offices
+ * they oversee (Q33: "owner tenant-wide, broker per location"). Before this, an office-1 broker listed, opened and added
+ * evidence to every office's incident reports. A seat that reviews nothing reaches its own reports only. Unreadable → refused.
+ */
+async function caseReviewReach(svc: Svc, actor: TenantActor): Promise<Ok<{ tenantWide: boolean; userIds: string[]; agentIds: string[] }> | Refusal> {
+  const own = { ok: true as const, tenantWide: false, userIds: [actor.userId], agentIds: actor.agentId ? [actor.agentId] : [] }
+  if (!isCaseReviewer(actor)) return own
+  const { resolveAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+  const listed = await resolveAgentWorkListScope(svc as never, { userId: actor.userId, brokerageId: actor.brokerageId, userType: actor.userType })
+  if (!listed.ok) return { ok: false, error: listed.error }
+  if (listed.scope.kind === "tenant") return { ok: true, tenantWide: true, userIds: [], agentIds: [] }
+  return { ok: true, tenantWide: false, userIds: [...new Set([actor.userId, ...listed.scope.userIds])], agentIds: [...new Set([...own.agentIds, ...listed.scope.agentIds])] }
+}
+
 // ═══ 3. PURE SCREENS ═══════════════════════════════════════════════════════════════════════════════════════════════
 
 const EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i
@@ -356,8 +373,12 @@ async function mayLinkListing(svc: Svc, actor: TenantActor, listingId: string): 
   const { data, error } = await svc.from("listings").select("id, brokerage_id, agent_id").eq("id", listingId).eq("brokerage_id", actor.brokerageId).maybeSingle()
   if (error) return { ok: false, error: "The listing could not be checked — nothing was saved." }
   if (!data) return { ok: false, error: "That listing is not one you can link." }
-  if (isCaseReviewer(actor)) return { ok: true }
-  return (data as { agent_id?: string | null }).agent_id && (data as { agent_id?: string | null }).agent_id === actor.agentId ? { ok: true } : { ok: false, error: "That listing is not one you can link." }
+  const listingAgent = (data as { agent_id?: string | null }).agent_id ?? null
+  if (listingAgent && listingAgent === actor.agentId) return { ok: true }
+  // A reviewer links a listing their reach holds (wave 159, 159A4) — the tenant's for the owner, an office broker's offices.
+  const reach = await caseReviewReach(svc, actor)
+  if (!reach.ok) return { ok: false, error: "The listing could not be checked — nothing was saved." }
+  return isCaseReviewer(actor) && (reach.tenantWide || (!!listingAgent && reach.agentIds.includes(listingAgent))) ? { ok: true } : { ok: false, error: "That listing is not one you can link." }
 }
 
 export async function submitIncidentCase(svc: Svc, actor: TenantActor, input: IncidentInput, deps: { askDealDesk: DealDeskAsk; now?: Date }): Promise<Ok<{ caseId: string; evidenceStorage: "not_enabled"; evidenceRecorded: number }> | Refusal> {
@@ -423,8 +444,12 @@ function mayReadCase(actor: FraudActor, row: { brokerage_id: string; reporter_us
 
 export async function listCases(svc: Svc, actor: TenantActor): Promise<Ok<{ cases: any[] }> | Refusal> {
   if (!isParticipant(actor)) return { ok: false, error: "Your seat cannot use the fraud network." }
+  // The reviewer's REACH, not the role (wave 159, 159A4): resolved before the read; narrower than the tenant → only the cases
+  // reported by the people it holds (always including the caller's own).
+  const reach = await caseReviewReach(svc, actor)
+  if (!reach.ok) return { ok: false, error: "Your cases could not be read right now." }
   let q = svc.from("fraud_incident_cases").select(CASE_COLS).eq("brokerage_id", actor.brokerageId)
-  if (!isCaseReviewer(actor)) q = q.eq("reporter_user_id", actor.userId)
+  if (!reach.tenantWide) q = reach.userIds.length > 1 ? q.in("reporter_user_id", reach.userIds) : q.eq("reporter_user_id", actor.userId)
   const { data, error } = await q.order("created_at", { ascending: false }).limit(200)
   if (error) return { ok: false, error: "Your cases could not be read right now." }
   return { ok: true, cases: (data ?? []) as any[] }
@@ -435,6 +460,13 @@ export async function readCase(svc: Svc, actor: FraudActor, caseId: string): Pro
   const { data, error } = await svc.from("fraud_incident_cases").select(CASE_COLS).eq("id", caseId).maybeSingle()
   if (error) return { ok: false, error: "The case could not be read right now." }
   if (!mayReadCase(actor, data as any)) return { ok: false, error: "Case not found." }
+  // A reviewer opens another person's case only inside their REACH (wave 159, 159A4) — the same answer listCases gives, so a
+  // case missing from the list cannot be opened (or given evidence) by id. Unreadable → refused.
+  if (actor.kind === "tenant" && (data as any).reporter_user_id !== actor.userId) {
+    const reach = await caseReviewReach(svc, actor)
+    if (!reach.ok) return { ok: false, error: "The case could not be read right now." }
+    if (!reach.tenantWide && !reach.userIds.includes((data as any).reporter_user_id)) return { ok: false, error: "Case not found." }
+  }
   // DEPARTURE: a tenant that has left (cancelled / archived / deleted) has no readable private case — staff included.
   const standing = await tenantStandings(svc, [(data as any).brokerage_id])
   if (!standing) return { ok: false, error: "The case could not be read right now." }

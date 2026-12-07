@@ -59,6 +59,15 @@ export interface ProductBrand {
   receptionGreeting: string
   /** The platform's own D-ID live agent (lane 77B). */
   liveAgent: ProductLiveAgent
+  /**
+   * WAVE 159 (lane 159E2, OC-21): the platform's OWN sender identity on its email to prospective subscribers. The legal business
+   * name (null → the product name above), and a physical postal address with street, city, state and ZIP. Platform email never
+   * borrows a tenant's: the sales rep's home brokerage is only a delivery key (lib/platform/sales-rep.ts). With no address on
+   * file a platform MARKETING email is refused when it is assembled (lib/kernel/communications/assemble-email.ts, fail closed); a
+   * transactional one still goes. Set by platform marketing staff in the brand kit (the growth board's brand card).
+   */
+  legalName: string | null
+  postalAddress: string | null
 }
 
 export const DEFAULT_PRODUCT_LIVE_AGENT: ProductLiveAgent = {
@@ -81,6 +90,8 @@ export const DEFAULT_PRODUCT_BRAND: ProductBrand = {
   voicePitch: "an AI-powered operating system for real-estate brokerages, teams, and agents — an accountable AI team that handles reception, follow-up, marketing, and operations in one command center",
   receptionGreeting: "Are you calling to learn about the platform, or are you already a customer who needs support?",
   liveAgent: DEFAULT_PRODUCT_LIVE_AGENT,
+  legalName: null,
+  postalAddress: null,
 }
 
 const HEX = /^#[0-9a-fA-F]{6}$/
@@ -118,6 +129,9 @@ export function resolveProductBrand(raw: any): ProductBrand {
     voicePitch: (typeof r.voicePitch === "string" && r.voicePitch.trim()) ? r.voicePitch.trim().slice(0, 600) : DEFAULT_PRODUCT_BRAND.voicePitch,
     receptionGreeting: (typeof r.receptionGreeting === "string" && r.receptionGreeting.trim()) ? r.receptionGreeting.trim().slice(0, 300) : DEFAULT_PRODUCT_BRAND.receptionGreeting,
     liveAgent: resolveProductLiveAgent(r.liveAgent),
+    // Plain text, bounded, whitespace collapsed; anything else is "not on file" (never a guessed address).
+    legalName: (typeof r.legalName === "string" && r.legalName.trim()) ? r.legalName.trim().replace(/\s+/g, " ").slice(0, 120) : DEFAULT_PRODUCT_BRAND.legalName,
+    postalAddress: (typeof r.postalAddress === "string" && r.postalAddress.trim()) ? r.postalAddress.trim().replace(/\s+/g, " ").slice(0, 300) : DEFAULT_PRODUCT_BRAND.postalAddress,
   }
 }
 

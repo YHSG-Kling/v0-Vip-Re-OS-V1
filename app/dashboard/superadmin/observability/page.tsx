@@ -1,7 +1,8 @@
 import { fetchAutomationErrors, fetchCalendarSyncLogs, fetchObservabilityDashboard, fetchEventProcessingHealth } from "@/app/actions/observability/observability-actions"
 import { createClient } from "@/lib/supabase/server"
 import { requirePlatformCapability } from "@/lib/platform/require-capability"
-import type { AutomationErrorRow, CalendarSyncLogRow } from "@/lib/kernel"
+import type { AutomationErrorRow } from "@/lib/kernel/observability"
+import type { CalendarSyncLogRow } from "@/lib/kernel/calendar-sync"
 
 export default async function ObservabilityPage(
   { searchParams }: { searchParams: Promise<{ brokerageId?: string }> },

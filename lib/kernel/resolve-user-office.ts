@@ -119,9 +119,40 @@ async function readScopeMemberships(svc: HierarchySvc, brokerageId: string, user
 
 
 
+// ═════════════════════════════════════════════════════════════════════════════
+// THE OWNER OF RECORD (wave 159, lane 159A0 — owner ruling OC-1, 2026-12-07, ADDENDUM §E/§K: "Brokerage owners have full
+// oversight of their tenant across every office; materialize/record a verifiable owner leadership grant at creation/migration
+// … do not require an unknowable undocumented grant before a legitimate broker owner can see their brokerage").
+// The grant (organization_members tenant/leadership) is still the rule's first fact. When it is MISSING, the seat is
+// tenant-wide only on VERIFIABLE owner-of-record evidence — the ONE tenant-creation sink's own record of who it created the
+// tenant for (lib/kernel/tenant-creation.ts persistProvisioningRecord → brokerages.billing_metadata.provisioning.owner_user_id;
+// LIVE READ 2026-12-07: no owner column exists on brokerages and subscriptions name no payer, so this is the only evidence the
+// schema holds) — AND an owner seat (the roster minus team_lead minus compliance_officer, by named subtraction). A seat that
+// merely claims the type with no such record stays as before: office / team / own (fail closed). The evidence is read from
+// THIS tenant's own row, so it can never widen a seat across tenants. lib/kernel/tenant-creation.ts
+// materializeOwnerLeadershipGrant records the grant for such an owner (idempotent, audited).
+// ═════════════════════════════════════════════════════════════════════════════
+const OWNER_OF_RECORD_USER_TYPES: ReadonlySet<string> = new Set([...TENANT_ADMIN_USER_TYPES].filter((t) => t !== "team_lead" && t !== "compliance_officer"))
+
+/** PURE: the owner the tenant-creation record names (brokerages.billing_metadata.provisioning.owner_user_id), or null. */
+export function ownerOfRecordFrom(billingMetadata: unknown): string | null {
+  if (!billingMetadata || typeof billingMetadata !== "object") return null
+  const prov = (billingMetadata as { provisioning?: unknown }).provisioning
+  if (!prov || typeof prov !== "object") return null
+  const id = (prov as { owner_user_id?: unknown }).owner_user_id
+  return typeof id === "string" && id.trim() ? id.trim() : null
+}
+
+/** PURE: may this seat stand as the tenant's owner of record? (the type alone never suffices — the record must name them). */
+export function isOwnerOfRecord(f: { userId: string; userType: string | null; ownerOfRecordUserId: string | null }): boolean {
+  return !!f.ownerOfRecordUserId && f.ownerOfRecordUserId === f.userId && OWNER_OF_RECORD_USER_TYPES.has(String(f.userType ?? ""))
+}
+
 export interface HierarchyFacts {
   userId: string
   userType: string | null
+  /** The user the tenant-creation record names as owner (ownerOfRecordFrom) — evidence, not a claim. Omitted = none. */
+  ownerOfRecordUserId?: string | null
   tier: string | null
   /** Active offices of THIS tenant. */
   officeIds: string[]
@@ -144,15 +175,24 @@ export interface HierarchyScope {
   teamIds: string[]
   /** Why — one entry per fact or grant that decided it (shown to the human; asserted by the proof). */
   basis: string[]
+  /** True when the seat is tenant-wide as the OWNER OF RECORD with no recorded grant yet (materializeOwnerLeadershipGrant records it). */
+  ownerGrantMissing?: boolean
 }
 
 /** PURE: the C34 authorization rule. Never reads platform_role / superadmin; user_type widens only a SINGLE-office
- *  tenant (the §4 roster), never a multi-location one. */
-function resolveHierarchyScope(f: HierarchyFacts): HierarchyScope {
+ *  tenant (the §4 roster), never a multi-location one.
+ *  Exported (wave 159, lane 159A4) for its one other reader: lib/kernel/org-recipients.ts resolveOrgRecipients asks the
+ *  SAME rule in reverse — "whose scope holds this record?" — so a notification reaches the record's office broker and not
+ *  every broker of the tenant. One rule, two directions; never a copy of it. */
+export function resolveHierarchyScope(f: HierarchyFacts): HierarchyScope {
   const active = f.memberships.filter((m) => !m.revoked_at)
   const multi = f.tier === "multi_location" || f.officeIds.length >= 2
   if (active.some((m) => m.scope_kind === "tenant" && m.access_level === "leadership")) {
     return { kind: "tenant", aggregate: true, locationIds: [...f.officeIds], teamIds: Object.keys(f.teamOffice), basis: ["tenant leadership grant"] }
+  }
+  // OC-1 (wave 159): the owner of record is tenant-wide while their grant is not yet recorded — never locked out waiting for a row.
+  if (isOwnerOfRecord({ userId: f.userId, userType: f.userType, ownerOfRecordUserId: f.ownerOfRecordUserId ?? null })) {
+    return { kind: "tenant", aggregate: true, locationIds: [...f.officeIds], teamIds: Object.keys(f.teamOffice), basis: ["owner of record (the tenant-creation record names this seat)"], ownerGrantMissing: true }
   }
   const roster = TENANT_ADMIN_USER_TYPES.has(String(f.userType ?? ""))
   if (!multi && roster) return { kind: "tenant", aggregate: true, locationIds: [...f.officeIds], teamIds: Object.keys(f.teamOffice), basis: ["single-office tenant admin (CLAUDE.md §4 roster)"] }
@@ -184,7 +224,7 @@ export async function resolveViewerHierarchy(svc: HierarchySvc, viewer: { userId
   const user = u as { brokerage_id: string | null; user_type: string | null; location_id: string | null } | null
   if (!user || !user.brokerage_id || user.brokerage_id !== viewer.brokerageId) return { ok: false, error: "not a member of this workspace" }
   const [tenantRes, officeRes, teamRes, mem] = await Promise.all([
-    svc.from("brokerages").select("plan_tier").eq("id", viewer.brokerageId).maybeSingle(),
+    svc.from("brokerages").select("plan_tier, billing_metadata").eq("id", viewer.brokerageId).maybeSingle(),
     svc.from("locations").select("id, status, managing_broker_user_id").eq("brokerage_id", viewer.brokerageId),
     svc.from("teams").select("id, location_id, team_lead_id, deleted_at").eq("brokerage_id", viewer.brokerageId),
     readScopeMemberships(svc, viewer.brokerageId, viewer.userId),
@@ -199,6 +239,7 @@ export async function resolveViewerHierarchy(svc: HierarchySvc, viewer: { userId
   const activeOffices = offices.filter((o) => (o.status ?? "active") === "active")
   const scope = resolveHierarchyScope({
     userId: viewer.userId, userType: user.user_type, tier,
+    ownerOfRecordUserId: ownerOfRecordFrom((tenantRes.data as { billing_metadata?: unknown }).billing_metadata),
     officeIds: activeOffices.map((o) => o.id), pinnedLocationId: user.location_id,
     memberships: mem.memberships, ledTeamIds: teams.filter((t) => t.team_lead_id === viewer.userId).map((t) => t.id),
     managedOfficeIds: activeOffices.filter((o) => o.managing_broker_user_id === viewer.userId).map((o) => o.id),

@@ -69,6 +69,38 @@ export function tierPriceLabel(t: Pick<PublicTier, "monthlyCents" | "customPrice
   return t.customPriced ? "Custom pricing" : formatTierPrice(t.monthlyCents)
 }
 
+/** The self-serve free trial's length — the ONE number the sign-up action (app/actions/auth/signup-brokerage.ts) provisions and
+ *  the renewal sentence below states. */
+export const SELF_SERVE_TRIAL_DAYS = 14
+
+export interface SubscriptionOffer {
+  tier: Pick<PublicTier, "displayName" | "monthlyCents" | "annualCents" | "setupCents" | "customPriced">
+  activation: "trial" | "paid"
+  billingCycle: "monthly" | "annual"
+  trialDays: number
+}
+
+/**
+ * PURE — THE AUTOMATIC-RENEWAL SENTENCE shown directly above the sign-up's subscription box (wave 159, lane 159L resumed; draft
+ * v2026-12-07 document 02 §3). It states, from the tier row's own numbers and never a literal: the plan, the price, the billing
+ * cycle, the setup fee, that it renews automatically until canceled, and how to cancel. The sign-up page renders it and the server
+ * rebuilds it from the catalog and records the exact sentence on the receipt — the same function, so what was shown is what is kept.
+ */
+export function subscriptionRenewalTerms(o: SubscriptionOffer): string {
+  const name = o.tier.displayName
+  if (o.tier.customPriced) return `The ${name} plan is priced by a person: nothing is created or charged until you accept a written quote, and the quote states the price, the billing cycle and how renewal and cancellation work.`
+  const cents = o.billingCycle === "annual" ? o.tier.annualCents : o.tier.monthlyCents
+  if (!(o.tier.monthlyCents > 0) || (o.activation === "paid" && !(cents > 0))) return `The price of the ${name} plan is not set yet, so nothing can be charged; you will see the price and agree to it before any charge.`
+  const setup = o.tier.setupCents > 0 ? `, plus a one-time ${formatTierPrice(o.tier.setupCents)} setup fee on the first invoice` : ""
+  const cancel = "You can cancel online at any time from the Billing page; canceling stops the next renewal."
+  if (o.activation === "trial") {
+    const annual = o.tier.annualCents > 0 ? ` (or each year at ${formatTierPrice(o.tier.annualCents)} a year if you choose annual billing)` : ""
+    return `Your ${o.trialDays}-day free trial starts with no card, and nothing is charged during it; the trial does not turn into a paid plan by itself. If you later subscribe to the ${name} plan, it renews automatically each month at ${formatTierPrice(o.tier.monthlyCents)} a month${annual} until you cancel${setup}. ${cancel}`
+  }
+  const period = o.billingCycle === "annual" ? "year" : "month"
+  return `You are subscribing to the ${name} plan now. It renews automatically each ${period} at ${formatTierPrice(cents)} a ${period} until you cancel${setup}. ${cancel} You keep access until the end of the ${period} you paid for.`
+}
+
 /** The card's call to action: a quoted tier opens the sales door, never a trial/checkout. */
 export function tierCallToAction(t: Pick<PublicTier, "tierName" | "customPriced">): { label: string; href: string } {
   return t.customPriced

@@ -319,9 +319,24 @@ export async function enqueueDialBatchNotifications(
   const rows = (batches ?? []) as Array<{ id: string; proposed_by_agent_id: string | null; proposed_count: number; proposed_at: string | null }>
   if (rows.length === 0) return { agentAlerts: 0, managerEscalations: 0 }
 
-  const { data: mgrs } = await supabase.from("users").select("id")
-    .eq("brokerage_id", brokerageId).in("user_type", [...BROKERAGE_FINANCE_ADMIN_USER_TYPES]).limit(20)
-  const managerIds = ((mgrs ?? []) as Array<{ id: string }>).map((m) => m.id)
+  // WAVE 159 (lane 159A4, §7.2): the managers of EACH batch's agent — that agent's office broker and the tenant-wide seats
+  // (lib/kernel/org-recipients.ts scopeOrgRecipients), ordered — not the tenant's first twenty roster seats, unordered,
+  // which escalated one office's batch to every office. The whole finance roster is read once (a refused read escalates
+  // to nobody, logged); the scope is resolved once per agent, only when a batch is due to escalate.
+  const { data: mgrs, error: mgrErr } = await supabase.from("users").select("id, user_type, location_id, created_at")
+    .eq("brokerage_id", brokerageId).in("user_type", [...BROKERAGE_FINANCE_ADMIN_USER_TYPES]).limit(500)
+  if (mgrErr) console.error(`[voice-dial-batch] manager roster unreadable for ${brokerageId} — no escalation: ${mgrErr.message}`)
+  const roster = mgrErr ? [] : ((mgrs ?? []) as Array<{ id: string }>)
+  const managersByAgent = new Map<string, string[]>()
+  const managerIdsFor = async (agentId: string | null): Promise<string[]> => {
+    const key = agentId ?? ""
+    const hit = managersByAgent.get(key)
+    if (hit) return hit
+    const { scopeOrgRecipients } = await import("@/lib/kernel/org-recipients")
+    const ids = await scopeOrgRecipients(supabase as never, brokerageId, roster, { record: agentId ? { agentId } : null, limit: 20 })
+    managersByAgent.set(key, ids)
+    return ids
+  }
 
   const already = async (userId: string, batchId: string, type: string) => {
     const { data } = await supabase.from("notifications").select("id")
@@ -350,7 +365,7 @@ export async function enqueueDialBatchNotifications(
     }
     // TIER 2 — manager escalation past 4h.
     if (ageHours >= escalationHours) {
-      for (const mid of managerIds) {
+      for (const mid of await managerIdsFor(b.proposed_by_agent_id)) {
         if (mid === agentUserId) continue
         if (await already(mid, b.id, "dial_batch_escalation")) continue
         const { error } = await supabase.from("notifications").insert({

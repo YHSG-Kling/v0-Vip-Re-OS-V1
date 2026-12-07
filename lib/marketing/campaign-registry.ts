@@ -21,7 +21,7 @@
 
 import { createClient } from "@/lib/supabase/server"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
-import type { CatalogFilters, CatalogRow } from "@/lib/marketing/content-catalog"
+import type { CatalogFilters, CatalogLifecycleStage, CatalogRow } from "@/lib/marketing/content-catalog"
 
 // ─── TYPES ────────────────────────────────────────────────────────────────────
 
@@ -220,9 +220,25 @@ export async function registerCampaignSource(params: {
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   return ledgerSessionAction({ brokerageId: brokerageId ?? "", action: "marketing.campaign_source.register", actor: { type: "user", userId: userId }, subject: { type: "marketing_campaign", id: params.campaignId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { source_table: params.sourceTable, source_id: params.sourceId } }, async () => {
   const supabase = await createClient()
+  if (!userId || !brokerageId) return { success: false, error: "Sign in to link content to a campaign." }
+  const config = SOURCE_CONFIGS[params.sourceTable]
+  if (!config) return { success: false, error: "That kind of content cannot be linked to a campaign." }
+
+  // WAVE 159 (159K2): the CAMPAIGN must be one this seat can see in the campaign list — its own, or a brokerage-wide one
+  // (the same rule as app/actions/marketing-studio.ts getCampaigns and listLinkableCampaigns below). Before this, any campaign
+  // id in the tenant was accepted, so a piece could be attached to another agent's private campaign.
+  const { data: campaign, error: campaignError } = await supabase
+    .from("marketing_campaigns")
+    .select("id, agent_user_id, visibility_scope")
+    .eq("id", params.campaignId)
+    .eq("brokerage_id", brokerageId)
+    .maybeSingle()
+  if (campaignError) return { success: false, error: "The campaign could not be checked, so nothing was linked. Try again." }
+  if (!campaign || !campaignVisibleTo(campaign as { agent_user_id: string | null; visibility_scope: string | null }, userId)) {
+    return { success: false, error: "That campaign is not one you can add to." }
+  }
 
   // Fetch source item to get metadata
-  const config = SOURCE_CONFIGS[params.sourceTable]
   const { data: sourceItem, error: fetchError } = await supabase
     .from(params.sourceTable)
     .select(`id, ${config.titleColumn}, ${config.thumbnailColumn ?? "null as thumbnail"}, ${config.previewColumn ?? "null as preview"}`)
@@ -353,6 +369,68 @@ export async function getCampaignSources(campaignId: string): Promise<{
 // (CATALOG_ACTION_WRITERS). The read export is a public endpoint (§4): the tenant, the seat and the scope come from the
 // SESSION only; the service client is used after that gate, and every catalog query is brokerage-filtered.
 
+/** The campaign list rule (app/actions/marketing-studio.ts getCampaigns): a seat sees its own campaigns and brokerage-wide
+ *  ones. Platform-scope campaigns are never a tenant seat's (getPlatformMarketingSummary is the platform staff's view). */
+function campaignVisibleTo(c: { agent_user_id: string | null; visibility_scope: string | null }, userId: string): boolean {
+  return c.visibility_scope !== "platform" && (c.agent_user_id === userId || c.visibility_scope === "brokerage")
+}
+
+/** WAVE 159 (159K2): the campaigns this seat may link a piece to, with the budget each one records (merged from the old
+ *  Registry tab, which linked through registerCampaignSource from the studio's campaign list). Tenant from the session. */
+export async function listLinkableCampaigns(): Promise<{
+  success: boolean; error?: string
+  campaigns: Array<{ id: string; name: string; status: string | null; budgetTotal: number | null; budgetSpent: number | null }>
+  /** the kinds of record registerCampaignSource can link (SOURCE_CONFIGS — the one list) */
+  linkableSources: ContentSourceTable[]
+}> {
+  const linkableSources = Object.keys(SOURCE_CONFIGS) as ContentSourceTable[]
+  const ctx = await getAgentContext()
+  if (!ctx.isAuthenticated || !ctx.userId || !ctx.brokerageId) return { success: false, error: "Sign in to see your campaigns.", campaigns: [], linkableSources }
+  const supabase = await createClient()
+  const { data, error } = await supabase
+    .from("marketing_campaigns")
+    .select("id, campaign_name, status, agent_user_id, visibility_scope, budget_total, budget_spent")
+    .eq("brokerage_id", ctx.brokerageId)
+    .or(`agent_user_id.eq.${ctx.userId},visibility_scope.eq.brokerage`)
+    .order("created_at", { ascending: false })
+    .limit(100)
+  if (error) return { success: false, error: "Your campaigns couldn't be loaded right now.", campaigns: [], linkableSources }
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : typeof v === "string" && v.trim() !== "" && Number.isFinite(Number(v)) ? Number(v) : null)
+  return {
+    success: true, linkableSources,
+    campaigns: ((data ?? []) as Array<Record<string, any>>)
+      .filter((c) => campaignVisibleTo(c as { agent_user_id: string | null; visibility_scope: string | null }, ctx.userId!))
+      .map((c) => ({ id: String(c.id), name: String(c.campaign_name ?? "Untitled campaign"), status: c.status ?? null, budgetTotal: num(c.budget_total), budgetSpent: num(c.budget_spent) })),
+  }
+}
+
+/** WAVE 159 (159K2, with 159I): the PLATFORM's own marketing (VIPAgents.ai's posts and platform-scope campaigns) inside the one
+ *  Command Center — visible ONLY to platform staff who hold the marketing capability (lib/auth/platform-guard.ts, the canonical
+ *  gate); every other seat gets { visible: false } and no platform row is read. Counts only — the work itself happens on the
+ *  platform growth page. Platform data never carries a tenant id, so it can never appear in a tenant's catalog. */
+export async function getPlatformMarketingSummary(): Promise<
+  | { visible: false }
+  | { visible: true; href: string; error: string | null; drafts: { draft: number; approved: number; posted: number } | null; campaigns: { total: number; live: number } | null }
+> {
+  const { requirePlatformCapability } = await import("@/lib/auth/platform-guard")
+  const gate = await requirePlatformCapability("marketing")
+  if (!gate.ok) return { visible: false }
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const svc = createServiceClient()
+  const href = "/dashboard/superadmin/growth"
+  const [d, c] = await Promise.all([
+    svc.from("platform_social_drafts").select("status").neq("status", "discarded").limit(1000),
+    svc.from("marketing_campaigns").select("status").eq("visibility_scope", "platform").limit(1000),
+  ])
+  const drafts = d.error ? null : ((d.data ?? []) as Array<{ status: string | null }>).reduce((acc, r) => {
+    if (r.status === "draft" || r.status === "approved" || r.status === "posted") acc[r.status]++
+    return acc
+  }, { draft: 0, approved: 0, posted: 0 })
+  const campaigns = c.error ? null : { total: (c.data ?? []).length, live: ((c.data ?? []) as Array<{ status: string | null }>).filter((r) => r.status === "live").length }
+  const error = d.error || c.error ? "Part of the platform's marketing could not be read just now, so its count is missing below — not zero." : null
+  return { visible: true, href, error, drafts, campaigns }
+}
+
 async function sessionCatalogViewer() {
   const ctx = await getAgentContext()
   if (!ctx.isAuthenticated || !ctx.userId || !ctx.brokerageId) return null
@@ -365,10 +443,13 @@ async function sessionCatalogViewer() {
 /** The unified, scoped read. Filters are view choices only — they can narrow what the session may see, never widen it. */
 export async function getContentCommandCenter(filters?: Omit<CatalogFilters, "perSourceLimit">): Promise<{
   success: boolean; rows: CatalogRow[]; scopeLabel: string | null; notice: string | null; perSourceLimit: number | null; error?: string
+  /** WAVE 159 (159K2): the delivery lifecycle in order, with the words a person reads — the ONE vocabulary (content-catalog). */
+  stages: Array<{ stage: CatalogLifecycleStage; label: string }>
 }> {
+  const { readContentCatalog, CATALOG_LIFECYCLE_STAGES, CATALOG_LIFECYCLE_LABEL } = await import("@/lib/marketing/content-catalog")
+  const stages = CATALOG_LIFECYCLE_STAGES.map((stage) => ({ stage, label: CATALOG_LIFECYCLE_LABEL[stage] }))
   const session = await sessionCatalogViewer()
-  if (!session) return { success: false, rows: [], scopeLabel: null, notice: null, perSourceLimit: null, error: "Sign in to see your content." }
-  const { readContentCatalog } = await import("@/lib/marketing/content-catalog")
+  if (!session) return { success: false, rows: [], scopeLabel: null, notice: null, perSourceLimit: null, error: "Sign in to see your content.", stages }
   const read = await readContentCatalog(session.db, session.viewer, { ...(filters ?? {}) })
   let notice: string | null = session.viewer.refusal
   if (read.unreadable.length) {
@@ -378,7 +459,7 @@ export async function getContentCommandCenter(filters?: Omit<CatalogFilters, "pe
       raw: read.unreadable.map((u) => `${u.table}: ${u.error}`).join("; "), context: "content-command-center",
     }).sentence
   }
-  return { success: true, rows: read.rows, scopeLabel: read.scopeLabel, notice, perSourceLimit: read.perSourceLimit }
+  return { success: true, rows: read.rows, scopeLabel: read.scopeLabel, notice, perSourceLimit: read.perSourceLimit, stages }
 }
 
 // ─── DELEGATED OFFICE MARKETING (wave 155, lane 155D — owner R7: "if the office is sending marketing for the brokerage

@@ -32,8 +32,22 @@ export async function updateEmailTemplate(id: string, updates: any) {
   // different answers, and collapsing them tells an administrator they are not one.
   if (!admin.ok) return { error: `Could not resolve your permissions: ${admin.error}` };
   if (!admin.isTenantAdmin) return { error: 'Forbidden' };
+
+  // MASS ASSIGNMENT (wave 159, lane 159A4, §7.2). `{ ...updates }` wrote WHATEVER the caller sent: `brokerage_id` moved the
+  // template INTO ANOTHER TENANT (the tenant predicate below only pins the row being matched, not the value being written),
+  // and `id` / `slug` / `created_at` were caller-settable too. The editable fields are now an allowlist — the ones the
+  // editor (app/components/settings/EmailTemplateEditor.tsx) and the create door (create-email-template.ts) own. The
+  // template type is left to the live CHECK (lib/constants/index.ts records why a TypeScript copy of it is the §6 defect).
+  const EDITABLE = ['name', 'subject', 'body', 'template_type', 'is_active', 'variables'] as const;
+  const source = (updates && typeof updates === 'object') ? updates as Record<string, unknown> : {};
+  const safe: Record<string, unknown> = {};
+  for (const k of EDITABLE) if (k in source) safe[k] = source[k];
+  if ('name' in safe && !String(safe.name ?? '').trim()) return { error: 'Template name is required' };
+  const ignored = Object.keys(source).filter((k) => !(EDITABLE as readonly string[]).includes(k) && k !== 'id' && k !== 'updated_at');
+  if (ignored.length > 0) console.warn('[settings] update-email-template ignored non-editable fields:', ignored.join(', '));
+
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger");
-  const lr = await ledgerSessionAction({ brokerageId: ctx.brokerageId, action: "marketing.email_template.update", actor: { type: "user", userId: ctx.actorUserId }, subject: { type: "email_template", id }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { fields: Object.keys(updates ?? {}) } }, async () => {
+  const lr = await ledgerSessionAction({ brokerageId: ctx.brokerageId, action: "marketing.email_template.update", actor: { type: "user", userId: ctx.actorUserId }, subject: { type: "email_template", id }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { fields: Object.keys(safe) } }, async () => {
 
   const svc = createServiceClient();
 
@@ -49,7 +63,7 @@ export async function updateEmailTemplate(id: string, updates: any) {
 
   const { data, error } = await svc
     .from('email_templates')
-    .update({ ...updates, updated_at: new Date().toISOString() })
+    .update({ ...safe, updated_at: new Date().toISOString() })
     .eq('id', id)
     .eq('brokerage_id', ctx.brokerageId)
     .select()

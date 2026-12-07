@@ -669,6 +669,8 @@ interface Gate {
   admin: boolean
   access: TeamBrandAccess
   supabase: Awaited<ReturnType<typeof createClient>>
+  /** The session seat's user_type — the admin arm's list scope is resolved from it (wave 159, lane 159A4). */
+  userType: string
 }
 
 async function gate(): Promise<Gate | { ok: false; error: string }> {
@@ -686,7 +688,7 @@ async function gate(): Promise<Gate | { ok: false; error: string }> {
   const ledTeamId = led.teamId
   const admin = isBrokerageAdmin(ctx.userType ?? ctx.role ?? "")
   const access: TeamBrandAccess = ledTeamId ? "lead" : admin ? "admin" : "none"
-  return { ok: true, userId: ctx.userId, brokerageId: ctx.brokerageId, ledTeamId, admin, access, supabase }
+  return { ok: true, userId: ctx.userId, brokerageId: ctx.brokerageId, ledTeamId, admin, access, supabase, userType: ctx.userType ?? ctx.role ?? "" }
 }
 
 // ── Read ─────────────────────────────────────────────────────────────────────
@@ -814,14 +816,25 @@ async function resolveWritableTeamId(
   if (g.admin && wireTeamId) {
     const { data: row, error: rowErr } = await g.supabase
       .from("teams")
-      .select("id, brokerage_id, deleted_at")
+      .select("id, brokerage_id, deleted_at, location_id")
       .eq("id", wireTeamId)
       .maybeSingle()
     if (rowErr) return { ok: false, error: `Could not verify that team: ${rowErr.message}` }
-    const team = row as { id: string; brokerage_id: string | null; deleted_at: string | null } | null
+    const team = row as { id: string; brokerage_id: string | null; deleted_at: string | null; location_id?: string | null } | null
     if (!team) return { ok: false, error: "That team does not exist in your brokerage." }
     if (team.brokerage_id !== g.brokerageId) return { ok: false, error: "That team belongs to another brokerage." }
     if (team.deleted_at) return { ok: false, error: "That team has been deleted." }
+    // WAVE 159 (lane 159A4): THE ROSTER IS A ROLE, NOT A REACH. isAdminOrBroker let any roster seat — another office's broker,
+    // a team_lead seat that leads no team, the compliance officer — set (and read) ANY team's brand, splits, signature and
+    // revenue goal. The admin arm now needs the ONE list scope (lib/auth/agent-work-oversight.ts) with write reach, and the
+    // team (or its office) inside it: the owner's tenant, an office broker's own office. Every caller of this gate inherits it.
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+    const listed = await resolveAgentWorkListScope(createServiceClient(), { userId: g.userId, brokerageId: g.brokerageId, userType: g.userType })
+    if (!listed.ok) return { ok: false, error: listed.error }
+    if (!listed.scope.canWrite || !agentWorkInListScope(listed.scope, { teamId: team.id, locationId: team.location_id ?? null })) {
+      return { ok: false, error: `You can only ${noun} a team in the offices you oversee.` }
+    }
     return { ok: true, teamId: team.id }
   }
   if (g.ledTeamId) {

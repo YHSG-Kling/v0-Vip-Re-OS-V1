@@ -1,7 +1,7 @@
 'use server'
 
 import { createClient } from '@/lib/supabase/server'
-import { scrapeRedditPosts } from '@/lib/external'
+import { scrapeRedditPosts } from '@/lib/external/apify-client'
 import { sourceFacebook } from '@/lib/lead-pipeline/social-sourcer'
 import { meterVendorSpend } from '@/lib/vendor-governance/meter-vendor'
 import { analyzeLead } from '@/lib/ai'

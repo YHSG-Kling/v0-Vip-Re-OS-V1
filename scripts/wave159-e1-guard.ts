@@ -24,6 +24,14 @@
  *        re-proved here because the brief owns acceptance 52.
  *   T55  (the brief's numbering — the directive's #55 is "lawful local topic creation"; QR identity confidence is closest to its
  *        #54 "source rights") — a scan's identity confidence comes only from what the business put in the person's hands.
+ *   G159-14 (RESUME 2026-12-07, owner's form rules; canaries 55 / 56 / 57) — a phone number is never consent: text, call and e-mail
+ *        marketing are separate, unticked, optional boxes (rendered; a planted pre-checked box is caught; census of every capture
+ *        surface), and the ticked box is stored as its own row with wording version, time, source and the number it covers (the
+ *        listing door, driven). The legacy contacts.tcpa_consent flag authorizes nothing by itself (the ONE TCPA gate, driven:
+ *        refused without a record or privacy acceptance, passed with one, refused for another number). A cookie "Accept all" is not
+ *        phone permission; a STOP binds another record of the same number; a promotional block inside a transactional e-mail is
+ *        bound by the unsubscribe; the controller is named (brokerage on its forms, VIPAgents.ai on its own); the banner's
+ *        categories are the notice draft's.
  *
  * RED AT BASE: W159E1_ROOT=<base tree> runs the same checks against the pre-wave tree.
  * Run: W159E1_ROOT=<tree> NODE_OPTIONS=--max-old-space-size=3072 npx tsx scripts/wave159-e1-guard.ts
@@ -64,13 +72,14 @@ process.env.SECRETS_ENCRYPTION_KEY = randomBytes(32).toString("hex")
 
 // ── seams (installed BEFORE any product module loads) ───────────────────────────────────────────────────────────────────────
 const G = globalThis as any
-G.__E1 = { mem: null as MemClient | null, emitted: [] as any[], ingest: [] as any[], track: [] as any[], gpc: false }
+G.__E1 = { mem: null as MemClient | null, emitted: [] as any[], ingest: [] as any[], track: [] as any[], gpc: false, cookie: null as string | null }
 const NAV = "export const useRouter = () => ({ push(){}, replace(){}, refresh(){}, back(){}, prefetch(){} }); export const usePathname = () => '/'; export const useSearchParams = () => new URLSearchParams(); export const useParams = () => ({}); export const redirect = (u) => { throw new Error('redirect ' + u) }; export const notFound = () => { throw new Error('notFound') }"
 const BY_SPEC: Record<string, string> = {
   "server-only": "export {}",
   "next/cache": "export function revalidatePath(){}; export function revalidateTag(){}; export function unstable_noStore(){}; export function unstable_cache(f){ return f }",
   // A server action's request headers: Global Privacy Control is sent only while a check sets globalThis.__E1.gpc.
-  "next/headers": "export async function headers(){ const m = new Map([['x-forwarded-for', '198.51.100.' + Math.floor(Math.random() * 250)]]); if (globalThis.__E1.gpc) m.set('sec-gpc', '1'); return m }; export async function cookies(){ return { get(){}, getAll(){ return [] }, set(){}, delete(){} } }",
+  // RESUME (G159-14): a check may also send the site's cookie-choice cookie (globalThis.__E1.cookie) — the "accept all" negative.
+  "next/headers": "export async function headers(){ const m = new Map([['x-forwarded-for', '198.51.100.' + Math.floor(Math.random() * 250)]]); if (globalThis.__E1.gpc) m.set('sec-gpc', '1'); if (globalThis.__E1.cookie) m.set('cookie', globalThis.__E1.cookie); return m }; export async function cookies(){ const all = String(globalThis.__E1.cookie || '').split(';').map((p) => p.trim()).filter(Boolean).map((p) => ({ name: p.slice(0, p.indexOf('=')), value: decodeURIComponent(p.slice(p.indexOf('=') + 1)) })); return { get(n){ return all.find((c) => c.name === n) }, getAll(){ return all }, set(){}, delete(){} } }",
   "next/navigation": NAV,
   "next/navigation.js": NAV,
   "@/lib/supabase/service": "export function createServiceClient(){ return globalThis.__E1.mem }",
@@ -148,7 +157,8 @@ async function main() {
 
   // ═══ T46 · THE WORDING ═════════════════════════════════════════════════════════════════════════════════════════════════════
   section("T46  the website acknowledgment and cookie wording — ONE store, versioned drafts, HELD until approved")
-  const KEYS = ["website_acknowledgment", "cookie_category_necessary", "cookie_category_analytics", "cookie_category_marketing", "tracking_retention_notice", "gpc_signal_honored", "phone_field_note", "ai_chat_assistant_disclosure"]
+  const KEYS = ["website_acknowledgment", "cookie_category_necessary", "cookie_category_functional", "cookie_category_analytics", "cookie_category_marketing", "tracking_retention_notice", "gpc_signal_honored", "phone_field_note", "ai_chat_assistant_disclosure",
+    "controller_statement_tenant", "controller_statement_platform", "controller_statement_site", "c15_service_notice_next"]
   const store: any[] = Array.isArray(cc.CONSENT_WORDING_STORE) ? cc.CONSENT_WORDING_STORE : []
   const entries = KEYS.map((k) => store.filter((e) => e.key === k))
   check(`T46 POSITIVE the store holds each of the ${KEYS.length} site texts exactly once (${entries.filter((e) => e.length === 1).length} found)`, entries.every((e) => e.length === 1), KEYS.filter((_, i) => entries[i].length !== 1))
@@ -213,9 +223,10 @@ async function main() {
   check("T46 POSITIVE layered: it links the privacy notice, the terms and the privacy-requests page (the rights-request entry point), and reopens on #cookie-choices",
     /href=\{PRIVACY_NOTICE_HREF\}/.test(banner) && /TERMS_HREF/.test(banner) && /PRIVACY_REQUESTS_HREF/.test(banner) && /SITE_CHOICES_HASH/.test(banner) && /"\/privacy\/request"/.test(boxes) && /"\/legal"/.test(boxes) && cc.SITE_CHOICES_HASH === "#cookie-choices" && has("app/privacy/request") && has("app/legal/page.tsx"))
   check("T46 POSITIVE the banner reads Global Privacy Control in the browser and the choice through the ONE decision; its words come from the store",
-    /globalPrivacyControl/.test(boxes) && /siteTrackingChoices\(/.test(boxes) && /renderSiteWording\("website_acknowledgment"/.test(banner) && /SITE_TRACKING_CATEGORY_WORDING\.analytics/.test(banner) && /CONSENT_WORDING_HELD_LABEL/.test(banner))
-  check("T46 POSITIVE accessible: a labelled non-modal region, native checkboxes with labels, a polite live region, nothing pre-checked",
-    /role="region"/.test(banner) && /aria-labelledby="site-consent-title"/.test(banner) && /htmlFor="site-consent-analytics"/.test(banner) && /aria-live="polite"/.test(banner) && !/defaultChecked|checked=\{\s*true\s*\}/.test(boxes))
+    /globalPrivacyControl/.test(boxes) && /siteTrackingChoices\(/.test(boxes) && /renderSiteWording\("website_acknowledgment"/.test(banner) && /SITE_NOTICE_CATEGORIES\.map\(/.test(banner) && /renderSiteWording\(c\.wording/.test(banner) && /CONSENT_WORDING_HELD_LABEL/.test(banner)
+    && Array.isArray(cc.SITE_NOTICE_CATEGORIES) && cc.SITE_NOTICE_CATEGORIES.some((c: any) => c.wording === "cookie_category_analytics" && c.switchId === "analytics") && cc.SITE_NOTICE_CATEGORIES.some((c: any) => c.wording === "cookie_category_marketing" && c.switchId === "marketing"))
+  check("T46 POSITIVE accessible: a labelled non-modal region, native checkboxes with labels (each switch's label names its input's id), a polite live region, nothing pre-checked",
+    /role="region"/.test(banner) && /aria-labelledby="site-consent-title"/.test(banner) && /htmlFor=\{`site-consent-\$\{c\.switchId\}`\}/.test(banner) && /id=\{`site-consent-\$\{c\.switchId\}`\}/.test(banner) && /type="checkbox"/.test(banner) && /aria-live="polite"/.test(banner) && !/defaultChecked|checked=\{\s*true\s*\}/.test(boxes))
   check("T46 POSITIVE the banner adds NO module to the import graph — it lives in the module every C15 form already loads", bannerAt >= 0 && !has("app/components/forms/SiteConsentBanner.tsx") && !has("app/components/SiteConsentBanner.tsx"))
 
   // ═══ T46 · THE WIDGET'S VISIT TRACKER ══════════════════════════════════════════════════════════════════════════════════════
@@ -645,10 +656,285 @@ async function main() {
     check("T46 POSITIVE CONTROL the header finder flags a planted header with no notice", !noticeAfterHeader(`<div><button aria-label="Close">x</button></div>\n<div className="video" />`, /aria-label="Close"/g, /<\/div>/))
   }
 
+  // ═══ G159-14 (RESUME 2026-12-07) · THE OWNER'S FORM RULES ═════════════════════════════════════════════════════════════════
+  // "phone number on a form adds another check box … that they agree to get … and for the … to call, text, e-mail". A phone number
+  // is never consent; each marketing permission is its own optional, unticked box; the legacy Boolean authorizes nothing by itself;
+  // a cookie choice is not phone permission; an opt-out binds every sender; the controller is named. Owner canaries 55, 56, 57.
+  const g14Cb = await tryLoad("app/components/forms/ConsentBoxes.tsx")
+  const g14Rcc = await tryLoad("lib/kernel/compliance/require-contact-consent.ts")
+  const g14Gate = await tryLoad("lib/communication/tcpa-gate.ts")
+  const g14Ll = await tryLoad("app/actions/listing-landing.ts")
+  const g14Sup = await tryLoad("lib/kernel/compliance/check-suppression.ts")
+  const notConsentBlocked = (res: any) => !!res && (res.allowed === true || res.blockReason === "quiet_hours")
+  const MARKETING_PURPOSES: string[] = Array.isArray(cc.CONSENT_MARKETING_PURPOSES) ? [...cc.CONSENT_MARKETING_PURPOSES] : ["real_estate_services", "market_updates", "listing_alerts"]
+  const isMarketingRow = (e: Row) => e.consented === true && (e.purposes ?? []).some((p: string) => MARKETING_PURPOSES.includes(p))
+  const subFor = (m: Record<string, boolean>) => cc.consentSubmissionFor?.({ serviceDelivery: true, marketing: { email: false, sms: false, voice: false, direct_mail: false, ...m } }, { door: "listing_inquiry", brandName: BRAND })
+  const freshen = (c: Row | undefined) => { if (c) Object.assign(c, { dnc_status: false, dnc_verified_at: new Date(NOW - DAY).toISOString(), phone_status: "valid", phone_validated_at: new Date(NOW - DAY).toISOString(), sms_opt_out: false, opt_out_channels: [] }) }
+  /** The real listing door (app/actions/listing-landing.ts submitListingInquiry) on a fresh in-memory tenant. */
+  const listingDoor = async () => {
+    const LA = id(), AG = id()
+    const mem = memSupabase({
+      brokerages: [{ id: B1, name: BRAND }], agents: [{ id: AG, brokerage_id: B1, first_name: "Ann", last_name: "Agent", user_id: null, is_active: true, team_id: null }],
+      listings: [{ id: LA, brokerage_id: B1, agent_id: AG, status: "active", deleted_at: null, address: "1 Harbor Way" }],
+      contacts: [], leads: [], contact_consent_events: [], listing_inquiries: [], people: [], person_identities: [], lifecycle_events: [], outbound_message_compliance_log: [],
+      agent_action_ledger: [], notifications: [], users: [], brokerage_brand_settings: [], privacy_acceptances: [], self_heal_events: [], platform_contract_templates: [],
+    }, { uuidIds: true, stampCreatedAt: true })
+    const statuses = await tryLoad("lib/listings/listing-status-sync.ts")
+    if (typeof statuses.publiclyVisibleListingStatuses === "function") mem.tables.listings[0].status = statuses.publiclyVisibleListingStatuses()[0] ?? "active"
+    G.__E1.mem = mem
+    return { mem, LA }
+  }
+  const inquire = (LA: string, who: string, phone: string, marketing: Record<string, boolean>) =>
+    drive(() => g14Ll.submitListingInquiry({ listingId: LA, name: `${who} Person`, email: `${who.toLowerCase()}@example.test`, phone, message: "Is it still available?", consent: subFor(marketing) }))
+  const contactBy = (mem: MemClient, who: string) => (mem.tables.contacts ?? []).find((x) => x.email === `${who.toLowerCase()}@example.test`)
+  const consentRowsOf = (mem: MemClient, cid: string | undefined) => (mem.tables.contact_consent_events ?? []).filter((e) => !!cid && e.contact_id === cid)
+  const campaignTextTo = (c: Row) => drive(() => g14Gate.enforceTCPACompliance({ channel: "sms", phone: c.phone, contactId: c.id, brokerageId: B1, channelPurpose: "campaign" }))
+  const MKT_IDS = ["consent-sms", "consent-voice", "consent-email"]
+  const inputTag = (h: string, cid: string) => h.match(new RegExp(`<input[^>]*\\bid="${cid}"[^>]*>`))?.[0] ?? ""
+  const labelled = (h: string, cid: string) => new RegExp(`<label[^>]*\\bfor="${cid}"`).test(h)
+
+  section("G159-14 / canary 55  a phone number never consents — text, call and e-mail marketing are SEPARATE, UNCHECKED, optional boxes, each stored with its wording version, time, source and the number it covers")
+  {
+    const r0 = await renderHtml(g14Cb, "ConsentBoxes", { door: "listing_inquiry", brandName: BRAND, value: cc.EMPTY_CONSENT_VALUE, onChange: () => {} })
+    check("C55 POSITIVE (rendered) text, call and e-mail marketing are three separate native checkboxes, each with its own label",
+      MKT_IDS.every((x) => /type="checkbox"/.test(inputTag(r0.html, x)) && labelled(r0.html, x)), r0.err ?? MKT_IDS.map((x) => inputTag(r0.html, x)))
+    const forced = (h: string) => MKT_IDS.filter((x) => inputTag(h, x) === "" || /\schecked(=""|\s|\/|>)/.test(inputTag(h, x)) || /\srequired\b|aria-required/.test(inputTag(h, x)))
+    check("C55 NEGATIVE (rendered) no marketing box is pre-checked or required — declining is the starting state", forced(r0.html).length === 0, forced(r0.html))
+    const planted = await renderHtml(g14Cb, "ConsentBoxes", { door: "listing_inquiry", brandName: BRAND, value: { serviceDelivery: false, marketing: { email: false, sms: false, voice: true, direct_mail: false } }, onChange: () => {} })
+    check("C55 NEGATIVE CONTROL (pre-checked telemarketing box) the same finder flags a call box rendered pre-checked", forced(planted.html).includes("consent-voice") && !forced(planted.html).includes("consent-sms"), forced(planted.html))
+    const ev = cc.EMPTY_CONSENT_VALUE
+    check("C55 POSITIVE every form's starting value is the ONE frozen all-false value, and the hook starts from it",
+      !!ev && Object.isFrozen(ev) && Object.isFrozen(ev.marketing) && ev.serviceDelivery === false && Object.values(ev.marketing).every((v) => v === false) && /useState<ConsentComponentValue>\(EMPTY_CONSENT_VALUE\)/.test(code("app/components/forms/ConsentBoxes.tsx")))
+
+    // the census: no capture surface pre-checks a box, whether it uses the component or its own state
+    const inv = await import(pathToFileURL(join(process.cwd(), "scripts/capture-surface-inventory.ts")).href)
+    const surfaces = (inv.detectCaptureSurfaces(ROOT).found as Array<{ file: string }>).map((s) => s.file).filter((f) => f.endsWith(".tsx"))
+    const PRECHECK = /defaultChecked(?!=\{\s*false\s*\})|checked=\{\s*true\s*\}|marketing:\s*\{[^}]*\b(?:email|sms|voice|direct_mail):\s*true/
+    const trueConsentState = (s: string) => [...s.matchAll(/\[\s*(\w+)\s*,\s*\w+\s*\]\s*=\s*useState(?:<[^>]*>)?\(\s*true\s*\)/g)].map((m) => m[1]).filter((n) => /consent|tcpa|opt.?in|marketing|agree|sms|texts?$|calls?$/i.test(n))
+    const offenders = surfaces.filter((f) => { const s = code(f); return PRECHECK.test(s) || trueConsentState(s).length > 0 })
+    const withBoxes = surfaces.filter((f) => /<ConsentBoxes\b/.test(code(f))).length
+    console.log(`  · pre-check census: ${surfaces.length} capture surfaces (.tsx) from the inventory, ${withBoxes} render the ONE component directly`)
+    check(`C55 NEGATIVE no capture surface pre-checks a consent box (${surfaces.length} read, ${offenders.length} offending)`, surfaces.length >= 20 && offenders.length === 0, offenders)
+    check("C55 POSITIVE CONTROL the census flags a planted defaultChecked, a planted ticked marketing value and a planted `useState(true)` consent — and passes a box bound to its state",
+      PRECHECK.test(`<input type="checkbox" defaultChecked />`) && PRECHECK.test(`setValue({ serviceDelivery: true, marketing: { email: false, sms: true } })`) && trueConsentState(`const [smsConsent, setSmsConsent] = useState(true)`).length === 1 && !PRECHECK.test(`<input type="checkbox" checked={value.marketing.sms} />`) && trueConsentState(`const [open, setOpen] = useState(true)`).length === 0)
+
+    // DRIVEN through the real listing door: declining every marketing box still submits; a ticked text box is its own row
+    const { mem, LA } = await listingDoor()
+    const declined = await inquire(LA, "Dee", "+13055550123", {})
+    const ticked = await inquire(LA, "Tia", "(305) 555-0199", { sms: true })
+    const dee = contactBy(mem, "Dee"), tia = contactBy(mem, "Tia")
+    check("C55 POSITIVE (driven) the form goes through when the person declines every marketing box — the inquiry is captured and NO marketing consent is written",
+      (declined.r as any)?.success === true && !!dee && consentRowsOf(mem, dee.id).length > 0 && !consentRowsOf(mem, dee.id).some(isMarketingRow), { r: declined.r, threw: declined.threw, rows: consentRowsOf(mem, dee?.id).map((e) => e.purposes) })
+    const smsRow = consentRowsOf(mem, tia?.id).find((e) => e.consented === true && e.evidence?.consent_box === "marketing_sms")
+    check("C55 POSITIVE (driven) the ticked text box is stored as its OWN row: wording version, time, source, the number it covers, the text channel only, and words naming rates and STOP",
+      (ticked.r as any)?.success === true && !!smsRow && String(smsRow.consent_text_version ?? "").startsWith(String(cc.CONSENT_COMPONENT_VERSION)) && !!(smsRow.captured_at ?? smsRow.created_at) && !!smsRow.consent_source
+        && smsRow.evidence?.phone_covered === "3055550199" && JSON.stringify(smsRow.channels) === JSON.stringify(["sms"]) && /data rates/i.test(String(smsRow.consent_text)) && /STOP/.test(String(smsRow.consent_text)),
+      { threw: ticked.threw, smsRow })
+    check("C55 NEGATIVE (driven) the call box left unticked wrote no call-marketing consent — one tick is one permission", !!tia && !consentRowsOf(mem, tia.id).some((e) => e.consented === true && e.evidence?.consent_box === "marketing_voice"))
+
+    // the wording: the text box carries every element the owner named; the call box's gap has its held replacement in the ONE store
+    const w = cc.consentComponentWording({ door: "listing_inquiry", brandName: BRAND })
+    check("C55 POSITIVE the text box names the sender, the purpose, automated technology, message and data rates, frequency and STOP",
+      w.marketing.sms.includes(BRAND) && /new listings/.test(w.marketing.sms) && /automated/.test(w.marketing.sms) && /data rates/.test(w.marketing.sms) && /frequency/.test(w.marketing.sms) && /STOP/.test(w.marketing.sms))
+    const callElements = (t: string) => /call/i.test(t) && /artificial or prerecorded voice/.test(t) && /frequency/i.test(t) && /rates/i.test(t) && /STOP/.test(t) && /withdraw/i.test(t)
+    const pewc = store.find((e) => e.key === "tcpa_express_written_consent")
+    check("C55 POSITIVE the call-marketing wording names automated or artificial voice, frequency, rates and STOP / withdrawal — in the live box or in the replacement the owner is asked to approve",
+      callElements(w.marketing.voice) || (!!pewc && String(pewc.template).includes("{brand}") && callElements(String(pewc.template))), pewc?.version)
+    if (!callElements(w.marketing.voice)) console.log(`  · OWNER-HELD: the live call box (${cc.CONSENT_COMPONENT_VERSION}) names the sender, the purpose and automated or prerecorded calls, but not a frequency or how to stop calls; its replacement (tcpa_express_written_consent ${pewc?.version}) waits for the owner's approval.`)
+    const svcNext = typeof cc.renderSiteWording === "function" ? cc.renderSiteWording("c15_service_notice_next", { brandName: BRAND }) : null
+    check("C55 POSITIVE the replacement for the required service box is a NOTICE with no box: a phone number signs the person up for no automated call, text or marketing — only the separate optional boxes do",
+      !!svcNext && /does not sign you up for automated or prerecorded calls or texts, or for marketing/.test(svcNext.text) && /separate boxes below/.test(svcNext.text) && /optional/.test(svcNext.text), svcNext?.text)
+    if (/email, phone call or text message/.test(w.serviceDelivery)) console.log(`  · OWNER-HELD: the live service box (${cc.CONSENT_COMPONENT_VERSION}) is REQUIRED and names email, phone call and text in one sentence — the bundled shape the owner forbids. It stays until the owner approves c15_service_notice_next (above) and a C15 version bump swaps the box for the notice.`)
+  }
+
+  section("G159-14 / canary 56  the legacy tcpa_consent flag authorizes NOTHING by itself — the ONE TCPA gate, driven")
+  {
+    const C_FLAG = id(), C_ROW = id(), C_PRIV = id(), C_OTHER = id()
+    const mem = memSupabase({
+      brokerages: [{ id: B1, name: BRAND }],
+      contacts: [contactRow(C_FLAG, B1), contactRow(C_ROW, B1), contactRow(C_PRIV, B1), contactRow(C_OTHER, B1)],
+      contact_consent_events: [], outbound_message_compliance_log: [], leads: [], platform_contract_templates: [],
+      privacy_acceptances: [{ id: id(), contact_id: C_PRIV, user_id: null, brokerage_id: B1, evidence_kind: "consented", policy_type: "tcpa_consent", policy_version: "privacy-notice-fixture-v1", notice_template_id: null, accepted_at: new Date(NOW - 3 * DAY).toISOString() }],
+    }, { uuidIds: true, stampCreatedAt: true })
+    G.__E1.mem = mem
+    const w = cc.consentComponentWording({ door: "listing_inquiry", brandName: BRAND })
+    const coveredKey = typeof g14Rcc.CONSENT_PHONE_COVERED_KEY === "string" ? g14Rcc.CONSENT_PHONE_COVERED_KEY : "phone_covered"
+    const recordBoxes = async (cid: string, covers: string) => {
+      for (const [ch, txt] of [["sms", w.marketing.sms], ["voice", w.marketing.voice]] as const) {
+        await quiet(() => g14Rcc.persistContactConsent({ brokerageId: B1, contactId: cid, consentText: `${w.marketingLead} ${txt} ${w.footer}`, consentSource: "listing_inquiry", consented: true, channel: "phone", stampPartyColumns: false, client: mem,
+          scope: { textVersion: `${w.version}:listing_inquiry`, purposes: MARKETING_PURPOSES, channels: [ch], evidence: { [coveredKey]: covers, consent_box: `marketing_${ch}` }, idempotencyKey: `g14:${cid}:${ch}` } }))
+      }
+    }
+    await recordBoxes(C_ROW, "3055550123")
+    await recordBoxes(C_OTHER, "3055550777")
+    const logs = () => mem.tables.outbound_message_compliance_log ?? []
+    const send = async (cid: string, extra: Record<string, unknown> = {}, phone = PHONE) => {
+      const res = await drive(() => g14Gate.enforceTCPACompliance({ channel: "sms", phone, contactId: cid, brokerageId: B1, ...extra }))
+      return { r: res.r as any, threw: res.threw, log: logs().at(-1) ?? null }
+    }
+    const noEvidence = (x: { r: any; log: any }) => x.r?.allowed === false && x.r?.blockReason === "no_consent" && x.log?.details?.reason === "no_evidence"
+    const flagText = await send(C_FLAG)
+    const flagCampaign = await send(C_FLAG, { channelPurpose: "campaign" })
+    const flagAi = await send(C_FLAG, { channel: "call", channelPurpose: "campaign", artificialVoice: true })
+    check("C56 NEGATIVE (unproven legacy flag) tcpa_consent=true with NO consent record and NO privacy acceptance: a text, a campaign text and an AI-voice campaign call are ALL refused and logged 'no_evidence'",
+      noEvidence(flagText) && noEvidence(flagCampaign) && noEvidence(flagAi), { flagText: flagText.r, flagCampaign: flagCampaign.r, flagAi: flagAi.r, log: flagAi.log?.details })
+    const rowCampaign = await send(C_ROW, { channelPurpose: "campaign" })
+    const rowAi = await send(C_ROW, { channel: "call", channelPurpose: "campaign", artificialVoice: true })
+    const restsOn = (x: { r: any; log: any }, kind: string) => x.r?.blockReason === "quiet_hours" || x.log?.details?.consent_decision?.evidence === kind
+    check("C56 POSITIVE CONTROL the same flag WITH the recorded text and call boxes for this number → the campaign text and the AI call pass consent, and the allowed log names the record they rest on",
+      notConsentBlocked(rowCampaign.r) && notConsentBlocked(rowAi.r) && restsOn(rowCampaign, "consent_record") && restsOn(rowAi, "consent_record"), { rowCampaign: rowCampaign.r, rowAi: rowAi.r, log: rowCampaign.log?.details })
+    const priv = await send(C_PRIV, { channelPurpose: "campaign" })
+    check("C56 POSITIVE CONTROL a standing privacy acceptance for texts and calls is evidence too (the decision names it)", notConsentBlocked(priv.r) && restsOn(priv, "privacy_acceptance"), { r: priv.r, log: priv.log?.details })
+    const txn = await send(C_FLAG, { transactional: true })
+    check("C56 POSITIVE CONTROL a transactional text the person asked for keeps its own contract (not refused for consent)", notConsentBlocked(txn.r), txn.r)
+    const otherHere = await send(C_OTHER, { channelPurpose: "campaign" })
+    const otherThere = await send(C_OTHER, { channelPurpose: "campaign" }, "+13055550777")
+    check("C56 NEGATIVE a consent recorded for ANOTHER number is not permission to text this one — the row names the number it covers", noEvidence(otherHere), { r: otherHere.r, log: otherHere.log?.details })
+    check("C56 POSITIVE CONTROL the same record lets a text reach the number it names", notConsentBlocked(otherThere.r) && restsOn(otherThere, "consent_record"), otherThere.r)
+    const emptyScope = { rows: [], optedOut: [], scopeReadable: true }
+    const pd = g14Rcc.decidePromotionalContact?.({ channel: "sms", purpose: "market_updates", promotional: true, phone: PHONE, scope: emptyScope, privacy: { state: "none" } })
+    const pn = g14Rcc.decidePromotionalContact?.({ channel: "sms", promotional: false, phone: PHONE, scope: emptyScope, privacy: { state: "none" } })
+    check("C56 POSITIVE (pure) with nothing on record a promotional text is 'no_evidence', and a non-promotional one is answered with evidence null — which the gate refuses", pd?.allowed === false && pd?.basis === "no_evidence" && pn?.evidence === null, { pd, pn })
+    const gateSrc = code("lib/communication/tcpa-gate.ts")
+    const msg = code("lib/providers/messaging/index.ts")
+    check("C56 POSITIVE every non-transactional text or call through the ONE gate meets the evidence rule, and both send primitives (sendSMS, placeCall) call that gate before any adapter",
+      /if \(!input\.transactional\)[\s\S]*?if \(!decision\.evidence\)[\s\S]{0,200}"no_consent"/.test(gateSrc) && /export async function sendSMS[\s\S]*?enforceTCPACompliance\([\s\S]*?SMS_ADAPTERS\[/.test(msg) && /export async function placeCall[\s\S]*?enforceTCPACompliance\(/.test(msg))
+  }
+
+  section("G159-14 item 3  a cookie choice is not phone permission — 'Accept all' on the site banner, driven through the listing door")
+  {
+    const { mem, LA } = await listingDoor()
+    G.__E1.cookie = choiceCookie(ackVersion, true, true, false)
+    const accepted = await inquire(LA, "Cory", "+13055550133", {})
+    const acceptedTicked = await inquire(LA, "Tess", "+13055550144", { sms: true })
+    G.__E1.cookie = null
+    const cory = contactBy(mem, "Cory"), tess = contactBy(mem, "Tess")
+    freshen(cory); freshen(tess)
+    const coryGate = cory ? await campaignTextTo(cory) : null
+    const tessGate = tess ? await campaignTextTo(tess) : null
+    check("C55 NEGATIVE (driven, cookie agreement used as phone permission) a visitor who chose 'Accept all' cookies and ticked no marketing box gets NO marketing consent, and a campaign text to them is REFUSED",
+      (accepted.r as any)?.success === true && !!cory && !consentRowsOf(mem, cory.id).some(isMarketingRow) && (coryGate?.r as any)?.allowed === false && (coryGate?.r as any)?.blockReason === "no_consent", { r: accepted.r, threw: accepted.threw, gate: coryGate?.r })
+    check("C55 POSITIVE CONTROL with the same cookie, the visitor who ticked the separate text box may receive a campaign text — the box is the permission",
+      (acceptedTicked.r as any)?.success === true && notConsentBlocked(tessGate?.r), { r: acceptedTicked.r, gate: tessGate?.r })
+    const readsChoice = (s: string) => /siteTrackingChoices\(|siteChoicesFromCookieHeader\(|SITE_CHOICES_COOKIE|vip_privacy_choices/.test(s)
+    const CONSENT_PATH = ["lib/contact-pipeline/contact-capture.ts", "lib/kernel/compliance/require-contact-consent.ts", "lib/communication/tcpa-gate.ts", "app/actions/listing-landing.ts", "lib/providers/dispatch.ts", "lib/providers/messaging/index.ts", "lib/kernel/compliance/check-suppression.ts"]
+    check("C55 NEGATIVE the consent writers, the consent reader, the TCPA gate, the dispatcher and the send primitives never read the cookie choice",
+      CONSENT_PATH.every((f) => code(f).length > 0 && !readsChoice(code(f))), CONSENT_PATH.filter((f) => !code(f) || readsChoice(code(f))))
+    check("C55 POSITIVE CONTROL the cookie-read finder sees a planted read", readsChoice("const c = siteTrackingChoices({ cookieValue })") && !readsChoice("const c = consentGrantsFromComponent(body.consent)"))
+    const qs = code("app/api/qr/submit/route.ts")
+    const declAt = qs.indexOf("const siteChoice =")
+    const uses = [...qs.matchAll(/\bsiteChoice\b/g)].map((m) => m.index ?? 0)
+    check("C55 POSITIVE the QR form reads the cookie choice ONLY to decide whether its own earlier scan may be linked — after the consent was captured from the ticked boxes",
+      declAt > 0 && uses.every((i) => i >= declAt && i < declAt + 600) && qs.indexOf("captureConsentedContact(") > 0 && qs.indexOf("captureConsentedContact(") < declAt && /consentGrantsFromComponent\(body\.consent/.test(qs))
+  }
+
+  section("G159-14  an opt-out is not bypassed by a different publisher — a STOP binds every sender and every record of that number in the brokerage (driven)")
+  {
+    const P1 = id(), P2 = id(), P3 = id()
+    const mem = memSupabase({
+      contacts: [{ ...contactRow(P1, B1), phone: "+13055550123", lead_source: "listing_inquiry" }, { ...contactRow(P2, B1), phone: "(305) 555-0123", lead_source: "partner_publisher" }, { ...contactRow(P3, B1), phone: "+13055550188" }],
+      contact_suppression_list: [], platform_suppression_list: [], contact_consent_events: [], outbound_message_compliance_log: [],
+    }, { uuidIds: true, stampCreatedAt: true })
+    const stop = await drive(() => g14Sup.addSuppression({ brokerageId: B1, contactId: P1, phone: "+13055550123", channel: "sms", reason: "Replied STOP", source: "sms_stop" }, { client: mem }))
+    const asOther = await drive(() => g14Sup.checkSuppression({ brokerageId: B1, contactId: P2, phone: "(305) 555-0123", channel: "sms" }, { client: mem }))
+    const byNumber = await drive(() => g14Sup.checkSuppression({ brokerageId: B1, contactId: null, email: null, phone: "305-555-0123", channel: "sms" }, { client: mem }))
+    const elsewhere = await drive(() => g14Sup.checkSuppression({ brokerageId: B1, contactId: P3, phone: "+13055550188", channel: "sms" }, { client: mem }))
+    check("C55 POSITIVE (driven) a STOP texted in reply to one sender lands on the ONE suppression list", (stop.r as any)?.suppressed === true, stop)
+    check("C55 NEGATIVE (driven, opt-out bypass by a different publisher) another record of the same number — another lead source, another spelling — is still SUPPRESSED, and so is a send that names only the number",
+      (asOther.r as any)?.suppressed === true && (byNumber.r as any)?.suppressed === true, { asOther: asOther.r, byNumber: byNumber.r })
+    check("C55 POSITIVE CONTROL a different number in the same brokerage is not suppressed (the list binds the number, not everyone)", (elsewhere.r as any)?.suppressed === false, elsewhere.r)
+    check("C55 POSITIVE the text dispatcher asks the list by the NUMBER as well as by the contact",
+      /checkSuppression\(\{\s*brokerageId: params\.brokerageId,\s*contactId: null,\s*email: null,\s*phone: params\.to,\s*channel: "sms"\s*\}\)/.test(code("lib/providers/dispatch.ts")))
+  }
+
+  section("G159-14  an unsubscribed person gets no promotional mix — a 'transactional' e-mail carrying a promotional block is marketing, and the unsubscribe binds it (driven)")
+  {
+    const cp = await tryLoad("lib/providers/campaign-purpose.ts")
+    const U = id()
+    const mem = memSupabase({
+      contacts: [{ ...contactRow(U, B1), email: "una@example.test", email_unsubscribed: true, email_opt_out: true }],
+      contact_suppression_list: [{ id: id(), brokerage_id: B1, contact_id: U, email: "una@example.test", phone: null, channel: "email", suppression_reason: "Unsubscribed from the footer link", source: "email_footer" }],
+      platform_suppression_list: [],
+    }, { uuidIds: true })
+    const attr = String(cp.PROMOTIONAL_BLOCK_ATTR ?? "data-email-promotional")
+    const classify = typeof cp.classifyEmailPrimaryPurpose === "function" ? cp.classifyEmailPrimaryPurpose : null
+    const mixed = classify?.({ channelPurpose: "transactional", systemSource: "home_value_report", html: `<p>Your home value report is ready.</p><div ${attr}="1">New listings near you</div>` })
+    const plain = classify?.({ channelPurpose: "transactional", systemSource: "home_value_report", html: `<p>Your home value report is ready.</p>` })
+    const sMixed = await drive(() => g14Sup.checkSuppression({ brokerageId: B1, contactId: U, email: "una@example.test", channel: "email", transactionalBasis: mixed?.transactionalBasis ?? null }, { client: mem }))
+    const sPlain = await drive(() => g14Sup.checkSuppression({ brokerageId: B1, contactId: U, email: "una@example.test", channel: "email", transactionalBasis: plain?.transactionalBasis ?? null }, { client: mem }))
+    check("C55 NEGATIVE (driven, unsubscribed promotional mix) a report e-mail with a promotional block is judged MARKETING (no transactional basis), and the unsubscribe SUPPRESSES it",
+      mixed?.commercial === true && mixed?.transactionalBasis === null && (sMixed.r as any)?.suppressed === true, { mixed, s: sMixed.r })
+    check("C55 POSITIVE CONTROL the same report without the block is a verified transactional message, which a marketing unsubscribe does not stop",
+      plain?.commercial === false && !!plain?.transactionalBasis && (sPlain.r as any)?.suppressed === false, { plain, s: sPlain.r })
+  }
+
+  section("G159-14 / canary 57  a QR scan is never promoted to a named person — the T47 / T55 checks above, by name")
+  console.log("  · canary 57 is held by: 'T47 NEGATIVE a GENERIC code scanned from the same network and phone …', 'T47 NEGATIVE the SAME personal grant from a browser sending Global Privacy Control …', 'T47 NEGATIVE the same grant when the visitor's stored marketing choice is off …', 'T55 NEGATIVE the confidence function cannot be handed a network or browser signal …', with their positive controls")
+
+  section("G159-14 item 4  who is responsible — the brokerage is the controller on its forms and VIPAgents.ai its processor; VIPAgents.ai is the controller on its own site")
+  {
+    const tenant = await renderHtml(g14Cb, "ConsentBoxes", { door: "web_form", brandName: BRAND, value: cc.EMPTY_CONSENT_VALUE, onChange: () => {} })
+    const platform = await renderHtml(g14Cb, "ConsentBoxes", { door: "web_form", brandName: "VIPAgents.ai", value: cc.EMPTY_CONSENT_VALUE, onChange: () => {} })
+    const demo = await renderHtml(await tryLoad("app/demo/demo-request-form.tsx"), "DemoRequestForm", {})
+    const started = await renderHtml(await tryLoad("app/get-started/get-started-form.tsx"), "GetStartedForm", {})
+    const t = tenant.html
+    check("G14 POSITIVE (rendered) a brokerage's form names the brokerage as responsible for the information (the controller) and VIPAgents.ai as the processor acting on its instructions",
+      /data-consent-wording="controller_statement_tenant"/.test(t) && t.includes(`${BRAND} is responsible for the information you give on this form (the controller)`) && t.includes(`VIPAgents.ai runs this website and its software for ${BRAND}`) && /\(the processor\)/.test(t), tenant.err ?? t.slice(-900))
+    const platformAsController = (h: string) => /VIPAgents\.ai is responsible for the information/.test(h)
+    check("G14 NEGATIVE (rendered) a brokerage's form never names VIPAgents.ai as the controller — and the same finder sees it on the platform's own form (positive control)", !platformAsController(t) && platformAsController(platform.html))
+    check("G14 POSITIVE (rendered) the platform's own forms (demo request, get started) name VIPAgents.ai as the controller",
+      [demo.html, started.html].every((h) => /data-consent-wording="controller_statement_platform"/.test(h) && platformAsController(h)), { demo: demo.err, started: started.err })
+    const site = typeof cc.renderSiteWording === "function" ? cc.renderSiteWording("controller_statement_site", { brandName: cc.PLATFORM_CONTROLLER_NAME }) : null
+    check("G14 POSITIVE the cookie banner (on every page) states both roles — on a brokerage's page the brokerage is the controller, on VIPAgents.ai's own pages VIPAgents.ai is",
+      /renderSiteWording\("controller_statement_site"/.test(code("app/components/forms/ConsentBoxes.tsx")) && !!site && /that brokerage is responsible for your information \(the controller\)/.test(site.text) && /VIPAgents\.ai is responsible for it/.test(site.text), site?.text)
+    const d04 = raw("docs/legal/drafts/v2026-12-04/04-PRIVACY-NOTICE.md")
+    check("G14 POSITIVE the lines follow lane 159L's privacy-notice draft (§1.1 'Who is responsible': the brokerage responsible, the platform its service provider) and cite it — no forked long form",
+      /### 1\.1 Who is responsible[\s\S]{0,300}is responsible for your information[\s\S]{0,300}service provider/.test(d04)
+        && ["controller_statement_tenant", "controller_statement_platform", "controller_statement_site"].every((k) => (store.find((e) => e.key === k)?.evidence ?? []).some((x: string) => /159L/.test(x))))
+  }
+
+  section("G159-14 item 3  the banner's categories are the notice's categories (lane 159L draft 05 §3.1); keyboard and screen reader")
+  {
+    const d05 = raw("docs/legal/drafts/v2026-12-04/05-COOKIE-NOTICE-AND-PREFERENCES.md")
+    const line = d05.split("\n").find((l) => l.startsWith("3.1 **Categories.**")) ?? ""
+    const namesFrom = (l: string) => l.replace(/^[\s\S]*?offers:\s*/, "").replace(/\([^)]*\)/g, "").split(";").map((s) => s.replace(/\.\s*$/, "").trim()).filter(Boolean)
+    const notice = namesFrom(line)
+    const cats: any[] = Array.isArray(cc.SITE_NOTICE_CATEGORIES) ? cc.SITE_NOTICE_CATEGORIES : []
+    const ours = cats.map((c) => String((typeof cc.renderSiteWording === "function" ? cc.renderSiteWording(c.wording, { brandName: BRAND })?.text : "") ?? "").split(":")[0].trim())
+    const same = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x.toLowerCase() === String(b[i] ?? "").toLowerCase())
+    check(`G14 POSITIVE the banner shows exactly the notice's categories, in its order (${notice.join(" · ")})`, notice.length >= 4 && same(ours, notice), { notice, ours })
+    check("G14 POSITIVE CONTROL the comparison fails on a planted three-category banner", !same(["Strictly necessary", "Analytics", "Marketing"], notice))
+    check("G14 POSITIVE every switch the banner shows is one the ONE decision honours (analytics, visit linking); the always-on categories carry none",
+      cats.length === 4 && cats.filter((c) => c.switchId).every((c) => ["analytics", "marketing"].includes(c.switchId)) && cats.filter((c) => !c.switchId).length === 2)
+    const linking = typeof cc.renderSiteWording === "function" ? cc.renderSiteWording("cookie_category_marketing", { brandName: BRAND }) : null
+    check("G14 POSITIVE the visit-linking category says in its own words that it is never permission to call or text", /never permission to call or text you/.test(String(linking?.text)), linking?.text)
+    // Found by LOOKING at the rendered banner (G159-14 item 5): the retention line read "How long This website keeps it".
+    const boxesCode = code("app/components/forms/ConsentBoxes.tsx")
+    const siteBrand = boxesCode.match(/const SITE_BRAND = "([^"]+)"/)?.[1] ?? ""
+    const retArg = boxesCode.match(/renderSiteWording\("tracking_retention_notice", \{ brandName: ([^}]+?) \}\)/)?.[1]?.trim() ?? ""
+    const retBrand = retArg === "SITE_BRAND.toLowerCase()" ? siteBrand.toLowerCase() : retArg === "SITE_BRAND" ? siteBrand : ""
+    const midSentenceCapital = (s: string) => /[a-z,;] This website\b/.test(s)
+    const retShown = typeof cc.renderSiteWording === "function" && retBrand ? String(cc.renderSiteWording("tracking_retention_notice", { brandName: retBrand })?.text ?? "") : ""
+    check("G14 POSITIVE the banner's retention line reads 'How long this website keeps it' — the site's name mid-sentence is in lower case",
+      !!siteBrand && retShown.startsWith("How long this website keeps it") && !midSentenceCapital(retShown), { retArg, retShown })
+    const retUpper = typeof cc.renderSiteWording === "function" && siteBrand ? String(cc.renderSiteWording("tracking_retention_notice", { brandName: siteBrand })?.text ?? "") : ""
+    check("G14 POSITIVE CONTROL the mid-sentence capital finder flags the same line rendered with 'This website'", midSentenceCapital(retUpper), retUpper)
+    if (/Functional \(on, can be turned off\)/.test(line)) console.log("  · PARTIAL / counsel: the notice draft says Functional 'can be turned off'; the banner shows it as always on (no switch) — the question is recorded on cookie_category_functional and the 159L clause map.")
+    const r0 = await renderHtml(g14Cb, "ConsentBoxes", { door: "web_form", brandName: BRAND, value: cc.EMPTY_CONSENT_VALUE, onChange: () => {} })
+    const boxesIn = [...r0.html.matchAll(/<input[^>]*type="checkbox"[^>]*>/g)].map((m) => m[0])
+    const idsIn = boxesIn.map((b) => b.match(/\bid="([^"]+)"/)?.[1] ?? "")
+    check("G14 POSITIVE (rendered) keyboard and screen reader: every box is a native checkbox whose id a <label for> names, the optional boxes sit in a fieldset with a legend, nothing is taken out of the tab order",
+      boxesIn.length >= 4 && idsIn.every((x) => !!x && labelled(r0.html, x)) && /<fieldset[\s\S]*?<legend/.test(r0.html) && !/tabindex="-1"/i.test(r0.html), { ids: idsIn, err: r0.err })
+    const hasPhone = (s: string) => /type=\{?\s*["']tel["']|type:\s*["']tel["']|\?\s*["']tel["']|formHasPhoneField\(|autoComplete=\{?["']tel["']/.test(s)
+    const W3 = ["app/widget/chat/widget-chat-client.tsx", "app/widget/[brokerageSlug]/widget-chat-client.tsx", "app/embed/[publicId]/embed-widget.tsx"]
+    check("G14 POSITIVE all three chat widgets carry the automated-assistant notice, a phone field and the ONE consent component (its separate unchecked boxes, phone note and controller line)",
+      W3.every((f) => { const s = code(f); return /<AutomatedAssistantNotice\b/.test(s) && hasPhone(s) && /<ConsentBoxes\b/.test(s) && /useConsentBoxes\(/.test(s) }), W3.filter((f) => { const s = code(f); return !(/<AutomatedAssistantNotice\b/.test(s) && hasPhone(s) && /<ConsentBoxes\b/.test(s)) }))
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`)
   console.log(failed === 0 ? "WAVE159_E1_PASS" : "WAVE159_E1_FAIL")
   if (failed) for (const f of fails) console.log(`  FAILED: ${f}`)
-  console.log("\nBLIND SPOTS: the banner's browser behaviour (cookie written on a click, reopen on #cookie-choices, focus) is judged from comment-stripped source plus the pure decision it calls — no DOM runs here; the opt-in region is a time-zone heuristic, not a location; the in-memory client has no row security, CHECK, FK or NOT NULL, so a live NOT NULL on an identifier column would surface only as the sweep's reported refusal; the retention sweep is driven against the product's effective-day constant plus offsets, and on the real clock only for 'answers ok'; the scan door's first request can precede any banner (no cookie → the notice default, the W152 minimized signal only); the phone census reads source for a tel input and cannot see a phone field built by a component it does not name; TCPA sufficiency of every wording is counsel's call — drafts are judged for shape and HELD status only; the platform action ran with its public-door limiter on the in-memory client; the audience-upload runner itself is not driven (it posts to Meta) — its lead-row gate is judged from comment-stripped source beside the pure gate it calls; the pixel's three expiry lines are executed in isolation, not the whole pasted script on a real page; the chat notice is rendered for the shared component and found under each widget header in source — neither whole widget is rendered (both open live chat / video sessions on mount).")
+  console.log("\nBLIND SPOTS: the banner's browser behaviour (cookie written on a click, reopen on #cookie-choices, focus) is judged from comment-stripped source plus the pure decision it calls — no DOM runs here; the opt-in region is a time-zone heuristic, not a location; the in-memory client has no row security, CHECK, FK or NOT NULL, so a live NOT NULL on an identifier column would surface only as the sweep's reported refusal; the retention sweep is driven against the product's effective-day constant plus offsets, and on the real clock only for 'answers ok'; the scan door's first request can precede any banner (no cookie → the notice default, the W152 minimized signal only); the phone census reads source for a tel input and cannot see a phone field built by a component it does not name; TCPA sufficiency of every wording is counsel's call — drafts are judged for shape and HELD status only; the platform action ran with its public-door limiter on the in-memory client; the audience-upload runner itself is not driven (it posts to Meta) — its lead-row gate is judged from comment-stripped source beside the pure gate it calls; the pixel's three expiry lines are executed in isolation, not the whole pasted script on a real page; the chat notice is rendered for the shared component and found under each widget header in source — neither whole widget is rendered (both open live chat / video sessions on mount). G159-14: the live REQUIRED service box (c15:2026-11-01) is the bundled shape the owner forbids and is OWNER-HELD, not fixed — its notice replacement is held; the live call box's missing frequency and stop instruction is OWNER-HELD likewise; the Functional category has no off switch (a counsel question); the evidence rule is enforced at the ONE TCPA gate, so a sender that texts or dials around sendSMS / placeCall (the warm-transfer bridge, the showing notice to a listing agent) or a planner that reads the flag to CHOOSE a channel is listed CROSS-LANE in the report, not censused here; the suppression checks drive the list's writer and reader, not the inbound STOP webhook; the pre-check census reads comment-stripped source of the inventory's .tsx surfaces; live counts of flagged contacts are in the report as LIVE READs and never asserted here.")
   process.exit(failed === 0 ? 0 : 1)
 }
 

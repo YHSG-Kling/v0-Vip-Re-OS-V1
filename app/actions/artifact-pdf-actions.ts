@@ -46,15 +46,25 @@ export async function getArtifactStudioAction(): Promise<{
   const ctx = await getAgentContext()
   if (!ctx.isAuthenticated || !ctx.userId || !ctx.brokerageId) return { success: false, error: "Sign in to create books and presentations.", ...empty }
   const svc = await service()
-  const all = await seesAll(ctx.userType)
+  // WAVE 159 (lane 159A4): THE ROSTER IS A ROLE, NOT A REACH. seesAll (TENANT_ADMIN_USER_TYPES) listed every agent's books,
+  // presentations and shelf to a team lead or an office broker. The see-all view is now the tenant-wide list scope; a narrower
+  // roster seat (a team, an office) lists the agents its scope holds (lib/auth/agent-work-oversight.ts). Unreadable → refused.
+  let all = await seesAll(ctx.userType)
+  let rosterScope: import("@/lib/auth/agent-work-oversight").AgentWorkListScope | null = null
+  if (all) {
+    const { resolveAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+    const listedScope = await resolveAgentWorkListScope(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType })
+    if (!listedScope.ok) return { success: false, error: listedScope.error, ...empty }
+    if (listedScope.scope.kind !== "tenant") { all = false; rosterScope = listedScope.scope }
+  }
   // A delegated staff seat also sees the books / presentations of the agents whose 157B grant (not revoked) names that kind —
   // LISTING only; every action re-asks THE resolver (resolveAgentMarketingGrant) at the moment it runs.
   const granted = all ? { book: [] as string[], presentation: [] as string[], names: new Map<string, string>() } : await grantedPrincipals(svc, ctx.brokerageId, ctx.userId)
-  const bookAgentIds = [...(ctx.agentId ? [ctx.agentId] : []), ...(await agentIdsOf(svc, ctx.brokerageId, granted.book))]
+  const bookAgentIds = [...new Set([...(ctx.agentId ? [ctx.agentId] : []), ...(await agentIdsOf(svc, ctx.brokerageId, granted.book)), ...(rosterScope?.agentIds ?? [])])]
   let bq = svc.from("book_projects").select("id, title, stage, agent_id, distribution_form_id, project").eq("brokerage_id", ctx.brokerageId)
   if (!all) bq = bookAgentIds.length ? bq.in("agent_id", bookAgentIds) : bq.eq("created_by", ctx.userId)
   let pq = svc.from("listing_presentations").select("id, property_address, built_at, created_at, slide_deck, agent_user_id").eq("brokerage_id", ctx.brokerageId)
-  if (!all) pq = pq.in("agent_user_id", [ctx.userId, ...granted.presentation])
+  if (!all) pq = pq.in("agent_user_id", [...new Set([ctx.userId, ...granted.presentation, ...(rosterScope?.userIds ?? [])])])
   const [books, pres] = await Promise.all([bq.order("created_at", { ascending: false }).limit(50), pq.order("created_at", { ascending: false }).limit(50)])
   if (books.error || pres.error) return { success: false, error: `Your books and presentations could not be read (${(books.error ?? pres.error).message}).`, ...empty }
   const { bookEditionReadiness } = await import("@/lib/lead-magnets/book-edition")
@@ -63,9 +73,10 @@ export async function getArtifactStudioAction(): Promise<{
   const listed = await listArtifacts(svc, { brokerageId: ctx.brokerageId, agentId: ctx.agentId ?? null, seeAll: all, userId: ctx.userId })
   if (!listed.ok) return { success: false, error: listed.error, ...empty }
   let agents: Array<{ userId: string; name: string }> = [{ userId: ctx.userId, name: "Me" }, ...granted.presentation.map((id) => ({ userId: id, name: granted.names.get(id) ?? "Agent (delegated)" }))]
-  if (all) {
+  if (all || rosterScope) {
     const a = await svc.from("users").select("id, first_name, last_name, user_type").eq("brokerage_id", ctx.brokerageId).in("user_type", ["agent", "team_lead", "broker", "broker_owner"]).is("deleted_at", null).limit(500)
-    if (!a.error) agents = [...agents, ...((a.data ?? []) as Array<{ id: string; first_name: string | null; last_name: string | null }>).filter((u) => u.id !== ctx.userId).map((u) => ({ userId: u.id, name: [u.first_name, u.last_name].filter(Boolean).join(" ") || "Agent" }))]
+    const inReach = (id: string) => all || (rosterScope?.userIds ?? []).includes(id)
+    if (!a.error) agents = [...agents, ...((a.data ?? []) as Array<{ id: string; first_name: string | null; last_name: string | null }>).filter((u) => u.id !== ctx.userId && inReach(u.id) && !agents.some((x) => x.userId === u.id)).map((u) => ({ userId: u.id, name: [u.first_name, u.last_name].filter(Boolean).join(" ") || "Agent" }))]
   }
   return {
     success: true,

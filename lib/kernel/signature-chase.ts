@@ -113,15 +113,20 @@ export async function runSignatureChase(svc: any, now: Date = new Date()): Promi
     let recipients: string[] = []
     if (tier === "nudge" && agentUserId) recipients = [agentUserId]
     else {
-      const { data: brokers, error: brokersError } = await svc.from("users").select("id")
-        .eq("brokerage_id", brokerageId).in("user_type", [...BROKERAGE_FINANCE_ADMIN_USER_TYPES]).limit(3)
+      // WAVE 159 (lane 159A4, §7.2): the brokers of THIS document's agent's office (and the tenant-wide seats), in a stable
+      // order — not the first three roster seats of the tenant, unordered, which told another office's broker and could
+      // miss this one's. The WHOLE finance roster is read and handed to the one record scope
+      // (lib/kernel/org-recipients.ts scopeOrgRecipients), which cuts to three only after the scope.
+      const { data: brokers, error: brokersError } = await svc.from("users").select("id, user_type, location_id, created_at")
+        .eq("brokerage_id", brokerageId).in("user_type", [...BROKERAGE_FINANCE_ADMIN_USER_TYPES]).limit(500)
       if (brokersError) {
         // An escalation with no readable recipient list is not an escalation.
         console.error(`[signature-chase] broker lookup failed for brokerage ${brokerageId}:`, brokersError.message)
         r.errors += 1
         return
       }
-      recipients = ((brokers ?? []) as any[]).map((u) => u.id)
+      const { scopeOrgRecipients } = await import("@/lib/kernel/org-recipients")
+      recipients = await scopeOrgRecipients(svc as never, brokerageId, (brokers ?? []) as Array<{ id: string }>, { record: agentUserId ? { userId: agentUserId } : null, limit: 3 })
       if (tier === "escalate" && agentUserId && !recipients.includes(agentUserId)) recipients.push(agentUserId)
     }
     if (recipients.length === 0) { r.skipped += 1; return }

@@ -64,6 +64,9 @@
 // TOMBSTONE: app/lib/contact-types.ts was a byte-identical copy of this file's
 // first eight lines with no importer anywhere. Deleted; this file is the survivor.
 
+// Type-only: the kernel persona registry (erased at build — this file stays pure and dependency-free at runtime).
+import type { Persona } from "@/lib/kernel/types"
+
 /** Every contact_type the live `contacts_contact_type_check` admits (m935: the three intents + five relationship classes). */
 export const CONTACT_TYPES = [
   // TOMBSTONE (wave 149, lane 149A — owner ruling 3, m935): 'lead' and 'prospect' stood here. A lead is a TABLE on the
@@ -266,4 +269,148 @@ export const SELLER_SIDE_CONTACT_TYPES = ["seller", "both"] as const satisfies r
 export function isBuyerSideContactType(contactType: string | null | undefined): boolean {
   const c = canonicalContactType(contactType)
   return c !== null && (BUYER_SIDE_CONTACT_TYPES as readonly string[]).includes(c)
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ── WAVE 159 (lane 159T, OC-14 / G159-04) — A CONTACT HAS EXACTLY ONE OF FOUR TYPES ──
+//
+// OWNER (2026-12-07, ADDENDUM §D): "Contact has ONE contact type from exactly Buyer; Seller; Buyer and Seller; Lifetime
+// Customer. Other descriptions (military, investor, relocation, first-time buyer, divorce, property owner, senior, etc.) are
+// personas/tags/signals/intent, not contact types." A Vendor is a vendor and a recruit is an agent-recruiting record —
+// neither is a consumer Contact (OC-16).
+//
+// THE SPLIT THIS SECTION ENFORCES, beside the CHECK-mirroring roster above (CONTACT_TYPES still says what the live column
+// ADMITS — eight values, LIVE READ 2026-12-07T17:49Z — so a tolerant reader can still read an old row):
+//   • WRITERS and FILTERS offer only CONTACT_TYPE_CHOICES (the four). `writableContactType` is the one gate.
+//   • READERS pass any stored or imported spelling through `classifyContactType` — the ONE mapping onto (one of the four,
+//     or "not set") + persona + tags, so an old 'sphere' / 'vendor' / 'referral_partner' / 'other' row DISPLAYS correctly
+//     without being silently rewritten. The backfill + CHECK tightening is OWNER SQL
+//     (supabase/migrations/m1361-contact-type-is-one-of-four.sql, NOT APPLIED); this code works before and after it.
+//   • `notAConsumerContact` names the two classes that are never a consumer Contact (vendor, recruit): the capture
+//     chokepoint (lib/contact-pipeline/contact-capture.ts captureContact) refuses to create one.
+// The persona values are the KERNEL persona registry (lib/kernel/types.ts `Persona`); this section only maps legacy TYPE
+// spellings onto it — the same kind of forward map RETIRED_CONTACT_TYPES is, not a second persona list.
+
+/** THE FOUR contact types a writer may produce and a filter may offer (owner ruling OC-14). */
+export const CONTACT_TYPE_CHOICES = ["buyer", "seller", "both", "lifetime_customer"] as const satisfies readonly ContactType[]
+export type ContactTypeChoice = (typeof CONTACT_TYPE_CHOICES)[number]
+
+/** Plain-English labels — a stored key is never rendered to a person. */
+export const CONTACT_TYPE_LABELS: Readonly<Record<ContactTypeChoice, string>> = Object.freeze({
+  buyer: "Buyer",
+  seller: "Seller",
+  both: "Buyer and Seller",
+  lifetime_customer: "Lifetime Customer",
+})
+/** What a contact whose type is not (yet) one of the four reads as. */
+export const CONTACT_TYPE_NOT_SET_LABEL = "Type not set"
+
+/** The classes that are never a consumer Contact (OC-16): a vendor stays a vendor, a recruit stays a recruit. */
+export type NotAConsumerContact = "vendor" | "recruit"
+
+export interface ContactTypeReading {
+  /** One of the four, or null ("not set" — never a made-up type). */
+  type: ContactTypeChoice | null
+  /** The kernel persona the legacy spelling carried (investor, military, relocated …), or null. */
+  persona: Persona | null
+  /** Relationship tags the legacy spelling carried (sphere, referral_partner, property_owner, vendor, recruit). */
+  tags: string[]
+  /** Set when the spelling names a vendor or a recruit — never created as a consumer Contact. */
+  notAConsumerContact: NotAConsumerContact | null
+  /** The plain-English label to show. */
+  label: string
+}
+
+/** Legacy / imported TYPE spellings that are really a PERSONA (+ the side they imply, when they imply one). */
+const PERSONA_TYPE_SPELLINGS: Readonly<Record<string, { persona: Persona; side: ContactTypeChoice | null }>> = Object.freeze({
+  investor: { persona: "investor", side: "buyer" },
+  real_estate_investor: { persona: "investor", side: "buyer" },
+  flipper: { persona: "investor", side: "buyer" },
+  landlord: { persona: "investor", side: "seller" },
+  military: { persona: "military", side: null },
+  veteran: { persona: "military", side: null },
+  pcs: { persona: "military", side: null },
+  military_pcs: { persona: "military", side: null },
+  relocation: { persona: "relocated", side: null },
+  relocating: { persona: "relocated", side: null },
+  relocated: { persona: "relocated", side: null },
+  first_time: { persona: "first_time", side: "buyer" },
+  first_time_buyer: { persona: "first_time", side: "buyer" },
+  firsttime: { persona: "first_time", side: "buyer" },
+  senior: { persona: "senior", side: null },
+  divorce: { persona: "divorce", side: null },
+  probate: { persona: "probate", side: "seller" },
+  fsbo: { persona: "fsbo", side: "seller" },
+  expired: { persona: "expired", side: "seller" },
+  expired_listing: { persona: "expired", side: "seller" },
+  foreclosure: { persona: "foreclosure", side: "seller" },
+  pre_foreclosure: { persona: "foreclosure", side: "seller" },
+  luxury: { persona: "luxury", side: null },
+  luxury_buyer: { persona: "luxury", side: "buyer" },
+  luxury_seller: { persona: "luxury", side: "seller" },
+  downsize: { persona: "downsize", side: null },
+  downsizer: { persona: "downsize", side: null },
+  upsize: { persona: "upsize", side: null },
+  upsizer: { persona: "upsize", side: null },
+})
+
+/** Legacy relationship-class spellings → a TAG (the person keeps their record; the type is not set). */
+const RELATIONSHIP_TAG_SPELLINGS: Readonly<Record<string, string>> = Object.freeze({
+  sphere: "sphere", sphere_of_influence: "sphere", soi: "sphere", friend: "sphere", family: "sphere", personal: "sphere",
+  referral_partner: "referral_partner", referral: "referral_partner", referral_source: "referral_partner", partner: "referral_partner",
+  property_owner: "property_owner", homeowner: "property_owner", owner: "property_owner",
+  other: "other",
+})
+
+/** Spellings that name a vendor or a recruit — never a consumer Contact. */
+const NOT_CONSUMER_SPELLINGS: Readonly<Record<string, NotAConsumerContact>> = Object.freeze({
+  vendor: "vendor", contractor: "vendor", service_provider: "vendor", lender: "vendor", title: "vendor", title_agent: "vendor",
+  recruit: "recruit", recruiting: "recruit", recruit_prospect: "recruit", agent_recruit: "recruit", candidate: "recruit",
+  recruiting_candidate: "recruit",
+})
+
+/**
+ * PURE — THE ONE MAPPING from any stored or imported contact-type spelling onto the owner's four types + persona + tags.
+ * Every reader that shows or filters a contact type goes through this; every writer stores only `reading.type`.
+ * An unreadable spelling is type null ("Type not set") — never guessed onto a side.
+ */
+export function classifyContactType(raw: string | null | undefined): ContactTypeReading {
+  const t = String(raw ?? "").trim().toLowerCase()
+  const key = t.replace(/[\s/&-]+/g, "_").replace(/_+/g, "_").replace(/^_|_$/g, "")
+  const out = (type: ContactTypeChoice | null, extra: Partial<Omit<ContactTypeReading, "type" | "label">> = {}): ContactTypeReading => ({
+    type,
+    persona: extra.persona ?? null,
+    tags: (extra.tags ?? []).filter((x) => x !== "other"),
+    notAConsumerContact: extra.notAConsumerContact ?? null,
+    label: type ? CONTACT_TYPE_LABELS[type] : CONTACT_TYPE_NOT_SET_LABEL,
+  })
+  if (!key) return out(null)
+  if ((CONTACT_TYPE_CHOICES as readonly string[]).includes(key)) return out(key as ContactTypeChoice)
+  const notConsumer = NOT_CONSUMER_SPELLINGS[key]
+  if (notConsumer) return out(null, { notAConsumerContact: notConsumer, tags: [notConsumer] })
+  const persona = PERSONA_TYPE_SPELLINGS[key]
+  if (persona) return out(persona.side, { persona: persona.persona })
+  const tag = RELATIONSHIP_TAG_SPELLINGS[key]
+  if (tag) return out(null, { tags: [tag] })
+  // The retired lifetime spellings (lifetime / past_client / past_seller) — the tolerant reader above.
+  const retired = canonicalContactType(t)
+  if (retired && (CONTACT_TYPE_CHOICES as readonly string[]).includes(retired)) return out(retired as ContactTypeChoice)
+  const intent = normalizeContactIntent(t)
+  if (intent) return out(intent)
+  return out(null)
+}
+
+/** PURE — the value a WRITER may store for this spelling: one of the four, or null. Never sphere / vendor / other. */
+export function writableContactType(raw: string | null | undefined): ContactTypeChoice | null {
+  return classifyContactType(raw).type
+}
+
+/** PURE — is this EXACTLY one of the four (what a strict writer such as an edit form admits)? */
+export function isContactTypeChoice(v: string | null | undefined): v is ContactTypeChoice {
+  return (CONTACT_TYPE_CHOICES as readonly string[]).includes(String(v ?? ""))
+}
+
+/** PURE — the plain-English label for any stored spelling (old rows display correctly, nothing is rewritten). */
+export function contactTypeLabel(raw: string | null | undefined): string {
+  return classifyContactType(raw).label
 }

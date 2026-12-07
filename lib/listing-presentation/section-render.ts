@@ -29,6 +29,7 @@ import { missingContentProps, describeMissingContent } from "@/lib/remotion/cont
 import { companionCard, seoHintFromNarration, VIDEO_COVER_THUMB } from "@/lib/geo/video-landing"
 import type { CmaComp } from "@/lib/charts/cma-reel-data"
 import { listingAttributionLine, type ListingAttributionSource } from "@/lib/listings/attribution"
+import { isBuyerConsultationType } from "@/lib/listing-presentation/presell-policy"
 
 /**
  * The meeting reel's receipt (wave 158, lane 158E follow-up). `reused: true` means a reel for this presentation was already
@@ -58,12 +59,15 @@ export async function renderMeetingCmaReelForPresentation(
 
   const { data: pres, error: presErr } = await supabase
     .from("listing_presentations")
-    .select("id, brokerage_id, agent_user_id, contact_id, property_address")
+    .select("id, brokerage_id, agent_user_id, contact_id, property_address, presentation_type")
     .eq("id", presentationId)
     .maybeSingle()
   if (presErr) return { ok: false, skipped: `presentation unreadable: ${presErr.message}` }
   if (!pres || !pres.brokerage_id) return { ok: false, skipped: "presentation not found" }
   if (!pres.contact_id) return { ok: false, skipped: "presentation has no contact" }
+  // WAVE 159 (159D, acceptance 45 — owner: "the buyer representative presentation … comes with no cma reel"): the PRODUCER refuses a
+  // buyer consultation by the row's own subject type, whatever its caller asked — the seller CMA reel is never rendered on the buyer path.
+  if (isBuyerConsultationType((pres as { presentation_type?: string | null }).presentation_type)) return { ok: false, skipped: "a buyer consultation never gets a seller market-analysis reel" }
 
   // AT MOST ONE MEETING REEL PER PRESENTATION. enqueueCmaReelRender inserts a fresh row on every call (no idempotency key on
   // remotion_composition_renders), so the de-duplication is this read: a reel for THIS presentation at THIS tenant (the row's
@@ -168,7 +172,7 @@ interface PremeetingMarketFacts { comparableCount: number; firstSaleDate: string
  * reel does) and selects ONLY sale_date, days_on_market and source_provider — sale_price, list_price, adjusted_price and
  * price_per_sqft are never selected, so no price can reach the pre-meeting touch by construction. Null when there is no CMA.
  */
-async function premeetingMarketFacts(
+export async function premeetingMarketFacts(
   presentationId: string,
   client?: ReturnType<typeof createServiceClient>,
 ): Promise<PremeetingMarketFacts | null> {
@@ -228,14 +232,15 @@ export async function renderSectionsForPresentation(
   let skipped = 0
   let refused = 0
   const refusals: string[] = []
-  const market = await premeetingMarketFacts(presentationId, supabase)
-
   const { data: pres } = await supabase
     .from("listing_presentations")
-    .select("brokerage_id, agent_user_id, property_address, contact_id")
+    .select("brokerage_id, agent_user_id, property_address, contact_id, presentation_type")
     .eq("id", presentationId)
     .maybeSingle()
   if (!pres?.brokerage_id) return { rendered, skipped, refused, refusals }
+  // WAVE 159 (159D, acceptance 45): the seller producer never renders a buyer consultation's sections (its own producer does).
+  if (isBuyerConsultationType((pres as { presentation_type?: string | null }).presentation_type)) return { rendered, skipped, refused: 1, refusals: ["a buyer consultation is rendered by its own producer, never the listing section reels"] }
+  const market = await premeetingMarketFacts(presentationId, supabase)
 
   // WAVE 158 (158E): THEM FIRST — the chapters open with what THIS seller told us at intake (the ONE read of their facts).
   let seller: import("./section-narration").NarrationSellerFacts | null = null

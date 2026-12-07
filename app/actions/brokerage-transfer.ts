@@ -85,16 +85,20 @@ async function viewOf(svc: any, rows: TransferRequestRow[]): Promise<TransferReq
 }
 
 /** The adopting side's gate: session tenant + tenant admin (user_type or grant). */
-async function requireAdoptingAdmin(): Promise<{ ok: true; userId: string; brokerageId: string; svc: any } | { ok: false; error: string }> {
+async function requireAdoptingAdmin(): Promise<{ ok: true; userId: string; brokerageId: string; userType: string | null; svc: any } | { ok: false; error: string }> {
   const caller = await requireCaller()
   if (!caller.ok) return { ok: false, error: caller.error }
   const admin = await resolveTenantAdmin(caller.supabase, caller.userId, { user_type: caller.userType, brokerage_id: caller.brokerageId })
   if (!admin.ok) return { ok: false, error: `Could not resolve your permissions: ${admin.error}` }
   if (!admin.isTenantAdmin) return { ok: false, error: "Only a brokerage admin can adopt a workspace." }
-  return { ok: true, userId: caller.userId, brokerageId: caller.brokerageId, svc: createServiceClient() }
+  return { ok: true, userId: caller.userId, brokerageId: caller.brokerageId, userType: (caller.userType as string | null) ?? null, svc: createServiceClient() }
 }
 
 // ── Adopting side ─────────────────────────────────────────────────────────────
+
+/** The one answer to every refusal about WHO the email belongs to (wave 159, 159A4) — never which of them it was. */
+const ADOPTION_SUBJECT_REFUSAL =
+  "We could not send an adoption request to that email. Adoption works only for the owner of an independent solo or team workspace on this platform, with no other request open — ask the agent for the email they sign in with."
 
 export interface AdoptionPanel {
   canManage: boolean
@@ -117,9 +121,42 @@ export async function getBrokerageAdoptionPanelAction(): Promise<{ ok: true; pan
 export async function requestBrokerageAdoptionAction(input: { subjectEmail: string; targetRole: TransferTargetRole; reason?: string | null; targetLocationId?: string | null; targetTeamId?: string | null }): Promise<{ ok: true; request: TransferRequestView } | { ok: false; error: string }> {
   const gate = await requireAdoptingAdmin()
   if (!gate.ok) return gate
+  // PLACEMENT REACH (wave 159, lane 159A4, §7.2). The roster gate let ANY roster seat — a team lead, an office broker of one
+  // office — file an adoption whose seats land in ANY office or team of the tenant (or unplaced, tenant-wide). The seat that
+  // files must be one that may write (the compliance reviewer may not), and a seat narrower than the tenant must place the
+  // adopted seats in an office or team it oversees (lib/auth/agent-work-oversight.ts, the one list scope). The kernel still
+  // proves the office / team belongs to the SESSION tenant. Asked before any account lookup.
+  const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+  const listed = await resolveAgentWorkListScope(gate.svc, { userId: gate.userId, brokerageId: gate.brokerageId, userType: gate.userType })
+  if (!listed.ok) return { ok: false, error: listed.error }
+  if (!listed.scope.canWrite) return { ok: false, error: "Your seat can review adoption requests but not file one." }
+  const placeLoc = input?.targetLocationId ? String(input.targetLocationId) : null
+  const placeTeam = input?.targetTeamId ? String(input.targetTeamId) : null
+  if (listed.scope.kind !== "tenant") {
+    if (!placeLoc && !placeTeam) return { ok: false, error: "Choose one of your offices or teams for the adopted agent — only the tenant owner can adopt without a placement." }
+    let teamOffice: string | null = null
+    if (placeTeam) {
+      const { data: tm, error: tmErr } = await gate.svc.from("teams").select("id, location_id").eq("id", placeTeam).eq("brokerage_id", gate.brokerageId).maybeSingle()
+      if (tmErr) return { ok: false, error: "That team could not be read — nothing was requested." }
+      if (!tm) return { ok: false, error: "That team is not one of your workspace's teams." }
+      teamOffice = (tm as { location_id: string | null }).location_id ?? null
+      if (!agentWorkInListScope(listed.scope, { teamId: placeTeam, locationId: teamOffice })) return { ok: false, error: "That team is outside the teams and offices you manage." }
+    }
+    if (placeLoc && !agentWorkInListScope(listed.scope, { locationId: placeLoc })) return { ok: false, error: "That office is outside the offices you manage." }
+  }
   // wave 150 (lane 150Z, C34): the optional office / team is verified inside the SESSION tenant by the kernel before filing.
-  const r = await requestBrokerageTransfer(gate.svc, { targetBrokerageId: gate.brokerageId, initiatedByUserId: gate.userId, subjectEmail: input?.subjectEmail ?? "", targetRole: input?.targetRole, reason: input?.reason ?? null, targetLocationId: input?.targetLocationId ?? null, targetTeamId: input?.targetTeamId ?? null })
-  if (!r.ok) return r
+  const r = await requestBrokerageTransfer(gate.svc, { targetBrokerageId: gate.brokerageId, initiatedByUserId: gate.userId, subjectEmail: input?.subjectEmail ?? "", targetRole: input?.targetRole, reason: input?.reason ?? null, targetLocationId: placeLoc, targetTeamId: placeTeam })
+  // ACCOUNT ENUMERATION (wave 159, 159A4, §7.2): the kernel's refusals about the SUBJECT ("no account with that email",
+  // "that account is platform staff", "belongs to a brokerage tenant", "not the owner", "open request with another
+  // brokerage") told any roster seat whether an email is a platform account and what it is. The door answers every
+  // subject-side refusal with ONE sentence; the kernel's precise reason stays in the server log for staff.
+  if (!r.ok) {
+    if (r.subjectSide) {
+      console.info("[brokerage-transfer] adoption refused on the subject side:", r.error)
+      return { ok: false, error: ADOPTION_SUBJECT_REFUSAL }
+    }
+    return { ok: false, error: r.error }
+  }
   return { ok: true, request: (await viewOf(gate.svc, [r.request]))[0] }
 }
 
