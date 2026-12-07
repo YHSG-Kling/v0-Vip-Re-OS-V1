@@ -820,6 +820,90 @@ interface CascadeContext {
    * BEFORE any write, release, send or delete. Absent = a system caller (a canary, a cron) that already holds the authority.
    */
   viewer?: { userId: string; userType: string | null | undefined }
+  /**
+   * WAVE 159 RESUME (lane 159A0b — owner ruling OC-4). The decision state the reviewer SAW (the queue item's `status`) — the
+   * version a compliance officer's decision applies to. Required on the compliance officer's path (withComplianceWrite refuses
+   * a missing one in words); ignored for every other seat.
+   */
+  expectedVersion?: string | null
+}
+
+/**
+ * THE COMPLIANCE OFFICER'S QUEUE DECISION (OC-4). For each prefix: the row whose decision state the queue shows as the item's
+ * `status` (the same column and fallback the feed above renders), so the version the officer saw and the version read now
+ * are one spelling. Offers (`of`) are absent on purpose: a deal decision is a signed-contract / legal-representation act,
+ * reserved to the actual parties (COMPLIANCE_RESERVED_ACTS) — refused by name.
+ */
+const COMPLIANCE_DECISION_STATE: Record<string, { table: string; col: string; fallback: string; version?: (raw: unknown) => string }> = {
+  nl: { table: "newsletter_campaigns", col: "approval_status", fallback: "pending" },
+  em: { table: "email_campaigns", col: "approval_status", fallback: "pending" },
+  acv: { table: "ad_creative_variations", col: "approval_status", fallback: "draft" },
+  vsn: { table: "video_snippets", col: "approval_status", fallback: "pending" },
+  bp: { table: "blog_posts", col: "publish_status", fallback: "draft" },
+  pc: { table: "podcast_episodes", col: "approval_status", fallback: "pending_review" },
+  vp: { table: "ai_video_projects", col: "approval_status", fallback: "pending_review" },
+  pa: { table: "property_alerts", col: "is_active", fallback: "proposed", version: (raw) => (raw === false ? "proposed" : "active") },
+  "": { table: "approval_items", col: "status", fallback: "pending" },
+}
+
+async function isComplianceViewer(userType: string | null | undefined): Promise<boolean> {
+  const { toCanonicalRole } = await import("@/lib/security/types")
+  return toCanonicalRole(String(userType ?? "")) === "compliance_officer"
+}
+
+/**
+ * Authorize → audit → compare-and-set → the item's own canonical transition, for a compliance officer (lib/auth/
+ * agent-work-oversight.ts withComplianceWrite — the one compliance write, lane 159A0). Authorized on the item's OWNER against
+ * the officer's CURRENT grant scope (an item with no owner is a tenant-level act), audited before the write and at most once
+ * per (item, version) by the ledger key; the compare-and-set counts the row still in the state the officer saw (0 rows = a
+ * conflict, never a success), and only then does `dispatch` — the same transition every other seat runs — decide it.
+ */
+async function complianceQueueDecision(
+  svc: ReturnType<typeof createServiceClient>,
+  prefix: string,
+  targetId: string,
+  outcome: "approved" | "rejected" | "countered",
+  ctx: CascadeContext & { viewer: { userId: string; userType: string | null | undefined } },
+  owner: string | { agentId: string | null } | null,
+  dispatch: () => Promise<CascadeOutcome>,
+): Promise<CascadeOutcome> {
+  const { authorizeComplianceWrite, withComplianceWrite } = await import("@/lib/auth/agent-work-oversight")
+  const viewer = { userId: ctx.viewer.userId, brokerageId: ctx.brokerageId, userType: ctx.viewer.userType }
+  const spec = COMPLIANCE_DECISION_STATE[prefix]
+  if (prefix === "of" || !spec) {
+    const r = await authorizeComplianceWrite(svc, viewer, { act: "signed_contract_change", target: { kind: "tenant" }, record: { table: "offers", id: targetId }, expectedVersion: ctx.expectedVersion, currentVersion: ctx.expectedVersion })
+    return { success: false, error: r.ok ? "This decision is not a compliance write." : r.error }
+  }
+  const { data: row, error } = await svc.from(spec.table).select(spec.col).eq("id", targetId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+  if (error) return { success: false, error: "The item could not be read — nothing was decided" }
+  if (!row) return { success: false, error: "Not found" }
+  const raw = ((row as unknown as Record<string, unknown>)[spec.col] ?? null) as unknown
+  const current = spec.version ? spec.version(raw) : raw === null ? spec.fallback : String(raw)
+  const noOwner = owner === null || (typeof owner === "object" && !owner.agentId)
+  const w = await withComplianceWrite<CascadeOutcome>(
+    svc,
+    viewer,
+    {
+      act: "approve_campaign",
+      target: noOwner ? { kind: "tenant" } : { kind: "agent_work", owner },
+      record: { table: spec.table, id: targetId },
+      expectedVersion: ctx.expectedVersion,
+      currentVersion: current,
+      reason: `approval queue decision: ${outcome}${ctx.notes?.trim() ? ` — ${ctx.notes.trim().slice(0, 300)}` : ""}`,
+    },
+    async () => {
+      // The compare-and-set: the row is still in the state the officer saw (a self-set of that state, counted).
+      let q = svc.from(spec.table).update({ [spec.col]: raw }).eq("id", targetId).eq("brokerage_id", ctx.brokerageId)
+      q = raw === null ? q.is(spec.col, null) : q.eq(spec.col, raw as string | boolean)
+      const cas = await q.select("id")
+      if (cas.error) return { error: cas.error.message }
+      const rows = ((cas.data ?? []) as unknown[]).length
+      if (rows !== 1) return { rows, result: { success: false, error: "The item changed since you opened it — reload it and decide again." } }
+      const out = await dispatch()
+      return out.success ? { rows: 1, result: out } : { error: out.error }
+    },
+  )
+  return w.ok ? w.result : { success: false, error: w.error }
 }
 
 /** Whose item each prefix names — the owner column and its id class (agents.id vs users.id; CLAUDE.md §3). */
@@ -842,8 +926,8 @@ const APPROVAL_OWNER_BY_PREFIX: Record<string, { table: string; col: string; for
  */
 async function viewerMayDecide(
   svc: ReturnType<typeof createServiceClient>, prefix: string, targetId: string, ctx: CascadeContext,
-): Promise<{ ok: true } | { ok: false; error: string }> {
-  if (!ctx.viewer) return { ok: true }
+): Promise<{ ok: true; owner: string | { agentId: string | null } | null } | { ok: false; error: string }> {
+  if (!ctx.viewer) return { ok: true, owner: null }
   if (!ctx.brokerageId || !ctx.viewer.userId) return { ok: false, error: "Forbidden" }
   let owner: string | { agentId: string | null } | null = null
   if (prefix === "acv") {
@@ -867,7 +951,7 @@ async function viewerMayDecide(
   }
   const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
   const r = await assertOverseesAgentWork(svc, { userId: ctx.viewer.userId, brokerageId: ctx.brokerageId, userType: ctx.viewer.userType }, owner, "approval item")
-  return r.ok ? { ok: true } : { ok: false, error: r.error }
+  return r.ok ? { ok: true, owner } : { ok: false, error: r.error }
 }
 
 /** Route an approve action to the right source table based on the prefixed id. */
@@ -957,6 +1041,9 @@ async function cascade(
     return { success: true, type, targetId }
   }
 
+  // The item's own canonical transition, by prefix — the same for every seat (a compliance officer reaches it only after the
+  // recorded compliance write above has authorized, audited and version-checked the decision).
+  async function dispatch(): Promise<CascadeOutcome> {
   switch (prefix) {
     case "nl":
       // Canonical newsletter transition — approve also schedules the send
@@ -1101,6 +1188,15 @@ async function cascade(
     default:
       return { success: false, error: `Unknown approval id prefix: ${prefix}` }
   }
+  }
+
+  // WAVE 159 RESUME (owner ruling OC-4): a compliance officer approves or rejects campaign items within their GRANTED scope,
+  // through the one recorded, version-checked compliance write (complianceQueueDecision) — never on the reach rule's
+  // tenant-wide read admission alone. A deal decision (offer) is reserved to the actual parties.
+  if (ctx.viewer && (await isComplianceViewer(ctx.viewer.userType))) {
+    return complianceQueueDecision(svc, prefix, targetId, outcome, { ...ctx, viewer: ctx.viewer }, may.owner, dispatch)
+  }
+  return dispatch()
 }
 
 // ─── Offer decision guard + COUNTER lane ─────────────────────────────────────
@@ -1177,6 +1273,10 @@ export async function cascadeCounterOffer(
   // WAVE 159 (lane 159A0b): the viewer's reach over the offer's agent, BEFORE the counter is issued.
   const may = await viewerMayDecide(svc, prefix, targetId, ctx)
   if (!may.ok) return { success: false, error: may.error }
+  // OC-4: a counter is a deal decision — reserved to the actual parties; a compliance officer is refused it by name.
+  if (ctx.viewer && (await isComplianceViewer(ctx.viewer.userType))) {
+    return complianceQueueDecision(svc, prefix, targetId, "countered", { ...ctx, viewer: ctx.viewer }, may.owner, async () => ({ success: false, error: "not reached" }))
+  }
 
   const guard = await loadInboundOfferForDecision(svc, targetId, ctx)
   if (!guard.ok) return { success: false, error: guard.error }

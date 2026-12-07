@@ -103,9 +103,21 @@ async function clientMessageReach(actor: Approver, actionId: string): Promise<Re
     agentId = (e as { agent_id: string | null }).agent_id ?? null
   }
   if (!agentId && !msg.recipient_contact_id && msg.recipient_lead_id) {
-    const { data: l, error: lErr } = await svc.from("leads").select("id").eq("id", msg.recipient_lead_id).eq("brokerage_id", actor.brokerageId).maybeSingle()
-    if (lErr) return { ok: false, error: "The recipient lead could not be read — nothing was sent." }
-    return l ? { ok: true } : { ok: false, error: "This message's recipient is not in your brokerage." }
+    // A message to a LEAD is lead work, so THE lead rule decides it (lib/auth/lead-visibility.ts: the seat's lead-desk admission
+    // and row scope, then the one lead read inside the session tenant) — not this file's approver list, which only says who may
+    // open the approvals queue at all (test:lead-visibility-roster: no second lead roster beside the one resolver).
+    const { resolveLeadVisibility, leadIdInScope } = await import("@/lib/auth/lead-visibility")
+    const vis = await resolveLeadVisibility(svc, { userId: actor.userId, userType: actor.role, brokerageId: actor.brokerageId })
+    if (!vis.allowed) {
+      return { ok: false, error: vis.status === "unresolved"
+        ? "Your Lead Desk access could not be confirmed — nothing was sent. Try again in a moment."
+        : "A message to a lead is decided on the Lead Desk, and your seat is not on it." }
+    }
+    const judged = await leadIdInScope(svc, vis.scope, actor.brokerageId, msg.recipient_lead_id)
+    if (judged.ok) return { ok: true }
+    return { ok: false, error: judged.status === "unreadable" ? "The recipient lead could not be read — nothing was sent."
+      : judged.status === "not_found" ? "This message's recipient is not in your brokerage."
+      : "This message's recipient lead is not on your Lead Desk." }
   }
   return approverReaches(svc, actor, agentId, "client message")
 }
@@ -141,18 +153,21 @@ async function heldSendReach(actor: Approver, holdId: string): Promise<Reach> {
  */
 async function recordClientMessageDecision(
   actionId: string,
-  actor: { userId: string; role: string; brokerageId: string | null },
+  actor: { userId: string; role: string; brokerageId: string },
   decision: "approved" | "rejected",
   editedBody?: string,
 ): Promise<void> {
   try {
-    const svc = createServiceClient()
     // WAVE 159 (lane 159A0b): pinned to the approver's tenant — the ledger row is written only into the approver's own books.
-    let mq = svc.from("agent_client_messages")
+    // The predicate is UNCONDITIONAL (test:conditional-tenant-predicate): requireApprover already refused a seat with no
+    // brokerage, and a missing tenant here records nothing rather than reading every tenant's message by id.
+    if (!actor.brokerageId) return
+    const svc = createServiceClient()
+    const { data: m } = await svc.from("agent_client_messages")
       .select("brokerage_id, channel, body, recipient_contact_id")
       .eq("id", actionId)
-    if (actor.brokerageId) mq = mq.eq("brokerage_id", actor.brokerageId)
-    const { data: m } = await mq.maybeSingle()
+      .eq("brokerage_id", actor.brokerageId)
+      .maybeSingle()
     if (!m) return
     let consent = { recipientWithdrawn: false, emailRevoked: false, smsRevoked: false }
     if ((m as any).recipient_contact_id) {

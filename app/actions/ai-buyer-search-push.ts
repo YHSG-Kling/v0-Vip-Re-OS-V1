@@ -80,6 +80,7 @@ export async function searchAndPushToBuyer(params: {
   try {
     const searchOutput = await searchPropertiesCore({
       contactId,
+      brokerageId: ctx.brokerageId ?? null,
       naturalLanguageQuery: searchQuery,
       options: { limit: maxResults, logSignals: true },
     })

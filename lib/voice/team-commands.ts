@@ -127,8 +127,8 @@ async function tenantAdminRefusal(ctx: TeamCommandCtx, svc: Svc, what: string, m
  * kernel's open proposals were listed for the WHOLE tenant to any speaker — every deal's address, its deadlines, its stage
  * moves — and "approve number two" resolved whichever deal that rank landed on. The click path (app/actions/
  * document-kernel-review.ts, lane A2) already asks the deal desk; the spoken twin now asks the same rule: a proposal about a
- * deal is listed only when the deal's agent is in the speaker's list scope (a coordinator works every deal of the tenant, as
- * on the desk and in A2's ledger), a proposal that names no deal only to a tenant-wide seat. ONE list for both commands, so a
+ * deal is listed only when the deal's agent is in the speaker's list scope (OC-5, wave 159 resume: a coordinator or human ISA
+ * only a deal assigned to them), a proposal that names no deal only to a tenant-wide seat. ONE list for both commands, so a
  * spoken rank means the same proposal in each. Up to 50 are read and filtered, then the first five spoken. Fail closed.
  */
 async function proposalsForSpeaker(ctx: TeamCommandCtx, svc: Svc): Promise<
@@ -151,11 +151,13 @@ async function proposalsForSpeaker(ctx: TeamCommandCtx, svc: Svc): Promise<
     for (const d of (deals ?? []) as Array<{ id: string; agent_id: string | null }>) agentOfDeal.set(d.id, d.agent_id ?? null)
   }
   const { agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
-  const isCoordinator = reach.userType === "tc"
+  // WAVE 159 RESUME (owner ruling OC-5 — REVERSES this lane's earlier "a coordinator works every deal of the tenant"): a
+  // coordinator / human ISA (scope kind "assigned") hears a proposal only about a deal ASSIGNED to them (judged by the deal's
+  // id — resolveAssignedWork, lane 159A0) or their own work; never the tenant's other deals.
   const mine = all.filter((p) => {
     const deal = dealOf(p)
     if (!deal || !agentOfDeal.has(deal)) return false
-    if (isCoordinator) return true
+    if (scope.kind === "assigned" && agentWorkInListScope(scope, { brokerageId: ctx.brokerageId, record: { kind: "deal", id: deal } })) return true
     const agentId = agentOfDeal.get(deal) ?? null
     return !!agentId && agentWorkInListScope(scope, { brokerageId: ctx.brokerageId, agentId })
   })
@@ -183,7 +185,7 @@ type BoardSubject = { type: "contact" | "listing" | "transaction" | "lead" | "ag
 async function boardSubjectJudge(
   ctx: TeamCommandCtx,
   svc: Svc,
-  reach: { userType: string | null; scope: import("@/lib/auth/agent-work-oversight").AgentWorkListScope; mayTalkAbout: (c: { agent_id: string | null }) => boolean },
+  reach: { userType: string | null; scope: import("@/lib/auth/agent-work-oversight").AgentWorkListScope; mayTalkAbout: (c: { agent_id: string | null; id?: string | null }) => boolean },
   subjects: Array<{ type: string; id: string } | null | undefined>,
 ): Promise<{ ok: true; admits: (s: { type: string; id: string } | null | undefined) => boolean } | { ok: false; spoken: string }> {
   const refusal = { ok: false as const, spoken: "I couldn't confirm whose work those items are, so I won't read you the board — try again in a moment." }
@@ -210,6 +212,10 @@ async function boardSubjectJudge(
   }
   const { agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
   const agentInReach = (agentId: string | null) => !!agentId && agentWorkInListScope(reach.scope, { brokerageId: ctx.brokerageId, agentId })
+  // OC-5 (wave 159 resume): a coordinator / human ISA (scope kind "assigned") also hears an item about a listing or deal
+  // ASSIGNED to them, judged by the record's id; a contact the same way through mayTalkAbout (which takes the contact's id).
+  const assignedRecord = (kind: "listing" | "deal", id: string) =>
+    reach.scope.kind === "assigned" && agentWorkInListScope(reach.scope, { brokerageId: ctx.brokerageId, record: { kind, id } })
   return {
     ok: true,
     admits: (s) => {
@@ -221,7 +227,8 @@ async function boardSubjectJudge(
       const key = `${s.type}:${s.id}`
       if (!agentOf.has(key)) return false
       const agentId = agentOf.get(key) ?? null
-      return s.type === "contact" ? reach.mayTalkAbout({ agent_id: agentId }) : agentInReach(agentId)
+      if (s.type === "contact") return reach.mayTalkAbout({ agent_id: agentId, id: s.id })
+      return assignedRecord(s.type === "transaction" ? "deal" : "listing", s.id) || agentInReach(agentId)
     },
   }
 }

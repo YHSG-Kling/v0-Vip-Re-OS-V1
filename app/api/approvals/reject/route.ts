@@ -34,6 +34,8 @@ export async function POST(request: Request) {
       reviewerUserId: auth.userId,
       notes: reason,
       viewer: { userId: auth.userId, userType: auth.userType },
+      // OC-4 (wave 159 resume): the item state the reviewer saw — the version a compliance officer's decision applies to.
+      expectedVersion: typeof body.version === "string" ? body.version : null,
     })
 
     if (!result.success) {

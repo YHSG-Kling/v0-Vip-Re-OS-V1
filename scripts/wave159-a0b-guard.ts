@@ -82,7 +82,8 @@ const BY_URL: Record<string, string> = {
   "lib/commission/cda-correction.ts": `export async function reopenCdaForCorrection(){ ${S}.reopen++; return { ok: false, error: "fixture: correction reached" } }; export async function reconfirmCdaAgainstStatement(){ ${S}.reconfirm++; return { ok: false, error: "fixture: reconfirm reached" } }`,
   "lib/brokerage/get-default-commission-structure.ts": `export async function getDefaultCommissionStructure(){ ${S}.structure++; return { splitDecimal: 0.7 } }`,
   "lib/ai-isa/resolve-isa-settings.ts": `export async function resolveIsaSettings(){ ${S}.isa++; return { fixture: "isa policy" } }`,
-  "lib/kernel/lifecycle.ts": `export async function transitionLifecycle(){ ${S}.lifecycle++; return { success: false, error: "fixture: lifecycle reached" } }`,
+  // The stage engine — counted; it answers success only where a section turns `lifecycleOk` on (A0B-27's approvals).
+  "lib/kernel/lifecycle.ts": `export async function transitionLifecycle(){ ${S}.lifecycle++; return ${S}.lifecycleOk ? { success: true } : { success: false, error: "fixture: lifecycle reached" } }`,
   "lib/listings/listing-activation-gate.ts": `export async function assertListingActivationAllowed(){ ${S}.activation++; return { allowed: false, reason: "fixture: activation gate reached", refusals: [] } }`,
   "lib/listings/listing-compliance-loop.ts": `export async function runListingComplianceLoop(){ return { ok: true } }`,
   "lib/buyer-search/search-engine.ts": `export async function searchPropertiesCore(p){ ${S}.search++; ${S}.searchTenant = p?.brokerageId ?? "absent"; return { success: false, error: "fixture: search reached" } }`,
@@ -141,7 +142,7 @@ const PLA_A1 = id("4", 21), PLA_A2 = id("4", 22), PLA_B1 = id("4", 23), TT_A1 = 
 const P_A1 = id("4", 41), P_A_NOC = id("4", 42), P_B1 = id("4", 43), GS_A = id("4", 51), GAP_A1 = id("4", 61)
 const SIG_A1 = id("4", 71), SIG_A2 = id("4", 72), SIG_B1 = id("4", 73), SEQ_A = id("4", 81), REC_A = id("4", 91)
 // WAVE 159 RESUME — the Lead Desk (OC-15 / OC-17), the voice board (OC-8) and the weekly brief (OC-9).
-const LD_A1 = id("4", 101), LD_A2 = id("4", 102), LD_B1 = id("4", 103), P_A_LEAD = id("4", 44), P_B_LEAD = id("4", 45)
+const LD_A1 = id("4", 101), LD_A2 = id("4", 102), LD_B1 = id("4", 103), P_A_LEAD = id("4", 44), P_B_LEAD = id("4", 45), P_A_ASG = id("4", 46)
 const DG_A1 = id("4", 111), DG_A2 = id("4", 112), DG_A3 = id("4", 113), DG_A4 = id("4", 114), DG_A5 = id("4", 115), DG_AX = id("4", 116), DG_B1 = id("4", 117)
 const GD_BOOK = id("4", 121), M_LEAD_A1 = id("4", 131), ISA_SET_A = id("4", 141)
 const SMTP_SECRET = "fixture-smtp-SECRET-7731", CRM_SECRET = "fixture-crm-SECRET-4402"
@@ -236,11 +237,14 @@ function world(): MemClient {
       { id: P_B1, brokerage_id: BB, contact_id: C_B1, lead_status: "new" },
       // A profile whose subject is still a LEAD (OC-15/OC-17): the Lead Desk's record, judged by the lead rule.
       { id: P_A_LEAD, brokerage_id: BA, contact_id: null, lead_id: LD_A1, lead_status: "new" }, { id: P_B_LEAD, brokerage_id: BB, contact_id: null, lead_id: LD_B1, lead_status: "new" },
+      // A raw lead's profile naming neither a contact nor a lead row, assigned to a team-1 agent (agents.id) — still the Lead Desk's.
+      { id: P_A_ASG, brokerage_id: BA, contact_id: null, lead_id: null, assigned_agent_id: AGA1, lead_status: "new" },
     ],
     global_settings: [{ id: GS_A, brokerage_id: BA, app_name: "Alder Realty", smtp_host: "smtp.example.test", smtp_password: SMTP_SECRET, ghl_api_key: CRM_SECRET }],
     income_forecast_gap_analysis: [{ id: GAP_A1, agent_id: AGA1, ytd_gci_cents: 12_345_600, annual_goal_cents: 30_000_000, projected_year_end_cents: 20_000_000, gap_to_goal_cents: 10_000_000, weighted_30_cents: 1_000_000, computed_at: T0 }],
     income_gap_recommended_actions: [],
-  }, { uuidIds: true })
+  // `B.m1350Missing` (A0B-28): the live shape while OWNER SQL m1350 is NOT applied — contacts.isa_user_id does not exist.
+  }, { uuidIds: true, unique: { agent_action_ledger: [["idempotency_key"]] }, ...(B.m1350Missing ? { missingColumns: { contacts: ["isa_user_id"] } } : {}) })
 }
 /** A fresh database with the session, rpc and storage seams; counters reset. */
 function fresh(): MemClient {
@@ -255,7 +259,7 @@ function fresh(): MemClient {
   m.storage = { from: bucket, getBucket: async (b: string) => ({ data: { id: b, public: false }, error: null }) }
   B.mem = m; B.refuse = null; B.model = 0; B.dispatch = 0; B.ledger = []; B.compliance = 0; B.acm = []; B.rcm = []; B.acmStub = true
   B.structure = 0; B.isa = 0; B.lifecycle = 0; B.activation = 0; B.reopen = 0; B.reconfirm = 0; B.search = 0; B.upload = []; B.storage = []; B.heldItems = null
-  B.promo = 0; B.advance = 0; B.advanced = []; B.reads = []
+  B.promo = 0; B.advance = 0; B.advanced = []; B.reads = []; B.lifecycleOk = false
   return m as MemClient
 }
 const T = (t: string): Row[] => ((B.mem as MemClient).tables[t] ?? []) as Row[]
@@ -313,6 +317,25 @@ async function main() {
     check("A0B-02f NEG — a broker with NO brokerage approves nothing (fail closed — it skipped every tenant check before)", refused(x) && B.acm.length === 0, x)
     fresh(); x = await as(U_AGA1, () => approve("client_message", M_A1))
     check("A0B-02g NEG — an agent seat is not an approver here (unchanged rule)", refused(x) && B.acm.length === 0, x)
+    // A message to a LEAD (never a contact) is lead work: THE lead rule decides it (lib/auth/lead-visibility.ts leadIdInScope —
+    // the seat's lead-desk scope, then the one lead read inside the session tenant), not command-center's approver list.
+    const leadMsg = (mid: string, leadId: string) => (T("agent_client_messages") as Row[]).push({ id: mid, brokerage_id: BA, status: "proposed", channel: "email", audience: "lead", recipient_lead_id: leadId, recipient_contact_id: null, entity_type: "lead", entity_id: leadId, agent_kind: "ai_isa", subject: "Hello", body: "A note from the team.", created_at: T0 })
+    const M_LEAD_AX = id("4", 132)
+    fresh(); seedLeads(); leadMsg(M_LEAD_A1, LD_A1); x = await as(U_BRKA1, () => approve("client_message", M_LEAD_A1))
+    check("A0B-02h POS — a broker approves tenant A's message to tenant A's own lead: the lead rule admits it and the send is reached once, pinned to the session tenant",
+      !refused(x) && B.acm.length === 1 && JSON.stringify(B.acm[0]?.[5]) === JSON.stringify({ brokerageId: BA }), { x, acm: B.acm.map((a) => a[5]) })
+    fresh(); seedLeads(); leadMsg(M_LEAD_AX, LD_B1); x = await as(U_OWNA, () => approve("client_message", M_LEAD_AX))
+    const crossLead = x
+    fresh(); seedLeads(); leadMsg(M_LEAD_A1, LD_A1); B.refuse = "leads"; x = await as(U_OWNA, () => approve("client_message", M_LEAD_A1)); B.refuse = null
+    check("A0B-02i NEG — a tenant-A message naming tenant B's lead is refused ('not in your brokerage'), and a refused lead read refuses ('could not be read'): 0 sends, 0 ledger rows each",
+      refused(crossLead) && /not in your brokerage/.test(String((crossLead.r as any)?.error)) && refused(x) && /could not be read/.test(String((x.r as any)?.error)) && B.acm.length === 0 && B.compliance === 0,
+      { crossLead, x, acm: B.acm.length })
+    {
+      const ccSrc = stripComments(raw("app/actions/command-center.ts"))
+      const LEADS_READ = /\bfrom\s*\(\s*["'`]leads["'`]\s*\)/
+      check("A0B-02j SOURCE (+ positive control) — command-center reads no `leads` row itself and asks leadIdInScope; the finder sees the old shape",
+        !LEADS_READ.test(ccSrc) && /\bleadIdInScope\s*\(/.test(ccSrc) && LEADS_READ.test(`svc.from("leads").select("id")`), { leadsRead: LEADS_READ.test(ccSrc) })
+    }
 
     // A0B-01 — the floor: the real claim, pinned.
     const ACM = await load("lib/agents/agent-client-messages.ts")
@@ -528,8 +551,12 @@ async function main() {
     // stage would otherwise be refused by the stage read and pass this check for the wrong reason.
     check("A0B-12c NEG (cross-office) — the office-1 broker activating an office-2 listing's coming-soon is refused BY AUTHORITY (the office rule's words), 0 transitions",
       refused(x) && B.lifecycle === 0 && /office outside your assignment/.test(String((x.r as any)?.error)), x)
-    fresh(); x = await as(U_COA, () => EE.approveOpenHouseMarketing({ listingId: L_A1, role: "agent" }))
-    check("A0B-12d NEG — the compliance officer reviews a listing and does not advance it (refused by authority, before the stage read)", refused(x) && B.lifecycle === 0 && /compliance officer reviews/.test(String((x.r as any)?.error)), x)
+    // REPLACED (wave 159 resume, owner ruling OC-4): this case pinned "the compliance officer reviews a listing and does not
+    // advance it" on approveOpenHouseMarketing — the default OC-4 reverses (they APPROVE a listing's marketing, A0B-27). The rule
+    // that stands is that they never take a listing LIVE: asserted here on the coming-soon door, refused by the authority in its
+    // own words before the stage read.
+    fresh(); x = await as(U_COA, () => EE.activateComingSoon({ listingId: L_A1, role: "agent" }))
+    check("A0B-12d NEG (replaced for OC-4) — the compliance officer does not take a listing live: coming-soon activation refused by authority (its own words, before the stage read), 0 transitions", refused(x) && B.lifecycle === 0 && /does not take a listing live/.test(String((x.r as any)?.error)), x)
     fresh(); x = await as(U_LEADA1, () => EE.activateMLS({ listingId: L_A1, mlsNumber: "MLS-1", role: "admin" }))
     check("A0B-12e NEG — the listing agent's team lead is not a brokerage admin: MLS activation refused", refused(x) && B.activation === 0, x)
     fresh(); x = await as(U_AGA1, () => EE.approveMedia({ listingId: L_A1 }))
@@ -756,7 +783,7 @@ async function main() {
     const d = (x: { r: any; threw: string | null }) => ({ ok: x.r?.ok, scope: x.r?.data?.scope, open: x.r?.data?.open, attention: x.r?.data?.attention, spoken: x.threw ?? String(x.r?.spoken ?? "").slice(0, 120) })
     const owner = await board(U_OWNA), co = await board(U_COA), ownerB = await board(U_OWNB, BB)
     check("A0B-24a POS (canary 27) — the tenant owner opens the WHOLE board: all six of tenant A's open items, the escalated one flagged, tenant B's never counted",
-      owner.r?.ok === true && (owner.r as any)?.data?.scope === "tenant" && (owner.r as any)?.data?.open === 6 && (owner.r as any)?.data?.attention === 1, d(owner))
+      (owner.r as any)?.ok === true && (owner.r as any)?.data?.scope === "tenant" && (owner.r as any)?.data?.open === 6 && (owner.r as any)?.data?.attention === 1, d(owner))
     check("A0B-24b POS — the compliance officer reads the whole board (tenant reach, read); tenant B's owner reads only tenant B's one item",
       (co.r as any)?.data?.open === 6 && (ownerB.r as any)?.ok === true && (ownerB.r as any)?.data?.open === 1, { co: d(co), ownerB: d(ownerB) })
     const brk1 = await board(U_BRKA1), brk2 = await board(U_BRKA2), lead1 = await board(U_LEADA1), ag1 = await board(U_AGA1), isa = await board(U_ISAA)
@@ -777,6 +804,25 @@ async function main() {
     check("A0B-24h (activity half) — naming a manager: the owner hears both offices' released client messages; the office-1 broker only office 1's (Ann); agent A2 only their own (Bob)",
       recent(actOwner).length === 2 && recent(actBrk1).length === 1 && recent(actBrk1)[0] === C_A1 && recent(actAg2).length === 1 && recent(actAg2)[0] === C_A2,
       { owner: recent(actOwner), brk1: recent(actBrk1), ag2: recent(actAg2), err: actOwner.threw ?? (actOwner.r as any)?.spoken?.slice(0, 160) })
+    // OC-1 (lane 159A0's owner of record): the tenant-creation record names an owner who holds NO recorded leadership grant yet —
+    // they open the whole board anyway (never locked out waiting for a row); a second broker_owner the record does NOT name, with
+    // no grant and no office, gets no tenant reach (the type alone never suffices).
+    const U_OWNR = id("a", 30), U_OWNX = id("a", 31)
+    const boardOfRecord = async (seat: string) => {
+      fresh(); seedBoard()
+      const t = (B.mem as MemClient).tables as Record<string, Row[]>
+      t.users.push({ ...t.users.find((u) => u.id === U_OWNA)!, id: U_OWNR }, { ...t.users.find((u) => u.id === U_OWNA)!, id: U_OWNX })
+      const ba = t.brokerages.find((r) => r.id === BA)!
+      ba.billing_metadata = { provisioning: { owner_user_id: U_OWNR } }
+      const x = await as(seat, () => TC.dispatchTeamCommand("manager_status", {}, { brokerageId: BA, agentUserId: seat }, counting()))
+      protectedReads.push(...B.reads.filter((tb: string) => PROTECTED.includes(tb)))
+      return x
+    }
+    const rec = await boardOfRecord(U_OWNR), claim = await boardOfRecord(U_OWNX)
+    check("A0B-24j POS (OC-1, canary 27) — the owner OF RECORD with no recorded grant opens the whole board (tenant scope, all six items)",
+      (rec.r as any)?.ok === true && (rec.r as any)?.data?.scope === "tenant" && (rec.r as any)?.data?.open === 6, d(rec))
+    check("A0B-24j NEG (OC-1) — a broker_owner the record does not name, with no grant and no office, is NOT tenant-wide (never all six items)",
+      (claim.r as any)?.data?.scope !== "tenant" && (claim.r as any)?.data?.open !== 6, d(claim))
     check("A0B-24i — across every board above, not one voice-clone, consent, recording or spend table was read", protectedReads.length === 0, protectedReads)
     check("POSITIVE CONTROL — the read finder recognises a protected table", ["manager_delegations", "agent_voice_profiles"].filter((tb) => PROTECTED.includes(tb)).length === 1)
   }
@@ -818,11 +864,31 @@ async function main() {
       F2.co.ok && F2.own.ok && !F2.colleague.ok && !F2.vendor.ok, F2)
     seedLeads()
     const F3 = { own: await perm(U_AGA1, "edit", "lead_intelligence", P_A1), colleague: await perm(U_AGA2, "edit", "lead_intelligence", P_A1), noSubject: await perm(U_OWNA, "edit", "lead_intelligence", P_A_NOC), foreign: await perm(U_OWNA, "edit", "lead_intelligence", P_B1) }
-    // REPLACED (wave 159 resume, owner rulings OC-15 / OC-17). A0B-19c used to assert that a profile naming NO CONTACT was refused
-    // to everyone — this lane's earlier "held back" default, which kept the Lead Desk off its own leads' profiles. The RULE now:
-    // a profile with neither subject is still refused; a profile whose subject is a LEAD is the lead rule's (A0B-19i/j).
-    check("A0B-19c family 3 (\"edit\",\"lead_intelligence\", a PROFILE id — updateLeadProfile) POS: the profile's contact's agent; NEG: a colleague, a profile naming NEITHER a contact nor a lead (REPLACED: was 'no contact'), another tenant's profile",
-      F3.own.ok && !F3.colleague.ok && !F3.noSubject.ok && !F3.foreign.ok, F3)
+    // REPLACED (wave 159 resume, owner rulings OC-15 / OC-17, and the coordinator's follow-up: "a Lead by definition names no
+    // contact until it is promoted"). A0B-19c used to assert that a profile naming NO CONTACT was refused to everyone — this lane's
+    // earlier default, which also turned test:ledger-receipts-acquisition red (an owner triaging a raw lead's profile). The RULE
+    // now: the contact gate judges a profile that names a contact (this case); a profile that names none is the LEAD DESK's — the
+    // owner (a tenant-wide lead-desk seat) triages the bare raw-lead profile, and the seats off the desk are refused (A0B-19n).
+    check("A0B-19c family 3 (\"edit\",\"lead_intelligence\", a PROFILE id — updateLeadProfile) POS: the profile's contact's agent, and the owner on a raw lead's profile naming NO contact and NO lead (REPLACED: was refused — the Lead Desk works it); NEG: a colleague, another tenant's profile",
+      F3.own.ok && !F3.colleague.ok && F3.noSubject.ok && F3.noSubject.audit === 0 && !F3.foreign.ok, F3)
+    {
+      const RL = {
+        isa: await perm(U_ISAA, "edit", "lead_intelligence", P_A_NOC), lead1Asg: await perm(U_LEADA1, "edit", "lead_intelligence", P_A_ASG), ownerAsg: await perm(U_OWNA, "edit", "lead_intelligence", P_A_ASG),
+        agentNoc: await perm(U_AGA1, "edit", "lead_intelligence", P_A_NOC), agentAsg: await perm(U_AGA1, "edit", "lead_intelligence", P_A_ASG), colleagueNoc: await perm(U_AGA2, "edit", "lead_intelligence", P_A_NOC),
+        foreignOwnerNoc: await perm(U_OWNB, "edit", "lead_intelligence", P_A_NOC), foreignAgentAsg: await perm(U_AGB1, "edit", "lead_intelligence", P_A_ASG),
+        lead1Pool: await perm(U_LEADA1, "edit", "lead_intelligence", P_A_NOC), lead2Asg: await perm(U_LEADA2, "edit", "lead_intelligence", P_A_ASG), coNoc: await perm(U_COA, "edit", "lead_intelligence", P_A_NOC),
+      }
+      check("A0B-19n POS (a raw lead's profile — no contact, no lead row) — the AI ISA seat on the unassigned profile, team lead 1 on the profile assigned to their team's agent, and the owner on it are admitted (the Lead Desk)",
+        RL.isa.ok && RL.lead1Asg.ok && RL.ownerAsg.ok, { isa: RL.isa, lead1Asg: RL.lead1Asg, ownerAsg: RL.ownerAsg })
+      check("A0B-19n NEG — an agent outside the lead desk (on the unassigned profile AND on the one assigned to them: agents see contacts only), another agent, tenant B's owner and tenant B's agent (another tenant's seat), team lead 1 on the brokerage's unassigned pool, team lead 2 on team 1's profile, and the compliance officer (off the lead desk) are refused — each refusal audited",
+        !RL.agentNoc.ok && !RL.agentAsg.ok && !RL.colleagueNoc.ok && !RL.foreignOwnerNoc.ok && !RL.foreignAgentAsg.ok && !RL.lead1Pool.ok && !RL.lead2Asg.ok && !RL.coNoc.ok
+        && [RL.agentNoc, RL.agentAsg, RL.foreignOwnerNoc, RL.lead1Pool].every((x) => x.audit === 1),
+        { agentNoc: RL.agentNoc, agentAsg: RL.agentAsg, colleagueNoc: RL.colleagueNoc, foreignOwnerNoc: RL.foreignOwnerNoc, foreignAgentAsg: RL.foreignAgentAsg, lead1Pool: RL.lead1Pool, lead2Asg: RL.lead2Asg, coNoc: RL.coNoc })
+      B.refuse = "users"
+      const blindSeat = await perm(U_OWNA, "edit", "lead_intelligence", P_A_NOC)
+      B.refuse = null
+      check("A0B-19n NEG (fail closed) — when the seat cannot be read, the raw lead's profile is refused, not waved through", !blindSeat.ok, blindSeat)
+    }
     const LP = { owner: await perm(U_OWNA, "edit", "lead_intelligence", P_A_LEAD), isa: await perm(U_ISAA, "edit", "lead_intelligence", P_A_LEAD), brk1: await perm(U_BRKA1, "edit", "lead_intelligence", P_A_LEAD),
       agent: await perm(U_AGA1, "edit", "lead_intelligence", P_A_LEAD), lead1: await perm(U_LEADA1, "edit", "lead_intelligence", P_A_LEAD), co: await perm(U_COA, "edit", "lead_intelligence", P_A_LEAD),
       foreignOwner: await perm(U_OWNB, "edit", "lead_intelligence", P_A_LEAD), foreignProfile: await perm(U_OWNA, "edit", "lead_intelligence", P_B_LEAD) }
@@ -853,6 +919,13 @@ async function main() {
       check("A0B-19l POS (caller, OC-17) — the AI ISA seat triages a LEAD's profile on the Lead Desk (temperature 'warm' written)", row("unified_lead_profile", P_A_LEAD)?.temperature === "warm", { x, profile: row("unified_lead_profile", P_A_LEAD) })
       fresh(); seedLeads(); x = await as(U_AGA1, () => LI.updateLeadProfile(P_A_LEAD, { temperature: "hot" }))
       check("A0B-19m NEG (caller) — an agent writing a LEAD's profile is refused and nothing is written (agents see contacts only)", refused(x) && wrote("unified_lead_profile") === 0, { x, writes: wrote("unified_lead_profile") })
+      fresh(); seedLeads(); x = await as(U_OWNA, () => LI.updateLeadProfile(P_A_NOC, { temperature: "hot" }))
+      check("A0B-19o POS (caller — test:ledger-receipts-acquisition's shape) — the owner triages a raw lead's profile that names no contact and no lead (temperature 'hot' written)", row("unified_lead_profile", P_A_NOC)?.temperature === "hot", { x, profile: row("unified_lead_profile", P_A_NOC) })
+      fresh(); seedLeads(); const xa = await as(U_AGA1, () => LI.updateLeadProfile(P_A_NOC, { temperature: "hot" }))
+      const wAgent = wrote("unified_lead_profile")
+      fresh(); seedLeads(); const xb = await as(U_OWNB, () => LI.updateLeadProfile(P_A_NOC, { temperature: "hot" }))
+      check("A0B-19o NEG (caller) — an agent outside the lead desk and tenant B's owner writing that raw lead's profile are refused, and nothing is written",
+        refused(xa) && wAgent === 0 && refused(xb) && wrote("unified_lead_profile") === 0 && row("unified_lead_profile", P_A_NOC)?.temperature === undefined, { xa, xb, wAgent, writes: wrote("unified_lead_profile") })
     }
   }
   section("A0B-20 · §7.2 — authorizeForUser: the user, or someone whose reach covers them, inside the caller's own tenant")
@@ -1037,6 +1110,185 @@ async function main() {
     // is the point: ON hands the lead to the ordinary gates; it does not by itself send anything.
     check("A0B-26g POS (canary 59 control) — ON (auto-send allowed): the same due touch passes the master switch (gate 'authorised'), and the first touch passes it too — it goes on to pick its channel (email) and meet the next gate",
       relGate === "authorised" && (ftOn.r as any)?.channel === "email" && !/^stop:isa_/.test(String((ftOn.r as any)?.reason ?? "")), { rel: relOn.r ?? relOn.threw, ft: ftOn.r ?? ftOn.threw })
+    // Canary 59 on the CONTACT side — the AI ISA's re-engagement engine (the stale-contact cron, speed-to-lead's contact path, the
+    // follow-up arbiter) obeys the same tenant switch.
+    const EC = await load("app/actions/ai-isa/engage-contact.ts")
+    check("the contact-side AI ISA engine loads", !EC.__err, EC.__err)
+    const engage = () => as(null, () => EC.engageContact({ contactId: C_A1, brokerageId: BA, reason: "stale" }))
+    world19(false); const ecOff = await engage(); const offCounts = { model: B.model, dispatch: B.dispatch, compliance: B.compliance, log: wrote("isa_outreach_log") }
+    world19(true); B.refuse = "ai_isa_settings"; const ecBlind = await engage(); const blindCounts = { model: B.model, dispatch: B.dispatch }; B.refuse = null
+    world19(true); const ecOn = await engage()
+    check("A0B-26h NEG (canary 59, the contact side) — OFF: the AI ISA's contact re-engagement refuses 'stop:isa_disabled' before any model, compliance or provider call (0 / 0 / 0) and logs no outreach; an unreadable switch refuses 'stop:isa_settings_unreadable' (0 sends); ON passes the switch and meets its next gate",
+      (ecOff.r as any)?.reason === "stop:isa_disabled" && offCounts.model === 0 && offCounts.dispatch === 0 && offCounts.compliance === 0 && offCounts.log === 0
+      && (ecBlind.r as any)?.reason === "stop:isa_settings_unreadable" && blindCounts.dispatch === 0
+      && ecOn.threw === null && !!ecOn.r && !/^stop:isa_/.test(String((ecOn.r as any)?.reason ?? "")),
+      { off: ecOff.r ?? ecOff.threw, offCounts, blind: ecBlind.r ?? ecBlind.threw, on: ecOn.r ?? ecOn.threw })
+  }
+
+  // ═══ A0B-27 — OC-4: the compliance officer approves within their grant, through the one recorded compliance write ══════════
+  section("A0B-27 · OC-4 — the compliance officer APPROVES and DECIDES within their granted scope (the one recorded, version-checked write); reserved acts stay the parties'")
+  {
+    const EE = await load("app/actions/seller-listing/execution-engine.ts"), AQ = await load("lib/kernel/approval-queue-aggregator.ts")
+    check("execution-engine and approval-queue-aggregator load", !EE.__err && !AQ.__err, EE.__err ?? AQ.__err)
+    // A compliance officer GRANTED office 1 (organization_members, the 159A0 grant shape), added per case so no earlier case sees
+    // them; the tenant has two offices, so the ungranted officer (U_COA) has no write scope at all. Every listing of tenant A is
+    // put at `stage` (the version the approval applies to), and the stage engine answers success.
+    const U_COG = id("a", 33)
+    const granted = (stage: string) => {
+      fresh()
+      const t = (B.mem as MemClient).tables as Record<string, Row[]>
+      t.users.push({ ...(row("users", U_COA) as Row), id: U_COG })
+      t.organization_members.push({ id: id("9", 33), brokerage_id: BA, user_id: U_COG, scope_kind: "location", location_id: LA1, team_id: null, access_level: "leadership", revoked_at: null })
+      for (const l of t.listings) if (l.brokerage_id === BA) l.lifecycle_stage = stage
+      B.lifecycleOk = true
+    }
+    const cl = () => T("agent_action_ledger").filter((r) => String(r.action ?? "").startsWith("compliance."))
+    const entry = (sid: string) => cl().find((r) => r.subject_id === sid)
+    // ── the listing's marketing (execution-engine: approveMedia, approveOpenHouseMarketing) ──
+    granted("MEDIA_CAPTURE"); let x = await as(U_COG, () => EE.approveMedia({ listingId: L_A1 }))
+    let e = entry(L_A1)
+    check("A0B-27a POS (G159-01) — the officer granted office 1 APPROVES an office-1 listing's media: one stage transition, audited first and settled (compliance.campaign.approve, the officer, the listing, keyed on the stage version MEDIA_CAPTURE, executed / applied)",
+      !refused(x) && B.lifecycle === 1 && !!e && e.action === "compliance.campaign.approve" && e.actor_user_id === U_COG && e.status === "executed" && e.outcome === "applied" && /vMEDIA_CAPTURE$/.test(String(e.idempotency_key)),
+      { x, lifecycle: B.lifecycle, e })
+    granted("MLS_READY"); x = await as(U_COG, () => EE.approveOpenHouseMarketing({ listingId: L_A1 }))
+    e = entry(L_A1)
+    check("A0B-27b POS — the same officer approves the office-1 listing's open-house marketing (from MLS_READY): one transition, one settled audit row keyed vMLS_READY",
+      !refused(x) && B.lifecycle === 1 && !!e && e.status === "executed" && /vMLS_READY$/.test(String(e.idempotency_key)), { x, lifecycle: B.lifecycle, e })
+    granted("MEDIA_CAPTURE"); x = await as(U_COG, () => EE.approveMedia({ listingId: L_A2 }))
+    check("A0B-27c NEG (outside scope) — the office-1 officer approving an OFFICE-2 listing's media is refused in words; 0 transitions, 0 audit rows",
+      refused(x) && B.lifecycle === 0 && cl().length === 0 && /outside the offices and teams your compliance grant covers/.test(String((x.r as any)?.error)), { x, cl: cl().length })
+    granted("MEDIA_CAPTURE"); x = await as(U_COA, () => EE.approveMedia({ listingId: L_A1 }))
+    check("A0B-27d NEG (no grant) — a compliance officer with NO recorded grant in a two-office tenant approves nothing; 0 transitions, 0 audit rows",
+      refused(x) && B.lifecycle === 0 && cl().length === 0 && /compliance grant/.test(String((x.r as any)?.error)), x)
+    granted("MEDIA_APPROVED"); x = await as(U_COG, () => EE.approveMedia({ listingId: L_A1 }))
+    check("A0B-27e NEG (stale version) — the listing has moved past MEDIA_CAPTURE: the approval is a version conflict, said so; 0 transitions, 0 audit rows",
+      refused(x) && B.lifecycle === 0 && cl().length === 0 && /changed since you opened it/.test(String((x.r as any)?.error)), x)
+    granted("MEDIA_CAPTURE"); B.lifecycleOk = false; x = await as(U_COG, () => EE.approveMedia({ listingId: L_A1 }))
+    e = entry(L_A1)
+    check("A0B-27f NEG (the transition fails) — the stage engine refuses: the approval is refused and its audit row settles FAILED, never 'applied'",
+      refused(x) && !!e && e.status === "failed" && e.outcome === "write_refused", { x, e })
+    granted("MEDIA_CAPTURE"); x = await as(U_COG, () => EE.activateMLS({ listingId: L_A1, mlsNumber: "MLS-1" }))
+    check("A0B-27g NEG (reserved to the listing's people) — even granted, the officer does not take a listing live: MLS activation refused in words, 0 gate runs, 0 transitions",
+      refused(x) && B.activation === 0 && B.lifecycle === 0 && /does not take a listing live/.test(String((x.r as any)?.error)), x)
+    granted("MEDIA_CAPTURE"); x = await as(U_AGA1, () => EE.approveMedia({ listingId: L_A1 }))
+    check("A0B-27h POS (unchanged) — the listing's own agent approves its media by their reach, not through the compliance write (1 transition, 0 compliance audit rows)",
+      !refused(x) && B.lifecycle === 1 && cl().length === 0, { x, cl: cl().length })
+    // ── the approvals queue (lib/kernel/approval-queue-aggregator cascade — what /api/approvals/approve|reject call) ──
+    const qctx = (uid: string, ut: string, version: string | null) => ({ brokerageId: BA, agentScopeId: null, reviewerUserId: uid, viewer: { userId: uid, userType: ut }, expectedVersion: version })
+    granted("MEDIA_CAPTURE"); x = await as(U_COG, () => AQ.cascadeApprove(`em:${EM_A1}`, qctx(U_COG, "compliance_officer", "pending")))
+    e = entry(EM_A1)
+    check("A0B-27i POS (G159-18) — the granted officer APPROVES an office-1 agent's email campaign in the approvals queue: approved, audited (keyed on the state they saw, 'pending'), settled applied",
+      !refused(x) && row("email_campaigns", EM_A1)?.approval_status === "approved" && !!e && e.actor_user_id === U_COG && e.status === "executed" && /vpending$/.test(String(e.idempotency_key)), { x, st: row("email_campaigns", EM_A1)?.approval_status, e })
+    granted("MEDIA_CAPTURE"); x = await as(U_COG, () => AQ.cascadeReject(`em:${EM_A1}`, { ...qctx(U_COG, "compliance_officer", "pending"), notes: "Fair-housing wording in line 2" }))
+    e = entry(EM_A1)
+    check("A0B-27j POS — the officer CORRECTS course by rejecting it instead: rejected, the reason on the audit row",
+      !refused(x) && row("email_campaigns", EM_A1)?.approval_status === "rejected" && !!e && /Fair-housing/.test(String(e.reason_detail)), { x, e })
+    const q = {
+      office2: (granted("MEDIA_CAPTURE"), await as(U_COG, () => AQ.cascadeApprove(`em:${EM_A2}`, qctx(U_COG, "compliance_officer", "pending")))),
+      office2St: row("email_campaigns", EM_A2)?.approval_status,
+      noVersion: (granted("MEDIA_CAPTURE"), await as(U_COG, () => AQ.cascadeApprove(`em:${EM_A1}`, qctx(U_COG, "compliance_officer", null)))),
+      noVersionSt: row("email_campaigns", EM_A1)?.approval_status,
+      stale: (granted("MEDIA_CAPTURE"), await as(U_COG, () => AQ.cascadeApprove(`em:${EM_A1}`, qctx(U_COG, "compliance_officer", "draft")))),
+      staleSt: row("email_campaigns", EM_A1)?.approval_status,
+      ungranted: (granted("MEDIA_CAPTURE"), await as(U_COA, () => AQ.cascadeApprove(`em:${EM_A1}`, qctx(U_COA, "compliance_officer", "pending")))),
+      ungrantedSt: row("email_campaigns", EM_A1)?.approval_status,
+      foreign: (granted("MEDIA_CAPTURE"), await as(U_COG, () => AQ.cascadeApprove(`em:${EM_B1}`, qctx(U_COG, "compliance_officer", "pending")))),
+      foreignSt: row("email_campaigns", EM_B1)?.approval_status,
+    }
+    const err = (y: { r: any; threw: string | null }) => String(y.r?.error ?? y.threw ?? "")
+    check("A0B-27k NEG — the queue refuses the officer, in words, and changes nothing: an office-2 item (outside the grant); no version sent; a stale version; an officer with no grant; tenant B's item (not found)",
+      refused(q.office2) && q.office2St === "pending" && /outside the offices and teams/.test(err(q.office2))
+      && refused(q.noVersion) && q.noVersionSt === "pending" && /version you edited was not sent/.test(err(q.noVersion))
+      && refused(q.stale) && q.staleSt === "pending" && /changed since you opened it/.test(err(q.stale))
+      && refused(q.ungranted) && q.ungrantedSt === "pending" && refused(q.foreign) && q.foreignSt === "pending", q)
+    granted("MEDIA_CAPTURE"); const ofx = await as(U_COG, () => AQ.cascadeApprove(`of:${O_A1}`, qctx(U_COG, "compliance_officer", "submitted")))
+    const ctr = await as(U_COG, () => AQ.cascadeCounterOffer(`of:${O_A1}`, qctx(U_COG, "compliance_officer", "submitted"), { counterPrice: 480000 }))
+    check("A0B-27l NEG (reserved acts) — an offer decision and a counter are the actual parties' (a signed contract): refused BY NAME, the offer untouched, nothing audited",
+      refused(ofx) && /actual party/.test(err(ofx)) && refused(ctr) && /actual party/.test(err(ctr)) && row("offers", O_A1)?.status === "submitted" && wrote("offers") === 0 && cl().length === 0, { ofx, ctr })
+    granted("MEDIA_CAPTURE"); x = await as(U_OWNA, () => AQ.cascadeApprove(`em:${EM_A2}`, qctx(U_OWNA, "broker_owner", null)))
+    check("A0B-27m POS (unchanged) — the tenant owner decides by their reach, with no version and no compliance audit row",
+      !refused(x) && row("email_campaigns", EM_A2)?.approval_status === "approved" && cl().length === 0, { x, cl: cl().length })
+    const pages = ["app/approvals/page.tsx", "app/dashboard/admin/approvals/page.tsx"].map((f) => [f, stripComments(raw(f))] as const)
+    const unsent = pages.filter(([, s]) => (s.match(/version:\s*item\.status/g) ?? []).length < 2).map(([f]) => f)
+    const routes = ["app/api/approvals/approve/route.ts", "app/api/approvals/reject/route.ts"].filter((f) => !/expectedVersion:\s*typeof body\.version === "string"/.test(stripComments(raw(f))))
+    check("A0B-27n — the two approvals pages send the state the reviewer saw (`version: item.status`, approve and reject) and both routes hand it to the cascade", unsent.length === 0 && routes.length === 0, { unsent, routes })
+    check("POSITIVE CONTROL — the version finder does not read a comment as the hand-off", (stripComments("// version: item.status\n// version: item.status").match(/version:\s*item\.status/g) ?? []).length === 0)
+  }
+
+  // ═══ A0B-28 — OC-5: a coordinator / human ISA works only what is ASSIGNED to them, at this lane's voice doors ═══════════════
+  section("A0B-28 · OC-5 — the coordinator and the human ISA hear and act on ONLY the contacts, listings and deals assigned to them (the voice doors)")
+  {
+    const VD = await load("lib/kernel/voice-delegation.ts"), TC = await load("lib/voice/team-commands.ts")
+    check("voice-delegation and team-commands load (A0B-28)", !VD.__err && !TC.__err, VD.__err ?? TC.__err)
+    const cfs = fn(VD, "contactForSpeaker")
+    const TCR_A = id("4", 151)
+    const dg = (did: string, status: string, ie: Record<string, unknown>, b = BA): Row => ({
+      id: did, mission_id: null, brokerage_id: b, requesting_manager: "ai_isa", assigned_manager: "deal_coordinator", requested_capability: "deal.review",
+      objective: "review", input_entities: ie, required_output: null, authority: null, budget: null, spent_usd: 0, spent_tokens: 0, deadline: null,
+      status, result: null, evidence: null, state_changed_at: T0, completed_at: null, created_at: T0, updated_at: T0,
+    })
+    // The coordinator U_TCA is assigned office 2's deal DA2 (transactions.coordinator_id → their transaction_coordinators row),
+    // the listing it names (L_A2) and agent A2's client Bob (contacts.tc_user_id) — nothing of office 1. The human ISA is
+    // assigned agent A1's client Ann (contacts.isa_user_id — present only when m1350 is applied). The proposals board and the
+    // manager board carry one item on each office's deal, the lead desk's contact, a lead and a subject-less tenant item.
+    const assign = (m1350Applied = true) => {
+      B.m1350Missing = !m1350Applied
+      fresh(); seedLeads()
+      const t = (B.mem as MemClient).tables as Record<string, Row[]>
+      t.transaction_coordinators = [{ id: TCR_A, user_id: U_TCA, brokerage_id: BA, is_active: true }]
+      for (const d of t.transactions) {
+        d.property_address = d.id === DA1 ? "1 Alder Way" : d.id === DA2 ? "2 Alder Way" : "9 Birch St"
+        if (d.id === DA2) { d.coordinator_id = TCR_A; d.listing_id = L_A2 }
+      }
+      for (const c of t.contacts) { c.tc_user_id = c.id === C_A2 ? U_TCA : null; c.isa_user_id = c.id === C_A1 ? U_ISAA : null }
+      t.recruits = []; t.transaction_deadlines = []; t.policy_decisions = []
+      t.manager_signals = [
+        { id: SIG_A1, brokerage_id: BA, signal_type: "deadline_conflict_finding", status: "open", message: "m", payload: { transaction_id: DA1, deadline_type: "inspection", proposed_date: "2026-12-10", current_date: "2026-12-08" }, created_at: "2026-11-30T09:00:00.000Z" },
+        { id: SIG_A2, brokerage_id: BA, signal_type: "stage_advance_candidate", status: "open", message: "m", payload: { transaction_id: DA2, to_stage: "CLEAR_TO_CLOSE" }, created_at: "2026-11-30T10:00:00.000Z" },
+      ]
+      t.manager_delegations = [dg(DG_A1, "REQUESTED", { transactionId: DA1 }), dg(DG_A2, "ESCALATED", { transactionId: DA2 }), dg(DG_A3, "REQUESTED", { contactId: C_A_NONE }),
+        dg(DG_A4, "REQUESTED", {}), dg(DG_A5, "REQUESTED", { leadId: LD_A1 }), dg(DG_AX, "REQUESTED", { listingId: L_A2 })]
+    }
+    const c = async (seat: string, contactId: string) => (await as(seat, () => cfs(svc(), { brokerageId: BA, agentUserId: seat, contactId }, "id"))).r as any
+    const cmd = (seat: string, name: string, params: Record<string, unknown>) => as(seat, () => TC.dispatchTeamCommand(name, params, { brokerageId: BA, agentUserId: seat }, svc()))
+    const said = (x: { r: any; threw: string | null }) => String(x.r?.spoken ?? x.threw ?? "")
+    if (!cfs) check("A0B-28a — contactForSpeaker exists", false, absent("contactForSpeaker"))
+    else {
+      assign()
+      const tc = { asg: await c(U_TCA, C_A2), other: await c(U_TCA, C_A1), foreign: await c(U_TCA, C_B1) }
+      check("A0B-28a POS + NEG (contactForSpeaker) — the coordinator acts on the contact ASSIGNED to them (agent A2's client); another agent's client is refused in words ('isn't assigned to you'); another tenant's contact is never reached",
+        tc.asg?.ok === true && tc.other?.ok === false && /isn't assigned to you/.test(String(tc.other?.spoken)) && tc.foreign?.ok === false, tc)
+    }
+    assign(); const tqAsg = await cmd(U_TCA, "team_query", { person_query: "Bob" }), tqOther = await cmd(U_TCA, "team_query", { person_query: "Ann" })
+    check("A0B-28b (team_query by name) — the coordinator hears about their assigned contact (Bob) and NOT about an unassigned client (Ann: not named, no contact id)",
+      (tqAsg.r as any)?.data?.contactId === C_A2 && (tqOther.r as any)?.data?.contactId == null && !said(tqOther).includes("Ann Client"), { asg: (tqAsg.r as any)?.data?.contactId ?? said(tqAsg), other: said(tqOther).slice(0, 160) })
+    assign(); const kp = await cmd(U_TCA, "kernel_proposals", {})
+    check("A0B-28c NEG (kernel_proposals — REPLACES this lane's earlier 'a coordinator works every deal of the tenant', OC-5) — the coordinator hears only the proposal on the deal ASSIGNED to them (1 — office 2's), never office 1's",
+      (kp.r as any)?.data?.count === 1 && said(kp).includes("2 Alder Way") && !said(kp).includes("1 Alder Way"), { kp: kp.r ?? kp.threw })
+    assign(); const kr = await cmd(U_TCA, "kernel_resolve", { ordinal: 1, decision: "approve" })
+    check("A0B-28d POS (kernel_resolve) — the coordinator's 'approve number one' is the assigned deal's proposal: the stage engine runs once, on that deal (DA2); office 1's proposal stays open",
+      B.advance === 1 && B.advanced[0] === DA2 && row("manager_signals", SIG_A1)?.status === "open", { kr: said(kr), advance: B.advance, advanced: B.advanced })
+    assign(); const bd = await cmd(U_TCA, "manager_status", {})
+    check("A0B-28e (manager_status) — the coordinator's board holds only the items about their assigned deal and listing (2, the escalated one flagged) — never office 1's deal, the lead desk's contact, the lead or the subject-less tenant item",
+      (bd.r as any)?.ok === true && (bd.r as any)?.data?.scope === "assigned" && (bd.r as any)?.data?.open === 2 && (bd.r as any)?.data?.attention === 1, { bd: bd.r ?? bd.threw })
+    if (cfs) {
+      assign(false)
+      const isaNo = { agentContact: await c(U_ISAA, C_A1), pool: await c(U_ISAA, C_A_NONE) }
+      const isaTq = await cmd(U_ISAA, "team_query", { person_query: "Ann" })
+      check("A0B-28f NEG (the human ISA while OWNER SQL m1350 is NOT applied — the live shape, OWNER-HELD) — an agent's contact is refused IN WORDS ('not recorded yet … owner action pending'), a by-name lookup is refused the same way (never a tenant list); the lead desk's unassigned contact stays theirs",
+        isaNo.agentContact?.ok === false && /not recorded yet/.test(String(isaNo.agentContact?.spoken)) && isaNo.pool?.ok === true && (isaTq.r as any)?.ok === false && /not recorded yet/.test(said(isaTq)),
+        { isaNo, isaTq: said(isaTq).slice(0, 200) })
+      assign(true)
+      const isaYes = { asg: await c(U_ISAA, C_A1), other: await c(U_ISAA, C_A2) }
+      check("A0B-28g POS (after the owner applies m1350 — SIMULATED: the column present in the fixture) — the ISA acts on the contact assigned to them and is refused another agent's in words",
+        isaYes.asg?.ok === true && isaYes.other?.ok === false && /isn't assigned to you/.test(String(isaYes.other?.spoken)), isaYes)
+      assign(); B.refuse = "transaction_coordinators"
+      const blindC = await c(U_TCA, C_A2), blindQ = await cmd(U_TCA, "kernel_proposals", {})
+      B.refuse = null
+      check("A0B-28h NEG (fail closed) — when the coordinator's assignments cannot be read, the contact is refused in words and the proposals board is refused (never the tenant's list)",
+        blindC?.ok === false && /could not be read/.test(String(blindC?.spoken)) && (blindQ.r as any)?.ok === false && (blindQ.r as any)?.data?.count === undefined, { blindC, blindQ: said(blindQ) })
+    }
+    B.m1350Missing = false
   }
 
   // ═══ source rules (comment-stripped) ═════════════════════════════════════════════════════════════════════════════════════
@@ -1073,8 +1325,14 @@ async function main() {
   Lead enrichment is driven at its one writer (queueLeadEnrichment, inline drain off — no provider runs); the three create doors'
   hook is a comment-stripped source check, and the provider waterfall the drain will call (lane 159H's entry) is NOT exercised.
   The AI ISA ON path proves the master switch passes; what the first touch does after it (model, compliance, send) is SIMULATED
-  by the counted seams and not asserted. Contact-side ISA re-engagement (engageContact) does not read the tenant switch — named in
-  the lane report, not changed here.`)
+  by the counted seams and not asserted. Contact-side ISA re-engagement (engageContact) reads the same tenant switch (A0B-26h);
+  what it does past the switch with the switch ON is not asserted beyond "no stop:isa_ refusal".
+  RESUME (OC-4/OC-5): the compliance write runs the REAL action ledger (lib/kernel/action-ledger withActionLedger) over the in-memory
+  agent_action_ledger with its UNIQUE idempotency_key modelled; the stage engine behind a listing approval is a counted stub that
+  answers success only in A0B-27. The compare-and-set races (a row that changes between the door's read and its write) are 159A0's
+  canary 4, not re-run here. Every section but A0B-28f models OWNER SQL m1350 as APPLIED (contacts.isa_user_id present); live it is
+  NOT applied — A0B-28f is the live shape (missingColumns), A0B-28g the simulated after. The deal desk (lib/transactions/role-guard)
+  still admits a coordinator on every deal; only this lane's voice lists are cut to the assignment.`)
   process.exit(failed ? 1 : 0)
 }
 main().catch((e) => { console.error(e); process.exit(1) })

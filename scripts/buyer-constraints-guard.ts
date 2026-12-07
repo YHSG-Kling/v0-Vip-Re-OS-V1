@@ -368,7 +368,8 @@ async function shoppingAgentInternalListings(): Promise<void> {
   const search = async (db: ReturnType<typeof world>, external: { source: string; listings: unknown[] }) => {
     seam.client = db
     seam.external = external
-    return engine.searchPropertiesCore({ contactId: BUYER3, naturalLanguageQuery: "3 bedroom home in Austin, TX", options: { minScore: 0, limit: 50, logSignals: false } }) as Promise<any>
+    // brokerageId: the search core's tenant is required since wave 159 (lane 159A0b) — the caller's gate tenant, here BUYER3's.
+    return engine.searchPropertiesCore({ contactId: BUYER3, brokerageId: BRK, naturalLanguageQuery: "3 bedroom home in Austin, TX", options: { minScore: 0, limit: 50, logSignals: false } }) as Promise<any>
   }
   const idxRows = [
     ext("idx", "idx-oak", "100 Oak Street"),                 // the SAME house as the tenant's L_ACTIVE (St/Street)

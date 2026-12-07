@@ -134,6 +134,7 @@ export default function ApprovalsPage() {
           id: item.id,
           agent_id: item.agent_id,
           notes: `Approved ${item.type}`,
+          version: item.status,
         }),
       })
 
@@ -166,6 +167,7 @@ export default function ApprovalsPage() {
           id: item.id,
           agent_id: item.agent_id,
           reason: reason?.trim() || `Rejected ${item.type}`,
+          version: item.status,
         }),
       })
 
