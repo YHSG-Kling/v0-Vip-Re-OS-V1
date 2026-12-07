@@ -236,7 +236,17 @@ async function loadCdaContractVerdict(
   const cdaAgentRecordId = cda.agent_id ?? null
   if (!cdaAgentRecordId) return null
 
-  const [{ data: txn }, { data: profile }, { data: cap }, { data: feeCharges }] = await Promise.all([
+  // THE CAP POSITION (wave 159, lane 159A1 — review finding R2A-02): this read was agent_cap_tracking alone — cap_paid_to_date ≥
+  // cap_amount made the expected split 100%, so a counter the agent (or their team lead) wrote over REST let a CDA paying the
+  // brokerage's share to the agent pass the contract check. It is now the position DERIVED from what finance posted
+  // (lib/commission/cap-resolver.ts deriveCapPosition — the same derivation the commission kernel records on), read with the
+  // service client AFTER the caller's gate (submit: the agent's own CDA; approve: canApproveCda), pinned to the CDA's tenant
+  // and agent. Unreadable → a BLOCKER (the CDA cannot be approved on an unknown cap); a counter that disagrees → a warning
+  // naming both numbers.
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const { deriveCapPosition } = await import("@/lib/commission/cap-resolver")
+  const capAsOf = new Date().toISOString().slice(0, 10)
+  const [{ data: txn }, { data: profile }, capRead, { data: feeCharges }] = await Promise.all([
     supabase.from("transactions")
       .select("estimated_commission, purchase_price, commission_percentage")
       .eq("id", cda.transaction_id).maybeSingle(),
@@ -244,10 +254,7 @@ async function loadCdaContractVerdict(
       .select("split_percent, cap_amount")
       .eq("agent_id", cdaAgentRecordId).eq("is_active", true)
       .order("effective_date", { ascending: false }).limit(1).maybeSingle(),
-    supabase.from("agent_cap_tracking")
-      .select("cap_amount, cap_paid_to_date")
-      .eq("agent_id", cdaAgentRecordId).eq("brokerage_id", cda.brokerage_id)
-      .order("cap_paid_to_date", { ascending: false }).limit(1).maybeSingle(),
+    deriveCapPosition(createServiceClient() as never, { brokerageId: cda.brokerage_id, agentId: cdaAgentRecordId, asOf: capAsOf }),
     // OUTSTANDING FEES — unpaid charges the agent owes the brokerage, to be deducted in the CDA.
     supabase.from("agent_fee_charges")
       .select("amount, status, paid_at")
@@ -265,19 +272,31 @@ async function loadCdaContractVerdict(
   // expected post-fee net, so there's nothing to gate on here.
   if (contractSplit == null || !Number.isFinite(contractSplit)) return null
 
-  const capAmount = Number((cap as { cap_amount?: number } | null)?.cap_amount ?? (profile as { cap_amount?: number } | null)?.cap_amount ?? 0)
-  const capPaid = Number((cap as { cap_paid_to_date?: number } | null)?.cap_paid_to_date ?? 0)
-  const capReached = capAmount > 0 && capPaid >= capAmount
+  // Capped only on the POSTED records against the recorded terms — never the counter alone.
+  const capReached = capRead.ok ? capRead.position.capReached : false
   const effectiveSplit = capReached ? 100 : contractSplit
 
   // Commission verdict is split-only. Outstanding tech/desk fees are a SEPARATE deduction line
   // (returned alongside), never folded into the split discrepancy.
-  const verdict = buildCdaContractVerdict({
+  const built = buildCdaContractVerdict({
     computedGross: Number(cda.gross_commission ?? 0),
     computedAgentNet: Number(cda.agent_net ?? 0),
     expectedGross: expectedGrossFromTerms((txn ?? {}) as Record<string, number | null>),
     contractSplitPct: effectiveSplit,
   })
+  const asFigure = (v: number | string | null) => (typeof v === "number" && Number.isFinite(v) ? v : 0)
+  const capFindings: CdaDiscrepancy[] = !capRead.ok
+    ? [{ field: "cap_position_unverifiable", expected: 0, actual: 0, deltaPct: 0, severity: "blocker" }]
+    : capRead.position.discrepancies.map((d): CdaDiscrepancy => {
+        const expected = asFigure(d.recorded), actual = asFigure(d.stored)
+        return { field: `cap_${d.kind}_disagrees_with_posted_commissions`, expected, actual, deltaPct: expected ? Math.round((Math.abs(actual - expected) / expected) * 10000) / 100 : 0, severity: "warning" }
+      })
+  if (!capRead.ok) console.error(`[cda-portal] cap position unverifiable for CDA on ${cda.transaction_id}: ${capRead.error}`)
+  const verdict = capFindings.length === 0 ? built : {
+    ...built,
+    discrepancies: [...built.discrepancies, ...capFindings],
+    passed: built.passed && !capFindings.some((d) => d.severity === "blocker"),
+  }
 
   // ── THE FEES BECOME A DEDUCTION LINE, NOT JUST A TOTAL (§1 wire, wave 26) ──
   // sumOutstandingAgentFees has been wired since the fee rail landed, and the

@@ -28,6 +28,13 @@
  * columns are run both ways: present (as after the owner applies it) and absent (today's live schema — a read naming one gets
  * 42703, and a write naming one is refused whole with PGRST204, as PostgREST answers each).
  *
+ * §13–§15 drive three review findings: R2E-01 the vendor's paid tenant-wide contact door (app/actions/vendor-contact-access.ts,
+ * lib/vendor/assignment-access.ts) opens only on the gated writer's action-ledger record, never on a vendors column the vendor can
+ * write; R2E-06 who may set that level, and how far (lib/vendors/vendor-scope.ts assertVendorAccessLevelReach — the sponsoring-
+ * office rule); R2A-02 the commission kernel's cap (lib/kernel/financial.ts createCommissionRecord) and the CDA's capped verdict
+ * decided on the position derived from what finance posted (lib/commission/cap-resolver.ts deriveCapPosition), never on
+ * agent_cap_tracking alone, which the agent and their team lead can write.
+ *
  * Stubbed (counted, never a product edit): server-only; lib/supabase/service (the in-memory client, creations counted);
  * lib/supabase/server (the same client + the session user); lib/identity/get-agent-context (the session's seat); lib/kernel/emit and
  * lib/kernel/notification-engine (no fan-out); lib/teams/team-scope leadsAgentsTeam (answered from teams.team_lead_id +
@@ -1522,6 +1529,285 @@ async function main() {
     check("T65 PRESERVED — the named approver approves that exact amount: booked ONCE (purchase_awaiting_approval → purchased_attested, one $150 expense line)",
       byOwner?.outcome === "booked" && T("client_gifts")[0]?.status === "purchased_attested" && T("business_expenses").length === 1 && Number(T("business_expenses")[0]?.amount) === 150, { byOwner, expenses: T("business_expenses") })
   }
+  // ═══ §13 — review finding R2E-01: the vendor's paid tenant-wide contact door opens only on the gated writer's record ═════════
+  // LIVE FACT (catalog reads 2026-12-07T20:58Z and 21:06Z): any tenant seat may UPDATE its vendors row (vendors_tenant_update has
+  // no role predicate) — so the vendor can PATCH its own access_level to the paid level. agent_action_ledger has RLS on and a SELECT
+  // policy only: no seat can write it. Here the self-PATCH is simulated by writing the column directly in the fake.
+  section("§13 · T66 — R2E-01: door 2 (every tenant contact's name, e-mail and phone) opens on the tenant admin's recorded grant, never on a column the vendor can write")
+  {
+    const VC = await load("app/actions/vendor-contact-access.ts"), AA = await load("lib/vendor/assignment-access.ts")
+    check("the vendor contact-access doors and the access gate load", !VC.__err && !AA.__err, { VC: VC.__err, AA: AA.__err })
+    const PAID = "brokerage_full_access", LEVEL_ACTION = "vendor.contact_access.set_level"
+    const VP1 = id("e", 1), VP2 = id("e", 2), C1 = id("e", 11), C2 = id("e", 12), C3 = id("e", 13), CB1 = id("e", 14), ASG1 = id("e", 21)
+    const bench = () => {
+      seed("vendors", [
+        { id: VP1, brokerage_id: BA, name: "Coastal Inspections", status: "active", access_level: "transaction_only", access_expires_at: null, updated_at: "2026-03-01T00:00:00.000Z" },
+        { id: VP2, brokerage_id: BA, name: "Bay Surveys", status: "active", access_level: "transaction_only", access_expires_at: null, updated_at: "2026-03-01T00:00:00.000Z" },
+      ])
+      seed("user_role_assignments", [{ user_id: U_VENA, vendor_id: VP1, brokerage_id: BA, role: "vendor", agent_id: null }])
+      seed("contacts", [
+        { id: C1, brokerage_id: BA, first_name: "Avery", last_name: "Stone", email: "avery@example.test", phone: "555-0101", created_at: "2026-02-01T00:00:00.000Z" },
+        { id: C2, brokerage_id: BA, first_name: "Blake", last_name: "Reed", email: "blake@example.test", phone: "555-0102", created_at: "2026-02-02T00:00:00.000Z" },
+        { id: C3, brokerage_id: BA, first_name: "Casey", last_name: "Lane", email: "casey@example.test", phone: "555-0103", created_at: "2026-02-03T00:00:00.000Z" },
+        { id: CB1, brokerage_id: BB, first_name: "Drew", last_name: "Park", email: "drew@example.test", phone: "555-0104", created_at: "2026-02-04T00:00:00.000Z" },
+      ])
+      seed("vendor_contact_assignments", [{ id: ASG1, vendor_id: VP1, contact_id: C1, scope: "pii_full", status: "active", expires_at: null, granted_at: "2026-03-02T00:00:00.000Z", transaction_id: null }])
+    }
+    const selfPatch = (level: string) => { Object.assign(T("vendors").find((v) => v.id === VP1)!, { access_level: level }) }
+    const record = (over: Row) => seed("agent_action_ledger", [{
+      id: id("e", 40 + T("agent_action_ledger").length), brokerage_id: BA, action: LEVEL_ACTION, subject_type: "vendor", subject_id: VP1, status: "executed",
+      actor_type: "user", actor_user_id: U_OWNA, settled_at: "2026-03-03T00:00:00.000Z", created_at: "2026-03-03T00:00:00.000Z",
+      ...over, detail: { vendor_id: VP1, brokerage_id: BA, access_level: PAID, ...((over.detail as Row) ?? {}) },
+    }])
+    // The door-1 query embeds the contact (the fake projects no embeds): it is answered with the ONE assignment's fixed row.
+    const DOOR1 = [{ id: ASG1, scope: "pii_full", granted_at: "2026-03-02T00:00:00.000Z", transaction_id: null, contact: { id: C1, first_name: "Avery", last_name: "Stone", email: "avery@example.test", phone: "555-0101" }, transaction: null }]
+    const list = async () => { G.__A1.fixed = { vendor_contact_assignments: DOOR1 }; try { return await asSeat(VEN, () => VC.listVendorAssignedContactsAction()) } finally { G.__A1.fixed = null } }
+    const gate = (contactId: string) => quiet(() => AA.assertVendorAssignedToContact(G.__A1.db(), { vendorUserId: U_VENA, contactId }))
+    const seen = (r: any) => ((r?.rows ?? []) as Row[]).map((x) => String(x.contact_id)).sort()
+    const onlyAssigned = (r: any) => r?.ok === true && sameSet(seen(r), [C1]) && (r.rows as Row[]).every((x) => x.door === "assignment")
+    const paidOpen = (r: any) => r?.ok === true && sameSet(seen(r), [C1, C2, C3]) && (r.rows as Row[]).filter((x) => x.door === "paid_brokerage_access").length === 2
+    const setLevel = (ctx: Ctx, accessLevel: string) => asSeat(ctx, () => VC.setVendorAccessLevelAction({ vendorId: VP1, accessLevel, reason: "signed contact-access order" }))
+    const levelRows = () => ledgerOf(LEVEL_ACTION)
+    const vendorWrites = (from: number) => moneyWrites(from).filter((w) => w.table === "vendors").length
+
+    // (1) THE FORGERY — the vendor wrote the paid level itself; no grant exists.
+    fresh(); bench(); selfPatch(PAID)
+    const f1 = await list(), g2 = await gate(C2), g1 = await gate(C1), gB = await gate(CB1)
+    check("T66 NEGATIVE (RED AT BASE) — a vendor that PATCHed its own row to the paid level, with no recorded grant, lists ONLY its explicit assignment (Avery) and is told why in words; the per-contact gate refuses an unassigned tenant contact (no_door, said as 'no recorded grant') and another tenant's contact; POSITIVE CONTROL: its assigned contact still opens by assignment",
+      onlyAssigned(f1) && /no recorded grant/.test(String(f1?.notice)) && g2?.ok === false && g2.reason === "no_door" && /no recorded grant/.test(String(g2.error))
+        && gB?.ok === false && g1?.ok === true && g1.door === "assignment" && !blob(f1).includes("blake@example.test") && !blob(f1).includes("drew@example.test"),
+      { f1: [f1?.ok, seen(f1), f1?.notice, f1?.error], g2, g1, gB })
+
+    // (2) THE GRANT — the tenant owner opens door 2 through the ONE gated writer, which records it.
+    fresh(); bench()
+    const o1 = await setLevel(OWN, PAID)
+    const rows1 = levelRows(), r0 = rows1[0] ?? {}
+    const p1 = await list(), pg2 = await gate(C2), pgB = await gate(CB1)
+    check("T66 POSITIVE (the gated writer; RED AT BASE) — the owner's grant lands ONE executed ledger row naming who (the owner), why (HUMAN_REQUESTED, the reason typed), the rule (detail.policy), the cost (none charged, said) and exactly this vendor, tenant and level; the vendor then lists its assignment AND the tenant's other contacts through door 2 (never the other tenant's), and the gate opens an unassigned tenant contact as paid_brokerage_access",
+      o1?.ok === true && o1.changed === true && rows1.length === 1 && r0.status === "executed" && r0.actor_user_id === U_OWNA && r0.brokerage_id === BA && r0.subject_type === "vendor" && r0.subject_id === VP1
+        && r0.reason_code === "HUMAN_REQUESTED" && /signed contact-access order/.test(String(r0.reason_detail)) && (r0.detail as Row)?.access_level === PAID && (r0.detail as Row)?.vendor_id === VP1
+        && /tenant owner of record or finance/.test(String((r0.detail as Row)?.policy)) && /none charged/.test(String((r0.detail as Row)?.cost)) && r0.outcome === "bench_wide_opened"
+        && paidOpen(p1) && p1.notice === null && pg2?.ok === true && pg2.door === "paid_brokerage_access" && pgB?.ok === false,
+      { o1, rows: rows1.map((r) => [r.status, r.actor_user_id, r.reason_code, r.outcome]), p1: [p1?.ok, seen(p1), p1?.notice, p1?.error], pg2, pgB })
+
+    // (3) A RECORD THAT IS NOT THIS VENDOR'S, IN THIS TENANT, EXECUTED — opens nothing; the LATEST record decides.
+    fresh(); bench(); selfPatch(PAID)
+    record({ subject_id: VP2, detail: { vendor_id: VP2 } })
+    record({ brokerage_id: BB, detail: { brokerage_id: BB } })
+    record({ status: "proposed", settled_at: null })
+    const x1 = await list(), xg2 = await gate(C2)
+    record({ settled_at: "2026-03-04T00:00:00.000Z" })
+    const x2 = await list()
+    record({ settled_at: "2026-03-05T00:00:00.000Z", detail: { access_level: "transaction_only" } })
+    const x3 = await list()
+    check("T66 NEGATIVE — a paid-level record for ANOTHER vendor, one for this vendor in ANOTHER tenant, and an unsettled (proposed) one open nothing (assignment only, the gate refuses); POSITIVE CONTROL: this vendor's executed record in this tenant opens door 2; NEGATIVE: a LATER executed record closing it shuts it again although the column still says paid",
+      onlyAssigned(x1) && /no recorded grant/.test(String(x1?.notice)) && xg2?.ok === false && xg2.reason === "no_door" && paidOpen(x2) && x2.notice === null && onlyAssigned(x3) && /no recorded grant/.test(String(x3?.notice)),
+      { x1: [seen(x1), x1?.notice, x1?.error], xg2, x2: [seen(x2), x2?.notice, x2?.error], x3: [seen(x3), x3?.notice] })
+
+    // (4) AN UNREADABLE EVIDENCE STORE — refuse; never the assignment list served as the whole answer.
+    fresh(); bench(); selfPatch(PAID); record({})
+    const u1 = await withRefused("agent_action_ledger", () => list()), ug1 = await withRefused("agent_action_ledger", () => gate(C1))
+    fresh(); bench()
+    const u2 = await withRefused("agent_action_ledger", () => list())
+    check("T66 NEGATIVE — with the evidence store unreadable, a vendor whose row claims the paid level is REFUSED in words (no rows at all — never a short list read as complete) and the per-contact gate answers read_refused; POSITIVE CONTROL: a vendor claiming nothing is not asked for evidence and still lists its assignment",
+      u1?.ok === false && /Could not verify your contact access/.test(String(u1?.error)) && !Array.isArray(u1?.rows) && ug1?.ok === false && ug1.reason === "read_refused" && onlyAssigned(u2) && u2.notice === null,
+      { u1, ug1, u2: [seen(u2), u2?.notice, u2?.error] })
+
+    // (5) THE WRITER FAILS CLOSED, and only a tenant admin may use it; a self-set paid level is RECORDED when the admin confirms it.
+    fresh(); bench()
+    const m5 = mark()
+    const w1 = await withRefused("agent_action_ledger", () => setLevel(OWN, PAID))
+    const levelAfterRefusal = T("vendors").find((v) => v.id === VP1)?.access_level, writesAfterRefusal = vendorWrites(m5)
+    const wv = await setLevel(VEN, PAID)
+    fresh(); bench(); selfPatch(PAID)
+    const wc = await setLevel(OWN, PAID)
+    const c1 = await list()
+    check("T66 NEGATIVE (the writer; RED AT BASE) — a ledger that refuses the claim leaves the level UNCHANGED (zero vendors writes) and the owner is told it was NOT changed; the vendor's own seat cannot use the writer (Forbidden, no record); POSITIVE: an owner confirming a level the row already claims RECORDS the grant (one executed row) and the door opens",
+      w1?.ok === false && /NOT changed/.test(String(w1?.error)) && levelAfterRefusal === "transaction_only" && writesAfterRefusal === 0 && wv?.ok === false && /Forbidden/.test(String(wv?.error))
+        && wc?.ok === true && wc.changed === true && levelRows().length === 1 && levelRows()[0].status === "executed" && paidOpen(c1),
+      { w1, levelAfterRefusal, writesAfterRefusal, wv, wc, rows: levelRows().map((r) => r.status), c1: [seen(c1), c1?.notice, c1?.error] })
+    fresh(); bench()
+    await setLevel(OWN, PAID); const closeIt = await setLevel(OWN, "transaction_only")
+    const closed = await list(), closedRows = levelRows()
+    check("T66 POSITIVE — closing door 2 is recorded too (a second executed row, outcome bench_wide_closed) and the vendor is back to its assignment, with no notice (its row no longer claims the paid level)",
+      closeIt?.ok === true && closeIt.changed === true && closedRows.length === 2 && closedRows.some((r) => r.outcome === "bench_wide_closed" && (r.detail as Row)?.access_level === "transaction_only") && onlyAssigned(closed) && closed.notice === null,
+      { closeIt, rows: closedRows.map((r) => [r.status, r.outcome]), closed: [seen(closed), closed?.notice, closed?.error] })
+  }
+
+  // ═══ §14 — review finding R2E-06: who may set a vendor's contact access level, and how far ═══════════════════════════════════
+  // The gate was the tenant-admin roster with no reach. Tenant A has two active offices (Harbor = LA1, Summit = LA2): the office-1
+  // broker's record scope is office 1, the owner's is the tenant (a leadership grant). VS1 is sponsored by office 1 and was brought
+  // by team 1; VS2 by office 2 / team 2; VS3 has no recorded sponsor and no team.
+  section("§14 · T67 — R2E-06: tenant-wide vendor contact access is the tenant owner's or finance's act; an office broker sets only a vendor its office sponsors (never tenant-wide), a team lead only its team's vendor, a compliance officer never")
+  {
+    const VC = await load("app/actions/vendor-contact-access.ts")
+    check("the vendor contact-access doors load", !VC.__err, VC.__err)
+    const PAID = "brokerage_full_access", CLOSED = "transaction_only", LEVEL_ACTION = "vendor.contact_access.set_level"
+    const VS1 = id("e", 61), VS2 = id("e", 62), VS3 = id("e", 63)
+    const bench = (sponsored: boolean, level: string = CLOSED) => {
+      const v = (vid: string, name: string, team: string | null, loc: string | null): Row => ({
+        id: vid, brokerage_id: BA, name, status: "active", access_level: level, access_expires_at: null, invited_by_user_id: null, invited_by_team_id: team, team_id: null,
+        updated_at: "2026-03-01T00:00:00.000Z", ...(sponsored ? { sponsor_location_id: loc } : {}),
+      })
+      seed("vendors", [v(VS1, "Harbor Inspections", TA1, LA1), v(VS2, "Summit Surveys", TA2, LA2), v(VS3, "Gulf Title", null, null)])
+    }
+    const set = (ctx: Ctx, vendorId: string, accessLevel: string) => asSeat(ctx, () => VC.setVendorAccessLevelAction({ vendorId, accessLevel, reason: "R2E-06 reach check" }))
+    const levelOf = (v: string) => T("vendors").find((x) => x.id === v)?.access_level
+    const rowsFor = (v: string) => ledgerOf(LEVEL_ACTION).filter((r) => r.subject_id === v)
+    /** Refused in words, the level as it was, no vendors write and no grant record. */
+    const refusedClean = (r: any, v: string, from: number, was: string) => r?.ok === false && typeof r.error === "string" && levelOf(v) === was && rowsFor(v).length === 0
+      && moneyWrites(from).filter((w) => w.table === "vendors").length === 0
+    const landed = (r: any, v: string, lvl: string) => r?.ok === true && r.changed === true && levelOf(v) === lvl && rowsFor(v).some((x) => x.status === "executed" && (x.detail as Row)?.access_level === lvl)
+
+    // (1) THE FINDING — tenant-wide opened by a seat that is not the tenant's owner or finance.
+    fresh(); bench(true)
+    let m = mark(); const lead = await set(LEAD1, VS1, PAID); const leadOk = refusedClean(lead, VS1, m, CLOSED)
+    m = mark(); const brk = await set(BRK1, VS1, PAID); const brkOk = refusedClean(brk, VS1, m, CLOSED)
+    m = mark(); const co = await set(CO, VS1, PAID); const coOk = refusedClean(co, VS1, m, CLOSED)
+    check("T67 NEGATIVE (the finding; RED AT BASE) — the team lead (for its OWN team's vendor), the office-1 broker (for a vendor office 1 sponsors) and the compliance officer each try to open bench-wide access: each refused in words, the level unchanged, ZERO vendors writes, no grant record",
+      leadOk && /never bench-wide/.test(String(lead.error)) && brkOk && /only the tenant owner or finance/.test(String(brk.error)) && coOk && /compliance officer does not set/.test(String(co.error)),
+      { lead, brk, co, level: levelOf(VS1), rows: rowsFor(VS1).length })
+    m = mark(); const own = await set(OWN, VS1, PAID)
+    check("T67 POSITIVE — the tenant owner (a tenant leadership grant) opens it: the level lands and its grant is recorded with the reach it was set under (tenant)",
+      landed(own, VS1, PAID) && (rowsFor(VS1)[0]?.detail as Row)?.reach === "tenant", { own, rows: rowsFor(VS1).map((r) => [r.status, (r.detail as Row)?.reach]) })
+
+    // (2) ONE VENDOR'S ACCESS (closing door 2): the sponsoring office, the team, never the compliance officer.
+    fresh(); bench(true, PAID)
+    m = mark(); const b2 = await set(BRK1, VS2, CLOSED); const b2Ok = refusedClean(b2, VS2, m, PAID)
+    m = mark(); const b3 = await set(BRK1, VS3, CLOSED); const b3Ok = refusedClean(b3, VS3, m, PAID)
+    m = mark(); const l2 = await set(LEAD1, VS2, CLOSED); const l2Ok = refusedClean(l2, VS2, m, PAID)
+    m = mark(); const c1 = await set(CO, VS1, CLOSED); const c1Ok = refusedClean(c1, VS1, m, PAID)
+    check("T67 NEGATIVE (RED AT BASE) — the office-1 broker cannot set a vendor office 2 sponsors, nor one whose sponsor is not recorded; the team-1 lead cannot set team 2's vendor; the compliance officer cannot set any — each refused in words, nothing written",
+      b2Ok && /office outside your assignment/.test(String(b2.error)) && b3Ok && /not recorded/.test(String(b3.error)) && l2Ok && /not your team's/.test(String(l2.error)) && c1Ok,
+      { b2, b3, l2, c1 })
+    const b1 = await set(BRK1, VS1, CLOSED), l1 = await set(LEAD2, VS2, CLOSED), o3 = await set(OWN, VS3, CLOSED)
+    check("T67 POSITIVE — the office-1 broker sets the vendor ITS office sponsors (reach: sponsoring office), the team-2 lead its own team's vendor (reach: team), and the owner the unsponsored one (reach: tenant); each lands and is recorded",
+      landed(b1, VS1, CLOSED) && (rowsFor(VS1)[0]?.detail as Row)?.reach === "sponsoring_office" && landed(l1, VS2, CLOSED) && (rowsFor(VS2)[0]?.detail as Row)?.reach === "team"
+        && landed(o3, VS3, CLOSED) && (rowsFor(VS3)[0]?.detail as Row)?.reach === "tenant",
+      { b1, l1, o3, reaches: [VS1, VS2, VS3].map((v) => (rowsFor(v)[0]?.detail as Row)?.reach) })
+
+    // (3) TODAY'S LIVE SCHEMA (m1365 not applied: no sponsor column) — an office broker sets nothing; the owner still can.
+    notApplied(); bench(false, PAID)
+    m = mark(); const nb = await set(BRK1, VS1, CLOSED); const nbOk = refusedClean(nb, VS1, m, PAID)
+    const no = await set(OWN, VS1, CLOSED)
+    check("T67 NEGATIVE (m1365 NOT applied — fail closed) — with no sponsor column the office-1 broker cannot set even the vendor office 1 brought (its sponsor is unknown, said in words); POSITIVE CONTROL: the owner can",
+      nbOk && /not recorded/.test(String(nb.error)) && landed(no, VS1, CLOSED), { nb, no })
+
+    // (4) THE EXISTING RULE'S OTHER ARM — a tenant with fewer than two active offices has nothing to narrow, so its books seats are
+    // tenant-wide (getVendorEarningsSummary already says so); a team lead and the compliance officer still are not.
+    fresh(); bench(true); singleOffice()
+    const sb = await set(BRK1, VS2, PAID)
+    m = mark(); const sl = await set(LEAD1, VS1, PAID); const slOk = refusedClean(sl, VS1, m, CLOSED)
+    m = mark(); const sc = await set(CO, VS3, PAID); const scOk = refusedClean(sc, VS3, m, CLOSED)
+    check("T67 POSITIVE (one active office) — the broker of a one-office tenant opens bench-wide access (the existing sponsoring-office rule makes it tenant-wide); NEGATIVE: the team lead and the compliance officer still cannot",
+      landed(sb, VS2, PAID) && (rowsFor(VS2)[0]?.detail as Row)?.reach === "tenant" && slOk && scOk, { sb, sl, sc })
+
+    // (5) A refused read refuses — never "no reach found = allowed".
+    fresh(); bench(true, PAID)
+    m = mark(); const ur = await withRefused("locations", () => set(BRK1, VS1, CLOSED)); const urOk = refusedClean(ur, VS1, m, PAID)
+    m = mark(); const ut = await withRefused("teams", () => set(LEAD1, VS1, CLOSED)); const utOk = refusedClean(ut, VS1, m, PAID)
+    check("T67 NEGATIVE (fail closed) — with the offices unreadable the office broker's change is refused in words; with the teams unreadable the team lead's is refused; nothing written",
+      urOk && utOk, { ur, ut })
+  }
+
+  // ═══ §15 — review finding R2A-02: the commission calculation trusted a cap counter the agent can write ═══════════════════════
+  // LIVE FACT (catalog read 2026-12-07T21:06Z; m1378 owner-held): the agent's own seat and their team lead may UPDATE/INSERT the
+  // agent's agent_cap_tracking row, cap_amount and cap_paid_to_date included. Here the forgery is simulated by writing the row
+  // in the fake. The world: agent 1 (office 1) has four posted commissions in 2026 (gross 10,000 at a 70% split → 3,000 of
+  // brokerage share each, 12,000 in all) and a cap cycle 2026-01-01 → 2026-12-31. Every record below is a 10,000 deal at 70%
+  // (3,000 of brokerage share) closing 2026-06-15, filed by the office-1 broker.
+  section("§15 · T68 — R2A-02: the cap is decided on what finance posted and the agent's recorded terms, never on a counter the agent or their team lead can write")
+  {
+    const CR = await load("lib/commission/cap-resolver.ts")
+    check("the cap resolver loads", !CR.__err, CR.__err)
+    const FLAG = "finance.cap_position.flagged"
+    const file = (ctx: Ctx = BRK1) => call("createCommissionRecord", { ctx, agentId: AGA1, transactionId: DA1, grossCommission: 10000, splitPercentage: 70, closeDate: "2026-06-15" })
+    const capRow = (over: Row) => Object.assign(T("agent_cap_tracking").find((r) => r.id === CAP1)!, over)
+    const terms = (cap: number | null) => seed("agent_commission_profiles", cap === null ? [] : [{ id: id("e", 81), brokerage_id: BA, agent_id: AGA1, cap_amount: cap, is_active: true, effective_date: "2026-01-01", split_percent: 70 }])
+    const noPostedRecords = () => { const t = (G.__A1.mem as MemClient).tables; t.agent_commissions = t.agent_commissions.filter((r) => r.agent_id !== AGA1) }
+    const splitOf = (r: any) => T("commission_splits").find((s) => s.commission_id === r?.data?.id)
+    const flags = () => ledgerOf(FLAG)
+    const counter = () => T("agent_cap_tracking").find((r) => r.id === CAP1)?.cap_paid_to_date
+
+    // (1) POSITIVE — the agent REALLY reached the cap: the posted records (12,000) reach the cap on their recorded terms (12,000).
+    fresh(); terms(12000); capRow({ cap_amount: 12000, cap_paid_to_date: 12000 })
+    const p1 = await file()
+    check("T68 POSITIVE — an agent whose posted commissions (12,000 of brokerage share) reach the cap on their recorded terms (12,000) gets the capped split: the brokerage's 3,000 waived, the split row says so, no exception, nothing to explain, and the counter is not advanced past the cap",
+      p1?.success === true && p1.data?.cappedAmount === 3000 && p1.data?.agentNet === 10000 && p1.data?.capNote === null && p1.data?.capPosition?.derivedPaidToDate === 12000
+        && (splitOf(p1)?.metadata as Row)?.capped_amount === 3000 && flags().length === 0 && counter() === 12000,
+      { p1: p1?.data ?? p1, flags: flags().length, counter: counter() })
+
+    // (2) THE FINDING — the counter says capped; the posted records show nothing paid.
+    fresh(); noPostedRecords(); terms(20000); capRow({ cap_amount: 20000, cap_paid_to_date: 20000 })
+    let m = mark()
+    const n1 = await file(); const f1 = flags()[0] ?? {}, d1 = (f1.detail ?? {}) as Row
+    check("T68 NEGATIVE (the finding; RED AT BASE) — a counter forged to 20,000 of a 20,000 cap with NO posted commission behind it does NOT waive the brokerage's 3,000 (agent net 7,000); ONE high-severity exception lands for finance naming both numbers (stored 20,000, posted 0); the result says why in plain words",
+      n1?.success === true && n1.data?.cappedAmount === 0 && n1.data?.agentNet === 7000 && flags().length === 1 && f1.status === "executed" && d1.severity === "high" && d1.owner === "finance_manager"
+        && d1.stored_paid_to_date === 20000 && d1.derived_paid_to_date === 0 && /\$20,000\.00/.test(String(n1.data?.capNote)) && /support only \$0\.00/.test(String(n1.data?.capNote)) && /not applied on the counter alone/.test(String(n1.data?.capNote))
+        && moneyWrites(m).filter((w) => w.table === "agent_commissions" && w.op === "insert").length === 1,
+      { n1: n1?.data ?? n1, flag: [f1.status, d1.severity, d1.stored_paid_to_date, d1.derived_paid_to_date] })
+    fresh(); noPostedRecords(); capRow({ cap_amount: 20000, cap_paid_to_date: 20000 })
+    const n1u = await file()
+    check("T68 NEGATIVE (RED AT BASE) — the same forged counter with no recorded terms at all (the cap amount lives only on the agent-writable row): not waived, one exception",
+      n1u?.success === true && n1u.data?.cappedAmount === 0 && flags().length === 1, { n1u: n1u?.data ?? n1u })
+
+    // (3) THE OTHER DIRECTION — the brokerage must not over-take, and a self-set cap amount is not the agent's terms.
+    fresh(); terms(12000); capRow({ cap_amount: 50000, cap_paid_to_date: 12000 })
+    const o1 = await file(); const od = (flags()[0]?.detail ?? {}) as Row
+    fresh(); terms(12000); capRow({ cap_amount: 12000, cap_paid_to_date: 0 })
+    const o2 = await file(); const od2 = (flags()[0]?.detail ?? {}) as Row
+    check("T68 NEGATIVE (RED AT BASE) — a cap amount inflated on the row (50,000) against the recorded terms (12,000), and a counter forged DOWN to 0 against 12,000 posted: in both the posted records reach the recorded cap, so the brokerage does NOT take the 3,000 past it (capped split), and each raises one exception naming both numbers",
+      o1?.success === true && o1.data?.cappedAmount === 3000 && od.stored_cap_amount === 50000 && od.applied_cap_amount === 12000 && /recorded commission terms say \$12,000\.00/.test(String(o1.data?.capNote))
+        && o2?.success === true && o2.data?.cappedAmount === 3000 && od2.stored_paid_to_date === 0 && od2.derived_paid_to_date === 12000 && /counter is behind/.test(String(o2.data?.capNote)),
+      { o1: o1?.data ?? o1, od, o2: o2?.data ?? o2, od2 })
+    fresh(); capRow({ cap_amount: 1, cap_paid_to_date: 12000 })
+    const o3 = await file(); const od3 = (flags()[0]?.detail ?? {}) as Row
+    check("T68 NEGATIVE (RED AT BASE) — a cap amount the agent set to 1 with no recorded terms: the posted records 'reach' it, but an unrecorded cap never waives the brokerage's share — the 3,000 is taken and finance is told the amount is not on the agent's terms",
+      o3?.success === true && o3.data?.cappedAmount === 0 && ((od3.discrepancies ?? []) as Row[]).some((d) => d.kind === "cap_amount_unverified") && /not on the agent's recorded commission terms/.test(String(o3.data?.capNote)),
+      { o3: o3?.data ?? o3, od3 })
+
+    // (4) AN UNREADABLE LEDGER REFUSES THE RECORD — nothing is written.
+    const refusedOn = async (table: string) => { fresh(); terms(12000); capRow({ cap_amount: 12000, cap_paid_to_date: 12000 }); const mm = mark(); const r = await withRefused(table, () => file()); return { r, writes: moneyWrites(mm).length } }
+    const uC = await refusedOn("agent_commissions"), uS = await refusedOn("commission_splits"), uT = await refusedOn("agent_cap_tracking"), uP = await refusedOn("agent_commission_profiles")
+    fresh(); noPostedRecords(); terms(20000); capRow({ cap_amount: 20000, cap_paid_to_date: 20000 })
+    m = mark(); const uL = await withRefused("agent_action_ledger", () => file()); const uLw = moneyWrites(m).length
+    check("T68 NEGATIVE (fail closed) — with the posted commissions, the splits, the cap cycle or the recorded terms unreadable, the record is REFUSED in words with ZERO writes (never 'no rows = cap not started', never the counter alone); and a disagreement whose exception cannot be recorded refuses too",
+      [uC, uS, uT, uP].every((u) => u.r?.success === false && /Nothing was recorded/.test(String(u.r?.error)) && u.writes === 0) && uL?.success === false && /exception could not be recorded/.test(String(uL?.error)) && uLw === 0,
+      { uC, uS, uT, uP, uL, uLw })
+
+    // (5) ANOTHER TENANT'S CAP ROW (and its commissions) is never read — even one keyed on this agent's id.
+    fresh(); terms(12000); capRow({ cap_amount: 12000, cap_paid_to_date: 9000 })
+    seed("agent_cap_tracking", [{ id: id("e", 91), brokerage_id: BB, agent_id: AGA1, cap_amount: 1, cap_paid_to_date: 999999, is_capped: true, anniversary_start: "2026-01-01", anniversary_end: "2026-12-31" }])
+    seed("agent_commissions", [{ id: id("e", 92), brokerage_id: BB, agent_id: AGA1, transaction_id: DB1, status: "paid", gross_commission: 500000, agent_split_percent: 0, close_date: "2026-04-01" }])
+    const x1 = await file(); const xd = (flags()[0]?.detail ?? {}) as Row
+    check("T68 NEGATIVE — tenant B's cap row and commission carrying agent 1's id are never read: no overlap refusal, the position is tenant A's alone (posted 12,000 against a stored 9,000 → capped on the posted records, the exception names 9,000 and 12,000, never 999,999 or 500,000)",
+      x1?.success === true && x1.data?.capPosition?.derivedPaidToDate === 12000 && x1.data?.cappedAmount === 3000 && xd.stored_paid_to_date === 9000 && !mentionsFigure(blob(x1.data), "999999") && !mentionsFigure(blob(x1.data), "500000"),
+      { x1: x1?.data ?? x1 })
+
+    // (6) THE CDA'S CAPPED VERDICT READS THE SAME DERIVED POSITION.
+    const derive = () => quiet(() => CR.deriveCapPosition(G.__A1.db(), { brokerageId: BA, agentId: AGA1, asOf: "2026-06-15" }))
+    fresh(); noPostedRecords(); terms(20000); capRow({ cap_amount: 20000, cap_paid_to_date: 20000 })
+    const dz = await derive()
+    fresh(); terms(12000); capRow({ cap_amount: 12000, cap_paid_to_date: 12000 })
+    const dr = await derive()
+    const dRef = await withRefused("commission_splits", () => derive())
+    const cdaBody = (src: string) => { const s = stripComments(src); const at = s.indexOf("async function loadCdaContractVerdict("); if (at < 0) return ""; const end = s.indexOf("\n}\n", at); return s.slice(at, end < 0 ? undefined : end) }
+    const readsCounter = (body: string) => /from\("agent_cap_tracking"\)/.test(body) || /cap_paid_to_date/.test(body)
+    const body = cdaBody(raw("app/actions/cda-portal.ts"))
+    const specimen = cdaBody(`async function loadCdaContractVerdict(s) {\n  // a comment naming deriveCapPosition( is not a call\n  const { data: cap } = await s.from("agent_cap_tracking").select("cap_amount, cap_paid_to_date")\n}\n`)
+    check("T68 NEGATIVE (the CDA; RED AT BASE) — the derivation the CDA verdict now reads says NOT capped for the forged counter (posted 0 of 20,000) and capped for the real one; an unreadable ledger is an error (the verdict turns it into a blocker); the CDA verdict calls deriveCapPosition and no longer reads the counter (stripped source); POSITIVE CONTROL: the scanner finds the old counter read in a specimen whose comment names the new call",
+      dz?.ok === true && dz.position.capReached === false && dz.position.storedPaidToDate === 20000 && dz.position.derivedPaidToDate === 0 && dr?.ok === true && dr.position.capReached === true && dRef?.ok === false
+        && body.length > 0 && /deriveCapPosition\(/.test(body) && !readsCounter(body) && /cap_position_unverifiable/.test(body) && /severity: "blocker"/.test(body)
+        && readsCounter(specimen) && !/deriveCapPosition\(/.test(specimen),
+      { dz: dz?.position ?? dz, dr: dr?.position?.capReached, dRef, bodyLen: body.length })
+
+    // (7) PRESERVED — the kernel's own counter increment stays.
+    fresh(); terms(20000); capRow({ cap_amount: 20000, cap_paid_to_date: 12000 })
+    const k1 = await file()
+    check("T68 POSITIVE (preserved) — agreeing figures (posted 12,000 = stored 12,000, cap 20,000 on the terms): no exception, no note, the brokerage's 3,000 is taken and the kernel advances the counter to 15,000",
+      k1?.success === true && k1.data?.cappedAmount === 0 && k1.data?.capNote === null && flags().length === 0 && counter() === 15000, { k1: k1?.data ?? k1, counter: counter() })
+  }
+
   check("no door in §12 reached a payment rail, Stripe, a model, the mail dispatcher or the e-sign provider (counted seams)", G.__A1.providers === providersAt12, G.__A1.providers - providersAt12)
 
   {
@@ -1562,7 +1848,16 @@ async function main() {
   is recorded only by an invitation (a vendor added another way has none — tenant owner / finance only, fail closed); the invitation
   e-mail is not sent (the fake has no auth admin); T65 drives the conversion offer, the topology, the referral pick and the gift
   handoff as their kernels (their action doors are not re-driven here); the import budget is measured by test:proxy-graph-budget,
-  not here; no live readback.`)
+  not here; §13–§15 (review findings R2E-01, R2E-06, R2A-02): a vendor's or an agent's self-write is simulated by writing the row in
+  the fake — the REST path itself (vendors_tenant_update, the agent_cap_tracking policies) is a live fact read from the catalog, not
+  driven, and stays open until the owner packets (m1376, m1378) are applied; the door-1 contact list is answered with ONE fixed
+  embed row; the vendor's DB function vendor_has_contact_access still trusts the column (owner-held); a vendor that self-sets its
+  status, expiry, team or category is not driven; the CDA verdict is not driven (it reads the real clock) — the derivation it reads
+  is, and its wiring is judged by stripped source with a positive control; the cap derivation counts agent_commissions and the
+  commission_splits waiver only (commission_distributions and commission_calculations accept seat writes, so a counter advanced by
+  the waterfall's close path reads as AHEAD of the posted record: the brokerage keeps its share and finance is sent an exception);
+  a cap cycle window shifted inside one year is not detected; the recorded terms (agent_commission_profiles) also accept the team
+  lead's writes (owner-held); no live readback.`)
   process.exit(failed ? 1 : 0)
 }
 main().catch((e) => { console.error(e); process.exit(1) })
