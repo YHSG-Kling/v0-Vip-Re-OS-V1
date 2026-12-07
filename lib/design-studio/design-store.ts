@@ -710,7 +710,9 @@ async function renderDesignPdf(doc: DesignDocument, ctx: DesignRenderContext) {
 }
 
 /** THE PNG of one page: the same SVG the editor draws (images inlined as data), rasterised by sharp. Print pieces at 150 dpi
- *  trim size; screen pieces at their native pixels. */
+ *  trim size; screen pieces at their native pixels.
+ *
+ *  @proofSeam scripts/wave159-s-guard.ts rasterises fixture designs through it and decodes the bytes; the production caller is the export door below in this file. */
 export async function renderDesignPng(doc: DesignDocument, pageIndex: number, ctx: DesignRenderContext): Promise<{ bytes: Uint8Array; width: number; height: number; sha256: string }> {
   const size = DESIGN_SIZES[doc.size]
   const pixelWidth = size.print ? Math.round((size.width / 72) * 150) : size.width
@@ -779,7 +781,9 @@ export async function exportDesign(actor: DesignActor, input: { id: string; form
 /** The vendor-editor flag. OFF unless the platform sets it — and even ON, no vendor is contracted, so the gate still refuses. */
 export const DESIGN_VENDOR_EDITOR_FLAG = "DESIGN_STUDIO_VENDOR_EDITOR" as const
 /** PURE — may a vendor editor (Xara / Canva) open? Never with the flag off; with it on, only a vendor whose contract and
- *  server-side credential are recorded (none is). No vendor key exists in code and nothing reaches the browser. */
+ *  server-side credential are recorded (none is). No vendor key exists in code and nothing reaches the browser.
+ *
+ *  @proofSeam scripts/wave159-s-guard.ts asserts the refusal (0 calls) with the flag off and on; the production caller is the studio's capability read above in this file. */
 export function vendorEditorGate(vendor: string, env: Record<string, string | undefined>): { ok: false; error: string; calls: 0 } {
   if (env[DESIGN_VENDOR_EDITOR_FLAG] !== "on") return { ok: false, error: "Editing in an outside designer is turned off. The Design Studio is the editor.", calls: 0 }
   return { ok: false, error: `${String(vendor).slice(0, 20)} is not contracted: rights, price and a server-side credential are unverified (see the design studio scorecard). Nothing was sent.`, calls: 0 }
