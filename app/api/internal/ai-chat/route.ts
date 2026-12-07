@@ -155,31 +155,42 @@ async function loadVendorContext(service: ReturnType<typeof createServiceClient>
   return { jobs, bookings, vendorName: vendor?.name ?? null }
 }
 
+// WAVE 159 resume (lane 159A3, owner ruling OC-5: "a transaction coordinator … read[s] and work[s] the Contacts explicitly
+// assigned to them, and nothing adjacent"). This loader read the coordinator's transaction_assignments rows, but then the
+// open tasks and deadlines of EVERY deal in the tenant (book-level — flagged by lane 159A0 at this line). It now asks the ONE
+// assignment rule, lib/auth/agent-work-oversight.ts resolveAssignedWork (transactions.coordinator_id, transaction_assignments
+// through THEIR transaction_coordinators rows, contacts.tc_user_id), and every read below is pinned to those deals. A refused
+// assignment read loads nothing and says why (fail closed — never a tenant list).
 async function loadTCContext(service: ReturnType<typeof createServiceClient>, userId: string, brokerageId: string) {
-  const { data: tc } = await service
-    .from("transaction_coordinators")
-    .select("id")
-    .eq("user_id", userId)
-    .eq("is_active", true)
-    .maybeSingle()
+  const { resolveAssignedWork } = await import("@/lib/auth/agent-work-oversight")
+  const assigned = await resolveAssignedWork(service as never, { userId, brokerageId, userType: "tc" })
+  if (!assigned.ok) return { assignments: [], tasks: [], deadlines: [], assigned_contacts: 0, assignment_note: assigned.error }
+  const dealIds = assigned.scope.dealIds.slice(0, 50)
+  if (dealIds.length === 0) return { assignments: [], tasks: [], deadlines: [], assigned_contacts: assigned.scope.contactIds.length, assignment_note: "No deals are assigned to you yet." }
 
-  if (!tc) return { assignments: [], tasks: [], deadlines: [] }
-
-  const [{ data: assignments }, { data: tasks }, { data: deadlines }] = await Promise.all([
-    service.from("transaction_assignments")
-      .select("transaction_id, transactions(id, deal_name, status, stage, close_date, health_score)")
-      .eq("coordinator_id", tc.id).eq("brokerage_id", brokerageId).limit(20),
+  const [assignmentsRes, tasksRes, deadlinesRes] = await Promise.all([
+    service.from("transactions")
+      .select("id, deal_name, status, stage, close_date, health_score")
+      .eq("brokerage_id", brokerageId).in("id", dealIds).limit(20),
     service.from("transaction_tasks")
       .select("id, title, status, priority, due_date, transaction_id")
-      .eq("brokerage_id", brokerageId).neq("status", "completed")
+      .eq("brokerage_id", brokerageId).in("transaction_id", dealIds).neq("status", "completed")
       .lte("due_date", new Date(Date.now() + 7 * 86400000).toISOString().split("T")[0]).limit(20),
     service.from("transaction_deadlines")
       .select("id, deadline_type, deadline_date, status, transaction_id")
-      .eq("brokerage_id", brokerageId).neq("status", "completed")
+      .eq("brokerage_id", brokerageId).in("transaction_id", dealIds).neq("status", "completed")
       .lte("deadline_date", new Date(Date.now() + 14 * 86400000).toISOString().split("T")[0]).limit(15),
   ])
+  for (const [what, res] of [["deals", assignmentsRes], ["tasks", tasksRes], ["deadlines", deadlinesRes]] as const) {
+    if (res.error) console.error(`[ai-chat] coordinator ${what} read refused:`, res.error.message)
+  }
 
-  return { assignments, tasks, deadlines }
+  return {
+    assignments: (assignmentsRes.data ?? []).map((t) => ({ transaction_id: (t as { id: string }).id, transactions: t })),
+    tasks: tasksRes.data ?? [],
+    deadlines: deadlinesRes.data ?? [],
+    assigned_contacts: assigned.scope.contactIds.length,
+  }
 }
 
 // TOMBSTONE (wave 155, lane 155T3): this read title_company_users (0 rows, no writer). The survivor is the session's
