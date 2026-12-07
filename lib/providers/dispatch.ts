@@ -1283,7 +1283,9 @@ export interface DispatchSmsParams extends DispatchActorContext {
  * answerConsentQuestion). purpose_not_covered is the defect this closes (a marketing text to a service-only consent);
  * withdrawn / channel_opt_out are belt-and-braces beside the suppression gate; unreadable fails CLOSED (§4). legacy_record /
  * no_record / channel_not_named DEFER to the TCPA gate above (express written consent on the contact) — a pre-m889 row
- * records no purpose to judge, and the record says nothing it did not record.
+ * records no purpose to judge, and the record says nothing it did not record. Since wave 159 (159E1, R2D-01) the gate's ONE
+ * decision (decidePromotionalContact) refuses that deferral for a promotional send ('no_scope_recorded' — no scope recorded is
+ * no marketing permission) and never weighs a staff attestation as consent ('staff_attestation').
  */
 const CAMPAIGN_SMS_REFUSING_BASES: ReadonlySet<string> = new Set(["purpose_not_covered", "withdrawn", "channel_opt_out", "unreadable"])
 

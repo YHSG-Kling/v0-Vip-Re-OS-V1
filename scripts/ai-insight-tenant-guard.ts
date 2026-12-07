@@ -2040,12 +2040,11 @@ const W25_TRIGGER_COVERED: ReadonlyArray<{ file: string; sites: number; client: 
     client: "session",
     why: "the contact arrives JOINED onto the account row (`.select(\"*, contact:contacts(*)\")`) under this same session, and is dereferenced before the insert — so it was readable",
   },
-  {
-    file: "app/actions/voice-call-bridge.ts",
-    sites: 1,
-    client: "session",
-    why: "`contact` is read and guarded (`if (!contact || !agent) return`) before the insert",
-  },
+  // `app/actions/voice-call-bridge.ts` (1 site) WAS HERE AND IS DELIBERATELY GONE (wave 159, lane 159E1 — bridge-call P0): the
+  // whisper bridge's activity row moved with the dial into the voice chokepoint (lib/voice/twilio-outbound.ts
+  // placeWhisperBridgeCall), where it is written on the SERVICE client and stamps `brokerage_id: viewer.brokerageId` (the
+  // session tenant) — not trigger-covered; held stamped by W25_REPAIRED (E1) below, floor 1. The door's other writer
+  // (triggerAiVoiceCall) already stamps.
   {
     file: "lib/auth/require-admin-maintenance-access.ts",
     sites: 1,
@@ -2088,6 +2087,8 @@ const W25_REPAIRED: ReadonlyArray<{ file: string; floor: number }> = [
   // wave 155 (lane 155R19): left the trigger-covered list because they now stamp — E1 holds them stamped from here on.
   { file: "lib/property-matching/match-logger.ts", floor: 2 },
   { file: "lib/approval-workflow/approval-logger.ts", floor: 1 },
+  // wave 159 (lane 159E1): the whisper bridge's activity row, moved from app/actions/voice-call-bridge.ts — stamps the session tenant.
+  { file: "lib/voice/twilio-outbound.ts", floor: 1 },
 ]
 
 /**

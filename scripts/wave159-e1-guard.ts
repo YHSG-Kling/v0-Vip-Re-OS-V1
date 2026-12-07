@@ -36,7 +36,7 @@
  * RED AT BASE: W159E1_ROOT=<base tree> runs the same checks against the pre-wave tree.
  * Run: W159E1_ROOT=<tree> NODE_OPTIONS=--max-old-space-size=3072 npx tsx scripts/wave159-e1-guard.ts
  */
-import { existsSync, readFileSync, statSync } from "node:fs"
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { registerHooks } from "node:module"
@@ -105,6 +105,25 @@ const SMS_ADAPTERS_STUB = [
   "export function isSupportedSMSProvider(n){ return n === 'twilio' || n === 'telnyx' || n === 'bandwidth' }",
 ].join("\n")
 BY_SPEC["@/lib/providers/messaging/sms-adapters"] = SMS_ADAPTERS_STUB
+// Follow-up 3 (warm transfer): the Twilio call-control adapter is SIMULATED — placeCall is COUNTED with the number it was asked to
+// ring; every other call-control function refuses. No call is ever placed by this guard.
+BY_SPEC["@/lib/providers/twilio/client"] = [
+  "const no = async () => ({ ok: false, error: 'SIMULATED — no Twilio call-control request is made by this guard' });",
+  "export const createSubaccount = no, updateIncomingPhoneNumber = no, searchAvailableLocalNumbers = no, searchAvailableTollFreeNumbers = no, purchaseIncomingPhoneNumber = no, releaseIncomingPhoneNumber = no, findIncomingPhoneNumber = no, checkPortability = no, createPortInRequest = no, fetchPortInRequest = no, uploadPortingUtilityBill = no, hangupCall = no, startCallRecording = no;",
+  "export async function placeCall(creds, p){ (globalThis.__E1.calls ??= []).push({ to: p?.to ?? null, from: p?.from ?? null, url: p?.url ?? null, statusCallback: p?.statusCallback ?? null, account: creds?.accountSid ?? null }); return { ok: true, data: { sid: 'CA-simulated' } } }",
+].join("\n")
+// Follow-up 4 (bridge-call P0): the SESSION is a seam — a check sets globalThis.__E1.session (default: nobody signed in).
+BY_SPEC["@/lib/identity/get-agent-context"] = [
+  "const anon = { userId: null, agentId: null, brokerageId: null, teamId: null, userType: null, isAuthenticated: false, isImpersonating: false, impersonatorUserId: null, impersonationMode: null };",
+  "export async function getAgentContext(){ return globalThis.__E1.session ?? anon }",
+  "export async function requireSessionAgentId(){ const s = globalThis.__E1.session; return s?.agentId ? { ok: true, agentId: s.agentId } : { ok: false, error: 'no session agent' } }",
+].join("\n")
+// Follow-up 4: the connector gateway is the real module with ONE export replaced — callConnector is COUNTED and never reaches a
+// network (the base tree's door rang the agent through it). A local export shadows the star re-export of the same name.
+BY_SPEC["@/lib/agentic-os/connector-gateway"] = [
+  `export * from ${JSON.stringify(pathToFileURL(join(ROOT, "lib/agentic-os/connector-gateway.ts")).href)};`,
+  "export async function callConnector(r){ (globalThis.__E1.connector ??= []).push({ connector: r?.connector ?? null, path: r?.path ?? null, to: r?.body?.To ?? null }); return { ok: false, status: 0, data: null, error: 'SIMULATED — no connector request is made by this guard' } }",
+].join("\n")
 const dataUrl = (c: string) => `data:text/javascript,${encodeURIComponent(c)}`
 function aliasPath(rel: string): string | null {
   // tsconfig.json paths: "@/components/*" → ./app/components/*, every other "@/*" → ./*
@@ -1115,10 +1134,554 @@ async function main() {
       W3.every((f) => { const s = code(f); return /<AutomatedAssistantNotice\b/.test(s) && hasPhone(s) && /<ConsentBoxes\b/.test(s) && /useConsentBoxes\(/.test(s) }), W3.filter((f) => { const s = code(f); return !(/<AutomatedAssistantNotice\b/.test(s) && hasPhone(s) && /<ConsentBoxes\b/.test(s)) }))
   }
 
+  // ═══ FOLLOW-UP 4 · THE AGENT-INITIATED WHISPER BRIDGE (P0) + REVIEW R-04 · AND R-07 (THE WARM-TRANSFER TOKEN) ═════════════════
+  section("FOLLOW-UP 4 (bridge-call P0, review R-04)  the whisper bridge judges the CONSUMER before any leg, rings only a VERIFIED line of the session user's own, and its TwiML leg is not a second way in — driven, Twilio SIMULATED and counted")
+  {
+    // ONE frozen instant for the whole block (never a calendar fixture against the real clock): 08:30 in Florida — the agent's
+    // zone, open — and 05:30 in California, inside quiet hours. Every stamp below is relative to it.
+    const RealDate = Date
+    const FROZEN = RealDate.parse("2026-01-15T13:30:00.000Z")
+    class FrozenDate extends RealDate {
+      constructor(...args: unknown[]) {
+        if (args.length === 0) super(FROZEN)
+        else super(...(args as [number]))
+      }
+      static now(): number { return FROZEN }
+    }
+    const envBefore = { sid: process.env.TWILIO_ACCOUNT_SID, tok: process.env.TWILIO_AUTH_TOKEN, num: process.env.TWILIO_PHONE_NUMBER, relay: process.env.RELAY_SHARED_SECRET, cron: process.env.CRON_SECRET }
+    const restoreEnv = (k: string, v: string | undefined) => { if (v === undefined) delete process.env[k]; else process.env[k] = v }
+    ;(globalThis as any).Date = FrozenDate
+    // The PLATFORM account the base door dialled on — dummy values, never real; every provider call below is a counted stub.
+    process.env.TWILIO_ACCOUNT_SID = "AC-platform-simulated"
+    process.env.TWILIO_AUTH_TOKEN = "platform-token-simulated"
+    process.env.TWILIO_PHONE_NUMBER = "+15005550006"
+    // The OLD shared secrets, set to sentinels so a leak into a URL is visible (R-07).
+    process.env.RELAY_SHARED_SECRET = "relay-shared-SENTINEL"
+    process.env.CRON_SECRET = "cron-SENTINEL"
+    try {
+      const iso = (ms: number) => new RealDate(ms).toISOString()
+      const AG_U = id(), AG2_U = id(), TC_U = id(), CO_U = id(), OTHER_B_U = id(), AG1 = id(), AG2 = id(), TEAM = id(), NUM_ROW = id(), VC_WARM = id()
+      const C_CLEAN = id(), C_DNC = id(), C_SUP = id(), C_OPT = id(), C_CA = id(), C_OTH = id(), C_TC = id(), C_B2 = id(), L_LEAD = id()
+      const AGENT_SELF_PHONE = "+13055550199" // what the agent wrote on their OWN users / agents row (R-04: self-writable)
+      const VERIFIED = "+13055550188"        // a STAND-IN for a line the platform verified — no such store exists (the owner item)
+      const TENANT_LINE = "+13055550100", B1_LINE = "+13055550900", TEAM_LINE = "+13055550902", CLEAN_PHONE = "+13055550123"
+      const person = (cid: string, agentId: string | null, phone: string, extra: Row = {}): Row => ({
+        id: cid, contact_id: id(), brokerage_id: B1, agent_id: agentId, first_name: "Pat", last_name: "Buyer", phone,
+        // tcpa_consent FALSE on purpose: a person's own call needs no autodialer consent — and still never passes a do-not-call.
+        tcpa_consent: false, dnc_status: false, dnc_verified_at: iso(FROZEN - DAY), sms_opt_out: false, phone_status: "valid",
+        phone_validated_at: iso(FROZEN - DAY), email_opt_out: false, opt_out_channels: [], deleted_at: null, ...extra,
+      })
+      const mem = memSupabase({
+        brokerages: [{ id: B1, name: BRAND, phone: B1_LINE }, { id: B2, name: "Other Realty", phone: "+13055550901" }],
+        users: [
+          { id: AG_U, brokerage_id: B1, user_type: "agent", phone: AGENT_SELF_PHONE, first_name: "Avery", last_name: "Agent", deleted_at: null },
+          { id: AG2_U, brokerage_id: B1, user_type: "agent", phone: "+13055550198", deleted_at: null },
+          { id: TC_U, brokerage_id: B1, user_type: "transaction_coordinator", phone: "+13055550197", deleted_at: null },
+          { id: CO_U, brokerage_id: B1, user_type: "compliance_officer", phone: "+13055550196", deleted_at: null },
+          { id: OTHER_B_U, brokerage_id: B2, user_type: "agent", phone: "+13055550195", deleted_at: null },
+        ],
+        agents: [
+          { id: AG1, user_id: AG_U, brokerage_id: B1, team_id: null, location_id: null, is_active: true, phone_mobile: AGENT_SELF_PHONE, phone_office: null },
+          { id: AG2, user_id: AG2_U, brokerage_id: B1, team_id: null, location_id: null, is_active: true, phone_mobile: "+13055550198", phone_office: null },
+        ],
+        teams: [{ id: TEAM, brokerage_id: B1, location_id: null, phone: TEAM_LINE, deleted_at: null }],
+        locations: [], transaction_coordinators: [], transactions: [], transaction_assignments: [], listings: [], ai_identity_profiles: [],
+        contacts: [
+          person(C_CLEAN, AG1, CLEAN_PHONE),
+          person(C_DNC, AG1, "+13055550124", { dnc_status: true }),
+          person(C_SUP, AG1, "+13055550125"),
+          person(C_OPT, AG1, "+13055550126"),
+          person(C_CA, AG1, "+13105550127"),
+          person(C_OTH, AG2, "+13055550128"),
+          person(C_TC, AG2, "+13055550129", { tc_user_id: TC_U }),
+          { ...person(C_B2, null, "+13055550130"), brokerage_id: B2 },
+        ],
+        leads: [{ id: L_LEAD, brokerage_id: B1, agent_id: AG1, contact_id: null, phone: "+13055550131", phone_digits: "3055550131", status: "new" }],
+        contact_suppression_list: [{ id: id(), brokerage_id: B1, contact_id: C_SUP, email: null, phone: "+13055550125", channel: "phone", suppression_reason: "Asked not to be called again", source: "manual" }],
+        platform_suppression_list: [],
+        contact_consent_events: [{ id: id(), brokerage_id: B1, contact_id: C_OPT, lead_id: null, consent_type: "tcpa", consent_text: "Replied: do not call me again", consent_source: "manual", consented: false, purposes: [], channels: [], created_at: iso(FROZEN - 2 * DAY) }],
+        privacy_acceptances: [], platform_contract_templates: [], outbound_message_compliance_log: [],
+        tenant_phone_numbers: [{ id: NUM_ROW, brokerage_id: B1, phone_number: TENANT_LINE, agent_user_id: null, is_active: true }],
+        platform_credentials: [{ id: id(), brokerage_id: B1, platform: "twilio_subaccount", account_id: "AC-sub-b1-simulated", access_token: "sub-token-b1-simulated", is_active: true }],
+        voice_calls: [{ id: VC_WARM, brokerage_id: B1, vendor_call_id: "CA-caller-1", phone_to: TENANT_LINE, phone_from: "+13055550170", call_type: "ai_inbound", direction: "inbound", status: "in_progress", outcome: null }],
+        call_whisper_logs: [], activities: [], agent_action_ledger: [], notifications: [],
+      }, { uuidIds: true, stampCreatedAt: true })
+      G.__E1.mem = mem
+      G.__E1.calls = []
+      G.__E1.connector = []
+      const legs = () => ((G.__E1.calls ?? []) as any[]).length + ((G.__E1.connector ?? []) as any[]).filter((c) => /\/Calls\.json$/.test(String(c.path ?? ""))).length
+      const rungNumbers = () => [...((G.__E1.calls ?? []) as any[]).map((c) => c.to), ...((G.__E1.connector ?? []) as any[]).map((c) => c.to)]
+      const sessionAs = (userId: string, userType: string, agentId: string | null, extra: Row = {}) => {
+        G.__E1.session = { userId, agentId, brokerageId: B1, teamId: null, userType, isAuthenticated: true, isImpersonating: false, impersonatorUserId: null, impersonationMode: null, ...extra }
+      }
+      const door = await tryLoad("app/actions/voice-call-bridge.ts")
+      const outbound = await tryLoad("lib/voice/twilio-outbound.ts")
+      const wbs = await tryLoad("lib/voice/whisper-bridge-status.ts")
+      const cmp = await tryLoad("lib/communication/call-compliance.ts")
+      const tv = await tryLoad("lib/voice/twilio-voice.ts")
+      const bridgeRoute = await tryLoad("app/api/twiml/whisper-bridge/route.ts")
+      const { NextRequest } = await import("next/server")
+      const CONTEXT = "viewed 12 Palm St three times this week"
+      const viaDoor = async (contactId: string, body: Row = {}) => {
+        const before = legs()
+        const res = await drive(() => door.initiateWhisperBridge({ contactId, context: CONTEXT, ...body }))
+        return { r: res.r as any, threw: res.threw, placed: legs() - before }
+      }
+      const viewerOf = (userId: string, userType: string, agentId: string | null) => ({ userId, brokerageId: B1, userType, agentId })
+      const verifiedStandIn = async () => ({ ok: true as const, number: VERIFIED })
+      const viaChokepoint = async (viewer: Row, targetId: string) => {
+        const before = legs()
+        const res = await drive(() => outbound.placeWhisperBridgeCall(mem, { viewer, targetId, context: CONTEXT }, { verifiedAgentLine: verifiedStandIn }))
+        return { r: res.r as any, threw: res.threw, placed: legs() - before }
+      }
+      const ledgerFor = (subjectId: string) => ((mem.tables.agent_action_ledger ?? []) as Row[]).filter((r) => r.subject_id === subjectId && r.action === "comms.voice.call")
+      const tcpaLogFor = (contactId: string) => ((mem.tables.outbound_message_compliance_log ?? []) as Row[]).filter((r) => r.contact_id === contactId && r.channel === "call")
+      const postTwiml = async (route: any, url: string, params: Record<string, string>, sig: string | null) => {
+        const res = await drive(() => route.POST(new NextRequest(url, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", ...(sig ? { "x-twilio-signature": sig } : {}) }, body: new URLSearchParams(params).toString() })))
+        const r = res.r as any
+        return { status: (r?.status ?? null) as number | null, body: r && typeof r.text === "function" ? String(await r.text()) : "", threw: res.threw }
+      }
+      const twSign = (authToken: string, url: string, params: Record<string, string>): string => (typeof tv.computeTwilioSignature === "function" ? tv.computeTwilioSignature(authToken, url, params) : "")
+      const AGENT = viewerOf(AG_U, "agent", AG1)
+
+      // ── R-04 · the production door never rings an unverified number ──
+      sessionAs(AG_U, "agent", AG1)
+      const prod = await viaDoor(C_CLEAN)
+      const prodLedger = ledgerFor(C_CLEAN).at(-1)
+      check("F4/R-04 NEGATIVE (the REAL door, production) no verified-for-calls line exists, so the bridge is REFUSED in words ('verify your phone for calling first'), 0 legs placed — the self-written users.phone is never rung and no whisper names the contact to it",
+        prod.placed === 0 && prod.r?.success === false && /verify your phone for calling first/i.test(String(prod.r?.error)) && prod.r?.blockReason === "agent_line_unverified" && !rungNumbers().includes(AGENT_SELF_PHONE),
+        { r: prod.r, threw: prod.threw, placed: prod.placed, rung: rungNumbers() })
+      check("F4/R-04 POSITIVE the refusal is EVIDENCE: one action-ledger row — who asked (the session user), which contact, skipped, and why",
+        !!prodLedger && prodLedger.actor_user_id === AG_U && prodLedger.status === "skipped" && prodLedger.outcome === "agent_line_unverified" && prodLedger.system_source === "agent_whisper_bridge", prodLedger)
+
+      // ── the CLEAN contact (positive control for every consumer negative below) ──
+      const clean = await viaChokepoint(AGENT, C_CLEAN)
+      const leg = ((G.__E1.calls ?? []) as any[]).at(-1) ?? {}
+      const vcRow = ((mem.tables.voice_calls ?? []) as Row[]).find((r) => r.contact_id === C_CLEAN && r.call_type === "agent_call")
+      const cleanLedger = ledgerFor(C_CLEAN).at(-1)
+      const cleanLog = tcpaLogFor(C_CLEAN).at(-1)
+      check("F4 POSITIVE CONTROL a clean contact (no consent flag at all — a person's own call needs none) → EXACTLY ONE leg: to the verified line, from the TENANT's number, on the TENANT's own Twilio account",
+        clean.placed === 1 && clean.r?.ok === true && leg.to === VERIFIED && leg.from === TENANT_LINE && leg.account === "AC-sub-b1-simulated", { r: clean.r, threw: clean.threw, leg })
+      check("F4 POSITIVE the leg's URL carries ONE signed token — never the consumer's number, never the whisper's words, never a shared secret",
+        /\/api\/twiml\/whisper-bridge\?step=answer&token=[A-Za-z0-9_.%-]+$/.test(String(leg.url)) && !String(leg.url).includes("3055550123") && !/whisper=|contactPhone=|SENTINEL/.test(String(leg.url)) && /step=status&b=/.test(String(leg.statusCallback)), leg)
+      check("F4 POSITIVE the call row was written BEFORE the dial and the allowed call left evidence: the ledger row (executed, dialed, the session user, the contact) and the TCPA log row (allowed, this contact, a live human call)",
+        !!vcRow && vcRow.phone_from === TENANT_LINE && vcRow.phone_to === CLEAN_PHONE && vcRow.vendor_call_id === "CA-simulated" && vcRow.compliance_passed === true
+          && !!cleanLedger && cleanLedger.status === "executed" && cleanLedger.outcome === "dialed" && cleanLedger.actor_user_id === AG_U
+          && !!cleanLog && cleanLog.decision === "allowed" && cleanLog.details?.live_human_call === true, { vcRow, cleanLedger, cleanLog })
+
+      // ── the consumer negatives: each 0 legs through the REAL door and 0 past a verified line, the refusal naming the reason ──
+      const dncDoor = await viaDoor(C_DNC)
+      const dnc = await viaChokepoint(AGENT, C_DNC)
+      check("F4 NEGATIVE (do-not-call) dnc_status on the CONSUMER → 0 legs through the real door AND 0 even past a verified line; the refusal names do-not-call",
+        dncDoor.placed === 0 && dnc.placed === 0 && dnc.r?.ok === false && /DNC/i.test(String(dnc.r?.error)), { door: dncDoor.r, r: dnc.r, threw: dnc.threw })
+      const supDoor = await viaDoor(C_SUP)
+      const sup = await viaChokepoint(AGENT, C_SUP)
+      check("F4 NEGATIVE (suppression list) 'asked not to be called again' on contact_suppression_list → 0 legs (door and past a verified line); the refusal quotes the row",
+        supDoor.placed === 0 && sup.placed === 0 && sup.r?.blockReason === "suppressed" && /Asked not to be called again/.test(String(sup.r?.error)), { door: supDoor.r, r: sup.r })
+      const optDoor = await viaDoor(C_OPT)
+      const opt = await viaChokepoint(AGENT, C_OPT)
+      const optLog = tcpaLogFor(C_OPT).at(-1)
+      check("F4 NEGATIVE (recorded opt-out) a withdrawal on the consent ledger → 0 legs; the TCPA log records the refusal for THIS contact as a live human call",
+        optDoor.placed === 0 && opt.placed === 0 && opt.r?.blockReason === "opted_out" && /withdrawn/i.test(String(opt.r?.error)) && optLog?.decision === "blocked" && optLog?.details?.live_human_call === true, { door: optDoor.r, r: opt.r, optLog })
+      const qhAgent = typeof cmp.checkQuietHours === "function" ? cmp.checkQuietHours(VERIFIED) : null
+      const qhConsumer = typeof cmp.checkQuietHours === "function" ? cmp.checkQuietHours("+13105550127") : null
+      const caDoor = await viaDoor(C_CA)
+      const ca = await viaChokepoint(AGENT, C_CA)
+      check("F4 POSITIVE CONTROL (the frozen clock) the agent's Florida line is inside calling hours and the consumer's California number is not",
+        qhAgent?.allowed === true && qhConsumer?.allowed === false, { qhAgent, qhConsumer })
+      check("F4 NEGATIVE (quiet hours in the CONSUMER's zone) 05:30 where the consumer lives → 0 legs even though the agent's zone is open",
+        caDoor.placed === 0 && ca.placed === 0 && ca.r?.blockReason === "quiet_hours", { door: caDoor.r, r: ca.r })
+      const leadDoor = await viaDoor(L_LEAD)
+      check("F4 NEGATIVE (lead stage — leads belong to the brokerage) a lead id through the real door → 0 legs, refused by the ONE lead-stage rule in words",
+        leadDoor.placed === 0 && leadDoor.r?.success === false && /lead/i.test(String(leadDoor.r?.error)) && ["lead_stage", "lead_converted"].includes(String(leadDoor.r?.blockReason)), leadDoor.r)
+
+      // ── reach and identity from the SESSION ──
+      const oth = await viaDoor(C_OTH)
+      const othPast = await viaChokepoint(AGENT, C_OTH)
+      check("F4 NEGATIVE (another agent's contact) refused before any leg — through the door and past a verified line",
+        oth.placed === 0 && oth.r?.blockReason === "not_your_contact" && othPast.placed === 0 && othPast.r?.blockReason === "not_your_contact", { door: oth.r, past: othPast.r })
+      sessionAs(TC_U, "transaction_coordinator", null)
+      const tcNo = await viaDoor(C_OTH)
+      const tcYes = await viaDoor(C_TC)
+      const tcPast = await viaChokepoint(viewerOf(TC_U, "transaction_coordinator", null), C_TC)
+      check("F4 NEGATIVE (a coordinator, contact NOT assigned to them) → refused, 0 legs", tcNo.placed === 0 && tcNo.r?.blockReason === "not_your_contact", tcNo.r)
+      check("F4 POSITIVE CONTROL the same coordinator on a contact ASSIGNED to them passes reach (the door then stops only at the unverified line) and, past a verified line, places exactly one leg",
+        tcYes.placed === 0 && tcYes.r?.blockReason === "agent_line_unverified" && tcPast.placed === 1 && tcPast.r?.ok === true, { door: tcYes.r, past: tcPast.r })
+      sessionAs(CO_U, "compliance_officer", null)
+      const co = await viaDoor(C_CLEAN)
+      check("F4 NEGATIVE a compliance officer reviews calls and does not place them → refused, 0 legs", co.placed === 0 && co.r?.blockReason === "seat_may_not_call", co.r)
+      sessionAs(AG_U, "agent", AG1)
+      const b2 = await viaDoor(C_B2)
+      check("F4 NEGATIVE (another tenant's contact id) → 'not in your brokerage', 0 legs (already refused at base — kept as the regression proof)", b2.placed === 0 && b2.r?.blockReason === "target_not_in_tenant", b2.r)
+      const bodyAgent = await viaDoor(C_CLEAN, { agentId: AG2, agentPhone: "+13055550111", to: "+13055550111" })
+      const bodyLedger = ledgerFor(C_CLEAN).at(-1)
+      check("F4 NEGATIVE (body-supplied agent id and number) ignored: judged as the SESSION user (the unverified-line refusal), 0 legs, nothing ever rang the body's number, and the ledger names the session user",
+        bodyAgent.placed === 0 && bodyAgent.r?.blockReason === "agent_line_unverified" && !rungNumbers().includes("+13055550111") && bodyLedger?.actor_user_id === AG_U, { r: bodyAgent.r, bodyLedger })
+      sessionAs(AG_U, "agent", AG1, { isImpersonating: true, impersonatorUserId: id(), impersonationMode: "read_only" })
+      const imp = await viaDoor(C_CLEAN)
+      check("F4 NEGATIVE an impersonation session (a support investigation) never rings a consumer as someone else → refused, 0 legs", imp.placed === 0 && imp.r?.blockReason === "impersonation", imp.r)
+      G.__E1.session = null
+      const anon = await viaDoor(C_CLEAN)
+      check("F4 NEGATIVE nobody signed in → refused, 0 legs", anon.placed === 0 && anon.r?.success === false, anon.r)
+
+      // ── the TwiML leg is not a second way in ──
+      const answerUrl = String(leg.url ?? "")
+      const answerParams = { CallSid: "CA-simulated", To: VERIFIED, From: TENANT_LINE, CallStatus: "in-progress" }
+      const goodSig = twSign("sub-token-b1-simulated", answerUrl, answerParams)
+      const ok1 = answerUrl ? await postTwiml(bridgeRoute, answerUrl, answerParams, goodSig) : { status: null, body: "", threw: "no leg url" }
+      check("F4 POSITIVE CONTROL the answered agent leg (valid token + the TENANT's Twilio signature) gets the whisper, then a <Dial> to the consumer's number read from the contact row, under the tenant's caller ID",
+        ok1.status === 200 && ok1.body.includes(`<Dial callerId="${TENANT_LINE}">${CLEAN_PHONE}</Dial>`) && ok1.body.includes("This is Pat Buyer"), ok1)
+      const crafted = `${ORIGIN}/api/twiml/whisper-bridge?contactPhone=${encodeURIComponent("+13055550999")}&whisper=${encodeURIComponent("hello")}`
+      const craftedRes = await postTwiml(bridgeRoute, crafted, { CallSid: "CA-x" }, twSign("platform-token-simulated", crafted, { CallSid: "CA-x" }))
+      check("F4 NEGATIVE (a crafted TwiML URL) the old `?contactPhone=…&whisper=…` shape, validly signed with the platform token, is REFUSED (401) and dials nothing",
+        craftedRes.status === 401 && !craftedRes.body.includes("<Dial"), craftedRes)
+      const noTok = `${ORIGIN}/api/twiml/whisper-bridge?step=answer`
+      const noTokRes = await postTwiml(bridgeRoute, noTok, answerParams, twSign("sub-token-b1-simulated", noTok, answerParams))
+      // Tamper INSIDE the token, on a character that carries all six bits. (Flipping the URL's LAST character was a flaky test:
+      // the final base64url character of a signature holds padding bits, so B/C/D → A decoded to the same bytes about 1 run in 20.)
+      const flipCh = (ch: string | undefined) => (ch === "A" ? "B" : "A")
+      const tokAt = answerUrl.indexOf("token=") + "token=".length
+      const tampered = tokAt > "token=".length ? `${answerUrl.slice(0, tokAt + 2)}${flipCh(answerUrl[tokAt + 2])}${answerUrl.slice(tokAt + 3)}` : answerUrl.replace(/.$/, (ch) => flipCh(ch))
+      const tamperedRes = await postTwiml(bridgeRoute, tampered, answerParams, twSign("sub-token-b1-simulated", tampered, answerParams))
+      const expiredTok = typeof wbs.signWhisperBridgeToken === "function" ? await wbs.signWhisperBridgeToken({ b: B1, vc: String(vcRow?.id ?? ""), c: C_CLEAN, u: AG_U, a: "3055550188" }, FROZEN - 6 * 60_000) : null
+      const expiredUrl = `${ORIGIN}/api/twiml/whisper-bridge?step=answer&token=${encodeURIComponent(String(expiredTok ?? ""))}`
+      const expiredRes = await postTwiml(bridgeRoute, expiredUrl, answerParams, twSign("sub-token-b1-simulated", expiredUrl, answerParams))
+      const platformSigned = await postTwiml(bridgeRoute, answerUrl, answerParams, twSign("platform-token-simulated", answerUrl, answerParams))
+      check("F4 NEGATIVE the answer step refuses (401, no <Dial>) with no token, a tampered token, an EXPIRED token, and a valid token signed by the wrong Twilio account (the platform's)",
+        [noTokRes, tamperedRes, expiredRes, platformSigned].every((x) => x.status === 401 && !x.body.includes("<Dial")) && !!expiredTok,
+        { noTok: noTokRes.status, tampered: tamperedRes.status, expired: expiredRes.status, platformSigned: platformSigned.status })
+      const wrongLegParams = { ...answerParams, To: "+13055550111" }
+      const wrongLeg = await postTwiml(bridgeRoute, answerUrl, wrongLegParams, twSign("sub-token-b1-simulated", answerUrl, wrongLegParams))
+      check("F4 NEGATIVE a signed answer for a leg that rang a DIFFERENT number than the token names speaks a refusal and dials nobody", wrongLeg.status === 200 && !wrongLeg.body.includes("<Dial") && /not placed to this phone/i.test(wrongLeg.body), wrongLeg)
+      // The bridge-time re-judge: a "don't call me" recorded while the agent's phone rang.
+      ;(mem.tables.contact_suppression_list as Row[]).push({ id: id(), brokerage_id: B1, contact_id: C_CLEAN, email: null, phone: CLEAN_PHONE, channel: "phone", suppression_reason: "Said stop while the agent was being rung", source: "manual" })
+      const rejudge = await postTwiml(bridgeRoute, answerUrl, answerParams, goodSig)
+      const vcAfter = ((mem.tables.voice_calls ?? []) as Row[]).find((r) => r.id === vcRow?.id)
+      check("F4 NEGATIVE (bridge-time re-judge) a suppression recorded between the two legs → the answer speaks the refusal to the agent, dials NOBODY, and the call row says blocked (positive control: the same request bridged a moment earlier)",
+        rejudge.status === 200 && !rejudge.body.includes("<Dial") && /will not be connected/i.test(rejudge.body) && vcAfter?.status === "blocked", { rejudge, status: vcAfter?.status })
+      const statusUrl = String(leg.statusCallback ?? "")
+      const statusParams = { CallSid: "CA-simulated", CallStatus: "completed", CallDuration: "42" }
+      const statusBad = await postTwiml(bridgeRoute, statusUrl, statusParams, twSign("platform-token-simulated", statusUrl, statusParams))
+      const durBefore = vcAfter?.duration_seconds ?? null
+      const statusOk = await postTwiml(bridgeRoute, statusUrl, statusParams, twSign("sub-token-b1-simulated", statusUrl, statusParams))
+      const vcFinal = ((mem.tables.voice_calls ?? []) as Row[]).find((r) => r.id === vcRow?.id)
+      check("F4 NEGATIVE/POSITIVE the status callback needs the TENANT's signature (the platform's → 401, row untouched); signed by the tenant it stamps the call row of THAT tenant",
+        statusBad.status === 401 && durBefore == null && statusOk.status === 200 && vcFinal?.duration_seconds === 42, { bad: statusBad.status, ok: statusOk.status, dur: vcFinal?.duration_seconds })
+
+      // ── where the bridge's connection comes from ──
+      const noConn = memSupabase({ ...Object.fromEntries(Object.entries(mem.tables).map(([k, v]) => [k, (v as Row[]).map((r) => ({ ...r }))])) }, { uuidIds: true, stampCreatedAt: true, refuse: { platform_credentials: "permission denied for table platform_credentials" } })
+      const noNum = memSupabase({ ...Object.fromEntries(Object.entries(mem.tables).map(([k, v]) => [k, (v as Row[]).map((r) => ({ ...r }))])), tenant_phone_numbers: [] }, { uuidIds: true, stampCreatedAt: true })
+      // The re-judge row above is lifted in each variant, and each variant is ALSO what createServiceClient() returns while it is
+      // driven (the suppression gate reads through the service client, not the one handed to the chokepoint).
+      const fresh = (m: MemClient) => { const rows = m.tables.contact_suppression_list as Row[]; m.tables.contact_suppression_list = rows.filter((r) => r.contact_id !== C_CLEAN); return m }
+      const asService = async (m: MemClient) => {
+        G.__E1.mem = fresh(m)
+        try { return await drive(() => outbound.placeWhisperBridgeCall(m, { viewer: AGENT, targetId: C_CLEAN, context: CONTEXT }, { verifiedAgentLine: verifiedStandIn })) } finally { G.__E1.mem = mem }
+      }
+      const before2 = legs()
+      const connRes = await asService(noConn)
+      const numRes = await asService(noNum)
+      check("F4 NEGATIVE (tenant telephony) the tenant's connection unreadable, or no tenant number to call from → refused in words, 0 legs — never the platform's own number (TWILIO_PHONE_NUMBER is set here and never used)",
+        legs() === before2 && (connRes.r as any)?.blockReason === "tenant_telephony_unconfigured" && (numRes.r as any)?.blockReason === "no_tenant_number" && !rungNumbers().includes("+15005550006") && !((G.__E1.calls ?? []) as any[]).some((c) => c.from === "+15005550006"),
+        { conn: connRes.r, num: numRes.r })
+
+      // ── the seam is the proof's alone; the sweep ──
+      const PRODUCT_CALLERS = ["app/actions/voice-call-bridge.ts", "app/actions/copilot.ts", "app/leads/page.tsx", "app/dashboard/agent/page.tsx", "app/dashboard/voice/isa/contact-history-sheet.tsx"]
+      const namesSeam = (s: string) => /\bverifiedAgentLine\b/.test(s)
+      check("F4 POSITIVE no product caller can hand the chokepoint a 'verified' line — the seam is named only where it is defined (comment-stripped source)",
+        PRODUCT_CALLERS.every((f) => code(f).length > 0 && !namesSeam(code(f))) && /placeWhisperBridgeCall\(createServiceClient\(\), \{[\s\S]{0,400}?\}\)/.test(code("app/actions/voice-call-bridge.ts")))
+      check("F4 POSITIVE CONTROL the seam finder sees a planted product call that passes a verified line", namesSeam(stripComments("await placeWhisperBridgeCall(svc, input, { verifiedAgentLine: async () => ({ ok: true, number: x }) })")))
+      const walkCode = (dir: string, out: string[] = []): string[] => {
+        for (const e of readdirSync(join(ROOT, dir), { withFileTypes: true })) {
+          if (e.name === "node_modules" || e.name.startsWith(".")) continue
+          const rel = `${dir}/${e.name}`
+          if (e.isDirectory()) walkCode(rel, out)
+          else if (/\.(ts|tsx)$/.test(e.name)) out.push(rel)
+        }
+        return out
+      }
+      const DIAL_SITE = /\bplaceCall\s*\(|<Dial[\s>$]|\btwimlTransfer\s*\(|\bredirectLiveCallToDial\s*\(|\btwimlJoinConference\s*\(/
+      const sites = [...walkCode("app"), ...walkCode("lib")].filter((f) => DIAL_SITE.test(code(f))).sort()
+      const VERDICTS: Record<string, string> = {
+        "lib/providers/twilio/client.ts": "the adapter itself (definition)",
+        "lib/providers/messaging/index.ts": "definition; calls the ONE TCPA gate first — no product caller since this fix",
+        "lib/voice/twilio-outbound.ts": "FIXED — the AI dial (consumer is the dialled party, full stack) and the whisper bridge (consumer judged before the leg and again at answer; agent leg = a verified line only)",
+        "lib/voice/whisper-bridge-status.ts": "FIXED — the bridge <Dial>: signed token + tenant signature + re-judge; number read from the contact row",
+        "lib/voice/warm-transfer.ts": "SAFE — consumer-STARTED call; rings only an office-controlled roster line; per-call token (R-07)",
+        "lib/voice/reception-brain.ts": "SAFE — TwiML builder; its forward number is roster-gated (tenant) or the platform's own env line",
+        "app/api/voice/twilio/whisper/route.ts": "SAFE — joins the agent leg into the conference the consumer started; per-call token",
+        "app/api/voice/twilio/turn/route.ts": "SAFE — consumer-started inbound; forward number roster-gated (resolveInboundContext) or platform env",
+        "app/api/voice/relay/plan/route.ts": "SAFE — consumer-started inbound; forward number roster-gated (resolveInboundContext) or platform env",
+        "lib/kernel/manager-registry.ts": "NOT A SITE — the words 'transfer → <Dial> the human' inside the inbound-voice manager's description string",
+      }
+      const unjudged = sites.filter((f) => !VERDICTS[f])
+      console.log(`  · sweep: ${sites.length} files carry a dial / bridge / transfer site — ${sites.map((f) => `${f} [${VERDICTS[f] ?? "UNJUDGED"}]`).join("; ")}`)
+      check(`F4 POSITIVE the sweep: every file with a placeCall( / <Dial / transfer / conference-join site in app/ and lib/ (${sites.length}) carries a verdict, and none is unjudged`, sites.length >= 6 && unjudged.length === 0, unjudged)
+      check("F4 POSITIVE CONTROL the sweep's finder sees a planted agent dial and ignores the same text in a comment",
+        DIAL_SITE.test(stripComments("await placeCall({ to: agent.phone, twimlUrl })")) && !DIAL_SITE.test(stripComments("// await placeCall({ to: agent.phone })")))
+      const tcpaSrc = code("lib/communication/tcpa-gate.ts")
+      check("F4 POSITIVE the one TCPA gate lifts ONLY written consent for a live human call — the revocation decision, do-not-call and quiet hours still run (comment-stripped source)",
+        /!input\.transactional && !live && contact\.tcpa_consent !== true/.test(tcpaSrc) && /readPromotionalContactDecision\(svc/.test(tcpaSrc) && /checkQuietHours\(input\.phone\)/.test(tcpaSrc) && !/contact_suppression_list/.test(raw("lib/communication/tcpa-gate.ts")))
+
+      // ═══ R-07 · THE WARM-TRANSFER TOKEN ═══
+      section("R-07  the warm-transfer whisper URL carries a PER-CALL signed token (tenant · call · purpose · number · minutes) — never RELAY_SHARED_SECRET, never CRON_SECRET; and it rings only an office-controlled line")
+      const wt = await tryLoad("lib/voice/warm-transfer.ts")
+      const sc = await tryLoad("lib/security/secret-crypto.ts")
+      const warmRoute = await tryLoad("app/api/voice/twilio/whisper/route.ts")
+      const ctxFor = (forwardNumber: string) => ({ brokerageId: B1, agentUserId: null, numberRowId: NUM_ROW, forwardNumber, authToken: "sub-token-b1-simulated", identity: {} })
+      const warmInput = { callerCallSid: "CA-caller-1", callerLabel: "Ann Caller", topic: "the Palm St listing", voiceCallId: VC_WARM }
+      const bridge = async (forwardNumber: string) => {
+        const before = legs()
+        const res = await drive(() => wt.startWarmBridge(mem, ctxFor(forwardNumber), warmInput))
+        return { r: res.r, threw: res.threw, placed: legs() - before, leg: ((G.__E1.calls ?? []) as any[]).at(-1) }
+      }
+      const warmOk = await bridge(B1_LINE)
+      const warmUrl = String(warmOk.leg?.url ?? "")
+      check("R-07 POSITIVE the brokerage's own line → the bridge rings it once, from the tenant's number, and the URL carries a signed token and nothing else — no shared secret, no caller words",
+        warmOk.r === true && warmOk.placed === 1 && warmOk.leg?.to === B1_LINE && warmOk.leg?.from === TENANT_LINE && /\/api\/voice\/twilio\/whisper\?step=whisper&token=[A-Za-z0-9_.%-]+$/.test(warmUrl)
+          && !/SENTINEL|label=|topic=|conf=|caller=/.test(`${warmUrl} ${warmOk.leg?.statusCallback ?? ""}`), { r: warmOk.r, threw: warmOk.threw, leg: warmOk.leg })
+      const warmTeam = await bridge(TEAM_LINE)
+      check("R-07 POSITIVE CONTROL a team's line (an office-controlled line) is on the roster too", warmTeam.r === true && warmTeam.placed === 1 && warmTeam.leg?.to === TEAM_LINE, warmTeam.r)
+      const warmSelf = await bridge(AGENT_SELF_PHONE)
+      const warmContact = await bridge(CLEAN_PHONE)
+      check("R-07/R-04 NEGATIVE an agent's self-written line (users.phone / agents.phone_mobile — written by the person on their own row) and a CONTACT's number are both refused: 0 legs",
+        warmSelf.r === false && warmSelf.placed === 0 && warmContact.r === false && warmContact.placed === 0, { self: warmSelf.r, contact: warmContact.r })
+      const keyBefore = process.env.SECRETS_ENCRYPTION_KEY
+      delete process.env.SECRETS_ENCRYPTION_KEY
+      const warmNoKey = await bridge(B1_LINE)
+      process.env.SECRETS_ENCRYPTION_KEY = keyBefore
+      check("R-07 NEGATIVE no signing key configured → no bridge, 0 legs (fail closed — never a fallback to a shared secret)", warmNoKey.r === false && warmNoKey.placed === 0, warmNoKey)
+      const whisperParams = { To: B1_LINE, CallSid: "CA-agent-leg", From: TENANT_LINE }
+      const wOk = warmUrl ? await postTwiml(warmRoute, warmUrl, whisperParams, null) : { status: null, body: "", threw: "no url" }
+      check("R-07 POSITIVE CONTROL the valid per-call token is admitted: the agent hears the briefing built from the SIGNED claims and is offered press-1",
+        wOk.status === 200 && /<Gather/.test(wOk.body) && /I have Ann Caller on the line about the Palm St listing/.test(wOk.body), wOk)
+      const claimsOf = (over: Row = {}) => ({ b: B1, caller: "CA-caller-1", conf: "warm_CA-caller-1", vc: VC_WARM, to: B1_LINE, label: "Ann Caller", topic: "the Palm St listing", ...over })
+      const tokUrl = (t: string | null, step = "whisper") => `${ORIGIN}/api/voice/twilio/whisper?step=${step}&token=${encodeURIComponent(String(t ?? ""))}`
+      const expiredW = typeof wt.signWarmTransferToken === "function" ? await wt.signWarmTransferToken(claimsOf(), FROZEN - 11 * 60_000) : null
+      const otherNumber = typeof wt.signWarmTransferToken === "function" ? await wt.signWarmTransferToken(claimsOf({ to: "+13055550777" })) : null
+      const otherPurpose = typeof sc.signPurposeToken === "function" ? sc.signPurposeToken("voice-whisper-bridge-answer:v1", claimsOf(), { ttlSeconds: 300 }) : null
+      const goodW = new URL(warmUrl || `${ORIGIN}/x?token=`).searchParams.get("token") ?? ""
+      const flipped = goodW.replace(/^./, (ch) => (ch === "e" ? "f" : "e"))
+      const results = {
+        expired: await postTwiml(warmRoute, tokUrl(expiredW), whisperParams, null),
+        otherNumber: await postTwiml(warmRoute, tokUrl(otherNumber), whisperParams, null),
+        otherPurpose: await postTwiml(warmRoute, tokUrl(otherPurpose), whisperParams, null),
+        tampered: await postTwiml(warmRoute, tokUrl(flipped), whisperParams, null),
+        sharedRelay: await postTwiml(warmRoute, `${ORIGIN}/api/voice/twilio/whisper?step=whisper&token=relay-shared-SENTINEL&conf=warm_CA-caller-1&caller=CA-caller-1&b=${B1}`, whisperParams, null),
+        sharedCron: await postTwiml(warmRoute, `${ORIGIN}/api/voice/twilio/whisper?step=whisper&token=cron-SENTINEL&conf=warm_CA-caller-1&caller=CA-caller-1&b=${B1}`, whisperParams, null),
+      }
+      check("R-07 NEGATIVE an EXPIRED token, one for ANOTHER number, one minted for another PURPOSE, a tampered one, and the raw old shared secrets (RELAY_SHARED_SECRET, CRON_SECRET) are each refused 404-silent",
+        !!expiredW && !!otherNumber && !!otherPurpose && Object.values(results).every((x) => x.status === 404 && !/<Gather|<Dial/.test(x.body)), Object.fromEntries(Object.entries(results).map(([k, v]) => [k, v.status])))
+      const otherTenantTok = typeof wt.signWarmTransferToken === "function" ? await wt.signWarmTransferToken(claimsOf({ b: B2 })) : null
+      const joinParams = { To: B1_LINE, Digits: "1", CallSid: "CA-agent-leg" }
+      const outcomeBefore = ((mem.tables.voice_calls ?? []) as Row[]).find((r) => r.id === VC_WARM)?.outcome ?? null
+      await postTwiml(warmRoute, tokUrl(otherTenantTok, "join"), joinParams, null)
+      const outcomeAfterForeign = ((mem.tables.voice_calls ?? []) as Row[]).find((r) => r.id === VC_WARM)?.outcome ?? null
+      await postTwiml(warmRoute, tokUrl(goodW, "join"), joinParams, null)
+      const outcomeAfterOwn = ((mem.tables.voice_calls ?? []) as Row[]).find((r) => r.id === VC_WARM)?.outcome ?? null
+      check("R-07 NEGATIVE a token minted for ANOTHER tenant moves nothing of this tenant's (the call row keeps its outcome); POSITIVE CONTROL the call's own token marks it transferred",
+        !!otherTenantTok && outcomeAfterForeign === outcomeBefore && outcomeAfterOwn === "warm_transferred", { outcomeBefore, outcomeAfterForeign, outcomeAfterOwn })
+      const SHARED = /process\.env\.(?:RELAY_SHARED_SECRET|CRON_SECRET)\b/
+      const WARM_FILES = ["lib/voice/warm-transfer.ts", "app/api/voice/twilio/whisper/route.ts", "lib/security/secret-crypto.ts", "lib/voice/whisper-bridge-status.ts", "app/api/twiml/whisper-bridge/route.ts"]
+      check("R-07 POSITIVE no warm-transfer or whisper-bridge file reads RELAY_SHARED_SECRET or CRON_SECRET in code (comment-stripped source)", WARM_FILES.every((f) => code(f).length > 0 && !SHARED.test(code(f))), WARM_FILES.filter((f) => SHARED.test(code(f))))
+      check("R-07 POSITIVE CONTROL the rule catches the old `RELAY_SHARED_SECRET ?? CRON_SECRET` shape, and only in code: the tombstone that names it is a comment",
+        SHARED.test(stripComments("export function whisperToken(): string | null {\n  return process.env.RELAY_SHARED_SECRET ?? process.env.CRON_SECRET ?? null\n}")) && /CRON_SECRET/.test(raw("lib/voice/warm-transfer.ts")) && !/CRON_SECRET/.test(code("lib/voice/warm-transfer.ts")))
+      const t0 = typeof sc.signPurposeToken === "function" ? sc.signPurposeToken("p:test", { a: "1" }, { ttlSeconds: 60, now: FROZEN }) : null
+      check("R-07 POSITIVE (the ONE signer, pure) a token verifies for its purpose before expiry and for nothing else: not after expiry, not for another purpose, not with an hour-plus lifetime, not without a key",
+        !!t0 && sc.verifyPurposeToken("p:test", t0, { now: FROZEN + 30_000 })?.a === "1" && sc.verifyPurposeToken("p:test", t0, { now: FROZEN + 61_000 }) === null
+          && sc.verifyPurposeToken("p:other", t0, { now: FROZEN }) === null && sc.signPurposeToken("p:test", {}, { ttlSeconds: 3601 }) === null
+          && (() => { const k = process.env.SECRETS_ENCRYPTION_KEY; delete process.env.SECRETS_ENCRYPTION_KEY; const none = sc.signPurposeToken("p:test", {}, { ttlSeconds: 60 }); process.env.SECRETS_ENCRYPTION_KEY = k; return none === null })())
+    } finally {
+      ;(globalThis as any).Date = RealDate
+      restoreEnv("TWILIO_ACCOUNT_SID", envBefore.sid); restoreEnv("TWILIO_AUTH_TOKEN", envBefore.tok); restoreEnv("TWILIO_PHONE_NUMBER", envBefore.num)
+      restoreEnv("RELAY_SHARED_SECRET", envBefore.relay); restoreEnv("CRON_SECRET", envBefore.cron)
+      G.__E1.session = null
+    }
+  }
+
+  // ═══ R2D-01 · A STAFF CLICK IS AN ATTESTATION, NOT THE PERSON'S CONSENT (+ the open-house walk-in box, the same family) ═══════
+  section("R2D-01 (review, P0)  a staff-recorded entry is an ATTESTATION — it unlocks no AI or prerecorded-voice call, no auto-dialled call and no marketing text; a legacy row with no scope is no marketing permission; the open-house walk-in box staff tick is an attestation too — driven, every dial and send SIMULATED and counted")
+  {
+    const { mem, LA } = await listingDoor()
+    const CO_U = id(), OTHER_U = id(), STAFF_U = id(), AG_OH = id(), OH = id()
+    const C_ATT = id(), C_FLAG = id(), C_OLD = id(), C_LEG = id(), C_B2 = id(), C_WALK = id(), C_WALK2 = id()
+    const dayOf = (ms: number) => new Date(ms).toISOString().slice(0, 10)
+    // Relative to the run's own clock (never a calendar fixture): the day before, and two days after (clear of any UTC edge).
+    const YESTERDAY = dayOf(NOW - DAY), LATER = dayOf(NOW + 2 * DAY)
+    // The seat answering auth.getUser on the in-memory client (the panel's own sign-in read).
+    Object.assign(mem, { auth: { getUser: async () => ({ data: { user: { id: CO_U, email: "seat@example.test", user_metadata: {} } }, error: null }) } })
+    mem.tables.brokerages.push({ id: B2, name: "Other Realty" })
+    mem.tables.users.push({ id: CO_U, brokerage_id: B1, user_type: "compliance_officer", deleted_at: null }, { id: OTHER_U, brokerage_id: B2, user_type: "compliance_officer", deleted_at: null })
+    const person = (cid: string, brokerageId: string, phone: string, who: string, extra: Row = {}) =>
+      contactRow(cid, brokerageId, { agent_id: null, phone, email: `${who.toLowerCase()}@example.test`, first_name: who, state: "FL", isa_reengage_allowed: true, ...extra })
+    const unflagged = { tcpa_consent: false, tcpa_consent_date: null }
+    mem.tables.contacts.push(
+      person(C_ATT, B1, "+13055550141", "Ari", unflagged),
+      person(C_FLAG, B1, "+13055550142", "Fern"),          // flagged true BEFORE this fix (an import, the old panel): the flag alone authorizes nothing
+      person(C_OLD, B1, "+13055550143", "Olin"),
+      person(C_LEG, B1, "+13055550144", "Lea"),
+      person(C_B2, B2, "+13055550145", "Bea", unflagged),
+      person(C_WALK, B1, "+13055550146", "Wes", unflagged),
+      person(C_WALK2, B1, "+13055550147", "Wyn", unflagged),
+    )
+    const BOX = `By checking this box, you agree to receive calls, texts, emails, and direct mail from ${BRAND} and its agents regarding your real estate needs. Consent is not a condition of purchase. You may unsubscribe or opt out at any time.`
+    mem.tables.contact_consent_events.push(
+      // the row the OLD panel wrote on a staff click: the public box wording + "[recorded by staff]", source compliance_panel:, no scope
+      { id: id(), brokerage_id: B1, contact_id: C_OLD, lead_id: null, consent_type: "tcpa", consent_text: `${BOX} [recorded by staff]`, consent_source: "compliance_panel:tcpa", consented: true, created_at: new Date(NOW - 3 * DAY).toISOString() },
+      // a legacy row of the person's own (a web form before m889): it records no channel and no purpose
+      { id: id(), brokerage_id: B1, contact_id: C_LEG, lead_id: null, consent_type: "tcpa", consent_text: `I agree to be contacted by ${BRAND} about my real estate needs.`, consent_source: "web_form:/contact", consented: true, channels: [], purposes: [], created_at: new Date(NOW - 3 * DAY).toISOString() },
+    )
+    mem.tables.ai_isa_call_batches = []
+    mem.tables.ai_isa_calls = []
+    mem.tables.open_house_events = [{ id: OH, brokerage_id: B1, agent_id: AG_OH, listing_id: LA, event_type: "open_house" }]
+    mem.tables.open_house_attendees = []
+
+    const tcpa = await tryLoad("app/actions/tcpa-compliance.ts")
+    const vdb = await tryLoad("lib/ai-isa/voice-dial-batch.ts")
+    const msg = await tryLoad("lib/providers/messaging/index.ts")
+    const seam = await tryLoad("lib/contact-pipeline/staff-consent-attestation.ts")
+    const ohk = await tryLoad("lib/kernel/open-house.ts")
+    const sends = () => (G.__E1.smsSends ?? []).length
+    const record = (input: Row) => drive(() => tcpa.recordContactConsentAction(input))
+    const rowsOf = (cid: string | undefined) => consentRowsOf(mem, cid)
+    const contactOf = (cid: string | undefined) => (mem.tables.contacts ?? []).find((c) => !!cid && c.id === cid)
+    // The AI ISA dial batch, approved through its REAL approval (consent re-checked at approval time), with a COUNTED executor in
+    // place of the vendor boundary — nothing is ever dialled.
+    let dials = 0
+    const executor = async (t: { contact_id: string }) => { dials++; return { contactId: t.contact_id, placed: true, voiceCallId: null } }
+    const dialBatch = async (cid: string | undefined) => {
+      const c = contactOf(cid), batchId = id(), before = dials
+      mem.tables.ai_isa_call_batches.push({ id: batchId, brokerage_id: B1, status: "proposed", target_contacts: [{ contact_id: cid, name: c?.first_name ?? "", phone: c?.phone ?? "", propensity_score: 80 }], script: null, proposed_by_agent_id: null })
+      const res = (await drive(() => vdb.approveIsaDialBatch({ batchId, brokerageId: B1, approverUserId: CO_U, executor }, mem))).r as any
+      return { dialed: dials - before, ok: res?.ok ?? null, dropped: res?.droppedForConsent ?? null, err: res?.error ?? vdb.__err ?? null }
+    }
+    const campaignText = async (cid: string | undefined) => {
+      const before = sends()
+      const r = (await drive(() => msg.sendSMS({ to: contactOf(cid)?.phone, message: "New listings this week", contactId: cid, brokerageId: B1, channelPurpose: "campaign" }))).r as any
+      // The ONE gate's own log row for this send (what it decided), quoted beside the count.
+      const gate = ((mem.tables.outbound_message_compliance_log ?? []) as Row[]).filter((x) => x.contact_id === cid && x.channel === "sms").at(-1)
+      return { blocked: r?.blocked ?? null, blockReason: r?.blockReason ?? null, sent: sends() - before, gate: gate ? `${gate.decision}${gate.block_reason ? `:${gate.block_reason}` : ""}` : null, error: r?.error ?? null }
+    }
+    const textPassedConsent = (t: { blocked: unknown; blockReason: unknown }) => t.blocked !== true || t.blockReason === "quiet_hours"
+    const aiVoice = async (cid: string | undefined) => (await drive(() => g14Rcc.phoneConsentEvidenced(mem, { brokerageId: B1, contactId: cid, channel: "voice", artificialVoice: true, phone: contactOf(cid)?.phone ?? null }))).r
+    const decide = async (cid: string | undefined, channel: string, promotional: boolean, artificialVoice = false) => {
+      const d = (await drive(() => g14Rcc.readPromotionalContactDecision(mem, { brokerageId: B1, contactId: cid, channel, purpose: "market_updates", promotional, artificialVoice, phone: contactOf(cid)?.phone ?? null }))).r as any
+      return d ? { allowed: d.allowed, basis: d.basis, evidence: d.evidence } : null
+    }
+
+    // ── 1 · the panel's "consented" is an ATTESTATION ──
+    const att = await record({ contactId: C_ATT, consented: true, obtainedHow: "verbal_on_phone", obtainedOn: YESTERDAY, note: "called back after the open house" })
+    const attRow = rowsOf(C_ATT).at(-1)
+    const claim = attRow?.evidence?.attestation
+    check("R2D NEGATIVE (driven, red on today's head) recordContactConsentAction(consented:true) records a STAFF ATTESTATION — the contact's flag is NOT set; the row names no channel and no purpose; its source is the seam's basis; its claim names the seat, the seat's role, how and when the person agreed; its wording is what staff stated, never the public check-box text",
+      (att.r as any)?.success === true && (att.r as any)?.recorded === "attestation" && contactOf(C_ATT)?.tcpa_consent === false && !!attRow && attRow.consented === true && attRow.consent_source === "staff_attestation"
+        && claim?.basis === "staff_attestation" && claim?.attestedByUserId === CO_U && claim?.attestedByRole === "compliance_officer" && claim?.obtainedHow === "verbal_on_phone" && claim?.obtainedOn === YESTERDAY && claim?.door === "compliance_panel"
+        && (attRow.channels ?? []).length === 0 && (attRow.purposes ?? []).length === 0 && /^STAFF ATTESTATION, not the person's own consent record/.test(String(attRow.consent_text)) && !/By checking this box/i.test(String(attRow.consent_text)),
+      { r: att.r, threw: att.threw, flag: contactOf(C_ATT)?.tcpa_consent, attRow })
+    check("R2D POSITIVE the staff member is told, in words, what recording does and does not unlock",
+      /unlocks nothing that needs the person's own consent/.test(String((att.r as any)?.notice)) && /no AI or prerecorded-voice calls/.test(String((att.r as any)?.notice)) && /no marketing texts or calls/.test(String((att.r as any)?.notice)), (att.r as any)?.notice ?? att.r)
+    const dAtt = await dialBatch(C_ATT)
+    check("R2D NEGATIVE (driven, red on today's head) after recordContactConsentAction(consented:true) the AI ISA dial batch dials 0 for that contact (counted executor)",
+      dAtt.dialed === 0 && dAtt.ok === true && dAtt.dropped === 1, dAtt)
+    const tAtt = await campaignText(C_ATT)
+    check("R2D NEGATIVE (driven, red on today's head) after recordContactConsentAction(consented:true) a promotional text sends 0 — refused no_consent, every SMS adapter SIMULATED and counted",
+      tAtt.blocked === true && tAtt.blockReason === "no_consent" && tAtt.sent === 0, tAtt)
+
+    // ── 2 · how and when are required ──
+    const n0 = rowsOf(C_ATT).length
+    const bad = [
+      await record({ contactId: C_ATT, consented: true, obtainedOn: YESTERDAY }),
+      await record({ contactId: C_ATT, consented: true, obtainedHow: "signed_paper_form" }),
+      await record({ contactId: C_ATT, consented: true, obtainedHow: "signed_paper_form", obtainedOn: LATER }),
+      await record({ contactId: C_ATT, consented: true, obtainedHow: "they_seemed_keen", obtainedOn: YESTERDAY }),
+    ]
+    check("R2D NEGATIVE (driven, red on today's head) how and when are REQUIRED — no method, no date, a future date or an unknown method is refused in words and writes nothing",
+      bad.every((x) => (x.r as any)?.success === false && typeof (x.r as any)?.error === "string") && rowsOf(C_ATT).length === n0 && contactOf(C_ATT)?.tcpa_consent === false,
+      bad.map((x) => x.r ?? x.threw))
+
+    // ── 3 · the ONE decision, on a contact already flagged — even an attestation that names a signed form unlocks nothing ──
+    const fl = await record({ contactId: C_FLAG, consented: true, obtainedHow: "signed_paper_form", obtainedOn: YESTERDAY, artifactRef: "scan-0412.pdf" })
+    const flRow = rowsOf(C_FLAG).at(-1)
+    const avF = await aiVoice(C_FLAG), dF = await dialBatch(C_FLAG), tF = await campaignText(C_FLAG), decF = await decide(C_FLAG, "sms", true), decFV = await decide(C_FLAG, "voice", false, true)
+    check("R2D NEGATIVE (driven, red on today's head) a contact ALREADY flagged (an import, the old panel) whose only record is a staff attestation — one naming a SIGNED form included (a counsel question; refused today) — is refused by the ONE decision: no AI call, the dial batch dials 0, a promotional text sends 0, and the decision names the attestation",
+      (fl.r as any)?.success === true && flRow?.evidence?.attestation?.artifactRef === "scan-0412.pdf" && contactOf(C_FLAG)?.tcpa_consent === true
+        && avF === false && dF.dialed === 0 && tF.blockReason === "no_consent" && tF.sent === 0 && decF?.allowed === false && decF?.basis === "staff_attestation" && decFV?.allowed === false && decFV?.basis === "staff_attestation",
+      { fl: fl.r ?? fl.threw, ref: flRow?.evidence?.attestation?.artifactRef, avF, dF, tF, decF, decFV })
+    const avO = await aiVoice(C_OLD), tO = await campaignText(C_OLD), decO = await decide(C_OLD, "sms", true)
+    check("R2D NEGATIVE (driven, red on today's head) a row the OLD panel wrote (the box wording + '[recorded by staff]', source compliance_panel:) is weighed as the attestation it was: no AI call, no promotional text",
+      avO === false && tO.blockReason === "no_consent" && tO.sent === 0 && decO?.allowed === false && decO?.basis === "staff_attestation", { avO, tO, decO })
+
+    // ── 4 · a legacy row with no scope ──
+    const avL = await aiVoice(C_LEG), tL = await campaignText(C_LEG), decLV = await decide(C_LEG, "voice", false, true), decLP = await decide(C_LEG, "sms", true)
+    check("R2D NEGATIVE (driven, red on today's head) a legacy row with EMPTY channels and purposes never passes an artificial voice, and is no marketing permission — 'no scope recorded' refuses, it does not defer to the flag",
+      avL === false && decLV?.allowed === false && decLV?.basis === "artificial_voice_not_consented" && decLP?.allowed === false && decLP?.basis === "no_scope_recorded" && tL.blockReason === "no_consent" && tL.sent === 0,
+      { avL, decLV, decLP, tL })
+    const decLN = await decide(C_LEG, "sms", false)
+    check("R2D POSITIVE CONTROL the same legacy row still answers a NON-promotional text with its evidence — the rule narrows marketing and the AI voice, it does not erase the person's record",
+      decLN?.allowed === true && decLN?.evidence === "consent_record", decLN)
+
+    // ── 5 · the person's own scoped consent, through the form door ──
+    await inquire(LA, "Tex", "+13055550155", { sms: true, voice: true })
+    const texId = contactBy(mem, "Tex")?.id
+    freshen(contactOf(texId)); if (contactOf(texId)) contactOf(texId)!.isa_reengage_allowed = true
+    const avT = await aiVoice(texId), dT = await dialBatch(texId), tT = await campaignText(texId)
+    check("R2D POSITIVE (driven) the person's OWN scoped consent, captured through the form door (the text and call boxes — the call box names an AI voice), passes: the AI call is evidenced, the dial batch dials 1 (counted), a promotional text passes consent",
+      avT === true && dT.dialed === 1 && textPassedConsent(tT), { avT, dT, tT, flag: contactOf(texId)?.tcpa_consent, rows: rowsOf(texId).map((e) => ({ ch: e.channels, src: e.consent_source })) })
+    const sh = await record({ contactId: texId, consented: true, obtainedHow: "verbal_in_person", obtainedOn: YESTERDAY })
+    const avT2 = await aiVoice(texId), dT2 = await dialBatch(texId)
+    check("R2D POSITIVE CONTROL a later staff attestation never SHADOWS the person's own consent — it is set aside, and their own record still governs",
+      (sh.r as any)?.success === true && avT2 === true && dT2.dialed === 1, { sh: sh.r ?? sh.threw, avT2, dT2 })
+
+    // ── 6 · a staff-recorded opt-out ──
+    const optOut = await record({ contactId: texId, consented: false, note: "asked us to stop" })
+    const outRow = rowsOf(texId).at(-1)
+    const avX = await aiVoice(texId), dX = await dialBatch(texId), tX = await campaignText(texId)
+    check("R2D POSITIVE (driven) a staff-recorded OPT-OUT suppresses at once: it keeps its origin (compliance_panel:tcpa), clears the flag, its wording says what it is — and the AI call, the dial batch and a promotional text all stop",
+      (optOut.r as any)?.success === true && outRow?.consented === false && outRow?.consent_source === "compliance_panel:tcpa" && contactOf(texId)?.tcpa_consent === false
+        && /^STAFF-RECORDED OPT-OUT/.test(String(outRow?.consent_text)) && !/By checking this box/i.test(String(outRow?.consent_text)) && avX === false && dX.dialed === 0 && tX.blocked === true && tX.sent === 0,
+      { r: optOut.r ?? optOut.threw, outRow, flag: contactOf(texId)?.tcpa_consent, avX, dX, tX })
+
+    // ── 7 · another tenant's contact ──
+    const nAll = (mem.tables.contact_consent_events ?? []).length
+    const cross = await record({ contactId: C_B2, consented: true, obtainedHow: "signed_paper_form", obtainedOn: YESTERDAY })
+    check("R2D NEGATIVE (driven) another tenant's contact is refused in words and nothing is written (already held on today's head — kept as a regression, not claimed as red)",
+      (cross.r as any)?.success === false && /not found in this brokerage/i.test(String((cross.r as any)?.error)) && (mem.tables.contact_consent_events ?? []).length === nAll && contactOf(C_B2)?.tcpa_consent === false, cross.r ?? cross.threw)
+
+    // ── 8 · one recogniser, read by every place that must tell an attestation from the person's own consent ──
+    const isAtt = typeof seam.isStaffAttestationRow === "function" ? seam.isStaffAttestationRow : null
+    check("R2D POSITIVE (pure, the seam's ONE recogniser) the claim on the evidence, the claim's basis as source and the old panel's source are attestations; a withdrawal and the person's own form row are not",
+      !!isAtt && isAtt({ consented: true, consent_source: "x", evidence: { attestation: { basis: "staff_attestation" } } }) && isAtt({ consented: true, consent_source: "staff_attestation" }) && isAtt({ consented: true, consent_source: "compliance_panel:tcpa" })
+        && !isAtt({ consented: false, consent_source: "compliance_panel:tcpa" }) && !isAtt({ consented: true, consent_source: "web_form:/contact", evidence: { consent_box: "marketing_sms" } }),
+      seam.__err ?? "isStaffAttestationRow not exported")
+    check("R2D POSITIVE the decision, the identity-inferred send rule and the audit trail each read THAT recogniser (comment-stripped source) — no second spelling",
+      /isStaffAttestationRow\(/.test(code("lib/kernel/compliance/require-contact-consent.ts")) && /isStaffAttestationRow\(/.test(code("lib/kernel/compliance/check-suppression.ts")) && /isStaffAttestationRow\(/.test(code("app/dashboard/admin/compliance/tcpa/page.tsx"))
+        && !/function\s+isStaffAttestationRow/.test(code("lib/kernel/compliance/require-contact-consent.ts")))
+    const panel = await renderHtml(await tryLoad("app/dashboard/admin/compliance/tcpa/consent-panel.tsx"), "ConsentPanel", { initialMissing: [{ id: C_ATT, name: "Ari Person", phone: "+13055550141" }] })
+    check("R2D POSITIVE (rendered) the panel says what it records — 'Record attestation', how they agreed, the date — and what it does not unlock; the old 'Record consent' is gone",
+      /Record attestation/.test(panel.html) && /How did they agree\?/.test(panel.html) && /type="date"/.test(panel.html) && /unlocks nothing that needs the person/.test(panel.html) && /no AI or prerecorded-voice calls/.test(panel.html) && !/Record (express )?consent/.test(panel.html),
+      panel.err ?? panel.html.slice(0, 400))
+
+    // ── 9 · the open-house walk-in box (reported by 159A0 and 159T) ──
+    const walk = (cid: string, box: boolean) => drive(() => ohk.createOpenHouseAttendeeFromContact({ open_house_id: OH, contact_id: cid, brokerage_id: B1, first_name: "Wes", last_name: "Walker", email: `${cid.slice(0, 6)}@example.test`, phone: "(305) 555-0146", tcpa_consent: box, attested_by_user_id: STAFF_U }))
+    const w1 = await walk(C_WALK, true)
+    const a1 = (mem.tables.open_house_attendees ?? []).find((a) => a.contact_id === C_WALK)
+    check("OH NEGATIVE (driven, red on today's head) the walk-in box STAFF tick on the visitor's behalf is an ATTESTATION: the attendee row's tcpa_consent is FALSE, and the staff member's statement rides the notes through the ONE seam — which seat, which door, 'NOT the person's consent'",
+      (w1.r as any)?.success === true && !!a1 && a1.tcpa_consent === false && /\[staff attestation \d{4}-\d{2}-\d{2} via open_house_walk_in\]/.test(String(a1.notes)) && String(a1.notes).includes(`user ${STAFF_U}`) && /NOT the person's consent/.test(String(a1.notes)),
+      { r: w1.r, threw: w1.threw, a1, err: ohk.__err })
+    const w2 = await walk(C_WALK2, false)
+    const a2 = (mem.tables.open_house_attendees ?? []).find((a) => a.contact_id === C_WALK2)
+    check("OH POSITIVE CONTROL an unticked box: the check-in is recorded, no number is kept on it and no attestation is written",
+      (w2.r as any)?.success === true && !!a2 && a2.tcpa_consent === false && a2.phone === null && !/staff attestation/.test(String(a2.notes ?? "")), { r: w2.r, a2 })
+    const ohAction = code("app/actions/open-house-kernel.ts"), ohClient = code("app/dashboard/open-houses/open-houses-client.tsx"), kiosk = code("app/api/open-house/attend/route.ts")
+    check("OH POSITIVE the action names the SESSION's seat as the attester; the form's words say it is the staff member's statement and what it does not unlock; the VISITOR's own box stays the kiosk's, recorded with the wording it shows (comment-stripped source)",
+      /attested_by_user_id:\s*scoped\.scope\.actingUserId/.test(ohAction) && /\{STAFF_ATTESTATION_LIMIT\}/.test(ohClient) && !/gave permission to be called or texted/.test(ohClient)
+        && /doorText\s*=\s*buildConsentText\(/.test(kiosk) && /text:\s*doorText/.test(kiosk) && !/KIOSK_CONSENT_TEXT\s*=/.test(kiosk))
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`)
   console.log(failed === 0 ? "WAVE159_E1_PASS" : "WAVE159_E1_FAIL")
   if (failed) for (const f of fails) console.log(`  FAILED: ${f}`)
-  console.log("\nBLIND SPOTS: the banner's browser behaviour (cookie written on a click, reopen on #cookie-choices, focus) is judged from comment-stripped source plus the pure decision it calls — no DOM runs here; the opt-in region is a time-zone heuristic, not a location; the in-memory client has no row security, CHECK, FK or NOT NULL, so a live NOT NULL on an identifier column would surface only as the sweep's reported refusal; the retention sweep is driven against the product's effective-day constant plus offsets, and on the real clock only for 'answers ok'; the scan door's first request can precede any banner (no cookie → the notice default, the W152 minimized signal only); the phone census reads source for a tel input and cannot see a phone field built by a component it does not name; TCPA sufficiency of every wording is counsel's call — drafts are judged for shape and HELD status only; the platform action ran with its public-door limiter on the in-memory client; the audience-upload runner itself is not driven (it posts to Meta) — its lead-row gate is judged from comment-stripped source beside the pure gate it calls; the pixel's three expiry lines are executed in isolation, not the whole pasted script on a real page; the chat notice is rendered for the shared component and found under each widget header in source — neither whole widget is rendered (both open live chat / video sessions on mount). G159-14: the live REQUIRED service box (c15:2026-11-01) is the bundled shape the owner forbids and is OWNER-HELD, not fixed — its notice replacement is held; the live call box's missing frequency and stop instruction is OWNER-HELD likewise; the Functional category has no off switch (a counsel question); the evidence rule is enforced at the ONE TCPA gate, so a sender that texts or dials around sendSMS / placeCall (the warm-transfer bridge, the showing notice to a listing agent) or a planner that reads the flag to CHOOSE a channel is listed CROSS-LANE in the report, not censused here; the suppression checks drive the list's writer and reader, not the inbound STOP webhook; the pre-check census reads comment-stripped source of the inventory's .tsx surfaces; live counts of flagged contacts are in the report as LIVE READs and never asserted here.")
+  console.log("\nBLIND SPOTS: the banner's browser behaviour (cookie written on a click, reopen on #cookie-choices, focus) is judged from comment-stripped source plus the pure decision it calls — no DOM runs here; the opt-in region is a time-zone heuristic, not a location; the in-memory client has no row security, CHECK, FK or NOT NULL, so a live NOT NULL on an identifier column would surface only as the sweep's reported refusal; the retention sweep is driven against the product's effective-day constant plus offsets, and on the real clock only for 'answers ok'; the scan door's first request can precede any banner (no cookie → the notice default, the W152 minimized signal only); the phone census reads source for a tel input and cannot see a phone field built by a component it does not name; TCPA sufficiency of every wording is counsel's call — drafts are judged for shape and HELD status only; the platform action ran with its public-door limiter on the in-memory client; the audience-upload runner itself is not driven (it posts to Meta) — its lead-row gate is judged from comment-stripped source beside the pure gate it calls; the pixel's three expiry lines are executed in isolation, not the whole pasted script on a real page; the chat notice is rendered for the shared component and found under each widget header in source — neither whole widget is rendered (both open live chat / video sessions on mount). G159-14: the live REQUIRED service box (c15:2026-11-01) is the bundled shape the owner forbids and is OWNER-HELD, not fixed — its notice replacement is held; the live call box's missing frequency and stop instruction is OWNER-HELD likewise; the Functional category has no off switch (a counsel question); the evidence rule is enforced at the ONE TCPA gate, so a sender that texts or dials around sendSMS / placeCall (the warm-transfer bridge, the showing notice to a listing agent) or a planner that reads the flag to CHOOSE a channel is listed CROSS-LANE in the report, not censused here; the suppression checks drive the list's writer and reader, not the inbound STOP webhook; the pre-check census reads comment-stripped source of the inventory's .tsx surfaces; live counts of flagged contacts are in the report as LIVE READs and never asserted here. FOLLOW-UP 4 / R-04 / R-07: no verified-for-calls staff line exists anywhere in the schema, so the production door ALWAYS refuses and every bridged-call positive is driven past a STAND-IN verified line through the chokepoint's one seam (a source rule proves no product caller names it); the clock is frozen inside the block; the Twilio adapter and the connector gateway are SIMULATED and counted, so a real Twilio's own refusals, its caller-ID verification and its actual signature on a live URL are not exercised (the signature is the real HMAC computed by the product's own function); the sweep reads comment-stripped app/ and lib/ for placeCall( / <Dial / twimlTransfer( / redirectLiveCallToDial( / twimlJoinConference( and cannot see a dial built from another primitive (a raw REST POST to Calls.json through callConnector is caught only where the base door's shape is driven); the 'another tenant's contact' and 'a lead id' refusals already held at base and are kept as regressions, not claimed as red. R2D-01: the dial batch is driven through its REAL approval (consent re-checked there) with a counted executor in place of the vendor boundary, so the proposal's hot-list ranking is not exercised; the identity-inferred send rule's reading of the recogniser is judged from comment-stripped source beside the pure recogniser, not driven; the audit trail's label is judged from source, the panel is rendered; whether a staff attestation backed by a SIGNED form may ever count as prior express written consent is a COUNSEL question — refused today, asserted as refused; the open-house walk-in is driven at the kernel writer (every caller is a staff seat) and the action's threading of the session's seat is judged from source; 'another tenant's contact' already held on today's head and is a regression, not red.")
   process.exit(failed === 0 ? 0 : 1)
 }
 

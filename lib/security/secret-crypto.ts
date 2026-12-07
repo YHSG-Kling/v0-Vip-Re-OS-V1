@@ -26,7 +26,7 @@
 //
 // Pure + deterministic given the key (except the random IV).
 
-import { createCipheriv, createDecipheriv, randomBytes, createHash, createHmac } from "node:crypto"
+import { createCipheriv, createDecipheriv, randomBytes, createHash, createHmac, timingSafeEqual } from "node:crypto"
 
 const PREFIX = "enc:v1:"
 
@@ -80,6 +80,62 @@ export function isSecretStorageRefused(e: unknown): e is SecretStorageRefusedErr
  */
 export function derivedSigningKeys(label: string): Buffer[] {
   return readKeys().map(({ key }) => createHmac("sha256", key).update(`vip-subkey:${label}`).digest())
+}
+
+/**
+ * WAVE 159 (159E1, review R-07): A SHORT-LIVED, SINGLE-PURPOSE CREDENTIAL for a URL this platform writes and a provider calls back
+ * (a Twilio call leg's TwiML or callback URL). Same construction as the signed unsubscribe link
+ * (lib/kernel/compliance/unsubscribe-link.ts): a subkey from derivedSigningKeys above, a 16-byte HMAC-SHA256 over a base64url
+ * JSON payload, checked in constant time against every configured key. Two additions: the PURPOSE inside the signed payload (and
+ * in the subkey's label, so a token minted for one purpose never verifies for another), and an EXPIRY in minutes. The unsubscribe
+ * link keeps its own claim because it sits in an inbox and must not expire.
+ * No key configured → no token, and the caller refuses the action (fail closed). Nothing here ever falls back to a shared platform
+ * secret: before this, the warm-transfer URLs carried RELAY_SHARED_SECRET, or CRON_SECRET when that was unset, in their query
+ * string, which a tenant's own Twilio account logs.
+ */
+const PURPOSE_TOKEN_MAX_TTL_SECONDS = 60 * 60
+
+function purposeTokenSignature(key: Buffer, payload: string): string {
+  return createHmac("sha256", key).update(payload).digest().subarray(0, 16).toString("base64url")
+}
+
+/** Mint a token for `purpose` carrying string `claims`, valid for `ttlSeconds` (at most an hour). null = no signing key (refuse). */
+export function signPurposeToken(purpose: string, claims: Record<string, string>, opts: { ttlSeconds: number; now?: number }): string | null {
+  const [key] = derivedSigningKeys(`purpose-token:${purpose}`)
+  const ttl = Math.floor(opts.ttlSeconds)
+  if (!key || !purpose || !(ttl > 0) || ttl > PURPOSE_TOKEN_MAX_TTL_SECONDS) return null
+  if (Object.values(claims).some((v) => typeof v !== "string")) return null
+  const exp = Math.floor((opts.now ?? Date.now()) / 1000) + ttl
+  const payload = Buffer.from(JSON.stringify({ v: 1, p: purpose, x: exp, c: claims })).toString("base64url")
+  return `${payload}.${purposeTokenSignature(key, payload)}`
+}
+
+/** Verify a token for `purpose`: its claims, or null when it is forged, tampered, minted for another purpose, expired or malformed. */
+export function verifyPurposeToken(purpose: string, token: string | null | undefined, opts: { now?: number } = {}): Record<string, string> | null {
+  const raw = String(token ?? "").trim()
+  const dot = raw.lastIndexOf(".")
+  if (!purpose || dot <= 0 || raw.length > 4096) return null
+  const payload = raw.slice(0, dot)
+  const given = Buffer.from(raw.slice(dot + 1), "base64url")
+  const signed = derivedSigningKeys(`purpose-token:${purpose}`).some((key) => {
+    const want = Buffer.from(purposeTokenSignature(key, payload), "base64url")
+    return want.length === given.length && timingSafeEqual(want, given)
+  })
+  if (!signed) return null
+  try {
+    const p = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { v?: unknown; p?: unknown; x?: unknown; c?: unknown }
+    if (p.v !== 1 || p.p !== purpose || typeof p.x !== "number" || !Number.isFinite(p.x)) return null
+    if (p.x <= Math.floor((opts.now ?? Date.now()) / 1000)) return null
+    if (!p.c || typeof p.c !== "object" || Array.isArray(p.c)) return null
+    const out: Record<string, string> = {}
+    for (const [k, v] of Object.entries(p.c as Record<string, unknown>)) {
+      if (typeof v !== "string") return null
+      out[k] = v
+    }
+    return out
+  } catch {
+    return null
+  }
 }
 
 /** Is an encryption key configured? A caller may ask BEFORE a side effect it cannot undo

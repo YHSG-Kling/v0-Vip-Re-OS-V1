@@ -23,6 +23,7 @@
 
 import { createServiceClient } from '@/lib/supabase/service'
 import { IDENTITY_INFERRED_OUTREACH_POLICY, inferredIdentityStamps } from '@/lib/lead-pipeline/social-identity-resolve'
+import { isStaffAttestationRow } from '@/lib/contact-pipeline/staff-consent-attestation'
 
 export type SuppressionChannel = 'email' | 'sms' | 'phone' | 'mail'
 
@@ -453,15 +454,17 @@ async function identityInferredOutreachPolicy(
 
   // (a) the person's own recorded consent, or (c) a private message from them, on a record that holds the address.
   for (const r of inferred) {
+    // Wave 159 (159E1, R2D-01): a STAFF ATTESTATION (the seam's isStaffAttestationRow) is a staff member's statement, not the person
+    // identifying themselves — it is read and set aside, never counted as (a).
     const consent = await supabase
       .from('contact_consent_events')
-      .select('id')
+      .select('id, consented, consent_source, evidence')
       .eq('brokerage_id', params.brokerageId)
       .eq(r.table === 'contacts' ? 'contact_id' : 'lead_id', r.id)
       .eq('consented', true)
-      .limit(1)
+      .limit(50)
     if (consent.error) return refuse(`the consent record is unreadable — refusing to send (${consent.error.message})`)
-    if ((consent.data ?? []).length > 0) return null
+    if (((consent.data ?? []) as Array<{ consented?: boolean | null; consent_source?: string | null; evidence?: Record<string, unknown> | null }>).some((row) => !isStaffAttestationRow(row))) return null
     const inbound = r.table === 'contacts'
       ? await supabase.from('messages').select('id').eq('brokerage_id', params.brokerageId).eq('contact_id', r.id).eq('direction', 'inbound').in('type', PRIVATE_INBOUND_MESSAGE_TYPES).limit(1)
       : await supabase.from('lead_conversation_history').select('id').eq('brokerage_id', params.brokerageId).eq('lead_id', r.id).eq('direction', 'inbound').in('channel', PRIVATE_INBOUND_LEAD_CHANNELS).limit(1)

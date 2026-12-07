@@ -672,12 +672,15 @@ export default function AgentDashboard() {
   const handleWhisperBridge = useCallback(async (contactId: string, context: string) => {
     setCallingId(contactId + 'whisper')
     try {
-      await initiateWhisperBridge({ contactId, agentId, context })
-    } catch (error) {
-      console.error("[v0] Error initiating whisper bridge:", error)
+      // Wave 159 (159E1): the door's answer is shown in words — a refusal is never a silent no-op.
+      const res = await initiateWhisperBridge({ contactId, context })
+      if (res?.success) toast.success("Calling you now — we'll connect the contact when you answer")
+      else toast.error(res?.error ?? "The call was not placed")
+    } catch (error: any) {
+      toast.error(error?.message ?? "The call was not placed")
     }
     setCallingId(null)
-  }, [agentId])
+  }, [])
 
   const handleAiVoiceCall = useCallback(async (contactId: string, triggerEvent: string) => {
     setCallingId(contactId + 'ai-voice')

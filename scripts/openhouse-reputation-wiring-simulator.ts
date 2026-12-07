@@ -654,8 +654,18 @@ function staticLayer(): void {
     // fails even if the word "tcpa" appears elsewhere in the function.
     check("TCPA-KERNEL-GATE", "the kernel drops the phone number when consent was not given",
       /phone:\s*tcpa_consent\s*&&/.test(insertPayload))
-    check("TCPA-KERNEL-PERSISTS", "the kernel records the consent decision itself",
-      /\btcpa_consent,/.test(insertPayload))
+    // RE-POINTED (wave 159, lane 159E1 — review R2D-01 family, reported by 159A0 + 159T). This pinned `tcpa_consent,` — the staff
+    // box written straight into the attendee's consent column, which IS the defect: every caller of this writer is a staff seat,
+    // so a ticked box is the staff member's ATTESTATION, not the visitor's consent. The RULE now held, stricter: the decision is
+    // still recorded — through the ONE seam (staffConsentAttestation) — and the consent column is written false, never the box.
+    // The defect's shape is the SHORTHAND property `tcpa_consent,` inside the insert object (line start, `{` or `,` before it) —
+    // never the box handed to the seam as an argument, `staffConsentAttestation(tcpa_consent, …)`, which is the fix.
+    const writesBoxAsConsent = (src: string) => /(^|[{,])\s*tcpa_consent\s*,/m.test(src)
+    check("TCPA-KERNEL-PERSISTS", "the kernel records the staff box as an attestation through the one seam, never as the visitor's consent",
+      /staffConsentAttestation\(\s*tcpa_consent\b/.test(insertPayload) && /tcpa_consent:\s*false\b/.test(insertPayload) && !writesBoxAsConsent(insertPayload))
+    // POSITIVE CONTROL: the finder still recognises the shape it was written for, and does not accuse the seam call.
+    check("TCPA-KERNEL-PERSISTS-CONTROL", "the shorthand finder catches the old insert shape and passes the seam call",
+      writesBoxAsConsent("insert({\n  phone: x,\n  tcpa_consent,\n  notes,\n})") && !writesBoxAsConsent("staffConsentAttestation(tcpa_consent, { userId })"))
     check("TCPA-KERNEL-DEFAULT-DENY", "consent defaults to withheld, never to granted",
       /tcpa_consent\s*=\s*false/.test(insertPayload))
 

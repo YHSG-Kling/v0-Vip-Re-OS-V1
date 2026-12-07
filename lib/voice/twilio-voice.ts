@@ -109,11 +109,22 @@ export async function resolveInboundContext(svc: any, toNumber: string): Promise
     brand = await loadBrandPlaybookContext({ brokerageId: n.brokerage_id, agentId: agentsId, teamId })
   } catch { /* brand context unavailable — the call still connects */ }
 
+  // Wave 159 (159E1 follow-up 3 — integrator ruling on lib/voice/warm-transfer.ts): every transfer leg (warm bridge AND blind
+  // <Dial>) rings this number outside the TCPA gate because it is the brokerage's own staff. The settings field held ANY number, so
+  // it is kept only when it is on this call tenant's roster (forwardNumberOnTenantRoster); otherwise there is no transfer and the
+  // assistant takes a message.
+  const configuredForward: string | null = profile?.ai_call_forward_number ?? null
+  let forwardNumber: string | null = null
+  if (configuredForward) {
+    const { forwardNumberOnTenantRoster } = await import("@/lib/voice/warm-transfer")
+    if ((await forwardNumberOnTenantRoster(svc, n.brokerage_id, configuredForward)).ok) forwardNumber = configuredForward
+  }
+
   return {
     brokerageId: n.brokerage_id,
     agentUserId: n.agent_user_id,
     numberRowId: n.id,
-    forwardNumber: profile?.ai_call_forward_number ?? null,
+    forwardNumber,
     authToken: creds.authToken,
     identity: {
       assistantName: profile?.assistant_name ?? null,
@@ -123,7 +134,7 @@ export async function resolveInboundContext(svc: any, toNumber: string): Promise
       agentName,
       prohibitedLanguage: profile?.prohibited_language ?? null,
       elevenlabsVoiceId: profile?.elevenlabs_voice_id ?? null,
-      forwardNumber: profile?.ai_call_forward_number ?? null,
+      forwardNumber,
       answerMode: profile?.ai_answer_mode ?? null,
       businessHours: profile?.business_hours ?? null,
       brand,

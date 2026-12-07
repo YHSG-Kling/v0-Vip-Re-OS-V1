@@ -12,6 +12,8 @@ import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
 // missing-consent query below for why this board uses the hasRecordedOptOut arm
 // rather than the full isEligibleForOutbound union.
 import { hasRecordedOptOut, SUPPRESSION_COLUMNS } from "@/lib/kernel/compliance/outbound-predicates"
+// Which audit rows are staff attestations — the seam's own predicate, never re-spelled (CLAUDE.md §6).
+import { isStaffAttestationRow } from "@/lib/contact-pipeline/staff-consent-attestation"
 
 export const dynamic = "force-dynamic"
 
@@ -180,7 +182,7 @@ export default async function TCPAComplianceDashboard() {
       .order("created_at", { ascending: false })
       .limit(MISSING_CONSENT_FETCH_WINDOW),
     svc.from("contact_consent_events")
-      .select("id, contact_id, consented, consent_source, created_at, contact:contacts(first_name, last_name)")
+      .select("id, contact_id, consented, consent_source, evidence, created_at, contact:contacts(first_name, last_name)")
       .eq("brokerage_id", profile.brokerage_id)
       .order("created_at", { ascending: false })
       .limit(25),
@@ -271,7 +273,7 @@ export default async function TCPAComplianceDashboard() {
         </CardContent></Card>
       </div>
 
-      {/* Actionable: record express consent for phone-reachable contacts.
+      {/* Actionable: record a staff attestation for phone-reachable contacts (wave 159 — never the person's consent).
           The caption below is the denominator the panel itself cannot show — it
           takes only the rendered slice as a prop. Without it, 50 rows out of a
           few thousand read as the whole job. */}
@@ -297,12 +299,14 @@ export default async function TCPAComplianceDashboard() {
             <div className="divide-y">
               {events.map((e: any) => {
                 const c = Array.isArray(e.contact) ? e.contact[0] : e.contact
+                // Wave 159 (159E1, R2D-01): a staff ATTESTATION is shown as one — never as "consented", which it is not.
+                const attestation = isStaffAttestationRow(e)
                 return (
                   <div key={e.id} className="flex items-center justify-between gap-2 px-4 py-2.5 text-sm">
                     <span className="truncate">{c ? [c.first_name, c.last_name].filter(Boolean).join(" ") || "—" : "—"}</span>
                     <div className="flex items-center gap-3 shrink-0">
-                      <Badge className={e.consented ? "bg-emerald-100 text-emerald-800 text-xs" : "bg-red-100 text-red-800 text-xs"}>
-                        {e.consented ? "consented" : "revoked"}
+                      <Badge className={attestation ? "bg-amber-100 text-amber-800 text-xs" : e.consented ? "bg-emerald-100 text-emerald-800 text-xs" : "bg-red-100 text-red-800 text-xs"}>
+                        {attestation ? "staff attestation — not the person's consent" : e.consented ? "consented" : "revoked"}
                       </Badge>
                       <span className="text-xs text-muted-foreground">{e.consent_source}</span>
                       <span className="text-xs text-muted-foreground">{new Date(e.created_at).toLocaleDateString()}</span>
