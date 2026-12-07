@@ -1640,7 +1640,7 @@ export function estimateClosingCosts(input: ClosingCostEstimateInput): ClosingCo
       costs: sellerCosts,
       costsLabel: costBefore.length ? `Estimated seller closing costs BEFORE ${joinWords(costBefore)} — a subtotal, not a net figure` : "Estimated seller closing costs (a range until the settlement statement)",
       payoffs: payoffSum, proceeds,
-      proceedsLabel: !isNet ? `Estimated proceeds BEFORE ${joinWords(before)} — not yet available (a partial figure, not your net)`
+      proceedsLabel: !isNet ? `Estimated proceeds BEFORE ${joinWords(before)} — not yet provided (a partial figure, not your net)`
         : sellerReview.state === NEEDS_AGENT_REVIEW ? "Estimated net to the seller — a range with low-confidence lines; needs agent review before it is relied on"
         : "Estimated net to the seller — a range until the settlement statement",
       isNet, before, review: sellerReview,
