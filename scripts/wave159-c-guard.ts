@@ -45,6 +45,11 @@
  *       analyzeIncomeGap driven on the in-memory database — the forecast and the gap SAY what they left out); the mail campaign
  *       preview shows entered cost and the agent's own recorded response rate (mailReturnPreview, loadOwnMailRecord driven) and the
  *       return only in words; the sweep's three OPEN hits are gone
+ *   FU4b (follow-up 4, merged onto the survivor) what FU4 still lacked against the follow-up's own "done": the scorer's tombstone at
+ *       file:line (derived from the estimator's source); the BASIS beside every sphere dollar ("based on your N closed deals" — from
+ *       the counted rows' own basis signals) and a stored sphere figure not shown once the ledger no longer values it; the lifetime-
+ *       value and forecast reads seated from the SESSION (getAgentIncomeForecast / getAgentLifetimeNpvRanked driven through the seam —
+ *       a caller's agent id is ignored, another agent's and another tenant's rows never come back); a refused ledger read is said in words, never a silent $0
  *
  * RED AT BASE: W159C_ROOT=<base tree> runs the same checks against the pre-wave tree.
  * Writes nothing (no file output at all). BLIND SPOTS: printed at the end.
@@ -679,6 +684,12 @@ BLIND SPOTS (stated, not hidden):
     differently named variable, or a fraction parameter (lib/offers/offer-math.ts commission_rate is documented as a DECIMAL).
     The surfaces (the lifetime panel, the forecast card, income truth, the voice answer, the weekly e-mail, the mail dialog) are
     read from stripped SOURCE, not rendered.
+  · FU4b: the session reads run through the getAgentContext seam, not a cookie session, and on the in-memory database (no RLS).
+    The snapshot's sphere column has no basis beside it: the basis said next to a STORED figure is the ledger's CURRENT one, so a
+    snapshot whose figure has drifted from today's ledger is labelled with today's basis — the figure is withheld only when the
+    ledger values none of the agent's contacts (or could not be read). The weekly e-mail's HTML builder is not exported, so the
+    e-mail is judged from stripped source only. rescanLifetimeNpvForecastAction still takes a body-supplied brokerageId — not this
+    section's door; reported and queued.
 `)
   process.exit(failed === 0 ? 0 : 1)
 }
