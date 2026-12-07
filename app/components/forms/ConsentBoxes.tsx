@@ -289,7 +289,9 @@ export function SiteConsentBanner() {
 
   const ack = useMemo(() => renderSiteWording("website_acknowledgment", { brandName: SITE_BRAND }), [])
   const gpcNote = useMemo(() => renderSiteWording("gpc_signal_honored", { brandName: SITE_BRAND }), [])
-  const retention = useMemo(() => renderSiteWording("tracking_retention_notice", { brandName: SITE_BRAND }), [])
+  // The brand sits mid-sentence here ("How long this website keeps it"), so it is written in lower case. The rendered banner
+  // read "How long This website keeps it" when the screenshot was looked at (G159-14).
+  const retention = useMemo(() => renderSiteWording("tracking_retention_notice", { brandName: SITE_BRAND.toLowerCase() }), [])
   // WAVE 159 RESUME (159E1, G159-14 item 4): who is responsible — the platform runs the site; each form names its own controller.
   const controller = useMemo(() => renderSiteWording("controller_statement_site", { brandName: PLATFORM_CONTROLLER_NAME }), [])
   // WAVE 159 RESUME (159E1, OC-23): the four categories of lane 159L's draft 05 §3.1, in its order and under its names.

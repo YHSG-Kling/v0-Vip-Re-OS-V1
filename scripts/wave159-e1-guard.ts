@@ -908,6 +908,17 @@ async function main() {
       cats.length === 4 && cats.filter((c) => c.switchId).every((c) => ["analytics", "marketing"].includes(c.switchId)) && cats.filter((c) => !c.switchId).length === 2)
     const linking = typeof cc.renderSiteWording === "function" ? cc.renderSiteWording("cookie_category_marketing", { brandName: BRAND }) : null
     check("G14 POSITIVE the visit-linking category says in its own words that it is never permission to call or text", /never permission to call or text you/.test(String(linking?.text)), linking?.text)
+    // Found by LOOKING at the rendered banner (G159-14 item 5): the retention line read "How long This website keeps it".
+    const boxesCode = code("app/components/forms/ConsentBoxes.tsx")
+    const siteBrand = boxesCode.match(/const SITE_BRAND = "([^"]+)"/)?.[1] ?? ""
+    const retArg = boxesCode.match(/renderSiteWording\("tracking_retention_notice", \{ brandName: ([^}]+?) \}\)/)?.[1]?.trim() ?? ""
+    const retBrand = retArg === "SITE_BRAND.toLowerCase()" ? siteBrand.toLowerCase() : retArg === "SITE_BRAND" ? siteBrand : ""
+    const midSentenceCapital = (s: string) => /[a-z,;] This website\b/.test(s)
+    const retShown = typeof cc.renderSiteWording === "function" && retBrand ? String(cc.renderSiteWording("tracking_retention_notice", { brandName: retBrand })?.text ?? "") : ""
+    check("G14 POSITIVE the banner's retention line reads 'How long this website keeps it' — the site's name mid-sentence is in lower case",
+      !!siteBrand && retShown.startsWith("How long this website keeps it") && !midSentenceCapital(retShown), { retArg, retShown })
+    const retUpper = typeof cc.renderSiteWording === "function" && siteBrand ? String(cc.renderSiteWording("tracking_retention_notice", { brandName: siteBrand })?.text ?? "") : ""
+    check("G14 POSITIVE CONTROL the mid-sentence capital finder flags the same line rendered with 'This website'", midSentenceCapital(retUpper), retUpper)
     if (/Functional \(on, can be turned off\)/.test(line)) console.log("  · PARTIAL / counsel: the notice draft says Functional 'can be turned off'; the banner shows it as always on (no switch) — the question is recorded on cookie_category_functional and the 159L clause map.")
     const r0 = await renderHtml(g14Cb, "ConsentBoxes", { door: "web_form", brandName: BRAND, value: cc.EMPTY_CONSENT_VALUE, onChange: () => {} })
     const boxesIn = [...r0.html.matchAll(/<input[^>]*type="checkbox"[^>]*>/g)].map((m) => m[0])
