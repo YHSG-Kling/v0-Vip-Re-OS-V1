@@ -1012,12 +1012,13 @@ export async function redispatchInvitation(
 
   // DISPATCH — attempted now, result READ (supabase-js resolves a refusal; a throw is read the same way).
   let dispatched = false, alreadyRegistered = false, dispatchError: string | null = null
+  let invitedUserId: string | null = null
   try {
     const { data, error } = await service.auth.admin.inviteUserByEmail(email, {
       data: { first_name: row.first_name ?? "", last_name: row.last_name ?? "", user_type: row.user_type, brokerage_id: p.brokerageId, team_id: row.team_id },
       redirectTo,
     })
-    if (data?.user?.id) dispatched = true
+    if (data?.user?.id) { dispatched = true; invitedUserId = String(data.user.id) }
     else if (error?.message?.toLowerCase().includes("already registered")) alreadyRegistered = true
     else if (error) dispatchError = error.message
   } catch (err: unknown) {
@@ -1039,6 +1040,28 @@ export async function redispatchInvitation(
       tenantFacing: `the invitation email to ${email} could not be sent — try again, or check the address`,
     })
     return { ok: false, dispatched: false, status: "failed", error: `The invitation email could not be sent: ${dispatchError}` }
+  }
+
+  // THE SEAT IS WRITTEN BY THIS DOOR, NOT SEEDED FROM THE INVITE'S METADATA (wave 159, lane 159B — owner packet m1373). When the
+  // first dispatch never created the auth user, THIS re-send creates it, and public.handle_new_auth_user seeds the users row. Until
+  // m1373 that seed copied brokerage_id / user_type out of raw_user_meta_data — which the PUBLIC sign-up endpoint lets anyone choose,
+  // so m1373 stops reading it there. inviteTenantMember already writes the row itself on this client right after its invite; the
+  // re-send now does the same, from the invitation row and the caller's session tenant. It fills ONLY a tenantless, non-platform
+  // row (the trigger's seed), so an account that already belongs to a tenant, or a platform staffer, is never moved; 0 rows is that
+  // case and is not a failure. Before m1373 the seed already carries the tenant, so this matches 0 rows and changes nothing.
+  if (invitedUserId) {
+    const { error: seatErr } = await service.from("users")
+      .update({ user_type: row.user_type, role: row.user_type, brokerage_id: p.brokerageId, team_id: row.team_id, updated_at: now })
+      .eq("id", invitedUserId).is("brokerage_id", null).is("platform_role", null).select("id")
+    if (seatErr) {
+      await reportOp(service, {
+        operation: "invitation", brokerageId: p.brokerageId, ok: false,
+        subjectType: "user_invitation", subjectId: row.id, actorUserId: p.actorUserId, source: "ui",
+        evidence: { email, role: row.user_type, door: "resend", dispatched: true, seat_written: false }, error: `seat write refused: ${seatErr.message}`,
+        tenantFacing: `the invitation to ${email} was sent, but the member's account could not be attached to this workspace`,
+      })
+      return { ok: false, dispatched: true, status: null, error: `Sent, but the member's user row was refused: ${seatErr.message}` }
+    }
   }
 
   const expires = new Date(Date.now() + 7 * 86_400_000).toISOString()

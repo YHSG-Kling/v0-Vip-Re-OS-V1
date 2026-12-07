@@ -89,7 +89,11 @@ REVOKE EXECUTE ON FUNCTION public.repoint_user_identity(uuid, uuid) FROM PUBLIC,
 GRANT EXECUTE ON FUNCTION public.repoint_user_identity(uuid, uuid) TO service_role;
 
 -- 5. A sign-up cannot choose its tenant or role. Only app_metadata (settable by the service role alone) may seed them; every
---    invite door writes the users row itself on the service client right after the invite (census in the owner section).
+--    invite door writes the users row itself on the service client (census in the owner section; the invitation re-send,
+--    lib/kernel/users.ts redispatchInvitation, was the one that leaned on this seed and now writes the row too). A seat that no
+--    server door has typed yet (a self-created account: an OTP sign-in or sign-up with an unknown e-mail) is seeded as the
+--    least-privileged type, 'contact', with no tenant — never 'agent' (LR90 2026-12-07T21:44:03Z: users.user_type is NOT NULL
+--    with no default, so the trigger must name one).
 CREATE OR REPLACE FUNCTION public.handle_new_auth_user()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -127,7 +131,7 @@ BEGIN
     NEW.id, NEW.email,
     COALESCE(NULLIF(parsed_first, ''), ''), COALESCE(NULLIF(parsed_last, ''), ''),
     NULLIF(NEW.raw_app_meta_data->>'brokerage_id', '')::uuid,
-    COALESCE(NULLIF(NEW.raw_app_meta_data->>'user_type', ''), 'agent'),
+    COALESCE(NULLIF(NEW.raw_app_meta_data->>'user_type', ''), 'contact'),
     false, NOW(), NOW()
   )
   ON CONFLICT (id) DO UPDATE SET
@@ -156,6 +160,9 @@ COMMIT;
 --     UPDATE public.users SET status = status, team_id = team_id WHERE id = '<test user id>';                           -- 1 row
 --   NEGATIVE, as the same signed-in test user: UPDATE public.users SET user_type = 'admin' WHERE id = '<test user id>'; -- 42501
 --   NEGATIVE: SELECT public.repoint_user_identity('<a>', '<b>') as authenticated                                       -- 42501
+--   NEGATIVE, a public sign-up of a NEW test e-mail sending data {user_type: 'admin', brokerage_id: '<a tenant>'} (Auth API, anon key),
+--     then as service_role: SELECT user_type, brokerage_id FROM public.users WHERE email = '<that e-mail>';            -- contact, NULL
+--   POSITIVE, an admin invite through the product (Users › Invite) of a NEW test e-mail: the same read                  -- the invited type, the tenant
 --
 -- ROLLBACK (exact inverse; restores the LR61 / LR73 / LR79 state):
 --   BEGIN;
