@@ -13,7 +13,10 @@
  *     embeds/aliases; object top-level keys; the .or()/.filter() filter DSL) are correct.
  *   Layer 2 — repo scan: every .from(guarded).select("...") column + every .insert/.upsert
  *     object key + every column named inside a .or()/.filter() filter string must exist in
- *     the snapshot, else fail (with file + offending column).
+ *     the snapshot, else fail (with file + offending column). The ONE exception is a
+ *     REGISTERED PENDING USE of a column a NOT APPLIED owner SQL packet creates, judged by
+ *     scripts/packet-register.ts — the same module scripts/wave159-b-guard.ts runs, so the
+ *     two guards cannot disagree (see the block after the corpus scan in testScan).
  *
  * Every check publishes what it could NOT resolve (unresolved embeds, unreadable filter
  * strings, unattributable call sites) alongside what it checked — a coverage number that
@@ -30,6 +33,7 @@ import { SCHEMA_SNAPSHOT } from "./schema-snapshot"
 import { SCHEMA_FK_COLUMN_AMBIGUOUS, SCHEMA_FK_MAP, SCHEMA_FK_PAIR_CARDINALITY, fkColumnCandidates, fkPairCount } from "./schema-fk-map"
 import { resolveTableManager } from "../lib/kernel/manager-registry"
 import { blankComments } from "./strip-comments"
+import { HEADER, MIG_DIR, acceptedPendingUses, isAcceptedPendingUse, judgeAccepted, pendingUsesIn, type RegisterIO, type RegisterRow } from "./packet-register"
 
 const BASELINE_PATH = join(process.cwd(), "scripts/schema-drift-baseline.json")
 const UNGUARDED_BASELINE_PATH = join(process.cwd(), "scripts/schema-drift-unguarded-baseline.json")
@@ -1843,6 +1847,50 @@ function testScan() {
     all.push(...scanFile(f.replace(root + "/", ""), src, stats))
   }
 
+  // ── REGISTERED PENDING USES — the ONE rule scripts/wave159-b-guard.ts also runs (scripts/packet-register.ts) ─────────────
+  // A column that a NOT APPLIED owner SQL packet creates is absent from the snapshot, so every use of it reads as drift here.
+  // It is KNOWN — and only then — when
+  //   (a) a not-applied packet file (newer than the readback document's LAST APPLIED LIVE MIGRATION, no owner stamp) creates
+  //       exactly that table.column;
+  //   (b) that file · exported function · read-or-write has exactly one `Code waiting on this packet:` row in the creating
+  //       packet's own section of docs/operations/WAVE159-OWNER-SQL-PACKETS.md;
+  //   (c) the row's proof exists — a package.json guard whose comment-stripped source holds the assertion that DRIVES the
+  //       absent-column answer (42703 for a read, PGRST204 for a write) through that function and shows it is relayed, so the
+  //       absent column cannot silently break a working path (CLAUDE.md §3) — and the packet file still says NOT APPLIED.
+  // Anything else stays drift: an unregistered use, a use whose packet was deleted, renamed or stamped applied, and a column no
+  // packet creates. No allow-list and no baseline entry: the register is the owner's document, and the direct-column baseline
+  // below stays "0 legacy". A registered use never reaches a baseline file either (the writes below read `live`, not `all`).
+  const pending = acceptedPendingUses(root, [...new Set(all.map((v) => v.file))])
+  const known = (v: Violation) => isAcceptedPendingUse(pending.accepted, v)
+  const registeredSites = [...new Set(all.filter(known).map((v) => `${v.file}::${v.table}.${v.column}`))].sort()
+  const live = all.filter((v) => !known(v))
+  console.log(`  · registered pending uses: ${all.length - live.length} reference(s) at ${registeredSites.length} (file, column) site(s) accepted by scripts/packet-register.ts;` +
+    ` ${pending.refused.length} packet-only use(s) refused, which stay drift`)
+  for (const s of registeredSites) console.log(`      ⧗ ${s}   [waits on ${pending.accepted.get(s)}]`)
+  for (const r of pending.refused) console.log(`      ✗ ${r}`)
+  {
+    // POSITIVE CONTROLS — the acceptance rule run through the very functions above, on a specimen (no copy of the rule here).
+    const P = "m9999-widgets-have-an-owner-seat.sql"
+    const src = `export async function listMine(db: any) {\n  const { data, error } = await db.from("widgets").select("id, owner_seat_id, ghost_col")\n  return { data, error }\n}\n`
+    const found = pendingUsesIn("lib/spec.ts", src, [{ table: "widgets", column: "owner_seat_id" }], new Set(), new Map([["widgets.owner_seat_id", P]])).uses
+    const row: RegisterRow = { packet: P, file: "lib/spec.ts", fn: "listMine", access: "read", schema: "widgets.owner_seat_id", key: "test:spec", assertion: "CANARY 8 DENIED" }
+    const io = (files: Record<string, string>): RegisterIO => ({ scripts: { "test:spec": "tsx scripts/spec-guard.ts" },
+      read: (rel) => rel === "scripts/spec-guard.ts" ? `check("CANARY 8 DENIED", ok)` : files[rel] ?? null, snap: new Map([["widgets", new Set(["id"])]]) })
+    const notApplied = `${HEADER}\nalter table public.widgets add column owner_seat_id uuid;`
+    const at = (column: string) => ({ file: "lib/spec.ts", table: "widgets", column })
+    const ok = judgeAccepted(found, [row], io({ [`${MIG_DIR}/${P}`]: notApplied }))
+    const unregistered = judgeAccepted(found, [], io({ [`${MIG_DIR}/${P}`]: notApplied }))
+    const deleted = judgeAccepted(found, [row], io({}))
+    const renamed = judgeAccepted(found, [row], io({ [`${MIG_DIR}/m9999-widgets-have-a-seat.sql`]: notApplied }))
+    const stamped = judgeAccepted(found, [row], io({ [`${MIG_DIR}/${P}`]: "-- OWNER APPROVED AND APPLIED 2026-12-08 — owner — sheet — Wave 159\n" + notApplied }))
+    check("POSITIVE CONTROL (registered pending use): the finder sees the specimen's packet-only column, and its registered use is known",
+      found.length === 1 && isAcceptedPendingUse(ok.accepted, at("owner_seat_id")), ok.refused.join(" | "))
+    check("POSITIVE CONTROL: an UNREGISTERED use of a packet-only column is still drift", !isAcceptedPendingUse(unregistered.accepted, at("owner_seat_id")))
+    check("POSITIVE CONTROL: a registered use whose packet file is deleted, renamed or stamped applied is STALE and is drift again",
+      !isAcceptedPendingUse(deleted.accepted, at("owner_seat_id")) && !isAcceptedPendingUse(renamed.accepted, at("owner_seat_id")) && !isAcceptedPendingUse(stamped.accepted, at("owner_seat_id")))
+    check("POSITIVE CONTROL: a column no packet creates is still drift, even in the same select as a registered one", !isAcceptedPendingUse(ok.accepted, at("ghost_col")))
+  }
+
   // COVERAGE, stated out loud. A guard that reports only failures hides its own blind
   // spots; the embed check's blind spot is every embed whose target it could not name.
   console.log(`  · ${stats.directColumns} direct column refs + ${stats.embedColumns} embedded column refs checked`)
@@ -1916,7 +1964,7 @@ function testScan() {
   }
 
   if (process.env.GUARD_WRITE_BASELINE === "1") {
-    const legacyDirect = all.filter((v) => v.op !== "select(embed)" && !DSL_OPS.has(v.op))
+    const legacyDirect = live.filter((v) => v.op !== "select(embed)" && !DSL_OPS.has(v.op))
     writeFileSync(BASELINE_PATH, JSON.stringify(legacyDirect.map(vkey).sort(), null, 2) + "\n")
     console.log(`  ⚙  wrote baseline: ${legacyDirect.length} known direct-column violations → scripts/schema-drift-baseline.json`)
   }
@@ -1924,9 +1972,9 @@ function testScan() {
   // get their OWN ratchet: the direct-column baseline is held at zero-zero on purpose,
   // and folding a new check's pre-existing findings into it would erase that standard.
   // New check, own burn-down, same rule — nothing new may be added.
-  const embedAll = all.filter((v) => v.op === "select(embed)")
-  const dslAll = all.filter((v) => DSL_OPS.has(v.op))
-  const directAll = all.filter((v) => v.op !== "select(embed)" && !DSL_OPS.has(v.op))
+  const embedAll = live.filter((v) => v.op === "select(embed)")
+  const dslAll = live.filter((v) => DSL_OPS.has(v.op))
+  const directAll = live.filter((v) => v.op !== "select(embed)" && !DSL_OPS.has(v.op))
 
   if (process.env.GUARD_WRITE_BASELINE === "1") {
     writeFileSync(EMBED_BASELINE_PATH, JSON.stringify(embedAll.map(vkey).sort(), null, 2) + "\n")

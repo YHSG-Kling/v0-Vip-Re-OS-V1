@@ -27,16 +27,25 @@
  *       - R-3 names every held WAVE156 §R.6 broker policy that still gives `tc` tenant-wide reach (OC-5).
  *       - Per acceptance row, a MET / NOT MET verdict.
  *       - Every LIVE READ is labelled with its UTC timestamp.
+ *       - Every reach packet's section carries a `Session-client writers of these columns:` census naming each session-client
+ *         writer §F finds.
+ *   §F  The reach packets' privileged columns are ONE list: read only from each packet's own `privileged constant text[]` and
+ *       self-service `GRANT UPDATE (...)`. Each list is enforced by a trigger the same packet attaches; privileged and
+ *       self-service are disjoint and together are the table's columns; a stop/consent list is re-derived from the snapshot.
+ *       The census finds every write of a listed column in product code and classes its client (service, session, unresolved);
+ *       a session-client write of a privileged column must be named in the packet's census table.
+ *   §G  The shared register: scripts/schema-drift-guard.ts asks the same module (acceptedPendingUses) whether a packet-only
+ *       column is a registered pending use, and every use §B accepts is also accepted there.
+ * The parsers, the register reader and the packet-only schema live in scripts/packet-register.ts — one module, imported by this
+ * guard and by scripts/schema-drift-guard.ts, so the two cannot disagree.
  *
  * Every absence check has a POSITIVE CONTROL: the same predicate is shown to catch a specimen of the defect.
  * RED AT BASE: W159B_ROOT=<base tree> runs the same checks against the pre-wave tree. No packets, no boundary and no documents
  * exist there, so it goes red.
  * BLIND SPOTS: printed at the end.
  */
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
-import ts from "typescript"
-import { blankComments, blankStrings, stringLiterals, stripComments } from "./strip-comments"
 
 const ROOT = process.env.W159B_ROOT || process.cwd()
 let passed = 0, failed = 0
@@ -47,313 +56,16 @@ function check(name: string, ok: boolean, detail?: unknown) {
 const section = (s: string) => console.log(`\n═══ ${s} ═══`)
 const raw = (f: string) => { const p = join(ROOT, f); return existsSync(p) ? readFileSync(p, "utf8") : "" }
 
-const MIG_DIR = "supabase/migrations"
-const HEADER = "-- OWNER SQL PACKET — NOT APPLIED — Wave 159"
-const APPROVAL = /^-- OWNER APPROVED AND APPLIED \S/
-const READBACK = "docs/operations/WAVE159-LIVE-SECURITY-READBACK.md"
-const PACKETS_DOC = "docs/operations/WAVE159-OWNER-SQL-PACKETS.md"
-
-/** SQL is read without its full-line `--` comments (the same rule scripts/wave157-f-guard.ts applies to m1120). The packets put
- *  no trailing `--` after code, so a line comment can only be a whole line. */
-const executable = (sql: string) => sql.split("\n").filter((l) => !/^\s*--/.test(l)).join("\n")
-const firstLine = (sql: string) => sql.split("\n", 1)[0] ?? ""
-
-/** THE RULE of §A, as one predicate: staged SQL is admitted only as a packet or under the owner's stamp. */
-const stagedSqlAdmitted = (sql: string) => firstLine(sql) === HEADER || APPROVAL.test(firstLine(sql))
-
-function migrations(): Array<{ file: string; n: number; sql: string }> {
-  const dir = join(ROOT, MIG_DIR)
-  if (!existsSync(dir)) return []
-  return readdirSync(dir)
-    .map((file) => ({ file, m: /^m(\d+)-.*\.sql$/.exec(file) }))
-    .filter((x) => x.m)
-    .map((x) => ({ file: x.file, n: Number(x.m![1]), sql: readFileSync(join(dir, x.file), "utf8") }))
-}
-
-/** The identifiers a packet CREATES, read from its executable SQL. */
-function createdBy(sql: string) {
-  const code = executable(sql)
-  const columns: Array<{ table: string; column: string }> = []
-  for (const m of code.matchAll(/ALTER\s+TABLE\s+(?:ONLY\s+)?(?:public\.)?(\w+)\s+ADD\s+COLUMN\s+(?:IF\s+NOT\s+EXISTS\s+)?(\w+)/gi)) columns.push({ table: m[1], column: m[2] })
-  const tables = [...code.matchAll(/CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:public\.)?(\w+)/gi)].map((m) => m[1])
-  const functions = [...code.matchAll(/CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+(?:public\.)?(\w+)/gi)].map((m) => m[1])
-  const triggers = [...code.matchAll(/CREATE\s+TRIGGER\s+(\w+)/gi)].map((m) => m[1])
-  return { columns, tables, functions, triggers }
-}
-
-/** scripts/schema-snapshot.ts → table → columns (the generated cache; never hand-edited). */
-function snapshot(): Map<string, Set<string>> {
-  const out = new Map<string, Set<string>>()
-  for (const m of raw("scripts/schema-snapshot.ts").matchAll(/^\s*"?(\w+)"?:\s*\[([^\]]*)\]/gm)) {
-    out.set(m[1], new Set([...m[2].matchAll(/"(\w+)"/g)].map((c) => c[1])))
-  }
-  return out
-}
-
-const CODE_DIRS = ["app", "lib", "components", "hooks", "supabase/functions"]
-const CODE_EXT = /\.(ts|tsx|js|jsx|mjs|cjs)$/
-function walk(rel: string, out: string[]) {
-  const abs = join(ROOT, rel)
-  if (!existsSync(abs)) return
-  for (const name of readdirSync(abs)) {
-    if (name === "node_modules" || name.startsWith(".")) continue
-    const r = join(rel, name)
-    const st = statSync(join(ROOT, r))
-    if (st.isDirectory()) walk(r, out)
-    else if (CODE_EXT.test(name)) out.push(r)
-  }
-}
-
-/** A table, function or trigger that a packet creates is a schema-global NAME the generated cache does not hold anywhere, so a
- *  bare mention in code (comments stripped, strings kept) is a use. */
-const namesInCode = (src: string, ident: string) => src.includes(ident) && new RegExp(`\\b${ident}\\b`).test(stripComments(src))
-
-/** A COLUMN is not schema-global. `brokerage_id` is live on hundreds of tables, and a packet adding it to ONE table makes only
- *  (that table, brokerage_id) packet-only. So a column is judged by a use AGAINST ITS TABLE:
- *    · a supabase-js chain that starts at `.from("<table>")` and names the column anywhere in its calls (select / eq / insert /
- *      update / order …), nested chains on other tables excluded;
- *    · an embed `<table>(… column …)` inside a select string of any chain;
- *    · a SQL string that names the table after FROM / JOIN / UPDATE / INTO / TABLE and also names the column.
- *  Where the table cannot be resolved (a `.from(<expression>)`, a payload built outside the chain, a column list held in a
- *  constant), the mention is COUNTED as unresolved and printed under the blind spots. It is not guessed either way.
- *  Source is read through scripts/strip-comments.ts: blankComments keeps offsets (so a line number is the file's own line),
- *  blankStrings hides string contents from the structural scan, so a quoted paren or `.from(` cannot derail it. */
-type PacketColumn = { table: string; column: string }
-type ColumnUse = { table: string; column: string; line: number; at: number; write: boolean; how: "chain" | "embed" | "sql" }
-const NON_TABLE_RECEIVERS = /(?:^|[^\w$.])(?:Array|Buffer|Object|Set|Map|Promise|Uint8Array|Int\d+Array|Uint\d+Array|Float\d+Array|Date|String)\s*$/
-
-function balancedEnd(masked: string, open: number, o: string, c: string): number {
-  let depth = 0
-  for (let i = open; i < masked.length; i++) {
-    if (masked[i] === o) depth++
-    else if (masked[i] === c) { depth--; if (depth === 0) return i + 1 }
-  }
-  return masked.length
-}
-
-/** Every `.from(...)` chain in a file: where it starts and ends, and its table when the first argument is a string literal. */
-function chainsOf(code: string, masked: string): Chain[] {
-  const out: Chain[] = []
-  for (const m of masked.matchAll(/\.from\s*\(/g)) {
-    const start = m.index!
-    if (NON_TABLE_RECEIVERS.test(masked.slice(Math.max(0, start - 40), start))) continue
-    const open = start + m[0].length - 1
-    let end = balancedEnd(masked, open, "(", ")")
-    const arg = /^\(\s*(["'`])([\w.]+)\1\s*[,)]/.exec(code.slice(open, end))
-    const table = arg ? arg[2].replace(/^public\./, "") : null
-    for (;;) {
-      const step = /^\s*[!?]?\s*\.\s*[A-Za-z_$][\w$]*/.exec(masked.slice(end))
-      if (!step) break
-      end += step[0].length
-      const gen = /^\s*</.exec(masked.slice(end))
-      if (gen) {
-        const gEnd = balancedEnd(masked, end + gen[0].length - 1, "<", ">")
-        if (/^\s*\(/.test(masked.slice(gEnd))) end = gEnd
-      }
-      const call = /^\s*\(/.exec(masked.slice(end))
-      if (call) end = balancedEnd(masked, end + call[0].length - 1, "(", ")")
-    }
-    out.push({ start, end, table })
-  }
-  return out
-}
-
-const lineAt = (code: string, i: number) => code.slice(0, i).split("\n").length
-const word = (w: string) => new RegExp(`\\b${w}\\b`)
-type Chain = { start: number; end: number; table: string | null }
-/** A chain's own text, with every chain nested inside it blanked (offsets kept). */
-function ownText(s: string, ch: Chain, chains: Chain[]): string {
-  let text = s.slice(ch.start, ch.end)
-  for (const inner of chains) if (inner !== ch && inner.start > ch.start && inner.end <= ch.end) {
-    text = text.slice(0, inner.start - ch.start) + " ".repeat(inner.end - inner.start) + text.slice(inner.end - ch.start)
-  }
-  return text
-}
-/** A statement is a WRITE when its own chain calls insert / update / upsert / delete (read on string-blanked source, so a quoted
- *  ".update(" is not a verb), or when its SQL string inserts, updates or deletes. Everything else is a READ. */
-const chainWrites = (maskedOwn: string) => /\.\s*(?:insert|update|upsert|delete)\s*[<(]/.test(maskedOwn)
-const sqlWrites = (s: string) => /\b(?:insert\s+into|delete\s+from)\b|\bupdate\s+(?:public\.)?\w+\s+set\b/i.test(s)
-
-/** THE RULE of §B for columns, as one function: every use of a packet-only (table, column) in this source, plus the mentions
- *  whose table could not be resolved. */
-function packetColumnUses(src: string, cols: PacketColumn[]): { uses: ColumnUse[]; unresolved: number } {
-  const relevant = cols.filter((c) => src.includes(c.column) && src.includes(c.table))
-  if (relevant.length === 0) return { uses: [], unresolved: 0 }
-  const code = blankComments(src)
-  const masked = blankStrings(src)
-  const chains = chainsOf(code, masked)
-  const lits = stringLiterals(src)
-  const uses: ColumnUse[] = []
-  let unresolved = 0
-  for (const { table, column } of relevant) {
-    const w = word(column)
-    const covered: Array<[number, number]> = []
-    for (const ch of chains) {
-      covered.push([ch.start, ch.end])
-      if (ch.table !== table) continue
-      const hit = w.exec(ownText(code, ch, chains))
-      if (hit) uses.push({ table, column, line: lineAt(code, ch.start + hit.index), at: ch.start + hit.index, write: chainWrites(ownText(masked, ch, chains)), how: "chain" })
-    }
-    const embedSrc = `\\b${table}(?:!\\w+)?\\s*\\(([^()]*)\\)`
-    const embedIn = (s: string) => [...s.matchAll(new RegExp(embedSrc, "g"))].some((e) => w.test(e[1]))
-    const sql = new RegExp(`\\b(?:from|join|update|into|table)\\s+(?:public\\.)?${table}\\b`, "i")
-    const sqlIn = (s: string) => sql.test(s) && w.test(s)
-    for (const l of lits) {
-      if (embedIn(l.text)) uses.push({ table, column, line: lineAt(code, l.start), at: l.start, write: false, how: "embed" })
-      if (sqlIn(l.text)) uses.push({ table, column, line: lineAt(code, l.start), at: l.start, write: sqlWrites(l.text), how: "sql" })
-    }
-    for (const m of code.matchAll(new RegExp(`\\b${column}\\b`, "g"))) {
-      const i = m.index!
-      if (covered.some(([s, e]) => i >= s && i < e)) continue
-      if (lits.some((l) => i >= l.start && i < l.end && (embedIn(l.text) || sqlIn(l.text)))) continue
-      unresolved++
-    }
-  }
-  return { uses, unresolved }
-}
-
-/** The generated cache already holds, FOR THAT TABLE, schema a not-applied packet creates: a hand edit, or a packet restating
- *  live schema. Either way code could name it early. A same-named column on ANOTHER table is not that. */
-const cacheAlreadyHolds = (snap: Map<string, Set<string>>, cols: PacketColumn[], tables: string[]) => [
-  ...cols.filter((c) => snap.get(c.table)?.has(c.column)).map((c) => `${c.table}.${c.column}`),
-  ...tables.filter((t) => snap.has(t)),
-]
-
-/** Every mention of a packet table / function / trigger NAME in comment-blanked code, with its offset and its statement's verb. */
-function packetNameUses(src: string, names: Set<string>): Array<{ schema: string; line: number; at: number; write: boolean }> {
-  const present = [...names].filter((n) => namesInCode(src, n))
-  if (present.length === 0) return []
-  const code = blankComments(src)
-  const masked = blankStrings(src)
-  const chains = chainsOf(code, masked)
-  const out: Array<{ schema: string; line: number; at: number; write: boolean }> = []
-  for (const n of present) for (const m of code.matchAll(new RegExp(`\\b${n}\\b`, "g"))) {
-    const at = m.index!
-    const inner = chains.filter((c) => at >= c.start && at < c.end).sort((a, b) => (a.end - a.start) - (b.end - b.start))[0]
-    out.push({ schema: n, line: lineAt(code, at), at, write: !!inner && chainWrites(ownText(masked, inner, chains)) })
-  }
-  return out
-}
-
-/* ══ THE REGISTER (integrator ruling, 2026-12-07) ══════════════════════════════════════════════════════════════════════════
- * The harm §B exists to stop is a query that names an absent column and has its refusal SWALLOWED (CLAUDE.md §3: a read that
- * fails a whole list, a write PostgREST refuses entirely). An isolated statement whose refusal is read and relayed in words works
- * before AND after the packet, which is what the owner needs. So a use of packet-only schema is allowed ONLY as a REGISTERED
- * PENDING USE: one row of a table under the fixed heading `Code waiting on this packet:` inside the creating packet's own
- * `## Packet` section of docs/operations/WAVE159-OWNER-SQL-PACKETS.md, naming file · exported function · read or write ·
- * packet-only schema · guard key · assertion id. The assertion is the one that DRIVES the absent-column answer (42703 for a read,
- * PGRST204 for a write) through that function and shows the refusal is relayed. The guard holds NO list of names: the register
- * is the document the owner reads. Four rules, each with a positive control:
- *   (1) every use in code matches exactly one row (an unregistered read or write fails);
- *   (2) every row matches a live use, and its schema is still absent from scripts/schema-snapshot.ts (else the row is STALE);
- *   (3) the row's guard key is a package.json script, and its assertion id is in that guard's comment-STRIPPED source;
- *   (4) the packet file the row sits under exists and its first line still says NOT APPLIED. */
-const REGISTER_HEADING = "Code waiting on this packet:"
-const REGISTER_COLUMNS = { file: "file", fn: "exported function", access: "read or write", schema: "packet-only schema", key: "guard key", assertion: "assertion id" } as const
-type RegisterField = keyof typeof REGISTER_COLUMNS
-type PendingUse = { packet: string; file: string; line: number; fn: string; exported: boolean; access: "read" | "write"; schema: string }
-type RegisterRow = { packet: string | null; file: string; fn: string; access: string; schema: string; key: string; assertion: string }
-
-/** The staged file a `## Packet` section is about: its own `File:` line. */
-const packetFileOf = (block: string) => /^\**File:\**[^`\n]*`supabase\/migrations\/(m\d+-[\w.-]+\.sql)`/m.exec(block)?.[1] ?? null
-
-/** The register rows of one `## Packet` section: the markdown table that follows the fixed heading, columns found by name. */
-function registerOf(block: string): { rows: RegisterRow[]; malformed: string[] } {
-  const packet = packetFileOf(block)
-  const lines = block.split("\n")
-  const rows: RegisterRow[] = []
-  const malformed: string[] = []
-  const cells = (l: string) => l.replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.replace(/`/g, "").trim())
-  for (let h = 0; h < lines.length; h++) {
-    if (lines[h].replace(/[*#_]/g, "").trim() !== REGISTER_HEADING) continue
-    let i = h + 1
-    while (i < lines.length && lines[i].trim() === "") i++
-    const table: string[] = []
-    while (i < lines.length && lines[i].trim().startsWith("|")) table.push(lines[i++].trim())
-    if (table.length < 3 || !/^\|[\s|:-]+\|$/.test(table[1])) { malformed.push(`${packet ?? "(section with no File line)"}: "${REGISTER_HEADING}" is not followed by a table with at least one row`); continue }
-    const head = cells(table[0]).map((c) => c.toLowerCase())
-    const idx = Object.fromEntries(Object.entries(REGISTER_COLUMNS).map(([k, name]) => [k, head.indexOf(name)])) as Record<RegisterField, number>
-    const absent = (Object.keys(REGISTER_COLUMNS) as RegisterField[]).filter((k) => idx[k] < 0).map((k) => REGISTER_COLUMNS[k])
-    if (absent.length) { malformed.push(`${packet}: the register table has no column ${absent.join(", ")}`); continue }
-    for (const l of table.slice(2)) {
-      const c = cells(l)
-      const row: RegisterRow = { packet, file: c[idx.file] ?? "", fn: c[idx.fn] ?? "", access: (c[idx.access] ?? "").toLowerCase(), schema: c[idx.schema] ?? "", key: c[idx.key] ?? "", assertion: c[idx.assertion] ?? "" }
-      if (row.access !== "read" && row.access !== "write") malformed.push(`${packet}: "${l.slice(0, 80)}" — read or write must be "read" or "write"`)
-      rows.push(row)
-    }
-  }
-  return { rows, malformed }
-}
-
-/** The top-level declaration that encloses an offset: its name, and whether it is exported (TypeScript's own parser). */
-function topLevelOf(file: string, src: string): (at: number) => { fn: string; exported: boolean } {
-  const kind = /\.(tsx|jsx)$/.test(file) ? ts.ScriptKind.TSX : /\.(js|mjs|cjs)$/.test(file) ? ts.ScriptKind.JS : ts.ScriptKind.TS
-  const sf = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true, kind)
-  return (at) => {
-    const st = sf.statements.find((s) => at >= s.getStart(sf) && at < s.end)
-    if (!st) return { fn: "(top level)", exported: false }
-    const exported = ts.isExportAssignment(st) || (ts.canHaveModifiers(st) && (ts.getModifiers(st) ?? []).some((m) => m.kind === ts.SyntaxKind.ExportKeyword))
-    if (ts.isExportAssignment(st)) return { fn: "default", exported }
-    if (ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st)) return { fn: st.name?.text ?? "default", exported }
-    if (ts.isVariableStatement(st)) { const d = st.declarationList.declarations[0]; return { fn: ts.isIdentifier(d.name) ? d.name.text : "(destructured)", exported } }
-    return { fn: "(top level)", exported: false }
-  }
-}
-
-/** THE FINDER of §B, as one function: every use of packet-only schema in one source file, each attributed to its packet, its
- *  enclosing exported function and its verb, plus the count of column mentions whose table could not be resolved. */
-function pendingUsesIn(file: string, src: string, cols: PacketColumn[], names: Set<string>, createdIn: Map<string, string>): { uses: PendingUse[]; unresolved: number } {
-  const { uses: colUses, unresolved } = packetColumnUses(src, cols)
-  const found = [...colUses.map((u) => ({ schema: `${u.table}.${u.column}`, line: u.line, at: u.at, write: u.write })), ...packetNameUses(src, names)]
-  if (found.length === 0) return { uses: [], unresolved }
-  const enclosing = topLevelOf(file, src)
-  return {
-    uses: found.map((u) => ({ packet: createdIn.get(u.schema) ?? "(unknown packet)", file, line: u.line, ...enclosing(u.at), access: u.write ? "write" as const : "read" as const, schema: u.schema })),
-    unresolved,
-  }
-}
-
-type RegisterIO = { scripts: Record<string, string>; read: (rel: string) => string | null; snap: Map<string, Set<string>> }
-const useKey = (u: { packet: string | null; file: string; fn: string; access: string; schema: string }) => `${u.file} · ${u.fn} · ${u.access} · ${u.schema} (packet ${u.packet ?? "?"})`
-const sameUse = (r: RegisterRow, u: PendingUse) => r.packet === u.packet && r.file === u.file && r.fn === u.fn && r.access === u.access && r.schema === u.schema
-
-/** THE RULES of the register, as one function: rules (1)–(4) over the uses found in code and the rows in the document. */
-function judgeRegister(uses: PendingUse[], rows: RegisterRow[], io: RegisterIO) {
-  const unregistered: string[] = []
-  const stale: string[] = []
-  const badProof: string[] = []
-  const badPacket: string[] = []
-  const distinct = new Map<string, PendingUse & { lines: number[] }>()
-  for (const u of uses) { const k = useKey(u); const d = distinct.get(k); if (d) d.lines.push(u.line); else distinct.set(k, { ...u, lines: [u.line] }) }
-  for (const [k, u] of distinct) {
-    const where = `${u.file}:${u.lines.join(",")}`
-    const n = rows.filter((r) => sameUse(r, u)).length
-    if (!u.exported) unregistered.push(`${where} — ${k}: not inside an exported function, so no row can name it`)
-    else if (n === 0) unregistered.push(`${where} — ${k}: no register row`)
-    else if (n > 1) unregistered.push(`${where} — ${k}: ${n} register rows (must be exactly one)`)
-  }
-  for (const r of rows) {
-    const k = useKey(r)
-    const dot = r.schema.indexOf(".")
-    const inCache = dot > 0 ? io.snap.get(r.schema.slice(0, dot))?.has(r.schema.slice(dot + 1)) === true : io.snap.has(r.schema)
-    if (inCache) stale.push(`${k}: STALE — ${r.schema} is now in scripts/schema-snapshot.ts (packet applied, cache regenerated); remove the row`)
-    else if (![...distinct.values()].some((u) => u.exported && sameUse(r, u))) stale.push(`${k}: STALE — no such use in the code any more`)
-    const cmd = io.scripts[r.key]
-    const guardFile = cmd ? /(?:^|\s)(scripts\/[\w./-]+\.(?:ts|mts|cts|js|mjs|cjs))(?=\s|$)/.exec(cmd)?.[1] : undefined
-    const guardSrc = guardFile ? io.read(guardFile) : null
-    if (!cmd) badProof.push(`${k}: guard key "${r.key}" is not a script in package.json`)
-    else if (!guardFile || guardSrc === null) badProof.push(`${k}: "${r.key}" runs no guard file that exists (${cmd})`)
-    else if (!r.assertion || !stripComments(guardSrc).includes(r.assertion)) badProof.push(`${k}: assertion id "${r.assertion}" is not in ${guardFile} once comments are stripped`)
-    const sql = r.packet ? io.read(`${MIG_DIR}/${r.packet}`) : null
-    if (sql === null) badPacket.push(`${k}: the packet file it sits under (${r.packet ?? "no File line"}) does not exist`)
-    else if (firstLine(sql) !== HEADER) badPacket.push(`${k}: ${r.packet}'s first line no longer says NOT APPLIED — "${firstLine(sql).slice(0, 80)}"`)
-  }
-  return { distinct: [...distinct.values()], unregistered, stale, badProof, badPacket }
-}
+import {
+  APPROVAL, CODE_DIRS, HEADER, MIG_DIR, PACKETS_DOC, READBACK, REGISTER_HEADING, cacheAlreadyHolds, createdBy, executable, firstLine,
+  judgeAccepted, judgeRegister, migrations, packetColumnUses, packetOnlySchema, packetRegister, pendingUsesIn, privilegedListsOf,
+  privilegedWritesIn, registerIO, registerOf, sameUse, stagedSqlAdmitted, useKey, walk,
+  type PacketColumn, type PendingUse, type PrivilegedList, type RegisterIO, type RegisterRow,
+} from "./packet-register"
 
 function main() {
   console.log(`wave159-b-guard — root ${ROOT}`)
-  const all = migrations()
+  const all = migrations(ROOT)
   const readback = raw(READBACK)
   const packetsDoc = raw(PACKETS_DOC)
 
@@ -382,32 +94,13 @@ function main() {
 
   // ══ §B ═══════════════════════════════════════════════════════════════════
   section("§B CODE NAMES SCHEMA THAT EXISTS ONLY IN A PACKET ONLY AS A REGISTERED PENDING USE")
-  const snap = snapshot()
+  // ONE derivation (scripts/packet-register.ts packetOnlySchema), shared with scripts/schema-drift-guard.ts.
+  const ps = packetOnlySchema(ROOT)
+  const { snap, createdColumns, createdTables, packetCols, packetNames, createdIn } = ps
   check("POSITIVE CONTROL: the schema snapshot parses (platform_suppression_list is known with source_brokerage_id)",
     snap.get("platform_suppression_list")?.has("source_brokerage_id") === true, snap.size)
-  const applied = all.filter((m) => Number.isFinite(boundary) && m.n <= boundary).map((m) => executable(m.sql)).join("\n")
-  // Not-yet-live schema is whatever ANY staged file creates without the owner's stamp, header or no header. A packet that
-  // lost its header is still not applied, so its schema still must not be named by code. (Measured: deriving from
-  // header-carrying files only made a header-stripped m1347 hide a planted .select("origin_brokerage_id"). That was a blind
-  // finder, caught by the mutant run.)
-  const notLive = staged.filter((m) => !APPROVAL.test(firstLine(m.sql)))
-  // Packet-only schema is TABLE-QUALIFIED. A column is packet-only on ITS table: (video_templates, brokerage_id) is, while
-  // brokerage_id on every other table is live. (Measured 2026-12-07 on 1ee9eeb3a: the name-only finder read lane A4's
-  // video_templates.brokerage_id as the bare name `brokerage_id` and accused thousands of action files and the generated cache.
-  // A count that jumps from 0 to thousands is the finding: the check had gone blind to WHICH TABLE.)
-  const createdColumns: PacketColumn[] = []
-  const createdTables: string[] = []
-  const packetCols: PacketColumn[] = []
-  const packetNames = new Set<string>()
-  const createdIn = new Map<string, string>()
-  for (const p of notLive) {
-    const c = createdBy(p.sql)
-    createdColumns.push(...c.columns)
-    createdTables.push(...c.tables)
-    for (const col of c.columns) if (!snap.get(col.table)?.has(col.column) && !c.tables.includes(col.table)) { packetCols.push(col); createdIn.set(`${col.table}.${col.column}`, p.file) }
-    for (const t of c.tables) if (!snap.has(t)) { packetNames.add(t); createdIn.set(t, p.file) }
-    for (const f of [...c.functions, ...c.triggers]) if (!new RegExp(`\\b${f}\\b`).test(applied)) { packetNames.add(f); createdIn.set(f, p.file) }
-  }
+  check("the shared reader and this guard agree on the applied boundary and the staged set (one derivation, not two)",
+    ps.boundary === boundary && ps.staged.length === staged.length, { shared: ps.boundary, here: boundary })
   console.log(`  · packet-only schema: ${packetCols.length} (table, column) pair(s): ${packetCols.map((c) => `${c.table}.${c.column}`).join(", ") || "(none)"}; ` +
     `${packetNames.size} table/function/trigger name(s): ${[...packetNames].join(", ") || "(none)"}`)
   check("the packets create schema the live cache does not hold (the denominator is not zero)", packetCols.length + packetNames.size > 0)
@@ -421,7 +114,7 @@ function main() {
         JSON.stringify(cacheAlreadyHolds(specimenSnap, [{ table: "platform_suppression_list", column: "origin_brokerage_id" }], [])) === JSON.stringify(["platform_suppression_list.origin_brokerage_id"])
     })())
   const files: string[] = []
-  for (const d of CODE_DIRS) walk(d, files)
+  for (const d of CODE_DIRS) walk(ROOT, d, files)
   const pending: PendingUse[] = []
   const unresolvedBy: string[] = []
   for (const f of files) {
@@ -432,15 +125,11 @@ function main() {
   }
   // The register: read from each `## Packet` section of the packets document (a register anywhere else is not read, so the use
   // it meant to cover stays unregistered and fails rule 1).
-  // A section is `## Packet <ordinal> — …` or, for a lane that appends at the end without an ordinal (lane 159B2, so two lanes
-  // writing the same document never renumber each other), `## Packet — m<NNNN>: …`.
-  const packetBlocks = packetsDoc.split(/^(?=## )/m).filter((b) => /^## Packet (?:\d+|— m\d+)/.test(b))
-  const parsedRegisters = packetBlocks.map(registerOf)
-  const registerRows = parsedRegisters.flatMap((r) => r.rows)
-  const malformed = parsedRegisters.flatMap((r) => r.malformed)
-  let pkgScripts: Record<string, string> = {}
-  try { pkgScripts = (JSON.parse(raw("package.json") || "{}") as { scripts?: Record<string, string> }).scripts ?? {} } catch { pkgScripts = {} }
-  const io: RegisterIO = { scripts: pkgScripts, read: (rel) => { const p = join(ROOT, rel); return existsSync(p) ? readFileSync(p, "utf8") : null }, snap }
+  const register = packetRegister(ROOT)
+  const packetBlocks = register.blocks
+  const registerRows = register.rows
+  const malformed = register.malformed
+  const io: RegisterIO = registerIO(ROOT, snap)
   const verdict = judgeRegister(pending, registerRows, io)
   console.log(`  · scanned ${files.length} source files under ${CODE_DIRS.join(", ")}; ${pending.length} use(s) of packet-only schema in ${verdict.distinct.length} ` +
     `distinct (file · function · read/write · schema); ${registerRows.length} register row(s) under "${REGISTER_HEADING}" in ${packetBlocks.length} packet section(s); ` +
@@ -646,6 +335,119 @@ function main() {
     (() => { const q = [...readback.matchAll(/^## LR\d+[^\n]*\n```sql\n([\s\S]*?)\n```/gm)].map((m) => m[1].trim())
       return q.length > 0 && q.every((s) => /^(SELECT|select|WITH|with)\b/.test(s) && !/\b(INSERT|UPDATE|DELETE|ALTER|DROP|CREATE|GRANT|REVOKE|TRUNCATE)\s+(INTO|TABLE|POLICY|FROM|ON|public\.)/i.test(s.replace(/'[^']*'/g, "''"))) })())
 
+  // ══ §F ═══════════════════════════════════════════════════════════════════
+  section("§F THE REACH PACKETS' PRIVILEGED COLUMNS ARE ONE LIST, AND NO END-USER SESSION CLIENT WRITES ONE UNLISTED")
+  // The lists are read ONLY from the packets' own `privileged constant text[] := ARRAY[...]` and `GRANT UPDATE (...) ON public.<t>
+  // TO authenticated` (scripts/packet-register.ts privilegedListsOf). No column name is restated here.
+  const lists: PrivilegedList[] = packets.flatMap((m) => privilegedListsOf(m.file, m.sql))
+  for (const l of lists) console.log(`  · ${l.packet}: ${l.fn} on ${l.tables.join(", ") || "(no trigger)"} — ${l.privileged.length} privileged` +
+    `${[...l.selfService].map(([t, s]) => `; ${s.length} self-service on ${t}`).join("")}`)
+  const unattached = lists.filter((l) => l.tables.length === 0).map((l) => `${l.packet}: ${l.fn}`)
+  check("every privileged list sits in a trigger function the same packet attaches to a table (a list nothing enforces is not a list)", unattached.length === 0, unattached)
+  const unknownCols = lists.flatMap((l) => l.tables.flatMap((t) => l.privileged.filter((c) => !snap.get(t)?.has(c)).map((c) => `${l.packet}: ${t}.${c}`)))
+  check("every privileged column is a real column of every table its trigger is attached to (scripts/schema-snapshot.ts)", unknownCols.length === 0, unknownCols)
+  const partitionOf = (l: PrivilegedList) => [...l.selfService].flatMap(([t, self]) => {
+    const cols = snap.get(t) ?? new Set<string>()
+    return [...self.filter((c) => l.privileged.includes(c)).map((c) => `${t}.${c} is in BOTH lists`),
+      ...self.filter((c) => !cols.has(c)).map((c) => `${t}.${c} is granted but is not a column`),
+      ...[...cols].filter((c) => !self.includes(c) && !l.privileged.includes(c)).map((c) => `${t}.${c} is in NEITHER list`)]
+  })
+  const badPartition = lists.flatMap((l) => partitionOf(l).map((p) => `${l.packet}: ${p}`))
+  check("where a packet grants self-service UPDATE back by name, privileged and self-service are disjoint and together are exactly the table's columns",
+    badPartition.length === 0, badPartition)
+  const CONSENT_COLUMN = /(call_stop|opt_out|opted_out|dnc|tcpa|consent|unsubscri)/
+  const consentDrift = (l: PrivilegedList, s: Map<string, Set<string>>) => l.tables.flatMap((t) => {
+    const derived = [...(s.get(t) ?? [])].filter((c) => CONSENT_COLUMN.test(c))
+    return [...derived.filter((c) => !l.privileged.includes(c)).map((c) => `${t}.${c} is a stop/consent column the list leaves out`),
+      ...l.privileged.filter((c) => !derived.includes(c)).map((c) => `${t}.${c} is listed but is not a stop/consent column`)]
+  })
+  const consentBad = lists.filter((l) => /consent_columns_are_server_only$/.test(l.fn)).flatMap((l) => consentDrift(l, snap).map((d) => `${l.packet}: ${d}`))
+  check("a stop/consent list IS its table's stop/consent columns, re-derived from the snapshot (a new consent column fails until listed)", consentBad.length === 0, consentBad)
+  {
+    const specSql = `${HEADER}\nBEGIN;\nCREATE OR REPLACE FUNCTION public.w_privileged()\nRETURNS trigger\nLANGUAGE plpgsql\nAS $$\nDECLARE\n  privileged constant text[] := ARRAY['id', 'owner_id', 'role'];\nBEGIN\n  RETURN NEW;\nEND;\n$$;\n` +
+      `CREATE TRIGGER w_privileged BEFORE UPDATE ON public.widgets\n  FOR EACH ROW EXECUTE FUNCTION public.w_privileged();\nGRANT UPDATE (name, colour) ON public.widgets TO authenticated;\n-- GRANT UPDATE (ghost) ON public.widgets TO authenticated;\nCOMMIT;\n`
+    const spec = privilegedListsOf("m9999-spec.sql", specSql)
+    const specIns = privilegedListsOf("m9998-spec.sql", specSql.replace("BEFORE UPDATE ON public.widgets", "BEFORE INSERT OR UPDATE ON public.widgets"))
+    const insertOnly = `import { createClient } from "@/lib/supabase/server"\nexport async function add() {\n  const supabase = await createClient()\n  await supabase.from("widgets").insert({ owner_id: "x" })\n}`
+    const wl = new Map([["widgets", new Set(["owner_id"])]])
+    check("POSITIVE CONTROL (insert timing): a plain INSERT is a privileged write only where the trigger fires on INSERT",
+      spec[0]?.onInsert.length === 0 && specIns[0]?.onInsert.join() === "widgets" &&
+        privilegedWritesIn("i.ts", insertOnly, wl, new Set()).length === 0 && privilegedWritesIn("i.ts", insertOnly, wl, new Set(["widgets"])).length === 1)
+    const specSnap = new Map([["widgets", new Set(["id", "owner_id", "role", "name", "colour", "secret"])]])
+    const savedSnap = new Map(snap)
+    snap.clear(); for (const [k, v] of specSnap) snap.set(k, v)
+    const specPartition = spec.length === 1 ? partitionOf(spec[0]) : []
+    snap.clear(); for (const [k, v] of savedSnap) snap.set(k, v)
+    check("POSITIVE CONTROL (lists): the parser reads the privileged list, its trigger's table and the self-service grant (a commented grant is not read), and the partition rule names a column in neither list",
+      spec.length === 1 && spec[0].tables.join() === "widgets" && spec[0].privileged.join() === "id,owner_id,role" && spec[0].selfService.get("widgets")?.join() === "name,colour" &&
+        JSON.stringify(specPartition) === JSON.stringify(["widgets.secret is in NEITHER list"]), { spec, specPartition })
+    const consentSpec: PrivilegedList = { packet: "m9999", fn: "w_consent_columns_are_server_only", tables: ["w"], onInsert: [], privileged: ["call_stop_flag"], selfService: new Map() }
+    check("POSITIVE CONTROL (consent derivation): a stop/consent column the list leaves out is named",
+      JSON.stringify(consentDrift(consentSpec, new Map([["w", new Set(["id", "call_stop_flag", "sms_opt_out", "notes"])]]))) === JSON.stringify(["w.sms_opt_out is a stop/consent column the list leaves out"]))
+  }
+  // THE CENSUS RULE. Every write chain on a table with a privileged list that names one of its privileged columns, classed by the
+  // client it runs on. A SESSION-client writer must be named, by file, in the covering packet's own section under the fixed heading
+  // below (with what happens to it once the packet is applied); a SERVICE writer is unaffected; an UNRESOLVED client is counted.
+  const CENSUS_HEADING = "Session-client writers of these columns:"
+  const privByTable = new Map<string, Set<string>>()
+  const coveringPacket = new Map<string, Set<string>>()
+  const insertGuarded = new Set(lists.flatMap((l) => l.onInsert))
+  for (const l of lists) for (const t of l.tables) {
+    privByTable.set(t, new Set([...(privByTable.get(t) ?? []), ...l.privileged]))
+    coveringPacket.set(t, new Set([...(coveringPacket.get(t) ?? []), l.packet]))
+  }
+  const censusOf = (block: string) => { const i = block.split("\n").findIndex((l) => l.replace(/[*#_]/g, "").trim() === CENSUS_HEADING); return i < 0 ? null : block.split("\n").slice(i + 1).join("\n") }
+  const listedIn = (packet: string, file: string) => {
+    const b = packetBlocks.find((x) => x.includes(packet))
+    const c = b ? censusOf(b) : null
+    return !!c && c.split("\n").some((l) => l.trim().startsWith("|") && l.includes(file))
+  }
+  const privWrites = files.flatMap((f) => privilegedWritesIn(f, readFileSync(join(ROOT, f), "utf8"), privByTable, insertGuarded))
+  const byClient = { service: 0, session: 0, unresolved: 0 }
+  for (const w of privWrites) byClient[w.client]++
+  console.log(`  · census: ${privWrites.length} write(s) naming a privileged column, over ${files.length} files — service ${byClient.service}, session ${byClient.session}, unresolved ${byClient.unresolved}`)
+  for (const w of privWrites.filter((x) => x.client !== "service")) console.log(`    ${w.client}: ${w.file}:${w.line} ${w.table}.${w.column} via ${w.receiver}`)
+  const unlisted = privWrites.filter((w) => w.client === "session" && ![...(coveringPacket.get(w.table) ?? [])].some((p) => listedIn(p, w.file)))
+    .map((w) => `${w.file}:${w.line} writes ${w.table}.${w.column} on a session client — name it under "${CENSUS_HEADING}" in ${[...(coveringPacket.get(w.table) ?? [])].join(" / ")}'s section, or move it behind its gate onto the service client`)
+  check(`CENSUS: every END-USER SESSION CLIENT write of a privileged column is named under "${CENSUS_HEADING}" in the covering packet's own section`, unlisted.length === 0, unlisted)
+  {
+    const usersList = new Map([["users", new Set(["platform_role", "user_type"])], ["agents", new Set(["commission_split"])]])
+    const planted = [
+      `import { createClient } from "@/lib/supabase/server"\nexport async function promote(u: string) {\n  const supabase = await createClient()\n  await supabase.from("users").update({ platform_role: "admin" }).eq("id", u)\n}`,
+      `"use client"\nimport { createClient } from '@/lib/supabase/client'\nexport function Split() { const supabase = createClient(); return () => supabase.from("agents").update({ commission_split: 100 }).eq("user_id", "me") }`,
+    ]
+    const service = `import { createServiceClient } from "@/lib/supabase/service"\nexport async function promote(u: string) {\n  const svc = createServiceClient()\n  await svc.from("users").update({ platform_role: "admin" }).eq("id", u)\n}`
+    const selfService = `import { createClient } from "@/lib/supabase/server"\nexport async function rename(u: string) {\n  const supabase = await createClient()\n  await supabase.from("users").update({ first_name: "A" }).eq("id", u).select("id, platform_role, user_type")\n}`
+    const tomb = `import { createClient } from "@/lib/supabase/server"\n// await supabase.from("users").update({ platform_role: "admin" }) — TOMBSTONE: moved to the service door\nexport const x = 1`
+    const hits = planted.map((s, i) => privilegedWritesIn(`spec${i}.ts`, s, usersList))
+    check("POSITIVE CONTROL (census): a planted session-client write of users.platform_role and a browser write of agents.commission_split are caught as SESSION; the service variant is SERVICE; a self-service column and a tombstone are not writes of a privileged column",
+      hits[0].length === 1 && hits[0][0].client === "session" && hits[0][0].column === "platform_role" && hits[1].length === 1 && hits[1][0].client === "session" && hits[1][0].column === "commission_split" &&
+        privilegedWritesIn("svc.ts", service, usersList).every((w) => w.client === "service") && privilegedWritesIn("svc.ts", service, usersList).length === 1 &&
+        privilegedWritesIn("self.ts", selfService, usersList).length === 0 && privilegedWritesIn("tomb.ts", tomb, usersList).length === 0, hits)
+  }
+
+  // ══ §G ═══════════════════════════════════════════════════════════════════
+  section("§G THE SHARED REGISTER scripts/schema-drift-guard.ts ASKS (acceptedPendingUses)")
+  const accepted = judgeAccepted(pending, registerRows, io)
+  console.log(`  · ${accepted.accepted.size} (file, schema) use(s) accepted as registered pending uses; ${accepted.refused.length} refused`)
+  check("every registered pending use this guard finds is also ACCEPTED by the rule schema-drift runs (the two guards agree through one module)",
+    verdict.unregistered.length + verdict.stale.length + verdict.badProof.length + verdict.badPacket.length > 0 || accepted.refused.length === 0, accepted.refused)
+  {
+    const SPEC_PACKET_G = "m9999-widgets-have-an-owner-seat.sql"
+    const use: PendingUse = { packet: SPEC_PACKET_G, file: "lib/spec.ts", line: 2, fn: "listMine", exported: true, access: "read", schema: "widgets.owner_seat_id" }
+    const row: RegisterRow = { packet: SPEC_PACKET_G, file: "lib/spec.ts", fn: "listMine", access: "read", schema: "widgets.owner_seat_id", key: "test:spec", assertion: "CANARY 8 DENIED" }
+    const ioG = (packetText: string | null): RegisterIO => ({ scripts: { "test:spec": "tsx scripts/spec-guard.ts" },
+      read: (rel) => rel === "scripts/spec-guard.ts" ? `check("CANARY 8 DENIED", ok)` : rel === `${MIG_DIR}/${SPEC_PACKET_G}` ? packetText : null, snap: new Map([["widgets", new Set(["id"])]]) })
+    const ok = judgeAccepted([use], [row], ioG(`${HEADER}\nalter table public.widgets add column owner_seat_id uuid;`))
+    const unreg = judgeAccepted([use], [], ioG(`${HEADER}\nselect 1;`))
+    const gone = judgeAccepted([use], [row], ioG(null))
+    const stamped = judgeAccepted([use], [row], ioG("-- OWNER APPROVED AND APPLIED 2026-12-08 — owner — sheet — Wave 159\nselect 1;"))
+    const mixed = judgeAccepted([use, { ...use, line: 9, fn: "listAll" }], [row], ioG(`${HEADER}\nselect 1;`))
+    check("POSITIVE CONTROL (shared register): a registered use is accepted; an UNREGISTERED use is refused; a registered use whose packet file is gone or stamped applied is refused; one unregistered use keeps its whole (file, column) unaccepted",
+      ok.accepted.size === 1 && unreg.accepted.size === 0 && gone.accepted.size === 0 && stamped.accepted.size === 0 && mixed.accepted.size === 0,
+      { ok: ok.refused, unreg: unreg.refused, gone: gone.refused, stamped: stamped.refused, mixed: mixed.refused })
+  }
+
   console.log("\n──────────────────────────────────────────────────")
   if (fails.length) { console.log("FAILURES:"); fails.forEach((f) => console.log("  - " + f)) }
   console.log(`${passed} passed, ${failed} failed`)
@@ -682,8 +484,13 @@ function main() {
     misread. Not checked per packet.
   · Packet SQL is checked for its shape, not executed. The trigger and policy behaviour is the owner's rehearsal (each packet's
     AFTER readback, positive and negative).
-  · §C and §D read Packets 1 and 2 in depth. Packets 3–6 (lanes A0, A4, T) are held here only by §A (header, boundary), §B (no
-    code uses their schema except a registered pending use) and §E (an owner section). Their own lanes' guards hold their content.`)
+  · §C and §D read Packets 1 and 2 in depth, and §F reads the reach packets' privileged lists. Every other packet is held here only
+    by §A (header, boundary), §B (no code uses their schema except a registered pending use) and §E (an owner section). Their own
+    lanes' guards hold their content.
+  · §F's census sees a write only where the column is a literal key of the payload of a .from("<table>") update / upsert (or insert,
+    where the trigger fires on INSERT) chain in product code. A write through an .rpc(), a database function, or a payload built
+    outside the chain (.update(row)) is NOT seen; those were censused by hand and by catalog read (the packets' census tables). A
+    write whose client cannot be named is classed "unresolved" and printed; it does not fail, and it is not counted as service.`)
   if (failed > 0) process.exit(1)
 }
 main()

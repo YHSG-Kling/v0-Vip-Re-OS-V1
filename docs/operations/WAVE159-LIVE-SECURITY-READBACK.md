@@ -218,6 +218,7 @@ None of these is proven by a green build. Each needs the owner, and each was **n
 - LR55 and LR56 (18:48 and 18:51 UTC) are also in Appendix B. They read the BEFORE state of the other lanes' Packets 3–6 for `WAVE159-OWNER-SQL-PACKETS.md`. LR55 again found 0 migration rows after m1346.
 - LR57 (19:07 UTC) is also in Appendix B. It found that `contacts.tc_user_id` is a writer-less read: the column exists, but no public function, policy or trigger names it, and 0 of 4 contacts carry a coordinator. Wave 159 closes it in code.
 - LR58–LR60 (19:25 UTC) are also in Appendix B. They read the BEFORE state of Packets 7–9 (m1353, m1354, m1372). The tables those packets touch are all empty, LR58 again found 0 migration rows after m1346, and none of the three packets' changes is live.
+- LR61–LR90 (20:16–21:44 UTC) are also in Appendix B. They are the reads behind the reach packets m1373–m1377 and m1379 (Packets 13–18) and the catalog sweep for the same shape on every public table, plus the BEFORE state of m1355 and m1360 (Packets 11–12). No read in that range was refused. LR89 ran between LR82 and LR83 and is numbered out of order. LR91 (22:12 UTC) read `embed_sessions`' time column for the one `test:schema-drift` site that was not a pending use.
 
 **What changed since 2026-12-04: nothing on the database side.**
 - Every §R.6 and m1348 policy fingerprint equals its 2026-12-04 value (LR46 against LR04 and LR29).
@@ -244,7 +245,14 @@ The exact owner action for every row (before / do / after / rollback) is in `doc
 | Office scope at the database layer (OC-2) | **NOT MET — OWNER-HELD** (no packet; needs an office anchor first) | **LR49:**<br>- 0 policies name `location_id`, an office, `organization_members` or a managing broker. The positive control (`team_lead_id`, same finder) finds 8.<br>- `tenant_scope_facts` is SECURITY DEFINER with `search_path` pinned, and 0 policies use it.<br>**Finding:** `is_compliance_officer_role` is SECURITY DEFINER with **no `search_path` setting** and is used by 10 policies. | R-7 |
 | Default TRUNCATE grants (hardening) | **NOT MET — OWNER-HELD** (finding; no packet) | **LR51:** `anon` holds TRUNCATE on 809 of 813 public tables, and `authenticated` on 810. 0 public function bodies name TRUNCATE. `public` has 4 RESTRICTIVE policies, all `*_delete_needs_write_role`. | R-8 |
 | Two-tenant / two-principal live checks | **NOT RUN** | They need real sessions or `SET ROLE`, which are outside the read-only exception. | §6 item 7 |
-| **SECURITY READBACK GREEN (G159-R2)** | **NOT MET** | Rows 13, 14, 15, 16 and 19 are NOT MET, and the two-tenant checks are NOT RUN. | All of the above |
+| A user rewrites their own role, tenant, office or team (`public.users`) | **OPEN — P0** (m1373 staged, not applied) | **LR61, 2026-12-07T20:16:24Z:** "Users can update own row" is PERMISSIVE UPDATE for `{authenticated}`, USING and WITH CHECK `id = auth.uid()`; `authenticated` and `anon` may UPDATE every one of the 29 columns, `platform_role`, `user_type`, `brokerage_id`, `location_id` and `team_id` among them; 0 triggers.<br>**LR62 / LR67:** `repoint_user_identity` is SECURITY DEFINER with EXECUTE for `anon` and `authenticated`.<br>**LR73:** table ACL `arwdDxtm` for both roles, 0 column ACLs. | Packet 13 (m1373) |
+| An agent rewrites their own split, fees, team or office (`public.agents`) | **OPEN — P0** (m1374 staged, not applied) | **LR61, 2026-12-07T20:16:24Z:** `agents_update_own` is PERMISSIVE UPDATE for `{public}`, USING and WITH CHECK `user_id = auth.uid()`; every one of the 59 columns is UPDATE-able by `authenticated` and `anon`, `commission_split` and every fee column among them. The two triggers guard only `gamification_points` and `start_date` (LR63).<br>**LR65 / LR66:** 18 of 23 users have no agents row and may INSERT one with chosen values. | Packet 14 (m1374) |
+| A coordinator or office broker reads contacts it is not assigned (`public.contacts`, OC-5 / OC-2) | **OPEN — P1** (m1375 staged; apply after m1349) | **LR69, 2026-12-07T20:55:45Z:** `tc_read_brokerage_contacts` admits a `tc` seat to every contact of its tenant; `broker_read_brokerage_contacts` and `broker_update_brokerage_contacts` admit `broker` / `broker_owner` to the whole tenant, with no office arm and no owner-of-record evidence. | Packet 15 (m1375) |
+| A vendor seat raises its own access level; any tenant seat changes or deletes a vendor (`public.vendors`, R2E-01) | **OPEN — P0** (m1376 staged, not applied) | **LR72, 2026-12-07T20:58:06Z:** `vendors_tenant_update` and `vendors_tenant_delete` are tenant-only, with no seat predicate.<br>**LR83, 21:15:44Z:** `authenticated` and `anon` may UPDATE all 29 columns, `access_level`, `status`, `category` and `brokerage_id` among them; 0 triggers (LR87). | Packet 16 (m1376) |
+| A showing or open-house row leaves its tenant (`showings`, `open_house_attendees`, `showing_feedback_requests`, `open_house_events`, R2E-02) | **OPEN — P1, latent** (m1377 staged, not applied) | **LR75, 2026-12-07T21:00:34Z:** UPDATE and DELETE are `(brokerage_id IS NULL) OR (brokerage_id = current_user_brokerage_id())` with no seat predicate; SELECT carries the same NULL arm on three of the four. 0 rows, and 0 NULL-tenant rows, in all four. | Packet 17 (m1377) |
+| A browser client clears a person's STOP or consent flag (`contacts`, `leads`) | **OPEN — P0** (m1379 staged, not applied) | **LR78, 2026-12-07T21:02:41Z:** 83 stop / opt-out / DNC / TCPA / consent / unsubscribe columns on 27 tables; `authenticated` may UPDATE 80 of them and `anon` 80. On `contacts` and `leads` every such column is writable by any seat their UPDATE policies admit; no trigger guards one (LR87, LR88). | Packet 18 (m1379) |
+| The same shapes on every other public table (catalog sweep) | **OPEN — listed, not packeted** | **LR64 (20:19:19Z):** 813 tables; 31 with a self-match-only UPDATE predicate, 30 of them exposing a reach, role or money column.<br>**LR74 (20:59:36Z):** 2,067 policies; 387 tables with a write policy that has no role or seat predicate, 173 with a NULL-tenant arm.<br>**LR81 (21:05:40Z):** 96 tables / 175 policies admit the row's own subject; 21 feed a money computation.<br>**LR89 (21:13:33Z):** `adjust_lead_score` is SECURITY DEFINER with EXECUTE for `anon` and changes any contact's score. | The packets document, "The catalog sweep" (further hits need numbers from the integrator) |
+| **SECURITY READBACK GREEN (G159-R2)** | **NOT MET** | **First reasons, read 2026-12-07 between 20:16 and 21:44 UTC:** the three P0 self-write holes on `users`, `agents` and `vendors` (m1373, m1374, m1376), the browser-writable STOP flag (m1379), and the contacts reach gap (m1375, P1). Also: rows 13, 14, 15, 16 and 19 are NOT MET, and the two-tenant checks are NOT RUN. | Packets 13–18 first (apply order in the packets document), then all of the above |
 
 ### 8.2 Exact storage policy fingerprints (LR45, LR46)
 
@@ -929,3 +937,268 @@ Result:
 - Default `'draft'::text`, NOT NULL. The default is a value the CHECK refuses: an INSERT that leaves the column out is refused (23514).
 - `marketing_assets`: 0 rows, so the status census is empty.
 - CHECKs that name `approval_status`: 1.
+
+**Appendix B, continued — LR61–LR90 (lane 159B, the R-routed reach packets m1373–m1379 and the catalog sweep).** One SELECT per call, catalogs and counts only, on project `hrvaqgvukzxfskkcrwbt`, reader `postgres`. No personal data was selected. No read was refused for permission; LR74's result was read from the tool's saved result file because it exceeded the output size.
+
+## LR61 — LIVE READ 2026-12-07T20:16:24Z (public.users and public.agents: row security, every policy, triggers, table grants and the column list)
+```sql
+SELECT to_char(now() AT TIME ZONE 'utc', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS read_at, t.relname AS table_name, t.relrowsecurity AS rls_on, t.relforcerowsecurity AS rls_forced, (SELECT json_agg(json_build_object('name', p.policyname, 'permissive', p.permissive, 'cmd', p.cmd, 'roles', p.roles, 'using', p.qual, 'check', p.with_check) ORDER BY p.cmd, p.policyname) FROM pg_policies p WHERE p.schemaname = 'public' AND p.tablename = t.relname) AS policies, (SELECT coalesce(string_agg(g.tgname::text || ' [' || CASE WHEN g.tgtype & 2 = 2 THEN 'BEFORE' ELSE 'AFTER' END || CASE WHEN g.tgtype & 4 = 4 THEN ' INSERT' ELSE '' END || CASE WHEN g.tgtype & 16 = 16 THEN ' UPDATE' ELSE '' END || CASE WHEN g.tgtype & 8 = 8 THEN ' DELETE' ELSE '' END || '] -> ' || g.tgfoid::regproc::text, '; ' ORDER BY g.tgname), '') FROM pg_trigger g WHERE g.tgrelid = t.oid AND NOT g.tgisinternal) AS triggers, json_build_object('auth_select', has_table_privilege('authenticated', t.oid, 'SELECT'), 'auth_insert', has_table_privilege('authenticated', t.oid, 'INSERT'), 'auth_update', has_table_privilege('authenticated', t.oid, 'UPDATE'), 'auth_delete', has_table_privilege('authenticated', t.oid, 'DELETE'), 'anon_select', has_table_privilege('anon', t.oid, 'SELECT'), 'anon_insert', has_table_privilege('anon', t.oid, 'INSERT'), 'anon_update', has_table_privilege('anon', t.oid, 'UPDATE'), 'anon_delete', has_table_privilege('anon', t.oid, 'DELETE')) AS table_grants, (SELECT json_agg(json_build_object('col', a.attname, 'type', format_type(a.atttypid, a.atttypmod), 'notnull', a.attnotnull, 'default', left(coalesce(pg_get_expr(d.adbin, d.adrelid), ''), 40), 'auth_upd', has_column_privilege('authenticated', t.oid, a.attname, 'UPDATE'), 'anon_upd', has_column_privilege('anon', t.oid, a.attname, 'UPDATE'), 'auth_ins', has_column_privilege('authenticated', t.oid, a.attname, 'INSERT')) ORDER BY a.attnum) FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum WHERE a.attrelid = t.oid AND a.attnum > 0 AND NOT a.attisdropped) AS columns FROM pg_class t JOIN pg_namespace n ON n.oid = t.relnamespace WHERE n.nspname = 'public' AND t.relname IN ('users', 'agents') ORDER BY t.relname
+```
+Result:
+- Both tables: row security ON, not forced.
+- `users`: INSERT "Users can insert own row" (authenticated, CHECK `id = auth.uid()`); SELECT `users_same_brokerage_select`; UPDATE "Users can update own row" (authenticated, USING / CHECK `id = auth.uid()`). No DELETE policy. **No trigger.**
+- `agents`: INSERT `agents_insert_own` (public, CHECK `user_id = auth.uid()`); SELECT `agents_read_brokerage`, `agents_read_own`; UPDATE `agents_update_own` (public, USING / CHECK `user_id = auth.uid()`). No DELETE policy. Triggers: `agents_gamification_points_server_only`, `agents_start_date_from_agreement` (BEFORE INSERT OR UPDATE).
+- `authenticated` and `anon` hold SELECT, INSERT, UPDATE and DELETE on both tables; every column is UPDATE-able by both.
+- Columns: `users` 29, `agents` 59 (listed in Packets 13 and 14 of `WAVE159-OWNER-SQL-PACKETS.md`).
+- **Finding (P0):** any signed-in user can rewrite their own role, tenant, office and team (m1373), and an agent their own split and fees (m1374).
+
+## LR62 — LIVE READ 2026-12-07T20:17:18Z (public functions whose bodies write users or agents: definer, owner, EXECUTE grants, columns named)
+```sql
+SELECT to_char(now() AT TIME ZONE 'utc', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS read_at, p.proname AS fn, p.prosecdef AS security_definer, pg_get_userbyid(p.proowner) AS owner, has_function_privilege('authenticated', p.oid, 'EXECUTE') AS auth_exec, has_function_privilege('anon', p.oid, 'EXECUTE') AS anon_exec, (p.prorettype = 'trigger'::regtype) AS is_trigger_fn, (p.prosrc ~* '(update|insert\s+into)\s+(public\.)?users\M') AS writes_users, (p.prosrc ~* '(update|insert\s+into)\s+(public\.)?agents\M') AS writes_agents, array_to_string(ARRAY(SELECT c FROM unnest(ARRAY['platform_role','user_type','role','brokerage_id','location_id','team_id','status','email','phone','is_contact','deleted_at','commission_split','transaction_fee','desk_fee','technology_fee','eo_insurance_fee','royalty_percent','fees_autopay_enabled','is_active','user_id','career_tier','anniversary_date','start_date','gamification_points','ytd_gci','stripe_customer_id','onboarding_status']) AS c WHERE p.prosrc ~* ('\m' || c || '\M')), ',') AS columns_named FROM pg_proc p JOIN pg_namespace ns ON ns.oid = p.pronamespace WHERE ns.nspname = 'public' AND (p.prosrc ~* '(update|insert\s+into)\s+(public\.)?users\M' OR p.prosrc ~* '(update|insert\s+into)\s+(public\.)?agents\M') ORDER BY p.proname
+```
+Result:
+- 5 functions:
+  - `assert_cross_tenant_read_isolation` (invoker; writes users and agents; EXECUTE anon and authenticated);
+  - `assert_tenant_isolation` (invoker; writes users);
+  - `award_agent_points` (SECURITY DEFINER; writes agents `gamification_points`; EXECUTE neither anon nor authenticated);
+  - `handle_new_auth_user` (SECURITY DEFINER trigger function; writes users `user_type`, `brokerage_id`, `email`, `is_contact`);
+  - `repoint_user_identity` (SECURITY DEFINER; EXECUTE **anon and authenticated**; rewrites a users row).
+- **Finding (P0):** `repoint_user_identity` lets any caller take over any identity (closed in m1373).
+
+## LR63 — LIVE READ 2026-12-07T20:17:37Z (source, definer flag and search_path of the trigger and definer functions on users and agents)
+```sql
+SELECT to_char(now() AT TIME ZONE 'utc', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS read_at, p.proname AS fn, p.prosecdef AS security_definer, coalesce(array_to_string(p.proconfig, ','), '') AS config, pg_get_function_identity_arguments(p.oid) AS args, (SELECT coalesce(string_agg(g.tgrelid::regclass::text || '.' || g.tgname, ', '), '') FROM pg_trigger g WHERE g.tgfoid = p.oid AND NOT g.tgisinternal) AS fired_by, p.prosrc AS src FROM pg_proc p JOIN pg_namespace ns ON ns.oid = p.pronamespace WHERE ns.nspname = 'public' AND p.proname IN ('handle_new_auth_user', 'repoint_user_identity', 'agents_gamification_points_server_only', 'agents_start_date_from_agreement', 'assert_tenant_isolation', 'assert_cross_tenant_read_isolation') ORDER BY p.proname
+```
+Result:
+- 6 functions read: `agents_gamification_points_server_only` (invoker, search_path pinned; fires on agents), `agents_start_date_from_agreement` (invoker; fires on agents), the two invoker self-tests, `handle_new_auth_user` (definer; fires as `auth.users.on_auth_user_created`), `repoint_user_identity` (definer).
+- `agents_gamification_points_server_only` guards only `gamification_points`, and lets a statement with `auth.uid()` NULL through. `agents_start_date_from_agreement` validates `start_date` only. Neither guards a split, fee, team, office or tenant column.
+
+## LR64 — LIVE READ 2026-12-07T20:19:19Z (first sweep: public tables whose only end-user UPDATE predicate is self-match, with their reach / money / role columns)
+```sql
+WITH pol AS (SELECT p.tablename, p.policyname, p.cmd, coalesce(p.qual, '') || ' ' || coalesce(p.with_check, '') AS e FROM pg_policies p WHERE p.schemaname = 'public' AND p.permissive = 'PERMISSIVE' AND p.cmd IN ('UPDATE', 'ALL') AND p.roles && ARRAY['authenticated', 'public', 'anon']::name[]), cls AS (SELECT *, (e ~ 'auth\.uid\(\)|current_user_agent_id\(\)|is_own_agent_id|current_agent_id\(\)') AS names_self, (e ~* 'user_type|platform_role|is_platform|is_tenant|current_user_type|has_brokerage|is_broker|is_admin|is_super|has_role|can_[a-z_]+\(|leadership|is_team_lead|service_role|current_user_brokerage_id|user_brokerage_ids|oversees|is_compliance|manager') AS names_gate FROM pol), self_only AS (SELECT tablename, string_agg(policyname || ' [' || cmd || ']: ' || left(regexp_replace(e, '\s+', ' ', 'g'), 220), ' || ' ORDER BY policyname) AS policies FROM cls WHERE names_self AND NOT names_gate GROUP BY tablename), sens AS (SELECT c.table_name, string_agg(c.column_name, ',' ORDER BY c.ordinal_position) AS cols FROM information_schema.columns c WHERE c.table_schema = 'public' AND c.column_name ~* '(^|_)(brokerage_id|location_id|office_id|team_id|role|user_type|platform_role|status|approval|approved|approved_by|approved_at|commission|split|fee|fees|price|amount|rate|payout|salary|cost|budget|balance|credit|credits|paid|tier|plan|cap|verified|is_active|owner_id|assigned_to|user_id|agent_id|is_admin|permissions|quota|limit)($|_)' GROUP BY c.table_name), trg AS (SELECT g.tgrelid::regclass::text AS t, string_agg(g.tgname::text, ',' ORDER BY g.tgname) AS names FROM pg_trigger g WHERE NOT g.tgisinternal AND (g.tgtype & 2) = 2 AND (g.tgtype & 16) = 16 GROUP BY g.tgrelid) SELECT to_char(now() AT TIME ZONE 'utc', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS read_at, (SELECT count(*) FROM pg_class r JOIN pg_namespace n ON n.oid = r.relnamespace WHERE n.nspname = 'public' AND r.relkind IN ('r', 'p')) AS public_tables, (SELECT count(DISTINCT tablename) FROM pol) AS tables_with_enduser_update_policy, (SELECT count(*) FROM self_only) AS tables_self_only, (SELECT count(*) FROM self_only s JOIN sens ON sens.table_name = s.tablename) AS self_only_with_sensitive_cols, (SELECT json_agg(json_build_object('t', s.tablename, 'sensitive', sens.cols, 'before_update_triggers', coalesce(trg.names, ''), 'policies', s.policies) ORDER BY s.tablename) FROM self_only s JOIN sens ON sens.table_name = s.tablename LEFT JOIN trg ON trg.t = 'public.' || s.tablename OR trg.t = s.tablename) AS matches
+```
+Result:
+- 813 public tables; 624 with an end-user UPDATE or ALL policy; **31** whose end-user UPDATE predicate is only self-match; **30** of those carry a tenant, team, office, role, status, approval or money column.
+- Matches include `agents`, `users`, `vendor_marketplace_profiles`, `title_company_users`, `vendor_bookings`, `buyer_financial_profiles` (ranked in the packets document's catalog sweep).
+
+## LR65 — LIVE READ 2026-12-07T20:54:55Z (unique indexes on agents and users)
+```sql
+SELECT now() AS read_at, c.relname AS tbl, i.relname AS idx, ix.indisunique AS is_unique, ix.indisprimary AS is_pk, pg_get_indexdef(ix.indexrelid) AS def FROM pg_index ix JOIN pg_class c ON c.oid = ix.indrelid JOIN pg_class i ON i.oid = ix.indexrelid JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relname IN ('agents','users') AND ix.indisunique ORDER BY 2,3
+```
+Result:
+- `agents`: `agents_pkey` (id), `agents_public_slug_key` (public_slug), `agents_user_id_key` (user_id).
+- `users`: `users_pkey` (id), `users_email_key` (email), `users_username_key` (username).
+- So a signed-in user with no agents row can insert exactly one (m1374).
+
+## LR66 — LIVE READ 2026-12-07T20:55:17Z (seats per user_type: how many have no agents row, and how many carry a platform role (counts only))
+```sql
+SELECT now() AS read_at, u.user_type, count(*) AS users, count(*) FILTER (WHERE a.id IS NULL) AS without_agents_row, count(*) FILTER (WHERE u.platform_role IS NOT NULL) AS with_platform_role FROM public.users u LEFT JOIN public.agents a ON a.user_id = u.id GROUP BY u.user_type ORDER BY 3 DESC
+```
+Result:
+- 23 users in 9 types: agent 6 (3 without an agents row), contact 4 (4), vendor 4 (4), admin 3 (2; 1 with a platform role), system 2 (2; 2 with a platform role), broker 1 (0), tc 1 (1), compliance_officer 1 (1), team_lead 1 (1).
+- 18 of 23 have no agents row. 3 carry a platform role (the m1373 BEFORE number).
+
+## LR67 — LIVE READ 2026-12-07T20:55:24Z (the agents-writing functions: definer, EXECUTE grants per role, and whether they set a JWT claim before writing)
+```sql
+SELECT now() AS read_at, p.proname, pg_get_function_identity_arguments(p.oid) AS args, p.prosecdef AS definer, pg_get_userbyid(p.proowner) AS owner, has_function_privilege('authenticated', p.oid, 'EXECUTE') AS auth_exec, has_function_privilege('anon', p.oid, 'EXECUTE') AS anon_exec, has_function_privilege('service_role', p.oid, 'EXECUTE') AS service_exec, (p.prosrc ~* 'award_agent_points\s*\(') AS calls_award, (p.prosrc ~* 'set_config\s*\(\s*''request\.jwt') AS sets_jwt, position('request.jwt' in p.prosrc) AS jwt_pos, least(nullif(position('insert into public.users' in lower(p.prosrc)),0), nullif(position('insert into users' in lower(p.prosrc)),0), nullif(position('insert into public.agents' in lower(p.prosrc)),0)) AS first_insert_pos FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public' AND (p.proname IN ('award_agent_points','award_agent_points_once','assert_cross_tenant_read_isolation','assert_tenant_isolation','repoint_user_identity','handle_new_auth_user') OR p.prosrc ~* 'award_agent_points\s*\(') ORDER BY 2
+```
+Result:
+- `award_agent_points` and `award_agent_points_once`: SECURITY DEFINER, EXECUTE for `service_role` only.
+- `handle_new_auth_user` and `repoint_user_identity`: SECURITY DEFINER, EXECUTE for anon, authenticated and service_role.
+- The two self-tests set a JWT claim (positions 2255 and 1024) only after their first INSERT (positions 649 and 503).
+
+## LR68 — LIVE READ 2026-12-07T20:55:37Z (source of the two invoker self-tests (assert_cross_tenant_read_isolation, assert_tenant_isolation))
+```sql
+SELECT now() AS read_at, p.proname, regexp_replace(p.prosrc, '\s+', ' ', 'g') AS src FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public' AND p.proname IN ('assert_cross_tenant_read_isolation','assert_tenant_isolation')
+```
+Result:
+- Both insert their users (and, for the first, agents) rows BEFORE they set `request.jwt.claims`, so under the m1373 / m1374 end-user test the owner running them from the SQL editor passes.
+
+## LR69 — LIVE READ 2026-12-07T20:55:45Z (every policy on public.contacts, with roles and text)
+```sql
+SELECT now() AS read_at, policyname, permissive, roles::text[] AS roles, cmd, qual, with_check FROM pg_policies WHERE schemaname = 'public' AND tablename = 'contacts' ORDER BY cmd, policyname
+```
+Result:
+- 16 policies, all roles `public`: DELETE `broker_delete_brokerage_contacts`, `platform_admin_delete_contacts`; INSERT `agent_insert_own_contacts`, `broker_insert_contacts`, `platform_admin_insert_contacts`; SELECT `agent_read_own_contacts`, `broker_read_brokerage_contacts`, `compliance_read_brokerage_contacts`, `contact_read_self`, `contacts_vendor_scoped_read`, `platform_admin_read_contacts`, `tc_read_brokerage_contacts`, `team_lead_read_team_contacts`; UPDATE `agent_update_own_contacts`, `broker_update_brokerage_contacts`, `platform_admin_update_contacts`.
+- `tc_read_brokerage_contacts` admits a tc seat to every contact of its tenant; the three broker policies admit broker / broker_owner to the whole tenant; `broker_update_brokerage_contacts` has no WITH CHECK. Text quoted in m1375's rollback.
+- **Finding (P1):** OC-5 and OC-2 are not held at the database (m1375).
+
+## LR70 — LIVE READ 2026-12-07T20:57:53Z (BEFORE state for Packet 11, m1355: the composition row, the registry's columns and CHECKs, the thumbnail row)
+```sql
+SELECT now() AS read_at, (SELECT count(*) FROM public.remotion_compositions WHERE composition_id = 'FullListingPresentation') AS full_presentation_rows, (SELECT count(*) FROM public.remotion_compositions) AS compositions_total, (SELECT array_agg(column_name::text ORDER BY column_name) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'remotion_compositions' AND column_name IN ('composition_id','display_name','category','orientation','width','height','duration_frames','fps','requires_did_avatar','requires_voiceover','tier_access','is_active','seo_title','seo_description','thumbnail_composition_id','supports_bookends','stock_intro_category','stock_outro_category','asset_manager_notes')) AS named_columns_present, (SELECT array_agg(pg_get_constraintdef(c.oid)) FROM pg_constraint c WHERE c.conrelid = 'public.remotion_compositions'::regclass AND c.contype IN ('c','u','p')) AS constraints, (SELECT count(*) FROM public.remotion_compositions WHERE composition_id = 'VideoCoverThumb') AS cover_thumb_rows
+```
+Result:
+- `FullListingPresentation` rows: **0**. Compositions: 34. `VideoCoverThumb` rows: 1.
+- All 19 columns the INSERT names exist. The category CHECK admits `presentation`; the orientation CHECK admits `horizontal`; PRIMARY KEY (composition_id).
+
+## LR71 — LIVE READ 2026-12-07T20:57:55Z (BEFORE state for Packet 12, m1360: email_campaigns columns, campaign and claim counts, the CHECK)
+```sql
+SELECT now() AS read_at, (SELECT array_agg(column_name::text || ':' || data_type ORDER BY column_name) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'email_campaigns' AND column_name IN ('delivered_count','recipient_count','accepted_count','status','brokerage_id')) AS cols, (SELECT count(*) FROM public.email_campaigns) AS campaigns, (SELECT count(*) FROM public.email_campaigns WHERE status = 'sent') AS campaigns_sent, (SELECT count(*) FROM public.outcome_reconciliations WHERE channel = 'email' AND entity_type = 'email_campaign') AS campaign_claims, (SELECT count(*) FROM pg_constraint WHERE conname = 'email_campaigns_accepted_count_nonnegative') AS check_present
+```
+Result:
+- Columns present: `brokerage_id` uuid, `delivered_count` integer, `recipient_count` integer, `status` text; **no `accepted_count`**.
+- Campaigns 0, sent 0, campaign claims 0; the CHECK is not present.
+
+## LR72 — LIVE READ 2026-12-07T20:58:06Z (every policy on public.vendors, and the vendor-reach helper functions)
+```sql
+SELECT now() AS read_at, (SELECT json_agg(json_build_object('p', policyname, 'cmd', cmd, 'roles', roles, 'perm', permissive, 'using', qual, 'check', with_check) ORDER BY cmd, policyname) FROM pg_policies WHERE schemaname = 'public' AND tablename = 'vendors') AS policies, (SELECT json_agg(json_build_object('name', p.proname, 'definer', p.prosecdef, 'src', regexp_replace(p.prosrc, '\s+', ' ', 'g'))) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public' AND p.proname IN ('is_tenant_staff_seat','current_user_brokerage_id','vendor_has_contact_access','current_user_type')) AS fns, (SELECT json_agg(t.tgname) FROM pg_trigger t WHERE t.tgrelid = 'public.vendors'::regclass AND NOT t.tgisinternal) AS triggers, (SELECT relrowsecurity::text || '/' || relforcerowsecurity::text FROM pg_class WHERE oid = 'public.vendors'::regclass) AS rls_forced
+```
+Result:
+- `vendors_tenant_update` (UPDATE) and `vendors_tenant_delete` (DELETE), roles public: `brokerage_id = current_user_brokerage_id()` with **no seat predicate**. `vendors_tenant_insert` carries `is_tenant_staff_seat()`. `vendors_tenant_select` (authenticated) is tenant-only.
+- **Finding (P0, R2E-01):** a vendor seat can raise its own access level and read every tenant contact (m1376).
+
+## LR73 — LIVE READ 2026-12-07T20:58:37Z (table ACLs and column-level ACLs of agents, users and vendors)
+```sql
+SELECT now() AS read_at, c.relname, c.relacl::text AS table_acl, (SELECT count(*) FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped AND a.attacl IS NOT NULL) AS columns_with_own_acl, (SELECT string_agg(a.attname, ',' ORDER BY a.attnum) FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped) AS columns FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relname IN ('users','agents','vendors') ORDER BY 2
+```
+Result:
+- All three: `anon=arwdDxtm`, `authenticated=arwdDxtm`, `service_role=arwdDxtm`; **0 columns with their own ACL**. So a column REVOKE alone changes nothing while the table-level grant stands.
+
+## LR74 — LIVE READ 2026-12-07T20:59:36Z (the full sweep: every end-user write policy on every public table, classed V1 (no role/seat predicate) and V3 (NULL-tenant arm), with exposed columns)
+```sql
+WITH t AS (SELECT c.oid, c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind IN ('r','p')), pol AS (SELECT p.tablename, p.policyname, p.cmd, p.roles::text[] AS roles, p.permissive, coalesce(p.qual,'') || ' ' || coalesce(p.with_check,'') AS e FROM pg_policies p WHERE p.schemaname = 'public'), endu AS (SELECT * FROM pol WHERE permissive = 'PERMISSIVE' AND roles && ARRAY['public','authenticated','anon']::text[]), v1 AS (SELECT tablename, policyname, cmd FROM endu WHERE cmd IN ('UPDATE','DELETE','ALL') AND e ~* '(auth\.uid\(\)|current_user_brokerage_id|user_brokerage_ids|has_brokerage_access|current_user_agent_id)' AND e !~* '(user_type|current_user_type|is_tenant_staff_seat|is_platform|platform_role|is_tenant_principal|team_lead_id|_admin\(|is_admin|is_broker|role\(\)|service_role|is_lead_visible_role|organization_members|is_tenant_admin|can_[a-z_]+\()'), v3 AS (SELECT tablename, policyname, cmd FROM endu WHERE e ~* 'brokerage_id\s+IS\s+NULL'), cols AS (SELECT t.relname, a.attname, has_column_privilege('authenticated', t.oid, a.attnum, 'UPDATE') AS au, has_column_privilege('anon', t.oid, a.attnum, 'UPDATE') AS an FROM t JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum > 0 AND NOT a.attisdropped WHERE a.attname ~* '^(brokerage_id|location_id|team_id|user_id|agent_id|owner_id|[a-z_]*_user_id|role|user_type|platform_role|access_level|access_expires_at|status|[a-z_]*approval_status|approved_at|approved_by|compliance_status|verified|verified_at|verified_by|category|tier|[a-z_]*_tier|subscription_[a-z_]*|price|amount|[a-z_]*_amount|[a-z_]*_fee|[a-z_]*_split|commission[a-z_]*|budget[a-z_]*|payout[a-z_]*|stripe_[a-z_]*|is_active)$'), hit AS (SELECT tablename FROM v1 UNION SELECT tablename FROM v3) SELECT now() AS read_at, (SELECT count(*) FROM t) AS tables_scanned, (SELECT count(*) FROM pol) AS policies_scanned, (SELECT count(*) FROM endu) AS end_user_permissive_policies, (SELECT count(*) FROM endu WHERE cmd IN ('UPDATE','DELETE','ALL')) AS end_user_write_policies, (SELECT count(DISTINCT tablename) FROM v1) AS v1_tables, (SELECT count(DISTINCT tablename) FROM v3) AS v3_tables, (SELECT json_agg(json_build_object('t', h.tablename, 'v1', (SELECT string_agg(v1.cmd || ':' || v1.policyname, '; ') FROM v1 WHERE v1.tablename = h.tablename), 'v3', (SELECT string_agg(v3.cmd || ':' || v3.policyname, '; ') FROM v3 WHERE v3.tablename = h.tablename), 'cols', (SELECT string_agg(c.attname || CASE WHEN c.an THEN '' ELSE '(auth only)' END, ',') FROM cols c WHERE c.relname = h.tablename AND (c.au OR c.an))) ORDER BY h.tablename) FROM hit h) AS tables
+```
+Result:
+- tables scanned **813**; policies scanned **2,067**; end-user PERMISSIVE **2,040**; end-user write policies **1,054**.
+- V1 tables **387**; V3 tables **173** (136 on UPDATE/DELETE/ALL, 37 on SELECT/INSERT only); 425 tables hit by either; on 418 of them anon also holds UPDATE on an exposed column.
+- The result exceeded the tool's output size; it was read from the saved result file. Ranked lists: the packets document's catalog sweep.
+
+## LR75 — LIVE READ 2026-12-07T21:00:34Z (the four showing / open-house tables: every policy, row counts and NULL-tenant counts; vendors' access_level census)
+```sql
+SELECT now() AS read_at, (SELECT json_agg(json_build_object('t', tablename, 'p', policyname, 'cmd', cmd, 'roles', roles, 'using', qual, 'check', with_check) ORDER BY tablename, cmd) FROM pg_policies WHERE schemaname = 'public' AND tablename IN ('showings','open_house_attendees','showing_feedback_requests','open_house_events')) AS policies, (SELECT count(*) FROM public.showings) AS showings_rows, (SELECT count(*) FROM public.showings WHERE brokerage_id IS NULL) AS showings_null, (SELECT count(*) FROM public.open_house_attendees) AS oha_rows, (SELECT count(*) FROM public.open_house_attendees WHERE brokerage_id IS NULL) AS oha_null, (SELECT count(*) FROM public.showing_feedback_requests) AS sfr_rows, (SELECT count(*) FROM public.showing_feedback_requests WHERE brokerage_id IS NULL) AS sfr_null, (SELECT count(*) FROM public.open_house_events) AS ohe_rows, (SELECT count(*) FROM public.open_house_events WHERE brokerage_id IS NULL) AS ohe_null, (SELECT json_agg(json_build_object('t', c.relname, 'nullable', a.attnotnull = false, 'trg', (SELECT count(*) FROM pg_trigger tg WHERE tg.tgrelid = c.oid AND NOT tg.tgisinternal))) FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'brokerage_id' WHERE c.relnamespace = 'public'::regnamespace AND c.relname IN ('showings','open_house_attendees','showing_feedback_requests','open_house_events')) AS brokerage_col, (SELECT json_agg(json_build_object('lvl', access_level, 'n', n)) FROM (SELECT access_level, count(*) AS n FROM public.vendors GROUP BY 1) v) AS vendors_by_level
+```
+Result:
+- `showings`, `open_house_attendees`, `showing_feedback_requests`, `open_house_events`: UPDATE and DELETE (authenticated) are `(brokerage_id IS NULL) OR (brokerage_id = current_user_brokerage_id())`; SELECT the same on the first three.
+- Rows **0** in all four; rows with `brokerage_id` NULL **0** in all four.
+- `vendors` by access_level: `transaction_only` 1.
+- **Finding (P1 latent, R2E-02):** m1377.
+
+## LR76 — LIVE READ 2026-12-07T21:01:35Z (source of the self-reach helpers (current_user_agent_id, has_brokerage_access, is_own_agent_id, is_self_contact, portal_*))
+```sql
+SELECT now() AS read_at, p.proname, pg_get_function_identity_arguments(p.oid) AS args, p.prosecdef AS definer, regexp_replace(p.prosrc, '\s+', ' ', 'g') AS src FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public' AND (p.proname IN ('is_self_contact','current_user_agent_id','is_own_agent_id','has_brokerage_access') OR p.proname ~ '^(is_portal|portal_|is_seller|seller_)') ORDER BY 2
+```
+Result:
+- All SECURITY DEFINER. `is_self_contact(contact_id uuid)` compares `id = contact_id` where the argument name equals the column name `contacts.contact_id`, so the comparison can resolve to the column (latent; OPEN).
+
+## LR77 — LIVE READ 2026-12-07T21:01:48Z (is_self_contact exposure: contacts where id = contact_id, portal-linked contacts, and the policies that use it (counts and names))
+```sql
+SELECT now() AS read_at, (SELECT count(*) FROM public.contacts) AS contacts, (SELECT count(*) FROM public.contacts WHERE id = contact_id) AS id_equals_contact_id, (SELECT count(*) FROM public.contacts WHERE contact_user_id IS NOT NULL) AS with_portal_user, (SELECT count(*) FROM public.contacts WHERE contact_user_id IS NOT NULL AND id = contact_id) AS portal_rows_id_equals_contact_id, (SELECT json_agg(tablename || '.' || policyname || ':' || cmd) FROM pg_policies WHERE schemaname = 'public' AND (coalesce(qual,'') || coalesce(with_check,'')) ~ 'is_self_contact') AS policies_using_is_self_contact, (SELECT count(*) FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prosrc ~ 'is_self_contact\s*\(') AS functions_calling_it
+```
+Result:
+- contacts 4; `id = contact_id` 0; with a portal user 0. Policies using `is_self_contact`: `notifications_tenant_insert`, `documents_tenant_select`, `client_portal_messages_tenant_insert`, `portal_access_logs_tenant_insert`, `client_documents_tenant_insert` and others. Latent today (0 portal-linked contacts).
+
+## LR78 — LIVE READ 2026-12-07T21:02:41Z (V4: every stop / opt-out / DNC / TCPA / consent / unsubscribe / suppress column in public, who may UPDATE it, and the write policies of its table)
+```sql
+WITH t AS (SELECT c.oid, c.relname FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r','p')), cols AS (SELECT t.relname, a.attname, has_column_privilege('authenticated', t.oid, a.attnum, 'UPDATE') AS au, has_column_privilege('anon', t.oid, a.attnum, 'UPDATE') AS an FROM t JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum > 0 AND NOT a.attisdropped WHERE a.attname ~* '(stop_flag|opt_out|optout|opted_out|do_not_|dnc|tcpa|consent|unsubscrib|suppress)'), pol AS (SELECT tablename, string_agg(cmd || ':' || policyname, '; ' ORDER BY policyname) AS writes FROM pg_policies WHERE schemaname = 'public' AND permissive = 'PERMISSIVE' AND cmd IN ('UPDATE','ALL') AND roles::text[] && ARRAY['public','authenticated','anon']::text[] GROUP BY tablename) SELECT now() AS read_at, (SELECT count(DISTINCT relname) FROM cols) AS tables_with_consent_columns, (SELECT count(*) FROM cols) AS consent_columns, (SELECT count(*) FROM cols WHERE au) AS auth_updatable, (SELECT count(*) FROM cols WHERE an) AS anon_updatable, (SELECT json_agg(json_build_object('t', x.relname, 'cols', x.cols, 'update_policies', p.writes) ORDER BY x.relname) FROM (SELECT relname, string_agg(attname || CASE WHEN au AND an THEN '' WHEN au THEN '(auth)' ELSE '(none)' END, ',' ORDER BY attname) AS cols FROM cols GROUP BY relname) x LEFT JOIN pol p ON p.tablename = x.relname) AS by_table
+```
+Result:
+- **27** tables, **83** such columns; `authenticated` may UPDATE **80**, `anon` **80**.
+- `contacts` 27 and `leads` 16 by the packet's derivation (m1379); the other 25 tables are listed OPEN in the packets document.
+
+## LR79 — LIVE READ 2026-12-07T21:03:23Z (the text of handle_new_auth_user() and the trigger that runs it)
+```sql
+SELECT now() AS read_at, pg_get_functiondef('public.handle_new_auth_user()'::regprocedure) AS def, (SELECT string_agg(t.tgname || ' on ' || c.relnamespace::regnamespace::text || '.' || c.relname || ' ' || pg_get_triggerdef(t.oid), ' | ') FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid WHERE t.tgfoid = 'public.handle_new_auth_user()'::regprocedure) AS used_by
+```
+Result:
+- `on_auth_user_created`: AFTER INSERT ON `auth.users` FOR EACH ROW.
+- The function seeds `brokerage_id` and `user_type` from `raw_user_meta_data` (default `agent`). Text quoted in full in Packet 13 of the packets document, for m1373's rollback.
+
+## LR80 — LIVE READ 2026-12-07T21:04:41Z (agent_cap_tracking and agent_commission_profiles: policies, helper sources, columns, grants and counts (handed to lane 159B2))
+```sql
+SELECT now() AS read_at, (SELECT json_agg(json_build_object('t', tablename, 'p', policyname, 'cmd', cmd, 'roles', roles, 'using', qual, 'check', with_check) ORDER BY tablename, cmd) FROM pg_policies WHERE schemaname = 'public' AND tablename IN ('agent_cap_tracking','agent_commission_profiles')) AS policies, (SELECT json_agg(json_build_object('f', p.proname, 'definer', p.prosecdef, 'src', regexp_replace(p.prosrc, '\s+', ' ', 'g'))) FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname IN ('agent_team_id','current_user_led_team_id','is_brokerage_finance_admin')) AS fns, (SELECT string_agg(a.attname, ',' ORDER BY a.attnum) FROM pg_attribute a WHERE a.attrelid = 'public.agent_cap_tracking'::regclass AND a.attnum > 0 AND NOT a.attisdropped) AS cap_cols, (SELECT relacl::text FROM pg_class WHERE oid = 'public.agent_cap_tracking'::regclass) AS cap_acl, (SELECT count(*) FROM public.agent_cap_tracking) AS cap_rows, (SELECT count(*) FROM pg_trigger WHERE tgrelid = 'public.agent_cap_tracking'::regclass AND NOT tgisinternal) AS cap_triggers, (SELECT string_agg(a.attname, ',' ORDER BY a.attnum) FROM pg_attribute a WHERE a.attrelid = 'public.agent_commission_profiles'::regclass AND a.attnum > 0 AND NOT a.attisdropped) AS acp_cols, (SELECT count(*) FROM public.agent_commission_profiles) AS acp_rows
+```
+Result:
+- `agent_cap_tracking`: write arms admit finance admins AND the agent's own team lead; the agent-own arm is in the INSERT/UPDATE policies; ACL `arwdDxtm`; 4 rows; 0 triggers.
+- `agent_commission_profiles`: no agent-own arm, only the led-team arm (m473's ruling); 1 row.
+- Drafted by lane 159B2 as m1378.
+
+## LR81 — LIVE READ 2026-12-07T21:05:40Z (money variant: every end-user write policy whose arm admits the row's own subject (agent, user, led team, creator))
+```sql
+SELECT now() AS read_at, count(DISTINCT tablename) AS tables, count(*) AS policies, string_agg(DISTINCT tablename, ',' ORDER BY tablename) AS table_list FROM pg_policies WHERE schemaname = 'public' AND permissive = 'PERMISSIVE' AND cmd IN ('INSERT','UPDATE','DELETE','ALL') AND roles::text[] && ARRAY['public','authenticated','anon']::text[] AND (coalesce(qual,'') || ' ' || coalesce(with_check,'')) ~* '(current_user_agent_id\(\)|is_own_agent_id\(|current_user_led_team_id\(\)|user_id\s*=\s*auth\.uid\(\)|agent_user_id\s*=\s*auth\.uid\(\)|created_by\s*=\s*auth\.uid\(\))'
+```
+Result:
+- **96** tables, **175** policies. 21 of the 96 are read by a money computation (listed with their sinks in the packets document).
+
+## LR82 — LIVE READ 2026-12-07T21:13:25Z (public functions whose bodies write vendors, the showing family, contacts or leads)
+```sql
+WITH t(tbl) AS (VALUES ('vendors'),('showings'),('open_house_attendees'),('showing_feedback_requests'),('open_house_events'),('contacts'),('leads')) SELECT now() AS read_at, t.tbl, p.proname, p.prosecdef, has_function_privilege('authenticated', p.oid, 'EXECUTE') AS auth_exec, has_function_privilege('anon', p.oid, 'EXECUTE') AS anon_exec, (p.prosrc ~* ('(update|insert\s+into)\s+(public\.)?' || t.tbl || '\M')) AS writes FROM t JOIN pg_proc p ON p.pronamespace = 'public'::regnamespace AND p.prosrc ~* ('(update|insert\s+into)\s+(public\.)?' || t.tbl || '\M') ORDER BY t.tbl, p.proname
+```
+Result:
+- Only `contacts` is written: `adjust_lead_score` (SECURITY DEFINER; EXECUTE anon and authenticated), and the two invoker self-tests.
+- No public function writes `vendors`, `showings`, `open_house_attendees`, `showing_feedback_requests`, `open_house_events` or `leads`.
+
+## LR83 — LIVE READ 2026-12-07T21:15:44Z (vendors: every column's nullability, default, and INSERT / UPDATE privilege for authenticated and anon)
+```sql
+SELECT now() AS read_at, c.column_name, c.is_nullable, c.column_default, has_column_privilege('authenticated', 'public.vendors', c.column_name, 'INSERT') AS auth_ins, has_column_privilege('authenticated', 'public.vendors', c.column_name, 'UPDATE') AS auth_upd, has_column_privilege('anon', 'public.vendors', c.column_name, 'UPDATE') AS anon_upd FROM information_schema.columns c WHERE c.table_schema = 'public' AND c.table_name = 'vendors' ORDER BY c.ordinal_position
+```
+Result:
+- 29 columns; `authenticated` INSERT and UPDATE, and `anon` UPDATE, are true on **all 29**.
+- Defaults include `access_level` = `transaction_only` and `status` = `active`.
+
+## LR84 — LIVE READ 2026-12-07T21:16:15Z (the policies on vendors and the four showing / open-house tables, with full text)
+```sql
+SELECT now() AS read_at, tablename, policyname, permissive, roles::text, cmd, qual, with_check FROM pg_policies WHERE schemaname = 'public' AND tablename IN ('vendors','showings','open_house_attendees','showing_feedback_requests','open_house_events') ORDER BY tablename, cmd, policyname
+```
+Result:
+- 20 policies: 4 on `vendors` (insert, select, update, delete) and 4 on each showing-family table. INSERT policies have roles `public`; the others `authenticated` (vendors update/delete: `public`). Texts quoted in the m1376 and m1377 rollbacks.
+
+## LR85 — LIVE READ 2026-12-07T21:16:54Z (contacts' self-read and vendor-read policies; SELECT policies on listings, showing_requests, showing_feedback, offers)
+```sql
+SELECT now() AS read_at, tablename, policyname, cmd, qual FROM pg_policies WHERE schemaname = 'public' AND ((tablename = 'contacts' AND policyname IN ('contact_read_self','contacts_vendor_scoped_read')) OR (tablename IN ('listings','showing_requests','showing_feedback','offers') AND cmd = 'SELECT')) ORDER BY tablename, policyname
+```
+Result:
+- `contact_read_self`: user_type `contact` AND `contact_user_id = auth.uid()`. `contacts_vendor_scoped_read`: user_type `vendor` AND the vendor-access helper.
+- 11 policies read; used to model m1377's portal party arm.
+
+## LR86 — LIVE READ 2026-12-07T21:17:03Z (source of is_tenant_staff_seat, is_lead_visible_role, offer_contact_party_visible, offer_staff_visible)
+```sql
+SELECT now() AS read_at, p.oid::regprocedure AS sig, p.prosecdef, p.provolatile, p.proconfig::text AS cfg, p.prosrc FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname IN ('offer_contact_party_visible','offer_staff_visible','is_tenant_staff_seat','is_lead_visible_role')
+```
+Result:
+- `is_tenant_staff_seat()`: user_type IN agent, isa, tc, team_lead, broker, broker_admin, broker_owner, admin, compliance_officer, title_agent, support, superadmin (definer, search_path pinned). No vendor, no contact.
+- `offer_contact_party_visible(uuid)`: a portal seat reaches an offer of its own contact or listing, behind `document_account_active()`.
+
+## LR87 — LIVE READ 2026-12-07T21:23:43Z (ACL, row security and trigger count of the nine tables the packets touch)
+```sql
+SELECT now() AS read_at, c.relname, c.relacl::text AS acl, c.relrowsecurity, c.relforcerowsecurity, (SELECT count(*) FROM pg_trigger t WHERE t.tgrelid = c.oid AND NOT t.tgisinternal) AS user_triggers FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relname IN ('contacts','leads','showings','open_house_attendees','showing_feedback_requests','open_house_events','vendors','users','agents') ORDER BY 2
+```
+Result:
+- `agents`, `contacts`, `leads`, `open_house_attendees`, `open_house_events`, `showing_feedback_requests`, `showings`, `users`, `vendors`: every one `anon=arwdDxtm`, `authenticated=arwdDxtm`; RLS on, not forced.
+- Non-internal triggers: agents 2, contacts 1, every other 0.
+
+## LR88 — LIVE READ 2026-12-07T21:23:52Z (the one trigger on contacts, and whether it touches a consent column)
+```sql
+SELECT now() AS read_at, t.tgname, p.proname, p.prosecdef, pg_get_triggerdef(t.oid) AS def, (p.prosrc ~* '(call_stop|opt_out|dnc|tcpa|consent|unsubscri)') AS touches_consent FROM pg_trigger t JOIN pg_proc p ON p.oid = t.tgfoid WHERE t.tgrelid = 'public.contacts'::regclass AND NOT t.tgisinternal
+```
+Result:
+- `trg_contacts_emit_agent_assigned` → `emit_contact_agent_assigned` (definer): AFTER INSERT OR UPDATE OF `agent_id`. It touches no consent column.
+
+## LR89 — LIVE READ 2026-12-07T21:13:33Z (RECORDED OUT OF ORDER: adjust_lead_score — signature, definer, owner, ACL, source)
+```sql
+SELECT now() AS read_at, p.oid::regprocedure AS sig, p.prosecdef, pg_get_userbyid(p.proowner) AS owner, p.proacl::text AS acl, p.prosrc FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname = 'adjust_lead_score'
+```
+Result:
+- This read ran between LR82 and LR83 and was numbered late, so it is recorded here as LR89.
+- `adjust_lead_score(uuid, integer, text)`: SECURITY DEFINER, owner postgres, ACL `=X/postgres` (PUBLIC), `anon=X`, `authenticated=X`, `service_role=X`.
+- Body: `UPDATE public.contacts SET engagement_score = COALESCE(engagement_score, 0) + p_adjustment, updated_at = NOW() WHERE id = p_contact_id` — no tenant or seat check.
+- **Finding (P0, needs a number):** anyone, signed in or not, can change any tenant's contact score.
+
+## LR90 — LIVE READ 2026-12-07T21:44:03Z (invitation tables' policies, ACLs and status counts; the auth trigger; users.user_type nullability)
+```sql
+SELECT to_char(now() AT TIME ZONE 'utc', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS read_at, (SELECT json_agg(json_build_object('t', tablename, 'p', policyname, 'cmd', cmd, 'roles', roles, 'using', qual, 'check', with_check) ORDER BY tablename, cmd, policyname) FROM pg_policies WHERE schemaname = 'public' AND tablename IN ('user_invitations', 'vendor_invitations')) AS policies, (SELECT json_agg(json_build_object('t', c.relname, 'rls', c.relrowsecurity, 'acl', c.relacl::text, 'triggers', (SELECT count(*) FROM pg_trigger g WHERE g.tgrelid = c.oid AND NOT g.tgisinternal))) FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relname IN ('user_invitations', 'vendor_invitations')) AS tables, (SELECT json_agg(json_build_object('status', status, 'n', n)) FROM (SELECT status, count(*) AS n FROM public.user_invitations GROUP BY status) s) AS user_invitations_by_status, (SELECT json_agg(json_build_object('status', status, 'n', n)) FROM (SELECT status, count(*) AS n FROM public.vendor_invitations GROUP BY status) s) AS vendor_invitations_by_status, (SELECT string_agg(t.tgname || ': ' || pg_get_triggerdef(t.oid), ' | ') FROM pg_trigger t WHERE t.tgfoid = 'public.handle_new_auth_user()'::regprocedure) AS auth_trigger, (SELECT is_nullable || '/' || coalesce(column_default, 'no default') FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'user_type') AS users_user_type_nullable_default
+```
+Result:
+- `user_invitations_tenant_write` (ALL): tenant AND user_type IN broker, broker_admin, admin, **team_lead** — no limit on the invited type. `user_invitations_tenant_read`: tenant or platform admin.
+- `vendor_invitations`: insert admits agent too; update admits broker, broker_admin, admin, team_lead.
+- Both tables: RLS on, ACL `arwdDxtm` for anon and authenticated, 1 trigger each; 0 invitations of any status.
+- `on_auth_user_created`: AFTER INSERT ON `auth.users`. `users.user_type`: NOT NULL, no default (so m1373's trigger names `contact`).
+- **Finding (needs a number):** a team lead can write an invitation row for any user_type.
+
+## LR91 — LIVE READ 2026-12-07T22:12:01Z (embed_sessions: which time column exists, its default, and row counts — the one test:schema-drift site that is not a pending use)
+```sql
+SELECT to_char(now() AT TIME ZONE 'utc', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS read_at, c.column_name, c.data_type, c.is_nullable, c.column_default, (SELECT count(*) FROM public.embed_sessions) AS rows_total, (SELECT count(*) FROM public.embed_sessions WHERE started_at IS NULL) AS rows_started_at_null FROM information_schema.columns c WHERE c.table_schema = 'public' AND c.table_name = 'embed_sessions' AND c.column_name IN ('started_at', 'created_at', 'ended_at') ORDER BY c.column_name
+```
+Result:
+- `started_at`: timestamptz, NOT NULL, default `now()`. `ended_at`: timestamptz, nullable, no default. **No `created_at` column.**
+- 0 rows; 0 with `started_at` NULL.
+- **Finding (fixed in code):** the hourly per-widget bound in `app/api/embed/session/route.ts` filtered `created_at`, so its read was refused (42703) and every live session answered 503. It now filters `started_at`, and the `test:wave159-f4` fixture seeds `started_at`.

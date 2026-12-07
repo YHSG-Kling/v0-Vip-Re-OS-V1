@@ -580,7 +580,12 @@ export async function certifyAgent(agentId: string) {
     // .select() the update and count what came back: an UPDATE that matches
     // nothing also resolves with error null, and "nobody was activated" must
     // never render as "activated".
-    const { data: activated, error: activateError } = await supabase
+    // SERVICE CLIENT, behind the gate above (wave 159, lane 159B, m1374): is_active and onboarding_status are a brokerage's
+    // decision about ANOTHER person's seat. The caller's session could never write them — agents_update_own admits only the
+    // caller's own row, so a broker's activation matched no row — and m1374 makes both server-only. Identity, role and tenant
+    // came from the session (getAgentContext, isAdminOrBroker); the update stays pinned to ctx.brokerageId and is counted.
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const { data: activated, error: activateError } = await createServiceClient()
       .from("agents")
       .update({ is_active: true, onboarding_status: "completed", updated_at: now })
       .eq("id", agentId)
