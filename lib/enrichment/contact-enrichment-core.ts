@@ -65,7 +65,7 @@ import { mergeLifeEvents } from "@/lib/enrichment/life-event-vocabulary"
 import { validateEmail, validatePhone } from "@/lib/contact-validation"
 import { trackVendorUsageService } from "@/lib/vendor-governance/track-vendor-usage"
 import { isContactInLiveDeal, contactsInLiveDeals } from "./deal-suppression"
-import { hasUsableIdentifier, contactPointsToBuy } from "./identifier-guard"
+import { hasUsableIdentifier, contactPointsToBuy, isCreationEnrichmentTrigger } from "./identifier-guard"
 // Wave 142 (lane 142D): the inline drain dispatch — pure, the drain itself is imported lazily inside it.
 import { dispatchInlineEnrichmentDrain, type InlineEnrichmentDrain, type InlineDrainDispatch } from "./inline-drain"
 
@@ -227,7 +227,7 @@ export async function queueContactEnrichment(params: {
   inlineDrain?: InlineEnrichmentDrain | false
 }): Promise<{
   queued: boolean
-  reason?: "already_queued" | "recently_enriched" | "live_deal" | "not_found" | "no_identifier" | "backlog" | "error"
+  reason?: "already_queued" | "already_enriched" | "recently_enriched" | "live_deal" | "not_found" | "no_identifier" | "backlog" | "error"
   error?: string
   /** Wave 142: whether the just-written row was handed to the inline drain, and why / why not. */
   drain?: InlineDrainDispatch
@@ -290,6 +290,25 @@ export async function queueContactEnrichment(params: {
   // is what turns an idempotency guard into a double-charge.
   if (existingError) return { queued: false, reason: "error", error: existingError.message }
   if (existing?.id) return { queued: false, reason: "already_queued" }
+
+  // WAVE 159 (lane 159T, OC-18/19) — ENRICHED ONCE. A CREATION trigger (a form, a landing page, a chat, an
+  // integration, an import, a promotion) buys enrichment for a person ONCE. The guards above stop a second
+  // purchase only while the first is pending or inside the freshness window; a duplicate website submission
+  // or a webhook replay eight days later re-bought it. A COMPLETED row for this contact in this tenant now
+  // refuses the creation path for good; the deliberate REFRESH triggers (deal_ended, idle_hands,
+  // consent_recovery, manual_request) keep the freshness rule. A refused read fails closed (§3).
+  if (isCreationEnrichmentTrigger(params.triggerType)) {
+    const { data: bought, error: boughtError } = await supabase
+      .from("lead_enrichment_queue")
+      .select("id")
+      .eq("brokerage_id", brokerageId)
+      .eq("contact_id", contactId)
+      .eq("status", "completed")
+      .limit(1)
+      .maybeSingle()
+    if (boughtError) return { queued: false, reason: "error", error: `enriched-once check: ${boughtError.message}` }
+    if (bought?.id) return { queued: false, reason: "already_enriched" }
+  }
 
   // ── BACKLOG CAP — the bound on a list/bulk import ──────────────────────────
   // Counted over `contact_id`-bearing rows only, so a 5,000-row import cannot be

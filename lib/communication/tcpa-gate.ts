@@ -298,14 +298,26 @@ export async function enforceTCPACompliance(input: TCPAGateInput): Promise<TCPAG
           ? await readPromotionalContactDecision(svc, {
               brokerageId: tenant, contactId: input.contactId, channel: input.channel === "call" ? "voice" : "sms",
               promotional: input.channelPurpose === "campaign", artificialVoice: input.artificialVoice === true && input.channel === "call",
+              phone: input.phone,
             })
           : null
         if (!decision || !decision.allowed) {
-          const reason: TCPABlockReason = !decision || decision.basis === "unreadable" ? "other" : decision.basis === "purpose_not_covered" || decision.basis === "artificial_voice_not_consented" ? "no_consent" : "opted_out"
+          const reason: TCPABlockReason = !decision || decision.basis === "unreadable" ? "other" : decision.basis === "purpose_not_covered" || decision.basis === "artificial_voice_not_consented" || decision.basis === "no_evidence" ? "no_consent" : "opted_out"
           const log = await writeLog(input, "blocked", reason, { reason: decision?.basis ?? "no_tenant", consent_decision: decision ?? null })
           return { allowed: false, blockReason: reason, message: decision ? `Not sent: ${decision.reason}` : "The contact has no tenant on record, so its consent cannot be read — nothing was sent.", logEntryId: log }
         }
-        consentReadback = { consent_decision: { basis: decision.basis, consent_event_id: decision.consentEventId, consent_text_version: decision.consentTextVersion, consent_text_hash: decision.consentTextHash, privacy: decision.privacy } }
+        // WAVE 159 (159E1, gate G159-14, owner canary 56) — THE FLAG IS NOT EVIDENCE. `contacts.tcpa_consent` is one Boolean that
+        // imports, older forms and a service box have all set; by itself it authorizes nothing. Every non-transactional text or call
+        // — promotional or not, from every caller of this gate — goes only when the decision names a record: a consent row for the
+        // channel that covers this number, or a standing privacy acceptance for texts and calls.
+        if (!decision.evidence) {
+          const log = await writeLog(input, "blocked", "no_consent", { reason: "no_evidence", tcpa_consent: true, consent_decision: decision })
+          return {
+            allowed: false, blockReason: "no_consent", logEntryId: log,
+            message: "Not sent: the contact is flagged as consenting, but no consent record for this number is on file (what they agreed to, when and where) — the flag alone authorizes nothing.",
+          }
+        }
+        consentReadback = { consent_decision: { basis: decision.basis, evidence: decision.evidence, consent_event_id: decision.consentEventId, consent_text_version: decision.consentTextVersion, consent_text_hash: decision.consentTextHash, privacy: decision.privacy } }
       }
       // Phone-status guard
       if (contact.phone_status === "invalid") {

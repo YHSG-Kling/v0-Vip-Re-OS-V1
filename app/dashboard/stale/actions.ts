@@ -20,7 +20,9 @@ import { initiateAIISAContactEngagement } from "@/app/actions/ai-isa/initiate-co
 import { toggleContactAIISA } from "@/app/actions/ai-isa/engage-contact"
 import { detectStaleContacts } from "@/lib/ai-isa/stale-contact-detector"
 import { resolveStaleThreshold } from "@/lib/ai-isa/reengagement-policy"
-import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
+// isAdminOrBroker (the tenant-admin roster) was the gate on the unassigned pool; the pool belongs to the lead desk, so
+// both doors now ask resolveLeadVisibility + leadRowInScope (lib/auth/lead-visibility.ts:266, :529).
+import { resolveLeadVisibility, leadRowInScope } from "@/lib/auth/lead-visibility"
 
 const STALE_LEAD_DAYS = 7
 
@@ -65,13 +67,26 @@ export async function loadStaleQueue(): Promise<{ data: StaleLoad } | { error: s
   if (!user) return { error: "Not authenticated" }
 
   const svc = createServiceClient()
-  const [{ data: agentRow }, { data: userRow }] = await Promise.all([
+  const [{ data: agentRow, error: agentErr }, { data: userRow, error: userErr }] = await Promise.all([
     svc.from("agents").select("id, brokerage_id").eq("user_id", user.id).maybeSingle(),
-    svc.from("users").select("brokerage_id, user_type").eq("id", user.id).maybeSingle(),
+    svc.from("users").select("brokerage_id, user_type, platform_role").eq("id", user.id).maybeSingle(),
   ])
+  if (agentErr || userErr) return { error: "We could not load your account right now." }
   if (!agentRow?.id || !agentRow.brokerage_id) return { error: "No agent profile" }
   const brokerageId = agentRow.brokerage_id
-  const isBroker = isAdminOrBroker({ user_type: (userRow?.user_type ?? "") as string })
+  // THE UNASSIGNED POOL IS THE BROKERAGE'S LEAD DESK (wave 159, lane 159A4, §7.2). `isAdminOrBroker` admitted the whole
+  // tenant-admin roster — a team lead of a multi-team tenant received up to 50 of the brokerage's unworked leads with
+  // contact details, and so did a compliance officer, whom the lead desk deliberately leaves out
+  // (LEAD_DESK_USER_TYPES, lib/auth/lead-visibility.ts:152-156). The pool is now shown only where the ONE lead reach rule
+  // puts an unassigned lead of this tenant in scope — brokerage scope, platform staff, or a team lead who leads every
+  // team of the tenant — via the same pure predicate a single-lead gate uses (leadRowInScope).
+  const vis = await resolveLeadVisibility(svc, {
+    userId: user.id,
+    userType: (userRow?.user_type ?? null) as string | null,
+    platformRole: ((userRow as { platform_role?: string | null } | null)?.platform_role ?? null),
+    brokerageId: (userRow?.brokerage_id ?? null) as string | null,
+  })
+  const isBroker = vis.allowed && leadRowInScope(vis.scope, { brokerage_id: brokerageId, agent_id: null })
 
   const staleLeadCutoff = new Date(Date.now() - STALE_LEAD_DAYS * 86_400_000).toISOString()
 
@@ -93,7 +108,7 @@ export async function loadStaleQueue(): Promise<{ data: StaleLoad } | { error: s
   // ── 1. Unassigned stale leads (broker-only) ────────────────────────────────
   let unassignedStaleLeads: StaleLeadRow[] = []
   if (isBroker) {
-    const { data: rows } = await svc
+    const { data: rows, error: poolErr } = await svc
       .from("leads")
       .select("id, first_name, last_name, email, phone, lead_stage, source, created_at")
       .eq("brokerage_id", brokerageId)
@@ -102,6 +117,7 @@ export async function loadStaleQueue(): Promise<{ data: StaleLoad } | { error: s
       .lt("created_at", staleLeadCutoff)
       .order("created_at", { ascending: true })
       .limit(50)
+    if (poolErr) return { error: "We could not load the unassigned leads right now." }
     unassignedStaleLeads = (rows ?? []).map((r: any) => ({
       id:             r.id,
       firstName:      r.first_name,
@@ -223,23 +239,39 @@ export async function claimStaleLead(leadId: string): Promise<{ success: boolean
   if (!user) return { success: false, error: "Not authenticated" }
 
   const svc = createServiceClient()
-  const [{ data: agentRow }, { data: userRow }] = await Promise.all([
+  const [{ data: agentRow, error: agentErr }, { data: userRow, error: userErr }] = await Promise.all([
     svc.from("agents").select("id, brokerage_id").eq("user_id", user.id).maybeSingle(),
-    svc.from("users").select("user_type").eq("id", user.id).maybeSingle(),
+    svc.from("users").select("brokerage_id, user_type, platform_role").eq("id", user.id).maybeSingle(),
   ])
-  if (!agentRow?.id) return { success: false, error: "No agent profile" }
-  if (!isAdminOrBroker({ user_type: (userRow?.user_type ?? "") as string })) {
-    return { success: false, error: "Only brokers / admins can assign leads" }
+  if (agentErr || userErr) return { success: false, error: "We could not load your account right now." }
+  if (!agentRow?.id || !agentRow.brokerage_id) return { success: false, error: "No agent profile" }
+  // THE LEAD DESK, NOT THE ADMIN ROSTER (wave 159, lane 159A4, §7.2) — see loadStaleQueue. A compliance officer is not on
+  // the lead desk, and a team lead of a multi-team tenant does not hold the brokerage's unassigned pool: the lead reach
+  // rule excludes an agent-less lead from a team scope (lib/auth/lead-visibility.ts:529-539), so claiming one is refused
+  // here before the lead is read, and the read below is judged by the same predicate.
+  const vis = await resolveLeadVisibility(svc, {
+    userId: user.id,
+    userType: (userRow?.user_type ?? null) as string | null,
+    platformRole: ((userRow as { platform_role?: string | null } | null)?.platform_role ?? null),
+    brokerageId: (userRow?.brokerage_id ?? null) as string | null,
+  })
+  if (!vis.allowed) {
+    return { success: false, error: vis.status === "unresolved" ? "We could not confirm your access to the lead desk." : "Only the brokerage's lead desk can assign leads" }
+  }
+  if (!leadRowInScope(vis.scope, { brokerage_id: agentRow.brokerage_id, agent_id: null })) {
+    return { success: false, error: "Unassigned leads are assigned by the brokerage's lead desk, not by a team." }
   }
 
-  const { data: lead } = await svc
+  const { data: lead, error: leadErr } = await svc
     .from("leads")
     .select("id, brokerage_id, agent_id, lead_stage, lifecycle_state, lead_score")
     .eq("id", leadId)
     .eq("brokerage_id", agentRow.brokerage_id)
     .maybeSingle()
+  if (leadErr) return { success: false, error: "We could not load that lead right now." }
   if (!lead) return { success: false, error: "Lead not found in your brokerage" }
   if (lead.agent_id) return { success: false, error: "Lead already has an assigned agent" }
+  if (!leadRowInScope(vis.scope, lead)) return { success: false, error: "Lead not found in your brokerage" }
 
   const isQualified = lead.lead_stage === "qualified"
   const isConsented = ["consented", "qualified", "assigned"].includes(lead.lifecycle_state ?? "")

@@ -192,13 +192,24 @@ export async function runSpeedToLead(
     await logError(supabase, brokerageId, "speed_to_lead_leads_query", leadsError.message)
   }
 
+  // WAVE 159 (lane 159T, OC-59): THE AI ISA MASTER SWITCH, read once per sweep through the one resolver on THIS
+  // sweep's client. OFF (or unreadable — fail closed) means no lead is claimed, arbitrated or dispatched: every
+  // lead in the window is a counted skip, and the reason is filed where the console reads it. Default ON.
+  const { readAiIsaSwitch } = await import("@/lib/ai-isa/resolve-isa-settings")
+  const isaSwitch = await readAiIsaSwitch({ brokerageId }, supabase)
+  const leadsToWork = isaSwitch.on ? (leads ?? []) : []
+  if (!isaSwitch.on && (leads ?? []).length > 0) {
+    skipped += (leads ?? []).length
+    await logError(supabase, brokerageId, `speed_to_lead_${isaSwitch.code}`, isaSwitch.reason)
+  }
+
   // The arbiter + the tenant's follow-up policy are loaded ONCE per sweep, and only when a lead is actually due.
   let arbiterMod: typeof import("@/lib/ai-isa/followup-arbiter") | null = null
   let leadPolicy: import("@/lib/ai-isa/followup-policy").FollowupPolicy | null = null
   const leadBudget = { remaining: 25 } // the sweep's model-decision ceiling (a 50-lead burst never becomes 50 model calls)
 
   let claimedLeadAt: string | null = null
-  for (const lead of leads ?? []) {
+  for (const lead of leadsToWork) {
     try {
       // CONTRACT C2 (ruling 15): re-checked per row — a conversion that landed after the select makes this a CONTACT's
       // journey (its own sweep / engagement), never a lead touch.

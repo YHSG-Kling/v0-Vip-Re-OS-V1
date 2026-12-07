@@ -56,6 +56,7 @@ import {
   type CapSource,
 } from "@/lib/commission/cap-resolver"
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
+import { assertOverseesAgentWork } from "@/lib/auth/agent-work-oversight"
 import { tierLabelForPoints } from "@/lib/gamification/tiers"
 
 export interface Agent360Goal {
@@ -192,6 +193,11 @@ export async function getAgent360Action(
   if (!caller?.brokerage_id) return { ok: false, error: "No brokerage on your profile" }
 
   const svc = createServiceClient()
+  // WAVE 159 (lane 159A4, reach audit): the roster is a list of user types, not a reach — a team lead read another team's
+  // agent's commissions, goals and recruits here, and an office broker another office's. The ONE reach rule decides, BEFORE
+  // any service read of the target (lib/auth/agent-work-oversight.ts — owners tenant-wide, brokers per office, leads per team).
+  const reach = await assertOverseesAgentWork(svc, { userId: user.id, brokerageId: caller.brokerage_id as string, userType: callerRole }, targetUserId, "agent's profile")
+  if (!reach.ok) return { ok: false, error: reach.error }
 
   // Resolve the target's agent row inside the caller's brokerage — non-agents
   // (TC, vendor, staff) simply have no 360; the page shows the base profile.
@@ -487,7 +493,7 @@ async function withSessionReceipt<T, R>(who: { userId: string; brokerageId: stri
 }
 
 async function requireManager(): Promise<
-  | { ok: true; brokerageId: string; userId: string }
+  | { ok: true; brokerageId: string; userId: string; userType: string }
   | { ok: false; error: string }
 > {
   const supabase = await createClient()
@@ -498,7 +504,15 @@ async function requireManager(): Promise<
   const role = (caller?.user_type ?? caller?.role ?? "") as string
   if (!isAdminOrBroker({ user_type: role })) return { ok: false, error: "Forbidden" }
   if (!caller?.brokerage_id) return { ok: false, error: "No brokerage on your profile" }
-  return { ok: true, brokerageId: caller.brokerage_id as string, userId: user.id }
+  return { ok: true, brokerageId: caller.brokerage_id as string, userId: user.id, userType: role }
+}
+
+/** WAVE 159 (lane 159A4): the manager's reach over the TARGET agent — the one rule (team lead: their teams; office broker: their
+ *  offices; owner: the tenant), asked before any read or write of that agent's academy or onboarding. */
+async function requireReachOver(auth: { brokerageId: string; userId: string; userType: string }, targetUserId: string | null | undefined): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!targetUserId) return { ok: false, error: "Choose an agent" }
+  const r = await assertOverseesAgentWork(createServiceClient(), auth, targetUserId, "agent")
+  return r.ok ? { ok: true } : { ok: false, error: r.error }
 }
 
 /**
@@ -512,6 +526,8 @@ export async function assignAcademyModuleAction(
 ): Promise<{ ok: boolean; error?: string; duplicate?: boolean }> {
   const auth = await requireManager()
   if (!auth.ok) return auth
+  const reach = await requireReachOver(auth, input?.targetUserId)
+  if (!reach.ok) return reach
   const svc = createServiceClient()
 
   // CROSS-TENANT GUARD: the TARGET must belong to the caller's brokerage.
@@ -566,6 +582,8 @@ export async function setAgentOnboardingStatusAction(
 ): Promise<{ ok: boolean; error?: string }> {
   const auth = await requireManager()
   if (!auth.ok) return auth
+  const reach = await requireReachOver(auth, input?.targetUserId)
+  if (!reach.ok) return reach
   const svc = createServiceClient()
 
   const { data: agent } = await svc

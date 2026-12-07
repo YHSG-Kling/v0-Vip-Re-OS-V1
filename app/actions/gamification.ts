@@ -241,6 +241,7 @@ export async function correctAgentPoints(input: {
 
   const gate = await pointsCorrectionGate(caller)
   if (!gate.ok) return { ok: false, error: gate.error }
+  if (!(await pointsAgentInScope(gate.scope, input.agentId))) return { ok: false, error: "That agent is outside the offices and teams you oversee." }
 
   const { createServiceClient } = await import("@/lib/supabase/service")
   const svc = createServiceClient()
@@ -335,15 +336,31 @@ export async function correctAgentPoints(input: {
  * (resolveTenantAdmin) MINUS team_lead and compliance_officer by name. Not exported: a "use server" export is a public
  * endpoint (CLAUDE.md §4), and this is a helper.
  */
-async function pointsCorrectionGate(caller: { userId: string; brokerageId: string; userType?: string | null; platformRole?: string | null; supabase: unknown }): Promise<{ ok: true } | { ok: false; error: string }> {
+async function pointsCorrectionGate(caller: { userId: string; brokerageId: string; userType?: string | null; platformRole?: string | null; supabase: unknown }): Promise<{ ok: true; scope: import("@/lib/auth/agent-work-oversight").AgentWorkListScope | null } | { ok: false; error: string }> {
   const { resolveTenantAdmin, isPlatformStaffIdentity } = await import("@/lib/auth/resolve-user-role")
   const userType = String(caller.userType ?? "").toLowerCase()
-  if (isPlatformStaffIdentity(caller.userType ?? null, caller.platformRole ?? null)) return { ok: true }
+  if (isPlatformStaffIdentity(caller.userType ?? null, caller.platformRole ?? null)) return { ok: true, scope: null }
   if (userType === "team_lead" || userType === "compliance_officer") return { ok: false, error: "Points corrections are made by a brokerage admin." }
   const admin = await resolveTenantAdmin(caller.supabase as any, caller.userId, { user_type: caller.userType, brokerage_id: caller.brokerageId })
   if (!admin.ok) return { ok: false, error: admin.error }
   if (!admin.isTenantAdmin) return { ok: false, error: "Points corrections are made by a brokerage admin." }
-  return { ok: true }
+  // WHOSE POINTS (wave 159, lane 159A4 — "owners tenant wide, brokers per location"): the admin class is a seat type, not a
+  // reach; an office-1 broker corrected an office-2 agent's points and read their award history. The ONE list scope
+  // (lib/auth/agent-work-oversight.ts resolveAgentWorkListScope) says which agents this admin oversees; every door below
+  // judges the target agent by it (agentWorkInListScope) before any read of that agent's record. Unreadable → refused.
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const { resolveAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+  const listed = await resolveAgentWorkListScope(createServiceClient(), { userId: caller.userId, brokerageId: caller.brokerageId, userType: caller.userType })
+  if (!listed.ok) return { ok: false, error: listed.error }
+  if (!listed.scope.canWrite) return { ok: false, error: "Points corrections are made by a brokerage admin." }
+  return { ok: true, scope: listed.scope }
+}
+
+/** Is `agentId` one this correction seat oversees? Platform staff (scope null): every agent of the session tenant. */
+async function pointsAgentInScope(scope: import("@/lib/auth/agent-work-oversight").AgentWorkListScope | null, agentId: string): Promise<boolean> {
+  if (!scope) return true
+  const { agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+  return agentWorkInListScope(scope, { agentId })
 }
 
 /**
@@ -363,7 +380,9 @@ export async function getPointsCorrectionRoster(): Promise<{ allowed: boolean; a
     .eq("brokerage_id", caller.brokerageId).limit(500)
   if (error) { console.error(`[getPointsCorrectionRoster] agent roster read refused: ${error.message}`); return { allowed: true, agents: [] } }
   type R = { id: string; user_id: string | null; gamification_points: number | null; users: { first_name: string | null; last_name: string | null } | null }
-  const agents = ((data ?? []) as unknown as R[])
+  const inScope: R[] = []
+  for (const a of (data ?? []) as unknown as R[]) if (await pointsAgentInScope(gate.scope, a.id)) inScope.push(a)
+  const agents = inScope
     .filter((a) => a.user_id !== caller.userId)
     .map((a) => ({ id: a.id, name: [a.users?.first_name, a.users?.last_name].filter(Boolean).join(" ") || "Unnamed agent", points: Number(a.gamification_points) || 0 }))
     .sort((x, y) => x.name.localeCompare(y.name))
@@ -386,6 +405,7 @@ export async function listReversibleAwards(input: { agentId: string; offset?: nu
   if (!gate.ok) return { ok: false, error: gate.error }
   const { isUuid } = await import("@/lib/gamification/award-points")
   if (!isUuid(input?.agentId)) return { ok: false, error: "Choose an agent." }
+  if (!(await pointsAgentInScope(gate.scope, input.agentId))) return { ok: false, error: "That agent is outside the offices and teams you oversee." }
   const { createServiceClient } = await import("@/lib/supabase/service")
   const svc = createServiceClient()
   const { data: agent, error: agentErr } = await svc.from("agents").select("id, user_id").eq("id", input.agentId).eq("brokerage_id", caller.brokerageId).maybeSingle()

@@ -14,6 +14,7 @@
 
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
+import { stripComments } from "./strip-comments"
 import {
   DUNNING_LADDER, planNextDunningStep, composeDunningMessage, episodeAnchor, daysBetween,
 } from "../lib/billing/dunning"
@@ -113,7 +114,10 @@ console.log("\n── SOURCE: wiring ──")
   const slaCron = src("app/api/cron/support-sla/route.ts")
   check("SLA cron rides verifyCronAuth + cron-kernel bookkeeping", slaCron.includes("verifyCronAuth") && slaCron.includes("recordCronSuccessAction"))
   const libActions = src("app/actions/marketing/image-library.ts")
-  check("platform-scope library writes gated to marketing capability", libActions.includes("platformStaffCan") && libActions.includes('"Forbidden — platform marketing staff only"'))
+  // Read on COMMENT-STRIPPED source (CLAUDE.md §2: a tombstone is not a call site). Wave 159 (lane 159A4, OC-7): the gate is the
+  // ONE staff gate, gateStaffAction("marketing") — the platform role (users.platform_role), never the tenant users.user_type.
+  const libCode = stripComments(libActions)
+  check("platform-scope library writes gated to marketing capability", /gateStaffAction\("marketing"\)/.test(libCode) && libCode.includes('"Forbidden — platform marketing staff only"'))
   check("library list unions platform + tenant scope", libActions.includes("visibility_scope.eq.platform"))
   // Was asserted against app/dashboard/videos/components/BackgroundPicker.tsx —
   // a component nothing ever rendered. Deleted 2026-09-01 (§1.1); the library

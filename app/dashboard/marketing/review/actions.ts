@@ -87,6 +87,17 @@ export async function loadMarketingReview(params: {
   }
   const svc = createServiceClient()
   const since7d = new Date(Date.now() - 7 * 86_400_000).toISOString()
+  // THE ADMIN VIEW IS THE LIST SCOPE, NOT THE TENANT (wave 159, lane 159A4 — "teams see only their own board"; "owners tenant
+  // wide, brokers per location"). isAdminOrBroker widened a team lead or an office broker to every agent's pending drafts
+  // (bodies and contact names), posts, media and QR codes. The widened view is now the ONE list scope
+  // (lib/auth/agent-work-oversight.ts): each section keeps only rows whose agent it holds. Unreadable → refused.
+  const oversight = await import("@/lib/auth/agent-work-oversight")
+  let adminScope: import("@/lib/auth/agent-work-oversight").AgentWorkListScope | null = null
+  if (!params.isAgentScope) {
+    const listed = await oversight.resolveAgentWorkListScope(svc, { userId: caller.userId, brokerageId: caller.brokerageId, userType: caller.userType })
+    if (!listed.ok) throw new Error(listed.error)
+    adminScope = listed.scope.kind === "tenant" ? null : listed.scope
+  }
 
   // 1. AI message drafts from media events
   let draftsQuery = svc
@@ -103,6 +114,8 @@ export async function loadMarketingReview(params: {
     .limit(30)
   if (params.isAgentScope && params.agentUserId) {
     draftsQuery = draftsQuery.eq("agent_user_id", params.agentUserId)
+  } else if (adminScope) {
+    draftsQuery = oversight.applyAgentWorkListScope(draftsQuery, adminScope, { user: "agent_user_id" })
   }
 
   // 2. Social posts: AI-generated + unfinalised. social_posts.status CHECK
@@ -121,6 +134,8 @@ export async function loadMarketingReview(params: {
     .limit(30)
   if (params.isAgentScope && params.agentUserId) {
     socialQuery = socialQuery.eq("user_id", params.agentUserId)
+  } else if (adminScope) {
+    socialQuery = oversight.applyAgentWorkListScope(socialQuery, adminScope, { user: "user_id" })
   }
 
   // 3. Listing media awaiting approval — joined to listings for the address
@@ -187,7 +202,7 @@ export async function loadMarketingReview(params: {
     .filter((m: any) => {
       // Agent scope: only listing media for listings owned by this agent's
       // agents.id row. listings.agent_id FKs agents(id), so match against agentRowId.
-      if (!params.isAgentScope) return true
+      if (!params.isAgentScope) return !adminScope || oversight.agentWorkInListScope(adminScope, { agentId: m.listings?.agent_id ?? null })
       return agentRowId !== null && m.listings?.agent_id === agentRowId
     })
     .map((m: any) => ({
@@ -207,7 +222,7 @@ export async function loadMarketingReview(params: {
   const { renderQrPng, normalizeOrigin } = await import("@/lib/marketing/tracked-qr")
   const scanOrigin = normalizeOrigin()
   const recentQrCodes = await Promise.all((qrRes.data ?? [])
-    .filter((q: any) => !params.isAgentScope || q.agent_id === agentRowId)
+    .filter((q: any) => params.isAgentScope ? q.agent_id === agentRowId : (!adminScope || oversight.agentWorkInListScope(adminScope, { agentId: q.agent_id ?? null })))
     .map(async (q: any) => ({
       id:         q.id,
       label:      q.label,
@@ -224,6 +239,31 @@ export async function loadMarketingReview(params: {
 }
 
 /**
+ * THE ADMIN ARM OF THE TWO WRITE DOORS BELOW (wave 159, lane 159A4): the row's owner (a users.id column) must sit in the
+ * caller's list scope with canWrite — the roster no longer reaches every agent's draft or post by id. Read tenant-pinned,
+ * errors read, before the ledger claim and the update. Not exported (a "use server" export is a public endpoint).
+ */
+async function reviewOwnerInScope(
+  caller: { userId: string; brokerageId: string; userType?: string | null },
+  table: "ai_message_drafts" | "social_posts",
+  ownerColumn: "agent_user_id" | "user_id",
+  id: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const svc = createServiceClient()
+  const { data, error } = await svc.from(table).select(ownerColumn).eq("id", id).eq("brokerage_id", caller.brokerageId).maybeSingle()
+  if (error) return { ok: false, error: "That item could not be read right now." }
+  if (!data) return { ok: false, error: table === "social_posts" ? "Post not found or already handled" : "Draft not found or already handled" }
+  const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+  const listed = await resolveAgentWorkListScope(svc, { userId: caller.userId, brokerageId: caller.brokerageId, userType: caller.userType ?? null })
+  if (!listed.ok) return { ok: false, error: listed.error }
+  const owner = (data as Record<string, string | null>)[ownerColumn] ?? null
+  if (!listed.scope.canWrite || !agentWorkInListScope(listed.scope, { userId: owner })) {
+    return { ok: false, error: "That item belongs to an agent outside the teams or offices you oversee." }
+  }
+  return { ok: true }
+}
+
+/**
  * Mark an AI message draft as dismissed. The CHECK constraint on
  * ai_message_drafts.status only allows {pending, accepted, edited, dismissed,
  * sent}, so we always use 'dismissed' here — not 'rejected'.
@@ -235,6 +275,10 @@ export async function dismissDraft(draftId: string): Promise<{ success: boolean;
   const caller = await requireCallerTenant(null)
   if (!caller.ok) return { success: false, error: caller.error }
   const agentScope = !isAdminOrBroker({ user_type: caller.userType })
+  if (!agentScope) {
+    const reach = await reviewOwnerInScope(caller, "ai_message_drafts", "agent_user_id", draftId)
+    if (!reach.ok) return { success: false, error: reach.error }
+  }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   return ledgerSessionAction({ brokerageId: caller.brokerageId, action: "marketing.message_draft.dismiss", actor: { type: "user", userId: caller.userId }, subject: { type: "ai_message_draft", id: draftId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async (): Promise<{ success: boolean; error?: string }> => {
   const svc = createServiceClient()
@@ -264,6 +308,10 @@ export async function cancelSocialPost(postId: string): Promise<{ success: boole
   const caller = await requireCallerTenant(null)
   if (!caller.ok) return { success: false, error: caller.error }
   const agentScope = !isAdminOrBroker({ user_type: caller.userType })
+  if (!agentScope) {
+    const reach = await reviewOwnerInScope(caller, "social_posts", "user_id", postId)
+    if (!reach.ok) return { success: false, error: reach.error }
+  }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   return ledgerSessionAction({ brokerageId: caller.brokerageId, action: "marketing.social_post.cancel", actor: { type: "user", userId: caller.userId }, subject: { type: "social_post", id: postId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async (): Promise<{ success: boolean; error?: string }> => {
   const svc = createServiceClient()

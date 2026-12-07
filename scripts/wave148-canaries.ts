@@ -339,7 +339,8 @@ function personaWorld(): MemClient {
   const stamp = (source: string) => ({ source, capability: "person.enrich", retrievedAt: "2026-10-01T00:00:00Z", matchConfidence: "0.9", purpose: "enrichment" })
   const RECENT = "2026-10-25T12:00:00Z"
   return memSupabase({
-    brokerages: [{ id: PB, name: "Alpha Realty" }], users: [],
+    // Wave 159 (159A4): the broker reader SITS in the tenant (the one list scope reads its users row); one office → tenant-wide.
+    brokerages: [{ id: PB, name: "Alpha Realty" }], users: [{ id: "u-broker", brokerage_id: PB, user_type: "broker" }],
     agents: [{ id: PAG1, brokerage_id: PB, user_id: "u-agent" }],
     teams: [{ id: PTEAM, brokerage_id: PB, team_lead_id: "u-tl", name: "North" }],
     contacts: [

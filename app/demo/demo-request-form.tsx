@@ -12,9 +12,11 @@ import { CheckCircle2, Loader2 } from 'lucide-react'
 import { requestPlatformDemoAction, getPlatformMarketingConsent } from '@/app/actions/superadmin/platform-growth'
 // WAVE 159 (159E1): the optional phone number every capture form carries, validated by the ONE check, and the note that says
 // a phone number is never a marketing consent (the store's phone_field_note).
-import { CONSENT_WORDING_HELD_LABEL, phoneFieldProblem, renderSiteWording } from '@/lib/kernel/compliance/consent-component'
+import { CONSENT_WORDING_HELD_LABEL, PLATFORM_CONTROLLER_NAME, controllerStatementKey, phoneFieldProblem, renderSiteWording } from '@/lib/kernel/compliance/consent-component'
 
 const PHONE_NOTE = renderSiteWording('phone_field_note', { brandName: 'our team' })
+// Wave 159 resume (159E1, G159-14 item 4): on the platform's own funnel the platform is the controller.
+const CONTROLLER = renderSiteWording(controllerStatementKey(PLATFORM_CONTROLLER_NAME), { brandName: PLATFORM_CONTROLLER_NAME })
 
 type PlatformMarketingConsent = Awaited<ReturnType<typeof getPlatformMarketingConsent>>
 
@@ -94,6 +96,11 @@ export function DemoRequestForm() {
         {PHONE_NOTE && (
           <p id="demo-phone-note" className="text-[11px] text-muted-foreground" data-consent-wording={PHONE_NOTE.key} data-consent-version={PHONE_NOTE.version}>
             {PHONE_NOTE.text}{PHONE_NOTE.held ? <span className="ml-1 font-medium">({CONSENT_WORDING_HELD_LABEL})</span> : null}
+          </p>
+        )}
+        {CONTROLLER && (
+          <p className="text-[11px] text-muted-foreground" data-consent-wording={CONTROLLER.key} data-consent-version={CONTROLLER.version}>
+            {CONTROLLER.text}{CONTROLLER.held ? <span className="ml-1 font-medium">({CONSENT_WORDING_HELD_LABEL})</span> : null}
           </p>
         )}
         {err && <p className="text-xs text-red-600" role="alert">{err}</p>}

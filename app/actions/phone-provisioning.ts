@@ -328,6 +328,13 @@ export async function manuallyAddAgentPhone(params: {
   if (agent.brokerage_id !== ctx.brokerageId) {
     return { success: false, error: "Agent belongs to a different brokerage" }
   }
+  // WAVE 159 (lane 159A4, reach audit): the finance roster is a list of user types, not a reach — an office-1 broker cut over an
+  // office-2 agent's line. A broker adds a number only for an agent their reach covers (the ONE rule; the agent for themselves).
+  if (isBroker && ctx.agentId !== params.agentId) {
+    const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+    const reach = await assertOverseesAgentWork(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType }, { agentId: params.agentId }, "agent's phone line")
+    if (!reach.ok) return { success: false, error: reach.error }
+  }
 
   // Wave 83D — the two guards (global collision, ownership proof on the SDK),
   // the row, the webhook bind, the phone_number_events line and the automatic

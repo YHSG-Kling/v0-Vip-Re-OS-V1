@@ -396,7 +396,7 @@ export async function getRecruitingAccess(): Promise<{ money: RecruitingBooks; f
 export async function getRecruitingFunnel(): Promise<{
   stages: Array<{ key: string; label: string; count: number | null; state: "ok" | "unknown" | "not_permitted" }>
   declined: number
-  scope: "tenant" | "team"
+  scope: "tenant" | "team" | "office"
   teamCount: number | null
   blindSpots: string[]
 }> {
@@ -407,6 +407,18 @@ export async function getRecruitingFunnel(): Promise<{
   const svc = createServiceClient() as any
   const blindSpots: string[] = []
   const readsBooks = caller.books.state === "ok"
+
+  // WAVE 159 (lane 159A4 — Q33: "the books are tenant-wide for the finance / owner seats, office-filtered for an office
+  // broker"). A books seat of ONE office in a multi-office tenant counted every office's recruits. A books seat now reads
+  // through the ONE list scope (lib/auth/agent-work-oversight.ts): tenant-wide → the tenant; an office → the recruits referred
+  // by, or provisioned as, the agents it holds. Unreadable → refused (no count may be shown for an unestablished scope).
+  let office: { agentIds: Set<string>; userIds: Set<string> } | null = null
+  if (readsBooks) {
+    const { resolveAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+    const listed = await resolveAgentWorkListScope(svc, { userId, brokerageId, userType: caller.userType })
+    if (!listed.ok) throw new Error(`Could not establish the offices you oversee, so no recruiting figure is shown: ${listed.error}`)
+    if (listed.scope.kind !== "tenant") office = { agentIds: new Set(listed.scope.agentIds), userIds: new Set(listed.scope.userIds) }
+  }
 
   // The team scope (teams.team_lead_id, this tenant only) for a seat that does not read the books.
   let team: { agentIds: Set<string>; userIds: Set<string>; teams: number } | null = null
@@ -428,9 +440,10 @@ export async function getRecruitingFunnel(): Promise<{
     .select("id, status, provisioned, provisioned_user_id, recruiter_agent_id").eq("brokerage_id", brokerageId).limit(5000)
   if (recErr) throw new Error(`Could not read the recruiting pipeline: ${recErr.message}`)
   type RecruitRow = { id: string; status: string | null; provisioned: boolean | null; provisioned_user_id: string | null; recruiter_agent_id: string | null }
-  const recruits = ((recruitRows ?? []) as RecruitRow[]).filter((r) => !team
-    || (!!r.recruiter_agent_id && team.agentIds.has(r.recruiter_agent_id))
-    || (!!r.provisioned_user_id && team.userIds.has(r.provisioned_user_id)))
+  const holder = team ?? office
+  const recruits = ((recruitRows ?? []) as RecruitRow[]).filter((r) => !holder
+    || (!!r.recruiter_agent_id && holder.agentIds.has(r.recruiter_agent_id))
+    || (!!r.provisioned_user_id && holder.userIds.has(r.provisioned_user_id)))
 
   let recordedMoves: Record<string, string[]> | null = {}
   const { data: moves, error: movesErr } = await svc.from("agent_action_ledger")
@@ -474,5 +487,5 @@ export async function getRecruitingFunnel(): Promise<{
     }
   }
   const out = computeRecruitingFunnel({ recruits, recordedMoves, approvedOutreach, seats, notPermitted: readsBooks ? [] : ["producing"] })
-  return { stages: out.stages, declined: out.declined, scope: team ? "team" : "tenant", teamCount: team ? team.teams : null, blindSpots }
+  return { stages: out.stages, declined: out.declined, scope: team ? "team" : office ? "office" : "tenant", teamCount: team ? team.teams : null, blindSpots }
 }

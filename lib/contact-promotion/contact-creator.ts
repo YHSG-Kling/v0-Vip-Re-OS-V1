@@ -17,7 +17,7 @@ import { peopleDataProfileToContactColumns } from '@/lib/lead-pipeline/enrichmen
 import { mergeLifeEvents } from '@/lib/enrichment/life-event-vocabulary'
 import { resolveLeadAcquisitionCost } from './acquisition-cost'
 import { ENUM_VOCABULARIES, normalizeEnumValue } from '@/lib/data-steward/value-normalizer'
-import { canonicalContactType, isStorableContactType } from "@/lib/contact-types"
+import { canonicalContactType, isStorableContactType, writableContactType } from "@/lib/contact-types"
 import { normalizeContactPersona } from "@/lib/campaigns/contact-sources"
 // NOTE: `queueContactEnrichment` is imported DYNAMICALLY at its call site below,
 // not statically at module scope. lib/enrichment/contact-enrichment-core.ts is
@@ -99,10 +99,13 @@ export function resolveContactType(
   // is a silent DEMOTION: they lose the lifetime lane, the sphere roster and the
   // referral radar. canonicalContactType is the one place a retired spelling is
   // resolved (lib/contact-types.ts).
-  const carriedForward = canonicalContactType(leadType)
+  // WAVE 159 (lane 159T, OC-14): a promoted Contact carries ONE OF THE FOUR types — the carried-forward / normalized
+  // spelling goes through THE one mapping (writableContactType), so a lead_type of 'sphere' / 'vendor' / 'other' becomes
+  // "not set" (NULL), never a fifth type. (A vendor never reaches this promoter: leads are consumer acquisition records.)
+  const carriedForward = writableContactType(canonicalContactType(leadType))
   if (carriedForward) return carriedForward as ContactType
 
-  const normalized = normalizeEnumValue('contact_type', leadType).value as ContactType | null
+  const normalized = writableContactType(normalizeEnumValue('contact_type', leadType).value) as ContactType | null
   // FINAL CLAMP. The normalizer is the SAME vocabulary the CHECK enforces, but it is
   // reached through a synonym table that a future edit could widen, so the result is
   // re-tested against what the database will actually store before it is returned —

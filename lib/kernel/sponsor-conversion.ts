@@ -1278,6 +1278,21 @@ export async function decideDepartedDealCustody(svc: Svc, input: DealCustodyDeci
   const tag = (prefix: string) => (task.tags ?? []).find((x) => x.startsWith(prefix))?.slice(prefix.length) ?? null
   const departedUser = tag("departed_user:"), departedAgent = tag("departed_agent:")
   if (!departedUser) return { ok: false, code: "not_found", error: "This task does not name the departed agent." }
+  // WAVE 159 (lane 159A4 — "owners tenant wide, brokers per location"): CONTROLLER_DECIDER_USER_TYPES is a ROLE, not a reach.
+  // In a multi-office tenant one office's broker decided another office's departed agent's deal and named any agent of the
+  // tenant as successor. The decider's reach is now the ONE list scope (lib/auth/agent-work-oversight.ts): tenant-wide (the
+  // owner; the compliance officer, whom this decider set names) decides any; a narrower seat only a deal whose departed agent
+  // it holds, and only names a successor it holds. Unreadable → refused. Before the ledger and every write.
+  {
+    const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+    const listed = await resolveAgentWorkListScope(svc, { userId: input.actor.userId, brokerageId: task.brokerage_id, userType: actor.user_type })
+    if (!listed.ok) return { ok: false, code: "forbidden", error: listed.error }
+    const scope = listed.scope
+    if (scope.kind !== "tenant") {
+      if (!departedAgent || !agentWorkInListScope(scope, { agentId: departedAgent })) return { ok: false, code: "forbidden", error: "This deal belongs to an office outside the offices you oversee." }
+      if (input.decision === "successor" && !agentWorkInListScope(scope, { agentId: String(input.successorAgentId ?? "") })) return { ok: false, code: "bad_successor", error: "Choose an active agent in the offices you oversee." }
+    }
+  }
   if (input.decision === "revoke_agent_of_record" ? !(task.tags ?? []).includes(AGENT_OF_RECORD_RETAINED_TAG) || (task.tags ?? []).includes(AGENT_OF_RECORD_REVOKED_TAG) : task.status !== "pending") {
     return { ok: false, code: "not_open", error: input.decision === "revoke_agent_of_record" ? "There is no standing agent-of-record decision on this task to withdraw." : `This task is ${task.status}.` }
   }

@@ -231,7 +231,7 @@ async function main(): Promise<void> {
     "server_action:app/actions/notifications.ts#markAllRead": { via: "held:the seat's own record — R7 owner decision 2" },
     "server_action:app/actions/notifications.ts#markNotificationRead": { via: "held:the seat's own record — R7 owner decision 2" },
     "server_action:app/actions/onboarding/onboarding-ops.ts#nudgeOnboardingAgentsAction": { via: "read:agent_onboarding" },
-    "server_action:app/actions/onboarding/progress.ts#sendOnboardingReminder": { via: "retired:app/actions/onboarding/onboarding-ops.ts:55" }, // lane 155R27: duplicate of nudgeOnboardingAgentsAction (it looked an agents.id up in users)
+    "server_action:app/actions/onboarding/progress.ts#sendOnboardingReminder": { via: "retired:app/actions/onboarding/onboarding-ops.ts:69" }, // lane 155R27: duplicate of nudgeOnboardingAgentsAction (it looked an agents.id up in users)
     "server_action:app/actions/phone-provisioning.ts#getPhoneAllowanceStatusAction": { via: "read:tenant_phone_numbers" },
     "server_action:app/actions/phone-provisioning.ts#getTenantPhoneMeterAction": { via: "read:tenant_phone_numbers" },
     "server_action:app/actions/reporting-kernel.ts#exportReportCsvAction": { via: "read:financial_reports" },
