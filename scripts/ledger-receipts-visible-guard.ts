@@ -105,16 +105,17 @@ const DELEGATE: Record<string, [string, string]> = {
   "app/dashboard/marketing/studio/components/ad-os/ad-os-actions.ts#runBatchReadinessCheck": ["app/actions/campaign-readiness.ts#batchEvaluateContentReadiness", "marketing.readiness_evaluation.record_batch"],
   "app/actions/content-approval-workflow.ts#evaluateContentWorkflow": ["app/actions/content-approval-workflow.ts#evaluateContentApproval", "content.approval_signal.record"],
   // The settings READS write only the once-per-brokerage seed — its receipt sits on the seed insert (getGlobalSettings → kernel).
-  "app/actions/settings/get-global-settings.ts#getGlobalSettings": ["lib/kernel/global-settings.ts#ensureGlobalSettingsRow", "tenant.global_settings.seed"],
+  "app/actions/settings/global-settings-actions.ts#getGlobalSettings": ["lib/kernel/global-settings.ts#ensureGlobalSettingsRow", "tenant.global_settings.seed"], // wave 159 (159P): get-global-settings.ts merged here
   "app/actions/settings/global-settings-actions.ts#fetchGlobalSettings": ["lib/kernel/global-settings.ts#ensureGlobalSettingsRow", "tenant.global_settings.seed"],
 }
-/** What the delegate row calls by name (the kernel barrel names the seed's caller `getGlobalSettings`). */
+/** What the delegate row calls by name. Wave 159 (159P): both settings doors now run ONE reader, readActingGlobalSettings, which
+ *  calls the kernel's getGlobalSettings (imported as kernelGetGlobalSettings); the runtime block below still drives the seed. */
 const DELEGATE_CALLS: Record<string, string> = {
   "app/actions/portal-buyer-financial.ts#uploadBuyerFinancialFromPortalAction": "uploadFinancialVerificationDocument",
   "app/dashboard/marketing/studio/components/ad-os/ad-os-actions.ts#runBatchReadinessCheck": "batchEvaluateContentReadiness",
   "app/actions/content-approval-workflow.ts#evaluateContentWorkflow": "evaluateContentApproval",
-  "app/actions/settings/get-global-settings.ts#getGlobalSettings": "kernelGetGlobalSettings",
-  "app/actions/settings/global-settings-actions.ts#fetchGlobalSettings": "getGlobalSettings",
+  "app/actions/settings/global-settings-actions.ts#getGlobalSettings": "readActingGlobalSettings",
+  "app/actions/settings/global-settings-actions.ts#fetchGlobalSettings": "readActingGlobalSettings",
 }
 const ROW_COUNT = 57
 const NAME_RE = /^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/
@@ -398,7 +399,7 @@ async function driven(): Promise<void> {
 
   // ── the settings seed: two READS of a fresh brokerage → ONE receipt (the seed happens once); a refused seed settles failed ──
   {
-    const m = await import(join(ROOT, "app/actions/settings/get-global-settings.ts"))
+    const m = await import(join(ROOT, "app/actions/settings/global-settings-actions.ts")) // wave 159 (159P): get-global-settings.ts merged here
     const svc = canaryClient({ ...baseSeed(), global_settings: [] })
     setSvc(svc); setSessionUser(svc, U)
     await settle(() => m.getGlobalSettings()); await settle(() => m.getGlobalSettings())
@@ -416,7 +417,7 @@ async function driven(): Promise<void> {
     await settle(() => f.fetchGlobalSettings()); await settle(() => m.getGlobalSettings())
     const viaFetch = ledger(fresh, "tenant.global_settings.seed")
     check("fetchGlobalSettings then getGlobalSettings on a fresh brokerage → ONE seed receipt between them", viaFetch.length === 1 && viaFetch[0].status === "executed", `rows=${viaFetch.length}`)
-    drivenModules.add("lib/kernel/global-settings.ts"); drivenModules.add("app/actions/settings/get-global-settings.ts"); drivenModules.add("app/actions/settings/global-settings-actions.ts")
+    drivenModules.add("lib/kernel/global-settings.ts"); drivenModules.add("app/actions/settings/global-settings-actions.ts")
   }
 
   // ── the gate FIXES, each with its negative ──
