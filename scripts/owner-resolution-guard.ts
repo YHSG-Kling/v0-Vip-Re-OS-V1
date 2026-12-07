@@ -203,7 +203,9 @@ async function main(): Promise<void> {
     "server_action:app/actions/conversation-analytics.ts#runWeeklyAIAudit": { via: "read:conversation_logs" },
     "server_action:app/actions/idx-search.ts#searchProperties": { via: "lane:155S3" },
     "server_action:app/actions/lead-assignment/assign-lead.ts#acknowledgeLeadHandoffAction": { via: "log:assignment_log" },
-    "server_action:app/actions/lead-intelligence.ts#deliverIntelligentValue": { via: "log:intelligent_outreach_log" },
+    // WAVE 159 (lane 159F3, R2B-09): the door no longer writes intelligent_outreach_log — that row claimed 'sent' for a draft (a
+    // false record, removed). What the path does is read the scoped profile and draft from it, so the owner derives from that read.
+    "server_action:app/actions/lead-intelligence.ts#deliverIntelligentValue": { via: "read:unified_lead_profile" },
     "server_action:app/actions/listing-lifecycle.ts#setMilestonePortalVisibility": { via: "read:listings" },
     "server_action:app/actions/marketing/image-library.ts#searchStockImagesAction": { via: "read:platform_credentials" },
     "server_action:app/actions/newsletter/fetch-local-news.ts#fetchLocalNews": { via: "read:newsletter_local_content" },

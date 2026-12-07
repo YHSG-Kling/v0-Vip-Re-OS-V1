@@ -34,7 +34,6 @@
  * budget unauthenticated or write across tenants.
  */
 
-import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { STANDARD_TIMELINES, type StandardTimeline } from "@/constants/crm-standards"
@@ -162,9 +161,33 @@ async function requireCallerOrCron(opts: { internalSecret?: string; brokerageId?
     }
     return { ok: true, userId: null, brokerageId: opts.brokerageId as string, actor: "cron" }
   }
-  const session = await requireCaller()
+  // WAVE 159 (lane 159F3, R2B-09): the SESSION arm spends (ZenRows / Apify / BatchData-RentCast / search scrapes) — the lead desk's
+  // act, not every seat's. See requireLeadDeskCaller.
+  const session = await requireLeadDeskCaller()
   if (!session.ok) return session
   return { ok: true, userId: session.userId, brokerageId: session.brokerageId, actor: "session" }
+}
+
+/**
+ * WAVE 159 (lane 159F3, R2B-09) — WHO MAY SPEND ON LEAD INTELLIGENCE FROM A SESSION. requireCaller admitted any signed-in seat with
+ * a brokerage — an agent, a vendor or a contact seat — to start vendor scrapes and identity matches billed to the tenant (inside its
+ * budget, but at anyone's say-so), and gave them lead reach. Leads belong to the BROKERAGE (CLAUDE.md §5): the seat must be one the
+ * ONE lead rule admits (lib/auth/lead-visibility.ts resolveLeadVisibility — LEAD_DESK_USER_TYPES or a tenant-pinned grant; platform
+ * staff). The cron arm (CRON_SECRET) is unchanged. Fail closed: an unreadable seat refuses, in words, and nothing is spent.
+ */
+async function requireLeadDeskCaller(): Promise<{ ok: true; userId: string; brokerageId: string } | { ok: false; error: string }> {
+  const session = await requireCaller()
+  if (!session.ok) return session
+  const svc = createServiceClient()
+  const { data: seat, error: seatErr } = await svc.from("users").select("user_type, platform_role").eq("id", session.userId).maybeSingle()
+  if (seatErr) return { ok: false, error: "Your seat could not be verified, so nothing was spent." }
+  const s = seat as { user_type?: string | null; platform_role?: string | null } | null
+  const { resolveLeadVisibility } = await import("@/lib/auth/lead-visibility")
+  const lv = await resolveLeadVisibility(svc as never, { userId: session.userId, brokerageId: session.brokerageId, userType: s?.user_type ?? null, platformRole: s?.platform_role ?? null })
+  if (!lv.allowed) {
+    return { ok: false, error: lv.status === "unresolved" ? "The lead desk could not be verified, so nothing was spent." : "Lead intelligence is run by the brokerage's lead desk — nothing was spent." }
+  }
+  return session
 }
 
 /**
@@ -632,21 +655,29 @@ export async function getIntelligenceDashboardStats() {
   try {
     const supabase = createServiceClient()
 
-    // Get counts for dashboard — scoped to caller's brokerage on tables that have brokerage_id
-    const [{ count: totalLeads }, { count: hotLeads }, { count: readyForOutreach }, { count: motivatedSellers }] =
-      await Promise.all([
-        supabase.from("unified_lead_profile").select("*", { count: "exact", head: true }).eq("brokerage_id", auth.brokerageId),
-        supabase.from("unified_lead_profile").select("*", { count: "exact", head: true }).eq("brokerage_id", auth.brokerageId).eq("temperature", "hot"),
-        supabase
-          .from("unified_lead_profile")
-          .select("*", { count: "exact", head: true })
-          .eq("brokerage_id", auth.brokerageId)
-          .eq("ready_for_outreach", true),
-        supabase
-          .from("batchdata_motivated_sellers_raw")
-          .select("*", { count: "exact", head: true })
-          .gte("motivation_confidence", 0.7),
-      ])
+    // WAVE 159 (lane 159F3, R2B P2 read): the counts were gated on the tenant only (any seat — a vendor, a contact's portal
+    // seat — read the desk's numbers) and the motivated-seller count named NO tenant at all, so it counted every brokerage's raw
+    // prospects. Each count now rides the same reach as the profile list above (leadIntelReach: the lead desk's row scope, else
+    // the agents the seat oversees); the motivated-seller count rides getMotivatedSellers' rule (lane 159A3, above): the anonymous
+    // platform pool for any seat, the tenant's own rows only for the lead desk, never another tenant's. A refused count is a
+    // refusal, never a zero.
+    const reach = await leadIntelReach(supabase, auth)
+    if (!reach.ok) return { success: false, error: reach.error, stats: { totalLeads: 0, hotLeads: 0, readyForOutreach: 0, motivatedSellers: 0 } }
+    const scopedCount = () => {
+      const q = supabase.from("unified_lead_profile").select("*", { count: "exact", head: true }).eq("brokerage_id", auth.brokerageId)
+      return reach.desk ? reach.applyDesk(q, "assigned_agent_id") : reach.applyWork(q, "assigned_agent_id")
+    }
+    const [totalRes, hotRes, readyRes, motivatedRes] = await Promise.all([
+      scopedCount(),
+      scopedCount().eq("temperature", "hot"),
+      scopedCount().eq("ready_for_outreach", true),
+      reach.desk
+        ? supabase.from("batchdata_motivated_sellers_raw").select("*", { count: "exact", head: true }).or(`brokerage_id.is.null,brokerage_id.eq.${auth.brokerageId}`).gte("motivation_confidence", 0.7)
+        : supabase.from("batchdata_motivated_sellers_raw").select("*", { count: "exact", head: true }).is("brokerage_id", null).gte("motivation_confidence", 0.7),
+    ])
+    const countErr = totalRes.error || hotRes.error || readyRes.error || motivatedRes.error
+    if (countErr) return { success: false, error: "The intelligence counts could not be read right now.", stats: { totalLeads: 0, hotLeads: 0, readyForOutreach: 0, motivatedSellers: 0 } }
+    const totalLeads = totalRes.count, hotLeads = hotRes.count, readyForOutreach = readyRes.count, motivatedSellers = motivatedRes.count
 
     return {
       success: true,
@@ -2060,10 +2091,15 @@ export async function getAgentWorkloadStats() {
 
   const supabase = createServiceClient()
 
-  const { data, error } = await supabase
+  // WAVE 159 (lane 159F3, R2B P2 read): every agent's workload was read by any seat of the tenant. Now the same reach as the
+  // profile list (leadIntelReach): the lead desk's row scope, else only the agents the seat oversees. Fail closed.
+  const reach = await leadIntelReach(supabase, auth)
+  if (!reach.ok) return { success: false, error: reach.error, workload: [] as AgentWorkloadRow[] }
+  const workloadQuery = supabase
     .from("unified_lead_profile")
     .select("assigned_agent_id, temperature, ready_for_outreach")
     .eq("brokerage_id", auth.brokerageId)
+  const { data, error } = await (reach.desk ? reach.applyDesk(workloadQuery, "assigned_agent_id") : reach.applyWork(workloadQuery, "assigned_agent_id"))
 
   if (error) {
     console.error("[v0] Error getting agent workload:", error)
@@ -2506,8 +2542,8 @@ async function getAllSignalsForProfile(profileId: string, brokerageId: string, c
 // export keeps its contract: a session caller resolves a signal within its own brokerage; actor =
 // the human who ran it (LAW 5).
 export async function resolveIdentity(behavioralSignalId: string) {
-  // Reads contact PII via email match — require auth
-  const auth = await requireCaller()
+  // Reads contact PII via email match — WAVE 159 (lane 159F3, R2B-09): the lead desk only (requireLeadDeskCaller), not any seat.
+  const auth = await requireLeadDeskCaller()
   if (!auth.ok) return { success: false, error: auth.error }
   // WAVE 155 (lane 155R29, orphan doctrine §1 case 3 — no survivor runs a STAFF re-match of a stored signal, so the door is kept
   // and made safe; owner question in the lane notes): a malformed id is refused before any read, and the link it may write
@@ -2543,16 +2579,25 @@ export async function deliverIntelligentValue(leadProfileId: string) {
   if (!auth.ok) return { success: false, error: auth.error }
 
   const supabase = createServiceClient()
-  const { generateAIJSON } = await import("./ai-generate")
 
-  const { data: profile } = await supabase
+  // WAVE 159 (lane 159F3, R2B-09): the profile is read through the SAME reach its list uses (leadIntelReach — the lead desk's row
+  // scope, else only the profiles assigned to agents the seat oversees; a vendor or contact seat reaches none). Was: any profile of
+  // the tenant by id, its lead's e-mail into the prompt and the generated e-mail handed back to whoever asked. Before the model.
+  if (!isValidUUID(leadProfileId)) return { success: false, error: "That lead profile could not be identified." }
+  const reach = await leadIntelReach(supabase, auth)
+  if (!reach.ok) return { success: false, error: reach.error }
+  const scoped = supabase
     .from("unified_lead_profile")
-    .select("*")
+    .select("id, contact_id, contact_email, intent_type, estimated_timeline, assigned_agent_id")
     .eq("id", leadProfileId)
     .eq("brokerage_id", auth.brokerageId)
-    .single()
+  const { data: profile, error: profileErr } = await (reach.desk ? reach.applyDesk(scoped, "assigned_agent_id") : reach.applyWork(scoped, "assigned_agent_id")).maybeSingle()
+  if (profileErr) return { success: false, error: "The lead profile could not be read, so nothing was written." }
+  if (!profile) return { success: false, error: "That lead profile is not one you work." }
 
-  if (!profile || !profile.contact_email) {
+  const { generateAIJSON } = await import("./ai-generate")
+
+  if (!profile.contact_email) {
     return { success: false, error: "No email available" }
   }
 
@@ -2578,32 +2623,13 @@ Timeline: ${profile.estimated_timeline}
       link: `/tools/neighborhood-compare?ref=${profile.id}`,
     }
 
-    // intelligent_outreach_log schema: id, contact_id, outreach_type, channel,
-    // content, result, created_at, brokerage_id. The previous code wrote
-    // `lead_profile_id` (column doesn't exist — insert was silently failing).
-    // Map the unified_lead_profile.id → contacts.id via the contact_email
-    // captured on the profile, falling back to NULL if the profile isn't
-    // linked to a contact yet.
-    const { data: profileRow } = await supabase
-      .from("unified_lead_profile")
-      .select("contact_id")
-      .eq("id", leadProfileId)
-      .maybeSingle()
-    // `result` (owner ruling, wave 66 — see lib/ai-isa/isa-outreach-logger.ts:218 for the
-    // canonical stamp): sent | delivered | failed | replied. This call fires at dispatch
-    // time, before any provider callback could report delivered/failed/replied, so 'sent'
-    // is the only truthful value here — same posture as the canonical ISA writer.
-    await sentinelWrite(supabase, supabase.from("intelligent_outreach_log").insert({
-      brokerage_id: auth.brokerageId,
-      contact_id:   profileRow?.contact_id ?? null,
-      outreach_type: "value_first_email",
-      channel:       "email",
-      content:       JSON.stringify({ subject: (emailData.data as any)?.subject, body: (emailData.data as any)?.emailBody, value_offer: valueOffer }),
-      result:        "sent",
-      created_at:    new Date().toISOString(),
-    }), { table: "intelligent_outreach_log", flow: "intelligent_outreach_log_write", reason: "outreach log of an email already dispatched" })
-
-    return { success: true, email: emailData.data, valueOffer }
+    // TOMBSTONE (wave 159, lane 159F3, R2B-09 — a FALSE RECORD removed): an `intelligent_outreach_log` row with result 'sent'
+    // ("outreach log of an email already dispatched") was written here, but this door only DRAFTS — nothing was ever dispatched,
+    // so every reader of that table (lib/lead-pipeline/lead-intelligence-signals.ts: "WHAT the platform already sent this contact")
+    // counted an e-mail the person never received. A row says 'sent' only after a dispatch that returned an id; the survivor that
+    // writes it is lib/ai-isa/isa-outreach-logger.ts:213 logISAOutreach, called by the AI-ISA send path once the provider answers.
+    // The draft goes back to the lead desk to send; the model call itself leaves its receipt (ai-generate's "ai.json.generate").
+    return { success: true, email: emailData.data, valueOffer, sent: false as const }
   } catch (error) {
     console.error("[v0] Intelligent value delivery error:", error)
     return { success: false, error: String(error) }

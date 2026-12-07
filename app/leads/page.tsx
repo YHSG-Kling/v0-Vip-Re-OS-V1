@@ -1731,10 +1731,17 @@ export default function LeadsPage() {
                               if (deliveredProfiles.has(profile.id) || deliveringId === profile.id) return
                               setDeliveringId(profile.id)
                               try {
-                                await deliverIntelligentValue(profile.id)
+                                // WAVE 159 (lane 159F3, R2B-09): the door DRAFTS a value-first e-mail (nothing is sent) and answers a
+                                // refusal in words — both are said on screen, never a silent "Delivered".
+                                const drafted = await deliverIntelligentValue(profile.id)
+                                if (!drafted.success) {
+                                  toast.error(drafted.error ?? "The value e-mail could not be drafted.")
+                                  return
+                                }
                                 setDeliveredProfiles((prev) => new Set(prev).add(profile.id))
+                                toast.success("Value e-mail drafted — review it and send it from the lead's conversation.")
                               } catch {
-                                // silent — non-blocking
+                                toast.error("The value e-mail could not be drafted.")
                               } finally {
                                 setDeliveringId(null)
                               }
@@ -1748,7 +1755,7 @@ export default function LeadsPage() {
                             {deliveringId === profile.id ? (
                               <Loader2 className="h-3 w-3 animate-spin" />
                             ) : deliveredProfiles.has(profile.id) ? (
-                              <>Delivered</>
+                              <>Drafted</>
                             ) : (
                               <><Sparkles className="h-3 w-3" /> Deliver Value</>
                             )}

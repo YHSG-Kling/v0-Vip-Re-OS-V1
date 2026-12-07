@@ -197,6 +197,23 @@ export async function checkContactLifeChanges(
     return { success: false, changesFound: 0, error: "Unauthorized" }
   }
 
+  // WAVE 159 (lane 159F3, R2B-08) — GATE FIRST, THEN SPEND, as its siblings enrichContact / enrichContactsBatch already do (lane
+  // 159T, OC-21). The only gate here was "a session with a brokerage", so a contact seat, a vendor seat or another agent ran a
+  // paid web-mention + OSINT search on ANY contact of the tenant and wrote life_events onto it, as often as they liked. The
+  // caller must be able to WORK this contact (lib/auth/contact-access.ts assertCanActOnContact, write intent), in the session's
+  // own tenant; the compliance officer reviews contacts and does not buy searches or write life events onto them. The core's
+  // budget preflight and 180-day rule (lib/enrichment/contact-enrichment-core.ts, lane 159T's receipts) still run after it.
+  const access = await assertCanActOnContact(contactId, { intent: "write" })
+  if (!access.ok) {
+    return { success: false, changesFound: 0, error: `You can't check this contact for life changes: ${access.error}. Nothing was spent.` }
+  }
+  if (access.contact.brokerage_id !== ctx.brokerageId) {
+    return { success: false, changesFound: 0, error: "You can't check a contact outside your brokerage. Nothing was spent." }
+  }
+  if (access.basis === "compliance_review" || access.basis === "platform_staff_read") {
+    return { success: false, changesFound: 0, error: "A compliance officer reviews contacts; the contact's agent or their broker runs a life-change check. Nothing was spent." }
+  }
+
   const result = await runLifeChangeCheck({
     contactId,
     brokerageId: ctx.brokerageId,
@@ -215,6 +232,9 @@ export async function checkContactLifeChanges(
 export async function getUnenrichedContacts(limit = 25): Promise<{ contacts: any[]; count: number }> {
   const ctx = await getAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) return { contacts: [], count: 0 }
+  // WAVE 159 (lane 159F3, R2B P2-h): the tenant's backlog (contact ids, read on the service client) is the Data Health panel's —
+  // a tenant admin's surface (TENANT_ADMIN_USER_TYPES), never an agent's, a vendor's or a contact seat's.
+  if (!TENANT_ADMIN_USER_TYPES.has(String(ctx.userType ?? ""))) return { contacts: [], count: 0 }
 
   const { contacts, error } = await listUnenrichedContacts({ brokerageId: ctx.brokerageId, limit })
   if (error) return { contacts: [], count: 0 }
@@ -225,6 +245,8 @@ export async function getUnenrichedContacts(limit = 25): Promise<{ contacts: any
 export async function getContactsNeedingLifeChangeCheck(limit = 25): Promise<{ contacts: any[]; count: number }> {
   const ctx = await getAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) return { contacts: [], count: 0 }
+  // WAVE 159 (lane 159F3, R2B P2-h): the same tenant-admin surface as getUnenrichedContacts above.
+  if (!TENANT_ADMIN_USER_TYPES.has(String(ctx.userType ?? ""))) return { contacts: [], count: 0 }
 
   const { contacts, error } = await listContactsDueForLifeChangeCheck({ brokerageId: ctx.brokerageId, limit })
   if (error) return { contacts: [], count: 0 }

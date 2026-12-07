@@ -311,6 +311,49 @@ export async function setCallStopHold(input: SetCallStopHoldInput): Promise<SetC
   }
 }
 
+/**
+ * WAVE 159 (lane 159F3, A0-FU-2): THE ONE SERVER DOOR that turns a contact's AI ISA back ON. Two BROWSER writes stood in its
+ * place — app/dashboard/communications/handoffs/handoffs-cockpit-client.tsx handleResumeAI and app/leads/components/StaleLeadQueue.tsx
+ * handleAutopilot, each a `contacts.update({ isa_reengage_allowed: true })` judged only by the row policy, leaving no evidence, and on
+ * the stale LEAD queue made by whatever seat held the page. Owner rule: "ai isa's are assigned to all unless the user turns it off" —
+ * so the agent who owns the contact (and the seats over that agent: team lead, office broker, owner, an assigned coordinator) may
+ * turn it back on; nobody else's agent may, and the compliance officer reviews and never re-arms (the write intent refuses it).
+ *   · subject 'contact': write reach over THIS contact (assertCanActOnContact, inside the survivor below).
+ *   · subject 'lead'   : the Lead Desk over THIS lead first (authorizeLeadHold — agents never see leads), then the lead's contact
+ *                        must ALSO be in write reach; a lead with no contact has no AI ISA switch to turn on.
+ * The write itself is the existing survivor, app/actions/ai-isa/engage-contact.ts toggleContactAIISA (rows counted, both halves of
+ * the switch, the accountability stamps, the lifecycle event) — not a fourth copy. A receipt is left for every attempt that reaches
+ * the write. A person's own STOP (call_stop_flag / opt-outs) is a different flag and is never lifted here; the send gates still hold it.
+ */
+export async function resumeAiIsaForSubject(input: { subject: 'contact' | 'lead'; id: string }): Promise<{ success: boolean; error?: string }> {
+  const subject = input?.subject === 'lead' ? 'lead' : input?.subject === 'contact' ? 'contact' : null
+  const id = String(input?.id ?? '')
+  if (!subject || !id) return { success: false, error: 'No contact or lead was named. Nothing was changed.' }
+  let contactId: string = id
+  let brokerageId: string
+  let userId: string
+  if (subject === 'lead') {
+    const seat = await authorizeLeadHold(id)
+    if (!seat.ok) return { success: false, error: seat.error }
+    const svc = createServiceClient()
+    const { data: leadRow, error: leadErr } = await svc.from('leads').select('contact_id').eq('id', id).eq('brokerage_id', seat.brokerageId).maybeSingle()
+    if (leadErr) return { success: false, error: 'The lead could not be read right now — nothing was changed.' }
+    const linked: string | null = (leadRow as { contact_id: string | null } | null)?.contact_id ?? null
+    if (!linked) return { success: false, error: 'This lead has no contact yet, so there is no AI ISA switch to turn on. Nothing was changed.' }
+    contactId = linked
+    brokerageId = seat.brokerageId
+    userId = seat.userId
+  } else {
+    const seat = await authorizeContactAccess(id, 'write')
+    if (!seat.ok) return { success: false, error: seat.error }
+    brokerageId = seat.brokerageId
+    userId = seat.userId
+  }
+  const { ledgerSessionAction } = await import('@/lib/kernel/action-ledger')
+  const { toggleContactAIISA } = await import('@/app/actions/ai-isa/engage-contact')
+  return await ledgerSessionAction({ brokerageId, action: 'contact.ai_isa.resume', actor: { type: 'user', userId }, subject: { type: 'contact', id: contactId }, riskClass: 'LOW_RISK_WRITE', reasonCode: 'HUMAN_REQUESTED', detail: { via: subject } }, async () => toggleContactAIISA({ contactId, enabled: true }))
+}
+
 export interface ContactChannelControlsResult {
   /** false = the read did NOT happen. The three fields below mean nothing. */
   ok: boolean
