@@ -42,6 +42,10 @@
  *   §L  THE ACTIONS, DRIVEN (in memory) — the acceptance door writes nothing when it refuses, writes one insert-only receipt per
  *       document with network address and browser when it admits, rebuilds the renewal sentence from the catalog, re-prompts
  *       through the banner and records the new receipt without rewriting the old one; staff see document titles; sign-up is gated.
+ *       §L9b (follow-up) WHO MAY LIST the acceptance log: a person their own rows, a tenant administrator their own brokerage's
+ *       people, platform staff every row (the read recorded first; an unrecordable read shows nothing), an anonymous caller and an
+ *       unknown list nothing; no parameter names a person or a tenant, and an extra argument widens nothing. The door binds the
+ *       agreement module by name (the conditional whole-module import the coverage ledger read as a write is caught).
  *   §M  THE PAGES — the sign-up boxes start unchecked and the button stays disabled until every group is checked; marketing is a
  *       separate optional box; the legal page renders by exact version and holds drafts back in production.
  *   §N  A PERSON, NEVER AN AI — no AI tool, voice, agent or API route names the acceptance actions or the person-submission marker.
@@ -431,6 +435,12 @@ async function main() {
   - §L drives the acceptance actions against an in-memory client. Its insert-if-absent is a MODEL of PostgREST's
     ON CONFLICT DO NOTHING (the in-memory client overwrites); the live UNIQUE (email, tos_version), row-level security and the
     m1353 receipt-is-final trigger (NOT APPLIED) are not exercised. No live row is read or written.
+  - §L9b proves the acceptance log's scopes in memory. The tenant list is the roster's emails (users.brokerage_id) at the time of
+    the read: a person who left the brokerage drops out of it, and an acceptance recorded under an email the account no longer
+    carries is not matched. No page calls the "mine" or "tenant" lists yet; the ToS Acceptance Log page calls the staff list.
+    Only the platform-wide read is recorded; a person's or an administrator's read of their own scope is not.
+  - §L9b reads the door's parameter NAMES; a person or tenant passed inside an object under another name would not be seen by the
+    name rule (the driven call with extra arguments shows the door ignores them today).
   - signupBrokerageAction is not driven end to end (it provisions a tenant); §L10 reads the ORDER of its legal gate and the
     tenant write in stripped code. Outside production a submission with no legal block still takes the older terms path.
   - §M reads the sign-up form and pages as code. What a person SEES is proven by the separate component render
@@ -438,6 +448,100 @@ async function main() {
   - The production switch is read from VERCEL_ENV / NODE_ENV as the code reads it. Which value a real deployment carries is not
     checked here.`)
   process.exit(failed === 0 ? 0 : 1)
+}
+
+// ═══ §L9b WHO MAY LIST LEGAL ACCEPTANCES (lane 159L follow-up) ═══════════════════════════════════════════════════════════════
+/** PURE — the door's own parameter names, from COMMENT- and STRING-blanked source (a tombstone or a fixture is not a signature). */
+function listDoorParams(src: string): string[] | null {
+  const m = /export\s+async\s+function\s+listTosAcceptancesAction\s*\(([^)]*)\)/.exec(blankStrings(blankComments(src)))
+  return m ? m[1].split(",").map((p) => p.trim().split(/[\s:=?]/)[0]).filter(Boolean) : null
+}
+/** PURE — a parameter that would name a person or a tenant (the IDOR shape: a caller-supplied id on a service client). */
+const identityParams = (params: string[]): string[] => params.filter((p) => /(?:user|tenant|brokerage|agent|account|person|owner)(?:Id|_id)?$|email|^id$/i.test(p))
+/** PURE — the shape that made the coverage ledger bind the WHOLE agreement module: a dynamic import behind a condition. */
+const conditionalWholeImport = (src: string): boolean => /\?\s*await\s+import\s*\(/.test(blankStrings(blankComments(src)))
+
+/**
+ * The acceptance log's scopes, driven: a person lists only their own rows, a tenant administrator only their own brokerage's
+ * people, platform staff every row (and the read is recorded first), an anonymous caller nothing — and no argument can widen any
+ * of them. Two tenants, an outside prospect, and a person whose account email is written in another letter case.
+ */
+async function whoMayList(tos: any, quietly: <X>(fn: () => Promise<X>) => Promise<X>) {
+  const T1 = "00000000-0000-4000-8000-0000000000e1", T2 = "00000000-0000-4000-8000-0000000000e2"
+  const ADMIN1 = { id: "00000000-0000-4000-8000-0000000000d1", email: "admin1@example.test" }
+  const AGENT1 = { id: "00000000-0000-4000-8000-0000000000d2", email: "Agent1@Example.test" }
+  const AGENT2 = { id: "00000000-0000-4000-8000-0000000000d3", email: "agent2@example.test" }
+  const STAFF = { id: "00000000-0000-4000-8000-0000000000d4", email: "staff2@example.test" }
+  const acc = (id: string, email: string, v: string, at: string) => ({ id, email, tos_version: v, ip_address: "203.0.113.7", user_agent: "fixture", accepted_at: at, content_sha256: null })
+  const seed = () => ({
+    platform_settings: [{ id: "00000000-0000-4000-8000-0000000000a2", tos_version: "2026-07-01", product_brand: null }],
+    users: [
+      { id: ADMIN1.id, email: ADMIN1.email, user_type: "broker_owner", platform_role: null, brokerage_id: T1 },
+      { id: AGENT1.id, email: AGENT1.email, user_type: "agent", platform_role: null, brokerage_id: T1 },
+      { id: AGENT2.id, email: AGENT2.email, user_type: "agent", platform_role: null, brokerage_id: T2 },
+      { id: STAFF.id, email: STAFF.email, user_type: "admin", platform_role: "superadmin", brokerage_id: null },
+    ],
+    user_role_assignments: [],
+    platform_tos_acceptances: [
+      acc("00000000-0000-4000-8000-0000000000f1", "admin1@example.test", "2026-07-01", "2026-12-01T10:00:00Z"),
+      acc("00000000-0000-4000-8000-0000000000f2", "agent1@example.test", "2026-07-01", "2026-12-01T11:00:00Z"),
+      acc("00000000-0000-4000-8000-0000000000f3", "agent1@example.test", "platform_terms@v2026-11-01-draft#000000000000", "2026-12-01T12:00:00Z"),
+      acc("00000000-0000-4000-8000-0000000000f4", "agent2@example.test", "2026-07-01", "2026-12-01T13:00:00Z"),
+      acc("00000000-0000-4000-8000-0000000000f5", "prospect@example.test", "2026-07-01", "2026-12-01T14:00:00Z"),
+    ],
+    superadmin_audit_log: [],
+  })
+  const mem = memSupabase(seed(), { uuidIds: true })
+  G.__C.mem = mem
+  const call = async (who: { id: string; email: string } | null, ...args: unknown[]) => { G.__C.user = who; try { return await quietly(() => tos.listTosAcceptancesAction(...args)) } finally { G.__C.user = null } }
+  const emailsOf = (r: any): string[] => (r?.ok ? r.rows : []).map((x: any) => x.email).sort()
+  const only = (r: any, allowed: string[]) => !!r?.ok && r.rows.length > 0 && emailsOf(r).every((e) => allowed.includes(e))
+  const listedReads = () => (mem.tables.superadmin_audit_log ?? []).filter((x: any) => x.action === "platform_tos.acceptances_listed")
+
+  section("L9b — who may list legal acceptances: a person their own, a tenant administrator their brokerage's, staff every row (recorded), nobody else")
+  const src = raw("app/actions/public/tos-acceptance.ts")
+  const params = listDoorParams(src)
+  check("L9b the door takes no person and no tenant from its caller — its only parameters are the row limit and which list",
+    !!params && params.join() === "limit,view" && identityParams(params).length === 0, params)
+  check("L9b POSITIVE CONTROL a door that takes a tenant or a person from its caller is caught",
+    identityParams(listDoorParams("export async function listTosAcceptancesAction(limit = 200, brokerageId: string) {}") ?? []).join() === "brokerageId"
+    && identityParams(listDoorParams("export async function listTosAcceptancesAction(email: string, userId?: string) {}") ?? []).join() === "email,userId")
+  check("L9b the agreement module is bound by name, never behind a condition (the shape the coverage ledger read as the whole module, writes included)",
+    !!src && !conditionalWholeImport(src) && /const \{ loadLegalDocumentState, parseLegalReceiptVersionKey \} = await import\("@\/lib\/legal\/subscription-agreement"\)/.test(blankComments(src)))
+  check("L9b POSITIVE CONTROL the conditional whole-module import is caught — and the same words in a comment are not",
+    conditionalWholeImport(`const legal = rows.some(f) ? await import("@/lib/legal/subscription-agreement") : null`) && !conditionalWholeImport(`// const legal = rows.some(f) ? await import("x") : null\nconst y = 1`))
+
+  const mine = await call(AGENT1, 200, "mine")
+  check("L9b a person lists their own acceptances — both of them, matched to the account email whatever its letter case — and nobody else's",
+    only(mine, ["agent1@example.test"]) && mine.rows.length === 2, emailsOf(mine))
+  const smuggled = await call(AGENT1, 200, "mine", { email: "agent2@example.test", brokerageId: T2, userId: AGENT2.id })
+  check("L9b another person's rows are refused even when the call names them (an extra argument is ignored; identity is the session's)",
+    only(smuggled, ["agent1@example.test"]) && smuggled.rows.length === 2, emailsOf(smuggled))
+  const agentTenant = await call(AGENT1, 200, "tenant")
+  const agentStaff = await call(AGENT1, 200, "platform")
+  check("L9b a person who does not administer the brokerage is refused its list, and refused the staff list", agentTenant?.ok === false && agentStaff?.ok === false, { agentTenant, agentStaff })
+  const tenant = await call(ADMIN1, 200, "tenant")
+  check("L9b a tenant administrator lists the acceptances of their own brokerage's people only — another brokerage's person and an outside prospect are not in it",
+    only(tenant, ["admin1@example.test", "agent1@example.test"]) && tenant.rows.length === 3 && !emailsOf(tenant).includes("agent2@example.test") && !emailsOf(tenant).includes("prospect@example.test"), emailsOf(tenant))
+  const adminStaff = await call(ADMIN1, 200, "platform")
+  check("L9b a tenant administrator is refused the platform-wide list", adminStaff?.ok === false, adminStaff)
+  const anon = await Promise.all(["mine", "tenant", "platform"].map((v) => call(null, 200, v)))
+  check("L9b an anonymous caller gets nothing from any list", anon.every((r: any) => r?.ok === false && !("rows" in r)), anon)
+  const unknownView = await call(STAFF, 200, "everything")
+  check("L9b a list that does not exist is refused, even for staff", unknownView?.ok === false, unknownView)
+  check("L9b none of the refused or scoped reads above wrote a staff record", listedReads().length === 0, listedReads())
+
+  const all = await call(STAFF, 200, "platform")
+  const rec = listedReads()
+  check("L9b POSITIVE CONTROL platform staff list every row — the other brokerage's person and the outside prospect included, so the exclusions above are real",
+    !!all?.ok && all.rows.length === 5 && emailsOf(all).includes("agent2@example.test") && emailsOf(all).includes("prospect@example.test"), emailsOf(all))
+  check("L9b the platform-wide read is recorded: one staff record naming the staff member, the list and how many rows were shown — and no acceptance row copied into it",
+    rec.length === 1 && rec[0].actor_user_id === STAFF.id && rec[0].details?.view === "platform" && rec[0].details?.rows_shown === 5 && !JSON.stringify(rec[0].details).includes("@example.test"), rec)
+  check("L9b POSITIVE CONTROL the scope finder catches a list that leaks another person's row", !only(all, ["agent1@example.test"]))
+  G.__C.mem = memSupabase(seed(), { uuidIds: true, refuse: { superadmin_audit_log: "permission denied for table superadmin_audit_log" } })
+  const unrecorded = await call(STAFF, 200, "platform")
+  check("L9b a platform-wide read that cannot be recorded shows nothing (fail closed)", unrecorded?.ok === false && !("rows" in unrecorded), unrecorded)
+  G.__C.mem = mem
 }
 
 // ═══ §H–§N THE SUBSCRIBER LEGAL DOCUMENT SET (lane 159L resumed) ══════════════════════════════════════════════════════════════
@@ -723,6 +827,8 @@ async function subscriberLegalSet(ctx: { agreement: any; registry: any; files: s
     const denied = await quietly(() => tos.listTosAcceptancesAction())
     check("L9 POSITIVE CONTROL a subscriber is refused the staff log", !denied.ok)
     G.__C.user = null
+    await whoMayList(tos, quietly)
+    G.__C.mem = insertIfAbsent(mem)
   } else check("L0 the acceptance actions load from ROOT", false)
   if (savedEnv.VERCEL_ENV !== undefined) process.env.VERCEL_ENV = savedEnv.VERCEL_ENV
   if (savedEnv.NODE_ENV !== undefined) (process.env as any).NODE_ENV = savedEnv.NODE_ENV
