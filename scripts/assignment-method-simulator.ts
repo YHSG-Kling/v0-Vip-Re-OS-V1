@@ -36,7 +36,13 @@ import { readFileSync, existsSync } from "node:fs"
 import { join } from "node:path"
 import { CHECK_VOCABULARIES } from "./check-vocabularies"
 import { SCHEMA_SNAPSHOT } from "./schema-snapshot"
-import { stripComments } from "./strip-comments"
+import { stripComments, blankStrings } from "./strip-comments"
+import { fnBody } from "./canaries/_registry"
+import { memSupabase } from "./in-memory-supabase"
+import { importParsedContacts } from "../lib/platform/tenant-import"
+import { parseContactRecords } from "../lib/platform/tenant-import-parser"
+import { resolveSoloAgentOwner } from "../lib/lead-assignment/solo-agent"
+import { resolveAgentForContact } from "../lib/lead-assignment/contact-assignment"
 import {
   pickAgentForRule,
   previewRuleRouting,
@@ -255,23 +261,89 @@ console.log("\n[a SOLO tenant gets everything — every ingress path, ahead of e
 
   // Every ingress path routes through one of the two engines — that is what makes
   // the guarantee hold for imports, QR scans, forms and scraped territory alike.
-  for (const f of [
-    "lib/contact-pipeline/contact-capture.ts",
-    "lib/platform/tenant-import.ts",
-    "lib/application/lead-application-service.ts",
-    "app/actions/lead-import/import-actions.ts",
-    "app/api/qr/submit/route.ts",
-  ]) {
-    // WAVE 159 (lane 159T, R2B-06) — RE-POINTED for the import file, not weakened. It passed this check ONLY through a COMMENT
-    // naming resolveAgentForContact (CLAUDE.md §2: a comment is not a call site); that comment went with the rewrite of its gate.
-    // For it the RULE is read on comment-stripped source: every row goes through captureContact, which is itself in this list and
-    // checked for the call. KNOWN BLIND SPOT, left exactly as it was (out of this lane): read the same way, two other entries
-    // (lib/platform/tenant-import.ts — a direct batch insert — and app/api/qr/submit/route.ts — captureConsentedContact) also
-    // pass only through comments; they are flagged to the integrator rather than re-pointed here.
-    const body = stripComments(src(f))
-    check(`${f} routes through the canonical contact resolver`,
-      f === "app/actions/lead-import/import-actions.ts" ? /\bcaptureContact\(/.test(body) : /resolveAgentForContact/.test(src(f)))
+  //
+  // JUDGED ON CODE, EVERY ENTRY (CLAUDE.md §2 — a comment is not a call site). This loop tested the bare name
+  // resolveAgentForContact against RAW source, and four of its five entries never had that name in code. Lane 159T
+  // (R2B-06) re-pointed the import action and counted two more. Measured at 759859708 with comments removed there
+  // were THREE more: lib/platform/tenant-import.ts (1 mention, 0 in code), app/api/qr/submit/route.ts (1, 0) and
+  // lib/application/lead-application-service.ts (5, 0), the one nobody had counted. The fifth, the contact door, does
+  // call the engine — but its import line alone satisfied the test, with every call removed. Each entry now names the
+  // door it ACTUALLY goes through, as a CALL to a function IMPORTED from the module that owns it, and each door's own
+  // link to the engine is checked below it, so the chain is read end to end rather than assumed from a name.
+  const ENGINE = "@/lib/lead-assignment/contact-assignment"
+  const DOOR = "@/lib/contact-pipeline/contact-capture"
+  const SOLO = "@/lib/lead-assignment/solo-agent"
+  const literal = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  /** Does this source CALL `fn` as imported from `mod`? The call is read with comments AND string contents blanked;
+   *  the import with comments removed and strings kept, because its module specifier is a string. */
+  const routesThrough = (text: string, fn: string, mod: string): boolean =>
+    new RegExp(`\\b${fn}\\(`).test(blankStrings(text)) &&
+    new RegExp(`import\\s*\\{[^}]*\\b${fn}\\b[^}]*\\}\\s*from\\s*["']${literal(mod)}["']`).test(stripComments(text))
+
+  // POSITIVE CONTROLS — the defect, and its two near neighbours, as specimens the finder must refuse.
+  const REAL = `import { captureContact } from "${DOOR}"\nexport const land = () => captureContact({})\n`
+  const PROSE_ONLY = `// every row rides captureContact, which runs resolveAgentForContact() itself\nexport const rows = 1\n`
+  const IN_A_STRING = `import { captureContact } from "${DOOR}"\nexport const why = "captureContact() is the door"\n`
+  const SAME_NAME_ELSEWHERE = `import { captureContact } from "./my-own-capture"\nexport const land = () => captureContact({})\n`
+  check("POSITIVE CONTROL: the old raw test PASSES a file that only names the resolver in a comment",
+    /resolveAgentForContact/.test(PROSE_ONLY))
+  check("…the finder REFUSES it — and a name inside a string, and a same-named function from another module",
+    !routesThrough(PROSE_ONLY, "resolveAgentForContact", ENGINE) && !routesThrough(PROSE_ONLY, "captureContact", DOOR) &&
+    !routesThrough(IN_A_STRING, "captureContact", DOOR) && !routesThrough(SAME_NAME_ELSEWHERE, "captureContact", DOOR))
+  check("…and still ACCEPTS a real import-and-call", routesThrough(REAL, "captureContact", DOOR))
+
+  const INGRESS: Array<{ file: string; fn: string; mod: string; how: string }> = [
+    { file: "lib/contact-pipeline/contact-capture.ts", fn: "resolveAgentForContact", mod: ENGINE, how: "IS the contact door — it calls the contact engine" },
+    { file: "lib/application/lead-application-service.ts", fn: "captureContact", mod: DOOR, how: "goes through the contact door" },
+    { file: "app/actions/lead-import/import-actions.ts", fn: "captureContact", mod: DOOR, how: "goes through the contact door" },
+    { file: "app/api/qr/submit/route.ts", fn: "captureConsentedContact", mod: DOOR, how: "goes through the consented contact door" },
+  ]
+  for (const e of INGRESS) {
+    check(`${e.file} ${e.how} (calls ${e.fn}, in code)`, routesThrough(src(e.file), e.fn, e.mod))
   }
+  // The doors' own links. fnBody is the shared slice (scripts/canaries/_registry.ts) and answers "" for a function
+  // that is not there, so a renamed door fails these rather than passing on an empty read.
+  const doorCode = blankStrings(src("lib/contact-pipeline/contact-capture.ts"))
+  check("…the consented door hands its submission to captureContact",
+    /\bcaptureContact\(/.test(fnBody(doorCode, "captureConsentedContact")))
+  check("…and captureContact asks the engine who owns the contact",
+    /\bresolveAgentForContact\(/.test(fnBody(doorCode, "captureContact")))
+  const TWO_FUNCTIONS = "\nfunction first() { captureContact() }\nfunction second() { return 1 }\n"
+  check("POSITIVE CONTROL: the slice is one function, not the file — a call in a NEIGHBOURING function is not credited to this one",
+    /\bcaptureContact\(/.test(fnBody(TWO_FUNCTIONS, "first")) &&
+    fnBody(TWO_FUNCTIONS, "second").length > 0 && !/\bcaptureContact\(/.test(fnBody(TWO_FUNCTIONS, "second")) &&
+    fnBody(TWO_FUNCTIONS, "third") === "")
+
+  // THE NAMED EXCEPTION — lib/platform/tenant-import.ts, the platform-staff white-glove migration. It goes through
+  // NEITHER door, and until now it passed this loop on its header comment. It is not an oversight to repair by
+  // routing it: a migrated book is somebody's EXISTING book, anchored to ONE agents row per run (the staff member's
+  // explicit, tenant-verified choice, else the tenant's owner). The engine decides who receives a NEW arrival; applied
+  // to a book it deals one person's clients out by rule, rotation or load, holds every row under a 'manual' default,
+  // and names nobody for a tenant not yet activated — each shown on a fixture in the last section of this file. The
+  // contact door is ruled out by the owner's wave-141 decision (app/actions/lead-import/crm-pull-actions.ts:378: a
+  // migrated book is not N new-contact welcomes). The reasons also sit beside the code, in the file's header.
+  //
+  // WHAT THE EXCEPTION DOES NOT COVER is the property this section holds. A solo tenant's book still goes to the solo
+  // owner, and by the same call both engines make first — it used to get there only through a private copy of that query.
+  //
+  // Written as the RULE, not as today's state (§2, no waypoints): the file either goes through a door, or it is the
+  // anchored exception — the one solo resolver, and NO routing of its own. A private pick among agents is the third
+  // implementation this simulator exists to keep deleted.
+  /** A routing decision made outside the engine: one of its pickers called directly, or its policy named at all —
+   *  the rules table or the default-method column, in code or in a string (a select list is a string). */
+  const privateRouting = (text: string): boolean =>
+    /\b(?:assignByDefaultMethod|selectAgentByCapacity|pickAgentForRule|pickByMethod|resolveAgentByRules)\(/.test(blankStrings(text)) ||
+    /\b(?:assignment_rules|default_assignment_method)\b/.test(stripComments(text))
+  check("POSITIVE CONTROL: the private-routing finder flags a direct picker call, a read of the rules and a read of the default method — and ignores all three in prose",
+    privateRouting(`const a = await selectAgentByCapacity(svc, b, pool, max)\n`) &&
+    privateRouting(`const r = await svc.from("assignment_rules").select("id")\n`) &&
+    privateRouting(`const d = await svc.from("brokerages").select("id, default_assignment_method")\n`) &&
+    !privateRouting(`// assignment_rules, default_assignment_method and selectAgentByCapacity() are the engine's\nexport const x = 1\n`))
+  const staffImport = src("lib/platform/tenant-import.ts")
+  const importRouted = routesThrough(staffImport, "resolveAgentForContact", ENGINE) || routesThrough(staffImport, "captureContact", DOOR)
+  const importAnchored = routesThrough(staffImport, "resolveSoloAgentOwner", SOLO) && !privateRouting(staffImport)
+  check(`lib/platform/tenant-import.ts goes through a door, or is the named exception: the ONE solo resolver and no routing of its own (today: ${importRouted ? "a door" : importAnchored ? "the exception" : "NEITHER"})`,
+    importRouted || importAnchored)
 }
 
 console.log("\n[ONE tier per tenant — the unwritten twin is gone (m306)]")
@@ -430,6 +502,100 @@ console.log("\n[the picker offers every method the column admits]")
     /RULE_TYPE_HELP\[form\.rule_type\]/.test(page))
   check("the labels come from the module too, so list and table cannot disagree",
     /RULE_TYPE_LABELS/.test(page) && !/const RULE_TYPE_LABELS: Record<RuleType, string> = \{/.test(page))
+}
+
+console.log("\n[the staff import ANCHORS a migrated book — it never routes one, and a solo tenant's lands on the solo owner]")
+{
+  // The named exception above, RUN. Real functions on the in-memory client: the import lane, the one solo resolver
+  // and the contact engine, over the same rows. Every "the engine would…" in the exception's reasons is an
+  // observation here, and each is also the positive control for the import's own result — the fixture is one where
+  // the engine and the anchor DISAGREE, so "anchored" is seen rather than inferred from two answers that match.
+  const SOLO_T = "solo-tenant", FIRM_T = "firm-tenant", NEW_T = "not-yet-activated-tenant"
+  const agent = (id: string, brokerage_id: string, created_at: string, is_active = true) =>
+    ({ id, brokerage_id, created_at, is_active, team_id: null })
+  const seed = () => memSupabase({
+    brokerages: [
+      { id: SOLO_T, plan_tier: "solo_agent" },
+      { id: FIRM_T, plan_tier: "brokerage", default_assignment_method: "manual" },
+      { id: NEW_T, plan_tier: "solo_agent" },
+    ],
+    agents: [
+      agent("solo-departed", SOLO_T, "2025-01-01T00:00:00Z", false), // the OLDEST row, inactive: never the owner
+      agent("solo-owner", SOLO_T, "2026-01-01T00:00:00Z"),
+      agent("solo-assistant", SOLO_T, "2026-06-01T00:00:00Z"),
+      agent("firm-owner", FIRM_T, "2026-01-01T00:00:00Z"),
+      agent("firm-agent", FIRM_T, "2026-06-01T00:00:00Z"),
+      agent("new-pending", NEW_T, "2026-03-01T00:00:00Z", false),
+    ],
+    // The firm has told the engine exactly where an import goes: to firm-agent.
+    assignment_rules: [{
+      id: "rule-import", brokerage_id: FIRM_T, rule_type: "round_robin", conditions: { sources: ["import"] },
+      agent_ids: ["firm-agent"], team_id: null, priority: 10, is_active: true, times_triggered: 0,
+    }],
+    contacts: [],
+  })
+  /** The same client, recording every table a caller reads or writes. */
+  const watch = (mem: ReturnType<typeof memSupabase>) => {
+    const touched: string[] = []
+    return { touched, svc: { from: (table: string) => { touched.push(table); return mem.from(table) } } }
+  }
+  const book = () => parseContactRecords([
+    { "First Name": "Ann", Email: "ann@example.test" },
+    { "First Name": "Bo", Email: "bo@example.test" },
+    { "First Name": "Cy", Email: "cy@example.test" },
+  ])
+  const landedOn = (mem: ReturnType<typeof memSupabase>, tenant: string) =>
+    mem.tables.contacts.filter((c) => c.brokerage_id === tenant).map((c) => String(c.agent_id))
+
+  const mem = seed()
+
+  // SOLO — the guarantee this file's section is named for, on the one path that reaches it by neither door.
+  const soloRun = await importParsedContacts({ svc: mem, brokerageId: SOLO_T, dedupe: "none", parsed: book() })
+  const soloOwner = await resolveSoloAgentOwner(mem as never, SOLO_T)
+  check("a solo tenant's imported book lands, every row, on the agent the ONE solo resolver names",
+    soloRun.ok && soloRun.inserted === 3 && soloOwner === "solo-owner" && soloRun.agentId === soloOwner &&
+    landedOn(mem, SOLO_T).join() === "solo-owner,solo-owner,solo-owner", JSON.stringify(soloRun))
+
+  // A FIRM — anchored to its owner, with a rule AND a default that would both have sent the book elsewhere.
+  const firm = watch(mem)
+  const firmRun = await importParsedContacts({ svc: firm.svc, brokerageId: FIRM_T, dedupe: "none", parsed: book() })
+  check("a firm's imported book is ANCHORED: one agents row for the whole run, the tenant's owner, nobody held",
+    firmRun.ok && firmRun.inserted === 3 && firmRun.agentId === "firm-owner" &&
+    landedOn(mem, FIRM_T).join() === "firm-owner,firm-owner,firm-owner", JSON.stringify(firmRun))
+  check("…and the lane never read the routing policy to do it",
+    firm.touched.length > 0 && !firm.touched.includes("assignment_rules"), firm.touched.join(","))
+
+  const engine = watch(mem)
+  const routed = await resolveAgentForContact({ brokerageId: FIRM_T, source: "import", client: engine.svc })
+  check("POSITIVE CONTROL: the engine, asked about the same tenant and source, sends it to a DIFFERENT agent by that rule",
+    routed.method === "rule" && routed.agentId === "firm-agent", JSON.stringify(routed))
+  check("POSITIVE CONTROL: …and the same watcher does see a read of assignment_rules when one happens",
+    engine.touched.includes("assignment_rules"), engine.touched.join(","))
+  const noRule = seed()
+  noRule.tables.assignment_rules.length = 0
+  const held = await resolveAgentForContact({ brokerageId: FIRM_T, source: "import", client: noRule })
+  check("…with no rule, the firm's 'manual' default has the engine HOLD the row for a person — a whole book, unassigned",
+    held.agentId === null && held.method === "manual_hold", JSON.stringify(held))
+
+  // The anchor is an explicit, tenant-verified decision when staff make one.
+  const chosen = await importParsedContacts({ svc: mem, brokerageId: FIRM_T, agentId: "firm-agent", dedupe: "none", parsed: book(), dryRun: true })
+  const foreign = await importParsedContacts({ svc: mem, brokerageId: FIRM_T, agentId: "solo-owner", dedupe: "none", parsed: book(), dryRun: true })
+  check("the staff member's explicit agent is the anchor when given — and another tenant's agent is refused, not trusted",
+    chosen.ok && chosen.agentId === "firm-agent" && !foreign.ok && /does not belong to the target brokerage/.test(foreign.error ?? ""),
+    JSON.stringify({ chosen: chosen.agentId, foreign: foreign.error }))
+
+  // A tenant provisioned but not yet activated — the migration happens BEFORE go-live.
+  const early = await importParsedContacts({ svc: mem, brokerageId: NEW_T, dedupe: "none", parsed: book(), dryRun: true })
+  const nobody = await resolveAgentForContact({ brokerageId: NEW_T, source: "import", client: mem })
+  check("a tenant not yet activated still has an anchor for its book, where the engine names nobody",
+    early.ok && early.agentId === "new-pending" && nobody.agentId === null, JSON.stringify({ early: early.agentId, engine: nobody }))
+
+  // Fail closed (CLAUDE.md §3/§4): the solo resolver THROWS on a refused agents read; the lane reports it by value.
+  const refused = memSupabase({ brokerages: [{ id: SOLO_T, plan_tier: "solo_agent" }], agents: [] }, { refuse: { agents: "permission denied for table agents" } })
+  const blocked = await importParsedContacts({ svc: refused, brokerageId: SOLO_T, dedupe: "none", parsed: book() })
+  check("a REFUSED owner read stops the import with its reason — no row lands on a guess",
+    !blocked.ok && blocked.inserted === 0 && /permission denied/.test(blocked.error ?? "") && !refused.writes.some((w) => w.table === "contacts"),
+    JSON.stringify(blocked))
 }
 
 console.log("\n──────────────────────────────────────────────────")

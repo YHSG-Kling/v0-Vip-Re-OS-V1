@@ -9,8 +9,23 @@
 //   - contacts.agent_id / listings.agent_id store agents.id — NOT users.id
 //     (lib/kernel/crm.ts header, lib/lead-assignment/contact-assignment.ts,
 //     migration 111). The default owner is the tenant's owner agents row:
-//     earliest-created ACTIVE agents row for the brokerage (the same row the
-//     solo_agent shortcut in resolveAgentForContact picks).
+//     earliest-created ACTIVE agents row for the brokerage.
+//   - THE OWNER IS AN ANCHOR, NOT A ROUTING DECISION — a named exception, held by
+//     `npm run test:assignment-method`. A migrated book is somebody's EXISTING
+//     book: it lands on ONE agents row per run (the staff member's explicit
+//     choice, verified against the TARGET tenant, else the tenant's owner) and is
+//     never dealt out row by row. So this lane does not call resolveAgentForContact
+//     (lib/lead-assignment/contact-assignment.ts:92): assignment_rules and the
+//     brokerage default method decide who receives a NEW arrival, and applied
+//     here they would deal one person's clients out across the roster by
+//     rotation or load, or under a 'manual' default hold every row unassigned.
+//     Nor captureContact, whose per-contact merge, enrichment and welcome a
+//     migrated book must not fire (the owner's wave-141 ruling, recorded at
+//     app/actions/lead-import/crm-pull-actions.ts:378).
+//     The exception does NOT cover the solo guarantee. That is asked of the ONE
+//     solo resolver (lib/lead-assignment/solo-agent.ts:41), the call both
+//     assignment engines make first — this file used to carry its own copy of
+//     that query and agree with it only by coincidence.
 //   - Every inserted row is stamped with the TARGET brokerage_id.
 //   - contacts.status/lifecycle stay on DB defaults (kernel-managed state
 //     machines a foreign CRM must not fight); tcpa_consent is NEVER imported
@@ -25,6 +40,7 @@
 import {
   parseContactsCsv, parseListingsCsv, type CsvRowError, type ParseContactsCsvResult,
 } from "@/lib/platform/tenant-import-parser"
+import { resolveSoloAgentOwner } from "@/lib/lead-assignment/solo-agent"
 
 export {
   parseContactsCsv, parseListingsCsv,
@@ -70,9 +86,10 @@ async function verifyBrokerage(svc: any, brokerageId: string): Promise<string | 
 /**
  * Resolve the agents.id every imported row is anchored to. An explicit agentId
  * is verified to belong to the TARGET brokerage (cross-tenant anchoring is
- * refused, not trusted); otherwise the tenant's owner agents row — the
- * earliest-created active agent — is used, falling back to the earliest agent
- * of any status for tenants provisioned but not yet activated.
+ * refused, not trusted). Otherwise a SOLO tenant's book goes to the agent the
+ * one solo resolver names, and any other tenant's to its owner agents row — the
+ * earliest-created active agent — falling back to the earliest agent of any
+ * status for tenants provisioned but not yet activated.
  */
 async function resolveImportAgent(
   svc: any, brokerageId: string, agentId?: string | null,
@@ -84,6 +101,17 @@ async function resolveImportAgent(
     if (!data) return { error: "agentId does not belong to the target brokerage" }
     return { agentId: data.id as string }
   }
+  // SOLO TENANT — the same call, in the same place (after an explicit owner, before any default), that
+  // resolveAgentForContact makes. The resolver throws on a refused agents read; this lane answers by value.
+  // It returns null for a tenant that is not solo, and for a solo tenant with no active agent yet — both
+  // continue to the owner anchor below.
+  let soloOwner: string | null
+  try {
+    soloOwner = await resolveSoloAgentOwner(svc, brokerageId)
+  } catch (e) {
+    return { error: `Agent lookup failed: ${e instanceof Error ? e.message : String(e)}` }
+  }
+  if (soloOwner) return { agentId: soloOwner }
   const { data: active, error: activeErr } = await svc
     .from("agents").select("id").eq("brokerage_id", brokerageId).eq("is_active", true)
     .order("created_at", { ascending: true }).limit(1).maybeSingle()
