@@ -14,7 +14,10 @@
  *   here by placeholder images), any write (every write door answers "Component render — nothing is saved").
  *
  * SCENARIOS (each one a BEFORE/AFTER pair at 1440, 834 and 390 px): overview · a playable video · a printable PDF · a video
- *   not rendered yet · a recovered post · an empty workspace · a failed load (no session) · a platform staff member.
+ *   not rendered yet · a recovered post · an empty workspace · a failed load (no session) · a platform staff member ·
+ *   (wave 159 resume, G159-13) a property alert whose person the REAL arbiter decided on — the decision row is written by the
+ *   REAL ledger before the read (the model is SIMULATED), and the panel must show it as decision · channel · timing ·
+ *   accountable manager · reason · next real trigger, with the channel it could not use named.
  * CHECKS (AFTER expectations; on the base tree they are the measured difference): no sideways scroll; no snake_case key or
  *   uuid in the visible text (POSITIVE CONTROL: the detector flags both); a <video controls> on the door's link; "Open
  *   printable PDF" on the door's link; "Not rendered yet" said plainly with no player; Recovered shown with its evidence;
@@ -65,6 +68,9 @@ const resolveAlias = (spec: string): string | null =>
   : spec.startsWith("@/") ? aliasPath(spec.slice(2)) : null
 registerHooks({
   resolve(spec: string, ctx: any, next: any) {
+    // The "decision" scenario drives the REAL arbiter, whose decision row is written by the REAL ledger (recordNonAction);
+    // only the registry's session wrapper (ledgerSessionAction) stays a fake, as in scripts/wave159-k2-guard.ts.
+    if (spec === "@/lib/kernel/action-ledger" && !/\/lib\/marketing\/campaign-registry\.ts$/.test(String(ctx?.parentURL ?? ""))) { const a = aliasPath("lib/kernel/action-ledger"); if (a) return next(pathToFileURL(a).href, ctx) }
     if (STUBS[spec] !== undefined) return { url: dataUrl(STUBS[spec]), shortCircuit: true }
     const a = resolveAlias(spec)
     return a ? next(pathToFileURL(a).href, ctx) : next(spec, ctx)
@@ -132,8 +138,34 @@ function tenantDb() {
   }, { uuidIds: true, stampCreatedAt: true })
 }
 
-type Scenario = { key: string; who: string; user: string | null; click?: string; expect: (t: PageFacts) => Array<[string, boolean, unknown?]> }
-type PageFacts = { text: string; sw: number; iw: number; video: { src: string | null; controls: boolean } | null; pdf: string | null; platformStrip: boolean; smallTargets: string[] }
+type Scenario = { key: string; who: string; user: string | null; click?: string; prepare?: (db: any) => Promise<void>; expect: (t: PageFacts) => Array<[string, boolean, unknown?]> }
+
+// G159-13 (wave 159 resume): one property-alert run for one person, then the REAL arbiter's decision about that person
+// (lib/ai-isa/followup-arbiter.ts arbitratePlannedTouch over the closed menu; the MODEL is SIMULATED; the decision row is
+// the one the REAL ledger writes, carrying the REAL next_action/v1 record). Nothing here is hand-shaped as a ledger row.
+const CP = U(70), PA = U(80), PAL = U(81)
+async function prepareDecision(db: any) {
+  const seed = async (table: string, rows: Record<string, unknown>[]) => { const { error } = await db.from(table).insert(rows); if (error) throw new Error(`seed ${table}: ${error.message}`) }
+  const at = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString()
+  await seed("contacts", [{ id: CP, brokerage_id: "bA", agent_id: "agA", email: "p070@example.test", email_opt_out: false, email_unsubscribed: false, phone: "+15125550100", tcpa_consent: true, sms_opt_out: false, phone_opt_out: false, call_stop_flag: false, dnc_status: false, direct_mail_opt_out: false, opt_out_channels: [], has_login: false }])
+  await seed("property_alerts", [{ id: PA, brokerage_id: "bA", agent_user_id: "uA", contact_id: CP, is_active: true, alert_name: "Two-bed near the beach" }])
+  await seed("property_alert_delivery_log", [{ id: PAL, brokerage_id: "bA", alert_id: PA, contact_id: CP, channels_used: ["email"], properties_matched: 3, properties_sent: 2, error_message: null, created_at: at(-1) }])
+  const arb = await import(pathToFileURL(join(ROOT, "lib/ai-isa/followup-arbiter.ts")).href)
+  const policy = (await import(pathToFileURL(join(ROOT, "lib/ai-isa/followup-policy.ts")).href)).platformFollowupPolicy()
+  const chosen = { id: "alert_email", verb: "send", channels: ["email"], artifact: { format: "written_message", ref: { table: "property_alert_delivery_log", id: PAL }, readiness: "composed_at_send", playableVia: [], why: "composed at the one send door" }, manager: "shopping_agent", supporting: [], externalDeliveries: 1, why: ["property_alert_match"] }
+  const nextAction = arb.nextActionLedgerDetail(arb.resolveNextActionRecord({
+    event: { type: "property_alert_match", eventId: PAL, version: 1, at: at(-1), sourceEvidence: "property_alert_match on record", causalParent: null, brokerageId: "bA", recipient: { type: "contact", id: CP }, objective: "property_alert_match" },
+    owner: { manager: "shopping_agent", responsibleSeat: "agA", conversationOwner: { owner: "ai", why: "no person is in the conversation" }, supporting: ["campaign_orchestrator"] },
+    candidates: [chosen],
+    gates: [{ gate: "consent", ok: true, why: "email consent on record", channel: "email" }, { gate: "consent", ok: false, why: "no texting consent for this purpose", channel: "sms" }],
+    refused: [], chosen, held: null, decidedBy: "ai", timing: { basis: "evidence_now", localHour: 10, window: null, earliestAt: at(0), reason: "no stated preference" },
+    next: { kind: "follow_on", trigger: "send_outcome_unknown", waitsFor: ["send_outcome_unknown", "delivery_failed"], condition: "the send's outcome is confirmed", expectedEvidence: ["provider receipt"], dependencies: [], windowEnd: at(7) },
+  }))
+  const says = async () => ({ optionId: "alert_email", channel: null, format: null, waitHours: null, rationale: "SIMULATED model: the evidence supports alert_email now.", evidence: ["moment"], confidence: 0.9 })
+  const out = await arb.arbitratePlannedTouch(db, { brokerageId: "bA", planner: "saved_home_nudge", subject: { type: "contact", id: CP }, now: new Date(), options: [{ id: "alert_email", kind: "communication", channels: ["email"], why: ["property_alert_match"] }], planned: "alert_email", moment: { key: "property_alert_match", intent: "property alert match" }, policy, nextAction }, { decide: says })
+  if (!out?.recorded) throw new Error(`the arbiter did not record its decision: ${JSON.stringify(out?.ledgerError ?? out).slice(0, 200)}`)
+}
+type PageFacts = { text: string; sw: number; iw: number; video: { src: string | null; controls: boolean } | null; pdf: string | null; platformStrip: boolean; smallTargets: string[]; decision: string | null }
 const SEATS: Record<string, { brokerageId: string; userType: string; agentId: string | null }> = {
   uA: { brokerageId: "bA", userType: "agent", agentId: "agA" }, uE: { brokerageId: "bE", userType: "agent", agentId: "agE" }, uStaff: { brokerageId: "bA", userType: "broker_owner", agentId: null },
 }
@@ -154,6 +186,16 @@ const SCENARIOS: Scenario[] = [
     expect: (f) => [["the failure state says what happened and offers a way back", /Sign in to see your content/.test(f.text) && /Reload the Command Center/.test(f.text)]] },
   { key: "platform-staff", who: "a platform marketing staffer who also holds a brokerage seat", user: "uStaff",
     expect: (f) => [["the platform strip is shown, labelled platform staff only", f.platformStrip && /Platform staff only/.test(f.text)]] },
+  { key: "decision", who: "an agent opening a property alert the arbiter decided on (G159-13)", user: "uA", click: "Property alert", prepare: prepareDecision,
+    expect: (f) => [
+      ["the arbiter's choice is shown as decision · channel · timing · accountable manager · reason · next REAL trigger",
+        !!f.decision && /Decision\s*Send · Written message/.test(f.decision) && /Channel\s*Email\b/.test(f.decision) && /When\s*[^\n]*allowed sending hours/.test(f.decision)
+        && /Accountable\s*[A-Z][^\n_]+/.test(f.decision) && !/Accountable\s*not recorded/.test(f.decision) && /Because\s*Property alert match/.test(f.decision)
+        && /Then\s*Waits for: the send's outcome is confirmed/.test(f.decision), f.decision],
+      ["suppression shows on the choice: the channel it could not use is named, with why", /Not used — Text message: no texting consent/.test(f.decision ?? ""), f.decision],
+      ["a video is not offered as the channel (OC-28): the decision's channel row names a delivery channel only", !/Channel\s*[^\n]*video/i.test(f.decision ?? ""), f.decision],
+      ["the piece reads as an artifact ('Property alert email') and its purpose ('Property alert') is shown", /Property alert email/.test(f.text) && /Property alert\b/.test(f.text)],
+    ] },
 ]
 const WIDTHS: Array<[number, number]> = [[1440, 900], [834, 1112], [390, 844]]
 const SNAKE = /\b[a-z]+(?:_[a-z0-9]+)+\b/
@@ -183,9 +225,15 @@ const BROWSER_STUBS: Record<string, string> = {
   "next/navigation": `export const usePathname = () => "/dashboard/marketing/studio"; export const useRouter = () => ({ push() {}, replace() {}, refresh() {}, prefetch() {} }); export const useSearchParams = () => new URLSearchParams("tab=command")`,
 }
 
-async function serverData(user: string | null) {
+async function serverData(user: string | null, sc?: Scenario) {
   const db = tenantDb()
   G.__W159K2R.db = db
+  if (sc?.prepare) {
+    // the decision is made BEFORE the read, by the real doors; a tree that cannot make it is a measured difference, not a crash
+    let why: unknown = null
+    try { await sc.prepare(db) } catch (e) { why = String((e as Error)?.message ?? e) }
+    check(`${LABEL} ${sc.key} — the REAL arbiter recorded its decision on the REAL ledger before the read (model SIMULATED)`, why === null, why)
+  }
   const seat = user ? SEATS[user] : null
   G.__W159K2R.ctx = seat ? { isAuthenticated: true, userId: user, agentId: seat.agentId, brokerageId: seat.brokerageId, userType: seat.userType } : { isAuthenticated: false, userId: null, agentId: null, brokerageId: null, userType: null }
   G.__W159K2R.authUser = user ? { id: user, email: `${user}@example.test` } : null
@@ -246,7 +294,7 @@ async function main() {
   const ORIGIN = "http://ux.wave159k2.test"
   const pages: Record<string, string> = {}
   for (const s of SCENARIOS) {
-    const data = await serverData(s.user)
+    const data = await serverData(s.user, s)
     const json = JSON.stringify(data).replace(/</g, "\\u003c")
     pages[s.key] = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${LABEL} · ${s.key} — component render</title><link rel="stylesheet" href="/__k/k2.css">`
       // next/font serves Geist in the app; offline, the declared "Geist Fallback" face is mapped to a local sans, as next/font does
@@ -297,8 +345,9 @@ async function main() {
           const small = [...root.querySelectorAll("button, a, input, [role=combobox]")].filter((el) => (el as HTMLElement).offsetParent !== null)
             .map((el) => ({ t: (el.textContent ?? el.getAttribute("aria-label") ?? "").trim().slice(0, 40), h: Math.round(el.getBoundingClientRect().height), w: Math.round(el.getBoundingClientRect().width) }))
             .filter((x) => x.h < 24 || x.w < 24).map((x) => `${x.t} (${x.w}×${x.h})`)
+          const dc = root.querySelector('[data-testid="ccc-arbiter-choice"]') as HTMLElement | null
           return { text: root.innerText, sw: se.scrollWidth, iw: window.innerWidth, video: v ? { src: v.getAttribute("src"), controls: v.controls } : null, pdf: pdf?.getAttribute("href") ?? null,
-            platformStrip: /Platform staff only/.test(root.innerText), smallTargets: small }
+            platformStrip: /Platform staff only/.test(root.innerText), smallTargets: small, decision: dc ? dc.innerText : null }
         })
         const file = join(OUT, `${LABEL}-${s.key}-${w}.png`)
         await page.screenshot({ path: file, fullPage: true })

@@ -101,6 +101,12 @@ const FORMAT_CENSUS: FormatEntry[] = [
   { group: "campaign", format: "Paid ad creative variations", tables: ["ad_creative_variations"], catalog: ["ad_creative_variations"] },
   { group: "campaign", format: "Listing marketing copy", tables: ["listing_marketing_content"], catalog: ["listing_marketing_content"] },
   { group: "journey", format: "Lifetime / anniversary / Ghost touchpoints", tables: ["lifetime_customer_touchpoints"], catalog: ["lifetime_customer_touchpoints"] },
+  // wave 159 lane 159K2 (G159-13 / OC-20): the three purposes the owner named — appointment prep, review requests, property
+  // alerts — are indexed by the same catalog, so each one's piece, channel, receipts and outcome show in the one Command Center.
+  { group: "document", format: "Listing presentation slide decks (appointment preparation)", tables: ["listing_presentations"], catalog: ["listing_presentations"] },
+  { group: "journey", format: "Presentation chapters sent before the appointment (email / portal)", tables: ["presentation_sections"], catalog: ["presentation_sections"] },
+  { group: "journey", format: "Review request messages", tables: ["review_requests"], catalog: ["review_requests"] },
+  { group: "journey", format: "Property alert emails (one row per alert run)", tables: ["property_alert_delivery_log"], catalog: ["property_alert_delivery_log"] },
   { group: "journey", format: "Equity report / refinance opportunity", tables: [], excluded: "a manager SIGNAL (equity_milestone), not an artifact — shown as the next action on the linked item" },
   { group: "campaign", format: "Zillow campaign", tables: [] },
 ]

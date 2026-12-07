@@ -65,6 +65,8 @@ const RECEIPT_WORD: Record<string, string> = {
   platform_post: "the platform's post confirmation", provider_job: "a render job", print_order: "a print order", wordpress: "a WordPress post",
   sent: "a send record", dispatched: "a dispatch record", produced: "a production record", generated: "a generation record", published: "a publish record",
   message: "a sent message", "publish_log:published": "a publish attempt that went through", "publish_log:failed": "a publish attempt that failed",
+  presented: "the record that it was presented at the appointment", delivered: "a delivery record", viewed: "a record that it was opened",
+  review_left: "the review the person left", "alert_run:failed": "an alert run that failed",
 }
 const fmtDay = (iso: string | null): string | null => {
   if (!iso) return null
@@ -143,6 +145,9 @@ export const CATALOG_ARTIFACTS = [
   "social_post", "qr_print_graphic", "direct_mail_piece", "landing_page", "home_value_page", "event_invitation", "market_report", "cma_report",
   "seller_report", "script", "topic", "idea", "text_draft", "reply_draft", "personal_message", "ad_creative", "listing_copy", "template",
   "campaign_bundle", "dispatch_receipt", "variant", "journey_touchpoint", "lead_magnet", "secured_document", "calculator",
+  // WAVE 159 (159K2, G159-13 / OC-28): the slide deck an appointment is prepared with, the chapters sent ahead of it, the review ask
+  // and the property-alert email — four artifacts the owner names that existed in the app but not in this one index.
+  "slide_deck", "presentation_chapter", "review_ask", "property_alert_digest",
 ] as const
 export type CatalogArtifact = (typeof CATALOG_ARTIFACTS)[number]
 
@@ -161,6 +166,7 @@ export const CATALOG_ARTIFACT_LABEL: Record<CatalogArtifact, string> = {
   personal_message: "Personal message", ad_creative: "Ad creative", listing_copy: "Listing description", template: "Template",
   campaign_bundle: "Campaign bundle", dispatch_receipt: "Send record", variant: "Repurposed variant", journey_touchpoint: "Client journey touch",
   lead_magnet: "Lead magnet", secured_document: "Secured document", calculator: "Calculator",
+  slide_deck: "Slide deck", presentation_chapter: "Presentation chapter", review_ask: "Review request message", property_alert_digest: "Property alert email",
 }
 export const CATALOG_CHANNEL_LABEL: Record<CatalogChannel, string> = {
   email: "Email", sms: "Text message", voice_call: "Phone call", portal: "Client portal", website: "Website", social: "Social media",
@@ -183,6 +189,93 @@ function describeChannels(channels: CatalogChannel[], variants: string[]): strin
   })
 }
 
+/** WAVE 159 (159K2, G159-13): the arbiter's choice as a person reads it — what is made, how it travels, when, who is accountable,
+ *  what caused it, and what REAL trigger comes next. Every word is read from the decision's own ledger record (the next-action
+ *  contract, next_action/v1, written by lib/ai-isa/followup-arbiter.ts nextActionLedgerDetail; or a no-lawful-channel halt). */
+export interface CatalogArbiterChoice {
+  verb: string
+  made: string | null
+  channels: string[]
+  timing: string
+  managerLabel: string | null
+  because: string | null
+  /** the follow-on in words — only a trigger the record names, or the record's own "nothing follows" reason */
+  next: string
+  /** false when the record names no follow-on and no reason: the UI shows that plainly instead of a promise */
+  nextOnRecord: boolean
+  /** a channel the decision could NOT use, with why (consent, opt-out, fatigue, quiet hours…) — across every channel judged */
+  heldChannels: string[]
+  decidedBy: string
+  decidedAt: string | null
+  /** "piece": the arbiter's row whose subject IS this piece (followup-arbiter.ts records one when the chosen action rides an
+   *  existing artifact); "person": no such row, so this is the latest decision about the piece's person — the UI says which. */
+  about: "piece" | "person"
+}
+const ARBITER_VERB: Record<string, string> = {
+  send: "Send", create: "Make", draft: "Draft", regenerate: "Re-make", research: "Research first", notify_agent: "Tell the agent", schedule: "Schedule",
+  wait: "Wait", decline: "Decline", request_approval: "Ask for approval", escalate: "Hand to a person", no_action: "Do nothing",
+}
+const ARBITER_FORMAT: Record<string, string> = {
+  written_message: "Written message", avatar_video: "Personal avatar video", video_reel: "Video reel", live_call: "Live call", voicemail_audio: "Voicemail",
+  printed_letter: "Printed letter", postcard: "Postcard", handwritten_card: "Handwritten card", social_post: "Social post", ad_creative: "Ad creative", task: "Task for a person",
+}
+const FOLLOW_ON_WORD: Record<string, string> = {
+  recipient_replied: "the person replies", video_render_ready: "the video finishes rendering and is playable", timer_due: "the scheduled time arrives",
+  delivery_failed: "a delivery fails (it is then recovered or handed to a person)", send_outcome_unknown: "the send's outcome is confirmed",
+}
+const TIMING_BASIS: Record<string, string> = { stated_preference: "at the time the person asked for", interaction_history: "when they usually answer", evidence_now: "now, inside the allowed sending hours" }
+/** one arbiter channel key → the ONE channel vocabulary's words (a task for a person is not a delivery channel) */
+const arbiterChannelWords = (keys: unknown): string[] => {
+  const list = Array.isArray(keys) ? keys.map(String) : []
+  const words = describeChannels(toDeliveryChannels(list).channels, [])
+  return list.includes("human_task") ? [...words, "A task for a person"] : words
+}
+const plainWhy = (v: unknown): string => String(v ?? "").replace(/[_]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 160)
+/** PURE. A decision ledger row → the arbiter's choice in words. */
+export function describeArbiterChoice(d: Row, about: "piece" | "person" = "person"): CatalogArbiterChoice {
+  const det = (d.detail ?? {}) as Row
+  const na = (det.next_action ?? null) as Row | null
+  const halt = (det.halt ?? null) as Row | null
+  const refusals = halt && halt.refusals && typeof halt.refusals === "object" ? Object.entries(halt.refusals as Record<string, unknown>) : []
+  const heldFromHalt = refusals.map(([ch, why]) => `${arbiterChannelWords([ch])[0] ?? "A channel"}: ${(Array.isArray(why) ? why : [why]).map(plainWhy).filter(Boolean).join("; ") || "not lawful"}`)
+  const gates = Array.isArray((na?.autonomy as Row | undefined)?.gates) ? ((na!.autonomy as Row).gates as Row[]) : []
+  const heldFromGates = gates.filter((g) => g.ok === false && s(g.channel)).map((g) => `${arbiterChannelWords([g.channel])[0] ?? "A channel"}: ${plainWhy(g.why) || "refused"}`)
+  const decidedAt = s(d.created_at)
+  if (!na) {
+    return { verb: "Stop this series", made: null, channels: [], timing: "now", managerLabel: managerLabelOf("ai_isa"), because: "No lawful channel is left for this person",
+      next: "Nothing follows: no lawful channel is left, so a person decides", nextOnRecord: !!halt, heldChannels: [...new Set(heldFromHalt)], decidedBy: "A fixed rule", decidedAt, about }
+  }
+  const action = (na.action ?? {}) as Row
+  const art = (action.artifact ?? null) as Row | null
+  const when = (na.when ?? {}) as Row
+  const why = (na.why_now ?? {}) as Row
+  const nx = (na.next ?? {}) as Row
+  const trig = s(nx.trigger)
+  const next = nx.kind === "follow_on" && trig && FOLLOW_ON_WORD[trig] ? `Waits for: ${FOLLOW_ON_WORD[trig]}`
+    : nx.kind === "no_follow_on" ? `Nothing follows${s(nx.reason) ? `: ${plainWhy(nx.reason)}` : ""}` : "No next step is on record"
+  const earliest = fmtDay(s(when.earliest_at))
+  const windowLabel = s((when.window as Row | null)?.label)
+  return {
+    verb: ARBITER_VERB[String(action.verb)] ?? humanizeKey(s(action.verb)),
+    made: art ? ARBITER_FORMAT[String(art.format)] ?? humanizeKey(s(art.format)) : null,
+    channels: arbiterChannelWords(action.channels),
+    timing: [TIMING_BASIS[String(when.basis)] ?? null, windowLabel ? `in their ${windowLabel} window` : null, earliest ? `not before ${earliest}` : null].filter(Boolean).join(", ") || "not recorded",
+    managerLabel: managerLabelOf(s(action.manager) ?? s((na.owner as Row | undefined)?.manager)),
+    because: s(why.event_type) ? `${humanizeKey(why.event_type)}${fmtDay(s(why.event_at)) ? ` (${fmtDay(s(why.event_at))})` : ""}` : null,
+    next, nextOnRecord: (nx.kind === "follow_on" && !!trig && !!FOLLOW_ON_WORD[trig]) || nx.kind === "no_follow_on",
+    heldChannels: [...new Set([...heldFromGates, ...heldFromHalt])],
+    decidedBy: (na.autonomy as Row | undefined)?.decided_by === "ai" ? "The AI arbiter, inside its closed menu" : "A fixed rule",
+    decidedAt,
+    about,
+  }
+}
+/** The arbiter's row about THIS piece: its subject is the piece, it names the person it was decided for, and it carries the
+ *  next_action/v1 record (lib/ai-isa/followup-arbiter.ts, "WHY THIS PIECE"). */
+const isPieceDecision = (x: Row): boolean => {
+  const det = (x.detail ?? null) as Row | null
+  return !!det && !!det.decided_for && (det.next_action as Row | undefined)?.contract === "next_action/v1"
+}
+
 /** WAVE 159 (159K2): how a person previews the piece — a video PLAYS, a PDF OPENS, or the row says plainly why not. The href is
  *  always the document door's (documentOpenHref) for a private object; a secured deal document never carries one. */
 export interface CatalogMedia {
@@ -194,8 +287,19 @@ export interface CatalogMedia {
 }
 const VIDEO_ARTIFACTS: ReadonlySet<CatalogArtifact> = new Set(["personal_avatar_video", "educational_video", "listing_video", "brand_video", "remotion_video", "video_clip", "newsletter_video", "persona_variant"])
 const isPdfUrl = (u: string | null | undefined) => !!u && /\.pdf(?:$|[?#])/i.test(u)
+/** What a source row holds for its preview. The STORED values — every file and thumbnail reference below reaches a link
+ *  only through documentOpenHref inside describeCatalogMedia. */
+interface CatalogMediaInput {
+  artifact: CatalogArtifact
+  mime: string | null
+  status: CatalogStatus
+  secured: boolean
+  fileUrl: string | null
+  thumbnailUrl: string | null
+  link: string | null
+}
 /** PURE. Decide the preview from what the source row really holds (a playable file, its type, the render's own state). */
-function describeCatalogMedia(i: { artifact: CatalogArtifact; mime: string | null; status: CatalogStatus; secured: boolean; fileUrl: string | null; thumbnailUrl: string | null; link: string | null }): CatalogMedia {
+function describeCatalogMedia(i: CatalogMediaInput): CatalogMedia {
   const file = i.fileUrl ? documentOpenHref(i.fileUrl) : null
   const poster = i.thumbnailUrl && !isPdfUrl(i.thumbnailUrl) ? documentOpenHref(i.thumbnailUrl) : null
   const pdf = i.mime === "application/pdf" || isPdfUrl(i.fileUrl)
@@ -270,6 +374,8 @@ interface Mapped {
   scheduledAt?: string | null
   /** WAVE 158 (158I): the typed campaign purpose this record serves, when the source itself says (lifetime touchpoints do). */
   campaignPurpose?: CampaignPurpose | null
+  /** WAVE 159 (159K2): the purpose in words when the record serves one that is NOT a campaign purpose (appointment preparation). */
+  purposeNote?: string | null
   campaignId?: string | null
   contactId?: string | null
   listingId?: string | null
@@ -541,6 +647,39 @@ export const CONTENT_CATALOG_SOURCES: readonly CatalogSource[] = [
       status: r.status === "delivered" ? "delivered" : r.status === "sent" ? "accepted" : r.status === "scheduled" ? "queued" : r.status === "pending_review" ? "awaiting_approval" : r.status === "failed" ? "failed" : r.status === "cancelled" || r.status === "skipped" ? "cancelled" : "outcome_unknown",
       scheduledAt: s(r.scheduled_date), contactId: s(r.contact_id), creatorAgentId: s(r.agent_id), receipts: receipt("sent", null, r.sent_date), engagement: jsonMetrics(r.engagement_data),
       campaignPurpose: "lifetime_touchpoint" }) },
+  // ── WAVE 159 (159K2, G159-13 / OC-28): APPOINTMENT PREP, REVIEW REQUESTS AND PROPERTY ALERTS in the one index. Their canonical
+  //    writers are unchanged (lib/listing-presentation/section-drip.ts, lib/reputation/review-ask.ts, lib/property-alerts/alert-engine.ts);
+  //    this only READS what they leave. A slide deck is presented in person — it rides no channel; its chapters ride email / portal.
+  { table: "listing_presentations", family: "document", owner: { column: "agent_user_id", kind: "user" }, orderColumn: "created_at", contactColumn: "contact_id", artifacts: ["slide_deck"],
+    columns: ["id", "agent_user_id", "contact_id", "status", "appointment_at", "delivery_approved_at", "notification_sent_at", "built_at", "created_at"],
+    map: (r) => ({ title: "Appointment slide deck", artifactType: "slide_deck", artifact: "slide_deck", channels: [], rawStatus: s(r.status),
+      status: r.status === "draft" ? "draft" : r.status === "ready" ? (s(r.delivery_approved_at) ? "ready" : "awaiting_approval") : r.status === "presented" || r.status === "converted" ? "delivered" : r.status === "abandoned" ? "cancelled" : "outcome_unknown",
+      scheduledAt: s(r.appointment_at), contactId: s(r.contact_id), creatorUserId: s(r.agent_user_id), purposeNote: "Appointment preparation",
+      receipts: [...receipt("produced", null, r.built_at), ...receipt("sent", null, r.notification_sent_at), ...(r.status === "presented" || r.status === "converted" ? receipt("presented", null, r.appointment_at) : [])],
+      link: `/dashboard/listings/presentations/${r.id}` }) },
+  { table: "presentation_sections", family: "journey", owner: null, parent: { table: "listing_presentations", fk: "presentation_id", ownerColumn: "agent_user_id", kind: "user" }, orderColumn: "created_at", contactColumn: "contact_id", artifacts: ["presentation_chapter"],
+    columns: ["id", "presentation_id", "contact_id", "section_order", "title", "channel", "status", "scheduled_for", "delivered_at", "viewed_at", "created_at"],
+    map: (r) => ({ title: s(r.title) ?? (n(r.section_order) !== null ? `Chapter ${r.section_order}` : "Presentation chapter"), artifactType: "presentation_chapter", artifact: "presentation_chapter",
+      channels: r.channel === "both" ? ["email", "portal"] : s(r.channel) ? [r.channel] : [], rawStatus: s(r.status),
+      status: r.status === "delivered" || r.status === "viewed" ? "delivered" : r.status === "scheduled" ? "queued" : r.status === "failed" ? "failed" : r.status === "pending" ? "draft" : "outcome_unknown",
+      scheduledAt: s(r.scheduled_for), contactId: s(r.contact_id), purposeNote: "Appointment preparation", origin: s(r.presentation_id) ? { table: "listing_presentations", id: r.presentation_id } : null,
+      receipts: [...receipt("delivered", null, r.delivered_at), ...receipt("viewed", null, r.viewed_at)], engagement: s(r.viewed_at) ? { views: 1 } : null,
+      link: s(r.presentation_id) ? `/dashboard/listings/presentations/${r.presentation_id}` : null }) },
+  { table: "review_requests", family: "journey", owner: { column: "agent_id", kind: "agent" }, orderColumn: "created_at", contactColumn: "contact_id", artifacts: ["review_ask"],
+    // contact_name is never selected — the index shows who by number, not by name
+    columns: ["id", "agent_id", "contact_id", "platform", "status", "sent_at", "completed_at", "created_at"],
+    map: (r) => ({ title: `Review request${s(r.platform) ? ` (${humanizeKey(r.platform)})` : ""}`, artifactType: "review_ask", artifact: "review_ask", channels: [], rawStatus: s(r.status),
+      status: s(r.completed_at) || r.status === "completed" ? "delivered" : s(r.sent_at) || r.status === "sent" ? "accepted" : r.status === "failed" ? "failed" : r.status === "cancelled" ? "cancelled" : r.status === "pending" ? "queued" : "outcome_unknown",
+      contactId: s(r.contact_id), creatorAgentId: s(r.agent_id), campaignPurpose: "review_request",
+      receipts: [...receipt("sent", null, r.sent_at), ...receipt("review_left", null, r.completed_at)], engagement: s(r.completed_at) ? { reviews_left: 1 } : null, link: "/dashboard/reputation" }) },
+  { table: "property_alert_delivery_log", family: "email", owner: null, parent: { table: "property_alerts", fk: "alert_id", ownerColumn: "agent_user_id", kind: "user" }, orderColumn: "created_at", contactColumn: "contact_id", artifacts: ["property_alert_digest"],
+    columns: ["id", "alert_id", "contact_id", "channels_used", "properties_matched", "properties_sent", "error_message", "created_at"],
+    map: (r) => ({ title: "Property alert", artifactType: "property_alert_digest", artifact: "property_alert_digest", channels: Array.isArray(r.channels_used) ? r.channels_used.map(String) : [],
+      rawStatus: s(r.error_message) ? "failed" : (n(r.properties_sent) ?? 0) > 0 ? "sent" : "nothing new to send",
+      status: s(r.error_message) ? "failed" : (n(r.properties_sent) ?? 0) > 0 ? "accepted" : "cancelled",
+      contactId: s(r.contact_id), campaignPurpose: "property_alert", origin: s(r.alert_id) ? { table: "property_alerts", id: r.alert_id } : null,
+      receipts: s(r.error_message) ? receipt("alert_run:failed", null, r.created_at) : (n(r.properties_sent) ?? 0) > 0 ? receipt("sent", null, r.created_at) : [],
+      engagement: metrics({ homes_matched: r.properties_matched, homes_sent: r.properties_sent }) }) },
   { table: "open_house_invitations", family: "web", owner: null, parent: { table: "open_house_events", fk: "event_id", ownerColumn: "agent_id", kind: "agent" }, orderColumn: "created_at", contactColumn: "contact_id", artifacts: ["event_invitation"],
     columns: ["id", "event_id", "contact_id", "channel", "invitation_type", "status", "personalized_message", "sent_at", "opened_at", "clicked_at", "rsvp_response", "created_at"],
     // an RSVP is analytics, never an open-house count (R2) — shown as a receipt, not a result
@@ -852,6 +991,9 @@ export interface CatalogRow {
   sendable: boolean | null
   lastDecision: CatalogDecision | null
   nextAction: CatalogNextAction | null
+  /** WAVE 159 (159K2, G159-13): the arbiter's latest recorded decision about the person this piece is for, in words — null when
+   *  no decision is on record (the UI then says so; it never invents a follow-up). */
+  arbiterChoice: CatalogArbiterChoice | null
   link: string | null
   secured: boolean
   actions: OfferedAction[]
@@ -1074,6 +1216,18 @@ export async function readContentCatalog(db: Db, viewer: CatalogViewer, filters:
   if (ledger.error) unreadable.push({ table: "agent_action_ledger", error: ledger.error })
   const messages = allIds.length ? await readIn(db, "agent_client_messages", "id, entity_id, status, channel, audience, rationale, proposed_at, recipient_contact_id, recipient_lead_id", B, "entity_id", allIds) : { rows: [], error: null }
   if (messages.error) unreadable.push({ table: "agent_client_messages", error: messages.error })
+  // WAVE 159 (159K2, G159-13): the ARBITER's decisions about the PERSON a piece is for — the decision rows the one door
+  // (lib/ai-isa/followup-arbiter.ts arbitratePlannedTouch) ledgers with the subject = that contact. Only rows that carry the
+  // next-action record (next_action/v1) or a no-lawful-channel halt are decisions here; nothing is inferred from anything else.
+  const personIds = uniq(base.map((b) => b.m.contactId))
+  const personDecisions = personIds.length ? await readIn(db, "agent_action_ledger", "subject_id, action, created_at, detail", B, "subject_id", personIds) : { rows: [], error: null }
+  if (personDecisions.error) unreadable.push({ table: "agent_action_ledger (decisions about the person)", error: personDecisions.error })
+  const decisionByPerson = new Map<string, Row>()
+  for (const d of [...personDecisions.rows].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))) {
+    const det = d.detail as Row | null
+    if (!det || !((det.next_action as Row | undefined)?.contract === "next_action/v1" || (det.halt as Row | undefined)?.reason === "no_lawful_channel")) continue
+    if (!decisionByPerson.has(String(d.subject_id))) decisionByPerson.set(String(d.subject_id), d)
+  }
   const proposals: Array<{ table: "marketing_agent_actions" | "asset_manager_actions"; queue: "marketing" | "asset"; manager: string; row: Row }> = []
   for (const [table, queue, manager] of [["marketing_agent_actions", "marketing", "marketing_agent"], ["asset_manager_actions", "asset", "asset_manager"]] as const) {
     const { data, error } = await db.from(table).select("id, action_type, action_input, rationale, status, proposed_at").eq("brokerage_id", B).eq("status", "proposed").order("proposed_at", { ascending: false }).limit(200)
@@ -1229,7 +1383,15 @@ export async function readContentCatalog(db: Db, viewer: CatalogViewer, filters:
       ? { source: "agent_action_ledger", what: String(led.action), at: s(led.created_at), by: s(led.actor_manager_key) ?? s(led.actor_user_id), outcome: s(led.outcome) ?? s(led.status), reason: s(led.reason_code) }
       : sig ? { source: "manager_signals", what: String(sig.signal_type), at: s(sig.consumed_at) ?? s(sig.created_at), by: s(sig.from_manager), outcome: sig.status === "consumed" ? s(sig.consumed_action) ?? "consumed" : s(sig.status), reason: clip(sig.message, 160) }
       : null
-    if (lastDecision) lastDecision.summary = decisionSummary(lastDecision)
+    // THE ARBITER'S CHOICE: the decision about THIS piece when one is on record, else the latest about its person (said which).
+    const pieceDecision = myLedger.find(isPieceDecision)
+    const arbiterChoice: CatalogArbiterChoice | null = pieceDecision ? describeArbiterChoice(pieceDecision, "piece")
+      : m.contactId && decisionByPerson.has(m.contactId) ? describeArbiterChoice(decisionByPerson.get(m.contactId)!, "person") : null
+    if (lastDecision) {
+      // the arbiter's own row reads as its choice in words, never as its ledger key ("followup decision send touch")
+      const own = led && isPieceDecision(led) ? describeArbiterChoice(led, "piece") : null
+      lastDecision.summary = own ? `${own.verb}${own.made ? ` · ${own.made}` : ""}, by ${managerLabelOf(s(led.actor_manager_key) ?? "ai_isa")}${fmtDay(lastDecision.at) ? `, ${fmtDay(lastDecision.at)}` : ""}` : decisionSummary(lastDecision)
+    }
     const openMsg = myMessages.find((x) => x.status === "proposed")
     const prop = proposalFor(id)
     const openSig = mySignals.find((x) => x.status === "open")
@@ -1278,13 +1440,14 @@ export async function readContentCatalog(db: Db, viewer: CatalogViewer, filters:
       providerCostUsd: viewer.seesProviderCost ? cost : null, providerCostVisibility: !viewer.seesProviderCost ? "restricted" : cost === null ? "unknown" : "shown",
       engagement: m.engagement ?? null, attributedResults: m.campaignId ? roiByCampaign.get(m.campaignId) ?? null : null,
       sendable, lastDecision, nextAction, link: m.link ?? null, secured: !!m.secured, actions: [], blocked: [],
+      arbiterChoice,
       // WAVE 159 (159K2) — filled just below from the finished row (its receipts include the publish log above)
       lifecycle: { stage: "unknown", label: CATALOG_LIFECYCLE_LABEL.unknown, evidence: "" },
       media: describeCatalogMedia({ artifact: m.artifact, mime: m.mime ?? null, status, secured: !!m.secured, fileUrl: m.playableUrl ?? null, thumbnailUrl: m.thumbnailUrl ?? null, link: m.link ?? null }),
       creatorName: nameOfMaker(m), artifactLabel: CATALOG_ARTIFACT_LABEL[m.artifact] ?? humanizeKey(m.artifact), channelLabels: describeChannels(delivery.channels, delivery.variants),
       campaignPurposeLabel: null,
     }
-    row.campaignPurposeLabel = row.campaignPurpose ? CAMPAIGN_PURPOSE_LABEL[row.campaignPurpose] ?? humanizeKey(row.campaignPurpose) : null
+    row.campaignPurposeLabel = row.campaignPurpose ? CAMPAIGN_PURPOSE_LABEL[row.campaignPurpose] ?? humanizeKey(row.campaignPurpose) : m.purposeNote ?? null
     row.lifecycle = catalogLifecycle(row, readAt)
     // the raw stored media link never leaves the reader for a private object (docref) — only the door's href does
     if (m.playableUrl && documentOpenHref(m.playableUrl) !== m.playableUrl) row.destinationUrls = row.destinationUrls.filter((u) => u !== m.playableUrl)

@@ -49,7 +49,7 @@ const MEASURE: Record<string, string> = {
   click_rate: "click rate", conversions: "conversions", delivered: "delivered", engagement_rate: "engagement rate", engagement_score: "engagement score",
   leads: "leads", open_rate: "open rate", performance_score: "performance score", pieces_mailed: "pieces mailed", qualified_leads: "qualified leads",
   recipients: "recipients", revenue: "revenue", roi_percentage: "return on spend (%)", scans: "scans", seo_score: "search score", shares: "shares",
-  submissions: "form submissions", views: "views",
+  submissions: "form submissions", views: "views", reviews_left: "reviews left", homes_matched: "homes matched", homes_sent: "homes sent",
 }
 const ROLE: Record<string, string> = {
   admin: "Admin", agent: "Agent", broker: "Broker", broker_admin: "Broker admin", broker_owner: "Broker owner", compliance_officer: "Compliance officer",
@@ -89,7 +89,8 @@ function chainLine(r: CatalogRow): string {
   const channel = r.channelLabels.length ? r.channelLabels.join(", ") : "no channel"
   const receipt = r.receipts.length ? `${r.receipts.length} receipt${r.receipts.length === 1 ? "" : "s"}` : "no receipt"
   const engagement = measures(r.engagement) ?? "engagement unknown"
-  const next = r.nextAction ? `${r.nextAction.actionLabel ?? "a next step"}${r.nextAction.dueAt ? ` (${day(r.nextAction.dueAt)})` : ""}` : "no next trigger"
+  const next = r.nextAction ? `${r.nextAction.actionLabel ?? "a next step"}${r.nextAction.dueAt ? ` (${day(r.nextAction.dueAt)})` : ""}`
+    : r.arbiterChoice?.nextOnRecord ? r.arbiterChoice.next : "no next trigger on record"
   return `${topic} → ${r.artifactLabel} → ${channel} → ${receipt} → ${engagement} → ${next}`
 }
 
@@ -180,10 +181,11 @@ export default function ContentCommandCenter() {
     return [
       { n: "01", step: "Topic pool", what: "Questions people are asking", count: shown.filter(isPool).length + topics.size, unit: "topics and ideas" },
       { n: "02", step: "Brief", what: "Scripts and drafts", count: shown.filter(isBrief).length, unit: "briefs" },
-      { n: "03", step: "Content version", what: "Blog, email, social, flyer, book, QR, video, print", count: shown.filter((r) => !isPool(r) && !isBrief(r)).length, unit: "pieces" },
+      // OC-28: what is MADE (artifacts) and how it TRAVELS (channels) are two lists — a video is something made, never a channel
+      { n: "03", step: "Content version", what: "Made: flyer, slide deck, booklet, blog, newsletter, avatar video, mail piece, email, QR, social post", count: shown.filter((r) => !isPool(r) && !isBrief(r)).length, unit: "pieces" },
       { n: "04", step: "Audience and sender", what: "Who it reaches and whose name it carries, approved first", count: shown.filter((r) => r.lifecycle.stage === "awaiting_approval").length, unit: "awaiting approval" },
       { n: "05", step: "Schedule", what: "Approved and waiting for its time", count: shown.filter((r) => r.lifecycle.stage === "scheduled").length, unit: "scheduled" },
-      { n: "06", step: "Send receipts", what: "Proof it was handed over or delivered", count: shown.filter((r) => r.receipts.length > 0).length, unit: "with a receipt" },
+      { n: "06", step: "Send receipts", what: "Sent by email, text, social, portal, mail or website — with proof it was handed over or delivered", count: shown.filter((r) => r.receipts.length > 0).length, unit: "with a receipt" },
       { n: "07", step: "Outcome", what: "Opens, views, scans and leads it earned", count: shown.filter((r) => r.engagement || r.attributedResults).length, unit: "with results" },
     ]
   }, [shown])
@@ -322,7 +324,7 @@ export default function ContentCommandCenter() {
                       <tr key={r.key} className="border-b border-border last:border-0 align-top">
                         <td className="py-2.5 pr-2">
                           <button type="button" onClick={() => choose(r)} className={`inline-flex min-h-6 items-center text-left font-medium text-foreground underline-offset-2 hover:underline ${focusRing}`}>{r.nextAction!.actionLabel ?? "Next step"}</button>
-                          <span className="block text-xs text-muted-foreground">{r.title}</span>
+                          <span className="block text-xs text-muted-foreground">{r.title} · {r.artifactLabel} · {r.channelLabels.join(", ") || "no delivery channel"}</span>
                         </td>
                         <td className="py-2.5 pr-2 text-foreground">{r.nextAction!.managerLabel ?? "You"}</td>
                         <td className="py-2.5"><span className="inline-flex rounded-full bg-warning/10 px-2.5 py-0.5 text-xs font-semibold text-warning">{NEXT_STATUS[r.nextAction!.status] ?? "In progress"}</span></td>
@@ -445,6 +447,29 @@ export default function ContentCommandCenter() {
                     <dt className="text-muted-foreground">Last decision</dt><dd>{selected.lastDecision ? selected.lastDecision.summary ?? "recorded" : "none recorded"}</dd>
                   </dl>
 
+                  <div className="space-y-1 rounded-xl border border-border p-3" data-testid="ccc-arbiter-choice">
+                    <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{selected.arbiterChoice?.about === "piece" ? "Decision about this piece" : "Latest decision for this person"}</h4>
+                    {selected.arbiterChoice ? (
+                      <>
+                        <dl className="grid grid-cols-[120px_1fr] gap-x-3 gap-y-1">
+                          <dt className="text-muted-foreground">Decision</dt><dd>{selected.arbiterChoice.verb}{selected.arbiterChoice.made ? ` · ${selected.arbiterChoice.made}` : ""}</dd>
+                          <dt className="text-muted-foreground">Channel</dt><dd>{selected.arbiterChoice.channels.join(", ") || "none"}</dd>
+                          <dt className="text-muted-foreground">When</dt><dd>{selected.arbiterChoice.timing}</dd>
+                          <dt className="text-muted-foreground">Accountable</dt><dd>{selected.arbiterChoice.managerLabel ?? "not recorded"}</dd>
+                          <dt className="text-muted-foreground">Because</dt><dd>{selected.arbiterChoice.because ?? "not recorded"}</dd>
+                          <dt className="text-muted-foreground">Then</dt><dd>{selected.arbiterChoice.next}</dd>
+                          <dt className="text-muted-foreground">Decided by</dt><dd>{selected.arbiterChoice.decidedBy}{selected.arbiterChoice.decidedAt ? `, ${day(selected.arbiterChoice.decidedAt)}` : ""}</dd>
+                        </dl>
+                        {selected.arbiterChoice.heldChannels.length > 0 ? (
+                          <ul className="space-y-0.5 text-xs text-muted-foreground" aria-label="Channels this decision could not use">
+                            {selected.arbiterChoice.heldChannels.map((h) => <li key={h}><span className="font-semibold text-foreground">Not used — </span>{h}</li>)}
+                          </ul>
+                        ) : null}
+                      </>
+                    ) : (
+                      <p className="text-xs text-muted-foreground">No decision about this person is on record, so nothing is promised to follow.</p>
+                    )}
+                  </div>
                   {selected.nextAction ? (
                     <div className="space-y-1 rounded-xl border border-border p-3">
                       <p className="font-medium">Next: {selected.nextAction.actionLabel ?? "a next step"} <span className="ml-1 rounded-full bg-warning/10 px-2 py-0.5 text-xs font-semibold text-warning">{NEXT_STATUS[selected.nextAction.status] ?? "In progress"}</span></p>

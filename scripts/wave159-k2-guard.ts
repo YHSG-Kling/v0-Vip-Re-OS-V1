@@ -27,7 +27,18 @@
  *      that plays media.href; "Open printable PDF" on media.href; no source table / id / underscore-key rendered (control:
  *      the base specimen is caught); the platform strip renders only behind `.visible`; the Registry tab is gone from the
  *      studio with a tombstone naming its survivor, and ?tab=registry lands on the Command tab.
- * SIMULATED throughout: scripts/in-memory-supabase.ts; no network, no provider, no live database. Writes nothing to the repo.
+ *   §7b OC-28 (owner, 2026-12-07) — A VIDEO IS AN ARTIFACT, NOT A CHANNEL: the sequence builder groups channels apart from the
+ *      made video and refuses a video nobody sends; the flow names the owner's artifacts and channels as two lists; the catalog
+ *      vocabularies hold it; the studio's status words read through the ONE display vocabulary (plain-label.ts), tombstoned.
+ *   §8 G159-13 — per purpose (property alert, lifetime touchpoint, review request, appointment prep), through the REAL doors:
+ *      event → arbiter decision (arbitratePlannedTouch / arbitrateSectionDelivery; the MODEL is SIMULATED) recorded on the REAL
+ *      action ledger → content classified as marketing (the footer / unsubscribe gate binds) → approval by the one marketing
+ *      authority → provider (SIMULATED: the rows the canonical writers leave) → receipts read back as lifecycle → response (the
+ *      reply hold and the follow-on reconcile) → next action or recover; and the Command Center shows the arbiter's choice as
+ *      artifact + channel + timing + accountable manager + the next REAL trigger, suppression across every channel, and nothing
+ *      promised where no decision is on record. NEGATIVE CONTROLS: wrong recipient, missing unsubscribe, unapproved paid media,
+ *      stale event, duplicate replay, cross-tenant share, fabricated ROI — each with its positive control.
+ * SIMULATED throughout: scripts/in-memory-supabase.ts; no network, no provider, no model, no live database. Writes nothing to the repo.
  */
 import { registerHooks } from "node:module"
 import { readFileSync, existsSync, statSync } from "node:fs"
@@ -64,6 +75,9 @@ function aliasPath(rel: string): string | null {
 }
 registerHooks({
   resolve(spec: string, ctx: any, next: any) {
+    // §8 drives the REAL action ledger (the arbiter records its decisions through it); only the campaign registry's session ledger
+    // (§6) is the counted fake.
+    if (spec === "@/lib/kernel/action-ledger" && !/\/lib\/marketing\/campaign-registry\.ts$/.test(String(ctx?.parentURL ?? ""))) { const a = aliasPath("lib/kernel/action-ledger"); if (a) return next(pathToFileURL(a).href, ctx) }
     if (STUBS[spec] !== undefined) return { url: dataUrl(STUBS[spec]), shortCircuit: true }
     if (spec.startsWith("@/components/")) { const a = aliasPath(`app/components/${spec.slice(13)}`) ?? aliasPath(`components/${spec.slice(13)}`); if (a) return next(pathToFileURL(a).href, ctx) }
     const a = spec.startsWith("@/") ? aliasPath(spec.slice(2)) : null
@@ -291,6 +305,36 @@ async function main() {
   check("its tombstone names the survivor (content-command-center.tsx)", /TOMBSTONE[\s\S]{0,400}content-command-center\.tsx/.test(studioRaw))
   check("a bookmarked ?tab=registry lands on the Command tab", /registry: "command"/.test(code("app/dashboard/marketing/studio/page.tsx")))
 
+  section("§7b · OC-28 — A VIDEO IS AN ARTIFACT, NOT A CHANNEL (every list, filter, label and type in these files)")
+  // the sequence builder's step list: channels and the made-thing are separate groups, and a video step nobody sends is refused
+  const groupOf = (c: string, value: string): string | null => {
+    for (const g of c.match(/<SelectGroup>[\s\S]*?<\/SelectGroup>/g) ?? []) if (new RegExp(`<SelectItem value="${value}"`).test(g)) return (g.match(/<SelectLabel>([^<]+)<\/SelectLabel>/) ?? [])[1] ?? null
+    return null
+  }
+  const specimen = `<SelectContent><SelectItem value="email">Email</SelectItem><SelectItem value="video">Video</SelectItem></SelectContent>`
+  check("POSITIVE CONTROL: the grouping finder reports NO group for the base specimen (video listed beside email)", groupOf(specimen, "video") === null && groupOf(specimen, "email") === null)
+  const seqBuilder = studio.slice(studio.indexOf("omnichannelSteps.map("), studio.indexOf("omnichannelSteps.map(") + 6000)
+  check("the sequence builder lists channels under one group and the video under another (made, not sent)",
+    seqBuilder.length > 0 && groupOf(seqBuilder, "email") === groupOf(seqBuilder, "sms") && !!groupOf(seqBuilder, "email") && !!groupOf(seqBuilder, "video") && groupOf(seqBuilder, "video") !== groupOf(seqBuilder, "email"),
+    { email: groupOf(seqBuilder, "email"), video: groupOf(seqBuilder, "video") })
+  check("a sequence whose video step has no later channel step is refused before anything is written",
+    /s\.type === "video" && !omnichannelSteps\.slice\(i \+ 1\)\.some\(/.test(studio) && /if \(undelivered >= 0\)[\s\S]{0,300}return\s*\n?\s*\}/.test(studio) && studio.indexOf("if (undelivered >= 0)") < studio.indexOf("await createCampaignSequence("))
+  const flowText = (comp.match(/step: "Content version", what: "([^"]+)"/) ?? [])[1] ?? ""
+  const sendText = (comp.match(/step: "Send receipts", what: "([^"]+)"/) ?? [])[1] ?? ""
+  check("the Command Center's flow names the artifacts the owner lists (flyer, slide deck, booklet, blog, newsletter, avatar video, mail piece, email, QR, social post)",
+    ["flyer", "slide deck", "booklet", "blog", "newsletter", "avatar video", "mail piece", "email", "QR", "social post"].every((w) => flowText.includes(w)), flowText)
+  check("…and names the channels apart (email, text, social, portal, mail, website) — with no video among them", ["email", "text", "social", "portal", "mail", "website"].every((w) => sendText.includes(w)) && !/video/i.test(sendText), sendText)
+  check("the catalog's ONE channel vocabulary carries no artifact word and its artifact vocabulary carries the slide deck, the chapters, the review ask and the alert",
+    !(cat.CATALOG_CHANNELS as string[]).some((c) => /video|reel|deck|flyer/.test(c)) && ["slide_deck", "presentation_chapter", "review_ask", "property_alert_digest"].every((a) => (cat.CATALOG_ARTIFACTS as string[]).includes(a)))
+  check("the detail shows the arbiter's choice block (decision, channel, when, accountable, because, then) and says plainly when none is on record",
+    /data-testid="ccc-arbiter-choice"/.test(comp) && /selected\.arbiterChoice\.channels/.test(comp) && /selected\.arbiterChoice\.timing/.test(comp) && /selected\.arbiterChoice\.managerLabel/.test(comp) && /selected\.arbiterChoice\.next/.test(comp) && /nothing is promised to follow/.test(comp))
+  check("the block says WHICH decision it shows: the one about this piece, or the latest about its person",
+    /arbiterChoice\?\.about === "piece"/.test(comp) && /Decision about this piece/.test(comp) && /Latest decision for this person/.test(comp))
+  check("§6 ONE VOCABULARY: the studio's status words read through the shell's plainLabel (STATUS_LABEL), and its own word map is gone with a tombstone",
+    /plainLabel\(STATUS_LABEL,/.test(studio) && !/const STUDIO_WORDS\b/.test(studio) && /TOMBSTONE[\s\S]{0,300}plain-label\.ts:34/.test(studioRaw))
+
+  await section8(cat)
+
   console.log(`
 BLIND SPOTS (published): the reader is driven over an in-memory tenant (scripts/in-memory-supabase.ts), not the live database;
 only the sources seeded here (email, social + publish log, mail, video, assets, ledger, signals) are exercised for stages — the
@@ -302,5 +346,202 @@ the UI checks read stripped source, not a rendered page — the rendered proof i
   console.log(failed === 0 ? "WAVE159_K2_PASS" : "WAVE159_K2_FAIL")
   process.exit(failed === 0 ? 0 : 1)
 }
+
+// ══ §8 · G159-13 — EVENT → DECISION → CONTENT → APPROVAL → PROVIDER (SIMULATED) → RECEIPT → RESPONSE → NEXT ACTION OR RECOVER ══
+// Real doors, one in-memory tenant: the arbiter (lib/ai-isa/followup-arbiter.ts arbitratePlannedTouch / arbitrateSectionDelivery,
+// the model SIMULATED by a fixed reply), the REAL action ledger it records through, the marketing approval authority, the email
+// purpose classifier, the section planner, the follow-on store and its reply reconcile, and the Command Center's reader.
+// SIMULATED: no model, no provider — a "receipt" is the row the canonical writer leaves after a provider accepted (or refused).
+async function section8(cat: any) {
+  section("§8 · G159-13 — one flow per purpose, through the real doors (SIMULATED model + provider)")
+  const arb = await load("lib/ai-isa/followup-arbiter.ts")
+  const policy = (await load("lib/ai-isa/followup-policy.ts")).platformFollowupPolicy()
+  const purpose = await load("lib/providers/campaign-purpose.ts")
+  const auth = await load("lib/kernel/approval-authority.ts")
+  const drip = await load("lib/listing-presentation/section-drip.ts")
+  G.__W159K2.managers = Object.fromEntries(Object.entries((await load("lib/kernel/manager-registry.ts")).MANAGERS as Record<string, { label: string }>).map(([k, v]) => [k, v.label]))
+  const NOW8 = new Date()
+  const at = (days: number) => new Date(NOW8.getTime() + days * 86_400_000).toISOString()
+  const CP = U(70), CL = U(71), CR = U(72), CA = U(73), CS = U(74), CX = U(75), CBX = U(76)
+  const PA = U(80), PAL = U(81), PAL_FAIL = U(82), LT = U(83), RR = U(84), LP = U(85), ADC = U(89), AD = U(90), CAMP = U(91), EMC = U(92), LTX = U(93)
+  const person = (id: string, b: string, x: Record<string, unknown> = {}) => ({ id, brokerage_id: b, agent_id: "agA", email: `p${id.slice(-3)}@example.test`, email_opt_out: false, email_unsubscribed: false, phone: "+15125550100", tcpa_consent: true, sms_opt_out: false, phone_opt_out: false, call_stop_flag: false, dnc_status: false, direct_mail_opt_out: false, mailing_address: "1 Test Way", mailing_address_verified: true, opt_out_channels: [], has_login: false, ...x })
+  const world = memSupabase({
+    brokerages: [{ id: "bA", plan_tier: "brokerage" }, { id: "bB", plan_tier: "brokerage" }],
+    users: [
+      { id: "uA", brokerage_id: "bA", user_type: "agent", first_name: "Avery", last_name: "Brooks", team_id: null, location_id: null, platform_role: null },
+      { id: "uOther", brokerage_id: "bA", user_type: "agent", first_name: "Sam", last_name: "Rivera", team_id: null, location_id: null, platform_role: null },
+      { id: "uAdmin", brokerage_id: "bA", user_type: "broker_owner", first_name: "Jordan", last_name: "Lee", team_id: null, location_id: null, platform_role: null },
+      { id: "uComp", brokerage_id: "bA", user_type: "compliance_officer", first_name: "Robin", last_name: "Cho", team_id: null, location_id: null, platform_role: null },
+      { id: "uB", brokerage_id: "bB", user_type: "agent", first_name: "Casey", last_name: "Nguyen", team_id: null, location_id: null, platform_role: null },
+    ],
+    agents: [{ id: "agA", user_id: "uA", brokerage_id: "bA", is_active: true }, { id: "agOther", user_id: "uOther", brokerage_id: "bA", is_active: true }, { id: "agB", user_id: "uB", brokerage_id: "bB", is_active: true }],
+    contacts: [person(CP, "bA"), person(CL, "bA"), person(CR, "bA"), person(CA, "bA"), person(CX, "bA"),
+      person(CS, "bA", { email_opt_out: true, email_unsubscribed: true, sms_opt_out: true, phone_opt_out: true, call_stop_flag: true, dnc_status: true, direct_mail_opt_out: true }), person(CBX, "bB", { agent_id: "agB" })],
+    property_alerts: [{ id: PA, brokerage_id: "bA", agent_user_id: "uA", contact_id: CP, is_active: true, alert_name: "Two-bed near the beach" }],
+    // the rows lib/property-alerts/alert-engine.ts writes after the (SIMULATED) provider: one run refused, one run handed over
+    property_alert_delivery_log: [
+      { id: PAL_FAIL, brokerage_id: "bA", alert_id: PA, contact_id: CP, channels_used: ["email"], properties_matched: 2, properties_sent: 0, error_message: "provider timeout", created_at: at(-2) },
+      { id: PAL, brokerage_id: "bA", alert_id: PA, contact_id: CP, channels_used: ["email"], properties_matched: 3, properties_sent: 2, error_message: null, created_at: at(-1) },
+    ],
+    lifetime_customer_touchpoints: [
+      { id: LT, brokerage_id: "bA", agent_id: "agA", contact_id: CL, touchpoint_type: "home_anniversary", channel: "email", status: "sent", sent_date: at(-1), created_at: at(-1) },
+      { id: LTX, brokerage_id: "bA", agent_id: "agA", contact_id: CX, touchpoint_type: "birthday", channel: "email", status: "scheduled", scheduled_date: at(3), created_at: at(-1) },
+      { id: U(94), brokerage_id: "bA", agent_id: "agA", contact_id: CS, touchpoint_type: "home_anniversary", channel: "email", status: "scheduled", scheduled_date: at(2), created_at: at(-1) },
+    ],
+    review_requests: [{ id: RR, brokerage_id: "bA", agent_id: "agA", contact_id: CR, contact_name: "NEVER-SELECTED", platform: "google", status: "completed", sent_at: at(-3), completed_at: at(-1), created_at: at(-3) }],
+    listing_presentations: [{ id: LP, brokerage_id: "bA", agent_user_id: "uA", contact_id: CA, status: "ready", appointment_at: at(8), delivery_approved_at: at(-1), built_at: at(-1), created_at: at(-1) }],
+    presentation_sections: [],
+    ad_campaigns: [{ id: ADC, brokerage_id: "bA", agent_user_id: "uA" }],
+    ad_creative_variations: [{ id: AD, brokerage_id: "bA", ad_campaign_id: ADC, variation_name: "Spring open house ad", approval_status: "pending", created_at: at(-1) }],
+    marketing_campaigns: [{ id: CAMP, brokerage_id: "bA", agent_user_id: "uA", campaign_name: "Past-client care", visibility_scope: "agent", status: "live", created_at: at(-9) }],
+    email_campaigns: [{ id: EMC, brokerage_id: "bA", created_by: "uA", campaign_name: "Home anniversary letter", status: "sent", sent_at: at(-1), delivered_count: 0, marketing_campaign_id: CAMP, created_at: at(-2) }],
+    // FABRICATED ROI: another tenant's row naming THIS tenant's campaign id — it must never be read as this campaign's result
+    campaign_roi: [{ id: U(95), brokerage_id: "bB", marketing_campaign_id: CAMP, roi_percentage: 900, total_revenue: 250000, total_leads: 40 }],
+    agent_action_ledger: [], orchestrator_tasks: [], brokerage_settings: [], manager_completions: [], notifications: [], activities: [],
+  }, { uuidIds: true, stampCreatedAt: true, unique: { agent_action_ledger: [["idempotency_key"]] } })
+  G.__W159K2.db = world
+  const says = (optionId: string, extra: Record<string, unknown> = {}) => async () => ({ optionId, channel: null, format: null, waitHours: null, rationale: `SIMULATED model: the evidence supports ${optionId} now.`, evidence: ["moment"], confidence: 0.9, ...extra })
+  // The doors arrive through `load` (a dynamic import, so untyped): the result passes through as the harness's `any`.
+  const quiet = async (fn: () => Promise<any>): Promise<any> => { const w = console.warn, l = console.log, e = console.error; console.warn = console.log = console.error = () => {}; try { return await fn() } finally { console.warn = w; console.log = l; console.error = e } }
+  const ledgerRows = () => (world.tables.agent_action_ledger ?? []) as any[]
+
+  // the planner's next-action record (the 154H contract) — built by the REAL resolveNextActionRecord, persisted by the arbiter
+  const nextAction = (p: { event: string; eventId: string; subject: string; manager: string; candidate: string; channels: string[]; format: string; ref: { table: string; id: string } | null; trigger: string; waitsFor: string[] }) =>
+    arb.nextActionLedgerDetail(arb.resolveNextActionRecord({
+      event: { type: p.event, eventId: p.eventId, version: 1, at: at(-1), sourceEvidence: `${p.event} on record`, causalParent: null, brokerageId: "bA", recipient: { type: "contact", id: p.subject }, objective: p.event },
+      owner: { manager: p.manager, responsibleSeat: "agA", conversationOwner: { owner: "ai", why: "no person is in the conversation" }, supporting: ["campaign_orchestrator"] },
+      candidates: [{ id: p.candidate, verb: "send", channels: p.channels, artifact: { format: p.format, ref: p.ref, readiness: "composed_at_send", playableVia: [], why: "composed at the one send door" }, manager: p.manager, supporting: [], externalDeliveries: 1, why: [p.event] }],
+      gates: [{ gate: "consent", ok: true, why: "email consent on record", channel: "email" }, { gate: "consent", ok: false, why: "no texting consent for this purpose", channel: "sms" }],
+      refused: [], chosen: { id: p.candidate, verb: "send", channels: p.channels, artifact: { format: p.format, ref: p.ref, readiness: "composed_at_send", playableVia: [], why: "composed at the one send door" }, manager: p.manager, supporting: [], externalDeliveries: 1, why: [p.event] },
+      held: null, decidedBy: "ai", timing: { basis: "evidence_now", localHour: 10, window: null, earliestAt: at(0), reason: "no stated preference" },
+      next: { kind: "follow_on", trigger: p.trigger, waitsFor: p.waitsFor, condition: "the person answers", expectedEvidence: ["inbound message"], dependencies: [], windowEnd: at(7) },
+    }))
+  const decide = (planner: string, subject: string, option: { id: string; channels: string[] }, na: unknown, moment: string, extra: Record<string, unknown> = {}) =>
+    quiet(() => arb.arbitratePlannedTouch(world, { brokerageId: "bA", planner, subject: { type: "contact", id: subject }, now: NOW8, options: [{ id: option.id, kind: "communication", channels: option.channels, why: [moment] }], planned: option.id, moment: { key: moment, intent: moment.replace(/_/g, " ") }, policy, nextAction: na, ...extra }, { decide: says(option.id) }))
+
+  // ── EVENT → DECISION, per purpose (the arbiter's closed menu; the SIMULATED model picks; the REAL ledger records) ──
+  const alert = await decide("saved_home_nudge", CP, { id: "alert_email", channels: ["email"] }, nextAction({ event: "property_alert_match", eventId: PAL, subject: CP, manager: "shopping_agent", candidate: "alert_email", channels: ["email"], format: "written_message", ref: { table: "property_alert_delivery_log", id: PAL }, trigger: "send_outcome_unknown", waitsFor: ["send_outcome_unknown", "delivery_failed"] }), "property_alert_match")
+  const life = await decide("lifetime_touch", CL, { id: "anniversary_email", channels: ["email"] }, nextAction({ event: "home_anniversary", eventId: LT, subject: CL, manager: "sphere_of_influence", candidate: "anniversary_email", channels: ["email"], format: "written_message", ref: { table: "lifetime_customer_touchpoints", id: LT }, trigger: "recipient_replied", waitsFor: ["recipient_replied", "delivery_failed"] }), "home_anniversary")
+  const review = await decide("review_ask", CR, { id: "ask_now", channels: ["email"] }, nextAction({ event: "transaction_closed", eventId: RR, subject: CR, manager: "sphere_of_influence", candidate: "ask_now", channels: ["email"], format: "written_message", ref: { table: "review_requests", id: RR }, trigger: "recipient_replied", waitsFor: ["recipient_replied"] }), "review_request_due")
+  check("DECISION (property alert): the arbiter's closed menu returns the SIMULATED model's on-menu choice and records it", alert.choice === "alert_email" && alert.decision.source === "ai" && alert.recorded === true, { choice: alert.choice, src: alert.decision?.source, rec: alert.recorded, err: alert.ledgerError })
+  check("DECISION (lifetime touchpoint): same door, planner lifetime_touch — chosen and recorded", life.choice === "anniversary_email" && life.recorded === true, { choice: life.choice, err: life.ledgerError })
+  check("DECISION (review request): same door, planner review_ask — chosen and recorded", review.choice === "ask_now" && review.recorded === true, { choice: review.choice, err: review.ledgerError })
+  const offMenu = await quiet(() => arb.arbitratePlannedTouch(world, { brokerageId: "bA", planner: "lifetime_touch", subject: { type: "contact", id: CX }, now: NOW8, options: [{ id: "birthday_email", kind: "communication", channels: ["email"], why: ["birthday"] }], planned: "birthday_email", moment: { key: "birthday", intent: "birthday" }, policy, offerWait: false }, { decide: says("surprise_gift_basket"), record: false }))
+  check("NO PHANTOM CHOICE: a model answer OFF the menu is refused — the planner's own verdict stands (never an invented action)", offMenu.choice === "birthday_email" && offMenu.decision.source === "deterministic", { choice: offMenu.choice, src: offMenu.decision?.source })
+  const decisionRow = (who: string) => ledgerRows().find((r) => r.subject_id === who && r.detail?.next_action?.contract === "next_action/v1")
+  check("LAW 5: each decision row carries the next-action record (event, accountable manager, artifact, channel, timing, next trigger)", [CP, CL, CR].every((c) => !!decisionRow(c)?.detail?.next_action?.next?.trigger && !!decisionRow(c)?.detail?.next_action?.owner?.manager))
+
+  // ── SUPPRESSION / FATIGUE ACROSS EVERY CHANNEL: a person opted out of all of them halts the planner (one ledgered non-action) ──
+  const halted = await decide("sequence_step", CS, { id: "send_step", channels: [] }, null, "sequence_step_due", { requiredChannels: ["email", "sms", "direct_mail", "phone"] })
+  check("SUPPRESSION: a person opted out of email, texts, calls and mail HALTS the planner — every required channel refused, the halt ledgered", halted.halt?.reason === "no_lawful_channel" && ["email", "sms", "direct_mail", "phone"].every((c) => (halted.halt?.required ?? []).includes(c)) && halted.recorded === true, halted.halt)
+  const lawfulCtl = await decide("sequence_step", CX, { id: "send_step", channels: [] }, null, "sequence_step_due", { requiredChannels: ["email", "sms"], offerWait: false })
+  check("CONTROL: the same step for a person with consent on file is not halted", lawfulCtl.halt === null)
+
+  // ── CONTENT: every one of these purposes is a MARKETING email — the dispatcher's footer gate (unsubscribe + sender + address) binds ──
+  const isCommercial = (p: string, claimed?: string) => purpose.classifyEmailPrimaryPurpose({ campaignPurpose: p, channelPurpose: claimed ?? null }).commercial === true
+  check("CONTENT: a property alert, a lifetime touch and a review request each classify as MARKETING (unsubscribe footer required)", ["property_alert", "lifetime_touchpoint", "review_request"].every((p) => isCommercial(p)))
+  check("NEGATIVE · MISSING UNSUBSCRIBE: a sender that CLAIMS a property alert is transactional cannot drop the footer — still marketing", isCommercial("property_alert", "transactional"))
+  check("POSITIVE CONTROL: a registered one-to-one conversation is not marketing (the classifier is not 'always commercial')", purpose.classifyEmailPrimaryPurpose({ channelPurpose: "conversation", systemSource: "inbox" }).commercial === false)
+
+  // ── APPROVAL: the one marketing authority (approval-authority.ts) — compliance officer may approve and send; paid media needs spend authority ──
+  const facts = async (userId: string, userType: string) => auth.loadMarketingApproverFacts(world, { userId, brokerageId: "bA", userType })
+  const scope = { brokerageId: "bA", ownerUserId: "uA", teamId: null, ownerLocationId: null, ownerTeamIds: [], actsFor: null, contactId: CL, transactionId: null, renderProven: false }
+  const comp = await facts("uComp", "compliance_officer"), other = await facts("uOther", "agent"), ownerAgent = await facts("uA", "agent"), bo = await facts("uAdmin", "broker_owner")
+  check("CANARY 5 · a compliance officer may APPROVE the campaign content and its compliance review (OC-4: not read-only)", auth.decideMarketingApproval(comp, scope, "content_brand").ok === true && auth.decideMarketingApproval(comp, scope, "compliance_review").ok === true)
+  check("CANARY 6 · another agent with no grant cannot approve it (no ungranted bypass)", auth.decideMarketingApproval(other, scope, "content_brand").ok === false && auth.decideMarketingApproval(other, scope, "compliance_review").ok === false)
+  check("NEGATIVE · UNAPPROVED PAID MEDIA: the ad's own agent cannot release spend — and a compliance officer reads the books, never spends them", auth.decideMarketingApproval(ownerAgent, scope, "spend_publication").ok === false && auth.decideMarketingApproval(comp, scope, "spend_publication").ok === false)
+  check("POSITIVE CONTROL: the brokerage owner (a commerce admin) may release the spend", auth.decideMarketingApproval(bo, scope, "spend_publication").ok === true)
+  check("NEGATIVE · CROSS-TENANT: an approver from another workspace is refused on this tenant's piece", auth.decideMarketingApproval({ ...comp, brokerageId: "bB" }, scope, "content_brand").ok === false)
+
+  // ── APPOINTMENT PREP: the REAL section planner, then the REAL per-section arbiter (SIMULATED model) ──
+  const plan = drip.planPresentationSections({ presentationId: LP, brokerageId: "bA", contactId: CA, appointmentAt: at(8), now: NOW8, channel: "email" }) as any[]
+  const scheduled = plan.filter((p) => p.status === "scheduled")
+  check("CANARY 44 · APPOINTMENT PREP: with an 8-day runway every chapter is scheduled BEFORE the appointment, never two on one tick", scheduled.length === plan.length && plan.length >= 5 && scheduled.every((p) => Date.parse(p.scheduled_for) < Date.parse(at(8))) && new Set(scheduled.map((p) => p.scheduled_for)).size === scheduled.length, plan.map((p) => `${p.section_key}:${p.status}`))
+  const moved = drip.planPresentationSections({ presentationId: LP, brokerageId: "bA", contactId: CA, appointmentAt: at(4), now: NOW8, channel: "email" }) as any[]
+  check("CANARY 45 · RESCHEDULED: the re-plan lands every scheduled chapter before the NEW appointment (no stale chapter after it)", moved.filter((p) => p.status === "scheduled").every((p) => Date.parse(p.scheduled_for) < Date.parse(at(4))) && moved.some((p) => p.status === "scheduled"))
+  const shortNotice = drip.planPresentationSections({ presentationId: LP, brokerageId: "bA", contactId: CA, appointmentAt: at(0.75), now: NOW8, channel: "email", shortNoticeAcknowledged: true }) as any[]
+  check("NEGATIVE · SHORT NOTICE: an appointment tomorrow never gets the seven-email burst — the plan is condensed, the rest kept but not sent", shortNotice.filter((p) => p.status === "scheduled").length < plan.length && shortNotice.some((p) => p.status === "pending"), shortNotice.map((p) => p.status))
+  // materialize the plan as the drip does, then the SIMULATED provider: chapter 1 delivered and opened, chapter 2 refused
+  ;(world.tables.presentation_sections as any[]).push(...plan.map((p, i) => ({ id: U(200 + i), ...p, status: i === 0 ? "viewed" : i === 1 ? "failed" : p.status, delivered_at: i === 0 ? at(-0.5) : null, viewed_at: i === 0 ? at(-0.4) : null, created_at: at(-1) })))
+  const sec = { id: U(201), brokerage_id: "bA", contact_id: CA, section_order: 1, title: plan[1]?.title ?? "Part 2", section_key: plan[1]?.section_key ?? "market" }
+  const late = await quiet(() => arb.arbitrateSectionDelivery(world, sec, { now: NOW8, appointmentAt: at(0.4), lastDeliveredAt: at(-0.5), sectionCount: plan.length }, { decide: says("wait", { waitHours: 72 }), policy }))
+  check("NEGATIVE · STALE: a hold that would land after the appointment's buffer is not honoured — the chapter goes now, never after the meeting", late.deliver === true && late.holdUntil === null, late)
+  const hold = await quiet(() => arb.arbitrateSectionDelivery(world, sec, { now: NOW8, appointmentAt: at(6), lastDeliveredAt: at(-0.5), sectionCount: plan.length }, { decide: says("wait", { waitHours: 24 }), policy }))
+  check("CONTROL: with runway left the arbiter's bounded hold is honoured and capped before the appointment", hold.deliver === false && !!hold.holdUntil && Date.parse(hold.holdUntil) < Date.parse(at(6)), hold)
+
+  // ── RESPONSE → NEXT ACTION (the follow-on store and its reply reconcile) and DUPLICATE REPLAY ──
+  const payload = (subject: string, trigger: string, waitsFor: string[]) => ({
+    idempotency_key: arb.nextActionFollowOnKey({ brokerageId: "bA", eventType: "home_anniversary", eventId: LT, version: 1, subject: { type: "contact", id: subject }, trigger }),
+    planner: "lifetime_touch", brokerage_id: "bA", source_event: { type: "home_anniversary", id: LT, version: 1, at: at(-1), causal_parent: null }, subject_type: "contact", subject_id: subject,
+    actor: { agent_id: "agA", campaign_id: null, artifact: { table: "lifetime_customer_touchpoints", id: LT } }, manager: "sphere_of_influence", trigger, waits_for: waitsFor, condition: "the person answers",
+    expected_evidence: ["inbound message"], dependencies: [], eligibility: { channels: ["email"], lawful: ["email"], conversation_owner: "ai", taken_at: at(-1) }, window: { start: at(-1), end: at(7) },
+    origin: { candidate: "anniversary_email", verb: "send", channels: ["email"] }, notify_agent_on_reply: false, state: "waiting", evaluations: 0, recovery_waits: 0,
+  })
+  const first = await arb.persistNextActionFollowOn(world, payload(CL, "recipient_replied", ["recipient_replied", "delivery_failed"]), { scheduledFor: at(7), now: NOW8 })
+  const replay = await arb.persistNextActionFollowOn(world, payload(CL, "recipient_replied", ["recipient_replied", "delivery_failed"]), { scheduledFor: at(7), now: NOW8 })
+  const tasks = () => ((world.tables.orchestrator_tasks ?? []) as any[]).filter((t) => t.payload?.subject_id === CL)
+  check("NEGATIVE · DUPLICATE REPLAY: the same follow-on persisted twice is ONE row (the second is reported a duplicate)", first.persisted === true && replay.duplicate === true && tasks().length === 1, { first, replay, n: tasks().length })
+  const again = await decide("lifetime_touch", CL, { id: "anniversary_email", channels: ["email"] }, null, "home_anniversary")
+  // the ledger's idempotency key (one decision per planner per person per day) absorbs the replay: it answers "on record" and
+  // writes nothing new — the RULE is the row count, read back
+  check("NEGATIVE · DUPLICATE REPLAY: the same decision replayed the same day is not a second decision row", again.choice === "anniversary_email" && ledgerRows().filter((r) => r.subject_id === CL && String(r.action).startsWith("followup.decision.send")).length === 1, { recorded: again.recorded, rows: ledgerRows().filter((r) => r.subject_id === CL).map((r) => r.action) })
+  await quiet(() => arb.arbitratePlannedTouch(world, { brokerageId: "bA", planner: "lifetime_touch", subject: { type: "contact", id: CL }, now: new Date(NOW8.getTime() + 86_400_000), options: [{ id: "anniversary_email", kind: "communication", channels: ["email"], why: ["x"] }], planned: "anniversary_email", moment: { key: "home_anniversary", intent: "x" }, policy }, { decide: says("anniversary_email") }))
+  check("POSITIVE CONTROL: the next day's decision IS a new row (the replay counter sees rows)", ledgerRows().filter((r) => r.subject_id === CL && String(r.action).startsWith("followup.decision.send")).length === 2)
+  check("RESPONSE: a lifetime touch is a purpose that stops on reply — the next scheduled touch is held for a person", typeof purpose.campaignPurposeReplyHold({ purpose: "lifetime_touchpoint", lastInboundAt: at(-0.2), seriesSince: at(-1) }) === "string")
+  check("CONTROL: a property alert does not stop on reply (the buyer's own saved search keeps running), and a reply BEFORE the series holds nothing", purpose.campaignPurposeReplyHold({ purpose: "property_alert", lastInboundAt: at(-0.2), seriesSince: at(-1) }) === null && purpose.campaignPurposeReplyHold({ purpose: "lifetime_touchpoint", lastInboundAt: at(-2), seriesSince: at(-1) }) === null)
+  const rec = await quiet(() => arb.supersedeFollowOnsForPerson(world, { brokerageId: "bA", subject: { type: "contact", id: CL }, reason: "recipient_replied", now: NOW8, eventRef: "inbound-1" }))
+  check("NEXT ACTION: the reply CONSUMES the follow-on that waited for it (the live conversation owns the next step) — nothing is left pending", rec.consumed === 1 && tasks().every((t) => t.status !== "pending"), rec)
+  check("RECOVER: a provider failure fires the delivery-failed trigger; an 'accepted' fires NOTHING (no phantom follow-on on a hand-over)", JSON.stringify(arb.evidenceFires("failed")) === JSON.stringify(["delivery_failed"]) && arb.evidenceFires("accepted").length === 0 && arb.evidenceFires("delivered").length === 0)
+  const staleRead = arb.lateResultDisposition({ decidedAt: at(-0.1), fallbackAnswered: false, fallbackOptionId: "a", lateOptionId: "b", ownership: { lastInboundAt: at(-0.01), lastOutboundAt: null, humanOwnedUntil: null, humanEngagedAt: null }, now: NOW8 })
+  check("NEGATIVE · STALE EVENT: a decision formed before the person wrote again is not acted on (stale_newer_inbound)", staleRead.disposition === "stale_newer_inbound", staleRead)
+
+  // ── THE COMMAND CENTER READS IT ALL BACK (receipts → lifecycle; the decision → artifact + channel + timing + manager + trigger) ──
+  const viewerA = await cat.resolveCatalogViewer(world, { userId: "uA", brokerageId: "bA", userType: "agent" })
+  const A8 = await cat.readContentCatalog(world, viewerA, { perSourceLimit: 200 })
+  const B8 = await cat.readContentCatalog(world, await cat.resolveCatalogViewer(world, { userId: "uB", brokerageId: "bB", userType: "agent" }), { perSourceLimit: 200 })
+  const r8 = (t: string, id: string) => (A8.rows as any[]).find((r) => r.key === `${t}:${id}`) ?? null
+  const alertRow = r8("property_alert_delivery_log", PAL), alertFail = r8("property_alert_delivery_log", PAL_FAIL), lifeRow = r8("lifetime_customer_touchpoints", LT), reviewRow = r8("review_requests", RR), deckRow = r8("listing_presentations", LP)
+  console.log(`  · read: ${A8.rows.length} rows; unreadable ${JSON.stringify(A8.unreadable.map((u: any) => u.table))}`)
+  check("RECEIPT (property alert): the handed-over run reads Sent — no delivery receipt claimed; the refused run reads Failed", alertRow?.lifecycle?.stage === "sent" && alertFail?.lifecycle?.stage === "failed", [alertRow?.lifecycle, alertFail?.lifecycle])
+  check("RECEIPT (review request): the review the person left is the response on record — Delivered, 1 review left", reviewRow?.lifecycle?.stage === "delivered" && reviewRow?.engagement?.reviews_left === 1 && /review the person left/.test(reviewRow?.lifecycle?.evidence ?? ""), reviewRow?.lifecycle)
+  const chapters = (A8.rows as any[]).filter((r) => r.sourceType === "presentation_sections")
+  check("RECEIPT (appointment prep): the chapters read Delivered (opened), Failed, and Scheduled before the appointment — the deck reads approved and scheduled for the meeting",
+    chapters.some((c) => c.lifecycle.stage === "delivered" && c.engagement?.views === 1) && chapters.some((c) => c.lifecycle.stage === "failed") && chapters.some((c) => c.lifecycle.stage === "scheduled") && deckRow?.lifecycle?.stage === "scheduled" && deckRow?.artifactLabel === "Slide deck",
+    { deck: deckRow?.lifecycle, chapters: chapters.map((c) => c.lifecycle.stage) })
+  check("PURPOSE is shown on every flow (Property alert · Past-client touch after closing · Review request · Appointment preparation)",
+    alertRow?.campaignPurposeLabel === "Property alert" && lifeRow?.campaignPurposeLabel === "Past-client touch after closing" && reviewRow?.campaignPurposeLabel === "Review request" && deckRow?.campaignPurposeLabel === "Appointment preparation" && chapters.every((c) => c.campaignPurposeLabel === "Appointment preparation"))
+  check("ARTIFACT and CHANNEL are separate on these rows (a slide deck rides no channel; a chapter rides email)", deckRow?.channelLabels?.length === 0 && chapters.every((c) => c.channelLabels.join() === "Email") && alertRow?.artifactLabel === "Property alert email" && alertRow?.channelLabels?.join() === "Email")
+  const ac = alertRow?.arbiterChoice
+  check("THE ARBITER'S CHOICE (property alert): send · written message · email · when · Shopping-agent manager · because the match · then waits for the outcome",
+    ac?.verb === "Send" && ac?.made === "Written message" && ac?.channels?.join() === "Email" && /allowed sending hours/.test(ac?.timing ?? "") && !!ac?.managerLabel && !/_/.test(ac?.managerLabel ?? "") && /Property alert match/.test(ac?.because ?? "") && /Waits for: the send's outcome is confirmed/.test(ac?.next ?? "") && ac?.nextOnRecord === true, ac)
+  check("SUPPRESSION is visible on the choice: the channel the decision could not use is named with why (texts: no consent)", (ac?.heldChannels ?? []).some((h: string) => /^Text message: no texting consent/.test(h)), ac?.heldChannels)
+  check("THE ARBITER'S CHOICE (lifetime touch + review request) names the Sphere of Influence manager and waits for a REPLY", [lifeRow, reviewRow].every((r) => /Waits for: the person replies/.test(r?.arbiterChoice?.next ?? "") && r?.arbiterChoice?.managerLabel === managerName("sphere_of_influence")), [lifeRow?.arbiterChoice, reviewRow?.arbiterChoice])
+  const haltRow = r8("lifetime_customer_touchpoints", U(94))
+  check("SUPPRESSION ACROSS ALL CHANNELS shows on the opted-out person's piece: 'Stop this series', every channel named, nothing promised", haltRow?.arbiterChoice?.verb === "Stop this series" && ["Email", "Text message", "Printed mail", "Phone call"].every((w) => (haltRow?.arbiterChoice?.heldChannels ?? []).some((h: string) => h.startsWith(w))) && /Nothing follows/.test(haltRow?.arbiterChoice?.next ?? ""), haltRow?.arbiterChoice)
+  check("NO PHANTOM FOLLOW-ON: a piece whose person has no recorded decision carries NO choice (the UI says nothing is promised)", r8("lifetime_customer_touchpoints", LTX)?.arbiterChoice === null)
+  // WHICH DECISION: the arbiter also records its choice with the PIECE as subject (followup-arbiter.ts "WHY THIS PIECE"); that
+  // row wins, and a piece with no row of its own falls back to its person's latest decision — labelled so, never passed off as its own.
+  check("THE CHOICE IS ABOUT THIS PIECE where the arbiter recorded one (alert run, anniversary touch, review request)", [alertRow, lifeRow, reviewRow].every((r) => r?.arbiterChoice?.about === "piece"), [alertRow, lifeRow, reviewRow].map((r) => r?.arbiterChoice?.about))
+  check("POSITIVE CONTROL: the same person's OTHER piece (the failed alert run) shows the person's latest decision, labelled as about the person", alertFail?.arbiterChoice?.about === "person" && /Property alert match/.test(alertFail?.arbiterChoice?.because ?? ""), alertFail?.arbiterChoice)
+  check("the halt (no lawful channel) is about the person, and says so", haltRow?.arbiterChoice?.about === "person")
+  check("the piece's 'last decision' reads as the choice in words (never the ledger key 'followup decision send touch')",
+    /^Send · Written message, by [A-Z]/.test(alertRow?.lastDecision?.summary ?? "") && !/followup|send touch|_/i.test(alertRow?.lastDecision?.summary ?? ""), alertRow?.lastDecision?.summary)
+  check("NEGATIVE · WRONG RECIPIENT: a decision about one person never shows on another person's piece (the alert buyer's decision is not on the past client's touch)",
+    /Home anniversary/.test(lifeRow?.arbiterChoice?.because ?? "") && !/Property alert/.test(lifeRow?.arbiterChoice?.because ?? "") && /Property alert match/.test(ac?.because ?? ""), [lifeRow?.arbiterChoice?.because, ac?.because])
+  const said8 = (A8.rows as any[]).flatMap((r) => [r.arbiterChoice?.verb, r.arbiterChoice?.made, ...(r.arbiterChoice?.channels ?? []), r.arbiterChoice?.timing, r.arbiterChoice?.managerLabel, r.arbiterChoice?.because, r.arbiterChoice?.next, ...(r.arbiterChoice?.heldChannels ?? []), r.artifactLabel, r.lifecycle?.label, r.lifecycle?.evidence, r.campaignPurposeLabel].filter(Boolean).filter(leaks).map((t) => `${r.key}: ${t}`))
+  check("every word of these flows reads as plain English (no key, no id)", said8.length === 0, said8.slice(0, 5))
+  check("the review row never carries the person's name (contact_name is not read)", !JSON.stringify(A8.rows).includes("NEVER-SELECTED"))
+  const bJson = JSON.stringify(B8.rows)
+  check("NEGATIVE · CROSS-TENANT SHARE: tenant B reads none of tenant A's alerts, reviews, decks, chapters or decisions", ![PAL, PAL_FAIL, RR, LP, LT].some((id) => bJson.includes(id)) && !bJson.includes("Stop this series"))
+  const emRow = r8("email_campaigns", EMC)
+  check("NEGATIVE · FABRICATED ROI: another tenant's 900% row naming this campaign is never this campaign's result — it reads unknown", emRow && emRow.attributedResults === null && !JSON.stringify(A8.rows).includes("250000"), emRow?.attributedResults)
+  ;(world.tables.campaign_roi as any[]).push({ id: U(96), brokerage_id: "bA", marketing_campaign_id: CAMP, total_leads: 3 })
+  const A8b = await cat.readContentCatalog(world, viewerA, { perSourceLimit: 200 })
+  check("POSITIVE CONTROL: the tenant's OWN measured ROI row is shown (3 leads) — the reader is not blind to results", (A8b.rows as any[]).find((r) => r.key === `email_campaigns:${EMC}`)?.attributedResults?.leads === 3)
+  const adRow = (A8.rows as any[]).find((r) => r.key === `ad_creative_variations:${AD}`)
+  check("NEGATIVE · UNAPPROVED PAID MEDIA in the Command Center: the pending ad reads Awaiting approval and is offered no send, publish or spend action", adRow?.lifecycle?.stage === "awaiting_approval" && !(adRow?.actions ?? []).some((a: any) => /send|publish|launch|spend/i.test(`${a.kind} ${a.label}`)), adRow ? { stage: adRow.lifecycle.stage, actions: adRow.actions.map((a: any) => a.kind) } : "no ad row")
+  G.__W159K2.db = null
+}
+const managerName = (key: string): string | null => { try { return (G.__W159K2.managers ?? {})[key] ?? null } catch { return null } }
 
 main().catch((e) => { console.error(e); console.log(`\n${passed} passed, ${failed + 1} failed\nWAVE159_K2_FAIL`); process.exit(1) })

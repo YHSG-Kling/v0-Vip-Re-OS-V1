@@ -13,7 +13,7 @@ import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { Label } from "@/components/ui/label"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import type { Calendar } from "@/components/ui/calendar"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -100,6 +100,7 @@ import { listAvailableQrCodes, type QrLinkInfo } from "@/lib/marketing/qr-asset-
 // and they are what keeps the option lists below from drifting out of the live CHECK vocabularies
 // — an option whose value is not in the union is a build error, not a runtime refused insert.
 import type { QrPurpose, QrDestinationType } from "@/lib/marketing/tracked-qr"
+import { plainLabel, STATUS_LABEL } from "@/app/components/layout/plain-label"
 
 /** qr_codes.purpose CHECK — the full live set. */
 const QR_PURPOSE_OPTIONS: Array<{ value: QrPurpose; label: string }> = [
@@ -129,24 +130,13 @@ const qrPurposeLabel = (v: string | null | undefined) => QR_PURPOSE_OPTIONS.find
 const qrDestinationLabel = (v: string | null | undefined) => QR_DESTINATION_OPTIONS.find((o) => o.value === v)?.label ?? studioWord(v)
 
 // Wave 159 (159K2, COPY-AUDIT rows for this file): a stored status / type key is shown through ONE word map, never as the raw
-// key. A key the map does not know yet reads as a plain sentence-case phrase; an empty one says so instead of going blank.
-const STUDIO_WORDS: Record<string, string> = {
-  draft: "Draft", pending: "Waiting for approval", pending_approval: "Waiting for approval", submitted: "Waiting for approval",
-  approved: "Approved", rejected: "Rejected", changes_requested: "Edits requested", scheduled: "Scheduled", sending: "Sending",
-  sent: "Sent", delivered: "Delivered", failed: "Failed", cancelled: "Cancelled", canceled: "Cancelled", active: "Active",
-  paused: "Paused", live: "Live", completed: "Finished", complete: "Finished", generating: "Rendering", rendering: "Rendering",
-  processing: "Processing", queued: "Queued", published: "Published", archived: "Archived", mailed: "Mailed", printed: "Printed",
-  in_production: "In production", recording: "Recording", editing: "Editing", ready: "Ready", planned: "Planned",
-  social_post: "Social post", email: "Email", email_campaign: "Email campaign", newsletter: "Newsletter", blog_post: "Blog post",
-  open_house: "Open house", listing_launch: "Listing launch", direct_mail: "Direct mail", video: "Video", podcast: "Podcast",
-}
-function studioWord(key: string | null | undefined, fallback = "Not set"): string {
-  if (!key || !key.trim()) return fallback
-  const k = key.trim().toLowerCase()
-  if (STUDIO_WORDS[k]) return STUDIO_WORDS[k]
-  const words = k.split(/[_\-\s]+/).filter(Boolean).join(" ")
-  return words.charAt(0).toUpperCase() + words.slice(1)
-}
+// key. A key the map does not know reads as a plain sentence-case phrase; an empty one says so instead of going blank.
+// TOMBSTONE (wave 159, lane 159K2 — CLAUDE.md §6 one vocabulary, orphan doctrine §1.1): this file briefly carried its own
+// STUDIO_WORDS map, a second English for the same stored statuses. Survivor: app/components/layout/plain-label.ts:34
+// plainLabel + STATUS_LABEL (lane 159K1, the shell's ONE display vocabulary). Every key STUDIO_WORDS spelled either has the same
+// meaning there or reads through plainLabel's sentence-case fallback ("changes_requested" → "Changes requested"), so nothing
+// the map rendered now renders as a key. `studioWord` stays only as the call-site name, with this file's "Not set" fallback.
+const studioWord = (key: string | null | undefined, fallback = "Not set"): string => plainLabel(STATUS_LABEL, key?.trim(), fallback)
 import { predictPerformanceAction, getUserContextForPrediction } from "@/app/actions/content-prediction"
 import { resolveAgentIdInBrokerage } from "@/lib/kernel/agent-identity"
 import { PredictionWidget, type PredictionData } from "@/app/components/prediction-widget"
@@ -1635,6 +1625,13 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
   async function handleCreateOmnichannelSequence() {
     if (!omnichannelName.trim()) {
       toast({ title: "Sequence name required", variant: "destructive" })
+      return
+    }
+    // OC-28: a video is something MADE, not a way to reach someone — a "make a video" step with no channel step after it would
+    // make a video nobody receives. Refused before anything is written.
+    const undelivered = omnichannelSteps.findIndex((s, i) => s.type === "video" && !omnichannelSteps.slice(i + 1).some((n) => n.type !== "video" && n.type !== "wait"))
+    if (undelivered >= 0) {
+      toast({ title: "Add a step that sends the video", description: `Step ${undelivered + 1} makes a video, but no email, text, social or mail step after it sends it.`, variant: "destructive" })
       return
     }
     setIsCreatingOmnichannel(true)
@@ -3895,7 +3892,7 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                             </div>
                             <div className="grid grid-cols-2 gap-2">
                               <div className="space-y-1">
-                                <Label className="text-xs">Type</Label>
+                                <Label className="text-xs">Step</Label>
                                 <Select
                                   value={step.type}
                                   onValueChange={(v) => updateOmnichannelStep(step.id, { type: v as OmnichannelStep["type"] })}
@@ -3904,14 +3901,26 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                                     <SelectValue />
                                   </SelectTrigger>
                                   <SelectContent>
-                                    <SelectItem value="email">Email</SelectItem>
-                                    <SelectItem value="sms">SMS</SelectItem>
-                                    <SelectItem value="social_post">Social Post</SelectItem>
-                                    {/* R9 (wave 155, 155D): video is an ARTIFACT, not a channel — this step MAKES the video; an
-                                        email / SMS / portal step delivers it. (campaign_sequence_steps.channel is a step-kind list.) */}
-                                    <SelectItem value="video">Make a video (artifact — delivered by a following step)</SelectItem>
-                                    <SelectItem value="direct_mail">Direct Mail</SelectItem>
-                                    <SelectItem value="wait">Wait / Delay</SelectItem>
+                                    {/* OC-28 (owner, 2026-12-07; R9 wave 155): a VIDEO IS AN ARTIFACT, NOT A CHANNEL. The list is two
+                                        groups — how a step reaches the person (a channel) and what a step makes (an artifact). A video
+                                        step makes the video; a following channel step delivers it (handleCreateOmnichannelSequence
+                                        refuses a sequence where nothing delivers it). campaign_sequence_steps.channel stays the stored
+                                        step-kind list ("video" is one of its CHECK values); only the words and the grouping changed. */}
+                                    <SelectGroup>
+                                      <SelectLabel>Send on a channel</SelectLabel>
+                                      <SelectItem value="email">Email</SelectItem>
+                                      <SelectItem value="sms">Text message</SelectItem>
+                                      <SelectItem value="social_post">Social media post</SelectItem>
+                                      <SelectItem value="direct_mail">Printed mail</SelectItem>
+                                    </SelectGroup>
+                                    <SelectGroup>
+                                      <SelectLabel>Make something</SelectLabel>
+                                      <SelectItem value="video">Make a video (a later step sends it)</SelectItem>
+                                    </SelectGroup>
+                                    <SelectGroup>
+                                      <SelectLabel>Timing</SelectLabel>
+                                      <SelectItem value="wait">Wait before the next step</SelectItem>
+                                    </SelectGroup>
                                   </SelectContent>
                                 </Select>
                               </div>
