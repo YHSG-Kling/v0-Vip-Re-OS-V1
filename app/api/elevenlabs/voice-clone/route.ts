@@ -11,6 +11,7 @@ import { bestEffort } from "@/lib/db/best-effort"
 import { type NextRequest, NextResponse } from "next/server"
 import { createClient } from "@/lib/supabase/server"
 import { requireAuth } from "@/lib/kernel/api-auth"
+import { requireStaffCaller } from "@/lib/auth/require-caller"
 import { checkUsageCap } from "@/lib/usage/check-cap"
 import { logMediaUsage } from "@/lib/usage/log-media-usage"
 import { callConnector } from "@/lib/agentic-os/connector-gateway"
@@ -47,6 +48,9 @@ export async function POST(request: NextRequest) {
     const supabase = await createClient()
     const auth = await requireAuth(supabase)
     if (!auth.ok) return auth.response
+    // wave 159 (159F6 pass 2): the staff-seat floor — a client or vendor seat is refused before any read, write, send or spend
+    const seat = await requireStaffCaller()
+    if (!seat.ok) return NextResponse.json({ error: seat.error }, { status: seat.reason === "unauthenticated" ? 401 : 403 })
 
     const apiKey = process.env.ELEVENLABS_API_KEY
     if (!apiKey) {

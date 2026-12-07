@@ -17,6 +17,12 @@ export interface RoleContext {
   role: UserRole | string
   brokerageId: string
   transactionId?: string
+  /**
+   * WAVE 159 (lane 159X2, X2-05 — 159F2 OPEN 1): what the door is about to DO on the deal. "review" (the default) admits the
+   * compliance officer's tenant-wide reviewer reach (via "compliance_review"); "deal" — signing, amending, committing a party, moving
+   * money — refuses it with code "compliance_review" (owner OC-4: a compliance officer reviews and corrects, never acts as a party).
+   */
+  act?: "review" | "deal"
 }
 
 // Resolve a raw role string from RoleContext to a canonical UserRole.
@@ -32,9 +38,11 @@ export type DealDeskRefusal =
   | "outside_office" | "office_unreadable"
   // wave 159 resume (lane 159A0, owner ruling OC-5): a coordinator the deal is not assigned to, or whose assignment could not be read.
   | "not_assigned" | "assignment_unreadable"
+  // wave 159 (lane 159X2, X2-05): the compliance officer's review reach asked for a party act (context.act "deal").
+  | "compliance_review"
 
 export type DealDeskDecision =
-  | { allowed: true; tier: "brokerage" | "deal"; via: "seat" | "own_deal" | "led_team" | "assigned" }
+  | { allowed: true; tier: "brokerage" | "deal"; via: "seat" | "own_deal" | "led_team" | "assigned" | "compliance_review" }
   | { allowed: false; code: DealDeskRefusal; reason: string }
 
 /**
@@ -116,11 +124,17 @@ export async function decideDealDesk(context: RoleContext): Promise<DealDeskDeci
     const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
     const seat = TENANT_ADMIN_USER_TYPES.has(raw) ? raw : (canonical ?? raw)
     const viewer = { userId: context.userId, brokerageId: context.brokerageId, userType: seat }
-    let reach = await assertOverseesAgentWork(supabase, viewer, { agentId: t.agent_id ?? dealAgentIds[0] ?? null }, "deal")
+    // WAVE 159 (lane 159X2, X2-05): the ONE reach rule is asked with the door's act. The compliance officer's tenant-wide reach is
+    // a REVIEWER's (assertOverseesAgentWork complianceReview): admitted as via "compliance_review" for a review / correction door,
+    // refused (code "compliance_review") for a party act — before the deal tier, so an officer who also sits on the deal as an
+    // agent is not a reviewer here (their own deal is judged below only when the seat tier did not refuse them as a reviewer).
+    const deskAct: "review" | "deal" = context.act === "deal" ? "deal" : "review"
+    let reach = await assertOverseesAgentWork(supabase, viewer, { agentId: t.agent_id ?? dealAgentIds[0] ?? null }, "deal", { act: deskAct })
     // The deal itself is pinned to the session tenant above; an agent row outside it places the deal in NO office (as
     // loadDealWorkAccess's resolveRecordOffice does) — judged as a deal with no agent, never as another tenant's agent.
-    if (!reach.ok && reach.ownerOutsideTenant) reach = await assertOverseesAgentWork(supabase, viewer, { agentId: null }, "deal")
-    if (reach.ok) return { allowed: true, tier, via: "seat" }
+    if (!reach.ok && reach.ownerOutsideTenant) reach = await assertOverseesAgentWork(supabase, viewer, { agentId: null }, "deal", { act: deskAct })
+    if (reach.ok) return { allowed: true, tier, via: reach.complianceReview ? "compliance_review" : "seat" }
+    if (reach.complianceReview) return no("compliance_review", reach.error)
     if (reach.unreadable) return no("office_unreadable", reach.error)
     outsideOffice = reach.error
   }
@@ -292,6 +306,8 @@ const DEAL_ID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 export async function requireDealDesk(
   transactionId: unknown,
   seat?: { userId: string | null | undefined; userType: string | null | undefined; brokerageId: string | null | undefined; agentId?: string | null },
+  /** WAVE 159 (lane 159X2, X2-05): the door's act on the deal — see RoleContext.act. Default "review". */
+  opts?: { act?: "review" | "deal" },
 ): Promise<DealDeskSession> {
   const id = typeof transactionId === "string" ? transactionId.trim() : ""
   if (!DEAL_ID_SHAPE.test(id)) return { ok: false, code: "invalid_transaction", error: "Invalid transaction ID" }
@@ -304,7 +320,7 @@ export async function requireDealDesk(
       s = { userId: ctx.userId, userType: ctx.userType, brokerageId: ctx.brokerageId, agentId: ctx.agentId }
     }
     if (!s.userId || !s.brokerageId) return { ok: false, code: "no_session", error: "Unauthorized" }
-    const desk = await decideDealDesk({ userId: s.userId, role: s.userType ?? "", brokerageId: s.brokerageId, transactionId: id })
+    const desk = await decideDealDesk({ userId: s.userId, role: s.userType ?? "", brokerageId: s.brokerageId, transactionId: id, act: opts?.act })
     if (!desk.allowed) return { ok: false, code: desk.code, error: desk.reason }
     return { ok: true, userId: s.userId, agentId: s.agentId ?? null, brokerageId: s.brokerageId, userType: String(s.userType ?? ""), transactionId: id }
   } catch {

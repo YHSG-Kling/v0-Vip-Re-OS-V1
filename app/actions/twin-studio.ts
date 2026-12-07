@@ -20,6 +20,7 @@
  */
 
 import { resolveActingContext, resolveWriteContextForTenant } from "@/lib/platform/acting-context"
+import { requireStaffWriteContextForTenant } from "@/lib/auth/require-caller"
 import { isDidSentiment } from "@/lib/did/agent-presenter"
 import { createServiceClient } from "@/lib/supabase/service"
 import { syncAgentVoiceId } from "@/lib/voice/sync-voice-id"
@@ -158,7 +159,7 @@ export async function listPendingApprovals(): Promise<{ twins: Twin[]; error?: s
 
 /** Set this twin as the agent's default (used by portal widget, ISA, video gen). */
 export async function setDefaultTwin(twinId: string): Promise<{ ok: boolean; error?: string }> {
-  const ctx = await resolveWriteContextForTenant()
+  const ctx = await requireStaffWriteContextForTenant()
   if (!ctx.ok || !ctx.agentId) return { ok: false, error: "Unauthorized" }
   const sessionAgent = ctx.agentId
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
@@ -209,7 +210,7 @@ export async function setDefaultTwin(twinId: string): Promise<{ ok: boolean; err
 
 /** Delete a twin. The default cannot be deleted unless another exists. */
 export async function deleteTwin(twinId: string): Promise<{ ok: boolean; error?: string }> {
-  const ctx = await resolveWriteContextForTenant()
+  const ctx = await requireStaffWriteContextForTenant()
   if (!ctx.ok || !ctx.agentId) return { ok: false, error: "Unauthorized" }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   return ledgerSessionAction<Awaited<ReturnType<typeof deleteTwin>>>({ brokerageId: ctx.brokerageId, action: "avatar.twin.delete", actor: { type: "user", userId: ctx.actorUserId, agentId: ctx.agentId }, subject: { type: "agent_avatar_asset", id: twinId }, riskClass: "IRREVERSIBLE", reasonCode: "HUMAN_REQUESTED" }, async () => {
@@ -258,7 +259,7 @@ export async function updateTwinDetails(params: {
   label?: string
   personality?: string
 }): Promise<{ ok: boolean; error?: string }> {
-  const ctx = await resolveWriteContextForTenant()
+  const ctx = await requireStaffWriteContextForTenant()
   if (!ctx.ok || !ctx.agentId) return { ok: false, error: "Unauthorized" }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   return ledgerSessionAction<Awaited<ReturnType<typeof updateTwinDetails>>>({ brokerageId: ctx.brokerageId, action: "avatar.twin.update", actor: { type: "user", userId: ctx.actorUserId, agentId: ctx.agentId }, subject: { type: "agent_avatar_asset", id: params.twinId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async () => {
@@ -438,7 +439,7 @@ export async function createTwinDraft(params: {
   sourceType: "photo" | "video"
   sourceUrl: string
 }): Promise<{ ok: boolean; twinId?: string; error?: string }> {
-  const ctx = await resolveWriteContextForTenant()
+  const ctx = await requireStaffWriteContextForTenant()
   if (!ctx.ok || !ctx.agentId) return { ok: false, error: "Unauthorized" }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   return ledgerSessionAction<Awaited<ReturnType<typeof createTwinDraft>>>({ brokerageId: ctx.brokerageId, action: "avatar.twin.create_draft", actor: { type: "user", userId: ctx.actorUserId, agentId: ctx.agentId }, subject: { type: "agent", id: ctx.agentId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { source_type: params.sourceType } }, async () => {
@@ -575,7 +576,7 @@ export async function setTwinStockVoice(params: {
   twinId: string
   voiceId: string
 }): Promise<{ ok: boolean; error?: string }> {
-  const ctx = await resolveWriteContextForTenant()
+  const ctx = await requireStaffWriteContextForTenant()
   if (!ctx.ok || !ctx.agentId) return { ok: false, error: "Unauthorized" }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   return ledgerSessionAction<Awaited<ReturnType<typeof setTwinStockVoice>>>({ brokerageId: ctx.brokerageId, action: "avatar.twin.set_voice", actor: { type: "user", userId: ctx.actorUserId, agentId: ctx.agentId }, subject: { type: "agent_avatar_asset", id: params.twinId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async () => {
@@ -710,7 +711,7 @@ export async function finalizeTwin(params: {
   greetingSentiment?: string
   setAsDefault?: boolean
 }): Promise<{ ok: boolean; error?: string }> {
-  const ctx = await resolveWriteContextForTenant()
+  const ctx = await requireStaffWriteContextForTenant()
   if (!ctx.ok || !ctx.agentId) return { ok: false, error: "Unauthorized" }
   const sessionAgent = ctx.agentId
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")

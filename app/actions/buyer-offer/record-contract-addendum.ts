@@ -109,7 +109,7 @@ export async function recordContractAddendum(params: {
     // Wave 159 lane A2: a roster seat is not tenant-wide reach. A contract on a deal is the ONE deal desk's question
     // (office-aware); its refusal is relayed in English.
     const { decideDealDesk } = await import("@/lib/transactions/role-guard")
-    const desk = await decideDealDesk({ userId: caller.userId, role: String(caller.userType ?? ""), brokerageId: caller.brokerageId, transactionId: current.transactionId })
+    /* X2-05 (lane 159X2): a party act — the compliance officer's review reach is refused (code "compliance_review") */ const desk = await decideDealDesk({ userId: caller.userId, role: String(caller.userType ?? ""), brokerageId: caller.brokerageId, transactionId: current.transactionId, act: "deal" })
     if (!desk.allowed) return { success: false, error: desk.reason }
   } else {
     // A contract with no deal yet: the root offer's agent decides the office (an offer-less contract is tenant-wide work only).

@@ -441,21 +441,27 @@ export async function assertBooksReach(
   ctx: FinancialActorContext,
   owner: { agentId?: string | null; teamId?: string | null; pinned?: boolean },
   what: string,
+  // WAVE 159 (lane 159X2, X2-04 — 159F2's ask): `act` "deal" on every WRITE to the books (approve, pay, payout, attest, reconcile,
+  // dispute, resolve, create, correct, reopen, void, approve a residual). The compliance officer READS the books tenant-wide
+  // (m467) and never keeps them: their review reach admits a read and refuses a write, in words. Reads pass nothing ("review").
+  opts?: { act?: "review" | "deal" },
 ): Promise<{ ok: true; basis: string } | { ok: false; error: string }> {
   const viewer = booksViewer(ctx)
+  const act: "review" | "deal" = opts?.act ?? "review"
   const byTeam = async (teamId: string) => {
     const r = await resolveAgentWorkListScope(svc, viewer)
     if (!r.ok) return { ok: false as const, error: r.error }
+    if (act === "deal" && !r.scope.canWrite) return { ok: false as const, error: `A compliance officer reviews this ${what} but does not keep the books — the brokerage's finance admin does.` }
     return agentWorkInListScope(r.scope, { brokerageId: ctx.brokerageId, teamId })
       ? { ok: true as const, basis: r.scope.basis.join("; ") || r.scope.kind }
       : { ok: false as const, error: `This ${what} belongs to a team outside your reach.` }
   }
   if (!owner.agentId && owner.teamId) return byTeam(owner.teamId)
-  const o = await assertOverseesAgentWork(svc, viewer, { agentId: owner.agentId ?? null }, what)
+  const o = await assertOverseesAgentWork(svc, viewer, { agentId: owner.agentId ?? null }, what, { act })
   if (o.ok) return o
   if (owner.pinned === true && o.ownerOutsideTenant === true) {
     if (owner.teamId) return byTeam(owner.teamId)
-    const none = await assertOverseesAgentWork(svc, viewer, { agentId: null }, what)
+    const none = await assertOverseesAgentWork(svc, viewer, { agentId: null }, what, { act })
     return none.ok ? none : { ok: false, error: none.error }
   }
   return { ok: false, error: o.error }
@@ -1151,7 +1157,7 @@ export async function markCommissionApproved(
     }
     // WAVE 159 (lane 159A1, Q33): the commission's agent must be inside this seat's reach — an office broker approves their
     // offices' commissions, never another office's.
-    const reach = await assertBooksReach(supabase, ctx, { pinned: true, agentId: (commission as { agent_id?: string | null }).agent_id ?? null }, "commission")
+    const reach = await assertBooksReach(supabase, ctx, { pinned: true, agentId: (commission as { agent_id?: string | null }).agent_id ?? null }, "commission", { act: "deal" })
     if (!reach.ok) return { success: false, error: reach.error }
 
     const oldStatus = commission.status
@@ -1235,7 +1241,7 @@ export async function markCommissionPaid(
       return { success: false, error: "Commission not found" }
     }
     // WAVE 159 (lane 159A1, Q33): only a commission whose agent is inside this seat's reach.
-    const reach = await assertBooksReach(supabase, ctx, { pinned: true, agentId: (commission as { agent_id?: string | null }).agent_id ?? null }, "commission")
+    const reach = await assertBooksReach(supabase, ctx, { pinned: true, agentId: (commission as { agent_id?: string | null }).agent_id ?? null }, "commission", { act: "deal" })
     if (!reach.ok) return { success: false, error: reach.error }
 
     const oldStatus = commission.status
@@ -1615,7 +1621,7 @@ export async function initiateCommissionPayout(
     const { row, error } = await readAgentCommissionRow(supabase, commissionId, brokerageId)
     if (!row) return { success: false, error: error ?? "Commission not found" }
     // WAVE 159 (lane 159A1, Q33): only a commission whose agent is inside this seat's reach — before the release gate or a stamp.
-    const reach = await assertBooksReach(supabase, ctx, { pinned: true, agentId: (row.agent_id as string | null) ?? null }, "commission")
+    const reach = await assertBooksReach(supabase, ctx, { pinned: true, agentId: (row.agent_id as string | null) ?? null }, "commission", { act: "deal" })
     if (!reach.ok) return { success: false, error: reach.error }
     if (row.status === "paid" || row.payment_initiated_at) {
       return { success: true, data: { commissionId, initiatedAt: String(row.payment_initiated_at ?? row.paid_at ?? ""), alreadyInitiated: true } }
@@ -1696,7 +1702,7 @@ export async function attestCommissionReceived(
     }
     // WAVE 159 (lane 159A1, Q33): a finance admin attests on behalf of an agent inside their reach only.
     if (!ownRow) {
-      const reach = await assertBooksReach(supabase, ctx, { pinned: true, agentId: (row.agent_id as string | null) ?? null }, "commission")
+      const reach = await assertBooksReach(supabase, ctx, { pinned: true, agentId: (row.agent_id as string | null) ?? null }, "commission", { act: "deal" })
       if (!reach.ok) return { success: false, error: reach.error }
     }
     if (row.status !== "paid") return { success: false, error: `Receipt is attested on a PAID commission (status: ${String(row.status)})` }
@@ -1779,7 +1785,7 @@ export async function reconcileCommissionPayment(
     const { row, error } = await readAgentCommissionRow(supabase, commissionId, brokerageId)
     if (!row) return { success: false, error: error ?? "Commission not found" }
     // WAVE 159 (lane 159A1, Q33): only a commission whose agent is inside this seat's reach.
-    const reach = await assertBooksReach(supabase, ctx, { pinned: true, agentId: (row.agent_id as string | null) ?? null }, "commission")
+    const reach = await assertBooksReach(supabase, ctx, { pinned: true, agentId: (row.agent_id as string | null) ?? null }, "commission", { act: "deal" })
     if (!reach.ok) return { success: false, error: reach.error }
     if (row.status !== "paid") return { success: false, error: `Only a PAID commission is reconciled (status: ${String(row.status)})` }
     if (row.reconciled_at) return { success: false, error: `already_reconciled at ${String(row.reconciled_at)} via ${String(row.reconciled_via)}` }
@@ -1838,7 +1844,7 @@ export async function markCommissionDisputed(input: {
     if (!isOwner && !isBroker) return { success: false, error: "Only the owning agent or a broker can dispute this commission" }
     // WAVE 159 (lane 159A1, Q33): a broker disputes on behalf of an agent inside their reach only.
     if (!isOwner) {
-      const reach = await assertBooksReach(supabase, ctx, { pinned: true, agentId: commission.agent_id ?? null }, "commission")
+      const reach = await assertBooksReach(supabase, ctx, { pinned: true, agentId: commission.agent_id ?? null }, "commission", { act: "deal" })
       if (!reach.ok) return { success: false, error: reach.error }
     }
 
@@ -1902,7 +1908,7 @@ export async function resolveCommissionDispute(input: {
     if (commissionReadErr) return { success: false, error: `The commission could not be read: ${commissionReadErr.message}` }
     if (!commission) return { success: false, error: "Commission not found" }
     // WAVE 159 (lane 159A1, Q33): only a commission whose agent is inside this seat's reach.
-    const reach = await assertBooksReach(supabase, ctx, { pinned: true, agentId: (commission as { agent_id?: string | null }).agent_id ?? null }, "commission")
+    const reach = await assertBooksReach(supabase, ctx, { pinned: true, agentId: (commission as { agent_id?: string | null }).agent_id ?? null }, "commission", { act: "deal" })
     if (!reach.ok) return { success: false, error: reach.error }
     if (commission.status !== "disputed") return { success: false, error: "Only a disputed commission can be resolved" }
 
@@ -1975,7 +1981,7 @@ export async function createCommissionRecord(
   const supabase = createServiceClient()
 
   try {
-    const reach = await assertBooksReach(supabase, ctx, { agentId }, "commission")
+    const reach = await assertBooksReach(supabase, ctx, { agentId }, "commission", { act: "deal" })
     if (!reach.ok) return { success: false, error: reach.error }
     const { data: deal, error: dealErr } = await supabase.from("transactions").select("id").eq("id", transactionId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
     if (dealErr) return { success: false, error: `The deal could not be read — nothing was recorded: ${dealErr.message}` }
@@ -2985,7 +2991,7 @@ export async function correctCommissionDistribution(
     if (readErr) return { success: false, error: `Could not read the entry: ${readErr.message}` }
     if (!original) return { success: false, error: "Commission entry not found" }
     // WAVE 159 (lane 159A1, Q33): the line's agent (or, for a team's own line, the team) must be inside this seat's reach.
-    const lineReach = await assertBooksReach(supabase, ctx, { pinned: true, agentId: (original as { agent_id?: string | null }).agent_id ?? null, teamId: (original as { team_id?: string | null }).team_id ?? null }, "commission entry")
+    const lineReach = await assertBooksReach(supabase, ctx, { pinned: true, agentId: (original as { agent_id?: string | null }).agent_id ?? null, teamId: (original as { team_id?: string | null }).team_id ?? null }, "commission entry", { act: "deal" })
     if (!lineReach.ok) return { success: false, error: lineReach.error }
 
     const { data: prior, error: priorErr } = await supabase
@@ -3101,7 +3107,7 @@ async function reopenReturnedPayment(
     // line of that team (the line's team, or its agent's team).
     // WAVE 159 (lane 159A1, Q33): the finance roster's half asks the line's reach — an office broker re-opens their offices' lines.
     if (isBrokerageFinanceAdmin({ user_type: ctx.userType, is_tenant_principal: ctx.isTenantPrincipal })) {
-      const lineReach = await assertBooksReach(supabase, ctx, { pinned: true, agentId: (o.agent_id as string | null) ?? null, teamId: (o.team_id as string | null) ?? null }, "commission entry")
+      const lineReach = await assertBooksReach(supabase, ctx, { pinned: true, agentId: (o.agent_id as string | null) ?? null, teamId: (o.team_id as string | null) ?? null }, "commission entry", { act: "deal" })
       if (!lineReach.ok) return { success: false, error: lineReach.error }
     } else {
       const teamId = input.returnedPayment.payerTeamId ?? null
@@ -3360,7 +3366,7 @@ export async function voidCommissionDistribution(
     if (readErr) return { success: false, error: `Could not read the entry: ${readErr.message}` }
     if (!entry) return { success: false, error: "Commission entry not found" }
     // WAVE 159 (lane 159A1, Q33): the line's agent (or a team's own line's team) must be inside this seat's reach.
-    const lineReach = await assertBooksReach(supabase, ctx, { pinned: true, agentId: (entry as { agent_id?: string | null }).agent_id ?? null, teamId: (entry as { team_id?: string | null }).team_id ?? null }, "commission entry")
+    const lineReach = await assertBooksReach(supabase, ctx, { pinned: true, agentId: (entry as { agent_id?: string | null }).agent_id ?? null, teamId: (entry as { team_id?: string | null }).team_id ?? null }, "commission entry", { act: "deal" })
     if (!lineReach.ok) return { success: false, error: lineReach.error }
 
     const { data: corrections, error: corrErr } = await supabase
@@ -3532,7 +3538,7 @@ export async function approveResidualEntry(input: { ctx: FinancialActorContext; 
     if (readErr) return { success: false, error: `Could not read the entry: ${readErr.message}` }
     if (!entry) return { success: false, error: "Residual entry not found" }
     // WAVE 159 (lane 159A1, Q33): the residual's beneficiary agent (or team) must be inside this seat's reach.
-    const lineReach = await assertBooksReach(supabase, ctx, { pinned: true, agentId: (entry as { agent_id?: string | null }).agent_id ?? null, teamId: (entry as { team_id?: string | null }).team_id ?? null }, "residual entry")
+    const lineReach = await assertBooksReach(supabase, ctx, { pinned: true, agentId: (entry as { agent_id?: string | null }).agent_id ?? null, teamId: (entry as { team_id?: string | null }).team_id ?? null }, "residual entry", { act: "deal" })
     if (!lineReach.ok) return { success: false, error: lineReach.error }
     const e = entry as Record<string, unknown>
     const plan = planResidualApproval(e as { id: string; distribution_type: string | null; status: string | null; entry_type?: string | null; paid_at?: string | null })

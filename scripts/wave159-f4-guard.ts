@@ -54,7 +54,7 @@ G.__F4 = {
 const S = "globalThis.__F4"
 const REPLACE: Record<string, string> = {
   "lib/supabase/service.ts": `export function createServiceClient(){ return ${S}.mem }`,
-  "lib/supabase/server.ts": `export async function createClient(){ const s = ${S}.mem; return new Proxy(s, { get(t, p) { if (p === 'auth') return { getUser: async () => ({ data: { user: ${S}.user }, error: null }) }; return t[p] } }) }; export { createClient as createServerClient }`,
+  "lib/supabase/server.ts": `export async function createClient(){ const s = ${S}.mem; return new Proxy(s, { get(t, p) { if (p === 'auth') return { getUser: async () => ({ data: { user: ${S}.user ?? (${S}.auth ? { id: ${S}.auth.userId } : null) }, error: null }) }; return t[p] } }) }; export { createClient as createServerClient }`,
   "lib/did/agents.ts": `export async function ensureDIDAgent(){ ${S}.did++; return { ok: true, didAgentId: 'did-agent-SIMULATED', presenterType: 'expressive' } }; export async function issueClientKey(){ ${S}.did++; return { ok: true, clientKey: 'client-key-SIMULATED' } }`,
   "lib/usage/check-cap.ts": `export async function checkUsageCap(){ ${S}.cap++; return { allowed: true } }`,
   "lib/usage/log-media-usage.ts": `export async function logMediaUsage(){ ${S}.media++; return { ok: true } }`,
@@ -407,6 +407,7 @@ async function main() {
     ],
     agent_avatar_assets: [{ id: TWIN_A2, agent_id: AGENT_A2, brokerage_id: T1, voice_id: "b-own-voice" }],
     brokerages: [{ id: T1, default_isa_voice_id: null }, { id: T2, default_isa_voice_id: null }],
+    users: [{ id: AGENT_USER, brokerage_id: T1, user_type: "agent" }, { id: ADMIN_USER, brokerage_id: T1, user_type: "broker_owner" }],
   })
   const sampleOf = (b: string, scope: string) => `${DB_URL}/storage/v1/object/public/twin-voice-samples/${b}/${scope}/rec-1.webm`
   const seatA = { userId: AGENT_USER, agentId: AGENT, brokerageId: T1, userType: "agent" }

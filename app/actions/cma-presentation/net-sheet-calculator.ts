@@ -460,6 +460,54 @@ async function listingSellerDoor(listingId: string, act: string): Promise<
   return { ok: true, userId: user.id, brokerageId, firstName: seatRow?.first_name ?? null, listing }
 }
 
+/** What the seller's portal prints for a figure the server cannot derive (X2-08) — never the browser's number, never $0. */
+const NOT_ESTIMATED = "not estimated"
+
+/**
+ * WAVE 159 (lane 159X2, X2-08) — the seller-portal figures, recomputed on the SERVER from the listing's own inputs through THE ONE
+ * calculator (lib/offers/net-sheet-calc.ts). Read inside the session tenant the listing door already proved; a refused read
+ * refuses (never an invented figure). The price is the listing's list price; the commission is the EXECUTED agreement's (an
+ * unexecuted or absent agreement → not estimated); the agreed seller transaction fee is a known line; the payoff and closing costs
+ * are never stored server-side, so the proceeds carry the calculator's own "before …" qualifier.
+ */
+async function serverNetSheetFigures(
+  svc: ReturnType<typeof createServiceClient>,
+  args: { listingId: string; brokerageId: string },
+): Promise<{ ok: true; figures: { listPrice: number | null; estimatedNet: number | null; commission: number | null; priceText: string; netText: string; commissionText: string; proceedsLabel: string } } | { ok: false; error: string }> {
+  const [{ data: lst, error: lstErr }, { data: agr, error: agrErr }] = await Promise.all([
+    svc.from("listings").select("list_price, state").eq("id", args.listingId).eq("brokerage_id", args.brokerageId).maybeSingle(),
+    svc.from("listing_agreements").select(`${EXECUTED_AGREEMENT_COLUMNS}, seller_transaction_fee`).eq("listing_id", args.listingId).not("fully_executed_at", "is", null).order("created_at", { ascending: false }).limit(1).maybeSingle(),
+  ])
+  if (lstErr) return { ok: false, error: "The listing could not be read, so nothing was shared." }
+  if (agrErr) return { ok: false, error: "The listing agreement could not be read, so nothing was shared." }
+  const listRow = lst as { list_price?: number | string | null; state?: string | null } | null
+  const price = Number(listRow?.list_price ?? NaN)
+  if (!Number.isFinite(price) || price <= 0) {
+    return { ok: true, figures: { listPrice: null, estimatedNet: null, commission: null, priceText: "a price not yet set on the listing", netText: NOT_ESTIMATED, commissionText: NOT_ESTIMATED, proceedsLabel: "Estimated proceeds" } }
+  }
+  const signed = signedCommissionFromAgreement(agr as never, price)
+  const commissionTerm = resolveSellerCommissionTerm({ signed, enteredPct: null, enteredBy: null })
+  const fee = agr ? Number((agr as { seller_transaction_fee?: number | null }).seller_transaction_fee ?? 0) || 0 : 0
+  const known: Partial<Record<Exclude<SellerNetLineKey, "commission">, SettlementKnownInput>> = {}
+  if (fee > 0) known.transactionFee = { amount: fee, source: { kind: "user_entered", name: "Brokerage transaction fee per the signed listing agreement" } }
+  const sheet = buildSellerNetOptions({ prices: [{ pricePoint: "target", price, source: "the listing's list price", label: "List price" }], state: listRow?.state ?? null, commission: commissionTerm, known })
+  const opt = sheet.options[0]
+  const commissionLine = opt?.lines.find((l) => l.key === "commission") ?? null
+  const commission = commissionLine && commissionLine.figure.status === "provided" ? commissionLine.figure.amount : null
+  return {
+    ok: true,
+    figures: {
+      listPrice: price,
+      estimatedNet: opt ? opt.proceedsBeforeMissing : null,
+      commission,
+      priceText: `the list price of ${formatCurrency(price)}`,
+      netText: opt ? formatCurrency(opt.proceedsBeforeMissing) : NOT_ESTIMATED,
+      commissionText: commission === null ? NOT_ESTIMATED : formatCurrency(commission),
+      proceedsLabel: oneLine(opt?.proceedsLabel, 160) || "Estimated proceeds",
+    },
+  }
+}
+
 /** The free-text qualifier the producer wrote, as one short line (it rides into a prompt and a portal message). */
 function oneLine(s: string | null | undefined, max: number): string {
   return String(s ?? "").replace(/[\r\n\t]+/g, " ").replace(/\s{2,}/g, " ").trim().slice(0, max)
@@ -494,13 +542,23 @@ export async function shareNetSheetToPortal(params: {
       return { success: false, error: "No agent profile for this user — the net sheet was not shared to the portal." }
     }
 
-    return await withReceipt({ brokerageId, userId: user.id, agentId: agentRecordId, action: "seller.net_sheet.share_to_portal", subject: { type: "contact", id: params.contactId }, riskClass: "COMMUNICATION", detail: { listing_id: params.listingId } }, async () => {
-    const d = params.netSheetData
-    const qualifier = oneLine(d.proceedsLabel, 120) || "Estimated proceeds"
+    // WAVE 159 (lane 159X2, X2-08 / R2E-10b): THE SELLER'S PORTAL SHOWS THE SERVER'S FIGURES, NEVER THE BROWSER'S. Every dollar
+    // figure below used to be the agent's browser payload, printed verbatim on the seller's portal under "Your Estimated Net
+    // Proceeds". They are now RECOMPUTED here from the listing's own inputs (list price, state, the EXECUTED listing agreement and
+    // its agreed transaction fee) through THE ONE calculator (lib/offers/net-sheet-calc.ts buildSellerNetOptions +
+    // signedCommissionFromAgreement + resolveSellerCommissionTerm — never a second formula). A figure the server cannot derive (the
+    // payoff and the closing costs are typed by the agent and never stored; a price or commission the listing does not carry) is
+    // printed "not estimated" — the browser's number is never used, and is not stored on the row either.
+    const portal = await serverNetSheetFigures(createServiceClient(), { listingId: params.listingId, brokerageId: door.brokerageId })
+    if (!portal.ok) return { success: false, error: portal.error }
+
+    return await withReceipt({ brokerageId, userId: user.id, agentId: agentRecordId, action: "seller.net_sheet.share_to_portal", subject: { type: "contact", id: params.contactId }, riskClass: "COMMUNICATION", detail: { listing_id: params.listingId, figures: "server_recomputed" } }, async () => {
+    const d = portal.figures
+    const qualifier = d.proceedsLabel
     const message =
-      `Based on a sale price of ${formatCurrency(d.estimatedSalePrice)}: ${qualifier}: ${formatCurrency(d.estimatedNet)}. ` +
-      `Commission: ${portalFigure(d.agentCommission)}. Closing costs: ${portalFigure(d.closingCosts)}. ` +
-      `Mortgage payoff: ${portalFigure(d.mortgagePayoff)}. ` +
+      `Based on ${d.priceText}: ${qualifier}: ${d.netText}. ` +
+      `Commission: ${d.commissionText}. Closing costs: ${NOT_ESTIMATED}. ` +
+      `Mortgage payoff: ${NOT_ESTIMATED}. ` +
       `Review the full breakdown in your portal.`
 
     const { error } = await supabase.from("transparency_updates").insert({
@@ -512,7 +570,7 @@ export async function shareNetSheetToPortal(params: {
       message,
       is_visible_to_client: true,
       metadata: {
-        net_sheet: params.netSheetData,
+        net_sheet: { source: "server_recomputed", listPrice: d.listPrice, estimatedNet: d.estimatedNet, agentCommission: d.commission, closingCosts: null, mortgagePayoff: null, proceedsLabel: d.proceedsLabel },
         generated_at: new Date().toISOString(),
       },
     })
@@ -528,7 +586,7 @@ export async function shareNetSheetToPortal(params: {
       agent_id: agentRecordId,
       brokerage_id: brokerageId,
       title: "Net sheet shared to seller portal",
-      description: `${params.netSheetData.proceedsLabel?.trim() || "Estimated proceeds"}: ${formatCurrency(params.netSheetData.estimatedNet)}`,
+      description: `${d.proceedsLabel}: ${d.netText}`,
     })
     if (netSheetActivityError) {
       console.error("[shareNetSheetToPortal] net_sheet_shared_to_portal activity REJECTED — the seller sees the net sheet but the timeline does not:", netSheetActivityError.message)

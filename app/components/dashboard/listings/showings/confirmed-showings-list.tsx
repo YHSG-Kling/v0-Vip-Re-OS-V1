@@ -56,6 +56,8 @@ export default function ConfirmedShowingsList({ showings, listing, brokerageId, 
   const [sendingConfirmId, setSendingConfirmId] = useState<string | null>(null)
   const [collectingFeedbackId, setCollectingFeedbackId] = useState<string | null>(null)
   const [confirmSent, setConfirmSent] = useState<Set<string>>(new Set())
+  // WAVE 159 (lane 159X2, X2-06): a confirmation the dispatcher did not send says so, with its reason — never a silent no-op.
+  const [confirmError, setConfirmError] = useState<Record<string, string>>({})
   const [feedbackRequested, setFeedbackRequested] = useState<Set<string>>(new Set())
   // Communications timeline (showing_communications reader) — expanded per showing on demand.
   const [openCommsId, setOpenCommsId] = useState<string | null>(null)
@@ -79,6 +81,9 @@ export default function ConfirmedShowingsList({ showings, listing, brokerageId, 
       const res = await aiSendShowingConfirmation(showingId)
       if (res.success) {
         setConfirmSent(prev => new Set([...prev, showingId]))
+        setConfirmError(prev => { const next = { ...prev }; delete next[showingId]; return next })
+      } else {
+        setConfirmError(prev => ({ ...prev, [showingId]: String((res as { error?: string | null }).error ?? "The confirmation was not sent.") }))
       }
     } catch (err) {
       console.error("Send confirmation failed:", err)
@@ -268,9 +273,10 @@ export default function ConfirmedShowingsList({ showings, listing, brokerageId, 
                     ) : (
                       <Send className="h-3.5 w-3.5" />
                     )}
-                    {confirmSent.has(s.id) ? "Confirmation Sent" : "Send Confirmation"}
+                    {confirmSent.has(s.id) ? "Confirmation e-mailed" : "Send Confirmation"}
                   </Button>
                 )}
+                {confirmError[s.id] ? <p className="text-xs text-destructive">{confirmError[s.id]}</p> : null}
 
                 {/* AI: Collect Feedback — for completed showings */}
                 {(s.status === "completed" || s.status === "confirmed") && (

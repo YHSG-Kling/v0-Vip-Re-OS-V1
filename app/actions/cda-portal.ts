@@ -1767,7 +1767,9 @@ export async function sendCdaToTitleAction(input: {
     const { decideDealDesk } = await import("@/lib/transactions/role-guard")
     const reach = await decideDealDesk({ userId: auth.userId, role: auth.userType, brokerageId: auth.brokerageId, transactionId: cdaDesk.transactionId })
     if (!reach.allowed) return { ok: false as const, error: reach.reason }
-    if (reach.via !== "seat") {
+    // WAVE 159 (lane 159X2, X2-05): the compliance officer's tenant-wide reach now answers via "compliance_review" (it was "seat");
+    // the CDA release roster above (canSendCdaToTitle) still names them, so their release is unchanged here — OWNER QUESTION.
+    if (reach.via !== "seat" && reach.via !== "compliance_review") {
       return { ok: false as const, error: "This deal belongs to an office outside your assignment. Its disbursement authorization is released by a broker or compliance officer who oversees that office — being on the deal yourself does not stand in for that." }
     }
     releaseEvidence.reach = "office_seat"

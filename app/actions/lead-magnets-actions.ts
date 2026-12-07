@@ -2,6 +2,7 @@
 
 import { createServiceClient } from "@/lib/supabase/service"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 import { listLeadMagnets, createLeadMagnet, publishLeadMagnet, getMagnetPerformance, cloneLeadMagnet, defaultFieldsForType, leadMagnetBookRefOf, type LeadMagnetField } from "@/lib/kernel/lead-magnets"
 import { FORM_DECLARABLE_CONTACT_TYPES } from "@/lib/lead-magnets/form-contact-types"
 import { headers } from "next/headers"
@@ -181,7 +182,7 @@ export async function createLeadMagnetAction(input: {
   for_agent_user_id?: string | null
 }) {
   try {
-    const ctx = await getAgentContext()
+    const ctx = await getStaffAgentContext()
     if (input.for_agent_user_id) {
       if (!ctx.isAuthenticated || !ctx.brokerageId || !ctx.userId) return { success: false as const, error: "Not authenticated" }
       const svc = createServiceClient()
