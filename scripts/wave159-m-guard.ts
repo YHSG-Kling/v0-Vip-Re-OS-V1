@@ -36,6 +36,7 @@ import { registerHooks } from "node:module"
 import { readFileSync, existsSync, statSync } from "node:fs"
 import { pathToFileURL } from "node:url"
 import { join } from "node:path"
+import { createHash } from "node:crypto"
 import { memSupabase, type MemClient } from "./in-memory-supabase"
 import { stripComments, blankStrings } from "./strip-comments"
 
@@ -314,8 +315,14 @@ async function main() {
   const V = tts.POST as ((r: any) => Promise<Response>) | undefined
   check("[load] the voice route exports POST", typeof V === "function")
   if (V) {
-    reset(); G.__M.mem = memSupabase({ live_agent_sessions: sessions, agents: [{ id: AGENT, user_id: AGENT_USER, brokerage_id: T1 }] })
-    const v1 = await drive(() => V(req(`${APP_URL}/api/internal/voice-tts`, { text: "Happy to help", format: "pcm_16000", liveSessionId: "live-t1-0" })))
+    // Re-pointed by lane 159F4 (R2C-04, wave 159): the voice leg now speaks only the reply simli-turn issued for the session's
+    // current turn (lib/did/live-session-metering.ts claimSimliSpeechTurn), so the positive case carries that issued turn — the
+    // rule asserted here (the SESSION's tenant reaches the voice door) is unchanged. Free text is test:wave159-f4's V3.
+    const turnSessions = sessions.map((s) => s.id === "live-t1-0"
+      ? { ...s, metadata: { speech_turn_id: "turn-c5", speech_turn_sha256: createHash("sha256").update("Happy to help", "utf8").digest("hex"), speech_turn_issued_at: new Date(RUN).toISOString(), speech_turn_spoken_at: null } }
+      : s)
+    reset(); G.__M.mem = memSupabase({ live_agent_sessions: turnSessions, agents: [{ id: AGENT, user_id: AGENT_USER, brokerage_id: T1 }] })
+    const v1 = await drive(() => V(req(`${APP_URL}/api/internal/voice-tts`, { text: "Happy to help", format: "pcm_16000", liveSessionId: "live-t1-0", speechTurnId: "turn-c5" })))
     check("C5 POSITIVE the Simli voice leg hands the voice door the SESSION's tenant (the root cause: with none, the clone gate refused every agent's clone and every turn was a 502)",
       v1.r?.status === 200 && G.__M.tts[0]?.brokerageId === T1 && G.__M.tts[0]?.voiceUse === "live_avatar_agent", { status: v1.r?.status, tts: G.__M.tts[0], threw: v1.threw })
     reset()

@@ -1,7 +1,7 @@
 import { createClient } from "@/lib/supabase/server"
 import { revalidatePath } from "next/cache"
 // Wave 148 (lane 148B): the import rides THE one contact door (which runs resolveAgentForContact itself).
-import { captureContact } from "@/lib/contact-pipeline/contact-capture"
+import { captureContact, CAPTURE_MERGE_WITHHELD } from "@/lib/contact-pipeline/contact-capture"
 import { normalizeContactIntent, type ContactIntent } from "@/lib/contact-types"
 import { statusForNewContact } from "@/lib/contact-promotion/qualification"
 
@@ -335,11 +335,13 @@ export async function serviceRejectLead(
 export async function serviceImportLeads(
   agentId: string,
   brokerageId: string,
-  leads: Array<Partial<Lead> & { owner_agent_id?: string | null }>
+  leads: Array<Partial<Lead> & { owner_agent_id?: string | null }>,
+  /** R2B-07: users.id of the importing seat — named on a staff attestation. */
+  actorUserId: string | null = null,
 ) {
   const supabase = await createClient()
 
-  if (!leads?.length) return { imported: 0, deduped: 0, unassigned: 0 }
+  if (!leads?.length) return { imported: 0, deduped: 0, unassigned: 0, alreadyInBrokerage: 0 }
 
   // Statuses where AI-ISA outreach must NOT auto-enable (active relationship).
   // Matches REPRESENTATION_LOCK_STATES (lib/kernel/compliance.ts authority gate).
@@ -354,6 +356,7 @@ export async function serviceImportLeads(
   let imported = 0
   let deduped = 0
   let unassigned = 0
+  let alreadyInBrokerage = 0
 
   for (const lead of leads) {
     const incomingStatus = (lead.status ?? "new").toString().toLowerCase()
@@ -381,8 +384,13 @@ export async function serviceImportLeads(
     // time and no evidence behind it, which the dispatch TCPA gate then believed. A row carries consent only when the
     // import itself ATTESTS it (an explicit `tcpa_consent: true` column on the uploaded row), recorded as the importing
     // agent's attestation with whatever wording the row carried — never invented.
+    // WAVE 159 (lane 159T, R2B-07 — P0): and an attestation is ALL it is. This door acts for the signed-in SEAT, not for the person:
+    // the row's `tcpa_consent: true` (and any `tcpa_consent_text` the file carried) is the uploader's claim, so it no longer reaches
+    // tcpa_consent / its date / a phone preference. TOMBSTONE: the `import_attested:` source and the row's wording (or a stand-in
+    // "[import attested consent by agent …]") were passed as if they were the person's evidence. Now only the claim is passed, and
+    // captureContact (the one writer) turns it into a staff attestation through the ONE seam
+    // (lib/contact-pipeline/staff-consent-attestation.ts staffConsentAttestation — lane 159E1's decision weighs it).
     const attested = (lead as Record<string, unknown>).tcpa_consent === true
-    const attestedText = String((lead as Record<string, unknown>).tcpa_consent_text ?? "").trim()
 
     // ONE DOOR (wave 148, lane 148B — owner ruling 4; lane 147Z Still open 1). TOMBSTONE (orphan doctrine §1.1): the
     // email / phone_digits `.or()` dedupe (error unread, the raw value spliced into the filter), the resolveAgentForContact
@@ -411,19 +419,29 @@ export async function serviceImportLeads(
         email: lead.email?.trim().toLowerCase() ?? null,
         phone: lead.phone ?? null,
         tcpa_consent: attested,
-        tcpa_consent_source: attested ? `import_attested:${sourceLabel}` : null,
-        tcpa_consent_text: attested ? (attestedText || `[import attested consent by agent ${agentId ?? "unknown"}; no wording supplied]`) : null,
+        attestedByUserId: actorUserId,
         metadata: {
           imported_via: "serviceImportLeads",
           imported_by_agent_id: agentId,
           original: lead as Record<string, unknown>,
         },
-      }, { client: supabase })
+      }, {
+        client: supabase,
+        // R2B-07: a SEAT's import never merges onto a contact the seat cannot edit — the ONE write-reach primitive decides
+        // (lib/auth/contact-access.ts assertCanActOnContact, intent "write"); a refusal touches nothing and echoes nothing.
+        mayMerge: async (existingContactId: string) => {
+          const { assertCanActOnContact } = await import("@/lib/auth/contact-access")
+          return (await assertCanActOnContact(existingContactId, { intent: "write" })).ok
+        },
+      })
       if (captured.action === "merged") deduped++
       else imported++
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
-      if (/no eligible agent/i.test(message)) {
+      if ((err as { code?: string } | null)?.code === CAPTURE_MERGE_WITHHELD) {
+        // already in the brokerage, on a record this seat cannot edit — counted, nothing of that contact echoed
+        alreadyInBrokerage++
+      } else if (/no eligible agent/i.test(message)) {
         unassigned++
         console.error(`[serviceImportLeads] no eligible agent in brokerage ${brokerageId}; skipping import row`)
       } else {
@@ -435,7 +453,7 @@ export async function serviceImportLeads(
 
   revalidatePath("/leads")
   revalidatePath("/crm")
-  return { imported, deduped, unassigned }
+  return { imported, deduped, unassigned, alreadyInBrokerage }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

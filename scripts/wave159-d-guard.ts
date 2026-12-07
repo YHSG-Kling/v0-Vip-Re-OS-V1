@@ -88,6 +88,10 @@ const real = (rel: string) => JSON.stringify(pathToFileURL(join(ROOT, rel)).href
 const BY_SPEC: Record<string, string> = {
   "server-only": "export {}",
   "@/lib/supabase/service": "export function createServiceClient(){ return globalThis.__W159D.service() }",
+  // R2E-08 (the seller-pricing doors): the SESSION client is the same in-memory database with the seat the proof names signed in.
+  "@/lib/supabase/server": "export async function createClient(){ const M = globalThis.__W159D; const s = M.service(); return new Proxy(s, { get(t, p){ if (p === 'auth') return { getUser: async () => M.sessionUser ? { data: { user: M.sessionUser }, error: null } : { data: { user: null }, error: { message: 'no session' } } }; return t[p] } }) }; export { createClient as createServerClient }",
+  // THE MODEL — SIMULATED and COUNTED (no provider is called). A comparable prompt gets a score; anything else a price prediction.
+  "@/lib/ai": "export async function generateAIResponse(o){ const M = globalThis.__W159D; (M.modelCalls ??= []).push({ feature: o?.metadata?.feature ?? null, brokerageId: o?.metadata?.brokerageId ?? null, prompt: String(o?.prompt ?? '') }); return { text: /comp analyst/.test(String(o?.prompt)) ? JSON.stringify({ score: 72, confidence_level: 'high', rationale: 'Close in size and age, sold recently.', risk_flags: ['older sale'], coaching_insight: 'Lead with this comparable.' }) : JSON.stringify({ predicted_price: 440000, confidence_score: 70, trend_direction: 'stable', trend_percentage: 1.5, days_to_sell_estimate: 30, market_factors: { supply_demand: 'balanced' } }) } }",
   "@/lib/providers/dispatch": "export async function dispatchEmail(p){ const M = globalThis.__W159D; M.sends.push(p); return { success: true, messageId: 'sg' + M.sends.length + '.f', providerKey: 'sendgrid' } }",
   "@/lib/storage/signed-doc-url": `export * from ${real("lib/storage/signed-doc-url.ts")}; export async function grantDoorLinksInText(_s, t){ return { ok: true, text: t } }`,
   "@/lib/security/secret-crypto": "export const encryptSecret = (x) => x; export const decryptSecret = (x) => x; export const isEncrypted = () => false",
@@ -1053,6 +1057,201 @@ async function main() {
         bc.r?.status === "refused" && /not_a_listing_appointment/.test(String(bc.r?.reason)) && bx.r?.status === "refused" && /not_a_seller:buyer/.test(String(bx.r?.reason)) && evMid === evBefore && evBefore === ev0 && !(kw.tables.seller_intakes ?? []).some((s) => s.contact_id === C_KB), { bc: bc.r, bx: bx.r })
       check("[control] the same trigger on the SELLER's listing appointment records ONE listing.appointment_set (the counter sees an event)", ["started", "deduped", "error"].includes(String(sel.r?.status)) && evAfter.length === 1 && evAfter[0].entity_id === E_K, { sel: sel.r, events: evAfter.length })
     }
+  }
+
+  // ═══ R2E-08 — the two paid seller-pricing doors act only on THIS tenant's listing, for a staff seat with reach ═════════════
+  section("R2E-08 · the seller-pricing doors (price prediction, AI comp scoring) — session tenant, staff seat, the one listing reach rule, before any read or spend")
+  {
+    const TA = u("b", 81), TB = u("b", 82)
+    const U_OWN = u("a", 81), U_PEER = u("a", 82), U_VEND = u("a", 83), U_PORTAL = u("a", 84), U_BOWNER = u("a", 85), U_COMP = u("a", 86)
+    const AG_OWN = u("e", 81), AG_PEER = u("e", 82), AG_B = u("e", 83)
+    const L_A = u("7", 81), L_A2 = u("7", 82), CMA_RA = u("3", 81), CMA_RA2 = u("3", 82), CT_A = u("c", 83)
+    // R2E-15a: U_PORTAL is L_A's OWN seller (contact CT_A); U_BUYERC is a contact seat of the same tenant who is not.
+    const U_BUYERC = u("a", 87), CT_B = u("c", 85), AGR_A = u("9", 81), NS_A = u("8", 81)
+    const ago = (h: number) => new Date(NOW.getTime() - h * 3_600_000).toISOString()
+    const rw = memSupabase({
+      users: [
+        { id: U_OWN, brokerage_id: TA, user_type: "agent", platform_role: null, team_id: null, location_id: null },
+        { id: U_PEER, brokerage_id: TA, user_type: "agent", platform_role: null, team_id: null, location_id: null },
+        { id: U_VEND, brokerage_id: TA, user_type: "vendor", platform_role: null, team_id: null, location_id: null },
+        { id: U_PORTAL, brokerage_id: TA, user_type: "contact", platform_role: null, team_id: null, location_id: null },
+        { id: U_BUYERC, brokerage_id: TA, user_type: "contact", platform_role: null, team_id: null, location_id: null },
+        { id: U_COMP, brokerage_id: TA, user_type: "compliance_officer", platform_role: null, team_id: null, location_id: null },
+        { id: U_BOWNER, brokerage_id: TB, user_type: "broker_owner", platform_role: null, team_id: null, location_id: null },
+      ],
+      agents: [
+        { id: AG_OWN, user_id: U_OWN, brokerage_id: TA, team_id: null },
+        { id: AG_PEER, user_id: U_PEER, brokerage_id: TA, team_id: null },
+        { id: AG_B, user_id: U_BOWNER, brokerage_id: TB, team_id: null },
+      ],
+      listings: [
+        { id: L_A, brokerage_id: TA, agent_id: AG_OWN, seller_contact_id: CT_A, contact_id: null, address: "12 Example Oak Street", city: "Pace", state: "FL", property_type: "single_family", bedrooms: 3, bathrooms: 2, square_feet: 1850, list_price: 450000, lifecycle_stage: "pre_listing", status: "draft" },
+        { id: L_A2, brokerage_id: TA, agent_id: AG_OWN, address: "4 Sample Pine Court", city: "Milton", state: "FL", list_price: 380000, status: "draft" },
+      ],
+      cma_reports: [
+        { id: CMA_RA, brokerage_id: TA, listing_id: L_A, contact_id: CT_A, agent_id: AG_OWN, property_address: "12 Example Oak Street, Pace, FL", property_type: "single_family", bedrooms: 3, bathrooms: 2, square_feet: 1850, recommended_price: 432500, price_range_low: 410000, price_range_high: 455000, market_conditions: "balanced", quality_score: 0, status: "presented", presented_at: ago(40), created_at: ago(48) },
+        { id: CMA_RA2, brokerage_id: TA, listing_id: L_A2, contact_id: CT_A, agent_id: AG_OWN, property_address: "4 Sample Pine Court, Milton, FL", recommended_price: 371000, price_range_low: 360000, price_range_high: 385000, quality_score: 0, status: "draft", created_at: ago(48) },
+      ],
+      cma_comparables: [
+        { id: u("c", 81), cma_id: CMA_RA, address: "8 Example Lane", sale_price: 429000, list_price: 435000, bedrooms: 3, bathrooms: 2, square_feet: 1800, sale_date: "2026-10-14", ai_score: null, ai_rationale: null, risk_flags: null, coaching_insight: null },
+        { id: u("c", 82), cma_id: CMA_RA, address: "31 Example Court", sale_price: 438000, list_price: 440000, bedrooms: 3, bathrooms: 2, square_feet: 1900, sale_date: "2026-09-02", ai_score: null, ai_rationale: null, risk_flags: null, coaching_insight: null },
+        { id: u("c", 84), cma_id: CMA_RA2, address: "2 Sample Way", sale_price: 368000, bedrooms: 3, bathrooms: 2, square_feet: 1500, sale_date: "2026-08-20", ai_score: null, ai_rationale: null, risk_flags: null, coaching_insight: null },
+      ],
+      pricing_history: [{ id: u("6", 81), brokerage_id: TA, listing_id: L_A, price: 450000, price_type: "list", recorded_at: ago(72), notes: null }],
+      ai_comp_scores: [], price_predictions: [], price_trend_alerts: [], comp_risk_flags: [], lifecycle_events: [], ai_tool_usage: [],
+      teams: [], team_members: [], locations: [], user_office_grants: [], transaction_coordinators: [], transactions: [], transaction_assignments: [],
+      contacts: [
+        { id: CT_A, brokerage_id: TA, contact_user_id: U_PORTAL, email: null },
+        { id: CT_B, brokerage_id: TA, contact_user_id: U_BUYERC, email: null },
+      ],
+      portal_contact_invites: [], property_upgrades: [], seller_intakes: [],
+      // The listing's agreement — NOT yet executed (the agent's working draft) — and a net sheet saved before any signature.
+      listing_agreements: [{ id: AGR_A, brokerage_id: TA, listing_id: L_A, seller_contact_id: CT_A, agreement_type: "listing", listing_commission_rate: 2.75, buyer_commission_rate: 2.5, total_commission_rate: 5.25, commission_is_flat_fee: false, commission_flat_amount: null, seller_transaction_fee: 395, has_commission_adjustment: true, adjustment_type: "repeat_client", adjustment_value: 0.25, adjustment_value_type: "percent", adjustment_notes: "Agreed after the walkthrough.", esign_status: "sent", fully_executed_at: null, created_at: ago(30) }],
+      net_sheet_calculations: [{ id: NS_A, brokerage_id: TA, listing_id: L_A, contact_id: CT_A, agent_id: AG_OWN, sale_price: 440000, listing_commission_rate: 2.75, buyer_commission_rate: 2.5, mortgage_payoff_amount: 210000, net_proceeds: 401000, created_at: ago(20) }],
+    }, { stampCreatedAt: true, uuidIds: true })
+    const wasMem = G.__W159D.mem
+    G.__W159D.mem = rw
+    const SC = await tryLoad("app/actions/seller-cma.ts")
+    const PP = await tryLoad("lib/pricing/predictive-pricing.ts")
+    const CE = await tryLoad("lib/cma/ai-cma-engine.ts")
+    const snap = () => JSON.stringify(rw.tables)
+    const calls = () => (G.__W159D.modelCalls ?? []).length
+    const as = async (userId: string | null, f: () => Promise<any>) => { G.__W159D.sessionUser = userId ? { id: userId } : null; try { return await drive(f) } finally { G.__W159D.sessionUser = null } }
+    /** One attempt: the door's answer, the model calls it made and whether ANY row of ANY table changed. */
+    const attempt = async (userId: string | null, f: () => Promise<any>) => { const s0 = snap(), c0 = calls(); const r = await as(userId, f); return { r: r.r, threw: r.threw, calls: calls() - c0, changed: snap() !== s0 } }
+    const PRICE = /\$?\s?4[0-9]{2},?[0-9]{3}/
+    if (!fn(SC, "triggerPricePrediction") || !fn(SC, "triggerAICompScoring")) check("R2E-08 — the seller-pricing doors are loadable (app/actions/seller-cma.ts)", false)
+    else {
+      // NEGATIVE — another tenant's seat (its OWNER, the widest seat a tenant has) names tenant A's listing.
+      const xp = await attempt(U_BOWNER, () => SC.triggerPricePrediction(L_A))
+      check("R2E-08 NEGATIVE (red at head 5ef96e983) — tenant B's seat asking a price for tenant A's listing gets 'not found': 0 model calls, 0 rows written anywhere, no price returned",
+        xp.r?.success === false && /not found/i.test(String(xp.r?.error)) && xp.r?.predictedPrice === undefined && xp.calls === 0 && !xp.changed && !PRICE.test(JSON.stringify(xp.r ?? {})), { r: xp.r ?? xp.threw, calls: xp.calls, changed: xp.changed })
+      const xs = await attempt(U_BOWNER, () => SC.triggerAICompScoring(CMA_RA, L_A))
+      check("R2E-08 NEGATIVE (red at head 5ef96e983) — tenant B's seat scoring tenant A's CMA changes 0 rows (no comparable, no quality score, no score row) and calls no model",
+        xs.r?.success === false && xs.calls === 0 && !xs.changed && rw.tables.cma_comparables.every((c) => c.ai_score === null) && rw.tables.cma_reports.every((c) => c.quality_score === 0), { r: xs.r ?? xs.threw, calls: xs.calls, changed: xs.changed })
+      // NEGATIVE — same tenant, not staff.
+      const vend = await attempt(U_VEND, () => SC.triggerPricePrediction(L_A))
+      const port = await attempt(U_PORTAL, () => SC.triggerAICompScoring(CMA_RA, L_A))
+      check("R2E-08 NEGATIVE — a vendor seat and a client-portal seat of the SAME tenant are refused (0 model calls, 0 rows)",
+        vend.r?.success === false && port.r?.success === false && /staff/i.test(String(vend.r?.error)) && /staff/i.test(String(port.r?.error)) && vend.calls + port.calls === 0 && !vend.changed && !port.changed, { vend: vend.r ?? vend.threw, port: port.r ?? port.threw })
+      const comp = await attempt(U_COMP, () => SC.triggerPricePrediction(L_A))
+      check("R2E-08 NEGATIVE — the compliance officer reviews pricing but does not spend or write it (read-only seat): refused, 0 model calls, 0 rows",
+        comp.r?.success === false && /compliance officer/i.test(String(comp.r?.error)) && comp.calls === 0 && !comp.changed, comp.r ?? comp.threw)
+      // NEGATIVE — same tenant, staff, but no reach over THIS listing.
+      const peerP = await attempt(U_PEER, () => SC.triggerPricePrediction(L_A))
+      const peerS = await attempt(U_PEER, () => SC.triggerAICompScoring(CMA_RA, L_A))
+      check("R2E-08 NEGATIVE — a same-tenant agent without reach over the listing (another agent's listing) is refused by the one listing reach rule, both doors (0 model calls, 0 rows)",
+        peerP.r?.success === false && peerS.r?.success === false && /listing's agent/i.test(String(peerP.r?.error)) && peerP.calls + peerS.calls === 0 && !peerP.changed && !peerS.changed, { p: peerP.r ?? peerP.threw, s: peerS.r ?? peerS.threw })
+      // NEGATIVE — the listing's own agent, but a CMA that belongs to a DIFFERENT listing.
+      const mism = await attempt(U_OWN, () => SC.triggerAICompScoring(CMA_RA2, L_A))
+      check("R2E-08 NEGATIVE — a cmaId that belongs to a different listing is refused even for the listing's own agent (0 model calls, 0 rows)",
+        mism.r?.success === false && /not found/i.test(String(mism.r?.error)) && mism.calls === 0 && !mism.changed, mism.r ?? mism.threw)
+      const anon = await attempt(null, () => SC.triggerPricePrediction(L_A))
+      check("R2E-08 NEGATIVE — no session, no prediction (0 model calls, 0 rows)", anon.r?.success === false && anon.calls === 0 && !anon.changed, anon.r ?? anon.threw)
+      // THE LIB — a cron or any other caller that resolved a tenant itself: the tenant is pinned INSIDE the library too.
+      const libP = fn(PP, "generatePricePrediction") ? await attempt(null, () => PP.generatePricePrediction(L_A, TB, U_BOWNER)) : null
+      const libS = fn(CE, "scoreAllComps") ? await attempt(null, () => CE.scoreAllComps(CMA_RA, L_A, TB, U_BOWNER)) : null
+      check("R2E-08 NEGATIVE (red at head 5ef96e983) — the libraries pin the tenant themselves: generatePricePrediction / scoreAllComps called with tenant B on tenant A's listing and CMA find nothing (0 model calls, 0 rows)",
+        !!libP && !!libS && libP.r?.success === false && libS.r?.success === false && libP.calls + libS.calls === 0 && !libP.changed && !libS.changed, { p: libP?.r ?? libP?.threw, s: libS?.r ?? libS?.threw })
+      // POSITIVE — the listing's own agent.
+      const own = await attempt(U_OWN, () => SC.triggerPricePrediction(L_A))
+      const preds = rw.tables.price_predictions ?? []
+      const hist = (rw.tables.pricing_history ?? []).filter((h) => h.price_type === "prediction")
+      const call = (G.__W159D.modelCalls ?? []).at(-1)
+      check("R2E-08 POSITIVE — the listing's own agent gets a prediction: ONE model call (on the listing's tenant), the price returned, every row written stamped with the listing's tenant and listing",
+        own.r?.success === true && own.r?.predictedPrice === 440000 && own.calls === 1 && call?.brokerageId === TA && /432,500/.test(String(call?.prompt)) && preds.length === 1 && preds.every((p) => p.brokerage_id === TA && p.listing_id === L_A) && hist.length === 1 && hist.every((h) => h.brokerage_id === TA && h.listing_id === L_A), { r: own.r ?? own.threw, calls: own.calls, preds, hist })
+      const again = await attempt(U_OWN, () => SC.triggerPricePrediction(L_A))
+      check("R2E-08 — the spend is bounded: asking again inside PRICE_PREDICTION_FRESH_HOURS returns the stored prediction with 0 model calls and 0 rows written",
+        again.r?.success === true && again.r?.predictedPrice === 440000 && again.calls === 0 && !again.changed && (fn(PP, "generatePricePrediction") && PP.PRICE_PREDICTION_FRESH_HOURS === 24), { r: again.r ?? again.threw, calls: again.calls, changed: again.changed })
+      const ownS = await attempt(U_OWN, () => SC.triggerAICompScoring(CMA_RA, L_A))
+      const compsA = rw.tables.cma_comparables.filter((c) => c.cma_id === CMA_RA), compsA2 = rw.tables.cma_comparables.filter((c) => c.cma_id === CMA_RA2)
+      check("[control] the listing's own agent CAN score its CMA: one model call per comparable, each comparable of THIS CMA updated, its quality score set, every score and flag row stamped with the tenant — and the other listing's CMA untouched",
+        ownS.r?.success === true && ownS.r?.scored === 2 && ownS.calls === 2 && compsA.every((c) => c.ai_score === 72) && compsA2.every((c) => c.ai_score === null) && rw.tables.cma_reports.find((c) => c.id === CMA_RA)?.quality_score === 72 && rw.tables.cma_reports.find((c) => c.id === CMA_RA2)?.quality_score === 0 && (rw.tables.ai_comp_scores ?? []).length === 2 && (rw.tables.ai_comp_scores ?? []).every((s) => s.brokerage_id === TA) && (rw.tables.comp_risk_flags ?? []).every((f) => f.brokerage_id === TA), { r: ownS.r ?? ownS.threw, calls: ownS.calls })
+      const ownS2 = await attempt(U_OWN, () => SC.triggerAICompScoring(CMA_RA, L_A))
+      check("R2E-08 — comp scoring stays bounded: a comparable already scored is never sent to the model again (0 model calls on a re-run)", ownS2.r?.success === true && ownS2.calls === 0 && ownS2.r?.scored === 0, ownS2.r ?? ownS2.threw)
+      // Source: every service-client read and write in the two libraries names the tenant (stripped source — a tombstone is not a call).
+      /** Each query chain of a source text: from `.from(` through every continuation line (a line starting with "." or inside
+       *  an open bracket) — the statement, not the code after it. */
+      const chains = (text: string) => text.split(/(?=\.from\(\s*")/).slice(1).map((chunk) => {
+        const lines = chunk.split("\n"); let out = lines[0], depth = 0
+        const bump = (l: string) => { for (const ch of l) { if ("({[".includes(ch)) depth++; else if (")}]".includes(ch)) depth-- } }
+        bump(lines[0])
+        for (let k = 1; k < lines.length; k++) { if (depth <= 0 && !/^\s*\./.test(lines[k])) break; out += "\n" + lines[k]; bump(lines[k]) }
+        return out
+      })
+      const loose = (text: string, exempt: RegExp) => chains(text).filter((s) => !/brokerage_id/.test(s) && !exempt.test(s))
+      const stmts = (f: string) => chains(src(f))
+      const ppLoose = loose(src("lib/pricing/predictive-pricing.ts"), /\.insert\(/)
+      const ceLoose = loose(src("lib/cma/ai-cma-engine.ts"), /\.insert\(|"cma_comparables"/)
+      const specimen = `const { data } = await supabase\n    .from("listings")\n    .select("*")\n    .eq("id", listingId)\n    .single()\n  const next = { brokerage_id: 1 }\n  await supabase.from("cma_reports").select("id").eq("id", x).eq("brokerage_id", b)\n`
+      check("[control] the unpinned-read finder sees a bare-id read in a specimen (and not the pinned one beside it, nor the brokerage_id on the NEXT line)",
+        loose(specimen, /x^/).length === 1 && /"listings"/.test(loose(specimen, /x^/)[0] ?? ""))
+      check("R2E-08 — every read and update in lib/pricing/predictive-pricing.ts and lib/cma/ai-cma-engine.ts names the tenant (inserts STAMP it; cma_comparables, which has no tenant column, is keyed by the gated CMA)",
+        stmts("lib/pricing/predictive-pricing.ts").length >= 5 && stmts("lib/cma/ai-cma-engine.ts").length >= 6 && ppLoose.length === 0 && ceLoose.length === 0 && /\.eq\("cma_id", cma\.id\)\s*\.select\("id"\)/.test(src("lib/cma/ai-cma-engine.ts")), { ppLoose: ppLoose.map((s) => s.slice(0, 90)), ceLoose: ceLoose.map((s) => s.slice(0, 90)) })
+    }
+
+    // ═══ R2E-15a — the CMA / net-sheet / pricing READS: a staff seat with reach, or the listing's own seller (seller's view) ══════
+    section("R2E-15a · the listing's CMA, net-sheet and pricing reads — no commission terms to a vendor or a contact seat; the seller sees only what is theirs")
+    if (!fn(SC, "loadCMAPageData") || !fn(SC, "loadNetSheetPageData") || !fn(SC, "loadPricingPageData") || !fn(SC, "loadCMAReportById")) check("R2E-15a — the listing loaders are loadable (app/actions/seller-cma.ts)", false)
+    else {
+      /** The commission-term finder: a NUMBER under any agreement/net-sheet commission-term key anywhere in what came back. */
+      const TERMS = /"(listing_commission_rate|buyer_commission_rate|total_commission_rate|commission_flat_amount|seller_transaction_fee|adjustment_value)":\s*[0-9]/
+      const COACH = /"(coaching_insight|ai_rationale)":\s*"/
+      const hasTerms = (x: unknown) => TERMS.test(JSON.stringify(x ?? {}))
+      const read = async (userId: string | null, f: () => Promise<any>) => { const s0 = snap(); const r = await as(userId, f); return { r: r.r, threw: r.threw, changed: snap() !== s0 } }
+      const refused = (x: { r: any; threw: string | null }) => x.threw !== null && !hasTerms(x.r)
+      // POSITIVE CONTROL FIRST — the listing's own agent sees every term, the coaching and the saved sheet (the finders are not blind).
+      const oC = await read(U_OWN, () => SC.loadCMAPageData(L_A)), oN = await read(U_OWN, () => SC.loadNetSheetPageData(L_A)), oP = await read(U_OWN, () => SC.loadPricingPageData(L_A))
+      check("[control] R2E-15a — the listing's own agent reads the CMA tab with the agreement's terms and the model's coaching, the net sheet, and the pricing tab (the term and coaching finders SEE them)",
+        hasTerms(oC.r) && COACH.test(JSON.stringify(oC.r ?? {})) && oC.r?.agreement?.adjustment_notes === "Agreed after the walkthrough." && Object.keys(oC.r?.compScores ?? {}).length === 2 && oN.r?.latestNetSheet?.id === NS_A && hasTerms(oN.r) && oP.r?.latestPrediction?.predicted_price === 440000 && !oC.changed,
+        { c: oC.r ?? oC.threw, n: oN.r ?? oN.threw, p: oP.r ?? oP.threw })
+      const cO = await read(U_COMP, () => SC.loadCMAPageData(L_A))
+      check("[control] R2E-15a — the compliance officer REVIEWS: the CMA tab reads (the reach rule's tenant-wide review), though the pricing doors refuse it a write",
+        hasTerms(cO.r) && cO.threw === null, cO.r ? "read" : cO.threw)
+      // NEGATIVES — a vendor seat and a contact seat of the SAME tenant (red at head 5ef96e983: both were handed the terms).
+      const vC = await read(U_VEND, () => SC.loadCMAPageData(L_A)), vN = await read(U_VEND, () => SC.loadNetSheetPageData(L_A))
+      check("R2E-15a NEGATIVE (red at head 5ef96e983) — a VENDOR seat of the same tenant gets no commission term, no net sheet and no coaching from the CMA or net-sheet tab: refused",
+        refused(vC) && refused(vN) && !COACH.test(JSON.stringify(vC.r ?? {})) && /seller/i.test(String(vC.threw)), { c: vC.r ?? vC.threw, n: vN.r ?? vN.threw })
+      const bC = await read(U_BUYERC, () => SC.loadCMAPageData(L_A)), bN = await read(U_BUYERC, () => SC.loadNetSheetPageData(L_A))
+      check("R2E-15a NEGATIVE (red at head 5ef96e983) — a CONTACT seat of the same tenant who is not this listing's seller gets nothing: refused 'not found', no term",
+        refused(bC) && refused(bN) && /not found/i.test(String(bC.threw)), { c: bC.r ?? bC.threw, n: bN.r ?? bN.threw })
+      const vI = await read(U_VEND, () => SC.loadCMAReportById(CMA_RA)), vP = await read(U_VEND, () => SC.loadPricingPageData(L_A))
+      check("R2E-15a NEGATIVE (red at head 5ef96e983) — the by-id CMA loader and the pricing tab refuse the vendor seat too (the same terms behind a tenant check alone)",
+        vI.r?.success === false && vI.r?.error === "cma_not_found" && !hasTerms(vI.r) && refused(vP) && !/440000/.test(JSON.stringify(vP.r ?? {})), { i: vI.r ?? vI.threw, p: vP.r ?? vP.threw })
+      const pC = await read(U_PEER, () => SC.loadCMAPageData(L_A)), xC = await read(U_BOWNER, () => SC.loadCMAPageData(L_A)), nC = await read(null, () => SC.loadNetSheetPageData(L_A))
+      check("R2E-15a NEGATIVE — a same-tenant agent without reach over the listing, another tenant's owner and no session are all refused (the one listing reach rule; 'not found' across tenants)",
+        refused(pC) && /listing's agent/i.test(String(pC.threw)) && refused(xC) && /not found/i.test(String(xC.threw)) && refused(nC), { peer: pC.threw, other: xC.threw, anon: nC.threw })
+      // THE SELLER'S VIEW — the listing's own seller, agreement NOT executed: the presented CMA without coaching, no term, no sheet.
+      const sC = await read(U_PORTAL, () => SC.loadCMAPageData(L_A)), sN = await read(U_PORTAL, () => SC.loadNetSheetPageData(L_A)), sP = await read(U_PORTAL, () => SC.loadPricingPageData(L_A)), sI = await read(U_PORTAL, () => SC.loadCMAReportById(CMA_RA))
+      check("R2E-15a — the listing's OWN seller sees the presented CMA and its comparables WITHOUT the model's score, rationale, flags or coaching, and NO commission term while the agreement is unexecuted (the agent's draft)",
+        sC.threw === null && sC.r?.cma?.id === CMA_RA && sC.r?.comparables?.length === 2 && sC.r.comparables.every((c: Row) => c.ai_score === null && c.coaching_insight === null && c.ai_rationale === null) && Object.keys(sC.r?.compScores ?? {}).length === 0 && (sC.r?.riskFlags ?? []).length === 0 && sC.r?.agreement === null && !hasTerms(sC.r) && !COACH.test(JSON.stringify(sC.r)),
+        sC.r ?? sC.threw)
+      check("R2E-15a — the seller's net-sheet view: the presented CMA's price points, no agreement, no saved sheet (its commission was an example rate); the pricing tab (a model's price and alerts) is empty; the by-id CMA agrees",
+        sN.threw === null && sN.r?.recommendedPrice === 432500 && sN.r?.agreement === null && sN.r?.latestNetSheet === null && !hasTerms(sN.r) && sP.threw === null && sP.r?.latestPrediction === null && (sP.r?.priceHistory ?? []).length === 0 && (sP.r?.activeAlerts ?? []).length === 0 && sI.r?.success === true && sI.r?.data?.agreement === null && !hasTerms(sI.r) && !COACH.test(JSON.stringify(sI.r ?? {})),
+        { n: sN.r ?? sN.threw, p: sP.r ?? sP.threw, i: sI.r ?? sI.threw })
+      // The agreement EXECUTES — now its terms are the seller's own: kept (rates, fee, adjustment), the staff note dropped.
+      const agr = rw.tables.listing_agreements.find((a) => a.id === AGR_A)!
+      agr.fully_executed_at = ago(10); agr.esign_status = "fully_executed"
+      const eC = await read(U_PORTAL, () => SC.loadCMAPageData(L_A)), eN1 = await read(U_PORTAL, () => SC.loadNetSheetPageData(L_A))
+      rw.tables.net_sheet_calculations.push({ id: u("8", 82), brokerage_id: TA, listing_id: L_A, contact_id: CT_A, agent_id: AG_OWN, sale_price: 440000, listing_commission_rate: 2.75, buyer_commission_rate: 2.5, mortgage_payoff_amount: 210000, net_proceeds: 401100, created_at: ago(5) })
+      const eN2 = await read(U_PORTAL, () => SC.loadNetSheetPageData(L_A))
+      check("R2E-15a — once the agreement is EXECUTED the seller sees its terms (they are the seller's own) without the staff note; a sheet saved BEFORE the signature stays withheld, one saved on the signed terms is shown",
+        eC.r?.agreement?.listing_commission_rate === 2.75 && eC.r?.agreement?.adjustment_value === 0.25 && eC.r?.agreement?.adjustment_value_type === "percent" && eC.r?.agreement?.adjustment_notes === null && eN1.r?.latestNetSheet === null && eN2.r?.latestNetSheet?.id === u("8", 82),
+        { c: eC.r?.agreement ?? eC.threw, n1: eN1.r?.latestNetSheet ?? eN1.threw, n2: eN2.r?.latestNetSheet ?? eN2.threw })
+      // A CMA the agent has NOT presented is the agent's working copy: the seller does not see it (nor its comparables).
+      const cmaRow = rw.tables.cma_reports.find((c) => c.id === CMA_RA)!
+      const keep = { status: cmaRow.status, presented_at: cmaRow.presented_at }
+      cmaRow.status = "draft"; cmaRow.presented_at = null
+      const dC = await read(U_PORTAL, () => SC.loadCMAPageData(L_A)), dI = await read(U_PORTAL, () => SC.loadCMAReportById(CMA_RA)), dO = await read(U_OWN, () => SC.loadCMAPageData(L_A))
+      Object.assign(cmaRow, keep)
+      check("R2E-15a NEGATIVE — a CMA the agent has not presented is withheld from the seller (no report, no comparables, the by-id loader 'not found') while the agent still reads it",
+        dC.threw === null && dC.r?.cma === null && (dC.r?.comparables ?? []).length === 0 && dI.r?.success === false && dI.r?.error === "cma_not_found" && dO.r?.cma?.id === CMA_RA,
+        { c: dC.r ?? dC.threw, i: dI.r ?? dI.threw })
+      // The vendor stays refused after the signature — an executed agreement is the SELLER's, not every seat's.
+      const vE = await read(U_VEND, () => SC.loadNetSheetPageData(L_A))
+      check("R2E-15a NEGATIVE — after the signature the vendor seat is still refused (an executed agreement is the seller's own, not the tenant's every seat)", refused(vE), vE.r ?? vE.threw)
+    }
+    G.__W159D.mem = wasMem
   }
 
   console.log(`\n${passed} passed, ${failed} failed`)

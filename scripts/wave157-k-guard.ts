@@ -456,7 +456,10 @@ async function sectionF() {
   section("§F W157-26 — data follows outcomes: delivery (provider evidence, per channel) is the denominator; UNKNOWN before delivery")
   const ti = await load("lib/content-intel/topic-intelligence.ts")
   const P1 = u("4", 1), P2 = u("4", 2), N1 = u("4", 3), N2 = u("4", 4), BL1 = u("4", 5), BL2 = u("4", 6), R1 = u("4", 7), OTHER = u("4", 8)
-  const world = (delivered: boolean) => {
+  // 159K2 follow-up 3: `confirmed` = the email provider CONFIRMED N1's delivery (a confirmed claim on the outcome ledger, counted
+  // through lib/outcomes/reconciliation.ts countCampaignDeliveryEvidence). An accepted-only send (message id, status sent) is a
+  // hand-over, not a delivery — world(true, false) is that case.
+  const world = (delivered: boolean, confirmed: boolean = delivered) => {
     G.__K.mem = memSupabase({
       lead_scraping_markets: [], content_topic_bank: [],
       vendor_usage_tracking: [
@@ -478,6 +481,12 @@ async function sectionF() {
         { id: "s2", brokerage_id: B1, campaign_id: N2, status: "queued", provider_message_id: null },
         { id: "s3", brokerage_id: B2, campaign_id: N2, status: "sent", provider_message_id: "msg-other" },
       ],
+      // The provider's delivered event for msg-1 (confirmed when `confirmed`, still pending otherwise); another tenant's CONFIRMED
+      // claim on N2 never makes this tenant's N2 delivered.
+      outcome_reconciliations: [
+        ...(delivered ? [{ id: "oc1", brokerage_id: B1, channel: "email", entity_type: "newsletter_campaign", entity_id: N1, provider_ref: "msg-1", verdict: confirmed ? "confirmed" : "pending" }] : []),
+        { id: "oc2", brokerage_id: B2, channel: "email", entity_type: "newsletter_campaign", entity_id: N2, provider_ref: "msg-other", verdict: "confirmed" },
+      ],
       // BL1: published with a public address when `delivered`; BL2: "published" with no address — not delivered.
       blog_posts: [{ id: BL1, brokerage_id: B1, publish_status: delivered ? "published" : "draft", published_at: delivered ? daysAgo(1) : null, slug: "first-year-taxes", wordpress_post_id: null }, { id: BL2, brokerage_id: B1, publish_status: "published", published_at: daysAgo(1), slug: null, wordpress_post_id: null }],
       social_media_analytics: [], podcast_episodes: [], newsletter_video_renders: [], agent_action_ledger: [], other: [{ id: OTHER }],
@@ -489,9 +498,14 @@ async function sectionF() {
   world(true)
   const after = await ti.buildTerritoryIntelligenceBrief(G.__K.mem, B1, { now: NOW, includeCost: true })
   const bc = after.cost?.deliveredByChannel ?? {}
-  check("W157-26 delivered counts EVERY channel with provider evidence: a post with its external id, a newsletter the email provider accepted, a blog published at a public address — 3 delivered, cost per delivered asset $0.67", after.cost?.deliveredAssets === 3 && after.cost?.costPerDeliveredAsset === 0.67 && bc.social_post?.delivered === 1 && bc.newsletter_campaign?.delivered === 1 && bc.blog_post?.delivered === 1, after.cost)
+  check("W157-26 delivered counts EVERY channel with provider evidence: a post with its external id, a newsletter whose delivery the email provider CONFIRMED, a blog published at a public address — 3 delivered, cost per delivered asset $0.67", after.cost?.deliveredAssets === 3 && after.cost?.costPerDeliveredAsset === 0.67 && bc.social_post?.delivered === 1 && bc.newsletter_campaign?.delivered === 1 && bc.blog_post?.delivered === 1, after.cost)
   check("…a channel with no delivery evidence (situational reel) is LISTED as not measured — never a silent zero", JSON.stringify(after.cost?.unmeasuredChannels) === JSON.stringify([{ channel: "situational_reel", linked: 1 }]) && /not measured: situational_reel/.test(after.cost?.deliveryBasis ?? ""), after.cost?.unmeasuredChannels)
-  check("NEGATIVE: another tenant's accepted send never makes this tenant's campaign delivered", bc.newsletter_campaign?.linked === 2 && bc.newsletter_campaign?.delivered === 1)
+  check("NEGATIVE: another tenant's accepted send AND its confirmed delivery claim never make this tenant's campaign delivered", bc.newsletter_campaign?.linked === 2 && bc.newsletter_campaign?.delivered === 1)
+  // 159K2 follow-up 3 — the hand-over is not a delivery: N1 accepted by the provider (message id, status sent), its claim still pending.
+  world(true, false)
+  const handedOnly = await ti.buildTerritoryIntelligenceBrief(G.__K.mem, B1, { now: NOW, includeCost: true })
+  const hc = handedOnly.cost?.deliveredByChannel ?? {}
+  check("NEGATIVE (159K2 FU3): a newsletter the email provider only ACCEPTED (message id, status sent, no confirmation) is NOT delivered — it reads \"sent, delivery not yet confirmed\" and the delivered denominator stays 2", hc.newsletter_campaign?.delivered === 0 && hc.newsletter_campaign?.sentNotConfirmed === 1 && handedOnly.cost?.deliveredAssets === 2 && /sent, delivery not yet confirmed/.test(handedOnly.cost?.deliveryBasis ?? ""), handedOnly.cost)
   check("attribution per source counts CHARGED calls only (a $0 booking and another tenant's spend are not charged calls of this tenant)", JSON.stringify(after.cost?.bySource) === JSON.stringify([{ vendor: "exa", chargedCalls: 2, spendUsd: 2 }]), after.cost?.bySource)
 }
 

@@ -329,8 +329,13 @@ function sourceLayer() {
     /CONTACT_CREATED[\s\S]{0,400}?CONTACT_CAPTURED[\s\S]{0,800}?queueContactEnrichment/.test(reactor))
   check("criterion 2 — the reactor re-checks when a deal ENDS",
     /DEAL_END_EVENTS[\s\S]{0,900}?queueContactLifeChangeRecheck/.test(reactor))
+  // WAVE 159 (lane 159T, R-06 round 3) — RE-POINTED to the rule, not loosened: the enqueue now rides the action-ledger receipt
+  // (withActionLedger, law 5), so the call and its catch are further apart than the 400-character window that pinned the old
+  // layout. The rule held now: the create branch OPENS a try before the enqueue (within 300 chars) and that try's catch closes
+  // the branch before the next reaction (DEAL_END_EVENTS) — the call cannot escape the guard.
+  const createHook = (reactor.match(/CONTACT_CREATED \|\| params\.event === KernelEvent\.CONTACT_CAPTURED[\s\S]*?DEAL_END_EVENTS/) ?? [""])[0]
   check("the create hook cannot fail contact creation (guarded)",
-    /queueContactEnrichment\([\s\S]{0,400}?\}\s*catch/.test(reactor))
+    /try \{[\s\S]{0,300}?queueContactEnrichment\(/.test(createHook) && /queueContactEnrichment\([\s\S]*\}\s*catch \(err\) \{[\s\S]{0,200}?console\.error/.test(createHook))
 
   // EVERY DIRECTLY-HOOKED DOOR, BY NAME.
   //

@@ -100,7 +100,15 @@ import { listAvailableQrCodes, type QrLinkInfo } from "@/lib/marketing/qr-asset-
 // and they are what keeps the option lists below from drifting out of the live CHECK vocabularies
 // — an option whose value is not in the union is a build error, not a runtime refused insert.
 import type { QrPurpose, QrDestinationType } from "@/lib/marketing/tracked-qr"
-import { CHANNEL_LABEL, plainLabel, STATUS_LABEL } from "@/app/components/layout/plain-label"
+import { CHANNEL_LABEL, plainLabel, STATUS_LABEL, CAMPAIGN_TYPE_LABEL } from "@/app/components/layout/plain-label"
+import { CHECK_VOCABULARIES } from "@/scripts/check-vocabularies"
+
+// 159K2 follow-up 3: the "New Campaign" types come from the live CHECK — the same array the campaign door enforces
+// (lib/kernel/marketing.ts MARKETING_CAMPAIGN_TYPES) — so the picker cannot offer a type the door refuses. It used to offer
+// listing / brand / event / seasonal, none of which the database accepts. A stored type reads through CAMPAIGN_TYPE_LABEL
+// (a legacy value as its own words), shown read-only, never offered.
+const CAMPAIGN_TYPE_OPTIONS = (CHECK_VOCABULARIES.marketing_campaigns?.campaign_type ?? []).map((value) => ({ value, label: plainLabel(CAMPAIGN_TYPE_LABEL, value) }))
+const campaignTypeWord = (value: string | null | undefined): string => plainLabel(CAMPAIGN_TYPE_LABEL, value, "No type recorded")
 
 /** qr_codes.purpose CHECK — the full live set. */
 const QR_PURPOSE_OPTIONS: Array<{ value: QrPurpose; label: string }> = [
@@ -546,7 +554,7 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
   // Form states
   const [newCampaign, setNewCampaign] = useState({
     campaignName: "",
-    campaignType: "brand" as const,
+    campaignType: "", // chosen from the live types below; an empty choice is refused in words by the door
     budgetTotal: 0,
     scheduledStartAt: "",
     scheduledEndAt: "",
@@ -1200,7 +1208,7 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
         setIsCreateCampaignOpen(false)
         setNewCampaign({
           campaignName: "",
-          campaignType: "brand",
+          campaignType: "",
           budgetTotal: 0,
           scheduledStartAt: "",
           scheduledEndAt: "",
@@ -1796,16 +1804,15 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                         <Label>Campaign Type</Label>
                         <Select
                           value={newCampaign.campaignType}
-                          onValueChange={(v) => setNewCampaign({ ...newCampaign, campaignType: v as any })}
+                          onValueChange={(v) => setNewCampaign({ ...newCampaign, campaignType: v })}
                         >
                           <SelectTrigger>
-                            <SelectValue />
+                            <SelectValue placeholder="Choose a campaign type" />
                           </SelectTrigger>
                           <SelectContent>
-                            <SelectItem value="listing">Listing</SelectItem>
-                            <SelectItem value="brand">Brand</SelectItem>
-                            <SelectItem value="event">Event</SelectItem>
-                            <SelectItem value="seasonal">Seasonal</SelectItem>
+                            {CAMPAIGN_TYPE_OPTIONS.map((t) => (
+                              <SelectItem key={t.value} value={t.value}>{t.label}</SelectItem>
+                            ))}
                           </SelectContent>
                         </Select>
                       </div>
@@ -1836,7 +1843,7 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                           </Select>
                         </div>
                       </div>
-                      <Button onClick={handleCreateCampaign} className="w-full bg-violet-600 hover:bg-violet-700">
+                      <Button onClick={handleCreateCampaign} disabled={!newCampaign.campaignType} className="w-full bg-violet-600 hover:bg-violet-700">
                         Create Campaign
                       </Button>
                     </div>
@@ -2187,7 +2194,7 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                             {getStatusIcon(campaign.status)}
                             <span className="ml-1">{studioWord(campaign.status)}</span>
                           </Badge>
-                          <Badge variant="outline">{campaign.campaign_type}</Badge>
+                          <Badge variant="outline">{campaignTypeWord(campaign.campaign_type)}</Badge>
                         </div>
                         <h4 className="font-semibold mb-1">{campaign.campaign_name}</h4>
                         {campaign.listing && (
@@ -2245,8 +2252,8 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                           {getStatusIcon(campaign.status)}
                           <span className="ml-1">{studioWord(campaign.status)}</span>
                         </Badge>
-                        <Badge variant="outline" className="capitalize">
-                          {campaign.campaign_type}
+                        <Badge variant="outline">
+                          {campaignTypeWord(campaign.campaign_type)}
                         </Badge>
                       </div>
                       <h3 className="font-semibold text-lg mb-1">{campaign.campaign_name}</h3>
@@ -4768,7 +4775,7 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                     <Badge className={getStatusColor(campaignDetail.status)}>
                       <span>{studioWord(campaignDetail.status == null ? null : String(campaignDetail.status))}</span>
                     </Badge>
-                    <Badge variant="outline" className="capitalize">{campaignDetail.campaign_type}</Badge>
+                    <Badge variant="outline">{campaignTypeWord(campaignDetail.campaign_type == null ? null : String(campaignDetail.campaign_type))}</Badge>
                     {Number(campaignDetail.budget_total) > 0 && (
                       <Badge variant="outline">
                         ${campaignDetail.budget_spent ?? 0} / ${campaignDetail.budget_total} spent

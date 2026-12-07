@@ -12,56 +12,116 @@ export interface PricePredictionResult {
   trendPercentage?: number
   daysToSellEstimate?: number
   marketFactors?: Record<string, string>
+  /** true when a stored prediction was still fresh and returned without a model call (PRICE_PREDICTION_FRESH_HOURS). */
+  reused?: boolean
   error?: string
 }
+
+/**
+ * THE SPEND BOUND (wave 159, lane 159D — review finding R2E-08). A prediction is a paid model call; the door that asks for one
+ * is a button, so it was repeatable without limit. A stored prediction for THIS listing in THIS tenant younger than this many
+ * hours is returned as it is — no model call, no write — unless the listing's latest CMA (the prediction's main input) was
+ * created after it. 24 hours: a list-price prediction is a market read, and the market does not move inside a day; a new CMA
+ * is a real new input and is itself an expensive, rate-limited act, so the bound cannot be walked around by clicking.
+ */
+export const PRICE_PREDICTION_FRESH_HOURS = 24
 
 /**
  * Generate AI price prediction for a listing.
  * Writes to price_predictions, records pricing_history, checks trend thresholds,
  * and fires PRICE_ALERT_TRIGGERED if warranted.
+ *
+ * TENANT-PINNED (wave 159, lane 159D — review finding R2E-08). The listing was read by its id alone on the service client, so
+ * any caller that named another brokerage's listing id (listing ids are public — app/listings/[listingId]) had that brokerage's
+ * private CMA, history and comp scores fed to the model, was RETURNED the price, and wrote rows stamped with its own tenant on
+ * the foreign listing. Now every read and write carries `.eq("brokerage_id", brokerageId)`: a listing that is not this tenant's
+ * is "Listing not found" with no model call and no write. A read the database refuses stops the prediction (fail closed —
+ * a model call on part of the context would be a confident wrong price). The caller's door decides WHO may ask
+ * (app/actions/seller-cma.ts triggerPricePrediction: the session tenant, a staff seat, the one listing reach rule).
  */
 export async function generatePricePrediction(
   listingId: string,
   brokerageId: string,
-  actorUserId: string
+  actorUserId: string,
+  opts: { now?: Date } = {},
 ): Promise<PricePredictionResult> {
+  if (!listingId || !brokerageId) return { success: false, error: "Listing not found" }
   const supabase = createServiceClient()
 
-  // Load listing
+  // Load listing — inside THIS tenant only.
   const { data: listing, error: listingError } = await supabase
     .from("listings")
     .select("*")
     .eq("id", listingId)
-    .single()
+    .eq("brokerage_id", brokerageId)
+    .maybeSingle()
 
-  if (listingError || !listing) {
+  if (listingError) {
+    return { success: false, error: "The listing could not be read — no prediction was made." }
+  }
+  if (!listing) {
     return { success: false, error: "Listing not found" }
   }
 
-  // Load most recent CMA for price context
-  const { data: cma } = await supabase
-    .from("cma_reports")
-    .select("recommended_price, price_range_low, price_range_high, market_conditions, quality_score, created_at")
-    .eq("listing_id", listingId)
-    .order("created_at", { ascending: false })
-    .limit(1)
-    .maybeSingle()
+  // The context — most recent CMA, pricing history, recent comp scores — and the last stored prediction, all inside THIS tenant.
+  const [cmaRes, historyRes, scoresRes, lastRes] = await Promise.all([
+    supabase
+      .from("cma_reports")
+      .select("recommended_price, price_range_low, price_range_high, market_conditions, quality_score, created_at")
+      .eq("listing_id", listingId)
+      .eq("brokerage_id", brokerageId)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+    supabase
+      .from("pricing_history")
+      .select("price, price_type, recorded_at")
+      .eq("listing_id", listingId)
+      .eq("brokerage_id", brokerageId)
+      .order("recorded_at", { ascending: false })
+      .limit(10),
+    supabase
+      .from("ai_comp_scores")
+      .select("score, confidence_level, created_at")
+      .eq("listing_id", listingId)
+      .eq("brokerage_id", brokerageId)
+      .order("created_at", { ascending: false })
+      .limit(20),
+    supabase
+      .from("price_predictions")
+      .select("id, predicted_price, confidence_score, trend_direction, trend_percentage, days_to_sell_estimate, market_factors, created_at")
+      .eq("listing_id", listingId)
+      .eq("brokerage_id", brokerageId)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+  ])
+  if (cmaRes.error || historyRes.error || scoresRes.error || lastRes.error) {
+    return { success: false, error: "The listing's pricing context could not be read — no prediction was made." }
+  }
+  const cma = cmaRes.data as { recommended_price: number | null; price_range_low: number | null; price_range_high: number | null; market_conditions: string | null; quality_score: number | null; created_at: string | null } | null
+  const priceHistory = (historyRes.data ?? []) as Array<{ price: number; price_type: string | null; recorded_at: string }>
+  const compScores = (scoresRes.data ?? []) as Array<{ score: number; confidence_level: string | null; created_at: string | null }>
 
-  // Load pricing history for trend context
-  const { data: priceHistory } = await supabase
-    .from("pricing_history")
-    .select("price, price_type, recorded_at")
-    .eq("listing_id", listingId)
-    .order("recorded_at", { ascending: false })
-    .limit(10)
-
-  // Load recent ai_comp_scores average for market quality signal
-  const { data: compScores } = await supabase
-    .from("ai_comp_scores")
-    .select("score, confidence_level, created_at")
-    .eq("listing_id", listingId)
-    .order("created_at", { ascending: false })
-    .limit(20)
+  // THE SPEND BOUND — a fresh stored prediction is the answer (see PRICE_PREDICTION_FRESH_HOURS).
+  const last = lastRes.data as { id: string; predicted_price: number; confidence_score: number | null; trend_direction: string | null; trend_percentage: number | null; days_to_sell_estimate: number | null; market_factors: Record<string, string> | null; created_at: string | null } | null
+  const nowMs = (opts.now ?? new Date()).getTime()
+  const lastAt = last?.created_at ? Date.parse(last.created_at) : NaN
+  const cmaAt = cma?.created_at ? Date.parse(cma.created_at) : NaN
+  if (last && Number.isFinite(lastAt) && nowMs - lastAt < PRICE_PREDICTION_FRESH_HOURS * 3_600_000 && !(Number.isFinite(cmaAt) && cmaAt > lastAt)) {
+    const dir = last.trend_direction === "up" || last.trend_direction === "down" ? last.trend_direction : "stable"
+    return {
+      success: true,
+      reused: true,
+      predictionId: last.id,
+      predictedPrice: Number(last.predicted_price),
+      confidenceScore: last.confidence_score ?? undefined,
+      trendDirection: dir,
+      trendPercentage: last.trend_percentage ?? undefined,
+      daysToSellEstimate: last.days_to_sell_estimate ?? undefined,
+      marketFactors: last.market_factors ?? {},
+    }
+  }
 
   const avgCompScore =
     compScores && compScores.length > 0

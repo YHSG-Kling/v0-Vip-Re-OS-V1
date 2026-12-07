@@ -46,6 +46,7 @@
  */
 
 import "server-only"
+import { createHash, randomUUID } from "node:crypto"
 import { createServiceClient } from "@/lib/supabase/service"
 import { logVendorUsage } from "@/lib/vendor-governance/usage-logger"
 import {
@@ -285,6 +286,99 @@ export async function resolveOpenSimliSession(
       contactId: (row.contact_id as string | null) ?? null,
     },
   }
+}
+
+/**
+ * THE SPOKEN-TURN RECORD (wave 159, lane 159F4 — R2C-04). /api/internal/voice-tts speaks in an agent's CLONED voice for anyone
+ * holding a live Simli session id, and it used to speak whatever `text` the caller sent. The anonymous embed door hands that id
+ * to any visitor, so a script could make a real agent's cloned voice say anything, billed to the tenant. Now the voice leg may
+ * speak ONLY the reply the brain produced for this session's current turn:
+ *   · issueSimliSpeechTurn — called by app/api/live-agent/simli-turn where the reply is produced. It writes a server-held
+ *     record on the session row (`live_agent_sessions.metadata`, which nothing else writes): a fresh turn id, the sha256 of
+ *     the reply text, when it was issued, and spoken_at null. Only the latest turn is speakable.
+ *   · claimSimliSpeechTurn — called by voice-tts BEFORE any voice resolution or provider call. The turn id must be the
+ *     session's current one, the text's sha256 must match the reply's, the turn must be fresh, and the claim is a counted
+ *     compare-and-set (spoken_at null → now): exactly one row, or the call is refused. One synthesis per turn; a replay,
+ *     a foreign text or a stale turn reaches no provider.
+ * Fail closed: an unreadable row or an update that matched nothing refuses.
+ */
+export const SIMLI_SPEECH_TURN_TTL_MS = 2 * 60 * 1000
+
+function sha256Hex(text: string): string {
+  return createHash("sha256").update(text, "utf8").digest("hex")
+}
+
+export async function issueSimliSpeechTurn(
+  svc: Svc,
+  liveSessionId: string,
+  replyText: string,
+  nowMs: number = Date.now(),
+): Promise<{ ok: true; turnId: string } | { ok: false; error: string }> {
+  const { data: row, error: readErr } = await svc
+    .from("live_agent_sessions")
+    .select("id, metadata, status")
+    .eq("id", liveSessionId)
+    .maybeSingle()
+  if (readErr || !row) return { ok: false, error: "session could not be read" }
+  if ((row as { status?: string }).status !== "active") return { ok: false, error: "session is not active" }
+  const turnId: string = randomUUID()
+  const prior = ((row as { metadata?: unknown }).metadata ?? {}) as Record<string, unknown>
+  const metadata: Record<string, unknown> = {
+    ...(prior && typeof prior === "object" && !Array.isArray(prior) ? prior : {}),
+    speech_turn_id: turnId,
+    speech_turn_sha256: sha256Hex(replyText.trim()),
+    speech_turn_issued_at: new Date(nowMs).toISOString(),
+    speech_turn_spoken_at: null,
+  }
+  const { data: written, error: writeErr } = await svc
+    .from("live_agent_sessions")
+    .update({ metadata })
+    .eq("id", liveSessionId)
+    .eq("status", "active")
+    .select("id")
+  if (writeErr) return { ok: false, error: writeErr.message }
+  if (!Array.isArray(written) || written.length !== 1) return { ok: false, error: "session turn record was not written" }
+  return { ok: true, turnId }
+}
+
+export type ClaimSimliSpeechTurnResult = { ok: true } | { ok: false; status: 403 | 409 | 503; error: string }
+
+export async function claimSimliSpeechTurn(
+  svc: Svc,
+  liveSessionId: string,
+  turnId: string | null | undefined,
+  text: string,
+  nowMs: number = Date.now(),
+): Promise<ClaimSimliSpeechTurnResult> {
+  const notOurs = { ok: false as const, status: 403 as const, error: "Only the assistant's own reply in this conversation can be spoken. Nothing was spoken." }
+  if (!turnId) return notOurs
+  const { data: row, error: readErr } = await svc
+    .from("live_agent_sessions")
+    .select("id, metadata, status")
+    .eq("id", liveSessionId)
+    .maybeSingle()
+  if (readErr || !row) return { ok: false, status: 503, error: "The conversation could not be read, so nothing was spoken." }
+  const meta = ((row as { metadata?: unknown }).metadata ?? {}) as Record<string, unknown>
+  if (meta.speech_turn_id !== turnId) return notOurs
+  if (meta.speech_turn_sha256 !== sha256Hex(text.trim())) return notOurs
+  if (meta.speech_turn_spoken_at) return { ok: false, status: 409, error: "This reply has already been spoken once. Nothing was spoken again." }
+  const issuedMs = new Date(String(meta.speech_turn_issued_at ?? "")).getTime()
+  if (!Number.isFinite(issuedMs) || nowMs - issuedMs > SIMLI_SPEECH_TURN_TTL_MS) {
+    return { ok: false, status: 409, error: "This reply is too old to be spoken. Ask again and the new answer will be spoken." }
+  }
+  const { data: claimed, error: claimErr } = await svc
+    .from("live_agent_sessions")
+    .update({ metadata: { ...meta, speech_turn_spoken_at: new Date(nowMs).toISOString() } })
+    .eq("id", liveSessionId)
+    .eq("status", "active")
+    .filter("metadata->>speech_turn_id", "eq", turnId)
+    .filter("metadata->>speech_turn_spoken_at", "is", null)
+    .select("id")
+  if (claimErr) return { ok: false, status: 503, error: "The conversation could not be updated, so nothing was spoken." }
+  if (!Array.isArray(claimed) || claimed.length !== 1) {
+    return { ok: false, status: 409, error: "This reply has already been spoken once. Nothing was spoken again." }
+  }
+  return { ok: true }
 }
 
 export async function sweepStaleLiveAgentSessions(
