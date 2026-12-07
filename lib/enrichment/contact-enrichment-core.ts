@@ -68,6 +68,7 @@ import { isContactInLiveDeal, contactsInLiveDeals } from "./deal-suppression"
 import { hasUsableIdentifier, contactPointsToBuy, readEnrichmentPurchaseHistory, enrichmentRepurchaseRefusal } from "./identifier-guard"
 // Wave 142 (lane 142D): the inline drain dispatch — pure, the drain itself is imported lazily inside it.
 import { dispatchInlineEnrichmentDrain, type InlineEnrichmentDrain, type InlineDrainDispatch } from "./inline-drain"
+import { collectError } from "@/lib/errors/collect-error"
 
 export { hasUsableIdentifier, contactPointsToBuy }
 
@@ -976,19 +977,19 @@ export async function enrichContactRecord(params: {
       const note = spend.charged > 0
         ? `Charged $${spend.charged.toFixed(2)} then failed — counted as SPENT, not re-bought automatically.`
         : `Charge reserved ($${ESTIMATED_ENRICHMENT_COST_USD.toFixed(2)}) and not settled — counted as SPENT until an operator proves otherwise.`
-      try {
-        const { error: aeErr } = await supabase.from("automation_errors").insert({
-          brokerage_id: brokerageId,
-          workflow_name: "contact_enrichment",
-          error_message: `${note} ${String(error).slice(0, 300)}`,
-          context_json: JSON.stringify({ entityType: "contact", entityId: contactId, reason: spend.charged > 0 ? "charged_then_threw" : "unsettled_charge_reservation", charged_usd: spend.charged, reserved_usd: ESTIMATED_ENRICHMENT_COST_USD, action: DIRECT_ENRICH_ACTION }),
-          status: "open",
-          severity: "high",
-        })
-        if (aeErr) console.error(`[enrichment] SPENT exception for ${contactId} refused: ${aeErr.message}`)
-      } catch (e) {
-        console.error(`[enrichment] SPENT exception for ${contactId} threw`, e)
-      }
+      // Wave 159 (159X1): through the ONE automation_errors writer (lib/errors/collect-error.ts collectError), never a
+      // hand-rolled insert — it writes the same row (status 'open', the brokerage, the context) plus the stack trace and
+      // the resolution-log entry the error console reads. It never throws; a null id is its refusal, logged here.
+      const errorId: string | null = await collectError({
+        client: supabase,
+        workflowName: "contact_enrichment",
+        errorMessage: `${note} ${String(error).slice(0, 300)}`,
+        stack: error instanceof Error ? error.stack : undefined,
+        severity: "high",
+        brokerageId: brokerageId ?? undefined,
+        context: { entityType: "contact", entityId: contactId, reason: spend.charged > 0 ? "charged_then_threw" : "unsettled_charge_reservation", charged_usd: spend.charged, reserved_usd: ESTIMATED_ENRICHMENT_COST_USD, action: DIRECT_ENRICH_ACTION },
+      })
+      if (!errorId) console.error(`[enrichment] SPENT exception for ${contactId} was not recorded — the error collector refused it`)
     }
     return { success: false, enriched: false, error: String(error) }
   }

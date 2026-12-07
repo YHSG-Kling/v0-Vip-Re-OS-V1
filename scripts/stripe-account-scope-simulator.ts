@@ -184,6 +184,22 @@ function codeNoStrings(rel: string): string {
 }
 
 /**
+ * Every `const ctx = await <session resolver>()` in stripped source, and which of
+ * them are NOT immediately followed by `if (!ctx.ok || !ctx.brokerageId)`. The
+ * pairing is per call site, so a surplus refusal elsewhere cannot hide a missing one.
+ */
+function unrefusedSessionResolves(src: string): { resolves: number; unrefused: number[] } {
+  const re = /const ctx = await (?:resolveWriteContextForTenant|resolveWriteContext|resolveActingContext)\(\)\s*;?\s*/g
+  const unrefused: number[] = []
+  let resolves = 0
+  for (let m = re.exec(src); m; m = re.exec(src)) {
+    resolves++
+    if (!src.startsWith("if (!ctx.ok || !ctx.brokerageId)", m.index + m[0].length)) unrefused.push(m.index)
+  }
+  return { resolves, unrefused }
+}
+
+/**
  * Slice a function body out of stripped source, walking the PARAMETER LIST to its
  * closing paren before hunting for the opening brace. A parameter TYPE may contain
  * braces (`on: StripeCallScope` resolves to `{ side: "platform" } | …`, and inline
@@ -704,11 +720,19 @@ console.log("\n═══ C9 · the two repointed sites resolve the TENANT from t
   // Every session resolve in this money file must be followed by the refusal, so
   // assert the PAIRING rather than the presence: as many fail-closed refusals as
   // resolver calls. Removing one from any entry point now breaks the equality.
-  const tenantResolves = (pay.match(/await resolveWriteContextForTenant\(\)/g) ?? []).length
-  const failClosed     = (pay.match(/if \(!ctx\.ok \|\| !ctx\.brokerageId\)/g) ?? []).length
+  //
+  // RE-POINTED (wave 159, lane 159X1) FROM A COUNT EQUALITY TO THE PAIRING ITSELF.
+  // The equality counted only resolveWriteContextForTenant() calls against every
+  // refusal in the file, so when bce4a859d gave getVendorEarningsSummary a
+  // resolveActingContext() read path WITH its own refusal (a correct, stricter
+  // file), the count went 7 refusals for 6 resolves and the check accused it.
+  // Worse, the equality could be satisfied by an extra refusal hiding a missing
+  // one. The rule is per call site: EVERY session resolve (any of the three
+  // sanctioned resolvers) is IMMEDIATELY followed by the fail-closed refusal.
+  const r = unrefusedSessionResolves(pay)
   check("…and EVERY session resolve in this money file refuses when the session names no tenant",
-    tenantResolves > 0 && failClosed === tenantResolves,
-    `${failClosed} refusal(s) for ${tenantResolves} resolve(s)`)
+    r.resolves > 0 && r.unrefused.length === 0,
+    `${r.resolves} resolve(s), ${r.unrefused.length} not followed by the refusal${r.unrefused.length ? ` (at char ${r.unrefused.join(", ")})` : ""}`)
   check("the portal's brokerage is the SESSION-VERIFIED contact's, not the invoice's own claim",
     /const sessionBrokerageId = gate\.contact\.brokerage_id/.test(pay))
   check("…and the invoice's brokerage is CHECKED against it rather than trusted (an invoice id must not select a bank account)",
@@ -914,6 +938,30 @@ if (RUN_NEGATIVE) {
     `  const checkout = await createCheckoutSession(`,
     `  const checkout = await stripe.checkout.sessions.create({} as never) ?? await createCheckoutSession(`,
     () => seesResidualIn(F.vendorPayments, "checkout.sessions.create"),
+  )
+
+  // THE PAIRING (159X1): drop the refusal from the earnings READ path. The retired
+  // count equality went GREEN on exactly this defect (6 refusals for 6 write-resolver
+  // calls); the per-site pairing must go red.
+  mutate(
+    "C9 PAIRING — getVendorEarningsSummary's resolveActingContext() loses its refusal",
+    F.vendorPayments,
+    `    const ctx = await resolveActingContext()
+    if (!ctx.ok || !ctx.brokerageId) return nothing("Sign in to see this vendor's earnings.")`,
+    `    const ctx = await resolveActingContext()`,
+    () => unrefusedSessionResolves(code(F.vendorPayments)).unrefused.length > 0,
+  )
+  // …and a SURPLUS refusal elsewhere cannot hide a missing one at a write door.
+  mutate(
+    "C9 PAIRING — a write door's refusal is moved below an unrelated statement",
+    F.vendorPayments,
+    `  const ctx = await resolveWriteContextForTenant()
+  if (!ctx.ok || !ctx.brokerageId) return { success: false, error: "Unauthorized" }`,
+    `  const ctx = await resolveWriteContextForTenant()
+  void ctx
+  if (!ctx.ok || !ctx.brokerageId) return { success: false, error: "Unauthorized" }
+  if (!ctx.ok || !ctx.brokerageId) return { success: false, error: "Unauthorized" }`,
+    () => unrefusedSessionResolves(code(F.vendorPayments)).unrefused.length > 0,
   )
 
   // AND THE SCOPE ITSELF: repointing the call is only half the ruling — handing the

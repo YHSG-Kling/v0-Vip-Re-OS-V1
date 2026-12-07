@@ -33,7 +33,7 @@
  */
 import { readFileSync, readdirSync, statSync } from "node:fs"
 import { join, relative } from "node:path"
-import { stripComments } from "./strip-comments"
+import { stripComments, blankStrings } from "./strip-comments"
 import { normalizeProviderOrder, validateFaceProviderOrder, FACE_RENDER_PROVIDERS } from "../lib/live-agent/face-render"
 import { resolveProviderCore } from "../lib/kernel/providers"
 
@@ -108,11 +108,55 @@ async function main() {
 
   console.log("\n── §3 the live session doors ──")
   const DOORS = ["app/api/did/agents/session/route.ts", "app/api/embed/session/route.ts"]
+  // RE-POINTED (wave 159, lane 159X1). The old check pinned the TOKEN
+  // `simliFaceRenderAdapter.startSession(` and its position after the first
+  // `if (!ensured.ok)`. Commit 0ee4d43d0 (159M) moved the Simli leg into the one
+  // fail-over door `openSimliFailover` (lib/live-agent/face-render.ts), reached from a
+  // `trySimli` closure, and ALSO ran it when issueClientKey fails — so the token left
+  // the door and the check read simli:-1 on a door that still obeys the rule.
+  // The RULE, held per call site: every way a door reaches Simli (a direct
+  // startSession, an openSimliFailover call, or a call to a closure wrapping one)
+  // lies INSIDE a D-ID failure block — `if (!ensured.ok) { … }` or
+  // `if (!keyResult.ok) { … }` — and D-ID's init comes first.
+  const braceEnd = (masked: string, open: number): number => {
+    let depth = 0
+    for (let i = open; i < masked.length; i++) {
+      if (masked[i] === "{") depth++
+      else if (masked[i] === "}" && --depth === 0) return i
+    }
+    return -1
+  }
+  const blockRanges = (src: string, masked: string, cond: string): Array<[number, number]> => {
+    const out: Array<[number, number]> = []
+    for (let at = src.indexOf(cond); at >= 0; at = src.indexOf(cond, at + 1)) {
+      const open = masked.indexOf("{", at + cond.length)
+      const close = open < 0 ? -1 : braceEnd(masked, open)
+      if (close > open) out.push([open, close])
+    }
+    return out
+  }
   const doorOrder = (src: string) => {
+    const masked = blankStrings(src)
     const did = src.indexOf("ensureDIDAgent(")
-    const failBranch = src.indexOf("if (!ensured.ok)")
-    const simli = src.indexOf("simliFaceRenderAdapter.startSession(")
-    return { ok: did > 0 && failBranch > did && simli > failBranch, did, failBranch, simli }
+    const failBlocks = [...blockRanges(src, masked, "if (!ensured.ok)"), ...blockRanges(src, masked, "if (!keyResult.ok)")]
+    const reach: number[] = []
+    const closures = new Set<string>()
+    const direct = /simliFaceRenderAdapter\.startSession\(|openSimliFailover\(/g
+    for (let m = direct.exec(src); m; m = direct.exec(src)) {
+      const at = m.index
+      const decl = [...src.slice(0, at).matchAll(/const (\w+)\s*=\s*async\b[^{;]*=>\s*\{/g)].pop()
+      const open = decl ? (decl.index ?? 0) + decl[0].length - 1 : -1
+      const close = open >= 0 ? braceEnd(masked, open) : -1
+      if (decl && close > at) closures.add(decl[1])
+      else reach.push(at)
+    }
+    for (const name of closures) {
+      const call = new RegExp(`\\b${name}\\(`, "g")
+      for (let m = call.exec(src); m; m = call.exec(src)) reach.push(m.index)
+    }
+    const outside = reach.filter((i) => !failBlocks.some(([o, c]) => i > o && i < c))
+    const first = reach.length ? Math.min(...reach) : -1
+    return { ok: did > 0 && reach.length > 0 && outside.length === 0 && first > did, did, failBlocks: failBlocks.length, simliReach: reach.length, outside, closures: [...closures] }
   }
   for (const d of DOORS) {
     const o = doorOrder(code(d))
@@ -120,6 +164,32 @@ async function main() {
   }
   check("[positive control] a door that tried Simli first is caught",
     !doorOrder(`const s = await simliFaceRenderAdapter.startSession(p)\nconst ensured = await ensureDIDAgent(p)\nif (!ensured.ok) {}`).ok)
+  check("[positive control] a door whose fail-over closure is ALSO called on the D-ID success path is caught",
+    !doorOrder(`const trySimli = async (o) => { return openSimliFailover(simliFaceRenderAdapter, o) }\nconst ensured = await ensureDIDAgent(p)\nif (!ensured.ok) { const s = await trySimli(o); if (s) return s }\nconst again = await trySimli(o)`).ok)
+  check("[negative control] a door reaching Simli only from the agent and client-key failure branches passes",
+    doorOrder(`const trySimli = async (o) => { return openSimliFailover(simliFaceRenderAdapter, o) }\nconst ensured = await ensureDIDAgent(p)\nif (!ensured.ok) { const s = await trySimli(o); if (s) return s }\nconst keyResult = await issueClientKey(k)\nif (!keyResult.ok) { const s = await trySimli(o); if (s) return s }`).ok)
+  {
+    // …and the fail-over door itself honours the tenant's order BEFORE it starts a session.
+    const fr = code("lib/live-agent/face-render.ts")
+    const at = fr.indexOf("export async function openSimliFailover(")
+    const body = at >= 0 ? fr.slice(at, fr.indexOf("\n}\n", at)) : ""
+    const gate = body.indexOf(`providerOrder.includes("simli")`)
+    const start = body.indexOf("adapter.startSession(")
+    check("openSimliFailover consults the tenant's provider order before it starts a Simli session", gate > 0 && start > gate, JSON.stringify({ gate, start }))
+    // The order it consults must be the tenant's REAL setting: a refused settings read
+    // that fell back to the default (every backup on) would make the off-toggle inert
+    // exactly when the read fails. The one settings read must read its error and
+    // withhold backups (159X1).
+    const failsClosed = (src: string): boolean => {
+      const a = src.indexOf("export async function resolveFaceRenderProvider(")
+      const b = a >= 0 ? src.slice(a, src.indexOf("\n}\n", a)) : ""
+      const err = b.search(/if \(error\)\s*\{[\s\S]{0,400}?return \[DEFAULT_FACE_PROVIDER_ORDER\[0\]\]/)
+      return /const \{ data, error \} = await svc/.test(b) && err > 0 && err < b.indexOf("normalizeProviderOrder(")
+    }
+    check("resolveFaceRenderProvider reads its error and, on a refused read, withholds every backup", failsClosed(fr))
+    check("[positive control] the pre-159X1 read (error never destructured) is caught",
+      !failsClosed(`export async function resolveFaceRenderProvider(p) {\n  const { data } = await svc.from("brokerage_settings").maybeSingle()\n  return normalizeProviderOrder(data?.x)\n}\n`))
+  }
 
   console.log("\n── §4 the platform provider registry ──")
   const actor = { userId: "u", brokerageId: "b" }
