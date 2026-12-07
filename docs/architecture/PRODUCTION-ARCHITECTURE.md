@@ -234,7 +234,7 @@ The wave-141 final report closed with nine owner blockers (fifteen items). `scri
 | Observability | `@vercel/analytics` mounted behind the site consent banner (loads only while the visitor's analytics choice is on) · `collectError` → `automation_errors` · connector health from `api_response_logs` · root `app/error.tsx` present · app/global-error.tsx present · instrumentation.ts present (R-5 closed: onRequestError → collectError) | app/layout.tsx, lib/errors/collect-error.ts:115 |
 | Liveness endpoint | present | app/api/ |
 | Database access | PostgREST only (supabase-js over HTTPS; no `DATABASE_URL`, no pooled connection string in code) — no connection-pool exhaustion mode from serverless fan-out | lib/supabase/service.ts:4 |
-| Migrations | 756 files, highest m1348; **7** headers claim WRITTEN, NOT APPLIED (m1347, m1348, m739, m771, m795, m855, m875). Applied by the integrator through the Supabase MCP, never by CI or Vercel | supabase/migrations/ |
+| Migrations | 761 files, highest m1361; **12** headers claim WRITTEN, NOT APPLIED (m1347, m1348, m1349, m1350, m1351, m1353, m1361, m739, m771, m795, m855, m875). Applied by the integrator through the Supabase MCP, never by CI or Vercel | supabase/migrations/ |
 | Live schema cache | 824 relations in `scripts/live-tables.ts` (a cache of the live database; regenerate, never hand-edit) | scripts/live-tables.ts:33 |
 <!-- GENERATED:hosting-facts:END -->
 
