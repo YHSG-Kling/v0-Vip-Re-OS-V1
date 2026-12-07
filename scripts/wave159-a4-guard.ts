@@ -704,6 +704,207 @@ async function sectionMatrix() {
   negative("MX-6", "an owner seat with NO recorded grant lists no agent's Garcia through the copilot search", !found.includes(C.A1) && !found.includes(C.A2) && !found.includes(C.B1), { found })
 }
 
+// ═══ §SC-4 — every fixed row of this lane's partition, read on the REAL door (stripped, string-blanked) ════════════════════════
+/** [candidate file, candidate door, candidate line, file where the reach rule runs, function the rule is read from]. The last two
+ *  differ only where the door hands the decision to ONE kernel (custody, the staged-video approvers, the fraud reviewers, the
+ *  policy tiers, the movement-signal desk). Generated from the lane ledger (159A4-ledger.tsv); the two calculator rows are 159C's
+ *  and the audience re-engagement row has its own rule (SC-5). */
+const FIXED_DOORS: Array<[string, string, number, string, string]> = [
+  ["app/actions/acquisition-plan.ts", "getAcquisitionPlanView", 79, "app/actions/acquisition-plan.ts", "getAcquisitionPlanView"],
+  ["app/actions/acquisition-plan.ts", "proposeAcquisitionPlan", 118, "app/actions/acquisition-plan.ts", "proposeAcquisitionPlan"],
+  ["app/actions/acquisition-plan.ts", "approveAcquisitionPlan", 221, "app/actions/acquisition-plan.ts", "approveAcquisitionPlan"],
+  ["app/actions/admin/agent-360.ts", "getAgent360Action", 179, "app/actions/admin/agent-360.ts", "getAgent360Action"],
+  ["app/actions/admin/agent-360.ts", "assignAcademyModuleAction", 510, "app/actions/admin/agent-360.ts", "assignAcademyModuleAction"],
+  ["app/actions/admin/agent-360.ts", "setAgentOnboardingStatusAction", 564, "app/actions/admin/agent-360.ts", "setAgentOnboardingStatusAction"],
+  ["app/actions/admin/agent-profile.ts", "getAgentProfileForUserAction", 127, "app/actions/admin/agent-profile.ts", "getAgentProfileForUserAction"],
+  ["app/actions/admin/agent-profile.ts", "updateAgentProfileAction", 310, "app/actions/admin/agent-profile.ts", "updateAgentProfileAction"],
+  ["app/actions/admin/assignment-rules.ts", "saveAssignmentRuleAction", 88, "app/actions/admin/assignment-rules.ts", "saveAssignmentRuleAction"],
+  ["app/actions/admin/assignment-rules.ts", "toggleAssignmentRuleAction", 145, "app/actions/admin/assignment-rules.ts", "toggleAssignmentRuleAction"],
+  ["app/actions/admin/assignment-rules.ts", "deleteAssignmentRuleAction", 163, "app/actions/admin/assignment-rules.ts", "deleteAssignmentRuleAction"],
+  ["app/actions/admin/invitations.ts", "listPendingInvitationsAction", 53, "app/actions/admin/invitations.ts", "listPendingInvitationsAction"],
+  ["app/actions/admin/invitations.ts", "resendInvitationAction", 110, "app/actions/admin/invitations.ts", "resendInvitationAction"],
+  ["app/actions/admin/invitations.ts", "revokeInvitationAction", 138, "app/actions/admin/invitations.ts", "revokeInvitationAction"],
+  ["app/actions/admin/invite-user.ts", "inviteUser", 71, "app/actions/admin/invite-user.ts", "inviteUser"],
+  ["app/actions/admin/license-tracking.ts", "getBrokerageAgentLicenseStatuses", 95, "app/actions/admin/license-tracking.ts", "getBrokerageAgentLicenseStatuses"],
+  ["app/actions/admin/license-tracking.ts", "reviewLicenseManually", 233, "app/actions/admin/license-tracking.ts", "reviewLicenseManually"],
+  ["app/actions/admin/license-tracking.ts", "logCeCompletion", 318, "app/actions/admin/license-tracking.ts", "logCeCompletion"],
+  ["app/actions/admin/license-tracking.ts", "listCeCompletions", 397, "app/actions/admin/license-tracking.ts", "listCeCompletions"],
+  ["app/actions/admin/license-tracking.ts", "getEducationModules", 450, "app/actions/admin/license-tracking.ts", "getEducationModules"],
+  ["app/actions/admin/license-tracking.ts", "deleteEducationModule", 507, "app/actions/admin/license-tracking.ts", "deleteEducationModule"],
+  ["app/actions/admin/staff-360.ts", "getStaff360Action", 47, "app/actions/admin/staff-360.ts", "getStaff360Action"],
+  ["app/actions/admin/staff-360.ts", "assignAcademyModuleToStaffAction", 158, "app/actions/admin/staff-360.ts", "assignAcademyModuleToStaffAction"],
+  ["app/actions/admin/team-members.ts", "addTeamMember", 49, "app/actions/admin/team-members.ts", "addTeamMember"],
+  ["app/actions/admin/team-members.ts", "removeTeamMember", 132, "app/actions/admin/team-members.ts", "removeTeamMember"],
+  ["app/actions/admin/tenant-policy.ts", "getTenantOperatingConstitution", 43, "app/actions/admin/tenant-policy.ts", "getTenantOperatingConstitution"],
+  ["app/actions/admin/tenant-policy.ts", "policyHistory", 49, "app/actions/admin/tenant-policy.ts", "policyHistory"],
+  ["app/actions/admin/tenant-policy.ts", "revertPolicy", 55, "app/actions/admin/tenant-policy.ts", "revertPolicy"],
+  ["app/actions/agent-reviews.ts", "attachReviewSourceUrlAction", 106, "app/actions/agent-reviews.ts", "attachReviewSourceUrlAction"],
+  ["app/actions/agents.ts", "createAgent", 223, "app/actions/agents.ts", "createAgent"],
+  ["app/actions/agents.ts", "getExpenseSummary", 758, "app/actions/agents.ts", "getExpenseSummary"],
+  ["app/actions/ai-insights.ts", "generateContactInsights", 54, "app/actions/ai-insights.ts", "generateContactInsights"],
+  ["app/actions/ai-insights.ts", "draftSmartEmail", 152, "app/actions/ai-insights.ts", "draftSmartEmail"],
+  ["app/actions/ai-sphere-management.ts", "aiGenerateTouchpoint", 120, "app/actions/ai-sphere-management.ts", "aiGenerateTouchpoint"],
+  ["app/actions/artifact-pdf-actions.ts", "getArtifactStudioAction", 38, "app/actions/artifact-pdf-actions.ts", "getArtifactStudioAction"],
+  ["app/actions/brokerage-fees.ts", "listBrokerageCharges", 232, "app/actions/brokerage-fees.ts", "listBrokerageCharges"],
+  ["app/actions/brokerage-fees.ts", "markChargePaid", 296, "app/actions/brokerage-fees.ts", "markChargePaid"],
+  ["app/actions/brokerage-fees.ts", "waiveCharge", 319, "app/actions/brokerage-fees.ts", "waiveCharge"],
+  ["app/actions/brokerage-intelligence.ts", "adoptInsightAction", 178, "app/actions/brokerage-intelligence.ts", "adoptInsightAction"],
+  ["app/actions/brokerage-transfer.ts", "listDealMobilityCasesAction", 201, "app/actions/brokerage-transfer.ts", "listDealMobilityCasesAction"],
+  ["app/actions/career-tier.ts", "getAgentCareerProgress", 39, "app/actions/career-tier.ts", "getAgentCareerProgress"],
+  ["app/actions/challenges.ts", "createChallenge", 33, "app/actions/challenges.ts", "createChallenge"],
+  ["app/actions/challenges.ts", "enrollInChallenge", 87, "app/actions/challenges.ts", "enrollInChallenge"],
+  ["app/actions/challenges.ts", "getChallenges", 169, "app/actions/challenges.ts", "getChallenges"],
+  ["app/actions/communications.ts", "notifyBrokerageAgentsAction", 503, "app/actions/communications.ts", "notifyBrokerageAgentsAction"],
+  ["app/actions/coordination.ts", "getActiveSessions", 46, "app/actions/coordination.ts", "getActiveSessions"],
+  ["app/actions/coordination.ts", "getAgentMetrics", 54, "app/actions/coordination.ts", "getAgentMetrics"],
+  ["app/actions/coordination.ts", "endAgentSession", 88, "app/actions/coordination.ts", "endAgentSession"],
+  ["app/actions/coordination.ts", "clearHumanOverride", 100, "app/actions/coordination.ts", "clearHumanOverride"],
+  ["app/actions/deconflict-cockpit.ts", "getDeconflictActivity", 100, "app/actions/deconflict-cockpit.ts", "getDeconflictActivity"],
+  ["app/actions/education-tutor.ts", "recordPortalQuestionReplyAction", 37, "app/actions/education-tutor.ts", "recordPortalQuestionReplyAction"],
+  ["app/actions/embed-widgets.ts", "listMyEmbeds", 56, "app/actions/embed-widgets.ts", "listMyEmbeds"],
+  ["app/actions/embed-widgets.ts", "updateEmbed", 157, "app/actions/embed-widgets.ts", "updateEmbed"],
+  ["app/actions/embed-widgets.ts", "deleteEmbed", 231, "app/actions/embed-widgets.ts", "deleteEmbed"],
+  ["app/actions/embed-widgets.ts", "getEmbedAnalytics", 361, "app/actions/embed-widgets.ts", "getEmbedAnalytics"],
+  ["app/actions/exception-center.ts", "getExceptionCenter", 98, "app/actions/exception-center.ts", "getExceptionCenter"],
+  ["app/actions/exception-center.ts", "resolveException", 209, "app/actions/exception-center.ts", "resolveException"],
+  ["app/actions/exception-center.ts", "dismissException", 213, "app/actions/exception-center.ts", "dismissException"],
+  ["app/actions/exception-center.ts", "flagRepairWrong", 234, "app/actions/exception-center.ts", "flagRepairWrong"],
+  ["app/actions/flight-recorder.ts", "getEntityCausalChain", 54, "app/actions/flight-recorder.ts", "getEntityCausalChain"],
+  ["app/actions/flight-recorder.ts", "replayTenantDecisions", 222, "app/actions/flight-recorder.ts", "replayTenantDecisions"],
+  ["app/actions/gamification.ts", "correctAgentPoints", 222, "app/actions/gamification.ts", "correctAgentPoints"],
+  ["app/actions/gamification.ts", "getPointsCorrectionRoster", 355, "app/actions/gamification.ts", "getPointsCorrectionRoster"],
+  ["app/actions/gamification.ts", "listReversibleAwards", 379, "app/actions/gamification.ts", "listReversibleAwards"],
+  ["app/actions/learning-modules-approvals.ts", "listPendingApprovalModulesAction", 52, "app/actions/learning-modules-approvals.ts", "listPendingApprovalModulesAction"],
+  ["app/actions/learning-modules-approvals.ts", "listRecentModuleDecisionsAction", 104, "app/actions/learning-modules-approvals.ts", "listRecentModuleDecisionsAction"],
+  ["app/actions/learning-modules-approvals.ts", "approveLearningModuleAction", 150, "app/actions/learning-modules-approvals.ts", "approveLearningModuleAction"],
+  ["app/actions/learning-modules-approvals.ts", "rejectLearningModuleAction", 196, "app/actions/learning-modules-approvals.ts", "rejectLearningModuleAction"],
+  ["app/actions/learning-modules.ts", "createLearningModuleAction", 111, "app/actions/learning-modules.ts", "createLearningModuleAction"],
+  ["app/actions/learning-modules.ts", "updateLearningModuleAction", 155, "app/actions/learning-modules.ts", "updateLearningModuleAction"],
+  ["app/actions/learning-modules.ts", "publishLearningModuleAction", 209, "app/actions/learning-modules.ts", "publishLearningModuleAction"],
+  ["app/actions/learning-modules.ts", "listLearningModulesForBrokerageAction", 559, "app/actions/learning-modules.ts", "listLearningModulesForBrokerageAction"],
+  ["app/actions/learning-modules.ts", "getModulePublicationsAction", 617, "app/actions/learning-modules.ts", "getModulePublicationsAction"],
+  ["app/actions/managing-broker.ts", "setManagingBrokerAction", 43, "app/actions/managing-broker.ts", "setManagingBrokerAction"],
+  ["app/actions/movement-signals.ts", "listMovementSignalsAction", 41, "app/actions/movement-signals.ts", "listMovementSignalsAction"],
+  ["app/actions/movement-signals.ts", "markMovementSignalOutcomeAction", 75, "app/actions/movement-signals.ts", "markMovementSignalOutcomeAction"],
+  ["app/actions/movement-signals.ts", "recordStatedDateAction", 105, "app/actions/movement-signals.ts", "recordStatedDateAction"],
+  ["app/actions/negotiation-strategy.ts", "generateAndPersistNegotiationStrategyAction", 90, "app/actions/negotiation-strategy.ts", "generateAndPersistNegotiationStrategyAction"],
+  ["app/actions/negotiation-strategy.ts", "acceptStrategyAction", 118, "app/actions/negotiation-strategy.ts", "acceptStrategyAction"],
+  ["app/actions/negotiation-strategy.ts", "dismissStrategyAction", 157, "app/actions/negotiation-strategy.ts", "dismissStrategyAction"],
+  ["app/actions/onboarding/daily-plan.ts", "getAgentDailyActionPlan", 39, "app/actions/onboarding/daily-plan.ts", "getAgentDailyActionPlan"],
+  ["app/actions/onboarding/mentor-session.ts", "logMentorSession", 19, "app/actions/onboarding/mentor-session.ts", "logMentorSession"],
+  ["app/actions/onboarding/mentor-session.ts", "getMentorLift", 276, "app/actions/onboarding/mentor-session.ts", "getMentorLift"],
+  ["app/actions/onboarding/mentorship.ts", "matchMentor", 12, "app/actions/onboarding/mentorship.ts", "matchMentor"],
+  ["app/actions/onboarding/onboarding-ops.ts", "listOnboardingAgentsAction", 35, "app/actions/onboarding/onboarding-ops.ts", "listOnboardingAgentsAction"],
+  ["app/actions/onboarding/onboarding-ops.ts", "nudgeOnboardingAgentsAction", 55, "app/actions/onboarding/onboarding-ops.ts", "nudgeOnboardingAgentsAction"],
+  ["app/actions/onboarding/progress.ts", "getAgentProgress", 76, "app/actions/onboarding/progress.ts", "getAgentProgress"],
+  ["app/actions/phone-provisioning.ts", "manuallyAddAgentPhone", 286, "app/actions/phone-provisioning.ts", "manuallyAddAgentPhone"],
+  ["app/actions/pl-truth-engine.ts", "getAgentPLSummary", 117, "app/actions/pl-truth-engine.ts", "getAgentPLSummary"],
+  ["app/actions/pl-truth-engine.ts", "getAgentAICostRanking", 175, "app/actions/pl-truth-engine.ts", "getAgentAICostRanking"],
+  ["app/actions/recruiting-roi.ts", "getRecruitingFunnel", 396, "app/actions/recruiting-roi.ts", "getRecruitingFunnel"],
+  ["app/actions/referrals/referral-appreciation.ts", "setReferralAppreciationSettingAction", 38, "app/actions/referrals/referral-appreciation.ts", "setReferralAppreciationSettingAction"],
+  ["app/actions/sponsor-conversion.ts", "decideDepartedDealCustodyAction", 150, "lib/kernel/sponsor-conversion.ts", "decideDepartedDealCustody"],
+  ["app/actions/stock-video-upload.ts", "deleteStockClip", 159, "app/actions/stock-video-upload.ts", "deleteStockClip"],
+  ["app/actions/strategy-session.ts", "setSellerFloorAction", 151, "app/actions/strategy-session.ts", "setSellerFloorAction"],
+  ["app/actions/support.ts", "listBrokerageTickets", 387, "app/actions/support.ts", "listBrokerageTickets"],
+  ["app/actions/support.ts", "updateTicketStatus", 416, "app/actions/support.ts", "updateTicketStatus"],
+  ["app/actions/support.ts", "logSupportRequestOnBehalf", 507, "app/actions/support.ts", "logSupportRequestOnBehalf"],
+  ["app/actions/support.ts", "getBrokerageTicketThread", 568, "app/actions/support.ts", "getBrokerageTicketThread"],
+  ["app/actions/support.ts", "replyToBrokerageTicket", 577, "app/actions/support.ts", "replyToBrokerageTicket"],
+  ["app/actions/team-branding.ts", "saveTeamRevenueGoal", 1291, "app/actions/team-branding.ts", "saveTeamRevenueGoal"],
+  ["app/actions/team-branding.ts", "loadTeamRevenueGoal", 1381, "app/actions/team-branding.ts", "loadTeamRevenueGoal"],
+  ["app/actions/twin-scenario.ts", "simulateTwinScenario", 69, "app/actions/twin-scenario.ts", "simulateTwinScenario"],
+  ["app/actions/twin-scenario.ts", "promoteTwinScenarioToMission", 98, "app/actions/twin-scenario.ts", "promoteTwinScenarioToMission"],
+  ["app/actions/twin-studio.ts", "listPendingApprovals", 135, "app/actions/twin-studio.ts", "listPendingApprovals"],
+  ["app/actions/twin-studio.ts", "approveTwin", 315, "app/actions/twin-studio.ts", "approveTwin"],
+  ["app/actions/twin-studio.ts", "rejectTwin", 350, "app/actions/twin-studio.ts", "rejectTwin"],
+  ["app/actions/usage-overview.ts", "loadUsageOverview", 64, "app/actions/usage-overview.ts", "loadUsageOverview"],
+  ["app/actions/video-generation.ts", "updateScriptApprovalStatus", 326, "app/actions/video-generation.ts", "updateScriptApprovalStatus"],
+  ["app/api/documents/open/route.ts", "GET", 33, "app/api/documents/open/route.ts", "GET"],
+  ["app/api/internal/ai-chat/route.ts", "POST", 366, "app/api/internal/ai-chat/route.ts", "POST"],
+  ["app/dashboard/admin/onboarding/page.tsx", "AdminOnboardingOsPage", 26, "app/dashboard/admin/onboarding/page.tsx", "AdminOnboardingOsPage"],
+  ["app/dashboard/admin/scrape-diagnostics/page.tsx", "ScrapeDiagnosticsPage", 36, "app/dashboard/admin/scrape-diagnostics/page.tsx", "ScrapeDiagnosticsPage"],
+  ["app/dashboard/ai-quality/page.tsx", "AIQualityPage", 17, "app/dashboard/ai-quality/page.tsx", "AIQualityPage"],
+  ["app/dashboard/brokerage/page.tsx", "BrokerageDashboard", 62, "app/dashboard/brokerage/page.tsx", "BrokerageDashboard"],
+  ["app/dashboard/marketing/content-intel/topic-actions.ts", "publishCommunityVideoAction", 89, "app/dashboard/marketing/content-intel/topic-actions.ts", "publishCommunityVideoAction"],
+  ["app/dashboard/marketing/content-intel/topic-actions.ts", "stageTopicTvSpotAction", 109, "app/dashboard/marketing/content-intel/topic-actions.ts", "stageTopicTvSpotAction"],
+  ["app/dashboard/marketing/review/actions.ts", "loadMarketingReview", 70, "app/dashboard/marketing/review/actions.ts", "loadMarketingReview"],
+  ["app/dashboard/marketing/review/actions.ts", "dismissDraft", 231, "app/dashboard/marketing/review/actions.ts", "dismissDraft"],
+  ["app/dashboard/marketing/review/actions.ts", "cancelSocialPost", 261, "app/dashboard/marketing/review/actions.ts", "cancelSocialPost"],
+  ["app/dashboard/marketing/video-staging/actions.ts", "listStagedVideosAction", 13, "app/dashboard/marketing/video-staging/actions.ts", "listStagedVideosAction"],
+  ["app/dashboard/marketing/video-staging/actions.ts", "stageVideoAction", 36, "app/dashboard/marketing/video-staging/actions.ts", "stageVideoAction"],
+  ["app/dashboard/marketing/video-staging/actions.ts", "approveStagedVideoAction", 65, "lib/video/video-staging.ts", "defaultApproverFor"],
+  ["app/dashboard/settings/widget/actions.ts", "saveAIIdentity", 72, "app/dashboard/settings/widget/actions.ts", "saveAIIdentity"],
+  ["app/dashboard/stale/actions.ts", "loadStaleQueue", 62, "app/dashboard/stale/actions.ts", "loadStaleQueue"],
+  ["app/dashboard/stale/actions.ts", "claimStaleLead", 220, "app/dashboard/stale/actions.ts", "claimStaleLead"],
+  ["app/settings/accounting/page.tsx", "AccountingSettingsPage", 31, "app/settings/accounting/page.tsx", "AccountingSettingsPage"],
+  ["lib/enrichment/protected-research-store.ts", "readProtectedAttributes", 418, "lib/enrichment/protected-research-store.ts", "readProtectedAttributes"],
+  ["lib/fraud-network/network.ts", "isCaseReviewer", 181, "lib/fraud-network/network.ts", "listCases"],
+  ["lib/identity/policy-scope.ts", "<module", 67, "lib/identity/policy-scope.ts", "resolvePolicyScopeAccess"],
+  ["lib/intent/movement-signals.ts", "reassessExistingContact", 1683, "app/actions/movement-signals.ts", "listMovementSignalsAction"],
+  ["lib/kernel/reporting-autonomy.ts", "resolveScope", 41, "lib/kernel/reporting-autonomy.ts", "resolveScope"],
+  ["lib/kernel/sponsor-conversion.ts", "decideDepartedDealCustody", 1265, "lib/kernel/sponsor-conversion.ts", "decideDepartedDealCustody"],
+  ["lib/social/coordinated-posting.ts", "coordinatedViewer", 244, "lib/social/coordinated-posting.ts", "coordinatedViewer"],
+  ["lib/social/coordinated-posting.ts", "creatorAuthority", 260, "lib/social/coordinated-posting.ts", "creatorAuthority"],
+]
+/** A REACH call — the seat's scope over the record, never the tenant pin or the roster alone. Tenant-level gates
+ *  (resolveTenantAdmin, requireCallerTenant), the org fan-out (resolveOrgRecipients) and the deal/lead desks a door already
+ *  called before this wave are deliberately NOT here, so a door that had only those at base reads as un-gated there. */
+const REACH_CALL = /\b(resolveAgentWorkListScope|assertOverseesAgentWork|agentWorkInListScope|applyAgentWorkListScope|resolveLeadVisibility|entityInReach|staffScope|resolveSeatListScope|deskContactForTool|assertCanActOnContact|caseReviewReach|permittedApproversInReach|requireTenantWideSwitchSeat|movementReach)\s*\(|\bauth\.reaches\s*\(/
+const FN_DEF = /^(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)|^(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?\(/
+function fnBody(lines: string[], at: number): string[] {
+  const out = [lines[at]]
+  for (let k = at + 1; k < lines.length; k++) { if (FN_DEF.test(lines[k]) || /^export\s/.test(lines[k])) break; out.push(lines[k]) }
+  return out
+}
+function findFn(lines: string[], name: string): number {
+  const esc = name.replace(/[$]/g, "\\$")
+  for (const re of [new RegExp(`\\b(?:async\\s+)?function\\s*\\*?\\s*${esc}\\b`), new RegExp(`\\bconst\\s+${esc}\\s*[=:]`), new RegExp(`^\\s*${esc}\\s*:\\s*tool\\(`)]) {
+    const i = lines.findIndex((l) => re.test(l)); if (i >= 0) return i
+  }
+  return -1
+}
+/** The first reach call inside `name`, or inside a file-local helper it calls (four levels): "line token" or null. */
+function reachIn(src: string, name: string): string | null {
+  const lines = blankStrings(stripComments(src)).split("\n")
+  const defs = new Map<string, number>()
+  lines.forEach((l, i) => { const m = FN_DEF.exec(l); if (m) defs.set(m[1] ?? m[2], i) })
+  const walk = (at: number, depth: number, seen: Set<string>): string | null => {
+    const b = fnBody(lines, at)
+    for (let k = 0; k < b.length; k++) {
+      const m = REACH_CALL.exec(b[k]); if (m) return `${at + 1 + k} ${m[1] ?? "auth.reaches"}`
+      if (depth > 0) for (const c of b[k].matchAll(/\b([A-Za-z_$][\w$]*)\s*\(/g)) {
+        const d = defs.get(c[1]); if (d === undefined || d === at || seen.has(c[1])) continue
+        seen.add(c[1]); const sub = walk(d, depth - 1, seen); if (sub) return `${at + 1 + k} ${c[1]} -> ${sub}`
+      }
+    }
+    return null
+  }
+  const at = findFn(lines, name)
+  return at < 0 ? null : walk(at, 4, new Set())
+}
+function sectionFixedRows() {
+  section(`§SC-4 · the ${FIXED_DOORS.length} fixed rows of this lane's partition each ask a REACH rule on the real door (stripped source; negative control = the base tree)`)
+  FIXED_DOORS.forEach(([file, door, line, ruleFile, ruleFn], n) => {
+    const src = raw(ruleFile)
+    const found = src ? reachIn(src, ruleFn) : null
+    negative(`SC4-${String(n + 1).padStart(3, "0")}`, `${file}:${line} ${door}${ruleFile !== file || ruleFn !== door ? ` (rule in ${ruleFile} ${ruleFn})` : ""} asks a reach rule${found ? ` — ${ruleFile}:${found}` : ""}`, !!found)
+  })
+  // Positive controls: the finder sees a helper-held reach call, and does not see a roster-only door or a commented-out call.
+  check("SC-4 POSITIVE CONTROL: a reach call held by a file-local helper two calls down is found", !!reachIn(`async function gate(){ const s = await resolveAgentWorkListScope(svc, a) }\nasync function mid(){ return gate() }\nexport async function door(id){ await mid(); return svc.from("x").delete() }`, "door"))
+  check("SC-4 POSITIVE CONTROL: a roster-only door is NOT found, nor a reach call that sits only in a comment or a string", !reachIn(`export async function door(id){\n  // resolveAgentWorkListScope(svc, a)\n  const note = "agentWorkInListScope(scope)"\n  const ok = await resolveTenantAdmin(svc, u); return ok }`, "door"))
+}
+
+// ═══ §SC-5 — the audience re-engagement settlement: a REJECTION asks the approver too (lib/ads/audience-reengagement.ts) ═════════
+function sectionReengagement() {
+  section("§SC-5 · lib/ads/audience-reengagement.ts settleReengagementFromQueue — a rejection is a decision: no early pass before the approver check")
+  const src = blankStrings(stripComments(raw("lib/ads/audience-reengagement.ts")))
+  const at = src.indexOf("function settleReengagementFromQueue")
+  const fn = at < 0 ? "" : src.slice(at, src.indexOf("\nexport ", at + 10) < 0 ? undefined : src.indexOf("\nexport ", at + 10))
+  const passesRejection = (s: string) => { const approver = s.search(/requirePublishApprover\s*\(/); const early = s.search(/outcome\s*!==\s*[^)]*\)\s*return\s*\{\s*ok:\s*true/); return approver < 0 || (early >= 0 && early < approver) }
+  negative("SC-5", "the 'before' phase asks requirePublishApprover for BOTH outcomes before any pass (was: a rejection returned ok with no check — any roster seat deleted any agent's audience request)", fn.length > 0 && !passesRejection(fn))
+  check("SC-5 POSITIVE CONTROL: the rule fails the base shape (an early pass for a non-approval before the approver call)", passesRejection(`if (input.outcome !== "approved") return { ok: true, applies: true }\n const who = await requirePublishApprover({})`))
+}
+
 // ═══ §SC — source rules (comment-stripped, string-blanked), each with a positive control ════════════════════════════════════
 function chatToolBlocks(src: string): Array<{ name: string; body: string }> {
   const out: Array<{ name: string; body: string }> = []
@@ -767,6 +968,8 @@ async function main() {
   await sectionImages()
   await sectionMatrix()
   sectionSource()
+  sectionReengagement()
+  sectionFixedRows()
 
   console.log("\n" + "─".repeat(78))
   if (AT_BASE) console.log(`NEGATIVE CONTROL (base): ${admitted.length} negative case(s) ADMITTED at base — ${admitted.join(", ") || "none"}`)
