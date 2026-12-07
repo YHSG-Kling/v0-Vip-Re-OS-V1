@@ -78,6 +78,8 @@ function buildDigestHtml(params: {
   weighted30:     number
   weighted90:     number
   weighted180:    number
+  /** What the projection leaves out (sphere contacts with no referral value estimated), or null. */
+  projectionNote: string | null
   actions:        Array<{
     rank: number
     title: string
@@ -149,6 +151,7 @@ function buildDigestHtml(params: {
       &nbsp;·&nbsp;
       <strong>180d (incl. sphere):</strong> ${fmtCents(params.weighted180)}
     </div>
+    ${params.projectionNote ? `<p style="color:#b45309;font-size:12px;margin:6px 0 0 0;">${params.projectionNote}</p>` : ""}
 
     <h2 style="font-size:16px;margin:24px 0 4px 0;">Your ${params.actions.length} actions for this week</h2>
     ${actionsHtml}
@@ -245,6 +248,7 @@ export async function GET(request: NextRequest) {
           weighted30:            g.weighted_30_cents,
           weighted90:            g.weighted_90_cents,
           weighted180:           g.weighted_180_cents,
+          projectionNote:        g.projection_note,
           actions: g.actions.map(a => ({
             rank:        a.action_rank,
             title:       a.action_title,

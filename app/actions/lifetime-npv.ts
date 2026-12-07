@@ -10,7 +10,8 @@
  */
 
 import { createClient } from "@/lib/supabase/server"
-import { latestByContact as dedupeLedger } from "@/lib/lifetime-customer-npv/current"
+import { latestByContact as dedupeLedger, storedNpvValue } from "@/lib/lifetime-customer-npv/current"
+import { projectAgentSphereReferralValue } from "@/lib/lifetime-customer-npv/scorer"
 import { isValidUUID } from "@/lib/validations"
 import { revalidatePath } from "next/cache"
 
@@ -32,7 +33,12 @@ export interface NpvRow {
   contactName:        string | null
   contactType:        string | null
   npvScore:           number
-  npvDollars:         number
+  /** Null = not estimated (no commission history to price a referral) — print npvWords, never $0. */
+  npvDollars:         number | null
+  /** "about $X — based on your N closed deals", or "Value not estimated — no commission recorded". */
+  npvWords:           string
+  /** The basis alone ("based on your N closed deals"), or the not-estimated words. */
+  npvNote:            string
   tier:               NpvTier
   recommendedAction:  string | null
   recommendedCadence: string | null
@@ -54,6 +60,8 @@ export interface AgentIncomeForecast {
   raw60:                  number
   raw90:                  number
   sphereReferralExpected: number
+  /** What the sphere term leaves out, in words, or null (contacts with no referral value are never priced). */
+  sphereNote:             string | null
   totalForecast90:        number
   lowBandPct:             number
   highBandPct:            number
@@ -104,12 +112,17 @@ export async function getAgentLifetimeNpvRanked(params: {
     engagement_score: number | null; wealth_score: number | null;
     recency_score: number | null; previous_score: number | null
   }>)) {
+    // The ONE reader of a stored lifetime value: a figure only with its basis signal (the agent's own recorded
+    // commissions); a row priced from an assumed amount, or with no history, reads as not estimated.
+    const value = storedNpvValue(r.npv_dollars, r.signals)
     latestByContact.set(r.contact_id, {
       contactId:          r.contact_id,
       contactName:        null,  // hydrated below
       contactType:        null,
       npvScore:           Number(r.npv_score),
-      npvDollars:         Number(r.npv_dollars ?? 0),
+      npvDollars:         value.dollars,
+      npvWords:           value.words,
+      npvNote:            value.note,
       tier:               r.tier,
       recommendedAction:  r.recommended_action,
       recommendedCadence: r.recommended_cadence,
@@ -178,6 +191,15 @@ export async function getAgentIncomeForecast(params: {
     by_stage: Array<{ stage: string; count: number; weightedGci: number }> | null;
     weighted_90_delta: number | null
   }
+  // What the sphere figure LEAVES OUT, counted from the same ledger with THIS caller's client (RLS) and pinned to the
+  // agent and tenant of the snapshot row RLS just admitted — the snapshot has no column for it. A failed read says
+  // nothing rather than guessing.
+  let sphereNote: string | null = null
+  try {
+    sphereNote = (await projectAgentSphereReferralValue({
+      agentId: r.agent_id, brokerageId: r.brokerage_id, horizonDays: 90, db: supabase,
+    })).note
+  } catch { sphereNote = null }
   const result: AgentIncomeForecast = {
     agentId:                r.agent_id,
     brokerageId:            r.brokerage_id,
@@ -189,6 +211,7 @@ export async function getAgentIncomeForecast(params: {
     raw60:                  Number(r.raw_60 ?? 0),
     raw90:                  Number(r.raw_90 ?? 0),
     sphereReferralExpected: Number(r.sphere_referral_expected ?? 0),
+    sphereNote,
     totalForecast90:        Number(r.weighted_90 ?? 0) + Number(r.sphere_referral_expected ?? 0),
     lowBandPct:             Number(r.low_band_pct ?? 25),
     highBandPct:            Number(r.high_band_pct ?? 15),

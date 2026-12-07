@@ -242,7 +242,9 @@ function world(): MemClient {
       { id: P_A_ASG, brokerage_id: BA, contact_id: null, lead_id: null, assigned_agent_id: AGA1, lead_status: "new" },
     ],
     global_settings: [{ id: GS_A, brokerage_id: BA, app_name: "Alder Realty", smtp_host: "smtp.example.test", smtp_password: SMTP_SECRET, ghl_api_key: CRM_SECRET }],
-    income_forecast_gap_analysis: [{ id: GAP_A1, agent_id: AGA1, ytd_gci_cents: 12_345_600, annual_goal_cents: 30_000_000, projected_year_end_cents: 20_000_000, gap_to_goal_cents: 10_000_000, weighted_30_cents: 1_000_000, computed_at: T0 }],
+    // brokerage_id: NOT NULL on the live table (information_schema read 2026-12-07); runWeekInReview pins its gap read to the
+    // agent's tenant since wave 159 lane 159C follow-up 4, so the row carries the tenant every live row carries.
+    income_forecast_gap_analysis: [{ id: GAP_A1, agent_id: AGA1, brokerage_id: BA, ytd_gci_cents: 12_345_600, annual_goal_cents: 30_000_000, projected_year_end_cents: 20_000_000, gap_to_goal_cents: 10_000_000, weighted_30_cents: 1_000_000, computed_at: T0 }],
     income_gap_recommended_actions: [],
   // `B.m1350Missing` (A0B-28): the live shape while OWNER SQL m1350 is NOT applied — contacts.isa_user_id does not exist.
   }, { uuidIds: true, unique: { agent_action_ledger: [["idempotency_key"]] }, ...(B.m1350Missing ? { missingColumns: { contacts: ["isa_user_id"] } } : {}) })

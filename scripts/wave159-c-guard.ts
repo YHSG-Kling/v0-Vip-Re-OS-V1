@@ -39,6 +39,12 @@
  *       in words) is driven pure, through loadOwnCommissionHistory on the in-memory database (another agent's and another tenant's
  *       deals never feed it), through recommendActionsForAgent (the income engine) and composeAgentActionQueue (the action queue),
  *       through composeWeekInReviewScript; the surfaces read it through storedImpact; the sweep sees the money-literal shapes
+ *   FU4 (follow-up 4, 2026-12-07) A FIGURE NOBODY ENTERED IS NO FIGURE — the three sites FU3 queued: the dead broker-KPI module
+ *       (list price × a PERCENT read as a fraction) is deleted with its survivors named at file:line and checked; the lifetime-value
+ *       scorer prices a referral only from the agent's own history (scoreContactNpv, projectAgentSphereReferralValue and
+ *       analyzeIncomeGap driven on the in-memory database — the forecast and the gap SAY what they left out); the mail campaign
+ *       preview shows entered cost and the agent's own recorded response rate (mailReturnPreview, loadOwnMailRecord driven) and the
+ *       return only in words; the sweep's three OPEN hits are gone
  *
  * RED AT BASE: W159C_ROOT=<base tree> runs the same checks against the pre-wave tree.
  * Writes nothing (no file output at all). BLIND SPOTS: printed at the end.
@@ -600,6 +606,7 @@ async function main() {
 
   await followUp2()
   await followUp3()
+  await followUp4()
 
   console.log("\n──────────────────────────────────────────────────")
   if (fails.length) { console.log("FAILURES:"); for (const f of fails) console.log(`  - ${f}`) }
@@ -645,8 +652,8 @@ BLIND SPOTS (stated, not hidden):
     "|| / ??" fallback of a commission / GCI read, assigned to a *gci* / *impact* / *commission* key or name, or dividing /
     multiplying a gap / gci / commission / listings figure. It does NOT see a 3-digit dollar figure (500), a figure held in a
     variable with another name (const AVG = 8000; x * AVG), a figure on the line after the read, or a literal in a JSON / SQL file.
-    Millisecond constants (86_400_000, 3_600_000, 60_000, 24_000, 1_000) are excluded by value. Three hits are OPEN (the mail
-    campaign ROI preview's invented averages; the lifetime-value scorer's assumed $8,500 per referral) — listed above, queued.
+    Millisecond constants (86_400_000, 3_600_000, 60_000, 24_000, 1_000) are excluded by value. The three hits FU3 left OPEN (the
+    mail campaign preview's invented averages; the lifetime-value scorer's assumed $8,500 per referral) were closed by FU4.
   · FU3: recommendActionsForAgent and composeAgentActionQueue run on the in-memory database, which does not model RLS or project
     the income-gap row's contacts embed (so a contact name is not judged here). The composer reads the clock for ages and the
     seven-day NPV window (it takes no asOf): its fixture's touchpoint is due 2000-01-01, and only clock-free values (dollars, notes,
@@ -654,6 +661,20 @@ BLIND SPOTS (stated, not hidden):
     (the queue card, the voice briefing and income answer, the weekly e-mail, the income-truth page, the week-in-review proposal)
     are read from stripped SOURCE, not rendered; composeWeekInReviewScript is driven. The commission plan rows
     (agent_commission_profiles) carry a SPLIT of the commission, not a rate on the price, so they are not a rung of the ladder.
+  · FU4: scoreContactNpv, projectAgentSphereReferralValue, analyzeIncomeGap and loadOwnMailRecord run on the in-memory database,
+    which does not model RLS (the lifetime panel and forecast card read the projection with the caller's RLS client; that RLS is
+    not judged here). The scorer and the projection read the clock (no asOf): the contact's last touch is 2000-01-01 and the ledger
+    rows are stamped 2999, so only clock-free values are asserted. The scorer's per-tier referral RATES (ANNUAL_REFERRAL_RATE,
+    "calibrated from common industry data") still multiply the agent's own median — a model assumption, not an entered figure;
+    reported, not judged. The forecaster's own-deal read (lib/income-forecast/forecaster.ts \`commission_amount ?? estimated ?? 0\`)
+    stops at the DEFAULT 0 and under-counts; reported, not judged. The mail preview's response rate counts every recorded response
+    type (a QR scan and an appointment alike) and no record ties a response to a closed deal, so the return is words only. The
+    dialog's AI ROI box (app/actions/ai-direct-mail.ts aiPredictCampaignROI, fed avgHomeValue 500000) is model-authored and NOT
+    judged here — reported and queued. The tree-wide percent-as-fraction finder sees a row's commission_rate (written
+    \`x.commission_rate\` or \`Number(x.commission_rate)\`) multiplied by a *price* with no ÷ 100; it does NOT see the rate held in a
+    differently named variable, or a fraction parameter (lib/offers/offer-math.ts commission_rate is documented as a DECIMAL).
+    The surfaces (the lifetime panel, the forecast card, income truth, the voice answer, the weekly e-mail, the mail dialog) are
+    read from stripped SOURCE, not rendered.
 `)
   process.exit(failed === 0 ? 0 : 1)
 }
@@ -767,9 +788,9 @@ const SWEEP_REVIEWED: Array<{ file: string; match: string; n: number; verdict: "
   // (FU3 closed the two OPEN hits that stood here on 2026-12-07 — lib/agent-action-queue/composer.ts and
   //  lib/income-engine/action-recommender.ts "* 0.025"; both files are now in FIXED and must not match at all.)
   // ── FU3 money-literal shapes (2026-12-07), reviewed one by one ──
-  { file: "app/dashboard/campaigns/mail/components/create-campaign-dialog.tsx", match: "fallback ?? 12000", n: 1, verdict: "OPEN", why: "the mail-campaign ROI preview's average commission per audience segment (AVG_COMMISSION_BY_SEGMENT, invented averages) falling back to $12,000 — agent-facing; a projection screen, not this lane's two files; reported and queued" },
-  { file: "app/dashboard/campaigns/mail/components/create-campaign-dialog.tsx", match: "named avgCommission 12000", n: 1, verdict: "OPEN", why: "the same line read by the named shape — one figure, two shapes" },
-  { file: "lib/lifetime-customer-npv/scorer.ts", match: "named FALLBACK_AVG_REFERRAL_GCI 8500", n: 1, verdict: "OPEN", why: "the lifetime-value scorer prices every referral at an assumed $8,500 (no caller passes the agent's own figure); FU3 stopped using those dollars as an action's impact in the income engine and the action queue, but the scorer still writes npv_dollars and the gap's sphere slice from it — reported and queued" },
+  // (FU4 closed the three OPEN hits FU3 listed here on 2026-12-07 — create-campaign-dialog.tsx "fallback ?? 12000" and
+  //  "named avgCommission 12000" (one invented $12,000 average commission, two shapes), and lib/lifetime-customer-npv/scorer.ts
+  //  "named FALLBACK_AVG_REFERRAL_GCI 8500". Both files are in FU4's FIXED list and must not match any shape at all.)
   { file: "app/dashboard/financials/components/planning/business-planning-panel.tsx", match: "perdeal / 10000", n: 1, verdict: "legitimate", why: "rounds a suggested annual target (the agent's own YTD GCI × 1.2) up to the next $10,000 in an editable field — a rounding step on their own figure, not an assumed commission" },
   { file: "lib/income-engine/gap-analyzer.ts", match: "perdeal * 10000", n: 1, verdict: "legitimate", why: "gap as a percent to two decimals (× 10000 ÷ 100), not money" },
   { file: "lib/kernel/transactions.ts", match: "perdeal * 10000", n: 1, verdict: "legitimate", why: "the agent's split as a percent to two decimals (× 10000 ÷ 100) of RECORDED amounts, not money" },
@@ -1114,6 +1135,264 @@ async function followUp3() {
   for (const r of ["app", "lib"]) if (existsSync(join(ROOT, r))) walk3(r)
   check(`no file under app/ or lib/ divides the stored impact cents into dollars itself (every reader goes through storedImpact) — ${direct.length} found`, direct.length === 0, direct)
   check("…POSITIVE CONTROL: that finder sees the retired composer read and misses it in a comment or a string", DIRECT.test(blankStrings("const d = Math.round(Number(r.estimated_gci_impact_cents ?? 0) / 100)")) && !DIRECT.test(blankStrings("// Number(r.estimated_gci_impact_cents ?? 0) / 100\nconst s = \"impactCents / 100\"\n")))
+}
+
+// ═══ FU4 — follow-up 4 (2026-12-07): A FIGURE NOBODY ENTERED IS NO FIGURE — the three sites FU3 queued ═══════════════════════════
+// Site 1 lib/data/brokerKPIs.ts priced GCI as list_price × commission_rate (the column is a PERCENT: 100× too high), showed a 35 %
+//        net margin, a fixed 15-minute speed-to-lead and a 12-minute response time. Nothing in app/, lib/ or components/ called it,
+//        so it is deleted under CLAUDE.md §1.3 with a tombstone naming the survivors at file:line (derived and checked here).
+// Site 2 lib/lifetime-customer-npv/scorer.ts priced every referral at an assumed $8,500 → npv_dollars → the income forecast's
+//        sphere slice → the gap. Now the ladder's own-history rung (3+ closed deals) or no figure, and the forecast and the gap SAY
+//        what they left out. Driven: the readers, scoreContactNpv, projectAgentSphereReferralValue and analyzeIncomeGap on the
+//        in-memory database, composeWeekInReviewScript; the surfaces from stripped source.
+// Site 3 the mail campaign dialog projected revenue from invented per-audience commissions ($12,000 fallback) and response rates.
+//        Now lib/direct-mail/return-preview.ts: the entered cost, the agent's OWN recorded response rate (3+ responses), and the
+//        return in words only. Driven pure and through loadOwnMailRecord on the in-memory database.
+// The words are pinned here (not read from the modules), so RED AT BASE judges the old code, not just a missing export.
+const F4_NPV_NOT = "Value not estimated — no commission recorded"
+const F4_MAIL_NOT = "Return not estimated — no record ties a mail response to a closed deal"
+const F4_LEFT = (n: number) => n === 1
+  ? "1 sphere contact has no referral value estimated — no commission recorded — so it is not counted in this forecast."
+  : `${n} sphere contacts have no referral value estimated — no commission recorded — so they are not counted in this forecast.`
+/** projectAgentSphereReferralValue keeps rows computed in the last 30 days by the CLOCK (it takes no asOf): a row stamped 2999 is
+ *  inside that window on any run date, so the fixture is clock-independent. */
+const F4_NEW = "2999-01-02T00:00:00.000Z", F4_OLD = "2999-01-01T00:00:00.000Z"
+const f4Basis = (deals: number) => [{ label: `Referral value based on your ${deals} closed deals`, weight: 0, basis: "own_history", deals }]
+const F4C = { a: randomUUID(), b: randomUUID(), c: randomUUID(), d: randomUUID(), e: randomUUID(), f: randomUUID() }
+/** The sphere ledger: one priced contact, its older history row, three contacts with no value (a legacy row priced at the old
+ *  $8,500 with no basis, a not-estimated row, a basis under the minimum), and the noise — another agent, another tenant. */
+function f4Ledger() {
+  const row = (contact: string, agent: string, brokerage: string, dollars: number, signals: unknown[], tier: string, at = F4_NEW) =>
+    ({ id: randomUUID(), contact_id: contact, agent_id: agent, brokerage_id: brokerage, npv_score: 60, npv_dollars: dollars, signals, tier, computed_at: at })
+  return [
+    row(F4C.a, F3_AGENT, SESSION_B, 13440, f4Basis(3), "gold"),
+    row(F4C.a, F3_AGENT, SESSION_B, 99000, f4Basis(3), "platinum", F4_OLD),
+    row(F4C.b, F3_AGENT, SESSION_B, 51000, [{ label: "Home value $900,000", weight: 0.1, dollars: 900000 }], "gold"),
+    row(F4C.c, F3_AGENT, SESSION_B, 0, [{ label: F4_NPV_NOT, weight: 0, basis: "not_estimated" }], "silver"),
+    row(F4C.f, F3_AGENT, SESSION_B, 20000, f4Basis(2), "gold"),
+    row(F4C.d, F3_OTHER_AGENT, SESSION_B, 50000, f4Basis(5), "gold"),
+    row(F4C.e, F3_AGENT, F3_OTHER_B, 70000, f4Basis(3), "gold"),
+  ]
+}
+/** memSupabase has no `.like` (the gap analyzer's month filter): pass it to `.ilike` — the same `%` grammar; a month key has no case. */
+function withLike(m: any) {
+  const from = m.from
+  m.from = (t: string) => { const b = from(t); if (typeof b.like !== "function") b.like = (c: string, p: string) => b.ilike(c, p); return b }
+  return m
+}
+function walkTs(roots: string[], onFile: (rel: string) => void) {
+  const walk = (dir: string) => {
+    for (const n of readdirSync(join(ROOT, dir))) {
+      if (n === "node_modules" || n.startsWith(".")) continue
+      const rel = `${dir}/${n}`
+      if (statSync(join(ROOT, rel)).isDirectory()) walk(rel)
+      else if (/\.(ts|tsx)$/.test(n) && !n.endsWith(".d.ts")) onFile(rel)
+    }
+  }
+  for (const r of roots) if (existsSync(join(ROOT, r))) walk(r)
+}
+
+async function followUp4() {
+  section("FU4 — a figure nobody entered is no figure: the broker KPIs (deleted, survivors named), the lifetime-value scorer and what the forecast leaves out, the mail return preview")
+  const G = globalThis as any
+
+  // ── SITE 1: the dead broker-KPI module ──
+  // The defect shape (comment- and string-blanked source): a ROW's commission_rate — a PERCENT in the database (3 = 3 %) — multiplied
+  // into a price with no ÷ 100. Four spellings: price × Number(row.rate), price × row.rate, and both reversed.
+  const PCT_AS_FRACTION = new RegExp([
+    String.raw`[\w.]*price\b\s*\*\s*Number\(\s*[\w?.]*\.commission_rate\s*\)(?!\s*\/\s*100\b)`,
+    String.raw`[\w.]*price\b\s*\*\s*[\w?]+\.commission_rate\b(?!\s*\/\s*100\b)`,
+    String.raw`Number\(\s*[\w?.]*\.commission_rate\s*\)\s*\*\s*(?:Number\(\s*)?[\w?.]*price\b(?!\s*\)?\s*\/\s*100\b)`,
+    String.raw`[\w?]+\.commission_rate\b\s*\*\s*(?:Number\(\s*)?[\w?.]*price\b(?!\s*\)?\s*\/\s*100\b)`,
+  ].join("|"))
+  const pctHits = (blanked: string) => blanked.split("\n").flatMap((l, i) => PCT_AS_FRACTION.test(l) ? [`${i + 1}: ${l.trim().slice(0, 110)}`] : [])
+  const PCT_CONTROL = [
+    "const gci = listing.list_price * Number(listing.commission_rate)",        // 1 hit — the deleted module's line
+    "const g = Number(l.commission_rate) * Number(l.list_price)",              // 2 hit — reversed
+    "const h = row.price * row.commission_rate",                               // 3 hit — no Number()
+    "const fine = listing.list_price * Number(listing.commission_rate) / 100", // miss — ÷ 100
+    "// listing.list_price * Number(listing.commission_rate)",                 // miss — comment
+    "const s = \"list_price * Number(listing.commission_rate)\"",              // miss — string
+    "const commission = offer_price * commission_rate",                        // miss — a documented FRACTION parameter, not a row's column
+  ].join("\n")
+  const pctCtl = pctHits(blankStrings(PCT_CONTROL))
+  check("…POSITIVE CONTROL: the percent-as-fraction finder sees the deleted module's line, the reversed and the Number()-less spellings, and misses ÷ 100, a comment, a string and a fraction parameter", pctCtl.length === 3 && ["1:", "2:", "3:"].every((p) => pctCtl.some((h) => h.startsWith(p))), pctCtl)
+  const KPI = "lib/data/brokerKPIs.ts"
+  const kpiGone = !existsSync(join(ROOT, KPI))
+  check("site 1: the dead broker-KPI module is gone, or prices GCI through the ladder (lib/data/brokerKPIs.ts: list price × a PERCENT read as a fraction, a 35 % margin, two fixed minute counts nobody measured)", kpiGone || (pctHits(blankStrings(raw(KPI))).length === 0 && /dealCommissionFigure\(/.test(code(KPI)) && !/\*\s*0?\.35\b/.test(blankStrings(raw(KPI)))), kpiGone ? null : pctHits(blankStrings(raw(KPI))))
+  const pctFound: string[] = []
+  let pctScanned = 0
+  walkTs(["app", "lib", "components", "services", "hooks"], (rel) => { pctScanned++; for (const h of pctHits(blankStrings(raw(rel)))) pctFound.push(`${rel}:${h}`) })
+  check(`no file under app/, lib/, components/, services/, hooks/ multiplies a price by a row's commission PERCENT as if it were a fraction (${pctScanned} files) — ${pctFound.length} found`, pctScanned > 1000 && pctFound.length === 0, pctFound)
+  // No caller: the two names appear nowhere in code (a tombstone or a doc naming them is not a call site).
+  const KPI_NAME = /\b(?:getBrokerKPIs|getAgentPerformance)\b/
+  const kpiRefs: string[] = []
+  walkTs(["app", "lib", "components"], (rel) => { if (KPI_NAME.test(blankStrings(raw(rel)))) kpiRefs.push(rel) })
+  check(`no code under app/, lib/ or components/ names getBrokerKPIs or getAgentPerformance — the proof the deletion took no caller (${kpiRefs.length} found)`, kpiRefs.length === 0, kpiRefs)
+  check("…POSITIVE CONTROL: that finder sees an import and a re-export, and misses a name in a comment or a string", KPI_NAME.test(blankStrings("import { getBrokerKPIs } from \"@/lib/data\"\n")) && KPI_NAME.test(blankStrings("export { getAgentPerformance } from \"./x\"\n")) && !KPI_NAME.test(blankStrings("// getBrokerKPIs was deleted\nconst s = \"getAgentPerformance\"\n")))
+  const DI = await tryLoad("lib/data/index.ts")
+  check("lib/data/index.ts (driven import) no longer exports getBrokerKPIs / getAgentPerformance — POSITIVE CONTROL: the module loaded (its service-delivery exports are functions)", typeof DI.getServiceDeliveryMetrics === "function" && typeof DI.getTransactionRisks === "function" && !("getBrokerKPIs" in DI) && !("getAgentPerformance" in DI), Object.keys(DI))
+  const idxRaw = raw("lib/data/index.ts")
+  const survivors = [...idxRaw.matchAll(/(app\/actions\/[\w/-]+\.ts):(\d+) (\w+)/g)].map((m) => ({ file: m[1], line: Number(m[2]), name: m[3], text: raw(m[1]).split("\n")[Number(m[2]) - 1] ?? "" }))
+  check("…its TOMBSTONE names the survivors at file:line and each named line IS that export's declaration (derived, not pinned): the brokerage stats, the brokerage dashboard, the measured speed-to-lead", /TOMBSTONE[\s\S]{0,400}lib\/data\/brokerKPIs\.ts/.test(idxRaw) && survivors.length >= 3 && survivors.every((s) => new RegExp(`^export async function ${s.name}\\s*\\(`).test(s.text)) && ["getBrokerageStats", "getBrokerageDashboard", "getSpeedToLeadMetrics"].every((n) => survivors.some((s) => s.name === n)), survivors.map((s) => [s.file, s.line, s.name, s.text.slice(0, 60)]))
+
+  // ── SITE 2: the lifetime-value scorer, the forecast's sphere slice, the gap ──
+  const CUR = await tryLoad("lib/lifetime-customer-npv/current.ts")
+  const curOk = ["storedNpvValue", "npvBasisSignal", "sphereLeftOutNote", "projectionNoteFromDiagnostics", "topByValue"].every((k) => typeof CUR[k] === "function")
+  check("site 2: the lifetime-value readers live beside the ledger's current-row rule (lib/lifetime-customer-npv/current.ts storedNpvValue, npvBasisSignal, sphereLeftOutNote, projectionNoteFromDiagnostics) and the words are its one constant", curOk && CUR.NPV_NOT_ESTIMATED === F4_NPV_NOT && !/\d/.test(F4_NPV_NOT))
+  if (curOk) {
+    const sv = CUR.storedNpvValue
+    const priced = sv(13440, f4Basis(3)), str = sv("1250.4", f4Basis(4)), legacy = sv(51000, []), zero = sv(0, f4Basis(3)), under = sv(20000, f4Basis(2))
+    check("storedNpvValue: a figure WITH its own-history basis (3+ deals) reads back as whole dollars and says its basis", priced.dollars === 13440 && priced.note === "based on your 3 closed deals" && priced.words === "about $13,440 — based on your 3 closed deals" && str.dollars === 1250 && str.note === "based on your 4 closed deals", { priced, str })
+    check("…FAIL CLOSED: a positive figure with NO basis (every row priced at the old $8,500 per referral), a basis under 3 deals, and 0 (the column DEFAULT) read as not estimated — the words, never $0 or the stored number", [legacy, zero, under].every((v: any) => v.dollars === null && v.words === F4_NPV_NOT && v.note === F4_NPV_NOT), { legacy, zero, under })
+    const b3 = CUR.npvBasisSignal({ amount: 6000, basis: "own_history", deals: 3 }), bNone = CUR.npvBasisSignal(null), b2 = CUR.npvBasisSignal({ amount: 6000, basis: "own_history", deals: 2 }), bRec = CUR.npvBasisSignal({ amount: 6000, basis: "recorded" })
+    check("npvBasisSignal: own history over 3 deals → 'Referral value based on your 3 closed deals' (weight 0 — it moves no score); none, 2 deals, or a basis that is not history → the not-estimated words", b3.label === "Referral value based on your 3 closed deals" && b3.basis === "own_history" && b3.deals === 3 && b3.weight === 0 && [bNone, b2, bRec].every((b: any) => b.basis === "not_estimated" && b.label === F4_NPV_NOT && b.weight === 0), { b3, bNone, b2, bRec })
+    check("…round trip: what the scorer writes is what the reader reads (npvBasisSignal → storedNpvValue)", sv(1344, [b3]).dollars === 1344 && sv(0, [bNone]).dollars === null && sv(1344, [bNone]).dollars === null)
+    check("sphereLeftOutNote: none → no sentence; one / several → plain English with the count and no dollar figure", CUR.sphereLeftOutNote(0) === null && CUR.sphereLeftOutNote(1) === F4_LEFT(1) && CUR.sphereLeftOutNote(3) === F4_LEFT(3) && !/\$/.test(F4_LEFT(3)), [CUR.sphereLeftOutNote(1), CUR.sphereLeftOutNote(3)])
+    check("projectionNoteFromDiagnostics: a persisted gap's diagnostics.sphere_note reads back; none, blank or no diagnostics → null", CUR.projectionNoteFromDiagnostics({ sphere_note: F4_LEFT(2) }) === F4_LEFT(2) && CUR.projectionNoteFromDiagnostics({}) === null && CUR.projectionNoteFromDiagnostics({ sphere_note: "  " }) === null && CUR.projectionNoteFromDiagnostics(null) === null)
+    const lr = (contact: string, dollars: number, signals: unknown[], score: number, at = F4_NEW) => ({ contact_id: contact, npv_dollars: dollars, signals, npv_score: score, computed_at: at })
+    const rk = CUR.topByValue([lr("p1", 9000, f4Basis(3), 10), lr("u-legacy", 51000, [], 70), lr("p2", 12000, f4Basis(4), 5), lr("u-none", 0, [{ basis: "not_estimated" }], 95), lr("p1", 99000, f4Basis(3), 99, F4_OLD)], 10).map((r: any) => r.contact_id)
+    check("topByValue: priced contacts rank by stored value; a contact with NO value ranks after every priced one (by relationship score — never as $0, never at a legacy $51,000); a history row never ranks", JSON.stringify(rk) === JSON.stringify(["p2", "p1", "u-none", "u-legacy"]), rk)
+  }
+  const fallbackLives = (text: string) => /\bFALLBACK_AVG_REFERRAL_GCI\b|\bavgReferralGci\b/.test(stripComments(text))
+  const scorerRaw = raw("lib/lifetime-customer-npv/scorer.ts")
+  check("scorer.ts: the assumed $8,500 per referral is gone — no FALLBACK_AVG_REFERRAL_GCI and no avgReferralGci door (stripped source); its TOMBSTONE names the survivor (the ladder's loadOwnCommissionHistory)", scorerRaw.length > 0 && !fallbackLives(scorerRaw) && /TOMBSTONE[\s\S]{0,900}loadOwnCommissionHistory/.test(scorerRaw))
+  check("…POSITIVE CONTROL: that finder sees a live constant and misses one named only in a comment", fallbackLives("const FALLBACK_AVG_REFERRAL_GCI = 8500\n") && !fallbackLives("// FALLBACK_AVG_REFERRAL_GCI 8500 was removed\nconst x = 1\n"))
+
+  // scoreContactNpv, driven. The contact: engagement 100, home value $1.6M, last touched 2000-01-01 (recency 10 on any run date —
+  // clock-free), no deals or referrals of its own → npv score ≈ 36 → BRONZE (7 % a year); engagement-recency adjust 0.6 + 0.04 = 0.64.
+  const SC = await tryLoad("lib/lifetime-customer-npv/scorer.ts")
+  const F4_CONTACT = randomUUID()
+  const scoreWorld = (own: number[], agent: string, brokerage: string) => memSupabase({
+    transactions: f3Transactions(own),
+    contacts: [{ id: F4_CONTACT, contact_id: randomUUID(), agent_id: agent, brokerage_id: brokerage, contact_type: "past_client", engagement_score: 100, intent_score: 0, referral_potential: null, home_value_estimate: 1600000, equity_estimate: 0, household_income: null, home_owner_status: null, last_contacted_at: "2000-01-01T00:00:00.000Z", created_at: "1999-01-01T00:00:00.000Z" }],
+    sphere_engagement_scores: [], referrals: [], lifetime_customer_touchpoints: [], wealth_advisor_recommendations: [], lifetime_customer_npv_scores: [],
+  }, { uuidIds: true }) as any
+  const score = async (own: number[], agent = F3_AGENT, brokerage = SESSION_B, historyCache?: Map<string, unknown>): Promise<any> => {
+    if (typeof SC.scoreContactNpv !== "function") return { __threw: "scoreContactNpv absent" }
+    const db = scoreWorld(own, agent, brokerage)
+    G.__C159.client = db
+    try {
+      const r = await quiet(() => SC.scoreContactNpv({ contactId: F4_CONTACT, brokerageId: brokerage, ...(historyCache ? { historyCache } : {}) }))
+      return { r, row: (db.tables.lifetime_customer_npv_scores ?? [])[0] ?? null }
+    } catch (e) { return { __threw: (e as Error)?.message } } finally { G.__C159.client = null }
+  }
+  const basisOf = (signals: any) => (Array.isArray(signals) ? signals : []).find((s: any) => s && (s.basis === "own_history" || s.basis === "not_estimated"))
+  const cache = new Map<string, unknown>()
+  const s3 = await score([4000, 6000, 9000], F3_AGENT, SESSION_B, cache), s2 = await score([4000, 6000])
+  check("scoreContactNpv (driven, in-memory database) — 3 own closed deals: the 5-year value is priced from the agent's OWN middle commission — bronze 7 %/yr × $6,000 × 5 years × 0.64 = $1,344 — and carries the basis signal 'Referral value based on your 3 closed deals'", ok(s3) && s3.r?.tier === "bronze" && s3.r?.npvDollars === 1344 && basisOf(s3.r?.signals)?.basis === "own_history" && basisOf(s3.r?.signals)?.deals === 3 && basisOf(s3.r?.signals)?.label === "Referral value based on your 3 closed deals", ok(s3) ? { tier: s3.r?.tier, npv: s3.r?.npvDollars, basis: basisOf(s3.r?.signals) } : s3)
+  check("…the row it writes stores $1,344 with that signal and reads back through storedNpvValue as $1,344; the history read is cached per agent for the run (the rollup passes one map per brokerage)", ok(s3) && s3.row?.npv_dollars === 1344 && basisOf(s3.row?.signals)?.basis === "own_history" && (!curOk || CUR.storedNpvValue(s3.row.npv_dollars, s3.row.signals).dollars === 1344) && cache.size === 1 && cache.has(F3_AGENT), ok(s3) ? { row: s3.row?.npv_dollars, cache: [...cache.keys()] } : s3)
+  check("scoreContactNpv — 2 own closed deals: NO dollar figure (null — not an assumed $8,500 per referral); the row stores 0 (the column DEFAULT) with the not-estimated signal and reads back as the words — although another agent in this tenant has 5 closed at $100,000 and the same agent id has 3 at $50,000 in another tenant", ok(s2) && s2.r?.npvDollars === null && basisOf(s2.r?.signals)?.basis === "not_estimated" && basisOf(s2.r?.signals)?.label === F4_NPV_NOT && s2.row?.npv_dollars === 0 && (!curOk || CUR.storedNpvValue(s2.row.npv_dollars, s2.row.signals).words === F4_NPV_NOT), ok(s2) ? { npv: s2.r?.npvDollars, row: s2.row?.npv_dollars, basis: basisOf(s2.r?.signals) } : s2)
+  const sOther = await score([4000, 6000], F3_OTHER_AGENT, SESSION_B), sTen = await score([4000, 6000], F3_AGENT, F3_OTHER_B)
+  check("…POSITIVE CONTROL: the noise IS readable when the contact belongs to it — the other agent's contact is priced from their $100,000 median ($22,400), a contact in the other tenant from that tenant's $50,000 ($11,200)", ok(sOther) && sOther.r?.npvDollars === 22400 && ok(sTen) && sTen.r?.npvDollars === 11200, { other: ok(sOther) ? sOther.r?.npvDollars : sOther, tenant: ok(sTen) ? sTen.r?.npvDollars : sTen })
+
+  // projectAgentSphereReferralValue, driven (the forecast's sphere slice and the gap's left-out count).
+  const proj = async (agentId: string, brokerageId: string, viaDb: boolean): Promise<any> => {
+    if (typeof SC.projectAgentSphereReferralValue !== "function") return { __threw: "projectAgentSphereReferralValue absent" }
+    const db = memSupabase({ lifetime_customer_npv_scores: f4Ledger() }, { uuidIds: true }) as any
+    G.__C159.client = db
+    try { return await quiet(() => SC.projectAgentSphereReferralValue({ agentId, brokerageId, horizonDays: 90, ...(viaDb ? { db } : {}) })) } catch (e) { return { __threw: (e as Error)?.message } } finally { G.__C159.client = null }
+  }
+  const pOwn = await proj(F3_AGENT, SESSION_B, true), pSvc = await proj(F3_AGENT, SESSION_B, false)
+  check("projectAgentSphereReferralValue (driven) — only the contact priced from own history is ADDED ($13,440 ÷ 5 years × 90/365 × 0.50 gold = $331); the legacy $51,000 row, the not-estimated row and the 2-deal basis are COUNTED as left out (3) and said; that contact's older $99,000 row is history, not state", ok(pOwn) && typeof pOwn === "object" && pOwn.dollars === 331 && pOwn.counted === 1 && pOwn.leftOut === 3 && pOwn.note === F4_LEFT(3), pOwn)
+  check("…the caller's client is the one read when it passes one (db), and the service client gives the same answer when none is passed", ok(pSvc) && typeof pSvc === "object" && pSvc.dollars === 331 && pSvc.leftOut === 3, pSvc)
+  const pOther = await proj(F3_OTHER_AGENT, SESSION_B, true), pTen = await proj(F3_AGENT, F3_OTHER_B, true)
+  check("…POSITIVE CONTROL: the other agent's ($50,000 → $1,233) and the other tenant's ($70,000 → $1,726) rows ARE readable when pinned to them — so the $331 is the pin, not an unreadable fixture", ok(pOther) && pOther.dollars === 1233 && pOther.leftOut === 0 && pOther.note === null && ok(pTen) && pTen.dollars === 1726 && pTen.leftOut === 0, { pOther, pTen })
+
+  // analyzeIncomeGap, driven at a fixed asOf (2026-12-04 → 27 days left in the year).
+  const GA = await tryLoad("lib/income-engine/gap-analyzer.ts")
+  const gapWorld = () => withLike(memSupabase({
+    income_forecast_snapshots: [
+      { id: "snap-own", agent_id: F3_AGENT, brokerage_id: SESSION_B, weighted_30: 3000, weighted_60: 6000, weighted_90: 9000, sphere_referral_expected: 331, low_band_pct: 25, high_band_pct: 15, deal_count: 4, active_listing_count: 2, computed_at: "2026-12-01T00:00:00.000Z" },
+      { id: "snap-other-tenant", agent_id: F3_AGENT, brokerage_id: F3_OTHER_B, weighted_30: 0, weighted_60: 0, weighted_90: 500000, sphere_referral_expected: 999999, low_band_pct: 25, high_band_pct: 15, deal_count: 9, active_listing_count: 9, computed_at: "2026-12-03T00:00:00.000Z" },
+    ],
+    agent_goals: [{ id: randomUUID(), agent_id: F3_AGENT, goal_type: "gross_commission", year: 2026, target_value: 200000, current_value: 120000 }],
+    agent_pl_snapshot: [{ id: randomUUID(), agent_id: F3_AGENT, month_year: "2026-10", gci_gross: 70000 }, { id: randomUUID(), agent_id: F3_AGENT, month_year: "2026-11", gci_gross: 50000 }],
+    lifetime_customer_npv_scores: f4Ledger(),
+  }, { uuidIds: true }))
+  const runGap = async (brokerageId: string): Promise<any> => {
+    if (typeof GA.analyzeIncomeGap !== "function") return { __threw: "analyzeIncomeGap absent" }
+    G.__C159.client = gapWorld()
+    try { return await quiet(() => GA.analyzeIncomeGap({ agentId: F3_AGENT, brokerageId, asOf: F3_ASOF })) } catch (e) { return { __threw: (e as Error)?.message } } finally { G.__C159.client = null }
+  }
+  const gOwn = await runGap(SESSION_B), gTen = await runGap(F3_OTHER_B)
+  check("analyzeIncomeGap (driven, asOf 2026-12-04) — the projection SAYS what it left out: projection_note and diagnostics.sphere_note are the 3-contact sentence, and diagnostics counts 3 not estimated", ok(gOwn) && gOwn.projection_note === F4_LEFT(3) && gOwn.diagnostics?.sphere_note === F4_LEFT(3) && gOwn.diagnostics?.sphere_contacts_not_estimated === 3, ok(gOwn) ? { note: gOwn.projection_note, d: gOwn.diagnostics } : gOwn)
+  check("…and adds NO assumed amount: the sphere term is this tenant's snapshot ($331, priced contacts only) — 180-day = ($9,000 + $331) = 933,100 cents; year-end = $120,000 YTD + $9,000 ÷ 90 × 27 + $331 × 27/180 = $122,749.65; gap to the $200,000 goal = $77,250.35", ok(gOwn) && gOwn.diagnostics?.sphere_referral_dollars === 331 && gOwn.weighted_180_cents === 933100 && gOwn.projected_year_end_cents === 12274965 && gOwn.gap_to_goal_cents === 7725035, ok(gOwn) ? [gOwn.weighted_180_cents, gOwn.projected_year_end_cents, gOwn.gap_to_goal_cents, gOwn.diagnostics?.sphere_referral_dollars] : gOwn)
+  check("…TENANT PIN: the same agent id's NEWER snapshot in another tenant ($999,999 sphere) is not this tenant's; POSITIVE CONTROL: pinned to that tenant it IS read (and that tenant's ledger leaves nobody out — no sentence)", ok(gTen) && gTen.diagnostics?.sphere_referral_dollars === 999999 && (gTen.projection_note ?? null) === null, ok(gTen) ? { sphere: gTen.diagnostics?.sphere_referral_dollars, note: gTen.projection_note } : gTen)
+
+  // The spoken week-in-review says the sentence right after the projection it qualifies.
+  const WIR = await tryLoad("lib/kernel/week-in-review.ts")
+  const wir = (note: string | null): any => typeof WIR.composeWeekInReviewScript === "function"
+    ? attempt(() => WIR.composeWeekInReviewScript({ firstName: "Ana", ytdGciCents: 12000000, annualGoalCents: 20000000, projectedYearEndCents: 12274965, gapToGoalCents: 7725035, weighted30Cents: null, projectionNote: note, actions: [] }))
+    : { __threw: "composeWeekInReviewScript absent" }
+  const sWith = wir(F4_LEFT(3)), sNone = wir(null)
+  const pace = "On the current pace you'd finish near $122,750 — about $77,250 short, so this week matters."
+  check("week-in-review (spoken): the left-out sentence is said RIGHT AFTER the projected year-end it qualifies; with nothing left out, nothing extra is said", typeof sWith === "string" && sWith.includes(pace) && sWith.indexOf(F4_LEFT(3)) > sWith.indexOf(pace) && sWith.indexOf(F4_LEFT(3)) - sWith.indexOf(pace) <= pace.length + 2 && typeof sNone === "string" && sNone.includes(pace) && !sNone.includes("sphere contact"), { sWith, sNone })
+
+  // ── SITE 3: the mail campaign return preview ──
+  const RP = await tryLoad("lib/direct-mail/return-preview.ts")
+  const rpOk = typeof RP.mailReturnPreview === "function" && typeof RP.loadOwnMailRecord === "function"
+  check("site 3: the ONE mail return preview exists (lib/direct-mail/return-preview.ts mailReturnPreview + loadOwnMailRecord); its minimum is 3 recorded responses and its return words carry no number", rpOk && RP.MAIL_RATE_MIN_RESPONSES === 3 && RP.MAIL_RETURN_NOT_ESTIMATED === F4_MAIL_NOT && !/\d|\$/.test(F4_MAIL_NOT))
+  if (rpOk) {
+    const mp = RP.mailReturnPreview
+    const NOT_R = "Responses not estimated — fewer than 3 responses recorded on your past mailings"
+    const rec = mp({ quantity: 500, perPieceCost: 0.75 }, { piecesMailed: 1200, responses: 14, campaigns: 2 })
+    check("mailReturnPreview — RECORDED: the agent's own 14 responses on 1,200 pieces → that rate; 500 pieces → about 6 responses, said with its basis; the cost is the entered 500 × $0.75 = $375; the return is the words, never a figure", sameCents(rec.costDollars, 375) && rec.responseRate === 14 / 1200 && rec.responses === 6 && rec.responseWords === "about 6 responses — based on your 1,200 pieces mailed (14 responses recorded)" && rec.returnWords === F4_MAIL_NOT, rec)
+    const two = mp({ quantity: 500, perPieceCost: 0.75 }, { piecesMailed: 1200, responses: 2, campaigns: 2 }), none = mp({ quantity: 500, perPieceCost: 0.75 }, null)
+    const forged = mp({ quantity: 500, perPieceCost: 0.75 }, { piecesMailed: 10, responses: 40, campaigns: 1 }), noPieces = mp({ quantity: 500, perPieceCost: 0.75 }, { piecesMailed: 0, responses: 9, campaigns: 0 })
+    check("…NONE: 2 recorded responses, no record, more responses than pieces, or no pieces mailed → NO rate and NO count (no per-audience rate nobody entered), the words; the cost still shows (it was entered)", [two, none, forged, noPieces].every((p: any) => p.responseRate === null && p.responses === null && p.responseWords === NOT_R && p.returnWords === F4_MAIL_NOT && sameCents(p.costDollars, 375)), { two, none, forged, noPieces })
+    const noQty = mp({ quantity: "", perPieceCost: 0.75 }, { piecesMailed: 1200, responses: 14, campaigns: 2 })
+    check("…a rate on record but no quantity typed → no count and no cost (nothing entered), and it says what to enter", noQty.costDollars === null && noQty.responses === null && noQty.responseWords === "Responses not estimated — enter how many pieces to mail", noQty)
+
+    // loadOwnMailRecord, driven: the seat's own campaigns in this tenant that mailed pieces, and the responses recorded on them.
+    const M = { c1: randomUUID(), c2: randomUUID(), c0: randomUUID(), cOther: randomUUID(), cTen: randomUUID() }
+    const camp = (id: string, agent: string, brokerage: string, pieces: number) => ({ id, agent_id: agent, brokerage_id: brokerage, pieces_mailed: pieces, quantity: pieces, campaign_name: "Fixture mailing" })
+    const resp = (campaign: string, brokerage: string, n: number) => Array.from({ length: n }, () => ({ id: randomUUID(), campaign_id: campaign, brokerage_id: brokerage, response_type: "qr_scan", created_at: "2026-11-01T00:00:00.000Z" }))
+    const mailSeed = () => ({
+      direct_mail_campaigns: [camp(M.c1, F3_AGENT, SESSION_B, 800), camp(M.c2, F3_AGENT, SESSION_B, 400), camp(M.c0, F3_AGENT, SESSION_B, 0), camp(M.cOther, F3_OTHER_AGENT, SESSION_B, 5000), camp(M.cTen, F3_AGENT, F3_OTHER_B, 3000)],
+      direct_mail_responses: [...resp(M.c1, SESSION_B, 10), ...resp(M.c2, SESSION_B, 4), ...resp(M.c0, SESSION_B, 2), ...resp(M.cOther, SESSION_B, 50), ...resp(M.cTen, F3_OTHER_B, 30), ...resp(M.c1, F3_OTHER_B, 7)],
+    })
+    const load = (db: any, seat: { agentId: string | null; brokerageId: string | null }) => RP.loadOwnMailRecord(db, seat).catch((e: Error) => ({ __threw: e.message }))
+    const sameRec = (r: any, pieces: number, responses: number, campaigns: number) => !!r && r.piecesMailed === pieces && r.responses === responses && r.campaigns === campaigns
+    const own = await load(memSupabase(mailSeed(), { uuidIds: true }), { agentId: F3_AGENT, brokerageId: SESSION_B })
+    check("loadOwnMailRecord (driven, in-memory database) — the agent's own mailed campaigns in this tenant: 800 + 400 pieces, 10 + 4 responses (2 campaigns); the planning campaign (0 pieces), another agent's 5,000 pieces, the same agent id's campaign in another tenant, and 7 responses stamped with another tenant on their own campaign are never counted", sameRec(own, 1200, 14, 2), own)
+    const oOther = await load(memSupabase(mailSeed(), { uuidIds: true }), { agentId: F3_OTHER_AGENT, brokerageId: SESSION_B }), oTen = await load(memSupabase(mailSeed(), { uuidIds: true }), { agentId: F3_AGENT, brokerageId: F3_OTHER_B })
+    check("…POSITIVE CONTROL: the noise IS readable when pinned to it — the other agent's record is 5,000 pieces / 50 responses, the other tenant's 3,000 / 30", sameRec(oOther, 5000, 50, 1) && sameRec(oTen, 3000, 30, 1), { oOther, oTen })
+    const noAgent = await load(memSupabase(mailSeed(), { uuidIds: true }), { agentId: null, brokerageId: SESSION_B }), noTenant = await load(memSupabase(mailSeed(), { uuidIds: true }), { agentId: F3_AGENT, brokerageId: null })
+    const refused = await load(memSupabase(mailSeed(), { uuidIds: true, refuse: { direct_mail_responses: "permission denied for table direct_mail_responses" } }), { agentId: F3_AGENT, brokerageId: SESSION_B })
+    check("…FAIL CLOSED: no agent or no tenant on the seat → no record at all; a REFUSED response read → no record (never zero responses, which would read as a measured 0 %)", noAgent === null && noTenant === null && refused === null, { noAgent, noTenant, refused })
+    const seed = mailSeed()
+    const loose = { from: (t: string) => { const rows = (seed as any)[t] ?? []; const b: any = { select: () => b, eq: () => b, gt: () => b, in: () => b, order: () => b, limit: () => b, then: (res: any, rej: any) => Promise.resolve({ data: rows, error: null }).then(res, rej) }; return b } }
+    check("…a LOOSER client that ignores every filter still cannot let another agent's or tenant's campaign or response in (the rows are re-checked after the read)", sameRec(await load(loose, { agentId: F3_AGENT, brokerageId: SESSION_B }), 1200, 14, 2))
+    check("…and the loaded record drives the preview end to end: 500 pieces at the agent's own 14 / 1,200 → about 6 responses", ok(own) && mp({ quantity: 500, perPieceCost: 0.75 }, own).responses === 6)
+  }
+
+  // ── THE SURFACES (stripped source): each reads the one reader and prints the words ──
+  const SURF4: Array<[string, RegExp[], RegExp[]]> = [
+    ["app/actions/lifetime-npv.ts", [/storedNpvValue\(\s*r\.npv_dollars\s*,\s*r\.signals\s*\)/, /projectAgentSphereReferralValue\(/, /db:\s*supabase\b/], [/Number\(\s*r\.npv_dollars/]],
+    ["app/components/features/lifetime-customers/lifetime-npv-panel.tsx", [/\br\.npvWords\b/, /\bnotEstimatedCount\b/, /not estimated — no commission recorded, so not in this total/], []],
+    ["app/dashboard/agent/components/income-forecast-card.tsx", [/\bdata\.sphereNote\b/], []],
+    ["lib/income-forecast/forecaster.ts", [/sphereReferralExpected\s*=\s*sphere\.dollars/, /sphereNote:\s*sphere\.note/], []],
+    ["lib/income-engine/gap-analyzer.ts", [/\.eq\("brokerage_id",\s*input\.brokerageId\)/, /sphere_note:\s*sphereLive\.note/], []],
+    ["app/actions/income-engine.ts", [/projection_note:\s*gap\.projection_note/], []],
+    ["app/dashboard/income-truth/page.tsx", [/projectionNoteFromDiagnostics\(\s*s\.diagnostics\s*\)/, /\{projectionNote\s*&&/], []],
+    ["app/api/agent-assistant/tool-call/route.ts", [/projectionNoteFromDiagnostics\(\s*s\.diagnostics\s*\)/, /projection_note:\s*projectionNote\b/], []],
+    ["app/api/cron/weekly-income-digest/route.ts", [/projectionNote:\s*g\.projection_note/, /params\.projectionNote\b/], []],
+    ["lib/kernel/week-in-review.ts", [/projectionNote:\s*projectionNoteFromDiagnostics\(/, /\.eq\("brokerage_id",\s*a\.brokerage_id\)/], []],
+    ["app/api/cron/lifetime-npv-forecast-rollup/route.ts", [/scoreContactNpv\(\{[^}]*\bhistoryCache\b/], []],
+    ["app/dashboard/campaigns/mail/page.tsx", [/loadOwnMailRecord\(\s*await createClient\(\)\s*,\s*\{\s*agentId:\s*ctx\.agentId\s*,\s*brokerageId\s*\}\s*\)/], []],
+    ["app/dashboard/campaigns/mail/mail-dashboard.tsx", [/ownMailRecord=\{ownMailRecord\}/], []],
+    ["app/dashboard/campaigns/mail/components/create-campaign-dialog.tsx", [/mailReturnPreview\(\s*\{\s*quantity:\s*formData\.quantity\s*,\s*perPieceCost:\s*formData\.perPieceCost\s*\}\s*,\s*ownMailRecord\s*\)/, /preview\.responseWords/, /preview\.returnWords/], [/AVG_COMMISSION_BY_SEGMENT/, /EST_RESPONSE_RATE_BY_SEGMENT/, /\?\?\s*12000\b/, /\bavgCommission\b/, /industry benchmark/i]],
+  ]
+  for (const [f, must, mustNot] of SURF4) {
+    const c = code(f)
+    check(`${f} reads through the one reader and prints the words (stripped source: ${must.length} required${mustNot.length ? `, ${mustNot.length} retired gone` : ""})`, c.length > 0 && must.every((re) => re.test(c)) && mustNot.every((re) => !re.test(c)), { missing: must.filter((re) => !re.test(c)).map(String), stillThere: mustNot.filter((re) => re.test(c)).map(String) })
+  }
+  check("…POSITIVE CONTROL: the surface finder misses a read named only in a comment, and sees the retired table in live code", !/projectionNoteFromDiagnostics\(\s*s\.diagnostics\s*\)/.test(stripComments("// projectionNoteFromDiagnostics(s.diagnostics)\nconst x = 1\n")) && /AVG_COMMISSION_BY_SEGMENT/.test(stripComments("const AVG_COMMISSION_BY_SEGMENT: Record<string, number> = { sphere: 10000 }\n")))
+
+  // ── THE SWEEP: the files this follow-up fixed match NO shape (rate or money literal) ──
+  const FIXED4 = ["lib/lifetime-customer-npv/scorer.ts", "lib/lifetime-customer-npv/current.ts", "lib/direct-mail/return-preview.ts", "app/dashboard/campaigns/mail/components/create-campaign-dialog.tsx", "lib/income-forecast/forecaster.ts", "app/actions/lifetime-npv.ts"]
+  check("the lifetime-value scorer and its readers, the forecaster, the mail preview and the dialog match NO sweep shape — rate or money literal (stripped source); the three OPEN hits FU3 listed are gone", FIXED4.every((f) => existsSync(join(ROOT, f)) && sweepHits(raw(f)).length === 0), FIXED4.map((f) => [f, existsSync(join(ROOT, f)) ? sweepHits(raw(f)) : "absent"]))
 }
 
 main().catch((e) => { console.error(e); console.log(`${passed} passed, ${failed + 1} failed`); console.log("WAVE159_C_FAIL"); process.exit(1) })
