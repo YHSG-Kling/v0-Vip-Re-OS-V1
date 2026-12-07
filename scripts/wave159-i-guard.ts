@@ -219,7 +219,9 @@ async function main() {
     G.__I.agentCtxAsked = 0
     const sRec = await drive(() => STUDIO.createCampaign({ campaignName: "Join us", campaignType: "recruitment" }))
     const askedAfterRec = G.__I.agentCtxAsked
-    const sCtl = await drive(() => STUDIO.createCampaign({ campaignName: "Spring listing", campaignType: "listing" }))
+    // 159K2 follow-up 2: the control sends a word the live CHECK accepts — "listing" never was one (scripts/check-vocabularies.ts),
+    // and both creators now refuse it in words before the session (lib/kernel/marketing.ts resolveMarketingCampaignType).
+    const sCtl = await drive(() => STUDIO.createCampaign({ campaignName: "Spring listing", campaignType: "listing_bundle" }))
     check("T57 NEGATIVE (red at base) Marketing Studio refuses a recruitment campaign before it asks for a session",
       (sRec.r as Row)?.success === false && /Recruiting is not a customer marketing campaign/.test(String((sRec.r as Row)?.error)) && askedAfterRec === 0, { sRec, askedAfterRec })
     check("…POSITIVE CONTROL a listing campaign passes that check and reaches the session (asked once)", G.__I.agentCtxAsked === 1, { asked: G.__I.agentCtxAsked, sCtl: sCtl.threw ?? sCtl.r })
@@ -227,7 +229,7 @@ async function main() {
     const ctx = { userId: U_BROKER, brokerageId: B }
     const kRec = await drive(() => KMKT.createMarketingCampaign({ ctx, campaignName: "Recruit agents", campaignType: "recruitment" }))
     const kWrites = km.writes.filter((w) => w.table === "marketing_campaigns").length
-    await drive(() => KMKT.createMarketingCampaign({ ctx, campaignName: "Open house push", campaignType: "listing" }))
+    await drive(() => KMKT.createMarketingCampaign({ ctx, campaignName: "Open house push", campaignType: "listing_bundle" }))
     check("T57 NEGATIVE (red at base) the kernel campaign creator refuses recruitment and writes nothing",
       (kRec.r as Row)?.success === false && /Recruiting is not a customer marketing campaign/.test(String((kRec.r as Row)?.error)) && kWrites === 0, { kRec, kWrites })
     check("…POSITIVE CONTROL a listing campaign reaches the insert", km.writes.filter((w) => w.table === "marketing_campaigns").length === 1)
