@@ -29,51 +29,6 @@
    "rank": "e",
    "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
   },
-  "app/actions/ai-communication-hub.ts::analyzeConversationHealth": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/ai-communication-hub.ts::analyzeMessageSentiment": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/ai-communication-hub.ts::generateCommunicationSummary": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/ai-communication-hub.ts::generateSmartResponse": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/ai-communication-hub.ts::prioritizeInbox": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/ai-communication-hub.ts::sendMessage": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/ai-identity.ts::generateAssistantFaceOptionsAction": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - AI spend: tier/seat check before the model call"
-  },
-  "app/actions/ai-identity.ts::generateIdentityPreview": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - AI spend: tier/seat check before the model call"
-  },
-  "app/actions/ai-identity.ts::previewAssistantVoiceAction": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - AI spend: tier/seat check before the model call"
-  },
   "app/actions/ai-isa/accept-handoff.ts::acceptAIISAHandoff": {
    "status": "OPEN",
    "rank": "c",
@@ -119,39 +74,9 @@
    "rank": "c",
    "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
   },
-  "app/actions/ai-newsletter.ts::aiAnalyzeNewsletterPerformance": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/ai-newsletter.ts::aiGenerateSubjectLines": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/ai-newsletter.ts::aiOptimizeSendTime": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/ai-newsletter.ts::aiPersonalizeNewsletter": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/ai-newsletter.ts::aiWriteNewsletterContent": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
   "app/actions/ai-newsletter.ts::queueNewsletterForContact": {
    "status": "OPEN",
    "rank": "d",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/ai-newsletter.ts::sendNewsletter": {
-   "status": "OPEN",
-   "rank": "c",
    "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
   },
   "app/actions/ai-offer-creation.ts::aiCalculateEscalation": {
@@ -367,16 +292,6 @@
    "status": "ADJUDICATED",
    "evidence": "own-row: update pinned to brokerage + concession_agent_id = session agent + requested state - lib/commission/agent-concession.ts:507-510"
   },
-  "app/actions/communications.ts::sendEmail": {
-   "status": "OPEN",
-   "rank": "d",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/communications.ts::sendSMS": {
-   "status": "OPEN",
-   "rank": "d",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
   "app/actions/compliance-bridge-actions.ts::acceptOfferConditionallyAction": {
    "status": "OPEN",
    "rank": "c",
@@ -487,21 +402,6 @@
    "rank": "c",
    "lane": "next wave (suggested) - deal desk: requireDealDesk"
   },
-  "app/actions/email-campaigns.ts::aiComposeEmail": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/email-campaigns.ts::sendEmailCampaign": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/email-campaigns.ts::updateEmailCampaign": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
   "app/actions/forms-kernel.ts::launchEsignAction": {
    "status": "OPEN",
    "rank": "c",
@@ -533,11 +433,6 @@
    "lane": "next wave (suggested) - listing reach: own listing or tenant admin"
   },
   "app/actions/inbox-quick-draft.ts::quickDraftForConversation": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - seat triage"
-  },
-  "app/actions/inbox.ts::convertLeadFromInbox": {
    "status": "OPEN",
    "rank": "c",
    "lane": "next wave (suggested) - seat triage"
@@ -581,11 +476,6 @@
    "status": "OPEN",
    "rank": "c",
    "lane": "next wave (suggested) - seat triage"
-  },
-  "app/actions/lead-magnets-actions.ts::createLeadMagnetAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
   },
   "app/actions/listings-kernel.ts::createListingWithSellerContact": {
    "status": "OPEN",
@@ -801,26 +691,6 @@
    "rank": "c",
    "lane": "next wave (suggested) - lead desk: resolveLeadVisibility / LEAD_DESK_USER_TYPES"
   },
-  "app/actions/reputation-kernel.ts::assignGiftAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - contact reach: assertAgentOwnsContact"
-  },
-  "app/actions/reputation-kernel.ts::markGiftSentAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - contact reach: assertAgentOwnsContact"
-  },
-  "app/actions/reputation-kernel.ts::respondToReviewAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - contact reach: assertAgentOwnsContact"
-  },
-  "app/actions/reputation-kernel.ts::saveThankYouTemplateAction": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - contact reach: assertAgentOwnsContact"
-  },
   "app/actions/seller-coaching.ts::dismissCoachingCard": {
    "status": "OPEN",
    "rank": "c",
@@ -959,36 +829,6 @@
    "status": "ADJUDICATED",
    "evidence": "own-row: ownVoiceForConsent proves the voice is the session user's before the consent row - app/actions/twin-studio.ts:641, called :661"
   },
-  "app/actions/twin-studio.ts::createTwinDraft": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/twin-studio.ts::deleteTwin": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/twin-studio.ts::finalizeTwin": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/twin-studio.ts::setDefaultTwin": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/twin-studio.ts::setTwinStockVoice": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/twin-studio.ts::updateTwinDetails": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
   "app/actions/twin-studio.ts::withdrawMyVoiceConsent": {
    "status": "ADJUDICATED",
    "evidence": "own-row: ownVoiceForConsent - app/actions/twin-studio.ts:641, called :687; a person withdrawing their own voice consent"
@@ -1037,31 +877,6 @@
    "rank": "c",
    "lane": "next wave (suggested) - vendor bench: requireVendorActor / requireLenderVendorActor"
   },
-  "app/actions/video-generation.ts::createScriptVariation": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/video-generation.ts::generateVideoFromScript": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/video-generation.ts::generateVideoScript": {
-   "status": "OPEN",
-   "rank": "e",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/video-generation.ts::recordVideoEngagementEvent": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/actions/video-generation.ts::saveVideoScript": {
-   "status": "OPEN",
-   "rank": "c",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
   "app/actions/video.ts::generateVideoScriptAction": {
    "status": "OPEN",
    "rank": "e",
@@ -1086,11 +901,6 @@
    "status": "OPEN",
    "rank": "c",
    "lane": "next wave (suggested) - deal desk: requireDealDesk"
-  },
-  "app/actions/voice-call-bridge.ts::triggerAiVoiceCall": {
-   "status": "OPEN",
-   "rank": "d",
-   "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
   },
   "app/actions/walkthrough-outcome.ts::setWalkthroughOutcomeAction": {
    "status": "OPEN",
@@ -1126,12 +936,6 @@
    "status": "OPEN",
    "rank": "c",
    "lane": "next wave (suggested) - content/outbound: tenant-admin or own-agent row"
-  },
-  "app/api/elevenlabs/voice-clone/route.ts::POST": {
-   "status": "OPEN",
-   "rank": "a",
-   "lane": "159F4 (voice identity) for the code; 159B2 m1387 for the avp_brokerage policy - R3-02 confirmed by the integrator",
-   "note": "another agent's profile_id: cookie update at route.ts:301 under the tenant-only avp_brokerage policy, then service agents.voice_id via syncAgentVoiceId at :324"
   },
   "app/api/internal/voice-tts/route.ts::POST": {
    "status": "ADJUDICATED",
