@@ -147,7 +147,10 @@ export async function sendEmail(params: {
   // Pass raw body HTML — do NOT call assembleEmail() here; that would double-assemble.
   const result = await dispatchEmail({
     to: contact.email,
-    from: params.from ?? "",
+    // 159F5 (R2D-P2a): the From is NEVER the caller's. `params.from` reached the platform SendGrid key as the sender, so any
+    // session could send as any address. undefined = the dispatcher resolves the tenant's verified sender (lib/providers/
+    // outbound-sender) and refuses when there is none. The parameter stays in the signature, ignored, so no caller breaks.
+    from: undefined,
     subject: params.subject,
     html: params.html,
     text: params.text,

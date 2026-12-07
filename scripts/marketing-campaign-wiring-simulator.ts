@@ -326,7 +326,9 @@ const CHECKS: Check[] = [
     file: "email",
     name: "no `const { data } = await supabase…` in email-campaigns (every query destructures error)",
     assert: (s) => undestructuredSupabaseReads(s) === 0,
-    mutate: (raw) => replaceOnce(raw, "const { data: existing, error: existingError } = await supabase\n      .from(\"email_campaigns\")\n      .select(\"status, brokerage_id\")", "const { data: existing } = await supabase\n      .from(\"email_campaigns\")\n      .select(\"status, brokerage_id\")\n    const existingError = null"),
+    // 159F5: the campaign reads now select the authority columns too (work reach, approval reset) — the anchor is the read's
+    // destructuring, not its column list.
+    mutate: (raw) => replaceOnce(raw, "const { data: existing, error: existingError } = await supabase\n      .from(\"email_campaigns\")", "const existingError = null\n    const { data: existing } = await supabase\n      .from(\"email_campaigns\")"),
   },
   {
     id: "email/stats-checks-errors",

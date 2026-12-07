@@ -254,7 +254,7 @@ async function main() {
     ad_campaigns: o.campaign === null ? [] : [{ id: CAMP, brokerage_id: B1, platform: "vibe_ctv", status: "draft", daily_budget: 25, targeting_config: { play: "ctv", zips: ["33602"], video_project_id: VID, creative_video_url: "https://cdn.example/12-oak.mp4" }, ...(o.campaign ?? {}) }],
     agent_action_ledger: [],
   }, { uuidIds: true, refuse: o.refuse })
-  const stage = (db: ReturnType<typeof adWorld>) => stageCtvCampaign({ brokerageId: B1, agentUserId: U1, videoProjectId: VID, dailyBudgetCents: 2500, targeting: { zips: ["33602"] }, client: db as never })
+  const stage = (db: ReturnType<typeof adWorld>) => stageCtvCampaign({ brokerageId: B1, agentUserId: U1, videoProjectId: VID, dailyBudgetCents: 2500, targeting: { cities: ["Tampa"] }, client: db as never })
   {
     const db = adWorld({}, { campaign: null })
     const r = await stage(db)

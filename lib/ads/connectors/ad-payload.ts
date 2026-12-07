@@ -155,26 +155,44 @@ export function validateAdReadiness(input: AdBuildInput): ValidationResult {
     if (category !== "HOUSING") {
       violations.push("specialAdCategory must be HOUSING for real-estate ads")
     } else {
-      if (input.targeting.ageMin != null && input.targeting.ageMin > 18) violations.push("HOUSING ads cannot narrow by age (ageMin must be 18)")
-      if (input.targeting.ageMax != null && input.targeting.ageMax < 65) violations.push("HOUSING ads cannot narrow by age (ageMax must be 65+)")
-      if ((input.targeting.genders ?? []).length > 0) violations.push("HOUSING ads cannot target by gender")
-      if (input.targeting.locations.some((l) => (l.radiusMiles ?? 0) > 0 && (l.radiusMiles ?? 0) < 15)) violations.push("HOUSING ads cannot use a radius under 15 miles")
       // WAVE 148 (148C): the header always said the category disables ZIP targeting; the validator never checked it. A ZIP list
-      // is the classic redlining proxy — refused, not silently dropped by the payload builder.
-      if (input.targeting.locations.some((l) => !!l.zip?.trim())) violations.push("HOUSING ads cannot target by ZIP code — use a city / region with a radius of 15 miles or more")
+      // is the classic redlining proxy — refused, not silently dropped by the payload builder. 159F5: the one shared rule below.
+      violations.push(...housingTargetingViolations("meta", { ageMin: input.targeting.ageMin, ageMax: input.targeting.ageMax, genders: input.targeting.genders, locations: input.targeting.locations }))
     }
   } else {
     // Google: every ad needs a final URL; responsive ads need real copy.
     if (!input.creative.destinationUrl?.trim()) missing.push("creative.destinationUrl")
     // WAVE 148 (148C): Google's housing personalized-advertising policy (US / Canada) restricts the same narrowing Meta's HOUSING
     // category does — age, gender, ZIP code (parental / marital status have no field here). The Google branch checked NONE of it.
-    if (input.targeting.ageMin != null && input.targeting.ageMin > 18) violations.push("housing ads on Google cannot narrow by age (ageMin must be 18)")
-    if (input.targeting.ageMax != null && input.targeting.ageMax < 65) violations.push("housing ads on Google cannot narrow by age (ageMax must be 65+)")
-    if ((input.targeting.genders ?? []).length > 0) violations.push("housing ads on Google cannot target by gender")
-    if (input.targeting.locations.some((l) => !!l.zip?.trim())) violations.push("housing ads on Google cannot target by ZIP code")
+    violations.push(...housingTargetingViolations("google", { ageMin: input.targeting.ageMin, ageMax: input.targeting.ageMax, genders: input.targeting.genders, locations: input.targeting.locations }))
   }
 
   return { ready: missing.length === 0 && violations.length === 0, missing, violations }
+}
+
+/**
+ * THE ONE HOUSING-GEOGRAPHY / DEMOGRAPHY RULE (wave 159, lane 159F5 — R2D-06). A housing ad never narrows by age, by gender or
+ * by ZIP code, on ANY channel: a ZIP list is the classic redlining / steering proxy, and age and gender are protected
+ * characteristics (FHA; the Meta settlement's HOUSING category; Google's housing personalized-advertising policy). Meta and Google
+ * each carried their own inline copy of these checks and the CTV builder (lib/ads/ctv-campaign.ts stageCtvCampaign) carried none,
+ * so a housing TV spot took a ZIP list the other two refused. One rule, three callers — validateAdReadiness's Meta and Google
+ * branches and stageCtvCampaign. Meta alone adds its 15-mile minimum radius (its settlement's own term). PURE.
+ */
+export type HousingAdChannel = "meta" | "google" | "ctv"
+export function housingTargetingViolations(
+  channel: HousingAdChannel,
+  t: { ageMin?: number | null; ageMax?: number | null; genders?: readonly string[] | null; zips?: readonly string[] | null; locations?: ReadonlyArray<{ zip?: string | null; radiusMiles?: number | null }> | null },
+): string[] {
+  const who = channel === "meta" ? "HOUSING ads" : channel === "google" ? "housing ads on Google" : "housing ads on connected TV"
+  const out: string[] = []
+  if (t.ageMin != null && t.ageMin > 18) out.push(`${who} cannot narrow by age (ageMin must be 18)`)
+  if (t.ageMax != null && t.ageMax < 65) out.push(`${who} cannot narrow by age (ageMax must be 65+)`)
+  if ((t.genders ?? []).length > 0) out.push(`${who} cannot target by gender`)
+  if (channel === "meta" && (t.locations ?? []).some((l) => (l.radiusMiles ?? 0) > 0 && (l.radiusMiles ?? 0) < 15)) out.push(`${who} cannot use a radius under 15 miles`)
+  if ((t.locations ?? []).some((l) => !!String(l.zip ?? "").trim()) || (t.zips ?? []).some((z) => !!String(z ?? "").trim())) {
+    out.push(channel === "meta" ? `${who} cannot target by ZIP code — use a city / region with a radius of 15 miles or more` : `${who} cannot target by ZIP code — use a city, DMA or region`)
+  }
+  return out
 }
 
 export interface MetaAdStructure { campaign: Record<string, unknown>; adSet: Record<string, unknown>; adCreative: Record<string, unknown>; ad: Record<string, unknown> }

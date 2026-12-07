@@ -33,8 +33,9 @@ interface CampaignRow {
   template_id: string | null
   status: string
   audience_segment_id: string | null
-  /** users.id of the person who composed / scheduled the campaign — the approval evidence the version record carries. */
+  /** users.id of the person who composed the campaign. NOT the approver (159F5, R2D-02) — see resolveCampaignApprover. */
   created_by: string | null
+  approval_status?: string | null
 }
 
 async function resolveCampaignHtml(svc: Svc, campaign: CampaignRow): Promise<string | null> {
@@ -80,9 +81,9 @@ export interface CampaignSendResult {
 /** Send one campaign now (service-side). Callers own auth; the consent gate
  *  lives inside dispatchEmail. Safe against double-send via the 'sending'
  *  status claim. */
-export async function sendCampaignNow(svc: Svc, campaignId: string): Promise<CampaignSendResult> {
+export async function sendCampaignNow(svc: Svc, campaignId: string, opts?: { sentBy?: string | null }): Promise<CampaignSendResult> {
   const { data: c, error: campaignReadErr } = await svc.from("email_campaigns")
-    .select("id, brokerage_id, agent_id, subject_line, content, template_id, status, audience_segment_id, created_by")
+    .select("id, brokerage_id, agent_id, subject_line, content, template_id, status, audience_segment_id, created_by, approval_status")
     .eq("id", campaignId).maybeSingle()
   if (campaignReadErr) return { ok: false, sent: 0, failed: 0, recipients: 0, error: `Campaign read refused: ${campaignReadErr.message}` }
   const campaign = c as CampaignRow | null
@@ -101,7 +102,9 @@ export async function sendCampaignNow(svc: Svc, campaignId: string): Promise<Cam
   // a phase that cannot run refuses the send — "nobody checked" never goes out as "checked and fine".
   // 159E2: the phase also resolves WHO the campaign speaks as (campaignAgentUser — agents.id crossed to the person) and hands
   // that person back, so the brand it checks against and the send below name the same users.id.
-  const preflight = await preflightCampaignCopy(svc, campaign, html)
+  // 159F5 (R2D-02): WHO approved what goes out — the recorded approver, else the person releasing it — never created_by.
+  const approver = await resolveCampaignApprover(svc, campaign, opts?.sentBy ?? null)
+  const preflight = await preflightCampaignCopy(svc, campaign, html, approver)
   if (!preflight.ok) return { ok: false, sent: 0, failed: 0, recipients: 0, error: preflight.error }
   const agentUser = preflight.agentUser
 
@@ -324,7 +327,7 @@ export async function sendCampaignNow(svc: Svc, campaignId: string): Promise<Cam
       const { recordDoorPublication } = await import("@/lib/marketing/humanize-final")
       const rec = await recordDoorPublication(svc, {
         brokerageId: campaign.brokerage_id, assetKind: "email_campaign", assetTable: "email_campaigns", assetId: campaignId, content: html,
-        approvedBy: campaign.created_by, approvedAt: null, via: "email_campaign_send", ref: null,
+        approvedBy: approver, approvedAt: null, via: "email_campaign_send", ref: null,
       })
       if (!rec.ok) console.error(`[email-campaign-sender] campaign ${campaignId} sent, but the version that went out was NOT recorded: ${rec.error}`)
     } catch (e) {
@@ -346,7 +349,7 @@ export async function sendCampaignNow(svc: Svc, campaignId: string): Promise<Cam
  * The pre-send half of the ONE final phase for a campaign (R10). The person who sends (sendEmailCampaign) or schedules
  * (runScheduledEmailCampaigns) the campaign IS its approval; the check refuses only what no approval waives. Never throws.
  */
-async function preflightCampaignCopy(svc: Svc, campaign: CampaignRow, html: string): Promise<{ ok: true; agentUser: CampaignAgentUser } | { ok: false; error: string }> {
+async function preflightCampaignCopy(svc: Svc, campaign: CampaignRow, html: string, approver: string | null): Promise<{ ok: true; agentUser: CampaignAgentUser } | { ok: false; error: string }> {
   try {
     const agentUser = await campaignAgentUser(svc, campaign)
     if (!agentUser.ok) return { ok: false, error: agentUser.error }
@@ -355,12 +358,43 @@ async function preflightCampaignCopy(svc: Svc, campaign: CampaignRow, html: stri
     if (brand.error) console.warn(`[email-campaign-sender] campaign ${campaign.id}: ${brand.error}`)
     const check = await checkDistributionPublication(svc, {
       brokerageId: campaign.brokerage_id, assetKind: "email_campaign", assetTable: "email_campaigns", assetId: campaign.id, content: html,
-      approval: { approved: true, by: campaign.created_by, at: null }, tenantBrand: brand.brand,
+      approval: { approved: true, by: approver, at: null }, tenantBrand: brand.brand,
     })
     return check.ok ? { ok: true, agentUser } : { ok: false, error: `Not sent — ${check.reason}` }
   } catch (e) {
     return { ok: false, error: `Not sent — the final copy check could not run (${(e as Error)?.message ?? String(e)})` }
   }
+}
+
+/**
+ * WHO APPROVED THIS CAMPAIGN (wave 159, lane 159F5 — R2D-02). The version record and the final phase used to name
+ * `created_by` — the COMPOSER — as the approver, so a campaign nobody approved went on record as approved by whoever typed it.
+ * email_campaigns has no approved_by column (adding one is a migration, and the table's write policies are OWNER-HELD with lane
+ * 159B2), so the approver is READ from the receipts the approval doors already write (agent_action_ledger, executed rows on this
+ * campaign in its own tenant):
+ *   · approval_status 'approved' → the actor of the latest approval decision — compliance.campaign.approve (withComplianceWrite)
+ *     or email.campaign.update — whose detail.approval_decision is 'approved';
+ *   · otherwise → the person releasing it now (`sentBy`, the manual send), else the person who scheduled it
+ *     (email.campaign.schedule) for the cron;
+ *   · nothing recorded → null: "no approver on record" is said as null, never guessed as the composer.
+ * A ledger that cannot be read is logged and treated as nothing recorded (the send's gates are upstream; this names a person).
+ * Exported for the driven guard (scripts/wave159-f5-guard.ts) and any caller that must show the approver.
+ */
+export async function resolveCampaignApprover(svc: Svc, campaign: { id: string; brokerage_id: string; approval_status?: string | null }, sentBy: string | null): Promise<string | null> {
+  type LedgerRow = { action: string; actor_user_id: string | null; detail: Record<string, unknown> | null; created_at: string | null }
+  const { data, error } = await svc.from("agent_action_ledger")
+    .select("action, actor_user_id, detail, created_at")
+    .eq("brokerage_id", campaign.brokerage_id).eq("subject_id", campaign.id).eq("status", "executed")
+    .in("action", ["compliance.campaign.approve", "email.campaign.update", "email.campaign.schedule"])
+    .order("created_at", { ascending: false }).limit(50)
+  if (error) console.error(`[email-campaign-sender] campaign ${campaign.id}: approval receipts unreadable (${error.message}) — no recorded approver`)
+  const rows: LedgerRow[] = error ? [] : ((data ?? []) as LedgerRow[])
+  if (campaign.approval_status === "approved") {
+    const decision = rows.find((r) => r.action !== "email.campaign.schedule" && (r.detail as { approval_decision?: unknown } | null)?.approval_decision === "approved")
+    if (decision?.actor_user_id) return decision.actor_user_id
+  }
+  if (sentBy) return sentBy
+  return rows.find((r) => r.action === "email.campaign.schedule")?.actor_user_id ?? null
 }
 
 /** Cron work: every scheduled campaign whose send_date has arrived goes out. */

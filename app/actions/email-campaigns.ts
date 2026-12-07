@@ -305,7 +305,7 @@ async function readCampaignSeat(
 }
 
 /** WORK authority over the campaign (see above). `own` = the author or the agent themself. Fail closed on a blind read. */
-async function campaignWorkReach(viewer: CampaignViewer, campaign: CampaignAuthorityRow, verb: "change" | "send"): Promise<{ ok: true; own: boolean } | { ok: false; error: string }> {
+async function campaignWorkReach(viewer: CampaignViewer, campaign: CampaignAuthorityRow, verb: "change" | "send" | "schedule" | "delete"): Promise<{ ok: true; own: boolean } | { ok: false; error: string }> {
   if (campaign.created_by === viewer.userId) return { ok: true, own: true }
   const { createServiceClient } = await import("@/lib/supabase/service")
   const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
@@ -391,6 +391,8 @@ export async function updateEmailCampaign(
       const decided = await withComplianceWrite(svc as never, seat.viewer, {
         act: "approve_campaign", target: complianceTargetOf(campaignRow), record: { table: "email_campaigns", id: campaignId },
         expectedVersion: updates.expectedVersion ?? null, currentVersion: campaignRow.updated_at ?? null, reason: updates.reason ?? null,
+        // 159F5 (R2D-02): the decision itself rides the audit row — the sender reads WHO approved from here (resolveCampaignApprover).
+        detail: { approval_decision: updates.approvalStatus },
       }, async ({ expectedVersion }) => {
         // Compare-and-set on the version the officer saw; the row count is the answer (0 rows = it changed since).
         const { data: rows, error: casError } = await svc.from("email_campaigns")
@@ -422,6 +424,12 @@ export async function updateEmailCampaign(
     if (updates.sendDate !== undefined) payload.send_date = updates.sendDate
     if (updates.status !== undefined) payload.status = updates.status
     if (updates.approvalStatus !== undefined) payload.approval_status = updates.approvalStatus
+    // 159F5 (R2D-P2b): AN EDIT AFTER APPROVAL RESETS APPROVAL. The approver approved THESE words; changed words are not approved.
+    // Before this, an approved campaign's subject or body could be rewritten and then sent (or sent by a compliance officer) as
+    // approved. A request that both edits and decides is an approver deciding on the words they are saving, and stands.
+    const changesCopy = (["campaignName", "subjectLine", "content", "previewText"] as const).some((k) => updates[k] !== undefined)
+    const approvalReset = changesCopy && !decides && campaignRow.approval_status === "approved"
+    if (approvalReset) payload.approval_status = "pending"
 
     const { data, error } = await supabase
       .from("email_campaigns")
@@ -436,9 +444,12 @@ export async function updateEmailCampaign(
 
     revalidatePath("/dashboard/marketing/studio")
     revalidatePath("/newsletters")
-    return { success: true, campaign: data }
+    return approvalReset
+      ? { success: true, campaign: data, approvalReset: true, notice: "Saved. The copy changed after it was approved, so the campaign needs approval again before a compliance officer can send it." }
+      : { success: true, campaign: data }
   }
-  return await ledgerSessionAction({ brokerageId: auth.brokerageId, action: "email.campaign.update", actor: { type: "user", userId: auth.userId }, subject: { type: "email_campaign", id: campaignId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, ledgered).then((r) => r as Awaited<ReturnType<typeof ledgered>>)
+  // 159F5 (R2D-02): the approval decision rides this receipt (detail.approval_decision) — the sender reads the approver from it.
+  return await ledgerSessionAction({ brokerageId: auth.brokerageId, action: "email.campaign.update", actor: { type: "user", userId: auth.userId }, subject: { type: "email_campaign", id: campaignId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", ...(updates.approvalStatus !== undefined ? { detail: { approval_decision: updates.approvalStatus } } : {}) }, ledgered).then((r) => r as Awaited<ReturnType<typeof ledgered>>)
   } catch (error) {
     return handleError(error, "updateEmailCampaign")
   }
@@ -461,7 +472,7 @@ export async function deleteEmailCampaign(campaignId: string) {
 
     const { data: existing, error: existingError } = await supabase
       .from("email_campaigns")
-      .select("status, brokerage_id")
+      .select("id, status, brokerage_id, created_by, agent_id, approval_status, updated_at")
       .eq("id", campaignId)
       .maybeSingle()
 
@@ -473,14 +484,28 @@ export async function deleteEmailCampaign(campaignId: string) {
     if (existing.status === "sent") {
       return { success: false, error: "Cannot delete a sent campaign" }
     }
+    if (existing.status === "sending") return { success: false, error: "This campaign is sending right now and cannot be deleted." }
 
-    const { error } = await supabase
+    // 159F5 (R2D-02): WHO may delete — the same WORK authority as a change (campaignWorkReach: the author, the campaign's agent, or
+    // a tenant admin who oversees that agent). Before this the tenant check was the only gate, so any seat deleted any agent's
+    // campaign. A compliance officer approves and sends; deleting an agent's work is not in that seat's write vocabulary.
+    const seat = await readCampaignSeat(supabase, auth)
+    if (!seat.ok) return { success: false, error: seat.error }
+    if (seat.compliance) return { success: false, error: "A compliance officer approves and sends campaigns but does not delete them — the campaign's agent or their broker can. Nothing was deleted." }
+    const work = await campaignWorkReach(seat.viewer, existing as CampaignAuthorityRow, "delete")
+    if (!work.ok) return { success: false, error: work.error }
+
+    // COUNTED (CLAUDE.md §3): a delete that matches nothing resolves exactly like one that worked.
+    const { data: removed, error } = await supabase
       .from("email_campaigns")
       .delete()
       .eq("id", campaignId)
       .eq("brokerage_id", auth.brokerageId)
+      .neq("status", "sending").neq("status", "sent")
+      .select("id")
 
     if (error) throw error
+    if (((removed ?? []) as unknown[]).length !== 1) return { success: false, error: "The campaign was not deleted — it changed or was already gone. Reload and try again." }
 
     revalidatePath("/dashboard/marketing/studio")
     revalidatePath("/newsletters")
@@ -655,7 +680,7 @@ export async function sendEmailCampaign(
           if (casError) return { error: `The campaign was not sent: ${casError.message}` }
           const claimed = ((rows ?? []) as unknown[]).length
           if (claimed !== 1) return { rows: claimed, result: {} }
-          const result = await sendCampaignNow(svc, campaignId)
+          const result = await sendCampaignNow(svc, campaignId, { sentBy: actorUserId })
           if (!result.ok) return { error: result.error ?? "Send failed" }
           return { rows: 1, result: { recipientCount: result.recipients, sent: result.sent, failed: result.failed } }
         })
@@ -681,7 +706,7 @@ export async function sendEmailCampaign(
       subject: { type: "email_campaign", id: campaignId },
       riskClass: "COMMUNICATION", reasonCode: "HUMAN_REQUESTED", channel: "email", detail: { own_campaign: ownCampaign },
     }, async (): Promise<SendOutcome> => {
-      const result = await sendCampaignNow(createServiceClient(), campaignId)
+      const result = await sendCampaignNow(createServiceClient(), campaignId, { sentBy: actorUserId })
       if (!result.ok) return { success: false, error: result.error ?? "Send failed" }
       return { success: true, recipientCount: result.recipients, sent: result.sent, failed: result.failed }
     })) as SendOutcome
@@ -741,7 +766,7 @@ export async function scheduleEmailCampaign(
 
     const { data: existing, error: existingError } = await supabase
       .from("email_campaigns")
-      .select("status, content, subject_line, brokerage_id")
+      .select("id, status, content, subject_line, brokerage_id, created_by, agent_id, approval_status, updated_at")
       .eq("id", campaignId)
       .maybeSingle()
 
@@ -751,8 +776,20 @@ export async function scheduleEmailCampaign(
       return { success: false, error: "Forbidden" }
     }
     if (existing.status === "sent") return { success: false, error: "Cannot schedule a sent campaign" }
+    if (existing.status === "sending") return { success: false, error: "This campaign is sending right now — it cannot be rescheduled." }
     if (!existing.content) return { success: false, error: "Add content before scheduling" }
     if (!existing.subject_line) return { success: false, error: "Add a subject line before scheduling" }
+
+    // 159F5 (R2D-02): a schedule is a DEFERRED SEND — the send-email-campaigns cron mails the agent's audience at send_date — so
+    // it takes the send's own WORK authority (campaignWorkReach: the author, the campaign's agent, or a tenant admin who oversees
+    // that agent). Before this the tenant check was the only gate: any seat scheduled any agent's campaign to its audience. A
+    // compliance officer sends an approved campaign NOW through the recorded compliance send; the schedule is the agent's or
+    // their broker's (the same split updateEmailCampaign already holds for send_date).
+    const seat = await readCampaignSeat(supabase, auth)
+    if (!seat.ok) return { success: false, error: seat.error }
+    if (seat.compliance) return { success: false, error: "A compliance officer sends an approved campaign now; the schedule is set by its agent or their broker. Nothing was scheduled." }
+    const work = await campaignWorkReach(seat.viewer, existing as CampaignAuthorityRow, "schedule")
+    if (!work.ok) return { success: false, error: work.error }
 
     const { data, error } = await supabase
       .from("email_campaigns")
@@ -762,10 +799,12 @@ export async function scheduleEmailCampaign(
       })
       .eq("id", campaignId)
       .eq("brokerage_id", auth.brokerageId)
+      .neq("status", "sending").neq("status", "sent")
       .select()
       .maybeSingle()
 
     if (error) throw error
+    if (!data) return { success: false, error: "The campaign was not scheduled — it changed since you opened it. Reload and try again." }
 
     revalidatePath("/dashboard/marketing/studio")
     revalidatePath("/newsletters")

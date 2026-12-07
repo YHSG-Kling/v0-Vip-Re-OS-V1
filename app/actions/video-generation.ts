@@ -25,6 +25,8 @@ import {
   buildComplianceSystemBlocks,
   precheckBriefForFairHousing,
   postcheckScript,
+  detectFairHousingRedFlags,
+  escalateScriptToHumanReview,
 } from "@/lib/video/script-compliance"
 import type { ScriptType, ApprovalStatus, VideoScript, ScriptVariation, VideoEventType } from "@/app/types/video-generation"
 import { VIDEO_EVENT_TYPES, PERFORMANCE_THRESHOLDS } from "@/app/types/video-generation"
@@ -49,6 +51,11 @@ import { VIDEO_EVENT_TYPES, PERFORMANCE_THRESHOLDS } from "@/app/types/video-gen
 // Until that ruling, this page says "$500 per lead" beside its figure so the
 // reader can see which estimate they are looking at.
 const VIDEO_LEAD_VALUE_ESTIMATE = 500
+
+/** 159F5 (R2D-05): a render HELD by createVideoProject's compliance scan, returned as the hold in words — never thrown as a crash. */
+function renderHeld(created: { error?: string | null; complianceReviewId?: string | null }): { success: false; complianceHold: true; complianceReviewId: string | null; error: string } {
+  return { success: false, complianceHold: true, complianceReviewId: created.complianceReviewId ?? null, error: created.error ?? "Compliance HOLD: this script is held for a human compliance review and was not rendered." }
+}
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
 // THE ONE speaking-pace vocabulary (§6). The word counts a duration tier asks
 // for are DERIVED from its declared seconds at WORDS_PER_MINUTE — never a
@@ -377,6 +384,12 @@ export async function updateScriptApprovalStatus(
     : ((target as { created_by: string | null }).created_by ?? { agentId: null })
   const reach = await assertOverseesAgentWork(supabase, { userId: actorUserId, brokerageId, userType: callerType }, owner, "script")
   if (!reach.ok) throw new Error(reach.error)
+  // AUTHOR ≠ APPROVER (wave 159, lane 159F5 — R2D-P2g). The comment above said it; nothing enforced it, so a broker who wrote a
+  // script (or whose own agent row it is filed under) approved it and released its render. A self-approval is refused; rejecting
+  // or returning one's own script to draft stays open (it releases nothing).
+  if (approvalStatus === "approved" && ((target as { created_by: string | null }).created_by === actorUserId || reach.basis === "own work")) {
+    throw new Error("You wrote this script, so someone else must approve it — another broker or admin who oversees your work, or the compliance officer.")
+  }
 
   const now = new Date().toISOString()
   const decision: Record<string, unknown> = {
@@ -1352,6 +1365,22 @@ export async function generateVideoScript(params: {
       }
     }
   }
+  // 159F5 (R2D-05): persona, purpose and the contact name are FREE TEXT whenever they are not one of our keys — the prompt below
+  // interpolates `personaDescriptions[personaKey] || personaKey` (and the same for the purpose), and `Contact Name:` verbatim. They
+  // reached the writing prompt with no fair-housing pre-check ("first-time buyers who are not families with kids" as a persona).
+  // Gated on the same terms as the description, BEFORE the model is called.
+  const KNOWN_PURPOSES: readonly string[] = ["welcome", "market_update", "personalized_buyer", "personalized_seller", "holiday_greeting", "thank_you", "listing_preview", "open_house"]
+  const KNOWN_PERSONAS: readonly string[] = ["first_time_buyer", "luxury_buyer", "investor", "downsizer", "relocator", "seller"]
+  const freeText: Array<[string, string | undefined]> = [
+    ["Persona", params.persona && !KNOWN_PERSONAS.includes(params.persona) ? params.persona : undefined],
+    ["Purpose", params.purpose && !KNOWN_PURPOSES.includes(params.purpose) ? params.purpose : undefined],
+    ["Contact name", params.contactName],
+  ]
+  for (const [label, text] of freeText) {
+    if (!text?.trim()) continue
+    const check = await precheckBriefForFairHousing(actor, text, journeyType)
+    if (check.blocked) return { success: false, complianceBlocked: true, error: `${label} contains a Fair Housing violation: ${check.reason}` }
+  }
 
   try {
     const { generateAIResponse } = await import("@/lib/ai")
@@ -1444,8 +1473,26 @@ Return ONLY the script text, no formatting or labels.`
 
     const script = response.text.trim()
 
-    // Advisory — the agent sees what slipped through, next to a Regenerate button.
-    const complianceWarnings = [...((await postcheckScript(actor, script, journeyType)) ?? []), ...scanForAiTells(script)]
+    // THE POST-CHECK, AND THE HUMAN WHEN IT FINDS A HARD FLAG (wave 159, lane 159F5 — R2D-05; CLAUDE.md §5). Warnings pass
+    // through beside a Regenerate button, as before. A HARD fair-housing flag used to come back as one more warning line and
+    // nothing else — escalateScriptToHumanReview (lib/video/script-compliance.ts, the survivor of the human lane) had no caller
+    // here — so no person ever saw it. Now the script is filed at approval_status 'pending_review' (the Marketing Approvals
+    // queue), its render is HELD (lib/video/video-render-hold.ts finds that row and refuses the paid render until a person
+    // clears it), and the screen is told so in the FIRST warning line. The HARD flag is detectFairHousingRedFlags — the one
+    // deterministic protected-class finder the post-check itself starts from (no database, cannot be lost to an outage); the
+    // brokerage's own blocking words and an "unknown" verdict ride as warnings here, and the render hold re-evaluates — and
+    // holds — at the paid render.
+    const complianceWarnings: string[] = [...((await postcheckScript(actor, script, journeyType)) ?? []), ...scanForAiTells(script)]
+    const hardFlags = detectFairHousingRedFlags(script, journeyType)
+    if (hardFlags.length > 0) {
+      const escalated = await escalateScriptToHumanReview({
+        actor, script, videoType: purposeKey, title: `Video script — ${purposeKey}`, redFlags: hardFlags, warnings: complianceWarnings.filter((w) => !hardFlags.includes(w)),
+      })
+      const holdMessage = escalated.ok
+        ? "Compliance HOLD: this script has a Fair Housing red flag, so it was sent to a human reviewer (Marketing Approvals). It cannot be made into a video until a reviewer approves it."
+        : `Compliance HOLD: this script has a Fair Housing red flag and cannot be made into a video. It could not be filed for review (${escalated.error ?? "unknown error"}) — edit it and generate a new one.`
+      return { success: true, script, complianceWarnings: [holdMessage, ...complianceWarnings], complianceHold: true, complianceReviewId: escalated.reviewId ?? null }
+    }
 
     return { success: true, script, complianceWarnings }
   } catch (error: any) {
@@ -1600,6 +1647,10 @@ export async function generateVideoFromScript(params: {
     // users(id) today and is scheduled to re-point to agents(id); see
     // scripts/agent-id-repoint-guard.ts), so adding a second writer that passes
     // a users id would have grown a backlog that is only allowed to shrink.
+    // 159F5 (R2D-05): EVERY script reaching this paid render — generated, free text or a library draft — passes the one render
+    // scan inside createVideoProject (evaluateVideoRenderHold: hard fair-housing flags, the brokerage's blocking words, an
+    // unevaluable script; a hold files the human review). A HOLD is not a crash: it used to be thrown as a generic failure and the
+    // screen lost the reason and the review it filed. It is returned below as the hold, in words, with the review id.
     const { createVideoProject } = await import("@/app/actions/video/create-video-project")
     const created = await createVideoProject({
       brokerageId:      auth.brokerageId ?? "",
@@ -1622,6 +1673,7 @@ export async function generateVideoFromScript(params: {
     })
 
     if (!created.success || !created.project) {
+      if (created.complianceHold) return renderHeld(created)
       console.error("[v0] Video project error:", created.error)
       throw new Error(created.error ?? "Failed to create video project")
     }

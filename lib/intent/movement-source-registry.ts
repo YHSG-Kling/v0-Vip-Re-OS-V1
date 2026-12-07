@@ -405,6 +405,12 @@ export const SOURCE_AUTHORIZATION_REQUIRED: Readonly<Record<string, { registryKe
   // robots.txt disallows every agent (both read 2026-12-03/04); the official Ad Library API (graph-api ads_archive, ad_type
   // HOUSING_ADS, an access token) is the permitted route — so the basis an owner records here is normally official_api_contract.
   meta_ad_library: { registryKey: null, what: "Meta Ad Library pages (competitor ad research for topic ideas only — Meta's official Ad Library API, which covers housing ads, needs an access grant)" },
+  // WAVE 159 (lane 159F5, R2D-03 — owner: "reddit needs to be kept for scraping both content and users"). Reddit's lead legs (the
+  // admin scrape, the cron's reddit_intent and reddit_relocation legs, lib/lead-pipeline/social-sourcer.ts) ran the scraper with no
+  // rights decision at all. Each subreddit is now a target here, exactly as a Facebook group is: an authorization scoped to a
+  // subreddit (reddit.com/r/<name>) or to the host. registryKey null — the gate holds the rule, not a registry row's status.
+  reddit_intent: { registryKey: null, what: "Reddit posts in a subreddit (first-person buying / selling needs)" },
+  reddit_relocation: { registryKey: null, what: "Reddit relocation posts in a subreddit (\"moving to\" / \"need a realtor in\")" },
 })
 
 export interface SourceAuthorization {

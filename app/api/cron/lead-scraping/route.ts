@@ -35,6 +35,7 @@ import {
   sourceRentalListings,
   sourceLinkedInRelocation,
   sourceRedditRelocation,
+  REDDIT_RUN_ESTIMATE_USD,
   sourceFacebookRecommendRealtor,
   sourceAgentSeekingPhraseIntent,
   sourceRealtySiteChatter,
@@ -1074,7 +1075,7 @@ export async function GET(request: Request) {
           // WAVE 158 (158B follow-up): THE SOURCE-RIGHTS GATE (lib/intent/movement-source-registry.ts sourceRightsDecision) for every
           // community source below — read once per market from the tenant's recorded authorizations. A refused read is no
           // authorization (every gated source then refuses — fail closed) and is said.
-          const sourceRights = (enabledSources.has("nextdoor") || enabledSources.has("facebook") || enabledSources.has("facebook_recommend_realtor"))
+          const sourceRights = (enabledSources.has("nextdoor") || enabledSources.has("facebook") || enabledSources.has("facebook_recommend_realtor") || enabledSources.has("reddit") || enabledSources.has("reddit_relocation"))
             ? await (await import("@/lib/intent/movement-signals")).loadSourceAuthorizations(supabase as never, String(market.brokerage_id ?? ""))
             : { authorizations: [], error: null }
           if (sourceRights.error) results.errors.push(`Source authorizations for ${market.name}: ${sourceRights.error} — community sources refused`)
@@ -1191,9 +1192,18 @@ export async function GET(request: Request) {
             const subreddits: string[] = motivatedParams?.reddit_subreddits?.length
               ? motivatedParams.reddit_subreddits
               : [`${market.city.toLowerCase().replace(/\s+/g, "")}realestate`, "FirstTimeHomeBuyer", "moving"]
-            const { records, cost } = await sourceReddit(subreddits, kw.reddit.terms, socialMarket)
-            sourceCostUsd += cost
-            await insertSocial(records, "reddit", "social_intent", cost)
+            // 159F5 (R2D-03): THE ONE GATE per subreddit (inside sourceReddit) and this territory's monthly budget BEFORE the paid
+            // run — the same ceiling every other paid leg here answers to. A refused subreddit or budget is named; nothing is called.
+            const redditCap = market.monthly_budget_usd ?? 100
+            const redditSpent = (market.spend_this_month ?? 0) + territorySpendUsd + sourceCostUsd
+            if (redditSpent + REDDIT_RUN_ESTIMATE_USD > redditCap) {
+              results.errors.push(`Reddit for ${market.name}: not run — ${market.name}'s monthly budget would be exceeded ($${redditSpent.toFixed(2)} + $${REDDIT_RUN_ESTIMATE_USD} of $${redditCap})`)
+            } else {
+              const reddit = await sourceReddit(subreddits, kw.reddit.terms, socialMarket, { authorizations: sourceRights.authorizations })
+              for (const r of reddit.refused) results.errors.push(`Reddit r/${r.subreddit}: refused ${r.code} — ${r.reason}`)
+              sourceCostUsd += reddit.cost
+              await insertSocial(reddit.records, "reddit", "social_intent", reddit.cost)
+            }
           }
 
           // ── Craigslist (Apify) — for-sale (seller FSBO) + housing-wanted (buyer) ─
@@ -1284,9 +1294,17 @@ export async function GET(request: Request) {
 
           // ── Reddit relocation lane — "moving to <city>" / "looking for a realtor in <city>" ─
           if (enabledSources.has("reddit_relocation")) {
-            const { records, cost } = await sourceRedditRelocation(socialMarket)
-            sourceCostUsd += cost
-            await insertSocial(records, "reddit_relocation", "social_intent", cost)
+            // 159F5 (R2D-03): the same gate and the same territory budget as the Reddit leg above.
+            const relocCap = market.monthly_budget_usd ?? 100
+            const relocSpent = (market.spend_this_month ?? 0) + territorySpendUsd + sourceCostUsd
+            if (relocSpent + REDDIT_RUN_ESTIMATE_USD > relocCap) {
+              results.errors.push(`Reddit relocation for ${market.name}: not run — ${market.name}'s monthly budget would be exceeded ($${relocSpent.toFixed(2)} + $${REDDIT_RUN_ESTIMATE_USD} of $${relocCap})`)
+            } else {
+              const reloc = await sourceRedditRelocation(socialMarket, { authorizations: sourceRights.authorizations })
+              for (const r of reloc.refused) results.errors.push(`Reddit relocation r/${r.subreddit}: refused ${r.code} — ${r.reason}`)
+              sourceCostUsd += reloc.cost
+              await insertSocial(reloc.records, "reddit_relocation", "social_intent", reloc.cost)
+            }
           }
 
           // ── Facebook "recommend a realtor" lane ──────────────────────────────────
