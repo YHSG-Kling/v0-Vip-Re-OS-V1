@@ -197,6 +197,9 @@ export interface AgentWorkListScope {
   /** The office tag of every agent in `agentIds` (agents.id → its office by the record gates' precedence) — the tenant-wide
    *  books' office-tagged view, and an office filter's evidence. */
   agentOffice: Record<string, string | null>
+  /** The NAME of every office of the tenant (locations.id → name; "Unnamed office" when blank), read with the roster — the label
+   *  of an office tag, so a caller that shows office-tagged figures (the books) never reads the offices a second time. */
+  officeNames: Record<string, string>
   /** kind lead_desk / assigned (an ISA): the `leads` row scope (lib/auth/lead-visibility.ts applyLeadRowScope applies it). */
   leads: LeadRowScope | null
   /** kind assigned only: the record ids explicitly assigned to the viewer (resolveAssignedWork) — judged by RECORD id. */
@@ -365,7 +368,7 @@ export async function resolveAgentWorkListScope(
   if (!userId || !brokerageId) return { ok: false, error: "Your seat could not be confirmed." }
   const seat = listSeatOf(viewer.userType)
   const base = (kind: AgentWorkListScope["kind"], basis: string[]): AgentWorkListScope =>
-    ({ brokerageId, kind, canWrite: false, locationIds: [], teamIds: [], agentIds: [], userIds: [], agentOffice: {}, leads: null, assigned: null, basis })
+    ({ brokerageId, kind, canWrite: false, locationIds: [], teamIds: [], agentIds: [], userIds: [], agentOffice: {}, officeNames: {}, leads: null, assigned: null, basis })
   if (seat === "none") return { ok: true, scope: base("none", ["this seat oversees no agent's records"]) }
 
   // The viewer must sit in THIS tenant — a seat of another tenant never gets a list of this one.
@@ -409,13 +412,14 @@ export async function resolveAgentWorkListScope(
     svc.from("agents").select("id, user_id, team_id, location_id").eq("brokerage_id", brokerageId),
     svc.from("users").select("id, location_id, team_id").eq("brokerage_id", brokerageId).or("location_id.not.is.null,team_id.not.is.null"),
     svc.from("teams").select("id, location_id").eq("brokerage_id", brokerageId),
-    svc.from("locations").select("id, status").eq("brokerage_id", brokerageId),
+    svc.from("locations").select("id, status, name").eq("brokerage_id", brokerageId),
   ])
   if (agentsRes.error || pinnedRes.error || teamsRes.error || officesRes.error) return { ok: false, error: "Your brokerage's roster could not be read — this list is held until it can." }
   const agents = (agentsRes.data ?? []) as Array<{ id: string; user_id: string | null; team_id: string | null; location_id: string | null }>
   const person = new Map(((pinnedRes.data ?? []) as Array<{ id: string; location_id: string | null; team_id: string | null }>).map((u) => [u.id, u]))
   const teamOffice = new Map(((teamsRes.data ?? []) as Array<{ id: string; location_id: string | null }>).map((t) => [t.id, t.location_id ?? null]))
   const activeOffices = ((officesRes.data ?? []) as Array<{ id: string; status: string | null }>).filter((o) => (o.status ?? "active") === "active").map((o) => o.id)
+  const officeNames: Record<string, string> = Object.fromEntries(((officesRes.data ?? []) as Array<{ id: string; name?: string | null }>).map((o) => [o.id, String(o.name ?? "").trim() || "Unnamed office"]))
   const officeOfAgent = (a: { user_id: string | null; location_id: string | null }) => pickUserOffice(a.user_id ? person.get(a.user_id)?.location_id ?? null : null, a.location_id).locationId
   const firstAgentOf = new Map<string, (typeof agents)[number]>()
   for (const a of agents) if (a.user_id && !firstAgentOf.has(a.user_id)) firstAgentOf.set(a.user_id, a)
@@ -430,6 +434,7 @@ export async function resolveAgentWorkListScope(
       agentIds: inAgents.map((a) => a.id),
       userIds: [...new Set([userId, ...userIdsKnown.filter((u) => userIn(u))])],
       agentOffice: Object.fromEntries(inAgents.map((a) => [a.id, officeOfAgent(a)])),
+      officeNames,
       leads: null, assigned: null,
     }
   }
