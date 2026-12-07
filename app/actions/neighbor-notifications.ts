@@ -15,10 +15,10 @@
  * them. Built-in viral distribution.
  */
 
+import { requireStaffWriteContextForTenant } from "@/lib/auth/require-caller"
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
-import { resolveWriteContextForTenant } from "@/lib/platform/acting-context"
 import { revalidatePath } from "next/cache"
 import { resolveAgentIdInBrokerage } from "@/lib/kernel/agent-identity"
 // THE ONE CREATOR of a user-authored direct mail campaign row (wave 85D).
@@ -73,7 +73,7 @@ export async function createNeighborNotificationCampaign(params: {
   minTenureYears?: number
   knowsBuyerScoreThreshold?: number
 }): Promise<{ success: boolean; campaignId?: string; identified?: number; error?: string }> {
-  const tenant = await resolveWriteContextForTenant(params.brokerageId)
+  const tenant = await requireStaffWriteContextForTenant(params.brokerageId)
   if (!tenant.ok) return { success: false, error: tenant.error }
   params = { ...params, brokerageId: tenant.brokerageId }
   const supabase = createServiceClient()
@@ -171,7 +171,7 @@ export async function grantSellerPermission(params: {
   sellerContactId: string
   brokerageId: string
 }): Promise<{ success: boolean; error?: string }> {
-  const tenant = await resolveWriteContextForTenant(params.brokerageId)
+  const tenant = await requireStaffWriteContextForTenant(params.brokerageId)
   if (!tenant.ok) return { success: false, error: tenant.error }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   return ledgerSessionAction<Awaited<ReturnType<typeof grantSellerPermission>>>({ brokerageId: tenant.brokerageId, action: "neighbor.seller_permission.grant", actor: { type: "user", userId: tenant.actorUserId, agentId: tenant.agentId }, subject: { type: "neighbor_notification_campaign", id: params.campaignId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { seller_contact_id: params.sellerContactId } }, async () => {
@@ -206,7 +206,7 @@ export async function launchNeighborNotification(params: {
   campaignId: string
   brokerageId: string
 }): Promise<{ success: boolean; staged?: number; note?: string; error?: string }> {
-  const tenant = await resolveWriteContextForTenant(params.brokerageId)
+  const tenant = await requireStaffWriteContextForTenant(params.brokerageId)
   if (!tenant.ok) return { success: false, error: tenant.error }
   params = { ...params, brokerageId: tenant.brokerageId }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")

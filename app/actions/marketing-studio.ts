@@ -55,6 +55,7 @@ import {
 // tenant's verified hosts + the allow-list, no loop, no personal data), the session creator, a tenant check on the
 // campaign, an idempotency key and ledger evidence (marketing.qr.mint) — instead of the raw registry writer.
 import { mintGovernedQr, type QrActor } from "@/lib/marketing/qr-governance"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 // ─── TYPES ────────────────────────────────────────────────────────────────────
 
@@ -534,7 +535,7 @@ export async function transitionCampaignStatus(
 
 export async function createAsset(params: CreateAssetParams) {
   try {
-    const { userId, agentId, brokerageId, userType: ctxUserType } = await getAgentContext()
+    const { userId, agentId, brokerageId, userType: ctxUserType } = await getStaffAgentContext()
     const access = await assertMarketingStudioAccess(userId)
     if (!access.allowed) {
       return { success: false, error: access.reason ?? "Access to Marketing Studio denied" }
@@ -726,7 +727,7 @@ export async function getAssets(filters?: {
 }
 
 export async function approveAsset(assetId: string) {
-  const { userId, brokerageId, userType } = await getAgentContext()
+  const { userId, brokerageId, userType } = await getStaffAgentContext()
   const access = await assertMarketingStudioAccess(userId)
   if (!access.allowed) {
     return { success: false, error: access.reason ?? "Access to Marketing Studio denied" }
@@ -907,7 +908,7 @@ export async function rejectAsset(assetId: string, reason?: string) {
 // re-checked inside every call (resolveAgentMarketingGrant), so a revoked / expired / out-of-scope grant refuses here too.
 
 async function delegatedDoor(): Promise<{ ok: true; svc: never; actor: { userId: string; brokerageId: string; userType: string | null } } | { ok: false; error: string }> {
-  const { userId, brokerageId, userType } = await getAgentContext()
+  const { userId, brokerageId, userType } = await getStaffAgentContext()
   if (!userId || !brokerageId) return { ok: false, error: "Your workspace couldn't be confirmed. Sign in again." }
   const access = await assertMarketingStudioAccess(userId)
   if (!access.allowed) return { ok: false, error: access.reason ?? "Access to Marketing Studio denied" }
@@ -1303,7 +1304,7 @@ export async function generateCampaignContent(params: {
   prompt: string
   persona?: Persona
 }) {
-  const { userId, agentId, brokerageId } = await getAgentContext()
+  const { userId, agentId, brokerageId } = await getStaffAgentContext()
   const access = await assertMarketingStudioAccess(userId)
   if (!access.allowed) {
     return { success: false, error: access.reason ?? "Access to Marketing Studio denied" }

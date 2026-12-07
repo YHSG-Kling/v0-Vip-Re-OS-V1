@@ -15,6 +15,7 @@ import {
 } from "@/lib/providers/esign"
 import { syncDotloopLoopDocuments } from "@/lib/transactions/dotloop-document-sync"
 import { recordDocumentAccess } from "@/lib/documents/document-access-log"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 interface DotloopSyncData {
   loopId: string
@@ -26,7 +27,7 @@ export async function syncDotloopDocuments(data: DotloopSyncData) {
   try {
     // AUTH GATE — was pulling signed documents from any Dotloop loop and
     // writing them into any caller-supplied contact/transaction row.
-    const ctx = await getAgentContext()
+    const ctx = await getStaffAgentContext()
     if (!ctx.isAuthenticated || !ctx.brokerageId) {
       return { success: false, error: "Unauthorized" }
     }
@@ -119,7 +120,7 @@ export async function sendForDotloopSignature(data: {
   try {
     // AUTH GATE — was initiating esign workflows on any caller-supplied
     // document with no auth, and writing audit entries under a spoofed user.
-    const ctx = await getAgentContext()
+    const ctx = await getStaffAgentContext()
     if (!ctx.isAuthenticated || !ctx.brokerageId) {
       return { success: false, error: "Unauthorized" }
     }
@@ -1142,6 +1143,8 @@ export async function logDocumentAccess(data: {
   ipAddress?: string
   userAgent?: string
 }): Promise<{ success: boolean; error?: string }> {
+  // wave 159 (159F6): NOT on the staff-seat floor — accessSharedDocument (reached from /documents/shared/[token]) calls
+  // this in-file, so the reverse-import closure cannot clear it; flooring it would drop that page's access log.
   const ctx = await getAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) {
     return { success: false, error: "Unauthorized" }

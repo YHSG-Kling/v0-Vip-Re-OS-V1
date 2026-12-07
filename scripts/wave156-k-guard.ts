@@ -298,7 +298,8 @@ async function sectionD() {
     awards = await load("lib/gamification/lifecycle-awards.ts")
     events = await load("lib/kernel/events.ts")
   } catch (e) { check("the training modules load", false, (e as Error).message); return }
-  const ctx = { isAuthenticated: true, agentId: AG, brokerageId: B1, userId: U_AGENT }
+  // wave 159 (159F6): a STAFF seat — the route reads getStaffAgentContext, which admits by userType (fixture only)
+  const ctx = { isAuthenticated: true, agentId: AG, brokerageId: B1, userId: U_AGENT, userType: "agent" }
   const post = (videoId: string, percentWatched: number, positionSeconds = 1) => drive(async () => {
     const res = await route.POST(new Request("http://localhost/api/onboarding/training/progress", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ videoId, positionSeconds, percentWatched }) }))
     return { status: res.status, body: await res.json() }

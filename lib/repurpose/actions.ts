@@ -34,6 +34,7 @@ import type {
   SavePipelineResult
 } from "@/lib/repurpose/types"
 import { OUTPUT_FORMAT_CONFIG } from "@/lib/repurpose/types"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 interface AgentBranding {
   agentName: string
@@ -407,7 +408,7 @@ export async function executePipeline(params: {
   sourceId?: string
 }): Promise<ExecutePipelineResult> {
   try {
-    const agentContext = await getAgentContext()
+    const agentContext = await getStaffAgentContext()
     const { userId, brokerageId: contextBrokerageId } = agentContext
 
     // ── Kernel Gate: canAccessFeature ──
@@ -864,7 +865,7 @@ export async function repurposeVideoUrl(params: {
     return { success: false, error: "Select at least one channel" }
   }
 
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) {
     return { success: false, error: "Not authenticated" }
   }
@@ -918,7 +919,7 @@ export async function refurbishCompetitorIdea(input: {
 }): Promise<ExecutePipelineResult> {
   if (!isValidUUID(input.competitorContentId)) return { success: false, error: "That competitor post id is not valid." }
   if (!input.outputFormats?.length) return { success: false, error: "Select at least one channel" }
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) return { success: false, error: "Not authenticated" }
   const created = await createRepurposePipeline({
     pipelineName: `Refurbished idea ${new Date().toISOString().slice(0, 10)}`,
@@ -1048,7 +1049,7 @@ export async function repurposeUrlToBrandedVideo(input: {
     return { success: false, error: "Select at least one channel" }
   }
 
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId || !ctx.agentId) {
     return { success: false, error: "Not authenticated" }
   }
@@ -1231,7 +1232,7 @@ export async function repurposeUrlToBlogPost(input: {
   const rights = assessRefurbishSource({ sourceType: "video_url", ownedSourceId: null, sourceUrl: url, rightsBasis: input.rightsBasis })
   if (!rights.allowed) return { success: false, error: rights.message }
 
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) return { success: false, error: "Not authenticated" }
 
   const tr = await acquireTranscript(url, input.transcript)
@@ -1296,7 +1297,7 @@ export async function repurposeUrlToPodcast(input: {
   const rights = assessRefurbishSource({ sourceType: "video_url", ownedSourceId: null, sourceUrl: url, rightsBasis: input.rightsBasis })
   if (!rights.allowed) return { success: false, error: rights.message }
 
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) return { success: false, error: "Not authenticated" }
 
   const tr = await acquireTranscript(url, input.transcript)

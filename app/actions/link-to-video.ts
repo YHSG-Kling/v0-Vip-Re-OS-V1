@@ -1,7 +1,7 @@
 "use server"
 
 import { createServiceClient } from "@/lib/supabase/service"
-import { requireCaller } from "@/lib/auth/require-caller"
+import { requireCaller, requireStaffCaller } from "@/lib/auth/require-caller"
 import { revalidatePath } from "next/cache"
 // THE ROUTED LANE (lane 77C, blind spot (3)). This file rode `generateAIResponse`
 // from the lib/ai barrel — the pre-routing entry whose model choice is the
@@ -91,7 +91,7 @@ export async function generateVideoScript(params: {
   organizationType: "brokerage" | "team"
   userId?: string  // ignored — derived from session
 }) {
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) return { success: false, error: auth.error }
 
   if (!(await verifyOrgAccess(params.organizationId, params.organizationType, auth.brokerageId))) {
@@ -249,7 +249,7 @@ Return ONLY the script text, no formatting or labels.`),
 
 // Check script compliance — burns paid AI inference
 export async function checkCompliance(videoQueueId: string) {
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) return { success: false, error: auth.error }
 
   const access = await verifyVideoAccess(videoQueueId, auth.brokerageId)
@@ -320,7 +320,7 @@ Return JSON: {
 
 // Update script
 export async function updateVideoScript(videoQueueId: string, editedScript: string) {
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) return { success: false, error: auth.error }
 
   const access = await verifyVideoAccess(videoQueueId, auth.brokerageId)
@@ -354,7 +354,7 @@ export async function updateVideoScript(videoQueueId: string, editedScript: stri
 
 // Start video generation
 export async function startVideoGeneration(videoQueueId: string) {
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) return { success: false, error: auth.error }
 
   const access = await verifyVideoAccess(videoQueueId, auth.brokerageId)
@@ -609,7 +609,7 @@ export async function getVideoDetails(videoQueueId: string) {
 
 // Generate social caption — paid AI
 export async function generateSocialCaption(videoQueueId: string) {
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) return { success: false, error: auth.error }
 
   const access = await verifyVideoAccess(videoQueueId, auth.brokerageId)
@@ -656,7 +656,7 @@ Return only the caption text.`,
 
 // Delete video
 export async function deleteVideo(videoQueueId: string) {
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) return { success: false, error: auth.error }
 
   const access = await verifyVideoAccess(videoQueueId, auth.brokerageId)

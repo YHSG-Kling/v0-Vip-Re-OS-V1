@@ -961,7 +961,7 @@ export async function sendCampaign(params: SendCampaignParams) {
     // refused, and both ids are RE-KEYED from the session before any use. (The campaigns tab
     // passed `campaign.agent_id` — an agents id — as actorUserId; the session users id
     // replaces it, which is the class mayUseFeature takes.)
-    const actor = await getAgentContext()
+    const actor = await getStaffAgentContext()
     if (!actor.isAuthenticated || !actor.userId || !actor.brokerageId) {
       return { success: false, error: "Not signed in to a brokerage — a direct mail campaign is sent by a signed-in brokerage user" }
     }
@@ -1373,3 +1373,4 @@ export async function getCampaignQrScans(campaignId: string): Promise<{
 
 // Imported at the foot (lane 93A) so the file:line references other files hold into this one stay true (ES imports hoist).
 import { decideClaimedTenant } from "@/lib/platform/acting-context"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"

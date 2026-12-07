@@ -17,7 +17,7 @@ import { leadCostBySource, type LeadCostLedger } from "@/lib/lead-pipeline/sourc
 // Lane 88B — the ONE tenant-paid spend rule (never the platform-paid cost_per_record).
 import { tenantPaidLeadSpend } from "@/lib/lead-pipeline/source-conversion-learning"
 import { isPlatformStaffIdentity } from "@/lib/auth/resolve-user-role"
-import { requireCallerTenant } from "@/lib/auth/require-caller"
+import { requireCallerTenant, requireStaffCallerTenant } from "@/lib/auth/require-caller"
 import { decideClaimedTenant } from "@/lib/platform/acting-context"
 import { inPipelineColumn } from "@/lib/transactions/transaction-status"
 import { recordedCommission, closedWithoutCommissionNote } from "@/lib/finance/commission-leak-policy"
@@ -922,7 +922,7 @@ export async function generateSourceAIInsights(
 ): Promise<{ success: boolean; insights: string; error?: string }> {
   // WAVE 155 (lane 155S2): THE GATE, before the model — the AI cost was booked to the ARGUMENT's brokerage with no session.
   // The tenant is the session's; an argument naming another brokerage is refused (requireCallerTenant).
-  const caller = await requireCallerTenant(brokerageId)
+  const caller = await requireStaffCallerTenant(brokerageId)
   if (!caller.ok) return { success: false, insights: "", error: caller.error }
   const sessionBrokerageId = caller.brokerageId
   return ledgered("session", { action: "analytics.source_insights.generate", subject: { type: "brokerage", id: sessionBrokerageId }, riskClass: "LOW_RISK_WRITE", detail: { sources: sources.length } }, async () => {
@@ -987,7 +987,7 @@ export async function generateSourceAISummaryForSource(
   agents: Array<{ agent_id: string; agent_name: string; contact_count: number; transaction_count: number; revenue: number }>
 ): Promise<{ success: boolean; summary: string; error?: string }> {
   // WAVE 155 (lane 155S2): THE GATE, before the model (same rule as generateSourceAIInsights above).
-  const caller = await requireCallerTenant(brokerageId)
+  const caller = await requireStaffCallerTenant(brokerageId)
   if (!caller.ok) return { success: false, summary: "", error: caller.error }
   const sessionBrokerageId = caller.brokerageId
   return ledgered("session", { action: "analytics.source_summary.generate", subject: { type: "lead_source", ref: source.source }, riskClass: "LOW_RISK_WRITE", detail: { source_family: source.source_family } }, async () => {

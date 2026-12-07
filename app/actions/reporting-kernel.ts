@@ -6,6 +6,7 @@
 // NO DB logic lives here — only actor context resolution and kernel delegation.
 // All mutations are handled by the kernel layer.
 
+import { requireStaffCaller } from "@/lib/auth/require-caller"
 import { createClient } from "@/lib/supabase/server"
 import { pickUserOffice } from "@/lib/kernel/resolve-user-office"
 import {
@@ -48,6 +49,8 @@ import type {
 // ─── ACTOR CONTEXT RESOLVER ──────────────────────────────────────────────────
 
 async function resolveActorContext(): Promise<ReportingActorContext | null> {
+  // wave 159 (159F6): the staff-seat floor — reports are a brokerage staff surface; a client or vendor seat gets no context
+  if (!(await requireStaffCaller()).ok) return null
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return null

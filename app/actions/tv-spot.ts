@@ -7,13 +7,14 @@
 
 import { createServiceClient } from "@/lib/supabase/service"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 export async function makeTvSpotAction(videoId: string): Promise<
   | { success: true; ready: boolean; url: string; failed: Array<{ id: string; required: string; measured: string }>; warnings: string[]; captionTiming: "alignment" | "even" | "none"; authority: string }
   | { success: false; error: string }
 > {
   try {
-    const ctx = await getAgentContext()
+    const ctx = await getStaffAgentContext()
     if (!ctx.isAuthenticated || !ctx.brokerageId || !ctx.userId) return { success: false, error: "Not authenticated" }
     if (typeof videoId !== "string" || !/^[0-9a-f-]{36}$/i.test(videoId)) return { success: false, error: "Invalid video id" }
     const { produceTvSpotMaster } = await import("@/lib/video/tv-spot-produce")

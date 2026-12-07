@@ -9,8 +9,9 @@
  * and what they see in their own avatar call.
  */
 
+import { requireStaffWriteContextForTenant } from "@/lib/auth/require-caller"
 import { createServiceClient } from "@/lib/supabase/service"
-import { resolveActingContext, resolveWriteContextForTenant } from "@/lib/platform/acting-context"
+import { resolveActingContext } from "@/lib/platform/acting-context"
 
 export interface AgentVoiceAvatarPrefs {
   voicePreference: "clone" | "generic"
@@ -50,7 +51,7 @@ export async function updateMyVoicePreference(params: {
   preference: "clone" | "generic"
   assistantVoiceId?: string | null
 }): Promise<{ success: boolean; error?: string }> {
-  const ctx = await resolveWriteContextForTenant()
+  const ctx = await requireStaffWriteContextForTenant()
   if (!ctx.ok || !ctx.userId) {
     return { success: false, error: "Unauthorized" }
   }
@@ -79,7 +80,7 @@ export async function updateMyVoicePreference(params: {
 export async function updateMyProspectVoice(params: {
   prospectVoiceId: string | null
 }): Promise<{ success: boolean; error?: string }> {
-  const ctx = await resolveWriteContextForTenant()
+  const ctx = await requireStaffWriteContextForTenant()
   if (!ctx.ok || !ctx.userId) {
     return { success: false, error: "Unauthorized" }
   }
@@ -124,7 +125,7 @@ export async function updateMyProspectVoice(params: {
 export async function updateMyAssistantAvatar(params: {
   assistantAvatarId: string | null
 }): Promise<{ success: boolean; error?: string }> {
-  const ctx = await resolveWriteContextForTenant()
+  const ctx = await requireStaffWriteContextForTenant()
   if (!ctx.ok || !ctx.userId) {
     return { success: false, error: "Unauthorized" }
   }

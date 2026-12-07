@@ -14,6 +14,7 @@ import { revalidatePath } from "next/cache"
 import { isValidUUID } from "@/lib/validations"
 import { handleError } from "@/lib/errors"
 import { resolveCommissionStructure, type CalculateCommissionInput } from "@/lib/kernel/adapters/financial"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 import {
   createCommissionRecordAction,
   loadAgentProfitLossSummaryAction,
@@ -48,7 +49,7 @@ type CommissionEntry = CalculateCommissionInput
 async function resolveAgentTenant(
   agentId: string,
 ): Promise<{ ok: true; brokerageId: string; userId: string } | { ok: false; error: string }> {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) {
     return { ok: false, error: "Unauthorized" }
   }
@@ -87,7 +88,7 @@ export async function aiCategorizeExpense(params: {
 
   // Tenant for the AI cost ledger — SESSION, never `params.agentId` (§4, and
   // the resolveAgentTenant note above says the same thing about writes).
-  const spendActor = await getAgentContext()
+  const spendActor = await getStaffAgentContext()
   const supabase = await createClient()
 
   try {

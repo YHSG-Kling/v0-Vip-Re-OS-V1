@@ -12,7 +12,7 @@ import { sendVendorBookingConfirmation } from "@/lib/communications/vendor-commu
 // The full syndication lifecycle, not just the first push: publish, reconcile
 // changes, and WITHDRAW when the home is no longer being marketed.
 import { syncToPlatform, updatePlatformListing, removePlatformListing } from "@/lib/platform-sync"
-import { getAgentContext } from "@/lib/identity/get-agent-context"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 import {
   getPackageServices,
   calculatePackageCost,
@@ -49,7 +49,7 @@ async function requireBrokerage(): Promise<
   | { ok: true; brokerageId: string; userId: string; agentId: string | null }
   | { ok: false; error: string }
 > {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) {
     return { ok: false, error: "Unauthorized" }
   }

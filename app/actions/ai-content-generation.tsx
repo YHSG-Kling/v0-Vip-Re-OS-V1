@@ -36,6 +36,7 @@ import {
   SEO_VISIBILITY_SCOPES,
 } from "./ai-content-generation.utils"
 import { parseAIJsonResponse } from "@/lib/ai/parse-json-response"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 /** The two roster-derived unions used by the `satisfies` checks below. */
 type ContentCalendarStatus = (typeof CONTENT_CALENDAR_STATUSES)[number]
@@ -74,7 +75,7 @@ type ContentActor = { agentId: string; userId: string; brokerageId: string }
 async function requireContentActor(): Promise<
   { ok: true; actor: ContentActor } | { ok: false; error: string }
 > {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated) return { ok: false, error: "Not authenticated" }
   if (!ctx.brokerageId) {
     return { ok: false, error: "No brokerage on this account — finish account setup." }
@@ -1070,7 +1071,7 @@ export async function generateListingDescription(params: {
 
   try {
     // ── LAYER 0.1: Feature Access Gate ────────────────────────────────────────
-    const agentContext = await getAgentContext()
+    const agentContext = await getStaffAgentContext()
     if (!agentContext.isAuthenticated || !agentContext.brokerageId) {
       return { success: false, error: "Listing description refused: sign in to a brokerage first." }
     }
@@ -1223,7 +1224,10 @@ export async function generateSocialPost(params: {
 
   try {
     // ── LAYER 0.1: Feature Access Gate ────────────────────────────────────────
-    const agentContext = await getAgentContext()
+    const agentContext = await getStaffAgentContext()
+    if (!agentContext.isAuthenticated || !agentContext.brokerageId) {
+      return { success: false, error: "Social post refused: this is a brokerage staff action — sign in with a staff account." }
+    }
     const featureCheck = await mayUseFeature(agentContext.userId, "ai_social_content")
     if (!featureCheck.allowed) {
       return { success: false, error: featureCheck.reason || "Feature access denied" }
@@ -1378,7 +1382,7 @@ export async function generateEmail(params: {
     }
 
     // ── BRAND VOICE & COMPLIANCE LAYER ────────────────────────────────────────
-    const agentContext = await getAgentContext()
+    const agentContext = await getStaffAgentContext()
     const generatedContent = result.content?.generated_content || ""
     
     // Apply brand voice to ensure consistency
@@ -1488,7 +1492,10 @@ export async function generateBlogPost(params: {
     const prompt = buildBlogPostPrompt(params, brandVoice)
 
     // Get agent context for AI routing
-    const agentContext = await getAgentContext()
+    const agentContext = await getStaffAgentContext()
+    if (!agentContext.isAuthenticated || !agentContext.brokerageId) {
+      return { success: false, error: "Blog post refused: this is a brokerage staff action — sign in with a staff account." }
+    }
 
     const response = await generateAIResponse({
       prompt,
@@ -1719,7 +1726,7 @@ OUTPUT FORMAT (JSON):
 }`
 
     // Get agent context for AI routing
-    const agentContext = await getAgentContext()
+    const agentContext = await getStaffAgentContext()
 
     const response = await generateAIResponse({
       prompt,
@@ -1816,7 +1823,7 @@ OUTPUT FORMAT (JSON):
 }`
 
     // Get agent context for AI routing
-    const agentContext = await getAgentContext()
+    const agentContext = await getStaffAgentContext()
 
     const response = await generateAIResponse({
       prompt,
@@ -2155,7 +2162,7 @@ OUTPUT FORMAT (JSON):
 }`
 
     // Get agent context for AI routing
-    const agentContext = await getAgentContext()
+    const agentContext = await getStaffAgentContext()
 
     const response = await generateAIResponse({
       prompt,
@@ -2404,7 +2411,7 @@ Keep same information, change how it's presented.`,
   }
 
   // Get agent context for AI routing
-  const agentContext = await getAgentContext()
+  const agentContext = await getStaffAgentContext()
 
   const response = await generateAIResponse({
     prompt: prompts[testVariable] || prompts.subject_line,
@@ -2883,7 +2890,7 @@ export async function getNeighborhoodData(city: string, zip?: string) {
   return resultFamily(await ledgerSessionAction({ brokerageId: auth.actor.brokerageId, action: "content.neighborhood_profile.generate", actor: { type: "user", userId: auth.actor.userId, agentId: auth.actor.agentId }, subject: { type: "agent", id: auth.actor.agentId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async () => {
 
   try {
-    const agentContext = await getAgentContext()
+    const agentContext = await getStaffAgentContext()
 
     const prompt = `You are a real estate data assistant. Provide a realistic neighborhood profile for the location below, for use in a listing description. Return ONLY valid JSON — no markdown, no explanation.
 

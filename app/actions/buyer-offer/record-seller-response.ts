@@ -32,7 +32,7 @@
 
 import { createServiceClient } from "@/lib/supabase/service"
 import { isValidUUID } from "@/lib/validations"
-import { requireCaller } from "@/lib/auth/require-caller"
+import { requireStaffCaller } from "@/lib/auth/require-caller"
 import { OFFER_EVENT } from "@/lib/buyer-offer/offer-lifecycle"
 import {
   attestBuyerSignature,
@@ -138,7 +138,7 @@ export async function recordSellerResponse(
   // ── WHO IS CALLING — from the SESSION, never the body (CLAUDE.md §4) ───────
   // Gate first, then the service client. The tenant comparison is against the
   // OFFER's own brokerage_id below.
-  const caller = await requireCaller()
+  const caller = await requireStaffCaller()
   if (!caller.ok) return { success: false, error: caller.error }
   const userId = caller.userId
 

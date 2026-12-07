@@ -46,7 +46,7 @@ import {
 // THE ONE CREATOR (wave 85D). Aliased: this file's own export carries the kernel's name.
 import { createDirectMailCampaign as fileDirectMailCampaign } from "@/lib/kernel/marketing"
 import type { CampaignPieceType } from "@/lib/direct-mail/piece-type"
-import { requireCallerTenant } from "@/lib/auth/require-caller"
+import { getStaffAgentContext, requireStaffCallerTenant } from "@/lib/auth/require-caller"
 
 /**
  * WHO THE MODEL SPEND IS BILLED TO — from the SESSION, never from the request.
@@ -66,7 +66,7 @@ import { requireCallerTenant } from "@/lib/auth/require-caller"
  * to get free inference: no session, no gate, no call.
  */
 async function ledgerActorForSpend(): Promise<{ userId?: string; brokerageId: string | null }> {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) return { brokerageId: null }
   return { userId: ctx.userId, brokerageId: ctx.brokerageId }
 }
@@ -146,7 +146,7 @@ export async function aiWritePostcardCopy(params: {
     // The tenant is the session's (a different body brokerage is refused) and the
     // author must be the signed-in user (params.agentId is a users.id here — it is
     // read back from `users` below).
-    const tenant = await requireCallerTenant(params.brokerageId)
+    const tenant = await requireStaffCallerTenant(params.brokerageId)
     if (!tenant.ok) return { success: false, error: tenant.error }
     if (params.agentId !== tenant.userId) return { success: false, error: "Forbidden: you can only write copy as yourself." }
     const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
@@ -989,7 +989,7 @@ export async function getDirectMailAnalytics(params: {
  */
 export async function aiAnalyzeCampaignPerformance() {
   try {
-    const ctx = await getAgentContext()
+    const ctx = await getStaffAgentContext()
     if (!ctx.isAuthenticated) return { success: false, error: "Not signed in" }
     if (!ctx.agentId || !ctx.brokerageId) {
       return { success: false, error: "No agent profile is attached to this account" }

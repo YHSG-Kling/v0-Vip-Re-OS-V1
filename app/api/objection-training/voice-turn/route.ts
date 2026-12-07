@@ -11,10 +11,10 @@
  * Auth: resolveWriteContext + verify the session is owned by this user.
  */
 
+import { requireStaffWriteContextForTenant } from "@/lib/auth/require-caller"
 import "server-only"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { type NextRequest, NextResponse } from "next/server"
-import { resolveWriteContextForTenant } from "@/lib/platform/acting-context"
 import { createServiceClient } from "@/lib/supabase/service"
 
 export const runtime = "nodejs"
@@ -26,7 +26,7 @@ interface Body {
 }
 
 export async function POST(request: NextRequest) {
-  const ctx = await resolveWriteContextForTenant()
+  const ctx = await requireStaffWriteContextForTenant()
   if (!ctx.ok) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
 
   const body = (await request.json().catch(() => ({}))) as Body
