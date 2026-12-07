@@ -84,6 +84,18 @@ async function bbaAgentReach(
   return r.ok ? { ok: true } : { ok: false, error: r.error }
 }
 
+/** WAVE 159 resume (lane 159A1 — owner ruling OC-13, canary 23): THE OFFICE AN EXISTING AGREEMENT NAMES. The office recorded on
+ *  the row at drafting (m1365 location_id) when the column is applied, else the agent's office now — resolved through the one
+ *  resolver (lib/brokerage/compliance-identity.ts resolveResponsibleOfficeBrokerage). A refused read refuses. Not exported. */
+async function bbaResponsibleOffice(
+  svc: ReturnType<typeof createServiceClient>,
+  bba: { id: string; brokerage_id: string; agent_id: string | null },
+): Promise<{ ok: true; line: string } | { ok: false; error: string }> {
+  const { agreementResponsibleOffice } = await import("@/lib/brokerage/compliance-identity")
+  const r = await agreementResponsibleOffice(svc, { table: "buyer_broker_agreements", id: bba.id, brokerageId: bba.brokerage_id, agentId: bba.agent_id })
+  return r.ok ? { ok: true, line: r.line } : { ok: false, error: `${r.error} Nothing was changed.` }
+}
+
 /** WAVE 155 (lane 155R12): the session receipt helper answers `{ success, error }` only when it REFUSED the claim (the run never
  *  started) — mapped onto this module's `{ ok: false, error }` so every caller still reads one shape. */
 function bbaReceipt<T extends { ok: boolean }>(r: T | { success: boolean; error?: string }): T | { ok: false; error: string } {
@@ -120,7 +132,7 @@ export interface CreateBBAInput {
 }
 
 export async function createBBADraftAction(input: CreateBBAInput): Promise<
-  { ok: true; agreementId: string } | { ok: false; error: string }
+  { ok: true; agreementId: string; responsibleBrokerage: string } | { ok: false; error: string }
 > {
   const auth = await requireAgentInBrokerage()
   if (!auth.ok) return auth
@@ -150,10 +162,17 @@ export async function createBBADraftAction(input: CreateBBAInput): Promise<
   if (!buyer) return { ok: false, error: "Buyer contact not found" }
   if (buyer.brokerage_id !== auth.brokerageId) return { ok: false, error: "Buyer belongs to another brokerage" }
 
-  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger"); return bbaReceipt(await ledgerSessionAction({ brokerageId: auth.brokerageId, action: "transaction.buyer_agreement.draft", actor: { type: "user", userId: auth.userId, agentId }, subject: { type: "contact", id: input.buyerContactId }, riskClass: "LEGAL", reasonCode: "HUMAN_REQUESTED", detail: { agreement_type: input.agreementType, commission_payer: input.commissionPayer } }, async (): Promise<{ ok: true; agreementId: string } | { ok: false; error: string }> => {
-  const { data: inserted, error } = await svc
-    .from("buyer_broker_agreements")
-    .insert({
+  // WAVE 159 resume (lane 159A1 — owner ruling OC-13, canary 23): the agreement names the LOCATION brokerage that supervises
+  // this agent — the agent's office — not the parent tenant. Resolved before anything is written; a multi-office tenant whose
+  // agent has no office is refused in words (lib/brokerage/compliance-identity.ts resolveResponsibleOfficeBrokerage).
+  const { resolveResponsibleOfficeBrokerage, responsibleBrokerageLine, responsibleBrokerageRecord, responsibleBrokerageColumnsAbsent } = await import("@/lib/brokerage/compliance-identity")
+  const responsible = await resolveResponsibleOfficeBrokerage(svc, auth.brokerageId, { agentId })
+  if (!responsible.ok) return { ok: false, error: responsible.error }
+  const office = responsible.office
+  const officeLine = responsibleBrokerageLine(office)
+
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger"); return bbaReceipt(await ledgerSessionAction({ brokerageId: auth.brokerageId, action: "transaction.buyer_agreement.draft", actor: { type: "user", userId: auth.userId, agentId }, subject: { type: "contact", id: input.buyerContactId }, riskClass: "LEGAL", reasonCode: "HUMAN_REQUESTED", detail: { agreement_type: input.agreementType, commission_payer: input.commissionPayer, responsible_brokerage: responsibleBrokerageRecord(office) } }, async (): Promise<{ ok: true; agreementId: string; responsibleBrokerage: string } | { ok: false; error: string }> => {
+  const row: Record<string, unknown> = {
       brokerage_id:            auth.brokerageId,
       buyer_contact_id:        input.buyerContactId,
       agent_id:                agentId,
@@ -169,14 +188,23 @@ export async function createBBADraftAction(input: CreateBBAInput): Promise<
       status:                  "draft",
       created_by:              auth.userId,
       notes:                   input.notes ?? null,
-    })
-    .select("id")
-    .single()
+  }
+  // The record carries the office (m1365 location_id + responsible_brokerage). Until the owner applies m1365 the columns are
+  // absent and the insert is refused WHOLE (PGRST204 — nothing written): a tenant with fewer than two offices keeps drafting
+  // exactly as before (its one office is the tenant); a multi-office tenant is refused — the record cannot yet say which office.
+  let { data: inserted, error } = await svc.from("buyer_broker_agreements")
+    .insert({ ...row, location_id: office.locationId, responsible_brokerage: responsibleBrokerageRecord(office) }).select("id").single()
+  if (error && responsibleBrokerageColumnsAbsent(error)) {
+    if (office.basis === "agent_office") {
+      return { ok: false, error: "This brokerage has more than one office, and the agreement record cannot yet name the office responsible for it — the owner's database update for agreement offices must be applied first. Nothing was drafted." }
+    }
+    ;({ data: inserted, error } = await svc.from("buyer_broker_agreements").insert(row).select("id").single())
+  }
 
   if (error || !inserted) return { ok: false, error: error?.message ?? "Insert failed" }
 
   revalidatePath(`/crm/contacts/${input.buyerContactId}`)
-  return { ok: true, agreementId: inserted.id as string }
+  return { ok: true, agreementId: inserted.id as string, responsibleBrokerage: officeLine }
   }))
 }
 
@@ -210,7 +238,7 @@ export async function clickThroughSignBBAAction(params: {
   // Verify the caller is the buyer for this agreement (contacts.user_id linkage)
   const { data: agreement } = await svc
     .from("buyer_broker_agreements")
-    .select("id, brokerage_id, buyer_contact_id, status, effective_date, expiration_date")
+    .select("id, brokerage_id, buyer_contact_id, agent_id, status, effective_date, expiration_date")
     .eq("id", params.agreementId)
     .maybeSingle()
   if (!agreement) return { ok: false, error: "Agreement not found" }
@@ -226,8 +254,11 @@ export async function clickThroughSignBBAAction(params: {
   if (buyer?.user_id !== user.id) {
     return { ok: false, error: "Only the buyer named on this agreement can sign it" }
   }
+  // OC-13 (canary 23): the buyer signs with a named responsible office — an agreement whose office cannot be confirmed is not signed.
+  const office = await bbaResponsibleOffice(svc, { id: agreement.id as string, brokerage_id: agreement.brokerage_id as string, agent_id: (agreement.agent_id as string | null) ?? null })
+  if (!office.ok) return office
   // The tenant is the agreement's own row, which the session user was just proven to be the named buyer on (never an argument).
-  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger"); return bbaReceipt(await ledgerSessionAction({ brokerageId: agreement.brokerage_id as string, action: "transaction.buyer_agreement.sign", actor: { type: "user", userId: user.id }, subject: { type: "buyer_broker_agreement", id: params.agreementId }, riskClass: "LEGAL", reasonCode: "HUMAN_REQUESTED", detail: { signed_method: "click_through", from_status: agreement.status } }, async (): Promise<{ ok: true } | { ok: false; error: string }> => {
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger"); return bbaReceipt(await ledgerSessionAction({ brokerageId: agreement.brokerage_id as string, action: "transaction.buyer_agreement.sign", actor: { type: "user", userId: user.id }, subject: { type: "buyer_broker_agreement", id: params.agreementId }, riskClass: "LEGAL", reasonCode: "HUMAN_REQUESTED", detail: { signed_method: "click_through", from_status: agreement.status, responsible_brokerage: office.line } }, async (): Promise<{ ok: true } | { ok: false; error: string }> => {
 
   const today    = new Date().toISOString().slice(0, 10)
   const ninetyD  = new Date(Date.now() + 90 * 24 * 3600 * 1000).toISOString().slice(0, 10)
@@ -304,6 +335,9 @@ export async function dispatchBBAToSigningProviderAction(
   if (!buyer?.email) {
     return { ok: false, error: "Buyer contact has no email — cannot dispatch for signature" }
   }
+  // OC-13 (canary 23): the buyer is told which licensed office represents them — before any provider call.
+  const office = await bbaResponsibleOffice(svc, { id: bba.id as string, brokerage_id: bba.brokerage_id as string, agent_id: (bba.agent_id as string | null) ?? null })
+  if (!office.ok) return office
 
   // Resolve the calling agent's e-sign provider (user → team → brokerage cascade).
   // Each agent can wire their own DocuSign/Dotloop credentials in Settings.
@@ -337,7 +371,7 @@ export async function dispatchBBAToSigningProviderAction(
       name:  [buyer.first_name, buyer.last_name].filter(Boolean).join(" ") || "Buyer",
       role:  "buyer",
     }],
-    message: `Buyer Broker Agreement — review and sign to continue your home search. Commission: ${
+    message: `Buyer Broker Agreement with ${office.line} — review and sign to continue your home search. Commission: ${
       bba.commission_percentage != null ? `${bba.commission_percentage}%`
         : bba.commission_flat_amount != null ? `$${Number(bba.commission_flat_amount).toLocaleString()}`
         : "see document"

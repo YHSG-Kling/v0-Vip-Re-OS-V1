@@ -27,10 +27,43 @@ export const STATUS_LABEL: Readonly<Record<string, string>> = {
   cancelled: "Cancelled", canceled: "Cancelled", expired: "Expired", held: "Held", blocked: "Blocked", skipped: "Skipped",
   closed: "Closed", closed_won: "Closed — won", closed_lost: "Closed — lost", under_contract: "Under contract", pending_sale: "Pending sale",
   dismissed: "Dismissed", accepted: "Accepted", withdrawn: "Withdrawn", on_hold: "On hold", new: "New", unknown: "Not recorded",
+  // wave 159 (159K3): the offer / vendor-assignment / milestone statuses the contact portal prints
+  submitted: "Submitted", countered: "Countered", confirmed: "Confirmed", overdue: "Overdue",
+}
+
+// ── wave 159 (lane 159K3, COPY-AUDIT rows on the contact portal and the compliance tab) — MERGED HERE from a second label map
+// that briefly stood in lib/utils.ts (CLAUDE.md §1 case 1 / §6: one vocabulary per function; this file is the survivor).
+
+/** transactions.stage — and the milestone names that share its words. */
+export const STAGE_LABEL: Readonly<Record<string, string>> = {
+  under_contract: "Under contract", inspection: "Inspection", appraisal: "Appraisal", financing_pending: "Waiting on financing",
+  closing_prep: "Getting ready to close", closing: "Closing", closed: "Closed", lost: "Did not close",
+}
+
+/** transaction_participants.party_role and the closing team. */
+export const PARTY_ROLE_LABEL: Readonly<Record<string, string>> = {
+  buyer: "Buyer", seller: "Seller", buyer_attorney: "Buyer's attorney", seller_attorney: "Seller's attorney", lender_attorney: "Lender's attorney",
+  settlement_attorney: "Settlement attorney", escrow_company: "Escrow company", title_company: "Title company",
+  other_settlement_entity: "Settlement company", lender: "Lender", transaction_coordinator: "Transaction coordinator",
+  buyer_agent: "Buyer's agent", seller_agent: "Seller's agent", listing_agent: "Listing agent", agent: "Agent",
+}
+
+/** vendors.category — the ones whose words alone would read wrong. */
+export const VENDOR_CATEGORY_LABEL: Readonly<Record<string, string>> = {
+  "3d_tour": "3D tour", refinance_lender: "Refinance lender", tax_pro: "Tax professional", pest_control: "Pest control",
+  home_warranty: "Home warranty", property_management: "Property management", smart_home: "Smart home", hvac: "HVAC",
+}
+
+/** A map with no entries: the value is written as words (a sentence of its own words, acronyms kept). */
+export const WORDS_ONLY: Readonly<Record<string, string>> = Object.freeze({})
+
+/** Words that keep their capitals when a key is written out as a sentence. */
+const KEEP_CAPS: Readonly<Record<string, string>> = {
+  hoa: "HOA", hvac: "HVAC", "3d": "3D", ai: "AI", tc: "TC", isa: "ISA", mls: "MLS", cda: "CDA", trid: "TRID", va: "VA", fha: "FHA", usda: "USDA", pmi: "PMI",
 }
 
 /** PURE — the English for one stored value: the map's words, else a manager's name, else a capitalised sentence of the
- *  key's words; `fallback` when there is no value at all. */
+ *  key's words (acronyms kept); `fallback` when there is no value at all. */
 export function plainLabel(map: Readonly<Record<string, string>>, value: string | null | undefined, fallback = "Not recorded"): string {
   if (value === null || value === undefined || String(value).trim() === "") return fallback
   const v = String(value)
@@ -39,5 +72,7 @@ export function plainLabel(map: Readonly<Record<string, string>>, value: string 
   if (map[v.toLowerCase()]) return map[v.toLowerCase()]
   if (v in MANAGERS) return MANAGERS[v as keyof typeof MANAGERS].label
   const words = v.replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim().toLowerCase()
-  return words ? words.charAt(0).toUpperCase() + words.slice(1) : fallback
+  if (!words) return fallback
+  const out = words.split(" ").map((w) => KEEP_CAPS[w] ?? w).join(" ")
+  return out.charAt(0).toUpperCase() + out.slice(1)
 }

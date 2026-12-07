@@ -50,7 +50,7 @@ import { resolvePayoutTiming } from "@/lib/transactions/cda-closing-policy"
 import { planCapContributionCorrection } from "@/lib/commission/cap-resolver"
 import { resolveUserOffice, pickUserOffice } from "./resolve-user-office"
 import { resolveLedTeamId } from "./resolve-user-team"
-import { assertOverseesAgentWork, resolveAgentWorkListScope, agentWorkInListScope, applyAgentWorkListScope, type AgentWorkListScope } from "@/lib/auth/agent-work-oversight"
+import { assertOverseesAgentWork, resolveAgentWorkListScope, agentWorkInListScope, applyAgentWorkListScope, assertOfficeBillingReach, type AgentWorkListScope } from "@/lib/auth/agent-work-oversight"
 import { TRANSACTION_STATUSES_OPEN } from "@/lib/transactions/transaction-status"
 import { readCapProgress } from "@/lib/finance/cap-progress"
 import type { SupabaseClient } from "@supabase/supabase-js"
@@ -63,6 +63,7 @@ import {
   planResidualApproval, planResidualReversal, type ResidualReversalRow,
 } from "@/lib/commission/distribution-correction"
 import { withActionLedger, ledgerToolCall, governanceRecord, type ActionContext } from "@/lib/kernel/action-ledger"
+import { mergeBrokerageSettings } from "@/lib/settings/brokerage-settings-merge"
 
 
 // ─── CONSTANTS & ENUMS ────────────────────────────────────────────────────────
@@ -405,8 +406,12 @@ export interface EmailFinancialReportInput {
 //   · WHO keeps the books is unchanged: isBrokerageFinanceAdmin (BROKERAGE_FINANCE_ADMIN_USER_TYPES + the m526 principal).
 //     The compliance officer READS them (m467) and never keeps them.
 //   · WHOSE books: assertOverseesAgentWork for one record, resolveAgentWorkListScope for a list or an aggregate — the tenant
-//     owner (a recorded leadership grant, or a tenant with fewer than two active offices) tenant-wide with office tags, an office
-//     broker their offices, the compliance officer the tenant read-only, an agent their own, a team lead the teams they lead.
+//     owner (a recorded leadership grant, the OWNER OF RECORD even before that grant is written — owner ruling OC-1, wave 159
+//     resume: "a broker owner sees and keeps the whole tenant's books across every office"; lib/kernel/resolve-user-office.ts
+//     resolveHierarchyScope reads brokerages.billing_metadata.provisioning.owner_user_id, `ownerGrantMissing` — or a tenant with
+//     fewer than two active offices) tenant-wide with office tags, an office broker their offices, the compliance officer the
+//     tenant read-only, an agent their own, a team lead the teams they lead. A seat merely TYPED broker_owner with no record and
+//     no grant is an office broker of their offices — the title is never the reach.
 //   · The m526 principal is asked as what the FACT says they are: the lead of the tenant's ONE team (teams.team_lead_id),
 //     whatever their user_type label (live, the principal is typed 'agent'). resolveTeamLeadContactScope re-proves the
 //     principal fact from the database, so a stale or forged ctx flag widens nobody.
@@ -717,14 +722,15 @@ export async function loadBrokerageFinancialSummary(
     const inScope = (agentId: string | null | undefined) => agentWorkInListScope(scope, { brokerageId, agentId: agentId ?? null })
 
     // Every read's error is READ: a refused read is "the books could not be read", never a row of zeros (CLAUDE.md §3).
-    const [earningsRes, agentsRes, teamsRes, commissionsRes, officesRes] = await Promise.all([
+    // The office NAMES come with the reach scope (scope.officeNames — the same read of the tenant's offices that tagged each agent
+    // with its office), so the books never read the offices a second time and the two can never disagree.
+    const [earningsRes, agentsRes, teamsRes, commissionsRes] = await Promise.all([
       supabase.from("agent_earnings").select("agent_id, period_type, gross_commission, agent_net").eq("brokerage_id", brokerageId).in("period_type", ["mtd", "ytd"]),
       supabase.from("agents").select("id, team_id").eq("brokerage_id", brokerageId),
       supabase.from("teams").select("id").eq("brokerage_id", brokerageId),
       supabase.from("agent_commissions").select("agent_id, status").eq("brokerage_id", brokerageId).in("status", ["pending", "approved"]),
-      supabase.from("locations").select("id, name").eq("brokerage_id", brokerageId),
     ])
-    const refused = [earningsRes, agentsRes, teamsRes, commissionsRes, officesRes].find((r) => r.error)
+    const refused = [earningsRes, agentsRes, teamsRes, commissionsRes].find((r) => r.error)
     if (refused?.error) return { success: false, error: `The brokerage's books could not be read: ${refused.error.message}` }
 
     type EarningRow = { agent_id: string | null; period_type: string; gross_commission: number | null; agent_net: number | null }
@@ -734,7 +740,6 @@ export async function loadBrokerageFinancialSummary(
     const teamIds = scope.kind === "tenant"
       ? ((teamsRes.data ?? []) as Array<{ id: string }>).map((t) => t.id)
       : [...new Set([...scope.teamIds, ...agents.map((a) => a.team_id).filter((t): t is string => !!t)])]
-    const officeName = new Map(((officesRes.data ?? []) as Array<{ id: string; name: string | null }>).map((o) => [o.id, o.name ?? "Unnamed office"]))
 
     const sum = (rows: EarningRow[], period: "mtd" | "ytd", col: "gross_commission" | "agent_net") =>
       rows.filter((e) => e.period_type === period).reduce((s, e) => s + (Number(e[col]) || 0), 0)
@@ -752,7 +757,7 @@ export async function loadBrokerageFinancialSummary(
       const om = sum(rows, "mtd", "gross_commission"), oms = sum(rows, "mtd", "agent_net")
       const oy = sum(rows, "ytd", "gross_commission"), oys = sum(rows, "ytd", "agent_net")
       return {
-        locationId, officeName: locationId ? officeName.get(locationId) ?? "Unnamed office" : "No office assigned",
+        locationId, officeName: locationId ? scope.officeNames?.[locationId] ?? "Unnamed office" : "No office assigned",
         agentCount: agents.filter((a) => officeOf(a.id) === locationId).length,
         mtdGrossIncome: om, mtdAgentSplits: oms, mtdBrokerageNet: om - oms,
         ytdGrossIncome: oy, ytdAgentSplits: oys, ytdBrokerageNet: oy - oys,
@@ -2246,6 +2251,262 @@ export async function exportFinancialReport(
   }
 }
 
+// ─── THE OUTSIDE ACCOUNTANT'S STATEMENT (wave 159 resume, lane 159A1 — owner ruling OC-11, ADDENDUM §E/§K; canaries 34, 35) ───
+//
+// "The outside accountant gets an e-mailed, scoped statement ONLY after an authorized user explicitly opts in to share, picks and
+// confirms the recipient address, with scope/version recorded and future shares revocable; no stored-default recipient, no
+// dashboard access." The ONE financial-report e-mail path is emailFinancialReport below; before this it sent only to the
+// tenant's own book readers and refused every outside address. An outside address is now admitted by ONE thing: an ACTIVE share
+// of the session tenant naming that exact address and covering that report type.
+//
+// WHERE THE AGREEMENT IS RECORDED — the versioned tenant policy store (lib/kernel/tenant-policy.ts; LAW 1, extend before replacing:
+// no new table). The value is brokerage_settings.settings.financial_statement_shares, written ONLY below through the one settings
+// writer (lib/settings/brokerage-settings-merge.ts mergeBrokerageSettings) with the SESSION actor, so every grant and every revoke
+// is also an immutable tenant_policy_versions row (who, when, the whole value and the value before it). Each share records who
+// opted in, when, the address confirmed twice, the scope and its version; revoking flips that share to revoked and ends future
+// sends at once. A revert of an older version is refused (app/actions/admin/tenant-policy.ts revertPolicy reads `revertRefused`):
+// a revoked share comes back only by a new explicit opt-in. Every grant, revoke and send leaves one agent_action_ledger row
+// (withActionLedger); a send to an accountant names the share and the policy version that permitted it (policy_ref).
+//
+// A share is NOT a default: every send still names its recipients, and an accountant gets no seat, no login and no dashboard.
+// Granting, revoking and sending outside the company is the TENANT's authority — a books seat with the tenant scope
+// (lib/auth/agent-work-oversight.ts assertOfficeBillingReach on the tenant account): never an office broker of a multi-office
+// tenant, never the compliance officer (who reads the books and never keeps them). An address that belongs to a person IN the
+// tenant is refused a share: a reader needs none, and anyone else must not receive the books by e-mail (CLAUDE.md §5).
+
+/** The tenant policy key that records the outside accountant's statement shares (TENANT_POLICY_SETTINGS_KEYS). */
+export const FINANCIAL_STATEMENT_SHARES_KEY = "financial_statement_shares"
+/** The statements that may be shared outside the company. */
+export const SHAREABLE_FINANCIAL_REPORT_TYPES: readonly string[] = ["brokerage_financial_summary"]
+
+export interface FinancialReportShareGrant {
+  id: string
+  recipientEmail: string
+  reportTypes: string[]
+  scopeVersion: number
+  status: "active" | "revoked"
+  grantedByUserId: string
+  optedInAt: string
+  recipientConfirmedAt: string
+  revokedAt: string | null
+}
+
+/** One share as the policy value stores it (snake_case, like every other stored policy value). */
+interface StoredStatementShare {
+  id: string
+  recipient_email: string
+  report_types: string[]
+  scope_version: number
+  status: "active" | "revoked"
+  granted_by_user_id: string
+  opted_in_at: string
+  recipient_confirmed_at: string
+  revoked_at: string | null
+  revoked_by_user_id: string | null
+}
+
+const normalEmail = (e: unknown): string => String(e ?? "").trim().toLowerCase()
+const validEmail = (e: string): boolean => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)
+
+/** PURE — the shares a settings object records. An entry that does not say who agreed, when and to which address is dropped:
+ *  it admits nothing (fail closed), and it is never repaired by a guess. */
+export function statementSharesOf(settings: unknown): StoredStatementShare[] {
+  const value = settings && typeof settings === "object" ? (settings as Record<string, unknown>)[FINANCIAL_STATEMENT_SHARES_KEY] : null
+  const list = value && typeof value === "object" && Array.isArray((value as { shares?: unknown }).shares) ? ((value as { shares: unknown[] }).shares) : []
+  const out: StoredStatementShare[] = []
+  for (const raw of list) {
+    if (!raw || typeof raw !== "object") continue
+    const rawShare = raw as Record<string, unknown>
+    const email = normalEmail(rawShare.recipient_email)
+    if (typeof rawShare.id !== "string" || !rawShare.id || !validEmail(email) || typeof rawShare.granted_by_user_id !== "string" || !rawShare.granted_by_user_id) continue
+    if (typeof rawShare.opted_in_at !== "string" || !rawShare.opted_in_at || (rawShare.status !== "active" && rawShare.status !== "revoked")) continue
+    out.push({
+      id: rawShare.id, recipient_email: email,
+      report_types: Array.isArray(rawShare.report_types) ? (rawShare.report_types as unknown[]).map(String) : [],
+      scope_version: Number.isInteger(rawShare.scope_version) ? (rawShare.scope_version as number) : 1,
+      status: rawShare.status, granted_by_user_id: rawShare.granted_by_user_id, opted_in_at: rawShare.opted_in_at,
+      recipient_confirmed_at: typeof rawShare.recipient_confirmed_at === "string" ? rawShare.recipient_confirmed_at : rawShare.opted_in_at,
+      revoked_at: typeof rawShare.revoked_at === "string" ? rawShare.revoked_at : null,
+      revoked_by_user_id: typeof rawShare.revoked_by_user_id === "string" ? rawShare.revoked_by_user_id : null,
+    })
+  }
+  return out
+}
+
+function toShareGrant(s: StoredStatementShare): FinancialReportShareGrant {
+  return {
+    id: s.id, recipientEmail: s.recipient_email, reportTypes: [...s.report_types], scopeVersion: s.scope_version, status: s.status,
+    grantedByUserId: s.granted_by_user_id, optedInAt: s.opted_in_at, recipientConfirmedAt: s.recipient_confirmed_at, revokedAt: s.revoked_at,
+  }
+}
+
+/** The tenant's recorded shares, read with its error READ: an unreadable store is "could not be read", never "no share". */
+async function readStatementShares(supabase: SupabaseClient<any, any, any>, brokerageId: string): Promise<{ ok: true; shares: StoredStatementShare[] } | { ok: false; error: string }> {
+  const { data, error } = await supabase.from("brokerage_settings").select("settings").eq("brokerage_id", brokerageId).maybeSingle()
+  if (error) return { ok: false, error: "The brokerage's statement shares could not be read" }
+  return { ok: true, shares: statementSharesOf((data as { settings?: unknown } | null)?.settings) }
+}
+
+/** Is the seat in `ctx` the tenant's authority to share the books outside the company? */
+async function financialShareAuthority(supabase: SupabaseClient<any, any, any>, ctx: FinancialActorContext, act: "read" | "change_payment"): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!isBrokerageFinanceAdmin({ user_type: ctx.userType, is_tenant_principal: ctx.isTenantPrincipal })) {
+    return { ok: false, error: "Sharing the brokerage's statements outside the company is the tenant owner's or finance's decision." }
+  }
+  const r = await assertOfficeBillingReach(supabase, booksViewer(ctx), { locationId: null, act })
+  if (r.ok) return { ok: true }
+  if ("unreadable" in r && r.unreadable) return { ok: false, error: r.error }
+  return { ok: false, error: "Sharing the brokerage's statements outside the company is the tenant owner's or finance's decision — an office broker shares nothing outside." }
+}
+
+/** Opt in to share a scoped statement with ONE outside address, typed and confirmed. Records who, when, the scope and its version. */
+export async function grantFinancialReportShare(input: {
+  ctx: FinancialActorContext
+  /** The explicit opt-in: true only when the person ticked "I choose to share these statements with this address". */
+  optIn: boolean
+  recipientEmail: string
+  /** The address typed a second time — the confirmation. */
+  confirmRecipientEmail: string
+  reportTypes: string[]
+}): Promise<KernelFinancialResult<{ grant: FinancialReportShareGrant }>> {
+  const { ctx } = input
+  const supabase = createServiceClient()
+  try {
+    if (input.optIn !== true) return { success: false, error: "Sharing needs your explicit choice — tick that you are choosing to share these statements with this address." }
+    const email = normalEmail(input.recipientEmail)
+    if (!validEmail(email)) return { success: false, error: "Enter the accountant's e-mail address." }
+    if (normalEmail(input.confirmRecipientEmail) !== email) return { success: false, error: "The two addresses do not match — type the accountant's address the same way twice. Nothing was shared." }
+    const types = [...new Set((input.reportTypes ?? []).map(String))]
+    if (types.length === 0) return { success: false, error: "Choose which statement to share." }
+    if (types.some((t) => !SHAREABLE_FINANCIAL_REPORT_TYPES.includes(t))) return { success: false, error: "That statement cannot be shared outside the company." }
+    const auth = await financialShareAuthority(supabase, ctx, "change_payment")
+    if (!auth.ok) return { success: false, error: auth.error }
+    const { data: people, error: peopleErr } = await supabase.from("users").select("email").eq("brokerage_id", ctx.brokerageId)
+    if (peopleErr) return { success: false, error: "Your brokerage's people could not be read — nothing was shared." }
+    if (((people ?? []) as Array<{ email: string | null }>).some((u) => normalEmail(u.email) === email)) {
+      return { success: false, error: "That address belongs to someone in your brokerage — a share is only for an outside accountant. Nothing was shared." }
+    }
+    const read = await readStatementShares(supabase, ctx.brokerageId)
+    if (!read.ok) return { success: false, error: `${read.error} — nothing was shared.` }
+    const liveNow = read.shares.find((share) => share.status === "active" && share.recipient_email === email)
+    if (liveNow) return { success: false, error: `This address already has an active share (version ${liveNow.scope_version}) — revoke it first to change what it covers.` }
+
+    const now = new Date().toISOString()
+    const shareId = crypto.randomUUID()
+    type Outcome = { ok: true; share: StoredStatementShare; policyVersion: number | null } | { ok: false; error: string }
+    const outcome = await withActionLedger<Outcome>(
+      {
+        brokerageId: ctx.brokerageId,
+        action: "finance.statement_share.grant",
+        actor: { type: "user", userId: ctx.userId, agentId: ctx.agentId ?? null },
+        subject: { type: "financial_statement_share", id: shareId, ref: email },
+        reasonCode: "HUMAN_REQUESTED",
+        reasonDetail: `explicit opt-in to e-mail ${types.join(", ")} to ${email}; the address was typed twice`,
+        riskClass: "FINANCIAL",
+        systemSource: "financial_reports_screen",
+        detail: { recipient_email: email, report_types: types, opted_in_at: now, recipient_confirmed_at: now },
+      },
+      async (): Promise<Outcome> => {
+        // The share is computed from the FRESH value the writer read (a concurrent grant to the same address is caught here).
+        const got: { refusal: string | null; share: StoredStatementShare | null } = { refusal: null, share: null }
+        const w = await mergeBrokerageSettings(supabase, ctx.brokerageId, (current) => {
+          const shares = statementSharesOf(current)
+          const live = shares.find((share) => share.status === "active" && share.recipient_email === email)
+          if (live) { got.refusal = `This address already has an active share (version ${live.scope_version}) — revoke it first to change what it covers.`; got.share = null; return {} }
+          const share: StoredStatementShare = {
+            id: shareId, recipient_email: email, report_types: types,
+            scope_version: shares.filter((s) => s.recipient_email === email).reduce((m, s) => Math.max(m, s.scope_version), 0) + 1,
+            status: "active", granted_by_user_id: ctx.userId, opted_in_at: now, recipient_confirmed_at: now, revoked_at: null, revoked_by_user_id: null,
+          }
+          got.refusal = null; got.share = share
+          return { [FINANCIAL_STATEMENT_SHARES_KEY]: { shares: [...shares, share] } }
+        }, { policy: { type: "user", userId: ctx.userId, reason: `statement share granted to ${email}` } })
+        if (!w.ok) return { ok: false, error: `The share was not recorded: ${w.error}` }
+        if (got.refusal) return { ok: false, error: got.refusal }
+        if (!got.share) return { ok: false, error: "The share was not recorded — nothing was shared." }
+        const pv = w.policyVersions.find((v) => v.key === FINANCIAL_STATEMENT_SHARES_KEY)
+        return { ok: true, share: got.share, policyVersion: pv?.version ?? null }
+      },
+      {
+        settle: (r) => (r.ok ? { status: "executed", outcome: `share_granted:${FINANCIAL_STATEMENT_SHARES_KEY}@v${r.policyVersion ?? "unknown"}` } : { status: "failed", outcome: "refused", error: r.error }),
+        replay: (claim) => ({ ok: false, error: `The share was not recorded — the action ledger did not admit it${"error" in claim && claim.error ? ` (${claim.error})` : ""}. Nothing was shared.` }),
+      },
+      { client: supabase },
+    )
+    if (!outcome.ok) return { success: false, error: outcome.error }
+    return { success: true, data: { grant: toShareGrant(outcome.share) } }
+  } catch (error) {
+    return { success: false, error: String(error) }
+  }
+}
+
+/** Revoke a share: no future statement goes to that address. Revoking an already-revoked or unknown share changes nothing and says so. */
+export async function revokeFinancialReportShare(input: { ctx: FinancialActorContext; grantId: string }): Promise<KernelFinancialResult<{ revokedAt: string }>> {
+  const { ctx } = input
+  const supabase = createServiceClient()
+  try {
+    const auth = await financialShareAuthority(supabase, ctx, "change_payment")
+    if (!auth.ok) return { success: false, error: auth.error }
+    const read = await readStatementShares(supabase, ctx.brokerageId)
+    if (!read.ok) return { success: false, error: `${read.error} — nothing was changed.` }
+    const NOT_FOUND = "No active share by that id in your brokerage — nothing was changed."
+    const target = read.shares.find((share) => share.id === input.grantId && share.status === "active")
+    if (!target) return { success: false, error: NOT_FOUND }
+
+    const now = new Date().toISOString()
+    type Outcome = { ok: true; revokedAt: string; policyVersion: number | null } | { ok: false; error: string }
+    const outcome = await withActionLedger<Outcome>(
+      {
+        brokerageId: ctx.brokerageId,
+        action: "finance.statement_share.revoke",
+        actor: { type: "user", userId: ctx.userId, agentId: ctx.agentId ?? null },
+        subject: { type: "financial_statement_share", id: target.id, ref: target.recipient_email },
+        reasonCode: "HUMAN_REQUESTED",
+        reasonDetail: `share version ${target.scope_version} with ${target.recipient_email} revoked`,
+        riskClass: "FINANCIAL",
+        systemSource: "financial_reports_screen",
+        detail: { recipient_email: target.recipient_email, scope_version: target.scope_version, granted_by_user_id: target.granted_by_user_id, opted_in_at: target.opted_in_at },
+      },
+      async (): Promise<Outcome> => {
+        const got: { found: boolean } = { found: false }
+        const w = await mergeBrokerageSettings(supabase, ctx.brokerageId, (current) => {
+          const shares = statementSharesOf(current)
+          got.found = shares.some((share) => share.id === target.id && share.status === "active")
+          if (!got.found) return {}
+          return { [FINANCIAL_STATEMENT_SHARES_KEY]: { shares: shares.map((share) => (share.id === target.id ? { ...share, status: "revoked", revoked_at: now, revoked_by_user_id: ctx.userId } : share)) } }
+        }, { policy: { type: "user", userId: ctx.userId, reason: `statement share with ${target.recipient_email} revoked` } })
+        if (!w.ok) return { ok: false, error: `The share was not revoked: ${w.error}` }
+        if (!got.found) return { ok: false, error: NOT_FOUND }
+        const pv = w.policyVersions.find((v) => v.key === FINANCIAL_STATEMENT_SHARES_KEY)
+        return { ok: true, revokedAt: now, policyVersion: pv?.version ?? null }
+      },
+      {
+        settle: (r) => (r.ok ? { status: "executed", outcome: `share_revoked:${FINANCIAL_STATEMENT_SHARES_KEY}@v${r.policyVersion ?? "unknown"}` } : { status: "failed", outcome: "refused", error: r.error }),
+        replay: (claim) => ({ ok: false, error: `The share was not revoked — the action ledger did not admit it${"error" in claim && claim.error ? ` (${claim.error})` : ""}.` }),
+      },
+      { client: supabase },
+    )
+    if (!outcome.ok) return { success: false, error: outcome.error }
+    return { success: true, data: { revokedAt: outcome.revokedAt } }
+  } catch (error) {
+    return { success: false, error: String(error) }
+  }
+}
+
+/** The tenant's statement shares (active and revoked), for the person who may manage them. Never a default recipient list. */
+export async function listFinancialReportShares(input: { ctx: FinancialActorContext }): Promise<KernelFinancialResult<{ grants: FinancialReportShareGrant[] }>> {
+  const { ctx } = input
+  const supabase = createServiceClient()
+  try {
+    const auth = await financialShareAuthority(supabase, ctx, "read")
+    if (!auth.ok) return { success: false, error: auth.error }
+    const read = await readStatementShares(supabase, ctx.brokerageId)
+    if (!read.ok) return { success: false, error: `${read.error}.` }
+    return { success: true, data: { grants: [...read.shares].reverse().map(toShareGrant) } }
+  } catch (error) {
+    return { success: false, error: String(error) }
+  }
+}
+
 /**
  * emailFinancialReport — Send report via email_queue
  */
@@ -2284,32 +2545,80 @@ export async function emailFinancialReport(
         .map((e) => e.trim().toLowerCase()).filter(Boolean),
     )
     const outside = wanted.filter((e) => !permitted.has(e))
+    // OC-11 (canaries 34/35): an outside address is admitted ONLY by an ACTIVE recorded share of this tenant naming that exact
+    // address and covering this report — and only when the sender holds the tenant's share authority. Anything else refuses the
+    // WHOLE send by name (no partial send to the permitted half). A share for one address never admits another; a revoked share
+    // admits nothing.
+    const shareFor = new Map<string, StoredStatementShare>()
     if (outside.length > 0) {
-      return { success: false, error: `${outside[0]}${outside.length > 1 ? ` and ${outside.length - 1} more` : ""} cannot receive this brokerage's financial report — it goes only to your brokerage's finance admins and compliance officer. Nothing was sent.` }
+      const auth = await financialShareAuthority(supabase, ctx, "change_payment")
+      if (!auth.ok) return { success: false, error: `${outside[0]} is outside your brokerage. ${auth.error} Nothing was sent.` }
+      const read = await readStatementShares(supabase, ctx.brokerageId)
+      if (!read.ok) return { success: false, error: `${read.error} — nothing was sent.` }
+      for (const share of read.shares) {
+        if (share.status === "active" && share.report_types.includes(reportType) && outside.includes(share.recipient_email)) shareFor.set(share.recipient_email, share)
+      }
+      const ungranted = outside.filter((e) => !shareFor.has(e))
+      if (ungranted.length > 0) {
+        return { success: false, error: `${ungranted[0]}${ungranted.length > 1 ? ` and ${ungranted.length - 1} more` : ""} has no active share for this statement — it goes only to your brokerage's finance admins and compliance officer, or to an outside accountant someone authorized has explicitly chosen to share it with and confirmed. Nothing was sent.` }
+      }
     }
 
     const queuedAt = new Date().toISOString()
+    const accountants = [...shareFor.values()].map((s) => ({
+      recipient_email: s.recipient_email, share_id: s.id, scope_version: s.scope_version, granted_by_user_id: s.granted_by_user_id, opted_in_at: s.opted_in_at,
+    }))
 
-    // Insert to email_queue (canonical columns: to_email NOT NULL, template, metadata jsonb,
-    // status; no recipient_email/template_type/variables/priority/scheduled_for). One row per recipient.
-    const { error: queueError } = await supabase
-      .from("email_queue")
-      .insert(
-        wanted.map((to_email: string) => ({
-          brokerage_id: brokerageId,
-          to_email,
-          subject:    subject ?? `Financial Report - ${reportType}`,
-          body:       message ?? null,
-          template:   "financial_report",
-          metadata:   { reportType, message, brokerageId, priority: "normal" },
-          status:     "pending",
-          created_at: queuedAt,
-        })),
-      )
-
-    if (queueError) {
-      return { success: false, error: `Queue failed: ${queueError.message}` }
-    }
+    // LAW 5: ONE ledger row per send — who sent which statement to how many people and, for each outside accountant, the recorded
+    // share that permitted it (and, through policy_ref, the policy version that held that share when it was sent).
+    type Sent = { ok: true } | { ok: false; error: string }
+    const sent = await withActionLedger<Sent>(
+      {
+        brokerageId,
+        action: "finance.financial_report.email",
+        actor: { type: "user", userId: ctx.userId, agentId: ctx.agentId ?? null },
+        subject: { type: "financial_report", ref: reportType },
+        reasonCode: "HUMAN_REQUESTED",
+        reasonDetail: accountants.length > 0
+          ? `statement e-mailed to ${wanted.length} recipient(s), ${accountants.length} of them an outside accountant on a recorded share`
+          : `statement e-mailed to ${wanted.length} of the brokerage's own book reader(s)`,
+        riskClass: "COMMUNICATION",
+        systemSource: "financial_reports_screen",
+        ...(accountants.length > 0 ? { policyKey: FINANCIAL_STATEMENT_SHARES_KEY } : {}),
+        detail: { report_type: reportType, recipient_count: wanted.length, outside_accountants: accountants },
+      },
+      async (): Promise<Sent> => {
+        // Insert to email_queue (canonical columns: to_email NOT NULL, template, metadata jsonb, status; no
+        // recipient_email/template_type/variables/priority/scheduled_for). One row per recipient.
+        const { error: queueError } = await supabase
+          .from("email_queue")
+          .insert(
+            wanted.map((to_email: string) => {
+              const share = shareFor.get(to_email)
+              return {
+                brokerage_id: brokerageId,
+                to_email,
+                subject:    subject ?? `Financial Report - ${reportType}`,
+                body:       message ?? null,
+                template:   "financial_report",
+                metadata:   share
+                  ? { reportType, message, brokerageId, priority: "normal", recipient_kind: "outside_accountant", share_id: share.id, share_scope: { report_types: share.report_types }, share_scope_version: share.scope_version, share_granted_by_user_id: share.granted_by_user_id, shared_by_user_id: ctx.userId }
+                  : { reportType, message, brokerageId, priority: "normal" },
+                status:     "pending",
+                created_at: queuedAt,
+              }
+            }),
+          )
+        if (queueError) return { ok: false, error: `Queue failed: ${queueError.message}` }
+        return { ok: true }
+      },
+      {
+        settle: (r) => (r.ok ? { status: "executed", outcome: "queued" } : { status: "failed", outcome: "refused", error: r.error }),
+        replay: (claim) => ({ ok: false, error: `Nothing was sent — the action ledger did not admit the send${"error" in claim && claim.error ? ` (${claim.error})` : ""}.` }),
+      },
+      { client: supabase },
+    )
+    if (!sent.ok) return { success: false, error: sent.error }
 
     // Emit lifecycle event
     await sentinelWrite(supabase, import("@/lib/kernel/emit").then((k) => k.emitKernelEvent({

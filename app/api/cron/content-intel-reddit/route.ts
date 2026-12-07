@@ -20,6 +20,10 @@ import { verifyCronAuth } from "@/lib/cron-auth"
 import { decideCronRun } from "@/lib/kernel/cron-logging"
 import { createServiceClient } from "@/lib/supabase/service"
 import { fetchTopThreads, type RedditWindow } from "@/lib/content-intel/reddit-scraper"
+import { rowOwnerScope, rowOwnerBrokerageId, applyRowOwnerScope, type RowOwnerScope } from "@/lib/kernel/tenant-scope"
+
+/** Why the platform owns a source row with no brokerage_id (lib/kernel/tenant-scope.ts rowOwnerScope's named branch). */
+const PLATFORM_SOURCE = "a platform Reddit topic source (brokerage_id IS NULL) — the platform's own, shared topic pool"
 
 export const dynamic = "force-dynamic"
 export const maxDuration = 300
@@ -56,7 +60,15 @@ export async function GET(req: NextRequest) {
   const { resolveActivePullGate } = await import("@/lib/lead-pipeline/scrape-territories")
   const pullGate = await resolveActivePullGate(svc)
   for (const s of (sources ?? []) as SourceRow[]) {
-    if (s.brokerage_id && !pullGate.check({ brokerageId: s.brokerage_id }).allowed) continue
+    // WAVE 159 (159G): THE SOURCE ROW'S OWN OWNER, read first. It is a tenant, or the platform's own source (brokerage_id IS
+    // NULL, the named branch). A blank or missing value is REFUSED here, before any pull, read or write. It never falls
+    // through to the platform's rows.
+    let owner: RowOwnerScope
+    try { owner = rowOwnerScope(s.brokerage_id, "content-intel-reddit source", PLATFORM_SOURCE) } catch (e) {
+      results.push({ source_id: s.id, subreddit: s.source_config?.subreddit ?? "", fetched: 0, inserted: 0, updated: 0, excluded: 0, held: 0, error: (e as Error).message })
+      continue
+    }
+    if (owner.kind === "tenant" && !pullGate.check({ brokerageId: owner.brokerageId }).allowed) continue
     const sub = s.source_config?.subreddit ?? null
     const win: RedditWindow = (s.source_config?.window as RedditWindow) ?? "week"
     if (!sub) continue
@@ -83,15 +95,16 @@ export async function GET(req: NextRequest) {
         })
       }
       // Upsert by the intake's dedup key; an already-used topic stays used; a replay is one observation.
-      const r = await intakeTopicIdeas(svc, { brokerageId: s.brokerage_id, ideas, now })
+      const r = await intakeTopicIdeas(svc, { brokerageId: rowOwnerBrokerageId(owner), ideas, now })
       inserted = r.inserted
       updated = r.merged
       excluded += r.excluded.length
       if (!r.ok) runError = r.refused ?? r.errors.slice(0, 3).join("; ")
-      // WAVE 159 (159G): the stamp is pinned to the source row's own tenant (platform rows: brokerage_id IS NULL) and COUNTED — an
-      // update that matches nothing also resolves, so "selected but not checked" read a lost stamp as a recorded one.
+      // WAVE 159 (159G): the stamp is pinned to the source row's own owner (applyRowOwnerScope: the tenant, or IS NULL for the
+      // platform's own source) and COUNTED. An update that matches nothing also resolves, so a check that selected rows but never
+      // counted them read a lost stamp as a recorded one.
       const lastRunQ = svc.from("content_topic_sources").update({ last_run_at: now.toISOString() }).eq("id", s.id)
-      const { data: lastRunRows, error: lastRunErr } = await (s.brokerage_id ? lastRunQ.eq("brokerage_id", s.brokerage_id) : lastRunQ.is("brokerage_id", null)).select("id")
+      const { data: lastRunRows, error: lastRunErr } = await applyRowOwnerScope(lastRunQ, owner).select("id")
       if (lastRunErr || (lastRunRows ?? []).length !== 1) runError = `${runError ? `${runError}; ` : ""}last_run_at not recorded: ${lastRunErr?.message ?? `${(lastRunRows ?? []).length} rows matched`}`
     } catch (e) {
       runError = (e as Error).message

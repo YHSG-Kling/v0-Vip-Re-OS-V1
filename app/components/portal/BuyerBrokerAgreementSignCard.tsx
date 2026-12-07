@@ -25,6 +25,9 @@ interface Props {
   commissionLine: string
   expirationDate: string | null
   agentName: string | null
+  /** WAVE 159 resume (159A1, OC-13 / canary 23): the licensed OFFICE responsible for this agreement (the agent's office, not the
+   *  parent company) — lib/brokerage/compliance-identity.ts responsibleBrokerageLine. Null = it could not be confirmed. */
+  brokerageLine?: string | null
 }
 
 export function BuyerBrokerAgreementSignCard({
@@ -33,6 +36,7 @@ export function BuyerBrokerAgreementSignCard({
   commissionLine,
   expirationDate,
   agentName,
+  brokerageLine = null,
 }: Props) {
   const [consented, setConsented] = useState(false)
   const [signed, setSigned] = useState(false)
@@ -85,6 +89,11 @@ export function BuyerBrokerAgreementSignCard({
           {commissionLine}
           {expirationDate ? ` Runs through ${new Date(expirationDate).toLocaleDateString()}.` : ""}
         </p>
+        <p className="text-xs text-amber-900">
+          {brokerageLine
+            ? `Your agreement is with ${brokerageLine} — the licensed office that supervises ${agentName ?? "your agent"}.`
+            : "The licensed office responsible for this agreement could not be confirmed yet — your agent has been asked to correct it before you sign."}
+        </p>
 
         <div className="flex items-start gap-2">
           <Checkbox
@@ -101,7 +110,7 @@ export function BuyerBrokerAgreementSignCard({
 
         {refusal && <p className="text-xs text-red-700">{refusal}</p>}
 
-        <Button size="sm" disabled={!consented || isSigning} onClick={handleSign}>
+        <Button size="sm" disabled={!consented || isSigning || !brokerageLine} onClick={handleSign}>
           {isSigning && <Loader2 className="h-3 w-3 mr-1 animate-spin" />}
           Sign agreement
         </Button>

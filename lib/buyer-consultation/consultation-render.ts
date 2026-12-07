@@ -582,7 +582,11 @@ export interface BuyerConsultationFacts {
   tours: Array<{ date: string | null; status: string | null }>
 }
 
-/** Reads ONE buyer consultation's facts, every read pinned to the tenant; a refused read is a refusal (never "nothing on file"). */
+/**
+ * Reads ONE buyer consultation's facts, every read pinned to the tenant; a refused read is a refusal (never "nothing on file").
+ *
+ * @proofSeam scripts/wave159-d-guard.ts drives the tenant-pinned loader against its fake client (cross-tenant negative); the production caller is the render door in this file.
+ */
 export async function loadBuyerConsultationFacts(svc: BuyerDb, a: { brokerageId: string; presentationId: string }): Promise<{ ok: true; facts: BuyerConsultationFacts } | { ok: false; error: string }> {
   const { data: pres, error } = await svc.from("listing_presentations").select("id, brokerage_id, contact_id, agent_user_id, presentation_type, appointment_at, state").eq("id", a.presentationId).eq("brokerage_id", a.brokerageId).maybeSingle()
   if (error) return { ok: false, error: `The consultation could not be read (${error.message}).` }
@@ -637,6 +641,8 @@ const VERIFIED_SOURCE_WORDS: Record<string, string> = { idx_mls: "the MLS", rent
  * PURE — the buyer's pack from THEIR facts. Every section is always present; a fact nobody gave us prints as a write-in blank
  * "to confirm together" and is named in `blanks`. No seller material can enter: this function's only inputs are the buyer's
  * facts and the brand.
+ *
+ * @proofSeam scripts/wave159-d-guard.ts drives the pure pack composer on fixture facts; the production caller is the render door in this file.
  */
 export function buyerConsultationPackInput(f: BuyerConsultationFacts, brand: import("@/lib/documents/client-pdf").ClientPdfBrand, opts: { createdAt?: Date | null } = {}): { input: import("@/lib/documents/artifact-pdf").PrintPieceInput; blanks: string[] } {
   type Page = import("@/lib/documents/artifact-pdf").PrintPiecePage

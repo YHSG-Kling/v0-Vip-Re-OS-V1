@@ -82,8 +82,27 @@ function describeReceipt(r: { kind: string; ref: string | null; at: string | nul
   return `${word}${r.ref ? " (reference on file)" : ""}${day ? `, ${day}` : ""}`
 }
 
+/**
+ * WAVE 159 (159K2 follow-up 2) — AN E-MAIL CAMPAIGN SAYS WHO SAID WHAT. Its sender records only the hand-over (the mail provider
+ * ACCEPTED it); `delivered` is counted from the provider's OWN delivery events (lib/outcomes/provider-event-fanout.ts
+ * rollUpEmailCampaignDelivery — the sender no longer writes it), and opens / clicks are the engagement rollup's measured rates
+ * (lib/marketing/engagement-rollup.ts, over the messages sent). PURE.
+ */
+const pctWord = (v: number | undefined): string | null => (typeof v === "number" && Number.isFinite(v) ? `${Math.round(v * 10) / 10}%` : null)
+function mailCampaignWords(stage: "handed_over" | "delivered", e: Record<string, number> | null | undefined, sentOn: string | null): { label: string; evidence: string } {
+  const addressed = typeof e?.recipients === "number" && e.recipients > 0 ? e.recipients : null
+  if (stage === "handed_over") {
+    return { label: "Handed to the mail provider — delivery not confirmed yet",
+      evidence: `Handed to the mail provider${sentOn ? ` on ${sentOn}` : ""}${addressed ? `, addressed to ${addressed} ${addressed === 1 ? "person" : "people"}` : ""}. Delivery is not confirmed yet: no delivery event from the mail provider has arrived.` }
+  }
+  const d = e?.delivered ?? 0
+  const opened = pctWord(e?.open_rate), clicked = pctWord(e?.click_rate)
+  return { label: "Delivered (provider confirmed)",
+    evidence: `The mail provider's own delivery events confirm ${d}${addressed ? ` of ${addressed}` : ""} ${d === 1 && !addressed ? "message" : "messages"} delivered.${opened ? ` Opened by ${opened} of those sent${clicked ? `; clicked by ${clicked}` : ""}.` : " Opens are not recorded yet."}` }
+}
+
 /** PURE. The lifecycle stage of one catalog row, from its status, its receipts and its schedule against `nowIso`. */
-function catalogLifecycle(row: { status: CatalogStatus; receipts: Array<{ kind: string; ref: string | null; at: string | null }>; scheduledAt: string | null }, nowIso: string): CatalogLifecycle {
+function catalogLifecycle(row: { status: CatalogStatus; receipts: Array<{ kind: string; ref: string | null; at: string | null }>; scheduledAt: string | null; artifact?: string; engagement?: Record<string, number> | null }, nowIso: string): CatalogLifecycle {
   const receipts = row.receipts ?? []
   const failures = receipts.filter((r) => FAILURE_RECEIPT.test(r.kind))
   const successes = receipts.filter((r) => !FAILURE_RECEIPT.test(r.kind))
@@ -96,14 +115,18 @@ function catalogLifecycle(row: { status: CatalogStatus; receipts: Array<{ kind: 
   const dated = (x: { at: string | null }) => !!x.at && !Number.isNaN(Date.parse(x.at))
   const lastFailure = failures.length && failures.every(dated) ? Math.max(...failures.map((f) => Date.parse(f.at!))) : null
   const recoveredBy = lastFailure === null ? [] : successes.filter((x) => dated(x) && Date.parse(x.at!) > lastFailure)
+  const mail = row.artifact === "email_campaign" && !failures.length
+  const sentOn = fmtDay(successes.find((x) => x.kind === "sent")?.at ?? null)
   switch (row.status) {
     case "delivered":
     case "posted":
       if (failures.length && recoveredBy.length) return L("recovered", `First it failed: ${said(failures)}. Then it went through: ${said(recoveredBy)}.`)
+      if (mail && row.status === "delivered") { const w = mailCampaignWords("delivered", row.engagement, sentOn); return L("delivered", w.evidence, w.label) }
       return L("delivered", `${successes.length ? `Proof: ${said(successes)}.` : "The provider's own count reports it delivered; no receipt reference is attached."}${failures.length ? ` A failed attempt is also on record (${said(failures)}).` : ""}`, row.status === "posted" ? "Published" : "Delivered")
     case "accepted":
       // a retry that was handed over is SENT, not recovered: recovered is a delivered-class stage and needs the delivery proof
       if (failures.length && recoveredBy.length) return L("sent", `First it failed: ${said(failures)}. Then it was sent again: ${said(recoveredBy)}. Delivery is not confirmed until a receipt arrives.`, "Sent again after a failure, no delivery receipt yet")
+      if (mail) { const w = mailCampaignWords("handed_over", row.engagement, sentOn); return L("sent", w.evidence, w.label) }
       return L("sent", successes.length ? `Handed over: ${said(successes)}. Delivery is not confirmed until a receipt arrives.` : "Handed to the provider. Delivery is not confirmed until a receipt arrives.")
     case "queued":
       return future ? L("scheduled", `Scheduled for ${due}.`)
@@ -243,7 +266,7 @@ const arbiterChannelWords = (keys: unknown): string[] => {
 }
 const plainWhy = (v: unknown): string => String(v ?? "").replace(/[_]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 160)
 /** PURE. A decision ledger row → the arbiter's choice in words. */
-export function describeArbiterChoice(d: Row, about: "piece" | "person" = "person"): CatalogArbiterChoice {
+function describeArbiterChoice(d: Row, about: "piece" | "person" = "person"): CatalogArbiterChoice {
   const det = (d.detail ?? {}) as Row
   const na = (det.next_action ?? null) as Row | null
   const halt = (det.halt ?? null) as Row | null
@@ -318,7 +341,7 @@ const isTopicLoopDecision = (x: Row): boolean => {
 }
 /** PURE. A topic-loop ledger row → the choice in words (the same shape the arbiter's rows read as). `pieceStatus` is the piece's
  *  status as READ NOW: once its platform receipt is on record the next step is the measurement; once its publish failed, the retry. */
-export function describeTopicLoopDecision(d: Row, about: "piece" | "person" = "piece", pieceStatus: CatalogStatus | null = null): CatalogArbiterChoice {
+function describeTopicLoopDecision(d: Row, about: "piece" | "person" = "piece", pieceStatus: CatalogStatus | null = null): CatalogArbiterChoice {
   const det = (d.detail ?? {}) as Row
   const c = (det.creative ?? null) as Row | null
   const o = (det.opportunity ?? null) as Row | null
@@ -630,7 +653,9 @@ export const CONTENT_CATALOG_SOURCES: readonly CatalogSource[] = [
         receipts: receipt("platform_post", r.external_post_id, r.published_at), engagement: jsonMetrics(r.engagement_data), link: "/dashboard/social" }
     } },
   { table: "email_campaigns", family: "email", owner: { column: "created_by", kind: "user" }, orderColumn: "created_at", campaignColumn: "marketing_campaign_id", artifacts: ["email_campaign"],
-    // updated_at is the row's VERSION (159K2, canary 5): a compliance officer's approve / send is a compare-and-set on it
+    // updated_at is the row's VERSION (159K2, canary 5): a compliance officer's approve / send is a compare-and-set on it.
+    // delivered_count is the mail provider's CONFIRMED count (159K2 follow-up 2 — written only from its delivery events by
+    // lib/outcomes/provider-event-fanout.ts rollUpEmailCampaignDelivery); a send with none confirmed is handed over, not delivered.
     columns: ["id", "created_by", "campaign_name", "subject_line", "status", "approval_status", "send_date", "sent_at", "delivered_count", "recipient_count", "open_rate", "click_rate", "marketing_campaign_id", "created_at", "updated_at"],
     map: (r) => ({ title: s(r.campaign_name) ?? s(r.subject_line), artifactType: "email_campaign", artifact: "email_campaign", channels: ["email"], rawStatus: [s(r.status), s(r.approval_status)].filter(Boolean).join(" / ") || null, version: s(r.updated_at),
       status: r.status === "failed" ? "failed" : r.status === "cancelled" ? "cancelled" : r.status === "scheduled" || r.status === "sending" ? "queued" : r.status === "paused" ? "ready"

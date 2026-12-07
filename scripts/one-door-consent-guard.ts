@@ -150,7 +150,9 @@ function sectionA() {
   }
   const cap = src("lib/contact-pipeline/contact-capture.ts")
   check("captureContact takes the injected-client contract (opts.client + opts.effects) and threads it into assignment and the enrichment queue",
-    /export async function captureContact\(\s*params: CaptureContactParams,\s*opts: CaptureContactOptions = \{\}/.test(cap) && /client: supabase,?\s*\}\)/.test(cap) && /queueContactEnrichmentAndScore\([^)]*\{ client: p\.client(, notify)? \}/.test(cap))
+    /export async function captureContact\(\s*params: CaptureContactParams,\s*opts: CaptureContactOptions = \{\}/.test(cap) && /client: supabase,?\s*\}\)/.test(cap) && /queueContactEnrichmentAndScore\([^)]*\{ client: p\.client(, notify)?(, enqueue: p\.enqueue)? \}/.test(cap))
+  // WAVE 159 (lane 159T, R-06 round 2): `enqueue: p.enqueue` was added — the create path passes false (the reactor's
+  // CONTACT_CAPTURED branch is the ONE enqueue); the client is still threaded into the score step exactly as before.
   check("captureConsentedContact hands ITS client to captureContact (the capture rides the client the tenant was gated with)", /\}, \{ client: svc, effects: opts\.effects \}\)/.test(cap))
   check("resolveAgentForContact accepts the injected client", /client\?: \{ from: \(table: string\) => any \}/.test(src("lib/lead-assignment/contact-assignment.ts")) && /input\.client \?\? createServiceClient\(\)/.test(src("lib/lead-assignment/contact-assignment.ts")))
 }
@@ -289,7 +291,14 @@ async function sectionD() {
   check("CREATE on the injected client (no service client minted) — assigned back to the creator, creator recorded, situation stored",
     r1.action === "created" && jane?.agent_id === AGENT_A && jane?.source_agent_id === "u-a1" && jane?.timeline === "3-6_months" && jane?.status === "new", JSON.stringify(jane ?? null).slice(0, 300))
   check("the welcome and the portal invite ran ONCE for the new contact", welcomes.length === 1 && invites.length === 1)
-  check("enrichment was queued on the injected client", rows(svc, "lead_enrichment_queue").some((q) => q.contact_id === r1.contactId))
+  // WAVE 159 (lane 159T, R-06 round 2) — RE-POINTED. This assertion pinned the DUPLICATE: the create path queued enrichment
+  // directly AND handed CONTACT_CAPTURED to the reactor, which queues it again (two entry points for one contact). The direct
+  // call is removed (the tombstone in contact-capture.ts names the survivor, lib/kernel/event-reactor.ts:407). The rule held
+  // here is the one entry: the CONTACT_CAPTURED event reaches the door's notify (the reactor's branch — in production the real
+  // processKernelEvent — queues it), and the create path writes NO queue row of its own. One captured contact -> one row ->
+  // one purchase is DRIVEN end to end through the real reactor and drain in scripts/wave159-t-guard.ts (T21).
+  check("enrichment reaches its ONE entry: CONTACT_CAPTURED is handed to the door's notify (the reactor queues it) and the create path queues no second row",
+    notified.includes("contact_captured") && !rows(svc, "lead_enrichment_queue").some((q) => q.contact_id === r1.contactId), JSON.stringify({ notified, rows: rows(svc, "lead_enrichment_queue").length }))
   // WAVE 148Z — lane J2's canary: the score step's fan-out called processKernelEvent directly (it mints its own service
   // client), so an injected-client capture still made one on create and one on merge. It now rides the door's `notify`.
   check("INJECTED CLIENT END TO END: the capture (dedupe → insert → score → fan-out) minted NO service client, and the score's CONTACT_SCORED fan-out went to the door's own notify",

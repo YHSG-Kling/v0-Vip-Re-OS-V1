@@ -30,6 +30,10 @@
  *       IL/Chicago, GA, AZ, CO) and the agent packet's net sheet carries the engine's estimate; no app / lib file outside the engine
  *       prices from the regional convention's money fields; a stale rule table asks for refresh (NEEDS_AGENT_REVIEW); PDF = UI for
  *       the Philadelphia fixture (the spec's rows are the panel's, and the spec renders)
+ *   FU2 (follow-up 2, 2026-12-07) REVENUE IS THE RECORDED COMMISSION: the five report folds that priced a missing commission as
+ *       price × 3% are DRIVEN on the in-memory database (recorded → that revenue; none / DEFAULT 0 → $0 and counted; funded is
+ *       closed; an open deal is neither), every surface says the count in words, the revenue forecast's 2.5% fallback is gone, the
+ *       tree sweep for the shape lists every hit, and the dead 2% closing-cost percent is tombstoned onto the engine
  *
  * RED AT BASE: W159C_ROOT=<base tree> runs the same checks against the pre-wave tree.
  * Writes nothing (no file output at all). BLIND SPOTS: printed at the end.
@@ -39,7 +43,7 @@ import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { registerHooks } from "node:module"
 import { randomUUID } from "node:crypto"
-import { stripComments, blankStrings } from "./strip-comments"
+import { stripComments, blankStrings, blankComments } from "./strip-comments"
 import { mentionsFigure, figureFinderControl } from "./figure-absence"
 import { memSupabase } from "./in-memory-supabase"
 
@@ -61,8 +65,9 @@ const BY_SPEC: Record<string, string> = {
   "server-only": "export {}",
   "next/cache": "export function revalidatePath(){}; export function revalidateTag(){}; export function unstable_noStore(){}; export function unstable_cache(f){ return f }",
   "next/headers": "export async function headers(){ return new Map() }; export async function cookies(){ return { get(){}, getAll(){ return [] }, set(){}, delete(){} } }",
-  "@/lib/supabase/server": "export async function createClient(){ throw new Error('no session client in this guard') }",
-  "@/lib/supabase/service": "export function createServiceClient(){ throw new Error('no service client in this guard') }",
+  // No client unless a section seats one (FU2 seats the in-memory database for the revenue reports); otherwise a read throws.
+  "@/lib/supabase/server": "export async function createClient(){ const c = globalThis.__C159.client; if (!c) throw new Error('no session client in this guard'); return c }",
+  "@/lib/supabase/service": "export function createServiceClient(){ const c = globalThis.__C159.client; if (!c) throw new Error('no service client in this guard'); return c }",
   // The seller net sheet's door (app/actions/calculators.ts calculateSellerNet): the session comes from this seat, and the ledger
   // wrapper is a COUNTED pass-through (the door's own receipt behaviour is held by ledger-receipts-visible-guard, not here).
   "@/lib/identity/get-agent-context": "export const getAgentContext = async () => globalThis.__C159.ctx",
@@ -70,7 +75,7 @@ const BY_SPEC: Record<string, string> = {
   "@/lib/kernel/action-ledger": "export async function ledgerSessionAction(_c, run){ globalThis.__C159.ledger++; return run() }; export async function withActionLedger(_c, run){ return run() }; export async function ledgerToolCall(_c, run){ return run() }; export function governanceRecord(){ return {} }; export async function recordNonAction(){ return null }",
 }
 const SESSION_B = randomUUID(), SESSION_U = randomUUID()
-;(globalThis as any).__C159 = { ledger: 0, ctx: { isAuthenticated: true, userId: SESSION_U, agentId: null, brokerageId: SESSION_B, userType: "broker", role: "broker", isImpersonating: false } }
+;(globalThis as any).__C159 = { ledger: 0, client: null, ctx: { isAuthenticated: true, userId: SESSION_U, agentId: null, brokerageId: SESSION_B, userType: "broker", role: "broker", isImpersonating: false } }
 const dataUrl = (c: string) => `data:text/javascript,${encodeURIComponent(c)}`
 function aliasPath(rel: string): string | null {
   for (const c of [rel, `${rel}.ts`, `${rel}.tsx`, `${rel}/index.ts`, `${rel}/index.tsx`]) {
@@ -588,6 +593,8 @@ async function main() {
   check("…and that spec RENDERS (pdf-lib, in memory): a PDF document comes back", ok(phlBytes) && phlBytes instanceof Uint8Array && phlBytes.length > 2000 && String.fromCharCode(...phlBytes.slice(0, 5)) === "%PDF-", ok(phlBytes) ? phlBytes.length : phlBytes)
   check("…POSITIVE CONTROL: the row comparator sees a PDF row whose amount differs from the panel's", ok(phlPanel) && phlPanel.rows.length > 0 && !phlPanel.rows.every((r: any, i: number) => (i === 0 ? [r.label, `${r.amount} `] : phlTable[i])?.[1] === r.amount))
 
+  await followUp2()
+
   console.log("\n──────────────────────────────────────────────────")
   if (fails.length) { console.log("FAILURES:"); for (const f of fails) console.log(`  - ${f}`) }
   console.log(`${passed} passed, ${failed} failed`)
@@ -620,8 +627,216 @@ BLIND SPOTS (stated, not hidden):
   · Disclaimer spellings OUTSIDE this lane's files (lib/marketing/estimate-sources.ts, lib/kernel/equity-trigger.ts,
     lib/market-reports/contract.ts, lib/market-reports/producer.ts, lib/listing-presentation/meeting-kit.ts) are not checked
     here — listed CROSS-LANE in the lane report. (lib/offers/seller-closing-costs.ts joined the checked files on 2026-12-07.)
+  · FU2: the five folds run on the in-memory database, which does not model RLS (it admits every row) or project the drilldown's
+    agents → users name embed; who may read these reports is lane 159A1's and is not judged here. The surfaces that print the count
+    (reports, source analytics, source detail, the revenue pipeline page, the source e-mail and the reports e-mail) are read from
+    stripped SOURCE, not rendered. The year test in generateTransactionPipelineReport reads the clock (no asOf), so its fixture closes
+    in 2999. THE SWEEP sees a 3 / 2.5 / 6 % rate written as "* 0.0x" or "0.0x *", a commission- or GCI-named constant, a "?? / ||"
+    fallback rate, and the phrases "assumed commission" / "default commission rate", over app, lib, services, hooks, contexts,
+    constants, workflows, remotion, supabase/functions, plugins, tools and types (scripts/ and e2e/ excluded). It does NOT see
+    "* 3 / 100", a rate held in a variable with another name, or other rates (5 %, 2 %); the income engine's fixed $3,500 referral
+    and $8,000-per-listing figures are outside its pattern. Two hits are OPEN (agent-facing action-queue / income-engine estimates
+    priced at list price × 2.5%) — listed above and in the lane report, not fixed by this lane.
 `)
   process.exit(failed === 0 ? 0 : 1)
+}
+
+// ═══ FU2 — follow-up 2 (2026-12-07): REVENUE IS THE RECORDED COMMISSION ═══════════════════════════════════════════════════════════
+// Owner ruling: no figure nobody entered. Five report folds priced a missing commission as purchase_price × 0.03
+// (app/actions/source-analytics.ts ×3, lib/kernel/reporting.ts ×2). Each is DRIVEN here on the in-memory database through its real
+// export and real gates (requireCallerTenant, the session's report scope): a recorded commission is that revenue; a closed deal with
+// none recorded (null, or the column's DEFAULT 0) is $0 and is COUNTED; an open deal is neither; a funded deal is closed. Then the
+// tree sweep for the same shape (stripped source, every hit listed), the revenue forecast's 2.5% fallback, and the dead 2% closing-cost
+// percent. RED AT BASE: W159C_ROOT=<base tree> (the lane report quotes the run).
+const FU_AGENT = randomUUID(), FU_AGENT_USER = randomUUID()
+const FU_CREATED = "2026-06-01T12:00:00.000Z"
+const FU_CLOSED_ON = "2026-11-20"
+/** generateTransactionPipelineReport counts "closed this year" against the CLOCK's year and takes no asOf; a close date after any
+ *  plausible run date keeps the fixture clock-independent (the year-start test is `close_date >= 1 January of this year`). */
+const FU_PIPE_CLOSED_ON = "2999-01-15"
+const FU_FROM = "2026-01-01T00:00:00.000Z", FU_TO = "2026-12-04T23:59:59.999Z"
+const FU_PRICE = 400000, FU_RECORDED = 5000
+function revenueWorld(deal: Record<string, unknown>) {
+  const m: any = memSupabase({
+    // The report-scope reader: a single-office brokerage, so the broker seat is brokerage-wide.
+    brokerages: [{ id: SESSION_B, plan_tier: "brokerage" }],
+    locations: [],
+    users: [{ id: SESSION_U, brokerage_id: SESSION_B, user_type: "broker", platform_role: null, team_id: null, first_name: "Bea", last_name: "Broker" }],
+    agents: [{ id: FU_AGENT, user_id: FU_AGENT_USER, brokerage_id: SESSION_B }],
+    contacts: [], leads: [], raw_scraped_leads: [], activities: [], messages: [], marketing_campaigns: [], vendor_usage_tracking: [],
+    transactions: [{ id: randomUUID(), brokerage_id: SESSION_B, agent_id: FU_AGENT, contact_id: null, deal_name: "Fixture deal", source: "zillow", source_family: "lead", purchase_price: FU_PRICE, status: "closed", stage: "CLOSED", close_date: FU_CLOSED_ON, created_at: FU_CREATED, ...deal }],
+  }, { uuidIds: true })
+  m.auth = { getUser: async () => ({ data: { user: { id: SESSION_U, email: "seat@example.test", user_metadata: {} } }, error: null }) }
+  return m
+}
+const FU_CTX = { userId: SESSION_U, agentId: "", brokerageId: SESSION_B, userType: "broker", locationId: null, teamId: null }
+
+/** The five sites' readings for ONE deal, each through its own export on a fresh database. */
+async function fiveSites(SA: any, REP: any, deal: Record<string, unknown>) {
+  const G = globalThis as any
+  const run = async (fn: () => Promise<any>) => { G.__C159.client = revenueWorld(deal); try { return await quiet(fn) } catch (e) { return { __threw: (e as Error)?.message ?? String(e) } } finally { G.__C159.client = null } }
+  const perf = typeof SA.getSourcePerformance === "function" ? await run(() => SA.getSourcePerformance({ brokerageId: SESSION_B, agentIds: null, dateFrom: FU_FROM, dateTo: FU_TO })) : { __threw: "getSourcePerformance absent" }
+  const drill = typeof SA.getSourceDrilldown === "function" ? await run(() => SA.getSourceDrilldown(SESSION_B, "zillow::lead", null, FU_FROM, FU_TO)) : { __threw: "getSourceDrilldown absent" }
+  const kSrc = typeof REP.generateSourcePerformanceReport === "function" ? await run(() => REP.generateSourcePerformanceReport({ ctx: FU_CTX, dateFrom: FU_FROM, dateTo: FU_TO })) : { __threw: "generateSourcePerformanceReport absent" }
+  const pipeDeal = { ...deal, close_date: deal.close_date === undefined ? FU_PIPE_CLOSED_ON : deal.close_date }
+  const kPipe = typeof REP.generateTransactionPipelineReport === "function"
+    ? await (async () => { G.__C159.client = revenueWorld(pipeDeal); try { return await quiet(() => REP.generateTransactionPipelineReport({ ctx: FU_CTX })) } catch (e) { return { __threw: (e as Error)?.message } } finally { G.__C159.client = null } })()
+    : { __threw: "generateTransactionPipelineReport absent" }
+  const src = (perf as any)?.sources?.find((s: any) => s.source === "zillow" && s.source_family === "lead")
+  const month = String((deal.close_date ?? FU_CLOSED_ON) as string).slice(0, 7)
+  const tl = (drill as any)?.timeline?.find((t: any) => t.month === month)
+  const ag = (drill as any)?.agents?.find((a: any) => a.agent_id === FU_AGENT)
+  const ks = (kSrc as any)?.data?.sources?.find((s: any) => s.source === "zillow")
+  const kp = (kPipe as any)?.data
+  return {
+    raw: { perf, drill, kSrc, kPipe },
+    s1: src ? { revenue: src.revenue_attributed, uncounted: src.closed_without_commission, closed: src.closed_count, summaryUncounted: (perf as any)?.summary?.closed_without_commission } : null,
+    s2: tl ? { revenue: tl.revenue, uncounted: tl.closed_without_commission } : null,
+    s3: ag ? { revenue: ag.revenue, uncounted: ag.closed_without_commission } : null,
+    s4: ks ? { revenue: ks.revenue, uncounted: ks.closed_without_commission, summaryUncounted: (kSrc as any)?.data?.summary?.closed_without_commission } : null,
+    s5: kp ? { revenue: kp.closedYTDValue, uncounted: kp.closedYTDWithoutCommission, closed: kp.closedYTD } : null,
+  }
+}
+
+// The sweep for the same shape: an assumed commission RATE multiplied into money, a commission/GCI constant or fallback rate, or the
+// words. Numbers and named rates are matched on comment- AND string-blanked source (blankStrings — offsets intact, so a hit's line is
+// exact); the words on comment-blanked source (blankComments — a label that says "assumed commission" is itself a finding).
+const SWEEP_ROOTS = ["app", "lib", "services", "hooks", "contexts", "constants", "workflows", "remotion", "supabase/functions", "plugins", "tools", "types"]
+const RATE_TIMES = /\*\s*0?\.0(?:3|25|6)(?!\d)|(?<![\d.])0?\.0(?:3|25|6)\s*\*/g
+const RATE_NAMED = /(?:commission|gci)\w*\s*(?:[:=]|\?\?|\|\|)\s*0?\.\d+|(?:\?\?|\|\|)\s*0?\.0(?:3|25|6)(?!\d)/gi
+const RATE_WORDS = /assumed[\s_-]*commission|default[\s_-]*commission[\s_-]*rate/gi
+function sweepHits(raw: string): Array<{ line: number; match: string }> {
+  const out: Array<{ line: number; match: string }> = []
+  const noStrings = blankStrings(raw), noComments = blankComments(raw)
+  for (const [re, text] of [[RATE_TIMES, noStrings], [RATE_NAMED, noStrings], [RATE_WORDS, noComments]] as const) {
+    re.lastIndex = 0
+    let m: RegExpExecArray | null
+    while ((m = re.exec(text))) out.push({ line: text.slice(0, m.index).split("\n").length, match: m[0].replace(/\s+/g, " ") })
+  }
+  return out
+}
+/** EVERY hit, reviewed (2026-12-07): file → [match text, how many, verdict, why]. A hit not on this list, or more of one than
+ *  listed, fails. The five fixed sites and the revenue forecast are NOT listed — they must not match at all. */
+const SWEEP_REVIEWED: Array<{ file: string; match: string; n: number; verdict: "legitimate" | "OPEN"; why: string }> = [
+  { file: "lib/ai/image-generation.ts", match: "* 0.025", n: 1, verdict: "legitimate", why: "image padding in pixels, not money" },
+  { file: "lib/ai/image-generation.ts", match: "* 0.06", n: 1, verdict: "legitimate", why: "text band height in pixels, not money" },
+  { file: "lib/contacts/persona-layers.ts", match: "* 0.03", n: 1, verdict: "legitimate", why: "evidence confidence step per search, not money" },
+  { file: "lib/documents/artifact-pdf.ts", match: "* 0.06", n: 1, verdict: "legitimate", why: "PDF page margin, not money" },
+  { file: "lib/intelligence/conversation-insights.ts", match: "* 0.03", n: 1, verdict: "legitimate", why: "score penalty per unanswered question, not money" },
+  { file: "lib/kernel/neighbor-farm.ts", match: "* 0.03", n: 1, verdict: "legitimate", why: "mover-likelihood score per year of tenure, not money" },
+  { file: "lib/kernel/person-identity.ts", match: "* 0.025", n: 1, verdict: "legitimate", why: "identity-match confidence per corroboration, not money" },
+  { file: "lib/video/body-visual-model.ts", match: "* 0.06", n: 2, verdict: "legitimate", why: "video safe-area margins, not money" },
+  { file: "remotion/ProductPromoReel.tsx", match: "* 0.06", n: 1, verdict: "legitimate", why: "font size relative to frame width, not money" },
+  { file: "remotion/ProductPromoReel.tsx", match: "* 0.03", n: 1, verdict: "legitimate", why: "font size relative to frame width, not money" },
+  { file: "lib/kernel/broker-objectives.ts", match: "gci: 0.1", n: 2, verdict: "legitimate", why: "relevance weight of the GCI signal in an objective map, not a rate or money" },
+  { file: "lib/kernel/appraisal-negotiation.ts", match: "* 0.03", n: 1, verdict: "legitimate", why: "economics.expectedValueUsd is read only by the model router (lib/ai/models.ts shouldUseExpensiveReasoning) to pick a model tier; never shown, stored as revenue, or invoiced" },
+  { file: "lib/offers/offer-strategy-advisor.ts", match: "* 0.025", n: 1, verdict: "legitimate", why: "economics.expectedValueUsd — the same model-routing value hint, never shown or summed as money" },
+  { file: "lib/agent-action-queue/composer.ts", match: "* 0.025", n: 1, verdict: "OPEN", why: "an at-risk listing's 'impact' dollars = list price × 2.5% (agent action queue ranking + the dollars shown on the item) — the same invented-commission shape, AGENT-facing; not fixed here (needs the listing agreement's recorded rate), reported and queued" },
+  { file: "lib/income-engine/action-recommender.ts", match: "* 0.025", n: 1, verdict: "OPEN", why: "estimated_gci_impact_cents = list price × 2.5% (income-truth page, weekly digest, voice) — the same shape, AGENT-facing; not fixed here, reported and queued" },
+]
+
+async function followUp2() {
+  section("FU2 — revenue is the RECORDED commission: five report folds DRIVEN, the forecast, the sweep, the dead closing-cost percent")
+  const CLP = await tryLoad("lib/finance/commission-leak-policy.ts")
+  const hasRec = typeof CLP.recordedCommission === "function" && typeof CLP.closedWithoutCommissionNote === "function"
+  check("the ONE reading of 'the commission recorded on this deal' exists (lib/finance/commission-leak-policy.ts recordedCommission + closedWithoutCommissionNote)", hasRec)
+  if (hasRec) {
+    const rc = CLP.recordedCommission
+    check("recordedCommission: a positive recorded amount is itself; 0 (the column DEFAULT), null, blank, negative and non-numbers are 'nothing recorded' (null)", rc(5000) === 5000 && rc("1250.50") === 1250.5 && rc(0) === null && rc(null) === null && rc(undefined) === null && rc("") === null && rc(-10) === null && rc(Number.NaN) === null && rc("abc") === null)
+    const n1 = CLP.closedWithoutCommissionNote(1), n2 = CLP.closedWithoutCommissionNote(2), n0 = CLP.closedWithoutCommissionNote(0), open = CLP.closedWithoutCommissionNote(3, "open")
+    check("the words: one closed deal / several / none (no words) / open deals in a forecast — plain English, no figure", n1 === "1 closed deal has no commission recorded, so it is not counted in this revenue." && n2 === "2 closed deals have no commission recorded, so they are not counted in this revenue." && n0 === null && open === "3 open deals have no commission recorded, so they are not counted in this forecast.", { n1, n2, n0, open })
+  }
+
+  const SA = await tryLoad("app/actions/source-analytics.ts")
+  const REP = await tryLoad("lib/kernel/reporting.ts")
+  const SITES = [
+    ["S1 getSourcePerformance (app/actions/source-analytics.ts)", "s1"],
+    ["S2 getSourceDrilldown timeline (app/actions/source-analytics.ts)", "s2"],
+    ["S3 getSourceDrilldown agent rows (app/actions/source-analytics.ts)", "s3"],
+    ["S4 generateSourcePerformanceReport (lib/kernel/reporting.ts)", "s4"],
+    ["S5 generateTransactionPipelineReport closed this year (lib/kernel/reporting.ts)", "s5"],
+  ] as const
+  const recorded = await fiveSites(SA, REP, { commission_amount: FU_RECORDED })
+  const none = await fiveSites(SA, REP, { commission_amount: null })
+  const zero = await fiveSites(SA, REP, { commission_amount: 0 })
+  const funded = await fiveSites(SA, REP, { status: "funded", stage: "CLOSED", commission_amount: FU_RECORDED })
+  const openDeal = await fiveSites(SA, REP, { status: "under_contract", stage: "UNDER_CONTRACT", commission_amount: null })
+  const brief = (r: any) => ({ s1: r.s1, s2: r.s2, s3: r.s3, s4: r.s4, s5: r.s5, threw: Object.fromEntries(Object.entries(r.raw).map(([k, v]: [string, any]) => [k, v?.__threw ?? v?.error ?? null])) })
+  for (const [label, k] of SITES) {
+    const p = (recorded as any)[k], n = (none as any)[k], z = (zero as any)[k]
+    check(`${label} — POSITIVE: a closed deal with $${FU_RECORDED} recorded contributes exactly $${FU_RECORDED}, and nothing is counted as unrecorded`, !!p && sameCents(p.revenue, FU_RECORDED) && p.uncounted === 0, brief(recorded))
+    check(`${label} — NEGATIVE: a closed deal with NO commission recorded contributes $0 (not price × 3%) and the unrecorded-deal number is 1`, !!n && sameCents(n.revenue, 0) && n.uncounted === 1, brief(none))
+    check(`${label} — NEGATIVE: the column DEFAULT 0 is 'nothing recorded' too — $0 and counted, never a $0 commission silently summed`, !!z && sameCents(z.revenue, 0) && z.uncounted === 1, brief(zero))
+  }
+  check("S1 / S4 summaries carry the unrecorded-deal number the surfaces print (1 for the one closed deal with none recorded)", none.s1?.summaryUncounted === 1 && none.s4?.summaryUncounted === 1 && recorded.s1?.summaryUncounted === 0 && recorded.s4?.summaryUncounted === 0, { s1: none.s1, s4: none.s4 })
+  check("CLOSED is the canonical column: a FUNDED deal (closed and disbursed) is closed revenue in all five folds", [funded.s1, funded.s2, funded.s3, funded.s4, funded.s5].every((r: any) => !!r && sameCents(r.revenue, FU_RECORDED) && r.uncounted === 0) && funded.s1?.closed === 1 && funded.s5?.closed === 1, brief(funded))
+  check("CONTROL — an OPEN deal with no commission is neither revenue nor an unrecorded CLOSED deal in any fold (the count is closed deals only)", [openDeal.s1, openDeal.s4].every((r: any) => !!r && sameCents(r.revenue, 0) && r.uncounted === 0) && (!openDeal.s2 || (sameCents(openDeal.s2.revenue, 0) && openDeal.s2.uncounted === 0)) && (!openDeal.s3 || (sameCents(openDeal.s3.revenue, 0) && openDeal.s3.uncounted === 0)) && !!openDeal.s5 && sameCents(openDeal.s5.revenue, 0) && openDeal.s5.uncounted === 0 && openDeal.s5.closed === 0, brief(openDeal))
+  check("…POSITIVE CONTROL: the fixture really reaches every fold — the open deal shows up as a transaction in S1 and S4 and in the drilldown's rows", (openDeal.raw.perf as any)?.sources?.[0]?.transaction_count === 1 && (openDeal.raw.kSrc as any)?.data?.sources?.[0]?.transaction_count === 1 && ((openDeal.raw.drill as any)?.agents ?? []).some((a: any) => a.agent_id === FU_AGENT && a.transaction_count === 1), brief(openDeal))
+
+  // The SURFACES say it in words (stripped source): every surface that renders one of these totals calls the one wording.
+  // Each surface must make EVERY listed call (order-free); a call named only in a comment does not count.
+  const note = (arg: string) => new RegExp(`closedWithoutCommissionNote\\(\\s*${arg}`)
+  const SURFACES: Array<[string, RegExp[]]> = [
+    ["app/dashboard/reports/reports-client.tsx", [note("topSource\\.closed_without_commission"), note("source\\.closed_without_commission"), note("pipelineData\\.closedYTDWithoutCommission")]],
+    ["app/dashboard/analytics/source/source-analytics-client.tsx", [note("summary\\.closed_without_commission"), note("source\\.closed_without_commission")]],
+    ["app/dashboard/analytics/source/[sourceId]/source-detail-client.tsx", [note("s\\.closed_without_commission"), note("a\\.closed_without_commission"), note("data\\.slice\\(-12\\)\\.reduce\\([^;]{0,80}closed_without_commission")]],
+    ["app/actions/reporting-kernel.ts", [note("d\\.summary\\.closed_without_commission")]],
+    ["app/actions/source-analytics.ts", [note("result\\.summary\\.closed_without_commission"), note("source\\.closed_without_commission")]],
+    ["app/dashboard/financials/pipeline/page.tsx", [note("w\\.unpricedCount\\s*,\\s*\"open\"\\s*\\)")]],
+  ]
+  for (const [f, res] of SURFACES) check(`${f} prints the unrecorded-deal number in words at every total it renders (${res.length} call${res.length === 1 ? "" : "s"} of closedWithoutCommissionNote)`, res.every((re) => re.test(code(f))), res.filter((re) => !re.test(code(f))).map(String))
+  check("…POSITIVE CONTROL: the surface finder misses a file that names the wording only in a comment", !note("s\\.closed_without_commission").test(stripComments("// closedWithoutCommissionNote(s.closed_without_commission)\nexport const x = 1\n")) && note("s\\.closed_without_commission").test(stripComments("const t = closedWithoutCommissionNote(s.closed_without_commission)\n")))
+
+  // The revenue FORECAST (lib/financials/revenue-projection.ts) carried the same shape: an unrecorded commission = price × 2.5%.
+  const RP = await tryLoad("lib/financials/revenue-projection.ts")
+  const NOW = new Date("2026-12-04T00:00:00Z"), in20 = new Date(NOW.getTime() + 20 * 86_400_000).toISOString()
+  const rpOk = typeof RP.estimateGci === "function" && typeof RP.projectPipeline === "function"
+  check("forecast — NEGATIVE: an open deal with no commission recorded is $0 (not price × 2.5%) and is COUNTED as unpriced in each window", rpOk && RP.estimateGci({ purchase_price: FU_PRICE }) === 0 && (() => { const r = RP.projectPipeline([{ agent_id: "a", stage: "UNDER_CONTRACT", close_date: in20, purchase_price: FU_PRICE, agent: { id: "a", first_name: "A", last_name: "B" } }], NOW); return r.windows.every((w: any) => w.weightedGci === 0 && w.unpricedCount === 1) })(), rpOk ? RP.estimateGci({ purchase_price: FU_PRICE }) : "absent")
+  check("forecast — POSITIVE: a recorded commission, an entered estimate (behind a DEFAULT-0 amount), and a recorded percentage × price are each read", rpOk && RP.estimateGci({ commission_amount: FU_RECORDED, purchase_price: FU_PRICE }) === FU_RECORDED && RP.estimateGci({ commission_amount: 0, estimated_commission: 8000 }) === 8000 && RP.estimateGci({ commission_percentage: 3, purchase_price: FU_PRICE }) === 12000)
+
+  // THE SWEEP — every hit listed, none unreviewed.
+  const sweepFiles: string[] = []
+  const walk = (d: string) => {
+    for (const n of readdirSync(join(ROOT, d))) {
+      if (n === "node_modules" || n.startsWith(".")) continue
+      const rel = `${d}/${n}`
+      if (statSync(join(ROOT, rel)).isDirectory()) walk(rel)
+      else if (/\.(ts|tsx|js|jsx|mjs)$/.test(n) && !n.endsWith(".d.ts")) sweepFiles.push(rel)
+    }
+  }
+  for (const r of SWEEP_ROOTS) if (existsSync(join(ROOT, r))) walk(r)
+  const found: Array<{ file: string; line: number; match: string }> = []
+  for (const f of sweepFiles) for (const h of sweepHits(raw(f))) found.push({ file: f, ...h })
+  const CONTROL = [
+    "const gci = price * 0.03",            // hit — the rate times money
+    "const fee = 0.025 * listPrice",       // hit — rate first
+    "const r = rate ?? 0.06",              // hit — a fallback rate
+    "const COMMISSION_RATE = 0.03",        // hit — a named commission constant
+    "const label = \"assumed commission\"", // hit — the words in a label
+    "// price * 0.03 in a comment",        // miss — comment
+    "const s = \"price * 0.03\"",          // miss — inside a string (the number scans)
+    "const pad = width * 0.3",             // miss — not a commission-sized rate
+  ].join("\n")
+  const ctl = sweepHits(CONTROL)
+  check("sweep POSITIVE CONTROL: the finder sees all five live shapes (times, rate-first, fallback, named constant, the words) and misses the comment, the string and a 0.3 factor", ctl.length === 5 && [1, 2, 3, 4, 5].every((l) => ctl.some((h) => h.line === l)), ctl)
+  const FIXED = ["app/actions/source-analytics.ts", "lib/kernel/reporting.ts", "lib/financials/revenue-projection.ts"]
+  check("the five fixed folds and the forecast no longer match the shape at all (stripped source)", FIXED.every((f) => existsSync(join(ROOT, f)) && sweepHits(raw(f)).length === 0), FIXED.map((f) => [f, sweepHits(raw(f))]))
+  const counted = new Map<string, number>()
+  for (const h of found) counted.set(`${h.file}|${h.match}`, (counted.get(`${h.file}|${h.match}`) ?? 0) + 1)
+  const unreviewed = found.filter((h) => { const r = SWEEP_REVIEWED.find((x) => x.file === h.file && x.match === h.match); return !r || (counted.get(`${h.file}|${h.match}`) ?? 0) > r.n })
+  check(`sweep: every hit in ${sweepFiles.length} files (${SWEEP_ROOTS.join(", ")}) is reviewed — ${found.length} hit(s), ${unreviewed.length} unreviewed`, sweepFiles.length > 1000 && unreviewed.length === 0, unreviewed)
+  const stale = SWEEP_REVIEWED.filter((x) => (counted.get(`${x.file}|${x.match}`) ?? 0) === 0)
+  if (stale.length) console.log(`  · reviewed entries that no longer match (fixed or moved — prune them): ${stale.map((x) => `${x.file} ${x.match}`).join("; ")}`)
+  for (const x of SWEEP_REVIEWED.filter((r) => r.verdict === "OPEN" && (counted.get(`${r.file}|${r.match}`) ?? 0) > 0)) console.log(`  · OPEN (not fixed, reported): ${x.file} "${x.match}" — ${x.why}`)
+
+  // THE DEAD DEFAULT — a closing-cost PERCENT must not survive as a fallback; its tombstone names the one engine at its real line.
+  const settingsCode = code("lib/brokerage/get-brokerage-settings.ts"), settingsRaw = raw("lib/brokerage/get-brokerage-settings.ts")
+  const percentLives = (text: string) => /\bclosing_cost_percent\b/.test(stripComments(text))
+  check("get-brokerage-settings.ts no longer types or defaults closing_cost_percent (stripped source)", settingsCode.length > 0 && !percentLives(settingsRaw))
+  check("…POSITIVE CONTROL: the percent finder sees a live default and misses a comment-only mention", percentLives("const d = { closing_cost_percent: 0.02 }") && !percentLives("// closing_cost_percent: 0.02 was removed\nconst d = {}"))
+  const stone = /TOMBSTONE[\s\S]{0,900}closing_cost_percent[\s\S]{0,900}SURVIVOR: estimateClosingCosts at lib\/offers\/net-sheet-calc\.ts:(\d+)/.exec(settingsRaw)
+  const engineLine = stone ? (raw("lib/offers/net-sheet-calc.ts").split("\n")[Number(stone[1]) - 1] ?? "") : ""
+  check("…its TOMBSTONE names the survivor at file:line, and that line IS the engine's declaration (derived, not pinned)", !!stone && /export function estimateClosingCosts\s*\(/.test(engineLine), { line: stone?.[1], text: engineLine.slice(0, 80) })
 }
 
 main().catch((e) => { console.error(e); console.log(`${passed} passed, ${failed + 1} failed`); console.log("WAVE159_C_FAIL"); process.exit(1) })

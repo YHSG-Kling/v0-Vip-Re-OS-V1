@@ -631,7 +631,7 @@ export function paidPullApproval(
 //   · competitor content is never copied ... rewordedNearCopyProblem (lib/content-intel/topic-intake.ts:204)
 //   · private group / sign-in page never read ... lib/providers/scrape-checkpoint.ts:171, lib/content-intel/public-chatter-topics.ts:250
 //   · a person's need is current only with a date ... evaluateFreshness (lib/lead-pipeline/freshness.ts:209) at the RawData
-//     ingress (lib/lead-pipeline/pipeline-processor.ts:258) — undated intent is held per its policy, before any enrichment
+//     ingress (lib/lead-pipeline/pipeline-processor.ts:257) — undated intent is held per its policy, before any enrichment
 //   · territory ... the pull gate (local-intel.ts:858 requireArea), resolveSourceDoor's territory budget (pooled-pull.ts:124)
 //   · paid needs license + approval → 0 paid calls ... resolveSourceDoor LICENSE-HELD (:557), paidPullApproval (:608)
 //   · an unknown cost is not zero ... planner needs_quote / needs_preview (:329 / :328)

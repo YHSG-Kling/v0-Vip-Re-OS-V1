@@ -126,6 +126,13 @@ export interface IngestTruthResult {
    * on whose touch this was, and this hands that authority to the caller.
    */
   brokerageId?: string
+  /**
+   * WAVE 159 (159K2 follow-up 2): the claim's own entity, returned on a recorded verdict so the webhook can roll the provider's
+   * word up onto the thing that was sent — an e-mail campaign's delivered number is counted from its confirmed claims
+   * (lib/outcomes/provider-event-fanout.ts rollUpEmailCampaignDelivery). Read from the ledger row, never from the payload.
+   */
+  entityType?: string | null
+  entityId?: string | null
   reason?: string
 }
 
@@ -277,7 +284,7 @@ export async function ingestProviderTruth(input: {
       }
     }
 
-    return { ok: true, verdict: result.verdict, escalated, brokerageId: row.brokerage_id }
+    return { ok: true, verdict: result.verdict, escalated, brokerageId: row.brokerage_id, entityType: row.entity_type, entityId: row.entity_id }
   } catch (e) {
     return { ok: false, verdict: null, escalated: false, reason: e instanceof Error ? e.message : String(e) }
   }

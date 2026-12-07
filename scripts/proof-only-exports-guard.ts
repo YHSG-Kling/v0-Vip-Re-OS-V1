@@ -97,7 +97,7 @@ console.log("\n[1–4 · the intelligence ladder and its Datafiniti seam — MER
     ["lib/content-intel/topic-intelligence.ts:347", /export const TOPIC_KIND_LADDER\b/], ["lib/content-intel/topic-intake.ts:418", /rights_unknown/],
     ["lib/content-intel/topic-intake.ts:423", /stale_source/], ["lib/content-intel/topic-intake.ts:204", /export function rewordedNearCopyProblem\b/],
     ["lib/providers/scrape-checkpoint.ts:171", /not a public post page/], ["lib/lead-pipeline/freshness.ts:209", /export function evaluateFreshness\b/],
-    ["lib/lead-pipeline/pipeline-processor.ts:258", /evaluateFreshness\(/], ["lib/vendor-governance/budget-eval.ts:159", /export function decideSpendBackpressure\b/],
+    ["lib/lead-pipeline/pipeline-processor.ts:257", /evaluateFreshness\(/], ["lib/vendor-governance/budget-eval.ts:159", /export function decideSpendBackpressure\b/],
     ["lib/lead-pipeline/datafiniti-dataset-door.ts:141", /export function datafinitiDatasetSelection\b/], ["lib/lead-pipeline/datafiniti-territory-door.ts:246", /activation\.state !== "active"/],
     [`${F.planner}:145`, /export const IDEAS_ONLY_SOURCES\b/], [`${F.planner}:514`, /export function resolveSourceDoor\b/], [`${F.planner}:557`, /LICENSE-HELD/],
     [`${F.planner}:608`, /export function paidPullApproval\b/], [`${F.planner}:329`, /needs_quote/],

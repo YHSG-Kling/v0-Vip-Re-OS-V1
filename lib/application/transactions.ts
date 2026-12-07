@@ -2851,6 +2851,44 @@ export async function loadClientDashboard(transactionId: string, contactId?: str
     })),
   }
   
+  // ── THE RELATIONSHIP CARD (wave 159, lane 159K3 — CM-17-01) ───────────────
+  // What the client's relationship with the brokerage is, from the RECORDED agreement and the location brokerage it is tied
+  // to (owner ruling), read by the one reader beside the representation gate (lib/kernel/compliance/active-representation.ts
+  // readRepresentationStatus). Tenant = the brokerage of the transaction THIS session's RLS client just read, never a request.
+  // Gate first, then the service client (CLAUDE.md §4): the portal contact's own session cannot read listing_agreements,
+  // agents or locations under their RLS policies (live read 2026-12-07: tenant-only SELECT policies), so the service client is
+  // used ONLY once the session is proven to BE that contact (contacts.user_id = auth.uid(), read on the caller's RLS client).
+  // Any other viewer (staff preview) reads on its own RLS client, and there a "nothing found" cannot be told apart from
+  // "hidden from you", so it is shown as "could not be read" — never as "not recorded" (fail closed, never a guess).
+  const relationship = await (async () => {
+    const { readRepresentationStatus, REPRESENTATION_LABELS } = await import("@/lib/kernel/compliance/active-representation")
+    const viewerContactId = contactId ?? portalContactId
+    const brokerageId = (transaction.brokerage_id as string | null) ?? null
+    const listingId = (transaction.listing_id as string | null) ?? null
+    const unavailable = { kind: "unavailable" as const, label: "Could not be read" as const, detail: REPRESENTATION_LABELS.unavailable }
+    if (!viewerContactId || !brokerageId) return unavailable
+    let provenContact = false
+    if (contactId) {
+      const { data: auth } = await supabase.auth.getUser()
+      const uid = auth?.user?.id
+      if (uid) {
+        const { data: own, error: ownErr } = await supabase
+          .from("contacts")
+          .select("id")
+          .eq("id", contactId)
+          .eq("user_id", uid)
+          .limit(1)
+        provenContact = !ownErr && (own ?? []).length === 1
+      }
+    }
+    if (provenContact) {
+      const { createServiceClient } = await import("@/lib/supabase/service")
+      return readRepresentationStatus(createServiceClient(), { brokerageId, contactId: viewerContactId, listingId })
+    }
+    const seen = await readRepresentationStatus(supabase, { brokerageId, contactId: viewerContactId, listingId })
+    return seen.kind === "not_recorded" ? unavailable : seen
+  })()
+
   // Format timeline delays for client
   const delayInfo = timelineTransparency.length > 0 ? {
     hasDelays: timelineTransparency.some((t: any) => t.delays?.length > 0),
@@ -2891,6 +2929,8 @@ export async function loadClientDashboard(transactionId: string, contactId?: str
     earnestMoney: earnestMoneyStatus,
     checklistSummary,
     delayInfo,
+    // wave 159 (159K3): the relationship card — see the note above `relationship`.
+    relationship,
     // buyer_costs / seller_costs jsonb, each provenance-marked ("contract" vs
     // "estimate" — see lib/transactions/offer-bridge.ts:507-509). {} when the
     // deal predates m-whatever added this table or offer acceptance hasn't

@@ -1095,12 +1095,15 @@ export async function dispatchEmail(params: DispatchEmailParams): Promise<Dispat
     const providerRef = result.messageId
     void (async () => {
       const { recordOutcomeClaim } = await import("@/lib/outcomes/reconciliation-ledger")
+      // WAVE 159 (159K2 follow-up 2): a campaign message's claim names its campaign, so the campaign's delivered number is
+      // COUNTED from the provider's confirmations (lib/outcomes/reconciliation.ts emailClaimEntity) — the sender no longer writes it.
+      const { emailClaimEntity } = await import("@/lib/outcomes/reconciliation")
       await recordOutcomeClaim({
         brokerageId: params.brokerageId,
         channel: "email",
         providerRef,
         claimedStatus: "processed",
-        entityType: "email",
+        ...emailClaimEntity(params),
         contactId: params.contactId ?? null,
         leadId: params.leadId ?? null,
         claimedByManager: "campaign_orchestrator",
