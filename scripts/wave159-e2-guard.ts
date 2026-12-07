@@ -90,6 +90,10 @@ async function drive<T>(fn: () => Promise<T>): Promise<{ r: T | undefined; threw
 // ── the world ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 const id = () => randomUUID()
 const B = id(), B_BARE = id(), B_NOLIC = id(), U = id(), U_OFFICE = id(), OFFICE = id()
+// agents.id and users.id are DISJOINT (CLAUDE.md §3): AG_OFFICE is U_OFFICE's agents row in tenant B; AG_X is ANOTHER tenant's
+// agent (B_BARE), whose person U_X has a perfectly usable address — the campaign sender must never borrow it.
+const AG_OFFICE = id(), AG_X = id(), U_X = id()
+const AGENT_MAIL = "jordan.agent@harborrealty.test", OTHER_AGENT_MAIL = "x.agent@barerealty.test", TENANT_SENDER = "news@harborrealty.test"
 const C1 = id(), C2 = id(), C3 = id(), C4 = id(), C5 = id(), L1 = id()
 const TOK = { [C1]: id(), [C2]: id(), [C3]: id(), [C4]: id(), [C5]: id() } as Record<string, string>
 const mail = (cid: string) => `p-${cid.slice(0, 8)}@example.test`
@@ -108,10 +112,14 @@ function world(extra: Partial<Parameters<typeof memSupabase>[1]> = {}): MemClien
       // An address and a name on file, but NO License # (and no office that holds one).
       { id: B_NOLIC, name: "Unlicensed Listing Co", dba: null, address: "9 Gulf Way", address_line2: null, city: "Navarre", state: "FL", zip: "32566", license_number: null, license_state: null },
     ],
-    users: [{ id: U, email_signature: null }, { id: U_OFFICE, email_signature: null, location_id: OFFICE }], teams: [], team_members: [], brokerage_brand_settings: [],
+    users: [{ id: U, email_signature: null }, { id: U_OFFICE, email: AGENT_MAIL, email_signature: null, location_id: OFFICE }, { id: U_X, email: OTHER_AGENT_MAIL, email_signature: null }],
+    teams: [], team_members: [], brokerage_brand_settings: [],
     // The office tier (resolveBrandContext): an agent of tenant B who sits in an office holding its OWN License #, and who has a
     // personal license too — the footer carries the OFFICE's line (the brokerage of record), never the agent's.
-    agents: [{ id: id(), user_id: U_OFFICE, brokerage_id: B, location_id: OFFICE, license_number: "SL7770001", license_state: "FL" }],
+    agents: [
+      { id: AG_OFFICE, user_id: U_OFFICE, brokerage_id: B, location_id: OFFICE, license_number: "SL7770001", license_state: "FL" },
+      { id: AG_X, user_id: U_X, brokerage_id: B_BARE, location_id: null, license_number: null, license_state: null },
+    ],
     locations: [{ id: OFFICE, brokerage_id: B, name: "Navarre Office", legal_name: "Harbor Realty of Navarre LLC", dba: null, license_number: "CQ2005678", license_state: "FL", brand_overrides: {}, status: "active" }],
     contacts: [contact(C1), contact(C2), contact(C3), contact(C4), contact(C5), contact(id(), B_BARE)],
     leads: [{ id: L1, brokerage_id: B, email: "lead-one@example.test", phone: null, phone_digits: null, contact_id: null, opt_out_channels: [], email_opt_out: false, status: "new" }],
@@ -283,6 +291,60 @@ async function main() {
       /\bconsentScopeFor\(/.test(ae) && /\banswerConsentQuestion\(/.test(ae) && /\bresolveBrandContext\(/.test(ae) && !secondRead(aeCalls))
     check("WIRING POSITIVE CONTROL the second-read finder sees a planted ledger read and a planted License column",
       secondRead(`await s.from('contact_consent_events').select('*')`) && secondRead(`.select('license_number, license_state')`) && !secondRead("resolveBrandContext({ brokerageId })"))
+  }
+
+  // ══ CAMPAIGN AGENT ═════════════════════════════════════════════════════════════════════════════════════════════════════════
+  // lib/marketing/email-campaign-sender.ts read the campaign's agent (email_campaigns.agent_id → agents.id) as a users.id: the
+  // From lookup never matched, and every send named an agents.id as the dispatcher's acting user. Driven through the REAL sender
+  // and the REAL dispatcher; what went on the wire, the footer's License line (it follows the acting user's office) and the
+  // action ledger's actor are the evidence. The tenant HAS a verified sender here, so a wrong crossing still sends — from the
+  // wrong address, as the wrong person — which is exactly what the checks below must see.
+  section("CAMPAIGN AGENT — the campaign sender crosses agents.id to the PERSON through agents.user_id, inside the campaign's tenant")
+  {
+    const SENDER = await load("lib/marketing/email-campaign-sender.ts")
+    const sendCampaignNow = SENDER.sendCampaignNow as undefined | ((svc: MemClient, campaignId: string) => Promise<Row>)
+    const OFFICE_LINE = "FL License # CQ2005678"
+    const campaignWorld = (agentId: string | null) => {
+      const mem = world()
+      const CMP = id()
+      const T = mem.tables as Record<string, Row[]>
+      ;(T.platform_credentials ??= []).push({ id: id(), brokerage_id: B, platform: "sendgrid", is_active: true, config: { from_email: TENANT_SENDER, from_name: "Harbor Realty" } })
+      ;(T.email_campaigns ??= []).push({ id: CMP, brokerage_id: B, agent_id: agentId, created_by: U, subject_line: "Navarre spring market", content: "<p>Inventory in Navarre rose this month.</p>", template_id: null, status: "draft", audience_segment_id: null })
+      ;(T.email_sends ??= []).push({ id: id(), campaign_id: CMP, contact_id: C1, status: "queued" })
+      return { mem, CMP, T }
+    }
+    const run = (mem: MemClient, cmp: string) => sendCampaignNow ? drive(() => sendCampaignNow(mem, cmp)) : Promise.resolve({ r: undefined as Row | undefined, threw: "sendCampaignNow absent" })
+    const actorOf = (T: Record<string, Row[]>) => (T.agent_action_ledger ?? []).filter((r) => r.action === "comms.email.send").map((r) => r.actor_user_id)
+
+    const own = campaignWorld(AG_OFFICE)
+    const ownRun = await run(own.mem, own.CMP)
+    const ownWire = lastSent()
+    check("CAMPAIGN AGENT POSITIVE the campaign's own agent sends as that agent's PERSON: From is the agent user's address (not the tenant fallback), the dispatcher acts as the users.id (ledger actor), and the office tier's License # follows that person",
+      ownRun.r?.ok === true && ownRun.r?.sent === 1 && sentCount() === 1 && String(ownWire?.from ?? "").includes(AGENT_MAIL) && !String(ownWire?.from ?? "").includes(TENANT_SENDER)
+        && String(ownWire?.html).includes(OFFICE_LINE) && actorOf(own.T).length === 1 && actorOf(own.T).every((a) => a === U_OFFICE),
+      { r: ownRun.r, threw: ownRun.threw, from: ownWire?.from, actors: actorOf(own.T), agentsId: AG_OFFICE, tail: String(ownWire?.html ?? "").slice(-400) })
+
+    const foreign = campaignWorld(AG_X)
+    const foreignRun = await run(foreign.mem, foreign.CMP)
+    const foreignStatus = foreign.T.email_campaigns?.[0]?.status
+    check("CAMPAIGN AGENT NEGATIVE a campaign naming ANOTHER brokerage's agent is REFUSED before the claim — zero provider calls, never that person's address, the campaign left as it was, the reason in plain English",
+      foreignRun.r?.ok === false && sentCount() === 0 && foreignStatus === "draft" && /roster/i.test(String(foreignRun.r?.error))
+        && !/[a-z]+_[a-z_]+/.test(String(foreignRun.r?.error)) && !(G.__E2.sent as Row[]).some((w) => String(w.from ?? "").includes(OTHER_AGENT_MAIL)),
+      { r: foreignRun.r, threw: foreignRun.threw, sent: sentCount(), status: foreignStatus })
+
+    const none = campaignWorld(null)
+    const noneRun = await run(none.mem, none.CMP)
+    check("CAMPAIGN AGENT POSITIVE CONTROL a campaign with NO agent still goes out, from the brokerage's verified sender, acting as nobody in particular (the refusal above is not a blanket refusal)",
+      noneRun.r?.ok === true && sentCount() === 1 && String(lastSent()?.from ?? "").includes(TENANT_SENDER) && actorOf(none.T).every((a) => !a),
+      { r: noneRun.r, threw: noneRun.threw, from: lastSent()?.from, actors: actorOf(none.T) })
+
+    // Wiring, on stripped source: no users row is keyed by the agents id, and no users-id slot is handed the agents id.
+    const crossesWrong = (src: string) => /from\(\s*["']users["']\s*\)[^;]*\.eq\(\s*["']id["']\s*,\s*campaign\.agent_id\b/.test(src) || /\b(?:agentUserId|userId)\s*:\s*campaign\.agent_id\b/.test(src)
+    check("CAMPAIGN AGENT WIRING the sender never reads users by the agents id, nor passes the agents id where a users id belongs (stripped source)",
+      !!sendCampaignNow && !crossesWrong(stripComments(raw("lib/marketing/email-campaign-sender.ts"))))
+    check("CAMPAIGN AGENT WIRING POSITIVE CONTROL the finder sees each planted wrong crossing, and passes the agents-to-agents subscriber filter",
+      crossesWrong(`svc.from("users").select("email").eq("id", campaign.agent_id)`) && crossesWrong("userId: campaign.agent_id ?? undefined") && crossesWrong("{ agentUserId: campaign.agent_id }")
+        && !crossesWrong(`subscriberQuery.eq("agent_id", campaign.agent_id)`))
   }
 
   // ══ CLASSIFICATION ═════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -520,7 +582,10 @@ BLIND SPOTS
     the classifier only partly sees (a marked promo block / promotionalContent flag).
   · The content key buckets by UTC day: an identical marketing message re-sent on a later day is a new key by design.
   · A LEAD's footer opt-out is written as inbound_email (lib/lead-intent/lead-opt-out.ts has no footer source), the same spelling as
-    an emailed "stop" reply, so it binds transactional email too (over-suppression, the fail-closed side) — not distinguished here.`)
+    an emailed "stop" reply, so it binds transactional email too (over-suppression, the fail-closed side) — not distinguished here.
+  · CAMPAIGN AGENT drives the queued-sends path of sendCampaignNow; the segment and subscriber paths share the one resolved person
+    (campaignAgentUser) and are held by the stripped-source wiring check, not driven. An agent row with no user_id sends as the
+    brokerage (no person to name); whether such rows exist live is not read here.`)
   process.exit(failed === 0 ? 0 : 1)
 }
 

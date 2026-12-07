@@ -141,7 +141,7 @@ export function buyerAgreementCancelDecision(f: CancelFacts, oversight: Readonly
   if (!f.sameTenantRowFound) return { ok: false, error: "Agreement not found" }
   if (f.isAgreementAgent) return { ok: true, basis: "agreement_agent" }
   if (oversight.has(String(f.userType ?? "").toLowerCase()) && !f.oversightOutOfOfficeScope) return { ok: true, basis: "brokerage_oversight" }
-  if (oversight.has(String(f.userType ?? "").toLowerCase())) return { ok: false, error: "This buyer's agreement is held by an agent in an office outside your oversight. That office's broker or the tenant owner can cancel it." }
+  if (oversight.has(String(f.userType ?? "").toLowerCase())) return { ok: false, error: "This buyer's agreement belongs to an office outside your assignment. That office's broker or the tenant owner can cancel it." }
   if (f.leadsAgreementAgentsTeam) return { ok: true, basis: "team_lead_of_agent" }
   return { ok: false, error: "This buyer's agreement belongs to another agent. Only that agent, their team lead or the brokerage can cancel it." }
 }

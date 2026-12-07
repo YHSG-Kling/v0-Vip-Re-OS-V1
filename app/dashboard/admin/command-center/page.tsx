@@ -29,14 +29,15 @@ import { isPlatformSuperadminIdentity } from "@/lib/platform/platform-staff-rost
 import { RoleGateNotice } from "@/app/components/shared/role-gate-notice"
 import { listMissionsAction } from "@/app/actions/missions"
 import { MissionsCard } from "./missions-card"
-import { ExceptionsFirstPanel } from "./exceptions-first-panel"
+import { ExceptionsFirstPanel, commandCenterRoleShape, commandCenterScopeOptions } from "./exceptions-first-panel"
 import { AllocationCard } from "./allocation-card"
 import { MANAGERS, type ManagerKey } from "@/lib/kernel/manager-registry"
 import { MISSION_TYPES } from "@/lib/kernel/missions"
+import { resolveAgentWorkListScope, type AgentWorkListScope } from "@/lib/auth/agent-work-oversight"
 
 export const metadata = {
-  title:       "Agent Command Center | Kernel OS Admin",
-  description: "Live managed-agent sessions + the agent-action approval queue across the multi-manager runtime.",
+  title:       "Command Center",
+  description: "What needs you right now: ranked decisions, the AI managers' work and the approval queue.",
 }
 
 /**
@@ -84,10 +85,18 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
     viewerScope = await resolveEgressScopeForViewer(createServiceClient(), { userType, userId: user.id, brokerageId })
     if (!mayEnter && viewerScope.multiLocation && viewerScope.scope.kind !== "agent") mayEnter = true
   }
+  // The tenant's plan tier — read once: the tier-parity gate below and the page's role shape (wave 159, 159K1) both use it.
+  let planTier: string | null = null
+  let planTierRefused = false
+  if (!isSuperadmin && brokerageId) {
+    const { data: brk, error: brkErr } = await createServiceClient().from("brokerages").select("plan_tier").eq("id", brokerageId).maybeSingle()
+    if (brkErr) { planTierRefused = true; console.error(`[command-center] plan tier read refused: ${brkErr.message}`) }
+    planTier = (brk as any)?.plan_tier ?? null
+  }
   if (!mayEnter && brokerageId) {
     const svcGate = createServiceClient()
-    const { data: brk } = await svcGate.from("brokerages").select("plan_tier").eq("id", brokerageId).maybeSingle()
-    const tier = String((brk as any)?.plan_tier ?? "solo_agent")
+    // FAIL CLOSED: a refused tier read grants nothing by tier (it used to decay to "solo_agent" and let anyone in).
+    const tier = planTierRefused ? "" : String(planTier ?? "solo_agent")
     if (tier === "solo_agent") mayEnter = true
     else if (tier === "team") {
       // teams.team_lead_id is users.id (FK auth.users(id)) — compare against the
@@ -133,10 +142,21 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
   // (location admin / team lead / agent) cannot widen scope — their base scope caps what they see.
   // WAVE 150 (lane 150DAC, C34): a hierarchy head of SEVERAL offices / teams may drill into ONE of their own
   // (the options are only their own ids, so a URL can never widen past the base scope).
+  // WAVE 159 (lane 159K1 — "multi-office owner with office filter, no cross-office detail leak to office brokers"): the
+  // drill-down is ALSO cut to the 159A0 list scope (lib/auth/agent-work-oversight.ts resolveAgentWorkListScope — the SESSION
+  // viewer, read once). A refused scope holds the filter entirely (fail closed); a narrower one offers only its own offices,
+  // teams and people, so neither the menu nor a hand-typed ?view= can open another office's detail.
+  let listScope: AgentWorkListScope | null = null
+  let listScopeRefusal: string | null = null
+  if (!isSuperadmin && brokerageId) {
+    const ls = await resolveAgentWorkListScope(createServiceClient(), { userId: user.id, brokerageId, userType })
+    if (ls.ok) listScope = ls.scope
+    else listScopeRefusal = ls.error
+  }
   const ownOffices = baseScope?.kind === "location" ? (baseScope.locationIds ?? []) : []
   const ownTeams = baseScope?.kind === "location" || baseScope?.kind === "team" ? (baseScope.teamIds ?? []) : []
   const narrowSwitch = ownOffices.length + ownTeams.length > 1
-  const canSwitch = !!brokerageId && (!baseScope || baseScope.kind === "brokerage" || narrowSwitch)
+  const canSwitch = !!brokerageId && !listScopeRefusal && (!baseScope || baseScope.kind === "brokerage" || narrowSwitch)
   let effectiveScope = baseScope
   let currentView = "all"
   const scopeOptions: import("./scope-switcher").ScopeOption[] = [{ value: "all", label: narrowSwitch ? `All of ${baseScope ? describeScope(baseScope).toLowerCase() : "my scope"}` : "Whole brokerage" }]
@@ -162,8 +182,11 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
     for (const t of (teams ?? []) as any[]) scopeOptions.push({ value: `team:${t.id}`, label: `Team — ${t.name}` })
     for (const a of (agentsList ?? []) as any[]) {
       const displayName = [(a.users as any)?.first_name, (a.users as any)?.last_name].filter(Boolean).join(" ")
-      scopeOptions.push({ value: `agent:${a.user_id}`, label: `Agent — ${displayName || a.user_id}` })
+      scopeOptions.push({ value: `agent:${a.user_id}`, label: `Agent — ${displayName || "name not recorded"}` })
     }
+    // Cut to the list scope BEFORE a ?view= is validated against the offered options.
+    // (Platform staff have no tenant list scope; their drill-down is unchanged.)
+    if (!isSuperadmin) scopeOptions.splice(0, scopeOptions.length, ...commandCenterScopeOptions(scopeOptions, listScope))
 
     // Apply a valid drill-down only if it matches an offered option (prevents scope-escalation via URL).
     if (view && scopeOptions.some((o) => o.value === view)) {
@@ -370,14 +393,23 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
     } catch { /* the meter is additive — never blocks the Command Center */ }
   }
 
+  // THE ROLE SHAPE (wave 159, 159K1) — solo agent and assistant, team leader, brokerage with office staff, multi-office owner
+  // (with the office filter above) or office broker — from the facts this page already resolved, never from a URL.
+  const roleShape = commandCenterRoleShape({
+    isPlatform: isSuperadmin,
+    planTier,
+    multiLocation,
+    listScopeKind: listScope?.kind ?? null,
+    leadsTeam: userType === "team_lead" || baseScope?.kind === "team",
+  })
+
   return (
     <>
-      {/* EXCEPTIONS FIRST (wave 108D) — the page LEADS with the sentence and the ranked list. */}
-      {data.exceptionsFirst && (
-        <div className="mx-6 mt-4">
-          <ExceptionsFirstPanel view={data.exceptionsFirst} />
-        </div>
-      )}
+      {/* EXCEPTIONS FIRST (wave 108D) — the page LEADS with the sentence and the ranked list (wave 159: always rendered, so a
+          view the loader could not build is SAID, never a missing card). */}
+      <div className="mx-4 mt-4 sm:mx-6">
+        <ExceptionsFirstPanel view={data.exceptionsFirst} shape={roleShape} scopeLabel={scopeLabel} scopeHeld={listScopeRefusal} />
+      </div>
       {tenantHalt?.halted && (
         <div className="mx-6 mt-4">
           <AutonomyHaltBanner reason={tenantHalt.reason} haltedAt={tenantHalt.haltedAt} />

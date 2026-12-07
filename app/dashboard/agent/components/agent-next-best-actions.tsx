@@ -1,6 +1,7 @@
 "use client"
 
 import Link from "next/link"
+import { plainLabel, PRIORITY_LABEL } from "@/app/components/layout/plain-label"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Target, CheckCircle2 } from "lucide-react"
@@ -133,7 +134,7 @@ export function AgentNextBestActions({
             {otherActions.map((action, idx) => (
               <div key={idx} className="py-1">
                 <div className="flex items-center gap-2">
-                  <Badge variant="outline" className="text-[10px]">{action.priority}</Badge>
+                  <Badge variant="outline" className="text-xs">{plainLabel(PRIORITY_LABEL, action.priority == null ? null : String(action.priority))}</Badge>
                   <p className="text-sm font-medium">{action.action}</p>
                 </div>
                 {action.context && <p className="text-xs text-muted-foreground mt-0.5">{action.context}</p>}

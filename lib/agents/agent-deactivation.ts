@@ -25,6 +25,7 @@ import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import type { createServiceClient } from "@/lib/supabase/service"
 import { TRANSACTION_STATUSES_OPEN } from "@/lib/transactions/transaction-status"
 import { LISTING_STAGES_AFTER } from "@/lib/enrichment/deal-vocabulary"
+import type { AgentLikenessRevocation, LikenessDeletionSeams } from "@/lib/did/voice-consent"
 
 type Svc = ReturnType<typeof createServiceClient>
 
@@ -317,6 +318,11 @@ export interface DeactivationResult {
   reassignedPropertyAlerts: number
   /** Database refusals inside the move set — reported, never swallowed. */
   moveRefusals: string[]
+  /** Wave 159 (159M): the departed agent's cloned voices and faces, withdrawn (lib/did/voice-consent.ts
+   *  revokeAgentLikenessEverywhere). Null when the agent was not deactivated, or no actor was recorded to sign the withdrawal
+   *  (`likenessNotRevoked` says which). */
+  likenessRevocation: AgentLikenessRevocation | null
+  likenessNotRevoked?: string
 }
 
 /**
@@ -337,6 +343,9 @@ export async function executeAgentDeactivation(
     successorAgentId: string | null
     agentBookDisposition: AgentBookDisposition
     actorUserId?: string | null
+    /** Wave 159 (159M): the provider deletion calls, wired by the server action (they live behind server-only adapters this
+     *  module must not import). Absent → the consent rows are still withdrawn and each provider-side deletion is a human task. */
+    likenessDeletion?: LikenessDeletionSeams
   },
 ): Promise<DeactivationResult> {
   const { brokerageId, agentId, userId, successorAgentId, agentBookDisposition, actorUserId } = params
@@ -344,6 +353,7 @@ export async function executeAgentDeactivation(
     ok: false, reassignedContacts: 0, archivedContacts: 0, reassignedLeads: 0,
     inFlightForcedReassign: 0, agentDeactivated: false, reintroductionsProposed: 0, reassignedDealRoles: 0,
     reassignedOpenTasks: 0, reassignedListings: 0, reassignedCalendarEvents: 0, reassignedPropertyAlerts: 0, moveRefusals: [],
+    likenessRevocation: null,
   }
   const reassignedContactIds: string[] = []
   if (!brokerageId || !agentId) return { ...result, reason: "brokerageId + agentId required" }
@@ -440,6 +450,21 @@ export async function executeAgentDeactivation(
     const { error } = await svc.from("agents")
       .update({ is_active: false }).eq("id", agentId).eq("brokerage_id", brokerageId)
     result.agentDeactivated = !error
+  }
+
+  // ── WAVE 159 (159M): THE LIKENESS LEAVES WITH THE AGENT. A departed agent's cloned voice and live face must not keep
+  //    speaking for the brokerage they left: every live voice consent is withdrawn (each gate obeys it on the next use),
+  //    each Simli face deleted and un-cached, and every provider deletion that is not wired becomes a human task — through
+  //    the ONE agent-wide door, revokeAgentLikenessEverywhere. Only once the agent is actually inactive. ──
+  if (result.agentDeactivated) {
+    if (!actorUserId) {
+      result.likenessNotRevoked = "no acting user was recorded to sign the consent withdrawal — withdraw it in Twin Studio"
+    } else {
+      const { revokeAgentLikenessEverywhere } = await import("@/lib/did/voice-consent")
+      result.likenessRevocation = await revokeAgentLikenessEverywhere(svc, {
+        brokerageId, agentId, userId, revokedByUserId: actorUserId, ...(params.likenessDeletion ?? {}),
+      })
+    }
   }
 
   // ── WARM HAND-OFF: re-INTRODUCE the successor to every inherited client. A reassigned

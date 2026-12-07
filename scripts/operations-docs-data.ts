@@ -262,6 +262,7 @@ add("avatar", "secret", [
 ])
 add("avatar", "config", [
   ["DID_ALLOWED_ORIGINS", "Comma list of extra origins allowed to open a D-ID agent session (app/api/did/agents/session/route.ts:261).", "OPTIONAL"],
+  ["SIMLI_FACE_MODEL", "Simli face model version a new face is built with; whitelisted to GSA_2.0 (default) or GSA_1.0, never passed raw (lib/providers/simli/faces.ts:111).", "OPTIONAL"],
   ["PLATFORM_LIVE_AGENT_PRESENTER_ID", "Seed-script input for the platform's own live-agent presenter (scripts/seed-showcase-tenant.ts); never read by the deployed app.", "CI/TOOLING"],
   ["PLATFORM_LIVE_AGENT_VOICE_ID", "Seed-script input (as above).", "CI/TOOLING"],
   ["PLATFORM_LIVE_AGENT_NAME", "Seed-script input (as above).", "CI/TOOLING"],
