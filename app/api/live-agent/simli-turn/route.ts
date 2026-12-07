@@ -34,7 +34,7 @@
 import "server-only"
 import { type NextRequest, NextResponse } from "next/server"
 import { createServiceClient } from "@/lib/supabase/service"
-import { resolveOpenSimliSession } from "@/lib/did/live-session-metering"
+import { resolveOpenSimliSession, issueSimliSpeechTurn } from "@/lib/did/live-session-metering"
 import { checkPublicRateLimit } from "@/lib/security/public-rate-limit"
 
 export const runtime = "nodejs"
@@ -187,5 +187,15 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  return NextResponse.json({ reply: full.trim() })
+  // ── THE SPOKEN-TURN RECORD (wave 159, lane 159F4 — R2C-04): the reply is produced HERE, so this is where it becomes the one
+  // text the voice leg may speak for this session (lib/did/live-session-metering.ts issueSimliSpeechTurn). /api/internal/voice-tts
+  // speaks only a text whose sha256 matches this record, once. A record that cannot be written leaves the reply as text only.
+  const reply = full.trim()
+  let speechTurnId: string | null = null
+  if (reply) {
+    const issued = await issueSimliSpeechTurn(svc, session.id, reply)
+    if (issued.ok) speechTurnId = issued.turnId
+    else console.warn("[simli-turn] spoken-turn record not written — reply returned as text only:", issued.error)
+  }
+  return NextResponse.json({ reply, speechTurnId })
 }

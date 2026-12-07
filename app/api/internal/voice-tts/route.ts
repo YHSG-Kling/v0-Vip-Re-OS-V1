@@ -4,7 +4,7 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { synthesizeSpeechStream, FALLBACK_VOICE_ID } from "@/lib/voice/elevenlabs-tts"
 import { resolveSelfVoice, type ResolvedVoice } from "@/lib/voice/voice-resolver"
 import { resolveVideoIdentity } from "@/lib/video/video-identity"
-import { resolveOpenSimliSession } from "@/lib/did/live-session-metering"
+import { resolveOpenSimliSession, claimSimliSpeechTurn } from "@/lib/did/live-session-metering"
 import { elevenLabsModelForLane, ELEVENLABS_REALISM_VOICE_SETTINGS } from "@/lib/video/realism-profile"
 
 /**
@@ -41,11 +41,12 @@ import { elevenLabsModelForLane, ELEVENLABS_REALISM_VOICE_SETTINGS } from "@/lib
  *     talking to their OWN InternalAIAssistant.
  *
  * POST /api/internal/voice-tts
- *   body: { text: string, format?: "pcm_16000", liveSessionId?: string }
+ *   body: { text: string, format?: "pcm_16000", liveSessionId?: string, speechTurnId?: string }
+ *   (with liveSessionId, `text` must be the reply simli-turn issued under `speechTurnId`: R2C-04, wave 159)
  *   returns: audio/mpeg (default) or audio/pcm stream OR 401/404/409/500 with reason
  */
 export async function POST(req: NextRequest) {
-  let body: { text?: string; format?: string; liveSessionId?: string } = {}
+  let body: { text?: string; format?: string; liveSessionId?: string; speechTurnId?: string } = {}
   try {
     body = await req.json()
   } catch {
@@ -80,6 +81,15 @@ export async function POST(req: NextRequest) {
     const openSession = await resolveOpenSimliSession(svc, liveSessionId)
     if (!openSession.ok) {
       return NextResponse.json({ error: openSession.error }, { status: openSession.status })
+    }
+    // ── ONLY THE BRAIN'S OWN REPLY, ONCE (wave 159, lane 159F4 — R2C-04) ─────────────────────────────────────────────────
+    // This branch needs no Supabase session, and the embed door hands a live session id to any visitor, so a caller-supplied
+    // free text spoke in the agent's CLONED voice. Now the text must be the reply app/api/live-agent/simli-turn produced for
+    // this session's current turn (its sha256, under the turn id it issued), and the turn is claimed (a counted compare-and-set,
+    // exactly one row) BEFORE the voice is resolved or any provider is reached. Anything else is refused: nothing synthesized.
+    const claim = await claimSimliSpeechTurn(svc, openSession.session.id, (body.speechTurnId ?? "").trim() || null, text)
+    if (!claim.ok) {
+      return NextResponse.json({ error: claim.error, code: "speech_turn_refused" }, { status: claim.status })
     }
     const { agentId, brokerageId } = openSession.session
     ttsBrokerageId = brokerageId
