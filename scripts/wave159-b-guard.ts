@@ -27,6 +27,17 @@
  *       - R-3 names every held WAVE156 §R.6 broker policy that still gives `tc` tenant-wide reach (OC-5).
  *       - Per acceptance row, a MET / NOT MET verdict.
  *       - Every LIVE READ is labelled with its UTC timestamp.
+ *       - Every reach packet's section carries a `Session-client writers of these columns:` census naming each session-client
+ *         writer §F finds.
+ *   §F  The reach packets' privileged columns are ONE list: read only from each packet's own `privileged constant text[]` and
+ *       self-service `GRANT UPDATE (...)`. Each list is enforced by a trigger the same packet attaches; privileged and
+ *       self-service are disjoint and together are the table's columns; a stop/consent list is re-derived from the snapshot.
+ *       The census finds every write of a listed column in product code and classes its client (service, session, unresolved);
+ *       a session-client write of a privileged column must be named in the packet's census table.
+ *   §G  The shared register: scripts/schema-drift-guard.ts asks the same module (acceptedPendingUses) whether a packet-only
+ *       column is a registered pending use, and every use §B accepts is also accepted there.
+ * The parsers, the register reader and the packet-only schema live in scripts/packet-register.ts — one module, imported by this
+ * guard and by scripts/schema-drift-guard.ts, so the two cannot disagree.
  *
  * Every absence check has a POSITIVE CONTROL: the same predicate is shown to catch a specimen of the defect.
  * RED AT BASE: W159B_ROOT=<base tree> runs the same checks against the pre-wave tree. No packets, no boundary and no documents
@@ -431,8 +442,10 @@ function main() {
     const unreg = judgeAccepted([use], [], ioG(`${HEADER}\nselect 1;`))
     const gone = judgeAccepted([use], [row], ioG(null))
     const stamped = judgeAccepted([use], [row], ioG("-- OWNER APPROVED AND APPLIED 2026-12-08 — owner — sheet — Wave 159\nselect 1;"))
-    check("POSITIVE CONTROL (shared register): a registered use is accepted; an UNREGISTERED use is refused; a registered use whose packet file is gone or stamped applied is refused",
-      ok.accepted.size === 1 && unreg.accepted.size === 0 && gone.accepted.size === 0 && stamped.accepted.size === 0, { ok: ok.refused, unreg: unreg.refused, gone: gone.refused, stamped: stamped.refused })
+    const mixed = judgeAccepted([use, { ...use, line: 9, fn: "listAll" }], [row], ioG(`${HEADER}\nselect 1;`))
+    check("POSITIVE CONTROL (shared register): a registered use is accepted; an UNREGISTERED use is refused; a registered use whose packet file is gone or stamped applied is refused; one unregistered use keeps its whole (file, column) unaccepted",
+      ok.accepted.size === 1 && unreg.accepted.size === 0 && gone.accepted.size === 0 && stamped.accepted.size === 0 && mixed.accepted.size === 0,
+      { ok: ok.refused, unreg: unreg.refused, gone: gone.refused, stamped: stamped.refused, mixed: mixed.refused })
   }
 
   console.log("\n──────────────────────────────────────────────────")
@@ -471,8 +484,13 @@ function main() {
     misread. Not checked per packet.
   · Packet SQL is checked for its shape, not executed. The trigger and policy behaviour is the owner's rehearsal (each packet's
     AFTER readback, positive and negative).
-  · §C and §D read Packets 1 and 2 in depth. Packets 3–6 (lanes A0, A4, T) are held here only by §A (header, boundary), §B (no
-    code uses their schema except a registered pending use) and §E (an owner section). Their own lanes' guards hold their content.`)
+  · §C and §D read Packets 1 and 2 in depth, and §F reads the reach packets' privileged lists. Every other packet is held here only
+    by §A (header, boundary), §B (no code uses their schema except a registered pending use) and §E (an owner section). Their own
+    lanes' guards hold their content.
+  · §F's census sees a write only where the column is a literal key of the payload of a .from("<table>") update / upsert (or insert,
+    where the trigger fires on INSERT) chain in product code. A write through an .rpc(), a database function, or a payload built
+    outside the chain (.update(row)) is NOT seen; those were censused by hand and by catalog read (the packets' census tables). A
+    write whose client cannot be named is classed "unresolved" and printed; it does not fail, and it is not counted as service.`)
   if (failed > 0) process.exit(1)
 }
 main()

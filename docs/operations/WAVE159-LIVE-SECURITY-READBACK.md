@@ -218,7 +218,7 @@ None of these is proven by a green build. Each needs the owner, and each was **n
 - LR55 and LR56 (18:48 and 18:51 UTC) are also in Appendix B. They read the BEFORE state of the other lanes' Packets 3–6 for `WAVE159-OWNER-SQL-PACKETS.md`. LR55 again found 0 migration rows after m1346.
 - LR57 (19:07 UTC) is also in Appendix B. It found that `contacts.tc_user_id` is a writer-less read: the column exists, but no public function, policy or trigger names it, and 0 of 4 contacts carry a coordinator. Wave 159 closes it in code.
 - LR58–LR60 (19:25 UTC) are also in Appendix B. They read the BEFORE state of Packets 7–9 (m1353, m1354, m1372). The tables those packets touch are all empty, LR58 again found 0 migration rows after m1346, and none of the three packets' changes is live.
-- LR61–LR90 (20:16–21:44 UTC) are also in Appendix B. They are the reads behind the reach packets m1373–m1377 and m1379 (Packets 13–18) and the catalog sweep for the same shape on every public table, plus the BEFORE state of m1355 and m1360 (Packets 11–12). No read in that range was refused. LR89 ran between LR82 and LR83 and is numbered out of order.
+- LR61–LR90 (20:16–21:44 UTC) are also in Appendix B. They are the reads behind the reach packets m1373–m1377 and m1379 (Packets 13–18) and the catalog sweep for the same shape on every public table, plus the BEFORE state of m1355 and m1360 (Packets 11–12). No read in that range was refused. LR89 ran between LR82 and LR83 and is numbered out of order. LR91 (22:12 UTC) read `embed_sessions`' time column for the one `test:schema-drift` site that was not a pending use.
 
 **What changed since 2026-12-04: nothing on the database side.**
 - Every §R.6 and m1348 policy fingerprint equals its 2026-12-04 value (LR46 against LR04 and LR29).
@@ -1193,3 +1193,12 @@ Result:
 - Both tables: RLS on, ACL `arwdDxtm` for anon and authenticated, 1 trigger each; 0 invitations of any status.
 - `on_auth_user_created`: AFTER INSERT ON `auth.users`. `users.user_type`: NOT NULL, no default (so m1373's trigger names `contact`).
 - **Finding (needs a number):** a team lead can write an invitation row for any user_type.
+
+## LR91 — LIVE READ 2026-12-07T22:12:01Z (embed_sessions: which time column exists, its default, and row counts — the one test:schema-drift site that is not a pending use)
+```sql
+SELECT to_char(now() AT TIME ZONE 'utc', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS read_at, c.column_name, c.data_type, c.is_nullable, c.column_default, (SELECT count(*) FROM public.embed_sessions) AS rows_total, (SELECT count(*) FROM public.embed_sessions WHERE started_at IS NULL) AS rows_started_at_null FROM information_schema.columns c WHERE c.table_schema = 'public' AND c.table_name = 'embed_sessions' AND c.column_name IN ('started_at', 'created_at', 'ended_at') ORDER BY c.column_name
+```
+Result:
+- `started_at`: timestamptz, NOT NULL, default `now()`. `ended_at`: timestamptz, nullable, no default. **No `created_at` column.**
+- 0 rows; 0 with `started_at` NULL.
+- **Finding (fixed in code):** the hourly per-widget bound in `app/api/embed/session/route.ts` filtered `created_at`, so its read was refused (42703) and every live session answered 503. It now filters `started_at`, and the `test:wave159-f4` fixture seeds `started_at`.

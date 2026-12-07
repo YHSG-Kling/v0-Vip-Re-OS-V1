@@ -405,20 +405,29 @@ export function acceptedPendingUses(root: string, files: string[], schema: Packe
   return judgeAccepted(uses, register.rows, io)
 }
 
-/** The acceptance rule as one function (so its positive controls exercise exactly what schema-drift runs). */
+/** schema-drift's question, as one predicate: is this (file, table.column) a registered pending use that passed every rule? */
+export const isAcceptedPendingUse = (accepted: Map<string, string>, v: { file: string; table: string; column: string }) =>
+  accepted.has(`${v.file}::${v.table}.${v.column}`)
+
+/** The acceptance rule as one function (so its positive controls exercise exactly what schema-drift runs).
+ *  schema-drift knows a use by (file, table.column) only, so a (file, schema) is accepted only when EVERY use of it in that file
+ *  passes: a second, unregistered use in another function of the same file keeps the whole (file, schema) drift. */
 export function judgeAccepted(uses: PendingUse[], rows: RegisterRow[], io: RegisterIO) {
   const accepted = new Map<string, string>()
+  const refusedAt = new Set<string>()
   const refused: string[] = []
   const byKey = new Map<string, PendingUse[]>()
   for (const u of uses) { const k = useKey(u); byKey.set(k, [...(byKey.get(k) ?? []), u]) }
   for (const [k, group] of byKey) {
     const u = group[0]
+    const at = `${u.file}::${u.schema}`
     const matching = rows.filter((r) => sameUse(r, u))
     const v = judgeRegister(group, matching, io)
     const problems = [...v.unregistered, ...v.stale, ...v.badProof, ...v.badPacket]
-    if (problems.length === 0) accepted.set(`${u.file}::${u.schema}`, u.packet)
-    else refused.push(`${k}: ${problems.join(" / ")}`)
+    if (problems.length === 0) accepted.set(at, u.packet)
+    else { refused.push(`${k}: ${problems.join(" / ")}`); refusedAt.add(at) }
   }
+  for (const at of refusedAt) accepted.delete(at)
   return { uses, accepted, refused }
 }
 

@@ -130,12 +130,14 @@ export async function POST(request: NextRequest) {
 
   // ── Bounded per widget per hour (wave 159, 159F4 — R2C-03), counted off embed_sessions (one row per minted live session,
   // both legs) so it holds across instances, and checked before any paid call. Inside the tenant's live-avatar cap below.
+  // The row's time is `started_at` (NOT NULL, default now()): embed_sessions has no `created_at`, and a filter on it is refused
+  // (42703), which answered 503 to every live session (lane 159B, LIVE READ 2026-12-07T22:12:01Z; test:schema-drift).
   const hourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString()
   const { data: recentMints, error: mintsErr } = await supabase
     .from("embed_sessions")
     .select("id")
     .eq("embed_widget_id", widget.id)
-    .gte("created_at", hourAgo)
+    .gte("started_at", hourAgo)
     .limit(EMBED_LIVE_MINTS_PER_WIDGET_PER_HOUR + 1)
   if (mintsErr) {
     return NextResponse.json({ error: "This chat is temporarily unavailable. Please try again later." }, { status: 503 })

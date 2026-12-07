@@ -242,7 +242,7 @@ async function main() {
 
     // P13 — per-widget hourly bound, counted off embed_sessions (holds across instances).
     const recent = new Date(RUN - 5 * 60_000).toISOString()
-    const seeded: Row[] = Array.from({ length: 60 }, (_, i) => ({ id: `es-${i}`, embed_widget_id: "w-hour", brokerage_id: T1, created_at: recent }))
+    const seeded: Row[] = Array.from({ length: 60 }, (_, i) => ({ id: `es-${i}`, embed_widget_id: "w-hour", brokerage_id: T1, started_at: recent }))
     resetCounts(); G.__F4.mem = embedWorld({ embed_sessions: seeded })
     const p13 = await drive(() => POST(post(URL_S, { publicId: "pub-hour", visitorId: "v-13", originTicket: ticketFor("pub-hour", `${SITE_A}/`) })))
     check("P13 the per-widget hourly bound: 60 live sessions in the last hour → the next is 429 before any paid call", p13.r?.status === 429 && G.__F4.did === 0, { status: p13.r?.status })
