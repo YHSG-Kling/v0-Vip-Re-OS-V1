@@ -23,11 +23,13 @@
  * Red at base:  W159A4_ROOT=<pre-wave tree> NODE_OPTIONS=--max-old-space-size=3072 npx tsx scripts/wave159-a4-guard.ts
  */
 import { registerHooks } from "node:module"
-import { readFileSync, existsSync, statSync } from "node:fs"
+import { readFileSync, existsSync, statSync, readdirSync, writeFileSync, mkdirSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { pathToFileURL, fileURLToPath } from "node:url"
 import { join, relative } from "node:path"
-import { stripComments, blankStrings } from "./strip-comments"
+import { stripComments, blankStrings, blankComments } from "./strip-comments"
 import { memSupabase, type MemClient, type Row } from "./in-memory-supabase"
+import { SCHEMA_SNAPSHOT } from "./schema-snapshot"
 
 const ROOT = process.env.W159A4_ROOT || process.cwd()
 const AT_BASE = ROOT !== process.cwd()
@@ -1084,6 +1086,397 @@ function sectionSource() {
   check("SC-3 POSITIVE CONTROL: the rule fails the base shape", roleOnly(`return { ok: true, isAdmin: admin.isTenantAdmin && t !== "team_lead", ledTeamIds }`))
 }
 
+// ═══ §SM — SECRET MASKING (follow-up to OC-7; owner ruling: platform staff see everything, secrets never in clear) ═══════════════
+// THE masker is lib/platform/staff-action-gate.ts maskStaffSecret. The census below is DERIVED every run: the secret-bearing
+// columns from the schema snapshot by NAME plus the credential stores the code reads (SECRET_STORE_COLUMNS, and CONFIG_SECRET_KEYS
+// inside a store's jsonb config); the doors from app/ (every "use server" file, server page, client component and session API
+// route — cron and provider webhooks excluded) plus the lib wildcard readers one import away from a door. Each read's uses of the
+// secret are classified on comment- AND string-blanked source; a door that hands a secret onward must call the masker.
+/** Secret-shaped column NAMES, minus the suffixes that name a fact ABOUT a secret (when it expires, whether it is set…). */
+const SECRET_NAME = /(secret|password|passwd|api_key|apikey|private_key|signing_key|auth_token|access_token|refresh_token|client_secret|webhook_secret|credential|_token$|^token$|encrypted|ciphertext)/i
+const NOT_SECRET_NAME = /(_configured$|_at$|_count$|tokens_|_tokens$|^tokens|token_usage|_expires|_hint$|_last4$|_last_four$|_masked$|_id$|_type$|_name$|_status$|_set$|_present$|_label$|_hash$|_fingerprint$|_scope|_url$|^requires_|_env$|_ref$|token_limit|max_tokens|input_tokens|output_tokens)/i
+/** A link CAPABILITY — the token IS the link its recipient is handed (an unsubscribe, an invite, a share, a feedback form). */
+const LINK_TOKEN = /^(unsubscribe|invite|share|feedback|session|widget_session)_token$|^token$/
+/** A vendor's compliance RECORD (licence, insurance) — a document set named "credentials", not a secret. */
+const DOCUMENT_SET = /_credentials$/
+/** A KEY inside a store's jsonb config whose NAME is a secret (the guard's own list — not the product's isSecretFieldName, so a
+ *  narrowed product list cannot narrow the census): a developer token, a partner or integration key, an auth token… */
+const CONFIG_KEY_SECRET = /secret|password|passwd|api_?key|private_?key|signing_?key|partner_?key|integration_?key|token|credential/i
+/** Calls whose arguments leave toward a provider, a signature check or a write — never toward the browser. */
+const SECRET_SINKS = new Set(["decryptSecret", "decryptSecretFields", "openConfigSecrets", "encryptSecret", "postSignedWebhook", "signWebhookPayload",
+  "verifyWebhookSignature", "secretsMatch", "activeWebhookSecrets", "timingSafeEqual", "update", "insert", "upsert", "callConnector", "fetch"])
+
+type SecretCensus = { provider: Record<string, string[]>; link: string[]; documents: string[]; columns: number; tables: number; shaped: number; configStores: string[]; configKeys: string[] }
+let secretCensus: SecretCensus | null = null
+async function secretColumns(): Promise<SecretCensus> {
+  if (secretCensus) return secretCensus
+  const rot = await load("lib/security/credential-rotation.ts")
+  const cs = await load("lib/connections/credential-secret.ts")
+  const stores: Array<{ table: string; columns: readonly string[] }> = Array.isArray(rot?.SECRET_STORE_COLUMNS) ? rot.SECRET_STORE_COLUMNS : []
+  const provider: Record<string, string[]> = {}, link: string[] = [], documents: string[] = []
+  let columns = 0, shaped = 0
+  for (const [t, cols] of Object.entries(SCHEMA_SNAPSHOT)) {
+    columns += cols.length
+    for (const c of cols) {
+      if (!SECRET_NAME.test(c) || NOT_SECRET_NAME.test(c)) continue
+      shaped++
+      if (LINK_TOKEN.test(c)) link.push(`${t}.${c}`)
+      else if (DOCUMENT_SET.test(c)) documents.push(`${t}.${c}`)
+      else (provider[t] ??= []).push(c)
+    }
+  }
+  for (const s of stores) for (const c of s.columns) if (!(provider[s.table] ?? []).includes(c)) (provider[s.table] ??= []).push(c)
+  const configStores = stores.map((s) => s.table).filter((t) => (SCHEMA_SNAPSHOT[t] ?? []).includes("config"))
+  secretCensus = { provider, link, documents, columns, tables: Object.keys(SCHEMA_SNAPSHOT).length, shaped, configStores, configKeys: Array.isArray(cs?.CONFIG_SECRET_KEYS) ? [...cs.CONFIG_SECRET_KEYS] : [] }
+  return secretCensus
+}
+
+function walkTree(dir: string, out: string[] = []): string[] {
+  const abs = join(ROOT, dir)
+  if (!existsSync(abs)) return out
+  for (const f of readdirSync(abs)) {
+    if (f === "node_modules" || f.startsWith(".")) continue
+    const p = `${dir}/${f}`
+    if (statSync(join(ROOT, p)).isDirectory()) walkTree(p, out)
+    else if (/\.(ts|tsx)$/.test(f) && !f.endsWith(".d.ts")) out.push(p)
+  }
+  return out
+}
+type DoorKind = "action" | "page" | "client" | "route" | "lib"
+function doorKind(rel: string, src: string): DoorKind | null {
+  const head = stripComments(src).trimStart().slice(0, 14)
+  if (rel.startsWith("app/api/")) return /^app\/api\/(cron|webhooks?|inngest)\//.test(rel) ? null : "route"
+  if (/^["']use server["']/.test(head)) return "action"
+  if (/^["']use client["']/.test(head)) return "client"
+  if (/\/(page|layout)\.tsx$/.test(rel)) return "page"
+  return null
+}
+type SecretRead = { table: string; line: number; named: string[]; star: boolean; config: boolean; bound: string | null }
+/** Reads of a secret-bearing table on comment-blanked source (strings kept, offsets kept): a named secret column, `*`, or config. */
+function secretReads(src: string, census: SecretCensus): SecretRead[] {
+  const out: SecretRead[] = []
+  for (const m of src.matchAll(/\.from\(\s*["'](\w+)["']\s*\)/g)) {
+    const t = m[1], prov = census.provider[t], cfgStore = census.configStores.includes(t)
+    if (!prov && !cfgStore) continue
+    const after = m.index! + m[0].length
+    const sm = /^\s*\.select\(\s*(?:publicCredentialSelect\(\s*)?(["'`])([^"'`]*)\1/.exec(src.slice(after, after + 800))
+    if (!sm) continue
+    const cols = sm[2].split(",").map((c) => (c.trim().split(":").pop() ?? "").split(/\s/)[0])
+    const star = cols.includes("*")
+    const named = (prov ?? []).filter((c) => cols.includes(c))
+    const config = cfgStore && (star || cols.includes("config"))
+    if (!named.length && !(star && prov) && !config) continue
+    const bm = [...src.slice(Math.max(0, m.index! - 240), m.index!).matchAll(/\{\s*data:\s*([A-Za-z_$][\w$]*)/g)].pop()
+    out.push({ table: t, line: src.slice(0, m.index!).split("\n").length, named, star: star && !!prov, config, bound: bm ? bm[1] : null })
+  }
+  return out
+}
+/** The identifiers of every call still OPEN at `at` (innermost first) — the calls an expression is an argument of. */
+function enclosingCalls(src: string, at: number): string[] {
+  const out: string[] = []
+  let depth = 0
+  for (let i = at - 1; i >= 0; i--) {
+    const ch = src[i]
+    if (ch === ")") depth++
+    else if (ch === "(") {
+      if (depth > 0) { depth--; continue }
+      const idm = /([A-Za-z_$][\w$]*)\s*$/.exec(src.slice(Math.max(0, i - 80), i))
+      out.push(idm ? idm[1] : "")
+    }
+  }
+  return out
+}
+/** Is the object literal holding position `at` RETURNED — `return { … }`, `=> ({ … })`, `=> [{ … }]`, nested as a value inside
+ *  such a literal — rather than an argument of a call (a Map.set, an update payload) or a local assignment? */
+function returnedLiteral(src: string, at: number): boolean {
+  let depth = 0
+  for (let i = at - 1; i >= 0; i--) {
+    const ch = src[i]
+    if (ch === ")" || ch === "]" || ch === "}") { depth++; continue }
+    if (ch !== "(" && ch !== "[" && ch !== "{") continue
+    if (depth > 0) { depth--; continue }
+    const before = src.slice(Math.max(0, i - 60), i).trimEnd()
+    if (/\breturn$/.test(before)) return true
+    if (ch === "(") { if (/=>$/.test(before)) return true; if (/[\w$]$/.test(before)) return false; continue }
+    if (ch === "[" && /=>$/.test(before)) return true
+    if (/[:,[(]$/.test(before)) continue
+    if (/\.\.\.$/.test(before)) continue
+    return false
+  }
+  return false
+}
+function receiverStart(src: string, at: number): number {
+  let i = at - 1
+  while (i >= 0) {
+    const ch = src[i]
+    if (/[\w$.?]/.test(ch)) { i--; continue }
+    if (ch === ")" || ch === "]") {
+      let d = 0
+      for (; i >= 0; i--) { const c = src[i]; if (c === ")" || c === "]") d++; else if (c === "(" || c === "[") { d--; if (d === 0) { i--; break } } }
+      continue
+    }
+    break
+  }
+  return i + 1
+}
+type SecretUse = "masked" | "presence" | "server" | "clear"
+function classifyUse(src: string, at: number, end: number): SecretUse {
+  const calls = enclosingCalls(src, at)
+  if (calls.includes("maskStaffSecret")) return "masked"
+  const before = src.slice(0, receiverStart(src, at)).trimEnd()
+  const after = src.slice(end, end + 14)
+  if ((/!$/.test(before) && !/!=$/.test(before)) || /\btypeof$/.test(before)) return "presence"
+  if (/^\s*(\?(?![.?])|&&|===|!==|==|!=|\)\s*\?(?![.?]))/.test(after)) return "presence"
+  if (/^\s*=(?![=>])/.test(after)) return "server" // an assignment TARGET (a value being written), not a value read out
+  if (calls.some((c) => SECRET_SINKS.has(c))) return "server"
+  return "clear"
+}
+type DoorVerdict = { file: string; kind: DoorKind; reads: SecretRead[]; uses: Record<SecretUse, number>; clearAt: number[]; configHandoff: boolean; rowHandoff: boolean; callsMasker: boolean; display: boolean }
+/** One door's verdict, from its raw source (the planted specimens and the mutated-source control go through the SAME function). */
+function judgeDoor(file: string, kind: DoorKind, rawSrc: string, census: SecretCensus): DoorVerdict | null {
+  const withStrings = blankComments(rawSrc)
+  const reads = secretReads(withStrings, census)
+  if (!reads.length) return null
+  const src = blankStrings(withStrings)
+  const uses: Record<SecretUse, number> = { masked: 0, presence: 0, server: 0, clear: 0 }
+  const clearAt: number[] = []
+  const lineOf = (i: number) => src.slice(0, i).split("\n").length
+  const judge = (at: number, end: number) => { const u = classifyUse(src, at, end); uses[u]++; if (u === "clear") clearAt.push(lineOf(at)) }
+  const cols = new Set<string>()
+  for (const r of reads) for (const c of r.star ? census.provider[r.table] ?? [] : r.named) cols.add(c)
+  for (const c of cols) for (const m of src.matchAll(new RegExp(`(\\?\\.|\\.)(${c})\\b(?!\\s*\\()`, "g"))) judge(m.index!, m.index! + m[0].length)
+  const configRead = reads.some((r) => r.config)
+  if (configRead) {
+    // A config secret read by a literal key on a config-ish receiver (CONFIG_SECRET_KEYS, or any key whose NAME is a secret).
+    for (const m of src.matchAll(/(\?\.|\.)([A-Za-z_][\w]*)\b(?!\s*\()/g)) {
+      const key = m[2]
+      if (!(census.configKeys.includes(key) || (CONFIG_KEY_SECRET.test(key) && !NOT_SECRET_NAME.test(key) && !cols.has(key)))) continue
+      if (!/config|cfg|credentials?\b/i.test(src.slice(receiverStart(src, m.index!), m.index!))) continue
+      judge(m.index!, m.index! + m[0].length)
+    }
+  }
+  // Config handed on WHOLE or by a computed key: a `config:` key built from `.config` inside a return, or `config[…]`.
+  let configHandoff = false
+  if (configRead) {
+    if (/\b(config|cfg)\s*\[/.test(src)) configHandoff = true
+    for (const m of src.matchAll(/\bconfig\s*:\s*[^,}\n]*\.config\b/g)) if (returnedLiteral(src, m.index!)) configHandoff = true
+  }
+  // A whole wildcard row handed on: the bound result is spread or returned as it stands.
+  const rowHandoff = reads.some((r) => r.star && !!r.bound && new RegExp(`(\\.\\.\\.\\s*${r.bound}\\b|\\breturn\\s+${r.bound}\\b)`).test(src))
+  const callsMasker = /\bmaskStaffSecret\s*\(/.test(src)
+  // A client component's read IS the hand-off: the row security answers the browser itself, whatever the code does next.
+  const display = kind === "client" || uses.masked + uses.clear > 0 || configHandoff || rowHandoff
+  return { file, kind, reads, uses, clearAt, configHandoff, rowHandoff, callsMasker, display }
+}
+const doorHolds = (v: DoorVerdict) => !v.display || (v.callsMasker && v.uses.clear === 0)
+
+async function secretDoorCensus(): Promise<{ census: SecretCensus; scanned: Record<string, number>; verdicts: DoorVerdict[] }> {
+  const census = await secretColumns()
+  const scanned: Record<string, number> = {}
+  const verdicts: DoorVerdict[] = []
+  const libSeen = new Set<string>()
+  for (const f of walkTree("app")) {
+    const src = raw(f)
+    const kind = doorKind(f, src)
+    if (!kind) continue
+    scanned[kind] = (scanned[kind] ?? 0) + 1
+    const v = judgeDoor(f, kind, src, census)
+    if (v) verdicts.push(v)
+    if (kind === "client") continue
+    // One import away: a lib module whose WILDCARD read of a secret-bearing table a server door returns.
+    for (const m of blankComments(src).matchAll(/(?:from\s+|import\(\s*)["']@\/(lib\/[^"']+)["']/g)) {
+      const p = aliasPath(m[1])
+      if (!p) continue
+      const rel = relative(ROOT, p).split("\\").join("/")
+      if (libSeen.has(rel)) continue
+      libSeen.add(rel)
+      const lv = judgeDoor(rel, "lib", readFileSync(p, "utf8"), census)
+      if (lv && lv.reads.some((r) => r.star)) verdicts.push(lv)
+    }
+  }
+  scanned.lib = libSeen.size
+  return { census, scanned, verdicts }
+}
+
+async function sectionSecretMasking() {
+  section("§SM · SECRET MASKING — THE masker (maskStaffSecret) on every door that hands a stored secret to a browser: derived census, driven doors, positive controls")
+  const sag = await load("lib/platform/staff-action-gate.ts")
+  const mask = typeof sag?.maskStaffSecret === "function" ? sag.maskStaffSecret : null
+  const RAW = {
+    WH: "whsec_W159a4SigningFixtureSecret0000AbCd", WH_PREV: "whsec_W159a4PreviousFixtureSecret000EfGh",
+    DEV: "W159a4PlatformDevTokenFixture0000Qr7s", TWILIO: "W159a4TwilioAuthTokenFixture00009Zy8",
+    SMTP: "W159a4SmtpPasswordFixture0000Pw1x", GHL: "W159a4GhlKeyFixture000000000Gk2y", GS3: "W159a4RetiredCrmKeyFixture00000Rk3z",
+    IDXKEY: "W159a4IdxApiKeyFixture0000000Ik4w", PARTNER: "PkW9a4PartnerKeyFixture000000Pk5v",
+    SEALED: "enc:v1:Zml4dHVyZWl2:Zml4dHVyZXRhZw:Zml4dHVyZWNpcGhlcnRleHQ",
+  }
+  const RAWS = [RAW.WH, RAW.WH_PREV, RAW.DEV, RAW.TWILIO, RAW.SMTP, RAW.GHL, RAW.GS3, RAW.IDXKEY, RAW.PARTNER]
+  /** The serialized response carries no raw secret, no 10-character run of one, and no sealed envelope. */
+  const leaks = (v: unknown): string[] => {
+    const j = JSON.stringify(v) ?? ""
+    const bad = RAWS.filter((r) => j.includes(r) || j.includes(r.replace(/^whsec_/, "").slice(0, 10)))
+    return j.includes("enc:v1:") ? [...bad, "enc:v1:"] : bad
+  }
+  const WH_ID = id("5", 41), GS_ID = id("5", 42), PC = { ADS: id("5", 43), TW: id("5", 44), IDX: id("5", 45) }
+  const census = await secretColumns()
+  const gsSecrets = census.provider.global_settings ?? []
+  const gsRaw = (c: string) => (c === "smtp_password" ? RAW.SMTP : c === "ghl_api_key" ? RAW.GHL : RAW.GS3)
+  const cred = (rid: string, platform: string, config: Record<string, unknown>, extra: Row = {}): Row => ({
+    id: rid, brokerage_id: BA, owner_type: "brokerage", owner_id: BA, agent_user_id: null, platform, scope: "brokerage", api_key: null, access_token: null,
+    refresh_token: null, api_url: null, token_expires_at: FAR, account_id: null, account_name: platform, is_active: true, last_synced_at: null,
+    last_tested_at: null, test_status: null, sync_error: null, config, created_at: OLD, updated_at: OLD, ...extra,
+  })
+  const seed = () => {
+    reset()
+    const t = (G.__A4.mem as MemClient).tables
+    t.tenant_webhook_subscriptions = [{ id: WH_ID, brokerage_id: BA, url: "https://hooks.example.test/a", events: ["deal.stage_changed"], description: "Fixture",
+      active: true, secret: RAW.WH, previous_secret: RAW.WH_PREV, created_at: OLD, last_success_at: null, last_failure_at: null, failure_count: 0,
+      disabled_reason: null, disabled_at: null, secret_rotated_at: null, previous_secret_expires_at: null, created_by: U.OWNA }]
+    t.global_settings = [{ id: GS_ID, brokerage_id: BA, app_name: "Alpha Realty", created_by_user_id: U.OWNA, ...Object.fromEntries(gsSecrets.map((c) => [c, gsRaw(c)])) }]
+    t.platform_credentials = [
+      cred(PC.ADS, "google_ads", { developer_token: RAW.DEV, login_customer_id: "1234567890" }, { access_token: RAW.SEALED, refresh_token: RAW.SEALED, account_id: "123-456-7890" }),
+      cred(PC.TW, "twilio", { auth_token: RAW.TWILIO, from_number: "+15550100" }, { api_key: RAW.SEALED }),
+      cred(PC.IDX, "idx_broker", { api_key: RAW.IDXKEY, partner_key: RAW.PARTNER, account_label: "Main IDX" }),
+    ]
+    // Platform staff acting as tenant A's owner: an open READ-ONLY support grant (lib/platform/impersonation.ts reads this row).
+    t.platform_impersonation_sessions = [{ id: id("5", 46), actor_user_id: U.PSTAFF, target_brokerage_id: BA, target_user_id: U.OWNA, mode: "read_only", started_at: OLD, expires_at: FAR, ended_at: null, reason: "Support ticket fixture" }]
+  }
+
+  // ── the masker's forms (pure) ──
+  check("SM-0 the masker loads and keeps its default form (12+ characters → `••••` and the last four; shorter → `••••`; nothing → \"\")",
+    !!mask && mask("abcdefghij9a7Z") === "••••9a7Z" && mask("short") === "••••" && mask("") === "" && mask(null) === "" && mask("   ") === "", { err: sag?.__err })
+  check("SM-0 …a public prefix stays in front and the tail is judged after it; `tail: false` shows no character; a sealed envelope shows none",
+    !!mask && mask(RAW.WH, { prefix: "whsec_" }) === "whsec_••••AbCd" && mask(RAW.SMTP, { tail: false }) === "••••" && mask(RAW.SEALED) === "••••" && mask("whsec_short", { prefix: "whsec_" }) === "whsec_••••")
+
+  // ── the derived census ──
+  const { scanned, verdicts } = await secretDoorCensus()
+  const provCols = Object.entries(census.provider).flatMap(([t, cs]) => cs.map((c) => `${t}.${c}`))
+  console.log(`  census · columns: ${census.columns} in ${census.tables} tables (schema snapshot) → ${census.shaped} secret-shaped by name → ${provCols.length} provider secrets (+ SECRET_STORE_COLUMNS), ${census.link.length} link capabilities, ${census.documents.length} document set(s); config-borne keys [${census.configKeys.join(", ")}] in ${census.configStores.join(", ")}.config`)
+  console.log(`  census · provider secrets: ${provCols.join(", ")}`)
+  console.log(`  census · NOT masked (classified): link capabilities ${census.link.join(", ")} · document sets ${census.documents.join(", ")}`)
+  console.log(`  census · doors scanned: ${Object.entries(scanned).map(([k, n]) => `${k} ${n}`).join(", ")} → ${verdicts.length} read a secret-bearing field (${verdicts.reduce((a, v) => a + v.reads.length, 0)} reads)`)
+  for (const v of verdicts) {
+    const tag = !v.display ? "server-use/presence" : v.kind === "client" ? "BROWSER-DIRECT" : doorHolds(v) ? "MASKED" : "CLEAR"
+    console.log(`     ${tag.padEnd(19)} ${v.kind.padEnd(6)} ${v.file} — ${v.reads.map((r) => `${r.table}:${r.line}[${r.star ? "*" : [...r.named, ...(r.config ? ["config"] : [])].join("+")}]`).join(" ")} · uses masked ${v.uses.masked} presence ${v.uses.presence} server ${v.uses.server} clear ${v.uses.clear}${v.clearAt.length ? ` (clear at line ${v.clearAt.join(",")})` : ""}${v.configHandoff ? " · config handed on" : ""}${v.rowHandoff ? " · whole row handed on" : ""}`)
+  }
+  const display = verdicts.filter((v) => v.display && v.kind !== "client")
+  const failing = display.filter((v) => !doorHolds(v))
+  negative("SM-1", `every SERVER door in the derived census that hands a stored secret onward calls THE masker and hands nothing on in clear (${display.length} display door(s): ${display.map((v) => v.file).join(", ")})`,
+    display.length >= 4 && failing.length === 0, failing.map((v) => `${v.file} masker=${v.callsMasker} clear@${v.clearAt.join(",")}`))
+  for (const want of ["app/actions/tenant-webhooks.ts", "app/actions/settings/integrations.ts", "app/actions/onboarding/tech-stack.ts", "lib/kernel/global-settings.ts"]) {
+    check(`SM-1 the census FINDS ${want} as a display door (a census that cannot see a known door proves nothing)`, display.some((v) => v.file === want))
+  }
+  const direct = verdicts.filter((v) => v.display && v.kind === "client" && !doorHolds(v))
+  for (const v of direct) heldCase("SM-2", `browser-direct read ${v.file} (the bytes arrive by the database's own row security, so no server masker can stand between)`, false,
+    "owner SQL (revoke column SELECT on the secret columns from authenticated) + a server read for this page — cross-lane: test:credential-migration counts this page's projection read (>= 6)", { clearAt: v.clearAt })
+  // Positive controls — the SAME judge on planted specimens and on a real door with its masker removed.
+  const planted = judgeDoor("planted.ts", "action", `"use server"\nexport async function leak() {\n  const { data: row } = await svc.from("tenant_webhook_subscriptions").select("id, secret").maybeSingle()\n  return { secret: row.secret }\n}\n`, census)
+  check("SM-1 POSITIVE CONTROL: a planted action returning `row.secret` is judged CLEAR (display, no masker)", !!planted && planted.display && !doorHolds(planted), planted)
+  const sink = judgeDoor("sink.ts", "action", `"use server"\nexport async function use() {\n  const { data: cred } = await svc.from("platform_credentials").select("api_key").maybeSingle()\n  if (!cred?.api_key) return { ok: false }\n  const key = decryptSecret(cred.api_key)\n  await callProvider(key)\n  return { ok: true }\n}\n`, census)
+  check("SM-1 POSITIVE CONTROL: a planted action that only tests presence and decrypts toward the provider is NOT a display door", !!sink && !sink.display, sink)
+  const wild = judgeDoor("wild.ts", "lib", `export async function settings() {\n  const { data: row } = await svc.from("global_settings").select("*").maybeSingle()\n  return row\n}\n`, census)
+  check("SM-1 POSITIVE CONTROL: a planted wildcard read whose whole row is returned is judged CLEAR (no masker)", !!wild && wild.rowHandoff && !doorHolds(wild), wild)
+  const cfgOut = judgeDoor("cfg.ts", "action", `"use server"\nexport async function list() {\n  const { data } = await svc.from("platform_credentials").select("id, config")\n  return (data ?? []).map((row) => ({ id: row.id, config: row.config }))\n}\n`, census)
+  check("SM-1 POSITIVE CONTROL: a planted action returning each row's whole `config` is judged CLEAR (config handed on, no masker)", !!cfgOut && cfgOut.configHandoff && !doorHolds(cfgOut), cfgOut)
+  const cfgIn = judgeDoor("cfgin.ts", "action", `"use server"\nexport async function state() {\n  const { data } = await svc.from("platform_credentials").select("id, config")\n  const byId = new Map()\n  for (const r of data ?? []) byId.set(r.id, { config: r.config })\n  await svc.from("platform_credentials").update({ config: { ...data[0].config, checked: true } })\n  return { ok: true, count: byId.size }\n}\n`, census)
+  check("SM-1 POSITIVE CONTROL: a planted action keeping config in a Map and writing it back is NOT a display door", !!cfgIn && !cfgIn.display, cfgIn)
+  const browser = judgeDoor("browser.tsx", "client", `"use client"\nexport function Page() {\n  useEffect(() => { supabase.from("platform_credentials").select("id, config").maybeSingle().then(({ data }) => setLabel(data?.account_name)) }, [])\n}\n`, census)
+  check("SM-1 POSITIVE CONTROL: a planted CLIENT read of a secret-bearing field is a hand-off whatever the code does next (HELD, never a pass)", !!browser && browser.display && !doorHolds(browser), browser)
+  const unmaskedSrc = raw("app/actions/tenant-webhooks.ts").replace(/mask(?:Staff|Webhook)Secret\(/g, "String(")
+  const unmasked = judgeDoor("app/actions/tenant-webhooks.ts", "action", unmaskedSrc, census)
+  check("SM-1 POSITIVE CONTROL: the real webhook door with its masker removed (source mutated in memory) turns the rule RED", !!unmasked && !doorHolds(unmasked), unmasked && { clearAt: unmasked.clearAt, masker: unmasked.callsMasker })
+
+  // ── ONE masker: the duplicate is gone (tombstoned onto the survivor) and no page builds a mask of its own ──
+  const core = code("lib/platform/tenant-webhooks-core.ts")
+  const codeCache = new Map<string, string>()
+  const codeOf = (f: string) => { let c = codeCache.get(f); if (c === undefined) { c = code(f); codeCache.set(f, c) } return c }
+  const appLib = walkTree("app").concat(walkTree("lib"))
+  const secondMasker = appLib.filter((f) => /\bmaskWebhookSecret\b/.test(codeOf(f)))
+  negative("SM-3", `the second masker is gone — no live code names maskWebhookSecret (${secondMasker.length}), and the tombstone in lib/platform/tenant-webhooks-core.ts names the survivor at file:line`,
+    core.length > 0 && secondMasker.length === 0 && /staff-action-gate\.ts:\d+ maskStaffSecret/.test(raw("lib/platform/tenant-webhooks-core.ts")), secondMasker)
+  check("SM-3 POSITIVE CONTROL: the finder sees a live `export function maskWebhookSecret(` (and not the same words in a comment)",
+    /\bmaskWebhookSecret\b/.test(blankStrings(stripComments("export function maskWebhookSecret(s: string) {}"))) && !/\bmaskWebhookSecret\b/.test(blankStrings(stripComments("// maskWebhookSecret was merged"))))
+  const handMasks = appLib.filter((f) => f !== "lib/platform/staff-action-gate.ts" && /\.(secret|api_key|access_token|auth_token|token)\s*\.\s*slice\(\s*-4\s*\)/.test(codeOf(f)))
+  negative("SM-3", `no file outside the masker builds a secret's last-four itself (${handMasks.length} found)`, handMasks.length === 0, handMasks)
+  check("SM-3 POSITIVE CONTROL: the finder flags the base shape (`whsec_…${res.secret.slice(-4)}`)", /\.(secret|api_key|access_token|auth_token|token)\s*\.\s*slice\(\s*-4\s*\)/.test(blankStrings("const m = `whsec_…${res.secret.slice(-4)}`")))
+  const reveal = (s: string) => /export\s+async\s+function\s+\w*(reveal|unmask|showSecret|viewSecret)\w*\s*\(/i.test(s)
+  const reveals = appLib.filter((f) => f.startsWith("app/") && reveal(codeOf(f)))
+  check(`SM-3 no staff "reveal" door exists (${reveals.length}) — so none can bypass a privileged act's window; a future one must go through beginPrivilegedStaffAct`, reveals.length === 0, reveals)
+  check("SM-3 POSITIVE CONTROL: the reveal finder flags a planted `export async function revealProviderKey(`", reveal("export async function revealProviderKey(id: string) {}"))
+
+  // ── global_settings: the redaction covers every secret column the snapshot names, declared on the row type or not ──
+  const gsMod = await load("lib/kernel/global-settings.ts")
+  const gsList: string[] = Array.isArray(gsMod?.GLOBAL_SETTINGS_SECRET_FIELDS) ? [...gsMod.GLOBAL_SETTINGS_SECRET_FIELDS] : []
+  const covers = (list: string[]) => gsSecrets.length > 0 && gsSecrets.every((c) => list.includes(c))
+  negative("SM-4", `the settings redaction's list covers every secret-shaped global_settings column of the snapshot (${gsSecrets.length}: derived, not typed here)`, covers(gsList), { gsList, gsSecrets })
+  check("SM-4 POSITIVE CONTROL: a list missing one snapshot column fails the rule", gsSecrets.length > 1 && !covers(gsSecrets.slice(1)))
+
+  // ── DRIVEN: each door's serialized response, to the tenant and to platform staff acting as the tenant ──
+  const tw = await load("app/actions/tenant-webhooks.ts")
+  seed(); as(U.OWNA)
+  let r: any = await quiet(() => tw.listWebhookSubscriptions())
+  check("SM-5 POSITIVE: the tenant owner's webhook list shows the subscription with its secret as `whsec_••••` + the last four",
+    r?.ok === true && r.rows?.length === 1 && r.rows[0].secretMasked === "whsec_••••AbCd", { r })
+  check("SM-5 (both trees): …and the serialized list carries neither the signing secret nor the previous one", leaks(r).length === 0, leaks(r))
+  seed(); as(U.PSTAFF)
+  r = await quiet(() => tw.listWebhookSubscriptions())
+  check("SM-5 (both trees): platform staff on the webhook list get no secret either (the door answers the session's own seat; act-as is not routed there — owner question in the report)",
+    leaks(r).length === 0 && r?.ok !== true, { r })
+  seed(); as(U.OWNA)
+  r = await quiet(() => tw.createWebhookSubscription({ url: "https://hooks.example.test/new", events: ["deal.stage_changed"] }))
+  negative("SM-6", "a NEW subscription's response carries the masked form from THE masker beside the once-shown secret (the page builds no mask of its own)",
+    r?.ok === true && typeof r.secret === "string" && r.secretMasked === `whsec_••••${r.secret.slice(-4)}`, { keys: r && Object.keys(r) })
+  // The masker removed from the REAL door (a copy in the OS temp dir, imports resolved to this tree): the raw secret reaches the response.
+  const ctlDir = join(tmpdir(), "w159a4-secret-masking"); mkdirSync(ctlDir, { recursive: true })
+  // `.mts`: the OS temp dir has no package.json, and an ES module must stay one there (its stubs are data: URLs).
+  const ctlFile = join(ctlDir, "tenant-webhooks-unmasked.mts"); writeFileSync(ctlFile, unmaskedSrc)
+  let ctl: any = null
+  try { ctl = await import(pathToFileURL(ctlFile).href) } catch (e) { ctl = { __err: String(e) } }
+  seed(); as(U.OWNA)
+  r = ctl?.listWebhookSubscriptions ? await quiet(() => ctl.listWebhookSubscriptions()) : ctl
+  check("SM-5 POSITIVE CONTROL (driven): the same door with its masker removed puts the raw signing secret in the serialized response — the SM-5 check would be RED",
+    r?.ok === true && leaks(r).includes(RAW.WH), { leaks: leaks(r), err: ctl?.__err })
+
+  const gsa = await load("app/actions/settings/global-settings-actions.ts")
+  const gsHolds = (v: any) => v && v.app_name === "Alpha Realty" && gsSecrets.every((c) => v[c] === null && v.secrets_masked?.[c] === "••••")
+    && v.smtp_password_configured === true && v.ghl_api_key_configured === true
+  seed(); as(U.OWNA)
+  r = await quiet(() => gsa.fetchGlobalSettings())
+  negative("SM-7", `the tenant owner's settings read returns every secret column (${gsSecrets.length}) as null + THE masker's configured form, the rest intact`, gsHolds(r), { leaks: leaks(r) })
+  negative("SM-7", "…and the serialized settings carry no stored secret (the retired CRM key column rode the row spread out in clear)", leaks(r).length === 0, leaks(r))
+  seed(); as(U.PSTAFF)
+  r = await quiet(() => gsa.fetchGlobalSettings())
+  negative("SM-8", "platform staff acting as the owner (a read-only support grant) see the SAME masked settings — everything visible, no secret in clear", gsHolds(r) && leaks(r).length === 0, { leaks: leaks(r), r: r?.__threw })
+
+  const integ = await load("app/actions/settings/integrations.ts")
+  const credHolds = (rows: any) => {
+    if (!Array.isArray(rows) || rows.length !== 3) return false
+    const by = (p: string) => rows.find((x: any) => x.platform === p)
+    const ads = by("google_ads"), twl = by("twilio"), idx = by("idx_broker")
+    return ads?.config?.developer_token === "••••" && ads?.config?.login_customer_id === "1234567890" && ads?.access_token_configured === true
+      && twl?.config?.auth_token === "••••" && twl?.config?.from_number === "+15550100" && twl?.api_key_configured === true
+      && idx?.config?.api_key === "••••" && idx?.config?.partner_key === "••••" && idx?.config?.account_label === "Main IDX"
+  }
+  seed(); as(U.OWNA)
+  r = await quiet(() => integ.getPlatformCredentials())
+  negative("SM-9", "the tenant's own integrations read shows every config secret as THE masker's configured form — the platform's Google Ads developer token, the Twilio auth token, the IDX keys — and the rest intact",
+    credHolds(r), { leaks: leaks(r), r: Array.isArray(r) ? r.map((x: any) => ({ p: x.platform, config: Object.keys(x.config ?? {}) })) : r })
+  negative("SM-9", "…and the serialized credentials carry no stored secret and no sealed envelope", leaks(r).length === 0, leaks(r))
+  seed(); as(U.PSTAFF)
+  r = await quiet(() => integ.getPlatformCredentials())
+  negative("SM-10", "platform staff acting as the owner see the SAME masked credentials (staff see everything; secrets never in clear)", credHolds(r) && leaks(r).length === 0, { leaks: leaks(r), r: (r as any)?.__threw })
+
+  const ts = await load("app/actions/onboarding/tech-stack.ts")
+  seed(); as(U.OWNA)
+  r = await quiet(() => ts.getMaskedCredentials("idx_broker", BA))
+  negative("SM-11", "the onboarding credential panel shows a password field in THE masker's configured form and a secret-NAMED text field (the partner key) as `••••` + its last four — never its first four",
+    r?.error === null && r?.data?.api_key === "••••" && r?.data?.partner_key === "••••Pk5v" && r?.data?.account_label === "Main••••••••" && !JSON.stringify(r).includes(RAW.PARTNER.slice(0, 4)),
+    { data: r?.data && Object.fromEntries(Object.entries(r.data).map(([k, v]) => [k, String(v).replace(/[A-Za-z0-9]{5,}/g, "<run>")])) })
+  check("SM-11 (both trees): …and the panel's serialized response carries no stored secret", leaks(r).length === 0, leaks(r))
+  seed(); as(U.PSTAFF)
+  r = await quiet(() => ts.getMaskedCredentials("idx_broker", BA))
+  check("SM-11 (both trees): platform staff on the onboarding panel get no secret either (the panel answers the tenant's own admin seat only)", leaks(r).length === 0 && !r?.data, { error: r?.error, threw: r?.__threw })
+}
+
 async function main() {
   console.log(`WAVE 159 · LANE 159A4 — ROOT=${AT_BASE ? ROOT : "(this tree)"}`)
   await sectionDocuments()
@@ -1103,6 +1496,7 @@ async function main() {
   sectionSource()
   sectionReengagement()
   sectionFixedRows()
+  await sectionSecretMasking()
 
   console.log("\n" + "─".repeat(78))
   if (AT_BASE) console.log(`NEGATIVE CONTROL (base): ${admitted.length} negative case(s) ADMITTED at base — ${admitted.join(", ") || "none"}`)
@@ -1123,6 +1517,10 @@ const BLIND_SPOTS: string[] = [
   "OWNER-HELD: a human ISA's assignment is OWNER SQL m1350 (contacts.isa_user_id, NOT APPLIED). Driven here: the ISA refused IN WORDS while the column is absent (MX-5 OWNER-HELD); the post-m1350 admit/refuse pair is SIMULATED (the column added to the in-memory table only).",
   "OC-5's 'TC on the deal' is 159A0's resolver as written: a coordinator's CONTACTS are contacts.tc_user_id; a deal they coordinate (transactions.coordinator_id / transaction_assignments) gives its deals and listings, not every party to it — a deal party with no tc_user_id is refused (owner question in the report).",
   "OC-4 consumed on ONE door of this lane (the community-video send — act send_campaign). The compliance refusals still driven here (DE-7, ST-3, ST-5, CO-4) are acts OUTSIDE the four-act vocabulary (deactivation, lead desk, workspace administration); the send's version is re-read inside the audited write, but the publish library's own stamp is not compare-and-set — a change landing between that re-read and the publish is not caught (check-then-act window).",
-  "OC-7: the staff gate is driven on the image library (save and remove, platform and tenant rows, a revoked platform role). Its privileged window uses the real clock inside the product (beginPrivilegedStaffAct); the guard asserts no time. maskStaffSecret has no door in this lane: no provider secret is shown to staff here.",
+  "OC-7: the staff gate is driven on the image library (save and remove, platform and tenant rows, a revoked platform role). Its privileged window uses the real clock inside the product (beginPrivilegedStaffAct); the guard asserts no time. maskStaffSecret is now WIRED (§SM): the webhook list/create/rotate, the tenant settings read, the integrations read and the onboarding credential panel.",
+  "§SM census reads source, not data: a secret column is found by NAME (schema snapshot) plus SECRET_STORE_COLUMNS, and a config secret by CONFIG_SECRET_KEYS or a secret-shaped key NAME — a secret stored under an innocent name (e.g. `config.value`) is unseen. Link capabilities (unsubscribe/invite/share/feedback/session tokens) and vendor compliance document sets are classified, not masked (owner question in the report).",
+  "§SM parse limits: a `.select(` built from a variable or a template is unseen; `row[\"col\"]` bracket access, a shorthand object (`{ secret }`), a Promise.all positional binding and a destructured column are not followed; a decrypted value is followed ONE call deep (the sink set); parens inside a template or regex literal can mislead the enclosing-call walk; a lib reader is followed one import from a door and only for a wildcard read.",
+  "§SM browser-direct reads (a client component querying a secret-bearing table under row security) cannot carry a server masker — listed as HELD; the database still grants column SELECT on the secret columns to `authenticated` (live read), which only an owner SQL packet can revoke.",
+  "§SM a provider's error text echoed back (e.g. an integration test's result detail) is not scanned; no staff 'reveal' door exists today, so none is driven — the rule only asserts none appears without a privileged act.",
 ]
 main()
