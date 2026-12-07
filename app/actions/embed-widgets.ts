@@ -138,18 +138,30 @@ export async function listMyEmbeds(): Promise<{ widgets: EmbedWidget[]; canCreat
  * a convenience, not a boundary: these actions accept an id straight from the
  * client, and an unvalidated one would put an unapproved (or another tenant's)
  * face on a public website.
+ *
+ * WHOSE FACE (wave 159, 159F4 — R2C-08): a twin is a person's face and cloned voice, so it may front only an embed of THAT
+ * person — `frontsFor` is the agent the embed speaks for (a personal embed's owner; for a brokerage-wide embed, the signed-in
+ * caller's own agent). Agent A could pin agent B's approved twin on A's embed, and an admin could pin any agent's twin on a
+ * brokerage-wide one, without B ever agreeing. No record of a person granting their twin to someone else's embed exists in this
+ * platform (agent_did_consents is the person's consent to the provider, not a grant to another embed), so another person's
+ * twin is refused — OWNER-HELD: whether such a grant should exist, and who records it.
  */
 async function assertTwinAssignable(
   supabase: ReturnType<typeof createServiceClient>,
   twinId: string,
   brokerageId: string,
+  frontsFor: string | null,
 ): Promise<string | null> {
-  const { data: twin } = await supabase
+  const { data: twin, error } = await supabase
     .from("agent_avatar_assets")
-    .select("id, brokerage_id, status, approval_status")
+    .select("id, brokerage_id, agent_id, status, approval_status")
     .eq("id", twinId)
     .maybeSingle()
+  if (error) return "The twin could not be checked just now — nothing was saved. Please try again."
   if (!twin || twin.brokerage_id !== brokerageId) return "Twin not found"
+  if (!frontsFor || twin.agent_id !== frontsFor) {
+    return "Only the person whose twin it is can put it on an embed — pick a twin of the person this embed speaks for. Nothing was saved."
+  }
   if (twin.status !== "ready") return "That twin is still processing — pick one that's ready"
   if (twin.approval_status !== "approved") return "That twin is awaiting approval"
   return null
@@ -188,7 +200,8 @@ export async function createEmbed(params: {
     return { ok: false, error: "Pick the twin that will greet visitors — a brokerage-wide embed has no owner agent to inherit from" }
   }
   if (params.defaultTwinId) {
-    const bad = await assertTwinAssignable(supabase, params.defaultTwinId, ctx.brokerageId)
+    // A personal embed speaks for its owner (the caller); a brokerage-wide one fronts only the caller's own twin (R2C-08).
+    const bad = await assertTwinAssignable(supabase, params.defaultTwinId, ctx.brokerageId, ctx.agentId ?? null)
     if (bad) return { ok: false, error: bad }
   }
 
@@ -248,7 +261,8 @@ export async function updateEmbed(params: {
       return { ok: false, error: "A brokerage-wide embed needs a twin — it has no owner agent to inherit one from" }
     }
     if (params.defaultTwinId) {
-      const bad = await assertTwinAssignable(supabase, params.defaultTwinId, ctx.brokerageId)
+      // R2C-08: the twin must be the embed's own person — a personal embed's owner, or (brokerage-wide) the caller's own.
+      const bad = await assertTwinAssignable(supabase, params.defaultTwinId, ctx.brokerageId, existing.agent_id ?? ctx.agentId ?? null)
       if (bad) return { ok: false, error: bad }
     }
   }
@@ -269,8 +283,10 @@ export async function updateEmbed(params: {
   if (params.style !== undefined) update.style = params.style
   if (params.isActive !== undefined) update.is_active = params.isActive
 
-  const { error } = await supabase.from("embed_widgets").update(update).eq("id", params.id).eq("brokerage_id", ctx.brokerageId)
+  const { data: updated, error } = await supabase.from("embed_widgets").update(update).eq("id", params.id).eq("brokerage_id", ctx.brokerageId).select("id")
   if (error) return { ok: false, error: error.message }
+  // Counted (CLAUDE.md §3): an update that matched nothing saved nothing, and is never reported as saved.
+  if (!Array.isArray(updated) || updated.length !== 1) return { ok: false, error: "That embed was not found, so nothing was saved." }
 
   revalidatePath("/dashboard/settings/embeds")
   return { ok: true }
@@ -319,9 +335,12 @@ export async function listTwinsForEmbed(scope: "personal" | "brokerage"):
     .eq("approval_status", "approved")
     .order("is_default", { ascending: false })
 
-  if (scope === "personal" && ctx.agentId) {
-    query.eq("agent_id", ctx.agentId)
-  }
+  // R2C-08 (wave 159, 159F4): the picker offers only the caller's OWN twins, in both scopes — the same rule assertTwinAssignable
+  // enforces on save (a person's face fronts only their own embed). A seat with no agent row has no twin to offer. `scope` is kept
+  // for the callers; it no longer widens the list.
+  void scope
+  if (!ctx.agentId) return { twins: [] }
+  query.eq("agent_id", ctx.agentId)
 
   // supabase-js RESOLVES a failed query, so a bare `const { data }` reported a
   // rejected select as "this brokerage has no approved twins".

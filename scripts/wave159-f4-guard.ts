@@ -83,6 +83,10 @@ const OVERRIDE: Record<string, string> = {
   "lib/external/rentcast-ai-tools.ts": "export async function rentCastMcpTools(){ return {} }",
   "lib/ai-isa/customer-context-tools.ts": "export async function buildCustomerFreeTools(){ return {} }",
   "lib/managers/autonomy-gate.ts": "export async function resolveAgentAuthorityLevel(){ return 'L1' }",
+  // §R2C-08: the signed-in seat (null → not signed in) and a tenant-wide oversight scope for the owner seat.
+  "lib/platform/acting-context.ts": `export async function resolveWriteContextForTenant(){ const w = ${S}.seat; return w ? { ok: true, impersonatorUserId: null, ...w } : { ok: false } }
+    export async function resolveActingContext(){ const w = ${S}.seat; return w ? { ok: true, isImpersonating: false, impersonatorUserId: null, readOnly: false, ...w } : { ok: false } }`,
+  "lib/auth/agent-work-oversight.ts": `export async function resolveAgentWorkListScope(_s, c){ return c.userType === 'broker_owner' ? { ok: true, scope: { kind: 'tenant', canWrite: true } } : { ok: true, scope: { kind: 'own', canWrite: true, agentIds: [] } } }`,
 }
 const BY_SPEC: Record<string, string> = {
   "server-only": "export {}",
@@ -551,6 +555,67 @@ async function main() {
     check("K9 NEGATIVE a marker the visitor types into the Simli leg is removed: the brain receives only the server's marker (off the session row)",
       relayed.startsWith(`[[CTX:embedSessionId=${E_ANON}]]`) && (relayed.match(/\[\[CTX:/g) ?? []).length === 1 && !relayed.includes(C_VICTIM), relayed)
   }
+
+  // ════ §R2C-08 ══════════════════════════════════════════════════════════════════════════════════════════════════════════
+  section("§R2C-08 app/actions/embed-widgets.ts — a person's face and cloned voice front only that person's embed")
+  const ew = await load("app/actions/embed-widgets.ts")
+  check("[load] embed-widgets exports createEmbed, updateEmbed and listTwinsForEmbed", typeof ew.createEmbed === "function" && typeof ew.updateEmbed === "function" && typeof ew.listTwinsForEmbed === "function")
+  const OWNER_USER = "aaaaaaaa-0000-4000-8000-00000000000f"
+  const TWIN_A = "dddddddd-0000-4000-8000-0000000000a1", TWIN_B2 = "dddddddd-0000-4000-8000-0000000000b1", TWIN_X = "dddddddd-0000-4000-8000-0000000000c1"
+  const EMB_A = "bbbbbbbb-0000-4000-8000-0000000000a1", EMB_ORG = "bbbbbbbb-0000-4000-8000-0000000000f1"
+  const faceWorld = (): MemClient => memSupabase({
+    agents: [{ id: AGENT, user_id: AGENT_USER, brokerage_id: T1 }, { id: AGENT_A2, user_id: AGENT_A2_USER, brokerage_id: T1 }, { id: AGENT_B, user_id: AGENT_B_USER, brokerage_id: T2 }],
+    agent_avatar_assets: [
+      { id: TWIN_A, agent_id: AGENT, brokerage_id: T1, status: "ready", approval_status: "approved", label: "A", is_default: true },
+      { id: TWIN_B2, agent_id: AGENT_A2, brokerage_id: T1, status: "ready", approval_status: "approved", label: "B", is_default: true },
+      { id: TWIN_X, agent_id: AGENT_B, brokerage_id: T2, status: "ready", approval_status: "approved", label: "X", is_default: true },
+    ],
+    embed_widgets: [
+      { id: EMB_A, brokerage_id: T1, agent_id: AGENT, team_id: null, label: "A site", default_twin_id: TWIN_A, is_active: true },
+      { id: EMB_ORG, brokerage_id: T1, agent_id: null, team_id: null, label: "Brokerage", default_twin_id: TWIN_A, is_active: true },
+    ],
+    teams: [], agent_action_ledger: [],
+  }, { uuidIds: true, stampCreatedAt: true })
+  const seatAgentA = { userId: AGENT_USER, actorUserId: AGENT_USER, agentId: AGENT, brokerageId: T1, userType: "agent" }
+  const seatOwner = { userId: OWNER_USER, actorUserId: OWNER_USER, agentId: null, brokerageId: T1, userType: "broker_owner" }
+  const twinOf = (id: string) => (G.__F4.mem.tables.embed_widgets as Row[]).find((w) => w.id === id)?.default_twin_id
+  const resetFace = (seat: Row | null) => { G.__F4.seat = seat; G.__F4.mem = faceWorld() }
+  if (typeof ew.updateEmbed === "function") {
+    // F1 positive control — agent A pins their own twin on their own embed.
+    resetFace(seatAgentA)
+    const f1 = await quiet(() => ew.updateEmbed({ id: EMB_A, defaultTwinId: TWIN_A, label: "A site 2" }))
+    check("F1 POSITIVE agent A pins their own approved twin on their own embed (saved)", f1?.ok === true && twinOf(EMB_A) === TWIN_A, f1)
+    // F2 — THE EXPLOIT: agent A puts agent B's approved face and cloned voice on A's embed.
+    resetFace(seatAgentA)
+    const f2 = await quiet(() => ew.updateEmbed({ id: EMB_A, defaultTwinId: TWIN_B2 }))
+    check("F2 NEGATIVE (the R2C-08 exploit) agent A cannot pin agent B's twin on A's embed: refused, the embed still fronts A",
+      f2?.ok === false && twinOf(EMB_A) === TWIN_A && /person whose twin it is/.test(String(f2?.error)), f2)
+    resetFace(seatAgentA)
+    const f3 = await quiet(() => ew.createEmbed({ label: "new", scope: "personal", defaultTwinId: TWIN_B2 }))
+    check("F3 NEGATIVE creating an embed fronted by another agent's twin is refused, nothing inserted",
+      f3?.ok === false && (G.__F4.mem.tables.embed_widgets as Row[]).length === 2, f3)
+    // F4 — an owner seat with no twin of its own cannot pin an agent's face on a brokerage-wide embed.
+    resetFace(seatOwner)
+    const f4 = await quiet(() => ew.updateEmbed({ id: EMB_ORG, defaultTwinId: TWIN_B2 }))
+    check("F4 NEGATIVE a broker owner cannot pin agent B's twin on a brokerage-wide embed without B (refused, unchanged)",
+      f4?.ok === false && twinOf(EMB_ORG) === TWIN_A, f4)
+    resetFace(seatOwner)
+    const f5 = await quiet(() => ew.createEmbed({ label: "org", scope: "brokerage", defaultTwinId: TWIN_B2 }))
+    check("F5 NEGATIVE creating a brokerage-wide embed fronted by an agent's twin is refused, nothing inserted",
+      f5?.ok === false && (G.__F4.mem.tables.embed_widgets as Row[]).length === 2, f5)
+    // F6 — another tenant's twin (unchanged rule, kept).
+    resetFace(seatAgentA)
+    const f6 = await quiet(() => ew.updateEmbed({ id: EMB_A, defaultTwinId: TWIN_X }))
+    check("F6 NEGATIVE another tenant's twin is refused", f6?.ok === false && twinOf(EMB_A) === TWIN_A, f6)
+    // F7 — the picker offers only the caller's own twins, in both scopes.
+    resetFace(seatAgentA)
+    const p = await quiet(() => ew.listTwinsForEmbed("brokerage"))
+    check("F7 the twin picker offers only the caller's own twins, even for a brokerage-wide embed", Array.isArray(p?.twins) && p.twins.length === 1 && p.twins[0].id === TWIN_A, p)
+    resetFace(seatOwner)
+    const p2 = await quiet(() => ew.listTwinsForEmbed("personal"))
+    check("F7 a seat with no agent row is offered no one's twin", Array.isArray(p2?.twins) && p2.twins.length === 0, p2)
+  }
+  G.__F4.seat = null
 
   console.log(`\n${passed} passed, ${failed} failed`)
   if (fails.length) console.log(`failed: ${fails.join(" | ")}`)
