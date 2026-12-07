@@ -68,6 +68,13 @@ export async function POST(req: NextRequest) {
   // Wave 158 (158G): WHO is listening. The signed-in branch is the voice's own owner hearing their own assistant;
   // the Simli branch is a contact or visitor — no speaker, so the gate judges the clone by its consent alone.
   let speakerUserId: string | null = null
+  // Wave 159 (159M): THE TENANT OF THE SIMLI LEG'S SPEECH — read off the session row, never the body. It was never passed
+  // to the voice door, so (a) the cloned-voice gate judged every agent's clone against NO tenant and refused it
+  // ("voice_not_yours" — lib/did/speech-route.ts decideCloneEligibility requires the tenant), which is why the backup live
+  // face never spoke in the agent's voice: every turn came back 502; and (b) the characters were booked as platform spend
+  // with no tenant ceiling and no tenant receipt. The signed-in branch keeps its pre-existing shape (null: the agent's own
+  // assistant, gated by speaker).
+  let ttsBrokerageId: string | null = null
   if (liveSessionId) {
     // ── Simli fail-over leg: session-scoped, no Supabase session required ──
     const svc = createServiceClient()
@@ -76,6 +83,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: openSession.error }, { status: openSession.status })
     }
     const { agentId, brokerageId } = openSession.session
+    ttsBrokerageId = brokerageId
     if (!agentId) {
       return NextResponse.json({ error: "session has no agent assigned" }, { status: 409 })
     }
@@ -122,6 +130,7 @@ export async function POST(req: NextRequest) {
     voiceId: resolved.voiceId,
     // wave 158 (158G): the cloned-voice gate's use + speaker. The Simli leg is the live avatar agent speaking.
     voiceUse: liveSessionId ? "live_avatar_agent" : "standalone_tts", speakerUserId,
+    brokerageId: ttsBrokerageId,
     modelId: elevenLabsModelForLane("phone_realtime"),
     voiceSettings: ELEVENLABS_REALISM_VOICE_SETTINGS,
     outputFormat,

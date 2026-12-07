@@ -18,6 +18,20 @@ import { TENANT_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
  */
 const COMPLIANCE_OVERRIDE_USER_TYPES: ReadonlySet<string> = new Set([...TENANT_ADMIN_USER_TYPES].filter((t) => t !== "team_lead"))
 
+/**
+ * WAVE 159 (lane A2): every door below took the tenant from the session and then let ANY seat of the tenant — an agent on
+ * another agent's deal, a broker of another office, a vendor seat — read, seed, pass or waive that deal's compliance checks on the
+ * service client. A deal's compliance checklist is a deal action: the ONE deal desk (lib/transactions/role-guard.ts
+ * decideDealDesk — office-aware) is asked with the session seat BEFORE any service-client read or write, and its refusal is
+ * relayed in English. Not exported (a "use server" export is a public endpoint).
+ */
+async function complianceDesk(ctx: { userId?: string | null; brokerageId?: string | null; userType?: string | null }, transactionId: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!ctx.userId || !ctx.brokerageId) return { ok: false, error: "Not authenticated" }
+  const { decideDealDesk } = await import("@/lib/transactions/role-guard")
+  const desk = await decideDealDesk({ userId: ctx.userId, role: String(ctx.userType ?? ""), brokerageId: ctx.brokerageId, transactionId })
+  return desk.allowed ? { ok: true } : { ok: false, error: desk.reason }
+}
+
 // ─── COMPLIANCE CHECK DEFINITIONS ────────────────────────────────────────────
 // These checks are seeded when a transaction advances to INSPECTION stage
 
@@ -53,6 +67,8 @@ export async function seedTransactionComplianceChecks(
   const ctx = await getAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) return { success: false, inserted: 0, error: "Not authenticated" }
   const brokerageId = ctx.brokerageId
+  const desk = await complianceDesk(ctx, transactionId)
+  if (!desk.ok) return { success: false, inserted: 0, error: desk.error }
 
   const supabase = createServiceClient()
 
@@ -140,6 +156,8 @@ export async function updateComplianceCheck(params: {
   }
   const brokerageId = ctx.brokerageId
   const user = { id: ctx.userId }
+  const desk = await complianceDesk(ctx, params.transactionId)
+  if (!desk.ok) return { success: false, error: desk.error }
 
   const supabase = createServiceClient()
 
@@ -286,6 +304,8 @@ export async function canProceedToClosingPrep(
   const ctx = await getAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) return { allowed: false, blockers: ["Not authenticated"] }
   const brokerageId = ctx.brokerageId
+  const desk = await complianceDesk(ctx, transactionId)
+  if (!desk.ok) return { allowed: false, blockers: [desk.error] }
 
   const supabase = createServiceClient()
 
@@ -360,6 +380,8 @@ export async function getTransactionComplianceChecks(
   const ctx = await getAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) return { success: false, checks: [], error: "Not authenticated" }
   const brokerageId = ctx.brokerageId
+  const desk = await complianceDesk(ctx, transactionId)
+  if (!desk.ok) return { success: false, checks: [], error: desk.error }
 
   const supabase = createServiceClient()
 
@@ -427,6 +449,18 @@ export async function getAllTransactionComplianceLogs(filters?: {
 
   const supabase = createServiceClient()
 
+  // WAVE 159 (lane A2): this read every compliance check of the tenant for ANY seat of the tenant. It now follows the deal
+  // desk's rule for the whole list at once: the one list scope (lib/auth/agent-work-oversight.ts) over each check's deal agent;
+  // a coordinator works every deal of the tenant, as on the desk; a seat that oversees no agent's records sees none.
+  const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+  const listScope = await resolveAgentWorkListScope(supabase, { userId: user.id, brokerageId: profile.brokerage_id as string, userType: profile.user_type as string | null })
+  if (!listScope.ok) return { success: false, logs: [], error: listScope.error }
+  const scope = listScope.scope
+  const isCoordinator = String(profile.user_type ?? "") === "tc"
+  if (!isCoordinator && (scope.kind === "none" || scope.kind === "lead_desk")) {
+    return { success: false, logs: [], error: "Your seat does not oversee any deal's compliance checks." }
+  }
+
   let query = supabase
     .from("transaction_compliance_log")
     .select(`
@@ -456,7 +490,11 @@ export async function getAllTransactionComplianceLogs(filters?: {
     return { success: false, logs: [], error: error.message }
   }
 
-  return { success: true, logs: data ?? [] }
+  const logs = (data ?? []) as Array<{ transaction?: { agent_id?: string | null } | null }>
+  const visible = isCoordinator || scope.kind === "tenant"
+    ? logs
+    : logs.filter((r) => !!r.transaction?.agent_id && agentWorkInListScope(scope, { brokerageId: profile.brokerage_id as string, agentId: r.transaction.agent_id }))
+  return { success: true, logs: visible as any[] }
 }
 
 // ─── BATCH UPDATE COMPLIANCE CHECK ──────────────────────────────────────────────
@@ -484,6 +522,8 @@ export async function batchPassComplianceChecks(params: {
     return { success: false, updated: 0, error: "Not authenticated" }
   }
   const brokerageId = ctx.brokerageId
+  const desk = await complianceDesk(ctx, params.transactionId)
+  if (!desk.ok) return { success: false, updated: 0, error: desk.error }
 
   const supabase = createServiceClient()
 

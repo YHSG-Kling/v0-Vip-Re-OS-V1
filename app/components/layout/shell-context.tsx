@@ -44,6 +44,9 @@ interface ShellContextValue {
   mobileSidebarOpen: boolean
   setMobileSidebarOpen: (open: boolean) => void
   toggleMobileSidebar: () => void
+
+  /** Opens the ⌘K command palette — the header's search button and the `F` shortcut share this one path (wave 159, 159K1). */
+  openCommandPalette: () => void
 }
 
 const ShellContext = createContext<ShellContextValue | null>(null)
@@ -58,6 +61,11 @@ export function ShellProvider({ children }: { children: React.ReactNode }) {
   const toggleInbox = useCallback(() => setInboxOpen((prev) => !prev), [])
   const toggleAiAssistant = useCallback(() => setAiAssistantOpen((prev) => !prev), [])
   const toggleMobileSidebar = useCallback(() => setMobileSidebarOpen((prev) => !prev), [])
+  // The palette listens for ⌘K on DOCUMENT (app/components/command-palette.tsx) — 149Z: an event dispatched on window never
+  // reaches a document listener. One dispatcher, so the header button and the `F` shortcut cannot drift apart.
+  const openCommandPalette = useCallback(() => {
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true }))
+  }, [])
 
   const router = useRouter()
 
@@ -93,13 +101,8 @@ export function ShellProvider({ children }: { children: React.ReactNode }) {
           break
         case "f":
           e.preventDefault()
-          // Trigger Cmd+K palette via synthetic keydown so the existing
-          // CommandPalette listener picks it up. 149Z: dispatched on DOCUMENT —
-          // the palette listens on document, and an event dispatched on window
-          // never reaches a document listener (the shortcut did nothing).
-          document.dispatchEvent(
-            new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true })
-          )
+          // Trigger the Cmd+K palette through the one shared dispatcher above (on DOCUMENT, per 149Z).
+          openCommandPalette()
           break
         case "g":
           e.preventDefault()
@@ -113,7 +116,7 @@ export function ShellProvider({ children }: { children: React.ReactNode }) {
     }
     window.addEventListener("keydown", handler)
     return () => window.removeEventListener("keydown", handler)
-  }, [toggleInbox, router])
+  }, [toggleInbox, openCommandPalette, router])
 
   return (
     <ShellContext.Provider
@@ -131,6 +134,7 @@ export function ShellProvider({ children }: { children: React.ReactNode }) {
         mobileSidebarOpen,
         setMobileSidebarOpen,
         toggleMobileSidebar,
+        openCommandPalette,
       }}
     >
       {children}

@@ -146,6 +146,15 @@ export async function submitOfferToCompliance(
   if (sessionTenant && offer.brokerage_id !== sessionTenant) {
     return { success: false, error: "Forbidden — that offer is not in your brokerage" }
   }
+  // WAVE 159 (lane A2): a member of the offer's brokerage is not reach over THIS offer — any seat of the tenant (another agent,
+  // a vendor seat) could submit it and open a transaction. A signed-in caller must be the offer's own agent, inside the ONE
+  // oversight rule over that agent (lib/auth/agent-work-oversight.ts — office-aware for a broker, team-bound for a team lead),
+  // or a transaction coordinator (who works every deal of the tenant, as on the deal desk). Asked before any further read or write.
+  if (caller.ok && String(caller.userType ?? "") !== "tc") {
+    const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+    const reach = await assertOverseesAgentWork(supabase, { userId: caller.userId, brokerageId: caller.brokerageId, userType: caller.userType }, { agentId: (offer.agent_id as string | null) ?? null }, "offer")
+    if (!reach.ok) return { success: false, error: reach.error }
+  }
 
   if (offer.transaction_id) {
     return { success: false, error: "Offer already converted to a transaction" }

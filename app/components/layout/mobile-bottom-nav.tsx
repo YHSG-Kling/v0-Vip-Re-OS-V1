@@ -16,7 +16,7 @@ export function MobileBottomNav({ items }: MobileBottomNavProps) {
   const getIcon = (iconName?: string) => {
     if (!iconName) return null
     const IconComponent = (Icons as any)[iconName]
-    return IconComponent ? <IconComponent className="w-5 h-5" /> : null
+    return IconComponent ? <IconComponent className="w-5 h-5" aria-hidden="true" /> : null
   }
 
   // Lane 90D (test:rendered-empty-states): no items rendered an 80px white bar
@@ -26,7 +26,7 @@ export function MobileBottomNav({ items }: MobileBottomNavProps) {
   return (
     // pb-[env(safe-area-inset-bottom)] — keep tap targets above the iOS home
     // indicator when installed as a PWA (root viewport uses viewport-fit=cover).
-    <nav aria-label="Mobile" className="flex items-center justify-around min-h-20 bg-white pb-[env(safe-area-inset-bottom)]">
+    <nav aria-label="Mobile" className="flex items-center justify-around gap-1 min-h-20 bg-card px-2 pb-[env(safe-area-inset-bottom)]">
       {items.map((item) => {
         if (!item.href) return null
         const isActive = pathname === item.href
@@ -36,8 +36,8 @@ export function MobileBottomNav({ items }: MobileBottomNavProps) {
             href={item.href}
             aria-current={isActive ? 'page' : undefined}
             className={cn(
-              'flex flex-col items-center justify-center gap-1 py-2 px-3 rounded-lg transition-colors flex-1',
-              isActive ? 'text-blue-700 bg-blue-50' : 'text-gray-600'
+              'flex min-h-touch flex-1 flex-col items-center justify-center gap-1 rounded-xl px-2 py-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+              isActive ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:text-foreground'
             )}
           >
             {getIcon(item.icon)}

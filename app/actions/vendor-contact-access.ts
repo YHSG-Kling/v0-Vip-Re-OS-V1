@@ -57,6 +57,8 @@ import { resolveActorNames } from "@/lib/kernel/actor-attribution"
 import { revalidatePath } from "next/cache"
 import { readRoleGrants, selectVendorId } from "@/lib/auth/role-grants"
 import { TENANT_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
+import { assertOverseesAgentWork, resolveAgentWorkListScope } from "@/lib/auth/agent-work-oversight"
+import { loadDealWorkAccess } from "@/lib/auth/deal-work-ownership"
 import {
   PAID_CONTACT_ACCESS_LEVEL,
   VENDOR_ACCESS_LEVELS,
@@ -88,11 +90,13 @@ async function requireBrokerageMember(allowed: Set<string>): Promise<
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return { ok: false, error: "Unauthenticated" }
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("users")
     .select("user_type, brokerage_id")
     .eq("id", user.id)
     .maybeSingle()
+  // A refused seat read must not read as "no brokerage" (CLAUDE.md §3) — say it.
+  if (error) return { ok: false, error: "Your seat could not be read right now." }
   if (!data?.brokerage_id) return { ok: false, error: "Brokerage not configured" }
   if (!allowed.has(data.user_type ?? "")) return { ok: false, error: "Forbidden" }
   return { ok: true, userId: user.id, brokerageId: data.brokerage_id, userType: data.user_type }
@@ -150,7 +154,7 @@ export async function assignVendorToContactAction(
   // "vendor not found" and mask a real failure.
   const [vendorRes, contactRes] = await Promise.all([
     svc.from("vendors").select("id, brokerage_id, access_level").eq("id", input.vendorId).maybeSingle(),
-    svc.from("contacts").select("id, brokerage_id").eq("id", input.contactId).maybeSingle(),
+    svc.from("contacts").select("id, brokerage_id, agent_id").eq("id", input.contactId).maybeSingle(),
   ])
   if (vendorRes.error)  return { ok: false, error: vendorRes.error.message }
   if (contactRes.error) return { ok: false, error: contactRes.error.message }
@@ -162,16 +166,37 @@ export async function assignVendorToContactAction(
   if (contact.brokerage_id !== auth.brokerageId) return { ok: false, error: "Contact belongs to another brokerage" }
 
   // Transaction is optional but must match brokerage if provided
+  let txRow: { id: string; brokerage_id: string | null; contact_id?: string | null; buyer_contact_id?: string | null; seller_contact_id?: string | null } | null = null
   if (input.transactionId) {
     const { data: tx, error: txErr } = await svc
       .from("transactions")
-      .select("id, brokerage_id")
+      .select("id, brokerage_id, contact_id, buyer_contact_id, seller_contact_id")
       .eq("id", input.transactionId)
       .maybeSingle()
     if (txErr) return { ok: false, error: txErr.message }
     if (!tx) return { ok: false, error: "Transaction not found" }
     if (tx.brokerage_id !== auth.brokerageId) {
       return { ok: false, error: "Transaction belongs to another brokerage" }
+    }
+    txRow = tx as typeof txRow
+  }
+
+  // WAVE 159 (lane 159A3, audit row assignVendorToContactAction:118): the role list said WHO may grant and never WHOSE
+  // contact — an agent or a TC opened ANY tenant client's PII (up to `financial`) to an outside vendor, and a team lead or an
+  // office broker any team's or office's. Now the grantor's REACH over the contact's agent (lib/auth/agent-work-oversight.ts
+  // assertOverseesAgentWork — own book, led team, overseen office, tenant-wide), before any write. A TC owns no book: a TC is
+  // admitted only on a deal they are EXPLICITLY assigned to (lib/auth/deal-work-ownership.ts loadDealWorkAccess assignedTc)
+  // and only for a contact that deal names. A refused read refuses (fail closed).
+  {
+    const viewer = { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType }
+    const reach = await assertOverseesAgentWork(svc as never, viewer, { agentId: (contact as { agent_id?: string | null }).agent_id ?? null }, "contact")
+    if (!reach.ok) {
+      if (reach.unreadable || auth.userType !== "tc" || !txRow) return { ok: false, error: reach.error }
+      const onDeal = [txRow.contact_id, txRow.buyer_contact_id, txRow.seller_contact_id].includes(input.contactId)
+      if (!onDeal) return { ok: false, error: "That contact is not on the deal you named — only the contact's agent or their broker can grant access." }
+      const deal = await loadDealWorkAccess(svc as never, { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType, transactionId: txRow.id })
+      if (!deal.ok) return { ok: false, error: "Your assignment on this deal could not be read, so nothing was granted." }
+      if (!deal.assignedTc) return { ok: false, error: "You are not the coordinator assigned to this deal — only its agent, their broker or its assigned coordinator can grant access." }
     }
   }
 
@@ -283,6 +308,31 @@ export async function revokeVendorContactAccessAction(params: {
   if (!auth.ok) return auth
 
   const svc = createServiceClient()
+  // WAVE 159 (lane 159A3, audit row revokeVendorContactAccessAction:278): the roster title alone let a team lead or an office
+  // broker cut another team's or office's vendor off a client mid-deal. The grant is read inside the session tenant and the
+  // revoker's REACH over its contact's agent is asked (assertOverseesAgentWork). The compliance officer keeps the power to cut
+  // access — closing a door to a client's PII is the protective act their tenant-wide oversight exists for. A refused read
+  // refuses; an unmatched grant falls through to the counted zero-row refusal below.
+  {
+    const { data: grant, error: grantErr } = await svc
+      .from("vendor_contact_assignments")
+      .select("id, contact_id")
+      .eq("id", params.assignmentId)
+      .eq("brokerage_id", auth.brokerageId)
+      .maybeSingle()
+    if (grantErr) return { ok: false, error: "The assignment could not be read, so access was NOT revoked." }
+    if (grant) {
+      const { data: c, error: cErr } = await svc
+        .from("contacts")
+        .select("agent_id")
+        .eq("id", (grant as { contact_id: string }).contact_id)
+        .eq("brokerage_id", auth.brokerageId)
+        .maybeSingle()
+      if (cErr) return { ok: false, error: "The assignment's contact could not be read, so access was NOT revoked." }
+      const reach = await assertOverseesAgentWork(svc as never, { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType }, { agentId: (c as { agent_id?: string | null } | null)?.agent_id ?? null }, "contact")
+      if (!reach.ok) return { ok: false, error: reach.error }
+    }
+  }
   // A REVOKE THAT MATCHED NO ROW MUST NEVER REPORT SUCCESS. postgrest resolves an
   // UPDATE that matches zero rows as a plain success, so without count:"exact"
   // this returned { ok: true } — and the operator walked away believing a vendor's
@@ -605,28 +655,45 @@ export async function listVendorAssignmentsForBrokerageAction(
     }
   | { ok: false; error: string }
 > {
-  const auth = await requireBrokerageMember(new Set([
-    "broker","broker_admin","admin","superadmin","team_lead","agent","tc","isa",
-  ]))
+  // WAVE 159 (lane 159A3, audit row listVendorAssignmentsForBrokerageAction:577): an inline seat list (agent, TC, ISA, team
+  // lead…; broker_owner and the compliance officer left out) read EVERY grant in the tenant — which vendor sees which client.
+  // The seats are now the roster plus the agent / TC / ISA desks, and the rows are the caller's REACH
+  // (resolveAgentWorkListScope over the grant's contact's agent): own book, led teams, overseen offices, or the tenant. The ISA
+  // desk (leads only) and any seat that oversees no book get no rows. An unreadable scope refuses.
+  const auth = await requireBrokerageMember(new Set([...TENANT_ADMIN_USER_TYPES, "agent", "tc", "isa"]))
   if (!auth.ok) return auth
 
   const svc = createServiceClient()
+  const listScope = await resolveAgentWorkListScope(svc as never, { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType })
+  if (!listScope.ok) return { ok: false, error: listScope.error }
+  const scope = listScope.scope
+  if (scope.kind === "none" || scope.kind === "lead_desk") return { ok: true, rows: [] }
+  const narrowed = scope.kind !== "tenant"
   let q = svc
     .from("vendor_contact_assignments")
     .select(`
       id, vendor_id, contact_id, transaction_id, scope, status,
       granted_at, revoked_at, assigned_by, revoked_by, revoke_reason, notes,
       vendor:vendors!inner ( name ),
-      contact:contacts!inner ( first_name, last_name )
+      contact:contacts!inner ( first_name, last_name, agent_id )
     `)
     .eq("brokerage_id", auth.brokerageId)
     .order("granted_at", { ascending: false })
-    .limit(100)
+    // A narrower scope filters the page after the read (the owner column sits on the embedded contact), so it reads a wider
+    // window and keeps the newest 100 in reach.
+    .limit(narrowed ? 1000 : 100)
 
   if (vendorId) q = q.eq("vendor_id", vendorId)
 
-  const { data, error } = await q
+  const { data: rawData, error } = await q
   if (error) return { ok: false, error: error.message }
+  const inScope = new Set(scope.agentIds)
+  const data = narrowed
+    ? (rawData ?? []).filter((r: any) => {
+        const c = Array.isArray(r.contact) ? r.contact[0] : r.contact
+        return !!c?.agent_id && inScope.has(c.agent_id as string)
+      }).slice(0, 100)
+    : rawData
 
   // NAME THE TWO ACTORS. assigned_by / revoked_by are users.id — written from
   // the authenticated staffer, never an agents.id (the classes are disjoint,

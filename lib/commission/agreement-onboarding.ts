@@ -26,7 +26,7 @@
 
 import { isBrokerageFinanceAdmin } from "@/lib/auth/resolve-user-role"
 import { CAP_CONTRIBUTION_TYPES } from "./cap-resolver"
-import { TERMS_AGREEMENT_TYPES, calendarDay, isExecutedAgreement, type AgentAgreementRow, type AgreementActor } from "@/lib/agreements/agent-agreements"
+import { TERMS_AGREEMENT_TYPES, calendarDay, isExecutedAgreement, assertAgreementAgentReach, type AgentAgreementRow, type AgreementActor } from "@/lib/agreements/agent-agreements"
 
 // ─── The terms an agent agreement can state (agent_commission_profiles columns — ONE vocabulary, CLAUDE.md §6) ───────────
 
@@ -261,6 +261,9 @@ export async function verifyAgreementTerms(
   const eff = calendarDay(a.effective_date)
   if (!eff) return { ok: false, error: "no_effective_date: record the effective date the executed agreement states first" }
   if (!a.agent_id) return { ok: false, error: "agreement_without_agent" }
+  // WAVE 159 (lane 159A1, Q33): the agreement's agent inside the seat's reach (an office broker verifies their offices' terms).
+  const reach = await assertAgreementAgentReach(db, actor, a.agent_id, "agreement")
+  if (!reach.ok) return reach
 
   const { data: existing, error: pErr } = await db.from("agent_commission_profiles").select("*").eq("agent_id", a.agent_id).eq("brokerage_id", actor.brokerageId).maybeSingle()
   if (pErr) return { ok: false, error: `profile_read_refused: ${pErr.message}` }

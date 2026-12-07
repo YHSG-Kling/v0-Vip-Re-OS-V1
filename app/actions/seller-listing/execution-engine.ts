@@ -108,6 +108,9 @@ interface ListingActionScope {
   ok: true
   userId: string
   brokerageId: string
+  /** WAVE 159 (lane 159A0b): the SESSION seat (users.user_type) and the listing's agent (agents.id) — what authority is judged on. */
+  userType: string
+  listingAgentId: string | null
 }
 interface ListingActionDenied {
   ok: false
@@ -125,15 +128,43 @@ async function authorizeListingAction(
   // The listing must be inside the caller's brokerage. Reading through the
   // request-scoped client means RLS applies too — a listing the caller cannot
   // see resolves to no row and is refused rather than silently acted upon.
-  const { data: listing } = await supabase
+  const { data: listing, error: listingErr } = await supabase
     .from("listings")
-    .select("id, brokerage_id")
+    .select("id, brokerage_id, agent_id")
     .eq("id", listingId)
     .maybeSingle()
+  if (listingErr) return { ok: false, error: "listing_unreadable" }
   if (!listing) return { ok: false, error: "listing_not_found" }
   if (listing.brokerage_id !== auth.brokerageId) return { ok: false, error: "listing_not_in_your_brokerage" }
 
-  return { ok: true, userId: auth.userId, brokerageId: auth.brokerageId }
+  return { ok: true, userId: auth.userId, brokerageId: auth.brokerageId, userType: String(auth.userType ?? ""), listingAgentId: (listing as { agent_id?: string | null }).agent_id ?? null }
+}
+
+/**
+ * WAVE 159 (lane 159A0b, §7.1 item 9 — the role-from-parameters doors). approveMedia, activateComingSoon and
+ * approveOpenHouseMarketing checked `params.role` ("agent" | "team_lead") and activateMLS checked `params.role !== "admin"` —
+ * a REQUEST value. These are public endpoints ("use server"), so any seat of the tenant (a vendor, a contact) passed
+ * role: "admin" and took a listing publicly live on MLS, or advanced any colleague's listing; the role was then written to the
+ * lifecycle ledger as the actor's role. Authority is now judged on the SESSION seat and the listing's own agent:
+ *   · "listing" — the ONE reach rule (lib/auth/agent-work-oversight.ts assertOverseesAgentWork({ agentId })): the listing's
+ *     agent, their team lead, an office broker of the listing's office, the tenant owner. The compliance officer reviews and
+ *     does not advance a listing (read-only, as the list scope's canWrite says).
+ *   · "mls_admin" — activateMLS's "admin only": a brokerage admin seat (the tenant-admin roster minus team_lead and
+ *     compliance_officer, by NAMED SUBTRACTION — CLAUDE.md §4) who also reaches the listing's office.
+ * The `role` parameter is accepted for the existing callers and IGNORED. A read that fails refuses (fail closed).
+ */
+async function listingAuthority(scope: ListingActionScope, need: "listing" | "mls_admin"): Promise<{ ok: true } | { ok: false; error: string }> {
+  const seat = scope.userType
+  if (seat === "compliance_officer") return { ok: false, error: "A compliance officer reviews a listing but does not advance it — the listing's agent, their team lead or the office's broker can." }
+  if (need === "mls_admin") {
+    const { TENANT_ADMIN_USER_TYPES } = await import("@/lib/auth/resolve-user-role")
+    const officeAdmins = new Set([...TENANT_ADMIN_USER_TYPES].filter((t) => t !== "team_lead" && t !== "compliance_officer"))
+    if (!officeAdmins.has(seat)) return { ok: false, error: "Only admin can activate MLS" }
+  }
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+  const r = await assertOverseesAgentWork(createServiceClient(), { userId: scope.userId, brokerageId: scope.brokerageId, userType: seat }, { agentId: scope.listingAgentId }, "listing")
+  return r.ok ? { ok: true } : { ok: false, error: r.error }
 }
 
 /**
@@ -1575,10 +1606,11 @@ export async function approveMedia(params: {
   userId?: string
   /** @deprecated ignored — resolved from the session; passing one cannot widen scope. */
   brokerageId?: string
-  role: "agent" | "team_lead"
+  /** @deprecated ignored (wave 159, lane 159A0b) — authority is the SESSION seat's reach over the listing (listingAuthority). */
+  role?: "agent" | "team_lead"
 }) {
   const supabase = await createClient()
-  const { listingId, role } = params
+  const { listingId } = params
 
   // TENANT GATE — identity from the SESSION, and the listing must belong to it.
   // The userId / brokerageId params are ignored in favour of these; a caller
@@ -1586,11 +1618,11 @@ export async function approveMedia(params: {
   const scope = await authorizeListingAction(supabase, listingId)
   if (!scope.ok) return { success: false, error: scope.error }
   const { userId, brokerageId } = scope
+  const role = scope.userType
 
-  // Authority check
-  if (role !== "agent" && role !== "team_lead") {
-    return { success: false, error: "Only agent or team leader can approve media" }
-  }
+  // Authority check — the session seat's reach over THIS listing (never the `role` parameter).
+  const authority = await listingAuthority(scope, "listing")
+  if (!authority.ok) return { success: false, error: authority.error }
 
   // Stage transition: MEDIA_CAPTURE → MEDIA_APPROVED
   const transitionResult = await transitionLifecycle({
@@ -1748,7 +1780,8 @@ export async function activateComingSoon(params: {
   userId?: string
   /** @deprecated ignored — resolved from the session; passing one cannot widen scope. */
   brokerageId?: string
-  role: "agent" | "team_lead"
+  /** @deprecated ignored (wave 159, lane 159A0b) — authority is the SESSION seat's reach over the listing (listingAuthority). */
+  role?: "agent" | "team_lead"
   /**
    * The person-reviewed PUBLIC Coming Soon copy that goes out on activation (wave 145, lane 145B — owner ruling 1).
    * When given, activation is REFUSED if it names the listing's street address without the seller's authorization AND
@@ -1757,7 +1790,7 @@ export async function activateComingSoon(params: {
   creative?: { socialPost?: string | null; emailBody?: string | null }
 }) {
   const supabase = await createClient()
-  const { listingId, role } = params
+  const { listingId } = params
 
   // TENANT GATE — identity from the SESSION, and the listing must belong to it.
   // The userId / brokerageId params are ignored in favour of these; a caller
@@ -1765,11 +1798,11 @@ export async function activateComingSoon(params: {
   const scope = await authorizeListingAction(supabase, listingId)
   if (!scope.ok) return { success: false, error: scope.error }
   const { userId, brokerageId } = scope
+  const role = scope.userType
 
-  // Authority check
-  if (role !== "agent" && role !== "team_lead") {
-    return { success: false, error: "Only agent or team leader can activate coming soon" }
-  }
+  // Authority check — the session seat's reach over THIS listing (never the `role` parameter).
+  const authority = await listingAuthority(scope, "listing")
+  if (!authority.ok) return { success: false, error: authority.error }
 
   // Gate (wave 144, lane 144B outside-lane item): the listing must actually be in the stage
   // COMING_SOON_ACTIVE is entered from — a listing whose agreement never passed compliance could
@@ -1929,10 +1962,11 @@ export async function approveOpenHouseMarketing(params: {
   userId?: string
   /** @deprecated ignored — resolved from the session; passing one cannot widen scope. */
   brokerageId?: string
-  role: "agent" | "team_lead"
+  /** @deprecated ignored (wave 159, lane 159A0b) — authority is the SESSION seat's reach over the listing (listingAuthority). */
+  role?: "agent" | "team_lead"
 }) {
   const supabase = await createClient()
-  const { listingId, role } = params
+  const { listingId } = params
 
   // TENANT GATE — identity from the SESSION, and the listing must belong to it.
   // The userId / brokerageId params are ignored in favour of these; a caller
@@ -1940,16 +1974,16 @@ export async function approveOpenHouseMarketing(params: {
   const scope = await authorizeListingAction(supabase, listingId)
   if (!scope.ok) return { success: false, error: scope.error }
   const { userId, brokerageId } = scope
+  const role = scope.userType
+
+  // Authority check — the session seat's reach over THIS listing (never the `role` parameter), before the stage read.
+  const authority = await listingAuthority(scope, "listing")
+  if (!authority.ok) return { success: false, error: authority.error }
 
   // Gate: the listing must actually be MLS_READY, the stage OPEN_HOUSE_MARKETING
   // is entered from.
   const stageGate = await requireListingStage(supabase, listingId, "OPEN_HOUSE_MARKETING")
   if (!stageGate.ok) return { success: false, error: stageGate.error }
-
-  // Authority check
-  if (role !== "agent" && role !== "team_lead") {
-    return { success: false, error: "Only agent or team leader can approve open house marketing" }
-  }
 
   // Stage transition: MLS_READY → OPEN_HOUSE_MARKETING
   const transitionResult = await transitionLifecycle({
@@ -2060,10 +2094,11 @@ export async function activateMLS(params: {
   userId?: string
   /** @deprecated ignored — resolved from the session; passing one cannot widen scope. */
   brokerageId?: string
-  role: string
+  /** @deprecated ignored (wave 159, lane 159A0b) — authority is the SESSION seat (a brokerage admin who reaches the listing). */
+  role?: string
 }) {
   const supabase = await createClient()
-  const { listingId, mlsNumber, role } = params
+  const { listingId, mlsNumber } = params
 
   // TENANT GATE — identity from the SESSION, and the listing must belong to it.
   // The userId / brokerageId params are ignored in favour of these; a caller
@@ -2071,11 +2106,11 @@ export async function activateMLS(params: {
   const scope = await authorizeListingAction(supabase, listingId)
   if (!scope.ok) return { success: false, error: scope.error }
   const { userId, brokerageId } = scope
+  const role = scope.userType
 
-  // Authority check: Admin only
-  if (role !== "admin") {
-    return { success: false, error: "Only admin can activate MLS" }
-  }
+  // Authority check: Admin only — the SESSION seat is a brokerage admin who reaches the listing's office (never `params.role`).
+  const authority = await listingAuthority(scope, "mls_admin")
+  if (!authority.ok) return { success: false, error: authority.error }
 
   // ── THE COMPLIANCE GATE (owner's ruling, 2026-09-04) ─────────────────────
   //

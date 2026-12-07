@@ -124,9 +124,22 @@ export async function GET(
   // that case (`voiceCall.agent_id !== agentId` is TRUE when agent_id is NULL),
   // so anything looser here would make the audio reachable through a route that
   // cannot be opened through its own page.
-  const canHearAll = isAdminOrBroker({ user_type: ctx.userType })
-  if (!canHearAll && row.agent_id !== ctx.agentId) {
-    return NextResponse.json({ error: "You can only play recordings of your own calls" }, { status: 403 })
+  //
+  // WAVE 159 (lane 159A3, audit row GET:78): "supervisory" was the roster TITLE (isAdminOrBroker — team_lead included), so a
+  // team lead or an office broker streamed every consumer conversation in the tenant. A call that is not the caller's own is now
+  // heard only through the ONE reach rule (lib/auth/agent-work-oversight.ts assertOverseesAgentWork) on the call's agent
+  // (voice_calls.agent_id is an agents.id — scripts/schema-fk-map.ts): the team they lead, an office they oversee, or tenant-wide.
+  // An unattributed call (the brokerage's main line) asks the rule with no agent, which admits only a tenant-wide seat. Decided
+  // before the provider fetch; a refused read refuses (fail closed).
+  if (!ctx.agentId || row.agent_id !== ctx.agentId) {
+    if (!ctx.userId || !isAdminOrBroker({ user_type: ctx.userType })) {
+      return NextResponse.json({ error: "You can only play recordings of your own calls" }, { status: 403 })
+    }
+    const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+    const reach = await assertOverseesAgentWork(svc as never, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType ?? null }, { agentId: row.agent_id ?? null }, "call")
+    if (!reach.ok) {
+      return NextResponse.json({ error: reach.error }, { status: reach.unreadable ? 503 : 403 })
+    }
   }
 
   if (!row.recording_url) {

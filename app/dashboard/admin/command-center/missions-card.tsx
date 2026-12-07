@@ -22,6 +22,20 @@ import type { MissionRow, MissionType } from "@/lib/kernel/missions"
 import type { MissionVerdictLine } from "@/lib/kernel/mission-controller"
 import type { DelegationRow } from "@/lib/kernel/manager-delegation"
 import type { ManagerKey } from "@/lib/kernel/manager-registry"
+import { plainLabel, PRIORITY_LABEL } from "@/app/components/layout/plain-label"
+
+// WAVE 159 (159K1, COPY-AUDIT): what kind of answer an objective came back as (lib/kernel/broker-objectives.ts parse kinds), in words.
+const OBJECTIVE_KIND_LABEL: Record<string, string> = { investigation: "Investigation", directive: "Proposal for your approval", delegation: "Delegated to the managers" }
+// The mission states (lib/kernel/missions.ts MISSION_STATES) and types (MISSION_TYPES) in words — the stored key never shows.
+const MISSION_STATE_LABEL: Record<string, string> = {
+  PROPOSED: "proposed", PLANNING: "planning", ACTIVE: "active", WAITING: "waiting", BLOCKED: "blocked", APPROVAL_REQUIRED: "needs approval",
+  ESCALATED: "escalated", COMPLETED: "completed", FAILED: "failed", CANCELLED: "cancelled",
+}
+const MISSION_TYPE_LABEL: Record<string, string> = {
+  agent_goal: "Agent goal", brokerage_objective: "Brokerage objective", workflow: "Workflow", campaign: "Campaign", transaction: "Transaction",
+  recruiting: "Recruiting", compliance: "Compliance", custom: "Custom",
+}
+const stateWords = (s: string) => plainLabel(MISSION_STATE_LABEL, s).toLowerCase()
 
 export interface MissionsCardProps {
   active: MissionRow[]
@@ -92,9 +106,9 @@ function MissionLine({ m, label, pending, onDecide, onBlock, onControl, verdict,
   return (
     <li className="rounded-md border p-2 text-xs space-y-1">
       <div className="flex flex-wrap items-center gap-2">
-        <Badge variant="outline" className={STATE_TONE[m.state] ?? ""}>{m.state.toLowerCase().replace("_", " ")}</Badge>
+        <Badge variant="outline" className={STATE_TONE[m.state] ?? ""}>{stateWords(m.state)}</Badge>
         <span className="font-medium">{m.objective}</span>
-        <span className="text-muted-foreground">· {label(m.owner_manager)} · {m.mission_type.replace("_", " ")} · {m.priority}</span>
+        <span className="text-muted-foreground">· {label(m.owner_manager)} · {plainLabel(MISSION_TYPE_LABEL, m.mission_type)} ·{plainLabel(PRIORITY_LABEL, m.priority)} priority</span>
         {m.deadline && <span className="text-muted-foreground">· due {new Date(m.deadline).toLocaleDateString()}</span>}
       </div>
       {openBlockers.length > 0 && (
@@ -166,7 +180,7 @@ export function MissionsCard({ active, attention, readRefused, managers, mission
       const cascadeNote = cascade && (cascade.approved.length || cascade.refused.length)
         ? ` ${cascade.approved.length} child mission(s) approved with it${cascade.refused.length ? `; ${cascade.refused.length} refused by their own gate — ${cascade.refused.map((c) => `${c.owner}: ${c.reason}`).join("; ")}` : ""}.`
         : ""
-      setNote(r.ok ? `Mission is now ${r.data.state.toLowerCase().replace("_", " ")}.${cascadeNote}` : r.error)
+      setNote(r.ok ? `Mission is now ${stateWords(r.data.state)}.${cascadeNote}` : r.error)
       if (r.ok) router.refresh()
     })
   }
@@ -185,7 +199,7 @@ export function MissionsCard({ active, attention, readRefused, managers, mission
     setNote(null)
     startTransition(async () => {
       const r = await controlMissionAction({ missionId })
-      setNote(r.ok ? `Controller: ${r.data.line}${r.data.moved ? ` — moved to ${r.data.state.toLowerCase().replace("_", " ")}.` : ""}` : r.error)
+      setNote(r.ok ? `Controller: ${r.data.line}${r.data.moved ? ` — moved to ${stateWords(r.data.state)}.` : ""}` : r.error)
       if (r.ok) router.refresh()
     })
   }
@@ -244,7 +258,7 @@ export function MissionsCard({ active, attention, readRefused, managers, mission
           <p className="text-[11px] text-muted-foreground">An investigation returns ranked evidence; an increase with a territory or spend cap returns a proposal that waits for your approval; a % goal is delegated to the managers as proposed child missions. Nothing runs without approval.</p>
           {answer && (
             <div className="rounded border border-dashed p-1.5 text-xs">
-              <div className="font-medium">{answer.kind} · {answer.state.toLowerCase().replace("_", " ")} — {answer.headline}</div>
+              <div className="font-medium">{plainLabel(OBJECTIVE_KIND_LABEL, answer.kind)} · {stateWords(answer.state)} —{answer.headline}</div>
               {answer.lines.length > 0 && <ul className="mt-1 space-y-0.5 text-muted-foreground">{answer.lines.map((l, i) => <li key={i}>{l}</li>)}</ul>}
             </div>
           )}
@@ -252,7 +266,7 @@ export function MissionsCard({ active, attention, readRefused, managers, mission
         <div className="flex flex-wrap items-center gap-2 border-t pt-2">
           <input value={objective} onChange={(e) => setObjective(e.target.value)} placeholder="Objective — e.g. Close 24 sides this year" className="h-8 min-w-[220px] flex-1 rounded-md border bg-background px-2 text-xs" />
           <select value={type} onChange={(e) => setType(e.target.value)} className="h-8 rounded-md border bg-background px-2 text-xs">
-            {missionTypes.map((t) => <option key={t} value={t}>{t.replace("_", " ")}</option>)}
+            {missionTypes.map((t) => <option key={t} value={t}>{plainLabel(MISSION_TYPE_LABEL, t)}</option>)}
           </select>
           <select value={owner} onChange={(e) => setOwner(e.target.value)} className="h-8 rounded-md border bg-background px-2 text-xs">
             {managers.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}

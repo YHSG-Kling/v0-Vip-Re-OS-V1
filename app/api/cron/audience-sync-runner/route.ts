@@ -25,7 +25,7 @@ import { verifyCronAuth } from "@/lib/cron-auth"
 import { decideCronRun } from "@/lib/kernel/cron-logging"
 import { createServiceClient } from "@/lib/supabase/service"
 import { graphPost } from "@/lib/providers/meta/client"
-import { isAudienceUploadEligible, AUDIENCE_CONSENT_COLUMNS } from "@/lib/ads/audience-eligibility"
+import { isAudienceUploadEligible, hasAudienceShareOptOut, AUDIENCE_CONSENT_COLUMNS } from "@/lib/ads/audience-eligibility"
 import { describeConsentChange } from "@/lib/audiences/audience-sync"
 import { createHash } from "node:crypto"
 
@@ -185,15 +185,15 @@ export async function GET(req: NextRequest) {
         ? svc.from("contacts").select(`id, email, phone, first_name, last_name, ${AUDIENCE_CONSENT_COLUMNS}`).in("id", contactIds)
         : Promise.resolve({ data: [] }),
       leadIds.length > 0
-        ? svc.from("leads").select("id, email, phone, first_name, last_name, mailing_zip").in("id", leadIds)
+        ? svc.from("leads").select("id, email, phone, first_name, last_name, mailing_zip, opt_out_channels").in("id", leadIds)
         : Promise.resolve({ data: [] }),
     ])
     const contactById = new Map<string, any>()
     for (const r of (contactsR.data ?? []) as any[]) {
       contactById.set(r.id, r)
     }
-    const leadById = new Map<string, { email: string | null; phone: string | null; first_name: string | null; last_name: string | null; mailing_zip: string | null }>()
-    for (const r of (leadsR.data ?? []) as Array<{ id: string; email: string | null; phone: string | null; first_name: string | null; last_name: string | null; mailing_zip: string | null }>) {
+    const leadById = new Map<string, { email: string | null; phone: string | null; first_name: string | null; last_name: string | null; mailing_zip: string | null; opt_out_channels?: unknown }>()
+    for (const r of (leadsR.data ?? []) as Array<{ id: string; email: string | null; phone: string | null; first_name: string | null; last_name: string | null; mailing_zip: string | null; opt_out_channels?: unknown }>) {
       leadById.set(r.id, r)
     }
 
@@ -209,7 +209,9 @@ export async function GET(req: NextRequest) {
       const src = r.contact_id ? contactById.get(r.contact_id) : (r.lead_id ? leadById.get(r.lead_id) : null)
       if (!src) continue
       // PII-share gate: never upload a withdrawn / fully-opted-out contact's identifiers to Meta.
-      if (r.contact_id && !isAudienceUploadEligible(src)) {
+      // WAVE 159 (159E1): nor a LEAD who opted out of the sale / sharing of their data (a fulfilled opt-out request records the
+      // marker on leads too) — before this a lead row reached the upload with no check at all.
+      if (r.contact_id ? !isAudienceUploadEligible(src) : hasAudienceShareOptOut(src)) {
         suppressedRowIds.push(r.id)
         // THE REMOVAL RECOVERS THE SNAPSHOT (m164:53). Name what lapsed
         // between add-time and now, so the audit says "tcpa_consent

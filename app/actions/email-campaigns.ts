@@ -504,12 +504,25 @@ export async function sendEmailCampaign(campaignId: string, _actorUserId?: strin
     if (campaign.status === "sending") return { success: false, error: "This campaign is already sending — its outcome is being recorded; it will not be sent again." }
 
     // SEND AUTHORITY (D16): the campaign's own people, or the tenant's admin roster. Fail closed on an unreadable seat.
-    const ownCampaign = campaign.created_by === actorUserId || campaign.agent_id === actorUserId
+    // WAVE 159 (lane 159A3, §7.2 sendEmailCampaign): `campaign.agent_id === actorUserId` compared an agents.id with a users.id —
+    // disjoint id spaces (CLAUDE.md §3) — so the campaign's own agent was never recognised; and the roster TITLE alone let a team
+    // lead or an office broker send another team's or office's campaign to its whole audience. Now the campaign's agent is
+    // crossed through agents.user_id, and anyone else needs the roster seat AND reach over that agent
+    // (lib/auth/agent-work-oversight.ts assertOverseesAgentWork — a campaign with no agent is a tenant-wide seat's to send).
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    let ownCampaign = campaign.created_by === actorUserId
     if (!ownCampaign) {
       const { data: seat, error: seatError } = await supabase.from("users").select("user_type").eq("id", actorUserId).maybeSingle()
       if (seatError) return { success: false, error: `Could not verify your role: ${seatError.message}` }
+      const seatType = String(seat?.user_type ?? "")
+      const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+      const reach = await assertOverseesAgentWork(createServiceClient() as never, { userId: actorUserId, brokerageId, userType: seatType }, { agentId: campaign.agent_id ?? null }, "campaign")
+      if (!reach.ok) {
+        return { success: false, error: reach.unreadable ? "We couldn't confirm who this campaign belongs to. Try again in a moment." : "Only the campaign's author, its agent, or a brokerage admin who oversees that agent can send it." }
+      }
+      ownCampaign = reach.basis === "own work"
       const { TENANT_ADMIN_USER_TYPES } = await import("@/lib/auth/resolve-user-role")
-      if (!TENANT_ADMIN_USER_TYPES.has(String(seat?.user_type ?? ""))) {
+      if (!ownCampaign && !TENANT_ADMIN_USER_TYPES.has(seatType)) {
         return { success: false, error: "Only the campaign's author, its agent, or a brokerage admin can send it." }
       }
     }
@@ -520,7 +533,6 @@ export async function sendEmailCampaign(campaignId: string, _actorUserId?: strin
     // content from the campaign body OR the linked template (listing
     // campaigns keep their content in email_templates) and drains queued
     // email_sends rows when they exist.
-    const { createServiceClient } = await import("@/lib/supabase/service")
     const { sendCampaignNow } = await import("@/lib/marketing/email-campaign-sender")
     const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
     type SendOutcome = { success: boolean; error?: string; recipientCount?: number; sent?: number; failed?: number }

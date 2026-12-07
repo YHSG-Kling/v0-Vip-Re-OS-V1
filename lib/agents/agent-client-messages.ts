@@ -130,8 +130,12 @@ export async function approveClientMessage(
   messageId: string, approverUserId: string | null, editedBody?: string,
   client?: ReturnType<typeof createServiceClient>,
   ledgerOpts?: { reasonCode?: import("@/lib/kernel/action-ledger").ActionReasonCode; reasonDetail?: string },
+  /** WAVE 159 (lane 159A0b, §7.1 item 1): the SESSION tenant of a human door. Given, the claim matches only a message of that
+   *  brokerage, so a message id from another tenant claims nothing and sends nothing. The door asks reach first; this is the floor. */
+  pin?: { brokerageId: string },
 ): Promise<ClientMessageResult> {
   const supabase = client ?? createServiceClient()
+  if (pin && !pin.brokerageId) return { status: "failed", result: { error: "no session brokerage — nothing was claimed" } }
   // ACTION LEDGER (wave 98, lane 98B): the proposal IS the unit of "once" — whoever releases it
   // (a human in the Command Center, the lead-plan governor, a voice delegation) and however many
   // times, it sends at most once. WHY: the caller's reason, else HUMAN_REQUESTED when a person
@@ -143,8 +147,10 @@ export async function approveClientMessage(
   }
   const patch: Record<string, unknown> = { status: "approved", approved_by: approverUserId ?? null, approved_at: new Date().toISOString() }
   if (editedBody?.trim()) patch.body = editedBody
-  const { data: claimed, error: claimErr } = await supabase.from("agent_client_messages")
+  let claim = supabase.from("agent_client_messages")
     .update(patch).eq("id", messageId).in("status", ["proposed", "approved"])
+  if (pin) claim = claim.eq("brokerage_id", pin.brokerageId)
+  const { data: claimed, error: claimErr } = await claim
     .select("brokerage_id, entity_type, entity_id, recipient_contact_id, recipient_lead_id, audience, subject, body, channel").single()
   if (claimErr) return { status: "failed", result: { error: `Could not claim the message for sending: ${claimErr.message}` } }
   if (!claimed) return { status: "skipped", result: { reason: "not in proposed/approved state" } }
@@ -416,13 +422,18 @@ export async function rejectClientMessage(
   /** WHY the human said no — one sentence stored on the rejection ("agent feedback: …").
    *  Outcome learning reads it so the managers learn direction, not just a score. */
   reason?: string,
+  /** WAVE 159 (lane 159A0b, §7.1 item 1): the SESSION tenant of a human door — the reject matches only that brokerage's message. */
+  pin?: { brokerageId: string },
 ): Promise<{ ok: boolean }> {
   const supabase = client ?? createServiceClient()
+  if (pin && !pin.brokerageId) return { ok: false }
   const patch: Record<string, unknown> = { status: "rejected", approved_by: approverUserId, approved_at: new Date().toISOString() }
   if (reason?.trim()) patch.send_error = `agent feedback: ${reason.trim().slice(0, 300)}`
-  const { data, error: rejectErr } = await supabase.from("agent_client_messages")
+  let rej = supabase.from("agent_client_messages")
     .update(patch)
-    .eq("id", messageId).eq("status", "proposed").select("id, brokerage_id, entity_type, entity_id").maybeSingle()
+    .eq("id", messageId).eq("status", "proposed")
+  if (pin) rej = rej.eq("brokerage_id", pin.brokerageId)
+  const { data, error: rejectErr } = await rej.select("id, brokerage_id, entity_type, entity_id").maybeSingle()
   if (rejectErr) return { ok: false }
   // WAVE 107B — rejecting a procurement approval DECLINES the request (requested → cancelled).
   const r = data as { brokerage_id?: string; entity_type?: string; entity_id?: string | null } | null

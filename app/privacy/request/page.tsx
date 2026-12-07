@@ -44,7 +44,9 @@ export default async function DSARSubmissionPage() {
           <p className="text-muted-foreground text-sm mt-3">
             Under CCPA (California), CPRA, and GDPR (EU/UK), you have the right to know what
             personal information we hold, request a copy of it, ask for corrections, or have
-            it deleted. We respond within 45 days.
+            it deleted. You can also opt out of the sale or sharing of your information: once applied, your email and
+            phone are left out of advertising audiences. If your browser sends a Global Privacy Control signal when you
+            submit one of our forms that asks for your consent, the same opt-out is recorded. We respond within 45 days.
           </p>
         </div>
         <section id="notice" aria-labelledby="notice-title" className="mb-8 rounded-md border border-border bg-background p-4 text-sm" data-privacy-notice-state={notice.state}>

@@ -35,8 +35,32 @@ import "server-only"
 import { type NextRequest, NextResponse } from "next/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { resolveOpenSimliSession } from "@/lib/did/live-session-metering"
+import { checkPublicRateLimit } from "@/lib/security/public-rate-limit"
 
 export const runtime = "nodejs"
+
+/**
+ * BOUNDED TURNS (wave 159, lane 159M). Every turn buys a model reply (custom-llm → ai_tool_usage) and, in the browser's next
+ * call, paid speech — and this door is reachable by anyone holding a live session id. Two ceilings, both read off the
+ * SESSION ROW (never the body): one conversation (a person speaks about once every few seconds; 12 a minute is generous),
+ * and one tenant across all its open live faces (a ceiling no single tenant's traffic can push past to drain the shared
+ * model budget). HONESTY: lib/security/public-rate-limit.ts is a per-instance window — the real ceiling is the limit times
+ * the warm instances; the per-tenant vendor budget (runPaidEgress) and the AI fair-use cap remain the hard stops.
+ */
+// Not exported: a route module may export only its handlers and Next's route config.
+const SIMLI_TURN_LIMITS = Object.freeze({
+  perSession: { limit: 12, windowMs: 60_000 },
+  perTenant: { limit: 240, windowMs: 60_000 },
+})
+
+/**
+ * WHO SPEAKS THE REPLY (wave 159, lane 159M). custom-llm books a reply's ElevenLabs characters as D-ID speaking through our
+ * key (voice_tts_via_did) whenever the agent's voice is a clone — true on the D-ID leg. On THIS leg D-ID never speaks: the
+ * browser sends the reply to /api/internal/voice-tts, whose paid door books the characters it actually synthesized. Without
+ * this marker every Simli turn in a cloned voice was charged twice — once for speech that happened and once for a D-ID
+ * speech that never did. The consent gate in custom-llm still runs; only the phantom booking is skipped.
+ */
+const SIMLI_SPEECH_LEG = "self_tts" as const
 
 interface Body {
   liveSessionId?: string
@@ -67,6 +91,20 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: resolved.error }, { status: resolved.status })
   }
   const session = resolved.session
+
+  // ── Bounded per conversation and per tenant (SIMLI_TURN_LIMITS above) — keyed off the ROW, never the body ──────────────
+  for (const [surface, key, opts] of [
+    ["simli-turn-session", session.id, SIMLI_TURN_LIMITS.perSession],
+    ["simli-turn-tenant", session.brokerageId, SIMLI_TURN_LIMITS.perTenant],
+  ] as const) {
+    const verdict = checkPublicRateLimit(surface, key, opts)
+    if (!verdict.allowed) {
+      return NextResponse.json(
+        { error: "Too many messages at once — please wait a moment and try again.", retryAfterSeconds: verdict.retryAfterSeconds },
+        { status: 429, headers: { "Retry-After": String(verdict.retryAfterSeconds) } },
+      )
+    }
+  }
 
   // ── Resolve the SAME [[CTX:...]] marker custom-llm already parses ───────
   let marker: string
@@ -106,6 +144,8 @@ export async function POST(request: NextRequest) {
       body: JSON.stringify({
         messages: [{ role: "user", content: `${marker}${text}` }],
         stream: true,
+        // SIMLI_SPEECH_LEG above: the reply is spoken by our own TTS door, not by D-ID — never booked as D-ID speech.
+        speech_leg: SIMLI_SPEECH_LEG,
       }),
     })
   } catch (e) {

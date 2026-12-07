@@ -355,8 +355,29 @@ async function assignedCoordinatorOn(svc: Svc, actor: AddendumActor, transaction
  * an addendum with no transaction yet has no assigned coordinator, so a TC is refused there. The TC's SEND is further held to the
  * agent's approval of the exact revision (agentApprovalGate) — admission here is not permission to send.
  */
+/**
+ * WAVE 159 (lane A2): a ROSTER seat is not tenant-wide reach. The roster seat's reach over THIS contract: with a deal, the ONE deal
+ * desk (lib/transactions/role-guard.ts decideDealDesk — office-aware: a broker works the offices they oversee, a team lead the
+ * teams they lead, the owner the tenant); without a deal yet, the one oversight rule on the contract's agent
+ * (lib/auth/agent-work-oversight.ts — a contract with no agent is tenant-wide work only). The refusal is the rule's own English.
+ */
+async function rosterReachOver(svc: Svc, actor: AddendumActor, ctx: { transactionId: string | null | undefined; agentId: string | null | undefined }): Promise<{ ok: true } | Fail> {
+  if (ctx.transactionId) {
+    const { decideDealDesk } = await import("@/lib/transactions/role-guard")
+    const desk = await decideDealDesk({ userId: actor.userId, role: lower(actor.userType), brokerageId: actor.brokerageId, transactionId: ctx.transactionId })
+    if (desk.allowed) return { ok: true }
+    return fail(desk.code === "deal_unreadable" || desk.code === "agent_unreadable" || desk.code === "team_unreadable" || desk.code === "office_unreadable" ? "unreadable" : "forbidden", desk.reason)
+  }
+  const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+  const reach = await assertOverseesAgentWork(svc as any, { userId: actor.userId, brokerageId: actor.brokerageId, userType: actor.userType }, { agentId: ctx.agentId ?? null }, "contract")
+  return reach.ok ? { ok: true } : fail(reach.unreadable ? "unreadable" : "forbidden", reach.error)
+}
+
 async function authorize(svc: Svc, actor: AddendumActor, ctx: Pick<SigningContext, "agentId" | "transactionId">, opts: { tc?: boolean } = {}): Promise<Authority | Fail> {
-  if (TENANT_ADMIN_USER_TYPES.has(lower(actor.userType))) return { ok: true, isAdmin: true, role: "tenant_admin" }
+  if (TENANT_ADMIN_USER_TYPES.has(lower(actor.userType))) {
+    const reach = await rosterReachOver(svc, actor, ctx)
+    return reach.ok ? { ok: true, isAdmin: true, role: "tenant_admin" } : reach
+  }
   const mine = await resolveAgentIdInBrokerage(svc, actor.userId, actor.brokerageId)
   if (mine && ctx.agentId && mine === ctx.agentId) return { ok: true, isAdmin: false, role: "contract_agent" }
   if (opts.tc && ctx.transactionId) {
@@ -936,6 +957,16 @@ export async function proposeContractAddendumVersion(svc: Svc, actor: AddendumAc
       const mine = await resolveAgentIdInBrokerage(svc, actor.userId, actor.brokerageId)
       if (!root || !mine || (root as any).agent_id !== mine) return fail("forbidden", "Only the contract's agent or a brokerage admin — or the transaction coordinator assigned to this deal — can propose an addendum on it.")
     }
+  } else {
+    // WAVE 159 (lane A2): the roster seat's reach over THIS contract (rosterReachOver), before the document read and the write.
+    let agentId: string | null = null
+    if (!gov.transactionId && gov.rootOfferId) {
+      const { data: root, error } = await svc.from("offers").select("agent_id").eq("id", gov.rootOfferId).eq("brokerage_id", actor.brokerageId).maybeSingle()
+      if (error) return unreadable("The contract's offer", error.message)
+      agentId = (root as { agent_id?: string | null } | null)?.agent_id ?? null
+    }
+    const reach = await rosterReachOver(svc, actor, { transactionId: gov.transactionId, agentId })
+    if (!reach.ok) return reach
   }
   const { data: doc, error: dErr } = await svc.from("documents").select("id").eq("id", input.documentId).eq("brokerage_id", actor.brokerageId).maybeSingle()
   if (dErr) return unreadable("The addendum document", dErr.message)
@@ -958,6 +989,18 @@ export async function approveAddendumForSignature(svc: Svc, actor: AddendumActor
   const p = await loadProposal(svc, actor.brokerageId, input.versionId)
   if (!p.ok) return p
   if (p.row.status !== "proposed") return fail("not_proposed", "This addendum is no longer a proposal.")
+  {
+    // WAVE 159 (lane A2): the finance seat's reach over THIS proposal's contract (office-aware), before the approval is written.
+    const row = p.row as unknown as { transaction_id?: string | null; root_offer_id?: string | null }
+    let agentId: string | null = null
+    if (!row.transaction_id && row.root_offer_id) {
+      const { data: root, error } = await svc.from("offers").select("agent_id").eq("id", row.root_offer_id).eq("brokerage_id", actor.brokerageId).maybeSingle()
+      if (error) return unreadable("The contract's offer", error.message)
+      agentId = (root as { agent_id?: string | null } | null)?.agent_id ?? null
+    }
+    const reach = await rosterReachOver(svc, actor, { transactionId: row.transaction_id ?? null, agentId })
+    if (!reach.ok) return reach
+  }
   const at = iso(nowOf(deps))
   const { data, error } = await atRev(svc.from("contract_term_versions").update({ evidence: { ...p.row.evidence, broker_approval: { approved_by: actor.userId, approved_at: at } } }).eq("id", p.row.id).eq("brokerage_id", actor.brokerageId).eq("status", "proposed") as any, revOf(p.row)).select("id")
   if (error) return fail("refused", unsaved("The approval could not be saved", error.message, "The addendum is still waiting for approval. Try again in a moment."))
