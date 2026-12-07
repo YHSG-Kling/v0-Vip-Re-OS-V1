@@ -51,7 +51,7 @@ export function isBuyerConsultationType(presentationType: unknown): boolean {
 }
 
 /** The path of the seller's private, release-gated plan page (app/portal/listing-plan/[id]) for one presentation. */
-export function sellerDigitalPacketPath(presentationId: string): string {
+function sellerDigitalPacketPath(presentationId: string): string {
   return `/portal/listing-plan/${encodeURIComponent(presentationId)}`
 }
 /** PURE. The absolute address of that page, or null when no origin is configured (a link that resolves nowhere is never printed).
@@ -479,13 +479,13 @@ export function decideSellerPlanPricing(a: {
 // already printed follows the listing the moment it is public, and goes back to nothing private if the listing is pulled.
 export const BOX_KIT_PUBLIC_ONCE_LIVE: readonly BoxKitPiece[] = Object.freeze(["just_listed_postcard", "just_listed_sign"]) as readonly BoxKitPiece[]
 /** PURE. The piece a box-kit code was printed on (its mint_context.variant `box_kit:<piece>:<appointment>`), or null. */
-export function boxKitPieceOfVariant(variant: unknown): BoxKitPiece | null {
+function boxKitPieceOfVariant(variant: unknown): BoxKitPiece | null {
   const parts = String(variant ?? "").split(":")
   return parts[0] === "box_kit" && (BOX_KIT_PIECES as readonly string[]).includes(parts[1]) ? (parts[1] as BoxKitPiece) : null
 }
 /** PURE. Where a box-kit code goes once its home is (or is not) public: the listing's public path for a postcard / sign code whose
  *  listing is publicly visible; null (unchanged — the plan, under its own access rules) for every other piece or state. */
-export function boxKitLiveDestination(a: { variant: unknown; listing: { id: string; status: string | null; deleted_at?: string | null } | null; publicStatuses: readonly string[] }): string | null {
+function boxKitLiveDestination(a: { variant: unknown; listing: { id: string; status: string | null; deleted_at?: string | null } | null; publicStatuses: readonly string[] }): string | null {
   const piece = boxKitPieceOfVariant(a.variant)
   if (!piece || !BOX_KIT_PUBLIC_ONCE_LIVE.includes(piece)) return null
   const l = a.listing

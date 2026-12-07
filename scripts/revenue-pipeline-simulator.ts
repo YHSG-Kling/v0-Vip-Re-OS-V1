@@ -22,10 +22,17 @@ function selfTest(): void {
   check("stage probability tolerates UPPERCASE + lowercase", stageProbability("UNDER_CONTRACT") === 0.85 && stageProbability("under_contract") === 0.85)
   check("terminal stages → 0 probability", stageProbability("closed") === 1.0 && stageProbability("cancelled") === 0 && stageProbability("withdrawn") === 0)
 
-  // GCI estimate priority: commission_amount wins; else estimated; else pct×price; else 2.5%.
+  // GCI estimate priority: commission_amount wins; else estimated; else pct×price; else NOTHING (owner ruling, wave 159 lane
+  // 159C follow-up 2: no figure nobody entered — the former "else 2.5% of price" check pinned the invented rate itself).
   check("GCI uses negotiated commission_amount first", estimateGci({ commission_amount: 9000, purchase_price: 400000 }) === 9000)
   check("GCI falls back to pct × price", estimateGci({ purchase_price: 400000, commission_percentage: 3 }) === 12000)
-  check("GCI default 2.5% of price", estimateGci({ purchase_price: 400000 }) === 10000)
+  check("GCI with NO commission recorded is 0 — never an assumed 2.5% of price", estimateGci({ purchase_price: 400000 }) === 0)
+  check("a commission_amount of 0 (the column DEFAULT) is 'nothing recorded' — the entered estimate is read", estimateGci({ commission_amount: 0, estimated_commission: 8000, purchase_price: 400000 }) === 8000)
+  {
+    const unpriced = projectPipeline([{ agent_id: "a3", stage: "UNDER_CONTRACT", status: "active", close_date: inDays(20), purchase_price: 400000, agent: { id: "a3", first_name: "Una", last_name: "Priced" } }], now)
+    const u30 = unpriced.windows.find((w) => w.windowDays === 30)!
+    check("an open deal with no commission recorded adds $0 and is COUNTED as unpriced in every window it falls in", u30.weightedGci === 0 && u30.dealCount === 0 && unpriced.windows.every((w) => w.unpricedCount === 1))
+  }
 
   const rows: ProjectionTxnRow[] = [
     // under_contract, closes in 20d, $10k → in all three windows, weight 0.85

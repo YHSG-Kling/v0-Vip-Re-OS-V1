@@ -8,8 +8,9 @@
   - Appendix B: LR45–LR60, 2026-12-07.
 - **Who wrote the packets:**
   - Packets 1 and 2: lane 159B.
-  - Packets 3–9: other lanes (A0, A4, T, L, D and S).
+  - Packets 3–10: other lanes (A0, A4, T, L, D, S and A1).
   - Lane 159B wrote the owner section for each of Packets 3–9 from that file's own header, plus the live reads LR55, LR56 and LR58–LR60 (2026-12-07). The section cites the file's statements by line rather than copying them, so there is one copy of every statement.
+  - Lane 159A1 wrote Packet 10's section the same way. Its live reads are labelled in the section and listed in the lane's report.
 - **One section per staged file.** The guard reads `supabase/migrations/` and fails until every staged Wave 159 file has its own `## Packet` section here.
   - Numbers are allocated in `$S/wave159/MIGRATION-NUMBERS.md`.
   - Lane V (m1355) is not merged yet. Its section is added when it merges.
@@ -47,6 +48,7 @@ The guard fails on:
 | 7 | `supabase/migrations/m1353-platform-legal-document-set-approval-types.sql` (L) | Gives each of the ten subscriber legal documents that lack one its own approval type: the `platform_contract_templates` contract-type CHECK grows to 13 values. A document receipt in `platform_tos_acceptances` becomes final: no UPDATE or DELETE. | 0 (LR58: 0 templates, 0 acceptances) | Low. Run it only after counsel has approved the documents' words. Regenerate the vocabulary cache afterwards. |
 | 8 | `supabase/migrations/m1354-one-presell-reel-per-section-and-appointment.sql` (D) | Three partial UNIQUE indexes: one part per chapter reel, one released series per appointment and deck kind, and one live meeting CMA reel per presentation. | 0 (LR59: all three tables empty; 0 duplicate groups) | Low. **The file has no rollback**; the exact inverse is in Packet 8. |
 | 9 | `supabase/migrations/m1372-a-marketing-asset-may-be-a-draft.sql` (S) | Adds `draft` to `marketing_assets_approval_status_check`, so the column's own default stops being refused. | 0 (LR60: 0 rows) | Low. **The file's rollback is in words only**; the exact inverse is in Packet 9. Regenerate the vocabulary cache afterwards. |
+| 10 | `supabase/migrations/m1365-a-vendor-and-a-representation-agreement-record-their-responsible-office.sql` (A1, OC-10 and OC-13) | Records the office that sponsors a vendor (`vendors.sponsor_location_id`) and the office responsible for a buyer's or seller's agreement (`location_id` + `responsible_brokerage` on `buyer_broker_agreements` and `listing_agreements`). Each has a same-tenant trigger. | 0 (LIVE READ 2026-12-07T20:12:51Z: backfill 0 + 0 vendors; 0 + 0 agreements) | Low. Additive columns. The file holds its exact rollback. Code waiting on it is registered under Packet 10. |
 
 The Wave 158 migrations that are already live are NOT packets here. Their acceptance and their exact rollback SQL are in `WAVE159-LIVE-SECURITY-READBACK.md` §3.
 
@@ -480,6 +482,67 @@ COMMIT;
 ```
 - If any row holds `'draft'` (`SELECT count(*) FROM public.marketing_assets WHERE approval_status = 'draft'`), the ADD CONSTRAINT fails and the transaction changes nothing.
 - The rollback brings back today's contradiction: the default is refused by the CHECK.
+
+## Packet 10 — m1365: a vendor and a representation agreement record their responsible office (lane A1, OC-10 and OC-13)
+
+File: `supabase/migrations/m1365-a-vendor-and-a-representation-agreement-record-their-responsible-office.sql`.
+
+**Who runs it:** the owner, in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`. No lane and no integrator applies it.
+
+**Why** (file lines 6–31):
+- OC-10: an office's broker sees the earnings of the vendors their office sponsors; the owner and finance see the tenant aggregate; the vendor sees its own; an unrelated office sees nothing. Nothing in the live schema says which office sponsors a vendor (LIVE READ 2026-12-07T18:21:24Z: no office, location or sponsor column on any vendor table).
+- OC-13: a buyer's or seller's agreement names the LOCATION brokerage that supervises the agent, on the draft, the rendered document and the record. The draft and the document already name it; the record has nowhere to keep it (LIVE READ 2026-12-07T18:35:51Z: no location column on `buyer_broker_agreements` or `listing_agreements`).
+
+**BEFORE readback.** The file's DRY RUN (lines 33–38), plus a catalog check that nothing of the packet exists yet:
+```sql
+SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public'
+  AND ((table_name = 'vendors' AND column_name = 'sponsor_location_id')
+    OR (table_name IN ('buyer_broker_agreements','listing_agreements') AND column_name IN ('location_id','responsible_brokerage')));   -- 0
+SELECT count(*) FROM pg_proc WHERE proname IN ('vendors_sponsor_location_same_tenant','agreement_location_same_tenant');            -- 0
+```
+LIVE READ 2026-12-07T20:12:51Z (counts only):
+- columns 0, functions 0;
+- DRY RUN `via_team` 0 and `via_inviter` 0, so the vendor backfill touches 0 rows;
+- `buyer_broker_agreements` 0 rows and `listing_agreements` 0 rows, so the agreement backfill touches 0 rows.
+
+STOP if any value differs.
+
+**The change** (cited; one transaction, lines 40–146):
+1. **Lines 43–46.** A nullable `vendors.sponsor_location_id uuid → locations(id) ON DELETE SET NULL`, with a partial index.
+2. **Lines 49–61.** `vendors_sponsor_location_same_tenant()`, run BEFORE INSERT OR UPDATE OF `sponsor_location_id, brokerage_id`. It refuses an office of another tenant (23514). SECURITY DEFINER with a pinned `search_path`.
+3. **Lines 65–79.** Backfill from what the vendor row already holds, same tenant only: the inviting (else owning) team's office, then the inviter's own office pin. Anything else stays NULL (sponsor unknown, fail closed).
+4. **Lines 82–91.** Nullable `location_id uuid → locations(id) ON DELETE RESTRICT` and `responsible_brokerage jsonb` on both agreement tables, with partial indexes.
+5. **Lines 94–109.** `agreement_location_same_tenant()` on both tables, the same rule as step 2.
+6. **Lines 114–144.** Backfill each agreement with the agent's office, else the tenant's only active office. A multi-office tenant's agreement whose agent has no office stays NULL: a person names the office, nothing is guessed.
+
+**AFTER readback.** The file's READBACK (lines 150–155): the catalog check above returns 5 columns and 2 functions, and `cross_tenant` is 0.
+- **Positive** (a test tenant, inside a transaction that ends in ROLLBACK): setting a vendor's `sponsor_location_id` to an office of its own tenant succeeds, and so does an agreement's `location_id`.
+- **Negative** (same transaction): the same writes naming an office of ANOTHER tenant are refused (23514).
+
+**Then the integrator** regenerates `scripts/schema-snapshot.ts` and the FK map (line 148; CLAUDE.md §3). The rows below then go STALE and must be deleted.
+
+**Rollback** (cited): the file's ROLLBACK (lines 157–170) is the exact inverse. It drops the triggers, functions, indexes and columns. Dropping the columns loses every sponsor and agreement office recorded since; the code then fails closed again, exactly as it does today.
+
+**Code waiting on this packet:**
+
+| File | Exported function | Read or write | Packet-only schema | Guard key | Assertion id | What the assertion drives |
+|---|---|---|---|---|---|---|
+| `app/actions/buyer-broker-agreements.ts` | `createBBADraftAction` | write | `buyer_broker_agreements.location_id` | `test:wave159-a1` | `T60 NEGATIVE (m1365 NOT applied — today's live schema; RED AT BASE)` | A multi-office tenant's draft through the exported action. The insert naming the office is refused PGRST204 (simulated, exactly as PostgREST words it), reached exactly once. The assertion requires `ok: false` with "cannot yet name the office" and zero agreement rows. `T60 POSITIVE (m1365 NOT applied)` shows a one-office tenant drafting as before after the same refusal. |
+| `app/actions/buyer-broker-agreements.ts` | `createBBADraftAction` | write | `buyer_broker_agreements.responsible_brokerage` | `test:wave159-a1` | `T60 NEGATIVE (m1365 NOT applied — today's live schema; RED AT BASE)` | The same insert, which names both columns; the same assertion. |
+| `app/actions/listings-kernel.ts` | `sendListingAgreementForSignatureAction` | read | `listing_agreements.location_id` | `test:wave159-a1` | `T61 NEGATIVE (m1365 NOT applied — today's live schema; RED AT BASE)` | The send's one isolated probe gets 42703. The assertion requires blocker `responsible_office` with "cannot yet name the office", zero listing-agreement writes and no e-sign provider reached. `T61 POSITIVE — with m1365 applied` shows a one-office tenant passing the office rule after the same probe. |
+| `app/actions/seller-listing/execution-engine.ts` | `markAgreementSigned` | write | `listing_agreements.location_id` | `test:wave159-a1` | `T61 NEGATIVE (m1365 NOT applied — the executed agreement; RED AT BASE)` | A multi-office tenant's executed agreement through the exported action. The insert naming the office is refused PGRST204, reached exactly once. The assertion requires `success: false` with "cannot yet name the office" and zero listing-agreement rows. `T61 POSITIVE (the executed agreement; RED AT BASE)` shows a one-office tenant recording as before after the same refusal. |
+| `app/actions/seller-listing/execution-engine.ts` | `markAgreementSigned` | write | `listing_agreements.responsible_brokerage` | `test:wave159-a1` | `T61 NEGATIVE (m1365 NOT applied — the executed agreement; RED AT BASE)` | The same insert, which names both columns; the same assertion. |
+| `lib/brokerage/compliance-identity.ts` | `agreementResponsibleOffice` | read | `buyer_broker_agreements.location_id` | `test:wave159-a1` | `T60 POSITIVE — an agreement already drafted names the office recorded on it` | The read of the recorded office gets 42703. Only a missing-column answer falls back to the agent's office now; any other refusal refuses. The assertion requires the agent's office (Harbor) without the column, the recorded office (Summit) with it, and no office for another tenant. |
+| `lib/brokerage/compliance-identity.ts` | `agreementResponsibleOffice` | read | `listing_agreements.location_id` | `test:wave159-a1` | `T61 POSITIVE (an executed listing agreement names its office; RED AT BASE)` | The same rule for a listing agreement: 42703 falls back to the agent's office now, the column names the recorded office, and another tenant gets none. |
+| `lib/vendors/vendor-scope.ts` | `readVendorSponsorOffices` | read | `vendors.sponsor_location_id` | `test:wave159-a1` | `T62 NEGATIVE (m1365 NOT applied — today's live schema; fail closed)` | The read gets 42703 and returns `recorded: false`. The assertion requires the office-1 broker to read none of the vendor's earnings, told in words that the sponsoring office is not recorded, while the owner still reads them and the billing page says sponsors are not recorded. |
+| `lib/vendors/vendor-scope.ts` | `recordVendorSponsorOffice` | write | `vendors.sponsor_location_id` | `test:wave159-a1` | `T62 NEGATIVE (the writer before m1365; RED AT BASE)` | The update is refused PGRST204, reached exactly once. The assertion requires `outcome: not_recorded_yet` with "not recorded yet … owner action pending" and no sponsor written. With the column it records Harbor Office; a second inviter gets `already_sponsored` (the update is selected and counted). `T62 POSITIVE (the writer; RED AT BASE)` drives the same write through `inviteVendorToPlatformAction`. |
+
+Verified 2026-12-07 by lane 159A1: `test:wave159-a1` ran 207 passed, 0 failed (`WAVE159_A1_PASS`), and 88 passed, 119 failed at base `77122101c`.
+
+Until the owner runs this packet:
+- an office broker reads none of a vendor's earnings, and is told why;
+- a one-office tenant drafts, sends and records agreements exactly as before;
+- a multi-office tenant's agreement is refused in words before anything is written or sent.
 
 ## Owner actions behind the 2026-12-07 live readback
 None of these adds new SQL. Each cites the owner SQL that already exists, so there is one copy of every statement.

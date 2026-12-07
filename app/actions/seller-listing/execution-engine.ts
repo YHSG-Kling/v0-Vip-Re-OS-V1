@@ -1029,9 +1029,17 @@ export async function markAgreementSigned(params: {
     return { success: false, error: totalRateResolution.error }
   }
 
-  const { data: agreement, error: agreementError } = await supabase
-    .from("listing_agreements")
-    .insert({
+  // WAVE 159 resume (lane 159A1 — owner ruling OC-13, canary 24): the executed seller's agreement records the LOCATION
+  // brokerage that supervises the listing agent (the agent's office), not the parent tenant — resolved by the one resolver
+  // (lib/brokerage/compliance-identity.ts resolveResponsibleOfficeBrokerage) after the listing gate above, with the service
+  // client pinned to the session tenant. m1365 adds the columns; until it is applied the insert naming them is refused WHOLE
+  // (PGRST204 — nothing written): a tenant with fewer than two offices records exactly as before, a multi-office tenant is refused.
+  const { createServiceClient: officeServiceClient } = await import("@/lib/supabase/service")
+  const { resolveResponsibleOfficeBrokerage, responsibleBrokerageRecord, responsibleBrokerageColumnsAbsent } = await import("@/lib/brokerage/compliance-identity")
+  const responsible = await resolveResponsibleOfficeBrokerage(officeServiceClient(), brokerageId, { agentId: scope.listingAgentId })
+  if (!responsible.ok) return { success: false, error: responsible.error }
+
+  const agreementRow: Record<string, unknown> = {
       listing_id:                  listingId,
       brokerage_id:                brokerageId,
       // THE SELLER, STAMPED ON THE AGREEMENT. This is the only insert of
@@ -1089,9 +1097,17 @@ export async function markAgreementSigned(params: {
       // Reached only after the gate above passed, so this now records a check
       // that actually ran instead of asserting one that never did.
       compliance_passed:           true,
-    })
+  }
+  let { data: agreement, error: agreementError } = await supabase.from("listing_agreements")
+    .insert({ ...agreementRow, location_id: responsible.office.locationId, responsible_brokerage: responsibleBrokerageRecord(responsible.office) })
     .select("id")
     .single()
+  if (agreementError && responsibleBrokerageColumnsAbsent(agreementError)) {
+    if (responsible.office.basis === "agent_office") {
+      return { success: false, error: "This brokerage has more than one office, and the listing agreement record cannot yet name the office responsible for it — the owner's database update for agreement offices must be applied first. Nothing was recorded." }
+    }
+    ;({ data: agreement, error: agreementError } = await supabase.from("listing_agreements").insert(agreementRow).select("id").single())
+  }
 
   if (agreementError) {
     return { success: false, error: agreementError.message }

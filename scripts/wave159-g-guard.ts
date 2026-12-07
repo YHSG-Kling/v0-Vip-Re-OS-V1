@@ -62,6 +62,10 @@
  *      from a first-party form, or a person who consented or replied, passes to the normal gates; another office's form does not
  *      count. Texts and calls are refused by the policy AND, with the owner's switch flipped, still by the TCPA evidence rule.
  *      DM is reply-only by construction (structural). The switch is one value.
+ *  §Q  Follow-up 3 — THE ROW'S OWN OWNER. The three content-intel writes (the Reddit and Apify crons' last-run stamp, the topic
+ *      score) are pinned through lib/kernel/tenant-scope.ts rowOwnerScope / applyRowOwnerScope: a tenant (`= id`), the platform's
+ *      OWN row (exactly null, a named branch, `IS NULL`), or REFUSED (empty, blank, missing). Driven on the real doors: A's source
+ *      writes only A's rows, the platform's only platform rows, and an empty / missing tenant makes 0 reads, 0 runs, 0 writes.
  *
  * RUN:  W159G_ROOT=<tree> NODE_OPTIONS=--max-old-space-size=3072 npx tsx scripts/wave159-g-guard.ts
  * RED AT BASE: W159G_ROOT=<base tree> runs the same checks against the pre-wave tree; exports that did not exist there are
@@ -1467,6 +1471,112 @@ async function main() {
     check("P · nothing left the process: every send above made ZERO network requests (the network was refused for each)", G.__W159G.fetchAttempts.length === 0, G.__W159G.fetchAttempts)
   }
 
+  // ══ §Q Follow-up 3 — the content-intel row-owner predicate: a tenant, the platform's OWN row (named), or REFUSED ═══════════════
+  section("§Q Follow-up 3 — content-intel writes are pinned to the row's own owner through tenant-scope.ts; a blank or missing tenant is refused before any read")
+  {
+    const ts = await load("lib/kernel/tenant-scope.ts").catch(() => null)
+    const ros = fn(ts, "rowOwnerScope"), aros = fn(ts, "applyRowOwnerScope")
+    const tryScope = (v: unknown, reason = "the platform's own guard row") => { try { return { scope: ros(v, "guard", reason) as Row } } catch (e) { return { refused: `${(e as Error).name}: ${(e as Error).message}` } } }
+    const recorder = () => { const calls: string[] = []; const b: Row = { eq(c: string, v: unknown) { calls.push(`eq:${c}=${v}`); return b }, is(c: string, v: unknown) { calls.push(`is:${c}=${v}`); return b } }; return { b, calls } }
+    const tA = ros ? tryScope(B1) : null, tP = ros ? tryScope(null) : null
+    const refusedAll = ros ? [tryScope(""), tryScope("   "), tryScope(undefined), tryScope(0), tryScope(null, "  ")] : []
+    const rA = recorder(), rP = recorder()
+    if (aros && tA && "scope" in tA) aros(rA.b, tA.scope)
+    if (aros && tP && "scope" in tP) aros(rP.b, tP.scope)
+    check("Q0 · THE ONE HELPER (lib/kernel/tenant-scope.ts rowOwnerScope / applyRowOwnerScope): a tenant → `brokerage_id = id`; exactly null → the NAMED platform-owned branch (`brokerage_id IS NULL`, a reason required); an empty, blank, missing or non-string tenant — or a platform row with no reason — is REFUSED (TenantScopeRefusal): never the platform's rows, never every tenant's",
+      !!tA && "scope" in tA && tA.scope.kind === "tenant" && JSON.stringify(rA.calls) === JSON.stringify([`eq:brokerage_id=${B1}`])
+        && !!tP && "scope" in tP && tP.scope.kind === "platform_owned" && JSON.stringify(rP.calls) === JSON.stringify(["is:brokerage_id=null"])
+        && refusedAll.length === 5 && refusedAll.every((t) => "refused" in t && /^TenantScopeRefusal/.test(String(t.refused))),
+      ros ? { tenant: tA, platform: tP, refused: refusedAll, tenantCalls: rA.calls, platformCalls: rP.calls } : absent("rowOwnerScope"))
+
+    // ── Q1 · the Reddit topic door, driven: four source rows — tenant A, the platform's own, an EMPTY tenant, a MISSING tenant
+    const RA = id(), RP = id(), RE = id(), RU = id()
+    const src = (sid: string, sub: string, o: Row) => ({ id: sid, source_type: "reddit", is_active: true, label: sub, source_config: { subreddit: sub, window: "week" }, last_run_at: null, ...o })
+    const wr = world({
+      users: [{ id: U1, brokerage_id: B1, user_type: "agent", status: "active", deleted_at: null }],
+      content_topic_sources: [src(RA, "TenantA", { brokerage_id: B1 }), src(RP, "PlatformOwn", { brokerage_id: null }), src(RE, "EmptyTenant", { brokerage_id: "" }), src(RU, "MissingTenant", {})],
+    })
+    const town: Record<string, string> = { TenantA: "Pace", PlatformOwn: "Milton", EmptyTenant: "Navarre", MissingTenant: "Gulf Breeze" }
+    G.__W159G.connectorCalls = []; G.__W159G.fetchAttempts = []
+    G.__W159G.connectorReply = (q: Row) => {
+      // lib/content-intel/reddit-scraper.ts asks for `r/<subreddit>/top.json` (no leading slash)
+      const sub = /(?:^|\/)r\/([^/]+)\/top\.json$/.exec(String(q?.path))?.[1] ?? "unknown"
+      return { ok: true, status: 200, data: { data: { children: [{ data: { id: `q-${sub}`, over_18: false, stickied: false, url: `https://www.reddit.com/r/${sub}`, created_utc: Math.floor(NOW.getTime() / 1000) - 2 * 86_400, subreddit: sub,
+        title: `First-time buyers: what should we ask about flood insurance before making an offer in ${town[sub] ?? "Pace"}?`, selftext: "We keep hearing different things about flood zones and insurance quotes.", ups: 120, num_comments: 30, permalink: `/r/${sub}/comments/q/flood/` } }] } } }
+    }
+    const redditMod = await load("app/api/cron/content-intel-reddit/route.ts").catch((e) => ({ __err: (e as Error).message }))
+    const { r: qb, threw: qt } = await drive(() => noNetwork(() => withEnv({ CRON_SECRET: "w159g-seam" }, async () => (await (redditMod as any).GET(new Request("https://guard.invalid/api/cron/content-intel-reddit", { headers: { authorization: "Bearer w159g-seam" } }) as never) as Response).json())))
+    G.__W159G.connectorReply = null
+    const qres = (((qb as any)?.results ?? []) as Row[])
+    const subsAsked = (G.__W159G.connectorCalls as Row[]).map((q) => /(?:^|\/)r\/([^/]+)\//.exec(String(q?.path))?.[1] ?? `UNREADABLE:${String(q?.path)}`).sort()
+    const bankBy = (sid: string) => (wr.tables.content_topic_bank as Row[]).filter((t) => t.source_id === sid)
+    const stampOf = (sid: string) => (wr.tables.content_topic_sources as Row[]).find((s) => s.id === sid)?.last_run_at ?? null
+    const refusedRow = (sid: string) => { const x = qres.find((r) => r.source_id === sid); return !!x && x.fetched === 0 && /tenant scope refused/.test(String(x.error)) }
+    check("Q1 REDDIT · tenant A's source → only A's rows: its topics are filed under A and the last-run stamp lands on A's own source row",
+      !qt && bankBy(RA).length >= 1 && bankBy(RA).every((t) => t.brokerage_id === B1) && !!stampOf(RA),
+      { threw: qt, topics: bankBy(RA).map((t) => t.brokerage_id), stamp: stampOf(RA) })
+    check("Q1 REDDIT · the platform's OWN source → only platform rows: its topics are filed with brokerage_id NULL (the named branch) and its own row is stamped",
+      !qt && bankBy(RP).length >= 1 && bankBy(RP).every((t) => t.brokerage_id === null) && !!stampOf(RP),
+      { topics: bankBy(RP).map((t) => t.brokerage_id), stamp: stampOf(RP) })
+    check("Q1 REDDIT NEGATIVE · a source row with an EMPTY or a MISSING tenant is REFUSED before anything: 0 Reddit reads for it, nothing filed, nothing stamped, and the run report names the refusal (POSITIVE CONTROL: the same run read the two good sources — exactly those)",
+      !qt && refusedRow(RE) && refusedRow(RU) && bankBy(RE).length === 0 && bankBy(RU).length === 0 && !stampOf(RE) && !stampOf(RU) && JSON.stringify(subsAsked) === JSON.stringify(["PlatformOwn", "TenantA"]),
+      { asked: subsAsked, empty: qres.find((r) => r.source_id === RE), missing: qres.find((r) => r.source_id === RU) })
+
+    // ── Q2 · the Apify topic door, driven the same way (a non-idea actor: the run itself is the counted seam)
+    const AA = id(), AP = id(), AE = id(), AU = id()
+    const act = (sid: string, tag: string, o: Row) => ({ id: sid, source_type: "apify_actor", is_active: true, label: tag, source_config: { actor: "apify/instagram-hashtag-scraper", input: { hashtags: [tag], resultsLimit: 1 } }, last_run_at: null, ...o })
+    const wa = world({ content_topic_sources: [act(AA, "tenant-a", { brokerage_id: B1 }), act(AP, "platform-own", { brokerage_id: null }), act(AE, "empty-tenant", { brokerage_id: "" }), act(AU, "missing-tenant", {})] })
+    G.__W159G.actorRuns = []; G.__W159G.actorItems = []
+    const apifyMod = await load("app/api/cron/content-intel-apify/route.ts").catch((e) => ({ __err: (e as Error).message }))
+    const { r: ab, threw: at2 } = await drive(() => noNetwork(() => withEnv({ CRON_SECRET: "w159g-seam", APIFY_API_TOKEN: "w159g-seam" }, async () => (await (apifyMod as any).GET(new Request("https://guard.invalid/api/cron/content-intel-apify", { headers: { authorization: "Bearer w159g-seam" } }) as never) as Response).json())))
+    const ares = (((ab as any)?.results ?? []) as Row[])
+    const ran = (G.__W159G.actorRuns as Array<{ input: Row }>).map((x) => String(x.input?.hashtags?.[0])).sort()
+    const aStamp = (sid: string) => (wa.tables.content_topic_sources as Row[]).find((s) => s.id === sid)?.last_run_at ?? null
+    const aRefused = (sid: string) => { const x = ares.find((r) => r.source_id === sid); return !!x && x.status === "refused" && x.fetched === 0 && /tenant scope refused/.test(String(x.reason)) }
+    check("Q2 APIFY · tenant A's and the platform's own source each run once and stamp ONLY their own row; an EMPTY or MISSING tenant is refused with 0 actor runs and no stamp (POSITIVE CONTROL: exactly the two good runs were counted)",
+      !at2 && JSON.stringify(ran) === JSON.stringify(["platform-own", "tenant-a"]) && !!aStamp(AA) && !!aStamp(AP) && !aStamp(AE) && !aStamp(AU) && aRefused(AE) && aRefused(AU),
+      { threw: at2, ran, stamps: { A: aStamp(AA), P: aStamp(AP), E: aStamp(AE), U: aStamp(AU) }, empty: ares.find((r) => r.source_id === AE), missing: ares.find((r) => r.source_id === AU) })
+
+    // ── Q3 · the topic score (performance-aggregator), driven: a topic with a MISSING tenant used to read as the platform's
+    const TA = id(), TP = id(), TE = id(), TU = id(), DMQ = id(), QRQ = id()
+    const wq = world({
+      content_topic_uses: [TA, TP, TE, TU].map((t) => ({ id: id(), topic_id: t, asset_type: "direct_mail_postcard", asset_id: DMQ, brokerage_id: B1, used_at: iso(0) })),
+      direct_mail_campaigns: [{ id: DMQ, brokerage_id: B1, qr_code_id: QRQ }],
+      qr_scan_events: Array.from({ length: 9 }, (_, i) => ({ id: id(), qr_code_id: QRQ, brokerage_id: B1, visitor_key: `q${i}`, traffic_class: "human_likely" })),
+      content_topic_bank: [
+        { id: TA, brokerage_id: B1, topic_title: "Flood insurance in Pace", performance_score: 0 },
+        { id: TP, brokerage_id: null, topic_title: "Flood insurance questions (platform)", performance_score: 0 },
+        { id: TE, brokerage_id: "", topic_title: "Flood insurance (empty tenant)", performance_score: 0 },
+        { id: TU, topic_title: "Flood insurance (missing tenant)", performance_score: 0 },
+      ],
+    })
+    const agg = await load("lib/content-intel/performance-aggregator.ts").catch(() => null)
+    const { threw: gt } = agg?.aggregatePerformance ? await drive(() => noNetwork(() => agg.aggregatePerformance())) : { threw: absent("aggregatePerformance") }
+    const scoreOf = (t: string) => (wq.tables.content_topic_bank as Row[]).find((r) => r.id === t)?.performance_score
+    check("Q3 SCORE · tenant A's topic and the platform's own topic are scored and written under their own owner; a topic with an EMPTY or a MISSING tenant is refused — scored from nothing and written nowhere (POSITIVE CONTROL: the same use rows score A's and the platform's topic above zero)",
+      !gt && Number(scoreOf(TA)) > 0 && Number(scoreOf(TP)) > 0 && scoreOf(TE) === 0 && scoreOf(TU) === 0,
+      { threw: gt, A: scoreOf(TA), P: scoreOf(TP), empty: scoreOf(TE), missing: scoreOf(TU) })
+    check("Q · nothing left the process: the three doors above made ZERO network requests", G.__W159G.fetchAttempts.length === 0, G.__W159G.fetchAttempts)
+
+    // ── Q4 · structure, on COMMENT-STRIPPED source: the old ternary is gone from the three sites, and the helper is what pins them
+    const OLD_TERNARY = /([A-Za-z_$][\w$]*(?:\??\.[\w$]+)*)\s*\?\s*[A-Za-z_$][\w$]*\.eq\(\s*(["'`])brokerage_id\2\s*,\s*([A-Za-z_$][\w$]*(?:\??\.[\w$]+)*)\s*\)\s*:\s*[A-Za-z_$][\w$]*\.is\(\s*(["'`])brokerage_id\4\s*,\s*null\s*\)/g
+    const oldTernaries = (s: string) => [...s.matchAll(OLD_TERNARY)].filter((m) => m[1] === m[3]).map((m) => m[0])
+    const SITES = ["app/api/cron/content-intel-apify/route.ts", "app/api/cron/content-intel-reddit/route.ts", "lib/content-intel/performance-aggregator.ts"]
+    const left = SITES.flatMap((f) => oldTernaries(code(f)).map((t) => `${f}: ${t}`))
+    const OLD_LINE = `const { data, error } = await (s.brokerage_id ? lastRunQ.eq("brokerage_id", s.brokerage_id) : lastRunQ.is("brokerage_id", null)).select("id")`
+    const OLD_AGG = `await sentinelWrite(svc, owner ? scoreQ.eq("brokerage_id", owner) : scoreQ.is("brokerage_id", null), {})`
+    const pinned = SITES.every((f) => /\bapplyRowOwnerScope\(/.test(code(f)) && /\browOwnerScope\(/.test(code(f)) && !/\.is\(\s*["'`]brokerage_id["'`]\s*,\s*null\s*\)/.test(code(f)))
+    check("Q4 · the old conditional ternary is GONE from the three content-intel sites (comment-stripped source), each now reads its row's owner through rowOwnerScope and pins through applyRowOwnerScope, and none spells `IS NULL` itself (POSITIVE CONTROL: the finder catches both old shapes, and not the same text inside a comment)",
+      left.length === 0 && pinned && oldTernaries(OLD_LINE).length === 1 && oldTernaries(OLD_AGG).length === 1 && oldTernaries(stripComments(`// ${OLD_LINE}`)).length === 0,
+      { left, pinned })
+    // The named branch is taken for SQL NULL itself, never for a falsy value (a copy that tests falsiness is caught).
+    const helperSrc = code("lib/kernel/tenant-scope.ts")
+    const fnBody = (s: string) => { const at = s.indexOf("export function rowOwnerScope("); return at < 0 ? "" : s.slice(at, s.indexOf("\n}\n", at)) }
+    const namedNull = (s: string) => { const b = fnBody(s); return /if \(rowBrokerageId === null\)/.test(b) && !/!\s*rowBrokerageId\b|rowBrokerageId\s*\?\?|rowBrokerageId\s*\|\||rowBrokerageId\s*==\s*null/.test(b) }
+    check("Q4 · the platform-owned branch is EXPLICIT: rowOwnerScope takes it only for `=== null`, never on a falsy value (POSITIVE CONTROL: a copy that writes `if (!rowBrokerageId)` is caught)",
+      namedNull(helperSrc) && !namedNull(helperSrc.replace("if (rowBrokerageId === null)", "if (!rowBrokerageId)")), fnBody(helperSrc).slice(0, 200))
+  }
+
   console.log("\n──────────────────────────────────────────────────")
   if (fails.length) { console.log("FAILURES:"); fails.forEach((f) => console.log("  - " + f)) }
   console.log(`${passed} passed, ${failed} failed`)
@@ -1512,6 +1622,9 @@ async function main() {
   · Address matching: e-mail case-insensitively, phone by the suppression gate's own number variants, a mailing address by its
     ZIP + house number and then a normalized street. A first-party copy stored in a form none of these match is not seen
     (refused). An address-only send is judged on at most 50 records per table holding it.
+  · §Q drives the Reddit door with the connector answered from a fixture and the Apify door with a non-idea actor (the run is the
+    counted seam). The in-memory client treats a missing column as NULL for IS NULL. A refused topic score is logged (console),
+    not stored; nothing reads that log. The live tables hold no empty-string tenant to refuse (not read live here).
   · Calls are driven with a FRESH stored DNC verdict on each contact (so the TCPA gate's consent rule is what answers, not the
     live scrub, which no provider is configured for here). Quiet hours are never reached: every call is refused before them.`)
   if (failed > 0) process.exit(1)

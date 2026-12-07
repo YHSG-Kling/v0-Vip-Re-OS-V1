@@ -487,8 +487,11 @@ function testVocabulary(pageFile: string) {
 
   // Render visibility uses the SHARED evaluator, not a second copy of the rule.
   const s = stripComments(src)
-  check("render visibility reuses evaluateRenderReadiness from prelisting-delivery",
-    /import\s*\{[^}]*evaluateRenderReadiness[^}]*\}\s*from\s*"@\/lib\/listing-presentation\/prelisting-delivery"/.test(s))
+  // WAVE 159 (159K3 follow-up): the SHARED reader moved from evaluateRenderReadiness (a status column) to 159V's probed
+  // rendition reader, lib/video/playable-video.ts videoForChannels. The RULE held here is unchanged — one shared reader,
+  // never a local copy — so the check names whichever survivor the page imports and refuses a page that imports neither.
+  check("render visibility reuses the ONE shared rendition reader (videoForChannels from lib/video/playable-video)",
+    /import\(\s*"@\/lib\/video\/playable-video"\s*\)/.test(s) && /\bvideoForChannels\s*\(/.test(s))
   check("the page does not re-implement the 'succeeded' rule locally",
     !/render_status\s*===\s*"succeeded"/.test(s))
   check("the page applies the canonical customer-facing price guard",

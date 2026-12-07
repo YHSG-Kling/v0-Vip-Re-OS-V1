@@ -114,6 +114,9 @@ export async function revertPolicy(
   if (!gate.ok) return { ok: false, error: gate.error }
   const parsed = parsePolicyKey(String(policyKey ?? ""))
   if (!parsed) return { ok: false, error: "Unknown policy key." }
+  // A consent (an outside accountant's statement share) is never re-applied from history: only its own writer, on a person's
+  // explicit choice, may grant it (lib/kernel/tenant-policy.ts revertRefused).
+  if (parsed.def.revertRefused) return { ok: false, error: parsed.def.revertRefused }
   if (!Number.isInteger(version) || version < 1) return { ok: false, error: "Pick a version to revert to." }
 
   const svc = createServiceClient()

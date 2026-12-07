@@ -571,7 +571,7 @@ export default function DesignStudioEditor({ initialDesignId, onClose }: { initi
                     <div>
                       <p className="text-xs text-muted-foreground">Replace with one of your own photos (each has a recorded right to use it)</p>
                       {opened.media.length === 0 ? <p className="mt-1 text-xs">No photo in your library has a recorded right yet. Upload one in the studio with its rights, or use an attested listing photo.</p> : (
-                        <ul className="mt-2 grid max-h-48 grid-cols-3 gap-1 overflow-auto">
+                        <ul className="mt-2 grid max-h-48 grid-cols-2 gap-1 overflow-auto sm:grid-cols-3">
                           {opened.media.map((m) => (
                             <li key={`${m.table}:${m.id}`}>
                               <button type="button" onClick={() => pickPhoto(m)} aria-pressed={selected.assetRef?.id === m.id} aria-label={`${m.label} — ${m.rights.basis.replace(/_/g, " ")}, ${m.rights.holder}`} className={`block aspect-square w-full overflow-hidden rounded border ${selected.assetRef?.id === m.id ? "border-primary ring-2 ring-primary" : "border-border"} ${focusRing}`}>

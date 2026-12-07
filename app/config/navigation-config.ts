@@ -1533,7 +1533,11 @@ const NAV_SECTION_BY_ID_AND_HREF: Readonly<Record<string, NavSectionKey>> = {
   'reports /compliance/reports': 'deals',
 }
 
-/** PURE — the section one top-level item belongs to; null when it is not classified (the guard holds that at zero). */
+/**
+ * PURE — the section one top-level item belongs to; null when it is not classified (the guard holds that at zero).
+ *
+ * @proofSeam scripts/wave159-k1-guard.ts asserts every top-level item lands in exactly one section; the production callers are the grouping and breadcrumb builders in this file.
+ */
 export function navSectionOf(item: Pick<NavItem, 'id' | 'href'>): NavSectionKey | null {
   if (item.href) {
     const pair = NAV_SECTION_BY_ID_AND_HREF[`${item.id} ${item.href}`]
@@ -1589,6 +1593,7 @@ function menuTrailFor(pathname: string, items: readonly NavItem[]): NavItem[] | 
   return best
 }
 
+/** @proofSeam scripts/wave159-k1-guard.ts drives the breadcrumb trail on fixture routes; the production caller is the shell model builder below in this file. */
 export function breadcrumbsFor(pathname: string, items: readonly NavItem[], roles: readonly string[] | undefined | null): NavCrumb[] {
   const trail = menuTrailFor(pathname, items)
   if (!trail) return []

@@ -18,6 +18,16 @@
  * lib/documents/receipt-intake.ts) and of vendor money (app/actions/vendor-payments.ts submitVendorInvoice, markVendorChargePaid,
  * markInvoicePaid, getVendorEarningsSummary, createVendorInvoice) through the real act-as seam (lib/platform/acting-context.ts).
  *
+ * §12 (the resume, gate G159-19 and owner canaries 3, 23, 24, 32, 33, 34, 35) drives the owner rulings: OC-2 an office broker opens
+ * only their office's billing (app/actions/billing.ts); OC-13 a buyer's or seller's agreement names the LOCATION brokerage on the
+ * draft, the record, the ledger, the listing form and the rendered signing card; OC-10 vendor earnings at the sponsoring office
+ * (app/actions/vendor-payments.ts, the billing page, the invitation that records the sponsor); OC-11 the outside accountant's
+ * statement only on a recorded, confirmed, revocable share (lib/kernel/financial.ts, the tenant policy store, the action ledger) —
+ * and, preserved with one driven transition each, the payer-cancellation conversion offer, brokerage→team→agent vs direct payout,
+ * commission and referral holds, the closing-gift setting and the manual reminder at the final walkthrough. The m1365 packet's
+ * columns are run both ways: present (as after the owner applies it) and absent (today's live schema — a read naming one gets
+ * 42703, and a write naming one is refused whole with PGRST204, as PostgREST answers each).
+ *
  * Stubbed (counted, never a product edit): server-only; lib/supabase/service (the in-memory client, creations counted);
  * lib/supabase/server (the same client + the session user); lib/identity/get-agent-context (the session's seat); lib/kernel/emit and
  * lib/kernel/notification-engine (no fan-out); lib/teams/team-scope leadsAgentsTeam (answered from teams.team_lead_id +
@@ -34,7 +44,7 @@ import { pathToFileURL } from "node:url"
 import { join } from "node:path"
 import { stripComments } from "./strip-comments"
 import { mentionsFigure, figureFinderControl } from "./figure-absence"
-import { memSupabase, type MemClient, type Row } from "./in-memory-supabase"
+import { memSupabase, type MemClient, type MemOptions, type Row } from "./in-memory-supabase"
 
 const ROOT = process.env.W159A1_ROOT || process.cwd()
 const AT_BASE = ROOT !== process.cwd()
@@ -58,10 +68,32 @@ G.__A1 = { mem: null as MemClient | null, refuse: null as string | null, svcCall
 G.__A1.db = () => {
   const m = G.__A1.mem as MemClient
   const table = G.__A1.refuse as string | null
-  if (!table) return m
-  const refusal = { data: null, error: { message: "permission denied (fixture)", code: "42501" } }
-  const chain: any = new Proxy(function () {}, { get: (_t, k) => (k === "then" ? (res: (v: unknown) => unknown) => res(refusal) : k === "maybeSingle" || k === "single" ? async () => refusal : () => chain), apply: () => chain })
-  return new Proxy(m as any, { get: (t, k) => (k === "from" ? (tb: string) => (tb === table ? chain : t.from(tb)) : t[k]) })
+  // §12: a read the fake cannot project (nested embeds) is answered with ONE fixed row per table (G.__A1.fixed).
+  const fixed = (G.__A1.fixed ?? null) as Record<string, Row> | null
+  // §12: TODAY'S LIVE WRITE ANSWER. PostgREST refuses a whole INSERT / UPDATE / UPSERT that names an absent column with PGRST204
+  // (CLAUDE.md §3), where the fake answers 42703. With G.__A1.pgrst204 set ({ table: [columns] }) such a write is answered as
+  // PostgREST answers it, and counted; reads still reach the fake (42703, as a read naming the column gets).
+  const absentOnWrite = (G.__A1.pgrst204 ?? null) as Record<string, string[]> | null
+  if (!table && !fixed && !absentOnWrite) return m
+  const answer = (res: { data: unknown; error: unknown }): any => {
+    const chain: any = new Proxy(function () {}, { get: (_t, k) => (k === "then" ? (ok: (v: unknown) => unknown) => ok(res) : k === "maybeSingle" || k === "single" ? async () => res : () => chain), apply: () => chain })
+    return chain
+  }
+  const refusal = answer({ data: null, error: { message: "permission denied (fixture)", code: "42501" } })
+  const liveWrites = (tb: string, builder: any): any => {
+    const cols = absentOnWrite?.[tb]
+    if (!cols) return builder
+    return new Proxy(builder, { get: (b, k) => {
+      if (k !== "insert" && k !== "update" && k !== "upsert") { const v = b[k]; return typeof v === "function" ? v.bind(b) : v }
+      return (payload: Row | Row[], ...rest: unknown[]) => {
+        const hit = (Array.isArray(payload) ? payload : [payload]).flatMap((r) => Object.keys(r ?? {})).find((c) => cols.includes(c))
+        if (!hit) return b[k](payload, ...rest)
+        G.__A1.pgrst204Hits = (G.__A1.pgrst204Hits ?? 0) + 1
+        return answer({ data: null, error: { message: `Could not find the '${hit}' column of '${tb}' in the schema cache`, code: "PGRST204" } })
+      }
+    } })
+  }
+  return new Proxy(m as any, { get: (t, k) => (k === "from" ? (tb: string) => (tb === table ? refusal : fixed && fixed[tb] ? answer({ data: fixed[tb], error: null }) : liveWrites(tb, t.from(tb))) : t[k]) })
 }
 const S = "globalThis.__A1"
 const STUBS: Record<string, string> = {
@@ -87,13 +119,18 @@ G.fetch = async () => { G.__A1.fetches++; throw new Error("no network in the 159
 process.on("unhandledRejection", () => { /* fire-and-forget echoes in the doors; fatal to nothing */ })
 const dataUrl = (code: string) => `data:text/javascript,${encodeURIComponent(code)}`
 function aliasPath(rel: string): string | null {
-  for (const c of [rel, `${rel}.ts`, `${rel}.tsx`, `${rel}/index.ts`, `${rel}/index.tsx`]) { const p = join(ROOT, c); if (existsSync(p) && !statSync(p).isDirectory()) return p }
+  // tsconfig paths: "@/components/*" is "./app/components/*" (tried first), then "@/*" is "./*".
+  const bases = rel.startsWith("components/") ? [`app/${rel}`, rel] : [rel]
+  for (const b of bases) for (const c of [b, `${b}.ts`, `${b}.tsx`, `${b}/index.ts`, `${b}/index.tsx`]) { const p = join(ROOT, c); if (existsSync(p) && !statSync(p).isDirectory()) return p }
   return null
 }
 registerHooks({
   resolve(spec: string, ctx: any, next: any) {
     if (STUBS[spec] !== undefined) return { url: dataUrl(STUBS[spec]), shortCircuit: true }
     const a = spec.startsWith("@/") ? aliasPath(spec.slice(2)) : null
+    // A .tsx target is handed on as a file URL so the TypeScript loader resolves (and therefore compiles) it — Node's own
+    // type stripping, which loads the aliased .ts files, does not take .tsx (§12 renders the buyer's signing card).
+    if (a && a.endsWith(".tsx")) return next(pathToFileURL(a).href, ctx)
     return a ? { url: pathToFileURL(a).href, shortCircuit: true } : next(spec, ctx)
   },
 })
@@ -125,7 +162,7 @@ const TENANT_A = { mtdGross: 68765, mtdSplits: 53209, ytdGross: 687654, ytdSplit
 const OFFICE2_FIGURES = ["543210", "543,210", "432101", "432,101", "111109", "111,109", "54321", "54,321"]
 const TENANT_B_FIGURES = ["987654", "987,654", "98765", "98,765", "123456", "123,456"]
 
-function world(): MemClient {
+function world(opts: MemOptions = {}): MemClient {
   const usr = (uid: string, b: string, t: string, email: string, location_id: string | null = null, team_id: string | null = null): Row =>
     ({ id: uid, brokerage_id: b, user_type: t, platform_role: null, location_id, team_id, email, deleted_at: null })
   const ag = (aid: string, uid: string, b: string, team_id: string | null, location_id: string | null): Row => ({ id: aid, user_id: uid, brokerage_id: b, team_id, location_id, is_active: true })
@@ -183,9 +220,9 @@ function world(): MemClient {
       { id: CAPB, brokerage_id: BB, agent_id: AGB1, cap_amount: 20000, cap_paid_to_date: 7000, is_capped: false, anniversary_start: "2026-01-01", anniversary_end: "2026-12-31" },
     ],
     email_queue: [], commission_splits: [], activities: [], agent_action_ledger: [],
-  }, { uuidIds: true })
+  }, { uuidIds: true, ...opts })
 }
-const fresh = () => { G.__A1.mem = world(); return G.__A1.mem as MemClient }
+const fresh = (opts: MemOptions = {}) => { G.__A1.pgrst204 = null; G.__A1.pgrst204Hits = 0; G.__A1.mem = world(opts); return G.__A1.mem as MemClient }
 fresh()
 const T = (t: string): Row[] => ((G.__A1.mem as MemClient).tables[t] ?? []) as Row[]
 const withRefused = async <R,>(table: string, f: () => Promise<R>): Promise<R> => { G.__A1.refuse = table; try { return await f() } finally { G.__A1.refuse = null } }
@@ -1043,6 +1080,450 @@ async function main() {
       gatePassed(aL2) && gatePassed(aA) && gatePassed(aO) && refusedAs(aA1, /Only the listing's agent/), { aL2, aA, aO, aA1 })
   }
 
+  // ═══ §12 — THE RESUME: owner rulings OC-2, OC-10, OC-11, OC-13 (owner canaries 3, 23, 24, 32, 33, 34, 35; gate G159-19) ══════
+  // m1365 (OWNER SQL PACKET — NOT APPLIED) adds vendors.sponsor_location_id and the agreements' location_id + responsible_brokerage.
+  // Where the packet matters a canary runs on a database WITH those columns (as after the owner applies it) and on one WITHOUT them
+  // (today's live schema: a read naming an absent column gets 42703, and a write naming one is refused WHOLE with PGRST204, as
+  // PostgREST answers each — CLAUDE.md §3).
+  const NOT_APPLIED: MemOptions = { missingColumns: { vendors: ["sponsor_location_id"], buyer_broker_agreements: ["location_id", "responsible_brokerage"], listing_agreements: ["location_id", "responsible_brokerage"] } }
+  const notApplied = () => { const m = fresh(NOT_APPLIED); G.__A1.pgrst204 = NOT_APPLIED.missingColumns; return m }
+  const AGA4 = id("c", 8), U_AGA4 = id("a", 15)
+  const AG4: Ctx = { userId: U_AGA4, agentId: AGA4, brokerageId: BA, userType: "agent", isTenantPrincipal: false }
+  /** Each office's OWN licensed identity (and the tenant's), plus an agent with no office — distinct names, so a wrong one is found. */
+  const offices = () => {
+    const t = (G.__A1.mem as MemClient).tables
+    Object.assign(t.brokerages.find((b) => b.id === BA)!, { name: "Coastline Holdings", license_number: "T-0001", license_state: "FL", address: "9 Main St", city: "Pace", state: "FL", zip: "32571", phone: "555-0100" })
+    Object.assign(t.locations.find((l) => l.id === LA1)!, { legal_name: "Harbor Realty LLC", license_number: "H-1111", license_state: "FL", address: "1 Harbor Way", city: "Destin", state: "FL", seat_cap: 12 })
+    Object.assign(t.locations.find((l) => l.id === LA2)!, { legal_name: "Summit Realty LLC", license_number: "S-2222", license_state: "FL", address: "2 Summit Rd", city: "Navarre", state: "FL", seat_cap: 7 })
+    const clear = { license_expiry: "2099-12-31", ce_hours_required: 0, ce_hours_completed: 0, ce_cycle_end_date: "2099-12-31", ethics_due_date: "2099-12-31" }
+    for (const a of t.agents.filter((x) => x.brokerage_id === BA)) Object.assign(a, clear)
+    seed("users", [{ id: U_AGA4, brokerage_id: BA, user_type: "agent", platform_role: null, location_id: null, team_id: null, email: "agent4@harbor.test", deleted_at: null }])
+    seed("agents", [{ id: AGA4, user_id: U_AGA4, brokerage_id: BA, team_id: null, location_id: null, is_active: true, ...clear }])
+  }
+  /** Office 2 closes: tenant A has ONE active office. */
+  const singleOffice = () => { Object.assign(T("locations").find((l) => l.id === LA2)!, { status: "inactive" }) }
+  const ledgerOf = (action: string) => T("agent_action_ledger").filter((r) => r.action === action)
+  const providersAt12 = G.__A1.providers
+
+  section("§12 · T59 — owner canary 3: an office broker opens ONLY their office's billing; payment, refunds and the tenant account stay with the owner / finance")
+  {
+    const BL = await load("app/actions/billing.ts")
+    check("the billing doors load", !BL.__err, BL.__err)
+    const SUB = id("f", 91), INV = id("f", 92)
+    const acct = () => {
+      offices()
+      seed("subscriptions", [{ id: SUB, brokerage_id: BA, status: "active", tier_id: null, stripe_customer_id: null, created_at: "2026-01-01T00:00:00.000Z" }])
+      seed("billing_invoices", [{ id: INV, brokerage_id: BA, invoice_date: "2026-02-01", amount_due: 4321.09, status: "paid" }])
+    }
+    const PAY_WORDS = /Payment-method, refund and payment changes need the tenant owner's or finance's authority/
+    const ACCOUNT_WORDS = /The workspace's own account is opened by the tenant owner or finance/
+    const officesOf = (v: any) => ((v?.offices ?? []) as Row[]).map((o) => String(o.id))
+    fresh(); acct()
+    const m = mark(), p0 = G.__A1.providers
+    const vB = await asSeat(BRK1, () => BL.getOfficeBillingViewAction())
+    const subB = await asSeat(BRK1, () => BL.getCurrentSubscription())
+    const invB = await asSeat(BRK1, () => BL.getInvoiceHistory())
+    const portalB = await asSeat(BRK1, () => BL.createBrokerageBillingPortalAction())
+    const saveB = await asSeat(BRK1, () => BL.acceptCancellationSaveOfferAction())
+    const checkoutB = await asSeat(BRK1, () => BL.startSubscriptionCheckout(BA, id("f", 93), "monthly"))
+    const cancelB = await asSeat(BRK1, () => BL.cancelSubscription(SUB))
+    const seatsB = await asSeat(BRK1, () => BL.getSeatDoorAction())
+    check("T59 NEGATIVE (the finding; RED AT BASE) — the office-1 broker's billing page holds Harbor Office only (no Summit Office, no tenant aggregate); the tenant's subscription and the platform's invoices are not theirs; the card portal, the save offer, a checkout, cancelling and the seat door are refused in the rule's words; ZERO writes, no payment rail reached",
+      vB?.ok === true && vB.scope === "offices" && sameSet(officesOf(vB), [LA1]) && vB.tenantVendorAggregate === null && !/Summit/.test(blob(vB))
+        && subB === null && Array.isArray(invB) && invB.length === 0 && !mentionsFigure(blob(invB), "4321.09")
+        && refusedAs(portalB, PAY_WORDS) && refusedAs(saveB, PAY_WORDS) && PAY_WORDS.test(String(checkoutB?.__threw)) && PAY_WORDS.test(String(cancelB?.__threw)) && refusedAs(seatsB, ACCOUNT_WORDS)
+        && moneyWrites(m).length === 0 && G.__A1.providers === p0,
+      { vB, subB, invB, portalB, saveB, checkoutB, cancelB, seatsB, writes: moneyWrites(m).map((w) => `${w.op} ${w.table}`) })
+    const v2 = await asSeat(BRK2, () => BL.getOfficeBillingViewAction()), vA = await asSeat(AG1, () => BL.getOfficeBillingViewAction())
+    check("T59 NEGATIVE (RED AT BASE) — the office-2 broker admin's billing page holds Summit Office only; an agent is refused billing in words",
+      v2?.ok === true && sameSet(officesOf(v2), [LA2]) && vA?.ok === false && /Billing is opened by the tenant owner, finance or an office's broker/.test(String(vA.error)), { v2, vA })
+    const vO = await asSeat(OWN, () => BL.getOfficeBillingViewAction())
+    const subO = await asSeat(OWN, () => BL.getCurrentSubscription())
+    const invO = await asSeat(OWN, () => BL.getInvoiceHistory())
+    const portalO = await asSeat(OWN, () => BL.createBrokerageBillingPortalAction())
+    const seatsL = await asSeat(LEAD1, () => BL.getSeatDoorAction())
+    check("T59 POSITIVE — the owner opens the tenant account: both offices (seat caps 12 and 7) and the vendor aggregate, the subscription and the invoice, and passes the reach to the card portal; a team lead keeps the commerce roster's seat door (no books reach is asked of them)",
+      vO?.ok === true && vO.scope === "tenant" && sameSet(officesOf(vO), [LA1, LA2]) && (vO.offices as Row[]).find((o) => o.id === LA1)?.seatCap === 12 && !!vO.tenantVendorAggregate
+        && subO?.id === SUB && ids(invO).includes(INV) && !refusedAs(portalO, PAY_WORDS) && !portalO?.__threw && !refusedAs(seatsL, ACCOUNT_WORDS) && !refusedAs(seatsL, PAY_WORDS) && !seatsL?.__threw,
+      { vO, subO: subO?.id ?? subO, invO: ids(invO), portalO, seatsL })
+    fresh(); acct(); singleOffice()
+    const subS = await asSeat(BRK1, () => BL.getCurrentSubscription()), vS = await asSeat(BRK1, () => BL.getOfficeBillingViewAction())
+    check("T59 POSITIVE — a tenant with ONE active office: its broker opens the tenant account exactly as before (the subscription, the tenant scope) — no single-office tenant loses a door",
+      subS?.id === SUB && vS?.ok === true && vS.scope === "tenant", { subS: subS?.id ?? subS, vS })
+    fresh(); acct()
+    const vR = await withRefused("locations", () => asSeat(BRK1, () => BL.getOfficeBillingViewAction()))
+    check("T59 NEGATIVE (fail closed; RED AT BASE) — when the office roster cannot be read, the office broker's billing page is refused in words, never the tenant's",
+      vR?.ok === false && /could not be read/.test(String(vR.error)) && (vR.offices ?? []).length === 0, vR)
+  }
+
+  section("§12 · T60 — owner canary 23: a buyer's agreement names the LOCATION brokerage (the agent's office) on the draft, the record, the ledger and the card the buyer signs")
+  {
+    const BBA = await load("app/actions/buyer-broker-agreements.ts"), CI = await load("lib/brokerage/compliance-identity.ts")
+    check("the buyer's agreement doors and the responsible-office resolver load", !BBA.__err && !CI.__err && typeof CI.resolveResponsibleOfficeBrokerage === "function", { BBA: BBA.__err, CI: CI.__err })
+    const C1 = id("f", 1), C2 = id("f", 2), C4 = id("f", 5), K9 = id("f", 12)
+    const buyers = () => seed("contacts", [
+      { id: C1, contact_id: id("f", 3), brokerage_id: BA, agent_id: AGA1, first_name: "Avery", email: "avery@example.test" },
+      { id: C2, contact_id: id("f", 4), brokerage_id: BA, agent_id: AGA2, first_name: "Blake", email: "blake@example.test" },
+      { id: C4, contact_id: id("f", 6), brokerage_id: BA, agent_id: AGA4, first_name: "Casey", email: "casey@example.test" },
+    ])
+    const draft = (buyer: string) => ({ buyerContactId: buyer, agreementType: "exclusive", commissionPercentage: 2.5, commissionPayer: "seller" })
+    const rowsOf = () => T("buyer_broker_agreements")
+    const landed = (from: number) => moneyWrites(from).filter((w) => w.table === "buyer_broker_agreements" && w.op === "insert").length
+    fresh(); offices(); buyers()
+    const d1 = await asSeat(AG1, () => BBA.createBBADraftAction(draft(C1)))
+    const d2 = await asSeat(AG2, () => BBA.createBBADraftAction(draft(C2)))
+    const r1 = rowsOf().find((r) => r.id === d1?.agreementId), r2 = rowsOf().find((r) => r.id === d2?.agreementId)
+    const led = ledgerOf("transaction.buyer_agreement.draft").map((l) => l.detail?.responsible_brokerage?.location_id)
+    check("T60 POSITIVE (m1365 applied; RED AT BASE) — agent 1's draft names Harbor Realty LLC (Harbor Office) and the OFFICE's license, never the parent tenant; agent 2's names Summit Realty LLC; each row records its office (location_id) and what it named; the draft's ledger row carries the same office",
+      d1?.ok === true && /Harbor Realty LLC \(Harbor Office\)/.test(String(d1.responsibleBrokerage)) && /H-1111/.test(String(d1.responsibleBrokerage)) && !/Coastline|T-0001/.test(String(d1.responsibleBrokerage))
+        && d2?.ok === true && /Summit Realty LLC/.test(String(d2.responsibleBrokerage)) && /S-2222/.test(String(d2.responsibleBrokerage))
+        && r1?.location_id === LA1 && r1?.responsible_brokerage?.legal_name === "Harbor Realty LLC" && r2?.location_id === LA2 && r2?.responsible_brokerage?.license_number === "S-2222"
+        && led.includes(LA1) && led.includes(LA2),
+      { d1, d2, r1: r1 && [r1.location_id, r1.responsible_brokerage], r2: r2 && r2.location_id, led })
+    let m = mark()
+    const d4 = await asSeat(AG4, () => BBA.createBBADraftAction(draft(C4)))
+    check("T60 NEGATIVE (RED AT BASE) — an agent with NO office in a multi-office tenant is refused in words before anything is written (an agreement never guesses its supervising office), ZERO agreement rows",
+      d4?.ok === false && /not assigned to an office/.test(String(d4.error)) && landed(m) === 0, d4)
+    notApplied(); offices(); buyers(); m = mark()
+    const n1 = await asSeat(AG1, () => BBA.createBBADraftAction(draft(C1)))
+    const n1Refusals = G.__A1.pgrst204Hits
+    check("T60 NEGATIVE (m1365 NOT applied — today's live schema; RED AT BASE) — a multi-office tenant's draft is refused in words: the record cannot yet name its office, so nothing is drafted (the insert naming the office was REACHED and refused PGRST204 exactly once, and wrote nothing: ZERO rows)",
+      n1?.ok === false && /cannot yet name the office/.test(String(n1.error)) && n1Refusals === 1 && landed(m) === 0 && rowsOf().length === 0, { n1, n1Refusals })
+    notApplied(); offices(); buyers(); singleOffice(); m = mark()
+    const s1 = await asSeat(AG1, () => BBA.createBBADraftAction(draft(C1)))
+    check("T60 POSITIVE (m1365 NOT applied) — a tenant with ONE active office keeps drafting as before: after the one PGRST204 refusal, one row, written without the absent columns, naming its one office",
+      s1?.ok === true && G.__A1.pgrst204Hits === 1 && landed(m) === 1 && rowsOf().length === 1 && !("location_id" in (rowsOf()[0] ?? {})) && /Harbor Realty LLC/.test(String(s1.responsibleBrokerage)), { s1, hits: G.__A1.pgrst204Hits, rows: rowsOf() })
+    // An existing agreement names the office RECORDED on it (applied), else the agent's office now (not applied); never another tenant's.
+    const k9 = (rec: boolean) => seed("buyer_broker_agreements", [{ id: K9, brokerage_id: BA, agent_id: AGA1, status: "pending_signature", ...(rec ? { location_id: LA2 } : {}) }])
+    const named = (b: string) => quiet(() => CI.agreementResponsibleOffice(G.__A1.db(), { table: "buyer_broker_agreements", id: K9, brokerageId: b, agentId: AGA1 }))
+    fresh(); offices(); k9(true); const recd = await named(BA)
+    notApplied(); offices(); k9(false); const now1 = await named(BA), cross = await named(BB)
+    check("T60 POSITIVE — an agreement already drafted names the office recorded on it (Summit, though the agent now sits in Harbor); without the column it names the agent's office now; NEGATIVE: read against another tenant, it names no office of that tenant",
+      recd?.ok === true && /Summit Realty LLC/.test(String(recd.line)) && now1?.ok === true && /Harbor Realty LLC/.test(String(now1.line)) && cross?.ok === false, { recd, now1, cross })
+    // The card the buyer signs (rendered with react-dom/server).
+    const React = await import("react")
+    const { renderToStaticMarkup } = await import("react-dom/server")
+    const SC = await load("app/components/portal/BuyerBrokerAgreementSignCard.tsx")
+    check("the buyer's signing card loads (react-dom/server renders it)", !SC.__err && typeof SC.BuyerBrokerAgreementSignCard === "function", SC.__err ?? Object.keys(SC))
+    const props = { agreementId: K9, agreementType: "exclusive", commissionLine: "2.5% paid by the seller.", expirationDate: null, agentName: "Avery Agent" }
+    const html = (line: string | null) => { try { return typeof SC.BuyerBrokerAgreementSignCard === "function" ? renderToStaticMarkup(React.createElement(SC.BuyerBrokerAgreementSignCard, { ...props, brokerageLine: line })) : "" } catch (e) { return `THREW ${String(e)}` } }
+    const withLine = html("Harbor Realty LLC (Harbor Office) · License H-1111 (FL)"), noLine = html(null)
+    check("T60 POSITIVE (RED AT BASE) — the card the buyer signs says which licensed office the agreement is with (rendered)",
+      /Your agreement is with Harbor Realty LLC \(Harbor Office\)/.test(withLine) && /supervises Avery Agent/.test(withLine), withLine.slice(0, 700))
+    const card = stripComments(raw("app/components/portal/BuyerBrokerAgreementSignCard.tsx"))
+    const gatedSign = (src: string) => /disabled=\{[^}]*!brokerageLine[^}]*\}/.test(src)
+    check("T60 NEGATIVE (RED AT BASE) — when the office cannot be confirmed the card says so, and its Sign button is held until it is (stripped source); POSITIVE CONTROL: the finder recognises the held button and passes the base shape",
+      /could not be confirmed yet/.test(noLine) && gatedSign(card) && gatedSign("<Button disabled={!consented || !brokerageLine}>") && !gatedSign("<Button disabled={!consented || isSigning}>"), noLine.slice(0, 700))
+  }
+
+  section("§12 · T61 — owner canary 24: a seller's (listing) agreement names the LOCATION brokerage on its form, and the send records it — or refuses before the envelope")
+  {
+    const LK = await load("lib/kernel/listings.ts"), LKA = await load("app/actions/listings-kernel.ts")
+    check("the listing form and the listing agreement send load", !LK.__err && !LKA.__err, { LK: LK.__err, LKA: LKA.__err })
+    const LS1 = id("f", 81), LS2 = id("f", 82), LS4 = id("f", 84)
+    // The form's read embeds the seller, the agent and the agent's tenant (the fake has no embeds): it is answered with this row.
+    const formRow = (ls: string, agentId: string): Row => ({
+      id: ls, address: "5 Gulf Dr", city: "Destin", state: "FL", zip: "32541", list_price: 650000, bedrooms: 3, bathrooms: 2, sqft: 1800, property_type: "single_family",
+      seller: { id: id("f", 85), first_name: "Sam", last_name: "Seller", email: "sam@example.test", phone: null },
+      agent: { id: agentId, brokerage_id: BA, users: { first_name: "Avery", last_name: "Agent", email: "agent@harbor.test" }, license_number: "A-777", license_state: "FL",
+        brokerage: { name: "Coastline Holdings", address: "9 Main St", address_line2: null, city: "Pace", state: "FL", zip: "32571", phone: "555-0100", license_number: "T-0001" } },
+    })
+    const prefill = async (ctx: Ctx, ls: string, agentId: string) => { G.__A1.fixed = { listings: formRow(ls, agentId) }; try { return await asSeat(ctx, () => LK.prefillListingFormFromRecord({ listingId: ls })) } finally { G.__A1.fixed = null } }
+    fresh(); offices()
+    const p1 = await prefill(AG1, LS1, AGA1), p2 = await prefill(AG2, LS2, AGA2), p4 = await prefill(AG4, LS4, AGA4)
+    const f1 = p1?.prefillData ?? {}, f2 = p2?.prefillData ?? {}
+    check("T61 POSITIVE (RED AT BASE) — the listing agreement form names agent 1's office (Harbor Realty LLC, its license H-1111, its address) and agent 2's (Summit Realty LLC, S-2222) — never the parent tenant's name or license",
+      p1?.success === true && f1.brokerageName === "Harbor Realty LLC" && f1.brokerageLicense === "H-1111" && /1 Harbor Way/.test(String(f1.brokerageAddress))
+        && p2?.success === true && f2.brokerageName === "Summit Realty LLC" && f2.brokerageLicense === "S-2222" && !/Coastline|T-0001/.test(blob([f1.brokerageName, f1.brokerageLicense, f2.brokerageName, f2.brokerageLicense])),
+      { f1: p1?.success ? [f1.brokerageName, f1.brokerageLicense, f1.brokerageAddress] : p1, f2: p2?.success ? [f2.brokerageName, f2.brokerageLicense] : p2 })
+    check("T61 NEGATIVE (RED AT BASE) — an agent with no office in a multi-office tenant gets no form: refused in words (a seller's agreement never guesses the office)",
+      p4?.success === false && /not assigned to an office/.test(String(p4.error)), p4)
+    const listings = () => seed("listings", [
+      { id: LS1, brokerage_id: BA, agent_id: AGA1, address: "5 Gulf Dr", city: "Destin", state: "FL", seller_contact_id: null, status: "active" },
+      { id: LS4, brokerage_id: BA, agent_id: AGA4, address: "8 Pine Ln", city: "Pace", state: "FL", seller_contact_id: null, status: "active" },
+    ])
+    const send = (ls: string) => ({ listingId: ls, signers: [{ name: "Sam Seller", email: "sam@example.test", role: "seller" }], documents: [] })
+    const laWrites = (from: number) => moneyWrites(from).filter((w) => w.table === "listing_agreements").length
+    notApplied(); offices(); listings()
+    let m = mark(); const p0 = G.__A1.providers
+    const nS = await asSeat(AG1, () => LKA.sendListingAgreementForSignatureAction(send(LS1)))
+    check("T61 NEGATIVE (m1365 NOT applied — today's live schema; RED AT BASE) — a multi-office tenant's listing agreement is refused BEFORE the envelope (blocker 'responsible_office', in words): ZERO listing-agreement writes, no e-sign provider reached",
+      nS?.success === false && nS.blockerType === "responsible_office" && /cannot yet name the office/.test(String(nS.error)) && laWrites(m) === 0 && G.__A1.providers === p0, nS)
+    fresh(); offices(); listings(); m = mark()
+    const aS = await asSeat(AG1, () => LKA.sendListingAgreementForSignatureAction(send(LS1)))
+    const uS = await asSeat(AG4, () => LKA.sendListingAgreementForSignatureAction(send(LS4)))
+    notApplied(); offices(); listings(); singleOffice()
+    const sS = await asSeat(AG1, () => LKA.sendListingAgreementForSignatureAction(send(LS1)))
+    check("T61 POSITIVE — with m1365 applied, and on a ONE-office tenant without it, the send passes the office rule and stops at the door's next rule (nothing selected to sign: 'no_documents' — SIMULATED, no envelope); CONTROL: an unplaced agent is refused by the office rule",
+      aS?.blockerType === "no_documents" && sS?.blockerType === "no_documents" && uS?.blockerType === "responsible_office" && /not assigned to an office/.test(String(uS.error)) && G.__A1.providers === p0, { aS, sS, uS })
+    // THE EXECUTED AGREEMENT (markAgreementSigned): the record names the office, or a multi-office tenant is refused before it is written.
+    const EE = await load("app/actions/seller-listing/execution-engine.ts")
+    check("the executed listing agreement door loads", !EE.__err && typeof EE.markAgreementSigned === "function", EE.__err)
+    const execute = (ls: string) => ({ listingId: ls, uploadMode: "manual_upload" as const, documentUrl: "agreements/la-1.pdf" })
+    const laRowsOf = (ls: string) => T("listing_agreements").filter((r) => r.listing_id === ls)
+    notApplied(); offices(); listings(); m = mark()
+    const nE = await asSeat(AG1, () => EE.markAgreementSigned(execute(LS1)))
+    const nEHits = G.__A1.pgrst204Hits
+    check("T61 NEGATIVE (m1365 NOT applied — the executed agreement; RED AT BASE) — a multi-office tenant's executed listing agreement is refused in words: the insert naming the office was REACHED and refused PGRST204 exactly once, and nothing was recorded (ZERO listing-agreement rows)",
+      nE?.success === false && /cannot yet name the office/.test(String(nE.error)) && nEHits === 1 && laWrites(m) === 0 && laRowsOf(LS1).length === 0, { nE, nEHits })
+    notApplied(); offices(); listings(); singleOffice()
+    const sE = await asSeat(AG1, () => EE.markAgreementSigned(execute(LS1)))
+    const sRows = laRowsOf(LS1), sHits = G.__A1.pgrst204Hits
+    fresh(); offices(); listings()
+    const aE = await asSeat(AG1, () => EE.markAgreementSigned(execute(LS1)))
+    const aRows = laRowsOf(LS1)
+    check("T61 POSITIVE (the executed agreement; RED AT BASE) — with m1365 applied the executed agreement records agent 1's office (Harbor: location_id and the Harbor Realty LLC / H-1111 it named); on a ONE-office tenant without it, after the one PGRST204 refusal, one agreement is recorded as before, without the absent columns",
+      aRows.length === 1 && aRows[0].location_id === LA1 && aRows[0].responsible_brokerage?.legal_name === "Harbor Realty LLC" && aRows[0].responsible_brokerage?.license_number === "H-1111"
+        && sHits === 1 && sRows.length === 1 && !("location_id" in sRows[0]),
+      { aE, aRows: aRows.map((r) => [r.location_id, r.responsible_brokerage?.legal_name]), sE, sHits, sRows: sRows.length })
+    // An executed listing agreement names the office RECORDED on it (applied), else the agent's office now (not applied); never another tenant's.
+    const CI = await load("lib/brokerage/compliance-identity.ts")
+    const LAK = id("f", 86)
+    const la = (rec: boolean) => seed("listing_agreements", [{ id: LAK, brokerage_id: BA, listing_id: LS1, agent_user_id: U_AGA1, esign_status: "executed", ...(rec ? { location_id: LA2 } : {}) }])
+    const namedLA = (b: string) => quiet(() => CI.agreementResponsibleOffice(G.__A1.db(), { table: "listing_agreements", id: LAK, brokerageId: b, agentId: AGA1 }))
+    fresh(); offices(); la(true); const lRec = await namedLA(BA)
+    notApplied(); offices(); la(false); const lNow = await namedLA(BA), lCross = await namedLA(BB)
+    check("T61 POSITIVE (an executed listing agreement names its office; RED AT BASE) — the office recorded on it (Summit, though the agent now sits in Harbor); without the column (the read gets 42703) it names the agent's office now; NEGATIVE: read against another tenant, it names no office of that tenant",
+      lRec?.ok === true && /Summit Realty LLC/.test(String(lRec.line)) && lNow?.ok === true && /Harbor Realty LLC/.test(String(lNow.line)) && lCross?.ok === false, { lRec, lNow, lCross })
+  }
+
+  section("§12 · T62 — owner canaries 32/33: vendor earnings at the SPONSORING office; owner / finance see the tenant aggregate; the vendor sees its own; an unrelated office sees nothing")
+  {
+    const V = await load("app/actions/vendor-payments.ts"), BL = await load("app/actions/billing.ts"), VI = await load("app/actions/vendor-invite.ts")
+    check("the vendor earnings, billing and vendor invitation doors load", !V.__err && !BL.__err && !VI.__err, { V: V.__err, BL: BL.__err, VI: VI.__err })
+    const VA1 = id("f", 1), VA2 = id("f", 2), VA3 = id("f", 3), VA4 = id("f", 4)
+    const vend = (sponsored: boolean) => {
+      const s = (loc: string | null): Row => (sponsored ? { sponsor_location_id: loc } : {})
+      seed("vendors", [{ id: VA1, brokerage_id: BA, name: "Harbor Photo", email: null, ...s(LA1) }, { id: VA2, brokerage_id: BA, name: "Summit Staging", email: null, ...s(LA2) }, { id: VA3, brokerage_id: BA, name: "Gulf Movers", email: null, ...s(null) }])
+      seed("user_role_assignments", [{ user_id: U_VENA, vendor_id: VA1, brokerage_id: BA, role: "vendor" }])
+      seed("vendor_earnings", [
+        { id: id("f", 31), vendor_id: VA1, brokerage_id: BA, gross_amount: 1357.91, net_amount: 1246.82, status: "available" },
+        { id: id("f", 32), vendor_id: VA2, brokerage_id: BA, gross_amount: 8642.13, net_amount: 7531.24, status: "pending" },
+        { id: id("f", 33), vendor_id: VA3, brokerage_id: BA, gross_amount: 2468.35, net_amount: 2357.46, status: "paid_out" },
+      ])
+    }
+    const VA1_FIGS = ["1357.91", "1246.82"], VA2_FIGS = ["8642.13", "7531.24"], VA3_FIGS = ["2468.35", "2357.46"]
+    const sees = (ctx: Ctx, v: string) => asSeat(ctx, () => V.getVendorEarningsSummary(v))
+    const hides = (r: any, figs: string[]) => !!r && r.grossTotal === 0 && (r.invoices ?? []).length === 0 && !figs.some((f) => mentionsFigure(blob(r), f))
+    const office = (v: any, loc: string) => ((v?.offices ?? []) as Row[]).find((o) => o.id === loc)?.vendorEarnings
+    fresh(); offices(); vend(true)
+    const b2 = await sees(BRK1, VA2), b3 = await sees(BRK1, VA3), a1 = await sees(AG1, VA1), l1 = await sees(LEAD1, VA1), ven2 = await sees(VEN, VA2)
+    check("T62 NEGATIVE (canary 33; RED AT BASE) — the office-1 broker reads NONE of a vendor office 2 sponsors, and none of a vendor whose sponsor is not recorded (each refused in words, never a silent zero); an agent, a team lead, and the vendor's own seat asking for ANOTHER vendor see nothing",
+      hides(b2, VA2_FIGS) && /sponsored by an office outside your assignment/.test(String(b2?.error)) && hides(b3, VA3_FIGS) && /sponsoring office is not recorded/.test(String(b3?.error))
+        && hides(a1, VA1_FIGS) && !!a1?.error && hides(l1, VA1_FIGS) && !!l1?.error && hides(ven2, VA2_FIGS),
+      { b2, b3, a1, l1, ven2 })
+    const b1 = await sees(BRK1, VA1), k2 = await sees(BRK2, VA2), o2 = await sees(OWN, VA2), o3 = await sees(OWN, VA3), co2 = await sees(CO, VA2), v1 = await sees(VEN, VA1)
+    check("T62 POSITIVE (canary 32; RED AT BASE) — the office-1 broker reads the vendor THEIR office sponsors (as the sponsoring office), the office-2 broker admin office 2's; the owner and the compliance officer read every vendor (as the tenant), the unsponsored one included; the vendor reads its own",
+      b1?.grossTotal === 1357.91 && b1?.viewedAs === "sponsoring_office" && k2?.grossTotal === 8642.13 && k2?.viewedAs === "sponsoring_office"
+        && o2?.grossTotal === 8642.13 && o2?.viewedAs === "tenant" && o3?.netTotal === 2357.46 && co2?.viewedAs === "tenant" && v1?.grossTotal === 1357.91 && v1?.viewedAs === "vendor",
+      { b1, k2: [k2?.grossTotal, k2?.viewedAs, k2?.error], o2: [o2?.grossTotal, o2?.viewedAs], o3: o3?.netTotal, co2: [co2?.viewedAs, co2?.error], v1: [v1?.viewedAs, v1?.error] })
+    const vb = await asSeat(BRK1, () => BL.getOfficeBillingViewAction()), vo = await asSeat(OWN, () => BL.getOfficeBillingViewAction())
+    check("T62 POSITIVE (RED AT BASE) — the billing page: office 1's row carries the vendor it sponsors (gross 1357.91, available 1246.82) and nothing of office 2's or the unsponsored vendor's; the owner's carries office 2's and the TENANT AGGREGATE of all three (gross 12468.39, one unsponsored)",
+      vb?.ok === true && office(vb, LA1)?.gross === 1357.91 && office(vb, LA1)?.available === 1246.82 && vb.tenantVendorAggregate === null && ![...VA2_FIGS, ...VA3_FIGS].some((f) => mentionsFigure(blob(vb), f))
+        && vo?.ok === true && office(vo, LA2)?.gross === 8642.13 && Math.round(Number(vo.tenantVendorAggregate?.gross) * 100) === 1246839 && vo.tenantVendorAggregate?.unsponsoredVendors === 1 && vo.sponsorRecorded === true,
+      { vb: vb?.offices ?? vb, vo: vo?.tenantVendorAggregate ?? vo })
+    notApplied(); offices(); vend(false)
+    const nb1 = await sees(BRK1, VA1), no1 = await sees(OWN, VA1)
+    const nvb = await asSeat(BRK1, () => BL.getOfficeBillingViewAction()), nvo = await asSeat(OWN, () => BL.getOfficeBillingViewAction())
+    check("T62 NEGATIVE (m1365 NOT applied — today's live schema; fail closed) — with no sponsor column the office-1 broker reads NONE of the vendor's earnings (the sponsor is unknown, said in words); POSITIVE: the owner still reads them; the billing page says sponsors are not recorded and no office row carries vendor money",
+      hides(nb1, VA1_FIGS) && /sponsoring office is not recorded/.test(String(nb1?.error)) && no1?.grossTotal === 1357.91 && nvb?.ok === true && nvb.sponsorRecorded === false && office(nvb, LA1)?.gross === 0
+        && nvo?.ok === true && nvo.sponsorRecorded === false && nvo.tenantVendorAggregate?.unsponsoredVendors === 3 && office(nvo, LA1)?.gross === 0,
+      { nb1, no1: no1?.grossTotal, nvb, nvo: nvo?.tenantVendorAggregate ?? nvo })
+    // THE WRITER: the invitation records the inviter's office as the vendor's sponsor (first sponsor wins).
+    const invitee = (applied: boolean) => seed("vendors", [{ id: VA4, brokerage_id: BA, name: "Pace Painting", email: "painting@example.test", invited_by_user_id: null, invited_by_team_id: null, ...(applied ? { sponsor_location_id: null } : {}) }])
+    const sponsorOf = () => T("vendors").find((v) => v.id === VA4)?.sponsor_location_id
+    fresh(); offices(); invitee(true)
+    const i1 = await asSeat(AG1, () => VI.inviteVendorToPlatformAction({ vendorId: VA4 })); const first = sponsorOf()
+    const i2 = await asSeat(AG2, () => VI.inviteVendorToPlatformAction({ vendorId: VA4 })); const second = sponsorOf()
+    notApplied(); offices(); invitee(false)
+    const m = mark()
+    const iN = await asSeat(AG1, () => VI.inviteVendorToPlatformAction({ vendorId: VA4 }))
+    const iNHits = G.__A1.pgrst204Hits
+    check("T62 POSITIVE (the writer; RED AT BASE) — agent 1's invitation records the vendor's sponsoring office (Harbor Office, their team's); a later invitation by an office-2 agent does not move it (first sponsor wins); with m1365 not applied the invitation still lands, the sponsor write is reached and refused PGRST204 once, and no sponsor is written (SIMULATED: no invitation e-mail leaves — the fake has no auth admin)",
+      i1?.ok === true && first === LA1 && i2?.ok === true && second === LA1 && iN?.ok === true && iNHits === 1 && !moneyWrites(m).some((w) => w.table === "vendors" && "sponsor_location_id" in (w.payload ?? {})),
+      { i1, first, i2, second, iN, iNHits })
+    // The writer itself, beside its reader in lib/vendors/vendor-scope.ts: its answer is typed and in words, and its update is counted.
+    const VS = await load("lib/vendors/vendor-scope.ts")
+    const record = (userId: string, teamId: string | null) => quiet(() => VS.recordVendorSponsorOffice(G.__A1.db(), { vendorId: VA4, invitedByUserId: userId, invitedByTeamId: teamId }))
+    notApplied(); offices(); invitee(false)
+    const wN = await record(U_AGA1, TA1)
+    const wNHits = G.__A1.pgrst204Hits
+    fresh(); offices(); invitee(true)
+    const w1 = await record(U_AGA1, TA1), w2 = await record(U_AGA2, TA2), w4 = await record(U_AGA4, null)
+    check("T62 NEGATIVE (the writer before m1365; RED AT BASE) — recordVendorSponsorOffice reaches the update, PostgREST refuses it PGRST204 exactly once, and the answer is relayed in words ('not recorded yet … owner action pending'), never swallowed and never a sponsor; POSITIVE: with m1365 applied it records Harbor Office, a second inviter's call reports 'already_sponsored' (the update was selected and counted: 0 rows) and moves nothing, and an inviter with no office says so",
+      wN?.ok === true && wN.outcome === "not_recorded_yet" && /not recorded yet/.test(String(wN.note)) && wNHits === 1
+        && w1?.ok === true && w1.outcome === "recorded" && w1.locationId === LA1 && w2?.ok === true && w2.outcome === "already_sponsored" && sponsorOf() === LA1
+        && w4?.ok === true && w4.outcome === "inviter_has_no_office",
+      { wN, wNHits, w1, w2, w4 })
+  }
+
+  const A_CPA = "cpa@ledgerworks.test", B_CPA = "other@ledgerworks.test", RT = "brokerage_financial_summary"
+  const sendReport = (ctx: Ctx, to: string[], reportType = RT) => call("emailFinancialReport", { ctx, brokerageId: ctx.brokerageId, recipients: to, reportType, subject: "Monthly statement" })
+  const grantShare = (ctx: Ctx, over: Row = {}) => call("grantFinancialReportShare", { ctx, optIn: true, recipientEmail: "CPA@LedgerWorks.test", confirmRecipientEmail: A_CPA, reportTypes: [RT], ...over })
+  const settingsWrites = (from: number) => moneyWrites(from).filter((w) => w.table === "brokerage_settings" || w.table === "tenant_policy_versions").length
+  const policyVersions = () => T("tenant_policy_versions").filter((r) => r.policy_key === "financial_statement_shares")
+  const store = () => { seed("brokerage_settings", []); seed("tenant_policy_versions", []) }
+
+  section("§12 · T63 — owner canary 34: the outside accountant is e-mailed a statement ONLY after an explicit, confirmed, recorded opt-in by the tenant's authority")
+  {
+    fresh(); store()
+    let m = mark(); const p0 = G.__A1.providers, f0 = G.__A1.fetches
+    const none = await sendReport(OWN, [A_CPA])
+    check("T63 NEGATIVE (G159-19 'ungranted accountant e-mail'; RED AT BASE in these words) — with NO recorded share, the owner e-mailing the statement to an outside accountant is refused BY NAME; ZERO email_queue rows, no send ledgered, the mail provider seam reached 0 times (SIMULATED and counted), no fetch",
+      none?.success === false && /cpa@ledgerworks\.test has no active share for this statement/.test(String(none.error)) && T("email_queue").length === 0 && ledgerOf("finance.financial_report.email").length === 0 && G.__A1.providers === p0 && G.__A1.fetches === f0, none)
+    const refused = {
+      noOptIn: await grantShare(OWN, { optIn: false }), mismatch: await grantShare(OWN, { confirmRecipientEmail: "cpa@ledgerwork.test" }),
+      insider: await grantShare(OWN, { recipientEmail: "agent1@harbor.test", confirmRecipientEmail: "agent1@harbor.test" }), wrongType: await grantShare(OWN, { reportTypes: ["commission_queue"] }),
+      officeBroker: await grantShare(BRK1), compliance: await grantShare(CO), agent: await grantShare(AG1),
+    }
+    check("T63 NEGATIVE (RED AT BASE) — no share without the explicit opt-in, without the address typed the same twice, to a person INSIDE the brokerage, for a statement that may not leave the company, or by the office-1 broker, the compliance officer or an agent: each refused in words, ZERO settings writes, ZERO policy versions",
+      refusedAs(refused.noOptIn, /explicit choice/) && refusedAs(refused.mismatch, /do not match/) && refusedAs(refused.insider, /belongs to someone in your brokerage/) && refusedAs(refused.wrongType, /cannot be shared outside/)
+        && refusedAs(refused.officeBroker, /an office broker shares nothing outside/) && refusedAs(refused.compliance, /tenant owner's or finance's decision/) && refusedAs(refused.agent, /tenant owner's or finance's decision/)
+        && settingsWrites(m) === 0 && T("tenant_policy_versions").length === 0, refused)
+    m = mark()
+    const g1 = await grantShare(OWN)
+    const share = g1?.data?.grant, pv = policyVersions(), gl = ledgerOf("finance.statement_share.grant")
+    check("T63 POSITIVE (RED AT BASE) — the owner's explicit opt-in records ONE share: the address (case-folded), the statement, scope version 1, who agreed and when; the policy store holds version 1 of financial_statement_shares, changed by the owner; the action ledger holds one executed grant row (outcome share_granted:…@v1)",
+      g1?.success === true && share?.recipientEmail === A_CPA && share?.scopeVersion === 1 && share?.status === "active" && share?.grantedByUserId === U_OWNA && !!share?.optedInAt && sameSet(share?.reportTypes ?? [], [RT])
+        && pv.length === 1 && pv[0].version === 1 && pv[0].changed_by === U_OWNA && (pv[0].value?.shares ?? []).length === 1
+        && gl.length === 1 && gl[0].status === "executed" && gl[0].actor_user_id === U_OWNA && /share_granted:financial_statement_shares@v1/.test(String(gl[0].outcome)),
+      { g1, pv: pv.map((r) => [r.version, r.changed_by]), gl: gl.map((l) => [l.status, l.outcome]) })
+    const dup = await grantShare(OWN), lo = await call("listFinancialReportShares", { ctx: OWN }), lb = await call("listFinancialReportShares", { ctx: BRK1 })
+    check("T63 NEGATIVE — a second share to the same address while one is active is refused (revoke first); the office-1 broker cannot list the shares; POSITIVE: the owner lists exactly the one",
+      refusedAs(dup, /already has an active share \(version 1\)/) && lb?.success === false && lo?.success === true && (lo.data?.grants ?? []).length === 1, { dup, lo, lb })
+  }
+
+  section("§12 · T64 — owner canary 35: a share admits exactly its address and its statement, leaves evidence on every send, and a withdrawn share admits nothing")
+  {
+    fresh(); store()
+    const g = await grantShare(OWN); const shareId = g?.data?.grant?.id
+    let m = mark(); const p0 = G.__A1.providers
+    const ok = await sendReport(OWN, [A_CPA, "compliance@harbor.test"])
+    const rows = T("email_queue"), acc = rows.find((r) => r.to_email === A_CPA), inside = rows.find((r) => r.to_email === "compliance@harbor.test")
+    const el = ledgerOf("finance.financial_report.email")
+    check("T64 POSITIVE (RED AT BASE) — on the recorded share the statement is queued to the accountant and to the compliance officer: the accountant's row names the share, its scope, its version and who granted it; the send's ONE ledger row names the share that permitted it and the policy version (policy_ref financial_statement_shares@v1); the provider seam was not reached (the queue is SIMULATED — no sender runs here)",
+      !!shareId && ok?.success === true && rows.length === 2 && acc?.metadata?.recipient_kind === "outside_accountant" && acc?.metadata?.share_id === shareId && acc?.metadata?.share_scope_version === 1 && acc?.metadata?.share_granted_by_user_id === U_OWNA
+        && sameSet(acc?.metadata?.share_scope?.report_types ?? [], [RT]) && !inside?.metadata?.share_id && el.length === 1 && el[0].status === "executed" && el[0].detail?.outside_accountants?.[0]?.share_id === shareId
+        && /^financial_statement_shares@v?1$/.test(String(el[0].policy_ref)) && G.__A1.providers === p0,
+      { ok, rows: rows.map((r) => [r.to_email, r.metadata]), el: el.map((l) => [l.status, l.policy_ref, l.detail?.outside_accountants]) })
+    m = mark()
+    const toB = await sendReport(OWN, [B_CPA]), mixed = await sendReport(OWN, [A_CPA, B_CPA]), otherType = await sendReport(OWN, [A_CPA], "summary")
+    const byBroker = await sendReport(BRK1, [A_CPA]), otherTenant = await sendReport(OWNB, [A_CPA])
+    check("T64 NEGATIVE (RED AT BASE) — the share for accountant A never sends to address B (alone, or beside A: the WHOLE send is refused, no partial send), never sends a statement it does not cover, never sends for the office-1 broker, and is not another tenant's: each refused in words, ZERO new email_queue rows",
+      refusedAs(toB, /other@ledgerworks\.test has no active share/) && refusedAs(mixed, /other@ledgerworks\.test has no active share/) && refusedAs(otherType, /cpa@ledgerworks\.test has no active share for this statement/)
+        && refusedAs(byBroker, /outside your brokerage/) && refusedAs(otherTenant, /has no active share/) && T("email_queue").length === 2 && moneyWrites(m).filter((w) => w.table === "email_queue").length === 0,
+      { toB, mixed, otherType, byBroker, otherTenant })
+    m = mark()
+    const rB = await call("revokeFinancialReportShare", { ctx: BRK1, grantId: shareId })
+    const rO = await call("revokeFinancialReportShare", { ctx: OWN, grantId: shareId })
+    const after = await sendReport(OWN, [A_CPA])
+    const again = await call("revokeFinancialReportShare", { ctx: OWN, grantId: shareId })
+    const rl = ledgerOf("finance.statement_share.revoke"), pv = policyVersions().map((r) => String(r.version))
+    check("T64 NEGATIVE (a withdrawn agreement refuses; RED AT BASE) — the office-1 broker cannot revoke; the owner's revoke is recorded (policy version 2, one executed revoke ledger row naming who) and the NEXT send to that accountant is refused, ZERO new email_queue rows; revoking again changes nothing and says so",
+      refusedAs(rB, /an office broker shares nothing outside/) && rO?.success === true && refusedAs(after, /cpa@ledgerworks\.test has no active share/) && refusedAs(again, /No active share by that id/)
+        && rl.length === 1 && rl[0].status === "executed" && rl[0].actor_user_id === U_OWNA && sameSet(pv, ["1", "2"]) && T("email_queue").length === 2,
+      { rB, rO, after, again, rl: rl.map((l) => [l.status, l.outcome]), pv })
+    const g2 = await grantShare(OWN)
+    check("T64 POSITIVE — sharing again after the revoke takes a NEW explicit opt-in and records scope version 2 under a new share id (the revoked one stays revoked)",
+      g2?.success === true && g2.data?.grant?.scopeVersion === 2 && g2.data.grant.id !== shareId && (F.statementSharesOf?.(T("brokerage_settings")[0]?.settings) ?? []).filter((s: Row) => s.status === "revoked").length === 1, g2)
+    const TP = await load("app/actions/admin/tenant-policy.ts")
+    check("the tenant policy doors load", !TP.__err, TP.__err)
+    m = mark()
+    const rv = await asSeat(OWN, () => TP.revertPolicy("financial_statement_shares", 1))
+    const rvOther = await asSeat(OWN, () => TP.revertPolicy("closing_gift_policy", 99))
+    check("T64 NEGATIVE (RED AT BASE) — re-applying an older version of the shares from the policy history is refused in words (a share comes back only by a new explicit opt-in), ZERO settings writes; POSITIVE CONTROL: another key's revert passes that refusal and stops at its own missing version",
+      refusedAs(rv, /never re-applied/) && settingsWrites(m) === 0 && rvOther?.ok === false && /Version 99 of closing_gift_policy does not exist/.test(String(rvOther.error)), { rv, rvOther })
+    fresh(); store()
+    seed("brokerage_settings", [{ id: id("f", 95), brokerage_id: BA, settings: { financial_statement_shares: { shares: [{ id: id("f", 96), recipient_email: A_CPA, report_types: [RT], scope_version: 1, status: "active", opted_in_at: "2026-03-01T00:00:00.000Z" }] } }, updated_at: "2026-03-01T00:00:00.000Z" }])
+    const rogue = await sendReport(OWN, [A_CPA])
+    const signed = (F.statementSharesOf?.({ financial_statement_shares: { shares: [{ id: "s1", recipient_email: A_CPA, report_types: [RT], status: "active", opted_in_at: "2026-03-01T00:00:00.000Z", granted_by_user_id: U_OWNA }] } }) ?? [])
+    check("T64 NEGATIVE (fail closed; RED AT BASE) — a recorded share that does not say WHO agreed admits nothing (the send is refused, ZERO rows); POSITIVE CONTROL: the same entry naming the person who agreed is read as a share",
+      refusedAs(rogue, /cpa@ledgerworks\.test has no active share/) && T("email_queue").length === 0 && signed.length === 1, { rogue, signed })
+  }
+
+  section("§12 · T65 — preserved, each with one driven transition: the payer-cancellation conversion offer, brokerage→team→agent vs direct payout, commission and referral holds, the closing-gift setting and the manual reminder at the final walkthrough")
+  {
+    const SCV = await load("lib/kernel/sponsor-conversion.ts"), PT = await load("lib/commission/payout-topology.ts"), RP = await load("lib/commission/referral-payout.ts")
+    const GP = await load("lib/gifting/closing-gift-policy.ts"), GH = await load("lib/gifting/closing-gift-handoff.ts")
+    check("the preserved modules load", ![SCV, PT, RP, GP, GH].some((x) => x.__err), [SCV, PT, RP, GP, GH].map((x) => x.__err).filter(Boolean))
+    // (a) the payer cancels: the dependent's offer — accepted on the CURRENT terms by the person it names, then arbitrated.
+    const OFFER = id("f", 101), AT = new Date("2026-03-08T00:00:00.000Z")
+    const terms = { price: { configured: true, custom_priced: false, monthly_cents: 4900, annual_cents: 49000 }, seat_user_ids: [] }
+    fresh()
+    seed("sponsor_conversion_offers", [{ id: OFFER, brokerage_id: BA, payer_subscription_id: id("f", 102), subject_user_id: U_AGA1, subject_kind: "agent", team_id: null, cycle_key: "c1", trigger: "cancel_requested",
+      paid_through_at: "2026-03-31T00:00:00.000Z", window_ends_at: "2026-04-30T00:00:00.000Z", status: "offered", offered_tier: "solo_agent", terms, terms_digest: "d1", consent: null, holds: null, decided_at: null,
+      converted_brokerage_id: null, converted_subscription_id: null }])
+    const deps = { now: () => AT, notifyAdmins: async () => 1 }
+    const respond = (userId: string, digest: string) => quiet(() => SCV.respondToSponsorConversionOffer(G.__A1.db(), { offerId: OFFER, actor: { userId, brokerageId: BA }, decision: "accept", termsDigest: digest, billingCycle: "monthly" }, deps))
+    const stale = await respond(U_AGA1, "older"), other = await respond(U_AGA2, "d1"), acc = await respond(U_AGA1, "d1")
+    const offerStatus = T("sponsor_conversion_offers")[0]?.status
+    const arb = (o: Row) => SCV.arbitrateSponsorConversion?.({ offerStatus: "accepted", sponsorLive: false, now: "2026-03-08T00:00:00.000Z", paidThroughAt: "2026-03-31T00:00:00.000Z", windowEndsAt: "2026-04-30T00:00:00.000Z", openDealRoles: 0, heldContacts: 0, openLeads: 0, queuedSends: 0, ...o })?.verdict
+    check("T65 PRESERVED (the payer cancels → the dependent's conversion offer) — the person it names accepts on the CURRENT terms (offered → accepted, nothing charged); stale terms and another person are refused; the arbiter then waits before the paid-through date, activates after it, expires after the window and withdraws when the sponsor's plan is live again",
+      stale?.ok === false && stale.code === "terms_changed" && other?.ok === false && other.code === "not_your_offer" && acc?.ok === true && acc.charges === 0 && offerStatus === "accepted"
+        && arb({}) === "wait" && arb({ now: "2026-04-02T00:00:00.000Z" }) === "activate" && arb({ now: "2026-05-02T00:00:00.000Z" }) === "expire" && arb({ sponsorLive: true }) === "withdraw",
+      { stale, other, acc, offerStatus })
+    // (b) brokerage → team → agent vs direct: the same obligations, different payer edges; the agent is unpaid until the TEAM pays them.
+    const lines = (residualStatus: string): Row[] => [
+      { id: "L-agent", distribution_type: "agent", agent_id: AGA1, team_id: TA1, amountCents: 700000, status: "pending" },
+      { id: "L-team", distribution_type: "team_member", agent_id: AGA_L1, team_id: TA1, amountCents: 100000, status: "pending", team_line_role: "team_share" },
+      { id: "L-res", distribution_type: "residual", agent_id: AGA1, team_id: null, amountCents: 5000, status: residualStatus },
+    ]
+    const graph = (route: "direct" | "via_team", residualStatus = "pending") => PT.buildSettlementGraph?.({ transactionId: DA1, lines: lines(residualStatus), agentTeam: { [AGA1]: TA1 }, teamLeadAgent: { [TA1]: AGA_L1 },
+      routeFor: (_a: string, t: string | null) => ({ route, teamId: t, source: route === "via_team" ? "executed_agreement" : "tenant_setting", findings: [] }) })
+    const statusOf = (gr: any, pays: Row[]) => Object.fromEntries(((PT.foldSettlementState?.(gr, pays)?.obligations ?? []) as Row[]).map((o) => [o.distributionId, o.status]))
+    const direct = graph("direct"), viaTeam = graph("via_team")
+    const toTeam = (viaTeam?.edges ?? []).find((e: Row) => e.leg === "brokerage_to_team" && e.obligationKeys.includes("dist:L-agent")), toMember = (viaTeam?.edges ?? []).find((e: Row) => e.leg === "team_to_member")
+    const pay = (e: Row | undefined, n: string): Row => ({ id: n, edge_key: e?.key, amount_cents: e?.amountCents, entry_type: "payment" })
+    const s0 = statusOf(viaTeam, []), s1 = statusOf(viaTeam, [pay(toTeam, "p1")]), s2 = statusOf(viaTeam, [pay(toTeam, "p1"), pay(toMember, "p2")])
+    const owed = (gr: any) => ((gr?.obligations ?? []) as Row[]).map((o) => `${o.payee.type}:${o.payee.id}:${o.amountCents}`).sort().join("|")
+    const broken = viaTeam && { ...viaTeam, edges: viaTeam.edges.map((e: Row) => (e.leg === "brokerage_to_team" ? { ...e, amountCents: e.amountCents + 12300 } : e)) }
+    check("T65 PRESERVED (brokerage → team → agent vs direct) — the same closing owes the same payees the same cents both ways; through the team, the brokerage paying the team leaves the agent 'with team, agent unpaid' until the team pays them (unpaid → with_team_agent_unpaid → paid); both graphs conserve; NEGATIVE (G159-19 'incorrect team share'): a team leg 123.00 over its obligations is caught",
+      !!direct && !!viaTeam && owed(direct) === owed(viaTeam) && (direct.edges as Row[]).every((e) => e.leg !== "team_to_member") && !!toTeam && !!toMember
+        && s0["L-agent"] === "unpaid" && s1["L-agent"] === "with_team_agent_unpaid" && s2["L-agent"] === "paid"
+        && PT.graphConservationViolations(direct).length === 0 && PT.graphConservationViolations(viaTeam).length === 0 && PT.graphConservationViolations(broken).length > 0,
+      { s0, s1, s2, direct: (direct?.edges ?? []).map((e: Row) => e.key), via: (viaTeam?.edges ?? []).map((e: Row) => e.key) })
+    // (c) holds: a residual awaiting the finance review; a referral owed without its executed agreement.
+    const held = statusOf(direct, [])["L-res"], released = statusOf(graph("direct", "approved"), [])["L-res"]
+    const ref: Row = { id: id("f", 111), agent_id: AGA1, referring_agent_id: AGA3, referral_fee_pct: 25, status: "active", transaction_id: null, created_at: "2026-01-01T00:00:00.000Z" }
+    const onHold = RP.pickReferralForDeal?.([ref], { transactionId: DA1, producingAgentId: AGA1, asOf: "2026-03-01" })
+    const paidOut = RP.pickReferralForDeal?.([{ ...ref, referral_agreement_document_id: id("f", 112), referral_agreement_executed_on: "2026-02-01" }], { transactionId: DA1, producingAgentId: AGA1, asOf: "2026-03-01" })
+    check("T65 PRESERVED (commission and referral holds) — a residual awaiting the finance review reads 'held for review' and is payable once reviewed (held_for_review → unpaid); a 25% referral owed WITHOUT an executed referral agreement HOLDS the final in words, and pays the referring agent once the agreement is recorded",
+      held === "held_for_review" && released === "unpaid" && /no executed referral agreement/.test(String(onHold?.hold)) && onHold?.feePct === null && !paidOut?.hold && paidOut?.feePct === 25 && paidOut?.payee?.agentId === AGA3,
+      { held, released, onHold, paidOut })
+    // (d) the closing gift: the setting, the manual reminder at the final walkthrough, and a purchase that needs approval.
+    const TXG = id("d", 31), CG = id("f", 121), GV = id("f", 122)
+    const deal = () => {
+      seed("contacts", [{ id: CG, brokerage_id: BA, first_name: "Riley", last_name: "Buyer", deleted_at: null, mailing_address: "7 Bay St", mailing_city: "Destin", mailing_state: "FL", mailing_zip: "32541", mailing_address_verified: true, direct_mail_opt_out: false }])
+      seed("transactions", [{ id: TXG, brokerage_id: BA, agent_id: AGA1, status: "active", stage: "UNDER_CONTRACT", deleted_at: null, lost_at: null, close_date: "2099-06-30", contact_id: CG, deal_type: "buyer", property_address: "7 Bay St" }])
+      seed("transaction_tasks", []); seed("client_gifts", []); seed("business_expenses", [])
+    }
+    const policy = (p: Row) => seed("brokerage_settings", [{ id: id("f", 123), brokerage_id: BA, settings: { closing_gift_policy: p }, updated_at: "2026-03-01T00:00:00.000Z" }])
+    const walk = () => quiet(() => GH.onFinalWalkthroughScheduled(G.__A1.db(), { brokerageId: BA, transactionId: TXG, walkthroughDate: "2099-06-28", actorUserId: U_AGA1 }))
+    const tasks = () => T("transaction_tasks").filter((t) => t.transaction_id === TXG)
+    fresh(); deal()
+    const unset = await walk()
+    check("T65 PRESERVED (the closing-gift setting) — with no policy chosen, a scheduled final walkthrough creates nothing (policy_not_configured, ZERO tasks) and the setting reads not ready",
+      unset?.outcome === "policy_not_configured" && tasks().length === 0 && GP.closingGiftPolicyReady?.(GP.parseClosingGiftPolicy?.(undefined))?.ready === false, unset)
+    fresh(); deal(); policy({ mode: "manual" })
+    const w1 = await walk(), w2 = await walk()
+    check("T65 PRESERVED (the manual gift reminder before the final walkthrough) — a MANUAL policy turns the scheduled walkthrough into ONE task due the day before closing (2099-06-29), titled for the client; scheduling again updates that task (still one); nothing is ordered or booked",
+      w1?.outcome === "manual_task" && w1.created === true && w2?.outcome === "manual_task" && w2.created === false && w2.updated === true && tasks().length === 1 && tasks()[0].due_date === "2099-06-29"
+        && /Arrange closing gift for Riley/.test(String(tasks()[0].title)) && T("client_gifts").length === 0 && T("business_expenses").length === 0,
+      { w1, w2, tasks: tasks().map((t) => [t.title, t.due_date]) })
+    fresh(); deal()
+    policy({ mode: "budgeted_provider", provider_vendor_id: GV, payment_source: "brokerage card on file with the vendor", per_gift_usd: 100, period: "month", period_cap_usd: 500, approval_mode: "review_each", approver_user_id: U_OWNA, eligible_occasions: ["closing"], payor: "brokerage", lead_time_days: 3 })
+    const bought = await quiet(() => GH.recordAttestedGiftPurchase(G.__A1.db(), { brokerageId: BA, transactionId: TXG, attestedByUserId: U_AGA1, vendorName: "Gulf Gifts", actualCostUsd: 150, purchasedOn: "2026-03-05", receiptRef: "order GG-A" }))
+    const giftId = bought?.giftId
+    const byAgent = await quiet(() => GH.approveAttestedGiftPurchase(G.__A1.db(), { brokerageId: BA, giftId, approverUserId: U_AGA1 }))
+    const waiting = T("client_gifts")[0]?.status, booked0 = T("business_expenses").length
+    check("T65 NEGATIVE (G159-19 'gift purchased without approval') — a $150 purchase over the $100 per-gift amount is recorded as AWAITING the approver, never booked (ZERO expense lines); an approval by anyone but the named approver is refused and books nothing",
+      bought?.outcome === "needs_approval" && waiting === "purchase_awaiting_approval" && byAgent?.outcome === "refused" && byAgent.code === "approver_not_authorized" && booked0 === 0, { bought, byAgent, waiting })
+    const byOwner = await quiet(() => GH.approveAttestedGiftPurchase(G.__A1.db(), { brokerageId: BA, giftId, approverUserId: U_OWNA }))
+    check("T65 PRESERVED — the named approver approves that exact amount: booked ONCE (purchase_awaiting_approval → purchased_attested, one $150 expense line)",
+      byOwner?.outcome === "booked" && T("client_gifts")[0]?.status === "purchased_attested" && T("business_expenses").length === 1 && Number(T("business_expenses")[0]?.amount) === 150, { byOwner, expenses: T("business_expenses") })
+  }
+  check("no door in §12 reached a payment rail, Stripe, a model, the mail dispatcher or the e-sign provider (counted seams)", G.__A1.providers === providersAt12, G.__A1.providers - providersAt12)
+
   {
     check("no fetch was attempted by any door (no provider, no network)", G.__A1.fetches === 0, G.__A1.fetches)
   }
@@ -1055,12 +1536,12 @@ async function main() {
   correction rules) proves the seat PASSES the reach gate, not that the whole door succeeds — T24 and T25 show two that land; the
   summary's office tag is the reach rule's (the person's office, then the agents row's) and earnings rows are placed by their agent's
   CURRENT office, not the office of record stamped on each split; mixed-office lines are judged by the line's agent (or, for a team's
-  own line, its team); the email recipient circle is the tenant's finance tier and compliance officer by users.user_type (an external
-  accountant is OWNER-HELD); a finance seat's receipt queue is filtered from the newest 500 receipts in review (a tenant with more
+  own line, its team); the email recipient circle is the tenant's finance tier and compliance officer by users.user_type, plus an
+  outside accountant ONLY on a recorded share (§12 — the send stops at email_queue, SIMULATED: no sender runs); a finance seat's receipt queue is filtered from the newest 500 receipts in review (a tenant with more
   waiting shows an office broker only those of theirs among the 500); vendor invoices carry no office column, so a charge is judged
   by its recorded raiser (user, then team) and a bill by its deal's agent, and an invoice naming neither is the tenant owner's; the
-  vendor earnings summary goes to the whole commerce tier tenant-wide (a vendor serves the tenant, not an office — OWNER-HELD), and a
-  refusal there still renders as zeros (its result type carries no error); the partners' meeting, the board packet and the money
+  vendor earnings summary goes to the sponsoring office's broker and the tenant-wide books seats (§12, OC-10 — a refusal carries its
+  words in its error field beside the zeros); the partners' meeting, the board packet and the money
   reels go to the finance tier whose reach is the WHOLE tenant — a multi-office tenant with no recorded tenant leadership grant now
   notifies nobody (fail closed; the owner's grant is the fix, not a wider list), and the roster read is capped at 50 seats; the board
   packet's PDF, its storage and the reel queue run on a storage stub; the document door's legacy-URL lookup is answered with the
@@ -1071,8 +1552,17 @@ async function main() {
   resolvers, but the buyer's-agreement send positive stops at "no email on file" (the fake does not project the buyer embed —
   SIMULATED, no provider is reached either way), the settlement RECORD door shares the view's and the reversal's reach and is not
   driven itself, the listing-amendment and closing positives prove the reach PASSES (the fixture's next rule refuses), and the fake
-  applies no !inner embed semantics; the import budget was not re-measured after §11 (every new import names a module already in
-  the union); no live readback.`)
+  applies no !inner embed semantics; §12: the m1365 columns are simulated both ways (present; absent = 42703 on a read and PGRST204
+  on a write, the second worded as PostgREST words it but produced by this harness, not by PostgREST — the code accepts either code
+  only when the message names the m1365 column); markAgreementSigned is driven past the listing's document audit and packet scan on
+  an EMPTY fixture (nothing required, nothing missing), so its gate's refusals are not exercised here; the listing form's nested-embed read is answered with ONE fixed
+  row (the fake projects no embeds); the signing card is rendered in its first state (consent unticked, so its button is disabled
+  either way — the office hold on the button is judged by stripped source, with a positive control); the billing portal, checkout and
+  seat-door positives prove the reach PASSES (no Stripe is reached; the portal stops at the unset public address); a vendor's sponsor
+  is recorded only by an invitation (a vendor added another way has none — tenant owner / finance only, fail closed); the invitation
+  e-mail is not sent (the fake has no auth admin); T65 drives the conversion offer, the topology, the referral pick and the gift
+  handoff as their kernels (their action doors are not re-driven here); the import budget is measured by test:proxy-graph-budget,
+  not here; no live readback.`)
   process.exit(failed ? 1 : 0)
 }
 main().catch((e) => { console.error(e); process.exit(1) })

@@ -90,16 +90,17 @@
  * section-render.ts writes that FK for every section (CMAReel for the cma
  * section, ListingSectionReel for the rest) and section-narration-orchestrator
  * lays the agent's cloned voice/avatar over it. Which of those renders may be
- * SHOWN is decided by evaluateRenderReadiness() from prelisting-delivery.ts —
- * the same function the human's release proposal used to pick the videos they
- * reviewed — so the seller can never be shown a render the reviewer did not see.
+ * SHOWN was decided by evaluateRenderReadiness() from prelisting-delivery.ts.
+ * WAVE 159 (159K3 follow-up) TOMBSTONE (CLAUDE.md §1 case 3): that read moved. The SURVIVOR is the one rendition reader
+ * lib/video/playable-video.ts:522 videoForChannels (159V) — it PROBES the stored file and thumbnail instead of trusting a
+ * status column, and answers "still being made" / "none" with a reason. evaluateRenderReadiness stays the release proposal's
+ * evaluator (prelisting-delivery.ts); this page no longer calls it.
  * A section whose render is queued/failed degrades to its on-screen bullets
  * (remotion_composition_renders.input_props.bullets), which section-narration.ts
  * generates seller-safe and price-free.
  */
 
 import { createServiceClient } from "@/lib/supabase/service"
-import { evaluateRenderReadiness, type SectionRenderRow } from "@/lib/listing-presentation/prelisting-delivery"
 import { findSuggestedPriceLeaks } from "@/lib/cma/customer-facing-guard"
 import ListingPlanSegments, { type PlanSegment } from "./listing-plan-segments"
 // WAVE 159 (lane 159K3 — the 159D handoff + OC-19). WHO IS LOOKING decides what opens beyond the price-free plan:
@@ -155,6 +156,9 @@ function PrivateEstimate({ estimate }: { estimate: SharedEstimate }) {
       <a href={estimate.href} className="mt-4 inline-flex min-h-11 items-center rounded-lg bg-emerald-700 px-4 text-sm font-medium text-white hover:bg-emerald-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2">
         Open your estimate (PDF)
       </a>
+      <p className="mt-2 text-sm text-slate-700 dark:text-slate-300">
+        You will be asked to sign in to open it: it is your own financial document, so a forwarded link does not open it for anyone else.
+      </p>
       {estimate.version != null && <p className="mt-2 text-xs text-slate-600 dark:text-slate-400">Version {estimate.version}{estimate.approvedAt ? ` · approved ${estimate.approvedAt.slice(0, 10)}` : ""}</p>}
     </section>
   )
@@ -283,37 +287,53 @@ export default async function ListingPlanPage({ params, searchParams }: PageProp
   const sections = (sectionRows ?? []) as SectionRow[]
   if (sections.length === 0) return <Unavailable note={HOLD_COPY} />
 
-  // Resolve each section's video segment. render_id → remotion_composition_renders.
-  const renderIds = sections.map((s) => s.render_id).filter((x): x is string => !!x)
-  const renderById = new Map<string, { render_status: string | null; output_url: string | null; thumbnail_url: string | null; input_props: Record<string, unknown> | null }>()
+  // Each section's on-screen bullets: render_id → remotion_composition_renders, pinned to THIS plan's tenant.
+  const renderIds = [...new Set(sections.map((s) => s.render_id).filter((x): x is string => !!x))]
+  const renderById = new Map<string, { input_props: Record<string, unknown> | null }>()
+  // A render another presentation also names is not this seller's clip (another seller's plan): refused, never played here.
+  const sharedRenderIds = new Set<string>()
   if (renderIds.length > 0) {
     const { data: renders, error: rendersError } = await supabase
       .from("remotion_composition_renders")
-      .select("id, render_status, output_url, thumbnail_url, input_props")
+      .select("id, input_props")
+      .eq("brokerage_id", pres.brokerage_id)
       .in("id", renderIds)
     if (rendersError) {
       // Non-fatal: the plan still reads as text. Never silently swallow it.
       console.error("[listing-plan] render read refused", rendersError.message)
     }
-    for (const r of (renders ?? []) as Array<{ id: string; render_status: string | null; output_url: string | null; thumbnail_url: string | null; input_props: Record<string, unknown> | null }>) {
-      renderById.set(r.id, { render_status: r.render_status, output_url: r.output_url, thumbnail_url: r.thumbnail_url, input_props: r.input_props })
+    for (const r of (rendersError ? [] : (renders ?? [])) as Array<{ id: string; input_props: Record<string, unknown> | null }>) {
+      renderById.set(r.id, { input_props: r.input_props })
     }
+    const { data: others, error: othersErr } = await supabase
+      .from("presentation_sections").select("render_id").eq("brokerage_id", pres.brokerage_id).in("render_id", renderIds).neq("presentation_id", id)
+    if (othersErr) { console.error("[listing-plan] render ownership read refused", othersErr.message); for (const r of renderIds) sharedRenderIds.add(r) }
+    for (const o of (othersErr ? [] : (others ?? [])) as Array<{ render_id: string | null }>) if (o.render_id) sharedRenderIds.add(o.render_id)
   }
 
-  // ONE vocabulary for "which renders may be shown" (§6): the same evaluator the
-  // human's release proposal used to choose the videos they reviewed.
-  const readinessRows: SectionRenderRow[] = sections.map((s) => {
-    const r = s.render_id ? renderById.get(s.render_id) : undefined
-    return {
-      section_key:   s.section_key,
-      title:         s.title,
-      render_status: r?.render_status ?? null,
-      output_url:    r?.output_url ?? null,
-      thumbnail_url: r?.thumbnail_url ?? null,
+  // ONE path for "may this chapter's clip play" (§6): 159V's rendition reader. A clip plays only when the reader PROBED a
+  // playable file of THIS plan's tenant (and agent); still being made, no file, another tenant's or another seller's render →
+  // no player, and the chapter reads "being prepared". Nothing is sent or written by the reader.
+  type ChapterVideo = { videoUrl: string | null; playerUrl: string | null; thumbnailUrl: string | null; transcript: string | null }
+  const videoByRender = new Map<string, ChapterVideo>()
+  if (renderIds.length > 0) {
+    const { videoForChannels } = await import("@/lib/video/playable-video")
+    for (const renderId of renderIds) {
+      if (!renderById.has(renderId) || sharedRenderIds.has(renderId)) continue
+      try {
+        const { rendition, packages } = await videoForChannels({ renderId }, [{ channel: "portal" }], { client: supabase as never, recipientContactId: (pres.contact_id as string | null) ?? null })
+        const pkg = packages[0]
+        if (!rendition.playable || !pkg || !pkg.deliver || pkg.channel !== "portal") continue
+        if (rendition.brokerageId !== pres.brokerage_id) continue
+        if (rendition.agentUserId && pres.agent_user_id && rendition.agentUserId !== pres.agent_user_id) continue
+        const inline = /^https?:\/\//i.test(pkg.videoUrl) ? pkg.videoUrl : null
+        if (!inline && !rendition.playerUrl) continue
+        videoByRender.set(renderId, { videoUrl: inline, playerUrl: inline ? null : rendition.playerUrl, thumbnailUrl: pkg.thumbnailUrl, transcript: pkg.transcript })
+      } catch (e) {
+        console.error("[listing-plan] rendition read failed", e instanceof Error ? e.message : e)
+      }
     }
-  })
-  const readiness = evaluateRenderReadiness(readinessRows)
-  const videoBySection = new Map(readiness.videos.map((v) => [v.section_key, v]))
+  }
 
   let leakedBodies = 0
   const segments: PlanSegment[] = sections.map((s) => {
@@ -330,15 +350,17 @@ export default async function ListingPlanPage({ params, searchParams }: PageProp
     const bullets = Array.isArray(rawBullets)
       ? rawBullets.filter((b): b is string => typeof b === "string").slice(0, 6)
       : []
-    const video = videoBySection.get(s.section_key)
+    const video = s.render_id ? videoByRender.get(s.render_id) : undefined
     return {
       key:       s.section_key,
       title:     s.title ?? s.section_key,
       note:      typeof body.note === "string" ? body.note : null,
       narrative: typeof body.market_narrative === "string" ? body.market_narrative : null,
       bullets,
-      videoUrl:     video?.output_url ?? null,
-      thumbnailUrl: video?.thumbnail_url ?? null,
+      videoUrl:     video?.videoUrl ?? null,
+      playerUrl:    video?.playerUrl ?? null,
+      thumbnailUrl: video?.thumbnailUrl ?? null,
+      transcript:   video?.transcript ?? null,
     }
   })
 

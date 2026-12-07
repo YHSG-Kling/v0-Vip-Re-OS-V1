@@ -1,26 +1,30 @@
 {
  "generator": "scripts/os-coverage-ledger.ts --write (wave 155, lane 155B1) — GENERATED, do not edit; per-row ledger: coverage/os-arbitration-coverage.json (on demand)",
  "states": {
-  "working": 2998,
+  "working": 3010,
   "owner-held": 63,
-  "missing": 59
+  "missing": 59,
+  "partial": 3
  },
  "classification": {
   "OWNER_HELD": 63,
   "DECLARATIVE_READ_ONLY": 54,
   "SIMULATED_ONLY": 4,
+  "EXECUTABLE_GAP": 3,
   "UNKNOWN": 1
  },
  "classificationByDomain": {
   "platform": {
    "OWNER_HELD": 30,
    "SIMULATED_ONLY": 1,
-   "DECLARATIVE_READ_ONLY": 25
+   "DECLARATIVE_READ_ONLY": 25,
+   "EXECUTABLE_GAP": 1
   },
   "customer-facing": {
    "SIMULATED_ONLY": 1,
    "OWNER_HELD": 8,
-   "DECLARATIVE_READ_ONLY": 6
+   "DECLARATIVE_READ_ONLY": 6,
+   "EXECUTABLE_GAP": 1
   },
   "recovery": {
    "UNKNOWN": 1,
@@ -40,15 +44,96 @@
    "OWNER_HELD": 6
   },
   "transaction": {
-   "OWNER_HELD": 8
+   "OWNER_HELD": 8,
+   "EXECUTABLE_GAP": 1
   },
   "acquisition": {
    "OWNER_HELD": 2,
    "DECLARATIVE_READ_ONLY": 16
   }
  },
- "executableGapRisk": {},
- "groups": [],
+ "executableGapRisk": {
+  "P0": 2,
+  "P1": 1
+ },
+ "groups": [
+  {
+   "id": "G10-public-no-decision",
+   "rows": 1,
+   "title": "public / internal endpoints with no session and no decision on the path (tracking beacons, embeds, intake uploads)",
+   "risk": {
+    "P0": 1
+   },
+   "domains": {
+    "customer-facing": 1
+   },
+   "missing": {
+    "decision": 1
+   },
+   "leverage": [
+    "lib/widget/resolve-widget-tenant.ts:67 resolveWidgetTenant",
+    "lib/usage/check-cap.ts:49 checkUsageCap"
+   ],
+   "fix": "resolve the tenant fail-closed from the tenant's own opt-in (resolveWidgetTenant pattern) and cap spend (checkUsageCap) before the write; a rate limit alone is not a decision",
+   "proof": "INJECT-001 canary: a body-supplied tenant is ignored and an un-opted-in slug writes nothing; red where the route trusts the body",
+   "split": "one lane (≤ 25 rows)",
+   "sample": [
+    "provider_egress:dispatchPlatformEmail"
+   ]
+  },
+  {
+   "id": "G12-session-write-unledgered-P0",
+   "rows": 1,
+   "title": "P0 user-initiated writes decided by the signed-in session that leave no action-ledger receipt",
+   "risk": {
+    "P0": 1
+   },
+   "domains": {
+    "platform": 1
+   },
+   "missing": {
+    "evidence": 1
+   },
+   "leverage": [
+    "lib/kernel/action-ledger.ts:631 withActionLedger"
+   ],
+   "fix": "per MODULE (not per export): resolve the ActionContext once where the module already resolves its session, and wrap each mutating export's write in withActionLedger (three-segment action name) — the module list with rows closed per change is in os-arbitration-gap-groups.json",
+   "proof": "per module: a canary invokes one export against memSupabase and asserts an agent_action_ledger row naming actor, tenant and policy; red at the base",
+   "split": "split by domain; P0 modules first",
+   "sample": [
+    "server_action:app/actions/public/tos-acceptance.ts#listTosAcceptancesAction"
+   ],
+   "modules": {
+    "app/actions/public/tos-acceptance.ts": 1
+   }
+  },
+  {
+   "id": "G12-session-write-unledgered-P1",
+   "rows": 1,
+   "title": "P1 user-initiated writes decided by the signed-in session that leave no action-ledger receipt",
+   "risk": {
+    "P1": 1
+   },
+   "domains": {
+    "transaction": 1
+   },
+   "missing": {
+    "evidence": 1
+   },
+   "leverage": [
+    "lib/kernel/action-ledger.ts:631 withActionLedger"
+   ],
+   "fix": "per MODULE (not per export): resolve the ActionContext once where the module already resolves its session, and wrap each mutating export's write in withActionLedger (three-segment action name) — the module list with rows closed per change is in os-arbitration-gap-groups.json",
+   "proof": "per module: a canary invokes one export against memSupabase and asserts an agent_action_ledger row naming actor, tenant and policy; red at the base",
+   "split": "split by domain; P0 modules first",
+   "sample": [
+    "server_action:app/actions/notifications.ts#revokeWeekReviewAudioLinkAction"
+   ],
+   "modules": {
+    "app/actions/notifications.ts": 1
+   }
+  }
+ ],
  "residue": {
   "DECLARATIVE_READ_ONLY": {
    "rows": 54,
@@ -151,13 +236,13 @@
    "sample": []
   },
   "evidenceCreditedByAnAppendOnlySuffixTable": {
-   "rows": 92,
+   "rows": 91,
    "note": "evidence is a write to a record-suffixed table that is not a log BY NAME but that no runtime code rewrites (append-only: compliance_events, contact_consent_events, usage_events …). Taken as a ledger by rule; a gate's own ledger (compliance_events) evidences the decision on the path, not the action's outcome",
    "byTable": {
     "compliance_events": 59,
     "phone_number_events": 10,
     "mission_events": 8,
-    "contact_consent_events": 6,
+    "contact_consent_events": 5,
     "usage_events": 5,
     "video_engagement_events": 2,
     "podcast_analytics_events": 1,
