@@ -55,6 +55,16 @@ export async function recordTosAcceptanceAction(input: { email: string; version:
   })
   if (!door.allowed) return { ok: false, error: "Too many requests from this connection — your acceptance was NOT recorded. Please try again in a few minutes." }
   const svc = createServiceClient()
+  // R2C-01 (wave 159, 159F4): an email that already belongs to a person here is accepted only from THAT person's signed-in
+  // session — a stranger cannot record a legal acceptance in someone else's name. An unreadable check refuses (fail closed).
+  const owner = await existingPersonForEmail(svc, email)
+  if (!owner.ok) return { ok: false, error: "We could not check this email just now — your acceptance was NOT recorded. Please try again." }
+  if (owner.exists) {
+    const { data: { user: sessionUser } } = await (await createClient()).auth.getUser()
+    if (!sessionUser?.email || sessionUser.email.trim().toLowerCase() !== email) {
+      return { ok: false, error: "This email already has an account — sign in to accept the terms as yourself. Nothing was recorded." }
+    }
+  }
   // WAVE 156 (lane 156O) — the version the browser names is a CLAIM: it must be the version the platform serves now, and the hash
   // is of the text served for it, computed here (never sent by the browser). An unknown, stale or tampered version is refused.
   const served = await servedTermsHash(svc, version)
@@ -74,7 +84,7 @@ export async function recordTosAcceptanceAction(input: { email: string; version:
   }
   const { data: accepted, error, hashStored } = await upsertTosAcceptance(svc, {
     email, tos_version: served.version, ip_address, user_agent,
-  }, served.sha256)
+  }, served.sha256, "insert_if_absent")
   if (error) return { ok: false, error: error.message }
   const { recordPlatformEvidence } = await import("@/lib/platform/staff-action-gate")
   await recordPlatformEvidence({
@@ -83,6 +93,16 @@ export async function recordTosAcceptanceAction(input: { email: string; version:
     details: { tos_version: served.version, content_sha256: served.sha256, hash_on_row: hashStored, door: door.basis, ...(legal?.ok ? { legal_documents: legal.evidence } : {}) },
   })
   return legal?.ok ? { ok: true, documents: documentRows, binding: legal.allBinding } : { ok: true }
+}
+
+/** Seats outside the tenant's staff (R2C-16): their acceptance evidence is never listed to a tenant administrator. */
+const EXTERNAL_SEAT_USER_TYPES: ReadonlySet<string> = new Set(["contact", "vendor"])
+
+/** Whether an email already belongs to a person on this platform (users.email, stored lower-case). Errors are read. */
+async function existingPersonForEmail(svc: any, email: string): Promise<{ ok: true; exists: boolean } | { ok: false }> {
+  const { data, error } = await svc.from("users").select("id").eq("email", email).limit(1)
+  if (error) return { ok: false }
+  return { ok: true, exists: Array.isArray(data) && data.length > 0 }
 }
 
 /** The admitted clickwrap: the verified document state, the person's submission, and the evidence the receipt row carries. */
@@ -142,11 +162,15 @@ async function servedTermsHash(svc: any, claimed: string | null): Promise<{ ok: 
 
 /** The acceptance upsert WITH the hash; before m1066 is applied the column is absent and PostgREST refuses the WHOLE write
  *  (PGRST204 / 42703, CLAUDE.md §3) — then the same row is written without it, so an acceptance is never lost. */
-async function upsertTosAcceptance(svc: any, row: Record<string, unknown>, sha256: string): Promise<{ data: unknown; error: { message: string } | null; hashStored: boolean }> {
-  const first = await svc.from("platform_tos_acceptances").upsert({ ...row, content_sha256: sha256 }, { onConflict: "email,tos_version" }).select("id")
+async function upsertTosAcceptance(svc: any, row: Record<string, unknown>, sha256: string, mode: "insert_if_absent" | "own_session" = "own_session"): Promise<{ data: unknown; error: { message: string } | null; hashStored: boolean }> {
+  // R2C-01 (wave 159, 159F4): a PUBLIC acceptance is insert-if-absent — an existing receipt (its time, network address, browser
+  // and fingerprint) is evidence and is never overwritten by whoever submits that email next. Only the person's own signed-in
+  // acceptance (acceptCurrentTosAsCurrentUserAction) refreshes their own row.
+  const opts = mode === "insert_if_absent" ? { onConflict: "email,tos_version", ignoreDuplicates: true } : { onConflict: "email,tos_version" }
+  const first = await svc.from("platform_tos_acceptances").upsert({ ...row, content_sha256: sha256 }, opts).select("id")
   const absent = first.error && (first.error.code === "PGRST204" || first.error.code === "42703") && /content_sha256/.test(first.error.message ?? "")
   if (!absent) return { data: first.data, error: first.error, hashStored: !first.error }
-  const again = await svc.from("platform_tos_acceptances").upsert(row, { onConflict: "email,tos_version" }).select("id")
+  const again = await svc.from("platform_tos_acceptances").upsert(row, opts).select("id")
   return { data: again.data, error: again.error, hashStored: false }
 }
 
@@ -316,10 +340,14 @@ export async function listTosAcceptancesAction(limit = 200, view: "platform" | "
       let brokerageId: string
       try { brokerageId = (await requireBrokerageAdmin(svc, sessionUser.id)).brokerageId }
       catch (e) { return { ok: false, error: /^Could not resolve/.test((e as Error)?.message ?? "") ? "Your access could not be checked, so nothing is shown. Please try again." : "Only an administrator of your brokerage can list its acceptances." } }
-      const { data: roster, error: rosterErr } = await svc.from("users").select("email").eq("brokerage_id", brokerageId).limit(1001)
+      // R2C-16 (wave 159, 159F4): the tenant view is the brokerage's own STAFF. A contact's or a vendor's network address and
+      // browser are their own (contacts, lenders and vendors are outside the tenant's staff, CLAUDE.md §5) — those seats are
+      // left out, and a seat whose type cannot be read is left out too (fail closed).
+      const { data: roster, error: rosterErr } = await svc.from("users").select("email, user_type").eq("brokerage_id", brokerageId).limit(1001)
       if (rosterErr) return { ok: false, error: "Your brokerage's people could not be read, so nothing is shown. Please try again." }
       if ((roster ?? []).length > 1000) return { ok: false, error: "Your brokerage has more people than this list can show at once." }
-      emails = [...new Set(((roster ?? []) as Array<{ email?: string | null }>).map((r) => String(r.email ?? "").trim().toLowerCase()).filter(Boolean))]
+      const staffRows = ((roster ?? []) as Array<{ email?: string | null; user_type?: string | null }>).filter((r) => typeof r.user_type === "string" && r.user_type !== "" && !EXTERNAL_SEAT_USER_TYPES.has(r.user_type))
+      emails = [...new Set(staffRows.map((r) => String(r.email ?? "").trim().toLowerCase()).filter(Boolean))]
     }
   }
 

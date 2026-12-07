@@ -754,8 +754,10 @@ async function subscriberLegalSet(ctx: { agreement: any; registry: any; files: s
   const mem = memSupabase({
     platform_settings: [{ id: "00000000-0000-4000-8000-0000000000a1", tos_version: "2026-07-01", product_brand: null }],
     platform_tos_acceptances: [], platform_contract_templates: [], subscription_tiers: [tierRow], superadmin_audit_log: [],
-    users: [{ id: "00000000-0000-4000-8000-0000000000b1", email: "signer@example.test", user_type: "broker_owner", platform_role: null, brokerage_id: null },
-      { id: "00000000-0000-4000-8000-0000000000c1", email: "staff@example.test", user_type: "admin", platform_role: "superadmin", brokerage_id: null }],
+    // Re-pointed by lane 159F4 (R2C-01, wave 159): the sign-up acceptance is recorded BEFORE the account exists
+    // (app/get-started/trial-funnel-form.tsx), and an email that already has an account is now accepted only from that person's
+    // session. The signer's account row is therefore created after the sign-up (below, before the banner checks), as the funnel does.
+    users: [{ id: "00000000-0000-4000-8000-0000000000c1", email: "staff@example.test", user_type: "admin", platform_role: "superadmin", brokerage_id: null }],
   }, { uuidIds: true })
   G.__C.mem = insertIfAbsent(mem)
   const T = (t: string): any[] => mem.tables[t] ?? []
@@ -798,7 +800,8 @@ async function subscriberLegalSet(ctx: { agreement: any; registry: any; files: s
     check("L5 in production the same submission on unapproved documents is refused as held, and nothing is written", !held.ok && /paused/.test(held.error ?? "") && T("platform_tos_acceptances").length === before, held)
     delete process.env.VERCEL_ENV
 
-    // The banner — the signed-in person's own session (never a body-supplied email).
+    // The banner — the signed-in person's own session (never a body-supplied email). The sign-up has now created the account.
+    mem.tables.users.push({ id: "00000000-0000-4000-8000-0000000000b1", email: "signer@example.test", user_type: "broker_owner", platform_role: null, brokerage_id: null })
     G.__C.user = { id: "00000000-0000-4000-8000-0000000000b1", email: "signer@example.test" }
     const s1 = await quietly(() => tos.checkCurrentUserTosStatusAction())
     check("L6 POSITIVE CONTROL a person holding every current receipt is not asked again", s1.ok && s1.needsAcceptance === false && (s1.documents ?? []).length === 0, s1)

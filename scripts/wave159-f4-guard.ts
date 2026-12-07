@@ -617,6 +617,79 @@ async function main() {
   }
   G.__F4.seat = null
 
+  // ════ §R2C-01 / R2C-16 ═════════════════════════════════════════════════════════════════════════════════════════════════
+  section("§R2C-01/16 app/actions/public/tos-acceptance.ts — a receipt is never overwritten; only the person accepts for their own email; staff-only tenant list")
+  const tos = await load("app/actions/public/tos-acceptance.ts")
+  check("[load] tos-acceptance exports recordTosAcceptanceAction and listTosAcceptancesAction", typeof tos.recordTosAcceptanceAction === "function" && typeof tos.listTosAcceptancesAction === "function")
+  const U_EXISTING = "aaaaaaaa-0000-4000-8000-0000000000e1", U_ADMIN = "aaaaaaaa-0000-4000-8000-0000000000e2"
+  const U_CONTACT = "aaaaaaaa-0000-4000-8000-0000000000e3", U_VENDOR = "aaaaaaaa-0000-4000-8000-0000000000e4"
+  const VICTIM_IP = "198.51.100.7"
+  const tosWorld = (): MemClient => {
+    const db = memSupabase({
+      platform_settings: [{ id: 1, tos_version: "2026-07-01", product_brand: null }],
+      users: [
+        { id: U_EXISTING, email: "dana@agent.example", brokerage_id: T1, user_type: "agent" },
+        { id: U_ADMIN, email: "owner@harbor.example", brokerage_id: T1, user_type: "broker_owner", platform_role: null },
+        { id: U_CONTACT, email: "client@home.example", brokerage_id: T1, user_type: "contact" },
+        { id: U_VENDOR, email: "lender@bank.example", brokerage_id: T1, user_type: "vendor" },
+      ],
+      platform_tos_acceptances: [
+        { id: "acc-pre", email: "pre@prospect.example", tos_version: "2026-07-01", ip_address: VICTIM_IP, user_agent: "victim-browser", content_sha256: "victim-hash", accepted_at: "2026-11-01T00:00:00Z" },
+        { id: "acc-staff", email: "dana@agent.example", tos_version: "2026-07-01", ip_address: "192.0.2.10", user_agent: "ua", content_sha256: null, accepted_at: "2026-11-02T00:00:00Z" },
+        { id: "acc-contact", email: "client@home.example", tos_version: "2026-07-01", ip_address: "192.0.2.20", user_agent: "ua", content_sha256: null, accepted_at: "2026-11-03T00:00:00Z" },
+        { id: "acc-vendor", email: "lender@bank.example", tos_version: "2026-07-01", ip_address: "192.0.2.30", user_agent: "ua", content_sha256: null, accepted_at: "2026-11-04T00:00:00Z" },
+      ],
+      superadmin_audit_log: [],
+    }, { uuidIds: true, stampCreatedAt: true })
+    // PostgREST's ON CONFLICT DO NOTHING (ignoreDuplicates) is modelled here; the in-memory client merges every upsert.
+    const from0 = (db as any).from.bind(db)
+    ;(db as any).from = (t: string) => {
+      const b = from0(t)
+      if (t !== "platform_tos_acceptances") return b
+      const up = b.upsert.bind(b)
+      b.upsert = (rows: Row | Row[], o?: { onConflict?: string; ignoreDuplicates?: boolean }) => {
+        const list = Array.isArray(rows) ? rows : [rows]
+        const keep = o?.ignoreDuplicates ? list.filter((r) => !(db.tables.platform_tos_acceptances as Row[]).some((x) => x.email === r.email && x.tos_version === r.tos_version)) : list
+        return up(keep.length ? keep : [], o)
+      }
+      return b
+    }
+    return db
+  }
+  const resetTos = (sessionUser: Row | null) => { G.__F4.mem = tosWorld(); G.__F4.user = sessionUser; G.__F4.headers = { "x-forwarded-for": freshIp(), "user-agent": "stranger-browser" } }
+  const accRow = (email: string) => (G.__F4.mem.tables.platform_tos_acceptances as Row[]).filter((r) => r.email === email)
+  if (typeof tos.recordTosAcceptanceAction === "function") {
+    resetTos(null)
+    const a1 = await quiet(() => tos.recordTosAcceptanceAction({ email: "new@person.example", version: "2026-07-01" }))
+    check("A1 POSITIVE a new person's public acceptance is recorded once", a1?.ok === true && accRow("new@person.example").length === 1, a1)
+    // A2 — THE EXPLOIT: a stranger re-submits a recorded email; the receipt's evidence must not change.
+    resetTos(null)
+    const a2 = await quiet(() => tos.recordTosAcceptanceAction({ email: "pre@prospect.example", version: "2026-07-01" }))
+    const pre = accRow("pre@prospect.example")[0]
+    check("A2 NEGATIVE (the R2C-01 exploit) a second public acceptance for a recorded email never overwrites the receipt (address, browser, fingerprint unchanged)",
+      pre?.ip_address === VICTIM_IP && pre?.user_agent === "victim-browser" && pre?.content_sha256 === "victim-hash" && accRow("pre@prospect.example").length === 1, { a2, pre })
+    // A3 — an existing person's email, with no session (or someone else's): refused, nothing written.
+    resetTos(null)
+    const before = (G.__F4.mem.tables.platform_tos_acceptances as Row[]).length
+    const a3 = await quiet(() => tos.recordTosAcceptanceAction({ email: "Owner@Harbor.example", version: "2026-07-01" }))
+    check("A3 NEGATIVE an acceptance for an existing person's email without their session is refused, nothing written",
+      a3?.ok === false && /sign in/.test(String(a3?.error)) && (G.__F4.mem.tables.platform_tos_acceptances as Row[]).length === before, a3)
+    resetTos({ id: U_EXISTING, email: "dana@agent.example" })
+    const a3b = await quiet(() => tos.recordTosAcceptanceAction({ email: "owner@harbor.example", version: "2026-07-01" }))
+    check("A3 NEGATIVE another signed-in person cannot accept for that email either", a3b?.ok === false && accRow("owner@harbor.example").length === 0, a3b)
+    resetTos({ id: U_ADMIN, email: "owner@harbor.example" })
+    const a4 = await quiet(() => tos.recordTosAcceptanceAction({ email: "owner@harbor.example", version: "2026-07-01" }))
+    check("A4 POSITIVE the person signed in as that email records their own acceptance", a4?.ok === true && accRow("owner@harbor.example").length === 1, a4)
+  }
+  if (typeof tos.listTosAcceptancesAction === "function") {
+    resetTos({ id: U_ADMIN, email: "owner@harbor.example" })
+    const l = await quiet(() => tos.listTosAcceptancesAction(200, "tenant"))
+    const listed = new Set(((l?.rows ?? []) as Row[]).map((r) => r.email))
+    check("A5 POSITIVE the tenant list shows the brokerage's own staff acceptance", l?.ok === true && listed.has("dana@agent.example"), l)
+    check("A5 NEGATIVE (R2C-16) the tenant list never shows a contact's or a vendor's network address or browser", l?.ok === true && !listed.has("client@home.example") && !listed.has("lender@bank.example"), [...listed])
+  }
+  G.__F4.user = null
+
   console.log(`\n${passed} passed, ${failed} failed`)
   if (fails.length) console.log(`failed: ${fails.join(" | ")}`)
   console.log("BLIND SPOTS: the per-IP / per-widget minute throttles are per instance (lib/security/public-rate-limit.ts); the hourly bound is durable. A non-browser caller can forge a Referer on the iframe load — the throttles and the hourly bound inside the tenant's live-avatar cap are what bound it. The iframe page and the loader are judged by stripped source. The real database's compare-and-set atomicity (READ COMMITTED re-check) is modelled, not run.")
