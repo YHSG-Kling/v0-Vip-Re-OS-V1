@@ -90,7 +90,10 @@ export interface CreateContactParams {
   contact_persona?: string
   notes?: string
   preferred_channel?: string
+  /** R2B-07: a SEAT's tick is a staff attestation (captureContact records it; never tcpa_consent). */
   tcpa_consent?: boolean
+  /** users.id of the signed-in seat making this create — named on a staff attestation. */
+  actor_user_id?: string | null
   /** agents.id — NOT users.id */
   agent_id: string
   brokerage_id: string
@@ -125,7 +128,7 @@ export interface DeduplicateResult {
 /* `SuppressionStateParams` was the input type of `applyContactSuppressionState`
  * and went with it (tombstone at COMMAND 14). The live shape is the inline
  * parameter object of `addSuppression`,
- * lib/kernel/compliance/check-suppression.ts:263. */
+ * lib/kernel/compliance/check-suppression.ts:578. */
 
 export interface CRMResult {
   success: boolean
@@ -363,18 +366,33 @@ export async function createOrUpdateContactFromDirectIntake(
         notes:         params.notes ?? null,
         preferred_channel: params.preferred_channel && CAPTURE_CHANNELS.has(params.preferred_channel)
           ? (params.preferred_channel as "phone" | "email" | "sms") : null,
+        // R2B-07: a staff create's consent is the SEAT's attestation — captureContact records it as one (never tcpa_consent) and
+        // routes it through the one staff-attestation seam. No consent wording is supplied here: a seat has none of the person's.
         tcpa_consent:  params.tcpa_consent ?? false,
-        tcpa_consent_source: params.tcpa_consent ? (params.source?.source ?? null) : null,
-        teamId:        params.team_id ?? null,
+        attestedByUserId: params.actor_user_id ?? null,
+        teamId:       params.team_id ?? null,
         source_family: params.source?.source_family ?? null,
         source_channel: params.source?.source_channel ?? null,
         source_subtype: params.source?.source_subtype ?? null,
         campaign_attribution_id: params.source?.campaign_attribution_id ?? null,
         creatorUserId: params.source?.source_agent_id ?? null,   // contacts.source_agent_id (users) — who sourced it
       },
-      { client: supabase, effects: { notify: none as never, welcome: none, portalInvite: none, enrich: async () => {} } },
+      {
+        client: supabase, effects: { notify: none as never, welcome: none, portalInvite: none, enrich: async () => {} },
+        // WAVE 159 (lane 159T, R2B-07 — P0): a STAFF create acts for a signed-in seat, so a dedupe match is merged only onto a
+        // contact that seat may WRITE (the ONE reach primitive). Anything else is refused before the matched row is touched —
+        // "already in the brokerage, on a record you cannot edit" — and nothing of the other contact is returned.
+        mayMerge: async (existingContactId: string) => {
+          const { assertCanActOnContact } = await import("@/lib/auth/contact-access")
+          return (await assertCanActOnContact(existingContactId, { intent: "write" })).ok
+        },
+      },
     )
   } catch (e) {
+    const { CAPTURE_MERGE_WITHHELD } = await import("@/lib/contact-pipeline/contact-capture")
+    if ((e as { code?: string } | null)?.code === CAPTURE_MERGE_WITHHELD) {
+      return { success: false, error: "This person is already in the brokerage, on a record you cannot edit. Nothing was changed." }
+    }
     return { success: false, error: e instanceof Error ? e.message : String(e) }
   }
 
@@ -1480,7 +1498,7 @@ export async function generateContactFollowupDraft(params: {
 /* ─────────────────────────────────────────────────────────────────────────────
  * TOMBSTONE — `applyContactSuppressionState` was DELETED as a DUPLICATE.
  *
- * SURVIVOR: `addSuppression` at lib/kernel/compliance/check-suppression.ts:263.
+ * SURVIVOR: `addSuppression` at lib/kernel/compliance/check-suppression.ts:578.
  *
  * It is the survivor because it is the one that RUNS. `applyContactSuppressionState`
  * had ZERO callers: `grep -rn applyContactSuppressionState` over app/ lib/

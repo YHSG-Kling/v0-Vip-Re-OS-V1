@@ -290,6 +290,8 @@ export interface ReplanResult {
  * WAVE 159 (159D, owner canary 45) — PURE. Do these recorded words name the appointment's day ("March 15", "Mar. 15th", "15 March",
  * "3/15"), or its weekday when the meeting moved to a different weekday? Read in the booking's own time zone (UTC when unknown).
  * A clip that does is stale after a reschedule — it would tell the seller the wrong day.
+ *
+ * @proofSeam scripts/wave159-d-guard.ts asserts the appointment-day rule on fixture scripts; the production caller is the section composer in this file.
  */
 export function scriptNamesAppointmentDay(script: string | null | undefined, previousAt: string, nextAt: string, timeZone: string | null): boolean {
   const d = new Date(previousAt), n = new Date(nextAt)
@@ -326,7 +328,7 @@ function localHourIn(ms: number, zone: string): number | null {
  * first quarter-hour at which it opens (searched two days ahead). A name that is not a time zone → `open: null` with the reason
  * (the caller says so on the receipt; nothing is guessed).
  */
-export function sendWindowVerdict(at: Date, zone: string, window: { startHour: number; endHour: number }): { open: true; localHour: number } | { open: false; localHour: number; opensAt: string } | { open: null; reason: string } {
+function sendWindowVerdict(at: Date, zone: string, window: { startHour: number; endHour: number }): { open: true; localHour: number } | { open: false; localHour: number; opensAt: string } | { open: null; reason: string } {
   const h = localHourIn(at.getTime(), zone)
   if (h === null) return { open: null, reason: `the seller's time zone on file ("${zone}") is not a time zone` }
   const inside = (x: number) => x >= window.startHour && x < window.endHour
@@ -878,6 +880,8 @@ export const HELD_NEEDS_SELLER_FACTS = "held_needs_seller_facts"
  * the subject type and the seller's intake answers. A rebuilt deck or a CORRECTED answer moves it; a delivery stamp, an approval or
  * a schedule change does not (none of them is read). Key order inside JSON objects is normalised so a re-serialisation is not a
  * new version.
+ *
+ * @proofSeam scripts/wave159-d-guard.ts asserts the packet version moves with the seller's facts; the production callers are the planner and rebuild in this file.
  */
 export function presentationPacketVersion(src: { presentationType: string | null; slideDeck: unknown; intakeAnswers: unknown }): string {
   const norm = (v: unknown): unknown => Array.isArray(v) ? v.map(norm) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v as object).sort().map((k) => [k, norm((v as Record<string, unknown>)[k])])) : v
@@ -1444,6 +1448,8 @@ export const PRESELL_REBUILT_NOTIFICATION_TYPE = "prelisting_presell_rebuilt"
  * `chapter_video_superseded`, said to the agent — never silently dropped). Then the deck's own producer renders every part that has
  * no render (idempotent). A part already sent is never touched. Tenant-pinned on every read and write; counted updates.
  * Callers: deliverDueSections (a stale part comes due) and the booking chain after a corrected answer.
+ *
+ * @proofSeam scripts/wave159-d-guard.ts drives the stale-section rebuild on its fake client; the production caller is the drip runner in this file.
  */
 export async function rebuildStaleSections(presentationId: string, client?: ReturnType<typeof createServiceClient>, opts: { now?: Date } = {}): Promise<RebuildStaleResult> {
   const supabase = client ?? createServiceClient()

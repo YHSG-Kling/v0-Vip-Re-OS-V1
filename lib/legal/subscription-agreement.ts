@@ -530,7 +530,9 @@ export interface PlatformLegalTextFacts { key: string; title: string; versionLab
 export interface PlatformLegalDocument extends PlatformLegalTextFacts, PlatformLegalDocumentRole {}
 
 /** PURE: join the generated texts with their roles. Fails closed when a text is missing, unknown, or its fingerprint does not
- *  match its own words (a hand-edited module): the page then shows nothing as a contract and sign-up refuses. */
+ *  match its own words (a hand-edited module): the page then shows nothing as a contract and sign-up refuses.
+ *
+ *  @proofSeam scripts/wave159-l-guard.ts drives the join on a tampered and a missing text (fails closed); the production caller is the document-state reader below in this file. */
 export function platformLegalDocuments(texts: readonly PlatformLegalTextFacts[]): { ok: true; documents: PlatformLegalDocument[] } | { ok: false; error: string } {
   const problems: string[] = []
   const documents: PlatformLegalDocument[] = []
@@ -573,7 +575,9 @@ export interface LegalApprovalRow {
 }
 
 /** PURE — THE BINDING RULE. Binding only when this exact version and text is recorded APPROVED and ACTIVE with its approver,
- *  under the document's own approval type, and the text carries no draft banner. Every other case says why, in plain English. */
+ *  under the document's own approval type, and the text carries no draft banner. Every other case says why, in plain English.
+ *
+ *  @proofSeam scripts/wave159-l-guard.ts drives THE BINDING RULE on draft, unapproved, wrong-type and approved fixtures; the production caller is legalDocumentState in this file. */
 export function legalDocumentBinding(doc: Pick<PlatformLegalDocument, "versionLabel" | "sha256" | "text" | "approvalContractType">, approvals: readonly LegalApprovalRow[]): { binding: boolean; reason: string } {
   if (isDraftMarked(doc.text)) return { binding: false, reason: "This version carries the draft banner: it is a draft for licensed counsel and does not bind anyone." }
   if (doc.approvalContractType === null) return { binding: false, reason: "No approval of this document can be recorded yet (the owner's database change for it has not been applied)." }
@@ -585,7 +589,9 @@ export function legalDocumentBinding(doc: Pick<PlatformLegalDocument, "versionLa
 }
 
 /** Is a binding (counsel-approved) version REQUIRED here? Production is: VERCEL_ENV=production, or no VERCEL_ENV and a production
- *  NODE_ENV (a self-hosted production start). Preview, development, local runs and scripts are not — they run on the drafts. */
+ *  NODE_ENV (a self-hosted production start). Preview, development, local runs and scripts are not — they run on the drafts.
+ *
+ *  @proofSeam scripts/wave159-l-guard.ts asserts production requires a binding version and preview does not; the production caller is the document-state reader below in this file. */
 export function legalBindingRequired(env: Record<string, string | undefined> = process.env): boolean {
   if (env.VERCEL_ENV) return env.VERCEL_ENV === "production"
   return env.NODE_ENV === "production"
@@ -596,7 +602,9 @@ export type LegalDocumentState =
   | { ok: true; bindingRequired: boolean; documents: LegalDocumentStatus[]; approvalsReadable: boolean }
   | { ok: false; bindingRequired: boolean; error: string }
 
-/** PURE: each document with its binding state. */
+/** PURE: each document with its binding state.
+ *
+ *  @proofSeam scripts/wave159-l-guard.ts drives each document's binding state, including unreadable approval records; the production caller is the document-state reader below in this file. */
 export function legalDocumentState(documents: readonly PlatformLegalDocument[], approvals: readonly LegalApprovalRow[], bindingRequired: boolean, approvalsReadable = true): LegalDocumentState {
   return {
     ok: true, bindingRequired, approvalsReadable,
@@ -627,6 +635,7 @@ type LegalStateOk = Extract<LegalDocumentState, { ok: true }>
 
 /** A business plan always signs the data processing addendum: every self-serve plan is a business's plan (unknown → required). */
 const BUSINESS_TIERS = ["solo_agent", "team", "brokerage", "multi_location"] as const
+/** @proofSeam scripts/wave159-l-guard.ts asserts every business tier (and an unknown one) signs the addendum; the production callers are the acceptance-plan builders below in this file. */
 export function dataProcessingAddendumRequired(tier: string | null | undefined): boolean {
   return tier == null || (BUSINESS_TIERS as readonly string[]).includes(tier)
 }

@@ -28,6 +28,22 @@
  * correct_contact_record and move_controlled_stage — at the kernel and through their doors (updateContact,
  * advanceTransactionStage); and lane A3's OC-5 claim about loadDealWorkAccess, driven (BARE-TC).
  *
+ * §8 (coordinator follow-up, owner OC-4/5/6): THE CONTACT EDIT DOOR. updateContact ran no record gate and spread any key into a
+ * service-client UPDATE. Driven through the real exports (updateContact, setContactDormancy, archiveContact, getContactEditAccess):
+ * own contact written / another agent's refused; unassigned coordinator and ISA refused, assigned ones only their seat's fields; team
+ * lead off-team, office broker off-office, another tenant refused; a forbidden or unknown key refuses the WHOLE write; the compliance
+ * officer refused at the ordinary door and pointed to Correct record; the officer's correction (reason + version) written with its
+ * receipt on the contact's audit trail (the flight recorder), refused without a reason, on a stale version, and for an agent; a
+ * 0-row update told in words. Each negative has its positive control beside it. U7 (review R2B-01): the `contact`, `vendor` and
+ * row-less `agent` seats DRIVEN through the three doors, each refusal matched to the primitive line that says it.
+ *
+ * §9 (follow-up 2, review R2B-02): assertCanActOnContact refuses the compliance officer's WRITE by default (a compliance-write door
+ * opts in; none does — censused); the officer through the channel door changes nothing; the officer's Correct record still works.
+ * THE CALL-STOP RULE (lib/lead-intent/lead-opt-out.ts): a PERSON's stop is cleared by none of the three old paths (the contact
+ * panel, the handoffs cockpit's and the ISA console's server door) and is lifted by the person's own reply
+ * (reopenLeadOnInboundConsent); a STAFF hold is put on and lifted by seats in reach with ONE ledger row each carrying the REAL seat;
+ * an agent never touches a lead's hold; an unknown or unreadable origin refuses; the two browser writes are gone (stripped source).
+ *
  * Run:          NODE_OPTIONS=--max-old-space-size=3072 npx tsx scripts/wave159-a0-guard.ts
  * Red at base:  W159A0_ROOT=<pre-wave tree> NODE_OPTIONS=--max-old-space-size=3072 npx tsx scripts/wave159-a0-guard.ts
  */
@@ -700,7 +716,7 @@ async function main() {
     const ledger = (w: MemClient, status?: string) => rowsOf(w, "agent_action_ledger").filter((r) => String(r.action).startsWith("contact.assignment.") && (!status || r.status === status))
     const assignedTo = async (w: MemClient, s: Seat) => { const r = await call(assigned, w, v(s)); return r?.ok ? (r.scope.contactIds as string[]) : [`refused: ${r?.error ?? "absent"}`] }
     const setTc = (cid: string, to: string | null) => ({ contactId: cid, set: { seat: "tc", assigneeUserId: to } })
-    const setIsa = (cid: string, to: string | null) => ({ contactId: cid, set: { seat: "isa", assigneeUserId: to } })
+    const setIsa = (cid: string, to: string | null) => ({ contactId: cid, set: { seat: "isa", assigneeUserId: to } }); // the semicolon is load-bearing: without it tsc reads `({ … })` + the block below as an arrow function missing its `=>` (TS1003/TS1005)
 
     // P1 — the round trip: the contact's OWN agent assigns a coordinator → the coordinator's assignments include it → clear → not.
     {
@@ -1051,6 +1067,383 @@ async function main() {
         leaks.length === 0, leaks)
       check("§7 BARE-TC READERS POSITIVE CONTROL — the active coordinator on its ASSIGNED deal is not refused by any of the five access gates (a later input check may still answer)", controls.length === 0, controls)
     }
+
+    // ═══ §8 — THE CONTACT EDIT DOOR (coordinator follow-up; owner rulings OC-4 / OC-5 / OC-6) ═══════════════════════════════════════
+    // updateContact ran only the act-as seam and a brokerage check, then spread ANY key the client sent into a service-client UPDATE
+    // pinned to the tenant (and to the agent only for an agent seat): a coordinator, an ISA or a portal contact rewrote another agent's
+    // contact — its agent, its tenant, its consent. Now the ONE reach primitive (lib/auth/contact-access.ts assertCanActOnContact) and
+    // a CLOSED field list per seat class (authorizeContactEdit) answer before the write; the compliance officer writes only through
+    // withComplianceWrite. Every case drives the REAL "use server" exports over a fresh in-memory world with the session seam.
+    section("§8 · the contact edit door — reach, the field list per seat, the officer's correction (updateContact, setContactDormancy, archiveContact, getContactEditAccess)")
+    {
+      const dorm = fn(CT, "setContactDormancy"), arch = fn(CT, "archiveContact"), probe = fn(CT, "getContactEditAccess")
+      const CA = await load("lib/auth/contact-access.ts")
+      check("§8 the doors and the field rule load (setContactDormancy, archiveContact, getContactEditAccess; lib/auth/contact-access.ts authorizeContactEdit)",
+        !!dorm && !!arch && !!probe && !!fn(CA, "authorizeContactEdit"), { ct: CT.__err, ca: CA.__err, probe: !!probe, rule: !!fn(CA, "authorizeContactEdit") })
+      type Drive = { r: any; wrote: number; after: Row }
+      const edit = async (w: MemClient, s: Seat, cid: string, updates: Record<string, unknown>, corr?: Record<string, unknown>): Promise<Drive> => {
+        const m = w.writes.length
+        const r = await signedIn(w, s, () => call(upd, cid, updates, corr))
+        return { r, wrote: wroteTo(w, "contacts", m), after: { ...contactOf(w, cid) } }
+      }
+      const refusedClean = (d: { r: any; wrote: number }) => d.r?.success === false && ENGLISH(d.r.error) && d.wrote === 0
+      check("§8 POSITIVE CONTROL — the refusal judge flags a column name in the words, a write that happened, and a success",
+        !refusedClean({ r: { success: false, error: "Could not find the agent_id column" }, wrote: 0 }) && !refusedClean({ r: { success: false, error: "Nothing was changed." }, wrote: 1 })
+        && !refusedClean({ r: { success: true }, wrote: 0 }) && refusedClean({ r: { success: false, error: "Nothing was changed." }, wrote: 0 }))
+
+      // U1 — OC-6: an agent has FULL rights over THEIR contacts and none over another agent's.
+      {
+        const w = fresh()
+        const other = await edit(w, AG2S, C_A1, { last_name: "Twostone" })
+        check("§8 U1 DENIED — agent 2 edits agent 1's contact: refused in plain English, 0 contact writes, the row unchanged",
+          refusedClean(other) && other.after.last_name === "One", { r: other.r, wrote: other.wrote })
+        const own = await edit(w, AG1S, C_A1, { last_name: "Onestone", notes: "Prefers mornings", buyer_stage: "BUYER_SEARCHING" })
+        check("§8 U1 POSITIVE CONTROL — the contact's own agent edits the same contact (a name, notes, the buyer stage): written",
+          own.r?.success === true && own.after.last_name === "Onestone" && own.after.buyer_stage === "BUYER_SEARCHING", own.r)
+      }
+      // U2 — OC-5: a coordinator / human ISA reaches ONLY the contacts assigned to them.
+      {
+        const w = fresh()
+        const before = JSON.stringify(rowsOf(w, "contacts"))
+        const tcOff = await edit(w, TC2_SEAT, C_A1, { phone: "+15125550111" })
+        const tcOther = await edit(w, TC, C_A2, { phone: "+15125550112" })
+        const isaOff = await edit(w, ISA, C_A1, { notes: "Called twice" })
+        check("§8 U2 DENIED — an unassigned coordinator; the active coordinator on a contact not assigned to them; the human ISA on a contact not assigned to them: each refused in plain English, 0 contact writes",
+          [tcOff, tcOther, isaOff].every(refusedClean) && JSON.stringify(rowsOf(w, "contacts")) === before, [tcOff, tcOther, isaOff].map((d) => [d.r, d.wrote]))
+        const tcOwn = await edit(w, TC, C_A1, { phone: "+15125550113" })
+        const isaOwn = await edit(w, ISA, C_A2, { notes: "Prefers texts after five" })
+        check("§8 U2 POSITIVE CONTROL — the same coordinator on the contact assigned to them (tc_user_id), the same ISA on theirs (isa_user_id — OWNER SQL m1350's column, present in this SIMULATED world): written",
+          tcOwn.r?.success === true && tcOwn.after.phone === "+15125550113" && isaOwn.r?.success === true && isaOwn.after.notes === "Prefers texts after five", [tcOwn.r, isaOwn.r])
+      }
+      // U3 — the ASSIGNED seat's own list: how to reach the person and the notes; never the contact's pipeline.
+      {
+        const w = fresh()
+        const before = JSON.stringify(rowsOf(w, "contacts"))
+        const stage = await edit(w, TC, C_A1, { buyer_stage: "BUYER_SEARCHING" })
+        const mixed = await edit(w, TC, C_A1, { phone: "+15125550114", status: "inactive" })
+        check("§8 U3 DENIED — the ASSIGNED coordinator asks for a field outside their seat's list (the buyer stage; a phone WITH a status): the WHOLE write refused in words that name what the seat may change — the phone is not written either",
+          refusedClean(stage) && refusedClean(mixed) && /coordinator or ISA/.test(String(mixed.r?.error)) && /phone/.test(String(mixed.r?.error)) && JSON.stringify(rowsOf(w, "contacts")) === before, [stage.r, mixed.r])
+        const ok = await edit(w, TC, C_A1, { phone: "+15125550114", notes: "Inspection on Tuesday" })
+        check("§8 U3 POSITIVE CONTROL — the same coordinator, the same contact, only their seat's fields (phone, notes): written",
+          ok.r?.success === true && ok.after.phone === "+15125550114" && ok.after.notes === "Inspection on Tuesday", ok.r)
+      }
+      // U4 — a team lead their team's; an office broker their office's; nobody another tenant's.
+      {
+        const w = fresh()
+        const before = JSON.stringify(rowsOf(w, "contacts"))
+        const offTeam = await edit(w, LEAD2, C_A1, { notes: "x" }), offOffice = await edit(w, BRK1, C_A2, { notes: "x" })
+        const otherOwner = await edit(w, OWNB, C_A1, { notes: "x" }), otherAgent = await edit(w, AGB, C_A1, { notes: "x" })
+        check("§8 U4 DENIED — the team-2 lead on a team-1 contact; the office-1 broker on an office-2 contact; tenant B's owner and tenant B's agent on a tenant-A contact: each refused in plain English, 0 contact writes",
+          [offTeam, offOffice, otherOwner, otherAgent].every(refusedClean) && JSON.stringify(rowsOf(w, "contacts")) === before, [offTeam, offOffice, otherOwner, otherAgent].map((d) => [d.r, d.wrote]))
+        const team = await edit(w, LEAD1, C_A1, { notes: "Team note" }), office = await edit(w, BRK1, C_A3, { notes: "Office note" }), tenant = await edit(w, OWN, C_A2, { notes: "Owner note" })
+        check("§8 U4 POSITIVE CONTROLS — the team-1 lead on their team's contact, the office-1 broker on an office-1 contact, the tenant owner (tenant grant) on an office-2 contact: each written",
+          team.r?.success === true && team.after.notes === "Team note" && office.r?.success === true && office.after.notes === "Office note" && tenant.r?.success === true && tenant.after.notes === "Owner note", [team.r, office.r, tenant.r])
+      }
+      // U5 — the CLOSED field list: identity, ownership, assignment, consent, suppression and type columns each have their own door.
+      {
+        const w = fresh()
+        const before = JSON.stringify(rowsOf(w, "contacts"))
+        const asks: Record<string, Record<string, unknown>> = {
+          owner: { last_name: "Onestone", agent_id: AGA2 }, brokerage: { last_name: "Onestone", brokerage_id: BB }, consent: { last_name: "Onestone", tcpa_consent: true },
+          optOut: { sms_opt_out: false }, contactType: { contact_type: "buyer" }, persona: { contact_persona: "investor" }, assignment: { tc_user_id: U_TCA2 },
+          madeUp: { last_name: "Onestone", favourite_colour: "teal" }, nothing: {},
+        }
+        const got: Record<string, Drive> = {}
+        for (const [k, u] of Object.entries(asks)) got[k] = await edit(w, AG1S, C_A1, u)
+        const wrong = Object.entries(got).filter(([, d]) => !refusedClean(d)).map(([k, d]) => ({ k, r: d.r, wrote: d.wrote }))
+        check("§8 U5 DENIED — the contact's OWN agent asks, beside an allowed field, for its owner (agent), its brokerage, a consent flag, an opt-out, the contact type, the persona, an assignment, a made-up column, or nothing at all: the WHOLE write refused in words (the allowed last name is not written either), 0 contact writes — never silently dropped, never a swallowed schema refusal",
+          wrong.length === 0 && JSON.stringify(rowsOf(w, "contacts")) === before, wrong)
+        check("§8 U5 each refusal names where the change belongs (Reassign · the consent controls · the type control) — never a column name",
+          /Reassign/.test(String(got.owner.r?.error)) && /consent/.test(String(got.consent.r?.error)) && /type/.test(String(got.contactType.r?.error)) && /assignment/.test(String(got.assignment.r?.error)),
+          [got.owner.r?.error, got.consent.r?.error, got.contactType.r?.error, got.assignment.r?.error])
+        const ctl = await edit(w, AG1S, C_A1, { last_name: "Onestone" })
+        check("§8 U5 POSITIVE CONTROL — the same agent, the same contact, the allowed field alone: written", ctl.r?.success === true && ctl.after.last_name === "Onestone", ctl.r)
+      }
+      // U6 — the compliance officer through the ORDINARY door: refused and pointed to the act (OC-4: compliance writes only through withComplianceWrite).
+      {
+        const w = fresh()
+        const n = ledgerLen(w)
+        const d = await edit(w, CO2, C_A1, { first_name: "Averie" })
+        const rows = audit(w, "compliance.contact.correct", n)
+        const dz = await signedIn(w, CO2, () => call(dorm, C_A1, true)), az = await signedIn(w, CO2, () => call(arch, C_A1))
+        check("§8 U6 DENIED — a compliance officer through the ORDINARY edit (no correction sent): refused and pointed to Correct record (a written reason and the version), 0 contact writes, the attempt on the audit trail (ONE failed compliance.contact.correct row); Mark dormant and Archive refuse the officer too",
+          refusedClean(d) && /Correct record/.test(String(d.r?.error)) && /reason/.test(String(d.r?.error)) && rows.length === 1 && rows[0].status === "failed"
+          && dz?.success === false && /Correct record/.test(String(dz.error)) && az?.success === false && ENGLISH(az.error) && !contactOf(w, C_A1).deleted_at, { d: d.r, rows: rows.length, dz, az })
+      }
+      // U7 — R2B-01 (independent review, wave 159 follow-up 2): §8 proved these three seats refused by READING only. Now DRIVEN through
+      // the three real doors. WHICH LINE REFUSES (lib/auth/contact-access.ts assertCanActOnContact, relayed as said by
+      // authorizeContactEdit): a `contact` or a `vendor` seat matches none of the gate's seat branches (agent, team lead, the record
+      // admins, the assigned seats, the compliance reviewer) and falls to its LAST line, `return { ok: false, error: "Forbidden" }`; an
+      // `agent` whose agents row does not resolve gets no agents id and is refused by the agent branch, "Forbidden — not your contact".
+      // (U1 above passes on the unfixed code too — it is kept, and not counted as evidence of the fix.)
+      {
+        const U_AGNR = id("a", 19)
+        const w = fresh((s) => { s.users.push({ id: U_AGNR, brokerage_id: BA, user_type: "agent", platform_role: null, location_id: LA1, team_id: TA1, email: "seat-19@example.test" }) })
+        const AGNR = seat("agent whose agents row does not resolve", U_AGNR, "agent")
+        const before = JSON.stringify(rowsOf(w, "contacts"))
+        const m = w.writes.length
+        const got: Array<[string, string, any]> = []
+        for (const s of [CON, VEN, AGNR]) {
+          got.push([s.label, "updateContact", await signedIn(w, s, () => call(upd, C_A1, { notes: "Moved to another agent" }))])
+          got.push([s.label, "setContactDormancy", await signedIn(w, s, () => call(dorm, C_A1, true))])
+          got.push([s.label, "archiveContact", await signedIn(w, s, () => call(arch, C_A1))])
+        }
+        const words = (label: string) => (label === AGNR.label ? "Forbidden — not your contact" : "Forbidden")
+        const wrong = got.filter(([l, , r]) => !(r?.success === false && ENGLISH(r.error) && r.error === words(l)))
+        check("§8 U7 DENIED (R2B-01, DRIVEN) — a `contact` seat, a `vendor` seat and an `agent` whose agents row does not resolve, each through updateContact, setContactDormancy and archiveContact: 9 refusals in plain English, each the reach primitive's own words from the line that refuses (contact / vendor: its last line, 'Forbidden'; the row-less agent: its agent branch, 'Forbidden — not your contact'), 0 contact writes, every row unchanged",
+          got.length === 9 && wrong.length === 0 && wroteTo(w, "contacts", m) === 0 && JSON.stringify(rowsOf(w, "contacts")) === before && !contactOf(w, C_A1).deleted_at,
+          wrong.map(([l, d, r]) => [l, d, r]))
+        const ctl = await signedIn(w, AG1S, () => call(upd, C_A1, { notes: "Own note" }))
+        check("§8 U7 POSITIVE CONTROL — the same world, the contact's own agent (agents row resolved) through updateContact: written", ctl?.success === true && contactOf(w, C_A1).notes === "Own note", ctl)
+      }
+      // O — ITEM 2: the officer's correction path the contact screen now drives (a reason, the version it read).
+      {
+        const w = fresh()
+        const before = JSON.stringify(rowsOf(w, "contacts"))
+        const noReason = await edit(w, CO2, C_A1, { first_name: "Averie" }, { expectedVersion: V0, reason: "   " })
+        const stale = await edit(w, CO2, C_A1, { first_name: "Averie" }, { expectedVersion: VSTALE, reason: WHY })
+        const agentPath = await edit(w, AG1S, C_A1, { first_name: "Averie" }, { expectedVersion: V0, reason: WHY })
+        check("§8 O1 DENIED — the officer's correction with no reason; with a stale version (the words say it changed and to reload); the contact's own agent using the officer's path: each refused in plain English, 0 contact writes",
+          refusedClean(noReason) && refusedClean(stale) && /changed/.test(String(stale.r?.error)) && /reload/i.test(String(stale.r?.error)) && refusedClean(agentPath) && /Only a compliance officer/.test(String(agentPath.r?.error))
+          && JSON.stringify(rowsOf(w, "contacts")) === before, [noReason.r, stale.r, agentPath.r])
+        const m = ledgerLen(w)
+        const pos = await edit(w, CO2, C_A1, { first_name: "Averie", legal_first_name: "Averie", preferred_language: "es" }, { expectedVersion: V0, reason: WHY })
+        const row = audit(w, "compliance.contact.correct", m).find((r) => r.status === "executed")
+        const det = (row?.detail ?? {}) as Row
+        check("§8 O1 POSITIVE — the officer granted office 1, a reason and the version on screen: written; ONE executed compliance.contact.correct row on the CONTACT (subject type 'contact' — the audit trail's spelling) naming the officer, the reason, the fields, the rule that permitted it and the grant; the receipt comes back in words",
+          pos.r?.success === true && pos.after.first_name === "Averie" && pos.after.legal_first_name === "Averie" && !!row && row.subject_type === "contact" && row.subject_id === C_A1 && row.actor_user_id === U_COA2
+          && /misspelled/.test(String(row.reason_detail)) && det.policy === "Compliance correction of a contact record" && typeof det.grant_basis === "string" && sameSet((det.fields ?? []) as string[], ["first_name", "legal_first_name", "preferred_language"])
+          && pos.r?.receipt?.policy === "Compliance correction of a contact record" && ENGLISH(pos.r?.receipt?.grant) && /misspelled/.test(String(pos.r?.receipt?.reason)),
+          { r: pos.r, row: row ? { subject_type: row.subject_type, status: row.status, detail: row.detail } : null })
+        const FR = await load("app/actions/flight-recorder.ts")
+        const chain = await signedIn(w, CO2, () => call(fn(FR, "getEntityCausalChain"), { entityType: "contact", entityId: C_A1 }))
+        const link = chain?.ok ? (chain.chain as any[]).find((l) => l.name === "compliance.contact.correct" && l.status === "executed") : null
+        check("§8 O2 — the receipt is on the record's AUDIT TRAIL: the flight recorder (getEntityCausalChain, the officer's session, entity contact) shows the correction with who (actor), why (reasonDetail), what changed (fields) and which rule permitted it (policy)",
+          !!link && link.actor === U_COA2 && /misspelled/.test(String(link.reasonDetail)) && link.detail?.policy === "Compliance correction of a contact record" && sameSet((link.detail?.fields ?? []) as string[], ["first_name", "legal_first_name", "preferred_language"]),
+          chain?.ok ? (chain.chain as any[]).map((l) => [l.kind, l.name, l.status]).slice(0, 8) : { chain, err: FR.__err })
+        check("§8 O2 POSITIVE CONTROL — the same trail, read for ANOTHER contact (agent 3's, no correction on it), shows no correction",
+          await signedIn(w, OWN, () => call(fn(FR, "getEntityCausalChain"), { entityType: "contact", entityId: C_A3 })).then((c: any) => c?.ok === true && !(c.chain as any[]).some((l) => l.name === "compliance.contact.correct")))
+      }
+      // P — the probe the screen asks so no control is inert.
+      {
+        const w = fresh()
+        const m = w.writes.length
+        const pr = (s: Seat, cid: string): Promise<any> => signedIn(w, s, () => call(probe, cid))
+        const agent = await pr(AG1S, C_A1), tcA = await pr(TC, C_A1), officer = await pr(CO2, C_A1)
+        const nones = [await pr(TC2_SEAT, C_A1), await pr(ISA, C_A1), await pr(CO2, C_A2), await pr(COB, C_A1), await pr(VEN, C_A1), await pr(LEAD2, C_A1), await pr(AG2S, C_A1)]
+        check("§8 P1 — the probe gives each seat the ONE control it may use: the agent 'edit' (status and buyer stage among the fields); the assigned coordinator 'edit' WITHOUT status or buyer stage; the officer in grant 'correct' with the version on record and the values to edit; and 'none' (with why, in words) for an unassigned coordinator, an unassigned ISA, the officer outside their grant, another tenant's officer, a vendor, another team's lead, another agent — writing nothing",
+          agent?.mode === "edit" && agent.fields.includes("status") && agent.fields.includes("buyer_stage")
+          && tcA?.mode === "edit" && tcA.fields.includes("phone") && !tcA.fields.includes("status") && !tcA.fields.includes("buyer_stage")
+          && officer?.mode === "correct" && officer.version === V0 && officer.values?.first_name === "Avery" && officer.fields.includes("legal_first_name") && !officer.fields.includes("agent_id") && ENGLISH(officer.grant)
+          && nones.every((r) => r?.success === true && r.mode === "none" && ENGLISH(r.why)) && w.writes.slice(m).filter((x) => x.op !== "select").length === 0,
+          { agent, tcA, officer: officer && { mode: officer.mode, version: officer.version, grant: officer.grant }, nones: nones.map((r) => r && [r.mode, r.why]) })
+      }
+      // D — Mark dormant and Archive: the same gap (the kernel pinned only an agent seat), the same rule.
+      {
+        const w = fresh()
+        const before = JSON.stringify(rowsOf(w, "contacts"))
+        const tries = [await signedIn(w, TC2_SEAT, () => call(dorm, C_A1, true)), await signedIn(w, TC, () => call(dorm, C_A1, true)), await signedIn(w, AG2S, () => call(dorm, C_A1, true)),
+          await signedIn(w, TC2_SEAT, () => call(arch, C_A1)), await signedIn(w, TC, () => call(arch, C_A1)), await signedIn(w, AG2S, () => call(arch, C_A1))]
+        check("§8 D1 DENIED — Mark dormant and Archive by an unassigned coordinator, by the ASSIGNED coordinator (a contact's status and its removal are its record seat's), and by another agent: each refused in plain English, the contacts unchanged",
+          tries.every((r) => r?.success === false && ENGLISH(r.error)) && JSON.stringify(rowsOf(w, "contacts")) === before, tries)
+        const dOk = await signedIn(w, AG1S, () => call(dorm, C_A1, true)), aOk = await signedIn(w, AG3S, () => call(arch, C_A3))
+        check("§8 D1 POSITIVE CONTROL — the contact's own agent marks it dormant (status inactive); agent 3 archives their own contact (deleted_at stamped)",
+          dOk?.success === true && contactOf(w, C_A1).status === "inactive" && aOk?.success === true && !!contactOf(w, C_A3).deleted_at, [dOk, aOk])
+      }
+      // Z — a reachable contact whose UPDATE matches no row is a refusal the caller is told about (CLAUDE.md §3).
+      {
+        const w = fresh((s) => { s.contacts.find((x) => x.id === C_A1)!.deleted_at = "2026-12-01T00:00:00.000Z" })
+        const z = await edit(w, AG1S, C_A1, { last_name: "Onestone" })
+        check("§8 Z1 — the contact's own agent edits a contact archived since the screen opened: the UPDATE matches NO row, and the caller is told in words that nothing changed (never a success, never the bare 'not found' that hides why)",
+          z.r?.success === false && /not changed/.test(String(z.r?.error)) && /archived/.test(String(z.r?.error)) && ENGLISH(z.r?.error), z.r)
+        const live = await edit(fresh(), AG1S, C_A1, { last_name: "Onestone" })
+        check("§8 Z1 POSITIVE CONTROL — the same edit on the contact before it was archived: written", live.r?.success === true && live.after.last_name === "Onestone", live.r)
+      }
+    }
+
+    // ═══ §9 — THE CALL-STOP RULE and the officer's write (follow-up 2, review finding R2B-02) ═══════════════════════════════════
+    // assertCanActOnContact answered a compliance officer's WRITE ok (basis compliance_review), so any door that took `ok` without the
+    // basis became an officer write — app/actions/contacts/update-channel-controls.ts let the officer clear a call stop, a preferred
+    // channel and the outbound handles of any contact in the tenant. Fixed at the PRIMITIVE (refused by default; a compliance-write door
+    // opts in). And call_stop_flag carried the PERSON's stop and a STAFF hold under one toggle, cleared by the contact panel for every
+    // seat in reach and from the BROWSER by the handoffs cockpit and the ISA console. Now one rule (lib/lead-intent/lead-opt-out.ts):
+    // a person's stop is lifted only by their own reply (reopenLeadOnInboundConsent); a staff hold by a seat that may apply it, through
+    // the server door, with a reason, ledgered; an unknown origin is the person's. Driven through the real doors, fresh worlds.
+    section("§9 · R2B-02 — the officer's write refused at the primitive; the call-stop rule through its three doors (contact panel, handoffs cockpit, ISA console)")
+    {
+      const CHAN = await load("app/actions/contacts/update-channel-controls.ts"), LOO = await load("lib/lead-intent/lead-opt-out.ts"), CA = await load("lib/auth/contact-access.ts")
+      const ucc = fn(CHAN, "updateChannelControls"), hold = fn(CHAN, "setCallStopHold"), getCC = fn(CHAN, "getContactChannelControls")
+      const reopen = fn(LOO, "reopenLeadOnInboundConsent"), applyOpt = fn(LOO, "applyLeadOptOut"), originOf = fn(LOO, "readCallStopOrigin"), gate = fn(CA, "assertCanActOnContact")
+      check("§9 the doors load (updateChannelControls, setCallStopHold, getContactChannelControls; reopenLeadOnInboundConsent, applyLeadOptOut, readCallStopOrigin; assertCanActOnContact)",
+        !!ucc && !!hold && !!getCC && !!reopen && !!applyOpt && !!originOf && !!gate, { chan: CHAN.__err, loo: LOO.__err, ca: CA.__err, hold: !!hold, origin: !!originOf })
+      const L_A1 = id("4", 1), L_A2 = id("4", 2), L_A3 = id("4", 3)
+      // The STOP webhook's shape on a contact (addSuppression: call stop + DNC + phone opt-out) — the PERSON said stop.
+      const PERSON = { call_stop_flag: true, phone_opt_out: true, dnc_status: true, opt_out_source: "webhook", opted_out_at: V0, opt_out_channels: ["phone"] }
+      const lead = (lid: string, agent_id: string, contact_id: string | null): Row => ({ id: lid, brokerage_id: BA, agent_id, contact_id, email: `lead-${lid.slice(-1)}@example.test`, phone: `+1512555010${lid.slice(-1)}`, phone_digits: `512555010${lid.slice(-1)}`,
+        call_stop_flag: false, phone_opt_out: false, dnc_status: false, opt_out_source: null, opted_out_at: null, opt_out_channels: [], updated_at: V0 })
+      const stopWorld = (mut?: (s: Record<string, Row[]>) => void) => fresh((s) => {
+        for (const c of s.contacts) Object.assign(c, { call_stop_flag: false, phone_opt_out: false, dnc_status: false, opt_out_source: null, opted_out_at: null, opt_out_channels: [], preferred_channel: "email", social_handles: null })
+        // L_A1 / L_A3: unconverted leads of agents 1 and 2; L_A2: contact C_A1's converted twin (contact_id).
+        s.leads = [lead(L_A1, AGA1, null), lead(L_A2, AGA1, C_A1), lead(L_A3, AGA2, null)]
+        s.compliance_events = []; s.contact_suppression_list = []; s.lifecycle_events = []
+        mut?.(s)
+      })
+      const staffHold = (s: Record<string, Row[]>, subject: "contact" | "lead", eid: string, n: number) => {
+        Object.assign((subject === "contact" ? s.contacts : s.leads).find((x) => x.id === eid)!, { call_stop_flag: true })
+        s.compliance_events.push({ id: id("9", n), brokerage_id: BA, gate_name: "call_stop_hold_applied", entity_type: subject, entity_id: eid, actor_role: "broker_owner", actor_user_id: U_OWNA, details: { hold: "staff", reason: "Asked by the seller's attorney", mirrored_lead_ids: [] }, created_at: V0 })
+      }
+      const leadOf = (w: MemClient, lid: string) => rowsOf(w, "leads").find((r) => r.id === lid)!
+      const events = (w: MemClient, gateName?: string) => rowsOf(w, "compliance_events").filter((e) => !gateName || e.gate_name === gateName)
+      const wroteAny = (w: MemClient, from: number) => w.writes.slice(from).filter((x) => x.op !== "select" && ["contacts", "leads", "compliance_events", "contact_suppression_list"].includes(x.table)).length
+      const snap = (w: MemClient) => JSON.stringify([rowsOf(w, "contacts"), rowsOf(w, "leads"), rowsOf(w, "compliance_events")])
+
+      // P0 — THE PRIMITIVE: the officer's write refused by default; the read kept; an explicit opt-in admitted.
+      {
+        const w = stopWorld()
+        const g = await signedIn(w, CO2, () => call(gate, C_A1, { intent: "write" })), gr = await signedIn(w, CO2, () => call(gate, C_A1, { intent: "read" }))
+        const go = await signedIn(w, CO2, () => call(gate, C_A1, { intent: "write", complianceWrite: true })), ag = await signedIn(w, AG1S, () => call(gate, C_A1, { intent: "write" }))
+        check("§9 P0 THE PRIMITIVE (red at base) — assertCanActOnContact refuses the compliance officer's WRITE by default (code compliance_act, words pointing to Correct record); the officer still READS tenant-wide (basis compliance_review); a door that IS the compliance write opts in explicitly ({ complianceWrite: true }) and is admitted; the contact's own agent writes (basis own)",
+          g?.ok === false && g.code === "compliance_act" && /Correct record/.test(String(g.error)) && ENGLISH(g.error) && gr?.ok === true && gr.basis === "compliance_review" && go?.ok === true && go.basis === "compliance_review" && ag?.ok === true && ag.basis === "own", { g, gr, go, ag })
+      }
+      // P1 — the officer through the channel door: nothing changes (red at base — the officer cleared the stop and the channel).
+      {
+        const w = stopWorld((s) => { Object.assign(s.contacts.find((x) => x.id === C_A1)!, PERSON) })
+        const before = snap(w), m = w.writes.length
+        const a = await signedIn(w, CO2, () => call(ucc, { contactId: C_A1, callStopFlag: false, callStopReason: WHY, preferredChannel: "sms", socialHandles: { facebook: "facebook.com/someone-else" } }))
+        const b = await signedIn(w, CO, () => call(ucc, { contactId: C_A3, preferredChannel: "phone" }))
+        const c = await signedIn(w, CO2, () => call(hold, { subject: "contact", id: C_A1, hold: false, reason: WHY }))
+        check("§9 P1 NEGATIVE (red at base) — the compliance officer through updateChannelControls (clearing a PERSON's call stop with a channel and an outbound handle; the preferred channel alone on another contact) and through the hold door: each refused in words that point to Correct record, 0 contact / lead / ledger writes, every row unchanged",
+          [a, b, c].every((r) => r?.success === false && /Correct record/.test(String(r.error)) && ENGLISH(r.error)) && wroteAny(w, m) === 0 && snap(w) === before && contactOf(w, C_A1).call_stop_flag === true, { a, b, c })
+        const own = await signedIn(w, AG1S, () => call(ucc, { contactId: C_A1, preferredChannel: "sms" }))
+        check("§9 P1 POSITIVE CONTROL — the contact's own agent changes the same contact's preferred channel through the same door: written, the person's stop untouched", own?.success === true && contactOf(w, C_A1).preferred_channel === "sms" && contactOf(w, C_A1).call_stop_flag === true, own)
+      }
+      // P2 — the officer's ONE compliance write still works.
+      {
+        const w = stopWorld()
+        const pos = await signedIn(w, CO2, () => call(upd, C_A1, { first_name: "Averie" }, { expectedVersion: V0, reason: WHY }))
+        check("§9 P2 POSITIVE — the officer's Correct record still works with a reason and the version (updateContact's correction never asked the contact gate; withComplianceWrite is its own grant check)",
+          pos?.success === true && contactOf(w, C_A1).first_name === "Averie" && pos.receipt?.policy === "Compliance correction of a contact record", pos)
+      }
+      // P3 — the census of opt-ins: no door passes { complianceWrite: true } today.
+      {
+        const walk = (dir: string, out: string[] = []): string[] => {
+          if (!existsSync(join(ROOT, dir))) return out
+          for (const e of readdirSync(join(ROOT, dir), { withFileTypes: true })) {
+            const p = `${dir}/${e.name}`
+            if (e.isDirectory()) { if (e.name !== "node_modules" && !e.name.startsWith(".")) walk(p, out) } else if (/\.(ts|tsx)$/.test(e.name)) out.push(p)
+          }
+          return out
+        }
+        const files = [...walk("app"), ...walk("lib"), ...walk("components")]
+        const optIn = (s: string) => /complianceWrite\s*:\s*true/.test(s)
+        const hits = files.filter((f) => f !== "lib/auth/contact-access.ts" && optIn(raw(f)) && optIn(stripComments(raw(f))))
+        check(`§9 P3 CENSUS — no door opts in to the officer's write ({ complianceWrite: true }); ${files.length} .ts/.tsx files under app/ lib/ components/ read, comment-stripped (the gate's own file excluded)`, files.length > 1000 && hits.length === 0, hits)
+        check("§9 P3 POSITIVE CONTROL — the finder recognises an opt-in, and not the parameter's declaration", optIn(`assertCanActOnContact(id, { intent: "write", complianceWrite: true })`) && !optIn(`opts?: { intent?: "read" | "write"; complianceWrite?: true }`))
+      }
+      // S1 — a PERSON's stop: none of the three old paths clears it, whatever the seat or reason (red at base).
+      {
+        const w = stopWorld((s) => {
+          Object.assign(s.contacts.find((x) => x.id === C_A1)!, PERSON)
+          Object.assign(s.leads.find((x) => x.id === L_A1)!, { call_stop_flag: true, phone_opt_out: true, opt_out_source: "inbound_sms", opted_out_at: V0, opt_out_channels: ["phone"] })
+        })
+        const before = snap(w), m = w.writes.length
+        const why = "The customer called to say calls are fine"
+        const panel = await signedIn(w, AG1S, () => call(ucc, { contactId: C_A1, callStopFlag: false, callStopReason: why }))
+        const cockpit = await signedIn(w, AG1S, () => call(hold, { subject: "contact", id: C_A1, hold: false, reason: why }))
+        const isaConsole = await signedIn(w, OWN, () => call(hold, { subject: "lead", id: L_A1, hold: false, reason: why }))
+        const all = [panel, cockpit, isaConsole]
+        check("§9 S1 NEGATIVE (red at base) — a PERSON's call stop (the STOP webhook's shape: phone opt-out, DNC, an opt-out source) is cleared by NONE of the three old paths, even by a seat in reach with a reason: the contact panel (updateChannelControls, the contact's own agent), the handoffs cockpit's door (setCallStopHold on the contact), the ISA console's door (setCallStopHold on the lead, the tenant owner on the Lead Desk) — each refused in words that say how a stop IS lifted (the person texts or e-mails back), 0 writes, both stops still on",
+          all.every((r) => r?.success === false && /text or e-mail back/.test(String(r.error)) && ENGLISH(r.error)) && cockpit.refusedBecause === "person" && isaConsole.refusedBecause === "person"
+          && wroteAny(w, m) === 0 && snap(w) === before && contactOf(w, C_A1).call_stop_flag === true && leadOf(w, L_A1).call_stop_flag === true, all)
+      }
+      // S2 — the two BROWSER writes are gone; both buttons call the server door (comment-stripped source — a tombstone is not a call site).
+      {
+        const src = (f: string) => stripComments(raw(f))
+        const browserStop = (s: string) => /\.update\(\s*\{[^}]*\bcall_stop_flag\b/.test(s)
+        const cockpit = src("app/dashboard/communications/handoffs/handoffs-cockpit-client.tsx"), isa = src("app/dashboard/isa/ai-isa-console-client.tsx")
+        check("§9 S2 THE BROWSER WRITES ARE GONE (red at base) — neither the handoffs cockpit nor the ISA console writes call_stop_flag from the browser client; the cockpit calls setCallStopHold for its contact and the console for its lead",
+          cockpit.length > 0 && isa.length > 0 && !browserStop(cockpit) && !browserStop(isa) && /setCallStopHold\(\s*\{\s*subject:\s*["']contact["']/.test(cockpit) && /setCallStopHold\(\s*\{\s*subject:\s*["']lead["']/.test(isa),
+          { cockpitWrites: browserStop(cockpit), isaWrites: browserStop(isa) })
+        check("§9 S2 POSITIVE CONTROL — the finder recognises both old browser writes", browserStop(`await supabase.from("contacts").update({ call_stop_flag: false }).eq("id", contactId)`) && browserStop(`.from('leads').update({ call_stop_flag: hold, updated_at: x })`))
+      }
+      // S3 — the PERSON's own reply reopens through the one evidence-backed reopen.
+      {
+        const w = stopWorld()
+        const opted = await withWorld(w, () => call(applyOpt, { brokerageId: BA, leadId: L_A3, channel: "phone", source: "inbound_sms", rawMessage: "Stop calling me" }))
+        const o1 = await withWorld(w, () => call(originOf, svc(), { subject: "lead", id: L_A3, brokerageId: BA }))
+        const owner = await signedIn(w, OWN, () => call(hold, { subject: "lead", id: L_A3, hold: false, reason: WHY }))
+        const noWords = await withWorld(w, () => call(reopen, { brokerageId: BA, leadId: L_A3, source: "inbound_sms", rawMessage: "   " }))
+        const back = await withWorld(w, () => call(reopen, { brokerageId: BA, leadId: L_A3, source: "inbound_sms", rawMessage: "Yes, please call me about the house", intent: { side: "positive", reason: "asked for a call" } }))
+        const o2 = await withWorld(w, () => call(originOf, svc(), { subject: "lead", id: L_A3, brokerageId: BA }))
+        check("§9 S3 POSITIVE — the PERSON's own reply reopens their stop through reopenLeadOnInboundConsent: their STOP (applyLeadOptOut) reads as the person's; the tenant owner cannot lift it; the reopen refuses without their words; with their message the stop is lifted (call_stop_flag false — not stopped)",
+          opted?.applied === true && o1?.ok === true && o1.stopped === true && o1.origin === "person" && owner?.success === false && owner.refusedBecause === "person"
+          && noWords?.reopened === false && back?.reopened === true && leadOf(w, L_A3).call_stop_flag === false && o2?.ok === true && o2.stopped === false, { opted, o1, owner, noWords, back, o2 })
+      }
+      // S4 — a STAFF hold on a contact: put on and lifted by seats in reach, ONE ledger row each, the REAL seat on each.
+      {
+        const w = stopWorld()
+        const m0 = events(w).length
+        const on = await signedIn(w, AG1S, () => call(ucc, { contactId: C_A1, callStopFlag: true }))
+        const applied = events(w, "call_stop_hold_applied")
+        const read = await signedIn(w, AG1S, () => call(getCC, C_A1))
+        check("§9 S4 POSITIVE — a STAFF hold put on by a seat in reach (the contact's own agent, through the contact panel): the contact's calls stop, its unstopped lead (the converted twin) stops with it and is named on the hold, ONE ledger row (call_stop_hold_applied) with the REAL seat ('agent' — no longer hardcoded), the actor and the contact; the panel now reads the origin 'staff_hold'",
+          on?.success === true && contactOf(w, C_A1).call_stop_flag === true && leadOf(w, L_A2).call_stop_flag === true && applied.length === 1 && applied[0].actor_role === "agent" && applied[0].actor_user_id === U_AGA1
+          && applied[0].entity_type === "contact" && applied[0].entity_id === C_A1 && JSON.stringify((applied[0].details as Row | undefined)?.mirrored_lead_ids) === JSON.stringify([L_A2]) && read?.callStopOrigin === "staff_hold", { on, applied, read })
+        const again = await signedIn(w, AG1S, () => call(ucc, { contactId: C_A1, callStopFlag: true }))
+        check("§9 S4 a hold asked for on a stop already on changes nothing and records nothing (recorded only on its false→true transition)", again?.success === true && events(w, "call_stop_hold_applied").length === 1, again)
+        const m = w.writes.length
+        const noWhy = await signedIn(w, LEAD1, () => call(hold, { subject: "contact", id: C_A1, hold: false }))
+        check("§9 S4 NEGATIVE — lifting the staff hold with no reason (the team-1 lead, a seat that may apply it, through the handoffs cockpit's door): refused, the reason asked for, 0 writes",
+          noWhy?.success === false && noWhy.needsReason === true && ENGLISH(noWhy.error) && wroteAny(w, m) === 0 && contactOf(w, C_A1).call_stop_flag === true, noWhy)
+        const off = await signedIn(w, LEAD1, () => call(hold, { subject: "contact", id: C_A1, hold: false, reason: "The hold was put on the wrong contact" }))
+        const lifted = events(w, "call_stop_hold_lifted")
+        check("§9 S4 POSITIVE — the same team lead lifts the STAFF hold with a reason: the contact's calls resume, the lead the hold stopped is released, ONE ledger row (call_stop_hold_lifted) naming the hold it closes, who lifted it (the REAL seat 'team_lead') and why — two ledger rows in all",
+          off?.success === true && contactOf(w, C_A1).call_stop_flag === false && leadOf(w, L_A2).call_stop_flag === false && lifted.length === 1 && (lifted[0].details as Row | undefined)?.lifted_hold_id === applied[0]?.id
+          && lifted[0].actor_role === "team_lead" && lifted[0].actor_user_id === U_LEADA1 && /wrong contact/.test(String((lifted[0].details as Row | undefined)?.reason)) && events(w).length === m0 + 2, { off, lifted })
+      }
+      // S5 — a STAFF hold on a lead (the ISA console's door): the Lead Desk puts it on and lifts it, ONE ledger row each.
+      {
+        const w = stopWorld()
+        const on = await signedIn(w, OWN, () => call(hold, { subject: "lead", id: L_A1, hold: true }))
+        const off = await signedIn(w, BRK1, () => call(hold, { subject: "lead", id: L_A1, hold: false, reason: "The seller asked us to resume after the inspection" }))
+        const a = events(w, "call_stop_hold_applied"), l = events(w, "call_stop_hold_lifted")
+        check("§9 S5 POSITIVE — the ISA console's door on a LEAD: the tenant owner puts a hold on (the lead's calls stop) and an office broker on the Lead Desk lifts it with a reason (calls resume); ONE call_stop_hold_applied row (entity 'lead', REAL seat 'broker_owner') and ONE call_stop_hold_lifted row (REAL seat 'broker', naming that hold, the reason kept)",
+          on?.success === true && on.changed === true && off?.success === true && leadOf(w, L_A1).call_stop_flag === false && a.length === 1 && l.length === 1 && a[0].entity_type === "lead" && a[0].entity_id === L_A1 && a[0].actor_role === "broker_owner"
+          && l[0].actor_role === "broker" && l[0].actor_user_id === U_BRKA1 && (l[0].details as Row | undefined)?.lifted_hold_id === a[0].id && /inspection/.test(String((l[0].details as Row | undefined)?.reason)), { on, off, a, l })
+      }
+      // S6 — an agent never touches a LEAD's hold (agents never see leads, CLAUDE.md §5); nor does the compliance officer (off the Lead Desk).
+      {
+        const w = stopWorld((s) => staffHold(s, "lead", L_A1, 71))
+        const before = snap(w), m = w.writes.length
+        const tries = [
+          await signedIn(w, AG1S, () => call(hold, { subject: "lead", id: L_A1, hold: false, reason: WHY })),
+          await signedIn(w, AG1S, () => call(hold, { subject: "lead", id: L_A3, hold: true })),
+          await signedIn(w, CO2, () => call(hold, { subject: "lead", id: L_A1, hold: false, reason: WHY })),
+        ]
+        check("§9 S6 NEGATIVE — an agent seat lifting a LEAD's staff hold (its own agent's lead) or putting one on, and the compliance officer lifting it: each refused in words naming the Lead Desk, 0 lead / ledger writes, the hold still on",
+          tries.every((r) => r?.success === false && /Lead Desk/.test(String(r.error)) && ENGLISH(r.error)) && wroteAny(w, m) === 0 && snap(w) === before && leadOf(w, L_A1).call_stop_flag === true, tries)
+        const ctl = await signedIn(w, OWN, () => call(hold, { subject: "lead", id: L_A1, hold: false, reason: "Recorded in error" }))
+        check("§9 S6 POSITIVE CONTROL — the tenant owner (on the Lead Desk) lifts the same hold with a reason: lifted", ctl?.success === true && leadOf(w, L_A1).call_stop_flag === false, ctl)
+      }
+      // S7 — an UNKNOWN or UNREADABLE origin is the person's (fail closed).
+      {
+        const w = stopWorld((s) => {
+          // A stop with no person evidence and no hold of its own — the old toggle's row (call_stop_flag_set) proves nothing.
+          Object.assign(s.contacts.find((x) => x.id === C_A3)!, { call_stop_flag: true })
+          s.compliance_events.push({ id: id("9", 72), brokerage_id: BA, gate_name: "call_stop_flag_set", entity_type: "contact", entity_id: C_A3, actor_role: "agent", actor_user_id: U_AGA3, details: null, created_at: V0 })
+          staffHold(s, "contact", C_A2, 73)
+        })
+        const before = snap(w), m = w.writes.length
+        const owner = await signedIn(w, OWN, () => call(hold, { subject: "contact", id: C_A3, hold: false, reason: WHY }))
+        const panel = await signedIn(w, AG3S, () => call(ucc, { contactId: C_A3, callStopFlag: false, callStopReason: WHY }))
+        const blind = await withRefused("compliance_events", () => signedIn(w, OWN, () => call(hold, { subject: "contact", id: C_A2, hold: false, reason: WHY })))
+        check("§9 S7 NEGATIVE — an UNKNOWN origin (a stop with no person evidence and no hold of its own; the old toggle's row does not count) refused to the tenant owner's door and to its own agent's panel, in words that it is treated as the person's; an UNREADABLE record (the ledger read refused) refused too — 0 writes, every stop still on",
+          [owner, panel].every((r) => r?.success === false && /treated as the person's/.test(String(r.error)) && ENGLISH(r.error)) && owner.refusedBecause === "unknown"
+          && blind?.success === false && /could not be read/.test(String(blind.error)) && ENGLISH(blind.error) && wroteAny(w, m) === 0 && snap(w) === before, { owner, panel, blind })
+        const ctl = await signedIn(w, OWN, () => call(hold, { subject: "contact", id: C_A2, hold: false, reason: "Recorded in error" }))
+        check("§9 S7 POSITIVE CONTROL — the same staff-held contact, its ledger readable: the owner lifts it with a reason", ctl?.success === true && contactOf(w, C_A2).call_stop_flag === false, ctl)
+      }
+    }
   }
 
   // ═══ §4 — nothing written; the source rules ══════════════════════════════════════════════════════════════════════════════
@@ -1079,7 +1472,10 @@ async function main() {
   answered from teams.team_lead_id + agents.team_id; user_role_assignments grants are not consulted by assertOverseesAgentWork or the list
   scope (user_type only — a second seat granted by role is the deal desk's and loadDealWorkAccess's question, not these); the two id forms
   place an agent by different precedence when the agent's own office and their team's office are both set and differ (each list follows
-  its own form); a deal is placed by its PRIMARY agent (agent_id, else the first side) on both deal rules; no live readback.`)
+  its own form); a deal is placed by its PRIMARY agent (agent_id, else the first side) on both deal rules; no live readback.
+  §9: the two client components are judged by their comment-stripped source and the server door they call, not rendered; the race
+  between the origin read and the lift (the person stopping in between) is held by the lift's own predicates, not driven; a staff
+  hold left open by the person's reopen and followed by an evidence-less system stop would read as that staff hold (none live).`)
   process.exit(failed ? 1 : 0)
 }
 main().catch((e) => { console.error(e); process.exit(1) })

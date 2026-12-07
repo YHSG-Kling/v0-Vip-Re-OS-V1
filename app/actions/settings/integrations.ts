@@ -17,6 +17,8 @@ import { canonicalProvider } from "@/lib/integrations/connection-manager"
 import { encryptSecret } from "@/lib/security/secret-crypto"
 import { publicCredentialSelect, CREDENTIAL_STORES } from "@/lib/security/credential-projection"
 import { CONFIG_SECRET_KEYS } from "@/lib/connections/credential-secret"
+// THE masker (wave 159, lane 159A4): a config secret reaches the browser only in its configured form.
+import { maskStaffSecret, isSecretFieldName } from "@/lib/platform/staff-action-gate"
 
 /**
  * A brokerage credential AS THE BROWSER MAY SEE IT (wave 140, lane 140P). The secret columns
@@ -25,8 +27,9 @@ import { CONFIG_SECRET_KEYS } from "@/lib/connections/credential-secret"
  * settings page in a browser that has no key and never needs the value. Each secret is
  * projected to a `*_configured` boolean, answered by the database (a NOT NULL filter), so the
  * ciphertext never even reaches the server process for this read. `config` is the row's
- * jsonb minus CONFIG_SECRET_KEYS (the Twilio auth_token / api_secret / client_secret that
- * some connectors keep inside it — lane 140H item 2).
+ * jsonb with every secret entry masked to "••••" (CONFIG_SECRET_KEYS — the Twilio auth_token /
+ * api_secret / client_secret some connectors keep inside it, lane 140H item 2 — and any key whose
+ * name is a secret; redactConfigSecrets below).
  */
 export type PlatformCredential = {
   id: string
@@ -50,12 +53,22 @@ export type PlatformCredential = {
   updated_at: string
 }
 
-/** PURE. The jsonb config with every CONFIG_SECRET_KEYS entry removed (the browser projection). */
+/**
+ * PURE. The jsonb config as a browser may see it. Every CONFIG_SECRET_KEYS entry — and, since wave 159 (lane 159A4), every entry
+ * whose NAME is a secret (lib/platform/staff-action-gate.ts isSecretFieldName) — is shown in THE masker's configured form
+ * (maskStaffSecret, no tail: "••••" when stored), never the value. The name rule closes a real hole: the OAuth door
+ * (app/api/integrations/oauth/[provider]/route.ts) copies the PLATFORM's Google Ads developer token from the environment into
+ * a tenant row's config as `developer_token`, and this projection used to hand it to the tenant's browser — and to staff acting
+ * as the tenant — in clear. Nothing on the page reads config back into a save, so the mask is never written over a secret.
+ */
 function redactConfigSecrets(config: unknown): Record<string, unknown> {
   if (!config || typeof config !== "object" || Array.isArray(config)) return {}
   const out: Record<string, unknown> = {}
   for (const [k, v] of Object.entries(config as Record<string, unknown>)) {
-    if ((CONFIG_SECRET_KEYS as readonly string[]).includes(k)) continue
+    if ((CONFIG_SECRET_KEYS as readonly string[]).includes(k) || isSecretFieldName(k)) {
+      out[k] = maskStaffSecret(typeof v === "string" ? v : v == null ? null : JSON.stringify(v), { tail: false })
+      continue
+    }
     out[k] = v
   }
   return out

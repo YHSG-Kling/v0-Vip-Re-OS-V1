@@ -471,12 +471,11 @@ async function routeTeamCommand(
     }
 
     case "accept_offer": {
-      // "Accept the Hendersons' offer" / "accept the offer on 44 Birch" — the spoken deal
-      // decision. SAME kernel transition as the compliance-bridge click
-      // (acceptOfferConditionally — compliance gate absolute, transaction via the canonical
-      // bridge), SAME guard as the approvals queue (tenant + agent scope + inbound-only +
-      // not-a-counter + still-open). A compliance HOLD is spoken back honestly, never
-      // silently accepted.
+      // "Accept the Hendersons' offer" / "accept the offer on 44 Birch" — the spoken deal decision.
+      // WAVE 159 (159A3, R-11): this lane (the text command bar and the assistant's free-text run_team_command) only READS
+      // BACK the exact offer — it holds no spoken confirmation, so it never records and never changes the offer. The decision
+      // is recorded only through the tool boundary's hold (app/api/agent-assistant/tool-call/route.ts governSpokenConfirm), and
+      // the acceptance itself stays the compliance-bridge Accept click (lib/voice/deal-decision.ts header).
       const { voiceAcceptOffer } = await import("@/lib/voice/deal-decision")
       const r = await voiceAcceptOffer({
         brokerageId: ctx.brokerageId,
@@ -487,9 +486,8 @@ async function routeTeamCommand(
       return { ok: r.ok, spoken: r.spoken, data: r.data }
     }
 
-    // ── Round 36 — the rest of the deal-decision family. Each rides the SAME kernel
-    //    transition the click path calls (lib/kernel/offers.ts, client-param overload)
-    //    behind the SAME mirrored guard as accept (lib/voice/deal-decision.ts). ──
+    // ── The rest of the deal-decision family — read-back only on this lane, exactly like accept above (wave 159 R-11);
+    //    the recorded decision comes only through the tool boundary's hold, the transition only from its human click. ──
     case "reject_offer": {
       const { voiceRejectOffer } = await import("@/lib/voice/deal-decision")
       const r = await voiceRejectOffer({

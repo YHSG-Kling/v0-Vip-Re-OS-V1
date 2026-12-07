@@ -309,17 +309,19 @@ export const SAMPLE_WEBHOOK_PAYLOAD: WebhookPayload = {
 //
 //   X-Webhook-Signature: t=<unix-seconds>,v1=<hex hmac-sha256 over `${t}.${rawBody}`>
 
-const SECRET_PREFIX = "whsec_"
+/** The fixed, public type marker every signing secret starts with (the masker keeps it in front of the dots). */
+export const WEBHOOK_SECRET_PREFIX = "whsec_"
+const SECRET_PREFIX = WEBHOOK_SECRET_PREFIX
 
 /** Generate a new webhook signing secret (raw — shown to the operator exactly once). */
 export function generateWebhookSecret(): string {
   return SECRET_PREFIX + randomBytes(32).toString("base64url")
 }
 
-/** Pure: mask a secret for list surfaces (never the full value after mint). */
-export function maskWebhookSecret(secret: string): string {
-  return `${SECRET_PREFIX}…${secret.slice(-4)}`
-}
+// TOMBSTONE (wave 159, lane 159A4 — owner ruling "secrets are never shown in clear", one masker): maskWebhookSecret (`whsec_…` +
+// the last four) was a SECOND masker beside lib/platform/staff-action-gate.ts:176 maskStaffSecret. What it had that the survivor
+// lacked — keeping the public `whsec_` marker in front — was merged onto the survivor first (its `prefix` option), and its one
+// caller (app/actions/tenant-webhooks.ts toSubscriptionView) now calls maskStaffSecret(secret, { prefix: WEBHOOK_SECRET_PREFIX }).
 
 /**
  * Pure: build the X-Webhook-Signature header value for a raw JSON body. During a secret-rotation

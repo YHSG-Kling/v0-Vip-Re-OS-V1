@@ -18,7 +18,8 @@ import { NextRequest, NextResponse } from "next/server"
 import { secretsEqual } from "@/lib/security/constant-time"
 import { createServiceClient } from "@/lib/supabase/service"
 import { resolveUnambiguousTenant } from "@/lib/kernel/unambiguous-tenant"
-import { fanOutEmailEngagement, recordProviderEventOnLog } from "@/lib/outcomes/provider-event-fanout"
+import { fanOutEmailEngagement, recordProviderEventOnLog, rollUpEmailCampaignDelivery } from "@/lib/outcomes/provider-event-fanout"
+import { EMAIL_CAMPAIGN_CLAIM_ENTITY } from "@/lib/outcomes/reconciliation"
 
 export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
@@ -95,6 +96,14 @@ export async function POST(request: NextRequest) {
           truth: { status: kind, at, detail: ev?.reason || ev?.type ? { reason: String(ev?.reason ?? ""), type: String(ev?.type ?? "") } : null },
         })
         claimBrokerageId = recon.brokerageId ?? null
+        // 0b. THE CAMPAIGN'S DELIVERED NUMBER IS THE PROVIDER'S (wave 159, lane 159K2 follow-up 2). The campaign sender records
+        //     only the hand-over; a claim it opened names its campaign, and a recorded verdict on one re-COUNTS the campaign's
+        //     confirmed claims (lib/outcomes/provider-event-fanout.ts rollUpEmailCampaignDelivery) — tenant and campaign from the
+        //     LEDGER row, never the payload. A replay counts once; a bounce never counts. The webhook still acks either way.
+        if (recon.ok && recon.brokerageId && recon.entityType === EMAIL_CAMPAIGN_CLAIM_ENTITY && recon.entityId && (recon.verdict === "confirmed" || recon.verdict === "contradicted")) {
+          const rolled = await rollUpEmailCampaignDelivery(svc, { brokerageId: recon.brokerageId, campaignId: recon.entityId })
+          if (rolled.refusal) console.error("[sendgrid-events] campaign delivered count NOT updated:", rolled.refusal)
+        }
       }
 
       if (!status || !email) continue

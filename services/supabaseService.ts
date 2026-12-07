@@ -1749,7 +1749,7 @@ export const supabaseService = {
 
   // TOMBSTONE (wave 157, lane 157O.3 — CLAUDE.md §1 case 3): addContactNote(params) lived here — a SECOND, service-role
   // contact_notes writer that stamped no author_user_id and took its tenant from the contact row. Its one caller was the retired
-  // app/actions/communications.ts addContactNote. SURVIVOR: app/actions/contacts.ts:559 addContactNote (the act-as write seam,
+  // app/actions/communications.ts addContactNote. SURVIVOR: app/actions/contacts.ts:595 addContactNote (the act-as write seam,
   // the session tenant, the real actor as author, one receipt).
 
   /**

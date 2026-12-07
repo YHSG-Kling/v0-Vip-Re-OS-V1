@@ -50,7 +50,7 @@ const CONTACT_TYPES = CONTACT_TYPE_CHOICES
 // LEAD_SOURCE_LABELS, which this list was merged ONTO first — zillow,
 // realtor_com, cold_call and door_knock were unique to this copy and are now in
 // the survivor, so nothing was lost. The survivor also carries "manual", the
-// value lib/kernel/crm.ts:396 writes by default and which this list could never
+// value lib/kernel/crm.ts:456 writes by default and which this list could never
 // produce. Enforcement of the same vocabulary now runs server-side in
 // app/actions/contacts.ts createContact, because contacts.source has NO CHECK
 // constraint and a TS array cannot bind an HTTP request.

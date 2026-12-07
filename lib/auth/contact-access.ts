@@ -67,9 +67,12 @@ export type ContactAccessResult =
       userId: string
       /** The REAL human for audit columns — the staff member when impersonating. */
       actorUserId: string
-      contact: ContactAccessRow
+      contact: ContactAccessRow; /** WHY the gate admitted (wave 159, lane 159A0) — the contact edit door's seat class reads it. */ basis?: ContactAccessBasis
     }
-  | { ok: false; error: string }
+  | { ok: false; error: string; /** "compliance_act": the compliance officer asked to WRITE without opting in — their door is Correct record. */ code?: "compliance_act" }
+
+/** The words that send a compliance officer's ordinary write to the one compliance write (Correct record). */
+export const COMPLIANCE_ACT_REFUSAL = "A compliance officer changes a contact through Correct record on the contact's screen, with a written reason and the version you opened — it is kept on the contact's audit trail. Nothing was changed."
 
 // WAVE 157 (lane 157L, W157-28): `team_lead` / `team_leader` LEFT this roster. A team lead is not brokerage staff for
 // contacts — owner ruling L4: a team lead sees the Contacts of the TEAMS THEY LEAD (teams.team_lead_id), and the whole
@@ -104,10 +107,14 @@ const isAssignedSeat = (userType: string | null | undefined): boolean => assigne
  *
  * @param opts.intent "write" (default, fail-closed) or "read". Only a read intent
  *        admits a read_only impersonation grant or non-impersonating platform staff.
+ * @param opts.complianceWrite R2B-02 (wave 159 follow-up 2, lane 159A0): a compliance officer's WRITE is refused by default
+ *        (code "compliance_act", words pointing to Correct record) — a door that takes this gate's `ok` without reading the basis
+ *        must never become an officer write. Only a door that IS the compliance write opts in, and it carries its own grant check
+ *        (lib/auth/agent-work-oversight.ts withComplianceWrite). Census of opt-ins: none today (the correction does not call this gate).
  */
 export async function assertCanActOnContact(
   contactId: string,
-  opts?: { intent?: "read" | "write" },
+  opts?: { intent?: "read" | "write"; complianceWrite?: true },
 ): Promise<ContactAccessResult> {
   const intent = opts?.intent ?? "write"
 
@@ -149,7 +156,7 @@ export async function assertCanActOnContact(
     const isStaff =
       isPlatformStaffRole((profile as { platform_role?: string | null } | null)?.platform_role)
     if (isStaff) {
-      if (intent === "read") return { ok: true, userId: ctx.userId, actorUserId, contact: c }
+      if (intent === "read") return { ok: true, userId: ctx.userId, actorUserId, contact: c, basis: "platform_staff_read" }
       return {
         ok: false,
         error: "Platform staff can only change tenant contacts while acting as the tenant with full access.",
@@ -171,7 +178,7 @@ export async function assertCanActOnContact(
       if (agentError) return { ok: false, error: `Could not resolve your agent profile: ${agentError.message}` }
       agentId = (a as { id?: string } | null)?.id ?? null
     }
-    if (agentId && c.agent_id === agentId) return { ok: true, userId: ctx.userId, actorUserId, contact: c }
+    if (agentId && c.agent_id === agentId) return { ok: true, userId: ctx.userId, actorUserId, contact: c, basis: "own" }
     return { ok: false, error: "Forbidden — not your contact" }
   }
 
@@ -184,9 +191,9 @@ export async function assertCanActOnContact(
     const res = await resolveTeamLeadContactScope(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId })
     if (!res.ok) return { ok: false, error: "Your team could not be read — access to this contact is held until it can." }
     const scope = res.scope
-    if (scope.kind === "brokerage") return { ok: true, userId: ctx.userId, actorUserId, contact: c }
+    if (scope.kind === "brokerage") return { ok: true, userId: ctx.userId, actorUserId, contact: c, basis: "team" }
     if (scope.kind === "team" && ((!!c.team_id && scope.teamIds.includes(c.team_id)) || (!!c.agent_id && scope.agentIds.includes(c.agent_id)))) {
-      return { ok: true, userId: ctx.userId, actorUserId, contact: c }
+      return { ok: true, userId: ctx.userId, actorUserId, contact: c, basis: "team" }
     }
     return { ok: false, error: "Forbidden — this contact is worked by another team" }
   }
@@ -199,11 +206,11 @@ export async function assertCanActOnContact(
     if (!ctx.brokerageId || ctx.brokerageId !== c.brokerage_id) return { ok: false, error: "Forbidden" }
     const gate = await resolveRecordGateScope(svc as never, { userId: ctx.userId, brokerageId: ctx.brokerageId })
     if (!gate.ok) return { ok: false, error: "Your office assignment could not be read — access to this contact is held until it can." }
-    if (gate.scope.kind === "tenant") return { ok: true, userId: ctx.userId, actorUserId, contact: c }
+    if (gate.scope.kind === "tenant") return { ok: true, userId: ctx.userId, actorUserId, contact: c, basis: "office" }
     const office = await resolveRecordOffice(svc as never, ctx.brokerageId, { locationId: c.location_id ?? null, teamId: c.team_id ?? null, agentId: c.agent_id })
     if (!office.ok) return { ok: false, error: "This contact's office could not be read — access is held until it can." }
     const ownWork = !!ctx.agentId && c.agent_id === ctx.agentId
-    if (recordInScope(gate.scope, { locationId: office.locationId, teamId: office.teamId, ownWork })) return { ok: true, userId: ctx.userId, actorUserId, contact: c }
+    if (recordInScope(gate.scope, { locationId: office.locationId, teamId: office.teamId, ownWork })) return { ok: true, userId: ctx.userId, actorUserId, contact: c, basis: "office" }
     if (!office.locationId && !office.teamId) return { ok: false, error: "This contact is not assigned to any office — the tenant owner, or a broker the owner has given oversight of every office, can act on it." }
     return { ok: false, error: "Forbidden — this contact belongs to an office outside your assignment. The tenant owner can extend your oversight in Settings → Offices." }
   }
@@ -212,16 +219,96 @@ export async function assertCanActOnContact(
   // own agents row's Contacts (rare: a coordinator who also carries a book) stay their own work.
   if (ctx.userType && isAssignedSeat(ctx.userType)) {
     if (!ctx.brokerageId || ctx.brokerageId !== c.brokerage_id) return { ok: false, error: "Forbidden" }
-    if (ctx.agentId && c.agent_id === ctx.agentId) return { ok: true, userId: ctx.userId, actorUserId, contact: c }
+    if (ctx.agentId && c.agent_id === ctx.agentId) return { ok: true, userId: ctx.userId, actorUserId, contact: c, basis: "own" }
     const assigned = await assertAssignedWork(svc as never, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType }, { kind: "contact", id: c.id })
-    if (assigned.ok) return { ok: true, userId: ctx.userId, actorUserId, contact: c }
+    if (assigned.ok) return { ok: true, userId: ctx.userId, actorUserId, contact: c, basis: "assigned" }
     return { ok: false, error: assigned.error }
   }
 
   // The compliance officer in the contact's brokerage (the documented tenant-wide reviewer exception)
   if (ctx.userType && BROKERAGE_ROLES.has(ctx.userType) && ctx.brokerageId && ctx.brokerageId === c.brokerage_id) {
-    return { ok: true, userId: ctx.userId, actorUserId, contact: c }
+    // R2B-02: the reviewer exception READS tenant-wide; it never WRITES through a door that only asked "ok?" (see opts.complianceWrite).
+    if (intent === "write" && opts?.complianceWrite !== true) return { ok: false, code: "compliance_act", error: COMPLIANCE_ACT_REFUSAL }
+    return { ok: true, userId: ctx.userId, actorUserId, contact: c, basis: "compliance_review" }
   }
 
   return { ok: false, error: "Forbidden" }
+}
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// THE CONTACT EDIT DOOR'S SEAT AND FIELD RULE (wave 159 resume follow-up, lane 159A0). Owner rulings: an agent has FULL rights over
+// THEIR contacts and none over another agent's (OC-6); a coordinator / human ISA works only the contacts assigned to them (OC-5);
+// a team lead their teams'; an office broker their office's; the tenant owner the tenant; a compliance officer writes ONLY through
+// lib/auth/agent-work-oversight.ts withComplianceWrite (act correct_contact_record, OC-4). WHO may write THIS contact is
+// assertCanActOnContact above — the ONE reach primitive, never a second resolver. This adds the CLOSED field list per seat class.
+// Identity, ownership, assignment, consent, suppression and type columns are never written here: each has its own door, and a
+// key that is unknown, belongs to another door or to another seat refuses the WHOLE write in words — never silently dropped.
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+/** WHY assertCanActOnContact admitted. */
+export type ContactAccessBasis = "own" | "team" | "office" | "assigned" | "compliance_review" | "platform_staff_read"
+
+/** "record": the contact's own agent, their team lead, an office broker or the tenant owner inside their scope.
+ *  "assigned": a coordinator or human ISA on a contact assigned to them. */
+export type ContactEditSeat = "record" | "assigned"
+
+export const CONTACT_EDIT_FIELDS: Readonly<Record<ContactEditSeat, readonly string[]>> = {
+  // The record's working fields — every column app/actions/contacts.ts updateContact declares, minus the type / persona and the
+  // consent columns, which have their own doors.
+  record: ["first_name", "last_name", "email", "phone", "status", "buyer_stage", "notes", "preferred_channel", "preferred_language"],
+  // How to reach the person and the working notes — never the contact's pipeline (its status or buyer stage), which is its agent's.
+  assigned: ["first_name", "last_name", "email", "phone", "notes", "preferred_channel", "preferred_language"],
+}
+
+/** Plain words for each editable field (a refusal names what the seat MAY change). */
+const CONTACT_FIELD_WORDS: Readonly<Record<string, string>> = {
+  first_name: "first name", last_name: "last name", email: "e-mail", phone: "phone", status: "status", buyer_stage: "buyer stage",
+  notes: "notes", preferred_channel: "preferred channel", preferred_language: "preferred language",
+}
+
+/** Columns that have a door of their own — so the refusal can say where the change belongs. */
+const CONTACT_FIELDS_WITH_THEIR_OWN_DOOR: ReadonlyArray<readonly [RegExp, string]> = [
+  [/^(agent_id|team_id|location_id)$/, "who works the contact (Reassign)"],
+  [/^(tc_user_id|isa_user_id)$/, "its coordinator or ISA (the assignment control)"],
+  [/^(id|contact_id|brokerage_id|user_id|contact_user_id|deleted_at|created_at|updated_at)$/, "its identity in the workspace (never editable)"],
+  [/^(tcpa_.*|.*opt_out.*|opted_out.*|dnc_.*|.*_dnc_.*|call_stop.*|.*unsubscribe.*|.*suppress.*|.*consent.*)$/, "consent and opt-out choices (the consent controls)"],
+  [/^(contact_type|contact_persona)$/, "its contact type or persona (the type control)"],
+]
+
+export type ContactEditRefusal = "nothing_named" | "own_door" | "unknown_field" | "out_of_reach" | "compliance_act" | "seat_fields"
+export type ContactEditDecision =
+  | { ok: true; seat: ContactEditSeat; fields: readonly string[]; basis: ContactAccessBasis; userId: string; actorUserId: string }
+  | { ok: false; code: ContactEditRefusal; error: string }
+
+const fieldWords = (fs: readonly string[]) => {
+  const w = fs.map((f) => CONTACT_FIELD_WORDS[f] ?? "another field")
+  return w.length > 1 ? `${w.slice(0, -1).join(", ")} and ${w[w.length - 1]}` : w.join("")
+}
+
+/**
+ * May the SESSION write these keys on this contact through the ordinary edit door? `keys === null` is the PROBE (no field check):
+ * the contact screen asks it so it shows only the controls the seat can use (no inert control). Fail closed: the keys are judged
+ * first (a static list — it tells nobody anything about the record), then the reach, then the seat's own list.
+ */
+export async function authorizeContactEdit(contactId: string, keys: readonly string[] | null): Promise<ContactEditDecision> {
+  const no = (code: ContactEditRefusal, error: string): ContactEditDecision => ({ ok: false, code, error })
+  if (keys !== null) {
+    const ks = [...new Set(keys.map(String))]
+    if (ks.length === 0) return no("nothing_named", "Nothing to change was sent — nothing was changed.")
+    const doors = [...new Set(ks.flatMap((k) => CONTACT_FIELDS_WITH_THEIR_OWN_DOOR.filter(([re]) => re.test(k)).map(([, w]) => w)))]
+    if (doors.length > 0) return no("own_door", `This change asks to set ${doors.join("; ")} — each has its own control, never this edit. Nothing was changed.`)
+    const editable = new Set([...CONTACT_EDIT_FIELDS.record, ...CONTACT_EDIT_FIELDS.assigned])
+    if (ks.some((k) => !editable.has(k))) return no("unknown_field", "This change names something a contact edit cannot change. Nothing was changed.")
+  }
+  if (!contactId) return no("out_of_reach", "No contact was named — nothing was changed.")
+  const gate = await assertCanActOnContact(contactId, { intent: "write" })
+  if (!gate.ok) return no(gate.code === "compliance_act" ? "compliance_act" : "out_of_reach", gate.error)
+  if (gate.basis === "compliance_review") return no("compliance_act", COMPLIANCE_ACT_REFUSAL)
+  if (gate.basis !== "own" && gate.basis !== "team" && gate.basis !== "office" && gate.basis !== "assigned") return no("out_of_reach", "You cannot change this contact.")
+  const seat: ContactEditSeat = gate.basis === "assigned" ? "assigned" : "record"
+  const fields = CONTACT_EDIT_FIELDS[seat]
+  if (keys !== null && keys.some((k) => !fields.includes(String(k)))) {
+    return no("seat_fields", `A coordinator or ISA assigned to this contact can change its ${fieldWords(fields)} — its status and buyer stage stay with its agent. Nothing was changed.`)
+  }
+  return { ok: true, seat, fields, basis: gate.basis, userId: gate.userId, actorUserId: gate.actorUserId }
 }

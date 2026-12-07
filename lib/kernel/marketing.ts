@@ -45,6 +45,7 @@ import { VIDEO_FINISHED_STATUSES, VIDEO_IN_PROGRESS_STATUSES } from "@/lib/video
 import { canonicalCampaignPieceType, type CampaignPieceType } from "@/lib/direct-mail/piece-type"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { recruitCampaignRefusal } from "@/lib/recruiting/stale-recruit-policy"
+import { CHECK_VOCABULARIES } from "@/scripts/check-vocabularies"
 
 // ─── RESULT CONTRACT ──────────────────────────────────────────────────────────
 
@@ -1223,11 +1224,46 @@ export async function publishPodcastEpisode(params: {
 // Tables write: marketing_campaigns
 // ─────────────────────────────────────────────────────────────────────────────
 
+// ── ONE CAMPAIGN-TYPE VOCABULARY (CLAUDE.md §6) — WAVE 159, lane 159K2 follow-up 2 (found by lane 159I) ─────────────────────
+// The live CHECK on marketing_campaigns.campaign_type admits ONE set of words, and the creators each spelled their own:
+// "listing" | "brand" | "event" | "seasonal" — not one of which the database accepts, so every such insert was refused WHOLE
+// (live 2026-12-07: marketing_campaigns holds 0 rows). The accepted set is now DERIVED from the generated vocabulary cache
+// (scripts/check-vocabularies.ts — machine-written from live, never hand-edited), and every creator asks THIS resolver before its
+// insert: the kernel's createMarketingCampaign below, the Studio's createCampaign (app/actions/marketing-studio.ts) and the Ad OS
+// door (app/dashboard/marketing/studio/components/ad-os/ad-os-actions.ts). An unknown spelling is refused in words, with the
+// list, before anything is written or spent. Fail closed: a cache with no list for the column refuses every type.
+// Follow-up 3: this IS the cache's own array (not a copy), and the two Studio pickers (marketing-studio-client.tsx "New Campaign",
+// ad-os/campaign-launcher-panel.tsx) build their options from that same array — they cannot import this server module — so a
+// picker can offer nothing this door refuses.
+export const MARKETING_CAMPAIGN_TYPES: readonly string[] = CHECK_VOCABULARIES.marketing_campaigns?.campaign_type ?? []
+/**
+ * THE ONE PLACE a legacy spelling a caller still sends may be mapped onto a live value. EMPTY ON PURPOSE: no caller has proven
+ * a need (the live table holds no row of any type, and the pickers that offered "listing" / "brand" / "event" / "seasonal"
+ * were corrected at the picker in follow-up 3, not guessed into a live word here). A target must be a live value — the 159K2
+ * guard holds that.
+ */
+export const CAMPAIGN_TYPE_LEGACY_SPELLINGS: Readonly<Record<string, string>> = Object.freeze({})
+/** PURE. The stored campaign_type for what a caller sent, or a refusal in plain words that lists every accepted type. */
+export function resolveMarketingCampaignType(raw: unknown): { ok: true; campaignType: string } | { ok: false; error: string } {
+  const given = typeof raw === "string" ? raw.trim() : ""
+  const spelled = Object.prototype.hasOwnProperty.call(CAMPAIGN_TYPE_LEGACY_SPELLINGS, given) ? CAMPAIGN_TYPE_LEGACY_SPELLINGS[given] : given
+  if (MARKETING_CAMPAIGN_TYPES.length === 0) {
+    return { ok: false, error: "Campaign not created — the list of campaign types the database accepts could not be read, so no type can be checked." }
+  }
+  if (MARKETING_CAMPAIGN_TYPES.includes(spelled)) return { ok: true, campaignType: spelled }
+  const words = (t: string) => t.replace(/_/g, " ")
+  return {
+    ok: false,
+    error: `Campaign not created — ${given ? `"${words(given)}" is not a campaign type the database accepts` : "no campaign type was given"}. Choose one of: ${MARKETING_CAMPAIGN_TYPES.map(words).join(", ")}.`,
+  }
+}
+
 export interface CreateMarketingCampaignInput {
   ctx:           MarketingActorContext
   campaignName:  string
   // WAVE 159 (159I): no "recruitment" — recruiting is not a customer marketing campaign (refused below as well).
-  campaignType:  "listing" | "brand" | "event" | "seasonal"
+  // 159K2 follow-up 2: one of MARKETING_CAMPAIGN_TYPES (the live CHECK) — checked by resolveMarketingCampaignType before the insert.
+  campaignType:  string
   listingId?:    string
   budgetTotal?:  number
   visibilityScope?: "agent" | "team" | "brokerage"
@@ -1256,6 +1292,8 @@ export async function createMarketingCampaign(
   if (!input.campaignName?.trim()) return { success: false, error: "Campaign name is required." }
   const recruitRefusal = recruitCampaignRefusal(input.campaignType)
   if (recruitRefusal) return { success: false, error: recruitRefusal }
+  const type = resolveMarketingCampaignType(input.campaignType)
+  if (!type.ok) return { success: false, error: type.error }
 
   const supabase = await createServiceClient()
   const { data, error } = await supabase
@@ -1266,7 +1304,7 @@ export async function createMarketingCampaign(
       created_by:       ctx.userId,
       team_id:          ctx.teamId ?? null,
       campaign_name:    input.campaignName.trim(),
-      campaign_type:    input.campaignType,
+      campaign_type:    type.campaignType,
       listing_id:       input.listingId    ?? null,
       // The five text[] criteria are NOT NULL DEFAULT '{}' — an explicit empty
       // array says "no criterion" in the same words the resolver reads.
@@ -1288,7 +1326,9 @@ export async function createMarketingCampaign(
     .select("id")
     .single()
 
-  if (error || !data) return { success: false, error: error?.message ?? "Insert failed" }
+  // supabase-js RESOLVES a refusal (CLAUDE.md §3): the error is read and said, and no row back is a refusal too — never a success.
+  if (error) return { success: false, error: `Campaign not created — the database refused it: ${error.message}` }
+  if (!data) return { success: false, error: "Campaign not created — the database returned no row for it." }
 
   await processKernelEvent({
     event:      KernelEvent.MARKETING_CAMPAIGN_CREATED,

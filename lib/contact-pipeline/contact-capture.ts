@@ -5,6 +5,7 @@
 //   Dedup → Merge/Create → Queue Enrichment → Score → Emit events
 
 import { KernelEvent } from '@/lib/kernel/events'
+import { staffConsentAttestation } from '@/lib/contact-pipeline/staff-consent-attestation'
 import { processKernelEvent } from '@/lib/kernel/notification-engine'
 import { createServiceClient } from '@/lib/supabase/service'
 import { calculateFuzzyMatch } from '@/lib/lead-pipeline/fuzzy-matcher'
@@ -239,6 +240,8 @@ export interface CaptureContactParams {
    * Public doors never set it. It grants no consent, no owner and no status the caller could not already pass.
    */
   staffCreate?: boolean
+  /** WAVE 159 (lane 159T, R2B-07): users.id of the SEAT behind a seat-driven capture — named on a staff attestation's note. */
+  attestedByUserId?: string | null
 }
 
 /**
@@ -263,12 +266,22 @@ export interface CaptureContactEffects {
   /** WAVE 150 (lane 150PU, canary 4): the assigned agent's personal portal welcome video — commissioned LAST, after the portal
    *  invite and the welcome, so nothing the person receives waits on a render (the spine renders asynchronously). */
   welcomeVideo?: (svc: CaptureClient, p: { contactId: string; agentId: string; brokerageId: string; origin?: CaptureContactParams['welcomeOrigin'] }) => Promise<unknown>
-  enrich?: (p: { brokerageId: string; contactId: string; client: CaptureClient }) => Promise<void>
+  enrich?: (p: { brokerageId: string; contactId: string; client: CaptureClient; enqueue?: boolean }) => Promise<void>
 }
 export interface CaptureContactOptions {
   client?: CaptureClient
   effects?: CaptureContactEffects
+  /**
+   * WAVE 159 (lane 159T, R2B-06): the CALLER's write reach over a dedupe match. Omitted = every match merges (the public doors,
+   * whose capture IS the person). A bulk door acting for a SEAT (the import) passes the one reach primitive; a `false` answer
+   * refuses the merge before the matched contact is touched, by throwing an error whose `code` is CAPTURE_MERGE_WITHHELD — the
+   * caller counts it and echoes nothing of the other contact.
+   */
+  mayMerge?: (existingContactId: string) => Promise<boolean>
 }
+
+/** The `code` on the error captureContact throws when `mayMerge` withholds a merge (nothing was written). */
+export const CAPTURE_MERGE_WITHHELD = 'capture_merge_withheld'
 
 export interface CaptureContactResult {
   contactId: string
@@ -409,7 +422,7 @@ export async function captureContact(
   const notify = effects.notify ?? processKernelEvent
   // WAVE 148Z (lane J2's canary): the score step's fan-out rides the SAME `notify` the door was given — it called
   // processKernelEvent directly, which mints its own service client, so an injected-client capture still made two of its own.
-  const enrich = effects.enrich ?? ((p: { brokerageId: string; contactId: string; client: CaptureClient }) => queueContactEnrichmentAndScore({ brokerageId: p.brokerageId, contactId: p.contactId }, { client: p.client, notify }))
+  const enrich = effects.enrich ?? ((p: { brokerageId: string; contactId: string; client: CaptureClient; enqueue?: boolean }) => queueContactEnrichmentAndScore({ brokerageId: p.brokerageId, contactId: p.contactId }, { client: p.client, notify, enqueue: p.enqueue }))
   const welcome = effects.welcome ?? (async (svc: CaptureClient, contact: { id: string; brokerageId: string; contactType: string | null; firstName: string | null; lastName: string | null }, o: { origin?: CaptureContactParams['welcomeOrigin'] }) => {
     const { ensureClientWelcome } = await import('@/lib/kernel/client-welcome')
     return ensureClientWelcome(svc as any, contact, { origin: o.origin ?? null })
@@ -426,6 +439,32 @@ export async function captureContact(
     for (const w of r.warnings) console.warn(`[captureContact] welcome video: ${w}`)
     return r
   })
+
+  // ── WAVE 159 (lane 159T, R2B-07 — P0) — CONSENT IS THE PERSON'S OWN EVIDENCE, OR IT IS A STAFF ATTESTATION ─────────────────
+  // A property of THIS function (the one contact writer), so no caller opts out: tcpa_consent, its date and a phone/SMS preferred
+  // channel are set (on create OR merge) only when the capture carries the person's own evidence — a consent SOURCE and the WORDING
+  // they saw (tcpa_consent_text), from a door acting for the person (never a staff create). The person-facing doors carry it:
+  // captureConsentedContact (the consent ledger's grant text + source), the inbound call / inbound SMS doors (their stated basis).
+  // A seat-supplied `tcpa_consent: true` without it — the staff add dialog's box, an agent-initiated conversion, an uploaded lead row —
+  // was written straight onto the contact (and, on a dedupe MERGE, onto someone else's contact): it is now a STAFF ATTESTATION, routed
+  // through the ONE seam (staff-consent-attestation.ts — lane 159E1's decidePromotionalContact is the only place it is weighed) and
+  // kept as a note on the contact. Seat callers never pass consent wording of their own (pinned by scripts/wave159-t-guard.ts R2B-07).
+  {
+    // A capture acting for a SEAT — a staff create, or any door that brings the caller's own write reach (`mayMerge`, which only
+    // a seat-driven door passes) — never carries the person's evidence, whatever wording it supplies.
+    const personEvidence = params.tcpa_consent === true && !params.staffCreate && !opts.mayMerge
+      && !!String(params.tcpa_consent_source ?? '').trim() && !!String(params.tcpa_consent_text ?? '').trim()
+    if (params.tcpa_consent === true && !personEvidence) {
+      const att = staffConsentAttestation(true, { userId: params.attestedByUserId ?? params.creatorUserId ?? params.agentUserId ?? null, door: String(params.source ?? 'unknown') })
+      params = {
+        ...params,
+        tcpa_consent: false, tcpa_consent_date: null, tcpa_consent_source: null, tcpa_consent_text: null, tcpa_consent_ip: null,
+        // a phone / SMS preference is never adopted on the strength of an attestation (email stays a stated preference)
+        preferred_channel: params.preferred_channel === 'email' ? 'email' : null,
+        notes: [params.notes, att.note].filter(Boolean).join('\n') || null,
+      }
+    }
+  }
 
   // ── WAVE 159 (lane 159I) — A RECRUIT IS NEVER A CONSUMER CONTACT ─────────
   // Owner: "recruiting would never be a contact, it would be an agent." This is the ONE contact writer, so the rule lives here:
@@ -611,6 +650,10 @@ export async function captureContact(
 
   // ── MERGE path ───────────────────────────────────────────────────────────
   if (bestId !== null && bestScore >= DEDUP_THRESHOLD) {
+    // R2B-06: a caller without write reach over the match does not merge onto it (fail closed: a reach check that throws withholds).
+    if (opts.mayMerge && !(await opts.mayMerge(bestId).catch(() => false))) {
+      throw Object.assign(new Error('This person is already in the brokerage, on a record you cannot edit — not merged.'), { code: CAPTURE_MERGE_WITHHELD })
+    }
     const existing = candidates.find((x) => x.id === bestId)
 
     // Resolve agent to assign on merge if existing contact has none.
@@ -874,6 +917,8 @@ export async function captureContact(
     brokerageId: params.brokerageId,
     entityType: 'contact',
     entityId: contactId,
+    // R-06 round 3 (law 5): the capture's SOURCE rides the event, so the reactor's enrichment receipt names what initiated it.
+    metadata: { source: params.source ?? null },
   }))
 
   // Warm-capture portal invite. These sources are self-provided / consented (web_form / qr_scan /
@@ -930,7 +975,15 @@ export async function captureContact(
     firstName: params.first_name ?? null, lastName: params.last_name ?? null,
   }, { origin: params.welcomeOrigin }))
 
-  await bestEffortEffect('enrichment queue', () => enrich({ brokerageId: params.brokerageId, contactId, client: supabase }))
+  // TOMBSTONE (wave 159, lane 159T, R-06 round 2): the CREATE path queued enrichment HERE, directly, AND emitted
+  // CONTACT_CAPTURED above, which the reactor enqueues again — two entry points for one "a new contact is enriched". The
+  // direct enqueue is removed from this path (`enqueue: false`: the effect still SCORES). The ONE entry point is the
+  // reactor's contact-create branch: SURVIVOR lib/kernel/event-reactor.ts:407 (`queueContactEnrichment({ … triggerType:
+  // "contact_captured" … })`), reached through the `notify` fan-out above. When the reactor is held (platform halt / tenant
+  // pause) or fails, the contact still exists — every write above landed first — and the nightly net
+  // (contact-enrichment-core.ts listUnenrichedContacts) collects it. The MERGE path (a duplicate submission) emits no
+  // CONTACT_CAPTURED, so its own enqueue stays there: one entry per capture either way.
+  await bestEffortEffect('enrichment queue', () => enrich({ brokerageId: params.brokerageId, contactId, client: supabase, enqueue: false }))
 
   // THE PORTAL WELCOME VIDEO — LAST, and only for a contact with an owning agent (the video is that agent's). The spine
   // drafts and renders out of band; the person already has their portal and their welcome. A refusal (no avatar on file,
@@ -1488,7 +1541,8 @@ async function completeConsentedIntake(
 export async function queueContactEnrichmentAndScore(params: {
   brokerageId: string
   contactId: string
-}, opts: { client?: CaptureClient; notify?: typeof processKernelEvent } = {}): Promise<void> {
+}, opts: { client?: CaptureClient; notify?: typeof processKernelEvent; /** R-06 round 2: false = score only — the caller's
+  *  event (CONTACT_CAPTURED → the reactor) is the one enqueue. Omitted = enqueue here (merge path, lead conversion). */ enqueue?: boolean } = {}): Promise<void> {
   // Wave 148: the capture's own client (the injected-client contract) — the queue row, the score and its echoes ride it.
   const supabase: any = opts.client ?? createServiceClient()
   // Wave 148Z (lane J2 hand-off): the score's fan-out is the door's `notify` effect (C8: "the side effects that mint their OWN
@@ -1505,12 +1559,14 @@ export async function queueContactEnrichmentAndScore(params: {
   // reactor fan-out in one call — the pair of calls here could drift apart.
   //
   // The SCORING half below is this function's own capability and stays.
-  await (await import("@/lib/enrichment/contact-enrichment-core")).queueContactEnrichment({
-    brokerageId: params.brokerageId,
-    contactId: params.contactId,
-    triggerType: 'contact_captured',
-    ...(opts.client ? { supabase: opts.client as never } : {}),
-  })
+  if (opts.enqueue !== false) {
+    await (await import("@/lib/enrichment/contact-enrichment-core")).queueContactEnrichment({
+      brokerageId: params.brokerageId,
+      contactId: params.contactId,
+      triggerType: 'contact_captured',
+      ...(opts.client ? { supabase: opts.client as never } : {}),
+    })
+  }
 
   // Score immediately with available data (re-scored after enrichment completes). Tenant-pinned, and a refused read is SAID
   // (it used to be dropped) — the queue row above already landed, so this is a missing score, never a failed queue.

@@ -3992,7 +3992,7 @@ export default function CRMPage() {
                         (stampQualifiedIfLeadConverted), which fires only when
                         `leads.contact_id` shows a lead actually converted into the
                         contact. An agent can still qualify a contact LATER through
-                        the edit path (app/actions/contacts.ts:330 updateContact,
+                        the edit path (app/actions/contacts.ts:368 updateContact,
                         which accepts `status`); what is gone is claiming it at the
                         moment the person is first typed in.
                         The options render FROM the vocabulary

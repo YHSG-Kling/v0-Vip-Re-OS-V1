@@ -45,7 +45,7 @@ export const BOX_KIT_QR_SIDE_IN: Readonly<Record<BoxKitPiece, number>> = Object.
 /** The ONE QR slot of a mailed box piece. */
 export const BOX_KIT_QR_SLOT = "mail_panel" as const
 /** mint_context.variant of a piece's code: the piece and the appointment it was printed for (read back by readSellerPacketAccess). */
-export const boxKitQrVariant = (piece: BoxKitPiece, appointmentId: string) => `box_kit:${piece}:${appointmentId}`
+const boxKitQrVariant = (piece: BoxKitPiece, appointmentId: string) => `box_kit:${piece}:${appointmentId}`
 /** ONE wording per missing home fact (inspected 2026-12-07: three pieces asked for the bedrooms three different ways, and the
  *  agent's evidence task listed the same gap three times). */
 const BLANK_BEDS_BATHS = "the home's bedrooms and bathrooms"
@@ -94,6 +94,8 @@ function sellerEstimates(f: MeetingKitFacts): Array<{ label: string; listPrice: 
 /**
  * PURE — the seven pieces, composed from ONE fact snapshot (meeting-kit kitFactsOf over loadMeetingKitFacts) and the seller's own
  * answers (seller-upgrades sellerChapterFacts), each with the blanks it leaves for the seller to confirm and its sources.
+ *
+ * @proofSeam scripts/wave159-d-guard.ts drives the PURE composer on fixture facts; the production caller is assembleSellerBoxKit in this file.
  */
 export function sellerBoxKitPieceInputs(f: MeetingKitFacts, ctx: BoxKitPieceContext): BoxKitPieceBuild[] {
   const brand = ctx.brand

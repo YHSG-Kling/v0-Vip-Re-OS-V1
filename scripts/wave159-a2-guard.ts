@@ -513,10 +513,19 @@ async function main() {
   }
   const VDD = await load("lib/voice/deal-decision.ts")
   {
+    // REPLACED (wave 159, 159A3 R-11): the POSITIVE half pinned "the spoken decision reaches the kernel" (calls.kernel === 1) —
+    // the default the owner rule reversed (a model never performs a legal or money act on its own). The office rule this row
+    // exists for is unchanged and still asserted: in office → passes reach and is READ BACK; confirmed → ONE decision record
+    // and still no kernel call; out of office → refused in office words, nothing written.
     const p = await drive(null, () => VDD.voiceRejectOffer({ brokerageId: BA, actorUserId: U_BRKA1, offerId: O_IN1 }, svcNow()))
+    const subject = (p.r as { holdSubject?: Record<string, unknown> })?.holdSubject
+    const c = await drive(null, () => VDD.voiceRejectOffer({ brokerageId: BA, actorUserId: U_BRKA1, offerId: O_IN1 }, svcNow(),
+      subject ? { ...subject, holdId: "hold-b26", sessionId: "sess-b26", confirmedAt: new Date().toISOString() } : undefined))
     const n = await drive(null, () => VDD.voiceRejectOffer({ brokerageId: BA, actorUserId: U_BRKA1, offerId: O_IN2 }, svcNow()))
-    check("B26 voiceRejectOffer — POSITIVE the office-1 broker's spoken decision on an office-1 offer reaches the kernel; NEGATIVE an office-2 offer is refused in office words before the kernel is called",
-      p.calls.kernel === 1 && n.calls.kernel === 0 && OFFICE.test(errOf(n.r)) && wrote(n) === 0, { p: p.r, n: n.r, pc: p.calls })
+    check("B26 voiceRejectOffer — POSITIVE the office-1 broker's spoken decision on an office-1 offer passes reach and is READ BACK (no kernel call, nothing written), and once confirmed is RECORDED (one decision row, still no kernel call, the offer untouched); NEGATIVE an office-2 offer is refused in office words, nothing written",
+      p.r?.ok === true && p.r?.needsConfirmation === true && p.calls.kernel === 0 && wrote(p) === 0 &&
+      c.r?.ok === true && c.calls.kernel === 0 && wrote(c, "activities") === 1 && wrote(c, "offers") === 0 &&
+      n.calls.kernel === 0 && OFFICE.test(errOf(n.r)) && wrote(n) === 0, { p: p.r, c: c.r, n: n.r, pc: p.calls, cc: c.calls })
   }
   const VSR = await load("lib/voice/showing-request.ts")
   pair("B27 voiceRequestShowing — POSITIVE office-1 buyer passes reach (asked for the property next); NEGATIVE office-2 buyer refused in office words",
