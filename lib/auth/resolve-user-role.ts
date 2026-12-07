@@ -475,6 +475,21 @@ export const BROKERAGE_FINANCE_ADMIN_USER_TYPES = new Set(
 )
 
 /**
+ * THE AGENT-ACTION APPROVERS — wave 159 resume, lane 159A0b. The seats the Command Center decision door admits
+ * (app/actions/command-center.ts requireApprover) AND the seats the Command Center offers an approve button to
+ * (lib/marketing/content-catalog.ts). ONE definition, so the button and the door cannot disagree; it replaces two
+ * hand-typed copies of the same three-seat list (CLAUDE.md §4: the roster is never copied).
+ *
+ * Derived by named subtraction from the brokerage-money tier above, because that queue releases ad spend, paid sends and
+ * client messages in the brokerage's name. `broker_admin`, which that queue has never admitted, is held out BY NAME: the
+ * result is the same three seats as before (admin, broker, broker_owner), unchanged. Whether a broker_admin should approve
+ * agent actions is an owner question, not decided here.
+ */
+export const AGENT_ACTION_APPROVER_USER_TYPES: ReadonlySet<string> = new Set(
+  [...BROKERAGE_FINANCE_ADMIN_USER_TYPES].filter((t) => t !== "broker_admin"),
+)
+
+/**
  * THE brokerage-wide money predicate. Pure and synchronous, like isAdminOrBroker.
  *
  * Mirrors public.is_brokerage_finance_admin() (m472), which governs the 49

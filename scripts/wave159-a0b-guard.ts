@@ -340,8 +340,14 @@ async function main() {
       const SEATS = new Set(["admin", "broker", "broker_owner", "broker_admin", "team_lead", "compliance_officer", "isa", "superadmin"])
       const typedRosters = (s: string) => [...s.matchAll(/\[\s*((?:["'][a-z_]+["']\s*,?\s*)+)\]/g)]
         .map((m) => [...m[1].matchAll(/["']([a-z_]+)["']/g)].map((x) => x[1])).filter((v) => v.filter((w) => SEATS.has(w)).length >= 2)
-      check("A0B-02k SOURCE (+ positive control) — command-center's approver seats derive from BROKERAGE_FINANCE_ADMIN_USER_TYPES by named subtraction; no hand-typed seat roster remains",
-        typedRosters(ccSrc).length === 0 && /BROKERAGE_FINANCE_ADMIN_USER_TYPES/.test(ccSrc) && typedRosters(`if (!["admin", "broker", "broker_owner"].includes(role))`).length === 1,
+      // The door and the Command Center's approve buttons read ONE constant, derived in resolve-user-role from the money tier.
+      const rurSrc = stripComments(raw("lib/auth/resolve-user-role.ts"))
+      const catSrc = stripComments(raw("lib/marketing/content-catalog.ts"))
+      check("A0B-02k SOURCE (+ positive control) — command-center's approver seats are AGENT_ACTION_APPROVER_USER_TYPES, derived from BROKERAGE_FINANCE_ADMIN_USER_TYPES by named subtraction and read by the catalog's buttons too; no hand-typed seat roster remains in either file",
+        typedRosters(ccSrc).length === 0 && /\bAGENT_ACTION_APPROVER_USER_TYPES\.has\(role\)/.test(ccSrc) &&
+          /AGENT_ACTION_APPROVER_USER_TYPES[^=]*=\s*new Set\(\s*\[\.\.\.BROKERAGE_FINANCE_ADMIN_USER_TYPES\]\.filter/.test(rurSrc) &&
+          /\bAGENT_ACTION_APPROVER_USER_TYPES\.has\(viewer\.userType\)/.test(catSrc) && !/COMMAND_CENTER_APPROVER_TYPES/.test(catSrc) &&
+          typedRosters(`if (!["admin", "broker", "broker_owner"].includes(role))`).length === 1,
         typedRosters(ccSrc))
     }
     // The derived seats admit exactly the three seats the hand-typed list admitted: broker (02c) and owner (02d) above; refused here.
@@ -505,20 +511,30 @@ async function main() {
     const AQ = await load("lib/kernel/approval-queue-aggregator.ts")
     check("approval-queue-aggregator loads", !AQ.__err, AQ.__err)
     const ctx = (uid: string, ut: string, b = BA) => ({ brokerageId: b, agentScopeId: null, reviewerUserId: uid, viewer: { userId: uid, userType: ut } })
-    fresh(); let x = await as(U_BRKA1, () => AQ.cascadeApprove(`em:${EM_A2}`, ctx(U_BRKA1, "broker")))
+    // A CAMPAIGN (`em:`) is decided through the SESSION routes, which hand the campaign's own door (updateEmailCampaign) to the
+    // cascade — the queue module never imports that cookie-session action (it is also reached from crons). So the campaign
+    // cases below drive the real routes (POST /api/approvals/approve|reject) as the signed-in seat.
+    const AP = await load("app/api/approvals/approve/route.ts"), RJ = await load("app/api/approvals/reject/route.ts")
+    check("approvals approve / reject routes load", !AP.__err && !RJ.__err, AP.__err ?? RJ.__err)
+    const viaRoute = async (mod: any, body: Record<string, unknown>) => {
+      const res = await mod.POST(new Request("http://localhost/api/approvals", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }))
+      const j = (await res.json()) as { success?: boolean; error?: string }
+      return j?.success === true ? j : { success: false as const, error: j?.error, status: res.status }
+    }
+    fresh(); let x: { r: any; threw: string | null } = await as(U_BRKA1, () => viaRoute(AP, { id: `em:${EM_A2}` }))
     check("A0B-10a NEG (cross-office) — the office-1 broker approving an office-2 agent's email campaign is refused; nothing written",
       refused(x) && row("email_campaigns", EM_A2)?.approval_status === "pending" && wrote() === 0, { x, st: row("email_campaigns", EM_A2)?.approval_status })
-    fresh(); x = await as(U_BRKA1, () => AQ.cascadeApprove(`em:${EM_A1}`, ctx(U_BRKA1, "broker")))
+    fresh(); x = await as(U_BRKA1, () => viaRoute(AP, { id: `em:${EM_A1}` }))
     check("A0B-10b POS — the office-1 broker approves the office-1 agent's campaign", !refused(x) && row("email_campaigns", EM_A1)?.approval_status === "approved", { x, st: row("email_campaigns", EM_A1)?.approval_status })
-    fresh(); x = await as(U_CONA, () => AQ.cascadeApprove(`em:${EM_A1}`, ctx(U_CONA, "contact")))
+    fresh(); x = await as(U_CONA, () => viaRoute(AP, { id: `em:${EM_A1}` }))
     check("A0B-10c NEG — a CONTACT seat of the tenant (requireAuth admits any users row with a brokerage) approves nothing", refused(x) && row("email_campaigns", EM_A1)?.approval_status === "pending", x)
     fresh(); x = await as(U_BRKA1, () => AQ.cascadeReject(`nl:${NL_A2}`, ctx(U_BRKA1, "broker")))
     check("A0B-10d NEG (marketingCascade) — the office-1 broker rejecting an office-2 newsletter is refused; unchanged", refused(x) && row("newsletter_campaigns", NL_A2)?.approval_status === "pending_review" && wrote() === 0, x)
     fresh(); x = await as(U_BRKA1, () => AQ.cascadeCounterOffer(`of:${O_A2}`, ctx(U_BRKA1, "broker"), { counterPrice: 600000 }))
     check("A0B-10e NEG — the office-1 broker countering an office-2 listing's offer is refused before the counter", refused(x) && wrote() === 0 && row("offers", O_A2)?.status === "submitted", x)
-    fresh(); x = await as(U_OWNA, () => AQ.cascadeApprove(`em:${EM_A2}`, ctx(U_OWNA, "broker_owner")))
+    fresh(); x = await as(U_OWNA, () => viaRoute(AP, { id: `em:${EM_A2}` }))
     check("A0B-10f POS — the tenant owner approves the office-2 campaign", !refused(x) && row("email_campaigns", EM_A2)?.approval_status === "approved", x)
-    fresh(); x = await as(U_OWNA, () => AQ.cascadeApprove(`em:${EM_B1}`, ctx(U_OWNA, "broker_owner")))
+    fresh(); x = await as(U_OWNA, () => viaRoute(AP, { id: `em:${EM_B1}` }))
     check("A0B-10g NEG (cross-tenant) — tenant B's campaign from tenant A's session is not found; unchanged", refused(x) && row("email_campaigns", EM_B1)?.approval_status === "pending", x)
     // The queue the routes list (GET /api/approvals/pending): the viewer's list scope.
     const PR = await load("app/api/approvals/pending/route.ts")
@@ -1238,29 +1254,37 @@ async function main() {
     // carries it as `version`. The rules asserted are the same (grant, version, one audit row, refusals in words); the version is
     // the campaign door's, and a non-approver seat is added to the negatives.
     const V = T0 // every fixture campaign's updated_at — the version the reviewer opened
-    granted("MEDIA_CAPTURE"); x = await as(U_COG, () => AQ.cascadeApprove(`em:${EM_A1}`, qctx(U_COG, "compliance_officer", V)))
+    // Driven through the real session routes (they hand the campaign's door to the cascade — see A0B-10).
+    const AP = await load("app/api/approvals/approve/route.ts"), RJ = await load("app/api/approvals/reject/route.ts")
+    const viaRoute = async (mod: any, body: Record<string, unknown>) => {
+      const res = await mod.POST(new Request("http://localhost/api/approvals", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }))
+      const j = (await res.json()) as { success?: boolean; error?: string }
+      return j?.success === true ? j : { success: false as const, error: j?.error, status: res.status }
+    }
+    const approveEm = (cid: string, version: string | null) => viaRoute(AP, version === null ? { id: `em:${cid}` } : { id: `em:${cid}`, version })
+    granted("MEDIA_CAPTURE"); x = await as(U_COG, () => approveEm(EM_A1, V))
     e = entry(EM_A1)
     check("A0B-27i POS (G159-18) — the granted officer APPROVES an office-1 agent's email campaign from the approvals queue through the campaign's own door: approved, audited once (keyed on the updated_at they opened), settled applied",
       !refused(x) && row("email_campaigns", EM_A1)?.approval_status === "approved" && !!e && e.action === "compliance.campaign.approve" && e.actor_user_id === U_COG && e.status === "executed"
       && String(e.idempotency_key).endsWith(`:v${V}`) && cl().length === 1, { x, st: row("email_campaigns", EM_A1)?.approval_status, e, n: cl().length })
-    granted("MEDIA_CAPTURE"); x = await as(U_COG, () => AQ.cascadeReject(`em:${EM_A1}`, { ...qctx(U_COG, "compliance_officer", V), notes: "Fair-housing wording in line 2" }))
+    granted("MEDIA_CAPTURE"); x = await as(U_COG, () => viaRoute(RJ, { id: `em:${EM_A1}`, version: V, reason: "Fair-housing wording in line 2" }))
     e = entry(EM_A1)
     check("A0B-27j POS — the officer CORRECTS course by rejecting it instead: rejected, the reason on the audit row",
       !refused(x) && row("email_campaigns", EM_A1)?.approval_status === "rejected" && !!e && /Fair-housing/.test(String(e.reason_detail)), { x, e })
     const q = {
-      office2: (granted("MEDIA_CAPTURE"), await as(U_COG, () => AQ.cascadeApprove(`em:${EM_A2}`, qctx(U_COG, "compliance_officer", V)))),
+      office2: (granted("MEDIA_CAPTURE"), await as(U_COG, () => approveEm(EM_A2, V))),
       office2St: row("email_campaigns", EM_A2)?.approval_status,
-      noVersion: (granted("MEDIA_CAPTURE"), await as(U_COG, () => AQ.cascadeApprove(`em:${EM_A1}`, qctx(U_COG, "compliance_officer", null)))),
+      noVersion: (granted("MEDIA_CAPTURE"), await as(U_COG, () => approveEm(EM_A1, null))),
       noVersionSt: row("email_campaigns", EM_A1)?.approval_status,
-      stale: (granted("MEDIA_CAPTURE"), await as(U_COG, () => AQ.cascadeApprove(`em:${EM_A1}`, qctx(U_COG, "compliance_officer", "2026-11-29T09:00:00.000Z")))),
+      stale: (granted("MEDIA_CAPTURE"), await as(U_COG, () => approveEm(EM_A1, "2026-11-29T09:00:00.000Z"))),
       staleSt: row("email_campaigns", EM_A1)?.approval_status,
-      oldSpelling: (granted("MEDIA_CAPTURE"), await as(U_COG, () => AQ.cascadeApprove(`em:${EM_A1}`, qctx(U_COG, "compliance_officer", "pending")))),
+      oldSpelling: (granted("MEDIA_CAPTURE"), await as(U_COG, () => approveEm(EM_A1, "pending"))),
       oldSpellingSt: row("email_campaigns", EM_A1)?.approval_status,
-      ungranted: (granted("MEDIA_CAPTURE"), await as(U_COA, () => AQ.cascadeApprove(`em:${EM_A1}`, qctx(U_COA, "compliance_officer", V)))),
+      ungranted: (granted("MEDIA_CAPTURE"), await as(U_COA, () => approveEm(EM_A1, V))),
       ungrantedSt: row("email_campaigns", EM_A1)?.approval_status,
-      nonApprover: (granted("MEDIA_CAPTURE"), await as(U_AGA3, () => AQ.cascadeApprove(`em:${EM_A1}`, qctx(U_AGA3, "agent", V)))),
+      nonApprover: (granted("MEDIA_CAPTURE"), await as(U_AGA3, () => approveEm(EM_A1, V))),
       nonApproverSt: row("email_campaigns", EM_A1)?.approval_status,
-      foreign: (granted("MEDIA_CAPTURE"), await as(U_COG, () => AQ.cascadeApprove(`em:${EM_B1}`, qctx(U_COG, "compliance_officer", V)))),
+      foreign: (granted("MEDIA_CAPTURE"), await as(U_COG, () => approveEm(EM_B1, V))),
       foreignSt: row("email_campaigns", EM_B1)?.approval_status,
       audited: cl().length,
     }
@@ -1274,16 +1298,32 @@ async function main() {
       && refused(q.foreign) && q.foreignSt === "pending" && q.audited === 0, q)
     {
       // ONE PATH: the queue writes no campaign row itself and asks the campaign's door; positive control on the old shape.
+      // The door is HANDED IN by the two session routes; the queue module (reached from crons too) never imports the
+      // cookie-session action itself — that import is what made a cron path reach it (sessionless-use-server-census).
       const aq = stripComments(raw("lib/kernel/approval-queue-aggregator.ts"))
       const OWN_WRITE = /updateApprovalStatus\(\s*["']email_campaigns["']|from\(\s*["']email_campaigns["']\s*\)\s*\.update\(/
-      check("A0B-27o SOURCE (+ positive control) — the approvals queue decides a campaign only through updateEmailCampaign (no own email_campaigns write); the finder sees the retired writer",
-        !OWN_WRITE.test(aq) && /\bupdateEmailCampaign\s*\(/.test(aq) && OWN_WRITE.test(`return updateApprovalStatus("email_campaigns", "email")`), { ownWrite: OWN_WRITE.test(aq) })
+      const IMPORTS_ACTION = /["']@\/app\/actions\/email-campaigns["']/
+      const routesHandIn = ["app/api/approvals/approve/route.ts", "app/api/approvals/reject/route.ts"]
+        .filter((f) => { const s = stripComments(raw(f)); return !(/import\s*\{\s*updateEmailCampaign\s*\}\s*from\s*["']@\/app\/actions\/email-campaigns["']/.test(s) && /campaignDoor:\s*updateEmailCampaign\b/.test(s)) })
+      check("A0B-27o SOURCE (+ positive control) — the approvals queue decides a campaign only through the door the session routes hand it (updateEmailCampaign): no own email_campaigns write, no import of the cookie-session action, both routes hand it in; the finder sees the retired writer and the old import",
+        !OWN_WRITE.test(aq) && !IMPORTS_ACTION.test(aq) && /ctx\.campaignDoor\s*\(/.test(aq) && routesHandIn.length === 0
+          && OWN_WRITE.test(`return updateApprovalStatus("email_campaigns", "email")`) && IMPORTS_ACTION.test(`await import("@/app/actions/email-campaigns")`),
+        { ownWrite: OWN_WRITE.test(aq), importsAction: IMPORTS_ACTION.test(aq), routesHandIn })
+    }
+    // A0B-27p — a caller that is not one of those routes (a cron, a lib caller, a system caller) decides no campaign.
+    {
+      granted("MEDIA_CAPTURE")
+      const noDoor = await as(U_OWNA, () => AQ.cascadeApprove(`em:${EM_A1}`, qctx(U_OWNA, "broker_owner", V)))
+      const noSeat = await as(null, () => AQ.cascadeApprove(`em:${EM_A1}`, { brokerageId: BA, agentScopeId: null, reviewerUserId: U_OWNA }))
+      check("A0B-27p NEG — without the door the session routes hand in (any other caller), and with no signed-in seat, the queue decides no campaign: refused in words, unchanged, nothing audited",
+        refused(noDoor) && refused(noSeat) && /campaign's own door/.test(String((noDoor.r as any)?.error)) && row("email_campaigns", EM_A1)?.approval_status === "pending"
+          && wrote("email_campaigns") === 0 && cl().length === 0, { noDoor, noSeat })
     }
     granted("MEDIA_CAPTURE"); const ofx = await as(U_COG, () => AQ.cascadeApprove(`of:${O_A1}`, qctx(U_COG, "compliance_officer", "submitted")))
     const ctr = await as(U_COG, () => AQ.cascadeCounterOffer(`of:${O_A1}`, qctx(U_COG, "compliance_officer", "submitted"), { counterPrice: 480000 }))
     check("A0B-27l NEG (reserved acts) — an offer decision and a counter are the actual parties' (a signed contract): refused BY NAME, the offer untouched, nothing audited",
       refused(ofx) && /actual party/.test(err(ofx)) && refused(ctr) && /actual party/.test(err(ctr)) && row("offers", O_A1)?.status === "submitted" && wrote("offers") === 0 && cl().length === 0, { ofx, ctr })
-    granted("MEDIA_CAPTURE"); x = await as(U_OWNA, () => AQ.cascadeApprove(`em:${EM_A2}`, qctx(U_OWNA, "broker_owner", null)))
+    granted("MEDIA_CAPTURE"); x = await as(U_OWNA, () => approveEm(EM_A2, null))
     check("A0B-27m POS (unchanged) — the tenant owner decides by their reach, with no version and no compliance audit row",
       !refused(x) && row("email_campaigns", EM_A2)?.approval_status === "approved" && cl().length === 0, { x, cl: cl().length })
     const pages = ["app/approvals/page.tsx", "app/dashboard/admin/approvals/page.tsx"].map((f) => [f, stripComments(raw(f))] as const)

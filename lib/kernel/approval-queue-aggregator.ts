@@ -835,7 +835,20 @@ interface CascadeContext {
    * a missing one in words); ignored for every other seat.
    */
   expectedVersion?: string | null
+  /**
+   * WAVE 159 RESUME (lane 159A0b — integrator item 3). The campaign's own decision door,
+   * app/actions/email-campaigns.ts updateEmailCampaign, handed in by the two session routes (approve, reject). It is a
+   * cookie-session server action, so this module (also reached from crons) never imports it; see the `em` branch in cascade().
+   */
+  campaignDoor?: CampaignDecisionDoor
 }
+
+/** The shape of app/actions/email-campaigns.ts updateEmailCampaign as the queue calls it (the session routes pass that function). */
+export type CampaignDecisionDoor = (
+  campaignId: string,
+  actorUserId: string,
+  updates: { approvalStatus: "approved" | "rejected"; expectedVersion: string | null; reason: string },
+) => Promise<unknown>
 
 /**
  * THE COMPLIANCE OFFICER'S QUEUE DECISION (OC-4). For each prefix: the row whose decision state the queue shows as the item's
@@ -999,16 +1012,22 @@ async function cascade(
   // approval against `approval_status` instead of the campaign's own version. TOMBSTONE: that writer (`updateApprovalStatus`,
   // used only for `em:`) is gone; its survivor is updateEmailCampaign. The session is the door's own (requireCaller), the
   // viewer here is that same seat, and a system caller with no seat decides no campaign.
+  //
+  // HANDED IN, NOT IMPORTED: the door is a cookie-session server action, and this module is also reached from sessionless
+  // paths (the approval-push cron, through approval-sla). The two session routes that decide queue items
+  // (app/api/approvals/approve|reject) hand the door in as `campaignDoor`; nothing else can, so no cron path reaches it
+  // (scripts/sessionless-use-server-census.ts). Without it — any caller but those routes — a campaign is not decided here.
   if (prefix === "em") {
-    if (!ctx.viewer) return { success: false, error: "A campaign's approval is decided by a signed-in approver, not by a system caller." }
-    const { updateEmailCampaign } = await import("@/app/actions/email-campaigns")
+    if (!ctx.viewer || !ctx.campaignDoor) return { success: false, error: "A campaign's approval is decided by a signed-in approver on the approvals page, at the campaign's own door — nothing was changed." }
     const note = ctx.notes?.trim() ? ` — ${ctx.notes.trim().slice(0, 300)}` : ""
-    const r = await updateEmailCampaign(targetId, ctx.viewer.userId, {
+    const r = (await ctx.campaignDoor(targetId, ctx.viewer.userId, {
       approvalStatus: outcome,
       expectedVersion: ctx.expectedVersion ?? null,
       reason: `approval queue decision: ${outcome}${note}`,
-    })
-    return r.success ? { success: true, type: "email", targetId } : { success: false, error: (r as { error?: string }).error ?? "The campaign decision was not saved." }
+    })) as { success?: unknown; error?: unknown } | null | undefined
+    return r?.success === true
+      ? { success: true, type: "email", targetId }
+      : { success: false, error: typeof r?.error === "string" && r.error ? r.error : "The campaign decision was not saved." }
   }
 
   // WAVE 159 (lane 159A0b): the viewer's reach over the item's owner, BEFORE any write, release, send or delete below.

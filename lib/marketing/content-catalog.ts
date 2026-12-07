@@ -18,7 +18,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
 import type { CampaignPurpose } from "@/lib/providers/dispatch"
 import { resolveEgressScopeForViewer, describeScope, type EgressScope } from "@/lib/kernel/egress-scope"
-import { BROKERAGE_FINANCE_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
+import { BROKERAGE_FINANCE_ADMIN_USER_TYPES, AGENT_ACTION_APPROVER_USER_TYPES } from "@/lib/auth/resolve-user-role"
 import {
   loadMarketingApproverFacts, decideMarketingApproval, marketingApprovalReopened, MARKETING_AUTHORITY_KEYS, MARKETING_APPROVAL_AUTHORITIES,
   type MarketingApproverFacts, type MarketingArtifactScope, type MarketingAuthority,
@@ -907,9 +907,11 @@ export const CATALOG_ACTION_WRITERS = {
 } as const
 export type CatalogWriterId = keyof typeof CATALOG_ACTION_WRITERS
 
-/** The Command Center decision door admits exactly these seats (app/actions/command-center.ts requireApprover — the guard
- *  holds this list equal to that literal, so an offered button is never one the writer always refuses). */
-const COMMAND_CENTER_APPROVER_TYPES: ReadonlySet<string> = new Set(["admin", "broker", "broker_owner"])
+// TOMBSTONE (wave 159 resume, lane 159A0b): the hand-typed COMMAND_CENTER_APPROVER_TYPES mirror that stood here is gone. The
+// buttons and the Command Center decision door (app/actions/command-center.ts requireApprover) now read the SAME constant,
+// AGENT_ACTION_APPROVER_USER_TYPES (lib/auth/resolve-user-role.ts), so an offered button is never one the writer always
+// refuses — by construction rather than by a guard comparing two copies. Survivor: lib/auth/resolve-user-role.ts
+// AGENT_ACTION_APPROVER_USER_TYPES.
 
 export interface CatalogDecision { source: string; what: string; at: string | null; by: string | null; outcome: string | null; reason: string | null
   /** WAVE 159 (159K2): the decision in words — who (a manager's name or a person's), what and how it ended; never a key or an id. */
@@ -1491,7 +1493,7 @@ function offerActions(row: CatalogRow, viewer: CatalogViewer, r: Row): { actions
   const actions: OfferedAction[] = []
   const blocked: Array<{ kind: CatalogActionKind; reason: string }> = []
   const add = (kind: CatalogActionKind, label: string, writer: CatalogWriterId) => actions.push({ kind, label, writer })
-  const approver = COMMAND_CENTER_APPROVER_TYPES.has(viewer.userType)
+  const approver = AGENT_ACTION_APPROVER_USER_TYPES.has(viewer.userType)
   if (row.secured) return { actions, blocked }
   if (row.status === "blocked_by_rights") blocked.push({ kind: "approve", reason: `rights: ${row.rightsVerdict ?? "not established"}` })
 
