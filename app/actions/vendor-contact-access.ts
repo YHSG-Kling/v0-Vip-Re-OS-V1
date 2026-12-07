@@ -192,7 +192,10 @@ export async function assignVendorToContactAction(
   // and only for a contact that deal names. A refused read refuses (fail closed).
   {
     const viewer = { userId: auth.userId, brokerageId: auth.brokerageId, userType: auth.userType }
-    const reach = await assertOverseesAgentWork(svc as never, viewer, { agentId: (contact as { agent_id?: string | null }).agent_id ?? null }, "contact")
+    // WAVE 159 (lane 159X2, X2-04 — 159F2's ask): granting an outside vendor a client's details is a PARTY act on the contact, so
+    // the reach is asked as act "deal" — the compliance officer's tenant-wide REVIEW reach no longer opens a client to a vendor.
+    // (Revoking access below stays a review-reach act: cutting a vendor off a client's PII is the protective correction.)
+    const reach = await assertOverseesAgentWork(svc as never, viewer, { agentId: (contact as { agent_id?: string | null }).agent_id ?? null }, "contact", { act: "deal" })
     if (!reach.ok) {
       if (reach.unreadable || auth.userType !== "tc" || !txRow) return { ok: false, error: reach.error }
       const onDeal = [txRow.contact_id, txRow.buyer_contact_id, txRow.seller_contact_id].includes(input.contactId)

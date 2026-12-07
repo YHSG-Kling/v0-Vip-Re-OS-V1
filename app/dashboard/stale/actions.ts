@@ -405,7 +405,17 @@ export async function markContactTouched(contactId: string): Promise<{ success: 
  * behaviour the old write silently refused (as a false success).
  */
 export async function disableReengagementForContact(contactId: string): Promise<{ success: boolean; error?: string }> {
-  return toggleContactAIISA({ contactId, enabled: false })
+  // WAVE 159 (lane 159X2, X2-02 — handed on by 159F3): turning the AI ISA OFF for a contact left no receipt (law 5). The write
+  // reach is asked FIRST (lib/auth/contact-access.ts assertCanActOnContact, WRITE intent — the same rule toggleContactAIISA asks
+  // inside), so a refused seat writes nothing and leaves no claim; then ONE agent_action_ledger row per act through
+  // ledgerSessionAction, which reads the switch's own result (a refusal settles 'failed', never 'executed'). Tenant from the
+  // SESSION (the gate's effective seat); the actor is the real human (a staff member under an act-as grant).
+  const { assertCanActOnContact } = await import("@/lib/auth/contact-access")
+  const gate = await assertCanActOnContact(String(contactId ?? ""), { intent: "write" })
+  if (!gate.ok) return { success: false, error: gate.error }
+  if (!gate.contact.brokerage_id) return { success: false, error: "This contact is not in a brokerage, so the AI ISA could not be paused. Nothing was changed." }
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  return await ledgerSessionAction({ brokerageId: gate.contact.brokerage_id, action: "contact.ai_isa.pause", actor: { type: "user", userId: gate.actorUserId }, subject: { type: "contact", id: gate.contact.id }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { via: "stale_queue" } }, async () => toggleContactAIISA({ contactId: gate.contact.id, enabled: false }))
 }
 
 /**
@@ -418,5 +428,9 @@ export async function disableReengagementForContact(contactId: string): Promise<
  * it, so the capability existed and was unreachable.
  */
 export async function resumeReengagementForContact(contactId: string): Promise<{ success: boolean; error?: string }> {
-  return toggleContactAIISA({ contactId, enabled: true })
+  // WAVE 159 (lane 159X2, X2-02): the ONE server door that turns a contact's AI ISA back on (app/actions/contacts/
+  // update-channel-controls.ts resumeAiIsaForSubject — write reach first, then one ledger row around toggleContactAIISA). This
+  // export used to call the switch directly and left no receipt.
+  const { resumeAiIsaForSubject } = await import("@/app/actions/contacts/update-channel-controls")
+  return resumeAiIsaForSubject({ subject: "contact", id: String(contactId ?? "") })
 }

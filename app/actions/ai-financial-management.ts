@@ -235,7 +235,7 @@ export async function aiCalculateCommission(params: CommissionEntry) {
   }
 
   const spendActor = await getAgentContext() // Tenant for the AI cost ledger — SESSION, never `params.agentId` (§4).
-  const desk = await (await import("@/lib/transactions/role-guard")).requireDealDesk(params.transactionId); if (!desk.ok) return { success: false, error: desk.error } // THE DEAL DESK (wave 156, 156E): before the deal is read, the model is reached or a commission is recorded
+  const desk = await (await import("@/lib/transactions/role-guard")).requireDealDesk(params.transactionId, undefined, { act: "deal" }); if (!desk.ok) return { success: false, error: desk.error } // X2-05 (lane 159X2): recording a commission is a books act — never the compliance officer's. THE DEAL DESK (wave 156, 156E): before the deal is read, the model is reached or a commission is recorded
   const supabase = await createClient()
 
   try {
@@ -867,7 +867,8 @@ export async function trackDeposit(params: {
   // THE DEAL DESK (wave 156, lane 156E — lib/transactions/role-guard.ts requireDealDesk). Escrow money on ONE deal: the deal id
   // was never checked here at all — a deposit (and its escrow-delivery obligation) could be filed in this tenant against any
   // deal id, another tenant's included, by any seat with an agents row to name. The seat must WORK this deal.
-  const desk = await (await import("@/lib/transactions/role-guard")).requireDealDesk(params.transactionId)
+  // X2-05 (lane 159X2): an escrow deposit is a money act on the deal — the compliance officer's review reach is refused.
+  const desk = await (await import("@/lib/transactions/role-guard")).requireDealDesk(params.transactionId, undefined, { act: "deal" })
   if (!desk.ok) return { success: false, error: desk.error }
 
   const supabase = await createClient()

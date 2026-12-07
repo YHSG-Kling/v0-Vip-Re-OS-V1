@@ -328,6 +328,12 @@ export async function validateListingNetSheetValidity(input: Omit<NetSheetValidi
     const override = await sessionOverrideRole(requestOverride)
     if (!override.ok) return { success: false, error: override.error }
     const auth = { caller: override.caller }
+    // WAVE 159 (lane 159X2, X2-11 — 159F1 OPEN): the listing gate the five decision-log doors stand on (requireListingCaller's
+    // reach half, requireListingInReach — the listing read inside the SESSION tenant; a coordinator only on an assigned deal's
+    // listing; everyone else the ONE oversight rule over its agent). This door read the listing's net-sheet events and WROTE the
+    // expiry warning for any listing id — another agent's, another office's, another tenant's. Asked before either. Fail closed.
+    const listingReach = await requireListingInReach(auth.caller, input.listingId)
+    if (!listingReach.ok) return { success: false, error: listingReach.error }
 
     // If no net sheet data provided, derive from events
     let netSheetInput: NetSheetValidityInput = { ...rest, overrideByRole: override.role }

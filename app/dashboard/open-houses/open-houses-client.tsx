@@ -712,7 +712,7 @@ function ActionsTab({
         sonnerToast.success(
           res.sent === 0
             ? "No eligible contacts found to invite"
-            : `Invites sent to ${res.sent} contact${res.sent !== 1 ? "s" : ""}`
+            : `Invites sent to ${res.sent} contact${res.sent !== 1 ? "s" : ""}${res.notSent ? ` — ${res.notSent} not sent (consent, suppression or no address)` : ""}`
         )
       } else {
         sonnerToast.error(res.error ?? "Failed to send invites")

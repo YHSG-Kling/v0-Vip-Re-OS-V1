@@ -41,6 +41,11 @@ import {
 } from "@/lib/connections/vendor-stripe"
 import { assertVendorChargeableForPlatformUse } from "@/lib/vendors/vendor-platform-identity"
 
+/** WAVE 159 (lane 159X2, X2-10): the vendor_invoices statuses a brokerage may mark PAID — a bill the vendor has submitted and that
+ *  is still unpaid (the CHECK vocabulary, scripts/check-vocabularies.ts vendor_invoices.status; never 'draft', 'disputed',
+ *  'cancelled' or 'paid'). Module-private: a "use server" file exports only async functions. */
+const PAYABLE_INVOICE_STATUSES: ReadonlySet<string> = new Set(["submitted", "viewed", "overdue"])
+
 // ─── Auth helpers ─────────────────────────────────────────────────────────────
 //
 // Previously this file auth-gated callers but then BLINDLY trusted
@@ -569,6 +574,13 @@ export async function markInvoicePaid(params: {
   if (verify.status === "cancelled") {
     return { success: false, error: "Invoice was cancelled" }
   }
+  // WAVE 159 (lane 159X2, X2-10 — 159F1 OPEN): a 'draft' (or disputed) bill could be marked paid, minting the vendor a payable
+  // claim for a bill the vendor never submitted. Only a bill the vendor has SUBMITTED — 'submitted', or its later unpaid states
+  // 'viewed' / 'overdue' (vendor_invoices.status CHECK: cancelled, disputed, draft, overdue, paid, submitted, viewed; there is no
+  // 'approved') — may be marked paid, and the update below is pinned to that status and counted.
+  if (!PAYABLE_INVOICE_STATUSES.has(String(verify.status ?? ""))) {
+    return { success: false, error: verify.status === "disputed" ? "This invoice is disputed — resolve the dispute before marking it paid. Nothing was changed." : "This invoice has not been submitted by the vendor yet, so it cannot be marked paid. Nothing was changed." }
+  }
 
   // LANE GUARD. Three billing lanes share this table and each has its OWN
   // settlement action; only the brokerage-billed lane belongs here:
@@ -602,6 +614,7 @@ export async function markInvoicePaid(params: {
     })
     .eq("id", params.invoiceId)
     .eq("brokerage_id", ctx.brokerageId)
+    .in("status", [...PAYABLE_INVOICE_STATUSES])
     .select("id")
 
   if (updateErr) return { success: false, error: updateErr.message }
@@ -841,9 +854,17 @@ export async function initiateVendorPayout(params: {
   // The payout row is written BEFORE the transfer (status 'pending'): every claim has an owning record while its money is
   // in flight, and a crash between here and the transfer leaves a visible pending payout — not earnings that silently
   // read "paid out". (It used to be written after the transfer, so a failed insert left money moved with no record.)
-  const { data: payout, error } = await svc
+  //
+  // WAVE 159 (lane 159X2, X2-09 — 159F1 OPEN): a payout by CHECK, CASH APP or MANUAL record moves the brokerage's money outside
+  // Stripe and left NO action-ledger row (only the Stripe transfer below is ledgered). Its record — the payout row that owns the
+  // claimed earnings — is now written INSIDE withActionLedger (claim → write → settle, keyed by the payout's own id), and the
+  // replay hook READS the claim: anything but a fresh claim (a replay, an in-flight or refused claim) writes NO row and returns the
+  // claim's own refusal, so the claimed earnings are given back below. Stripe keeps its own ledgered transfer (ledgerToolCall).
+  const payoutRowId = crypto.randomUUID()
+  const writePayoutRow = async () => svc
     .from("vendor_payouts")
     .insert({
+      id: payoutRowId,
       vendor_id: params.vendorId,
       brokerage_id: ctx.brokerageId,
       amount: bound.amount,
@@ -866,6 +887,21 @@ export async function initiateVendorPayout(params: {
     })
     .select("id")
     .single()
+  type PayoutRowWrite = { data: { id: string } | null; error: { message: string } | null }
+  const written: PayoutRowWrite = method === "stripe"
+    ? ((await writePayoutRow()) as PayoutRowWrite)
+    : await (await import("@/lib/kernel/action-ledger")).withActionLedger<PayoutRowWrite>({
+        brokerageId: ctx.brokerageId, action: "vendor.payout.record_offline", actor: { type: "user", userId: ctx.actorUserId },
+        subject: { type: "vendor_payout", id: payoutRowId }, cycle: payoutRowId, riskClass: "FINANCIAL", systemSource: "vendor_payout",
+        reasonCode: "HUMAN_REQUESTED", trustClass: "authorized_human", approvalBasis: "policy_permitted",
+        dependencies: [{ type: "vendor", id: params.vendorId, version: null }, ...bound.ids.slice(0, 20).map((eid) => ({ type: "vendor_earning", id: eid, version: null }))],
+        detail: { vendor_id: params.vendorId, amount: bound.amount, method, earnings: bound.ids.length, requested_by: requester, has_reference: !!params.cashAppReference, gates },
+      }, async () => (await writePayoutRow()) as PayoutRowWrite, {
+        settle: (r) => (r.error || !r.data ? { status: "failed", outcome: "payout_not_recorded", error: r.error?.message ?? "no row" } : { status: "executed", outcome: "payout_recorded_offline", providerRef: r.data.id }),
+        replay: (claim) => ({ data: null, error: { message: claim.kind === "replay" ? "This payout was already recorded — nothing new was recorded." : claim.kind === "refused" ? `The payout could not be recorded: ${claim.error}` : "This payout is already being recorded — nothing new was recorded." } }),
+      })
+  const payout = written.data
+  const error = written.error
 
   if (error || !payout) {
     // Nothing moved. Give the claim back, and say so if that could not be done.

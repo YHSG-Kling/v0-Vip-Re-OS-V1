@@ -510,7 +510,7 @@ export async function updateEarnestMoneyAction(params: {
   const auth = await requireCallerTenant(params.brokerageId)
   if (!auth.ok) return { success: false, error: auth.error }
   // THE DEAL DESK (lib/transactions/role-guard.ts decideDealDesk) — it reads the deal in the SESSION's tenant and decides the seat.
-  const desk = await (await import("@/lib/transactions/role-guard")).decideDealDesk({ userId: auth.userId, role: auth.userType ?? "", brokerageId: auth.brokerageId, transactionId: String(params.transactionId ?? "") })
+  const desk = await (await import("@/lib/transactions/role-guard")).decideDealDesk({ userId: auth.userId, role: auth.userType ?? "", brokerageId: auth.brokerageId, transactionId: String(params.transactionId ?? "") }) // X2-05 (lane 159X2): left as the review act — test:deal-desk pins the compliance officer as a desk seat that records earnest money; whether it is a money act they may not take is an OWNER QUESTION
   if (!desk.allowed) return { success: false, error: desk.reason }
 
 

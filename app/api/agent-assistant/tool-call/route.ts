@@ -207,7 +207,7 @@ export async function POST(request: NextRequest) {
     // (lib/auth/agent-work-oversight.ts assertOverseesAgentWork) BEFORE anything is read for the model, held, or written.
     // A vendor tool is judged by its own assigned_party gate above (a vendor has no agent's reach to ask for).
     if (tool.authority !== "vendor") {
-      const reach = await preflightSubjectReach(params, session, sessionUserType, supabase)
+      const reach = await preflightSubjectReach(params, session, sessionUserType, supabase, toolName)
       if (!reach.ok) return denyToolCall(supabase, session, toolName, params, instruction, start, "subject_reach", reach.error)
     }
     const held = await governSpokenConfirm(supabase, session, toolName, params, new Date(start), { dealDecision })
@@ -3458,6 +3458,7 @@ async function preflightSubjectReach(
   session: SessionRow,
   userType: string,
   supabase: ReturnType<typeof createServiceClient>,
+  toolName: string,
 ): Promise<ReachPreflight> {
   const idOf = (key: string): string => {
     const v = params[key]
@@ -3472,14 +3473,20 @@ async function preflightSubjectReach(
 
   const { assertOverseesAgentWork, assertWorksAgentRecord, assignedSeatOf } = await import("@/lib/auth/agent-work-oversight")
   const viewer = { userId: session.user_id, brokerageId: session.brokerage_id, userType }
+  // WAVE 159 (lane 159X2, X2-12 — 159F2 OPEN 4): ONE preflight served read and write tools with ONE act, so the compliance
+  // officer's tenant-wide REVIEW reach admitted them to a write tool (reassign a contact, confirm a buyer's financials) on any
+  // record. The act now comes from the TOOL'S OWN risk class (lib/ai-isa/persona-tool-policy.ts riskClassForTool — unclassified
+  // fails closed to IRREVERSIBLE): a READ tool asks "review"; every other class asks "deal", which the review reach refuses in words.
+  const { riskClassForTool } = await import("@/lib/ai-isa/persona-tool-policy")
+  const act: "review" | "deal" = riskClassForTool(toolName) === "READ" ? "review" : "deal"
   const oversees = async (agentId: string | null, what: string): Promise<ReachPreflight> => {
-    const r = await assertOverseesAgentWork(supabase as never, viewer, { agentId }, what)
+    const r = await assertOverseesAgentWork(supabase as never, viewer, { agentId }, what, { act })
     return r.ok ? { ok: true } : { ok: false, error: r.error }
   }
   // OC-5 (wave 159 resume): a contact or listing is ALSO worked by the coordinator / human ISA it is explicitly assigned to —
   // the record's own id judged by assertAssignedWork, never their office, team or tenant (assertWorksAgentRecord).
   const works = async (kind: "contact" | "listing", id: string, agentId: string | null): Promise<ReachPreflight> => {
-    const r = await assertWorksAgentRecord(supabase as never, viewer, { kind, id, agentId }, kind)
+    const r = await assertWorksAgentRecord(supabase as never, viewer, { kind, id, agentId }, kind, { act })
     return r.ok ? { ok: true } : { ok: false, error: r.error }
   }
   const blind = (what: string): ReachPreflight => ({ ok: false, error: `I couldn't verify you can work with that ${what}, so I won't continue.` })
