@@ -70,6 +70,8 @@ const day = (iso: string | null): string => {
 }
 const money = (n: number | null): string => (n === null ? "not set" : n.toLocaleString("en-US", { style: "currency", currency: "USD" }))
 const focusRing = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+/** The accessible name of "Approval and next steps" — the table's caption and the phone list's label are this one string. */
+const DECISIONS_CAPTION = "The next decision on each piece, who is responsible for it, and where it stands"
 
 function groupKey(r: CatalogRow, view: View, contactNo: Map<string, number>): string {
   switch (view) {
@@ -97,8 +99,10 @@ function chainLine(r: CatalogRow): string {
   return `${topic} → ${r.artifactLabel} → ${channel} → ${receipt} → ${engagement} → ${next}`
 }
 
+// The pill WRAPS (follow-up 2): an honest stage reads long ("Handed to the mail provider — delivery not confirmed yet"), and a
+// no-wrap pill set the gallery column's minimum width, which pushed a 390 px phone into sideways scroll.
 function StagePill({ r }: { r: CatalogRow }) {
-  return <span className={`inline-flex items-center whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold ${STAGE_TONE[r.lifecycle.stage]}`}>{r.lifecycle.label}</span>
+  return <span className={`inline-flex max-w-full items-center rounded-2xl px-2.5 py-0.5 text-left text-xs font-semibold ${STAGE_TONE[r.lifecycle.stage]}`}>{r.lifecycle.label}</span>
 }
 
 /** The artifact's preview tile in the gallery: a picture when one exists, otherwise a plain label of what it is and why it cannot play. */
@@ -202,6 +206,16 @@ export default function ContentCommandCenter() {
     setSelectedKey(r.key); setActionMessage(null); setQrTarget(r.qrLinks[0]?.targetUrl ?? ""); setLinkTo(""); setComplianceNote("")
     requestAnimationFrame(() => detailHeading.current?.focus())
   }
+  // The "Approval and next steps" pieces, rendered once each and placed by both layouts (phone cards and the md+ table).
+  // The step control is a ≥44px touch target in both; it opens the piece through the one `choose` handler.
+  const decisionStep = (r: CatalogRow) => (
+    // visibly a link (a phone has no hover to reveal one)
+    <button type="button" onClick={() => choose(r)} className={`inline-flex min-h-touch items-center text-left font-medium text-primary underline underline-offset-2 ${focusRing}`}>{r.nextAction!.actionLabel ?? "Next step"}</button>
+  )
+  const decisionContext = (r: CatalogRow) => `${r.title} · ${r.artifactLabel} · ${r.channelLabels.join(", ") || "no delivery channel"}`
+  const decisionState = (r: CatalogRow) => (
+    <span className="inline-flex rounded-full bg-warning/10 px-2.5 py-0.5 text-xs font-semibold text-warning">{NEXT_STATUS[r.nextAction!.status] ?? "In progress"}</span>
+  )
 
   async function act(row: CatalogRow, kind: CatalogActionKind) {
     setBusy(kind)
@@ -322,28 +336,48 @@ export default function ContentCommandCenter() {
               {decisions.length === 0 ? (
                 <p className="mt-3 text-sm text-muted-foreground">Nothing here is waiting on a decision.</p>
               ) : (
-                <table className="mt-3 w-full text-left text-sm">
-                  <caption className="sr-only">The next decision on each piece, who is responsible for it, and where it stands</caption>
-                  <thead>
-                    <tr className="border-b border-border text-xs uppercase tracking-wide text-muted-foreground">
-                      <th scope="col" className="py-2 pr-2 font-semibold">Decision</th>
-                      <th scope="col" className="py-2 pr-2 font-semibold">Responsible</th>
-                      <th scope="col" className="py-2 font-semibold">State</th>
-                    </tr>
-                  </thead>
-                  <tbody>
+                // Two renderings of ONE list (wave 159, 159K2 follow-up 2): below md each decision is a card, from md up the
+                // same decisions sit in a table inside a horizontal scroll container. Both call the one `choose` handler
+                // through the one `decisionStep` control, and both carry the same accessible name (DECISIONS_CAPTION).
+                <>
+                  <ol aria-label={DECISIONS_CAPTION} className="mt-3 divide-y divide-border md:hidden">
                     {decisions.map((r) => (
-                      <tr key={r.key} className="border-b border-border last:border-0 align-top">
-                        <td className="py-2.5 pr-2">
-                          <button type="button" onClick={() => choose(r)} className={`inline-flex min-h-6 items-center text-left font-medium text-foreground underline-offset-2 hover:underline ${focusRing}`}>{r.nextAction!.actionLabel ?? "Next step"}</button>
-                          <span className="block text-xs text-muted-foreground">{r.title} · {r.artifactLabel} · {r.channelLabels.join(", ") || "no delivery channel"}</span>
-                        </td>
-                        <td className="py-2.5 pr-2 text-foreground">{r.nextAction!.managerLabel ?? "You"}</td>
-                        <td className="py-2.5"><span className="inline-flex rounded-full bg-warning/10 px-2.5 py-0.5 text-xs font-semibold text-warning">{NEXT_STATUS[r.nextAction!.status] ?? "In progress"}</span></td>
-                      </tr>
+                      <li key={r.key} className="space-y-1.5 py-3">
+                        {decisionStep(r)}
+                        <p className="text-xs text-muted-foreground">{decisionContext(r)}</p>
+                        <dl className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm">
+                          <div className="flex items-center gap-1.5"><dt className="text-muted-foreground">Responsible:</dt><dd className="text-foreground">{r.nextAction!.managerLabel ?? "You"}</dd></div>
+                          <div className="flex items-center gap-1.5"><dt className="sr-only">State:</dt><dd>{decisionState(r)}</dd></div>
+                        </dl>
+                      </li>
                     ))}
-                  </tbody>
-                </table>
+                  </ol>
+                  <div className="mt-3 hidden md:block overflow-x-auto">
+                    <table className="w-full text-left text-sm">
+                      <caption className="sr-only">{DECISIONS_CAPTION}</caption>
+                      <thead>
+                        <tr className="border-b border-border text-xs uppercase tracking-wide text-muted-foreground">
+                          <th scope="col" className="py-2 pr-2 font-semibold">Decision</th>
+                          <th scope="col" className="py-2 pr-2 font-semibold">Responsible</th>
+                          <th scope="col" className="py-2 font-semibold">State</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {decisions.map((r) => (
+                          <tr key={r.key} className="border-b border-border last:border-0 align-top">
+                            <td className="py-2.5 pr-2">
+                              {decisionStep(r)}
+                              <span className="block text-xs text-muted-foreground">{decisionContext(r)}</span>
+                            </td>
+                            {/* each cell's first line sits level with the 44 px step control beside it */}
+                            <td className="py-2.5 pr-2 text-foreground"><span className="inline-flex min-h-touch items-center">{r.nextAction!.managerLabel ?? "You"}</span></td>
+                            <td className="py-2.5"><span className="inline-flex min-h-touch items-center">{decisionState(r)}</span></td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
               )}
               <p className="mt-4 border-t border-border pt-3 text-xs text-muted-foreground">Results count only from real receipts and outcomes we can attribute. Every step names who owns it and what happens next.</p>
             </section>
