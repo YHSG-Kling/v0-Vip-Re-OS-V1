@@ -640,3 +640,209 @@ These are from `RLS-ADJUDICATION.tsv`. They are listed for the security lanes an
 - Their policies are bucket-wide `authenticated`.
 - Row affected: 685.
 - The fix is already OWNER-SQL §N.1 / Step 1 of the Wave 158 sheet.
+
+## Packet 11 — m1369: a stored secret is not readable by a signed-in browser (lane 159A4)
+
+File: `supabase/migrations/m1369-a-stored-secret-is-not-readable-by-a-signed-in-browser.sql`.
+
+**Who runs it:** the owner, in the Supabase SQL editor of project `hrvaqgvukzxfskkcrwbt`, as `postgres`. `postgres` owns all nine tables and granted every grant this packet revokes (BEFORE query 1). No lane and no integrator applies it.
+
+**Why** (file lines 8–13):
+- `anon` and `authenticated` hold TABLE-level SELECT on nine tables that store provider secrets.
+- Row security decides which ROWS a seat reads. It never decides which COLUMNS. So any seat a table's SELECT policy admits can ask for a secret column straight from the browser (`?select=api_key`). The server-side masker (`maskStaffSecret`, `lib/platform/staff-action-gate.ts:176`) never sees that request.
+- On `global_settings` the SELECT policy admits every seat in the brokerage.
+- Nothing is exposed today: all nine tables hold 0 rows (LIVE READ 2026-12-07T21:27Z). The grant is latent, and it opens the moment a tenant saves a key.
+
+**How it handles the table grant** (file lines 15–20). A column REVOKE cannot narrow a table-level grant: `REVOKE SELECT (api_key)` removes only a column grant, and there are none. So for each table the packet:
+1. revokes table-level SELECT from `anon` and `authenticated`;
+2. grants SELECT back on every column except the secret ones.
+
+INSERT, UPDATE, DELETE and the other grants are not touched. `service_role` and `postgres` are not touched. The non-secret columns are granted back to `anon` too, so a logged-out reader keeps exactly today's reach on them. Dropping `anon` from the re-grant is a stronger choice the owner may make.
+
+**The 24 secret columns** (167 columns on the nine tables; the other 143 are granted back):
+
+| Table | Secret columns (no SELECT for `anon` / `authenticated`) | Granted back |
+|---|---|---|
+| `agent_api_credentials` | `access_token`, `api_key`, `api_secret`, `refresh_token` | 13 |
+| `brokerage_settings` | `dotloop_access_token`, `esign_api_key`, `ghl_api_key`, `google_calendar_token`, `idx_api_key` | 10 |
+| `global_settings` | `airtable_api_key` (retired; live until m771), `ghl_api_key`, `smtp_password` | 26 |
+| `integration_credentials` | `api_key`, `api_secret` | 7 |
+| `platform_credentials` | `access_token`, `api_key`, `refresh_token` | 19 |
+| `provider_monitors` | `webhook_secret_ciphertext` | 17 (`secret_env` holds an environment variable NAME, not a secret) |
+| `social_media_accounts` | `access_token`, `refresh_token` | 12 |
+| `tenant_webhook_subscriptions` | `previous_secret`, `secret` | 17 |
+| `vendor_marketplace_profiles` | `api_key`, `api_key_encrypted` | 22 |
+
+**BEFORE readback.** Run all three; STOP if any value differs. All three were run live, exactly as written here, by lane 159A4 (read-only catalog SELECTs; no value read).
+
+Query 1 — who granted what. Expect 9 rows, each: owner `postgres`, row security on, `browser_select_grants` 2, `granted_by_owner` 2, `service_reads` true, `column_acls` 0.
+```sql
+SELECT c.relname AS table_name,
+       pg_get_userbyid(c.relowner) AS owner,
+       c.relrowsecurity AS row_security,
+       count(a.grantee) FILTER (WHERE a.privilege_type = 'SELECT' AND pg_get_userbyid(a.grantee) IN ('anon', 'authenticated')) AS browser_select_grants,
+       count(a.grantee) FILTER (WHERE a.privilege_type = 'SELECT' AND pg_get_userbyid(a.grantee) IN ('anon', 'authenticated') AND a.grantor = c.relowner) AS granted_by_owner,
+       has_table_privilege('service_role', c.oid, 'SELECT') AS service_reads,
+       (SELECT count(*) FROM pg_attribute x WHERE x.attrelid = c.oid AND x.attnum > 0 AND NOT x.attisdropped AND x.attacl IS NOT NULL) AS column_acls
+FROM pg_class c
+JOIN pg_namespace n ON n.oid = c.relnamespace
+LEFT JOIN LATERAL aclexplode(c.relacl) a ON true
+WHERE n.nspname = 'public'
+  AND c.relname IN ('agent_api_credentials', 'brokerage_settings', 'global_settings', 'integration_credentials', 'platform_credentials',
+                    'provider_monitors', 'social_media_accounts', 'tenant_webhook_subscriptions', 'vendor_marketplace_profiles')
+GROUP BY c.oid, c.relname, c.relowner, c.relrowsecurity
+ORDER BY 1;
+```
+LIVE READ 2026-12-07T21:44:39Z: exactly that, on all nine tables. If `granted_by_owner` is ever less than 2, a REVOKE run as `postgres` would not remove that grant: STOP.
+
+Query 2 — the packet names every live column, and only live columns. Expect `live_but_unnamed` 0 and `named_but_absent` 0 on every row, and `secret_present` = `secret_named`. A column added since this was written makes `live_but_unnamed` 1: STOP, because that column would lose browser SELECT without being judged. If m771 was applied first, `global_settings` shows `named_but_absent` 1 and `secret_present` 2; that one difference is expected.
+```sql
+WITH packet(t, secret, regrant) AS (VALUES
+  ('agent_api_credentials', ARRAY['access_token','api_key','api_secret','refresh_token'],
+   ARRAY['agent_id','brokerage_id','config','created_at','error_message','id','is_active','is_verified','last_verified_at','service_name','service_type','token_expires_at','updated_at']),
+  ('brokerage_settings', ARRAY['dotloop_access_token','esign_api_key','ghl_api_key','google_calendar_token','idx_api_key'],
+   ARRAY['active_listing_sources','brokerage_id','created_at','esign_provider','id','live_agent_face_provider_order','review_request_delay_days','settings','social_accounts','updated_at']),
+  ('global_settings', ARRAY['airtable_api_key','ghl_api_key','smtp_password'],
+   ARRAY['additional_settings','agent_notification_enabled','app_logo_url','app_name','brokerage_id','buyer_notification_enabled','created_at','created_by_user_id','currency_symbol','date_format','email_notifications_enabled','fiscal_year_start','font_family','from_email','from_name','id','primary_color','push_notifications_enabled','secondary_color','seller_notification_enabled','sms_notifications_enabled','smtp_host','smtp_port','smtp_username','timezone','updated_at']),
+  ('integration_credentials', ARRAY['api_key','api_secret'],
+   ARRAY['brokerage_id','created_at','id','is_active','provider_name','updated_at','webhook_url']),
+  ('platform_credentials', ARRAY['access_token','api_key','refresh_token'],
+   ARRAY['account_id','account_name','agent_user_id','api_url','brokerage_id','config','created_at','id','is_active','last_synced_at','last_tested_at','owner_id','owner_type','platform','scope','sync_error','test_status','token_expires_at','updated_at']),
+  ('provider_monitors', ARRAY['webhook_secret_ciphertext'],
+   ARRAY['brokerage_id','cadence','created_at','created_by_user_id','deliveries','id','last_delivery_at','last_delivery_event_id','market_id','play_key','provider','provider_monitor_id','search','secret_env','status','updated_at','webhook_path']),
+  ('social_media_accounts', ARRAY['access_token','refresh_token'],
+   ARRAY['account_id','account_name','agent_id','brokerage_id','created_at','id','is_active','platform','scope','token_expires_at','updated_at','user_id']),
+  ('tenant_webhook_subscriptions', ARRAY['previous_secret','secret'],
+   ARRAY['active','brokerage_id','consecutive_failures','created_at','created_by','description','disabled_at','disabled_reason','events','failure_count','id','last_failure_at','last_success_at','previous_secret_expires_at','secret_rotated_at','updated_at','url']),
+  ('vendor_marketplace_profiles', ARRAY['api_key','api_key_encrypted'],
+   ARRAY['api_endpoint','category','company_name','created_at','default_revenue_share_percent','description','id','logo_url','payout_method','revenue_share_percent','status','stripe_account_id','stripe_customer_id','stripe_onboarding_complete','stripe_subscription_id','subscription_status','subscription_tier','support_email','support_phone','updated_at','user_id','website'])
+), live AS (
+  SELECT c.relname::text AS t, array_agg(a.attname::text) AS cols
+  FROM pg_attribute a
+  JOIN pg_class c ON c.oid = a.attrelid
+  JOIN pg_namespace n ON n.oid = c.relnamespace
+  WHERE n.nspname = 'public' AND a.attnum > 0 AND NOT a.attisdropped AND c.relname IN (SELECT t FROM packet)
+  GROUP BY c.relname
+)
+SELECT p.t AS table_name,
+       cardinality(l.cols) AS live_columns,
+       (SELECT count(*) FROM unnest(l.cols) x WHERE x <> ALL (p.secret || p.regrant)) AS live_but_unnamed,
+       (SELECT count(*) FROM unnest(p.secret || p.regrant) x WHERE x <> ALL (l.cols)) AS named_but_absent,
+       (SELECT count(*) FROM unnest(p.secret) x WHERE x = ANY (l.cols)) AS secret_present,
+       cardinality(p.secret) AS secret_named
+FROM packet p LEFT JOIN live l ON l.t = p.t
+ORDER BY 1;
+```
+LIVE READ 2026-12-07T21:45Z: 0 and 0 on all nine rows. Live columns: 17, 15, 29, 9, 22, 18, 14, 19, 24. `secret_present` = `secret_named` on every row, 24 in all. That non-zero match is the query's positive control: the same comparison that finds nothing unnamed does find each secret column.
+
+Query 3 — the privilege counts. This is the same query as the AFTER readback below. Expect `24 | 24 | 24 | 24 | 143 | 143 | 143 | 9` today.
+LIVE READ 2026-12-07T21:45:16Z: exactly `24 | 24 | 24 | 24 | 143 | 143 | 143 | 9`.
+
+**The change** (cited; the file runs as one transaction, lines 47–101):
+- Lines 49–99: for each of the nine tables, one `REVOKE SELECT ON TABLE … FROM anon, authenticated` and one `GRANT SELECT (<the columns granted back>) … TO anon, authenticated`.
+- Lines 103–108: Part 2 (`config`), held and commented out. It is not part of this packet.
+
+**What it does to `select("*")` callers.** Once a role holds only column grants, `*` (and supabase-js `.select()` with no argument) is refused 42501 "permission denied for table …" for that role. So are a filter, an ORDER BY or an upsert that names a secret column (`ON CONFLICT DO UPDATE SET col = EXCLUDED.col` reads the column). A plain INSERT, and an UPDATE that does not return the secret, still work. Count per table, census of 441 reads and writes in 205 files (`app/`, `lib/`, `components/`, `hooks/`, `services/`, `supabase/functions/`):
+
+| Table | `*` through a session or browser client (refused after the packet) | `*` through the service client (unaffected) |
+|---|---|---|
+| `global_settings` | 0 | 5: `app/dashboard/settings/page.tsx:83`; `lib/kernel/global-settings.ts:161`, `:192` (insert returning `*`), `:207`; `lib/platform/config-snapshots.ts:110` (its one caller, `app/actions/superadmin/config-snapshots.ts:79`, passes the service client) |
+| `vendor_marketplace_profiles` | 0 | 1: `app/actions/vendor-billing.ts:25` |
+| the other seven | 0 | 0 |
+
+Embeds of these tables inside another select: 5. Each names its columns. The one naming a secret (`lib/platform/tenant-webhooks.ts:527`) runs on the service client.
+
+**AFTER readback.** One query. The owner saves the result.
+```sql
+WITH secret(t, cols) AS (VALUES
+  ('agent_api_credentials',        ARRAY['access_token','api_key','api_secret','refresh_token']),
+  ('brokerage_settings',           ARRAY['dotloop_access_token','esign_api_key','ghl_api_key','google_calendar_token','idx_api_key']),
+  ('global_settings',              ARRAY['airtable_api_key','ghl_api_key','smtp_password']),
+  ('integration_credentials',      ARRAY['api_key','api_secret']),
+  ('platform_credentials',         ARRAY['access_token','api_key','refresh_token']),
+  ('provider_monitors',            ARRAY['webhook_secret_ciphertext']),
+  ('social_media_accounts',        ARRAY['access_token','refresh_token']),
+  ('tenant_webhook_subscriptions', ARRAY['previous_secret','secret']),
+  ('vendor_marketplace_profiles',  ARRAY['api_key','api_key_encrypted'])
+), col AS (
+  SELECT c.oid, a.attname::text AS column_name, (a.attname::text = ANY (x.cols)) AS is_secret
+  FROM secret x
+  JOIN pg_class c ON c.relname = x.t
+  JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = 'public'
+  JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+)
+SELECT
+  count(*) FILTER (WHERE is_secret)                                                                    AS secret_columns,
+  count(*) FILTER (WHERE is_secret AND has_column_privilege('service_role', oid, column_name, 'SELECT'))  AS secret_service_reads,
+  count(*) FILTER (WHERE is_secret AND has_column_privilege('authenticated', oid, column_name, 'SELECT')) AS secret_browser_reads,
+  count(*) FILTER (WHERE is_secret AND has_column_privilege('anon', oid, column_name, 'SELECT'))          AS secret_anon_reads,
+  count(*) FILTER (WHERE NOT is_secret)                                                                AS other_columns,
+  count(*) FILTER (WHERE NOT is_secret AND has_column_privilege('authenticated', oid, column_name, 'SELECT')) AS other_browser_reads,
+  count(*) FILTER (WHERE NOT is_secret AND has_column_privilege('anon', oid, column_name, 'SELECT'))          AS other_anon_reads,
+  count(DISTINCT oid) FILTER (WHERE has_table_privilege('authenticated', oid, 'SELECT') OR has_table_privilege('anon', oid, 'SELECT')) AS tables_with_browser_table_select
+FROM col;
+```
+Expect `24 | 24 | 0 | 0 | 143 | 143 | 143 | 0`.
+- **Positive** (the service path still reads): `secret_service_reads` is 24. The server doors keep every secret column, and the browser keeps every other column (`other_browser_reads` and `other_anon_reads` are 143).
+- **Negative** (the browser role cannot): `secret_browser_reads` and `secret_anon_reads` are 0, and `tables_with_browser_table_select` is 0. If it is not 0, a table grant survived, and the column REVOKE did nothing on that table.
+- **Optional behavioural check**, each block inside a transaction that ends in ROLLBACK:
+  ```sql
+  BEGIN; SET LOCAL ROLE authenticated; SELECT id, platform, account_name FROM public.platform_credentials LIMIT 0; ROLLBACK;  -- succeeds
+  BEGIN; SET LOCAL ROLE authenticated; SELECT api_key FROM public.platform_credentials LIMIT 0; ROLLBACK;                    -- 42501
+  BEGIN; SET LOCAL ROLE authenticated; SELECT * FROM public.platform_credentials LIMIT 0; ROLLBACK;                          -- 42501
+  ```
+
+**Rollback** (the file carries the same text at lines 110–122). A table-level REVOKE also clears the column grants, then the table grant returns:
+```sql
+BEGIN;
+REVOKE SELECT ON TABLE public.agent_api_credentials        FROM anon, authenticated;  GRANT SELECT ON TABLE public.agent_api_credentials        TO anon, authenticated;
+REVOKE SELECT ON TABLE public.brokerage_settings           FROM anon, authenticated;  GRANT SELECT ON TABLE public.brokerage_settings           TO anon, authenticated;
+REVOKE SELECT ON TABLE public.global_settings              FROM anon, authenticated;  GRANT SELECT ON TABLE public.global_settings              TO anon, authenticated;
+REVOKE SELECT ON TABLE public.integration_credentials      FROM anon, authenticated;  GRANT SELECT ON TABLE public.integration_credentials      TO anon, authenticated;
+REVOKE SELECT ON TABLE public.platform_credentials         FROM anon, authenticated;  GRANT SELECT ON TABLE public.platform_credentials         TO anon, authenticated;
+REVOKE SELECT ON TABLE public.provider_monitors            FROM anon, authenticated;  GRANT SELECT ON TABLE public.provider_monitors            TO anon, authenticated;
+REVOKE SELECT ON TABLE public.social_media_accounts        FROM anon, authenticated;  GRANT SELECT ON TABLE public.social_media_accounts        TO anon, authenticated;
+REVOKE SELECT ON TABLE public.tenant_webhook_subscriptions FROM anon, authenticated;  GRANT SELECT ON TABLE public.tenant_webhook_subscriptions TO anon, authenticated;
+REVOKE SELECT ON TABLE public.vendor_marketplace_profiles  FROM anon, authenticated;  GRANT SELECT ON TABLE public.vendor_marketplace_profiles  TO anon, authenticated;
+COMMIT;
+```
+After the rollback, the AFTER readback returns the BEFORE numbers: `24 | 24 | 24 | 24 | 143 | 143 | 143 | 9`.
+
+**Code waiting on this packet — the session-client readers that stop working when it runs.** Each line below reads, filters on or upserts a secret column through a session client: the signed-in user's own role. After the packet, the database refuses each one with 42501. Move each one to the service client behind its existing gate before running the packet, or accept the loss.
+
+| Secret column | Code (file:line) | Exported function | What the person sees after the packet |
+|---|---|---|---|
+| `platform_credentials.api_key` | `app/actions/seller-showings.ts:85` | `syncShowingTimeShowings` | "ShowingTime credentials not configured". The refusal is swallowed (`{ data: cred }`, no error read), so the message is wrong. |
+| `platform_credentials.api_key` | `app/actions/seller-showings.ts:206` | `showingTimeConfirm` | the same wrong "not configured" |
+| `platform_credentials.api_key` | `app/actions/seller-showings.ts:257` | `showingTimeReschedule` | the same wrong "not configured" |
+| `platform_credentials.api_key` | `app/actions/seller-showings.ts:309` | `showingTimeDecline` | the same wrong "not configured" |
+| `platform_credentials.api_key`, `.access_token` (filters: `IS NOT NULL`) | `app/actions/settings/integrations.ts:170`, `:171` | `getPlatformCredentials` | the integrations settings list fails to load ("permission denied for table platform_credentials"). Under a support grant the read uses the service client and keeps working. |
+| `platform_credentials.api_key`, `.access_token` | `lib/blog/wordpress-connection.ts:113` (`resolveWordPressCredential`), called with the session client by `app/actions/blog.ts:377` | `publishToWordPress` | Nothing today: WordPress is not a connectable provider (`lib/connections/scope.ts` has no `cms` domain), so the read is never reached. Once it is connectable: "WordPress credentials not configured". The refusal is swallowed, so that message would be wrong. |
+| `integration_credentials.api_key` | `lib/content-intel/newsapi-ai.ts:38` (`resolveNewsApiAiKey`), called with the session client by `app/actions/newsletter/fetch-local-news.ts:29` | `fetchLocalNews` | nothing visible. The refusal is swallowed, the tenant's own key is ignored, and the platform's licensed key is used and billed. |
+| `integration_credentials.api_key`, `.api_secret` (upsert) | `app/actions/crm-connect.ts:152` | `connectCrmAction` (brokerage branch) | connecting a brokerage CRM fails with "permission denied for table integration_credentials" |
+| `agent_api_credentials.api_key`, `.api_secret` (upsert) | `app/actions/crm-connect.ts:131` | `connectCrmAction` (agent branch) | connecting an agent's own CRM fails with "permission denied for table agent_api_credentials" |
+| `agent_api_credentials.access_token`, `.refresh_token` (upsert) | `app/api/integrations/oauth/[provider]/route.ts:461` | `GET` (OAuth callback, agent mailbox mirror) | the mailbox connects (the owner-scoped token is saved by plain insert and update), but the agent's personal mail no longer sends from their mailbox. The failure appears only in the server log. |
+| `social_media_accounts.access_token`, `.refresh_token` (upsert) | `app/api/social/oauth/[platform]/route.ts:340` | `GET` (social OAuth callback) | "Failed to save credentials". Connecting any social account fails. |
+| `social_media_accounts.access_token` | `lib/connections/resolve-scoped.ts:376` (`readSocialAccountCredential`), reached with the session client through `chooseTenantMetaPage` from `app/api/social/oauth/[platform]/route.ts:370` | `GET` (social OAuth callback) | "That connection could not be read right now" (reached only once the line above is fixed) |
+
+That is 12 rows: 13 statements in 10 exported functions, one of them dormant. No browser component reads a secret column. Every other reader of these 24 columns uses the service client and is unaffected, including:
+- the census doors: `ai-listing-intake.ts:617`/`:728`, `ai-offer-creation.ts:390`, `crm-pull-actions.ts:131`, `image-library.ts:48`, `social-dm.ts:100`/`:131`, `tenant-connections.ts:222`, `tenant-webhooks.ts:129`/`:264`/`:338`, `api/workflow/trigger/route.ts:124`/`:145`, and the cron and webhook routes;
+- the lib readers whose client is a parameter, each followed to its callers: the ads connectors (two cron routes), `accounting-scopes`, `zoom`, `meeting-kit`, `platform-social`, `provider-posture`, `tenant-webhooks`, `exa/monitors`, `analytics-sync`, `inbound-social`, `token-refresh`, `twilio-tenancy` and `resolve-user-provider`.
+
+**`config` — Part 2, held.** `config` stays readable by the browser, because a column privilege cannot hide one jsonb key. It can carry a provider key: the IDX partner key, a Twilio auth token, or the Google Ads developer token copied from the environment. The session readers of `config`, and their state after this commit:
+- `app/dashboard/settings/integrations/idx-broker/page.tsx`: **closed in this commit (SM-2).** The page no longer reads `platform_credentials` from the browser. It asks `getIdxBrokerCredentialView` in `app/actions/settings/integrations.ts`, which checks the session's tenant-admin seat and returns only the masked partner key and whether an API key is stored. A new key typed in the page replaces the stored one; the stored key never reaches the browser. The page's Disconnect button still updates the row from the browser and keeps working after this packet: it filters on `brokerage_id` and `platform` and sets `is_active` and `updated_at`, all non-secret columns.
+- `app/actions/settings/integrations.ts` `getPlatformCredentials` (`:169`) and `app/actions/onboarding/tech-stack.ts` `getMaskedCredentials` (`:404`): server reads that mask `config` before returning it (`redactConfigSecrets`; `maskStaffSecret`).
+- `app/api/integrations/test/[provider]/route.ts:94`: a server read that uses `config` to call the provider and does not return it.
+
+**What changes for later work:**
+- A column added to one of these nine tables is not readable by `anon` or `authenticated` until a `GRANT SELECT (<column>)` names it. A later migration that adds a non-secret column must grant it, or a browser read naming it is refused 42501.
+- The schema-cache generators must read `information_schema.columns` as `postgres`, as they do today. That view lists only the columns the reading role may use.
+
+**Blind spots of the census:**
+- A table name held in a variable (`.from(table)`) is not found. The store-driven sweeps that do this run on the service client.
+- A client is resolved by its declaration in the file. Every secret read whose client is a function parameter was followed to its callers: two levels deep for the ads connectors, one level elsewhere.
+- Row-security policy expressions and SECURITY DEFINER functions are not subject to the caller's column privileges. 0 views and 0 public functions reference these tables' secret columns (LIVE READ 2026-12-07T21:25Z).
+- No browser realtime subscription to these tables was found.
+- jsonb keys inside `brokerage_settings.settings` / `social_accounts` and `global_settings.additional_settings` are not column-protected. Like `config`, they are held.
+
+**Why the list above is not under the guard's register heading.** The guard (`scripts/wave159-b-guard.ts` §B) reads a table under the exact heading "Code waiting on this packet:" as code that uses schema only this packet creates. It marks any row STALE whose column is already in `scripts/schema-snapshot.ts`. Every column above is live, and this packet takes access away rather than creating schema. So a register row here would always read as STALE. This packet creates no schema, so it has no register rows; the list keeps the same name with a suffix, so the guard does not parse it.

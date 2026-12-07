@@ -1365,9 +1365,18 @@ async function sectionSecretMasking() {
   for (const want of ["app/actions/tenant-webhooks.ts", "app/actions/settings/integrations.ts", "app/actions/onboarding/tech-stack.ts", "lib/kernel/global-settings.ts"]) {
     check(`SM-1 the census FINDS ${want} as a display door (a census that cannot see a known door proves nothing)`, display.some((v) => v.file === want))
   }
+  // SM-2 (closed in code, wave 159 follow-up): no CLIENT component reads a secret-bearing field itself. Base: the IDX Broker
+  // settings page read platform_credentials.config from the browser and put the stored partner key into an input. The
+  // database-side half (the browser role keeps SELECT on the secret columns) is owner packet m1369, not code.
   const direct = verdicts.filter((v) => v.display && v.kind === "client" && !doorHolds(v))
-  for (const v of direct) heldCase("SM-2", `browser-direct read ${v.file} (the bytes arrive by the database's own row security, so no server masker can stand between)`, false,
-    "owner SQL (revoke column SELECT on the secret columns from authenticated) + a server read for this page — cross-lane: test:credential-migration counts this page's projection read (>= 6)", { clearAt: v.clearAt })
+  negative("SM-2", `no client component reads a secret-bearing field from the browser (${direct.length} found: ${direct.map((v) => v.file).join(", ") || "none"}) — the bytes would arrive by the database's own row security, where no server masker can stand`,
+    direct.length === 0, direct.map((v) => ({ file: v.file, reads: v.reads.map((r) => `${r.table}:${r.line}`) })))
+  const PAGE_CRED_READ = /\.from\(\s*"platform_credentials"\s*\)\s*\.select\(/
+  const idxPage = code("app/dashboard/settings/integrations/idx-broker/page.tsx")
+  check("SM-2 the IDX Broker page asks the server door (getIdxBrokerCredentialView) and reads no credential row itself",
+    /getIdxBrokerCredentialView\(\)/.test(idxPage) && !PAGE_CRED_READ.test(stripComments(raw("app/dashboard/settings/integrations/idx-broker/page.tsx"))))
+  check("SM-2 POSITIVE CONTROL: the page-read finder sees the base shape (a browser `.from(\"platform_credentials\")` then `.select(` on the next line) and not the same words in a comment",
+    PAGE_CRED_READ.test(stripComments(`const { data } = await supabase\n  .from("platform_credentials")\n  .select("id, config")`)) && !PAGE_CRED_READ.test(stripComments(`// .from("platform_credentials").select("id")`)))
   // Positive controls — the SAME judge on planted specimens and on a real door with its masker removed.
   const planted = judgeDoor("planted.ts", "action", `"use server"\nexport async function leak() {\n  const { data: row } = await svc.from("tenant_webhook_subscriptions").select("id, secret").maybeSingle()\n  return { secret: row.secret }\n}\n`, census)
   check("SM-1 POSITIVE CONTROL: a planted action returning `row.secret` is judged CLEAR (display, no masker)", !!planted && planted.display && !doorHolds(planted), planted)
@@ -1475,6 +1484,46 @@ async function sectionSecretMasking() {
   seed(); as(U.PSTAFF)
   r = await quiet(() => ts.getMaskedCredentials("idx_broker", BA))
   check("SM-11 (both trees): platform staff on the onboarding panel get no secret either (the panel answers the tenant's own admin seat only)", leaks(r).length === 0 && !r?.data, { error: r?.error, threw: r?.__threw })
+
+  // ── SM-12 / SM-13 (SM-2 closed in code): the IDX Broker page's server door, and a save that never erases what the page no
+  //    longer holds. The row is the page's own identity: owner-keyed, platform "idxbroker" (CONNECTOR_PROVIDERS.listing). ──
+  const IDX_ROW = id("5", 47)
+  const REPLACEMENT = "PkW9a4ReplacementFixture0000Rp6u"
+  const seedIdx = () => {
+    seed()
+    ;(G.__A4.mem as MemClient).tables.platform_credentials.push(cred(IDX_ROW, "idxbroker", { partner_key: RAW.PARTNER, account_label: "Main IDX" }, { api_key: RAW.SEALED, account_name: "Main IDX" }))
+  }
+  const storedIdxConfig = (): Record<string, unknown> => ((((G.__A4.mem as MemClient).tables.platform_credentials ?? []).find((x: Row) => x.id === IDX_ROW)?.config ?? {}) as Record<string, unknown>)
+  seedIdx(); as(U.OWNA)
+  r = await quiet(() => integ.getIdxBrokerCredentialView())
+  negative("SM-12", "the IDX Broker page's server door returns the stored partner key only as THE masker's form (`••••` + the last four) and the API key only as a presence bit — no config, no key",
+    r?.ok === true && r.view?.id === IDX_ROW && r.view.partner_key_masked === "••••Pk5v" && r.view.api_key_configured === true && r.view.account_name === "Main IDX" && !("config" in r.view),
+    { ok: r?.ok, error: r?.error, keys: r?.view && Object.keys(r.view), threw: r?.__threw })
+  negative("SM-12", "…and its serialized payload carries no stored secret and no sealed envelope", r?.ok === true && leaks(r).length === 0, leaks(r))
+  for (const [seat, label] of [[U.AGA1, "an agent"], [U.LEADA1, "a team lead"]] as const) {
+    seedIdx(); as(seat)
+    r = await quiet(() => integ.getIdxBrokerCredentialView())
+    negative("SM-12", `${label}'s seat is refused in words — no connection and no secret in the payload`,
+      r?.ok === false && typeof r.error === "string" && r.error.length > 0 && !r.view && leaks(r).length === 0, { ok: r?.ok, error: r?.error, threw: r?.__threw, leaks: leaks(r) })
+  }
+  // The masker removed from the REAL door (a copy in the OS temp dir, imports resolved to this tree): the raw key reaches the payload.
+  const integCtlFile = join(ctlDir, "integrations-unmasked.mts")
+  writeFileSync(integCtlFile, raw("app/actions/settings/integrations.ts").replace(/maskStaffSecret\(/g, "String("))
+  let integCtl: any = null
+  try { integCtl = await import(pathToFileURL(integCtlFile).href) } catch (e) { integCtl = { __err: String(e) } }
+  seedIdx(); as(U.OWNA)
+  r = integCtl?.getIdxBrokerCredentialView ? await quiet(() => integCtl.getIdxBrokerCredentialView()) : integCtl
+  check("SM-12 POSITIVE CONTROL (driven): the same door with THE masker removed puts the raw partner key in the payload — the SM-12 check would be RED",
+    r?.ok === true && leaks(r).includes(RAW.PARTNER), { leaks: leaks(r), err: integCtl?.__err })
+
+  seedIdx(); as(U.OWNA)
+  r = await quiet(() => integ.upsertPlatformCredential({ platform: "idxbroker", scope: "brokerage", account_name: "Main IDX" }))
+  negative("SM-13", "saving the IDX connection with the partner-key box EMPTY keeps the stored partner key (the page shows only the mask, so it has nothing to send back)",
+    r?.success === true && storedIdxConfig().partner_key === RAW.PARTNER, { r, configKeys: Object.keys(storedIdxConfig()) })
+  seedIdx(); as(U.OWNA)
+  r = await quiet(() => integ.upsertPlatformCredential({ platform: "idxbroker", scope: "brokerage", account_name: "Main IDX", config: { partner_key: REPLACEMENT } }))
+  check("SM-13 POSITIVE: a NEW partner key typed replaces the stored one, and the row's other config keys stay",
+    r?.success === true && storedIdxConfig().partner_key === REPLACEMENT && storedIdxConfig().account_label === "Main IDX", { r, configKeys: Object.keys(storedIdxConfig()) })
 }
 
 async function main() {
@@ -1520,7 +1569,8 @@ const BLIND_SPOTS: string[] = [
   "OC-7: the staff gate is driven on the image library (save and remove, platform and tenant rows, a revoked platform role). Its privileged window uses the real clock inside the product (beginPrivilegedStaffAct); the guard asserts no time. maskStaffSecret is now WIRED (§SM): the webhook list/create/rotate, the tenant settings read, the integrations read and the onboarding credential panel.",
   "§SM census reads source, not data: a secret column is found by NAME (schema snapshot) plus SECRET_STORE_COLUMNS, and a config secret by CONFIG_SECRET_KEYS or a secret-shaped key NAME — a secret stored under an innocent name (e.g. `config.value`) is unseen. Link capabilities (unsubscribe/invite/share/feedback/session tokens) and vendor compliance document sets are classified, not masked (owner question in the report).",
   "§SM parse limits: a `.select(` built from a variable or a template is unseen; `row[\"col\"]` bracket access, a shorthand object (`{ secret }`), a Promise.all positional binding and a destructured column are not followed; a decrypted value is followed ONE call deep (the sink set); parens inside a template or regex literal can mislead the enclosing-call walk; a lib reader is followed one import from a door and only for a wildcard read.",
-  "§SM browser-direct reads (a client component querying a secret-bearing table under row security) cannot carry a server masker — listed as HELD; the database still grants column SELECT on the secret columns to `authenticated` (live read), which only an owner SQL packet can revoke.",
+  "§SM browser-direct reads: 0 client components read a secret-bearing field (SM-2; the IDX Broker page now asks a server door). The census proves the CODE asks nothing — the DATABASE still grants SELECT on the 24 secret columns to `anon` and `authenticated` (live read 2026-12-07T21:45:16Z), so a hand-written request from a signed-in browser still reads them until owner packet m1369 (NOT APPLIED) runs. `config` jsonb (where the partner key lives) is not column-protectable and is held (m1369 Part 2).",
+  "§SM SM-12/13 drive the server door and the save on the in-memory database; which CLIENT the door uses (the service client after the gate) is not distinguishable there — both seams return the same in-memory client.",
   "§SM a provider's error text echoed back (e.g. an integration test's result detail) is not scanned; no staff 'reveal' door exists today, so none is driven — the rule only asserts none appears without a privileged act.",
 ]
 main()
