@@ -10,11 +10,11 @@
 import { calcNetToSeller } from "@/lib/offers/offer-math"
 import {
   citedSourceFor, applyPerUnitRule, closingCostRuleFor, applyClosingCostFormula, recordingFeeFor, jurisdictionLadder, jurisdictionPart,
-  CLOSING_COST_RULES, RECORDING_PAGE_ASSUMPTION, ASSUMED_CLOSING_WINDOW_DAYS,
+  CLOSING_COST_RULES, RECORDING_PAGE_ASSUMPTION, ASSUMED_CLOSING_WINDOW_DAYS, closingCostReviewReason, TITLE_REGIME_WORDS, RULE_TABLE_REFRESH_DAYS,
   type ClosingCostRule, type ClosingCostRuleLine, type RuleConfidence, type RulePayer,
 } from "@/lib/calculators/rate-sources"
-import { getRegionalConventions, normalizeStateCode, REGIONAL_CONVENTION_CITATION, type CustomaryPayer, type RegionalConventions } from "@/lib/offers/regional-closing-costs"
-import { prorateTax, type TaxProrationInput } from "@/lib/offers/seller-closing-costs"
+import { buyerShareFactor, getRegionalConventions, normalizeStateCode, REGIONAL_CONVENTION_CITATION, sellerShareFactor, type CustomaryPayer, type RegionalConventions } from "@/lib/offers/regional-closing-costs"
+// prorateTax + its types now live at the END of this file (wave 159, 159C, G159-06 — moved from seller-closing-costs.ts).
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -878,7 +878,7 @@ export function sellerProceedsLabel(missing: string[]): string {
  * signed agreement comes off the commission AT THIS PRICE (the agreed rate × this price, less the dollars, never below 0) — not as a
  * rate worked out at one price and stretched over the others.
  */
-export function commissionAtPrice(c: SellerCommissionTerm, price: number): number | null {
+function commissionAtPrice(c: SellerCommissionTerm, price: number): number | null {
   if (c.basis === "not_provided") return null
   return c.flatAmount != null ? c.flatAmount
     : c.basis === "signed_agreement" && c.lessFlat ? Math.max(0, Math.round(price * c.lessFlat.ratePctBefore - c.lessFlat.amount * 100) / 100)
@@ -1028,7 +1028,7 @@ export type EstimateTier =
 export type EstimateSide = "seller" | "buyer"
 export interface MoneyRange { low: number; base: number; high: number }
 export type EstimateLineKey =
-  | "commission" | "sellerConcessions" | "transferTax" | "transferSurtax" | "localTransferTax" | "stateTechnologyFee"
+  | "commission" | "sellerConcessions" | "transferTax" | "transferSurtax" | "localTransferTax" | "localTransferSurtax" | "stateTechnologyFee"
   | "closingCosts" | "ownerTitle" | "settlementFee" | "recording" | "noteStamps" | "intangibleTax" | "lenderTitle" | "prepaidInterest"
   | "propertyTaxProration" | "hoa" | "otherItem" | "mortgagePayoff"
 
@@ -1178,6 +1178,7 @@ const minConf = (...cs: RuleConfidence[]): RuleConfidence => cs.reduce((a, b) =>
 const fromRegional = (p: CustomaryPayer): RulePayer => (p === "none" ? "seller" : p)
 const PAYER_SIDES: Record<RulePayer, EstimateSide[]> = { seller: ["seller"], buyer: ["buyer"], split: ["seller", "buyer"], each: ["seller", "buyer"], varies: ["seller", "buyer"] }
 const VARIES_WHY = "who pays varies by contract — the low end has the other side paying it; the base and high count it against this side"
+const VARIES_CUSTOM_WHY = "who pays varies by local custom — the regional convention puts the seller at half to all of it and the buyer at none to half; the contract decides"
 
 /** Each side's share of a whole-line amount under a payer custom (a half is rounded to the cent on the seller, the buyer takes the rest). */
 function shareOut(payer: RulePayer, a: MoneyRange): { seller: MoneyRange; buyer: MoneyRange } {
@@ -1191,12 +1192,27 @@ function shareOut(payer: RulePayer, a: MoneyRange): { seller: MoneyRange; buyer:
   const v = { low: 0, base: a.base, high: a.high }
   return { seller: v, buyer: v }
 }
+/** The share when WHO PAYS comes from the regional convention, not a cited row. A "varies" custom takes the convention's own reviewed
+ *  widths (lib/offers/regional-closing-costs.ts sellerShareFactor / buyerShareFactor — the seller half to all, the buyer none to half),
+ *  so the two sides never double-claim or drop a cost between them; every other custom is shareOut. Wave 159, lane 159C, G159-06: the
+ *  seller and buyer breakdowns priced owner's title with these factors before they moved onto this engine — merged here first. */
+function shareOutByCustom(p: CustomaryPayer, a: MoneyRange): { seller: MoneyRange; buyer: MoneyRange } {
+  if (p !== "varies") return shareOut(fromRegional(p), a)
+  const part = (f: { low: number; high: number }): MoneyRange => ({ low: c2(a.low * f.low), base: c2((a.base * (f.low + f.high)) / 2), high: c2(a.high * f.high) })
+  return { seller: part(sellerShareFactor(p)), buyer: part(buyerShareFactor(p)) }
+}
 const ruleSource = (r: ClosingCostRule): EstimateSource => ({ name: r.label, citation: r.citation, url: r.url, retrievedOn: r.retrievedOn, effectiveDate: r.effectiveDate, jurisdiction: r.jurisdiction })
 const regionalSource = (conv: RegionalConventions): EstimateSource => ({ name: `${conv.stateName} regional default (the reviewed regional convention — not an industry standard)`, citation: REGIONAL_CONVENTION_CITATION, url: null, retrievedOn: null, effectiveDate: null, jurisdiction: `US-${conv.state}` })
 const ruleTier = (r: ClosingCostRule): EstimateTier => (r.level === "municipality" ? "municipality_rule" : r.level === "county" ? "county_rule" : "state_rule")
 const PAYER_WORDS: Record<RulePayer, string> = { seller: "the seller", buyer: "the buyer", split: "half each", each: "each side pays its own", varies: "varies — the contract decides" }
 /** Rows exist for a more specific jurisdiction of this state on this line (so a missing county / city is a gap, not a statewide answer). */
 const hasLocalRows = (line: ClosingCostRuleLine, state: string | null) => !!state && CLOSING_COST_RULES.some((r) => r.line === line && r.jurisdiction.startsWith(`US-${state}-`))
+/** The badge of a row the table marks NOT VERIFIED at this amount (a needs-review row, or the part of a schedule this amount reaches):
+ *  the line is UNAVAILABLE and says why — it is never priced around. null = the row is verified at this amount. */
+const reviewBadgeOf = (r: ClosingCostRule, amount: number): string | null => {
+  const why = closingCostReviewReason(r.formula, amount)
+  return why ? `Unavailable — needs agent review: ${why}` : null
+}
 
 /** PURE. THE ONE estimated closing cost (wave 159, lane 159C). See the header above for the ladder and the rules it keeps. */
 export function estimateClosingCosts(input: ClosingCostEstimateInput): ClosingCostEstimate {
@@ -1295,11 +1311,11 @@ export function estimateClosingCosts(input: ClosingCostEstimateInput): ClosingCo
         const countyGap = r.rule.level === "state" && !county && hasLocalRows("transfer_tax", code)
         const sh = shareOut(payer, r.range)
         const none = r.rule.formula.kind === "no_tax"
-        push({ key: "transferTax", label: none ? `Transfer tax — none (${r.rule.label.replace(/^Texas — /, "")})` : r.rule.label, category: none ? "known_fixed" : r.changed ? "date_dependent" : "rate_dependent", tier: ruleTier(r.rule),
+        push({ key: "transferTax", label: none ? `Transfer tax — none (${r.rule.label.replace(/^[A-Z][A-Za-z .]+ — /, "")})` : r.rule.label, category: none ? "known_fixed" : r.changed ? "date_dependent" : "rate_dependent", tier: ruleTier(r.rule),
           confidence: countyGap ? "low" : minConf(r.rule.confidence, r.rule.payerConfidence ?? "low"), payer, payerNote: r.rule.payerBasis ?? `the ${conv?.stateName ?? "state"} regional convention (labelled)`,
           seller: sh.seller, buyer: sh.buyer, source: ruleSource(r.rule), badge: countyGap ? "County needed — a county rate may apply" : null,
           rangeWhy: r.changed ? `the rate schedule changes inside the closing window (${r.rule.label}, effective ${r.rule.effectiveDate ?? "date not stated"})` : payer === "varies" ? VARIES_WHY : null, note: r.rule.caveats })
-      } else if (r && !r.range) unavailable("transferTax", r.rule.label, r.rule.payer ?? "seller", "Transfer tax not computable from the rule — the title company's figure is needed", r.rule.caveats, ruleSource(r.rule))
+      } else if (r && !r.range) unavailable("transferTax", r.rule.label, r.rule.payer ?? (conv ? fromRegional(conv.transferTaxPayer) : "seller"), reviewBadgeOf(r.rule, price) ?? "Transfer tax not computable from the rule — the title company's figure is needed", r.rule.caveats, ruleSource(r.rule))
       else if (conv) {
         const payer = fromRegional(conv.transferTaxPayer)
         const amt = flat((price * conv.transferTaxPct) / 100)
@@ -1309,27 +1325,55 @@ export function estimateClosingCosts(input: ClosingCostEstimateInput): ClosingCo
           rangeWhy: payer === "varies" ? VARIES_WHY : null, note: conv.transferTaxNote })
       } else unavailable("transferTax", "Transfer / deed tax", "varies", "Property state needed", "Without the state no rule applies.")
     }
-    // A county surtax (Miami-Dade) — exempt property types are not charged; an unknown type is a range and a badge.
+    // A second state / county levy (Miami-Dade's surtax, a county tax, a mansion tax, a recordation tax) — exempt property types are not
+    // charged, an unknown type is a range and a badge (only where the row names exempt types); nothing owed at this price → no line.
     const s = ruled("transfer_surtax", (rule) => applyClosingCostFormula(rule.formula, price))
-    if (s && s.range && !q) {
-      const pt = String(input.propertyType ?? "").trim().toLowerCase().replace(/[\s-]+/g, "_")
-      const exempt = !!pt && (s.rule.propertyTypesExempt ?? []).includes(pt)
-      const known = !!pt
-      const amt: MoneyRange = exempt ? ZERO : known ? s.range : { low: 0, base: s.range.base, high: s.range.high }
-      const payer = s.rule.payer ?? "seller"
-      const sh = shareOut(payer, amt)
-      push({ key: "transferSurtax", label: exempt ? `${s.rule.label} — not due (a single-family dwelling)` : s.rule.label, category: "rate_dependent", tier: ruleTier(s.rule),
-        confidence: known ? minConf(s.rule.confidence, s.rule.payerConfidence ?? "low") : "low", payer, payerNote: s.rule.payerBasis ?? PAYER_WORDS[payer], seller: sh.seller, buyer: sh.buyer, source: ruleSource(s.rule),
-        badge: known ? null : "Property type needed — the surtax depends on it", rangeWhy: known ? null : "the property type is not known: the low end is a single-family dwelling (not due), the base and high are any other property", note: s.rule.caveats })
+    if (s && !q) {
+      const payer = s.rule.payer ?? (conv ? fromRegional(conv.transferTaxPayer) : "varies")
+      const sReview = reviewBadgeOf(s.rule, price)
+      if (sReview || !s.range) unavailable("transferSurtax", s.rule.label, payer, sReview ?? "Not computable from the rule — the title company's figure is needed", s.rule.caveats, ruleSource(s.rule))
+      else {
+        const pt = String(input.propertyType ?? "").trim().toLowerCase().replace(/[\s-]+/g, "_")
+        const exemptTypes = s.rule.propertyTypesExempt ?? []
+        const exWords = s.rule.exemptWords ?? "a single-family dwelling"
+        const exempt = !!pt && exemptTypes.includes(pt)
+        const known = exemptTypes.length === 0 || !!pt
+        if (exempt || s.range.high > 0) {
+          const amt: MoneyRange = exempt ? ZERO : known ? s.range : { low: 0, base: s.range.base, high: s.range.high }
+          const sh = shareOut(payer, amt)
+          push({ key: "transferSurtax", label: exempt ? `${s.rule.label} — not due (${exWords})` : s.rule.label, category: "rate_dependent", tier: ruleTier(s.rule),
+            confidence: known ? minConf(s.rule.confidence, s.rule.payerConfidence ?? "low") : "low", payer, payerNote: s.rule.payerBasis ?? PAYER_WORDS[payer], seller: sh.seller, buyer: sh.buyer, source: ruleSource(s.rule),
+            badge: known ? null : "Property type needed — the surtax depends on it", rangeWhy: known ? (payer === "varies" ? VARIES_WHY : null) : `the property type is not known: the low end is ${exWords} (not due), the base and high are any other property`, note: s.rule.caveats })
+        }
+      }
     }
-    // A local (city / municipal) transfer tax: the city's row, or a gap the badge names when this state has city rows.
+    // A local (city / municipal / county) transfer tax: the place's row, the state's "rest of the state" row, or a gap the badge names
+    // when this state has only place rows. A NOT VERIFIED row is unavailable with its reason; a row of no tax prints no line.
     const lt = ruled("local_transfer_tax", (rule) => applyClosingCostFormula(rule.formula, price))
-    if (lt && lt.range && !q) {
+    if (lt && !q) {
       const payer = lt.rule.payer ?? (conv ? fromRegional(conv.transferTaxPayer) : "varies")
-      const sh = shareOut(payer, lt.range)
-      push({ key: "localTransferTax", label: lt.rule.label, category: "rate_dependent", tier: ruleTier(lt.rule), confidence: minConf(lt.rule.confidence, lt.rule.payerConfidence ?? "low"), payer,
-        payerNote: lt.rule.payerBasis ?? PAYER_WORDS[payer], seller: sh.seller, buyer: sh.buyer, source: ruleSource(lt.rule), badge: null, rangeWhy: payer === "varies" ? VARIES_WHY : null, note: lt.rule.caveats })
-    } else if (!q && hasLocalRows("local_transfer_tax", code)) {
+      const ltReview = reviewBadgeOf(lt.rule, price)
+      if (ltReview || !lt.range) unavailable("localTransferTax", lt.rule.label, payer, ltReview ?? "Local transfer tax not computable from the rule — the title company's figure is needed", lt.rule.caveats, ruleSource(lt.rule))
+      else if (lt.rule.formula.kind !== "no_tax") {
+        const sh = shareOut(payer, lt.range)
+        push({ key: "localTransferTax", label: lt.rule.label, category: "rate_dependent", tier: ruleTier(lt.rule), confidence: minConf(lt.rule.confidence, lt.rule.payerConfidence ?? "low"), payer,
+          payerNote: lt.rule.payerBasis ?? PAYER_WORDS[payer], seller: sh.seller, buyer: sh.buyer, source: ruleSource(lt.rule), badge: null, rangeWhy: payer === "varies" ? VARIES_WHY : null, note: lt.rule.caveats })
+      }
+    }
+    // A second local levy (Chicago's CTA portion, a Maryland county's recordation tax): only where a row exists — the gap, if any, is
+    // already named by the local transfer-tax line.
+    const ls = ruled("local_transfer_surtax", (rule) => applyClosingCostFormula(rule.formula, price))
+    if (ls && !q) {
+      const payer = ls.rule.payer ?? (conv ? fromRegional(conv.transferTaxPayer) : "varies")
+      const lsReview = reviewBadgeOf(ls.rule, price)
+      if (lsReview || !ls.range) unavailable("localTransferSurtax", ls.rule.label, payer, lsReview ?? "Not computable from the rule — the title company's figure is needed", ls.rule.caveats, ruleSource(ls.rule))
+      else if (ls.rule.formula.kind !== "no_tax" && ls.range.high > 0) {
+        const sh = shareOut(payer, ls.range)
+        push({ key: "localTransferSurtax", label: ls.rule.label, category: "rate_dependent", tier: ruleTier(ls.rule), confidence: minConf(ls.rule.confidence, ls.rule.payerConfidence ?? "low"), payer,
+          payerNote: ls.rule.payerBasis ?? PAYER_WORDS[payer], seller: sh.seller, buyer: sh.buyer, source: ruleSource(ls.rule), badge: null, rangeWhy: payer === "varies" ? VARIES_WHY : null, note: ls.rule.caveats })
+      }
+    }
+    if (!lt && !q && hasLocalRows("local_transfer_tax", code)) {
       unavailable("localTransferTax", "Local transfer tax", conv ? fromRegional(conv.transferTaxPayer) : "varies", municipality || county ? "No rule on file for this city — the title company's figure is needed" : "City / municipality needed for the local transfer tax", "Local transfer and excise taxes are set city by city.")
     }
     const tf = ruled("state_technology_fee", (rule) => applyClosingCostFormula(rule.formula, price))
@@ -1352,27 +1396,32 @@ export function estimateClosingCosts(input: ClosingCostEstimateInput): ClosingCo
       const prem = closingCostRuleFor("owner_title_premium", ladder, ruleDate)
       const payerRule = closingCostRuleFor("owner_title_payer", ladder, ruleDate)
       const countyGap = !payerRule && !county && hasLocalRows("owner_title_payer", code)
+      const regime = closingCostRuleFor("title_regime", ladder, ruleDate)
+      const regimeNote = regime && regime.formula.kind === "title_regime" ? ` Title rates here: ${TITLE_REGIME_WORDS[regime.formula.regime]} (${regime.citation}; read ${regime.retrievedOn}).` : ""
       if (prem) {
         const amt = applyClosingCostFormula(prem.formula, price)
         const payer: RulePayer = payerRule?.payer ?? prem.payer ?? (conv ? fromRegional(conv.ownerTitlePayer) : "varies")
+        const byCustom = !payerRule?.payer && !prem.payer && !!conv
         const payerConf: RuleConfidence = payerRule?.payerConfidence ?? prem.payerConfidence ?? "low"
         if (amt == null) unavailable("ownerTitle", prem.label, payer, "Title premium not computable here for this amount — the title company's figure is needed", prem.caveats, ruleSource(prem), sideList(payer))
         else {
-          const sh = shareOut(payer, flat(amt))
+          const sh = byCustom && conv ? shareOutByCustom(conv.ownerTitlePayer, flat(amt)) : shareOut(payer, flat(amt))
           // Who pays the owner's policy is COUNTY CUSTOM, so both sheets print the line (the other side's reads "Paid by … by custom"),
           // and a low-confidence custom (sources conflict) carries a badge saying the agent confirms it.
           push(dropSeller({ key: "ownerTitle", label: "Owner's title insurance", category: "rate_dependent", tier: ruleTier(prem), confidence: minConf(prem.confidence, payerConf), payer,
             payerNote: payerRule?.payerBasis ?? prem.payerBasis ?? PAYER_WORDS[payer], seller: sh.seller, buyer: sh.buyer, source: ruleSource(prem),
-            badge: countyGap ? "County needed — who pays the owner's policy is county custom" : payerConf === "low" ? "Who pays needs confirming — sources conflict on this county's custom; the contract decides" : null, rangeWhy: payer === "varies" ? VARIES_WHY : null,
-            note: `${prem.label}. ${prem.caveats}${payerRule ? ` Payer: ${payerRule.caveats}` : ""}`, sides: sideList("each") }))
+            badge: countyGap ? "County needed — who pays the owner's policy is county custom" : payerConf === "low" ? "Who pays needs confirming — sources conflict on this county's custom; the contract decides" : null, rangeWhy: payer === "varies" ? (byCustom ? VARIES_CUSTOM_WHY : VARIES_WHY) : null,
+            note: `${prem.label}. ${prem.caveats}${payerRule ? ` Payer: ${payerRule.caveats}` : ""}${regimeNote}`, sides: sideList("each") }))
         }
       } else if (conv) {
-        const payer = fromRegional(conv.ownerTitlePayer)
+        // The payer: a county / state custom row when one exists (it outranks the regional convention), else the convention, labelled.
+        const payer: RulePayer = payerRule?.payer ?? fromRegional(conv.ownerTitlePayer)
+        const byCustom = !payerRule?.payer
         const band: MoneyRange = { low: c2((price * conv.ownerTitleLowPct) / 100), base: c2((price * (conv.ownerTitleLowPct + conv.ownerTitleHighPct)) / 200), high: c2((price * conv.ownerTitleHighPct) / 100) }
-        const sh = shareOut(payer, band)
+        const sh = byCustom ? shareOutByCustom(conv.ownerTitlePayer, band) : shareOut(payer, band)
         push(dropSeller({ key: "ownerTitle", label: `Owner's title insurance (${conv.stateName} regional default)`, category: "rate_dependent", tier: "regional_default", confidence: "low", payer,
-          payerNote: `the ${conv.stateName} regional convention (labelled)`, seller: sh.seller, buyer: sh.buyer, source: regionalSource(conv), badge: "No promulgated rate on file — the title company's quote is needed",
-          rangeWhy: `a regional band of ${conv.ownerTitleLowPct}% to ${conv.ownerTitleHighPct}% of the price${payer === "varies" ? `; ${VARIES_WHY}` : ""}`, note: conv.titleNote, sides: sideList("each") }))
+          payerNote: payerRule?.payerBasis ?? `the ${conv.stateName} regional convention (labelled)`, seller: sh.seller, buyer: sh.buyer, source: regionalSource(conv), badge: "No promulgated rate on file — the title company's quote is needed",
+          rangeWhy: `a regional band of ${conv.ownerTitleLowPct}% to ${conv.ownerTitleHighPct}% of the price${payer === "varies" ? `; ${byCustom ? VARIES_CUSTOM_WHY : VARIES_WHY}` : ""}`, note: `${conv.titleNote}${regimeNote}`, sides: sideList("each") }))
       } else unavailable("ownerTitle", "Owner's title insurance", "varies", "Property state needed", "Without the state no rule applies.", null, sideList("varies"))
     }
   }
@@ -1396,7 +1445,9 @@ export function estimateClosingCosts(input: ClosingCostEstimateInput): ClosingCo
   {
     const q = quote("recording")
     if (q && !combined) onFile("recording", "Recording fees", q, "seller", ["seller"])
-    const rule = closingCostRuleFor("recording_fee", ladder, ruleDate)
+    // Only a per-page row prices a recording fee; any other row on this line is treated as no row (the regional band, labelled).
+    const recRule = closingCostRuleFor("recording_fee", ladder, ruleDate)
+    const rule = recRule && recRule.formula.kind === "per_page" ? recRule : null
     const pg = RECORDING_PAGE_ASSUMPTION
     const pages = (doc: "deed" | "mortgage" | "release"): MoneyRange => {
       const given = Number(input.recordingPages?.[doc])
@@ -1445,8 +1496,12 @@ export function estimateClosingCosts(input: ClosingCostEstimateInput): ClosingCo
     for (const [line, key, label] of [["note_stamp_tax", "noteStamps", "Note / mortgage documentary stamps"], ["intangible_tax", "intangibleTax", "Intangible tax on the mortgage"]] as Array<[ClosingCostRuleLine, EstimateLineKey, string]>) {
       const rule = closingCostRuleFor(line, ladder, ruleDate)
       if (!rule || fin?.kind === "cash") continue
-      if (fin == null) { unavailable(key, rule.label, "buyer", "Loan amount needed (or cash)", rule.caveats, ruleSource(rule)); continue }
-      const total = loans.reduce((a, l) => a + (applyClosingCostFormula(rule.formula, l.amount) ?? 0), 0)
+      if (fin == null) { unavailable(key, rule.label, "buyer", reviewBadgeOf(rule, 0) ?? "Loan amount needed (or cash)", rule.caveats, ruleSource(rule)); continue }
+      // A NOT VERIFIED row, or a loan the rule cannot price, is unavailable — never counted as nothing.
+      const loanReview = loans.map((l) => reviewBadgeOf(rule, l.amount)).find((b) => !!b) ?? null
+      const perLoan = loans.map((l) => applyClosingCostFormula(rule.formula, l.amount))
+      if (loanReview || perLoan.some((v) => v == null)) { unavailable(key, rule.label, rule.payer ?? "buyer", loanReview ?? "Not computable from the rule for this loan — the lender's or title company's figure is needed", rule.caveats, ruleSource(rule), ["buyer"]); continue }
+      const total = (perLoan as number[]).reduce((a, v) => a + v, 0)
       push({ key, label: rule.label || label, category: "rate_dependent", tier: ruleTier(rule), confidence: minConf(rule.confidence, rule.payerConfidence ?? "low"), payer: rule.payer ?? "buyer",
         payerNote: rule.payerBasis ?? PAYER_WORDS.buyer, seller: ZERO, buyer: flat(total), source: ruleSource(rule), badge: null, rangeWhy: null, note: `${loans.length} loan${loans.length === 1 ? "" : "s"}. ${rule.caveats}`, sides: ["buyer"] })
     }
@@ -1534,8 +1589,8 @@ export function estimateClosingCosts(input: ClosingCostEstimateInput): ClosingCo
   const payoffsKnown = Array.isArray(input.payoffs)
   const bal = input.recordedBalance && okAmt(input.recordedBalance.amount) && String(input.recordedBalance.source ?? "").trim() ? input.recordedBalance : null
   if (!payoffsKnown) unavailable("mortgagePayoff", "Mortgage payoff", "seller",
-    bal ? `Payoff statement needed — the recorded mortgage balance of ${estimateUsd(bal.amount)} (${bal.source}) is a balance, not a payoff, and is not used as one` : "Payoff statement needed — a payoff is never estimated from the loan amount, equity or a lien",
-    bal ? "A recorded balance leaves out the interest to the payoff date, fees and escrow, so it is shown for reference only. Request the payoff statement from each lender." : "Request the payoff statement from each lender.", null, ["seller"])
+    bal ? `Payoff statement needed — the mortgage amount on record, ${estimateUsd(bal.amount)} (${bal.source}), is not today's loan balance and never the payoff, and is not used as one` : "Payoff statement needed — a payoff is never estimated from the loan amount, equity or a lien",
+    bal ? "A mortgage amount on record can be the original principal; today's balance differs, and the payoff adds interest to the payoff date, fees and escrow — so it is shown for reference only. Only the servicer's payoff statement is the payoff: request it from each servicer." : "Request the payoff statement from each lender.", null, ["seller"])
   else if ((input.payoffs as ReadonlyArray<{ amount: number; source: string }>).length === 0) push({ key: "mortgagePayoff", label: "Mortgage payoff — none (owned free and clear)", category: "known_fixed", tier: "entered", confidence: "high", payer: "seller",
     payerNote: "the seller", seller: ZERO, buyer: ZERO, sides: ["seller"], source: null, badge: null, rangeWhy: null, note: "No lien to pay off, as stated." })
   else (input.payoffs as ReadonlyArray<{ amount: number; source: string }>).forEach((p, i, all) => {
@@ -1543,6 +1598,20 @@ export function estimateClosingCosts(input: ClosingCostEstimateInput): ClosingCo
     push({ key: "mortgagePayoff", label: all.length > 1 ? `Mortgage payoff (lien ${i + 1} of ${all.length})` : "Mortgage payoff", category: "known_fixed", tier: "document_on_file", confidence: "high", payer: "seller", payerNote: "the seller",
       seller: flat(p.amount), buyer: ZERO, sides: ["seller"], source: { name: p.source, citation: null, url: null, retrievedOn: null, effectiveDate: null, jurisdiction: null }, badge: null, rangeWhy: null, note: "From the payoff statement." })
   })
+
+  // ── STALE RULE TABLE → REFRESH, NOT CERTAINTY (owner 2026-12-07, G159-06) ──────────────────────────────────────────────────
+  // A line priced from a cited row read more than RULE_TABLE_REFRESH_DAYS before the estimate date keeps its figure for
+  // reference but drops to LOW confidence with "Refresh needed", so the side is NEEDS_AGENT_REVIEW — never a confident number.
+  if (asOfDay != null) {
+    for (const l of lines) {
+      if (l.tier !== "state_rule" && l.tier !== "county_rule" && l.tier !== "municipality_rule") continue
+      const readDay = dayOf(l.source?.retrievedOn)
+      if (readDay == null || asOfDay - readDay <= RULE_TABLE_REFRESH_DAYS) continue
+      const stale = `Refresh needed — this rule was read on ${l.source?.retrievedOn}, more than ${RULE_TABLE_REFRESH_DAYS} days before ${input.asOf}; confirm the current rate before relying on it`
+      l.confidence = "low"
+      l.badge = l.badge ? `${stale}. ${l.badge}` : stale
+    }
+  }
 
   // ── TOTALS, PROCEEDS, REVIEW ──────────────────────────────────────────────────────────────────────────────────────────────
   const short = (l: EstimatedCostLine) => ESTIMATE_SHORT_NAME[l.key] ?? l.label
@@ -1594,7 +1663,9 @@ export function estimateClosingCosts(input: ClosingCostEstimateInput): ClosingCo
 }
 
 const ESTIMATE_SHORT_NAME: Partial<Record<EstimateLineKey, string>> = {
-  commission: "commission", transferTax: "transfer tax", transferSurtax: "the county surtax", localTransferTax: "local transfer tax", ownerTitle: "owner's title insurance",
+  // transferSurtax / localTransferSurtax have no short name: the second levy differs by place (a county surtax, a mansion tax, a recordation
+  // tax, Chicago's CTA portion), so the line's own label is printed.
+  commission: "commission", transferTax: "transfer tax", localTransferTax: "local transfer tax", ownerTitle: "owner's title insurance",
   settlementFee: "settlement fee", recording: "recording fees", noteStamps: "note / mortgage stamps", intangibleTax: "intangible tax", lenderTitle: "lender's title policy",
   prepaidInterest: "prepaid interest", propertyTaxProration: "property-tax proration", hoa: "HOA charges", mortgagePayoff: "mortgage payoff",
 }
@@ -1603,8 +1674,11 @@ const TIER_TEXT: Record<EstimateTier, string> = {
   municipality_rule: "city rule", county_rule: "county rule", state_rule: "state rule", regional_default: "regional default (not an industry standard)", unavailable: "unavailable",
 }
 
-/** PURE. The seller-net figures a caller already validated (buildSellerNetOptions' `known`) become the estimate's figures on file. */
-export function estimateInputFromSellerNet(
+/**
+ * PURE. The seller-net figures a caller already validated (buildSellerNetOptions' `known`) become the estimate's figures on file.
+ * Module-private: its one caller is buildSellerNetOptions above (every surface reaches it through that, never directly).
+ */
+function estimateInputFromSellerNet(
   facts: SellerNetEstimateFacts,
   at: { price: number; state: string | null; county: string | null; commission: SellerCommissionTerm; known: Partial<Record<SellerNetLineKey, SettlementKnownInput>> },
 ): ClosingCostEstimateInput {
@@ -1665,7 +1739,7 @@ export function estimatePanelRows(est: ClosingCostEstimate, side: EstimateSide):
       paidBy: PAYER_TEXT[l.payer],
       basis: `${TIER_TEXT[l.tier].charAt(0).toUpperCase()}${TIER_TEXT[l.tier].slice(1)}`,
       confidence: `${CONF_TEXT[l.confidence]} confidence`,
-      source: l.source ? [l.source.name, l.source.citation, l.source.retrievedOn ? `read ${l.source.retrievedOn}` : null, l.source.effectiveDate ? `effective ${l.source.effectiveDate}` : null].filter(Boolean).join(" — ") : "—",
+      source: estimateSourceText(l.source) || "—",
       badge: l.badge,
     }
   })
@@ -1682,5 +1756,159 @@ export function estimatePanelRows(est: ClosingCostEstimate, side: EstimateSide):
     proceeds: side === "seller" ? estimateRangeText(s.proceeds) : null,
     rangeExplanation: `${est.rangeExplanation} ${est.methodNote}`,
     disclaimer: est.disclaimers[side].display,
+  }
+}
+
+/**
+ * PURE. A line's provenance in words — the rule's name, its citation, the date it was read and its effective date — the ONE spelling
+ * every surface prints beside an engine figure (estimatePanelRows here; the seller and buyer breakdowns in
+ * lib/offers/seller-closing-costs.ts and lib/offers/buyer-closing-costs.ts, which print this engine's lines since wave 159, G159-06).
+ * "" when the line has no source.
+ */
+export function estimateSourceText(src: EstimateSource | null): string {
+  return src ? [src.name, src.citation, src.retrievedOn ? `read ${src.retrievedOn}` : null, src.effectiveDate ? `effective ${src.effectiveDate}` : null].filter(Boolean).join(" — ") : ""
+}
+
+/** PURE. Today's calendar date (UTC, YYYY-MM-DD) — the estimate date a breakdown uses when its caller names none. */
+export function estimateDateToday(): string {
+  return new Date().toISOString().slice(0, 10)
+}
+
+// ── A PAYOFF IS TYPED FROM THE LENDER'S PAYOFF STATEMENT — OR IT IS NOT PROVIDED (wave 159, lane 159C, acceptance 61) ─────────
+// The one reader of a payoff a person typed. Blank, a word, or a negative is NOT PROVIDED (null) — never 0, never "fully paid off":
+// the sheet then says "Payoff statement needed" and every total is BEFORE the payoff. Only a typed 0 means "no mortgage".
+// "$212,345.67" reads as 212345.67 (a comma is never a decimal point here).
+/** PURE. A typed payoff → its amount, or null (not provided). */
+export function payoffFigureFromInput(raw: unknown): number | null {
+  if (typeof raw === "number") return Number.isFinite(raw) && raw >= 0 ? Math.round(raw * 100) / 100 : null
+  const t = String(raw ?? "").replace(/[$,\s]/g, "")
+  if (!/^\d+(\.\d{1,2})?$/.test(t)) return null
+  return Math.round(Number(t) * 100) / 100
+}
+/**
+ * PURE. The words beside a mortgage figure ON RECORD (a recorded mortgage's amount, a saved sheet's balance, an estimate) — shown
+ * for reference, never used as the payoff. Owner (2026-12-07, G159-06): a recorded mortgage principal is NOT today's loan balance
+ * and NEVER the payoff; only the servicer's payoff statement is a verified payoff.
+ */
+export function recordedBalanceLabel(amount: number): string {
+  return `Mortgage amount on record ${estimateUsd(amount)} — not today's loan balance and never the payoff; only the servicer's payoff statement is the payoff.`
+}
+
+// ── PROPERTY-TAX PRORATION — the ONE proration math (lane 144D's, wave 144), every convention an INPUT ─────────────────────
+// TOMBSTONE / MOVE (wave 159, lane 159C, G159-06 "the same engine"): this block stood in lib/offers/seller-closing-costs.ts. It moved
+// here, unchanged, so the seller closing-cost estimator can call THIS engine (estimateClosingCosts) without an import cycle;
+// seller-closing-costs.ts re-exports prorateTax and its types, so its importers (lib/transactions/tax-proration.ts) are unchanged.
+// What varies by jurisdiction — arrears or advance, the tax period's start, the day count, who owns the closing day — is a
+// required input supplied by the settlement agent's instruction or an approved jurisdiction rule; nothing is defaulted.
+export type TaxPaymentTiming = "arrears" | "advance"
+export type ProrationDayBasis = "actual_365" | "actual_actual" | "banker_360"
+export type ClosingDayOwner = "buyer" | "seller"
+
+export interface TaxProrationInput {
+  /** The tax bill for the WHOLE tax period, in dollars (the tax record / the title's figure). */
+  annualTax: number
+  /** The tax period's first day (YYYY-MM-DD). */
+  periodStart: string
+  timing: TaxPaymentTiming
+  /** YYYY-MM-DD — the closing date, inside the tax period. */
+  closeDate: string
+  closingDayOwner: ClosingDayOwner
+  dayBasis: ProrationDayBasis
+  /** Where the convention came from — the settlement agent's instruction, or the approved jurisdiction rule's citation. */
+  source: string
+}
+
+export type TaxProrationResult =
+  | {
+      ok: true
+      /** arrears → the seller credits the buyer; advance → the buyer reimburses the seller. */
+      direction: "seller_credits_buyer" | "buyer_reimburses_seller"
+      amount: number
+      sellerDays: number
+      totalDays: number
+      note: string
+    }
+  | { ok: false; pending: true; missing: string[] }
+
+const YMD_RE = /^(\d{4})-(\d{2})-(\d{2})$/
+
+function ymdParts(s: unknown): { y: number; m: number; d: number } | null {
+  if (typeof s !== "string") return null
+  const m = YMD_RE.exec(s.slice(0, 10))
+  if (!m) return null
+  const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3])
+  const dim = [31, (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0 ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][mo - 1]
+  return mo >= 1 && mo <= 12 && d >= 1 && d <= (dim ?? 0) ? { y, m: mo, d } : null
+}
+
+/** Whole days from a to b (b − a), on UTC calendar dates — no local-time drift. */
+const dayIndex = (p: { y: number; m: number; d: number }) => Math.round(Date.UTC(p.y, p.m - 1, p.d) / 86_400_000)
+
+/** 30/360 (US) day count from a to b. */
+function days360(a: { y: number; m: number; d: number }, b: { y: number; m: number; d: number }): number {
+  const d1 = Math.min(a.d, 30)
+  const d2 = b.d === 31 && d1 === 30 ? 30 : b.d
+  return (b.y - a.y) * 360 + (b.m - a.m) * 30 + (d2 - d1)
+}
+
+/**
+ * PURE — the property-tax proration for a deal, from the deal's own convention. Rounded to the cent once, at the end.
+ * The seller owns the days from the period start up to the closing (through the closing day when the seller owns it).
+ * Reached through estimateClosingCosts (at every day of a closing window) and estimateSellerClosingCosts({ taxProration }).
+ */
+export function prorateTax(input: Partial<TaxProrationInput> | null | undefined): TaxProrationResult {
+  const i = input ?? {}
+  const missing: string[] = []
+  const annualTax = Number(i.annualTax)
+  if (!(Number.isFinite(annualTax) && annualTax > 0)) missing.push("the tax bill for the period")
+  const start = ymdParts(i.periodStart)
+  if (!start) missing.push("the tax period's start date")
+  if (i.timing !== "arrears" && i.timing !== "advance") missing.push("whether the jurisdiction collects in arrears or in advance")
+  const close = ymdParts(i.closeDate)
+  if (!close) missing.push("the closing date")
+  if (i.closingDayOwner !== "buyer" && i.closingDayOwner !== "seller") missing.push("who owns the closing day")
+  if (i.dayBasis !== "actual_365" && i.dayBasis !== "actual_actual" && i.dayBasis !== "banker_360") missing.push("the day-count basis")
+  if (!String(i.source ?? "").trim()) missing.push("the source of the convention (the settlement agent's instruction or the approved jurisdiction rule)")
+  if (missing.length > 0 || !start || !close) return { ok: false, pending: true, missing }
+
+  const end = { y: start.y + 1, m: start.m, d: start.d }
+  const startIdx = dayIndex(start)
+  const endIdx = dayIndex(end) // exclusive: the next period's first day
+  const closeIdx = dayIndex(close)
+  if (closeIdx < startIdx || closeIdx >= endIdx) return { ok: false, pending: true, missing: ["a closing date inside the stated tax period"] }
+
+  // The seller's last owned day: the day before closing when the buyer owns the closing day, else the closing day itself.
+  const sellerLastIdx = i.closingDayOwner === "buyer" ? closeIdx - 1 : closeIdx
+  let sellerDays: number
+  let totalDays: number
+  if (i.dayBasis === "banker_360") {
+    totalDays = 360
+    const lastDate = new Date((sellerLastIdx + 1) * 86_400_000) // the day AFTER the seller's last day = the count's end
+    const after = { y: lastDate.getUTCFullYear(), m: lastDate.getUTCMonth() + 1, d: lastDate.getUTCDate() }
+    sellerDays = Math.max(0, Math.min(360, days360(start, after)))
+  } else {
+    totalDays = i.dayBasis === "actual_365" ? 365 : endIdx - startIdx
+    sellerDays = Math.max(0, Math.min(totalDays, sellerLastIdx - startIdx + 1))
+  }
+  const cents = (n: number) => Math.round(n * 100) / 100
+  if (i.timing === "arrears") {
+    const amount = cents((annualTax * sellerDays) / totalDays)
+    return {
+      ok: true,
+      direction: "seller_credits_buyer",
+      amount,
+      sellerDays,
+      totalDays,
+      note: `taxes are paid in arrears here, so the seller credits the buyer for the seller's ${sellerDays} of ${totalDays} days of the $${annualTax.toLocaleString("en-US")} bill (${i.dayBasis}; the ${i.closingDayOwner} owns the closing day) — ${String(i.source).trim()}`,
+    }
+  }
+  const amount = cents((annualTax * (totalDays - sellerDays)) / totalDays)
+  return {
+    ok: true,
+    direction: "buyer_reimburses_seller",
+    amount,
+    sellerDays,
+    totalDays,
+    note: `taxes are paid in advance here, so the buyer reimburses the seller for the buyer's ${totalDays - sellerDays} of ${totalDays} days of the $${annualTax.toLocaleString("en-US")} bill the seller prepaid (${i.dayBasis}; the ${i.closingDayOwner} owns the closing day) — ${String(i.source).trim()}`,
   }
 }

@@ -23,6 +23,7 @@ import { usd } from "@/lib/format/money"
 function sourceBadge(l: BuyerCostLine): string | null {
   if (l.pending) return null // the pending state is its own label
   if (l.source === "lender_fact") return l.sourceLabel ?? "per your lender's terms on file"
+  if (l.source === "cited_rule") return l.sourceLabel ?? "the cited state / county rule"
   if (l.source === "regional_estimate") return l.sourceLabel ?? "regional estimate"
   if (l.source === "ai_refined") return l.sourceLabel ?? "AI-refined within the regional band"
   return null // industry_band: the note already says what it is

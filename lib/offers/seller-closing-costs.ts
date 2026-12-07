@@ -35,13 +35,22 @@
 import {
   getRegionalConventions,
   regionalLabel,
-  sellerShareFactor,
   type RegionalConventions,
 } from "./regional-closing-costs"
+// WAVE 159 (lane 159C, G159-06 "the same engine"): the transfer / deed taxes, the owner's title policy, the settlement fee and the
+// recording fees below are THE ONE ENGINE's seller share (lib/offers/net-sheet-calc.ts estimateClosingCosts) — the cited state /
+// county / city rule where one exists, the reviewed regional convention (labelled) only where none does.
+import { estimateClosingCosts, estimateDateToday, estimateDisclaimer, estimateSourceText, prorateTax, type EstimateLineKey, type TaxProrationInput } from "./net-sheet-calc"
+// The proration math moved to lib/offers/net-sheet-calc.ts (the engine runs it at every day of a closing window); its importers
+// keep reading it from here.
+export { prorateTax }
+export type { TaxPaymentTiming, ProrationDayBasis, ClosingDayOwner, TaxProrationInput, TaxProrationResult } from "./net-sheet-calc"
 
 // ─── Line model (same shape as BuyerCostLine — the two sides speak one idiom) ─
 
-export type SellerCostLineSource = "deal_fact" | "regional_estimate" | "industry_band"
+/** provenance: deal_fact (the deal's own records), cited_rule (a statute / county / city row the engine priced, with its citation and
+ *  read date), regional_estimate (the reviewed state convention, where no row exists), industry_band (generic — not used now). */
+export type SellerCostLineSource = "deal_fact" | "cited_rule" | "regional_estimate" | "industry_band"
 
 export interface SellerCostLine {
   label: string
@@ -83,6 +92,15 @@ export interface SellerCostInput {
    *  states it (or a compliance-approved jurisdiction rule). When every term is present the proration line becomes a
    *  NUMBER (prorateTax); otherwise it stays a pending note naming what is missing — never one state's rule for all. */
   taxProration?: Partial<TaxProrationInput> | null
+  /** WAVE 159 (G159-06): the county and city, as the property record names them — a county or city rule (Miami-Dade's surtax, New
+   *  York City's RPTT, Philadelphia's realty transfer tax) applies only when they are known; absent → the state rule with a
+   *  "County needed" badge where the state has county rows. Never guessed. */
+  county?: string | null
+  municipality?: string | null
+  /** "single_family" | "condo" | … — decides a surtax that exempts a property type. */
+  propertyType?: string | null
+  /** YYYY-MM-DD the estimate is made on (the rule in force and the table's freshness read it); absent → today. */
+  asOf?: string | null
 }
 
 // ─── PROPERTY-TAX PRORATION — the deterministic math, every convention an INPUT (wave 144, lane 144D) ───────────────
@@ -97,120 +115,11 @@ export interface SellerCostInput {
 // the settlement agent's proration instruction for the deal or by a compliance-approved jurisdiction rule (lane 144A's
 // adaptive vocabulary) — a missing term leaves the line PENDING with the missing terms named. The settlement statement
 // remains the authority; lib/offers/closing-cost-accuracy.ts grades the estimate against it.
-
-export type TaxPaymentTiming = "arrears" | "advance"
-export type ProrationDayBasis = "actual_365" | "actual_actual" | "banker_360"
-export type ClosingDayOwner = "buyer" | "seller"
-
-export interface TaxProrationInput {
-  /** The tax bill for the WHOLE tax period, in dollars (the tax record / the title's figure). */
-  annualTax: number
-  /** The tax period's first day (YYYY-MM-DD). */
-  periodStart: string
-  timing: TaxPaymentTiming
-  /** YYYY-MM-DD — the closing date, inside the tax period. */
-  closeDate: string
-  closingDayOwner: ClosingDayOwner
-  dayBasis: ProrationDayBasis
-  /** Where the convention came from — the settlement agent's instruction, or the approved jurisdiction rule's citation. */
-  source: string
-}
-
-export type TaxProrationResult =
-  | {
-      ok: true
-      /** arrears → the seller credits the buyer; advance → the buyer reimburses the seller. */
-      direction: "seller_credits_buyer" | "buyer_reimburses_seller"
-      amount: number
-      sellerDays: number
-      totalDays: number
-      note: string
-    }
-  | { ok: false; pending: true; missing: string[] }
-
-const YMD_RE = /^(\d{4})-(\d{2})-(\d{2})$/
-
-function ymdParts(s: unknown): { y: number; m: number; d: number } | null {
-  if (typeof s !== "string") return null
-  const m = YMD_RE.exec(s.slice(0, 10))
-  if (!m) return null
-  const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3])
-  const dim = [31, (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0 ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][mo - 1]
-  return mo >= 1 && mo <= 12 && d >= 1 && d <= (dim ?? 0) ? { y, m: mo, d } : null
-}
-
-/** Whole days from a to b (b − a), on UTC calendar dates — no local-time drift. */
-const dayIndex = (p: { y: number; m: number; d: number }) => Math.round(Date.UTC(p.y, p.m - 1, p.d) / 86_400_000)
-
-/** 30/360 (US) day count from a to b. */
-function days360(a: { y: number; m: number; d: number }, b: { y: number; m: number; d: number }): number {
-  const d1 = Math.min(a.d, 30)
-  const d2 = b.d === 31 && d1 === 30 ? 30 : b.d
-  return (b.y - a.y) * 360 + (b.m - a.m) * 30 + (d2 - d1)
-}
-
-/**
- * PURE — the property-tax proration for a deal, from the deal's own convention. Rounded to the cent once, at the end.
- * The seller owns the days from the period start up to the closing (through the closing day when the seller owns it).
- * Reached through estimateSellerClosingCosts({ taxProration }) and — wave 159 (lane 159C) — through lib/offers/net-sheet-calc.ts
- * estimateClosingCosts, which runs it at every day of a closing window (one proration math writer for both).
- */
-export function prorateTax(input: Partial<TaxProrationInput> | null | undefined): TaxProrationResult {
-  const i = input ?? {}
-  const missing: string[] = []
-  const annualTax = Number(i.annualTax)
-  if (!(Number.isFinite(annualTax) && annualTax > 0)) missing.push("the tax bill for the period")
-  const start = ymdParts(i.periodStart)
-  if (!start) missing.push("the tax period's start date")
-  if (i.timing !== "arrears" && i.timing !== "advance") missing.push("whether the jurisdiction collects in arrears or in advance")
-  const close = ymdParts(i.closeDate)
-  if (!close) missing.push("the closing date")
-  if (i.closingDayOwner !== "buyer" && i.closingDayOwner !== "seller") missing.push("who owns the closing day")
-  if (i.dayBasis !== "actual_365" && i.dayBasis !== "actual_actual" && i.dayBasis !== "banker_360") missing.push("the day-count basis")
-  if (!String(i.source ?? "").trim()) missing.push("the source of the convention (the settlement agent's instruction or the approved jurisdiction rule)")
-  if (missing.length > 0 || !start || !close) return { ok: false, pending: true, missing }
-
-  const end = { y: start.y + 1, m: start.m, d: start.d }
-  const startIdx = dayIndex(start)
-  const endIdx = dayIndex(end) // exclusive: the next period's first day
-  const closeIdx = dayIndex(close)
-  if (closeIdx < startIdx || closeIdx >= endIdx) return { ok: false, pending: true, missing: ["a closing date inside the stated tax period"] }
-
-  // The seller's last owned day: the day before closing when the buyer owns the closing day, else the closing day itself.
-  const sellerLastIdx = i.closingDayOwner === "buyer" ? closeIdx - 1 : closeIdx
-  let sellerDays: number
-  let totalDays: number
-  if (i.dayBasis === "banker_360") {
-    totalDays = 360
-    const lastDate = new Date((sellerLastIdx + 1) * 86_400_000) // the day AFTER the seller's last day = the count's end
-    const after = { y: lastDate.getUTCFullYear(), m: lastDate.getUTCMonth() + 1, d: lastDate.getUTCDate() }
-    sellerDays = Math.max(0, Math.min(360, days360(start, after)))
-  } else {
-    totalDays = i.dayBasis === "actual_365" ? 365 : endIdx - startIdx
-    sellerDays = Math.max(0, Math.min(totalDays, sellerLastIdx - startIdx + 1))
-  }
-  const cents = (n: number) => Math.round(n * 100) / 100
-  if (i.timing === "arrears") {
-    const amount = cents((annualTax * sellerDays) / totalDays)
-    return {
-      ok: true,
-      direction: "seller_credits_buyer",
-      amount,
-      sellerDays,
-      totalDays,
-      note: `taxes are paid in arrears here, so the seller credits the buyer for the seller's ${sellerDays} of ${totalDays} days of the $${annualTax.toLocaleString("en-US")} bill (${i.dayBasis}; the ${i.closingDayOwner} owns the closing day) — ${String(i.source).trim()}`,
-    }
-  }
-  const amount = cents((annualTax * (totalDays - sellerDays)) / totalDays)
-  return {
-    ok: true,
-    direction: "buyer_reimburses_seller",
-    amount,
-    sellerDays,
-    totalDays,
-    note: `taxes are paid in advance here, so the buyer reimburses the seller for the buyer's ${totalDays - sellerDays} of ${totalDays} days of the $${annualTax.toLocaleString("en-US")} bill the seller prepaid (${i.dayBasis}; the ${i.closingDayOwner} owns the closing day) — ${String(i.source).trim()}`,
-  }
-}
+//
+// TOMBSTONE / MOVE (wave 159, lane 159C, G159-06): the types TaxPaymentTiming / ProrationDayBasis / ClosingDayOwner /
+// TaxProrationInput / TaxProrationResult and prorateTax (with its date helpers) stood here. They moved, unchanged, to
+// lib/offers/net-sheet-calc.ts (the end of the file, "PROPERTY-TAX PRORATION — the ONE proration math") so this module can call the
+// engine without an import cycle; they are re-exported above.
 
 /** The proration LINE: a number when the convention is complete, else the pending note (with what is missing). A
  *  reimbursement to the seller is a NEGATIVE cost (it raises the net). */
@@ -244,6 +153,8 @@ export interface SellerClosingEstimate {
 }
 
 const r = (n: number) => Math.round(n / 10) * 10
+/** The engine's second state / county / city levies, printed under their own label with "(seller share)". */
+const SELLER_TAX_KEYS: readonly EstimateLineKey[] = ["transferSurtax", "localTransferTax", "localTransferSurtax", "stateTechnologyFee"]
 const pctFmt = (n: number) => {
   const p = Math.round(n * 1000) / 10
   return Number.isInteger(p) ? String(p) : p.toFixed(1)
@@ -319,66 +230,40 @@ export function estimateSellerClosingCosts(i: SellerCostInput): SellerClosingEst
     })
   }
 
-  // ── Regional lines: the SAME convention table, the seller's share ────────
+  // ── Closing-cost lines: THE ONE ENGINE's seller share (wave 159, lane 159C, G159-06 "the same engine") ────────
+  // TOMBSTONE: this block priced its own transfer / deed tax (the convention's transferTaxPct × sellerShareFactor), owner's title
+  // (the convention's percent band × share), settlement fee (half-to-full of the band) and recording (the band), each rounded to
+  // $10 — a second closing-cost calculator beside the engine, blind to every cited state, county and city rule. SURVIVOR:
+  // lib/offers/net-sheet-calc.ts:1218 estimateClosingCosts. Every figure below is the engine line's seller share, to the cent; only
+  // the labels are this breakdown's. A line the engine cannot price is PENDING here with the engine's own badge.
   if (conv) {
-    const tShare = sellerShareFactor(conv.transferTaxPayer)
-    lines.push({
-      label: "Transfer / deed tax (seller share)",
-      low: r(price * (conv.transferTaxPct / 100) * tShare.low),
-      high: r(price * (conv.transferTaxPct / 100) * tShare.high),
-      note:
-        conv.transferTaxPayer === "buyer"
-          ? `customarily BUYER-paid in ${conv.stateName} — your contract controls. ${conv.transferTaxNote}`
-          : conv.transferTaxNote,
-      source: "regional_estimate",
-      sourceLabel: regLabel!,
+    const est = estimateClosingCosts({
+      price, state: conv.state, county: i.county ?? null, municipality: i.municipality ?? null, propertyType: i.propertyType ?? null,
+      asOf: i.asOf ?? estimateDateToday(),
+      payoffs: i.mortgagePayoff ? [{ amount: i.mortgagePayoff.amount, source: i.mortgagePayoff.sourceNote }] : null,
     })
-
-    const oShare = sellerShareFactor(conv.ownerTitlePayer)
-    lines.push({
-      label: "Owner's title insurance (seller share)",
-      low: r(price * (conv.ownerTitleLowPct / 100) * oShare.low),
-      high: r(price * (conv.ownerTitleHighPct / 100) * oShare.high),
-      note:
-        conv.ownerTitlePayer === "buyer"
-          ? `customarily BUYER-paid in ${conv.stateName} — your contract controls. ${conv.titleNote}`
-          : conv.titleNote,
-      source: "regional_estimate",
-      sourceLabel: regLabel!,
-    })
-
-    if (conv.settlementModel === "attorney") {
-      lines.push({
-        label: "Seller's closing attorney fee",
-        low: conv.settlementFeeLow,
-        high: conv.settlementFeeHigh,
-        note: conv.attorneyClosing
-          ? `${conv.stateName} is an attorney-closing state — the seller customarily retains counsel`
-          : `attorney closings are customary in ${conv.stateName}`,
-        source: "regional_estimate",
-        sourceLabel: regLabel!,
-      })
-    } else {
-      // Split conventions vary by county/contract — the band honestly spans
-      // half-to-full of the state's settlement band rather than faking a custom.
-      lines.push({
-        label: "Settlement / escrow fee (seller share)",
-        low: r(conv.settlementFeeLow * sellerShareFactor("split").low),
-        high: conv.settlementFeeHigh,
-        note: "settlement/escrow charges are customarily shared between the parties — your contract controls",
-        source: "regional_estimate",
-        sourceLabel: regLabel!,
-      })
+    const attorney = conv.settlementModel === "attorney"
+    for (const l of est.lines) {
+      const label = l.key === "transferTax" ? "Transfer / deed tax (seller share)"
+        : SELLER_TAX_KEYS.includes(l.key) ? `${l.label} (seller share)`
+        : l.key === "ownerTitle" ? "Owner's title insurance (seller share)"
+        : l.key === "settlementFee" ? (attorney ? "Seller's closing attorney fee" : "Settlement / escrow fee (seller share)")
+        : l.key === "recording" ? "Recording — deed & payoff release"
+        : null
+      // The state's transfer line is always printed (a buyer-paid tax reads $0 with the custom named); another line only when it
+      // concerns the seller.
+      if (!label || (l.key !== "transferTax" && !l.sides.includes("seller"))) continue
+      const custom = l.payer === "buyer" ? `customarily BUYER-paid in ${conv.stateName} — your contract controls. ` : ""
+      const counsel = l.key === "settlementFee" && attorney
+        ? (conv.attorneyClosing ? `${conv.stateName} is an attorney-closing state — the seller customarily retains counsel. ` : `attorney closings are customary in ${conv.stateName}. `)
+        : ""
+      const words = `${custom}${counsel}${l.badge ? `${l.badge}. ` : ""}${l.note}${l.rangeWhy ? ` Why a range: ${l.rangeWhy}.` : ""}`
+      const cited = l.tier !== "regional_default" && !!l.source?.citation
+      const s = l.seller
+      lines.push(s
+        ? { label, low: s.low, high: s.high, note: words, source: cited ? "cited_rule" : "regional_estimate", sourceLabel: cited ? estimateSourceText(l.source) : regLabel! }
+        : { label, low: 0, high: 0, pending: true, note: `pending — ${words}`, sourceLabel: cited ? estimateSourceText(l.source) : regLabel! })
     }
-
-    lines.push({
-      label: "Recording — deed & payoff release",
-      low: conv.recordingFeeLow,
-      high: conv.recordingFeeHigh,
-      note: "recording the deed and the release/reconveyance of the paid-off mortgage",
-      source: "regional_estimate",
-      sourceLabel: regLabel!,
-    })
 
     // Proration is a NOTE until the deal's own convention is supplied (wave 144: prorateTax) — the close date, the
     // tax bill, arrears vs advance, the period, the day count and the closing-day owner; none is invented here.
@@ -403,8 +288,11 @@ export function estimateSellerClosingCosts(i: SellerCostInput): SellerClosingEst
   const totalLow = lines.reduce((s, l) => s + (l.pending ? 0 : l.low), 0)
   const totalHigh = lines.reduce((s, l) => s + (l.pending ? 0 : l.high), 0)
 
-  const baseDisclaimer =
-    "Planning estimates only — every line is a range, not a quote. The settlement statement (and the Closing Disclosure where one is issued) is the binding document, and your agent will walk you through it before closing."
+  // WAVE 159 (lane 159C, resume): the estimate sentence is the seller one from THE ONE estimate disclaimer set (lib/offers/net-sheet-calc.ts
+  // estimateDisclaimer("sellerNetSheet"), draft-marked). TOMBSTONE: the former spelling here ("Planning estimates only — every line is a
+  // range, not a quote. The settlement statement … is the binding document …") duplicated it (CLAUDE.md §6); it could not import the set
+  // before, because net-sheet-calc imported this module (prorateTax) — that cycle is gone.
+  const baseDisclaimer = `Every line is a range, not a quote. ${estimateDisclaimer("sellerNetSheet").display}`
   const regionalDisclaimer = conv
     ? ` Labeled lines are estimated from ${conv.stateName} closing conventions — the settlement statement is the authority.`
     : ""
@@ -482,28 +370,33 @@ export function disclosedBuyerAgentCommissionNote(offer: {
 export interface NetSheetClosingCostSection {
   regionState: string
   regionLabel: string
-  /** the REGIONAL closing-cost lines only — commission, payoff, and the
+  /** the engine's closing-cost lines (cited rule or regional convention) — commission, payoff, and the
    *  buyer credit are the net sheet's OWN inputs and are never duplicated here */
   lines: SellerCostLine[]
   low: number
   high: number
   /** the band midpoint — the net sheet's "other prorated fees" starting value */
   midpoint: number
+  /** WAVE 159 (G159-06): the lines the engine could NOT price (a needs-review row, a county or city it needs) — they are NOT in
+   *  low / high, so the band is BEFORE them; a surface names them rather than reading the band as the whole cost. */
+  notIncluded: string[]
 }
 
 /** PURE: the closing-cost section the seller net sheet mounts where it used to
- *  hold a flat default. Regional lines only (no deal-fact duplication); null
+ *  hold a flat default. The engine's closing-cost lines only (no deal-fact duplication); null
  *  when the state is unknown or the price is not positive — the net sheet's
- *  flat default then stands, honestly unlabeled. */
+ *  flat default then stands, honestly unlabeled. The county / city / estimate date, when the caller holds them, reach the engine. */
 export function deriveNetSheetClosingCostSection(
   salePrice: number | null | undefined,
   state: string | null | undefined,
+  place?: { county?: string | null; municipality?: string | null; propertyType?: string | null; asOf?: string | null } | null,
 ): NetSheetClosingCostSection | null {
   const price = Number(salePrice)
   if (!Number.isFinite(price) || price <= 0) return null
-  const est = estimateSellerClosingCosts({ salePrice: price, state, commission: null, mortgagePayoff: null })
+  const est = estimateSellerClosingCosts({ salePrice: price, state, commission: null, mortgagePayoff: null, ...(place ?? {}) })
   if (!est.regionState || !est.regionLabel) return null
-  const lines = est.lines.filter((l) => l.source === "regional_estimate" && !l.pending)
+  const engineLine = (l: SellerCostLine) => l.label !== "Property-tax proration" && (l.source === "regional_estimate" || l.source === "cited_rule" || (l.pending === true && !!l.sourceLabel))
+  const lines = est.lines.filter((l) => engineLine(l) && !l.pending)
   if (lines.length === 0) return null
   const low = lines.reduce((s, l) => s + l.low, 0)
   const high = lines.reduce((s, l) => s + l.high, 0)
@@ -514,5 +407,6 @@ export function deriveNetSheetClosingCostSection(
     low,
     high,
     midpoint: Math.round((low + high) / 2),
+    notIncluded: est.lines.filter((l) => engineLine(l) && l.pending).map((l) => l.label),
   }
 }

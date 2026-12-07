@@ -6112,7 +6112,9 @@ function DealNetSheetCard(props: { transactionId: string; brokerageId: string; p
 
   const run = () => start(async () => {
     const r = await calculateSellerNet({
-      homeValue: Number(price), mortgageBalance: payoff === "" ? 0 : Number(payoff), location: "", state: props.propertyState ?? "",
+      // TOMBSTONE (wave 159, lane 159C): `mortgageBalance: payoff === "" ? 0 : …` sent a blank payoff as 0 ("paid off"). SURVIVOR:
+      // calculateSellerNet's mortgagePayoff (app/actions/calculators.ts) — blank is "payoff statement needed", never 0.
+      homeValue: Number(price), mortgagePayoff: payoff, location: "", state: props.propertyState ?? "",
       brokerageId: props.brokerageId, transactionId: props.transactionId,
       titleEscrowFees: titleEscrow === "" ? undefined : Number(titleEscrow),
       transferTaxAmount: transferTax === "" ? undefined : Number(transferTax),
@@ -6127,7 +6129,7 @@ function DealNetSheetCard(props: { transactionId: string; brokerageId: string; p
       <CardContent className="space-y-3 text-sm">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="space-y-1"><Label>Sale price ($)</Label><Input type="number" value={price} onChange={(e) => setPrice(e.target.value)} /></div>
-          <div className="space-y-1"><Label>Mortgage payoff ($)</Label><Input type="number" value={payoff} onChange={(e) => setPayoff(e.target.value)} /></div>
+          <div className="space-y-1"><Label>Mortgage payoff ($ — from the payoff statement; blank = unknown)</Label><Input type="number" value={payoff} placeholder="Payoff statement needed" onChange={(e) => setPayoff(e.target.value)} /></div>
           <div className="space-y-1"><Label>Title, escrow and settlement ($ — from the quote)</Label><Input type="number" value={titleEscrow} onChange={(e) => setTitleEscrow(e.target.value)} /></div>
           <div className="space-y-1"><Label>Transfer tax ($ — blank uses a cited statute where one exists)</Label><Input type="number" value={transferTax} onChange={(e) => setTransferTax(e.target.value)} /></div>
           <div className="space-y-1"><Label>Listing commission — scenario % (used only if no commission term is on file)</Label><Input type="number" value={scenarioPct} placeholder="the term on file" onChange={(e) => setScenarioPct(e.target.value)} /></div>

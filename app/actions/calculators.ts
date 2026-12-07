@@ -135,7 +135,13 @@ async function calcSessionActor(): Promise<{ ok: true; userId: string; brokerage
 
 export async function calculateSellerNet(data: {
   homeValue: number
-  mortgageBalance: number
+  /** WAVE 159 (lane 159C, acceptance 61): the payoff from the LENDER'S PAYOFF STATEMENT. null / undefined / blank = NOT PROVIDED
+   *  ("Payoff statement needed"; every total is BEFORE it) — never 0. Only a typed 0 means no mortgage. */
+  mortgagePayoff?: number | string | null
+  /** A RECORDED or estimated mortgage balance. TOMBSTONE: this field used to be priced AS the payoff (`mortgagePayoff:
+   *  data.mortgageBalance`, and its callers sent a blank as 0 — "fully paid off"). SURVIVOR: lib/offers/net-sheet-calc.ts
+   *  payoffFigureFromInput for the payoff; the balance is returned LABELLED (recordedBalanceLabel) and never priced. */
+  mortgageBalance?: number | null
   location: string
   state: string
   hoaFees?: number
@@ -182,9 +188,14 @@ export async function calculateSellerNet(data: {
   const { getAgentContext } = await import("@/lib/identity/get-agent-context")
   const ctx = await getAgentContext()
   const extra = (data.stagingCost ?? 0) + (data.movingCost ?? 0)
+  const { payoffFigureFromInput, recordedBalanceLabel } = await import("@/lib/offers/net-sheet-calc")
+  const payoffTyped = payoffFigureFromInput(data.mortgagePayoff)
+  const payoffBlank = data.mortgagePayoff == null || (typeof data.mortgagePayoff === "string" && data.mortgagePayoff.trim() === "")
+  if (!payoffBlank && payoffTyped == null) return { success: false as const, error: "Mortgage payoff must be a dollar amount from the lender's payoff statement — or leave it blank (payoff statement needed)." }
+  const balance = typeof data.mortgageBalance === "number" && Number.isFinite(data.mortgageBalance) && data.mortgageBalance >= 0 ? data.mortgageBalance : null
   const r = await computeInternalSellerNet({
     inputs: {
-      salePrice: data.homeValue, mortgagePayoff: data.mortgageBalance, titleEscrowFees: data.titleEscrowFees,
+      salePrice: data.homeValue, mortgagePayoff: payoffTyped ?? undefined, titleEscrowFees: data.titleEscrowFees,
       includeTransferTax: "yes", transferTaxAmount: data.transferTaxAmount, buyerBrokerCompPct: data.buyerBrokerCompPct,
       hoaAtClosing: data.hoaFees, repairCredits: data.repairsConcessions, otherCosts: extra > 0 ? extra : undefined, buyerBrokerCompAmount: data.buyerBrokerCompAmount, otherLiens: data.otherLiens, sellerConcessions: data.sellerConcessions, proratedPropertyTax: data.proratedPropertyTax,
       listingCommissionPct: data.listingCommissionPct, listingCommissionAmount: data.listingCommissionAmount,
@@ -205,6 +216,10 @@ export async function calculateSellerNet(data: {
     success: true as const,
     home_value: data.homeValue,
     mortgage_payoff: payoff,
+    /** null when a payoff statement figure was entered; else the badge the sheet prints beside the payoff. */
+    payoff_badge: payoff == null ? "Payoff statement needed" : null,
+    /** A recorded / estimated balance, LABELLED — never the payoff (acceptance 61). */
+    recorded_mortgage_balance: balance == null ? null : { amount: balance, label: recordedBalanceLabel(balance) },
     proceeds_label: o.headline.label,
     not_provided: typeof o.outputs.notProvided === "string" && o.outputs.notProvided ? o.outputs.notProvided.split(", ") : [],
     total_costs: o.estimate ? Number(o.outputs.closingCostsBase ?? 0) : Math.round((Number(o.outputs.totalDeductions ?? 0) - (payoff ?? 0)) * 100) / 100,
