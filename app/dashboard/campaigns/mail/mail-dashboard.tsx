@@ -11,7 +11,7 @@ import { TrackingTab } from "./components/tracking-tab"
 import { ResponsesTab } from "./components/responses-tab"
 import { AnalyticsTab } from "./components/analytics-tab"
 import { CreateCampaignDialog } from "./components/create-campaign-dialog"
-import type { CampaignReturnBasis } from "@/lib/finance/commission-leak-policy"
+import type { OwnMailRecord } from "@/lib/direct-mail/return-preview"
 import {
   getMailCampaigns,
   getRecipients,
@@ -83,12 +83,11 @@ export interface Response {
 
 interface MailDashboardProps {
   brokerageId: string
-  /** The seat's own commission history and recorded mail responses, read on the server (page.tsx) for the create
-   *  dialog's estimated return. Either half may be null — the dialog then shows no figure and says why. */
-  returnBasis: CampaignReturnBasis
+  /** The agent's own recorded mailing results (read on the server from the session) — the preview's only rate input. */
+  ownMailRecord?: OwnMailRecord | null
 }
 
-export function MailDashboard({ brokerageId, returnBasis }: MailDashboardProps) {
+export function MailDashboard({ brokerageId, ownMailRecord = null }: MailDashboardProps) {
   const [campaigns, setCampaigns] = useState<Campaign[]>([])
   const [recipients, setRecipients] = useState<Recipient[]>([])
   const [tracking, setTracking] = useState<TrackingRecord[]>([])
@@ -304,7 +303,7 @@ export function MailDashboard({ brokerageId, returnBasis }: MailDashboardProps) 
         open={isCreateDialogOpen}
         onOpenChange={setIsCreateDialogOpen}
         onCreated={handleCampaignCreated}
-        returnBasis={returnBasis}
+        ownMailRecord={ownMailRecord}
       />
     </div>
   )

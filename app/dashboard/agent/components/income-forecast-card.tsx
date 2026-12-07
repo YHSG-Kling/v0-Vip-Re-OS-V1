@@ -152,6 +152,12 @@ export function IncomeForecastCard({ data, brokerageId, agentUserId }: Props) {
             <strong>+{formatUsd(data.sphereReferralExpected)}</strong> in expected sphere referrals over 90d (from your Lifetime Customer NPV scores).
           </p>
         )}
+        {/* What the sphere term LEAVES OUT — contacts with no referral value are counted and said, never priced. */}
+        {data.sphereNote && (
+          <p className="text-[11px] text-amber-800 bg-amber-50 rounded-md px-2 py-1.5 border border-amber-100">
+            {data.sphereNote}
+          </p>
+        )}
 
         <p className="text-[10px] text-muted-foreground text-right">
           As of {new Date(data.computedAt).toLocaleString()}

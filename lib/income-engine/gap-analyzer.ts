@@ -15,6 +15,7 @@
 
 import "server-only"
 import { createServiceClient } from "@/lib/supabase/service"
+import { projectAgentSphereReferralValue } from "@/lib/lifetime-customer-npv/scorer"
 
 export interface GapAnalysisInput {
   /** agents.id — the single identity every table below keys off, including
@@ -42,6 +43,9 @@ export interface GapAnalysisResult {
   gap_to_goal_pct:          number | null
   low_band_pct:             number | null
   high_band_pct:            number | null
+  /** What the projection leaves out, in words (sphere contacts with no referral value estimated), or null.
+   *  Also persisted as diagnostics.sphere_note, read back by projectionNoteFromDiagnostics. */
+  projection_note?:         string | null
   diagnostics:              Record<string, unknown>
 }
 
@@ -63,6 +67,7 @@ export async function analyzeIncomeGap(
     .from("income_forecast_snapshots")
     .select("id, weighted_30, weighted_60, weighted_90, sphere_referral_expected, low_band_pct, high_band_pct, deal_count, active_listing_count")
     .eq("agent_id", input.agentId)
+    .eq("brokerage_id", input.brokerageId)
     .order("computed_at", { ascending: false })
     .limit(1)
     .maybeSingle()
@@ -71,6 +76,14 @@ export async function analyzeIncomeGap(
   const w60  = Number(snap?.weighted_60  ?? 0)
   const w90  = Number(snap?.weighted_90  ?? 0)
   const sphere = Number(snap?.sphere_referral_expected ?? 0)
+
+  // What the sphere term LEAVES OUT (wave 159, lane 159C follow-up 4). The snapshot's sphere figure holds only contacts
+  // whose referral value carries a basis — the agent's own recorded commissions; it never adds an assumed amount. The
+  // contacts with no value are counted from the same ledger (agent + tenant pinned) and said, so the projected year-end
+  // and the gap built on it are never silently low.
+  const sphereLive = await projectAgentSphereReferralValue({
+    agentId: input.agentId, brokerageId: input.brokerageId, horizonDays: 90, db: svc,
+  })
 
   // 180-day forecast: project beyond the 90-day window using sphere expected
   // value (already a forward expected GCI from lifetime_customer_npv_scores)
@@ -133,7 +146,10 @@ export async function analyzeIncomeGap(
     gap_to_goal_pct:          gapPct,
     low_band_pct:             snap?.low_band_pct  != null ? Number(snap.low_band_pct)  : null,
     high_band_pct:            snap?.high_band_pct != null ? Number(snap.high_band_pct) : null,
+    projection_note:          sphereLive.note,
     diagnostics: {
+      sphere_note:                    sphereLive.note,
+      sphere_contacts_not_estimated:  sphereLive.leftOut,
       deal_count:           snap?.deal_count ?? 0,
       active_listing_count: snap?.active_listing_count ?? 0,
       daily_run_rate:       Math.round(dailyRunRate * 100) / 100,

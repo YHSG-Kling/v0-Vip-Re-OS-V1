@@ -2,7 +2,7 @@ import { Suspense } from "react"
 import { redirect } from "next/navigation"
 import { ensureAgentContextInPlace } from "@/lib/identity/ensure-agent-context"
 import { createClient } from "@/lib/supabase/server"
-import { loadOwnCommissionHistory, loadOwnMailResponseRate, type CampaignReturnBasis } from "@/lib/finance/commission-leak-policy"
+import { loadOwnMailRecord } from "@/lib/direct-mail/return-preview"
 import { MailDashboard } from "./mail-dashboard"
 
 export const dynamic = "force-dynamic"
@@ -23,24 +23,14 @@ export default async function DirectMailPage() {
   if (!ctx.brokerageId) redirect("/dashboard/onboarding")
 
   const brokerageId = ctx.brokerageId
-
-  // WHAT A SEND'S "ESTIMATED RETURN" MAY BE BUILT FROM (owner ruling, wave 159 lane 159C: no money figure nobody entered
-  // is shown to an agent). Read HERE, on the server, with the agent and the tenant from the SESSION (CLAUDE.md §4) — the
-  // create dialog is a client component and is handed the result; it never names an agent or a brokerage for this read.
-  // Both loaders are pinned to this seat and return null when there is nothing on record; a read that throws is the same
-  // "nothing on record" (the dialog then says the return is not estimated — it never falls back to a figure).
-  const seat = { agentId: ctx.agentId, brokerageId }
-  const supabase = await createClient()
-  const [history, responseRate] = await Promise.all([
-    loadOwnCommissionHistory(supabase, seat).catch(() => null),
-    loadOwnMailResponseRate(supabase, seat).catch(() => null),
-  ])
-  const returnBasis: CampaignReturnBasis = { history, responseRate }
+  // The new-campaign preview's only response-rate input: this agent's OWN recorded mailing results in this tenant,
+  // read here with the session's client (agent and tenant from the session, never from the browser).
+  const ownMailRecord = await loadOwnMailRecord(await createClient(), { agentId: ctx.agentId, brokerageId })
 
   return (
     <div className="flex flex-col h-full">
       <Suspense fallback={<MailLoadingSkeleton />}>
-        <MailDashboard brokerageId={brokerageId} returnBasis={returnBasis} />
+        <MailDashboard brokerageId={brokerageId} ownMailRecord={ownMailRecord} />
       </Suspense>
     </div>
   )

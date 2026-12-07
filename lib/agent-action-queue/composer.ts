@@ -451,10 +451,10 @@ async function fetchNpvDueActions(
     const severity: ActionSeverity =
       daysUntil < -7 ? "high" : daysUntil < 0 ? "medium" : daysUntil <= 1 ? "high" : "low"
 
-    // No dollars: the lifetime-value figure is not a recorded commission (the NPV scorer prices it from an assumed
-    // $8,500 per referral — reported OPEN, wave 159 lane 159C follow-up 3), and a touch has no deal on the ladder.
-    // The impact score is EXPLICIT about the unknown — severity (the queue's own rule for an unpriced item) plus the
-    // tier bonus — so the item still ranks by how valuable and how due the contact is.
+    // No dollars: a touch has no deal on the ladder, and the contact's 5-year lifetime value (priced since lane 159C
+    // follow-up 4 only from the agent's own recorded commissions, else not estimated) is a projection over years, not
+    // what this touch earns. The impact score is EXPLICIT about the unknown — severity (the queue's own rule for an
+    // unpriced item) plus the tier bonus — so the item still ranks by how valuable and how due the contact is.
     const item: AgentActionItem = {
       id:                   r.id,
       source:               "lifetime_npv",

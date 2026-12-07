@@ -206,8 +206,10 @@ export async function recommendActionsForAgent(params: {
   // well-scored contact's history could consume the whole 10-row budget, hiding
   // every other client actually due. The three sibling readers each hand-rolled
   // the newest-per-contact rule; loadCurrentLedger is now the single copy.
+  // Ranked by the STORED value (topByValue reads it through storedNpvValue): a contact with no value estimated ranks
+  // after every priced one, by relationship score — said in lib/lifetime-customer-npv/current.ts, never read as $0.
   const dueSphere = await loadCurrentLedger<{
-    contact_id: string; npv_dollars: number | null; tier: string | null
+    contact_id: string; npv_dollars: number | null; npv_score: number | null; signals: unknown; tier: string | null
     recommended_action: string | null; recommended_cadence: string | null
     next_touchpoint_due: string | null
   }>(svc, {
@@ -222,9 +224,9 @@ export async function recommendActionsForAgent(params: {
   }).then((rows) => topByValue(rows, 10))
 
   for (const s of dueSphere) {
-    // A sphere touch is not a deal and the lifetime-value dollars are not a recorded commission (the NPV scorer prices
-    // them from an assumed $8,500 per referral — reported OPEN, lane 159C follow-up 3): no figure here, in words. The
-    // tier still orders the candidates and sets impact_score, so the action ranks as before.
+    // A sphere touch is not a deal, and the contact's 5-year lifetime value (priced only from the agent's own recorded
+    // commissions since lane 159C follow-up 4, else not estimated) is not what this week's touch earns: no figure
+    // here, in words. The tier still orders the candidates and sets impact_score, so the action ranks as before.
     candidates.push({
       action_rank: 0,
       action_category: "sphere_nurture",

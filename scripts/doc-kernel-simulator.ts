@@ -2336,7 +2336,13 @@ async function main() {
         && !/\w+\(\*\)/.test(src("lib/communications/vendor-communications.tsx"))
         && src("app/dashboard/isa/calling/page.tsx").includes("ai_identity_profiles")
         && src("lib/auth/permissions-client.ts").includes("user_role_assignments")
-        && src("lib/data/brokerKPIs.ts").includes('from("agents")')
+        // RE-ANCHORED (wave 159, lane 159C follow-up 4). This read `src("lib/data/brokerKPIs.ts").includes('from("agents")')`
+        // — the broker KPI module's roster repointed from user_brokerage_roles to agents. That module had no caller and
+        // is deleted under §1 with a tombstone in lib/data/index.ts naming its survivors. The claim (the broker's agent
+        // roster reads agents, keyed by the session's tenant) is re-anchored on the SURVIVOR's roster read — the code
+        // construct itself, which a tombstone cannot spell — and the deleted module may only come back reading agents.
+        && src("app/actions/multi-persona.ts").includes('supabase.from("agents").select("*").eq("brokerage_id", brokerageId).eq("is_active", true)')
+        && (!existsSync(join(ROOT, "lib/data/brokerKPIs.ts")) || src("lib/data/brokerKPIs.ts").includes('from("agents")'))
         && baseline4.length <= 20)
     }
     // ── BURN-DOWN ROUND 5: INTELLIGENCE INGRESS + REVENUE-SHARE TREE + PERSONA-AT-ENRICHMENT ──

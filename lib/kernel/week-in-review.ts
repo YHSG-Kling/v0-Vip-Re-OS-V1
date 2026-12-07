@@ -1,5 +1,6 @@
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
 import { storedImpact } from "@/lib/finance/commission-leak-policy"
+import { projectionNoteFromDiagnostics } from "@/lib/lifetime-customer-npv/current"
 // lib/kernel/week-in-review.ts
 // ─────────────────────────────────────────────────────────────────────────────
 // VOICE WEEK-IN-REVIEW — the voice admin's OUTBOUND direction. The admin takes
@@ -20,6 +21,8 @@ export interface WeekReviewNumbers {
   projectedYearEndCents: number | null
   gapToGoalCents: number | null
   weighted30Cents: number | null
+  /** What the projection leaves out (the persisted gap's diagnostics.sphere_note), said right after it. */
+  projectionNote?: string | null
   actions: Array<{ title: string; description: string | null; impactCents: number | null }>
   /** Optional call-intelligence paragraph (lib/kernel/call-intelligence) — "" when no calls. */
   callIntelBrief?: string
@@ -47,6 +50,7 @@ export function composeWeekInReviewScript(n: WeekReviewNumbers): string {
       lines.push(gap > 0
         ? `On the current pace you'd finish near ${dollars(n.projectedYearEndCents)} — about ${dollars(gap)} short, so this week matters.`
         : `On the current pace you'd finish near ${dollars(n.projectedYearEndCents)} — ahead of goal. Keep the foot down.`)
+      if (n.projectionNote) lines.push(n.projectionNote)
     }
   } else {
     lines.push("You haven't set an annual income goal yet — set one in Income Truth and I can coach against it.")
@@ -112,8 +116,9 @@ export async function runWeekInReview(svc: any, now: Date = new Date()): Promise
 
       // READ the persisted Income Truth (the digest cron computes it an hour before).
       const { data: gap } = await svc.from("income_forecast_gap_analysis")
-        .select("id, ytd_gci_cents, annual_goal_cents, projected_year_end_cents, gap_to_goal_cents, weighted_30_cents")
-        .eq("agent_id", a.id).order("computed_at", { ascending: false }).limit(1).maybeSingle()
+        .select("id, ytd_gci_cents, annual_goal_cents, projected_year_end_cents, gap_to_goal_cents, weighted_30_cents, diagnostics")
+        .eq("agent_id", a.id).eq("brokerage_id", a.brokerage_id)
+        .order("computed_at", { ascending: false }).limit(1).maybeSingle()
       if (!gap) { r.skipped += 1; continue }
       const { data: actions } = await svc.from("income_gap_recommended_actions")
         .select("action_title, action_description, estimated_gci_impact_cents, action_rank")
@@ -171,6 +176,7 @@ export async function runWeekInReview(svc: any, now: Date = new Date()): Promise
         projectedYearEndCents: (gap as any).projected_year_end_cents,
         gapToGoalCents: (gap as any).gap_to_goal_cents,
         weighted30Cents: (gap as any).weighted_30_cents,
+        projectionNote: projectionNoteFromDiagnostics((gap as any).diagnostics),
         actions: ((actions ?? []) as any[]).map((x) => ({ title: x.action_title, description: x.action_description, impactCents: x.estimated_gci_impact_cents })),
         callIntelBrief,
         voiceActivityBrief,

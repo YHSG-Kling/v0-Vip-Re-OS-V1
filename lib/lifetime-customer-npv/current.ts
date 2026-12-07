@@ -32,6 +32,63 @@
 // it without a database.
 
 import type { NpvTier } from "./scorer"
+import { OWN_HISTORY_MIN_DEALS, impactBasisWords, type CommissionFigure } from "@/lib/finance/commission-leak-policy"
+
+// ─── THE MONEY ON A LEDGER ROW (wave 159, lane 159C follow-up 4) ─────────────────────────────────────────────────────
+//
+// npv_dollars is numeric NOT NULL DEFAULT 0, so the row has no way to say "not estimated" in that column, and no column
+// for WHERE a figure came from. The scorer prices a referral only from the agent's OWN recorded commission history (the
+// ladder's fourth rung, lib/finance/commission-leak-policy.ts) and records the basis as one signal on the row's signals
+// jsonb. storedNpvValue reads it back: a positive figure WITHOUT that signal — every row written before this rule, priced
+// from an assumed $8,500 per referral — is shown as not estimated, never as money (fail closed).
+
+/** The words for a lifetime value nobody can honestly price: every surface says this, never $0. */
+export const NPV_NOT_ESTIMATED = "Value not estimated — no commission recorded"
+
+/** The signal a scored row carries about its dollar figure (the ledger has no column for the basis). */
+export interface NpvValueBasisSignal {
+  label: string
+  weight: 0
+  basis: "own_history" | "not_estimated"
+  deals?: number
+}
+
+/** The basis signal the scorer writes: "Referral value based on your N closed deals", or the not-estimated words. */
+export function npvBasisSignal(f: CommissionFigure | null | undefined): NpvValueBasisSignal {
+  return f && f.basis === "own_history" && (f.deals ?? 0) >= OWN_HISTORY_MIN_DEALS
+    ? { label: `Referral value ${impactBasisWords(f)}`, weight: 0, basis: "own_history", deals: f.deals }
+    : { label: NPV_NOT_ESTIMATED, weight: 0, basis: "not_estimated" }
+}
+
+/** Read a stored row's money back: whole dollars with its basis, or null and the words. `note` is the basis phrase
+ *  alone ("based on your 4 closed deals"), or the not-estimated words. */
+export function storedNpvValue(npvDollars: unknown, signals: unknown): { dollars: number | null; words: string; note: string } {
+  const list = Array.isArray(signals) ? (signals as Array<Record<string, unknown>>) : []
+  const basis = list.find((s) => s && s.basis === "own_history" && Number(s.deals) >= OWN_HISTORY_MIN_DEALS)
+  const n = typeof npvDollars === "string" && npvDollars.trim() !== "" ? Number(npvDollars) : npvDollars
+  if (basis && typeof n === "number" && Number.isFinite(n) && n > 0) {
+    const dollars = Math.round(n)
+    const note = `based on your ${Number(basis.deals)} closed deals`
+    return { dollars, words: `about $${dollars.toLocaleString("en-US")} — ${note}`, note }
+  }
+  return { dollars: null, words: NPV_NOT_ESTIMATED, note: NPV_NOT_ESTIMATED }
+}
+
+/** The sentence a forecast (or the gap built on it) carries when sphere contacts have no value estimated. Null = none. */
+export function sphereLeftOutNote(count: unknown): string | null {
+  const n = typeof count === "number" && Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0
+  if (n === 0) return null
+  return n === 1
+    ? "1 sphere contact has no referral value estimated — no commission recorded — so it is not counted in this forecast."
+    : `${n} sphere contacts have no referral value estimated — no commission recorded — so they are not counted in this forecast.`
+}
+
+/** The left-out sentence a persisted gap analysis carries in its diagnostics (written by the gap analyzer). */
+export function projectionNoteFromDiagnostics(diagnostics: unknown): string | null {
+  const d = diagnostics && typeof diagnostics === "object" ? (diagnostics as Record<string, unknown>) : null
+  const note = d?.sphere_note
+  return typeof note === "string" && note.trim() !== "" ? note : null
+}
 
 /** The shape every reader needs; individual callers select supersets of this. */
 export interface LedgerRow {
@@ -68,13 +125,24 @@ export function latestByContact<T extends LedgerRow>(rows: readonly T[]): T[] {
  *
  * Deliberately dedupe-then-rank, never rank-then-limit: ranking the raw ledger
  * by npv_dollars is the exact defect this module exists to remove.
+ *
+ * The value is the STORED one (storedNpvValue): a row with no figure is UNKNOWN, not $0. Unknown rows rank AFTER every
+ * priced row and, among themselves, by npv_score (the relationship score, which is not money) — said here, so "not
+ * estimated" is never silently read as "worth nothing".
  */
-export function topByValue<T extends LedgerRow & { npv_dollars?: unknown }>(
+export function topByValue<T extends LedgerRow & { npv_dollars?: unknown; signals?: unknown; npv_score?: unknown }>(
   rows: readonly T[], limit: number,
 ): T[] {
+  const value = (r: T) => storedNpvValue(r.npv_dollars, r.signals).dollars
   return latestByContact(rows)
     .slice()
-    .sort((a, b) => Number(b.npv_dollars ?? 0) - Number(a.npv_dollars ?? 0))
+    .sort((a, b) => {
+      const va = value(a), vb = value(b)
+      if (va != null && vb != null) return vb - va
+      if (va != null) return -1
+      if (vb != null) return 1
+      return Number(b.npv_score ?? 0) - Number(a.npv_score ?? 0)
+    })
     .slice(0, Math.max(0, limit))
 }
 
@@ -99,7 +167,7 @@ export interface CurrentLedgerQuery {
 }
 
 const DEFAULT_COLUMNS =
-  "id, contact_id, agent_id, npv_score, npv_dollars, tier, recommended_action, " +
+  "id, contact_id, agent_id, npv_score, npv_dollars, signals, tier, recommended_action, " +
   "recommended_cadence, next_touchpoint_due, score_delta, computed_at"
 
 /**
