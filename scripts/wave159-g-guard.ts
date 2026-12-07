@@ -52,6 +52,16 @@
  *      PeopleData makes zero lookups; with the license switched on (SIMULATED) the lookup asks for the TOP tier only; a lower
  *      match is discarded, nothing stored; a top-tier match is stored with every field stamped identity_inferred + its source,
  *      born unconsented, never written onto a held record; the REAL dispatcher still refuses a suppressed inferred e-mail.
+ *      F7 (follow-up 2) — INFERRED IS NOT VERIFIED: the top-tier match is stored with email_verified / mailing_address_verified
+ *      false (the adapter's likelihood-based "verified" is refused at the write), the speed-to-lead and lead-nurture planners do
+ *      not pick it, and the REAL enrichment drain's re-match keeps the flags false and every inferred stamp.
+ *  §P  Follow-up 2 — THE INFERRED-IDENTITY OUTREACH POLICY (identity_inferred_outreach, ONE named policy in the one suppression
+ *      read): driven at the REAL send door of every channel — e-mail and text and direct mail (lib/providers/dispatch.ts), calls
+ *      (lib/voice/twilio-outbound.ts placeOutboundAiCall) — with every provider a counted seam and the network refused. An
+ *      inferred-only address is refused with the policy's own reason (and the ledger records it); the same address also held
+ *      from a first-party form, or a person who consented or replied, passes to the normal gates; another office's form does not
+ *      count. Texts and calls are refused by the policy AND, with the owner's switch flipped, still by the TCPA evidence rule.
+ *      DM is reply-only by construction (structural). The switch is one value.
  *
  * RUN:  W159G_ROOT=<tree> NODE_OPTIONS=--max-old-space-size=3072 npx tsx scripts/wave159-g-guard.ts
  * RED AT BASE: W159G_ROOT=<base tree> runs the same checks against the pre-wave tree; exports that did not exist there are
@@ -95,6 +105,12 @@ G.__W159G = {
   pdlCalls: [] as Row[],
   pdlReply: null as null | ((q: Row) => unknown),
   pdlLicensed: false,
+  sms: [] as Row[],
+  dials: 0,
+  lobVerifies: [] as Row[],
+  fetchAttempts: [] as string[],
+  // The owner's switch for the inferred-identity outreach policy, overridden for one run only (null = the module's own value).
+  inferredOutreachMode: null as null | string,
 }
 const fileUrl = (rel: string) => pathToFileURL(join(ROOT, rel)).href
 const BY_SPEC: Record<string, string> = {
@@ -115,13 +131,23 @@ const BY_SPEC: Record<string, string> = {
   "@/lib/agentic-os/connector-gateway": `export * from ${JSON.stringify(fileUrl("lib/agentic-os/connector-gateway.ts"))}; export async function callConnector(req){ globalThis.__W159G.connectorCalls.push(req); const f = globalThis.__W159G.connectorReply; return f ? f(req) : { ok: false, status: 0, error: "counting seam — no network" } }`,
   // COUNTED e-mail provider (SIMULATED): the real messaging module, its one e-mail entrypoint replaced by a counter. The dispatcher
   // above it (lib/providers/dispatch.ts dispatchEmail — every gate) is REAL; nothing is sent.
-  "@/lib/providers/messaging": `export * from ${JSON.stringify(fileUrl("lib/providers/messaging/index.ts"))}; export async function sendEmail(a){ globalThis.__W159G.emails.push(a); return { success: true, provider: "simulated_email", providerMessageId: "sim-" + globalThis.__W159G.emails.length } }`,
+  // The text entrypoint likewise (§P): the dispatcher above it (dispatchSms — every gate) is REAL; nothing is sent.
+  "@/lib/providers/messaging": `export * from ${JSON.stringify(fileUrl("lib/providers/messaging/index.ts"))}; export async function sendEmail(a){ globalThis.__W159G.emails.push(a); return { success: true, provider: "simulated_email", providerMessageId: "sim-" + globalThis.__W159G.emails.length } }; export async function sendSMS(a){ globalThis.__W159G.sms.push(a); return { success: true, messageId: "sim-sms-" + globalThis.__W159G.sms.length, status: "queued" } }`,
+  // COUNTED dial (§P): the step right before a call is placed — the tenant's Twilio credentials — is a counter that answers
+  // "not configured", so a call that passed every gate is counted and never dialled. The gate stack above it is REAL.
+  "@/lib/voice/twilio-tenancy": `export * from ${JSON.stringify(fileUrl("lib/voice/twilio-tenancy.ts"))}; export async function resolveTenantTwilioCreds(){ globalThis.__W159G.dials++; return null }`,
+  // COUNTED Lob address verification (§P): the CASS check a lead postcard buys before printing.
+  "@/lib/external/lob-address-verify": `export * from ${JSON.stringify(fileUrl("lib/external/lob-address-verify.ts"))}; export async function verifyAddressViaLob(a){ globalThis.__W159G.lobVerifies.push(a); return { data: null, cost: 0 } }`,
+  // THE OWNER'S SWITCH (§P): the real policy module, its one switch readable per run (getter) so the TCPA evidence rule can be
+  // proved with the policy off. Absent an override the module's own value is used.
+  "@/lib/lead-pipeline/social-identity-resolve": `import * as R from ${JSON.stringify(fileUrl("lib/lead-pipeline/social-identity-resolve.ts"))}; export * from ${JSON.stringify(fileUrl("lib/lead-pipeline/social-identity-resolve.ts"))}; export const IDENTITY_INFERRED_OUTREACH_POLICY = { get name(){ return (R.IDENTITY_INFERRED_OUTREACH_POLICY && R.IDENTITY_INFERRED_OUTREACH_POLICY.name) || "identity_inferred_outreach" }, get mode(){ const m = globalThis.__W159G.inferredOutreachMode; return m || (R.IDENTITY_INFERRED_OUTREACH_POLICY && R.IDENTITY_INFERRED_OUTREACH_POLICY.mode) || "refuse_until_self_identified" } }`,
   // COUNTED PeopleData transport (SIMULATED): the real adapter module, its one person/enrich entrypoint replaced by a counter that
   // answers from the run's fixture (§O decides the score and whether the fixture honours the asked min_likelihood). Nothing is bought.
   "@/lib/providers/peopledata/client": `export * from ${JSON.stringify(fileUrl("lib/providers/peopledata/client.ts"))}; export async function enrichPerson(_key, q){ const G = globalThis.__W159G; G.pdlCalls.push(q); const f = G.pdlReply; return f ? f(q) : { ok: false, status: 404, data: null, error: "counting seam — no match" } }`,
-  // The platform PeopleData LICENSE, switched on for one §O run only (SIMULATED): the real chooser module; its two account answers
-  // are replaced only while pdlLicensed is set — otherwise they are the module's own (dormant by declaration).
-  "@/lib/ai-isa/property-lookup-rail": `import * as R from ${JSON.stringify(fileUrl("lib/ai-isa/property-lookup-rail.ts"))}; export * from ${JSON.stringify(fileUrl("lib/ai-isa/property-lookup-rail.ts"))}; export function isPlatformProviderLicensed(p, a){ return (globalThis.__W159G.pdlLicensed && p === "peopledata") || R.isPlatformProviderLicensed(p, a) }; export function decidePrePull(n){ return globalThis.__W159G.pdlLicensed && ((n && n.providers) || []).includes("peopledata") ? { stage: "go", reasons: [] } : R.decidePrePull(n) }`,
+  // The platform PeopleData LICENSE, switched on for one §O run only (SIMULATED): the real chooser module; its three account
+  // answers (the license, the pre-pull plan, and the drain's route filter licensedContactRoute) are replaced only while
+  // pdlLicensed is set — otherwise they are the module's own (dormant by declaration).
+  "@/lib/ai-isa/property-lookup-rail": `import * as R from ${JSON.stringify(fileUrl("lib/ai-isa/property-lookup-rail.ts"))}; export * from ${JSON.stringify(fileUrl("lib/ai-isa/property-lookup-rail.ts"))}; export function isPlatformProviderLicensed(p, a){ return (globalThis.__W159G.pdlLicensed && p === "peopledata") || R.isPlatformProviderLicensed(p, a) }; export function decidePrePull(n){ return globalThis.__W159G.pdlLicensed && ((n && n.providers) || []).includes("peopledata") ? { stage: "go", reasons: [] } : R.decidePrePull(n) }; export function licensedContactRoute(route, a){ const r = R.licensedContactRoute ? R.licensedContactRoute(route, a) : route; return globalThis.__W159G.pdlLicensed && route && (route.providers || []).includes("peopledata") && !r.providers.includes("peopledata") ? { ...r, providers: route.providers.filter((p) => p === "peopledata" || r.providers.includes(p)) } : r }`,
   // COUNTED model router (the review-request draft injects its own generate seam; any default call is counted).
   "@/lib/ai/models": `export * from ${JSON.stringify(fileUrl("lib/ai/models.ts"))}; export async function generateObjectRouted(){ globalThis.__W159G.modelCalls++; throw new Error("counting seam — no model call") }`,
 }
@@ -154,6 +180,16 @@ async function withEnv<T>(names: Record<string, string | null>, fn: () => Promis
   const prev: Record<string, string | undefined> = {}
   for (const [k, v] of Object.entries(names)) { prev[k] = process.env[k]; if (v === null) delete process.env[k]; else process.env[k] = v }
   try { return await fn() } finally { for (const [k, v] of Object.entries(prev)) { if (v === undefined) delete process.env[k]; else process.env[k] = v } }
+}
+/** The network is REFUSED for the run: every fetch is recorded and rejected, so a fixture person can never leave the process
+ *  (§O and §P assert the record is empty — a refusal here is a finding, not a pass). */
+async function noNetwork<T>(f: () => Promise<T>): Promise<T> {
+  const f0 = globalThis.fetch
+  globalThis.fetch = (async (input: unknown) => {
+    G.__W159G.fetchAttempts.push(String((input as { url?: string } | null)?.url ?? input))
+    throw new Error("wave159-g-guard: network refused — nothing leaves the process")
+  }) as typeof fetch
+  try { return await f() } finally { globalThis.fetch = f0 }
 }
 const fn = (mod: any, name: string): any => (mod && typeof mod[name] === "function" ? mod[name] : null)
 const absent = (what: string) => `ABSENT in ${ROOT === process.cwd() ? "this tree" : "the tree under test"}: ${what}`
@@ -239,6 +275,54 @@ function callBeforeDecision(src: string, callee: string, decision: string): bool
   if (calls.length === 0) return true
   const first = s.search(new RegExp(`\\b${decision}\\(`))
   return first >= 0 && calls.every((c) => c > first)
+}
+/**
+ * The structural finder for THE GATE (§O): inside identityInferredOutreachPolicy every `return` is `null` (step aside) or
+ * `refuse(` (whose result is `suppressed: true`); its one call site returns only a truthy verdict; and the stamp reader
+ * (inferredIdentityStamps) is called nowhere else in the gate. Reads stripped source with strings blanked.
+ */
+function policyOnlyRefuses(src: string): string[] {
+  const s = blankStrings(stripComments(src))
+  const start = s.search(/\basync function identityInferredOutreachPolicy\s*\(/)
+  if (start < 0) return ["no identityInferredOutreachPolicy in the gate"]
+  const endAt = s.indexOf("\n}\n", start)
+  const end = endAt < 0 ? s.length : endAt
+  const body = s.slice(start, end)
+  const out: string[] = []
+  for (const m of body.matchAll(/\breturn\b[ \t]*([^\n]*)/g)) {
+    if (!/^(null\b|refuse\()/.test(m[1].trim())) out.push(`the policy returns something other than null or a refusal: return ${m[1].trim().slice(0, 60)}`)
+  }
+  if (!/const refuse = \([^)]*\)[^=\n]*=>\s*\(\{\s*suppressed: true,/.test(body)) out.push("the policy's refusal does not build suppressed: true")
+  const declAt = s.indexOf("identityInferredOutreachPolicy(", start)
+  const sites = [...s.matchAll(/\bidentityInferredOutreachPolicy\(/g)].map((m) => m.index ?? 0).filter((i) => i !== declAt)
+  if (sites.length !== 1) out.push(`the policy is called from ${sites.length} places (expected exactly one)`)
+  else if (!/const (\w+) = await identityInferredOutreachPolicy\([^)]*\)\s*if \(\1\) return \1\b/.test(s.slice(Math.max(0, sites[0] - 40), sites[0] + 200))) {
+    out.push("the call site does something other than return the refusal")
+  }
+  for (const m of s.matchAll(/\binferredIdentityStamps\(/g)) if ((m.index ?? 0) < start || (m.index ?? 0) > end) out.push("the stamp is read outside the policy")
+  return out
+}
+
+/**
+ * The structural finder for THE DRAIN (§O): every use of `identityInferred` in enrichment-orchestrator.ts is its declaration,
+ * a `!identityInferred && …` that forces a "verified" flag false, or the provenance layer that re-stamps the match as inferred
+ * with the prior inferred stamps spread LAST. Reads stripped source with strings blanked.
+ */
+function drainOnlyForcesFalse(src: string): string[] {
+  const s = blankStrings(stripComments(src))
+  const uses = [...s.matchAll(/\bidentityInferred\b/g)].map((m) => m.index ?? 0)
+  if (uses.length === 0) return ["the drain never reads the inferred stamp"]
+  const out: string[] = []
+  for (const at of uses) {
+    const around = s.slice(Math.max(0, at - 6), at + 160)
+    const ok = /^const identityInferred = Object\.keys\(priorInferred\)\.length > 0/.test(s.slice(at - 6))
+      || (s[at - 1] === "!" && /^identityInferred && /.test(s.slice(at, at + 20)))
+      // a provider's 'verified' flag ANDed with "not inferred" (the drain keeps `mvRaw === true` first — conversion-gate's rule)
+      || (s[at - 1] === "!" && /const (?:mailingVerified|emailFlagVerified): boolean = [^\n;]*=== true && !$/.test(s.slice(Math.max(0, at - 160), at)))
+      || /^identityInferred\s*\?\s*\{\s*\.\.\.stampFieldProvenance\([^}]*\),\s*\.\.\.priorInferred\s*\}/.test(s.slice(at, at + 200))
+    if (!ok) out.push(`a use that neither forces a flag false nor keeps the stamp: …${around.replace(/\s+/g, " ").slice(0, 90)}…`)
+  }
+  return out
 }
 function sourceFiles(dir: string, out: string[] = []): string[] {
   const abs = join(ROOT, dir)
@@ -1036,6 +1120,8 @@ async function main() {
 
   // ══ §O OC-25 / G159-17 (follow-up) — a handle is not a name: the PeopleData lookup of a Reddit handle ═══════════════════════
   section("§O OC-25 — a public handle + own statement stays a person signal; a provider match is kept only at the top tier, stamped, and gated")
+  // The inferred lead the REAL pipeline (and the REAL drain) wrote — §P judges the outreach policy on exactly that record.
+  let o3Lead: Row | null = null
   {
     const sir = await load("lib/lead-pipeline/social-identity-resolve.ts").catch(() => null)
     const decide = fn(sir, "decideHandleIdentityMatch")
@@ -1063,7 +1149,9 @@ async function main() {
     // O3 · THE REAL raw-record pipeline (lib/lead-pipeline/pipeline-processor.ts processRawRecord) on a handle-only Reddit record.
     // The platform PeopleData account is dormant by declaration — first proved here (zero lookups) — then switched ON for the run
     // (SIMULATED license) so the path that would run after activation is the one judged.
-    const PERSON = { id: "pdl-sim-1", full_name: "dana rivera", first_name: "dana", last_name: "rivera", emails: [{ address: "dana.rivera@guard-mail.com", type: "personal" }], phone_numbers: ["+18505550142"], birth_year: 1986, sex: "female", job_title: "nurse", location_locality: "pace", location_region: "florida" }
+    // F7: the person carries a structured street address, so PeopleData's own mapping calls BOTH the e-mail and the address
+    // "verified" on its likelihood alone (the positive control below proves it does).
+    const PERSON = { id: "pdl-sim-1", full_name: "dana rivera", first_name: "dana", last_name: "rivera", emails: [{ address: "dana.rivera@guard-mail.com", type: "personal" }], phone_numbers: ["+18505550142"], birth_year: 1986, sex: "female", job_title: "nurse", location_locality: "pace", location_region: "florida", location_street_address: "14 harbor view dr", location_postal_code: "32571" }
     const rawRow = (rid: string, handle: string): Row => ({ id: rid, brokerage_id: B1, source: "reddit_intent", source_channel: "reddit_intent", source_origin: "brokerage", processing_status: "pending", created_at: iso(0), observed_at: iso(0), signal_at: iso(-1), raw_data: { text: STATEMENT }, normalized_preview: { username: handle, city: "Pace", state: "FL", intentType: "selling", intentSignals: ["selling"], sourceUrl: "https://www.reddit.com/r/Pensacola/comments/o1/pcs/" }, lead_id: null, error_message: null })
     const R0 = id(), R1 = id(), R2 = id(), R3 = id(), R4 = id(), CH = id()
     const w = world({
@@ -1079,7 +1167,8 @@ async function main() {
     // min_likelihood, exactly as the API does — unless `ignoreFloor` (a NEGATIVE CONTROL: a provider that answers below it).
     const reply = (score: number, person: Row, ignoreFloor = false) => (q: Row) =>
       (ignoreFloor || score >= Number(q.minLikelihood ?? 0)) ? { ok: true, status: 200, data: { status: 200, likelihood: score, data: person }, error: null } : { ok: false, status: 404, data: null, error: "no match at or above min_likelihood" }
-    const run = async (rid: string) => drive(async () => processRaw(rid, B1))
+    G.__W159G.fetchAttempts = []
+    const run = async (rid: string) => drive(() => noNetwork(() => processRaw(rid, B1)))
     const rawOf = (rid: string) => (w.tables.raw_scraped_leads as Row[]).find((r) => r.id === rid)
     const leadOf = (rid: string) => (w.tables.leads as Row[]).find((l) => Array.isArray(l.source_raw_ids) && l.source_raw_ids.includes(rid))
     // Any table but the suppression list the run seeded with the e-mail (O4's "the person said stop").
@@ -1126,6 +1215,38 @@ async function main() {
       check("OC-25 · the stamp is READ: the contact card's one provenance reader shows 'identity inferred' beside the e-mail and the phone (lead→contact promotion copies the profile)",
         card?.email?.capability === CAP && card?.phone?.capability === CAP && card?.email?.source === "peopledata", card ? { email: card.email, phone: card.phone } : absent("fieldProvenanceForDisplay"))
 
+      // F7 · INFERRED IS NOT VERIFIED (follow-up 2). "Verified" means a deliverability / ownership check ran on the address; the
+      // adapter's flags come from PeopleData's own likelihood (10 of 10 here), and no check ran on either address.
+      const pdlSays = fn(await load("lib/external/peopledata-client.ts").catch(() => null), "mapPeopleDataPerson")?.(PERSON, { likelihood: TOP })
+      check("F7 · a TOP-TIER inferred match is stored UNVERIFIED: email_verified and mailing_address_verified are false on the lead, the address still stamped inferred (POSITIVE CONTROL: the adapter itself calls both 'verified' at likelihood 10 — the write is what refuses it)",
+        !!lead && pdlSays?.emailVerified === true && pdlSays?.mailingAddressVerified === true && lead.email_verified === false && lead.mailing_address_verified === false && !!lead.mailing_address && fp.mailing_address?.capability === CAP,
+        { adapter: pdlSays ? { email: pdlSays.emailVerified, mail: pdlSays.mailingAddressVerified } : absent("mapPeopleDataPerson"), stored: lead ? { email_verified: lead.email_verified, mailing_address_verified: lead.mailing_address_verified, mailing_address: lead.mailing_address, stamp: fp.mailing_address?.capability } : null })
+      // F7 · THE ENRICHMENT DRAIN (lib/lead-pipeline/enrichment-orchestrator.ts processEnrichmentQueue) re-asks PeopleData about
+      // the inferred lead by its inferred name / e-mail / phone; PeopleData then matches its OWN record (top tier, SIMULATED).
+      const drainQueue = fn(await load("lib/lead-pipeline/enrichment-orchestrator.ts").catch(() => null), "processEnrichmentQueue")
+      const QE = id()
+      if (lead) ((w.tables.lead_enrichment_queue ??= []) as Row[]).push({ id: QE, brokerage_id: B1, lead_id: lead.id, contact_id: null, status: "pending", enrichment_type: "osint_profile", trigger_type: "manual", retry_count: 0, max_retries: 3, queued_at: iso(0) })
+      G.__W159G.pdlCalls = []; G.__W159G.pdlReply = reply(TOP, PERSON)
+      const dq = drainQueue && lead ? await drive(() => noNetwork(() => drainQueue(B1, { queueEntryId: QE, supabase: w }))) : { r: undefined, threw: absent("processEnrichmentQueue") }
+      const drained = leadOf(R3)
+      const fpD = (drained?.enrichment_profile?.field_provenance ?? {}) as Record<string, Row>
+      const qRow = ((w.tables.lead_enrichment_queue ?? []) as Row[]).find((q) => q.id === QE)
+      check("F7 · the REAL enrichment drain's top-tier re-match of the inferred lead keeps both flags FALSE and every inferred stamp — the re-match lands as inferred, never as an ordinary (or 'verified') enrichment",
+        !dq.threw && G.__W159G.pdlCalls.length === 1 && qRow?.status === "completed" && !!drained?.last_enriched_at && drained?.email_verified === false && drained?.mailing_address_verified === false
+          && ["first_name", "last_name", "email", "phone", "mailing_address"].every((k) => fpD[k]?.capability === CAP && fpD[k]?.source === "peopledata") && Object.values(fpD).every((s) => s?.capability === CAP || s?.capability === "lead.acquire"),
+        { threw: dq.threw, result: dq.r, lookups: G.__W159G.pdlCalls.length, queue: qRow?.status, error: qRow?.error_message, flags: { email: drained?.email_verified, mail: drained?.mailing_address_verified }, stamps: Object.fromEntries(Object.entries(fpD).map(([k, s]) => [k, `${s?.source}/${s?.capability}`])) })
+      o3Lead = drained ? JSON.parse(JSON.stringify(drained)) : null
+      // The planners judge the lead as the system now holds it (the pipeline's write, then the drain's — which also filled the
+      // mailing city / state / ZIP, so the postcard is plannable on the address alone).
+      const firstTouch = fn(await load("lib/ai-isa/speed-to-lead-policy.ts").catch(() => null), "firstTouchDecision")
+      const nurture = fn(await load("lib/ai-isa/lead-nurture.ts").catch(() => null), "chooseLeadNurtureChannels")
+      const touch = (row: Row | undefined) => firstTouch?.({ kind: "lead", now: NOW, createdAt: NOW, firstTouchedAt: null, agentLastTouchAt: null, consent: { email_verified: row?.email_verified ?? null, email_opt_out: row?.email_opt_out ?? null, mailing_address_verified: row?.mailing_address_verified ?? null } })
+      const claimed = drained ? { ...drained, email_verified: pdlSays?.emailVerified === true, mailing_address_verified: pdlSays?.mailingAddressVerified === true } : undefined
+      const tStored = touch(drained), tClaimed = touch(claimed), nStored = nurture?.(drained), nClaimed = nurture?.(claimed)
+      check("F7 · the planners that send on a VERIFIED address do not pick the inferred one: speed-to-lead's first touch finds no permitted channel, lead nurture picks neither the e-mail nor the postcard (POSITIVE CONTROL: with the flags the provider claimed, the same planners pick the e-mail and the postcard)",
+        tStored?.shouldTouch === false && tStored?.channel === null && tClaimed?.channel === "email" && nStored?.email === false && nStored?.postcard === false && nClaimed?.email === true && nClaimed?.postcard === true,
+        { stored: { firstTouch: tStored, nurture: nStored }, claimed: { firstTouch: tClaimed, nurture: nClaimed }, mailing: drained ? [drained.mailing_address, drained.mailing_city, drained.mailing_state, drained.mailing_zip] : null })
+
       // a held record is never written by an inference: the same top-tier match pointing at a contact the tenant already has
       const heldBefore = JSON.stringify((w.tables.contacts as Row[]).find((c) => c.id === CH))
       G.__W159G.pdlCalls = []; G.__W159G.pdlReply = reply(10, { ...PERSON, id: "pdl-sim-2", full_name: "robin held", first_name: "robin", last_name: "held", emails: [{ address: "robin.held@guard-mail.com" }], phone_numbers: ["+18505550199"] })
@@ -1135,6 +1256,8 @@ async function main() {
       check("OC-25 · an inferred identity that matches a contact the tenant already holds writes NOTHING onto it (no phone filled, no confidence raised, no field touched); the match is logged, flagged, as skipped",
         !d4.threw && JSON.stringify(heldAfter) === heldBefore && !heldAfter?.phone && !leadOf(R4) && dedup4.some((l) => l.stage === "post_enrichment" && l.action_taken === "skipped" && l.match_details?.identity_inferred?.capability === CAP),
         { threw: d4.threw, held: { phone: heldAfter?.phone, changed: JSON.stringify(heldAfter) !== heldBefore }, dedup: dedup4.map((l) => ({ stage: l.stage, action: l.action_taken, flagged: !!l.match_details?.identity_inferred })) })
+      check("OC-25 · nothing left the process: every pipeline and drain run above made ZERO network requests (the network was refused for each, and the record of attempts is empty)",
+        G.__W159G.fetchAttempts.length === 0, G.__W159G.fetchAttempts)
     } finally { G.__W159G.pdlLicensed = false; G.__W159G.pdlReply = null }
 
     // O4 · OUTREACH only through the normal gates: the inferred e-mail is on the tenant's suppression list (the person said
@@ -1145,12 +1268,203 @@ async function main() {
     check("OC-25 · an inferred e-mail is used for outreach ONLY through the dispatcher's normal gates: suppressed → refused with the reason; a lead-keyed text → refused; zero provider calls",
       mail?.success === false && mail?.providerKey === "compliance_gate" && /suppress|unsubscrib/i.test(String(mail?.error)) && sms?.success === false && G.__W159G.emails.length === 0,
       { mail, sms })
-    // No code path reads the stamp to skip a gate: outside the writer (pipeline-processor) and the rule's own module, nothing
-    // in app/ or lib/ names it. POSITIVE CONTROL: the scan finds the writer's own use.
-    const NAMES = /identityInferred|identity_inferred|IDENTITY_INFERRED_CAPABILITY|decideHandleIdentityMatch/
+    // No code path reads the stamp to SKIP a gate. The code that names it is exactly: the rule, its one writer, the one gate
+    // that reads it (and may only ADD a refusal) and the drain that keeps it (and may only force a "verified" flag false).
+    // POSITIVE CONTROL: the scan finds the writer, the gate and the drain.
+    const NAMES = /identityInferred|identity_inferred|IDENTITY_INFERRED_CAPABILITY|IDENTITY_INFERRED_OUTREACH_POLICY|decideHandleIdentityMatch|inferredIdentityStamps/
+    const ROLES: Record<string, string> = {
+      "lib/lead-pipeline/social-identity-resolve.ts": "the rule and the policy's switch",
+      "lib/lead-pipeline/pipeline-processor.ts": "the one writer",
+      "lib/kernel/compliance/check-suppression.ts": "the one gate (a refusal only)",
+      "lib/lead-pipeline/enrichment-orchestrator.ts": "the drain (keeps the stamp, forces the flags false)",
+    }
     const readers = sourceFiles("lib").concat(sourceFiles("app")).filter((f) => NAMES.test(raw(f)) && NAMES.test(code(f)))
-    check("OC-25 · nothing reads the identity_inferred stamp to skip a consent / suppression / over-touch gate — the only code that names it is the rule and its one writer (POSITIVE CONTROL: the writer is found)",
-      readers.includes("lib/lead-pipeline/pipeline-processor.ts") && readers.every((f) => ["lib/lead-pipeline/pipeline-processor.ts", "lib/lead-pipeline/social-identity-resolve.ts"].includes(f)), readers)
+    check("OC-25 · nothing reads the identity_inferred stamp to skip a consent / suppression / over-touch gate — the only code that names it is the rule, its one writer, the one gate and the drain (POSITIVE CONTROL: the writer, the gate and the drain are found)",
+      ["lib/lead-pipeline/pipeline-processor.ts", "lib/kernel/compliance/check-suppression.ts", "lib/lead-pipeline/enrichment-orchestrator.ts"].every((f) => readers.includes(f)) && readers.every((f) => f in ROLES),
+      readers.map((f) => `${f}${ROLES[f] ? "" : "  ← NOT one of the four"}`))
+    const gateSrc = raw("lib/kernel/compliance/check-suppression.ts"), drainSrc = raw("lib/lead-pipeline/enrichment-orchestrator.ts")
+    const gateProblems = policyOnlyRefuses(gateSrc)
+    const gateMutant = policyOnlyRefuses(gateSrc.replace(/(async function identityInferredOutreachPolicy[\s\S]*?)return null/, "$1return { suppressed: false, skipped: true }"))
+    check("OC-25 · the GATE's use only ADDS a refusal: inside the policy every return is 'step aside' (null) or a refusal (suppressed: true), its one call site returns only a refusal, and nothing else in the gate reads the stamp (POSITIVE CONTROL: a copy whose policy returns a verdict of its own is caught)",
+      gateProblems.length === 0 && gateMutant.length > 0, { problems: gateProblems, mutant: gateMutant })
+    const drainProblems = drainOnlyForcesFalse(drainSrc)
+    const drainMutant = drainOnlyForcesFalse(drainSrc.replace("mvRaw === true && !identityInferred", "mvRaw === true || identityInferred"))
+    check("OC-25 · the DRAIN's use only forces a 'verified' flag false and keeps the inferred stamps (layered last) — no other use (POSITIVE CONTROL: a copy that turns the stamp into 'verified' is caught)",
+      drainProblems.length === 0 && drainMutant.length > 0, { problems: drainProblems, mutant: drainMutant })
+  }
+
+  // ══ §P Follow-up 2 — THE INFERRED-IDENTITY OUTREACH POLICY at the REAL send door of every channel ════════════════════════════
+  section("§P Follow-up 2 — identity_inferred_outreach: an inferred-only address is not contacted by any automated channel; first-party evidence passes to the normal gates")
+  {
+    const sir = await load("lib/lead-pipeline/social-identity-resolve.ts").catch(() => null)
+    const dispatch = await load("lib/providers/dispatch.ts").catch(() => null)
+    const voice = await load("lib/voice/twilio-outbound.ts").catch(() => null)
+    const CAP = String(sir?.IDENTITY_INFERRED_CAPABILITY ?? "person.identity_inferred")
+    const POLICY_RE = /identity_inferred_outreach: /
+    const realPolicy = sir?.IDENTITY_INFERRED_OUTREACH_POLICY
+    check("P0 · the policy is ONE named value carrying the owner's switch: name identity_inferred_outreach, default 'refuse_until_self_identified' (the safe default until the owner answers OC-25's question)",
+      realPolicy?.name === "identity_inferred_outreach" && realPolicy?.mode === "refuse_until_self_identified", realPolicy ?? absent("IDENTITY_INFERRED_OUTREACH_POLICY"))
+    const tree = sourceFiles("lib").concat(sourceFiles("app"))
+    const namers = tree.filter((f) => raw(f).includes("IDENTITY_INFERRED_OUTREACH_POLICY") && code(f).includes("IDENTITY_INFERRED_OUTREACH_POLICY"))
+    const callers = tree.filter((f) => raw(f).includes("identityInferredOutreachPolicy(") && /\bidentityInferredOutreachPolicy\(/.test(blankStrings(code(f))))
+    check("P0 · ONE place, not a scattered flag read: the switch is named only by its own module and the one suppression read every send door rides (check-suppression.ts), and only that gate runs the policy — no send door reads it itself (POSITIVE CONTROL: the gate is found)",
+      namers.includes("lib/kernel/compliance/check-suppression.ts") && namers.every((f) => ["lib/lead-pipeline/social-identity-resolve.ts", "lib/kernel/compliance/check-suppression.ts"].includes(f)) && callers.length === 1 && callers[0] === "lib/kernel/compliance/check-suppression.ts",
+      { namers, callers })
+
+    // The inferred profile is the one the REAL pipeline wrote and the REAL drain kept (§O); a hand-made one stands in only when
+    // §O produced none (then P1 fails and says so).
+    const handMade = { field_provenance: Object.fromEntries(["first_name", "last_name", "email", "phone", "mailing_address"].map((k) => [k, { source: "peopledata", capability: CAP, purpose: "enrichment", retrievedAt: iso(0), matchConfidence: "1" }])) }
+    const PROFILE = (o3Lead?.enrichment_profile as Row | undefined) ?? handMade
+    const o3fp = ((o3Lead?.enrichment_profile as Row | undefined)?.field_provenance ?? {}) as Record<string, Row>
+    check("P1 · the policy is judged on the profile the REAL pipeline wrote and the REAL drain kept (§O's top-tier inferred lead): its e-mail, phone and mailing address are stamped identity_inferred, and it is stored unverified",
+      !!o3Lead && ["email", "phone", "mailing_address"].every((k) => o3fp[k]?.capability === CAP) && o3Lead.email_verified === false && o3Lead.mailing_address_verified === false,
+      o3Lead ? Object.fromEntries(["email", "phone", "mailing_address"].map((k) => [k, o3fp[k]?.capability])) : "§O produced no inferred lead")
+    const FIRST_PARTY = { field_provenance: Object.fromEntries(["first_name", "email", "phone", "mailing_address"].map((k) => [k, { source: "website_form", capability: "lead.acquire", purpose: "acquisition", retrievedAt: iso(-2), matchConfidence: null }])) }
+
+    type Addr = { email: string; phone: string; street: string; zip: string }
+    const INF: Addr = { email: "inferred.person@guard-mail.com", phone: "+18505550161", street: "14 Harbor View Dr", zip: "32571" }
+    const FLAG: Addr = { email: "inferred.flagged@guard-mail.com", phone: "+18505550162", street: "22 Bayou Ln", zip: "32571" }
+    const FP: Addr = { email: "first.party@guard-mail.com", phone: "+18505550171", street: "9 Live Oak Ct", zip: "32571" }
+    const SELF: Addr = { email: "self.identified@guard-mail.com", phone: "+18505550181", street: "3 Pine St", zip: "32571" }
+    const REPLY: Addr = { email: "replied@guard-mail.com", phone: "+18505550191", street: "8 Cedar St", zip: "32571" }
+    const PUB: Addr = { email: "commented@guard-mail.com", phone: "+18505550192", street: "6 Birch St", zip: "32571" }
+    const XO: Addr = { email: "other.office@guard-mail.com", phone: "+18505550199", street: "5 Elm St", zip: "32570" }
+    const PUBL: Addr = { email: "commented.lead@guard-mail.com", phone: "+18505550193", street: "7 Walnut St", zip: "32571" }
+    const REPLYL: Addr = { email: "replied.lead@guard-mail.com", phone: "+18505550194", street: "4 Maple St", zip: "32571" }
+    const CI = id(), CK = id(), CJ = id(), CF = id(), CS = id(), CR = id(), CP = id(), CX = id(), CXB = id(), LI = id(), LP = id(), LR = id()
+    const person = (cid: string, a: Addr, o: Row = {}): Row => ({
+      id: cid, contact_id: id(), brokerage_id: B1, first_name: "Dana", last_name: "Rivera", email: a.email, phone: a.phone,
+      mailing_address: a.street, mailing_city: "Pace", mailing_state: "FL", mailing_zip: a.zip, state: null, status: "active",
+      tcpa_consent: false, dnc_status: false, dnc_verified_at: iso(0), deleted_at: null, enrichment_profile: PROFILE, ...o,
+    })
+    // A lead copied from §O's top-tier inferred lead, at its own address.
+    const inferredLead = (lid: string, a: Addr): Row => ({
+      ...(o3Lead ?? {}), id: lid, brokerage_id: B1, contact_id: null, raw_record_id: null, source_raw_ids: [],
+      email: a.email, phone: a.phone, mailing_address: a.street, mailing_city: "Pace", mailing_state: "FL", mailing_zip: a.zip,
+      enrichment_profile: PROFILE, email_verified: o3Lead?.email_verified ?? false, mailing_address_verified: o3Lead?.mailing_address_verified ?? false,
+      email_opt_out: false, direct_mail_opt_out: false, dnc_status: false, opt_out_channels: [],
+    })
+    const w = world({
+      users: [{ id: U1, brokerage_id: B1, user_type: "agent", status: "active", deleted_at: null }],
+      contacts: [
+        person(CI, INF),                                                   // inferred only
+        person(CK, FLAG, { tcpa_consent: true }),                          // inferred, the TCPA FLAG set but no consent record
+        person(CJ, FP),                                                    // inferred, and the same address ALSO held first-party ↓
+        person(CF, { email: "First.Party@guard-mail.com", phone: "(850) 555-0171", street: "9 LIVE OAK CT.", zip: "32571" }, { first_name: "Robin", enrichment_profile: FIRST_PARTY }),
+        person(CS, SELF),                                                  // inferred, then the person consented on a form
+        person(CR, REPLY),                                                 // inferred, then the person replied by e-mail
+        person(CP, PUB),                                                   // inferred, and the person only COMMENTED publicly
+        person(CX, XO),                                                    // inferred; ANOTHER office holds the address first-party ↓
+        person(CXB, XO, { brokerage_id: B2, enrichment_profile: FIRST_PARTY }),
+      ],
+      leads: [
+        inferredLead(LI, INF),                                             // inferred only
+        inferredLead(LP, PUBL),                                            // inferred, and the lead only COMMENTED publicly ↓
+        inferredLead(LR, REPLYL),                                          // inferred, then the lead wrote back privately ↓
+      ],
+      contact_consent_events: [{ id: id(), brokerage_id: B1, contact_id: CS, lead_id: null, consented: true, channel: "email", source: "website_form", created_at: iso(-1) }],
+      messages: [
+        { id: id(), brokerage_id: B1, contact_id: CR, conversation_id: null, direction: "inbound", type: "email", body: "Yes, please send the plan.", created_at: iso(-1) },
+        { id: id(), brokerage_id: B1, contact_id: CP, conversation_id: null, direction: "inbound", type: "social_comment", body: "Nice listing!", created_at: iso(-1) },
+      ],
+      // THE ONE inbound record for a lead (lib/communications/inbound-record.ts recordOnLeadHistory writes the channel).
+      lead_conversation_history: [
+        { id: id(), lead_id: LP, brokerage_id: B1, channel: "social_comment", direction: "inbound", message_content: "Great area!", metadata: {}, occurred_at: iso(-1) },
+        { id: id(), lead_id: LR, brokerage_id: B1, channel: "email", direction: "inbound", message_content: "Yes, send the plan.", metadata: {}, occurred_at: iso(-1) },
+      ],
+      contact_suppression_list: [], platform_suppression_list: [],
+      tenant_phone_numbers: [{ id: id(), brokerage_id: B1, phone_number: "+18505550100", is_active: true, agent_user_id: null }],
+    })
+    G.__W159G.emails = []; G.__W159G.sms = []; G.__W159G.dials = 0; G.__W159G.lobVerifies = []; G.__W159G.fetchAttempts = []
+    let n = 0
+    const withMode = async <T>(mode: string | null, f: () => Promise<T>): Promise<T> => {
+      const prev = G.__W159G.inferredOutreachMode
+      G.__W159G.inferredOutreachMode = mode
+      try { return await f() } finally { G.__W159G.inferredOutreachMode = prev }
+    }
+    const at = <T>(f: () => Promise<T>) => drive(() => noNetwork(f))
+    const email = (o: Row, mode: string | null = null) => fn(dispatch, "dispatchEmail") ? withMode(mode, () => at(() => dispatch.dispatchEmail({ brokerageId: B1, subject: `The plan you asked about (${++n})`, html: "<p>Here is the week-by-week plan.</p>", channelPurpose: "conversation", ...o }))) : Promise.resolve({ r: undefined, threw: absent("dispatchEmail") })
+    const text = (o: Row, mode: string | null = null) => fn(dispatch, "dispatchSms") ? withMode(mode, () => at(() => dispatch.dispatchSms({ brokerageId: B1, message: `Here is the plan (${++n})`, channelPurpose: "conversation", ...o }))) : Promise.resolve({ r: undefined, threw: absent("dispatchSms") })
+    const call = (o: Row, mode: string | null = null) => fn(voice, "placeOutboundAiCall") ? withMode(mode, () => at(() => voice.placeOutboundAiCall(w, { brokerageId: B1, initiatedBy: U1, objective: `Follow up on the plan (${++n})`, ...o }))) : Promise.resolve({ r: undefined, threw: absent("placeOutboundAiCall") })
+    const post = (a: Addr, o: Row, mode: string | null = null) => fn(dispatch, "dispatchDirectMail") ? withMode(mode, () => at(() => dispatch.dispatchDirectMail({ brokerageId: B1, recipientName: "Current Resident", mailingAddress: a.street, city: "Pace", state: "FL", zip: a.zip, templateId: `tmpl_w159g_front_${++n}`, backTemplateId: "tmpl_w159g_back", pieceType: "postcard", ...o }))) : Promise.resolve({ r: undefined, threw: absent("dispatchDirectMail") })
+    const ledger = (action: string, sid: string) => { const r = (w.tables.agent_action_ledger as Row[]).filter((x) => x.action === action && x.subject_id === sid).at(-1); return r ? { status: r.status, by: r.detail?.refused_by ?? null, outcome: r.outcome ?? null, why: [r.detail?.governance?.rationale, r.error].filter(Boolean).join(" | ") } : null }
+    const refusedByPolicy = (d: { r?: Row | undefined; threw: string | null }) => !d.threw && d.r?.success === false && d.r?.providerKey === "compliance_gate" && POLICY_RE.test(String(d.r?.error))
+    const notPolicy = (d: { r?: Row | undefined; threw: string | null }) => !d.threw && !POLICY_RE.test(String(d.r?.error ?? ""))
+    const brief = (d: { r?: Row | undefined; threw: string | null }) => ({ threw: d.threw, ok: d.r?.success ?? d.r?.ok, by: d.r?.providerKey ?? d.r?.blockReason, error: String(d.r?.error ?? "").slice(0, 220) })
+
+    // ── P2 · E-MAIL (dispatchEmail — contact-keyed, lead-keyed, address-only) ────────────────────────────────────────────────
+    const e1 = await email({ contactId: CI, to: INF.email })
+    const e2 = await email({ leadId: LI, to: INF.email })
+    const e3 = await email({ to: INF.email })
+    check("P2 E-MAIL · an inferred-only address is REFUSED at the real e-mail door with the policy's own reason — keyed to the contact, to the lead, or address-only — and the dispatcher's ledger records it as that reason; zero provider calls",
+      refusedByPolicy(e1) && refusedByPolicy(e2) && refusedByPolicy(e3) && ledger("comms.email.send", CI)?.by === "compliance_gate" && POLICY_RE.test(ledger("comms.email.send", CI)?.why ?? "") && POLICY_RE.test(ledger("comms.email.send", LI)?.why ?? "") && G.__W159G.emails.length === 0,
+      { contact: brief(e1), lead: brief(e2), addressOnly: brief(e3), ledger: ledger("comms.email.send", CI), emails: G.__W159G.emails.length })
+    const e4 = await email({ contactId: CJ, to: FP.email })
+    const e5 = await email({ contactId: CS, to: SELF.email })
+    const e6 = await email({ contactId: CR, to: REPLY.email })
+    check("P2 E-MAIL · POSITIVE: the same kind of inferred record passes to the normal gates — and is SENT (SIMULATED provider) — when the address is ALSO held from a first-party form (matched across case, punctuation and phone format), when the person consented on a form, or when they REPLIED",
+      e4.r?.success === true && e5.r?.success === true && e6.r?.success === true && JSON.stringify((G.__W159G.emails as Row[]).map((m) => m.to)) === JSON.stringify([FP.email, SELF.email, REPLY.email]),
+      { firstParty: brief(e4), consented: brief(e5), replied: brief(e6), emailed: (G.__W159G.emails as Row[]).map((m) => m.to) })
+    const e7 = await email({ contactId: CP, to: PUB.email })
+    const e8 = await email({ contactId: CX, to: XO.email })
+    check("P2 E-MAIL · NEGATIVE: a public comment is not the person identifying themselves, and ANOTHER office's form is not this tenant's evidence — both still refused by the policy",
+      refusedByPolicy(e7) && refusedByPolicy(e8) && G.__W159G.emails.length === 3, { publicComment: brief(e7), otherOffice: brief(e8) })
+    const e9 = await email({ leadId: LI, to: INF.email }, "normal_gates")
+    check("P2 THE SWITCH · the owner's answer changes ONE value: with the policy switched to 'normal_gates' the same lead e-mail is decided by the normal gates alone (here: sent, SIMULATED)",
+      e9.r?.success === true && G.__W159G.emails.length === 4 && (G.__W159G.emails as Row[])[3]?.to === INF.email, brief(e9))
+    const e10 = await email({ leadId: LP, to: PUBL.email })
+    const e11 = await email({ leadId: LR, to: REPLYL.email })
+    check("P2 E-MAIL · a LEAD's reply counts and its public comment does not: an inferred lead whose only inbound on its record is a public comment is still refused by the policy; one that wrote back privately (e-mail) passes to the normal gates and is sent (SIMULATED) — POSITIVE CONTROL for the reply finder on the lead record",
+      refusedByPolicy(e10) && e11.r?.success === true && G.__W159G.emails.length === 5 && (G.__W159G.emails as Row[])[4]?.to === REPLYL.email,
+      { publicComment: brief(e10), replied: brief(e11), emailed: (G.__W159G.emails as Row[]).map((m) => m.to) })
+
+    // ── P3 · TEXT (dispatchSms) — the policy AND, independently, the TCPA evidence rule ────────────────────────────────────────
+    const s1 = await text({ contactId: CI, to: INF.phone })
+    const s2 = await text({ to: INF.phone })
+    check("P3 TEXT · an inferred-only number is REFUSED at the real text door by the policy (contact-keyed and number-only), recorded as that reason; zero provider calls",
+      refusedByPolicy(s1) && refusedByPolicy(s2) && ledger("comms.sms.send", CI)?.by === "compliance_gate" && POLICY_RE.test(ledger("comms.sms.send", CI)?.why ?? "") && G.__W159G.sms.length === 0,
+      { contact: brief(s1), numberOnly: brief(s2), ledger: ledger("comms.sms.send", CI) })
+    const s3 = await text({ contactId: CI, to: INF.phone }, "normal_gates")
+    const s4 = await text({ contactId: CJ, to: FP.phone })
+    check("P3 TEXT · INDEPENDENTLY: with the policy switched off the same text is STILL refused — by the TCPA consent rule (no_tcpa_consent), not the policy; and a first-party number passes the policy to that same TCPA rule; zero provider calls",
+      notPolicy(s3) && s3.r?.success === false && /no_tcpa_consent/.test(String(s3.r?.error)) && notPolicy(s4) && s4.r?.success === false && /no_tcpa_consent/.test(String(s4.r?.error)) && G.__W159G.sms.length === 0,
+      { policyOff: brief(s3), firstParty: brief(s4) })
+
+    // ── P4 · CALL (placeOutboundAiCall — the one dial chokepoint) ───────────────────────────────────────────────────────────
+    const c1 = await call({ contactId: CI, toNumber: INF.phone })
+    const c2 = await call({ contactId: CK, toNumber: FLAG.phone })
+    const voiceRow = ledger("comms.voice.call", CI)
+    check("P4 CALL · an inferred-only number is REFUSED at the real dial door by the policy (gate 'suppression', the policy's reason), even for a contact whose TCPA flag is set; the ledger settles it skipped with that reason; zero dials",
+      c1.r?.ok === false && c1.r?.blockReason === "suppressed" && POLICY_RE.test(String(c1.r?.error)) && c2.r?.ok === false && c2.r?.blockReason === "suppressed" && POLICY_RE.test(String(c2.r?.error)) && voiceRow?.status === "skipped" && voiceRow?.outcome === "suppressed" && POLICY_RE.test(voiceRow?.why ?? "") && G.__W159G.dials === 0,
+      { ledger: voiceRow ? { ...voiceRow, why: voiceRow.why.slice(0, 160) } : null, dials: G.__W159G.dials, inferred: brief(c1), flagged: brief(c2) })
+    const c3 = await call({ contactId: CI, toNumber: INF.phone }, "normal_gates")
+    const c4 = await call({ contactId: CK, toNumber: FLAG.phone }, "normal_gates")
+    const c5 = await call({ contactId: CJ, toNumber: FP.phone })
+    check("P4 CALL · INDEPENDENTLY: with the policy switched off the same calls are STILL refused by the TCPA gate — no written consent, and for the FLAGGED contact the evidence rule (the flag alone authorizes nothing) — never by the policy; a first-party number passes the policy to that same TCPA gate; zero dials",
+      notPolicy(c3) && c3.r?.ok === false && c3.r?.blockReason === "no_consent" && notPolicy(c4) && c4.r?.ok === false && c4.r?.blockReason === "no_consent" && /flag alone|consent record|no consent/i.test(String(c4.r?.error)) && notPolicy(c5) && c5.r?.ok === false && c5.r?.blockReason === "no_consent" && G.__W159G.dials === 0,
+      { policyOff: brief(c3), flaggedPolicyOff: brief(c4), firstParty: brief(c5), dials: G.__W159G.dials })
+
+    // ── P5 · DIRECT MAIL (dispatchDirectMail) ──────────────────────────────────────────────────────────────────────────────
+    const m1 = await post(INF, { contactId: CI })
+    const m2 = await post(INF, { leadId: LI })
+    const m3 = await post(INF, {})
+    check("P5 DIRECT MAIL · an inferred-only mailing address is REFUSED at the real mail door by the policy — keyed to the contact, to the lead, or address-only (an acquisition mailer to that household) — recorded as that reason; zero address checks bought",
+      refusedByPolicy(m1) && refusedByPolicy(m2) && refusedByPolicy(m3) && POLICY_RE.test(ledger("comms.direct_mail.send", CI)?.why ?? "") && G.__W159G.lobVerifies.length === 0,
+      { contact: brief(m1), lead: brief(m2), addressOnly: brief(m3), ledger: ledger("comms.direct_mail.send", CI) })
+    const m4 = await post(INF, { leadId: LI }, "normal_gates")
+    const m5 = await post(FP, { contactId: CJ })
+    check("P5 DIRECT MAIL · with the policy off the lead postcard is STILL refused — its address is not verified (F7: an inferred address is never 'verified') — and a first-party address passes the policy to the provider door (Lob not configured here: nothing printed); zero address checks bought",
+      notPolicy(m4) && m4.r?.providerKey === "lead_gate" && /not verified/.test(String(m4.r?.error)) && notPolicy(m5) && m5.r?.success === false && /Lob\) not configured/.test(String(m5.r?.error)) && G.__W159G.lobVerifies.length === 0,
+      { policyOff: brief(m4), firstParty: brief(m5) })
+
+    // ── P6 · DM — the one social DM door is reply-only by construction ─────────────────────────────────────────────────────────
+    const dm = code("lib/social/dm-dispatch.ts")
+    const dmTypes = [...dm.matchAll(/messaging_type:\s*"([A-Z_]+)"/g)].map((m) => m[1])
+    const otherTypes = tree.filter((f) => f !== "lib/social/dm-dispatch.ts" && raw(f).includes("messaging_type") && /messaging_type["']?\s*:\s*["'](?!RESPONSE["'])/.test(code(f)))
+    check("P6 DM · the one social DM door is REPLY-ONLY by construction — Messenger / Instagram send only messaging_type RESPONSE (no message tag), WhatsApp only free-form text (no template, the only way to open a thread) — so a DM reaches only a person who wrote first; no other file sends another messaging type (POSITIVE CONTROL: RESPONSE is found)",
+      dmTypes.length >= 1 && dmTypes.every((t) => t === "RESPONSE") && !/MESSAGE_TAG|\btag:\s*"/.test(dm) && !/type:\s*"template"/.test(dm) && otherTypes.length === 0,
+      { dmTypes, otherTypes })
+    check("P · nothing left the process: every send above made ZERO network requests (the network was refused for each)", G.__W159G.fetchAttempts.length === 0, G.__W159G.fetchAttempts)
   }
 
   console.log("\n──────────────────────────────────────────────────")
@@ -1184,8 +1498,22 @@ async function main() {
   · §N's refurbish pass runs with max: 0 (no new Refurbish starts), so only the variant producer is judged by it.
   · §O switches the platform PeopleData license ON for its run (SIMULATED — it is dormant by declaration) and answers from a
     fixture; PeopleData's own scoring is not seen. "Top tier" is 10 on its 1–10 likelihood scale as the repo records it.
-  · §O drives e-mail and text at the dispatcher; direct mail and voice to an inferred identity are not driven here (both run
-    the same suppression list). The 'nothing reads the stamp' rule scans lib/ and app/ (comment-stripped), not scripts/.`)
+  · The 'nothing reads the stamp' rule scans lib/ and app/ (comment-stripped), not scripts/. The gate and drain finders are
+    structural (stripped source, strings blanked); the drain's behaviour is driven once, on a lead, with enrichment type
+    osint_profile (the free lane does not run for it), the BatchData / Versium legs not asked (the lead holds an e-mail).
+  · §P drives every channel's REAL send door with the providers counted and the network refused. The policy refuses ANY send
+    through those doors to an inferred-only address — a person-initiated one included, which is stricter than "automated";
+    the owner's answer changes IDENTITY_INFERRED_OUTREACH_POLICY.mode. A DM is judged structurally (reply-only), not driven.
+  · Self-identification is recognised as a recorded consent on the record (contact_consent_events), a private inbound message
+    on THE ONE inbound record (messages for a contact, by its type; lead_conversation_history for a lead, by its channel — a
+    public comment, a mention or an ad interaction is not a reply on either), or a first-party record of this tenant holding
+    the same address. A reply that was never recorded there, or a form that wrote neither a record nor a consent row, is not
+    seen — the send stays refused (it fails toward not sending). Only the e-mail door is driven for the lead reply/comment pair.
+  · Address matching: e-mail case-insensitively, phone by the suppression gate's own number variants, a mailing address by its
+    ZIP + house number and then a normalized street. A first-party copy stored in a form none of these match is not seen
+    (refused). An address-only send is judged on at most 50 records per table holding it.
+  · Calls are driven with a FRESH stored DNC verdict on each contact (so the TCPA gate's consent rule is what answers, not the
+    live scrub, which no provider is configured for here). Quiet hours are never reached: every call is refused before them.`)
   if (failed > 0) process.exit(1)
 }
 main().catch((e) => { console.error(e); process.exit(1) })

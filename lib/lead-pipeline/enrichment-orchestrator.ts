@@ -23,6 +23,7 @@ import {
   carryForwardHouseholdFinancials,
   stampFieldProvenance, withFieldProvenance, fieldProvenanceOf, peopleDataContactPointProvenance,
 } from '@/lib/lead-pipeline/enrichment-column-map'
+import { inferredIdentityStamps } from '@/lib/lead-pipeline/social-identity-resolve'
 // Wave 151 (lane 151C): the MODULE, not the barrel (lib/vendor-governance/index.ts) — the crm page graph sits at its
 // 1300-module budget and the barrel was one of its modules; lib/enrichment/contact-enrichment-core.ts:66 is the other
 // importer of that barrel (lane 151C notes, Outside-lane).
@@ -103,6 +104,18 @@ function contactPointProvenance(
     capability: leg.via === 'versium' ? 'person.enrich_contact' : 'person.skip_trace',
     purpose: leg.via === 'versium' ? 'enrichment' : 'skip_trace',
   })
+}
+
+/** Wave 159 (159G) — the stamp a re-match of an INFERRED identity lands under: the prior inference's source, capability
+ *  (`person.identity_inferred`) and confidence, retrieved now. */
+function inferredRestamp(prior: Record<string, Record<string, unknown>>): { source: string; capability: string; purpose: 'enrichment'; matchConfidence: string | null } {
+  const first = Object.values(prior)[0] ?? {}
+  return {
+    source: typeof first.source === 'string' ? first.source : 'peopledata',
+    capability: String(first.capability),
+    purpose: 'enrichment',
+    matchConfidence: typeof first.matchConfidence === 'string' ? first.matchConfidence : null,
+  }
 }
 
 function personAttribution(entityType: EntityType, entityId: string): { leadId?: string; contactId?: string } {
@@ -825,8 +838,14 @@ export async function processEnrichmentQueue(
         // was retired in lane 84C: the wave-84 gate admits phone/email only; the real Lob verdict is
         // bought at the direct-mail send — lib/providers/dispatch.ts needsCassCheck.)
         const mvRaw = (enriched as any).mailingAddressVerified
-        const mailingVerified: boolean = mvRaw === true
-        const emailFlagVerified: boolean = (enriched as any).emailVerified === true
+        // Wave 159 (159G, F7) — INFERRED IS NOT VERIFIED. A record whose identity was INFERRED through a public handle
+        // (lib/lead-pipeline/social-identity-resolve.ts) is re-asked here by that inferred name / e-mail, and PeopleData then
+        // matches its own record: its likelihood confirms the provider, not the person. So the flags stay false, and the
+        // inferred stamps are layered LAST below (every field the re-match lands keeps "inferred", never an ordinary stamp).
+        const priorInferred = inferredIdentityStamps(entity.enrichment_profile)
+        const identityInferred = Object.keys(priorInferred).length > 0
+        const mailingVerified: boolean = mvRaw === true && !identityInferred
+        const emailFlagVerified: boolean = (enriched as any).emailVerified === true && !identityInferred
 
         // NAME BACKFILL (wave 66, owner ruling 2026-09-15 verbatim: "we need to get
         // rid of the fair housing and anything else that is preventing from getting
@@ -849,6 +868,9 @@ export async function processEnrichmentQueue(
         // THE ONE profile builder (enrichment-column-map.ts::buildPeopleDataProfile) — the raw-record
         // path (pipeline-processor.ts) builds the same blob, so scraped and drained leads match.
         const profile: Record<string, any> = buildPeopleDataProfile(enriched)
+        // 159G: the fields THIS PeopleData answer stamps (before any block is carried forward) — re-stamped as inferred below
+        // when the identity was inferred, exactly as the pipeline writer stamps them.
+        const pdlProfileFields = Object.keys(fieldProvenanceOf(profile))
         if (contactPointsProvider) profile.contact_points_provider = contactPointsProvider
 
         // WHICH LANE PRODUCED WHAT — carried on the profile itself, because the
@@ -926,6 +948,11 @@ export async function processEnrichmentQueue(
             peopleDataContactPointProvenance(enriched, pdlLanded, profile.captured_at),
             batchDataFallback ? contactPointProvenance(batchDataFallback, entity) : null,
             batchDataFallback?.via === 'versium' ? versiumFieldProvenance : null,
+            // 159G: an inferred identity's re-match lands as inferred too — every field it lands, the profile's own mapped
+            // columns included (as the pipeline writer stamps them) — and the prior inferred stamps are never overwritten.
+            identityInferred
+              ? { ...stampFieldProvenance([...pdlLanded, ...pdlProfileFields], inferredRestamp(priorInferred)), ...priorInferred }
+              : null,
           ).field_provenance
         }
 
