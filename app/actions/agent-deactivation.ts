@@ -34,6 +34,20 @@ async function requireAdmin() {
   return { ok: true as const, brokerageId: ctx.brokerageId, actorUserId: ctx.userId }
 }
 
+/**
+ * WAVE 159 (159M): the provider deletion calls a departing agent's likeness needs — the platform ElevenLabs account's
+ * voice deletion and the platform Simli account's face deletion — handed to the kernel, which must not import these
+ * server-only adapters itself. A missing key yields no deleter / a "nothing was sent" answer, and the kernel then writes a
+ * human task rather than claiming a deletion. Not exported: a 'use server' export is a public endpoint.
+ */
+async function likenessDeletionSeams() {
+  const [{ elevenLabsVoiceDeleter }, { deleteSimliFace }] = await Promise.all([
+    import('@/lib/providers/elevenlabs/client'),
+    import('@/lib/providers/simli/faces'),
+  ])
+  return { deleteProviderVoice: elevenLabsVoiceDeleter(), deleteSimliFace }
+}
+
 /** Resolve an agent's user_id (source_agent_id may be stored as either id). */
 async function resolveAgentUserId(svc: ReturnType<typeof createServiceClient>, brokerageId: string, agentId: string) {
   const { data } = await svc.from('agents').select('user_id').eq('id', agentId).eq('brokerage_id', brokerageId).maybeSingle()
@@ -85,6 +99,7 @@ export async function deactivateAgent(input: {
     successorAgentId: input.successorAgentId,
     agentBookDisposition: input.agentBookDisposition,
     actorUserId: auth.actorUserId,
+    likenessDeletion: await likenessDeletionSeams(),
   })
   if (!result.ok) return { ok: false, reason: result.reason ?? 'deactivation failed' }
   return { ok: true, result }
@@ -117,6 +132,8 @@ export async function reassignAgentBooksAction(input: {
     reason: input?.reason ? String(input.reason).slice(0, 500) : null,
     actorUserId: auth.actorUserId,
     keepActive: input?.keepActive === true,
+    // Only the permanent path that deactivates reaches executeAgentDeactivation, which is where these are used.
+    likenessDeletion: input?.scope === 'permanent' && input?.keepActive !== true ? await likenessDeletionSeams() : undefined,
   })
   if (!result.ok) return { ok: false, reason: result.error ?? 'books reassignment refused' }
   return { ok: true, result }

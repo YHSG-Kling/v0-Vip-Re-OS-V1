@@ -674,8 +674,7 @@ export function UnifiedInboxSlideOut({ open, onOpenChange }: Props) {
                             />
                             <p className="text-[10px] text-muted-foreground">
                               Bypasses brand voice / them-first / fair-housing wording gates. DNC + TCPA cannot
-                              be overridden. Logged to <code className="text-[9px]">compliance_events</code> as
-                              OVERRIDDEN with your user id + user_type.
+                              be overridden. Recorded in the compliance log as an override, with your account and role.
                             </p>
                             <div className="flex items-center gap-1.5">
                               <Button

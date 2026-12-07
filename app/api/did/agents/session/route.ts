@@ -31,6 +31,7 @@ import { checkUsageCap } from "@/lib/usage/check-cap"
 import { logMediaUsage } from "@/lib/usage/log-media-usage"
 import { startLiveAgentSession, recordLiveAgentInitFailure } from "@/lib/did/live-session-metering"
 import { resolveFaceRenderProvider, simliFaceRenderAdapter } from "@/lib/live-agent/face-render"
+import { openSimliFailover } from "@/lib/live-agent/face-render"
 
 export const runtime = "nodejs"
 
@@ -194,6 +195,30 @@ export async function POST(request: NextRequest) {
   // session init success/failure … so the provider decision can be
   // measured"). initStartedAt spans ensureDIDAgent + issueClientKey — the two
   // calls that decide whether a visitor ever sees a live avatar at all.
+  // ── THE SIMLI FAIL-OVER (wave 62; wave 159 — lib/live-agent/face-render.ts openSimliFailover) ─────────────────────────
+  // Reached ONLY from the two D-ID failure branches below, never the success path. A Simli refusal returns null and the
+  // caller's EXISTING 502 stands (the text-chat fail-over every portal already handles) — never a third dead end. The
+  // D-ID failure was already recorded once (recordLiveAgentInitFailure); a second row for the Simli leg would double-count
+  // one visitor's one failed attempt at a live face.
+  const agentDisplayName = [(agentRow.users as any)?.first_name, (agentRow.users as any)?.last_name].filter(Boolean).join(" ") || "Agent"
+  const trySimli = async (providerOrder: Awaited<ReturnType<typeof resolveFaceRenderProvider>>, didFailedAt: "agent" | "client_key") => {
+    const simliResult = await openSimliFailover(simliFaceRenderAdapter, {
+      providerOrder, brokerageId: contact.brokerage_id!, agentId: agentRow.id, contactId, surface: "portal",
+      twinId: twinId ?? null, agentName: agentDisplayName, didFailedAt, feature: "portal_widget",
+    }, { startLiveAgentSession: (p) => startLiveAgentSession(p), logMediaUsage })
+    if (!simliResult.ok) {
+      if (simliResult.reason !== "not_in_provider_order") console.warn("[did/agents/session] Simli fail-over also refused:", simliResult.error)
+      return null
+    }
+    return NextResponse.json({
+      provider: "simli" as const,
+      sessionToken: simliResult.sessionToken,
+      faceId: simliResult.faceId,
+      liveSessionId: simliResult.liveSessionId,
+      softWarning: cap.soft_warning ? cap.message : undefined,
+    })
+  }
+
   const initStartedAt = Date.now()
   const ensured = await ensureDIDAgent({
     agentId: agentRow.id,
@@ -219,36 +244,11 @@ export async function POST(request: NextRequest) {
     // straight through to the EXISTING 502 below, which is exactly the
     // pre-wave-62 behavior the text-chat fail-over (PortalAIAssistant
     // openSignal) already handles — never a THIRD, dead-end error shape.
+    // Wave 159 (159M): the same fail-over door also runs when issueClientKey fails below — see lib/live-agent/face-render.ts
+    // openSimliFailover for why the client-key step is where a D-ID outage actually lands for a returning agent.
     const providerOrder = await resolveFaceRenderProvider({ brokerageId: contact.brokerage_id! })
-    if (providerOrder.includes("simli") && simliFaceRenderAdapter.isConfigured()) {
-      const simliResult = await simliFaceRenderAdapter.startSession({
-        agentId: agentRow.id,
-        twinId,
-        agentName: [(agentRow.users as any)?.first_name, (agentRow.users as any)?.last_name].filter(Boolean).join(" ") || "Agent",
-      })
-      if (simliResult.ok) {
-        const simliLiveSession = await startLiveAgentSession({
-          brokerageId: contact.brokerage_id!,
-          agentId: agentRow.id,
-          contactId,
-          surface: "portal",
-          provider: "simli",
-        }).catch((e) => { console.warn("[did/agents/session] simli live_agent_sessions insert threw", e); return { ok: false as const, error: String(e) } })
-
-        return NextResponse.json({
-          provider: "simli" as const,
-          sessionToken: simliResult.payload.sessionToken,
-          faceId: simliResult.payload.faceId,
-          liveSessionId: simliLiveSession.ok ? simliLiveSession.id : null,
-        })
-      }
-      // Simli also refused — logged, not fatal; falls through to the text
-      // fail-over via the 502 below (recordLiveAgentInitFailure already ran
-      // for the D-ID leg above; a second row for the Simli leg would double
-      // count one visitor's one failed attempt at getting a live face).
-      console.warn("[did/agents/session] Simli fail-over also refused:", simliResult.error)
-    }
-
+    const simli = await trySimli(providerOrder, "agent")
+    if (simli) return simli
     return NextResponse.json({ error: ensured.error }, { status: 502 })
   }
   // Realism scan on the greeting is ADVISORY (CLAUDE.md §5 — warnings pass
@@ -285,6 +285,8 @@ export async function POST(request: NextRequest) {
       brokerageId: contact.brokerage_id!, surface: "portal",
       reason: keyResult.error, latencyMs: Date.now() - initStartedAt,
     })
+    const simli = await trySimli(await resolveFaceRenderProvider({ brokerageId: contact.brokerage_id! }), "client_key")
+    if (simli) return simli
     return NextResponse.json({ error: keyResult.error }, { status: 502 })
   }
 

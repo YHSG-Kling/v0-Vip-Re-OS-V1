@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { cn } from '@/lib/utils'
@@ -8,6 +8,7 @@ import type { NavigationConfig, NavItem, BadgeCounts } from '@/app/types/navigat
 import type { UserContext } from '@/app/types/roles'
 import { ChevronDown } from 'lucide-react'
 import * as Icons from 'lucide-react'
+import { groupNavigationByJourney } from '@/app/config/navigation-config'
 
 interface SidebarProps {
   navigation: NavigationConfig
@@ -16,100 +17,162 @@ interface SidebarProps {
   badgeCounts?: Partial<BadgeCounts>
 }
 
+const pathOf = (href: string) => href.split('?')[0].replace(/\/+$/, '') || '/'
+
+/** The one menu destination the current page belongs to: the deepest href equal to the path or an ancestor of it. */
+function activeHrefFor(pathname: string, items: readonly NavItem[]): string | null {
+  const here = pathOf(pathname || '/')
+  let best: string | null = null
+  const visit = (list: readonly NavItem[] | undefined) => {
+    for (const item of list ?? []) {
+      if (item.href) {
+        const p = pathOf(item.href)
+        if ((here === p || (p !== '/' && here.startsWith(p + '/'))) && (!best || p.length > pathOf(best).length)) best = item.href
+      }
+      visit(item.children)
+    }
+  }
+  visit(items)
+  return best
+}
+
+const containsHref = (item: NavItem, href: string | null): boolean =>
+  !!href && (item.href === href || (item.children ?? []).some((c) => containsHref(c, href)))
+
+/**
+ * The workspace menu (wave 159, lane 159K1): the person's ONE navigation (getNavigationForRole → scopeNavigation, decided by
+ * AppShell) drawn on the navy rail under the seven journeys, Home first and Your account last. Grouping never adds or
+ * removes an item — app/config/navigation-config.ts groupNavigationByJourney is lossless and scripts/wave159-k1-guard.ts
+ * holds it so. A customer's or partner's short portal menu stays flat. Every section is a labelled heading, the current
+ * page carries aria-current, a group is a real button with aria-expanded, and focus is always visible on the navy.
+ */
 export function Sidebar({ navigation, userContext, badgeCounts = {} }: SidebarProps) {
   const pathname = usePathname()
-  const [expandedItems, setExpandedItems] = useState<Set<string>>(new Set())
+  const items = navigation.sidebarItems
+  const activeHref = activeHrefFor(pathname, items)
+  // A group holding the current page starts open, so the person can see where they are.
+  const [expandedItems, setExpandedItems] = useState<Set<string>>(
+    () => new Set(items.filter((i) => i.children?.length && containsHref(i, activeHref)).map((i) => i.id)),
+  )
+  const sections = groupNavigationByJourney(items, userContext.roles as readonly string[] | undefined)
 
   const toggleExpanded = (itemId: string) => {
-    const newExpanded = new Set(expandedItems)
-    if (newExpanded.has(itemId)) {
-      newExpanded.delete(itemId)
-    } else {
-      newExpanded.add(itemId)
-    }
-    setExpandedItems(newExpanded)
+    const next = new Set(expandedItems)
+    if (next.has(itemId)) next.delete(itemId)
+    else next.add(itemId)
+    setExpandedItems(next)
   }
 
   const getIcon = (iconName?: string) => {
     if (!iconName) return null
     const IconComponent = (Icons as any)[iconName]
-    return IconComponent ? <IconComponent className="w-4 h-4" /> : null
+    return IconComponent ? <IconComponent className="h-4 w-4 shrink-0" aria-hidden="true" /> : null
   }
 
-  /**
-   * Returns the live count for a nav item, or null if there is nothing to show.
-   * Only renders a badge when the resolved count is > 0.
-   */
+  /** The live count for an item, or null when there is nothing to show (only a resolved count above zero renders). */
   const getItemBadgeCount = (item: NavItem): number | null => {
-    if (item.badgeKey) {
-      const count = badgeCounts[item.badgeKey] ?? 0
-      return count > 0 ? count : null
-    }
-    return null
+    if (!item.badgeKey) return null
+    const count = badgeCounts[item.badgeKey] ?? 0
+    return count > 0 ? count : null
   }
 
-  const renderNavItem = (item: NavItem, depth = 0) => {
-    if (item.divider) {
-      return <div key={item.id} className="my-2 border-t border-gray-200" />
-    }
+  const rowClass = (active: boolean) =>
+    cn(
+      'flex min-h-10 w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium transition-colors',
+      'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:ring-offset-2 focus-visible:ring-offset-sidebar',
+      active
+        ? 'bg-sidebar-primary text-sidebar-primary-foreground'
+        : 'text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground',
+    )
 
-    const isActive = item.href && pathname === item.href
-    const hasChildren = item.children && item.children.length > 0
+  const renderNavItem = (item: NavItem, depth = 0): ReactNode => {
+    if (item.divider) return null
+    const hasChildren = !!item.children?.length
     const isExpanded = expandedItems.has(item.id)
+    const isActive = !!item.href && item.href === activeHref
     const badgeCount = getItemBadgeCount(item)
+    const groupId = `nav-group-${item.id}`
+    const label = (
+      <>
+        {getIcon(item.icon)}
+        <span className="min-w-0 flex-1 truncate">{item.label}</span>
+        {badgeCount !== null && (
+          <span className="ml-auto rounded-full bg-destructive px-2 py-0.5 text-xs font-semibold tabular-nums text-destructive-foreground dark:text-background">
+            {badgeCount > 99 ? '99+' : badgeCount}
+            <span className="sr-only"> waiting</span>
+          </span>
+        )}
+      </>
+    )
 
     return (
-      <div key={item.id}>
-        <div className={cn('flex items-center', depth > 0 && 'pl-4')}>
-          {hasChildren && (
-            <button onClick={() => toggleExpanded(item.id)} className="p-1 hover:bg-gray-100 rounded">
-              <ChevronDown className={cn('w-4 h-4 transition-transform text-gray-600', isExpanded && 'rotate-180')} />
-            </button>
-          )}
-
+      <li key={item.id} className={cn(depth > 0 && 'pl-3')}>
+        <div className="flex items-center gap-1">
           {item.href ? (
-            <Link
-              href={item.href}
-              className={cn(
-                'flex-1 flex items-center gap-2 px-3 py-2 rounded-md text-sm font-medium transition-colors',
-                isActive ? 'bg-blue-50 text-blue-700 border-l-4 border-blue-600' : 'text-gray-700 hover:bg-gray-100'
-              )}
-            >
-              {getIcon(item.icon)}
-              <span>{item.label}</span>
-              {badgeCount !== null && (
-                <span className="ml-auto px-2 py-0.5 rounded-full text-xs font-semibold bg-red-100 text-red-700 tabular-nums">
-                  {badgeCount > 99 ? '99+' : badgeCount}
-                </span>
-              )}
+            <Link href={item.href} aria-current={isActive ? 'page' : undefined} className={rowClass(isActive)}>
+              {label}
             </Link>
           ) : (
             <button
+              type="button"
               onClick={() => toggleExpanded(item.id)}
-              className="flex-1 flex items-center gap-2 px-3 py-2 rounded-md text-sm font-medium transition-colors text-gray-700 hover:bg-gray-100"
+              aria-expanded={isExpanded}
+              aria-controls={groupId}
+              className={rowClass(false)}
             >
-              {getIcon(item.icon)}
-              <span>{item.label}</span>
+              {label}
+              <ChevronDown aria-hidden="true" className={cn('h-4 w-4 shrink-0 transition-transform', isExpanded && 'rotate-180')} />
+            </button>
+          )}
+          {hasChildren && item.href && (
+            <button
+              type="button"
+              onClick={() => toggleExpanded(item.id)}
+              aria-expanded={isExpanded}
+              aria-controls={groupId}
+              aria-label={`${isExpanded ? 'Hide' : 'Show'} ${item.label ?? 'more'} pages`}
+              className="grid h-10 w-10 shrink-0 place-items-center rounded-xl text-sidebar-foreground hover:bg-sidebar-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+            >
+              <ChevronDown aria-hidden="true" className={cn('h-4 w-4 transition-transform', isExpanded && 'rotate-180')} />
             </button>
           )}
         </div>
-
         {hasChildren && isExpanded && (
-          <div className="ml-2">
+          <ul id={groupId} className="mt-0.5 space-y-0.5 border-l border-sidebar-border pl-1 ml-4">
             {item.children!.map((child) => renderNavItem(child, depth + 1))}
-          </div>
+          </ul>
         )}
-      </div>
+      </li>
     )
   }
 
+  const name = [userContext.firstName, userContext.lastName].filter(Boolean).join(' ')
+
   return (
-    <nav className="flex-1 overflow-y-auto p-4 space-y-1">
-      <div className="px-3 py-4 mb-6 border-b border-gray-200">
-        <h1 className="text-lg font-bold text-gray-900">VIP Agents</h1>
-        <p className="text-xs text-gray-600">{userContext.firstName} {userContext.lastName}</p>
+    <nav aria-label="Main" className="flex h-full w-full flex-col bg-sidebar text-sidebar-foreground">
+      <div className="flex items-center gap-3 px-5 pb-4 pt-5">
+        <span aria-hidden="true" className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-brand-cyan text-base font-bold text-primary-foreground">
+          V
+        </span>
+        <div className="min-w-0">
+          <p className="truncate text-sm font-semibold text-sidebar-accent-foreground">VIP Agents</p>
+          {name && <p className="truncate text-xs text-sidebar-muted-foreground">{name}</p>}
+        </div>
       </div>
-      {navigation.sidebarItems.map((item) => renderNavItem(item))}
+      <div className="flex-1 space-y-5 overflow-y-auto px-3 pb-6">
+        {sections ? (
+          sections.map((section) => (
+            <section key={section.key} aria-labelledby={`nav-section-${section.key}`} data-nav-section={section.key}>
+              <h2 id={`nav-section-${section.key}`} className="px-3 pb-1.5 text-xs font-semibold uppercase tracking-wider text-sidebar-muted-foreground">
+                {section.label}
+              </h2>
+              <ul className="space-y-0.5">{section.items.map((item) => renderNavItem(item))}</ul>
+            </section>
+          ))
+        ) : (
+          <ul className="space-y-0.5">{items.map((item) => renderNavItem(item))}</ul>
+        )}
+      </div>
     </nav>
   )
 }
